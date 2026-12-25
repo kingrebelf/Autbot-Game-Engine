@@ -36,6 +36,10 @@ pub struct RoomLight {
     pub flux: f32,
     /// how much of that goes every way, not just down (0 a flat panel .. 1 a bare bulb)
     pub round: f32,
+    /// light of open fires, which shine by themselves: here only what the walls throw back of it (as `flux`, for a
+    /// brightness of 1)
+    #[serde(skip_serializing_if = "is_zero")]
+    pub fire: f32,
     /// x, y, z, share of the flux, half width, half depth
     pub lamps: Vec<[f32; 6]>,
     /// side (0 = -z, 1 = +x, 2 = +z, 3 = -x), middle along it, middle's height, half width, half height
@@ -48,13 +52,20 @@ pub struct RoomLight {
     pub open: bool,
 }
 
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
+/// The light of a wood fire, as far as the eye does not take its warmth for white.
+const FIRE: [f32; 3] = [1.3, 0.95, 0.68];
+
 impl RoomLight {
     pub fn check(&self) -> Result<(), String> {
         if self.lamps.len() > MAX_LAMPS || self.windows.len() > MAX_WINDOWS || self.boxes.len() > MAX_BOXES {
             return Err(format!("room light: at most {MAX_LAMPS} lamps, {MAX_WINDOWS} windows and {MAX_BOXES} boxes"));
         }
-        let all = self.centre.iter().chain(&self.half).chain([&self.flux, &self.round]).chain(self.lamps.iter().flatten()).chain(self.windows.iter().flatten()).chain(self.boxes.iter().flatten()).chain(self.colors.iter().flatten());
-        if all.into_iter().any(|v| !v.is_finite()) || self.half.iter().any(|h| *h <= 0.0) || self.flux < 0.0 {
+        let all = self.centre.iter().chain(&self.half).chain([&self.flux, &self.round, &self.fire]).chain(self.lamps.iter().flatten()).chain(self.windows.iter().flatten()).chain(self.boxes.iter().flatten()).chain(self.colors.iter().flatten());
+        if all.into_iter().any(|v| !v.is_finite()) || self.half.iter().any(|h| *h <= 0.0) || self.flux < 0.0 || self.fire < 0.0 {
             return Err("room light: numbers must be finite, the room must have a size".into());
         }
         Ok(())
@@ -70,7 +81,9 @@ impl RoomLight {
         }
         let long = self.half[0] >= self.half[2];
         let r = if long { self.half[0] / self.half[2] } else { self.half[2] / self.half[0] };
-        let (a, b) = if r > 5.0 { (12, 1) } else if r > 2.0 { (6, 2) } else { (4, 3) };
+        // (eight bays, not as many as fit: the lamps' loop is most of what a room costs, and from a bay of panels
+        // the light is even anyway)
+        let (a, b) = if r > 5.0 { (8, 1) } else { (4, 2) };
         let (nx, nz) = if long { (a, b) } else { (b, a) };
         for i in 0..nx {
             for j in 0..nz {
@@ -118,9 +131,15 @@ impl RoomLight {
         // (furniture takes its part)
         let filled = self.boxes.iter().map(|b| b[3] * b[4] * 4.0).sum::<f32>() / flat;
         let s = 2.0 * flat + wall;
+        // (what a wooden floor or a coloured wall gives to the light, the eye mostly takes for the light's own colour)
+        let grey = |m: usize, c: usize| {
+            let k = self.colors[m];
+            let l = k[0] * 0.2126 + k[1] * 0.7152 + k[2] * 0.0722;
+            l + (k[c] - l) * 0.55
+        };
         std::array::from_fn(|c| {
-            let floor = self.colors[0][c] * (1.0 - 0.4 * filled.min(1.0));
-            let r = ((floor * flat + self.colors[1][c] * wall + self.colors[2][c] * flat) / s).clamp(0.02, 0.75);
+            let floor = grey(0, c) * (1.0 - 0.4 * filled.min(1.0));
+            let r = ((floor * flat + grey(1, c) * wall + grey(2, c) * flat) / s).clamp(0.02, 0.75);
             r / (s * (1.0 - r))
         })
     }
@@ -152,9 +171,9 @@ pub fn gpu(r: &RoomLight, rel: DVec3, axes: DMat3, lamp: LightGpu, on: bool) -> 
     let header = LightGpu { pos_range: [c.x, c.y, c.z, half.length() + 0.5], color: [0.0, 0.0, 0.0, -3.0], dir_inner: [x.x, x.y, x.z, half.x], shadow: [-1.0, half.y, 0.0, half.z] };
     let hue = [0, 1, 2].map(|i| if on { lamp.color[i] / 3.0 } else { 0.0 });
     let lamp = if on { lamp } else { LightGpu { color: [0.0, 0.0, 0.0, lamp.color[3]], ..lamp } };
-    // (indoors the eye and a camera take most of a lamp's warmth for white: a third of it stays)
+    // (indoors the eye and a camera take most of a lamp's warmth for white: a quarter of it stays)
     let luma = hue[0] * 0.2126 + hue[1] * 0.7152 + hue[2] * 0.0722;
-    let flux = hue.map(|h| (luma + (h - luma) * 0.35) * r.flux);
+    let flux = hue.map(|h| (luma + (h - luma) * 0.25) * r.flux);
     let gain = r.gain();
     let mut data = Vec::with_capacity(HEAD + r.lamps.len() + r.windows.len() + r.boxes.len());
     let v = |c: [f32; 3], w: f32| [c[0], c[1], c[2], w];
@@ -170,7 +189,7 @@ pub fn gpu(r: &RoomLight, rel: DVec3, axes: DMat3, lamp: LightGpu, on: bool) -> 
         out += [Vec3::NEG_Z, Vec3::X, Vec3::Z, Vec3::NEG_X][w[0] as usize & 3] * (w[3] * w[4]);
     }
     data.push(v((axes * out.normalize_or_zero().as_dvec3()).as_vec3().to_array(), 0.0));
-    data.push([0.0; 4]);
+    data.push(v(std::array::from_fn(|i| FIRE[i] * r.fire * gain[i]), 0.0));
     debug_assert_eq!(data.len(), HEAD);
     for l in &r.lamps {
         // (x, z, half sizes, and in one number the height and the share of the light: one read a lamp)

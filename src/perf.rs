@@ -52,6 +52,31 @@ struct Table {
     frame: u32,
     frames_reported: u32,
     keep: bool,
+    /// `Perf::tag` for what is added now
+    tag: u32,
+}
+
+/// The table of CPU timings, shared by the renderer and the engine: the engine times its own steps without asking
+/// for the renderer, which may be drawing on its own thread meanwhile (render_ahead.rs).
+#[derive(Clone, Default)]
+pub struct CpuTimes(Arc<std::sync::Mutex<Table>>);
+
+impl CpuTimes {
+    fn table(&self) -> std::sync::MutexGuard<'_, Table> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Record a CPU timing in milliseconds.
+    pub fn cpu(&self, label: &'static str, ms: f32) {
+        let mut t = self.table();
+        let tag = t.tag;
+        t.add(label, ms, tag);
+    }
+
+    /// The number of the frame the engine makes from now on (the renderer keeps its own until it draws that frame).
+    pub fn set_tag(&self, tag: u32) {
+        self.table().tag = tag;
+    }
 }
 
 impl Table {
@@ -92,11 +117,11 @@ pub struct Perf {
     gpu: Option<Gpu>,
     labels: Vec<&'static str>,
     gpu_t: Table,
-    cpu_t: Table,
+    cpu_t: CpuTimes,
     /// Set false to skip all GPU queries (they cost a little themselves).
     pub enabled: bool,
     /// The caller's number for the frame being made: samples are kept under it (`slow_parts`).
-    pub tag: u32,
+    tag: u32,
 }
 
 impl Perf {
@@ -120,7 +145,17 @@ impl Perf {
             log::warn!("GPU timestamp queries unavailable; per-pass GPU timings disabled");
             None
         };
-        Perf { gpu, labels: vec![], gpu_t: Table::default(), cpu_t: Table::default(), enabled: true, tag: 0 }
+        Perf { gpu, labels: vec![], gpu_t: Table::default(), cpu_t: CpuTimes::default(), enabled: true, tag: 0 }
+    }
+
+    /// The table the CPU timings go to, for whoever times steps outside the renderer.
+    pub fn cpu_times(&self) -> CpuTimes {
+        self.cpu_t.clone()
+    }
+
+    /// What is timed here from now on belongs to the frame the engine made last (`CpuTimes::set_tag`).
+    pub fn follow_tag(&mut self) {
+        self.tag = self.cpu_t.table().tag;
     }
 
     pub fn gpu_available(&self) -> bool {
@@ -175,7 +210,7 @@ impl Perf {
     /// Call after `submit`: maps what `gpu_end` queued and collects finished frames.
     pub fn gpu_after_submit(&mut self, device: &wgpu::Device) {
         self.gpu_t.frame += 1;
-        self.cpu_t.frame += 1;
+        self.cpu_t.table().frame += 1;
         let Some(g) = self.gpu.as_mut() else { return };
         let _ = device.poll(wgpu::PollType::Poll);
         for rb in &mut g.ring {
@@ -214,10 +249,11 @@ impl Perf {
 
     /// Record a CPU timing in milliseconds.
     pub fn cpu(&mut self, label: &'static str, ms: f32) {
+        let mut t = self.cpu_t.table();
         if label == "render encode" {
-            self.cpu_t.frames_reported += 1;
+            t.frames_reported += 1;
         }
-        self.cpu_t.add(label, ms, self.tag);
+        t.add(label, ms, self.tag);
     }
 
     /// Smoothed per-stage GPU times (ms), in frame order.
@@ -225,24 +261,25 @@ impl Perf {
         self.gpu_t.smoothed()
     }
     pub fn cpu_ms(&self) -> Vec<(&'static str, f32)> {
-        self.cpu_t.smoothed()
+        self.cpu_t.table().smoothed()
     }
 
     pub fn reset(&mut self) {
         self.gpu_t.reset();
-        self.cpu_t.reset();
+        self.cpu_t.table().reset();
     }
 
     /// Keep every sample from now on (bench), for `cpu_percentile` and `slow_parts`.
     pub fn keep_samples(&mut self) {
-        self.cpu_t.keep = true;
+        self.cpu_t.table().keep = true;
         self.gpu_t.keep = true;
     }
 
     /// Every sample kept, one row a frame and one column a timer, as CSV (needs `keep_samples`).
     pub fn csv(&self, frames: u32) -> String {
+        let cpu = self.cpu_t.table();
         let mut cols: Vec<(String, Vec<f32>)> = vec![];
-        for (side, t) in [("gpu", &self.gpu_t), ("cpu", &self.cpu_t)] {
+        for (side, t) in [("gpu", &self.gpu_t), ("cpu", &*cpu)] {
             for s in &t.stats {
                 let mut v = vec![0.0; frames as usize];
                 for &(tag, ms) in &s.samples {
@@ -263,8 +300,9 @@ impl Perf {
     /// What frame `tag` spent more on than a usual one: (label, its ms, the median ms), the largest difference first.
     /// Several timers of one part in a frame count together. (needs `keep_samples`)
     pub fn slow_parts(&self, tag: u32) -> Vec<(String, f32, f32)> {
+        let cpu = self.cpu_t.table();
         let mut out = vec![];
-        for (side, t) in [("gpu", &self.gpu_t), ("cpu", &self.cpu_t)] {
+        for (side, t) in [("gpu", &self.gpu_t), ("cpu", &*cpu)] {
             for s in t.stats.iter().filter(|s| !s.samples.is_empty()) {
                 let ms: f32 = s.samples.iter().filter(|x| x.0 == tag).map(|x| x.1).sum();
                 let mut all: Vec<f32> = s.samples.iter().map(|x| x.1).collect();
@@ -279,7 +317,8 @@ impl Perf {
 
     /// The `p`th percentile (0-100) of a CPU timer's samples since the last reset (needs `keep_samples`).
     pub fn cpu_percentile(&self, label: &str, p: f32) -> Option<f32> {
-        let s = self.cpu_t.stats.iter().find(|s| s.label == label && !s.samples.is_empty())?;
+        let t = self.cpu_t.table();
+        let s = t.stats.iter().find(|s| s.label == label && !s.samples.is_empty())?;
         let mut v: Vec<f32> = s.samples.iter().map(|x| x.1).collect();
         v.sort_by(|a, b| a.total_cmp(b));
         Some(v[(((v.len() - 1) as f32) * p / 100.0).round() as usize])
@@ -289,7 +328,7 @@ impl Perf {
     /// Stages that do not run every frame (throttled shadow cascades) are averaged over all frames.
     pub fn report(&self) -> (Vec<(&'static str, f32, f32)>, Vec<(&'static str, f32, f32)>) {
         let f = |t: &Table| t.stats.iter().filter(|s| s.n > 0).map(|s| (s.label, (s.sum / t.frames_reported.max(1) as f64) as f32, s.max)).collect();
-        (f(&self.gpu_t), f(&self.cpu_t))
+        (f(&self.gpu_t), f(&self.cpu_t.table()))
     }
 
     pub fn json(&self) -> serde_json::Value {

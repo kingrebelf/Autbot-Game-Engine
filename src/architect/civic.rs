@@ -176,11 +176,13 @@ pub struct Piece {
     pub from_m2: f32,
     /// Only if there is none of these in the room yet: another place to try.
     pub alt: bool,
+    /// Only if the piece above it, and any other such piece between them, found no place.
+    pub instead: bool,
 }
 
 impl Default for Piece {
     fn default() -> Self {
-        Piece { item: String::new(), x: 0.5, y: 0.5, dx: 0.0, dy: 0.0, face: "door".into(), n: [1, 1], step: [0.0, 0.0], must: false, eras: None, chance: 1.0, from_m2: 0.0, alt: false }
+        Piece { item: String::new(), x: 0.5, y: 0.5, dx: 0.0, dy: 0.0, face: "door".into(), n: [1, 1], step: [0.0, 0.0], must: false, eras: None, chance: 1.0, from_m2: 0.0, alt: false, instead: false }
     }
 }
 
@@ -1445,8 +1447,15 @@ pub(super) fn arrange(rs: &RuleSet, room: &Room, doors: &[Door], wins: &[Window]
     let mut gates: Vec<f32> = doors.iter().filter(|d| d.kind == "garage").map(|d| d.centre - if d.axis == Axis::X { r.x0 } else { r.z0 }).map(|c| if pl.flip { len - c } else { c }).collect();
     gates.sort_by(f32::total_cmp);
     let mut items: Vec<Item> = vec![];
+    // how many there were before the last piece that is not a stand-in
+    let mut before = 0;
     for p in set.iter().filter(|p| in_era(&p.eras, e) && exists(&p.item, rs.technology) && r.area() >= p.from_m2) {
         let Some(f) = rs.furniture.get(&p.item) else { continue };
+        if !p.instead {
+            before = items.len();
+        } else if items.len() > before {
+            continue;
+        }
         if p.chance < 1.0 && !rng.chance(p.chance) || p.alt && items.iter().any(|i| i.item == p.item) {
             continue;
         }
@@ -1505,6 +1514,29 @@ pub(super) fn arrange(rs: &RuleSet, room: &Room, doors: &[Door], wins: &[Window]
                 }
                 items.push(it);
                 break;
+            }
+        }
+    }
+    // a mat inside each door to the street
+    if e >= 4 && room.kind.ends_with("_lobby") {
+        if let Some(f) = rs.furniture.get("entry_mat") {
+            for d in doors.iter().filter(|d| d.a == "outside" || d.b == "outside") {
+                let (w, deep) = (f.size[0].min(d.width + 0.3), f.size[1]);
+                let (body, facing) = match d.axis {
+                    Axis::X => {
+                        let up = (d.at - r.z0).abs() <= (d.at - r.z1).abs();
+                        let z = if up { r.z0 + 0.12 } else { r.z1 - 0.12 - deep };
+                        (Rect::new(d.centre - w * 0.5, z, d.centre + w * 0.5, z + deep), [0.0, if up { 1.0 } else { -1.0 }])
+                    }
+                    Axis::Z => {
+                        let left = (d.at - r.x0).abs() <= (d.at - r.x1).abs();
+                        let x = if left { r.x0 + 0.12 } else { r.x1 - 0.12 - deep };
+                        (Rect::new(x, d.centre - w * 0.5, x + deep, d.centre + w * 0.5), [if left { 1.0 } else { -1.0 }, 0.0])
+                    }
+                };
+                if r.contains(&body) && !items.iter().any(|q| q.mount_height == 0.0 && q.body.overlaps(&body)) {
+                    items.push(Item { text: String::new(), colors: vec![], item: "entry_mat".into(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: f.size[2], mount_height: 0.0, required: false, body, clear: vec![] });
+                }
             }
         }
     }

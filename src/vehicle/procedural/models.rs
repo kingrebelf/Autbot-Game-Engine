@@ -70,6 +70,14 @@ fn made<K: std::hash::Hash + Eq + Clone + Send + 'static, T: Send + Sync + 'stat
     }
 }
 
+/// What is there under `key`, if it is ready.
+fn ready<K: std::hash::Hash + Eq, T>(store: &'static Store<K, T>, key: &K) -> Option<Arc<T>> {
+    match store.get()?.lock().unwrap_or_else(|p| p.into_inner()).get(key) {
+        Some(Slot::Made(v)) => Some(v.clone()),
+        _ => None,
+    }
+}
+
 static MESHES: Store<(usize, Part, usize), Mesh> = OnceLock::new();
 static SOFT: Store<(String, usize), Visual> = OnceLock::new();
 
@@ -87,6 +95,8 @@ fn stock(key: (usize, Part, usize)) {
 fn stock_up() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
+        // (the simplest of every kind first: they stand in for all others)
+        crate::robust::later("car models", || (0..KINDS.len()).for_each(|kind| PARTS.iter().for_each(|&part| stock((kind, part, LEVELS - 1)))));
         for part in [Part::Whole, Part::Wheel, Part::Body] {
             for kind in 0..KINDS.len() {
                 crate::robust::later("car models", move || (0..LEVELS).for_each(|lod| stock((kind, part, lod))));
@@ -109,13 +119,25 @@ fn make_soft(kind: &str, lod: usize) -> Visual {
     skin::soft(&super::def(kind).unwrap_or_default(), &l, &s, skin::COARSE[lod])
 }
 
-/// The model bound to its nodes, unpainted, once it is ready (`lod` 0 or 1).
-pub fn soft(kind: &str, lod: usize) -> Option<Arc<Visual>> {
-    let k = kind.to_string();
-    made(&SOFT, (k.clone(), lod), move || make_soft(&k, lod))
+/// A copy of the model bound to its nodes for one bent car to change, unpainted (`lod` 0 or 1). It is copied in the
+/// background (some 10 MB: a frame would wait for it), so None until it is ready, unless it is wanted `now`.
+pub fn copy(kind: &str, lod: usize, now: bool) -> Option<Visual> {
+    // (one lies ready for the next car once a kind has been asked for; None: in the making)
+    static SPARE: Mutex<Option<HashMap<(String, usize), Option<Visual>>>> = Mutex::new(None);
+    let key = (kind.to_string(), lod);
+    let mut m = SPARE.lock().unwrap_or_else(|p| p.into_inner());
+    let had = m.get_or_insert_default().insert(key.clone(), None);
+    drop(m);
+    if !matches!(had, Some(None)) {
+        crate::robust::later("bent car", move || {
+            let v = painted(&soft_now(&key.0, key.1), [1.0; 4]);
+            SPARE.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_default().insert(key, Some(v));
+        });
+    }
+    had.flatten().or_else(|| now.then(|| painted(&soft_now(kind, lod), [1.0; 4])))
 }
 
-/// The same, made here and now if need be.
+/// The model bound to its nodes, unpainted.
 pub fn soft_now(kind: &str, lod: usize) -> Arc<Visual> {
     let map = SOFT.get_or_init(Default::default);
     let key = (kind.to_string(), lod);
@@ -136,8 +158,10 @@ pub fn index(kind: &str) -> usize {
 /// What the renderer has of them, looked up once a frame.
 pub struct Shared {
     have: [[[Option<MeshRange>; LEVELS]; 3]; KINDS.len()],
-    /// meshes handed to the graphics card this frame (one at most, or the frame waits for them)
-    sent: usize,
+    /// a mesh was asked to be sent this frame (one goes at a time, in pieces)
+    asked: bool,
+    /// a mesh was made on the frame's own thread
+    made_here: bool,
 }
 
 impl Shared {
@@ -151,7 +175,7 @@ impl Shared {
                 }
             }
         }
-        Shared { have, sent: 0 }
+        Shared { have, asked: false, made_here: false }
     }
 
     /// The mesh to draw, or one that stands in for it.
@@ -160,22 +184,34 @@ impl Shared {
         if let Some(m) = self.have[kind][p][lod] {
             return Some(m);
         }
-        if self.sent == 0 {
+        if !self.asked {
             if let Some(m) = made(&MESHES, (kind, part, lod), move || mesh(KINDS[kind], part, lod)) {
-                self.sent += 1;
-                let m = r.add_entity_mesh(&name(kind, part, lod), &m);
-                self.have[kind][p][lod] = Some(m);
-                return Some(m);
+                self.asked = true;
+                if let Some(m) = r.post_entity_mesh(&name(kind, part, lod), &m) {
+                    self.have[kind][p][lod] = Some(m);
+                    return Some(m);
+                }
             }
         }
-        let near = (lod + 1..LEVELS).chain((0..lod).rev()).find_map(|l| self.have[kind][p][l]);
-        near.or_else(|| {
-            // (nothing at all yet: the simplest takes a few milliseconds)
-            let l = LEVELS - 1;
-            let m = r.add_entity_mesh(&name(kind, part, l), &mesh(KINDS[kind], part, l));
-            self.have[kind][p][l] = Some(m);
-            Some(m)
-        })
+        if let Some(m) = (lod + 1..LEVELS).chain((0..lod).rev()).find_map(|l| self.have[kind][p][l]) {
+            return Some(m);
+        }
+        // Nothing at all yet: the simplest, which is small enough to be sent whatever else goes this frame. It is ready
+        // but in the first second; to make one here takes 10 to 20 ms, so one a frame at most (the next cars of a new
+        // kind show a frame later).
+        let l = LEVELS - 1;
+        let m = match ready(&MESHES, &(kind, part, l)) {
+            Some(m) => m,
+            None if self.made_here => return None,
+            None => {
+                self.made_here = true;
+                stock((kind, part, l));
+                ready(&MESHES, &(kind, part, l))?
+            }
+        };
+        let m = r.add_entity_mesh(&name(kind, part, l), &m);
+        self.have[kind][p][l] = Some(m);
+        Some(m)
     }
 }
 

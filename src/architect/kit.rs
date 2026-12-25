@@ -59,8 +59,18 @@ pub const M_HIGHWAY: u32 = 66;
 /// under the windows (3), bay width (2: 1.5, 3, 4.5, 6 m). An ao of 0 = the windows are blown out.
 pub const M_FACADE: u32 = 67;
 
+/// A house plant's leaf (greenery.rs; rooms.wgsl `leaf_face`). Uv: across it from edge to edge -1..1, along it 0..1.
+/// Layer: 0 veined, 1 fine veins from end to end, 2 banded.
+pub const M_LEAF: u32 = 70;
+
+/// An open flame (greenery.rs `flame`; entity.wgsl `flame_light`), see-through and drawn with the glass. Uv: across
+/// -1..1 and up 0..1. Colour: the roots of its width and height, its seed. Layer: 0 a candle's, 1 a wood fire's.
+pub const M_FLAME: u32 = 69;
+
 /// Signs, screens and lamps that shine by themselves. Layer: brightness (0 to 63), +64 = only after dark.
 pub const M_GLOW: u32 = 65;
+/// Its layer for a lampshade with the lamp on behind it: brightest where one looks through it at the bulb.
+pub const LAMPSHADE: u32 = 62;
 
 /// Materials that lie on the ground: the vertex shader biases their depth so they
 /// win the depth test against the terrain under them at every distance.
@@ -71,6 +81,9 @@ pub fn is_decal(m: u32) -> bool {
 // ------------------------------------------------------------------ mesh builder
 
 pub struct Kb {
+    /// What the shop windows made now show: 0 = anything, 1 clothes, 2 shelves of goods, 3 small things on a low stage,
+    /// 4 the tables of a café, 5 the hall of a house with its reception desk (entity.wgsl `glass_room` reads it from the blue of the glass).
+    pub show: u8,
     pub m: Mesh,
     /// What people walk on to reach the door: steps, porches, terraces (see `approach`).
     pub treads: Vec<Tread>,
@@ -110,7 +123,7 @@ pub fn srgb(c: [f32; 3]) -> Vec3 {
 
 impl Default for Kb {
     fn default() -> Self {
-        Kb { m: Mesh::default(), treads: vec![], signs: vec![], named: false, win: 1 }
+        Kb { m: Mesh::default(), treads: vec![], signs: vec![], named: false, show: 0, win: 1 }
     }
 }
 

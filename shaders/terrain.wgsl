@@ -1369,6 +1369,40 @@ fn ground_read(layer: i32, uv: vec2f, dx: vec2f, dy: vec2f) -> GroundRead {
     return r;
 }
 
+// Open turf from the air, weight `w`. `drift` is the broad unevenness known already (hummocks, moisture), about -1 to 1: tall
+// grass stands where it is low. `px` is the pixel's mean footprint in metres (its long axis alone, at a flat view, would wipe
+// out all that the short one still shows). Patches 11 m across go when a pixel covers 6 m, shrubs 5 m apart at 3 m, tussocks
+// 2.7 m apart at 1.6 m.
+struct Mosaic { tint: vec3f, slope: vec3f };
+fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32) -> Mosaic {
+    let pw = w * (1.0 - smoothstep(2.6, 6.0, px));
+    if (pw <= 0.0) { return Mosaic(vec3f(1.0), vec3f(0.0)); }
+    let p = vnoise3(wp, 3, 5u, 61u);
+    let edge = 0.06 + 0.04 * px;
+    let q = p.x * 0.85 - drift * 0.5;
+    let tall = smoothstep(-edge, edge, q - 0.10);
+    let grazed = smoothstep(-edge, edge, -q - 0.26);
+    var c = mix(vec3f(1.0), vec3f(0.64, 0.70, 0.60), tall) * mix(vec3f(1.0), vec3f(1.30, 1.16, 0.96), grazed);
+    // (the tall patch stands knee-high: its near rim is lit or shaded)
+    var g = p.yzw * (0.16 * tall * (1.0 - tall) * 4.0 * pw);
+    let sw = 1.0 - smoothstep(1.4, 3.2, px);
+    if (sw > 0.0) {
+        // low shrubs, in company: more of them in the tall grass, few on the grazed turf
+        let d = vnoise3(wp, 3, 4u, 67u);
+        let soft = 0.05 + 0.05 * px;
+        let shrub = smoothstep(-soft, soft, d.x - 0.44 + 0.14 * tall * p.x - 0.16 * grazed) * sw;
+        c *= mix(vec3f(1.0), vec3f(0.42, 0.50, 0.38), shrub);
+        g += d.yzw * (0.45 * shrub * w);
+    }
+    let tw = 1.0 - smoothstep(0.6, 1.6, px);
+    if (tw > 0.0) {
+        let t = vnoise3(wp, 3, 3u, 71u);
+        c *= 1.0 + 0.34 * tw * smoothstep(-0.35, 0.35, t.x) - 0.20 * tw;
+        g += t.yzw * (0.14 * tw * w);
+    }
+    return Mosaic(mix(vec3f(1.0), c, pw), g);
+}
+
 // One ground layer. `uvf` is in far-tile units (15.3 m). Loose ground (`soft` > 1: litter, turf, moss, soil, sand,
 // stones) is drawn at its real size near the camera and carries only a blurred drift of colour further out: a leaf
 // must never be drawn a metre long. Rock (`soft` = 1) looks alike at every size, so a face is built up of the same
@@ -1773,6 +1807,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (how much ground one pixel covers decides what can still be drawn, not the distance alone:
     // the tussocks stay for as long as they are wider than a couple of pixels, from above as well)
     let fpx = max(length(dpdx(i.rel)), length(dpdy(i.rel)));
+    let fpm = sqrt(fpx * min(length(dpdx(i.rel)), length(dpdy(i.rel))));
     let lump_fade = 1.0 - smoothstep(0.5, 1.25, fpx);
     // The land between the reach of the scans and the far mountains (8 m and 2 m lumps, for as long as a pixel can hold
     // them): borders between grass, stones and rock break up into tongues, islands and ledges, scrub into single
@@ -2754,6 +2789,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
         n = normalize(n - (dg - up * dot(dg, up)) * sward_far);
         let tv = clamp(sward * 0.75 + tuss * 0.6, -1.0, 1.0);
         m.albedo *= mix(vec3f(1.0), mix(vec3f(0.62, 0.70, 0.62), vec3f(1.30, 1.24, 1.02), tv * 0.5 + 0.5), sward_far * 0.85);
+        // From the air: a mosaic of tall and short grass with clear edges, and tussocks, rushes and knee-high shrubs dotted
+        // over it. A meadow with nothing between the tufts and the hummocks is green paint from 100 m up. (At most
+        // three noise lookups; a town's lawns stay nearly even.)
+        let aw = sward_far * (1.0 - 0.7 * tended.y) * smoothstep(45.0, 140.0, dist);
+        if (aw > 0.01) {
+            let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5);
+            m.albedo *= mo.tint;
+            let mg = rot * mo.slope;
+            n = normalize(n - (mg - up * dot(mg, up)));
+        }
     }
     // edges of moss cushions and stones: the step up from the floor catches light and shade
     if (close > 0.0 && proud > 0.0) {

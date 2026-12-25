@@ -208,7 +208,7 @@ pub fn step(e: &mut Engine, dt: f64) {
         let t0 = std::time::Instant::now();
         run(e, &mut m, dt.min(0.1) as f32);
         m.frame_ms = t0.elapsed().as_secs_f32() * 1000.0;
-        e.renderer.perf.cpu("sim traffic", m.frame_ms);
+        e.perf.cpu("sim traffic", m.frame_ms);
     }
     with(|s| {
         if !s.mgrs.contains_key(&b) {
@@ -248,17 +248,17 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
             };
             m.npc_prev.insert(x.id, (p, now));
             seen.insert(x.id);
-            obs.push(Obstacle { id: x.id, kind: ObstacleKind::Pedestrian, pos: p, vel: if vel.length() < 4.0 { vel } else { Vec2::ZERO }, half_len: 0.3, half_width: 0.3 });
+            obs.push(Obstacle { id: x.id, kind: ObstacleKind::Pedestrian, pos: p, vel: if vel.length() < 4.0 { vel } else { Vec2::ZERO }, half_len: 0.3, half_width: 0.3, heading: Vec2::ZERO });
         }
         m.npc_prev.retain(|k, _| seen.contains(k));
     }
     if player_on_foot(e, m) {
-        obs.push(Obstacle { id: 0, kind: ObstacleKind::Pedestrian, pos: focus, vel: Vec2::ZERO, half_len: 0.3, half_width: 0.35 });
+        obs.push(Obstacle { id: 0, kind: ObstacleKind::Pedestrian, pos: focus, vel: Vec2::ZERO, half_len: 0.3, half_width: 0.35, heading: Vec2::ZERO });
     }
     for v in e.vehicles.list.iter().filter(|v| !m.fleet_of.contains_key(&v.id)) {
         if let Some(p) = fleet::pose(e, v.id) {
             let vel = p.forward * p.speed;
-            obs.push(Obstacle { id: v.id, kind: ObstacleKind::Vehicle, pos: Vec2::new(p.position.x as f32, p.position.z as f32), vel: Vec2::new(vel.x as f32, vel.z as f32), half_len: v.lv.shape.half_len() as f32, half_width: v.lv.shape.half_width() as f32 });
+            obs.push(Obstacle { id: v.id, kind: ObstacleKind::Vehicle, pos: Vec2::new(p.position.x as f32, p.position.z as f32), vel: Vec2::new(vel.x as f32, vel.z as f32), half_len: v.lv.shape.half_len() as f32, half_width: v.lv.shape.half_width() as f32, heading: Vec2::new(p.forward.x as f32, p.forward.z as f32).normalize_or_zero() });
         }
     }
     m.sim.obstacles = obs;
@@ -507,9 +507,9 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
             }
         }
     }
-    e.renderer.perf.cpu("traffic: drivers", drive_ms);
+    e.perf.cpu("traffic: drivers", drive_ms);
     if bodies_ms > 0.0 {
-        e.renderer.perf.cpu("traffic: new bodies", bodies_ms);
+        e.perf.cpu("traffic: new bodies", bodies_ms);
     }
     // cars removed by the sim
     let alive: HashSet<CarId> = m.sim.cars.iter().map(|c| c.id).collect();
@@ -783,7 +783,7 @@ pub fn draw_far(e: &mut Engine, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<
     let t0 = std::time::Instant::now();
     draw_far_with(e, &mut m, b2r, center, ents);
     m.far_ms = t0.elapsed().as_secs_f32() * 1000.0;
-    e.renderer.perf.cpu("traffic far cars", m.far_ms);
+    e.perf.cpu("traffic far cars", m.far_ms);
     with(|s| {
         if !s.mgrs.contains_key(&b) {
             s.mgrs.insert(b, m);
@@ -792,8 +792,10 @@ pub fn draw_far(e: &mut Engine, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<
 }
 
 const FAR_CELL: f32 = 2.0;
-/// Most ground heights looked up in a frame: two thousand at once are a frame that takes too long.
-const FRESH_HEIGHTS: usize = 200;
+/// Ground heights are looked up this many at a time, until they have taken `HEIGHTS_MS` in a frame: where the ground has
+/// many edits one can take half a millisecond, and a street's worth of cars comes at once.
+const FRESH_HEIGHTS: usize = 32;
+const HEIGHTS_MS: f32 = 1.0;
 
 /// A car without a body of its own, ready to be drawn.
 struct FarCar {
@@ -888,23 +890,30 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
         cars.extend(done);
         asks.extend(ask);
     }
-    let mut fresh = FRESH_HEIGHTS;
-    for (ci, p, heading) in asks {
-        let c = &m.sim.cars[ci];
-        let cell = cell_of(c, p);
-        let y = match m.far_heights.get(&cell) {
-            Some(y) => *y,
-            // (on the lane as the network has it until its turn comes)
-            None if fresh == 0 => c.y,
-            None => {
-                fresh -= 1;
-                let y = crate::vehicle::decks::from_height(c.y as f64 + 1.0, || ground(cell.0 as f64 * FAR_CELL as f64, cell.1 as f64 * FAR_CELL as f64) as f32);
-                m.far_heights.insert(cell, y);
-                y
-            }
+    let t0 = std::time::Instant::now();
+    for part in asks.chunks(FRESH_HEIGHTS) {
+        // (on the lane as the network has it until its turn comes)
+        let late = t0.elapsed().as_secs_f32() * 1000.0 > HEIGHTS_MS;
+        let ys: Vec<Option<f32>> = if late {
+            vec![None; part.len()]
+        } else {
+            use rayon::prelude::*;
+            let height = |&(ci, p, _): &(usize, Vec2, Vec2)| {
+                let c = &m.sim.cars[ci];
+                let cell = cell_of(c, p);
+                crate::vehicle::decks::from_height(c.y as f64 + 1.0, || ground(cell.0 as f64 * FAR_CELL as f64, cell.1 as f64 * FAR_CELL as f64) as f32)
+            };
+            crate::engine::frame_pool().install(|| part.par_iter().map(|a| Some(height(a))).collect())
         };
-        cars.push(place(c, p, heading, y));
+        for (&(ci, p, heading), y) in part.iter().zip(ys) {
+            let c = &m.sim.cars[ci];
+            if let Some(y) = y {
+                m.far_heights.insert(cell_of(c, p), y);
+            }
+            cars.push(place(c, p, heading, y.unwrap_or(c.y)));
+        }
     }
+    e.perf.cpu("far cars: heights", t0.elapsed().as_secs_f32() * 1000.0);
     let n = cars.len();
     let mut shared = models::Shared::now(&e.renderer);
     let under = models::Shade::now(&mut e.renderer);

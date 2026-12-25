@@ -137,6 +137,16 @@ neighbouring terrain is evaluated and nothing depends on the tile, so tiles agre
 
 The far canopy is painted from the forest density alone; it does not know single gaps.
 
+**Fields.** Grain stands in patches of different height and tone, laid flat in places by wind and rain (`crop_stand` in
+`shaders/grass.wgsl`), with the sprayer's two wheel tracks open every 12 m, and wild grass grows up to the edge.
+
+**Meadows from the air** (`meadow_mosaic` in `shaders/terrain.wgsl`). Past the reach of the blades, open wild grass is
+painted as a mosaic: patches of tall and of grazed grass about 11 m across with clear edges, low shrubs 5 m apart that
+keep company in the tall grass, and tussocks 2.7 m apart, each with its own light and shade. Each fades out when a pixel
+covers too much ground, judged by the pixel's mean footprint and not by its long side: at a flat view the long side alone
+would wipe out what the short side still shows. Mown lawns and town grass get less than a third of it. Cost: at most three noise lookups for
+a pixel of open grass farther than 45 m.
+
 ## Tiles and streaming
 
 Vegetation is generated in tiles that lie on the six faces of the planet's cube-sphere: tree tiles are about
@@ -159,7 +169,9 @@ Each tree has four levels:
 | LOD 3 | a single camera-facing billboard | 2 triangles | to `tree_distance` |
 
 The impostor picks the atlas view closest to the direction you are looking from, and uses the stored normals and
-depth so that it is lit and shadowed like the real tree. Ground cover has simpler levels and is drawn to
+depth so that it is lit and shadowed like the real tree. Two views are never blended evenly, which would blur both: each tuft of leaves shows one or
+the other (`imp_pick`). Sky shows between the outer sprays (`imp_lace`), and the boughs have tufted edges and dark
+clefts (`imp_boughs`), because single leaves are finer than the atlas's texels. Ground cover has simpler levels and is drawn to
 `ground_distance`.
 
 ## Cross-fading between levels

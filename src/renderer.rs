@@ -346,7 +346,7 @@ pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool 
     let m = flags & 255;
     let layer = (flags >> 20) & 255;
     match m {
-        60 => true,
+        60 | crate::architect::kit::M_FLAME => true,
         41 => layer == 255,
         crate::pbr::M_PBR => {
             mats.get(pbr_index(flags)).is_some_and(|g| g.tex2[1] & crate::pbr::F_BLEND != 0)
@@ -477,6 +477,7 @@ fn draw_args(pass: &mut wgpu::RenderPass, args: &wgpu::Buffer, first: u32, count
     }
 }
 
+#[derive(Clone)]
 pub struct FrameData<'a> {
     pub globals: Globals,
     pub main_vp: Mat4,
@@ -534,6 +535,13 @@ pub struct FrameData<'a> {
     /// (see `Terrain::cull_shadow_casters`).
     pub shadow_node_counts: [u32; 4],
     pub shadow_node_first: [u32; 4],
+}
+
+impl FrameData<'_> {
+    /// The same moment drawn again: nothing has moved, and the axes are those of the last frame.
+    fn once_more(&self) -> Self {
+        Self { movers: &[], rebase: None, reanchored: false, ..self.clone() }
+    }
 }
 
 /// What an HDR window needs (hdr.rs): its encoding, `Globals::hdr`, and the HUD pipeline for its format (the final
@@ -773,6 +781,10 @@ pub struct Renderer {
     // entities
     /// every entity mesh, sub-allocated in one vertex and one index buffer (src/ent_draw.rs)
     ent_arena: crate::ent_draw::MeshArena,
+    /// a mesh that goes to the graphics card in pieces (`post_entity_mesh`)
+    posted: Option<(String, std::sync::Arc<Mesh>, crate::ent_draw::Unfinished)>,
+    /// a piece of it went this frame
+    posted_now: bool,
     /// hardware ray tracing (raytrace.rs), when the GPU has ray queries
     rt: Option<crate::raytrace::Rt>,
     /// the leaf colour array, bound with the globals for ray tracing (leaf cut-outs)
@@ -2333,6 +2345,8 @@ impl Renderer {
             dlss: crate::dlss::Dlss::new(&gpu.device, &gpu.adapter),
             dlss_size: None,
             pending_resize: false,
+            posted: None,
+            posted_now: false,
             ent_pbr: HashMap::new(),
             ent_glass: HashMap::new(),
             ent_glass_mats: 0,
@@ -2928,21 +2942,68 @@ impl Renderer {
         let t = crate::perf::Stopwatch::new();
         let r = self.put_entity_mesh(name, mesh).unwrap_or(MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 });
         self.note_mesh_add(t.ms());
+        self.perf.cpu("mesh sent", t.ms());
         r
     }
 
     fn put_entity_mesh(&mut self, name: &str, mesh: &Mesh) -> Option<MeshRange> {
         let grows = self.ent_arena.grows;
+        let t = crate::perf::Stopwatch::new();
         let added = self.ent_arena.add(&self.device, &self.queue, mesh);
         if self.ent_arena.grows != grows {
             self.arena_moved();
+            self.perf.cpu("mesh room grown", t.ms());
         }
-        let Some(mut r) = added else {
+        let Some(r) = added else {
             if !mesh.indices.is_empty() {
                 log::warn!("entity mesh '{name}' not added: the GPU's largest buffer is full");
             }
             return None;
         };
+        Some(self.name_mesh(name, r))
+    }
+
+    /// Send a big mesh to the graphics card in pieces, one a frame: 100,000 triangles at once hold a frame up for 5 to
+    /// 17 ms. Its range once all of it is there; ask again until then. One mesh is on its way at a time, and it is
+    /// finished first whoever asks: later calls find it in `ent_meshes`.
+    pub fn post_entity_mesh(&mut self, name: &str, mesh: &std::sync::Arc<Mesh>) -> Option<MeshRange> {
+        const PIECE: usize = 512 << 10;
+        if let Some(r) = self.ent_meshes.get(name) {
+            return Some(*r);
+        }
+        if std::mem::replace(&mut self.posted_now, true) {
+            return None;
+        }
+        let t = crate::perf::Stopwatch::new();
+        let (n, m, mut p) = match self.posted.take() {
+            Some(p) => p,
+            None => {
+                let grows = self.ent_arena.grows;
+                let p = self.ent_arena.begin(&self.device, &self.queue, mesh);
+                if self.ent_arena.grows != grows {
+                    self.arena_moved();
+                    self.perf.cpu("mesh room grown", t.ms());
+                }
+                (name.to_string(), mesh.clone(), p?)
+            }
+        };
+        let done = self.ent_arena.go_on(&self.queue, &mut p, &m, PIECE);
+        self.perf.cpu("mesh sent", t.ms());
+        let Some(r) = done else {
+            self.posted = Some((n, m, p));
+            return None;
+        };
+        if self.ent_meshes.contains_key(&n) {
+            // (a picture could not wait and sent it whole meanwhile)
+            self.ent_arena.free(r);
+            return None;
+        }
+        let r = self.name_mesh(&n, r);
+        self.note_mesh_add(t.ms());
+        (n == name).then_some(r)
+    }
+
+    fn name_mesh(&mut self, name: &str, mut r: MeshRange) -> MeshRange {
         // Skinned (anim.rs, "<mesh>#anim<id>") and soft-body (vehicle:<id>) meshes are rewritten every frame and can
         // reach past their first pose: no bound, so they are always drawn and never culled.
         if name.contains("#anim") || name.starts_with("vehicle:") {
@@ -2952,7 +3013,7 @@ impl Renderer {
         self.ent_pbr.remove(&(r.first_index, r.base_vertex));
         self.ent_glass.remove(&(r.first_index, r.base_vertex));
         self.ent_meshes.insert(name.to_string(), r);
-        Some(r)
+        r
     }
 
     /// Bounds (min, max) of an entity mesh in its own frame, from the arena's CPU copy (Studio picking).
@@ -3291,6 +3352,7 @@ impl Renderer {
 
     /// Render a frame into `out`, a texture of `out_format` (SDR; see `render_window`).
     pub fn render(&mut self, f: &FrameData, out: &wgpu::TextureView) {
+        self.posted_now = false;
         // the cloud shadow map at the size this frame asks for (0: off)
         if self.cloud.ensure(&self.device, &self.queue, f.globals.cshadow[2] as u32) {
             self.rebuild_scene_groups();
@@ -4818,10 +4880,20 @@ impl Renderer {
         let view = tex.create_view(&Default::default());
         // Converge the temporal passes on a still frame.
         self.force_adapt = 0.4;
-        for _ in 0..self.capture_frames.max(1) {
-            self.render(f, &view);
+        if let Some(rt) = self.rt.as_mut() {
+            rt.whole = true;
+        }
+        self.render(f, &view);
+        // (from the second time on nothing has moved since the last one. Told again and again that a car has just driven
+        // a metre, the smoothing looks for it a metre away each time and the car comes out ragged)
+        let still = f.once_more();
+        for _ in 1..self.capture_frames {
+            self.render(&still, &view);
         }
         self.force_adapt = 0.0;
+        if let Some(rt) = self.rt.as_mut() {
+            rt.whole = false;
+        }
         self.read_texture(&tex)
     }
 

@@ -346,10 +346,13 @@ numbers (`src/vehicle/procedural.rs`). The same cars are the traffic.
 edges (`procedural/sheet.rs`, `coach.rs`; the town bus and that of the 1950s in `citybus.rs`, the car and the delivery van of 1930 in `vintage.rs`), a cabin (`fitout.rs`), wheels with tread, lettering and brake discs
 (`rims.rs`). It has a material of its own (id 68, `car_surface` in `shaders/entity.wgsl`): paint with flakes under a
 clear coat, moulded plastic, rubber, chrome, glass, number plates (each car its own), and road dirt.
+Without ray tracing, what a smooth surface mirrors below the horizon is the lit ground and a dark skyline
+(`ground_mirror` in `shaders/lighting.wgsl`), so a flank shows the dark line real paint has.
 
 - **Whole cars share meshes** (`procedural/models.rs`): a body and a wheel per kind in four levels of detail (about
   100,000 triangles up to 13 m, where you see into the cabin, 21,000 up to 34 m, 8,000 up to 85 m, 1,300 beyond),
-  painted per instance and made in the background when first wanted.
+  painted per instance and made in the background when first wanted. Near models go to the
+  graphics card in pieces of 512 KB, one a frame (`Renderer::post_entity_mesh`); a simpler one stands in until then.
 - **A bent car gets a mesh of its own** once its metal is bent by 2 cm or more, a tyre is flat or a lamp or pane is gone.
   Every vertex blends the movements of the eight nearest nodes (`src/vehicle/bend.rs`), so dents are smooth; crushed
   steel folds, its paint cracks to primer and bare metal, a bumper's to black plastic. Where a bumper has come off you
