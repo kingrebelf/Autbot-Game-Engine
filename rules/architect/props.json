@@ -76,7 +76,6 @@
     {"id": "newsstand_50s", "kind": "newsstand", "years": [1920, 1975], "regions": ["north_america"], "file": "1950s Props/Shop and Counter/Newsstand/newsstand.glb", "turn": 180, "tris": 14000},
     {"id": "peanut_cart", "kind": "peanut_cart", "years": [1895, 1965], "regions": ["north_america"], "file": "1950s Props/Shop and Counter/Peanut Cart/extra_peanut_cart.glb", "turn": 180},
     {"id": "pram_50s", "kind": "pram", "years": [1900, 1965], "regions": ["western_europe", "north_america"], "file": "1950s Props/Luggage and Carts/Pram/pram.glb"},
-    {"id": "gumball_machine", "kind": "gum_machine", "years": [1910, 1972], "regions": ["north_america"], "file": "1950s Props/Arcade and Vending/Gumball Machine/gum_machine.glb", "turn": 180},
     {"id": "step_ladder", "kind": "ladder", "years": [1880, 2000], "file": "1950s Props/Small Props/Ladder/extra_ladder.glb"},
 
     {"id": "amphorae", "kind": "amphorae", "years": [-1500, 650], "regions": ["mediterranean", "middle_east", "western_europe"], "item": "amphora_rack", "size": [1.4, 1.7, 0.4]},
@@ -162,7 +161,6 @@
     {"kind": "newsstand", "spot": "kerb", "every_m": 520, "urban": true, "chance": 0.7},
     {"kind": "peanut_cart", "spot": "kerb", "every_m": 700, "urban": true, "chance": 0.6},
     {"kind": "peanut_cart", "spot": "square", "chance": 0.6},
-    {"kind": "gum_machine", "spot": "front", "trades": ["toy_shop", "pharmacy", "newsagent", "takeaway"], "chance": 0.6},
     {"kind": "pram", "spot": "front", "categories": ["residential"], "max_floors": 4, "chance": 0.03},
     {"kind": "cafe_table", "spot": "front", "trades": ["cafe", "takeaway", "wine_shop"], "buildings": ["restaurant", "pub"], "from_year": 1850, "chance": 0.7, "count": [1, 3]},
     {"kind": "garden_table", "spot": "yard", "buildings": ["suburban_house", "bungalow", "townhouse_modern", "luxury_villa", "eco_house"], "wealth": ["middle", "affluent", "elite"], "chance": 0.3},
