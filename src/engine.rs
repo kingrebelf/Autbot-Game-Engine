@@ -4560,6 +4560,9 @@ impl Engine {
                         next.set_checked(k, v.clone())?;
                     }
                 }
+                if let Some(on) = p.get("city_life") {
+                    self.city_life.off = *on == json!(false) || *on == json!(0);
+                }
                 self.settings = next;
                 self.apply_settings_change(&old);
                 Ok(serde_json::to_value(&self.settings).unwrap())

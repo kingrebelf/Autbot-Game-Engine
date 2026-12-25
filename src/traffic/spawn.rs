@@ -392,7 +392,13 @@ pub fn fill_new(sim: &mut TrafficSim, net: &mut RoadNetwork) {
     if sim.to_fill.is_empty() && sim.to_park.is_empty() || !sim.cfg.respawn {
         return;
     }
+    let t0 = std::time::Instant::now();
+    let most = sim.fill_ms;
+    let late = move || t0.elapsed().as_secs_f32() * 1000.0 > most;
     for _ in 0..FILL_LANES {
+        if late() {
+            break;
+        }
         let Some(l) = sim.to_fill.pop() else { break };
         if sim.cars.len() >= sim.cfg.max_cars * 2 || sim.occ.get(&Seg::Lane(l)).is_some_and(|v| !v.is_empty()) {
             continue;
@@ -401,6 +407,9 @@ pub fn fill_new(sim: &mut TrafficSim, net: &mut RoadNetwork) {
         fill_lane(sim, net, l, want);
     }
     for _ in 0..FILL_LANES * 2 {
+        if late() {
+            break;
+        }
         let Some(sp) = sim.to_park.pop() else { break };
         if sim.rand() < parked_share(sim, net, sp) && sim.cars.len() < sim.cfg.max_cars * 2 {
             add_parked(sim, net, sp);

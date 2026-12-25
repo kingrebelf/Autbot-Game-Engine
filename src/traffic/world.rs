@@ -68,7 +68,7 @@ pub struct Manager {
     cam_placed: bool,
     last_player: Option<DVec3>,
     /// ground heights for the far cars, every 2 m, filled as they are needed (key: what the ground was built from)
-    far_heights: HashMap<(i32, i32, i32), f32>,
+    far_heights: rustc_hash::FxHashMap<(i32, i32, i32), f32>,
     far_key: usize,
     pub far_ms: f32,
     /// the network the bus stops were looked up for
@@ -136,6 +136,7 @@ pub fn start(e: &mut Engine, cfg: TrafficConfig) -> Result<Stats, String> {
     let n = sim.cars.len();
     sim.stats.cars = n;
     sim.recover = true;
+    sim.fill_ms = 1.5;
     let st = sim.stats.clone();
     let b = body(e);
     with(|s| {
@@ -152,7 +153,7 @@ pub fn start(e: &mut Engine, cfg: TrafficConfig) -> Result<Stats, String> {
             stall: HashMap::new(),
             cam_placed: true,
             last_player: None,
-            far_heights: HashMap::new(),
+            far_heights: Default::default(),
             far_key: 0,
             far_ms: 0.0,
             stops_for: None,
@@ -174,6 +175,13 @@ pub fn stop(e: &mut Engine) -> usize {
         net.occupancy.retain(|_, v| *v & TRAFFIC_TAG == 0);
     });
     n
+}
+
+/// Stop it, and do not start what a scene brought.
+pub fn forget(e: &mut Engine) {
+    let b = body(e);
+    with(|s| s.pending.remove(&b));
+    stop(e);
 }
 
 fn level_name(l: Level) -> &'static str {
@@ -209,6 +217,9 @@ pub fn step(e: &mut Engine, dt: f64) {
     });
 }
 
+/// Time a frame has for the bodies of cars that come near (one is always made).
+const BODIES_MS: f32 = 1.0;
+
 enum Cmd {
     Spawn { car: CarId, kind: BodyKind, x: f64, z: f64, yaw: f64, v: f32, paint: [f32; 3], path: Option<VehPath> },
     Remove(u32),
@@ -229,7 +240,7 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
         let home = e.cosmos.home;
         let bname = body(e);
         let mut seen = HashSet::new();
-        for x in c.entities.iter().filter(|x| e.nav.agents.contains_key(&x.id) && (if x.body.is_empty() { fb == home } else { x.body == bname })) {
+        for x in e.nav.agents.keys().filter_map(|id| c.entity(*id)).filter(|x| if x.body.is_empty() { fb == home } else { x.body == bname }) {
             let p = Vec2::new(x.position[0], x.position[2]);
             let vel = match m.npc_prev.get(&x.id) {
                 Some((q, t)) if now > *t => (p - *q) / (now - t) as f32,
@@ -350,6 +361,7 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
     let player_car = e.vehicles.driving.filter(|d| !m.fleet_of.contains_key(d)).and_then(|d| fleet::pose(e, d));
     let mut player_viol = vec![];
     let sim_t0 = now - dt as f64;
+    let mut drive_ms = 0.0;
     let glue_pre = tg.elapsed().as_secs_f32() * 1000.0;
     // the bus stops, again when the network has changed
     let places = (m.stops_for != Some(m.sim.index.signature)).then(|| crate::architect::agent::features_of("bus_stop"));
@@ -379,7 +391,9 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
                 sync_external(sim, net, i, seg, s, p.speed.max(0.0) as f32);
             }
         }
+        let t0 = std::time::Instant::now();
         sim.step(net, dt);
+        drive_ms = t0.elapsed().as_secs_f32() * 1000.0;
         // bodies near the camera
         let r = sim.cfg.materialize_radius;
         let mut cand: Vec<(f32, usize)> = sim.cars.iter().enumerate().filter_map(|(i, c)| c.pos.map(|p| (p.distance(focus), i))).filter(|(d, _)| *d < r).collect();
@@ -454,6 +468,7 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
         m.sim.violation(v);
     }
     // apply to the engine
+    let mut bodies_ms = 0.0;
     for cmd in cmds {
         match cmd {
             Cmd::Remove(fid) => {
@@ -462,7 +477,12 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
             Cmd::Path(fid, path) => {
                 let _ = fleet::set_path(e, fid, path, None);
             }
+            // (a body takes a while to make: the others get theirs in the next frames)
+            Cmd::Spawn { car, .. } if bodies_ms > BODIES_MS => {
+                m.paths.remove(&car);
+            }
             Cmd::Spawn { car, kind, x, z, yaw, v, paint, path } => {
+                let t0 = std::time::Instant::now();
                 let sp = TrafficSpawn { kind: CarKind::Procedural(kind.name().into()), x, z, yaw_deg: yaw, level: Some(Level::Light), pin: false, path, target_speed: v as f64, paint: Some(paint), name: Some(format!("traffic:{car}")) };
                 match fleet::spawn(e, &sp) {
                     Ok(fid) => {
@@ -483,8 +503,13 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
                         m.paths.remove(&car);
                     }
                 }
+                bodies_ms += t0.elapsed().as_secs_f32() * 1000.0;
             }
         }
+    }
+    e.renderer.perf.cpu("traffic: drivers", drive_ms);
+    if bodies_ms > 0.0 {
+        e.renderer.perf.cpu("traffic: new bodies", bodies_ms);
     }
     // cars removed by the sim
     let alive: HashSet<CarId> = m.sim.cars.iter().map(|c| c.id).collect();
@@ -759,6 +784,8 @@ pub fn draw_far(e: &mut Engine, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<
 }
 
 const FAR_CELL: f32 = 2.0;
+/// Most ground heights looked up in a frame: two thousand at once are a frame that takes too long.
+const FRESH_HEIGHTS: usize = 200;
 /// Within this many metres a parked car is drawn with the whole model.
 const NEAR_MODEL: f32 = 45.0;
 
@@ -796,30 +823,15 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
     let blink = (e.time % vl::BLINK_PERIOD) < vl::BLINK_PERIOD * 0.5;
     let r2 = radius * radius;
     let c2 = Vec2::new(cam.x as f32, cam.z as f32);
-    let poses: Vec<Option<(Vec2, Vec2)>> = crate::roadnet::tools::with_network(e, |net| m.sim.cars.iter().map(|c| if c.fleet.is_some() || c.remove || c.pos.is_none() { None } else { m.sim.drawn_pose(net, c).map(|(p, h)| (Vec2::new(p.x, p.z), h)) }).collect()).unwrap_or_default();
-    let mut n = 0;
-    for (ci, c) in m.sim.cars.iter().enumerate() {
-        if c.fleet.is_some() || c.remove {
-            continue;
-        }
-        let Some(p) = c.pos else { continue };
-        let (p, heading) = poses.get(ci).copied().flatten().unwrap_or((p, c.heading));
-        if p.distance_squared(c2) > r2 {
-            continue;
-        }
-        let Some(mesh) = meshes[match c.body {
-            BodyKind::Sedan => 0,
-            BodyKind::Hatch => 1,
-            BodyKind::Van => 2,
-            BodyKind::Bus => 3,
-        }][(p.distance_squared(c2) < NEAR_MODEL * NEAR_MODEL) as usize] else {
-            continue;
-        };
-        // (cars on a bridge and under it are at the same spot, one storey of 5 m or more apart)
-        let cell = ((p.x / FAR_CELL).round() as i32, (p.y / FAR_CELL).round() as i32, (c.y / 4.0).round() as i32);
-        let y = *m.far_heights.entry(cell).or_insert_with(|| {
-            crate::vehicle::decks::from_height(c.y as f64 + 1.0, || ground(cell.0 as f64 * FAR_CELL as f64, cell.1 as f64 * FAR_CELL as f64) as f32)
-        });
+    let kind = |c: &Car, p: Vec2| meshes[match c.body {
+        BodyKind::Sedan => 0,
+        BodyKind::Hatch => 1,
+        BodyKind::Van => 2,
+        BodyKind::Bus => 3,
+    }][(p.distance_squared(c2) < NEAR_MODEL * NEAR_MODEL) as usize];
+    // (cars on a bridge and under it are at the same spot, one storey of 5 m or more apart)
+    let cell_of = |c: &Car, p: Vec2| ((p.x / FAR_CELL).round() as i32, (p.y / FAR_CELL).round() as i32, (c.y / 4.0).round() as i32);
+    let draw = |c: &Car, mesh, p: Vec2, heading: Vec2, y: f32| -> EntityDraw {
         let pos = DVec3::new(p.x as f64, y as f64, p.y as f64);
         let wp = site.to_body(pos);
         let rel = b2r * wp + center;
@@ -845,11 +857,67 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
                 mask |= 1 << vl::F_SIGNAL_R;
             }
         }
-        ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [c.paint[0], c.paint[1], c.paint[2], 1.0], params: [0.0, 0.0, 0.0, mask as f32], shade: [0.0; 4] } });
-        if let Some(d) = ents.last() {
-            e.movers.track(crate::movers::Key::Traffic(c.id), d, b2r, center);
+        EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [c.paint[0], c.paint[1], c.paint[2], 1.0], params: [0.0, 0.0, 0.0, mask as f32], shade: [0.0; 4] } }
+    };
+    // Each part of the cars gives its draws, and the cars whose ground is not known yet: thousands of parked cars stand
+    // round a big city's streets, and one core took over a millisecond for them.
+    let (sim, heights): (&TrafficSim, _) = (&m.sim, &m.far_heights);
+    let moves = |c: &Car| (!matches!(c.state, CarState::Parked { .. })).then_some(c.id);
+    let some = |net: Option<&RoadNetwork>, cars: &[Car], first: usize| {
+        let (mut done, mut ask) = (vec![], vec![]);
+        // (parked cars stand still: only the others are followed from frame to frame)
+        for (k, c) in cars.iter().enumerate().filter(|(_, c)| c.fleet.is_none() && !c.remove) {
+            let Some(p) = c.pos.filter(|p| p.distance_squared(c2) < (radius + 60.0).powi(2)) else { continue };
+            let (p, heading) = net.and_then(|net| sim.drawn_pose(net, c)).map_or((p, c.heading), |(p, h)| (Vec2::new(p.x, p.z), h));
+            if p.distance_squared(c2) > r2 {
+                continue;
+            }
+            let Some(mesh) = kind(c, p) else { continue };
+            match heights.get(&cell_of(c, p)) {
+                Some(y) => done.push((draw(c, mesh, p, heading, *y), moves(c))),
+                None => ask.push((first + k, mesh, p, heading)),
+            }
         }
-        n += 1;
+        (done, ask)
+    };
+    const PART: usize = 128;
+    let all = |net: Option<&RoadNetwork>| -> Vec<_> {
+        use rayon::prelude::*;
+        crate::engine::frame_pool().install(|| sim.cars.par_chunks(PART).enumerate().map(|(i, cars)| some(net, cars, i * PART)).collect())
+    };
+    let parts = crate::roadnet::tools::with_network(e, |net| all(Some(net))).unwrap_or_else(|| all(None));
+    let before = ents.len();
+    let mut asks = vec![];
+    for (done, ask) in parts {
+        for (d, moving) in done {
+            if let Some(id) = moving {
+                e.movers.track(crate::movers::Key::Traffic(id), &d, b2r, center);
+            }
+            ents.push(d);
+        }
+        asks.extend(ask);
     }
+    let mut fresh = FRESH_HEIGHTS;
+    for (ci, mesh, p, heading) in asks {
+        let c = &m.sim.cars[ci];
+        let cell = cell_of(c, p);
+        let y = match m.far_heights.get(&cell) {
+            Some(y) => *y,
+            // (on the lane as the network has it until its turn comes)
+            None if fresh == 0 => c.y,
+            None => {
+                fresh -= 1;
+                let y = crate::vehicle::decks::from_height(c.y as f64 + 1.0, || ground(cell.0 as f64 * FAR_CELL as f64, cell.1 as f64 * FAR_CELL as f64) as f32);
+                m.far_heights.insert(cell, y);
+                y
+            }
+        };
+        let d = draw(c, mesh, p, heading, y);
+        if let Some(id) = moves(c) {
+            e.movers.track(crate::movers::Key::Traffic(id), &d, b2r, center);
+        }
+        ents.push(d);
+    }
+    let n = ents.len() - before;
     m.sim.stats.far_drawn = n;
 }

@@ -9,6 +9,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   walls meeting in a razor-sharp line.
 - Church and castle buttresses stand on a footing that reaches the ground on a slope; they used to float over it.
 
+### Crowds and traffic cost less
+- People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
+  more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
+  looked at a few people at a time, and the clothes of someone new are prepared before they come into view. The streets
+  are as busy as before.
+- What happens to a city four times a second (events, who notices them, pavements, who comes into view) no longer falls
+  into one frame, and street sound looks up the ground once instead of thousands of times a second.
+- A car that comes near takes half the time to make, and the memory for a crowd's bodies is set aside when people move in
+  instead of growing in the middle of a walk.
+- Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
+  another scene is loaded.
+
 ### Old streets closer to the real thing
 - Thatch is a thick, soft coat that rolls over at the eaves and carries a saddle of straw on the ridge; it is straw-coloured
   whatever the other roofs of the street are.

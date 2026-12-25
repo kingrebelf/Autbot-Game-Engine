@@ -513,6 +513,9 @@ pub struct RoadNetwork {
     #[serde(with = "occupancy_ser")]
     pub occupancy: HashMap<SpaceId, u64>,
     pub next_closure: u32,
+    /// another number after every change of its roads, junctions or parking spaces (0: not known)
+    #[serde(skip)]
+    pub revision: u64,
 }
 
 mod occupancy_ser {
@@ -555,6 +558,12 @@ pub struct Stats {
 // ------------------------------------------------------------------ queries for traffic
 
 impl RoadNetwork {
+    /// Roads, junctions or parking spaces have changed.
+    pub fn touched(&mut self) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.revision = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub fn road(&self, id: RoadId) -> Option<&Road> {
         self.roads.get(id.0 as usize).and_then(|r| r.as_ref())
     }

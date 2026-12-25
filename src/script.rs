@@ -33,7 +33,7 @@ pub struct ScriptCtx {
     /// NPC requests from scripts (npc_goto, npc_wander...), carried out after the scripts run.
     pub nav_requests: Vec<(String, serde_json::Value)>,
     /// Each NPC's state (idle, planning, moving, waiting, arrived, failed), refreshed every frame.
-    pub nav_status: HashMap<u32, String>,
+    pub nav_status: HashMap<u32, &'static str>,
     /// Roads, buildings and places on the body the player is on (for find_path).
     pub nav_world: Option<Arc<crate::nav::NavWorld>>,
     /// Destruction requests from scripts (damage_tree, fell_tree, clear_trees), carried out after the scripts run.
@@ -222,6 +222,11 @@ fn finite(v: [f64; 3]) -> bool {
 }
 
 impl ScriptCtx {
+    /// An entity by its id.
+    pub fn entity(&self, id: u32) -> Option<&Entity> {
+        self.find(id as i64).map(|i| &self.entities[i])
+    }
+
     /// Index of an entity. Scripts ask for the same few again and again, so the last place is remembered; entities
     /// removed before it shift it back a little, which is looked at next.
     pub fn find(&self, id: i64) -> Option<usize> {
@@ -237,7 +242,8 @@ impl ScriptCtx {
                 return Some(i);
             }
         }
-        let i = self.entities.iter().position(|e| e.id == id)?;
+        // (the newest are at the end, and they are the ones not asked for yet)
+        let i = self.entities.iter().rposition(|e| e.id == id)?;
         if hints.len() > self.entities.len() * 2 + 1024 {
             hints.clear();
         }
@@ -583,7 +589,7 @@ impl Scripts {
             { let mut c = c.borrow_mut(); let c = &mut *c; ScriptCtx::ask(&mut c.nav_requests, &mut c.logs, "behave", serde_json::json!({"id": id, "stop": true})); }
         });
         let c = ctx.clone();
-        r.register_fn("npc_state", move |id: i64| -> String { c.borrow().nav_status.get(&(id as u32)).cloned().unwrap_or_default() });
+        r.register_fn("npc_state", move |id: i64| -> String { c.borrow().nav_status.get(&(id as u32)).copied().unwrap_or_default().to_string() });
         let c = ctx.clone();
         r.register_fn("find_path", move |x0: f64, z0: f64, x1: f64, z1: f64| -> Array {
             let c = c.borrow();
