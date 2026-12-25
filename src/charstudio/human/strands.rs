@@ -237,17 +237,18 @@ fn coils(s: &mut Sheet, x0: usize, y0: usize, size: usize, seed: u64, n: usize) 
 pub fn atlas() -> image::RgbaImage {
     let mut s = Sheet { px: vec![[0.0; 4]; W * H] };
     let q = H / 4;
+    // (the hairs of a ribbon do not all start at once: a straight row of roots would show as the ribbon's cut end)
     for k in 0..4 {
-        lock(&mut s, k * COL, COL, 0, H, 11 + k as u64, &Lock { n: 210, half: [0.8, 1.5], bundles: 7, gather: 0.45, waves: 0.0, swing: 0.0, short: 0.45, late: 0.0 });
+        lock(&mut s, k * COL, COL, 0, H, 11 + k as u64, &Lock { n: 210, half: [0.8, 1.5], bundles: 7, gather: 0.45, waves: 0.0, swing: 0.0, short: 0.45, late: 0.07 });
     }
     for k in 0..3 {
-        lock(&mut s, (4 + k) * COL, COL, 0, H, 31 + k as u64, &Lock { n: 80, half: [0.7, 1.4], bundles: 6, gather: 0.75, waves: 0.0, swing: 0.0, short: 0.6, late: 0.02 });
+        lock(&mut s, (4 + k) * COL, COL, 0, H, 31 + k as u64, &Lock { n: 80, half: [0.7, 1.4], bundles: 6, gather: 0.75, waves: 0.0, swing: 0.0, short: 0.6, late: 0.09 });
     }
     for k in 0..2 {
         lock(&mut s, 7 * COL, COL, k * H / 2, H / 2, 41 + k as u64, &Lock { n: 11, half: [0.8, 1.2], bundles: 5, gather: 0.3, waves: 0.6, swing: 4.0, short: 0.7, late: 0.1 });
     }
     for k in 0..2 {
-        lock(&mut s, (9 + k) * COL, COL, 0, H, 51 + k as u64, &Lock { n: 150, half: [0.8, 1.5], bundles: 5, gather: 0.6, waves: 3.5, swing: 9.0, short: 0.4, late: 0.0 });
+        lock(&mut s, (9 + k) * COL, COL, 0, H, 51 + k as u64, &Lock { n: 150, half: [0.8, 1.5], bundles: 5, gather: 0.6, waves: 3.5, swing: 9.0, short: 0.4, late: 0.06 });
     }
     lock(&mut s, 11 * COL, COL, 0, H, 61, &Lock { n: 14, half: [0.8, 1.2], bundles: 5, gather: 0.3, waves: 4.0, swing: 11.0, short: 0.6, late: 0.1 });
     // cropped hair: each hair with its own root, so that a small card is a patch of them
