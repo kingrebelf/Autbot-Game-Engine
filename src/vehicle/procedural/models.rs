@@ -103,14 +103,14 @@ pub fn index(kind: &str) -> usize {
 
 /// What the renderer has of them, looked up once a frame.
 pub struct Shared {
-    have: [[[Option<MeshRange>; LEVELS]; 3]; 4],
+    have: [[[Option<MeshRange>; LEVELS]; 3]; KINDS.len()],
     /// meshes handed to the graphics card this frame (one at most, or the frame waits for them)
     sent: usize,
 }
 
 impl Shared {
     pub fn now(r: &Renderer) -> Shared {
-        let mut have = [[[None; LEVELS]; 3]; 4];
+        let mut have = [[[None; LEVELS]; 3]; KINDS.len()];
         for (k, a) in have.iter_mut().enumerate() {
             for (p, b) in a.iter_mut().enumerate() {
                 for (l, c) in b.iter_mut().enumerate() {

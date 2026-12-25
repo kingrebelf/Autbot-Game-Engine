@@ -20,6 +20,7 @@ use serde_json::json;
 pub(crate) mod coach;
 pub mod debris;
 pub mod drivers;
+mod citybus;
 mod fitout;
 mod frame;
 pub(crate) mod look;
@@ -62,7 +63,7 @@ pub fn spec(kind: &str) -> Option<Spec> {
         "suv" => Spec { length: 4.55, width: 1.87, body_h: 0.82, cabin_h: 0.58, mass: 1680.0, wheelbase: 2.68, track: 1.6, wheel_r: 0.36, torque: 300.0 },
         "van" => Spec { length: 5.0, width: 1.95, body_h: 1.05, cabin_h: 0.75, mass: 2000.0, wheelbase: 3.1, track: 1.68, wheel_r: 0.33, torque: 320.0 },
         // (a town's small bus: some twenty seats)
-        "bus" => Spec { length: 7.3, width: 2.1, body_h: 1.05, cabin_h: 1.32, mass: 5200.0, wheelbase: 4.35, track: 1.78, wheel_r: 0.37, torque: 640.0 },
+        "bus" => Spec { length: 7.3, width: 2.2, body_h: 1.05, cabin_h: 1.42, mass: 5200.0, wheelbase: 4.35, track: 1.84, wheel_r: 0.37, torque: 640.0 },
         _ => return None,
     })
 }

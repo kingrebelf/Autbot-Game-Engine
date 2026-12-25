@@ -51,7 +51,7 @@ pub(crate) fn curve(pts: &[(f64, f64)], x: f64) -> f64 {
 /// A closed outline seen from above, |x/b|^m + |y/a|^p = 1 about (0, yc): its left half from the front's middle to the
 /// rear's, by the way along it.
 #[derive(Clone)]
-struct Outline {
+pub(crate) struct Outline {
     a: f64,
     b: f64,
     p: f64,
@@ -63,9 +63,9 @@ struct Outline {
 }
 
 impl Outline {
-    fn new(a: f64, b: f64, p: f64, m: f64, yc: f64) -> Outline {
+    pub(crate) fn new(a: f64, b: f64, p: f64, m: f64, yc: f64) -> Outline {
         let mut o = Outline { a, b, p, m, yc, th: vec![], len: 0.0 };
-        let n = 4000;
+        let n = 20000;
         let th = |i: usize| i as f64 / n as f64;
         let mut s = vec![0.0];
         let mut q = o.on(th(0));
@@ -75,7 +75,7 @@ impl Outline {
             q = r;
         }
         o.len = s[n];
-        let k = 800;
+        let k = 5000;
         let mut j = 0;
         o.th = (0..=k)
             .map(|i| {
@@ -90,7 +90,7 @@ impl Outline {
         o
     }
     /// A point by a parameter 0..1: across the front, along the side, across the rear.
-    fn on(&self, t: f64) -> DVec2 {
+    pub(crate) fn on(&self, t: f64) -> DVec2 {
         const K: f64 = 0.86;
         let end = |x: f64| (1.0 - x.powf(self.m)).max(0.0).powf(1.0 / self.p);
         let yk = end(K);
@@ -106,17 +106,17 @@ impl Outline {
         };
         DVec2::new(self.b * x, self.yc + self.a * y)
     }
-    fn angle(&self, s: f64) -> f64 {
+    pub(crate) fn angle(&self, s: f64) -> f64 {
         let k = (s / self.len).clamp(0.0, 1.0) * (self.th.len() - 1) as f64;
         let i = (k as usize).min(self.th.len() - 2);
         mix(self.th[i], self.th[i + 1], k - i as f64)
     }
-    fn out(&self, q: DVec2) -> DVec2 {
+    pub(crate) fn out(&self, q: DVec2) -> DVec2 {
         let (x, y) = (q.x / self.b, (q.y - self.yc) / self.a);
         DVec2::new(self.m * x.abs().powf(self.m - 1.0) / self.b * x.signum(), self.p * y.abs().powf(self.p - 1.0) / self.a * y.signum()).normalize_or(DVec2::X)
     }
     /// About how far outside it a point is.
-    fn dist(&self, q: DVec2) -> f64 {
+    pub(crate) fn dist(&self, q: DVec2) -> f64 {
         let r = DVec2::new(q.x.abs(), q.y - self.yc);
         if r.length() < 1e-6 {
             return -self.a.min(self.b);

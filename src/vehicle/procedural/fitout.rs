@@ -18,7 +18,7 @@ pub fn room(c: &Coach) -> Room {
     let floor = l.floor + 0.05;
     match c.kind {
         "van" => Room { front: -0.72, hip: floor + 0.62, rows: vec![-0.72], floor: floor + 0.22 },
-        "bus" => Room { front: -1.75, hip: floor + 0.75, rows: vec![-0.75, 0.0, 0.75, 1.5, 2.25, 3.0], floor: floor + 0.28 },
+        "bus" => Room { front: town_bus(l).front, hip: town_bus(l).hip, rows: vec![], floor: floor + 0.28 },
         "hatch" => Room { front: 0.18, hip: floor + 0.27, rows: vec![0.18, 0.98], floor },
         "suv" => Room { front: 0.18, hip: floor + 0.31, rows: vec![0.18, 1.02], floor },
         _ => Room { front: 0.22, hip: floor + 0.25, rows: vec![0.22, 1.08], floor },
@@ -58,7 +58,7 @@ pub fn cabin(c: &Coach, on: &[&'static str]) -> Piece {
         DVec3::new(u * w, yd + y + shift - 0.05 * u * u, z.max(r.floor + 0.02))
     };
     p.sheet_by(&grid(-1.0, 1.0, 0.125), &rows, |q| q - DVec3::new(q.x, yd + 0.1, l.belt - 0.25), DASH, on_dash);
-    let dx = if c.bus { 0.55 } else { l.hw * 0.42 };
+    let dx = l.hw * 0.42;
     // the binnacle, the screen in the middle, vents
     p.lump(DVec3::new(dx, yd + 0.30 + shift, l.belt + 0.035), DVec3::new(0.17, 0.10, 0.055), id, 0.55, 6, DASH, |q| q);
     let face = DMat3::from_rotation_x(-0.35);
@@ -74,35 +74,9 @@ pub fn cabin(c: &Coach, on: &[&'static str]) -> Piece {
     for x in [-0.72, -0.12, 0.12, 0.72] {
         p.lump(DVec3::new(x * l.hw / 0.9, yd + 0.415 + shift - 0.04 * f64::from(x.abs() > 0.5), l.belt - 0.045), DVec3::new(0.055, 0.02, 0.028), id, 0.4, 3, GLOSS, |q| q);
     }
-    // steering wheel, tipped back
-    let tip: f64 = if c.van { 0.75 } else { 0.42 };
-    let axis = DVec3::new(0.0, tip.cos(), tip.sin());
-    let w = steering(c);
-    ring(&mut p, w, axis, 0.182, 0.0145, 28, LEATHER);
-    p.lump(w - axis * 0.02, DVec3::new(0.07, 0.03, 0.06), DMat3::from_rotation_x(-tip + 0.0), 0.7, 5, DASH, |q| q);
-    let up = axis.cross(DVec3::X);
-    for d in [DVec3::X, -DVec3::X, up * if up.z > 0.0 { -1.0 } else { 1.0 }] {
-        p.bar(&[w - axis * 0.02 + d * 0.05, w + d * 0.178], 0.013, 6, DASH);
-    }
-    p.bar(&[w - axis * 0.02, w - axis * 0.3], 0.035, 8, DASH);
+    steering_wheel(&mut p, steering(c), if c.van { 0.75 } else { 0.42 });
     // seats
-    if c.bus {
-        seat(&mut p, DVec3::new(dx, r.front, r.hip), 0.24, FABRIC, true);
-        for &y in &r.rows {
-            for x in [-0.72, -0.30, 0.30, 0.72] {
-                if y < -0.6 && x < 0.0 {
-                    continue; // (the way in)
-                }
-                seat(&mut p, DVec3::new(x, y, r.floor + 0.44), 0.2, SEATS, false);
-            }
-            for x in [-0.5, 0.5] {
-                if y > -0.6 || x > 0.0 {
-                    let q = DVec3::new(x, y + 0.27, r.floor);
-                    p.bar(&[q + DVec3::Z * 0.8, q + DVec3::Z * (l.top - r.floor - 0.08)], 0.016, 6, POLE);
-                }
-            }
-        }
-    } else {
+    {
         for (i, &y) in r.rows.iter().enumerate() {
             if i == 0 {
                 for s in [1.0, -1.0] {
@@ -134,19 +108,48 @@ pub fn cabin(c: &Coach, on: &[&'static str]) -> Piece {
     p
 }
 
-pub const SEATS: Mat = Mat { col: [0.03, 0.055, 0.16, 0.0], ..FABRIC };
-pub const POLE: Mat = Mat { col: [0.75, 0.42, 0.02, 0.0], ..PLASTIC };
+/// A steering wheel about `w`, tipped back by `tip`.
+pub(crate) fn steering_wheel(p: &mut Piece, w: DVec3, tip: f64) {
+    let axis = DVec3::new(0.0, tip.cos(), tip.sin());
+    ring(p, w, axis, 0.182, 0.0145, 28, LEATHER);
+    p.lump(w - axis * 0.02, DVec3::new(0.07, 0.03, 0.06), DMat3::from_rotation_x(-tip + 0.0), 0.7, 5, DASH, |q| q);
+    let up = axis.cross(DVec3::X);
+    for d in [DVec3::X, -DVec3::X, up * if up.z > 0.0 { -1.0 } else { 1.0 }] {
+        p.bar(&[w - axis * 0.02 + d * 0.05, w + d * 0.178], 0.013, 6, DASH);
+    }
+    p.bar(&[w - axis * 0.02, w - axis * 0.3], 0.035, 8, DASH);
+}
+
+/// Where the driver of the town bus sits (citybus.rs).
+pub struct Cab {
+    pub x: f64,
+    pub front: f64,
+    pub hip: f64,
+}
+
+impl Cab {
+    pub fn wheel(&self) -> DVec3 {
+        DVec3::new(self.x, self.front - 0.42, self.hip + 0.22)
+    }
+}
+
+pub fn town_bus(l: &super::look::Look) -> Cab {
+    Cab { x: 0.55, front: -2.70, hip: l.floor + 0.83 }
+}
 
 /// The steering wheel's middle.
 pub fn steering(c: &Coach) -> DVec3 {
     let l = &c.l;
+    if c.bus {
+        return town_bus(l).wheel();
+    }
     let r = room(c);
-    let dx = if c.bus { 0.55 } else { l.hw * 0.42 };
+    let dx = l.hw * 0.42;
     if c.van { DVec3::new(dx, r.front - 0.42, r.hip + 0.22) } else { DVec3::new(dx, r.front - 0.46, r.hip + 0.27) }
 }
 
 /// A seat by its hip point.
-fn seat(p: &mut Piece, h: DVec3, w: f64, m: Mat, head: bool) {
+pub(crate) fn seat(p: &mut Piece, h: DVec3, w: f64, m: Mat, head: bool) {
     let id = DMat3::IDENTITY;
     // cushion with raised edges
     p.lump(h + DVec3::new(0.0, -0.17, -0.10), DVec3::new(w, 0.27, 0.085), DMat3::from_rotation_x(-0.12), 0.42, 7, m, |q| DVec3::new(q.x, q.y, q.z + if q.z > 0.0 { 0.03 * (q.x / w).powi(4) } else { 0.0 }));

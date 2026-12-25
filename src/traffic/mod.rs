@@ -91,7 +91,7 @@ impl BodyKind {
             BodyKind::Estate => (4.75, 1.8),
             BodyKind::Suv => (4.65, 1.87),
             BodyKind::Van => (5.2, 2.0),
-            BodyKind::Bus => (7.5, 2.15),
+            BodyKind::Bus => (7.5, 2.2),
         }
     }
 }

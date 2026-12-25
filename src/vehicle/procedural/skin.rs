@@ -37,8 +37,11 @@ fn other_side(m: Mat) -> Mat {
 
 /// The body without its wheels, in pieces.
 fn pieces(l: &Look, s: &Spec, kind: &str, coarse: f64) -> Vec<Piece> {
-    // (a bus is large, and seen from further off)
-    let c = Coach::new(*l, kind, s.wheel_r, if kind == "bus" && coarse < 1.5 { coarse * 1.15 } else { coarse });
+    // (the bus is large, and seen from further off)
+    if kind == "bus" {
+        return super::citybus::pieces(l, s.wheel_r, if coarse < 1.5 { coarse * 1.15 } else { coarse }, other_side);
+    }
+    let c = Coach::new(*l, kind, s.wheel_r, coarse);
     let mut out = vec![];
     let mut both = |p: Piece| {
         let m = p.mirrored(&p.name, other_side);
