@@ -1876,8 +1876,8 @@ Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configur
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `model` | string | no | Model folder name (e.g. r34kovl); a part of the name is enough. 'procedural' spawns a built-in car (config sedan, hatch, van or bus; no mod needed; a soft body like the mods, with crash damage). |
-| `config` | string | no | Configuration (.pc) name; a part is enough. Default: the model's default. For model 'procedural': sedan, hatch, van or bus. |
+| `model` | string | no | Model folder name (e.g. r34kovl); a part of the name is enough. 'procedural' spawns a built-in car (config sedan, estate, hatch, suv, van or bus; no mod needed; a soft body like the mods, with crash damage). |
+| `config` | string | no | Configuration (.pc) name; a part is enough. Default: the model's default. For model 'procedural': sedan, estate, hatch, suv, van or bus. |
 | `position` | [number, number] | no | [x, z] in the site frame (height comes from the ground). |
 | `yaw` | number | no | Heading in degrees (0 north, 90 east). Range -720 to 720. |
 | `paint` | any | no | '#rrggbb', a colour name, [r, g, b] (0-1, linear) or a list of up to three of those (paints 1-3). Default: the configuration's. |
@@ -2372,7 +2372,7 @@ No parameters.
 
 ### `traffic_start`
 
-Start traffic on this body's road network: procedural cars (sedans, hatchbacks, vans in varied paint) fill the roads in an area at the density the network's profiles give for the hour, times `density`, plus parked cars. Each driver has a personality and follows the car ahead (IDM), changes lane and overtakes (MOBIL), obeys signals, stop and give-way signs and roundabouts, keeps junctions clear, stops for people, parks, pulls over for emergency vehicles. Cars near the camera are real vehicles; distant ones are abstract and cheap. Replaces running traffic. See docs/TRAFFIC.md.
+Start traffic on this body's road network: procedural cars (sedans, estates, hatchbacks, SUVs, vans in varied paint) fill the roads in an area at the density the network's profiles give for the hour, times `density`, plus parked cars. Each driver has a personality and follows the car ahead (IDM), changes lane and overtakes (MOBIL), obeys signals, stop and give-way signs and roundabouts, keeps junctions clear, stops for people, parks, pulls over for emergency vehicles. Cars near the camera are real vehicles; distant ones are abstract and cheap. Replaces running traffic. See docs/TRAFFIC.md.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |

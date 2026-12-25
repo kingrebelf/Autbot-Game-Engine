@@ -8,6 +8,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The built-in cars (saloon, hatchback, van, small bus) have new bodies: pressed panels with shut lines, cut-out windows
   with seals, lamps with reflectors behind clear covers, grilles, mirrors, wipers, handles, number plates that differ, a
   cabin you see through the glass, alloy wheels with brake discs, tyres with tread and raised lettering.
+- Two more kinds drive in traffic: an estate with roof rails and an SUV with black plastic round its arches (`config:
+  "estate"`, `"suv"`). The mix of kinds is that of a western town.
 - Car paint is layered (colour, metal flakes, clear coat), with road dirt on the sills. Traffic has the colours real
   traffic has: mostly white, black, grey and silver.
 - Dents are smooth, crushed metal folds, its paint cracks down to primer and steel. Side windows burst into crumbs that
