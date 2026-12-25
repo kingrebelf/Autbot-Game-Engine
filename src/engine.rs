@@ -2047,9 +2047,9 @@ impl Engine {
                 for em in self.particles.emitters.values() {
                     if em.style.light > 0.0 && (em.running || em.alive() > 0)
                         && let Some((rel, axes)) = place(em.position) {
-                            // a fire's glow fades as its last particles die
-                            let fade = if em.running { 1.0 } else { (em.alive() as f32 / em.style.max.max(1) as f32 * 4.0).min(1.0) };
-                            let c = crate::particles::rgba(&em.style.color[0]).unwrap_or([1.0; 4]);
+                            let fade = em.burning();
+                            // (a fireball's colour is that of its smoke; its light is fire's)
+                            let c = if em.style.heat > 0.0 { [1.0, 0.50, 0.18, 1.0] } else { crate::particles::rgba(&em.style.color[0]).unwrap_or([1.0; 4]) };
                             let l = crate::lights::EntityLight { color: String::new(), brightness: em.style.light * fade, range: 6.0 + em.style.light.sqrt() * 8.0, flicker: 0.6, ..Default::default() };
                             let mut g = crate::lights::gpu(&l, rel + axes * DVec3::Y * 0.6, axes, self.time, em.seed_id());
                             let k = em.style.light * fade * 3.0 * crate::lights::flicker_now(self.time, em.seed_id(), 0.6);

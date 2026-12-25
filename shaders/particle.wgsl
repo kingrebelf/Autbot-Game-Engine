@@ -1,63 +1,312 @@
-// Particles: camera-facing soft discs (smoke, dust, fire, sparks, steam, splashes...).
-// Colours are premultiplied: a particle with alpha 0 adds light (fire, sparks), alpha 1 covers (smoke).
+// Particles (src/particles.rs): smoke, steam, dust and fireballs as billowing puffs, flames, sparks, drops of water,
+// chips and leaves. Every one is a quad facing the camera. The light that falls on it (sun with its shadows, sky,
+// lamps and fires) and the haze before it are worked out at the corners, so that layer upon layer of smoke costs a few
+// texture reads a pixel and not the shading of a whole surface each time.
+// Colours are premultiplied: a particle that covers nothing adds light (fire, sparks), one with alpha 1 covers (smoke).
 
 struct PassU { view_proj: mat4x4f, params: vec4u };
 // pos: camera-relative centre; size: diameter in metres
-// color: rgb albedo (lit like a soft surface) and opacity
-// params: x glow (emitted light, times rgb), y rotation (radians), z additive 0..1, w stretch along velocity (unused: 0)
-struct Part { pos: vec3f, size: f32, color: vec4f, params: vec4f };
+// color: rgb albedo (or the colour of its light) and opacity
+// params: x glow (light given off, times rgb), y rotation (radians), z additive 0..1, w kind (K_*)
+// vel: xyz velocity in the render frame (m/s), w seconds since birth
+// more: x how much of its life has passed 0..1, y its own random number 0..1, z heat 0..1 (a fireball that has not
+// cooled to smoke yet), w unused
+struct Part { pos: vec3f, size: f32, color: vec4f, params: vec4f, vel: vec4f, more: vec4f };
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> parts: array<Part>;
+
+// (particles.rs Kind)
+const K_PUFF: u32 = 0u;
+const K_FLAME: u32 = 1u;
+const K_SPARK: u32 = 2u;
+const K_DROP: u32 = 3u;
+const K_DISC: u32 = 4u;
+const K_CHIP: u32 = 5u;
+const K_LEAF: u32 = 6u;
 
 struct VOut {
     @builtin(position) clip: vec4f,
     @location(0) rel: vec3f,
-    @location(1) uv: vec2f,
+    @location(1) uv: vec2f,                       // in the particle's own turned frame, -1..1
     @location(2) @interpolate(flat) id: u32,
+    @location(3) scr: vec2f,                      // the same place in the frame of the screen (right, up)
+    @location(4) sun: vec3f,                      // sunlight that reaches this corner
+    @location(5) amb_up: vec3f,                   // sky light from above
+    @location(6) amb_dn: vec3f,                   // and from below
+    @location(7) lamp: vec3f,                     // light of lamps and fires
+    @location(8) lamp_dir: vec3f,                 // the way it comes from: right, up, towards the eye
+    @location(9) @interpolate(flat) sun_dir: vec3f, // towards the sun: right, up, towards the eye
+    @location(10) haze: vec4f,                    // rgb light of the air before it, a what gets through
+    @location(11) @interpolate(flat) fade: f32,
 };
+
+// The light of lamps and fires on a point in the air, and in `ls_dir` the way most of it comes from.
+var<private> lamp_from: vec3f;
+fn lamps_at(rel: vec3f) -> vec3f {
+    lamp_from = vec3f(0.0);
+    var col = vec3f(0.0);
+    let total = min(LL.n.x, 4096u);
+    if (total == 0u) { return col; }
+    let cl = select(-1, light_cluster(rel), LL.n.y == 1u);
+    var first = 0u;
+    var cnt = min(total, 24u);
+    if (cl >= 0) {
+        first = LL.grid[cl].x;
+        cnt = min(LL.grid[cl].y, 32u);
+    }
+    for (var j = 0u; j < cnt; j++) {
+        var i = j;
+        if (cl >= 0) { i = LL.idx[first + j]; }
+        let li = LL.l[i];
+        let d = li.pos_range.xyz - rel;
+        let d2 = dot(d, d);
+        let range = li.pos_range.w;
+        if (d2 > range * range) { continue; }
+        let dist = sqrt(d2);
+        let L = d / max(dist, 1e-3);
+        let x = dist / range;
+        let win = clamp(1.0 - x * x * x * x, 0.0, 1.0);
+        // (a puff is as large as the flame that lights it: no hot spot at the light's centre)
+        var att = win * win / (d2 + 1.0);
+        if (li.color.w > -1.5) { att *= smoothstep(li.color.w, li.dir_inner.w, dot(-L, li.dir_inner.xyz)); }
+        let c = li.color.rgb * att;
+        col += c;
+        lamp_from += L * dot(c, vec3f(0.3, 0.6, 0.1));
+    }
+    return col;
+}
 
 @vertex
 fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut {
     let p = parts[ii];
+    let kind = u32(p.params.w + 0.5);
     var corners = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0));
     let c = corners[vi];
-    let dir = normalize(p.pos + vec3f(0.0, 1e-4, 0.0));
-    var right = cross(dir, vec3f(0.0, 1.0, 0.0));
-    if (length(right) < 1e-3) {
-        right = vec3f(1.0, 0.0, 0.0);
-    }
-    right = normalize(right);
-    let up = cross(right, dir);
-    let s = sin(p.params.y);
-    let co = cos(p.params.y);
-    let r = vec2f(c.x * co - c.y * s, c.x * s + c.y * co);
-    let wp = p.pos + (right * r.x + up * r.y) * (p.size * 0.5);
     var o: VOut;
+    let dist = length(p.pos);
+    let dir = p.pos / max(dist, 1e-4);
+    let up_w = local_up(p.pos);
+    var right = cross(dir, up_w);
+    if (dot(right, right) < 1e-6) { right = vec3f(1.0, 0.0, 0.0); }
+    right = normalize(right);
+    var up = cross(right, dir);
+    var half = vec2f(p.size * 0.5);
+    var scr = c;
+    o.fade = 1.0;
+    if (kind == K_SPARK || kind == K_DROP) {
+        // a streak: as long as it moves while the shutter is open, never thinner than a pixel (but fainter then)
+        let across = p.vel.xyz - dir * dot(p.vel.xyz, dir);
+        let sp = length(across);
+        if (sp > 0.05) {
+            up = across / sp;
+            right = cross(dir, up);
+        }
+        let shutter = select(0.016, 0.028, kind == K_SPARK);
+        let thin = 1.1 * dist * G.screen.w * 1.2;
+        let w = max(p.size, thin);
+        o.fade = p.size / w;
+        half = vec2f(w * 0.5, w * 0.5 + 0.5 * sp * shutter);
+    } else if (kind == K_FLAME) {
+        // flames stand upright, taller than wide, and lean the way they are blown
+        let v = p.vel.xyz;
+        var lean = normalize(up_w * 2.2 + v * 0.45);
+        lean -= dir * dot(lean, dir);
+        if (dot(lean, lean) > 1e-3) {
+            up = normalize(lean);
+            right = cross(dir, up);
+        }
+        half = vec2f(p.size * 0.5, p.size * 0.85);
+    } else {
+        let s = sin(p.params.y);
+        let co = cos(p.params.y);
+        scr = vec2f(c.x * co - c.y * s, c.x * s + c.y * co);
+        if (kind == K_CHIP || kind == K_LEAF) {
+            // tumbling: seen now flat, now on its edge
+            let tum = cos(p.params.y * 1.7 + p.more.y * 40.0);
+            half.y *= max(abs(tum), 0.12);
+            let q = c * half;
+            scr = vec2f(q.x * co - q.y * s, q.x * s + q.y * co) / max(half.x, 1e-5);
+            half = vec2f(half.x);
+        }
+    }
+    let wp = p.pos + right * (scr.x * half.x) + up * (scr.y * half.y);
+    if (kind == K_PUFF || kind == K_FLAME) {
+        // a cloud the camera is about to enter thins out before its flat picture is cut
+        o.fade = smoothstep(0.10, 0.10 + 0.45 * p.size, dist - 0.05);
+    }
     o.clip = P.view_proj * vec4f(wp, 1.0);
+    if (o.fade <= 0.0) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
     o.rel = wp;
     o.uv = c;
+    o.scr = scr;
     o.id = ii;
+    // the haze is a mix towards one colour: two looks give it
+    let h0 = apply_fog(vec3f(0.0), wp);
+    let h1 = apply_fog(vec3f(1.0), wp);
+    o.haze = vec4f(h0, clamp(dot(h1 - h0, vec3f(1.0 / 3.0)), 0.0, 1.0));
+    o.sun = vec3f(0.0);
+    o.amb_up = vec3f(0.0);
+    o.amb_dn = vec3f(0.0);
+    o.lamp = vec3f(0.0);
+    o.lamp_dir = vec3f(0.0);
+    let L = G.sun_dir.xyz;
+    o.sun_dir = vec3f(dot(L, right), dot(L, up), -dot(L, dir));
+    if (kind == K_FLAME || kind == K_SPARK) { return o; }
+    // sun: the shadow maps, the clouds, the planet's own shadow
+    let open = smoothstep(-0.08, 0.05, dot(up_w, L)) * cloud_shadow(p.pos, up_w);
+    let vis = mix(1.0, shadow_factor(wp, up_w, dist), G.misc.z);
+    o.sun = G.sun_color.rgb * (G.sun_dir.w * open * vis);
+    let sky = sky_visibility(wp, vec3f(0.0, 1.0, 0.0), vec2f(0.0), 1.0) * sky_day(up_w);
+    let night = NIGHT_SKY * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y);
+    let flash = vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0);
+    o.amb_up = (sky_ambient(vec3f(0.0, 1.0, 0.0)) + night + flash) * sky;
+    o.amb_dn = (sky_ambient(vec3f(0.0, -0.6, 0.8)) * 0.8 + night * 0.4 + flash * 0.3) * sky;
+    o.lamp = lamps_at(wp);
+    let ld = lamp_from / max(length(lamp_from), 1e-6);
+    o.lamp_dir = vec3f(dot(ld, right), dot(ld, up), -dot(ld, dir));
     return o;
+}
+
+// How thick a puff is at `c` (-1..1 in its own frame): a ball whose edge breaks into billows, more and more of it
+// eaten away as it ages. (x thickness 0.., y the billows alone)
+fn puff(c: vec2f, base: vec3f, grain: f32, eaten: f32, lod: f32) -> vec2f {
+    let r2 = dot(c, c);
+    let n = textureSampleLevel(cloud_noise, noise_sampler, base + vec3f(c * grain, 0.0), lod);
+    let b = n.g * 0.52 + n.b * 0.30 + n.a * 0.18;
+    let body = 1.0 - r2;
+    let d = (body * 1.15 + (b - 0.60) * 2.1 - eaten) * smoothstep(1.0, 0.70, r2);
+    return vec2f(max(d, 0.0), b);
+}
+
+// Fire's colour from its own colour and how hot it is there (0 the last dull glow, 1 the core): cooler parts redden,
+// hot ones pale towards white, the way a body that glows does. Works for a flame of any colour.
+fn hot(c: vec3f, h: f32) -> vec3f {
+    return pow(max(c, vec3f(1e-4)), vec3f(mix(1.75, 0.50, clamp(h, 0.0, 1.0)))) * (h * h * 1.6 + 0.02 * h);
+}
+
+// 0 where the particle meets the ground or a wall, 1 well before it: from last frame's picture (this frame's depth is
+// being drawn into).
+fn meets(rel: vec3f, depth: f32) -> f32 {
+    if (G.light.w < 0.5) { return 1.0; }
+    let prel = rel + G.cam_delta.xyz;
+    let pc = G.prev_view_proj * vec4f(prel, 1.0);
+    if (pc.w <= 0.01) { return 1.0; }
+    let uv = pc.xy / pc.w * vec2f(0.5, -0.5) + 0.5;
+    if (any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0))) { return 1.0; }
+    let d = textureLoad(fb_depth, vec2i(uv * vec2f(textureDimensions(fb_depth))), 0).x;
+    let gap = d - length(prel);
+    // (something was in front here a frame ago and has gone: nothing is known)
+    if (gap < -depth) { return 1.0; }
+    return smoothstep(0.0, depth, gap);
 }
 
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {
     let p = parts[i.id];
-    let d = length(i.uv);
-    if (d >= 1.0) {
-        discard;
+    let kind = u32(p.params.w + 0.5);
+    let r2 = dot(i.uv, i.uv);
+    if (r2 >= 1.0 && kind != K_CHIP && kind != K_LEAF && kind != K_FLAME) { discard; }
+    let seed = p.more.y;
+    let age = p.more.x;
+    let add = p.params.z;
+    let glow = p.params.x;
+    let dist = length(i.rel);
+    let dir = i.rel / max(dist, 1e-4);
+    var a = clamp(p.color.a, 0.0, 1.0) * i.fade;
+    var col = vec3f(0.0);
+    if (kind == K_PUFF) {
+        // (each a slice of its own through the noise, sliding on as it churns)
+        let base = vec3f(seed * 7.31, seed * 3.17, seed + p.vel.w * 0.022);
+        let grain = 0.150 + 0.05 * fract(seed * 13.0);
+        // pixels to a texel of the noise: a puff far off reads its smaller copies
+        let lod = max(log2(grain * 128.0 * dist * G.screen.w / max(p.size, 0.01)) + 1.0, 0.0);
+        let eaten = 0.05 + 0.75 * age;
+        let d = puff(i.uv, base, grain, eaten, lod);
+        if (d.x <= 0.004) { discard; }
+        let cover = 1.0 - exp(-3.2 * d.x);
+        a *= cover * meets(i.rel, clamp(p.size * 0.30, 0.05, 1.2));
+        if (a <= 0.002) { discard; }
+        // how much smoke the sun shines through to get here: sideways a step towards it, or right through the puff
+        // when it stands behind
+        let rs = sin(p.params.y);
+        let rc = cos(p.params.y);
+        let l2 = vec2f(i.sun_dir.x * rc + i.sun_dir.y * rs, i.sun_dir.y * rc - i.sun_dir.x * rs);
+        let ds = puff(i.uv + l2 * 0.42, base, grain, eaten, lod).x;
+        let front = clamp(i.sun_dir.z, 0.0, 1.0);
+        let back = clamp(-i.sun_dir.z, 0.0, 1.0);
+        let dense = clamp(p.color.a * 1.4, 0.15, 1.0);
+        let tau = (ds + d.x * back - 0.35 * d.x * front) * 2.1 * dense;
+        // (light scattered many times on its way comes deeper than the straight beam)
+        let through = 0.72 * exp(-max(tau, 0.0)) + 0.28 * exp(-0.35 * max(tau, 0.0));
+        // seen against the sun its edges light up
+        let fwd = pow(max(dot(dir, G.sun_dir.xyz), 0.0), 7.0) * 1.7 * exp(-1.6 * d.x * dense);
+        let nz = sqrt(max(1.0 - dot(i.scr, i.scr) * 0.9, 0.0));
+        let n = normalize(vec3f(i.scr + 0.0, 0.35 + nz));
+        // the hollows between billows are darker
+        let hollow = mix(0.62, 1.06, smoothstep(0.30, 0.78, d.y));
+        let wrap = 0.55 + 0.45 * dot(n, i.sun_dir);
+        col = i.sun * (through * wrap * 0.92 + fwd);
+        col += mix(i.amb_dn, i.amb_up, 0.5 + 0.5 * n.y) * mix(1.0, hollow, 0.85) * (1.0 - 0.25 * dense * min(d.x, 1.0));
+        col += i.lamp * (0.28 + 0.62 * max(0.35 + 0.65 * dot(n, i.lamp_dir), 0.0)) * hollow;
+        col *= p.color.rgb * mix(1.0, hollow, 0.35);
+        // a fireball: it glows where it is still hot, in the clefts longest, and has black crusts between
+        let heat = p.more.z;
+        if (heat > 0.0) {
+            let h = clamp(heat * 1.5 - 0.35 + (0.60 - d.y) * 1.7, 0.0, 1.0) * smoothstep(0.0, 0.35, heat);
+            let fire = hot(vec3f(1.0, 0.36, 0.07), h) * glow * cover;
+            col = col * (1.0 - 0.7 * h) + fire;
+        } else {
+            col = col * (1.0 - add) + p.color.rgb * glow;
+        }
+    } else if (kind == K_FLAME) {
+        // tongues: noise that streams upwards, drawn long, cuts a drop shape whose foot is broad
+        let y = i.uv.y * 0.5 + 0.5;
+        let t = p.vel.w;
+        let s0 = vec3f(seed * 5.3, seed * 9.1, seed * 3.7);
+        let lod = max(log2(0.20 * 128.0 * dist * G.screen.w / max(p.size, 0.01)) + 1.0, 0.0);
+        let w1 = textureSampleLevel(cloud_noise, noise_sampler, s0 + vec3f(i.uv.x * 0.05, i.uv.y * 0.045 - t * 0.16, t * 0.05), lod);
+        let x = i.uv.x + (w1.g - 0.55) * (0.25 + 1.5 * y) * 0.9;
+        let n = textureSampleLevel(cloud_noise, noise_sampler, s0.zxy + vec3f(x * 0.16, i.uv.y * 0.075 - t * 0.27, t * 0.07), lod);
+        let b = n.g * 0.55 + n.b * 0.30 + n.a * 0.15;
+        // (half as wide as the quad at a fifth of its height, a point at the top)
+        let wide = 0.62 * smoothstep(0.0, 0.16, y) * pow(max(1.0 - y, 0.0), 0.62) + 1e-3;
+        let body = 1.0 - (x * x) / (wide * wide);
+        let d = clamp(body * 0.95 + (b - 0.62) * (1.1 + 1.6 * y) - 0.55 * age * (0.3 + y), 0.0, 1.0);
+        if (d <= 0.004) { discard; }
+        let h = d * (1.0 - 0.62 * y) * (1.0 - 0.55 * age);
+        a *= smoothstep(0.0, 0.32, d) * smoothstep(0.0, 0.05, y) * meets(i.rel, 0.12 * p.size);
+        col = hot(p.color.rgb, 0.18 + 0.95 * h) * glow;
+    } else if (kind == K_SPARK) {
+        // hottest at its head and when it is young
+        let y = i.uv.y * 0.5 + 0.5;
+        let body = exp(-3.5 * i.uv.x * i.uv.x) * smoothstep(1.0, 0.8, abs(i.uv.y));
+        let h = (1.0 - age) * (0.45 + 0.55 * y);
+        col = hot(p.color.rgb, 0.25 + 0.75 * h) * glow;
+        a *= body * smoothstep(0.0, 0.25, 1.0 - age);
+    } else if (kind == K_DROP) {
+        // a drop of water bends the sky into the eye: bright against dark, and it flares against the sun
+        a *= smoothstep(1.0, 0.35, r2);
+        let fwd = pow(max(dot(dir, G.sun_dir.xyz), 0.0), 6.0);
+        col = (i.amb_up * 0.75 + i.amb_dn * 0.25 + i.sun * (0.16 + 2.2 * fwd) + i.lamp * 0.35) * p.color.rgb;
+    } else if (kind == K_CHIP || kind == K_LEAF) {
+        if (kind == K_LEAF) {
+            // a pointed oval with a midrib
+            let w = 0.55 * sqrt(max(1.0 - i.uv.y * i.uv.y, 0.0)) * (1.0 - 0.25 * i.uv.y);
+            if (abs(i.uv.x) > w) { discard; }
+        } else if (abs(i.uv.x) + abs(i.uv.y) * (0.5 + seed) > 0.9) { discard; }
+        // (which side is up changes as it tumbles)
+        let face = 0.55 + 0.45 * sin(p.params.y * 1.7 + seed * 40.0);
+        let rib = select(1.0, 1.0 - 0.3 * smoothstep(0.08, 0.0, abs(i.uv.x)), kind == K_LEAF);
+        col = (i.sun * (0.15 + 0.75 * face) + mix(i.amb_dn, i.amb_up, face) + i.lamp * 0.6) * p.color.rgb * rib + p.color.rgb * glow;
+    } else {
+        // a soft ball of light, or a flake: bright in the middle where it glows
+        let shape = 1.0 - smoothstep(0.35, 1.0, sqrt(r2));
+        a *= shape;
+        col = (i.sun * 0.6 + mix(i.amb_dn, i.amb_up, 0.6) + i.lamp * 0.6) * p.color.rgb * (1.0 - add);
+        col += p.color.rgb * (glow * (0.35 + 1.3 * shape * shape));
     }
-    // soft round edge
-    let shape = 1.0 - smoothstep(0.35, 1.0, d);
-    let a = clamp(p.color.a, 0.0, 1.0) * shape;
-    var s = surface_default();
-    s.albedo = p.color.rgb;
-    s.n = -normalize(i.rel);
-    s.rough = 1.0;
-    s.wrap = 0.6;
-    var col = lit(s, i.rel, i.clip.xy) * (1.0 - p.params.z);
-    col += p.color.rgb * p.params.x;
-    col = apply_fog(col, i.rel);
-    // premultiplied: additive particles keep their colour but cover nothing
-    return vec4f(col * a, a * (1.0 - p.params.z));
+    if (a <= 0.0005) { discard; }
+    // (what adds light is dimmed by the haze, and only what covers something shows the haze's own light)
+    let cover = a * (1.0 - add);
+    return vec4f(col * (a * i.haze.a) + i.haze.rgb * cover, cover);
 }

@@ -1,9 +1,11 @@
 //! Particle effects: smoke, fire, sparks, dust, steam, splashes, magic and more.
 //!
 //! An emitter sits at a place (or follows an entity) on the body the player is on and makes particles by a
-//! preset, which any field can override. Particles are simulated on the CPU in the site frame (gravity,
-//! drag, wind drift, a floor at the ground under the emitter) and drawn as soft camera-facing discs, sorted
-//! far to near, with premultiplied alpha so smoke covers and fire glows in one pass.
+//! preset, which any field can override. Particles are simulated on the CPU in the site frame (gravity, drag towards
+//! the wind, eddies, a floor at the ground under the emitter) and drawn as quads facing the camera whose look
+//! follows their `Kind` (shaders/particle.wgsl): billowing puffs, flames, streaks of sparks and drops, chips, leaves.
+//! They are sorted far to near, with premultiplied alpha so smoke covers and fire glows in one pass. Some presets are
+//! made of several emitters (`parts_of`): a campfire, a blaze, an explosion, a splash.
 
 use crate::engine::Engine;
 use crate::renderer::{ParticleGpu, MAX_PARTICLES};
@@ -14,6 +16,40 @@ use std::collections::BTreeMap;
 
 /// At most this many emitters at once.
 pub const MAX_EMITTERS: usize = 256;
+
+/// Which way the engine's wind blows (x east, z south; twin of `wind_gust` in shaders/common.wgsl).
+const WIND_DIR: Vec3 = Vec3::new(0.9439, 0.0, 0.3304);
+/// Metres a second of wind well above the ground at the `wind` setting 1.
+const WIND_SPEED: f32 = 2.4;
+
+/// What a particle looks like (K_* in shaders/particle.wgsl).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// a billowing cloud: smoke, steam, dust, a fireball
+    #[default]
+    Puff,
+    /// a tongue of fire
+    Flame,
+    /// a glowing streak along its way
+    Spark,
+    /// a drop of water, a streak too
+    Drop,
+    /// a soft ball: motes, flakes
+    Disc,
+    /// a hard bit that tumbles: splinters, shards
+    Chip,
+    Leaf,
+}
+
+/// The air particles move through.
+#[derive(Clone, Copy, Debug, Default)]
+struct Air {
+    /// m/s, site frame, some metres up
+    wind: Vec3,
+    /// seconds, for the eddies
+    time: f32,
+}
 
 /// How an emitter makes and moves its particles. Every field has a default from the preset.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -37,8 +73,18 @@ pub struct Style {
     pub gravity: f32,
     /// fraction of speed lost per second to the air
     pub drag: f32,
-    /// constant drift in m/s (wind), site frame
+    /// constant drift in m/s, site frame, on top of the wind
     pub drift: [f32; 3],
+    /// share of the wind (the `wind` setting) that carries it: 0 none, 1 all. Weaker near the ground
+    pub wind: f32,
+    /// speed of the eddies that stir it, m/s
+    pub turbulence: f32,
+    /// what each particle looks like: puff, flame, spark, drop, disc, chip, leaf
+    pub kind: Kind,
+    /// share of its life a puff glows like a fireball before it is smoke (0 = never)
+    pub heat: f32,
+    /// 0..1: how much of the upward launch speed is taken away (1 = out along the ground, only with the ground near)
+    pub flatten: f32,
     /// diameter in metres at birth and at death
     pub size: [f32; 2],
     /// colour at birth and at death, #rrggbb or #rrggbbaa (alpha = opacity)
@@ -72,8 +118,9 @@ pub const PRESETS: &[(&str, &str)] = &[
     ("sparks", "hot sparks flung out, falling and bouncing"),
     ("dust", "a puff of dust thrown up from the ground (one burst)"),
     ("steam", "white steam rising and fading quickly"),
-    ("splash", "water thrown up and falling back (one burst)"),
-    ("explosion", "a fireball with smoke and debris (one burst)"),
+    ("splash", "water thrown up and falling back: white water, drops and mist (three emitters, one burst)"),
+    ("explosion", "a flash, a rolling fireball that cools to dark smoke, sparks, a ring of dust and a column that lingers (six emitters)"),
+    ("blaze", "a building or a car on fire: tall flames, thick dark smoke lit from below, embers (three emitters)"),
     ("magic", "slow floating motes of coloured light"),
     ("fireflies", "small glowing insects drifting over an area at dusk"),
     ("leaves", "leaves drifting down from a canopy"),
@@ -98,7 +145,12 @@ pub fn preset(name: &str) -> Option<Style> {
         radius: 0.3,
         gravity: -0.05,
         drag: 0.3,
-        drift: [0.4, 0.0, 0.0],
+        drift: [0.0; 3],
+        wind: 1.0,
+        turbulence: 0.35,
+        kind: Kind::Puff,
+        heat: 0.0,
+        flatten: 0.0,
         size: [0.6, 3.5],
         color: s("#5a5652c0", "#8a8784"),
         glow: 0.0,
@@ -110,21 +162,23 @@ pub fn preset(name: &str) -> Option<Style> {
         light: 0.0,
     };
     Some(match name {
-        "smoke" => Style { color: s("#4a4642b0", "#9a979400"), ..base },
+        "smoke" => Style { color: s("#4a4642b8", "#8a878400"), life: [3.5, 6.5], ..base },
         "fire" => Style {
-            rate: 60.0,
-            life: [0.5, 1.0],
-            speed: [0.8, 1.8],
-            spread: 15.0,
-            radius: 0.25,
-            gravity: -0.25,
+            rate: 34.0,
+            life: [0.45, 0.95],
+            speed: [0.7, 1.5],
+            spread: 10.0,
+            radius: 0.22,
+            gravity: -0.22,
             drag: 1.0,
-            drift: [0.1, 0.0, 0.0],
-            size: [0.7, 0.2],
-            color: s("#ff9a3070", "#ff200000"),
-            glow: 4.0,
-            additive: 1.0,
-            spin: 60.0,
+            wind: 0.25,
+            turbulence: 0.5,
+            kind: Kind::Flame,
+            size: [0.75, 0.35],
+            color: s("#ff9a30b0", "#ff701800"),
+            glow: 9.0,
+            additive: 0.85,
+            spin: 0.0,
             max: 400,
             light: 2.5,
             ..base
@@ -137,10 +191,12 @@ pub fn preset(name: &str) -> Option<Style> {
             radius: 0.15,
             gravity: 0.6,
             drag: 0.3,
-            drift: [0.0; 3],
-            size: [0.05, 0.02],
-            color: s("#ffd080", "#ff602000"),
-            glow: 12.0,
+            wind: 0.4,
+            turbulence: 0.8,
+            kind: Kind::Spark,
+            size: [0.012, 0.007],
+            color: s("#ffb050", "#ff7028"),
+            glow: 40.0,
             additive: 1.0,
             spin: 0.0,
             bounce: 0.3,
@@ -150,32 +206,33 @@ pub fn preset(name: &str) -> Option<Style> {
         "dust" => Style {
             rate: 0.0,
             burst: 60,
-            life: [1.5, 3.0],
+            life: [1.5, 3.5],
             speed: [0.5, 2.5],
-            direction: [0.0, 1.0, 0.0],
             spread: 80.0,
             radius: 0.6,
-            gravity: 0.05,
+            gravity: 0.015,
             drag: 1.5,
-            drift: [0.2, 0.0, 0.0],
+            wind: 0.7,
             size: [0.5, 2.5],
-            color: s("#9a8a70a0", "#b0a48c00"),
+            color: s("#9a8a7080", "#b0a48c00"),
             duration: 0.1,
             ..base
         },
-        "steam" => Style { rate: 25.0, life: [1.5, 2.5], speed: [0.8, 1.5], size: [0.3, 2.0], color: s("#e8eef2a0", "#ffffff00"), gravity: -0.1, ..base },
+        "steam" => Style { rate: 25.0, life: [1.5, 3.0], speed: [0.8, 1.6], size: [0.3, 2.2], color: s("#eef2f4a8", "#ffffff00"), gravity: -0.08, ..base },
         "splash" => Style {
             rate: 0.0,
-            burst: 80,
-            life: [0.6, 1.4],
-            speed: [2.0, 5.0],
-            spread: 30.0,
-            radius: 0.4,
+            burst: 150,
+            life: [0.5, 1.3],
+            speed: [1.8, 5.5],
+            spread: 32.0,
+            radius: 0.3,
             gravity: 1.0,
-            drag: 0.2,
-            drift: [0.0; 3],
-            size: [0.15, 0.05],
-            color: s("#d8e8f0d0", "#ffffff00"),
+            drag: 0.25,
+            wind: 0.1,
+            turbulence: 0.0,
+            kind: Kind::Drop,
+            size: [0.022, 0.012],
+            color: s("#f0f6fae0", "#f0f6fa90"),
             bounce: 0.0,
             spin: 0.0,
             duration: 0.1,
@@ -183,24 +240,36 @@ pub fn preset(name: &str) -> Option<Style> {
         },
         "explosion" => Style {
             rate: 0.0,
-            burst: 220,
-            life: [0.8, 3.0],
-            speed: [4.0, 14.0],
-            spread: 180.0,
-            radius: 0.5,
-            gravity: 0.3,
-            drag: 2.0,
-            drift: [0.3, 0.0, 0.0],
-            size: [1.2, 4.0],
-            color: s("#ffc060", "#3a3632a0"),
-            glow: 4.0,
-            additive: 0.4,
-            light: 12.0,
-            spin: 40.0,
-            bounce: 0.1,
+            burst: 80,
+            life: [1.1, 2.6],
+            speed: [3.0, 11.0],
+            spread: 110.0,
+            radius: 0.6,
+            gravity: -0.12,
+            drag: 2.6,
+            wind: 0.5,
+            turbulence: 1.2,
+            size: [1.3, 4.4],
+            color: s("#2c2926f0", "#4a454000"),
+            glow: 14.0,
+            heat: 0.55,
+            light: 14.0,
+            spin: 45.0,
             duration: 0.1,
             max: 600,
             ..base
+        },
+        "blaze" => Style {
+            rate: 40.0,
+            life: [0.6, 1.3],
+            speed: [1.6, 3.4],
+            spread: 12.0,
+            radius: 0.9,
+            gravity: -0.35,
+            size: [1.7, 0.9],
+            turbulence: 1.0,
+            light: 14.0,
+            ..preset("fire")?
         },
         "magic" => Style {
             rate: 30.0,
@@ -216,7 +285,7 @@ pub fn preset(name: &str) -> Option<Style> {
             glow: 8.0,
             additive: 1.0,
             spin: 0.0,
-            ..base
+            kind: Kind::Disc, wind: 0.0, turbulence: 0.15, ..base
         },
         "fireflies" => Style {
             rate: 6.0,
@@ -233,7 +302,7 @@ pub fn preset(name: &str) -> Option<Style> {
             additive: 1.0,
             spin: 0.0,
             max: 120,
-            ..base
+            kind: Kind::Disc, wind: 0.0, turbulence: 0.3, ..base
         },
         "leaves" => Style {
             rate: 3.0,
@@ -249,7 +318,7 @@ pub fn preset(name: &str) -> Option<Style> {
             spin: 180.0,
             bounce: 0.0,
             max: 200,
-            ..base
+            kind: Kind::Leaf, wind: 0.5, turbulence: 0.5, ..base
         },
         "snow" => Style {
             rate: 200.0,
@@ -265,9 +334,9 @@ pub fn preset(name: &str) -> Option<Style> {
             spin: 0.0,
             bounce: 0.0,
             max: 4000,
-            ..base
+            kind: Kind::Disc, wind: 1.0, turbulence: 0.4, ..base
         },
-        "waterfall_mist" => Style { rate: 40.0, life: [2.0, 4.0], speed: [1.0, 3.0], spread: 70.0, radius: 2.0, size: [0.5, 4.0], color: s("#e0ecf4a0", "#ffffff00"), gravity: -0.02, drag: 1.0, ..base },
+        "waterfall_mist" => Style { rate: 40.0, life: [2.0, 4.0], speed: [1.0, 3.0], spread: 70.0, radius: 2.0, size: [0.5, 4.0], color: s("#e0ecf4a0", "#ffffff00"), gravity: -0.02, drag: 1.0, wind: 0.6, turbulence: 0.6, ..base },
         "blood" => Style {
             rate: 0.0,
             burst: 40,
@@ -278,28 +347,88 @@ pub fn preset(name: &str) -> Option<Style> {
             gravity: 1.0,
             drag: 0.3,
             drift: [0.0; 3],
-            size: [0.06, 0.04],
+            size: [0.03, 0.02],
             color: s("#600808", "#40000000"),
             bounce: 0.0,
             spin: 0.0,
             duration: 0.1,
-            ..base
+            kind: Kind::Drop, wind: 0.0, turbulence: 0.0, ..base
         },
         "campfire" => preset("fire")?,
         _ => return None,
     })
 }
 
-/// The emitters a preset makes (most make one).
+/// The emitters a preset makes (most make one). The first is the main one: the preset itself.
 fn parts_of(name: &str) -> Vec<(&'static str, Style)> {
+    let p = |n: &str| preset(n).unwrap();
     match name {
         "campfire" => vec![
-            ("fire", Style { size: [0.5, 0.12], rate: 50.0, ..preset("fire").unwrap() }),
-            ("sparks", Style { rate: 4.0, speed: [1.0, 3.0], spread: 25.0, light: 0.0, ..preset("sparks").unwrap() }),
-            ("smoke", Style { rate: 6.0, size: [0.4, 2.5], light: 0.0, ..preset("smoke").unwrap() }),
+            ("fire", Style { size: [0.62, 0.28], rate: 30.0, ..p("fire") }),
+            ("sparks", Style { rate: 4.0, speed: [1.0, 3.0], spread: 25.0, gravity: -0.05, size: [0.007, 0.004], life: [0.8, 2.2], light: 0.0, ..p("sparks") }),
+            ("smoke", Style { rate: 7.0, size: [0.4, 2.8], color: s("#5a565248", "#8a878400"), speed: [0.9, 1.5], ..p("smoke") }),
         ],
-        _ => vec![("", preset(name).unwrap())],
+        "blaze" => vec![
+            ("fire", p("blaze")),
+            ("smoke", Style { rate: 16.0, life: [5.0, 9.0], speed: [2.0, 3.6], spread: 14.0, radius: 0.9, gravity: -0.12, turbulence: 1.0, size: [1.5, 8.0], color: s("#1e1b19e0", "#4a464300"), ..p("smoke") }),
+            ("embers", Style { rate: 14.0, life: [1.2, 3.2], speed: [2.0, 5.0], spread: 25.0, radius: 0.8, gravity: -0.12, wind: 0.8, turbulence: 2.2, bounce: -1.0, size: [0.016, 0.008], ..p("sparks") }),
+        ],
+        "explosion" => vec![
+            ("fireball", p("explosion")),
+            ("flash", Style { burst: 1, life: [0.09, 0.09], speed: [0.0, 0.0], radius: 0.0, gravity: 0.0, turbulence: 0.0, kind: Kind::Disc, heat: 0.0, size: [7.0, 13.0], color: s("#fff0d8", "#ffc07000"), glow: 60.0, additive: 1.0, light: 0.0, spin: 0.0, ..p("explosion") }),
+            ("smoke", Style { burst: 45, life: [3.0, 6.5], speed: [1.5, 6.5], spread: 75.0, radius: 0.7, gravity: -0.05, drag: 1.7, heat: 0.12, size: [1.4, 7.0], color: s("#2a2724d0", "#5a565200"), light: 0.0, glow: 10.0, ..p("explosion") }),
+            ("sparks", Style { rate: 0.0, burst: 130, duration: 0.1, life: [0.5, 1.9], speed: [8.0, 26.0], spread: 100.0, gravity: 1.0, drag: 0.9, turbulence: 0.0, size: [0.03, 0.015], ..p("sparks") }),
+            ("dust", Style { burst: 60, life: [1.8, 4.5], speed: [5.0, 13.0], spread: 88.0, radius: 0.8, flatten: 0.92, drag: 2.4, size: [0.9, 4.2], color: s("#8e806ca0", "#a89c8800"), ..p("dust") }),
+            ("column", Style { rate: 14.0, burst: 0, duration: 1.4, life: [4.5, 9.0], speed: [2.0, 4.5], spread: 14.0, radius: 0.8, gravity: -0.07, drag: 0.5, heat: 0.0, wind: 1.0, size: [1.4, 7.0], color: s("#322e2bb0", "#5e5a5600"), light: 0.0, glow: 0.0, ..p("explosion") }),
+        ],
+        "splash" => vec![
+            ("drops", p("splash")),
+            ("water", Style { burst: 24, life: [0.35, 0.8], speed: [1.6, 4.2], spread: 24.0, size: [0.16, 0.55], color: s("#f2f7fad8", "#f2f7fa00"), kind: Kind::Puff, spin: 60.0, bounce: -1.0, ..p("splash") }),
+            ("mist", Style { burst: 9, life: [0.8, 1.7], speed: [0.4, 1.5], spread: 60.0, gravity: 0.06, drag: 1.5, wind: 0.8, turbulence: 0.3, size: [0.4, 1.7], color: s("#eef4f850", "#ffffff00"), kind: Kind::Puff, spin: 20.0, bounce: -1.0, ..p("splash") }),
+        ],
+        _ => vec![("", p(name))],
     }
+}
+
+/// What is asked of a preset of several emitters, said for one of them (`base`): the main one (`main`) gets the fields
+/// as they are. For the others sizes, speeds, amounts, times and light keep their relation to the main one's
+/// (`size` twice the main one's makes all of them twice as large), the air is the same for all, and what makes
+/// each what it is (its colour, its look, how it falls) stays.
+fn for_part(p: &Value, main: &Style, base: &Style) -> Result<Value, String> {
+    let Some(o) = p.as_object() else { return Ok(Value::Null) };
+    // (refuses what the main one would refuse)
+    let asked = merge(main, p)?;
+    let mean = |v: [f32; 2]| 0.5 * (v[0] + v[1]);
+    let ratio = |a: f32, b: f32| if b.abs() > 1e-9 { a / b } else { 1.0 };
+    let two = |v: [f32; 2], k: f32| json!([v[0] * k, v[1] * k]);
+    let mut out = serde_json::Map::new();
+    let mut more = 1.0f32;
+    for (k, v) in o {
+        let val = match k.as_str() {
+            "size" => two(base.size, ratio(mean(asked.size), mean(main.size))),
+            "speed" => two(base.speed, ratio(mean(asked.speed), mean(main.speed))),
+            "life" => two(base.life, ratio(mean(asked.life), mean(main.life))),
+            "radius" => json!(base.radius * ratio(asked.radius, main.radius)),
+            "light" => json!(base.light * ratio(asked.light, main.light)),
+            "rate" | "burst" => {
+                // (a burst's `rate` and a fire's `burst` say nothing about its other parts)
+                let f = if k == "rate" { ratio(asked.rate, main.rate) } else { ratio(asked.burst as f32, main.burst as f32) };
+                more = more.max(f);
+                out.insert("rate".into(), json!(base.rate * f));
+                out.insert("burst".into(), json!((base.burst as f32 * f).ceil().min(10_000.0) as u32));
+                continue;
+            }
+            "drift" | "wind" | "turbulence" => v.clone(),
+            // a fire burns as long as asked; the parts of a burst have their own times
+            "duration" if main.rate > 0.0 => v.clone(),
+            _ => continue,
+        };
+        out.insert(k.clone(), val);
+    }
+    if more > 1.0 {
+        out.insert("max".into(), json!(((base.max as f32 * more) as usize).min(MAX_PARTICLES)));
+    }
+    Ok(Value::Object(out))
 }
 
 /// #rgb, #rrggbb or #rrggbbaa as linear rgb and alpha.
@@ -311,7 +440,7 @@ pub fn rgba(c: &str) -> Result<[f32; 4], String> {
 }
 
 fn check(st: &Style) -> Result<(), String> {
-    let nums = [st.rate, st.life[0], st.life[1], st.speed[0], st.speed[1], st.spread, st.radius, st.gravity, st.drag, st.size[0], st.size[1], st.glow, st.additive, st.spin, st.bounce, st.duration];
+    let nums = [st.rate, st.life[0], st.life[1], st.speed[0], st.speed[1], st.spread, st.radius, st.gravity, st.drag, st.size[0], st.size[1], st.glow, st.additive, st.spin, st.bounce, st.duration, st.wind, st.turbulence, st.heat, st.flatten, st.light];
     if nums.iter().chain(st.direction.iter()).chain(st.drift.iter()).any(|x| !x.is_finite()) {
         return Err("numbers must be finite".into());
     }
@@ -327,6 +456,9 @@ fn check(st: &Style) -> Result<(), String> {
     bad("spread", 0.0, 180.0, st.spread)?;
     bad("additive", 0.0, 1.0, st.additive)?;
     bad("glow", 0.0, 1000.0, st.glow)?;
+    bad("turbulence", 0.0, 50.0, st.turbulence)?;
+    bad("heat", 0.0, 1.0, st.heat)?;
+    bad("flatten", 0.0, 1.0, st.flatten)?;
     if st.burst > 10_000 || st.max > MAX_PARTICLES as u32 {
         return Err(format!("burst may be at most 10000 and max at most {MAX_PARTICLES}"));
     }
@@ -341,6 +473,16 @@ struct P {
     life: f32,
     rot: f32,
     spin: f32,
+    /// its own number, 0..1
+    seed: f32,
+}
+
+/// The eddies at a place: a flow without sources (Arnold, Beltrami and Childress), so smoke swirls and does not
+/// gather, turning over slowly. About -1.5..1.5 each way.
+fn eddies(p: Vec3, t: f32) -> Vec3 {
+    let q = p * 0.55 + Vec3::new(0.31 * t, -0.23 * t, 0.27 * t);
+    let ((sx, cx), (sy, cy), (sz, cz)) = (q.x.sin_cos(), (q.y * 1.13).sin_cos(), (q.z * 0.91).sin_cos());
+    Vec3::new(sz + 0.8 * cy, 0.7 * (0.8 * sx + cz), sy + 0.9 * cx)
 }
 
 #[derive(Debug)]
@@ -357,6 +499,8 @@ pub struct Emitter {
     seed: u64,
     uid: u32,
     ground: Option<f32>,
+    /// most particles alive at once so far (how far a burst's light has died down)
+    peak: u32,
     parts: Vec<P>,
     colors: [[f32; 4]; 2],
 }
@@ -372,6 +516,7 @@ impl Emitter {
     fn spawn(&mut self, origin: Vec3) {
         let st = &self.style;
         let (life, speed, spread, radius, spin) = (st.life, st.speed, st.spread, st.radius, st.spin);
+        let flatten = st.flatten;
         let dir = Vec3::from(st.direction).normalize_or(Vec3::Y);
         let r = radius * self.rand().sqrt();
         let a = self.rand() * std::f32::consts::TAU;
@@ -383,11 +528,13 @@ impl Emitter {
         let sxy = (1.0 - z * z).max(0.0).sqrt();
         let (t1, t2) = dir.any_orthonormal_pair();
         let d = dir * z + t1 * (sxy * phi.cos()) + t2 * (sxy * phi.sin());
-        let v = d * (speed[0] + (speed[1] - speed[0]) * self.rand());
+        let mut v = d * (speed[0] + (speed[1] - speed[0]) * self.rand());
+        v.y *= 1.0 - flatten;
         let l = life[0] + (life[1] - life[0]) * self.rand();
         let sp = spin.to_radians() * if self.rand() < 0.5 { -1.0 } else { 1.0 } * (0.5 + self.rand());
         let rot = self.rand() * std::f32::consts::TAU;
-        self.parts.push(P { pos, vel: v, age: 0.0, life: l.max(0.01), rot, spin: sp });
+        let seed = self.rand();
+        self.parts.push(P { pos, vel: v, age: 0.0, life: l.max(0.01), rot, spin: sp, seed });
     }
 
     /// Add one particle at `at` (from the emitter), moving at `vel` besides what the style gives it.
@@ -400,10 +547,10 @@ impl Emitter {
         }
     }
 
-    /// Advance by dt. `origin` is where it emits now; `g` the gravity in m/s^2.
-    fn step(&mut self, origin: Vec3, g: f32, dt: f32) {
+    /// Advance by dt. `origin` is where it emits now; `g` the gravity in m/s^2; `air` the wind and its eddies.
+    fn step(&mut self, origin: Vec3, g: f32, air: Air, dt: f32) {
+        self.age += dt;
         if self.running {
-            self.age += dt;
             if self.age <= dt && self.style.burst > 0 {
                 for _ in 0..self.style.burst.min(self.style.max) {
                     self.spawn(origin);
@@ -426,10 +573,19 @@ impl Emitter {
         let k = (-st.drag * dt).exp();
         // (particles live around the emitter, the ground's height is the site's)
         let floor = self.ground.map(|g| g - self.position[1] as f32);
+        let wind = air.wind * st.wind;
+        let eddy = st.turbulence * (1.0 - k);
+        let stirred = st.turbulence > 0.0;
+        // (neighbouring emitters share the eddies between them)
+        let home = Vec3::new(self.position[0].rem_euclid(1000.0) as f32, 0.0, self.position[2].rem_euclid(1000.0) as f32);
         for p in self.parts.iter_mut() {
             p.age += dt;
-            // drag pulls the velocity towards the drift
-            p.vel = drift + (p.vel - drift) * k + acc * dt;
+            // drag pulls the velocity towards the air's: less wind close to the ground, eddies that grow as it spreads
+            let blown = drift + wind * (0.35 + 0.65 * (p.pos.y * 0.15).clamp(0.0, 1.0));
+            p.vel = blown + (p.vel - blown) * k + acc * dt;
+            if stirred {
+                p.vel += eddies(p.pos + home, air.time) * eddy;
+            }
             p.pos += p.vel * dt;
             p.rot += p.spin * dt;
             if let Some(f) = floor
@@ -443,6 +599,20 @@ impl Emitter {
                 }
         }
         self.parts.retain(|p| p.age < p.life);
+        self.peak = self.peak.max(self.parts.len() as u32);
+    }
+
+    /// How much of its light it still gives off, 0..1: all while it burns; a fireball's goes as it cools, any other's
+    /// as its last particles die.
+    pub fn burning(&self) -> f32 {
+        if self.running && self.style.duration <= 0.0 {
+            return 1.0;
+        }
+        let st = &self.style;
+        if st.heat > 0.0 {
+            return (1.0 - self.age / (0.5 * (st.life[0] + st.life[1]) * st.heat).max(0.05)).clamp(0.0, 1.0).powi(2);
+        }
+        (self.parts.len() as f32 / self.peak.max(1) as f32).min(1.0)
     }
 
     pub fn seed_id(&self) -> u32 {
@@ -475,34 +645,37 @@ impl Particles {
         self.emitters.values().map(|e| e.parts.len()).sum()
     }
 
-    /// Make the emitters of a preset. Returns their ids (one, or several for compound presets).
+    /// Make the emitters of a preset. Returns their ids (one, or several for compound presets, the main one first).
     pub fn add(&mut self, name: &str, overrides: &Value, position: [f64; 3], entity: Option<u32>) -> Result<Vec<u32>, String> {
-        if preset(name).is_none() {
-            let names: Vec<&str> = PRESETS.iter().map(|p| p.0).collect();
-            let hint = crate::settings::suggest(name, names.iter().copied()).map(|s| format!(" (did you mean '{s}'?)")).unwrap_or_default();
-            return Err(format!("no particle preset '{name}'{hint}; presets: {}", names.join(", ")));
-        }
+        let main = known(name)?;
         let parts = parts_of(name);
         if self.emitters.len() + parts.len() > MAX_EMITTERS {
             return Err(format!("at most {MAX_EMITTERS} particle emitters (stop_particles removes them)"));
         }
         let mut styles = vec![];
-        for (_, base) in &parts {
-            let st = merge(base, overrides)?;
-            styles.push(st);
+        for (k, (sub, base)) in parts.iter().enumerate() {
+            let st = if k == 0 { merge(base, overrides)? } else { merge(base, &for_part(overrides, &parts[0].1, base)?)? };
+            styles.push((if sub.is_empty() { name.to_string() } else { format!("{name}.{sub}") }, st));
         }
-        let mut ids = vec![];
-        for ((sub, _), st) in parts.into_iter().zip(styles) {
-            self.next += 1;
-            let colors = [rgba(&st.color[0])?, rgba(&st.color[1])?];
-            let preset = if sub.is_empty() { name.to_string() } else { format!("{name}.{sub}") };
-            self.emitters.insert(
-                self.next,
-                Emitter { preset, style: st, position, entity, age: 0.0, running: true, acc: 0.0, seed: 0x9E37_79B9_7F4A_7C15 ^ (self.next as u64 * 0x1234_5678_9abc), uid: self.next, ground: None, parts: vec![], colors },
-            );
-            ids.push(self.next);
+        debug_assert!(styles.len() > 1 || parts[0].1 == main);
+        styles.into_iter().map(|(n, st)| self.start(n, st, position, entity)).collect()
+    }
+
+    /// Make one emitter in the style of a preset (of the main part alone, for one made of several).
+    pub fn add_one(&mut self, name: &str, overrides: &Value, position: [f64; 3]) -> Result<u32, String> {
+        let st = merge(&known(name)?, overrides)?;
+        if self.emitters.len() >= MAX_EMITTERS {
+            return Err(format!("at most {MAX_EMITTERS} particle emitters (stop_particles removes them)"));
         }
-        Ok(ids)
+        self.start(name.to_string(), st, position, None)
+    }
+
+    fn start(&mut self, preset: String, style: Style, position: [f64; 3], entity: Option<u32>) -> Result<u32, String> {
+        self.next += 1;
+        let colors = [rgba(&style.color[0])?, rgba(&style.color[1])?];
+        let seed = 0x9E37_79B9_7F4A_7C15 ^ (self.next as u64 * 0x1234_5678_9abc);
+        self.emitters.insert(self.next, Emitter { preset, style, position, entity, age: 0.0, running: true, acc: 0.0, seed, uid: self.next, ground: None, peak: 0, parts: vec![], colors });
+        Ok(self.next)
     }
 
     pub fn update(&mut self, id: u32, overrides: &Value) -> Result<(), String> {
@@ -512,6 +685,15 @@ impl Particles {
         e.style = st;
         Ok(())
     }
+}
+
+/// A preset's style, or what is wrong with its name.
+fn known(name: &str) -> Result<Style, String> {
+    preset(name).ok_or_else(|| {
+        let names: Vec<&str> = PRESETS.iter().map(|p| p.0).collect();
+        let hint = crate::settings::suggest(name, names.iter().copied()).map(|s| format!(" (did you mean '{s}'?)")).unwrap_or_default();
+        format!("no particle preset '{name}'{hint}; presets: {}", names.join(", "))
+    })
 }
 
 /// A style with the given fields replaced (unknown fields are refused with a suggestion).
@@ -544,6 +726,11 @@ pub fn tick(e: &mut Engine, dt: f32) {
     }
     let fb = e.frame_body;
     let g = e.gravity_here() as f32;
+    let blow = e.settings.wind.clamp(0.0, 10.0) * e.cosmos.bodies[fb].def.atmosphere.clamp(0.0, 1.0) as f32;
+    // (it comes in gusts)
+    let t = (e.time % 10_000.0) as f32;
+    let gust = 0.85 + 0.25 * (t * 0.37).sin() + 0.15 * (t * 1.03 + 1.0).sin();
+    let air = Air { wind: WIND_DIR * (WIND_SPEED * blow * gust), time: t };
     let follow: Vec<(u32, u32)> = e.particles.emitters.iter().filter_map(|(id, em)| em.entity.map(|x| (*id, x))).collect();
     let mut gone = vec![];
     for (id, ent) in follow {
@@ -568,15 +755,20 @@ pub fn tick(e: &mut Engine, dt: f32) {
     for id in ids {
         let (pos, needs_ground) = {
             let em = &e.particles.emitters[&id];
-            (em.position, em.ground.is_none() && em.style.bounce >= 0.0)
+            (em.position, em.ground.is_none() && (em.style.bounce >= 0.0 || em.style.flatten > 0.0))
         };
         if needs_ground {
             let gh = e.ground_on(fb, pos[0], pos[2]);
-            e.particles.emitters.get_mut(&id).unwrap().ground = Some(gh);
+            let em = e.particles.emitters.get_mut(&id).unwrap();
+            em.ground = Some(gh);
+            // what runs out along the ground needs one: none for a blast in the air
+            if em.style.flatten > 0.0 && pos[1] as f32 - gh > 3.0 * em.style.size[1] {
+                em.running = false;
+            }
         }
         let em = e.particles.emitters.get_mut(&id).unwrap();
         // particles live in a frame centred on the emitter's spot: x east, y up, z south
-        em.step(Vec3::ZERO, g, dt);
+        em.step(Vec3::ZERO, g, air, dt);
         if em.finished() && em.entity.is_none() {
             finished.push(id);
         }
@@ -598,23 +790,34 @@ pub fn draw(p: &mut Particles, place: &dyn Fn([f64; 3]) -> Option<(DVec3, DMat3)
         let oo = o.as_vec3();
         let floor_off = em.ground.map(|g| g - em.position[1] as f32);
         let st = &em.style;
+        let puffy = st.kind == Kind::Puff;
         for q in &em.parts {
             let t = (q.age / q.life).clamp(0.0, 1.0);
             let c0 = em.colors[0];
             let c1 = em.colors[1];
-            let col = [c0[0] + (c1[0] - c0[0]) * t, c0[1] + (c1[1] - c0[1]) * t, c0[2] + (c1[2] - c0[2]) * t, c0[3] + (c1[3] - c0[3]) * t];
-            // fade in over the first tenth of a life so nothing pops into being
-            let a = col[3] * (t * 10.0).min(1.0);
+            // no two alike: some larger, some darker
+            let own = (q.seed * 17.0).fract();
+            let (big, shade) = if puffy { (0.72 + 0.6 * q.seed, 0.84 + 0.30 * own) } else { (0.75 + 0.5 * q.seed, 1.0) };
+            let col = [c0[0] + (c1[0] - c0[0]) * t, c0[1] + (c1[1] - c0[1]) * t, c0[2] + (c1[2] - c0[2]) * t].map(|c| c * shade);
+            // born within a few frames, so nothing pops into being
+            let a = (c0[3] + (c1[3] - c0[3]) * t) * (q.age / (0.1 * q.life).min(0.07)).min(1.0);
             let mut lp = q.pos;
             if let Some(f) = floor_off {
                 lp.y = lp.y.max(f);
             }
             let rel = oo + ax * lp;
-            let size = st.size[0] + (st.size[1] - st.size[0]) * t;
+            // (a puff spreads fast at first, then ever slower)
+            let grown = if puffy { t.powf(0.6) } else { t };
+            let size = (st.size[0] + (st.size[1] - st.size[0]) * grown) * big;
             if size <= 0.0 || (a <= 0.001 && st.glow <= 0.0) {
                 continue;
             }
-            p.scratch.push((rel.length_squared(), ParticleGpu { pos: rel.to_array(), size, color: [col[0], col[1], col[2], a], params: [st.glow * (1.0 - t * 0.5), q.rot, st.additive, 0.0] }));
+            let heat = if st.heat > 0.0 { (1.0 - t / (st.heat * (0.6 + 0.8 * own))).max(0.0) } else { 0.0 };
+            let v = ax * q.vel;
+            p.scratch.push((
+                rel.length_squared(),
+                ParticleGpu { pos: rel.to_array(), size, color: [col[0], col[1], col[2], a], params: [st.glow * (1.0 - t * 0.5), q.rot, st.additive, st.kind as u32 as f32], vel: [v.x, v.y, v.z, q.age], more: [t, q.seed, heat, 0.0] },
+            ));
         }
     }
     p.scratch.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -643,7 +846,7 @@ fn where_of(e: &Engine, p: &Value) -> Result<([f64; 3], Option<u32>), String> {
     }
 }
 
-const STYLE_DOC: &str = "Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, size [birth,death] m, color [\"#rrggbbaa\" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max.";
+const STYLE_DOC: &str = "Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, wind (share of the wind setting that carries it, 0 none 1 all), turbulence (eddies, m/s), kind (puff, flame, spark, drop, disc, chip, leaf), heat (share of its life a puff glows as a fireball), flatten (0..1, 1 = out along the ground), size [birth,death] m, color [\"#rrggbbaa\" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. For presets of several emitters size, speed, life, radius, light, rate and burst scale all parts alike, drift, wind and turbulence go to all, the rest to the main one.";
 
 pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{any, boolean, int, obj, string, Tool};
@@ -651,12 +854,12 @@ pub fn tools() -> Vec<crate::tools::Tool> {
         Tool::new("particle_presets", "particles", "The built-in particle effects and every field of each (start from one and change what you need).")
             .returns("{presets: [{name, about, style}]}")
             .run(|_, _| Ok(json!({"presets": PRESETS.iter().map(|(n, a)| json!({"name": n, "about": a, "style": preset(n)})).collect::<Vec<_>>(), "fields": STYLE_DOC}))),
-        Tool::new("spawn_particles", "particles", "Start a particle effect (smoke, fire, campfire, sparks, dust, steam, splash, explosion, magic, fireflies, leaves, snow, waterfall_mist, blood) at a place or on an entity, on the body the player is on. Bursts (dust, splash, explosion, blood) remove themselves when done; others run until stop_particles or their duration.")
+        Tool::new("spawn_particles", "particles", "Start a particle effect (smoke, fire, campfire, sparks, dust, steam, splash, explosion, blaze, magic, fireflies, leaves, snow, waterfall_mist, blood) at a place or on an entity, on the body the player is on. Bursts (dust, splash, explosion, blood) remove themselves when done; others run until stop_particles or their duration.")
             .param(string("preset", "Effect name (particle_presets).").req())
             .param(any("position", "[x, y, z] in the site frame, or [x, z] on the ground. Default: where the player stands."))
             .param(int("entity", "Follow this entity (its position plus nothing else); stops when it is deleted."))
             .param(obj("style", STYLE_DOC))
-            .returns("{ids: [id...]} (compound presets such as campfire make several emitters)")
+            .returns("{ids: [id...]} (compound presets such as campfire, blaze, splash and explosion make several emitters, the main one first)")
             .run(|e, p| {
                 let name = p["preset"].as_str().unwrap_or("");
                 let (pos, ent) = where_of(e, p)?;
@@ -773,7 +976,7 @@ mod tests {
         let dust = p.add("dust", &Value::Null, [0.0; 3], None).unwrap()[0];
         for _ in 0..120 {
             for em in p.emitters.values_mut() {
-                em.step(Vec3::ZERO, 9.81, 1.0 / 60.0);
+                em.step(Vec3::ZERO, 9.81, Air::default(), 1.0 / 60.0);
             }
         }
         let mean_y = |em: &Emitter| em.parts.iter().map(|q| q.pos.y).sum::<f32>() / em.parts.len().max(1) as f32;
@@ -782,7 +985,7 @@ mod tests {
         assert!(low > 0, "sparks fall below where they started when nothing stops them");
         assert!(!p.emitters[&dust].running, "a burst stops emitting");
         for _ in 0..400 {
-            p.emitters.get_mut(&dust).unwrap().step(Vec3::ZERO, 9.81, 1.0 / 60.0);
+            p.emitters.get_mut(&dust).unwrap().step(Vec3::ZERO, 9.81, Air::default(), 1.0 / 60.0);
         }
         assert!(p.emitters[&dust].finished(), "and is finished when its particles are gone");
     }
@@ -793,7 +996,7 @@ mod tests {
         let id = p.add("splash", &Value::Null, [0.0, 10.0, 0.0], None).unwrap()[0];
         p.emitters.get_mut(&id).unwrap().ground = Some(9.0);
         for _ in 0..30 {
-            p.emitters.get_mut(&id).unwrap().step(Vec3::ZERO, 9.81, 1.0 / 60.0);
+            p.emitters.get_mut(&id).unwrap().step(Vec3::ZERO, 9.81, Air::default(), 1.0 / 60.0);
         }
         let place = |pos: [f64; 3]| Some((DVec3::new(0.0, pos[1] - 12.0, -20.0), DMat3::IDENTITY));
         let v = draw(&mut p, &place);
@@ -807,5 +1010,68 @@ mod tests {
         // nothing is drawn below the ground under the emitter: it is 1 m below the emitter, whose spot is at y = -2
         let lowest = v.iter().map(|q| q.pos[1]).fold(f32::MAX, f32::min);
         assert!(lowest >= -3.0 - 1e-3, "{lowest}");
+    }
+
+    /// Fields of a preset of several emitters scale its parts together and leave what they are alone.
+    #[test]
+    fn compound_presets_scale_as_one() {
+        let mut p = Particles::default();
+        let plain = p.add("explosion", &Value::Null, [0.0; 3], None).unwrap();
+        let main = preset("explosion").unwrap();
+        let big = p.add("explosion", &json!({"size": [main.size[0] * 2.0, main.size[1] * 2.0], "light": main.light * 3.0, "color": "#0000ff"}), [0.0; 3], None).unwrap();
+        assert_eq!((plain.len(), big.len()), (6, 6));
+        for (a, b) in plain.iter().zip(&big) {
+            let (a, b) = (&p.emitters[a], &p.emitters[b]);
+            assert_eq!(a.preset, b.preset);
+            assert!((b.style.size[1] / a.style.size[1] - 2.0).abs() < 1e-3, "{}", a.preset);
+            assert!((b.style.light - a.style.light * 3.0).abs() < 1e-3, "{}", a.preset);
+            assert_eq!(a.style.speed, b.style.speed);
+            assert_eq!(a.style.kind, b.style.kind);
+            assert_eq!(b.style.color[0] == "#0000ff", b.preset == "explosion.fireball");
+        }
+        // twice as much fire, twice as much smoke; bursts all end by themselves
+        let fire = p.add("campfire", &json!({"rate": 60, "wind": 0}), [0.0; 3], None).unwrap();
+        assert!((p.emitters[&fire[2]].style.rate - 14.0).abs() < 1e-3);
+        assert!(fire.iter().all(|i| p.emitters[i].style.wind == 0.0));
+        assert!(p.add("explosion", &json!({"sizes": 3}), [0.0; 3], None).is_err());
+        for _ in 0..900 {
+            for id in &big {
+                p.emitters.get_mut(id).unwrap().step(Vec3::ZERO, 9.81, Air::default(), 1.0 / 60.0);
+            }
+        }
+        for id in &big {
+            assert!(p.emitters[id].finished(), "{}", p.emitters[id].preset);
+        }
+    }
+
+    /// The wind carries smoke downwind, more of it higher up, and leaves alone what is told to stay.
+    #[test]
+    fn wind_carries_smoke() {
+        let mut p = Particles::default();
+        let ids = [json!({}), json!({"wind": 0.0})].map(|s| p.add("smoke", &s, [0.0; 3], None).unwrap()[0]);
+        let air = Air { wind: WIND_DIR * 4.0, time: 0.0 };
+        for _ in 0..240 {
+            for em in p.emitters.values_mut() {
+                em.step(Vec3::ZERO, 9.81, air, 1.0 / 60.0);
+            }
+        }
+        let along = |id: u32| {
+            let v = &p.emitters[&id].parts;
+            v.iter().map(|q| q.pos.dot(WIND_DIR)).sum::<f32>() / v.len() as f32
+        };
+        assert!(along(ids[0]) > 1.5, "{}", along(ids[0]));
+        assert!(along(ids[1]).abs() < 0.6, "{}", along(ids[1]));
+        // the eddies move it about without making it all go one way
+        let mean = (0..4000).map(|i| eddies(Vec3::new((i % 20) as f32, (i / 20 % 20) as f32, (i / 400) as f32) * 1.7, 3.0)).sum::<Vec3>() / 4000.0;
+        assert!(mean.length() < 0.15, "{mean}");
+    }
+
+    /// The numbers of the kinds are the shader's.
+    #[test]
+    fn kinds_match_the_shader() {
+        let src = include_str!("../shaders/particle.wgsl");
+        for (n, k) in [("PUFF", Kind::Puff), ("FLAME", Kind::Flame), ("SPARK", Kind::Spark), ("DROP", Kind::Drop), ("DISC", Kind::Disc), ("CHIP", Kind::Chip), ("LEAF", Kind::Leaf)] {
+            assert!(src.contains(&format!("const K_{n}: u32 = {}u;", k as u32)), "{n}");
+        }
     }
 }
