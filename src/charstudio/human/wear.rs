@@ -1,4 +1,5 @@
-//! What a person wears and grows: garments, shoes, hats, hair, beards, brows, lashes, eyes and teeth.
+//! What a person grows and what is put on them: hair, beards, brows, lashes, eyes and teeth, and the packed shoes and
+//! hats (cloth is cut and hung in garments.rs).
 //!
 //! Everything is bound to the base mesh (three vertices, weights and an offset each), so it follows any body shape.
 //! Garments go on from the skin outwards. Each knows the skin under every one of its vertices and pushes itself out
@@ -17,22 +18,30 @@ pub struct Wardrobe<'a> {
     pub w: &'a [W],
     /// normals of the bare skin per base vertex
     pub nrm: Vec<Vec3>,
+    /// the body as cloth finds it: the chest's small forms bridged over (nothing worn is that thin), and its normals
+    pub soft: Vec<Vec3>,
+    pub soft_n: Vec<Vec3>,
     /// how far out what is worn reaches over each skin vertex (metres)
-    out: Vec<f32>,
+    pub out: Vec<f32>,
+    /// the body standing at ease in what is worn so far (drape.rs), made when a garment needs it
+    form: Option<super::drape::Form>,
+    lifted: Vec<bool>,
     /// skin under cloth (well inside its edges)
     pub covered: Vec<bool>,
+    /// under any garment sewn so far, to its very edges
+    under: Vec<bool>,
     unit: f32,
 }
 
 /// Which pictures a piece is drawn with, and its tint.
 #[derive(Clone, Default)]
-struct Look {
-    tex: String,
-    nor: String,
-    tint: [f32; 3],
+pub struct Look {
+    pub tex: String,
+    pub nor: String,
+    pub tint: [f32; 3],
 }
 
-fn tint_for(tex: &str, color: [f32; 3]) -> [f32; 3] {
+pub fn tint_for(tex: &str, color: [f32; 3]) -> [f32; 3] {
     let m = mean_color(tex);
     // (a tint cannot brighten: a colour lighter than the texture keeps its hue)
     let t = [0, 1, 2].map(|i| color[i] / m[i].max(0.02));
@@ -40,15 +49,10 @@ fn tint_for(tex: &str, color: [f32; 3]) -> [f32; 3] {
     t.map(|x| (x / over).max(0.0))
 }
 
-/// A picture dyed for a garment: tinted when plain, a two-coloured copy when it has a pattern.
-fn dyed(base: &str, g: &Garment) -> Look {
+/// A packed picture tinted to a garment's colour.
+pub fn dyed(base: &str, g: &Garment) -> Look {
     let nor = if pack().has_image(&format!("{base}_n")) { format!("{base}_n") } else { String::new() };
-    let plain = matches!(g.pattern.as_str(), "plain" | "denim");
-    if plain {
-        return Look { tex: base.into(), nor, tint: tint_for(base, g.color) };
-    }
-    let tex = format!("{base}|{}|{}|{}", g.pattern, color_name(g.color), color_name(g.pattern_color));
-    Look { tex, nor: if g.pattern == "knit" && base == "fabric" { "knit_n".into() } else { nor }, tint: [1.0; 3] }
+    Look { tex: base.into(), nor, tint: tint_for(base, g.color) }
 }
 
 /// Positions of a bound mesh on the body.
@@ -102,15 +106,132 @@ fn piece(name: &str, mat: Mat, m: &Mesh, pos: &[Vec3], tris: Vec<[u32; 3]>, ws: 
     p
 }
 
+/// The body as cloth spans it over the chest: at each place the smooth dome (a second-degree surface) that fits the skin
+/// within half a hand's breadth best. Nothing smaller than that shows through what somebody wears.
+fn bridged(b: &Body) -> Vec<Vec3> {
+    const REACH: f32 = 0.62;
+    let p = pack();
+    let near = |q: Vec3| sstep(2.2, 2.8, q.y) * (1.0 - sstep(4.5, 5.1, q.y)) * sstep(0.1, 0.5, q.z) * (1.0 - sstep(1.8, 2.3, q.x.abs()));
+    // (each vertex counts for the skin round it: small forms have many)
+    let mut area = vec![0.0f32; b.v.len()];
+    for t in &p.skin_tri {
+        let q = t.map(|i| p.base[i as usize]);
+        let a = (q[1] - q[0]).cross(q[2] - q[0]).length();
+        t.iter().for_each(|&i| area[i as usize] += a);
+    }
+    let all: Vec<usize> = (0..b.v.len()).filter(|&i| area[i] > 0.0 && p.base[i].z > -0.4 && p.base[i].y > 1.4 && p.base[i].y < 5.9 && p.base[i].x.abs() < 3.0).collect();
+    let mut v = b.v.clone();
+    for i in 0..b.v.len() {
+        let (o, k) = (p.base[i], if area[i] > 0.0 { near(p.base[i]) } else { 0.0 });
+        if k <= 0.0 {
+            continue;
+        }
+        // least squares, with the unknowns 1 x y xx xy yy
+        let mut m = [[0.0f64; 9]; 6];
+        for &j in &all {
+            let d = p.base[j] - o;
+            let l = d.length_squared() / (REACH * REACH);
+            if l > 4.0 {
+                continue;
+            }
+            let w = (area[j] * (-2.0 * l).exp()) as f64;
+            let (x, y) = (d.x as f64, d.y as f64);
+            let f = [1.0, x, y, x * x, x * y, y * y];
+            let at = (b.v[j] - b.v[i]).to_array();
+            for r in 0..6 {
+                (0..6).for_each(|c| m[r][c] += w * f[r] * f[c]);
+                (0..3).for_each(|c| m[r][6 + c] += w * f[r] * at[c] as f64);
+            }
+        }
+        for r in 0..6 {
+            m[r][r] += 1e-9;
+            let d = m[r][r];
+            for q in r + 1..6 {
+                let f = m[q][r] / d;
+                (r..9).for_each(|c| m[q][c] -= f * m[r][c]);
+            }
+        }
+        for r in (0..6).rev() {
+            for c in 6..9 {
+                m[r][c] = (m[r][c] - (r + 1..6).map(|q| m[r][q] * m[q][c]).sum::<f64>()) / m[r][r];
+            }
+        }
+        v[i] += Vec3::new(m[0][6] as f32, m[0][7] as f32, m[0][8] as f32).clamp_length_max(0.03) * k;
+    }
+    v
+}
+
 impl<'a> Wardrobe<'a> {
     pub fn new(body: &'a Body, w: &'a [W]) -> Wardrobe<'a> {
         let nrm = mesh_normals(&body.v, &pack().skin_tri);
         let n = body.v.len();
-        Wardrobe { body, w, nrm, out: vec![0.0; n], covered: vec![false; n], unit: body.unit }
+        let soft = bridged(body);
+        let soft_n = mesh_normals(&soft, &pack().skin_tri);
+        Wardrobe { body, w, nrm, soft, soft_n, form: None, lifted: vec![false; n], out: vec![0.0; n], covered: vec![false; n], under: vec![false; n], unit: body.unit }
+    }
+
+    /// The body cloth is hung on.
+    pub fn form(&self) -> &super::drape::Form {
+        self.form.as_ref().expect("stand() before hanging cloth")
+    }
+    pub fn stand(&mut self) {
+        match &mut self.form {
+            Some(f) => f.out.copy_from_slice(&self.out),
+            None => self.form = Some(super::drape::Form::new(&self.soft, self.w, &self.out, super::drape::at_ease(self.body))),
+        }
+    }
+
+    /// Note a hung garment: what the next layer has to clear, and the skin that is under it. Below base height `press`
+    /// it is pressed flat by what goes over it (a shirt in its waistband).
+    pub fn wore(&mut self, m: &super::tailor::Made, press: f32) {
+        let mut o = self.out.clone();
+        for t in m.touch.iter().flatten().filter(|t| t.d < 0.05) {
+            for j in 0..3 {
+                if t.w[j] > 0.05 {
+                    let v = t.r[j] as usize;
+                    o[v] = o[v].max(t.d);
+                }
+            }
+        }
+        let ring = &pack().ring;
+        for v in 0..o.len() {
+            if m.cover[v] && o[v] <= self.out[v] {
+                o[v] = ring[v].iter().map(|&j| o[j as usize]).fold(o[v], f32::max);
+            }
+        }
+        for v in 0..o.len() {
+            if pack().base[v].y < press {
+                o[v] = o[v].min(self.out[v] + 0.003);
+            }
+        }
+        self.out = o;
+        // (well inside the edges of all of it together: a shirt that ends in a skirt leaves no strip of skin between)
+        self.under.iter_mut().zip(&m.cover).for_each(|(u, c)| *u |= *c);
+        let deep = self.inside(&self.under, 1);
+        for (c, d) in self.covered.iter_mut().zip(deep) {
+            *c |= d;
+        }
+    }
+
+    /// Flat pieces sewn on lie `high` further out: the next layer clears them.
+    pub fn out_add(&mut self, b: &super::trim::Bit, high: f32) {
+        for (r, w) in b.r.iter().zip(&b.rw) {
+            for j in 0..3 {
+                if w[j] > 0.2 {
+                    let v = r[j] as usize;
+                    // (once, however many vertices lie there)
+                    if self.out[v] < 0.06 && !self.lifted[v] {
+                        self.out[v] += high;
+                        self.lifted[v] = true;
+                    }
+                }
+            }
+        }
+        self.lifted.iter_mut().for_each(|x| *x = false);
     }
 
     /// Well inside what a garment covers: `rings` in from its edge.
-    fn inside(&self, cover: &[bool], rings: usize) -> Vec<bool> {
+    pub fn inside(&self, cover: &[bool], rings: usize) -> Vec<bool> {
         let ring = &pack().ring;
         let mut m = cover.to_vec();
         for _ in 0..rings {
@@ -120,7 +241,7 @@ impl<'a> Wardrobe<'a> {
     }
 
     /// Put a garment on: at least `gap` (MakeHuman units, about decimetres) off what is under it.
-    fn put_on(&mut self, name: &str, label: &str, mat: Mat, look: &Look, gap: f32) -> (Piece, Mesh) {
+    pub fn put_on(&mut self, name: &str, label: &str, mat: Mat, look: &Look, gap: f32) -> (Piece, Mesh) {
         let p = pack();
         let m = p.mesh(name);
         let mut pos = fitted(name, &m, self.body);
@@ -175,186 +296,25 @@ impl<'a> Wardrobe<'a> {
             for (c, d) in self.covered.iter_mut().zip(&deep) {
                 *c |= *d;
             }
+            if label == "shoes" || label == "boots" {
+                // (no toe comes out through the side of a shoe, and a hem falls over its tongue)
+                for v in 0..p.base.len() {
+                    self.covered[v] |= p.base[v].y < -7.85;
+                    if m.cover[v] {
+                        self.out[v] += 0.004;
+                    }
+                }
+            }
         }
         (piece(label, mat, &m, &pos, m.tri.clone(), self.w, look), m)
     }
 
     /// Take out of an inner garment what `cover` hides.
-    fn hide_under(&self, p: &mut Piece, near: &[[u16; 3]], cover: &[bool]) {
+    pub fn hide_under(&self, p: &mut Piece, near: &[[u16; 3]], cover: &[bool], under: impl Fn(usize) -> bool) {
         // (`near` is per bound vertex; the piece keeps which one each of its vertices came from)
-        let hid: Vec<bool> = p.bound.iter().map(|&v| near[v as usize].iter().all(|&s| cover[s as usize])).collect();
+        let hid: Vec<bool> = p.bound.iter().enumerate().map(|(i, &v)| under(i) && near[v as usize].iter().all(|&s| cover[s as usize])).collect();
         p.tris.retain(|t| !t.iter().all(|&i| hid[i as usize]));
     }
-}
-
-fn cloth(k: &str) -> Mat {
-    Mat::Cloth(k.into())
-}
-
-/// Everything worn, from the skin outwards.
-pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
-    let man = r.sex >= 0.5;
-    let mut rng = Rng::new(r.seed ^ 0xc107);
-    let find = |k: &[&str]| r.clothing.iter().find(|g| k.contains(&g.kind.as_str()));
-    let dress = find(&["dress"]);
-    let outer = find(&["jacket", "coat", "suit", "vest"]);
-    let shirt = |color: [f32; 3], kind: &str| Garment { kind: kind.into(), color, pattern: "plain".into(), pattern_color: color };
-    // nobody goes without: what a profile leaves out is filled in
-    let spare_top = shirt([0.6, 0.6, 0.58], "tshirt");
-    let spare_legs = shirt([0.05, 0.06, 0.09], "trousers");
-    let top = if dress.is_some() { None } else { Some(find(&["tshirt", "shirt"]).unwrap_or(&spare_top)) };
-    let legs = if dress.is_some() { find(&["leggings"]) } else { Some(find(&["trousers", "jeans", "shorts", "skirt", "leggings", "overalls"]).unwrap_or(&spare_legs)) };
-    let feet = find(&["shoes", "boots"]);
-    let mut pieces: Vec<(Piece, Vec<[u16; 3]>, usize)> = vec![];
-    // which skin each layer covers, to thin out the layers below it
-    let mut covers: Vec<Vec<bool>> = vec![];
-    let mut wear = |ward: &mut Wardrobe, name: &str, label: &str, mat: Mat, look: Look, gap: f32| {
-        let (p, m) = ward.put_on(name, label, mat, &look, gap);
-        pieces.push((p, m.near, covers.len()));
-        covers.push(m.cover);
-    };
-    // --- feet
-    let bare_shins = matches!(legs.map(|g| g.kind.as_str()), Some("shorts" | "skirt") | None);
-    if let Some(g) = feet {
-        if g.kind == "boots" {
-            wear(ward, "boot_shaft", "boots", Mat::Leather("boots".into()), dyed("leather", g), 0.05);
-            wear(ward, "shoes_boot", "boots", Mat::Leather("boots".into()), dyed("shoes_boot", g), 0.02);
-        } else {
-            let formal = outer.is_some_and(|o| o.kind == "suit") || legs.is_some_and(|l| l.kind == "trousers") && r.age > 30.0;
-            let lum = g.color.iter().sum::<f32>() / 3.0;
-            let sock = if formal { [0.03, 0.03, 0.035] } else { [0.62, 0.62, 0.6] };
-            if bare_shins && legs.is_some() {
-                wear(ward, "socks", "socks", cloth("socks"), dyed("fabric", &shirt(sock, "socks")), 0.02);
-            }
-            let kind = if formal && lum < 0.4 { "shoes_leather" } else if rng.f() < 0.5 { "shoes_trainer" } else { "shoes_runner" };
-            let mat = if kind == "shoes_leather" { Mat::Leather("shoes".into()) } else { cloth("shoes") };
-            let mut look = dyed(kind, g);
-            if kind == "shoes_leather" && lum < 0.03 {
-                // (black shoes: the black pair's own polish)
-                look = Look { tex: "shoes_formal".into(), nor: "shoes_formal_n".into(), tint: tint_for("shoes_formal", [0.02, 0.02, 0.022]) };
-            }
-            wear(ward, kind, "shoes", mat, look, 0.02);
-        }
-    }
-    // --- legs
-    if let Some(g) = legs {
-        let k = g.kind.as_str();
-        let name = match (k, man) {
-            ("jeans", true) => "jeans_m",
-            ("jeans", false) => "jeans_f",
-            ("shorts", true) => "shorts_m",
-            ("shorts", false) => "shorts_f",
-            ("skirt", _) => "skirt",
-            ("leggings", _) => "leggings",
-            ("overalls", _) => "overalls",
-            _ => "trousers",
-        };
-        if k != "overalls" {
-            let tex = pack().asset(name).tex.clone();
-            wear(ward, name, k, cloth(if k == "jeans" { "denim" } else { k }), dyed(&tex, g), 0.05);
-        }
-    }
-    // --- top, then what goes over it
-    let formal = outer.is_some_and(|o| o.kind == "suit");
-    let field = outer.is_some_and(|o| matches!(o.kind.as_str(), "jacket" | "coat"));
-    if let Some(g) = top {
-        let shirted = g.kind == "shirt";
-        if shirted && formal {
-            let mut look = dyed("suit_shirt", &shirt(g.color, "shirt"));
-            look.tint = g.color.map(|c| (0.35 + c).min(1.0));
-            wear(ward, "suit_shirt", "shirt", cloth("shirt"), look, 0.05);
-        } else if shirted && field {
-            wear(ward, "jacket_shirt", "shirt", cloth("shirt"), dyed("jacket_shirt", g), 0.06);
-        } else {
-            let name = match (shirted, man) {
-                (true, true) => "shirt_m",
-                (true, false) => "shirt_f",
-                (false, true) => "tee_m",
-                (false, false) => "tee_f",
-            };
-            wear(ward, name, &g.kind, cloth(&g.kind), dyed(name, g), 0.07);
-        }
-    }
-    if let Some(g) = dress {
-        wear(ward, "dress", "dress", cloth("dress"), dyed("fabric", g), 0.06);
-    }
-    if let Some(g) = legs.filter(|g| g.kind == "overalls") {
-        wear(ward, "overalls", "overalls", cloth("overalls"), dyed("overalls", g), 0.10);
-    }
-    if let Some(g) = outer {
-        match g.kind.as_str() {
-            "suit" => {
-                wear(ward, "suit", "suit", cloth("suit"), dyed("suit", g), 0.10);
-            }
-            "vest" => {
-                // the reflective tape stays silver, the cloth takes the colour
-                let g2 = Garment { pattern: "tape".into(), pattern_color: [0.62, 0.64, 0.66], ..g.clone() };
-                wear(ward, "vest", "vest", cloth("vest"), dyed("hivis", &g2), 0.12);
-            }
-            k => {
-                if k == "coat" {
-                    wear(ward, "coat_skirt", "coat_skirt", cloth("coat"), dyed("fabric", g), 0.10);
-                }
-                wear(ward, "jacket", k, cloth(k), dyed("jacket", g), 0.12);
-            }
-        }
-    }
-    // --- hats
-    if let Some(g) = find(&["hat", "cap", "hardhat", "police_cap"]) {
-        let k = match g.kind.as_str() {
-            "hat" if r.age < 42.0 || rng.f() < 0.35 => "cap",
-            "hat" => "fedora",
-            k => k,
-        };
-        let plain = |color: [f32; 3]| Look { tex: String::new(), nor: String::new(), tint: color };
-        match k {
-            "hardhat" => {
-                wear(ward, "hardhat", "hat", Mat::Plain("hardhat".into(), 0.35), plain(g.color), 0.12);
-            }
-            "police_cap" => {
-                wear(ward, "police_cap", "hat", cloth("hat"), dyed("fabric", g), 0.08);
-                wear(ward, "police_peak", "hat_peak", Mat::Plain("peak".into(), 0.18), plain([0.012, 0.012, 0.014]), 0.0);
-            }
-            k => {
-                let tex = pack().asset(k).tex.clone();
-                wear(ward, k, "hat", cloth("hat"), dyed(&tex, g), 0.08);
-            }
-        }
-    }
-    // --- what outer layers hide of the inner ones
-    let n = covers.len();
-    let mut over = vec![vec![false; ward.body.v.len()]; n];
-    let mut acc = vec![false; ward.body.v.len()];
-    for k in (0..n).rev() {
-        over[k] = acc.clone();
-        if !covers[k].is_empty() {
-            for (a, c) in acc.iter_mut().zip(ward.inside(&covers[k], 1)) {
-                *a |= c;
-            }
-        }
-    }
-    let mut out = vec![];
-    for (mut p, near, layer) in pieces {
-        if !near.is_empty() {
-            ward.hide_under(&mut p, &near, &over[layer]);
-        }
-        p.compact();
-        pin_cloth(&mut p, ward.body);
-        out.push(p);
-    }
-    out
-}
-
-/// Skirts, dresses and coat tails hang: pinned at the waist, free towards the hem.
-fn pin_cloth(p: &mut Piece, b: &Body) {
-    let (top, free) = match p.name.as_str() {
-        "skirt" => (b.at("pelvis").y + 0.02 * b.marks.height, 0.10),
-        "dress" => (b.at("pelvis").y, 0.14),
-        "coat_skirt" => (b.at("pelvis").y, 0.16),
-        _ => return,
-    };
-    p.pin = p.pos.iter().map(|v| 1.0 - sstep(0.0, free * b.marks.height, top - v.y)).collect();
-    p.sim = format!("cloth:{}", if p.name == "coat_skirt" { "coat" } else { &p.name });
 }
 
 /// Which packed hairstyle a named style is, for this person.
@@ -419,7 +379,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
         const N: usize = 32;
         let c = b.at("head");
         let turn = |q: Vec3| (((q.x - c.x).atan2(q.z - c.z) / std::f32::consts::TAU + 0.5) * N as f32) as usize % N;
-        let round = worn.iter().any(|x| x.name == "hat" && x.tex.starts_with("fedora"));
+        let round = worn.iter().any(|x| x.name == "hat_round" || x.name == "hat" && x.tex.starts_with("fedora"));
         let mut rim = [(f32::MIN, f32::MAX); N];
         for q in worn.iter().filter(|x| x.name.starts_with("hat")).flat_map(|x| &x.pos) {
             if !round && q.z > c.z {

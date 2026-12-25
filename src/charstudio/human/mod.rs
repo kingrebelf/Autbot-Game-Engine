@@ -8,13 +8,21 @@
 
 pub mod body;
 pub mod clips;
+pub mod cut;
+pub mod drape;
+pub mod fabric;
 pub mod face;
+pub mod garments;
 pub mod glb;
+pub mod hats;
+pub mod outfit;
 pub mod pack;
 pub mod profile;
 pub mod rig;
 /// Distance shapes: people no longer use them, the large animals (beasts.rs) are modelled from them.
 pub mod sdf;
+pub mod tailor;
+pub mod trim;
 pub mod wear;
 
 use glam::Vec3;
@@ -67,14 +75,18 @@ pub struct Piece {
     pub pin: Vec<f32>,
     /// what the simulation treats it as: "cloth:<garment>" or "hair" (empty: not simulated)
     pub sim: String,
+    /// what cloth or leather it is (fabric.rs), for the threads and patterns the renderer draws close up
+    pub stuff: Option<fabric::Stuff>,
     /// occlusion per vertex, 0..1 (inside the mouth, under the lids, deep in the hair; written as the `_OCCLUSION`
     /// attribute, which the renderer multiplies into its ambient and specular light); empty: none
     pub occl: Vec<f32>,
+    /// while clothes are put on: the pattern height of each vertex of hung cloth (garments.rs)
+    pub high: Vec<f32>,
 }
 
 impl Piece {
     pub fn new(name: &str, mat: Mat) -> Piece {
-        Piece { name: name.into(), mat, tex: String::new(), nor: String::new(), tint: [1.0; 3], pos: vec![], nrm: vec![], uv: vec![], tris: vec![], weights: vec![], refs: vec![], ref_w: vec![], bound: vec![], morph: false, pin: vec![], sim: String::new(), occl: vec![] }
+        Piece { name: name.into(), mat, tex: String::new(), nor: String::new(), tint: [1.0; 3], pos: vec![], nrm: vec![], uv: vec![], tris: vec![], weights: vec![], refs: vec![], ref_w: vec![], bound: vec![], morph: false, pin: vec![], sim: String::new(), stuff: None, occl: vec![], high: vec![] }
     }
 
     /// Drop the vertices no triangle uses.
@@ -191,7 +203,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-25";
+pub const GENERATOR_VERSION: &str = "charstudio-26-clothes";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -267,7 +279,7 @@ fn generate_here(r: &profile::Resolved) -> Character {
     mark("weights");
     let (mut pieces, covered, nrm) = {
         let mut ward = wear::Wardrobe::new(&body, &w);
-        let clothes = wear::dress(r, &mut ward);
+        let clothes = garments::dress(r, &mut ward);
         let mut all = wear::face_parts(r, &ward);
         all.extend(wear::beard(r, &ward));
         all.extend(wear::hair(r, &ward, &clothes));
@@ -305,6 +317,8 @@ fn generate_here(r: &profile::Resolved) -> Character {
                     (Mat::HairCards, _) => (2_600, 0.004),
                     (Mat::Beard, _) => (2_600, 0.002),
                     (Mat::Lash | Mat::Brow, _) => (200, 0.001),
+                    // (hung cloth was made as coarse as it should be)
+                    _ if x.stuff.is_some() && !matches!(x.name.as_str(), "shoes" | "boots" | "socks") => return,
                     _ => (1_300, 0.004),
                 };
                 x.simplify(n, e * size);

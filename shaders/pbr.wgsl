@@ -41,6 +41,7 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     o.ext = m.ext;
     o.layer = m.layer;
     o.sheen = m.sheen.rgb;
+    o.tint = m.base.rgb * tint;
     // base colour (the vertex colour already holds the texture sampled at the vertex: it stands in while the
     // texture streams in, and is the colour of painted car bodies)
     o.albedo = vcol;

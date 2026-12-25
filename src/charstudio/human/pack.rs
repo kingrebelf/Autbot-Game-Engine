@@ -9,6 +9,7 @@
 //! - `eye|r,g,b` (iris colour)
 //! - `<garment>|<pattern>|r,g,b|r,g,b` (cloth colour, pattern colour)
 //! - `<lash>|soft` (finer lashes)
+//! - `cut_<garment>`, `cut_<garment>_n` (a garment's seams, pockets and creases, painted in code: fabric.rs)
 //! - `hair_<style>` (strands, tinted by the material, with their cut-out)
 
 use glam::Vec3;
@@ -233,6 +234,8 @@ impl Pack {
         match self.head.images.get(name).map(|i| i.5.as_slice()) {
             Some([r, g, b, ..]) => [*r, *g, *b],
             Some([l]) => [*l; 3],
+            _ if name == "cut_jeans" => [0.60; 3],
+            _ if name.starts_with("cut_") => [0.92; 3],
             _ => [1.0; 3],
         }
     }
@@ -302,6 +305,9 @@ pub fn texture(name: &str) -> Option<image::RgbaImage> {
     let mut parts = name.split('|');
     let base = parts.next()?;
     let args: Vec<&str> = parts.collect();
+    if base.starts_with("cut_") {
+        return super::fabric::picture(base);
+    }
     if base.starts_with("skin_") && !base.ends_with("_n") {
         return skin(p, base, &args);
     }

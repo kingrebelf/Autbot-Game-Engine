@@ -105,6 +105,26 @@ fn material(p: &Piece, rough: f32, tex: &mut dyn FnMut(&str) -> usize) -> Value 
         Mat::Leather(k) => json!({"name": format!("leather_{k}"), "pbrMetallicRoughness": pbr(0.45)}),
         Mat::Plain(k, r) => json!({"name": k, "pbrMetallicRoughness": pbr(*r)}),
     };
+    if let Some(s) = &p.stuff {
+        // (what it is made of, for the threads the renderer draws from close by: scene.rs `gltf_shading`)
+        v["extras"] = json!({"stuff": s.packed()});
+        if !matches!(&p.mat, Mat::Cloth(k) if k == "shoes") {
+            let (rough, share, sheen) = s.surface();
+            let m = super::pack::mean_color(&p.tex);
+            v["pbrMetallicRoughness"]["roughnessFactor"] = json!(rough);
+            if matches!(p.mat, Mat::Cloth(_)) {
+                let c = [0, 1, 2].map(|i| (c[i] * m[i] * share + 0.004 + 0.012 * share).min(1.0));
+                v["extensions"] = json!({"KHR_materials_sheen": {"sheenColorFactor": c, "sheenRoughnessFactor": sheen}});
+            }
+        }
+    }
+    if matches!(&p.mat, Mat::Plain(k, _) if k == "buckle") || p.name == "button_brass" {
+        v["pbrMetallicRoughness"]["metallicFactor"] = json!(1.0);
+    }
+    if matches!(p.mat, Mat::Cloth(_)) && (p.sim.starts_with("cloth:") || matches!(p.name.as_str(), "shawl" | "scarf" | "apron" | "hoodie" | "bonnet" | "hat_peak")) {
+        // (what hangs open is seen from the inside too)
+        v["doubleSided"] = json!(true);
+    }
     if !p.tex.is_empty() {
         v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": tex(&p.tex)});
     }
