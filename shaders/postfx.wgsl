@@ -76,7 +76,7 @@ fn air_setup() {
     let still = 1.0 - smoothstep(0.7, 1.6, G.swell2.y);
     let low_sun = smoothstep(-0.12, -0.02, G.sun_true.y) * (1.0 - smoothstep(0.10, 0.30, G.sun_true.y));
     let morning = step(0.0, dot(G.sun_true.xyz, vec3f(1.0, 0.0, 0.0)));
-    air_low = 0.011 * still * low_sun * morning * smoothstep(0.30, 0.55, G.weather.y) * select(0.0, 1.0, G.light.z > 0.0) * dry;
+    air_low = 0.022 * still * low_sun * morning * smoothstep(0.18, 0.42, G.weather.y) * select(0.0, 1.0, G.light.z > 0.0) * dry;
     air_dust = 0.0022 * smoothstep(1.4, 3.2, G.swell2.y) * (1.0 - smoothstep(0.08, 0.22, G.weather.y)) * (1.0 - smoothstep(0.0, 0.05, G.sky_fx.x)) * G.space.y * (1.0 - G.space.w) * dry;
     air_wet = (0.0011 * G.style.w + 0.0009 * snow_fall()) * G.space.y;
     let rot = body_rot(0u);
@@ -271,7 +271,7 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
         var dust = 0.0;
         if (patchy) {
             bank = air_bank * 1.7 * smoothstep(0.30, 0.95, n) * smoothstep(2.0, 30.0, t) * exp(-clamp(h, -20.0, 400.0) * (G.fog.y * 1.6));
-            bank += air_low * smoothstep(0.25, 0.85, n) * exp(-max(h, 0.0) / (2.5 + 5.0 * n)) * smoothstep(2.0, 40.0, t);
+            bank += air_low * smoothstep(0.20, 0.75, n) * exp(-max(h, 0.0) / (2.5 + 5.0 * n)) * smoothstep(2.0, 40.0, t);
             dust = air_dust * (0.35 + 1.3 * n) * exp(-max(h, 0.0) / 120.0);
         }
         let sigma = mist + bank + dust;

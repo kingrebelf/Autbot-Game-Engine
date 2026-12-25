@@ -664,9 +664,25 @@ fn fs(i: VOut) -> @location(0) vec4f {
     if (fog_x > 0.0) {
         let a0 = max(G.space.x - G.world.y, 0.0);
         let tau = fog_x * exp(-a0 * G.fog.y) / max(G.fog.y, 1e-5) / max(dir.y, 0.04);
-        let veil = sky_radiance(normalize(vec3f(dir.x, 0.02, dir.z)));
+        var veil = sky_radiance(normalize(vec3f(dir.x, 0.02, dir.z)));
         let sun_amt = pow(max(dot(dir, G.sun_dir.xyz), 0.0), 8.0);
-        col = mix(col, veil + G.sun_color.rgb * G.sun_dir.w * 0.25 * sun_amt, 1.0 - exp(-tau));
+        var beam = 0.25;
+        // (in a real fog, just the light apply_fog gives it over the land, or a far hill would stand out of it as a shape)
+        let thick = smoothstep(0.0012, 0.003, fog_x * exp(-a0 * G.fog.y));
+        if (thick > 0.0) {
+            let low = 1.0 - smoothstep(0.02, 0.35, G.sun_true.y);
+            let hz = sky_radiance(normalize(vec3f(dir.x, clamp(dir.y, 0.045, 0.30), dir.z)));
+            var white = mix(hz, sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL, 0.75 * (0.25 + 0.45 * low));
+            // (light that has been from droplet to droplet has lost the blue of the sky above, and overhead, where
+            // the fog is thinnest, it is brightest)
+            let up = smoothstep(0.05, 0.5, dir.y);
+            white = mix(white, vec3f(dot(white, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(1.0, 1.0, 1.02), 0.65 * up) * (1.0 + 0.25 * up);
+            veil = mix(veil, white, thick);
+            beam -= 0.17 * low * thick;
+        }
+        // (and it blurs what shines through: no edge of a cloud is seen from inside a fog)
+        let hide = tau * (1.0 + 1.6 * thick);
+        col = mix(col, veil + G.sun_color.rgb * (G.sun_dir.w * beam * sun_amt), 1.0 - exp(-hide));
         // a pale disc: what of the sun comes straight through, and the bright air close round it
         let ds = dot(dir, G.sun_true.xyz);
         let open = cl.a * smoothstep(-0.02, 0.02, G.sun_true.y) * (1.0 - G.style.y);
