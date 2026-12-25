@@ -284,7 +284,9 @@ fn people_stand_and_walk_upright() {
             w[p.nodes[ix.hand[s]]].r.angle_between(w[p.nodes[last]].r).to_degrees()
         };
         let c = [curl(0), curl(1)];
-        assert!(c.iter().all(|c| (22.0..110.0).contains(c)) && (c[0] - c[1]).abs() > 0.5, "{who}: fingers curled by {c:?}");
+        // (but for a hand in a pocket, which lies flat in it)
+        let pocket = |s: usize| matches!(p.style.keeps, Hold::Pocket | Hold::Pockets) && p.style.keeps.holds(&p.style, s);
+        assert!((0..2).all(|s| pocket(s) && (0.0..110.0).contains(&c[s]) || (22.0..110.0).contains(&c[s])) && (c[0] - c[1]).abs() > 0.5, "{who}: fingers curled by {c:?}");
         // the heel comes down first: just before the left foot is planted its toes point up
         let i = m.clip("walk").unwrap();
         let up = (0..48).map(|k| (m.skeleton().world(&m.pose(Some(i), m.clips[i].duration * k as f32 / 48.0))[p.nodes[ix.foot[0]]].r * Vec3::Z).y.asin().to_degrees()).fold((0.0f32, 0.0f32), |a, x| (a.0.max(x), a.1.min(x)));
