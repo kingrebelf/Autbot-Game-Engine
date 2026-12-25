@@ -1163,6 +1163,19 @@ fn draw_field(pt: &mut Painter, f: &super::settlement::Field, i: usize) {
     let data = json!({"kind": "field_boundary", "boundary": boundary, "kit": {"f": spec}});
     let sp = spec.clone();
     pt.put_kit("fence", name, move || super::kit::fence(&sp), origin, [0.0; 3], Vec3::ONE, [1.0; 3], false, data);
+    // a hedge that was let grow here and there: thorn bushes and now and then a full tree stand in its line
+    if boundary == "hedge" && f.kind != "gardens" {
+        for k in 0..4 {
+            let (a, b) = (corners[k], corners[(k + 1) % 4]);
+            let n = (a.distance(b) / 7.0) as usize;
+            for j in 1..n {
+                let q = a.lerp(b, (j as f32 + 0.6 * (place_dice(a, j as u32) - 0.5)) / n as f32);
+                let die = place_dice(q, 21);
+                let (mesh, tall) = if die < 0.10 { ("tree:oak", 0.62) } else if die < 0.42 { (["tree:maple", "tree:oak"][(die < 0.25) as usize], 0.24 + 0.10 * place_dice(q, 22)) } else { continue };
+                pt.put_tree(mesh, Vec3::new(q.x, pt.e.ground(q.x, q.y), q.y), tall, json!({"kind": "hedgerow"}));
+            }
+        }
+    }
 }
 
 pub(super) fn fxhash(s: &str) -> u64 {

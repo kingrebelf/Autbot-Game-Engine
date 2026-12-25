@@ -1146,6 +1146,22 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 let roots = 1.0 - procgen::smoothstep(0.22, 0.30, slope);
                 let sprout = stand.max(lone) * roots;
                 if r1 > sprout {
+                    // Open grassland is not a lawn with trees: thorn, birch and oak come up in it in thickets, waist to
+                    // roof high, wherever nothing grazes or mows for a few years. (Only kinds the biome lists, in mild,
+                    // green country; r1 decided about the trees, a throw of its own decides here.)
+                    let brush = 0.075 * procgen::smoothstep(0.52, 0.74, f2(5, 6, 2, 0xc7)) * green * cover * mild * (1.0 - procgen::smoothstep(0.15, 0.4, arid)) * (1.0 - krumm) * roots * tree_density.min(1.5);
+                    if clim.is_some() && dens < 0.2 && rnd(0x5b) < brush {
+                        let kinds = [(ARCH_OAK, "oak"), (ARCH_BIRCH, "birch"), (ARCH_MAPLE, "maple"), (ARCH_BEECH, "beech")].map(|(a, n)| (a, cw(n) * fl.map(|f| f.sp(n)).unwrap_or(1.0)));
+                        let sum: f32 = kinds.iter().map(|k| k.1).sum();
+                        let mut pick = r2 * sum;
+                        for (a, w) in kinds {
+                            if w > 0.0 && pick < w {
+                                out.push(Instance::tilted(local(0.1), a, rot, SCALE_MIN + 0.13 * rnd(0x56) * rnd(0x56), tilt_n));
+                                break;
+                            }
+                            pick -= w;
+                        }
+                    }
                     continue;
                 }
                 // a plant that stands outside the woods is one the biome lists: no strays, no boreal takeover

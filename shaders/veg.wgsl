@@ -97,6 +97,14 @@ struct VOut {
     @location(14) @interpolate(flat) sea: vec4f,
 };
 
+// Some way off the leaves of a broadleaf spray are a few pixels each, and the mip that suits the spray has melted them into
+// an oval of green. It is read this much finer there: the leaves keep their outlines and the sky its gaps, and temporal
+// anti-aliasing smooths what is left. (Not where a leaf is finer than a pixel: there it would only be noise.)
+fn leaf_mip(layer: i32, duv1: vec2f, duv2: vec2f) -> f32 {
+    if (layer > 3) { return 1.0; }
+    let lod = log2(max(max(length(duv1), length(duv2)) * 1024.0, 1e-3));
+    return mix(1.0, 0.36, smoothstep(1.4, 2.6, lod) * (1.0 - smoothstep(5.0, 6.4, lod)));
+}
 const LITTER_MIP: f32 = 0.2; // shed leaves on the ground sample their texture this much finer (veg_alpha)
 const LEAF_BARE: u32 = 12u; // vegtex LEAF_DEADTWIG: the bare twigs a spray card shows when its leaves are down
 
@@ -2229,7 +2237,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.ao = i.ao * cavity * 0.62;
     } else if (mat == MAT_LEAF) {
         // (a shed leaf on the ground: a finer mip than its size on screen asks for, see veg_alpha)
-        let lg = select(1.0, LITTER_MIP, i.sea.w < -0.5);
+        let lg = select(leaf_mip(layer, duv1, duv2), LITTER_MIP, i.sea.w < -0.5);
         let a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1 * lg, duv2 * lg);
         let b = textureSampleGrad(leaf_b, veg_samp, i.uv, layer, duv1 * lg, duv2 * lg);
         let plate = smoothstep(14.0, 45.0, dist);
@@ -2273,8 +2281,10 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             let cell = floor(i.uv * select(13.0, 9.0, needle) + vec2f(0.35 * sin(i.uv.y * 31.0), 0.35 * sin(i.uv.x * 27.0)));
             let own = u32(i32(cell.x + 64.0) * 131 + i32(cell.y + 64.0) * 977) + i.seed * 7u;
             let lean = vec3f(rand_u(own), rand_u(own + 7919u), rand_u(own + 15839u)) - 0.5;
-            m.normal = normalize(m.normal + lean * 1.5 * apart);
-            m.albedo *= 1.0 + (rand_u(own + 23761u) - 0.5) * 0.36 * apart;
+            let broad = layer < 4;
+            m.normal = normalize(m.normal + lean * select(1.5, 1.9, broad) * apart);
+            // (in a spray some leaves lie on top and some in the shade of those: also under a grey sky, which lights all alike)
+            m.albedo *= 1.0 + (rand_u(own + 23761u) - 0.5) * select(0.36, 0.72, broad) * apart;
             // (a tuft stands before the next one's shade)
             if (layer < 4) { m.albedo *= 1.0 + 0.32 * leaf_tuft(i) * apart; }
             // (and one in the next one's shade lets no sun through)
@@ -2584,7 +2594,10 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // (light that has gone through a leaf has met its green twice as long as light thrown back: yellow-green and
         // strong, brighter than the lit side of the same leaf; hardly any comes through a needle)
         let glow = 0.85 * alb * mix(vec3f(1.00, 1.08, 0.38), vec3f(1.30, 0.90, 0.38), clamp(i.sea.x, 0.0, 1.0)) * mix(0.25, 1.0, smoothstep(0.30, 0.85, height01));
-        let even = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.35 + 0.65 * m.translucency) * 2.0;
+        // (against a low sun the rim of a crown glows; through the middle hang ten leaves one behind the other, and that
+        // is dim. A needle lets next to nothing through.)
+        let thin = mix(0.22, 1.0, smoothstep(0.45, 0.95, height01));
+        let even = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.12 + 0.88 * m.translucency) * 1.7 * thin;
         s.trans = mix(glow * m.translucency, even, blend) * (1.0 - m.canopy);
         // leaves deep in the crown or near the ground see little open sky
         s.sky_vis = mix(mix(mix(0.42, 0.60, blend), 1.0, height01 * height01), 1.0, m.canopy);
@@ -2699,7 +2712,7 @@ fn leaf_tuft(i: VOut) -> f32 {
 // own image has shrunk to an even oval by then, and a crown of even ovals is a stack of plates.
 fn spray_lace(i: VOut) -> f32 {
     let rim = length(vec2f((i.uv.x - 0.5) * 2.0, (i.uv.y - 0.5) * 1.8));
-    return smoothstep(-0.12, 0.16, leaf_tuft(i) + 0.46 - 0.62 * rim);
+    return smoothstep(-0.10, 0.12, leaf_tuft(i) + 0.44 - 0.68 * rim);
 }
 
 // Coverage of a fragment (1 or 0). The one place that decides which pixels
@@ -2719,7 +2732,7 @@ fn veg_alpha(i: VOut) -> f32 {
     } else if (mat == MAT_LEAF) {
         // (the single-leaf layers are drawn only near by, and their small mips have lost the leaf: a shed leaf
         // on the ground (sea.w -1, litter_v) a few metres off takes a finer one, or nothing of it is left)
-        let lg = select(1.0, LITTER_MIP, i.sea.w < -0.5);
+        let lg = select(leaf_mip(layer, duv1, duv2), LITTER_MIP, i.sea.w < -0.5);
         let ta = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1 * lg, duv2 * lg).a;
         a = ta - 0.5;
         // Close by the alpha is a distance field and cuts a clean outline. Once a pixel is wider than a few texels,
