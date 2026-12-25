@@ -151,6 +151,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   windows and the street lamps. Gaps between panels no longer break up into black dashes. Vans have rounder sides.
 - Doors mirror a real road (patched asphalt, a line, the kerb, paler pavement) and know whether it lies in the sun: in a
   street shaded by its houses a grey car is no longer pale from the waist down.
+- Silver paint shows the dark line of trees and houses as metal does. Vans mirror the horizon once, not in several smears.
+  Bumper reflectors sit in a dark rim, and dirt runs down the doors unevenly.
 
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
@@ -2829,6 +2831,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 ### Stills without a weave
 - Screenshots no longer show a fine checkered weave on shaded walls, awnings and balcony undersides. Contact shade kept
   the dots of its first frame for dozens of frames; its first frames now count alike.
+
+### Moustaches, hairlines and short hair
+- Moustaches are full, with their own share of hairs over an even shade, in beards and goatees too.
+- Hairlines have soft edges, sideburns, a close line behind the ear and a tapered nape, without single dark locks on bare
+  temples. Brows are closer and more even.
+- Short hair away from the sun is one head of hair: the contact shade no longer draws a dark rim round every lock.
 
 ## 0.1.0
 

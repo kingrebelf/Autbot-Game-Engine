@@ -318,8 +318,8 @@ impl Coach {
             let dd = (h - 0.22) / 0.09;
             puff -= 0.012 * (-dd * dd).exp() * smooth(0.12, 0.5, self.from_arch(p.y, z)) * ks;
         } else if ks > 0.5 {
-            // a pressing along the van's side
-            puff -= 0.010 * (smooth(0.50, 0.53, h) - smooth(0.60, 0.63, h)) * smooth(0.06, 0.12, self.from_arch(p.y, z));
+            // a pressing along the van's side (shallow and wide: a sharp one mirrors the horizon three times over)
+            puff -= 0.005 * (smooth(0.49, 0.56, h) - smooth(0.60, 0.67, h)) * smooth(0.06, 0.12, self.from_arch(p.y, z));
         }
         let da = self.from_arch(p.y, z).max(0.0);
         puff += 0.016 * (-(da / 0.055).powi(2)).exp() * ks;
@@ -701,7 +701,9 @@ impl Coach {
             self.blade(&mut f, false);
             self.blade(&mut r, true);
         } else {
-        self.skin(&mut r, (len - 0.98, len - 0.62), (0.1, 0.5), (0.03, 0.01), RAW, 0.002, car(RED, finish::REFLEX), |a| slab(len - a.u, a.p.z, (0.8 * l.hw / 0.9, self.rear_joint(0.0) - 0.16), (0.09, 0.014), 0.012));
+        // (its dark housing shows as a rim round it)
+        self.skin(&mut r, (len - 0.98, len - 0.62), (0.1, 0.5), (0.03, 0.01), RAW, 0.001, GAP, |a| slab(len - a.u, a.p.z, (0.8 * l.hw / 0.9, self.rear_joint(0.0) - 0.16), (0.096, 0.020), 0.015));
+        self.skin(&mut r, (len - 0.98, len - 0.62), (0.1, 0.5), (0.03, 0.01), RAW, 0.003, car(RED, finish::REFLEX), |a| slab(len - a.u, a.p.z, (0.8 * l.hw / 0.9, self.rear_joint(0.0) - 0.16), (0.09, 0.014), 0.012));
         }
 
         // deck: wings and boot in the shell, the bonnet by itself
