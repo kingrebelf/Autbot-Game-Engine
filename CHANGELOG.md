@@ -2771,6 +2771,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - No strip of soil sticks out like a shelf round the foot of towers any more.
 - Trees close by: a bough of oak, birch, beech or maple is painted as single leaves on twigs with the sky between them, not as a closed disc, and the shaded half of a crown passes on more light. Grain laid by the wind lies one way instead of crossing like hatching.
 
+### Shop signs that can be read in the shade
+- Letters that light up at night are white or coloured acrylic by day, not dark grey, and modern ones with LEDs stay
+  faintly lit all day. One modern shop in four has coloured letters on a white box with lamps in it. Awnings are
+  brighter.
+
 ### Real shops behind the shop windows
 - All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
   another little box: clothes on rails behind the figures, aisles and coolers, tables of goods, a counter with a till.
@@ -2786,10 +2791,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Full beards are dense to the skin, without bald spots, and stay in front of the earlobe.
 - Long hair leads over a collar or a shoulder in one bend and tapers to fine ends, where single ribbons used to kink.
 
-### Shop signs that can be read in the shade
-- Letters that light up at night are white or coloured acrylic by day, not dark grey, and modern ones with LEDs stay
-  faintly lit all day. One modern shop in four has coloured letters on a white box with
-  lamps in it. Awnings are brighter.
+### Stills without a weave
+- Screenshots no longer show a fine checkered weave on shaded walls, awnings and balcony undersides. Contact shade kept
+  the dots of its first frame for dozens of frames; its first frames now count alike.
 
 ## 0.1.0
 
