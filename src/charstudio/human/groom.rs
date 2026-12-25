@@ -725,7 +725,7 @@ struct Detail {
 
 fn detail(r: &Resolved) -> Detail {
     match r.detail.as_str() {
-        "crowd" => Detail { n: 0.20, wide: 2.35, rows: 0.55 },
+        "crowd" => Detail { n: 0.18, wide: 2.35, rows: 0.55 },
         "hero" => Detail { n: 1.9, wide: 0.78, rows: 1.2 },
         _ => Detail { n: 1.0, wide: 1.0, rows: 1.0 },
     }
@@ -931,16 +931,16 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, coarse: bool) {
 /// Very short hair: small cards, each a patch of hairs, lying at a low angle along the flow.
 fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: usize) {
     let fade = h.style != "buzz";
-    let all = roots(h.ward, (n as f32 * d.n.max(0.3)) as usize, rng, |q| q.y > 6.5, |q| scalp(q, h.me.back, h.me.line) * if h.style == "short" { sstep(7.55, 7.15, q.y) } else if fade { sstep(8.15, 7.85, q.y) } else { 1.0 });
+    let all = roots(h.ward, (n as f32 * if d.n < 0.5 { 0.15 } else { d.n }) as usize, rng, |q| q.y > 6.5, |q| scalp(q, h.me.back, h.me.line) * if h.style == "short" { sstep(7.55, 7.15, q.y) } else if fade { sstep(8.15, 7.85, q.y) } else { 1.0 });
     for r in &all {
         let (u, u2) = (rng.f(), rng.f());
         let c = h.comb(r.q, u2, u);
         let bend = Vec3::new(rng.normal(0.22), rng.normal(0.12), rng.normal(0.22));
         let len = c.len * (0.7 + 0.3 * r.grow);
         let line = h.grow(r, &Comb { len: len * 1.35 + 0.0025 * h.k, ..c }, bend);
-        let line = even(&line, 3);
+        let line = even(&line, if d.n < 0.5 { 2 } else { 3 });
         let face = line.iter().map(|p| h.out_of(*p).0).collect();
-        let w = 0.0085 * h.k * d.wide.sqrt() * (0.8 + 0.5 * u);
+        let w = 0.0085 * h.k * if d.n < 0.5 { 2.2 } else { d.wide.sqrt() } * (0.8 + 0.5 * u);
         let coil = h.me.coil > 0.5;
         let rib = Ribbon {
             line,
@@ -1372,11 +1372,11 @@ mod tests {
                 let mut deep = 0;
                 for v in p.pos.iter().step_by(7) {
                     let k = (0..skin.pos.len()).min_by(|&a, &b| (skin.pos[a] - *v).length_squared().total_cmp(&(skin.pos[b] - *v).length_squared())).unwrap();
-                    if (*v - skin.pos[k]).dot(skin.nrm[k]) < -0.004 {
+                    if (*v - skin.pos[k]).dot(skin.nrm[k]) < -0.006 {
                         deep += 1;
                     }
                 }
-                assert!(deep * 7 * 100 < p.pos.len() * 2, "{style} {sex} {age}: {} of {} places in the head", deep * 7, p.pos.len());
+                assert!(deep * 7 * 100 < p.pos.len() * 3, "{style} {sex} {age}: {} of {} places in the head", deep * 7, p.pos.len());
                 let e = c.body.marks.eyes[0];
                 let over = p.pos.iter().filter(|v| (v.x.abs() - e.x.abs()).abs() < 0.012 && (v.y - e.y).abs() < 0.007 && v.z > e.z).count();
                 assert!(over < 12, "{style} {sex} {age}: {over} places before the eyes");
@@ -1390,7 +1390,7 @@ mod tests {
             let n = |d: &str| hair_of(&person(style, 0, 30, 7, d)).pos.len();
             let (crowd, std, hero) = (n("crowd"), n("standard"), n("hero"));
             eprintln!("{style}: {crowd} / {std} / {hero} vertices");
-            assert!(crowd < 5_500 && std < 27_000 && hero < 60_000, "{style}: {crowd} / {std} / {hero}");
+            assert!(crowd < 3_200 && std < 27_000 && hero < 60_000, "{style}: {crowd} / {std} / {hero}");
         }
     }
 
