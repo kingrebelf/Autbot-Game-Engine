@@ -20,6 +20,7 @@ pub fn room(c: &Coach) -> Room {
         "van" => Room { front: -0.72, hip: floor + 0.62, rows: vec![-0.72], floor: floor + 0.22 },
         "bus" => Room { front: -1.75, hip: floor + 0.75, rows: vec![-0.75, 0.0, 0.75, 1.5, 2.25, 3.0], floor: floor + 0.28 },
         "hatch" => Room { front: 0.18, hip: floor + 0.27, rows: vec![0.18, 0.98], floor },
+        "suv" => Room { front: 0.18, hip: floor + 0.31, rows: vec![0.18, 1.02], floor },
         _ => Room { front: 0.22, hip: floor + 0.25, rows: vec![0.22, 1.08], floor },
     }
 }

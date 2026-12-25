@@ -50,9 +50,12 @@ pub fn new_car(sim: &mut TrafficSim, seg: Seg, s: f32, personality: Option<Perso
         let x = sim.rand();
         sim.cfg.mix.pick(x)
     });
-    let kind = match (sim.rand() * 10.0) as u32 {
-        0..=4 => BodyKind::Sedan,
-        5..=7 => BodyKind::Hatch,
+    // (about what drives through a western town)
+    let kind = match (sim.rand() * 100.0) as u32 {
+        0..=21 => BodyKind::Sedan,
+        22..=47 => BodyKind::Hatch,
+        48..=58 => BodyKind::Estate,
+        59..=85 => BodyKind::Suv,
         _ => BodyKind::Van,
     };
     let (len, width) = kind.size();

@@ -65,6 +65,8 @@ pub struct Occ {
 pub enum BodyKind {
     Sedan,
     Hatch,
+    Estate,
+    Suv,
     Van,
     /// goes round the bus stops (bus.rs)
     Bus,
@@ -75,6 +77,8 @@ impl BodyKind {
         match self {
             BodyKind::Sedan => "sedan",
             BodyKind::Hatch => "hatch",
+            BodyKind::Estate => "estate",
+            BodyKind::Suv => "suv",
             BodyKind::Van => "van",
             BodyKind::Bus => "bus",
         }
@@ -84,6 +88,8 @@ impl BodyKind {
         match self {
             BodyKind::Sedan => (4.6, 1.8),
             BodyKind::Hatch => (4.0, 1.75),
+            BodyKind::Estate => (4.75, 1.8),
+            BodyKind::Suv => (4.65, 1.87),
             BodyKind::Van => (5.2, 2.0),
             BodyKind::Bus => (7.5, 2.15),
         }

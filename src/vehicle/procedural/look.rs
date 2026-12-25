@@ -57,6 +57,8 @@ impl Look {
         };
         match kind {
             "hatch" => Look { corner: (14.0, 3.2), nose: belt - 0.2, cowl: -0.76, back: 1.25, tail: 1.8, roof_f: -0.08, roof_r: 1.42, tumble: 0.15, tyre: 0.185, ..l },
+            "estate" => Look { corner: (13.0, 3.1), cowl: -0.8, back: 1.55, tail: 2.14, roof_f: -0.04, roof_r: 1.86, tumble: 0.16, ..l },
+            "suv" => Look { corner: (14.0, 3.3), nose: belt - 0.19, cowl: -0.8, back: 1.5, tail: 2.08, roof_f: -0.04, roof_r: 1.76, tumble: 0.155, tyre: 0.235, ..l },
             "van" => Look { corner: (16.0, 4.0), nose: belt - 0.3, cowl: -1.62, back: 1.8, tail: 2.32, roof_f: -0.92, roof_r: 2.24, tumble: 0.14, hood_edge: 0.82, tyre: 0.215, ..l },
             "bus" => Look { corner: (22.0, 5.0), nose: belt - 0.26, cowl: -2.72, back: 2.9, tail: 3.5, roof_f: -1.95, roof_r: 3.44, tumble: 0.13, hood_edge: 0.82, tyre: 0.235, ..l },
             _ => l,

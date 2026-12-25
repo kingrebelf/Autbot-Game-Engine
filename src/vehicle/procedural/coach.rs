@@ -185,7 +185,7 @@ impl Coach {
         let base = Outline::new((f1 - f0) * 0.5, l.hw - if van { 0.055 } else { 0.078 }, p, m, (f0 + f1) * 0.5);
         let top = Outline::new((t1 - t0) * 0.5, l.hw - l.tumble - if van { 0.0 } else { 0.03 }, p, m, (t0 + t1) * 0.5);
         let (qa, qc) = (base.facing(0.52), base.facing(1.5));
-        Coach { l, kind: match kind { "van" => "van", "bus" => "bus", "hatch" => "hatch", _ => "sedan" }, van, bus, r, round, base, top, qa, qc, coarse }
+        Coach { l, kind: match kind { "van" => "van", "bus" => "bus", "hatch" => "hatch", "estate" => "estate", "suv" => "suv", _ => "sedan" }, van, bus, r, round, base, top, qa, qc, coarse }
     }
     /// How a panel's edge is finished in this model: from afar only the gap is left, and further off nothing.
     fn edge(&self, e: Edge) -> Edge {
@@ -352,8 +352,12 @@ impl Coach {
             "van" => &[-1.40, -0.36],
             "bus" => &[-2.42, -1.52],
             "hatch" => &[-0.52, 0.50, 1.24],
+            "suv" => &[-0.54, 0.48, 1.30],
             _ => &[-0.55, 0.46, 1.32],
         }
+    }
+    fn suv(&self) -> bool {
+        self.kind == "suv"
     }
     /// Half the bonnet's width at `y`.
     fn hood_w(&self, y: f64) -> f64 {
@@ -676,6 +680,15 @@ impl Coach {
         // rubber along the sill
         let (a, z) = (self.s_at(l.axle_f + self.arch_r() + 0.03), self.s_at(l.axle_r - self.arch_r() - 0.03));
         self.skin(b, (a, z), (0.0, 0.2), (0.1, 0.012), RAW, 0.003, PLASTIC, |q| (q.p.z - (sill - 0.045)).max(l.floor + 0.004 - q.p.z));
+        if self.suv() {
+            // black plastic round the arches and along the sill
+            let (s0, s1) = (self.s_at(l.axle_f - self.arch_r() - 0.12), self.s_at(l.axle_r + self.arch_r() + 0.12));
+            self.skin(b, (s0, s1), (0.0, 0.62), (0.03, 0.025), Edge { gap: 0.0, roll: 0.004, depth: 0.012 }, 0.006, PLASTIC, |q| {
+                let ring = (self.from_arch(q.p.y, q.p.z) - 0.055).max(-self.from_arch(q.p.y, q.p.z));
+                let low = (q.p.z - sill - 0.045).max(-self.from_arch(q.p.y, q.p.z)).max(l.axle_f - q.p.y).max(q.p.y - l.axle_r);
+                ring.min(low)
+            });
+        }
         if self.bus {
             // the band under the windows
             self.skin(b, (self.s_at(doors[1]) + 0.05, self.s_at(l.hl - 0.5)), (0.3, 0.7), (0.12, 0.03), RAW, 0.003, BAND, |q| slab(0.0, q.p.z, (0.0, l.floor + 0.62), (1.0, 0.055), 0.0));
@@ -860,7 +873,7 @@ impl Coach {
         let rear = match self.kind {
             "van" => a.p.y - (self.doors()[1] - 0.05),
             "bus" => self.past(a, self.qc) + 0.10,
-            "hatch" => self.past(a, self.qc) + 0.17,
+            "hatch" | "estate" | "suv" => self.past(a, self.qc) + 0.17,
             _ => self.past(a, self.qc) + 0.20 - 0.05 * (a.v / V0),
         };
         both(both(front, rear, 0.05), self.band(a, lo, hi), 0.03)
@@ -875,14 +888,30 @@ impl Coach {
                 std::iter::once((-1.95, 0.02)).chain((0..n).map(|i| (mix(a, b, i as f64 / n as f64), 0.035))).collect()
             }
             "hatch" => vec![(self.doors()[1] - 0.02, 0.045), (self.doors()[2] - 0.06, 0.03)],
+            "estate" | "suv" => vec![(self.doors()[1] - 0.02, 0.045), (self.doors()[2] - 0.02, 0.04)],
             _ => vec![(self.doors()[1] - 0.02, 0.045), (self.doors()[2] - 0.14, 0.018)],
         }
+    }
+
+    /// A rail along the roof, on three feet.
+    fn rail(&self, c: &mut Piece) {
+        let l = &self.l;
+        let (y0, y1) = (l.roof_f + 0.18, l.roof_r - 0.12);
+        let x = self.top.b - 0.11;
+        let at = |y: f64, h: f64| DVec3::new(x - 0.05 * (2.0 * (y - y0) / (y1 - y0) - 1.0).powi(4), y, self.roof(x, y) + h);
+        let n = if self.coarse < 1.5 { 6 } else { 3 };
+        let line: Vec<DVec3> = grid(0.0, 1.0, 0.05).into_iter().map(|t| at(mix(y0, y1, t), mix(-0.01, 0.036, (smooth(0.0, 0.07, t) - smooth(0.93, 1.0, t)).max(0.0)))).collect();
+        c.bar(&line, 0.013, n, if self.suv() { PLASTIC } else { DARK_ALLOY });
+        c.lump(at((y0 + y1) * 0.5, 0.008), DVec3::new(0.012, 0.035, 0.022), DMat3::IDENTITY, 0.4, 3, PLASTIC, |q| q);
     }
 
     /// The left half of the roof, its pillars and the frames of the windows.
     pub fn cabin(&self, on: &[&'static str]) -> Piece {
         let l = &self.l;
         let mut c = Piece::new("cabin", on);
+        if matches!(self.kind, "estate" | "suv") && self.coarse < 4.5 {
+            self.rail(&mut c);
+        }
         let q = (0.0, self.base.len);
         let open = |a: &At| self.windscreen(a).min(self.rear_window(a)).min(self.side_window(a));
         self.house_skin(&mut c, q, (0.0, 1.0), (0.03, 0.035), Edge { gap: 0.0, roll: 0.004, depth: 0.014 }, 0.0, PAINT, |a| -open(&a));
