@@ -607,6 +607,7 @@ pub struct Renderer {
     sky_age: u32,
     bg_skybake: wgpu::BindGroup,
     skyatmo: crate::skyatmo::SkyAtmo,
+    walls: crate::vegtex_gpu::Walls,
     /// the marched clouds at half size, read by the sky dome (sky_clouds.rs)
     sky_clouds: crate::sky_clouds::SkyClouds,
     bg_sky_out: wgpu::BindGroup,
@@ -1412,6 +1413,8 @@ impl Renderer {
         ];
         // the clouds' noise and the finished sky (skyatmo.rs, 24 to 28)
         globals_entries.extend(crate::skyatmo::layout_entries(ALL));
+        // what buildings are made of (surftex.rs, 30 to 32)
+        globals_entries.extend(crate::vegtex_gpu::Walls::layout_entries());
         if rt_on {
             globals_entries.extend(crate::raytrace::layout_entries());
         }
@@ -1459,7 +1462,7 @@ impl Renderer {
             (p, bg)
         };
         // --- procedural vegetation + ground textures (generated on the CPU, see vegtex.rs)
-        let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex, leaf_view) = crate::vegtex_gpu::build(&device, &queue, archs);
+        let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex, leaf_view, walls) = crate::vegtex_gpu::build(&device, &queue, archs);
         // ray tracing (raytrace.rs): the acceleration structures are bound with the globals
         let rt_usage = if rt_on { wgpu::BufferUsages::BLAS_INPUT } else { wgpu::BufferUsages::empty() };
         let rt = rt_on.then(|| crate::raytrace::Rt::new(&device, archs, crate::terrain::GRID * crate::terrain::GRID * 6));
@@ -1482,7 +1485,7 @@ impl Renderer {
         }
         let vis_main = denoise.as_ref().map_or(&rt_vis_dummy, |d| d.output());
         let make_gvc = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView, cl: &wgpu::TextureView| {
-            Self::make_globals_bg(&device, if tlas { &bgl_globals } else { &bgl_globals_lite }, tlas, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, cl, &dummy_depth_view, &skyatmo.views, !tlas && std::ptr::eq(cl, &cloud_white), rt.as_ref().map(|r| (r, &leaf_view, vis)))
+            Self::make_globals_bg(&device, if tlas { &bgl_globals } else { &bgl_globals_lite }, tlas, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, cl, &dummy_depth_view, &skyatmo.views, !tlas && std::ptr::eq(cl, &cloud_white), &walls, rt.as_ref().map(|r| (r, &leaf_view, vis)))
         };
         let make_gv = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView| make_gvc(tlas, shadow, sky, fb, occ, vis, cloud.view());
         let make_g = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| make_gv(tlas, shadow, sky, fb, occ, &rt_vis_dummy);
@@ -2161,6 +2164,7 @@ impl Renderer {
             sky_age: 0,
             bg_skybake,
             skyatmo,
+            walls,
             sky_clouds,
             bg_sky_out,
             bg_pass,
@@ -2448,6 +2452,7 @@ impl Renderer {
         // (`sky_baking`: the passes that make the sky's two maps, see SkyViews::entries)
         sky_views: &crate::skyatmo::SkyViews,
         sky_baking: bool,
+        walls: &crate::vegtex_gpu::Walls,
         rt: Option<(&crate::raytrace::Rt, &wgpu::TextureView, &wgpu::TextureView)>,
     ) -> wgpu::BindGroup {
         let mut entries = vec![
@@ -2469,6 +2474,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::TextureView(local_shadows) },
         ];
         entries.extend(sky_views.entries(sky_baking));
+        entries.extend(walls.entries());
         if let Some((rt, leaf, vis)) = rt {
             if tlas {
                 entries.push(wgpu::BindGroupEntry { binding: 14, resource: rt.tlas.as_binding() });
@@ -2614,7 +2620,7 @@ impl Renderer {
         // (local lights' shadow maps, local_shadows.rs: a stand-in until they are first needed, and in the shadow
         // passes, which draw them)
         let ls = self.lshadow_tex.as_ref().map_or(&self.dummy_depth_view, |t| &t.1);
-        let gl = |tlas: bool, shadow, sky, fb, occ, vis, cloud, local| Self::make_globals_bg(&self.device, if tlas { &self.bgl_globals } else { &self.bgl_globals_lite }, tlas, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, cloud, local, &self.skyatmo.views, !tlas && std::ptr::eq(cloud, &self.cloud_white), self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
+        let gl = |tlas: bool, shadow, sky, fb, occ, vis, cloud, local| Self::make_globals_bg(&self.device, if tlas { &self.bgl_globals } else { &self.bgl_globals_lite }, tlas, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, cloud, local, &self.skyatmo.views, !tlas && std::ptr::eq(cloud, &self.cloud_white), &self.walls, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
         let gc = |tlas: bool, shadow, sky, fb, occ, vis, cloud| gl(tlas, shadow, sky, fb, occ, vis, cloud, ls);
         let g = |tlas, shadow, sky, fb, occ, vis| gc(tlas, shadow, sky, fb, occ, vis, self.cloud.view());
         let main = |fb| g(true, &self.shadow_array_view, &self.sky_view, fb, &self.sky_map_view, vis_main);

@@ -78,6 +78,7 @@ mod world;
 mod groundtex;
 mod litter;
 mod impostor;
+mod surftex;
 mod vegtex_gpu;
 mod universe;
 mod nav;
