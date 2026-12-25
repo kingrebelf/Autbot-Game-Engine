@@ -9,17 +9,17 @@ use super::piece::*;
 use super::sheet::*;
 use glam::{DMat3, DVec2, DVec3};
 
-pub(super) fn mix(a: f64, b: f64, t: f64) -> f64 {
+pub(crate) fn mix(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
-pub(super) fn smooth(a: f64, b: f64, x: f64) -> f64 {
+pub(crate) fn smooth(a: f64, b: f64, x: f64) -> f64 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
 /// A smooth line through points (x, y), level beyond its ends.
-fn curve(pts: &[(f64, f64)], x: f64) -> f64 {
+pub(crate) fn curve(pts: &[(f64, f64)], x: f64) -> f64 {
     let n = pts.len();
     if x <= pts[0].0 {
         return pts[0].1;
@@ -224,7 +224,7 @@ impl Coach {
         DVec3::new(x, y, self.deck(x, y))
     }
     /// How far a point of the flank stands from the wheel arches' edge (negative in the opening).
-    fn from_arch(&self, y: f64, z: f64) -> f64 {
+    pub(crate) fn from_arch(&self, y: f64, z: f64) -> f64 {
         let ra = self.arch_r();
         [self.l.axle_f, self.l.axle_r].map(|a| (y - a).hypot(z - self.r) - ra).into_iter().fold(9.0, f64::min)
     }
@@ -287,12 +287,12 @@ impl Coach {
         DVec3::new(o.x * sign, o.y, z)
     }
     /// The flank's parameter at a height.
-    fn w_at(&self, s: f64, z: f64) -> f64 {
+    pub(crate) fn w_at(&self, s: f64, z: f64) -> f64 {
         let (a, b) = (self.flank(s, 0.0).z, self.flank(s, W0).z);
         (z - a) / (b - a) * W0
     }
     /// The place round the outline that is `y` along the side.
-    fn s_at(&self, y: f64) -> f64 {
+    pub(crate) fn s_at(&self, y: f64) -> f64 {
         let (mut lo, mut hi) = (0.0, self.round.len);
         for _ in 0..40 {
             let m = (lo + hi) * 0.5;
@@ -990,7 +990,7 @@ fn traced(d: &dyn Fn(f64, f64) -> f64, c: (f64, f64), turn: (f64, f64), n: usize
 }
 
 /// A round bead.
-pub(super) fn ring(p: &mut Piece, c: DVec3, axis: DVec3, r: f64, w: f64, n: usize, m: Mat) {
+pub(crate) fn ring(p: &mut Piece, c: DVec3, axis: DVec3, r: f64, w: f64, n: usize, m: Mat) {
     let a = axis.cross(if axis.z.abs() < 0.9 { DVec3::Z } else { DVec3::X }).normalize();
     let b = axis.cross(a);
     let line: Vec<DVec3> = (0..=n).map(|i| std::f64::consts::TAU * i as f64 / n as f64).map(|t| c + (a * t.cos() + b * t.sin()) * r).collect();
@@ -998,7 +998,7 @@ pub(super) fn ring(p: &mut Piece, c: DVec3, axis: DVec3, r: f64, w: f64, n: usiz
 }
 
 /// A lens bulging `h` along `axis` over a circle.
-pub(super) fn dome(p: &mut Piece, c: DVec3, axis: DVec3, r: f64, h: f64, n: usize, m: Mat) {
+pub(crate) fn dome(p: &mut Piece, c: DVec3, axis: DVec3, r: f64, h: f64, n: usize, m: Mat) {
     let a = axis.cross(if axis.z.abs() < 0.9 { DVec3::Z } else { DVec3::X }).normalize();
     let b = axis.cross(a);
     p.sheet(&grid(0.0, 1.0, 1.0 / n as f64), &[0.02, 0.35, 0.65, 0.88, 1.0], axis, m, |u, v| {
@@ -1008,7 +1008,7 @@ pub(super) fn dome(p: &mut Piece, c: DVec3, axis: DVec3, r: f64, h: f64, n: usiz
 }
 
 /// A cup open towards `axis`: from radius `r1` at its mouth to `r0` at its floor, `d` deep.
-fn cup(p: &mut Piece, c: DVec3, axis: DVec3, r1: f64, r0: f64, d: f64, n: usize, m: Mat) {
+pub(crate) fn cup(p: &mut Piece, c: DVec3, axis: DVec3, r1: f64, r0: f64, d: f64, n: usize, m: Mat) {
     let a = axis.cross(if axis.z.abs() < 0.9 { DVec3::Z } else { DVec3::X }).normalize();
     let b = axis.cross(a);
     p.sheet_by(&grid(0.0, 1.0, 1.0 / n as f64), &[0.0, 0.3, 0.7, 1.0], |q| (c - q) - axis * (c - q).dot(axis) + axis * 0.01, m, |u, v| {

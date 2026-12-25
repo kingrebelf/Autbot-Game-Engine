@@ -63,6 +63,7 @@ pub mod trades;
 pub mod yards;
 pub mod terrain;
 pub mod validate;
+mod wheeled;
 #[cfg(test)]
 mod tests;
 

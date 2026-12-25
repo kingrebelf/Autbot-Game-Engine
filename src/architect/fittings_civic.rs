@@ -116,16 +116,6 @@ impl F {
         let l = (b - a).length();
         self.lying(a, b, &[(0.0, 0.0), (r, 0.0), (r, l), (0.0, l)], n, m);
     }
-    /// A tyre and its hub on an axle along x.
-    pub(super) fn wheel(&mut self, c: Vec3, r: f32, t: f32) {
-        let x = Vec3::X;
-        let tyre = [(0.0, 0.0), (r * 0.9, 0.0), (r, t * 0.15), (r, t * 0.85), (r * 0.9, t), (0.0, t)];
-        self.lying(c - x * t * 0.5, c + x, &tyre, 16, &plain([0.05, 0.05, 0.055], 0.85));
-        for s in SIDES {
-            let o = c + x * s * (t * 0.5 + 0.012);
-            self.lying(o, c, &[(0.0, 0.0), (r * 0.2, 0.0), (r * 0.24, 0.006), (r * 0.52, 0.002), (r * 0.6, 0.014)], 14, &steel());
-        }
-    }
     /// A lit display facing +z with something on it.
     pub(super) fn screen(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, z: f32) {
         let (w, h) = (x1 - x0, y1 - y0);

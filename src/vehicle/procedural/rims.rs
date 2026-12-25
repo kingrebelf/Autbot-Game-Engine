@@ -26,6 +26,33 @@ impl Style {
     }
 }
 
+/// Turned on a lathe about `out` through `c`: (radius, out) along a line, smooth in itself, facing `towards`; `ts` the
+/// angles from straight up. `uv` gives the texture place of (angle, point of the line).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn turned(p: &mut Piece, c: DVec3, out: DVec3, ts: &[f64], line: &[(f64, f64)], m: Mat, towards: (f64, f64), uv: &dyn Fn(f64, (f64, f64)) -> [f32; 2]) {
+    let up = if out.z.abs() > 0.9 { DVec3::Y } else { DVec3::Z };
+    let side = out.cross(up).normalize();
+    let up = side.cross(out);
+    let first = p.pos.len() as u32;
+    for i in 0..line.len() {
+        let (a, b) = (line[i.saturating_sub(1)], line[(i + 1).min(line.len() - 1)]);
+        let d = (b.1 - a.1, a.0 - b.0);
+        let l = d.0.hypot(d.1).max(1e-9);
+        let s = if d.0 * towards.0 + d.1 * towards.1 < 0.0 { -1.0 } else { 1.0 };
+        let n = (d.0 / l * s, d.1 / l * s);
+        for &t in ts {
+            let dir = up * t.cos() + side * t.sin();
+            p.vert_uv(c + dir * line[i].0 + out * line[i].1, dir * n.0 + out * n.1, m, uv(t, line[i]));
+        }
+    }
+    let w = ts.len() as u32;
+    for i in 0..line.len() as u32 - 1 {
+        for k in 0..w - 1 {
+            p.quad([first + i * w + k, first + i * w + k + 1, first + (i + 1) * w + k + 1, first + (i + 1) * w + k]);
+        }
+    }
+}
+
 /// A wheel about `c`, its outside towards `out`: tyre radius, rim radius, half the width.
 #[allow(clippy::too_many_arguments)]
 pub fn wheel(p: &mut Piece, c: DVec3, out: DVec3, r: f64, hub: f64, hw: f64, style: Style, coarse: f64) {
@@ -35,31 +62,8 @@ pub fn wheel(p: &mut Piece, c: DVec3, out: DVec3, r: f64, hub: f64, hw: f64, sty
     let fine = coarse < 1.5;
     let n = if fine { 56 } else if coarse < 3.5 { 20 } else { 10 };
     let ts = grid(0.0, TAU, TAU / n as f64);
-    // turned on a lathe: (radius, out) along a line, each stretch smooth in itself
     let mut lathe = |line: &[(f64, f64)], m: Mat, towards: (f64, f64)| {
-        let us: Vec<f64> = (0..line.len()).map(|i| i as f64).collect();
-        let nor: Vec<(f64, f64)> = (0..line.len())
-            .map(|i| {
-                let (a, b) = (line[i.saturating_sub(1)], line[(i + 1).min(line.len() - 1)]);
-                let d = (b.1 - a.1, a.0 - b.0);
-                let l = d.0.hypot(d.1).max(1e-9);
-                let s = if d.0 * towards.0 + d.1 * towards.1 < 0.0 { -1.0 } else { 1.0 };
-                (d.0 / l * s, d.1 / l * s)
-            })
-            .collect();
-        let first = p.pos.len() as u32;
-        let mut run = 0.0;
-        for (i, _) in us.iter().enumerate() {
-            for &t in &ts {
-                p.vert_uv(at(t, line[i].0, line[i].1), dir(t) * nor[i].0 + out * nor[i].1, m, [(t / TAU) as f32, if m.layer == finish::SIDEWALL { ((line[i].0 - hub) / (r - hub)) as f32 } else { line[i].1 as f32 }]);
-            }
-        }
-        let w = ts.len() as u32;
-        for i in 0..line.len() as u32 - 1 {
-            for k in 0..w - 1 {
-                p.quad([first + i * w + k, first + i * w + k + 1, first + (i + 1) * w + k + 1, first + (i + 1) * w + k]);
-            }
-        }
+        turned(p, c, out, &ts, line, m, towards, &|t, q| [(t / TAU) as f32, if m.layer == finish::SIDEWALL { ((q.0 - hub) / (r - hub)) as f32 } else { q.1 as f32 }]);
     };
     let h = r - hub;
     if coarse >= 3.5 {
