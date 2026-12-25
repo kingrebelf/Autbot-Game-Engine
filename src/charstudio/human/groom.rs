@@ -992,7 +992,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
 /// Very short hair: small cards, each a patch of hairs, lying at a low angle along the flow.
 fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: usize) {
     let fade = h.style != "buzz";
-    let all = roots(h.ward, (n as f32 * if d.n < 0.5 { 0.15 } else { d.n.max(1.9) }) as usize, rng, |q| q.y > 6.5, |q| scalp(q, h.me.back, h.me.line));
+    let all = roots(h.ward, (n as f32 * if d.n < 0.5 { 0.15 } else { d.n.max(1.9) * (1.0 + 0.3 * h.me.back.clamp(0.0, 1.0)) }) as usize, rng, |q| q.y > 6.5, |q| scalp(q, h.me.back, h.me.line));
     for r in &all {
         let (u, u2) = (rng.f(), rng.f());
         let c = h.comb(r.q, u2, u);
@@ -1006,7 +1006,11 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         // (a patch of nap is as long as it is wide, whatever its hairs: they are a third of it)
         let w = 0.0155 * h.k * if d.n < 0.5 { 2.2 } else { 0.88 } * (0.8 + 0.5 * u);
         let coil = h.me.coil > 0.5;
-        let shift = (u * 17.0).fract();
+        // (where it thins out the patches are small, and more and more of them a few hairs with skin between: neither a
+        // line where the nap ends nor islands of it)
+        let thin = h.me.back.clamp(0.0, 0.5) * 2.0 * sstep(1.0, 0.8, r.grow);
+        let w = w * (1.0 - 0.6 * thin);
+        let sparse = r.grow < 0.62 + 0.36 * thin * (u * 17.0).fract();
         let rib = Ribbon {
             line,
             face,
@@ -1014,8 +1018,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
             lit,
             shard: 0.08,
             wide: [w, w, w * 0.9],
-            // (where it thins out, more and more of them are a few hairs with skin between: no line where the nap ends)
-            tile: if r.grow < 0.55 + 0.42 * shift * h.me.back.max(0.0).min(0.5) * 2.0 { if coil { strands::coarse() } else { strands::crop(2 + (u2 * 2.0) as usize) } } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
+            tile: if sparse { if coil { strands::coarse() } else { strands::crop(2 + (u2 * 2.0) as usize) } } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
             // (nor has it a colour of its own: neighbours that differ are scales)
             tag: tag(0.47, ink.share(r.q, 0.5), 0.5),
             occl: if fade { [0.78; 2] } else { [0.88; 2] },
@@ -1030,7 +1033,8 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
 fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32) {
     let edge = |q: Vec3| {
         let g = scalp(q, h.me.back, h.me.line);
-        if g > 0.75 { 0.0 } else { g }
+        // (hardly any far out where a hairline has receded: they would stand on the forehead by themselves)
+        if g > 0.75 { 0.0 } else { g * (1.0 - h.me.back.clamp(0.0, 0.5) * 2.0 * sstep(0.5, 0.15, g)) }
     };
     for r in roots(h.ward, (n * d.n) as usize, rng, |q| q.y > 6.5, edge) {
         let u = [rng.f(), rng.f(), rng.f()];
@@ -1054,7 +1058,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     // --- how many, how wide, in what layers
     let lay = |n: usize, lo: f32, hi: f32, wide: f32, kind: u8, occl: [f32; 2], roll: f32| Layer { n, lo, hi, wide, kind, occl, roll };
     let layers: Vec<Layer> = match h.style {
-        "long" => vec![lay(170, 0.0, 0.25, 16.0, 0, [0.42, 0.60], 0.08), lay(285, 0.3, 0.75, 12.0, 0, [0.55, 0.85], 0.16), lay(280, 0.75, 1.0, 8.5, 1, [0.7, 1.0], 0.28), lay(130, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.9)],
+        "long" => vec![lay(170, 0.0, 0.25, 16.0, 0, [0.42, 0.60], 0.08), lay(285, 0.3, 0.75, 12.0, 0, [0.55, 0.85], 0.16), lay(240, 0.75, 1.0, 9.0, 1, [0.7, 1.0], 0.28), lay(85, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.9)],
         "bob" => vec![lay(190, 0.0, 0.25, 16.0, 0, [0.30, 0.55], 0.15), lay(335, 0.3, 0.75, 12.0, 0, [0.45, 0.85], 0.35), lay(280, 0.75, 1.0, 8.0, 1, [0.6, 1.0], 0.5), lay(90, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.9)],
         "curly" => vec![lay(190, 0.0, 0.3, 12.0, 3, [0.25, 0.5], 0.4), lay(350, 0.3, 1.0, 9.5, 3, [0.4, 0.95], 0.8), lay(110, 0.8, 1.25, 9.0, 4, [0.6, 1.0], 1.2)],
         "ponytail" | "bun" => vec![lay(330, 0.0, 0.5, 11.0, 0, [0.6, 0.6], 0.1), lay(330, 0.5, 1.0, 8.0, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
@@ -1114,8 +1118,8 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let bend = g.bend + j.side * if loose { 0.10 } else if matches!(h.style, "short" | "fade") { 0.07 } else { 0.02 } * if up { 0.4 } else { 1.0 };
                 let raw = if up { h.gathered(&j.r, (0.0018 + 0.0045 * j.layer) * h.k) } else { h.grow(&j.r, &c, bend) };
                 let run: f32 = raw.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-                let seg = if curly { 0.0088 } else if long { 0.023 - 0.003 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
-                let rows = ((run / seg * d.rows * if j.l == 0 { 0.7 } else { 1.0 }) as usize).clamp(3, if curly || long { 18 } else { 14 }) + 1;
+                let seg = if curly { 0.0088 } else if long { 0.030 - 0.004 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
+                let rows = ((run / seg * d.rows * if j.l == 0 { 0.7 } else { 1.0 }) as usize).clamp(3, if curly { 18 } else { 14 }) + 1;
                 // (the skull is roundest at the hairline, where the hair lies closest to it)
                 let pow = if long || up { 1.35 } else { 1.1 };
                 let mut line = spaced(&raw, rows, pow);
