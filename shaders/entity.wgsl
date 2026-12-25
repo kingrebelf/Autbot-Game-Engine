@@ -2086,6 +2086,7 @@ fn shade(i: VOut) -> vec4f {
             if (sh_layer.x > 0.0 && sh_layer.z < 0.03) {
                 // (the hair beneath the locks lies on its picture in no direction: down the head, then)
                 s.tangent = strand_dir(s.n, dpx, dpy, vec2f(0.0), vec2f(0.0), normalize(e.model[1].xyz), 0.0);
+                s.sss.z *= 0.35;
             }
             s.f0 = 0.046;
         }

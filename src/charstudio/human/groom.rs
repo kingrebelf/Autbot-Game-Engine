@@ -283,7 +283,7 @@ pub(super) fn roots(ward: &Wardrobe, n: usize, rng: &mut Rng, reach: impl Fn(Vec
                 continue;
             };
             // (closer together where much grows: spread by distance alone, a hairline would be as dense as the crown)
-            let d = out.iter().map(|o| (o.q - c.q).length_squared()).fold(f32::MAX, f32::min) * (0.06 + c.grow * c.grow);
+            let d = out.iter().map(|o| (o.q - c.q).length_squared()).fold(f32::MAX, f32::min) * (0.24 + c.grow * c.grow);
             if best.as_ref().is_none_or(|b| d > b.0) {
                 best = Some((d, c));
             }
@@ -812,7 +812,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
             tail(&h, &mut sink, &mut rng, &d, &ink);
         }
         "short" if h.man => {
-            cropped(&h, &mut sink, &mut rng, &d, &ink, 520);
+            cropped(&h, &mut sink, &mut rng, &d, &ink, 390);
             locks(&h, &mut sink, &mut rng, &d, &ink);
         }
         _ => locks(&h, &mut sink, &mut rng, &d, &ink),
@@ -1014,7 +1014,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         "curly" => vec![lay(190, 0.0, 0.3, 12.0, 3, [0.25, 0.5], 0.4), lay(350, 0.3, 1.0, 9.5, 3, [0.4, 0.95], 0.8), lay(110, 0.8, 1.25, 9.0, 4, [0.6, 1.0], 1.2)],
         "ponytail" | "bun" => vec![lay(330, 0.0, 0.5, 11.0, 0, [0.6, 0.6], 0.1), lay(330, 0.5, 1.0, 8.0, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
         "fade" => vec![lay(420, 0.0, 0.5, 8.0, 0, [0.4, 0.8], 0.4), lay(420, 0.5, 1.0, 7.0, 1, [0.55, 1.0], 0.6), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
-        _ => vec![lay(410, 0.0, 0.4, 9.5, 0, [0.4, 0.75], 0.3), lay(530, 0.4, 1.0, 8.0, 1, [0.55, 1.0], 0.5), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
+        _ => vec![lay(365, 0.0, 0.4, 10.0, 0, [0.4, 0.75], 0.3), lay(500, 0.4, 1.0, 8.0, 1, [0.55, 1.0], 0.5), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
     };
     let guides_n = ((if long { 130.0 } else if curly { 190.0 } else { 260.0 }) * d.n.powf(0.6)) as usize;
     let top_only = h.style == "fade";

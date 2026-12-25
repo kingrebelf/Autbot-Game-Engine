@@ -264,7 +264,7 @@ pub fn atlas() -> image::RgbaImage {
             // (no depth: that marks what is no strand but the shade between them, and takes grey as a mixture. The
             // scalp's triangles each lie on the tile their own way: strong strands here would show every one of them)
             let calm = 0.32 * p[3] + (p[0] - 0.32 * p[3]) * (0.45 - 0.3 * k);
-            *p = [calm + 0.32 * a, p[1] + 0.5 * a, 0.0, p[3] + a];
+            *p = [calm + 0.30 * a, p[1] + 0.5 * a, 0.0, p[3] + a];
         }
     }
     for k in 0..2 {
