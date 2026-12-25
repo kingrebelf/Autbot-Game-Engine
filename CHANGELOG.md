@@ -37,7 +37,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Cars sit in their street
 - In a town, paint, glass and chrome mirror a ragged line of trees and houses against the sky. It slides over a car as
   it drives by. Traced reflections still show the real street.
-- What you see right through a car is darkened by both panes, so a windscreen no longer looks as if it were missing.
+- What you see right through a car is darkened by both panes, and cabins are as dark as real
+  ones, so a windscreen no longer looks as if it were missing.
 - Bumpers meet the wings along a curve down into the wheel arches, rear doors are cut round the arch, and the dark chips
   at the bonnet's corner and under the bumpers are gone. A van's grey bumpers end in the arches without square steps.
 - Dipped headlights light the road from the bumper on.
