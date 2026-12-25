@@ -13,7 +13,8 @@ use crate::vehicle::lights::*;
 use crate::vehicle::materials::M_VEH_GLASS;
 use crate::vehicle::bend::Bend;
 use glam::{DVec2, DVec3, Vec3};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Metres between grid lines, as a share of the finest model's, by level of detail; the last is [`Coach::distant`].
 pub const COARSE: [f64; 4] = [1.3, 2.4, 4.0, 10.0];
@@ -86,6 +87,28 @@ fn pieces(l: &Look, s: &Spec, kind: &str, coarse: f64) -> Vec<Piece> {
         out.push(fitout::car_wheel(&c, &[SHELL]));
     }
     out
+}
+
+/// The middle of the lamps of `function` on the left of a car as they are drawn (left, back, up).
+fn lens_of(l: &Look, s: &Spec, kind: &str, function: u32) -> Option<DVec3> {
+    let (mut sum, mut n) = (DVec3::ZERO, 0);
+    for p in pieces(l, s, kind, COARSE[2]) {
+        for (q, _) in p.pos.iter().zip(&p.mat).filter(|(q, m)| q.x > 0.0 && m.id == 62 && m.layer == function) {
+            sum += *q;
+            n += 1;
+        }
+    }
+    (n > 0).then(|| sum / n as f64)
+}
+
+/// Where a built-in car's left dipped and main beams shine from: in the lamps one sees.
+pub fn beams(kind: &str) -> [Option<DVec3>; 2] {
+    static B: OnceLock<Mutex<HashMap<String, [Option<DVec3>; 2]>>> = OnceLock::new();
+    let mut known = B.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    *known.entry(kind.into()).or_insert_with(|| {
+        let (l, s) = super::look(kind);
+        [F_LOWBEAM, F_HIGHBEAM].map(|f| lens_of(&l, &s, kind, f))
+    })
 }
 
 fn wheel_at(c: DVec3, out: DVec3, s: &Spec, l: &Look, kind: &str, coarse: f64) -> Piece {

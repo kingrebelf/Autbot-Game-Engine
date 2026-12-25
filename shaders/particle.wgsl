@@ -346,7 +346,7 @@ fn vs_glare(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     let dist = length(li.pos_range.xyz);
     // (a car's head and fog lamps blind long before that: they are aimed at whoever comes towards them)
     let car = li.dir_inner.w > 1.5;
-    let near = select(smoothstep(35.0, 90.0, dist), smoothstep(7.0, 60.0, dist), car);
+    let near = select(smoothstep(35.0, 90.0, dist), smoothstep(12.0, 60.0, dist), car);
     if (ii >= LL.n.x || near <= 0.0 || G.misc.w > 0.0) { return o; }
     // (a lamp that points down shows its lens to the side only under the rim of its housing)
     var face = 1.0;
@@ -357,7 +357,7 @@ fn vs_glare(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     }
     // the lens: 0.2 m across, drawn at least a pixel and a half wide and dimmed by as much as that spreads it
     let px = dist * G.screen.w;
-    let r = max(select(0.12, 0.09, car), 0.85 * px);
+    let r = max(select(0.12, 0.07, car), 0.85 * px);
     let lum = min(face * near / (3.14159 * r * r), 6.0);
     // (nudged towards the eye, out of the lamp's own housing)
     let clip = P.view_proj * vec4f(li.pos_range.xyz * (1.0 - min(0.8 / dist, 0.02)), 1.0);

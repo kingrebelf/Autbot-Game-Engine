@@ -372,8 +372,13 @@ pub fn lamps(d: &VehicleDef) -> Vec<Lamp> {
     if !have(F_SIGNAL_R, &out) {
         want.extend([(F_SIGNAL_R, -0.85, -0.95, zf), (F_SIGNAL_R, -0.85, 0.95, zr)]);
     }
+    let drawn = if d.model == "procedural" { super::procedural::beams(&d.config) } else { [None; 2] };
     for (f, fx, fy, z) in want {
-        let at = DVec3::new(c.x + fx * w, c.y + fy * l, z);
+        let mut at = DVec3::new(c.x + fx * w, c.y + fy * l, z);
+        // (the built-in cars' lenses are known; cars of old have one lamp for both beams)
+        if let Some(lens) = match f { F_LOWBEAM => drawn[0], F_HIGHBEAM => drawn[1].or(drawn[0]), _ => None } {
+            at = DVec3::new(lens.x * fx.signum(), lens.y, lens.z);
+        }
         let Some(node) = d.nodes.iter().enumerate().filter(|(_, n)| n.wheel.is_none()).min_by(|a, bb| a.1.pos.distance_squared(at).partial_cmp(&bb.1.pos.distance_squared(at)).unwrap_or(std::cmp::Ordering::Equal)).map(|x| x.0) else { continue };
         let dir = match f {
             F_LOWBEAM | F_HIGHBEAM => DVec3::new(0.0, -1.0, if f == F_LOWBEAM { -0.06 } else { -0.02 }).normalize(),

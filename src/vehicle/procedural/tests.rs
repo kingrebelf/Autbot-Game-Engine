@@ -266,6 +266,26 @@ fn braking_hard_in_a_bend_bends_nothing() {
     assert!(bad.is_empty(), "{bad:?}");
 }
 
+/// The beams shine from the lamps one sees, in front of the car, one on each side.
+#[test]
+fn beams_come_out_of_the_lamps() {
+    use super::super::lights::{lamps, F_LOWBEAM};
+    for k in KINDS {
+        let d = def(k).unwrap();
+        let t = std::time::Instant::now();
+        let seen = beams(k)[0].unwrap_or_else(|| panic!("{k}: no dipped beam to be seen"));
+        let made = t.elapsed();
+        let front = d.nodes.iter().map(|n| n.pos.y).fold(f64::MAX, f64::min);
+        println!("{k}: {seen:.2}, the frame's front {front:.2}, {made:.1?}");
+        assert!((0.4..1.1).contains(&seen.z) && (0.35..1.1).contains(&seen.x) && seen.y < front + 0.75, "{k}: {seen}");
+        let low: Vec<DVec3> = lamps(&d).iter().filter(|l| l.function == F_LOWBEAM).map(|l| d.nodes[l.node].pos + l.offset).collect();
+        assert_eq!(low.len(), 2, "{k}");
+        for p in low {
+            assert!(DVec3::new(p.x.abs(), p.y, p.z).distance(seen) < 1e-6, "{k}: {p} {seen}");
+        }
+    }
+}
+
 /// Steering right turns the wheel clockwise as the driver sees it: its top goes to the right. It stays in its place.
 #[test]
 fn the_steering_wheel_turns() {

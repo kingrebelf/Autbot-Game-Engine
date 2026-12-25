@@ -99,6 +99,8 @@ pub fn visual(d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
     skin::painted(&models::soft_now(&d.config, 0), paints.first().copied().unwrap_or([0.5, 0.5, 0.52, 1.0]))
 }
 
+pub use skin::beams;
+
 fn look(kind: &str) -> (Look, Spec) {
     let s = spec(kind).or_else(|| spec("sedan")).unwrap();
     (Look::of(kind, &s), s)
