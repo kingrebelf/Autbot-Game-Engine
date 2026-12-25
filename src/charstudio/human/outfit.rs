@@ -55,7 +55,7 @@ const LEATHER: &[&str] = &["dark_brown", "brown", "tan_leather"];
 pub fn dress(w: &Who, rng: &mut Rng) -> Vec<Garment> {
     let mut out = everyday(w, rng);
     if w.cold && !out.iter().any(|g| matches!(g.kind.as_str(), "coat" | "cloak" | "frock_coat")) {
-        out.retain(|g| !matches!(g.kind.as_str(), "shawl" | "jacket" | "suit" | "cardigan" | "hoodie" | "bag"));
+        out.retain(|g| !matches!(g.kind.as_str(), "shawl" | "jacket" | "suit" | "cardigan" | "hoodie" | "tech_jacket" | "bag"));
         let kind = if w.year < 1830.0 { "cloak" } else { "coat" };
         let mut g = default_garment(kind, w.year, rng);
         g.color = named(rng.pick(&["russet", "charcoal", "dark_brown", "olive_drab", "navy"]));
