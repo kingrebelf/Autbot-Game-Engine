@@ -89,16 +89,23 @@ fn pieces(l: &Look, s: &Spec, kind: &str, coarse: f64) -> Vec<Piece> {
     out
 }
 
-/// The middle of the lamps of `function` on the left of a car as they are drawn (left, back, up).
-fn lens_of(l: &Look, s: &Spec, kind: &str, function: u32) -> Option<DVec3> {
-    let (mut sum, mut n) = (DVec3::ZERO, 0);
-    for p in pieces(l, s, kind, COARSE[2]) {
-        for (q, _) in p.pos.iter().zip(&p.mat).filter(|(q, m)| q.x > 0.0 && m.id == 62 && m.layer == function) {
-            sum += *q;
-            n += 1;
+/// The middles of the dipped and main beam lamps on the left of a car as they are drawn (left, back, up).
+fn lens_of(l: &Look, s: &Spec, kind: &str) -> [Option<DVec3>; 2] {
+    // (just the lamps where they are made by themselves: a whole body takes 40 ms)
+    let made: Vec<Piece> = match kind {
+        "bus" | "omnibus" | "vintage" | "delivery" => pieces(l, s, kind, COARSE[2]),
+        _ => Coach::new(*l, kind, s.wheel_r, COARSE[2]).lamps("").into(),
+    };
+    [F_LOWBEAM, F_HIGHBEAM].map(|f| {
+        let (mut sum, mut n) = (DVec3::ZERO, 0);
+        for p in &made {
+            for (q, _) in p.pos.iter().zip(&p.mat).filter(|(q, m)| q.x > 0.0 && m.id == 62 && m.layer == f) {
+                sum += *q;
+                n += 1;
+            }
         }
-    }
-    (n > 0).then(|| sum / n as f64)
+        (n > 0).then(|| sum / n as f64)
+    })
 }
 
 /// Where a built-in car's left dipped and main beams shine from: in the lamps one sees.
@@ -107,7 +114,7 @@ pub fn beams(kind: &str) -> [Option<DVec3>; 2] {
     let mut known = B.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     *known.entry(kind.into()).or_insert_with(|| {
         let (l, s) = super::look(kind);
-        [F_LOWBEAM, F_HIGHBEAM].map(|f| lens_of(&l, &s, kind, f))
+        lens_of(&l, &s, kind)
     })
 }
 
