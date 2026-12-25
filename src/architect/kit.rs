@@ -71,6 +71,9 @@ pub fn is_decal(m: u32) -> bool {
 // ------------------------------------------------------------------ mesh builder
 
 pub struct Kb {
+    /// What the shop windows made now show: 0 = anything, 1 clothes, 2 shelves of goods, 3 small things on a low stage,
+    /// 4 the tables of a café, 5 the hall of a house with its reception desk (entity.wgsl `glass_room` reads it from the blue of the glass).
+    pub show: u8,
     pub m: Mesh,
     /// What people walk on to reach the door: steps, porches, terraces (see `approach`).
     pub treads: Vec<Tread>,
@@ -110,7 +113,7 @@ pub fn srgb(c: [f32; 3]) -> Vec3 {
 
 impl Default for Kb {
     fn default() -> Self {
-        Kb { m: Mesh::default(), treads: vec![], signs: vec![], named: false, win: 1 }
+        Kb { m: Mesh::default(), treads: vec![], signs: vec![], named: false, show: 0, win: 1 }
     }
 }
 

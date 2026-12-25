@@ -9,6 +9,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
 - Cars on wet roads throw up a wisp at the tyres in town and a plume at motorway speed.
 - Drops close to the eye are pale smears out of focus, not white sticks. Splashes are small and uneven, few with a crown.
+- Rain reads as a veil: most drops are next to nothing, a few near lamps and against dark walls catch the light, and with
+  distance they melt away. Drops on paint and glass show from further off.
 - Headlights light the fog and rain in their beam only; they glowed all round and bleached the street by day.
 
 ### River banks and boulders up close
@@ -23,6 +25,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Drops splash where they land: on the ground, roads, roofs and cars.
 - Snowflakes swirl one by one, large and out of focus close by. Far off, rain and snow drift past in curtains.
 - As before, none of it falls in rooms or under water. Less falls under dense trees.
+
+### Cars that shine like cars
+- Paint, chrome and glass mirror the street below the horizon and a dark skyline along it, with the bright sky above,
+  on every graphics card. Without ray tracing they mirrored sky from below as well, which made paint look like plastic.
+- Panes mirror with both their faces, so a windscreen shows the sky as it should.
+- The cars of today have a lower nose with a clear bonnet edge and a crisp pressed line along the side.
+- Panels keep sharp corners: no dark chips where a boot lid, a lamp and a bumper meet, a clean recess for the plate.
+- Number plates and tyres are lettered in a real plate font.
+
+### No hitch when a new car comes into view
+- Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
+  frame any more, bent cars included.
 
 ### Fog, lamplight in the air, and lightning
 - Fog has banks and wisps that drift through it. The `fog` weather lies some 150 m deep under a half-clear sky: near things
@@ -182,6 +196,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streets between the lamps are readable.
 - The road in the shade of tall buildings is a neutral grey, the sky round a low sun keeps its gold instead of burning out
   white, and mirror images in puddles and lakes fade out softly where the screen ends or something near hides them.
+- Pictures at noon are about half a stop brighter, so white walls and clouds in the sun come out near white and the sky
+  is clear blue; a lit skyline is mirrored in a wide lake at night; brown earth in evening shade is no longer purple.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
@@ -2521,6 +2537,8 @@ in `Cargo.toml` is still 0.1.0.
   are in play (`docs/PERFORMANCE.md`).
 - With ray tracing on, a street full of new buildings no longer stops the picture while all of them are prepared for
   the rays at once: they are taken in over several frames, the largest on screen first.
+- Moving cars and people are sharp in screenshots. A picture is smoothed by drawing its moment 24 times, and each time the
+  smoothing was told again that they had just moved, so they came out with ragged edges. (Play was not affected.)
 
 ### Known problems
 
@@ -2532,6 +2550,14 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   and rice in their rows, stubble, and pasture grazed short. They sway in the wind and reach to the far end of the field.
 - The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
 - Winter snow lies in the clearings of a wood and not on the ferns under its trees. It used to be the other way round.
+
+### Shops along the avenues
+- Offices and towers of modern towns let their ground floor to shops: each has its own front, colours, name and trade,
+  some an awning. The name of the house stands on the canopy over its door.
+- Lit signs stand out over the pavement, so names can be read from down the street.
+- Windows show what the sign promises: clothes on dummies, shelves of goods, small things on a low stage, or a café's
+  tables under hanging lamps. Behind the doors of an office is a hall with a reception desk, no longer shop shelves.
+- Dummies in shop windows stand like real ones: weight on one leg, an arm bent, open jackets, many without a head.
 
 ### Glass that is glass
 - Balconies with glass fronts are see-through under a steel handrail; they used to be solid teal panels.
