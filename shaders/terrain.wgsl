@@ -1872,7 +1872,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let d1 = vec2f(-gg.y, gg.x);
         let r1 = rill(wp, a, c, 6u, d1, 1.3 * (var1 - 0.5) + 0.8 * (patch_n - 0.5), 0x711u);
         bed = 0.8 - 1.2 * r1.x;
-        var g2 = d1 * (0.24 * r1.y);
+        var g2 = d1 * (0.32 * r1.y);
         let fine = 1.0 - smoothstep(3.0, 7.0, fpx);
         if (fine > 0.0) {
             // (down the wall of the wider bed as well)
@@ -1880,7 +1880,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let d2 = vec2f(-gd.y, gd.x);
             let r2 = rill(wp, a, c, 4u, d2, 2.2 * (patch_n - 0.5) + 1.5 * (var2 - 0.5), 0x712u);
             bed += fine * 0.5 * (0.8 - 1.2 * r2.x);
-            g2 += d2 * (0.22 * fine * r2.y);
+            g2 += d2 * (0.28 * fine * r2.y);
         }
         bed *= rill_w;
         rill_g[a] = g2.x * rill_w;
@@ -2808,6 +2808,18 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // plus the low-frequency lumps.
     var n = geo_n;
     if (strata_w > 0.0) { n = normalize(mix(geo_n, strata_n, strata_w * (1.0 - snow_amt))); }
+    // Ledges of bedded rock seen from afar: hard beds stand out and soft ones are eaten back, some 25 m and 8 m high and
+    // no two alike, coming and going along the face. They catch the light on top and keep a dark line below.
+    let shelf_w = smoothstep(90.0, 300.0, dist) * rock_w * rk_bed * (1.0 - snow_amt) * (1.0 - ice_w) * smoothstep(0.06, 0.20, slope) * (1.0 - vsf.x);
+    if (shelf_w > 0.01) {
+        let along = vec2f(1.7 * moist_n, 3.0 * var1);
+        let s1 = vnoise_d(vec2f(bed_y * (1.0 / 13.0) + 1.2 * moist_n, along.x + 0.5 * along.y), 0x721u) * (1.0 - smoothstep(5.0, 12.0, bed_px));
+        let s2 = vnoise_d(vec2f(bed_y * (1.0 / 4.5), along.x + along.y), 0x722u) * (1.0 - smoothstep(1.6, 4.0, bed_px));
+        let out = shelf_w * (0.30 * s1.y + 0.24 * s2.y);
+        n = normalize(n - (up - geo_n * dot(up, geo_n)) * out);
+        m.albedo *= 1.0 + shelf_w * (0.20 * s1.x + 0.16 * s2.x);
+        m.ao *= 1.0 - 0.30 * clamp(out, 0.0, 1.0);
+    }
     n = normalize(n + g.w * (1.15 * (1.0 - snow_amt)) + snow_n * snow_amt);
     n = normalize(n + rot * joint_g * (1.0 - snow_amt));
     if (rill_w > 0.01) {
