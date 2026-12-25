@@ -784,6 +784,8 @@ pub struct Renderer {
     lshadow: crate::local_shadows::Planner,
     bg_particles: wgpu::BindGroup,
     p_particle: wgpu::RenderPipeline,
+    /// rain and snow (precip.rs)
+    precip: crate::precip::Precip,
     // text
     glyph_buf: wgpu::Buffer,
     text_screen_buf: wgpu::Buffer,
@@ -1049,6 +1051,7 @@ fn shader_dir_override(mut full: String) -> String {
         ("veg.wgsl", include_str!("../shaders/veg.wgsl")),
         ("cull.wgsl", include_str!("../shaders/cull.wgsl")),
         ("grass.wgsl", include_str!("../shaders/grass.wgsl")),
+        ("precip.wgsl", include_str!("../shaders/precip.wgsl")),
     ] {
         let Ok(disk) = std::fs::read_to_string(std::path::Path::new(&dir).join(name)) else { continue };
         // (lighting.wgsl is cut at its ray tracing stub, which rt.wgsl replaces)
@@ -1859,6 +1862,7 @@ impl Renderer {
             Box::new(|| module(dev, "particle", include_str!("../shaders/particle.wgsl"), true)),
             Box::new(|| module(dev, "text", &crate::hdr::with_hdr(include_str!("../shaders/text.wgsl")), false)),
             Box::new(|| module(dev, "gully bake", include_str!("../shaders/gully_bake.wgsl"), true)),
+            Box::new(|| module(dev, "precip", include_str!("../shaders/precip.wgsl"), true)),
         ];
         mod_jobs.par_iter().map(|j| j()).collect()
         };
@@ -1868,7 +1872,7 @@ impl Renderer {
         let m_terrain_nv = [next(), next()];
         let m_terrain_dl = [next(), next()];
         let m_terrain_k = [next(), next()];
-        let (m_terrain_lp, m_terrain_lp_s, m_grass_s, m_water_s, m_ent, m_particle, m_text, m_gully_bake) = (next(), next(), next(), next(), next(), next(), next(), next());
+        let (m_terrain_lp, m_terrain_lp_s, m_grass_s, m_water_s, m_ent, m_particle, m_text, m_gully_bake, m_precip) = (next(), next(), next(), next(), next(), next(), next(), next(), next());
 
         let compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(l), module: m, entry_point: Some(entry), compilation_options: Default::default(), cache: pcache.as_ref() })
@@ -2072,6 +2076,7 @@ impl Renderer {
         let premul = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
         let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
         let p_particle = render("particle", &l_storage, &m_particle, "vs", Some("fs"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false), &[]);
+        let precip = crate::precip::Precip::new(&device, &m_precip, [&bgl_globals, &bgl_pass], depth_main(false, ge), msaa_state(false), pcache.as_ref());
         let p_ent_shadow = render("entity shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         let p_ent_local_shadow = render("entity local light shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], wgpu::PrimitiveState { cull_mode: None, ..Default::default() }, depth_shadow.clone(), ms1, &[]);
         let meshlet = crate::meshlets::MeshletGpu::new(&device, &hiz.bgl_cull, pcache.as_ref());
@@ -2281,6 +2286,7 @@ impl Renderer {
             lshadow: Default::default(),
             bg_particles,
             p_particle,
+            precip,
             glyph_buf,
             text_screen_buf,
             bg_text,
@@ -3315,6 +3321,7 @@ impl Renderer {
             globals.post[3] = 0.0;
         }
         q.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
+        self.precip.prepare(q, &globals);
         // pass uniforms: 0 = main, 1..4 = cascades
         let mut passes = vec![0u8; (PASS_STRIDE * 6) as usize];
         for i in 0..6 {
@@ -4471,6 +4478,10 @@ impl Renderer {
                 pass.draw(0..6, 0..n_parts as u32);
                 draws += 1;
             }
+            if !glass_on {
+                self.perf.gpu_mark_rp(&mut pass, "rain and snow");
+                draws += self.precip.draw(&mut pass);
+            }
             draws += 5;
             self.perf.gpu_mark_rp(&mut pass, "main end");
         }
@@ -4525,13 +4536,14 @@ impl Renderer {
             pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
             draw_args(&mut pass, &self.ent_args_buf, run_glass.first, run_glass.draws);
             draws += run_glass.draws;
+            pass.set_bind_group(0, &self.bg_main[1 - self.postfx.parity()], &[]);
             if n_parts > 0 {
-                pass.set_bind_group(0, &self.bg_main[1 - self.postfx.parity()], &[]);
                 pass.set_pipeline(&self.p_particle);
                 pass.set_bind_group(2, &self.bg_particles, &[]);
                 pass.draw(0..6, 0..n_parts as u32);
                 draws += 1;
             }
+            draws += self.precip.draw(&mut pass);
         }
         // post
         parts.push(std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame post") })));
@@ -4988,6 +5000,7 @@ mod module_source_tests {
             ("postfx", postfx.as_str()),
             ("cloud_shadow", include_str!("../shaders/cloud_shadow.wgsl")),
             ("particle", include_str!("../shaders/particle.wgsl")),
+            ("precip", include_str!("../shaders/precip.wgsl")),
             ("denoise", include_str!("../shaders/denoise.wgsl")),
             ("cull", include_str!("../shaders/cull.wgsl")),
         ] {

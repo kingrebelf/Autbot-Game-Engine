@@ -1381,6 +1381,7 @@ mod tests {
             ("postfx", postfx.as_str()),
             ("cloud_shadow", include_str!("../shaders/cloud_shadow.wgsl")),
             ("particle", include_str!("../shaders/particle.wgsl")),
+            ("precip", include_str!("../shaders/precip.wgsl")),
             ("denoise", include_str!("../shaders/denoise.wgsl")),
         ] {
             let planet = include_str!("../shaders/planet.wgsl");

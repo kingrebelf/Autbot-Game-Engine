@@ -31,15 +31,6 @@ fn rel_at(uv: vec2f, d: f32) -> vec3f {
     return p.xyz / p.w;
 }
 
-// Metres from the camera along `d` to the end of the roof it stands under (src/shelter.rs), 0 in the open.
-fn roof_ends(d: vec3f) -> f32 {
-    let p = vec3f(G.dry[0].w, G.dry[1].w, G.dry[2].w);
-    if (any(abs(p) > vec3f(1.0))) { return 0.0; }
-    let v = vec3f(dot(G.dry[0].xyz, d), dot(G.dry[1].xyz, d), dot(G.dry[2].xyz, d));
-    let t = (1.0 - p * sign(v)) / max(abs(v), vec3f(1e-6));
-    return min(t.x, min(t.y, t.z));
-}
-
 fn depth_at(px: vec2i) -> f32 {
     let dims = vec2i(textureDimensions(t_depth));
     return textureLoad(t_depth, clamp(px, vec2i(0), dims - 1), 0);
@@ -251,6 +242,8 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
         cur = textureLoad(t_a, base, 0).rgb;
     }
     if (G.light3.z < 0.5 || G.light.w < 0.5) { return vec4f(finite3(cur), 1.0); }
+    // (rain and snow in front of this pixel, new every frame: precip.wgsl takes them off the alpha)
+    let fresh = smoothstep(0.0, 0.30, 1.0 - clamp(textureLoad(t_a, clamp(base, vec2i(0), dims - 1), 0).a, 0.0, 1.0)) * 0.85;
     var dmax = 0.0;
     var m1 = vec3f(0.0);
     var m2 = vec3f(0.0);
@@ -288,7 +281,7 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     if (k > 1.0) { hist = centre + dv / k; }
     let h = from_ycocg(hist);
     // upscaling: a sample that fell squarely on this pixel counts for more than one that fell between pixels
-    let blend = select(0.08, 0.02 + 0.2 * conf, up);
+    let blend = max(select(0.08, 0.02 + 0.2 * conf, up), fresh);
     let wc = blend / (1.0 + luma(cur));
     let wh = (1.0 - blend) / (1.0 + luma(h));
     return vec4f(max(finite3((cur * wc + h * wh) / (wc + wh)), vec3f(0.0)), 1.0);
@@ -671,79 +664,6 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     let rods = dk * (1.0 - smoothstep(0.16, 0.42, max(c.r, max(c.g, c.b))));
     c = mix(vec3f(l), c, G.post.y * (1.0 - 0.55 * rods));
     c *= mix(vec3f(1.0), vec3f(0.80, 0.92, 1.12), rods);
-    // rain: drops caught by the shutter as short streaks, in four sheets at their own distances. What stands nearer
-    // than a sheet hides it, the far sheets are fine and dense, and every streak has its own place, length and light.
-    let rn = G.style.w * (1.0 - G.space.w);
-    if (rn > 0.0 && G.misc.w <= 0.0) {
-        var acc = 0.0;
-        var scene_d = 1.0e6;
-        if (fd > 0.0) { scene_d = length(rel_at(i.uv, fd)); }
-        let roof = roof_ends(normalize(rel_at(i.uv, max(fd, 1e-5))));
-        // the wind leans them, a little differently as gusts pass
-        let lean = 0.05 + 0.05 * clamp(G.fog.w, 0.0, 4.0) + 0.02 * sin(G.cam_pos.w * 0.7);
-        for (var layer = 0; layer < 4; layer++) {
-            let lf = f32(layer);
-            let dl = 1.6 * exp2(lf * 1.25);                     // metres to the sheet
-            let seen = select(0.0, smoothstep(dl * 0.8, dl * 1.3, scene_d), dl > roof);
-            if (seen <= 0.0) { continue; }
-            // columns a few centimetres apart at the sheet; a drop falls about 8 m/s
-            let cols = 16.0 * exp2(lf * 0.95);
-            let q = vec2f((i.uv.x * dims.x / dims.y + i.uv.y * lean) * cols, i.uv.y);
-            let ci = floor(q.x);
-            let h = fract(sin(ci * 127.1 + lf * 31.7) * 43758.5453);
-            let rows = 1.1 + 0.75 * lf;
-            let y = q.y * rows - G.cam_pos.w * (6.5 + 2.0 * h) * rows / (dl * 1.15) + h * 17.0;
-            let ri = floor(y);
-            let h2 = fract(sin((ci + ri * 57.0) * 91.7 + lf * 13.0) * 43758.5453);
-            let h3 = fract(h2 * 57.31 + 0.17);
-            if (h2 > 0.25 + 0.65 * rn) { continue; }
-            let len = (0.16 + 0.12 * h3) * rows / (dl * 0.62);
-            let fy = (fract(y) - 0.02 - h3 * max(0.96 - len, 0.0)) / len;
-            if (fy <= 0.0 || fy >= 1.0) { continue; }
-            let px_c = cols / dims.y;                           // one pixel, in columns
-            let w = max(0.022 * cols / (dl * 14.0), 0.55 * px_c);
-            let x = (fract(q.x) - 0.5 - (h3 - 0.5) * 0.8) / w;
-            acc += exp(-x * x) * smoothstep(0.0, 0.3, fy) * smoothstep(1.0, 0.6, fy) * seen * (0.4 + 0.6 * h3) * (0.42 - 0.045 * lf);
-        }
-        // a drop bends the bright sky into the eye: it lightens what is dark behind it and hardly shows on the sky
-        c = mix(c, max(c, vec3f(0.62, 0.66, 0.71) * (0.25 + 0.75 * (1.0 - dk))), min(acc, 0.6));
-    }
-    // Snow: flakes on seven sheets from arm's length to some thirty metres, each at its true size and speed on its
-    // sheet: a few large blurred ones close by, a fine curtain far off. Whatever stands nearer than a sheet hides it.
-    let sn = snow_fall() * (1.0 - G.space.w);
-    if (sn > 0.0 && G.misc.w <= 0.0) {
-        var clear = 1.0;
-        let tt = G.cam_pos.w;
-        var scene_d = 1.0e6;
-        if (fd > 0.0) { scene_d = length(rel_at(i.uv, fd)); }
-        let roof = roof_ends(normalize(rel_at(i.uv, max(fd, 1e-5))));
-        let vel = vec2f(-0.9 * G.fog.w, 1.2); // m/s across and down the picture
-        let run = normalize(vel);
-        for (var layer = 0; layer < 7; layer++) {
-            let lf = f32(layer);
-            let dl = 1.0 * exp2(lf * 0.8);
-            let seen = select(0.0, smoothstep(dl * 0.8, dl * 1.3, scene_d), dl > roof);
-            if (seen <= 0.0) { continue; }
-            let sc = 5.0 * exp2(lf * 0.62);        // cells in the picture's height
-            let m = sc / (dl * 1.15);              // cells in a metre of the sheet
-            var p = vec2f(i.uv.x * dims.x / dims.y, i.uv.y) * sc - vel * (tt * m) + vec2f(lf * 3.7, lf * 1.9);
-            p.x += 0.22 * sin(tt * 0.9 + floor(p.y) * 1.7 + lf);
-            let id = floor(p);
-            let h = fract(sin(dot(id, vec2f(127.1, 311.7)) + lf * 17.0) * 43758.5453);
-            if (fract(h * 7.31) > 0.25 + 0.70 * sn) { continue; }
-            let h2 = fract(h * 91.345 + 0.37);
-            let f = fract(p) - 0.5 - (vec2f(h, h2) - 0.5) * 0.6;
-            // (out of focus close by; never finer than a pixel, but fainter)
-            let r0 = (0.0025 + 0.0035 * h2 * h2) * m * (1.0 + 1.2 / (dl * dl));
-            let r = max(r0, 0.7 * sc / dims.y);
-            let len = r + length(vel) * 0.008 * m;
-            let e = vec2f(dot(f, run) / len, dot(f, vec2f(-run.y, run.x)) / r);
-            let edge = smoothstep(0.5, 0.4, max(abs(fract(p.x) - 0.5), abs(fract(p.y) - 0.5)));
-            clear *= 1.0 - exp(-dot(e, e)) * edge * seen * min(1.6 * r0 / len, 1.0) * (0.55 + 0.35 * h) / (1.0 + 0.7 / dl);
-        }
-        // (a flake is lit by the whole sky: white on what is dark, hardly seen on bright cloud)
-        c = mix(c, max(c, vec3f(0.90, 0.92, 0.96) * (0.25 + 0.75 * (1.0 - dk))), 1.0 - clear);
-    }
     let line_r = i32(max(round(ddims.y / 1080.0), 1.0));
     if (style == 1) {
         // toon: a few flat tones per colour, richer colour, ink outlines

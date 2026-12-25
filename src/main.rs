@@ -41,6 +41,7 @@ mod perf;
 mod physics;
 mod player;
 mod postfx;
+mod precip;
 mod hdr;
 mod cloudshadow;
 mod denoise;
