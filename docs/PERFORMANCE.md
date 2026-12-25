@@ -98,6 +98,8 @@ drawing: nothing in `Engine::update` should ask for it every frame (`src/render_
 Each slow frame also says how long its thread ran before it waited for the graphics card ("its thread ran 12.0 of 81.8
 ms"). A thread that hardly ran was kept waiting by a lock, the system or another program, and the timer with the long time
 is only where it stood. Many page faults at the same moment point to memory.
+"memory -311.9 MB (300.0 given back)" is freed memory on its way to the system. A thread of the engine's own does that every
+few seconds, 4 MB at a time (`src/memory.rs`); `MIMALLOC_PURGE_DELAY=1000` leaves it to the allocator, to compare.
 Where several programs share one graphics card, `AUTBOT_BENCH_LOCK=<file>.lock` lets a benchmark load its world beside
 them and wait for the file's lock (`flock`) only before it measures.
 

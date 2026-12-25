@@ -1226,7 +1226,7 @@ fn herb_rosette(n: usize, seed: u64) -> Layer {
     let mut cv = Canvas::new(n, false);
     let rng = Rng::new(seed);
     let nf = n as f32;
-    let st = LeafStyle { kind: LeafKind::Ovate, col: Vec3::new(0.066, 0.12, 0.026), vein: Vec3::new(0.10, 0.17, 0.055), fold: 0.45, veins: 5.0, photo: Some(LeafSet::Dock) };
+    let st = LeafStyle { kind: LeafKind::Ovate, col: Vec3::new(0.092, 0.168, 0.036), vein: Vec3::new(0.13, 0.21, 0.07), fold: 0.45, veins: 5.0, photo: Some(LeafSet::Dock) };
     let c = Vec2::splat(nf * 0.5);
     for ring in 0..2 {
         let count = if ring == 0 { 8 } else { 5 };

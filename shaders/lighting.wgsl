@@ -851,12 +851,15 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // (ray traced where the GPU can, see rt.wgsl: -1 = the cascades alone, -2..-1 = the cascades for the
     // plants and that much terrain visibility)
     var shv = rt_sun_visibility(rel, n, dist, frag);
+    // (thin leaves and blades are pushed off towards the sun, as the traced ray is: along its own normal a leaf lit from
+    // behind went into its own shadow and stood black against the sky)
+    let ns = select(n, -n, s.foliage > 0.5 && dot(n, L) < 0.0);
     if (shv >= 0.0) {
         shv = mix(1.0, shv, G.misc.z);
     } else if (shv < -1.5) {
-        shv = min(shadow_soft(rel, n, dist, frag), mix(1.0, shv + 2.0, G.misc.z));
+        shv = min(shadow_soft(rel, ns, dist, frag), mix(1.0, shv + 2.0, G.misc.z));
     } else {
-        shv = shadow_soft(rel, n, dist, frag);
+        shv = shadow_soft(rel, ns, dist, frag);
     }
     // (sun_open: the sun above the surface's horizon and not behind a cloud, whatever casts shadows near by)
     let sun_open = smoothstep(-0.08, 0.05, dot(s.up, L)) * s.sun_occ * cloud_shadow(rel, s.up);
@@ -873,7 +876,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // surface, g_puddle, is set by its material.)
     let face_up = max(dot(n, s.up), 0.0);
     let wet = min(G.wet.x * smoothstep(0.25, 0.9, s.sky_vis) * (0.35 + 0.65 * face_up) * g_soak, 1.0) * (1.0 - g_puddle) * (1.0 - g_indoors);
-    let porous = smoothstep(0.3, 0.85, s.rough) * (1.0 - smoothstep(0.15, 0.4, s.f0));
+    // (a leaf's wax sheds the rain: it darkens a little, while soil and brick drink)
+    let porous = smoothstep(0.3, 0.85, s.rough) * (1.0 - smoothstep(0.15, 0.4, s.f0)) * (1.0 - 0.8 * s.foliage);
     albedo *= mix(1.0, mix(0.86, 0.48, porous), wet);
     // (far off, a pixel covers bumps the normal does not have: the film smooths what it can see and no more, or
     // distant wet slopes glint white like snow)
@@ -1047,7 +1051,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     }
     col += albedo * (amb * occ + ss.rgb * s.ao * (1.0 - gi.w) * (1.0 - 0.7 * in_room));
     if (tr > 0.0) {
-        col += s.trans * sky_ambient(-nu) * sky_vis * occ * 0.5 * sd;
+        // (a leaf hands on the sky behind it as it does the sun: under a grey sky that is half of what lights a crown)
+        col += s.trans * sky_ambient(-nu) * sky_vis * occ * mix(0.5, 1.6, s.foliage) * sd;
     }
 
     // lamps, torches and fires (skin and hair wrap their light a little further round)
