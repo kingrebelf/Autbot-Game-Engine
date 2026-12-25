@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Rain and snow fall in the world
+- Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
+  move, lean with the gusts, rush at you in a moving car, and pass behind whatever stands nearer.
+- Drops show the light behind them: faint against bright cloud, pale against dark trees, glinting under street lamps
+  and in headlights.
+- Drops splash where they land: on the ground, roads, roofs and cars.
+- Snowflakes swirl one by one, large and out of focus close by. Far off, rain and snow drift past in curtains.
+- As before, none of it falls in rooms or under water. Less falls under dense trees.
+
 ### Fog, lamplight in the air, and lightning
 - Fog has banks and wisps that drift through it. The `fog` weather lies some 150 m deep under a half-clear sky: near things
   are clear, the distance is swallowed in layers, the sun is a pale disc and throws no hard shadows.

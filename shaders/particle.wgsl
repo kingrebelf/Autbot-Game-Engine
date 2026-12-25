@@ -141,8 +141,12 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
     o.scr = scr;
     o.id = ii;
     // the haze is a mix towards one colour: two looks give it
-    let h0 = apply_fog(vec3f(0.0), wp);
-    let h1 = apply_fog(vec3f(1.0), wp);
+    // (and the mist near the ground between it and the eye, postfx.wgsl fs_vol, which is laid on before the particles)
+    let foot = G.light3.x;
+    let mist = exp(-min(G.light.z * dist * atmo_mean(max(G.cam_pos.y - foot, 0.0), max(G.cam_pos.y + wp.y - foot, 0.0), 1.0 / 45.0), 20.0));
+    let air = fog_glow(dir) * (1.0 - mist) * 0.6;
+    let h0 = apply_fog(vec3f(0.0), wp) * mist + air;
+    let h1 = apply_fog(vec3f(1.0), wp) * mist + air;
     o.haze = vec4f(h0, clamp(dot(h1 - h0, vec3f(1.0 / 3.0)), 0.0, 1.0));
     o.sun = vec3f(0.0);
     o.amb_up = vec3f(0.0);

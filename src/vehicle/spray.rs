@@ -45,7 +45,7 @@ impl Kind {
         match self {
             // (white and dense where the rubber burns, rolling out low and hanging about in the lee of the car)
             Kind::Smoke => ("smoke", json!({"rate": 0.0, "life": [1.6, 4.6], "speed": [0.2, 0.9], "spread": 80.0, "radius": 0.14, "gravity": -0.012, "drag": 1.5, "wind": 0.35, "turbulence": 0.7, "size": [0.38, 3.4], "color": ["#dededeb0", "#ececec00"], "max": 700})),
-            Kind::Spray => ("steam", json!({"rate": 0.0, "life": [0.45, 1.5], "speed": [0.3, 1.8], "spread": 60.0, "radius": 0.15, "gravity": 0.12, "drag": 1.6, "wind": 0.5, "turbulence": 0.8, "size": [0.20, 2.0], "color": ["#dfe6ea66", "#e6ecf000"], "max": 900})),
+            Kind::Spray => ("steam", json!({"rate": 0.0, "life": [0.35, 1.1], "speed": [0.3, 1.5], "spread": 55.0, "radius": 0.15, "gravity": 0.22, "drag": 1.6, "wind": 0.5, "turbulence": 0.6, "size": [0.25, 1.7], "color": ["#b4bcc22e", "#bcc4ca00"], "max": 900})),
             Kind::Dust => ("dust", json!({"burst": 0, "duration": 0.0, "life": [2.0, 5.5], "speed": [0.2, 1.1], "spread": 75.0, "radius": 0.2, "gravity": -0.004, "drag": 1.1, "wind": 0.6, "turbulence": 0.6, "size": [0.4, 4.4], "color": ["#a08c6c90", "#b4a48800"], "max": 800})),
             Kind::Sand => ("dust", json!({"burst": 0, "duration": 0.0, "life": [0.9, 2.6], "speed": [0.4, 1.8], "spread": 60.0, "radius": 0.18, "gravity": 0.10, "drag": 1.3, "size": [0.3, 2.4], "color": ["#c9ae7cb0", "#d2bc9200"], "max": 700})),
             Kind::Snow => ("dust", json!({"burst": 0, "duration": 0.0, "life": [0.7, 2.2], "speed": [0.4, 2.0], "spread": 60.0, "radius": 0.18, "gravity": 0.13, "drag": 1.4, "size": [0.25, 1.9], "color": ["#eef4fab8", "#f4f8fc00"], "max": 700})),
