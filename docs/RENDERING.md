@@ -27,6 +27,7 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [Sky, sun, stars and clouds](#sky-sun-stars-and-clouds)
 - [Cloud shadows and light shafts](#cloud-shadows-and-light-shafts)
 - [Volumetric mist and fog](#volumetric-mist-and-fog)
+- [Lightning](#lightning)
 - [Temporal anti-aliasing](#temporal-anti-aliasing)
 - [Upscaling: render scale, TAAU and DLSS](#upscaling-render-scale-taau-and-dlss)
 - [Bloom, exposure and tone mapping](#bloom-exposure-and-tone-mapping)
@@ -698,11 +699,39 @@ do not crawl visibly, but a cloud edge can shimmer slightly at 256.
 
 ## Volumetric mist and fog
 
-- **Mist** (`mist`): at half resolution, the engine marches along each view ray through a layer of mist near the
-  ground and tests the shadow map (and the [cloud shadow map](#cloud-shadows-and-light-shafts)) at every step. Lit parts of the mist scatter sun light towards the camera, so
-  sun shafts appear between trees and under the canopy edge. 0 turns the pass off.
+The pass before the temporal resolve (`fs_vol` in postfx.wgsl) marches along each view ray at half resolution, in 24
+steps that grow with distance. What it finds in the air:
+
+- **Mist** (`mist`): a layer near the ground, thicker in the hollows below the camera and gathered in drifting patches.
+  Each step tests the shadow map (and the [cloud shadow map](#cloud-shadows-and-light-shafts)), so lit mist scatters
+  sunlight towards the camera and shafts appear between trees and under the canopy edge. `mist: 0` takes it out.
+- **Fog banks**: in a thick fog (`fog_density` over 0.0012 per metre at the ground) banks and wisps of thicker fog drift
+  through the even height fog. They are cut from the clouds' tiling noise, anchored to the world, flatter than they are wide.
+- **Ground mist**: on still mornings (`wind` under about 1) with a low sun, in country that is not dry, mist a few metres
+  deep pools at and below the level of the ground under the camera.
+- **Dust**: a dry place (climate moisture under about 0.2) with `wind` over 1.4 hazes over in ochre.
+- **Lamps**: at night, or by day in fog and rain, every lamp, fire and headlight lights the air it shines through: a
+  halo round a lamp, a cone in front of a headlight or under a street lamp. The march reads the light clusters, so
+  only the lamps that reach a piece of air count; the falloff with distance is integrated along each piece, so halos
+  are smooth. Lamps with shadow maps cast shadows into the air (ray traced ones do not). In clear air this is skipped.
+
+`fs_vol_apply` brings the half-size result up to full size, weighing its samples by depth so a halo behind a wall's edge
+does not run over the wall.
+
 - **Height fog** (`fog_density`, `fog_falloff`): an analytic exponential fog applied in the scene shaders, tinted
-  by the sky lookup. It gives distant ridges their separation.
+  by the sky lookup. It gives distant ridges their separation. The march does not count it again; it only dims its
+  lamps by it. A thick fog lies low (`fog_of` in engine.rs): some 150 m deep above the ground under the camera, so hills and
+  towers stand out of it, the sun is a pale disc, and the sun's beam on the ground fades with its shadows. The `fog`
+  preset has a half-clear sky above it.
+
+## Lightning
+
+`Engine::strike` says which strike's flash is seen at a moment: its brightness, compass direction, distance (350 m to 9 km),
+shape number and age, and whether it stays inside the cloud. The sky draws it (`lightning_sky` in sky.wgsl): the cloud is lit
+from inside round the place, thick billows dark in front of it, and a stroke to the ground shows its channel, standing in
+the world at its distance: a kinked trunk with branches that thin out, dim and fork, white near by, orange through far rain.
+The restrikes run down the trunk alone, as real ones do. The thunder comes from the same strike, so it is as late as the
+channel is far. `lightning: 2` holds one stroke on for a picture; another `time_of_day` shows another shape.
 
 ## Temporal anti-aliasing
 

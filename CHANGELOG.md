@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Fog, lamplight in the air, and lightning
+- Fog has banks and wisps that drift through it. The `fog` weather lies some 150 m deep under a half-clear sky: near things
+  are clear, the distance is swallowed in layers, the sun is a pale disc and throws no hard shadows.
+- Street lamps, headlights and fires light the fog, mist and rain round them: halos, cones and beams, with the shadows
+  of what stands in them where the lamp has a shadow map.
+- Mist gathers in patches and in hollows, and pools over the ground on still mornings. A strong wind over dry land raises dust.
+- The light in mist no longer bleeds over the edges of near things.
+- Lightning strikes at a place: a kinked channel with forked branches, its own shape each time, near and huge or far and
+  orange behind the rain. Many strikes stay in the cloud and light it from inside. Thunder follows by that distance.
+
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
   crystals, twisted, round and tapering towers, braced and stacked ones, slabs, balconied flats, pencil towers and more,
