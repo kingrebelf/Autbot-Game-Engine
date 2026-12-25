@@ -920,7 +920,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, coarse: bool) {
     // a vertex of the cap, `u` across the tile
     let put = |sink: &mut Sink, x: Vec3, n: Vec3, q: Vec3, w: ([u16; 3], [f32; 3]), u: f32| {
         // (hair is fine and sparse for the first centimetre behind the hairline, and cropped hair shows skin everywhere)
-        let most = if h.style == "buzz" { 0.78 } else { 1.0 };
+        let most = if h.style == "buzz" { 0.90 } else { 1.0 };
         let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { 2.4 } else { 1.4 }) * most;
         if parted {
             // the scalp shows a little along the parting
@@ -933,7 +933,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, coarse: bool) {
         sink.p.ref_w.push(w.1);
         sink.p.weights.push(W::one(sink.head));
         // (bare skin at its edge lies in no shade of the hair's)
-        sink.p.occl.push(1.0 + (if short { 0.75 } else if matches!(h.style, "long" | "bob" | "curly") { 0.40 } else { 0.62 } - 1.0) * cover);
+        sink.p.occl.push(1.0 + (if short { 0.82 } else if matches!(h.style, "long" | "bob" | "curly") { 0.40 } else { 0.78 } - 1.0) * cover);
         sink.p.pos.len() as u32 - 1
     };
     let mut deep = std::collections::HashMap::new();

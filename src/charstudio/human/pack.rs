@@ -380,7 +380,9 @@ fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
     let light = |c: [f32; 3]| 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];
     let lf = light(fore).max(1e-3);
     for (x, y, c) in im.enumerate_pixels_mut() {
-        let k = calm * (1.0 - at(&lips, x, y));
+        // (the grey cloth painted on every skin is not skin)
+        let spread = c.0[0].max(c.0[1]).max(c.0[2]) - c.0[0].min(c.0[1]).min(c.0[2]);
+        let k = calm * (1.0 - at(&lips, x, y)) * ((spread as f32 - 24.0) / 14.0).clamp(0.0, 1.0);
         let v = [0, 1, 2].map(|i| dec(c.0[i]));
         let l = light(v) / lf;
         for i in 0..3 {
