@@ -936,12 +936,13 @@ impl<'a> Gen<'a> {
             let len = sp.height * 0.3 * (1.15 - t) * self.rng.range(0.8, 1.2) + 0.2;
             let bp = self.path(p, dir, len, pr * 0.55, 0.003, 4, 0.12, 0.1, -0.5, 1.0);
             for c in 0..sp.cards {
-                let ct = (c as f32 + 0.7) / sp.cards as f32;
+                // (sprays left and right at even steps, all of one size, are a fern and not a young tree)
+                let ct = ((c as f32 + 0.7 + self.rng.range(-0.45, 0.45)) / sp.cards as f32).min(1.0);
                 let (cp, _, cd) = sample_path(&bp, ct);
                 let sgn = if c % 2 == 0 { 1.0 } else { -1.0 };
                 let side = cd.cross(Vec3::Y).normalize_or_zero();
                 let nt = (Vec3::Y + self.rng.unit() * 0.45).normalize();
-                self.card(cp, cd * 0.6 + side * sgn * 0.7 - Vec3::Y * 0.15, nt, sp.card);
+                self.card(cp, cd * 0.6 + side * sgn * self.rng.range(0.25, 1.0) - Vec3::Y * self.rng.range(-0.15, 0.45), nt, sp.card * self.rng.range(0.62, 1.22));
             }
             self.sk.brs.push(Br { pts: bp, level: 3, flare: 0.0, collar: 0.0 });
         }

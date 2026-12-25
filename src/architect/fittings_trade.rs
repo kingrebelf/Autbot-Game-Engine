@@ -1315,7 +1315,8 @@ impl F {
     fn floor_lamp(&mut self) {
         let h = self.h;
         let m = if self.r.chance(0.5) { self.c.iron } else { self.c.metal };
-        let shade_c = plain(self.pick(&[[0.95, 0.9, 0.78], [0.85, 0.82, 0.76], [0.35, 0.42, 0.4], [0.8, 0.55, 0.35]]), 0.9);
+        let shade_c = lampshade(self.pick(&[[0.95, 0.9, 0.78], [0.85, 0.82, 0.76], [0.35, 0.42, 0.4], [0.8, 0.55, 0.35]]));
+        self.lit.push((v3(0.0, h - 0.18, 0.0), 1.6));
         if self.r.chance(0.4) {
             for i in 0..3 {
                 let a = i as f32 / 3.0 * TAU;
@@ -1340,7 +1341,7 @@ impl F {
         match self.r.int(0, 2) {
             0 => self.table_lamp(v3(0.0, h, 0.0)),
             1 => {
-                let c = plain(self.pick(&DYED), 0.3);
+                let c = plain(self.pick(&super::clutter::GLAZE), 0.3);
                 self.pot(v3(0.0, h, 0.0), 0.07, 0.2, &c);
             }
             _ => self.books(-w * 0.6, w * 0.6, h, -0.09, 0.09, 0.2),
@@ -1578,7 +1579,7 @@ impl F {
             let y = y + 0.028;
             let cut = self.r.range([-w * 0.3, w * 0.4]);
             self.books(-w + 0.02, cut, y, -d + 0.02, d - 0.03, self.h * 0.42);
-            let clay = plain(self.pick(&DYED), 0.4);
+            let clay = plain(self.pick(&super::clutter::GLAZE), 0.4);
             self.pot(v3(cut + 0.1, y, 0.0), 0.055, 0.14, &clay);
             if cut + 0.3 < w {
                 // a trailing plant
