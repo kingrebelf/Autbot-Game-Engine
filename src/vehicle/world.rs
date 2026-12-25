@@ -689,10 +689,10 @@ pub fn step(e: &mut Engine, dt: f64) {
     }
     let tm = &e.vehicles.fleet.timings;
     let (pf, pr, pc) = (tm.level_ms[0] as f32, tm.level_ms[1] as f32 + tm.level_ms[2] as f32 + tm.level_ms[3] as f32, tm.collision_ms as f32);
-    e.renderer.perf.cpu("sim vehicles", t0.elapsed().as_secs_f32() * 1000.0);
-    e.renderer.perf.cpu("sim vehicles soft", pf);
-    e.renderer.perf.cpu("sim vehicles rigid+light", pr);
-    e.renderer.perf.cpu("sim vehicle contacts", pc);
+    e.perf.cpu("sim vehicles", t0.elapsed().as_secs_f32() * 1000.0);
+    e.perf.cpu("sim vehicles soft", pf);
+    e.perf.cpu("sim vehicles rigid+light", pr);
+    e.perf.cpu("sim vehicle contacts", pc);
 }
 
 /// The car's frame: right, up, back (columns) and its origin, in the site frame.
@@ -940,7 +940,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     e.renderer.perf.cpu("cars: shapes", t1.ms());
     e.vehicles.list = list;
     draw_left(e, b2r, center, fallen, ents);
-    e.renderer.perf.cpu("bf cars", t0.ms());
+    e.perf.cpu("bf cars", t0.ms());
 }
 
 fn paint_of(v: &Vehicle) -> models::Paint {

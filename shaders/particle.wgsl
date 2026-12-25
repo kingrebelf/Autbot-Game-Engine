@@ -68,7 +68,7 @@ fn lamps_at(rel: vec3f) -> vec3f {
         let win = clamp(1.0 - x * x * x * x, 0.0, 1.0);
         // (a puff is as large as the flame that lights it: no hot spot at the light's centre)
         var att = win * win / (d2 + 1.0);
-        if (li.color.w > -1.5) { att *= smoothstep(li.color.w, li.dir_inner.w, dot(-L, li.dir_inner.xyz)); }
+        att *= lamp_cone(li, -L);
         let c = li.color.rgb * att;
         col += c;
         lamp_from += L * dot(c, vec3f(0.3, 0.6, 0.1));
