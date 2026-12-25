@@ -11,6 +11,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
+### Peaks with horns, canyon walls with buttresses
+- High ridges no longer end in one level line: horns stand up to 300 m over their shoulders, with saddles between them.
+- The walls round canyon country are broken into bays, buttresses and pinnacles that step up over ledges. They were smooth cones.
+- This changes the height of the land there (above 800 m, and at high edges of canyon country). Low land, where towns stand,
+  keeps its height.
+
 ### Night light in towns
 - City lights on water reach most of the way to the viewer and break up on the near waves; the near water is no longer
   black.
@@ -34,6 +40,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
+
+### Old rooms with a past, kitchens in colour
+- Limewashed walls are darkened by smoke towards the ceiling, rubbed where people lean, and mended in patches.
+- The light of a hearth ends softly at the edges of its opening and reaches further round the room; candles light the table around them.
+- Hearths are built of smaller, lighter stones.
+- Kitchens have slate, stone, wooden or chequered floors and often one coloured wall. Fridges are steel more often, some with a water dispenser.
+- Wall cupboards throw a soft shade on the wall behind them.
 
 ### Mountain walls, ledges and rills
 - Ice no longer lies as a smooth white sheet on mountain walls: rock comes through it, and snow stays on ledges and in clefts.
@@ -116,6 +129,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Tail lamps, indicators and bumper reflectors have depth: a faceted bowl and its bulbs seen through the lens.
 - In a city, paint and glass mirror houses as tall as the ones round them, with rows of windows, and at night their lit
   windows and the street lamps. Gaps between panels no longer break up into black dashes. Vans have rounder sides.
+- Doors mirror a real road (patched asphalt, a line, the kerb, paler pavement) and know whether it lies in the sun: in a
+  street shaded by its houses a grey car is no longer pale from the waist down.
 
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a

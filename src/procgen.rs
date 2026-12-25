@@ -471,12 +471,15 @@ pub const ALPINE_JOIN: f32 = 2.6;
 /// k * crest_breakup(p, seed, mtn / k, (h - sea) / k). Twin of crest_breakup in planet.wgsl.
 pub const CREST_SEED: u32 = 0x5c3e7;
 pub const CREST_DEPTH: f32 = 450.0;
+/// How much higher the highest horns can stand (the last line of `crest_breakup` adds at most 0.8 of it).
+pub const CREST_HORN: f32 = 900.0;
 pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
     let w = smoothstep(300.0, 1100.0, mtn) * smoothstep(100.0, 400.0, above);
     if w <= 0.0 {
         return 0.0;
     }
     let mut v = 0.0;
+    let mut x1 = 0.0;
     for o in 0..4u32 {
         let x = noise_octave(p, 1, 11, o, seed ^ CREST_SEED).x;
         let c = (1.0 - 2.6 * x.abs()).max(0.0);
@@ -485,9 +488,17 @@ pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
         if o == 1 {
             let t = x.max(0.0);
             v += 0.8 * t * t;
+            x1 += x;
+        } else if o == 2 {
+            x1 += x;
         }
     }
-    (0.2 * mtn).min(CREST_DEPTH) * w * v
+    let d = (0.2 * mtn).min(CREST_DEPTH) * w * v;
+    // (what stands high stands higher still, and most where the teeth are: horns over their shoulders, with
+    // saddles between. Summits of one height side by side read as one flat top from afar. From 800 m above the sea.)
+    let e = (above + d - 800.0).max(0.0);
+    let t = e / (e + 500.0);
+    d + CREST_HORN * w * t * t * (smoothstep(-0.2, 0.5, x1) - 0.2)
 }
 
 /// Cirque lakes (tarns): small round lakes in bowls just below the crests of the alpine ranges. Each cell of a 2048 m
@@ -1267,7 +1278,7 @@ impl BodyData {
         // (scaled as the mountains are by the relief and mountain_height knobs, in 256ths: the shaders get it in the body's flags)
         let crest = if recipe.layers.iter().any(|l| l.noise == NoiseKind::Alpine) { ((k_rel * k_mtn * 256.0).round() / 256.0).clamp(0.0, 255.0) } else { 0.0 };
         lo -= 2.5 * CREST_DEPTH * crest;
-        hi += 0.8 * CREST_DEPTH * crest;
+        hi += (0.8 * CREST_DEPTH + 0.8 * CREST_HORN) * crest;
         // per-biome overrides can make the land higher than the folded values, terraces shift it a little
         if let Some(s) = shape.as_ref().filter(|s| s.max_gain() > 1.0 || s.cliff > 1.0) {
             let (zl, g) = (if recipe.sea_level.is_some() { sea } else { base }, s.max_gain());
