@@ -2779,6 +2779,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let sm = snow_raw * 1.5 - 0.25 + 0.38 * fray + rough_g * (ledge * 1.5 * smoothstep(0.02, 0.25, slope) + (0.5 - g.a.a) * 0.8) - 0.25 * gul_w * gv + 0.45 * bed;
         snow_amt = mix(snow_raw, smoothstep(0.30, 0.70, sm), 0.35 + 0.65 * rough_g) * smoothstep(0.0, 0.08, snow_raw);
     }
+    // Where snow lies all over a hillside the wind and the sun bare it in places: ribs, sunny banks and steeper ground come
+    // through in streaks, and the hollows and rills between them stay white.
+    let blown = snow_amt * smoothstep(0.02, 0.09, slope);
+    if (blown > 0.0) {
+        let w1 = vnoise3(wp, 1, 7u, 0x521u).x + select(0.0, 0.7 * vnoise3(wp, 1, 5u, 0x522u).x, dist < 9000.0) + select(0.0, 0.5 * vnoise3(wp, 1, 3u, 0x523u).x, dist < 2500.0);
+        snow_amt *= 1.0 - 0.9 * smoothstep(0.0, 0.02, blown) * smoothstep(0.10, 0.40, w1 + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv - 0.20) * smoothstep(0.02, 0.09, slope);
+    }
     var snow_n = vec3f(0.0);
     var snow_c = vec3f(0.85, 0.87, 0.92);
     if (snow_amt > 0.0 && near_w > 0.0) {
