@@ -4,6 +4,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Shopping streets draw people
+- Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
+
 ### Fewer single long frames in a big city
 - Memory that is no longer needed goes back to Windows 4 MB at a time with a pause after each. All of it at once (up to
   850 MB after a city has loaded) stopped the picture for up to 60 ms, although another thread did the work.
