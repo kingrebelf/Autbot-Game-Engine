@@ -777,14 +777,14 @@ fn dust(e: &mut Engine, ent: &Entity, spec: &BreakSpec, at: DVec3, point: DVec3)
     let mut put = |name: &str, style: Value| {
         // (a cloud of its own for every piece would fill the emitters in one collapse)
         if e.particles.emitters.len() < 48 {
-            let _ = e.particles.add(name, &style, [p.x, p.y, p.z], None);
+            let _ = e.particles.add_one(name, &style, [p.x, p.y, p.z]);
         }
     };
     match spec.mat.behaviour {
-        material::Behaviour::Shatter => put("dust", json!({"burst": (n * 3).min(240), "life": [0.6, 1.6], "speed": [1.0, 4.5], "gravity": 1.0, "drag": 0.2, "size": [0.035, 0.02], "color": ["#e6f4f0e0", "#cfe4de90"], "radius": r, "bounce": 0.25, "spin": 200, "drift": [0, 0, 0]})),
+        material::Behaviour::Shatter => put("dust", json!({"burst": (n * 3).min(240), "life": [0.6, 1.6], "speed": [1.0, 4.5], "gravity": 1.0, "drag": 0.2, "size": [0.035, 0.02], "color": ["#e6f4f0e0", "#cfe4de90"], "radius": r, "bounce": 0.25, "spin": 200, "wind": 0, "turbulence": 0, "kind": "chip"})),
         material::Behaviour::Topple => put("sparks", json!({"rate": 0, "burst": 40, "duration": 0.1, "radius": 0.15})),
         material::Behaviour::Splinter => {
-            put("dust", json!({"burst": n.min(90), "life": [0.7, 1.6], "speed": [0.8, 3.5], "gravity": 1.0, "drag": 0.6, "size": [0.05, 0.03], "color": [format!("{col}f0"), format!("{col}a0")], "radius": r, "bounce": 0.1, "spin": 260}));
+            put("dust", json!({"burst": n.min(90), "life": [0.7, 1.6], "speed": [0.8, 3.5], "gravity": 1.0, "drag": 0.6, "size": [0.05, 0.03], "color": [format!("{col}f0"), format!("{col}a0")], "radius": r, "bounce": 0.1, "spin": 260, "wind": 0, "turbulence": 0, "kind": "chip"}));
         }
         _ => {
             put("dust", json!({"burst": n.min(110), "life": [1.6, 3.6], "size": [0.35 + r * 0.3, 1.2 + r], "color": [format!("{col}90"), format!("{col}00")], "radius": r}));

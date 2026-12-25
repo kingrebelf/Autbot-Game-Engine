@@ -28,6 +28,8 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [Sky, sun, stars and clouds](#sky-sun-stars-and-clouds)
 - [Cloud shadows and light shafts](#cloud-shadows-and-light-shafts)
 - [Volumetric mist and fog](#volumetric-mist-and-fog)
+- [Lightning](#lightning)
+- [Rain and snow](#rain-and-snow)
 - [Temporal anti-aliasing](#temporal-anti-aliasing)
 - [Upscaling: render scale, TAAU and DLSS](#upscaling-render-scale-taau-and-dlss)
 - [Bloom, exposure and tone mapping](#bloom-exposure-and-tone-mapping)
@@ -60,9 +62,9 @@ All passes are recorded into one command buffer per frame (`Renderer::render`).
 | 1 | Compute | Bakes the sky lookup texture and the cloud shadow map ([Cloud shadows](#cloud-shadows-and-light-shafts)). Marches the clouds at half size. Sorts the local lights into clusters ([Local lights](#local-lights-clustered)). Culls vegetation tiles, then instances, and chooses levels of detail ([VEGETATION.md](VEGETATION.md#culling)). Prepares the grass grid. |
 | 2 | Shadow cascades | Depth of terrain, vegetation and entities as seen from the sun, in up to four cascades. Far cascades are not redrawn every frame. |
 | 3 | Sky occlusion map | Depth of the vegetation around the camera, seen from straight above. |
-| 4 | Main | Depth pre-pass for near vegetation, then near vegetation, far vegetation (impostors), entities, terrain, grass, sky, water. |
+| 4 | Main | Depth pre-pass for near vegetation, then near vegetation, far vegetation (impostors), entities, terrain, grass, sky, water, particles, rain and snow. |
 | 5 | Shadow denoiser | With ray-traced shadows: one shadow ray a pixel from what the depth buffer saw, accumulated over frames and filtered along surfaces, for the next frame's shading ([below](#shadow-denoiser)). |
-| 6 | Glass | Only when see-through glass is in view (`glass_refraction`): the opaque picture is copied, then car glass, the kit's clear glass and glTF `BLEND` materials are drawn over it, then the particles ([Glass and refraction](#glass-and-refraction)). |
+| 6 | Glass | Only when see-through glass is in view (`glass_refraction`): the opaque picture is copied, then car glass, the kit's clear glass and glTF `BLEND` materials are drawn over it, then the particles, rain and snow ([Glass and refraction](#glass-and-refraction)). |
 | 7 | Hi-Z | Builds a depth pyramid from the finished depth buffer. Next frame's culling uses it to skip hidden vegetation. |
 | 8 | Post-processing | Volumetric mist (half resolution) and its composite, TAA or temporal upscaling (or DLSS), screen-space AO and bounce light (used by the next frame), bloom, automatic exposure, tone mapping, grading and sharpening. HUD and console text last. |
 
@@ -732,11 +734,65 @@ do not crawl visibly, but a cloud edge can shimmer slightly at 256.
 
 ## Volumetric mist and fog
 
-- **Mist** (`mist`): at half resolution, the engine marches along each view ray through a layer of mist near the
-  ground and tests the shadow map (and the [cloud shadow map](#cloud-shadows-and-light-shafts)) at every step. Lit parts of the mist scatter sun light towards the camera, so
-  sun shafts appear between trees and under the canopy edge. 0 turns the pass off.
+The pass before the temporal resolve (`fs_vol` in postfx.wgsl) marches along each view ray at half resolution, in 24
+steps that grow with distance. What it finds in the air:
+
+- **Mist** (`mist`): a layer near the ground, thicker in the hollows below the camera and gathered in drifting patches.
+  Each step tests the shadow map (and the [cloud shadow map](#cloud-shadows-and-light-shafts)), so lit mist scatters
+  sunlight towards the camera and shafts appear between trees and under the canopy edge. `mist: 0` takes it out.
+- **Fog banks**: in a thick fog (`fog_density` over 0.0012 per metre at the ground) banks and wisps of thicker fog drift
+  through the even height fog. They are cut from the clouds' tiling noise, anchored to the world, flatter than they are wide.
+  Banks, sky and far land share one light (`fog_glow` in common.wgsl), so a bank shows by what it hides, never as a patch.
+- **Ground mist**: on still mornings (`wind` under about 1) with a low sun, in country that is not dry, mist a few metres
+  deep pools at and below the level of the ground under the camera.
+- **Dust**: a dry place (climate moisture under about 0.2) with `wind` over 1.4 hazes over in ochre.
+- **Lamps**: at night, or by day in fog and rain, every lamp, fire and headlight lights the air it shines through: a
+  halo round a lamp, a cone in front of a headlight or under a street lamp. The march reads the light clusters, so
+  only the lamps that reach a piece of air count; the falloff with distance is integrated along each piece, so halos
+  are smooth. Lamps with shadow maps cast shadows into the air (ray traced ones do not). In clear air this is skipped.
+
+`fs_vol_apply` brings the half-size result up to full size, weighing its samples by depth so a halo behind a wall's edge
+does not run over the wall.
+
 - **Height fog** (`fog_density`, `fog_falloff`): an analytic exponential fog applied in the scene shaders, tinted
-  by the sky lookup. It gives distant ridges their separation.
+  by the sky lookup. It gives distant ridges their separation. The march does not count it again; it only dims its
+  lamps by it. A thick fog lies low (`fog_of` in engine.rs): some 150 m deep above the ground under the camera, so hills and
+  towers stand out of it, the sun is a pale disc, and the sun's beam on the ground fades with its shadows. The `fog`
+  preset has a half-clear sky above it.
+
+## Lightning
+
+`Engine::strike` says which strike's flash is seen at a moment: its brightness, compass direction, distance (350 m to 9 km),
+shape number and age, and whether it stays inside the cloud. The sky draws it (`lightning_sky` in sky.wgsl): the cloud is lit
+from inside round the place, thick billows dark in front of it, and a stroke to the ground shows its channel, standing in
+the world at its distance: a kinked trunk with branches that thin out, dim and fork, white near by, orange through far rain.
+The restrikes run down the trunk alone, as real ones do. The thunder comes from the same strike, so it is as late as the
+channel is far. `lightning: 2` holds one stroke on for a picture; another `time_of_day` shows another shape.
+
+## Rain and snow
+
+`src/precip.rs`, `shaders/precip.wgsl`. Falling rain and snow are things in the world, not a layer over the picture. The
+GPU makes every drop and flake from its number; the CPU only says how many to draw and keeps the running sums (how far
+things have fallen, where the wind has carried them), so a change of wind or rain moves nothing by a jump. In dry weather
+nothing is drawn.
+
+- **Boxes.** Drops fill boxes of 10, 30 and 90 m that wrap round the camera, flakes boxes of 8, 16, 30 and 60 m, so each
+  keeps its place in the world while you move through it. What stands in front of them hides them (the scene's depth). At most 44,000
+  drops and 100,000 flakes, fewer the lighter it falls.
+- **Rain.** Drops of 1 to 3.4 mm fall at 6 to 9 m/s and lean with the wind and its gusts. A streak is as long as the drop
+  moves past the eye while a shutter of 1/60 s is open, so from a moving car they come at the windscreen. A
+  streak is never thinner than a pixel; it gets fainter instead. A drop shows what it bends into the eye, mostly sky:
+  pale against dark trees, hardly seen against bright cloud, and a glint when a lamp or the sun is behind it.
+- **Snow.** Flakes of 4 to 18 mm fall at 0.8 to 1.6 m/s, each on its own eddies, out of focus close to the eye, lit by the
+  sky, the sun and lamps. Hard snow in a strong wind (preset `blizzard`) hides the end of the street.
+- **Splashes.** Within 10 m, drops land in cells of the ground that stay put. Where a cell's surface lies is read from last
+  frame's depth, so the ground, a roof and the bonnet of a car all splash; walls and grass do not.
+- **Far curtains.** Beyond the boxes, three tubes at 40, 80 and 160 m carry fine threads and sheets that drift with the
+  gusts.
+- **Shelter.** Nothing is drawn in the roofed space round the camera (`src/shelter.rs`), under water, in space or above
+  the clouds, and less falls under dense trees (the [sky occlusion map](#sky-occlusion-map)).
+- **With TAA.** A streak is somewhere else every frame, and the temporal resolve would average it away. What covers a
+  pixel is taken off the picture's alpha, and there `fs_taa` trusts the new frame over the history.
 
 ## Temporal anti-aliasing
 
@@ -924,24 +980,29 @@ peak.
 
 - **Terrain** (`shaders/terrain.wgsl`): cube-sphere quadtree patches, displaced by the body's terrain recipe in
   the vertex shader. The fragment shader chooses ground materials from height, slope, forest density and
-  moisture and blends 8 generated ground textures. Beyond `tree_distance` it paints the forest canopy, so the
+  moisture and blends 16 ground textures. Beyond `tree_distance` it paints the forest canopy, so the
   planet looks forested from any distance.
+  **Photographed surfaces.** 15 of the 16 are photo scans under CC0 (`assets/scans/ground`, sources in
+  `assets/scans/SOURCES.json`): leaf litter, soil, moss, turf, scree, granite, sand, limestone, sandstone, basalt,
+  shingle, desert floor, dry mud, snow and wind ripples; the needle carpet is generated. `GROUND_LAYERS` in
+  `src/groundtex.rs` gives each its real size, its depth and its mean colour (the shader holds the same tables, and a
+  test compares them). Each scan is recoloured to that mean, so the biomes' and rocks' own tints decide the colour and
+  the scan brings the detail. They are 2048 pixel BC7 arrays with mip levels (1024 without BC support), made once and
+  kept in the cache beside the executable.
+  **No repeating tiles.** `ground_read` draws a layer twice, shifted, and changes from one to the other along the
+  contours of a slow noise, seams following the heights. Rock looks alike at every size, so it is drawn at up to four
+  (the scan's own, 15, 61 and 306 m), each while it is large enough on the screen; granite and basalt take the joints
+  of the bedded limestone, turned upright, for the three larger ones. Loose ground is drawn at its real size near the
+  camera and keeps only a drift of colour further out.
+  **Snow** lies where the rock's relief lets it: on ledges and in hollows, not as an even coat.
+  **High ground.** The mesh leaves out detail too small to see at a distance. That distance counts from the ground
+  under the camera, not from the datum (`datum_dist`), so a summit 2 km up keeps its ribs and clefts.
   **Relief.** Up close the ground has real depth, by the same rule as bark: each ground layer has a height map
-  (the alpha of its first texture), a normal map made from it, and a depth in metres (`GROUND_RELIEF` in
-  `src/groundtex.rs`, the same table in the shader): bedrock joints 5 cm, scree 3.5 cm, moss 2 cm, soil 1.5 cm,
-  leaf litter 1.2 cm, needles 0.8 cm, sand 0.6 cm, turf 0.4 cm. Within about 8 m the view ray is traced into the
-  layer that covers the spot (on rock once for each projection it is laid from), a short second trace towards
+  (the alpha of its first texture), a normal map, and a depth in metres. Within about 8 m the view ray is traced into
+  the layer that covers the spot (on rock once for each projection it is laid from), a short second trace towards
   the sun gives the layer's own shadow (`Surface.sun_occ`), and cavities are darkened by their depth; it fades
-  out by 15 m. Sun cracks in dry mud are a formula, not a texture, and get their 1.5 cm the same way. The top of
-  the relief is the mesh surface, so plants, stones and litter still stand on the ground. Boulders and outcrop
-  blocks are vegetation meshes (`shaders/veg.wgsl`) and are not covered by this.
-  A height map can only hold what its texels resolve, and the far rock tile has 15 mm texels: a groove
-  narrower than about five of them, or a step inside one, comes back from the bilinear filter as a row of pits
-  one texel apart wherever it runs at an angle to the grid, and the trace shows every one. The bedding seams of
-  the rock layer are therefore five texels wide in the height (the dark line in the colour stays narrow), beds
-  reach their level over five texels, and a healed bedding plane has no seam from either side (`rock()` in
-  `src/groundtex.rs`). `AUTBOT_DUMP_GROUND=<dir> cargo test --release dump_ground -- --ignored` writes each
-  layer's height map for a look without a GPU.
+  out by 15 m. The top of the relief is the mesh surface, so plants, stones and litter still stand on the ground.
+  Boulders and outcrop blocks are vegetation meshes (`shaders/veg.wgsl`); they carry the same rock scans.
 - **Water** (`shaders/water.wgsl`): the sea-level sphere, drawn with the terrain's patches wherever the ground
   dips below it. Depth sets colour and opacity. Small waves come from a looping tile of a real wind-sea spectrum
   (`src/waves.rs`: 24 m, 128 x 128 texels, 48 moments of a 12 s loop), laid over the swell at several sizes. Waves

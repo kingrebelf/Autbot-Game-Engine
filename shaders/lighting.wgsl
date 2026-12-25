@@ -270,7 +270,7 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
         if (street > 0.0) {
             let k = 1.0 / max(c, 0.40);
             let side = length(d - li.dir_inner.xyz * dot(d, li.dir_inner.xyz));
-            let own_post = mix(0.12, 1.0, max(smoothstep(1.8, 4.5, side), abs(dot(n, li.dir_inner.xyz))));
+            let own_post = mix(0.045, 1.0, max(smoothstep(1.8, 4.5, side), abs(dot(n, li.dir_inner.xyz))));
             att *= mix(1.0, (0.32 + 0.30 * k * k) * own_post * (dist2 / (dist2 + 6.0)), street);
         }
     }
@@ -880,8 +880,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     }
 
     // sky light, canopy-filtered light, and screen-space bounce
-    // (the light of a room knows its corners and furniture already: what the screen adds there is the shade of small things)
-    let occ = s_ao * mix(ss.a, 0.3 + 0.7 * sqrt(ss.a), in_room);
+    // (leaves let light through and past them: what hides the sky from a crown hides less of it than a wall would. And the
+    // light of a room knows its corners and furniture already: what the screen adds there is the shade of small things)
+    let occ = s_ao * mix(mix(ss.a, sqrt(ss.a), s.foliage), 0.3 + 0.7 * sqrt(ss.a), in_room);
     // sky light that reaches a shaded surface has been filtered by leaves on the way
     let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
     // A surface that does not face straight up sees ground instead of sky over part of
@@ -1380,6 +1381,7 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     v -= 0.015 * (1.0 - solid);
     if (v <= 0.0) { return 0.0; }
     var lowest = 1.0;
+    var lumps = 0.0;
     if (fine) {
         let pd = wpos_add(p, vec3f(tm * 11.0, tm * 2.6, tm * 4.5));
         let e = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(pd, 10u), log2(max(g_cl_pix / 16.0, 1.0)));
@@ -1388,6 +1390,7 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
         fr = (fr - 0.5) * 1.9 + 0.55;
         // and tatters a few hundred metres long where the cloud ends low down: a gap in a deck has a torn edge
         let m = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(pb, 12u), max(log2(max(g_cl_pix / 64.0, 1.0)), g_cl_blur * 0.5));
+        lumps = m.r - 0.5;
         let ragged = 1.0 - smoothstep(0.15, 0.55, h);
         v -= m.a * 0.20 * ragged * (1.0 - smoothstep(0.10, 0.45, v)) * (1.0 - 0.85 * solid);
         lowest = smoothstep(0.0, 0.10, h - 0.07 * m.a * (1.0 - solid));
@@ -1409,7 +1412,7 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let water = mix(0.22 + 0.78 * smoothstep(0.0, 0.40, h), 0.55 + 0.45 * h, solid);
     var dn = clamp(v * mix(4.0, 15.0, smoothstep(0.07, 0.38, h) * (1.0 - 0.6 * solid)) / (1.0 + 0.5 * g_cl_blur), 0.0, 1.0) * foot * lowest * water;
     // a closed sheet is not of one thickness: it lets more light through here than there
-    if (solid > 0.0) { dn *= mix(1.0, 0.40 + 0.85 * smoothstep(0.10, 0.90, 0.45 * group.g + 0.75 * (b.r - 0.2)), solid); }
+    if (solid > 0.0) { dn *= mix(1.0, 0.40 + 0.85 * smoothstep(0.10, 0.90, 0.45 * group.g + 0.75 * (b.r - 0.2)) + 0.55 * lumps, solid); }
     return dn;
 }
 

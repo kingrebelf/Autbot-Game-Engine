@@ -2763,7 +2763,7 @@ mod site_tests {
                                     let a = k as f64 * std::f64::consts::FRAC_PI_2;
                                     body.height_dir((up * body.radius + geo.frame.x_axis * a.cos() * 18.0 + geo.frame.z_axis * a.sin() * 18.0).normalize(), crate::procgen::Stamps::none()) - h
                                 }).fold(0.0f32, f32::max);
-                                format!("{}/{}", if rise > 12.0 { "blockfield" } else { "boulder" }, body.rock_name(crate::procgen::WPos::from_d(up * body.radius)))
+                                format!("{}/{}", if rise > 12.0 { "blockfield" } else { "boulder" }, body.rock_name(crate::procgen::WPos::from_d(up * body.radius), up.as_vec3()))
                             }
                             a if layer == 0 && trees.iter().any(|t| t == tree_name(a)) => tree_name(a).to_string(),
                             _ => continue,
