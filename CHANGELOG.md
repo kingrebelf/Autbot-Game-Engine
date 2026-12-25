@@ -4,6 +4,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Shopping streets draw people
+- Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
+
 ### Skylines by night from far off
 - Towers kilometres away keep lit and dark blocks of rooms. Past 1.5 km their windows ran together into one pale glow,
   so a skyline looked lit by day.
