@@ -541,7 +541,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // full a film of water lies on top and smooths the highlights; it runs off steep faces. (A puddle's own
     // surface, g_puddle, is set by its material.)
     let face_up = max(dot(n, s.up), 0.0);
-    let wet = G.wet.x * smoothstep(0.25, 0.9, s.sky_vis) * (0.35 + 0.65 * face_up) * (1.0 - g_puddle) * (1.0 - g_indoors);
+    let wet = min(G.wet.x * smoothstep(0.25, 0.9, s.sky_vis) * (0.35 + 0.65 * face_up) * g_soak, 1.0) * (1.0 - g_puddle) * (1.0 - g_indoors);
     let porous = smoothstep(0.3, 0.85, s.rough) * (1.0 - smoothstep(0.15, 0.4, s.f0));
     albedo *= mix(1.0, mix(0.86, 0.48, porous), wet);
     // (far off, a pixel covers bumps the normal does not have: the film smooths what it can see and no more, or
@@ -856,6 +856,8 @@ var<private> g_puddle: f32 = 0.0;
 // roofs, metal and glass; turf, crops and thatch hardly: the water beads on the blades and soaks into the straw). Only
 // ray-traced reflections use it (rt_refl_film).
 var<private> g_film: f32 = 1.0;
+// How much of the rain's water this spot of a wall holds, 1 the even share (entity.wgsl wall_runs).
+var<private> g_soak: f32 = 1.0;
 // 1 = under a roof: rain does not wet it and snow does not lie on it (the rooms of buildings, entity.wgsl)
 var<private> g_indoors: f32 = 0.0;
 
