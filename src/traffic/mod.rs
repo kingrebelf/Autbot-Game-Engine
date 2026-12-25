@@ -194,6 +194,20 @@ pub struct Obstacle {
     pub vel: Vec2,
     pub half_len: f32,
     pub half_width: f32,
+    /// where its front points (zero: it is as deep and wide as it says from every side)
+    pub heading: Vec2,
+}
+
+impl Obstacle {
+    /// Half its depth and half its width as seen by who comes along `dir`: a car across the road is as wide as it is
+    /// long.
+    pub fn extent(&self, dir: Vec2) -> (f32, f32) {
+        if self.heading == Vec2::ZERO {
+            return (self.half_len, self.half_width);
+        }
+        let (c, s) = (self.heading.dot(dir).abs(), self.heading.perp_dot(dir).abs());
+        (c * self.half_len + s * self.half_width, s * self.half_len + c * self.half_width)
+    }
 }
 
 /// A traffic car.

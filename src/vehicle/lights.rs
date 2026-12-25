@@ -430,6 +430,14 @@ fn scale_light(f: u32, bng: f32, range: f32) -> (f32, f32) {
     }
 }
 
+/// The share of a headlamp's light that is used with the sun `sun` degrees up. Lamps here are as bright against each
+/// other as they look by night, hundreds of times too bright beside the sun: in rain at noon a pair of low beams
+/// turned the air white.
+pub fn by_day(sun: f32) -> f32 {
+    let t = ((sun + 4.0) / 12.0).clamp(0.0, 1.0);
+    1.0 - 0.9 * t * t * (3.0 - 2.0 * t)
+}
+
 /// The lamps lit now; a high beam replaces the low beams it would sit on.
 pub fn lit<'a>(lamps: &'a [Lamp], mask: u32) -> impl Iterator<Item = &'a Lamp> + 'a {
     let high = mask & (1 << F_HIGHBEAM) != 0;
@@ -439,6 +447,12 @@ pub fn lit<'a>(lamps: &'a [Lamp], mask: u32) -> impl Iterator<Item = &'a Lamp> +
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn headlamps_are_no_floodlights_by_day() {
+        assert_eq!((by_day(-10.0), by_day(-4.0)), (1.0, 1.0));
+        assert!((by_day(8.0) - 0.1).abs() < 1e-6 && by_day(2.0) > by_day(4.0));
+    }
 
     #[test]
     fn indicators_blink_at_the_legal_rate() {
