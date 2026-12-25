@@ -1278,7 +1278,7 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
     let yaw = [f.yaw_deg, 0.0, 0.0];
     // props from the kit
     if matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch" | "well" | "pump" | "standpipe" | "hydrant" | "bus_stop" | "market_cross" | "statue" | "fountain" | "fire_pit" | "market_stall" | "bench") || super::grounds::KINDS.contains(&f.kind.as_str()) {
-        let spec = super::kit::PropSpec { kind: f.kind.clone(), era: pt.era.clone(), seed: if matches!(f.kind.as_str(), "market_stall" | "filter_bed") { (f.pos[0].to_bits() as u64) % 4 } else { 0 } };
+        let spec = super::kit::PropSpec { kind: f.kind.clone(), era: pt.era.clone(), seed: match f.kind.as_str() { "market_stall" | "filter_bed" => (f.pos[0].to_bits() as u64) % 4, "hydrant" => (f.pos[0].to_bits() as u64) % super::hydrant::KINDS, _ => 0 } };
         let (_, _, cy) = super::kit::prop_m(&spec);
         let g = pt.e.ground(p.x, p.z);
         // lamps light up

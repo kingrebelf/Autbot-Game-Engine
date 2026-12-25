@@ -14,6 +14,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Fronts carry what real ones do: air conditioners, vents, meters, cables, soil pipes, door lamps, letter boxes, iron tie
   plates on old brick. Clay tiles break the line of the eaves, old timber posts are no longer ruler-straight.
 
+### A real fire hydrant
+- The hydrants of city streets are cast iron now: bolted flanges, a domed bonnet, hose and pumper nozzles with chained
+  caps, and paint that has faded and chipped. Three differently worn ones.
+
 ### Towns keep to their time
 - No more modern cars in a medieval village: all towns of a world share one road network, and traffic looked only at
   whether one of them was modern. Now cars, parked cars and buses keep out of places from before 1912, and there are
