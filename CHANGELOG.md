@@ -2480,6 +2480,18 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
 - Winter snow lies in the clearings of a wood and not on the ferns under its trees. It used to be the other way round.
 
+### Glass that is glass
+- Balconies with glass fronts are see-through under a steel handrail; they used to be solid teal panels.
+- Windows of flats, offices and towers differ more: blinds at many heights (whole stretches of an office floor alike),
+  nets one sees through, a few flats' windows tilted open. Rooms by day are lit in neutral light, not blue.
+- Stone and brick towers have duller, uneven tones that lighten towards the top, instead of one pure colour.
+
+### Walls from photographs
+- Brick walls are laid from photographs of 64 real bricks: clean ones in new walls, reclaimed and hand-made ones in old
+  walls. Rubble walls are photographed walls of field stones, castle slabs or thin ledges, one kind per house.
+- Plaster, concrete, old timber and reed roofs have photographed surfaces too. All photos are public domain (CC0), with
+  their sources in `assets/scans/SOURCES.json`.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
