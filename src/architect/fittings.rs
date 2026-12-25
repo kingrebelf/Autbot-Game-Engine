@@ -812,7 +812,10 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             for s in [-1.0f32, 1.0] {
                 let p = v3(s * w * 0.75, top + 0.05, -d + 0.16);
                 self.k.turned(p, &[(0.04, 0.0), (0.012, 0.03), (0.012, 0.16), (0.03, 0.18)], 8, [1.0; 2], &metal);
-                self.k.post(p, 0.011, 0.18, 0.32, 6, &linen, true);
+                self.k.post(p, 0.011, 0.18, 0.32, 10, &linen, true);
+                if self.e < 5 {
+                    self.wick(p + Vec3::Y * 0.325, 0.036);
+                }
                 self.k.tube(&[v3(s * 0.22, 0.08, d - 0.24), v3(s * 0.22, 0.4, d - 0.24)], 0.014, 6, &metal);
             }
             self.k.bx([-w + jw, 0.08, d - 0.21], [w - jw, 0.3, d - 0.19], &iron);
@@ -849,19 +852,6 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         }
         self.k.turned(Vec3::ZERO, &[(r - 0.15, 0.0), (0.2, 0.05), (0.0, 0.07)], 12, [1.0; 2], &plain([0.09, 0.08, 0.075], 1.0));
         self.logs(v3(0.0, 0.03, 0.0), r * 0.55);
-    }
-
-    /// Tongues of flame, drawn as an emissive entity of their own.
-    fn flames(&mut self) {
-        let (w, h, d) = (self.w * 0.5, self.h, self.d * 0.5);
-        for i in 0..7 {
-            let a = i as f32 * 2.4;
-            let q = (i as f32 / 7.0).sqrt() * 0.75;
-            let t = h * (1.0 - q * 0.6) * self.r.range([0.75, 1.0]);
-            let r = w * 0.34;
-            let m = plain(if i < 3 { [1.0, 0.72, 0.25] } else { [1.0, 0.45, 0.1] }, 1.0);
-            self.k.turned(v3(a.cos() * w * q, 0.0, a.sin() * d * q), &[(r * 0.5, 0.0), (r * 0.8, t * 0.22), (r * 0.45, t * 0.6), (0.0, t)], 6, [1.0, 0.8], &m);
-        }
     }
 
     // -------------------------------------------------------------- washing
@@ -955,7 +945,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         // the pan at the back wall
         let wide = self.w > 1.3;
         let mut r = Rng::new(1);
-        let mut o = F { k: Kb::default(), c: colours(self.e, self.tier, &mut r), r, e: self.e, tier: self.tier, head: 0.0, analog: self.analog, w: 0.4, h: 0.8, d: 0.7 };
+        let mut o = F { k: Kb::default(), c: colours(self.e, self.tier, &mut r), r, e: self.e, tier: self.tier, head: 0.0, analog: self.analog, lit: vec![], w: 0.4, h: 0.8, d: 0.7 };
         o.wc(wide);
         self.k.place(&o.k, v3(if wide { -w + 0.5 } else { 0.0 }, 0.0, -d + 0.36), 0.0);
     }
@@ -1590,7 +1580,8 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         for s in [-1.0f32, 1.0] {
             let p = v3(s * w * 0.62, h, 0.0);
             self.k.turned(p, &[(0.07, 0.0), (0.02, 0.05), (0.03, 0.14), (0.015, 0.2), (0.04, 0.25)], 10, [1.0; 2], &metal);
-            self.k.post(p, 0.018, 0.25, 0.5, 8, &linen, true);
+            self.k.post(p, 0.018, 0.25, 0.5, 12, &linen, true);
+            self.wick(p + Vec3::Y * 0.505, 0.04);
         }
     }
 
@@ -1874,43 +1865,6 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         }
     }
 
-    fn plant(&mut self) {
-        let h = self.h;
-        let clay = plain([0.58, 0.39, 0.29], 0.85);
-        let pot = if self.e < 5 { clay } else { [self.c.china, self.c.iron, clay, plain([0.56, 0.55, 0.52], 0.8)][self.r.int(0, 3) as usize] };
-        let r = self.w.min(self.d) * 0.42;
-        self.k.turned(Vec3::ZERO, &[(r * 0.68, 0.0), (r * 0.72, 0.01), (r * 0.92, h * 0.21), (r, h * 0.215), (r, h * 0.255), (r * 0.98, h * 0.26), (r * 0.9, h * 0.258), (r * 0.86, h * 0.235)], 24, [1.0; 2], &pot);
-        self.k.turned(Vec3::ZERO, &[(r * 0.88, h * 0.236), (r * 0.5, h * 0.243), (0.0, h * 0.24)], 14, [1.0; 2], &plain([0.16, 0.12, 0.09], 1.0));
-        self.k.turned(Vec3::ZERO, &[(r * 0.72, 0.001), (r * 0.95, 0.012), (r * 0.93, 0.013), (r * 0.7, 0.005)], 20, [1.0; 2], &pot);
-        let y0 = h * 0.235;
-        let kind = self.r.int(0, 2);
-        match kind {
-            // arching fronds, the young ones upright
-            0 => {
-                for (n, len, droop, spread) in [(9, 1.05, 0.42, 0.26), (10, 0.82, 0.65, 0.5)] {
-                    self.leaves(v3(0.0, y0, 0.0), n, h * len, 0.06, droop, [0.27, 0.37, 0.19], spread);
-                }
-            }
-            // stiff sword leaves
-            1 => {
-                for (n, len, spread) in [(8, 0.86, 0.07), (9, 0.62, 0.15)] {
-                    self.leaves(v3(0.0, y0, 0.0), n, h * len, 0.062, 0.04, [0.3, 0.39, 0.25], spread);
-                }
-            }
-            // a small tree: two stems, broad dark leaves in tiers
-            _ => {
-                let bark = plain([0.37, 0.3, 0.23], 0.9);
-                for (x, z, top) in [(-0.03f32, 0.02f32, 0.93f32), (0.035, -0.02, 0.72)] {
-                    self.k.tube(&[v3(x, y0 - 0.02, z), v3(x * 1.6, h * 0.5, z * 1.4), v3(x * 1.2, h * top, z * 2.6)], 0.011, 8, &bark);
-                    for i in 0..5 {
-                        let t = 0.42 + (top - 0.42) * i as f32 / 4.0;
-                        self.leaves(v3(x * 1.4, h * t, z * 2.0), if i == 4 { 7 } else { 5 }, 0.27 - 0.015 * i as f32, 0.12, 0.5, [0.21, 0.31, 0.18], if i == 4 { 0.5 } else { 0.95 });
-                    }
-                }
-            }
-        }
-    }
-
     /// One framed picture with its lower left corner at (x0, y0).
     fn framed(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) {
         let old = self.e < 5;
@@ -2128,7 +2082,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             }
             // a fabric drum close under the ceiling
             "shade_light" => {
-                let cloth = plain([0.93, 0.83, 0.68], 0.9);
+                let cloth = lampshade([0.93, 0.83, 0.68]);
                 self.k.turned(Vec3::ZERO, &[(0.02, h - 0.03), (0.055, h - 0.02), (0.06, h - 0.003), (0.06, h)], 18, [1.0; 2], &metal);
                 self.k.tube(&[v3(0.0, h * 0.6, 0.0), v3(0.0, h - 0.02, 0.0)], 0.007, 8, &metal);
                 self.k.turned(Vec3::ZERO, &[(0.0, 0.014), (w * 0.955, 0.014)], 28, [1.0; 2], &glow);
@@ -2152,7 +2106,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             "torch_bracket" => {
                 self.k.tube(&[v3(0.0, h * 0.25, -d), v3(0.0, h * 0.35, d * 0.4)], 0.012, 5, &iron);
                 self.k.turned(v3(0.0, 0.0, d * 0.4), &[(0.0, -0.02), (0.014, -0.012), (0.017, h * 0.2), (0.026, h * 0.48), (0.034, h * 0.5), (0.041, h * 0.63), (0.03, h * 0.65), (0.0, h * 0.64)], 12, [1.0; 2], &plain([0.12, 0.08, 0.05], 1.0));
-                self.k.turned(v3(0.0, h * 0.6, d * 0.4), &[(0.026, 0.0), (0.043, 0.04), (0.045, 0.075), (0.03, 0.13), (0.013, 0.19), (0.0, 0.25)], 12, [1.0; 2], &plain([1.0, 0.6, 0.2], 1.0));
+                self.fire(v3(0.0, h * 0.58, d * 0.4), 0.15, 0.3);
             }
             "gas_lamp" => {
                 // a wall plate, a swan-necked arm with its tap, a glass bell open at the top, the mantle in it
@@ -2174,7 +2128,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
                     self.k.turned(c, &[(0.018, 0.06), (0.027, 0.08), (0.026, 0.1), (0.014, 0.13), (0.013, h * 0.86), (0.011, h * 0.86)], 16, [1.0; 2], &glow);
                 } else {
                     self.k.turned(c, &[(0.0125, 0.004), (0.0115, h * 0.5), (0.013, h * 0.515), (0.011, h * 0.53), (0.007, h * 0.52), (0.0, h * 0.515)], 14, [1.0; 2], &plain([0.46, 0.42, 0.34], 0.6));
-                    self.k.turned(c, &[(0.003, h * 0.53), (0.0085, h * 0.6), (0.0095, h * 0.65), (0.006, h * 0.74), (0.0, h * 0.86)], 12, [1.0; 2], &plain([1.0, 0.76, 0.4], 1.0));
+                    self.wick(c + Vec3::Y * h * 0.535, 0.042);
                 }
             }
         }

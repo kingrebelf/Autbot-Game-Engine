@@ -146,7 +146,7 @@ fn floor_boards(uv_in: vec2f, base: vec3f, px_in: vec2f, layer: u32, herring: bo
     // worn varnish: duller where feet go, with fine scratches every way
     let wear = smoothstep(-0.35, 0.7, vn(uv_in * 0.7, 326u) + 0.35 * rn(uv_in, vec2f(4.0), 327u, px_in));
     let scr = rn(vec2f(uv_in.x + 0.6 * uv_in.y, uv_in.y), vec2f(9.0, 420.0), 328u, px_in);
-    var rough = select(0.30, 0.46, old) + 0.13 * wear + 0.08 * scr + 0.05 * (r2 - 0.5) + 0.10 * g.pore;
+    var rough = select(0.23, 0.44, old) + 0.13 * wear + 0.08 * scr + 0.05 * (r2 - 0.5) + 0.10 * g.pore;
     b *= 1.0 - select(0.03, 0.10, old) * wear;
     // each board a little cupped and tilted: the reflection breaks from one to the next
     let ty = (r1 - 0.5) * 0.0045;
@@ -272,7 +272,7 @@ fn trim_paint(uv: vec2f, base: vec3f, px: vec2f) -> Mt {
     let br = rn(uv, vec2f(5.0, 520.0), 351u, px);
     let sag = rn(uv, vec2f(14.0, 40.0), 352u, px);
     let sm = smudge(uv, 353u, px);
-    return mt(base * (1.0 + 0.012 * br - 0.02 * sm), 0.000005 * br + 0.00005 * sag, 0.30 + 0.12 * sm + 0.03 * br);
+    return mt(base * (1.0 + 0.006 * br - 0.02 * sm), 0.000004 * br + 0.000012 * sag, 0.30 + 0.12 * sm + 0.03 * br);
 }
 
 // Glazed wall tile. Layer: 0 0.15 m square, 1 0.2 x 0.1 bonded, 2 0.3 x 0.6 standing, 3 0.1 square.
@@ -707,6 +707,44 @@ fn room_metal(uv: vec2f, base: vec3f, px: vec2f, r: f32) -> Mt {
 // ------------------------------------------------------------------
 
 /// The surface of something indoors in `m`; false for what the outdoor materials draw as they are.
+// The skin of a house plant's leaf (kit.rs M_LEAF): uv.x from edge to edge -1..1, uv.y from stalk to tip 0..1.
+fn leaf_face(uv: vec2f, base: vec3f, px: vec2f, layer: u32) -> Mt {
+    let a = abs(uv.x);
+    var alb = base;
+    var o = mt(base, 0.0, 0.4);
+    // paler towards the edges and blotched, no two spots alike
+    alb *= 1.0 + 0.10 * vn(uv * vec2f(2.3, 6.0) + base.xy * 91.0, 891u) + 0.06 * a;
+    if (layer == 2u) {
+        // grey-green bands with frayed edges, a yellow margin
+        let n = vn(vec2f(uv.x * 1.6, uv.y * 27.0) + base.xy * 37.0, 892u) + 0.55 * vn(vec2f(uv.x * 5.0, uv.y * 90.0), 893u) * (1.0 - smoothstep(0.004, 0.012, px.y));
+        alb = mix(alb * 0.62, alb * vec3f(1.55, 1.6, 1.75), smoothstep(-0.12, 0.30, n));
+        alb = mix(alb, vec3f(0.36, 0.33, 0.10), smoothstep(0.76 - px.x, 0.86 + px.x, a) * 0.85);
+        o.rough = 0.45;
+    } else if (layer == 1u) {
+        let see = 1.0 - smoothstep(0.03, 0.10, px.x);
+        let line = sin(uv.x * 34.0);
+        alb *= 1.0 + 0.07 * line * see;
+        alb = mix(alb, alb * 1.35, 1.0 - smoothstep(0.03, 0.09 + px.x, a));
+        o.h = line * 0.00006 * see;
+        o.rough = 0.42;
+    } else {
+        // side veins leave the midrib at a slant and bend towards the tip; between them the blade swells a little
+        let run = uv.y * 8.5 - a * (0.75 + 0.35 * a);
+        let f = abs(fract(run) - 0.5) * 2.0; // 0 on a vein... 1 halfway
+        let fw = px.y * 17.0 + px.x * 2.0;
+        let see = 1.0 - smoothstep(0.4, 1.2, fw);
+        let vein = (1.0 - smoothstep(0.05, 0.14 + fw, f)) * see * smoothstep(1.0, 0.7, a);
+        let rib = 1.0 - smoothstep(0.018, 0.05 + px.x, a);
+        let net = vn(uv * vec2f(16.0, 40.0), 894u) * (1.0 - smoothstep(0.01, 0.03, px.x));
+        alb *= 1.0 + 0.07 * net;
+        alb = mix(alb, alb * vec3f(1.6, 1.45, 1.5) + vec3f(0.012, 0.014, 0.004), max(rib * 0.85, vein * 0.42));
+        o.h = (0.0005 * smoothstep(0.0, 0.8, f) * see - 0.0004 * rib) * (1.0 - 0.5 * a);
+        o.rough = 0.36 + 0.06 * net;
+    }
+    o.alb = alb;
+    return o;
+}
+
 fn room_material(m: ptr<function, Mt>, mid: u32, kind: u32, layer: u32, uv: vec2f, base: vec3f, px: vec2f) -> bool {
     let r = f32(layer) / 255.0;
     switch mid {
@@ -756,6 +794,7 @@ fn room_material(m: ptr<function, Mt>, mid: u32, kind: u32, layer: u32, uv: vec2
             }
         }
         case 61u: { *m = room_metal(uv, base, px, r); }
+        case 70u: { *m = leaf_face(uv, base, px, layer); }
         default: { return false; }
     }
     return true;
