@@ -214,16 +214,57 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
     let thick = thick * if r.age < 12.0 { 0.75 } else { 1.0 };
     let bushy = 0.8 + 0.3 * g.f() + 0.3 * sstep(50.0, 75.0, r.age) * man as u32 as f32;
     let n = if crowd { 26 } else if man { 125 } else { 105 };
+    // the brow's middle line and half its height, along it
+    let mid = |s: f32| 7.400 + (0.036 + arch) * sstep(-0.05, 0.66, s) - (0.050 + arch) * sstep(0.55, 1.15, s);
+    let half = |s: f32| thick * (0.55 + 0.45 * sstep(0.0, 0.22, s)) * (1.0 - 0.62 * sstep(0.45, 1.0, s));
     for side in [1.0f32, -1.0] {
+        if !crowd {
+            // (an even shade under the hairs, as of a beard: between them one sees more of them, and without it they gather in blots)
+            let (tl, tg) = (strands::cap(), tag(0.42, grey, 0.5));
+            const N: usize = 16;
+            let mut last: Option<[u32; 5]> = None;
+            for i in 0..=N {
+                let s = -0.03 + 1.06 * i as f32 / N as f32;
+                let mut row = [0u32; 5];
+                let mut whole = true;
+                for (j, id) in row.iter_mut().enumerate() {
+                    let a = (j as f32 - 2.0) * 0.6;
+                    let Some(root) = front(ward, side * (start + (0.525 - start) * s), mid(s) + a * half(s)) else {
+                        whole = false;
+                        break;
+                    };
+                    let cover = 0.62 * [0.0, 0.75, 1.0, 0.75, 0.0][j] * sstep(-0.03, 0.18, s) * sstep(1.03, 0.75, s);
+                    let u = 0.5 + 0.4 * (i as f32 * 2.4 + j as f32).sin();
+                    sink.p.pos.push(root.p + root.n * (0.00035 * k));
+                    sink.p.nrm.push(root.n);
+                    sink.p.uv.push([tl.u[0] + (tl.u[1] - tl.u[0]) * u + tg[0], tl.v[0] + (tl.v[1] - tl.v[0]) * (0.02 + 0.93 * cover) + tg[1]]);
+                    sink.p.refs.push(root.refs);
+                    sink.p.ref_w.push(root.w);
+                    let mut ws = W::default();
+                    (0..3).for_each(|k| ws.mix(&ward.w[root.refs[k] as usize], root.w[k]));
+                    sink.p.weights.push(ws.limited());
+                    sink.p.occl.push(1.0 - 0.15 * cover);
+                    *id = sink.p.pos.len() as u32 - 1;
+                }
+                if let (Some(b), true) = (last, whole) {
+                    for j in 0..4 {
+                        let q = [b[j], row[j], row[j + 1], b[j + 1]];
+                        // (seen from the front on both sides of the face)
+                        let q = if side > 0.0 { q } else { [q[3], q[2], q[1], q[0]] };
+                        sink.p.tris.push([q[0], q[1], q[2]]);
+                        sink.p.tris.push([q[0], q[2], q[3]]);
+                    }
+                }
+                last = whole.then_some(row);
+            }
+        }
         for i in 0..n {
             let u = [g.f(), g.f(), g.f(), g.f()];
             // along the brow, denser through the middle, and across it (-1 the lower edge .. 1 the upper)
             let s = (i as f32 + u[0]) / n as f32;
             let across = (u[1] + u[2]) - 1.0;
             let x = start + (0.525 - start) * s;
-            let mid = 7.400 + (0.036 + arch) * sstep(-0.05, 0.66, s) - (0.050 + arch) * sstep(0.55, 1.15, s);
-            let half = thick * (0.55 + 0.45 * sstep(0.0, 0.22, s)) * (1.0 - 0.62 * sstep(0.45, 1.0, s));
-            let y = mid + across * half;
+            let y = mid(s) + across * half(s);
             let Some(root) = front(ward, side * x, y) else { continue };
             // upright at the nose, along the brow further out
             let turn = sstep(-0.05, 0.42, s);
