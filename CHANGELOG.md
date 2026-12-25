@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Old streets closer to the real thing
+- Thatch is a thick, soft coat that rolls over at the eaves and carries a saddle of straw on the ridge; it is straw-coloured
+  whatever the other roofs of the street are.
+- Houses and shops of up to three floors in old east Asian streets are timber machiya with lattices, tiled eaves and
+  boarded sides, also where the rules ask for brick.
+- Mud walls wear: patches of new plaster, runs from the rain, bare mud bricks where the coat has gone.
+- Rubble walls differ from house to house in size, shape and colour of their stones. Old brick is less red.
+- Ceiling lights seen through tower windows have clean edges.
+
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
 - Buildings more than 2 km away keep their rows of windows; only towers did before.
