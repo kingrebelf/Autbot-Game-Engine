@@ -2853,6 +2853,14 @@ fn indoors(sky: vec3f) -> vec3f {
     return mix(vec3f(lum(sky)) * vec3f(1.05, 1.0, 0.92), sky, 0.35);
 }
 
+// How brightly a block of 2^`lod` rooms and floors is lit by night, 1 on average (offices: in stretches of a floor).
+fn far_lights(room: vec2f, lod: f32, homes: bool) -> f32 {
+    let s = exp2(lod);
+    let c = floor(room / vec2f(s * select(3.0, 1.0, homes), s));
+    let h = hashf(i32(c.x), i32(c.y), 283u + u32(lod));
+    return 4.0 * h * h * h;
+}
+
 fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, amb: vec3f, sun: vec3f, fw: f32, night: f32) -> vec3f {
     let d = vec3f(d_in.xy, max(d_in.z, 0.02));
     let deep = select(9.0, 5.5, homes);
@@ -2919,6 +2927,7 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let f = max(px * vec2f(bw, fh), vec2f(1e-4));
     let fm = max(f.x, f.y);
     let dist = length(i.rel);
+    g_town = mix(1.0, 0.3, smoothstep(12.0, 80.0, q.y));
     let rd = i.rel / max(dist, 1e-4);
     let T = level_along(i.rel, n, T_in);
     let b_ = cross(n, T);
@@ -3059,7 +3068,15 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let amb = indoors(sky_ambient(n)) * 0.35;
     // far away the rooms are their average: dim by day, some lit by night
     let lit_mean = select(vec3f(0.92, 0.86, 0.74) * 0.46, vec3f(1.0, 0.74, 0.46) * 0.42, homes);
-    var inner = vec3f(0.5) * amb * 0.42 + lit_mean * mix(select(0.05, 0.0, homes), 0.42, night);
+    var some = 1.0;
+    // (not one even glow, though: offices are lit by the floor and flats here and there, so blocks of rooms a pixel or two
+    // in size still differ, few bright and most dark. `some` is 1 on average.)
+    let wide = max(f.x / room_w, f.y / fh) * 1.6;
+    if (night > 0.0 && wide > 0.3) {
+        let lod = max(log2(wide), 0.0);
+        some = mix(far_lights(vec2f(g.x / room_w, g.y / fh), floor(lod), homes), far_lights(vec2f(g.x / room_w, g.y / fh), floor(lod) + 1.0, homes), fract(lod));
+    }
+    var inner = vec3f(0.5) * amb * 0.42 + lit_mean * mix(select(0.05, 0.0, homes), 0.62 * some, night);
     let rfade = 1.0 - smoothstep(0.3, 0.8, max(f.x / room_w, f.y / fh));
     if (rfade > 0.0 && i.ao >= 0.5) {
         let rc = vec2f(floor(g.x / room_w), floor_n);
