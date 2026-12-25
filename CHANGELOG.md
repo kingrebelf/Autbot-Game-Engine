@@ -34,6 +34,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
 - Winter snow lies in the clearings of a wood and not on the ferns under its trees. It used to be the other way round.
 
+### Meadows and crowns a step closer
+- Wild grass grows in glades again. None did within 75 m of the place where the start world begins, only a green lawn.
+- Blades of grass close by are half as wide, bend smoothly, and have a keel, ribs, brown flecks and withered tips.
+- Crowns of broadleaf trees are made of tufts of leaves with sky between them. From twenty metres on they used to be
+  stacks of flat ovals.
+
 ### Crowds and traffic cost less
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
   more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
