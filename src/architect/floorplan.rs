@@ -2747,6 +2747,12 @@ impl<'a> Ctx<'a> {
                 if placed.iter().any(|p| p.mount_height > 0.0 && p.body.overlaps(&body.shrink(-0.1))) {
                     continue;
                 }
+                // kitchen cupboards hang over a worktop, not over bare floor
+                if key == "wall_cabinets" && room.kind.contains("kitchen") && !placed.iter().any(|p| (p.item.starts_with("kitchen_") && p.item != "kitchen_island" || p.item == "counter") && {
+                    p.mount_height == 0.0 && p.body.intersect(&body).is_some_and(|o| o.area() > body.area() * 0.6)
+                }) {
+                    continue;
+                }
                 let score = hang(key, &body, facing, &e, doors, placed);
                 if best.as_ref().is_none_or(|b| score > b.0 + 1e-3) {
                     best = Some((score, Item { item: key.into(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: fh, mount_height: f.mount_height_m, required, body, clear, text: String::new(), colors: vec![] }));

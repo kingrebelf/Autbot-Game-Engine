@@ -63,6 +63,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Woods seen from the air are heaps of boughs with dark clefts between them. Far crowns used to be smooth pads.
 - `census` also says where the nearest animal of each kind stands.
 
+### Rooms lit by all their lamps and windows
+- Every lamp in a room gives light, not one spot on the ceiling for all of them. Daylight comes in through the windows and
+  fades into the room, light bounces off floor and walls, corners and the floor under furniture are darker, and polished
+  floors mirror windows and lamps. Street lamps no longer shine through walls into rooms.
+
 ### Streets closer to what one sees in a city
 - Cars wear the colours cars have: four in five are white, black, grey or silver, the rest mostly dark blue and red, and
   most vans are white. One in eleven is a van, where it was one in five.

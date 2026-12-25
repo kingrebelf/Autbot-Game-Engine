@@ -140,6 +140,9 @@ pub struct EntityLight {
     pub shadows: bool,
     /// radius of the glowing part, metres: the larger, the softer its shadows' edges
     pub size: f32,
+    /// it stands for all the light of a room (roomlight.rs): near by, the room is lit by this instead
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<Box<crate::roomlight::RoomLight>>,
 }
 
 impl EntityLight {
@@ -151,7 +154,7 @@ impl EntityLight {
 
 impl Default for EntityLight {
     fn default() -> Self {
-        EntityLight { color: "#ffd9a8".into(), brightness: 1.0, range: 12.0, spot: 0.0, direction: [0.0, -1.0, 0.0], offset: [0.0; 3], flicker: 0.0, on: true, dusk: false, shadows: true, size: 0.1 }
+        EntityLight { color: "#ffd9a8".into(), brightness: 1.0, range: 12.0, spot: 0.0, direction: [0.0, -1.0, 0.0], offset: [0.0; 3], flicker: 0.0, on: true, dusk: false, shadows: true, size: 0.1, room: None }
     }
 }
 
@@ -190,7 +193,7 @@ pub fn check(l: &EntityLight) -> Result<(), String> {
     if !(0.0..=10_000.0).contains(&l.brightness) || !(0.1..=1000.0).contains(&l.range) || !(0.0..=179.0).contains(&l.spot) || !(0.0..=1.0).contains(&l.flicker) || !(0.0..=2.0).contains(&l.size) {
         return Err("light: brightness 0..10000, range 0.1..1000 m, spot 0..179 degrees, flicker 0..1, size 0..2 m".into());
     }
-    Ok(())
+    l.room.as_ref().map_or(Ok(()), |r| r.check())
 }
 
 /// A light's fields merged over a base (a preset name or the current light).
@@ -201,7 +204,7 @@ pub fn merge(base: &EntityLight, p: &Value) -> Result<EntityLight, String> {
             if k == "preset" || k == "id" {
                 continue;
             }
-            if v.get(k).is_none() && k != "dusk" {
+            if v.get(k).is_none() && k != "dusk" && k != "room" {
                 let keys: Vec<String> = v.as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
                 let hint = crate::settings::suggest(k, keys.iter().map(|s| s.as_str())).map(|s| format!(" (did you mean '{s}'?)")).unwrap_or_default();
                 return Err(format!("unknown light field '{k}'{hint}"));
