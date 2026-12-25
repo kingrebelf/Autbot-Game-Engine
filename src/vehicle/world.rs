@@ -753,7 +753,10 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             let r = MeshRange { first_index: range.first_index, index_count: 0, base_vertex: range.base_vertex + first as i32, radius: range.radius };
             e.renderer.write_entity_vertices(r, &verts);
         }
-        ents.extend(draw);
+        if let Some(d) = draw {
+            e.movers.track(crate::movers::Key::Vehicle(v.id), &d, b2r, center);
+            ents.push(d);
+        }
     }
     e.vehicles.list = list;
     e.renderer.perf.cpu("bf cars", t0.ms());

@@ -823,45 +823,15 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
     let blink = (e.time % vl::BLINK_PERIOD) < vl::BLINK_PERIOD * 0.5;
     let r2 = radius * radius;
     let c2 = Vec2::new(cam.x as f32, cam.z as f32);
-    let poses: Vec<Option<(Vec2, Vec2)>> = crate::roadnet::tools::with_network(e, |net| {
-        use rayon::prelude::*;
-        let (sim, net): (&TrafficSim, &RoadNetwork) = (&m.sim, net);
-        let seen = |c: &Car| c.fleet.is_none() && !c.remove && c.pos.is_some_and(|p| p.distance_squared(c2) < (radius + 60.0).powi(2));
-        let pose = |c: &Car| if seen(c) { sim.drawn_pose(net, c).map(|(p, h)| (Vec2::new(p.x, p.z), h)) } else { None };
-        crate::engine::frame_pool().install(|| sim.cars.par_iter().with_min_len(64).map(pose).collect())
-    }).unwrap_or_default();
-    let mut n = 0;
-    let mut fresh = FRESH_HEIGHTS;
-    for (ci, c) in m.sim.cars.iter().enumerate() {
-        if c.fleet.is_some() || c.remove {
-            continue;
-        }
-        let Some(p) = c.pos else { continue };
-        let (p, heading) = poses.get(ci).copied().flatten().unwrap_or((p, c.heading));
-        if p.distance_squared(c2) > r2 {
-            continue;
-        }
-        let Some(mesh) = meshes[match c.body {
-            BodyKind::Sedan => 0,
-            BodyKind::Hatch => 1,
-            BodyKind::Van => 2,
-            BodyKind::Bus => 3,
-        }][(p.distance_squared(c2) < NEAR_MODEL * NEAR_MODEL) as usize] else {
-            continue;
-        };
-        // (cars on a bridge and under it are at the same spot, one storey of 5 m or more apart)
-        let cell = ((p.x / FAR_CELL).round() as i32, (p.y / FAR_CELL).round() as i32, (c.y / 4.0).round() as i32);
-        let y = match m.far_heights.get(&cell) {
-            Some(y) => *y,
-            // (on the lane as the network has it until its turn comes)
-            None if fresh == 0 => c.y,
-            None => {
-                fresh -= 1;
-                let y = crate::vehicle::decks::from_height(c.y as f64 + 1.0, || ground(cell.0 as f64 * FAR_CELL as f64, cell.1 as f64 * FAR_CELL as f64) as f32);
-                m.far_heights.insert(cell, y);
-                y
-            }
-        };
+    let kind = |c: &Car, p: Vec2| meshes[match c.body {
+        BodyKind::Sedan => 0,
+        BodyKind::Hatch => 1,
+        BodyKind::Van => 2,
+        BodyKind::Bus => 3,
+    }][(p.distance_squared(c2) < NEAR_MODEL * NEAR_MODEL) as usize];
+    // (cars on a bridge and under it are at the same spot, one storey of 5 m or more apart)
+    let cell_of = |c: &Car, p: Vec2| ((p.x / FAR_CELL).round() as i32, (p.y / FAR_CELL).round() as i32, (c.y / 4.0).round() as i32);
+    let draw = |c: &Car, mesh, p: Vec2, heading: Vec2, y: f32| -> EntityDraw {
         let pos = DVec3::new(p.x as f64, y as f64, p.y as f64);
         let wp = site.to_body(pos);
         let rel = b2r * wp + center;
@@ -887,8 +857,67 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
                 mask |= 1 << vl::F_SIGNAL_R;
             }
         }
-        ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [c.paint[0], c.paint[1], c.paint[2], 1.0], params: [0.0, 0.0, 0.0, mask as f32], shade: [0.0; 4] } });
-        n += 1;
+        EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [c.paint[0], c.paint[1], c.paint[2], 1.0], params: [0.0, 0.0, 0.0, mask as f32], shade: [0.0; 4] } }
+    };
+    // Each part of the cars gives its draws, and the cars whose ground is not known yet: thousands of parked cars stand
+    // round a big city's streets, and one core took over a millisecond for them.
+    let (sim, heights): (&TrafficSim, _) = (&m.sim, &m.far_heights);
+    let moves = |c: &Car| (!matches!(c.state, CarState::Parked { .. })).then_some(c.id);
+    let some = |net: Option<&RoadNetwork>, cars: &[Car], first: usize| {
+        let (mut done, mut ask) = (vec![], vec![]);
+        // (parked cars stand still: only the others are followed from frame to frame)
+        for (k, c) in cars.iter().enumerate().filter(|(_, c)| c.fleet.is_none() && !c.remove) {
+            let Some(p) = c.pos.filter(|p| p.distance_squared(c2) < (radius + 60.0).powi(2)) else { continue };
+            let (p, heading) = net.and_then(|net| sim.drawn_pose(net, c)).map_or((p, c.heading), |(p, h)| (Vec2::new(p.x, p.z), h));
+            if p.distance_squared(c2) > r2 {
+                continue;
+            }
+            let Some(mesh) = kind(c, p) else { continue };
+            match heights.get(&cell_of(c, p)) {
+                Some(y) => done.push((draw(c, mesh, p, heading, *y), moves(c))),
+                None => ask.push((first + k, mesh, p, heading)),
+            }
+        }
+        (done, ask)
+    };
+    const PART: usize = 128;
+    let all = |net: Option<&RoadNetwork>| -> Vec<_> {
+        use rayon::prelude::*;
+        crate::engine::frame_pool().install(|| sim.cars.par_chunks(PART).enumerate().map(|(i, cars)| some(net, cars, i * PART)).collect())
+    };
+    let parts = crate::roadnet::tools::with_network(e, |net| all(Some(net))).unwrap_or_else(|| all(None));
+    let before = ents.len();
+    let mut asks = vec![];
+    for (done, ask) in parts {
+        for (d, moving) in done {
+            if let Some(id) = moving {
+                e.movers.track(crate::movers::Key::Traffic(id), &d, b2r, center);
+            }
+            ents.push(d);
+        }
+        asks.extend(ask);
     }
+    let mut fresh = FRESH_HEIGHTS;
+    for (ci, mesh, p, heading) in asks {
+        let c = &m.sim.cars[ci];
+        let cell = cell_of(c, p);
+        let y = match m.far_heights.get(&cell) {
+            Some(y) => *y,
+            // (on the lane as the network has it until its turn comes)
+            None if fresh == 0 => c.y,
+            None => {
+                fresh -= 1;
+                let y = crate::vehicle::decks::from_height(c.y as f64 + 1.0, || ground(cell.0 as f64 * FAR_CELL as f64, cell.1 as f64 * FAR_CELL as f64) as f32);
+                m.far_heights.insert(cell, y);
+                y
+            }
+        };
+        let d = draw(c, mesh, p, heading, y);
+        if let Some(id) = moves(c) {
+            e.movers.track(crate::movers::Key::Traffic(id), &d, b2r, center);
+        }
+        ents.push(d);
+    }
+    let n = ents.len() - before;
     m.sim.stats.far_drawn = n;
 }
