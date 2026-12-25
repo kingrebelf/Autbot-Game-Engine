@@ -1141,9 +1141,11 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 for (i, p) in line.iter_mut().enumerate() {
                     if i > 0 {
                         if let Some(hit) = h.around.at(*p) {
-                            let gap = if p.y < sink_chin(h) { 0.003 + 0.004 * j.layer } else { sag + 0.5 * c.high.min(0.004) };
+                            // (each layer of long hair keeps its own distance over the shoulders: all at one they cut through
+                            // one another there, and every ribbon comes and goes in patches)
+                            let gap = if p.y < sink_chin(h) { 0.003 + if long { 0.014 } else { 0.004 } * j.layer } else { sag + 0.5 * c.high.min(0.004) };
                             if hit.d < gap {
-                                *p += hit.n * (gap - hit.d).min(0.012);
+                                *p += hit.n * (gap - hit.d).min(if long { 0.020 } else { 0.012 });
                             }
                             if h.hat && hit.hat > 0.0 && hit.q.y > 7.0 {
                                 *p -= hit.n * (hit.d - (hit.hat - 0.004).max(0.001)).max(0.0);
@@ -1153,6 +1155,17 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                     }
                     let (n, _, _) = h.out_of(*p);
                     face.push(h.outward(*p, n));
+                }
+                if long {
+                    // (evenly bent over whatever it lies on: a row that jumps shows as a facet)
+                    for _ in 0..2 {
+                        let (l, f) = (line.clone(), face.clone());
+                        for i in 1..rows - 1 {
+                            line[i] = l[i].lerp((l[i - 1] + l[i + 1]) * 0.5, 0.4);
+                            face[i] = (f[i - 1] + f[i] * 2.0 + f[i + 1]).normalize_or(f[i]);
+                        }
+                        face[rows - 1] = (f[rows - 1] + f[rows - 2]).normalize_or(f[rows - 1]);
+                    }
                 }
                 let lit = face.clone();
                 // turned a little about its own length, more towards the tip
