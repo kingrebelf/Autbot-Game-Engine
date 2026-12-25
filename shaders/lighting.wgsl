@@ -858,13 +858,13 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     var shv = rt_sun_visibility(rel, n, dist, frag);
     // (thin leaves and blades are pushed off towards the sun, as the traced ray is: along its own normal a leaf lit from
     // behind went into its own shadow and stood black against the sky)
-    let ns = select(n, -n, s.foliage > 0.5 && dot(n, L) < 0.0);
+    let n_lit = select(n, -n, s.foliage > 0.5 && dot(n, L) < 0.0);
     if (shv >= 0.0) {
         shv = mix(1.0, shv, G.misc.z);
     } else if (shv < -1.5) {
-        shv = min(shadow_soft(rel, ns, dist, frag), mix(1.0, shv + 2.0, G.misc.z));
+        shv = min(shadow_soft(rel, n_lit, dist, frag), mix(1.0, shv + 2.0, G.misc.z));
     } else {
-        shv = shadow_soft(rel, ns, dist, frag);
+        shv = shadow_soft(rel, n_lit, dist, frag);
     }
     // (sun_open: the sun above the surface's horizon and not behind a cloud, whatever casts shadows near by)
     let sun_open = smoothstep(-0.08, 0.05, dot(s.up, L)) * s.sun_occ * cloud_shadow(rel, s.up);
