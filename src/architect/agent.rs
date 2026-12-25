@@ -1049,12 +1049,39 @@ pub fn city_light(x: f32, z: f32) -> f32 {
     1.0 - (-(people / 40_000.0).powf(0.6)).exp()
 }
 
-/// How built up a place is: 1 inside a town or city that stands, 0 from 250 m outside it.
+/// How built up a place is, for what its cars mirror: 0 from 250 m outside a town that stands to 1 inside it, and there
+/// up to 1 more the taller the houses round the place are than a suburb's.
 pub fn built_up(x: f32, z: f32) -> f32 {
     let plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
-    let near = plans.values().filter(|s| s.network.is_none() && !s.entities.is_empty()).map(|s| (s.plan.centre[0] - x).hypot(s.plan.centre[1] - z) - s.plan.radius_m).fold(f32::MAX, f32::min);
-    1.0 - crate::noise::smoothstep(0.0, 250.0, near)
+    let mut near = f32::MAX;
+    let mut here = Vec::new();
+    for s in plans.values().filter(|s| s.network.is_none() && !s.entities.is_empty()) {
+        let away = (s.plan.centre[0] - x).hypot(s.plan.centre[1] - z) - s.plan.radius_m;
+        near = near.min(away);
+        if away < TALL_REACH {
+            here.push(s);
+        }
+    }
+    let there = 1.0 - crate::noise::smoothstep(0.0, 250.0, near);
+    // (a city has thousands of houses: gone through again only after some metres)
+    type Seen = ((i32, i32, usize), f32);
+    static TALL: Mutex<Seen> = Mutex::new(((i32::MIN, 0, 0), 0.0));
+    let key = ((x / 8.0).round() as i32, (z / 8.0).round() as i32, here.len());
+    let mut seen = TALL.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.0 != key {
+        let (mut sum, mut weight) = (0.0, 0.0);
+        for b in here.iter().flat_map(|s| &s.plan.buildings) {
+            let w = (1.0 - (b.centre[0] - x).hypot(b.centre[1] - z) / TALL_REACH).max(0.0).powi(2);
+            sum += w * b.height_m;
+            weight += w;
+        }
+        *seen = (key, if weight > 0.0 { crate::noise::smoothstep(8.0, 40.0, sum / weight) } else { 0.0 });
+    }
+    there * (1.0 + seen.1)
 }
+
+/// How far round a place its houses count for `built_up`, metres.
+const TALL_REACH: f32 = 160.0;
 
 /// Look at every settlement plan (name, plan, whether it is built) and the cities' plan lists.
 #[allow(clippy::type_complexity)]

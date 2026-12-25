@@ -131,6 +131,8 @@ fn rest_lids(p: &Pack, r: &Resolved, rng: &mut Rng, v: &mut [Vec3]) -> [f32; 2] 
         let (eye, e) = (eye_middle(p, right, v), LID[usize::from(right)]);
         // (millimetres above the pupil's middle; a unit is 100 mm; one lid hangs a trace lower than the other)
         let want = iris_radius(r.age) * 1000.0 - 2.1 - both - 0.6 * old - 0.2 * r.sex + rng.normal(0.18).clamp(-0.3, 0.3);
+        // (never down to the pupil)
+        let want = want.max(2.5);
         let close = ((v[e].y - eye.y) * 100.0 - want) / (-d[e].y * 100.0).max(1.0);
         let close = close.clamp(-0.2, 0.45);
         v.iter_mut().zip(&d).for_each(|(a, b)| *a += *b * close);
@@ -224,7 +226,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             "x_eye_bag" | "x_laugh" | "x_double_chin" | "x_head_round" | "x_head_oval" | "x_head_diamond" | "x_head_depth" | "x_chin_w" | "x_progn" | "x_brow_angle" => 0.15,
             "x_chin_cleft" => 0.2,
             "x_head_age" => 0.1,
-            n if n.starts_with("x_asym") => 0.42,
+            n if n.starts_with("x_asym") => 0.5,
             _ => 0.21,
         };
         let mut x = rng.normal(sd).clamp(-0.75, 0.75);
@@ -253,6 +255,27 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
     p.add("e/mouth-part-later", -0.08, &mut v);
     // the trace of a smile
     p.add("e/mouth-corner-puller", 0.10 + 0.10 * rng.f(), &mut v);
+    // --- no two halves of a face are alike: the line of the eyes and the mouth's a little askew, one half the wider,
+    // the nose and the chin off the middle by a millimetre or two (all smooth, so that eyes and teeth go along)
+    {
+        let mut own = Rng::new(r.seed ^ 0x0a5c_e4ed);
+        let mut at = |sd: f32| own.normal(sd).clamp(-2.0 * sd, 2.0 * sd) * grown.max(0.4);
+        let (eyes, lips, nose, chin, wide, deep) = (at(0.008), at(0.012), at(0.013), at(0.018), at(0.012), at(0.012));
+        let (eye, mouth) = ((p.base[LID[0]] + p.base[LID[1]]) * 0.5, (p.base[LIPS[0]] + p.base[LIPS[1]]) * 0.5);
+        let (half, tall) = ((p.base[LID[0]].x - p.base[LID[1]].x).abs() * 0.5, eye.y - mouth.y);
+        let bump = |y: f32, at: f32, r: f32| (-((y - at) / r).powi(2)).exp();
+        for (q, b0) in v.iter_mut().zip(&p.base) {
+            let k = super::rig::sstep(6.1, 6.5, b0.y) * if b0.x.abs() > 1.0 { 0.0 } else { 1.0 };
+            if k == 0.0 {
+                continue;
+            }
+            let x = (b0.x / half).clamp(-2.0, 2.0);
+            let front = super::rig::sstep(-0.1, 0.5, b0.z);
+            q.y += k * (eyes * bump(b0.y, eye.y, tall * 0.45) + lips * bump(b0.y, mouth.y, tall * 0.35)) * x * front;
+            q.x += k * (nose * bump(b0.y, mouth.y + tall * 0.42, tall * 0.35) + chin * bump(b0.y, mouth.y - tall * 0.6, tall * 0.45)) * front + k * wide * b0.x.abs();
+            q.z += k * deep * x * 0.5 * front;
+        }
+    }
     // --- the head's size, about the top of the neck
     // (and their heads a little small for them: 13.2 hundredths of the height, chin to crown)
     let hs = r.b("head_size") * 0.05 + 0.022 * grown;

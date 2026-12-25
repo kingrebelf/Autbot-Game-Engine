@@ -113,6 +113,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Silver and grey paint mirrors clouds, sky and street through its flakes. Head and fog lamps that are off are clear
   glass before a dark box, not white balls. The rubber along the sill runs into the wheel arches.
 - Without ray tracing, the shadows of small things (a door mirror, a railing) no longer show black and white specks.
+- Tail lamps, indicators and bumper reflectors have depth: a faceted bowl and its bulbs seen through the lens.
+- In a city, paint and glass mirror houses as tall as the ones round them, with rows of windows, and at night their lit
+  windows and the street lamps. Gaps between panels no longer break up into black dashes. Vans have rounder sides.
 
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
@@ -2759,6 +2762,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Men's shoulders are as wide as real men's, not swimmers', and heads fit their bodies.
 - A knee no longer slips out between the threads of a skirt in a walk, shirts stay under jackets however an arm is held,
   and no two arms hang alike whatever is worn.
+- Hair, brows, lashes and stubble (and thin leaves) are soft in still pictures, where they were cut out in dots: a still
+  now averages all of its frames alike, and so do the first frames after a jump of the camera.
+- Skin has an uneven film instead of a waxy shine, cropped hair carries no band of light and thins out at the hairline,
+  and the two halves of a face differ by a millimetre or two.
 
 ### Entrance halls behind the glass
 - The ground floor of an office block, tower or hotel shows one long hall instead of a row of bare rooms: a polished

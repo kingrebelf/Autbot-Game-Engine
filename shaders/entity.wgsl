@@ -3968,6 +3968,27 @@ const CABIN_LIGHT: f32 = 0.3;
 // uv: where on the car the point was when it was built, in metres (along, up; from 2 on: the bonnet, windows and roof);
 // amounts in Ent.shade: y dirt, z the plate's number, w flakes in the paint.
 // worn: 0 sound .. 1 crushed (src/vehicle/bend.rs, in the vertex's occlusion byte).
+// What a coloured lens shows behind it when seen from g_vt: a bowl 22 mm deep, faceted in cells of 26 by 17 mm that each
+// throw back one bright spot from above, with dark joints between them. x how light it is (times the lens' colour),
+// y how much of the lamp's light comes from here while it is lit.
+fn lamp_inside(uv: vec2f, fw: f32) -> vec2f {
+    let side = g_vt.xy / 1.5;
+    let q = uv - side / sqrt(max(1.0 - dot(side, side), 0.2)) * 0.022;
+    let cell = vec2f(0.026, 0.017);
+    let c = q / cell;
+    let f = fract(c) - 0.5;
+    let a = abs(f);
+    let up = normalize(g_vt + normalize(vec3f(0.25, 0.75, 0.6)));
+    let glint = exp(-dot(f * 1.5 - up.xy, f * 1.5 - up.xy) * 22.0);
+    let joint = smoothstep(0.36, 0.49, max(a.x, a.y));
+    // the lens itself is fluted on its inside, 4 mm a flute
+    let flute = (0.5 + 0.5 * sin(uv.x * 1570.0)) * (1.0 - smoothstep(0.0008, 0.002, fw));
+    let seen = 1.0 - smoothstep(0.004, 0.011, fw);
+    let look = (0.16 + 0.95 * glint) * (1.0 - 0.65 * joint) * (0.85 + 0.3 * flute);
+    let bulb = (0.45 + 1.5 * exp(-dot(f, f) * 14.0)) * (1.0 - 0.4 * joint);
+    return mix(vec2f(0.36, 1.0), vec2f(look, bulb), seen);
+}
+
 fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, worn: f32) -> Car {
     var o: Car;
     var m = mt(base, 0.0, 0.5);
@@ -4093,18 +4114,27 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             film *= 0.3;
         }
         case 17u: { // a coloured lens: ribs inside, smooth outside
-            let rib = sin(uv.x * 420.0) * near;
-            m.alb = base * (1.1 + 0.35 * rib);
-            m.rough = 0.09;
+            let k = lamp_inside(uv, fw);
+            m.alb = base * k.x;
+            m.rough = 0.05;
             m.f0 = 0.05;
             film *= 0.5;
+        }
+        case 25u: { // a reflex reflector: corner cubes in rows 4 mm apart, each a dark or a bright one as one moves by
+            let c = uv * vec2f(250.0, 290.0) + vec2f(0.5 * floor(uv.y * 290.0), 0.0);
+            let flash = hashf(i32(floor(c.x + g_vt.x * 7.0)), i32(floor(c.y + g_vt.y * 7.0)), 291u);
+            let seen = 1.0 - smoothstep(0.0012, 0.003, fw);
+            m.alb = base * mix(0.42, 0.12 + 1.1 * flash * flash * flash, seen);
+            m.rough = 0.06;
+            m.f0 = 0.05;
+            film *= 0.6;
         }
         case 19u: { m.rough = 0.4; }
         case 20u: { m.rough = 0.35; o.coat = vec2f(1.0, 0.04); }
         case 24u: { // a gap between panels, from some way off
             // (narrower than a pixel there, it shows in some pixels and not in others: the darker, the more it breaks
             // up into dashes)
-            m.alb = base * mix(0.28, 0.72, smoothstep(0.006, 0.025, fw));
+            m.alb = base * mix(mix(0.05, 0.28, smoothstep(0.001, 0.005, fw)), 0.72, smoothstep(0.006, 0.025, fw));
             m.rough = 0.7;
             film *= 0.5;
         }
@@ -4585,6 +4615,13 @@ fn shade(i: VOut) -> vec4f {
             // that faces one would look like a white sticker. Head and fog lamps glare most, the red ones a little)
             let glare = select(1.2, 7.0, layer == 2u || layer == 3u || layer == 9u);
             m.emit = base * lit * 6.0 * (1.0 + after_dark() * glare);
+            if (layer >= 4u && layer <= 8u) {
+                // (tail lamps, indicators, reversing lamps: the lens over a faceted bowl, brightest before each bulb)
+                let k = lamp_inside(uv, fw);
+                m.alb = base * k.x;
+                m.emit *= k.y;
+                m.rough = 0.05;
+            }
         }
         case 65u: {
             // lit signs, screens and lamps (src/architect/kit.rs M_GLOW): layer 0..63 brightness, +64 after dark only
@@ -4801,7 +4838,12 @@ fn shade(i: VOut) -> vec4f {
             default: {}
         }
     }
-    if (mid == M_CAR || mid == 60u || mid == 62u) { g_street = G.world.w; }
+    if (mid == M_CAR || mid == 60u || mid == 62u) {
+        g_street = G.world.w;
+        g_bend = curv;
+        // (the uv of a car's sides holds the height over the road)
+        if (mid == M_CAR && uv.y > 0.0 && uv.y < 1.3) { g_high = uv.y; }
+    }
     if (plain || mid == 59u || mid == M_CAR) {
         s.shade = shade;
         s.sss = sh_ext;
@@ -4825,7 +4867,11 @@ fn shade(i: VOut) -> vec4f {
             if (sh_layer.x > 0.0 && sh_layer.z < 0.03) {
                 // (the hair beneath the locks lies on its picture in no direction: down the head, then)
                 s.tangent = strand_dir(s.n, dpx, dpy, vec2f(0.0), vec2f(0.0), normalize(e.model[1].xyz), 0.0);
-                s.sss.z *= 0.35;
+                // (and it is the shade between them: were it to shine, bare patches of it would lie on dark hair as grey felt)
+                s.sss.z *= 0.08;
+            } else if (sh_layer.x > 0.0 && fract(uv.x) > 0.75) {
+                // (cropped hair stands up at all angles: no band of light runs over it. Nor over coils: strands.rs, columns 12 to 15)
+                s.sss.z *= 0.25;
             }
             s.f0 = 0.046;
         }
@@ -4976,7 +5022,9 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
 
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
     let oil = clamp(z.x * (0.35 + 0.9 * more.y), 0.0, 1.0);
-    var rough = (*s).rough + 0.05 - 0.10 * oil + 0.10 * (mid.w - 0.5) + 0.05 * who.y;
+    // (never evenly spread, or a brow in the sun shines like wax)
+    let film = clamp(0.5 + 1.1 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.0, 1.0);
+    var rough = (*s).rough + 0.08 - 0.13 * oil * film + 0.16 * (mid.w - 0.5) + 0.05 * who.y;
     rough = mix(rough, 0.36 + 0.14 * (mid.w - 0.5), lips * 0.8);
     rough = mix(rough, 0.24, y.z * smoothstep(0.75, 1.0, y.z));
     var cavity = 1.0;
@@ -5008,7 +5056,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let wl = mix(0.16 + 0.30 * old + 0.55 * hand + 0.35 * y.y, 1.1, lips);
         let d = (p1.xy - 0.5) * 2.0 * w1 + (p2.yx - 0.5) * 2.0 * w2 + (l1.xy - 0.5) * 2.0 * wl;
         let tilt = (T * d.x + B * d.y) * (k * fade);
-        (*s).tangent = normalize(bent + tilt);
+        (*s).tangent = normalize(bent + tilt * 1.6);
         // (light spreads under the skin before it leaves: the diffuse light sees less of the relief)
         (*s).n = normalize(bent + tilt * 0.45);
         // pores and furrows are dark holes: no shine from their floors, a little more of the skin's own colour
@@ -5019,7 +5067,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     }
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
     (*s).rough = clamp(rough, 0.12, 0.85);
-    (*s).f0 = 0.028 * cavity * mix(1.0, 1.25, lips);
+    (*s).f0 = 0.028 * cavity * mix(0.72 + 0.5 * film, 1.25, lips);
     // how curved the part is: a head's 8/m, a nose's or an ear's 60
     (*s).coat.w = mix((*s).coat.w, 52.0 * z.w, near);
     // light goes further in fair skin; melanin stops it near the surface
