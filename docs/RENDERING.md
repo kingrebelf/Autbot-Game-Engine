@@ -330,6 +330,9 @@ and take the grain from a texture array.
   offices (`office_room`).
 - Glass marked `show: 5` (`Kb::show`) looks into an entrance hall (`hall_room`): one room behind all the panes of a front,
   with lifts, a desk, columns, seats and plants on planes at set depths. A pane lower than 1.6 m is the light over the doors.
+- **Shops** (`shop_room`): the panes a shop has side by side carry which pane of how many they are (`Kb::shop_pane`), so all
+  look into one room. It goes from the glass inwards and stops at the first thing met; `shelf_goods` and `clothes_rail`
+  draw stock on any plane. `Kb::show` says what is sold, `LETS` (signs.rs) who may rent it.
 - **Rooms** (`glass_room`): the ray goes on behind the pane into a box with furniture, cloth and goods; the sun is cast
   through the opening on its floor and walls. No geometry is drawn for it.
 - Try a change without compiling: `AUTBOT_SHADER_DIR=<folder>`. Pictures of fronts in several towns:

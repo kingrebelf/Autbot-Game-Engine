@@ -2721,6 +2721,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   floor, columns, a desk before a timber wall, lifts, armchairs and plants, arranged and coloured by house.
 - No strip of soil sticks out like a shelf round the foot of towers any more.
 
+### Real shops behind the shop windows
+- All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
+  another little box: clothes on rails behind the figures, aisles and coolers, tables of goods, a counter with a till.
+- Bakeries show bread and bookshops books, with a name over the door to match. Cafés have a counter with a coffee
+  machine, cakes under glass and price boards.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
