@@ -11,6 +11,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Drops close to the eye are pale smears out of focus, not white sticks. Splashes are small and uneven, few with a crown.
 - Headlights light the fog and rain in their beam only; they glowed all round and bleached the street by day.
 
+### River banks and boulders up close
+- Turf and loose stones mix along the edge of a river bank or beach. It was one cut line.
+- Lichen grows on boulders in small round colonies. It lay in wide patches that looked like camouflage and ran down the sides in streaks.
+
 ### Rain and snow fall in the world
 - Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
   move, lean with the gusts, rush at you in a moving car, and pass behind whatever stands nearer.
