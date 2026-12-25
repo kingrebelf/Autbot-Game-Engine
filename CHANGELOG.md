@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### A steadier picture
+- Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window
+  fronts shimmer, also with the camera at rest, and blurred fine detail.
+- People, cars and everything else that moves by itself have smooth edges while they move, and leave no trail.
 ### Building fronts that look real up close
 - Walls and roofs of every period and region have surfaces of their own: brick, dressed and rubble stone, plaster, concrete,
   boards, painted wood, tiles, slate, thatch and metal, with joints that cast shade, chips, stains and dust. Colours are

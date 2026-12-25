@@ -252,12 +252,17 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     }
     if (G.light3.z < 0.5 || G.light.w < 0.5) { return vec4f(finite3(cur), 1.0); }
     var dmax = 0.0;
+    var nearest = base;
     var m1 = vec3f(0.0);
     var m2 = vec3f(0.0);
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let q = clamp(base + vec2i(x, y), vec2i(0), dims - 1);
-            dmax = max(dmax, textureLoad(t_depth, q, 0));
+            let d = textureLoad(t_depth, q, 0);
+            if (d > dmax) {
+                dmax = d;
+                nearest = q;
+            }
             let c = to_ycocg(textureLoad(t_a, q, 0).rgb);
             m1 += c;
             m2 += c * c;
@@ -265,19 +270,30 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     }
     m1 /= 9.0;
     let sigma = sqrt(max(m2 / 9.0 - m1 * m1, vec3f(0.0)));
-    var rel: vec3f;
-    if (up) { rel = rel_at_unjittered(i.uv, max(dmax, 1e-6)); } else { rel = rel_at(i.uv, max(dmax, 1e-6)); }
+    // (the history has no jitter in it, at any scale: this frame's samples lie to one side of the pixel or the other and
+    // it is their mean. Were the history looked up where this frame's sample lies, the picture would shift with the
+    // jitter in every frame.)
+    let rel = rel_at_unjittered(i.uv, max(dmax, 1e-6));
     var pc: vec4f;
     if (dmax > 0.0) {
         pc = G.prev_view_proj * vec4f(rel + G.cam_delta.xyz, 1.0);
     } else {
         pc = G.prev_view_proj * vec4f(normalize(rel), 0.0);
     }
-    let puv = pc.xy / pc.w * vec2f(0.5, -0.5) + 0.5;
+    var puv = pc.xy / pc.w * vec2f(0.5, -0.5) + 0.5;
+    // (something that moved by itself says where it was: movers.rs)
+    let own = textureLoad(t_c, nearest, 0).xy;
+    if (own.x < 4.0) {
+        puv = i.uv - own;
+        pc.w = 1.0;
+    }
     if (pc.w <= 0.0 || any(puv < vec2f(0.0)) || any(puv > vec2f(1.0))) { return vec4f(finite3(cur), 1.0); }
     var hist = to_ycocg(finite3(history_sample(puv)));
     // variance clipping towards the neighbourhood mean
-    let gamma = select(1.1, 1.25, up);
+    // Where the picture does not move, nothing is lost by trusting the history more: with a tight box the few samples
+    // round a thin leaf or a glint throw it out and in again, and it flickers.
+    let calm = 1.0 - smoothstep(0.02, 0.6, length((puv - i.uv) * out_dims));
+    let gamma = select(mix(1.25, 2.5, calm), 1.25, up);
     let lo = m1 - sigma * gamma;
     let hi = m1 + sigma * gamma;
     let centre = 0.5 * (lo + hi);
@@ -288,15 +304,15 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     if (k > 1.0) { hist = centre + dv / k; }
     let h = from_ycocg(hist);
     // upscaling: a sample that fell squarely on this pixel counts for more than one that fell between pixels
-    let blend = select(0.08, 0.02 + 0.2 * conf, up);
+    let blend = select(mix(0.08, 0.04, calm), 0.02 + 0.2 * conf, up);
     let wc = blend / (1.0 + luma(cur));
     let wh = (1.0 - blend) / (1.0 + luma(h));
     return vec4f(max(finite3((cur * wc + h * wh) / (wc + wh)), vec3f(0.0)), 1.0);
 }
 
 // Camera motion for an external upscaler (DLSS, dlss.rs): this pixel's unjittered screen position minus where
-// the same point was last frame, in uv units (the upscaler scales them to pixels). Static world only: there
-// is no per-object motion (entities and swaying plants move without vectors).
+// the same point was last frame, in uv units (the upscaler scales them to pixels). Of the world that stands still:
+// what moves by itself is drawn over it (movers.rs). Swaying plants move without vectors.
 @fragment
 fn fs_motion(i: VOut) -> @location(0) vec4f {
     let d = textureLoad(t_depth, vec2i(i.clip.xy), 0);

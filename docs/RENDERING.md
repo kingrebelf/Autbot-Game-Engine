@@ -732,6 +732,11 @@ frames are blended with a reprojected history, clamped to the colours of the cur
 ghosting. Besides smoothing edges, TAA is what integrates the dithered effects into clean results: soft shadow
 taps, the cross-fade between tree levels of detail and the leaf alpha edges.
 
+The history itself has no jitter in it: it is looked up where the pixel's centre was, not where this frame's sample
+lies. Where a point was follows from its depth and the two cameras. What moves by itself (people, cars, doors, anything
+a script moves) says where it was: `src/movers.rs` draws the nearest 512 of them once more into a motion texture, with
+this frame's place and the last one's. Limbs and wheels follow the body they belong to.
+
 ### Measuring a steady picture
 
 A still can look perfect while the same view crawls and flickers as soon as the camera moves.
@@ -765,15 +770,14 @@ menus are always drawn at the window's resolution. `upscaler` chooses how the pi
   is hit squarely now and then, and a sample that lands squarely counts for more in the blend. The history is
   reprojected with motion from the depth and last frame's camera, sampled Catmull-Rom, and clipped to the
   neighbourhood's colour spread. Bloom, exposure, tone mapping and grading then run at the window's resolution.
-  At `render_scale` 1 the pass is exactly the old TAA.
 - **`off`**: TAA at the internal resolution, then the final pass stretches the picture (bilinear). This is how
   `render_scale` worked before.
 - **`dlss`**: NVIDIA DLSS Super Resolution ([below](#dlss)). Where it is not built in or not supported it falls
   back to `taau`; `get_state` shows `upscaling.upscaler` (what is in effect), `upscaling.render_resolution` and
   `upscaling.dlss` (why not, if not).
 
-Limits: there are no per-object motion vectors, so animated models, cars and swaying leaves are reprojected as if
-they stood still and rely on the colour clipping (faint trails behind fast thin things at low scales). Texture
+Limits: swaying leaves, swinging limbs and turning wheels have no motion of their own and rely on the colour clipping
+(faint trails behind fast thin things at low scales). Texture
 LOD is not biased for the lower resolution (wgpu samplers have no mip bias), so textures are a little softer
 than a native frame's at low scales. The AO, bounce light and shadow denoiser work at the internal resolution.
 
@@ -802,7 +806,7 @@ Building on Windows (Ben's RTX 4090):
 On Linux the same with `export DLSS_SDK=...` and `libnvidia-ngx-dlss.so.310.9.1` beside the executable.
 
 What is wired: the HDR scene colour before tone mapping (with DLSS's own auto exposure), the reverse-Z depth,
-camera motion vectors at the render resolution (`fs_motion` in `postfx.wgsl`: unjittered, current minus previous,
+motion vectors at the render resolution (`fs_motion` in `postfx.wgsl` for the camera, `movers.rs` over it: unjittered, current minus previous,
 in uv; scaled by minus the render size, as Bevy does), the jitter in render pixels (+y down) and a reset after
 camera cuts. The quality mode follows `render_scale`: 0.9 and above DLAA, 0.62 Quality, 0.54 Balanced, 0.42
 Performance, below that Ultra Performance; the render resolution is the one DLSS asks for. DLSS writes the TAA

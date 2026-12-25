@@ -504,6 +504,8 @@ pub struct FrameData<'a> {
     /// each entity's bounds, projected size and shadow cascades, parallel to `entities`
     pub entity_bounds: &'a [crate::ent_draw::EntBound],
     pub entity_stats: crate::ent_draw::SelectStats,
+    /// what moved by itself since the last frame, for the temporal smoothing
+    pub movers: &'a [crate::movers::Mover],
     /// sorted far to near
     pub particles: &'a [ParticleGpu],
     /// nearest first
@@ -579,6 +581,7 @@ pub struct Renderer {
     bgl_globals: wgpu::BindGroupLayout,
     /// The globals without the TLASes (GLOBALS_TLAS_BINDINGS), for the passes that never trace.
     bgl_globals_lite: wgpu::BindGroupLayout,
+    motion: crate::movers::MotionPass,
     /// Scene bind groups, one per feedback parity (see postfx.rs).
     bg_main: [wgpu::BindGroup; 2],
     /// As bg_main, with this frame's opaque scene in place of last frame's picture (the glass pass)
@@ -1069,6 +1072,7 @@ fn shader_dir_override(mut full: String) -> String {
         ("cloud_shadow.wgsl", include_str!("../shaders/cloud_shadow.wgsl")),
         ("water.wgsl", include_str!("../shaders/water.wgsl")),
         ("postfx.wgsl", include_str!("../shaders/postfx.wgsl")),
+        ("motion.wgsl", include_str!("../shaders/motion.wgsl")),
         ("rt.wgsl", include_str!("../shaders/rt.wgsl")),
         ("terrain.wgsl", include_str!("../shaders/terrain.wgsl")),
         ("veg.wgsl", include_str!("../shaders/veg.wgsl")),
@@ -1180,6 +1184,15 @@ fn uniform_entry(binding: u32, dynamic: bool, vis: wgpu::ShaderStages) -> wgpu::
 
 fn buf(device: &wgpu::Device, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size.max(16), usage, mapped_at_creation: false })
+}
+
+/// Things that moved by themselves, into the motion texture (`keep`: over the camera's motion).
+fn draw_movers(postfx: &crate::postfx::PostFx, motion: &crate::movers::MotionPass, arena: &crate::ent_draw::MeshArena, globals: &wgpu::BindGroup, enc: &mut wgpu::CommandEncoder, movers: &[crate::movers::Mover], keep: bool) {
+    let mut pass = postfx.motion_pass(enc, keep);
+    if !movers.is_empty() {
+        pass.set_bind_group(0, globals, &[]);
+        motion.draw(&mut pass, &arena.vbuf, &arena.ibuf, movers);
+    }
 }
 
 fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
@@ -1435,6 +1448,7 @@ impl Renderer {
         let cloud = crate::cloudshadow::CloudShadow::new(&device, &queue, &module(&device, "cloud shadow", include_str!("../shaders/cloud_shadow.wgsl"), true), &bgl_globals_lite);
         let cloud_white = crate::cloudshadow::white(&device, &queue);
         let postfx = crate::postfx::PostFx::new(&device, &m_postfx, &bgl_globals_lite, out_format, width, height);
+        let motion = crate::movers::MotionPass::new(&device, &module(&device, "motion", include_str!("../shaders/motion.wgsl"), true), &bgl_globals_lite, vertex_layout(), postfx.depth());
         let depth2d = |label: &str, size: u32| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -2147,6 +2161,7 @@ impl Renderer {
             bgl_globals_lite,
             bg_main,
             bg_glass,
+            motion,
             bg_post,
             bg_denoise,
             bg_shadow,
@@ -2683,6 +2698,7 @@ impl Renderer {
         }
         self.rebuild_scene_groups();
         self.hiz.resize(&self.device, self.postfx.depth(), rw, rh);
+        self.motion.resize(&self.device, self.postfx.depth());
         self.sky_clouds.resize(&self.device, rw, rh);
     }
 
@@ -4575,9 +4591,12 @@ impl Renderer {
         // after everything recorded so far), else the TAA / TAAU pass
         let mut before: Vec<wgpu::CommandBuffer> = vec![];
         let mut resolved = false;
+        let movers = if valid { f.movers } else { &[] };
+        self.motion.upload(&self.queue, movers);
         if self.upscaler_active == "dlss"
             && let Some(d) = self.dlss.as_mut() {
                 self.postfx.run_motion(&mut enc, &self.bg_post);
+                draw_movers(&self.postfx, &self.motion, &self.ent_arena, &self.bg_post, &mut enc, movers, true);
                 let size = self.postfx.size();
                 let jp = crate::dlss::jitter_pixels(j, size);
                 match d.render(&mut enc, self.postfx.hdr(), self.postfx.depth(), self.postfx.motion(), self.postfx.history_target(), size, jp, !valid) {
@@ -4596,6 +4615,9 @@ impl Renderer {
                     }
                 }
             }
+        if !resolved && taa {
+            draw_movers(&self.postfx, &self.motion, &self.ent_arena, &self.bg_post, &mut enc, movers, false);
+        }
         self.postfx.run_post(&mut enc, &self.bg_post, !resolved);
         // tonemap to the output, then HUD text
         {
