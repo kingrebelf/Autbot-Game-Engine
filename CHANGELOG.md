@@ -4,6 +4,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Smoke, fire and explosions that look filmed
+- Smoke, steam, dust and spray billow, churn and break up as they age. They shade themselves, glow at the edges against
+  the sun, take the light of lamps and of their own fire, and fade where they meet the ground or a wall. They were
+  soft round discs.
+- Flames are tongues of fire with a hot core. Sparks and drops of water are streaks. Shards and splinters tumble.
+- An explosion is a flash, a rolling fireball that cools to dark smoke, sparks, a ring of dust and a column that lingers.
+  A splash is white water, drops and mist. New preset `blaze` for a car or a house on fire.
+- The wind carries smoke, and eddies stir it: new fields `wind`, `turbulence`, `kind`, `heat` and `flatten`.
+- Tyre smoke is dense at the wheel, rolls out and hangs; spray and dust trail behind a car in an unbroken plume.
+- Changing `size`, `speed`, `light` and the like of a preset made of several emitters scales all of them together.
+
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
   crystals, twisted, round and tapering towers, braced and stacked ones, slabs, balconied flats, pencil towers and more,
