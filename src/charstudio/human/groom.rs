@@ -203,10 +203,13 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let front = 7.92 - peak + ragged + 0.05 * line[1] + 0.09 * sstep(0.12, 0.42, x) - 0.62 * sstep(0.47, 0.72, x);
     // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it)
     let gone = back * (0.10 + 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x)));
-    let back = back.max(0.0);
     let nape = 6.70 + 0.10 * (1.0 - sstep(0.0, 0.30, x)) * (0.4 + line[2]) + 0.012 * (q.x * 31.0).sin();
     let t = 1.0 - sstep(0.02, 0.62, q.z);
     let mut l = front * (1.0 - t) + nape * t;
+    // (it recedes from the front, and thins out before it goes)
+    let gone = gone * (1.0 - t);
+    let soft = 0.11 + 0.26 * back.max(0.0) * (1.0 - t);
+    let back = back.max(0.0);
     // round behind the ear
     if q.z < 0.62 {
         l = l.max(7.46 - 0.95 * sstep(0.36, -0.12, q.z) - 1.2 * sstep(0.66, 0.36, x));
@@ -218,7 +221,7 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let past = if q.y > 7.75 && q.z > 0.3 { (q.y - l - gone).max((1.30 - 0.75 * back - 0.06 * line[1] - q.z) * 0.9 - 0.9 * sstep(0.2, 0.5, x) * back) } else { q.y - l - gone };
     let ear = if q.y < 7.6 { sstep(0.79, 0.75, x) } else { 1.0 };
     let crown = back * back * 1.1 * sstep(0.62, 0.25, ((q - Vec3::new(0.0, 8.42, 0.0)) * Vec3::new(1.0, 0.8, 1.0)).length());
-    sstep(0.0, 0.11, past) * ear * (1.0 - crown.min(0.93))
+    sstep(0.0, soft, past) * ear * (1.0 - crown.min(0.93))
 }
 
 /// A place hair grows from.
