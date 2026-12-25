@@ -166,6 +166,8 @@ const TURN: [f64; 3] = [0.075, 0.12, 0.06];
 /// Share of the flank's parameter below the turn, and of its height.
 const W0: f64 = 0.78;
 const H0: f64 = 0.84;
+/// The row of a flank's grid that follows the line along the side (`along_line`).
+const LINE: f64 = 0.70 / H0 * W0;
 /// The same for the glasshouse, and how wide its turn into the roof is.
 const V0: f64 = 0.86;
 const RAIL: f64 = 0.085;
@@ -204,6 +206,15 @@ impl Coach {
 
     // ------------------------------------------------------------ surfaces
 
+    /// The passenger cars of today: tight turns, a crisp line along the side.
+    fn modern(&self) -> bool {
+        !self.van && !self.classic()
+    }
+    /// How far in from the outline the flank has turned into the deck: at the side, the nose (`kf`) and the tail (`kr`).
+    fn turn(&self, kf: f64, kr: f64) -> f64 {
+        let t = if self.van { [0.02, TURN[1], 0.04] } else if self.modern() { [0.062, 0.078, 0.05] } else { TURN };
+        t[0] * (1.0 - kf - kr) + t[1] * kf + t[2] * kr
+    }
     /// Height of the deck at a place.
     pub fn deck(&self, x: f64, y: f64) -> f64 {
         let l = &self.l;
@@ -213,12 +224,16 @@ impl Coach {
         // two creases along the bonnet
         let xc = mix(0.36, 0.56, ((y + l.hl) / (l.cowl + l.hl)).clamp(0.0, 1.0)) * l.hw / 0.9;
         let d = (x.abs() - xc) / 0.05;
-        z += ahead * 0.007 * (-(d * d + 0.02).sqrt() * if x.abs() > xc { 0.6 } else { 1.6 }).exp();
+        z += ahead * if self.modern() { 0.011 } else { 0.007 } * (-(d * d + 0.02).sqrt() * if x.abs() > xc { 0.6 } else { 1.6 }).exp();
         // the bonnet stays high and turns down at the grille
         let nose = ((l.cowl - y) / (l.cowl + l.hl)).clamp(0.0, 1.0);
         if self.classic() {
             // the bonnet stands up between the wings
             z += 0.045 * ahead * (1.0 - smooth(0.45, 0.80, u)) + 0.018 * smooth(0.72, 0.86, u);
+        }
+        if self.modern() {
+            // (a flat bonnet that ends in a clear edge over the grille)
+            return z + 0.022 * smooth(0.0, 0.7, nose) - 0.04 * nose.powi(5);
         }
         z + 0.05 * smooth(0.0, 0.8, nose) - 0.035 * nose.powi(6)
     }
@@ -229,6 +244,23 @@ impl Coach {
     pub(crate) fn from_arch(&self, y: f64, z: f64) -> f64 {
         let ra = self.arch_r();
         [self.l.axle_f, self.l.axle_r].map(|a| (y - a).hypot(z - self.r) - ra).into_iter().fold(9.0, f64::min)
+    }
+    /// Height of the line along the side, as a share of the flank's.
+    fn rise(y: f64) -> f64 {
+        0.70 + 0.05 * ((y + 0.8) / 2.6).clamp(-0.4, 1.0)
+    }
+    /// The flank's parameter `w` moved so that the row at `LINE` runs along the side's line: a crease that crosses
+    /// the cells of a grid comes out as a row of small dents.
+    fn along_line(&self, s: f64, w: f64) -> f64 {
+        let t = if s > self.round.len { 2.0 * self.round.len - s } else { s.abs() };
+        let c = Self::rise(self.round.on(self.round.angle(t)).y) / H0 * W0;
+        if w < LINE {
+            w * c / LINE
+        } else if w < W0 {
+            c + (w - LINE) * (W0 - c) / (W0 - LINE)
+        } else {
+            w
+        }
     }
     /// The flank: `s` metres round the outline from the middle of the nose, `w` 0 at the sill, 1 where the deck begins.
     pub fn flank(&self, s: f64, w: f64) -> DVec3 {
@@ -241,7 +273,7 @@ impl Coach {
         let kf = smooth(0.35, 0.95, -n.y);
         let kr = smooth(0.35, 0.95, n.y);
         let ks = 1.0 - kf - kr;
-        let turn = if self.van { 0.02 } else { TURN[0] } * ks + TURN[1] * kf + if self.van { 0.04 } else { TURN[2] } * kr;
+        let turn = self.turn(kf, kr);
         let q2 = p - n * turn;
         let z2 = self.deck(q2.x, q2.y);
         let z0 = l.floor - 0.015 * kf + 0.03 * kr;
@@ -250,9 +282,10 @@ impl Coach {
         } else if self.classic() {
             &[(0.0, 0.075), (0.07, 0.048), (0.16, 0.03), (0.35, 0.008), (0.55, 0.0), (0.7, 0.006), (0.84, 0.024), (1.0, 0.06)]
         } else {
-            &[(0.0, 0.07), (0.07, 0.036), (0.16, 0.026), (0.3, 0.02), (0.55, 0.0), (0.7, 0.003), (0.84, 0.02), (1.0, 0.06)]
+            &[(0.0, 0.07), (0.07, 0.036), (0.16, 0.026), (0.3, 0.02), (0.55, 0.0), (0.7, 0.003), (0.84, 0.024), (1.0, 0.054)]
         };
         let front = [(0.0, 0.11), (0.08, 0.05), (0.2, 0.012), (0.36, 0.0), (0.48, 0.006), (0.62, 0.028), (0.84, 0.062), (1.0, 0.10)];
+        let front = if self.modern() { [(0.0, 0.11), (0.08, 0.05), (0.2, 0.012), (0.36, 0.0), (0.48, 0.004), (0.62, 0.016), (0.84, 0.036), (1.0, 0.056)] } else { front };
         let rear = if self.van { [(0.0, 0.08), (0.08, 0.03), (0.2, 0.004), (0.38, 0.0), (0.46, 0.02), (0.6, 0.03), (0.84, 0.032), (1.0, 0.036)] } else { [(0.0, 0.11), (0.1, 0.045), (0.24, 0.008), (0.38, 0.0), (0.5, 0.012), (0.62, 0.032), (0.84, 0.036), (1.0, 0.04)] };
         let prof = |h: f64| ks * curve(side, h) + kf * curve(&front, h) + kr * curve(&rear, h);
         let hz = |h: f64| z0 + (z2 - z0) * h;
@@ -275,10 +308,11 @@ impl Coach {
         let h = (z - z0) / (z2 - z0);
         let mut puff = 0.0;
         if !self.van {
-            let rise = 0.70 + 0.05 * ((p.y + 0.8) / 2.6).clamp(-0.4, 1.0);
+            let rise = Self::rise(p.y);
             let d = (h - rise) / 0.05;
             let fade = smooth(-l.hl + 0.25, -l.hl + 0.9, p.y) * (1.0 - smooth(l.hl - 0.6, l.hl - 0.15, p.y));
-            puff += if self.classic() { 0.0 } else { 0.009 } * (-(d * d + 0.01).sqrt() * if d > 0.0 { 1.0 } else { 0.55 }).exp() * ks * fade;
+            // (rounded over 3 mm; the metal over it falls in quickly, that under it is drawn in slowly)
+            puff += if self.classic() { 0.0 } else { 0.015 } * (-(d * d + 0.008).sqrt() * if d > 0.0 { 0.95 } else { 0.34 }).exp() * ks * fade;
             let dd = (h - 0.22) / 0.09;
             puff -= 0.012 * (-dd * dd).exp() * smooth(0.12, 0.5, self.from_arch(p.y, z)) * ks;
         } else if ks > 0.5 {
@@ -494,13 +528,20 @@ impl Coach {
     fn skin(&self, p: &mut Piece, s: (f64, f64), w: (f64, f64), step: (f64, f64), edge: Edge, lift: f64, m: Mat, inside: impl Fn(At) -> f64) {
         let edge = self.edge(edge);
         let us = grid(s.0, s.1, self.step(step.0));
-        let vs = grid(w.0, w.1, self.step(step.1));
+        let mut vs = grid(w.0, w.1, self.step(step.1));
+        let lined = self.modern() && w.0 < 0.5 && w.1 > W0;
+        if lined && self.coarse < 2.0 {
+            // rows 4 and 12 mm either side of the line
+            vs.retain(|v| (v - LINE).abs() > 0.026);
+            vs.extend([-0.018, -0.006, 0.0, 0.006, 0.018].map(|d| LINE + d));
+            vs.sort_by(f64::total_cmp);
+        }
         let (c, len) = (DVec3::new(0.0, 0.0, 0.5), self.round.len);
         let out = |q: DVec3| {
             let o = self.round.out(DVec2::new(q.x, q.y));
             DVec3::new(o.x, o.y, if q.z > c.z { 0.3 } else { 0.0 })
         };
-        Panel { us: &us, vs: &vs, surf: &|s, w| self.flank(s, w), out: &out, inside: &inside, edge, lift, mat: m, uv: &|a| [(a.u - len * 0.5) as f32, a.p.z as f32] }.cut(p);
+        Panel { us: &us, vs: &vs, surf: &|s, w| self.flank(s, if lined { self.along_line(s, w) } else { w }), out: &out, inside: &inside, edge, lift, mat: m, uv: &|a| [(a.u - len * 0.5) as f32, a.p.z as f32] }.cut(p);
     }
     fn top_skin(&self, p: &mut Piece, x: (f64, f64), y: (f64, f64), step: f64, edge: Edge, lift: f64, m: Mat, inside: impl Fn(At) -> f64) {
         let edge = self.edge(edge);
@@ -526,7 +567,7 @@ impl Coach {
         let n = self.round.out(o);
         let kf = smooth(0.35, 0.95, -n.y);
         let kr = smooth(0.35, 0.95, n.y);
-        let turn = if self.van { 0.02 } else { TURN[0] } * (1.0 - kf - kr) + TURN[1] * kf + if self.van { 0.04 } else { TURN[2] } * kr;
+        let turn = self.turn(kf, kr);
         // (a coarse model's panels lap over, so no light shows between them)
         self.round.dist(o) + turn - 0.003 * self.coarse
     }
@@ -536,7 +577,9 @@ impl Coach {
         foot - 0.085
     }
     fn on_hood(&self, x: f64, y: f64) -> f64 {
-        both(x.abs() - self.hood_w(y), y - self.hood_end(x), 0.03)
+        // (cut coarsely, from afar, it laps over the wings a little: no hole at a corner)
+        let lap = if self.coarse > 2.0 { 0.006 * self.coarse } else { 0.0 };
+        both(x.abs() - self.hood_w(y), y - self.hood_end(x), 0.03) - lap
     }
     fn on_lid(&self, x: f64, y: f64) -> f64 {
         both(x.abs() - self.lid(), self.l.tail + 0.055 - 0.05 * (x / self.lid()).powi(2) - y, 0.03)
@@ -600,12 +643,12 @@ impl Coach {
         // sill
         self.skin(&mut b, (self.s_at(l.axle_f), self.s_at(l.axle_r)), (0.0, 0.3), (0.06, 0.02), deep, 0.0, PAINT, |a| (a.p.z - sill).max(arch(&a)));
         // boot lid or rear door: its upright face
-        self.skin(&mut b, (len - self.lid() - 0.02, len), (0.2, 1.0), (0.035, 0.02), deep, 0.0, PAINT, |a| {
+        self.skin(&mut b, (len - self.lid() - 0.02, len), (0.2, 1.0), (0.035, 0.013), deep, 0.0, PAINT, |a| {
             let t = len - a.u;
-            let plate = slab(t, a.p.z, (0.0, self.plate_r()), (0.29, 0.075), 0.02);
-            both(t - self.lid(), self.rear_joint(t) - a.p.z, 0.02).max(-self.taillamp(t, a.p.z)).max(-plate)
+            let plate = slab(t, a.p.z, (0.0, self.plate_r()), (0.29, 0.066), 0.02);
+            both(t - self.lid(), self.rear_joint(t) - a.p.z, 0.004).max(-self.taillamp(t, a.p.z)).max(-plate)
         });
-        self.skin(&mut b, (len - 0.34, len), (0.2, 0.95), (0.05, 0.03), RAW, -0.03, PAINT, |a| slab(len - a.u, a.p.z, (0.0, self.plate_r()), (0.33, 0.1), 0.02));
+        self.skin(&mut b, (len - 0.34, len), (0.2, 0.95), (0.05, 0.02), RAW, -0.037, PAINT, |a| slab(len - a.u, a.p.z, (0.0, self.plate_r()), (0.31, 0.074), 0.01));
         // bumper, rear
         self.skin(&mut r, (sr, len), (0.0, 0.9), (0.028, 0.02), deep, 0.0, bumper, |a| {
             let t = len - a.u;
@@ -655,6 +698,8 @@ impl Coach {
         let dark = |a: &At| {
             let t = len - a.u;
             (0.01 - self.from_arch(a.p.y, a.p.z)).max(-self.headlamp(a.u, a.p.z) - 0.03).max(-self.taillamp(t, a.p.z) - 0.03).max(-self.grille(a.u, a.p.z) - 0.02)
+                // (the number plate's recess has a back of its own)
+                .max(-slab(t, a.p.z, (0.0, self.plate_r()), (0.30, 0.069), 0.0))
         };
         self.skin(&mut b, (0.0, len), (0.03, 1.0), (0.12, 0.07), shadow, behind, m, |a| if whole { dark(&a) } else { dark(&a).max(-nose(&a)).max(-tail(&a)) });
         if !whole {

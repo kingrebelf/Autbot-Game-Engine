@@ -689,9 +689,14 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // sky reflection
     let r = align_to_y(reflect(-v, n), s.up);
     // (in a room it is the ceiling and walls that shine back, not the clouds: what is left of the sky is what its windows let in)
-    let env = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
+    let env_sky = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
+    // (below the horizon a smooth surface mirrors the ground, not the sky: the dark line along a car's flank, the
+    // street in a shop window's lower half. What stands along the horizon, houses and trees, is dark as well.
+    // Rough ones keep the estimate they always had.)
+    let env_low = ground_mirror(r, ground_irr) * (1.0 - g_indoors);
+    let env = mix(env_sky, env_low, below_horizon(r.y, rough) * (1.0 - smoothstep(0.2, 0.5, rough)));
     var refl = env * occ * sky_vis * sd;
-    var env_coat = env * sky_vis * sd;
+    var env_coat = mix(env_sky, env_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
     // Ray-traced reflections (rt.wgsl rt_reflection, GPUs that ray trace with rt_reflections on): every glossy surface
     // near the camera (the clear coat counts by its own roughness) mirrors the scene along one ray spread over its
     // lobe; where the ray escapes, what the screen-space march finds (things outside the acceleration structure: far
@@ -744,6 +749,23 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         col = col * base_keep + lit_layers(coat, s.coat.y, sheen, s.coat.z, n, v, L, sun * sh * s.ao, env_coat, amb * occ, nov, occ);
     }
     return col;
+}
+
+// How much of what a surface of this roughness mirrors in a direction `y` (its height over the horizon, -1..1) lies
+// below the skyline: far houses, trees and hills stand some 3 degrees over the horizon.
+fn below_horizon(y: f32, rough: f32) -> f32 {
+    let w = 0.02 + rough * 0.5;
+    return 1.0 - smoothstep(0.045 - w, 0.045 + w, y);
+}
+
+// What lies below the skyline, seen in a mirror: the lit ground (grey as a street is, a little brown), darker and
+// greener towards the horizon, where walls and trees turn their shaded sides to the eye. `irr`: the light on level
+// ground.
+fn ground_mirror(r: vec3f, irr: vec3f) -> vec3f {
+    let far = smoothstep(-0.22, 0.0, r.y);
+    let alb = mix(vec3f(0.165, 0.158, 0.145), vec3f(0.062, 0.066, 0.056), far);
+    // (`ground_irr` holds the light as `amb` counts it: irradiance over pi, so times the colour is what one sees)
+    return alb * irr;
 }
 
 // The clear coat (KHR_materials_clearcoat: car paint, varnish) and the sheen (KHR_materials_sheen: velvet, cloth)
