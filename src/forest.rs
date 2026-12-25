@@ -12,11 +12,14 @@ use crate::procgen::{self, BodyData, Stamps, WPos};
 use crate::terrain::{cube_dir, face_arc, FACES};
 use bytemuck::{Pod, Zeroable};
 use crossbeam_channel::{unbounded, Receiver, Sender};
-use glam::{DMat3, DVec3, Vec2, Vec3};
+use glam::{DMat3, DVec3, IVec2, Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 pub const TILE_CAP: usize = 1024;
+/// Slots for the trees that stand as entities (planted by towns, agents and people): 32,768 of them. (With one slot, a
+/// city's streets and parks showed 1,024 trees, whichever came first in the list.)
+pub const EXTRA_SLOTS: u32 = 32;
 /// Slots for loose vegetation (felled trees while they fall and lie whole): one instance
 /// each, with a transform of its own so a trunk can turn to any angle (see destruction.rs).
 pub const LOOSE_SLOTS: u32 = 32;
@@ -213,8 +216,13 @@ pub struct Forest {
     pub total_slots: u32,
     pub cleared_slots: Vec<u32>,
     pub stats_generated: u64,
-    /// Agent-placed vegetation (tree:* entities), drawn from a reserved slot.
-    pub extra: Vec<Instance>,
+    /// Trees that stand as entities (`tree:*`), as last handed in; see `set_extra`.
+    extra: Vec<Instance>,
+    /// what each of the `EXTRA_SLOTS` holds on the GPU (none: not known, to be sent)
+    extra_sent: Vec<Option<Vec<Instance>>>,
+    /// with more trees than there is room for: the area whose nearest trees are shown
+    extra_near: IVec2,
+    /// first of the `EXTRA_SLOTS`
     pub extra_slot: u32,
     /// first of the `LOOSE_SLOTS` loose slots
     pub loose_base: u32,
@@ -261,6 +269,8 @@ impl Forest {
             cleared_slots: vec![],
             stats_generated: 0,
             extra: vec![],
+            extra_sent: vec![],
+            extra_near: IVec2::ZERO,
             extra_slot: 0,
             loose_base: 0,
             edits: HashMap::new(),
@@ -306,8 +316,9 @@ impl Forest {
             base += count;
         }
         self.extra_slot = base;
-        self.loose_base = base + 1;
-        self.total_slots = base + 1 + LOOSE_SLOTS;
+        self.loose_base = base + EXTRA_SLOTS;
+        self.total_slots = base + EXTRA_SLOTS + LOOSE_SLOTS;
+        self.forget_extra();
         self.pending.clear();
         self.stale.clear();
         self.data.clear();
@@ -319,6 +330,45 @@ impl Forest {
         self.cleared_slots = (0..base).collect();
         self.last_scan = None;
         self.wanted.clear();
+    }
+
+    /// All trees that stand as entities are sent again with the next `set_extra`.
+    pub fn forget_extra(&mut self) {
+        self.extra.clear();
+        self.extra_sent = vec![None; EXTRA_SLOTS as usize];
+    }
+
+    /// The trees that stand as entities, in the frame of the site, every frame; `eye` is the camera there. Gives the slots
+    /// that changed. Neighbours share a slot, so that a slot out of sight is passed over as a whole.
+    pub fn set_extra(&mut self, trees: Vec<Instance>, eye: Vec3) -> Vec<Upload> {
+        const ROOM: usize = EXTRA_SLOTS as usize * TILE_CAP;
+        let same = |a: &[Instance], b: &[Instance]| a.len() == b.len() && bytemuck::cast_slice::<_, u8>(a) == bytemuck::cast_slice::<_, u8>(b);
+        let near = if trees.len() > ROOM { (Vec2::new(eye.x, eye.z) / 64.0).floor().as_ivec2() } else { IVec2::ZERO };
+        if same(&trees, &self.extra) && near == self.extra_near && self.extra_sent.iter().all(|s| s.is_some()) {
+            return vec![];
+        }
+        let mut show = trees.clone();
+        (self.extra, self.extra_near) = (trees, near);
+        if show.len() > ROOM {
+            show.select_nth_unstable_by(ROOM, |a, b| Vec3::from(a.pos).distance_squared(eye).total_cmp(&Vec3::from(b.pos).distance_squared(eye)));
+            show.truncate(ROOM);
+        }
+        // (cells of 64 m along a curve that keeps neighbours together)
+        let spread = |v: f32| {
+            let v = ((v / 64.0).floor() as i32).clamp(-32768, 32767) + 32768;
+            (0..16).fold(0u32, |m, b| m | ((v as u32 >> b) & 1) << (2 * b))
+        };
+        show.sort_by_cached_key(|t| (spread(t.pos[0]) | spread(t.pos[2]) << 1, t.pos[0].to_bits(), t.pos[2].to_bits(), t.packed));
+        let mut parts = show.chunks(TILE_CAP);
+        let mut out = vec![];
+        for (i, sent) in self.extra_sent.iter_mut().enumerate() {
+            let part = parts.next().unwrap_or(&[]);
+            if !sent.as_ref().is_some_and(|s| same(s, part)) {
+                *sent = Some(part.to_vec());
+                out.push(Upload { slot: self.extra_slot + i as u32, instances: Arc::new(part.to_vec()) });
+            }
+        }
+        out
     }
 
     pub fn layer_radius(&self, layer: usize) -> f32 {
@@ -912,6 +962,18 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             // (mangroves stand in the shallows: on bodies with biomes the tree layer looks a little below the waterline;
             // and on a river delta's fan reeds do, in the undergrowth layer)
             let wading = body.climate.is_some() && (key.layer == 0 && h > wlv - 0.7 || key.layer == 1 && river.delta > 0.3 && h > wlv - 0.45);
+            // a running river lies in its own stones, in the shallows and a little way up the bank
+            if key.layer != 0 && river.rise > 0.0 && river.delta < 0.2 && h > wlv - STRAND_DEEP && h < wlv + 0.5 {
+                if let Some((arch, scale, sink)) = strand_stone(body, p, h - wlv, &river, r1, r2, key.layer == 2) {
+                    let nrm = body.normal_dir(dir, stamps, 1.0);
+                    let nl = (inv * nrm.as_dvec3()).as_vec3();
+                    if nrm.dot(up) > 0.76 && !procgen::cleared(p, stamps) {
+                        let at = (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
+                        out.push(Instance::tilted(at, arch, r3, scale, Vec2::new(nl.x, nl.z) / nl.y.max(0.3)));
+                    }
+                    continue;
+                }
+            }
             if h < wlv + 0.5 && !wading {
                 continue;
             }
@@ -1647,6 +1709,25 @@ fn hollow_at(body: &BodyData, dir: DVec3) -> f32 {
     (hc(dir + a * k) + hc(dir - a * k) + hc(dir + b * k) + hc(dir - b * k)) * 0.25 - hc(dir)
 }
 
+/// How far under the water of a river stones are still laid, metres: deeper they are not seen.
+const STRAND_DEEP: f32 = 0.45;
+
+/// The stone a river has left at a lattice point in its shallows or on its lowest bank, if any: (archetype, scale,
+/// metres it is sunk). They lie in bars some ten metres long with clean stretches between, thickest at the waterline,
+/// and an upland river carries more and larger ones than one on the plain.
+fn strand_stone(body: &BodyData, p: crate::procgen::WPos, above: f32, river: &procgen::River, r1: f32, r2: f32, gravel: bool) -> Option<(u32, f32, f32)> {
+    let upland = procgen::smoothstep(4.0, 90.0, river.rise);
+    let bar = procgen::smoothstep(-0.12, 0.30, procgen::fbm3(p, 3, 6, 2, body.seed ^ 0x57a4) + 0.18 * upland);
+    let line = procgen::smoothstep(-STRAND_DEEP, -0.10, above) * (1.0 - 0.6 * procgen::smoothstep(0.15, 0.5, above));
+    // (the fine layer lays gravel, the ground cover's layer single stones; most are small)
+    let t = r2 * r2 * r2;
+    let (prob, arch, lo, hi) = if gravel { (0.10 + 0.55 * bar, ARCH_PEBBLES, 0.7, 2.2) } else { (0.02 + (0.12 + 0.22 * upland) * bar, ARCH_ROCK, 0.35, 1.2 + 1.3 * upland) };
+    (r1 < prob * line).then(|| {
+        let scale = Instance::quantize_scale(lo + (hi - lo) * t);
+        (arch, scale, if arch == ARCH_ROCK { 0.26 * scale } else { 0.0 })
+    })
+}
+
 /// How well the lie of the land suits plants, -1 (ridge, steep face) to 1 (hollow, river bank, lake shore).
 fn lie_of_land(body: &BodyData, dir: DVec3, h: f32, slope: f32, river: &procgen::River) -> f32 {
     let hollow = (hollow_at(body, dir) / 3.0).clamp(-1.0, 1.0);
@@ -2075,6 +2156,29 @@ mod scan_tests {
     /// Leaving out the tiles known from the last scan finds the same missing tiles, in the same order, as looking at
     /// every tile in range.
     #[test]
+    fn every_planted_tree_of_a_town_is_drawn() {
+        let mut f = Forest::new(400.0, 60.0, 20_000.0, &[]);
+        let tree = |i: usize| Instance::new(Vec3::new((i % 80) as f32 * 9.0 - 300.0, 0.0, (i / 80) as f32 * 9.0 - 300.0), 1, 0.0, 1.0);
+        let all: Vec<_> = (0..5000).map(tree).collect();
+        let ups = f.set_extra(all.clone(), Vec3::ZERO);
+        assert_eq!(ups.len(), EXTRA_SLOTS as usize, "every slot is told what it holds");
+        assert_eq!(ups.iter().map(|u| u.instances.len()).sum::<usize>(), 5000);
+        assert!(ups.iter().all(|u| u.slot >= f.extra_slot && u.slot < f.loose_base && u.instances.len() <= TILE_CAP));
+        assert!(f.set_extra(all.clone(), Vec3::X).is_empty(), "nothing changed");
+        // the order of the list says nothing: the same trees need no upload
+        assert!(f.set_extra(all.iter().rev().copied().collect(), Vec3::ZERO).is_empty());
+        // fewer: slots that held trees are emptied
+        assert!(f.set_extra(all[..100].to_vec(), Vec3::ZERO).iter().skip(1).all(|u| u.instances.is_empty()));
+        // more than there is room for: the nearest stay
+        let far = (0..EXTRA_SLOTS as usize * TILE_CAP).map(|i| Instance::new(Vec3::new(5000.0 + i as f32 * 0.1, 0.0, 0.0), 1, 0.0, 1.0));
+        let ups = f.set_extra(far.chain(all.iter().copied()).collect(), Vec3::ZERO);
+        let near = ups.iter().flat_map(|u| u.instances.iter()).filter(|t| t.pos[0] < 1000.0).count();
+        assert_eq!(near, 5000);
+        f.forget_extra();
+        assert_eq!(f.set_extra(vec![], Vec3::ZERO).len(), EXTRA_SLOTS as usize);
+    }
+
+    #[test]
     fn a_scan_from_what_is_known_misses_no_tile() {
         let radius = 320_000.0;
         let mut f = Forest::new(900.0, 150.0, radius, &[]);
@@ -2165,6 +2269,47 @@ mod scan_tests {
         assert!(m > 0.02 && e > 1.2 * m, "{m} plants a square metre in the middle, {e} in the rim");
         let near = |f: fn(f32, f32) -> f32, z: f32| nearest.iter().fold(z, |a, b| f(a, *b));
         assert!(near(f32::max, 0.0) - near(f32::min, f32::MAX) > 0.15 * r, "the edge is a circle: {nearest:?}");
+    }
+
+    /// A river lies in stones: gravel and single stones in its shallows, more of them where it runs high above the sea,
+    /// and nothing that belongs on dry land stands in the water with them.
+    #[test]
+    fn rivers_lie_in_their_own_stones() {
+        let cosmos = crate::universe::Cosmos::build(crate::universe::Universe::default_system(42, 320_000.0), 42, 40.0).unwrap();
+        let body = &cosmos.bodies[cosmos.home].data;
+        let bare = Stamps::default();
+        let (mut places, mut stony, mut stones, mut k) = (0, 0, 0, 0);
+        while places < 24 && k < 400_000 {
+            k += 1;
+            let h3 = |n: i32| procgen::hashf3(k, n, 0, 5) as f64 - 0.5;
+            let d = DVec3::new(h3(0), h3(1), h3(2)).normalize();
+            let (h, r) = body.height_river(WPos::from_d(d * body.radius), d.as_vec3(), &bare);
+            if r.d > 25.0 || r.rise < 3.0 || r.delta > 0.0 || (h - r.wl).abs() > 0.3 {
+                continue;
+            }
+            places += 1;
+            let mut here = 0;
+            for (layer, tile, cell) in [(1u8, GROUND_TILE, GROUND_CELL), (2, LITTER_TILE, LITTER_CELL)] {
+                let (depth, cells) = lattice_of(body.radius, tile, cell);
+                let (face, u, v) = crate::terrain::dir_to_face_uv(d);
+                let s = 2.0 / (1u64 << depth) as f64;
+                let key = TileKey { layer, face: face as u8, x: ((u + 1.0) / s) as u32, y: ((v + 1.0) / s) as u32 };
+                let geo = tile_geo(face, depth, key.x, key.y, body.radius);
+                for i in generate_tile(key, depth, cells, body, &bare) {
+                    let p = geo.origin + geo.frame * Vec3::from(i.pos).as_dvec3();
+                    let (h, r) = body.height_river(WPos::from_d(p.normalize() * body.radius), p.normalize().as_vec3(), &bare);
+                    if h < r.wl && r.rise > 0.0 && r.delta == 0.0 && i.arch() != crate::treegen::ARCH_FAUNA {
+                        assert!(matches!(i.arch(), ARCH_ROCK | ARCH_PEBBLES), "archetype {} stands {} m deep in a river", i.arch(), r.wl - h);
+                        assert!(r.wl - h <= STRAND_DEEP + 0.1, "a stone {} m deep", r.wl - h);
+                        here += 1;
+                    }
+                }
+            }
+            stony += (here > 0) as u32;
+            stones += here;
+        }
+        println!("{stones} stones in the water at {stony} of {places} river places");
+        assert!(places == 24 && stony > 12 && stones > 200, "{stones} stones at {stony} of {places} places");
     }
 
     /// After a terrain edit every tile holds what grows on the new ground, only those near it were grown again, and

@@ -125,6 +125,8 @@ The rules are those of a real wood (`generate_plants` and `Rivals` in `src/fores
   nearer pole are cool and moist, those that face the equator warm and dry, in either hemisphere; the effect fades
   out towards the equator.
 - **Water.** Within about 30 m of a river in temperate country willow and birch form a belt, through grassland too.
+- **River stones.** A running river lies in its own gravel and stones, from half a metre deep to the foot of the bank, in
+  bars with clean stretches between; upland rivers carry more and larger ones (`strand_stone` in `src/forest.rs`).
 - **Tree line.** In the last stretch below it trees are low and stand huddled in clumps with open ground between.
 
 All of it is worked out from the hashes of the neighbouring cells and the conditions at the tree's own spot. No
@@ -188,6 +190,10 @@ The draw lists are rendered with indirect draws; the CPU never touches individua
   (savanna, steppe) clumps are bunchgrass with thin ground between them, and where the biome leaves the soil bare
   single tussocks still stand about a stride apart in it. Turf and tufts there are cured straw. From early summer until
   winter some clumps send up stems with seed heads, green at first and straw when ripe.
+- **Fields** of planned towns bear crops grown by the same system: ripe grain with ears, young grain, vegetables and rice
+  in their drill rows, stubble, and grazed pasture. A field is a terrain edit of its own kind (`procgen::CROP`), which
+  `crop_ground` in `shaders/planet.wgsl` finds; `crop_look` in `shaders/grass.wgsl` says how each crop is built. The rows
+  stand on those painted on the soil (`crop_rows` in `shaders/entity.wgsl`). Vines and bare furrows are painted only.
 - **The far sward** carries grass on to 3.2 times `grass_distance` (200 m at most): clumps of upright cards cut into
   blades rise where the blades thin out, so hillsides and skylines are grassy, not smooth.
 

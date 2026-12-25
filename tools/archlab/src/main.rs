@@ -1,7 +1,7 @@
 #![allow(dead_code, unused)]
 mod stubs; pub use stubs::*;
 #[path = "noise.rs"] mod noise;
-mod architect; mod raster; mod roadnet; mod roads;
+mod architect; mod raster; mod vehicle { pub mod procedural; } mod roadnet; mod roads;
 use architect::{*, terrain::{Coast, Ground, Valley, Flat}, settlement::*, draw::Canvas, floorplan::Input};
 use glam::{Quat, Vec2, Vec3, EulerRot};
 use raster::*; use serde_json::{json, Value}; use std::collections::HashMap;
@@ -160,6 +160,63 @@ fn main() {
                 all.radius_m = c.districts.iter().map(|d| Vec2::from(d.centre).length() + d.radius_m).fold(0.0, f32::max);
                 std::fs::write(p, serde_json::to_string(&all).unwrap()).unwrap();
             }
+        }
+        // lab kinds '{"era":"modern"}': every kind of building of a period at several sizes and heights, those with the fewest triangles for their walls
+        "kinds" => {
+            use rayon::prelude::*;
+            let kinds: Vec<_> = rs.buildings.iter().collect();
+            let mut all: Vec<(f32, usize, String)> = kinds.par_iter().flat_map_iter(|(k, bt)| (0..60u64).map(move |i| (k, bt, i))).map(|(k, bt, i)| {
+                let t = |j: u64| ((i * 7 + j * 13) % 11) as f32 / 10.0;
+                let mix = |r: [f32; 2], f: f32| r[0] + (r[1] - r[0]) * f;
+                let (area, asp) = (mix(bt.area_m2, t(1)), mix(bt.aspect, t(2)).max(0.05));
+                let (w, d) = ((area * asp).sqrt(), (area / asp).sqrt());
+                let floors = mix([bt.floors[0] as f32, bt.floors[1] as f32], t(3)).round() as u32;
+                let s = kit::KitSpec { form: bt.form.clone(), category: bt.category.clone(), building: k.to_string(), era: prof.era.clone(), region: prof.region.clone(), tier: ["middle", "affluent", "working"][i as usize % 3].into(), wall: "brick".into(), roof_mat: "slate".into(), roof: bt.roof.clone(), w, d, floors, floor_h: bt.floor_height_m, roof_h: roof_height(bt, w), plinth: 0.5, roof_color: [0.4, 0.32, 0.28], seed: i * 7919 + 3, params: bt.form_params.iter().map(|(k, v)| (k.clone(), *v)).collect(), ..Default::default() };
+                let m = std::panic::catch_unwind(|| kit::building(&s)).unwrap_or_default();
+                let wall = (w + d) * 2.0 * (floors as f32 * bt.floor_height_m).max(3.0);
+                (m.triangles() as f32 / wall, m.triangles(), format!("{k} {} {w:.0} x {d:.0} m, {floors} floors, seed {}", bt.form, s.seed))
+            }).collect();
+            all.sort_by(|a, b| a.0.total_cmp(&b.0));
+            println!("{} kinds", kinds.len());
+            for (d, t, w) in all.iter().take(a.get("show").and_then(|v| v.as_u64()).unwrap_or(30) as usize) { println!("{d:.2} a m2, {t} triangles: {w}"); }
+        }
+        // lab recipe '{"kit":{..KitSpec..}}': what one building's recipe (data.kit.b of its entity) draws
+        "recipe" => {
+            let s: kit::KitSpec = serde_json::from_value(a["kit"].clone()).unwrap();
+            let m = kit::building(&s);
+            let mut by = std::collections::BTreeMap::<u32, usize>::new();
+            for t in m.indices.chunks(3) { *by.entry(m.vertices[t[0] as usize].flags & 255).or_default() += 1; }
+            println!("{} {} triangles, bounds {:?}, box {:?}, by material {by:?}", s.key(), m.triangles(), m.bounds(), kit::building_box(&s));
+        }
+        // lab find '{"plan":"plans.json","key":"b1c6c"}': the building whose drawing has this name (arch:<key>), whatever the ground at its door
+        "find" => {
+            let all: std::collections::BTreeMap<String, Value> = serde_json::from_str(&std::fs::read_to_string(a["plan"].as_str().unwrap()).unwrap()).unwrap();
+            let key = a["key"].as_str().unwrap();
+            for (name, p) in all {
+                let Ok(p) = serde_json::from_value::<settlement::SettlementPlan>(p) else { continue };
+                for b in &p.buildings {
+                    let mut s = draw::kit_spec(b);
+                    for i in -60..100 {
+                        s.door_drop = i as f32 / 10.0;
+                        if s.key().contains(key) { println!("{name} {} at {:?}, door {}: {}", b.id, b.obb.c, s.door_drop, json!(s)); }
+                    }
+                }
+            }
+        }
+        // lab blanks '{"plan":"plan.json"}': the buildings of a plan (one, or several by name) with the fewest triangles for their walls
+        "blanks" => {
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(a["plan"].as_str().unwrap()).unwrap()).unwrap();
+            let plans: Vec<(String, settlement::SettlementPlan)> = if v.get("buildings").is_some() { vec![("plan".into(), serde_json::from_value(v).unwrap())] } else { v.as_object().unwrap().iter().filter_map(|(k, p)| Some((k.clone(), serde_json::from_value(p.get("plan").unwrap_or(p).clone()).ok()?))).collect() };
+            use rayon::prelude::*;
+            let mut all: Vec<(f32, usize, String)> = plans.par_iter().flat_map(|(n, p)| p.buildings.par_iter().map(move |b| {
+                let s = draw::kit_spec(b);
+                let m = std::panic::catch_unwind(|| kit::building(&s)).unwrap_or_default();
+                let wall = (b.size[0] + b.size[1]) * 2.0 * b.height_m.max(3.0);
+                (m.triangles() as f32 / wall, m.triangles(), format!("{n} {} {} {} at {:?} {:?} m, {} m, {} floors, {}", b.id, b.building, b.form, b.centre, b.size, b.height_m, b.floors, s.tier))
+            })).collect();
+            all.sort_by(|a, b| a.0.total_cmp(&b.0));
+            println!("{} buildings", all.len());
+            for (d, t, w) in all.iter().take(a.get("show").and_then(|v| v.as_u64()).unwrap_or(30) as usize) { println!("{d:.2} a m2, {t} triangles: {w}"); }
         }
         // lab towers: every tower design at many heights, plots and seeds, near and far: the largest and what goes over its bounds
         "towers" => {

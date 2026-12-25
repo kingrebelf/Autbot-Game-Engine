@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Rain on cars, glass and walls
+- Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
+- Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
+- Cars on wet roads throw up a wisp at the tyres in town and a plume at motorway speed.
+
 ### Rain and snow fall in the world
 - Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
   move, lean with the gusts, rush at you in a moving car, and pass behind whatever stands nearer.
@@ -77,8 +82,32 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The clothes of people out of view move every 4th frame and those of people some way off every 2nd; up close nothing changes.
 - A car that comes near takes half the time to make, and the memory for a crowd's bodies is set aside when people move in
   instead of growing in the middle of a walk.
+- When a city's pavements are renewed, its people hear of it a share at a time instead of all in one frame.
 - Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
   another scene is loaded.
+
+### Vehicles modelled like the real ones
+- The built-in cars (saloon, hatchback, van, small bus) have new bodies: pressed panels with shut lines, cut-out windows
+  with seals, lamps with reflectors behind clear covers, grilles, mirrors, wipers, handles, number plates that differ, a
+  cabin you see through the glass, alloy wheels with brake discs, tyres with tread and raised lettering.
+- Car paint is layered (colour, metal flakes, clear coat), with road dirt on the sills. Traffic has the colours real
+  traffic has: mostly white, black, grey and silver.
+- Dents are smooth, crushed metal folds, its paint cracks down to primer and steel. Side windows burst into crumbs that
+  stay on the road with splinters of lamps and a pool from the radiator; a windscreen crazes and holds. A bumper tears
+  like plastic and bares the beam and the radiator behind it.
+- A car parked on a deck, a ramp or a ferry keeps standing on it when you walk away (it sank in to the ground below).
+- Headlamps throw a real beam: brightest under a sharp edge just below level, faint on the road close by, so the road
+  is lit evenly and a wall ahead shows the edge. Tail, brake and reversing lamps are as bright as real ones.
+- A car nobody drives that is about to hit a wall becomes a soft body first, so it dents. Before, it stopped unmarked.
+- Traffic cars have people at the wheel, seen through the glass.
+- The small bus stands on tyres made for its weight: with a car's they burst by themselves and it sat 7 cm too low.
+- Under every car lies the dark that is there in reality, in the shade too.
+- All cars of a kind share their meshes, in four levels of detail; only a bent car has a mesh of its own.
+  They are made in the background as soon as the first car is in view, and a screenshot waits for them.
+- 12 kinds of aircraft and 18 kinds of ships are modelled again, from the canoe and the cog to the container ship and the
+  airliner; so are carts, wagons, lorries, trailers, fuel tankers, fire engines, ambulances, railway wagons and airport
+  vehicles of every period.
+- The feet of tyres and people standing on a street are no longer hidden by it close by. A car set on a slab stands on it.
 
 ### Old streets closer to the real thing
 - Thatch is a thick, soft coat that rolls over at the eaves and carries a saddle of straw on the ridge; it is straw-coloured
@@ -134,6 +163,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rock faces no longer smear into streaks close up. Snow frays at its edges, lies on ledges and slides off steep walls.
 - Beaches have a dark wet strip along the water.
 - Lava fields are black basalt on every kind of rock.
+- Rivers lie in their own gravel and stones instead of ending in a sharp cut, more and larger ones in the uplands.
+- Sand covers what lies under it: no more dark specks of turf between the ripples of a dune.
 - Ploughed and sown fields have real soil with clods and furrows; pastures are the grass of the land, with blades.
 
 ### Building fronts that look real up close
@@ -448,6 +479,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
   runs up to them. They were a plain block across the road.
 - A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
+- Parking garages are modelled: open decks and ramps with parked cars, brick, concrete, blade or sheet metal screens, gates
+  with barriers and a ticket machine, glazed stair towers, lit signs. They were a plain white block, and so were air-taxi
+  ports, the airport buildings of a small town, stepwells and fountain houses; rail yards had plain bars for tracks and a
+  box for a signal box. A test draws every type of building and whole cities and fails on any plain block.
+- A crossing close to where one street goes on into the next opens the kerbs of both, ports, airports and factories keep off
+  country roads and highways, and the road check no longer reports two roads that merely go on from each other.
 - Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
   stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
@@ -2419,6 +2456,10 @@ in `Cargo.toml` is still 0.1.0.
 - Earlier in this cycle: `setup.bat` and `install.ps1`, `CONTRIBUTING.md`, `.gitattributes`, `.editorconfig`,
   `rust-toolchain.toml`, the first `docs/` folder and examples.
 
+### All of a city's trees
+- Streets, parks and gardens show every tree that was planted there. Only 1,024 trees were drawn at a time, whichever
+  came first, so parks in a big city could stand empty.
+
 ### A steadier picture
 - Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window
   fronts shimmer, also with the camera at rest, and blurred fine detail.
@@ -2432,6 +2473,12 @@ in `Cargo.toml` is still 0.1.0.
 
 See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultra` or `extreme` tree distances;
 `set_settings` refuses the `extreme` preset; `emit` loses object maps; `remove_body` leaves entities behind.
+
+### Fields that stand
+- The fields of towns and villages bear plants instead of a painted sheet: ripe grain with ears, young grain, vegetables
+  and rice in their rows, stubble, and pasture grazed short. They sway in the wind and reach to the far end of the field.
+- The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
+- Winter snow lies in the clearings of a wood and not on the ferns under its trees. It used to be the other way round.
 
 ## 0.1.0
 
