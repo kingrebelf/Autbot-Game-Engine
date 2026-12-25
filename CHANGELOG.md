@@ -2752,6 +2752,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Men's shoulders are as wide as real men's, not swimmers', and heads fit their bodies.
 - A knee no longer slips out between the threads of a skirt in a walk, shirts stay under jackets however an arm is held,
   and no two arms hang alike whatever is worn.
+- Hair, brows, lashes and stubble (and thin leaves) are soft in still pictures, where they were cut out in dots: a still
+  now averages all of its frames alike, and so do the first frames after a jump of the camera.
+- Skin has an uneven film instead of a waxy shine, cropped hair carries no band of light and thins out at the hairline,
+  and the two halves of a face differ by a millimetre or two.
 
 ### Entrance halls behind the glass
 - The ground floor of an office block, tower or hotel shows one long hall instead of a row of bare rooms: a polished

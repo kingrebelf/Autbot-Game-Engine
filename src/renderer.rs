@@ -620,6 +620,8 @@ pub struct Renderer {
     /// Accumulate this many frames for offscreen captures (TAA, AO and exposure converge). AUTBOT_CAPTURE_FRAMES sets it.
     pub capture_frames: u32,
     force_adapt: f32,
+    /// frames in the temporal smoothing's history, since it began anew
+    smoothed: u32,
     // top-down vegetation depth for sky occlusion
     sky_map_view: wgpu::TextureView,
     dummy_depth2d_view: wgpu::TextureView,
@@ -2212,6 +2214,7 @@ impl Renderer {
             scare: Vec::new(),
             capture_frames: std::env::var("AUTBOT_CAPTURE_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(24),
             force_adapt: 0.0,
+            smoothed: 0,
             sky_map_view,
             dummy_depth2d_view,
             sky_center: Vec3::splat(1e9),
@@ -3427,7 +3430,10 @@ impl Renderer {
         globals.prev_view_proj = if valid { self.prev_vp } else { f.main_vp }.to_cols_array_2d();
         globals.cam_delta = [if valid { delta.x } else { 0.0 }, if valid { delta.y } else { 0.0 }, if valid { delta.z } else { 0.0 }, frame as f32];
         globals.jitter = [j[0], j[1], pj[0], pj[1]];
-        globals.light[3] = if valid { 1.0 } else { 0.0 };
+        // (and, over 1, what this frame counts for in the smoothing at least: the first few are averaged evenly, or a
+        // still, two dozen frames, would be mostly its first one, with all the dots that hair and leaves are cut out by)
+        self.smoothed = if valid { (self.smoothed + 1).min(1000) } else { 1 };
+        globals.light[3] = if valid { 1.0 + 1.0 / self.smoothed as f32 } else { 0.0 };
         if !valid {
             globals.light2[3] = 1.0; // snap the exposure after a cut
         }
@@ -4880,6 +4886,7 @@ impl Renderer {
         let view = tex.create_view(&Default::default());
         // Converge the temporal passes on a still frame.
         self.force_adapt = 0.4;
+        self.smoothed = 0;
         if let Some(rt) = self.rt.as_mut() {
             rt.whole = true;
         }
