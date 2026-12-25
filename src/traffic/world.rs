@@ -740,6 +740,14 @@ pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
 
 // ------------------------------------------------------------------ far cars
 
+/// The kinds of car on the roads here (procedural/models.rs `index`).
+pub fn kinds(e: &Engine) -> Vec<usize> {
+    let mut k: Vec<usize> = with_manager(e, |m| m.sim.cars.iter().map(|c| crate::vehicle::procedural::models::index(c.body.name())).collect()).unwrap_or_default();
+    k.sort_unstable();
+    k.dedup();
+    k
+}
+
 /// Draw the cars that have no body (abstract and parked ones) out to `far_draw_radius`: the meshes the cars of a kind
 /// share (procedural/models.rs, by distance), one instance per car, placed from the
 /// traffic simulation's own positions on the ground (decks included), with their paint, headlights and brake

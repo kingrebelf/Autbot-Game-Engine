@@ -17,7 +17,7 @@ const DWELL_S: f64 = 16.0;
 /// How much longer it waits for people on their way to its door.
 const HOLD_S: f64 = 20.0;
 /// How far the door is ahead of the bus's middle.
-const DOOR: f32 = 1.1;
+const DOOR: f32 = 3.0;
 /// Seconds from one stop to the next, all in (measured in the morning rush), and the time wanted between buses: how many
 /// buses a round needs.
 const LEG_S: f32 = 160.0;

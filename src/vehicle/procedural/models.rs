@@ -1,6 +1,7 @@
 //! The meshes the built-in cars are drawn with. A street holds hundreds of cars of a few kinds, so all whole cars of a
 //! kind share one body and one wheel mesh per level of detail, painted per instance. They are made in the background
-//! the first time they are wanted; until one is ready the next simpler (or finer) one stands in.
+//! as soon as the first car is drawn, the near ones first; until one is ready the next simpler (or finer) one stands in.
+//! A screenshot does not make do with that: it waits for them ([`finish`]).
 //!
 //! A car that is bent has a mesh of its own ([`soft`]).
 
@@ -72,6 +73,37 @@ fn made<K: std::hash::Hash + Eq + Clone + Send + 'static, T: Send + Sync + 'stat
 static MESHES: Store<(usize, Part, usize), Mesh> = OnceLock::new();
 static SOFT: Store<(String, usize), Visual> = OnceLock::new();
 
+/// Put a mesh into the store unless someone has, or is at it.
+fn stock(key: (usize, Part, usize)) {
+    let map = MESHES.get_or_init(Default::default);
+    if map.lock().unwrap_or_else(|p| p.into_inner()).contains_key(&key) {
+        return;
+    }
+    let v = Arc::new(mesh(KINDS[key.0], key.1, key.2));
+    map.lock().unwrap_or_else(|p| p.into_inner()).insert(key, Slot::Made(v));
+}
+
+/// Make them all before they are wanted, one after the other in the background. Called with every frame that has cars.
+fn stock_up() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        for part in [Part::Whole, Part::Wheel, Part::Body] {
+            for kind in 0..KINDS.len() {
+                crate::robust::later("car models", move || (0..LEVELS).for_each(|lod| stock((kind, part, lod))));
+            }
+        }
+    });
+}
+
+/// Make what cars of these kinds are drawn with, here and now, on every core: for a picture, which nothing comes after.
+pub fn finish(r: &mut Renderer, kinds: &[usize]) {
+    use rayon::prelude::*;
+    let all = kinds.iter().flat_map(|&k| PARTS.iter().flat_map(move |&p| (0..LEVELS).map(move |l| (k, p, l))));
+    let missing: Vec<_> = all.filter(|&(k, p, l)| !r.ent_meshes.contains_key(&name(k, p, l))).collect();
+    let made: Vec<(_, Mesh)> = missing.into_par_iter().map(|(k, p, l)| (name(k, p, l), mesh(KINDS[k], p, l))).collect();
+    r.add_entity_meshes(&made);
+}
+
 fn make_soft(kind: &str, lod: usize) -> Visual {
     let (l, s) = look(kind);
     skin::soft(&super::def(kind).unwrap_or_default(), &l, &s, skin::COARSE[lod])
@@ -110,6 +142,7 @@ pub struct Shared {
 
 impl Shared {
     pub fn now(r: &Renderer) -> Shared {
+        stock_up();
         let mut have = [[[None; LEVELS]; 3]; KINDS.len()];
         for (k, a) in have.iter_mut().enumerate() {
             for (p, b) in a.iter_mut().enumerate() {

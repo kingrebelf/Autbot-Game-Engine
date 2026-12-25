@@ -337,7 +337,7 @@ pub(crate) fn side_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
-        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("side {i}")).build().expect("side thread pool")
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("side {i}")).start_handler(|_| crate::robust::step_back()).build().expect("side thread pool")
     })
 }
 
@@ -433,7 +433,10 @@ impl Engine {
             // ready long before the first flight reaches an arch)
             static START: std::sync::Once = std::sync::Once::new();
             START.call_once(|| {
-                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| drop(rock_meshes()));
+                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| {
+                    crate::robust::step_back();
+                    drop(rock_meshes())
+                });
             });
         }
         let (r, s) = (settings.planet_radius as f64, settings.seed);
@@ -1265,6 +1268,7 @@ impl Engine {
         self.guarded("building tiers", crate::architect::lod::refresh);
         self.guarded("population", crate::population::arrive);
         self.make_town_meshes();
+        self.guarded("car models", crate::vehicle::world::finish_models);
     }
 
     /// Make the generated meshes that live entities name and the renderer no longer has, all at once (the frame loop
@@ -1947,8 +1951,8 @@ impl Engine {
                     crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
                 }));
                 let Some(mesh) = mesh else { return };
-                if rel.length() > 400_000.0 {
-                    return; // (too far to draw; its light still counts)
+                if e.unseen || rel.length() > 400_000.0 {
+                    return; // (not to be drawn; its light still counts)
                 }
                 let frame = (b2r * kept.axes).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * kept.local;
@@ -1993,6 +1997,9 @@ impl Engine {
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                     lights.push(crate::lights::gpu(l, b2r * wp + center + off, axes, self.time, e.id));
+                }
+                if e.unseen {
+                    continue;
                 }
                 if let Some(sp) = e.mesh.strip_prefix("tree:") {
                     if let Some(ai) = self.archetypes.iter().position(|a| a.species.name == sp) {
@@ -2314,6 +2321,7 @@ impl Engine {
         // (from this far above the ground there is none in reach, and working the tufts out is wasted)
         let above = cam_anchor.y - ground_h;
         let grass_radius = if s.style == "lowpoly" || above > 2.5 * grass_radius { 0.0 } else { grass_radius };
+        let t_ui = crate::perf::Stopwatch::new();
         let mut glyphs = vec![];
         // the game's own widgets, under the engine HUD and in screenshots too
         (self.game_ui.scale, self.game_ui.subtitle_scale) = (self.settings.hud_scale, self.settings.subtitle_scale);
@@ -2341,6 +2349,7 @@ impl Engine {
             // the statistics HUD is off, but a menu or the console must still be seen
             glyphs.extend(self.overlay_glyphs(width, height));
         }
+        self.renderer.perf.cpu("bf interface", t_ui.ms());
         let srgb = self.renderer.out_format.is_srgb();
         let s = &self.settings;
         let cull = crate::culling::CullFrame::new(s, &shadow_plan, casters);

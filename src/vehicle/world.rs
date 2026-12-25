@@ -763,6 +763,25 @@ fn draw_left(e: &mut Engine, b2r: DMat3, center: DVec3, fallen: Vec<(debris::Lef
     }
 }
 
+/// Make the models of the cars that are about, and their drivers, here and now: a picture has no later frame that
+/// would show them instead of their stand-ins.
+pub fn finish_models(e: &mut Engine) {
+    let mut kinds: Vec<usize> = e.vehicles.list.iter().filter(|v| v.fit.is_some()).map(|v| models::index(&v.config)).collect();
+    kinds.extend(crate::traffic::world::kinds(e));
+    kinds.sort_unstable();
+    kinds.dedup();
+    if kinds.is_empty() {
+        return;
+    }
+    models::finish(&mut e.renderer, &kinds);
+    drivers::finish(&mut e.renderer);
+    for v in e.vehicles.list.iter().filter(|v| v.range.is_none() && v.fit.as_ref().is_some_and(|f| models::shows(&v.sim, f.pose(&v.sim).dent))) {
+        for lod in 0..2 {
+            models::soft_now(&v.config, lod);
+        }
+    }
+}
+
 /// Rewrite the parts that moved and add a draw for every vehicle on the body in view.
 pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw>) {
     let fb = e.frame_body;
