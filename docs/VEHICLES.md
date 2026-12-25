@@ -346,6 +346,8 @@ numbers (`src/vehicle/procedural.rs`). The same cars are the traffic.
 edges (`procedural/sheet.rs`, `coach.rs`; the town bus and that of the 1950s in `citybus.rs`, the car and the delivery van of 1930 in `vintage.rs`), a cabin (`fitout.rs`), wheels with tread, lettering and brake discs
 (`rims.rs`). It has a material of its own (id 68, `car_surface` in `shaders/entity.wgsl`): paint with flakes under a
 clear coat, moulded plastic, rubber, chrome, glass, number plates (each car its own), and road dirt.
+Without ray tracing, what a smooth surface mirrors below the horizon is the lit ground and a dark skyline
+(`ground_mirror` in `shaders/lighting.wgsl`), so a flank shows the dark line real paint has.
 
 - **Whole cars share meshes** (`procedural/models.rs`): a body and a wheel per kind in four levels of detail (about
   100,000 triangles up to 13 m, where you see into the cabin, 21,000 up to 34 m, 8,000 up to 85 m, 1,300 beyond),

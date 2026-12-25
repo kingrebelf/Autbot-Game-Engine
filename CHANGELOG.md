@@ -18,6 +18,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snowflakes swirl one by one, large and out of focus close by. Far off, rain and snow drift past in curtains.
 - As before, none of it falls in rooms or under water. Less falls under dense trees.
 
+### Cars that shine like cars
+- Paint, chrome and glass mirror the street below the horizon and a dark skyline along it, with the bright sky above,
+  on every graphics card. Without ray tracing they mirrored sky from below as well, which made paint look like plastic.
+- Panes mirror with both their faces, so a windscreen shows the sky as it should.
+- The cars of today have a lower nose with a clear bonnet edge and a crisp pressed line along the side.
+- Panels keep sharp corners: no dark chips where a boot lid, a lamp and a bumper meet, a clean recess for the plate.
+- Number plates and tyres are lettered in a real plate font.
+
 ### Fog, lamplight in the air, and lightning
 - Fog has banks and wisps that drift through it. The `fog` weather lies some 150 m deep under a half-clear sky: near things
   are clear, the distance is swallowed in layers, the sun is a pale disc and throws no hard shadows.
