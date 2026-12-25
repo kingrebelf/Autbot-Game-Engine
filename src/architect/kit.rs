@@ -369,14 +369,33 @@ pub fn road_material(surface: &str, region: &str) -> Mat {
     match surface {
         // (the tint flag asks the shader for a double yellow line between the two directions)
         "asphalt" | "permeable" => Mat { tint: yellow_centre(region), ..Mat::new(M_ASPHALT, [0.2, 0.2, 0.21]) },
-        "cobbles" | "setts" => Mat::new(M_COBBLE, [0.42, 0.4, 0.38]),
+        "cobbles" => Mat::new(M_COBBLE, [0.44, 0.42, 0.39]).layer(1), // rounded, from the river
+        "setts" => Mat::new(M_COBBLE, [0.42, 0.4, 0.38]),
         "stone_paving" | "paving" => Mat::new(M_PAVING, [0.55, 0.52, 0.47]),
         "composite" => Mat::new(M_CONCRETE, [0.56, 0.56, 0.57]),
-        "concrete" => Mat::new(M_CONCRETE, [0.52, 0.52, 0.5]),
+        // cast in six-metre bays
+        "concrete" => Mat::new(M_PAVING, [0.55, 0.545, 0.52]).layer(2),
         "gravel" => Mat::new(M_DIRT, [0.5, 0.47, 0.42]).layer(1),
         "grass" => Mat::new(M_GRASS, [0.3, 0.42, 0.2]),
         c if c.starts_with("crop:") => Mat::new(M_CROP, [1.0; 3]).layer(c[5..].parse().unwrap_or(0)),
         _ => Mat::new(M_DIRT, if region == "middle_east" || region == "sub_saharan_africa" { [0.62, 0.5, 0.36] } else { [0.47, 0.4, 0.31] }),
+    }
+}
+
+/// What a town's pavements are laid with: concrete cast in squares in the Americas and Oceania, blocks or flags elsewhere,
+/// one kind to a street.
+pub fn pavement_material(region: &str, seed: u64) -> Mat {
+    let pick = crate::noise::hashf(seed as i32, (seed >> 32) as i32, 251);
+    let cast = Mat::new(M_PAVING, [0.58, 0.57, 0.55]).layer(1);
+    let blocks = |c| Mat::new(M_PAVING, c).layer(1 | 4);
+    let flags = |c| Mat::new(M_PAVING, c).layer(1 | 8);
+    match region {
+        "east_asia" | "south_asia" if pick < 0.7 => blocks(if pick < 0.35 { [0.55, 0.53, 0.5] } else { [0.56, 0.46, 0.41] }),
+        "western_europe" if pick < 0.65 => flags([0.56, 0.555, 0.535]),
+        "western_europe" if pick < 0.9 => blocks([0.53, 0.5, 0.47]),
+        "mediterranean" if pick < 0.75 => flags([0.62, 0.59, 0.53]),
+        "middle_east" if pick < 0.6 => blocks([0.62, 0.55, 0.46]),
+        _ => cast,
     }
 }
 
@@ -399,8 +418,8 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     let main = road_material(&s.surface, region);
     let hw = s.width * 0.5;
     let inner = hw - s.sidewalk;
-    let walk = Mat::new(M_PAVING, [0.58, 0.57, 0.55]).layer(1);
-    let curb = Mat::new(M_CURB, [0.62, 0.62, 0.6]);
+    let walk = pavement_material(region, s.seed);
+    let curb = Mat::new(M_CURB, if walk.layer == 1 { [0.62, 0.62, 0.6] } else { [0.56, 0.555, 0.55] });
     let wall = Mat::new(M_CONCRETE, [0.5, 0.49, 0.46]);
     let verge = if main.id == M_DIRT { Mat { layer: main.layer | 2, ..main } } else { Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(if s.sidewalk > 0.2 { 6 } else { 2 }) };
     let origin = Vec3::from(s.origin);
@@ -408,6 +427,9 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     // eight for half-width in eighths of a metre. A byte alone wrapped on roads 16 m across.
     let mm = if main.id == M_ASPHALT {
         Mat { layer: s.lanes.min(15) | (((inner * 8.0).round().clamp(0.0, 255.0) as u32) << 4), ..main }
+    } else if main.id == M_DIRT && s.offsets.last().is_some_and(|o| *o < hw) {
+        // a square or a yard, not a road (its width reaches past its last column): no ruts
+        Mat { layer: main.layer | 4, ..main }
     } else {
         main
     };
@@ -458,6 +480,7 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
             } else {
                 mm
             };
+            let first = k.m.vertices.len();
             // the cross product of the diagonals: robust for quads that are not quite flat
             let n = (p[2] - p[0]).cross(p[3] - p[1]).normalize_or(Vec3::Y);
             let n = if n.y < 0.0 { -n } else { n };
@@ -492,6 +515,13 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
                 k.quad_uv_cols(p, uv, n, &m, e.map(|r| Vec3::new(r, g, 0.0)));
             } else {
                 k.quad_uv(p, uv, n, &m, [1.0; 4]);
+            }
+            if m.id == M_ASPHALT {
+                // what the shader is told in the alpha: a yellow centre (1), a kerb along both edges (2), in thirds
+                let kind = m.tint as u32 + if s.sidewalk > 0.2 && !junction { 2 } else { 0 };
+                for v in &mut k.m.vertices[first..] {
+                    v.color = v.color & 0x00ff_ffff | (kind * 85) << 24;
+                }
             }
         }
     }
