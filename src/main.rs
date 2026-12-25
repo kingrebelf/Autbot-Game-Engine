@@ -52,6 +52,7 @@ mod procgen;
 mod stamp_grid;
 mod shape;
 mod renderer;
+mod scans;
 mod scene;
 mod sceneedit;
 mod script;
