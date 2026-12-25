@@ -2780,7 +2780,7 @@ fn sign_band(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: [f32; 2], out: f32,
     let board = Mat::new(M_PAINT, r.pick(&[[0.12, 0.22, 0.17], [0.13, 0.17, 0.28], [0.4, 0.1, 0.1], [0.1, 0.1, 0.11], [0.55, 0.42, 0.2], [0.18, 0.32, 0.36], [0.85, 0.83, 0.77]]));
     slab(k, f, u, y, [0.0, out], &board);
     // the name is hung on it as an entity of its own (signs.rs)
-    k.signs.push(crate::architect::signs::SignSpot { at: f.at((u[0] + u[1]) * 0.5, (y[0] + y[1]) * 0.5, out), n: f.n, w: u[1] - u[0], h: y[1] - y[0] });
+    k.signs.push(crate::architect::signs::SignSpot::flat(f.at((u[0] + u[1]) * 0.5, (y[0] + y[1]) * 0.5, out), f.n, u[1] - u[0], y[1] - y[0]));
 }
 
 /// A canvas awning in stripes, sloping out over the pavement.
@@ -4306,6 +4306,10 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
                 ops.push(Op { hood: 9, ..Op::new(K::Strip, (a + b) * 0.5, b - a, 0.15, h - 0.5) });
             }
             wall(k, st, f, *len, 0.0, h, &ops, col);
+            if s.category == "commercial" && matches!(st.age, Age::Modern | Age::Future) && s.seed % 10 < 7 {
+                let sides = [[0.3, door_u - dw * 0.5 - 0.3], [door_u + dw * 0.5 + 0.3, len - 0.3]];
+                let_shops(k, s, f, sides, h, set);
+            }
         } else {
             let n = (len / 7.0).round().max(1.0) as usize;
             let bw = len / n as f32;
@@ -4336,10 +4340,66 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
             _ => lathe(k, f.at(u, 0.0, -0.45), &[(0.36, 0.0), (0.36, h)], 12, 0.0, true, false, &m),
         }
     }
-    canopy(k, &f, [w * 0.5 - 3.0f32.min(w * 0.3), w * 0.5 + 3.0f32.min(w * 0.3)], (h - 0.7).min(3.4), 1.5, 0.22, 0, &Mat::new(M_METAL, [0.3, 0.31, 0.33]));
+    let (cw, cy) = (3.0f32.min(w * 0.3), (h - 0.7).min(3.4));
+    if st.sign.is_empty() && s.category == "commercial" {
+        // the name of the house along the front edge of the canopy
+        let (u, y) = ([w * 0.5 - cw, w * 0.5 + cw], [cy - 0.06, cy + 0.36]);
+        slab(k, &f, u, y, [1.45, 1.5], &Mat::new(M_METAL, [0.3, 0.31, 0.33]));
+        k.signs.push(crate::architect::signs::SignSpot::flat(f.at(w * 0.5, (y[0] + y[1]) * 0.5, 1.5), f.n, u[1] - u[0], y[1] - y[0]));
+    }
+    canopy(k, &f, [w * 0.5 - cw, w * 0.5 + cw], cy, 1.5, 0.22, 0, &Mat::new(M_METAL, [0.3, 0.31, 0.33]));
     let mut es = st.clone();
     es.party = false;
     entrance(k, &es, s, z[0]);
+}
+
+/// Shops let on the ground floor of an office block or tower, in the glazing either side of its lobby door: piers,
+/// a riser and a board for the name of each, some with an awning, some with a sign over the pavement.
+/// `set` = how far the glazing stands behind the upper wall.
+fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, sides: [[f32; 2]; 2], h: f32, set: f32) {
+    // (a chance of its own: the storeys above must come out as they did)
+    let r = &mut R(s.seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) | 1);
+    let mut unit = 0;
+    for [a, b] in sides {
+        if b - a < 3.2 {
+            continue;
+        }
+        let n = ((b - a) / 6.5).round().max(1.0) as usize;
+        let w = (b - a) / n as f32;
+        for i in 0..n {
+            unit += 1;
+            let (p, q) = (a + i as f32 * w, a + (i + 1) as f32 * w);
+            let fm = r.pick(&[
+                Mat::new(M_METAL, [0.16, 0.17, 0.18]),
+                Mat::new(M_METAL, [0.62, 0.63, 0.64]),
+                Mat::new(M_PAINT, [0.12, 0.2, 0.17]),
+                Mat::new(M_PAINT, [0.14, 0.17, 0.26]),
+                Mat::new(M_PAINT, [0.33, 0.12, 0.11]),
+                Mat::new(M_PAINT, [0.82, 0.8, 0.75]),
+                Mat::new(M_WOOD, [0.45, 0.31, 0.2]),
+            ]);
+            for (x0, x1) in [(p, p + 0.16), (q - 0.16, q)] {
+                slab(k, f, [x0, x1], [0.0, h - 0.32], [0.0, 0.1], &fm);
+            }
+            slab(k, f, [p + 0.16, q - 0.16], [0.0, 0.42], [0.0, 0.06], &fm);
+            let y = [h - 1.0, h - 0.36];
+            slab(k, f, [p + 0.16, q - 0.16], y, [0.0, 0.12], &fm);
+            // the shop's own door, at one end
+            let d = if r.chance(0.5) { p + 0.3 } else { q - 1.35 };
+            frame(k, f, [d, d + 1.05], [0.02, 2.2f32.min(y[0])], 0.07, [0.06, 0.11], &fm);
+            bar(k, f, [d + 0.12, d + 0.15], [0.85, 1.35], [0.11, 0.15], &Mat::new(M_METAL, [0.7, 0.71, 0.72]));
+            let spot = |at: Vec3, w: f32, h: f32, blade: bool| crate::architect::signs::SignSpot { at, n: f.n, w, h, unit, blade };
+            k.signs.push(spot(f.at((p + q) * 0.5, (y[0] + y[1]) * 0.5, 0.12), q - p - 0.4, y[1] - y[0], false));
+            if r.chance(0.3) {
+                let c = Mat::new(M_PAINT, r.pick(&[[0.5, 0.13, 0.12], [0.13, 0.3, 0.22], [0.15, 0.22, 0.38], [0.24, 0.24, 0.25], [0.62, 0.5, 0.3]]));
+                awning(k, f, [p + 0.2, q - 0.2], y[0], (y[0] - 2.1).clamp(0.4, 1.0) * 1.3, &c, &c);
+            }
+            if r.chance(0.55) {
+                let (w, h1) = r.pick(&[(0.8, 0.8), (0.65, 1.6), (0.75, 1.1), (0.9, 0.9)]);
+                k.signs.push(spot(f.at(if unit % 2 == 0 { p + 0.4 } else { q - 0.4 }, (h - 0.5 + h1 * 0.5).max(2.7 + h1 * 0.5), set), w, h1, true));
+            }
+        }
+    }
 }
 
 /// An office block of three to a dozen storeys: ribbon windows, a precast grid, brick piers or curtain walling.
@@ -9098,7 +9158,7 @@ fn stall_shop(k: &mut Kb, c: &Cx, r: &mut R) {
     let c1 = Mat::new(M_PAINT, r.pick(&[[0.6, 0.2, 0.15], [0.2, 0.35, 0.45], [0.7, 0.55, 0.25]]));
     // the name is painted on the wall over the awning
     if c.body > oh + 0.62 {
-        k.signs.push(crate::architect::signs::SignSpot { at: f.at(c.w * 0.5, oh + 0.36, 0.0), n: f.n, w: ow, h: 0.4 });
+        k.signs.push(crate::architect::signs::SignSpot::flat(f.at(c.w * 0.5, oh + 0.36, 0.0), f.n, ow, 0.4));
     }
     awning(k, &f, [0.25, c.w - 0.25], oh + 0.1, 1.0, &c1, &Mat::new(M_PAINT, [0.86, 0.8, 0.66]));
     steps(k, &st, &f, c.w * 0.5, 1.0, 0.03, st.door_drop);

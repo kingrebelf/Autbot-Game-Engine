@@ -2327,46 +2327,115 @@ fn goods_colour(c: vec2f) -> vec3f {
     return mix(box_, hue * hue * (0.18 + 0.35 * b) + 0.05, 0.12 + 0.5 * step(0.74, h1(c, 258u)));
 }
 
+// How far across a limb from `a` to `b` (radius `ra` to `rb`) the point is: under 1 inside it, and its sign the side.
+fn limb(p: vec2f, a: vec2f, b: vec2f, ra: f32, rb: f32) -> vec2f {
+    let ab = b - a;
+    let t = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
+    let q = p - a - ab * t;
+    let r = mix(ra, rb, t);
+    return vec2f(length(q) / r, r);
+}
+
 // A dressed figure in a shop window, `x` from its middle and `y` over the stage, in metres: colour, and how much of
-// the pixel it covers.
-fn mannequin(x: f32, y: f32, k: vec2f, soft: f32) -> vec4f {
+// the pixel it covers. Shop dummies as they are: white, grey or black, many without a head, the weight on one leg,
+// one arm bent, in a coat, a jacket over a shirt, a dress or a jumper.
+fn mannequin(x_: f32, y: f32, k: vec2f, soft: f32) -> vec4f {
     let kind = h1(k, 261u);
-    let a = abs(x);
-    // the outline by height: legs, skirt or coat, waist, shoulders, neck, head
-    let hem = select(select(0.92, 0.42, kind > 0.45), 0.62, kind > 0.75);
-    let flare = select(0.155, 0.23, kind > 0.45);
-    var w = 0.0;
-    var cloth = 1.0;
-    if (y < hem) {
-        w = 0.058 + 0.022 * smoothstep(0.1, 0.9, y);
-        cloth = step(0.06, y) * step(kind, 0.45); // trousers, or bare legs of pale plastic
-    } else if (y < 1.08) {
-        w = mix(flare, 0.135, smoothstep(hem, 1.08, y));
-    } else if (y < 1.40) {
-        w = mix(0.135, 0.205, smoothstep(1.08, 1.36, y));
-    } else if (y < 1.47) {
-        w = mix(0.205, 0.06, smoothstep(1.40, 1.47, y));
-    } else if (y < 1.53) {
-        w = 0.045;
-        cloth = 0.0;
-    } else {
-        let h = (y - 1.645) / 0.125;
-        w = 0.082 * sqrt(max(1.0 - h * h, 0.0));
-        cloth = 0.0;
+    let flip = select(-1.0, 1.0, h1(k, 275u) > 0.5);
+    let turn = 0.25 * flip; // the light falls from the window's side of the figure
+    let dress = kind > 0.62;
+    let coat = kind < 0.26;
+    let headless = h1(k, 276u) > 0.42;
+    // the hips stand over the leg that carries, the shoulders lean back the other way
+    let sway = flip * (0.028 * smoothstep(0.0, 0.95, y) - 0.036 * smoothstep(1.0, 1.42, y));
+    let x = x_ - sway;
+    let body_c = mix(vec3f(0.60, 0.58, 0.55), vec3f(0.045, 0.045, 0.05), step(0.72, h1(k, 277u)));
+    let tone = h1(k, 262u);
+    let top = mix(goods_colour(k + 3.0), vec3f(dot(goods_colour(k + 3.0), vec3f(0.3333))), 0.45) * 0.75;
+    let low = mix(vec3f(0.035, 0.045, 0.075), vec3f(0.23, 0.20, 0.15), step(0.6, tone));
+    let shirt = mix(vec3f(0.62, 0.61, 0.58), vec3f(0.10, 0.12, 0.17), step(0.65, h1(k, 278u)));
+    var c = vec3f(0.0);
+    var cover = 0.0;
+    let p = vec2f(x, y);
+    // legs: one straight, one with the knee let go
+    let hem = select(select(0.90, 0.52 + 0.3 * tone, dress), 0.62, coat);
+    for (var s = -1.0; s < 2.0; s += 2.0) {
+        let loose = s * flip > 0.0;
+        let foot = vec2f(s * select(0.085, 0.135, loose), 0.05);
+        let knee = vec2f(s * select(0.082, 0.125, loose), 0.48);
+        let hip = vec2f(s * 0.078, 0.90);
+        let shin = limb(p, foot, knee, select(0.062, 0.034, dress), select(0.066, 0.050, dress));
+        let thigh = limb(p, knee, hip, select(0.068, 0.050, dress), select(0.086, 0.075, dress));
+        let l = select(thigh, shin, shin.x < thigh.x);
+        let in_ = 1.0 - smoothstep(1.0 - soft / l.y, 1.0 + soft / l.y, l.x);
+        if (in_ > cover && y > 0.0) {
+            let across = clamp((x - mix(foot.x, hip.x, y / 0.9)) / l.y, -1.0, 1.0);
+            let shade = 0.34 + 0.66 * max(dot(vec2f(across, sqrt(max(1.0 - across * across, 0.0))), vec2f(turn, 0.97)), 0.0);
+            let shoe = y < 0.10 && !dress;
+            c = select(select(low, body_c, dress), vec3f(0.05, 0.035, 0.028), shoe) * shade * (1.0 - 0.18 * select(sin(y * 46.0 + 5.0 * across) * smoothstep(0.35, 0.0, y), 0.0, dress));
+            cover = in_;
+        }
     }
-    let off = select(a, abs(a - 0.085), y < hem);
-    let cover = (1.0 - smoothstep(w - soft, w + soft, off)) * step(0.0, y) * step(y, 1.77);
-    // arms hang a little away from the body
-    let arm_x = mix(0.222, 0.182, smoothstep(0.85, 1.36, y));
-    let arm = (1.0 - smoothstep(0.034 - soft, 0.034 + soft, abs(a - arm_x))) * step(0.80, y) * step(y, 1.40);
-    let top = goods_colour(k + 3.0) * 0.8;
-    let low = mix(vec3f(0.05, 0.055, 0.075), vec3f(0.24, 0.21, 0.17), h1(k, 262u));
-    let garment = select(top, select(low, top, kind > 0.45), y < 0.98);
-    var c = mix(vec3f(0.55, 0.52, 0.48), garment, max(cloth, step(cover, 0.5) * step(0.95, y)));
-    // round, with folds
-    c *= 0.50 + 0.55 * sqrt(max(1.0 - pow(min(off / max(w, 0.01), 1.0), 2.0), 0.0));
-    c *= 1.0 - 0.10 * cloth * sin(x * 23.0 + 1.2 * sin(y * 3.1 + kind * 20.0) + kind * 9.0) * (1.0 - smoothstep(0.5, 1.3, y));
-    return vec4f(c, max(cover, arm));
+    // the trunk by height: skirt or coat, waist, chest, slope of the shoulders, neck
+    var w = 0.0;
+    if (y >= hem && y < 1.06) {
+        w = mix(select(select(0.150, 0.215, dress), 0.195, coat), select(0.140, 0.118, dress), smoothstep(hem, 1.06, y));
+    } else if (y >= 1.06 && y < 1.34) {
+        w = mix(select(0.140, 0.118, dress), select(0.182, 0.160, dress), smoothstep(1.06, 1.30, y));
+    } else if (y >= 1.34 && y < 1.50) {
+        w = mix(select(0.182, 0.160, dress), 0.052, pow(smoothstep(1.34, 1.49, y), 1.6));
+    } else if (y >= 1.50 && y < select(1.58, 1.535, headless)) {
+        w = 0.047;
+    }
+    if (w > 0.0) {
+        let in_ = 1.0 - smoothstep(w - soft, w + soft, abs(x));
+        if (in_ > 0.0) {
+            let u = clamp(x / w, -1.0, 1.0);
+            var g = select(top, body_c, y > 1.475);
+            if (!dress && kind < 0.46 && y < 1.475) {
+                // an open jacket or coat: lapels, and a shirt in the gap that narrows towards the button
+                let gap = 0.075 * smoothstep(1.08, 1.45, y) + 0.010 + 0.05 * smoothstep(1.0, 0.6, y);
+                g = select(g, shirt, abs(x) < gap && y > hem + 0.04);
+                g *= 1.0 - 0.35 * step(abs(abs(x) - gap - 0.03 * smoothstep(1.15, 1.32, y) * smoothstep(1.46, 1.36, y)), 0.006);
+            } else if (dress && abs(y - 1.06) < 0.018) {
+                g *= 0.35; // a belt
+            } else if (!dress && y > 0.98 && y < 1.02) {
+                g *= 0.7; // the welt of a jumper
+            }
+            if (!dress && !coat && y < 0.96) { g = low; }
+            let folds = sin(x * 58.0 + 1.6 * sin(y * 4.0 + kind * 20.0) + kind * 9.0) * select(0.07, 0.22, dress || coat) * smoothstep(1.1, 0.75, y) + 0.09 * sin(y * 34.0 + 9.0 * u + kind * 30.0) * smoothstep(1.25, 1.08, y) * smoothstep(0.95, 1.05, y);
+            let shade = 0.30 + 0.70 * max(dot(vec2f(u, sqrt(max(1.0 - u * u, 0.0))), vec2f(turn, 0.97)), 0.0);
+            c = mix(c, g * shade * (1.0 + folds), in_);
+            cover = max(cover, in_);
+        }
+    }
+    // arms: one down, one bent with the hand on the hip or held before the body
+    for (var s = -1.0; s < 2.0; s += 2.0) {
+        let bent = s * flip < 0.0 && h1(k, 279u) > 0.3;
+        let sh = vec2f(s * select(0.172, 0.150, dress), 1.37);
+        let elbow = vec2f(s * select(0.215, 0.275, bent), 1.10);
+        let hand = select(vec2f(s * 0.222, 0.84), vec2f(s * 0.150, 1.00), bent);
+        let up = limb(p, sh, elbow, 0.048, 0.040);
+        let fore = limb(p, elbow, hand, 0.039, 0.026);
+        let l = select(up, fore, fore.x < up.x);
+        let in_ = 1.0 - smoothstep(1.0 - soft / l.y, 1.0 + soft / l.y, l.x);
+        if (in_ > 0.0) {
+            let bare = distance(p, hand) < 0.075 || (dress && y < 1.25);
+            let shade = 0.38 + 0.62 * sqrt(max(1.0 - l.x * l.x, 0.0));
+            c = mix(c, select(top, body_c, bare) * shade * 0.92, in_);
+            cover = max(cover, in_);
+        }
+    }
+    if (!headless) {
+        // an egg with the hint of a face, no features
+        let q = vec2f(x / 0.076, (y - 1.665) / 0.112);
+        let e = length(vec2f(q.x * (1.0 + 0.16 * smoothstep(0.2, -1.0, q.y)), q.y));
+        let in_ = 1.0 - smoothstep(1.0 - soft / 0.08, 1.0 + soft / 0.08, e);
+        let shade = 0.32 + 0.68 * max(dot(vec3f(q, sqrt(max(1.0 - dot(q, q), 0.0))), normalize(vec3f(turn, 0.45, 0.85))), 0.0);
+        c = mix(c, body_c * shade * (1.0 - 0.22 * exp(-40.0 * (q.y - 0.12) * (q.y - 0.12)) * step(abs(q.x), 0.75)), in_);
+        cover = max(cover, in_);
+    }
+    return vec4f(c, cover * step(0.0, y));
 }
 
 // A window: returns the light from the room behind the glass (interior mapping in the window's own frame:
@@ -2536,6 +2605,8 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
                         c2 *= 1.0 - 0.5 * smoothstep(0.30, 0.46, x);
                     }
                     c2 = mix(c2, vec3f(0.42, 0.39, 0.34), step(pitch - 0.03, fy_));
+                    // the board above throws its shadow on what stands under it
+                    c2 *= 1.0 - 0.45 * smoothstep(pitch * 0.55, pitch, fy_);
                     // (rows melt into one tone before they are finer than a pixel)
                     c2 = mix(c2, vec3f(0.17, 0.15, 0.13), smoothstep(0.05, 0.14, blur));
                     c2 = mix(c2, vec3f(0.42, 0.39, 0.34), step(abs(fract(qx / 1.24) - 0.5), 0.016));

@@ -23,6 +23,17 @@ pub struct SignSpot {
     pub n: Vec3,
     pub w: f32,
     pub h: f32,
+    /// 0 = the building's own name; 1, 2... = the shops let on its ground floor, each a business of its own.
+    pub unit: u8,
+    /// A board that stands out from the wall over the pavement: `at` is on the wall, `w` how far it reaches.
+    pub blade: bool,
+}
+
+impl SignSpot {
+    /// A board flat on the wall for the building's own name.
+    pub fn flat(at: Vec3, n: Vec3, w: f32, h: f32) -> SignSpot {
+        SignSpot { at, n, w, h, unit: 0, blade: false }
+    }
 }
 
 /// One sign, as it is kept with its entity (`data.kit.sign`).
@@ -32,6 +43,9 @@ pub struct SignSpec {
     pub text: String,
     /// A picture of the trade (`emblem`): hangs from a bracket across the street front.
     pub hang: String,
+    /// Stands out from the wall, `w` wide and `h` high, with `text` on both sides.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub blade: bool,
     pub w: f32,
     pub h: f32,
     pub year: i32,
@@ -47,6 +61,8 @@ const THICK: f32 = 0.05;
 /// How far a hanging sign reaches out from its wall, and how high bracket and board are together.
 const REACH: f32 = 0.95;
 const DROP: f32 = 0.95;
+/// Thickness of a projecting sign with its letters.
+const BLADE: f32 = 0.2;
 
 impl SignSpec {
     pub fn key(&self) -> String {
@@ -54,6 +70,9 @@ impl SignSpec {
     }
     /// The box it fills: across, up, out of the wall.
     pub fn size(&self) -> Vec3 {
+        if self.blade {
+            return Vec3::new(BLADE, self.h, self.w);
+        }
         if self.hang.is_empty() { Vec3::new(self.w, self.h, THICK * 2.0) } else { Vec3::new(0.12, DROP, REACH) }
     }
 }
@@ -86,6 +105,10 @@ fn build(s: &SignSpec) -> Mesh {
         hanging(&mut k, s);
         return k.m;
     }
+    if s.blade {
+        blade(&mut k, s);
+        return k.m;
+    }
     let old = s.year <= 900;
     let board = Mat::new(if old { M_PLASTER } else if s.year < 1700 { M_TIMBER } else { M_PAINT }, s.board);
     let h2 = s.h * 0.5;
@@ -100,11 +123,51 @@ fn build(s: &SignSpec) -> Mesh {
     }
     // cut-out letters from about 1870, lit by themselves from the neon age on
     let raised = if s.year > 1870 { 0.035 } else { 0.0 };
-    let ink = if s.year >= 1925 && s.style != "official" && luma(s.ink) > 0.3 { Mat::new(M_GLOW, s.ink).layer(64 + 14) } else { Mat::new(M_PAINT, s.ink) };
+    let ink = ink_of(s);
     let face = lettering::face_for(s.year, &s.region, &s.style, s.seed);
     let size = s.h * 0.56;
     lettering::write(&mut k, Vec3::new(0.0, -size * 0.36, 0.0), Vec3::X, Vec3::Y, &Text::new(&s.text, face, size).fit(s.w * 0.9).raised(raised), &ink);
     k.m
+}
+
+/// What the letters are made of: they light up by themselves from the neon age on.
+fn ink_of(s: &SignSpec) -> Mat {
+    if s.year >= 1925 && s.style != "official" && luma(s.ink) > 0.3 { Mat::new(M_GLOW, s.ink).layer(64 + 14) } else { Mat::new(M_PAINT, s.ink) }
+}
+
+/// A box on two brackets, the wall at -Z, the text on both sides: up the board if it is tall, across if it is not.
+fn blade(k: &mut Kb, s: &SignSpec) {
+    let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+    let steel = Mat::new(M_METAL, [0.3, 0.31, 0.33]);
+    let (gap, t) = (0.12, BLADE * 0.5 - 0.03);
+    let (hw, hh) = ((s.w - gap) * 0.5, s.h * 0.5);
+    let c = Vec3::Z * gap * 0.5;
+    for y in [-0.6f32, 0.6] {
+        k.obox(Vec3::new(0.0, y * hh, -s.w * 0.5 + gap * 0.5), axes, Vec3::new(0.02, 0.02, gap * 0.5), &steel);
+    }
+    k.obox(c, axes, Vec3::new(t, hh, hw), &Mat::new(M_PAINT, s.board));
+    for y in [-1.0f32, 1.0] {
+        k.obox(c + Vec3::Y * y * (hh - 0.015), axes, Vec3::new(t + 0.01, 0.015, hw), &steel);
+    }
+    for z in [-1.0f32, 1.0] {
+        k.obox(c + Vec3::Z * z * (hw - 0.015), axes, Vec3::new(t + 0.01, hh, 0.015), &steel);
+    }
+    let face = lettering::face_for(s.year, &s.region, &s.style, s.seed);
+    let ink = ink_of(s);
+    for side in [-1.0f32, 1.0] {
+        let right = Vec3::NEG_Z * side;
+        let o = c + Vec3::X * side * t;
+        if s.h > s.w * 1.5 {
+            // the line runs up the board, its foot towards the reader's right
+            let size = hw * 1.1;
+            lettering::write(k, o + right * size * 0.36, Vec3::Y, -right, &Text::new(&s.text, face, size).fit(s.h * 0.86).raised(0.02), &ink);
+        } else {
+            // the first letter large, the whole name under it
+            let first: String = s.text.trim_start_matches("The ").chars().take(1).collect();
+            lettering::write(k, o - Vec3::Y * hh * 0.18, right, Vec3::Y, &Text::new(&first, face, hh * 0.8).fit(hw * 1.5).raised(0.02), &ink);
+            lettering::write(k, o - Vec3::Y * hh * 0.62, right, Vec3::Y, &Text::new(&s.text, face, hh * 0.26).fit(hw * 1.7).raised(0.02), &ink);
+        }
+    }
 }
 
 /// A board on an iron bracket, the wall at -Z, a picture on both sides.
@@ -336,6 +399,18 @@ fn emblem_of(trade: &str) -> &'static str {
     }
 }
 
+/// Who rents the shops under offices: trades of a modern street, the common ones more than once.
+const LETS: [&str; 18] = ["cafe", "pharmacy", "bakery", "barber", "newsagent", "takeaway", "bookshop", "jeweller", "clothier", "grocer", "shoe_shop", "homeware", "cafe", "takeaway", "clothier", "wine_shop", "florist", "bank"];
+
+/// The business in shop `unit` of a building and the kind of lettering that suits it.
+fn tenant(b: &Site, unit: u8, year: i32, town: &str, site: &str) -> (Name, &'static str, u64) {
+    let seed = b.seed ^ (unit as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    // (neighbours do not deal in the same thing)
+    let kind = LETS[(b.seed as usize % LETS.len() + unit as usize * 5) % LETS.len()];
+    let style = if matches!(kind, "cafe" | "takeaway") { "cafe" } else { "shop" };
+    (names::company(kind, seed, &Place::new(&b.region, year, town).at(&format!("{site}#{unit}"))), style, seed)
+}
+
 /// What a building is called after: its shop's trade, else what it is. None for homes and farms.
 fn kind_of(b: &Site) -> Option<(&str, &'static str)> {
     // (a station or a museum with a shop in it keeps its own name)
@@ -384,23 +459,37 @@ pub fn names_of(plan: &SettlementPlan, name: &str) -> BTreeMap<usize, Name> {
 }
 
 /// The signs of one building: what, where (in the building's frame) and which way it faces.
-fn signs(b: &Site, n: &Name, year: i32, spots: &[SignSpot]) -> Vec<(SignSpec, Vec3, Vec3)> {
+fn signs(b: &Site, n: &Name, year: i32, town: &str, site: &str, all: &[SignSpot]) -> Vec<(SignSpec, Vec3, Vec3)> {
     let Some((kind, style)) = kind_of(b) else { return vec![] };
     let (board, ink) = colours(n, year, b.seed);
     let base = SignSpec { year, region: b.region.clone(), style: style.into(), board, ink, seed: b.seed, ..Default::default() };
     let mut out = vec![];
+    let round = |x: f32| (x * 20.0).round() / 20.0;
+    for s in all.iter().filter(|s| s.unit > 0) {
+        let (n, style, seed) = tenant(b, s.unit, year, town, site);
+        let (board, ink) = colours(&n, year, seed);
+        let spec = SignSpec { text: n.name, blade: s.blade, w: round(s.w), h: round(s.h), style: style.into(), board, ink, seed, ..base.clone() };
+        out.push((spec, s.at + s.n * if s.blade { s.w * 0.5 } else { THICK - 0.03 }, s.n));
+    }
+    let spots: Vec<SignSpot> = all.iter().copied().filter(|s| s.unit == 0).collect();
     let front = Vec3::new(0.0, 3.0, -b.size[1] * 0.5);
     let main = (0..spots.len()).min_by(|i, j| spots[*i].at.distance(front).total_cmp(&spots[*j].at.distance(front)));
     for (i, s) in spots.iter().enumerate() {
         // the name over the door, the trade over the other windows
         let text = if Some(i) == main || spots.len() == 2 { &n.name } else { &n.trade };
-        let spec = SignSpec { text: text.clone(), w: (s.w * 20.0).round() / 20.0, h: (s.h * 20.0).round() / 20.0, ..base.clone() };
+        let spec = SignSpec { text: text.clone(), w: round(s.w), h: round(s.h), ..base.clone() };
         out.push((spec, s.at + s.n * (THICK - 0.03), s.n));
     }
     let homely = matches!(style, "cafe" | "shop") && b.floors <= 5;
     let host = matches!(kind, "pub" | "tavern" | "inn");
     let hangs = homely && match year { ..=900 => false, 901..=1700 => true, 1701..=1920 => host || spots.is_empty() || b.seed % 3 == 0, _ => host };
-    if hangs {
+    // from about 1920 a lit box over the pavement, read from down the street
+    if let Some(i) = main.filter(|_| year > 1920 && homely && b.floors >= 2 && b.seed % 5 < 3) {
+        let s = &spots[i];
+        let (w, h) = [(0.7, 0.7), (0.6, 1.5), (0.8, 0.8)][b.seed as usize % 3];
+        let u = Vec3::Y.cross(s.n) * (s.w * 0.5 + 0.1);
+        out.push((SignSpec { text: n.name.clone(), blade: true, w, h, ..base.clone() }, s.at + u + Vec3::Y * (s.h * 0.5 + 0.25 + h * 0.5) + s.n * (w * 0.5 - 0.06), s.n));
+    } else if hangs {
         // beside the door, or on the pier at the end of the shop front above its name
         let (x, y) = match main {
             Some(i) => (spots[i].at.x + spots[i].w * 0.5 + 0.18, spots[i].at.y + spots[i].h * 0.5 + 0.25 + DROP * 0.5),
@@ -418,6 +507,7 @@ fn signs(b: &Site, n: &Name, year: i32, spots: &[SignSpot]) -> Vec<(SignSpec, Ve
 
 /// Hang the signs of a town.
 pub(super) fn draw_signs(pt: &mut Painter, plan: &SettlementPlan, name: &str) {
+    let town = town_of(plan, name);
     // the same model has its boards in the same places
     let mut known: BTreeMap<String, Vec<SignSpot>> = BTreeMap::new();
     for (b, n) in names_of(plan, name).into_iter().filter_map(|(id, n)| Some((plan.buildings.iter().find(|b| b.id == id)?, n))) {
@@ -425,7 +515,7 @@ pub(super) fn draw_signs(pt: &mut Painter, plan: &SettlementPlan, name: &str) {
         let spots = known.entry(spec.key()).or_insert_with(|| kit::sign_spots(&spec)).clone();
         let turn = Quat::from_rotation_y(b.angle_deg.to_radians());
         let o = Vec3::new(b.obb.c.x, b.floor_y, b.obb.c.y);
-        for (s, at, n_dir) in signs(b, &n, plan.year, &spots) {
+        for (s, at, n_dir) in signs(b, &n, plan.year, &town, &format!("{name}/{}", b.id), &spots) {
             let yaw = n_dir.x.atan2(n_dir.z).to_degrees() + b.angle_deg;
             let data = json!({"sign": n.name, "trade": n.trade, "site": b.id, "kit": {"sign": s}});
             let (key, size) = (s.key(), s.size());
@@ -463,7 +553,7 @@ mod tests {
             said.dedup();
             assert!(said.len() * 20 >= all * 19, "{era}: {} names for {all} places", said.len());
             for b in plan.buildings.iter().filter(|b| names.contains_key(&b.id)) {
-                for (s, at, _) in signs(b, &names[&b.id], plan.year, &kit::sign_spots(&kit_spec(b))) {
+                for (s, at, _) in signs(b, &names[&b.id], plan.year, "Dorn", "", &kit::sign_spots(&kit_spec(b))) {
                     assert!(at.is_finite() && s.w > 0.0 || !s.hang.is_empty(), "{s:?}");
                 }
             }
@@ -479,6 +569,9 @@ mod tests {
             for v in &m.vertices {
                 assert!(v.pos.iter().all(|x| x.abs() <= 0.51), "{year} {hang}: {:?}", v.pos);
             }
+            let up = SignSpec { hang: String::new(), blade: true, w: 0.6, h: if year > 1960 { 1.5 } else { 0.7 }, ..s.clone() };
+            let m = sign_unit(&up);
+            assert!(m.vertices.iter().all(|v| v.pos.iter().all(|x| x.abs() <= 0.51)), "{year}: a sign on brackets");
             // (as an entity keeps it: other kits have keys of their own there)
             assert_eq!(kit::from_data(&json!({"kit": {"sign": s}})).unwrap().indices.len(), m.indices.len());
         }
