@@ -1,0 +1,122 @@
+//! The people at the wheel of traffic cars. A dozen of the character generator's crowd bodies are posed once in its
+//! `drive` clip and frozen into meshes that all cars share: behind the glass, a few metres off, nobody sees that they
+//! hold still, and they cost one instance each instead of a skeleton.
+
+use super::coach::Coach;
+use super::{fitout, look, skin, KINDS};
+use crate::renderer::{EntGpu, EntityDraw, MeshRange, Renderer};
+use crate::treegen::Mesh;
+use glam::{Mat4, Vec3};
+use std::sync::{Mutex, OnceLock};
+
+/// How many different ones there are.
+pub const PEOPLE: usize = 12;
+
+enum Seat {
+    Empty,
+    Making,
+    Ready(Mesh),
+    /// on the graphics card, or it could not be made
+    Done,
+}
+
+fn seats() -> &'static Mutex<Vec<Seat>> {
+    static S: OnceLock<Mutex<Vec<Seat>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new((0..PEOPLE).map(|_| Seat::Empty).collect()))
+}
+
+/// Someone sitting at a wheel, in the car frame (right, up, back) with the hips at the origin.
+pub fn sitting(who: usize) -> Result<Mesh, String> {
+    let (female, age) = (who % 2 == 1, [24.0, 45.0, 36.0, 68.0, 52.0, 29.0][who % 6]);
+    let look = crate::charstudio::resident_look(female, age, [0.1, 0.3, 0.75, 0.2, 0.5, 0.9, 0.05, 0.4][who % 8], who as u32 * 7919 + 3, "", "middle", false, false);
+    let (_, m) = crate::charstudio::body_of(&look)?;
+    let clip = m.clip("drive").ok_or("the body has no drive clip")?;
+    let pose = m.pose(Some(clip), 0.0);
+    let hips = m.names.iter().position(|n| n.eq_ignore_ascii_case("pelvis")).map(|n| m.skeleton().world(&pose)[n].t).ok_or("the body has no pelvis")?;
+    let mut out = Mesh { vertices: vec![], indices: m.rest.indices.clone() };
+    m.skin(&pose, &mut out.vertices);
+    for v in &mut out.vertices {
+        // (made looking along +z; a car looks along -z)
+        let p = Vec3::from(v.pos) - hips;
+        // (the clip sits on a chair; a car's floor is higher, and the shins hide behind the doors: drawn up)
+        let y = if p.y < -0.12 { -0.12 + (p.y + 0.12) * 0.45 } else { p.y };
+        v.pos = [-p.x, y, -p.z];
+        let n = crate::anim::unpack_snorm(v.normal);
+        v.normal = crate::treegen::pack_snorm(Vec3::new(-n.x, n.y, -n.z));
+    }
+    Ok(out)
+}
+
+/// Where the driver's hips are in a kind of car (the car frame).
+pub fn hips(kind: usize) -> Vec3 {
+    static H: OnceLock<Vec<Vec3>> = OnceLock::new();
+    H.get_or_init(|| {
+        KINDS
+            .iter()
+            .map(|k| {
+                let (l, s) = look(k);
+                let c = Coach::new(l, k, s.wheel_r, skin::COARSE[3]);
+                let (r, w) = (fitout::room(&c), fitout::steering(&c));
+                // (the joint of the hip is a hand's breadth over the cushion and before the backrest)
+                Vec3::new(-w.x as f32, r.hip as f32 + 0.07, r.front as f32 - 0.02)
+            })
+            .collect()
+    })[kind]
+}
+
+/// The meshes that are ready, looked up once a frame; one more is asked for as long as some are missing.
+pub struct People(Vec<MeshRange>);
+
+fn name(who: usize) -> String {
+    format!("car:driver:{who}")
+}
+
+/// Make everyone here and now, on every core (for a picture).
+pub fn finish(r: &mut Renderer) {
+    use rayon::prelude::*;
+    let missing: Vec<usize> = (0..PEOPLE).filter(|&i| !r.ent_meshes.contains_key(&name(i))).collect();
+    let made: Vec<_> = missing.into_par_iter().map(|i| (i, sitting(i))).collect();
+    for (i, m) in made {
+        // (one that cannot be made is not tried again)
+        seats().lock().unwrap_or_else(|p| p.into_inner())[i] = Seat::Done;
+        match m {
+            Ok(m) => _ = r.add_entity_mesh(&name(i), &m),
+            Err(e) => log::warn!("a driver could not be made: {e}"),
+        }
+    }
+}
+
+impl People {
+    pub fn now(r: &mut Renderer) -> People {
+        let mut have: Vec<MeshRange> = (0..PEOPLE).filter_map(|i| r.ent_meshes.get(&name(i)).copied()).collect();
+        if have.len() < PEOPLE {
+            let mut s = seats().lock().unwrap_or_else(|p| p.into_inner());
+            let ready = s.iter().position(|x| matches!(x, Seat::Ready(_)));
+            if let Some(i) = ready {
+                if let Seat::Ready(m) = std::mem::replace(&mut s[i], Seat::Done) {
+                    have.push(r.add_entity_mesh(&name(i), &m));
+                }
+            }
+            if !s.iter().any(|x| matches!(x, Seat::Making)) {
+                if let Some(i) = s.iter().position(|x| matches!(x, Seat::Empty)) {
+                    s[i] = Seat::Making;
+                    crate::robust::later("driver", move || {
+                        let made = sitting(i).map_err(|e| log::warn!("a driver could not be made: {e}"));
+                        seats().lock().unwrap_or_else(|p| p.into_inner())[i] = made.map_or(Seat::Done, Seat::Ready);
+                    });
+                }
+            }
+        }
+        People(have)
+    }
+
+    /// The driver of car `id`; `model`: the car's own frame.
+    pub fn draw(&self, kind: usize, id: u64, model: Mat4) -> Option<EntityDraw> {
+        let h = id.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40;
+        let mesh = *self.0.get(h as usize % self.0.len().max(1))?;
+        // (people differ in height, and sit closer to or further from the wheel)
+        let size = 0.96 + 0.06 * ((h >> 8) & 15) as f32 / 15.0;
+        let m = model * Mat4::from_translation(hips(kind)) * Mat4::from_scale(Vec3::splat(size));
+        Some(EntityDraw { mesh, gpu: EntGpu { model: m.to_cols_array_2d(), color: [1.0; 4], params: [0.0; 4], shade: [0.0; 4] } })
+    }
+}

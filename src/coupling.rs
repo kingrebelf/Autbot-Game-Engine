@@ -88,6 +88,11 @@ pub trait Side {
     fn axis(&self) -> Option<DVec3> {
         None
     }
+    /// How fast a point that is inside is let out: per second and metre of depth, and at most (m/s).
+    #[inline]
+    fn way_out(&self, _pt: &Self::Pt, _h: f64) -> (f64, f64) {
+        (OUT_RATE, OUT_MAX)
+    }
 }
 
 /// What a contact did.
@@ -101,8 +106,8 @@ pub struct Touch {
 
 /// Depth a resting contact keeps, m, and how fast deeper ones are let out: per second of depth, and at most.
 const SLOP: f64 = 0.002;
-const OUT_RATE: f64 = 30.0;
-const OUT_MAX: f64 = 1.0;
+pub const OUT_RATE: f64 = 30.0;
+pub const OUT_MAX: f64 = 1.0;
 
 impl Proxy {
     pub fn fixed(what: What, solids: Vec<Solid>, friction: f64) -> Proxy {
@@ -302,7 +307,8 @@ impl Proxy {
             depth *= l;
         }
         let vn = vrel.dot(n);
-        let out = ((depth - SLOP).max(0.0) * OUT_RATE).min(OUT_MAX);
+        let (rate, most) = side.way_out(pt, h);
+        let out = ((depth - SLOP).max(0.0) * rate).min(most);
         let vt = vrel - n * vn;
         let slip = vt.length();
         if vn >= out {

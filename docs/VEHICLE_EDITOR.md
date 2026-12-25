@@ -126,8 +126,9 @@ What lights up:
   headlights). The draw passes the lit functions as a bit mask (entity `params.w`) and the shader lights only those.
 - **Real light** (src/lights.rs, shared 64-per-frame budget) from the mod's `SPOTLIGHT` / `POINTLIGHT` props with
   a light function, using their colour, range and cone; functions the props do not cover get stand-ins at the body's
-  corners. Headlights are spots (low about 30, high about 55 in the engine's brightness, 50-80 m); brake 0.9 at 7 m,
-  tail 0.25, reverse 2.5, indicators 0.6. A high beam replaces the low beam's light.
+  corners. Headlights have the beam of a real lamp (`headlamp` in `shaders/lighting.wgsl`: a sharp edge just under level,
+  brightest below it, faint close by; peak about 30 low, 55 high in the engine's brightness, 50-80 m); brake 0.35 at 7 m,
+  tail 0.05, reverse 1, indicators 0.4. A high beam replaces the low beam's light.
 
 Light functions (bits): 0 generic, 1 running, 2 lowbeam, 3 highbeam, 4 tail, 5 brake, 6 reverse, 7 signal_L,
 8 signal_R, 9 fog.

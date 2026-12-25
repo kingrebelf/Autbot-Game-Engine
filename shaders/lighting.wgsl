@@ -213,7 +213,7 @@ fn canopy_light(sky_vis: f32) -> vec3f {
 struct LocalLight {
     pos_range: vec4f,   // camera-relative position, range in metres (light is gone there)
     color: vec4f,       // rgb times brightness (3 = noon sun at 1 m), w = cos of the spot's outer edge (-2 = point light)
-    dir_inner: vec4f,   // xyz spot direction, w = cos of the spot's inner edge
+    dir_inner: vec4f,   // xyz spot direction, w = cos of the spot's inner edge (2 and up: a headlamp)
     shadow: vec4f,      // x first layer of its shadow maps (-1 none), y radius of the glowing part (m), z 1 = casts
                         // shadows, w 0 = six cube faces, else one map with this tan of half its field of view
 };
@@ -250,6 +250,29 @@ fn light_cluster(rel: vec3f) -> i32 {
     return i32((ty * 16u + tx) * LC_Z + k);
 }
 
+// The beam of a vehicle's headlamp as a share of its peak (`axis`.w: 2 low beam, 3 high beam, 4 fog lamp). A low beam
+// is brightest just under a sharp edge a little below level (the edge rises towards the kerb) and faint on the road
+// close by, so the lit road looks even; that is what the law asks of one.
+fn headlamp(d: vec3f, axis: vec4f) -> f32 {
+    let z = dot(d, axis.xyz);
+    if (z < 0.2) { return 0.0; }
+    // (what strays off lens and glass, gone well before the lamp's own plane: cut off there it drew a line on the road)
+    let stray = 0.003 * smoothstep(0.2, 0.8, z);
+    let side = normalize(cross(axis.xyz, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-5, 0.0, 0.0));
+    let x = dot(d, side) / z;
+    let y = dot(d, cross(side, axis.xyz)) / z;
+    if (axis.w > 2.5 && axis.w < 3.5) {
+        return exp(-(x * x) / 0.05 - (y * y) / 0.012) + 0.12 * exp(-(x * x) / 0.3 - (y * y) / 0.05);
+    }
+    // (the lamp's axis points 3.4 degrees down, the edge lies 0.9 degrees under level)
+    let edge = 0.045 + select(clamp(x * 0.2, 0.0, 0.03), 0.0, axis.w > 3.5);
+    let below = max(edge - y, 0.0);
+    let on = smoothstep(-0.007, 0.004, edge - y);
+    if (axis.w > 3.5) { return on * exp(-(x * x) / 0.8 - below / 0.12 - (below * below) / 0.09) + stray; }
+    // (little of it on the road just ahead, or that would outshine everything further on)
+    return on * exp(-(below * below) / 0.012) * (0.75 * exp(-(x * x) / 0.023 - below / 0.045) + 0.3 * exp(-(x * x) / 0.25 - below / 0.09)) + stray;
+}
+
 fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32) -> vec3f {
     let d = li.pos_range.xyz - rel;
     let dist2 = dot(d, d);
@@ -261,7 +284,9 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     let x = dist / range;
     let window = clamp(1.0 - x * x * x * x, 0.0, 1.0);
     var att = window * window / (dist2 + 0.25);
-    if (li.color.w > -1.5) {
+    if (li.dir_inner.w > 1.5) {
+        att *= headlamp(-L, li.dir_inner);
+    } else if (li.color.w > -1.5) {
         let c = dot(-L, li.dir_inner.xyz);
         att *= smoothstep(li.color.w, li.dir_inner.w, c);
         // a street lamp (a wide cone, reaching far) has a lens that throws its light sideways, so that the road is as
