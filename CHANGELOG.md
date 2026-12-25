@@ -9,6 +9,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   fades into the room, light bounces off floor and walls, corners and the floor under furniture are darker, and polished
   floors mirror windows and lamps. Street lamps no longer shine through walls into rooms.
 
+### Corners and footings
+- Corners of brick, stone, plaster and concrete buildings are slightly worn round and catch the light, instead of two
+  walls meeting in a razor-sharp line.
+- Church and castle buttresses stand on a footing that reaches the ground on a slope; they used to float over it.
+
 ### Woods with a floor, and animals that have lived
 - Woods have an understorey: seedlings, bushes and thickets between the trunks and trees as far as one sees. Seasonal
   dry forest used to be a field with a few trees on it.
@@ -27,6 +32,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   are as busy as before.
 - What happens to a city four times a second (events, who notices them, pavements, who comes into view) no longer falls
   into one frame, and street sound looks up the ground once instead of thousands of times a second.
+- Street sound no longer measures the distance to every lane of the city for each car and footstep: in a city of 300,000
+  it went from 6 to 12 ms a frame to under 1 ms. Cars crossing a junction sound like cars on asphalt there too.
+- The clothes of people out of view move every 4th frame and those of people some way off every 2nd; up close nothing changes.
 - A car that comes near takes half the time to make, and the memory for a crowd's bodies is set aside when people move in
   instead of growing in the middle of a walk.
 - Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
@@ -124,6 +132,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Streets that look like streets
 - Asphalt is a neutral, stony grey with darker, polished wheel tracks, oil down the middle of the lane, cracks that
   wander, tar seals, crazed corners, and trenches cut and filled again. Before, it was brown and cloudy with squiggles.
+- The stones of the asphalt, the sand in the concrete and the grit of earth roads are textures now: sharp at your feet
+  and fading evenly into the distance, instead of ending in a blur after three metres.
 - Overlapping pieces of a junction look like one sheet. Stones, stains and cracks belong to the place, not the piece.
 - Streets with a kerb have manholes set in a collar, valve covers, drain grates and, in the Americas, a concrete gutter.
 - Pavements are poured squares, long bays, blocks or flags, as the region has them, with gum, stains, moss in the joints

@@ -76,6 +76,10 @@ stretch (nearly inextensible, softened by `stiffness`) and bending constraints; 
 pinned particle to its skinned target (stiffer as the pin rises), a tether that keeps it within `0.35 m x (1 - pin)`;
 then collisions. Fully pinned particles sit on their targets, which are interpolated through the substeps.
 
+**In a crowd** not everyone is stepped in every frame: past half of `cloth_distance` it is every 2nd frame, out of view
+every 4th, with the time in between made up (`held` in `cloth_state` counts those who waited). The offsets are relative
+to the moving body, so clothes follow it in every frame all the same.
+
 **Collisions.** Capsules fitted to the skeleton: for each bone with enough skin under it, a capsule from its head
 to its farthest child (a sphere for a leaf bone such as the head), its radius a low percentile of the skin's
 distance from the bone, so it lies inside the body and cloth at rest is never pushed. Particles are kept 6 mm
@@ -152,7 +156,7 @@ Proxies: hair 600 to 800 particles for long hair, a coat about 800, a skirt abou
 
 ## Tests
 
-`cargo test --release --bin autbot cloth` (11 tests, about 2 s):
+`cargo test --release --bin autbot cloth` (12 tests, about 2 s):
 
 - A hanging sheet in a gust: no edge stretched more than 3 %, the energy damped away, nothing explodes over 900 steps.
 - Pinned particles follow a moving, turning skin exactly.
