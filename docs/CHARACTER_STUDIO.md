@@ -142,9 +142,9 @@ must be from 2 to 100 (got 300)`, `clothing: jeans and dress cover the same part
 | Pictures | None in the cached file either: it names them (`human:skin_old_caucasian_female`, `human:eye|0.1,0.2,0.3`) and the engine makes each one once, however many people wear it. A copy written with `create_character {out}` holds real pictures, so it opens in Blender and other programs. |
 | Clips | None in the cached file: the engine gives every generated person its clip library when it loads the file (below). A copy written with `create_character {out}` carries a core set of 26 clips for other programs. |
 
-![Lena at rest, and with smile + cheek_raise](images/charstudio_face.jpg)
+![Lena and Ruth close up](images/charstudio_face.jpg)
 
-![Marcus and Lena walk, an officer runs, a person from seed 7 walks fast, Walter (84) walks, Maya (8) runs](images/charstudio_walk.jpg)
+![Lena, Walter (84) and an officer walking, two moments of a step each](images/charstudio_walk.jpg)
 
 ## How they move
 

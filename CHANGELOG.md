@@ -33,6 +33,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   show up close.
 - `year`, `region` and `cold` in a profile dress a person for their time and place: tunics and cloaks, gowns and frock
   coats, suits and hats of the 1920s, kimonos, jeans of the 1980s. People in old towns wear them.
+- Caps, beanies, police caps and hard hats sit on the head and have real peaks.
 - Everyday clothes have everyday colours: mostly black, white, grey, navy and denim.
 
 ### Rain on cars, glass and walls

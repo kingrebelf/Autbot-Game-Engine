@@ -310,7 +310,7 @@ fn peak(k: &str, g: &Garment, stuff: Stuff, small: bool, c: Vec3, rad: &[f32], u
         let edge = 1.0 - s.abs().powf(2.6);
         for (j, (f, up)) in SHEET.iter().enumerate() {
             let root = tilt(Vec3::new(c.x + a.sin() * r, c.y + 0.015 * u, c.z + a.cos() * r));
-            let out = Vec3::new(0.10 * a.sin(), -dip * f - 0.16 * s * s * (0.4 + 0.6 * f), 1.0) * Vec3::new(f * edge, 1.0, long * f * edge);
+            let out = Vec3::new(0.10 * a.sin(), -(dip + 0.16 * s * s) * f * edge, 1.0) * Vec3::new(f * edge, 1.0, long * f * edge);
             h.pos.push(root + out * u + Vec3::Y * *up * thick);
             h.uv.push([s * 1.0, *f * long + j as f32 * 0.02]);
         }

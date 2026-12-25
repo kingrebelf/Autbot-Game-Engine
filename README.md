@@ -321,8 +321,10 @@ So is the natural ground, from the grains under your feet to the far mountains:
 
 | | |
 | --- | --- |
-| ![A generated face close up: at rest and smiling](docs/images/charstudio_face.jpg) | ![Generated people walking and running, each clip fitted to the body and the age](docs/images/charstudio_walk.jpg) |
+| ![Two generated faces close up: Lena, 26, and Ruth, 67](docs/images/charstudio_face.jpg) | ![Generated people walking and running, each clip fitted to the body and the age](docs/images/charstudio_walk.jpg) |
 | ![A coat and a skirt swinging mid-walk](docs/images/cloth_walk.jpg) | ![Hair styles: short, fade, bob, long, curly, afro, ponytail, bun](docs/images/hair_styles.jpg) |
+
+![People dressed for their time: 1300 twice, Japan in 1600, 1770, 1870, 1925, 1950 and 1985](docs/images/charstudio_years.jpg)
 
 Honest status: version 0.1.0. It is an engine with one star system and a first- and third-person controller, not a game.
 The look is semi-realistic, not photoreal. Known problems are listed in
