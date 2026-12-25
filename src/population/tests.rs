@@ -403,7 +403,7 @@ mod mind_tests {
         use super::super::sim::*;
         let places = town();
         let mut r = populate(&places, &GenOptions { seed: 4, max: 1, first_id: 1, incomers: 0 }).remove(0);
-        let homes = Lookup::from_iter([(r.id, r.home)]);
+        let homes = super::Lookup::from_iter([(r.id, r.home)]);
         r.trip = None;
         r.spot = None;
         r.at = Some(r.home);
