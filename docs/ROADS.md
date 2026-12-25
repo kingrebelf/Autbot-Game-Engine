@@ -217,6 +217,11 @@ gets the whole set of `rn:` roads and walkways again each time.
 Architect roads use distance along and across the road in metres. The seed and distance carry across mesh
 boundaries, so the same stones, cracks, tar seals, patches and iron covers stay in place as you move. Old asphalt
 shows more stone. Tyres leave darker, smoother tracks, and dirt gathers in gutters and on the kerb face.
+Stones, stains and cracks are placed by the position in the world, so overlapping pieces of a junction show no seam.
+Kerbed streets get manholes, valve covers and drain grates, and a concrete gutter pan in the Americas; the kit passes
+this in the vertex alpha (1 = yellow centre line, 2 = kerbed). Lanes are painted at most 3.5 m wide, and what is left at
+the side is for parking. Pavements follow the region: poured squares, six-metre bays, blocks or flags (the layer byte of
+`M_PAVING`), and `M_COBBLE` is setts (layer 0) or river cobbles (1).
 The shader uses the surface height for bump lighting and fades fine detail as it shrinks below a pixel.
 Both lane stripes and separate paint meshes show fading and chips.
 
