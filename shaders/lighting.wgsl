@@ -805,6 +805,11 @@ var<private> g_place_snow: f32 = -1.0;
 const NIGHT_SKY: vec3f = vec3f(0.056, 0.080, 0.150);
 const NIGHT_TOWN: vec3f = vec3f(0.480, 0.375, 0.280);
 
+// What a pane mirrors in place of the sky, and how much of it (0: the sky).
+var<private> g_facing: vec4f = vec4f(0.0);
+// Set for the outer glass of a building, which is never in a room: the rooms behind it reach right up to it.
+var<private> g_outer: bool = false;
+
 fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let dist = length(rel);
     let v = -rel / max(dist, 1e-4);
@@ -898,7 +903,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let nov = max(dot(n, v), 1e-3);
     let ss = screen_gi(rel);
     // inside a furnished room its own lamps and windows light everything, not the sky's estimate (roomlight.rs)
-    let in_room = room_find(rel + s.n * 0.06, s.up);
+    var in_room = 0.0;
+    if (!g_outer) { in_room = room_find(rel + s.n * 0.06, s.up); }
     let room_sun = sun * s.sun_occ;
 
     // Shading models of characters and props (Settings skin_sss, hair_shading, material_layers: G.shade)
@@ -1081,6 +1087,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         env_coat = mix(env_sky, env_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
     }
     var refl = env * occ * sky_vis * sd;
+    // (office glass sees the houses across the street, entity.wgsl `facing_houses`, where no ray finds the real ones)
+    refl = mix(refl, g_facing.rgb * occ, g_facing.a);
     if (skin || eye) {
         // (what looks down mirrors the ground, not the horizon: the underside of a nose, the lower half of an eye)
         refl = mix(ground_alb * ground_irr * sd * occ, env_sky * occ * sky_vis * sd, smoothstep(-0.25, 0.2, r.y)) * shine;

@@ -2646,6 +2646,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 ### Meadows from the air
 - Open grass seen from a hill or an aircraft is no longer smooth green paint. It has patches of
   tall and grazed grass with clear edges, low shrubs and tussocks (`shaders/terrain.wgsl`; docs/VEGETATION.md).
+- Offices and towers mirror the other side of the street in their glass: houses of several heights and colours, sunlit
+  above the shade of this side, the sky over their roofs. Every pane sits a little out of true, so the picture breaks from
+  one to the next. Ray tracing still puts the real street there where it reaches. Office windows show ceiling lights, desks
+  and roller blinds instead of the curtains of a home.
 
 ### Trees and wheat further off
 - Trees seen from afar have broken outlines with sky between their sprays, and dark gaps between the boughs. They were
