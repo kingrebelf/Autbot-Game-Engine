@@ -178,11 +178,13 @@ pub fn frame(e: &mut Engine, dt: f32) {
         }
     }
     // heights: every frame close by, now and then further off
+    // (and once a second for those who stand still: a street is drawn, or rebuilt, under their feet)
     let mut bodies = std::mem::take(&mut e.population.bodies);
-    for b in bodies.values_mut().filter(|b| !b.lent) {
+    let again = |id: u32| ((t + sim::quirk(id, 24) as f64) as i64) != ((t - dt as f64 + sim::quirk(id, 24) as f64) as i64);
+    for (id, b) in bodies.iter_mut().filter(|(_, b)| !b.lent) {
         let p = people[b.w].pos;
         let step = if d2(p, me) < 25.0 * 25.0 { 0.08 } else { 0.6 };
-        if d2(b.ground.0, p) > step * step {
+        if d2(b.ground.0, p) > step * step || again(*id) {
             b.ground = (p, surface(e, p));
         }
         let d = b.ground.1 - b.y;

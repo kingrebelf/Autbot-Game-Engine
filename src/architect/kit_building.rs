@@ -390,6 +390,10 @@ fn style(s: &KitSpec) -> Style {
     if early {
         wall = if old { WallKind::Stone } else { WallKind::Brick };
     }
+    // two and more storeys of plain plaster are a later fashion: a medieval town house north of the Alps shows its frame
+    if s.era == "medieval" && wall == WallKind::Plaster && s.floors >= 2 && matches!(s.category.as_str(), "residential" | "commercial") && s.region == "western_europe" {
+        wall = WallKind::HalfTimber;
+    }
     let mut wall_mat = if early && !old { Mat::new(M_BRICK, r.pick(&[[0.56, 0.32, 0.24], [0.62, 0.45, 0.33], [0.48, 0.28, 0.22]])) } else { wall_material(wall, &s.wall) };
     let mut roof_mat = roof_material(&s.roof_mat, &s.roof);
     roof_mat.col = srgb(s.roof_color);
@@ -470,8 +474,8 @@ fn style(s: &KitSpec) -> Style {
         accent,
         shutter,
         bay: if age == Age::Future { r.range(2.5, 3.0) } else if old { r.range(2.4, 3.1) } else { r.range(2.6, 3.3) },
-        win_w: if hot { r.range(0.6, 0.8) } else if matches!(s.era.as_str(), "prehistoric" | "ancient") { 0.7 } else if old { r.range(0.85, 1.1) } else if age == Age::Future { r.range(1.7, 2.1) } else if modern { r.range(1.2, 1.7) } else { r.range(0.95, 1.15) },
-        win_h: if hot { r.range(1.0, 1.3) } else if matches!(s.era.as_str(), "prehistoric" | "ancient") { 0.9 } else if old { r.range(1.1, 1.35) } else if age == Age::Future { (s.floor_h - 0.75).clamp(1.8, 2.4) } else if modern { r.range(1.3, 1.5) } else { r.range(1.6, 1.85) },
+        win_w: if hot { r.range(0.6, 0.8) } else if matches!(s.era.as_str(), "prehistoric" | "ancient") { 0.7 } else if old { r.range(0.55, 0.8) } else if age == Age::Future { r.range(1.7, 2.1) } else if modern { r.range(1.2, 1.7) } else { r.range(0.95, 1.15) },
+        win_h: if hot { r.range(1.0, 1.3) } else if matches!(s.era.as_str(), "prehistoric" | "ancient") { 0.9 } else if old { r.range(0.8, 1.05) } else if age == Age::Future { (s.floor_h - 0.75).clamp(1.8, 2.4) } else if modern { r.range(1.3, 1.5) } else { r.range(1.6, 1.85) },
         sill_h: if age == Age::Future { 0.35 } else if modern { 0.9 } else { 0.8 },
         reveal: match wall {
             WallKind::Stone | WallKind::Rubble | WallKind::Mud => 0.28,
@@ -660,6 +664,9 @@ fn wall(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], 
 /// [`wall`] with the edge at its start and at its end worn round where `round` says so.
 #[allow(clippy::too_many_arguments)]
 fn wall_round(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], m: &Mat, round: [bool; 2]) {
+    // over a base of field stones the coat has crumbled away (entity.wgsl `plaster`, `stony`)
+    let stony = Mat { layer: m.layer | 2, ..*m };
+    let m = if st.wall == WallKind::Plaster && st.plinth.id == M_RUBBLE && m.id == M_PLASTER && y0 < 0.1 { &stony } else { m };
     let ops: Vec<Op> = ops.iter().copied().filter(|o| o.u0 > -1e-3 && o.u1 < len + 1e-3 && o.y0 > y0 - 1e-3 && o.y1 < y1 + 1e-3 && o.u1 - o.u0 > 0.2 && o.y1 - o.y0 > 0.2).collect();
     // what the rain washes off the sills runs down the wall under them: strips [u0, u1, foot, top] cut out of the wall
     // (entity.wgsl reads the tag, and in `ao` how far up a strip a point is)

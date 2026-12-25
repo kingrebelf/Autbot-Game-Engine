@@ -49,7 +49,10 @@ impl F {
             "baggage_carousel" => self.carousel(&s.text),
             "conveyor" => self.conveyor(true),
             "baggage_counter" => self.baggage_counter(),
-            "baggage_cart" => self.cart(),
+            "baggage_cart" => {
+                let size = Vec3::new(self.w, self.d, self.h);
+                super::wheeled::service(&mut self.k, &s.item, size);
+            }
             "seat_bank" => self.seats(y),
             "flight_board" => self.board_of_flights(&s.text, y),
             "hanging_sign" | "gate_sign" => self.hung(&s.text, a, b, y),
@@ -442,34 +445,6 @@ impl F {
             if self.r.chance(0.6) {
                 let n = [3, 3, 1, 0][self.r.int(0, 3) as usize];
                 self.suitcase(v3(-w + 0.5 + i as f32 * 0.9, h, 0.0), n);
-            }
-        }
-    }
-
-    /// A dolly with a tarpaulin roof, loaded.
-    fn cart(&mut self) {
-        let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let (steel, tarp, tyre) = (plain([0.55, 0.57, 0.6], 0.5), plain([0.16, 0.24, 0.36], 0.9), plain([0.05, 0.05, 0.05], 0.9));
-        self.k.bx([-w, 0.4, -d], [w, 0.48, d], &steel);
-        for (x, z) in [(-w + 0.3, -d), (w - 0.3, -d), (w - 0.3, d - 0.12), (-w + 0.3, d - 0.12)] {
-            let from = self.k.m.vertices.len();
-            self.k.post(Vec3::ZERO, 0.2, 0.0, 0.12, 14, &tyre, true);
-            let q = glam::Mat3::from_rotation_x(FRAC_PI_2);
-            super::sitekit::shift(&mut self.k, from, q, v3(x, 0.2, z));
-        }
-        for x in [-w, w - 0.05] {
-            for z in [-d, d - 0.05] {
-                self.k.bx([x, 0.48, z], [x + 0.05, h - 0.06, z + 0.05], &steel);
-            }
-        }
-        self.k.bx([-w - 0.03, h - 0.06, -d - 0.03], [w + 0.03, h, d + 0.03], &tarp);
-        self.k.bx([-w, 0.48, -d - 0.01], [w, h - 0.06, -d], &tarp);
-        for i in 0..((self.w - 0.3) / 0.75) as usize {
-            for j in 0..2 {
-                let n = self.r.int(0, 5) as usize;
-                if self.r.chance(0.8) {
-                    self.suitcase(v3(-w + 0.5 + i as f32 * 0.75, 0.48 + j as f32 * 0.27, 0.05), n);
-                }
             }
         }
     }

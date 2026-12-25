@@ -51,7 +51,7 @@ fn travel_hours(r: &Resident, m: f32, by_car: bool) -> f32 {
 /// Lunch at work: when (None: they work through, or the shift has no midday).
 pub fn lunch(r: &Resident) -> Option<f32> {
     let [s, e] = r.shift;
-    (s < 10.5 && e > 14.0 && s < e).then(|| 11.8 + quirk(r.id, 2) * 1.2)
+    (s < 10.5 && e > 14.0 && s < e).then(|| 11.6 + quirk(r.id, 2).powf(1.3) * 1.3)
 }
 
 /// 0 = Monday .. 6 = Sunday
@@ -328,8 +328,11 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
                 } else if hour - l < 0.3 && hour >= l && r.activity == act {
                     // out for lunch, or a sandwich where they work
                     on_break = true;
-                    let out = r.occupation != "student" && r.money > 40.0 && quirk(r.id, day as u64 + 300) < 0.55;
-                    let place = if out { find_place(r, places, here, "eat", hour, rng, 700.0) } else { None };
+                    let out = r.occupation != "student" && r.money > 40.0 && quirk(r.id, day as u64 + 300) < 0.7;
+                    // (not next door every day: from the place they like some streets off)
+                    let (turn, off) = (quirk(r.id, day as u64 + 500) * std::f32::consts::TAU, 120.0 + 230.0 * quirk(r.id, day as u64 + 600));
+                    let around = [here[0] + turn.cos() * off, here[1] + turn.sin() * off];
+                    let place = if out { find_place(r, places, around, "eat", hour, rng, 500.0).or_else(|| find_place(r, places, here, "eat", hour, rng, 700.0)) } else { None };
                     options.push((9.5, Activity::Eat, place.unwrap_or(w), 0.45 + quirk(r.id, 3) * 0.3, "lunch".into()));
                 }
             }

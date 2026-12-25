@@ -605,6 +605,7 @@ fn draw_open_site(pt: &mut Painter, b: &super::settlement::Site) {
             let tracks = ((across - 8.0) / 5.0).floor().clamp(2.0, 8.0) as i32;
             let year = if b.year > 0 { b.year } else { pt.year };
             let tech = super::epoch::tech_of(year);
+            let car = if tech < 6.8 { 8.0 } else { 14.0 };
             // (models lie along z)
             let turn = yaw + if along_x { 90.0 } else { 0.0 };
             let place = |along: f32, off: f32| if along_x { at(along, off) } else { at(off, along) };
@@ -629,9 +630,9 @@ fn draw_open_site(pt: &mut Painter, b: &super::settlement::Site) {
                     lay(pt, "track", (i as f32 + 0.5 - pieces * 0.5) * piece, off, [3.2, 0.35, piece], 0, 0.0, false);
                 }
                 // wagons on some tracks, coupled together
-                let n = (rng.f() * (long / 18.0) * 0.7) as i32;
+                let n = (rng.f() * (long / (car + 4.0)) * 0.7) as i32;
                 for k in 0..n {
-                    lay(pt, "wagon", -long * 0.4 + k as f32 * 14.6, off, [2.9, 4.0, 14.0], (rng.f() * 36.0) as u64, 0.34, true);
+                    lay(pt, "wagon", -long * 0.4 + k as f32 * (car + 0.6), off, [2.9, 4.0, car], (rng.f() * 36.0) as u64, 0.34, true);
                 }
             }
             // a signal box beside them at one end
@@ -1117,7 +1118,8 @@ fn draw_field(pt: &mut Painter, f: &super::settlement::Field, i: usize) {
     let (crop, boundary) = if matches!(pt.region.as_str(), "east_asia" | "south_east_asia") && matches!(crop, 0 | 7) { (5, "bund") } else { (crop, boundary) };
     let c = Vec2::from(f.centre);
     let size = Vec2::from(f.size);
-    if f.kind != "cemetery" {
+    // (a pasture is the land's own grass, with its blades: a painted sheet over it had none)
+    if f.kind != "cemetery" && crop != 4 {
         draw_patch_ex(pt, "field", c, size, f.angle_deg, &format!("crop:{crop}"), 0.0, 4.0);
     }
     if boundary.is_empty() {

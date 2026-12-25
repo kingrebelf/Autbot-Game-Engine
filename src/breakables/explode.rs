@@ -501,11 +501,8 @@ fn show(e: &mut Engine, at: DVec3, kg: f64) {
     let p = [at.x, at.y, at.z];
     let s = k.clamp(0.4, 9.0);
     let q = s.sqrt();
-    let _ = e.particles.add("explosion", &json!({"size": [1.2 * s, 4.0 * s], "speed": [4.0 * q, 14.0 * q], "radius": 0.5 * s, "light": 12.0 * s}), p, None);
-    let g = e.ground(at.x as f32, at.z as f32) as f64;
-    if at.y - g < 3.0 * k {
-        let _ = e.particles.add("dust", &json!({"burst": 90, "life": [1.5, 4.0], "speed": [3.0 * s.sqrt(), 9.0 * s.sqrt()], "size": [0.6 * s, 2.2 * s], "radius": s}), [at.x, g + 0.3, at.z], None);
-    }
+    // (as large as it was; the ring of dust comes with it where the ground is near)
+    let _ = e.particles.add("explosion", &json!({"size": [1.3 * s, 4.4 * s], "speed": [3.0 * q, 11.0 * q], "radius": 0.6 * s, "light": 14.0 * s, "life": [1.1 * q.max(0.8), 2.6 * q.max(0.8)]}), p, None);
     // heard for kilometres; every person around takes notice
     let now = crate::population::now_hours(e);
     e.population.pending.push(crate::population::mind::Stimulus { kind: "explosion".into(), at: [at.x as f32, at.z as f32], time: now, intensity: 1.0, radius: (400.0 * k as f32).clamp(150.0, 3000.0), by: String::new() });

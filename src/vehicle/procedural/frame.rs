@@ -158,7 +158,8 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
     let shell_steel = |y: f64| {
         let h = zone(y);
         let deform = (SOFT + HARD * h) * m;
-        Steel(k, 160.0, deform, deform * 9.0)
+        // (damped enough that the brakes' pulsing does not make the rails ring)
+        Steel(k, 320.0, deform, deform * 9.0)
     };
     // within a ring, and from ring to ring
     let pairs = |b: &mut Build, a: &[usize], c: &[usize], reach: f64| {
@@ -319,7 +320,9 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
     // ---------------------------------------------------------------- suspension
     let r = s.wheel_r;
     let mut rows: Vec<Map<String, Value>> = vec![];
-    let link = Steel(4.0e6, 200.0, 9.0e4 * m, 4.0e5 * m);
+    // (a link's rubber bushings swallow about a tenth of a swing. With next to nothing the wheel shook on its links at
+    // 25 to 30 km/h, where the tyre's nodes meet the road at the links' own 40 Hz, until the front rails bent)
+    let link = Steel(4.0e6, 2500.0, 9.0e4 * m, 4.0e5 * m);
     for (name, y, side, is_front) in [("FL", look.axle_f, 1.0, true), ("FR", look.axle_f, -1.0, true), ("RL", look.axle_r, 1.0, false), ("RR", look.axle_r, -1.0, false)] {
         let t = s.track * 0.5;
         let at = |x: f64, dy: f64, z: f64| DVec3::new(side * x, y + dy, z);
@@ -371,10 +374,10 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
         let body: Vec<usize> = shell.iter().copied().filter(|&i| b.d.nodes[i].pos.x * side > -0.1).collect();
         for (i, &a) in frame.iter().enumerate() {
             for &c in &frame[i + 1..] {
-                b.beam(a, c, Steel(3.0e6, 180.0, 5.0e4 * m, 4.0e5 * m));
+                b.beam(a, c, Steel(3.0e6, 360.0, 5.0e4 * m, 4.0e5 * m));
             }
             for c in b.near(a, &body, 5) {
-                b.beam(a, c, Steel(3.0e6, 180.0, 2.4e4 * m, 2.5e5 * m));
+                b.beam(a, c, Steel(3.0e6, 360.0, 2.4e4 * m, 2.5e5 * m));
             }
         }
         // spring, shock absorber with its stops: 1.4 Hz or so on a corner
@@ -393,13 +396,15 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
         (bd.limit_spring, bd.limit_damp, bd.limit_damp_rebound) = (rate * 6.0, 400.0, 400.0);
         bd.name = format!("shock_{name}");
         let mut row = Map::new();
+        // (a heavy vehicle's tyre has more plies and more air: with a car's walls a bus tyre blew itself up and burst)
+        let stout = m.max(1.0).powf(0.8);
         for (key, v) in [
             ("name", json!(name)), ("hubGroup", json!(format!("wheel_{name}"))), ("group", json!(format!("tire_{name}"))),
             ("node1", json!(format!("{name}i"))), ("node2", json!(format!("{name}o"))), ("nodeArm", json!(format!("{name}u"))), ("wheelDir", json!(side)),
-            ("radius", json!(r)), ("hubRadius", json!(r * 0.66)), ("tireWidth", json!(look.tyre)), ("hubWidth", json!(look.tyre)), ("numRays", json!(12)), ("hasTire", json!(true)), ("pressurePSI", json!(32.0 * m)),
-            ("wheelSideBeamSpring", json!(2.0e4)), ("wheelSideBeamDamp", json!(25)), ("wheelReinfBeamSpring", json!(4.0e4)), ("wheelReinfBeamDamp", json!(20)),
-            ("wheelSideReinfBeamSpring", json!(1.2e5)), ("wheelSideReinfBeamDamp", json!(30)),
-            ("frictionCoef", json!(1.15)), ("slidingFrictionCoef", json!(0.92)), ("nodeWeight", json!(0.38)), ("hubNodeWeight", json!(0.4)),
+            ("radius", json!(r)), ("hubRadius", json!(r * 0.66)), ("tireWidth", json!(look.tyre)), ("hubWidth", json!(look.tyre)), ("numRays", json!(12)), ("hasTire", json!(true)), ("pressurePSI", json!(32.0 * m.powf(0.8))),
+            ("wheelSideBeamSpring", json!(2.0e4 * stout)), ("wheelSideBeamDamp", json!(25.0 * stout)), ("wheelReinfBeamSpring", json!(4.0e4 * stout)), ("wheelReinfBeamDamp", json!(20.0 * stout)),
+            ("wheelSideReinfBeamSpring", json!(1.2e5 * stout)), ("wheelSideReinfBeamDamp", json!(30.0 * stout)),
+            ("frictionCoef", json!(1.15)), ("slidingFrictionCoef", json!(0.92)), ("nodeWeight", json!(0.38 * stout)), ("hubNodeWeight", json!(0.4 * stout)),
             ("brakeTorque", json!(if is_front { 2400.0 } else { 1300.0 } * m)), ("parkingTorque", json!(if is_front { 0.0 } else { 1700.0 * m })), ("enableABS", json!(true)),
         ] {
             row.insert(key.into(), v);

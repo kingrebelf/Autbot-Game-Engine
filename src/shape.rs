@@ -1214,20 +1214,26 @@ mod tests {
         // made: powf differs in the last bit between platforms. A deliberate change to a preset's
         // terrain has to update its row.
         if cfg!(all(windows, target_arch = "x86_64")) {
-            for (name, want) in GOLDEN {
-                let body = if *name == "biomes" { planet("earthlike", 42, None, true) } else { planet(name, 1337, None, false) };
-                assert_eq!(height_hash(&body, 3000), *want, "{name}: heights differ from the terrain before the shape knobs");
-            }
+            // (every row that differs is named at once, with its new hash)
+            let differ: Vec<String> = GOLDEN
+                .iter()
+                .filter_map(|(name, want)| {
+                    let body = if *name == "biomes" { planet("earthlike", 42, None, true) } else { planet(name, 1337, None, false) };
+                    let got = height_hash(&body, 3000);
+                    (got != *want).then(|| format!("{name}: {got:#018x}"))
+                })
+                .collect();
+            assert!(differ.is_empty(), "heights differ from the terrain before the shape knobs: {}", differ.join(", "));
         }
     }
 
     const GOLDEN: &[(&str, u64)] = &[
-        ("earthlike", 0x494255be4e55d373), // (changed when the rivers became carved channels: op river; with the mountain types: alpine ranges and crags; when rivers began to rise in the ranges: belt_source; with waterfalls and tributaries; with the broken crests; and with the river deltas' fans and their frayed sides; and with the gully networks; and with the wider sea fans)
+        ("earthlike", 0x766f350610e7cdbd), // (changed when high faces kept their ribs and clefts: alpine3; when the rivers became carved channels: op river; with the mountain types: alpine ranges and crags; when rivers began to rise in the ranges: belt_source; with waterfalls and tributaries; with the broken crests; and with the river deltas' fans and their frayed sides; and with the gully networks; and with the wider sea fans)
         ("moon", 0x3a175923346f96a8),
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0xb67aaabd45794bc6), // (changed when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests; and with the river deltas' fans; and with the ergs; and with the gully networks; and with the wider sea fans and the linear dunes' slip faces; and with the star dunes' arms and the bigger lake fans)
+        ("biomes", 0xcdb3d521c8802f2f), // (changed when high faces kept their ribs and clefts: alpine3; when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests; and with the river deltas' fans; and with the ergs; and with the gully networks; and with the wider sea fans and the linear dunes' slip faces; and with the star dunes' arms and the bigger lake fans)
     ];
 
     #[test]
@@ -1244,7 +1250,9 @@ mod tests {
         println!("p95 slope: default {:.1}, gentle {:.1}, dramatic {:.1}, flat {:.1}", pct(&def, 0.95), pct(&gentle, 0.95), pct(&dramatic, 0.95), pct(&flat, 0.95));
         assert!(pct(&gentle, 0.95) < pct(&def, 0.95) * 0.6, "gentle lowers the 95th percentile slope");
         assert!(pct(&flat, 0.95) < pct(&gentle, 0.95));
-        assert!(pct(&dramatic, 0.95) > pct(&def, 0.95) * 1.2);
+        // (in rise over run: degrees run out near 90, and the default ranges are steep themselves)
+        let rise = |v: &[f32]| pct(v, 0.95).to_radians().tan();
+        assert!(rise(&dramatic) > rise(&def) * 1.5, "dramatic: rise over run {:.2} against {:.2}", rise(&dramatic), rise(&def));
         // gentle is walkable, the default is not everywhere
         assert!(earth(Some(json!("gentle")), false).walkability(30.0) > 0.97);
         assert!(plain.walkability(30.0) < 0.92);

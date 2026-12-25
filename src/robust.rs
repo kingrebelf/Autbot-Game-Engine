@@ -59,10 +59,12 @@ pub fn step_back() {
     #[cfg(target_os = "linux")]
     {
         unsafe extern "C" {
+            fn getpriority(which: i32, who: u32) -> i32;
             fn setpriority(which: i32, who: u32, prio: i32) -> i32;
         }
-        // SAFETY: a plain system call; on Linux "process 0" is the calling thread alone
-        unsafe { setpriority(0, 0, 5) };
+        // (never upwards, which root could do: a program started with `nice 10` stays at 10)
+        // SAFETY: plain system calls; on Linux "process 0" is the calling thread alone
+        unsafe { setpriority(0, 0, getpriority(0, 0).max(5)) };
     }
 }
 

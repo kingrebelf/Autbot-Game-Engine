@@ -590,7 +590,7 @@ impl Settings {
             "drizzle" => (1.0, 0.25, 0.00020, 1.0),
             "rain" => (1.0, 0.6, 0.00030, 1.6),
             "storm" => (1.0, 1.0, 0.00045, 3.5),
-            "fog" => (1.0, 0.0, 0.0100, 0.4),
+            "fog" => (0.5, 0.0, 0.0085, 0.4),
             "snow" => (1.0, 0.0, 0.00040, 0.8),
             "blizzard" => (1.0, 0.0, 0.0030, 3.5),
             // weather that changes by itself: the engine sets the four values from the clock every frame
@@ -1033,7 +1033,8 @@ pub fn weather_at(days: f64, seed: u32) -> (f32, f32, f32, f32) {
     let dawn = noise::smoothstep(3.0, 5.5, hour) * (1.0 - noise::smoothstep(7.0, 10.0, hour));
     let foggy = dawn * (1.0 - noise::smoothstep(0.25, 0.40, w)) * noise::smoothstep(0.1, 0.4, n(0.9, 1, 0x53));
     let fog = 0.00004 + 0.00035 * rain + 0.006 * foggy;
-    (cover.max(foggy), rain, fog, wind)
+    // (it lies under a clear or broken sky: the night's clear air is what cooled the ground)
+    (cover.max(0.45 * foggy), rain, fog, wind)
 }
 /// Camera rigs for the `view` setting.
 pub const VIEWS: &[&str] = &["first", "third", "iso", "top", "side"];
