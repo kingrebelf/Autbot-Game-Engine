@@ -3430,8 +3430,8 @@ impl Renderer {
         globals.prev_view_proj = if valid { self.prev_vp } else { f.main_vp }.to_cols_array_2d();
         globals.cam_delta = [if valid { delta.x } else { 0.0 }, if valid { delta.y } else { 0.0 }, if valid { delta.z } else { 0.0 }, frame as f32];
         globals.jitter = [j[0], j[1], pj[0], pj[1]];
-        // (and, over 1, one part in how many frames the history has: with a fixed share for each a still, two dozen
-        // frames, would be mostly its first one, with all the dots that hair and leaves are cut out by. See fs_taa)
+        // (and, over 1, what this frame counts for in the smoothing at least: the first few are averaged evenly, or a
+        // still, two dozen frames, would be mostly its first one, with all the dots that hair and leaves are cut out by)
         self.smoothed = if valid { (self.smoothed + 1).min(1000) } else { 1 };
         globals.light[3] = if valid { 1.0 + 1.0 / self.smoothed as f32 } else { 0.0 };
         if !valid {
