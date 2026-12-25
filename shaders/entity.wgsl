@@ -3649,8 +3649,43 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         let shade = dot((*s).albedo, vec3f(1.0)) / max(dot(tint, vec3f(1.0)), 0.004);
         (*s).albedo = mix((*s).albedo, two * two * min(shade, 1.6), cloth_pattern(pat, q, fw));
     }
+    // what a few metres still show: cloth that has been washed and worn. The dye is uneven over a hand's breadth, paler
+    // where it is rubbed and creased, and small crumples lie between the folds. (Hide is scuffed instead: duller.)
+    // `f`: cycles a metre of the three sizes; each fades as a pixel comes to cover it
+    var worn = vec2f(0.0);
+    if (fw < 0.03) {
+        let f = vec3f(5.0, 17.0, 52.0);
+        let k = 1.0 - smoothstep(vec3f(0.2), vec3f(0.5), fw * f);
+        // (creases run across the pull of the stuff: longer across than along)
+        let a = vn(q * f.x, 951u) * k.x;
+        let e = 0.004;
+        var c = vec3f(0.0);
+        for (var j = 0u; j < 3u; j++) {
+            let o = q + e * vec2f(f32(j == 1u), f32(j == 2u));
+            // a ridge is where the noise crosses nothing: thin lines, not lumps
+            let w = o + vec2f(0.0, 0.012) * a;
+            c[j] = (1.0 - abs(vn(w * vec2f(0.62, 1.25) * f.y, 953u))) * k.y;
+        }
+        let fine = vn(q * vec2f(0.8, 1.2) * f.z, 955u) * k.z;
+        var give = 1.0; // how much of a crease the stuff holds
+        switch kind {
+            case 10u: { give = 1.7; }
+            case 1u, 2u: { give = 1.15; }
+            case 3u: { give = 1.0; }
+            case 4u: { give = 0.6; }
+            case 8u: { give = 0.5; }
+            case 5u, 6u: { give = 0.3; }
+            default: { give = 0.45; }
+        }
+        let ridge = pow(clamp(c.x, 0.0, 1.0), 5.0);
+        worn = (pow(clamp(c.yz, vec2f(0.0), vec2f(1.0)), vec2f(5.0)) - ridge) * (0.0022 / e) * give;
+        let fade = select(0.07, 0.15, kind == STUFF_DENIM);
+        (*s).albedo *= 1.0 + a * 0.10 + fine * 0.05 + (ridge - 0.25 * k.y) * fade * give;
+        (*s).rough = clamp((*s).rough + a * 0.05 + select(0.0, ridge * 0.12, kind == STUFF_LEATHER), 0.08, 1.0);
+        (*s).ao *= 1.0 - 0.12 * give * k.y * (1.0 - ridge) * clamp(0.5 - fine, 0.0, 1.0);
+    }
     // beyond a few metres a pixel covers many threads: their roughness is in the material already
-    if (fw > 0.0028) { return; }
+    if (fw > 0.03) { return; }
     let r1 = cross(dpy, (*s).n);
     let r2 = cross((*s).n, dpx);
     let det = dot(dpx, r1);
@@ -3662,7 +3697,11 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
     let B = normalize((dpy * gx.x - dpx * gy.x) / inv);
     // --- unevenness between the folds and the threads: the hand of the cloth
     let soft = 1.0 - smoothstep(0.0009, 0.0028, fw);
-    var g = vec2f(0.0);
+    var g = worn;
+    if (fw > 0.0028) {
+        (*s).n = normalize((*s).n - T * g.x - B * g.y);
+        return;
+    }
     if (kind != STUFF_LEATHER) {
         let e = 0.002;
         let c0 = vn(q * vec2f(95.0, 60.0), 941u);
@@ -4231,13 +4270,17 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let blotch = (big.w - 0.5) * 1.2 + (mid.w - 0.5) * 0.8;
     let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
     // (what haemoglobin takes out: green and blue; and melanin: blue most)
-    let blood = (z.z * (0.07 + 0.19 * who.w) + blotch * (0.06 + 0.05 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    let blood = (z.z * (0.16 + 0.26 * who.w) + blotch * (0.06 + 0.05 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
     let brown = blotch * 0.05 * (0.5 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young
     let spots = pbr_extra(flags, 3u, uv * 6.1 + own.yx, dux * 6.1, duy * 6.1).w;
     dye += spots * (0.48 * who.y * worn) * fair * (1.0 - lips) * vec3f(0.75, 0.95, 1.1);
     var a = (*s).albedo * exp(-dye * near);
+    // (where there is little blood, over the bone of the brow, the chin and the bridge of the nose, skin is paler and
+    // rather yellow; the photographs' own even orange goes with it)
+    let calm = clamp(1.0 - z.z * 2.2, 0.0, 1.0) * (1.0 - lips) * near;
+    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), calm * mix(0.30, 0.16, mel));
     // lips: more blood through thinner skin; on dark skin browner towards the edge
     let lum = dot(a, vec3f(0.3, 0.6, 0.1));
     a = mix(a, mix(a, vec3f(lum), 0.45) * mix(vec3f(0.86, 0.66, 0.66), vec3f(0.74, 0.60, 0.60), mel) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
@@ -4367,7 +4410,7 @@ fn eye_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: 
     // (sss carries the eye's age this far; lit() reads nothing of it)
     (*s).rough = mix(0.045, 0.13, rim);
     // (the lids' and the lashes' shade: a soft dark band under the upper lid, and towards the corners)
-    (*s).albedo *= mix(vec3f(0.42, 0.36, 0.34), vec3f(1.0), smoothstep(0.12, 0.72, (*s).ao));
+    (*s).albedo *= mix(vec3f(0.42, 0.36, 0.34), vec3f(1.0), smoothstep(0.06, 0.55, (*s).ao));
 }
 
 // Anchor the marks in the skin atlas so they follow both skinning and facial expressions.
