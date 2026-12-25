@@ -14,6 +14,7 @@ use super::floorplan::{BuildingPlan, Door, Item, Level, Room, SLAB_M};
 use super::furniture::*;
 use super::geom::{hash_str, Axis, Obb, Rng};
 use super::kit::*;
+use super::props::indoor::{Dresser, Spot};
 use crate::lights::EntityLight;
 use crate::treegen::Mesh;
 use glam::{Vec2, Vec3};
@@ -1588,7 +1589,7 @@ fn flatten(l: &Level) -> Level {
 
 // ------------------------------------------------------------------ drawing
 
-struct Site<'p> {
+pub(super) struct Site<'p> {
     p: &'p BuildingPlan,
     o: Obb,
     floor: f32,
@@ -1596,11 +1597,11 @@ struct Site<'p> {
 }
 
 impl Site<'_> {
-    fn world(&self, x: f32, y: f32, z: f32) -> Vec3 {
+    pub(super) fn world(&self, x: f32, y: f32, z: f32) -> Vec3 {
         let q = self.o.to_world(Vec2::new(x - self.p.width * 0.5, z - self.p.depth * 0.5));
         Vec3::new(q.x, self.floor + y, q.y)
     }
-    fn yaw(&self, local: f32) -> [f32; 3] {
+    pub(super) fn yaw(&self, local: f32) -> [f32; 3] {
         [(self.o.angle + local).to_degrees(), 0.0, 0.0]
     }
     /// A plain box: what bodies bump into, buried in the finishes.
@@ -1889,7 +1890,7 @@ fn draw_stair(pt: &mut Painter, s: &Site, st: &super::floorplan::Stair, public: 
 }
 
 /// Radiators under the windows where the wall is free, and what people put down on the sills.
-fn under_windows(pt: &Painter, s: &Site, l: &Level, r: &Room, seed: u64, small: &mut Vec<(FurnSpec, [f32; 3], f32)>) {
+fn under_windows(pt: &Painter, s: &Site, l: &Level, r: &Room, seed: u64, taken: &[[f32; 4]], small: &mut Vec<(FurnSpec, [f32; 3], f32)>) {
     let (p, e) = (s.p, era_index(&pt.era));
     let c = Vec2::new((r.rect[0] + r.rect[2]) * 0.5, (r.rect[1] + r.rect[3]) * 0.5);
     let has = |k: &[&str]| k.iter().any(|k| r.kind.contains(k));
@@ -1913,7 +1914,7 @@ fn under_windows(pt: &Painter, s: &Site, l: &Level, r: &Room, seed: u64, small: 
             let (a, b) = (at(0.0), at(deep));
             let g = if along_x { Vec2::new(half, 0.0) } else { Vec2::new(0.0, half) };
             let (lo, hi) = (a.min(b) - g, a.max(b) + g);
-            !l.items.iter().any(|i| i.room == r.id && i.kind != "light" && i.height > 0.03 && overlap([lo.x, lo.y, hi.x, hi.y], i.rect)) && !l.doors.iter().any(|d| (d.a == r.id || d.b == r.id) && { let q = if d.axis == Axis::X { Vec2::new(d.centre, d.at) } else { Vec2::new(d.at, d.centre) }; q.distance(at(0.0)) < half + d.width * 0.5 + 0.15 })
+            !l.items.iter().any(|i| i.room == r.id && i.kind != "light" && i.height > 0.03 && overlap([lo.x, lo.y, hi.x, hi.y], i.rect)) && !taken.iter().any(|t| overlap([lo.x, lo.y, hi.x, hi.y], *t)) && !l.doors.iter().any(|d| (d.a == r.id || d.b == r.id) && { let q = if d.axis == Axis::X { Vec2::new(d.centre, d.at) } else { Vec2::new(d.at, d.centre) }; q.distance(at(0.0)) < half + d.width * 0.5 + 0.15 })
         };
         let wide = ((w.width * 0.8).min(1.8) * 10.0).round() / 10.0;
         if warm && w.sill >= 0.6 && w.width >= 0.7 && free(wide * 0.5 + 0.05, 0.2) {
@@ -1942,6 +1943,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, lamps_left: &mut i3
         // flat panels where the ceiling is a grid of tiles
         let panels = matches!(era_index(&pt.era), 5 | 6) && super::civic::look_of(&p.building, &r.kind).is_some_and(|k| matches!(k, "" | "carpet" | "library" | "lab" | "kids" | "theatre" | "wet"));
         let mut fire = false;
+        let models = Dresser::new(pt, p, l, r, top);
         for (n, it) in l.items.iter().filter(|i| i.room == r.id).enumerate() {
             let [x0, z0, x1, z1] = it.rect;
             let q = Vec2::new((x0 + x1) * 0.5, (z0 + z1) * 0.5);
@@ -1976,6 +1978,10 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, lamps_left: &mut i3
                 lamps.push((spec, local, r3c(yaw)));
                 continue;
             }
+            let spot = Spot { q, facing, yaw, size: size.into(), foot };
+            if models.stand_in(pt, s, it, &spot, n, &spec) {
+                continue;
+            }
             if mounted || size[1] < 0.05 && it.kind == "decor" {
                 small.push((spec, local, r3c(yaw)));
                 continue;
@@ -1996,6 +2002,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, lamps_left: &mut i3
                 extra["solids"] = json!(b.iter().map(|(c, h)| [c.x, c.y - size[1] * 0.5, c.z, h.x, h.y, h.z]).collect::<Vec<_>>());
             }
             s.put(pt, "furniture", Recipe::Furn(spec), centre, yaw, Vec3::from(size), 0.0, boxes.is_none_or(|b| !b.is_empty()), extra);
+            models.on_top(pt, s, &it.item, &spot, n);
             if let Some((y, z, fs)) = flame {
                 fire = true;
                 *lamps_left -= 1;
@@ -2005,8 +2012,9 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, lamps_left: &mut i3
                 s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 5.0, false, json!({}));
             }
         }
+        let taken = models.along_walls(pt, s);
         if !r.outdoor && !fire {
-            under_windows(pt, s, l, r, seed, &mut small);
+            under_windows(pt, s, l, r, seed, &taken, &mut small);
         }
         if !small.is_empty() {
             let g = GroupSpec { size: dim.to_array().map(r3c), parts: small };

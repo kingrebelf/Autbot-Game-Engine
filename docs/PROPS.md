@@ -6,7 +6,8 @@ a town gate. The models come from a library that another project keeps adding to
 
 ![Props in towns of 1955, the Middle Ages and 2024](images/props_towns.jpg)
 
-Above: an American town in 1955; below: a medieval town and a western European one in 2024.
+Above: an American town in 1955; below: a medieval town and a western European one in 2024. Rooms are furnished from the
+same library ([below](#rooms)).
 
 ## How it fits together
 
@@ -15,12 +16,40 @@ Above: an American town in 1955; below: a medieval town and a western European o
 | `rules/architect/props.json` | The catalogue. `props`: which model, what kind of thing it is, the years and regions it belongs to, which way it faces. `rules`: where a kind is put, how often, beside which buildings, trades and wealth. |
 | `tools/props/build_pack.py` | Makes the light copies: node transforms baked in, front to -z, foot at y = 0, textures at most 512 pixels. The library is only read. |
 | `assets/props/` | The copies and their `index.json`. **Not in the repository**: the engine works without them. |
+| `rules/architect/props_indoor.json` | The same for rooms: models, and what they stand for. |
 | `src/architect/props.rs` | Picks and places props while a town is drawn. |
+| `src/architect/props/indoor.rs` | The same for the rooms of a building. |
 | `src/propmesh.rs` | Loads a model on a side thread when something first sees it, and makes a far version with an eighth of the triangles. |
 
 Without `assets/props` a town keeps its plain kit benches, lamps and pumps and gets only the extra props that are pieces of the engine's own (below). Plans are
 the same either way, because props are put down while drawing. A scene that was saved with props shows the plain shape
 of a bench or lamp on a machine without the models, and leaves the others out.
+
+## Rooms
+
+A room is planned as ever: what stands where, how big it is and how much space it needs before it. While it is drawn, a
+planned piece may be replaced by a model of the library, some cupboards get a suitcase or a box on top, and things that
+no plan speaks of (a radiator under the window, a jukebox in the bar, a tool chest in the garage) stand along the walls
+where there is space to spare. `rules/architect/props_indoor.json` has four lists:
+
+- `props`: the models, written like those of the streets. `body: [w, h, d]` is the part that counts, for the fit and for
+  what one bumps into, where something sticks out of it (the open drawer of a desk, the chairs round a table). `base: 0`
+  keeps a thing that hangs on a wall as high as the library has it.
+- `swaps`: `items` of the plan, the models to `use` for them and the `chance` that one is used. A model fits if width,
+  height and depth are within 15% of the plan at a scale of 0.9 to 1.1. `least` and `tall` widen that: the smallest part
+  of the planned size, and the greatest height. A piece keeps its place with its back on the same wall (`middle`: in the
+  middle of its place), and its solid box never leaves the planned footprint. One that is higher than planned is not used
+  before a window. A room gets one model for all pieces of a kind, or a new choice for each with `mixed`.
+- `tops`: small things `on` a planned item or a model.
+- `extras`: things along the walls; `at: "window"` puts them under one. They keep clear of furniture and the space before
+  it, of doors and of windows that they would hide, and are left out where there is no such place.
+
+`rooms`, `not`, `tiers`, `buildings` and `regions` narrow a rule; the years are those of the models. Everything follows
+from the seed of the building, so a house looks the same at each visit and its neighbour different. The models are loaded
+on the thread that draws the interior, appear together with the other furniture, and get no rain or snow.
+
+`cargo test --release -- --ignored --nocapture how_often` lists, for the pack of this machine, how many triangles each
+model has close by and what it is used for in all buildings of all eras.
 
 ## Placing one by hand
 
@@ -56,7 +85,11 @@ Add an entry to `props`:
 - `light`: where the lamp hangs. `glow`: how much of its own glow it keeps by day.
 - `skin`: another file of the library to take the textures from, for a light model that lost its own.
 - `metal`: how much of its colour and shine bare metal keeps (0.3 makes old iron of new steel).
-- `tris`: most triangles close by (10,000 if not given). Take the library's LOD1, or LOD2 for small things.
+- `parts`: more files to put with the first, each with `at` (metres), `turn` and `tip`. `tip` lays a model on its back.
+- `fade`: how much of the strength of its colours it keeps (0.6 calms down bright orange pine).
+- `atlas`: for a model stored without textures, the start of their names (`..._albedo.jpg`, `_orm.jpg`, `_normal.jpg`).
+- `size`: textures of at most so many pixels, where 512 are too few.
+- `tris`: most triangles close by (10,000 if not given, 5,000 in rooms). Take the library's LOD1, or LOD2 for small things.
 
 The library has little from before 1850. An entry with `item` and `size` (width, height, depth) instead of `file` stands
 one of the engine's own pieces of furniture outside: `{"id": "amphorae", "kind": "amphorae", "years": [-1500, 650],

@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
-"""Make the light prop models that towns are dressed with (assets/props) from the prop library.
+"""Make the light prop models that towns and rooms are dressed with (assets/props) from the prop library.
 
     python3 tools/props/build_pack.py [--library DIR] [--out assets/props] [--size 512] [--only id,id] [--force]
     python3 tools/props/build_pack.py --news          list finished library props the catalogue does not use yet
 
-rules/architect/props.json says which props are used. Each one becomes a single .glb: node transforms baked in, front
+rules/architect/props.json and props_indoor.json say which props are used. Each one becomes a single .glb: node transforms baked in, front
 towards -z, foot at y = 0, one primitive per material, textures shrunk to --size pixels and stored as JPEG. The index
 (assets/props/index.json) holds sizes, solid boxes and what each model was made from; a model is only made again when
 its source or its entry changed. The library is only ever read. Needs Python 3.9+ and Pillow."""
 import argparse, base64, hashlib, io, json, math, os, re, struct, sys, urllib.parse
-from PIL import Image
+from PIL import Image, ImageEnhance
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CATALOGUE = os.path.join(HERE, "..", "..", "rules", "architect", "props.json")
+RULES = os.path.join(HERE, "..", "..", "rules", "architect")
 VERSION = 2
 COMP = {5120: ("b", 1), 5121: ("B", 1), 5122: ("h", 2), 5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4)}
 WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+# what an entry may say that does not change its model
+ABOUT = ("years", "regions", "kind", "body")
 IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
 
@@ -67,6 +69,19 @@ def local(n):
     return [r[0] * s[0], r[1] * s[0], r[2] * s[0], 0, r[3] * s[1], r[4] * s[1], r[5] * s[1], 0, r[6] * s[2], r[7] * s[2], r[8] * s[2], 0, t[0], t[1], t[2], 1]
 
 
+def turned(yaw, tip=0):
+    """Turned by `yaw` degrees about the vertical, after being tipped by `tip` degrees over its back."""
+    a, b = math.radians(yaw), math.radians(tip)
+    c, s, d, t = math.cos(a), math.sin(a), math.cos(b), math.sin(b)
+    return mul([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1], [1, 0, 0, 0, 0, d, -t, 0, 0, t, d, 0, 0, 0, 0, 1])
+
+
+def catalogue():
+    """The props of the streets and those of the rooms, in one list."""
+    cat, rooms = (json.load(open(os.path.join(RULES, f), encoding="utf-8")) for f in ("props.json", "props_indoor.json"))
+    return dict(cat, props=cat["props"] + rooms["props"])
+
+
 def cofactor(m):
     """Matrix for normals (the inverse transpose up to a positive or negative scale), and the sign of the determinant."""
     a, b, c, d, e, f, g, h, i = m[0], m[4], m[8], m[1], m[5], m[9], m[2], m[6], m[10]
@@ -95,7 +110,7 @@ class Pack:
             return body[v.get("byteOffset", 0):v.get("byteOffset", 0) + v["byteLength"]]
         if img["uri"].startswith("data:"):
             return base64.b64decode(img["uri"].split(",", 1)[1])
-        file = os.path.realpath(os.path.join(os.path.dirname(self.path), urllib.parse.unquote(img["uri"])))
+        file = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(self.path)), urllib.parse.unquote(img["uri"])))
         if not file.startswith(self.library + os.sep):
             raise ValueError("a texture lies outside the library")
         return open(file, "rb").read()
@@ -116,6 +131,8 @@ class Pack:
             if max(hi for _, hi in im.getextrema()[:3]) == 0 and kind == "emissive":
                 self.pictures[key] = None
                 return None
+            if "fade" in self.item and kind == "color":
+                im = ImageEnhance.Color(im).enhance(self.item["fade"])
             dark = self.item.get("metal")
             if dark and kind == "color" and metal is not None:
                 where = Image.open(io.BytesIO(self.raw(js, body, metal))).convert("RGB").getchannel("B").resize(im.size)
@@ -175,17 +192,33 @@ class Pack:
             out["alphaMode"] = mode
             if mode == "MASK":
                 out["alphaCutoff"] = src.get("alphaCutoff", 0.5)
+        same = next((k for k, m in enumerate(self.materials) if dict(m, name="") == dict(out, name="")), None)
+        if same is not None:
+            return same
         self.materials.append(out)
         return len(self.materials) - 1
 
-    def add(self, path, at):
+    def dress(self, js, atlas):
+        """Give materials without textures those that lie beside the model."""
+        first = len(js.setdefault("textures", []))
+        for k, kind in enumerate(("albedo", "orm", "normal")):
+            file = os.path.relpath(os.path.realpath("%s_%s.jpg" % (atlas, kind)), os.path.dirname(os.path.realpath(self.path)))
+            js.setdefault("images", []).append({"uri": urllib.parse.quote(file)})
+            js["textures"].append({"source": len(js["images"]) - 1})
+        for m in js.get("materials", []):
+            if "baseColorTexture" not in m.get("pbrMetallicRoughness", {}):
+                m["pbrMetallicRoughness"] = {"baseColorTexture": {"index": first}, "metallicRoughnessTexture": {"index": first + 1}}
+                m["normalTexture"] = {"index": first + 2}
+
+    def add(self, path, part):
         self.path = path
         js, body = read_glb(path)
+        if "atlas" in self.item:
+            self.dress(js, os.path.join(self.library, self.item["atlas"]))
         mats = {}
-        turn = math.radians(self.item.get("turn", 0))
-        c, s = math.cos(turn), math.sin(turn)
-        base = [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]
-        base = mul(base, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, at[0], at[1], at[2], 1])
+        at = part.get("at", [0, 0, 0])
+        base = mul(turned(self.item.get("turn", 0), self.item.get("tip", 0)), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, at[0], at[1], at[2], 1])
+        base = mul(base, turned(part.get("turn", 0), part.get("tip", 0)))
         nodes = js.get("nodes", [])
         roots = js["scenes"][js.get("scene", 0)]["nodes"] if js.get("scenes") else range(len(nodes))
         todo = [(n, base) for n in roots]
@@ -292,7 +325,7 @@ def news(root, cat):
 
 
 def main():
-    cat = json.load(open(CATALOGUE, encoding="utf-8"))
+    cat = catalogue()
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--library", default=cat["library"]["root"])
     a.add_argument("--out", default=os.path.join(HERE, "..", "..", "assets", "props"))
@@ -322,6 +355,7 @@ def main():
                 out.append(dict(twin, id=pid))
             continue
         parts = [{"file": item["file"]}] + item.get("parts", [])
+        side = item.get("size", a.size)
         try:
             if not re.fullmatch(r"[a-z0-9_]+", pid):
                 raise ValueError("an id is made of a-z, 0-9 and _")
@@ -329,13 +363,13 @@ def main():
             if home and not done[home]:
                 raise ValueError("the library says it is not finished")
             st = [os.stat(os.path.join(a.library, p["file"])) for p in parts]
-            made_from = hashlib.sha1(json.dumps([VERSION, a.size, {k: v for k, v in item.items() if k not in ("years", "regions", "kind")}, [(s.st_size, int(s.st_mtime)) for s in st]], sort_keys=True).encode()).hexdigest()
+            made_from = hashlib.sha1(json.dumps([VERSION, side, {k: v for k, v in item.items() if k not in ABOUT}, [(s.st_size, int(s.st_mtime)) for s in st]], sort_keys=True).encode()).hexdigest()
             if was and was.get("made_from") == made_from and os.path.exists(os.path.join(a.out, was["file"])) and not a.force:
                 out.append(was)
                 continue
-            pack = Pack(item, a.size, a.library)
+            pack = Pack(item, side, a.library)
             for p in parts:
-                pack.add(os.path.join(a.library, p["file"]), p.get("at", [0, 0, 0]))
+                pack.add(os.path.join(a.library, p["file"]), p)
             glb, size, tris = pack.finish()
             tmp = os.path.join(a.out, pid + ".tmp")
             open(tmp, "wb").write(glb)

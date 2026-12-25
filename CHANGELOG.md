@@ -107,6 +107,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   loaded on a side thread when first seen. They are not in the repository: `tools/props/build_pack.py` makes
   `assets/props` from the library, and without it towns look as before. Games take the props they use along.
   See docs/PROPS.md.
+- Rooms get models of the library too: beds, dining tables with their chairs, wardrobes, filing cabinets, filled shelves,
+  workbenches, machines, server racks, a 1950s television or steel desk in place of the plain shapes where one fits the
+  planned box, and jukeboxes, radiators, tool chests, boxes and the like along the walls where there is space to spare.
+  `rules/architect/props_indoor.json` has the rules. Without the pack rooms look as before.
 - Old towns, for which the library has little yet, set the engine's own amphorae, barrels, sacks, baskets, hay, pottery,
   market stands and anvils outside, each beside the trade it belongs to. These need no models.
 - Suburbs have garden tables, potted plants and fewer dustbins. Fruit stands and flower carts keep to town squares.
