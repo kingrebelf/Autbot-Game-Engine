@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Corners and footings
+- Corners of brick, stone, plaster and concrete buildings are slightly worn round and catch the light, instead of two
+  walls meeting in a razor-sharp line.
+- Church and castle buttresses stand on a footing that reaches the ground on a slope; they used to float over it.
+
 ### Old streets closer to the real thing
 - Thatch is a thick, soft coat that rolls over at the eaves and carries a saddle of straw on the ridge; it is straw-coloured
   whatever the other roofs of the street are.

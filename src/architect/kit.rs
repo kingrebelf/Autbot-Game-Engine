@@ -178,6 +178,18 @@ impl Kb {
         self.quad_uv([p(u0, v0), p(u1, v0), p(u1, v1), p(u0, v1)], [q(u0, v0), q(u1, v0), q(u1, v1), q(u0, v1)], n, m, [ao[0], ao[0], ao[1], ao[1]]);
     }
 
+    /// `rect_n` with a normal of its own at each end (`n[0]` at `u0`, `n[1]` at `u1`): an edge that catches the light
+    /// as a worn, rounded one does, without a different shape.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rect_bent(&mut self, o: Vec3, t: Vec3, up: Vec3, u: [f32; 2], v: [f32; 2], m: &Mat, ao: [f32; 2], n: [Vec3; 2]) {
+        let c = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(a, b): (usize, usize)| self.v(o + t * u[a] + up * v[b], n[a], [u[a], v[b]], m, ao[b]));
+        if t.cross(up).dot(n[0] + n[1]) >= 0.0 {
+            self.m.quad(c[0], c[1], c[2], c[3]);
+        } else {
+            self.m.quad(c[0], c[3], c[2], c[1]);
+        }
+    }
+
     /// An oriented box: centre, three unit axes and half sizes. Faces get planar uvs in metres.
     pub fn obox(&mut self, c: Vec3, ax: [Vec3; 3], h: Vec3, m: &Mat) {
         let hs = [h.x, h.y, h.z];
