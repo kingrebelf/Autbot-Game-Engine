@@ -2665,8 +2665,6 @@ in `Cargo.toml` is still 0.1.0.
   learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
   changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road. With ray tracing on, people
   further down the street take turns in having their shape renewed for the rays.
-- The main thread no longer sleeps while its helpers work: it takes pieces of the work itself (`src/together.rs`). In a
-  big city it had spent over 40% of its time waiting for threads to wake up, most of all when other programs were busy.
 
 ### Known problems
 
@@ -2778,6 +2776,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   another little box: clothes on rails behind the figures, aisles and coolers, tables of goods, a counter with a till.
 - Bakeries show bread and bookshops books, with a name over the door to match. Cafés have a counter with a coffee
   machine, cakes under glass and price boards.
+
+### Truer mirror images in office glass
+- The houses that office glass mirrors have window frames, floor lines, balconies, roofs of different heights and trees
+  before them, and the image breaks and bends from pane to pane. Seen straight on, the glass hides less of the room.
 
 ## 0.1.0
 
