@@ -177,6 +177,7 @@ COMMANDS
   tools [--markdown]   list every agent tool (JSON, or a Markdown reference)
   shot --out a.png     render one screenshot and exit
   bench                timed fly-through, prints frame times
+  steady               how much the picture flickers and blurs in motion (--views)
   package --game <dir> --out <dir> [--exe <engine> --target windows|linux|macos]
                        make a game folder (with game.json) into a folder for players
   help | version
