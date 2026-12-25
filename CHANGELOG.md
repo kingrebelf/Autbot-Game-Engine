@@ -396,6 +396,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Asphalt close to the camera is a fine grain, no longer like loose gravel.
 - The paving of small city squares runs on to the pavement or ends in a granite edging instead of a grass bank, with
   clipped hedges along two sides and the tree pits lying on it, not under it.
+- City squares have bands of dark granite between their flagstones and an edging at every open side; short ways of bare
+  earth no longer stick out of the bank of old lanes.
 - Asphalt shows its single stones within a few metres of the eye. Setts are split granite with chipped edges, pits and
   crystals, and no bright green line runs behind the pavements of old towns.
 - Streets of beaten earth show cart ruts, paler trodden ways beside them and stones gathered along the edges.
