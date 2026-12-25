@@ -56,6 +56,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Stone and glass of far towers cost less to draw. The picture is the same.
 - Crowds and traffic: single frames of 20 ms and more are gone that came from looking for glass in every model again
   when a new person appeared, and from waiting for a route or a piece of forest that another thread had begun.
+- Threads that make plants, towns, people and textures in the background give way to the frame's own when the processor
+  is busy.
+- The minimap finds the people around you in one look through the city's entities, not one look for each of them.
 - No grass is worked out when the camera is too high above the ground to see any.
 - `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when
   a run was disturbed by other programs.
@@ -352,6 +355,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   more stand on paving, not on lawn.
 - The name of a public building is written once, over its entrance or along its frieze. A second one in letters as large as
   a warehouse's ran across the windows.
+- **Streets as wide as a city centre's.** From 1920 on downtown and shopping streets have a parking lane on each side and
+  pavements of 3 to 4.5 m; downtown main roads have four lanes. They were 10 m wide in all, pavements included.
+  (`rules_in` in `rules/architect/districts.json` holds the rules of a district in one era.)
+- Highways and their slip roads take down a house or a car park they come to stand on, the freight road of a port or works
+  leaves by its gate and not back through the site, and a street on a slope reaches the main road beside it.
+- Pavements lie 30 cm over the ground beside them, with a grass bank between. Shop fronts, garden paths and drives now rise
+  over that bank to the slabs, and shops on a street with pavements stand on paving, not on lawn.
+- Ceiling lamps no longer hang in the open beside public buildings: seen from the street only their light is there.
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed
