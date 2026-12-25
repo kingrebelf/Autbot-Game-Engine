@@ -118,11 +118,19 @@ mod tests {
             }
         }
         assert!(m.since().ran_ms >= 60.0, "at work: {:?}", m.since());
-        // 64 MB touched for the first time
-        let m = Meter::now();
-        let v = std::hint::black_box(vec![1u8; 64 << 20]);
-        let h = m.since();
+        // 64 MB touched for the first time. (The reading is of the whole program: a test beside this one that gives memory
+        // back at the same moment hides part of the 64, so a bad reading is taken again.)
+        let mut h = Held { wall_ms: 0.0, ran_ms: 0.0, faults: 0, memory_mb: 0.0 };
+        for _ in 0..20 {
+            let m = Meter::now();
+            let v = std::hint::black_box(vec![1u8; 64 << 20]);
+            h = m.since();
+            drop(v);
+            if h.faults > 0 && h.memory_mb > 32.0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         assert!(h.faults > 0 && h.memory_mb > 32.0, "new memory: {h:?}");
-        drop(v);
     }
 }
