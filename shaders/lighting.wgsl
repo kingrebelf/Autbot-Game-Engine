@@ -410,7 +410,12 @@ fn room_outside(o: vec3f, up: vec3f, rise: f32, sun: vec3f) -> vec3f {
     let sky = sky_ambient(align_to_y(normalize(o + up * 0.35), up)) / SKY_FILL * day;
     let ground = (sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.6 + sky) * vec3f(0.20, 0.19, 0.17);
     let night = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * (0.5 * G.style.y);
-    return mix(ground, sky * 0.85, smoothstep(-0.12, 0.18, rise)) + night;
+    return mix(ground, sky * 1.2, smoothstep(-0.12, 0.18, rise)) + night;
+}
+
+// By day few lamps burn at home where there are windows.
+fn room_burn(n_win: u32, round: f32) -> f32 {
+    return select(1.0, mix(0.55, 1.0, G.style.y), n_win > 0u && round > 0.1);
 }
 
 // The light a room gives a point in it (the same units as the sky's: a white surface shows it as it is).
@@ -426,7 +431,8 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     let n_win = u32(v1.w);
     let n_box = u32(room_v(base, 2u).w);
     let round = room_v(base, 4u).w;
-    let flux = room_v(base, 5u).rgb;
+    let burn = room_burn(n_win, round);
+    let flux = room_v(base, 5u).rgb * burn;
     var lamps = 0.0;
     for (var k = 0u; k < min(n_lamp, 12u); k++) {
         let a = room_v(base, 6u + 2u * k);
@@ -437,7 +443,7 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
         let r2 = max(dot(d, d), 1e-4);
         let r = sqrt(r2);
         let ndl = max(dot(ln, d) / r, 0.0);
-        lamps += a.w * ndl * mix(max(d.y / r, 0.0), 0.25 + 0.25 * max(d.y / r, 0.0), round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12));
+        lamps += a.w * ndl * mix(max(d.y / r, 0.0), 0.25 + 0.25 * max(d.y / r, 0.0), round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round));
     }
     var direct = vec3f(0.0);
     var bounced = vec3f(0.0);
@@ -482,7 +488,7 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
         }
         open *= free;
     }
-    return (flux * lamps + direct) * sqrt(open) * open + (v0.rgb + bounced * v1.rgb) * open;
+    return (flux * lamps + direct) * sqrt(open) * open + (v0.rgb * burn + bounced * v1.rgb) * open;
 }
 
 fn room_light(p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {

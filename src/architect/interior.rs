@@ -1951,7 +1951,8 @@ fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f3
         q.flux = r3c(level * w * d);
         let flat = lamps.iter().filter(|l| l.0.item == "ceiling_panel").count() * 2 > lamps.len();
         q.round = if flat { 0.0 } else if e < 4 { 0.9 } else { 0.6 };
-        q.set_lamps(&lamps.iter().map(|(s, at, _)| [at[0], r3c((at[1] + if flat { 0.0 } else { s.size[1] * 0.4 } - up).min(mid - 0.03)), at[2], s.size[0] * 0.5, s.size[2] * 0.5]).collect::<Vec<_>>());
+        // (what is let into the ceiling or close under it throws no light on it)
+        q.set_lamps(&lamps.iter().map(|(s, at, _)| [at[0], r3c(if flat || lamps.len() > crate::roomlight::MAX_LAMPS || s.size[1] < 0.15 && at[1] - up > mid - 0.25 { mid - 0.004 } else { (at[1] + s.size[1] * 0.4 - up).min(mid - 0.03) }), at[2], s.size[0] * 0.5, s.size[2] * 0.5]).collect::<Vec<_>>());
     }
     let windows = l.windows.iter().filter(|v| v.room == r.id).map(|v| {
         let x = v.axis == Axis::X;
