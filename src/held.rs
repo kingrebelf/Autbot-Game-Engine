@@ -13,6 +13,8 @@ pub struct Meter {
     faults: u64,
     /// memory in bytes that the program holds
     memory: u64,
+    /// and what its allocator has given back so far (memory.rs)
+    given: u64,
 }
 
 /// What happened between two readings.
@@ -23,29 +25,31 @@ pub struct Held {
     pub ran_ms: f32,
     pub faults: u64,
     pub memory_mb: f32,
+    /// how much the allocator gave back meanwhile, on its own thread
+    pub given_mb: f32,
 }
 
 impl Meter {
     pub fn now() -> Self {
         let (ticks, ran, faults, memory) = read();
-        Self { at: std::time::Instant::now(), ticks, ran, faults, memory }
+        Self { at: std::time::Instant::now(), ticks, ran, faults, memory, given: crate::memory::given_back() }
     }
 
     pub fn since(&self) -> Held {
         let n = Self::now();
         let wall_ms = (n.at - self.at).as_secs_f32() * 1000.0;
         let share = n.ran.saturating_sub(self.ran) as f64 / n.ticks.saturating_sub(self.ticks).max(1) as f64;
-        Held { wall_ms, ran_ms: wall_ms * share.min(1.0) as f32, faults: n.faults.saturating_sub(self.faults), memory_mb: (n.memory as f64 / 1048576.0 - self.memory as f64 / 1048576.0) as f32 }
+        Held { wall_ms, ran_ms: wall_ms * share.min(1.0) as f32, faults: n.faults.saturating_sub(self.faults), memory_mb: (n.memory as f64 / 1048576.0 - self.memory as f64 / 1048576.0) as f32, given_mb: n.given.saturating_sub(self.given) as f32 / 1048576.0 }
     }
 }
 
 impl Held {
-    pub const COLUMNS: &'static str = "frame thread ms,frame thread ran ms,page faults,memory change MB";
+    pub const COLUMNS: &'static str = "frame thread ms,frame thread ran ms,page faults,memory change MB,given back MB";
     pub fn cells(&self) -> String {
-        format!("{:.3},{:.3},{},{:.2}", self.wall_ms, self.ran_ms, self.faults, self.memory_mb)
+        format!("{:.3},{:.3},{},{:.2},{:.2}", self.wall_ms, self.ran_ms, self.faults, self.memory_mb, self.given_mb)
     }
     pub fn words(&self) -> String {
-        format!("its thread ran {:.1} of {:.1} ms, {} page faults, memory {:+.1} MB", self.ran_ms, self.wall_ms, self.faults, self.memory_mb)
+        format!("its thread ran {:.1} of {:.1} ms, {} page faults, memory {:+.1} MB ({:.1} given back)", self.ran_ms, self.wall_ms, self.faults, self.memory_mb, self.given_mb)
     }
 }
 

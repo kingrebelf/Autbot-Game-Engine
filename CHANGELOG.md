@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Fewer single long frames in a big city
+- Memory that is no longer needed goes back to Windows 4 MB at a time with a pause after each. All of it at once (up to
+  850 MB after a city has loaded) stopped the picture for up to 60 ms, although another thread did the work.
+- What starts an argument, a street show, a parade or an accident no longer goes through every resident on one thread, and
+  the search for open ground for a crowd gives up on bad places early: one such frame took 86 ms.
+- Copying a city's roads and buildings for the thread that makes the pavements no longer holds a frame up (6 to 16 ms).
+
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
 

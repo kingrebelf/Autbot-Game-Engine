@@ -562,6 +562,7 @@ fn four_times_a_second(e: &mut Engine, now: f64, duty: u8) {
             sim::RAIN.store(e.settings.rain.max(e.rain_after).to_bits(), std::sync::atomic::Ordering::Relaxed);
             e.population.cold = (2.6..3.5).contains(&e.settings.season.rem_euclid(4.0)) || e.settings.snow > 0.1;
             bodies::sync(e, now);
+            let t = e.population.parts.note("people: arrivals", t);
             if e.population.settings.events {
                 events_tick(e, now);
             }
@@ -1025,12 +1026,16 @@ fn start_event(e: &mut Engine, mut ev: events::CityEvent, now: f64) {
             let mut going = vec![];
             let mut rng = genesis::Rng::new(genesis::Rng::mix(st.seed, ev.id as u64));
             let cap = if ev.kind == "match" { 250 } else { 400 };
-            for r in st.residents.iter_mut() {
+            // (the fans of a match are named already: no need to go through the whole city for them)
+            let named: Vec<usize> = ev.people.iter().filter_map(|x| st.cache.index.get(x).copied()).collect();
+            let all = if ev.kind == "match" { 0 } else { st.residents.len() };
+            for i in named.into_iter().filter(|_| all == 0).chain(0..all) {
+                let r = &mut st.residents[i];
                 if going.len() >= cap {
                     break;
                 }
                 let free = matches!(r.activity, Activity::Home | Activity::Leisure | Activity::Socialise | Activity::Shopping) && r.status == Status::Ok && !(r.age < 12.0 && ev.kind == "fireworks");
-                let keen = if ev.kind == "match" { ev.people.contains(&r.id) } else { rng.chance(0.15 + r.personality.extraversion * 0.4) };
+                let keen = if ev.kind == "match" { true } else { rng.chance(0.15 + r.personality.extraversion * 0.4) };
                 if free && keen && genesis::d2(places[r.home].door, ev.at) < 3000.0 * 3000.0 {
                     sim::send_to_place(r, &places, now, pl, Activity::Leisure, ev.end);
                     going.push(r.id);
@@ -1057,11 +1062,15 @@ fn start_event(e: &mut Engine, mut ev: events::CityEvent, now: f64) {
         "weather" => {
             // people at parks and squares head for cover
             let places = std::mem::take(&mut st.places);
-            for r in st.residents.iter_mut() {
-                if r.trip.is_none() && r.at.is_some_and(|p| places[p].outdoor()) && matches!(r.activity, Activity::Leisure | Activity::Socialise) {
-                    r.until = now;
-                }
-            }
+            use rayon::prelude::*;
+            let residents = &mut st.residents;
+            crate::engine::frame_pool().install(|| {
+                residents.par_iter_mut().with_min_len(4096).for_each(|r| {
+                    if r.trip.is_none() && r.at.is_some_and(|p| places[p].outdoor()) && matches!(r.activity, Activity::Leisure | Activity::Socialise) {
+                        r.until = now;
+                    }
+                });
+            });
             st.places = places;
         }
         "accident" | "fire" => {
