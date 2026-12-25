@@ -27,6 +27,16 @@ pub fn v3(x: f32, y: f32, z: f32) -> Vec3 {
 }
 /// A plain surface: rough 0.2 (glazed) to 1 (cloth).
 pub fn plain(c: [f32; 3], rough: f32) -> Mat {
+    // pigments on real things stop well short of pure hues (what glows does not)
+    let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+    let chroma = hi - lo;
+    let c = if chroma > 0.36 && hi < 0.99 {
+        let grey = c[0] * 0.3 + c[1] * 0.55 + c[2] * 0.15;
+        let k = (0.36 + (chroma - 0.36) * 0.35) / chroma;
+        c.map(|v| (grey + (v - grey) * k) * 0.94)
+    } else {
+        c
+    };
     Mat::new(M_SMOOTH, c).layer((rough.clamp(0.21, 1.0) * 255.0) as u32)
 }
 pub fn bright(c: [f32; 3], rough: f32) -> Mat {
@@ -76,119 +86,6 @@ pub fn tier_index(tier: &str) -> u8 {
         "affluent" => 3,
         "elite" => 4,
         _ => 2,
-    }
-}
-
-// ------------------------------------------------------------------ mesh helpers on the kit builder
-
-impl Kb {
-    /// Box by its corners.
-    pub fn bx(&mut self, a: [f32; 3], b: [f32; 3], m: &Mat) {
-        self.aabb(Vec3::from(a).min(b.into()), Vec3::from(a).max(b.into()), m);
-    }
-
-    /// A box with rounded edges of radius `r` and smooth normals (cushions, mattresses, china).
-    pub fn soft(&mut self, a: [f32; 3], b: [f32; 3], r: f32, m: &Mat) {
-        let (lo, hi) = (Vec3::from(a).min(b.into()), Vec3::from(a).max(b.into()));
-        let (c, h) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
-        let r = r.min(h.min_element() * 0.98);
-        let inner = h - Vec3::splat(r);
-        for f in 0..3 {
-            let (s, t) = ((f + 1) % 3, (f + 2) % 3);
-            for sign in [-1.0f32, 1.0] {
-                let us = [-h[s], -inner[s], inner[s], h[s]];
-                let vs = [-h[t], -inner[t], inner[t], h[t]];
-                let mut id = [[0u32; 4]; 4];
-                for (i, u) in us.iter().enumerate() {
-                    for (j, v) in vs.iter().enumerate() {
-                        let mut p = Vec3::ZERO;
-                        p[f] = h[f] * sign;
-                        p[s] = *u;
-                        p[t] = *v;
-                        let q = p.clamp(-inner, inner);
-                        let n = (p - q).normalize();
-                        id[i][j] = self.m.vert_ex(c + q + n * r, n, m.col, 0.0, [*u, *v], m.id, 1.0, 0, m.layer);
-                    }
-                }
-                for i in 0..3 {
-                    for j in 0..3 {
-                        let (p, q, w, x) = (id[i][j], id[i + 1][j], id[i + 1][j + 1], id[i][j + 1]);
-                        if sign > 0.0 {
-                            self.m.quad(p, q, w, x)
-                        } else {
-                            self.m.quad(p, x, w, q)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Turned work: a profile of (radius, height) spun about a vertical axis at `c`; `e` squeezes it to an ellipse
-    /// (x, z). Profiles run upwards on an outer face; run them down again for the inside of a bowl.
-    pub fn turned(&mut self, c: Vec3, prof: &[(f32, f32)], n: usize, e: [f32; 2], m: &Mat) {
-        for w in prof.windows(2) {
-            let ((r0, y0), (r1, y1)) = (w[0], w[1]);
-            if (r0 - r1).abs() + (y0 - y1).abs() < 1e-5 {
-                continue;
-            }
-            let nn = |a: f32| Vec3::new((y1 - y0) * a.cos() / e[0], r0 - r1, (y1 - y0) * a.sin() / e[1]);
-            let p = |r: f32, y: f32, a: f32| c + v3(a.cos() * r * e[0], y, a.sin() * r * e[1]);
-            for i in 0..n {
-                let (a, b) = (i as f32 / n as f32 * TAU, (i + 1) as f32 / n as f32 * TAU);
-                let id = [(r0, y0, a), (r1, y1, a), (r1, y1, b), (r0, y0, b)].map(|(r, y, t)| self.m.vert_ex(p(r, y, t), nn(t), m.col, 0.0, [t * 0.3, y], m.id, 1.0, 0, m.layer));
-                self.m.quad(id[0], id[1], id[2], id[3]);
-            }
-        }
-    }
-
-    /// A round bar along a line of points.
-    pub fn tube(&mut self, pts: &[Vec3], r: f32, n: usize, m: &Mat) {
-        for w in pts.windows(2) {
-            let d = (w[1] - w[0]).normalize_or_zero();
-            if d == Vec3::ZERO {
-                continue;
-            }
-            let u = d.cross(if d.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }).normalize();
-            let v = d.cross(u);
-            for i in 0..n {
-                let (a, b) = (i as f32 / n as f32 * TAU, (i + 1) as f32 / n as f32 * TAU);
-                let (na, nb) = (u * a.cos() + v * a.sin(), u * b.cos() + v * b.sin());
-                let id = [(w[0], na), (w[0], nb), (w[1], nb), (w[1], na)].map(|(p, q)| self.m.vert_ex(p + q * r, q, m.col, 0.0, [0.0, 0.0], m.id, 1.0, 0, m.layer));
-                self.m.quad(id[0], id[1], id[2], id[3]);
-            }
-        }
-    }
-
-    /// Add another build, turned by `q` and moved.
-    pub fn place_q(&mut self, o: &Kb, at: Vec3, q: Quat) {
-        let base = self.m.vertices.len() as u32;
-        self.m.vertices.extend(o.m.vertices.iter().map(|v| {
-            let mut v = *v;
-            let nv = v.normal;
-            let f = |k: u32| ((nv >> k) & 0xff) as u8 as i8 as f32 / 127.0;
-            v.pos = (at + q * Vec3::from(v.pos)).to_array();
-            v.normal = crate::treegen::pack_snorm(q * v3(f(0), f(8), f(16))) | (nv & 0xff00_0000);
-            v
-        }));
-        self.m.indices.extend(o.m.indices.iter().map(|i| i + base));
-    }
-    pub fn place(&mut self, o: &Kb, at: Vec3, yaw: f32) {
-        self.place_q(o, at, Quat::from_rotation_y(yaw));
-    }
-
-    /// A cloth hung in folds from (x0, z) to (x1, z), top to bottom, on both faces.
-    #[allow(clippy::too_many_arguments)]
-    pub fn drape(&mut self, x0: f32, x1: f32, z: f32, top: f32, bot: f32, fold: f32, m: &Mat) {
-        let n = (((x1 - x0) / (fold * 1.6)).round() as usize).clamp(3, 40);
-        let at = |i: usize| (x0 + (x1 - x0) * i as f32 / n as f32, z + if i % 2 == 0 { fold * 0.5 } else { -fold * 0.5 });
-        for i in 0..n {
-            let ((a, za), (b, zb)) = (at(i), at(i + 1));
-            let nn = v3(za - zb, 0.0, b - a).normalize();
-            for s in [1.0f32, -1.0] {
-                self.quad_uv([v3(a, bot, za), v3(b, bot, zb), v3(b, top, zb), v3(a, top, za)], [[a, bot], [b, bot], [b, top], [a, top]], nn * s, m, [0.75, 0.75, 1.0, 1.0]);
-            }
-        }
     }
 }
 
@@ -245,27 +142,27 @@ pub(super) struct Colours {
 pub(super) fn colours(e: u8, tier: u8, r: &mut Rng) -> Colours {
     let pick = |r: &mut Rng, v: &[[f32; 3]]| v[r.int(0, v.len() as i64 - 1) as usize];
     let w = match e {
-        0..=2 => pick(r, &[[0.42, 0.3, 0.19], [0.36, 0.25, 0.16], [0.47, 0.35, 0.23]]),
-        3 | 4 => pick(r, &[[0.34, 0.19, 0.11], [0.29, 0.18, 0.11], [0.42, 0.26, 0.15]]),
-        _ => pick(r, &[[0.62, 0.45, 0.28], [0.44, 0.3, 0.2], [0.72, 0.57, 0.39], [0.52, 0.37, 0.24]]),
+        0..=2 => pick(r, &[[0.45, 0.35, 0.25], [0.37, 0.29, 0.21], [0.53, 0.43, 0.32]]),
+        3 | 4 => pick(r, &[[0.36, 0.22, 0.16], [0.33, 0.24, 0.18], [0.44, 0.33, 0.23]]),
+        _ => pick(r, &[[0.67, 0.55, 0.41], [0.42, 0.31, 0.23], [0.75, 0.65, 0.51], [0.57, 0.45, 0.33]]),
     };
     let c = match e {
-        0..=2 if tier < 3 => pick(r, &[[0.42, 0.34, 0.25], [0.35, 0.36, 0.28], [0.45, 0.27, 0.2]]),
-        0..=2 => pick(r, &[[0.5, 0.13, 0.12], [0.16, 0.22, 0.4], [0.2, 0.32, 0.2]]),
-        3 | 4 => pick(r, &[[0.42, 0.12, 0.13], [0.15, 0.27, 0.2], [0.18, 0.2, 0.34], [0.45, 0.33, 0.18]]),
-        _ => pick(r, &[[0.34, 0.4, 0.46], [0.55, 0.53, 0.49], [0.22, 0.31, 0.3], [0.62, 0.42, 0.29], [0.27, 0.29, 0.33], [0.5, 0.55, 0.47]]),
+        0..=2 if tier < 3 => pick(r, &[[0.45, 0.39, 0.31], [0.37, 0.37, 0.31], [0.45, 0.32, 0.26]]),
+        0..=2 => pick(r, &[[0.44, 0.18, 0.16], [0.2, 0.25, 0.36], [0.25, 0.33, 0.24]]),
+        3 | 4 => pick(r, &[[0.4, 0.19, 0.18], [0.2, 0.28, 0.23], [0.22, 0.24, 0.33], [0.45, 0.36, 0.24]]),
+        _ => pick(r, &[[0.45, 0.46, 0.47], [0.61, 0.57, 0.51], [0.33, 0.38, 0.37], [0.51, 0.39, 0.32], [0.28, 0.3, 0.34], [0.5, 0.52, 0.45]]),
     };
-    let c2 = if e < 5 { pick(r, &[[0.72, 0.6, 0.36], [0.6, 0.5, 0.4], [0.35, 0.18, 0.15]]) } else { pick(r, &[[0.82, 0.64, 0.28], [0.75, 0.38, 0.28], [0.3, 0.45, 0.48], [0.85, 0.82, 0.76]]) };
+    let c2 = if e < 5 { pick(r, &[[0.66, 0.57, 0.4], [0.57, 0.49, 0.4], [0.36, 0.22, 0.19]]) } else { pick(r, &[[0.69, 0.57, 0.37], [0.6, 0.41, 0.33], [0.39, 0.47, 0.49], [0.79, 0.76, 0.7]]) };
     Colours {
         wood: wood(w),
         dark: wood(shade(w, 0.7)),
-        pale: wood(shade(w, 1.25)),
+        pale: wood(shade(w, 1.18)),
         cloth: fabric(c),
         cloth2: fabric(c2),
-        linen: fabric(if e < 3 && tier < 3 { [0.74, 0.68, 0.56] } else { [0.9, 0.89, 0.86] }),
-        metal: if e < 5 { bright([0.8, 0.6, 0.3], 0.3) } else { bright([0.85, 0.86, 0.88], 0.2) },
+        linen: fabric(if e < 3 && tier < 3 { [0.72, 0.66, 0.55] } else { [0.87, 0.86, 0.83] }),
+        metal: if e < 5 { bright([0.72, 0.57, 0.34], 0.3) } else { bright([0.78, 0.79, 0.8], 0.24) },
         iron: plain([0.07, 0.07, 0.075], 0.55),
-        china: plain([0.93, 0.93, 0.91], 0.22),
+        china: plain([0.89, 0.89, 0.87], 0.22),
     }
 }
 
@@ -286,8 +183,12 @@ pub(super) struct F {
 /// A piece in metres.
 pub fn furniture(s: &FurnSpec) -> Mesh {
     let (e, tier) = (era_index(&s.era), tier_index(&s.tier));
-    let mut r = Rng::new(s.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 77);
+    // the colours come from the seed's place in eleven, which a room's pieces share; the rest tells its pieces apart
+    let mut r = Rng::new((s.seed % 11).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 77);
     let c = colours(e, tier, &mut r);
+    if s.seed >= 11 {
+        r = Rng::new(s.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 77);
+    }
     let [w, h, d] = s.size;
     let mut f = F { k: Kb::default(), c, r, e, tier, w, h, d, analog: s.analog };
     match s.item.as_str() {
@@ -332,51 +233,79 @@ pub fn furniture(s: &FurnSpec) -> Mesh {
 impl F {
     // -------------------------------------------------------------- shared parts
 
-    /// Four legs at the corners of a w x d rectangle; turned in the joiner's centuries.
+    /// Four legs at the corners of a w x d rectangle: turned in the joiner's centuries, square before, tapered since.
     pub fn legs(&mut self, w: f32, d: f32, h: f32, t: f32, m: &Mat) {
         for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
             let (x, z) = (sx * (w * 0.5 - t * 0.7), sz * (d * 0.5 - t * 0.7));
-            if self.e == 3 || self.e == 4 {
-                self.k.turned(v3(x, 0.0, z), &[(t * 0.35, 0.0), (t * 0.55, h * 0.12), (t * 0.35, h * 0.2), (t * 0.5, h * 0.6), (t * 0.6, h * 0.75), (t * 0.6, h)], 6, [1.0; 2], m);
-            } else {
+            if (self.e == 3 || self.e == 4) && h > 0.2 {
+                self.k.turned(v3(x, 0.0, z), &[(0.0, 0.0), (t * 0.3, 0.0), (t * 0.34, h * 0.03), (t * 0.52, h * 0.1), (t * 0.34, h * 0.17), (t * 0.38, h * 0.2), (t * 0.5, h * 0.55), (t * 0.36, h * 0.67), (t * 0.55, h * 0.7), (t * 0.55, h * 0.73), (t * 0.42, h * 0.75)], 10, [1.0; 2], m);
+                self.k.bx([x - t * 0.5, h * 0.75, z - t * 0.5], [x + t * 0.5, h, z + t * 0.5], m);
+            } else if self.e == 3 || self.e == 4 {
+                // bun feet under low things
+                self.k.turned(v3(x, 0.0, z), &[(0.0, 0.0), (t * 0.4, 0.0), (t * 0.62, h * 0.3), (t * 0.6, h * 0.6), (t * 0.36, h * 0.85), (t * 0.45, h)], 10, [1.0; 2], m);
+            } else if self.e < 3 {
                 self.k.bx([x - t * 0.5, 0.0, z - t * 0.5], [x + t * 0.5, h, z + t * 0.5], m);
+            } else {
+                let o = if h < 0.3 { t * 0.3 } else { 0.0 };
+                self.k.leg(v3(x, h, z), v3(x + sx * o, 0.0, z + sz * o), t, t * 0.66, m);
             }
         }
     }
 
-    /// Doors or drawer fronts on the +z face at `z`: a grid of panels with handles.
+    /// A bar handle between two points standing `out` (a vector) off the face, on two posts.
+    pub fn grip(&mut self, a: Vec3, b: Vec3, out: Vec3, r: f32, m: &Mat) {
+        let d = (b - a) * 0.12;
+        self.k.tube(&[a + out, b + out], r, 8, m);
+        for p in [a + d, b - d] {
+            self.k.tube(&[p, p + out], r * 0.8, 6, m);
+        }
+    }
+
+    /// Doors or drawer fronts on the +z face at `z`: a grid of panels with handles, a dark gap round each.
     #[allow(clippy::too_many_arguments)]
     pub fn fronts(&mut self, x0: f32, x1: f32, y0: f32, y1: f32, z: f32, cols: usize, rows: usize, drawer: bool, m: &Mat) {
         let (cw, rh) = ((x1 - x0) / cols as f32, (y1 - y0) / rows as f32);
         let metal = self.c.metal;
+        // what is seen down the gaps
+        let deep = Mat { layer: 255, id: M_SMOOTH, col: m.col * 0.06, tint: false };
+        self.k.quad_uv([v3(x0, y0, z + 0.0006), v3(x1, y0, z + 0.0006), v3(x1, y1, z + 0.0006), v3(x0, y1, z + 0.0006)], [[0.0; 2]; 4], Vec3::Z, &deep, [1.0; 4]);
         for i in 0..cols {
             for j in 0..rows {
-                let (a, b) = (x0 + cw * i as f32 + 0.004, x0 + cw * (i + 1) as f32 - 0.004);
-                let (p, q) = (y0 + rh * j as f32 + 0.004, y0 + rh * (j + 1) as f32 - 0.004);
-                self.k.bx([a, p, z], [b, q, z + 0.018], m);
-                // older joinery and shaker kitchens have a frame round a sunk panel
-                if (self.e < 5 || self.tier == 3) && b - a > 0.2 && q - p > 0.16 {
-                    let t = 0.05;
-                    self.k.bx([a, p, z + 0.018], [a + t, q, z + 0.028], m);
-                    self.k.bx([b - t, p, z + 0.018], [b, q, z + 0.028], m);
-                    self.k.bx([a + t, p, z + 0.018], [b - t, p + t, z + 0.028], m);
-                    self.k.bx([a + t, q - t, z + 0.018], [b - t, q, z + 0.028], m);
+                let (a, b) = (x0 + cw * i as f32 + 0.0018, x0 + cw * (i + 1) as f32 - 0.0018);
+                let (p, q) = (y0 + rh * j as f32 + 0.0018, y0 + rh * (j + 1) as f32 - 0.0018);
+                let (w, h) = (b - a, q - p);
+                // older joinery has a raised panel in a moulded frame, shaker kitchens a flat one
+                let t = (w.min(h) * 0.22).min(0.062);
+                if self.e < 5 && w > 0.18 && h > 0.13 {
+                    let f = (t * 0.8).min(0.045);
+                    self.k.moulded(a, b, p, q, z, &[(0.0, 0.0), (0.0, 0.018), (0.002, 0.02), (t, 0.02), (t + 0.004, 0.016), (t + 0.012, 0.0115), (t + 0.016, 0.0115), (t + 0.016 + f, 0.017)], m, m);
+                } else if self.e >= 5 && self.tier == 3 && w > 0.18 && h > 0.16 {
+                    self.k.moulded(a, b, p, q, z, &[(0.0, 0.0), (0.0, 0.0185), (0.0015, 0.02), (t, 0.02), (t + 0.0015, 0.011)], m, m);
+                } else {
+                    self.k.moulded(a, b, p, q, z, &[(0.0, 0.0), (0.0, 0.016), (0.002, 0.018)], m, m);
                 }
+                let knob = |f: &mut F, x: f32, y: f32| f.k.turned_z(v3(x, y, z + 0.018), &[(0.007, 0.0), (0.006, 0.01), (0.014, 0.018), (0.0135, 0.024), (0.0, 0.028)], 10, &metal);
                 if drawer {
                     let (cx, cy) = ((a + b) * 0.5, (p + q) * 0.5);
                     if self.e < 5 {
-                        for s in if b - a > 0.6 { vec![-0.25, 0.25] } else { vec![0.0] } {
-                            self.k.turned(v3(cx + s * (b - a), cy, z + 0.036), &[(0.0, -0.014), (0.014, 0.0), (0.0, 0.014)], 6, [1.0; 2], &metal);
+                        for s in if w > 0.6 { vec![-0.27, 0.27] } else { vec![0.0] } {
+                            knob(self, cx + s * w, cy);
                         }
                     } else {
-                        let l = (b - a) * 0.22;
-                        self.k.bx([cx - l, q - 0.045, z + 0.018], [cx + l, q - 0.035, z + 0.04], &metal);
+                        let l = (w * 0.2).min(0.09);
+                        let y = if h > 0.16 { q - 0.05 } else { cy };
+                        self.grip(v3(cx - l, y, z + 0.018), v3(cx + l, y, z + 0.018), Vec3::Z * 0.026, 0.005, &metal);
                     }
                 } else {
                     // handles meet in the middle of a pair of doors
                     let hx = if i % 2 == 0 && i + 1 < cols || cols == 1 { b - 0.035 } else { a + 0.035 };
                     let hy = if y0 > 1.0 { p + 0.12 } else if q > 1.4 { 1.05 } else { q - 0.12 };
-                    self.k.bx([hx - 0.006, hy - 0.06, z + 0.03], [hx + 0.006, hy + 0.06, z + 0.05], &metal);
+                    if self.e < 5 {
+                        knob(self, hx, hy);
+                    } else {
+                        let l = if h > 1.2 { 0.11 } else { 0.07 };
+                        self.grip(v3(hx, hy - l, z + 0.018), v3(hx, hy + l, z + 0.018), Vec3::Z * 0.026, 0.005, &metal);
+                    }
                 }
             }
         }
@@ -399,99 +328,153 @@ impl F {
     fn chair_here(&mut self, kind: u8) {
         let (wd, dark, cloth, metal) = (self.c.wood, self.c.dark, self.c.cloth, self.c.metal);
         match kind {
-            // office chair: star base, gas spring, shell
+            // office chair: star base on twin wheels, gas spring, upholstered seat and curved back
             9 => {
-                let black = plain([0.09, 0.09, 0.1], 0.6);
+                let black = plain([0.1, 0.1, 0.105], 0.55);
                 for i in 0..5 {
-                    let a = i as f32 / 5.0 * TAU;
-                    let p = v3(a.cos() * 0.28, 0.06, a.sin() * 0.28);
-                    self.k.beam(v3(0.0, 0.1, 0.0), p, Vec3::Y, 0.045, 0.03, &black);
-                    self.k.bx([p.x - 0.025, 0.0, p.z - 0.025], [p.x + 0.025, 0.05, p.z + 0.025], &black);
+                    let a = i as f32 / 5.0 * TAU + 0.3;
+                    let (d, s) = (v3(a.cos(), 0.0, a.sin()), v3(-a.sin(), 0.0, a.cos()));
+                    self.k.sweep(&[(d * 0.02 + Vec3::Y * 0.098, 0.052, 0.034), (d * 0.17 + Vec3::Y * 0.086, 0.042, 0.026), (d * 0.3 + Vec3::Y * 0.066, 0.028, 0.02)], s, &black);
+                    let turn = i as f32 * 1.7;
+                    let ax = v3(turn.cos(), 0.0, turn.sin());
+                    let k = self.apart(|f| f.k.spun(Vec3::ZERO, &[(0.0, -0.02), (0.028, -0.019), (0.028, 0.019), (0.0, 0.02)], 9, [1.0; 2], &black));
+                    self.k.place_q(&k, d * 0.3 + Vec3::Y * 0.028, Quat::from_rotation_arc(Vec3::Y, ax));
                 }
-                self.k.prism(Vec3::ZERO, 0.028, 0.1, 0.42, 6, &metal, false);
-                self.k.soft([-0.24, 0.42, -0.23], [0.24, 0.5, 0.24], 0.035, &cloth);
-                self.k.bx([-0.03, 0.44, -0.29], [0.03, 0.7, -0.265], &black);
-                self.k.soft([-0.22, 0.6, -0.29], [0.22, 1.02, -0.235], 0.025, &cloth);
+                self.k.post(Vec3::ZERO, 0.03, 0.09, 0.27, 12, &black, true);
+                self.k.post(Vec3::ZERO, 0.016, 0.27, 0.4, 10, &metal, false);
+                self.k.bx([-0.09, 0.385, -0.13], [0.09, 0.425, 0.1], &black);
+                self.k.tube(&[v3(0.08, 0.405, 0.03), v3(0.25, 0.4, 0.04)], 0.006, 6, &black);
+                // the seat falls away at its front edge
+                let from = self.k.m.vertices.len();
+                self.k.eased(v3(0.0, 0.434, 0.005), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.225, 0.012, 0.215), 0.008, &black);
+                self.k.pad([-0.245, 0.436, -0.235], [0.245, 0.5, 0.245], 0.026, 0.012, 59, &cloth);
+                self.k.warp(from, |p| p - Vec3::Y * ((p.z - 0.12).max(0.0) * 2.2).powi(2) * 0.55);
+                self.k.sweep(&[(v3(0.0, 0.41, -0.12), 0.07, 0.016), (v3(0.0, 0.42, -0.26), 0.065, 0.016), (v3(0.0, 0.5, -0.315), 0.06, 0.018), (v3(0.0, 0.78, -0.31), 0.05, 0.016)], Vec3::X, &black);
+                let from = self.k.m.vertices.len();
+                self.k.pad([-0.225, 0.57, -0.3], [0.225, 1.04, -0.25], 0.022, 0.008, 47, &cloth);
+                self.k.pad([-0.208, 0.6, -0.322], [0.208, 1.0, -0.3], 0.006, 0.003, 31, &black);
+                // hollowed to the back, full at the loins, narrower at the top
+                self.k.warp(from, |p| v3(p.x * (1.0 - 0.22 * ((p.y - 0.72).max(0.0) / 0.32).powi(2)), p.y, p.z + 0.9 * p.x * p.x + 0.035 * (1.0 - ((p.y - 0.68) / 0.2).powi(2)).max(-1.2)));
                 for s in [-1.0f32, 1.0] {
-                    self.k.bx([s * 0.27 - 0.02, 0.64, -0.12], [s * 0.27 + 0.02, 0.665, 0.12], &black);
-                    self.k.bx([s * 0.27 - 0.012, 0.44, -0.03], [s * 0.27 + 0.012, 0.64, 0.03], &black);
+                    self.k.sweep(&[(v3(s * 0.2, 0.42, -0.02), 0.045, 0.014), (v3(s * 0.275, 0.43, -0.02), 0.045, 0.016), (v3(s * 0.285, 0.5, -0.02), 0.045, 0.018), (v3(s * 0.28, 0.655, -0.02), 0.04, 0.018)], Vec3::Z, &black);
+                    self.k.eased(v3(s * 0.28, 0.668, 0.005), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.034, 0.013, 0.12), 0.008, &black);
                 }
             }
             // a three-legged stool: old houses
             1 => {
-                self.k.turned(Vec3::ZERO, &[(0.0, 0.4), (0.17, 0.4), (0.18, 0.42), (0.18, 0.44), (0.0, 0.445)], 12, [1.0; 2], &wd);
+                self.k.turned(Vec3::ZERO, &[(0.0, 0.4), (0.17, 0.4), (0.18, 0.41), (0.18, 0.435), (0.172, 0.444), (0.0, 0.438)], 18, [1.0; 2], &wd);
                 for (x, z) in [(-0.1, -0.07), (0.1, -0.07), (0.0, 0.11)] {
-                    self.k.tube(&[v3(x * 1.5, 0.0, z * 1.5), v3(x, 0.41, z)], 0.019, 6, &dark);
+                    self.k.tube(&[v3(x * 1.55, 0.0, z * 1.55), v3(x, 0.41, z)], 0.018, 8, &dark);
                 }
             }
-            // steel frame and plastic shell: schools, canteens
+            // steel frame and a bent shell: schools, canteens
             8 => {
-                self.k.soft([-0.21, 0.43, -0.2], [0.21, 0.46, 0.22], 0.012, &cloth);
-                self.k.soft([-0.2, 0.56, -0.24], [0.2, 0.82, -0.215], 0.012, &cloth);
-                for s in [-1.0f32, 1.0] {
-                    self.k.tube(&[v3(s * 0.19, 0.0, 0.2), v3(s * 0.17, 0.43, 0.16)], 0.011, 5, &metal);
-                    self.k.tube(&[v3(s * 0.19, 0.0, -0.22), v3(s * 0.17, 0.44, -0.18), v3(s * 0.17, 0.8, -0.24)], 0.011, 5, &metal);
+                let shell = if self.tone(2) == 0 { self.c.pale } else { Mat { layer: 115, ..cloth } };
+                // (height, depth) along the shell from the front lip up the back
+                let line = [(0.438f32, 0.225f32), (0.452, 0.2), (0.446, 0.08), (0.44, -0.08), (0.452, -0.165), (0.5, -0.205), (0.62, -0.215), (0.74, -0.235), (0.82, -0.26)];
+                let us = [-1.0f32, -0.8, -0.35, 0.0, 0.35, 0.8, 1.0];
+                let vs: Vec<f32> = (0..line.len()).map(|i| i as f32).collect();
+                for t in [0.0f32, 0.009] {
+                    let p = |u: f32, v: f32| {
+                        let (i, k) = ((v as usize).min(line.len() - 2), v - (v as usize).min(line.len() - 2) as f32);
+                        let (a, b) = (line[i], line[i + 1]);
+                        let (y, z) = (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k);
+                        let back = ((v - 3.0) / 2.5).clamp(0.0, 1.0);
+                        let w = 0.215 - 0.035 * ((v - 4.0).abs() < 1.2) as i32 as f32 * (1.2 - (v - 4.0).abs()) - 0.02 * (v - 6.0).max(0.0) * 0.5;
+                        let curl = u * u * 0.028;
+                        v3(u * w, y + curl * (1.0 - back) - t * (1.0 - back), z + curl * back - t * back)
+                    };
+                    self.k.sheet(&us, &vs, t > 0.0, &shell, 1.0, p, |u, v| [u * 0.21, v * 0.1]);
                 }
+                for s in [-1.0f32, 1.0] {
+                    self.k.tube(&[v3(s * 0.2, 0.0, 0.2), v3(s * 0.165, 0.432, 0.14), v3(s * 0.165, 0.432, -0.13), v3(s * 0.205, 0.0, -0.24)], 0.0105, 8, &metal);
+                    for z in [0.2, -0.24] {
+                        self.k.post(v3(s * 0.2025, 0.0, z), 0.014, 0.0, 0.02, 8, &dark, false);
+                    }
+                }
+                self.k.tube(&[v3(-0.165, 0.428, 0.1), v3(0.165, 0.428, 0.1)], 0.009, 7, &metal);
             }
-            // a wooden dining chair: raked back, slats or a pad
+            // a wooden dining chair: tapered legs, raked and bowed back, a solid or an upholstered seat
             _ => {
-                let t = 0.036;
+                let round = self.e == 3 || self.e == 4;
                 for s in [-1.0f32, 1.0] {
-                    self.k.bx([s * 0.19 - t * 0.5, 0.0, 0.17], [s * 0.19 + t * 0.5, 0.44, 0.17 + t], &wd);
-                    self.k.beam(v3(s * 0.19, 0.0, -0.2), v3(s * 0.19, 0.46, -0.19), Vec3::X, t, t, &wd);
-                    self.k.beam(v3(s * 0.19, 0.45, -0.19), v3(s * 0.185, 0.94, -0.26), Vec3::X, t, t, &wd);
-                    self.k.bx([s * 0.19 - 0.01, 0.2, -0.19], [s * 0.19 + 0.01, 0.225, 0.18], &wd);
+                    if round {
+                        self.k.turned(v3(s * 0.19, 0.0, 0.185), &[(0.013, 0.0), (0.017, 0.03), (0.012, 0.07), (0.019, 0.28), (0.014, 0.33), (0.021, 0.36), (0.021, 0.44)], 10, [1.0; 2], &wd);
+                    } else {
+                        self.k.leg(v3(s * 0.19, 0.44, 0.185), v3(s * 0.195, 0.0, 0.195), 0.038, 0.026, &wd);
+                    }
+                    // the back leg and the upright are one piece
+                    self.k.sweep(&[(v3(s * 0.185, 0.0, -0.235), 0.026, 0.028), (v3(s * 0.185, 0.42, -0.195), 0.034, 0.036), (v3(s * 0.185, 0.55, -0.2), 0.034, 0.034), (v3(s * 0.19, 0.93, -0.275), 0.028, 0.022)], Vec3::X, &wd);
+                    self.k.bx([s * 0.192 - 0.009, 0.385, -0.18], [s * 0.192 + 0.009, 0.44, 0.17], &wd);
+                    if self.e < 5 || self.tone(2) == 0 {
+                        self.k.lath(v3(s * 0.19, 0.19, -0.21), v3(s * 0.193, 0.19, 0.188), Vec3::X, 0.022, 0.016, &wd);
+                    }
                 }
-                self.k.bx([-0.19, 0.38, 0.165], [0.19, 0.44, 0.185], &wd);
-                self.k.bx([-0.21, 0.44, -0.21], [0.21, 0.462, 0.22], &wd);
+                for z in [-0.195, 0.186] {
+                    self.k.bx([-0.18, 0.385, z - 0.009], [0.18, 0.44, z + 0.009], &wd);
+                }
+                let from = self.k.m.vertices.len();
                 if self.tier >= 2 {
-                    self.k.soft([-0.2, 0.46, -0.18], [0.2, 0.5, 0.21], 0.018, &cloth);
-                }
-                self.k.beam(v3(-0.2, 0.9, -0.255), v3(0.2, 0.9, -0.255), v3(0.0, 0.14, 1.0), 0.09, 0.022, &wd);
-                if self.e >= 5 {
-                    self.k.beam(v3(-0.18, 0.7, -0.228), v3(0.18, 0.7, -0.228), v3(0.0, 0.14, 1.0), 0.07, 0.018, &wd);
+                    self.k.eased(v3(0.0, 0.446, 0.005), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.21, 0.008, 0.215), 0.004, &wd);
+                    self.k.pad([-0.203, 0.45, -0.195], [0.203, 0.492, 0.21], 0.02, 0.014, 59, &cloth);
                 } else {
-                    for i in 0..4 {
-                        let x = -0.12 + i as f32 * 0.08;
-                        self.k.beam(v3(x, 0.46, -0.195), v3(x, 0.88, -0.25), v3(0.0, 0.1, 1.0), 0.028, 0.014, &wd);
+                    self.k.eased(v3(0.0, 0.451, 0.005), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.212, 0.012, 0.218), 0.006, &wd);
+                }
+                self.k.warp(from, |p| v3(p.x * (0.93 + 0.32 * (p.z + 0.2).min(0.4) * 0.5), p.y, p.z));
+                let rail = |f: &mut F, y: f32, h: f32, t: f32| {
+                    let z = -0.2 - (y - 0.55).max(0.0) * 0.197;
+                    let pts: Vec<_> = (0..5).map(|i| { let u = i as f32 * 0.5 - 1.0; (v3(u * 0.186, y, z - 0.026 * (1.0 - u * u)), h, t) }).collect();
+                    f.k.sweep(&pts, v3(0.0, 1.0, -0.19), &wd);
+                };
+                let style = if self.e < 5 { 1 } else { self.tone(3) };
+                rail(self, 0.88, if style == 0 { 0.1 } else { 0.07 }, 0.019);
+                match style {
+                    0 => {
+                        rail(self, 0.75, 0.045, 0.015);
+                        rail(self, 0.64, 0.045, 0.015);
+                    }
+                    1 => {
+                        rail(self, 0.53, 0.035, 0.016);
+                        for i in 0..5 {
+                            let u = -0.66 + 0.33 * i as f32;
+                            let z = |y: f32| -0.2 - (y - 0.55f32).max(0.0) * 0.197 - 0.026 * (1.0 - u * u);
+                            if round {
+                                self.k.turned_between(v3(u * 0.186, 0.53, z(0.53)), v3(u * 0.186, 0.87, z(0.87)), &[(0.006, 0.0), (0.0095, 0.35), (0.006, 0.7), (0.0055, 1.0)], 7, &wd);
+                            } else {
+                                self.k.sweep(&[(v3(u * 0.186, 0.53, z(0.53)), 0.026, 0.01), (v3(u * 0.186, 0.86, z(0.86)), 0.026, 0.01)], Vec3::X, &wd);
+                            }
+                        }
+                    }
+                    _ => {
+                        let from = self.k.m.vertices.len();
+                        self.k.pad([-0.165, 0.56, -0.02], [0.165, 0.85, 0.02], 0.016, 0.008, 63, &cloth);
+                        self.k.warp(from, |p| v3(p.x, p.y, p.z - 0.2 - (p.y - 0.55).max(0.0) * 0.197 - 0.026 * (1.0 - (p.x / 0.186).powi(2))));
                     }
                 }
             }
         }
     }
 
-    /// A row of upright books on a shelf from x0 to x1.
-    #[allow(clippy::too_many_arguments)]
-    pub fn books(&mut self, x0: f32, x1: f32, y: f32, z0: f32, z1: f32, hmax: f32) {
-        const C: [[f32; 3]; 9] = [[0.45, 0.12, 0.1], [0.12, 0.22, 0.38], [0.16, 0.32, 0.2], [0.78, 0.72, 0.58], [0.3, 0.2, 0.14], [0.7, 0.5, 0.2], [0.2, 0.2, 0.22], [0.55, 0.3, 0.35], [0.86, 0.85, 0.82]];
-        let end = x0 + (x1 - x0) * self.r.range([0.6, 1.0]);
-        let mut x = x0;
-        while x < end - 0.02 {
-            // runs of matching volumes read as sets and keep the mesh small
-            let t = self.r.range([0.03, 0.11]).min(end - x);
-            let h = hmax * self.r.range([0.68, 0.94]);
-            let dz = self.r.range([0.0, 0.04]);
-            let c = C[self.r.int(0, if self.e < 5 { 5 } else { 8 }) as usize];
-            self.k.bx([x + 0.001, y, z0], [x + t - 0.001, y + h, z1 - dz], &plain(c, 0.75));
-            x += t;
-        }
-    }
-
     pub fn pot(&mut self, c: Vec3, r: f32, h: f32, m: &Mat) {
-        self.k.turned(c, &[(r * 0.6, 0.0), (r, h * 0.35), (r * 0.95, h * 0.6), (r * 0.55, h * 0.85), (r * 0.7, h), (r * 0.55, h * 0.97), (0.0, h * 0.8)], 9, [1.0; 2], m);
+        self.k.turned(c, &[(r * 0.58, 0.0), (r * 0.62, h * 0.02), (r * 0.92, h * 0.22), (r, h * 0.42), (r * 0.88, h * 0.63), (r * 0.56, h * 0.84), (r * 0.56, h * 0.9), (r * 0.7, h * 0.98), (r * 0.66, h), (r * 0.52, h * 0.93), (0.0, h * 0.8)], 12, [1.0; 2], m);
     }
 
     pub fn table_lamp(&mut self, at: Vec3) {
         let (metal, linen, cloth) = (self.c.metal, self.c.linen, self.c.cloth);
         if self.e < 4 {
             self.k.turned(at, &[(0.05, 0.0), (0.05, 0.015), (0.012, 0.03), (0.012, 0.09), (0.03, 0.1)], 8, [1.0; 2], &metal);
-            self.k.prism(at, 0.011, 0.1, 0.2, 6, &linen, true);
+            self.k.post(at, 0.011, 0.1, 0.2, 6, &linen, true);
         } else if self.e == 4 {
             self.k.turned(at, &[(0.06, 0.0), (0.05, 0.02), (0.02, 0.06), (0.06, 0.12), (0.04, 0.17)], 10, [1.0; 2], &metal);
             self.k.turned(at, &[(0.03, 0.17), (0.055, 0.24), (0.028, 0.34), (0.028, 0.38)], 10, [1.0; 2], &plain([0.95, 0.9, 0.78], 0.3));
         } else {
-            self.k.turned(at, &[(0.06, 0.0), (0.055, 0.012), (0.02, 0.03), (0.045, 0.12), (0.012, 0.2), (0.012, 0.24)], 10, [1.0; 2], &cloth);
-            self.k.turned(at, &[(0.13, 0.22), (0.09, 0.4), (0.088, 0.4), (0.128, 0.22)], 12, [1.0; 2], &plain([0.95, 0.88, 0.74], 0.9));
+            // a glazed or a turned wooden foot, a stem with its bulb holder, a lined drum
+            let foot = if self.tone(2) == 0 { self.c.wood } else { Mat { layer: 70, ..cloth } };
+            self.k.turned(at, &[(0.0, 0.001), (0.058, 0.001), (0.06, 0.008), (0.05, 0.014), (0.03, 0.022), (0.046, 0.05), (0.058, 0.09), (0.05, 0.135), (0.022, 0.17), (0.014, 0.185)], 16, [1.0; 2], &foot);
+            self.k.post(at, 0.007, 0.18, 0.27, 7, &metal, false);
+            self.k.turned(at, &[(0.015, 0.235), (0.015, 0.265), (0.027, 0.3), (0.0, 0.335)], 9, [1.0; 2], &plain([0.95, 0.92, 0.84], 0.4));
+            let lining = plain([0.93, 0.87, 0.76], 0.9);
+            self.k.turned(at, &[(0.128, 0.222), (0.13, 0.218), (0.132, 0.222), (0.096, 0.4), (0.094, 0.404), (0.092, 0.4), (0.128, 0.222)], 20, [1.0; 2], &lining);
         }
     }
 
@@ -506,7 +489,7 @@ impl F {
             // cast-iron and brass bedstead
             for (z, top) in [(-d + 0.02, 1.2), (d - 0.02, 0.85)] {
                 for s in [-1.0f32, 1.0] {
-                    self.k.prism(v3(s * (w - 0.03), 0.0, z), 0.022, 0.0, top, 8, &iron, false);
+                    self.k.post(v3(s * (w - 0.03), 0.0, z), 0.022, 0.0, top, 8, &iron, false);
                     self.k.turned(v3(s * (w - 0.03), top, z), &[(0.0, 0.0), (0.035, 0.03), (0.025, 0.06), (0.0, 0.075)], 10, [1.0; 2], &metal);
                 }
                 self.k.tube(&[v3(-w + 0.03, top - 0.05, z), v3(w - 0.03, top - 0.05, z)], 0.014, 6, &metal);
@@ -542,33 +525,74 @@ impl F {
             self.k.bx([-w, 0.3, -d], [w, 0.8, -d + 0.05], &wd);
             self.k.bx([-w, 0.3, d - 0.04], [w, 0.5, d], &wd);
         } else {
-            // a platform on short legs with a padded or panelled headboard
+            // a platform on short legs with a padded, a channelled or a panelled headboard
             self.legs(self.w - 0.1, self.d - 0.1, 0.16, 0.05, &dark);
-            self.k.bx([-w, 0.16, -d + 0.05], [w, base, d], &wd);
-            if self.r.chance(0.55) {
-                self.k.soft([-w - 0.02, 0.12, -d], [w + 0.02, 1.08, -d + 0.09], 0.035, &cloth);
-            } else {
-                self.k.bx([-w - 0.02, 0.12, -d], [w + 0.02, 1.0, -d + 0.045], &wd);
-                self.k.bx([-w - 0.03, 1.0, -d], [w + 0.03, 1.03, -d + 0.07], &wd);
+            let style = self.r.int(0, 2);
+            let frame = if style == 0 { cloth } else { wd };
+            for s in [-1.0f32, 1.0] {
+                self.k.eased(v3(s * (w - 0.0125), 0.235, 0.02), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.0125, 0.075, d - 0.03), 0.006, &frame);
+            }
+            self.k.eased(v3(0.0, 0.235, d - 0.0125), [Vec3::X, Vec3::Y, Vec3::Z], v3(w, 0.075, 0.0125), 0.006, &frame);
+            self.k.bx([-w + 0.02, 0.24, -d + 0.05], [w - 0.02, 0.27, d - 0.02], &dark);
+            let hw = w + 0.02;
+            match style {
+                0 => {
+                    let n = (hw * 2.0 / 0.19).round() as usize;
+                    self.k.bx([-hw, 0.1, -d], [hw, 1.06, -d + 0.03], &cloth);
+                    for i in 0..n {
+                        let (a, b) = (-hw + hw * 2.0 * i as f32 / n as f32, -hw + hw * 2.0 * (i + 1) as f32 / n as f32);
+                        self.k.pad([a, 0.3, -d + 0.02], [b, 1.08, -d + 0.085], 0.03, 0.0, 43, &cloth);
+                    }
+                }
+                1 => {
+                    self.k.bx([-hw, 0.1, -d], [hw, 1.0, -d + 0.022], &wd);
+                    self.k.moulded(-hw, hw, 0.32, 0.99, -d + 0.022, &[(0.0, 0.0), (0.0, 0.016), (0.002, 0.018), (0.09, 0.018), (0.094, 0.006)], &wd, &wd);
+                    self.k.eased(v3(0.0, 1.012, -d + 0.03), [Vec3::X, Vec3::Y, Vec3::Z], v3(hw + 0.012, 0.014, 0.03), 0.006, &wd);
+                }
+                _ => {
+                    // rails between two posts
+                    for s in [-1.0f32, 1.0] {
+                        self.k.leg(v3(s * (hw - 0.025), 1.06, -d + 0.03), v3(s * (hw - 0.025), 0.0, -d + 0.03), 0.05, 0.04, &wd);
+                    }
+                    for i in 0..4 {
+                        let y = 0.98 - 0.15 * i as f32;
+                        self.k.bx([-hw + 0.04, y - 0.055, -d + 0.02], [hw - 0.04, y + 0.055, -d + 0.042], &wd);
+                    }
+                }
             }
         }
         let (z0, z1) = (-d + if self.e >= 5 { 0.09 } else { 0.06 }, d - 0.04);
-        let top = 0.52;
-        self.k.soft([-w + 0.035, base - 0.02, z0], [w - 0.035, top, z1], 0.05, &linen);
-        // blankets hang over the sides, turned down at the pillows
-        self.k.soft([-w + 0.005, 0.27, z0 + 0.62], [w - 0.005, top + 0.055, z1 + 0.02], 0.055, &cloth);
-        self.k.soft([-w, 0.33, z0 + 0.5], [w, top + 0.068, z0 + 0.72], 0.05, &linen);
+        let top = 0.51;
+        let ticking = plain(shade([0.84, 0.83, 0.79], 1.0), 0.95);
+        self.k.pad([-w + 0.035, base - 0.03, z0], [w - 0.035, top, z1], 0.05, 0.006, 59, &ticking);
+        let seed = self.wob();
+        // a fitted sheet, the bed clothes over it, and their sheet turned down at the pillows
+        self.k.cover(w - 0.028, top + 0.008, z0 + 0.02, z0 + 0.7, 0.16, 0.0, 0.05, 0.002, seed, &linen);
+        let turned = z0 + self.r.range([0.52, 0.62]);
+        let (thick, drop) = if self.e >= 5 { (0.02, self.r.range([0.27, 0.32])) } else { (0.009, 0.24) };
+        let spread = if self.e >= 5 && self.r.chance(0.5) { Mat { col: linen.col * 0.94, ..linen } } else { cloth };
+        self.k.cover(w + 0.008, top + 0.045 + thick, turned, z1 + 0.012, drop, if self.e >= 4 && !poster { 0.24 } else { 0.0 }, 0.055, thick, seed + 2.0, &spread);
+        self.k.cover(w + 0.012, top + 0.056 + thick, turned - 0.03, turned + 0.2, drop - 0.05, 0.0, 0.055, thick * 0.5, seed + 4.0, &linen);
         if self.tier >= 2 {
-            let zt = z1 - self.d * 0.27;
-            self.k.soft([-w - 0.005, 0.3, zt], [w + 0.005, top + 0.075, zt + 0.42], 0.05, &cloth2);
+            // a blanket across the foot
+            let zt = z1 - self.d * self.r.range([0.25, 0.31]);
+            self.k.cover(w + 0.018, top + 0.063 + thick, zt, zt + 0.42, drop - 0.03, 0.0, 0.055, 0.008, seed + 7.0, &cloth2);
         }
         let n = if self.w > 1.25 { 2 } else { 1 };
-        let pw = (self.w - 0.14) / n as f32;
+        let pw = (self.w - 0.1) / n as f32;
         for i in 0..n {
-            let x = -w + 0.07 + pw * i as f32;
-            self.k.soft([x + 0.02, top - 0.01, z0 + 0.05], [x + pw - 0.02, top + 0.13, z0 + 0.46], 0.065, &linen);
-            if self.e >= 5 && self.w > 1.25 {
-                self.k.soft([x + 0.12, top + 0.02, z0 + 0.38], [x + pw - 0.12, top + 0.3, z0 + 0.5], 0.055, &cloth2);
+            let x = -w + 0.05 + pw * (i as f32 + 0.5);
+            let (q, s) = (self.r.range([-0.05, 0.05]), self.wob());
+            let lying = Quat::from_rotation_y(q) * Quat::from_rotation_x(-FRAC_PI_2 + 0.13);
+            self.k.pillow(v3(x, top + 0.075, z0 + 0.27), lying, pw.min(0.72) - 0.03, 0.46, 0.17, s, &linen, None);
+            if self.e >= 5 && self.tier >= 2 {
+                // a second one propped on the headboard
+                let (q, s) = (self.r.range([-0.06, 0.06]), self.wob());
+                self.k.pillow(v3(x, top + 0.24, z0 + 0.14), Quat::from_rotation_y(q) * Quat::from_rotation_x(-0.5), pw.min(0.72) - 0.05, 0.44, 0.17, s, &linen, None);
+                if self.w > 1.25 {
+                    let s = self.wob();
+                    self.k.pillow(v3(x * 0.72, top + 0.2, z0 + 0.36), Quat::from_rotation_y(-0.12 * x.signum()) * Quat::from_rotation_x(-0.62), 0.42, 0.42, 0.15, s, &cloth2, Some(&Mat { col: cloth2.col * 0.8, ..cloth2 }));
+                }
             }
         }
     }
@@ -645,74 +669,159 @@ impl F {
             return self.bed();
         }
         let (w, d) = (self.w * 0.5, self.d * 0.5);
-        let (white, blue) = (plain([0.88, 0.89, 0.9], 0.4), plain([0.45, 0.62, 0.74], 0.95));
-        let (metal, linen, iron) = (self.c.metal, self.c.linen, self.c.iron);
-        self.k.bx([-w + 0.12, 0.15, -d + 0.25], [w - 0.12, 0.25, d - 0.25], &white);
-        for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0f32, 1.0f32)] {
-            self.k.soft([x * (w - 0.1) - 0.02, 0.0, z * (d - 0.2) - 0.06], [x * (w - 0.1) + 0.02, 0.12, z * (d - 0.2) + 0.06], 0.018, &iron);
-            self.k.bx([x * (w - 0.1) - 0.02, 0.1, z * (d - 0.2) - 0.02], [x * (w - 0.1) + 0.02, 0.45, z * (d - 0.2) + 0.02], &metal);
-        }
-        self.k.bx([-w + 0.02, 0.42, -d + 0.08], [w - 0.02, 0.5, d - 0.08], &white);
-        self.k.soft([-w, 0.35, -d], [w, 1.0, -d + 0.05], 0.022, &white);
-        self.k.soft([-w, 0.35, d - 0.05], [w, 0.85, d], 0.022, &white);
-        self.k.soft([-w + 0.04, 0.48, -d + 0.07], [w - 0.04, 0.63, d - 0.07], 0.05, &linen);
-        self.k.soft([-w + 0.03, 0.5, -d + 0.75], [w - 0.03, 0.665, d - 0.07], 0.05, &blue);
-        self.k.soft([-w + 0.15, 0.62, -d + 0.1], [w - 0.15, 0.76, -d + 0.5], 0.065, &linen);
-        for s in [-1.0f32, 1.0] {
-            for y in [0.68, 0.76, 0.84] {
-                self.k.tube(&[v3(s * w, y, -d + 0.35), v3(s * w, y, 0.25)], 0.01, 5, &metal);
+        let (white, blue) = (plain([0.82, 0.83, 0.83], 0.4), plain([0.56, 0.65, 0.7], 0.95));
+        let (metal, linen, iron, grey) = (self.c.metal, self.c.linen, self.c.iron, plain([0.48, 0.52, 0.55], 0.5));
+        // wheeled base, lifting arms, the platform in sections with its head raised
+        self.k.eased(v3(0.0, 0.2, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w - 0.14, 0.035, d - 0.28), 0.012, &grey);
+        for z in [-1.0f32, 1.0] {
+            self.k.bx([-w + 0.08, 0.15, z * (d - 0.24) - 0.03], [w - 0.08, 0.2, z * (d - 0.24) + 0.03], &grey);
+            for x in [-1.0f32, 1.0] {
+                let c = v3(x * (w - 0.1), 0.0, z * (d - 0.24));
+                self.k.post(c, 0.018, 0.11, 0.2, 9, &metal, false);
+                for s in [-0.022f32, 0.006] {
+                    self.k.turned_between(c + v3(s, 0.062, 0.02), c + v3(s + 0.016, 0.062, 0.02), &[(0.0, 0.0), (0.058, 0.0), (0.062, 0.2), (0.062, 0.8), (0.058, 1.0), (0.0, 1.0)], 16, &iron);
+                }
+                self.k.bx([c.x - 0.012, 0.06, c.z - 0.02], [c.x + 0.012, 0.13, c.z + 0.04], &grey);
+            }
+            for x in [-0.16f32, 0.16] {
+                self.k.lath(v3(x, 0.22, z * 0.55), v3(x, 0.44, z * 0.28), Vec3::X, 0.05, 0.03, &metal);
             }
         }
-        self.k.tube(&[v3(w - 0.03, 0.4, -d + 0.03), v3(w - 0.03, 1.9, -d + 0.03), v3(w - 0.2, 1.9, -d + 0.03)], 0.01, 5, &metal);
-        self.k.soft([w - 0.24, 1.62, -d], [w - 0.13, 1.86, -d + 0.05], 0.02, &plain([0.85, 0.92, 0.95], 0.3));
+        self.k.bx([-w + 0.05, 0.42, -d + 0.08], [w - 0.05, 0.46, d - 0.08], &grey);
+        // head and foot boards with a hand hold
+        for (z, t, h) in [(-d + 0.025, 0.02, 0.98), (d - 0.025, 0.02, 0.86)] {
+            self.k.pad([-w + 0.015, 0.42, z - t], [w - 0.015, h, z + t], 0.018, 0.0, 63, &white);
+            self.k.pad([-w + 0.16, 0.5, z - t - 0.003], [w - 0.16, h - 0.14, z + t + 0.003], 0.012, 0.0, 63, &blue);
+            self.k.tube(&[v3(-0.2, h - 0.02, z), v3(-0.18, h + 0.035, z), v3(0.18, h + 0.035, z), v3(0.2, h - 0.02, z)], 0.012, 8, &white);
+        }
+        let hinge = -d + 0.85;
+        let raise = |k: &mut Kb, from: usize, a: f32| k.warp(from, |p| if p.z < hinge { let (y, z) = (p.y - 0.47, p.z - hinge); v3(p.x, 0.47 + y * a.cos() - z * a.sin(), hinge + z * a.cos() + y * a.sin()) } else { p });
+        let a = self.r.range([0.12, 0.5]);
+        let from = self.k.m.vertices.len();
+        self.k.pad([-w + 0.05, 0.47, hinge], [w - 0.05, 0.62, d - 0.07], 0.04, 0.0, 59, &linen);
+        self.k.pad([-w + 0.05, 0.47, -d + 0.07], [w - 0.05, 0.62, hinge + 0.005], 0.04, 0.0, 59, &linen);
+        let seed = self.wob();
+        let pw = 0.66f32.min(self.w - 0.2);
+        self.k.pillow(v3(0.0, 0.69, -d + 0.33), Quat::from_rotation_x(-FRAC_PI_2 + 0.1), pw, 0.44, 0.16, seed, &linen, None);
+        raise(&mut self.k, from, a);
+        // a cellular blanket, its sheet turned over it
+        self.k.cover(w - 0.03, 0.645, hinge + 0.12, d - 0.06, 0.2, 0.0, 0.045, 0.009, seed + 1.0, &blue);
+        self.k.cover(w - 0.026, 0.655, hinge + 0.06, hinge + 0.27, 0.17, 0.0, 0.045, 0.006, seed + 2.0, &linen);
+        // side rails: a bent hoop with bars, one side let down
+        let down = self.r.int(0, 1) as usize;
+        for (i, s) in [-1.0f32, 1.0].into_iter().enumerate() {
+            let (x, y) = (s * (w + 0.005), if i == down { 0.3 } else { 0.56 });
+            self.k.tube(&[v3(x, y, -d + 0.42), v3(x, y + 0.3, -d + 0.46), v3(x, y + 0.3, 0.2), v3(x, y, 0.26), v3(x, y, -d + 0.42)], 0.0125, 8, &metal);
+            for z in 0..3 {
+                let z = -d + 0.7 + 0.24 * z as f32;
+                self.k.tube(&[v3(x, y, z), v3(x, y + 0.3, z)], 0.007, 7, &metal);
+            }
+        }
+        // a drip at the head, its line down to the bed
+        let p = v3(w - 0.03, 0.0, -d + 0.03);
+        self.k.tube(&[p + Vec3::Y * 0.4, p + Vec3::Y * 1.9], 0.009, 8, &metal);
+        self.k.tube(&[p + v3(-0.1, 1.94, 0.0), p + v3(-0.08, 1.89, 0.0), p + v3(0.0, 1.9, 0.0)], 0.005, 6, &metal);
+        self.k.pad([p.x - 0.15, 1.62, p.z - 0.02], [p.x - 0.04, 1.86, p.z + 0.02], 0.014, 0.006, 63, &plain([0.8, 0.85, 0.86], 0.25));
+        self.k.post(v3(p.x - 0.095, 0.0, p.z), 0.011, 1.5, 1.6, 9, &plain([0.8, 0.85, 0.86], 0.25), true);
+        self.k.cord(&[v3(p.x - 0.095, 1.5, p.z), v3(p.x - 0.09, 1.1, p.z + 0.06), v3(p.x - 0.12, 0.8, p.z + 0.3), v3(0.2, 0.72, hinge + 0.02)], 0.0025, &plain([0.82, 0.84, 0.84], 0.3));
     }
 
     // -------------------------------------------------------------- storage
 
     fn drawers(&mut self, cols: usize, rows: usize, bedside: bool) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let (wd, dark, cloth2, metal) = (self.c.wood, self.c.dark, self.c.cloth2, self.c.metal);
+        let (wd, dark, metal) = (self.c.wood, self.c.dark, self.c.metal);
         let leg = if self.e == 5 || self.e == 3 { 0.14 } else { 0.07 };
         self.legs(self.w, self.d, leg, 0.05, &dark);
-        self.k.bx([-w + 0.01, leg, -d], [w - 0.01, h - 0.025, d - 0.025], &wd);
-        self.k.bx([-w - 0.01, h - 0.025, -d], [w + 0.01, h, d], &dark);
-        self.fronts(-w + 0.02, w - 0.02, leg + 0.01, h - 0.035, d - 0.025, cols, rows, true, &wd);
+        self.k.bx([-w + 0.01, leg, -d], [w - 0.01, h - 0.022, d - 0.022], &wd);
+        self.k.eased(v3(0.0, h - 0.011, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w + 0.008, 0.011, d), 0.005, &if self.e < 5 { dark } else { wd });
+        self.fronts(-w + 0.012, w - 0.012, leg + 0.004, h - 0.026, d - 0.022, cols, rows, true, &wd);
         if bedside {
-            self.table_lamp(v3(0.02, h, -0.05));
-            self.k.bx([-w + 0.04, h, 0.02], [-w + 0.17, h + 0.03, 0.17], &cloth2);
+            let x = self.r.range([-0.02, 0.04]);
+            self.table_lamp(v3(x, h, -d + 0.14));
+            let near = v3(-w + 0.12, h, d - 0.13);
+            match self.r.int(0, 2) {
+                0 => {
+                    self.book_pile(near, 2);
+                    self.tumbler(v3(w - 0.07, h, d - 0.09));
+                }
+                1 => {
+                    self.open_book(near + v3(0.05, 0.0, 0.02), 0.3);
+                    if self.e >= 5 { self.mug(v3(w - 0.07, h, 0.02), 0.8) } else { self.candle(v3(w - 0.07, h, 0.02)) }
+                }
+                _ => {
+                    if self.e >= 5 && !self.analog { self.mobile(near, 0.4) } else { self.notebook(near, 0.3) }
+                    self.photo(v3(w - 0.09, h, -0.02), -0.4, 0.11, 0.15);
+                }
+            }
+            self.socket(w + 0.12, 0.3, -d, Some(&[v3(w + 0.04, 0.02, -d + 0.04), v3(w + 0.012, 0.3, -d + 0.02), v3(w + 0.01, h + 0.004, -d + 0.03), v3(0.04, h + 0.004, -d + 0.09)]));
         } else {
-            // a vase, a box and a looking glass
-            self.pot(v3(w * 0.62, h, 0.0), 0.07, 0.24, &cloth2);
-            self.k.bx([-w * 0.75, h, -0.12], [-w * 0.3, h + 0.09, 0.1], &dark);
-            self.k.bx([-0.13, h, -d + 0.03], [0.13, h + 0.3, -d + 0.05], &metal);
-            self.k.bx([-0.11, h + 0.02, -d + 0.05], [0.11, h + 0.28, -d + 0.053], &bright([0.95, 0.97, 0.98], 0.08));
+            // a looking glass, flowers, a box and whatever was in the pockets
+            let mw = 0.17;
+            let k = self.apart(|f| f.k.moulded(-mw, mw, 0.0, 0.46, 0.0, &[(0.0, -0.012), (0.0, 0.004), (0.004, 0.008), (0.02, 0.008), (0.026, 0.002)], &if f.e < 5 { metal } else { dark }, &bright([0.8, 0.83, 0.84], 0.08)));
+            self.k.place_q(&k, v3(0.0, h, -d + 0.11), Quat::from_rotation_x(-0.17));
+            self.vase(v3(w * 0.66, h, -d + 0.15), 0.2);
+            self.k.eased(v3(-w * 0.62, h + 0.04, -0.03), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.11, 0.028, 0.075), 0.005, &dark);
+            self.k.eased(v3(-w * 0.62, h + 0.076, -0.03), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.114, 0.0075, 0.079), 0.004, &dark);
+            self.photo(v3(-w * 0.28, h, -0.06), 0.25, 0.13, 0.17);
+            let glass = clear_glass();
+            self.bottle(v3(w * 0.36, h, 0.03), 0.02, 0.09, &glass, [0.8, 0.77, 0.7], [0.6, 0.52, 0.36]);
+            self.bottle(v3(w * 0.44, h, 0.07), 0.016, 0.12, &plain([0.72, 0.62, 0.55], 0.3), [0.86, 0.84, 0.8], [0.2, 0.2, 0.2]);
         }
     }
 
     fn filing(&mut self) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let m = if self.e < 5 { self.c.wood } else { plain([0.55, 0.58, 0.6], 0.45) };
-        self.k.bx([-w, 0.0, -d], [w, h, d - 0.02], &m);
-        self.fronts(-w + 0.01, w - 0.01, 0.05, h - 0.01, d - 0.02, 1, 4, true, &m);
+        let m = if self.e < 5 { self.c.wood } else { plain([[0.5, 0.52, 0.52], [0.62, 0.6, 0.55], [0.26, 0.28, 0.29]][self.tone(3)], 0.45) };
+        self.k.bx([-w, 0.03, -d], [w, h, d - 0.02], &m);
+        self.k.bx([-w + 0.015, 0.0, -d + 0.01], [w - 0.015, 0.03, d - 0.04], &self.c.iron.clone());
+        self.fronts(-w + 0.006, w - 0.006, 0.045, h - 0.02, d - 0.02, 1, 4, true, &m);
+        // a card in its holder on every drawer, and what will not fit inside on top
+        for j in 0..4 {
+            let y = 0.045 + (h - 0.065) * (j as f32 + 0.8) / 4.0 - 0.075;
+            self.k.moulded(-0.045, 0.045, y - 0.016, y + 0.016, d - 0.002, &[(0.0, 0.0), (0.0, 0.003), (0.003, 0.003), (0.0035, 0.001)], &self.c.metal.clone(), &plain([0.87, 0.85, 0.79], 0.8));
+        }
+        match self.r.int(0, 3) {
+            0 => self.little_plant(v3(-w * 0.4, h, 0.0)),
+            1 => self.papers(v3(0.0, h, 0.02), 0.12, 0.05),
+            2 => self.parcel([-w * 0.7, h, -d + 0.08], [w * 0.7, h + 0.22, d - 0.14]),
+            _ => self.book_pile(v3(0.02, h, 0.0), 3),
+        }
     }
 
     fn wardrobe(&mut self) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
         let modern = self.e >= 5;
-        let m = if modern && self.r.chance(0.5) { plain([0.88, 0.87, 0.84], 0.5) } else { self.c.wood };
+        let m = if modern && self.r.chance(0.5) { plain([0.82, 0.81, 0.78], 0.5) } else { self.c.wood };
         let dark = self.c.dark;
-        self.k.bx([-w, 0.08, -d], [w, h - 0.03, d - 0.03], &m);
-        self.k.bx([-w + 0.02, 0.0, -d], [w - 0.02, 0.08, d - 0.06], &dark);
+        self.k.bx([-w, 0.08, -d], [w, h - 0.03, d - 0.024], &m);
+        self.k.bx([-w + 0.02, 0.0, -d], [w - 0.02, 0.08, d - 0.06], &if modern { m } else { dark });
         if modern {
-            self.k.bx([-w, h - 0.03, -d], [w, h, d - 0.01], &m);
-            self.fronts(-w + 0.005, w - 0.005, 0.09, h - 0.04, d - 0.03, 2, 1, false, &m);
+            self.k.bx([-w, h - 0.03, -d], [w, h, d - 0.004], &m);
+            self.fronts(-w + 0.002, w - 0.002, 0.082, h - 0.034, d - 0.024, (self.w / 0.55).round().max(2.0) as usize, 1, false, &m);
         } else {
-            // cornice, doors over a drawer
-            for (o, y) in [(0.015, h - 0.05), (0.035, h - 0.03), (0.055, h - 0.015)] {
-                self.k.bx([-w - o, y, -d], [w + o, y + 0.02, d + o - 0.02], &dark);
+            // a moulded cornice and plinth, doors over a drawer
+            for (o, y, t) in [(0.012, h - 0.075, 0.022), (0.03, h - 0.053, 0.018), (0.05, h - 0.035, 0.02), (0.062, h - 0.015, 0.015)] {
+                self.k.eased(v3(0.0, y + t * 0.5, (o - 0.02) * 0.5), [Vec3::X, Vec3::Y, Vec3::Z], v3(w + o, t * 0.5, d + (o - 0.02) * 0.5), 0.005, &dark);
             }
-            self.fronts(-w + 0.02, w - 0.02, 0.1, 0.42, d - 0.03, 1, 1, true, &m);
-            self.fronts(-w + 0.02, w - 0.02, 0.44, h - 0.08, d - 0.03, 2, 1, false, &m);
+            self.k.eased(v3(0.0, 0.095, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w + 0.012, 0.014, d - 0.004), 0.006, &dark);
+            self.fronts(-w + 0.02, w - 0.02, 0.115, 0.42, d - 0.024, 1, 1, true, &m);
+            self.fronts(-w + 0.02, w - 0.02, 0.435, h - 0.085, d - 0.024, 2, 1, false, &m);
+        }
+        // what is kept on top
+        match self.r.int(0, 3) {
+            0 => {
+                let c = plain(self.any(&[[0.34, 0.25, 0.19], [0.22, 0.27, 0.31], [0.4, 0.36, 0.3]]), 0.6);
+                self.k.pad([-w * 0.7, h, -d + 0.08], [w * 0.05, h + 0.2, d - 0.1], 0.024, 0.0, 59, &c);
+                self.k.tube(&[v3(-w * 0.45, h + 0.1, d - 0.1), v3(-w * 0.44, h + 0.1, d - 0.07), v3(-w * 0.24, h + 0.1, d - 0.07), v3(-w * 0.23, h + 0.1, d - 0.1)], 0.008, 8, &self.c.dark.clone());
+            }
+            1 => {
+                for (x, y, k) in [(-w * 0.5, 0.0, 1.0f32), (-w * 0.5, 0.19, 0.86), (w * 0.35, 0.0, 1.0)] {
+                    self.parcel([x - 0.17 * k, h + y, -d + 0.1], [x + 0.17 * k, h + y + 0.185, d - 0.12]);
+                }
+            }
+            2 => self.folded(v3(w * 0.3, h, 0.0), 0.0, 0.42, 0.36, 3),
+            _ => {}
         }
     }
 
@@ -746,93 +855,69 @@ impl F {
     pub fn shelves(&mut self, what: &str) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
         let steel = what == "goods" && self.e >= 5;
-        let (dark, cloth) = (self.c.dark, self.c.cloth);
-        let m = if steel { plain([0.85, 0.85, 0.84], 0.4) } else if self.e >= 5 && what == "stores" { plain([0.82, 0.8, 0.76], 0.6) } else { self.c.wood };
-        let t = 0.025;
+        if steel {
+            return self.shop_bay();
+        }
+        let dark = self.c.dark;
+        let m = if self.e >= 5 && (what == "stores" || self.tone(4) == 0) { plain([0.8, 0.78, 0.74], 0.55) } else { self.c.wood };
+        let t = 0.022;
         for s in [-1.0f32, 1.0] {
             self.k.bx([s * (w - t * 0.5) - t * 0.5, 0.0, -d], [s * (w - t * 0.5) + t * 0.5, h, d], &m);
         }
-        self.k.bx([-w + t, 0.0, -d], [w - t, h, -d + 0.012], &if steel { m } else { dark });
+        self.k.bx([-w + t, 0.0, -d], [w - t, h, -d + 0.008], &if self.e < 5 { dark } else { m });
         self.k.bx([-w + t, h - t, -d], [w - t, h, d], &m);
-        if self.e < 5 && what == "books" {
-            self.k.bx([-w - 0.03, h - 0.01, -d], [w + 0.03, h + 0.04, d + 0.03], &m);
-        }
-        let n = if what == "books" { 5 } else { 4 };
         let foot = 0.08;
+        self.k.bx([-w + t, 0.0, d - 0.045], [w - t, foot - t, d - 0.03], &m);
+        if self.e < 5 && what != "stores" {
+            for (o, y, k) in [(0.012, h - 0.03, 0.016), (0.026, h - 0.014, 0.018), (0.036, h + 0.004, 0.012)] {
+                self.k.eased(v3(0.0, y + k * 0.5, o * 0.5), [Vec3::X, Vec3::Y, Vec3::Z], v3(w + o, k * 0.5, d + o * 0.5), 0.004, &m);
+            }
+        }
+        // a wide case is made of bays with an upright between
+        let bays = if what == "goods" { (self.w / 1.0).round().max(1.0) as usize } else { (self.w / 1.1).round().max(1.0) as usize };
+        let n = if what == "books" { 5 } else { 4 };
         let step = (h - foot - t) / n as f32;
-        let goods = [[0.68, 0.16, 0.13], [0.14, 0.3, 0.52], [0.82, 0.66, 0.2], [0.22, 0.42, 0.26], [0.86, 0.85, 0.81], [0.42, 0.24, 0.4], [0.78, 0.42, 0.16], [0.16, 0.16, 0.18], [0.55, 0.7, 0.74], [0.62, 0.5, 0.36]];
+        for b in 1..bays {
+            let x = -w + self.w * b as f32 / bays as f32;
+            self.k.bx([x - t * 0.5, foot, -d + 0.008], [x + t * 0.5, h - t, d - 0.004], &m);
+        }
         for i in 0..n {
             let y = foot + step * i as f32;
-            self.k.bx([-w + t, y - t, -d + 0.012], [w - t, y, d - 0.005], &m);
-            let (x0, x1) = (-w + t + 0.01, w - t - 0.01);
-            match what {
-                // storage boxes at the bottom
-                "books" if i == 0 && self.e >= 5 => {
-                    let bw = (x1 - x0) / 2.0;
-                    for b in 0..2 {
-                        self.k.bx([x0 + bw * b as f32 + 0.01, y, -d + 0.03], [x0 + bw * (b + 1) as f32 - 0.01, y + step * 0.75, d - 0.03], &cloth);
-                    }
-                }
-                "books" => self.books(x0, x1, y, -d + 0.04, d - 0.03, step - t),
-                "stores" => {
-                    let mut x = x0;
-                    while x < x1 - 0.12 {
-                        let bw = self.r.range([0.12, 0.28]).min(x1 - x);
-                        let bh = step * self.r.range([0.4, 0.78]);
-                        let c = [[0.78, 0.7, 0.55], [0.6, 0.45, 0.3], [0.82, 0.8, 0.74], [0.5, 0.52, 0.45]][self.r.int(0, 3) as usize];
-                        if self.r.chance(0.5) {
-                            let clay = plain(if self.e < 5 { [0.6, 0.38, 0.26] } else { c }, 0.6);
-                            self.pot(v3(x + bw * 0.5, y, 0.0), (bw * 0.42).min(d * 0.8), bh, &clay);
-                        } else {
-                            self.k.bx([x + 0.01, y, -d + 0.04], [x + bw - 0.01, y + bh, d - 0.04], &plain(c, 0.9));
+            self.k.bx([-w + t, y - t, -d + 0.008], [w - t, y, d - 0.004], &m);
+            for b in 0..bays {
+                let x0 = if b == 0 { -w + t } else { -w + self.w * b as f32 / bays as f32 + t * 0.5 } + 0.004;
+                let x1 = if b + 1 == bays { w - t } else { -w + self.w * (b + 1) as f32 / bays as f32 - t * 0.5 } - 0.004;
+                match what {
+                    // storage boxes at the bottom
+                    "books" if i == 0 && self.e >= 5 => {
+                        let m = plain([[0.5, 0.45, 0.38], [0.36, 0.37, 0.38], [0.66, 0.61, 0.52]][self.tone(3)], 0.95);
+                        let k = ((x1 - x0) / 0.36).round().max(1.0) as usize;
+                        let bw = (x1 - x0) / k as f32;
+                        for b in 0..k {
+                            let (a, pull) = (x0 + bw * b as f32, self.r.range([0.012, 0.035]));
+                            self.k.pad([a + 0.008, y, -d + 0.03], [a + bw - 0.008, y + step * 0.74, d - pull], 0.014, 0.0, 59, &m);
+                            self.k.tube(&[v3(a + bw * 0.36, y + step * 0.52, d - pull), v3(a + bw * 0.38, y + step * 0.45, d - pull + 0.012), v3(a + bw * 0.62, y + step * 0.45, d - pull + 0.012), v3(a + bw * 0.64, y + step * 0.52, d - pull)], 0.005, 6, &dark);
                         }
-                        x += bw;
                     }
-                }
-                _ => {
-                    // faced-up stock: runs of one product, as boxes, tins, bottles or bags
-                    let mut x = x0;
-                    while x < x1 - 0.1 {
-                        let run = self.r.range([0.25, 0.5]).min(x1 - x);
-                        let (g, tag) = (goods[self.r.int(0, goods.len() as i64 - 1) as usize], goods[self.r.int(0, goods.len() as i64 - 1) as usize]);
-                        let (g, tag) = (plain(g, 0.45), plain(shade(tag, 1.1), 0.5));
-                        let kind = if self.e < 4 { 3 } else { self.r.int(0, 3) };
-                        let bh = step * self.r.range([0.45, 0.75]);
-                        let size = [0.13, 0.085, 0.09, 0.16][kind as usize];
-                        let k = (run / size).max(1.0) as usize;
-                        let front = d - 0.04;
-                        for j in 0..k {
-                            let (a, b) = (x + run * j as f32 / k as f32 + 0.004, x + run * (j + 1) as f32 / k as f32 - 0.004);
-                            let c = (a + b) * 0.5;
-                            match kind {
-                                0 => {
-                                    self.k.bx([a, y, -d + 0.06], [b, y + bh, front], &g);
-                                    self.k.bx([a + 0.012, y + bh * 0.45, front], [b - 0.012, y + bh * 0.8, front + 0.001], &tag);
-                                }
-                                1 => {
-                                    let r = (b - a) * 0.5;
-                                    for q in 0..2 {
-                                        let y = y + q as f32 * 0.105;
-                                        self.k.prism(v3(c, 0.0, front - r), r, y, y + 0.1, 8, &if q == 0 { g } else { tag }, true);
-                                    }
-                                    self.k.bx([a, y, -d + 0.06], [b, y + 0.2, front - r * 2.0], &g);
-                                }
+                    "books" => {
+                        // a shelf in three is part books, part things
+                        let split = if self.r.chance(0.34) { self.r.range([0.58, 0.72]) } else { 1.0 };
+                        self.books(x0, x0 + (x1 - x0) * split, y, -d + 0.03, d - 0.02, step - t - 0.02);
+                        if split < 1.0 {
+                            let at = v3(x0 + (x1 - x0) * (split + 1.0) * 0.5, y, d - 0.13);
+                            match self.r.int(0, 3) {
+                                0 => self.little_plant(at),
+                                1 => self.photo(at, 0.15, 0.13, 0.17),
                                 2 => {
-                                    let r = (b - a) * 0.5;
-                                    self.k.turned(v3(c, y, front - r), &[(r, 0.0), (r, bh * 0.6), (r * 0.35, bh * 0.8), (r * 0.4, bh), (0.0, bh)], 8, [1.0; 2], &g);
-                                    self.k.prism(v3(c, 0.0, front - r), r + 0.001, y + bh * 0.15, y + bh * 0.45, 8, &tag, false);
+                                    let m = plain(self.any(&super::clutter::GLAZE), 0.4);
+                                    self.pot(at, 0.06, (step - t) * 0.6, &m);
                                 }
-                                _ => {
-                                    let m = if self.e < 4 { plain([[0.72, 0.62, 0.45], [0.5, 0.36, 0.22], [0.62, 0.38, 0.26], [0.8, 0.75, 0.64]][j % 4], 0.9) } else { g };
-                                    self.k.soft([a, y, -d + 0.06], [b, y + bh * 0.8, front], 0.03, &m);
-                                }
+                                _ => self.jug(at, 0.6, (step - t) * 0.55),
                             }
                         }
-                        x += run;
                     }
-                    if steel {
-                        self.k.bx([x0, y - 0.04, d - 0.005], [x1, y + 0.005, d + 0.003], &plain([0.95, 0.9, 0.4], 0.5));
-                    }
+                    "stores" => self.larder(x0, x1, y, step - t, i),
+                    _ => self.stock(x0, x1, y, -d + 0.02, d - 0.012, step - t, i),
                 }
             }
         }
@@ -854,48 +939,99 @@ impl F {
             self.k.bx([-w, 0.08, z0], [w, 0.42, z0 + 0.55], &wd);
             self.k.soft([-w + 0.06, 0.41, z0 + 0.05], [w - 0.06, 0.5, z0 + 0.56], 0.04, &cloth);
         } else {
-            let arm = if self.e < 5 { 0.17 } else { 0.2 };
-            let base = self.apart(|f| f.legs(f.w - 0.08, 0.8, 0.13, 0.05, &dark));
+            let round = self.e < 5;
+            let arm = if round { 0.2 } else { [0.17, 0.12, 0.2][self.tone(3)] };
+            let base = self.apart(|f| f.legs(f.w - 0.1, 0.78, 0.13, 0.045, &dark));
             self.k.place(&base, v3(0.0, 0.0, (z0 + z1) * 0.5), 0.0);
-            self.k.soft([-w, 0.12, z0], [w, 0.32, z1], 0.04, &cloth);
-            self.k.soft([-w + 0.05, 0.2, z0], [w - 0.05, 0.84, z0 + 0.24], 0.08, &cloth);
-            for (a, b) in [(-w, -w + arm), (w - arm, w)] {
-                self.k.soft([a, 0.12, z0 + 0.02], [b, 0.62, z1], 0.07, &cloth);
-                if self.e < 5 {
-                    self.k.tube(&[v3((a + b) * 0.5, 0.6, z0 + 0.05), v3((a + b) * 0.5, 0.6, z1 - 0.01)], 0.095, 10, &cloth);
+            let cord = Mat { col: cloth.col * 0.78, ..cloth };
+            // the frame: a rail under the seat, the back, the arms
+            self.k.pad([-w + 0.02, 0.12, z0 + 0.02], [w - 0.02, 0.3, z1 - 0.03], 0.02, 0.0, 47, &cloth);
+            let from = self.k.m.vertices.len();
+            self.k.pad([-w + 0.03, 0.2, z0], [w - 0.03, 0.78, z0 + 0.15], 0.045, 0.0, 59, &cloth);
+            let lean = |p: Vec3| p - Vec3::Z * ((p.y - 0.4).max(0.0) * 0.12);
+            self.k.warp(from, |p| lean(p) + Vec3::Z * 0.04);
+            for s in [-1.0f32, 1.0] {
+                let (a, b) = (s * w, s * (w - arm));
+                if round {
+                    // a rolled arm with a scroll at its front
+                    self.k.pad([a - s * 0.045, 0.12, z0 + 0.04], [b, 0.6, z1 - 0.02], 0.03, 0.0, 63, &cloth);
+                    self.k.turned_between(v3(a - s * 0.095, 0.575, z0 + 0.06), v3(a - s * 0.095, 0.575, z1 - 0.012), &[(0.0, 0.0), (0.075, 0.004), (0.086, 0.03), (0.086, 0.97), (0.078, 0.992), (0.05, 1.0), (0.044, 0.993), (0.0, 0.996)], 18, &cloth);
+                } else {
+                    self.k.pad([a, 0.12, z0 + 0.03], [b, 0.6, z1], 0.042, 0.008, 59, &cloth);
+                    // the welt round the front of the arm
+                    let (p, q, o) = (a - s * 0.018, b + s * 0.018, z1 - 0.008);
+                    self.k.cord(&[v3(p, 0.14, o), v3(p, 0.565, o), v3(a - s * 0.045, 0.588, o), v3(b + s * 0.045, 0.588, o), v3(q, 0.565, o), v3(q, 0.3, o)], 0.0045, &cord);
                 }
             }
             let n = if self.w > 1.9 { 3 } else { 2 };
             let cw = (self.w - arm * 2.0) / n as f32;
             for i in 0..n {
                 let x = -w + arm + cw * i as f32;
-                self.k.soft([x + 0.004, 0.3, z0 + 0.2], [x + cw - 0.004, 0.46, z1 - 0.01], 0.045, &cloth);
-                self.k.soft([x + 0.01, 0.44, z0 + 0.14], [x + cw - 0.01, 0.8, z0 + 0.33], 0.08, &cloth);
+                let (a, b, f, y0, y1) = (x + 0.003, x + cw - 0.003, z1 - 0.012, 0.3, 0.445);
+                self.k.pad([a, y0, z0 + 0.16], [b, y1, f], 0.032, 0.022, 59, &cloth);
+                for y in [y0 + 0.012, y1 - 0.01] {
+                    self.k.cord(&[v3(a + 0.006, y, z0 + 0.4), v3(a + 0.008, y, f - 0.03), v3(a + 0.034, y, f - 0.005), v3(b - 0.034, y, f - 0.005), v3(b - 0.008, y, f - 0.03), v3(b - 0.006, y, z0 + 0.4)], 0.0042, &cord);
+                }
+                // the back cushion slumps against the frame
+                let (tilt, sag) = (self.r.range([-0.02, 0.02]), self.r.range([-0.015, 0.01]));
+                let from = self.k.m.vertices.len();
+                self.k.pad([a + 0.004, 0.43, z0 + 0.17], [b - 0.004, 0.86 + sag, z0 + 0.35], 0.06, 0.028, 61, &cloth);
+                self.k.warp(from, |p| lean(p) - Vec3::Z * (p.y - 0.43) * 0.16 + Vec3::X * (p.y - 0.43) * tilt);
             }
-            for (x, m) in [(-w + arm + 0.05, cloth2), (w - arm - 0.45, linen)] {
-                self.k.soft([x, 0.46, z0 + 0.3], [x + 0.4, 0.8, z0 + 0.43], 0.06, &m);
+            for (i, (x, m)) in [(-w + arm + 0.17, cloth2), (w - arm - 0.2, linen)].into_iter().enumerate() {
+                let (yaw, seed, roll) = (self.r.range([0.05, 0.35]) * if i == 0 { 1.0 } else { -1.0 }, self.wob(), self.r.range([-0.12, 0.12]));
+                let q = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-0.38) * Quat::from_rotation_z(roll);
+                self.k.pillow(v3(x, 0.655, z0 + 0.42), q, 0.43, 0.43, 0.16, seed, &m, Some(&Mat { col: m.col * 0.82, ..m }));
+            }
+            if self.r.chance(0.45) {
+                // a blanket over one arm
+                let s = if self.r.chance(0.5) { 1.0f32 } else { -1.0 };
+                let m = Mat { col: cloth2.col.lerp(linen.col, 0.45), ..cloth2 };
+                let (z, yaw) = (z0 + self.r.range([0.42, 0.52]), if s > 0.0 { FRAC_PI_2 } else { -FRAC_PI_2 });
+                self.throw(v3(s * (w - arm * 0.5 - if round { 0.01 } else { 0.0 }), if round { 0.63 } else { 0.585 }, z), yaw, arm + 0.012, 0.42, 0.34, 0.12, &m);
             }
         }
         // coffee table
         if self.d > 1.3 {
             let (a, b, zc) = (0.5f32.min(w * 0.5), z1 + 0.1, self.d * 0.5);
-            if self.e >= 5 && self.r.chance(0.35) {
-                self.k.bx([-a, 0.4, b], [a, 0.42, zc], &clear_glass());
+            let mid = (b + zc) * 0.5;
+            let old = self.e < 5;
+            if !old && self.r.chance(0.35) {
+                self.k.eased(v3(0.0, 0.41, mid), [Vec3::X, Vec3::Y, Vec3::Z], v3(a, 0.006, (zc - b) * 0.5), 0.003, &clear_glass());
                 for s in [-1.0f32, 1.0] {
                     // a hoop of bar at each end
                     let (x, z0, z1) = (s * a * 0.8, b + 0.04, zc - 0.04);
-                    self.k.tube(&[v3(x, 0.39, z0), v3(x, 0.012, z0), v3(x, 0.012, z1), v3(x, 0.39, z1)], 0.012, 6, &metal);
-                    self.k.tube(&[v3(x, 0.39, z0), v3(x, 0.39, z1)], 0.012, 6, &metal);
+                    self.k.tube(&[v3(x, 0.39, z0), v3(x, 0.012, z0), v3(x, 0.012, z1), v3(x, 0.39, z1), v3(x, 0.39, z0)], 0.012, 8, &metal);
                 }
+                self.k.bx([-a * 0.8, 0.13, b + 0.05], [a * 0.8, 0.145, zc - 0.05], &wd);
             } else {
-                let t = self.apart(|f| f.legs(a * 2.0, zc - b, 0.38, 0.045, &dark));
-                self.k.place(&t, v3(0.0, 0.0, (b + zc) * 0.5), 0.0);
-                self.k.soft([-a - 0.02, 0.38, b - 0.01], [a + 0.02, 0.42, zc], 0.012, &wd);
+                let t = self.apart(|f| {
+                    f.legs(a * 2.0 - 0.04, zc - b - 0.04, 0.39, 0.045, &wd);
+                    f.k.bx([-a + 0.05, 0.33, -(zc - b) * 0.5 + 0.035], [a - 0.05, 0.39, (zc - b) * 0.5 - 0.035], &wd);
+                    f.k.bx([-a + 0.05, 0.14, -(zc - b) * 0.5 + 0.045], [a - 0.05, 0.155, (zc - b) * 0.5 - 0.045], &wd);
+                });
+                self.k.place(&t, v3(0.0, 0.0, mid), 0.0);
+                self.k.eased(v3(0.0, 0.403, mid), [Vec3::X, Vec3::Y, Vec3::Z], v3(a + 0.01, 0.013, (zc - b) * 0.5 + 0.005), 0.005, &wd);
             }
-            // books and a bowl
-            self.k.bx([-a * 0.6, 0.42, b + 0.08], [-a * 0.6 + 0.24, 0.45, b + 0.25], &cloth2);
-            self.k.bx([-a * 0.6 + 0.02, 0.45, b + 0.09], [-a * 0.6 + 0.21, 0.47, b + 0.24], &linen);
-            self.k.turned(v3(a * 0.4, 0.42, (b + zc) * 0.5), &[(0.05, 0.0), (0.11, 0.05), (0.1, 0.05), (0.0, 0.015)], 10, [1.0; 2], &china);
+            // magazines, a cup, something green, the remote control
+            let y = 0.416;
+            let side = if self.r.chance(0.5) { 1.0f32 } else { -1.0 };
+            if old {
+                self.book_pile(v3(-side * a * 0.55, y, mid), 2);
+            } else {
+                self.magazines(v3(-side * a * 0.58, y, mid - 0.01), 3);
+                if !self.analog {
+                    self.remote(v3(side * a * 0.18, y, mid + 0.06), 0.9);
+                }
+            }
+            self.mug(v3(-side * a * 0.12, y, mid + 0.07), 0.5);
+            match self.r.int(0, 2) {
+                0 => self.vase(v3(side * a * 0.6, y, mid - 0.02), 0.17),
+                1 => self.little_plant(v3(side * a * 0.62, y, mid)),
+                _ => {
+                    self.bowl(v3(side * a * 0.6, y, mid), 0.12, &china, true);
+                }
+            }
         }
     }
 
@@ -912,41 +1048,93 @@ impl F {
             self.k.soft([-w + 0.13, 0.43, -d + 0.12], [w - 0.13, 0.5, d - 0.13], 0.03, &cloth2);
             return;
         }
-        self.legs(self.w - 0.1, self.d - 0.1, 0.16, 0.045, &dark);
-        self.k.soft([-w + 0.05, 0.14, -d + 0.04], [w - 0.05, 0.32, d - 0.02], 0.05, &cloth);
-        let top = if self.e < 5 { 1.05 } else { 0.86 };
-        self.k.soft([-w + 0.07, 0.25, -d], [w - 0.07, top, -d + 0.2], 0.08, &cloth);
-        for (a, b) in [(-w, -w + 0.15), (w - 0.15, w)] {
-            self.k.soft([a, 0.16, -d + 0.05], [b, 0.58, d - 0.02], 0.065, &cloth);
-            if self.e < 5 {
-                // wings
-                self.k.soft([a + 0.03, 0.55, -d + 0.03], [b - 0.03, top - 0.05, -d + 0.36], 0.045, &cloth);
+        let old = self.e < 5;
+        self.legs(self.w - 0.12, self.d - 0.12, 0.17, 0.042, &dark);
+        let cord = Mat { col: cloth.col * 0.78, ..cloth };
+        self.k.pad([-w + 0.03, 0.15, -d + 0.04], [w - 0.03, 0.3, d - 0.035], 0.02, 0.0, 47, &cloth);
+        let top = if old { 1.04 } else { 0.84 };
+        let arm = if old { 0.14 } else { 0.125 };
+        let lean = |p: Vec3| p - Vec3::Z * ((p.y - 0.4).max(0.0) * 0.16);
+        let from = self.k.m.vertices.len();
+        self.k.pad([-w + 0.06, 0.22, -d + 0.02], [w - 0.06, top, -d + 0.17], 0.05, 0.006, 59, &cloth);
+        if old {
+            // buttons drawn into the back
+            for (x, y) in [(-0.14, 0.62), (0.0, 0.62), (0.14, 0.62), (-0.07, 0.74), (0.07, 0.74), (-0.14, 0.86), (0.0, 0.86), (0.14, 0.86)] {
+                self.k.turned_z(v3(x, y, -d + 0.171), &[(0.011, 0.0), (0.008, 0.007), (0.0, 0.009)], 8, &cord);
             }
         }
-        self.k.soft([-w + 0.15, 0.3, -d + 0.14], [w - 0.15, 0.46, d - 0.03], 0.05, &cloth);
-        self.k.soft([-0.2, 0.46, -d + 0.2], [0.2, 0.78, -d + 0.33], 0.055, &cloth2);
+        self.k.warp(from, |p| lean(p) + Vec3::Z * 0.05);
+        for s in [-1.0f32, 1.0] {
+            let (a, b) = (s * w, s * (w - arm));
+            self.k.pad([a, 0.16, -d + 0.06], [b, 0.57, d - 0.02], 0.04, 0.008, 59, &cloth);
+            let (p, q, o) = (a - s * 0.016, b + s * 0.016, d - 0.027);
+            self.k.cord(&[v3(p, 0.18, o), v3(p, 0.54, o), v3(a - s * 0.04, 0.56, o), v3(b + s * 0.04, 0.56, o), v3(q, 0.54, o), v3(q, 0.32, o)], 0.0042, &cord);
+            if old {
+                // wings
+                let from = self.k.m.vertices.len();
+                self.k.pad([a - s * 0.03, 0.52, -d + 0.06], [b, top - 0.03, -d + 0.32], 0.035, 0.0, 63, &cloth);
+                self.k.warp(from, |p| lean(p) - Vec3::Z * ((p.y - 0.75).max(0.0) * 0.35 * ((p.z + d) / 0.3).clamp(0.0, 1.0)));
+            }
+        }
+        let (a, b, f) = (-w + arm + 0.003, w - arm - 0.003, d - 0.028);
+        self.k.pad([a, 0.29, -d + 0.17], [b, 0.44, f], 0.035, 0.024, 59, &cloth);
+        for y in [0.302, 0.43] {
+            self.k.cord(&[v3(a + 0.007, y, -0.05), v3(a + 0.009, y, f - 0.032), v3(a + 0.036, y, f - 0.006), v3(b - 0.036, y, f - 0.006), v3(b - 0.009, y, f - 0.032), v3(b - 0.007, y, -0.05)], 0.0042, &cord);
+        }
+        if !old {
+            let from = self.k.m.vertices.len();
+            self.k.pad([a + 0.004, 0.42, -d + 0.16], [b - 0.004, 0.85, -d + 0.31], 0.055, 0.026, 61, &cloth);
+            self.k.warp(from, |p| lean(p) + Vec3::Z * 0.03 - Vec3::Z * (p.y - 0.42) * 0.14);
+        }
+        let (seed, yaw, roll) = (self.wob(), self.r.range([-0.25, 0.25]), self.r.range([-0.14, 0.14]));
+        let q = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-0.36) * Quat::from_rotation_z(roll);
+        self.k.pillow(v3(0.0, 0.645, -d + if old { 0.3 } else { 0.4 }), q, 0.41, 0.41, 0.15, seed, &cloth2, Some(&Mat { col: cloth2.col * 0.82, ..cloth2 }));
+        if self.r.chance(0.3) {
+            let m = Mat { col: cloth2.col.lerp(self.c.linen.col, 0.4), ..cloth2 };
+            self.throw(v3(-w + arm * 0.5, 0.555, 0.02), -FRAC_PI_2, arm + 0.01, 0.36, 0.3, 0.12, &m);
+        }
     }
 
     fn tv(&mut self) {
         let (w, d) = (self.w * 0.5, self.d * 0.5);
-        let (wd, dark, iron, china) = (self.c.wood, self.c.dark, self.c.iron, self.c.china);
+        let (wd, dark, iron) = (self.c.wood, self.c.dark, self.c.iron);
         let h = 0.48;
         self.legs(self.w - 0.2, self.d - 0.06, 0.13, 0.04, &dark);
-        self.k.bx([-w, 0.13, -d], [w, h, d - 0.02], &wd);
+        // a case with drawers either side of an open bay
         let x = self.w / 6.0;
-        self.fronts(-w + 0.01, -x, 0.14, h - 0.01, d - 0.02, 1, 2, true, &wd);
-        self.fronts(x, w - 0.01, 0.14, h - 0.01, d - 0.02, 1, 2, true, &wd);
-        self.k.bx([-x + 0.02, 0.17, d - 0.02], [x - 0.02, h - 0.03, d - 0.016], &iron);
-        self.k.bx([-x + 0.05, 0.19, d - 0.016], [x - 0.05, 0.25, d - 0.006], &plain([0.16, 0.16, 0.17], 0.3));
-        // a thin screen on its stand
+        let z = d - 0.02;
+        self.k.bx([-w, 0.13, -d], [w, 0.15, z], &wd);
+        self.k.bx([-w, h - 0.02, -d], [w, h, d], &wd);
+        self.k.bx([-w + 0.018, 0.15, -d], [w - 0.018, h - 0.02, -d + 0.01], &dark);
+        for (a, b) in [(-w, -w + 0.018), (-x - 0.009, -x + 0.009), (x - 0.009, x + 0.009), (w - 0.018, w)] {
+            self.k.bx([a, 0.15, -d], [b, h - 0.02, z], &wd);
+        }
+        for (a, b) in [(-w + 0.018, -x - 0.009), (x + 0.009, w - 0.018)] {
+            self.k.bx([a, 0.15, -d + 0.01], [b, h - 0.02, z - 0.02], &wd);
+            self.fronts(a, b, 0.151, h - 0.021, z - 0.02, 1, 2, true, &wd);
+        }
+        self.k.bx([-x + 0.009, 0.31, -d + 0.01], [x - 0.009, 0.325, z - 0.01], &wd);
+        // a player on the shelf, a games console and its lead below
+        self.k.eased(v3(0.0, 0.35, 0.01), [Vec3::X, Vec3::Y, Vec3::Z], v3(x * 0.72, 0.022, d * 0.62), 0.004, &plain([0.09, 0.09, 0.095], 0.4));
+        self.k.bx([-x * 0.4, 0.345, 0.01 + d * 0.62], [x * 0.1, 0.36, 0.0112 + d * 0.62], &plain([0.02, 0.025, 0.03], 0.22));
+        self.k.eased(v3(-x * 0.2, 0.18, 0.02), [Vec3::X, Vec3::Y, Vec3::Z], v3(x * 0.55, 0.026, d * 0.6), 0.008, &plain([0.78, 0.78, 0.77], 0.35));
+        // a thin screen on two feet
         let sw = (self.w * 0.45).min(0.72);
         let sh = sw * 1.125;
-        self.k.bx([-0.2, h, -0.1], [0.2, h + 0.012, 0.1], &iron);
-        self.k.bx([-0.03, h, -0.03], [0.03, h + 0.1, 0.0], &iron);
-        self.k.bx([-sw, h + 0.08, -0.03], [sw, h + 0.08 + sh, 0.01], &iron);
-        self.k.bx([-sw + 0.008, h + 0.09, 0.01], [sw - 0.008, h + 0.07 + sh, 0.013], &plain([0.015, 0.017, 0.022], 0.21));
-        self.k.soft([-0.4, h, 0.1], [0.4, h + 0.055, 0.17], 0.02, &iron);
-        self.pot(v3(w - 0.08, h, 0.12), 0.05, 0.12, &china);
+        for s in [-1.0f32, 1.0] {
+            self.k.sweep(&[(v3(s * sw * 0.62, h + 0.004, -0.13), 0.03, 0.008), (v3(s * sw * 0.62, h + 0.07, -0.02), 0.03, 0.012), (v3(s * sw * 0.62, h + 0.004, 0.1), 0.03, 0.008)], Vec3::X, &iron);
+        }
+        self.k.pad([-sw * 0.6, h + 0.14, -0.055], [sw * 0.6, h + 0.08 + sh * 0.62, -0.02], 0.018, 0.0, 31, &iron);
+        self.k.eased(v3(0.0, h + 0.07 + sh * 0.5, -0.012), [Vec3::X, Vec3::Y, Vec3::Z], v3(sw, sh * 0.5, 0.013), 0.004, &iron);
+        self.k.bx([-sw + 0.006, h + 0.082, 0.001], [sw - 0.006, h + 0.064 + sh, 0.0016], &plain([0.018, 0.02, 0.024], 0.21));
+        self.k.pad([-0.4, h, 0.08], [0.4, h + 0.055, 0.15], 0.012, 0.0, 59, &plain([0.12, 0.12, 0.125], 0.85));
+        self.socket(-w - 0.16, 0.3, -d, Some(&[v3(-w - 0.05, 0.015, -d + 0.05), v3(-w + 0.1, 0.02, -d + 0.03), v3(-0.3, 0.1, -d + 0.01)]));
+        self.remote(v3(-w * 0.72, h, 0.1), 0.5);
+        match self.r.int(0, 2) {
+            0 => self.little_plant(v3(w - 0.1, h, 0.06)),
+            1 => self.vase(v3(w - 0.1, h, 0.04), 0.19),
+            _ => self.photo(v3(w - 0.11, h, 0.03), -0.35, 0.13, 0.18),
+        }
     }
 
     fn piano(&mut self) {
@@ -975,18 +1163,21 @@ impl F {
 
     fn table_set(&mut self, item: &str) {
         let (w, d, h) = (self.w, self.d, self.h);
-        let (wd, dark, metal, iron, china, cloth2) = (self.c.wood, self.c.dark, self.c.metal, self.c.iron, self.c.china, self.c.cloth2);
+        let (wd, metal, iron, china, cloth2) = (self.c.wood, self.c.metal, self.c.iron, self.c.china, self.c.cloth2);
         let meeting = item == "conference_table";
-        self.k.soft([-w * 0.5, h - 0.04, -d * 0.5], [w * 0.5, h, d * 0.5], 0.012, &wd);
+        self.k.eased(v3(0.0, h - 0.0165, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w * 0.5, 0.0165, d * 0.5), 0.006, &wd);
         if meeting && self.e >= 5 {
             for s in [-1.0f32, 1.0] {
-                self.k.bx([s * w * 0.32 - 0.04, 0.03, -d * 0.12], [s * w * 0.32 + 0.04, h - 0.04, d * 0.12], &metal);
-                self.k.soft([s * w * 0.32 - 0.05, 0.0, -d * 0.36], [s * w * 0.32 + 0.05, 0.035, d * 0.36], 0.015, &metal);
+                self.k.pad([s * w * 0.32 - 0.04, 0.03, -d * 0.12], [s * w * 0.32 + 0.04, h - 0.033, d * 0.12], 0.012, 0.0, 51, &metal);
+                self.k.pad([s * w * 0.32 - 0.05, 0.0, -d * 0.36], [s * w * 0.32 + 0.05, 0.035, d * 0.36], 0.015, 0.0, 59, &metal);
             }
-            self.k.soft([-0.09, h, -0.09], [0.09, h + 0.03, 0.09], 0.014, &iron);
+            self.k.lath(v3(-w * 0.32, h - 0.09, 0.0), v3(w * 0.32, h - 0.09, 0.0), Vec3::Z, 0.09, 0.03, &metal);
         } else {
-            self.k.bx([-w * 0.5 + 0.08, h - 0.12, -d * 0.5 + 0.08], [w * 0.5 - 0.08, h - 0.04, d * 0.5 - 0.08], &dark);
-            self.legs(w - 0.04, d - 0.04, h - 0.04, 0.065, &dark);
+            for s in [-1.0f32, 1.0] {
+                self.k.bx([-w * 0.5 + 0.08, h - 0.115, s * (d * 0.5 - 0.07) - 0.01], [w * 0.5 - 0.08, h - 0.033, s * (d * 0.5 - 0.07) + 0.01], &wd);
+                self.k.bx([s * (w * 0.5 - 0.07) - 0.01, h - 0.115, -d * 0.5 + 0.08], [s * (w * 0.5 - 0.07) + 0.01, h - 0.033, d * 0.5 - 0.08], &wd);
+            }
+            self.legs(w - 0.05, d - 0.05, h - 0.033, 0.066, &wd);
         }
         let side = match item {
             "dining_set_4" => 1,
@@ -1007,22 +1198,75 @@ impl F {
         }
         for (p, yaw) in at {
             let back = v3(-yaw.sin(), 0.0, -yaw.cos());
-            let out = self.r.range([0.06, 0.16]);
-            let turn = self.r.range([-0.1, 0.1]);
+            // most are pushed in, one in four stands as it was left
+            let left = self.r.chance(0.28);
+            let out = self.r.range(if left { [0.14, 0.24] } else { [0.05, 0.12] });
+            let turn = self.r.range(if left { [-0.35, 0.35] } else { [-0.06, 0.06] });
             self.k.place(&chair, p + back * out, yaw + turn);
         }
         if meeting {
+            // the phone in the middle, pads, cups and a jug where people sat
+            let n = (w / 0.75).round() as usize;
+            if self.e >= 5 {
+                self.k.turned(v3(0.0, h, 0.0), &[(0.085, 0.0), (0.09, 0.012), (0.06, 0.035), (0.03, 0.042), (0.0, 0.042)], 18, [1.0; 2], &iron);
+            } else {
+                self.jug(v3(0.0, h, 0.0), 0.5, 0.2);
+            }
+            for i in 0..n {
+                let x = -w * 0.5 + w * (i as f32 + 0.5) / n as f32;
+                for s in [-1.0f32, 1.0] {
+                    match self.r.int(0, 5) {
+                        0 => self.papers(v3(x, h, s * d * 0.3), s * 0.1, 0.004),
+                        1 => self.notebook(v3(x, h, s * d * 0.3), 0.2 * s),
+                        2 => self.mug(v3(x + 0.16, h, s * d * 0.28), x),
+                        3 if self.e >= 5 && !self.analog => self.laptop(v3(x, h, s * d * 0.27), if s > 0.0 { 0.0 } else { PI }),
+                        4 => self.tumbler(v3(x - 0.15, h, s * d * 0.25)),
+                        _ => {}
+                    }
+                }
+            }
             return;
         }
-        // a runner and a bowl of fruit
-        if self.tier >= 2 {
-            self.k.bx([-w * 0.42, h, -0.16], [w * 0.42, h + 0.004, 0.16], &cloth2);
+        // laid for a meal, or a runner with a bowl of fruit and what was left there
+        let laid = self.r.chance(0.3) && self.e >= 3;
+        if self.tier >= 2 && !laid {
+            let seed = self.wob();
+            let from = self.k.m.vertices.len();
+            self.k.cover(0.165, h + 0.0045, -w * 0.4, w * 0.4, 0.0, 0.0, 0.004, 0.0012, seed, &cloth2);
+            self.k.warp(from, |p| v3(p.z, p.y, -p.x));
         }
-        self.k.turned(v3(0.0, h, 0.0), &[(0.06, 0.0), (0.15, 0.07), (0.14, 0.07), (0.0, 0.02)], 12, [1.0; 2], &china);
-        for i in 0..5 {
-            let a = i as f32 * 1.3;
-            let c = if i % 2 == 0 { [0.75, 0.16, 0.1] } else { [0.85, 0.55, 0.12] };
-            self.k.turned(v3(a.cos() * 0.065, h + 0.03, a.sin() * 0.065), &[(0.0, 0.0), (0.03, 0.012), (0.036, 0.034), (0.026, 0.06), (0.0, 0.066)], 7, [1.0; 2], &plain(c, 0.4));
+        if laid {
+            self.candle(v3(0.0, h, 0.0));
+        } else {
+            let x = self.r.range([-0.1, 0.1]);
+            self.bowl(v3(x, h + 0.004, 0.0), 0.145, &china, true);
+        }
+        if laid {
+            for i in 0..side {
+                let x = -w * 0.5 + w * (i as f32 + 0.5) / side as f32;
+                self.place_setting(v3(x, h, d * 0.5 - 0.17), 0.0);
+                self.place_setting(v3(x, h, -d * 0.5 + 0.17), PI);
+            }
+        } else {
+            let (x, z) = (w * 0.31, d * 0.27);
+            match self.r.int(0, 3) {
+                0 => {
+                    self.newspaper(v3(x, h, z), 0.25);
+                    self.mug(v3(x - 0.24, h, z + 0.02), 1.0);
+                }
+                1 => {
+                    self.mug(v3(-x, h, z), 0.4);
+                    self.plate(v3(-x + 0.16, h, z + 0.02), 0.085, &china);
+                }
+                2 => {
+                    self.papers(v3(x, h, -z), 0.3, 0.003);
+                    self.pens(v3(x + 0.17, h, -z - 0.03));
+                }
+                _ => {
+                    self.tumbler(v3(-x, h, -z));
+                    if self.e >= 5 && !self.analog { self.laptop(v3(x, h, z - 0.02), 0.15) } else { self.book_pile(v3(x, h, z - 0.02), 2) }
+                }
+            }
         }
     }
 
@@ -1036,8 +1280,8 @@ impl F {
         }
         for s in [-1.0f32, 1.0] {
             let x = s * w * 0.36;
-            self.k.beam(v3(x, 0.0, -d * 0.42), v3(x, h - 0.05, d * 0.3), Vec3::X, 0.07, 0.05, &dark);
-            self.k.beam(v3(x + 0.05, 0.0, d * 0.42), v3(x + 0.05, h - 0.05, -d * 0.3), Vec3::X, 0.07, 0.05, &dark);
+            self.k.lath(v3(x, 0.0, -d * 0.42), v3(x, h - 0.05, d * 0.3), Vec3::X, 0.07, 0.05, &dark);
+            self.k.lath(v3(x + 0.05, 0.0, d * 0.42), v3(x + 0.05, h - 0.05, -d * 0.3), Vec3::X, 0.07, 0.05, &dark);
         }
         self.k.bx([-w * 0.36, h * 0.42, -0.025], [w * 0.36, h * 0.42 + 0.07, 0.025], &dark);
         // benches both sides
@@ -1048,12 +1292,19 @@ impl F {
                 self.k.bx([x - 0.025, 0.0, z - 0.12], [x + 0.025, 0.4, z + 0.12], &dark);
             }
         }
-        // a jug, bowls and a loaf
-        self.pot(v3(w * 0.2, h, 0.02), 0.08, 0.22, &plain([0.6, 0.38, 0.26], 0.7));
+        // a jug, bowls, a loaf and cups where people sat
+        let yaw = self.r.range([0.0, TAU]);
+        self.jug(v3(w * 0.2, h, 0.02), yaw, 0.22);
         for (x, z) in [(-0.3f32, 0.17), (0.02, 0.17), (0.6, -0.15), (-0.62, -0.17)] {
-            self.k.turned(v3(x * w * 0.6, h, z), &[(0.05, 0.0), (0.1, 0.035), (0.09, 0.035), (0.0, 0.012)], 9, [1.0; 2], &pale);
+            let (a, b) = (self.r.range([-0.06, 0.06]), self.r.range([-0.03, 0.03]));
+            self.bowl(v3(x * w * 0.6 + a, h, z + b), 0.095, &pale, false);
+            if self.r.chance(0.6) {
+                self.mug(v3(x * w * 0.6 + a + 0.17, h, z + b * 2.0), a * 20.0);
+            }
         }
-        self.k.soft([-w * 0.12, h, -0.16], [-w * 0.12 + 0.22, h + 0.09, -0.03], 0.045, &plain([0.66, 0.45, 0.24], 0.95));
+        self.k.eased(v3(-w * 0.1, h + 0.01, -0.1), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.17, 0.01, 0.1), 0.006, &dark);
+        self.half_loaf(v3(-w * 0.1, h + 0.02, -0.1), 0.3);
+        self.candle(v3(w * 0.02, h, -0.02));
     }
 
     fn bench(&mut self) {
@@ -1081,110 +1332,251 @@ impl F {
 
     fn desk(&mut self) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let (wd, dark, iron, linen, cloth2) = (self.c.wood, self.c.dark, self.c.iron, self.c.linen, self.c.cloth2);
-        self.k.soft([-w, h - 0.03, -d], [w, h, d], 0.008, &wd);
+        let (wd, dark, iron) = (self.c.wood, self.c.dark, self.c.iron);
+        let modern = self.e >= 5;
+        let t = if modern { 0.0125 } else { 0.014 };
+        self.k.eased(v3(0.0, h - t, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w, t, d), 0.005, &wd);
+        let under = h - t * 2.0;
         if self.e < 5 && self.tier >= 2 {
-            // a pedestal desk with a leather top
+            // a pedestal desk with a leather top in a tooled border
             for (a, b) in [(-w + 0.02, -w + 0.42), (w - 0.42, w - 0.02)] {
-                self.k.bx([a, 0.04, -d + 0.02], [b, h - 0.03, d - 0.05], &dark);
-                self.fronts(a, b, 0.06, h - 0.05, d - 0.05, 1, 3, true, &wd);
+                self.k.bx([a, 0.07, -d + 0.02], [b, under, d - 0.05], &wd);
+                self.k.eased(v3((a + b) * 0.5, 0.04, -0.012), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.21, 0.04, d - 0.028), 0.008, &dark);
+                self.fronts(a + 0.008, b - 0.008, 0.085, under - 0.006, d - 0.05, 1, 3, true, &wd);
             }
-            self.k.bx([-w + 0.08, h, -d + 0.08], [w - 0.08, h + 0.002, d - 0.08], &plain([0.12, 0.25, 0.17], 0.5));
+            self.k.bx([-w + 0.42, under - 0.1, d - 0.08], [w - 0.42, under, d - 0.05], &wd);
+            self.fronts(-w + 0.43, w - 0.43, under - 0.095, under - 0.005, d - 0.05, 1, 1, true, &wd);
+            self.k.bx([-w + 0.08, h - 0.001, -d + 0.08], [w - 0.08, h + 0.0012, d - 0.08], &plain([0.2, 0.27, 0.22], 0.5));
+            for i in [0.1f32, 0.106] {
+                for (a, b, c, e) in [(-w + i, w - i, -d + i, -d + i + 0.002), (-w + i, w - i, d - i - 0.002, d - i), (-w + i, -w + i + 0.002, -d + i, d - i), (w - i - 0.002, w - i, -d + i, d - i)] {
+                    self.k.bx([a, h, c], [b, h + 0.0016, e], &plain([0.6, 0.48, 0.28], 0.4));
+                }
+            }
         } else {
-            self.legs(self.w - 0.03, self.d - 0.03, h - 0.03, 0.045, &dark);
-            let (a, b) = (w - 0.45, w - 0.04);
-            self.k.bx([a, 0.3, -d + 0.03], [b, h - 0.03, d - 0.05], &dark);
-            self.fronts(a, b, 0.31, h - 0.04, d - 0.05, 1, 2, true, &wd);
+            self.legs(self.w - 0.03, self.d - 0.03, under, 0.045, &if modern { wd } else { dark });
+            let (a, b) = (w - 0.45, w - 0.055);
+            self.k.bx([a, under - 0.36, -d + 0.03], [b, under, d - 0.05], &wd);
+            self.fronts(a, b, under - 0.36, under - 0.003, d - 0.05, 1, 2, true, &wd);
         }
-        self.k.bx([-w + 0.05, h - 0.3, -d + 0.02], [w - 0.05, h - 0.03, -d + 0.035], &dark);
-        if self.e >= 5 {
-            // laptop, lamp and mug
-            let g = plain([0.6, 0.61, 0.63], 0.35);
-            let at = v3(-0.08, h, 0.02);
-            self.k.bx([at.x - 0.16, h, at.z - 0.11], [at.x + 0.16, h + 0.014, at.z + 0.11], &g);
-            self.k.beam(at + v3(0.0, 0.11, -0.145) - Vec3::X * 0.16, at + v3(0.0, 0.11, -0.145) + Vec3::X * 0.16, v3(0.0, 0.33, 1.0), 0.21, 0.008, &g);
-            self.k.beam(at + v3(0.0, 0.112, -0.14) - Vec3::X * 0.15, at + v3(0.0, 0.112, -0.14) + Vec3::X * 0.15, v3(0.0, 0.33, 1.0), 0.19, 0.006, &plain([0.08, 0.12, 0.2], 0.25));
-            let l = v3(-w + 0.16, h, -d + 0.16);
-            self.k.turned(l, &[(0.07, 0.0), (0.07, 0.015), (0.0, 0.02)], 10, [1.0; 2], &iron);
-            self.k.tube(&[l, l + v3(0.02, 0.28, -0.03), l + v3(0.2, 0.44, 0.04)], 0.008, 5, &iron);
-            self.k.turned(l + v3(0.2, 0.36, 0.04), &[(0.075, 0.0), (0.03, 0.09), (0.0, 0.1)], 10, [1.0; 2], &iron);
-            self.k.turned(v3(w - 0.2, h, -d + 0.15), &[(0.035, 0.0), (0.04, 0.09), (0.035, 0.09), (0.03, 0.02)], 9, [1.0; 2], &cloth2);
+        self.k.bx([-w + 0.05, h - 0.3, -d + 0.02], [w - 0.05, under, -d + 0.036], &wd);
+        if modern {
+            // a lamp on a jointed arm, a machine to work at, and the papers it has not replaced
+            let l = v3(-w + 0.15, h, -d + 0.14);
+            self.k.turned(l, &[(0.0, 0.001), (0.072, 0.001), (0.075, 0.008), (0.07, 0.016), (0.02, 0.022), (0.0, 0.022)], 18, [1.0; 2], &iron);
+            let (elbow, head) = (l + v3(0.03, 0.27, -0.045), l + v3(0.2, 0.43, 0.05));
+            for s in [-0.009f32, 0.009] {
+                self.k.tube(&[l + v3(s, 0.02, 0.0), elbow + v3(s, 0.0, 0.0)], 0.004, 7, &iron);
+                self.k.tube(&[elbow + v3(s, 0.0, 0.0), head + v3(s, 0.0, 0.0)], 0.004, 7, &iron);
+            }
+            self.k.turned_between(elbow - Vec3::X * 0.016, elbow + Vec3::X * 0.016, &[(0.0, 0.0), (0.011, 0.0), (0.011, 1.0), (0.0, 1.0)], 10, &iron);
+            let shade = self.apart(|f| {
+                f.k.turned(Vec3::ZERO, &[(0.071, -0.11), (0.073, -0.108), (0.052, -0.05), (0.026, -0.012), (0.018, 0.02), (0.0, 0.024)], 18, [1.0; 2], &iron);
+                f.k.turned(Vec3::ZERO, &[(0.024, -0.02), (0.05, -0.052), (0.07, -0.11)].map(|(r, y)| (r, y)), 18, [1.0; 2], &plain([0.86, 0.85, 0.82], 0.5));
+                f.k.turned(Vec3::ZERO, &[(0.0, -0.09), (0.024, -0.075), (0.02, -0.03)], 10, [1.0; 2], &plain([0.92, 0.9, 0.84], 0.4));
+            });
+            self.k.place_q(&shade, head, Quat::from_rotation_z(0.35));
+            let x = -0.08;
+            if self.analog {
+                self.desk_top(v3(x, h, 0.02), false);
+            } else if self.r.chance(0.55) {
+                let yaw = self.r.range([-0.12, 0.12]);
+                self.laptop(v3(x, h, 0.03), yaw);
+            } else {
+                self.flat_screen(v3(x, h, -d + 0.17), 0.0, 0.56);
+                self.keyboard(v3(x, h, d - 0.16), -d - 0.0 - (d - 0.16) + 0.02);
+            }
+            self.desk_litter(v3(w - 0.24, h, -d + 0.17), v3(w - 0.23, h, d - 0.2), v3(-w + 0.17, h, d - 0.18));
+            self.socket(-w * 0.4, 0.3, -d, Some(&[v3(-w * 0.4 + 0.02, 0.02, -d + 0.05), v3(-w * 0.2, 0.05, -d + 0.03), v3(-w * 0.12, h - 0.06, -d + 0.012)]));
         } else {
             self.table_lamp(v3(-w + 0.18, h, -d + 0.16));
-            self.k.bx([-0.15, h, -0.05], [0.12, h + 0.006, 0.2], &linen);
-            self.k.turned(v3(0.25, h, -0.1), &[(0.035, 0.0), (0.035, 0.04), (0.015, 0.05)], 8, [1.0; 2], &iron);
-            self.books(0.32, w - 0.05, h, -d + 0.04, -d + 0.2, 0.24);
+            self.k.bx([-0.25, h + 0.001, -0.08], [0.13, h + 0.004, 0.24], &plain([0.35, 0.22, 0.16], 0.6));
+            self.papers(v3(-0.07, h + 0.004, 0.09), 0.06, 0.002);
+            self.pens(v3(0.2, h, -0.12));
+            let (a, b) = (0.32, w - 0.05);
+            self.books(a, b, h, -d + 0.03, -d + 0.19, 0.24);
+            self.open_book(v3(w - 0.24, h, d - 0.19), -0.2);
+            if self.e == 4 {
+                self.telephone(v3(-w + 0.14, h, d - 0.16), 0.4);
+            }
         }
-        let ch = self.chair(if self.e >= 5 { 9 } else if self.e < 3 { 1 } else { 0 });
-        self.k.place(&ch, v3(-0.1, 0.0, d + 0.18), PI + 0.25);
+        self.waste_bin(v3(-w + 0.2, 0.0, -d + 0.2));
+        let turn = self.r.range([-0.45, 0.45]);
+        let ch = self.chair(if modern { 9 } else if self.e < 3 { 1 } else { 0 });
+        self.k.place(&ch, v3(-0.1, 0.0, d + 0.18), PI + turn);
+    }
+
+    /// Three places on a desk that is in use: at the back, at the right hand, at the left hand.
+    pub(super) fn desk_litter(&mut self, back: Vec3, right: Vec3, left: Vec3) {
+        match self.r.int(0, 3) {
+            0 => self.pens(back),
+            1 => self.little_plant(back),
+            2 => self.photo(back, -0.35, 0.14, 0.18),
+            _ => self.in_tray(back + Vec3::Z * 0.03, 0.0),
+        }
+        let yaw = self.r.range([-0.3, 0.3]);
+        match self.r.int(0, 3) {
+            0 => {
+                self.papers(right, yaw, 0.006);
+                self.mug(right + v3(0.14, 0.0, -0.13), yaw * 4.0);
+            }
+            1 => self.notebook(right, yaw),
+            2 => self.telephone(right, yaw * 0.6),
+            _ => {
+                self.book_pile(right, 2);
+                self.mug(right + v3(-0.03, 0.0, -0.18), yaw * 5.0);
+            }
+        }
+        match self.r.int(0, 4) {
+            0 if !self.analog => self.mobile(left, yaw + 0.3),
+            1 => self.papers(left, yaw - 0.2, 0.002),
+            2 => self.tumbler(left),
+            3 => self.mug(left, yaw * 5.0 + 2.0),
+            _ => {}
+        }
     }
 
     fn workstation(&mut self) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let white = plain([0.86, 0.86, 0.84], 0.4);
+        let top = [plain([0.8, 0.8, 0.78], 0.42), self.c.pale][self.tone(2)];
+        let white = plain([0.76, 0.76, 0.75], 0.45);
         let (metal, iron, cloth) = (self.c.metal, self.c.iron, self.c.cloth);
-        self.k.soft([-w, h - 0.025, -d], [w, h, d], 0.008, &white);
+        self.k.eased(v3(0.0, h - 0.0125, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w - 0.003, 0.0125, d), 0.0035, &top);
         for x in [-w + 0.05, w - 0.05] {
-            self.k.bx([x - 0.025, 0.0, -d + 0.05], [x + 0.025, 0.03, d - 0.05], &metal);
-            self.k.bx([x - 0.025, 0.03, -0.04], [x + 0.025, h - 0.02, 0.04], &metal);
+            self.k.eased(v3(x, 0.016, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.03, 0.015, d - 0.05), 0.006, &white);
+            self.k.eased(v3(x, h * 0.5, -0.02), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.02, h * 0.5 - 0.026, 0.035), 0.006, &white);
         }
-        self.k.soft([-w, h - 0.1, -d - 0.02], [w, h + 0.4, -d + 0.015], 0.012, &cloth);
-        for x in [-0.31f32, 0.31] {
-            self.k.bx([x - 0.29, h + 0.12, -d + 0.13], [x + 0.29, h + 0.46, -d + 0.15], &iron);
-            self.k.bx([x - 0.28, h + 0.13, -d + 0.15], [x + 0.28, h + 0.45, -d + 0.153], &plain([0.05, 0.09, 0.15], 0.22));
+        self.k.bx([-w + 0.06, h - 0.07, -0.05], [w - 0.06, h - 0.025, -0.01], &white);
+        // a cloth screen in a thin frame, with notes pinned to it
+        self.k.pad([-w + 0.008, h - 0.1, -d - 0.018], [w - 0.008, h + 0.38, -d + 0.012], 0.0145, 0.0, 63, &cloth);
+        for i in 0..self.r.int(1, 4) {
+            let (x, y, a) = (self.r.range([w * 0.62, w * 0.9]) * if i % 2 == 0 { 1.0 } else { -1.0 }, h + self.r.range([0.12, 0.28]), self.r.range([-0.09, 0.09]));
+            let c = self.any(&[[0.83, 0.77, 0.5], [0.85, 0.84, 0.81], [0.66, 0.74, 0.76], [0.83, 0.66, 0.6]]);
+            let s = if i == 0 { 0.075 } else { 0.038 };
+            self.k.block(v3(x, y, -d + 0.0132), [v3(a.cos(), a.sin(), 0.0), v3(-a.sin(), a.cos(), 0.0), Vec3::Z], v3(s, s * if i == 0 { 1.35 } else { 1.0 }, 0.0007), &plain(c, 0.9));
         }
-        self.k.bx([-0.03, h, -d + 0.1], [0.03, h + 0.3, -d + 0.13], &iron);
-        self.k.bx([-0.22, h, 0.08], [0.22, h + 0.018, 0.22], &iron);
-        self.k.soft([0.28, h, 0.1], [0.34, h + 0.03, 0.2], 0.014, &iron);
-        self.k.bx([w - 0.42, 0.05, -d + 0.1], [w - 0.1, h - 0.12, d - 0.12], &white);
-        self.fronts(w - 0.42, w - 0.1, 0.06, h - 0.13, d - 0.12, 1, 3, true, &white);
+        if self.analog {
+            self.desk_top(v3(-0.05, h, 0.0), false);
+        } else {
+            let two = self.r.chance(0.6);
+            for (x, yaw) in if two { vec![(-0.29f32, 0.13f32), (0.29, -0.13)] } else { vec![(0.0, 0.0)] } {
+                self.flat_screen(v3(x, h, -d + 0.2), yaw, if two { 0.54 } else { 0.66 });
+            }
+            self.keyboard(v3(-0.05, h, d - 0.2), 0.04 - 2.0 * d + 0.2);
+        }
+        self.desk_litter(v3(w - 0.13, h, -d + 0.14), v3(w - 0.17, h, d - 0.22), v3(-w + 0.17, h, d - 0.23));
+        // the drawers on wheels, the machine under the other end, its leads
+        let (a, b) = (w - 0.47, w - 0.09);
+        self.k.bx([a, 0.05, -d + 0.1], [b, 0.58, d - 0.12], &white);
+        self.fronts(a, b, 0.052, 0.578, d - 0.12, 1, 3, true, &white);
+        for (x, z) in [(a + 0.04, -d + 0.15), (b - 0.04, -d + 0.15), (a + 0.04, d - 0.18), (b - 0.04, d - 0.18)] {
+            self.k.turned_between(v3(x - 0.012, 0.025, z), v3(x + 0.012, 0.025, z), &[(0.0, 0.0), (0.025, 0.0), (0.025, 1.0), (0.0, 1.0)], 10, &iron);
+        }
+        if !self.analog {
+            self.k.eased(v3(-w + 0.2, 0.2, -0.04), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.085, 0.19, 0.2), 0.006, &iron);
+            self.k.bx([-w + 0.13, 0.33, 0.16], [-w + 0.27, 0.36, 0.1612], &plain([0.2, 0.2, 0.21], 0.3));
+            self.k.cord(&[v3(-w + 0.22, 0.3, -0.24), v3(-w + 0.3, 0.12, -d + 0.06), v3(-w + 0.38, 0.2, -d + 0.04), v3(-0.24, h - 0.05, -d + 0.04), v3(-0.1, h, -d + 0.02)], 0.0035, &iron);
+            self.k.cord(&[v3(-w + 0.18, 0.12, -0.24), v3(-w + 0.24, 0.01, -d + 0.07), v3(-w + 0.6, 0.008, -d + 0.03), v3(0.1, 0.008, -d + 0.05)], 0.0035, &iron);
+        }
+        let _ = metal;
         let ch = self.chair(9);
-        let t = self.r.range([-0.4, 0.4]);
-        self.k.place(&ch, v3(-0.05, 0.0, d + 0.22), PI + t);
+        let (t, x, z) = (self.r.range([-0.6, 0.6]), self.r.range([-0.12, 0.05]), self.r.range([0.16, 0.28]));
+        self.k.place(&ch, v3(x, 0.0, d + z), PI + t);
+        if self.r.chance(0.25) {
+            // a jacket over the back of the chair would hide it; a bag stands by the desk instead
+            let c = self.any(&[[0.2, 0.21, 0.23], [0.38, 0.29, 0.22], [0.29, 0.33, 0.31]]);
+            let bag = plain(c, 0.85);
+            let from = self.k.m.vertices.len();
+            self.k.pad([-w + 0.36, 0.0, -0.02], [-w + 0.7, 0.33, 0.13], 0.04, 0.015, 63, &bag);
+            self.k.warp(from, |p| v3(p.x, p.y, p.z + 0.055 * (0.5 - (p.y / 0.33 - 0.5).abs()) * (p.z - 0.055).signum() * -(p.y / 0.33)));
+            self.k.tube(&[v3(-w + 0.46, 0.31, 0.055), v3(-w + 0.48, 0.42, 0.05), v3(-w + 0.58, 0.42, 0.05), v3(-w + 0.6, 0.31, 0.055)], 0.007, 8, &bag);
+        }
     }
 
     fn pupil_desk(&mut self) {
         let (w, d, h) = (self.w, self.d, self.h);
-        let (wd, metal, cloth2) = (self.c.pale, self.c.metal, self.c.cloth2);
-        self.k.soft([-w * 0.5, h - 0.025, -d * 0.5], [w * 0.5, h, d * 0.5], 0.01, &wd);
-        self.k.bx([-w * 0.5 + 0.05, h - 0.16, -d * 0.5 + 0.03], [w * 0.5 - 0.05, h - 0.145, d * 0.5 - 0.08], &metal);
-        for x in [-w * 0.5 + 0.04, w * 0.5 - 0.04] {
-            for z in [-d * 0.5 + 0.04, d * 0.5 - 0.04] {
-                self.k.tube(&[v3(x, 0.0, z), v3(x, h - 0.02, z)], 0.013, 5, &metal);
-            }
+        let (wd, metal) = (self.c.pale, self.c.metal);
+        self.k.eased(v3(0.0, h - 0.011, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w * 0.5, 0.011, d * 0.5), 0.005, &wd);
+        self.k.bx([-w * 0.5 + 0.05, h - 0.16, -d * 0.5 + 0.03], [w * 0.5 - 0.05, h - 0.147, d * 0.5 - 0.08], &metal);
+        for x in [-w * 0.5 + 0.05, w * 0.5 - 0.05] {
+            self.k.tube(&[v3(x, 0.0, -d * 0.5 + 0.03), v3(x, h - 0.034, -d * 0.5 + 0.06), v3(x, h - 0.034, d * 0.5 - 0.06), v3(x, 0.0, d * 0.5 - 0.03)], 0.0125, 8, &metal);
+            self.k.bx([x - 0.004, h - 0.16, -d * 0.5 + 0.03], [x + 0.004, h - 0.03, d * 0.5 - 0.1], &metal);
         }
         let ch = self.chair(if self.e >= 5 { 8 } else { 0 });
-        self.k.place(&ch, v3(0.0, 0.0, d * 0.5 + 0.17), PI);
-        if self.r.chance(0.6) {
-            self.k.bx([-0.15, h, -0.1], [0.06, h + 0.012, 0.18], &cloth2);
+        let (turn, x, out) = (self.r.range([-0.22, 0.22]), self.r.range([-0.05, 0.05]), self.r.range([0.13, 0.24]));
+        self.k.place(&ch, v3(x, 0.0, d * 0.5 + out), PI + turn);
+        let yaw = self.r.range([-0.2, 0.2]);
+        match self.r.int(0, 3) {
+            0 => self.open_book(v3(0.0, h, 0.02), yaw),
+            1 => {
+                self.notebook(v3(-0.08, h, 0.03), yaw);
+                self.pens(v3(w * 0.5 - 0.09, h, -d * 0.5 + 0.09));
+            }
+            2 => self.book_pile(v3(0.1, h, -0.02), 2),
+            _ => self.papers(v3(-0.04, h, 0.03), yaw, 0.002),
         }
     }
 
     /// A narrow hall table with a lamp and a bowl for the keys.
     fn console(&mut self) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let (wd, dark, china) = (self.c.wood, self.c.dark, self.c.china);
-        self.legs(self.w, self.d, h - 0.03, 0.045, &dark);
-        self.k.bx([-w + 0.03, h - 0.16, -d + 0.02], [w - 0.03, h - 0.03, d - 0.03], &wd);
-        self.fronts(-w + 0.05, w - 0.05, h - 0.15, h - 0.035, d - 0.03, 2, 1, true, &wd);
-        self.k.soft([-w - 0.01, h - 0.03, -d], [w + 0.01, h, d], 0.008, &wd);
+        let (wd, china, metal) = (self.c.wood, self.c.china, self.c.metal);
+        self.legs(self.w, self.d, h - 0.024, 0.04, &wd);
+        self.k.bx([-w + 0.03, h - 0.15, -d + 0.02], [w - 0.03, h - 0.024, d - 0.03], &wd);
+        self.fronts(-w + 0.04, w - 0.04, h - 0.145, h - 0.027, d - 0.03, 2, 1, true, &wd);
+        self.k.eased(v3(0.0, h - 0.012, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w + 0.01, 0.012, d), 0.005, &wd);
         self.table_lamp(v3(-w * 0.65, h, 0.0));
-        self.k.turned(v3(w * 0.4, h, 0.0), &[(0.04, 0.0), (0.09, 0.04), (0.08, 0.04), (0.0, 0.012)], 10, [1.0; 2], &china);
+        // a dish for the keys, letters, flowers
+        self.bowl(v3(w * 0.34, h, 0.03), 0.075, &china, false);
+        for i in 0..2 {
+            self.k.tube(&[v3(w * 0.34 - 0.02, h + 0.014, 0.03), v3(w * 0.34 + 0.02 * i as f32, h + 0.016, 0.055 - 0.04 * i as f32)], 0.0028, 6, &metal);
+        }
+        for i in 0..3 {
+            let (a, m) = (0.5 - 0.35 * i as f32, plain([[0.84, 0.82, 0.76], [0.72, 0.64, 0.5], [0.82, 0.83, 0.83]][i], 0.9));
+            self.k.block(v3(-0.04, h + 0.0012 + 0.0022 * i as f32, 0.02), [v3(a.cos(), 0.0, a.sin()), Vec3::Y, v3(-a.sin(), 0.0, a.cos())], v3(0.11, 0.001, 0.055), &m);
+        }
+        self.vase(v3(w * 0.78, h, -0.03), 0.2);
+        self.shoes(v3(w * 0.3, 0.0, 0.0), 0.1);
+        if self.r.chance(0.5) {
+            self.shoes(v3(-w * 0.35, 0.0, -0.01), -0.08);
+        }
     }
 
     /// Coats on a rail of pegs.
     fn coats(&mut self) {
         let (w, h) = (self.w * 0.5, self.h);
         let (wd, metal) = (self.c.wood, self.c.metal);
-        self.k.bx([-w, h - 0.1, -0.06], [w, h, -0.035], &wd);
+        self.k.moulded(-w, w, h - 0.1, h, -0.05, &[(0.0, -0.02), (0.0, 0.012), (0.004, 0.016)], &wd, &wd);
         for i in 0..5 {
             let x = -w + self.w * (i as f32 + 0.5) / 5.0;
-            self.k.tube(&[v3(x, h - 0.05, -0.035), v3(x, h - 0.03, 0.04)], 0.008, 5, &metal);
-            if self.r.chance(0.6) {
-                let m = [self.c.cloth, self.c.cloth2, plain([0.13, 0.15, 0.2], 0.95), plain([0.4, 0.33, 0.24], 0.95)][self.r.int(0, 3) as usize];
-                let l = self.r.range([0.65, 0.95]);
-                self.k.turned(v3(x, h - 0.05 - l, 0.02), &[(0.0, 0.0), (0.12, 0.0), (0.11, l * 0.6), (0.075, l * 0.9), (0.02, l)], 9, [0.8, 0.6], &m);
+            // a double hook: a long arm above, a short one below
+            self.k.tube(&[v3(x, h - 0.045, -0.035), v3(x, h - 0.04, 0.02), v3(x, h - 0.01, 0.045)], 0.0055, 7, &metal);
+            self.k.tube(&[v3(x, h - 0.06, -0.035), v3(x, h - 0.075, 0.005), v3(x, h - 0.055, 0.02)], 0.005, 7, &metal);
+            self.k.turned(v3(x, h - 0.014, 0.045), &[(0.0, -0.007), (0.008, 0.0), (0.0, 0.008)], 8, [1.0; 2], &metal);
+            if !self.r.chance(0.6) {
+                continue;
             }
+            let c = self.any(&[[0.2, 0.22, 0.26], [0.4, 0.35, 0.28], [0.33, 0.36, 0.31], [0.24, 0.23, 0.23]]);
+            let m = [self.c.cloth, plain(c, 0.95)][self.r.int(0, 1) as usize];
+            let l = self.r.range([0.68, 0.95]);
+            let seed = self.wob();
+            // hung by its loop: gathered at the collar, falling in folds, sleeves at its sides
+            let us: Vec<f32> = (0..=20).map(|i| i as f32 / 20.0).collect();
+            let vs = [0.0f32, 0.05, 0.12, 0.25, 0.5, 0.8, 1.0];
+            let wide = |v: f32| 0.035 + 0.115 * (v * 5.0).min(1.0).sqrt() + 0.03 * v;
+            let p = |u: f32, v: f32| {
+                let a = u * TAU;
+                let f = 1.0 + 0.1 * (v * 3.0).min(1.0) * ((a * 5.0 + seed).sin() + 0.6 * (a * 8.0 + seed * 2.0 + v * 2.0).sin());
+                v3(x + a.cos() * wide(v) * f, h - 0.035 - l * v - 0.012 * (a * 2.0 + seed).sin() * v, 0.03 + a.sin() * (0.028 + 0.045 * (v * 2.0).min(1.0)) * f)
+            };
+            self.k.sheet(&us, &vs, false, &m, 1.0, p, |u, v| [u * 0.8, v * l]);
+            for s in [-1.0f32, 1.0] {
+                self.k.sweep(&[(v3(x + s * 0.07, h - 0.1, 0.04), 0.07, 0.05), (v3(x + s * 0.135, h - 0.3, 0.06), 0.085, 0.05), (v3(x + s * 0.14, h - 0.62, 0.075), 0.07, 0.045)], Vec3::X, &Mat { col: m.col * 0.93, ..m });
+            }
+        }
+        // shoes and boots under it (this hangs 0.85 m up)
+        for i in 0..self.r.int(1, 3) {
+            let (x, yaw) = (-w * 0.7 + w * 0.62 * i as f32, self.r.range([-0.12, 0.12]));
+            self.shoes(v3(x, -0.85, 0.14), yaw);
         }
     }
 }
