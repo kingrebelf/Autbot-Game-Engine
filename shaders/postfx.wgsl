@@ -530,7 +530,7 @@ fn agx(c: vec3f) -> vec3f {
     v = agx_contrast(v);
     // look: slope / power / saturation
     let l = luma(v);
-    v = pow(max(v, vec3f(0.0)), vec3f(1.12));
+    v = pow(max(v, vec3f(0.0)), vec3f(1.26));
     v = l + 1.12 * (v - l);
     v = mi * v;
     return pow(clamp(v, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
@@ -543,7 +543,7 @@ fn exposure_scale() -> f32 {
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
     // Partial adaptation: dark scenes stay darker than bright ones. At full night the key is low, so a
     // moonlit forest reads as night (dim, blue, the moonlit side lighter) instead of a grey day.
-    let key = mix(0.29, 0.15, G.style.y);
+    let key = mix(0.33, 0.15, G.style.y);
     // Snow and bright cloud are white, not the middle grey a meter takes them for: a scene brighter than the season's
     // ordinary ground can be keeps part of it.
     let ground = 0.52 * (1.0 - 0.5 * smoothstep(0.8, 1.0, G.style.z));
