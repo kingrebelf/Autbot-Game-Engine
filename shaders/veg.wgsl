@@ -2178,7 +2178,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // One crown is many greens: a bough in full light is yellower, one grown in the shade bluer and darker, an
         // old spray olive (patches of a metre or two, which the baked far view averages out)
         let patchy = fbm(vec2f(i.opos.x * 0.55 + i.opos.y * 0.41 + f32(i.seed % 61u), i.opos.z * 0.55 - i.opos.y * 0.37), 2u, 83u) * (1.0 - smoothstep(60.0, 160.0, dist));
-        m.albedo *= vec3f(1.0 + 0.42 * patchy, 1.0 + 0.14 * patchy, 1.0 - 0.30 * patchy);
+        m.albedo *= vec3f(1.0 + 0.24 * patchy, 1.0 + 0.10 * patchy, 1.0 - 0.18 * patchy);
         if (i.sea.x + i.sea.z > 0.0) { m.albedo = season_leaf(m.albedo, i.sea, (i.ao - 0.5) * 0.5); }
         if (i.basis.y > 2.5) {
             // cured grass: pale straw, whatever its green was
@@ -2190,7 +2190,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             m.albedo = mix(m.albedo, vec3f(sl), 0.70) * vec3f(1.62, 1.70, 1.52);
         }
         // the inside of a crown is dark: leaves there see little sky and less sun
-        m.albedo *= mix(0.72, 1.0, smoothstep(0.25, 0.85, i.ao));
+        m.albedo *= mix(0.55, 1.0, smoothstep(0.20, 0.80, i.ao));
         // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.
         // (needle sprays keep a firmer threshold or they fatten into solid blobs)
         let needle = is_needle(layer);
@@ -2205,6 +2205,16 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let near = 1.0 - smoothstep(2.5, 9.0, dist);
         m.normal = normalize(mix(card_n, crown, mix(0.36, 0.80, smoothstep(10.0, 90.0, dist)) * (1.0 - 0.3 * near)));
         m.translucency = b.z * select(1.0, 0.25, needle);
+        // A few metres off the normal map's leaves have run together and the whole spray would be lit as one plate.
+        // Its leaves still hang every way: each leaf-sized piece keeps a lean and a tone of its own.
+        let apart = smoothstep(3.0, 9.0, dist) * (1.0 - 0.6 * plate);
+        if (apart > 0.0) {
+            let cell = floor(i.uv * select(13.0, 9.0, needle) + vec2f(0.35 * sin(i.uv.y * 31.0), 0.35 * sin(i.uv.x * 27.0)));
+            let own = u32(i32(cell.x + 64.0) * 131 + i32(cell.y + 64.0) * 977) + i.seed * 7u;
+            let lean = vec3f(rand_u(own), rand_u(own + 7919u), rand_u(own + 15839u)) - 0.5;
+            m.normal = normalize(m.normal + lean * 1.5 * apart);
+            m.albedo *= 1.0 + (rand_u(own + 23761u) - 0.5) * 0.36 * apart;
+        }
         // the blade thins towards its margin: a bright rim when the sun is behind it
         m.translucency = min(m.translucency + (1.0 - smoothstep(0.5, 0.85, a.a)) * 0.45 * near, 1.0);
         m.foliage = 1.0;
@@ -2221,7 +2231,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         if (ng.y < -0.05 && !needle) {
             // paler, matte underside
             let l = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
-            m.albedo = mix(m.albedo, vec3f(l * 1.1, l * 1.2, l * 0.85), 0.4 * (1.0 - plate)) * mix(0.85, 1.0, plate);
+            m.albedo = mix(m.albedo, vec3f(l * 1.1, l * 1.2, l * 0.85), 0.28 * (1.0 - plate)) * mix(0.85, 1.0, plate);
             m.roughness = 0.85;
         }
         if (i.sea.w > 0.5) {
@@ -2487,7 +2497,7 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // gloss of single leaves must fade with distance or far crowns turn white under the sky.
         let far = smoothstep(6.0, 70.0, length(i.rel));
         s.rough = mix(m.roughness, 0.97, far);
-        s.f0 = mix(select(0.028, 0.015, m.roughness > 0.8), 0.006, far);
+        s.f0 = mix(select(0.028, 0.015, m.roughness > 0.8), 0.004, sqrt(far));
         // (close by every leaf is a thin sheet of its own: lit on the side that faces the sun, glowing on the other,
         // dark in another's shadow. Far off a pixel is many leaves and the light is spread over them)
         let blend = smoothstep(15.0, 90.0, length(i.rel));
@@ -2496,7 +2506,7 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // (a turned leaf has lost its chlorophyll: the light that comes through it is warm, not green)
         // (light that has gone through a leaf has met its green twice as long as light thrown back: yellow-green and
         // strong, brighter than the lit side of the same leaf; hardly any comes through a needle)
-        let glow = alb * mix(vec3f(1.45, 1.55, 0.42), vec3f(1.65, 1.05, 0.40), clamp(i.sea.x, 0.0, 1.0));
+        let glow = alb * mix(vec3f(1.00, 1.10, 0.36), vec3f(1.30, 0.90, 0.38), clamp(i.sea.x, 0.0, 1.0)) * mix(0.25, 1.0, smoothstep(0.30, 0.85, height01));
         let even = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.35 + 0.65 * m.translucency);
         s.trans = mix(glow * m.translucency, even, blend) * (1.0 - m.canopy);
         // leaves deep in the crown or near the ground see little open sky
@@ -2559,8 +2569,11 @@ fn veg_alpha(i: VOut) -> f32 {
         // and that share of the pixels is drawn. A spray stays the lace of single leaves it is, at every distance.
         let texel = max(length(duv1), length(duv2)) * lg * 1024.0;
         let lod = log2(max(texel, 1e-3));
+        // A spray seen edge-on is a flat card giving itself away as a streak: it goes, and those that face the eye stay.
+        let edge = abs(dot(normalize(cross(dpdx(i.rel), dpdy(i.rel))), normalize(i.rel)));
+        let flat_on = mix(1.0, smoothstep(0.14, 0.40, edge), smoothstep(4.0, 9.0, length(i.rel)));
         if (lod > 1.6) {
-            let cover = mix(smoothstep(0.26, 0.74, ta), min(ta * select(LEAF_FULL, NEEDLE_FULL, is_needle(layer)), 1.0), clamp(lod - 1.8, 0.0, 1.0));
+            let cover = flat_on * mix(smoothstep(0.26, 0.74, ta), min(ta * select(LEAF_FULL, NEEDLE_FULL, is_needle(layer)), 1.0), clamp(lod - 1.8, 0.0, 1.0));
             a = select(-1.0, 1.0, cover > ign(i.clip.xy + vec2f(23.0, 41.0)));
         }
         if (i.sea.w > 0.5) {
@@ -2575,6 +2588,7 @@ fn veg_alpha(i: VOut) -> f32 {
         // field (10 texels across, vegtex.rs), so the edge's true coverage is known: dither by it and let
         // temporal anti-aliasing resolve a clean, sharp outline.
         let w = texel * 0.1;
+        if (lod <= 1.6 && flat_on < 0.99 && flat_on <= ign(i.clip.xy + vec2f(9.0, 37.0))) { a = -1.0; }
         if (lod <= 1.6 && a > -0.5 * w) {
             a = select(-1.0, 1.0, clamp(a / max(w, 1e-4) + 0.5, 0.0, 1.0) > ign(i.clip.xy + vec2f(71.0, 29.0)));
         }
