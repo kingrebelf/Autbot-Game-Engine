@@ -316,6 +316,7 @@ fn gltf_node(file: &str, node: gltf::Node, parent: Mat4, buffers: &[gltf::buffer
             let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(|n| n.collect());
             let cols = vertex_colors(&prim, buffers, images, positions.len());
             let pbr = gltf_pbr(file, &prim, buffers, images);
+            let open = vertex_occlusion(&prim, buffers, positions.len());
             let start = mesh.vertices.len() as u32;
             let count = positions.len() as u32;
             // read the indices first and check them: an index past the end would read
@@ -340,7 +341,7 @@ fn gltf_node(file: &str, node: gltf::Node, parent: Mat4, buffers: &[gltf::buffer
                 match &pbr {
                     Some((mi, uv)) => {
                         let (layer, lod) = crate::pbr::split_index(*mi);
-                        mesh.vert_ex(wp, n, cols[i], 0.0, uv.get(i).copied().unwrap_or([0.0, 0.0]), crate::pbr::M_PBR, 1.0, lod, layer);
+                        mesh.vert_ex(wp, n, cols[i], 0.0, uv.get(i).copied().unwrap_or([0.0, 0.0]), crate::pbr::M_PBR, open.as_ref().map_or(1.0, |o| o[i]), lod, layer);
                     }
                     None => {
                         mesh.vert(wp, n, cols[i], 0.0, [0.0, 0.0], MAT_SOLID, 1.0);
