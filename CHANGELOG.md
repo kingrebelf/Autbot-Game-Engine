@@ -63,7 +63,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Boulders have broken faces, each stone its own, with lichen on top and a soiled foot. They were all one smooth pillow.
 - Rock faces no longer smear into streaks close up. Snow frays at its edges, lies on ledges and slides off steep walls.
 - Beaches have a dark wet strip along the water.
-- The highest summits keep their points; they were cut off flat at one height.
+- Lava fields are black basalt on every kind of rock.
 - Ploughed and sown fields have real soil with clods and furrows; pastures are the grass of the land, with blades.
 
 ### Building fronts that look real up close

@@ -693,7 +693,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         if (noise == 1u) { v = erosion3_3(p0, p1, p2, k, n, oct, s, up); }
         else if (noise == 2u) { v = fbm3_3(p0, p1, p2, k, n, oct, s, true); }
         else if (noise == 3u) { v = vec3f(craters3(p0, k, n, oct, s), craters3(p1, k, n, oct, s), craters3(p2, k, n, oct, s)); }
-        else if (noise == 4u) { v = alpine3_3(p0, p1, p2, k, n, oct, s); v = v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest; v = vec3f(alpine_top(v.x), alpine_top(v.y), alpine_top(v.z)); }
+        else if (noise == 4u) { v = alpine3_3(p0, p1, p2, k, n, oct, s); v = min(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest, vec3f(1.93)); }
         else if (noise == 5u) { v = crag3_3(p0, p1, p2, k, n, s); }
         else if (noise == 6u) { v = vec3f(e0.x, e1.x, e2.x); }
         else if (noise == 7u) { v = vec3f(e0.w, e1.w, e2.w); }
