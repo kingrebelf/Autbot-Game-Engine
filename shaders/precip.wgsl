@@ -375,23 +375,24 @@ fn fs_veil(i: VeilOut) -> @location(0) vec4f {
     let y = i.rel.y - R.off.y;
     // sheets: broad gusts that travel round with the wind and lean as they fall
     let t = R.fall.z;
-    let run = select(3.0, 7.0, snow > 0.0);
-    let gust = vnoise_d(vec2f((around + y * 0.35) / (r * 0.35) + n * 7.3, i.rel.y / (r * 0.9) + n * 3.1) + vec2f(R.off.x, R.off.z) * (run / (r * 7.0)), 911u).x;
+    let gust = vnoise_d((i.rel.xz + vec2f(0.45, -0.3) * i.rel.y) / (r * 0.38) + n * 7.3 + vec2f(cos(t * 0.25), sin(t * 0.25)) * 1.4, 911u).x;
     let sheet = smoothstep(-0.45, 0.55, gust);
     let ends = smoothstep(-0.6, -0.3, i.rel.y / r) * smoothstep(1.3, 0.4, i.rel.y / r);
     let v = normalize(i.rel);
     var a = 0.0;
     var col = sky_env_rough(normalize(vec3f(v.x, max(v.y, 0.0) + 0.25, v.z)), 0.6) * G.sun_color.w + NIGHT_SKY * (0.7 * G.style.y * G.space.y) + vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 2.0);
     let px = G.screen.w * r;
+    let ring = 6.2831853 * r;
     if (rain > 0.0) {
         // threads of rain, two sizes
         var th = 0.0;
         for (var k = 0; k < 2; k++) {
-            let cw = max(0.22 + 0.25 * f32(k), px * 4.0);
+            let cols = floor(ring / max(0.22 + 0.25 * f32(k), px * 4.0));   // (a whole number round, so there is no seam)
+            let cw = ring / cols;
             let speed = 13.0 + f32(k) * 2.0;
             let lean = length(R.wind.xz) / DROP_V * dot(normalize(R.wind.xz + vec2f(1e-4)), vec2f(-i.rel.z, i.rel.x) / r);
-            let ux = (around + i.rel.y * lean) / cw + f32(k) * 13.7;
-            let ci = i32(floor(ux));
+            let ux = (around + i.rel.y * lean) / cw + f32(k) * 13.0;
+            let ci = i32(floor(ux - cols * floor(ux / cols)));
             let h = hashf(ci, i32(n) * 5 + k, 77u);
             let vy = (y + R.fall.x * speed / 16.0) / 2.5 + h * 9.0;
             let h2 = hashf(ci, i32(floor(vy)), 78u + u32(k));
@@ -404,10 +405,11 @@ fn fs_veil(i: VeilOut) -> @location(0) vec4f {
     if (snow > 0.0) {
         var th = 0.0;
         for (var k = 0; k < 2; k++) {
-            let cw = max(0.45 + 0.35 * f32(k), px * 5.0);
+            let cols = floor(ring / max(0.45 + 0.35 * f32(k), px * 5.0));
+            let cw = ring / cols;
             let side = R.off.x * (-i.rel.z / r) + R.off.z * (i.rel.x / r);
-            let q = vec2f(around - side, y + R.fall.y * (12.0 + f32(k)) / 16.0) / cw + f32(k) * 5.3;
-            let id = vec2i(floor(q));
+            let q = vec2f(around - side, y + R.fall.y * (12.0 + f32(k)) / 16.0) / cw + f32(k) * 5.0;
+            let id = vec2i(floor(vec2f(q.x - cols * floor(q.x / cols), q.y)));
             let h = hashf(id.x, id.y, 81u + u32(k) + u32(n) * 7u);
             let h2 = hashf(id.x, id.y, 91u + u32(k));
             let e = (fract(q) - 0.25 - 0.5 * vec2f(h, h2)) * cw / max(px * 0.8, 0.02);
