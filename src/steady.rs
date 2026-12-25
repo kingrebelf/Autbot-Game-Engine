@@ -114,7 +114,9 @@ pub fn run(e: &mut Engine, cam: [f32; 5], (w, h): (u32, u32), out: Option<&str>)
     };
     let frame = |e: &mut Engine, dt: f32| {
         e.update(dt);
-        e.render_to(&view, w, h);
+        // (without the interface: its numbers change by themselves)
+        let f = e.build_frame(w, h, false);
+        e.renderer.render(&f.as_frame(), &view);
         let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
     };
     place(e, &MOVES[0], 0);
