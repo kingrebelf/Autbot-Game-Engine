@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Cities: less work per frame
+- A newly built town no longer stutters while the distant models of its props are being made: the frame does not wait
+  for them, and a screenshot or a measurement makes them first.
+- What did not move is not worked out again: placing a city's entities and its collisions take a fraction of the time.
+- Stone and glass of far towers cost less to draw. The picture is the same.
+- `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when
+  a run was disturbed by other programs.
+
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
   crystals, twisted, round and tapering towers, braced and stacked ones, slabs, balconied flats, pencil towers and more,
