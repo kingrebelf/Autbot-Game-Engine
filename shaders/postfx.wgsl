@@ -556,6 +556,11 @@ fn display(hdr_in: vec3f, e: f32) -> vec3f {
     // white balance (warm/cool) in linear light
     let wb = G.light3.w;
     c *= vec3f(1.0 + 0.06 * wb, 1.0, 1.0 - 0.06 * wb);
+    // A camera (and the eye) sets its white by the light of the hour: a low sun still paints everything it reaches warm,
+    // but the picture is not one brown wash, and the shade beside it turns blue.
+    let low = clamp(G.sun_color.rgb / max(luma(G.sun_color.rgb), 1e-3), vec3f(0.12), vec3f(3.0));
+    let own = pow(low, vec3f(-0.34 * (1.0 - G.style.y) * G.space.y));
+    c *= own / luma(own);
     if (G.light3.y < 0.5) { c = aces(c); } else { c = agx(c); }
     return c;
 }

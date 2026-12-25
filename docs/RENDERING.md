@@ -828,6 +828,8 @@ not expose. Not done.
    middle grey a light meter would make of it.
    On top of that each part of the picture gets some exposure of its own, from the wide blur of the bloom
    (`LOCAL_EXPOSURE` in `postfx.wgsl`): land under a bright sky opens up, as it does for the eye.
+   The white balance follows the sun part of the way, as a camera's does: a low sun paints warm what it reaches and the
+   shade beside it turns blue, instead of one brown wash over everything.
 3. **Tone mapping** (`tonemap`): `agx` (default) is a filmic curve that keeps colours from clipping to pure
    white or over-saturating in bright light; `aces` has more contrast.
 4. **Grading:** `contrast` (above 1 it is a smooth S-curve, so shadows deepen and highlights roll off without clipping), `saturation`, `white_balance`, `vignette`, then `sharpen` and a dither against banding. In the photoreal style muted colours gain a little more than vivid ones and shadows lean cool while highlights lean warm.
