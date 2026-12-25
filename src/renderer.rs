@@ -1098,7 +1098,8 @@ fn shader_dir_override(mut full: String) -> String {
         // (lighting.wgsl is cut at its ray tracing stub, which rt.wgsl replaces)
         // (and the ray tracing files are changed where the GPU returns the triangles hit, raytrace.rs)
         let cut = |s: &str| {
-            let s = s.split("// RT_STUB_BEGIN").next().unwrap_or("");
+            // (and terrain.wgsl at the place where the ray-traced modules get gi_update.wgsl)
+            let s = s.split("// RT_STUB_BEGIN").next().unwrap_or("").split("// GI_UPDATE_HERE").next().unwrap_or("");
             if hits { crate::raytrace::with_hits(s) } else { s.to_string() }
         };
         let (a, b) = (cut(built_in), cut(&disk));
