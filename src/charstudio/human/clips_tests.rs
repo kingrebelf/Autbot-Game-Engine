@@ -30,6 +30,12 @@ fn people() -> Vec<(&'static str, &'static Model)> {
     .collect()
 }
 
+/// People as they come, for looking at: `PEOPLE=s11,s12`.
+fn as_they_come(names: &str) -> Vec<(&'static str, &'static Model)> {
+    let seed = |n: &str| n.strip_prefix('s').and_then(|x| x.parse::<u64>().ok());
+    names.split(',').filter_map(|n| seed(n).map(|s| (&*n.to_string().leak(), model_of(json!({"seed": s, "detail": "crowd"}))))).collect()
+}
+
 /// An ordinary generated adult, and what the locomotion graph is told of the clips (character/animation.rs tests).
 pub fn adult() -> &'static Model {
     people()[0].1
@@ -103,7 +109,8 @@ fn contact_sheet() {
     let who = env("PEOPLE", "adult");
     let (cols, size): (usize, usize) = (env("COLS", "8").parse().unwrap(), env("SIZE", "200").parse().unwrap());
     let yaw = env("VIEW", "90").parse::<f32>().unwrap().to_radians();
-    let people: Vec<_> = people().into_iter().filter(|p| who.split(',').any(|w| w == p.0)).collect();
+    let mut people: Vec<_> = people().into_iter().filter(|p| who.split(',').any(|w| w == p.0)).collect();
+    people.extend(as_they_come(&who));
     let rows = clips.len() * people.len();
     let mut sh = Sheet { w: cols * size, h: rows * size, px: vec![[205, 210, 215]; cols * size * rows * size], z: vec![f32::MIN; cols * size * rows * size] };
     let mut verts = vec![];
@@ -266,7 +273,7 @@ fn people_stand_and_walk_upright() {
         let w = m.skeleton().world(&m.pose(m.clip("idle"), 1.0));
         let at = |b: usize| w[p.nodes[b]].t;
         let arms = [0, 1].map(|s| (at(ix.hand[s]) - at(ix.upper[s])).normalize());
-        for (s, a) in arms.iter().enumerate() {
+        for (s, a) in arms.iter().enumerate().filter(|(s, _)| !p.style.keeps.holds(&p.style, *s)) {
             let out = a.x * if s == 0 { 1.0 } else { -1.0 };
             assert!(a.y < -0.9 && out.abs() < 0.3 && a.z.abs() < 0.35, "{who}: arm {s} hangs {a}");
         }
@@ -297,6 +304,10 @@ fn hands_stay_out_of_the_body() {
                 let pel = w[p.nodes[ix.pelvis]];
                 let yaw = Quat::from_rotation_y(yaw_of(pel.r));
                 for s in 0..2 {
+                    // (a hand in a pocket is where it should be)
+                    if c == "idle" && matches!(p.style.keeps, Hold::Pocket | Hold::Pockets) && p.style.keeps.holds(&p.style, s) {
+                        continue;
+                    }
                     let q = yaw.inverse() * (w[p.nodes[ix.hand[s]]].t - pel.t);
                     let sl = p.slice(q.y + p.rest[ix.pelvis].y);
                     let z = p.rest[ix.pelvis].z;
@@ -304,6 +315,27 @@ fn hands_stay_out_of_the_body() {
                     let e = ((q.x / sl.half_x).powi(2) + ((q.z - cz) / bz).powi(2)).sqrt();
                     assert!(e > 1.0, "{who} {c} {k}/16: a wrist is inside the body ({e:.2})");
                 }
+            }
+        }
+    }
+}
+
+/// Of many people some keep a hand in a pocket, some clasp their hands, most let them hang; nobody has pockets in a dress.
+#[test]
+fn people_stand_about_in_their_own_ways() {
+    let way = |seed: u64, wear: &str| Style::of(&json!({"seed": seed, "sex": (seed % 2) as f32, "age": 35, "clothing": [{"garment": wear}]})).keeps;
+    let n = |f: &dyn Fn(Hold) -> bool, wear: &str| (0..400).filter(|&s| f(way(s, wear))).count();
+    let pocket = |h: Hold| matches!(h, Hold::Pocket | Hold::Pockets);
+    assert!((80..200).contains(&n(&pocket, "jeans")), "{}", n(&pocket, "jeans"));
+    assert!((120..280).contains(&n(&|h| h == Hold::None, "jeans")));
+    assert_eq!(n(&pocket, "dress"), 0);
+    // and all of them stand on the spot they are given: no foot further than 0.3 m from it
+    for (who, m) in people() {
+        let p = person(m);
+        for c in ["idle", "idle_shift", "idle_hip", "idle_talk"] {
+            let i = m.clip(c).unwrap();
+            for foot in soles(m, &p, i, 1.0) {
+                assert!(foot[1].with_y(0.0).length() < 0.3, "{who} {c}: a foot at {}", foot[1]);
             }
         }
     }
