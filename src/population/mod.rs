@@ -622,6 +622,14 @@ fn four_times_a_second(e: &mut Engine, now: f64, duty: u8) {
     }
 }
 
+/// Is anything of this person to be seen from where the player is (`me`)?
+fn in_reach(r: &Resident, places: &[Place], place_near: &[bool], now: f64, me: P2, far: f32) -> bool {
+    if r.trip.is_none() && r.spot.is_none() {
+        return place_near.get(r.at.unwrap_or(r.home)).copied().unwrap_or(false);
+    }
+    genesis::d2(sim::position(r, places, now), me) < far * far
+}
+
 /// Live one person from `last` to `now`. True when they set off or arrived.
 #[allow(clippy::too_many_arguments)]
 fn live_one(r: &mut Resident, last: &mut f64, due: &mut f64, places: &[Place], homes: &Lookup<u32, usize>, embodied: bool, seed: u64, now: f64) -> bool {
@@ -703,8 +711,8 @@ impl PopState {
     /// come round to the last of a big city, and the street fills that much later.
     fn look_anew(&mut self, now: f64, me: P2) {
         use rayon::prelude::*;
-        let st = &*self;
-        let is_near: Vec<bool> = crate::engine::frame_pool().install(|| st.residents.par_iter().with_min_len(4096).map(|r| st.in_reach(r, now, me)).collect());
+        let (residents, places, place_near, far) = (&self.residents, &self.places, &self.reach.place_near, self.reach_m());
+        let is_near: Vec<bool> = crate::engine::frame_pool().install(|| residents.par_iter().with_min_len(4096).map(|r| in_reach(r, places, place_near, now, me, far)).collect());
         for (i, near) in is_near.iter().enumerate() {
             if *near != self.reach.is_near[i] {
                 self.reach.quiet[i] = 0.0;
@@ -761,12 +769,13 @@ impl PopState {
         }
     }
 
-    /// Is anything of this person to be seen from where the player is?
+    /// How far off people are looked at all the time.
+    fn reach_m(&self) -> f32 {
+        self.settings.far_m.max(self.settings.near_m)
+    }
+
     fn in_reach(&self, r: &Resident, now: f64, me: P2) -> bool {
-        if r.trip.is_none() && r.spot.is_none() {
-            return self.reach.place_near.get(r.at.unwrap_or(r.home)).copied().unwrap_or(false);
-        }
-        genesis::d2(sim::position(r, &self.places, now), me) < self.settings.far_m.max(self.settings.near_m).powi(2)
+        in_reach(r, &self.places, &self.reach.place_near, now, me, self.reach_m())
     }
 
     /// Step the next `share` residents through the time since they were last looked at. `rate`: game hours that
