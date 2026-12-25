@@ -1,7 +1,7 @@
 //! `autbot steady`: how clean and steady the picture is, in numbers.
 //!
 //! A still picture can look perfect while the same view crawls, flickers or smears as soon as the camera moves.
-//! For each of the `--views` this plays the same camera moves twice with the world's clock standing still:
+//! For each of the `--views` this plays the same camera moves twice with the world standing still but for its wind:
 //!
 //! 1. as the player sees them: one frame per camera place, each building on the frame before;
 //! 2. the truth: at every place the camera waits until the picture has settled, drawn at twice the resolution.
@@ -13,7 +13,7 @@
 //! - `error`: the mean difference from the truth.
 //! - `sharpness`: the strength of fine detail as a share of the truth's (1 = the same, below = blurred, above =
 //!   jagged or over-sharpened).
-//! - `still`: shimmer with the camera at rest.
+//! The moves are `still` (the camera at rest), `wind` (at rest, while leaves and water move), `walk` and `turn`.
 //!
 //! All in steps of 8-bit luminance (0 to 255). See docs/RENDERING.md "Measuring a steady picture".
 
@@ -91,8 +91,9 @@ fn score(seen: &[Grey], truth: &[Grey]) -> Score {
     Score { shimmer: flick / m.max(1) as f64, shimmer_p99: p99, error: err / n.max(1) as f64, sharpness: if b > 0.0 { a / b } else { 1.0 } }
 }
 
-/// The camera moves: name, metres forward and degrees of turn a frame.
-const MOVES: &[(&str, f32, f32)] = &[("still", 0.0, 0.0), ("walk", 1.5 / 60.0, 0.0), ("turn", 0.0, 12.0 / 60.0)];
+/// The camera moves: name, metres forward and degrees of turn a frame. In "wind" the camera rests and the clock that
+/// leaves and water move by runs, 60 frames a second.
+const MOVES: &[(&str, f32, f32)] = &[("still", 0.0, 0.0), ("wind", 0.0, 0.0), ("walk", 1.5 / 60.0, 0.0), ("turn", 0.0, 12.0 / 60.0)];
 
 /// Measure one view (x, z, height, yaw, pitch). `out` (without `.png`) saves the last frame of each move and its truth.
 pub fn run(e: &mut Engine, cam: [f32; 5], (w, h): (u32, u32), out: Option<&str>) -> Result<Vec<(&'static str, Score)>, String> {
@@ -107,14 +108,18 @@ pub fn run(e: &mut Engine, cam: [f32; 5], (w, h): (u32, u32), out: Option<&str>)
         view_formats: &[],
     });
     let view = tex.create_view(&Default::default());
+    let began = e.time;
     let place = |e: &mut Engine, mv: &(&str, f32, f32), i: usize| {
+        e.time = began + if mv.0 == "wind" { i as f64 / 60.0 } else { 0.0 };
         let (go, yaw) = (mv.1 * i as f32, cam[3] + mv.2 * i as f32);
         let (sin, cos) = cam[3].to_radians().sin_cos();
         e.place_camera(cam[0] + go * sin, cam[1] - go * cos, cam[2], yaw, cam[4].clamp(-89.0, 89.0));
     };
     let frame = |e: &mut Engine, dt: f32| {
         e.update(dt);
-        e.render_to(&view, w, h);
+        // (without the interface: its numbers change by themselves)
+        let f = e.build_frame(w, h, false);
+        e.renderer.render(&f.as_frame(), &view);
         let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
     };
     place(e, &MOVES[0], 0);
