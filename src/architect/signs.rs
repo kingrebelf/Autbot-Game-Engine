@@ -75,6 +75,8 @@ const THICK: f32 = 0.05;
 /// How far a hanging sign reaches out from its wall, and how high bracket and board are together.
 const REACH: f32 = 0.95;
 const DROP: f32 = 0.95;
+/// Layer of M_GLOW for letters that are lit by day too, faintly (shaders/entity.wgsl, material 65).
+const DAY_SIGN: u32 = 64 + 15;
 /// Thickness of a projecting sign with its letters.
 const BLADE: f32 = 0.2;
 
@@ -109,7 +111,14 @@ fn colours(n: &Name, year: i32, seed: u64) -> ([f32; 3], [f32; 3]) {
     }
     let board = n.rgb(0);
     let ink = [n.rgb(1), n.rgb(2), if year < 1930 { gold } else { cream }].into_iter().find(|c| (luma(*c) - luma(board)).abs() > 0.35);
-    (board, ink.unwrap_or(if luma(board) > 0.5 { dark } else { cream }))
+    let ink = ink.unwrap_or(if luma(board) > 0.5 { dark } else { cream });
+    // one modern shop in four has it the other way round: its colour on a white box with lamps in it (`light_box`)
+    if year >= 1960 && !n.lore && luma(ink) > 0.8 && luma(board) < 0.42 && Rng::new(seed ^ 0x52).f() < 0.25 { (ink, board) } else { (board, ink) }
+}
+
+/// Whether the board is a box of white acrylic with lamps in it.
+fn light_box(s: &SignSpec) -> bool {
+    s.year >= 1960 && s.style != "official" && luma(s.board) > 0.6 && luma(s.ink) < 0.42
 }
 
 /// The sign in metres about the middle of its box; it faces +Z.
@@ -123,8 +132,7 @@ fn build(s: &SignSpec) -> Mesh {
         blade(&mut k, s);
         return k.m;
     }
-    let old = s.year <= 900;
-    let board = Mat::new(if old { M_PLASTER } else if s.year < 1700 { M_TIMBER } else { M_PAINT }, s.board);
+    let board = board_of(s);
     let h2 = s.h * 0.5;
     k.obox(Vec3::Z * -THICK * 0.5, [Vec3::X, Vec3::Y, Vec3::Z], Vec3::new(s.w * 0.5, h2, THICK * 0.5), &board);
     if s.year > 1700 {
@@ -144,9 +152,21 @@ fn build(s: &SignSpec) -> Mesh {
     k.m
 }
 
-/// What the letters are made of: they light up by themselves from the neon age on.
+/// What the letters are made of: they light up by themselves from the neon age on, and with LEDs in them they stay on
+/// all day.
 fn ink_of(s: &SignSpec) -> Mat {
-    if s.year >= 1925 && s.style != "official" && luma(s.ink) > 0.3 { Mat::new(M_GLOW, s.ink).layer(64 + 14) } else { Mat::new(M_PAINT, s.ink) }
+    match s.year {
+        _ if s.style == "official" || luma(s.ink) <= 0.3 || light_box(s) => Mat::new(M_PAINT, s.ink),
+        ..=1924 => Mat::new(M_PAINT, s.ink),
+        1925..=1994 => Mat::new(M_GLOW, s.ink).layer(64 + 14),
+        _ => Mat::new(M_GLOW, s.ink).layer(DAY_SIGN),
+    }
+}
+
+/// What the board is made of.
+fn board_of(s: &SignSpec) -> Mat {
+    let old = if s.year <= 900 { M_PLASTER } else if s.year < 1700 && !s.blade { M_TIMBER } else { M_PAINT };
+    if light_box(s) { Mat::new(M_GLOW, s.board).layer(64 + 5) } else { Mat::new(old, s.board) }
 }
 
 /// A box on two brackets, the wall at -Z, the text on both sides: up the board if it is tall, across if it is not.
@@ -159,7 +179,7 @@ fn blade(k: &mut Kb, s: &SignSpec) {
     for y in [-0.6f32, 0.6] {
         k.obox(Vec3::new(0.0, y * hh, -s.w * 0.5 + gap * 0.5), axes, Vec3::new(0.02, 0.02, gap * 0.5), &steel);
     }
-    k.obox(c, axes, Vec3::new(t, hh, hw), &Mat::new(M_PAINT, s.board));
+    k.obox(c, axes, Vec3::new(t, hh, hw), &board_of(s));
     for y in [-1.0f32, 1.0] {
         k.obox(c + Vec3::Y * y * (hh - 0.015), axes, Vec3::new(t + 0.01, 0.015, hw), &steel);
     }

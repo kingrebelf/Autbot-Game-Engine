@@ -2776,6 +2776,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The houses that office glass mirrors have window frames, floor lines, balconies, roofs of different heights and trees
   before them, and the image breaks and bends from pane to pane. Seen straight on, the glass hides less of the room.
 
+### Shop signs that can be read in the shade
+- Letters that light up at night are white or coloured acrylic by day, not dark grey, and modern ones with LEDs stay
+  faintly lit all day. One modern shop in four has coloured letters on a white box with
+  lamps in it. Awnings are brighter.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
