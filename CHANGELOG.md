@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Shadows of buildings far off
+- Buildings cast shadows as far as `shadow_distance` reaches (700 m on high). They stopped at a third of it, so streets,
+  squares and towers further down the avenue stood in flat light on cards without ray tracing.
+- The edge of a tower's shadow is as soft as its height makes it.
+
 ### Rain on cars, glass and walls
 - Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
@@ -33,6 +38,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The cars of today have a lower nose with a clear bonnet edge and a crisp pressed line along the side.
 - Panels keep sharp corners: no dark chips where a boot lid, a lamp and a bumper meet, a clean recess for the plate.
 - Number plates and tyres are lettered in a real plate font.
+
+### No hitch when a new car comes into view
+- Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
+  frame any more, bent cars included.
 
 ### Fog, lamplight in the air, and lightning
 - Fog has banks and wisps that drift through it. The `fog` weather lies some 150 m deep under a half-clear sky: near things
@@ -83,6 +92,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Every lamp in a room gives light, not one spot on the ceiling for all of them. Daylight comes in through the windows and
   fades into the room, light bounces off floor and walls, corners and the floor under furniture are darker, and polished
   floors mirror windows and lamps. Street lamps no longer shine through walls into rooms.
+
+### House plants, fire and brighter rooms
+- House plants have real leaves: palms, ferns, aspidistras, snake plants, monsteras, figs and rubber plants, each leaf
+  bent, veined and shaped as its kind grows. They were folded paper.
+- Fires, candles and torches burn with a flame you can see, over glowing logs. Firelight fills the room and its shadows
+  have soft edges, also on cards without ray tracing.
+- Table lamps, floor lamps and candles on furniture are lit and light what is round them.
+- The picture is exposed for the room you stand in: white ceilings and walls look white, not grey-brown.
+- Entrance halls of public buildings always have their reception desk, seats, plants, notices and a mat at the door.
 
 ### Kitchens and bakeries
 - A cooker hood reaches the ceiling, and cupboards, shelves and pictures hang beside it instead of through it.
@@ -2566,6 +2584,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 ### Meadows from the air
 - Open grass seen from a hill or an aircraft is no longer smooth green paint. It has patches of
   tall and grazed grass with clear edges, low shrubs and tussocks (`shaders/terrain.wgsl`; docs/VEGETATION.md).
+
+### Trees and wheat further off
+- Trees seen from afar have broken outlines with sky between their sprays, and dark gaps between the boughs. They were
+  soft round lumps.
+- Wheat stands uneven in height and colour, laid flat here and there, with tractor lanes, and grass grows up to its edge.
+- Seed heads of wild grass are slim panicles instead of flat brown strips. Saplings carry leaves of different sizes at
+  uneven steps.
 
 ## 0.1.0
 

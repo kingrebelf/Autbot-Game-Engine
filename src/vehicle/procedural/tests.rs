@@ -333,3 +333,22 @@ fn drivers_fit_their_cars() {
         }
     }
 }
+
+/// A bent car's own model is copied in the background: a frame asks and gets it later, a picture gets it at once.
+#[test]
+fn a_bent_car_does_not_hold_the_frame_up() {
+    let t = std::time::Instant::now();
+    let first = models::copy("hatch", 1, false);
+    assert!(first.is_none() && t.elapsed().as_millis() < 100, "the first asker waits a few frames");
+    assert!(models::copy("hatch", 1, true).is_some(), "a picture has no later frame");
+    let mut got = None;
+    for _ in 0..1200 {
+        got = models::copy("hatch", 1, false);
+        if got.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let v = got.expect("never ready");
+    assert_eq!(v.mesh.vertices.len(), models::soft_now("hatch", 1).mesh.vertices.len());
+}

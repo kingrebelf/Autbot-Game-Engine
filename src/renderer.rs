@@ -346,7 +346,7 @@ pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool 
     let m = flags & 255;
     let layer = (flags >> 20) & 255;
     match m {
-        60 => true,
+        60 | crate::architect::kit::M_FLAME => true,
         41 => layer == 255,
         crate::pbr::M_PBR => {
             mats.get(pbr_index(flags)).is_some_and(|g| g.tex2[1] & crate::pbr::F_BLEND != 0)
@@ -781,6 +781,10 @@ pub struct Renderer {
     // entities
     /// every entity mesh, sub-allocated in one vertex and one index buffer (src/ent_draw.rs)
     ent_arena: crate::ent_draw::MeshArena,
+    /// a mesh that goes to the graphics card in pieces (`post_entity_mesh`)
+    posted: Option<(String, std::sync::Arc<Mesh>, crate::ent_draw::Unfinished)>,
+    /// a piece of it went this frame
+    posted_now: bool,
     /// hardware ray tracing (raytrace.rs), when the GPU has ray queries
     rt: Option<crate::raytrace::Rt>,
     /// the leaf colour array, bound with the globals for ray tracing (leaf cut-outs)
@@ -949,8 +953,8 @@ pub struct EntityStats {
     /// instances drawn in the camera view (inside its frustum), and draw calls there
     pub drawn: u32,
     pub draws: u32,
-    /// instances drawn into shadow cascades 0, 1, 2, and draw calls for all three
-    pub drawn_shadow: [u32; 3],
+    /// instances drawn into each shadow cascade (0 in a frame that reuses it), and draw calls for all four
+    pub drawn_shadow: [u32; 4],
     pub draws_shadow: u32,
     /// instances the instance buffer holds now, and the most it may grow to
     pub instance_capacity: u32,
@@ -958,10 +962,10 @@ pub struct EntityStats {
     /// the mesh arena: bytes in use and allocated (vertices and indices), and how often it grew
     pub arena_bytes: [u64; 2],
     pub arena_grows: u32,
-    /// triangles of the instanced draws in the camera view and in shadow cascades 0..2 (the cluster path's are in
+    /// triangles of the instanced draws in the camera view and in the shadow cascades (the cluster path's are in
     /// `meshlets`)
     pub triangles: u64,
-    pub triangles_shadow: [u64; 3],
+    pub triangles_shadow: [u64; 4],
     /// the cluster (meshlet) path (meshlets.rs)
     pub meshlets: crate::meshlets::MeshletStats,
 }
@@ -2341,6 +2345,8 @@ impl Renderer {
             dlss: crate::dlss::Dlss::new(&gpu.device, &gpu.adapter),
             dlss_size: None,
             pending_resize: false,
+            posted: None,
+            posted_now: false,
             ent_pbr: HashMap::new(),
             ent_glass: HashMap::new(),
             ent_glass_mats: 0,
@@ -2936,21 +2942,68 @@ impl Renderer {
         let t = crate::perf::Stopwatch::new();
         let r = self.put_entity_mesh(name, mesh).unwrap_or(MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 });
         self.note_mesh_add(t.ms());
+        self.perf.cpu("mesh sent", t.ms());
         r
     }
 
     fn put_entity_mesh(&mut self, name: &str, mesh: &Mesh) -> Option<MeshRange> {
         let grows = self.ent_arena.grows;
+        let t = crate::perf::Stopwatch::new();
         let added = self.ent_arena.add(&self.device, &self.queue, mesh);
         if self.ent_arena.grows != grows {
             self.arena_moved();
+            self.perf.cpu("mesh room grown", t.ms());
         }
-        let Some(mut r) = added else {
+        let Some(r) = added else {
             if !mesh.indices.is_empty() {
                 log::warn!("entity mesh '{name}' not added: the GPU's largest buffer is full");
             }
             return None;
         };
+        Some(self.name_mesh(name, r))
+    }
+
+    /// Send a big mesh to the graphics card in pieces, one a frame: 100,000 triangles at once hold a frame up for 5 to
+    /// 17 ms. Its range once all of it is there; ask again until then. One mesh is on its way at a time, and it is
+    /// finished first whoever asks: later calls find it in `ent_meshes`.
+    pub fn post_entity_mesh(&mut self, name: &str, mesh: &std::sync::Arc<Mesh>) -> Option<MeshRange> {
+        const PIECE: usize = 512 << 10;
+        if let Some(r) = self.ent_meshes.get(name) {
+            return Some(*r);
+        }
+        if std::mem::replace(&mut self.posted_now, true) {
+            return None;
+        }
+        let t = crate::perf::Stopwatch::new();
+        let (n, m, mut p) = match self.posted.take() {
+            Some(p) => p,
+            None => {
+                let grows = self.ent_arena.grows;
+                let p = self.ent_arena.begin(&self.device, &self.queue, mesh);
+                if self.ent_arena.grows != grows {
+                    self.arena_moved();
+                    self.perf.cpu("mesh room grown", t.ms());
+                }
+                (name.to_string(), mesh.clone(), p?)
+            }
+        };
+        let done = self.ent_arena.go_on(&self.queue, &mut p, &m, PIECE);
+        self.perf.cpu("mesh sent", t.ms());
+        let Some(r) = done else {
+            self.posted = Some((n, m, p));
+            return None;
+        };
+        if self.ent_meshes.contains_key(&n) {
+            // (a picture could not wait and sent it whole meanwhile)
+            self.ent_arena.free(r);
+            return None;
+        }
+        let r = self.name_mesh(&n, r);
+        self.note_mesh_add(t.ms());
+        (n == name).then_some(r)
+    }
+
+    fn name_mesh(&mut self, name: &str, mut r: MeshRange) -> MeshRange {
         // Skinned (anim.rs, "<mesh>#anim<id>") and soft-body (vehicle:<id>) meshes are rewritten every frame and can
         // reach past their first pose: no bound, so they are always drawn and never culled.
         if name.contains("#anim") || name.starts_with("vehicle:") {
@@ -2960,7 +3013,7 @@ impl Renderer {
         self.ent_pbr.remove(&(r.first_index, r.base_vertex));
         self.ent_glass.remove(&(r.first_index, r.base_vertex));
         self.ent_meshes.insert(name.to_string(), r);
-        Some(r)
+        r
     }
 
     /// Bounds (min, max) of an entity mesh in its own frame, from the arena's CPU copy (Studio picking).
@@ -3299,6 +3352,7 @@ impl Renderer {
 
     /// Render a frame into `out`, a texture of `out_format` (SDR; see `render_window`).
     pub fn render(&mut self, f: &FrameData, out: &wgpu::TextureView) {
+        self.posted_now = false;
         // the cloud shadow map at the size this frame asks for (0: off)
         if self.cloud.ensure(&self.device, &self.queue, f.globals.cshadow[2] as u32) {
             self.rebuild_scene_groups();
@@ -3806,8 +3860,8 @@ impl Renderer {
         part = crate::perf::Stopwatch::new();
         // Which entities each view can see: the sphere round each (from the selection) against the view's planes;
         // into a shadow cascade only the casters the selection chose for it. A town is thousands of meshes, each a
-        // draw call in the main view and three cascades; most are behind the camera or outside a cascade.
-        let mut ents_seen: [Vec<bool>; 4] = Default::default();
+        // draw call in the main view and the cascades; most are behind the camera or outside a cascade.
+        let mut ents_seen: [Vec<bool>; NUM_VIEWS] = Default::default();
         if n_ents > 0 {
             let bounds = &f.entity_bounds[..n_ents];
             let views: Vec<(usize, &mut Vec<bool>)> = ents_seen.iter_mut().enumerate().collect();
@@ -4075,10 +4129,10 @@ impl Renderer {
         // every pass's entity draws, in one buffer
         let mut runs = EntRuns::default();
         let ents = &f.entities[..n_ents];
-        let (mut run_shadow, mut run_main, mut run_fade, mut run_glass, mut run_road) = ([EntRun::default(); 3], EntRun::default(), EntRun::default(), EntRun::default(), EntRun::default());
+        let (mut run_shadow, mut run_main, mut run_fade, mut run_glass, mut run_road) = ([EntRun::default(); 4], EntRun::default(), EntRun::default(), EntRun::default(), EntRun::default());
         let mut run_local = vec![];
         if n_ents > 0 {
-            for c in 0..3 {
+            for c in 0..4 {
                 if f.cull.views[c + 1].active {
                     run_shadow[c] = runs.add(ents, &ents_seen[c + 1], 0..n_ents);
                 }
@@ -4374,7 +4428,7 @@ impl Renderer {
                 draw_args(&mut pass, &self.veg_draws_buf, first, n);
                 draws += n;
             }
-            if n_ents > 0 && c < 3 {
+            if n_ents > 0 {
                 pass.set_pipeline(&self.p_ent_shadow);
                 pass.set_bind_group(2, &self.bg_ent, &[]);
                 pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
@@ -4385,7 +4439,7 @@ impl Renderer {
                 ent_stats.draws_shadow += r.draws;
                 ent_stats.drawn_shadow[c] = r.drawn;
                 ent_stats.triangles_shadow[c] = r.tris;
-                if let Some(ml) = self.meshlet.as_ref().filter(|m| m.on[2 + c]) {
+                if let Some(ml) = self.meshlet.as_ref().filter(|m| c < 3 && m.on[2 + c]) {
                     pass.set_pipeline(self.p_ent_shadow_cl.get());
                     ml.draw(&mut pass, 2 + c);
                     draws += 1;

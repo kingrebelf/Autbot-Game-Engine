@@ -253,7 +253,8 @@ culls against its frustum. Skinned and soft-body meshes have no bound and are al
 
 **Shadow casters.** An entity goes into shadow cascade c only if it covers `shadow_min_texels` of that cascade's
 texels (the vegetation's rule; the far cascades' large texels make it stricter) and is at least
-`entity_shadow_pixels` (default 3) across on screen. Casters do not dissolve in the shadow pass (it has no fragment
+`entity_shadow_pixels` (default 3) across on screen; into the far cascade (from a third of `shadow_distance` on) only
+if it is 6 m or more across. Casters do not dissolve in the shadow pass (it has no fragment
 shader); a small caster's shadow appears or goes at once, at a size where it covers a texel or two.
 
 **Growable instance buffer.** The instance buffer starts at 16,384 and doubles (new buffer and bind group) when a

@@ -2272,6 +2272,8 @@ fn vegetation_run(b: u32, p: WPos, run: vec2u, m0: f32, grass: bool) -> f32 {
         if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5) || (grass && st.p.y > 2.6 && st.p.y < 2.9) || (st.p.y > 3.5 && st.p.y < 4.5) || (st.p.y > 5.5 && st.p.y < 6.5)) { continue; }
         let extra = select(st.p.z * 0.5, 0.0, st.p.y >= 1.5);
         let d = edit_sample(st, p).x;
+        // (the wild grass comes up to the very edge of a field; it is not kept off it by a strip of bare green)
+        if (grass && st.p.y > 6.5) { m = min(m, smoothstep(st.cf.w, st.cf.w + 0.5, d)); continue; }
         m = min(m, smoothstep(st.cf.w + extra * 0.6, st.cf.w + extra + 2.0, d));
     }
     return m;
@@ -2302,11 +2304,12 @@ fn mown_run(b: u32, p: WPos, run: vec2u, w0: f32) -> f32 {
 }
 
 // The field at p (edits of kind 7 + crop, procgen.rs CROP). crop < 0: none. to_row: from p to the nearest plant's place in
-// the drill rows of that crop, along the ground (body axes, metres); edge: metres to the field's nearest side.
-struct CropAt { crop: i32, edge: f32, to_row: vec3f };
+// the drill rows of that crop, along the ground (body axes, metres); edge: metres to the field's nearest side; across: metres
+// across the rows from the field's middle line.
+struct CropAt { crop: i32, edge: f32, to_row: vec3f, across: f32 };
 fn crop_ground(b: u32, p: WPos) -> CropAt {
     let it = edit_iter(b, p);
-    var o = CropAt(-1, 0.0, vec3f(0.0));
+    var o = CropAt(-1, 0.0, vec3f(0.0), 0.0);
     o = crop_run(b, p, it.r0, o);
     o = crop_run(b, p, it.r1, o);
     o = crop_run(b, p, it.r2, o);
@@ -2340,7 +2343,7 @@ fn crop_run(b: u32, p: WPos, run: vec2u, o0: CropAt) -> CropAt {
         var q = vec2f(u, v);
         if (step.x > 0.0) { q.x = (round(u / step.x - start.x) + start.x) * step.x; }
         if (step.y > 0.0) { q.y = (round(v / step.y - start.y) + start.y) * step.y; }
-        return CropAt(crop, edge, dir * (q.x - u) + side * (q.y - v));
+        return CropAt(crop, edge, dir * (q.x - u) + side * (q.y - v), v);
     }
     return o0;
 }
