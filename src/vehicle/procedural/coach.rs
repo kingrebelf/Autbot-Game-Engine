@@ -177,11 +177,11 @@ impl Coach {
         let van = kind == "van";
         let round = Outline::new(l.hl, l.hw, l.corner.0, l.corner.1, 0.0);
         // foot of the glasshouse: the screens bow out at the middle
-        let (f0, f1) = if van { (l.cowl - 0.1, l.tail + 0.02) } else { (l.cowl - 0.1, l.tail + 0.05) };
-        let (t0, t1) = if van { (l.roof_f - 0.07, l.roof_r + 0.03) } else { (l.roof_f - 0.07, l.roof_r + 0.05) };
+        let (f0, f1) = if van { (l.cowl - 0.1, l.hl - 0.06) } else { (l.cowl - 0.1, l.tail + 0.05) };
+        let (t0, t1) = if van { (l.roof_f - 0.07, l.hl - 0.15) } else { (l.roof_f - 0.07, l.roof_r + 0.05) };
         let (p, m) = if van { (14.0, 3.4) } else { (9.0, 2.9) };
-        let base = Outline::new((f1 - f0) * 0.5, l.hw - if van { 0.055 } else { 0.078 }, p, m, (f0 + f1) * 0.5);
-        let top = Outline::new((t1 - t0) * 0.5, l.hw - l.tumble - if van { 0.0 } else { 0.03 }, p, m, (t0 + t1) * 0.5);
+        let base = Outline::new((f1 - f0) * 0.5, l.hw - if van { 0.026 } else { 0.078 }, p, m, (f0 + f1) * 0.5);
+        let top = Outline::new((t1 - t0) * 0.5, l.hw - if van { 0.095 } else { l.tumble + 0.03 }, p, m, (t0 + t1) * 0.5);
         let (qa, qc) = (base.facing(0.52), base.facing(1.5));
         Coach { l, kind: match kind { "van" => "van", "hatch" => "hatch", "estate" => "estate", "suv" => "suv", _ => "sedan" }, van, r, round, base, top, qa, qc, coarse }
     }
@@ -237,12 +237,12 @@ impl Coach {
         let kf = smooth(0.35, 0.95, -n.y);
         let kr = smooth(0.35, 0.95, n.y);
         let ks = 1.0 - kf - kr;
-        let turn = TURN[0] * ks + TURN[1] * kf + if self.van { 0.05 } else { TURN[2] } * kr;
+        let turn = if self.van { 0.02 } else { TURN[0] } * ks + TURN[1] * kf + if self.van { 0.04 } else { TURN[2] } * kr;
         let q2 = p - n * turn;
         let z2 = self.deck(q2.x, q2.y);
         let z0 = l.floor - 0.015 * kf + 0.03 * kr;
         let side: &[(f64, f64)] = if self.van {
-            &[(0.0, 0.05), (0.08, 0.026), (0.2, 0.012), (0.45, 0.0), (0.7, 0.004), (0.84, 0.016), (1.0, 0.04)]
+            &[(0.0, 0.05), (0.08, 0.026), (0.2, 0.012), (0.45, 0.0), (0.7, 0.002), (0.84, 0.006), (1.0, 0.014)]
         } else {
             &[(0.0, 0.07), (0.07, 0.036), (0.16, 0.026), (0.3, 0.02), (0.55, 0.0), (0.7, 0.003), (0.84, 0.02), (1.0, 0.06)]
         };
@@ -347,7 +347,7 @@ impl Coach {
     /// Door edges along the car, front to back.
     pub fn doors(&self) -> &'static [f64] {
         match self.kind {
-            "van" => &[-1.40, -0.36],
+            "van" => &[-1.40, -0.36, 0.84],
             "hatch" => &[-0.52, 0.50, 1.24],
             "suv" => &[-0.54, 0.48, 1.30],
             _ => &[-0.55, 0.46, 1.32],
@@ -460,7 +460,7 @@ impl Coach {
         let n = self.round.out(o);
         let kf = smooth(0.35, 0.95, -n.y);
         let kr = smooth(0.35, 0.95, n.y);
-        let turn = TURN[0] * (1.0 - kf - kr) + TURN[1] * kf + if self.van { 0.05 } else { TURN[2] } * kr;
+        let turn = if self.van { 0.02 } else { TURN[0] } * (1.0 - kf - kr) + TURN[1] * kf + if self.van { 0.04 } else { TURN[2] } * kr;
         // (a coarse model's panels lap over, so no light shows between them)
         self.round.dist(o) + turn - 0.003 * self.coarse
     }
@@ -651,7 +651,8 @@ impl Coach {
         let fine = self.coarse < 1.5;
         let doors = self.doors();
         for &y1 in &doors[1..] {
-            let y = y1 - 0.13;
+            // (a sliding door is pulled at its front edge)
+            let y = if self.van && y1 > 0.0 { doors[1] + 0.15 } else { y1 - 0.13 };
             let s = self.s_at(y);
             let z = l.belt - if self.van { 0.16 } else { 0.115 };
             let w = self.w_at(s, z);
@@ -677,6 +678,19 @@ impl Coach {
         // rubber along the sill
         let (a, z) = (self.s_at(l.axle_f + self.arch_r() + 0.03), self.s_at(l.axle_r - self.arch_r() - 0.03));
         self.skin(b, (a, z), (0.0, 0.2), (0.1, 0.012), RAW, 0.003, PLASTIC, |q| (q.p.z - (sill - 0.045)).max(l.floor + 0.004 - q.p.z));
+        if self.van && self.coarse < 4.5 {
+            // rub strips door by door, the sliding door's rail, the joint of the rear doors
+            let ends = [l.axle_f + self.arch_r() + 0.05, doors[1], doors[2], l.axle_r - self.arch_r() - 0.05];
+            for i in 0..3 {
+                let s = (self.s_at(ends[i]) + 0.012, self.s_at(ends[i + 1]) - 0.012);
+                let w = |d: f64| self.w_at((s.0 + s.1) * 0.5, l.floor + 0.42 + d);
+                self.skin(b, s, (w(-0.05), w(0.05)), (0.03, 0.008), Edge { gap: 0.0, roll: 0.004, depth: 0.012 }, 0.01, PLASTIC, |q| slab(q.u, q.p.z, ((s.0 + s.1) * 0.5, l.floor + 0.42), ((s.1 - s.0) * 0.5, 0.042), 0.012));
+            }
+            let s = (self.s_at(doors[2] + 0.05), self.s_at(l.hl - 0.25));
+            self.skin(b, s, (self.w_at(s.0, l.belt - 0.10), self.w_at(s.0, l.belt - 0.082)), (0.1, 0.02), RAW, 0.001, GAP, |_| -1.0);
+            let len = self.round.len;
+            self.skin(b, (len - 0.003, len), (self.w_at(len, self.rear_joint(0.0)), 1.0), (0.01, 0.05), RAW, 0.0015, GAP, |a| -slab(0.0, a.p.z, (0.0, self.plate_r()), (0.3, 0.085), 0.0));
+        }
         if self.suv() {
             // black plastic round the arches and along the sill
             let (s0, s1) = (self.s_at(l.axle_f - self.arch_r() - 0.12), self.s_at(l.axle_r + self.arch_r() + 0.12));
@@ -911,6 +925,9 @@ impl Coach {
         self.house_skin(&mut c, (self.qa, self.qc), (0.0, V0), (0.02, 0.05), Edge { gap: 0.0, roll: 0.002, depth: 0.012 }, -0.002, if self.van { SEAL } else { GLOSS }, |a| frame(&a));
         // a bright line under the windows
         self.house_skin(&mut c, (self.qa, self.qc), (0.0, 0.3), (0.06, 0.02), RAW, 0.003, if self.van { SEAL } else { CHROME }, |a| both(self.side_window(&a), ((a.v / V0 - 0.03) * self.slant(a.u)) - 0.014, 0.004));
+        if self.van && self.coarse < 4.5 {
+            self.van_doors(&mut c);
+        }
         // the roof
         let (x, y) = ((0.0, self.top.b), (self.top.yc - self.top.a, self.top.yc + self.top.a));
         let us = grid(x.0, x.1, self.step(0.06));
@@ -958,6 +975,37 @@ impl Coach {
             c.lump(DVec3::new(0.0, y, self.roof(0.0, y) + 0.012), DVec3::new(0.02, 0.075, 0.03), DMat3::IDENTITY, 0.7, 5, PAINT, |q| DVec3::new(q.x * (1.0 - 0.5 * (q.z / 0.03).max(0.0)), q.y + 0.5 * q.z.max(0.0), q.z * (0.55 + 0.45 * q.y / 0.075)));
         }
         c
+    }
+
+    /// The joints of a van's sliding and rear doors over the waistline, the panes of the rear doors.
+    fn van_doors(&self, c: &mut Piece) {
+        let len = self.base.len;
+        // the way round where the wall is `y` along, at a height
+        let at = |y: f64, v: f64| {
+            let (mut lo, mut hi) = (self.qa, len);
+            for _ in 0..30 {
+                let m = (lo + hi) * 0.5;
+                if self.house(m, v).y < y { lo = m } else { hi = m }
+            }
+            lo
+        };
+        const H: f64 = 0.0028;
+        const V: f64 = 0.80;
+        let doors = self.doors();
+        let (d1, d2, ql) = (doors[1], doors[2], len - self.lid());
+        let up = H / self.slant(len) * V0;
+        for y in [d1, d2] {
+            let surf = |t: f64, v: f64| self.house(at(y, v) + t, v);
+            Panel { us: &[-H, H], vs: &grid(0.0, V, 0.08), surf: &surf, out: &|_| DVec3::X, inside: &|_| -1.0, edge: RAW, lift: 0.0012, mat: GAP, uv: &|_| [0.0; 2] }.cut(c);
+        }
+        for (q, v) in [((at(d1, V), at(d2, V)), (V - up, V + up)), ((len - H, len), (0.0, V)), ((ql - H, ql + H), (0.0, V)), ((ql, len), (V - up, V + up))] {
+            self.house_skin(c, q, v, (0.1, 0.06), RAW, 0.0012, GAP, |_| -1.0);
+        }
+        // dark panes in rubber
+        let k = self.slant(len) / V0;
+        let pane = |a: &At| slab(len - a.u, a.v * k, (self.lid() * 0.5, 0.42 * k), (self.lid() * 0.5 - 0.075, 0.25 * k), 0.05);
+        self.house_skin(c, (ql, len), (0.0, V), (0.03, 0.03), Edge { gap: 0.0, roll: 0.004, depth: 0.01 }, 0.004, SEAL, |a| pane(&a) - 0.014);
+        self.house_skin(c, (ql, len), (0.0, V), (0.04, 0.04), RAW, 0.0055, GLOSS, |a| pane(&a));
     }
 
     /// The left half as seen from across a square: whole surfaces with the windows and lamps laid on them.
