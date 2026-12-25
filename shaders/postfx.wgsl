@@ -252,12 +252,17 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     }
     if (G.light3.z < 0.5 || G.light.w < 0.5) { return vec4f(finite3(cur), 1.0); }
     var dmax = 0.0;
+    var nearest = base;
     var m1 = vec3f(0.0);
     var m2 = vec3f(0.0);
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let q = clamp(base + vec2i(x, y), vec2i(0), dims - 1);
-            dmax = max(dmax, textureLoad(t_depth, q, 0));
+            let d = textureLoad(t_depth, q, 0);
+            if (d > dmax) {
+                dmax = d;
+                nearest = q;
+            }
             let c = to_ycocg(textureLoad(t_a, q, 0).rgb);
             m1 += c;
             m2 += c * c;
@@ -265,19 +270,30 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     }
     m1 /= 9.0;
     let sigma = sqrt(max(m2 / 9.0 - m1 * m1, vec3f(0.0)));
-    var rel: vec3f;
-    if (up) { rel = rel_at_unjittered(i.uv, max(dmax, 1e-6)); } else { rel = rel_at(i.uv, max(dmax, 1e-6)); }
+    // (the history has no jitter in it, at any scale: this frame's samples lie to one side of the pixel or the other and
+    // it is their mean. Were the history looked up where this frame's sample lies, the picture would shift with the
+    // jitter in every frame.)
+    let rel = rel_at_unjittered(i.uv, max(dmax, 1e-6));
     var pc: vec4f;
     if (dmax > 0.0) {
         pc = G.prev_view_proj * vec4f(rel + G.cam_delta.xyz, 1.0);
     } else {
         pc = G.prev_view_proj * vec4f(normalize(rel), 0.0);
     }
-    let puv = pc.xy / pc.w * vec2f(0.5, -0.5) + 0.5;
+    var puv = pc.xy / pc.w * vec2f(0.5, -0.5) + 0.5;
+    // (something that moved by itself says where it was: movers.rs)
+    let own = textureLoad(t_c, nearest, 0).xy;
+    if (own.x < 4.0) {
+        puv = i.uv - own;
+        pc.w = 1.0;
+    }
     if (pc.w <= 0.0 || any(puv < vec2f(0.0)) || any(puv > vec2f(1.0))) { return vec4f(finite3(cur), 1.0); }
     var hist = to_ycocg(finite3(history_sample(puv)));
     // variance clipping towards the neighbourhood mean
-    let gamma = select(1.1, 1.25, up);
+    // Where the picture does not move, nothing is lost by trusting the history more: with a tight box the few samples
+    // round a thin leaf or a glint throw it out and in again, and it flickers.
+    let calm = 1.0 - smoothstep(0.02, 0.6, length((puv - i.uv) * out_dims));
+    let gamma = select(mix(1.25, 2.5, calm), 1.25, up);
     let lo = m1 - sigma * gamma;
     let hi = m1 + sigma * gamma;
     let centre = 0.5 * (lo + hi);
@@ -288,15 +304,15 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     if (k > 1.0) { hist = centre + dv / k; }
     let h = from_ycocg(hist);
     // upscaling: a sample that fell squarely on this pixel counts for more than one that fell between pixels
-    let blend = select(0.08, 0.02 + 0.2 * conf, up);
+    let blend = select(mix(0.08, 0.04, calm), 0.02 + 0.2 * conf, up);
     let wc = blend / (1.0 + luma(cur));
     let wh = (1.0 - blend) / (1.0 + luma(h));
     return vec4f(max(finite3((cur * wc + h * wh) / (wc + wh)), vec3f(0.0)), 1.0);
 }
 
 // Camera motion for an external upscaler (DLSS, dlss.rs): this pixel's unjittered screen position minus where
-// the same point was last frame, in uv units (the upscaler scales them to pixels). Static world only: there
-// is no per-object motion (entities and swaying plants move without vectors).
+// the same point was last frame, in uv units (the upscaler scales them to pixels). Of the world that stands still:
+// what moves by itself is drawn over it (movers.rs). Swaying plants move without vectors.
 @fragment
 fn fs_motion(i: VOut) -> @location(0) vec4f {
     let d = textureLoad(t_depth, vec2i(i.clip.xy), 0);
@@ -346,35 +362,61 @@ fn fs_gi(i: VOut) -> GiOut {
     n = select(-p / max(dist, 1e-6), n / max(length(n), 1e-20), dot(n, n) > 1e-20);
     if (dot(n, p) > 0.0) { n = -n; }
 
-    let radius = clamp(0.25 + dist * 0.035, 0.3, 3.5);         // metres
-    let r_px = clamp(radius / (dist * G.screen.w), 4.0, 160.0); // pixels
-    let rot = ign(i.clip.xy) * 6.2831853;
-    const N: i32 = 8;
-    var occ = 0.0;
+    // How much of the hemisphere over the surface stands open (horizon search, Jimenez 2016): along two lines through
+    // the pixel, turned anew every frame, the highest thing on either side within `radius`. The steps lie close
+    // together near the pixel and far apart further out, so one search finds the thin dark line where a post meets the
+    // ground as well as the broad shade under eaves, in doorways and between houses.
+    let radius = clamp(2.2 + dist * 0.06, 2.5, 10.0);          // metres
+    let r_px = clamp(radius / (dist * G.screen.w), 6.0, 0.30 * dims.y); // pixels
+    let v = -p / max(dist, 1e-6);
+    let rot = ign(i.clip.xy);
+    let jit = fract(ign(i.clip.xy + vec2f(23.0, 71.0)) + 0.618034 * (G.cam_delta.w % 32.0));
+    let reach = min(radius, r_px * dist * G.screen.w * 1.2);
+    const SLICES: i32 = 2;
+    const STEPS: i32 = 5;
+    var open = 0.0;
     var bounce = vec3f(0.0);
-    for (var s = 0; s < N; s++) {
-        let fr = (f32(s) + 0.5) / f32(N);
-        let a = f32(s) * 2.399963 + rot;
-        let off = vec2f(cos(a), sin(a)) * r_px * sqrt(fr);
-        let suv = i.uv + off * inv;
-        if (any(suv < vec2f(0.0)) || any(suv > vec2f(1.0))) { continue; }
-        let spx = vec2i(suv * dims);
-        let sd = depth_at(spx);
-        if (sd <= 0.0) { continue; }
-        let sp = rel_at((vec2f(spx) + 0.5) * inv, sd);
-        let v = sp - p;
-        let l2 = dot(v, v);
-        let l = sqrt(l2) + 1e-4;
-        let nv = dot(n, v) / l;
-        let fall = clamp(1.0 - l2 / (radius * radius), 0.0, 1.0);
-        let w = max(nv - 0.08, 0.0) * fall;
-        occ += w;
-        // (t_a may be larger than the depth: the history is kept at the window's size when upscaling)
-        bounce += textureSampleLevel(t_a, s_clamp, (vec2f(spx) + 0.5) * inv, 0.0).rgb * w;
+    for (var s = 0; s < SLICES; s++) {
+        let a = (f32(s) + rot) * 3.14159265 / f32(SLICES);
+        let dir = vec2f(cos(a), sin(a));
+        // the plane through the eye's line and that line on screen
+        let q = rel_at(i.uv + dir * inv * 4.0, d) - p;
+        let along = normalize(q - v * dot(q, v));
+        let axis = cross(along, v);
+        let np = n - axis * dot(n, axis);
+        let nl = max(length(np), 1e-4);
+        let cn = clamp(dot(np, v) / nl, -1.0, 1.0);
+        let gam = select(-1.0, 1.0, dot(along, np) >= 0.0) * acos(cn);
+        for (var side = 0; side < 2; side++) {
+            let sg = select(-1.0, 1.0, side == 0);
+            let low = cos(gam + sg * 1.5707963);
+            var hc = low;
+            for (var k = 0; k < STEPS; k++) {
+                let fr = (f32(k) + jit) / f32(STEPS);
+                let suv = i.uv + dir * (sg * max(r_px * fr * fr, 1.0 + f32(k))) * inv;
+                if (any(suv < vec2f(0.0)) || any(suv > vec2f(1.0))) { break; }
+                let spx = vec2i(suv * dims);
+                let sd = depth_at(spx);
+                if (sd <= 0.0) { continue; }
+                let sv = rel_at((vec2f(spx) + 0.5) * inv, sd) - p;
+                let l = length(sv) + 1e-4;
+                let lr = (l * l) / (reach * reach);
+                let fall = clamp(1.0 - lr * lr, 0.0, 1.0);
+                hc = max(hc, mix(low, dot(sv, v) / l, fall));
+                let nv = max(dot(n, sv) / l - 0.08, 0.0) * fall;
+                // (t_a may be larger than the depth: the history is kept at the window's size when upscaling)
+                if (nv > 0.0) { bounce += textureSampleLevel(t_a, s_clamp, (vec2f(spx) + 0.5) * inv, 0.0).rgb * nv; }
+            }
+            let h = sg * acos(clamp(hc, -1.0, 1.0));
+            // (never below the surface's own plane)
+            let hh = gam + clamp(h - gam, -1.5707963, 1.5707963);
+            open += nl * 0.25 * (cn + 2.0 * hh * sin(gam) - cos(2.0 * hh - gam));
+        }
     }
-    var ao = clamp(1.0 - occ / f32(N) * 3.2, 0.0, 1.0);
-    ao = ao * ao;
-    var gi = min(bounce / f32(N) * 1.6, vec3f(8.0));
+    // (what is open here is lit by a sky that is itself dimmer near the ground, and what shuts it out reflects little: the
+    // shade where a car or a wall stands on the street is deeper than the open share alone says)
+    var ao = pow(clamp(open / f32(SLICES), 0.0, 1.0), 2.2);
+    var gi = min(bounce / f32(SLICES * STEPS * 2) * 1.6, vec3f(8.0));
 
     // temporal accumulation
     let pc = G.prev_view_proj * vec4f(p + G.cam_delta.xyz, 1.0);
@@ -491,7 +533,7 @@ fn agx_contrast(x: vec3f) -> vec3f {
     return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
 }
 
-// AgX (minimal fit) with a moderately punchy look. Returns display-linear.
+// AgX (minimal fit) with the contrast and the calm colours of a photograph. Returns display-linear.
 fn agx(c: vec3f) -> vec3f {
     let m = mat3x3f(0.842479062253094, 0.0423282422610123, 0.0423756549057051,
                     0.0784335999999992, 0.878468636469772, 0.0784336,
@@ -507,8 +549,8 @@ fn agx(c: vec3f) -> vec3f {
     v = agx_contrast(v);
     // look: slope / power / saturation
     let l = luma(v);
-    v = pow(max(v, vec3f(0.0)), vec3f(1.12));
-    v = l + 1.3 * (v - l);
+    v = pow(max(v, vec3f(0.0)), vec3f(1.26));
+    v = l + 1.12 * (v - l);
     v = mi * v;
     return pow(clamp(v, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
 }
@@ -520,7 +562,7 @@ fn exposure_scale() -> f32 {
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
     // Partial adaptation: dark scenes stay darker than bright ones. At full night the key is low, so a
     // moonlit forest reads as night (dim, blue, the moonlit side lighter) instead of a grey day.
-    let key = mix(0.26, 0.15, G.style.y);
+    let key = mix(0.33, mix(0.15, 0.21, G.swell2.z), G.style.y);
     // Snow and bright cloud are white, not the middle grey a meter takes them for: a scene brighter than the season's
     // ordinary ground can be keeps part of it.
     let ground = 0.52 * (1.0 - 0.5 * smoothstep(0.8, 1.0, G.style.z));
@@ -533,6 +575,11 @@ fn display(hdr_in: vec3f, e: f32) -> vec3f {
     // white balance (warm/cool) in linear light
     let wb = G.light3.w;
     c *= vec3f(1.0 + 0.06 * wb, 1.0, 1.0 - 0.06 * wb);
+    // A camera (and the eye) sets its white by the light of the hour: a low sun still paints everything it reaches warm,
+    // but the picture is not one brown wash, and the shade beside it turns blue.
+    let low = clamp(G.sun_color.rgb / max(luma(G.sun_color.rgb), 1e-3), vec3f(0.12), vec3f(3.0));
+    let own = pow(low, vec3f(-0.34 * (1.0 - G.style.y) * G.space.y));
+    c *= own / luma(own);
     if (G.light3.y < 0.5) { c = aces(c); } else { c = agx(c); }
     return c;
 }
@@ -654,14 +701,15 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // (true black stays black: the deepest shade under a canopy is still dark)
     c = c + lift * 1.5 * c * pow(1.0 - c, vec3f(8.0)) * (c / (c + 0.005));
     if (style == 0) {
-        // the photoreal look: muted colours gain more than vivid ones (foliage does not go neon),
-        // shadows lean a little cool and highlights a little warm, as on film
+        // the photoreal look: the greens and blues of a sunlit scene are held back a little, as a camera's profile
+        // does (a lawn at noon is a dull yellow green), muted colours gain a touch, shadows lean a little cool and
+        // highlights a little warm
         let day = 1.0 - dk;
         let mx = max(c.r, max(c.g, c.b));
         let mn = min(c.r, min(c.g, c.b));
         let sat = (mx - mn) / max(mx, 1e-4);
         let l0 = luma(c);
-        c = l0 + (c - l0) * (1.0 + 0.22 * day * (1.0 - sat));
+        c = l0 + (c - l0) * (1.0 + day * (0.06 * (1.0 - sat) - 0.22 * smoothstep(0.35, 0.85, sat) * smoothstep(-0.02, 0.10, max(c.g, c.b) - c.r)));
         let sh = pow(1.0 - l0, 3.0);
         let hi = l0 * l0 * l0;
         c = clamp(c + day * (sh * vec3f(-0.012, 0.0, 0.018) + hi * vec3f(0.008, 0.003, -0.006)), vec3f(0.0), vec3f(1.0));

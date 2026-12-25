@@ -406,7 +406,22 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let yaw_r = yaw.to_radians();
     let mut sim = Sim::new(&def, DVec3::new(x, 0.0, z), yaw_r, &cfg);
     // stand it on the ground (lowest node 5 cm up)
-    let ground = site_ground(e, fb);
+    let exact = site_ground(e, fb);
+    // Traffic is put on its wheels again in the next step: for it a grid of heights under the car will do, instead of one
+    // under each of its hundreds of nodes, twice (that was most of the time a new car took).
+    let light = p.get("level").and_then(Value::as_str) == Some(super::levels::Level::Light.name());
+    let grid = std::cell::RefCell::new(rustc_hash::FxHashMap::<(i32, i32), f64>::default());
+    let ground = |x: f64, z: f64| {
+        if !light {
+            return exact(x, z);
+        }
+        const CELL: f64 = 0.75;
+        let (u, v) = (x / CELL, z / CELL);
+        let (i, j) = (u.floor(), v.floor());
+        let at = |i: i32, j: i32| *grid.borrow_mut().entry((i, j)).or_insert_with(|| exact(i as f64 * CELL, j as f64 * CELL));
+        let row = |k: i32| at(i as i32, k) * (1.0 - (u - i)) + at(i as i32 + 1, k) * (u - i);
+        row(j as i32) * (1.0 - (v - j)) + row(j as i32 + 1) * (v - j)
+    };
     let gap = sim.x.iter().map(|q| q.y - ground(q.x, q.z)).fold(f64::MAX, f64::min);
     sim.translate(DVec3::new(0.0, 0.05 - gap, 0.0));
     // parked: handbrake on until someone drives it
@@ -694,9 +709,12 @@ fn chase_camera(e: &mut Engine, id: u32, dt: f64) {
 pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw>) {
     let fb = e.frame_body;
     let site = e.sites[fb];
+    let t0 = crate::perf::Stopwatch::new();
     let mut list = std::mem::take(&mut e.vehicles.list);
-    for v in list.iter_mut().filter(|v| v.body == fb && v.lv.level != super::levels::Level::Abstract) {
-        let Some(range) = v.range else { continue };
+    // each car's shape, worked out on the frame's own threads (never rayon's shared ones, see `frame_pool`)
+    type Shown = (Vec<(u32, Vec<crate::treegen::Vertex>)>, Option<EntityDraw>);
+    let one = |v: &mut Vehicle| -> Option<Shown> {
+        let range = v.range.filter(|_| v.body == fb && v.lv.level != super::levels::Level::Abstract)?;
         let (f, o) = car_frame(&v.sim);
         let ft = f.transpose();
         let wp = site.to_body(o);
@@ -712,19 +730,36 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         // (turning wheels of a car that is only rolling along are not worth a buffer write once they are a few pixels
         // across)
         let wheels = rel.length() < 70.0 || v.lv.level == super::levels::Level::Full;
-        for (first, verts) in flex::update_of(&mut v.vis, &local, 0.0008, |n| wheels || !n.starts_with("wheel ")) {
-            let r = MeshRange { first_index: range.first_index, index_count: 0, base_vertex: range.base_vertex + first as i32, radius: range.radius };
-            e.renderer.write_entity_vertices(r, &verts);
-        }
+        let changed = flex::update_of(&mut v.vis, &local, 0.0008, |n| wheels || !n.starts_with("wheel "));
         if rel.length() > 5000.0 {
-            continue;
+            return Some((changed, None));
         }
         let (ex, eu, ez) = site.axes_at(wp);
         let rot: Mat3 = (b2r * DMat3::from_cols(ex, eu, ez) * f).as_mat3();
         let model = Mat4::from_translation(rel) * Mat4::from_mat3(rot);
-        ents.push(EntityDraw { mesh: range, gpu: EntGpu { model: model.to_cols_array_2d(), color: [1.0, 1.0, 1.0, 1.0], params: [0.0, 0.0, 0.0, super::editor::lamp_mask(v)], shade: [0.0; 4] } });
+        Some((changed, Some(EntityDraw { mesh: range, gpu: EntGpu { model: model.to_cols_array_2d(), color: [1.0, 1.0, 1.0, 1.0], params: [0.0, 0.0, 0.0, super::editor::lamp_mask(v)], shade: [0.0; 4] } })))
+    };
+    let shown: Vec<Option<Shown>> = if list.is_empty() {
+        vec![]
+    } else {
+        crate::engine::frame_pool().install(|| {
+            use rayon::prelude::*;
+            list.par_iter_mut().map(one).collect()
+        })
+    };
+    for (v, shown) in list.iter().zip(shown) {
+        let (Some(range), Some((changed, draw))) = (v.range, shown) else { continue };
+        for (first, verts) in changed {
+            let r = MeshRange { first_index: range.first_index, index_count: 0, base_vertex: range.base_vertex + first as i32, radius: range.radius };
+            e.renderer.write_entity_vertices(r, &verts);
+        }
+        if let Some(d) = draw {
+            e.movers.track(crate::movers::Key::Vehicle(v.id), &d, b2r, center);
+            ents.push(d);
+        }
     }
     e.vehicles.list = list;
+    e.renderer.perf.cpu("bf cars", t0.ms());
 }
 
 // ------------------------------------------------------------------ driving

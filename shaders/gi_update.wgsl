@@ -21,14 +21,17 @@ struct GiHit {
     bary: vec2f,
     // rgb of the leaf card hit (a = 1), or a = 0 when the hit was not on a leaf
     leaf: vec4f,
+    // the triangle hit of the ground or an entity (rt.wgsl)
+    face: RtFace,
 }
 
 fn gi_trace(o_rel: vec3f, d: vec3f, tmax: f32) -> GiHit {
     let p = o_rel + G.rt_off.xyz;
     var o: GiHit;
     o.t = -1.0;
+    o.face = rt_face_none(d);
     // the terrain and the entities (opaque) first, then the plants up to that hit (rt.wgsl)
-    var rq: ray_query;
+    var rq: RtQuery;
     rayQueryInitialize(&rq, rt_tlas, RayDesc(RAY_FLAG_NONE, RT_MASK_ALL, 0.0, tmax, p, d));
     while (rayQueryProceed(&rq)) {}
     let hm = rayQueryGetCommittedIntersection(&rq);
@@ -38,6 +41,7 @@ fn gi_trace(o_rel: vec3f, d: vec3f, tmax: f32) -> GiHit {
         o.custom = hm.instance_custom_data;
         o.prim = hm.primitive_index;
         o.bary = hm.barycentrics;
+        //RT_HITS o.face = rt_face(getCommittedHitVertexPositions(&rq), hm.object_to_world, hm.barycentrics, d);
         tm = hm.t;
     }
     var rp: ray_query;
@@ -120,6 +124,7 @@ fn gi_update(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) 
         let kind = h.custom >> 22u;
         var n = -d;
         var alb = vec3f(0.35);
+        var emit = vec3f(0.0);
         var sun_k = 1.0;
         if (kind == 1u) {
             // the ground: its kept vertices (terrain.wgsl vc_bake), blended by the hit's barycentrics
@@ -167,6 +172,13 @@ fn gi_update(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) 
             } else {
                 alb = vec3f(0.16, 0.13, 0.10);
             }
+        } else {
+            // a building, a car, a thing: its own colour on the side it really turns to the sun, so a red brick wall
+            // warms the street before it and a street's shaded side stays in shade (windows as their mean)
+            n = h.face.n;
+            let e = rt_entity_look(h.custom, h.face, d, 10.0, up);
+            alb = e.alb;
+            emit = e.emit;
         }
         let thin = sun_k < 0.5;
         var direct = vec3f(0.0);
@@ -187,6 +199,7 @@ fn gi_update(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) 
         let traced = alb * (direct + amb_hit);
         rad = traced + vec3f(dot(traced, vec3f(0.2126, 0.7152, 0.0722)) * max(G.gi.y - 1.0, 0.0));
         if (G.gi.y < 1.0) { rad = traced * G.gi.y; }
+        rad += emit;
     }
     // (no single ray may swamp the average: a sliver of sun through a gap would light the whole probe)
     rad = min(rad, vec3f(max(dot(sun, vec3f(0.3333)) * 0.5 + 2.0 * G.sun_color.w, 1e-3)));

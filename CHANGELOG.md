@@ -4,6 +4,130 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Woods with a floor, and animals that have lived
+- Woods have an understorey: seedlings, bushes and thickets between the trunks and trees as far as one sees. Seasonal
+  dry forest used to be a field with a few trees on it.
+- Fallen leaves are photographed oak, beech, maple and birch leaves, curled and browned, instead of drawn plates.
+- Herbs grow as rosettes of folded leaves in a true green, grass tufts open from one narrow foot, and where grass is thin
+  it stands in small tufts instead of combs.
+- Coats of large animals are worn and greyed in patches, legs are dusty, muscles catch the light. A bison's cape
+  hangs in locks. Butterflies have their true size.
+- Woods seen from the air are heaps of boughs with dark clefts between them. Far crowns used to be smooth pads.
+- `census` also says where the nearest animal of each kind stands.
+
+### Crowds and traffic cost less
+- People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
+  more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
+  looked at a few people at a time, and the clothes of someone new are prepared before they come into view. The streets
+  are as busy as before.
+- What happens to a city four times a second (events, who notices them, pavements, who comes into view) no longer falls
+  into one frame, and street sound looks up the ground once instead of thousands of times a second.
+- A car that comes near takes half the time to make, and the memory for a crowd's bodies is set aside when people move in
+  instead of growing in the middle of a walk.
+- Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
+  another scene is loaded.
+
+### Old streets closer to the real thing
+- Thatch is a thick, soft coat that rolls over at the eaves and carries a saddle of straw on the ridge; it is straw-coloured
+  whatever the other roofs of the street are.
+- Houses and shops of up to three floors in old east Asian streets are timber machiya with lattices, tiled eaves and
+  boarded sides, also where the rules ask for brick.
+- Mud walls wear: patches of new plaster, runs from the rain, bare mud bricks where the coat has gone.
+- Rubble walls differ from house to house in size, shape and colour of their stones. Old brick is less red.
+- Ceiling lights seen through tower windows have clean edges.
+
+### Light like a photograph
+- Tower glass mirrors the buildings across the street, with their windows, instead of blotches like a map (graphics cards
+  with ray tracing). The light bounced off buildings has their true colour and side.
+- Shade on a clear day is a cool grey instead of navy blue, corners and the feet of walls are darker, leaves and signs less
+  neon, and the finished picture has more contrast.
+- City nights: a dull glow over the town with a few faint stars, street lamps that light the road between them and the
+  fronts, no more glowing posts, and lamps that show as points of light far down the street.
+- The sky pales towards the horizon and far hills sink into haze. Clouds have ragged edges without the white rims.
+- Clouds are made of billows upon billows, crisp where the sun lights them. A low sun gives warm light and blue shade
+  instead of an even brown.
+- Foam on the waves breaks into a net with crisp edges.
+- Bays have no white scribbles of foam far from the shore, and the sea is greyer and less like glass. Rainbows need real rain.
+
+### Ground under things, grey skies, lamps
+- Cars, people and boxes stand in a dark line of shade where they meet the ground, also on a grey day.
+- An overcast sky is an even, softly lumpy sheet without torn dark holes, and lets less hard sunlight through. High thin
+  cloud is wispy instead of combed.
+- With ray tracing on, street lamps light the street at night (each stood in the shadow of its own housing).
+- Shallow water is green-grey instead of turquoise, and shore foam fades with distance.
+
+### Shop displays, and cities that keep their windows
+- Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
+- Buildings more than 2 km away keep their rows of windows; only towers did before.
+- Houses stand in a strip of gravel or bare soil instead of rising straight out of the lawn.
+
+### Building fronts that look real up close
+- Walls and roofs of every period and region have surfaces of their own: brick, dressed and rubble stone, plaster, concrete,
+  boards, painted wood, tiles, slate, thatch and metal, with joints that cast shade, chips, stains and dust. Colours are
+  those of real materials, not of paint tubes.
+- Weather shows: soot in clouds, streaks under window sills, damp and moss at the foot of old walls, dust on the glass.
+- Behind the windows are furnished rooms with nets, drapes and blinds, and the sun falls through the window on the floor.
+  Shops show shelves and bottles, jars and boxes with labels.
+- Fronts carry what real ones do: air conditioners, vents, meters, cables, soil pipes, door lamps, letter boxes, iron tie
+  plates on old brick. Clay tiles break the line of the eaves, old timber posts are no longer ruler-straight.
+
+### A real fire hydrant
+- The hydrants of city streets are cast iron now: bolted flanges, a domed bonnet, hose and pumper nozzles with chained
+  caps, and paint that has faded and chipped. Three differently worn ones.
+
+### Towns keep to their time
+- No more modern cars in a medieval village: all towns of a world share one road network, and traffic looked only at
+  whether one of them was modern. Now cars, parked cars and buses keep out of places from before 1912, and there are
+  fewer of them up to 1960. `any_year: true` in `traffic_start` lets them in.
+- People in towns from before 1900 wear plain dresses, shirts, coats and boots in the colours of plant dyes, not jeans,
+  T-shirts and uniforms.
+
+### Cities: less work per frame
+- A newly built town no longer stutters while the distant models of its props are being made: the frame does not wait
+  for them, and a screenshot or a measurement makes them first.
+- What did not move is not worked out again: placing a city's entities and its collisions take a fraction of the time.
+- Stone and glass of far towers cost less to draw. The picture is the same.
+- Crowds and traffic: single frames of 20 ms and more are gone that came from looking for glass in every model again
+  when a new person appeared, and from waiting for a route or a piece of forest that another thread had begun.
+- Threads that make plants, towns, people and textures in the background give way to the frame's own when the processor
+  is busy. On Windows the frame's threads also go before those of other programs, so a busy PC makes fewer long frames.
+- The minimap finds the people around you in one look through the city's entities, not one look for each of them.
+- No grass is worked out when the camera is too high above the ground to see any.
+- `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when
+  a run was disturbed by other programs.
+
+### Cities come alive by themselves
+- When what `plan_settlement` or `plan_city` builds stands, or a scene with it is loaded, its people move in, its streets
+  get lanes, traffic lights and crossings, and traffic starts. No other call is needed. The setting `city_life` turns it
+  off, and what is made or stopped by hand stays that way. Before, a city of 300,000 stood empty until someone knew the
+  three tools to call.
+- Crowds: up to 400 residents near the player have a body (180 before), and up to 3,000 more within 700 m are drawn as
+  simple walking figures, so a long street or a view from a roof is as full as it should be.
+- A downtown with more jobs than people fills with commuters and visitors, who come by train, bus and car in the morning
+  and leave in the evening.
+- Traffic in a big city is kept round the camera, as dense as the streets there ask for, up to three times as much
+  downtown as in an ordinary quarter, instead of 1,000 cars spread over 600 km of lanes. `traffic_start` has `window`,
+  and `max_cars` is 2,000 by default (1,000 before).
+- The daily life of 128,000 people costs 1 to 3.3 ms a frame on average instead of 13 to 17 (measured without a
+  graphics card on four cores).
+- A crowd no longer wears the same few outfits when you arrive: at most nine people share one while the others are being
+  made, three at a time.
+- `screenshot` waits for the people of a place when the camera or the clock has just jumped.
+- A scene with a big city no longer holds every resident and lane: they are made again from its plans, with what the
+  player changed about people.
+
+### Streets that look like streets
+- Asphalt is a neutral, stony grey with darker, polished wheel tracks, oil down the middle of the lane, cracks that
+  wander, tar seals, crazed corners, and trenches cut and filled again. Before, it was brown and cloudy with squiggles.
+- Overlapping pieces of a junction look like one sheet. Stones, stains and cracks belong to the place, not the piece.
+- Streets with a kerb have manholes set in a collar, valve covers, drain grates and, in the Americas, a concrete gutter.
+- Pavements are poured squares, long bays, blocks or flags, as the region has them, with gum, stains, moss in the joints
+  and leaves along the kerb. Kerbs are stones with chipped edges and dirt at their foot.
+- Paint is worn where the tyres run and is no longer pure white or yellow.
+- Setts, river cobbles, gravel tracks and dirt lanes have real stones, ruts and washed edges.
+- Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
+- The painted lanes of a wide street stay at most 3.5 m, so its parking lanes show as such.
+
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
   crystals, twisted, round and tapering towers, braced and stacked ones, slabs, balconied flats, pencil towers and more,
@@ -18,7 +142,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Smooth metal walls and roofs no longer show orange rust streaks; corrugated iron still rusts.
 
 ### Real props in towns
-- Towns are dressed with 59 models from a prop library: benches, lamps, bins, post boxes and shelters along the streets,
+- Towns are dressed with 68 models from a prop library: benches, lamps, bins, post boxes and shelters along the streets,
   stands before the shops that sell such things, casks at the pub, pallets, drums and reels behind the works, barriers
   and rubble on building sites, cannon and siege engines where a medieval town has them. Each has its years and regions,
   so no parking meter stands in 1700 and no U.S. mail box in France.
@@ -26,6 +150,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   loaded on a side thread when first seen. They are not in the repository: `tools/props/build_pack.py` makes
   `assets/props` from the library, and without it towns look as before. Games take the props they use along.
   See docs/PROPS.md.
+- Rooms get models of the library too: beds, dining tables with their chairs, wardrobes, filing cabinets, filled shelves,
+  workbenches, machines, server racks, a 1950s television or steel desk in place of the plain shapes where one fits the
+  planned box, and jukeboxes, radiators, tool chests, boxes and the like along the walls where there is space to spare.
+  `rules/architect/props_indoor.json` has the rules. Without the pack rooms look as before.
+- Old towns, for which the library has little yet, set the engine's own amphorae, barrels, sacks, baskets, hay, pottery,
+  market stands and anvils outside, each beside the trade it belongs to. These need no models.
+- Suburbs have garden tables, potted plants and fewer dustbins. Fruit stands and flower carts keep to town squares.
 - The arms of modern street lamps reach over the road. They pointed at the front gardens.
 
 ### Buses stop at the kerb, and people get on
@@ -105,6 +236,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars turning round in a very short dead end no longer block the junction before it for good.
 - Buses brake for their stop and halt beside it; they rolled up to 15 m past it, and nobody got on. The planner puts
   stops clear of side streets, and who waits within 22 m of the door walks to it.
+
 ### Buses
 - Small buses go round a town's bus stops from 5:00 to 23:30, draw in to the kerb, wait and pull out again. The commuters
   at the stop walk to the door and leave with the bus; before, they vanished when it was due and no bus was seen.
@@ -248,6 +380,30 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   to get the town's traffic lights. The roads to an old village have timber signs and no speed limits or power poles.
 - Old timber, clay and rubble houses are never blue or green, and medieval hanging signs are in earth colours.
 - No lanes, arrows or zebra stripes run across a town green: streets that go round a square are not carried on to its middle.
+- **A city planned in a world that has towns and highways already fits in with them.** `plan_city` used to lay its districts
+  over older towns and over the start world's highways, and districts ran into each other: buildings stood on roads and
+  kerbs crossed lanes in more than a hundred places. Now a town under the heart of the city makes way for it, others are
+  gone round and become quarters, main roads lead from town to town without doubling a street, and the highways are laid
+  again round the whole. Ports, works and airports join the city's own roads, and the city's streets are on the minimap.
+- `plan_city` reports `clashes`: anything left standing on a road, kerbs across lanes and doubled roads. `lanes: false`
+  leaves the lane network out.
+- Car parks of big buildings have a drive to the street and marked bays, or are left out. Bare ground between the bigger
+  buildings of a town becomes pocket plazas and small parks with paths, benches and trees. City blocks of four floors and
+  more stand on paving, not on lawn.
+- The name of a public building is written once, over its entrance or along its frieze. A second one in letters as large as
+  a warehouse's ran across the windows.
+- **Streets as wide as a city centre's.** From 1920 on downtown and shopping streets have a parking lane on each side and
+  pavements of 3 to 4.5 m; downtown main roads have four lanes. They were 10 m wide in all, pavements included.
+  (`rules_in` in `rules/architect/districts.json` holds the rules of a district in one era.)
+- Highways and their slip roads take down a house or a car park they come to stand on, the freight road of a port or works
+  leaves by its gate and not back through the site, and a street on a slope reaches the main road beside it.
+- Pavements lie 30 cm over the ground beside them, with a grass bank between. Shop fronts, garden paths and drives now rise
+  over that bank to the slabs, and shops on a street with pavements stand on paving, not on lawn.
+- The main street of a residential district has two lanes, 13 m with its pavements, not four lanes past the garden gates.
+- Lamps, hydrants and bus stops no longer stand in a street that crosses theirs (one in twenty did): they move along the
+  kerb until they are clear of every road.
+- Hydrants stand on the pavement, just behind the kerb. They stood behind it, on lawns and against fronts.
+- Ceiling lamps no longer hang in the open beside public buildings: seen from the street only their light is there.
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed
@@ -352,6 +508,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   no longer orange. Other dry grassland gets tussocks in its bare patches too.
 - Round black patches on the ground are gone: they were shadows of stones that were not drawn. About one loose stone or
   bush in twenty was faded or missing at any distance.
+
+### Trees from photographs
+- Bark, leaves, needles, ferns and meadow flowers are made from photographs of the real thing (public domain scans)
+  instead of being drawn by formula.
+- Crowns of broadleaf trees carry about twice as many leaves, at their true size, in ragged bough ends: from 20 m a tree is
+  thousands of leaves in clumps with darkness between them. It used to be a few hundred plates.
+- Light falls on leaves as on thin sheets: sunlit outside, dark inside the crown, glowing yellow-green against the sun.
+  Greens are olive, yellowish and bluish, as leaves are, and differ from bough to bough.
+- Birch bark is white in the shade too. It was greenish.
+- Distant trees keep the lace of their leaves and no longer turn into round, solid shapes.
+
+### Hedges, planted trees and a wild start glade
+- Hedges are no longer green boxes: they swell and sink as clipped shrubs do, have rounded shoulders, small leaves lying
+  over each other, and single leaves standing out of them where the shears passed over.
+- No two planted trees in a town are alike any more: they differ in height, width, growth form and lean, and one in twelve was planted
+  lately and still leans on its two stakes. On paved squares they stand in kerbed pits, on lawns and beside walks in rings of mulch.
+- `edit_terrain {kind: "glade"}` makes a wild clearing in the woods: meadow with flowers, taller grass towards the edge,
+  then brambles, bushes and young trees in front of the first trunks, along a line that wanders. The start world opens in one.
 
 ### Large animals made anew
 - Deer, gazelle, bison, elk, small deer, zebra, wildebeest, wild ass, musk-ox, caribou, mountain goat, wolf and lioness
@@ -2163,6 +2337,11 @@ in `Cargo.toml` is still 0.1.0.
 - All images in `docs/images/` recaptured, including views from orbit, the moon and the desert planet.
 - Earlier in this cycle: `setup.bat` and `install.ps1`, `CONTRIBUTING.md`, `.gitattributes`, `.editorconfig`,
   `rust-toolchain.toml`, the first `docs/` folder and examples.
+
+### A steadier picture
+- Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window
+  fronts shimmer, also with the camera at rest, and blurred fine detail.
+- People, cars and everything else that moves by itself have smooth edges while they move, and leave no trail.
 
 ### Known problems
 

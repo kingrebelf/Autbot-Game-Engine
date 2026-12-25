@@ -114,6 +114,7 @@ pub struct Globals {
     /// the swell (`swell::phases`): how far each of its four waves has run, in cycles (0..1)
     pub swell: [f32; 4],
     /// x the surf's phase (cycles, 0..1), y the `wind` setting, zw 0
+    /// (z: how much of a lit town lies round the camera at night, `architect::agent::city_light`)
     pub swell2: [f32; 4],
     /// Where the player has walked lately, oldest first, with the player's place now last while on foot, for the
     /// large animals' flight from the player (veg.wgsl gz_flight): xyz the place relative to the camera in the render
@@ -328,6 +329,11 @@ pub struct EntityDraw {
     pub gpu: EntGpu,
 }
 
+/// The textured material of a vertex with id `M_PBR`: its layer byte and the nibble at bit 16.
+fn pbr_index(flags: u32) -> usize {
+    (((flags >> 20) & 255) | (((flags >> 16) & 15) << 8)) as usize
+}
+
 /// Whether a vertex belongs to see-through glass (entity.wgsl `clear_glass` and `pbr_blend`): car glass, the
 /// building kit's glass with no room behind it, and textured materials with glTF alphaMode BLEND. `mats`: the
 /// textured materials (pbr.rs).
@@ -338,11 +344,29 @@ pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool 
         60 => true,
         41 => layer == 255,
         crate::pbr::M_PBR => {
-            let mi = (layer | ((flags >> 16) & 15) << 8) as usize;
-            mats.get(mi).is_some_and(|g| g.tex2[1] & crate::pbr::F_BLEND != 0)
+            mats.get(pbr_index(flags)).is_some_and(|g| g.tex2[1] & crate::pbr::F_BLEND != 0)
         }
         _ => false,
     }
+}
+
+/// Whether a mesh holds see-through glass; None when it names a textured material that is not in `mats` yet.
+pub fn mesh_has_glass(verts: &[Vertex], idx: &[u32], mats: &[crate::pbr::GpuMaterial]) -> Option<bool> {
+    let (mut last, mut open) = (None, false);
+    for i in idx {
+        let Some(v) = verts.get(*i as usize) else { continue };
+        // (neighbours are nearly always of one material: its id, layer and the rest of the index)
+        let f = v.flags & 0x0fff_00ff;
+        if last == Some(f) {
+            continue;
+        }
+        last = Some(f);
+        if clear_glass_vertex(v.flags, mats) {
+            return Some(true);
+        }
+        open |= f & 255 == crate::pbr::M_PBR && pbr_index(v.flags) >= mats.len();
+    }
+    (!open).then_some(false)
 }
 
 /// The order the plants' lists are drawn in and where each pass's run of draw arguments lies (cull.wgsl `finalize` lays
@@ -481,6 +505,8 @@ pub struct FrameData<'a> {
     /// each entity's bounds, projected size and shadow cascades, parallel to `entities`
     pub entity_bounds: &'a [crate::ent_draw::EntBound],
     pub entity_stats: crate::ent_draw::SelectStats,
+    /// what moved by itself since the last frame, for the temporal smoothing
+    pub movers: &'a [crate::movers::Mover],
     /// sorted far to near
     pub particles: &'a [ParticleGpu],
     /// nearest first
@@ -556,6 +582,7 @@ pub struct Renderer {
     bgl_globals: wgpu::BindGroupLayout,
     /// The globals without the TLASes (GLOBALS_TLAS_BINDINGS), for the passes that never trace.
     bgl_globals_lite: wgpu::BindGroupLayout,
+    motion: crate::movers::MotionPass,
     /// Scene bind groups, one per feedback parity (see postfx.rs).
     bg_main: [wgpu::BindGroup; 2],
     /// As bg_main, with this frame's opaque scene in place of last frame's picture (the glass pass)
@@ -584,6 +611,7 @@ pub struct Renderer {
     sky_age: u32,
     bg_skybake: wgpu::BindGroup,
     skyatmo: crate::skyatmo::SkyAtmo,
+    walls: crate::vegtex_gpu::Walls,
     /// the marched clouds at half size, read by the sky dome (sky_clouds.rs)
     sky_clouds: crate::sky_clouds::SkyClouds,
     bg_sky_out: wgpu::BindGroup,
@@ -759,8 +787,9 @@ pub struct Renderer {
     ent_pbr: HashMap<(u32, i32), (Vec<u32>, f32)>,
     /// Whether each entity mesh (by first index and base vertex) holds see-through glass (`clear_glass_vertex`).
     /// Dropped with `ent_pbr` when a range is freed, and cleared when the textured materials change.
-    ent_glass: HashMap<(u32, i32), bool>,
-    /// how many textured materials there were when `ent_glass` was worked out
+    /// None: it names a textured material that is not registered yet.
+    ent_glass: HashMap<(u32, i32), Option<bool>>,
+    /// how many textured materials there were when the open answers of `ent_glass` were worked out
     ent_glass_mats: usize,
     pub ent_meshes: rustc_hash::FxHashMap<String, MeshRange>,
     /// GPU skinning of animated entities (src/skin.rs), dispatched at the start of each frame into the entity
@@ -784,6 +813,8 @@ pub struct Renderer {
     lshadow: crate::local_shadows::Planner,
     bg_particles: wgpu::BindGroup,
     p_particle: wgpu::RenderPipeline,
+    /// lamps too far off for their own lens to show (particle.wgsl vs_glare)
+    p_glare: wgpu::RenderPipeline,
     // text
     glyph_buf: wgpu::Buffer,
     text_screen_buf: wgpu::Buffer,
@@ -985,25 +1016,23 @@ fn planet_for(src: &str) -> String {
 }
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
-    make_module(device, name, module_source(src, with_common, rt_device(device)))
-}
-
-/// Whether this device's scene modules carry the ray tracing code (raytrace::with_rt).
-fn rt_device(device: &wgpu::Device) -> bool {
-    device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+    make_module(device, name, module_source(src, with_common, crate::raytrace::Code::of(device)))
 }
 
 /// The full text of a module of `src`: with the shared prefix (common, planet, lighting) when `with_common`, and the
-/// ray tracing code in place of its stub when `rt`. It depends on nothing but its arguments and the shader files
+/// ray tracing code `rt` in place of its stub. It depends on nothing but its arguments and the shader files
 /// (tests: `module_sources_are_the_same_every_time`), so a driver's cache of the compiled pipelines stays valid from
 /// one run to the next.
-pub fn module_source(src: &str, with_common: bool, rt: bool) -> String {
-    let rt_on = |full: String| if rt { crate::raytrace::rt_source(&full) } else { full };
+pub fn module_source(src: &str, with_common: bool, rt: crate::raytrace::Code) -> String {
+    let rt_on = |full: String| crate::raytrace::rt_source(&full, rt);
     crate::pbr::with_enable(if with_common { rt_on(format!("{}
 {}
 {}
 {}", include_str!("../shaders/common.wgsl"), planet_for(src), include_str!("../shaders/lighting.wgsl"), src)) } else { src.to_string() })
 }
+
+/// The entity module's own source: the materials, then the surfaces of rooms.
+pub const ENTITY_WGSL: &str = concat!(include_str!("../shaders/entity.wgsl"), "\n", include_str!("../shaders/rooms.wgsl"));
 
 /// The grass's draws (grass.wgsl): entry point and vertices of an instance: 7 blades of 21 vertices, 9 under-layer
 /// cards, 3 cards of the far sward, 7 blades of 9 vertices. Their runs in the list of what is in view are LIST_* there.
@@ -1037,6 +1066,7 @@ fn grass_due(last: Option<[i32; 2]>, cell: [i32; 2], n_side: i32, row: u32) -> i
 /// without a compile (entity.wgsl but for its textured material, which pbr.wgsl replaces). Files that build.rs or a module edits heavily (planet.wgsl) are not looked up.
 fn shader_dir_override(mut full: String) -> String {
     let Ok(dir) = std::env::var("AUTBOT_SHADER_DIR") else { return full };
+    let hits = full.contains("ray_query<vertex_return>");
     for (name, built_in) in [
         ("common.wgsl", include_str!("../shaders/common.wgsl")),
         ("lighting.wgsl", include_str!("../shaders/lighting.wgsl")),
@@ -1044,15 +1074,22 @@ fn shader_dir_override(mut full: String) -> String {
         ("cloud_shadow.wgsl", include_str!("../shaders/cloud_shadow.wgsl")),
         ("water.wgsl", include_str!("../shaders/water.wgsl")),
         ("postfx.wgsl", include_str!("../shaders/postfx.wgsl")),
+        ("motion.wgsl", include_str!("../shaders/motion.wgsl")),
         ("rt.wgsl", include_str!("../shaders/rt.wgsl")),
+        ("gi_update.wgsl", include_str!("../shaders/gi_update.wgsl")),
         ("terrain.wgsl", include_str!("../shaders/terrain.wgsl")),
         ("veg.wgsl", include_str!("../shaders/veg.wgsl")),
         ("cull.wgsl", include_str!("../shaders/cull.wgsl")),
         ("grass.wgsl", include_str!("../shaders/grass.wgsl")),
+        ("rooms.wgsl", include_str!("../shaders/rooms.wgsl")),
     ] {
         let Ok(disk) = std::fs::read_to_string(std::path::Path::new(&dir).join(name)) else { continue };
         // (lighting.wgsl is cut at its ray tracing stub, which rt.wgsl replaces)
-        let cut = |s: &str| s.split("// RT_STUB_BEGIN").next().unwrap_or("").to_string();
+        // (and the ray tracing files are changed where the GPU returns the triangles hit, raytrace.rs)
+        let cut = |s: &str| {
+            let s = s.split("// RT_STUB_BEGIN").next().unwrap_or("");
+            if hits { crate::raytrace::with_hits(s) } else { s.to_string() }
+        };
         let (a, b) = (cut(built_in), cut(&disk));
         if a != b && full.contains(&a) {
             full = full.replacen(&a, &b, 1);
@@ -1106,11 +1143,11 @@ fn module_shaped(device: &wgpu::Device, name: &str, src: &str) -> wgpu::ShaderMo
 /// (ground agent) A module on planet.wgsl with the shape field compiled in or not, the volcano code or not (VOLC_OFF),
 /// the river deltas' or not (DELTA_OFF), and the karst's or not (KARST_ON).
 fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, volc: bool, delta: bool, karst: bool) -> wgpu::ShaderModule {
-    make_module(device, name, module_planet_source(src, shaped, volc, delta, karst, rt_device(device)))
+    make_module(device, name, module_planet_source(src, shaped, volc, delta, karst, crate::raytrace::Code::of(device)))
 }
 
 /// The full text of a `module_planet` module (see `module_source`).
-pub fn module_planet_source(src: &str, shaped: bool, volc: bool, delta: bool, karst: bool, rt: bool) -> String {
+pub fn module_planet_source(src: &str, shaped: bool, volc: bool, delta: bool, karst: bool, rt: crate::raytrace::Code) -> String {
     const OFF: &str = "const SHAPE_CODE: bool = false;";
     let mut planet = planet_for(src);
     assert!(planet.contains(VOLC_ON), "planet.wgsl lost its VOLC_CODE switch");
@@ -1132,7 +1169,7 @@ pub fn module_planet_source(src: &str, shaped: bool, volc: bool, delta: bool, ka
 {}
 {}
 {}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src);
-    if rt { crate::raytrace::rt_source(&full) } else { full }
+    crate::raytrace::rt_source(&full, rt)
 }
 
 fn storage_entry(binding: u32, read_only: bool, vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
@@ -1155,6 +1192,15 @@ fn uniform_entry(binding: u32, dynamic: bool, vis: wgpu::ShaderStages) -> wgpu::
 
 fn buf(device: &wgpu::Device, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size.max(16), usage, mapped_at_creation: false })
+}
+
+/// Things that moved by themselves, into the motion texture (`keep`: over the camera's motion).
+fn draw_movers(postfx: &crate::postfx::PostFx, motion: &crate::movers::MotionPass, arena: &crate::ent_draw::MeshArena, globals: &wgpu::BindGroup, enc: &mut wgpu::CommandEncoder, movers: &[crate::movers::Mover], keep: bool) {
+    let mut pass = postfx.motion_pass(enc, keep);
+    if !movers.is_empty() {
+        pass.set_bind_group(0, globals, &[]);
+        motion.draw(&mut pass, &arena.vbuf, &arena.ibuf, movers);
+    }
 }
 
 fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
@@ -1388,8 +1434,10 @@ impl Renderer {
         ];
         // the clouds' noise and the finished sky (skyatmo.rs, 24 to 28)
         globals_entries.extend(crate::skyatmo::layout_entries(ALL));
+        // what buildings are made of (surftex.rs, 30 to 32)
+        globals_entries.extend(crate::vegtex_gpu::Walls::layout_entries());
         if rt_on {
-            globals_entries.extend(crate::raytrace::layout_entries());
+            globals_entries.extend(crate::raytrace::layout_entries(&device));
         }
         let bgl_globals = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("globals"), entries: &globals_entries });
         // The same without the two TLASes, for the passes that never trace (culling, bakes, shadow maps, post).
@@ -1408,6 +1456,7 @@ impl Renderer {
         let cloud = crate::cloudshadow::CloudShadow::new(&device, &queue, &module(&device, "cloud shadow", include_str!("../shaders/cloud_shadow.wgsl"), true), &bgl_globals_lite);
         let cloud_white = crate::cloudshadow::white(&device, &queue);
         let postfx = crate::postfx::PostFx::new(&device, &m_postfx, &bgl_globals_lite, out_format, width, height);
+        let motion = crate::movers::MotionPass::new(&device, &module(&device, "motion", include_str!("../shaders/motion.wgsl"), true), &bgl_globals_lite, vertex_layout(), postfx.depth());
         let depth2d = |label: &str, size: u32| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -1435,7 +1484,7 @@ impl Renderer {
             (p, bg)
         };
         // --- procedural vegetation + ground textures (generated on the CPU, see vegtex.rs)
-        let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex, leaf_view) = crate::vegtex_gpu::build(&device, &queue, archs);
+        let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex, leaf_view, walls) = crate::vegtex_gpu::build(&device, &queue, archs);
         // ray tracing (raytrace.rs): the acceleration structures are bound with the globals
         let rt_usage = if rt_on { wgpu::BufferUsages::BLAS_INPUT } else { wgpu::BufferUsages::empty() };
         let rt = rt_on.then(|| crate::raytrace::Rt::new(&device, archs, crate::terrain::GRID * crate::terrain::GRID * 6));
@@ -1458,7 +1507,7 @@ impl Renderer {
         }
         let vis_main = denoise.as_ref().map_or(&rt_vis_dummy, |d| d.output());
         let make_gvc = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView, cl: &wgpu::TextureView| {
-            Self::make_globals_bg(&device, if tlas { &bgl_globals } else { &bgl_globals_lite }, tlas, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, cl, &dummy_depth_view, &skyatmo.views, !tlas && std::ptr::eq(cl, &cloud_white), rt.as_ref().map(|r| (r, &leaf_view, vis)))
+            Self::make_globals_bg(&device, if tlas { &bgl_globals } else { &bgl_globals_lite }, tlas, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, cl, &dummy_depth_view, &skyatmo.views, !tlas && std::ptr::eq(cl, &cloud_white), &walls, rt.as_ref().map(|r| (r, &leaf_view, vis)))
         };
         let make_gv = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView| make_gvc(tlas, shadow, sky, fb, occ, vis, cloud.view());
         let make_g = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| make_gv(tlas, shadow, sky, fb, occ, &rt_vis_dummy);
@@ -1831,7 +1880,7 @@ impl Renderer {
         let terrain_lp = terrain_src.replace(LP_OFF, "const LOWPOLY_CODE: bool = true;");
         let dev = &device;
         let cull_src = format!("{cull_shared}\n{}", include_str!("../shaders/cull.wgsl"));
-        let ent_src = if pbr_on { crate::pbr::pbr_source(include_str!("../shaders/entity.wgsl")) } else { include_str!("../shaders/entity.wgsl").to_string() };
+        let ent_src = if pbr_on { crate::pbr::pbr_source(ENTITY_WGSL) } else { ENTITY_WGSL.to_string() };
         let cull_tiles_src = format!("{cull_shared}\n{}", include_str!("../shaders/cull_tiles.wgsl"));
         type ModJob<'a> = Box<dyn Fn() -> wgpu::ShaderModule + Send + Sync + 'a>;
         let mods: Vec<wgpu::ShaderModule> = {
@@ -2072,6 +2121,7 @@ impl Renderer {
         let premul = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
         let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
         let p_particle = render("particle", &l_storage, &m_particle, "vs", Some("fs"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false), &[]);
+        let p_glare = render("glare", &l_storage, &m_particle, "vs_glare", Some("fs_glare"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false), &[]);
         let p_ent_shadow = render("entity shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         let p_ent_local_shadow = render("entity local light shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], wgpu::PrimitiveState { cull_mode: None, ..Default::default() }, depth_shadow.clone(), ms1, &[]);
         let meshlet = crate::meshlets::MeshletGpu::new(&device, &hiz.bgl_cull, pcache.as_ref());
@@ -2120,6 +2170,7 @@ impl Renderer {
             bgl_globals_lite,
             bg_main,
             bg_glass,
+            motion,
             bg_post,
             bg_denoise,
             bg_shadow,
@@ -2137,6 +2188,7 @@ impl Renderer {
             sky_age: 0,
             bg_skybake,
             skyatmo,
+            walls,
             sky_clouds,
             bg_sky_out,
             bg_pass,
@@ -2281,6 +2333,7 @@ impl Renderer {
             lshadow: Default::default(),
             bg_particles,
             p_particle,
+            p_glare,
             glyph_buf,
             text_screen_buf,
             bg_text,
@@ -2424,6 +2477,7 @@ impl Renderer {
         // (`sky_baking`: the passes that make the sky's two maps, see SkyViews::entries)
         sky_views: &crate::skyatmo::SkyViews,
         sky_baking: bool,
+        walls: &crate::vegtex_gpu::Walls,
         rt: Option<(&crate::raytrace::Rt, &wgpu::TextureView, &wgpu::TextureView)>,
     ) -> wgpu::BindGroup {
         let mut entries = vec![
@@ -2445,6 +2499,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::TextureView(local_shadows) },
         ];
         entries.extend(sky_views.entries(sky_baking));
+        entries.extend(walls.entries());
         if let Some((rt, leaf, vis)) = rt {
             if tlas {
                 entries.push(wgpu::BindGroupEntry { binding: 14, resource: rt.tlas.as_binding() });
@@ -2590,7 +2645,7 @@ impl Renderer {
         // (local lights' shadow maps, local_shadows.rs: a stand-in until they are first needed, and in the shadow
         // passes, which draw them)
         let ls = self.lshadow_tex.as_ref().map_or(&self.dummy_depth_view, |t| &t.1);
-        let gl = |tlas: bool, shadow, sky, fb, occ, vis, cloud, local| Self::make_globals_bg(&self.device, if tlas { &self.bgl_globals } else { &self.bgl_globals_lite }, tlas, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, cloud, local, &self.skyatmo.views, !tlas && std::ptr::eq(cloud, &self.cloud_white), self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
+        let gl = |tlas: bool, shadow, sky, fb, occ, vis, cloud, local| Self::make_globals_bg(&self.device, if tlas { &self.bgl_globals } else { &self.bgl_globals_lite }, tlas, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, cloud, local, &self.skyatmo.views, !tlas && std::ptr::eq(cloud, &self.cloud_white), &self.walls, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
         let gc = |tlas: bool, shadow, sky, fb, occ, vis, cloud| gl(tlas, shadow, sky, fb, occ, vis, cloud, ls);
         let g = |tlas, shadow, sky, fb, occ, vis| gc(tlas, shadow, sky, fb, occ, vis, self.cloud.view());
         let main = |fb| g(true, &self.shadow_array_view, &self.sky_view, fb, &self.sky_map_view, vis_main);
@@ -2653,6 +2708,7 @@ impl Renderer {
         }
         self.rebuild_scene_groups();
         self.hiz.resize(&self.device, self.postfx.depth(), rw, rh);
+        self.motion.resize(&self.device, self.postfx.depth());
         self.sky_clouds.resize(&self.device, rw, rh);
     }
 
@@ -2927,6 +2983,23 @@ impl Renderer {
         let _ = self.device.poll(wgpu::PollType::Poll);
     }
 
+    /// Room for the bodies of a crowd to come, `vertices` of them: made in one go when people move in. Growing under way
+    /// (a buffer of hundreds of MB and its copy in memory) stops a frame for 30 to 40 ms.
+    pub fn make_room_for_bodies(&mut self, vertices: usize) {
+        let (nv, ni) = (vertices.min(1 << 23) as u32, vertices.min(1 << 23) as u32 * 4);
+        // (not past what may be bound for skinning on the GPU)
+        let size = (self.ent_arena.vertices_in_use() + nv as u64) * std::mem::size_of::<crate::treegen::Vertex>() as u64;
+        if size + (160 << 20) > self.device.limits().max_storage_buffer_binding_size as u64 {
+            return;
+        }
+        let grows = self.ent_arena.grows;
+        self.ent_arena.reserve(&self.device, &self.queue, nv, ni);
+        self.ent_arena.reserve_copies(nv as usize, ni as usize);
+        if self.ent_arena.grows != grows {
+            self.arena_moved();
+        }
+    }
+
     /// Whether the arena holds these meshes as it is, without growing.
     pub fn has_mesh_room(&self, list: &[(String, Mesh)]) -> bool {
         let (nv, ni) = list.iter().fold((0u64, 0u64), |a, (_, m)| (a.0 + m.vertices.len() as u64, a.1 + m.indices.len() as u64));
@@ -3142,6 +3215,7 @@ impl Renderer {
                 let stop = self.warm_stop.clone();
                 let pc = self.pipe_cache.clone();
                 let made = std::thread::Builder::new().name("pipelines".into()).spawn(move || {
+                    crate::robust::step_back();
                     for m in &later {
                         if stop.load(std::sync::atomic::Ordering::Relaxed) {
                             break;
@@ -3736,24 +3810,27 @@ impl Renderer {
         // scene. Without any in view there is no pass, and the opaque pass draws nothing as glass either way.
         let mut glass_seen: Vec<bool> = vec![];
         if f.globals.wet[3] > 0.5 && n_ents > 0 {
-            // (whether a textured material blends can change as materials are registered: work the answers out
-            // again when the number of materials changes)
+            // (A registered material never changes and a mesh comes after its own, so an answer holds as long as the
+            // mesh does; only a mesh that names a material not known yet is looked at again when more are.)
             let n_mats = crate::pbr::lib().materials().len();
             if n_mats != self.ent_glass_mats {
-                self.ent_glass.clear();
+                self.ent_glass.retain(|_, a| a.is_some());
                 self.ent_glass_mats = n_mats;
             }
+            let mut mats = vec![];
             let (arena, cache) = (&self.ent_arena, &mut self.ent_glass);
             glass_seen = f.entities[..n_ents]
                 .iter()
                 .zip(&ents_seen[0])
                 .map(|(e, &seen)| {
                     let m = e.mesh;
-                    seen && *cache.entry((m.first_index, m.base_vertex)).or_insert_with(|| {
-                        let mats = crate::pbr::lib().materials().to_vec();
+                    seen && cache.entry((m.first_index, m.base_vertex)).or_insert_with(|| {
+                        if mats.is_empty() {
+                            mats = crate::pbr::lib().materials().to_vec();
+                        }
                         let (verts, idx) = arena.mesh(m).unwrap_or((&[], &[]));
-                        idx.iter().any(|i| verts.get(*i as usize).is_some_and(|v| clear_glass_vertex(v.flags, &mats)))
-                    })
+                        mesh_has_glass(verts, idx, &mats)
+                    }).unwrap_or(false)
                 })
                 .collect();
         }
@@ -4464,6 +4541,12 @@ impl Renderer {
                 }
             }
             self.perf.gpu_mark_rp(&mut pass, "particles");
+            if f.lights.len() > 0 {
+                pass.set_pipeline(&self.p_glare);
+                pass.set_bind_group(2, &self.bg_particles, &[]);
+                pass.draw(0..6, 0..f.lights.len().min(MAX_LIGHTS) as u32);
+                draws += 1;
+            }
             // (with glass in view the particles come after it, in the glass pass: smoke in front of a window stays)
             if n_parts > 0 && !glass_on {
                 pass.set_pipeline(&self.p_particle);
@@ -4541,9 +4624,12 @@ impl Renderer {
         // after everything recorded so far), else the TAA / TAAU pass
         let mut before: Vec<wgpu::CommandBuffer> = vec![];
         let mut resolved = false;
+        let movers = if valid { f.movers } else { &[] };
+        self.motion.upload(&self.queue, movers);
         if self.upscaler_active == "dlss"
             && let Some(d) = self.dlss.as_mut() {
                 self.postfx.run_motion(&mut enc, &self.bg_post);
+                draw_movers(&self.postfx, &self.motion, &self.ent_arena, &self.bg_post, &mut enc, movers, true);
                 let size = self.postfx.size();
                 let jp = crate::dlss::jitter_pixels(j, size);
                 match d.render(&mut enc, self.postfx.hdr(), self.postfx.depth(), self.postfx.motion(), self.postfx.history_target(), size, jp, !valid) {
@@ -4562,6 +4648,9 @@ impl Renderer {
                     }
                 }
             }
+        if !resolved && taa {
+            draw_movers(&self.postfx, &self.motion, &self.ent_arena, &self.bg_post, &mut enc, movers, false);
+        }
         self.postfx.run_post(&mut enc, &self.bg_post, !resolved);
         // tonemap to the output, then HUD text
         {
@@ -4974,8 +5063,10 @@ mod grass_tests {
 
 #[cfg(test)]
 mod module_source_tests {
+    use crate::raytrace::Code;
+
     /// The scene modules' full texts, as Renderer::new builds them, with and without ray tracing.
-    fn sources(rt: bool) -> Vec<(String, String)> {
+    fn sources(rt: Code) -> Vec<(String, String)> {
         let mut out = vec![];
         let postfx = crate::hdr::with_hdr(include_str!("../shaders/postfx.wgsl"));
         for (name, src) in [
@@ -4983,7 +5074,7 @@ mod module_source_tests {
             ("veg", include_str!("../shaders/veg.wgsl")),
             ("grass", include_str!("../shaders/grass.wgsl")),
             ("water", include_str!("../shaders/water.wgsl")),
-            ("entity", include_str!("../shaders/entity.wgsl")),
+            ("entity", super::ENTITY_WGSL),
             ("sky", include_str!("../shaders/sky.wgsl")),
             ("postfx", postfx.as_str()),
             ("cloud_shadow", include_str!("../shaders/cloud_shadow.wgsl")),
@@ -5006,11 +5097,11 @@ mod module_source_tests {
     /// time, a hash map's order, a size), which would make every driver compile every pipeline again at each start.
     #[test]
     fn module_sources_are_the_same_every_time() {
-        for rt in [false, true] {
+        for rt in [Code::Off, Code::Rays, Code::Hits] {
             let (a, b) = (sources(rt), sources(rt));
             assert_eq!(a.len(), b.len());
             for ((na, sa), (_, sb)) in a.iter().zip(&b) {
-                assert!(sa == sb, "{na} (rt {rt}): the source differs between two builds");
+                assert!(sa == sb, "{na} (rt {rt:?}): the source differs between two builds");
             }
         }
     }
@@ -5026,7 +5117,7 @@ mod module_source_tests {
             let (m, info) = naga::back::pipeline_constants::process_overrides(&m, &info, None, &Default::default()).expect("overrides");
             naga::back::spv::write_vec(&m, &info, &naga::back::spv::Options::default(), None).expect("spir-v")
         };
-        for (name, src) in sources(true).into_iter().filter(|(n, _)| ["terrain", "water", "entity", "postfx"].contains(&n.as_str()) || n.ends_with("0111")) {
+        for (name, src) in sources(Code::Hits).into_iter().filter(|(n, _)| ["terrain", "water", "entity", "postfx"].contains(&n.as_str()) || n.ends_with("0111")) {
             let (a, b) = (spv(&src), spv(&src));
             assert!(a == b, "{name}: SPIR-V differs between two compiles");
             let h = a.iter().fold(0xcbf29ce484222325u64, |h, w| (h ^ *w as u64).wrapping_mul(0x100000001b3));

@@ -437,11 +437,23 @@ pub struct TurnRule {
 pub const SIGNALS_FROM: i32 = 1925;
 pub const PARKING_FROM: i32 = 1920;
 pub const PAINT_FROM: i32 = 1925;
+/// Cars come to ordinary streets, and from when there are as many as today.
+pub const CARS_FROM: i32 = 1912;
+pub const CARS_EVERYWHERE: i32 = 1960;
 
 impl Road {
     /// Whether the place it belongs to has reached that year.
     pub fn since(&self, year: i32) -> bool {
         self.year.is_none_or(|y| y >= year)
+    }
+
+    /// How much of today's traffic this street has in its year: none before there were cars.
+    pub fn motoring(&self) -> f32 {
+        match self.year {
+            Some(y) if y < CARS_FROM => 0.0,
+            Some(y) if y < CARS_EVERYWHERE => 0.1 + 0.9 * (y - CARS_FROM) as f32 / (CARS_EVERYWHERE - CARS_FROM) as f32,
+            _ => 1.0,
+        }
     }
 }
 
@@ -501,6 +513,9 @@ pub struct RoadNetwork {
     #[serde(with = "occupancy_ser")]
     pub occupancy: HashMap<SpaceId, u64>,
     pub next_closure: u32,
+    /// another number after every change of its roads, junctions or parking spaces (0: not known)
+    #[serde(skip)]
+    pub revision: u64,
 }
 
 mod occupancy_ser {
@@ -543,6 +558,12 @@ pub struct Stats {
 // ------------------------------------------------------------------ queries for traffic
 
 impl RoadNetwork {
+    /// Roads, junctions or parking spaces have changed.
+    pub fn touched(&mut self) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.revision = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub fn road(&self, id: RoadId) -> Option<&Road> {
         self.roads.get(id.0 as usize).and_then(|r| r.as_ref())
     }

@@ -193,6 +193,15 @@ pub struct SettlementPlan {
 }
 
 impl SettlementPlan {
+    /// The year it stands in; plans that name only an era give a year of that era.
+    pub fn year_or_era(&self) -> i32 {
+        if self.year != 0 {
+            return self.year;
+        }
+        let era = self.buildings.first().map(|b| b.era.as_str()).or_else(|| self.stats.get("era").and_then(|v| v.as_str()));
+        super::epoch::year_in(era.unwrap_or("modern"))
+    }
+
     /// A plan with nothing in it.
     pub fn empty() -> SettlementPlan {
         SettlementPlan {
@@ -221,6 +230,8 @@ pub struct Options {
     pub graded: bool,
     /// District name written on every building (city districts; "" for a plain settlement).
     pub district: String,
+    /// Ground that belongs to somebody else (the other districts of a city, older towns): discs nothing is built in.
+    pub taken: Vec<(Vec2, f32)>,
 }
 
 /// How far from the water a building that needs it may stand, in metres.
@@ -228,7 +239,7 @@ const WATERSIDE_M: f32 = 90.0;
 
 impl Default for Options {
     fn default() -> Self {
-        Options { centre: Vec2::ZERO, population: None, seed: 1, find_site: false, max_buildings: 1500, essentials_only: false, graded: false, district: String::new() }
+        Options { centre: Vec2::ZERO, population: None, seed: 1, find_site: false, max_buildings: 1500, essentials_only: false, graded: false, district: String::new(), taken: vec![] }
     }
 }
 
@@ -236,7 +247,7 @@ pub fn obb_from(c: Vec2, w: f32, d: f32, angle: f32) -> Obb {
     Obb { c, half: Vec2::new(w * 0.5, d * 0.5), angle }
 }
 
-fn deg(a: f32) -> f32 {
+pub(super) fn deg(a: f32) -> f32 {
     r2(a.to_degrees())
 }
 
@@ -274,6 +285,8 @@ pub(super) struct Gen<'a> {
     wall_poly: Vec<Vec2>,
     /// Ground spoken for by what stands round a public building (tanks, a prison's yard).
     grounds: Vec<Obb>,
+    /// Ground that belongs to somebody else.
+    taken: &'a [(Vec2, f32)],
     water_dist: Option<(Vec2, f32, usize, Vec<f32>)>,
 }
 
@@ -291,22 +304,8 @@ pub(crate) fn colour_suits(material: &str, c: [f32; 3]) -> bool {
     }
 }
 
-pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPlan {
-    // the tall building types fit the size of the place
-    let mut fitted = rs.clone();
-    super::skyline::settle(&mut fitted, opt.population.unwrap_or(rs.population.default));
-    let rs = &fitted;
-    let mut rng = Rng::new(opt.seed);
-    let pop = opt.population.unwrap_or(rs.population.default).clamp(rs.population.range[0].max(1), rs.population.range[1].max(1));
-    let households = (pop as f32 / rs.population.household_size.max(1.0)).ceil().max(1.0) as u32;
-    let area_ha = pop as f32 / rs.population.density_per_ha.max(1.0);
-    let mut radius = (area_ha * 10_000.0 / std::f32::consts::PI).sqrt().clamp(25.0, 9000.0);
-    // a district's workplaces need ground beside the homes
-    if !rs.district.workplaces.is_empty() {
-        radius /= (1.0 - rs.district.workplace_share.clamp(0.0, 0.95)).sqrt();
-    }
-    let mut notes = vec![];
-    // a big city is planned as its core when it would need more buildings than allowed
+/// Households to a building, over the whole mix of homes and workplaces.
+fn households_to_a_building(rs: &RuleSet) -> f32 {
     let mean_hh = {
         let mut s = 0.0;
         let mut n = 0.0;
@@ -327,7 +326,39 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
     };
     // a district with workplaces needs plots for them too: count them as plots that house nobody
     let wshare = if rs.district.workplaces.is_empty() { 0.0 } else { rs.district.workplace_share.clamp(0.0, 0.95) };
-    let mean_hh = mean_hh * (1.0 - wshare);
+    mean_hh * (1.0 - wshare)
+}
+
+/// How far a place of `pop` people reaches when at most `max_buildings` are planned (the rest of it is left out).
+pub(super) fn core_radius(rs: &RuleSet, pop: u32, max_buildings: usize) -> f32 {
+    let mut fitted = rs.clone();
+    super::skyline::settle(&mut fitted, pop);
+    let homes = pop as f32 / rs.population.household_size.max(1.0);
+    let part = (max_buildings as f32 * households_to_a_building(&fitted) / homes.max(1.0)).min(1.0);
+    let mut r2 = pop as f32 * part / rs.population.density_per_ha.max(1.0) * 10_000.0 / std::f32::consts::PI;
+    if !rs.district.workplaces.is_empty() {
+        r2 /= 1.0 - rs.district.workplace_share.clamp(0.0, 0.95);
+    }
+    r2.sqrt()
+}
+
+pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPlan {
+    // the tall building types fit the size of the place
+    let mut fitted = rs.clone();
+    super::skyline::settle(&mut fitted, opt.population.unwrap_or(rs.population.default));
+    let rs = &fitted;
+    let mut rng = Rng::new(opt.seed);
+    let pop = opt.population.unwrap_or(rs.population.default).clamp(rs.population.range[0].max(1), rs.population.range[1].max(1));
+    let households = (pop as f32 / rs.population.household_size.max(1.0)).ceil().max(1.0) as u32;
+    let area_ha = pop as f32 / rs.population.density_per_ha.max(1.0);
+    let mut radius = (area_ha * 10_000.0 / std::f32::consts::PI).sqrt().clamp(25.0, 9000.0);
+    // a district's workplaces need ground beside the homes
+    if !rs.district.workplaces.is_empty() {
+        radius /= (1.0 - rs.district.workplace_share.clamp(0.0, 0.95)).sqrt();
+    }
+    let mut notes = vec![];
+    // a big city is planned as its core when it would need more buildings than allowed
+    let mean_hh = households_to_a_building(rs);
     let need_buildings = households as f32 / mean_hh;
     let all_households = households;
     let mut households = households;
@@ -384,7 +415,7 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
         discs: discs.clone(),
         ..SettlementPlan::empty()
     };
-    let mut gn = Gen { g: &cache, rs, rng: rng.derive(7), plan, wall_poly: vec![], grounds: vec![], water_dist: None };
+    let mut gn = Gen { g: &cache, rs, rng: rng.derive(7), plan, wall_poly: vec![], grounds: vec![], taken: &opt.taken, water_dist: None };
     gn.water_field(centre, half);
     let need = ((households as f32 / mean_hh) * 1.1) as usize + 4;
     if matches!(rs.roads.pattern.as_str(), "cluster" | "none") {
@@ -404,7 +435,7 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
         let mut best: Option<(i64, f32, Gen)> = None;
         let mut r = radius;
         for round in 0..if radius > 1200.0 { 2 } else { 5 } {
-            let mut g = Gen { g: blank.g, rs, rng: blank.rng.clone(), plan: blank.plan.clone(), wall_poly: vec![], grounds: vec![], water_dist: blank.water_dist.clone() };
+            let mut g = Gen { g: blank.g, rs, rng: blank.rng.clone(), plan: blank.plan.clone(), wall_poly: vec![], grounds: vec![], taken: blank.taken, water_dist: blank.water_dist.clone() };
             g.plan.radius_m = r2(r);
             g.central_square(centre, r);
             g.street_network(centre, r);
@@ -528,13 +559,16 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
         gn.plan.roads.iter_mut().for_each(|r| r.reground(ground));
     }
     trim_lots(&mut gn.plan, ground);
+    if !opt.essentials_only {
+        super::open_ground::fill(&mut gn.plan, rs, ground);
+    }
     seat(&mut gn.plan, ground);
     gn.stats();
     gn.plan
 }
 
 /// The car park round a big building is laid as one sheet before the streets fill up. Cut it back to what is reached from
-/// the building without crossing a street, and leave out the plots of the neighbours.
+/// the building without crossing a street, leave out the plots of the neighbours, and give it a way in.
 fn trim_lots(plan: &mut SettlementPlan, g: &dyn Ground) {
     const CELL: f32 = 6.0;
     let (lots, rest): (Vec<Feature>, Vec<Feature>) = std::mem::take(&mut plan.features).into_iter().partition(|f| f.kind == "parking" && f.size[0].min(f.size[2]) > 30.0);
@@ -564,6 +598,7 @@ fn trim_lots(plan: &mut SettlementPlan, g: &dyn Ground) {
                 todo.extend([(i + 1, j), (i.wrapping_sub(1), j), (i, j + 1), (i, j.wrapping_sub(1))]);
             }
         }
+        let mut sheets = vec![];
         // the fewest sheets that cover it: each as wide as it goes, then as deep
         for j in 0..nz {
             for i in 0..nx {
@@ -575,10 +610,11 @@ fn trim_lots(plan: &mut SettlementPlan, g: &dyn Ground) {
                 for r in j..j + h {
                     cells[r * nx + i..r * nx + i + w].fill(1);
                 }
-                let o = part(i, j, w, h);
-                plan.features.push(Feature { kind: f.kind.clone(), pos: [o.c.x, g.height(o.c.x, o.c.y), o.c.y], yaw_deg: f.yaw_deg, size: [o.half.x * 2.0, f.size[1], o.half.y * 2.0] });
+                sheets.push(part(i, j, w, h));
             }
         }
+        let park = super::open_ground::car_park(plan, &f, sheets, g);
+        plan.features.extend(park);
     }
 }
 
@@ -730,6 +766,9 @@ impl PlotIndex {
     }
 }
 
+/// How far behind the kerb the middle of a hydrant stands.
+const HYDRANT_KERB_M: f32 = 0.45;
+
 impl Gen<'_> {
     fn next_id(&self) -> usize {
         self.plan.buildings.iter().map(|b| b.id + 1).max().unwrap_or(0)
@@ -829,8 +868,13 @@ impl Gen<'_> {
         self.add_road(class, &raw, role)
     }
 
+    /// Whether a point is this place's own ground, `clear` metres inside it.
+    pub(super) fn own(&self, p: Vec2, clear: f32) -> bool {
+        self.taken.iter().all(|(c, r)| c.distance(p) >= r + clear)
+    }
+
     pub(super) fn route_road(&mut self, class: &str, a: Vec2, b: Vec2, role: &str, reuse: bool) -> Option<usize> {
-        let mut field = CostField::default();
+        let mut field = CostField { avoid: self.taken.to_vec(), ..Default::default() };
         for s in &self.plan.squares {
             field.avoid.push((Vec2::from(s.centre), s.size[0].max(s.size[1]) * 0.5));
         }
@@ -838,6 +882,9 @@ impl Gen<'_> {
             field.reuse = self.plan.roads.iter().map(|r| r.xz()).collect();
         }
         let raw = self.router().route(class, a, b, &field)?;
+        if !geom::resample(&raw, 10.0).iter().all(|p| self.own(*p, 0.0)) {
+            return None;
+        }
         self.add_road(class, &raw, role)
     }
 
@@ -1082,6 +1129,9 @@ impl Gen<'_> {
     }
 
     fn blocker(&self, o: &Obb, gap: f32, ignore_road: Option<usize>) -> Option<&'static str> {
+        if self.taken.iter().any(|(c, r)| o.distance(*c) < *r) {
+            return Some("neighbour");
+        }
         for r in &self.plan.roads {
             if Some(r.id) == ignore_road {
                 continue;
@@ -2329,10 +2379,32 @@ impl Gen<'_> {
             if spacing <= 0.0 {
                 return;
             }
-            let roads: Vec<_> = me.plan.roads.iter().filter(|r| (!only_art || r.class == art) && r.role != "path").map(|r| (r.id, r.xz(), r.width_m)).collect();
+            let roads: Vec<_> = me.plan.roads.iter().filter(|r| (!only_art || r.class == art) && r.role != "path").map(|r| (r.id, r.xz(), r.width_m, r.drawn_sidewalk())).collect();
+            // every road with the box round it: nothing stands in the lanes or on the pavement of another street
+            let all: Vec<(usize, Vec<Vec2>, f32, Vec2, Vec2)> = me
+                .plan
+                .roads
+                .iter()
+                .map(|r| {
+                    let l = r.xz();
+                    let reach = r.width_m * 0.5 + 0.3;
+                    let (lo, hi) = l.iter().fold((Vec2::MAX, Vec2::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+                    (r.id, l, reach, lo - reach, hi + reach)
+                })
+                .collect();
+            // (a hydrant on the pavement stays out of the rounded corner as well)
+            let round = if kind == "hydrant" { 3.0 } else { 0.0 };
+            let clear = |id: usize, q: Vec2| all.iter().all(|(k, l, reach, lo, hi)| *k == id || q.cmplt(*lo - round).any() || q.cmpgt(*hi + round).any() || geom::dist_point_poly(q, l).0 > *reach + round);
             let mut flip = 1.0;
-            for (id, pts, w) in roads {
+            for (id, pts, w, walk) in roads {
                 let len = geom::poly_len(&pts);
+                // hydrants stand on the pavement, just behind the kerb; the rest at its back
+                let off = if kind == "hydrant" && walk > 0.0 { w * 0.5 - walk + HYDRANT_KERB_M.min(walk * 0.5) } else { w * 0.5 + 0.6 };
+                let place = |t: f32, flip: f32| {
+                    let (p, tan) = geom::poly_at(&pts, t);
+                    let n = Vec2::new(-tan.y, tan.x) * flip;
+                    (p, n, p + n * off)
+                };
                 let mut t = spacing * 0.5;
                 while t < len {
                     let mut at = t;
@@ -2346,13 +2418,17 @@ impl Gen<'_> {
                         let near = [0.0f32, 8.0, -8.0, 16.0, -16.0, 24.0, -24.0, 32.0, -32.0].into_iter().map(|d| at + d).find(|t| free(*t));
                         at = near.unwrap_or(at);
                     }
-                    let (p, tan) = geom::poly_at(&pts, at);
+                    // in the mouth of another street: further along, or not at all
+                    let room = (0..=16).map(|k| at + if k % 2 == 0 { k as f32 } else { -(k as f32) - 1.0 }).find(|t| (0.0..=len).contains(t) && clear(id, place(*t, flip).2));
+                    let Some(at) = room else {
+                        flip = -flip;
+                        continue;
+                    };
+                    let (p, n, q) = place(at, flip);
                     if p.distance(centre) > radius * 1.05 {
                         continue;
                     }
-                    let n = Vec2::new(-tan.y, tan.x) * flip;
                     flip = -flip;
-                    let q = p + n * (w * 0.5 + 0.6);
                     let h = me.g.height(q.x, q.y);
                     if h < me.g.water_level() {
                         continue;

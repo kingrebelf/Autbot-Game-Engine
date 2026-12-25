@@ -12,6 +12,8 @@ use std::sync::Arc;
 type P2 = [f32; 2];
 
 struct Built {
+    /// where each place's building stands now, and what the place offers
+    stand: Vec<(P2, P2, f32, u16)>,
     sig: u64,
     net: WalkNet,
     fronts: Vec<P2>,
@@ -27,10 +29,37 @@ pub struct Town {
     checked: f64,
     by_front: HashMap<(i32, i32), usize>,
     routes: HashMap<[i32; 4], Arc<Path>>,
+    /// routes to be worked out on another thread, and those being worked out
+    asked: Vec<Ask>,
+    out: std::collections::HashSet<[i32; 4]>,
+    planned: Option<Receiver<Vec<([i32; 4], Path)>>>,
     /// how long the last build took (off the frame)
     pub built_ms: f32,
     /// the crossings belong to the engine's road network (so its signals apply)
     pub signals: bool,
+}
+
+/// A route to work out: its key, its ends, and the doors at them.
+type Ask = ([i32; 4], P2, P2, Option<P2>, Option<P2>);
+
+/// The walk from `from` to `to`, out of the first door and in at the last.
+fn walk(net: &WalkNet, (_, from, to, first, last): &Ask) -> Path {
+    let path = net.route(*from, *to);
+    if path.pts.len() < 2 || first.is_none() && last.is_none() {
+        return path;
+    }
+    let mut pts = path.pts.clone();
+    let shift = first.map_or(0.0, |d| super::genesis::d2(d, *from).sqrt());
+    if let Some(d) = first {
+        pts.insert(0, *d);
+    }
+    if let Some(d) = last {
+        pts.push(*d);
+    }
+    let crossings = path.crossings.iter().map(|c| crate::nav::walk::Cross { s0: c.s0 + shift, s1: c.s1 + shift, id: c.id }).collect();
+    let mut path = Path::new(pts);
+    path.crossings = crossings;
+    path
 }
 
 fn quant(p: P2) -> (i32, i32) {
@@ -69,21 +98,31 @@ impl Town {
                     st.town.job = None;
                     if b.fronts.len() == st.places.len() {
                         let old: Vec<P2> = st.places.iter().map(|p| p.front()).collect();
-                        for (p, f) in st.places.iter_mut().zip(&b.fronts) {
+                        for ((p, f), s) in st.places.iter_mut().zip(&b.fronts).zip(&b.stand) {
                             p.front = Some(*f);
+                            (p.centre, p.size, p.angle, p.mask) = *s;
                         }
-                        for r in st.residents.iter_mut() {
-                            super::sim::door_moved(r, &old, &st.places);
+                        {
+                            use rayon::prelude::*;
+                            let (residents, places) = (&mut st.residents, &st.places);
+                            crate::engine::frame_pool().install(|| {
+                                residents.par_iter_mut().with_min_len(4096).for_each(|r| {
+                                    super::sim::door_moved(r, &old, places);
+                                    r.walk = None;
+                                })
+                            });
                         }
                         st.town.by_front = st.places.iter().enumerate().map(|(i, p)| (quant(p.front()), i)).collect();
-                        st.town.net = Some(Arc::new(b.net));
+                        let was = (st.town.net.replace(Arc::new(b.net)), std::mem::take(&mut st.town.routes));
+                        // (tens of thousands of pieces to give back)
+                        crate::engine::side_pool().spawn(move || drop(was));
                         st.town.sig = b.sig;
                         st.town.built_ms = b.ms;
                         st.town.signals = !b.own_roads;
-                        st.town.routes.clear();
-                        for r in st.residents.iter_mut() {
-                            r.walk = None;
-                        }
+                        // (what is being worked out is for the old pavements)
+                        st.town.planned = None;
+                        st.town.asked.clear();
+                        st.town.out.clear();
                     }
                 }
                 Err(TryRecvError::Empty) => return,
@@ -102,54 +141,64 @@ impl Town {
         if e.population.town.net.is_some() && e.population.town.sig == sig {
             return;
         }
-        // the inputs, copied; the work happens on another thread
-        let sites = crate::architect::agent::stored_buildings(None);
-        let by: HashMap<(&str, usize), &crate::architect::settlement::Site> = sites.iter().map(|(p, s)| ((p.as_str(), s.id), s)).collect();
-        for p in e.population.places.iter_mut() {
-            p.mask = 0;
-            p.mask = p.offer_bits();
-            if let Some(s) = by.get(&(p.plan.as_str(), p.building)) {
-                p.centre = s.centre;
-                p.size = s.size;
-                p.angle = s.angle_deg.to_radians();
-            }
-        }
-        let mut solids: Vec<Solid> = sites.iter().filter(|(_, s)| !open_form(&s.form)).map(|(_, s)| Solid::new(s.centre, s.size, s.angle_deg.to_radians())).collect();
-        let plans: std::collections::BTreeSet<&String> = sites.iter().map(|(p, _)| p).collect();
+        // another thread reads the plans too: copying a city's buildings takes longer than a frame has
         let real = crate::roadnet::tools::with_network(e, |n| (n.roads_iter().next().is_some()).then(|| n.clone())).flatten();
         let own_roads = real.is_none();
-        let mut inputs = vec![];
-        let mut config = None;
-        for name in plans {
-            crate::architect::agent::with_plan(name, |plan| {
-                for f in &plan.features {
-                    let s = match f.kind.as_str() {
-                        "fountain" | "statue" | "market_stall" | "market_cross" | "well" | "fire_pit" => f.size,
-                        _ => continue,
-                    };
-                    solids.push(Solid::new([f.pos[0], f.pos[2]], [s[0].clamp(0.5, 12.0), s[2].clamp(0.5, 12.0)], f.yaw_deg.to_radians()));
-                }
-                if own_roads {
-                    let (r, _, c) = crate::roadnet::tools::from_settlement(plan, name);
-                    inputs.extend(r);
-                    config.get_or_insert_with(|| c.clone()).allow(&c);
-                }
-            });
-        }
-        let doors: Vec<_> = {
+        let mut places: Vec<Place> = {
             use rayon::prelude::*;
-            let ground = Engine::ground_fn(e);
-            sites.par_iter().filter(|(_, s)| !open_form(&s.form)).map(|(_, s)| crate::architect::draw::front_steps(s, &ground)).collect()
+            let l = &e.population.places;
+            crate::engine::frame_pool().install(|| l.par_iter().with_min_len(512).cloned().collect())
         };
-        let places = e.population.places.clone();
+        let ground = {
+            let b = e.frame_body;
+            let (data, site, stamps) = (e.cosmos.bodies[b].data.clone(), e.sites[b], e.body_stamps[b].clone());
+            move |x: f32, z: f32| data.height_dir(site.dir(x as f64, z as f64), &stamps)
+        };
         let (tx, rx) = std::sync::mpsc::channel();
         let work = move || {
+            crate::robust::step_back();
             let t = std::time::Instant::now();
+            let sites = crate::architect::agent::stored_buildings(None);
+            let by: HashMap<(&str, usize), &crate::architect::settlement::Site> = sites.iter().map(|(p, s)| ((p.as_str(), s.id), s)).collect();
+            for p in places.iter_mut() {
+                p.mask = 0;
+                p.mask = p.offer_bits();
+                if let Some(s) = by.get(&(p.plan.as_str(), p.building)) {
+                    p.centre = s.centre;
+                    p.size = s.size;
+                    p.angle = s.angle_deg.to_radians();
+                }
+            }
+            let mut solids: Vec<Solid> = sites.iter().filter(|(_, s)| !open_form(&s.form)).map(|(_, s)| Solid::new(s.centre, s.size, s.angle_deg.to_radians())).collect();
+            let plans: std::collections::BTreeSet<&String> = sites.iter().map(|(p, _)| p).collect();
+            let mut inputs = vec![];
+            let mut config = None;
+            for name in plans {
+                crate::architect::agent::with_plan(name, |plan| {
+                    for f in &plan.features {
+                        let s = match f.kind.as_str() {
+                            "fountain" | "statue" | "market_stall" | "market_cross" | "well" | "fire_pit" => f.size,
+                            _ => continue,
+                        };
+                        solids.push(Solid::new([f.pos[0], f.pos[2]], [s[0].clamp(0.5, 12.0), s[2].clamp(0.5, 12.0)], f.yaw_deg.to_radians()));
+                    }
+                    if own_roads {
+                        let (r, _, c) = crate::roadnet::tools::from_settlement(plan, name);
+                        inputs.extend(r);
+                        config.get_or_insert_with(|| c.clone()).allow(&c);
+                    }
+                });
+            }
+            let doors: Vec<_> = {
+                use rayon::prelude::*;
+                crate::engine::side_pool().install(|| sites.par_iter().filter(|(_, s)| !open_form(&s.form)).map(|(_, s)| crate::architect::draw::front_steps(s, &ground)).collect())
+            };
             let roads = real.or_else(|| (!inputs.is_empty()).then(|| RoadNetwork::from_inputs(&inputs, config.unwrap_or_default(), &|_, _| 0.0).0));
             let steps = doors.into_iter().flat_map(|s| s.boxes()).map(|(c, size, angle, top)| Step { at: Solid::new(c, size, angle), top }).collect();
             let net = WalkNet::build(roads.as_ref(), solids, steps);
             let fronts = places.iter().map(|p| front_of(&net, p)).collect();
-            let _ = tx.send(Built { sig, net, fronts, own_roads, ms: t.elapsed().as_secs_f32() * 1000.0 });
+            let stand = places.iter().map(|p| (p.centre, p.size, p.angle, p.mask)).collect();
+            let _ = tx.send(Built { stand, sig, net, fronts, own_roads, ms: t.elapsed().as_secs_f32() * 1000.0 });
         };
         if std::thread::Builder::new().name("pavements".into()).spawn(work).is_ok() {
             e.population.town.job = Some(rx);
@@ -176,34 +225,62 @@ impl Town {
     /// routes that had to be planned.
     pub fn route(&mut self, places: &[Place], from: P2, to: P2, fresh: &mut usize) -> Option<Arc<Path>> {
         let net = self.net.clone()?;
-        let (a, b) = (quant(from), quant(to));
-        let key = [a.0, a.1, b.0, b.1];
-        if let Some(p) = self.routes.get(&key) {
+        let ask = self.ask(places, from, to);
+        if let Some(p) = self.routes.get(&ask.0) {
             return Some(p.clone());
         }
         *fresh += 1;
-        let mut path = net.route(from, to);
-        let door = |p: P2| self.place_at(p).map(|i| places[i].door).filter(|d| super::genesis::d2(*d, p) < 16.0);
-        let (first, last) = (door(from), door(to));
-        if path.pts.len() >= 2 && (first.is_some() || last.is_some()) {
-            let mut pts = path.pts.clone();
-            let shift = first.map_or(0.0, |d| super::genesis::d2(d, from).sqrt());
-            if let Some(d) = first {
-                pts.insert(0, d);
-            }
-            if let Some(d) = last {
-                pts.push(d);
-            }
-            let crossings = path.crossings.iter().map(|c| crate::nav::walk::Cross { s0: c.s0 + shift, s1: c.s1 + shift, id: c.id }).collect();
-            path = Path::new(pts);
-            path.crossings = crossings;
+        let p = Arc::new(walk(&net, &ask));
+        self.keep(ask.0, p.clone());
+        Some(p)
+    }
+
+    /// The same if it is known; else it is worked out on another thread and known a moment later.
+    pub fn route_later(&mut self, places: &[Place], from: P2, to: P2) -> Option<Arc<Path>> {
+        let ask = self.ask(places, from, to);
+        if let Some(p) = self.routes.get(&ask.0) {
+            return Some(p.clone());
         }
-        if self.routes.len() > 2048 {
+        if self.asked.len() < 256 && !self.out.contains(&ask.0) {
+            self.asked.push(ask);
+        }
+        None
+    }
+
+    fn ask(&self, places: &[Place], from: P2, to: P2) -> Ask {
+        let (a, b) = (quant(from), quant(to));
+        let door = |p: P2| self.place_at(p).map(|i| places[i].door).filter(|d| super::genesis::d2(*d, p) < 16.0);
+        ([a.0, a.1, b.0, b.1], from, to, door(from), door(to))
+    }
+
+    fn keep(&mut self, key: [i32; 4], p: Arc<Path>) {
+        if self.routes.len() > 8192 {
             self.routes.clear();
         }
-        let p = Arc::new(path);
-        self.routes.insert(key, p.clone());
-        Some(p)
+        self.routes.insert(key, p);
+    }
+
+    /// Take the routes that have been worked out.
+    pub fn collect(&mut self) {
+        match self.planned.as_ref().map(|rx| rx.try_recv()) {
+            Some(Ok(l)) => l.into_iter().for_each(|(k, p)| self.keep(k, Arc::new(p))),
+            Some(Err(TryRecvError::Empty)) | None => return,
+            Some(Err(_)) => {}
+        }
+        self.planned = None;
+        self.out.clear();
+    }
+
+    /// Have the routes asked for worked out.
+    pub fn send(&mut self) {
+        let Some(net) = self.net.clone().filter(|_| self.planned.is_none() && !self.asked.is_empty()) else { return };
+        let list = std::mem::take(&mut self.asked);
+        self.out = list.iter().map(|a| a.0).collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.planned = Some(rx);
+        crate::engine::side_pool().spawn(move || {
+            let _ = tx.send(list.iter().map(|a| (a.0, walk(&net, a))).collect());
+        });
     }
 }
 

@@ -725,9 +725,10 @@ impl Forest {
         out
     }
 
-    /// Count the animals of each kind (`fauna::SPECIES` codes) within `radius` of `p` (body frame; for agents).
-    pub fn fauna_census(&self, p: DVec3, radius: f32) -> [u32; crate::fauna::CODES] {
-        let mut out = [0u32; crate::fauna::CODES];
+    /// Count the animals of each kind (`fauna::SPECIES` codes) within `radius` of `p` (body frame; for agents), with
+    /// where the nearest of each stands.
+    pub fn fauna_census(&self, p: DVec3, radius: f32) -> [(u32, DVec3); crate::fauna::CODES] {
+        let mut out = [(0u32, DVec3::INFINITY); crate::fauna::CODES];
         for layer in &self.layers {
             let reach = radius as f64 + layer.tile_arc;
             for (key, (_, geo)) in layer.resident.iter() {
@@ -739,7 +740,12 @@ impl Forest {
                 for inst in tile.iter() {
                     let ip = Vec3::from(inst.pos);
                     if let Some(sp) = crate::fauna::kind_of(inst).filter(|_| Vec2::new(ip.x - lp.x, ip.z - lp.z).length() <= radius) {
-                        out[sp as usize] += 1;
+                        let o = &mut out[sp as usize];
+                        o.0 += 1;
+                        let at = geo.origin + geo.frame * ip.as_dvec3();
+                        if at.distance_squared(p) < o.1.distance_squared(p) {
+                            o.1 = at;
+                        }
                     }
                 }
             }
@@ -931,7 +937,9 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             // (a slope of sand is a dune face, not talus: no stones gather on it)
             let no_sand = 1.0 - bsamp.as_ref().map(|b| procgen::smoothstep(0.6, 0.9, b.sand)).unwrap_or(0.0);
             let damp_air = 1.0 - procgen::smoothstep(0.2, 0.6, arid);
-            let dens = body.forest_density_wl(p, up, h, slope, bsamp.as_ref(), wlv);
+            // (in a glade someone made the trees are gone; the woods come back over its ragged edge)
+            let glade = procgen::glade(p, stamps);
+            let dens = body.forest_density_wl(p, up, h, slope, bsamp.as_ref(), wlv) * glade.map_or(1.0, |t| procgen::smoothstep(0.92, 1.45, t));
             // how closed the woods of the biomes here are, and how often a lone tree or shrub stands outside them
             let (stand_k, open) = match (&clim, &zw) {
                 (Some((c, _)), Some((z, w))) => c.stand(*z, w),
@@ -968,7 +976,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             if h < wlv + 0.5 && az_mangrove < 0.5 && !(key.layer == 1 && reed > 0.3) {
                 continue;
             }
-            if procgen::cleared(p, stamps) {
+            if procgen::cleared(p, stamps) || key.layer == 0 && glade.is_some_and(|t| t < 1.0) {
                 continue;
             }
             let local = |sink: f32| (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
@@ -1296,8 +1304,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     // every biome lists its undergrowth, see `vegetation` in biomes.rs)
                     (if arid > 0.4 { ARCH_DRYSTONE } else if frost { ARCH_FROSTBLOCK } else { ARCH_ROCK }, (0.010 + 0.07 * talus * no_sand + 0.05 * rocky + 0.03 * stones) * rests, 0.26, 0.5, 2.2),
                     (ARCH_FERN, if steep { 0.0 } else { (forest * (0.06 + 0.46 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 + forest * rim0 * 0.22) * cw("fern").min(2.2) }, 0.03, 0.7, 1.5),
-                    (ARCH_BUSH, if steep { 0.0 } else { (forest * (0.015 + 0.05 * (1.0 - thick)) + edge * 0.24 + gap_light * 0.10 + (1.0 - forest) * (0.006 + 0.05 * scrub)) * thicket * cw("bush") }, 0.05, 0.6, 1.4),
-                    (ARCH_SAPLING, if steep { 0.0 } else { (forest * (0.03 + 0.05 * thick) + edge * 0.06 + gap_light * 0.16) * cw("sapling") }, 0.0, 0.5, 1.4),
+                    (ARCH_BUSH, if steep { 0.0 } else { (forest * (0.035 + 0.07 * (1.0 - thick)) + edge * 0.24 + gap_light * 0.10 + (1.0 - forest) * (0.006 + 0.05 * scrub)) * thicket * cw("bush") }, 0.05, 0.6, 1.4),
+                    (ARCH_SAPLING, if steep { 0.0 } else { (forest * (0.055 + 0.06 * thick) + edge * 0.06 + gap_light * 0.18) * cw("sapling") }, 0.0, 0.5, 1.4),
                     (ARCH_TWIGS, if steep { 0.0 } else { forest * 0.07 * cw("twigs") }, 0.0, 0.7, 1.6),
                     (ARCH_HERB, if steep { 0.0 } else { (forest * broad * 0.17 + gap_light * 0.14 + (1.0 - forest) * 0.05 + forest * rim0 * 0.12) * green * cw("herb").min(2.0) }, 0.0, 0.7, 1.5),
                     (ARCH_FLOWER, if steep { 0.0 } else { (forest * broad * flower_patch * 0.30 + (1.0 - forest) * flower_patch * 0.06) * cw("flower") }, 0.0, 0.8, 1.3),
@@ -1313,6 +1321,22 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     (ARCH_SAGEBRUSH, if dry_open { (1.0 - forest) * (0.012 + 0.07 * fern_patch) * cw("sagebrush").min(3.0) } else { 0.0 }, 0.02, 0.7, 1.4),
                     (ARCH_BUNCHGRASS, if dry_open { (1.0 - forest) * (0.03 + 0.10 * grass_patch) * cw("bunchgrass").min(3.0) } else { 0.0 }, 0.0, 0.7, 1.5),
                 ];
+                // a glade: open meadow in the middle, tall grass and flowers towards the edge, then bramble, bushes and
+                // young trees in front of the first trunks
+                if let Some(t) = glade.filter(|_| !steep) {
+                    let mantle = procgen::smoothstep(0.52, 0.88, t) * (1.0 - procgen::smoothstep(1.1, 1.45, t));
+                    let inside = procgen::smoothstep(0.10, 0.22, t);
+                    for e in table.iter_mut() {
+                        match e.0 {
+                            ARCH_BUSH => e.1 = e.1 * inside + mantle * (0.05 + 0.16 * thicket),
+                            ARCH_SAPLING => e.1 = e.1 * inside + mantle * 0.10,
+                            ARCH_TALLGRASS => e.1 += (0.10 + 0.24 * mantle) * green * inside,
+                            ARCH_FLOWER | ARCH_FLOWER2 => e.1 = e.1 * 1.6 + 0.03 * inside * green,
+                            ARCH_FERN => e.1 += mantle * 0.08 * fern_patch,
+                            _ => {}
+                        }
+                    }
+                }
                 // (in a delta's shallows only the reeds)
                 if h < wlv + 0.5 {
                     for e in table.iter_mut().filter(|e| e.0 != ARCH_TALLGRASS) {
@@ -1690,7 +1714,7 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
     let nl = (inv * nrm.as_dvec3()).as_vec3();
     let tilt_n = Vec2::new(nl.x, nl.z) / nl.y.max(0.3);
     let dens = body.forest_density_wl(p, up, h, slope, body.biome_at(p, up, h, slope).as_ref(), wlv);
-    if procgen::cleared(p, stamps) {
+    if procgen::cleared(p, stamps) || procgen::glade(p, stamps).is_some_and(|t| t < 1.0) {
         return None;
     }
     let local = |sink: f32| (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
@@ -2087,6 +2111,60 @@ mod scan_tests {
             last = Some(cam);
         }
         assert!(new > 500 && all > new * 3, "{new} {all}");
+    }
+
+    /// A made glade has no trees, but it is no lawn: plants grow in it, more of them in its rim than in its middle, and
+    /// its edge is no circle.
+    #[test]
+    fn a_glade_is_wild_and_ragged() {
+        let cosmos = crate::universe::Cosmos::build(crate::universe::Universe::default_system(42, 320_000.0), 42, 40.0).unwrap();
+        let data = &cosmos.bodies[cosmos.home].data;
+        let bare = Stamps::default();
+        let site = (0..400)
+            .map(|i| crate::universe::Site::new(cosmos.home, data.radius, (i % 20) as f64 * 5.0 - 50.0, (i / 20) as f64 * 17.0))
+            .find(|s| {
+                let ok = |x: f64, z: f64| {
+                    let (dir, p) = (s.dir(x, z), WPos::from_d(s.dir(x, z) * data.radius));
+                    let h = data.height_dir(dir, &bare);
+                    let slope = 1.0 - data.normal_dir(dir, &bare, 1.0).dot(dir.as_vec3());
+                    h > 60.0 && slope < 0.08 && data.forest_density(p, dir.as_vec3(), h, slope) > 0.6
+                };
+                ok(0.0, 0.0) && ok(80.0, 0.0) && ok(-80.0, 0.0) && ok(0.0, 80.0) && ok(0.0, -80.0)
+            })
+            .expect("level woods somewhere");
+        let r = 70.0f32;
+        let centre = site.dir(0.0, 0.0) * data.radius;
+        let stamps = Arc::new(Stamps::new(vec![crate::procgen::Stamp { road: None, center: WPos::from_d(centre), radius: r, height: 0.0, kind: procgen::GLADE, falloff: r * 0.65 }]));
+        let mut f = Forest::new(400.0, 120.0, data.radius, &[]);
+        while f.update(centre, data, &stamps, 64).len() + f.pending_count() > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        // (plants by how far out they stand; trees by layer 0)
+        let (mut trees, mut far_in, mut middle, mut rim) = (0, f32::MAX, 0, 0);
+        let mut nearest = [f32::MAX; 12];
+        for (k, v) in &f.data {
+            let geo = f.geo_of(*k);
+            for i in v.iter() {
+                let p = geo.origin + geo.frame * Vec3::from(i.pos).as_dvec3();
+                let local = site.to_local(p);
+                let d = Vec2::new(local.x as f32, local.z as f32).length();
+                if k.layer == 0 {
+                    trees += 1;
+                    far_in = far_in.min(d);
+                    let a = ((local.z.atan2(local.x) / std::f64::consts::TAU + 1.0).fract() * 12.0) as usize % 12;
+                    nearest[a] = nearest[a].min(d);
+                } else if k.layer == 1 {
+                    middle += (d < 0.5 * r) as u32;
+                    rim += (d > 0.75 * r && d < 1.05 * r) as u32;
+                }
+            }
+        }
+        assert!(trees > 100 && far_in > 0.5 * r, "{trees} trees, the nearest {far_in} m from the middle");
+        let area = |a: f32, b: f32| (b * b - a * a) * std::f32::consts::PI;
+        let (m, e) = (middle as f32 / area(0.0, 0.5 * r), rim as f32 / area(0.75 * r, 1.05 * r));
+        assert!(m > 0.02 && e > 1.2 * m, "{m} plants a square metre in the middle, {e} in the rim");
+        let near = |f: fn(f32, f32) -> f32, z: f32| nearest.iter().fold(z, |a, b| f(a, *b));
+        assert!(near(f32::max, 0.0) - near(f32::min, f32::MAX) > 0.15 * r, "the edge is a circle: {nearest:?}");
     }
 
     /// After a terrain edit every tile holds what grows on the new ground, only those near it were grown again, and

@@ -169,6 +169,7 @@ fn default_body(e: &mut Engine) {
         DefaultBody::NotYet => {
             let (tx, rx) = std::sync::mpsc::channel();
             let make = move || {
+                crate::robust::step_back();
                 let made = crate::charstudio::model_path(DEFAULT_BODY).and_then(|path| {
                     let m = crate::anim::load(&path).map_err(|e| e.to_string())?;
                     // (the clips a player uses at once are fitted here too, not in the first frames)
@@ -703,9 +704,12 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     };
     let tint = e.character.cfg.color;
     let pieces = if e.character.pose.len() == mannequin::NODES { mannequin::pieces_pose(root, &e.character.pose) } else { e.character.mannequin.pieces(root) };
-    for (shape, m, col) in pieces {
+    for (i, (shape, m, col)) in pieces.into_iter().enumerate() {
         let Some(&mesh) = e.renderer.ent_meshes.get(mannequin::mesh_name(shape)) else { continue };
         ents.push(EntityDraw { mesh, gpu: EntGpu { model: m.to_cols_array_2d(), color: [col[0] * tint[0], col[1] * tint[1], col[2] * tint[2], 1.0], params: [0.0; 4], shade: [0.0; 4] } });
+        if let Some(d) = ents.last() {
+            e.movers.track(crate::movers::Key::Player(i as u32), d, b2r, center);
+        }
     }
 }
 

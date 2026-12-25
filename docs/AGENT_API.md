@@ -149,13 +149,13 @@ Three older names still work: `describe` (for `describe_engine`), `teleport` (`s
 | [`query_terrain`](tools-reference.md#query_terrain) | Height, slope, forest density and biome at one point {x,z} or many {points: [[x,z],...]}. |
 | [`raycast`](tools-reference.md#raycast) | Cast a ray and report the first thing it hits: terrain, water or an entity. Default: from the camera, in the view direction. |
 | [`find_sites`](tools-reference.md#find_sites) | Find building sites: flat, dry ground near a point, sorted flattest first. |
-| [`census`](tools-reference.md#census) | Count streamed vegetation by species around x,z within radius. Only tiles that are loaded are counted. |
+| [`census`](tools-reference.md#census) | Count streamed vegetation and animals by species around x,z within radius, and say where the nearest animal of each kind stands. Only tiles that are loaded are counted. |
 
 ### Terrain
 
 | Tool | What it does |
 | --- | --- |
-| [`edit_terrain`](tools-reference.md#edit_terrain) | Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only. Up to 262,144 edits; a height query only visits the edits near the point, so thousands (a flatten per plot, a string along each road) cost about what a few do. |
+| [`edit_terrain`](tools-reference.md#edit_terrain) | Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only (it becomes lawn). glade: a wild clearing in the woods: no trees, but meadow, flowers and a ragged edge of bushes and young trees. Up to 262,144 edits; a height query only visits the edits near the point, so thousands (a flatten per plot, a string along each road) cost about what a few do. |
 | [`undo_terrain`](tools-reference.md#undo_terrain) | Remove the most recent terrain edit. |
 
 ### Entities

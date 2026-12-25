@@ -76,6 +76,8 @@ pub struct Kb {
     pub treads: Vec<Tread>,
     /// Its blank sign boards (see `sign_spots`).
     pub signs: Vec<super::signs::SignSpot>,
+    /// the building's name is written on it already
+    pub named: bool,
     win: u32,
 }
 
@@ -108,7 +110,7 @@ pub fn srgb(c: [f32; 3]) -> Vec3 {
 
 impl Default for Kb {
     fn default() -> Self {
-        Kb { m: Mesh::default(), treads: vec![], signs: vec![], win: 1 }
+        Kb { m: Mesh::default(), treads: vec![], signs: vec![], named: false, win: 1 }
     }
 }
 
@@ -174,6 +176,114 @@ impl Kb {
         let p = |u: f32, v: f32| o + t * u + up * v;
         let q = |u: f32, v: f32| [uv0.x + u, uv0.y + v];
         self.quad_uv([p(u0, v0), p(u1, v0), p(u1, v1), p(u0, v1)], [q(u0, v0), q(u1, v0), q(u1, v1), q(u0, v1)], n, m, [ao[0], ao[0], ao[1], ao[1]]);
+    }
+
+    /// A clipped hedge along a line on the ground: `h` high, `w` to each side, swelling and sinking by `rough` metres
+    /// as grown and trimmed things do, its shoulders rounded, with single leaves standing out of it so that it has no
+    /// edges. (M_HEDGE layer 1 is one such leaf.) A field's long boundary is made more plainly than a garden's;
+    /// `fine` 1 is the garden's, less for one among many other things.
+    #[allow(clippy::too_many_arguments)]
+    pub fn hedge(&mut self, line: &[Vec3], h: f32, w: f32, rough: f32, fine: f32, m: &Mat, r: &mut R) {
+        // the cross-section from one foot over the top to the other: (across, up), shares of w and h
+        const RING: [(f32, f32); 10] = [(0.86, -0.25), (0.96, 0.18), (1.0, 0.48), (0.97, 0.78), (0.80, 0.95), (0.30, 1.0), (-0.30, 1.0), (-0.80, 0.95), (-1.0, 0.60), (-0.88, -0.25)];
+        let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
+        let len: f32 = line.windows(2).map(|p| flat(p[1] - p[0]).length()).sum();
+        if line.len() < 2 || len < 0.3 {
+            return;
+        }
+        // points along it (where it stands, which way it runs, how far along); the two ends are drawn in to a rounded face
+        let step = 0.32 * (len / 40.0).max(1.0 / fine).clamp(1.0, 2.5);
+        let mut at: Vec<(Vec3, Vec3, f32, f32)> = vec![];
+        let mut x0 = 0.0;
+        for (k, p) in line.windows(2).enumerate() {
+            let d = flat(p[1] - p[0]);
+            let l = d.length();
+            if l < 0.02 {
+                continue;
+            }
+            let t = d / l;
+            if at.is_empty() {
+                at.push((p[0] - t * w * 0.45, t, -w * 0.45, 0.62));
+            }
+            let n = (l / step).ceil() as usize;
+            for q in (at.len() > 1) as usize..=n {
+                // (a corner is mitred: its row stands halfway between the two directions)
+                let next = line.get(k + 2).map(|z| flat(*z - p[1]).normalize_or(t)).unwrap_or(t);
+                let t = if q == n { (t + next).normalize_or(t) } else { t };
+                at.push((p[0].lerp(p[1], q as f32 / n as f32), t, x0 + l * q as f32 / n as f32, 1.0));
+            }
+            x0 += l;
+        }
+        let Some(&(last, t, x, _)) = at.last() else { return };
+        at.push((last + t * w * 0.45, t, x + w * 0.45, 0.62));
+        let n = at.len() - 3;
+        // (the lumps belong to the place, so two runs that meet have the same)
+        let lump = |p: Vec3| ((p.x * 3.1 + p.y * 2.3).sin() * (p.z * 2.7 - p.y * 1.9).cos() + 0.6 * (p.x * 7.3 - p.z * 6.1 + p.y * 5.0).sin()) * 0.62;
+        let rows: Vec<[Vec3; 10]> = at
+            .iter()
+            .map(|&(g, t, x, pull)| {
+                let side = Vec3::Y.cross(t);
+                // (nobody holds the shears quite level: the top rises and falls by a hand's breadth over some metres)
+                let h = h * (1.0 + 0.05 * (x * 0.55 + g.x * 0.3).sin() + 0.03 * (x * 1.7).sin());
+                std::array::from_fn(|k| {
+                    let (u, v) = RING[k];
+                    let p = g + side * (u * w * pull) + Vec3::Y * (v * h * if v > 0.5 { 0.9 + 0.1 * pull } else { 1.0 });
+                    p + (side * u + Vec3::Y * (v - 0.3).max(0.0)) * lump(p) * rough
+                })
+            })
+            .collect();
+        let (t0, t1) = (at[0].1, t);
+        let c = |q: usize| rows[q].iter().fold(Vec3::ZERO, |s, p| s + *p) / 10.0;
+        let normal = |q: usize, k: usize| {
+            let along = rows[(q + 1).min(n + 2)][k] - rows[q.saturating_sub(1)][k];
+            let round = rows[q][(k + 1).min(9)] - rows[q][k.saturating_sub(1)];
+            let v = along.cross(round).normalize_or(Vec3::Y);
+            let v = if v.dot(rows[q][k] - c(q)) < 0.0 { -v } else { v };
+            (v + if q == 0 { -t0 } else if q == n + 2 { t1 } else { Vec3::ZERO }).normalize_or(Vec3::Y)
+        };
+        let mut girth = [0.0f32; 10];
+        for k in 1..10 {
+            girth[k] = girth[k - 1] + Vec2::new((RING[k].0 - RING[k - 1].0) * w, (RING[k].1 - RING[k - 1].1) * h).length();
+        }
+        let ids: Vec<[u32; 10]> = (0..=n + 2)
+            .map(|q| {
+                let x = at[q].2;
+                // (its foot stands in its own shade)
+                std::array::from_fn(|k| self.v(rows[q][k], normal(q, k), [x, girth[k]], m, if RING[k].1 < 0.0 { 0.35 } else if RING[k].1 < 0.3 { 0.72 } else { 1.0 }))
+            })
+            .collect();
+        for q in 0..n + 2 {
+            for k in 0..9 {
+                let (i0, i1, i2, i3) = (ids[q][k], ids[q + 1][k], ids[q + 1][k + 1], ids[q][k + 1]);
+                let face = (rows[q + 1][k] - rows[q][k]).cross(rows[q][k + 1] - rows[q][k]);
+                if face.dot(normal(q, k)) >= 0.0 { self.m.quad(i0, i1, i2, i3) } else { self.m.quad(i0, i3, i2, i1) }
+            }
+        }
+        for (q, out) in [(0, -t0), (n + 2, t1)] {
+            for k in 1..9 {
+                self.tri_uv([rows[q][0], rows[q][k], rows[q][k + 1]], [[0.0, 0.0], [RING[k].0 * w, RING[k].1 * h], [RING[k + 1].0 * w, RING[k + 1].1 * h]], out, m);
+            }
+        }
+        // the leaves the shears missed
+        let one = Mat { layer: 1, ..*m };
+        for _ in 0..(len * (h + w) * 34.0 * fine * (50.0 / len).min(1.0)) as usize {
+            let (q, k) = ((r.range(0.0, (n + 2) as f32) as usize).min(n + 1), (r.range(1.0, 8.0) as usize).min(7));
+            let (fu, fv) = (r.range(0.0, 1.0), r.range(0.0, 1.0));
+            let p = rows[q][k].lerp(rows[q + 1][k], fu).lerp(rows[q][k + 1].lerp(rows[q + 1][k + 1], fu), fv);
+            let nn = normal(q, k).lerp(normal(q, k + 1), fv).normalize_or(Vec3::Y);
+            let dir = (nn * 0.9 + Vec3::new(r.range(-0.8, 0.8), r.range(-0.2, 0.9), r.range(-0.8, 0.8))).normalize_or(nn);
+            let l = r.range(0.026, 0.050);
+            let across = dir.cross(Vec3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(-1.0, 1.0))).normalize_or(t0) * l * 0.30;
+            let face = across.cross(dir).normalize_or(nn);
+            let face = if face.dot(nn) < 0.0 { -face } else { face };
+            let tone = r.range(0.0, 1.0);
+            let base = p - dir * 0.008;
+            // (one leaf seen from either side, lit as the hedge round it is)
+            let nn = (nn + face * 0.6).normalize_or(nn);
+            let id = [(base, 0.0, 0.6), (base + dir * l * 0.45 + across, 0.5, 1.0), (base + dir * l, 1.0, 1.0), (base + dir * l * 0.45 - across, 0.5, 1.0)].map(|(p, v, ao)| self.v(p, nn, [tone, v], &one, ao));
+            self.m.quad(id[0], id[1], id[2], id[3]);
+            self.m.quad(id[0], id[3], id[2], id[1]);
+        }
     }
 
     /// An oriented box: centre, three unit axes and half sizes. Faces get planar uvs in metres.
@@ -289,6 +399,10 @@ pub struct KitSpec {
     pub params: Vec<(String, f32)>,
     /// how far the ground in front of the door is below the ground floor (steps lead down to it)
     pub door_drop: f32,
+    /// where the levelled ground round a detached house lies, from its ground floor (0 = not known): a strip of gravel
+    /// or bare soil runs along the walls there
+    #[serde(skip_serializing_if = "is_zero")]
+    pub ground: f32,
     /// The name on its front, the colour of the letters and the year they were put up.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub sign: String,
@@ -324,7 +438,7 @@ impl KitSpec {
 
 #[path = "kit_building.rs"]
 mod kit_building;
-pub use kit_building::{Tread, approach, building, far_tower, garages, gate_head, sign_spots};
+pub use kit_building::{Tread, approach, building, FAR_PUNCHED, FAR_RIBBON, far_tower, far_windows, garages, gate_head, sign_spots};
 use kit_building::{R, ao_at, crenels, roof_plane};
 
 // ------------------------------------------------------------------ roads
@@ -363,14 +477,33 @@ pub fn road_material(surface: &str, region: &str) -> Mat {
     match surface {
         // (the tint flag asks the shader for a double yellow line between the two directions)
         "asphalt" | "permeable" => Mat { tint: yellow_centre(region), ..Mat::new(M_ASPHALT, [0.2, 0.2, 0.21]) },
-        "cobbles" | "setts" => Mat::new(M_COBBLE, [0.42, 0.4, 0.38]),
+        "cobbles" => Mat::new(M_COBBLE, [0.44, 0.42, 0.39]).layer(1), // rounded, from the river
+        "setts" => Mat::new(M_COBBLE, [0.42, 0.4, 0.38]),
         "stone_paving" | "paving" => Mat::new(M_PAVING, [0.55, 0.52, 0.47]),
         "composite" => Mat::new(M_CONCRETE, [0.56, 0.56, 0.57]),
-        "concrete" => Mat::new(M_CONCRETE, [0.52, 0.52, 0.5]),
+        // cast in six-metre bays
+        "concrete" => Mat::new(M_PAVING, [0.55, 0.545, 0.52]).layer(2),
         "gravel" => Mat::new(M_DIRT, [0.5, 0.47, 0.42]).layer(1),
         "grass" => Mat::new(M_GRASS, [0.3, 0.42, 0.2]),
         c if c.starts_with("crop:") => Mat::new(M_CROP, [1.0; 3]).layer(c[5..].parse().unwrap_or(0)),
         _ => Mat::new(M_DIRT, if region == "middle_east" || region == "sub_saharan_africa" { [0.62, 0.5, 0.36] } else { [0.47, 0.4, 0.31] }),
+    }
+}
+
+/// What a town's pavements are laid with: concrete cast in squares in the Americas and Oceania, blocks or flags elsewhere,
+/// one kind to a street.
+pub fn pavement_material(region: &str, seed: u64) -> Mat {
+    let pick = crate::noise::hashf(seed as i32, (seed >> 32) as i32, 251);
+    let cast = Mat::new(M_PAVING, [0.58, 0.57, 0.55]).layer(1);
+    let blocks = |c| Mat::new(M_PAVING, c).layer(1 | 4);
+    let flags = |c| Mat::new(M_PAVING, c).layer(1 | 8);
+    match region {
+        "east_asia" | "south_asia" if pick < 0.7 => blocks(if pick < 0.35 { [0.55, 0.53, 0.5] } else { [0.56, 0.46, 0.41] }),
+        "western_europe" if pick < 0.65 => flags([0.56, 0.555, 0.535]),
+        "western_europe" if pick < 0.9 => blocks([0.53, 0.5, 0.47]),
+        "mediterranean" if pick < 0.75 => flags([0.62, 0.59, 0.53]),
+        "middle_east" if pick < 0.6 => blocks([0.62, 0.55, 0.46]),
+        _ => cast,
     }
 }
 
@@ -393,8 +526,8 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     let main = road_material(&s.surface, region);
     let hw = s.width * 0.5;
     let inner = hw - s.sidewalk;
-    let walk = Mat::new(M_PAVING, [0.58, 0.57, 0.55]).layer(1);
-    let curb = Mat::new(M_CURB, [0.62, 0.62, 0.6]);
+    let walk = pavement_material(region, s.seed);
+    let curb = Mat::new(M_CURB, if walk.layer == 1 { [0.62, 0.62, 0.6] } else { [0.56, 0.555, 0.55] });
     let wall = Mat::new(M_CONCRETE, [0.5, 0.49, 0.46]);
     let verge = if main.id == M_DIRT { Mat { layer: main.layer | 2, ..main } } else { Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(if s.sidewalk > 0.2 { 6 } else { 2 }) };
     let origin = Vec3::from(s.origin);
@@ -402,6 +535,9 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     // eight for half-width in eighths of a metre. A byte alone wrapped on roads 16 m across.
     let mm = if main.id == M_ASPHALT {
         Mat { layer: s.lanes.min(15) | (((inner * 8.0).round().clamp(0.0, 255.0) as u32) << 4), ..main }
+    } else if main.id == M_DIRT && s.offsets.last().is_some_and(|o| *o < hw) {
+        // a square or a yard, not a road (its width reaches past its last column): no ruts
+        Mat { layer: main.layer | 4, ..main }
     } else {
         main
     };
@@ -452,6 +588,7 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
             } else {
                 mm
             };
+            let first = k.m.vertices.len();
             // the cross product of the diagonals: robust for quads that are not quite flat
             let n = (p[2] - p[0]).cross(p[3] - p[1]).normalize_or(Vec3::Y);
             let n = if n.y < 0.0 { -n } else { n };
@@ -486,6 +623,13 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
                 k.quad_uv_cols(p, uv, n, &m, e.map(|r| Vec3::new(r, g, 0.0)));
             } else {
                 k.quad_uv(p, uv, n, &m, [1.0; 4]);
+            }
+            if m.id == M_ASPHALT {
+                // what the shader is told in the alpha: a yellow centre (1), a kerb along both edges (2), in thirds
+                let kind = m.tint as u32 + if s.sidewalk > 0.2 && !junction { 2 } else { 0 };
+                for v in &mut k.m.vertices[first..] {
+                    v.color = v.color & 0x00ff_ffff | (kind * 85) << 24;
+                }
             }
         }
     }
@@ -676,12 +820,8 @@ pub fn prop_m(s: &PropSpec) -> (Mesh, Vec3, f32) {
             (k.m, Vec3::new(1.0, 1.5, 1.6), 0.75)
         }
         "hydrant" => {
-            let red = Mat::new(M_PAINT, [0.7, 0.08, 0.05]);
-            k.prism(Vec3::ZERO, 0.12, 0.0, 0.62, 10, &red, false);
-            k.prism(Vec3::ZERO, 0.14, 0.62, 0.68, 10, &red, false);
-            k.cone(Vec3::ZERO, 0.14, 0.68, 0.82, 10, &red, 0.0);
-            k.beam(Vec3::new(-0.2, 0.45, 0.0), Vec3::new(0.2, 0.45, 0.0), Vec3::Z, 0.09, 0.09, &red);
-            (k.m, Vec3::new(0.45, 0.85, 0.3), 0.42)
+            super::hydrant::hydrant(&mut k, s.seed);
+            (k.m, super::hydrant::SIZE, super::hydrant::SIZE.y * 0.5)
         }
         "bus_stop" => {
             let frame = Mat::new(M_METAL, [0.3, 0.32, 0.34]);
@@ -799,6 +939,11 @@ pub fn fence(s: &FenceSpec) -> Mesh {
     let wood = Mat::new(M_WOOD, [0.4, 0.33, 0.25]);
     let pts: Vec<Vec3> = s.posts.iter().map(|p| Vec3::from(*p)).collect();
     let mut r = R(s.seed | 1);
+    if matches!(s.kind.as_str(), "hedge" | "low_hedge") {
+        let (h, w, rough, col) = if s.kind == "hedge" { (1.5 + r.range(-0.15, 0.2), 0.5 + r.range(0.0, 0.15), 0.09, [0.165, 0.24, 0.11]) } else { (0.6 + r.range(-0.08, 0.1), 0.30 + r.range(0.0, 0.08), 0.04, [0.165, 0.24, 0.115]) };
+        k.hedge(&pts, h, w, rough, 1.0, &Mat::new(M_HEDGE, col), &mut r);
+        return k.m;
+    }
     for (i, w) in pts.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
         let d = b - a;
@@ -820,13 +965,49 @@ pub fn fence(s: &FenceSpec) -> Mesh {
                 k.obox(c + upn * (h * 0.5 - 0.25), [along, upn, nn], Vec3::new((b - a).length() * 0.5 + 0.15, h * 0.5 + 0.25, 0.3), &m);
                 k.obox(c + upn * (h + 0.05), [along, upn, nn], Vec3::new((b - a).length() * 0.5 + 0.15, 0.1, 0.33), &Mat::new(M_RUBBLE, [0.52, 0.5, 0.46]));
             }
-            "hedge" => {
-                let h = 1.5 + r.range(-0.15, 0.2);
-                let m = Mat::new(M_HEDGE, [0.2, 0.3, 0.12]);
-                let along = (b - a).normalize();
-                let nn = along.cross(Vec3::Y).normalize();
-                let upn = nn.cross(along).normalize();
-                k.obox((a + b) * 0.5 + upn * (h * 0.5 - 0.3), [along, upn, nn], Vec3::new((b - a).length() * 0.5 + 0.4, h * 0.5 + 0.3, 0.55 + r.range(0.0, 0.15)), &m);
+            // what a planted tree stands in: the first post is the tree's foot, the others points on the ground round
+            // it, evenly from +x towards +z (yards.rs tree_foot)
+            "tree_pit" | "tree_pit_staked" | "mulch" | "mulch_staked" => {
+                if i > 0 {
+                    break;
+                }
+                let paved = s.kind.starts_with("tree_pit");
+                let round = &pts[1..];
+                let land = |q: usize, n: usize| {
+                    let x = q as f32 / n as f32 * round.len() as f32;
+                    let (k, f) = (x as usize, x.fract());
+                    let y = |k: usize| round[k % round.len()].y - a.y;
+                    y(k) + (y(k + 1) - y(k)) * f
+                };
+                let rim = len * r.range(0.92, 1.12);
+                let n = 20;
+                let soil = Mat { layer: 8, ..Mat::new(M_DIRT, if paved { [0.21, 0.175, 0.14] } else { [0.25, 0.185, 0.135] }) };
+                let dir = |q: usize| Vec3::new((q as f32 / n as f32 * std::f32::consts::TAU).cos(), 0.0, (q as f32 / n as f32 * std::f32::consts::TAU).sin());
+                // soil drawn up a little to the trunk, its edge ragged where it is not kerbed
+                let edge: Vec<f32> = (0..n).map(|_| if paved { rim } else { rim * r.range(0.86, 1.14) }).collect();
+                let top = if paved { 0.075 } else { 0.05 };
+                for q in 0..n {
+                    let w = (q + 1) % n;
+                    let ring = |q: usize, f: f32, y: f32| a + dir(q) * edge[q] * f + Vec3::Y * (y + land(q, n) * f);
+                    for (f0, y0, f1, y1) in [(0.0, top + 0.07, 0.5, top + 0.045), (0.5, top + 0.045, 1.0, if paved { top } else { 0.015 }), (1.0, 0.015, 1.12, -0.16)].into_iter().take(if paved { 2 } else { 3 }) {
+                        let p = [ring(q, f0, y0), ring(w, f0, y0), ring(w, f1, y1), ring(q, f1, y1)];
+                        k.quad_uv(p, p.map(|v| [v.x, v.z]), Vec3::Y, &soil, [if f0 == 0.0 { 0.55 } else { 0.85 }, if f0 == 0.0 { 0.55 } else { 0.85 }, 0.85, 0.85]);
+                    }
+                    if paved {
+                        // a kerb of granite setts
+                        let c = a + (dir(q) + dir(w)).normalize() * rim * 1.03 + Vec3::Y * (land(q, n) + 0.045 + r.range(0.0, 0.012));
+                        let out = (dir(q) + dir(w)).normalize();
+                        k.obox(c, [Vec3::Y.cross(out), Vec3::Y, out], Vec3::new(rim * (std::f32::consts::PI / n as f32) * 0.95, 0.055, 0.05), &Mat::new(M_CONCRETE, [0.5 + r.range(-0.05, 0.05); 3]));
+                    }
+                }
+                if s.kind.ends_with("staked") {
+                    let turn = r.range(0.0, 6.28);
+                    let d = Vec3::new(turn.cos(), 0.0, turn.sin());
+                    for sg in [-1.0f32, 1.0] {
+                        k.beam(a + d * sg * 0.34 - Vec3::Y * 0.2, a + d * sg * 0.33 + Vec3::Y * 1.45, Vec3::X, 0.055, 0.055, &wood);
+                    }
+                    k.beam(a - d * 0.33 + Vec3::Y * 1.25, a + d * 0.33 + Vec3::Y * 1.25, Vec3::Y, 0.012, 0.05, &Mat::new(M_METAL, [0.09, 0.09, 0.085]));
+                }
             }
             // garden walls and board fences: a flat-sided run with a cap
             "brick_wall" | "block_wall" | "mud_wall" | "board" => {
@@ -893,11 +1074,6 @@ pub fn fence(s: &FenceSpec) -> Mesh {
                         k.quad_uv([p - u, p + u, p + u + Vec3::Y * h, p - u + Vec3::Y * h], [[0.0, 0.0], [0.02, 0.0], [0.02, h], [0.0, h]], f, &m, [1.0; 4]);
                     }
                 }
-            }
-            "low_hedge" => {
-                let h = 0.6 + r.range(-0.08, 0.1);
-                let m = Mat::new(M_HEDGE, [0.2, 0.32, 0.12]);
-                k.obox((a + b) * 0.5 + Vec3::Y * (h * 0.5 - 0.15), [t_dir(d), Vec3::Y, side], Vec3::new(len * 0.5, h * 0.5 + 0.15, 0.32 + r.range(0.0, 0.08)), &m);
             }
             "bund" => {
                 let m = Mat::new(M_MUD, [0.45, 0.38, 0.28]);
@@ -1242,6 +1418,29 @@ mod tests {
         };
         assert_eq!(seam(0.0, 1, 160.0), seam(160.0, 1, 0.0));
         assert_ne!(seam(0.0, 1, 160.0), seam(0.0, 2, 160.0));
+    }
+
+    /// A hedge stays within its line, stands on its ground with its foot below it, has no sharp corners and no more
+    /// triangles than a hedge is worth, long field boundaries least of all.
+    #[test]
+    fn hedges_are_round_and_affordable() {
+        for (kind, high, wide) in [("hedge", 2.1, 1.0), ("low_hedge", 0.9, 0.6)] {
+            for n in [3usize, 120] {
+                let posts: Vec<[f32; 3]> = (0..n).map(|i| [i as f32 * 2.4, i as f32 * 0.1, 0.0]).collect();
+                let m = fence(&FenceSpec { kind: kind.into(), posts, seed: 5 });
+                let len = (n - 1) as f32 * 2.4;
+                for v in &m.vertices {
+                    let ground = v.pos[0].clamp(0.0, len) / 2.4 * 0.1;
+                    assert!(v.pos.iter().all(|x| x.is_finite()) && v.pos[2].abs() < wide && v.pos[1] - ground < high && v.pos[1] - ground > -1.0, "{kind} {:?}", v.pos);
+                }
+                let tris = m.indices.len() as f32 / 3.0;
+                assert!(tris / len < if n > 100 { 160.0 } else { 700.0 }, "{kind} {len} m: {} triangles a metre", tris / len);
+            }
+        }
+        for kind in ["tree_pit", "tree_pit_staked", "mulch", "mulch_staked"] {
+            let m = fence(&FenceSpec { kind: kind.into(), posts: vec![[0.0; 3], [0.75, 0.0, 0.0]], seed: 9 });
+            assert!(!m.indices.is_empty() && m.vertices.iter().all(|v| Vec2::new(v.pos[0], v.pos[2]).length() < 1.2), "{kind}");
+        }
     }
 
     #[test]

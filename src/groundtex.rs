@@ -382,7 +382,7 @@ fn needle_litter(n: usize) -> Layer {
         }
         if i % 900 == 0 {
             // bark flakes and cone scales
-            let st = LeafStyle { kind: LeafKind::Ovate, col: Vec3::new(0.16, 0.085, 0.05), vein: Vec3::new(0.10, 0.06, 0.04), fold: 0.3, veins: 0.0 };
+            let st = LeafStyle { kind: LeafKind::Ovate, col: Vec3::new(0.16, 0.085, 0.05), vein: Vec3::new(0.10, 0.06, 0.04), fold: 0.3, veins: 0.0, photo: None };
             for _ in 0..5 {
                 cv.leaf(p + Vec2::new(rng.range(-30.0, 30.0), rng.range(-30.0, 30.0)), rng.range(0.0, 6.28), nf * rng.range(0.015, 0.03), &st, Vec3::splat(rng.range(0.7, 1.3)), h + 0.05, i as u32);
             }

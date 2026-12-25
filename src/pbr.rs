@@ -218,7 +218,10 @@ static QUEUE: OnceLock<Queue> = OnceLock::new();
 
 fn queue() -> &'static Queue {
     QUEUE.get_or_init(|| {
-        std::thread::Builder::new().name("textures".into()).spawn(worker).ok();
+        std::thread::Builder::new().name("textures".into()).spawn(|| {
+            crate::robust::step_back();
+            worker()
+        }).ok();
         Queue { jobs: Mutex::new(Jobs::default()), cv: Condvar::new() }
     })
 }
@@ -1125,10 +1128,10 @@ mod tests {
     #[test]
     fn pbr_shader_validates() {
         use wgpu::naga;
-        let ent = pbr_source(include_str!("../shaders/entity.wgsl"));
+        let ent = pbr_source(crate::renderer::ENTITY_WGSL);
         assert!(ent.contains("pbr_tex"), "stub not replaced");
         let base = format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"), ent);
-        for full in [with_enable(base.clone()), with_enable(crate::raytrace::rt_source(&base))] {
+        for full in [with_enable(base.clone()), with_enable(crate::raytrace::rt_source(&base, crate::raytrace::Code::Hits))] {
             let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&full)));
             let mut v = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
             v.validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&full)));
@@ -1253,14 +1256,14 @@ mod tests {
     fn glass_and_puddle_shaders_validate() {
         use wgpu::naga;
         let pre = format!("{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"));
-        let ent = include_str!("../shaders/entity.wgsl");
+        let ent = crate::renderer::ENTITY_WGSL;
         let plain = format!("{pre}\n{ent}");
         let pbr = format!("{pre}\n{}", pbr_source(ent));
         for (name, full) in [
             ("plain", plain.clone()),
             ("pbr", with_enable(pbr.clone())),
-            ("rt", crate::raytrace::rt_source(&plain)),
-            ("pbr+rt", with_enable(crate::raytrace::rt_source(&pbr))),
+            ("rt", crate::raytrace::rt_source(&plain, crate::raytrace::Code::Hits)),
+            ("pbr+rt", with_enable(crate::raytrace::rt_source(&pbr, crate::raytrace::Code::Hits))),
         ] {
             let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
@@ -1291,6 +1294,13 @@ mod tests {
         assert!(cg(pbr(l, lod), &mats));
         assert!(!cg(pbr(5, 0), &mats));
         assert!(!cg(43, &mats));
+        // a whole mesh: an answer is final unless it names a material that is not registered yet
+        let mesh = |flags: &[u32]| flags.iter().map(|&flags| crate::treegen::Vertex { flags, ..bytemuck::Zeroable::zeroed() }).collect::<Vec<_>>();
+        use crate::renderer::mesh_has_glass as has;
+        assert_eq!(has(&mesh(&[43, 43, 60]), &[0, 1, 2], &mats), Some(true));
+        assert_eq!(has(&mesh(&[43, 43, 60]), &[0, 1, 1], &mats), Some(false), "a vertex no triangle uses");
+        assert_eq!(has(&mesh(&[pbr(5, 0), pbr(l, lod)]), &[0, 1], &mats), Some(true));
+        assert_eq!(has(&mesh(&[43, pbr(l, lod)]), &[0, 1], &mats[..290]), None);
     }
 
     /// A glTF material with alphaMode BLEND and no texture is still registered, marked see-through, with its alpha.
@@ -1343,14 +1353,14 @@ mod tests {
     #[test]
     fn shading_models_validate() {
         use wgpu::naga;
-        let ent = include_str!("../shaders/entity.wgsl");
+        let ent = crate::renderer::ENTITY_WGSL;
         assert!(ent.contains("strand_dir") && ent.contains("dirt_layer"));
         let light = include_str!("../shaders/lighting.wgsl");
         assert!(light.contains("fn skin_diffuse") && light.contains("fn hair_spec") && light.contains("fn lit_layers") && light.contains("fn shadow_gap"));
         for src in [ent.to_string(), pbr_source(ent)] {
             let base = format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), light, src);
             let plain = if src.contains("pbr_tex") { with_enable(base.clone()) } else { base.clone() };
-            for full in [plain, with_enable(crate::raytrace::rt_source(&base))] {
+            for full in [plain, with_enable(crate::raytrace::rt_source(&base, crate::raytrace::Code::Hits))] {
                 let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&full)));
                 let mut v = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
                 v.validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&full)));

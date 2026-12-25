@@ -103,6 +103,7 @@ write `autbot.exe`.
 | `autbot.exe call <tool> [json]` | Call one tool on the running engine and print the result. |
 | `autbot.exe tools` | List every agent tool as JSON; `--markdown` prints the reference in [tools-reference.md](tools-reference.md). |
 | `autbot.exe shot --out a.png` | Render one screenshot and exit. |
+| `autbot.exe steady --views "..."` | Measure flicker and blur in motion. See [RENDERING.md](RENDERING.md#measuring-a-steady-picture). |
 | `autbot.exe bench` | Fly a fixed path and print frame times. See [PERFORMANCE.md](PERFORMANCE.md). |
 | `autbot.exe help` | Commands and options. |
 | `autbot.exe version` | Prints `autbot 0.1.0`. |

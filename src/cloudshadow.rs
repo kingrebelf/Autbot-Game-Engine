@@ -134,7 +134,7 @@ mod tests {
             ("postfx", crate::hdr::with_hdr(include_str!("../shaders/postfx.wgsl"))),
             ("terrain", include_str!("../shaders/terrain.wgsl").to_string()),
             ("veg", include_str!("../shaders/veg.wgsl").to_string()),
-            ("entity", include_str!("../shaders/entity.wgsl").to_string()),
+            ("entity", crate::renderer::ENTITY_WGSL.to_string()),
             ("water", include_str!("../shaders/water.wgsl").to_string()),
         ] {
             let planet = if src.contains("var<storage, read> gully_data") || src.contains("fn water_vs(") { planet.replace(crate::renderer::GULLY_INLINE_ON, crate::renderer::GULLY_INLINE_OFF) } else { planet.to_string() };

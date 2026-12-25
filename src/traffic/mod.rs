@@ -307,13 +307,18 @@ pub struct TrafficConfig {
     pub far_draw_radius: f32,
     /// buses go round the town's bus stops
     pub buses: bool,
+    /// in a city too big to fill (more than `BIG_NETWORK_M` of lanes) the cars are kept within this distance of the
+    /// camera, at the density the streets there call for, m (0: spread over the whole network)
+    pub window: f32,
+    /// drive also on the streets of places from before cars
+    pub any_year: bool,
 }
 
 impl Default for TrafficConfig {
     fn default() -> Self {
         TrafficConfig {
             density: 1.0,
-            max_cars: 1000,
+            max_cars: 2000,
             mix: PersonalityMix::default(),
             seed: 1,
             area: None,
@@ -328,6 +333,8 @@ impl Default for TrafficConfig {
             stuck_s: 300.0,
             far_draw_radius: 1500.0,
             buses: true,
+            window: 1200.0,
+            any_year: false,
         }
     }
 }
@@ -347,6 +354,26 @@ pub struct NetIndex {
     pub lanes: Vec<(LaneId, f32)>,
     pub lane_weight_total: f32,
     pub spaces: Vec<SpaceId>,
+    /// the crossings by 32 m cell of their middle
+    crossing_cells: HashMap<(i32, i32), Vec<usize>>,
+    /// a big network: every lane and parking space with its place; `lanes` and `spaces` are those in the window
+    all: Vec<(LaneId, f32, Vec2)>,
+    all_spaces: Vec<(SpaceId, Vec2)>,
+    /// parking spaces by the lane they are entered from, with the distance along it
+    pub spaces_on: HashMap<LaneId, Vec<(SpaceId, f32)>>,
+    /// the middle of the window
+    pub window: Option<Vec2>,
+    /// the lanes nearest the camera: they have all the cars they ask for when there are not enough for the whole window
+    near: HashSet<LaneId>,
+}
+/// How far `NetIndex::near` reaches, m.
+const NEAR_M: f32 = 450.0;
+
+/// Lanes longer than this together, m, are a big network: traffic follows the camera there.
+pub const BIG_NETWORK_M: f32 = 120_000.0;
+const CROSSING_CELL: f32 = 32.0;
+fn crossing_cell(p: Vec2) -> (i32, i32) {
+    ((p.x / CROSSING_CELL).floor() as i32, (p.y / CROSSING_CELL).floor() as i32)
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -395,6 +422,10 @@ pub struct TrafficSim {
     pub cars: Vec<Car>,
     pub t: f64,
     pub index: NetIndex,
+    /// the network's revision `index` was made from, and whether every year counts
+    index_of_net: (u64, bool),
+    /// most time a step may take to fill new streets, ms (the engine's; none in a simulation of its own)
+    pub fill_ms: f32,
     /// the bus stops, in the order the buses take them
     pub stops: Vec<bus::Stop>,
     pub occ: HashMap<Seg, Vec<Occ>>,
@@ -412,6 +443,11 @@ pub struct TrafficSim {
     rng: u64,
     tick: u64,
     last_maintain: f64,
+    /// lanes and parking spaces the window has just reached, to be filled (nearest last)
+    to_fill: Vec<LaneId>,
+    to_park: Vec<SpaceId>,
+    /// the share of the cars asked for that `max_cars` leaves (further off than `NetIndex::near`)
+    share: f32,
     /// cars a step may not exceed (deadlock recovery in the engine: remove cars stuck twice as long)
     pub recover: bool,
 }
@@ -445,6 +481,8 @@ impl TrafficSim {
             cars: vec![],
             t: 0.0,
             index: NetIndex::default(),
+            index_of_net: (0, false),
+            fill_ms: f32::MAX,
             stops: vec![],
             occ: HashMap::new(),
             obstacles: vec![],
@@ -459,6 +497,9 @@ impl TrafficSim {
             rng,
             tick: 0,
             last_maintain: f64::NEG_INFINITY,
+            to_fill: vec![],
+            to_park: vec![],
+            share: 1.0,
             recover: false,
         }
     }
@@ -483,22 +524,35 @@ impl TrafficSim {
         }
     }
 
+    /// The share of today's traffic a street has in its year (0: no cars there).
+    pub fn motoring(&self, net: &RoadNetwork, l: LaneId) -> f32 {
+        if self.cfg.any_year { 1.0 } else { net.road(RoadId(l.road)).map_or(1.0, |r| r.motoring()) }
+    }
+
     /// Build the per-network lookups (again, when the network changed).
     pub fn ensure_index(&mut self, net: &RoadNetwork) {
-        let sig = (net.lanes_iter().count(), net.connectors_iter().count(), net.spaces_iter().count(), net.lanes_iter().map(|l| l.length as f64).sum::<f64>().to_bits());
-        if sig == self.index.signature && !self.index.lanes.is_empty() {
+        // (counting a city's lanes takes as long as driving on them)
+        if net.revision != 0 && self.index_of_net == (net.revision, self.cfg.any_year) {
+            return;
+        }
+        self.index_of_net = (net.revision, self.cfg.any_year);
+        let motor = net.roads_iter().filter(|r| self.cfg.any_year || r.motoring() > 0.0).count();
+        let sig = (net.lanes_iter().count() + (motor << 32), net.connectors_iter().count(), net.spaces_iter().count(), net.lanes_iter().map(|l| l.length as f64).sum::<f64>().to_bits());
+        if sig == self.index.signature {
             return;
         }
         let mut ix = NetIndex { signature: sig, ..Default::default() };
         let inside = |p: Vec2| self.cfg.area.is_none_or(|(c, r)| Vec2::from(c).distance(p) <= r);
         for x in net.crossings_iter() {
-            ix.crossings.push((x.id, geom::xz(x.points[0]), geom::xz(x.points[1]), x.width * 0.5));
+            let (a, b) = (geom::xz(x.points[0]), geom::xz(x.points[1]));
+            ix.crossing_cells.entry(crossing_cell((a + b) * 0.5)).or_default().push(ix.crossings.len());
+            ix.crossings.push((x.id, a, b, x.width * 0.5));
             for (l, s) in &x.lanes {
                 ix.lane_crossings.entry(*l).or_default().push((x.id, *s));
             }
         }
         for l in net.lanes_iter() {
-            if l.length < 1.0 || l.successors.is_empty() && l.predecessors.is_empty() {
+            if l.length < 1.0 || l.successors.is_empty() && l.predecessors.is_empty() || self.motoring(net, l.id) == 0.0 {
                 continue;
             }
             let mid = geom::xz(geom::at(&l.points, l.length * 0.5).0);
@@ -506,6 +560,7 @@ impl TrafficSim {
                 continue;
             }
             ix.lanes.push((l.id, l.length));
+            ix.all.push((l.id, l.length, mid));
             let b = bends(&l.points, l.length, l.speed_limit);
             if !b.is_empty() {
                 ix.bends.insert(l.id, b);
@@ -513,11 +568,51 @@ impl TrafficSim {
         }
         ix.lane_weight_total = ix.lanes.iter().map(|x| x.1).sum();
         for s in net.spaces_iter() {
-            if s.lane.is_some() && inside(geom::xz(s.pos)) {
+            if s.lane.is_some_and(|l| self.motoring(net, l) > 0.0) && inside(geom::xz(s.pos)) {
                 ix.spaces.push(s.id);
+                ix.all_spaces.push((s.id, geom::xz(s.pos)));
+                ix.spaces_on.entry(s.lane.unwrap()).or_default().push((s.id, s.lane_s));
             }
         }
         self.index = ix;
+        self.move_window();
+        // (what is new is filled by who asked for the index, or by the density being kept up)
+        self.to_fill.clear();
+        self.to_park.clear();
+    }
+
+    /// Is this network too big to fill, so that the traffic goes with the camera?
+    pub fn windowed(&self) -> bool {
+        self.index.window.is_some()
+    }
+
+    /// In a big network: move the window of traffic with the camera. Lanes it reaches wait to be filled, cars it has
+    /// left behind go.
+    fn move_window(&mut self) {
+        let r = self.cfg.window;
+        let Some(f) = self.focus.filter(|_| r > 0.0) else { return };
+        if self.index.window.is_some_and(|w| w.distance(f) < r * 0.12) || self.index.window.is_none() && self.index.lane_weight_total <= BIG_NETWORK_M {
+            return;
+        }
+        let before = self.index.window.replace(f);
+        let ix = &mut self.index;
+        let new = |p: &Vec2| before.is_none_or(|b| b.distance(*p) > r);
+        let mut lanes: Vec<(f32, LaneId, f32, bool)> = ix.all.iter().filter(|(_, _, p)| p.distance(f) <= r).map(|(l, len, p)| (p.distance(f), *l, *len, new(p))).collect();
+        lanes.sort_by(|a, b| b.0.total_cmp(&a.0));
+        ix.lanes = lanes.iter().map(|(_, l, len, _)| (*l, *len)).collect();
+        ix.lane_weight_total = ix.lanes.iter().map(|x| x.1).sum();
+        ix.near = lanes.iter().filter(|x| x.0 < NEAR_M).map(|x| x.1).collect();
+        ix.spaces = ix.all_spaces.iter().filter(|(_, p)| p.distance(f) <= r).map(|x| x.0).collect();
+        // what was waiting and is still inside, then the new
+        let inside: HashSet<LaneId> = ix.lanes.iter().map(|x| x.0).collect();
+        self.to_fill.retain(|l| inside.contains(l));
+        self.to_fill.extend(lanes.iter().filter(|x| x.3).map(|x| x.1));
+        let inside: HashSet<SpaceId> = ix.spaces.iter().copied().collect();
+        self.to_park.retain(|s| inside.contains(s));
+        self.to_park.extend(ix.all_spaces.iter().filter(|(_, p)| p.distance(f) <= r && new(p)).map(|x| x.0));
+        for c in self.cars.iter_mut().filter(|c| c.fleet.is_none() && c.bus.is_none() && !c.emergency) {
+            c.remove |= c.pos.is_some_and(|p| p.distance(f) > r + 150.0);
+        }
     }
 
     /// Occupancy lists: every car on road in its segment, ghosts in the lane it is leaving or overtaking in.
@@ -604,7 +699,9 @@ impl TrafficSim {
     fn find_busy_crossings(&mut self) {
         self.busy_crossings.clear();
         for ob in self.obstacles.iter().filter(|o| o.kind == ObstacleKind::Pedestrian) {
-            for (id, a, b, half) in &self.index.crossings {
+            let (cx, cy) = crossing_cell(ob.pos);
+            let near = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (cx + i, cy + j))).filter_map(|k| self.index.crossing_cells.get(&k)).flatten();
+            for (id, a, b, half) in near.map(|i| &self.index.crossings[*i]) {
                 let len = a.distance(*b);
                 if len < 0.1 || ob.pos.distance((*a + *b) * 0.5) > len * 0.5 + half + 3.0 {
                     continue;
@@ -675,6 +772,7 @@ impl TrafficSim {
         self.tick += 1;
         let t = self.t;
         self.ensure_index(net);
+        self.move_window();
         // cars on lanes or connectors that no longer exist (the network was edited)
         for c in self.cars.iter_mut() {
             let ok = match c.seg {
@@ -784,6 +882,7 @@ impl TrafficSim {
         }
         // trips, density
         spawn::after_step(self, net);
+        spawn::fill_new(self, net);
         if t - self.last_maintain >= 1.0 {
             self.last_maintain = t;
             spawn::maintain(self, net);
@@ -828,7 +927,7 @@ impl TrafficSim {
         let Seg::Lane(l) = self.cars[i].seg else { return };
         let Some(lane) = net.lane(l) else { return };
         let t = self.t;
-        let open: Vec<ConnectorId> = lane.successors.iter().copied().filter(|k| net.connector_open(*k, t, self.cars[i].emergency)).collect();
+        let open: Vec<ConnectorId> = lane.successors.iter().copied().filter(|k| net.connector_open(*k, t, self.cars[i].emergency) && (self.cars[i].emergency || net.connector(*k).is_some_and(|c| self.motoring(net, c.to) > 0.0))).collect();
         if open.is_empty() {
             self.cars[i].lane_wait = 0.0;
             return;
@@ -836,7 +935,7 @@ impl TrafficSim {
         let k = open[(self.rand() * open.len() as f32) as usize % open.len()];
         let Some(con) = net.connector(k) else { return };
         let (dl, ds) = (self.cars[i].dest_lane(), self.cars[i].dest_s());
-        let opt = RouteOptions { emergency: self.cars[i].emergency, depart: t, ..Default::default() };
+        let opt = RouteOptions { emergency: self.cars[i].emergency, depart: t, motor: !self.cfg.any_year, ..Default::default() };
         let mut plan = VecDeque::from([RoadId(con.to.road)]);
         let routed = dl.and_then(|dl| net.route((con.to, con.to_s), (dl, ds), &opt).ok());
         let c = &mut self.cars[i];

@@ -185,7 +185,7 @@ Returns: `{sites: [{x, z, height, slope_deg, forest_density, height_range}], sam
 
 ### `census`
 
-Count streamed vegetation by species around x,z within radius. Only tiles that are loaded are counted.
+Count streamed vegetation and animals by species around x,z within radius, and say where the nearest animal of each kind stands. Only tiles that are loaded are counted.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -193,17 +193,17 @@ Count streamed vegetation by species around x,z within radius. Only tiles that a
 | `z` | number | no | Centre Z. Default: the player. |
 | `radius` | number | no | Radius in metres (default 100). Minimum 0. |
 
-Returns: `{radius, counts: {species: n}}`
+Returns: `{radius, counts: {species: n}, fauna: {kind: n}, nearest: {kind: [x, z]}}`
 
 ## terrain
 
 ### `edit_terrain`
 
-Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only. Up to 262,144 edits; a height query only visits the edits near the point, so thousands (a flatten per plot, a string along each road) cost about what a few do.
+Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only (it becomes lawn). glade: a wild clearing in the woods: no trees, but meadow, flowers and a ragged edge of bushes and young trees. Up to 262,144 edits; a height query only visits the edits near the point, so thousands (a flatten per plot, a string along each road) cost about what a few do.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `kind` | string | yes | What to do. One of: flatten, raise, clear. |
+| `kind` | string | yes | What to do. One of: flatten, raise, clear, glade. |
 | `x` | number | no | Centre X (or pass lat/lon). |
 | `z` | number | no | Centre Z (or pass lat/lon). |
 | `lat` | number | no | Latitude in degrees, instead of x/z. Range -90 to 90. |
@@ -1140,7 +1140,7 @@ Returns: `{name, removed_entities}`
 
 ### `plan_city`
 
-Plan a city of interconnected districts, each with its own identity, and optionally build it: a downtown financial core (office towers, plazas), residential neighbourhoods by wealth, an industrial estate (warehouses, factories, rail yards), a waterfront with a marina where water is near, a shopping district, parks and sports grounds, construction sites (fenced lot, tower crane, scaffolding), a rural fringe with farms and an airport (runway, terminal, hangars). Districts are laid out round the centre without overlapping, avoiding water (the waterfront seeks it), joined by arterial roads and highways, and named on maps and the minimap. Every building records its district and its jobs. Each district is kept as the plan '<city>/<district>' (get_plan, validate_plan); clear_city removes it all.
+Plan a city of interconnected districts, each with its own identity, and optionally build it: a downtown financial core (office towers, plazas), residential neighbourhoods by wealth, an industrial estate (warehouses, factories, rail yards), a waterfront with a marina where water is near, a shopping district, parks and sports grounds, construction sites (fenced lot, tower crane, scaffolding), a rural fringe with farms and an airport (runway, terminal, hangars). Districts are laid out round the centre without overlapping, avoiding water (the waterfront seeks it), joined by arterial roads and highways, and named on maps and the minimap. Every building records its district and its jobs. Each district is kept as the plan '<city>/<district>' (get_plan, validate_plan); clear_city removes it all. A town that stands where the heart of the city goes makes way for it (undo brings it back); older towns further out stay and become quarters joined to its main roads. 'clashes' lists any building or kerb left on a road.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1168,9 +1168,10 @@ Plan a city of interconnected districts, each with its own identity, and optiona
 | `clear_vegetation` | boolean | no | When building: clear the forest from the districts and fell trees along the roads (default true). |
 | `field_planes` | boolean | no | When building: draw fields as flat coloured planes. |
 | `nav` | boolean | no | Also pass every road, building and place to navigation (district names are always sent when building). |
+| `lanes` | boolean | no | When building: also lay the lane network over the city (lanes, signals, crossings, streets on the minimap; default true). Where a highway network was near, it is laid again round the city and brings the lanes. |
 | `max_entities` | integer | no | Most entities to spawn when building (the engine draws the nearest 16384). Range 1 to 16384. |
 
-Returns: `{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, sites, sites_left_out, notes, built?}`
+Returns: `{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, sites, sites_left_out, notes, built?, roads?, clashes?}`
 
 ### `clear_city`
 
@@ -1586,7 +1587,7 @@ Give a town, city or district built by the architect its people: residents with 
 | `seed` | integer | no | Another set of people for the same buildings (default 7). Minimum 0. |
 | `max` | integer | no | At most this many residents (default: as many as the homes hold). Minimum 0. |
 
-Returns: `{residents, places, homes, workplaces, jobs, employed, commuters, students, retired, unemployed, occupations, districts}`
+Returns: `{residents, places, homes, workplaces, jobs, employed, commuters, incomers, students, retired, unemployed, occupations, districts}`
 
 ### `population_info`
 
@@ -1635,8 +1636,9 @@ Simulation detail settings: full_m and max_full (full steering, perception), nea
 | `enabled` | boolean | no | Simulate at all. |
 | `full_m` | number | no | Full tier radius in metres (default 140). Range 5 to 2000. |
 | `near_m` | number | no | Near tier radius (default 450). Range 5 to 5000. |
-| `max_full` | integer | no | Most residents in the full tier (default 60). Range 0 to 500. |
-| `max_near` | integer | no | Most in the near tier (default 120). Range 0 to 2000. |
+| `max_full` | integer | no | Most residents in the full tier (default 100). Range 0 to 500. |
+| `max_near` | integer | no | Most in the near tier (default 300). Range 0 to 2000. |
+| `far_m` | number | no | People out of doors beyond the number of bodies are drawn as simple figures out to here (default 700, 0: not drawn). Range 0 to 3000. |
 | `remote_m` | number | no | Beyond this residents are updated in bulk (default 4000). Range 100 to 10000000. |
 | `mesh` | string | no | Mesh for resident entities: "generated" (default: Character Studio people dressed for their age, work, means and the season; up to 48 models, made in the background and cached in characters/cache/), "cylinder", or a .glb character. |
 | `walk_clip` | string | no | Walking clip of a glTF character (default walk). |
@@ -2379,7 +2381,7 @@ Start traffic on this body's road network: procedural cars (sedans, hatchbacks, 
 | `settlement` | string | no | Use the area of this architect settlement's roads (its plan name). |
 | `seed` | integer | no | Random seed (default 1): the same seed and settings on the same loaded road network give the same traffic. |
 | `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
-| `max_cars` | integer | no | Most cars on the road at once (default 1000); parked cars are extra, up to the same number. |
+| `max_cars` | integer | no | Most cars on the road at once (default 2000); parked cars are extra, up to the same number. |
 | `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
 | `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
 | `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
@@ -2389,6 +2391,8 @@ Start traffic on this body's road network: procedural cars (sedans, hatchbacks, 
 | `coarse_radius` | number | no | Abstract cars further than this from the camera update every half second (default 300 m). Range 0 to 100000. |
 | `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
 | `far_draw_radius` | number | no | Cars without a body are drawn as simple instanced cars out to this distance from the camera, so views from above look as busy as the traffic is (default 1500 m, 0 = off). Range 0 to 5000. |
+| `window` | number | no | In a city too big to fill (more than 120 km of lanes) the cars are kept within this distance of the camera, as dense as the streets there ask for, and go with it (default 1200 m, 0 = spread max_cars over the whole network). Range 0 to 10000. |
+| `any_year` | boolean | no | Drive also on the streets of places from before there were cars (1912). Default false: those get no cars, and streets up to 1960 get fewer than today. |
 | `buses` | boolean | no | Buses go round the bus stops of the towns here between 5:00 and 23:30, wait at each and take on the commuters who stand there (default true). |
 
 Returns: `{started, cars, target_on_road, spawned, state}`
@@ -2419,7 +2423,7 @@ Change the running traffic's settings: density, car limits, personality mix, par
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
-| `max_cars` | integer | no | Most cars on the road at once (default 1000); parked cars are extra, up to the same number. |
+| `max_cars` | integer | no | Most cars on the road at once (default 2000); parked cars are extra, up to the same number. |
 | `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
 | `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
 | `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
@@ -2429,6 +2433,8 @@ Change the running traffic's settings: density, car limits, personality mix, par
 | `coarse_radius` | number | no | Abstract cars further than this from the camera update every half second (default 300 m). Range 0 to 100000. |
 | `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
 | `far_draw_radius` | number | no | Cars without a body are drawn as simple instanced cars out to this distance from the camera, so views from above look as busy as the traffic is (default 1500 m, 0 = off). Range 0 to 5000. |
+| `window` | number | no | In a city too big to fill (more than 120 km of lanes) the cars are kept within this distance of the camera, as dense as the streets there ask for, and go with it (default 1200 m, 0 = spread max_cars over the whole network). Range 0 to 10000. |
+| `any_year` | boolean | no | Drive also on the streets of places from before there were cars (1912). Default false: those get no cars, and streets up to 1960 get fewer than today. |
 | `buses` | boolean | no | Buses go round the bus stops of the towns here between 5:00 and 23:30, wait at each and take on the commuters who stand there (default true). |
 
 Returns: `same as traffic_state`

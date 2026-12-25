@@ -129,7 +129,9 @@ pub struct Engine {
     /// time there. Emptied when the ground changes (`compile_stamps`).
     snap_pos: SnapPos,
     /// where each entity stood in the last frame, in the order of the list (build_frame), and the site frames that was in
-    ent_places: (Vec<EntPlace>, Vec<universe::Site>),
+    /// what moves by itself, for the temporal smoothing
+    pub movers: crate::movers::Tracker,
+    ent_places: (crate::follow::Kept<EntPlace>, Vec<universe::Site>),
     /// terrain edits made one by one in this frame: (`time`, how many)
     edits_in_frame: (f64, u32),
     /// parts of the frame that failed and were caught (robust.rs)
@@ -205,6 +207,7 @@ pub struct Engine {
     pub nav: crate::navmap_api::NavState,
     /// Residents of towns and cities: identities, routines, simulation tiers (see population/).
     pub population: crate::population::PopState,
+    pub city_life: crate::city_life::CityLife,
     /// Destructible world: profile, felled-tree records, falling trees (see destruction.rs).
     pub destroy: crate::destruction::Destruction,
     pub breakables: crate::breakables::Breakables,
@@ -305,11 +308,9 @@ type Snapped = ([f32; 3], usize, usize, DVec3);
 /// the planet under it cost more than all the rest of placing it. Good for as long as what it was made from is the same.
 #[derive(Clone, Copy)]
 struct EntPlace {
-    id: u32,
     position: [f32; 3],
     rotation: [f32; 3],
     scale: [f32; 3],
-    /// usize::MAX: nothing kept
     body: usize,
     /// `Engine::ground_id` where the entity rests on the ground, else 0
     ground: usize,
@@ -318,10 +319,6 @@ struct EntPlace {
     axes: DMat3,
     /// its own turn and size
     local: Mat4,
-}
-
-impl EntPlace {
-    const NONE: EntPlace = EntPlace { id: 0, position: [0.0; 3], rotation: [0.0; 3], scale: [0.0; 3], body: usize::MAX, ground: 0, wp: DVec3::ZERO, axes: DMat3::IDENTITY, local: Mat4::IDENTITY };
 }
 
 type SnapPos = std::sync::RwLock<rustc_hash::FxHashMap<u32, Snapped>>;
@@ -333,7 +330,7 @@ pub(crate) fn frame_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8);
-        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("frame {i}")).build().expect("frame thread pool")
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("frame {i}")).start_handler(|_| crate::robust::step_forward()).build().expect("frame thread pool")
     })
 }
 
@@ -342,7 +339,7 @@ pub(crate) fn side_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
-        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("side {i}")).build().expect("side thread pool")
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("side {i}")).start_handler(|_| crate::robust::step_back()).build().expect("side thread pool")
     })
 }
 
@@ -438,7 +435,10 @@ impl Engine {
             // ready long before the first flight reaches an arch)
             static START: std::sync::Once = std::sync::Once::new();
             START.call_once(|| {
-                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| drop(rock_meshes()));
+                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| {
+                    crate::robust::step_back();
+                    drop(rock_meshes())
+                });
             });
         }
         let (r, s) = (settings.planet_radius as f64, settings.seed);
@@ -489,6 +489,7 @@ impl Engine {
             exposure_adapt: 1.0,
             frame_dt: 0.016,
             rain_after: 0.0,
+            movers: Default::default(),
             town_meshes: Default::default(),
             shelter: Default::default(),
             wetness: None,
@@ -500,6 +501,7 @@ impl Engine {
             ui: Default::default(),
             nav: Default::default(),
             population: Default::default(),
+            city_life: Default::default(),
             destroy: Default::default(),
             breakables: Default::default(),
             saves: Default::default(),
@@ -715,7 +717,7 @@ impl Engine {
             let end = WPos::from_d(site.dir(x as f64, z as f64) * site.radius);
             end.delta(center).extend(y - st.height).to_array()
         });
-        (b, Stamp { road, center, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff })
+        (b, Stamp { road, center, radius: st.radius, height: st.height, kind: st.kind, falloff: if (st.kind - procgen::GLADE).abs() < 0.1 { st.falloff.max(st.radius * 0.65) } else { st.falloff } })
     }
 
     /// Drop what was worked out from the old ground.
@@ -928,7 +930,8 @@ impl Engine {
             let n = data.normal_dir(dir, &self.body_stamps[home], 1.0);
             let d = data.forest_density(WPos::from_d(dir * data.radius), up, h, 1.0 - n.dot(up));
             let dry = h >= data.sea_level + 3.0;
-            if i == 0 && dry && procgen::cleared(WPos::from_d(dir * data.radius), &self.body_stamps[home]) {
+            let here = WPos::from_d(dir * data.radius);
+            if i == 0 && dry && (procgen::cleared(here, &self.body_stamps[home]) || procgen::glade(here, &self.body_stamps[home]).is_some_and(|t| t < 1.0)) {
                 best.1 = p;
                 break;
             }
@@ -1109,6 +1112,7 @@ impl Engine {
         self.guarded("rigid bodies", |e| crate::worldphys::step_entities(e, dt as f64));
         // (the chase camera moves the player, so this comes after the player's own update)
         self.guarded("vehicles", |e| crate::vehicle::world::step(e, dt as f64));
+        self.guarded("city life", |e| crate::city_life::tick(e, dt));
         self.guarded("road network", |e| crate::roadnet::tools::step(e));
         self.guarded("traffic", |e| crate::traffic::world::step(e, dt as f64));
         // contextual interactions move the actors (interact/), then every rag doll takes a physics step (ragdoll.rs)
@@ -1266,6 +1270,7 @@ impl Engine {
         }
         // buildings in the detail this place wants, and the town meshes that were let go while nobody was near
         self.guarded("building tiers", crate::architect::lod::refresh);
+        self.guarded("population", crate::population::arrive);
         self.make_town_meshes();
     }
 
@@ -1275,11 +1280,10 @@ impl Engine {
         let missing: Vec<(String, Value)> = {
             let ctx = self.scripts.ctx.borrow();
             let mut seen = std::collections::HashSet::new();
-            ctx.entities
-                .iter()
-                .filter(|e| !e.hidden && e.mesh.starts_with("arch:") && !self.renderer.ent_meshes.contains_key(&e.mesh) && seen.insert(e.mesh.as_str()))
-                .map(|e| (e.mesh.clone(), e.data.clone()))
-                .collect()
+            let used: Vec<&Entity> = ctx.entities.iter().filter(|e| !e.hidden && e.mesh.starts_with("arch:") && seen.insert(e.mesh.as_str())).collect();
+            // (a library prop has a second mesh, for afar)
+            let far = used.iter().filter(|e| e.mesh.starts_with(crate::architect::props::MESH)).map(|e| (format!("{}{}", e.mesh, crate::architect::props::FAR), crate::architect::props::far_recipe(&e.data)));
+            used.iter().map(|e| (e.mesh.clone(), e.data.clone())).chain(far).filter(|m| !self.renderer.ent_meshes.contains_key(&m.0)).collect()
         };
         if missing.is_empty() {
             return;
@@ -1513,9 +1517,17 @@ impl Engine {
         let dark = noise::smoothstep(0.01, 0.22, -sin_el) * (1.0 - in_space);
         // Under an overcast sky little direct sun gets through; above the cloud it shines as ever.
         let overcast = noise::smoothstep(0.55, 0.95, s.cloud_cover) * atmosphere;
-        let sun_int = sun_int * (1.0 - 0.92 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
+        let sun_int = sun_int * (1.0 - 0.97 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
-        let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) } else { sun_int };
+        // the lit town round the camera, for the colour of its night
+        let city_light = if night > 0.0 || dark > 0.0 {
+            let at = self.sites[fb].to_local(cam_dir * self.cosmos.bodies[fb].data.radius);
+            crate::architect::agent::city_light(at.x as f32, at.z as f32) * atmosphere
+        } else {
+            0.0
+        };
+        // (a town's lamps drown the moon: the eye sets itself by them)
+        let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) * (1.0 - 0.7 * city_light) } else { sun_int };
         // the same light as it reaches the clouds: no cloud in its way, and the air above them alone
         let by_sun = sun_dir.dot(sun_r) >= 0.9;
         let high_sun = |h: f64| {
@@ -1851,10 +1863,19 @@ impl Engine {
             lights: Vec<renderer::LightGpu>,
             /// places in the list of those that go one by one
             slow: Vec<usize>,
+            /// parts of a town and props whose mesh is not made yet, and whether it is the one for afar
+            asks: Vec<(usize, bool)>,
+            /// places worked out anew
+            places: Vec<crate::follow::New<EntPlace>>,
+            /// those that moved since the last frame
+            movers: Vec<crate::movers::Mover>,
+            /// some entity is not where it was in the list
+            moved: bool,
         }
-        let (quick, fresh): (Vec<Placed>, Vec<(u32, Snapped)>) = {
+        let (mut quick, fresh): (Vec<Placed>, Vec<(u32, Snapped)>) = {
             use rayon::prelude::*;
             let (sites, cosmos, stamps, meshes, anim, time) = (&self.sites, &self.cosmos, &self.body_stamps, &self.renderer.ent_meshes, &self.anims.inst, self.time);
+            let town = &self.town_meshes;
             let frames = &frames;
             let known = self.snap_pos.read().unwrap_or_else(|e| e.into_inner());
             let known: &rustc_hash::FxHashMap<u32, Snapped> = &known;
@@ -1865,9 +1886,9 @@ impl Engine {
                 places.clear();
                 places_sites.clone_from(sites);
             }
-            places.resize(list.len(), EntPlace::NONE);
+            let places = &*places;
             let grounds: Vec<usize> = (0..cosmos.bodies.len().min(stamps.len())).map(|b| Self::ground_id(cosmos, stamps, b)).collect();
-            let place = |out: &mut Placed, i: usize, e: &Entity, kept: &mut EntPlace| {
+            let place = |out: &mut Placed, i: usize, e: &Entity, off: &mut isize| {
                 if e.hidden {
                     return;
                 }
@@ -1880,21 +1901,28 @@ impl Engine {
                     Some(i) if i.mesh == e.mesh => Some(i.range),
                     _ => meshes.get(&e.mesh).copied(),
                 };
-                if mesh.is_none() && !prop {
+                let kit = prop || e.mesh.starts_with("arch:");
+                if mesh.is_none() && !kit {
                     out.slow.push(i);
                     return;
                 }
                 let bi = if e.body.is_empty() { cosmos.home } else { cosmos.find(&e.body).unwrap_or(cosmos.home) };
                 let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return };
                 let ground = if e.snap_to_ground { grounds.get(bi).copied().unwrap_or(0) } else { 0 };
-                if kept.id != e.id || kept.body != bi || kept.ground != ground || kept.position != e.position || kept.rotation != e.rotation || kept.scale != e.scale {
+                let same = |k: &&EntPlace| k.body == bi && k.ground == ground && k.position == e.position && k.rotation == e.rotation && k.scale == e.scale;
+                let kept = places.get(i, e.id, off);
+                out.moved |= *off != 0;
+                let made;
+                let mut was = None;
+                let kept = if let Some(k) = kept.filter(same) {
+                    k
+                } else {
                     let (wp, new) = Self::body_pos_from(sites, cosmos, stamps, known, e, bi);
                     if let Some(new) = new {
                         fresh.lock().unwrap_or_else(|e| e.into_inner()).push((e.id, new));
                     }
                     let (ex, eu, ez) = sites[bi].axes_at(wp);
-                    *kept = EntPlace {
-                        id: e.id,
+                    made = EntPlace {
                         position: e.position,
                         rotation: e.rotation,
                         scale: e.scale,
@@ -1904,51 +1932,72 @@ impl Engine {
                         axes: DMat3::from_cols(ex, eu, ez),
                         local: Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO),
                     };
-                }
+                    out.places.push((i, made));
+                    was = kept.filter(|k| k.body == bi);
+                    &made
+                };
                 let wp = kept.wp;
                 let rel = (b2r * wp + center).as_vec3();
-                // (a library prop has a lighter model for afar; the slow way asks for the one that is missing)
-                if prop && rel.length() > crate::propmesh::far_from(e.scale) {
-                    mesh = meshes.get(&format!("{}{}", e.mesh, crate::architect::props::FAR)).copied();
+                // Meshes of a town are made on other cores when first wanted. A library prop has a lighter one for afar;
+                // until the right one is there the other stands in for it. (Without a stand-in the part is drawn some
+                // frames from now.)
+                let far = prop && rel.length() > crate::propmesh::far_from(e.scale);
+                if prop && (far || mesh.is_none()) {
+                    let name = format!("{}{}", e.mesh, crate::architect::props::FAR);
+                    let light = meshes.get(&name).copied();
+                    if if far { light.is_none() && town.wants(&name) } else { town.wants(&e.mesh) } {
+                        out.asks.push((i, far));
+                    }
+                    mesh = light.or(mesh);
+                } else if kit && mesh.is_none() && town.wants(&e.mesh) {
+                    out.asks.push((i, false));
                 }
-                let Some(mesh) = mesh else {
-                    out.slow.push(i);
-                    return;
-                };
                 out.lights.extend(e.light.as_ref().filter(|l| l.shines(dark)).map(|l| {
                     let axes = crate::lights::entity_axes(b2r * kept.axes, e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                     crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
                 }));
-                if rel.length() > 400_000.0 {
-                    return; // (too far to draw; its light still counts)
+                let Some(mesh) = mesh else { return };
+                if e.unseen || rel.length() > 400_000.0 {
+                    return; // (not to be drawn; its light still counts)
                 }
                 let frame = (b2r * kept.axes).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * kept.local;
+                if let Some(k) = was {
+                    let old = Mat4::from_translation((b2r * k.wp + center).as_vec3()) * Mat4::from_mat3((b2r * k.axes).as_mat3()) * k.local;
+                    out.movers.extend(crate::movers::Mover::new(mesh, model, old));
+                }
                 out.ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
             };
             // Waking the other threads takes longer than a few hundred entities do, except when many of them need the
             // ground's height under them (they just streamed in, all together at the end of the list: hence pieces
             // small enough to be shared out).
-            let some = |(part, (list, places)): (usize, (&[Entity], &mut [EntPlace]))| {
+            let some = |(part, list): (usize, &[Entity])| {
                 let mut out = Placed { ents: Vec::with_capacity(list.len()), ..Default::default() };
-                for (i, (e, kept)) in list.iter().zip(places).enumerate() {
-                    place(&mut out, part * PART + i, e, kept);
+                let mut off = 0;
+                for (i, e) in list.iter().enumerate() {
+                    place(&mut out, part * PART + i, e, &mut off);
                 }
                 out
             };
             const PART: usize = 64;
-            let quick = if list.len() < 512 && list.len() < known.len() + 32 { list.chunks(PART).zip(places.chunks_mut(PART)).enumerate().map(some).collect() } else { frame_pool().install(|| list.par_chunks(PART).zip(places.par_chunks_mut(PART)).enumerate().map(some).collect()) };
+            let quick = if list.len() < 512 && list.len() < known.len() + 32 { list.chunks(PART).enumerate().map(some).collect() } else { frame_pool().install(|| list.par_chunks(PART).enumerate().map(some).collect()) };
             (quick, fresh.into_inner().unwrap_or_else(|e| e.into_inner()))
         };
         if !fresh.is_empty() {
             Self::keep_snapped(&self.snap_pos, fresh);
         }
+        let moved = quick.iter().any(|q| q.moved);
+        self.ent_places.0.update(list.len(), |i| list[i].id, moved, quick.iter_mut().flat_map(|q| std::mem::take(&mut q.places)));
         self.renderer.perf.cpu("bf ent place", part.ms());
         let slow = crate::perf::Stopwatch::new();
         ents.reserve_exact(quick.iter().map(|q| q.ents.len()).sum::<usize>() + 256);
         for mut q in quick {
+            for (i, far) in q.asks {
+                self.ask_town_mesh(&list[i], far);
+            }
             ents.append(&mut q.ents);
+            self.movers.found.append(&mut q.movers);
             lights.append(&mut q.lights);
             for i in q.slow {
                 let e = &list[i];
@@ -1960,6 +2009,9 @@ impl Engine {
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                     lights.push(crate::lights::gpu(l, b2r * wp + center + off, axes, self.time, e.id));
+                }
+                if e.unseen {
+                    continue;
                 }
                 if let Some(sp) = e.mesh.strip_prefix("tree:") {
                     if let Some(ai) = self.archetypes.iter().position(|a| a.species.name == sp) {
@@ -1987,18 +2039,8 @@ impl Engine {
                 let rel = (b2r * wp + center).as_vec3();
                 let mesh = match self.anims.inst.get(&e.id) {
                     Some(i) if i.mesh == e.mesh => i.range,
-                    _ if e.mesh.starts_with(crate::architect::props::MESH) => {
-                        let Some(m) = self.prop_mesh(e, rel.length()) else { continue };
-                        m
-                    }
                     _ => {
-                        let Some(m) = self.mesh_for(&e.mesh) else {
-                            // (made on another core, drawn some frames from now)
-                            if e.mesh.starts_with("arch:") && self.town_meshes.wants(&e.mesh) {
-                                self.town_meshes.ask(&e.mesh, &e.data);
-                            }
-                            continue;
-                        };
+                        let Some(m) = self.mesh_for(&e.mesh) else { continue };
                         m
                     }
                 };
@@ -2015,6 +2057,7 @@ impl Engine {
             crate::vehicle::world::draw(self, b2r, center, &mut ents);
             crate::vehicle::editor::lights(self, b2r, center, &mut lights);
             crate::traffic::world::draw_far(self, b2r, center, &mut ents);
+            crate::population::figures::draw(self, b2r, center, &mut ents);
         }
         self.renderer.perf.cpu("bf ent list", slow.ms());
         {
@@ -2237,7 +2280,7 @@ impl Engine {
                 [n.0, so.0, n.1, so.1]
             },
             swell: crate::swell::phases(self.time),
-            swell2: [crate::swell::surf_phase(self.time), s.wind, 0.0, 0.0],
+            swell2: [crate::swell::surf_phase(self.time), s.wind, city_light, 0.0],
             scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
             sky_fx: {
                 let (t, ang) = crate::weather::clock(self.day + self.tod() / 24.0, radius);
@@ -2287,7 +2330,10 @@ impl Engine {
         // model textures: their size limit and budget (pbr.rs; a new size reloads them)
         crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32, s.texture_compression, s.texture_streaming);
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance.min(GRASS_MAX) } else { 0.0 };
-        let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
+        // (from this far above the ground there is none in reach, and working the tufts out is wasted)
+        let above = cam_anchor.y - ground_h;
+        let grass_radius = if s.style == "lowpoly" || above > 2.5 * grass_radius { 0.0 } else { grass_radius };
+        let t_ui = crate::perf::Stopwatch::new();
         let mut glyphs = vec![];
         // the game's own widgets, under the engine HUD and in screenshots too
         (self.game_ui.scale, self.game_ui.subtitle_scale) = (self.settings.hud_scale, self.settings.subtitle_scale);
@@ -2315,6 +2361,7 @@ impl Engine {
             // the statistics HUD is off, but a menu or the console must still be seen
             glyphs.extend(self.overlay_glyphs(width, height));
         }
+        self.renderer.perf.cpu("bf interface", t_ui.ms());
         let srgb = self.renderer.out_format.is_srgb();
         let s = &self.settings;
         let cull = crate::culling::CullFrame::new(s, &shadow_plan, casters);
@@ -2347,6 +2394,7 @@ impl Engine {
             entities: entities.ents,
             entity_bounds: entities.bounds,
             entity_stats: entities.stats,
+            movers: self.movers.finish(),
             particles,
             lights,
             lights_clustered: self.settings.clustered_lights,
@@ -2409,23 +2457,18 @@ impl Engine {
         }
     }
 
-    /// The version of a library prop's mesh for this distance, asked for if it is not here yet; the other meanwhile.
-    fn prop_mesh(&mut self, e: &Entity, dist: f32) -> Option<renderer::MeshRange> {
+    /// Have the mesh of a part of a town made on another core, unless it is on its way. `far`: the lighter one of a
+    /// library prop, for where it is a few dozen pixels high.
+    fn ask_town_mesh(&mut self, e: &Entity, far: bool) {
         use crate::architect::props;
-        let far_name = format!("{}{}", e.mesh, props::FAR);
-        let far = dist > crate::propmesh::far_from(e.scale);
-        let (want, other) = if far { (&far_name, &e.mesh) } else { (&e.mesh, &far_name) };
-        if let Some(m) = self.renderer.ent_meshes.get(want) {
-            return Some(*m);
-        }
-        if self.town_meshes.wants(want) {
-            if far {
-                self.town_meshes.ask(want, &props::far_recipe(&e.data));
-            } else {
-                self.town_meshes.ask(want, &e.data);
+        if far {
+            let name = format!("{}{}", e.mesh, props::FAR);
+            if self.town_meshes.wants(&name) {
+                self.town_meshes.ask(&name, &props::far_recipe(&e.data));
             }
+        } else if self.town_meshes.wants(&e.mesh) {
+            self.town_meshes.ask(&e.mesh, &e.data);
         }
-        self.renderer.ent_meshes.get(other).copied()
     }
 
     /// Upload generated meshes (building kit) in one go.
@@ -3386,6 +3429,7 @@ impl Engine {
             "plans": crate::architect::agent::save(self),
             "nav": crate::navmap_api::save(self),
             "population": crate::population::save(self),
+            "city_life": crate::city_life::save(self),
             "destruction": crate::destruction::save(self),
             "breakables": crate::breakables::save(self),
             "vehicles": crate::vehicle::world::save(self),
@@ -3638,6 +3682,9 @@ impl Engine {
             if let Err(e) = crate::navmap_api::load(self, n) {
                 warnings.push(e);
             }
+        }
+        if let Some(d) = part("city_life") {
+            crate::city_life::load(self, d);
         }
         if let Some(d) = part("population") {
             if let Err(e) = crate::population::load(self, d) {
@@ -3984,7 +4031,7 @@ impl Engine {
         let n = d.normal_dir(dir, st, 1.0);
         let slope = 1.0 - n.dot(up);
         let wp = WPos::from_d(dir * d.radius);
-        let forest = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) { 0.0 } else { 1.0 };
+        let forest = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) || procgen::glade(wp, st).is_some_and(|t| t < 1.0) { 0.0 } else { 1.0 };
         let biome = if d.has_water && h < wl { "water" } else { d.biome_name(wp, up, h, slope) };
         (biome, n.dot(up).clamp(-1.0, 1.0).acos().to_degrees() as f64, forest as f64)
     }
@@ -3998,7 +4045,7 @@ impl Engine {
         let n = d.normal_dir(dir, st, 1.0);
         let slope = 1.0 - n.dot(up);
         let wp = WPos::from_d(dir * d.radius);
-        let dens = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) { 0.0 } else { 1.0 };
+        let dens = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) || procgen::glade(wp, st).is_some_and(|t| t < 1.0) { 0.0 } else { 1.0 };
         let l = self.sites[b].to_local(dir * d.radius);
         let (lat, lon) = universe::latlon_from_dir(dir);
         // (on a volcano: which, how far out on it, and its summit; see procgen::Volcano)
@@ -4243,7 +4290,8 @@ impl Engine {
                     "flatten" => 0.0,
                     "raise" => 1.0,
                     "clear" => 2.0,
-                    k => return Err(format!("unknown kind {k} (flatten|raise|clear)")),
+                    "glade" => procgen::GLADE,
+                    k => return Err(format!("unknown kind {k} (flatten|raise|clear|glade)")),
                 };
                 let b = self.api_body(p)?;
                 let (x, z) = if let (Some(lat), Some(lon)) = (num("lat"), num("lon")) {
@@ -4512,6 +4560,9 @@ impl Engine {
                         next.set_checked(k, v.clone())?;
                     }
                 }
+                if let Some(on) = p.get("city_life") {
+                    self.city_life.off = *on == json!(false) || *on == json!(0);
+                }
                 self.settings = next;
                 self.apply_settings_change(&old);
                 Ok(serde_json::to_value(&self.settings).unwrap())
@@ -4529,8 +4580,16 @@ impl Engine {
                 }
                 // the animals share one archetype ("fauna" above is their sum): here by kind
                 let fc = self.forest.fauna_census(site.dir(x, z) * site.radius, r);
-                let fauna: serde_json::Map<String, Value> = crate::fauna::SPECIES.iter().map(|(sp, name)| (name.to_string(), json!(fc[*sp as usize]))).collect();
-                Ok(json!({"radius": r, "counts": m, "fauna": fauna, "note": "only tiles currently streamed in are counted; insects stream within about 35 m, ground birds within the ground-cover distance"}))
+                let fauna: serde_json::Map<String, Value> = crate::fauna::SPECIES.iter().map(|(sp, name)| (name.to_string(), json!(fc[*sp as usize].0))).collect();
+                let nearest: serde_json::Map<String, Value> = crate::fauna::SPECIES
+                    .iter()
+                    .filter(|(sp, _)| fc[*sp as usize].0 > 0)
+                    .map(|(sp, name)| {
+                        let l = site.to_local(fc[*sp as usize].1);
+                        (name.to_string(), json!([(l.x * 10.0).round() / 10.0, (l.z * 10.0).round() / 10.0]))
+                    })
+                    .collect();
+                Ok(json!({"radius": r, "counts": m, "fauna": fauna, "nearest": nearest, "note": "only tiles currently streamed in are counted; insects stream within about 35 m, ground birds within the ground-cover distance"}))
             }
             "save_scene" => {
                 let path = p["path"].as_str().ok_or("path required")?;
@@ -4926,6 +4985,7 @@ pub struct FrameOwned {
     pub entities: Vec<EntityDraw>,
     pub entity_bounds: Vec<crate::ent_draw::EntBound>,
     pub entity_stats: crate::ent_draw::SelectStats,
+    pub movers: Vec<crate::movers::Mover>,
     pub particles: Vec<renderer::ParticleGpu>,
     pub lights: Vec<renderer::LightGpu>,
     pub lights_clustered: bool,
@@ -4963,6 +5023,7 @@ impl FrameOwned {
             entities: &self.entities,
             entity_bounds: &self.entity_bounds,
             entity_stats: self.entity_stats,
+            movers: &self.movers,
             particles: &self.particles,
             lights: &self.lights,
             lights_clustered: self.lights_clustered,

@@ -40,7 +40,7 @@ struct Globals {
     season_c: vec4f,           // at the camera: x tropical dry season, y winter snow lying, z temper, w place_temp
     season_x: vec4f,           // settings::season_hemisphere: x dry phase north, y south, z winter north, w south
     swell: vec4f,              // swell::phases: how far each of the swell's four waves has run (cycles, 0..1)
-    swell2: vec4f,             // x the surf's phase (cycles), y the wind setting
+    swell2: vec4f,             // x the surf's phase (cycles), y the wind setting, z the lit town round the camera at night 0..1
     // where the player has walked lately, oldest first and the player's place now last while on foot (the large
     // animals' flight from the player: veg.wgsl gz_flight): xyz the place relative to the camera, in the render
     // frame; w seconds since (over 1e5: unused, and so is every entry after it). The last slot: a sphere round them
@@ -111,6 +111,10 @@ const SCARE_N: u32 = 64u;
 @group(0) @binding(27) var sky_env: texture_2d<f32>;  // the sky with its clouds (the look-up's layout)
 @group(0) @binding(28) var sky_irr: texture_2d<f32>;  // the light it sheds on a surface facing any way, as mean radiance
 @group(0) @binding(29) var water_waves: texture_2d_array<f32>; // the small waves of open water (waves.rs)
+// what buildings are made of (surftex.rs): tint and height; normal, roughness and occlusion. Fragment stage only.
+@group(0) @binding(30) var wall_tex_a: texture_2d_array<f32>;
+@group(0) @binding(31) var wall_tex_b: texture_2d_array<f32>;
+@group(0) @binding(32) var wall_smp: sampler;
 
 const PI: f32 = 3.14159265;
 
@@ -417,10 +421,10 @@ fn apply_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
     // (a low sun has already come a long way through the same haze)
     let inscatter = mix(horizon, horizon + G.sun_color.rgb * G.sun_dir.w * (0.25 - 0.17 * low), sun_amt);
     // Aerial perspective: air scatters blue light most (Rayleigh, sea-level coefficients, 8 km scale
-    // height) and every colour alike (the day's haze, about 40 km visibility at sea level, 1.2 km scale height). Hills a few kilometres off
+    // height) and every colour alike (the day's haze, about 25 km visibility at sea level, 1.2 km scale height). Hills a few kilometres off
     // turn bluer and paler and sink towards the sky behind them, which is how the eye judges distance.
     let ray = dist * G.space.y * atmo_mean(a0, a1, 1.0 / 8000.0) * vec3f(5.8e-6, 13.5e-6, 33.1e-6);
-    let mie = dist * G.space.y * atmo_mean(a0, a1, 1.0 / 1200.0) * 1.0e-4;
+    let mie = dist * G.space.y * atmo_mean(a0, a1, 1.0 / 1200.0) * 1.6e-4;
     let aerial = 1.0 - exp(-(ray + vec3f(mie)));
     let c = mix(col, horizon, aerial * 0.9);
     var res = mix(c, inscatter, ext);
