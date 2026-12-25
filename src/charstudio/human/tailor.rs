@@ -101,6 +101,68 @@ pub struct Made {
     pub cover: Vec<bool>,
 }
 
+impl Made {
+    /// Cut away what lies where `f` is below zero, along a clean line; what is left keeps its weights.
+    pub fn trim(&mut self, f: impl Fn(&Cv) -> f32) {
+        let was: Vec<(Vec3, W)> = self.cloth.v.iter().zip(&self.ws).map(|(v, w)| (v.p, *w)).collect();
+        self.cloth.trim(f);
+        self.ws = self.cloth.v.iter().map(|v| was.iter().min_by(|a, b| (a.0 - v.p).length_squared().total_cmp(&(b.0 - v.p).length_squared())).map_or(W::default(), |x| x.1)).collect();
+        self.touch = vec![None; self.cloth.v.len()];
+    }
+
+    /// Lay it over the skirts it hangs on: everywhere just outside them, seen from the middle of the body (at depth `zc`).
+    pub fn lie_over(&mut self, under: &[&super::Piece], zc: f32) {
+        const TURN: usize = 120;
+        const DY: f32 = 0.014;
+        let base = &pack().base;
+        let low = under.iter().flat_map(|p| &p.pos).map(|q| q.y).fold(f32::MAX, f32::min) - 2.0 * DY;
+        let high = self.cloth.v.iter().map(|v| v.p.y).fold(f32::MIN, f32::max) + 2.0 * DY;
+        let rows = ((high - low) / DY).ceil().max(2.0) as usize;
+        let mut far = vec![[0.0f32; TURN]; rows];
+        let turn = |q: Vec3| (q.x.atan2(q.z - zc) / std::f32::consts::TAU + 0.5) * TURN as f32;
+        for p in under {
+            for t in &p.tris {
+                let t = t.map(|i| i as usize);
+                if t.iter().any(|&i| cut::arm(base[p.refs[i][0] as usize]) > 0.0) {
+                    continue;
+                }
+                for i in 0..=5 {
+                    for j in 0..=5 - i {
+                        let (a, b) = (i as f32 / 5.0, j as f32 / 5.0);
+                        let q = p.pos[t[0]] * a + p.pos[t[1]] * b + p.pos[t[2]] * (1.0 - a - b);
+                        let k = (q.y - low) / DY;
+                        if k >= 0.0 && (k as usize) < rows {
+                            let r = &mut far[k as usize][turn(q) as usize % TURN];
+                            *r = r.max(q.x.hypot(q.z - zc));
+                        }
+                    }
+                }
+            }
+        }
+        // (over its folds, not into each: the widest near by, then even)
+        for round in 0..5 {
+            let o = far.clone();
+            for k in 0..rows {
+                for i in 0..TURN {
+                    let near = [o[k][i], o[k][(i + 1) % TURN], o[k][(i + TURN - 1) % TURN], o[k.saturating_sub(1)][i], o[(k + 1).min(rows - 1)][i]];
+                    far[k][i] = if round < 2 { near.iter().copied().fold(0.0, f32::max) } else { (near[0] * 2.0 + near[1] + near[2] + near[3] + near[4]) / 6.0 };
+                }
+            }
+        }
+        for v in &mut self.cloth.v {
+            let (k, i) = (((v.p.y - low) / DY - 0.5).clamp(0.0, (rows - 1) as f32), (turn(v.p) - 0.5).rem_euclid(TURN as f32));
+            let (k0, i0) = (k as usize, i as usize % TURN);
+            let row = |k: usize| far[k][i0] + (far[k][(i0 + 1) % TURN] - far[k][i0]) * i.fract();
+            let want = row(k0) + (row((k0 + 1).min(rows - 1)) - row(k0)) * k.fract();
+            let r = v.p.x.hypot(v.p.z - zc);
+            if want > 0.0 && r > 1e-4 {
+                let s = r.clamp(want + 0.006, want + 0.016) / r;
+                (v.p.x, v.p.z) = (v.p.x * s, zc + (v.p.z - zc) * s);
+            }
+        }
+    }
+}
+
 fn sample3(k: &[f32; 3], t: f32) -> f32 {
     let t = t.clamp(0.0, 2.0);
     if t < 1.0 { k[0] + (k[1] - k[0]) * t } else { k[1] + (k[2] - k[1]) * (t - 1.0) }

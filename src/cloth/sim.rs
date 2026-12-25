@@ -16,10 +16,11 @@
 //!   and damping.
 //! - **Collisions.** Capsules from the skeleton (one per bone with enough skin under it, sized from the skin's
 //!   distances to the bone, so it lies inside the body), the floor, and a seat when the character sits.
-//! - **Map.** Each render vertex takes the offsets (simulated minus target) of the three nearest particles among
-//!   its own cluster's and its neighbours', weighted by inverse squared distance; normals likewise. The skinning
-//!   shader adds them after the bones (shaders/skin.wgsl), so the render mesh never leaves the skinning path.
+//! - **Map.** Each render vertex of cloth takes the offsets (simulated minus target) of the corners of the proxy
+//!   triangle it lies on, by its place there (an apron's of its skirt's triangles); hair takes those of the three
+//!   nearest particles, weighted by inverse squared distance; normals likewise. The skinning shader adds them after the bones (shaders/skin.wgsl), so the render mesh never leaves the skinning path.
 
+use crate::charstudio::human::drape::closest;
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
 
@@ -256,9 +257,48 @@ pub fn build(src: &ModelSrc) -> ClothModel {
     let mut bends: Vec<(u32, u32)> = bend_set.into_keys().filter(|&(a, b)| !(m.pin[a as usize] >= 0.999 && m.pin[b as usize] >= 0.999)).collect();
     bends.sort_unstable();
     m.bends = bends.iter().map(|&(a, b)| (a, b, (m.rest[a as usize] - m.rest[b as usize]).length())).collect();
-    // the map: three nearest particles among the vertex's cluster and its neighbours
+    // the map: a vertex of cloth goes with its place on the proxy's surface (by weights that run on from triangle to
+    // triangle: by distance alone the cloth between two particles would hang in steps, and its outline be scalloped)
+    let mut at: Vec<Vec<u32>> = vec![vec![]; n];
+    for (k, t) in m.tris.iter().enumerate() {
+        t.iter().for_each(|&i| at[i as usize].push(k as u32));
+    }
+    let on = |p: Vec3, among: &mut dyn Iterator<Item = u32>| -> Option<[u32; 2]> {
+        let mut best: Option<(f32, [u32; 3], Vec3)> = None;
+        for k in among {
+            let t = m.tris[k as usize];
+            let (q, w) = closest(p, t.map(|i| m.rest[i as usize]));
+            let d = (q - p).length_squared();
+            if best.is_none_or(|b| d < b.0) {
+                best = Some((d, t, w));
+            }
+        }
+        best.map(|(_, t, w)| {
+            let wa = (w.x * 255.0).round().clamp(0.0, 255.0) as u32;
+            let wb = (w.y * 255.0).round().clamp(0.0, 255.0 - wa as f32) as u32;
+            [t[0] | t[1] << 16, t[2] | wa << 16 | wb << 24]
+        })
+    };
+    // (an apron over a skirt goes with the skirt: each by itself, the one would swing through the other)
+    let host = src.parts.iter().position(|p| matches!(p.kind.as_str(), "cloth:skirt" | "cloth:dress"));
+    let mut host_tris: Vec<u32> = vec![];
+    if let Some(h) = host.filter(|_| src.parts.iter().any(|p| p.kind == "cloth:apron")) {
+        host_tris = (0..m.tris.len() as u32).filter(|&k| m.part_of[m.tris[k as usize][0] as usize] as usize == h).collect();
+    }
     for (&v, &c) in &cluster_of {
         let p = src.pos[v as usize];
+        let part = m.part_of[c as usize] as usize;
+        let found = if src.parts[part].kind == "cloth:apron" && !host_tris.is_empty() {
+            on(p, &mut host_tris.iter().copied())
+        } else if !m.parts[part].hair {
+            on(p, &mut std::iter::once(c).chain(nb[c as usize].iter().copied()).flat_map(|q| at[q as usize].iter().copied()))
+        } else {
+            None
+        };
+        if let Some(x) = found {
+            m.map[v as usize] = x;
+            continue;
+        }
         let mut cand: Vec<(f32, u32)> = std::iter::once(c).chain(nb[c as usize].iter().copied()).map(|q| ((m.rest[q as usize] - p).length(), q)).collect();
         cand.sort_by(|a, b| a.0.total_cmp(&b.0));
         cand.truncate(3);

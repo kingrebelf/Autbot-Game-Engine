@@ -4,7 +4,7 @@
 //!
 //! Sixteen columns of 128 texels, the strands running from the root (v 0) to the tip (v 1):
 //! 0-3 full locks, 4-6 thinner ones, 7 stray hairs, 8 the cap's hair, which grows in from nothing to a solid cover, and
-//! stubble, 9-10 wavy locks, 11 stray wavy hairs, 12 four tiles of cropped hair, 13 coarse hair, lashes and brow hairs, 14-15 (one wide column) four tiles of coils.
+//! stubble, 9-10 wavy locks, 11 stray wavy hairs, 12 four tiles of cropped hair, 13 a nap of short hairs, coarse hair, lashes and brow hairs, 14-15 (one wide column) four tiles of coils.
 
 use super::profile::Rng;
 
@@ -50,6 +50,10 @@ pub fn wavy_stray() -> Tile {
 pub fn crop(k: usize) -> Tile {
     let r = (k % 4) as f32 * 0.25;
     tile(12.0, 1.0, r, r + 0.25)
+}
+/// A close nap of short hairs, dense in the middle and thin at its edges: laid like shingles it covers a scalp.
+pub fn nap() -> Tile {
+    tile(13.0, 1.0, 0.0, 0.25)
 }
 pub fn coarse() -> Tile {
     tile(13.0, 1.0, 0.25, 0.5)
@@ -199,6 +203,25 @@ fn scatter(s: &mut Sheet, x0: usize, y0: usize, tall: usize, seed: u64, n: usize
     }
 }
 
+/// Short hairs one over another, none starting or ending on a line.
+fn nap_of(s: &mut Sheet, x0: usize, y0: usize, tall: usize, seed: u64, n: usize) {
+    let mut r = Rng::new(seed);
+    let (w, h) = (COL as f32, tall as f32);
+    for i in 0..n {
+        let depth = i as f32 / n as f32;
+        let (u, len) = (r.f(), 0.26 + 0.20 * r.f());
+        let from = r.f() * (1.0 - len);
+        let (lean, bow, half, id) = (r.normal(0.09), r.normal(0.035), 0.75 + 0.55 * r.f(), r.f());
+        let edge = (2.0 * (u - 0.5).abs()).powi(3).max((2.0 * (from + len * 0.5 - 0.5).abs()).powi(3));
+        if r.f() < edge {
+            continue;
+        }
+        let x = |t: f32| x0 as f32 + (0.06 + 0.88 * u) * w + (lean * t + bow * (t * 3.14).sin()) * w;
+        let tone = (0.5 * (0.60 + 0.45 * depth + r.normal(0.17))).clamp(0.1, 0.95);
+        s.strand(x0, x0 + COL, &Strand { y: [y0 as f32 + from * h, y0 as f32 + (from + len) * h], x: &x, half, tip: 0.5, root: 0.15, tone, id, depth });
+    }
+}
+
 /// Coiled hair: small loops thrown over a tile, thick in the middle and thin at the edges.
 fn coils(s: &mut Sheet, x0: usize, y0: usize, size: usize, seed: u64, n: usize) {
     let mut r = Rng::new(seed);
@@ -207,10 +230,10 @@ fn coils(s: &mut Sheet, x0: usize, y0: usize, size: usize, seed: u64, n: usize) 
         let depth = i as f32 / n as f32;
         let (a, far) = (r.f() * 6.283, r.f().powf(0.62) * 0.96);
         let (mut px, mut py) = (c + a.cos() * far * c, c + a.sin() * far * c);
-        let (rad, tone, id) = (4.0 + 7.0 * r.f(), 0.5 * (0.6 + 0.45 * depth + r.normal(0.14)), r.f());
-        let (mut th, turn, half) = (r.f() * 6.283, if r.f() < 0.5 { 1.0 } else { -1.0 }, 0.75 + 0.5 * r.f());
+        let (rad, tone, id) = (7.0 + 15.0 * r.f(), 0.5 * (0.6 + 0.45 * depth + r.normal(0.14)), r.f());
+        let (mut th, turn, half) = (r.f() * 6.283, if r.f() < 0.5 { 1.0 } else { -1.0 }, 0.9 + 0.9 * r.f());
         let drift = r.f() * 6.283;
-        let steps = 40 + (r.f() * 60.0) as usize;
+        let steps = 60 + (r.f() * 110.0) as usize;
         for k in 0..steps {
             th += turn / rad;
             px += th.cos() + drift.cos() * 0.28;
@@ -270,11 +293,12 @@ pub fn atlas() -> image::RgbaImage {
     for k in 0..2 {
         scatter(&mut s, 8 * COL, (2 + k) * q, q, 85 + k as u64, 30, 0.10, [0.55, 0.95], |_| 1.0);
     }
+    nap_of(&mut s, 13 * COL, 0, q, 81, 620);
     lock(&mut s, 13 * COL, COL, q, q, 82, &Lock { n: 24, half: [1.1, 1.9], bundles: 8, gather: 0.12, waves: 1.1, swing: 3.5, short: 0.6, late: 0.6 });
     lock(&mut s, 13 * COL, COL, 2 * q, q, 83, &Lock { n: 7, half: [2.6, 3.6], bundles: 3, gather: 0.75, waves: 0.0, swing: 0.0, short: 0.3, late: 0.0 });
     lock(&mut s, 13 * COL, COL, 3 * q, q, 84, &Lock { n: 7, half: [0.9, 1.7], bundles: 6, gather: 0.15, waves: 0.0, swing: 0.0, short: 0.45, late: 0.4 });
     for k in 0..4 {
-        coils(&mut s, 14 * COL, k * q, q, 91 + k as u64, [420, 420, 300, 150][k]);
+        coils(&mut s, 14 * COL, k * q, q, 91 + k as u64, [230, 210, 130, 60][k]);
     }
     image::RgbaImage::from_fn(W as u32, H as u32, |x, y| {
         let p = s.px[y as usize * W + x as usize];

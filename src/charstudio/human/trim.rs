@@ -488,7 +488,7 @@ pub fn collar(ward: &Wardrobe, m: &Made, neck: [f32; 3], k: &Collar, cols: usize
     let reach = ring.iter().zip(&edge).map(|(x, e)| (*e - x.1.p).dot(down(&x.1))).fold(0.0, f32::max).min(0.010) + 0.0045;
     let form = ward.form();
     let closed = k.open <= 0.0;
-    let (rs, rf) = (3usize, if k.fall[0] + k.fall[1] > 0.0 { if cols > 24 { 7usize } else { 4 } } else { 0 });
+    let (rs, rf) = (3usize, if k.fall[0] + k.fall[1] > 0.0 { if cols > 24 { if k.hood { 14usize } else { 7 } } else { 4 } } else { 0 });
     let rows = rs + if rf > 0 { rf + 1 } else { 0 };
     let mut grid: Vec<Vec<Vec3>> = vec![];
     let mut along = vec![];
