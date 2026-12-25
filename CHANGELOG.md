@@ -58,11 +58,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Woods seen from the air are heaps of boughs with dark clefts between them. Far crowns used to be smooth pads.
 - `census` also says where the nearest animal of each kind stands.
 
-### Fields that stand
-- The fields of towns and villages bear plants instead of a painted sheet: ripe grain with ears, young grain, vegetables
-  and rice in their rows, stubble, and pasture grazed short. They sway in the wind and reach to the far end of the field.
-- The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
-- Winter snow lies in the clearings of a wood and not on the ferns under its trees. It used to be the other way round.
+### Streets closer to what one sees in a city
+- Cars wear the colours cars have: four in five are white, black, grey or silver, the rest mostly dark blue and red, and
+  most vans are white. One in eleven is a van, where it was one in five.
+- At lunch more people leave work, over a longer midday, and walk a few streets to eat instead of next door.
+- People who stand still no longer hover over a pavement or sink into it when the street under them is drawn after they
+  came, and nobody holds an arm out at nothing any more when they do odd jobs in front of a house.
 
 ### Crowds and traffic cost less
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
@@ -199,6 +200,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   and leaves along the kerb. Kerbs are stones with chipped edges and dirt at their foot.
 - Paint is worn where the tyres run and is no longer pure white or yellow.
 - Setts, river cobbles, gravel tracks and dirt lanes have real stones, ruts and washed edges.
+- River cobbles are bedded in sand and worn flat where people walk, so a low sun no longer turns them into separate balls.
+- Old towns of the Middle East, Asia, Africa and the Americas have streets of beaten earth (`earth`) instead of cobbles.
+- Webs of cracks in old asphalt thin out to hairs at their edge instead of ending at once.
+- The edge of a square or a yard is a bank of earth and grass, no longer a row of paving stones stood on end.
 - Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
 - The painted lanes of a wide street stay at most 3.5 m, so its parking lanes show as such.
 
@@ -2425,6 +2430,12 @@ in `Cargo.toml` is still 0.1.0.
 
 See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultra` or `extreme` tree distances;
 `set_settings` refuses the `extreme` preset; `emit` loses object maps; `remove_body` leaves entities behind.
+
+### Fields that stand
+- The fields of towns and villages bear plants instead of a painted sheet: ripe grain with ears, young grain, vegetables
+  and rice in their rows, stubble, and pasture grazed short. They sway in the wind and reach to the far end of the field.
+- The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
+- Winter snow lies in the clearings of a wood and not on the ferns under its trees. It used to be the other way round.
 
 ## 0.1.0
 
