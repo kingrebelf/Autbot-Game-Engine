@@ -183,7 +183,20 @@ impl Decks {
     /// site frame). Only the carriageway and sidewalks are taken (|offset| up to the half width + 0.3 m): the verges
     /// and banks beyond are not driven on.
     pub fn add_rows(&mut self, rows: &[Vec<DVec3>], offsets: &[f32], half_width: f32, under: Under) {
-        let keep: Vec<bool> = offsets.windows(2).map(|w| (w[0] + w[1]).abs() * 0.5 <= half_width + 0.3).collect();
+        // Where a kerb stands: (its foot, its top, the back of the pavement). A cell is a metre wide, and heights are
+        // blended between cells: the pavement is taken from `CLEAR` behind the kerb on and the road carried on up to
+        // there, or a wheel beside the kerb would stand halfway up it, on the road.
+        const CLEAR: f32 = 0.6;
+        let mut kerbs = vec![];
+        for j in 1..offsets.len().saturating_sub(1) {
+            let (top, l, r) = (offsets[j].abs(), offsets[j - 1].abs(), offsets[j + 1].abs());
+            let (foot, back) = if l < r { (j - 1, j + 1) } else { (j + 1, j - 1) };
+            let up = rows.iter().filter(|w| w.len() == offsets.len()).any(|w| w[j].y - w[foot].y > 0.05);
+            if up && top - l.min(r) < 0.3 && l.max(r) - top > CLEAR && l.max(r) <= half_width + 0.3 {
+                kerbs.push((foot, j, back));
+            }
+        }
+        let keep: Vec<bool> = offsets.windows(2).enumerate().map(|(j, w)| (w[0] + w[1]).abs() * 0.5 <= half_width + 0.3 && !kerbs.iter().any(|k| k.1 == j || k.1 == j + 1)).collect();
         for r in rows.windows(2) {
             let (ra, rb) = (&r[0], &r[1]);
             for (j, k) in keep.iter().enumerate() {
@@ -192,6 +205,17 @@ impl Decks {
                 }
                 self.add_triangle(ra[j], ra[j + 1], rb[j + 1], under);
                 self.add_triangle(ra[j], rb[j + 1], rb[j], under);
+            }
+            for &(foot, top, back) in kerbs.iter().filter(|k| ra.len().min(rb.len()) > k.0.max(k.1).max(k.2)) {
+                let t = (CLEAR / (offsets[back] - offsets[top]).abs()) as f64;
+                let [a, b] = [ra, rb].map(|w| {
+                    let edge = w[top].lerp(w[back], t);
+                    (w[foot], DVec3::new(edge.x, w[foot].y, edge.z), edge, w[back])
+                });
+                for (p, q, r, s) in [(a.0, a.1, b.1, b.0), (a.2, a.3, b.3, b.2)] {
+                    self.add_triangle(p, q, r, under);
+                    self.add_triangle(p, r, s, under);
+                }
             }
         }
         self.roads += 1;
@@ -282,6 +306,25 @@ pub fn build(e: &crate::engine::Engine) -> Decks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wheel_beside_the_kerb_stands_on_the_road() {
+        // a street of 12 m with pavements of 2.5 m, at every place a kerb can have between the cells of the grid
+        for shift in 0..10 {
+            let x0 = shift as f64 * 0.1;
+            let offsets = crate::architect::kit::road_offsets(12.0, 2.5);
+            let up = |o: f32| if o.abs() > 3.5 { 0.15 } else { 0.0 };
+            let rows: Vec<Vec<DVec3>> = (0..=4).map(|k| offsets.iter().map(|&o| DVec3::new(x0 + o as f64, 10.0 + up(o), k as f64 * 5.0)).collect()).collect();
+            let mut d = Decks::default();
+            d.add_rows(&rows, &offsets, 6.0, Under::Asphalt);
+            for side in [-1.0, 1.0] {
+                for (o, want) in [(0.0, 10.0), (2.4, 10.0), (3.0, 10.0), (3.4, 10.0), (5.2, 10.15), (5.7, 10.15)] {
+                    let h = d.height(x0 + side * o, 9.3).expect("a road");
+                    assert!((h - want).abs() < 0.01, "{o} m from the middle, kerb at {x0}: {h}, not {want}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_car_goes_under_an_overpass_and_over_it() {
