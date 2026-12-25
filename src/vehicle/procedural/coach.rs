@@ -280,7 +280,7 @@ impl Coach {
         let z2 = self.deck(q2.x, q2.y);
         let z0 = l.floor - 0.015 * kf + 0.03 * kr;
         let side: &[(f64, f64)] = if self.van {
-            &[(0.0, 0.05), (0.08, 0.026), (0.2, 0.012), (0.45, 0.0), (0.7, 0.002), (0.84, 0.006), (1.0, 0.014)]
+            &[(0.0, 0.055), (0.08, 0.030), (0.2, 0.015), (0.45, 0.0), (0.7, 0.007), (0.84, 0.017), (1.0, 0.032)]
         } else if self.classic() {
             &[(0.0, 0.075), (0.07, 0.048), (0.16, 0.03), (0.35, 0.008), (0.55, 0.0), (0.7, 0.006), (0.84, 0.024), (1.0, 0.06)]
         } else {
@@ -319,7 +319,7 @@ impl Coach {
             puff -= 0.012 * (-dd * dd).exp() * smooth(0.12, 0.5, self.from_arch(p.y, z)) * ks;
         } else if ks > 0.5 {
             // a pressing along the van's side
-            puff -= 0.006 * (smooth(0.50, 0.53, h) - smooth(0.60, 0.63, h)) * smooth(0.06, 0.12, self.from_arch(p.y, z));
+            puff -= 0.010 * (smooth(0.50, 0.53, h) - smooth(0.60, 0.63, h)) * smooth(0.06, 0.12, self.from_arch(p.y, z));
         }
         let da = self.from_arch(p.y, z).max(0.0);
         puff += 0.016 * (-(da / 0.055).powi(2)).exp() * ks;
@@ -701,7 +701,7 @@ impl Coach {
             self.blade(&mut f, false);
             self.blade(&mut r, true);
         } else {
-        self.skin(&mut r, (len - 0.98, len - 0.62), (0.1, 0.5), (0.03, 0.01), RAW, 0.002, lens([0.3, 0.004, 0.004]), |a| slab(len - a.u, a.p.z, (0.8 * l.hw / 0.9, self.rear_joint(0.0) - 0.16), (0.09, 0.014), 0.012));
+        self.skin(&mut r, (len - 0.98, len - 0.62), (0.1, 0.5), (0.03, 0.01), RAW, 0.002, car(RED, finish::REFLEX), |a| slab(len - a.u, a.p.z, (0.8 * l.hw / 0.9, self.rear_joint(0.0) - 0.16), (0.09, 0.014), 0.012));
         }
 
         // deck: wings and boot in the shell, the bonnet by itself
@@ -737,7 +737,7 @@ impl Coach {
         let shadow = Edge { gap: 0.0, roll: 0.0, depth: 0.0 };
         // (some way off a gap is narrower than a pixel, and black would break up into dots; from afar it is the paint
         // itself, so a panel cut coarsely shows no hole)
-        let (behind, m) = if self.coarse < 1.5 { (-0.03, GAP) } else if self.coarse < 3.0 { (-0.03, SHUT) } else { (-0.014, PAINT) };
+        let (behind, m) = if self.coarse < 3.0 { (-0.03, SHUT) } else { (-0.014, PAINT) };
         // (what lies behind a bumper goes with it, so that a torn one bares the panel, the beam and the radiator)
         let nose = |a: &At| both(a.u - 0.98 * l.hw / 0.9, a.p.z - self.front_joint(a.u, a.p.y) + 0.035, 0.0);
         let tail = |a: &At| both(len - a.u - 1.0 * l.hw / 0.9, a.p.z - self.rear_side_joint(len - a.u, a.p.y) + 0.035, 0.0);
@@ -745,7 +745,7 @@ impl Coach {
         let dark = |a: &At| {
             let t = len - a.u;
             // (nothing to hide low down, where the body turns under)
-            (0.03 - self.from_arch(a.p.y, a.p.z)).max(l.floor + 0.06 - a.p.z).max(-self.headlamp(a.u, a.p.z) - 0.03).max(-self.taillamp(t, a.p.z) - 0.03).max(-self.grille(a.u, a.p.z) - 0.02)
+            (0.03 - self.from_arch(a.p.y, a.p.z)).max(l.floor + 0.06 - a.p.z).max(-self.headlamp(a.u, a.p.z) - 0.03).max(-self.taillamp(t, a.p.z) - 0.03).max(-self.grille(a.u, a.p.z) - 0.02).max(-self.intake(a.u, a.p.z) - 0.02).max(-self.fog(a.u, a.p.z) - 0.012)
                 // (the number plate's recess has a back of its own)
                 .max(-slab(t, a.p.z, (0.0, self.plate_r()), (0.30, 0.069), 0.0))
         };

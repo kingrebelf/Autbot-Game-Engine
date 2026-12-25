@@ -1195,6 +1195,8 @@ fn ground_mirror(r: vec3f, irr: vec3f) -> vec3f {
 // How much of a street's trees and houses the surface being lit mirrors where no ray is traced for it, 0..1: the
 // materials of vehicles set it (entity.wgsl), from how built up the land round the camera is (G.world.w).
 var<private> g_street: f32 = 0.0;
+// How curved that surface is, 1/m: what a bent mirror shows is packed closer.
+var<private> g_bend: f32 = 0.0;
 // How much of the light of a town's streets gets here by night: less up on a tower (facade in entity.wgsl).
 var<private> g_town: f32 = 1.0;
 
@@ -1207,7 +1209,10 @@ fn street_mirror(rel: vec3f, d: vec3f, y: f32, rough: f32, irr: vec3f, to_sun: f
     let flat_len = sqrt(max(1.0 - y * y, 1e-4));
     let high = max(y, 0.0) / flat_len * STREET_RING + 1.0;
     let blur = 0.35 + rough * 14.0;
-    if (high > 16.0 + blur) { return vec4f(0.0); }
+    // (G.world.w: up to 1 how built up the place is, above that by how much its houses are taller than a suburb's)
+    let there = min(g_street, 1.0);
+    let tall = max(g_street - 1.0, 0.0);
+    if (high > 16.0 + tall * 50.0 + blur) { return vec4f(0.0); }
     let up = local_up(rel);
     let at = wpos_from_rel(0u, rel + (d - up * dot(d, up)) / flat_len * STREET_RING);
     let p = vec3f(at.i % vec3i(8192)) + at.f;
@@ -1215,17 +1220,46 @@ fn street_mirror(rel: vec3f, d: vec3f, y: f32, rough: f32, irr: vec3f, to_sun: f
     let u = abs(up * body_rot(0u));
     var q = p.xz;
     if (u.x > u.y && u.x > u.z) { q = p.yz; } else if (u.z > u.y) { q = p.xy; }
+    let dq = (d - up * dot(d, up)) * body_rot(0u);
+    var d_flat = dq.xz;
+    if (u.x > u.y && u.x > u.z) { d_flat = dq.yz; } else if (u.z > u.y) { d_flat = dq.xy; }
     let lot = vnoise_d(q * 0.085, 741u).x;
     let crown = vnoise_d(q * 0.36, 742u).x;
     let leaf = vnoise_d(q * 1.7 + vec2f(high * 1.3, -high), 743u).x;
-    let tree = smoothstep(-0.12, 0.12, lot + crown * 0.25);
-    let top = mix(4.6 + lot * 2.0, 7.5 + lot * 5.0 + crown * 3.0 + leaf * 0.9, tree) * g_street;
-    let hides = 1.0 - smoothstep(top - blur, top + blur, high);
+    let tree = smoothstep(-0.12, 0.12, lot + crown * 0.25 - tall * 0.35);
+    // (houses keep to their plots: one height from side to side)
+    let along = select(q.y, q.x, abs(d_flat.y) > abs(d_flat.x)) / 17.0;
+    let plot = hash2(i32(floor(along)), i32(floor(select(q.x, q.y, abs(d_flat.y) > abs(d_flat.x)) / 60.0)), 744u);
+    let storeys = f32(plot & 255u) / 255.0;
+    let top = mix(4.6 + lot * 2.0 + tall * (8.0 + 42.0 * storeys * storeys), 7.5 + lot * 5.0 + crown * 3.0 + leaf * 0.9, tree) * there;
+    var hides = 1.0 - smoothstep(top - blur, top + blur, high);
     // (seen towards the sun they turn their shade to the mirror)
     let lit_side = mix(0.85, 0.30, smoothstep(-0.6, 0.6, to_sun));
     let green = vec3f(0.050, 0.066, 0.027) * (1.0 + 0.55 * leaf);
-    let wall = mix(vec3f(0.30, 0.27, 0.235), vec3f(0.17, 0.10, 0.075), smoothstep(-0.2, 0.2, crown)) * (0.8 + 0.2 * leaf);
-    return vec4f(mix(wall, green, tree) * irr * lit_side, hides);
+    var wall = mix(vec3f(0.30, 0.27, 0.235), vec3f(0.17, 0.10, 0.075), smoothstep(-0.2, 0.2, crown)) * (0.8 + 0.2 * leaf);
+    if (tall > 0.0) { wall = mix(wall, vec3f(0.12) + vec3f(0.36, 0.34, 0.31) * f32((plot >> 8u) & 255u) / 255.0, min(tall * 2.0, 1.0)); }
+    // windows, storey by storey, while a pixel of the mirror can hold them; by night some are lit
+    let px = blur * 0.6 + length(rel) * 0.0008 * (1.0 + 2.0 * g_bend * STREET_RING);
+    let sharp = 1.0 - smoothstep(0.7, 2.0, px);
+    let bay = vec2f(along * 17.0 / 3.1, (high - 0.9) / 3.3);
+    let w = abs(fract(bay) - 0.5);
+    let e = 0.02 + px * 0.3;
+    let pane = (1.0 - smoothstep(0.26 - e, 0.26 + e, w.x)) * (1.0 - smoothstep(0.24 - e, 0.24 + e, w.y)) * (1.0 - tree);
+    wall *= 1.0 - 0.62 * mix(0.25, pane, sharp);
+    var seen = mix(wall, green, tree) * irr * lit_side;
+    if (G.style.y > 0.0) {
+        let on = step(0.68, hashf(i32(floor(bay.x)), i32(floor(bay.y)), 745u));
+        seen += vec3f(1.0, 0.72, 0.42) * (0.35 * G.style.y * hides * (1.0 - tree) * mix(0.08, pane * on, sharp));
+        // the street lamps, some 28 m apart and 8 m up
+        let post = vec2f((fract(along * 17.0 / 28.0) - 0.5) * 28.0, high - 8.0);
+        let size = 0.12 + px * px;
+        let lamp = min(exp(-dot(post, post) / (2.0 * size)) * 7.0 / (1.0 + 4.0 * size), 5.0) * G.style.y * there * g_town;
+        seen = seen * hides + vec3f(1.0, 0.78, 0.50) * lamp;
+        let cover = max(hides, min(lamp, 1.0));
+        seen /= max(cover, 1e-3);
+        hides = cover;
+    }
+    return vec4f(seen, hides);
 }
 
 // The clear coat (KHR_materials_clearcoat: car paint, varnish) and the sheen (KHR_materials_sheen: velvet, cloth)

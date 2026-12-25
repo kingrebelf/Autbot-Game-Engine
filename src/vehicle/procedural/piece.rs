@@ -37,6 +37,8 @@ pub mod finish {
     pub const BUMPER: u32 = 23;
     /// what one sees of the gaps between panels from some way off: the paint, darkened
     pub const SHUT: u32 = 24;
+    /// a reflex reflector: rows of tiny corner cubes behind red plastic
+    pub const REFLEX: u32 = 25;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
