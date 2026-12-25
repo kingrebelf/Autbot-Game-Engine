@@ -68,6 +68,7 @@ pub fn start(d: &VehicleDef) -> String {
     drop(c);
     let (d, key) = (d.clone(), k.clone());
     let _ = std::thread::Builder::new().name("suspension rig".into()).spawn(move || {
+        crate::robust::step_back();
         if let Some(r) = std::panic::catch_unwind(|| measure(&d)).ok().flatten() {
             if let Ok(mut c) = CACHE.lock() {
                 c.insert(key, Some(Arc::new(r)));

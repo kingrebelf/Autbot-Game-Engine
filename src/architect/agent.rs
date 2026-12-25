@@ -380,7 +380,7 @@ pub(super) fn draw_interior(e: &mut Engine, plan: &str, b: &super::settlement::S
     };
     std::thread::Builder::new()
         .name("interior".into())
-        .spawn(move || match work() {
+        .spawn(move || match { crate::robust::step_back(); work() } {
             Ok(d) => {
                 let _ = tx.send(d);
             }
