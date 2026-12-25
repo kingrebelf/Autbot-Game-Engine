@@ -2590,6 +2590,11 @@ fn garden_level(k: &mut Kb, st: &Style, s: &KitSpec, f0: &Fr) {
     slab(k, &f, [c - 0.8, c + 0.8], [y0 - 0.4, y0 + 0.02], [0.0, 0.5], &st.sill);
 }
 
+/// Glass with nothing of its own behind it: the street, the wall and the sky show through (entity.wgsl `fs_glass`).
+pub fn clear_glass() -> Mat {
+    Mat::new(M_GLASS, [0.955, 0.985, 0.975]).layer(255)
+}
+
 /// A slab with rails: style 0 glass or solid panels, 1 panel in the accent colour, 2 iron bars.
 #[allow(clippy::too_many_arguments)]
 fn balcony(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: f32, deep: f32, rail: u8) {
@@ -2597,7 +2602,7 @@ fn balcony(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: f32, deep: f32, rail:
     slab(k, f, u, [y - 0.18, y], [0.0, deep], &conc);
     let iron = Mat::new(M_METAL, [0.14, 0.15, 0.16]);
     let (m, th) = match rail {
-        0 => (Mat::new(M_METAL, [0.5, 0.6, 0.62]).layer(0), 0.03),
+        0 => (clear_glass(), 0.02),
         1 => (st.accent, 0.04),
         _ => (iron, 0.03),
     };

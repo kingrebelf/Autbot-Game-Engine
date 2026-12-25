@@ -78,6 +78,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - People who stand still no longer hover over a pavement or sink into it when the street under them is drawn after they
   came, and nobody holds an arm out at nothing any more when they do odd jobs in front of a house.
 
+### Meadows and crowns a step closer
+- Wild grass grows in glades again. None did within 75 m of the place where the start world begins, only a green lawn.
+- Blades of grass close by are half as wide, bend smoothly, and have a keel, ribs, brown flecks and withered tips.
+- Crowns of broadleaf trees are made of tufts of leaves with sky between them. From twenty metres on they used to be
+  stacks of flat ovals.
+
 ### Crowds and traffic cost less
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
   more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
@@ -2500,6 +2506,18 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   and rice in their rows, stubble, and pasture grazed short. They sway in the wind and reach to the far end of the field.
 - The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
 - Winter snow lies in the clearings of a wood and not on the ferns under its trees. It used to be the other way round.
+
+### Glass that is glass
+- Balconies with glass fronts are see-through under a steel handrail; they used to be solid teal panels.
+- Windows of flats, offices and towers differ more: blinds at many heights (whole stretches of an office floor alike),
+  nets one sees through, a few flats' windows tilted open. Rooms by day are lit in neutral light, not blue.
+- Stone and brick towers have duller, uneven tones that lighten towards the top, instead of one pure colour.
+
+### Walls from photographs
+- Brick walls are laid from photographs of 64 real bricks: clean ones in new walls, reclaimed and hand-made ones in old
+  walls. Rubble walls are photographed walls of field stones, castle slabs or thin ledges, one kind per house.
+- Plaster, concrete, old timber and reed roofs have photographed surfaces too. All photos are public domain (CC0), with
+  their sources in `assets/scans/SOURCES.json`.
 
 ## 0.1.0
 
