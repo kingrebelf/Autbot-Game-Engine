@@ -129,6 +129,8 @@ pub struct Engine {
     /// time there. Emptied when the ground changes (`compile_stamps`).
     snap_pos: SnapPos,
     /// where each entity stood in the last frame, in the order of the list (build_frame), and the site frames that was in
+    /// what moves by itself, for the temporal smoothing
+    pub movers: crate::movers::Tracker,
     ent_places: (crate::follow::Kept<EntPlace>, Vec<universe::Site>),
     /// terrain edits made one by one in this frame: (`time`, how many)
     edits_in_frame: (f64, u32),
@@ -487,6 +489,7 @@ impl Engine {
             exposure_adapt: 1.0,
             frame_dt: 0.016,
             rain_after: 0.0,
+            movers: Default::default(),
             town_meshes: Default::default(),
             shelter: Default::default(),
             wetness: None,
@@ -1515,7 +1518,15 @@ impl Engine {
         let overcast = noise::smoothstep(0.55, 0.95, s.cloud_cover) * atmosphere;
         let sun_int = sun_int * (1.0 - 0.92 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
-        let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) } else { sun_int };
+        // the lit town round the camera, for the colour of its night
+        let city_light = if night > 0.0 || dark > 0.0 {
+            let at = self.sites[fb].to_local(cam_dir * self.cosmos.bodies[fb].data.radius);
+            crate::architect::agent::city_light(at.x as f32, at.z as f32) * atmosphere
+        } else {
+            0.0
+        };
+        // (a town's lamps drown the moon: the eye sets itself by them)
+        let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) * (1.0 - 0.7 * city_light) } else { sun_int };
         // the same light as it reaches the clouds: no cloud in its way, and the air above them alone
         let by_sun = sun_dir.dot(sun_r) >= 0.9;
         let high_sun = |h: f64| {
@@ -1855,6 +1866,8 @@ impl Engine {
             asks: Vec<(usize, bool)>,
             /// places worked out anew
             places: Vec<crate::follow::New<EntPlace>>,
+            /// those that moved since the last frame
+            movers: Vec<crate::movers::Mover>,
             /// some entity is not where it was in the list
             moved: bool,
         }
@@ -1899,6 +1912,7 @@ impl Engine {
                 let kept = places.get(i, e.id, off);
                 out.moved |= *off != 0;
                 let made;
+                let mut was = None;
                 let kept = if let Some(k) = kept.filter(same) {
                     k
                 } else {
@@ -1918,6 +1932,7 @@ impl Engine {
                         local: Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO),
                     };
                     out.places.push((i, made));
+                    was = kept.filter(|k| k.body == bi);
                     &made
                 };
                 let wp = kept.wp;
@@ -1942,11 +1957,15 @@ impl Engine {
                     crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
                 }));
                 let Some(mesh) = mesh else { return };
-                if rel.length() > 400_000.0 {
-                    return; // (too far to draw; its light still counts)
+                if e.unseen || rel.length() > 400_000.0 {
+                    return; // (not to be drawn; its light still counts)
                 }
                 let frame = (b2r * kept.axes).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * kept.local;
+                if let Some(k) = was {
+                    let old = Mat4::from_translation((b2r * k.wp + center).as_vec3()) * Mat4::from_mat3((b2r * k.axes).as_mat3()) * k.local;
+                    out.movers.extend(crate::movers::Mover::new(mesh, model, old));
+                }
                 out.ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
             };
             // Waking the other threads takes longer than a few hundred entities do, except when many of them need the
@@ -1977,6 +1996,7 @@ impl Engine {
                 self.ask_town_mesh(&list[i], far);
             }
             ents.append(&mut q.ents);
+            self.movers.found.append(&mut q.movers);
             lights.append(&mut q.lights);
             for i in q.slow {
                 let e = &list[i];
@@ -1988,6 +2008,9 @@ impl Engine {
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                     lights.push(crate::lights::gpu(l, b2r * wp + center + off, axes, self.time, e.id));
+                }
+                if e.unseen {
+                    continue;
                 }
                 if let Some(sp) = e.mesh.strip_prefix("tree:") {
                     if let Some(ai) = self.archetypes.iter().position(|a| a.species.name == sp) {
@@ -2256,7 +2279,7 @@ impl Engine {
                 [n.0, so.0, n.1, so.1]
             },
             swell: crate::swell::phases(self.time),
-            swell2: [crate::swell::surf_phase(self.time), s.wind, 0.0, 0.0],
+            swell2: [crate::swell::surf_phase(self.time), s.wind, city_light, 0.0],
             scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
             sky_fx: {
                 let (t, ang) = crate::weather::clock(self.day + self.tod() / 24.0, radius);
@@ -2370,6 +2393,7 @@ impl Engine {
             entities: entities.ents,
             entity_bounds: entities.bounds,
             entity_stats: entities.stats,
+            movers: self.movers.finish(),
             particles,
             lights,
             lights_clustered: self.settings.clustered_lights,
@@ -4951,6 +4975,7 @@ pub struct FrameOwned {
     pub entities: Vec<EntityDraw>,
     pub entity_bounds: Vec<crate::ent_draw::EntBound>,
     pub entity_stats: crate::ent_draw::SelectStats,
+    pub movers: Vec<crate::movers::Mover>,
     pub particles: Vec<renderer::ParticleGpu>,
     pub lights: Vec<renderer::LightGpu>,
     pub lights_clustered: bool,
@@ -4988,6 +5013,7 @@ impl FrameOwned {
             entities: &self.entities,
             entity_bounds: &self.entity_bounds,
             entity_stats: self.entity_stats,
+            movers: &self.movers,
             particles: &self.particles,
             lights: &self.lights,
             lights_clustered: self.lights_clustered,

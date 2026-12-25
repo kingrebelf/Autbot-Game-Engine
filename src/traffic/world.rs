@@ -845,8 +845,10 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
     // Each part of the cars gives its draws, and the cars whose ground is not known yet: thousands of parked cars stand
     // round a big city's streets, and one core took over a millisecond for them.
     let (sim, heights): (&TrafficSim, _) = (&m.sim, &m.far_heights);
+    let moves = |c: &Car| (!matches!(c.state, CarState::Parked { .. })).then_some(c.id);
     let some = |net: Option<&RoadNetwork>, cars: &[Car], first: usize| {
         let (mut done, mut ask) = (vec![], vec![]);
+        // (parked cars stand still: only the others are followed from frame to frame)
         for (k, c) in cars.iter().enumerate().filter(|(_, c)| c.fleet.is_none() && !c.remove) {
             let Some(p) = c.pos.filter(|p| p.distance_squared(c2) < (radius + 60.0).powi(2)) else { continue };
             let (p, heading) = net.and_then(|net| sim.drawn_pose(net, c)).map_or((p, c.heading), |(p, h)| (Vec2::new(p.x, p.z), h));
@@ -855,7 +857,7 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
             }
             let Some(mesh) = kind(c, p) else { continue };
             match heights.get(&cell_of(c, p)) {
-                Some(y) => done.push(draw(c, mesh, p, heading, *y)),
+                Some(y) => done.push((draw(c, mesh, p, heading, *y), moves(c))),
                 None => ask.push((first + k, mesh, p, heading)),
             }
         }
@@ -869,8 +871,13 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
     let parts = crate::roadnet::tools::with_network(e, |net| all(Some(net))).unwrap_or_else(|| all(None));
     let before = ents.len();
     let mut asks = vec![];
-    for (mut done, ask) in parts {
-        ents.append(&mut done);
+    for (done, ask) in parts {
+        for (d, moving) in done {
+            if let Some(id) = moving {
+                e.movers.track(crate::movers::Key::Traffic(id), &d, b2r, center);
+            }
+            ents.push(d);
+        }
         asks.extend(ask);
     }
     let mut fresh = FRESH_HEIGHTS;
@@ -888,7 +895,11 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
                 y
             }
         };
-        ents.push(draw(c, mesh, p, heading, y));
+        let d = draw(c, mesh, p, heading, y);
+        if let Some(id) = moves(c) {
+            e.movers.track(crate::movers::Key::Traffic(id), &d, b2r, center);
+        }
+        ents.push(d);
     }
     let n = ents.len() - before;
     m.sim.stats.far_drawn = n;

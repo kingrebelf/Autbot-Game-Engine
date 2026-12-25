@@ -179,10 +179,15 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let rot = (b2r * DMat3::from_cols(ex, eu, ez) * turn).as_mat3();
         let model = Mat4::from_translation((b2r * wp + center).as_vec3()) * Mat4::from_mat3(rot) * Mat4::from_scale(Vec3::splat(tall));
         let shade = 0.75 + 0.4 * quirk(r.id, 45);
-        Some(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [shade, shade, shade, 1.0], params: [0.0; 4], shade: [0.0; 4] } })
+        Some((EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [shade, shade, shade, 1.0], params: [0.0; 4], shade: [0.0; 4] } }, moving.then_some(r.id)))
     };
-    let drawn: Vec<EntityDraw> = crate::engine::frame_pool().install(|| found.par_iter().with_min_len(128).filter_map(figure).collect());
-    ents.extend(drawn);
+    let drawn: Vec<(EntityDraw, Option<u32>)> = crate::engine::frame_pool().install(|| found.par_iter().with_min_len(128).filter_map(figure).collect());
+    for (d, moving) in drawn {
+        if let Some(id) = moving {
+            e.movers.track(crate::movers::Key::Resident(id), &d, b2r, center);
+        }
+        ents.push(d);
+    }
     e.population.heights = heights;
     e.population.parts.note("figures", t0);
     e.renderer.perf.cpu("residents far", t0.elapsed().as_secs_f32() * 1000.0);

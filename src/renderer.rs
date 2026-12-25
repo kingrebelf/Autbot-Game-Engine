@@ -114,6 +114,7 @@ pub struct Globals {
     /// the swell (`swell::phases`): how far each of its four waves has run, in cycles (0..1)
     pub swell: [f32; 4],
     /// x the surf's phase (cycles, 0..1), y the `wind` setting, zw 0
+    /// (z: how much of a lit town lies round the camera at night, `architect::agent::city_light`)
     pub swell2: [f32; 4],
     /// Where the player has walked lately, oldest first, with the player's place now last while on foot, for the
     /// large animals' flight from the player (veg.wgsl gz_flight): xyz the place relative to the camera in the render
@@ -504,6 +505,8 @@ pub struct FrameData<'a> {
     /// each entity's bounds, projected size and shadow cascades, parallel to `entities`
     pub entity_bounds: &'a [crate::ent_draw::EntBound],
     pub entity_stats: crate::ent_draw::SelectStats,
+    /// what moved by itself since the last frame, for the temporal smoothing
+    pub movers: &'a [crate::movers::Mover],
     /// sorted far to near
     pub particles: &'a [ParticleGpu],
     /// nearest first
@@ -579,6 +582,7 @@ pub struct Renderer {
     bgl_globals: wgpu::BindGroupLayout,
     /// The globals without the TLASes (GLOBALS_TLAS_BINDINGS), for the passes that never trace.
     bgl_globals_lite: wgpu::BindGroupLayout,
+    motion: crate::movers::MotionPass,
     /// Scene bind groups, one per feedback parity (see postfx.rs).
     bg_main: [wgpu::BindGroup; 2],
     /// As bg_main, with this frame's opaque scene in place of last frame's picture (the glass pass)
@@ -809,6 +813,8 @@ pub struct Renderer {
     lshadow: crate::local_shadows::Planner,
     bg_particles: wgpu::BindGroup,
     p_particle: wgpu::RenderPipeline,
+    /// lamps too far off for their own lens to show (particle.wgsl vs_glare)
+    p_glare: wgpu::RenderPipeline,
     // text
     glyph_buf: wgpu::Buffer,
     text_screen_buf: wgpu::Buffer,
@@ -1010,20 +1016,15 @@ fn planet_for(src: &str) -> String {
 }
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
-    make_module(device, name, module_source(src, with_common, rt_device(device)))
-}
-
-/// Whether this device's scene modules carry the ray tracing code (raytrace::with_rt).
-fn rt_device(device: &wgpu::Device) -> bool {
-    device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+    make_module(device, name, module_source(src, with_common, crate::raytrace::Code::of(device)))
 }
 
 /// The full text of a module of `src`: with the shared prefix (common, planet, lighting) when `with_common`, and the
-/// ray tracing code in place of its stub when `rt`. It depends on nothing but its arguments and the shader files
+/// ray tracing code `rt` in place of its stub. It depends on nothing but its arguments and the shader files
 /// (tests: `module_sources_are_the_same_every_time`), so a driver's cache of the compiled pipelines stays valid from
 /// one run to the next.
-pub fn module_source(src: &str, with_common: bool, rt: bool) -> String {
-    let rt_on = |full: String| if rt { crate::raytrace::rt_source(&full) } else { full };
+pub fn module_source(src: &str, with_common: bool, rt: crate::raytrace::Code) -> String {
+    let rt_on = |full: String| crate::raytrace::rt_source(&full, rt);
     crate::pbr::with_enable(if with_common { rt_on(format!("{}
 {}
 {}
@@ -1062,6 +1063,7 @@ fn grass_due(last: Option<[i32; 2]>, cell: [i32; 2], n_side: i32, row: u32) -> i
 /// without a compile (entity.wgsl but for its textured material, which pbr.wgsl replaces). Files that build.rs or a module edits heavily (planet.wgsl) are not looked up.
 fn shader_dir_override(mut full: String) -> String {
     let Ok(dir) = std::env::var("AUTBOT_SHADER_DIR") else { return full };
+    let hits = full.contains("ray_query<vertex_return>");
     for (name, built_in) in [
         ("common.wgsl", include_str!("../shaders/common.wgsl")),
         ("lighting.wgsl", include_str!("../shaders/lighting.wgsl")),
@@ -1069,7 +1071,9 @@ fn shader_dir_override(mut full: String) -> String {
         ("cloud_shadow.wgsl", include_str!("../shaders/cloud_shadow.wgsl")),
         ("water.wgsl", include_str!("../shaders/water.wgsl")),
         ("postfx.wgsl", include_str!("../shaders/postfx.wgsl")),
+        ("motion.wgsl", include_str!("../shaders/motion.wgsl")),
         ("rt.wgsl", include_str!("../shaders/rt.wgsl")),
+        ("gi_update.wgsl", include_str!("../shaders/gi_update.wgsl")),
         ("terrain.wgsl", include_str!("../shaders/terrain.wgsl")),
         ("veg.wgsl", include_str!("../shaders/veg.wgsl")),
         ("cull.wgsl", include_str!("../shaders/cull.wgsl")),
@@ -1077,7 +1081,11 @@ fn shader_dir_override(mut full: String) -> String {
     ] {
         let Ok(disk) = std::fs::read_to_string(std::path::Path::new(&dir).join(name)) else { continue };
         // (lighting.wgsl is cut at its ray tracing stub, which rt.wgsl replaces)
-        let cut = |s: &str| s.split("// RT_STUB_BEGIN").next().unwrap_or("").to_string();
+        // (and the ray tracing files are changed where the GPU returns the triangles hit, raytrace.rs)
+        let cut = |s: &str| {
+            let s = s.split("// RT_STUB_BEGIN").next().unwrap_or("");
+            if hits { crate::raytrace::with_hits(s) } else { s.to_string() }
+        };
         let (a, b) = (cut(built_in), cut(&disk));
         if a != b && full.contains(&a) {
             full = full.replacen(&a, &b, 1);
@@ -1131,11 +1139,11 @@ fn module_shaped(device: &wgpu::Device, name: &str, src: &str) -> wgpu::ShaderMo
 /// (ground agent) A module on planet.wgsl with the shape field compiled in or not, the volcano code or not (VOLC_OFF),
 /// the river deltas' or not (DELTA_OFF), and the karst's or not (KARST_ON).
 fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, volc: bool, delta: bool, karst: bool) -> wgpu::ShaderModule {
-    make_module(device, name, module_planet_source(src, shaped, volc, delta, karst, rt_device(device)))
+    make_module(device, name, module_planet_source(src, shaped, volc, delta, karst, crate::raytrace::Code::of(device)))
 }
 
 /// The full text of a `module_planet` module (see `module_source`).
-pub fn module_planet_source(src: &str, shaped: bool, volc: bool, delta: bool, karst: bool, rt: bool) -> String {
+pub fn module_planet_source(src: &str, shaped: bool, volc: bool, delta: bool, karst: bool, rt: crate::raytrace::Code) -> String {
     const OFF: &str = "const SHAPE_CODE: bool = false;";
     let mut planet = planet_for(src);
     assert!(planet.contains(VOLC_ON), "planet.wgsl lost its VOLC_CODE switch");
@@ -1157,7 +1165,7 @@ pub fn module_planet_source(src: &str, shaped: bool, volc: bool, delta: bool, ka
 {}
 {}
 {}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src);
-    if rt { crate::raytrace::rt_source(&full) } else { full }
+    crate::raytrace::rt_source(&full, rt)
 }
 
 fn storage_entry(binding: u32, read_only: bool, vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
@@ -1180,6 +1188,15 @@ fn uniform_entry(binding: u32, dynamic: bool, vis: wgpu::ShaderStages) -> wgpu::
 
 fn buf(device: &wgpu::Device, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size.max(16), usage, mapped_at_creation: false })
+}
+
+/// Things that moved by themselves, into the motion texture (`keep`: over the camera's motion).
+fn draw_movers(postfx: &crate::postfx::PostFx, motion: &crate::movers::MotionPass, arena: &crate::ent_draw::MeshArena, globals: &wgpu::BindGroup, enc: &mut wgpu::CommandEncoder, movers: &[crate::movers::Mover], keep: bool) {
+    let mut pass = postfx.motion_pass(enc, keep);
+    if !movers.is_empty() {
+        pass.set_bind_group(0, globals, &[]);
+        motion.draw(&mut pass, &arena.vbuf, &arena.ibuf, movers);
+    }
 }
 
 fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
@@ -1416,7 +1433,7 @@ impl Renderer {
         // what buildings are made of (surftex.rs, 30 to 32)
         globals_entries.extend(crate::vegtex_gpu::Walls::layout_entries());
         if rt_on {
-            globals_entries.extend(crate::raytrace::layout_entries());
+            globals_entries.extend(crate::raytrace::layout_entries(&device));
         }
         let bgl_globals = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("globals"), entries: &globals_entries });
         // The same without the two TLASes, for the passes that never trace (culling, bakes, shadow maps, post).
@@ -1435,6 +1452,7 @@ impl Renderer {
         let cloud = crate::cloudshadow::CloudShadow::new(&device, &queue, &module(&device, "cloud shadow", include_str!("../shaders/cloud_shadow.wgsl"), true), &bgl_globals_lite);
         let cloud_white = crate::cloudshadow::white(&device, &queue);
         let postfx = crate::postfx::PostFx::new(&device, &m_postfx, &bgl_globals_lite, out_format, width, height);
+        let motion = crate::movers::MotionPass::new(&device, &module(&device, "motion", include_str!("../shaders/motion.wgsl"), true), &bgl_globals_lite, vertex_layout(), postfx.depth());
         let depth2d = |label: &str, size: u32| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -2099,6 +2117,7 @@ impl Renderer {
         let premul = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
         let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
         let p_particle = render("particle", &l_storage, &m_particle, "vs", Some("fs"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false), &[]);
+        let p_glare = render("glare", &l_storage, &m_particle, "vs_glare", Some("fs_glare"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false), &[]);
         let p_ent_shadow = render("entity shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         let p_ent_local_shadow = render("entity local light shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], wgpu::PrimitiveState { cull_mode: None, ..Default::default() }, depth_shadow.clone(), ms1, &[]);
         let meshlet = crate::meshlets::MeshletGpu::new(&device, &hiz.bgl_cull, pcache.as_ref());
@@ -2147,6 +2166,7 @@ impl Renderer {
             bgl_globals_lite,
             bg_main,
             bg_glass,
+            motion,
             bg_post,
             bg_denoise,
             bg_shadow,
@@ -2309,6 +2329,7 @@ impl Renderer {
             lshadow: Default::default(),
             bg_particles,
             p_particle,
+            p_glare,
             glyph_buf,
             text_screen_buf,
             bg_text,
@@ -2683,6 +2704,7 @@ impl Renderer {
         }
         self.rebuild_scene_groups();
         self.hiz.resize(&self.device, self.postfx.depth(), rw, rh);
+        self.motion.resize(&self.device, self.postfx.depth());
         self.sky_clouds.resize(&self.device, rw, rh);
     }
 
@@ -4498,6 +4520,12 @@ impl Renderer {
                 }
             }
             self.perf.gpu_mark_rp(&mut pass, "particles");
+            if f.lights.len() > 0 {
+                pass.set_pipeline(&self.p_glare);
+                pass.set_bind_group(2, &self.bg_particles, &[]);
+                pass.draw(0..6, 0..f.lights.len().min(MAX_LIGHTS) as u32);
+                draws += 1;
+            }
             // (with glass in view the particles come after it, in the glass pass: smoke in front of a window stays)
             if n_parts > 0 && !glass_on {
                 pass.set_pipeline(&self.p_particle);
@@ -4575,9 +4603,12 @@ impl Renderer {
         // after everything recorded so far), else the TAA / TAAU pass
         let mut before: Vec<wgpu::CommandBuffer> = vec![];
         let mut resolved = false;
+        let movers = if valid { f.movers } else { &[] };
+        self.motion.upload(&self.queue, movers);
         if self.upscaler_active == "dlss"
             && let Some(d) = self.dlss.as_mut() {
                 self.postfx.run_motion(&mut enc, &self.bg_post);
+                draw_movers(&self.postfx, &self.motion, &self.ent_arena, &self.bg_post, &mut enc, movers, true);
                 let size = self.postfx.size();
                 let jp = crate::dlss::jitter_pixels(j, size);
                 match d.render(&mut enc, self.postfx.hdr(), self.postfx.depth(), self.postfx.motion(), self.postfx.history_target(), size, jp, !valid) {
@@ -4596,6 +4627,9 @@ impl Renderer {
                     }
                 }
             }
+        if !resolved && taa {
+            draw_movers(&self.postfx, &self.motion, &self.ent_arena, &self.bg_post, &mut enc, movers, false);
+        }
         self.postfx.run_post(&mut enc, &self.bg_post, !resolved);
         // tonemap to the output, then HUD text
         {
@@ -5008,8 +5042,10 @@ mod grass_tests {
 
 #[cfg(test)]
 mod module_source_tests {
+    use crate::raytrace::Code;
+
     /// The scene modules' full texts, as Renderer::new builds them, with and without ray tracing.
-    fn sources(rt: bool) -> Vec<(String, String)> {
+    fn sources(rt: Code) -> Vec<(String, String)> {
         let mut out = vec![];
         let postfx = crate::hdr::with_hdr(include_str!("../shaders/postfx.wgsl"));
         for (name, src) in [
@@ -5040,11 +5076,11 @@ mod module_source_tests {
     /// time, a hash map's order, a size), which would make every driver compile every pipeline again at each start.
     #[test]
     fn module_sources_are_the_same_every_time() {
-        for rt in [false, true] {
+        for rt in [Code::Off, Code::Rays, Code::Hits] {
             let (a, b) = (sources(rt), sources(rt));
             assert_eq!(a.len(), b.len());
             for ((na, sa), (_, sb)) in a.iter().zip(&b) {
-                assert!(sa == sb, "{na} (rt {rt}): the source differs between two builds");
+                assert!(sa == sb, "{na} (rt {rt:?}): the source differs between two builds");
             }
         }
     }
@@ -5060,7 +5096,7 @@ mod module_source_tests {
             let (m, info) = naga::back::pipeline_constants::process_overrides(&m, &info, None, &Default::default()).expect("overrides");
             naga::back::spv::write_vec(&m, &info, &naga::back::spv::Options::default(), None).expect("spir-v")
         };
-        for (name, src) in sources(true).into_iter().filter(|(n, _)| ["terrain", "water", "entity", "postfx"].contains(&n.as_str()) || n.ends_with("0111")) {
+        for (name, src) in sources(Code::Hits).into_iter().filter(|(n, _)| ["terrain", "water", "entity", "postfx"].contains(&n.as_str()) || n.ends_with("0111")) {
             let (a, b) = (spv(&src), spv(&src));
             assert!(a == b, "{name}: SPIR-V differs between two compiles");
             let h = a.iter().fold(0xcbf29ce484222325u64, |h, w| (h ^ *w as u64).wrapping_mul(0x100000001b3));
