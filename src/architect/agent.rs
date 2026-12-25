@@ -934,14 +934,15 @@ fn clearings(e: &Engine, plan: &SettlementPlan, stamps: &mut Vec<crate::engine::
         }
     }
     groups.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
-    // the biggest field groups get clearings, but no more than FIELD_STAMPS, so the next town still has
+    // the biggest field groups get glades, but no more than FIELD_STAMPS, so the next town still has
     // edits for its own built-up area; the rest lose their trees one by one
     let mut field_room = room.min(FIELD_STAMPS);
     for (c, r) in groups {
         if field_room > 0 {
             field_room -= 1;
-            stamps.push(StampDef { road_end: None, x: c.x, z: c.y, radius: r + 3.0, height: 0.0, kind: 2.0, falloff: 8.0, body: body.clone() });
-            clear.push((c, r + 3.0));
+            // (a glade: the woods are felled, and between the fields and round them the land's own rough grass, herbs and
+            // bushes stay. Roads and buildings out there lose the trees in their way one by one, as anywhere else)
+            stamps.push(StampDef { road_end: None, x: c.x, z: c.y, radius: r + 6.0, height: 0.0, kind: crate::procgen::GLADE, falloff: (r + 6.0) * 0.65, body: body.clone() });
         } else {
             circles.push((c.x, c.y, r + 2.0));
         }
@@ -950,9 +951,7 @@ fn clearings(e: &Engine, plan: &SettlementPlan, stamps: &mut Vec<crate::engine::
     let (region, era) = super::draw::place_of(plan);
     for (i, f) in plan.fields.iter().enumerate().filter(|(_, f)| f.kind != "cemetery").take(room.min(CROP_STAMPS)) {
         let (crop, _) = super::draw::field_crop(f, i, &region, &era);
-        if matches!(crop, 3 | 6) {
-            continue; // (bare furrows; vines are not grown yet)
-        }
+        // (bare furrows, 3, and vines, 6, are laid out too: nothing grows from those edits, but nothing wild does either)
         let (c, a) = (Vec2::from(f.centre), f.angle_deg.to_radians());
         let half = Vec2::new(a.sin(), a.cos()) * f.size[1] * 0.5;
         let (p, q) = (c - half, c + half);

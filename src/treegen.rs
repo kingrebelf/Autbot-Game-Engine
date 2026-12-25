@@ -1984,6 +1984,8 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         let hw = (p.y / h).clamp(0.0, 1.0).powf(1.5) * 0.6 + Vec3::new(p.x, 0.0, p.z).length() / (crown_r + 0.1) * 0.4;
         hw.clamp(0.0, 1.0)
     };
+    // (a young tree is a few sprays on a stick: hardly a leaf of it stands in another's shade)
+    let airy = |ao: f32| if sp.form == Form::Sapling { 0.55 + 0.45 * ao } else { ao };
     let ground_shade = |p: Vec3| -> f32 { if small { 0.55 + 0.45 * (p.y / h).clamp(0.0, 1.0) } else { 1.0 } };
     let ao_wood = |p: Vec3| -> f32 { (0.25 + 0.75 * occ.ao(p, center)) * ground_shade(p) * (0.7 + 0.3 * smooth01(p.y / 0.8)) };
     let wind_wood = |p: Vec3| -> f32 { wind(p) * 0.4 };
@@ -2155,7 +2157,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         let face = c.side.cross(c.along).normalize_or_zero();
         let out = (mid - center).normalize_or_zero();
         let nrm = (out + face * 0.45 + Vec3::Y * 0.35).normalize_or_zero();
-        let ao = occ.ao(mid, center) * ground_shade(mid);
+        let ao = airy(occ.ao(mid, center) * ground_shade(mid));
         let single = single_leaf_of(sp.leaf).filter(|_| d.lod == 0);
         match single {
             // trees: only the boughs that hang down to where one can stand under them
@@ -2177,7 +2179,8 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             }
             Some((layer, frac)) if small => {
                 let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
-                emit_spray(&mut mesh, c, layer, c.len * frac * if sp.leaf <= LEAF_MAPLE { 1.35 / BOUGH } else { 1.35 }, 6, false, false, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
+                let (big, leaves) = if sp.form == Form::Sapling { (0.98, 9) } else { (1.35, 6) };
+                emit_spray(&mut mesh, c, layer, c.len * frac * if sp.leaf <= LEAF_MAPLE { big / BOUGH } else { big }, leaves, false, false, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
             }
             // high in the crown nobody sees the cupping: half the triangles
             _ => {
