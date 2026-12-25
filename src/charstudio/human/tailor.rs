@@ -327,7 +327,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     // --- hang it
     let mut ws: Vec<W> = c.v.iter().map(|v| cut::weights(v, ward.w, b, pat.swing)).collect();
     if hangs {
-        lean_on_legs(&c, ward, &mut ws);
+        lean_on_legs(&c, ward, &mut ws, false);
     }
     if trunk && pat.sleeve > 0.0 {
         // (under the arm cloth passes from the trunk to the sleeve by degrees: a swinging arm would tear a flap out of it)
@@ -374,6 +374,14 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
         }
     };
     let touch = drape::hang(&mut c, ward.form(), &ws, &hold, size, &pat.hand, seed);
+    // (hanging it slid it over the body: at the hips, where a step folds everything, each layer moves as the body does
+    // right where it came to lie, so that one does not fold through the other)
+    let was: Vec<drape::Move> = ws.iter().map(|w| drape::blend(w, &ward.form().bones)).collect();
+    lean_on_legs(&c, ward, &mut ws, true);
+    for ((v, w), m) in c.v.iter_mut().zip(&ws).zip(&was) {
+        let now = drape::blend(w, &ward.form().bones);
+        v.p = now.m.inverse() * (m.m * v.p + m.t - now.t);
+    }
     straighten(&mut c);
     // --- the skin it covers
     let cover = (0..p.base.len())
@@ -394,8 +402,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
 
 /// What hangs over the hips and the thighs goes where they go: it takes the weights of the body right under it, so that
 /// a leg put forward or out carries the hem before it instead of coming through. Between the legs it passes from one
-/// to the other; from the knees down it hangs by itself (cut.rs `weights`).
-fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W]) {
+/// to the other; from the knees down it hangs by itself (cut.rs `weights`). `all`: the cloth over the hips too, not only
+/// what is cut to hang below them.
+fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool) {
     let form = ward.form();
     let u = ward.body.unit;
     let hips = ward.body.bone("pelvis");
@@ -404,29 +413,38 @@ fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W]) {
         (0..3).for_each(|j| w.mix(&ward.w[t.r[j] as usize], t.w[j]));
         w
     };
-    for (v, w) in c.v.iter().zip(ws.iter_mut()).filter(|x| x.0.hang > 0.0) {
+    for (v, w) in c.v.iter().zip(ws.iter_mut()) {
+        let k = if v.hang > 0.0 {
+            1.0 - sstep(3.0, 4.6, v.hang)
+        } else if all && cut::arm(v.b) < -0.3 {
+            sstep(2.0, 1.4, v.b.y) * sstep(-2.6, -1.6, v.b.y)
+        } else {
+            0.0
+        };
+        if k <= 0.0 {
+            continue;
+        }
         let m = drape::blend(w, &form.bones);
         let x = m.m * v.p + m.t;
-        // (a skirt is one cloth across both legs, a jacket's hem lies on each)
-        let half = 0.30 + 0.45 * sstep(0.4, 1.6, v.hang);
-        let left = sstep(-half, half, x.x / u);
+        // (a skirt is one cloth across both legs, a jacket's hem lies on each, a trouser leg is on its own)
+        let half = 0.60 + 0.20 * sstep(0.4, 1.6, v.hang);
+        let left = if v.hang == 0.0 && v.b.y < 0.0 { (v.b.x > 0.0) as u8 as f32 } else { sstep(-half, half, x.x / u) };
         let mut lies = W::default();
-        let (mut all, mut off) = (0.0, f32::MAX);
+        let (mut sum, mut off) = (0.0, f32::MAX);
         for (k, side) in [(left, drape::LEG_L), (1.0 - left, drape::LEG_R)] {
             if k > 1e-3
                 && let Some(t) = form.touch(x, drape::TRUNK | side, 6)
             {
                 lies.mix(&at(&t), k);
-                all += k;
+                sum += k;
                 off = off.min(t.d);
             }
         }
-        let k = 1.0 - sstep(3.0, 4.6, v.hang);
-        if all > 0.0 && k > 0.0 {
+        if sum > 0.0 {
             // (what stands far off the leg is not lifted by all of its swing)
             let free = 0.45 * sstep(0.03, 0.13, off);
             let mut n = w.scaled(1.0 - k);
-            n.mix(&lies, k * (1.0 - free) / all);
+            n.mix(&lies, k * (1.0 - free) / sum);
             n.add(hips, k * free);
             *w = n.limited();
         }

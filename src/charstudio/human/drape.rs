@@ -284,11 +284,11 @@ impl Form {
     }
 }
 
-/// Take out the triangles of a crowd figure's inner layer that lie wholly under what is worn over it, from the chest up
-/// (below, hems swing and show what is under them): there is nothing of them to see but where they come through.
+/// Take out the triangles of a crowd figure's inner layer that lie wholly under what is worn over it, round the neck
+/// and on the shoulders (below, hems and openings swing and show what is under them): there is nothing of them to see but where they come through.
 pub fn drop_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3]) {
     let base = &pack().base;
-    let high: Vec<bool> = p.refs.iter().map(|r| base[r[0] as usize].y > 2.0).collect();
+    let high: Vec<bool> = p.refs.iter().map(|r| base[r[0] as usize].y > 4.4).collect();
     let near: Vec<([Vec3; 3], Vec3, Vec3)> = above.iter().map(|t| (*t, t[0].min(t[1]).min(t[2]) - 0.05, t[0].max(t[1]).max(t[2]) + 0.05)).collect();
     let under: Vec<bool> = (0..p.pos.len())
         .map(|i| {
