@@ -2695,7 +2695,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   instead of stopping at a line.
 - Aprons lie over the skirt and move with it; long skirts swing with a smooth outline. Hoods and jacket collars are
   round and lie flat.
-- People seen from a few metres: cloth shows its creases, wear and uneven dye instead of one flat colour, the cheeks,
+- People seen from a few metres: cloth shows its crumples, wear and uneven dye instead of one flat colour, the cheeks,
   nose and ears are redder than the brow and chin, and eyes keep their glint.
 - People stand in more ways: a hand on the hip, hands clasped in front or held behind the back (`idle_hip`,
   `idle_clasp`, `idle_back`).

@@ -3650,39 +3650,35 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         (*s).albedo = mix((*s).albedo, two * two * min(shade, 1.6), cloth_pattern(pat, q, fw));
     }
     // what a few metres still show: cloth that has been washed and worn. The dye is uneven over a hand's breadth, paler
-    // where it is rubbed and creased, and small crumples lie between the folds. (Hide is scuffed instead: duller.)
+    // where it is rubbed, and small crumples lie between the folds. (Hide is scuffed instead: duller.)
     // `f`: cycles a metre of the three sizes; each fades as a pixel comes to cover it
     var worn = vec2f(0.0);
     if (fw < 0.03) {
         let f = vec3f(5.0, 17.0, 52.0);
         let k = 1.0 - smoothstep(vec3f(0.2), vec3f(0.5), fw * f);
-        // (creases run across the pull of the stuff: longer across than along)
         let a = vn(q * f.x, 951u) * k.x;
+        let fine = vn(q * vec2f(0.8, 1.2) * f.z, 955u) * k.z;
+        var give = 1.0; // how much the stuff crumples
+        switch kind {
+            case 10u: { give = 1.7; }
+            case 1u, 2u, 3u: { give = 1.0; }
+            case 4u: { give = 0.6; }
+            case 5u, 6u: { give = 0.35; }
+            default: { give = 0.45; }
+        }
+        // soft crumples, longer across the pull of the stuff than along it (as lines of any kind they look engraved)
         let e = 0.004;
         var c = vec3f(0.0);
         for (var j = 0u; j < 3u; j++) {
-            let o = q + e * vec2f(f32(j == 1u), f32(j == 2u));
-            // a ridge is where the noise crosses nothing: thin lines, not lumps
-            let w = o + vec2f(0.0, 0.012) * a;
-            c[j] = (1.0 - abs(vn(w * vec2f(0.62, 1.25) * f.y, 953u))) * k.y;
+            let o = q + e * vec2f(f32(j == 1u), f32(j == 2u)) + vec2f(0.0, 0.02) * a;
+            c[j] = vn(o * vec2f(0.6, 1.3) * f.y, 953u) * k.y;
         }
-        let fine = vn(q * vec2f(0.8, 1.2) * f.z, 955u) * k.z;
-        var give = 1.0; // how much of a crease the stuff holds
-        switch kind {
-            case 10u: { give = 1.7; }
-            case 1u, 2u: { give = 1.15; }
-            case 3u: { give = 1.0; }
-            case 4u: { give = 0.6; }
-            case 8u: { give = 0.5; }
-            case 5u, 6u: { give = 0.3; }
-            default: { give = 0.45; }
-        }
-        let ridge = pow(clamp(c.x, 0.0, 1.0), 5.0);
-        worn = (pow(clamp(c.yz, vec2f(0.0), vec2f(1.0)), vec2f(5.0)) - ridge) * (0.0022 / e) * give;
-        let fade = select(0.07, 0.15, kind == STUFF_DENIM);
-        (*s).albedo *= 1.0 + a * 0.10 + fine * 0.05 + (ridge - 0.25 * k.y) * fade * give;
-        (*s).rough = clamp((*s).rough + a * 0.05 + select(0.0, ridge * 0.12, kind == STUFF_LEATHER), 0.08, 1.0);
-        (*s).ao *= 1.0 - 0.12 * give * k.y * (1.0 - ridge) * clamp(0.5 - fine, 0.0, 1.0);
+        worn = (c.yz - c.x) * (0.0013 / e) * give;
+        let fade = select(0.05, 0.10, kind == STUFF_DENIM);
+        // (rubbed pale where it stands up, darker in between)
+        (*s).albedo *= 1.0 + a * 0.09 + c.x * fade * give + fine * 0.05;
+        (*s).rough = clamp((*s).rough + a * 0.05 + select(0.0, c.x * 0.08, kind == STUFF_LEATHER), 0.08, 1.0);
+        (*s).ao *= 1.0 - 0.14 * give * clamp(0.1 - c.x, 0.0, 1.0);
     }
     // beyond a few metres a pixel covers many threads: their roughness is in the material already
     if (fw > 0.03) { return; }
@@ -4270,7 +4266,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let blotch = (big.w - 0.5) * 1.2 + (mid.w - 0.5) * 0.8;
     let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
     // (what haemoglobin takes out: green and blue; and melanin: blue most)
-    let blood = (z.z * (0.16 + 0.26 * who.w) + blotch * (0.06 + 0.05 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    let blood = (z.z * (0.12 + 0.24 * who.w) + blotch * (0.06 + 0.05 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
     let brown = blotch * 0.05 * (0.5 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young
