@@ -352,3 +352,19 @@ fn a_bent_car_does_not_hold_the_frame_up() {
     let v = got.expect("never ready");
     assert_eq!(v.mesh.vertices.len(), models::soft_now("hatch", 1).mesh.vertices.len());
 }
+
+/// What each shared mesh costs to make, for tuning.
+#[test]
+#[ignore]
+fn cost_of_the_shared_meshes() {
+    for lod in (0..models::LEVELS).rev() {
+        for k in KINDS {
+            let ms = [models::Part::Body, models::Part::Wheel, models::Part::Whole].map(|p| {
+                let t = std::time::Instant::now();
+                std::hint::black_box(models::mesh(k, p, lod));
+                t.elapsed().as_secs_f32() * 1000.0
+            });
+            println!("level {lod} {k}: {ms:.1?} ms");
+        }
+    }
+}
