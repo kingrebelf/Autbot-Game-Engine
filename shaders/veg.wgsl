@@ -2205,6 +2205,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let near = 1.0 - smoothstep(2.5, 9.0, dist);
         m.normal = normalize(mix(card_n, crown, mix(0.36, 0.80, smoothstep(10.0, 90.0, dist)) * (1.0 - 0.3 * near)));
         m.translucency = b.z * select(1.0, 0.25, needle);
+        if (needle) { m.albedo *= vec3f(0.90, 1.05, 0.86); }
         // A few metres off the normal map's leaves have run together and the whole spray would be lit as one plate.
         // Its leaves still hang every way: each leaf-sized piece keeps a lean and a tone of its own.
         let apart = smoothstep(3.0, 9.0, dist) * (1.0 - 0.6 * plate);
@@ -2214,6 +2215,8 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             let lean = vec3f(rand_u(own), rand_u(own + 7919u), rand_u(own + 15839u)) - 0.5;
             m.normal = normalize(m.normal + lean * 1.5 * apart);
             m.albedo *= 1.0 + (rand_u(own + 23761u) - 0.5) * 0.36 * apart;
+            // (and one in the next one's shade lets no sun through)
+            m.translucency *= mix(1.0, 0.25 + 1.15 * rand_u(own + 31337u), apart);
         }
         // the blade thins towards its margin: a bright rim when the sun is behind it
         m.translucency = min(m.translucency + (1.0 - smoothstep(0.5, 0.85, a.a)) * 0.45 * near, 1.0);
@@ -2271,6 +2274,12 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let tn = unpack_normal(b, 1.0);
         m.normal = normalize(right * tn.x + up * tn.y + fwd * tn.z);
         m.albedo = a.rgb * i.color;
+        if (mat == MAT_IMPOSTOR) {
+            let lv = imp_leaves(i, duv1, duv2);
+            let leafy = lv.z * smoothstep(0.05, 0.4, b.z);
+            m.albedo *= 1.0 + (lv.y - 0.5) * 0.7 * leafy;
+            m.normal = normalize(m.normal + (right * lv.x + up * (lv.y - 0.5)) * 0.9 * leafy);
+        }
         if (i.sea.x + i.sea.z + i.sea.w > 0.0) {
             // the leaves of the baked crown (the wood has no translucency) take the season's colour; where they
             // have fallen the texel stands for the twigs behind them
@@ -2506,7 +2515,7 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // (a turned leaf has lost its chlorophyll: the light that comes through it is warm, not green)
         // (light that has gone through a leaf has met its green twice as long as light thrown back: yellow-green and
         // strong, brighter than the lit side of the same leaf; hardly any comes through a needle)
-        let glow = alb * mix(vec3f(1.00, 1.10, 0.36), vec3f(1.30, 0.90, 0.38), clamp(i.sea.x, 0.0, 1.0)) * mix(0.25, 1.0, smoothstep(0.30, 0.85, height01));
+        let glow = 0.85 * alb * mix(vec3f(1.00, 1.08, 0.38), vec3f(1.30, 0.90, 0.38), clamp(i.sea.x, 0.0, 1.0)) * mix(0.25, 1.0, smoothstep(0.30, 0.85, height01));
         let even = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.35 + 0.65 * m.translucency);
         s.trans = mix(glow * m.translucency, even, blend) * (1.0 - m.canopy);
         // leaves deep in the crown or near the ground see little open sky
@@ -2542,6 +2551,18 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     g_place_snow = i.imp_r.y;
     var col = lit(s, i.rel + m.depth, i.clip.xy);
     return apply_fog(col, i.rel);
+}
+
+// A baked tree seen from nearer than its texels are fine: x -0.5..0.5 and y 0..1 for each leaf-sized cell of the card,
+// z how much of them shows (nothing where a texel is no wider than a pixel: the bake has all there is to see).
+fn imp_leaves(i: VOut, duv1: vec2f, duv2: vec2f) -> vec3f {
+    let px = max(length(duv1 * vec2f(256.0, 384.0)), length(duv2 * vec2f(256.0, 384.0))); // texels a pixel
+    let on = 1.0 - smoothstep(0.35, 0.95, px);
+    if (on <= 0.0) { return vec3f(0.0); }
+    let q = i.uv * vec2f(256.0, 384.0) * 0.62;
+    let c = floor(q + 0.42 * sin(q.yx * 2.3 + vec2f(0.0, 1.7)));
+    let k = u32(i32(c.x) * 7919 + i32(c.y) * 104729) + i.seed * 13u + u32(i.imp.x) * 977u;
+    return vec3f(rand_u(k) - 0.5, rand_u(k + 51787u), on);
 }
 
 // Coverage of a fragment (1 or 0). The one place that decides which pixels
@@ -2601,7 +2622,9 @@ fn veg_alpha(i: VOut) -> f32 {
         let g1 = duv1 * vec2f(0.25, 0.375);
         let g2 = duv2 * vec2f(0.25, 0.375);
         let ta = mix(textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.x, i.uv), layer, g1, g2).a, textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.y, i.uv), layer, g1, g2).a, i.imp.z);
-        a = (1.0 - smoothstep(0.82, 0.97, abs(i.imp.w))) * smoothstep(0.16 + 0.5 * imp_dry(i.imp_r.x), 0.66 + 0.5 * imp_dry(i.imp_r.x), ta) - 0.5;
+        let lv = imp_leaves(i, duv1, duv2);
+        let ragged = ta + lv.x * lv.z * 1.1 * smoothstep(0.02, 0.25, ta) * (1.0 - smoothstep(0.80, 1.0, ta));
+        a = (1.0 - smoothstep(0.82, 0.97, abs(i.imp.w))) * smoothstep(0.16 + 0.5 * imp_dry(i.imp_r.x), 0.66 + 0.5 * imp_dry(i.imp_r.x), ragged) - 0.5;
         if (i.sea.w > 0.0 && a > 0.0 && imp_patch(i) < i.sea.w) {
             // leaves down: what is left of this part of the crown is a thin haze of twigs (the wood stays)
             let bz = mix(textureSampleGrad(imp_b, veg_samp, imp_uv(i.imp.x, i.uv), layer, g1, g2).z, textureSampleGrad(imp_b, veg_samp, imp_uv(i.imp.y, i.uv), layer, g1, g2).z, i.imp.z);
@@ -2619,7 +2642,12 @@ fn veg_alpha(i: VOut) -> f32 {
     if (a <= 0.0) { return 0.0; }
     // The same noise for both LODs of a pair (their ranges are complementary). It changes every frame,
     // so temporal anti-aliasing resolves the cross-fade to a blend instead of a fixed stipple.
-    let noise = ign(i.clip.xy + vec2f(17.0, 43.0));
+    var noise = ign(i.clip.xy + vec2f(17.0, 43.0));
+    // A crown changes over tuft by tuft: sprays that are half there hang about it like ghosts against the sky.
+    if (mat == MAT_LEAF && (i.dither.x > 0.0 || i.dither.y < 1.0)) {
+        let tuft = vec3i(floor(i.opos * 2.6 + 0.35 * sin(i.opos.zxy * 9.0)));
+        noise = mix(noise, rand_u(u32(tuft.x * 73856093 ^ tuft.y * 19349663 ^ tuft.z * 83492791) + i.seed), 0.88);
+    }
     if (noise < i.dither.x || noise >= i.dither.y) { return 0.0; }
     if (i.fade < 0.999 && i.fade <= ign(i.clip.xy)) { return 0.0; }
     return 1.0;
