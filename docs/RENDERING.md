@@ -712,15 +712,15 @@ GPU makes every drop and flake from its number; the CPU only says how many to dr
 things have fallen, where the wind has carried them), so a change of wind or rain moves nothing by a jump. In dry weather
 nothing is drawn.
 
-- **Boxes.** Drops and flakes fill three boxes of 10, 30 and 90 m that wrap round the camera, so each keeps its place in
-  the world while you move through it. What stands in front of them hides them (the scene's depth). At most 44,000
+- **Boxes.** Drops fill boxes of 10, 30 and 90 m that wrap round the camera, flakes boxes of 8, 16, 30 and 60 m, so each
+  keeps its place in the world while you move through it. What stands in front of them hides them (the scene's depth). At most 44,000
   drops and 100,000 flakes, fewer the lighter it falls.
 - **Rain.** Drops of 1 to 3.4 mm fall at 6 to 9 m/s and lean with the wind and its gusts. A streak is as long as the drop
   moves past the eye while a shutter of 1/60 s is open, so from a moving car they come at the windscreen. A
   streak is never thinner than a pixel; it gets fainter instead. A drop shows what it bends into the eye, mostly sky:
   pale against dark trees, hardly seen against bright cloud, and a glint when a lamp or the sun is behind it.
-- **Snow.** Flakes of 2 to 9 mm fall at 0.8 to 1.6 m/s, each on its own eddies, out of focus close to the eye, lit by the
-  sky, the sun and lamps.
+- **Snow.** Flakes of 4 to 18 mm fall at 0.8 to 1.6 m/s, each on its own eddies, out of focus close to the eye, lit by the
+  sky, the sun and lamps. Hard snow in a strong wind (preset `blizzard`) hides the end of the street.
 - **Splashes.** Within 10 m, drops land in cells of the ground that stay put. Where a cell's surface lies is read from last
   frame's depth, so the ground, a roof and the bonnet of a car all splash; walls and grass do not.
 - **Far curtains.** Beyond the boxes, three tubes at 40, 80 and 160 m carry fine threads and sheets that drift with the
