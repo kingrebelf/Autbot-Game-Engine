@@ -50,14 +50,14 @@ try:
             q = plans[plan]; q = q.get("plan", q)
             bs = [b for b in q["buildings"] if (want is None and b.get("category") == "residential") or (want and want in b.get("building", ""))]
             b = bs[k % len(bs)]
-            o = b["obb"]; c = o.get("center", o.get("centre", o.get("c"))); half = o.get("half"); ang = math.radians(b["angle_deg"])
+            c = b["centre"]; half = [v / 2 for v in b["size"]]; ang = math.radians(b["angle_deg"])
             # local (x, z) to world as geom.rs Obb::to_world
             ax = (math.cos(ang), -math.sin(ang)); az = (math.sin(ang), math.cos(ang))
             def w(x, z): return (c[0] + ax[0]*x + az[0]*z, c[1] + ax[1]*x + az[1]*z)
             e = w(side, -half[1] - dist); t = w(0, -half[1])
             yaw = math.degrees(math.atan2(t[0]-e[0], -(t[1]-e[1])))
             call("set_settings", {"time_of_day": hour})
-            r = call("screenshot", {"x": e[0], "z": e[1], "yaw": yaw, "pitch": pitch, "settle_seconds": 60, "path": f"{out}/{name}.jpg"})
+            r = call("screenshot", {"x": e[0], "z": e[1], "y": max(call("query_terrain", {"points": [[e[0], e[1]]]})[0]["height"], b["floor_y"] - 1.2) + eye, "yaw": yaw, "pitch": pitch, "settle_seconds": 60, "path": f"{out}/{name}.jpg"})
             print(name, b.get("building"), b.get("wall_material"), b.get("roof_material"), [round(v,1) for v in e], round(yaw), flush=True)
         except Exception as ex: print(name, "FAILED", repr(ex)[:300], flush=True)
     print(json.dumps(call("get_state", {}).get("render", {}))[:400])
