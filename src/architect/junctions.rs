@@ -137,6 +137,16 @@ impl Mouth {
         Some(Self { side: sin.signum(), lo, hi, cos })
     }
 
+    /// The same mouth measured from another point of the road.
+    pub fn moved(&self, by: f32) -> Self {
+        Self { lo: self.lo + by, hi: self.hi + by, ..*self }
+    }
+
+    /// The same mouth on a road that runs the other way, whose length at the old zero is `zero`.
+    pub fn turned(&self, zero: f32) -> Self {
+        Self { side: -self.side, lo: zero - self.hi, hi: zero - self.lo, cos: -self.cos }
+    }
+
     // Half turn angle, radius and distance to tangency.
     fn corner(&self, sign: f32) -> (f32, f32, f32) {
         let angle = (-sign * self.cos).acos() * 0.5;

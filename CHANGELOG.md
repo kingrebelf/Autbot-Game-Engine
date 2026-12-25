@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Rain on cars, glass and walls
+- Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
+- Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
+- Cars on wet roads throw up a wisp at the tyres in town and a plume at motorway speed.
+
 ### Rain and snow fall in the world
 - Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
   move, lean with the gusts, rush at you in a moving car, and pass behind whatever stands nearer.
@@ -64,6 +69,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - At lunch more people leave work, over a longer midday, and walk a few streets to eat instead of next door.
 - People who stand still no longer hover over a pavement or sink into it when the street under them is drawn after they
   came, and nobody holds an arm out at nothing any more when they do odd jobs in front of a house.
+
+### Meadows and crowns a step closer
+- Wild grass grows in glades again. None did within 75 m of the place where the start world begins, only a green lawn.
+- Blades of grass close by are half as wide, bend smoothly, and have a keel, ribs, brown flecks and withered tips.
+- Crowns of broadleaf trees are made of tufts of leaves with sky between them. From twenty metres on they used to be
+  stacks of flat ovals.
 
 ### Crowds and traffic cost less
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
@@ -136,6 +147,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   instead of patches with hard outlines.
 - A low sun paints what it reaches gold again, shade at noon is a neutral grey instead of navy, and the noon sky is a clearer blue.
 - Night streets are exposed brighter, lamps have no dark ring round them, and their posts no longer shine.
+- Over a city at night the clouds are lit from below in dull orange, lit windows are mirrored in rippled water, and the
+  streets between the lamps are readable.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
@@ -156,6 +169,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rock faces no longer smear into streaks close up. Snow frays at its edges, lies on ledges and slides off steep walls.
 - Beaches have a dark wet strip along the water.
 - Lava fields are black basalt on every kind of rock.
+- Rivers lie in their own gravel and stones instead of ending in a sharp cut, more and larger ones in the uplands.
+- Sand covers what lies under it: no more dark specks of turf between the ripples of a dune.
 - Ploughed and sown fields have real soil with clods and furrows; pastures are the grass of the land, with blades.
 
 ### Building fronts that look real up close
@@ -472,6 +487,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
   runs up to them. They were a plain block across the road.
 - A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
+- Parking garages are modelled: open decks and ramps with parked cars, brick, concrete, blade or sheet metal screens, gates
+  with barriers and a ticket machine, glazed stair towers, lit signs. They were a plain white block, and so were air-taxi
+  ports, the airport buildings of a small town, stepwells and fountain houses; rail yards had plain bars for tracks and a
+  box for a signal box. A test draws every type of building and whole cities and fails on any plain block.
+- A crossing close to where one street goes on into the next opens the kerbs of both, ports, airports and factories keep off
+  country roads and highways, and the road check no longer reports two roads that merely go on from each other.
 - Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
   stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
@@ -2460,6 +2481,24 @@ in `Cargo.toml` is still 0.1.0.
 
 See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultra` or `extreme` tree distances;
 `set_settings` refuses the `extreme` preset; `emit` loses object maps; `remove_body` leaves entities behind.
+
+### Fields that stand
+- The fields of towns and villages bear plants instead of a painted sheet: ripe grain with ears, young grain, vegetables
+  and rice in their rows, stubble, and pasture grazed short. They sway in the wind and reach to the far end of the field.
+- The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
+- Winter snow lies in the clearings of a wood and not on the ferns under its trees. It used to be the other way round.
+
+### Glass that is glass
+- Balconies with glass fronts are see-through under a steel handrail; they used to be solid teal panels.
+- Windows of flats, offices and towers differ more: blinds at many heights (whole stretches of an office floor alike),
+  nets one sees through, a few flats' windows tilted open. Rooms by day are lit in neutral light, not blue.
+- Stone and brick towers have duller, uneven tones that lighten towards the top, instead of one pure colour.
+
+### Walls from photographs
+- Brick walls are laid from photographs of 64 real bricks: clean ones in new walls, reclaimed and hand-made ones in old
+  walls. Rubble walls are photographed walls of field stones, castle slabs or thin ledges, one kind per house.
+- Plaster, concrete, old timber and reed roofs have photographed surfaces too. All photos are public domain (CC0), with
+  their sources in `assets/scans/SOURCES.json`.
 
 ## 0.1.0
 

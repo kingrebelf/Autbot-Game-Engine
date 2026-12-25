@@ -21,6 +21,8 @@ pub struct Field {
     pub h: Vec<f32>,
     pub w: Vec<f32>,
     pub sea: f32,
+    /// Roads that stand already (a straight piece each, and half its width): a site keeps off them.
+    pub roads: Vec<([Vec2; 2], f32)>,
 }
 
 impl Field {
@@ -29,7 +31,11 @@ impl Field {
         let o = centre - Vec2::splat((n - 1) as f32 * cell * 0.5);
         let (mut h, mut w) = (vec![0.0; n * n], vec![0.0; n * n]);
         g.fill_grid(o, cell, n, &mut h, &mut w);
-        Field { o, cell, n, h, w, sea: g.water_level() }
+        Field { o, cell, n, h, w, sea: g.water_level(), roads: vec![] }
+    }
+    /// Whether no road runs through a piece of land.
+    fn open(&self, land: &Obb) -> bool {
+        !self.roads.iter().any(|([a, b], half)| land.hits_segment(*a, *b, half + 12.0))
     }
     fn index(&self, p: Vec2) -> Option<(usize, usize)> {
         let q = (p - self.o) / self.cell + Vec2::splat(0.5);
@@ -159,6 +165,9 @@ pub fn airport(f: &Field, rs: &RuleSet, opt: &SiteOptions, near: Vec2, min_km: f
                     hill = hill.max(g - mean - d / 40.0);
                 }
             }
+        }
+        if !f.open(&foot) {
+            return None;
         }
         let away = (o.distance(near) - ideal).abs() / ideal.max(800.0);
         let cross = 1.0 - u.dot(wind).abs();
@@ -336,6 +345,9 @@ pub fn port(f: &Field, need: PortNeeds, near: Vec2, others: &[Neighbour], headin
         if sea_share < 0.55 || damp > 0.45 || worst > 45.0 {
             return None;
         }
+        if !f.open(&Obb { c: p + v * need.deep * 0.5, half: Vec2::new(need.deep * 0.5, hq), angle: super::geom::seg_angle(u) }) {
+            return None;
+        }
         let (mut depth, mut reach, mut k) = (0.0f32, f32::MIN, 0.0f32);
         for i in 0..9 {
             for j in 1..=4 {
@@ -399,6 +411,9 @@ pub fn industry(f: &Field, w: f32, d: f32, near: Vec2, beside: Option<Neighbour>
                 q += dir.dot(lee) * 1.6 - (gap - 500.0).abs() / 1500.0;
                 say = format!(", {:.1} km from the town", gap / 1000.0);
             }
+        }
+        if !f.open(&foot) {
+            return None;
         }
         if let Some(b) = beside {
             let gap = foot.distance(Vec2::from(b.at)) - b.radius;

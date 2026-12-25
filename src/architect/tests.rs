@@ -567,6 +567,92 @@ fn nothing_stands_in_a_street() {
     }
 }
 
+/// Somewhere to draw that only remembers what was put there.
+struct Bed(Vec<crate::scene::Entity>);
+
+impl draw::Canvas for Bed {
+    fn ground(&self, _: f32, _: f32) -> f32 {
+        60.0
+    }
+    fn ground_fn(&self) -> Box<dyn Fn(f32, f32) -> f32 + Sync + '_> {
+        Box::new(|_, _| 60.0)
+    }
+    fn water_level(&self) -> f32 {
+        40.0
+    }
+    fn spawn(&mut self, e: crate::scene::Entity) -> u32 {
+        self.0.push(e);
+        self.0.len() as u32
+    }
+    fn has_mesh(&self, _: &str) -> bool {
+        false
+    }
+    // (the recipes are enough: the meshes themselves are held to account in kit_building.rs)
+    fn in_view(&self, _: glam::Vec3) -> bool {
+        false
+    }
+    fn add_meshes(&mut self, _: Vec<(String, crate::treegen::Mesh)>) {}
+    fn local_frame(&self, origin: glam::Vec3) -> Box<dyn Fn(glam::Vec3) -> glam::Vec3 + Send + Sync> {
+        Box::new(move |p| p - origin)
+    }
+}
+
+/// Entities that are nothing but a big plain block, cylinder or ball. Construction sites are allowed theirs (frames of
+/// bare concrete), and so is what one bumps into inside a gatehouse.
+fn blank_blocks(plan: &settlement::SettlementPlan) -> Vec<String> {
+    let mut bed = Bed(vec![]);
+    draw::draw_settlement(&mut bed, plan, "test", String::new(), 1_000_000, false);
+    let tagged = |e: &crate::scene::Entity, t: &str| e.tags.iter().any(|x| x == t);
+    let mut bad: Vec<String> = bed.0.iter()
+        .filter(|e| matches!(e.mesh.as_str(), "cube" | "cylinder" | "sphere" | "cone"))
+        .filter(|e| tagged(e, "building") || tagged(e, "landmark") || e.scale.iter().filter(|&&s| s > 3.4).count() == 3)
+        .filter(|e| !tagged(e, "gatehouse") && e.data["building"] != "construction_site")
+        .map(|e| format!("{} {:?} {:?} m, {}", e.mesh, e.tags, e.scale, e.data))
+        .collect();
+    // and nothing was left out
+    let drawn: std::collections::HashSet<u64> = bed.0.iter().filter_map(|e| e.data["site"].as_u64()).collect();
+    bad.extend(plan.buildings.iter().filter(|b| !drawn.contains(&(b.id as u64))).map(|b| format!("{} {} is not drawn at all", b.building, b.id)));
+    bad
+}
+
+/// A parking garage stood by the first avenue of a city as a plain white block, because the drawing fell back to a cube
+/// for buildings it had no model for.
+#[test]
+fn no_building_is_a_blank_block() {
+    let g = Flat { h: 60.0, water: 40.0 };
+    let mut bad = vec![];
+    // every type of building there is, on a plot of its own
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let town = generate(&g, &rs, &Options { population: Some(800), seed: 4, ..Default::default() });
+    let all: Value = serde_json::from_str(include_str!("../../rules/architect/buildings.json")).unwrap();
+    let mut one = settlement::SettlementPlan::empty();
+    for (i, (key, t)) in all["buildings"].as_object().unwrap().iter().enumerate() {
+        let mut b = town.buildings[0].clone();
+        (b.id, b.building, b.form) = (i as _, key.clone(), t["form"].as_str().unwrap_or_default().into());
+        b.category = t["category"].as_str().unwrap_or_default().into();
+        b.size = [40.0, 34.0];
+        b.obb = geom::Obb { c: Vec2::new(i as f32 * 100.0, 0.0), half: Vec2::from(b.size) * 0.5, angle: 0.0 };
+        b.angle_deg = 0.0;
+        b.centre = b.obb.c.into();
+        one.buildings.push(b);
+    }
+    assert!(one.buildings.len() > 100);
+    bad.extend(blank_blocks(&one));
+    // whole towns and a city of every district, with all that stands in their streets
+    for (era, region, size) in [("ancient", "mediterranean", "town"), ("medieval", "western_europe", "town"), ("industrial", "north_america", "town"), ("far_future", "east_asia", "town")] {
+        let rs = lib().resolve(&profile(era, region, "middle", size)).unwrap();
+        bad.extend(blank_blocks(&generate(&g, &rs, &Options { seed: 6, ..Default::default() })));
+    }
+    let mut reqs = city::requests(&Value::Null, false).unwrap();
+    reqs.retain(|r| r.kind != "port");
+    let base = profile("modern", "north_america", "middle", "city");
+    let plan = city::plan_city(&g, &base, &reqs, &city::CityOptions { centre: Vec2::ZERO, seed: 5, population_scale: 0.4, max_buildings: 900, essentials_only: false, taken: vec![], older: vec![] }).unwrap();
+    for d in &plan.districts {
+        bad.extend(blank_blocks(&d.plan));
+    }
+    assert!(bad.is_empty(), "{} blank blocks:\n{}", bad.len(), bad[..bad.len().min(20)].join("\n"));
+}
+
 /// Streets of a centre in the age of cars: kerb parking on both sides, pavements to walk on, room between the fronts.
 #[test]
 fn city_centre_streets_have_room_for_parking() {

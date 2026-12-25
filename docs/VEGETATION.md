@@ -66,7 +66,8 @@ There are no plant models. At start-up the engine builds everything from its rul
   dark in the shadow of another. The deeper a leaf hangs in the crown, the less sky and sun it gets.
 - Close by, the leaf pictures hold the distance to the leaf's rim, which gives a sharp outline at any size. Once a pixel
   is wider than a few of their texels, the smaller pictures hold the share that leaves cover instead (`COVER_MIP`), and
-  that share of the pixels is drawn. So a spray stays a lace of single leaves and never closes up into a plate.
+  that share of the pixels is drawn. By then a broadleaf spray's picture is an even oval, so its leaves are drawn in tufts
+  a hand or two across with sky between them (`spray_lace`); the tufts lie in the crown, not on the card.
 - On an impostor the boughs are drawn again as cells in the space of the crown (`imp_boughs` in `shaders/veg.wgsl`): each a
   dome with a dark cleft round it, fading out as it shrinks to a pixel. The baked pictures alone run together into a pad.
 - Further off every leaf-sized piece of a spray still has a lean and a tone of its own, sprays seen edge-on are left out,
@@ -125,6 +126,8 @@ The rules are those of a real wood (`generate_plants` and `Rivals` in `src/fores
   nearer pole are cool and moist, those that face the equator warm and dry, in either hemisphere; the effect fades
   out towards the equator.
 - **Water.** Within about 30 m of a river in temperate country willow and birch form a belt, through grassland too.
+- **River stones.** A running river lies in its own gravel and stones, from half a metre deep to the foot of the bank, in
+  bars with clean stretches between; upland rivers carry more and larger ones (`strand_stone` in `src/forest.rs`).
 - **Tree line.** In the last stretch below it trees are low and stand huddled in clumps with open ground between.
 
 All of it is worked out from the hashes of the neighbouring cells and the conditions at the tree's own spot. No
@@ -188,6 +191,12 @@ The draw lists are rendered with indirect draws; the CPU never touches individua
   (savanna, steppe) clumps are bunchgrass with thin ground between them, and where the biome leaves the soil bare
   single tussocks still stand about a stride apart in it. Turf and tufts there are cured straw. From early summer until
   winter some clumps send up stems with seed heads, green at first and straw when ripe.
+  Within 9 m a blade bends in five steps and shows its keel, ribs and withered tip. A `glade` edit keeps its grass
+  (`grass_mask` in `shaders/planet.wgsl`); every other edit clears it.
+- **Fields** of planned towns bear crops grown by the same system: ripe grain with ears, young grain, vegetables and rice
+  in their drill rows, stubble, and grazed pasture. A field is a terrain edit of its own kind (`procgen::CROP`), which
+  `crop_ground` in `shaders/planet.wgsl` finds; `crop_look` in `shaders/grass.wgsl` says how each crop is built. The rows
+  stand on those painted on the soil (`crop_rows` in `shaders/entity.wgsl`). Vines and bare furrows are painted only.
 - **The far sward** carries grass on to 3.2 times `grass_distance` (200 m at most): clumps of upright cards cut into
   blades rise where the blades thin out, so hillsides and skylines are grassy, not smooth.
 
