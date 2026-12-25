@@ -2250,21 +2250,24 @@ fn terrain_height_hq(b: u32, p: WPos, up: vec3f) -> HeightQ {
     return o;
 }
 
-// 1 where vegetation may grow, 0 inside flatten/clear edits.
-fn vegetation_mask(b: u32, p: WPos) -> f32 {
+// 1 where trees and bushes may grow, 0 inside flatten/clear edits and glades.
+fn vegetation_mask(b: u32, p: WPos) -> f32 { return growth_mask(b, p, false); }
+// The same for the grass, which stays in a glade.
+fn grass_mask(b: u32, p: WPos) -> f32 { return growth_mask(b, p, true); }
+fn growth_mask(b: u32, p: WPos, grass: bool) -> f32 {
     // (the least answer of any edit counts, whatever their order: see drained)
     let it = edit_iter(b, p);
-    var m = vegetation_run(b, p, it.r3, 1.0);
-    m = vegetation_run(b, p, it.r2, m);
-    m = vegetation_run(b, p, it.r1, m);
-    return vegetation_run(b, p, it.r0, m);
+    var m = vegetation_run(b, p, it.r3, 1.0, grass);
+    m = vegetation_run(b, p, it.r2, m, grass);
+    m = vegetation_run(b, p, it.r1, m, grass);
+    return vegetation_run(b, p, it.r0, m, grass);
 }
-fn vegetation_run(b: u32, p: WPos, run: vec2u, m0: f32) -> f32 {
+fn vegetation_run(b: u32, p: WPos, run: vec2u, m0: f32, grass: bool) -> f32 {
     var m = m0;
     for (var n = run.x; n < run.y; n++) {
         if (m <= 0.0) { break; }
         let st = edit_at(stamp_word(n));
-        if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5) || (st.p.y > 3.5 && st.p.y < 4.5) || (st.p.y > 5.5 && st.p.y < 6.5)) { continue; }
+        if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5) || (grass && st.p.y > 2.6 && st.p.y < 2.9) || (st.p.y > 3.5 && st.p.y < 4.5) || (st.p.y > 5.5 && st.p.y < 6.5)) { continue; }
         let extra = select(st.p.z * 0.5, 0.0, st.p.y >= 1.5);
         let d = edit_sample(st, p).x;
         m = min(m, smoothstep(st.cf.w + extra * 0.6, st.cf.w + extra + 2.0, d));
@@ -2287,7 +2290,7 @@ fn mown_run(b: u32, p: WPos, run: vec2u, w0: f32) -> f32 {
         if (w < 0.0) { break; }
         let st = edit_at(stamp_word(n));
         let k = st.p.y;
-        if (st.ci.w != i32(b) || (k > 0.5 && k < 1.5) || (k > 3.6 && k < 4.5) || k > 5.5) { continue; }
+        if (st.ci.w != i32(b) || (k > 0.5 && k < 1.5) || (k > 2.6 && k < 2.9) || (k > 3.6 && k < 4.5) || k > 5.5) { continue; }
         let d = edit_sample(st, p).x;
         // (a road's bed reaches 2.2 to 2.5 m past its paving on each side)
         if (k > 2.5 && d < st.cf.w - select(2.1, 0.0, k > 4.5)) { return -1.0; }
