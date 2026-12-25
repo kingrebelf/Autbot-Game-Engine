@@ -78,7 +78,7 @@ fn lamps(p: vec3f, v: vec3f, white: f32) -> vec3f {
         if (li.color.w > -1.5) { att *= smoothstep(li.color.w, li.dir_inner.w, dot(-l, li.dir_inner.xyz)); }
         let on = max(dot(v, l), 0.0);
         let on2 = on * on;
-        sum += li.color.rgb * (att * mix(0.22 + 2.6 * on2 * on2 * on2, 0.45, white));
+        sum += li.color.rgb * (att * mix(0.6 + 6.0 * on2 * on2 * on2, 1.3, white));
     }
     return sum;
 }
@@ -89,7 +89,7 @@ fn drop_light(p: vec3f, v: vec3f) -> vec3f {
     let mean = sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL;
     let behind = sky_env_rough(normalize(v + vec3f(0.0, 0.7, 0.0)), 0.6) * G.sun_color.w;
     var c = 0.45 * mean + 0.55 * behind;
-    c += NIGHT_SKY * (0.8 * G.style.y * G.space.y);
+    c += NIGHT_SKY * (0.45 * G.style.y * G.space.y);
     c += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 2.5);
     let mu = dot(v, G.sun_dir.xyz);
     let sun = G.sun_color.rgb * G.sun_dir.w;
@@ -102,13 +102,14 @@ fn drop_light(p: vec3f, v: vec3f) -> vec3f {
 // The light a flake throws back: white, lit from all round.
 fn flake_light(p: vec3f, v: vec3f) -> vec3f {
     var c = 0.5 * (sky_ambient(vec3f(0.0, 1.0, 0.0)) + sky_ambient(vec3f(-v.x, 0.0, -v.z)));
-    c += NIGHT_SKY * (0.9 * G.style.y * G.space.y);
+    c += NIGHT_SKY * (0.4 * G.style.y * G.space.y);
     c += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 3.0);
     let sun = G.sun_color.rgb * G.sun_dir.w;
     if (sun.g > 1e-3) {
         c += sun * ((0.30 + 0.8 * pow(max(dot(v, G.sun_dir.xyz), 0.0), 6.0)) * cloud_shadow_map_at(p));
     }
-    return 0.92 * c + lamps(p, v, 1.0);
+    // (they stand in the light of the whole sky and of the white ground, so they are paler than the cloud behind them)
+    return 1.75 * c + lamps(p, v, 1.0);
 }
 
 // The boxes: near, middle and far, taken in turn by the instance number so that any count fills all three.
@@ -163,7 +164,7 @@ fn vs_rain(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     o.uv = vec2f(q.x * wide / (0.5 * w), q.y);
     let a = 0.50 * pow(size / w, 0.62) * edge * smoothstep(0.35, 0.8, d) * (0.55 + 0.45 * rand_u(ii * 7u + 8u));
     o.col = vec4f(drop_light(p, v), a * exp(-G.fog.x * d));
-    o.k = vec4f(rand_u(ii * 7u + 9u) * 6.28, len / max(size * 9.0, px * 5.0), 0.5 * w / px, 0.0);
+    o.k = vec4f(rand_u(ii * 7u + 9u) * 6.28, len / max(size * 24.0, px * 14.0), 0.5 * w / px, 0.0);
     return o;
 }
 
@@ -172,8 +173,8 @@ fn fs_rain(i: VOut) -> @location(0) vec4f {
     let x = abs(i.uv.x);
     let across = clamp((1.0 - x) * i.k.z + 0.5, 0.0, 1.0) * (1.0 - 0.45 * min(x * x, 1.0));
     let along = smoothstep(0.0, 0.25, i.uv.y) * smoothstep(1.0, 0.70, i.uv.y);
-    // a big drop wobbles as it falls: the streak is beaded with glints
-    let bead = 0.80 + 0.35 * sin(i.uv.y * i.k.y * 6.28 + i.k.x);
+    // a big drop wobbles as it falls: the streak is a little uneven
+    let bead = 0.95 + 0.12 * sin(i.uv.y * i.k.y * 6.28 + i.k.x);
     let a = i.col.a * across * along;
     return vec4f(i.col.rgb * (a * bead), a);
 }
@@ -208,9 +209,9 @@ fn vs_snow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let axis = select(normalize(cross(v, vec3f(0.0, 0.01, 1.0))), across / max(speed, 1e-4), speed > 0.02);
     let side = normalize(cross(axis, v));
     let px = G.screen.w * c.w;
-    // 2 to 9 mm: single crystals and clumps of them; the eye is focused past the nearest ones
-    let r0 = 0.0011 + 0.0036 * h * h;
-    let blur = 0.0050 * clamp(1.0 / d - 0.45, 0.0, 2.0);
+    // 4 to 18 mm: small clumps of crystals to big wet ones; the eye is focused past the nearest
+    let r0 = 0.0020 + 0.0070 * h * h;
+    let blur = 0.0080 * clamp(1.0 / d - 0.45, 0.0, 2.0);
     let r = max(r0 + blur, px * 0.75);
     let run = 0.5 * min(speed / 110.0, 0.35);
     let q = vec2f(quad(vi).x, quad(vi).y * 2.0 - 1.0);
@@ -221,7 +222,7 @@ fn vs_snow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     // (smeared over its run and its blur, a flake covers less of what is behind it)
     let thin = r0 / r;
     let a = min(1.0, 1.25 * thin * thin * 1.6 / (1.6 + run / r)) * edge * smoothstep(0.25, 0.6, d);
-    let turn = 0.72 + 0.28 * sin(t * (f1 + 6.0) * 0.5 + ph.z);
+    let turn = 0.88 + 0.16 * sin(t * (f1 + 6.0) * 0.5 + ph.z);
     o.col = vec4f(flake_light(p, v) * turn, a * exp(-G.fog.x * d * 0.5));
     o.k = vec4f(run / r, clamp(r0 / (r0 + blur), 0.0, 1.0) * smoothstep(1.5, 4.0, r / px), ph.x, r / px);
     return o;
@@ -295,7 +296,7 @@ fn vs_splash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
     let up = normalize(vec3f(0.0, 1.0, 0.0) - v * (v.y * 0.6));
     let right = normalize(cross(v, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4, 0.0, 0.0));
     let h2 = rand_u(s2 + 4u);
-    let size = 0.022 + 0.045 * h2 * h2;
+    let size = 0.014 + 0.034 * h2 * h2;
     let q = vec2f(quad(vi).x * 1.2, quad(vi).y * 1.7 - 0.1);
     var o: VOut;
     let w = p * (1.0 - min(0.04 / d, 0.2)) + (right * q.x + up * q.y) * size;
@@ -303,8 +304,8 @@ fn vs_splash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
     o.uv = q;
     let px = G.screen.w * d / size;
     let fade = (1.0 - smoothstep(0.55, 1.0, far / (CELL * half))) * exp(-G.fog.x * d);
-    o.col = vec4f(drop_light(p, v), 0.75 * fade);
-    o.k = vec4f(f, rand_u(s2 + 5u) * 6.28, px, h2);
+    o.col = vec4f(drop_light(p, v), (0.35 + 0.40 * rand_u(s2 + 6u)) * fade);
+    o.k = vec4f(f, rand_u(s2 + 5u) * 6.28, px, clamp(-v.y, 0.0, 1.0));
     return o;
 }
 
@@ -313,27 +314,38 @@ fn fs_splash(i: VOut) -> @location(0) vec4f {
     let f = i.k.x;
     let px = i.k.z;
     var a = 0.0;
-    // the crown: a thin wall of water that opens and falls back
-    let open = 0.16 + 0.62 * sqrt(f);
-    let tall = 0.75 * sin(min(f * 2.2, 1.0) * PI);
-    if (tall > 0.0) {
-        let y = i.uv.y / max(tall, 1e-3);
-        let rim = open * (0.75 + 0.25 * y);
-        let wall = exp(-pow((abs(i.uv.x) - rim) / (0.05 + 0.7 * px), 2.0));
-        let sheet = 0.22 * (1.0 - smoothstep(rim * 0.8, rim, abs(i.uv.x)));
-        let teeth = 0.75 + 0.25 * sin(i.uv.x / max(open, 0.05) * 9.0 + i.k.y);
-        a += (wall * 0.8 + sheet) * step(0.0, y) * (1.0 - smoothstep(teeth - 0.25, teeth, y)) * (1.0 - smoothstep(0.25, 0.45, f));
+    // the crown: a ring that opens, seen from as steep as the eye looks down, and thin jets that lean out of it
+    let tilt = i.k.w;
+    let open = 0.12 + 0.50 * sqrt(f);
+    let grow = 1.0 - smoothstep(0.22, 0.50, f);
+    let e = length(vec2f(i.uv.x, i.uv.y / max(tilt, 0.12))) - open;
+    let thick = 0.05 + 0.9 * px;
+    a += 0.35 * exp(-e * e / (thick * thick)) * (1.0 - smoothstep(0.2, 0.7, f)) * min(0.05 / thick * 2.0, 1.0);
+    if (grow > 0.0) {
+        let wide = 0.035 + 0.6 * px;
+        let slim = min(0.035 / wide * 1.6, 1.0);
+        for (var k = 0; k < 7; k++) {
+            let g = i.k.y + f32(k) * 0.8976 + 0.5 * sin(i.k.y * 7.0 + f32(k) * 2.3);
+            let u = fract(sin(g * 47.3) * 2375.21);
+            let foot = vec2f(cos(g), sin(g) * tilt) * open;
+            let jet = vec2f(cos(g) * 0.35, 0.35 + 0.75 * u) * sin(min(f * 3.0 + 0.15, 1.0) * PI * 0.6);
+            let w = i.uv - foot;
+            let h = clamp(dot(w, jet) / max(dot(jet, jet), 1e-4), 0.0, 1.0);
+            let off = length(w - jet * h) / (wide * (1.0 - 0.5 * h));
+            a += 0.6 * slim * grow * exp(-off * off) * (1.0 - 0.7 * h);
+        }
     }
     // and the droplets it throws
-    let r = max(0.045, 0.75 * px);
-    let thin = min(0.045 / r, 1.0);
+    let r = max(0.032, 0.70 * px);
+    let thin = min(0.032 / r, 1.0);
+    let fly = thin * smoothstep(0.03, 0.12, f);
     for (var k = 0; k < 6; k++) {
         let g = i.k.y + f32(k) * 2.399963;
         let u = fract(sin(g * 91.7) * 4375.85);
         let c = vec2f(cos(g) * (0.45 + 0.7 * u) * f + 0.12 * cos(g), (2.6 + 2.0 * u) * f - 4.2 * f * f);
         if (c.y < -0.05) { continue; }
         let q = (i.uv - c) / vec2f(r, r * 1.35);
-        a += thin * exp(-dot(q, q) * 1.6);
+        a += fly * (0.4 + 0.6 * u) * exp(-dot(q, q) * 1.6);
     }
     a = min(a, 1.0) * i.col.a * (1.0 - smoothstep(0.75, 1.0, f));
     if (a < 0.004) { discard; }
@@ -380,7 +392,7 @@ fn fs_veil(i: VeilOut) -> @location(0) vec4f {
     let ends = smoothstep(-0.6, -0.3, i.rel.y / r) * smoothstep(1.3, 0.4, i.rel.y / r);
     let v = normalize(i.rel);
     var a = 0.0;
-    var col = sky_env_rough(normalize(vec3f(v.x, max(v.y, 0.0) + 0.25, v.z)), 0.6) * G.sun_color.w + NIGHT_SKY * (0.7 * G.style.y * G.space.y) + vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 2.0);
+    var col = sky_env_rough(normalize(vec3f(v.x, max(v.y, 0.0) + 0.25, v.z)), 0.6) * G.sun_color.w + NIGHT_SKY * (0.28 * G.style.y * G.space.y) + vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 2.0);
     let px = G.screen.w * r;
     let ring = 6.2831853 * r;
     if (rain > 0.0) {
@@ -398,9 +410,11 @@ fn fs_veil(i: VeilOut) -> @location(0) vec4f {
             let h2 = hashf(ci, i32(floor(vy)), 78u + u32(k));
             let fx = (fract(ux) - 0.25 - 0.5 * h2) * cw / max(px, 0.012);
             let fy = fract(vy);
-            th += exp(-fx * fx) * step(h2, 0.65) * smoothstep(0.0, 0.3, fy) * smoothstep(0.95, 0.6, fy);
+            th += exp(-fx * fx) * step(h2, 0.5) * (0.3 + 1.0 * hashf(ci, i32(n) + 11, 79u)) * smoothstep(0.0, 0.35, fy) * smoothstep(1.0, 0.5, fy);
         }
-        a = rain * (0.16 * th * (0.35 + 0.65 * sheet) + 0.085 * sheet);
+        // (looking up, the drops close by hide what is far)
+        let low = smoothstep(0.75, 0.15, i.rel.y / r);
+        a = rain * (0.13 * th * low * (0.25 + 0.75 * sheet) + 0.10 * sheet);
     }
     if (snow > 0.0) {
         var th = 0.0;
@@ -413,10 +427,11 @@ fn fs_veil(i: VeilOut) -> @location(0) vec4f {
             let h = hashf(id.x, id.y, 81u + u32(k) + u32(n) * 7u);
             let h2 = hashf(id.x, id.y, 91u + u32(k));
             let e = (fract(q) - 0.25 - 0.5 * vec2f(h, h2)) * cw / max(px * 0.8, 0.02);
-            th += exp(-dot(e, e)) * step(h2, 0.7);
+            th += exp(-dot(e, e)) * step(h2, 0.45);
         }
-        a = snow * (0.34 * th * (0.3 + 0.7 * sheet) + 0.02 + (0.05 + 0.16 * snow) * sheet);
-        col *= 1.05;
+        let low = smoothstep(0.9, 0.2, i.rel.y / r);
+        a = snow * (0.30 * th * low * (0.3 + 0.7 * sheet) + 0.02 + (0.05 + 0.24 * snow) * sheet);
+        col *= 1.3;
     }
     a = clamp(a * ends, 0.0, 0.8);
     return vec4f(col * a, a);
