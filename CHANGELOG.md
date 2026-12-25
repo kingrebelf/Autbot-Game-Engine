@@ -2705,6 +2705,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   coats, suits and hats of the 1920s, kimonos, jeans of the 1980s. People in old towns wear them.
 - Caps, beanies, police caps and hard hats sit on the head and have real peaks.
 - Everyday clothes have everyday colours: mostly black, white, grey, navy and denim.
+- Cropped hair and buzz cuts are a close nap of short hairs, curls are a soft mass of coils, and hair ends thin out
+  instead of stopping at a line.
+- Aprons lie over the skirt and move with it; long skirts swing with a smooth outline. Hoods and jacket collars are
+  round and lie flat.
 
 ## 0.1.0
 

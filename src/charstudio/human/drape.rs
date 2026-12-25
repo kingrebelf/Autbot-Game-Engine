@@ -376,7 +376,7 @@ pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3]) {
 }
 
 /// The closest point of a triangle, and its weights there.
-fn closest(p: Vec3, [a, b, c]: [Vec3; 3]) -> (Vec3, Vec3) {
+pub fn closest(p: Vec3, [a, b, c]: [Vec3; 3]) -> (Vec3, Vec3) {
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let (d1, d2) = (ab.dot(ap), ac.dot(ap));
     if d1 <= 0.0 && d2 <= 0.0 {

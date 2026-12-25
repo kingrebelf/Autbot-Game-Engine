@@ -434,6 +434,7 @@ fn pin(p: &mut Piece, m: &Made, ward: &Wardrobe, hem: f32) {
     let kind = match p.name.as_str() {
         "coat" | "frock_coat" | "robe" | "kimono" | "cloak" => "coat",
         "skirt" => "skirt",
+        "apron" => "apron",
         _ => "dress",
     };
     p.sim = format!("cloth:{kind}");
@@ -615,6 +616,8 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     }
     if let (Some(g), Some(m)) = (&belted, &round)
         && (fine.small || g.kind == "sash")
+        // (an apron's own band goes over it)
+        && find(&["apron"]).is_none()
     {
         let s = belt(m, g, whole.is_some(), waist, r, fine);
         add(&mut pieces, &mut covers, s);
@@ -628,7 +631,7 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         add(&mut pieces, &mut covers, s);
     }
     if let Some(g) = find(&["apron"]) {
-        let s = apron(ward, g, r, fine, whole.or(legs).is_some_and(|x| matches!(x.kind.as_str(), "gown" | "skirt") && year < 1915.0));
+        let s = apron(ward, g, r, fine, &pieces);
         add(&mut pieces, &mut covers, s);
     }
     if let Some(g) = slot("neck") {
@@ -793,10 +796,8 @@ fn tie(m: &Made, g: &Garment, fine: Fine, unit: f32) -> Sewn {
     Sewn { piece: plain_part("tie", g, "satin", b), extra: vec![], cover: vec![], hem: 0.0, made: None }
 }
 
-fn apron(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine, _long: bool) -> Sewn {
-    let _ = r;
+fn apron(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine, worn: &[(Piece, Vec<[u16; 3]>, usize)]) -> Sewn {
     // a panel hung from the waist, as a narrow skirt open at the back, and its ties
-    let open_back = |v: &Cv| v.b.z > 0.45 || v.b.x.abs() > 1.35;
     let mut st = style("skirt", false, r.year, &mut Rng::new(r.seed));
     st.pat.waist = 1.95;
     st.pat.hem = if r.year < 1915.0 { -6.3 } else { -2.6 };
@@ -804,11 +805,12 @@ fn apron(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine, _long: bool
     st.pat.gather = 9.0;
     ward.stand();
     let mut m = tailor::make(ward, &st.pat, (fine.count * 1.1) as usize, r.seed ^ 77);
-    m.cloth.tris.retain(|t| t.iter().all(|&i| open_back(&m.cloth.v[i as usize])));
-    let u = ward.body.unit;
-    for (v, n) in m.cloth.v.iter_mut().zip(m.ws.iter()) {
-        let _ = n;
-        v.p.z += 0.004 * u * 10.0;
+    m.trim(|v| (v.b.z - 0.45).max(v.b.x.abs() - 1.35));
+    let skirts: Vec<&Piece> = worn.iter().map(|x| &x.0).filter(|p| matches!(p.name.as_str(), "skirt" | "gown" | "dress" | "tunic" | "robe" | "kimono" | "chemise")).collect();
+    if skirts.is_empty() {
+        m.cloth.v.iter_mut().for_each(|v| v.p.z += 0.04 * ward.body.unit);
+    } else {
+        m.lie_over(&skirts, 0.35 * ward.body.unit, ward.body.at("thigh_l").y);
     }
     trim::hem(&mut m, 0.0016, 0.012);
     let stuff = stuff_of(g, "linen", &tailor::LONG);
@@ -818,7 +820,7 @@ fn apron(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine, _long: bool
     let f = Flat::new(&w, trunk);
     let mut b = Bit::default();
     for s in [1.0f32, -1.0] {
-        b.add(f.patch(if fine.small { 22 } else { 8 }, 2, |a, t| [s * a * 5.2, 2.02 - 0.24 * t], |_, _| 0.0075));
+        b.add(f.patch(if fine.small { 22 } else { 8 }, 2, |a, t| [s * a * 5.2, 2.02 - 0.24 * t], |_, _| 0.0105));
     }
     tailor::sew(&mut piece, b, None);
     pin(&mut piece, &m, ward, st.pat.hem);
