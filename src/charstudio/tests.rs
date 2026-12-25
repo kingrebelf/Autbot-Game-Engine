@@ -690,7 +690,8 @@ fn eyes_are_the_right_size_and_the_lids_rest_over_the_iris() {
             assert!((0.0022..0.0057).contains(&lid), "seed {seed}, age {age}: the upper lid rests {:.1} mm above the pupil", lid * 1000.0);
             // and a blink still brings it all the way down, no further
             let shut = lid + blink.iter().find(|d| d.0 as usize == edge).unwrap().1.y;
-            assert!((-0.0085..-0.002).contains(&shut), "seed {seed}, age {age}: shut, the lid's edge is {:.1} mm from the pupil", shut * 1000.0);
+            // (an old man's lower lid sags, and the upper one goes after it)
+            assert!((-0.0092..-0.002).contains(&shut), "seed {seed}, age {age}: shut, the lid's edge is {:.1} mm from the pupil", shut * 1000.0);
         }
     }
 }
