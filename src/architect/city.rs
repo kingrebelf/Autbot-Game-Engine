@@ -683,7 +683,7 @@ fn new_ground(line: &[Vec2], width: f32, there: &[(Vec<Vec2>, f32)]) -> Vec<Vec<
         }
         for _ in 0..2 {
             unhook(&mut part);
-            square_up(&mut part, &near);
+            square_up(&mut part, width, &near);
             part.reverse();
         }
         // (a short piece that leaves a road only to come back to it is no road)
@@ -715,8 +715,9 @@ fn unhook(part: &mut Vec<Vec2>) {
     }
 }
 
-/// A line that ends in the middle of a road meets it where it first comes onto it, not after a stretch along it.
-fn square_up(part: &mut Vec<Vec2>, near: &[&(Vec<Vec2>, f32)]) {
+/// A line `width` wide that ends in the middle of a road meets it where it first comes onto it, not after a stretch
+/// along it, and turns in to it rather than run into it at a sharp angle.
+fn square_up(part: &mut Vec<Vec2>, width: f32, near: &[&(Vec<Vec2>, f32)]) {
     let n = part.len();
     let Some(&end) = part.last() else { return };
     let mut first = n;
@@ -731,9 +732,26 @@ fn square_up(part: &mut Vec<Vec2>, near: &[&(Vec<Vec2>, f32)]) {
                 let at = ahead.unwrap_or_else(|| geom::poly_at(p, geom::dist_point_poly(from, p).1).0);
                 part.truncate(k);
                 part.push(at);
-                return;
+                break;
             }
         }
+    }
+    turn_in(part, width, near);
+}
+
+/// See `square_up`: the last metres of a line that comes in at less than some 40 degrees are led straight across.
+fn turn_in(part: &mut Vec<Vec2>, width: f32, near: &[&(Vec<Vec2>, f32)]) {
+    let Some(&end) = part.last() else { return };
+    let Some((p, w)) = near.iter().find(|(p, _)| geom::dist_point_poly(end, p).0 < 1.0) else { return };
+    let off = (w + width) * 0.5 + 6.0;
+    let Some(k) = part.iter().rposition(|q| geom::dist_point_poly(*q, p).0 > off) else { return };
+    let from = part[k];
+    let (d, s) = geom::dist_point_poly(from, p);
+    let left = from.distance(part[k + 1]) + geom::poly_len(&part[k + 1..]);
+    // (not round the end of the road)
+    if left > d * 1.55 && s > width && s < geom::poly_len(p) - width {
+        part.truncate(k + 1);
+        part.push(geom::poly_at(p, s).0);
     }
 }
 
@@ -811,7 +829,7 @@ mod tests {
         // along the last metres of a street to its middle: onto it at once
         let street = (vec![Vec2::new(0.0, 0.0), Vec2::new(200.0, 0.0)], 12.0);
         let mut l: Vec<Vec2> = (0..=20).map(|i| Vec2::new(i as f32 * 4.0, 40.0 - i as f32 * 2.0)).chain([Vec2::new(120.0, 0.0)]).collect();
-        square_up(&mut l, &[&street]);
+        square_up(&mut l, 12.0, &[&street]);
         assert!(l.last().unwrap().y.abs() < 0.01 && geom::poly_len(&l) < 95.0, "{l:?}");
     }
 
