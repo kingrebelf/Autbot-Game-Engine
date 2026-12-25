@@ -2805,6 +2805,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Screenshots no longer show a fine checkered weave on shaded walls, awnings and balcony undersides. Contact shade kept
   the dots of its first frame for dozens of frames; its first frames now count alike.
 
+### Moustaches, hairlines and short hair
+- Moustaches are full, with their own share of hairs over an even shade, in beards and goatees too.
+- Hairlines have soft edges, sideburns, a close line behind the ear and a tapered nape, without single dark locks on bare
+  temples. Brows lie on an even shade and no longer gather in blots.
+- Short hair away from the sun is one head of hair: the contact shade no longer draws a dark rim round every lock.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
