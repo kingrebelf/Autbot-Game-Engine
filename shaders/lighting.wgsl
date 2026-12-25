@@ -455,12 +455,12 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
         let r2 = max(dot(d, d), 1e-4);
         let r = sqrt(r2);
         let wo = room_out(i, o, up);
-        // (what shines in: 0.7 of it gets through the glass, frames and curtains)
+        // (what the glass and the curtains keep, the eye gives back: it is far darker in here than out there)
         let f = area * max(dot(ln, d) / r, 0.0) * max(dot(o, d) / r, 0.0) / (PI * r2 + area);
-        direct += room_outside(wo, up, d.y / r, sun) * (0.7 * f);
+        direct += room_outside(wo, up, d.y / r, sun) * f;
         // the light that comes in lights the room again from its walls, most near the window; and the sun's patch does
         let sun_in = sun * max(dot(wo, G.sun_dir.xyz), 0.0) * 0.45;
-        bounced += (room_outside(wo, up, 1.0, sun) * 0.6 + room_outside(wo, up, -1.0, sun) * 0.2 + sun_in) * (0.7 * area * 1.9 / (1.0 + 1.8 * r / max(h.x, h.z)));
+        bounced += (room_outside(wo, up, 1.0, sun) * 0.6 + room_outside(wo, up, -1.0, sun) * 0.2 + sun_in) * (area * 1.9 / (1.0 + 1.8 * r / max(h.x, h.z)));
     }
     // corners see less of the room, and what stands on the floor shades it
     let g = h - abs(l);
@@ -512,6 +512,8 @@ fn room_mirror(p: vec3f, r: vec3f, rough: f32, up: vec3f, sun: vec3f) -> vec3f {
     let n_lamp = u32(v0.w);
     let n_win = u32(v1.w);
     let lobe = 0.6 * rough * rough + 0.004;
+    // (a matt wall shows no lamp: the light it gets from it is in room_light)
+    let shows = smoothstep(0.75, 0.4, rough);
     for (var k = 0u; k < min(n_lamp, 12u); k++) {
         let a = room_v(base, 6u + 2u * k);
         if ((a.y - l.y) * d.y <= 0.0) { continue; }
@@ -521,7 +523,7 @@ fn room_mirror(p: vec3f, r: vec3f, rough: f32, up: vec3f, sun: vec3f) -> vec3f {
         let b = lobe * tl + 0.01;
         let e = abs(l.xz + d.xz * tl - a.xz) - s;
         let cover = smoothstep(b, -min(b, s.x), e.x) * smoothstep(b, -min(b, s.y), e.y);
-        paint += flux * (a.w * cover / (4.0 * (s.x + b) * (s.y + b)));
+        paint += flux * (shows * a.w * cover / (4.0 * (s.x + b) * (s.y + b)));
     }
     let at = 6u + 2u * n_lamp;
     for (var k = 0u; k < min(n_win, 8u); k++) {

@@ -1947,7 +1947,7 @@ fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f3
         // as bright as such a room is planned, though the eye makes less of the difference between a dim room and a
         // bright one than a light meter does
         let lux = if r.lux_target > 0.0 { r.lux_target } else { 150.0 }.clamp(30.0, 1000.0);
-        let level = (lux / 500.0).powf(0.45) * if e < 4 { 0.4 } else if e == 4 { 0.75 } else { 1.0 };
+        let level = 0.5 * (lux / 500.0).powf(0.45) * if e < 4 { 0.4 } else if e == 4 { 0.75 } else { 1.0 };
         q.flux = r3c(level * w * d);
         let flat = lamps.iter().filter(|l| l.0.item == "ceiling_panel").count() * 2 > lamps.len();
         q.round = if flat { 0.0 } else if e < 4 { 0.9 } else { 0.6 };
@@ -2100,6 +2100,13 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
                 let g = GroupSpec { size: dim.to_array().map(r3c), parts: part };
                 s.put(pt, "light", Recipe::Group(g), s.world(c.x + m.x, mid, c.y + m.y), 0.0, dim, 3.0, false, json!({"room": r.id}));
             }
+        }
+        if let Some(mut w) = whole {
+            // nothing else to carry it: a speck inside the ceiling does
+            let up = top + 0.05 - s.wall_h * 0.5;
+            w.centre[1] -= r3c(up);
+            pt.light = Some(unlit(Some(w)));
+            pt.put("light", "cube", s.world(c.x, mid + up, c.y), s.yaw(0.0), Vec3::splat(0.01), [0.8; 3], 0.0, false, json!({"room": r.id}));
         }
     }
 }

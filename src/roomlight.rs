@@ -149,7 +149,9 @@ pub fn gpu(r: &RoomLight, rel: DVec3, axes: DMat3, lamp: LightGpu, brightness: f
     let header = LightGpu { pos_range: [c.x, c.y, c.z, half.length() + 0.5], color: [0.0, 0.0, 0.0, -3.0], dir_inner: [x.x, x.y, x.z, half.x], shadow: [-1.0, half.y, 0.0, half.z] };
     // (the plain light's colour over its set strength: the hue, dimmed as a flame gutters)
     let hue: [f32; 3] = std::array::from_fn(|i| lamp.color[i] / (3.0 * brightness).max(1e-6));
-    let flux = hue.map(|h| h * r.flux);
+    // (indoors the eye and a camera take most of a lamp's warmth for white: a third of it stays)
+    let luma = hue[0] * 0.2126 + hue[1] * 0.7152 + hue[2] * 0.0722;
+    let flux = hue.map(|h| (luma + (h - luma) * 0.35) * r.flux);
     let gain = r.gain();
     let mut data = Vec::with_capacity(HEAD + r.lamps.len() * 2 + r.windows.len() + r.boxes.len());
     let v = |c: [f32; 3], w: f32| [c[0], c[1], c[2], w];
