@@ -13,13 +13,26 @@
       The views, and what each one is there to show.
 
 The views are in views.json. Reference photographs stay out of the repository."""
-import argparse, atexit, json, math, os, signal, subprocess, sys, time, urllib.request
+import argparse, atexit, json, math, os, signal, socket, subprocess, sys, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def load():
     return json.load(open(os.path.join(HERE, "views.json"), encoding="utf-8"))
+
+
+def wait_for_port(port, seconds=60):
+    """The engine of the group before may still hold the port for a moment; another program's engine keeps it."""
+    end = time.time() + seconds
+    while True:
+        with socket.socket() as s:
+            s.settimeout(1)
+            if s.connect_ex(("127.0.0.1", port)) != 0:
+                return
+        if time.time() > end:
+            sys.exit(f"port {port} is in use by another program, pass another one with --port")
+        time.sleep(1)
 
 
 class Engine:
@@ -33,6 +46,7 @@ class Engine:
         if a.run_with:
             cmd = [os.path.expanduser(a.run_with)] + cmd
         self.url = f"http://127.0.0.1:{port}/rpc"
+        wait_for_port(port)
         self.log = open(os.path.join(out, "engine.log"), "a", encoding="utf-8")
         # its own process group, so that a wrapper and the engine it started end together
         self.p = subprocess.Popen(cmd, cwd=a.cwd, stdout=self.log, stderr=self.log, start_new_session=True)
@@ -140,6 +154,7 @@ def one(e, book, v, now, path, w, h):
                 if i >= 14 and not p.get("bodies", {}).get("making") and seen[-1] <= seen[-4] * 1.03:
                     break
             crowd = {"steps": len(seen), "entities": p.get("entities"), "cars": cars}
+            cam.pop("time_of_day")  # setting the clock back that minute would send everyone away again
             shot((320, 180), warm, 20)
             e.call("step", {"seconds": 1})
             e.call("set_settings", {"time_scale": 0})
