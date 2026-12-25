@@ -63,7 +63,7 @@ fn kinetic(c: &Car) -> f64 {
     }
 }
 
-fn run(fleet: &mut Fleet, cars: &mut [Car], seconds: f64, cfg: &PhysicsCfg, ground: &dyn Fn(f64, f64) -> f64, t0: f64) -> Vec<CollisionEvent> {
+fn run(fleet: &mut Fleet, cars: &mut [Car], seconds: f64, cfg: &PhysicsCfg, ground: &(dyn Fn(f64, f64) -> f64 + Sync), t0: f64) -> Vec<CollisionEvent> {
     let mut ev = vec![];
     let frames = (seconds * 60.0).round() as usize;
     for k in 0..frames {

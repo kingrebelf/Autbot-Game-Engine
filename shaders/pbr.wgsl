@@ -28,6 +28,59 @@ fn pbr_at(t: u32, uv: vec2f, dux: vec2f, duy: vec2f) -> vec4f {
     return textureSampleGrad(pbr_tex[t], pbr_samp, uv, dux, duy);
 }
 
+// The maps a generated skin has in place of roughness, occlusion, emission and metal (pbr.rs F_SKIN_MAPS): 0 and 1 its
+// zones, 2 pores, 3 lines. x is -1 while a map is not there. (Behind this name, so that skin_close stays in entity.wgsl.)
+fn pbr_extra(flags: u32, k: u32, uv: vec2f, dux: vec2f, duy: vec2f) -> vec4f {
+    let m = pbr_mats[((flags >> 20u) & 255u) | (((flags >> 16u) & 15u) << 8u)];
+    var t = m.tex.z;
+    if (k == 1u) { t = m.tex.w; }
+    if (k == 2u) { t = m.tex2.x; }
+    if (k == 3u) { t = m.tex2.z; }
+    if ((m.tex2.y & 16u) == 0u || !pbr_has(t)) { return vec4f(-1.0); }
+    return pbr_at(t, uv, dux, duy);
+}
+// The base colour picture of a material anywhere on it (the iris seen through the cornea).
+fn pbr_base(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, or_else: vec3f) -> vec3f {
+    let m = pbr_mats[((flags >> 20u) & 255u) | (((flags >> 16u) & 15u) << 8u)];
+    if (!pbr_has(m.tex.x)) { return or_else; }
+    return pbr_at(m.tex.x, uv, dux, duy).rgb * m.base.rgb;
+}
+// Whether a place of the strand atlas is the shade beneath the locks (its eighth column, upper half), not a strand.
+fn strand_shade(uv: vec2f, m: PbrMat) -> bool {
+    let f = fract(uv);
+    return f.y < 0.5 && floor(f.x * 16.0) == 8.0 && m.layer.x > 0.0;
+}
+// Hair ribbons (charstudio/human/groom.rs): what the strand atlas says of a strand, and the whole numbers in the uv of
+// its ribbon (u: how light, 0..15, and which of four; v: how much has gone grey, 0..15), made into a colour. A lighter
+// strand is one with less pigment to cross, so it is brighter and less red than its neighbour, not just brighter;
+// a strand is grey altogether or not at all.
+fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrMat) -> PbrOut {
+    var o = p;
+    let iu = floor(uv.x);
+    let own = b.r * 2.0 * (iu - 16.0 * floor(iu / 16.0)) / 7.5;
+    // (without depth it is no strand but the hair beneath them all, seen as a mixture)
+    let share = floor(uv.y) / 15.0;
+    // (nor is it one strand any more where a pixel covers several: their numbers average to a half, and a threshold on
+    // that would turn whole ribbons grey or dark)
+    let px = min(length(dux * vec2f(2048.0, 1024.0)), length(duy * vec2f(2048.0, 1024.0)));
+    let one = smoothstep(0.01, 0.08, b.b) * (1.0 - smoothstep(0.7, 2.5, px));
+    let grey = mix(share, smoothstep(b.g - 0.17, b.g + 0.17, share * 1.34 - 0.17), one);
+    let pig = pow(max(m.base.rgb, vec3f(1e-4)), vec3f(clamp(1.2 - 0.2 * own, 0.8, 1.3))) * (0.55 + 0.45 * own);
+    o.albedo = mix(pig, m.sheen.rgb * (0.45 + 0.55 * min(own, 1.3)), grey);
+    o.sheen = vec3f(0.0);
+    // the hair beneath the locks is a shade on the scalp's skin: a mixture of
+    // the two in one colour. Cut out by a dither like the strands, half a cover is a grid of dots in every picture
+    if (strand_shade(uv, m)) {
+        o.albedo = mix(m.layer.rgb, o.albedo, 1.0 - pow(1.0 - b.a, 1.9));
+        o.alpha = smoothstep(0.01, 0.20, b.a);
+        o.shade = (o.shade & 0xfffffff0u) | SHADE_SKIN;
+        o.ext = vec4f(0.5, 0.18, 0.09, 1.0) * vec4f(vec3f(1.0 - b.a), 1.0);
+    }
+    // for the light on it (entity.wgsl): how light the strand is, and a number of the ribbon's own
+    o.layer = vec4f(own, fract(iu * 0.618 + floor(uv.y) * 0.381), b.b, 1.0);
+    return o;
+}
+
 fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, n_in: vec3f, vcol: vec3f, tint: vec3f) -> PbrOut {
     var o: PbrOut;
     let mi = ((flags >> 20u) & 255u) | (((flags >> 16u) & 15u) << 8u);
@@ -41,6 +94,7 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     o.ext = m.ext;
     o.layer = m.layer;
     o.sheen = m.sheen.rgb;
+    o.tint = m.base.rgb * tint;
     // base colour (the vertex colour already holds the texture sampled at the vertex: it stands in while the
     // texture streams in, and is the colour of painted car bodies)
     o.albedo = vcol;
@@ -48,11 +102,15 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
         let b = pbr_at(m.tex.x, uv, dux, duy);
         o.albedo = b.rgb * m.base.rgb * tint;
         o.alpha = b.a * m.base.a;
+        if ((m.tex2.w & 15u) == SHADE_HAIR && m.layer.w > 0.5) {
+            o = strand_colour(o, b, uv, dux, duy, m);
+        }
     }
     // roughness and metal
     var rough = m.pbr.y;
     var metal = m.pbr.x;
-    if (pbr_has(m.tex.z)) {
+    let maps = (fl & 16u) == 0u; // (F_SKIN_MAPS: those slots hold something else)
+    if (maps && pbr_has(m.tex.z)) {
         let r = pbr_at(m.tex.z, uv, dux, duy);
         if ((fl & 4u) != 0u) {
             rough = r.r;
@@ -61,20 +119,21 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
             metal *= r.b;
         }
     }
-    if (pbr_has(m.tex2.z)) {
+    if (maps && pbr_has(m.tex2.z)) {
         metal = pbr_at(m.tex2.z, uv, dux, duy).r;
     }
+    if ((m.tex2.w & 15u) == SHADE_HAIR && m.layer.w > 0.5 && strand_shade(uv, m)) { rough = 0.8; }
     o.rough = clamp(rough, 0.03, 1.0);
     // a metal has no diffuse colour; its tint goes into the reflection, which lit() keeps grey, so it keeps a
     // little of the colour as diffuse
     o.f0 = mix(0.04, 0.7, metal);
     o.albedo = o.albedo * mix(1.0, 0.35, metal);
     o.ao = 1.0;
-    if (pbr_has(m.tex.w)) {
+    if (maps && pbr_has(m.tex.w)) {
         o.ao = mix(1.0, pbr_at(m.tex.w, uv, dux, duy).r, m.pbr.w);
     }
     o.emit = m.emissive.rgb;
-    if (pbr_has(m.tex2.x)) {
+    if (maps && pbr_has(m.tex2.x)) {
         o.emit *= pbr_at(m.tex2.x, uv, dux, duy).rgb;
     }
     // normal map, in the frame the screen derivatives of position and uv give (no stored tangents)
@@ -88,7 +147,9 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
         let B = dp2perp * dux.y + dp1perp * duy.y;
         let mx = max(dot(T, T), dot(B, B));
         if (mx > 1e-20) {
-            let k = inverseSqrt(mx);
+            // (the screen's y runs down, so for a face towards the camera these two point against u and v: without the
+            // sign every bump was a dent)
+            let k = inverseSqrt(mx) * select(1.0, -1.0, dot(dpx, dp2perp) < 0.0);
             // glTF's green points up the image, which is against v; DirectX maps (BeamNG) point down
             let sy = select(-1.0, 1.0, (fl & 2u) != 0u);
             let nt = vec3f(t.xy * m.pbr.z, max(t.z, 0.05));
