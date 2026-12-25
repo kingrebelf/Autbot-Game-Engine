@@ -725,9 +725,10 @@ impl Forest {
         out
     }
 
-    /// Count the animals of each kind (`fauna::SPECIES` codes) within `radius` of `p` (body frame; for agents).
-    pub fn fauna_census(&self, p: DVec3, radius: f32) -> [u32; crate::fauna::CODES] {
-        let mut out = [0u32; crate::fauna::CODES];
+    /// Count the animals of each kind (`fauna::SPECIES` codes) within `radius` of `p` (body frame; for agents), with
+    /// where the nearest of each stands.
+    pub fn fauna_census(&self, p: DVec3, radius: f32) -> [(u32, DVec3); crate::fauna::CODES] {
+        let mut out = [(0u32, DVec3::INFINITY); crate::fauna::CODES];
         for layer in &self.layers {
             let reach = radius as f64 + layer.tile_arc;
             for (key, (_, geo)) in layer.resident.iter() {
@@ -739,7 +740,12 @@ impl Forest {
                 for inst in tile.iter() {
                     let ip = Vec3::from(inst.pos);
                     if let Some(sp) = crate::fauna::kind_of(inst).filter(|_| Vec2::new(ip.x - lp.x, ip.z - lp.z).length() <= radius) {
-                        out[sp as usize] += 1;
+                        let o = &mut out[sp as usize];
+                        o.0 += 1;
+                        let at = geo.origin + geo.frame * ip.as_dvec3();
+                        if at.distance_squared(p) < o.1.distance_squared(p) {
+                            o.1 = at;
+                        }
                     }
                 }
             }

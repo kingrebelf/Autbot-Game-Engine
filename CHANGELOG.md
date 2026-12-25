@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Woods with a floor, and animals that have lived
+- Woods have an understorey: seedlings, bushes and thickets between the trunks and trees as far as one sees. Seasonal
+  dry forest used to be a field with a few trees on it.
+- Fallen leaves are photographed oak, beech, maple and birch leaves, curled and browned, instead of drawn plates.
+- Herbs grow as rosettes of folded leaves in a true green, grass tufts open from one narrow foot, and where grass is thin
+  it stands in small tufts instead of combs.
+- Coats of large animals are worn and greyed in patches, legs are dusty, muscles catch the light. Butterflies have their
+  true size.
+- `census` also says where the nearest animal of each kind stands.
+
 ### Light like a photograph
 - Tower glass mirrors the buildings across the street, with their windows, instead of blotches like a map (graphics cards
   with ray tracing). The light bounced off buildings has their true colour and side.

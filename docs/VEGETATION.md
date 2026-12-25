@@ -94,7 +94,7 @@ Bushes stand in clumps, since shrubs spread from the root, and are thickest alon
 the canopy seedlings, bushes, herbs and tall grass crowd in. Seedlings come up within a few metres of the trees that
 shed the seed, and neither they nor bushes grow through a trunk. Conifer woods of the north and the mountains
 have a knee-high carpet of bilberry. Around these the finest layer (0.5 m cells) lays leaf litter, cones, twigs,
-moss, pebbles and turf.
+moss, pebbles and turf. The litter's leaves are the photographed ones, each bent on a small grid and browned as they dry.
 
 `query_terrain` reports a biome label per point: `water`, `alpine` (above the snow line), `conifer forest` or
 `broadleaf forest` (density above 0.4), `meadow`, and on bodies without vegetation `rock` or `barren`.
