@@ -2656,9 +2656,9 @@ fn imp_lace(i: VOut, u: vec2f, layer: i32) -> f32 {
     if (deep > 0.93) { return 1.0; }
     let q = i.uv * vec2f(2.0, 3.0) * half_w;
     let o = f32(i.seed % 61u);
-    let t = 0.62 * vnoise_d(q * vec2f(1.15, 1.7) + o, 229u).x + 0.50 * vnoise_d(q * vec2f(3.1, 4.3) - o, 233u).x;
+    let t = 0.62 * vnoise_d(q * vec2f(1.25, 1.6) + o, 229u).x + 0.50 * vnoise_d(q * vec2f(3.4, 4.1) - o, 233u).x;
     let leaf = smoothstep(0.05, 0.4, textureSampleLevel(imp_b, veg_samp, u, layer, 0.0).z);
-    return mix(1.0, smoothstep(-0.10, 0.14, t + (deep - 0.52) * 1.5), broad * leaf);
+    return mix(1.0, smoothstep(-0.10, 0.14, t + (deep - 0.50) * select(1.5, 2.6, deep < 0.5)), broad * leaf);
 }
 fn imp_boughs(i: VOut, depth: vec3f, n: vec3f, pix: f32) -> vec4f {
     g_bough = 1.0;

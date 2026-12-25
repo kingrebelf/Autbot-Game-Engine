@@ -2726,8 +2726,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.albedo *= mix(vec3f(1.0), mix(vec3f(0.62, 0.70, 0.62), vec3f(1.30, 1.24, 1.02), tv * 0.5 + 0.5), sward_far * 0.85);
         // From the air: a mosaic of tall and short grass with clear edges, and tussocks, rushes and knee-high shrubs dotted
         // over it. A meadow with nothing between the tufts and the hummocks is green paint from 100 m up. (At most
-        // three noise lookups; a town's lawns stay even.)
-        let aw = sward_far * (1.0 - tended.y) * smoothstep(45.0, 140.0, dist);
+        // three noise lookups; a town's lawns stay nearly even.)
+        let aw = sward_far * (1.0 - 0.7 * tended.y) * smoothstep(45.0, 140.0, dist);
         if (aw > 0.01) {
             let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5);
             m.albedo *= mo.tint;
