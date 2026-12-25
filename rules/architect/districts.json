@@ -114,6 +114,26 @@
      ]
     }
    },
+   "rules_in": {
+    "modern": {
+     "roads": {
+      "classes": {
+       "main": {
+        "lanes": 4,
+        "lane_width_m": 3.5,
+        "shoulder_m": 2.3,
+        "sidewalk_m": 4.5
+       },
+       "street": {
+        "lanes": 2,
+        "lane_width_m": 3.2,
+        "shoulder_m": 2.3,
+        "sidewalk_m": 3.6
+       }
+      }
+     }
+    }
+   },
    "by_era": {
     "ancient": {
      "workplaces": {
@@ -587,6 +607,26 @@
      ],
      "max_coverage": 0.7,
      "centre": "plaza"
+    }
+   },
+   "rules_in": {
+    "modern": {
+     "roads": {
+      "classes": {
+       "main": {
+        "lanes": 2,
+        "lane_width_m": 3.5,
+        "shoulder_m": 2.3,
+        "sidewalk_m": 4.0
+       },
+       "street": {
+        "lanes": 2,
+        "lane_width_m": 3.2,
+        "shoulder_m": 2.3,
+        "sidewalk_m": 3.0
+       }
+      }
+     }
     }
    },
    "by_era": {

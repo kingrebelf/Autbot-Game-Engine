@@ -166,6 +166,10 @@ pub fn district_rules(base: &Profile, req: &DistrictReq) -> Result<Option<(RuleS
     // a district is as big as asked: the settlement kind's population range does not apply
     let mut over = json!({"population": {"range": [1, 50_000_000]}});
     merge(&mut over, &def.get("rules").cloned().unwrap_or_else(|| json!({})));
+    // (what holds in one era alone, such as streets with parking lanes)
+    if let Some(o) = def.get("rules_in").and_then(|r| r.get(&base.era)) {
+        merge(&mut over, o);
+    }
     if !base.overrides.is_null() {
         merge(&mut over, &base.overrides);
     }
