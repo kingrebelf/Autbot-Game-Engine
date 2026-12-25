@@ -13,7 +13,7 @@ struct Globals {
     fog: vec4f,                // x density, y height falloff, z exposure, w wind strength
     screen: vec4f,             // w, h, 1/w, 1/h
     lod: vec4f,                // x lod0->1, y lod1->2, z lod2->3, w tree max distance
-    world: vec4f,              // x planet radius, y water level, z seed (as float bits), w unused (the stamp counts are in the stamps buffer's header)
+    world: vec4f,              // x planet radius, y water level, z seed (as float bits), w how built up the land round the camera is, 0 open country .. 1 inside a town (architect::agent::built_up)
     cascade_splits: vec4f,
     misc: vec4f,               // x canopy height, y grass radius, z shadow strength, w metres of water above the camera (0 = not under water)
     frustum: array<vec4f, 6>,

@@ -430,8 +430,9 @@ pub fn people(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSeg], t
     }
     // people in the road ahead
     if let Some(pos) = c.pos {
+        let near = driver::reach_ahead(net, path);
         for ob in sim.obstacles.iter().filter(|o| o.kind == ObstacleKind::Pedestrian) {
-            if ob.pos.distance(pos) > 45.0 {
+            if ob.pos.distance(pos) > 45.0 || !near.iter().any(|(lo, hi)| ob.pos.cmpge(*lo).all() && ob.pos.cmple(*hi).all()) {
                 continue;
             }
             let Some((ahead, lat, lane_w, dir)) = driver::project_ahead(net, path, ob.pos, c) else { continue };

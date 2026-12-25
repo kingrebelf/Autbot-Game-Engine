@@ -47,10 +47,11 @@ pub fn sitting(who: usize) -> Result<Mesh, String> {
     Ok(out)
 }
 
-/// Where the driver's hips are in a kind of car (the car frame).
+static HIPS: OnceLock<Vec<Vec3>> = OnceLock::new();
+
+/// Where the driver's hips are in a kind of car (the car frame). The first call takes 15 to 90 ms.
 pub fn hips(kind: usize) -> Vec3 {
-    static H: OnceLock<Vec<Vec3>> = OnceLock::new();
-    H.get_or_init(|| {
+    HIPS.get_or_init(|| {
         KINDS
             .iter()
             .map(|k| {
@@ -81,6 +82,7 @@ fn name(who: usize) -> String {
 /// Make everyone here and now, on every core (for a picture).
 pub fn finish(r: &mut Renderer) {
     use rayon::prelude::*;
+    hips(0);
     let missing: Vec<usize> = (0..PEOPLE).filter(|&i| !r.ent_meshes.contains_key(&name(i))).collect();
     let made: Vec<_> = missing.into_par_iter().map(|i| (i, sitting(i))).collect();
     for (i, m) in made {
@@ -95,6 +97,7 @@ pub fn finish(r: &mut Renderer) {
 
 impl People {
     pub fn now(r: &mut Renderer) -> People {
+        super::warm_up();
         let mut have: Vec<MeshRange> = (0..PEOPLE).filter_map(|i| r.ent_meshes.get(&name(i)).copied()).collect();
         if have.len() < PEOPLE {
             let mut s = seats().lock().unwrap_or_else(|p| p.into_inner());
@@ -118,13 +121,13 @@ impl People {
         People(have)
     }
 
-    /// The driver of car `id`; `model`: the car's own frame.
+    /// The driver of car `id` (None until it is known where they sit); `model`: the car's own frame.
     pub fn draw(&self, kind: usize, id: u64, model: Mat4) -> Option<EntityDraw> {
         let h = id.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40;
         let mesh = *self.0.get(h as usize % self.0.len().max(1))?;
         // (people differ in height, and sit closer to or further from the wheel)
         let size = 0.96 + 0.06 * ((h >> 8) & 15) as f32 / 15.0;
-        let m = model * Mat4::from_translation(hips(kind)) * Mat4::from_scale(Vec3::splat(size));
+        let m = model * Mat4::from_translation(*HIPS.get()?.get(kind)?) * Mat4::from_scale(Vec3::splat(size));
         Some(EntityDraw { mesh, gpu: EntGpu { model: m.to_cols_array_2d(), color: [1.0; 4], params: [0.0; 4], shade: [0.0; 4] } })
     }
 }

@@ -2371,6 +2371,14 @@ impl<'a> Ctx<'a> {
                 }
             }
             if f.kind == "light" || f.mount_height_m > 0.0 || f.kind == "decor" && f.size[2] < 0.05 {
+                if k == "wall_cabinets" && room.kind.contains("kitchen") {
+                    // (all of them at once, over every free stretch of worktop)
+                    if !items.iter().any(|i| i.item == k) {
+                        let set = wall_units(&f, room, doors, wins, &items);
+                        items.extend(set);
+                    }
+                    continue;
+                }
                 if f.kind != "light" {
                     // wall decor and rugs
                     if let Some(it) = self.place_mounted(&k, &f, room, doors, wins, &items, required) {
@@ -2751,14 +2759,8 @@ impl<'a> Ctx<'a> {
                 if placed.iter().any(|p| p.mount_height > 0.0 && p.body.overlaps(&body.shrink(-0.1))) {
                     continue;
                 }
-                // kitchen cupboards hang over a worktop, not over bare floor
-                if key == "wall_cabinets" && room.kind.contains("kitchen") && !placed.iter().any(|p| (p.item.starts_with("kitchen_") && p.item != "kitchen_island" || p.item == "counter") && {
-                    p.mount_height == 0.0 && p.body.intersect(&body).is_some_and(|o| o.area() > body.area() * 0.6)
-                }) {
-                    continue;
-                }
                 // the hood over a cooker goes up to the ceiling: cupboards and shelves hang to its sides
-                if matches!(key, "wall_cabinets" | "wall_shelf" | "herb_bundles" | "wall_clock" | "picture") && placed.iter().any(|p| p.item == "stove" && {
+                if matches!(key, "wall_shelf" | "herb_bundles" | "wall_clock" | "picture") && placed.iter().any(|p| p.item == "stove" && {
                     let (c, along) = (p.body.centre(), if e.axis == Axis::X { (0.33, p.body.d() * 0.5) } else { (p.body.w() * 0.5, 0.33) });
                     Rect::new(c.x - along.0, c.y - along.1, c.x + along.0, c.y + along.1).overlaps(&body)
                 }) {
@@ -2772,6 +2774,73 @@ impl<'a> Ctx<'a> {
         }
         best.map(|b| b.1)
     }
+}
+
+/// Kitchen wall cupboards: in line over the worktops, up to the cooker hood on both sides, clear of windows, doors and
+/// whatever is tall.
+fn wall_units(f: &Furniture, room: &Room, doors: &[Door], wins: &[Window], placed: &[Item]) -> Vec<Item> {
+    const HOOD: f32 = 0.31;
+    let [_, fd, fh] = f.size;
+    let (y0, y1) = (f.mount_height_m - fh * 0.5, f.mount_height_m + fh * 0.5);
+    let units: Vec<&Item> = placed.iter().filter(|p| p.mount_height == 0.0 && p.facing != [0.0, 0.0] && (p.item.starts_with("kitchen_") && p.item != "kitchen_island" || p.item == "counter" || p.item == "stove")).collect();
+    let mut out: Vec<Item> = vec![];
+    for facing in [[0.0, 1.0], [0.0, -1.0], [1.0, 0.0], [-1.0, 0.0]] {
+        // along the wall, and the wall's own place
+        let axis = if facing[0] == 0.0 { Axis::X } else { Axis::Z };
+        let along = |b: &Rect| if axis == Axis::X { (b.x0, b.x1) } else { (b.z0, b.z1) };
+        let back = |b: &Rect| match facing {
+            [_, z] if z > 0.5 => b.z0,
+            [_, z] if z < -0.5 => b.z1,
+            [x, _] if x > 0.5 => b.x0,
+            _ => b.x1,
+        };
+        let mut runs: Vec<(f32, f32, f32)> = units.iter().filter(|p| p.facing == facing).map(|p| (along(&p.body).0, along(&p.body).1, back(&p.body))).collect();
+        runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        runs.dedup_by(|b, a| {
+            let one = b.0 - a.1 < 0.08 && (a.2 - b.2).abs() < 0.1;
+            if one {
+                a.1 = a.1.max(b.1);
+            }
+            one
+        });
+        for (lo, hi, wall) in runs {
+            let hoods: Vec<f32> = units.iter().filter(|p| p.item == "stove" && p.facing == facing && (back(&p.body) - wall).abs() < 0.1).map(|p| (along(&p.body).0 + along(&p.body).1) * 0.5).collect();
+            let deep = wall + (facing[0] + facing[1]) * fd;
+            let (n, x) = (wall.min(deep), wall.max(deep));
+            let rect = |a: f32, b: f32| if axis == Axis::X { Rect::new(a, n, b, x) } else { Rect::new(n, a, x, b) };
+            let strip = rect(lo, hi);
+            let mut taken: Vec<(f32, f32)> = hoods.iter().map(|c| (c - HOOD, c + HOOD)).collect();
+            taken.extend(wins.iter().filter(|w| w.axis == axis && (w.at - wall).abs() < 0.6 && w.sill < y1 && w.head > y0).map(|w| (w.centre - w.width * 0.5 - 0.09, w.centre + w.width * 0.5 + 0.09)));
+            taken.extend(doors.iter().filter(|d| d.axis == axis && (d.at - wall).abs() < 0.6).map(|d| (d.centre - d.width * 0.5 - 0.1, d.centre + d.width * 0.5 + 0.1)));
+            // (a door in the next wall opens past the end of the run)
+            taken.extend(doors.iter().filter(|d| d.axis != axis).filter(|d| d.centre - d.width * 0.5 < x && d.centre + d.width * 0.5 > n).map(|d| (d.at - 0.25, d.at + 0.25)));
+            taken.extend(placed.iter().chain(&out).filter(|p| (p.mount_height > 0.0 || p.height > y0) && p.body.shrink(-0.02).overlaps(&strip)).map(|p| along(&p.body)));
+            taken.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut free = vec![];
+            let mut at = lo;
+            for (a, b) in taken {
+                if a > at {
+                    free.push((at, a.min(hi)));
+                }
+                at = at.max(b);
+            }
+            free.push((at, hi));
+            for (a, b) in free {
+                let w = ((b - a) * 20.0 + 0.01).floor() / 20.0;
+                if w < 0.3 {
+                    continue;
+                }
+                // flush with the hood, or else with the end of the worktop
+                let a = if hoods.iter().any(|c| (c - HOOD - b).abs() < 0.01) { b - w } else { a };
+                let n = (w / 1.8).ceil().max(1.0);
+                for i in 0..n as usize {
+                    let body = rect(a + w * i as f32 / n, a + w * (i + 1) as f32 / n);
+                    out.push(Item { item: "wall_cabinets".into(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: fh, mount_height: f.mount_height_m, required: false, body, clear: vec![], text: String::new(), colors: vec![] });
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Things that come in numbers and stand in rows.

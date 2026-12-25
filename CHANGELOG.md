@@ -9,6 +9,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   squares and towers further down the avenue stood in flat light on cards without ray tracing.
 - The edge of a tower's shadow is as soft as its height makes it.
 
+### City lights drawn out over the water
+- By night the windows and lamps of a far bank lie on the water as long broken streaks that reach towards you, instead
+  of short faint columns by the shore.
+
 ### Rain on cars, glass and walls
 - Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
@@ -17,6 +21,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain reads as a veil: most drops are next to nothing, a few near lamps and against dark walls catch the light, and with
   distance they melt away. Drops on paint and glass show from further off.
 - Headlights light the fog and rain in their beam only; they glowed all round and bleached the street by day.
+
+### Cliffs and hillsides
+- Cliffs at the edge of canyon country are layered rock walls. They were lit and painted as level ground, so soil and snow ran down them like wax.
+- Hillsides in the middle distance have relief, rock that comes out along its beds, tongues of scree and single bushes. They were soft blots of three colours.
+- Slopes turned from a low sun stay dark. Their bumps caught the light as yellow flecks.
 
 ### River banks and boulders up close
 - Turf and loose stones mix along the edge of a river bank or beach. It was one cut line.
@@ -39,9 +48,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Panels keep sharp corners: no dark chips where a boot lid, a lamp and a bumper meet, a clean recess for the plate.
 - Number plates and tyres are lettered in a real plate font.
 
+### Cars sit in their street
+- In a town, paint, glass and chrome mirror a ragged line of trees and houses against the sky. It slides over a car as
+  it drives by. Traced reflections still show the real street.
+- What you see right through a car is darkened by both panes, and cabins are as dark as real
+  ones, so a windscreen no longer looks as if it were missing.
+- Bumpers meet the wings along a curve down into the wheel arches, rear doors are cut round the arch, and the dark chips
+  at the bonnet's corner and under the bumpers are gone. A van's grey bumpers end in the arches without square steps.
+- Dipped headlights light the road from the bumper on.
+
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
   frame any more, bent cars included.
+- Where drivers sit and lamps shine from is worked out in the background at the start. It fell on the frame with the
+  first driver in view: 15 ms on a fast PC, up to 90 on a busy server.
 
 ### Fog, lamplight in the air, and lightning
 - Fog has banks and wisps that drift through it. The `fog` weather lies some 150 m deep under a half-clear sky: near things
@@ -101,6 +121,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Table lamps, floor lamps and candles on furniture are lit and light what is round them.
 - The picture is exposed for the room you stand in: white ceilings and walls look white, not grey-brown.
 - Entrance halls of public buildings always have their reception desk, seats, plants, notices and a mat at the door.
+- Kitchens have wall cupboards on both sides of the cooker hood, in line over every free stretch of worktop and in the
+  colour of the units below.
+- Polished floors and tables mirror each lamp as a soft streak drawn out towards you, ceilings are the lightest surface of a
+  room, and living rooms have more along their walls: a console with a lamp, a dresser or shelves, and more pictures.
 
 ### Kitchens and bakeries
 - A cooker hood reaches the ceiling, and cupboards, shelves and pictures hang beside it instead of through it.
@@ -113,6 +137,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - At lunch more people leave work, over a longer midday, and walk a few streets to eat instead of next door.
 - People who stand still no longer hover over a pavement or sink into it when the street under them is drawn after they
   came, and nobody holds an arm out at nothing any more when they do odd jobs in front of a house.
+- A street keeps its people when the clock is put back by up to half an hour, as every picture of a set hour did. They were all
+  sent away, so pictures of a busy avenue showed one person. After a larger jump they are back before the picture is taken.
+- Whoever waits for the others to come and talk just waits, and nobody eats out of an empty hand any more.
 
 ### Meadows and crowns a step closer
 - Wild grass grows in glades again. None did within 75 m of the place where the start world begins, only a green lawn.
@@ -310,6 +337,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The edge of a square or a yard is a bank of earth and grass, no longer a row of paving stones stood on end.
 - Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
 - The painted lanes of a wide street stay at most 3.5 m, so its parking lanes show as such.
+- Kerbs are low where a drive crosses the pavement: houses, parking garages and car parks. The slabs rise from there to
+  their full height at the back.
+- The way in to a car park rises to the pavement instead of ending at a 30 cm step below it.
+- The lines of car parks follow the asphalt they are painted on and no longer vanish into it, and they wear like the
+  lines of the road.
+- One set of lines on a car park, where the cars stand: two or three were painted over each other.
+- Asphalt close to the camera is a fine grain, no longer like loose gravel.
+- Streets of beaten earth show cart ruts, paler trodden ways beside them and stones gathered along the edges.
 
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
@@ -559,6 +594,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The road to an airport, port or industrial estate arrives level with its gate, on a bank or in a cutting. It followed the
   land and could end 11 m below the levelled site, so nobody could drive in. `clashes` reports such a step
   (`step_between_roads`). These roads are also part of the city's lane network now, so traffic finds its way there. Garages have a paved drive to their gates and stairs behind the glass of their tower.
+- Where a road ends on another place's road (an avenue on an old town's street, an airport's road at its gate) one of the
+  two comes level with the other, by a ramp done before its next junction, and the ground is graded with it. Steps up to
+  15 m and thin dark gaps across the asphalt are gone. A finished highway stays as it is and the street comes to it.
+- `plan_building` levels the ground under the building, with banks around, and keeps trees 5 m off. On a slope the hill came up
+  through the ground floor.
+- `road_network_check` names the places it finds cut off from the rest (a street and a point of each).
 - Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
   stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
@@ -2549,6 +2590,10 @@ in `Cargo.toml` is still 0.1.0.
   the rays at once: they are taken in over several frames, the largest on screen first.
 - Moving cars and people are sharp in screenshots. A picture is smoothed by drawing its moment 24 times, and each time the
   smoothing was told again that they had just moved, so they came out with ragged edges. (Play was not affected.)
+- Busy streets cost the processor less. Every frame walked through all 26,000 things of a city several times just to
+  learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
+  changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road. With ray tracing on, people
+  further down the street take turns in having their shape renewed for the rays.
 
 ### Known problems
 
