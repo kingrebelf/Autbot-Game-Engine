@@ -129,6 +129,12 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
         c += scatter(dh, G.sun_dir.xyz, G.sun_dir.w * MOON_SKY) * (1.0 - G.space.w);
     }
     c = screen_colour(c);
+    // Along the horizon of the real Earth one looks through so much air that every colour is scattered to the full and
+    // the day sky pales to white. The air over a small planet curves away eight times sooner: what its horizon lacks is
+    // made up here.
+    let small = (1.0 - smoothstep(1.0e6, 5.0e6, G.planet.w)) * (1.0 - G.space.w);
+    let pale = 0.80 * exp(-max(dir.y, 0.0) * 6.0) * small * smoothstep(0.10, 0.45, st.y);
+    c = mix(c, dot(c, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.95, 2.10, 2.32), pale);
     // overcast: the air under the clouds gets its light through them, grey and dimmer
     let oc = max(smoothstep(0.55, 0.95, G.style.z), 0.8 * smoothstep(0.0015, 0.008, G.fog.x)) * (1.0 - G.space.w);
     c = mix(c, vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(0.60, 0.62, 0.66), oc);
