@@ -328,7 +328,8 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     var c = albedo * ndl;
     if (ndl_raw > 0.0) {
         let h = normalize(v + L);
-        let a = max(rough * rough, 0.02);
+        // (standing water shows a lamp as sharp as the lamp is, not as a bar that runs on over the puddle's edge)
+        let a = max(rough * rough, mix(0.02, 0.006, g_puddle));
         let nov = max(dot(n, v), 1e-3);
         let fr = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
         // (held back softly: cut off at a value, a headlamp on a wet road was a flat pale cone with hard edges)
@@ -903,7 +904,15 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // the trees round it are not)
     let snowy = (1.0 - g_indoors) * smoothstep(0.15, 0.6, sky_vis) * min(lying * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
     albedo = mix(albedo, vec3f(0.86, 0.88, 0.92), snowy);
-    let rough = mix(mix(s.rough, min(s.rough, mix(0.07, 0.3, porous)), film * 0.85), 0.8, snowy);
+    var rough = mix(mix(s.rough, min(s.rough, mix(0.07, 0.3, porous)), film * 0.85), 0.8, snowy);
+    // Further off than its stones can be seen, a wet road still has its dips and humps: they cut the light of a lamp
+    // into short bars across the streak. So part of the film's roughness is given back as a normal that tilts from
+    // spot to spot, in spots of about two pixels or more.
+    let bumps = film * porous * g_film * smoothstep(0.9, 0.98, face_up) * smoothstep(5.0, 14.0, dist) * (1.0 - smoothstep(90.0, 180.0, dist)) * (1.0 - snowy);
+    if (bumps > 0.02) {
+        n = wet_bumps(n, rel, dist, max(dot(n, v), 0.04), bumps);
+        rough = mix(rough, min(rough, 0.22), bumps);
+    }
     let nov = max(dot(n, v), 1e-3);
     let ss = screen_gi(rel);
     // inside a furnished room its own lamps and windows light everything, not the sky's estimate (roomlight.rs)
@@ -1015,12 +1024,22 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     var gi = vec4f(0.0);
     // (what the ground outside sends back; smooth surfaces, skin and eyes mirror it below)
     var ground_irr = vec3f(0.0);
+    var night_all = vec3f(0.0);
     let sd = sky_day(s.up);
     if (outside) {
     let leaves = canopy_light(sky_vis);
     let around = mix(leaves, vec3f(dot(leaves, vec3f(0.3, 0.6, 0.1))), g_indoors);
     ground_irr = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis)
         + sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL * sky_vis;
+    // a moonlit and starlit sky: at night the dome itself still glows faintly blue, so what the moon
+    // does not reach is dim but readable instead of black (and the exposure no longer has to blow the
+    // moonlit patches out to find something to show)
+    // (in a town it is the lamps' light come back from the haze and the walls, warm and grey, that fills the shade)
+    // (it stays in the streets: high walls get little of it, and hills kilometres off next to none)
+    let town = G.swell2.z * g_town * mix(1.0, 0.25, smoothstep(1000.0, 5000.0, dist));
+    let night = mix(NIGHT_SKY, NIGHT_TOWN, town) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y);
+    ground_irr += night * sky_vis;
+    night_all = night;
     var down_irr = ground_irr;
     if (g_street > 0.0) {
         // (the road right beside a car's shaded side lies in the car's own shadow)
@@ -1049,13 +1068,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         let green = max(amb.g - (amb.r + amb.b) * 0.5, 0.0) * 0.8;
         amb += vec3f(0.62, -0.38, 0.62) * green;
     }
-    // a moonlit and starlit sky: at night the dome itself still glows faintly blue, so what the moon
-    // does not reach is dim but readable instead of black (and the exposure no longer has to blow the
-    // moonlit patches out to find something to show)
-    // (in a town it is the lamps' light come back from the haze and the walls, warm and grey, that fills the shade)
-    // (it stays in the streets: high walls get little of it, and hills kilometres off next to none)
-    let town = G.swell2.z * g_town * mix(1.0, 0.25, smoothstep(1000.0, 5000.0, dist));
-    amb += mix(NIGHT_SKY, NIGHT_TOWN, town) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * sky_vis * sky_tint * (0.55 + 0.45 * nu.y));
+    // the night's own light (above). A town's comes from the walls and the road as much as from the haze, so it reaches
+    // sides and undersides; and what leaves hide from the sky still gets the part that comes through and past them
+    // (canopy_light by day): without it street trees were black cut-outs. (Light goes on from leaf to leaf: the gaps
+    // between them darken a crown less than `occ`, made for walls and furniture, says.)
+    let through = mix(1.0, 1.0 / sqrt(max(occ, 0.1)), s.foliage);
+    amb += night * through * (sky_vis * sky_tint * mix(0.55 + 0.45 * nu.y, 0.75 + 0.25 * nu.y, town) + (1.0 - sky_vis) * 0.32 * (1.0 - g_indoors));
     // lightning: for a moment the whole cloud base is a cold white lamp
     amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
     }
@@ -1067,7 +1085,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     col += albedo * (amb * occ + ss.rgb * s.ao * (1.0 - gi.w) * (1.0 - 0.7 * in_room));
     if (tr > 0.0) {
         // (a leaf hands on the sky behind it as it does the sun: under a grey sky that is half of what lights a crown)
-        col += s.trans * sky_ambient(-nu) * sky_vis * occ * mix(0.5, 1.6, s.foliage) * sd;
+        col += s.trans * (sky_ambient(-nu) * sd + night_all) * sky_vis * occ * mix(0.5, 1.6, s.foliage);
     }
 
     // lamps, torches and fires (skin and hair wrap their light a little further round)
@@ -1206,6 +1224,17 @@ fn ground_mirror(r: vec3f, irr: vec3f) -> vec3f {
     let alb = mix(vec3f(0.165, 0.158, 0.145), vec3f(0.062, 0.066, 0.056), far);
     // (`ground_irr` holds the light as `amb` counts it: irradiance over pi, so times the colour is what one sees)
     return alb * irr;
+}
+
+// The normal of a wet road that keeps its dips and humps at a distance (lit): `cosv` how squarely it is seen. Two sizes
+// of the same noise are blended, so nothing jumps as the camera comes nearer.
+fn wet_bumps(n: vec3f, rel: vec3f, dist: f32, cosv: f32, k: f32) -> vec3f {
+    let lv = clamp(log2(max(2.0 * dist * G.screen.w / cosv, 0.125)) + 3.0, 0.0, 6.0);
+    let lo = floor(lv);
+    let wp = wpos_from_rel(0u, rel);
+    let g = mix(vnoise3(wp, 8, u32(lo), 0x5e1u).yzw, vnoise3(wp, 8, u32(lo) + 1u, 0x5e1u).yzw, lv - lo);
+    let t = body_rot(0u) * g;
+    return normalize(n - (t - n * dot(t, n)) * (0.06 * k));
 }
 
 // How much of a street's trees and houses the surface being lit mirrors where no ray is traced for it, 0..1: the

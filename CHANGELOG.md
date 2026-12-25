@@ -17,6 +17,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
+### Night light in towns
+- City lights on water reach most of the way to the viewer and break up on the near waves; the near water is no longer
+  black.
+- Lamps and headlamps lie sharp in puddles, and the dips of rough wet asphalt cut their gleam into short bars.
+- Trees and dark cars away from the lamps are dim shapes under a town's glow instead of black cut-outs.
+- Small towns and suburbs have more of that glow.
+
 ### Skylines by night from far off
 - Towers kilometres away keep lit and dark blocks of rooms. Past 1.5 km their windows ran together into one pale glow,
   so a skyline looked lit by day.
@@ -2664,8 +2671,6 @@ in `Cargo.toml` is still 0.1.0.
   learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
   changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road. With ray tracing on, people
   further down the street take turns in having their shape renewed for the rays.
-- The main thread no longer sleeps while its helpers work: it takes pieces of the work itself (`src/together.rs`). In a
-  big city it had spent over 40% of its time waiting for threads to wake up, most of all when other programs were busy.
 
 ### Known problems
 
@@ -2777,6 +2782,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   another little box: clothes on rails behind the figures, aisles and coolers, tables of goods, a counter with a till.
 - Bakeries show bread and bookshops books, with a name over the door to match. Cafés have a counter with a coffee
   machine, cakes under glass and price boards.
+
+### Truer mirror images in office glass
+- The houses that office glass mirrors have window frames, floor lines, balconies, roofs of different heights and trees
+  before them, and the image breaks and bends from pane to pane. Seen straight on, the glass hides less of the room.
+
+### Softer hair up close
+- A receding hairline thins out over centimetres, with skin between the last hairs, and no longer ends in hard-edged patches.
+- Full beards are dense to the skin, without bald spots, and stay in front of the earlobe.
+- Long hair leads over a collar or a shoulder in one bend and tapers to fine ends, where single ribbons used to kink.
 
 ## 0.1.0
 
