@@ -7,6 +7,7 @@
 | `people.bin`: skeleton | The game-engine rig's bone positions and skin weights | [MPFB2](https://github.com/makehumancommunity/mpfb2) (data/rigs/standard; the project's assets are CC0, only its program code is GPL and none of it is used) | CC0 1.0 |
 | `people.bin`: skins | The eighteen system skins (young, middle-aged, old; African, Asian, Caucasian; female, male) | MakeHuman system assets | CC0 1.0 (each `.mhmat` says so) |
 | `people.bin`: worn things | Clothes, shoes, hats, hair, eyes, teeth, tongue, brows, lashes | MakeHuman system assets | CC0 1.0 (each `.mhclo` says so, and the packer refuses a file that does not) |
+| `skin_zones.png`, `skin_zones2.png`, `skin_pores.png`, `skin_lines.png`, `skin_ao.bin` | Zones of the skin (oil, lips, blood, beard, lids), its relief and its openness | Made by this project (`tools/human/skin_maps.py`) from the base mesh and noise | CC0 1.0 |
 
 `clips.bin` is made by `tools/human/pack_clips.py` from the libraries' glTF clips: each bone's turn from the rest
 pose in the parent's frame, 6 bytes a key at 30 frames a second, the pelvis' place in leg lengths, loop flags, ground

@@ -35,8 +35,13 @@ pub const F_ROUGH_RED: u32 = 4; // the roughness map is one channel in red (Beam
 pub const F_BLEND: u32 = 8; // glTF alphaMode BLEND: see-through by its alpha, drawn in the glass pass (entity.wgsl fs_glass)
 
 /// Shading models (GpuMaterial::tex2[3], lighting.wgsl Surface::shade): bits 0-3 the model, then layers on top.
+/// The slots for roughness, occlusion, emission and metal hold the maps every generated skin shares (entity.wgsl
+/// skin_close, through pbr_extra), not those.
+pub const F_SKIN_MAPS: u32 = 16;
 pub const SHADE_SKIN: u32 = 1;
 pub const SHADE_HAIR: u32 = 2;
+/// a generated person's eyeball: the iris behind its cornea (ext x: age 0..1)
+pub const SHADE_EYE: u32 = 3;
 pub const SHADE_COAT: u32 = 16;
 pub const SHADE_SHEEN: u32 = 32;
 /// The scattering lengths of skin (cm, red green blue: red goes furthest) and the strength.

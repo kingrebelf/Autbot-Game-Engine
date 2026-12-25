@@ -2,8 +2,8 @@
 //! mesh with the blend shapes, and the rest) and one material per kind of surface.
 //!
 //! Materials are named so the renderer picks the right shading by name (scene.rs `gltf_shading`): `skin` (skin
-//! scattering), `hair_cards`, `eyebrow`, `eyelash`, `beard` (hair shading), `cloth_*` (fabric sheen), `cornea`
-//! (see-through). Pictures are named, not held (`human:<name>`, pack.rs): the file is geometry, and a crowd shares
+//! scattering), `hair_cards`, `eyebrow`, `eyelash`, `beard` (hair shading), `cloth_*` (fabric sheen), `eye`
+//! (iris behind a clear cornea). Pictures are named, not held (`human:<name>`, pack.rs): the file is geometry, and a crowd shares
 //! its textures; `embed` writes them in for other programs. Blend shapes are sparse accessors with their names in
 //! `mesh.extras.targetNames`. Helper twist bones carry `extras.twist` {driver, axis, fraction}; the profile that made
 //! the character is in `asset.extras.autbot_character`.
@@ -82,15 +82,16 @@ impl Bin {
 
 /// The glTF material of a piece (the renderer picks its shading from the name: skin, hair, cloth...). Cloth gets an
 /// explicit sheen of its own colour, dimmed: the renderer's default for a cloth name is meant for white base colours.
-fn material(p: &Piece, rough: f32, tex: &mut dyn FnMut(&str) -> usize) -> Value {
+fn material(p: &Piece, r: &super::profile::Resolved, tex: &mut dyn FnMut(&str) -> usize) -> Value {
     let c = p.tint;
+    let rough = r.skin_roughness * 0.4 + 0.32;
     let pbr = |r: f32| json!({"baseColorFactor": [c[0], c[1], c[2], 1.0], "metallicFactor": 0.0, "roughnessFactor": r});
     // (alpha: strands are cut out; the renderer dithers the edge, docs/RENDERING.md)
     let strands = |n: &str, r: f32, cut: f32| json!({"name": n, "alphaMode": "MASK", "alphaCutoff": cut, "doubleSided": true, "pbrMetallicRoughness": pbr(r)});
     let mut v = match &p.mat {
-        Mat::Skin => json!({"name": "skin", "pbrMetallicRoughness": pbr(rough)}),
-        Mat::Eye => json!({"name": "eye", "pbrMetallicRoughness": pbr(0.3)}),
-        Mat::Cornea => json!({"name": "cornea", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0.0, 0.0, 0.0, 0.01], "metallicFactor": 0.0, "roughnessFactor": 0.03}}),
+        // (what the skin shader needs to know of the person beside the picture, scene.rs `gltf_shading`)
+        Mat::Skin => json!({"name": "skin", "pbrMetallicRoughness": pbr(rough), "extensions": {"AUTBOT_skin": super::skin_traits(r)}}),
+        Mat::Eye => json!({"name": "eye", "pbrMetallicRoughness": pbr(0.3), "extensions": {"AUTBOT_eye": {"age": super::rig::sstep(40.0, 85.0, r.age)}}}),
         Mat::Teeth => json!({"name": "teeth", "pbrMetallicRoughness": pbr(0.3)}),
         Mat::Tongue => json!({"name": "tongue", "pbrMetallicRoughness": pbr(0.4)}),
         Mat::Lash => strands("eyelash", 0.6, 0.35),
@@ -207,7 +208,7 @@ pub fn write(c: &Character) -> Vec<u8> {
         .pieces
         .iter()
         .map(|p| {
-            let v = material(p, c.profile.skin_roughness * 0.4 + 0.32, &mut |n| {
+            let v = material(p, &c.profile, &mut |n| {
                 names.iter().position(|x| x == n).unwrap_or_else(|| {
                     names.push(n.to_string());
                     names.len() - 1
@@ -302,7 +303,7 @@ pub fn write(c: &Character) -> Vec<u8> {
     bin.align();
     let doc = json!({
         "asset": {"version": "2.0", "generator": "Autbot Character Studio", "extras": {"autbot_character": c.profile.to_json(), "generator_version": super::GENERATOR_VERSION}},
-        "extensionsUsed": ["KHR_materials_sheen"],
+        "extensionsUsed": ["KHR_materials_sheen", "AUTBOT_skin", "AUTBOT_eye"],
         "scene": 0,
         "scenes": [{"nodes": roots}],
         "nodes": nodes,

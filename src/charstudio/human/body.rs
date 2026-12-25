@@ -54,6 +54,13 @@ pub struct Body {
     pub v: Vec<Vec3>,
     /// metres per MakeHuman unit
     pub unit: f32,
+    /// how far the lids are closed at rest (left, right; shares of a blink)
+    pub lids: [f32; 2],
+}
+
+/// An adult iris is 11.7 mm across, a baby's hardly less (metres, half of it).
+pub fn iris_radius(age: f32) -> f32 {
+    0.00585 * (0.92 + 0.08 * super::rig::sstep(1.0, 14.0, age))
 }
 
 impl Body {
@@ -99,8 +106,31 @@ const LIPS: [usize; 2] = [467, 468];
 const AGES: [&str; 4] = ["baby", "child", "young", "old"];
 const LEVELS: [&str; 3] = ["min", "average", "max"];
 
-/// The vertices in MakeHuman's units, before they are scaled to the person's height.
-fn shape(p: &Pack, r: &Resolved) -> Vec<Vec3> {
+/// Let the upper lids down to where a relaxed eye holds them. MakeHuman's stand clear of the iris, which is a stare:
+/// at rest the lid's edge lies over the top of the iris, a millimetre and a half down. Returns how far they came.
+fn rest_lids(p: &Pack, r: &Resolved, rng: &mut Rng, v: &mut [Vec3]) -> [f32; 2] {
+    let old = super::rig::sstep(45.0, 85.0, r.age);
+    let both = rng.normal(0.35).clamp(-0.6, 0.6);
+    ["left", "right"].map(|side| {
+        let mut d = vec![Vec3::ZERO; v.len()];
+        p.add(&format!("e/eye-{side}-closure"), 1.0, &mut d);
+        let eye = p.joint(if side == "left" { "joint-l-eye" } else { "joint-r-eye" }, v);
+        // the lid's edge above the pupil: the lowest point of what comes down furthest
+        let fall = d.iter().map(|x| -x.y).fold(0.0, f32::max);
+        let edge = (0..v.len()).filter(|&i| -d[i].y > 0.55 * fall && (v[i].x - eye.x).abs() < 0.035 && v[i].z > eye.z).min_by(|&a, &b| v[a].y.total_cmp(&v[b].y));
+        let Some(e) = edge else { return 0.0 };
+        // (millimetres above the pupil's middle; a unit is 100 mm; one lid hangs a trace lower than the other)
+        let iris = iris_radius(r.age) * 1000.0;
+        let want = iris - 1.4 - both - 0.7 * old - 0.3 * r.sex + rng.normal(0.18).clamp(-0.3, 0.3);
+        let close = ((v[e].y - eye.y) * 100.0 - want) / (-d[e].y * 100.0).max(1.0);
+        let close = close.clamp(0.0, 0.45);
+        v.iter_mut().zip(&d).for_each(|(a, b)| *a += *b * close);
+        close
+    })
+}
+
+/// The vertices in MakeHuman's units, before they are scaled to the person's height, and the lids' rest.
+fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
     let mut v = p.base.clone();
     let mut jobs: Vec<(String, f32)> = vec![];
     let ages = ages(r.age);
@@ -173,16 +203,22 @@ fn shape(p: &Pack, r: &Resolved) -> Vec<Vec3> {
     }
     // --- what only the seed knows
     let mut rng = Rng::new(r.seed ^ 0x5eed_face);
+    // (a face is remembered by two or three things that stand out, the rest of it near the middle)
+    let axes: Vec<&str> = p.hidden_axes().filter(|n| *n != "x_belly" && !n.starts_with("x_asym")).collect();
+    let marked: [usize; 3] = std::array::from_fn(|_| (rng.u64() % axes.len() as u64) as usize);
     for n in p.hidden_axes() {
         let sd = match n {
             "x_belly" => 0.0,
             "x_eye_bag" | "x_laugh" | "x_double_chin" | "x_head_round" | "x_head_oval" | "x_head_diamond" | "x_head_depth" | "x_chin_w" | "x_progn" | "x_brow_angle" => 0.15,
             "x_chin_cleft" => 0.2,
             "x_head_age" => 0.1,
-            n if n.starts_with("x_asym") => 0.3,
-            _ => 0.24,
+            n if n.starts_with("x_asym") => 0.42,
+            _ => 0.26,
         };
         let mut x = rng.normal(sd).clamp(-0.75, 0.75);
+        if marked.iter().any(|&k| axes[k] == n) {
+            x += x.signum() * sd * 1.3;
+        }
         let fat = r.weight - 0.5;
         let old = super::rig::sstep(35.0, 80.0, r.age);
         match n {
@@ -214,12 +250,13 @@ fn shape(p: &Pack, r: &Resolved) -> Vec<Vec3> {
             *q += (*q - mid) * hs * k;
         }
     }
-    v
+    let lids = rest_lids(p, r, &mut rng, &mut v);
+    (v, lids)
 }
 
 pub fn build(r: &Resolved) -> Body {
     let p = pack();
-    let mut v = shape(p, r);
+    let (mut v, lids) = shape(p, r);
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     for t in &p.skin_tri {
         let y = v[t[0] as usize].y;
@@ -283,5 +320,5 @@ pub fn build(r: &Resolved) -> Body {
         .map(|i| v[i].y)
         .fold(mouth.y, f32::min);
     let head = HeadFrame { origin: (eyes[0] + eyes[1]) * 0.5, rot: Quat::IDENTITY, hh: crown_y - chin_y };
-    Body { bones, marks: Landmarks { head, eyes, mouth, crown_y, chin_y, height: r.height }, v, unit }
+    Body { bones, marks: Landmarks { head, eyes, mouth, crown_y, chin_y, height: r.height }, v, unit, lids }
 }

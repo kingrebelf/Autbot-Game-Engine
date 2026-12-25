@@ -513,6 +513,100 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
 }
 
 /// Eyes, cornea, teeth, tongue, lashes and brows.
+/// Shape MakeHuman's eyes into real ones: a ball with the clear cornea standing out over the iris (one surface: the
+/// shader looks through it at the iris behind, entity.wgsl eye_close), the iris its true 11.7 mm across, and what the
+/// lids and brows hide of the sky from each spot.
+fn eyeballs(e: &mut Piece, r: &Resolved, ward: &Wardrobe) {
+    use rayon::prelude::*;
+    let b = ward.body;
+    let clear = |uv: [f32; 2]| uv[0] > 0.9 && uv[1] > 0.9;
+    let iris = super::body::iris_radius(r.age);
+    let bones = [b.bone("eye_l"), b.bone("eye_r")];
+    let mut ball = [0.0f32; 2];
+    for (s, middle) in b.marks.eyes.iter().enumerate() {
+        let of: Vec<usize> = (0..e.pos.len()).filter(|&i| (e.pos[i].x < 0.0) == (s == 1)).collect();
+        // MakeHuman's clear shell in front is what its lids lie on: the ball stays just inside it
+        let mut shell: Vec<f32> = of.iter().filter(|&&i| clear(e.uv[i])).map(|&i| (e.pos[i] - *middle).length()).collect();
+        shell.sort_by(f32::total_cmp);
+        let rad = shell.get(shell.len() / 2).copied().unwrap_or(0.0155) * 0.94;
+        ball[s] = rad;
+        let mine: Vec<usize> = of.into_iter().filter(|&i| !clear(e.uv[i])).collect();
+        let from = |uv: [f32; 2], c: (f32, f32)| glam::Vec2::new(uv[0] - c.0, uv[1] - c.1);
+        // which of the picture's two eyes this one is, and the way it looks
+        let near = |c: (f32, f32)| mine.iter().map(|&i| from(e.uv[i], c).length()).fold(f32::MAX, f32::min);
+        let c = if near(super::pack::EYE_CENTRES[0]) < near(super::pack::EYE_CENTRES[1]) { super::pack::EYE_CENTRES[0] } else { super::pack::EYE_CENTRES[1] };
+        let Some(&front) = mine.iter().min_by(|&&i, &&j| from(e.uv[i], c).length().total_cmp(&from(e.uv[j], c).length())) else { continue };
+        let axis = (e.pos[front] - *middle).normalize_or(Vec3::Z);
+        // the cornea: a smaller sphere (radius CORNEA times the iris') through the iris' edge
+        let edge = (iris / rad).min(0.9).asin();
+        let rc = iris * CORNEA;
+        let from_mid = rad * edge.cos() - (rc * rc - iris * iris).sqrt();
+        for i in mine {
+            let d = (e.pos[i] - *middle).normalize_or(axis);
+            let (co, side) = (d.dot(axis).clamp(-1.0, 1.0), d.cross(axis).length());
+            let far = if co.acos() < edge { from_mid * co + (rc * rc - (from_mid * side).powi(2)).max(0.0).sqrt() } else { rad };
+            e.pos[i] = *middle + d * far;
+            // (the ball's own normal: the shader adds the cornea's, pixel by pixel)
+            e.nrm[i] = d;
+            let at = from(e.uv[i], c).normalize_or_zero() * (far * side / iris * super::pack::IRIS_R);
+            e.uv[i] = [c.0 + at.x, c.1 + at.y];
+        }
+    }
+    let uv = std::mem::take(&mut e.uv);
+    e.tris.retain(|t| !clear(uv[t[0] as usize]));
+    e.uv = uv;
+    e.weights = e.pos.iter().map(|q| W::one(bones[usize::from(q.x < 0.0)])).collect();
+    e.compact();
+    // --- what the lids, their lashes and the brows leave of the sky
+    let skin: Vec<[Vec3; 3]> = pack()
+        .skin_tri
+        .iter()
+        .map(|t| t.map(|v| b.v[v as usize]))
+        .filter(|t| b.marks.eyes.iter().zip(ball).any(|(m, r)| t.iter().all(|p| p.distance(*m) < 0.032 && p.distance(*m) > r * 0.99 && p.z > m.z)))
+        .collect();
+    const RAYS: usize = 24;
+    e.occl = (0..e.pos.len())
+        .into_par_iter()
+        .map(|i| {
+            let (o, n) = (e.pos[i], e.nrm[i]);
+            if n.z < 0.2 {
+                return 0.1;
+            }
+            let (u, v) = n.any_orthonormal_pair();
+            let mut open = 0.0;
+            for k in 0..RAYS {
+                // (a cosine's share of the half sphere, on a spiral)
+                let s = (k as f32 + 0.5) / RAYS as f32;
+                let (a, sr) = (k as f32 * 2.399_963, s.sqrt());
+                let d = (u * a.cos() + v * a.sin()) * sr + n * (1.0 - s).sqrt();
+                if !skin.iter().any(|t| meets(o + n * 0.0004, d, t)) {
+                    // (the lashes comb what comes from above)
+                    open += 1.0 - 0.45 * sstep(0.15, 0.7, d.y);
+                }
+            }
+            (open / RAYS as f32 * 1.15).clamp(0.05, 1.0)
+        })
+        .collect();
+}
+/// The cornea's radius in iris radii (7.8 mm to 5.9, a little flatter here: the lids have to pass over it).
+/// entity.wgsl eye_close has the same.
+pub const CORNEA: f32 = 1.42;
+
+/// Whether a ray meets a triangle.
+fn meets(o: Vec3, d: Vec3, t: &[Vec3; 3]) -> bool {
+    let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+    let h = d.cross(e2);
+    let a = e1.dot(h);
+    if a.abs() < 1e-14 {
+        return false;
+    }
+    let s = o - t[0];
+    let u = s.dot(h) / a;
+    let q = s.cross(e1);
+    let v = d.dot(q) / a;
+    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && e2.dot(q) / a > 0.0
+}
+
 pub fn face_parts(r: &Resolved, ward: &Wardrobe) -> Vec<Piece> {
     let p = pack();
     let b = ward.body;
@@ -525,42 +619,13 @@ pub fn face_parts(r: &Resolved, ward: &Wardrobe) -> Vec<Piece> {
         x.morph = true;
         x
     };
-    // --- the eyeballs turn with their own bones; the clear shells in front of them are the corneas
-    let eyes = make("eyes", "eyes", Mat::Eye, Look { tex: format!("eye|{}", color_name(r.eye_color)), nor: String::new(), tint: [1.0; 3] });
-    let shell = |i: u32| {
-        let u = eyes.uv[i as usize];
-        u[0] > 0.9 && u[1] > 0.9
-    };
-    for clear in [false, true] {
-        let mut e = eyes.clone();
-        e.morph = false;
-        e.tris.retain(|t| shell(t[0]) == clear);
-        if clear {
-            e.name = "cornea".into();
-            e.mat = Mat::Cornea;
-            e.tex.clear();
-        }
-        let (l, rr) = (b.bone("eye_l"), b.bone("eye_r"));
-        e.weights = e.pos.iter().map(|q| W::one(if q.x > 0.0 { l } else { rr })).collect();
-        e.compact();
-        {
-            // the lids and lashes shade the top of the eyeball and its corners, and hide most of the sky from the
-            // cornea: without that every eye mirrors it and looks pale
-            let rad = 0.0125 * b.marks.head.hh / 0.225;
-            e.occl = e
-                .pos
-                .iter()
-                .map(|q| {
-                    let d = (*q - b.marks.eyes[if q.x > 0.0 { 0 } else { 1 }]) / rad;
-                    let sky = if clear { 0.35 } else { 1.0 };
-                    sky * (1.0 - 0.45 * sstep(0.05, 0.6, d.y)) * (1.0 - 0.35 * sstep(0.4, 0.95, d.x.abs()))
-                })
-                .collect();
-        }
-        out.push(e);
-    }
+    // --- the eyeballs turn with their own bones
+    let mut e = make("eyes", "eyes", Mat::Eye, Look { tex: format!("eye|{}", color_name(r.eye_color)), nor: String::new(), tint: [1.0; 3] });
+    e.morph = false;
+    eyeballs(&mut e, r, ward);
+    out.push(e);
     let old = sstep(30.0, 85.0, r.age);
-    let mut teeth = make("teeth", "teeth", Mat::Teeth, Look { tex: "teeth".into(), nor: String::new(), tint: [0.92 - 0.10 * old, 0.90 - 0.17 * old, 0.86 - 0.28 * old] });
+    let mut teeth = make("teeth", "teeth", Mat::Teeth, Look { tex: "teeth".into(), nor: String::new(), tint: [0.74 - 0.10 * old, 0.69 - 0.15 * old, 0.60 - 0.21 * old] });
     let mut tongue = make("tongue", "tongue", Mat::Tongue, Look { tex: "tongue".into(), nor: String::new(), tint: [0.85, 0.75, 0.75] });
     // the mouth is a cave: darker the further back
     let front = b.marks.mouth.z;

@@ -27,13 +27,14 @@ struct Surface {
     // skin: how far light scatters under the surface per channel (rgb, cm) and w the strength 0..1;
     // hair: x the primary highlight's shift along the normal, y the secondary's, z how strong the highlights are
     sss: vec4f,
-    tangent: vec3f,    // hair: the strand direction (unit, world)
+    tangent: vec3f,    // hair: the strand direction (unit, world); skin and eyes: the normal their shine sees
     coat: vec4f,       // x clear coat amount, y its roughness, z sheen roughness, w the surface's curvature (1/m, skin)
     sheen: vec3f,      // sheen colour (cloth)
 };
 
 const SHADE_SKIN: u32 = 1u;
 const SHADE_HAIR: u32 = 2u;
+const SHADE_EYE: u32 = 3u;
 const SHADE_COAT: u32 = 16u;
 const SHADE_SHEEN: u32 = 32u;
 
@@ -525,6 +526,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let model = s.shade & 15u;
     let skin = model == SHADE_SKIN && G.shade.x > 0.5;
     let hair = model == SHADE_HAIR && G.shade.y > 0.5;
+    let eye = model == SHADE_EYE;
+    // the normal the shine sees: skin's pores and an eye's cornea, where n is the softer one of the light beneath
+    let ns = select(n, s.tangent, skin || eye);
+    let nov_s = select(nov, max(dot(ns, v), 1e-3), skin || eye);
+    // (a nostril or the corner of a mouth sees neither the sky nor much of the sun to mirror: Lagarde's rule)
+    let shine = select(1.0, clamp(pow(nov_s + s.ao, exp2(-16.0 * rough - 1.0)) - 1.0 + s.ao, 0.0, 1.0), skin || eye);
     // the occlusion of hair (cards carry it per vertex): light hair scatters light on into the strands beneath
     // (Marschner's multiple scattering), so the deeper strands of blond or grey hair stay lit, while dark hair
     // absorbs it and only its outer strands show. The surface's own occlusion, eased by the hair's brightness.
@@ -539,6 +546,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     var col = albedo * sun * ndl * sh;
     if (skin) {
         col = albedo * sun * skin_diffuse(ndl_raw, sh, s.sss, s.coat.w);
+        // peach fuzz: fine hairs stand out at the silhouette and catch the sun from behind
+        let fz = pow(1.0 - nov, 4.0) * smoothstep(-0.55, 0.3, ndl_raw) * s.sss.w * s.ao;
+        col += (albedo * 0.5 + 0.10) * sun * sh * fz * 0.55;
     } else if (hair) {
         // strands lit from the side still glow: Kajiya-Kay's diffuse, wrapped a quarter round
         // (the strands above shade those below: half the cards' occlusion, the shadow map has the rest)
@@ -546,20 +556,21 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     }
 
     // direct specular (GGX)
-    let ndl_s = max(ndl_raw, 0.0);
+    let ndl_s = max(dot(ns, L), 0.0) * select(1.0, smoothstep(-0.05, 0.1, ndl_raw), skin || eye);
     if (ndl_s > 0.0 && !hair) {
         let h = normalize(v + L);
-        let a = max(rough * rough, 0.02);
+        // (the sun's disc is half a degree wide: a wet eye still shows it as a spot, not a point)
+        let a = max(rough * rough, select(0.02, 0.006, eye));
         // rough surfaces never reach a mirror-like grazing reflection: cap the Fresnel rise by smoothness
         let fr = s.f0 + (max(1.0 - rough, s.f0) - s.f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
-        let noh = max(dot(n, h), 0.0);
-        var spec = d_ggx(noh, a) * v_smith(nov, ndl_s, a) * fr;
+        let noh = max(dot(ns, h), 0.0);
+        var spec = d_ggx(noh, a) * v_smith(nov_s, ndl_s, a) * fr;
         if (skin) {
             // skin's two lobes: the oily film's sharp sheen over the broad one of the skin's own relief
-            let a2 = max(a * 0.35, 0.02);
-            spec = mix(spec, d_ggx(noh, a2) * v_smith(nov, ndl_s, a2) * fr, 0.2);
+            let a2 = max(a * 0.4, 0.02);
+            spec = mix(spec, d_ggx(noh, a2) * v_smith(nov_s, ndl_s, a2) * fr, 0.22);
         }
-        col += sun * PI * min(spec, 8.0) * ndl_s * sh * s.ao;
+        col += sun * PI * min(spec, select(8.0, 60.0, eye)) * ndl_s * sh * s.ao * shine;
     }
     if (hair) {
         col += sun * PI * hair_spec(s.tangent, n, v, L, rough, s.sss, albedo) * clamp(ndl_raw + 0.3, 0.0, 1.0) * sh * s_ao;
@@ -638,10 +649,14 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     col += local_lights(albedo, n, v, rel, rough, s.f0, lwrap, frag) * s.ao;
 
     // sky reflection
-    let r = align_to_y(reflect(-v, n), s.up);
+    let r = align_to_y(reflect(-v, ns), s.up);
     // (in a room it is the ceiling and walls that shine back, not the clouds: what is left of the sky is what its windows let in)
     let env = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
     var refl = env * occ * sky_vis * sd;
+    if (skin || eye) {
+        // (what looks down mirrors the ground, not the horizon: the underside of a nose, the lower half of an eye)
+        refl = mix(ground_alb * ground_irr * sd * occ, refl, smoothstep(-0.25, 0.2, r.y)) * shine;
+    }
     var env_coat = env * sky_vis * sd;
     // Ray-traced reflections (rt.wgsl rt_reflection, GPUs that ray trace with rt_reflections on): every glossy surface
     // near the camera (the clear coat counts by its own roughness) mirrors the scene along one ray spread over its
@@ -680,7 +695,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         refl = mix(refl, sc.rgb, sc.a * mirror);
     }
     if (G.rt_off.w > 2.5) { return vec3f(0.03, 0.03, 0.03 + mirror * 0.5); }
-    var refl_w = env_brdf(s.f0, rough, nov) * (1.0 - rough * 0.6);
+    var refl_w = env_brdf(s.f0, rough, nov_s) * (1.0 - rough * 0.6);
     if (hair) {
         // hair: the sky in the strands is the R lobe's (white, the same strength as the sun's highlight), seen
         // through the strands above (the occlusion once more: a strand deep in the hair sees little sky, and that
@@ -690,6 +705,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         refl_w = env_brdf(s.f0, rough, max(nov, 0.4)) * (1.0 - rough * 0.6) * s.sss.z * 0.6 * s_ao;
     }
     col += refl * refl_w;
+    // (the sky in the peach fuzz at the silhouette)
+    if (skin) { col += (albedo * 0.5 + 0.08) * amb * occ * (pow(1.0 - nov, 3.5) * 0.35 * s.sss.w); }
     if (coat > 0.0 || dot(sheen, sheen) > 0.0) {
         col = col * base_keep + lit_layers(coat, s.coat.y, sheen, s.coat.z, n, v, L, sun * sh * s.ao, env_coat, amb * occ, nov, occ);
     }
@@ -731,7 +748,9 @@ fn lit_layers(coat: f32, coat_rough: f32, sheen: vec3f, sheen_rough: f32, n: vec
 // parts (nose, ears, lips) and hardly at all on a broad cheek; the shadow's edge is reddened the same way.
 // `sss` rgb: scattering lengths (cm, relative), w strength; `curv`: 1/m.
 fn skin_diffuse(ndl: f32, sh: f32, sss: vec4f, curv: f32) -> vec3f {
-    let w = clamp(sss.rgb * sss.w * (0.08 + curv * 0.012), vec3f(0.0), vec3f(1.0));
+    // (Penner's table for skin: on a cheek's 10 cm the red hardly passes the terminator, on a nose's 1 cm it goes 30
+    // degrees round; more than that and the shaded half of every face glows)
+    let w = clamp(sss.rgb * sss.w * (0.03 + curv * 0.0065), vec3f(0.0), vec3f(0.6));
     let d = pow(clamp((vec3f(ndl) + w) / (1.0 + w), vec3f(0.0), vec3f(1.0)), 1.0 + w);
     // the shadow's edge reddened (light scattered a few millimetres into the shade), within the penumbra only: the
     // power lifts a visibility of 0.05 to 0.3 in red, and the long faint tail of a soft shadow (a collar's, the

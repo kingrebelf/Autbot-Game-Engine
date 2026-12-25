@@ -28,6 +28,24 @@ fn pbr_at(t: u32, uv: vec2f, dux: vec2f, duy: vec2f) -> vec4f {
     return textureSampleGrad(pbr_tex[t], pbr_samp, uv, dux, duy);
 }
 
+// The maps a generated skin has in place of roughness, occlusion, emission and metal (pbr.rs F_SKIN_MAPS): 0 and 1 its
+// zones, 2 pores, 3 lines. x is -1 while a map is not there. (Behind this name, so that skin_close stays in entity.wgsl.)
+fn pbr_extra(flags: u32, k: u32, uv: vec2f, dux: vec2f, duy: vec2f) -> vec4f {
+    let m = pbr_mats[((flags >> 20u) & 255u) | (((flags >> 16u) & 15u) << 8u)];
+    var t = m.tex.z;
+    if (k == 1u) { t = m.tex.w; }
+    if (k == 2u) { t = m.tex2.x; }
+    if (k == 3u) { t = m.tex2.z; }
+    if ((m.tex2.y & 16u) == 0u || !pbr_has(t)) { return vec4f(-1.0); }
+    return pbr_at(t, uv, dux, duy);
+}
+// The base colour picture of a material anywhere on it (the iris seen through the cornea).
+fn pbr_base(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, or_else: vec3f) -> vec3f {
+    let m = pbr_mats[((flags >> 20u) & 255u) | (((flags >> 16u) & 15u) << 8u)];
+    if (!pbr_has(m.tex.x)) { return or_else; }
+    return pbr_at(m.tex.x, uv, dux, duy).rgb * m.base.rgb;
+}
+
 fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, n_in: vec3f, vcol: vec3f, tint: vec3f) -> PbrOut {
     var o: PbrOut;
     let mi = ((flags >> 20u) & 255u) | (((flags >> 16u) & 15u) << 8u);
@@ -52,7 +70,8 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     // roughness and metal
     var rough = m.pbr.y;
     var metal = m.pbr.x;
-    if (pbr_has(m.tex.z)) {
+    let maps = (fl & 16u) == 0u; // (F_SKIN_MAPS: those slots hold something else)
+    if (maps && pbr_has(m.tex.z)) {
         let r = pbr_at(m.tex.z, uv, dux, duy);
         if ((fl & 4u) != 0u) {
             rough = r.r;
@@ -61,7 +80,7 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
             metal *= r.b;
         }
     }
-    if (pbr_has(m.tex2.z)) {
+    if (maps && pbr_has(m.tex2.z)) {
         metal = pbr_at(m.tex2.z, uv, dux, duy).r;
     }
     o.rough = clamp(rough, 0.03, 1.0);
@@ -70,11 +89,11 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     o.f0 = mix(0.04, 0.7, metal);
     o.albedo = o.albedo * mix(1.0, 0.35, metal);
     o.ao = 1.0;
-    if (pbr_has(m.tex.w)) {
+    if (maps && pbr_has(m.tex.w)) {
         o.ao = mix(1.0, pbr_at(m.tex.w, uv, dux, duy).r, m.pbr.w);
     }
     o.emit = m.emissive.rgb;
-    if (pbr_has(m.tex2.x)) {
+    if (maps && pbr_has(m.tex2.x)) {
         o.emit *= pbr_at(m.tex2.x, uv, dux, duy).rgb;
     }
     // normal map, in the frame the screen derivatives of position and uv give (no stored tangents)
@@ -88,7 +107,9 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
         let B = dp2perp * dux.y + dp1perp * duy.y;
         let mx = max(dot(T, T), dot(B, B));
         if (mx > 1e-20) {
-            let k = inverseSqrt(mx);
+            // (the screen's y runs down, so for a face towards the camera these two point against u and v: without the
+            // sign every bump was a dent)
+            let k = inverseSqrt(mx) * select(1.0, -1.0, dot(dpx, dp2perp) < 0.0);
             // glTF's green points up the image, which is against v; DirectX maps (BeamNG) point down
             let sy = select(-1.0, 1.0, (fl & 2u) != 0u);
             let nt = vec3f(t.xy * m.pbr.z, max(t.z, 0.05));

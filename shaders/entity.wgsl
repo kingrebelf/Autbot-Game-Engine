@@ -1768,6 +1768,8 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     return o;
 }
 fn pbr_blend(flags: u32) -> bool { return false; }
+fn pbr_extra(flags: u32, k: u32, uv: vec2f, dux: vec2f, duy: vec2f) -> vec4f { return vec4f(-1.0); }
+fn pbr_base(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, or_else: vec3f) -> vec3f { return or_else; }
 // PBR_STUB_END
 
 @fragment
@@ -2073,8 +2075,15 @@ fn shade(i: VOut) -> vec4f {
         s.sss = sh_ext;
         s.coat = vec4f(sh_layer.xyz, curv);
         s.sheen = sh_sheen;
+        s.tangent = s.n;
+        if ((shade & 15u) == SHADE_EYE) {
+            eye_close(&s, i.flags, uv, dux, duy, dpx, dpy, normalize(i.normal), -i.rel / max(dist, 1e-4), dist);
+        }
         if ((shade & 15u) == SHADE_SKIN) {
             s.f0 = 0.028;
+            if (mid == 63u && dist < SKIN_FAR) {
+                skin_close(&s, i.flags, uv, dux, duy, dpx, dpy, normalize(i.normal), sh_layer, sh_sheen, dist);
+            }
             if (e.shade.w > 0.0) {
                 skin_detail(&s, uv, fw, u32(e.shade.w));
             }
@@ -2113,6 +2122,160 @@ fn strand_dir(n: vec3f, dpx: vec3f, dpy: vec3f, dux: vec2f, duy: vec2f, up: vec3
         t = cross(n, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(n.x) > 0.9));
     }
     return normalize(t);
+}
+
+// Beyond this a generated person's skin is its picture alone (m).
+const SKIN_FAR: f32 = 14.0;
+// Beyond this its relief is smaller than a pixel.
+const PORES_FAR: f32 = 5.0;
+
+// Skin near the camera (generated people, charstudio): what a photograph on a mesh lacks. The colour follows what lies
+// under it (blood in the cheeks, nose, ears and knuckles, thin dark lids, a shaved beard's shadow, blotches and age
+// spots), oil and roughness follow the zones of the face, and pores, furrows and the lips' lines give it relief with a
+// different grain in each place. The maps (tools/human/skin_maps.py) are the same for everybody and lie over the skin's
+// uvs; `who` (melanin, age, weathering, redness) and `more` (beard, oil, a number of its own) are the person's
+// (charstudio/human/mod.rs skin_traits). Leaves two normals: s.n, which the light under the skin sees, softened, and
+// s.tangent, the surface's own, for the shine. s.coat.w becomes how curved the part is (1/m), from the maps: the screen's
+// derivatives give one number a triangle.
+fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, ng: vec3f, who: vec4f, more: vec3f, dist: f32) {
+    let z = pbr_extra(flags, 0u, uv, dux, duy);
+    if (z.x < 0.0) { return; }
+    let y = pbr_extra(flags, 1u, uv, dux, duy);
+    let near = 1.0 - smoothstep(SKIN_FAR * 0.6, SKIN_FAR, dist);
+    let mel = who.x;
+    let fair = 1.0 - mel;
+    let lips = z.y;
+    // --- colour: light crosses the skin twice, so what lies in it multiplies (Beer-Lambert)
+    let own = vec2f(more.z, fract(more.z * 7.31)) * 5.0;
+    let big = pbr_extra(flags, 2u, uv * 5.3 + own, dux * 5.3, duy * 5.3);
+    let mid = pbr_extra(flags, 2u, uv.yx * 19.0 + own, dux.yx * 19.0, duy.yx * 19.0);
+    let blotch = (big.w - 0.5) * 1.2 + (mid.w - 0.5) * 0.8;
+    let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
+    // (what haemoglobin takes out: green and blue; and melanin: blue most)
+    let blood = (z.z * (0.22 + 0.55 * who.w) + blotch * (0.10 + 0.22 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel);
+    let brown = blotch * 0.10 * (0.6 + worn) + y.y * (0.10 + 0.14 * who.y + 0.10 * mel);
+    var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
+    // age spots and moles, few on the young
+    let spots = pbr_extra(flags, 3u, uv * 6.1 + own.yx, dux * 6.1, duy * 6.1).w;
+    dye += spots * (0.06 + 0.75 * who.y * worn) * fair * (1.0 - lips) * vec3f(0.55, 0.95, 1.2);
+    var a = (*s).albedo * exp(-dye * near);
+    // lips: more blood through thinner skin; on dark skin browner towards the edge
+    let lum = dot(a, vec3f(0.3, 0.6, 0.1));
+    a = mix(a, mix(a, vec3f(lum), 0.25) * mix(vec3f(0.94, 0.70, 0.72), vec3f(0.80, 0.62, 0.62), mel) * (1.0 + 0.35 * (mid.w - 0.5)), lips * near * 0.85);
+    // the shadow of a shaved beard: dark hair seen through the skin looks blue-grey
+    let stub = more.x * y.x * (0.75 + 0.5 * mid.w) * near;
+    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(0.62, 0.66, 0.72), stub * mix(0.42, 0.25, mel));
+    // the lids' wet edge and the red corner
+    a = mix(a, a * vec3f(1.0, 0.66, 0.62), y.z * 0.5 * near);
+
+    // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
+    let oil = clamp(z.x * (0.35 + 0.9 * more.y), 0.0, 1.0);
+    var rough = (*s).rough + 0.06 - 0.20 * oil + 0.10 * (mid.w - 0.5) + 0.05 * who.y;
+    rough = mix(rough, 0.36 + 0.14 * (mid.w - 0.5), lips * 0.8);
+    rough = mix(rough, 0.14, y.z * smoothstep(0.75, 1.0, y.z));
+    var cavity = 1.0;
+    let bent = (*s).n;
+    if (dist < PORES_FAR) {
+        // the directions u and v grow in, scaled alike (a skewed map keeps its proportions)
+        let r1 = cross(dpy, ng);
+        let r2 = cross(ng, dpx);
+        let T = r1 * dux.x + r2 * duy.x;
+        let B = r1 * dux.y + r2 * duy.y;
+        let k = inverseSqrt(max(max(dot(T, T), dot(B, B)), 1e-24)) * sign(dot(dpx, r1));
+        // (the hands lie in the picture at a bit over half the face's size)
+        let hand = step(0.36, uv.x) * step(uv.x, 0.78) * step(0.79, uv.y);
+        let q = uv * mix(1.0, 1.85, hand);
+        let g = mix(1.0, 1.85, hand);
+        // pores under a millimetre apart, and the unevenness of a few millimetres they sit in
+        let p1 = pbr_extra(flags, 2u, q * 46.0, dux * g * 46.0, duy * g * 46.0);
+        let p2 = pbr_extra(flags, 2u, q.yx * 15.0 + own, dux.yx * g * 15.0, duy.yx * g * 15.0);
+        // furrows; on the lips drawn out across them
+        let f = mix(vec2f(38.0, 38.0) * g, vec2f(16.0, 92.0), step(0.5, lips));
+        let l1 = pbr_extra(flags, 3u, uv * f, dux * f, duy * f);
+        let fade = 1.0 - smoothstep(PORES_FAR * 0.6, PORES_FAR, dist);
+        let skin = 1.0 - lips;
+        let old = who.y;
+        let w1 = (0.25 + 1.0 * y.w) * skin * (0.8 + 0.4 * more.y);
+        let w2 = (0.35 + 0.35 * y.w + 0.4 * worn) * skin;
+        let wl = mix(0.16 + 0.35 * old + 0.55 * hand + 0.35 * y.y, 0.8, lips);
+        let d = (p1.xy - 0.5) * 2.0 * w1 + (p2.yx - 0.5) * 2.0 * w2 + (l1.xy - 0.5) * 2.0 * wl;
+        let tilt = (T * d.x + B * d.y) * (k * fade);
+        (*s).tangent = normalize(bent + tilt);
+        // (light spreads under the skin before it leaves: the diffuse light sees less of the relief)
+        (*s).n = normalize(bent + tilt * 0.45);
+        // pores and furrows are dark holes: no shine from their floors, a little more of the skin's own colour
+        let hole = clamp(p1.z * w1 * 0.9 + l1.z * wl * 0.7, 0.0, 1.0) * fade;
+        cavity = 1.0 - 0.75 * hole;
+        a *= exp(-hole * vec3f(0.16, 0.30, 0.34));
+        rough += 0.05 * (p2.w - 0.5) * fade;
+    }
+    (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
+    (*s).rough = clamp(rough, 0.12, 0.85);
+    (*s).f0 = 0.028 * cavity * mix(1.0, 1.25, lips);
+    // how curved the part is: a head's 8/m, a nose's or an ear's 60
+    (*s).coat.w = mix((*s).coat.w, 70.0 * z.w, near);
+    // light goes further in fair skin; melanin stops it near the surface
+    (*s).sss = vec4f((*s).sss.rgb * mix(vec3f(1.0), vec3f(0.55, 0.6, 0.7), mel), (*s).sss.w);
+}
+
+// A generated person's eye (charstudio/human/wear.rs eyeballs): one surface, over whose front the clear cornea
+// stands. The iris is a flat disc 2.4 mm behind the cornea's top, seen where the bent ray meets it, so it lies deep and
+// swells as the eye turns; the light the cornea gathers falls on the side away from the sun; the shine is the
+// cornea's and the tear film's (s.tangent), sharp enough to mirror the sun and the sky. Works in iris radii.
+const EYE_IRIS_R: f32 = 0.118;  // pack.rs IRIS_R
+const EYE_CORNEA: f32 = 1.42;   // wear.rs CORNEA
+fn eye_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, ng: vec3f, v: vec3f, dist: f32) {
+    // (pack.rs EYE_CENTRES)
+    let c0 = vec2f(0.7105, 0.2965);
+    let c1 = vec2f(0.2905, 0.7100);
+    let c = select(c1, c0, distance(uv, c0) < distance(uv, c1));
+    let p = (uv - c) / EYE_IRIS_R;
+    let r = length(p);
+    (*s).f0 = 0.025;
+    (*s).rough = 0.10;
+    (*s).tangent = ng;
+    let r1 = cross(dpy, ng);
+    let r2 = cross(ng, dpx);
+    let det = dot(dpx, r1);
+    if (abs(det) < 1e-16 || r > 3.0) { return; }
+    let gu = (r1 * dux.x + r2 * duy.x) / det;
+    let gv = (r1 * dux.y + r2 * duy.y) / det;
+    let gr = gu * p.x + gv * p.y;
+    if (dot(gr, gr) < 1e-12) { return; }
+    // the ball's normal leans from the way the eye looks by as much as the point lies off the middle
+    let out = normalize(gr);
+    // (the iris radius against the ball's: 5.85 mm to about 15)
+    let si = min(r * 0.39, 0.99);
+    let co = sqrt(1.0 - si * si);
+    let axis = normalize(ng * co - out * si);
+    let lat = normalize(ng * si + out * co);
+    let cs = min(r / EYE_CORNEA, 0.98);
+    let nc = axis * sqrt(1.0 - cs * cs) + lat * cs;
+    // the cornea runs into the white over the limbus
+    let rim = smoothstep(0.90, 1.16, r);
+    (*s).tangent = normalize(mix(nc, ng, rim));
+    let behind = 1.0 - smoothstep(0.92, 1.10, r);
+    if (behind > 0.0 && dist < 8.0) {
+        let top = sqrt(max(EYE_CORNEA * EYE_CORNEA - r * r, 0.0)) - sqrt(EYE_CORNEA * EYE_CORNEA - 1.0);
+        var t = refract(-v, nc, 1.0 / 1.336);
+        let down = max(-dot(t, axis), 0.25);
+        let off = (t + axis * dot(-t, axis)) * ((max(top, 0.0) + 0.12) / down);
+        // back into the picture: u and v run along gu and gv, laid flat on the iris
+        let fu = normalize(gu - axis * dot(gu, axis));
+        let fv = normalize(gv - axis * dot(gv, axis));
+        var q = p + vec2f(dot(off, fu), dot(off, fv));
+        let ql = length(q);
+        // (past the iris' root the ray ends in the dark under the limbus)
+        let root = smoothstep(0.96, 1.16, ql);
+        q *= min(1.0, 1.0 / max(ql, 1e-4));
+        let col = pbr_base(flags, c + q * EYE_IRIS_R, dux, duy, (*s).albedo) * (1.0 - 0.8 * root);
+        // the iris is a shallow bowl, and the cornea throws the light on its far side
+        let n_iris = normalize(axis - lat * 0.45 * r);
+        (*s).albedo = mix((*s).albedo, col * 1.25, behind);
+        (*s).n = normalize(mix(ng, n_iris, behind));
+        (*s).coat.w = 0.0;
+    }
+    (*s).rough = mix(0.045, 0.13, rim);
 }
 
 // Anchor the marks in the skin atlas so they follow both skinning and facial expressions.

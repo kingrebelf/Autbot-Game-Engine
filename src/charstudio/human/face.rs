@@ -78,15 +78,25 @@ pub fn alias(name: &str) -> Option<&'static str> {
 
 /// How far a blend shape moves every base-mesh vertex (MakeHuman units).
 pub fn movement(name: &str) -> Vec<Vec3> {
+    movement_from(name, [0.0; 2])
+}
+
+/// The same on a face whose lids already rest partly closed (`lids`, body.rs): a blink only goes the rest of the way.
+pub fn movement_from(name: &str, lids: [f32; 2]) -> Vec<Vec3> {
     let p = pack();
     let mut d = vec![Vec3::ZERO; p.base.len()];
     let Some((_, units)) = RECIPES.iter().find(|r| r.0 == name) else { return d };
     for (u, w, side) in *units {
+        let w = w * match *u {
+            "eye-left-closure" => 1.0 - lids[0],
+            "eye-right-closure" => 1.0 - lids[1],
+            _ => 1.0,
+        };
         match side {
-            Both => p.add(&format!("e/{u}"), *w, &mut d),
+            Both => p.add(&format!("e/{u}"), w, &mut d),
             Left => {
                 let mut one = vec![Vec3::ZERO; d.len()];
-                p.add(&format!("e/{u}"), *w, &mut one);
+                p.add(&format!("e/{u}"), w, &mut one);
                 for (i, o) in one.iter().enumerate() {
                     // (fading over the middle of the lips)
                     d[i] += *o * super::rig::sstep(-0.10, 0.12, p.base[i].x);

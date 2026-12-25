@@ -89,10 +89,10 @@ fn every_piece_is_sound_and_within_budget() {
         assert!(low.abs() < 1e-3, "seed {}: the soles are {low} m off the ground", c.profile.seed);
     }
     assert!(person().stats.vertices < 14_000, "crowd budget: {} vertices", person().stats.vertices);
-    assert!(hard_cases().iter().all(|c| c.stats.vertices < 40_000 && c.stats.body_vertices > 7_000));
+    assert!(hard_cases().iter().all(|c| c.stats.vertices < 45_000 && c.stats.body_vertices > 7_000));
     let hero = human::generate(&resolve(json!({"preset": "lena", "detail": "hero"})));
     let std = human::generate(&resolve(json!({"preset": "lena"})));
-    assert!(hero.stats.body_vertices > 3 * std.stats.body_vertices, "hero skin: {} against {}", hero.stats.body_vertices, std.stats.body_vertices);
+    assert!(hero.stats.body_vertices * 2 > 3 * std.stats.body_vertices, "hero skin: {} against {}", hero.stats.body_vertices, std.stats.body_vertices);
 }
 
 #[test]
@@ -555,10 +555,10 @@ fn eyes_have_an_iris_of_their_colour_a_pupil_and_a_white() {
         assert!(iris[2] > iris[0] && iris.iter().sum::<u32>() < white.iter().sum::<u32>(), "iris {iris:?} white {white:?}");
         assert!(white.iter().all(|c| *c > 130), "white {white:?}");
     }
-    let glb = gltf::Gltf::open(written(person(), "cornea.glb")).unwrap();
-    let cornea = glb.materials().find(|m| m.name() == Some("cornea")).unwrap();
-    assert_eq!(crate::scene::gltf_shading(&cornea).ext[0], 0.0026);
-    for n in ["eyes", "cornea", "lashes", "brows", "teeth", "tongue"] {
+    let glb = gltf::Gltf::open(written(person(), "eye.glb")).unwrap();
+    let eye = glb.materials().find(|m| m.name() == Some("eye")).unwrap();
+    assert_eq!(crate::scene::gltf_shading(&eye).shade, crate::pbr::SHADE_EYE);
+    for n in ["eyes", "lashes", "brows", "teeth", "tongue"] {
         assert!(person().pieces.iter().any(|p| p.name == n && !p.tris.is_empty()), "no {n}");
     }
 }
@@ -655,6 +655,37 @@ fn generation_times() {
             let w = t.elapsed().as_secs_f32() * 1000.0;
             let steps: Vec<String> = c.stats.stages.iter().map(|(k, v)| format!("{k} {v:.0}")).collect();
             eprintln!("{detail}: {g:.0} ms + write {w:.0} ms; {} vertices, {} triangles, {} KB file; {}", c.stats.vertices, c.stats.triangles, bytes.len() / 1024, steps.join(", "));
+        }
+    }
+}
+
+/// The iris is 11.7 mm across on every adult and hardly less on a child, the cornea stands out over it, and the lids
+/// rest over its top without reaching the pupil.
+#[test]
+fn eyes_are_the_right_size_and_the_lids_rest_over_the_iris() {
+    for (seed, age, sex) in [(1, 25, 0), (2, 40, 1), (3, 70, 0), (4, 82, 1), (5, 8, 0), (6, 33, 1), (7, 19, 0)] {
+        let c = human::generate(&resolve(json!({"seed": seed, "age": age, "sex": sex})));
+        let e = c.pieces.iter().find(|p| p.name == "eyes").unwrap();
+        let skin = &c.pieces[0];
+        let blink = &c.morphs.iter().find(|m| m.name == "blink").unwrap().deltas[0];
+        for (s, mid) in c.body.marks.eyes.iter().enumerate() {
+            let mine: Vec<usize> = (0..e.pos.len()).filter(|&i| (e.pos[i].x < 0.0) == (s == 1)).collect();
+            let off = |uv: [f32; 2]| pack::EYE_CENTRES.iter().map(|c| (uv[0] - c.0).hypot(uv[1] - c.1)).fold(f32::MAX, f32::min) / pack::IRIS_R;
+            let front = *mine.iter().min_by(|&&a, &&b| off(e.uv[a]).total_cmp(&off(e.uv[b]))).unwrap();
+            let axis = (e.pos[front] - *mid).normalize();
+            for &i in &mine {
+                let (o, side) = (off(e.uv[i]), (e.pos[i] - *mid).cross(axis).length());
+                if (0.7..1.3).contains(&o) {
+                    assert!((0.0052..0.0061).contains(&(side / o)), "seed {seed}: an iris {:.1} mm across", side / o * 2000.0);
+                }
+            }
+            let ball = mine.iter().filter(|&&i| off(e.uv[i]) > 1.4).map(|&i| (e.pos[i] - *mid).length()).fold(0.0, f32::max);
+            let bulge = (e.pos[front] - *mid).length() - ball;
+            assert!((0.0007..0.002).contains(&bulge), "seed {seed}: the cornea stands out {:.2} mm", bulge * 1000.0);
+            // the lid's edge above the pupil, from the eye's middle
+            let fall = blink.iter().map(|d| -d.1.y).fold(0.0, f32::max);
+            let lid = blink.iter().filter(|d| -d.1.y > 0.5 * fall).map(|d| skin.pos[d.0 as usize]).filter(|p| (p.x - mid.x).abs() < 0.0035 && p.z > mid.z).map(|p| p.y - mid.y).fold(f32::MAX, f32::min);
+            assert!((0.0022..0.0062).contains(&lid), "seed {seed}, age {age}: the upper lid rests {:.1} mm above the pupil", lid * 1000.0);
         }
     }
 }

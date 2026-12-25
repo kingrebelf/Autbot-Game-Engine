@@ -10,6 +10,9 @@
 //! - `<garment>|<pattern>|r,g,b|r,g,b` (cloth colour, pattern colour)
 //! - `<lash>|soft` (finer lashes)
 //! - `hair_<style>` (strands, tinted by the material, with their cut-out)
+//!
+//! Beside the pack lie the maps of the skin's zones and relief, made by tools/human/skin_maps.py: `skin_zones`,
+//! `skin_zones2`, `skin_pores` and `skin_lines` (what is in them: entity.wgsl `skin_close`), and `skin_ao`.
 
 use glam::Vec3;
 use serde::Deserialize;
@@ -21,6 +24,21 @@ use std::sync::OnceLock;
 pub const PREFIX: &str = "human:";
 
 static BIN: &[u8] = include_bytes!("../../../assets/human/people.bin");
+
+/// The maps every skin shares, in the order the shader numbers them (entity.wgsl `pbr_extra`).
+pub const SKIN_MAPS: [&str; 4] = ["skin_zones", "skin_zones2", "skin_pores", "skin_lines"];
+static SKIN_MAP_FILES: [&[u8]; 4] = [
+    include_bytes!("../../../assets/human/skin_zones.png"),
+    include_bytes!("../../../assets/human/skin_zones2.png"),
+    include_bytes!("../../../assets/human/skin_pores.png"),
+    include_bytes!("../../../assets/human/skin_lines.png"),
+];
+
+/// How open the skin is at each base vertex, 0 (deep in a nostril) to 1.
+pub fn skin_ao() -> &'static [f32] {
+    static A: OnceLock<Vec<f32>> = OnceLock::new();
+    A.get_or_init(|| include_bytes!("../../../assets/human/skin_ao.bin").iter().map(|&x| x as f32 / 255.0).collect())
+}
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Asset {
@@ -302,6 +320,9 @@ pub fn texture(name: &str) -> Option<image::RgbaImage> {
     let mut parts = name.split('|');
     let base = parts.next()?;
     let args: Vec<&str> = parts.collect();
+    if let Some(i) = SKIN_MAPS.iter().position(|m| *m == base) {
+        return image::load_from_memory_with_format(SKIN_MAP_FILES[i], image::ImageFormat::Png).ok().map(|i| i.to_rgba8());
+    }
     if base.starts_with("skin_") && !base.ends_with("_n") {
         return skin(p, base, &args);
     }
@@ -401,35 +422,62 @@ fn noise(x: u32, y: u32, s: u32) -> f32 {
     rnd(x, y, s) * 2.0 - 1.0
 }
 
-/// MakeHuman's eye with another iris: its fibres and dark rim kept, their colour replaced.
+/// Noise in 0..1 between lattice points; x repeats every `wrap` (0: does not).
+fn smooth_noise(x: f32, y: f32, wrap: u32, seed: u32) -> f32 {
+    let (x0, y0) = (x.floor(), y.floor());
+    let (tx, ty) = (x - x0, y - y0);
+    let (tx, ty) = (tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty));
+    let at = |i: f32, j: f32| {
+        let i = if wrap > 0 { (i as i32).rem_euclid(wrap as i32) } else { i as i32 };
+        rnd((i + 4096) as u32, (j as i32 + 4096) as u32, seed)
+    };
+    (at(x0, y0) * (1.0 - tx) + at(x0 + 1.0, y0) * tx) * (1.0 - ty) + (at(x0, y0 + 1.0) * (1.0 - tx) + at(x0 + 1.0, y0 + 1.0) * tx) * ty
+}
+
+/// MakeHuman's white of the eye with an iris painted in: fibres that run out from the pupil and cross, a collarette
+/// where the two muscles meet, darker pits between the fibres, amber round the pupil and a soft dark rim. Flat and
+/// without a highlight: the shader puts it behind the cornea and lights it.
 fn eye(p: &Pack, color: Option<[f32; 3]>) -> Option<image::RgbaImage> {
     let mut im = p.jpeg("eye")?.to_rgba8();
     let Some(color) = color else { return Some(im) };
-    // (named eye colours are what people call them; irises are greyer)
-    let grey = color.iter().sum::<f32>() / 3.0;
-    let color = color.map(|c| (c * 0.6 + grey * 0.4) * 0.85);
     let s = im.width() as f32;
-    for (cx, cy) in EYE_CENTRES {
-        let (cx, cy, r) = (cx * s, cy * s, IRIS_R * s);
-        for y in (cy - r * 1.2) as u32..(cy + r * 1.2) as u32 {
-            for x in (cx - r * 1.2) as u32..(cx + r * 1.2) as u32 {
-                let d = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt() / r;
-                let k = 1.0 - ((d - 0.97) / 0.10).clamp(0.0, 1.0);
-                if k <= 0.0 {
-                    continue;
-                }
+    let step = |a: f32, b: f32, x: f32| super::rig::sstep(a, b, x);
+    // (named eye colours are what people call them; irises are greyer, and pale ones lighter than their name)
+    let grey = color.iter().sum::<f32>() / 3.0;
+    let color = color.map(|c| (c * 0.55 + grey * 0.45) * 0.95);
+    // blue and grey irises have hardly any amber, green and hazel ones the most
+    let amber = 0.25 + 0.5 * step(0.0, 0.08, color[1] - color[2]);
+    let tau = std::f32::consts::TAU;
+    for (which, (cx, cy)) in EYE_CENTRES.into_iter().enumerate() {
+        let (cx, cy, r, seed) = (cx * s, cy * s, IRIS_R * s, 40 + 20 * which as u32);
+        for y in (cy - r * 1.25) as u32..(cy + r * 1.25) as u32 {
+            for x in (cx - r * 1.25) as u32..(cx + r * 1.25) as u32 {
+                let (dx, dy) = ((x as f32 + 0.5 - cx) / r, (y as f32 + 0.5 - cy) / r);
+                let d = (dx * dx + dy * dy).sqrt();
+                let k = 1.0 - step(0.93, 1.12, d);
                 let c = im.get_pixel_mut(x, y);
-                // (the brown iris is nearly all red: its red channel holds the fibres)
-                let l = dec(c.0[0]);
-                let fibre = (l / 0.10).powf(0.9);
-                let pupil = ((d - 0.30) / 0.06).clamp(0.0, 1.0);
-                let rim = 1.0 - 0.75 * ((d - 0.80) / 0.2).clamp(0.0, 1.0).powi(2);
-                let warm = 1.0 - ((d - 0.36) / 0.22).clamp(0.0, 1.0);
-                for i in 0..3 {
-                    // a little amber round the pupil, as most eyes have
-                    let base = color[i] * (1.0 - warm * 0.35) + [0.28, 0.15, 0.04][i] * warm * 0.35;
-                    let v = base * (0.35 + 0.75 * fibre.min(2.2)) * rim * pupil + 0.002;
-                    c.0[i] = enc(dec(c.0[i]) * (1.0 - k) + v * k);
+                if k > 0.0 {
+                    let a = dy.atan2(dx) / tau + 0.5;
+                    // fibres: ridges round the circle that wander as they run outwards
+                    let ridge = |n: u32, drift: f32, long: f32, q: u32| {
+                        let w = (smooth_noise(a * 18.0, d * 3.0, 18, seed + q) - 0.5) * drift;
+                        1.0 - (smooth_noise(a * n as f32 + w, d * long, n, seed + q + 1) * 2.0 - 1.0).abs()
+                    };
+                    let fibre = 0.5 * ridge(46, 2.6, 3.0, 1).powi(2) + 0.35 * ridge(92, 3.0, 5.0, 3).powi(2) + 0.25 * ridge(170, 3.0, 9.0, 5);
+                    let edge = 0.52 + 0.09 * (smooth_noise(a * 11.0, 0.0, 11, seed + 7) - 0.5);
+                    let collar = (-((d - edge) / 0.045).powi(2)).exp();
+                    let inner = 1.0 - step(edge - 0.03, edge + 0.05, d);
+                    // pits, mostly just outside the collarette
+                    let pit = step(0.70, 0.86, smooth_noise(a * 13.0, d * 6.0, 13, seed + 8)) * step(edge, edge + 0.08, d) * (1.0 - step(0.78, 0.9, d));
+                    let pupil = step(0.27, 0.315, d);
+                    let rim = 1.0 - 0.82 * step(0.74, 0.985, d).powf(1.6);
+                    let warm = amber * (inner * 0.8 + 0.25 * (1.0 - step(0.5, 0.8, d)) * smooth_noise(a * 9.0, d * 4.0, 9, seed + 9));
+                    let light = (0.45 + 0.95 * fibre + 0.45 * collar) * (1.0 - 0.55 * pit) * (1.0 - 0.25 * inner);
+                    let own = [0.24, 0.135, 0.045].map(|v| v * (0.35 + 2.6 * grey).min(1.0));
+                    for i in 0..3 {
+                        let v = (color[i] * (1.0 - warm) + own[i] * warm) * light * rim * pupil + 0.0015;
+                        c.0[i] = enc(dec(c.0[i]) * (1.0 - k) + v * k);
+                    }
                 }
             }
         }

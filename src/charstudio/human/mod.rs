@@ -24,8 +24,8 @@ use rig::W;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mat {
     Skin,
+    /// the eyeball, clear cornea included (the shader looks through it at the iris)
     Eye,
-    Cornea,
     Teeth,
     Tongue,
     Brow,
@@ -130,14 +130,18 @@ impl Piece {
 
     /// Each triangle into four, the new vertices lifted onto the curve the normals describe (Phong tessellation).
     fn subdivide(&mut self) {
+        self.refine(|_| true);
+    }
+
+    /// The same for the triangles `pick` chooses by their vertices; those beside them are split to match.
+    fn refine(&mut self, pick: impl Fn([u32; 3]) -> bool) {
         let mut mids: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
         let old = std::mem::take(&mut self.tris);
         let mut tris = Vec::with_capacity(old.len() * 4);
-        for t in &old {
-            let mut m = [0u32; 3];
+        for t in old.iter().filter(|t| pick(**t)) {
             for k in 0..3 {
                 let (a, b) = (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3]));
-                m[k] = *mids.entry((a, b)).or_insert_with(|| {
+                mids.entry((a, b)).or_insert_with(|| {
                     let (i, j) = (a as usize, b as usize);
                     let mid = (self.pos[i] + self.pos[j]) * 0.5;
                     let on = |p: Vec3, n: Vec3| mid - n * (mid - p).dot(n);
@@ -150,12 +154,32 @@ impl Piece {
                     w.mix(&self.weights[j], 0.5);
                     self.weights.push(w.limited());
                     // (only the skin is divided: its vertices are single base vertices, a midpoint is two)
+                    if !self.occl.is_empty() {
+                        self.occl.push((self.occl[i] + self.occl[j]) * 0.5);
+                    }
                     self.refs.push([self.refs[i][0], self.refs[j][0], self.refs[j][0]]);
                     self.ref_w.push([0.5, 0.5, 0.0]);
                     (self.pos.len() - 1) as u32
                 });
             }
-            tris.extend([[t[0], m[0], m[2]], [m[0], t[1], m[1]], [m[2], m[1], t[2]], [m[0], m[1], m[2]]]);
+        }
+        for t in &old {
+            let m: [Option<u32>; 3] = [0, 1, 2].map(|k| mids.get(&(t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3]))).copied());
+            match m {
+                [None, None, None] => tris.push(*t),
+                [Some(a), Some(b), Some(c)] => tris.extend([[t[0], a, c], [a, t[1], b], [c, b, t[2]], [a, b, c]]),
+                _ => {
+                    // the corners and the split edges' middles in order, as a fan from a middle
+                    let mut ring = vec![];
+                    for k in 0..3 {
+                        ring.push(t[k]);
+                        ring.extend(m[k]);
+                    }
+                    let first = ring.iter().position(|i| !t.contains(i)).unwrap_or(0);
+                    ring.rotate_left(first);
+                    tris.extend((1..ring.len() - 1).map(|k| [ring[0], ring[k], ring[k + 1]]));
+                }
+            }
         }
         self.tris = tris;
     }
@@ -191,7 +215,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-25";
+pub const GENERATOR_VERSION: &str = "charstudio-26-skin";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -246,6 +270,24 @@ pub fn skin_look(r: &profile::Resolved) -> (String, String, [f32; 3]) {
     (tex, format!("skin_{age}_{sex}_n"), tint)
 }
 
+/// What the renderer adds to the photographed skin close up (entity.wgsl `skin_close`), each 0..1: how dark it is, how
+/// old and how weathered it looks, how red its blood shows, how much shaved beard shades the jaw, how oily it is, and
+/// a number of its own that moves its spots and blotches.
+pub fn skin_traits(r: &profile::Resolved) -> serde_json::Value {
+    let mut rng = profile::Rng::new(r.seed ^ 0x51c1);
+    let dark = 1.0 - (r.facial_hair_color.iter().sum::<f32>() / 3.0 * 3.0).clamp(0.0, 0.85);
+    let grown = rig::sstep(15.0, 21.0, r.age) * rig::sstep(0.55, 0.9, r.sex);
+    let beard = match r.facial_hair.as_str() {
+        "none" => 0.30 + 0.5 * rng.f(),
+        _ => 0.7,
+    } * dark * grown;
+    let old = rig::sstep(28.0, 80.0, r.age);
+    // (teenagers' skin is the oiliest, children's and old people's dry)
+    let oil = (0.35 + 0.4 * rng.f() + 0.2 * rig::sstep(11.0, 16.0, r.age) * (1.0 - rig::sstep(20.0, 30.0, r.age)) - 0.25 * old) * (0.5 + 0.5 * rig::sstep(8.0, 15.0, r.age));
+    let v = |x: f32| (x.clamp(0.0, 1.0) * 1000.0).round() / 1000.0;
+    serde_json::json!({"melanin": v(r.melanin), "age": v(old), "weathering": v(r.weathering), "redness": v(r.redness), "beard": v(beard), "oil": v(oil), "own": v(rng.f())})
+}
+
 /// Make a character from a resolved profile (on the generator's pool).
 pub fn generate(r: &profile::Resolved) -> Character {
     pool().install(|| generate_here(r))
@@ -285,6 +327,8 @@ fn generate_here(r: &profile::Resolved) -> Character {
     skin.refs = p.body_v.iter().map(|&v| [v; 3]).collect();
     skin.ref_w = vec![[1.0, 0.0, 0.0]; skin.pos.len()];
     skin.bound = p.body_v.clone();
+    // (nostrils, lids, the lips' line and behind the ears: what little sky they see)
+    skin.occl = p.body_v.iter().map(|&v| pack::skin_ao()[v as usize]).collect();
     skin.tris = p.body_tri.iter().copied().filter(|t| !t.iter().all(|&i| covered[p.body_v[i as usize] as usize])).collect();
     skin.morph = true;
     skin.compact();
@@ -301,7 +345,6 @@ fn generate_here(r: &profile::Resolved) -> Character {
                     (Mat::Teeth, _) => (500, 0.003),
                     (Mat::Tongue, _) => (120, 0.003),
                     (Mat::Eye, _) => (500, 0.0004),
-                    (Mat::Cornea, _) => (250, 0.0003),
                     (Mat::HairCards, _) => (2_600, 0.004),
                     (Mat::Beard, _) => (2_600, 0.002),
                     (Mat::Lash | Mat::Brow, _) => (200, 0.001),
@@ -312,6 +355,18 @@ fn generate_here(r: &profile::Resolved) -> Character {
         }
         "hero" => skin.subdivide(),
         _ => {
+            // the face and the ears twice as fine: their outlines are what a close view sees
+            let face: Vec<bool> = skin
+                .bound
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| {
+                    let (q, uv) = (p.base[v as usize], skin.uv[i]);
+                    // (not the inside of the mouth and the sockets: islands of their own in the picture)
+                    q.y > 6.15 && q.y < 7.75 && q.z > 0.3 && uv[0] > 0.6 && uv[1] < 0.86
+                })
+                .collect();
+            skin.refine(|t| t.iter().all(|&i| face[i as usize]));
             if let Some(t) = pieces.iter_mut().find(|x| x.mat == Mat::Teeth) {
                 t.simplify(2_600, 0.0008 * size);
             }
@@ -333,7 +388,7 @@ fn generate_here(r: &profile::Resolved) -> Character {
     let morphs: Vec<Morph> = face::morph_names()
         .par_iter()
         .map(|name| {
-            let mut d = face::movement(name);
+            let mut d = face::movement_from(name, body.lids);
             d.iter_mut().for_each(|x| *x *= body.unit);
             // the skin's normals turn with it
             let touched: Vec<[u32; 3]> = p.skin_tri.iter().copied().filter(|t| t.iter().any(|&v| d[v as usize].length_squared() > 1e-12)).collect();
