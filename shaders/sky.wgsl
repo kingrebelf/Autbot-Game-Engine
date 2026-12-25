@@ -318,10 +318,18 @@ fn bird_hash(c: vec2f, k: f32) -> f32 {
 
 // A jagged line: straight runs between random points, the way a lightning channel kinks.
 fn jag(x: f32, seed: f32) -> f32 {
+    // (whole-number hashes: a sine is not the same number on both sides of a kink on every GPU, and the channel tore)
     let i = floor(x);
-    let a = fract(sin(i * 127.1 + seed) * 43758.5453);
-    let b = fract(sin((i + 1.0) * 127.1 + seed) * 43758.5453);
+    let k = i32(i);
+    let a = jag_hash(k, seed);
+    let b = jag_hash(k + 1, seed);
     return mix(a, b, x - i) - 0.5;
+}
+fn jag_hash(i: i32, seed: f32) -> f32 {
+    var h = bitcast<u32>(i) * 0x9E3779B1u ^ (u32(i32(round(seed * 64.0))) * 0x85EBCA77u);
+    h = (h ^ (h >> 15u)) * 0x2C1B3C6Du;
+    h = (h ^ (h >> 12u)) * 0x297A2D39u;
+    return f32((h ^ (h >> 15u)) >> 8u) / 16777216.0;
 }
 
 // ---------------------------------------------------------------- lightning

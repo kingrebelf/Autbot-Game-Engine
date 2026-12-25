@@ -178,8 +178,12 @@ fn lamp_air(dir: vec3f, t0: f32, t1: f32, u: f32) -> vec3f {
         let c = sum / f32(looks) * arc / h;
         if (c * max(li.color.r, max(li.color.g, li.color.b)) < 1e-4) { continue; }
         let to = dir * clamp(b + h * tan(a0 + arc * u), t0, t1) - lp;
-        let dist = length(to);
-        acc += li.color.rgb * (c * lamp_shadow(li, to, dist));
+        var lit = lamp_shadow(li, to, length(to));
+        if (looks > 1) {
+            let to2 = dir * clamp(b + h * tan(a0 + arc * fract(u + 0.5)), t0, t1) - lp;
+            lit = 0.5 * (lit + lamp_shadow(li, to2, length(to2)));
+        }
+        acc += li.color.rgb * (c * lit);
     }
     return acc * PI;
 }
@@ -352,9 +356,10 @@ fn fs_vol_apply(i: VOut) -> @location(0) vec4f {
             let q = clamp(base + vec2i(x, y), vec2i(0), dims - 1);
             let z = depth_at(q * 2);
             let dd = vec2f(f32(x), f32(y)) - f;
+            // (nearly even weights: the march's jitter evens out over any three by three samples)
             // (reverse depth: the ratio is that of the distances)
             let r = abs(z - z0) / max(max(z, z0), 1e-7);
-            let w = exp(-1.1 * dot(dd, dd)) * (1e-4 + 1.0 / (1.0 + 900.0 * r * r));
+            let w = exp(-0.45 * dot(dd, dd)) * (1e-4 + 1.0 / (1.0 + 900.0 * r * r));
             acc += textureLoad(t_a, q, 0) * w;
             wsum += w;
         }
