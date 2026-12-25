@@ -2302,9 +2302,10 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             let u1 = imp_uv(i.imp.y, i.uv);
             let g1 = duv1 * vec2f(0.25, 0.375);
             let g2 = duv2 * vec2f(0.25, 0.375);
-            a = mix(textureSampleGrad(imp_a, veg_samp, u0, layer, g1, g2), textureSampleGrad(imp_a, veg_samp, u1, layer, g1, g2), i.imp.z);
-            b = mix(textureSampleGrad(imp_b, veg_samp, u0, layer, g1, g2), textureSampleGrad(imp_b, veg_samp, u1, layer, g1, g2), i.imp.z);
-            let dz = mix(textureSampleGrad(imp_c, veg_samp, u0, layer, g1, g2).r, textureSampleGrad(imp_c, veg_samp, u1, layer, g1, g2).r, i.imp.z);
+            let pk = imp_pick(i);
+            a = mix(textureSampleGrad(imp_a, veg_samp, u0, layer, g1, g2), textureSampleGrad(imp_a, veg_samp, u1, layer, g1, g2), pk);
+            b = mix(textureSampleGrad(imp_b, veg_samp, u0, layer, g1, g2), textureSampleGrad(imp_b, veg_samp, u1, layer, g1, g2), pk);
+            let dz = mix(textureSampleGrad(imp_c, veg_samp, u0, layer, g1, g2).r, textureSampleGrad(imp_c, veg_samp, u1, layer, g1, g2).r, pk);
             m.depth = fwd * ((dz - 0.5) * 2.0 * imp_half(i.imp_r.x));
             // seen from above the upright card thins out and the cap takes over
             m.alpha = 1.0 - smoothstep(0.82, 0.97, abs(i.imp.w));
@@ -2612,12 +2613,37 @@ fn imp_leaves(i: VOut, duv1: vec2f, duv2: vec2f) -> vec3f {
 // baked surface. xyz: the normal of the bough, w: how much of it is there, less as a bough shrinks to a pixel. The tone
 // goes out in g_bough.
 var<private> g_bough: f32 = 1.0;
+// Which of the two baked views a leaf tuft of the card shows, 0 to 1. Blended evenly, two pictures of one tree taken 45
+// degrees apart are a blur of both, without an edge anywhere; so each tuft shows one or the other and changes over by itself.
+fn imp_pick(i: VOut) -> f32 {
+    let half_w = imp_half(i.imp_r.x);
+    let t = vnoise_d(i.uv * vec2f(2.0, 3.0) * half_w * 1.7 + f32(i.seed % 89u), 227u).x;
+    return smoothstep(-0.07, 0.07, i.imp.z - 0.5 - t * 0.5);
+}
+// Sky between the outer sprays of a crown: how much of the card's leaves stay, by how deep inside the crown they are. The bake
+// is a solid heap whose outline is smooth, since single leaves are finer than its texels.
+fn imp_lace(i: VOut, u: vec2f, layer: i32) -> f32 {
+    let half_w = imp_half(i.imp_r.x);
+    let broad = smoothstep(2.4, 4.2, half_w);
+    if (broad <= 0.0) { return 1.0; }
+    let deep = textureSampleLevel(imp_a, veg_samp, u, layer, 4.0).a;
+    if (deep > 0.93) { return 1.0; }
+    let q = i.uv * vec2f(2.0, 3.0) * half_w;
+    let o = f32(i.seed % 61u);
+    let t = 0.62 * vnoise_d(q * vec2f(1.15, 1.7) + o, 229u).x + 0.50 * vnoise_d(q * vec2f(3.1, 4.3) - o, 233u).x;
+    let leaf = smoothstep(0.05, 0.4, textureSampleLevel(imp_b, veg_samp, u, layer, 0.0).z);
+    return mix(1.0, smoothstep(-0.10, 0.14, t + (deep - 0.52) * 1.5), broad * leaf);
+}
 fn imp_boughs(i: VOut, depth: vec3f, n: vec3f, pix: f32) -> vec4f {
     g_bough = 1.0;
     let size = clamp(imp_half(i.imp_r.x) * 0.46, 0.7, 2.6);
     let on = 1.0 - smoothstep(0.22, 0.60, pix / size);
     if (on <= 0.0) { return vec4f(n, 0.0); }
-    let p = (i.rel + depth + G.cam_pos.xyz) / size;
+    let w = i.rel + depth + G.cam_pos.xyz;
+    // (the edge of a bough is made of tufts: without them it is a cobble)
+    let fine = 1.0 - smoothstep(0.10, 0.34, pix);
+    let tf = vnoise_d(vec2f(w.x + w.z * 0.73, w.y * 1.25 - w.z * 0.31) * 2.3, 239u) * fine;
+    let p = (w + vec3f(tf.y, tf.x * 1.6, -tf.z) * 0.22) / size;
     let c = vec3i(floor(p));
     let f = p - floor(p);
     let base = vec3i(select(vec3f(0.0), vec3f(-1.0), f < vec3f(0.5)));
@@ -2633,8 +2659,8 @@ fn imp_boughs(i: VOut, depth: vec3f, n: vec3f, pix: f32) -> vec4f {
         if (d < d1) { d2 = d1; d1 = d; at = v; id = h; } else if (d < d2) { d2 = d; }
     }
     let cleft = smoothstep(0.0, 0.34, sqrt(d2) - sqrt(d1));
-    g_bough = mix(0.50, 1.16, cleft) * (0.88 + 0.24 * f32(id >> 24u) / 255.0) * mix(0.86, 1.10, smoothstep(-0.4, 0.5, at.y));
-    return vec4f(normalize(at + n * 0.35), on);
+    g_bough = mix(0.42, 1.16, cleft) * (1.0 + 0.30 * tf.x) * (1.0 - 0.45 * smoothstep(0.18, 0.55, -tf.x)) * (0.88 + 0.24 * f32(id >> 24u) / 255.0) * mix(0.86, 1.10, smoothstep(-0.4, 0.5, at.y));
+    return vec4f(normalize(at + n * 0.35 + vec3f(tf.y, 0.4 * tf.x, tf.z) * 0.45), on);
 }
 
 // The tufts a crown's leaves hang in, a hand or two across, about -1 to 1: laid out in the tree, not on the card, so no two
@@ -2707,13 +2733,15 @@ fn veg_alpha(i: VOut) -> f32 {
     } else if (mat == MAT_IMPOSTOR) {
         let g1 = duv1 * vec2f(0.25, 0.375);
         let g2 = duv2 * vec2f(0.25, 0.375);
-        let ta = mix(textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.x, i.uv), layer, g1, g2).a, textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.y, i.uv), layer, g1, g2).a, i.imp.z);
+        let pk = imp_pick(i);
+        let ta = mix(textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.x, i.uv), layer, g1, g2).a, textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.y, i.uv), layer, g1, g2).a, pk);
         let lv = imp_leaves(i, duv1, duv2);
         let ragged = ta + lv.x * lv.z * 1.1 * smoothstep(0.02, 0.25, ta) * (1.0 - smoothstep(0.80, 1.0, ta));
         a = (1.0 - smoothstep(0.82, 0.97, abs(i.imp.w))) * smoothstep(0.16 + 0.5 * imp_dry(i.imp_r.x), 0.66 + 0.5 * imp_dry(i.imp_r.x), ragged) - 0.5;
+        if (a > 0.0) { a -= 1.0 - imp_lace(i, imp_uv(select(i.imp.x, i.imp.y, pk > 0.5), i.uv), layer); }
         if (i.sea.w > 0.0 && a > 0.0 && imp_patch(i) < i.sea.w) {
             // leaves down: what is left of this part of the crown is a thin haze of twigs (the wood stays)
-            let bz = mix(textureSampleGrad(imp_b, veg_samp, imp_uv(i.imp.x, i.uv), layer, g1, g2).z, textureSampleGrad(imp_b, veg_samp, imp_uv(i.imp.y, i.uv), layer, g1, g2).z, i.imp.z);
+            let bz = mix(textureSampleGrad(imp_b, veg_samp, imp_uv(i.imp.x, i.uv), layer, g1, g2).z, textureSampleGrad(imp_b, veg_samp, imp_uv(i.imp.y, i.uv), layer, g1, g2).z, pk);
             if (smoothstep(0.05, 0.4, bz) * (1.0 - IMP_TWIGS) > ign(i.clip.xy + vec2f(11.0, 57.0))) { a = -1.0; }
         }
     } else if (mat == MAT_IMPOSTOR_TOP) {
