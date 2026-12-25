@@ -242,6 +242,9 @@ impl Gen<'_> {
         if d > self.reach(centre, radius, p) {
             return false;
         }
+        if !self.own(p, 6.0) {
+            return false;
+        }
         // only the main roads pass the wall; a street runs along inside or outside it
         if wall.is_some_and(|w| (d - w).abs() < 14.0 + w * 0.06) {
             return false;
@@ -495,6 +498,9 @@ impl Gen<'_> {
                     }
                 }
             }
+        }
+        if exits[1] == 0 {
+            return; // (a district of a city: the arterials carry its streets on)
         }
         let classes = [exit_class.clone(), self.rs.roads.street_class.clone(), self.rs.roads.lane_class.clone()];
         for (i, (e, d)) in ends.into_iter().enumerate() {

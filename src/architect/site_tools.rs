@@ -342,6 +342,10 @@ pub fn plan_site(e: &mut Engine, p: &Value) -> Result<Value, String> {
         if p.get("connect").and_then(|v| v.as_bool()).unwrap_or(true) {
             out["road_to_town"] = connect(e, &name, &fac, &rs, seed, false);
         }
+        let down = agent::join_up(e);
+        if down > 0 {
+            out["made_way"] = json!(format!("{down} building(s) of the town stood where the site or its road is now"));
+        }
     }
     Ok(out)
 }
@@ -352,6 +356,23 @@ pub(super) fn join_town(e: &mut Engine, name: &str) -> Option<Value> {
     let (prof, _) = profile_from(&json!({"year": f.year, "technology": f.technology, "region": f.region}));
     let rs = Library::get().resolve(&prof).ok()?;
     Some(connect(e, name, &f, &rs, f.year as u64, true))
+}
+
+/// End a line where it first comes onto one of these roads, in its middle, rather than run along on it.
+fn stop_at_first(way: &mut Vec<Vec2>, there: &[(Vec<Vec2>, f32)]) {
+    let pts = geom::resample(way, 4.0);
+    for (i, p) in pts.iter().enumerate().skip(12) {
+        let on = there.iter().filter(|(l, _)| l.len() > 1).find_map(|(l, w)| {
+            let (d, s) = geom::dist_point_poly(*p, l);
+            (d < w * 0.5).then(|| geom::poly_at(l, s).0)
+        });
+        if let Some(q) = on {
+            // (on from a little before, so that it comes in without a kink)
+            *way = pts[..i.saturating_sub(2)].to_vec();
+            way.push(q);
+            return;
+        }
+    }
 }
 
 /// A road from a site's busiest gate to the nearest road of a town, or to a nearer site's gate unless only a town will do.
@@ -371,6 +392,8 @@ fn connect(e: &mut Engine, name: &str, f: &Facility, rs: &RuleSet, seed: u64, to
     if d > 14_000.0 {
         return json!({"note": format!("the nearest road is {:.0} km away, too far to join by itself", d / 1000.0)});
     }
+    // the streets a road from the gate could come to
+    let there: Vec<(Vec<Vec2>, f32)> = agent::plans_where(|n, p| (n == whose || !n.starts_with("freight:") && p.facility.is_none()).then(|| p.roads.iter().filter(|r| r.class != "path" && r.class != "lane").map(|r| (r.xz(), r.width_m)).collect::<Vec<_>>())).into_iter().flatten().collect();
     let road = {
         let half = from.distance(to) * 0.75 + 400.0;
         let g0 = EngineGround(e);
@@ -378,6 +401,14 @@ fn connect(e: &mut Engine, name: &str, f: &Facility, rs: &RuleSet, seed: u64, to
         let mut field = super::roads::CostField::default();
         for (_, s) in facilities() {
             field.avoid.extend(s.keep_clear.first().map(|c| (Vec2::new(c[0], c[1]), c[2] * 0.85)).filter(|(c, r)| c.distance(from) > *r && c.distance(to) > *r));
+        }
+        // round houses, not over them
+        let mid = (from + to) * 0.5;
+        for near in agent::plans_where(|_, p| {
+            let of = |b: &super::settlement::Site| (b.obb.c, b.obb.half.length() + 9.0);
+            Some(p.buildings.iter().map(of).filter(|(c, r)| c.distance(mid) < half + r && c.distance(from) > *r && c.distance(to) > *r).collect::<Vec<_>>())
+        }) {
+            field.avoid.extend(near);
         }
         // lorries need a road also over rough land: deeper cuttings and higher banks where the usual ones do not do
         let mut road = Err(String::new());
@@ -390,6 +421,7 @@ fn connect(e: &mut Engine, name: &str, f: &Facility, rs: &RuleSet, seed: u64, to
             let router = super::roads::Router { g: &cache, rs: &rs, seed };
             road = router.route(&g.road_class, from, to, &field).ok_or_else(|| "no way over the land".to_string()).and_then(|mut way| {
                 way.insert(0, gate);
+                stop_at_first(&mut way, &there);
                 router.build(0, &g.road_class, &way, "exit")
             });
             if road.is_ok() {
