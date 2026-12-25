@@ -536,17 +536,20 @@ each other at every one of the 2000 solver steps a second, with momentum conserv
 levels: a full soft body near you, a rigid body a little further out, a light car on its lane further still, and
 an abstract position on a route in the distance. It switches between them without a jolt and keeps its dents.
 
-No mod is needed for any of it. The built-in sedan, hatchback and van are soft bodies too, with crumple zones, a bonnet
+No mod is needed for any of it. The built-in sedan, estate, hatchback, SUV, pickup and van are soft bodies too, with crumple zones, a bonnet
 on hinges, bumpers that tear off, wishbone suspension and air-filled tyres. They are modelled like the real ones, with
 shut lines and seals, a cabin behind the glass, layered paint, tyres with tread and number plates of their own. In a
 crash the nose folds up and its paint cracks to bare steel, the windscreen crazes, the headlamps go out, and glass and
 coolant stay on the road. Traffic cars become soft bodies only when they are in a crash, so a street
-full of them stays cheap, and one setting turns damage off for a game that does not want it.
+full of them stays cheap, and one setting turns damage off for a game that does not want it. Streets have the vehicles
+of their year: upright saloons and delivery vans in 1930, round cars and buses in the 1950s and 60s, today's after that.
 
+![Built-in vehicles: SUV, estate, pickup, van, town bus, a saloon of the 1950s and one of 1930](docs/images/vehicles/kinds.jpg)
+![Two towns with the vehicles of their year: buses, saloons and a delivery van of 1930 above, a saloon and a bus of 1958 below](docs/images/vehicles/old_streets.jpg)
 ![A white saloon on a street at noon, traffic behind it](docs/images/vehicles/street_noon.jpg)
 ![The same street in the rain: a hatchback from behind, wet asphalt, traffic with its lamps on](docs/images/vehicles/street_rain.jpg)
 
-![A built-in sedan that ran into a parked hatchback, and one that drove into a concrete wall at 55 km/h](docs/images/vehicles/builtin_crash.jpg)
+![A built-in sedan after a wall: folded bonnet, cracked paint down to the steel, burst side windows](docs/images/vehicles/builtin_crash.jpg)
 
 `road_network_build {settlement}` turns a town's roads into a lane-level network: lanes by direction, junctions
 with a connector for every allowed turn, traffic signals with protected turns, pedestrian phases and green waves,

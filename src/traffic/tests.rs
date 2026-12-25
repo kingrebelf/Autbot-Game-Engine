@@ -286,6 +286,27 @@ fn red_light_queue_waits_then_goes() {
     assert_eq!(sim.stats.red_runs, 0);
 }
 
+/// A car still coming over into the lane is ahead already: far cars think twice a second, and one that drove on until
+/// the other was half across ran into it.
+#[test]
+fn a_car_coming_over_is_already_ahead() {
+    let mut net = build(&[road(&[(-800.0, 0.0), (800.0, 0.0)], "main")]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let lane = net.roads_iter().next().unwrap().lanes[0].id;
+    let end = net.lane(lane).unwrap().length - 20.0;
+    place(&mut sim, &net, (lane, 150.0), 6.0, (lane, end), Personality::Normal);
+    place(&mut sim, &net, (lane, 130.0), 9.0, (lane, end), Personality::Normal);
+    let ahead = |sim: &mut TrafficSim, lat: f32, to: f32| {
+        (sim.cars[0].lat, sim.cars[0].lat_target) = (lat, to);
+        sim.build_occ(&net);
+        let path = driver::path_ahead(sim, &net, 1, 60.0);
+        driver::find_leader(sim, &net, 1, &path, None).map(|l| l.0)
+    };
+    assert_eq!(ahead(&mut sim, -3.5, 0.0), Some(0), "coming over from the next lane");
+    assert_eq!(ahead(&mut sim, -3.5, -3.5), None, "staying out there");
+}
+
 #[test]
 fn mobil_overtakes_a_slow_car_on_a_two_lane_one_way() {
     let mut r = road(&[(-800.0, 0.0), (800.0, 0.0)], "main");
@@ -1172,6 +1193,31 @@ fn a_bus_goes_on_with_a_queue_behind_it() {
     assert!(bus::may_go(&sim, &net, &sim.cars[0]), "the queue behind it waits");
     sim.cars[1].v = 8.0;
     assert!(!bus::may_go(&sim, &net, &sim.cars[0]), "a car is coming");
+}
+
+/// A street has the cars of its year: upright ones in the 1920s, round ones until 1972, some of those in the 1980s,
+/// none today.
+#[test]
+fn cars_are_of_their_streets_time() {
+    let street = |a: (f32, f32), b: (f32, f32), year| RoadInput { year, ..road(&[a, b], "local") };
+    let share = |year: Option<i32>, kind: BodyKind| {
+        let roads: Vec<RoadInput> = (0..4).flat_map(|k| [((0.0, k as f32 * 120.0), (360.0, k as f32 * 120.0)), ((k as f32 * 120.0, 0.0), (k as f32 * 120.0, 360.0))]).map(|(a, b)| street(a, b, year)).collect();
+        let (mut net, _) = RoadNetwork::from_inputs(&roads, Config::default(), &|_, _| 0.0);
+        let mut sim = TrafficSim::new(TrafficConfig { density: 4.0, hour: Some(8.0), seed: 5, parked_share: 1.0, ..Default::default() });
+        sim.hour = 8.0;
+        spawn::fill(&mut sim, &mut net);
+        assert!(sim.cars.len() > 20, "{}", sim.cars.len());
+        for c in &sim.cars {
+            assert_eq!((c.len, c.width), c.body.size());
+        }
+        sim.cars.iter().filter(|c| c.body == kind).count() as f32 / sim.cars.len() as f32
+    };
+    use BodyKind::{Classic, Delivery, Vintage};
+    let (cars, vans) = (share(Some(1925), Vintage), share(Some(1925), Delivery));
+    assert!((0.03..0.5).contains(&vans), "{vans}");
+    assert_eq!((cars + vans, share(Some(1960), Classic), share(Some(1995), Classic), share(None, Classic)), (1.0, 1.0, 0.0, 0.0));
+    let (last, mixed) = (share(Some(1947), Vintage) + share(Some(1947), Delivery), share(Some(1981), Classic));
+    assert!((0.2..0.8).contains(&mixed) && (0.2..0.8).contains(&last), "{last} {mixed}");
 }
 
 /// Streets are white, black, grey and silver with a little blue and red; firms buy white vans.

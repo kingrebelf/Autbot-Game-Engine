@@ -46,14 +46,18 @@ fn procedural_cars_build() {
             let n = m.indices.len() / 3;
             println!("{k}: level {lod}: {n} triangles, a wheel {}", wheel.indices.len() / 3);
             assert_eq!(m.indices.len(), body.indices.len() + 4 * wheel.indices.len());
-            assert!(n < last / 2 && n < [150_000, 34_000, 15_000, 2_600][lod], "{k}: level {lod} has {n} triangles");
+            // (a bus is larger, and there are few of them)
+            let most = [150_000, 34_000, 15_000, if matches!(*k, "bus" | "omnibus") { 3_600 } else { 2_600 }][lod];
+            assert!(n < last / 2 && n < most, "{k}: level {lod} has {n} triangles");
             last = n;
             // see-through panes only close by, where there is a cabin behind them
             assert_eq!(m.vertices.iter().any(|v| crate::renderer::clear_glass_vertex(v.flags, &[])), lod == 0, "{k}: clear glass at level {lod}");
             // upright in the car frame: the roof is up (+y), the ground at y = 0
             let top = m.vertices.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max);
             let low = m.vertices.iter().map(|v| v.pos[1]).fold(f32::MAX, f32::min);
-            assert!((top as f64 - height).abs() < 0.12 && low.abs() < 0.05, "{k}: level {lod} from {low} to {top}, {height} high");
+            // (the bus carries its cooler on the roof)
+            let over = if matches!(*k, "bus" | "omnibus") { 0.22 } else { 0.12 };
+            assert!((top as f64 - height).abs() < over && low.abs() < 0.05, "{k}: level {lod} from {low} to {top}, {height} high");
         }
         let dt = super::super::drivetrain::Drivetrain::new(&d);
         assert!(dt.has_engine() && dt.driven[2] && dt.driven[3] && !dt.driven[0]);
@@ -262,6 +266,53 @@ fn braking_hard_in_a_bend_bends_nothing() {
     assert!(bad.is_empty(), "{bad:?}");
 }
 
+/// The beams shine from the lamps one sees, in front of the car, one on each side.
+#[test]
+fn beams_come_out_of_the_lamps() {
+    use super::super::lights::{lamps, F_LOWBEAM};
+    for k in KINDS {
+        let d = def(k).unwrap();
+        let t = std::time::Instant::now();
+        let seen = beams(k)[0].unwrap_or_else(|| panic!("{k}: no dipped beam to be seen"));
+        let made = t.elapsed();
+        let front = d.nodes.iter().map(|n| n.pos.y).fold(f64::MAX, f64::min);
+        println!("{k}: {seen:.2}, the frame's front {front:.2}, {made:.1?}");
+        assert!((0.4..1.1).contains(&seen.z) && (0.35..1.1).contains(&seen.x) && seen.y < front + 0.75, "{k}: {seen}");
+        let low: Vec<DVec3> = lamps(&d).iter().filter(|l| l.function == F_LOWBEAM).map(|l| d.nodes[l.node].pos + l.offset).collect();
+        assert_eq!(low.len(), 2, "{k}");
+        for p in low {
+            assert!(DVec3::new(p.x.abs(), p.y, p.z).distance(seen) < 1e-6, "{k}: {p} {seen}");
+        }
+    }
+}
+
+/// Steering right turns the wheel clockwise as the driver sees it: its top goes to the right. It stays in its place.
+#[test]
+fn the_steering_wheel_turns() {
+    use super::super::{dash, flex};
+    for k in KINDS {
+        let d = def(k).unwrap();
+        let mut vis = visual(&d, &[WHITE]);
+        let rest: Vec<Vec3> = d.nodes.iter().map(|n| n.pos.as_vec3()).collect();
+        let ring = |vis: &mut Visual| {
+            let w = flex::update_of(vis, &rest, 0.0, |n| n == "steering wheel");
+            assert_eq!(w.len(), 1, "{k}: one steering wheel is drawn");
+            w[0].1.iter().map(|v| Vec3::from(v.pos)).collect::<Vec<_>>()
+        };
+        let before = ring(&mut vis);
+        let made: Vec<Vec3> = vis.chunks.iter().find(|c| c.name == "steering wheel").unwrap().verts.iter().map(|v| Vec3::from(v.pos)).collect();
+        assert!(before.iter().zip(&made).all(|(a, b)| a.distance(*b) < 1e-3), "{k}: straight ahead it is as it was made");
+        let g = dash::Gauges { steering_wheel_deg: 90.0, ..Default::default() };
+        assert_eq!(dash::animate(&mut vis, &d, &g), 1);
+        let after = ring(&mut vis);
+        let (top, _) = before.iter().enumerate().max_by(|a, b| a.1.z.total_cmp(&b.1.z)).unwrap();
+        let middle = |p: &[Vec3]| p.iter().sum::<Vec3>() / p.len() as f32;
+        // (+x is the car's left)
+        assert!(after[top].x < before[top].x - 0.12, "{k}: the top goes to the right: {} {}", before[top], after[top]);
+        assert!(middle(&before).distance(middle(&after)) < 0.06, "{k}: it stays on its column");
+    }
+}
+
 /// A driver sits in the car they are in: head under the roof, hands at the wheel, feet over the floor.
 #[test]
 fn drivers_fit_their_cars() {
@@ -271,13 +322,13 @@ fn drivers_fit_their_cars() {
         println!("driver {who}: {lo:.2} to {hi:.2}, {} triangles", m.indices.len() / 3);
         for (k, kind) in KINDS.iter().enumerate() {
             let (l, s) = look(kind);
-            let c = coach::Coach::new(l, kind, s.wheel_r, 10.0);
-            let (h, w) = (drivers::hips(k), fitout::steering(&c));
+            let w = if matches!(*kind, "bus" | "omnibus") { citybus::wheel(&l) } else if matches!(*kind, "vintage" | "delivery") { vintage::wheel(&l) } else { fitout::steering(&coach::Coach::new(l, kind, s.wheel_r, 10.0)) };
+            let h = drivers::hips(k);
             let wheel = Vec3::new(-w.x as f32, w.z as f32, w.y as f32);
             let near = m.vertices.iter().map(|v| (Vec3::from(v.pos) + h - wheel).length()).fold(9.0, f32::min);
-            println!("  {kind}: head {:.2} under the roof's {:.2}, feet {:.2} over the floor's {:.2}, {near:.2} m from the wheel's middle", h.y + hi.y, c.l.top, h.y + lo.y, c.l.floor);
-            assert!(h.y + hi.y < c.l.top as f32 + 0.01, "{kind}: the head is through the roof");
-            assert!(h.y + lo.y > c.l.floor as f32, "{kind}: the feet hang out under the floor");
+            println!("  {kind}: head {:.2} under the roof's {:.2}, feet {:.2} over the floor's {:.2}, {near:.2} m from the wheel's middle", h.y + hi.y, l.top, h.y + lo.y, l.floor);
+            assert!(h.y + hi.y < l.top as f32 + 0.01, "{kind}: the head is through the roof");
+            assert!(h.y + lo.y > l.floor as f32, "{kind}: the feet hang out under the floor");
             assert!(near < 0.24, "{kind}: the hands do not reach the wheel");
         }
     }
