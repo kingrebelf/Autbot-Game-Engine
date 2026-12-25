@@ -2699,6 +2699,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   nose and ears are redder than the brow and chin, and eyes keep their glint.
 - People stand in more ways: a hand on the hip, hands clasped in front or held behind the back (`idle_hip`,
   `idle_clasp`, `idle_back`).
+- Men's shoulders are as wide as real men's, not swimmers', and heads fit their bodies.
 
 ## 0.1.0
 

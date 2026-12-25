@@ -208,7 +208,9 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
         }
         // (a girl has no bust to size)
         let k = if *n == "chest" { grown * grown } else { 1.0 };
-        p.axis(n, x * 0.8 * k, &mut v);
+        // (MakeHuman's men are built like swimmers: an ordinary man's shoulder joints are a fifth of his height apart)
+        let ordinary = if *n == "shoulder_width" { -0.45 * r.sex * grown } else { 0.0 };
+        p.axis(n, ((x * 0.8 + ordinary) * k).max(-1.05), &mut v);
     }
     // --- what only the seed knows
     let mut rng = Rng::new(r.seed ^ 0x5eed_face);
@@ -251,7 +253,8 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
     // the trace of a smile
     p.add("e/mouth-corner-puller", 0.10 + 0.10 * rng.f(), &mut v);
     // --- the head's size, about the top of the neck
-    let hs = r.b("head_size") * 0.05;
+    // (and their heads a little small for them: 13.2 hundredths of the height, chin to crown)
+    let hs = r.b("head_size") * 0.05 + 0.022 * grown;
     if hs != 0.0 {
         let c = p.joint("neck_01", &v);
         let top = p.joint("head", &v).y;

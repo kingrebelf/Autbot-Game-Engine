@@ -260,7 +260,7 @@ impl Hold {
     /// Which way the elbow points.
     fn elbow(self, sg: f32) -> Vec3 {
         match self {
-            Hold::Hip => Vec3::new(sg, -0.15, -0.45),
+            Hold::Hip => Vec3::new(sg * 0.8, -0.35, -0.75),
             Hold::Back => Vec3::new(sg * 0.8, -0.2, -0.6),
             _ => Vec3::new(sg * 0.9, -0.4, -0.35),
         }
@@ -923,7 +923,7 @@ fn hold(at: &mut [Quat], ix: &Ix, side: usize, h: Hold, body: Quat) {
     let sg = if side == 0 { 1.0 } else { -1.0 };
     // upper arm, forearm, fingers, and what the palm faces
     let (upper, lower, hand, palm, bent) = match h {
-        Hold::Hip => (Vec3::new(sg * 0.62, -0.72, -0.30), Vec3::new(-sg * 0.62, -0.60, 0.42), Vec3::new(-sg * 0.30, -0.55, 0.78), Vec3::new(-sg, -0.1, -0.2), 0.75),
+        Hold::Hip => (Vec3::new(sg * 0.48, -0.74, -0.46), Vec3::new(-sg * 0.62, -0.60, 0.42), Vec3::new(-sg * 0.30, -0.55, 0.78), Vec3::new(-sg, -0.1, -0.2), 0.75),
         Hold::Back => (Vec3::new(sg * 0.22, -0.92, -0.32), Vec3::new(-sg * 0.55, -0.76, -0.34), Vec3::new(-sg * 0.72, -0.68, 0.0), Vec3::new(0.0, 0.0, -1.0), 1.3),
         _ => (Vec3::new(sg * 0.16, -0.97, 0.10), Vec3::new(-sg * 0.50, -0.70, 0.50), Vec3::new(-sg * 0.74, -0.66, 0.08), Vec3::new(0.0, 0.0, -1.0), 1.3),
     };
