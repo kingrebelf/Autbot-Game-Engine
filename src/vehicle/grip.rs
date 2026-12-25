@@ -80,7 +80,7 @@ impl Under {
             "cobbles" | "setts" => Under::Cobbles,
             "gravel" => Under::Gravel,
             "grass" => Under::Grass,
-            s if s.starts_with("crop") => Under::Dirt,
+            // (earth, dirt and fields)
             _ => Under::Dirt,
         }
     }
