@@ -2839,6 +2839,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   `side_stripes`, `tipped`, `marl`, `camo` and `quilted` jackets. T-shirts, hoodies, jackets, sweaters, polos, joggers and
   shorts of the last decades come in them by themselves.
 - Seams, stitching and hems show from a few metres away.
+- The last of the fine checkered weave is gone from shaded car doors and the undersides of arcades.
 
 ## 0.1.0
 
