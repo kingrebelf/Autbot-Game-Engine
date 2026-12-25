@@ -131,6 +131,8 @@ fn rest_lids(p: &Pack, r: &Resolved, rng: &mut Rng, v: &mut [Vec3]) -> [f32; 2] 
         let (eye, e) = (eye_middle(p, right, v), LID[usize::from(right)]);
         // (millimetres above the pupil's middle; a unit is 100 mm; one lid hangs a trace lower than the other)
         let want = iris_radius(r.age) * 1000.0 - 2.1 - both - 0.6 * old - 0.2 * r.sex + rng.normal(0.18).clamp(-0.3, 0.3);
+        // (never down to the pupil)
+        let want = want.max(2.5);
         let close = ((v[e].y - eye.y) * 100.0 - want) / (-d[e].y * 100.0).max(1.0);
         let close = close.clamp(-0.2, 0.45);
         v.iter_mut().zip(&d).for_each(|(a, b)| *a += *b * close);
@@ -256,7 +258,8 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
     // --- no two halves of a face are alike: the line of the eyes and the mouth's a little askew, one half the wider,
     // the nose and the chin off the middle by a millimetre or two (all smooth, so that eyes and teeth go along)
     {
-        let mut at = |sd: f32| rng.normal(sd).clamp(-2.0 * sd, 2.0 * sd) * grown.max(0.4);
+        let mut own = Rng::new(r.seed ^ 0x0a5c_e4ed);
+        let mut at = |sd: f32| own.normal(sd).clamp(-2.0 * sd, 2.0 * sd) * grown.max(0.4);
         let (eyes, lips, nose, chin, wide, deep) = (at(0.008), at(0.012), at(0.013), at(0.018), at(0.012), at(0.012));
         let (eye, mouth) = ((p.base[LID[0]] + p.base[LID[1]]) * 0.5, (p.base[LIPS[0]] + p.base[LIPS[1]]) * 0.5);
         let (half, tall) = ((p.base[LID[0]].x - p.base[LID[1]].x).abs() * 0.5, eye.y - mouth.y);
