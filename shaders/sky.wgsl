@@ -671,12 +671,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let thick = smoothstep(0.0012, 0.003, fog_x * exp(-a0 * G.fog.y));
         if (thick > 0.0) {
             let low = 1.0 - smoothstep(0.02, 0.35, G.sun_true.y);
-            let hz = sky_radiance(normalize(vec3f(dir.x, clamp(dir.y, 0.045, 0.30), dir.z)));
-            var white = mix(hz, sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL, 0.75 * (0.25 + 0.45 * low));
-            // (light that has been from droplet to droplet has lost the blue of the sky above, and overhead, where
-            // the fog is thinnest, it is brightest)
-            let up = smoothstep(0.05, 0.5, dir.y);
-            white = mix(white, vec3f(dot(white, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(1.0, 1.0, 1.02), 0.65 * up) * (1.0 + 0.25 * up);
+            let white = fog_glow(dir);
             veil = mix(veil, white, thick);
             beam -= 0.17 * low * thick;
         }

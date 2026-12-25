@@ -76,7 +76,7 @@ fn air_setup() {
     let still = 1.0 - smoothstep(0.7, 1.6, G.swell2.y);
     let low_sun = smoothstep(-0.12, -0.02, G.sun_true.y) * (1.0 - smoothstep(0.10, 0.30, G.sun_true.y));
     let morning = step(0.0, dot(G.sun_true.xyz, vec3f(1.0, 0.0, 0.0)));
-    air_low = 0.022 * still * low_sun * morning * smoothstep(0.18, 0.42, G.weather.y) * select(0.0, 1.0, G.light.z > 0.0) * dry;
+    air_low = 0.034 * still * low_sun * morning * smoothstep(0.18, 0.42, G.weather.y) * select(0.0, 1.0, G.light.z > 0.0) * dry;
     air_dust = 0.0022 * smoothstep(1.4, 3.2, G.swell2.y) * (1.0 - smoothstep(0.08, 0.22, G.weather.y)) * (1.0 - smoothstep(0.0, 0.05, G.sky_fx.x)) * G.space.y * (1.0 - G.space.w) * dry;
     air_wet = (0.0011 * G.style.w + 0.0009 * snow_fall()) * G.space.y;
     let rot = body_rot(0u);
@@ -133,36 +133,43 @@ fn lamp_shadow(li: LocalLight, to: vec3f, dist: f32) -> f32 {
 }
 
 // Light of the lamps scattered towards the eye along the piece t0..t1 of the ray `dir`, for air that scatters all of
-// it (the caller weighs it by the air). `ts` is the place in the piece the cones and shadows are looked up at. The
-// falloff with distance is integrated, not sampled, so the halo round a lamp is smooth however long the piece is.
-fn lamp_air(dir: vec3f, t0: f32, t1: f32, ts: f32) -> vec3f {
-    let p = dir * ts;
-    let cl = light_cluster(p);
+// it (the caller weighs it by the air). The falloff with distance is integrated, not sampled, so the halo round a lamp
+// is smooth however long the piece is; cones and shadows are looked up at one place, chosen (`u`, 0..1) evenly in the
+// angle seen from the lamp, so mostly where the light is.
+fn lamp_air(dir: vec3f, t0: f32, t1: f32, u: f32) -> vec3f {
+    let cl = light_cluster(dir * mix(t0, t1, u));
     if (cl < 0) { return vec3f(0.0); }
     let g = LL.grid[cl];
     var acc = vec3f(0.0);
     for (var j = 0u; j < min(g.y, 24u); j++) {
         let li = LL.l[LL.idx[g.x + j]];
         let lp = li.pos_range.xyz;
-        let to = p - lp;
-        let dist2 = dot(to, to);
+        let b = dot(lp, dir);
+        let h = sqrt(max(dot(lp, lp) - b * b, 0.0) + 0.03);
         let range = li.pos_range.w;
+        if (h > range) { continue; }
+        let a0 = atan((t0 - b) / h);
+        let a1 = atan((t1 - b) / h);
+        let to = dir * clamp(b + h * tan(mix(a0, a1, u)), t0, t1) - lp;
+        let dist2 = dot(to, to);
         if (dist2 > range * range) { continue; }
         let dist = sqrt(dist2);
         let L = to / max(dist, 1e-3);
         var k = 1.0 - dist2 * dist2 / (range * range * range * range);
         k *= k;
         if (li.color.w > -1.5) {
-            k *= smoothstep(li.color.w, li.dir_inner.w, dot(L, li.dir_inner.xyz));
+            // (the lens itself is seen from outside its beam as well, and lights the air close round it)
+            var beam = smoothstep(li.color.w, li.dir_inner.w, dot(L, li.dir_inner.xyz));
+            if (a1 - a0 > 0.5) {
+                // (passing close by the lamp, in and out of its beam within one piece: a second look, half the angle on)
+                let to2 = dir * clamp(b + h * tan(mix(a0, a1, fract(u + 0.5))), t0, t1) - lp;
+                beam = 0.5 * (beam + smoothstep(li.color.w, li.dir_inner.w, dot(normalize(to2), li.dir_inner.xyz)));
+            }
+            k *= max(beam, 0.06);
         }
-        if (k <= 0.002) { continue; }
-        let b = dot(lp, dir);
-        let h = sqrt(max(dot(lp, lp) - b * b, 0.0) + 0.03);
-        let arc = (atan((t1 - b) / h) - atan((t0 - b) / h)) / h;
         // droplets throw light forwards: a tight halo on a wide faint one
-        let mu = -dot(L, dir);
-        let ph = 0.55 * hg(mu, 0.75) + 0.45 / (4.0 * PI);
-        let c = k * arc * ph;
+        let ph = 0.55 * hg(-dot(L, dir), 0.75) + 0.45 / (4.0 * PI);
+        let c = k * (a1 - a0) / h * ph;
         if (c * max(li.color.r, max(li.color.g, li.color.b)) < 1e-4) { continue; }
         acc += li.color.rgb * (c * lamp_shadow(li, to, dist));
     }
@@ -245,9 +252,12 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
     let phase_fog = 0.5 * hg(mu, 0.86) + 0.35 * hg(mu, 0.3) + 0.15 / (4.0 * PI);
     let sun = G.sun_color.rgb * G.sun_dir.w * PI;
     let sky = sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL + NIGHT_SKY * (0.5 * G.style.y);
+    let glow = fog_glow(dir);
     let sun_path = 45.0 / max(dot(local_up(vec3f(0.0)), L), 0.05);
     let dir_b = dir * body_rot(0u);
     let patchy = air_bank + air_low + air_dust > 1e-5;
+    // (in a thick fog the light goes from droplet to droplet, and more of it finds the eye than comes in one bounce)
+    let many = 1.0 + 1.8 * smoothstep(0.0, 0.004, air_bank);
     var trans = 1.0;
     var scat = vec3f(0.0);
     // steps grow with distance so the near field is well sampled
@@ -271,7 +281,7 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
         var dust = 0.0;
         if (patchy) {
             bank = air_bank * 1.7 * smoothstep(0.30, 0.95, n) * smoothstep(2.0, 30.0, t) * exp(-clamp(h, -20.0, 400.0) * (G.fog.y * 1.6));
-            bank += air_low * smoothstep(0.20, 0.75, n) * exp(-max(h, 0.0) / (2.5 + 5.0 * n)) * smoothstep(2.0, 40.0, t);
+            bank += air_low * smoothstep(0.15, 0.65, n) * exp(-max(h, 0.0) / (2.5 + 5.0 * n)) * smoothstep(2.0, 40.0, t);
             dust = air_dust * (0.35 + 1.3 * n) * exp(-max(h, 0.0) / 120.0);
         }
         let sigma = mist + bank + dust;
@@ -280,15 +290,15 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
             // (the clouds' shadows too: shafts fall through the gaps between them)
             // and the mist between here and the sun, a long way through when it is low
             let vis = shadow_tap(p, t) * cloud_shadow_map_at(p) * exp(-min(sigma, 0.004) * sun_path);
-            let light = (mist * (sun * (phase * vis) + sky * 0.45) + bank * (sun * (phase_fog * vis) + sky * 0.80)
+            let light = (mist * (sun * (phase * vis) + sky * 0.45) + bank * (sun * (phase_fog * vis * 0.7) + glow * (0.92 + 0.16 * n))
                 + dust * vec3f(1.0, 0.80, 0.58) * (sun * (phase * vis) + sky * 0.6)) / sigma;
             scat += trans * (1.0 - step_t) * light;
         }
         if (lamps) {
             // (dimmed on the way by the even fog too, which this march does not count)
             let through = trans * exp(-air_fog * t - 0.5 * sigma * ds);
-            let hold = sigma + (air_fog + air_wet) * mix(1.0, 0.55 + 0.9 * n, select(0.0, 1.0, patchy)) + 0.4 * G.style.y * air_wet;
-            if (through > 0.01) { scat += lamp_air(dir, t0, t1, t) * (hold * through); }
+            let hold = sigma + (air_fog * many + air_wet) * mix(1.0, 0.55 + 0.9 * n, select(0.0, 1.0, patchy)) + 0.4 * G.style.y * air_wet;
+            if (through > 0.01) { scat += lamp_air(dir, t0, t1, noise) * (hold * through); }
         }
         trans *= step_t;
         t0 = t1;

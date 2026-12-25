@@ -391,6 +391,18 @@ fn water_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
     return col * exp(-t * WATER_EXT) + water_glow() * up * (1.0 - exp(-t * 0.13));
 }
 
+// The light of a real fog itself, looked into in the direction `dir`: what apply_fog fades the land into some way off,
+// carried on over the sky. (sky.wgsl for the sky, postfx.wgsl for the banks: one light, or the edges of each would show.)
+fn fog_glow(dir: vec3f) -> vec3f {
+    let low = 1.0 - smoothstep(0.02, 0.35, G.sun_true.y);
+    let hz = sky_radiance(normalize(vec3f(dir.x, clamp(dir.y, 0.045, 0.30), dir.z)));
+    let c = mix(hz, sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL, 0.75 * (0.25 + 0.45 * low));
+    // Light that has been from droplet to droplet has lost the blue of the sky above; overhead, where the fog is
+    // thinnest, it is brightest.
+    let up = smoothstep(0.12, 0.5, dir.y);
+    return mix(c, vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(1.0, 1.0, 1.02), 0.75 * up) * (1.0 + 0.35 * up);
+}
+
 fn apply_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
     if (G.misc.w > 0.0) { return water_fog(col, rel_pos); }
     let dist = length(rel_pos);
