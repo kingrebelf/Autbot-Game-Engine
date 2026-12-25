@@ -111,6 +111,22 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Buildings more than 2 km away keep their rows of windows; only towers did before.
 - Houses stand in a strip of gravel or bare soil instead of rising straight out of the lawn.
 
+### Ground from photographs
+- Rock, scree, soil, sand, wind ripples, cracked mud, desert floor, shingle, moss, turf, leaf litter and snow are drawn
+  from 15 photo scans (all CC0, sources in `assets/scans/SOURCES.json`) instead of generated patterns, at their real
+  size and without visible repeats. The painted cracks, facets and round orange pebbles are gone.
+- Cliffs show beds or upright joints at the size of a cliff, up to the far mountains. Boulders and outcrops are made of
+  the same rock as the ground they lie on.
+- High mountains keep their ribs, clefts and ledges. Before, land far above sea level was drawn as if it were seen from
+  far away, so summits were smooth and stones could hang in the air above them.
+- Snow lies on ledges and in hollows with ragged edges instead of fading in like paint.
+- Red sandstone and its soil weather to buff and grey where it rains, so there are no more orange patches in meadows.
+- Boulders have broken faces, each stone its own, with lichen on top and a soiled foot. They were all one smooth pillow.
+- Rock faces no longer smear into streaks close up. Snow frays at its edges, lies on ledges and slides off steep walls.
+- Beaches have a dark wet strip along the water.
+- Lava fields are black basalt on every kind of rock.
+- Ploughed and sown fields have real soil with clods and furrows; pastures are the grass of the land, with blades.
+
 ### Building fronts that look real up close
 - Walls and roofs of every period and region have surfaces of their own: brick, dressed and rubble stone, plaster, concrete,
   boards, painted wood, tiles, slate, thatch and metal, with joints that cast shade, chips, stains and dust. Colours are
