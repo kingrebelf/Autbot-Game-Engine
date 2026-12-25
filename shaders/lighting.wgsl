@@ -329,7 +329,9 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
         let a = max(rough * rough, 0.02);
         let nov = max(dot(n, v), 1e-3);
         let fr = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
-        c += vec3f(PI * min(d_ggx(max(dot(n, h), 0.0), a) * v_smith(nov, ndl_raw, a) * fr, 8.0) * ndl_raw);
+        // (held back softly: cut off at a value, a headlamp on a wet road was a flat pale cone with hard edges)
+        let hl = d_ggx(max(dot(n, h), 0.0), a) * v_smith(nov, ndl_raw, a) * fr;
+        c += vec3f(PI * hl / (1.0 + hl * (1.0 / 24.0)) * ndl_raw);
     }
     return c * li.color.rgb * att;
 }

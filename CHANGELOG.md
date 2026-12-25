@@ -8,6 +8,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Towers kilometres away keep lit and dark blocks of rooms. Past 1.5 km their windows ran together into one pale glow,
   so a skyline looked lit by day.
 - The light of a town's streets stays low: it no longer reaches the tops of towers and hills far away.
+- Lit windows and lamps on a far bank lie brighter on the water by night, also when the wind ruffles it.
+- The gleam of a headlamp on a wet road falls off softly. It was a flat pale cone with hard edges.
 
 ### Fewer single long frames in a big city
 - Memory that is no longer needed goes back to Windows 4 MB at a time with a pause after each. All of it at once (up to
