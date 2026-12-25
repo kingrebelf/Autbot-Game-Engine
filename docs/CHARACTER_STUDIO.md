@@ -156,6 +156,11 @@ that person the first time it plays (0.2 ms, then 10 to 40 KB in memory):
   stooped, with little arm swing; a heavy one stands and steps wider; everybody's stride, cadence and swing differ by a
   few per cent.
 
+- Standing and walking are our own, since the recordings are of a fighter (crouched, head down, arms out): people stand
+  upright with the weight on one leg, feet a little turned out, arms hanging and fingers curled, no two arms alike; they
+  walk heel first over a straight leg, the hips drop and turn, the arms swing against the legs. Talking, phoning and
+  carrying take the recording's arms on that body.
+
 | Kind | Clips |
 | --- | --- |
 | Standing | `idle`, `idle_look`, `idle_shift`, `idle_fold_arms`, `idle_talk`, `idle_phone`, `idle_rail`, `idle_rail_call`, `idle_no`, `yes`, `idle_lantern`, `idle_torch`, `turn_left`, `turn_right` |
@@ -171,6 +176,27 @@ Clips of the same name in the file are replaced by the library's; other clips st
 
 To look at them without the engine: `CLIPS=walk,run PEOPLE=adult,elder VIEW=90 SHEET=sheet.png cargo test --release
 --bin autbot contact_sheet -- --ignored` draws a contact sheet.
+
+## Life in a face
+
+People near the camera live without being told to (setting `character_life`, on; `character_life_distance`, 25 m). It is
+worked out each frame from who somebody is and the time (src/charlife/), over the clip and before anything set by hand:
+`set_morph_weights`, cutscenes, `set_ik_target` and interactions win.
+
+- **Eyes.** A blink every 2 to 6 seconds (a quarter of a second, one in seven double, often one with a long look aside).
+  The gaze leaps from one thing to the next and is never quite still; the head follows a little later, and only for
+  part of the way. The lids go up and down with the eyes.
+- **What they look at.** Whoever they talk with (a listener nearly always, a speaker looks away to think), the way they
+  walk and the ground some steps on, other people, and the player who comes within 4.5 m or stands in front of them.
+- **Talk.** Two people who face each other within 2.8 m, one of them with a talking clip (`idle_talk`, `sit_talk`),
+  take turns: one moves the mouth, the brows and the head in phrases, the other nods, smiles and listens. Somebody on
+  the phone (`idle_phone`) talks and listens too. An entity named as `entity` or `speaker` of `play_dialogue` speaks
+  while the line lasts, whatever clip it plays.
+- **Body.** Breath in chest and shoulders, deeper and faster after a run; a little sway of the trunk and head.
+- **Mood.** A resting expression of their own from the entity's id, and now and then something that passes over the face.
+
+Expressions, speech and breath reach to half the distance, blinks and looks to all of it; people out of view further
+than 8 m away are left alone. `sim life` in the performance report is what it costs.
 
 ## Numbers
 

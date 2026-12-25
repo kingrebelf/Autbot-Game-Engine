@@ -76,7 +76,7 @@ def main():
         for i, w in enumerate(who):
             at = [x0 + side[0] * (i - (len(who) - 1) / 2) * 1.6, h, z0 + side[1] * (i - (len(who) - 1) / 2) * 1.6]
             prof = dict(WHO.get(w) or json.loads(open(w).read()), detail=kv.get("detail", "standard"))
-            r = call("create_character", dict({k: prof.pop(k) for k in ("preset", "seed") if k in prof}, profile=prof, name=os.path.basename(w).split(".")[0], spawn={"position": at, "animation": kv.get("clip", "idle")}))
+            r = call("create_character", dict({k: prof.pop(k) for k in ("preset", "seed") if k in prof}, profile=prof, name=os.path.basename(w).split(".")[0], spawn={"position": at, "snap_to_ground": False, "animation": kv.get("clip", "idle")}))
             if not r:
                 continue
             e = r["entity"] if isinstance(r["entity"], int) else r["entity"]["id"]

@@ -147,7 +147,8 @@ fn planted_feet_do_not_slide_and_stay_on_the_ground() {
             let go = Quat::from_rotation_y(-s.dir.to_radians()) * Vec3::Z * v;
             let n = 96;
             let dt = d / n as f32;
-            // (`worst` is the frame a foot lands or lifts in; the average is what one sees)
+            // (`worst` is the frame a foot lands or lifts in, when the toe may skim along at walking speed; the average is
+            // what one sees)
             let (mut worst, mut sum, mut low, mut planted) = (0.0f32, 0.0f32, 0.0f32, 0);
             for k in 0..n {
                 let (a, b) = (soles(m, &p, i, k as f32 * dt), soles(m, &p, i, (k + 1) as f32 * dt));
@@ -167,7 +168,7 @@ fn planted_feet_do_not_slide_and_stay_on_the_ground() {
             }
             let mean = sum / planted.max(1) as f32;
             println!("{who:6} {:16} {v:5.2} m/s {d:.2} s: slide {:.1} cm/s, planted {:.0}%, lowest {:.1} mm", s.name, mean * 100.0, planted as f32 / n as f32 / 2.0 * 100.0, low * 1000.0);
-            if low < -0.02 || mean > 0.045 + 0.015 * v || worst > 1.6 || planted == 0 {
+            if low < -0.02 || mean > 0.045 + 0.015 * v || worst > 1.6f32.max(1.15 * v.min(2.0)) || planted == 0 {
                 bad.push(format!("{who} {}: slide {:.1} cm/s ({:.1} at worst), sinks {:.1} cm, planted {planted}", s.name, mean * 100.0, worst * 100.0, low * -100.0));
             }
         }
@@ -232,6 +233,55 @@ fn every_clip_is_there_finite_and_closes() {
         }
         println!("{who}: {} clips, {} KB when all are in use", m.clips.len(), bytes / 1024);
         assert!(bytes < 6_000_000);
+    }
+}
+
+/// Somebody who stands or walks holds the trunk and the head up, lets the arms hang near the body (no two alike) with
+/// curled fingers, stands on nearly straight legs, and lands on the heel.
+#[test]
+fn people_stand_and_walk_upright() {
+    let ix = &lib().ix;
+    for (who, m) in people() {
+        let p = person(m);
+        // (an old back is bent, and carries the head low)
+        let old = if who == "elder" { 26.0 } else { 0.0 };
+        for c in ["idle", "idle_talk", "idle_shift", "walk", "walk_slow", "walk_fast"] {
+            let i = m.clip(c).unwrap();
+            for k in 0..12 {
+                let w = m.skeleton().world(&m.pose(Some(i), m.clips[i].duration * k as f32 / 12.0));
+                let lean = |b: usize| (w[p.nodes[b]].r * Vec3::Y).z.asin().to_degrees();
+                assert!(lean(ix.spine[2]) < 9.0 + old && lean(ix.head).abs() < 9.0 + old, "{who} {c} {k}/12: chest {:.0}, head {:.0} degrees ahead", lean(ix.spine[2]), lean(ix.head));
+                if !c.starts_with("idle") {
+                    continue;
+                }
+                for s in 0..2 {
+                    let at = |b: usize| w[p.nodes[b]].t;
+                    let (thigh, shin) = ((at(ix.calf[s]) - at(ix.thigh[s])).normalize(), (at(ix.foot[s]) - at(ix.calf[s])).normalize());
+                    let bend = thigh.angle_between(shin).to_degrees();
+                    assert!(bend < 24.0 + old * 0.5, "{who} {c} {k}/12: a knee bent by {bend:.0} degrees");
+                }
+            }
+        }
+        // arms at the sides
+        let w = m.skeleton().world(&m.pose(m.clip("idle"), 1.0));
+        let at = |b: usize| w[p.nodes[b]].t;
+        let arms = [0, 1].map(|s| (at(ix.hand[s]) - at(ix.upper[s])).normalize());
+        for (s, a) in arms.iter().enumerate() {
+            let out = a.x * if s == 0 { 1.0 } else { -1.0 };
+            assert!(a.y < -0.9 && out.abs() < 0.3 && a.z.abs() < 0.35, "{who}: arm {s} hangs {a}");
+        }
+        assert!((arms[0].z - arms[1].z).abs() > 1e-3, "{who}: both arms alike");
+        // the fingers are neither flat nor a fist
+        let curl = |s: usize| {
+            let last = ix.fingers[s].iter().find(|f| f.1 == 2 && f.2 == 2).unwrap().0;
+            w[p.nodes[ix.hand[s]]].r.angle_between(w[p.nodes[last]].r).to_degrees()
+        };
+        let c = [curl(0), curl(1)];
+        assert!(c.iter().all(|c| (22.0..110.0).contains(c)) && (c[0] - c[1]).abs() > 0.5, "{who}: fingers curled by {c:?}");
+        // the heel comes down first: just before the left foot is planted its toes point up
+        let i = m.clip("walk").unwrap();
+        let up = (0..48).map(|k| (m.skeleton().world(&m.pose(Some(i), m.clips[i].duration * k as f32 / 48.0))[p.nodes[ix.foot[0]]].r * Vec3::Z).y.asin().to_degrees()).fold((0.0f32, 0.0f32), |a, x| (a.0.max(x), a.1.min(x)));
+        assert!(up.0 > 6.0 && up.1 < -18.0, "{who}: the foot turns from {:.0} to {:.0} degrees in a step", up.1, up.0);
     }
 }
 

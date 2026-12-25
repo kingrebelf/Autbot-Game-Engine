@@ -129,6 +129,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   marks skirts, coats, hems and long hair itself; any glTF names its parts in `data.cloth {materials, pin}`.
   `cloth_state {id?}`, `set_cloth {id, garment?, enabled?, stiffness?, damping?, wind_scale?, reset?}`; settings `cloth`,
   `cloth_budget`, `cloth_distance`. Hair is alpha-tested cards. See [docs/CLOTH_AND_HAIR.md](docs/CLOTH_AND_HAIR.md).
+- **Life in faces:** generated people within 25 m of the camera blink, look at whoever they talk with, at their way and at
+  the player, breathe, have a mood, and move mouth, brows and head while they talk (a talking clip, or the entity named by
+  `play_dialogue`) or listen (src/charlife/). `set_morph_weights`, IK targets and interactions win. Settings
+  `character_life`, `character_life_distance`. See "Life in a face" in [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md).
 - **Animation:** glTF models play their clips: `list_animations {id}`, `play_animation {id, clip, speed?, once?}`,
   `animation_state {id}` (or the entity fields `animation`, `animation_speed`, `animation_once`). Changing clip blends;
   `once` raises `animation_finished`. Scripts: `play_anim`, `play_anim_once`, `stop_anim`, `set_anim_speed`, `get_anim`.

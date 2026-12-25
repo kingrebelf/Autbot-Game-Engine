@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### People who live
+- Generated people near the camera blink, look about, at the way they walk, at whoever they talk with and at the player,
+  breathe, sway a little and have a face of their own. Who talks moves the mouth, brows and head; who listens nods; two
+  who talk take turns, and a line of `play_dialogue` moves its speaker's mouth. Settings `character_life` and
+  `character_life_distance`; see docs/CHARACTER_STUDIO.md.
+- They stand upright with the weight on one leg and their arms hanging, and walk heel first with a swing of the arms and
+  hips. They used to stand and walk crouched like wrestlers.
+- The player's body takes steps of the right length from the first one, also at a slow walk.
+
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
   crystals, twisted, round and tapering towers, braced and stacked ones, slabs, balconied flats, pencil towers and more,
