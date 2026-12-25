@@ -453,6 +453,27 @@ pub(super) fn catches_bus(r: &Resident, places: &[Place], now: f64, pos: P2) -> 
     }
 }
 
+/// Those who have reached the door of a bus are on it. It waits a while for the rest; whoever comes too late, or was
+/// called away, is at the stop again for the next one.
+fn get_on(st: &mut PopState) {
+    let mut on = 0;
+    let (index, residents, places, boarded) = (&st.cache.index, &st.residents, &st.places, &mut st.boarded);
+    st.to_door.retain(|id, stop| {
+        let r = index.get(id).and_then(|i| residents.get(*i));
+        if r.is_some_and(|r| r.trip.is_some() && r.spot.is_none() && r.activity == Activity::Work) {
+            return true;
+        }
+        if r.is_some_and(|r| sim::gone_to_work(r, places)) && bus::stands(*stop) {
+            on += 1;
+        } else {
+            boarded.remove(id);
+        }
+        false
+    });
+    st.bus_riders += on;
+    bus::boarding(st.to_door.values().map(|p| (*p).into()).collect());
+}
+
 /// Pick who gets an entity, give them their walks and stands, and spawn and remove entities to match.
 pub fn choose(e: &mut Engine, now: f64) {
     let Some(net) = e.population.town.net.clone() else { return };
@@ -473,6 +494,7 @@ pub fn choose(e: &mut Engine, now: f64) {
             None => r.spot.is_some_and(|p| d2(p, s.at) < 0.04),
         })
     });
+    get_on(st);
     let part = std::time::Instant::now();
     let mut cands: Vec<(f32, u32, usize)> = std::mem::take(&mut st.cands);
     cands.clear();
@@ -515,7 +537,7 @@ pub fn choose(e: &mut Engine, now: f64) {
         let r = &st.residents[i];
         if let Some(door) = catches_bus(r, &st.places, now, sim::position(r, &st.places, now)).filter(|_| st.boarded.get(&id).is_none_or(|until| *until <= now)) {
             st.boarded.insert(id, now + 1.0);
-            st.bus_riders += 1;
+            st.to_door.extend(r.at.map(|p| (id, st.places[p].front())));
             let r = &mut st.residents[i];
             sim::walk_to(r, &st.places, now, door, true);
             r.spot = None;
@@ -536,7 +558,7 @@ pub fn choose(e: &mut Engine, now: f64) {
             if let (Some(spot), Service::Here(door)) = (r.spot, bus::at(p.front())) {
                 if d2(spot, door.into()) < 22.0 * 22.0 {
                     st.boarded.insert(r.id, now + 1.0);
-                    st.bus_riders += 1;
+                    st.to_door.insert(r.id, p.front());
                     let r = &mut st.residents[i];
                     sim::walk_to(r, &st.places, now, door.into(), false);
                     r.spot = None;

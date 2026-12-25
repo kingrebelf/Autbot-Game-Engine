@@ -292,6 +292,27 @@ plan, with procedural materials in the entity shader, no texture files.
   bins, post boxes, shop stands, barrels, pallets, building site gear and more are added by year, region, wealth and
   what the building beside them is. See [PROPS.md](PROPS.md).
 
+### Skylines and towers
+
+`src/architect/skyline.rs` decides how high a place builds and what its towers look like.
+
+![Downtown of a city of 300,000: brick setbacks, a stone crown, round, stacked and glass towers](images/skyline.jpg)
+
+- **Height.** The tallest building follows the number of people (about 12 storeys for 10,000, 20 for 50,000, 40 for
+  300,000, 60 for a million, 82 for 3 million), times the region's `height_factor` (`rules/architect/regions.json`: western
+  Europe 0.6, East Asia 1.25), wealth and year. A few towers come near it; the rest step down with the distance from the
+  middle. In a city the people of all districts count.
+- **By hand.** `plan_city {skyline: "supertall"}` (or `none`, `low`, `medium`, `high`), the same as words in `describe`
+  ("a low rise city", "a city of skyscrapers"), or numbers: `rules: {skyline: {tallest_floors: 60, towers: 0.5, spread: 1}}`.
+  `designs: {deco: 4, crystal: 0}` there makes a design more common or leaves it out (1 is usual).
+- **Designs.** 21 of them, each with the years it was built in, the heights it suits and whether it holds flats or offices:
+  international, deco, bundled_tubes, crystal, twisted, cylinder, octagon, postmodern, diagrid, stacked, wedge, blades,
+  concrete_grid, sky_gardens, ribbon, sail, point_block, waves, brick_slab, pencil and chicago. A tower avoids the designs of the
+  towers around it. `data.kit` of the entity holds its number (`design`) and year (`built`) among the `params`.
+- **Drawing.** `src/architect/kit_towers.rs` draws the shape; the wall is one surface per side in the material `M_FACADE`,
+  whose shader (`facade` in `shaders/entity.wgsl`) works out frames, panels, glass and rooms. Beyond
+  `cluster_m` (2 km, see `city_lod`) the merged blocks keep each tower's shape and the same wall.
+
 Kit buildings are unit meshes scaled to the building's box, so colliders, navigation and mass read the entity's scale
 as before. Each kit entity keeps its recipe in `data.kit`; a saved scene rebuilds the meshes from it when it loads.
 Interiors (`plan_building`) are drawn as floors, walls with door and window openings, stairs tread by tread,
@@ -386,7 +407,7 @@ Built settlements and cities change what they show with the player's distance (`
 
 | Distance | Tier | What is drawn |
 |---|---|---|
-| beyond `cluster_m` (2000 m) | cluster | each 200 m block of a plan is one merged proxy mesh, a body with its roof per building in its colours; the block's buildings and street props are hidden. Begins sooner where [world streaming](WORLD_STREAMING.md) puts buildings away before that, so a town keeps its skyline; streets are never put away |
+| beyond `cluster_m` (2000 m) | cluster | each 200 m block of a plan is one merged proxy mesh, a body with its roof per building in its colours, a tower with its own shape and windows; the block's buildings and street props are hidden. Begins sooner where [world streaming](WORLD_STREAMING.md) puts buildings away before that, so a town keeps its skyline; streets are never put away |
 | `facade_m`..`cluster_m` (500 to 2000 m) | exterior | the building-kit meshes as built |
 | `near_m`..`facade_m` (100 to 500 m) | facade | the same meshes; at this range the kit's glass shows the rooms behind it (interior mapping: walls, floor, ceiling, furniture, curtains, varied per window, some lamps on after dark) |
 | within `near_m` (100 m) of a door | near | the building's furnished interior (floors, walls with doors and windows, stairs, railings, furniture, lights) is spawned inside its shell, nearest buildings first, at most `max_interiors` (3) at once |

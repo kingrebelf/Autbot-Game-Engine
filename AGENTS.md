@@ -283,6 +283,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   whole place: site, roads over the land, walls, civic buildings and landmarks sized to the population, homes by wealth,
   wells, lights, bus stops, fields. Knobs (`era`, `region`, `wealth`, `settlement`, `population`, `seed`) win over the
   words; `rules` overrides any rule field. Every plan is validated and anything that breaks a rule is dropped.
+- **Skyline:** how high a place builds follows from its people, region, wealth and year; `skyline: "none"|"low"|"medium"|"high"|"supertall"`
+  in `plan_settlement` and `plan_city` sets it (or `rules: {skyline: {tallest_floors: 60, designs: {deco: 4, crystal: 0}}}`).
 - `plan_building {building, build: true}` plans one interior to the era's codes (doors, stairs with landings and
   railings, washrooms, light, furniture clearances). `plan_road {to: [x, z]}` routes one road over the land.
 - **Public buildings** (police_station, fire_station, hospital, clinic, school, library, courthouse, town_hall, post_office,

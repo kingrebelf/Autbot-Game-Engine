@@ -60,6 +60,7 @@ const M_GRASS: u32 = 56u;
 const M_CROP: u32 = 57u;
 const M_HEDGE: u32 = 58u;
 const M_MARK: u32 = 64u; // road paint (src/roadnet/draw.rs)
+const M_FACADE: u32 = 67u; // a tower's wall, windows and all (src/architect/kit_towers.rs)
 const M_HIGHWAY: u32 = 66u; // paved highway (src/architect/highways/draw.rs)
 
 fn is_decal(m: u32) -> bool {
@@ -176,7 +177,7 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
     let cof = mat3x3f(cross(m3[1], m3[2]), cross(m3[2], m3[0]), cross(m3[0], m3[1]));
     o.normal = normalize(cof * v.normal.xyz);
     o.tint = v.color.a;
-    o.color = select(v.color.rgb * e.color.rgb, mix(v.color.rgb, v.color.rgb * e.color.rgb, v.color.a), m >= 32u);
+    o.color = select(v.color.rgb * e.color.rgb, mix(v.color.rgb, v.color.rgb * e.color.rgb, select(v.color.a, 0.0, m == M_FACADE)), m >= 32u);
     o.ent = ii;
     o.uv = v.uv;
     o.flags = v.flags;
@@ -701,21 +702,35 @@ fn thatch(uv: vec2f, base: vec3f, fw: f32) -> Mt {
 fn metal(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     var h = 0.0;
     var ao = 1.0;
+    let smooth_ = (layer & 2u) != 0u; // cladding panels and trim of tall buildings: no seams
     if ((layer & 1u) == 1u) {
         let s = sin(uv.x / 0.076 * 6.2832);
         h = s * 0.009 * (1.0 - smoothstep(0.02, 0.05, fw));
         ao = 0.8 + 0.2 * (s * 0.5 + 0.5);
-    } else {
+    } else if (!smooth_) {
         let f = fract(uv.x / 0.5) * 0.5;
         let d = min(f, 0.5 - f);
         h = (1.0 - smoothstep(0.0, 0.02, d)) * 0.02;
     }
     let n = fbm_aa(uv * 3.0, 4u, 161u, 3.0, fw);
     var b = base * (0.9 + 0.12 * n);
-    // a little rust and grime
-    b = mix(b, vec3f(0.35, 0.2, 0.12), smoothstep(0.6, 0.9, vn(uv * vec2f(4.0, 0.7), 162u) * 0.5 + 0.5) * 0.3);
-    var o = mt(b, h, 0.45);
-    o.f0 = 0.35;
+    if (smooth_) {
+        // sheets of 1.5 by 3 m, none quite like the next, with dark joints between them
+        let c = uv / vec2f(1.5, 3.0);
+        let e = (0.5 - abs(fract(c) - 0.5)) * vec2f(1.5, 3.0);
+        let wide = max(fw, 0.012);
+        let joint = (1.0 - smoothstep(0.0, wide * 1.5, min(e.x, e.y))) * min(0.03 / wide, 1.0);
+        b *= (1.0 - 0.6 * joint) * (1.0 + 0.14 * (hashf(i32(floor(c.x)), i32(floor(c.y)), 163u) - 0.5) * (1.0 - smoothstep(0.5, 2.0, fw)));
+    }
+    // rust runs down corrugated iron; coated sheets and panels only gather a little grime
+    let run = smoothstep(0.6, 0.9, vn(uv * vec2f(4.0, 0.7), 162u) * 0.5 + 0.5);
+    if ((layer & 1u) == 1u) {
+        b = mix(b, vec3f(0.35, 0.2, 0.12), run * 0.3);
+    } else {
+        b *= 1.0 - 0.1 * run;
+    }
+    var o = mt(b, h, select(0.45, 0.6, smooth_));
+    o.f0 = select(0.35, 0.16, smooth_);
     o.ao = ao;
     return o;
 }
@@ -1470,6 +1485,278 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
     return inner * i.color * (1.0 - F);
 }
 
+// ------------------------------------------------------------------ towers
+
+// A tower's wall (kit.rs M_FACADE): one quad holds the windows of a whole face, so everything a window is made of is
+// worked out here: a frame of solid parts, glass set back behind it (the reveals and their shadows by looking into the
+// opening along the ray and towards the sun), panels under the windows, thin mullions, and the rooms behind.
+// Lines are filtered by how much of them a pixel covers, so a wall fades to its average far away without shimmering.
+struct Facade { alb: vec3f, rough: f32, f0: f32, ao: f32, sun: f32, n: vec3f, emit: vec3f };
+
+// Share of the pixel [x - f/2, x + f/2] that lies in [a, b].
+fn part_in(x: f32, a: f32, b: f32, f: f32) -> f32 {
+    return clamp((min(x + f * 0.5, b) - max(x - f * 0.5, a)) / f, 0.0, 1.0);
+}
+
+// The same for [a, b] repeated every `per` (0 <= a < b <= per).
+fn part_every(x: f32, a: f32, b: f32, per: f32, f_in: f32) -> f32 {
+    let f = max(f_in, 1e-4);
+    let mean = (b - a) / per;
+    if (f > per * 1.5) { return mean; }
+    let q = x - floor(x / per) * per;
+    let c = part_in(q, a, b, f) + part_in(q - per, a, b, f) + part_in(q + per, a, b, f);
+    return mix(min(c, 1.0), mean, smoothstep(per * 0.7, per * 1.5, f));
+}
+
+// The room behind a window: `o` where the ray enters (metres: across, over the floor), `d` its way (across, up, in).
+fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, amb: vec3f, fw: f32, night: f32) -> vec3f {
+    let d = vec3f(d_in.xy, max(d_in.z, 0.02));
+    let deep = select(9.0, 5.5, homes);
+    let r = hash2(i32(cell.x), i32(cell.y), 271u);
+    let r0 = f32(r & 255u) / 255.0;
+    let r1 = f32((r >> 8u) & 255u) / 255.0;
+    let r2 = f32((r >> 16u) & 255u) / 255.0;
+    // offices: whole stretches of a floor share their lights; homes: each its own
+    let zone = select(vec2f(floor(cell.x / 6.0), cell.y), cell, homes);
+    let on = step(select(0.5, 0.52, homes), hashf(i32(zone.x), i32(zone.y), 272u)) * select(step(0.12, r2), 1.0, homes);
+    let warm = select(mix(vec3f(1.0, 0.86, 0.66), vec3f(0.86, 0.94, 1.0), step(0.6, hashf(i32(zone.x), i32(zone.y), 273u))), mix(vec3f(1.0, 0.68, 0.38), vec3f(1.0, 0.82, 0.58), r1), homes);
+    let lamp = warm * on * mix(select(0.22, 0.0, homes), select(1.5, 1.2, homes), night);
+    let ceil_h = h - 0.35;
+    let tx = select(-o.x / d.x, (w - o.x) / d.x, d.x > 0.0);
+    let ty = select(-o.y / d.y, (ceil_h - o.y) / d.y, d.y > 0.0);
+    let tz = deep / d.z;
+    // (side walls only between homes and in some of the offices)
+    let walled = homes || r1 > 0.72;
+    let t = min(select(1e6, abs(tx), walled), min(abs(ty), tz));
+    let p = vec3f(o, 0.0) + d * t;
+    let into = clamp(p.z / deep, 0.0, 1.0);
+    var c = mix(vec3f(0.66, 0.64, 0.6), vec3f(0.55, 0.58, 0.62), r1);
+    var glow = 0.0;
+    if (t == abs(ty)) {
+        if (d.y > 0.0) {
+            c = vec3f(0.78);
+            // rows of light panels in the ceiling
+            let g = part_every(p.x, 0.9, 1.5, 3.0, fw * 3.0) * part_every(p.z, 0.8, 2.0, 2.6, fw * 3.0);
+            glow = select(g * 5.0, 0.0, homes);
+        } else {
+            c = select(vec3f(0.2, 0.21, 0.23), vec3f(0.32, 0.22, 0.14), homes);
+            // desks and beds as dark blocks near the glass
+            c *= 1.0 - 0.5 * part_every(p.x + r0 * 3.0, 0.3, 1.9, 2.8, fw * 3.0) * part_every(p.z, 0.9, 2.0, 2.9, fw * 3.0);
+        }
+    } else if (t == tz && p.y < 1.4 && fract(r0 * 7.0 + p.x * 0.31) < 0.45) {
+        c *= 0.4;
+    }
+    var o_c = c * (amb * (1.0 - 0.85 * smoothstep(0.0, 0.7, into)) + lamp * (0.55 + 0.45 * smoothstep(ceil_h, 0.0, p.y)) * 0.55) + lamp * glow;
+    // blinds let down to some height, or curtains at the sides
+    let drop = select(0.0, h * (0.12 + 0.7 * r0), r2 > select(0.62, 0.8, homes));
+    var cover = part_in(o.y, h - drop, h, max(fw, 0.01));
+    if (homes && r1 > 0.45) {
+        cover = max(cover, 1.0 - part_in(o.x, w * (0.1 + 0.16 * r0), w * (0.92 - 0.14 * r2), max(fw, 0.01)));
+    }
+    let cloth = select(vec3f(0.72, 0.71, 0.68), mix(vec3f(0.8, 0.77, 0.7), vec3f(0.42, 0.4, 0.44), step(0.7, r0)), homes) * (0.93 + 0.07 * part_every(select(o.y, o.x, homes), 0.0, 0.03, 0.06, fw));
+    return mix(o_c, cloth * (amb * 1.1 + lamp * 0.35), cover);
+}
+
+fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) -> Facade {
+    var o: Facade;
+    let pat = layer & 15u;
+    let kind = (layer >> 4u) & 7u;
+    let under = (layer >> 7u) & 7u;
+    var bays = array<f32, 4>(1.5, 3.0, 4.5, 6.0);
+    let bw = bays[(layer >> 10u) & 3u];
+    let fh = max(i.tint * 8.0, 2.4);
+    let wall = i.color;
+    // metres along the wall and up it; a pixel's size in both
+    let q = vec2f(i.uv.x * bw, (i.uv.y - 64.0) * fh);
+    let f = max(px * vec2f(bw, fh), vec2f(1e-4));
+    let fm = max(f.x, f.y);
+    let dist = length(i.rel);
+    let rd = i.rel / max(dist, 1e-4);
+    let T = normalize(T_in - n * dot(T_in, n));
+    let B = normalize(B_in - n * dot(B_in, n) - T * dot(B_in, T));
+    let vd = vec3f(dot(rd, T), dot(rd, B), max(-dot(rd, n), 0.0));
+    let L = G.sun_dir.xyz;
+    let sd = vec3f(dot(L, T), dot(L, B), dot(L, n));
+
+    // the pattern: a cell (cw x ch) with an opening [x0, x1] x [y0, y1] set back by `deep`; in it a panel up to `sp`
+    // over the floor, and `subs` panes side by side
+    var cw = bw;
+    var ch = fh;
+    var x0 = 0.04;
+    var x1 = 0.04; // (margins)
+    var y0 = 0.05;
+    var y1 = 0.05;
+    var deep = 0.1;
+    var sp = 0.0;
+    var subs = 1.0;
+    var stone = 0.55; // roughness of the solid parts
+    var homes = false;
+    switch pat {
+        case 0u: { sp = 0.27 * fh; subs = max(round(bw / 1.5), 1.0); deep = 0.09; stone = 0.38; }
+        case 1u: { x0 = 0.0; x1 = 0.0; y0 = 0.27 * fh; y1 = 0.13 * fh; deep = 0.22; subs = max(round(bw / 1.5), 1.0); stone = 0.6; }
+        case 2u: { x0 = 0.13 * bw; x1 = x0; y0 = 0.0; y1 = 0.0; deep = 0.38; sp = 0.3 * fh; subs = 2.0; stone = 0.7; }
+        case 3u: { x0 = 0.21 * bw; x1 = x0; y0 = 0.27 * fh; y1 = 0.17 * fh; deep = 0.24; subs = 2.0; stone = 0.8; }
+        case 4u: { cw = bw * 0.5; x0 = 0.03; x1 = 0.03; deep = 0.07; stone = 0.42; }
+        case 5u: { ch = fh * 2.0; x0 = 0.3; x1 = 0.3; y0 = 0.32; y1 = 0.32; deep = 0.5; subs = 2.0; stone = 0.5; }
+        case 6u: { x0 = 0.012; x1 = 0.012; y0 = 0.012; y1 = 0.012; deep = 0.015; subs = max(round(bw / 1.5), 1.0); stone = 0.3; }
+        case 7u: { x0 = 0.0; x1 = 0.0; ch = fh / 5.0; y0 = 0.0; y1 = 0.07; deep = 0.4; stone = 0.4; }
+        case 8u: { x0 = 0.15 * bw; x1 = x0; y0 = 0.17 * fh; y1 = 0.12 * fh; deep = 0.75; subs = 2.0; stone = 0.85; }
+        case 9u: { x0 = 0.0; x1 = 0.0; ch = 0.3; y0 = 0.0; y1 = 0.09; deep = 0.2; stone = 0.45; }
+        case 10u: { x0 = 0.05; x1 = 0.05; y0 = 0.16; y1 = 0.16; deep = 0.16; subs = 2.0; stone = 0.65; homes = true; }
+        default: { x0 = 0.19 * bw; x1 = x0; y0 = 0.0; y1 = 0.04; sp = 0.31 * fh; deep = 0.32; subs = 2.0; stone = 0.8; }
+    }
+    if (i.ao < 0.5) { deep = max(deep, 0.3); }
+    let ax = x0;
+    let bx_ = cw - x1;
+    let ay = y0;
+    let by = ch - y1;
+
+    // the ray goes on to the back of the opening: beyond its edge it has met the reveal
+    let near = 1.0 - smoothstep(0.35, 1.0, fm / max(deep, 0.02) * 0.5);
+    let slip = clamp(vd.xy / max(vd.z, 0.12), vec2f(-4.0), vec2f(4.0)) * deep * near;
+    let open_x = select(part_every(q.x, ax, bx_, cw, f.x), 1.0, x0 + x1 == 0.0);
+    let open_y = select(part_every(q.y, ay, by, ch, f.y), 1.0, y0 + y1 == 0.0);
+    let open = open_x * open_y;
+    let g = q + slip;
+    // (whether it is still the same opening: within its cell)
+    let cell0 = floor(q / vec2f(cw, ch));
+    let l = g - cell0 * vec2f(cw, ch);
+    var seen = 1.0;
+    if (near > 0.0) {
+        let ix = select(part_in(l.x, ax, bx_, max(f.x, 0.004)), 1.0, x0 + x1 == 0.0);
+        let iy = select(part_in(l.y, ay, by, max(f.y, 0.004)), 1.0, y0 + y1 == 0.0);
+        seen = mix(1.0, ix * iy, near);
+    }
+    // the sun on the back: the way to it crosses the opening, or the solid parts shade it
+    var sunlit = 1.0;
+    if (sd.z > 0.02) {
+        let shift = clamp(sd.xy / max(sd.z, 0.08), vec2f(-6.0), vec2f(6.0)) * deep;
+        let c = l + shift;
+        let soft = vec2f(0.03) + f;
+        let ix = select(part_in(c.x, ax, bx_, soft.x), 1.0, x0 + x1 == 0.0);
+        let iy = select(part_in(c.y, ay, by, soft.y), 1.0, y0 + y1 == 0.0);
+        // (far away: the share of the opening that the shade takes)
+        let share = clamp(1.0 - abs(shift.x) / max(bx_ - ax, 0.1) * step(1e-4, x0 + x1), 0.0, 1.0) * clamp(1.0 - abs(shift.y) / max(by - ay, 0.1) * step(1e-4, y0 + y1), 0.0, 1.0);
+        sunlit = mix(share, ix * iy, 1.0 - smoothstep(0.3, 0.9, fm / min(cw, ch) * 1.5));
+    }
+
+    // ---- the pane: its number, and the storey it belongs to
+    let floor_n = floor(g.y / fh);
+    let fy = g.y - floor_n * fh;
+    let pane_w = cw / subs;
+    let pane = vec2f(floor(g.x / pane_w), floor_n);
+    let room_w = max(pane_w * select(1.0, 2.0, pane_w < 2.0), 2.4);
+    let hp = hash2(i32(pane.x), i32(pane.y), 274u);
+    let h0 = f32(hp & 255u) / 255.0;
+    let h1_ = f32((hp >> 8u) & 255u) / 255.0;
+    let h2_ = f32((hp >> 16u) & 255u) / 255.0;
+    // from cells of a pixel's size on, what differs from pane to pane averages out
+    let each = 1.0 - smoothstep(0.35, 0.9, max(f.x / pane_w, f.y / fh));
+
+    // panels: under the windows, or whole panes of some patterns
+    var panel = 0.0;
+    if (sp > 0.0) { panel = part_every(g.y, 0.0, sp, fh, f.y); }
+    if (pat == 4u) { panel = mix(0.42, step(h0, 0.42), each); }
+    if (pat == 5u) { panel = part_every(g.y - fh + 0.25, 0.0, 0.5, ch, f.y); }
+    if (pat == 7u) { panel = part_every(g.y, 0.0, 0.2 * fh, fh, f.y); }
+    if (pat == 10u) { panel = mix(0.3, step(hashf(i32(pane.x), i32(floor(pane.y / 3.0)), 278u), 0.3), each); } // (the same for three storeys)
+    if (pat == 9u) { panel = 1.0; }
+    var pcol = wall;
+    var prough = stone;
+    var pf0 = 0.04;
+    switch under {
+        case 0u: { pcol = vec3f(0.02, 0.028, 0.034); prough = 0.12; pf0 = 0.07; }
+        case 1u: { pcol = vec3f(0.018, 0.018, 0.02); prough = 0.25; pf0 = 0.05; }
+        case 2u: { pcol = vec3f(0.2, 0.21, 0.22); prough = 0.4; pf0 = 0.08; }
+        case 3u: { pcol = vec3f(0.62, 0.62, 0.6); prough = 0.35; pf0 = 0.05; }
+        case 4u: { pcol = vec3f(0.13, 0.085, 0.05); prough = 0.38; pf0 = 0.14; }
+        case 5u: { pcol = vec3f(0.06, 0.12, 0.19); prough = 0.25; pf0 = 0.06; }
+        case 6u: { pcol = vec3f(0.07, 0.14, 0.11); prough = 0.25; pf0 = 0.06; }
+        default: { pcol = wall * 0.86; }
+    }
+    if (pat == 9u) { pcol = wall * 0.12; }
+    pcol *= 1.0 + (h1_ - 0.5) * 0.14 * each;
+    // cast ornament on the panels of the old towers: an upright groove or three
+    if (pat == 11u || pat == 2u) {
+        let gx = g.x - floor(g.x / cw) * cw;
+        pcol *= 1.0 - 0.45 * part_every(gx, 0.0, 0.05, 0.3, f.x) * part_in(fy, sp * 0.18, sp * 0.82, max(f.y, 0.01));
+    }
+
+    // mullions between the panes, a transom in tall ones
+    var bars = 0.0;
+    let bar_w = select(0.05, 0.022, pat == 6u);
+    if (subs > 1.0 || pat == 1u || pat == 7u) { bars = part_every(g.x + bar_w * 0.5, 0.0, bar_w, pane_w, f.x); }
+    if (pat == 3u || pat == 11u || pat == 8u) { bars = max(bars, part_every(g.y - 0.62 * fh, 0.0, 0.05, fh, f.y)); }
+    if (homes || pat == 5u) { bars = max(bars, part_every(g.y - 1.05, 0.0, 0.04, fh, f.y)); }
+    if (pat == 7u) { bars = max(bars, part_every(g.x, 0.0, 0.04, 1.5, f.x)); }
+
+    // ---- the glass
+    var tr = vec3f(0.62, 0.66, 0.65);
+    var gf0 = 0.07;
+    var galb = vec3f(0.004);
+    switch kind {
+        case 1u: { tr = vec3f(0.24, 0.38, 0.5); gf0 = 0.17; galb = vec3f(0.004, 0.012, 0.024); }
+        case 2u: { tr = vec3f(0.27, 0.42, 0.36); gf0 = 0.12; galb = vec3f(0.004, 0.018, 0.013); }
+        case 3u: { tr = vec3f(0.36, 0.24, 0.14); gf0 = 0.12; galb = vec3f(0.026, 0.014, 0.006); }
+        case 4u: { tr = vec3f(0.2, 0.22, 0.24); gf0 = 0.4; galb = vec3f(0.012); }
+        case 5u: { tr = vec3f(0.09, 0.095, 0.1); gf0 = 0.07; galb = vec3f(0.002); }
+        case 6u: { tr = vec3f(0.3, 0.2, 0.07); gf0 = 0.26; galb = vec3f(0.14, 0.085, 0.022); }
+        case 7u: { tr = vec3f(0.78, 0.82, 0.81); gf0 = 0.05; }
+        default: {}
+    }
+    let F = gf0 + (1.0 - gf0) * pow(1.0 - vd.z, 5.0);
+    let day = clamp(G.sun_dir.w * max(G.sun_dir.y + 0.1, 0.0) * 3.0, 0.0, 1.0);
+    let night = max(1.0 - smoothstep(0.0, 0.25, day), after_dark());
+    let amb = sky_ambient(n) * 0.35;
+    // far away the rooms are their average: dim by day, some lit by night
+    let lit_mean = select(vec3f(0.92, 0.86, 0.74) * 0.46, vec3f(1.0, 0.74, 0.46) * 0.42, homes);
+    var inner = vec3f(0.5) * amb * 0.42 + lit_mean * mix(select(0.05, 0.0, homes), 0.42, night);
+    let rfade = 1.0 - smoothstep(0.3, 0.8, max(f.x / room_w, f.y / fh));
+    if (rfade > 0.0 && i.ao >= 0.5) {
+        let rc = vec2f(floor(g.x / room_w), floor_n);
+        let r = tower_room(rc, vec2f(g.x - rc.x * room_w, fy), vd, room_w, fh, homes, amb, fm, night);
+        inner = mix(inner, r, rfade);
+    }
+    var glass = 1.0 - max(panel, bars * (1.0 - panel));
+    if (pat == 9u) { glass = 0.0; }
+    if (i.ao < 0.5) { inner = vec3f(0.0); gf0 = 0.0; galb = vec3f(0.004); tr = vec3f(0.0); }
+    // each pane sits a hair out of true, so what it mirrors breaks at its edges; old ones bulge a little too
+    var nn = n;
+    let still = each * (1.0 - smoothstep(500.0, 1500.0, dist) * 0.5);
+    let tilt = select(0.007, 0.0035, pat == 6u);
+    let bulge = (vec2f(fract(g.x / pane_w), fract(g.y / fh)) - 0.5) * 0.006;
+    nn = normalize(n + (T * ((h1_ - 0.5) * tilt + bulge.x) + B * ((h2_ - 0.5) * tilt + bulge.y)) * still * glass * open);
+
+    // ---- the solid parts: stone or metal in its joints, streaked by the rain
+    var solid = wall;
+    let grain = fbm_aa(q * 1.3, 3u, 275u, 1.3, fm) * 0.5;
+    let streak = vn(vec2f(q.x * 2.2, q.y * 0.07), 276u);
+    let rough_stone = smoothstep(0.5, 0.75, stone);
+    solid *= 1.0 + (grain * 0.12 + streak * 0.07) * rough_stone + (h1(vec2f(floor(q.x / cw + 0.5), floor(q.y / fh)), 277u) - 0.5) * 0.06 * each;
+    let jt = part_every(q.y, 0.0, 0.015, select(fh, 0.6, rough_stone > 0.5), f.y);
+    let ju = select(part_every(q.x - ax * 0.5, 0.0, 0.015, cw, f.x), part_every(q.x + 0.45 * floor(q.y / 0.6 + 0.01), 0.0, 0.015, 0.9, f.x), rough_stone > 0.5 && pat != 11u && pat != 2u);
+    solid *= 1.0 - 0.4 * max(jt, ju) * select(1.0, 0.7, rough_stone > 0.5);
+
+    // ---- put together: solid front | reveal | panel, bars or glass at the back
+    let back_glass = glass * seen;
+    let bars_c = select(wall * 0.55, vec3f(0.05, 0.05, 0.055), pat == 3u || pat == 11u || pat == 2u || pat == 8u || homes);
+    var back = mix(mix(bars_c, pcol, clamp(panel, 0.0, 1.0)), galb, glass);
+    if (pat == 9u) { back = pcol; }
+    // the reveal: the side of the solid parts, darker under the head than on the sill
+    let side = mix(0.5, 0.95, clamp(0.5 - slip.y / max(deep, 0.01) * 0.5, 0.0, 1.0));
+    back = mix(solid * side, back, seen);
+    o.alb = mix(solid, back, open);
+    let gl = back_glass * open;
+    let rough_solid = mix(stone, prough, panel * open * seen);
+    o.rough = mix(rough_solid, 0.045, smoothstep(0.15, 0.75, gl));
+    o.f0 = mix(mix(select(0.045, 0.2, stone < 0.45), pf0, panel * open), gf0, gl);
+    o.ao = mix(1.0, mix(0.55, 0.85, clamp(0.1 / max(deep, 0.02), 0.0, 1.0)), open * (1.0 - gl * 0.6));
+    o.sun = mix(1.0, sunlit, open);
+    o.n = nn;
+    o.emit = inner * tr * (1.0 - F) * gl;
+    return o;
+}
+
 // ------------------------------------------------------------------ fragment
 
 // Textured PBR materials (material 63): shaders/pbr.wgsl replaces this stub where the GPU has texture arrays.
@@ -1513,7 +1800,7 @@ fn shade(i: VOut) -> vec4f {
     let duy = dpdy(uv);
     let mid = i.flags & 255u;
     var layer = (i.flags >> 20u) & 255u;
-    if (mid == M_ASPHALT || mid == M_HIGHWAY) { layer |= ((i.flags >> 16u) & 15u) << 8u; }
+    if (mid == M_ASPHALT || mid == M_HIGHWAY || mid == M_FACADE) { layer |= ((i.flags >> 16u) & 15u) << 8u; }
     // how curved the surface is (1/m), for skin: the turn of the normal over the distance between pixels. Capped at
     // an ear's 35/m: the screen derivatives are constant over a triangle, and on a long triangle whose corners'
     // normals differ (a simplified neck, the throat under the chin) they read 100/m and more, which wrapped the
@@ -1706,6 +1993,25 @@ fn shade(i: VOut) -> vec4f {
             T = (r1 * dux.x + r2 * duy.x) / det;
         }
         add = glass_room(i, n, fw, layer, normalize(T + n * 1e-6));
+    } else if (mid == M_FACADE) {
+        // which ways u and v run on the wall
+        let r1 = cross(dpy, n);
+        let r2 = cross(n, dpx);
+        let det = dot(dpx, r1);
+        var T = cross(vec3f(0.0, 1.0, 0.0), n);
+        var B = vec3f(0.0, 1.0, 0.0);
+        if (abs(det) > 1e-14) {
+            T = (r1 * dux.x + r2 * duy.x) / det;
+            B = (r1 * dux.y + r2 * duy.y) / det;
+        }
+        let m = facade(i, n, layer, normalize(T + n * 1e-6), normalize(B + n * 1e-6), px);
+        s.albedo = clamp(m.alb, vec3f(0.0), vec3f(1.0));
+        s.n = m.n;
+        s.rough = m.rough;
+        s.f0 = m.f0;
+        s.ao = m.ao;
+        s.sun_occ = m.sun;
+        add = m.emit;
     } else {
         // bump: the world-space gradient of the material height from its screen derivatives
         let r1 = cross(dpy, n);

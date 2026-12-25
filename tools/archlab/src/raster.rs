@@ -11,8 +11,8 @@ impl Scene {
         let vs: Vec<_> = m.vertices.iter().map(|v| {
             let nv = v.normal; let f = |k: u32| ((nv >> k) & 255) as u8 as i8 as f32 / 127.0;
             let c = v.color; let g = |k: u32| ((c >> k) & 255) as f32 / 255.0;
-            let col = Vec3::new(g(0), g(8), g(16)); let a = g(24);
-            (pos + rot * (Vec3::from(v.pos) * scale), (rot * (Vec3::new(f(0), f(8), f(16)) / scale.max(Vec3::splat(1e-4)))).normalize_or(Vec3::Y), v.uv, col * Vec3::ONE.lerp(tint, a), ((v.flags >> 8) & 255) as f32 / 255.0, v.flags & 255, ((v.flags >> 20) & 255) | if v.flags & 255 == 65 { ((v.flags >> 16) & 15) << 8 } else { 0 })
+            let col = Vec3::new(g(0), g(8), g(16)); let a = if v.flags & 255 == 67 { 0.0 } else { g(24) };
+            (pos + rot * (Vec3::from(v.pos) * scale), (rot * (Vec3::new(f(0), f(8), f(16)) / scale.max(Vec3::splat(1e-4)))).normalize_or(Vec3::Y), v.uv, col * Vec3::ONE.lerp(tint, a), ((v.flags >> 8) & 255) as f32 / 255.0, v.flags & 255, ((v.flags >> 20) & 255) | if matches!(v.flags & 255, 65 | 67) { ((v.flags >> 16) & 15) << 8 } else { 0 })
         }).collect();
         for t in m.indices.chunks(3) {
             let (a, b, c) = (&vs[t[0] as usize], &vs[t[1] as usize], &vs[t[2] as usize]);
@@ -64,6 +64,13 @@ fn surface(mat: u32, layer: u32, uv: [f32; 2], c: Vec3, fw: f32) -> Vec3 {
         51 => Vec3::new(0.02, 0.03, 0.08) * (1.0 + line(u, 1.0, 0.04) * 4.0),
         57 => Vec3::new(0.12, 0.17, 0.05) * (0.7 + 0.6 * line(v, 0.9, 0.4)),
         58 => c * (0.6 + 0.8 * h((u / 0.06).floor(), (v / 0.06).floor())),
+        // towers' walls: windows of the pattern (layer: pattern 4 bits, glass 3, panel 3)
+        67 => { let (pat, glass, under) = (layer & 15, (layer >> 4) & 7, (layer >> 7) & 7);
+            let (fx, fy) = (u.rem_euclid(1.0), v.rem_euclid(1.0));
+            let (x, y0, y1, sp) = match pat { 0 => (0.03, 0.02, 0.98, 0.27), 1 => (0.0, 0.27, 0.87, 0.0), 2 => (0.13, 0.0, 1.0, 0.3), 3 => (0.21, 0.27, 0.83, 0.0), 4 => (0.02, 0.02, 0.98, 0.0), 5 => (0.09, if v.rem_euclid(2.0) < 1.0 { 0.1 } else { 0.0 }, if v.rem_euclid(2.0) < 1.0 { 1.0 } else { 0.9 }, 0.0), 6 => (0.01, 0.01, 0.99, 0.0), 7 => (0.0, 0.0, 1.0, 0.0), 8 => (0.15, 0.17, 0.88, 0.0), 9 => (0.5, 0.0, 0.0, 0.0), 10 => (0.02, 0.05, 0.95, 0.0), _ => (0.19, 0.0, 0.99, 0.31) };
+            let gl = [Vec3::new(0.1, 0.12, 0.13), Vec3::new(0.05, 0.13, 0.22), Vec3::new(0.05, 0.16, 0.13), Vec3::new(0.14, 0.08, 0.04), Vec3::new(0.28, 0.32, 0.36), Vec3::splat(0.02), Vec3::new(0.35, 0.22, 0.06), Vec3::new(0.18, 0.2, 0.2)][glass as usize] * (0.8 + 0.5 * h(u.floor(), v.floor()));
+            let pc = [gl * 0.6, Vec3::splat(0.02), Vec3::splat(0.2), Vec3::splat(0.6), Vec3::new(0.13, 0.085, 0.05), Vec3::new(0.06, 0.12, 0.19), Vec3::new(0.07, 0.14, 0.11), c * 0.86][under as usize];
+            if fx < x || fx > 1.0 - x || fy < y0 || fy > y1 || pat == 7 && (fy * 5.0).fract() > 0.75 { c * if pat == 9 { 0.35 } else { 1.0 } } else if fy < sp || matches!(pat, 4 | 10) && h((u * 2.0).floor() + 77.0, if pat == 10 { (v / 3.0).floor() } else { v.floor() }) < 0.36 { pc } else { gl } }
         200 => c * (0.9 + 0.2 * h((u / 0.7).floor(), (v / 0.7).floor())),
         _ => c,
     }

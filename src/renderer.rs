@@ -1034,7 +1034,7 @@ fn grass_due(last: Option<[i32; 2]>, cell: [i32; 2], n_side: i32, row: u32) -> i
 /// `<label>-<fingerprint>.wgsl`: two runs that made the same modules leave the same files.
 /// With `AUTBOT_SHADER_DIR=<folder>` (for working on shaders) the shared shader files, the sky, the water and the
 /// post-processing are read from that folder in place of the ones built in, so a change shows after a restart
-/// without a compile. Files that build.rs or a module edits heavily (planet.wgsl) are not looked up.
+/// without a compile (entity.wgsl but for its textured material, which pbr.wgsl replaces). Files that build.rs or a module edits heavily (planet.wgsl) are not looked up.
 fn shader_dir_override(mut full: String) -> String {
     let Ok(dir) = std::env::var("AUTBOT_SHADER_DIR") else { return full };
     for (name, built_in) in [
@@ -1056,6 +1056,16 @@ fn shader_dir_override(mut full: String) -> String {
         let (a, b) = (cut(built_in), cut(&disk));
         if a != b && full.contains(&a) {
             full = full.replacen(&a, &b, 1);
+        }
+    }
+    if let Ok(disk) = std::fs::read_to_string(std::path::Path::new(&dir).join("entity.wgsl")) {
+        let built_in = include_str!("../shaders/entity.wgsl");
+        for part in [0, 1] {
+            let of = |s: &str| s.split("// PBR_STUB_BEGIN").flat_map(|x| x.split("// PBR_STUB_END")).nth(part * 2).unwrap_or("").to_string();
+            let (a, b) = (of(built_in), of(&disk));
+            if a != b && !b.is_empty() && full.contains(&a) {
+                full = full.replacen(&a, &b, 1);
+            }
         }
     }
     full
@@ -1385,7 +1395,8 @@ impl Renderer {
         // The same without the two TLASes, for the passes that never trace (culling, bakes, shadow maps, post).
         // wgpu walks every instance of a TLAS at submit once for each time a bind group holding it was bound
         // (wgpu-core 30 `validate_acceleration_structure_actions`); binding the TLASes only where rays are shot
-        // took `render submit` from about 6 ms to under 1 on a 4090 (see docs/RENDERING.md).
+        // took `render submit` from about 6 ms to under 1 on a 4090 (see docs/RENDERING.md). The engine's copy of
+        // wgpu-core (vendor/wgpu-core) walks them only after something was built.
         let globals_lite_entries: Vec<wgpu::BindGroupLayoutEntry> = globals_entries.iter().filter(|e| !GLOBALS_TLAS_BINDINGS.contains(&e.binding)).cloned().collect();
         let bgl_globals_lite = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("globals (no TLAS)"), entries: &globals_lite_entries });
         let shadow_array_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });

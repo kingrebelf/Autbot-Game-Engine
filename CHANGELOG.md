@@ -24,7 +24,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - A scene with a big city no longer holds every resident and lane: they are made again from its plans, with what the
   player changed about people.
 
-||||||| b4688ff
+### Skylines with towers of their own
+- Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
+  crystals, twisted, round and tapering towers, braced and stacked ones, slabs, balconied flats, pencil towers and more,
+  each with its own street floor, top, colours and glass. Neighbours differ, and a tower looks like the years it was built in.
+- How high a city builds follows from its people, region, wealth and year: about 40 storeys for 300,000 people in North
+  America, 80 for 3 million, about half of that in western Europe. The highest stand in the middle and step down outwards.
+  `skyline: "none" | "low" | "medium" | "high" | "supertall"` in `plan_city` and `plan_settlement` sets it, words such as
+  "low rise" or "skyscrapers" in `describe` do too, and `rules: {skyline: {tallest_floors: 60}}` gives the number.
+- Windows of towers are drawn with the depth of their reveals, their mullions, blinds and rooms, and office floors light up
+  together at night, for far fewer triangles than before.
+- Towers more than 2 km away keep their shape, windows and lights. They turned into plain grey and red blocks.
+- Smooth metal walls and roofs no longer show orange rust streaks; corrugated iron still rusts.
 
 ### Real props in towns
 - Towns are dressed with 59 models from a prop library: benches, lamps, bins, post boxes and shelters along the streets,
@@ -42,7 +53,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   to the kerb lane first, waiting for a gap if it must.
 - People who are nearly at the stop when the bus comes run for it. They used to watch it leave.
 - Rounds follow the way a bus really drives, and long ones get more buses, so waits at a stop are shorter.
-- `population_info` counts `bus_riders`. `query_residents {near}` no longer lists people at a bus stop who left town
+- A bus with a queue behind it stood for 40 s: it waited for the cars that waited for it. It goes on now when its time is up.
+- A bus waits up to 20 s longer while people are still walking to its door.
+- `population_info` counts `bus_riders` as they reach the door, and `traffic_state` says how long a bus has stood
+  (`stood_s`). `query_residents {near}` no longer lists people at a bus stop who left town
   from it.
 
 ### Big cities run faster
@@ -51,6 +65,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Buildings are drawn nearest first, so hidden walls are not shaded.
 - What does not move keeps its place from frame to frame, and the rest of the work on entities is shared by the
   frame's threads. Lamp shadows and ray tracing no longer go through the whole city every frame.
+- Ray tracing over a big city costs the processor less: what is known from the last frame is
+  not looked up again, by the engine or by the graphics library (wgpu, of which it now has its own copy).
 - Grass is not worked out on built ground, and the ground finds faster which pad or road it lies on.
 - The video memory for building meshes grows in steps of 150 MB once it is big, where it used to double.
 - `autbot bench --views "x,z,height,yaw,pitch;..."` measures several places in one run.

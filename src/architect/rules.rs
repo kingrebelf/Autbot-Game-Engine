@@ -63,6 +63,8 @@ pub struct RuleSet {
     /// Workplaces mixed in among the homes (a city district's offices, shops, warehouses). Empty in plain
     /// settlements, where shops and services come from `civic` and `landmarks`.
     pub district: DistrictRules,
+    /// How tall the place builds and what its towers look like.
+    pub skyline: super::skyline::SkylineRules,
     /// How many jobs a building of each kind offers (for population simulation): floor area per job.
     pub jobs: JobRules,
 }

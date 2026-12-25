@@ -233,7 +233,7 @@ pub fn mat_of_kit(id: u32) -> Option<&'static str> {
         kit::M_SIDING | kit::M_WOOD | kit::M_THATCH | kit::M_TIMBER | kit::M_DOOR => "wood",
         kit::M_METAL => "metal",
         kit::M_GLASS => "glass",
-        kit::M_CONCRETE | kit::M_ROOFING => "concrete",
+        kit::M_CONCRETE | kit::M_ROOFING | kit::M_FACADE => "concrete",
         _ => return None,
     })
 }

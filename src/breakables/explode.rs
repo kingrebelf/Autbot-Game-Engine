@@ -362,7 +362,7 @@ fn blow_windows(e: &mut Engine, id: u32) {
     d["kit"]["blown"] = json!(true);
     let name = format!("{}:blown", x.mesh);
     if !e.renderer.ent_meshes.contains_key(&name) {
-        let glass = |v: &crate::treegen::Vertex| v.flags & 255 == crate::architect::kit::M_GLASS && (v.flags >> 20) & 255 != 255;
+        let glass = |v: &crate::treegen::Vertex| v.flags & 255 == crate::architect::kit::M_FACADE || v.flags & 255 == crate::architect::kit::M_GLASS && (v.flags >> 20) & 255 != 255;
         if e.renderer.entity_mesh_data(&x.mesh).is_some_and(|(v, _)| !v.iter().any(glass)) {
             return;
         }
