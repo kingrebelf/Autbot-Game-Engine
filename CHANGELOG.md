@@ -74,6 +74,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   fades into the room, light bounces off floor and walls, corners and the floor under furniture are darker, and polished
   floors mirror windows and lamps. Street lamps no longer shine through walls into rooms.
 
+### House plants, fire and brighter rooms
+- House plants have real leaves: palms, ferns, aspidistras, snake plants, monsteras, figs and rubber plants, each leaf
+  bent, veined and shaped as its kind grows. They were folded paper.
+- Fires, candles and torches burn with a flame you can see, over glowing logs. Firelight fills the room and its shadows
+  have soft edges, also on cards without ray tracing.
+- Table lamps, floor lamps and candles on furniture are lit and light what is round them.
+- The picture is exposed for the room you stand in: white ceilings and walls look white, not grey-brown.
+- Entrance halls of public buildings always have their reception desk, seats, plants, notices and a mat at the door.
+
 ### Kitchens and bakeries
 - A cooker hood reaches the ceiling, and cupboards, shelves and pictures hang beside it instead of through it.
 - Breads, rolls and cakes differ in size, shape and browning, loaves are slashed, croissants are curled.

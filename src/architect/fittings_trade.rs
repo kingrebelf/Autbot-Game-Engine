@@ -1341,7 +1341,7 @@ impl F {
         match self.r.int(0, 2) {
             0 => self.table_lamp(v3(0.0, h, 0.0)),
             1 => {
-                let c = plain(self.pick(&DYED), 0.3);
+                let c = plain(self.pick(&super::clutter::GLAZE), 0.3);
                 self.pot(v3(0.0, h, 0.0), 0.07, 0.2, &c);
             }
             _ => self.books(-w * 0.6, w * 0.6, h, -0.09, 0.09, 0.2),
@@ -1579,7 +1579,7 @@ impl F {
             let y = y + 0.028;
             let cut = self.r.range([-w * 0.3, w * 0.4]);
             self.books(-w + 0.02, cut, y, -d + 0.02, d - 0.03, self.h * 0.42);
-            let clay = plain(self.pick(&DYED), 0.4);
+            let clay = plain(self.pick(&super::clutter::GLAZE), 0.4);
             self.pot(v3(cut + 0.1, y, 0.0), 0.055, 0.14, &clay);
             if cut + 0.3 < w {
                 // a trailing plant
