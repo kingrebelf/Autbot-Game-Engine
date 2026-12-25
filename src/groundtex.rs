@@ -1,47 +1,134 @@
-//! Procedural forest-floor textures (tileable), generated at startup.
+//! The ground's textures: one texture array of sixteen tileable layers, A = albedo rgb + height,
+//! B = normal.xy + roughness + AO.
 //!
-//! One texture array, A = albedo rgb + height, B = normal.xy + roughness + AO.
-//! Layers: leaf litter, needle litter, soil, moss, grass turf, pebbles, rock, sand.
-//! The litter layers are built by stamping thousands of individual leaves,
-//! needles and twigs (the same shape functions as the canopy leaf atlas) with a
-//! height order, so the result has real overlap, shadowed gaps and relief.
+//! The layers are photo scans (scans.rs), but for the needle carpet, which is built by stamping thousands of
+//! needles, cones and twigs with a height order. Each scan is shifted to one mean tone, so the tints of the biomes
+//! and of the regional rocks (terrain.wgsl) mean the same whatever scan lies under them.
 
 use crate::noise::hashf;
+use crate::scans::srgb;
+use crate::texcodec::{self, Chain, Fmt};
 use crate::treegen::Rng;
 use crate::vegtex::*;
 use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 
-pub const GROUND_LITTER: u32 = 0;
-pub const GROUND_NEEDLES: u32 = 1;
-pub const GROUND_SOIL: u32 = 2;
-pub const GROUND_MOSS: u32 = 3;
-pub const GROUND_TURF: u32 = 4;
-pub const GROUND_PEBBLES: u32 = 5;
-pub const GROUND_ROCK: u32 = 6;
-pub const GROUND_SAND: u32 = 7;
+/// One layer of the ground.
+#[cfg_attr(not(test), allow(dead_code))]
+pub struct GroundLayer {
+    /// its scan in assets/scans/ground; "" for the needle carpet, which is generated
+    pub scan: &'static str,
+    /// how often it repeats in one far tile (15.3 m); the scan's real size as nearly as whole numbers allow
+    pub tiles: u32,
+    /// metres between the lowest and the highest point of its height map. Close by the terrain shader traces the
+    /// view ray through it (parallax, the layer's own shadow towards the sun, darker cavities). The top of the
+    /// relief is the mesh surface, so whatever stands on the mesh still stands on the ground.
+    pub relief: f32,
+    /// mean colour, linear
+    pub tone: [f32; 3],
+}
 
-/// The relief rule for the ground (the same rule as `vegtex::SURF_RELIEF_M` for bark): how deep each
-/// layer really is, in metres, and where its heights lie in the alpha of its first texture (lowest,
-/// highest: the layers are stamped, not normalised, and other blends read those raw heights). Within
-/// about 8 m the terrain shader traces the view ray through this height field (parallax, the layer's own
-/// shadow towards the sun, darker cavities); it fades out by 15 m. The top of the relief is the mesh
-/// surface, so whatever stands on the mesh still stands on the ground.
-/// `ground_relief()` in shaders/terrain.wgsl holds the same numbers (checked by a test).
-#[cfg_attr(not(test), allow(dead_code))]
-pub const GROUND_RELIEF: [[f32; 3]; 8] = [
-    [0.012, 0.11, 0.45], // leaf litter: leaves and twigs lying on one another
-    [0.008, 0.06, 0.79], // needle carpet
-    [0.015, 0.13, 0.36], // bare soil, dry mud: crumbs and clods
-    [0.020, 0.18, 0.44], // moss cushions
-    [0.004, 0.08, 0.86], // turf: the soil between the blades is nearly flat
-    [0.035, 0.10, 0.91], // scree and gravel: stones standing proud
-    [0.050, 0.07, 0.69], // bedrock: blocks with open joints
-    [0.006, 0.32, 0.40], // sand
+const fn layer(scan: &'static str, tiles: u32, relief: f32, tone: [f32; 3]) -> GroundLayer {
+    GroundLayer { scan, tiles, relief, tone }
+}
+
+const SOIL_TONE: [f32; 3] = [0.100, 0.072, 0.047];
+const STONE_TONE: [f32; 3] = [0.216, 0.195, 0.168];
+const ROCK_TONE: [f32; 3] = [0.197, 0.187, 0.171];
+const SAND_TONE: [f32; 3] = [0.277, 0.244, 0.174];
+
+/// The layers in the order of the G_ constants of shaders/terrain.wgsl, which holds the same numbers in
+/// `ground_relief`, `ground_tiles` and `ground_tone` (checked by a test).
+pub const GROUND_LAYERS: [GroundLayer; 16] = [
+    layer("litter", 9, 0.014, [0.112, 0.075, 0.047]),
+    layer("", 9, 0.008, [0.151, 0.096, 0.046]),
+    layer("soil", 8, 0.025, SOIL_TONE),
+    layer("moss", 12, 0.030, [0.067, 0.101, 0.025]),
+    layer("turf", 11, 0.010, [0.082, 0.108, 0.033]),
+    layer("scree", 8, 0.050, STONE_TONE),
+    layer("granite", 4, 0.090, ROCK_TONE),
+    layer("sand", 5, 0.035, SAND_TONE),
+    layer("limestone", 4, 0.120, ROCK_TONE),
+    layer("sandstone", 5, 0.080, ROCK_TONE),
+    layer("basalt", 4, 0.120, ROCK_TONE),
+    layer("shingle", 7, 0.030, STONE_TONE),
+    layer("desert", 4, 0.030, SOIL_TONE),
+    layer("mud", 4, 0.020, SOIL_TONE),
+    layer("snow", 6, 0.040, [0.600, 0.620, 0.650]),
+    layer("ripples", 10, 0.018, SAND_TONE),
 ];
-/// Depth of the sun cracks in dry mud, which the shader draws by rule (`MUD_CRACK_M` in terrain.wgsl).
-#[cfg_attr(not(test), allow(dead_code))]
-pub const MUD_CRACK_M: f32 = 0.015;
+
+/// One of the two pictures of a layer with all its mips, in the format the GPU takes.
+pub struct GroundImage {
+    pub chain: Chain,
+    pub levels: Vec<Vec<u8>>,
+}
+
+/// Raise it when what `layer_pixels` makes of the same scan changes.
+const GROUND_VERSION: u64 = 1;
+
+/// A layer's two pictures as RGBA8, `side` pixels square.
+fn layer_pixels(l: &GroundLayer, side: u32) -> [Vec<[u8; 4]>; 2] {
+    if !l.scan.is_empty() {
+        let mut s = crate::scans::load("ground", l.scan, Some(side)).unwrap_or_else(|| panic!("the scan ground/{} is missing", l.scan));
+        s.recolour(l.tone);
+        // (scans are measured glossy for lack of a true reference: dry earth and stone have no sheen)
+        if l.scan != "snow" {
+            s.normal_rough_ao.iter_mut().for_each(|p| p[2] = 178 + (p[2] as u32 * 77 / 255) as u8);
+        }
+        return [s.color_height, s.normal_rough_ao];
+    }
+    let n = needle_litter(1024);
+    let mut h: Vec<f32> = n.a.iter().map(|p| p[3]).collect();
+    h.sort_by(f32::total_cmp);
+    let (lo, hi) = (h[h.len() / 50], h[h.len() - h.len() / 50]);
+    let a = n.a.iter().flat_map(|p| [srgb(p[0]), srgb(p[1]), srgb(p[2]), (((p[3] - lo) / (hi - lo)).clamp(0.0, 1.0) * 255.0) as u8]).collect();
+    let b = n.b.iter().flat_map(|p| p.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)).collect();
+    [a, b].map(|px: Vec<u8>| {
+        let img = image::RgbaImage::from_raw(1024, 1024, px).unwrap();
+        image::imageops::resize(&img, side, side, image::imageops::FilterType::CatmullRom).pixels().map(|p| p.0).collect()
+    })
+}
+
+/// Every layer's two pictures, `side` pixels square, block-compressed if the GPU takes that (`bc`). They are kept in
+/// the texture cache: decoding and compressing them takes some 60 core-seconds.
+pub fn build_ground(side: u32, bc: bool) -> Vec<[GroundImage; 2]> {
+    let fmt = if bc { Fmt::Bc7 } else { Fmt::Rgba8 };
+    let dir = texcodec::cache_dir();
+    GROUND_LAYERS
+        .par_iter()
+        .map(|l| {
+            let what = format!("ground {GROUND_VERSION} {:?} {side} {bc} {}", l.tone, if l.scan.is_empty() { env!("AUTBOT_SRC_HASH") } else { "" });
+            let mut key = texcodec::hash64(what.as_bytes(), 0);
+            for part in ["c", "s", "r"] {
+                key = texcodec::hash64(crate::scans::file(&format!("ground/{}_{part}.jpg", l.scan)).unwrap_or_default(), key);
+            }
+            let path = |k: u64| dir.as_ref().map(|d| texcodec::cache_path(d, key.wrapping_add(k)));
+            let cached = |k: u64| -> Option<GroundImage> {
+                let p = path(k)?;
+                let (chain, at) = texcodec::cache_header(&p)?;
+                Some(GroundImage { chain, levels: at.iter().map(|o| texcodec::cache_read(&p, *o)).collect::<Option<_>>()? })
+            };
+            if let (Some(a), Some(b)) = (cached(0), cached(1)) {
+                return [a, b];
+            }
+            let mut k = 0;
+            layer_pixels(l, side).map(|px| {
+                let srgb = k == 0;
+                let chain = Chain { fmt, srgb, w: side, h: side, levels: texcodec::full_levels(side, side) };
+                let img = image::RgbaImage::from_raw(side, side, px.into_flattened()).unwrap();
+                let levels: Vec<Vec<u8>> = crate::pbr::mip_chain(img, srgb).iter().enumerate().map(|(i, m)| { let (w, h) = chain.dim(i as u32); texcodec::encode_level(fmt, m, w, h, true, 1) }).collect();
+                if let Some(p) = path(k) {
+                    if let Err(e) = texcodec::cache_write(&p, &chain, &levels) {
+                        log::info!("ground textures not kept ({e}); they will be made again next time");
+                    }
+                }
+                k += 1;
+                GroundImage { chain, levels }
+            })
+        })
+        .collect()
+}
 
 fn mix3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
     a + (b - a) * t.clamp(0.0, 1.0)
@@ -391,128 +478,6 @@ fn needle_litter(n: usize) -> Layer {
     finish(cv, 4.0, 0.85)
 }
 
-fn soil(n: usize) -> Layer {
-    // crumbly mineral soil: clods at two scales, grit, fine roots, a few stones and leaf scraps
-    let mut cv = Canvas::new(n, true);
-    let texels: Vec<(Vec3, f32)> = (0..n * n)
-        .into_par_iter()
-        .map(|i| {
-            let (u, v) = ((i % n) as f32 / n as f32, (i / n) as f32 / n as f32);
-            let big = pfbm(u, v, 4, 4, 4, 540) * 0.5 + 0.5;
-            let mid = pfbm(u, v, 18, 18, 3, 543);
-            let fine = pfbm(u, v, 150, 150, 2, 545);
-            let warp = pfbm(u, v, 9, 9, 3, 548);
-            let (c1, c2, id1) = pworley(u + mid * 0.03 + warp * 0.02, v + warp * 0.03 - mid * 0.02, 13, 13, 546);
-            let (g1, g2, id2) = pworley(u, v, 58, 58, 547);
-            let clod = (1.0 - c1 * c1 * 2.4).max(0.0);
-            let gap = 0.45 + 0.55 * smoothstep01((c2 - c1) * 3.0 + mid * 0.6 + 0.2);
-            let crumb = (1.0 - g1 * 1.7).max(0.0) * smoothstep01((g2 - g1) * 6.0);
-            let h = 0.10 + 0.14 * big + 0.11 * clod * gap + 0.08 * crumb + 0.03 * fine + 0.09 * mid + 0.05 * warp;
-            let mut c = mix3(Vec3::new(0.062, 0.044, 0.030), Vec3::new(0.150, 0.108, 0.070), big * 0.5 + id1 * 0.3 * gap + 0.12 * fine + 0.1);
-            // drier, paler crowns on the clods; damp dark between them
-            c *= 0.70 + 0.22 * gap + 0.16 * clod + 0.14 * id2 * crumb + 0.10 * warp;
-            (c, h)
-        })
-        .collect();
-    for (i, (c, h)) in texels.into_iter().enumerate() {
-        cv.col[i] = c;
-        cv.hgt[i] = h;
-        cv.sd[i] = 1.0;
-    }
-    let rng = Rng::new(541);
-    let nf = n as f32;
-    // half-buried stones, dusted with soil
-    for _ in 0..70 {
-        let p = Vec2::new(rng.range(0.0, nf), rng.range(0.0, nf));
-        let r = nf / 1024.0 * rng.range(2.0, 11.0) * rng.range(0.4, 1.0);
-        let c = mix3(Vec3::new(0.10, 0.092, 0.080), Vec3::new(0.21, 0.195, 0.17), rng.next());
-        let a = rng.range(0.0, 6.28);
-        let i = (p.y as usize).min(n - 1) * n + (p.x as usize).min(n - 1);
-        let h = cv.hgt[i] + r / nf * 5.0;
-        cv.seg(p, p + Vec2::new(a.cos(), a.sin()) * r * rng.range(0.2, 1.1), r, r * rng.range(0.55, 1.0), c, c * 0.8, 0.0, h);
-    }
-    // fine roots and rootlets at the surface
-    for _ in 0..55 {
-        lay_twig(&mut cv, &rng, (0.03, 0.2), (0.7, 1.6));
-    }
-    for _ in 0..8 {
-        lay_twig(&mut cv, &rng, (0.2, 0.5), (1.6, 3.2));
-    }
-    strew_crumbs(&mut cv, &rng, 2500, 0.004);
-    strew_leaves(&mut cv, &rng, 120, (0.028, 0.05), &[Fallen::Beech, Fallen::Oak, Fallen::Scrap, Fallen::Scrap], (0.7, 1.0), Vec3::splat(0.75), 9000);
-    finish(cv, 8.0, 0.92)
-}
-
-fn moss(n: usize) -> Layer {
-    let base = moss_surface(n, 34, 560);
-    // scatter a few fallen leaves and twigs over the moss carpet
-    let mut cv = Canvas::new(n, true);
-    for i in 0..n * n {
-        cv.col[i] = Vec3::new(base.a[i][0], base.a[i][1], base.a[i][2]);
-        cv.hgt[i] = base.a[i][3] * 0.5;
-        cv.sd[i] = 1.0;
-    }
-    let rng = Rng::new(561);
-    strew_leaves(&mut cv, &rng, 110, (0.03, 0.055), &[Fallen::Beech, Fallen::Oak, Fallen::Birch, Fallen::Scrap], (0.1, 0.9), Vec3::ONE, 9500);
-    for _ in 0..14 {
-        lay_twig(&mut cv, &rng, (0.04, 0.2), (0.9, 2.2));
-    }
-    strew_crumbs(&mut cv, &rng, 500, 0.01);
-    finish(cv, 6.0, 0.95)
-}
-
-fn turf(n: usize) -> Layer {
-    let mut cv = base_canvas(n, 580, Vec3::new(0.9, 1.1, 0.7));
-    let rng = Rng::new(581);
-    let nf = n as f32;
-    let total = 15000;
-    for i in 0..total {
-        let p = Vec2::new(rng.range(0.0, nf), rng.range(0.0, nf));
-        let a = rng.range(0.0, 6.28);
-        let l = nf * rng.range(0.025, 0.07);
-        let dry = rng.next();
-        let mut c = mix3(Vec3::new(0.040, 0.085, 0.018), Vec3::new(0.105, 0.165, 0.038), rng.next());
-        if dry > 0.86 {
-            c = mix3(Vec3::new(0.26, 0.22, 0.10), Vec3::new(0.33, 0.29, 0.15), rng.next());
-        }
-        let order = i as f32 / total as f32;
-        let r = nf / 1024.0 * rng.range(1.6, 2.8);
-        let bend = rng.range(-0.5, 0.5);
-        let mid = p + Vec2::new(a.cos(), a.sin()) * l * 0.5;
-        let end = mid + Vec2::new((a + bend).cos(), (a + bend).sin()) * l * 0.5;
-        let h = 0.15 + order * 0.7;
-        cv.seg(p, mid, r, r * 0.8, c * 0.7, c, 0.0, h);
-        cv.seg(mid, end, r * 0.8, r * 0.3, c, c * 1.25, 0.0, h + 0.04);
-    }
-    finish(cv, 4.0, 0.8)
-}
-
-fn pebbles(n: usize) -> Layer {
-    surface(n, 9.0, |u, v| {
-        let warp = pfbm(u, v, 8, 8, 2, 603) * 0.012;
-        let fine = pfbm(u, v, 64, 64, 3, 602);
-        // three sizes of rounded stones; the largest that covers a texel wins
-        let mut stone = 0.0f32;
-        let mut hgt = 0.0f32;
-        let mut sid = 0.0f32;
-        for (cells, thr, seed, sz) in [(34, 0.0f32, 610u32, 0.35f32), (15, 0.35, 611, 0.6), (6, 0.6, 612, 1.0)] {
-            let (f1, _, id) = pworley(u + warp, v - warp, cells, cells, seed);
-            let rad = 0.30 + 0.16 * ((id * 13.7) % 1.0);
-            let k = 1.0 - smoothstep01((f1 - rad + 0.07) / 0.07);
-            if id >= thr && k > 0.0 {
-                stone = stone.max(k);
-                hgt = hgt.max(k * sz * (1.0 - (f1 / rad) * (f1 / rad) * 0.7).max(0.0));
-                sid = (id * 7.3) % 1.0;
-            }
-        }
-        let tones = [Vec3::new(0.27, 0.265, 0.25), Vec3::new(0.33, 0.30, 0.25), Vec3::new(0.19, 0.19, 0.195), Vec3::new(0.38, 0.365, 0.34), Vec3::new(0.27, 0.22, 0.18)];
-        let c = tones[(sid * 4.99) as usize] * (0.85 + 0.3 * fine);
-        let (g1, _, gid) = pworley(u, v, 90, 90, 613);
-        let grit = mix3(Vec3::new(0.10, 0.085, 0.065), Vec3::new(0.24, 0.21, 0.17), gid) * (0.8 + 0.4 * (1.0 - g1));
-        (mix3(grit, c, stone), (0.08 + (1.0 - g1) * 0.06 + hgt * 0.85).clamp(0.0, 1.0), 0.6 + 0.3 * (1.0 - stone))
-    })
-}
-
 fn smoothstep01(x: f32) -> f32 {
     let t = x.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -604,36 +569,6 @@ pub(crate) fn rock(n: usize) -> Layer {
     })
 }
 
-fn sand(n: usize) -> Layer {
-    surface(n, 4.0, |u, v| {
-        let big = pfbm(u, v, 4, 4, 4, 640) * 0.5 + 0.5;
-        let ripple = (pfbm(u + big * 0.08, v, 3, 26, 2, 641) * 6.0).sin() * 0.5 + 0.5;
-        let grain = pfbm(u, v, 200, 200, 2, 642);
-        let (f1, _, id) = pworley(u, v, 40, 40, 643);
-        // (few pebbles: one in every five cells of the lattice read as a ruled grid of dots on a dune)
-        let peb = (1.0 - smoothstep01((f1 - 0.08) / 0.1)) * if id > 0.975 { 1.0 } else { 0.0 };
-        let mut c = mix3(Vec3::new(0.27, 0.235, 0.165), Vec3::new(0.38, 0.34, 0.25), big * 0.6 + ripple * 0.05) * (0.92 + 0.16 * grain);
-        c = mix3(c, mix3(Vec3::new(0.22, 0.21, 0.20), Vec3::new(0.40, 0.36, 0.30), id * 5.0 % 1.0), peb);
-        // (the ripples of the tile are faint: the terrain shader rules wind ripples in the world, and a tile's own,
-        // drawn at two scales and two angles, crossed them into a moire)
-        (c, (0.3 + ripple * 0.03 + big * 0.1 + grain * 0.03 + peb * 0.4).clamp(0.0, 1.0), 0.8 - 0.2 * peb)
-    })
-}
-
-pub fn build_ground(n: usize) -> Vec<Layer> {
-    let jobs: Vec<Box<dyn Fn() -> Layer + Send + Sync>> = vec![
-        Box::new(move || leaf_litter(n)),
-        Box::new(move || needle_litter(n)),
-        Box::new(move || soil(n)),
-        Box::new(move || moss(n)),
-        Box::new(move || turf(n)),
-        Box::new(move || pebbles(n)),
-        Box::new(move || rock(n)),
-        Box::new(move || sand(n)),
-    ];
-    jobs.par_iter().map(|j| j()).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -702,23 +637,33 @@ mod tests {
         assert_eq!(checked, 20);
     }
 
-    /// The shader keeps its own copy of the relief table: it must be the one above, and the height
-    /// ranges in it must be where the textures' heights really lie.
+    /// The shader keeps its own copy of the layers' numbers.
     #[test]
-    fn shader_relief_table_matches() {
+    fn shader_ground_tables_match() {
         let src = include_str!("../shaders/terrain.wgsl");
-        let a = src.find("var d = array<vec3f, 8>(").expect("relief table in terrain.wgsl");
-        let body = &src[a..a + src[a..].find("return d[").unwrap()];
-        let nums: Vec<f32> = body.lines().skip(1).flat_map(|l| l.split("//").next().unwrap().split(|c: char| !(c.is_ascii_digit() || c == '.')).filter_map(|t| if t.contains('.') { t.parse().ok() } else { None }).collect::<Vec<f32>>()).collect();
-        let want: Vec<f32> = GROUND_RELIEF.iter().flatten().copied().collect();
-        assert_eq!(nums, want, "ground_relief() in terrain.wgsl differs from GROUND_RELIEF");
-        assert!(src.contains(&format!("const MUD_CRACK_M: f32 = {MUD_CRACK_M:?};")), "MUD_CRACK_M differs");
-        for (i, ly) in build_ground(1024).iter().enumerate() {
-            let mut h: Vec<f32> = ly.a.iter().map(|p| p[3]).collect();
-            h.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            let q = |f: f32| h[((h.len() - 1) as f32 * f) as usize];
-            let [_, lo, hi] = GROUND_RELIEF[i];
-            assert!((q(0.02) - lo).abs() < 0.03 && (q(0.98) - hi).abs() < 0.03, "layer {i}: heights lie in {:.2}..{:.2}, the table says {lo}..{hi}", q(0.02), q(0.98));
+        let numbers = |f: &str| -> Vec<f32> {
+            let a = src.find(&format!("fn {f}(layer: i32)")).unwrap_or_else(|| panic!("{f} in terrain.wgsl"));
+            let body = &src[a..a + src[a..].find("return d[").unwrap()];
+            let body = &body[body.find("16>(").unwrap() + 4..];
+            body.lines().flat_map(|l| l.split("//").next().unwrap().replace("vec3f", "").split(|c: char| !(c.is_ascii_digit() || c == '.')).filter_map(|t| t.parse().ok()).collect::<Vec<f32>>()).collect()
+        };
+        assert_eq!(numbers("ground_relief"), GROUND_LAYERS.iter().map(|l| l.relief).collect::<Vec<_>>());
+        assert_eq!(numbers("ground_tiles"), GROUND_LAYERS.iter().map(|l| l.tiles as f32).collect::<Vec<_>>());
+        assert_eq!(numbers("ground_tone"), GROUND_LAYERS.iter().flat_map(|l| l.tone).collect::<Vec<_>>());
+    }
+
+    /// Every layer is there, uses its whole range of heights and has the tone the shader takes it to have.
+    #[test]
+    fn ground_layers_have_their_tone() {
+        for (i, l) in GROUND_LAYERS.iter().enumerate() {
+            let [a, _] = layer_pixels(l, 256);
+            let mut h: Vec<u8> = a.iter().map(|p| p[3]).collect();
+            h.sort();
+            assert!(h[h.len() / 20] < 110 && h[h.len() * 19 / 20] > 140, "layer {i}: heights {}..{}", h[h.len() / 20], h[h.len() * 19 / 20]);
+            for k in 0..3 {
+                let m = a.iter().map(|p| crate::scans::linear(p[k]) as f64).sum::<f64>() / a.len() as f64;
+                assert!((m / l.tone[k] as f64 - 1.0).abs() < 0.15, "layer {i} channel {k}: mean {m:.3}, tone {}", l.tone[k]);
+            }
         }
     }
 

@@ -31,6 +31,33 @@ fn upload_as(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, t: &TexArr
     tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
 }
 
+/// Picture `k` of every ground layer as one texture array.
+fn upload_ground(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, layers: &[[crate::groundtex::GroundImage; 2]], k: usize) -> wgpu::TextureView {
+    let c = layers[0][k].chain;
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: c.w, height: c.h, depth_or_array_layers: layers.len() as u32 },
+        mip_level_count: c.levels,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: c.fmt.wgpu(c.srgb),
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (z, l) in layers.iter().enumerate() {
+        for (i, px) in l[k].levels.iter().enumerate() {
+            let (w, h) = c.physical(i as u32);
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: i as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: z as u32 }, aspect: wgpu::TextureAspect::All },
+                px,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w / c.fmt.block() * c.fmt.block_bytes()), rows_per_image: Some(h / c.fmt.block()) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+        }
+    }
+    tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
+}
+
 fn tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -40,34 +67,32 @@ fn tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-/// The five packed texture arrays: bark and other surfaces, leaves, ground, impostors, impostor depth.
-type Packed = [TexArray; 5];
+/// The four packed texture arrays: bark and other surfaces, leaves, impostors, impostor depth.
+type Packed = [TexArray; 4];
 
 /// Generate every procedural texture and pack it for upload (some 300 core-seconds).
 fn generate(archs: &[Archetype]) -> Packed {
     let t0 = std::time::Instant::now();
-    let ((surf_layers, leaf_layers), ground_layers) = rayon::join(|| rayon::join(|| vegtex::build_surfaces(vegtex::SURF_SIZE), || vegtex::build_leaves(vegtex::LEAF_SIZE)), || crate::groundtex::build_ground(1024));
+    let (surf_layers, leaf_layers) = rayon::join(|| vegtex::build_surfaces(vegtex::SURF_SIZE), || vegtex::build_leaves(vegtex::LEAF_SIZE));
     let t1 = t0.elapsed().as_secs_f32();
     let (imp_layers, imp_depth) = crate::impostor::bake_all(archs, &surf_layers, &leaf_layers);
     let t2 = t0.elapsed().as_secs_f32();
     if let Ok(dir) = std::env::var("AUTBOT_DUMP_TEXTURES") {
         dump(&dir, "surf", &surf_layers);
         dump(&dir, "leaf", &leaf_layers);
-        dump(&dir, "ground", &ground_layers);
         dump(&dir, "impostor", &imp_layers);
     }
-    let ((surf, leaf), (ground, (imp, impc))) = rayon::join(|| rayon::join(|| vegtex::pack(&surf_layers, 16), || vegtex::pack_cutout(&leaf_layers, 16)), || rayon::join(|| vegtex::pack(&ground_layers, 16), || rayon::join(|| vegtex::pack_impostor(&imp_layers, 6), || vegtex::pack(&imp_depth, 6))));
+    let ((surf, leaf), (imp, impc)) = rayon::join(|| rayon::join(|| vegtex::pack(&surf_layers, 16), || vegtex::pack_cutout(&leaf_layers, 16)), || rayon::join(|| vegtex::pack_impostor(&imp_layers, 6), || vegtex::pack(&imp_depth, 6)));
     log::info!(
-        "procedural textures: {} surface, {} leaf, {} ground, {} impostor layers; generated in {:.2}s, impostors baked in {:.2}s, packed in {:.2}s",
+        "procedural textures: {} surface, {} leaf, {} impostor layers; generated in {:.2}s, impostors baked in {:.2}s, packed in {:.2}s",
         surf.layers,
         leaf.layers,
-        ground.layers,
         imp.layers,
         t1,
         t2 - t1,
         t0.elapsed().as_secs_f32() - t2
     );
-    [surf, leaf, ground, imp, impc]
+    [surf, leaf, imp, impc]
 }
 
 /// The packed textures on disk. They depend on the engine's source alone (no setting, no seed), and generating
@@ -79,7 +104,7 @@ mod cache {
     use std::io::{Read, Write};
     use std::path::PathBuf;
 
-    const MAGIC: &[u8; 8] = b"AUTBTEX1";
+    const MAGIC: &[u8; 8] = b"AUTBTEX2";
 
     fn dir() -> Option<PathBuf> {
         if std::env::var("AUTBOT_TEXTURE_CACHE").is_ok_and(|v| v == "0") || std::env::var("AUTBOT_DUMP_TEXTURES").is_ok() || cfg!(test) {
@@ -108,7 +133,7 @@ mod cache {
             Some(u32::from_le_bytes(b))
         };
         let mut out = vec![];
-        for _ in 0..5 {
+        for _ in 0..4 {
             let (size, layers, mips, la, lb) = (u32s(&mut f)?, u32s(&mut f)?, u32s(&mut f)?, u32s(&mut f)? as usize, u32s(&mut f)? as usize);
             // (a damaged file must not ask for the machine's memory)
             if la > 1 << 30 || lb > 1 << 30 {
@@ -170,7 +195,7 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
     let t0 = std::time::Instant::now();
     let packed: std::sync::Arc<Packed> = match cache::load() {
         Some(t) => {
-            log::info!("procedural textures: {} surface, {} leaf, {} ground, {} impostor layers; read from the cache in {:.2}s", t[0].layers, t[1].layers, t[2].layers, t[3].layers, t0.elapsed().as_secs_f32());
+            log::info!("procedural textures: {} surface, {} leaf, {} impostor layers; read from the cache in {:.2}s", t[0].layers, t[1].layers, t[2].layers, t0.elapsed().as_secs_f32());
             t
         }
         None => {
@@ -179,7 +204,7 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
             t
         }
     };
-    let [surf, leaf, ground, imp, impc] = &*packed;
+    let [surf, leaf, imp, impc] = &*packed;
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("veg aniso"),
         address_mode_u: wgpu::AddressMode::Repeat,
@@ -212,8 +237,11 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
     let bg_veg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("veg textures bg"), layout: &bgl_veg, entries: &entries });
 
     let bgl_ground = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("ground textures"), entries: &[tex_entry(0), tex_entry(1), samp_entry(2)] });
-    let ga = upload(device, queue, "ground a", &ground, &ground.a, true);
-    let gb = upload(device, queue, "ground b", &ground, &ground.b, false);
+    let t1 = std::time::Instant::now();
+    let bc = device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+    let ground = crate::groundtex::build_ground(if bc { 2048 } else { 1024 }, bc);
+    log::info!("ground textures: {} layers of {} pixels in {:.2}s", ground.len(), ground[0][0].chain.w, t1.elapsed().as_secs_f32());
+    let [ga, gb] = [0, 1].map(|k| upload_ground(device, queue, ["ground a", "ground b"][k], &ground, k));
     let bg_ground = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("ground textures bg"),
         layout: &bgl_ground,

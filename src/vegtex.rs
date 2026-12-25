@@ -48,7 +48,7 @@ pub const SURF_RELIEF_M: [f32; SURF_COUNT as usize] = [
     0.015, // spruce: lifted round scales
     0.006, // dead wood: weathering checks
     0.0,   // cut wood (rings)
-    0.040, // rock: boulders (the terrain's rock is 5 cm, groundtex::GROUND_RELIEF)
+    0.040, // rock: boulders (the terrain's rock: groundtex::GROUND_LAYERS)
     0.0,   // moss
     0.0,   // bedrock (outcrops): not yet traced, see the rock branch in veg.wgsl
     0.0,   // litter
