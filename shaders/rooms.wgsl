@@ -598,7 +598,7 @@ fn room_concrete(uv: vec2f, base: vec3f, px: vec2f, kind: u32) -> Mt {
     if (kind == 1u) {
         let peel = rn(uv, vec2f(26.0, 31.0), 467u, px);
         var b = base * (1.0 + 0.02 * mid_ - 0.03 * smoothstep(0.0, 0.7, big)) * (1.0 - 0.22 * heel);
-        return mt(b, 0.00006 * peel + 0.0005 * big, 0.17 + 0.17 * sm + 0.05 * smoothstep(0.0, 0.7, big));
+        return mt(b, 0.000025 * peel + 0.0005 * big, 0.17 + 0.12 * sm + 0.05 * smoothstep(0.0, 0.7, big));
     }
     // hairline cracks, saw cuts every 3 m, darker where it was wet or oily
     let cr = vnoise_d(uv * vec2f(0.42, 0.55) + 0.12 * vec2f(mid_, vn(uv * 7.0, 468u)), 469u);
