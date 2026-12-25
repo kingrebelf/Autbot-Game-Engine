@@ -825,6 +825,7 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
         m.far_heights.clear();
         m.far_key = key;
     }
+    let t = crate::perf::Stopwatch::new();
     let ground = crate::vehicle::world::site_ground(e, fb);
     let night = headlights_wanted(e);
     let blink = (e.time % vl::BLINK_PERIOD) < vl::BLINK_PERIOD * 0.5;
@@ -890,6 +891,7 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
         cars.extend(done);
         asks.extend(ask);
     }
+    e.perf.cpu("far cars: places", t.ms());
     let t0 = std::time::Instant::now();
     for part in asks.chunks(FRESH_HEIGHTS) {
         // (on the lane as the network has it until its turn comes)
@@ -914,10 +916,13 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
         }
     }
     e.perf.cpu("far cars: heights", t0.elapsed().as_secs_f32() * 1000.0);
+    let t = crate::perf::Stopwatch::new();
     let n = cars.len();
     let mut shared = models::Shared::now(&e.renderer);
     let under = models::Shade::now(&mut e.renderer);
     let people = drivers::People::now(&mut e.renderer);
+    e.perf.cpu("far cars: drivers", t.ms());
+    let t = crate::perf::Stopwatch::new();
     for c in cars {
         // (further off the glass is dark, and nobody is seen behind it)
         if c.lod == 0 && !c.parked {
@@ -934,4 +939,5 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
         }
     }
     m.sim.stats.far_drawn = n;
+    e.perf.cpu("far cars: list", t.ms());
 }
