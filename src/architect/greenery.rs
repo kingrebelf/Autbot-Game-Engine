@@ -347,6 +347,7 @@ impl F {
 
     /// The flame of a candle or a lamp whose wick ends at `at`.
     pub(super) fn wick(&mut self, at: Vec3, h: f32) {
+        self.lit.push((at, 0.12));
         flame(&mut self.k, at - Vec3::Y * h * 0.1, h * 0.42, h, 0, self.r.range([0.0, 1.0]));
     }
 

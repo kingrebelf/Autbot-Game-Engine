@@ -146,7 +146,7 @@ fn floor_boards(uv_in: vec2f, base: vec3f, px_in: vec2f, layer: u32, herring: bo
     // worn varnish: duller where feet go, with fine scratches every way
     let wear = smoothstep(-0.35, 0.7, vn(uv_in * 0.7, 326u) + 0.35 * rn(uv_in, vec2f(4.0), 327u, px_in));
     let scr = rn(vec2f(uv_in.x + 0.6 * uv_in.y, uv_in.y), vec2f(9.0, 420.0), 328u, px_in);
-    var rough = select(0.30, 0.46, old) + 0.13 * wear + 0.08 * scr + 0.05 * (r2 - 0.5) + 0.10 * g.pore;
+    var rough = select(0.23, 0.44, old) + 0.13 * wear + 0.08 * scr + 0.05 * (r2 - 0.5) + 0.10 * g.pore;
     b *= 1.0 - select(0.03, 0.10, old) * wear;
     // each board a little cupped and tilted: the reflection breaks from one to the next
     let ty = (r1 - 0.5) * 0.0045;
@@ -272,7 +272,7 @@ fn trim_paint(uv: vec2f, base: vec3f, px: vec2f) -> Mt {
     let br = rn(uv, vec2f(5.0, 520.0), 351u, px);
     let sag = rn(uv, vec2f(14.0, 40.0), 352u, px);
     let sm = smudge(uv, 353u, px);
-    return mt(base * (1.0 + 0.012 * br - 0.02 * sm), 0.000005 * br + 0.00005 * sag, 0.30 + 0.12 * sm + 0.03 * br);
+    return mt(base * (1.0 + 0.006 * br - 0.02 * sm), 0.000004 * br + 0.000012 * sag, 0.30 + 0.12 * sm + 0.03 * br);
 }
 
 // Glazed wall tile. Layer: 0 0.15 m square, 1 0.2 x 0.1 bonded, 2 0.3 x 0.6 standing, 3 0.1 square.

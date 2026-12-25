@@ -2200,6 +2200,15 @@ impl Engine {
             }
             _ => vec![],
         };
+        // how far the camera is inside a room (all the way at its walls, not at all 0.8 m before them)
+        let indoors = 1.0 - noise::smoothstep(0.0, 0.8, rooms.iter().map(|r| r.dist).fold(1.0, f32::min));
+        // A picture of a room is exposed for its walls: brighter than the land outside, which keeps its middle grey,
+        // and at night for the lamps, not the dark (undoing the low key of a night, postfx.wgsl `exposure_scale`).
+        let seen = {
+            let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+            let outside = 1.0 - (0.58 + 0.12 * (1.0 - moon.1.min(1.0))) * dark;
+            mix(outside, mix(1.65, 0.31 / mix(0.15, 0.24, city_light), dark), indoors)
+        };
         let (room_heads, room_data, plain) = crate::roomlight::pick(rooms);
         lights.extend(plain);
         let most = (self.settings.max_lights as usize).min(renderer::MAX_LIGHTS - room_heads.len() - room_data.len());
@@ -2412,7 +2421,7 @@ impl Engine {
             // (the renderer chooses rays or maps, see local_shadows.rs)
             lshadow: [if s.local_shadows { 1.0 } else { 0.0 }, s.local_shadow_lights.clamp(0.0, 8.0).floor(), s.local_shadow_maps.clamp(0.0, 8.0).floor(), 0.0],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
-            post: [s.exposure * (1.0 - (0.58 + 0.12 * (1.0 - moon.1.min(1.0))) * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
+            post: [s.exposure * seen, s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in
             // rain: that is when shafts of light show between the trees
             light: [s.ao, s.bounce, air * volc_mist * s.mist * (1.0 - night) * (0.35 + 0.65 * (1.0 - noise::smoothstep(0.10, 0.60, sin_el)) + 1.5 * s.rain), 0.0],

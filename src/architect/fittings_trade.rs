@@ -1315,7 +1315,8 @@ impl F {
     fn floor_lamp(&mut self) {
         let h = self.h;
         let m = if self.r.chance(0.5) { self.c.iron } else { self.c.metal };
-        let shade_c = plain(self.pick(&[[0.95, 0.9, 0.78], [0.85, 0.82, 0.76], [0.35, 0.42, 0.4], [0.8, 0.55, 0.35]]), 0.9);
+        let shade_c = lampshade(self.pick(&[[0.95, 0.9, 0.78], [0.85, 0.82, 0.76], [0.35, 0.42, 0.4], [0.8, 0.55, 0.35]]));
+        self.lit.push((v3(0.0, h - 0.18, 0.0), 1.6));
         if self.r.chance(0.4) {
             for i in 0..3 {
                 let a = i as f32 / 3.0 * TAU;

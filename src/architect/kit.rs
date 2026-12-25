@@ -69,6 +69,8 @@ pub const M_FLAME: u32 = 69;
 
 /// Signs, screens and lamps that shine by themselves. Layer: brightness (0 to 63), +64 = only after dark.
 pub const M_GLOW: u32 = 65;
+/// Its layer for a lampshade with the lamp on behind it: brightest where one looks through it at the bulb.
+pub const LAMPSHADE: u32 = 62;
 
 /// Materials that lie on the ground: the vertex shader biases their depth so they
 /// win the depth test against the terrain under them at every distance.

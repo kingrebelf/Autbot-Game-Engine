@@ -39,6 +39,10 @@ pub fn plain(c: [f32; 3], rough: f32) -> Mat {
     };
     Mat::new(M_SMOOTH, c).layer((rough.clamp(0.21, 1.0) * 255.0) as u32)
 }
+/// The cloth or the glass of a lamp that is on.
+pub fn lampshade(c: [f32; 3]) -> Mat {
+    Mat::new(M_GLOW, c).layer(LAMPSHADE)
+}
 pub fn bright(c: [f32; 3], rough: f32) -> Mat {
     Mat::new(M_BRIGHT, c).layer((rough.clamp(0.08, 1.0) * 255.0) as u32)
 }
@@ -183,10 +187,21 @@ pub(super) struct F {
     /// The ceiling's height over it, metres (0: not known).
     pub head: f32,
     pub analog: bool,
+    /// The lamps that burn on it: where, and how much light beside a table lamp.
+    pub lit: Vec<(Vec3, f32)>,
 }
 
 /// A piece in metres.
 pub fn furniture(s: &FurnSpec) -> Mesh {
+    build(s).k.m
+}
+
+/// The lamps and candles burning on a piece, from the middle of its foot.
+pub(super) fn lamps_on(s: &FurnSpec) -> Vec<(Vec3, f32)> {
+    if s.item == "floor_lamp" || ["table", "nightstand", "console", "desk", "dresser", "trestle"].iter().any(|k| s.item.contains(k)) { build(s).lit } else { vec![] }
+}
+
+fn build(s: &FurnSpec) -> F {
     let (e, tier) = (era_index(&s.era), tier_index(&s.tier));
     // the colours come from the seed's place in eleven, which a room's pieces share; the rest tells its pieces apart
     let mut r = Rng::new((s.seed % 11).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 77);
@@ -195,7 +210,7 @@ pub fn furniture(s: &FurnSpec) -> Mesh {
         r = Rng::new(s.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 77);
     }
     let [w, h, d] = s.size;
-    let mut f = F { k: Kb::default(), c, r, e, tier, w, h, d, head: s.head as f32 / 100.0, analog: s.analog };
+    let mut f = F { k: Kb::default(), c, r, e, tier, w, h, d, head: s.head as f32 / 100.0, analog: s.analog, lit: vec![] };
     match s.item.as_str() {
         "bed_single" | "bed_double" | "bed_king" => f.bed(),
         "crib" => f.crib(),
@@ -232,7 +247,7 @@ pub fn furniture(s: &FurnSpec) -> Mesh {
             }
         }
     }
-    f.k.m
+    f
 }
 
 impl F {
@@ -472,14 +487,16 @@ impl F {
             self.wick(at + Vec3::Y * 0.205, 0.036);
         } else if self.e == 4 {
             self.k.turned(at, &[(0.06, 0.0), (0.05, 0.02), (0.02, 0.06), (0.06, 0.12), (0.04, 0.17)], 10, [1.0; 2], &metal);
-            self.k.turned(at, &[(0.03, 0.17), (0.055, 0.24), (0.028, 0.34), (0.028, 0.38)], 10, [1.0; 2], &plain([0.95, 0.9, 0.78], 0.3));
+            self.lit.push((at + Vec3::Y * 0.26, 0.6));
+            self.k.turned(at, &[(0.03, 0.17), (0.055, 0.24), (0.028, 0.34), (0.028, 0.38)], 14, [1.0; 2], &lampshade([0.95, 0.84, 0.62]));
         } else {
             // a glazed or a turned wooden foot, a stem with its bulb holder, a lined drum
             let foot = if self.tone(2) == 0 { self.c.wood } else { Mat { layer: 70, ..cloth } };
             self.k.turned(at, &[(0.0, 0.001), (0.058, 0.001), (0.06, 0.008), (0.05, 0.014), (0.03, 0.022), (0.046, 0.05), (0.058, 0.09), (0.05, 0.135), (0.022, 0.17), (0.014, 0.185)], 16, [1.0; 2], &foot);
             self.k.post(at, 0.007, 0.18, 0.27, 7, &metal, false);
+            self.lit.push((at + Vec3::Y * 0.3, 1.0));
             self.k.turned(at, &[(0.015, 0.235), (0.015, 0.265), (0.027, 0.3), (0.0, 0.335)], 9, [1.0; 2], &plain([0.95, 0.92, 0.84], 0.4));
-            let lining = plain([0.93, 0.87, 0.76], 0.9);
+            let lining = lampshade([0.93, 0.87, 0.76]);
             self.k.turned(at, &[(0.128, 0.222), (0.13, 0.218), (0.132, 0.222), (0.096, 0.4), (0.094, 0.404), (0.092, 0.4), (0.128, 0.222)], 20, [1.0; 2], &lining);
         }
     }

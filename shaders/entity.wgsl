@@ -3499,7 +3499,14 @@ fn shade(i: VOut) -> vec4f {
             m = mt(base * 0.6, 0.0, 0.35);
             m.f0 = 0.04;
             let on = select(1.0, after_dark(), (layer & 64u) != 0u);
-            m.emit = base * on * f32(layer & 63u) * 0.15;
+            var shine = f32(layer & 63u) * 0.15;
+            if (layer == 62u) {
+                // (kit.rs LAMPSHADE: cloth with the bulb behind it, fading towards its outline)
+                let look = abs(dot(n, normalize(i.rel)));
+                shine = 0.22 + 0.62 * look * look;
+                m.rough = 0.9;
+            }
+            m.emit = base * on * shine;
         }
         default: {}
     }
@@ -3943,6 +3950,8 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     var s0 = s;
     s0.albedo = vec3f(0.0);
     var front_col = lit(s0, i.rel, i.clip.xy);
+    // (a pane mirrors with both its faces)
+    if (mid == M_GLASS) { front_col *= 1.0 + (1.0 - F) * (1.0 - F); }
     if (alpha > 0.0) {
         front_col += (lit(s, i.rel, i.clip.xy) - front_col + add) * alpha;
     }

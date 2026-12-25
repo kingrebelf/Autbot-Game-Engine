@@ -945,7 +945,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         // the pan at the back wall
         let wide = self.w > 1.3;
         let mut r = Rng::new(1);
-        let mut o = F { k: Kb::default(), c: colours(self.e, self.tier, &mut r), r, e: self.e, tier: self.tier, head: 0.0, analog: self.analog, w: 0.4, h: 0.8, d: 0.7 };
+        let mut o = F { k: Kb::default(), c: colours(self.e, self.tier, &mut r), r, e: self.e, tier: self.tier, head: 0.0, analog: self.analog, lit: vec![], w: 0.4, h: 0.8, d: 0.7 };
         o.wc(wide);
         self.k.place(&o.k, v3(if wide { -w + 0.5 } else { 0.0 }, 0.0, -d + 0.36), 0.0);
     }
@@ -2082,7 +2082,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             }
             // a fabric drum close under the ceiling
             "shade_light" => {
-                let cloth = plain([0.93, 0.83, 0.68], 0.9);
+                let cloth = lampshade([0.93, 0.83, 0.68]);
                 self.k.turned(Vec3::ZERO, &[(0.02, h - 0.03), (0.055, h - 0.02), (0.06, h - 0.003), (0.06, h)], 18, [1.0; 2], &metal);
                 self.k.tube(&[v3(0.0, h * 0.6, 0.0), v3(0.0, h - 0.02, 0.0)], 0.007, 8, &metal);
                 self.k.turned(Vec3::ZERO, &[(0.0, 0.014), (w * 0.955, 0.014)], 28, [1.0; 2], &glow);
