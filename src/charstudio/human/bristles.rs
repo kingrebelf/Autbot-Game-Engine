@@ -55,7 +55,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         "moustache" => (90, 8.0 + 6.0 * g.f()),
         "goatee" => (840, 8.0 + 12.0 * g.f()),
         // (a crowd's beard has as few as ever)
-        "beard" => (if r.detail == "crowd" { 2100 } else { 1800 }, 11.0 + 22.0 * g.f().powf(1.4)),
+        "beard" => (if r.detail == "crowd" { 1950 } else { 1500 }, 11.0 + 22.0 * g.f().powf(1.4)),
         _ => return None,
     };
     let k = ward.body.marks.head.hh / 0.225;

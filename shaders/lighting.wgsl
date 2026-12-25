@@ -1010,7 +1010,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // sky light, canopy-filtered light, and screen-space bounce
     // (leaves let light through and past them: what hides the sky from a crown hides less of it than a wall would. And the
     // light of a room knows its corners and furniture already: what the screen adds there is the shade of small things)
-    let occ = s_ao * mix(mix(ss.a, sqrt(ss.a), s.foliage), 0.3 + 0.7 * sqrt(ss.a), in_room);
+    // (hair is a heap of cards a millimetre apart, and carries its own shade: the screen's drew a dark rim round every lock,
+    // so that short hair looked like scales wherever the sun was not on it)
+    let seen = select(ss.a, mix(1.0, ss.a, 0.25), hair);
+    let occ = s_ao * mix(mix(seen, sqrt(seen), s.foliage), 0.3 + 0.7 * sqrt(seen), in_room);
     // sky light that reaches a shaded surface has been filtered by leaves on the way
     let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
     // A surface that does not face straight up sees ground instead of sky over part of
