@@ -2696,6 +2696,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Caps, beanies, police caps and hard hats sit on the head and have real peaks.
 - Everyday clothes have everyday colours: mostly black, white, grey, navy and denim.
 
+### Entrance halls behind the glass
+- The ground floor of an office block, tower or hotel shows one long hall instead of a row of bare rooms: a polished
+  floor, columns, a desk before a timber wall, lifts, armchairs and plants, arranged and coloured by house.
+- No strip of soil sticks out like a shelf round the foot of towers any more.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.

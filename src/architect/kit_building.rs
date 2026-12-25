@@ -2480,7 +2480,9 @@ fn plinth(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2]) {
         return;
     }
     let out = if st.party { 0.03 } else { 0.06 };
-    if s.ground < -0.05 && !st.party {
+    // (houses only: round offices and towers the pavement comes up to the wall, often lower than the plot was laid out,
+    // and the strip would stick out over it like a shelf)
+    if s.ground < -0.05 && !st.party && s.floors <= 3 && s.category != "commercial" {
         bed(k, st, s, x, z, out);
     }
     // the floor plate shows at doors and arcades

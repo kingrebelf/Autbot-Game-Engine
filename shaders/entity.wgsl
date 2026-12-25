@@ -2559,7 +2559,7 @@ fn hall_room(o: vec3f, d: vec3f, high: f32, glass_top: f32, sky: vec3f, sun: vec
         glow = 2.4 * part_every(p.x, 0.3, 2.1, 2.4, f) * part_every(p.z, 0.70, 0.80, 1.4, f);
     } else {
         let tile = floor(p.xz / 0.9);
-        c = mix(vec3f(0.42, 0.40, 0.37), vec3f(0.17, 0.17, 0.175), step(0.5, look.z)) * (0.92 + 0.14 * h1(tile, 294u));
+        c = mix(vec3f(0.33, 0.31, 0.28), vec3f(0.12, 0.12, 0.125), step(0.5, look.z)) * (0.92 + 0.14 * h1(tile, 294u));
         c *= 1.0 - 0.35 * max(part_every(p.x, 0.0, 0.01, 0.9, f), part_every(p.z, 0.0, 0.01, 0.9, f));
         // what the polish shows: the ceiling's lights, and the wall at the back
         let r = vec3f(d.x, -d.y, d.z);
@@ -2617,7 +2617,8 @@ fn hall_room(o: vec3f, d: vec3f, high: f32, glass_top: f32, sky: vec3f, sun: vec
         let light = sky * 0.42 + lamp * 0.7 + sun * 0.10;
         if (s < t && q.y < 2.4) {
             if (h1(vec2f(k, 1.0), 296u) > 0.42) {
-                let cloth = mix(vec3f(0.09, 0.10, 0.12), vec3f(0.34, 0.15, 0.07), step(0.5, h1(vec2f(look.x * 90.0, k), 297u)));
+                var cloths = array<vec3f, 5>(vec3f(0.09, 0.10, 0.12), vec3f(0.30, 0.14, 0.07), vec3f(0.40, 0.37, 0.32), vec3f(0.08, 0.15, 0.14), vec3f(0.17, 0.095, 0.055));
+                let cloth = cloths[u32(fract(look.x * 7.0 + look.z * 3.0) * 4.99)];
                 let a = abs(abs(x) - 1.15);
                 if (a < 0.42 && q.y > 0.12 && q.y < 0.78 - 0.5 * max(a - 0.34, 0.0)) {
                     // an armchair: arms, a seat pushed in between, the back above it
@@ -2704,11 +2705,14 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
     if (what == 5) {
         // (the panes of one hall look into one room; the glazing starts a step over its floor)
         let way = select(1.0, -1.0, dot(Tu, Tin) < 0.0);
-        let along = (ox + (id + 0.5) * ww * way);
+        // (each house has its desk, lifts and seats at another place along the front)
+        let along = ox + (id + 0.5) * ww * way + 15.0 * g_house.x + 2.5 * g_house.y;
+        // a low pane is the light over the doors
+        let foot = select(0.15, 2.45, wh < 1.6);
         let at_glass = shadow_factor(i.rel, n, dist) * G.sun_dir.w;
         let l = vec3f(dot(G.sun_dir.xyz, Tu), dot(G.sun_dir.xyz, Bu), dot(n, G.sun_dir.xyz));
         let light = vec3f(1.0, 0.87, 0.70) * (0.42 + 1.5 * after_dark());
-        return hall_room(vec3f(along, fy * wh + 0.15, 0.0), d, wh + 0.45, wh + 0.15, indoors(sky_ambient(n)), G.sun_color.rgb * (0.8 * at_glass), l, light, fw * ww) * i.color.rgg * (1.0 - F);
+        return hall_room(vec3f(along, fy * wh + foot, 0.0), d, foot + wh + 0.3, foot + wh, indoors(sky_ambient(n)), G.sun_color.rgb * (0.8 * at_glass), l, light, fw * ww) * i.color.rgg * (1.0 - F);
     }
     let rid = hash2(i32(id), i32(hu), 251u);
     let r0 = f32(rid & 255u) / 255.0;
