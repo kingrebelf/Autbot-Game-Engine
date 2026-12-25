@@ -26,6 +26,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Panels keep sharp corners: no dark chips where a boot lid, a lamp and a bumper meet, a clean recess for the plate.
 - Number plates and tyres are lettered in a real plate font.
 
+### No hitch when a new car comes into view
+- Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
+  frame any more, bent cars included.
+
 ### Fog, lamplight in the air, and lightning
 - Fog has banks and wisps that drift through it. The `fog` weather lies some 150 m deep under a half-clear sky: near things
   are clear, the distance is swallowed in layers, the sun is a pale disc and throws no hard shadows.
