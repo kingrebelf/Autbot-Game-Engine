@@ -509,16 +509,17 @@ fn fs(i: VOut) -> @location(0) vec4f {
         + 0.2 * (sky_env_at(normalize(ra)) + sky_env_at(normalize(rb)))
         + 0.2 * sky_env_at(normalize(vec3f(rl.x, max(rl.y - sm * 0.6, 0.01), rl.z)))
         + 0.2 * sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01) + sm, rl.z)))) * sd;
-    let hit = reflect_scene(i.rel, r, i.clip.xy);
+    // (at night the lit windows and lamps on the far bank are all there is to mirror: the ray keeps low, as the mirror
+    // ray of the swell itself, instead of the lifted mean, and every wave draws the lights out towards the eye)
+    let nt = G.style.y;
+    let hit = reflect_scene(i.rel, normalize(mix(r, r0 + up * max(0.012 - dot(r0, up), 0.0), nt)), i.clip.xy);
     // (last frame's picture is only a fair mirror for a near-level surface: on the steep faces of a big swell it
     // smeared into grey slabs with straight edges, so there the sky alone is reflected)
     let tilt = length(n - up * dot(n, up));
     // (nor for the open sea in a strong wind, whose faces are all steep)
     let rough = smoothstep(1.5, 3.0, G.swell2.y) * smoothstep(3.0, 10.0, i.wave.x);
-    // (at night the lit windows and lamps on the far bank are all there is to mirror, and every wave draws them out
-    // towards the eye: there a rougher water still shows them)
-    let nt = G.style.y;
-    refl = mix(refl, hit.rgb, hit.a * (1.0 - smoothstep(0.05 + 0.07 * nt, 0.16 + 0.24 * nt, tilt)) * (1.0 - smoothstep(0.03 + 0.07 * nt, 0.10 + 0.20 * nt, sig)) * (1.0 - rough));
+    // (both limits are wider at night, when lights show even in rough water)
+    refl = mix(refl, mix(hit.rgb, max(hit.rgb, refl), nt), hit.a * (1.0 - smoothstep(0.05 + 0.07 * nt, 0.16 + 0.24 * nt, tilt)) * (1.0 - smoothstep(0.03 + 0.07 * nt, 0.10 + 0.20 * nt, sig)) * (1.0 - rough));
     // near the camera, on GPUs that ray trace (rt_reflections), the reflected ray itself: exact on the swell's faces
     // too, and it finds what the screen does not show (the far side of a car, the trees behind the camera)
     let rtw = rt_refl_weight(0.02, dist);

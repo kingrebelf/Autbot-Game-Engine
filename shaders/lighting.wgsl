@@ -1472,7 +1472,7 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
         // what has bounced about so often that it only seeps down (diffusion: thick cloud still lets a share through)
         lum += sun * (max(lup, 0.04) * 0.40 / (1.0 + 0.18 * od));
         // over a town at night the street lamps light the clouds from below, a dull orange, brighter than the sky behind
-        lum += vec3f(0.105, 0.068, 0.042) * (G.swell2.z * G.style.y * (1.0 - 0.65 * f) * (0.55 + 0.45 * open_l) * (0.6 + 0.6 * exp(-max(c, 0.0) * 3.0)));
+        lum += vec3f(0.080, 0.053, 0.034) * (G.swell2.z * G.style.y * (1.0 - 0.65 * f) * (0.55 + 0.45 * open_l) * (0.6 + 0.6 * exp(-max(c, 0.0) * 3.0)));
         // sky light: all of it at the tops, a part filtered down through the cloud at the base; and the lit ground
         lum += sky_l * (0.30 + 0.75 * f);
         // (between two billows less of everything comes in)
