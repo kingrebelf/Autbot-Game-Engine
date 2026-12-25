@@ -2781,6 +2781,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The houses that office glass mirrors have window frames, floor lines, balconies, roofs of different heights and trees
   before them, and the image breaks and bends from pane to pane. Seen straight on, the glass hides less of the room.
 
+### Softer hair up close
+- A receding hairline thins out over centimetres, with skin between the last hairs, and no longer ends in hard-edged patches.
+- Full beards are dense to the skin, without bald spots, and stay in front of the earlobe.
+- Long hair leads over a collar or a shoulder in one bend and tapers to fine ends, where single ribbons used to kink.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
