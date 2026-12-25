@@ -1014,7 +1014,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     col += albedo * (amb * occ + ss.rgb * s.ao * (1.0 - gi.w) * (1.0 - 0.7 * in_room));
     if (tr > 0.0) {
         // (a leaf hands on the sky behind it as it does the sun: under a grey sky that is half of what lights a crown)
-        col += s.trans * sky_ambient(-nu) * sky_vis * occ * mix(0.5, 1.1, s.foliage) * sd;
+        col += s.trans * sky_ambient(-nu) * sky_vis * occ * mix(0.5, 1.6, s.foliage) * sd;
     }
 
     // lamps, torches and fires (skin and hair wrap their light a little further round)
