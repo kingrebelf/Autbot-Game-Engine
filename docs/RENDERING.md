@@ -674,13 +674,17 @@ Settings: `ao` (0 to 2), `bounce` (0 to 4).
 - **Towns at night:** `architect::agent::city_light` says how much of a lit town lies round the camera (the people of the
   built plans near it, from the years of electric light on). It lights the haze over the town a dull orange grey, hides
   all but the brightest stars, fills the shade with warm grey instead of moonlit blue and dims the moon against the lamps.
+  Clouds over it are lit from below, dull orange and lighter than the sky behind them, and lit windows are drawn out in
+  rippled water.
+- **The horizon** is pale, as on Earth. A planet of 320 km has far less air along the line of sight, so `bake` in `sky.wgsl`
+  whitens the lowest degrees by hand on small bodies.
 - **Shade by day** is a cool grey, not the navy of the sky that lights it: most of the blue is taken out in `lit()`, as
   the eye and a camera's white balance do.
 - **Other bodies** (the moon, the other planet, the star) are drawn as lit spheres at their real positions.
 - **Clouds:** a cumulus layer (1.9 to 4.3 km up), marched along each view ray through a tiling 3D noise (Perlin-Worley,
   128^3, plus a 64^3 detail noise for the edges). The noise is ranked, so `cloud_cover` is the share of sky covered. Light
   is five steps towards the sun with three orders of scattering, which gives bright edges, dark bases and a silver
-  lining. High thin cirrus lies at 9 km. Clouds are seen from the ground, flown through and looked down on, and cast
+  lining. High thin cirrus lies at 9 km, in straight streaks along one wind. Clouds are seen from the ground, flown through and looked down on, and cast
   shadows on everything below them ([Cloud shadows](#cloud-shadows-and-light-shafts)).
   The march runs in a compute pass at half the picture's width and height (`src/sky_clouds.rs`, `clouds_half` in
   `shaders/sky.wgsl`). Each half-size pixel marches the ray of one of its four full-size pixels, a different one each
@@ -910,7 +914,7 @@ not expose. Not done.
    On top of that each part of the picture gets some exposure of its own, from the wide blur of the bloom
    (`LOCAL_EXPOSURE` in `postfx.wgsl`): land under a bright sky opens up, as it does for the eye.
    The white balance follows the sun part of the way, as a camera's does: a low sun paints warm what it reaches and the
-   shade beside it turns blue, instead of one brown wash over everything.
+   shade beside it stays cooler.
 3. **Tone mapping** (`tonemap`): `agx` (default) is a filmic curve that keeps colours from clipping to pure
    white or over-saturating in bright light; `aces` has more contrast.
 4. **Grading:** `contrast` (above 1 it is a smooth S-curve, so shadows deepen and highlights roll off without clipping), `saturation`, `white_balance`, `vignette`, then `sharpen` and a dither against banding. In the photoreal style muted colours gain a little more than vivid ones and shadows lean cool while highlights lean warm.

@@ -146,6 +146,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   instead of patches with hard outlines.
 - A low sun paints what it reaches gold again, shade at noon is a neutral grey instead of navy, and the noon sky is a clearer blue.
 - Night streets are exposed brighter, lamps have no dark ring round them, and their posts no longer shine.
+- Over a city at night the clouds are lit from below in dull orange, lit windows are mirrored in rippled water, and the
+  streets between the lamps are readable.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
@@ -166,6 +168,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rock faces no longer smear into streaks close up. Snow frays at its edges, lies on ledges and slides off steep walls.
 - Beaches have a dark wet strip along the water.
 - Lava fields are black basalt on every kind of rock.
+- Rivers lie in their own gravel and stones instead of ending in a sharp cut, more and larger ones in the uplands.
+- Sand covers what lies under it: no more dark specks of turf between the ripples of a dune.
 - Ploughed and sown fields have real soil with clods and furrows; pastures are the grass of the land, with blades.
 
 ### Building fronts that look real up close
@@ -480,6 +484,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
   runs up to them. They were a plain block across the road.
 - A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
+- Parking garages are modelled: open decks and ramps with parked cars, brick, concrete, blade or sheet metal screens, gates
+  with barriers and a ticket machine, glazed stair towers, lit signs. They were a plain white block, and so were air-taxi
+  ports, the airport buildings of a small town, stepwells and fountain houses; rail yards had plain bars for tracks and a
+  box for a signal box. A test draws every type of building and whole cities and fails on any plain block.
+- A crossing close to where one street goes on into the next opens the kerbs of both, ports, airports and factories keep off
+  country roads and highways, and the road check no longer reports two roads that merely go on from each other.
 - Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
   stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
@@ -2468,6 +2478,12 @@ in `Cargo.toml` is still 0.1.0.
 
 See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultra` or `extreme` tree distances;
 `set_settings` refuses the `extreme` preset; `emit` loses object maps; `remove_body` leaves entities behind.
+
+### Fields that stand
+- The fields of towns and villages bear plants instead of a painted sheet: ripe grain with ears, young grain, vegetables
+  and rice in their rows, stubble, and pasture grazed short. They sway in the wind and reach to the far end of the field.
+- The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
+- Winter snow lies in the clearings of a wood and not on the ferns under its trees. It used to be the other way round.
 
 ## 0.1.0
 

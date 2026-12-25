@@ -205,6 +205,8 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
             // A road's verge runs down under the ground beside it. Close by, where the ground's mesh is exact, it must not
             // show through: the buried part lies in shadow and drew a black line along the road.
             if (m == M_DIRT && ((v.flags >> 20u) & 2u) != 0u) { bias *= mix(0.06, 1.0, smoothstep(30.0, 110.0, d)); }
+            // (nor may a field's soil come forward over the plants that stand in it, grass.wgsl)
+            if (m == M_CROP) { bias *= mix(0.06, 1.0, smoothstep(60.0, 180.0, d)); }
             // A street lies a hand above the ground cut for it: close by, where the ground's mesh is exact, it needs hardly
             // any help, and brought forward by the whole 0.3 m it hid the feet of tyres and people standing on it.
             if (street || m == M_COBBLE || ground_light) { bias *= mix(0.15, 1.0, smoothstep(25.0, 90.0, d)); }
@@ -1732,7 +1734,8 @@ fn highway(uv: vec2f, info: vec3f, lines: f32, px: vec2f, layer: u32, wq: vec2f)
 // (1 on the boundary, fading over the first grid cell), info.g = the field's own random number.
 fn crop(uv_in: vec2f, fw: f32, layer: u32, info: vec3f) -> Mt {
     let seed = info.g;
-    let uv = uv_in + vec2f(seed * 517.0, seed * 311.0);
+    // (whole rows of every crop, so that the plants grass.wgsl grows stand in them: crop_ground in planet.wgsl)
+    let uv = uv_in + vec2f(floor(seed * 5.99), floor(fract(seed * 17.3) * 6.0)) * 2244.0;
     var o = crop_rows(uv, fw, layer);
     // each field its own tone, and broad patches (soil, moisture, lodging) that read from far away
     let ft = seed - 0.5;
@@ -1794,6 +1797,8 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
     let soil_c = vec3f(0.115, 0.082, 0.056) * (0.85 + 0.25 * n) * (0.9 + 0.2 * n2);
     let detail = 1.0 - smoothstep(0.08, 0.3, fw);
     let ground = field_soil(uv, soil_c, fw);
+    // (the plants themselves stand in the rows, grass.wgsl; the painted ones take over where those thin out)
+    let paint = smoothstep(0.03, 0.14, fw);
     switch layer {
         case 0u, 7u: {
             // ripe cereal (0) or stubble with windrows of straw (7): stalks along the rows, tramlines every 12 m
@@ -1814,7 +1819,9 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
             o.ao = st.ao;
             let tl = fract(y / 12.0) * 12.0;
             let tram = 1.0 - smoothstep(0.12, 0.3, min(abs(tl - 5.0), abs(tl - 6.9)) + 0.06 * n2);
-            return mt_over(ground, o, cover * (1.0 - 0.8 * tram));
+            // (between the stalks: earth with chaff and broken straw on it)
+            let mat = smoothstep(0.35, 0.8, st.h + 0.25 * n2) * select(0.45, 0.75, layer == 7u);
+            return mt_over(ground, o, mix(mat, cover, paint) * (1.0 - 0.8 * tram));
         }
         case 1u: {
             // young cereal: green rows over soil
@@ -1822,7 +1829,7 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
             let r = abs(fract(y / 0.17) * 2.0 - 1.0);
             let cover = mix(0.45, 0.85, smoothstep(-0.4, 0.5, n));
             let k = smoothstep(1.0 - cover - 0.1, 1.0 - cover + 0.35, 1.0 - r + 0.7 * (lf.h / 0.03 - 0.5)) * detail + cover * (1.0 - detail);
-            return mt_over(ground, lf, k);
+            return mt_over(ground, lf, k * paint);
         }
         case 2u: {
             // vegetables: clumps in rows 0.75 m apart
@@ -1833,9 +1840,9 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
             let lf = field_leaf(uv, 0.7, g);
             let big = 0.8 + 0.4 * h1(cell, 275u);
             let clump = 1.0 - smoothstep(0.16 * big, 0.31 * big, length(vec2f(rx * 0.4 / 0.75, ry)) + 0.06 * n2 - 0.10 * (lf.h / 0.03 - 0.5));
-            var o = mt_over(ground, lf, mix(0.3, clump, detail));
-            o.h += 0.10 * clump * detail;
-            o.ao *= mix(0.75, 1.0, clump);
+            var o = mt_over(ground, lf, mix(0.3, clump, detail) * paint);
+            o.h += 0.10 * clump * detail * paint;
+            o.ao *= mix(1.0, mix(0.75, 1.0, clump), paint);
             return o;
         }
         case 3u: {
@@ -1852,7 +1859,7 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
         case 5u: {
             // paddy: still water with rows of rice
             let r = abs(fract(y / 0.3) * 2.0 - 1.0);
-            let plant = smoothstep(0.6, 0.9, r + 0.1 * n2) * smoothstep(-0.2, 0.4, n + 0.2);
+            let plant = smoothstep(0.6, 0.9, r + 0.1 * n2) * smoothstep(-0.2, 0.4, n + 0.2) * paint;
             let lf = field_leaf(uv, 0.6, vec3f(0.08, 0.13, 0.04));
             var o = mt(mix(vec3f(0.03, 0.04, 0.035), lf.alb, plant), plant * 0.04, mix(0.08, 0.8, plant));
             o.g = lf.g * plant;

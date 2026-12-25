@@ -799,11 +799,13 @@ struct ParRep { n: u32 };
         use crate::procgen::{apply_stamps, cleared};
         use glam::Vec3;
         let o = WPos::from_d(glam::DVec3::new(59.75, 6371000.0, 0.5));
-        for (kind, bare) in [(5.0, true), (6.0, false)] {
+        // (a field, CROP and up, is the same rectangle, but the ground in it stays as it is)
+        for (kind, bare) in [(5.0, true), (6.0, false), (crate::procgen::CROP, true), (crate::procgen::CROP + 7.0, true)] {
             let st = Stamps::new(vec![Stamp { center: o, radius: 20.0, height: 60.0, kind, falloff: 4.0, road: Some([100.0, 0.0, 0.0, 1.0]) }]);
             let mut pts = vec![];
             for (x, z, want) in [(0.0, 0.0, 60.0), (50.0, 19.9, 60.5), (99.9, -19.9, 60.999), (50.0, 22.0, 57.75), (102.0, 0.0, 58.0), (50.0, 24.1, 55.0), (103.0, 23.0, 55.0), (-5.0, 0.0, 55.0)] {
                 let p = o.add(Vec3::new(x, 0.0, z));
+                let want = if kind > 6.5 { 55.0 } else { want };
                 assert!((apply_stamps(p, 55.0, &st) - want).abs() < 5e-3, "{x} {z}: {}", apply_stamps(p, 55.0, &st));
                 assert_eq!(cleared(p, &st), bare && (0.0..=100.0).contains(&x) && z.abs() < 20.0, "{x} {z}");
                 pts.push((0, p, 55.0));

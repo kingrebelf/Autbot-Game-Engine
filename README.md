@@ -311,6 +311,10 @@ used leaf by leaf from arm's length to the horizon:
 
 ![An oak, a birch trunk, a spruce and beech boughs](docs/images/trees_photo.jpg)
 
+So is the natural ground, from the grains under your feet to the far mountains:
+
+![Ground from photographs: a beach, canyon country, a lava field and an alpine range](docs/images/ground_photo.jpg)
+
 
 ![Character Studio: the nine presets, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
 
@@ -413,7 +417,8 @@ without a restart; [docs/RENDERING.md](docs/RENDERING.md) explains how each part
   flat bases and bright rims, and hold the last light after sunset. All shade and every reflection takes its light from
   that sky, clouds included. Lakes and seas carry a real wind-sea spectrum: glitter towards the sun, clouds in the
   mirror, light through the crests. Nights are lit by the
-  real moon: bright when it is full, starlit when it is down. Details: [docs/RENDERING.md](docs/RENDERING.md#sky-sun-stars-and-clouds).
+  real moon: bright when it is full, starlit when it is down. Over a lit city the haze and the clouds glow a dull orange,
+  its shade is warm instead of blue, and windows shine in long streaks on the water. Details: [docs/RENDERING.md](docs/RENDERING.md#sky-sun-stars-and-clouds).
 
 ![The same places before (left) and after (right): noon, golden hour, sunset, overcast](docs/images/rendering/sky_before_after.jpg)
 
@@ -422,6 +427,10 @@ without a restart; [docs/RENDERING.md](docs/RENDERING.md) explains how each part
 | ![Evening on the coast, just before the sun is gone](docs/images/rendering/coast_evening.jpg) | ![Open water in a breeze](docs/images/rendering/open_sea.jpg) |
 | ![A lake shore at midday](docs/images/rendering/shore.jpg) | ![Above the clouds](docs/images/rendering/above_the_clouds.jpg) |
 | ![Tundra under snow in the morning](docs/images/rendering/snow.jpg) | |
+
+![A city at 22:00 before (left) and after (right), from a roof and at a street corner; the town plan changed in between](docs/images/rendering/city_night_before_after.jpg)
+
+![Lit windows across the water at night, before (left) and after (right)](docs/images/rendering/night_water_before_after.jpg)
 
 - **Cloud shadows and HDR.** The clouds cast shadows that drift over the hills, the trees and the water, and
   the mist's sun shafts come through the gaps between them (`cloud_shadows`). On an HDR monitor with Windows HDR
