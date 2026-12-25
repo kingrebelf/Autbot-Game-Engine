@@ -246,9 +246,9 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         bs = biome_here(0u, wp, sp.dir, h, slope);
     }
     let dens_forest = select(forest_density_f(0u, wp, sp.dir, h, slope, bs.d.x), 0.0, mown);
-    // under trees grass keeps to the light gaps, in clumps, instead of a thin even sprinkle
-    let glade = smoothstep(0.56, 0.78, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5);
-    var amount = mix(1.0, glade * 0.6, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13, 0.23, slope)) * grows;
+    // under trees grass and herbs keep to the light gaps, in clumps, instead of a thin even sprinkle
+    let glade = smoothstep(0.46, 0.70, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5);
+    var amount = mix(1.0, glade * 0.9, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13, 0.23, slope)) * grows;
     let tl = PL.bodies[0].biome0.zw;
     // (g_wl: the sea, or the river that runs here)
     amount *= smoothstep(g_wl + 1.0, g_wl + 2.5, h) * (1.0 - smoothstep(tl.x + 50.0, tl.y, climate_height(0u, h, sp.dir)));

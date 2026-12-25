@@ -4628,7 +4628,7 @@ fn shade(i: VOut) -> vec4f {
         case 55u: { m = curb(uv, base, fw); }
         case 56u: { m = lawn_mat(uv, base, fw, wq); }
         case 57u: { m = crop(uv, fw, layer, base); }
-        case 58u: { m = hedge(uv, base, fw, layer); }
+        case 58u: { m = hedge(uv, base, max(sqrt(length(dux) * length(duy)), fw * 0.3), layer); } // (a pixel's mean width: at a slant its leaves would blur into streaks)
         // vehicles (src/vehicle/materials.rs): the colour comes sampled from the mod's textures; the layer byte is roughness
         case 59u: {
             let r = f32(layer) / 255.0;
@@ -4869,6 +4869,13 @@ fn shade(i: VOut) -> vec4f {
             s.trans = s.albedo * vec3f(0.85, 1.05, 0.45) * 0.30;
             s.ao = mix(0.25, 1.0, s.ao);
             s.f0 = 0.012;
+            // where it turns away from the eye its leaves stand apart against what is behind: no smooth outline
+            let turned = abs(dot(normalize(i.normal), normalize(i.rel)));
+            if (layer == 0u && turned < 0.42) {
+                let q = uv / 0.075;
+                let tuft = 0.6 * h1(floor(q + 0.35 * vec2f(vn(q * 0.9, 285u), vn(q * 0.9, 286u))), 287u) + 0.4 * (vn(q * 0.6, 288u) * 0.5 + 0.5);
+                if (turned < 0.42 * tuft) { discard; }
+            }
         }
         if (pw > 0.0) {
             s.up = local_up(i.rel);

@@ -2229,7 +2229,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // deep and pale, where it has swept them off the mould shows; and in a gap the sun finds green between them)
         let deep = clamp(0.5 + (var1 - 0.5) * 1.3 + (var2 - 0.5) * 0.9 + 0.25 * hollow - 0.3 * crown_w, 0.0, 1.0);
         let lie = mix(0.42, 1.0, smoothstep(0.18, 0.62, fl.a.a + 0.35 * (deep - 0.5)));
-        var brown = mix(vec3f(fl_l) * vec3f(1.26, 0.98, 0.64), fl.a.rgb, 0.45) * mix(0.60, 0.80, deep);
+        var brown = mix(vec3f(fl_l) * vec3f(1.26, 0.98, 0.64), fl.a.rgb, 0.45) * mix(0.48, 0.70, deep);
         brown = mix(brown, vec3f(fl_l) * vec3f(0.62, 0.72, 0.30), 0.45 * (1.0 - conif) * smoothstep(0.55, 0.85, patch_n + 0.35 * (moist - 0.5)));
         fl.a = vec4f(brown * mix(1.0, lie, near_w), fl.a.a);
         if (forest < 1.0) { g = hblend(g, fl, forest); } else { g = fl; }
