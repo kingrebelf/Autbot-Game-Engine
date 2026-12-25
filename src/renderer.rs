@@ -2955,13 +2955,9 @@ impl Renderer {
         self.ent_arena.mesh(*self.ent_meshes.get(name)?)
     }
 
-    /// The arena's buffers were replaced, or ranges freed for reuse: entity BLASes built from them are made again.
+    /// The arena's buffers were replaced by larger ones: free the old ones now, in a big town they are hundreds of MB.
+    /// (Ray tracing keeps its shapes: a BLAS does not refer to the buffers it was built from.)
     fn arena_moved(&mut self) {
-        if let Some(rt) = self.rt.as_mut() {
-            rt.entity_buffers_changed();
-        }
-        // free the old buffers (and BLASes) now: in a big town they are hundreds of MB, and traffic cars getting
-        // or losing a body can rebuild them several times in one update
         self.flush_gpu();
     }
 
@@ -3046,15 +3042,17 @@ impl Renderer {
         freed.sort_by_key(|r| r.first_index);
         freed.dedup_by_key(|r| r.first_index);
         let kept: std::collections::HashSet<u32> = self.ent_meshes.values().filter(|k| k.index_count > 0).map(|k| k.first_index).collect();
-        for r in freed {
-            if !kept.contains(&r.first_index) {
-                self.ent_arena.free(r);
-                // (the range will hold another mesh: what was worked out for this one must not be read for it)
-                self.ent_pbr.remove(&(r.first_index, r.base_vertex));
-                self.ent_glass.remove(&(r.first_index, r.base_vertex));
-            }
+        freed.retain(|r| !kept.contains(&r.first_index));
+        if let Some(rt) = self.rt.as_mut() {
+            rt.entity_meshes_gone(&freed.iter().map(|r| (r.first_index, r.index_count)).collect::<Vec<_>>());
         }
-        self.arena_moved();
+        for r in freed {
+            self.ent_arena.free(r);
+            // (the range will hold another mesh: what was worked out for this one must not be read for it)
+            self.ent_pbr.remove(&(r.first_index, r.base_vertex));
+            self.ent_glass.remove(&(r.first_index, r.base_vertex));
+        }
+        self.flush_gpu();
         HashMap::new()
     }
 

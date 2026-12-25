@@ -2372,6 +2372,10 @@ in `Cargo.toml` is still 0.1.0.
   fronts shimmer, also with the camera at rest, and blurred fine detail.
 - People, cars and everything else that moves by itself have smooth edges while they move, and leave no trail.
 
+### No more freezes with ray tracing in a busy city
+- With ray tracing on, a car or a person coming or going downtown made the engine prepare the whole city for ray tracing
+  again, which stopped the picture for most of a second. Only what came or went is prepared now.
+
 ### Known problems
 
 See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultra` or `extreme` tree distances;
