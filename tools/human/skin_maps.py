@@ -195,7 +195,7 @@ tips = most(*[blob(*(j + (j - joints[i * 3 + 1]) * 1.1), 0.13) for i, j in enume
 oil = face * np.clip(most(blob(0, 7.75, 1.5, 0.6, 0.85, 0.6), nose, blob(0, 6.38, 1.5, 0.2, 0.7), blob(0.42, 7.0, 1.35, 0.28, 0.35), 0.1 + 0 * ear), 0, 1) * (1 - 0.6 * socket)
 blood = most(blob(0.42, 6.93, 1.35, 0.32, 0.85), nose * most(step(7.15, 6.95, A[..., 1]), 0.35 * np.ones_like(ear)), ear * 0.9, blob(0, 6.36, 1.5, 0.18, 0.3), socket * 0.35, knuckle * 0.9, tips * 0.8) * hit
 thin = most(ear * 0.95, most(blob(0, 6.92, 1.66, 0.13, 0.6), blob(0.13, 6.87, 1.52, 0.1, 0.75)), lips * 0.45, socket * 0.4, hand * 0.35, tips * 0.7, 0.14 * face, 0.08 * np.ones_like(ear)) * hit
-pores = most(nose, blob(0.35, 6.95, 1.4, 0.3, 0.8), blob(0, 7.75, 1.5, 0.6, 0.55, 0.6), blob(0, 6.4, 1.5, 0.3, 0.7), 0.3 * np.ones_like(ear)) * (1 - 0.8 * socket) * (1 - ear * 0.7) * (1 - lips) * hit
+pores = most(nose, blob(0.35, 6.95, 1.4, 0.3, 0.8), blob(0, 7.75, 1.5, 0.6, 0.55, 0.6), blob(0, 6.4, 1.5, 0.5, 0.42), 0.3 * np.ones_like(ear)) * (1 - 0.8 * socket) * (1 - ear * 0.7) * (1 - lips) * hit
 
 z1 = spread(np.stack([oil, lips, blood, thin], -1), hit)
 z2 = spread(np.stack([beard, socket, edge, pores], -1), hit)

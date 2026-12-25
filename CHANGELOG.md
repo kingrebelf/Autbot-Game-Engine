@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Faces that look like people
+- Skin has pores, fine lines, redder and paler parts, oily and dry parts, spots by age, and the shadow of a shaved beard.
+  Dark skin keeps its warmth and shine. Nostrils, eye sockets and the corners of the mouth no longer shine.
+- Eyes have the right size: the iris lies behind a clear cornea, the lids rest over it and shade the white.
+- Faces differ more from seed to seed and are slightly uneven, as real ones are. Lips meet at rest.
+- Normal maps of glTF models show bumps as bumps. They were lit from the wrong side, so bumps looked like dents.
+
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
   crystals, twisted, round and tapering towers, braced and stacked ones, slabs, balconied flats, pencil towers and more,

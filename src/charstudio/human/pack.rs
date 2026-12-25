@@ -444,7 +444,8 @@ fn eye(p: &Pack, color: Option<[f32; 3]>) -> Option<image::RgbaImage> {
     let step = |a: f32, b: f32, x: f32| super::rig::sstep(a, b, x);
     // (named eye colours are what people call them; irises are greyer, and pale ones lighter than their name)
     let grey = color.iter().sum::<f32>() / 3.0;
-    let color = color.map(|c| (c * 0.48 + grey * 0.52) * 0.85);
+    let keep = 0.48 - 0.16 * step(0.0, 0.1, color[2] - color[0]);
+    let color = color.map(|c| (c * keep + grey * (1.0 - keep)) * 0.8);
     // blue and grey irises have hardly any amber, green and hazel ones the most
     let amber = 0.25 + 0.5 * step(0.0, 0.08, color[1] - color[2]);
     let tau = std::f32::consts::TAU;

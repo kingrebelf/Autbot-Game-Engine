@@ -2152,7 +2152,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let blotch = (big.w - 0.5) * 1.2 + (mid.w - 0.5) * 0.8;
     let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
     // (what haemoglobin takes out: green and blue; and melanin: blue most)
-    let blood = (z.z * (0.13 + 0.42 * who.w) + blotch * (0.07 + 0.20 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    let blood = (z.z * (0.12 + 0.32 * who.w) + blotch * (0.07 + 0.14 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
     let brown = blotch * 0.05 * (0.5 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young
@@ -2161,23 +2161,24 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     var a = (*s).albedo * exp(-dye * near);
     // lips: more blood through thinner skin; on dark skin browner towards the edge
     let lum = dot(a, vec3f(0.3, 0.6, 0.1));
-    a = mix(a, mix(a, vec3f(lum), 0.35) * mix(vec3f(0.84, 0.62, 0.64), vec3f(0.74, 0.60, 0.60), mel) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
+    a = mix(a, mix(a, vec3f(lum), 0.45) * mix(vec3f(0.86, 0.66, 0.66), vec3f(0.74, 0.60, 0.60), mel) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
     // the shadow of a shaved beard: dark hair seen through the skin looks blue-grey
     let stub = more.x * y.x * (0.75 + 0.5 * mid.w) * near;
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(0.62, 0.66, 0.72), stub * mix(0.42, 0.25, mel));
-    // the lids' wet edge and the red corner
-    a = mix(a, a * vec3f(0.96, 0.76, 0.72), y.z * 0.5 * near);
 
     // the photographs' lids and hollows are orange (their own soft shade, taken for colour): skin there is thin and
     // rather violet, and what light reaches a fold is no redder than the light beside it
-    let fold = max(y.y * 0.55, (1.0 - (*s).ao) * 0.5) * (1.0 - lips) * near;
-    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * mix(vec3f(1.22, 0.94, 0.84), vec3f(1.12, 0.95, 0.88), mel), fold);
+    let fold = (1.0 - y.z) * max(y.y * 0.55, (1.0 - (*s).ao) * 0.5) * (1.0 - lips) * near;
+    // (between the lids the photographs hold the eye itself, a grey smear: the lids' wet edge and the red corner
+    // get the flesh's own colour instead)
+    a = mix(a, vec3f(1.30, 0.86, 0.76) * mix(0.40, 0.10, pow(mel, 0.7)), y.z * 0.85 * near);
+    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * mix(vec3f(1.22, 0.94, 0.84), vec3f(1.28, 0.93, 0.74), mel), fold);
 
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
     let oil = clamp(z.x * (0.35 + 0.9 * more.y), 0.0, 1.0);
     var rough = (*s).rough + 0.05 - 0.13 * oil + 0.10 * (mid.w - 0.5) + 0.05 * who.y;
     rough = mix(rough, 0.36 + 0.14 * (mid.w - 0.5), lips * 0.8);
-    rough = mix(rough, 0.14, y.z * smoothstep(0.75, 1.0, y.z));
+    rough = mix(rough, 0.24, y.z * smoothstep(0.75, 1.0, y.z));
     var cavity = 1.0;
     let bent = (*s).n;
     if (dist < PORES_FAR) {
@@ -2200,8 +2201,10 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let fade = 1.0 - smoothstep(PORES_FAR * 0.6, PORES_FAR, dist);
         let skin = 1.0 - lips;
         let old = who.y;
-        let w1 = (0.25 + 1.0 * y.w) * skin * (0.8 + 0.4 * more.y);
-        let w2 = (0.35 + 0.35 * y.w + 0.4 * worn) * skin;
+        // (arms, neck and legs: finer and flatter than a face's skin, and dry)
+        let limb = 1.0 - clamp(max(z.x * 12.0 - 0.4, max(hand, z.z * 3.0)), 0.0, 1.0);
+        let w1 = (0.25 + 1.0 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);
+        let w2 = (0.35 + 0.35 * y.w + 0.4 * worn) * (1.0 - 0.75 * limb) * skin;
         let wl = mix(0.16 + 0.35 * old + 0.55 * hand + 0.35 * y.y, 1.5, lips);
         let d = (p1.xy - 0.5) * 2.0 * w1 + (p2.yx - 0.5) * 2.0 * w2 + (l1.xy - 0.5) * 2.0 * wl;
         let tilt = (T * d.x + B * d.y) * (k * fade);
@@ -2212,13 +2215,13 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let hole = clamp(p1.z * w1 * 0.9 + l1.z * wl * 0.7, 0.0, 1.0) * fade;
         cavity = 1.0 - 0.75 * hole;
         a *= exp(-hole * vec3f(0.16, 0.30, 0.34));
-        rough += 0.05 * (p2.w - 0.5) * fade;
+        rough += (0.05 * (p2.w - 0.5) + 0.07 * limb) * fade;
     }
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
     (*s).rough = clamp(rough, 0.12, 0.85);
     (*s).f0 = 0.028 * cavity * mix(1.0, 1.25, lips);
     // how curved the part is: a head's 8/m, a nose's or an ear's 60
-    (*s).coat.w = mix((*s).coat.w, 70.0 * z.w, near);
+    (*s).coat.w = mix((*s).coat.w, 52.0 * z.w, near);
     // light goes further in fair skin; melanin stops it near the surface
     (*s).sss = vec4f((*s).sss.rgb * mix(vec3f(1.0), vec3f(0.55, 0.6, 0.7), mel), (*s).sss.w);
 }
