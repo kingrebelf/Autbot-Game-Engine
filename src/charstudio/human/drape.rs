@@ -217,8 +217,9 @@ impl Form {
             Touch { r: t, w: w.to_array(), n, d, off: (p - at(&self.v) - n * d).length() }
         })
     }
-    /// Lifts what lies in skin that is still drawn out of it: coarse cloth, collars and straps cut corners.
-    pub fn clear(&self, p: &mut super::Piece, covered: &[bool], fine: bool) {
+    /// Lifts what lies in skin that is still drawn out of it: coarse cloth, collars and straps cut corners. `room`: how far
+    /// each vertex of fine cloth may come up beside that (`press_under`), empty for coarse cloth.
+    pub fn clear(&self, p: &mut super::Piece, covered: &[bool], room: &[f32]) {
         let base = &pack().base;
         let was = p.pos.clone();
         let mut drawn = vec![false; covered.len()];
@@ -267,41 +268,59 @@ impl Form {
                 p.pos[i] += m.m.inverse() * (t.n * (least + 0.0002 - t.d));
             }
         }
-        if fine {
-            // the cloth beside what was lifted comes up with it, less and less: skin that is drawn ends along a line of its
-            // triangles, and where cloth had been pressed in under a cardigan that line stood across the chest as teeth
-            let mut up: Vec<Vec3> = p.pos.iter().zip(&was).map(|(a, b)| *a - *b).collect();
-            for _ in 0..24 {
-                let mut more = false;
-                for t in &p.tris {
-                    for k in 0..3 {
-                        let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
-                        let fall = (was[a] - was[b]).length() * 0.3;
-                        for (a, b) in [(a, b), (b, a)] {
-                            let (have, want) = (up[a].length(), up[b].length() - fall);
-                            if want > have + 1e-5 {
-                                up[a] = up[b].normalize_or_zero() * want;
-                                more = true;
-                            }
+        // (the two sides of a seam are vertices of their own in one place: they stay in one place)
+        let key = |v: Vec3| v.to_array().map(|x| (x * 20000.0).round() as i32);
+        let sewn = |pos: &mut [Vec3]| {
+            let mut far: HashMap<[i32; 3], Vec3> = HashMap::new();
+            for (a, b) in was.iter().zip(pos.iter()) {
+                let d = far.entry(key(*a)).or_insert(Vec3::ZERO);
+                if (*b - *a).length_squared() > d.length_squared() {
+                    *d = *b - *a;
+                }
+            }
+            pos.iter_mut().zip(&was).for_each(|(b, a)| *b = *a + far[&key(*a)]);
+        };
+        sewn(&mut p.pos);
+        if room.len() != p.pos.len() {
+            return;
+        }
+        // the cloth beside what was lifted comes up with it, less and less: skin that is drawn ends along a line of its
+        // triangles, and where cloth had been pressed in under a cardigan that line stood across the chest as teeth
+        let mut up: Vec<Vec3> = p.pos.iter().zip(&was).map(|(a, b)| *a - *b).collect();
+        for _ in 0..24 {
+            let mut more = false;
+            for t in &p.tris {
+                for k in 0..3 {
+                    let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                    let fall = (was[a] - was[b]).length() * 0.3;
+                    for (a, b) in [(a, b), (b, a)] {
+                        let want = (up[b].length() - fall).min(room[a]);
+                        if want > up[a].length() + 1e-5 {
+                            up[a] = up[b].normalize_or_zero() * want;
+                            more = true;
                         }
                     }
                 }
-                if !more {
-                    break;
-                }
             }
-            p.pos.iter_mut().zip(&was).zip(&up).for_each(|((p, w), u)| *p = *w + *u);
-        }
-        // (the two sides of a seam are vertices of their own in one place: they stay in one place)
-        let key = |v: Vec3| v.to_array().map(|x| (x * 20000.0).round() as i32);
-        let mut far: HashMap<[i32; 3], Vec3> = HashMap::new();
-        for (a, b) in was.iter().zip(&p.pos) {
-            let d = far.entry(key(*a)).or_insert(Vec3::ZERO);
-            if (*b - *a).length_squared() > d.length_squared() {
-                *d = *b - *a;
+            if !more {
+                break;
             }
         }
-        p.pos.iter_mut().zip(&was).for_each(|(b, a)| *b = *a + far[&key(*a)]);
+        let mut pos: Vec<Vec3> = was.iter().zip(&up).map(|(w, u)| *w + *u).collect();
+        sewn(&mut pos);
+        // (round a bend, under the arm, that can lead into the skin: what would come nearer to it than it may stays)
+        let depth = |q: Vec3, i: usize| self.touch(m[i].m * q + m[i].t, presses_on(base[p.refs[i][0] as usize]), 2).map_or(1.0, |t| t.d);
+        let stay: std::collections::HashSet<[i32; 3]> = (0..pos.len())
+            .filter(|&i| pos[i] != p.pos[i])
+            .filter(|&i| {
+                let d = depth(pos[i], i);
+                d < 0.0032 && d < depth(p.pos[i], i) - 1e-5
+            })
+            .map(|i| key(was[i]))
+            .collect();
+        for i in (0..pos.len()).filter(|&i| !stay.contains(&key(was[i]))) {
+            p.pos[i] = pos[i];
+        }
     }
 
     fn under(&self, t: &Touch) -> f32 {
@@ -345,7 +364,8 @@ pub fn drop_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3]) {
 
 /// Press a garment in under what is worn over it (`above`: its triangles). The few large triangles of a figure in a
 /// crowd cut through each other where finer cloth lies in layers; `fine` cloth is pressed at its corners alone.
-pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fine: bool) {
+/// Returns how far each vertex could come up again without coming through (`Form::clear`), for fine cloth.
+pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fine: bool) -> Vec<f32> {
     let base = &pack().base;
     let out: Vec<Vec3> = p.refs.iter().zip(&p.ref_w).map(|(r, w)| (0..3).map(|j| skin[r[j] as usize] * w[j]).sum::<Vec3>().normalize_or(Vec3::Y)).collect();
     // (collars stand up beside each other: they are not pressed)
@@ -369,6 +389,8 @@ pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fin
         }
     }
     let was = p.pos.clone();
+    // (what was not pressed has nothing to come back from)
+    let mut room: Vec<f32> = neck.iter().map(|&n| if n { 0.0 } else { 1.0 }).collect();
     // (never further than cloth lies off cloth)
     let near = |q: Vec3, i: usize| was[i] + (q - was[i]).clamp_length_max(0.018);
     for _ in 0..2 {
@@ -382,6 +404,9 @@ pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fin
                 let (at, w) = closest(q, *t);
                 let d = (q - at).dot(*n);
                 let beside = (q - at - *n * d).length();
+                if beside < 0.022 && d < 0.03 {
+                    room[i] = room[i].min(beside * 0.35);
+                }
                 let want = if w.min_element() > 0.001 { -0.009 } else { -0.009 + beside * 0.35 };
                 if beside < 0.022 && d > want && d < 0.03 {
                     q += out[i] * (want - d);
@@ -436,7 +461,28 @@ pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fin
                 p.pos[i] -= out[i] * more;
             }
         }
+        // (and beside what is covered it comes up less)
+        for _ in 0..24 {
+            let mut less = false;
+            for t in &p.tris {
+                for k in 0..3 {
+                    let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                    let rise = (was[a] - was[b]).length() * 0.5;
+                    for (a, b) in [(a, b), (b, a)] {
+                        if room[a] > room[b] + rise + 1e-5 {
+                            room[a] = room[b] + rise;
+                            less = true;
+                        }
+                    }
+                }
+            }
+            if !less {
+                break;
+            }
+        }
+        return room;
     }
+    vec![]
 }
 
 /// The closest point of a triangle, and its weights there.

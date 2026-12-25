@@ -706,22 +706,23 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
             layers.push(layer);
         }
     }
+    let mut room: Vec<Vec<f32>> = vec![vec![]; out.len()];
     {
         let worn = |p: &Piece| !["shoes", "boots", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat");
         for l in (0..n).rev() {
             let above: Vec<[Vec3; 3]> = out.iter().zip(&layers).filter(|(p, k)| **k > l && worn(p)).flat_map(|(p, _)| p.tris.iter().map(|t| t.map(|i| p.pos[i as usize]))).collect();
-            for (p, _) in out.iter_mut().zip(&layers).filter(|(p, k)| **k == l && worn(p)) {
+            for ((p, _), room) in out.iter_mut().zip(&layers).zip(&mut room).filter(|((p, k), _)| **k == l && worn(p)) {
                 if !fine.small {
                     super::drape::drop_under(p, &above, &ward.nrm);
                 }
-                super::drape::press_under(p, &above, &ward.nrm, fine.small);
+                *room = super::drape::press_under(p, &above, &ward.nrm, fine.small);
             }
         }
     }
-    out.retain(|p| !p.tris.is_empty());
+    let (mut out, room): (Vec<Piece>, Vec<Vec<f32>>) = out.into_iter().zip(room).filter(|(p, _)| !p.tris.is_empty()).unzip();
     let bare = super::drape::Form::new(&ward.body.v, ward.w, &vec![0.0; ward.body.v.len()], super::drape::at_ease(ward.body));
-    for p in out.iter_mut().filter(|p| !["shoes", "boots", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat")) {
-        bare.clear(p, &ward.covered, fine.small);
+    for (p, room) in out.iter_mut().zip(&room).filter(|(p, _)| !["shoes", "boots", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat")) {
+        bare.clear(p, &ward.covered, room);
     }
     out
 }
