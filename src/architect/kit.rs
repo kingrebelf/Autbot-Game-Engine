@@ -522,7 +522,7 @@ pub fn road_material(surface: &str, region: &str) -> Mat {
         "flags" => Mat::new(M_PAVING, [0.41, 0.405, 0.395]).layer(1 | 8 | 16),
         "composite" => Mat::new(M_CONCRETE, [0.56, 0.56, 0.57]),
         // cast in six-metre bays
-        "concrete" => Mat::new(M_PAVING, [0.55, 0.545, 0.52]).layer(2),
+        "concrete" => Mat::new(M_PAVING, [0.50, 0.495, 0.48]).layer(2),
         "gravel" => Mat::new(M_DIRT, [0.5, 0.47, 0.42]).layer(1),
         // a town's street of beaten earth: trodden hard from wall to wall, sandy where the land is dry
         "earth" => Mat::new(M_DIRT, match region {
@@ -541,13 +541,13 @@ pub fn road_material(surface: &str, region: &str) -> Mat {
 /// one kind to a street.
 pub fn pavement_material(region: &str, seed: u64) -> Mat {
     let pick = crate::noise::hashf(seed as i32, (seed >> 32) as i32, 251);
-    // (trodden city concrete throws back about a quarter of the light; paler, it burns out in the sun)
-    let cast = Mat::new(M_PAVING, [0.53, 0.52, 0.495]).layer(1);
+    // (trodden city concrete throws back about a fifth of the light; paler, it burns out in the sun)
+    let cast = Mat::new(M_PAVING, [0.475, 0.47, 0.455]).layer(1);
     let blocks = |c| Mat::new(M_PAVING, c).layer(1 | 4);
     let flags = |c| Mat::new(M_PAVING, c).layer(1 | 8);
     match region {
         "east_asia" | "south_asia" if pick < 0.7 => blocks(if pick < 0.35 { [0.55, 0.53, 0.5] } else { [0.56, 0.46, 0.41] }),
-        "western_europe" if pick < 0.65 => flags([0.52, 0.515, 0.495]),
+        "western_europe" if pick < 0.65 => flags([0.49, 0.485, 0.47]),
         "western_europe" if pick < 0.9 => blocks([0.53, 0.5, 0.47]),
         "mediterranean" if pick < 0.75 => flags([0.62, 0.59, 0.53]),
         "middle_east" if pick < 0.6 => blocks([0.62, 0.55, 0.46]),
@@ -575,7 +575,7 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     let hw = s.width * 0.5;
     let inner = hw - s.sidewalk;
     let walk = pavement_material(region, s.seed);
-    let curb = Mat::new(M_CURB, if walk.layer == 1 { [0.57, 0.565, 0.545] } else { [0.53, 0.525, 0.52] });
+    let curb = Mat::new(M_CURB, if walk.layer == 1 { [0.53, 0.525, 0.515] } else { [0.53, 0.525, 0.52] });
     let wall = Mat::new(M_CONCRETE, [0.5, 0.49, 0.46]);
     let verge = if s.surface == "earth" && region == "middle_east" {
         main // (sand to the foot of the walls, no grass)

@@ -1574,7 +1574,7 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32, wq: vec2f) 
         let part = floor(x / 3.0);
         let own = h1(vec2f(part, sign(y)), 306u);
         let n = fbm_aa(uv * 6.0, 4u, 307u, 6.0, fw);
-        var c = mix(vec3f(0.255, 0.25, 0.235), vec3f(0.18, 0.175, 0.162), 0.6 * age + 0.4 * own) * (1.0 + 0.12 * n);
+        var c = mix(vec3f(0.215, 0.212, 0.202), vec3f(0.155, 0.152, 0.143), 0.6 * age + 0.4 * own) * (1.0 + 0.12 * n);
         // silt lies in the low line against the kerb
         c = mix(c, vec3f(0.085, 0.072, 0.056), 0.65 * smoothstep(0.24, 0.02, from_kerb + 0.07 * vn(uv * vec2f(0.6, 2.0), 308u)));
         let jd = (fract(x / 3.0 + 0.5) - 0.5) * 3.0;
@@ -2284,7 +2284,7 @@ fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     // years of rain, soles and dust, read in the world: it runs on over the joints
     let n = fbm_aa(uv * 5.0, 4u, 224u, 5.0, fw);
     let broad = fbm_aa(wq * 0.33, 4u, 233u, 0.33, fw);
-    b *= (1.0 + 0.10 * n) * (0.93 + 0.24 * broad * (1.0 - anew));
+    b *= (1.0 + select(0.10, 0.17, poured) * n) * (0.93 + 0.28 * broad * (1.0 - anew));
     let blot = smoothstep(0.30, 0.75, broad + 0.35 * n) * (1.0 - anew);
     b *= mix(vec3f(1.0), select(vec3f(0.74, 0.72, 0.68), vec3f(0.64, 0.62, 0.58), place), blot);
     var h = m * 0.004 + n * 0.0012;
