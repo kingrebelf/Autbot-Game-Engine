@@ -178,6 +178,18 @@ fn wall_paint(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32) -> Mt {
         let grit = rn(uv, vec2f(190.0), 333u, px);
         var o = mt(base * (1.0 + 0.045 * lay + 0.03 * tr + 0.03 * grit), 0.0028 * lay + 0.0007 * tr + 0.00012 * grit, 0.93);
         o.alb *= mix(vec3f(0.84, 0.82, 0.78), vec3f(1.0), smoothstep(-0.05, 0.5, y));
+        if (y < 12.0) {
+            // years of fire and candle smoke hang under the ceiling, shoulders and benches rub the wall below, and patches
+            // laid later have dried another white
+            let drift = vn(uv * vec2f(0.45, 0.7), 344u);
+            let patch_ = smoothstep(0.24, 0.30, vn(uv * vec2f(0.8, 0.9) + 0.12 * lay, 345u) + 0.02 * tr);
+            let smoke = smoothstep(1.35, 2.7, y + 0.45 * drift);
+            o.alb *= mix(vec3f(1.0), vec3f(0.66, 0.57, 0.45), 0.75 * smoke);
+            let worn = smoothstep(0.30, 0.55, y) * (1.0 - smoothstep(0.95, 1.45, y + 0.2 * drift));
+            o.alb *= 1.0 - worn * (0.10 + 0.14 * smudge(uv, 346u, px));
+            o.alb *= mix(vec3f(1.0), vec3f(1.09, 1.08, 1.06), patch_ * (1.0 - 0.6 * smoke));
+            o.alb *= 1.0 + 0.07 * drift;
+        }
         return o;
     }
     let glossy = layer == 1u;

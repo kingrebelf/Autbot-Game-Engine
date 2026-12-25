@@ -617,7 +617,10 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
                 let c = pick(&mut r, &[[0.62, 0.58, 0.52], [0.5, 0.52, 0.55], [0.68, 0.62, 0.54]]);
                 f.floor = laid(carpet(c));
             } else if cook {
-                f.floor = laid(floor_tile([0.68, 0.65, 0.6], 0.45));
+                f.floor = [laid(floor_tile([0.36, 0.37, 0.38], 0.6)), laid(floor_tile([0.55, 0.49, 0.42], 0.45)), f.floor, laid(checkered(floor_tile([0.8, 0.79, 0.76], 0.3)))][r.int(0, 3) as usize].clone();
+                if home && r.chance(0.6) {
+                    f.accent = Some(plaster(pick(&mut r, &[[0.55, 0.61, 0.55], [0.66, 0.54, 0.44], [0.46, 0.53, 0.58], [0.74, 0.65, 0.48]])));
+                }
             }
         }
         _ => {
@@ -1966,7 +1969,7 @@ fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f3
         q.lamps.extend(small.iter().map(|(v, k)| [r3c(v.x), r3c(v.y - mid), r3c(v.z), r3c(k / sum), 0.05, 0.05]));
         q.flux = r3c(sum);
     }
-    q.fire = if fire { 3.5 } else { 0.0 };
+    q.fire = if fire { 5.0 } else { 0.0 };
     let windows = l.windows.iter().filter(|v| v.room == r.id).map(|v| {
         let x = v.axis == Axis::X;
         let side = if x { if v.at < c.y { 0.0 } else { 2.0 } } else if v.at > c.x { 1.0 } else { 3.0 };

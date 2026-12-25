@@ -28,6 +28,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
 
+### Old rooms with a past, kitchens in colour
+- Limewashed walls are darkened by smoke towards the ceiling, rubbed where people lean, and mended in patches.
+- The light of a hearth ends softly at the edges of its opening and reaches further round the room; candles light the table around them.
+- Hearths are built of smaller, lighter stones.
+- Kitchens have slate, stone, wooden or chequered floors and often one coloured wall. Fridges are steel more often, some with a water dispenser.
+- Wall cupboards throw a soft shade on the wall behind them.
+
 ### Mountain walls, ledges and rills
 - Ice no longer lies as a smooth white sheet on mountain walls: rock comes through it, and snow stays on ledges and in clefts.
 - From a distance, bedded rock shows ledges of uneven height that catch the light and keep a dark line below.
