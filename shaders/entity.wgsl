@@ -1409,11 +1409,13 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     if (far < 1.0) {
         let t = ground_grain(S_ASPHALT, uv_in);
         // tar hides them on a new road, years of tyres and frost bring them out
-        // (traffic fills the gaps between them with dust and rubber: from a standing eye they are a fine grain, not gravel)
-        let bare = 0.55 * (0.45 + 0.65 * age) * (1.0 - far) * mix(1.15, 0.6, track);
+        // (traffic fills the gaps between them with dust and rubber: from some metres off they are a fine grain, not gravel;
+        // at one's feet each stone shows)
+        let close = 1.0 - smoothstep(0.004, 0.011, sqrt(px.x * px.y));
+        let bare = mix(0.55, 1.0, close) * (0.45 + 0.65 * age) * (1.0 - far) * mix(1.15, 0.6, track);
         b *= mix(vec3f(1.0), t.c, bare);
         rough += (t.rough - 0.85) * 0.7 * bare;
-        slope = 0.6 * t.g * (0.55 + 0.45 * age) * mix(1.2, 0.4, track) * (1.0 - far);
+        slope = mix(0.6, 1.0, close) * t.g * (0.55 + 0.45 * age) * mix(1.2, 0.4, track) * (1.0 - far);
         ao = mix(1.0, t.ao, bare);
         g_grain = (t.h - 0.55) * 0.004 * near;
     }
