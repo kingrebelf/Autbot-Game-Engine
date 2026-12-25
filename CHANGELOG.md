@@ -2512,6 +2512,8 @@ in `Cargo.toml` is still 0.1.0.
   are in play (`docs/PERFORMANCE.md`).
 - With ray tracing on, a street full of new buildings no longer stops the picture while all of them are prepared for
   the rays at once: they are taken in over several frames, the largest on screen first.
+- Moving cars and people are sharp in screenshots. A picture is smoothed by drawing its moment 24 times, and each time the
+  smoothing was told again that they had just moved, so they came out with ragged edges. (Play was not affected.)
 
 ### Known problems
 
