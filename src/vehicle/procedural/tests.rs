@@ -53,7 +53,9 @@ fn procedural_cars_build() {
             // upright in the car frame: the roof is up (+y), the ground at y = 0
             let top = m.vertices.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max);
             let low = m.vertices.iter().map(|v| v.pos[1]).fold(f32::MAX, f32::min);
-            assert!((top as f64 - height).abs() < 0.12 && low.abs() < 0.05, "{k}: level {lod} from {low} to {top}, {height} high");
+            // (the bus carries its cooler on the roof)
+            let over = if *k == "bus" { 0.22 } else { 0.12 };
+            assert!((top as f64 - height).abs() < over && low.abs() < 0.05, "{k}: level {lod} from {low} to {top}, {height} high");
         }
         let dt = super::super::drivetrain::Drivetrain::new(&d);
         assert!(dt.has_engine() && dt.driven[2] && dt.driven[3] && !dt.driven[0]);
