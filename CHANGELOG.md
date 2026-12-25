@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Shop displays, and cities that keep their windows
+- Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
+- Buildings more than 2 km away keep their rows of windows; only towers did before.
+- Houses stand in a strip of gravel or bare soil instead of rising straight out of the lawn.
+
 ### Building fronts that look real up close
 - Walls and roofs of every period and region have surfaces of their own: brick, dressed and rubble stone, plaster, concrete,
   boards, painted wood, tiles, slate, thatch and metal, with joints that cast shade, chips, stains and dust. Colours are
