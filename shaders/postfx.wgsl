@@ -290,7 +290,10 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     if (pc.w <= 0.0 || any(puv < vec2f(0.0)) || any(puv > vec2f(1.0))) { return vec4f(finite3(cur), 1.0); }
     var hist = to_ycocg(finite3(history_sample(puv)));
     // variance clipping towards the neighbourhood mean
-    let gamma = select(1.1, 1.25, up);
+    // Where the picture does not move, nothing is lost by trusting the history more: with a tight box the few samples
+    // round a thin leaf or a glint throw it out and in again, and it flickers.
+    let calm = 1.0 - smoothstep(0.02, 0.6, length((puv - i.uv) * out_dims));
+    let gamma = select(mix(1.25, 2.5, calm), 1.25, up);
     let lo = m1 - sigma * gamma;
     let hi = m1 + sigma * gamma;
     let centre = 0.5 * (lo + hi);
@@ -301,7 +304,7 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     if (k > 1.0) { hist = centre + dv / k; }
     let h = from_ycocg(hist);
     // upscaling: a sample that fell squarely on this pixel counts for more than one that fell between pixels
-    let blend = select(0.08, 0.02 + 0.2 * conf, up);
+    let blend = select(mix(0.08, 0.04, calm), 0.02 + 0.2 * conf, up);
     let wc = blend / (1.0 + luma(cur));
     let wh = (1.0 - blend) / (1.0 + luma(h));
     return vec4f(max(finite3((cur * wc + h * wh) / (wc + wh)), vec3f(0.0)), 1.0);
