@@ -1960,6 +1960,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var crack = 0.0;      // sun cracks in dry mud and the seams of a salt crust
     if (bio) {
         g.a = vec4f(g.a.rgb * bs.a.rgb, g.a.a);
+        if (tended.y > 0.0) {
+            // mown turf is cut to its pale stems: duller than the meadow, straw in it, uneven from one yard to the next
+            let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
+            let dull = mix(vec3f(k * 0.98, k * 1.06, k * 0.56), vec3f(k * 1.35, k * 1.12, k * 0.62), smoothstep(0.35, 0.75, var2 * 0.6 + patch_n * 0.4));
+            g.a = vec4f(mix(g.a.rgb, dull, 0.88 * tended.y), g.a.a);
+        }
         // the turf of dry grassland is cured straw and grey thatch with a little green at its roots, not a lawn
         let cured = smoothstep(1.06, 1.18, bs.a.r / max(bs.a.g, 0.05)) * smoothstep(0.2, 0.55, bs.e.w);
         g.a = vec4f(mix(g.a.rgb, dot(g.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(1.40, 1.12, 0.70), 0.75 * cured), g.a.a);
@@ -2456,7 +2462,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let t = 0.90 - 0.16 * level;
             // (soil and worn ground hold it best; in turf it is a sheen between the blades)
             let soil = clamp(soil_w + bare_w, 0.0, 1.0);
-            puddle_w = smoothstep(t, t + 0.05, low) * flat * ground_ok * mix(0.55, 1.0, soil) * level;
+            puddle_w = smoothstep(t, t + 0.05, low) * flat * ground_ok * mix(0.55, 1.0, soil) * level
+                // (a lawn drinks what falls on it: it has wet feet, not a flood)
+                * (1.0 - 0.97 * tended.y);
         }
     }
     if (puddle_w > 0.0) {
@@ -2468,7 +2476,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (standing water near the camera mirrors the scene: lit)
     g_puddle = pool_w;
     // (and a wet film lies on bare soil, mud and rock, hardly on turf: lit, ray-traced reflections)
-    g_film = mix(0.1, 0.8, clamp(soil_w + bare_w + rock_w + peb_w, 0.0, 1.0)) * (1.0 - 0.6 * sand_w);
+    g_film = mix(0.1, 0.8, clamp(soil_w + bare_w + rock_w + peb_w, 0.0, 1.0)) * (1.0 - 0.6 * sand_w) * (1.0 - 0.88 * tended.y);
     // The volcanoes (g_volc, see volcano_cone): the upper cone bare grey ash, black basalt where the lava field and its
     // tongues lie (the climate's lava, raised there), fraying out about two thirds of the way down; the snow slides
     // off its dark rock and melts on warm ground: only a cap at the summit (none in an active crater) and streaks in

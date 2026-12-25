@@ -2274,6 +2274,30 @@ fn vegetation_run(b: u32, p: WPos, run: vec2u, m0: f32) -> f32 {
     return m;
 }
 
+// Where a town keeps its grass short: ground that was cleared or levelled (0..1), but not under a road or a runway, whose
+// paving hides it.
+fn mown_ground(b: u32, p: WPos) -> f32 {
+    let it = edit_iter(b, p);
+    var w = mown_run(b, p, it.r3, 0.0);
+    w = mown_run(b, p, it.r2, w);
+    w = mown_run(b, p, it.r1, w);
+    return max(mown_run(b, p, it.r0, w), 0.0);
+}
+fn mown_run(b: u32, p: WPos, run: vec2u, w0: f32) -> f32 {
+    var w = w0;
+    for (var n = run.x; n < run.y; n++) {
+        if (w < 0.0) { break; }
+        let st = edit_at(stamp_word(n));
+        let k = st.p.y;
+        if (st.ci.w != i32(b) || (k > 0.5 && k < 1.5) || (k > 3.6 && k < 4.5) || k > 5.5) { continue; }
+        let d = edit_sample(st, p).x;
+        // (a road's bed reaches 2.2 to 2.5 m past its paving on each side)
+        if (k > 2.5 && d < st.cf.w - select(2.1, 0.0, k > 4.5)) { return -1.0; }
+        w = max(w, 1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 1.0), d));
+    }
+    return w;
+}
+
 // How far the ground at p was cleared, levelled or paved by a terrain edit, 0..1 (towns, their fields, roads, glades):
 // x for its water, which is drained to the edge of the edit; y for its plants, which come back over the outer part of
 // a wide clearing in a ragged fringe, so that a town does not lie on a green disc.

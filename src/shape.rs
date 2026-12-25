@@ -1214,10 +1214,16 @@ mod tests {
         // made: powf differs in the last bit between platforms. A deliberate change to a preset's
         // terrain has to update its row.
         if cfg!(all(windows, target_arch = "x86_64")) {
-            for (name, want) in GOLDEN {
-                let body = if *name == "biomes" { planet("earthlike", 42, None, true) } else { planet(name, 1337, None, false) };
-                assert_eq!(height_hash(&body, 3000), *want, "{name}: heights differ from the terrain before the shape knobs");
-            }
+            // (every row that differs is named at once, with its new hash)
+            let differ: Vec<String> = GOLDEN
+                .iter()
+                .filter_map(|(name, want)| {
+                    let body = if *name == "biomes" { planet("earthlike", 42, None, true) } else { planet(name, 1337, None, false) };
+                    let got = height_hash(&body, 3000);
+                    (got != *want).then(|| format!("{name}: {got:#018x}"))
+                })
+                .collect();
+            assert!(differ.is_empty(), "heights differ from the terrain before the shape knobs: {}", differ.join(", "));
         }
     }
 
@@ -1244,7 +1250,9 @@ mod tests {
         println!("p95 slope: default {:.1}, gentle {:.1}, dramatic {:.1}, flat {:.1}", pct(&def, 0.95), pct(&gentle, 0.95), pct(&dramatic, 0.95), pct(&flat, 0.95));
         assert!(pct(&gentle, 0.95) < pct(&def, 0.95) * 0.6, "gentle lowers the 95th percentile slope");
         assert!(pct(&flat, 0.95) < pct(&gentle, 0.95));
-        assert!(pct(&dramatic, 0.95) > pct(&def, 0.95) * 1.2);
+        // (in rise over run: degrees run out near 90, and the default ranges are steep themselves)
+        let rise = |v: &[f32]| pct(v, 0.95).to_radians().tan();
+        assert!(rise(&dramatic) > rise(&def) * 1.5, "dramatic: rise over run {:.2} against {:.2}", rise(&dramatic), rise(&def));
         // gentle is walkable, the default is not everywhere
         assert!(earth(Some(json!("gentle")), false).walkability(30.0) > 0.97);
         assert!(plain.walkability(30.0) < 0.92);
