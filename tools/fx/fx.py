@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""fx.py EXE OUT SCENE set[,set] [k=v...]: starts the engine (GPU 2, port 7863), takes the shots of the sets."""
+"""fx.py EXE OUT SCENE set[,set] [k=v...]: starts the engine (GPU 2 unless the environment says, port PORT or 7863), takes the shots of the sets."""
 import json,os,subprocess,sys,time,urllib.request
-exe,out,scene,sets=sys.argv[1:5]; rest=sys.argv[5:]; P=7863
+exe,out,scene,sets=sys.argv[1:5]; rest=sys.argv[5:]; P=int(os.environ.get("PORT",7863))
 W="/mnt/raid0/autbot-fx/particles"; out=os.path.abspath(out); os.makedirs(out,exist_ok=True)
-env=dict(os.environ,DRI_PRIME="pci-0000_84_00_0!",MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE="1",AUTBOT_CACHE_DIR="/mnt/raid0/autbot-fx/particles-work/cache")
+env=dict(dict(DRI_PRIME="pci-0000_84_00_0!",MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE="1"),**os.environ,AUTBOT_CACHE_DIR="/mnt/raid0/autbot-fx/particles-work/cache"+str(P))
 cmd=[os.path.abspath(exe),"headless","--no-audio","--port",str(P),"--scene",scene,"--preset","high","--size","1600x900"]
 for r in rest: cmd+=["--set",r]
 log=open(out+"/engine.log","w"); p=subprocess.Popen(cmd,cwd=W,env=env,stdout=log,stderr=log)
