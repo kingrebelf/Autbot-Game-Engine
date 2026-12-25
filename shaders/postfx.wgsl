@@ -399,7 +399,7 @@ fn fs_gi(i: VOut) -> GiOut {
     }
     // (what is open here is lit by a sky that is itself dimmer near the ground, and what shuts it out reflects little: the
     // shade where a car or a wall stands on the street is deeper than the open share alone says)
-    var ao = pow(clamp(open / f32(SLICES), 0.0, 1.0), 1.7);
+    var ao = pow(clamp(open / f32(SLICES), 0.0, 1.0), 2.2);
     var gi = min(bounce / f32(SLICES * STEPS * 2) * 1.6, vec3f(8.0));
 
     // temporal accumulation
