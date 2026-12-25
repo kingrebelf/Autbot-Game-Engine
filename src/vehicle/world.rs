@@ -767,6 +767,7 @@ fn draw_left(e: &mut Engine, b2r: DMat3, center: DVec3, fallen: Vec<(debris::Lef
 pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw>) {
     let fb = e.frame_body;
     let site = e.sites[fb];
+    let t0 = crate::perf::Stopwatch::new();
     let mut list = std::mem::take(&mut e.vehicles.list);
     let mut shared = models::Shared::now(&e.renderer);
     let under = models::Shade::now(&mut e.renderer);
@@ -774,7 +775,6 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     let mut fallen = vec![];
     for v in list.iter_mut().filter(|v| v.body == fb && v.lv.level != super::levels::Level::Abstract) {
         let (f, o) = car_frame(&v.sim);
-        let ft = f.transpose();
         let wp = site.to_body(o);
         let rel = (b2r * wp + center).as_vec3();
         if v.drawn_damage != v.sim.deform.version {
@@ -791,7 +791,6 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             }
             v.extra.lamps.iter_mut().for_each(|l| l.broken = !l.group.is_empty() && fired.iter().any(|f| l.group.split(',').any(|g| g == f)));
         }
-        let local: Vec<Vec3> = v.sim.x.iter().map(|x| (ft * (*x - o)).as_vec3()).collect();
         let (ex, eu, ez) = site.axes_at(wp);
         let to_view = b2r * DMat3::from_cols(ex, eu, ez);
         let place = |m: DMat3, p: DVec3| Mat4::from_translation((to_view * (p - o)).as_vec3() + rel) * Mat4::from_mat3((to_view * m).as_mat3());
@@ -808,8 +807,8 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
                 ents.extend(people.draw(models::index(&v.config), id, place(q.m, q.p)));
             }
         }
-        let paint = models::Paint::of([v.paints[0][0], v.paints[0][1], v.paints[0][2]], super::editor::lamp_mask(v), v.name.strip_prefix("traffic:").and_then(|n| n.parse().ok()).unwrap_or(v.id as u64 + 7));
-        let Some(range) = v.range else {
+        let paint = paint_of(v);
+        if v.range.is_none() {
             let (Some(q), true) = (&pose, rel.length() < 5000.0) else { continue };
             let (kind, lod) = (models::index(&v.config), models::level(rel.length()));
             // (far off the wheels go with the body)
@@ -822,28 +821,59 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
                     ents.extend(v.sim.wheels.iter().filter_map(|w| models::wheel(&v.sim, &w.def)).map(|(m, p)| paint.draw(mesh, place(m, p))));
                 }
             }
-            continue;
-        };
+        }
+    }
+    // the shapes of the cars with a mesh of their own, on the frame's own threads (never rayon's shared ones, see
+    // `frame_pool`)
+    type Shown = (Vec<(u32, Vec<crate::treegen::Vertex>)>, Option<EntityDraw>);
+    let one = |v: &mut Vehicle| -> Option<Shown> {
+        let range = v.range.filter(|_| v.body == fb && v.lv.level != super::levels::Level::Abstract)?;
+        let (f, o) = car_frame(&v.sim);
+        let ft = f.transpose();
+        let wp = site.to_body(o);
+        let rel = (b2r * wp + center).as_vec3();
+        let local: Vec<Vec3> = v.sim.x.iter().map(|x| (ft * (*x - o)).as_vec3()).collect();
         // (turning wheels of a car that is only rolling along are not worth a buffer write once they are a few pixels
         // across)
         let wheels = rel.length() < 70.0 || v.lv.level == super::levels::Level::Full;
-        for (first, verts) in flex::update_of(&mut v.vis, &local, 0.0008, |n| wheels || !n.starts_with("wheel ")) {
-            let r = MeshRange { first_index: range.first_index, index_count: 0, base_vertex: range.base_vertex + first as i32, radius: range.radius };
-            e.renderer.write_entity_vertices(r, &verts);
-        }
+        let changed = flex::update_of(&mut v.vis, &local, 0.0008, |n| wheels || !n.starts_with("wheel "));
         if rel.length() > 5000.0 {
-            continue;
+            return Some((changed, None));
         }
-        let mut d = paint.draw(range, place(f, o));
+        let (ex, eu, ez) = site.axes_at(wp);
+        let model = Mat4::from_translation(rel) * Mat4::from_mat3((b2r * DMat3::from_cols(ex, eu, ez) * f).as_mat3());
+        let mut d = paint_of(v).draw(range, model);
         if v.fit.is_none() {
             // (a mod's materials carry their own colours)
             d.gpu.color = [1.0; 4];
             d.gpu.shade = [0.0; 4];
         }
-        ents.push(d);
+        Some((changed, Some(d)))
+    };
+    let shown: Vec<Option<Shown>> = if list.iter().all(|v| v.range.is_none()) {
+        vec![]
+    } else {
+        crate::engine::frame_pool().install(|| {
+            use rayon::prelude::*;
+            list.par_iter_mut().map(one).collect()
+        })
+    };
+    for (v, shown) in list.iter().zip(shown) {
+        let (Some(range), Some((changed, draw))) = (v.range, shown) else { continue };
+        for (first, verts) in changed {
+            let r = MeshRange { first_index: range.first_index, index_count: 0, base_vertex: range.base_vertex + first as i32, radius: range.radius };
+            e.renderer.write_entity_vertices(r, &verts);
+        }
+        ents.extend(draw);
     }
     e.vehicles.list = list;
     draw_left(e, b2r, center, fallen, ents);
+    e.renderer.perf.cpu("bf cars", t0.ms());
+}
+
+fn paint_of(v: &Vehicle) -> models::Paint {
+    let who = v.name.strip_prefix("traffic:").and_then(|n| n.parse().ok()).unwrap_or(v.id as u64 + 7);
+    models::Paint::of([v.paints[0][0], v.paints[0][1], v.paints[0][2]], super::editor::lamp_mask(v), who)
 }
 
 // ------------------------------------------------------------------ driving

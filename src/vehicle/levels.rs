@@ -1563,15 +1563,18 @@ impl Fleet {
             let st = self.pairs.remove(key).unwrap_or_default();
             isl_pairs[k].push((*key, st));
         }
-        let results: Vec<(Vec<((u32, u32), PairState)>, f64)> = buckets
-            .par_iter_mut()
-            .zip(isl_pairs.into_par_iter())
-            .zip(isl_bodies.par_iter_mut())
-            .map(|((bucket, mut pairs), loose)| {
-                let t_col = run_island(bucket, &mut pairs, loose, nsteps, h, cfg, now);
-                (pairs, t_col)
-            })
-            .collect();
+        // (on the frame's own threads: on the shared ones the frame would wait for whatever else runs there)
+        let results: Vec<(Vec<((u32, u32), PairState)>, f64)> = crate::engine::frame_pool().install(|| {
+            buckets
+                .par_iter_mut()
+                .zip(isl_pairs.into_par_iter())
+                .zip(isl_bodies.par_iter_mut())
+                .map(|((bucket, mut pairs), loose)| {
+                    let t_col = run_island(bucket, &mut pairs, loose, nsteps, h, cfg, now);
+                    (pairs, t_col)
+                })
+                .collect()
+        });
         for (i, b) in isl_bodies.into_iter().flat_map(|l| l.bodies) {
             self.bodies[i] = b;
         }

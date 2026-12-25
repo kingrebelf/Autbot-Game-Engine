@@ -166,7 +166,7 @@ pub fn new_trip(sim: &mut TrafficSim, net: &mut RoadNetwork, i: usize) -> bool {
     if sim.windowed() && !emergency && wander(sim, net, i, from, s0) {
         return true;
     }
-    let opt = RouteOptions { emergency, depart: sim.t, ..Default::default() };
+    let opt = RouteOptions { emergency, depart: sim.t, motor: !sim.cfg.any_year, ..Default::default() };
     let id = sim.cars[i].id;
     for attempt in 0..6 {
         let want_space = attempt < 3 && sim.rand() < sim.cfg.parking_trips && !sim.index.spaces.is_empty();
@@ -241,7 +241,7 @@ fn wander(sim: &mut TrafficSim, net: &mut RoadNetwork, i: usize, from: LaneId, s
         let mut ways: Vec<(f32, crate::roadnet::ConnectorId)> = vec![];
         for &k in &lane.successors {
             let Some(c) = net.connector(k).filter(|c| c.from_s >= s - 0.5 && c.movement != Movement::UTurn) else { continue };
-            if net.lane_closed(c.to, sim.t, false) || net.junction_closed(JunctionId(k.junction), sim.t, false) || plan.iter().rev().take(8).any(|r| r.0 == c.to.road) {
+            if net.lane_closed(c.to, sim.t, false) || sim.motoring(net, c.to) == 0.0 || net.junction_closed(JunctionId(k.junction), sim.t, false) || plan.iter().rev().take(8).any(|r| r.0 == c.to.road) {
                 continue;
             }
             let Some(to) = net.lane(c.to).filter(|l| !l.successors.is_empty()) else { continue };
@@ -294,7 +294,7 @@ const MOST_PER_M: f32 = 0.022;
 
 /// Cars a lane asks for now (vehicles per hour per lane / speed = cars per metre).
 fn asked(sim: &TrafficSim, net: &RoadNetwork, l: LaneId) -> f32 {
-    net.lane(l).map_or(0.0, |x| crowd(net.density_on(RoadId(l.road), sim.hour), x.speed_limit) * x.length) * sim.cfg.density
+    net.lane(l).map_or(0.0, |x| crowd(net.density_on(RoadId(l.road), sim.hour), x.speed_limit) * x.length) * sim.motoring(net, l) * sim.cfg.density
 }
 
 /// Cars the density profiles ask for in the area now.
@@ -327,6 +327,11 @@ pub fn add_car(sim: &mut TrafficSim, net: &mut RoadNetwork, lane: LaneId, s: f32
     sim.occ.entry(Seg::Lane(lane)).or_default().push(Occ { s, idx: i, lat: 0.0, reverse: false });
     sim.stats.spawned += 1;
     Some(id)
+}
+
+/// How likely a space has a car in it at the start.
+fn parked_share(sim: &TrafficSim, net: &RoadNetwork, sp: SpaceId) -> f32 {
+    sim.cfg.parked_share * net.space(sp).and_then(|s| s.lane).map_or(0.0, |l| sim.motoring(net, l))
 }
 
 /// A parked car in a space.
@@ -420,7 +425,7 @@ pub fn fill_new(sim: &mut TrafficSim, net: &mut RoadNetwork) {
     }
     for _ in 0..FILL_LANES * 2 {
         let Some(sp) = sim.to_park.pop() else { break };
-        if sim.rand() < sim.cfg.parked_share && sim.cars.len() < sim.cfg.max_cars * 2 {
+        if sim.rand() < parked_share(sim, net, sp) && sim.cars.len() < sim.cfg.max_cars * 2 {
             add_parked(sim, net, sp);
         }
     }
@@ -454,7 +459,7 @@ pub fn fill(sim: &mut TrafficSim, net: &mut RoadNetwork) {
         if parked >= max_parked {
             break;
         }
-        if sim.rand() < sim.cfg.parked_share {
+        if sim.rand() < parked_share(sim, net, sp) {
             if add_parked(sim, net, sp).is_some() {
                 parked += 1;
             }
@@ -541,10 +546,10 @@ fn detour(sim: &mut TrafficSim, net: &RoadNetwork, i: usize) -> bool {
     for k in net.lane(l).map(|l| l.successors.clone()).unwrap_or_default() {
         let Some(con) = net.connector(k).filter(|_| k != now) else { continue };
         let (room, need) = super::junction::room_after(sim, net, &book, i, con);
-        if room < need {
+        if room < need || !c.emergency && sim.motoring(net, con.to) == 0.0 {
             continue;
         }
-        let opt = RouteOptions { emergency: c.emergency, depart: sim.t, ..Default::default() };
+        let opt = RouteOptions { emergency: c.emergency, depart: sim.t, motor: !sim.cfg.any_year, ..Default::default() };
         if let Ok(r) = net.route((con.to, con.to_s), to, &opt) {
             let mut plan = plan_of(net, &r);
             plan.push_front(RoadId(con.to.road));

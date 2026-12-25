@@ -118,10 +118,18 @@ pub fn start(e: &mut Engine, cfg: TrafficConfig) -> Result<Stats, String> {
     let me = e.player_local();
     sim.focus = Some(Vec2::new(me.x as f32, me.z as f32));
     let ok = crate::roadnet::tools::with_network(e, |net| {
+        sim.ensure_index(net);
+        if !sim.cfg.any_year && sim.index.lanes.is_empty() && net.roads_iter().next().is_some() && net.roads_iter().all(|r| r.motoring() == 0.0) {
+            return false;
+        }
         spawn::fill(&mut sim, net);
         sim.build_occ(net);
         sim.stats.target = spawn::target_count(&sim, net).min(sim.cfg.max_cars as f32);
+        true
     });
+    if ok == Some(false) {
+        return Err(format!("these streets are from before there were cars ({} on): pass any_year: true to have traffic on them all the same", crate::roadnet::CARS_FROM));
+    }
     if ok.is_none() {
         return Err("no road network here yet: call road_network_build first".into());
     }

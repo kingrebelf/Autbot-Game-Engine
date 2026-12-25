@@ -3,6 +3,8 @@
 //!
 //!   vegetation (veg.wgsl group 3): surface A/B, leaf A/B, impostor A/B, sampler
 //!   terrain (terrain.wgsl group 3): ground A/B, sampler
+//!
+//! and the surfaces of buildings (surftex.rs), which are bound with the globals (group 0, bindings 30 to 32).
 
 use crate::treegen::Archetype;
 use crate::vegtex::{self, TexArray};
@@ -40,13 +42,13 @@ fn tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-/// The five packed texture arrays: bark and other surfaces, leaves, ground, impostors, impostor depth.
-type Packed = [TexArray; 5];
+/// The packed texture arrays: bark and other plant surfaces, leaves, ground, impostors, impostor depth, buildings.
+type Packed = [TexArray; 6];
 
 /// Generate every procedural texture and pack it for upload (some 300 core-seconds).
 fn generate(archs: &[Archetype]) -> Packed {
     let t0 = std::time::Instant::now();
-    let ((surf_layers, leaf_layers), ground_layers) = rayon::join(|| rayon::join(|| vegtex::build_surfaces(vegtex::SURF_SIZE), || vegtex::build_leaves(vegtex::LEAF_SIZE)), || crate::groundtex::build_ground(1024));
+    let ((surf_layers, leaf_layers), (ground_layers, wall_layers)) = rayon::join(|| rayon::join(|| vegtex::build_surfaces(vegtex::SURF_SIZE), || vegtex::build_leaves(vegtex::LEAF_SIZE)), || rayon::join(|| crate::groundtex::build_ground(1024), || crate::surftex::build(crate::surftex::SIZE)));
     let t1 = t0.elapsed().as_secs_f32();
     let (imp_layers, imp_depth) = crate::impostor::bake_all(archs, &surf_layers, &leaf_layers);
     let t2 = t0.elapsed().as_secs_f32();
@@ -54,20 +56,23 @@ fn generate(archs: &[Archetype]) -> Packed {
         dump(&dir, "surf", &surf_layers);
         dump(&dir, "leaf", &leaf_layers);
         dump(&dir, "ground", &ground_layers);
+        dump(&dir, "wall", &wall_layers);
         dump(&dir, "impostor", &imp_layers);
     }
     let ((surf, leaf), (ground, (imp, impc))) = rayon::join(|| rayon::join(|| vegtex::pack(&surf_layers, 16), || vegtex::pack_cutout(&leaf_layers, 16)), || rayon::join(|| vegtex::pack(&ground_layers, 16), || rayon::join(|| vegtex::pack_impostor(&imp_layers, 6), || vegtex::pack(&imp_depth, 6))));
+    let wall = vegtex::pack(&wall_layers, 16);
     log::info!(
-        "procedural textures: {} surface, {} leaf, {} ground, {} impostor layers; generated in {:.2}s, impostors baked in {:.2}s, packed in {:.2}s",
+        "procedural textures: {} surface, {} leaf, {} ground, {} impostor, {} building layers; generated in {:.2}s, impostors baked in {:.2}s, packed in {:.2}s",
         surf.layers,
         leaf.layers,
         ground.layers,
         imp.layers,
+        wall.layers,
         t1,
         t2 - t1,
         t0.elapsed().as_secs_f32() - t2
     );
-    [surf, leaf, ground, imp, impc]
+    [surf, leaf, ground, imp, impc, wall]
 }
 
 /// The packed textures on disk. They depend on the engine's source alone (no setting, no seed), and generating
@@ -79,7 +84,7 @@ mod cache {
     use std::io::{Read, Write};
     use std::path::PathBuf;
 
-    const MAGIC: &[u8; 8] = b"AUTBTEX1";
+    const MAGIC: &[u8; 8] = b"AUTBTEX2";
 
     fn dir() -> Option<PathBuf> {
         if std::env::var("AUTBOT_TEXTURE_CACHE").is_ok_and(|v| v == "0") || std::env::var("AUTBOT_DUMP_TEXTURES").is_ok() || cfg!(test) {
@@ -108,7 +113,7 @@ mod cache {
             Some(u32::from_le_bytes(b))
         };
         let mut out = vec![];
-        for _ in 0..5 {
+        for _ in 0..std::mem::size_of::<Packed>() / std::mem::size_of::<TexArray>() {
             let (size, layers, mips, la, lb) = (u32s(&mut f)?, u32s(&mut f)?, u32s(&mut f)?, u32s(&mut f)? as usize, u32s(&mut f)? as usize);
             // (a damaged file must not ask for the machine's memory)
             if la > 1 << 30 || lb > 1 << 30 {
@@ -165,8 +170,30 @@ mod cache {
     }
 }
 
+/// The surfaces of buildings (surftex.rs) as they are bound with the globals: colour and height, normal and
+/// roughness, and a sampler that repeats.
+pub struct Walls {
+    a: wgpu::TextureView,
+    b: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+}
+
+impl Walls {
+    pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
+        [tex_entry(30), tex_entry(31), wgpu::BindGroupLayoutEntry { binding: 32, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None }]
+    }
+
+    pub fn entries(&self) -> [wgpu::BindGroupEntry<'_>; 3] {
+        [
+            wgpu::BindGroupEntry { binding: 30, resource: wgpu::BindingResource::TextureView(&self.a) },
+            wgpu::BindGroupEntry { binding: 31, resource: wgpu::BindingResource::TextureView(&self.b) },
+            wgpu::BindGroupEntry { binding: 32, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+        ]
+    }
+}
+
 /// Also returns the leaf colour array (alpha = the card's cut-out), which ray tracing tests leaves against.
-pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) -> (wgpu::BindGroupLayout, wgpu::BindGroup, wgpu::BindGroupLayout, wgpu::BindGroup, wgpu::TextureView) {
+pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) -> (wgpu::BindGroupLayout, wgpu::BindGroup, wgpu::BindGroupLayout, wgpu::BindGroup, wgpu::TextureView, Walls) {
     let t0 = std::time::Instant::now();
     let packed: std::sync::Arc<Packed> = match cache::load() {
         Some(t) => {
@@ -179,7 +206,7 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
             t
         }
     };
-    let [surf, leaf, ground, imp, impc] = &*packed;
+    let [surf, leaf, ground, imp, impc, wall] = &*packed;
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("veg aniso"),
         address_mode_u: wgpu::AddressMode::Repeat,
@@ -224,7 +251,8 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
         ],
     });
     let leaf_a = views[2].clone();
-    (bgl_veg, bg_veg, bgl_ground, bg_ground, leaf_a)
+    let walls = Walls { a: upload(device, queue, "wall a", wall, &wall.a, true), b: upload(device, queue, "wall b", wall, &wall.b, false), sampler };
+    (bgl_veg, bg_veg, bgl_ground, bg_ground, leaf_a, walls)
 }
 
 /// Debug aid: write every layer as PNG (set AUTBOT_DUMP_TEXTURES=<dir>).

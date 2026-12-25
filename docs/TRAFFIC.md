@@ -33,6 +33,13 @@ is now called `trafficloop [n] [kind]`.
 
 Every parameter is in [tools-reference.md](tools-reference.md) under "traffic".
 
+## Towns of other times
+
+Every road knows the year of the place it belongs to. Streets from before 1912 get no cars, no parked cars and no buses,
+even when a modern town stands in the same world: drivers plan their way round them. From 1912 a street has a tenth of
+today's traffic, which grows to all of it by 1960. `any_year: true` in `traffic_start` or `set_traffic` lifts this, and
+emergency vehicles you send with `dispatch_emergency` go anywhere.
+
 ## How many cars
 
 The target number of cars on the road is the sum, over the lanes in the area, of the network's

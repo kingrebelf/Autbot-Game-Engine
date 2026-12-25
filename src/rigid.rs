@@ -749,7 +749,7 @@ impl Sim {
                 Fine(Vec<(f32, f32)>),
             }
             let make = |(k, f): &((i64, i64), bool)| (*k, if *f { Made::Fine(fine(*k)) } else { Made::Coarse(coarse(*k)) });
-            let made: Vec<((i64, i64), Made)> = if need.len() > 3 { need.par_iter().map(make).collect() } else { need.iter().map(make).collect() };
+            let made: Vec<((i64, i64), Made)> = if need.len() > 3 { crate::engine::frame_pool().install(|| need.par_iter().map(make).collect()) } else { need.iter().map(make).collect() };
             for (k, m) in made {
                 match m {
                     Made::Coarse(c) => {
