@@ -38,7 +38,9 @@ pub fn sitting(who: usize) -> Result<Mesh, String> {
     for v in &mut out.vertices {
         // (made looking along +z; a car looks along -z)
         let p = Vec3::from(v.pos) - hips;
-        v.pos = [-p.x, p.y, -p.z];
+        // (the clip sits on a chair; a car's floor is higher, and the shins hide behind the doors: drawn up)
+        let y = if p.y < -0.12 { -0.12 + (p.y + 0.12) * 0.45 } else { p.y };
+        v.pos = [-p.x, y, -p.z];
         let n = crate::anim::unpack_snorm(v.normal);
         v.normal = crate::treegen::pack_snorm(Vec3::new(-n.x, n.y, -n.z));
     }

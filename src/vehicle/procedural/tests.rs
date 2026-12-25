@@ -250,6 +250,7 @@ fn drivers_fit_their_cars() {
             let near = m.vertices.iter().map(|v| (Vec3::from(v.pos) + h - wheel).length()).fold(9.0, f32::min);
             println!("  {kind}: head {:.2} under the roof's {:.2}, feet {:.2} over the floor's {:.2}, {near:.2} m from the wheel's middle", h.y + hi.y, c.l.top, h.y + lo.y, c.l.floor);
             assert!(h.y + hi.y < c.l.top as f32 + 0.01, "{kind}: the head is through the roof");
+            assert!(h.y + lo.y > c.l.floor as f32, "{kind}: the feet hang out under the floor");
             assert!(near < 0.24, "{kind}: the hands do not reach the wheel");
         }
     }
