@@ -180,11 +180,12 @@ fn blade(k: &mut Kb, s: &SignSpec) {
         k.obox(Vec3::new(0.0, y * hh, -s.w * 0.5 + gap * 0.5), axes, Vec3::new(0.02, 0.02, gap * 0.5), &steel);
     }
     k.obox(c, axes, Vec3::new(t, hh, hw), &board_of(s));
+    // (4 mm proud of the board all round: faces in one plane flicker)
     for y in [-1.0f32, 1.0] {
-        k.obox(c + Vec3::Y * y * (hh - 0.015), axes, Vec3::new(t + 0.01, 0.015, hw), &steel);
+        k.obox(c + Vec3::Y * y * (hh - 0.011), axes, Vec3::new(t + 0.01, 0.015, hw), &steel);
     }
     for z in [-1.0f32, 1.0] {
-        k.obox(c + Vec3::Z * z * (hw - 0.015), axes, Vec3::new(t + 0.01, hh, 0.015), &steel);
+        k.obox(c + Vec3::Z * z * (hw - 0.011), axes, Vec3::new(t + 0.01, hh, 0.015), &steel);
     }
     let face = lettering::face_for(s.year, &s.region, &s.style, s.seed);
     let ink = ink_of(s);
