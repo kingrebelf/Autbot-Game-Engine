@@ -381,6 +381,7 @@ fn a_walking_leg_stays_inside_a_simulated_skirt() {
                 let on = p - n * d;
                 let inside = (0..3).all(|e| (q[(e + 1) % 3] - q[e]).cross(on - q[e]).dot(n) >= 0.0);
                 if inside && d > 0.0 && d < 0.10 {
+                    if d > 0.010 { println!("OUT frame {k} skin {v} at {p:.3} rest {:.3} out {:.4} n {n:.2} rest tri {:.3} {:.3} {:.3} now {:.3} {:.3} {:.3} hem {hem:.3}", pos[v as usize], d, pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize], q[0], q[1], q[2]); }
                     worst = worst.max(d);
                 }
             }

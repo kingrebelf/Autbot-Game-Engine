@@ -503,6 +503,12 @@ pub fn hang(c: &mut Cloth, form: &Form, ws: &[W], hold: &[f32], size: impl Fn(&C
     links.sort_by(|a, b| (x[b.0 as usize].y + x[b.1 as usize].y).total_cmp(&(x[a.0 as usize].y + x[a.1 as usize].y)));
     let top = home.iter().map(|q| q.y).fold(f32::MIN, f32::max);
     let low: Vec<f32> = home.iter().map(|q| 0.012 + 0.05 * (top - q.y)).collect();
+    if let Ok(k) = std::env::var("NUDGE") {
+        let k: u32 = k.parse().unwrap();
+        for (i, q) in x.iter_mut().enumerate() {
+            q.x += ((i as u32).wrapping_mul(2654435761).wrapping_add(k.wrapping_mul(977231)) >> 20) as f32 / 4096.0 * 2e-6 * (k > 0) as u32 as f32;
+        }
+    }
     let mut old = x.clone();
     let mut touch: Vec<Option<Touch>> = vec![None; n];
     let dt2 = 9.81 * (1.0 / 60.0f32).powi(2) * 0.12;

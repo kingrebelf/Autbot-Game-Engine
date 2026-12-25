@@ -406,6 +406,14 @@ fn generate_here(r: &profile::Resolved) -> Character {
     pieces.retain(|x| !x.tris.is_empty());
     pieces.insert(0, skin);
     mark("detail");
+    if std::env::var("TR").is_ok() {
+        let sum = |v: &[Vec3]| v.iter().map(|q| q.x.abs() as f64 + q.y as f64 * 3.0 + q.z as f64 * 7.0).sum::<f64>();
+        println!("TR profile {:016x} body {:.4} joints {:.4}", r.hash(), sum(&body.v), body.bones.iter().map(|b| b.pos.x.abs() as f64 * 3.0 + b.pos.y as f64).sum::<f64>());
+        for x in &pieces {
+            let b = x.pos.iter().fold((Vec3::MAX, Vec3::MIN), |a, q| (a.0.min(*q), a.1.max(*q)));
+            println!("TR  {} {:?} v{} t{} sum {:.4} {:.4} {:.4}", x.name, x.mat, x.pos.len(), x.tris.len(), sum(&x.pos), b.0, b.1);
+        }
+    }
     // --- soles on the ground
     let low = pieces.iter().flat_map(|x| &x.pos).map(|q| q.y).fold(f32::MAX, f32::min);
     body.lift(-low);
