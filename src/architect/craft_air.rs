@@ -546,7 +546,7 @@ fn turbofan(k: &mut Kb, c: Vec3, r: f32, s: &SiteItem, c0: [f32; 3]) {
     }
     // the fan: twisted blades before the dark
     lathe(k, c, z, &[[r * 0.72, 0.0], [r * 0.72, r * 0.86]], 20, &gap());
-    let blade = alloy([0.34, 0.35, 0.37]);
+    let blade = alloy([0.5, 0.51, 0.53]);
     let nb = 22;
     for i in 0..nb {
         let a = i as f32 / nb as f32 * TAU;
@@ -555,7 +555,7 @@ fn turbofan(k: &mut Kb, c: Vec3, r: f32, s: &SiteItem, c0: [f32; 3]) {
             let (q0, q1) = (j as f32 * 0.5, (j + 1) as f32 * 0.5);
             let f = [p(q0, -0.5), p(q0, 0.5), p(q1, 0.5), p(q1, -0.5)];
             let nn = (f[1] - f[0]).cross(f[2] - f[0]).normalize_or(-z);
-            for nn in [nn, -nn] { k.quad_uv(f.map(|p| p + nn * 0.004), [[0.0, 10.0]; 4], nn, &blade, [1.0; 4]); }
+            for nn in [nn, -nn] { k.quad_uv(f.map(|p| p + nn * 0.0005), [[0.0, 10.0]; 4], nn, &blade, [1.0; 4]); }
         }
     }
     lathe(k, c, z, &[[r * 0.24, 0.0], [r * 0.27, r * 0.07], [r * 0.4, r * 0.17], [r * 0.6, r * 0.24]], 16, &paint([0.12, 0.12, 0.13]));
@@ -591,15 +591,15 @@ fn piston(k: &mut Kb, kind: &str, c: Vec3, r: f32, chord: f32, bare: bool, c0: [
     }
     // cylinders round a crankcase, seen through the front of the cowl
     let iron = alloy([0.32, 0.32, 0.33]);
-    lathe(k, c + z * r * 0.1, z, &[[0.0, 0.0], [r * 0.05, r * 0.2], [r * 0.25, r * 0.32], [r * 0.5, r * 0.34]], 14, &alloy([0.5, 0.51, 0.53]));
+    lathe(k, c + z * r * 0.1, z, &[[0.0, 0.0], [r * 0.05, r * 0.2], [r * 0.25, r * 0.32], [r * 0.53, r * 0.34]], 14, &alloy([0.5, 0.51, 0.53]));
     for i in 0..9 {
         let a = i as f32 / 9.0 * TAU + 0.2;
         let d = v(a.cos(), a.sin(), 0.0);
         let q = c + z * r * 0.4;
-        let mut pr = vec![];
+        let mut pr = vec![[r * 0.2, r * 0.105]];
         for j in 0..4 { let e = r * (0.34 + j as f32 * 0.12); pr.push([e, r * 0.135]); pr.push([e + r * 0.06, r * 0.105]); }
-        pr.push([r * 0.84, r * 0.12]);
-        lathe(k, q, d, &pr, 7, &iron);
+        pr.extend([[r * 0.84, r * 0.12], [r * 0.84, 0.0]]);
+        lathe(k, q, d, &pr, 6, &iron);
         pipe(k, &[q + d * r * 0.3 - z * r * 0.12, q + d * r * 0.78 - z * r * 0.12], r * 0.018, 3, &paint(DARK));
     }
     lathe(k, c + z * r * 0.62, z, &[[0.0, 0.0], [0.0, r * 0.95]], 16, &gap());
