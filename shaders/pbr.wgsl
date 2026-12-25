@@ -36,7 +36,9 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, m: PbrMat) -> PbrOut {
     var o = p;
     let iu = floor(uv.x);
     let own = b.r * 2.0 * (iu - 16.0 * floor(iu / 16.0)) / 7.5;
-    let grey = smoothstep(b.g - 0.06, b.g + 0.06, floor(uv.y) / 15.0 * 1.12 - 0.06);
+    // (without depth it is no strand but the hair beneath them all, seen as a mixture)
+    let share = floor(uv.y) / 15.0;
+    let grey = mix(share, smoothstep(b.g - 0.06, b.g + 0.06, share * 1.12 - 0.06), smoothstep(0.01, 0.08, b.b));
     let pig = pow(max(m.base.rgb, vec3f(1e-4)), vec3f(clamp(1.2 - 0.2 * own, 0.8, 1.3))) * (0.55 + 0.45 * own);
     o.albedo = mix(pig, m.sheen.rgb * (0.45 + 0.55 * min(own, 1.3)), grey);
     o.sheen = vec3f(0.0);

@@ -44,7 +44,7 @@ fn strand(tx: [f32; 4], base: Vec3, uv: Vec2) -> (Vec3, f32) {
     let tone = (iu % 16.0) / 15.0;
     let grey = iv / 15.0;
     let l = (tx[0] * 2.0) * (tone * 2.0);
-    let g = ss(tx[1] - 0.06, tx[1] + 0.06, grey * 1.12 - 0.06);
+    let g = grey + (ss(tx[1] - 0.06, tx[1] + 0.06, grey * 1.12 - 0.06) - grey) * ss(0.01, 0.08, tx[2]);
     let pig = Vec3::from_array([0, 1, 2].map(|i| base[i].max(1e-4).powf((1.2 - 0.2 * l).clamp(0.8, 1.3)))) * (0.55 + 0.45 * l) ;
     let gc = Vec3::from(human::groom::GREY) * (0.45 + 0.55 * l.min(1.3));
     (mix(pig, gc, g), l)

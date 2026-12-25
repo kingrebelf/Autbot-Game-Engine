@@ -261,10 +261,8 @@ pub fn atlas() -> image::RgbaImage {
         for x in 8 * COL + 1..9 * COL - 1 {
             let p = &mut s.px[y * W + x];
             let a = (1.0 - p[3]) * k;
-            // (strands of their own too, side by side: some of them grey, some lighter)
-            let k = ((x as f32 + 5.0 * (y as f32 * 0.021).sin() + 2.0 * (y as f32 * 0.057 + x as f32 * 0.05).sin()) / 1.7) as u64;
-            let mut r = Rng::new(900 + k);
-            *p = [p[0] + (0.24 + 0.18 * r.f()) * a, p[1] + r.f() * a, p[2], p[3] + a];
+            // (no depth: that marks what is no strand but the shade between them, and takes grey as a mixture)
+            *p = [p[0] + 0.32 * a, p[1] + 0.5 * a, p[2], p[3] + a];
         }
     }
     for k in 0..2 {
