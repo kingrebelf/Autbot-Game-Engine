@@ -77,11 +77,11 @@ pub fn blend(w: &W, bones: &[(Quat, Vec3)]) -> Move {
 }
 
 /// The parts of the body cloth can meet: a sleeve meets its arm and the trunk, a trouser leg its own leg.
-const TRUNK: u8 = 1;
+pub const TRUNK: u8 = 1;
 const ARM_L: u8 = 2;
 const ARM_R: u8 = 4;
-const LEG_L: u8 = 8;
-const LEG_R: u8 = 16;
+pub const LEG_L: u8 = 8;
+pub const LEG_R: u8 = 16;
 
 fn part_of(b: Vec3) -> u8 {
     if arm(b) > -0.1 {

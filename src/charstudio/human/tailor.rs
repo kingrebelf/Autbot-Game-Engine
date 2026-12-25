@@ -326,6 +326,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     }
     // --- hang it
     let mut ws: Vec<W> = c.v.iter().map(|v| cut::weights(v, ward.w, b, pat.swing)).collect();
+    if hangs {
+        lean_on_legs(&c, ward, &mut ws);
+    }
     if trunk && pat.sleeve > 0.0 {
         // (under the arm cloth passes from the trunk to the sleeve by degrees: a swinging arm would tear a flap out of it)
         let near = c.near();
@@ -347,7 +350,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
                 // the neckline keeps its place
                 let hem = if pat.tuck && v.hang == 0.0 && cut::arm(v.b) < 0.0 { 1.0 - sstep(0.0, 0.3, v.b.y - pat.hem) } else { 0.0 };
                 let belt = if pat.cinch > 0.0 && cut::arm(v.b) < 0.0 && v.hang == 0.0 { 0.9 * (-((v.b.y - pat.cinch) / 0.20).powi(2)).exp() } else { 0.0 };
-                (0.9 * (1.0 - sstep(0.0, 0.35, neck_field(v.b, pat.neck)))).max(hem).max(belt)
+                // (nor does a cuff crumple over the hand: the sleeve's folds end above it)
+                let cuff = if pat.sleeve > 3.6 && cut::arm(v.b) > 0.0 { 0.8 * (1.0 - sstep(0.15, 0.75, pat.sleeve - cut::arm_at(v.b).0)) } else { 0.0 };
+                (0.9 * (1.0 - sstep(0.0, 0.35, neck_field(v.b, pat.neck)))).max(hem).max(belt).max(cuff)
             } else {
                 1.0 - sstep(0.0, 0.5, pat.waist - v.b.y)
             }
@@ -385,6 +390,40 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
         })
         .collect();
     Made { cloth: c, touch, ws, cover }
+}
+
+/// What hangs over the hips and the thighs goes where they go: it takes the weights of the body right under it, so that
+/// a leg put forward or out carries the hem before it instead of coming through. Between the legs it passes from one
+/// to the other; from the knees down it hangs by itself (cut.rs `weights`).
+fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W]) {
+    let form = ward.form();
+    let u = ward.body.unit;
+    let at = |t: &Touch| {
+        let mut w = W::default();
+        (0..3).for_each(|j| w.mix(&ward.w[t.r[j] as usize], t.w[j]));
+        w
+    };
+    for (v, w) in c.v.iter().zip(ws.iter_mut()).filter(|x| x.0.hang > 0.0) {
+        let m = drape::blend(w, &form.bones);
+        let x = m.m * v.p + m.t;
+        let left = sstep(-0.30, 0.30, x.x / u);
+        let mut lies = W::default();
+        let mut all = 0.0;
+        for (k, side) in [(left, drape::LEG_L), (1.0 - left, drape::LEG_R)] {
+            if k > 1e-3
+                && let Some(t) = form.touch(x, drape::TRUNK | side, 6)
+            {
+                lies.mix(&at(&t), k);
+                all += k;
+            }
+        }
+        let k = 1.0 - sstep(3.0, 4.6, v.hang);
+        if all > 0.0 && k > 0.0 {
+            let mut n = w.scaled(1.0 - k);
+            n.mix(&lies, k / all);
+            *w = n.limited();
+        }
+    }
 }
 
 /// An armhole without a sleeve is cut deeper under the arm.

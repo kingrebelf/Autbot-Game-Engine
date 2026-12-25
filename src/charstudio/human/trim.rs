@@ -506,8 +506,16 @@ pub fn collar(ward: &Wardrobe, m: &Made, neck: [f32; 3], k: &Collar, cols: usize
             let f = j as f32 / rs as f32;
             // (a stand leans to the neck, which is narrower than its opening)
             // (a bare rib lies nearly flat)
-            let lean = if k.hood { 0.0 } else if rf == 0 && st < 0.3 * u { 0.75 * st * f } else { 0.22 * st * f };
+            let lean = if k.hood { 0.0 } else if rf == 0 && st < 0.3 * u { 0.92 * st * f } else { 0.22 * st * f };
             let mut p = s.p + up * (st * f) + r * (k.puff * (f * 3.1416).sin() * 0.6 + 0.0015 - lean) + if rib { s.n * (0.0010 + k.thick * 0.5) * (1.0 - f) } else { Vec3::ZERO };
+            if rf > 0 && !k.hood && let Some(t) = form.touch(p, 1, 3) {
+                // (it closes in on the neck, or on the collar under it, from the wider opening it is sewn to)
+                let o: f32 = (0..3).map(|j| ward.out[t.r[j] as usize] * t.w[j]).sum();
+                let over = t.d - (o + 0.004 + k.thick * 0.5);
+                if over > 0.0 && t.off < 0.02 {
+                    p -= t.n * (over.min(0.030) * super::rig::sstep(0.0, 1.0, f) * (1.0 - 0.35 * front));
+                }
+            }
             if let Some(t) = form.touch(p, 1, 2)
                 && t.d < 0.002 + k.thick * 0.5
             {

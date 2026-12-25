@@ -304,6 +304,10 @@ fn legs_stay_inside_the_hems_over_them_standing_and_walking() {
                 for k in 0..times {
                     let mut pal = vec![];
                     m.palette(&m.pose(Some(i), m.clips[i].duration * k as f32 / times as f32), &mut pal);
+                    // (the model numbers its bones as its vertices use them)
+                    let mut by = vec![glam::Mat4::IDENTITY; c.body.bones.len()];
+                    m.bone_nodes().iter().zip(&pal).filter(|((n, _), _)| *n < by.len()).for_each(|((n, _), p)| by[*n] = *p);
+                    let pal = by;
                     if let Ok(f) = std::env::var("AUTBOT_DUMP_POSES") && *name == "ruth's skirt" && detail == "crowd" {
                         use std::io::Write;
                         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(f).unwrap();

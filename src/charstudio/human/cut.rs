@@ -598,7 +598,7 @@ pub fn weights(v: &Cv, ws: &[W], b: &Body, share: f32) -> W {
         // some of the shin's turn, so a long skirt hangs from the knees of a sitter)
         let k = sstep(0.0, 1.5, v.hang) * share;
         let shin = 0.6 * sstep(-3.3, -4.6, v.b.y);
-        let left = sstep(-1.0, 1.0, v.b.x);
+        let left = sstep(-0.5, 0.5, v.b.x);
         let mut h = W::default();
         h.add(b.bone("pelvis"), 1.0 - k);
         for (side, x) in [("l", left), ("r", 1.0 - left)] {

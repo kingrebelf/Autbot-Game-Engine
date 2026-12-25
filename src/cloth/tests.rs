@@ -93,7 +93,7 @@ fn collisions_keep_the_cloth_outside_a_capsule() {
     let (mut m, _) = sheet(14, 14, 0.04);
     m.pin.iter_mut().for_each(|p| *p = 0.0);
     m.pin[0] = 1.0;
-    m.capsules.push(sim::Capsule { palette: 0, name: "bar".into(), a: Vec3::new(-0.5, 1.6, 0.0), b: Vec3::new(1.0, 1.6, 0.0), r: 0.08 });
+    m.capsules.push(sim::Capsule { palette: 0, name: "bar".into(), a: Vec3::new(-0.5, 1.6, 0.0), b: Vec3::new(1.0, 1.6, 0.0), r: 0.08, outline: None });
     sim::finish(&mut m);
     let pal = [Mat4::IDENTITY];
     let mut st = State::new(&m);
@@ -316,4 +316,75 @@ fn the_glb_carries_pins_to_the_engine() {
     assert_eq!(named.len(), 1);
     assert!(named[0].pin.iter().any(|w| *w > 0.99) && named[0].pin.iter().any(|w| *w < 0.5));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_walking_leg_stays_inside_a_simulated_skirt() {
+    // ruth's short dress in a crowd: the legs swing as in a walk, the skirt hangs and swings with them
+    let c = human::generate(&resolve(json!({"preset": "ruth", "detail": "crowd"})));
+    let (pos, tris, inf, parts, body) = as_model(&c);
+    let dress = parts.iter().find(|p| p.kind.starts_with("cloth:")).expect("a simulated skirt").clone();
+    let infl = |v: usize| inf[v];
+    let src = ModelSrc { pos: &pos, tris: &tris, inf: &infl, parts, bones: bones(&c), body, cell_cloth: 0.05, cell_hair: 0.032 };
+    let m = sim::build(&src);
+    assert!(m.capsules.iter().filter(|c| c.outline.is_some()).count() >= 4, "the legs have outlines");
+    let pose = |t: f32| -> Vec<Mat4> {
+        let a = (t * std::f32::consts::TAU).sin() * 0.42;
+        let mut aim = vec![];
+        for (hip, knee, foot, k) in [("thigh_l", "calf_l", "foot_l", 1.0f32), ("thigh_r", "calf_r", "foot_r", -1.0)] {
+            aim.push((hip, knee, Vec3::new(0.0, -1.0, a * k)));
+            aim.push((knee, foot, Vec3::new(0.0, -1.0, a * k - 0.25)));
+        }
+        human::drape::stance(&c.body, &aim).into_iter().map(|(q, p)| Mat4::from_rotation_translation(q, p)).collect()
+    };
+    let skin = |pal: &[Mat4], v: usize| -> Vec3 {
+        let (b, w) = inf[v];
+        (0..4).map(|k| pal[b[k] as usize].transform_point3(pos[v]) * w[k]).sum()
+    };
+    let mut st = State::new(&m);
+    let prm = Params::default();
+    // (the legs' skin, not the hands' beside them)
+    let legs: Vec<u32> = src.body.iter().copied().filter(|&v| (0..4).filter(|&k| { let n = &c.body.bones[inf[v as usize].0[k] as usize].name; n.contains("thigh") || n.contains("calf") }).map(|k| inf[v as usize].1[k]).sum::<f32>() > 0.5).collect();
+    let mut worst = 0.0f32;
+    for k in 0..180 {
+        let pal = pose(k as f32 / 60.0);
+        sim::step(&m, &mut st, &pal, &prm, 1.0 / 60.0);
+        if k < 60 || k % 6 != 0 {
+            continue;
+        }
+        let mut off = vec![];
+        sim::offsets(&m, &st, 1.0, &mut off);
+        // the drawn cloth: each vertex by the bones, moved by its particles
+        let at: Vec<Vec3> = (dress.start..dress.start + dress.count)
+            .map(|v| {
+                let [a, b] = m.map[v as usize];
+                let (wa, wb) = ((b >> 16 & 255) as f32 / 255.0, (b >> 24) as f32 / 255.0);
+                let o = |i: u32| Vec3::new(off[i as usize][0], off[i as usize][1], off[i as usize][2]);
+                skin(&pal, v as usize) + o(a & 0xffff) * wa + o(a >> 16) * wb + o(b & 0xffff) * (1.0 - wa - wb)
+            })
+            .collect();
+        let hem = at.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        for &v in &legs {
+            let p = skin(&pal, v as usize);
+            if p.y < hem + 0.02 || p.y > hem + 0.10 {
+                continue;
+            }
+            // (in front: how far it is before the cloth there)
+            // (the front of the skirt: behind, the turned-in hem faces forwards too)
+            for t in tris.iter().filter(|t| t.iter().all(|i| (dress.start..dress.start + dress.count).contains(i) && pos[*i as usize].z > 0.06)) {
+                let q = t.map(|i| at[(i - dress.start) as usize]);
+                let n = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or_zero();
+                if n.z < 0.3 {
+                    continue;
+                }
+                let d = (p - q[0]).dot(n);
+                let on = p - n * d;
+                let inside = (0..3).all(|e| (q[(e + 1) % 3] - q[e]).cross(on - q[e]).dot(n) >= 0.0);
+                if inside && d > 0.0 && d < 0.10 {
+                    worst = worst.max(d);
+                }
+            }
+        }
+    }
+    assert!(worst < 0.012, "a leg is {:.0} mm out through the front of the skirt", worst * 1000.0);
 }
