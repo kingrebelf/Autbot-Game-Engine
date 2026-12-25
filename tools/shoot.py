@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """shoot.py <checkout dir> <port> <shots.json> <outdir> [scene] [k=v ...]
-Starts a headless engine on GPU 2, runs the shots, writes jpgs, stops the engine.
+Starts a headless engine, runs the shots, writes jpgs, stops the engine.
 shots.json: [{"name": "x", "size": "1920x1080", "params": {screenshot params}, "before": [["method", {params}], ...], "print": true}, ...]
 Each entry runs `before` calls, then a screenshot (skipped when params is null). Extras of an entry:
 "summer": true    clear weather, and the season that is summer in this hemisphere
+"fov": 20         a narrower lens (degrees; 75 without it)
 "above": 70       camera that many metres over the ground at x, z (the screenshot's own `alt` needs lat/lon)
 "aim": [x, z, 1]  look at the point 1 m over the ground there
 "woods": 400      first move x, z to the densest woods within that many metres (or "edge": the rim of the woods)"""
@@ -13,10 +14,11 @@ rest = sys.argv[5:]
 scene = next((r for r in rest if r.endswith(".json")), "scenes/flora_test.json")
 sets = [r for r in rest if "=" in r]
 os.makedirs(out, exist_ok=True)
-env = dict(os.environ, DRI_PRIME="pci-0000_84_00_0!", MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE="1")
-cmd = ["./target/release/autbot", "headless", "--no-audio", "--port", str(port), "--scene", scene, "--preset", "high", "--size", "1920x1080"]
+env = dict(os.environ)  # (on the Max server start it through ~/gpu-run.sh, which picks a free card)
+cmd = ["./target/release/autbot", "headless", "--no-audio", "--port", str(port), "--scene", scene, "--preset", os.environ.get("PRESET", "high"), "--size", "1920x1080"]
 for s in sets: cmd += ["--set", s]
 log = open(os.path.join(out, "engine.log"), "w")
+cmd[0] = os.environ.get("AUTBOT_BIN", cmd[0])
 p = subprocess.Popen(cmd, cwd=d, env=env, stdout=log, stderr=log)
 def call(m, params, timeout=280):
     r = urllib.request.Request(f"http://127.0.0.1:{port}/rpc", json.dumps({"method": m, "params": params}).encode(), {"content-type": "application/json"})
@@ -27,18 +29,20 @@ try:
         if p.poll() is not None: print("engine exited", p.returncode); sys.exit(1)
         try: call("get_state", {}, 5); break
         except Exception:
-            if time.time() - t0 > 240: print("engine did not start"); sys.exit(1)
+            if time.time() - t0 > 600: print("engine did not start"); sys.exit(1)
             time.sleep(1)
     print("ready", round(time.time() - t0, 1), "s")
     call("set_settings", {"time_scale": 0})
     def ground(pts): return call("query_terrain", {"points": pts})["result"]
-    woods = {}
+    woods, fov = {}, None
     for s in shots:
         t1 = time.time()
         for m, a in s.get("before", []):
             r = call(m, a)
             if s.get("print") or "error" in r: print(s["name"], m, json.dumps(r)[:s.get("max", 1500)])
         if s.get("params") is None: continue
+        if s.get("fov") != fov:
+            fov = s.get("fov"); call("set_settings", {"fov": fov or 75})
         a = dict(s["params"])
         if s.get("summer"):
             q = ground([[a.get("x", 0), a.get("z", 0)]])[0]

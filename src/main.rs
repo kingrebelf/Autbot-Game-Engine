@@ -50,6 +50,7 @@ mod beasts;
 mod biomes;
 mod procgen;
 mod follow;
+mod movers;
 mod stamp_grid;
 mod steady;
 mod shape;
@@ -72,6 +73,7 @@ mod tools;
 mod townmesh;
 mod treegen;
 mod ui;
+mod plantscan;
 mod vegtex;
 mod weather;
 mod world;
@@ -556,6 +558,7 @@ fn gpu_help(err: &str) -> String {
 
 fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Instance) -> Result<renderer::GpuInit, String> {
     robust::start_shared_pool();
+    robust::step_forward();
     let gpu = pollster::block_on(renderer::init_gpu(surface, instance)).map_err(|e| gpu_help(&e.to_string()))?;
     gpu.device.set_device_lost_callback(|reason, msg| {
         // dropping the device at exit also lands here; only a real loss matters
@@ -916,7 +919,7 @@ fn bench_path(e: &mut Engine, o: &Opts) -> Result<(), String> {
         uploads += e.renderer.stats.tiles_uploaded as u64;
         ground_baked += e.renderer.stats.ground_baked as u64;
         let st = &e.renderer.stats;
-        notes.push(format!("{} plant tiles, {} ground nodes made, {} entities live, nodes by pipeline {:?}", st.tiles_uploaded, st.ground_baked, e.scripts.ctx.borrow().entities.len(), st.terrain_pipelines));
+        notes.push(format!("{} plant tiles, {} ground nodes made, {} entities live, {} town meshes in the making, nodes by pipeline {:?}", st.tiles_uploaded, st.ground_baked, e.scripts.ctx.borrow().entities.len(), e.town_meshes.waiting(), st.terrain_pipelines));
     }
     // --out saves the last frame exactly as it was rendered in motion (throttled shadows,
     // occlusion culling against the previous frame), unlike `shot`, which renders a clean still

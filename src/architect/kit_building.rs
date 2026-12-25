@@ -5322,7 +5322,7 @@ fn civic_modern(k: &mut Kb, c: &Cx, r: &mut R) {
         for q in 0..2 {
             let z = z1 - 4.0 - q as f32 * 5.0;
             if hx[1] - hx[0] > 7.0 && z > zb + (z1 - zb) * 0.6 {
-                cuboid(k, [hx[0], hx[1]], [0.05, 0.75], [z - 0.8, z + 0.8], &green);
+                k.hedge(&[Vec3::new(hx[0] + 0.4, 0.05, z), Vec3::new(hx[1] - 0.4, 0.05, z)], 0.7, 0.75, 0.05, 0.15, &green, r);
             }
         }
     }

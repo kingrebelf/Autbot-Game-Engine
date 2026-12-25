@@ -61,7 +61,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Crowds and traffic: single frames of 20 ms and more are gone that came from looking for glass in every model again
   when a new person appeared, and from waiting for a route or a piece of forest that another thread had begun.
 - Threads that make plants, towns, people and textures in the background give way to the frame's own when the processor
-  is busy.
+  is busy. On Windows the frame's threads also go before those of other programs, so a busy PC makes fewer long frames.
 - The minimap finds the people around you in one look through the city's entities, not one look for each of them.
 - No grass is worked out when the camera is too high above the ground to see any.
 - `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when
@@ -471,6 +471,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   no longer orange. Other dry grassland gets tussocks in its bare patches too.
 - Round black patches on the ground are gone: they were shadows of stones that were not drawn. About one loose stone or
   bush in twenty was faded or missing at any distance.
+
+### Trees from photographs
+- Bark, leaves, needles, ferns and meadow flowers are made from photographs of the real thing (public domain scans)
+  instead of being drawn by formula.
+- Crowns of broadleaf trees carry about twice as many leaves, at their true size, in ragged bough ends: from 20 m a tree is
+  thousands of leaves in clumps with darkness between them. It used to be a few hundred plates.
+- Light falls on leaves as on thin sheets: sunlit outside, dark inside the crown, glowing yellow-green against the sun.
+  Greens are olive, yellowish and bluish, as leaves are, and differ from bough to bough.
+- Birch bark is white in the shade too. It was greenish.
+- Distant trees keep the lace of their leaves and no longer turn into round, solid shapes.
+
+### Hedges, planted trees and a wild start glade
+- Hedges are no longer green boxes: they swell and sink as clipped shrubs do, have rounded shoulders, small leaves lying
+  over each other, and single leaves standing out of them where the shears passed over.
+- No two planted trees in a town are alike any more: they differ in height, width, growth form and lean, and one in twelve was planted
+  lately and still leans on its two stakes. On paved squares they stand in kerbed pits, on lawns and beside walks in rings of mulch.
+- `edit_terrain {kind: "glade"}` makes a wild clearing in the woods: meadow with flowers, taller grass towards the edge,
+  then brambles, bushes and young trees in front of the first trunks, along a line that wanders. The start world opens in one.
 
 ### Large animals made anew
 - Deer, gazelle, bison, elk, small deer, zebra, wildebeest, wild ass, musk-ox, caribou, mountain goat, wolf and lioness
@@ -2282,6 +2300,11 @@ in `Cargo.toml` is still 0.1.0.
 - All images in `docs/images/` recaptured, including views from orbit, the moon and the desert planet.
 - Earlier in this cycle: `setup.bat` and `install.ps1`, `CONTRIBUTING.md`, `.gitattributes`, `.editorconfig`,
   `rust-toolchain.toml`, the first `docs/` folder and examples.
+
+### A steadier picture
+- Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window
+  fronts shimmer, also with the camera at rest, and blurred fine detail.
+- People, cars and everything else that moves by itself have smooth edges while they move, and leave no trail.
 
 ### Known problems
 
