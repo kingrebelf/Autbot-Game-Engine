@@ -279,7 +279,7 @@ fn headlamp(d: vec3f, axis: vec4f) -> f32 {
     // (the lamp's axis points 3.4 degrees down, the edge lies 0.9 degrees under level)
     let edge = 0.045 + select(clamp(x * 0.2, 0.0, 0.03), 0.0, axis.w > 3.5);
     let below = max(edge - y, 0.0);
-    let on = smoothstep(-0.007, 0.004, edge - y);
+    let on = smoothstep(-0.018, 0.012, edge - y);
     if (axis.w > 3.5) { return on * exp(-(x * x) / 0.8 - below / 0.12 - (below * below) / 0.09) + stray; }
     // (some spills on the road from the bumper on: a hundredth of the peak ten degrees down)
     let near = 0.034 * exp(-(x * x) / 0.55 - below / 0.14);
@@ -855,13 +855,13 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     var shv = rt_sun_visibility(rel, n, dist, frag);
     // (thin leaves and blades are pushed off towards the sun, as the traced ray is: along its own normal a leaf lit from
     // behind went into its own shadow and stood black against the sky)
-    let ns = select(n, -n, s.foliage > 0.5 && dot(n, L) < 0.0);
+    let n_lit = select(n, -n, s.foliage > 0.5 && dot(n, L) < 0.0);
     if (shv >= 0.0) {
         shv = mix(1.0, shv, G.misc.z);
     } else if (shv < -1.5) {
-        shv = min(shadow_soft(rel, ns, dist, frag), mix(1.0, shv + 2.0, G.misc.z));
+        shv = min(shadow_soft(rel, n_lit, dist, frag), mix(1.0, shv + 2.0, G.misc.z));
     } else {
-        shv = shadow_soft(rel, ns, dist, frag);
+        shv = shadow_soft(rel, n_lit, dist, frag);
     }
     // (sun_open: the sun above the surface's horizon and not behind a cloud, whatever casts shadows near by)
     let sun_open = smoothstep(-0.08, 0.05, dot(s.up, L)) * s.sun_occ * cloud_shadow(rel, s.up);
