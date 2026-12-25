@@ -48,6 +48,7 @@ pub enum Key {
     Vehicle(u32),
     Traffic(u32),
     Player(u32),
+    Resident(u32),
 }
 
 /// Remembers where the tracked things were, on their body (the render axes change).
