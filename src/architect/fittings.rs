@@ -846,8 +846,9 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             let soot = |c: usize, t: f32| {
                 let u = c as f32 / COLS as f32 * 2.0 - 1.0;
                 let reach = 0.42 * (1.0 - 0.5 * u * u) + 0.09 * (u * 4.0 + blot).sin();
-                let front = if out.z > 0.5 { 0.62 } else { 0.3 };
-                1.0 - front * (-(t / reach.max(0.08)).powi(2)).exp()
+                let front = if out.z > 0.5 { 0.8 } else { 0.45 };
+                // (soot is a little warmer than plain grey, and the whole hood has yellowed)
+                m.col * v3(0.92, 0.88, 0.8) * (Vec3::ONE - v3(0.94, 0.97, 1.0) * (front * (-(t / reach.max(0.08)).powi(2)).exp()))
             };
             for r in 0..ROWS {
                 // (a row ends where the slope does)
@@ -857,7 +858,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
                     let n = (p[1] - p[0]).cross(p[3] - p[0]).normalize_or(out);
                     let n = if n.dot(out) < 0.0 { -n } else { n };
                     let uv = p.map(|p| [p.dot(along), p.y]);
-                    self.k.quad_uv(p, uv, n, m, [soot(c, t0), soot(c + 1, t0), soot(c + 1, t1), soot(c, t1)]);
+                    self.k.quad_uv_cols(p, uv, n, m, [soot(c, t0), soot(c + 1, t0), soot(c + 1, t1), soot(c, t1)]);
                 }
             }
         }
