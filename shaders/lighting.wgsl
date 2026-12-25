@@ -1015,6 +1015,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     var gi = vec4f(0.0);
     // (what the ground outside sends back; smooth surfaces, skin and eyes mirror it below)
     var ground_irr = vec3f(0.0);
+    var road_sun = 1.0;
     let sd = sky_day(s.up);
     if (outside) {
     let leaves = canopy_light(sky_vis);
@@ -1023,8 +1024,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         + sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL * sky_vis;
     var down_irr = ground_irr;
     if (g_street > 0.0) {
-        // (the road right beside a car's shaded side lies in the car's own shadow)
-        down_irr -= sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis) * 0.6 * own_shade(n, L, s.up, 1.0);
+        // (the road beside a car lies in the car's own shadow on one side, in that of the houses in many a street)
+        let nf = n - s.up * dot(n, s.up);
+        let foot = rel - s.up * (g_high - 0.05);
+        road_sun = 0.5 * (road_lit(foot + nf * 1.3, s.up) + road_lit(foot + nf * 3.6, s.up));
+        road_sun = min(road_sun, 1.0 - 0.6 * own_shade(n, L, s.up, 1.0));
+        down_irr -= sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis) * (1.0 - road_sun);
     }
     amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + around + ground_alb * down_irr * down) * sd;
@@ -1086,18 +1091,27 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         // street in a shop window's lower half. What stands along the horizon, houses and trees, is dark as well.
         // Rough ones keep the estimate they always had.)
         var road_irr = ground_irr;
+        var coat_irr = ground_irr;
         if (g_street > 0.0) {
             let w = reflect(-v, n);
             let fall = max(-dot(w, s.up), 0.02);
             let far = g_high / fall * sqrt(max(1.0 - fall * fall, 0.0));
-            road_irr -= sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis) * own_shade(n, L, s.up, far);
+            let level = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis);
+            // (the clear coat shows where the shadow ends, the flakes under it a blur)
+            let spot = rel + w * min(g_high / fall, 25.0);
+            let there = min(road_lit(spot, s.up), 1.0 - own_shade(n, L, s.up, far));
+            coat_irr -= level * (1.0 - there);
+            road_irr -= level * (1.0 - 0.5 * (there + road_sun));
+            // (and the fronts over there stand in the same shade, but for their upper floors)
+            ground_irr -= level * 0.6 * (1.0 - road_sun);
             // (by night the lamps light the road and the fronts that it mirrors)
             let lamps = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z * g_town) * (1.6 * G.style.y * G.space.y);
             road_irr += lamps;
+            coat_irr += lamps;
             ground_irr += lamps;
         }
         var env_low = ground_mirror(r, road_irr) * (1.0 - g_indoors);
-        var coat_low = env_low;
+        var coat_low = ground_mirror(r, coat_irr) * (1.0 - g_indoors);
         if (g_street > 0.0 && r.y < 0.1) {
             env_low *= road_marks(rel, reflect(-v, n), n, s.up, rough);
             coat_low *= road_marks(rel, reflect(-v, n), n, s.up, select(rough, s.coat.y, s.coat.x > 0.0));
@@ -1220,6 +1234,19 @@ var<private> g_street: f32 = 0.0;
 var<private> g_bend: f32 = 0.0;
 // How high over the road that surface is, metres.
 var<private> g_high: f32 = 0.9;
+// Whether the sun reaches a point of the road near a car, 0..1: one look at the shadow map.
+fn road_lit(p: vec3f, up: vec3f) -> f32 {
+    let d = length(p);
+    if (d > G.cascade_splits.w * 0.85) { return 1.0; }
+    var c = 0u;
+    if (d > G.cascade_splits.x) { c = 1u; }
+    if (d > G.cascade_splits.y) { c = 2u; }
+    if (d > G.cascade_splits.z) { c = 3u; }
+    let lp = G.cascade_vp[c] * vec4f(p + up * (0.12 + 0.06 * f32(c * c + c)), 1.0);
+    let uv = lp.xy * vec2f(0.5, -0.5) + 0.5;
+    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return 1.0; }
+    return mix(1.0, textureSampleCompareLevel(shadow_map, shadow_sampler, uv, c, lp.z), G.misc.z);
+}
 // How much of the road `far` metres out from a car's side `n` lies in the car's own shadow. The shadow of a body 1.5 m
 // high reaches as far as the sun is low, on the side that looks away from it.
 fn own_shade(n: vec3f, L: vec3f, up: vec3f, far: f32) -> f32 {
