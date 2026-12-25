@@ -533,7 +533,13 @@ full of them stays cheap, and one setting turns damage off for a game that does 
 with a connector for every allowed turn, traffic signals with protected turns, pedestrian phases and green waves,
 stop and yield signs, roundabouts, crosswalks and sidewalks, kerbside and lot parking, motorway ramps, closures and
 lane-level routing with an emergency mode. Move a junction and only its roads, lanes and signals are rebuilt.
-`traffic_start {}` then fills it with drivers who follow the car ahead, change lane and overtake, obey the
+Towns and cities get this network, their residents and their traffic by themselves as soon as they stand or are loaded:
+in a city of 300,000 more than 220,000 people live and work, up to 400 of them walk near you, thousands more are seen
+down the streets, and some 2,000 cars drive round you, thickest downtown and at rush hour.
+
+![Downtown at half past eight in a planned city of 300,000: people on both pavements and cars at the lights, nothing asked for but the city](docs/images/city_rush_hour.jpg)
+
+`traffic_start {}` fills a network of your own with drivers who follow the car ahead, change lane and overtake, obey the
 signals and signs, keep junctions clear, stop for pedestrians, park, pull over for ambulances and queue round
 crashes, with five personalities from calm to aggressive.
 

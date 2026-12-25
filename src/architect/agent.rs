@@ -1017,13 +1017,13 @@ pub(super) fn forget(e: &mut Engine, name: &str) {
     }
 }
 
-pub(super) fn plan_names() -> Vec<String> {
+pub fn plan_names() -> Vec<String> {
     PLANS.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect()
 }
 
 /// Look at every settlement plan (name, plan, whether it is built) and the cities' plan lists.
 #[allow(clippy::type_complexity)]
-pub(super) fn with_plans<R>(f: impl FnOnce(&[(&String, &SettlementPlan, bool)], &[(String, Vec<String>)]) -> R) -> R {
+pub fn with_plans<R>(f: impl FnOnce(&[(&String, &SettlementPlan, bool)], &[(String, Vec<String>)]) -> R) -> R {
     let cities: Vec<_> = CITIES.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, c)| (k.clone(), c.plans.clone())).collect();
     let plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
     let list: Vec<_> = plans.iter().filter(|(_, s)| s.network.is_none()).map(|(k, s)| (k, &s.plan, !s.entities.is_empty())).collect();
