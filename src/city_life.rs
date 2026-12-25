@@ -198,6 +198,10 @@ pub fn tick(e: &mut Engine, dt: f32) {
                 e.city_life.groups.push(job.group);
                 let (towns, _) = towns();
                 next_people(e, &towns);
+                if e.city_life.job.is_none() {
+                    let more = (e.settings.animated_vertex_budget as usize).saturating_sub(e.anims.vertices());
+                    e.renderer.make_room_for_bodies(more);
+                }
                 if e.city_life.job.is_none() && let Some(c) = e.city_life.changed.take() {
                     crate::population::change_back(e, &c);
                 }
