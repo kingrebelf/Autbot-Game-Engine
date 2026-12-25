@@ -57,8 +57,23 @@ def car(tag,scenes,throttle,brake,hand,secs,start,shots,wet=0,hour=14,**k):
         dx=pos[0]-X
         for m,(ox,oz,up,yaw,p) in enumerate(scenes): shot(f"{tag}_{n}_{m}",**c(dx+ox,oz,up,yaw,p))
     call("vehicle_remove",{"id":i}); stop()
-def burnout(): car("burnout",[(-7,9,1.5,45,0),(-11,1,1.2,85,2)],1,0.0,1,[2,2.5],0,None)
+def slide(tag,hour,**k):
+    """Up to speed, then the handbrake and a turn: the locked and spinning tyres smoke."""
+    road(**k); call("set_settings",{"weather":"fair","time_of_day":hour,"wetness":0}); y=h(X,Z)
+    v=call("vehicle_spawn",{"model":"procedural","config":"sedan","position":[X-85,Z+1.8],"yaw":90,"paint":"#8a1512"}); i=v["id"]
+    shot("warm",x=X,z=Z+14,y=y+1.6,yaw=0,pitch=0); call("step",{"seconds":1}); call("vehicle_control",{"id":i,"throttle":1}); call("step",{"seconds":5.5})
+    call("vehicle_control",{"id":i,"throttle":1,"handbrake":1,"steer":-0.8})
+    for n in range(3):
+        call("step",{"seconds":0.8 if n<2 else 1.6}); st=call("vehicle_state",{"id":i}); q=st["position"]; print(tag,st.get("speed_kmh"),[(w.get("surface"),w.get("slip")) for w in st.get("wheels",[])],q,flush=True)
+        shot(f"{tag}_{n}_0",x=q[0]-4,z=q[2]+9,y=y+1.5,yaw=20,pitch=-2); shot(f"{tag}_{n}_1",x=q[0]-13,z=q[2]+3,y=y+1.8,yaw=75,pitch=-1)
+    call("vehicle_remove",{"id":i}); stop()
+def burnout(): slide("slide",14)
+def burnlow(): slide("slidelow",17.6)
 def wetroad(): car("wet",[(-9,7,1.4,50,-1),(-14,2,1.3,88,0)],1,0,0,[5.5],-100,None,wet=1,hour=15)
-def dirt(): 
-    pad(); call("clear_settlement",{"name":"fxroad"},quiet=True); car("dirt",[(-9,8,1.6,50,0),(-22,5,3,80,-2)],1,0,0,[5],-90,None,era="medieval")
-SETS.update(burnout=burnout,wetroad=wetroad,dirt=dirt)
+def dirt():
+    global road
+    pad(); call("edit_terrain",{"kind":"flatten","x":X,"z":Z,"radius":140,"falloff":30,"height":h(X,Z)}); call("edit_terrain",{"kind":"clear","x":X,"z":Z,"radius":150})
+    r=call("plan_highways",{"places":[[X-130,Z],[X+130,Z]],"kind":"dirt","surface":"dirt","style":"direct","ways":1,"build":True,"name":"fxdirt"}); print(json.dumps(r)[:500],flush=True); call("step",{"seconds":1})
+    keep=road; road=lambda **k: None
+    car("dirt",[(-9,8,1.6,50,0),(-22,5,3,80,-2)],1,0,0,[5],-90,None); road=keep
+SETS.update(burnout=burnout,burnlow=burnlow,wetroad=wetroad,dirt=dirt)

@@ -162,7 +162,7 @@ pub fn preset(name: &str) -> Option<Style> {
         light: 0.0,
     };
     Some(match name {
-        "smoke" => Style { color: s("#4a4642b8", "#8a878400"), life: [3.5, 6.5], ..base },
+        "smoke" => Style { color: s("#4a4642b8", "#8a878400"), life: [3.5, 6.5], gravity: -0.09, drag: 0.6, ..base },
         "fire" => Style {
             rate: 34.0,
             life: [0.45, 0.95],

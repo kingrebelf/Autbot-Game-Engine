@@ -278,13 +278,13 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let x = i.uv.x + (w1.g - 0.55) * (0.25 + 1.5 * y) * 0.9;
         let n = textureSampleLevel(cloud_noise, noise_sampler, s0.zxy + vec3f(x * 0.16, i.uv.y * 0.075 - t * 0.27, t * 0.07), lod);
         let b = n.g * 0.55 + n.b * 0.30 + n.a * 0.15;
-        // (half as wide as the quad at a fifth of its height, a point at the top)
-        let wide = 0.62 * smoothstep(0.0, 0.16, y) * pow(max(1.0 - y, 0.0), 0.62) + 1e-3;
+        // (half as wide as the quad at a quarter of its height, a point at the top)
+        let wide = 0.62 * smoothstep(0.0, 0.30, y) * pow(max(1.0 - y, 0.0), 0.62) + 1e-3;
         let body = 1.0 - (x * x) / (wide * wide);
         let d = clamp(body * 0.95 + (b - 0.62) * (1.1 + 1.6 * y) - 0.55 * age * (0.3 + y), 0.0, 1.0);
         if (d <= 0.004) { discard; }
         let h = d * (1.0 - 0.62 * y) * (1.0 - 0.55 * age);
-        a *= smoothstep(0.0, 0.32, d) * smoothstep(0.0, 0.05, y) * meets(i.rel, 0.12 * p.size);
+        a *= smoothstep(0.0, 0.32, d) * smoothstep(0.0, 0.05, y) * meets(i.rel, 0.45 * p.size);
         col = hot(p.color.rgb, 0.18 + 0.95 * h) * glow;
     } else if (kind == K_SPARK) {
         // hottest at its head and when it is young
