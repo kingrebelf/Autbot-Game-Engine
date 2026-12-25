@@ -43,6 +43,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Foam on the waves breaks into a net with crisp edges.
 - Bays have no white scribbles of foam far from the shore, and the sea is greyer and less like glass. Rainbows need real rain.
 
+### Ground under things, grey skies, lamps
+- Cars, people and boxes stand in a dark line of shade where they meet the ground, also on a grey day.
+- An overcast sky is an even, softly lumpy sheet without torn dark holes, and lets less hard sunlight through. High thin
+  cloud is wispy instead of combed.
+- With ray tracing on, street lamps light the street at night (each stood in the shadow of its own housing).
+- Shallow water is green-grey instead of turquoise, and shore foam fades with distance.
+
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
 - Buildings more than 2 km away keep their rows of windows; only towers did before.
