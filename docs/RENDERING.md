@@ -707,6 +707,7 @@ steps that grow with distance. What it finds in the air:
   sunlight towards the camera and shafts appear between trees and under the canopy edge. `mist: 0` takes it out.
 - **Fog banks**: in a thick fog (`fog_density` over 0.0012 per metre at the ground) banks and wisps of thicker fog drift
   through the even height fog. They are cut from the clouds' tiling noise, anchored to the world, flatter than they are wide.
+  Banks, sky and far land share one light (`fog_glow` in common.wgsl), so a bank shows by what it hides, never as a patch.
 - **Ground mist**: on still mornings (`wind` under about 1) with a low sun, in country that is not dry, mist a few metres
   deep pools at and below the level of the ground under the camera.
 - **Dust**: a dry place (climate moisture under about 0.2) with `wind` over 1.4 hazes over in ochre.
