@@ -9,6 +9,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
 - Cars on wet roads throw up a wisp at the tyres in town and a plume at motorway speed.
 
+### River banks and boulders up close
+- Turf and loose stones mix along the edge of a river bank or beach. It was one cut line.
+- Lichen grows on boulders in small round colonies. It lay in wide patches that looked like camouflage and ran down the sides in streaks.
+
 ### Rain and snow fall in the world
 - Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
   move, lean with the gusts, rush at you in a moving car, and pass behind whatever stands nearer.

@@ -1975,6 +1975,20 @@ fn relief_depth(layer: i32) -> f32 {
     return d[clamp(layer, 0, 17)];
 }
 
+// Crust lichen on a stone: round colonies on a grid of cells `size` metres wide, `much` of the cells (0..1) taken,
+// their rims ragged with the grain of the stone (`grain`, its height map). Returns (cover, a number of the colony's own).
+fn lichen(p: vec2f, size: f32, much: f32, seed: u32, grain: f32) -> vec2f {
+    let q = rot2(p) * (0.5 / size);
+    let c = floor(q);
+    let r = hash2(i32(c.x), i32(c.y), seed);
+    let u = vec4f(vec4u(r, r >> 8u, r >> 16u, r >> 24u) & vec4u(255u)) / 255.0;
+    if (u.x > much) { return vec2f(0.0); }
+    let d = length(q - c - 0.5 - 0.24 * (u.yz - 0.5)) + 0.30 * (grain - 0.5) + 0.12 * vnoise_d(q * 4.0, 94u).x;
+    let rad = 0.18 + 0.24 * u.w;
+    // (the middle of an old colony dies away first)
+    return vec2f((1.0 - smoothstep(rad - 0.07, rad + 0.05, d)) * (1.0 - 0.45 * (1.0 - smoothstep(0.0, rad * 0.8, d))), fract(u.y * 7.0 + u.w * 3.0));
+}
+
 struct Relief {
     uv: vec2f,   // where the ray meets the height field
     h: f32,      // height there, 1 = top of the relief
@@ -2436,11 +2450,23 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // Loose stones: crusts of lichen, pale grey-green and a little ochre, thickest on the tops (only where moss
         // could grow too, i.color.g), and a stained foot where rain throws the soil up.
         if (layer == SURF_ROCK) {
-            let q = i.opos + vec3f(f32(i.seed % 29u));
-            let li = fbm(q.xz * 9.0 + q.yy * 6.0, 3u, 91u) + 0.35 * fbm(q.xz * 1.7 + q.yy * 1.1, 2u, 92u);
-            let crust = smoothstep(0.16, 0.30, li) * smoothstep(-0.1, 0.6, on.y) * smoothstep(0.02, 0.3, i.color.g) * (1.0 - smoothstep(30.0, 70.0, dist));
-            let hue = select(vec3f(0.36, 0.38, 0.31), vec3f(0.40, 0.29, 0.11), fbm(q.xz * 3.0, 2u, 93u) > 0.33);
-            m.albedo = mix(m.albedo, hue * (0.75 + 0.5 * a.a), 0.55 * crust);
+            // Read by the face it grows on (from above it ran down the sides in streaks), as round colonies a few
+            // centimetres across that crowd together on the old faces: single wide patches looked like camouflage.
+            let alive = smoothstep(-0.25, 0.6, on.y) * smoothstep(0.02, 0.3, i.color.g) * (1.0 - smoothstep(30.0, 70.0, dist));
+            if (alive > 0.0) {
+                let wa = abs(on);
+                var q = i.opos.xy;
+                if (wa.y >= wa.x && wa.y >= wa.z) { q = i.opos.xz; } else if (wa.x >= wa.z) { q = i.opos.zy; }
+                let much = clamp(0.42 + 0.9 * fbm(q * 1.7 + f32(i.seed % 29u), 2u, 92u), 0.0, 0.85) * alive;
+                let big = lichen(q, 0.085, much, i.seed, a.a);
+                let small = lichen(q.yx + 3.7, 0.034, much * (1.0 - smoothstep(8.0, 20.0, dist)), i.seed + 7u, a.a);
+                let lum = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
+                // (its colour goes with the light and dark of the stone under it: a thin crust, not paint)
+                let hue_b = select(vec3f(0.96, 1.02, 0.86), vec3f(1.25, 0.93, 0.42), big.y > 0.90);
+                let hue_s = select(vec3f(1.02, 1.04, 0.93), vec3f(0.45, 0.46, 0.42), small.y > 0.55);
+                m.albedo = mix(m.albedo, hue_s * mix(lum, 0.24, 0.4), 0.45 * small.x);
+                m.albedo = mix(m.albedo, hue_b * mix(lum, 0.27, 0.5) * (0.8 + 0.4 * a.a), 0.5 * big.x);
+            }
             let foot = 1.0 - smoothstep(0.04, 0.32, i.opos.y + 0.12 * drift);
             m.albedo *= mix(vec3f(1.0), vec3f(0.62, 0.55, 0.47), 0.7 * foot);
         }
