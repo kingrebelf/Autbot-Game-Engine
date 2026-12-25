@@ -95,6 +95,9 @@ the same frame of every run.
 `AUTBOT_RENDER_WAITS=1` (with `--live` or in the game) prints which code had to wait for the renderer while it was
 drawing: nothing in `Engine::update` should ask for it every frame (`src/render_ahead.rs`). The setting
 `render_thread=0` draws on the main thread, to compare.
+Each slow frame also says how long its thread ran before it waited for the graphics card ("its thread ran 12.0 of 81.8
+ms"). A thread that hardly ran was kept waiting by a lock, the system or another program, and the timer with the long time
+is only where it stood. Many page faults at the same moment point to memory.
 Where several programs share one graphics card, `AUTBOT_BENCH_LOCK=<file>.lock` lets a benchmark load its world beside
 them and wait for the file's lock (`flock`) only before it measures.
 
