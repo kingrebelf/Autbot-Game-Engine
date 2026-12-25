@@ -8,13 +8,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window
   fronts shimmer, also with the camera at rest, and blurred fine detail.
 - People, cars and everything else that moves by itself have smooth edges while they move, and leave no trail.
-- No grass is worked out when the camera is too high above the ground to see any.
 
 ### Cities: less work per frame
 - A newly built town no longer stutters while the distant models of its props are being made: the frame does not wait
   for them, and a screenshot or a measurement makes them first.
 - What did not move is not worked out again: placing a city's entities and its collisions take a fraction of the time.
 - Stone and glass of far towers cost less to draw. The picture is the same.
+- Crowds and traffic: single frames of 20 ms and more are gone that came from looking for glass in every model again
+  when a new person appeared, and from waiting for a route or a piece of forest that another thread had begun.
+- No grass is worked out when the camera is too high above the ground to see any.
 - `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when
   a run was disturbed by other programs.
 
