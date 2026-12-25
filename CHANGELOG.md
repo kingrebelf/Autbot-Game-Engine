@@ -260,6 +260,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   more stand on paving, not on lawn.
 - The name of a public building is written once, over its entrance or along its frieze. A second one in letters as large as
   a warehouse's ran across the windows.
+- **Streets as wide as a city centre's.** From 1920 on downtown and shopping streets have a parking lane on each side and
+  pavements of 3 to 4.5 m; downtown main roads have four lanes. They were 10 m wide in all, pavements included.
+  (`rules_in` in `rules/architect/districts.json` holds the rules of a district in one era.)
+- Highways and their slip roads take down a house or a car park they come to stand on, the freight road of a port or works
+  leaves by its gate and not back through the site, and a street on a slope reaches the main road beside it.
+- Ceiling lamps no longer hang in the open beside public buildings: seen from the street only their light is there.
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed

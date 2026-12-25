@@ -294,10 +294,15 @@ pub(super) struct Drawn {
     ground: f32,
 }
 
+/// Draw a piece of a room, or leave it out: a lamp still shines out of the windows.
+pub(super) fn show_room(x: &mut Entity, shown: bool) {
+    if x.light.is_some() { x.unseen = !shown } else { x.hidden = !shown }
+}
+
 impl Drawn {
-    /// Put the next few entities, with the meshes they need, into the world. True when that was the last. `rooms` gets
-    /// what is not a lamp, `hidden` keeps those out of sight.
-    pub fn put(&mut self, e: &mut Engine, ids: &mut Vec<u32>, rooms: &mut Vec<u32>, hidden: bool, (entities, meshes): (usize, usize)) -> bool {
+    /// Put the next few entities, with the meshes they need, into the world. True when that was the last. `hidden` keeps
+    /// them out of sight, all but the light of the lamps.
+    pub fn put(&mut self, e: &mut Engine, ids: &mut Vec<u32>, hidden: bool, (entities, meshes): (usize, usize)) -> bool {
         let mut slice = vec![];
         let mut need: Vec<(String, crate::treegen::Mesh)> = vec![];
         while slice.len() < entities && need.len() < meshes {
@@ -311,13 +316,10 @@ impl Drawn {
         }
         e.add_town_meshes(&need);
         for mut x in slice {
-            let lamp = x.light.is_some();
-            x.hidden |= hidden && !lamp;
-            let id = e.spawn_entity(x);
-            ids.push(id);
-            if !lamp {
-                rooms.push(id);
+            if hidden {
+                show_room(&mut x, false);
             }
+            ids.push(e.spawn_entity(x));
         }
         self.entities.is_empty()
     }

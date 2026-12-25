@@ -494,11 +494,12 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, r: &mut Dice) {
     let street = -hz - 0.6;
     let shop = b.category == "commercial";
     let w = if shop { bh.x } else { (bh.x * 0.35).clamp(1.2, 3.5) };
-    // round the bigger blocks of a city the ground is paved from wall to street, not lawn
+    // round the bigger blocks of a city the ground is paved from wall to street, not lawn (and a little under the
+    // slabs of the pavement, which lie higher: the plots do not begin right at them)
     let paved = !h.old && b.floors >= 4 && matches!(b.category.as_str(), "commercial" | "residential");
     if paved {
         let (x0, x1) = (bc.x - bh.x, bc.x + bh.x);
-        for (x, z) in [([-hx, hx], [street, front - 0.05]), ([-hx, hx], [back + 0.05, hz]), ([-hx, x0 - 0.05], [front - 0.05, back + 0.05]), ([x1 + 0.05, hx], [front - 0.05, back + 0.05])] {
+        for (x, z) in [([-hx, hx], [street - 0.9, front - 0.05]), ([-hx, hx], [back + 0.05, hz]), ([-hx, x0 - 0.05], [front - 0.05, back + 0.05]), ([x1 + 0.05, hx], [front - 0.05, back + 0.05])] {
             ys.area("concrete", &lot, x, z, 0.04);
         }
         for side in [-1.0f32, 1.0] {
