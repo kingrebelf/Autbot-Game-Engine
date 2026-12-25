@@ -356,7 +356,10 @@ const LS_NEAR: f32 = 0.15;
 
 fn local_shadow(li: LocalLight, i: u32, rel: vec3f, n: vec3f, frag: vec2f) -> f32 {
     if (G.lshadow.x < 1.5) {
-        let v = rt_local_visibility(rel, n, li.pos_range.xyz, li.shadow.y, frag + vec2f(f32(i % 61u) * 7.0, f32(i % 37u) * 13.0));
+        // (a street lamp's head is long and hangs on an arm: with less room than this it stood in its own light and the
+        // street under it was black)
+        let housing = select(0.15, 1.2, li.color.w > -1.5 && li.color.w < 0.5 && li.pos_range.w > 18.0);
+        let v = rt_local_visibility(rel, n, li.pos_range.xyz, li.shadow.y, housing, frag + vec2f(f32(i % 61u) * 7.0, f32(i % 37u) * 13.0));
         return select(1.0, v, v >= 0.0);
     }
     if (li.shadow.x < 0.0) { return 1.0; }
@@ -1569,7 +1572,7 @@ fn aurora(dir: vec3f, t_max: f32, jitter: f32) -> vec3f {
 fn rt_sun_visibility(rel: vec3f, n: vec3f, dist: f32, frag: vec2f) -> f32 { return -1.0; }
 fn gi_ambient(rel: vec3f, n: vec3f) -> vec4f { return vec4f(0.0); }
 fn rt_reflect(o_rel: vec3f, d: vec3f, tmax: f32) -> vec4f { return vec4f(0.0); }
-fn rt_local_visibility(rel: vec3f, n: vec3f, lp: vec3f, radius: f32, frag: vec2f) -> f32 { return -1.0; }
+fn rt_local_visibility(rel: vec3f, n: vec3f, lp: vec3f, radius: f32, housing: f32, frag: vec2f) -> f32 { return -1.0; }
 fn rt_refl_weight(rough: f32, dist: f32) -> f32 { return 0.0; }
 fn rt_refl_dir(n: vec3f, v: vec3f, rough: f32, frag: vec2f) -> vec3f { return reflect(-v, n); }
 fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f { return vec4f(0.0); }
