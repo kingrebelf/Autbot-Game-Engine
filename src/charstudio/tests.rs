@@ -254,9 +254,10 @@ fn clothes_stay_outside_the_body() {
         // (sewn cloth is looked at as people stand, arms down: that is how it was hung)
         let bones = human::drape::at_ease(&c.body);
         let form = human::drape::Form::new(&c.body.v, &human::rig::base_weights(&c.body, &c.body.v), &vec![0.0; n.len()], bones.clone());
-        // (skin that is still drawn; where it is taken out a garment may bridge a hollow or press the toes together)
+        // (skin that is still drawn; where it is taken out a garment may bridge a hollow or press the toes together;
+        // the vertices the face's detail adds have no place in the base net, and no cloth lies there)
         let skin = &c.pieces[0];
-        let drawn: std::collections::HashSet<u32> = skin.tris.iter().flatten().map(|&i| skin.bound[i as usize] as u32).collect();
+        let drawn: std::collections::HashSet<u32> = skin.tris.iter().flatten().filter_map(|&i| skin.bound.get(i as usize).map(|&b| b as u32)).collect();
         for p in c.pieces.iter().filter(|p| worn(p)) {
             let packed = asset_of(p);
             for (i, v) in p.pos.iter().enumerate() {
