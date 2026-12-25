@@ -41,7 +41,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     let style = r.facial_hair.as_str();
     // (over the count of ribbons, their width)
     let (count, wide) = match r.detail.as_str() {
-        "crowd" => (0.22, 2.1),
+        "crowd" => (0.19, 2.2),
         "hero" => (1.7, 0.85),
         _ => (1.0, 1.0),
     };
@@ -70,7 +70,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     let reach = |q: Vec3| q.y > 5.85 && q.y < 7.45 && q.z > 0.0 && q.x.abs() < 0.86;
     // (the inside of the mouth has skin too)
     let grow = |q: Vec3| if q.z < 1.36 - 0.9 * q.x.abs() && q.x.abs() < 0.45 && q.y > my - 0.2 { 0.0 } else { field(q, style, my) };
-    let whole = matches!(style, "beard" | "goatee");
+    let whole = matches!(style, "beard" | "goatee") && count > 0.5;
     for (i, root) in roots(ward, (n as f32 * count) as usize, &mut g, reach, grow).into_iter().enumerate() {
         // (under the hairs one sees a beard is dense with short ones: without them it is tufts on bare skin)
         let (stubble, long) = if whole && i % 2 == 1 { (true, 3.2) } else { (stubble, long) };

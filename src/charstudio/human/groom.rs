@@ -350,8 +350,13 @@ impl Sink {
             return;
         }
         let first = self.p.pos.len() as u32;
+        let all: f32 = r.line.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+        let mut s = 0.0;
         for i in 0..n {
-            let t = i as f32 / (n - 1) as f32;
+            if i > 0 {
+                s += (r.line[i] - r.line[i - 1]).length();
+            }
+            let t = (s / all.max(1e-6)).min(1.0);
             let along = (r.line[(i + 1).min(n - 1)] - r.line[i.saturating_sub(1)]).normalize_or(Vec3::NEG_Y);
             let face = (r.face[i] - along * r.face[i].dot(along)).normalize_or(Vec3::Z);
             let side = along.cross(face).normalize_or(Vec3::X);
@@ -382,6 +387,11 @@ impl Sink {
 
 /// `n` places evenly along a line of any number.
 fn even(line: &[Vec3], n: usize) -> Vec<Vec3> {
+    spaced(line, n, 1.0)
+}
+
+/// The same, closer together at the root where `pow` is over 1.
+fn spaced(line: &[Vec3], n: usize, pow: f32) -> Vec<Vec3> {
     let mut s = vec![0.0f32];
     for w in line.windows(2) {
         s.push(s[s.len() - 1] + (w[1] - w[0]).length());
@@ -390,7 +400,7 @@ fn even(line: &[Vec3], n: usize) -> Vec<Vec3> {
     let mut k = 0;
     (0..n)
         .map(|i| {
-            let want = all * i as f32 / (n - 1).max(1) as f32;
+            let want = all * (i as f32 / (n - 1).max(1) as f32).powf(pow);
             while k + 2 < s.len() && s[k + 1] < want {
                 k += 1;
             }
@@ -1076,8 +1086,10 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let run: f32 = raw.windows(2).map(|w| (w[1] - w[0]).length()).sum();
                 let seg = if curly { 0.0088 } else if long { 0.031 - 0.005 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
                 let rows = ((run / seg * d.rows * if j.l == 0 { 0.7 } else { 1.0 }) as usize).clamp(3, if curly { 18 } else { 14 }) + 1;
-                let mut line = even(&raw, rows);
-                let lead = even(&g.line, rows);
+                // (the skull is roundest at the hairline, where the hair lies closest to it)
+                let pow = if long || up { 1.35 } else { 1.1 };
+                let mut line = spaced(&raw, rows, pow);
+                let lead = spaced(&g.line, rows, pow);
                 // the lock draws together
                 let clump = c.clump * if loose { 0.35 } else { 1.0 } * if up { 0.0 } else { 1.0 };
                 let spread = (0.0035 + 0.004 * j.layer) * h.k;
