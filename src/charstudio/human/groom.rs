@@ -212,7 +212,7 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let back = back.max(0.0);
     // round behind the ear
     if q.z < 0.62 {
-        l = l.max(7.46 - 0.95 * sstep(0.36, -0.12, q.z) - 1.2 * sstep(0.66, 0.36, x));
+        l = l.max(7.46 - 0.95 * sstep(0.24, -0.04, q.z) - 1.2 * sstep(0.66, 0.36, x));
     }
     if x > 0.55 && q.z > 0.50 && q.z < 0.80 {
         l = l.min(7.18 + 0.6 * sstep(0.70, 0.80, q.z));
@@ -582,7 +582,7 @@ impl Head<'_> {
         // (shorter all round the edges, longer on the top)
         let nape = sstep(7.5, 6.8, q.y) * sstep(0.35, 0.0, q.z);
         let base = Comb { len: 0.05, cut: f32::MIN, lift: 0.3, high: 2.0 * mm, hold: 0.05, stiff: 0.6, hug: 0.5, curl: 0.0, pitch: 0.05, clump: 0.5 };
-        let long_cut = |y: f32| Comb { len: 0.75, cut: y, lift: 0.35 + 0.35 * layer, high: (2.0 + 13.0 * layer * m.full) * mm, hold: 0.055, stiff: 0.72, hug: 0.30, curl: 0.0, pitch: 0.12, clump: 0.55 };
+        let long_cut = |y: f32| Comb { len: 0.75, cut: y, lift: 0.20 + 0.22 * layer, high: (2.0 + 13.0 * layer * m.full) * mm, hold: 0.055, stiff: 0.72, hug: 0.30, curl: 0.0, pitch: 0.12, clump: 0.55 };
         let mut c = match self.style {
             "afro" => Comb { len: (2.5 + 7.0 * sstep(7.2, 7.8, q.y)) * mm, lift: 0.45, high: 0.4 * mm, hug: 0.0, stiff: 0.9, clump: 0.0, ..base },
             "buzz" => Comb { len: (2.0 + 2.6 * m.long + 1.2 * u) * mm, lift: 0.34, high: 0.4 * mm, hug: 0.0, stiff: 0.9, clump: 0.0, ..base },
@@ -779,7 +779,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     let (pigment, grey) = pigment(r.hair_color, r.age);
     sink.p.tint = pigment;
     let ink = Ink { grey, age: r.age };
-    cap(&h, &mut sink, &ink);
+    cap(&h, &mut sink, &ink, r.detail == "crowd");
     match style {
         "buzz" => cropped(&h, &mut sink, &mut rng, &d, &ink, 1700),
         "fade" => {
@@ -862,7 +862,7 @@ impl Ink {
 }
 
 /// The scalp's own skin a millimetre up, covered in dense short hair that thins out at the hairline.
-fn cap(h: &Head, sink: &mut Sink, ink: &Ink) {
+fn cap(h: &Head, sink: &mut Sink, ink: &Ink, coarse: bool) {
     let p = pack();
     let b = h.ward.body;
     let tl = strands::cap();
@@ -895,7 +895,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink) {
             continue;
         }
         let whole = t.iter().all(|&i| grows(i) > 0.97) && !(parted && t.iter().any(|&i| (p.base[i].x - h.me.part).abs() < 0.2 && p.base[i].z > 0.0));
-        if whole {
+        if whole || coarse {
             let v = t.map(|i| *deep.entry(i).or_insert_with(|| put(sink, b.v[i], h.ward.nrm[i], p.base[i], ([i as u16; 3], [1.0, 0.0, 0.0]), 0.5 + 0.4 * (i as f32 * 2.4).sin())));
             sink.p.tris.push(v);
             continue;

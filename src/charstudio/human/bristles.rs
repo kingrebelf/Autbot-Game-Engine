@@ -28,7 +28,7 @@ fn field(q: Vec3, style: &str, my: f32) -> f32 {
     let lip = sstep(0.0, 0.04, q.y - (my + 0.03)) * sstep(0.0, 0.05, nose - q.y) * sstep(0.0, 0.08, 0.33 - x) * off * front * (0.45 + 0.55 * sstep(0.0, 0.035, x));
     let corner = sstep(0.0, 0.05, 0.075 - (x - 0.31).abs()) * sstep(-0.12, -0.03, q.y - my) * sstep(0.0, 0.06, my + 0.08 - q.y) * front * 0.9;
     let mou = lip.max(corner);
-    let chin = sstep(0.0, 0.1, 0.30 - x) * sstep(0.0, 0.05, my - 0.075 - q.y) * sstep(6.0, 6.18, q.y) * off * front;
+    let chin = sstep(0.0, 0.1, 0.27 - x) * sstep(0.0, 0.05, my - 0.075 - q.y) * sstep(6.06, 6.24, q.y) * off * front;
     match style {
         "moustache" => mou,
         "goatee" => chin.max(mou * 0.95),
@@ -51,7 +51,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     let (n, long) = match style {
         "stubble" => (1150, 1.6 + 1.6 * g.f()),
         "moustache" => (330, 8.0 + 6.0 * g.f()),
-        "goatee" => (620, 11.0 + 14.0 * g.f()),
+        "goatee" => (560, 8.0 + 12.0 * g.f()),
         "beard" => (1900, 11.0 + 22.0 * g.f().powf(1.4)),
         _ => return None,
     };
