@@ -5,6 +5,7 @@
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod memory;
 mod raytrace;
 mod sky_clouds;
 mod skyatmo;
@@ -2154,6 +2155,7 @@ fn main() {
     // logs go to stderr; stdout is kept for results (and for the MCP protocol)
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu_core=warn,wgpu_hal=warn,naga=warn")).init();
     install_panic_hook();
+    memory::start_keeper();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let o = match parse_opts(&args) {
         Ok(o) => o,
