@@ -810,7 +810,7 @@ fn apron(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine, worn: &[(Pi
     if skirts.is_empty() {
         m.cloth.v.iter_mut().for_each(|v| v.p.z += 0.04 * ward.body.unit);
     } else {
-        m.lie_over(&skirts, 0.35 * ward.body.unit);
+        m.lie_over(&skirts, 0.35 * ward.body.unit, ward.body.at("thigh_l").y);
     }
     trim::hem(&mut m, 0.0016, 0.012);
     let stuff = stuff_of(g, "linen", &tailor::LONG);

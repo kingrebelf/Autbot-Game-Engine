@@ -559,11 +559,14 @@ pub fn collar(ward: &Wardrobe, m: &Made, neck: [f32; 3], k: &Collar, cols: usize
     }
     // (columns even out: what lies under a collar shows through it only softly)
     // (and so does a stand that may fall over: pushed off the neck here and drawn to it there, it would crumple)
-    for round in 0..if cols > 24 { 8 } else { 2 } {
+    // (as far along the cloth however many columns there are)
+    let rounds = if cols > 24 { (cols * cols / 162).max(8) } else { 2 };
+    let all = (rounds / 4).max(2);
+    for round in 0..rounds {
         let g = grid.clone();
         let n = g.len();
         for c in 0..n {
-            for j in if rf > 0 && round > 1 { 1 } else { rs + 1 }..=if round > 1 { rs + 1 } else { rows }.min(g[c].len() - 1) {
+            for j in if rf > 0 && round >= all { 1 } else { rs + 1 }..=if round >= all && !k.hood { rs + 1 } else { rows }.min(g[c].len() - 1) {
                 let (a, b) = if closed { ((c + n - 2) % (n - 1), (c + 1) % (n - 1)) } else { (c.saturating_sub(1), (c + 1).min(n - 1)) };
                 if a != c && b != c {
                     grid[c][j] = g[c][j] * 0.5 + (g[a][j] + g[b][j]) * 0.25;

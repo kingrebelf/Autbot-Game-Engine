@@ -230,7 +230,7 @@ fn coils(s: &mut Sheet, x0: usize, y0: usize, size: usize, seed: u64, n: usize) 
         let depth = i as f32 / n as f32;
         let (a, far) = (r.f() * 6.283, r.f().powf(0.62) * 0.96);
         let (mut px, mut py) = (c + a.cos() * far * c, c + a.sin() * far * c);
-        let (rad, tone, id) = (7.0 + 15.0 * r.f(), 0.5 * (0.6 + 0.45 * depth + r.normal(0.14)), r.f());
+        let (rad, tone, id) = (6.0 + 11.0 * r.f(), 0.5 * (0.6 + 0.45 * depth + r.normal(0.14)), r.f());
         let (mut th, turn, half) = (r.f() * 6.283, if r.f() < 0.5 { 1.0 } else { -1.0 }, 0.9 + 0.9 * r.f());
         let drift = r.f() * 6.283;
         let steps = 60 + (r.f() * 110.0) as usize;
@@ -262,7 +262,7 @@ pub fn atlas() -> image::RgbaImage {
     let q = H / 4;
     // (the hairs of a ribbon do not all start at once: a straight row of roots would show as the ribbon's cut end)
     for k in 0..4 {
-        lock(&mut s, k * COL, COL, 0, H, 11 + k as u64, &Lock { n: 220, half: [0.8, 1.5], bundles: 9, gather: 0.24, waves: 0.0, swing: 0.0, short: 0.35, late: 0.07 });
+        lock(&mut s, k * COL, COL, 0, H, 11 + k as u64, &Lock { n: 240, half: [0.8, 1.5], bundles: 9, gather: 0.24, waves: 0.0, swing: 0.0, short: 0.52, late: 0.07 });
     }
     for k in 0..3 {
         lock(&mut s, (4 + k) * COL, COL, 0, H, 31 + k as u64, &Lock { n: 105, half: [0.7, 1.3], bundles: 8, gather: 0.35, waves: 0.0, swing: 0.0, short: 0.5, late: 0.09 });
@@ -298,7 +298,7 @@ pub fn atlas() -> image::RgbaImage {
     lock(&mut s, 13 * COL, COL, 2 * q, q, 83, &Lock { n: 7, half: [2.6, 3.6], bundles: 3, gather: 0.75, waves: 0.0, swing: 0.0, short: 0.3, late: 0.0 });
     lock(&mut s, 13 * COL, COL, 3 * q, q, 84, &Lock { n: 7, half: [0.9, 1.7], bundles: 6, gather: 0.15, waves: 0.0, swing: 0.0, short: 0.45, late: 0.4 });
     for k in 0..4 {
-        coils(&mut s, 14 * COL, k * q, q, 91 + k as u64, [230, 210, 130, 60][k]);
+        coils(&mut s, 14 * COL, k * q, q, 91 + k as u64, [290, 260, 160, 75][k]);
     }
     image::RgbaImage::from_fn(W as u32, H as u32, |x, y| {
         let p = s.px[y as usize * W + x as usize];

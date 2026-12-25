@@ -611,7 +611,9 @@ impl Head<'_> {
             }
             "short" => {
                 let sides = 30.0 + 22.0 * sstep(7.0, 7.8, q.y) - 6.0 * nape;
-                Comb { len: (sides + (34.0 + 20.0 * m.long * (0.7 + 0.6 * u)) * top) * m.long * mm, lift: 0.35 + 0.25 * top, high: (1.0 + (4.0 + 9.0 * top) * layer * m.full) * mm, hug: 0.40, stiff: 0.70, clump: 0.6, ..base }
+                // (combed forward it ends above the eyes)
+                let brow = if matches!(m.way, 0 | 3) { 1.0 - 0.45 * sstep(0.45, 0.95, q.z) } else { 1.0 };
+                Comb { len: (sides + (34.0 + 20.0 * m.long * (0.7 + 0.6 * u)) * top) * m.long * brow * mm, lift: 0.35 + 0.25 * top, high: (1.0 + (4.0 + 9.0 * top) * layer * m.full) * mm, hug: 0.40, stiff: 0.70, clump: 0.6, ..base }
             }
             "curly" => {
                 let l = if self.man { 60.0 } else { 105.0 + 45.0 * m.long };
@@ -812,11 +814,11 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     match style {
         "buzz" => cropped(&h, &mut sink, &mut rng, &d, &ink, 1480),
         "fade" => {
-            cropped(&h, &mut sink, &mut rng, &d, &ink, 930);
+            cropped(&h, &mut sink, &mut rng, &d, &ink, 1300);
             locks(&h, &mut sink, &mut rng, &d, &ink);
         }
         "afro" if r.hair_style == "fade" => {
-            cropped(&h, &mut sink, &mut rng, &d, &ink, 930);
+            cropped(&h, &mut sink, &mut rng, &d, &ink, 1300);
             afro(&h, &mut sink, &mut rng, &d, &ink, true);
         }
         "afro" => afro(&h, &mut sink, &mut rng, &d, &ink, r.hair_style != "afro"),
@@ -935,7 +937,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
         sink.p.ref_w.push(w.1);
         sink.p.weights.push(W::one(sink.head));
         // (bare skin at its edge lies in no shade of the hair's)
-        sink.p.occl.push(1.0 + (if short { 0.82 } else if matches!(h.style, "long" | "bob" | "curly") { 0.40 } else { 0.78 } - 1.0) * cover);
+        sink.p.occl.push(1.0 + (if short { 0.66 } else if matches!(h.style, "long" | "bob" | "curly") { 0.40 } else { 0.78 } - 1.0) * cover);
         sink.p.pos.len() as u32 - 1
     };
     let mut deep = std::collections::HashMap::new();
@@ -1010,7 +1012,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
             wide: [w, w, w * 0.9],
             tile: if r.grow < 0.55 { if coil { strands::coarse() } else { strands::crop(2 + (u2 * 2.0) as usize) } } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
             tag: tag(0.44 + 0.12 * u, ink.share(r.q, u2), u),
-            occl: if fade { [0.62, 0.85] } else { [0.78, 0.95] },
+            occl: if fade { [0.66, 0.85] } else { [0.78, 0.95] },
             round: 0.15,
         };
         let (refs, w, head) = (r.refs, r.w, sink.head);

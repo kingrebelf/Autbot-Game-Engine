@@ -111,7 +111,8 @@ impl Made {
     }
 
     /// Lay it over the skirts it hangs on: everywhere just outside them, seen from the middle of the body (at depth `zc`).
-    pub fn lie_over(&mut self, under: &[&super::Piece], zc: f32) {
+    /// Above the hips (`hip`) it lies on the body as it was cut.
+    pub fn lie_over(&mut self, under: &[&super::Piece], zc: f32, hip: f32) {
         const TURN: usize = 120;
         const DY: f32 = 0.014;
         let base = &pack().base;
@@ -130,10 +131,11 @@ impl Made {
                     for j in 0..=5 - i {
                         let (a, b) = (i as f32 / 5.0, j as f32 / 5.0);
                         let q = p.pos[t[0]] * a + p.pos[t[1]] * b + p.pos[t[2]] * (1.0 - a - b);
-                        let k = (q.y - low) / DY;
-                        if k >= 0.0 && (k as usize) < rows {
-                            let r = &mut far[k as usize][turn(q) as usize % TURN];
-                            *r = r.max(q.x.hypot(q.z - zc));
+                        let (k, r) = ((q.y - low) / DY, q.x.hypot(q.z - zc));
+                        // (wide sleeves hang beside the hips: no skirt is so wide so high up)
+                        if k >= 0.0 && (k as usize) < rows && r < 0.27 + 0.6 * (hip - q.y).max(0.0) {
+                            let far = &mut far[k as usize][turn(q) as usize % TURN];
+                            *far = far.max(r);
                         }
                     }
                 }
@@ -156,7 +158,8 @@ impl Made {
             let want = row(k0) + (row((k0 + 1).min(rows - 1)) - row(k0)) * k.fract();
             let r = v.p.x.hypot(v.p.z - zc);
             if want > 0.0 && r > 1e-4 {
-                let s = r.clamp(want + 0.006, want + 0.016) / r;
+                let s = r + (r.clamp(want + 0.006, want + 0.016) - r) * sstep(hip + 0.02, hip - 0.06, v.p.y);
+                let s = s / r;
                 (v.p.x, v.p.z) = (v.p.x * s, zc + (v.p.z - zc) * s);
             }
         }
