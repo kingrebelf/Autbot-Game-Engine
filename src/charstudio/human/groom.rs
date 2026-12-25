@@ -636,7 +636,7 @@ impl Head<'_> {
     /// Comb one hair from its root: its places, `DS` apart.
     fn grow(&self, r: &Root, c: &Comb, bend: Vec3) -> Vec<Vec3> {
         let ward = self.ward;
-        let mut p = r.p + r.n * (0.0004 * self.k);
+        let mut p = r.p + r.n * self.above_cap(r);
         let mut line = vec![p];
         let on = |v: Vec3, n: Vec3| (v - n * v.dot(n)).normalize_or_zero();
         let mut n = r.n;
@@ -709,6 +709,11 @@ impl Head<'_> {
             }
         }
         line
+    }
+
+    /// How far off the skin a root lies: over the cap where that is thick, in the skin at the bare hairline.
+    fn above_cap(&self, r: &Root) -> f32 {
+        (0.0004 + 0.0011 * sstep(0.4, 0.9, r.grow)) * self.k
     }
 
     /// The way out of the hair at a place: what a ribbon there is lit by.
@@ -1099,11 +1104,15 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 }
                 // and out of the body again
                 let mut face = Vec::with_capacity(rows);
+                // (between two rows a ribbon is straight and the head is round: so much higher the rows, or the cap
+                // would show through the middle of every one)
+                let chord = run / (rows - 1) as f32;
+                let sag = 0.0010 * h.k + chord * chord / (8.0 * 0.085 * h.k);
                 let roll = (j.u[2] - 0.5) * 2.0 * x.roll;
                 for (i, p) in line.iter_mut().enumerate() {
                     if i > 0 {
                         if let Some(hit) = h.around.at(*p) {
-                            let gap = if p.y < sink_chin(h) { 0.003 + 0.004 * j.layer } else { 0.001 + 0.5 * c.high.min(0.004) };
+                            let gap = if p.y < sink_chin(h) { 0.003 + 0.004 * j.layer } else { sag + 0.5 * c.high.min(0.004) };
                             if hit.d < gap {
                                 *p += hit.n * (gap - hit.d).min(0.012);
                             }
@@ -1159,7 +1168,7 @@ impl Head<'_> {
         let to = place(self.ward.body, self.tie);
         let out = (to - self.skull).normalize_or(Vec3::NEG_Z);
         let tie = to + out * (0.009 * self.k);
-        let mut p = r.p;
+        let mut p = r.p + r.n * self.above_cap(r);
         let mut line = vec![p];
         let mut dir = r.n * 0.2;
         for i in 0..60 {

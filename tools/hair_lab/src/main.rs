@@ -163,6 +163,7 @@ fn render(c: &human::Character, tex: &HashMap<String, Tex>, view: &str, size: us
                 let (d1, d2) = (t.uv[1] - t.uv[0], t.uv[2] - t.uv[0]);
                 let det = d1.x * d2.y - d2.x * d1.y;
                 let td = ((e2 * d1.x - e1 * d2.x) * det.signum()).normalize_or(Vec3::NEG_Y);
+                let td = if s[2] < 0.03 && pc.tex.starts_with("strands") { Vec3::NEG_Y } else { td };
                 let td = (td - n * td.dot(n)).normalize_or(td);
                 let lit = hair_light(alb, l, n, td, v, ld, o);
                 let dark = hair_light(alb, l, n, td, v, -ld, o);

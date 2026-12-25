@@ -2083,6 +2083,10 @@ fn shade(i: VOut) -> vec4f {
         }
         if ((shade & 15u) == SHADE_HAIR) {
             s.tangent = strand_dir(s.n, dpx, dpy, dux, duy, normalize(e.model[1].xyz), sh_ext.w);
+            if (sh_layer.x > 0.0 && sh_layer.z < 0.03) {
+                // (the hair beneath the locks lies on its picture in no direction: down the head, then)
+                s.tangent = strand_dir(s.n, dpx, dpy, vec2f(0.0), vec2f(0.0), normalize(e.model[1].xyz), 0.0);
+            }
             s.f0 = 0.046;
         }
         // the entity's dirt: dust and grime in patches, most on its lower part, over every layer (rain turns it
