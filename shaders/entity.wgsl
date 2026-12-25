@@ -2901,7 +2901,7 @@ fn office_room(i: VOut, n: vec3f, layer: u32, T: vec3f, up: f32, fw: f32) -> vec
     let amb = indoors(sky_ambient(n)) * 0.35;
     var sun = vec3f(0.0);
     if (sun_up > 0.02) { sun = G.sun_color.rgb * (G.sun_dir.w * sun_up * 0.5 * shadow_factor(i.rel, n, length(i.rel))); }
-    let cell = vec2f(floor(i.uv.x), floor((up - 0.4) / 3.8));
+    let cell = vec2f(floor(i.uv.x), floor((up + (0.5 - fract(i.uv.y) / 0.98) * wh) / 3.8)); // (by the pane's middle: one floor a pane)
     let far = smoothstep(0.3, 0.8, fw / min(ww, wh));
     let mean = vec3f(0.5) * amb * 0.42 + vec3f(0.42, 0.40, 0.34) * mix(0.05, 0.42, night);
     if (far >= 1.0) { return mean; }
@@ -2914,6 +2914,11 @@ fn office_room(i: VOut, n: vec3f, layer: u32, T: vec3f, up: f32, fw: f32) -> vec
 // the real street in its place where it reaches (`lit`). `n` is the wall's normal, `nn` the pane's, `T` runs along the
 // wall, `at` is the point from the building's foot, `fw` a pixel's size on the glass.
 const STREET_W: f32 = 24.0;
+// A building is drawn as a mesh of size 1 about its middle, scaled to its own: the way to a point from the middle of its foot.
+fn from_foot(rel: vec3f, ent: u32) -> vec3f {
+    return rel - ents[ent].model[3].xyz + 0.5 * ents[ent].model[1].xyz;
+}
+
 fn street_mirror(n: vec3f, nn: vec3f, T: vec3f, at: vec3f, rel: vec3f, fw: f32) -> vec4f {
     let dist = max(length(rel), 0.1);
     let r = reflect(rel / dist, nn);
@@ -3147,7 +3152,7 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     nn = normalize(n + (T * ((h1_ - 0.5) * tilt + bulge.x) + B * ((h2_ - 0.5) * tilt + bulge.y + ajar)) * still * max(glass, panel * sheet) * open);
     let mirrors = max(glass, panel * sheet) * open;
     if (i.ao >= 0.5 && mirrors > 0.01) {
-        g_street = street_mirror(n, nn, T, i.rel - ents[i.ent].model[3].xyz, i.rel, fm);
+        g_street = street_mirror(n, nn, T, from_foot(i.rel, i.ent), i.rel, fm);
         g_street.a *= mirrors * seen;
     }
 
@@ -3845,7 +3850,7 @@ fn shade(i: VOut) -> vec4f {
         if (coated > 0.0) {
             s.f0 = mix(0.05, 0.2, coated);
             let Tl = level_along(i.rel, n, Tn);
-            let at = i.rel - e.model[3].xyz;
+            let at = from_foot(i.rel, i.ent);
             g_street = street_mirror(n, s.n, Tl, at, i.rel, fwm);
             g_street.a *= coated;
             g_outer = true;
