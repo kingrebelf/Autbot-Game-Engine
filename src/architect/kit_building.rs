@@ -2785,7 +2785,7 @@ fn sign_band(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: [f32; 2], out: f32,
 
 /// A canvas awning in stripes, sloping out over the pavement.
 fn awning(k: &mut Kb, f: &Fr, u: [f32; 2], y: f32, deep: f32, a: &Mat, b: &Mat) {
-    let n = ((u[1] - u[0]) / 0.35).round().max(2.0) as usize;
+    let n = if a.col == b.col { 1 } else { ((u[1] - u[0]) / 0.35).round().max(2.0) as usize };
     let drop = deep * 0.42;
     let nn = (f.n * drop + Vec3::Y * deep).normalize();
     for i in 0..n {
@@ -4296,6 +4296,9 @@ fn curtain(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, floors: u32, fh: f
 fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, col: &Mat, posts: Option<(Mat, u32)>) {
     let set = 1.6f32;
     let (w, d) = (x[1] - x[0], z[1] - z[0]);
+    // most houses of a business street let the ground floor to shops; the others show their hall, not goods
+    let shops = s.category == "commercial" && matches!(st.age, Age::Modern | Age::Future) && s.seed % 10 < 8;
+    let st = &Style { public: shops, ..st.clone() };
     let inner = walls_of(x[0] + 0.3, x[1] - 0.3, z[0] + set, z[1] - 0.3);
     for (i, (f, len)) in inner.iter().enumerate() {
         let door_u = f.u_of(Vec3::ZERO);
@@ -4306,7 +4309,7 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
                 ops.push(Op { hood: 9, ..Op::new(K::Strip, (a + b) * 0.5, b - a, 0.15, h - 0.5) });
             }
             wall(k, st, f, *len, 0.0, h, &ops, col);
-            if s.category == "commercial" && matches!(st.age, Age::Modern | Age::Future) && s.seed % 10 < 7 {
+            if shops {
                 let sides = [[0.3, door_u - dw * 0.5 - 0.3], [door_u + dw * 0.5 + 0.3, len - 0.3]];
                 let_shops(k, s, f, sides, h, set);
             }

@@ -156,16 +156,16 @@ fn blade(k: &mut Kb, s: &SignSpec) {
     let ink = ink_of(s);
     for side in [-1.0f32, 1.0] {
         let right = Vec3::NEG_Z * side;
-        let o = c + Vec3::X * side * t;
+        let o = c + Vec3::X * side * (t + 0.003);
         if s.h > s.w * 1.5 {
             // the line runs up the board, its foot towards the reader's right
             let size = hw * 1.1;
-            lettering::write(k, o + right * size * 0.36, Vec3::Y, -right, &Text::new(&s.text, face, size).fit(s.h * 0.86).raised(0.02), &ink);
+            lettering::write(k, o + right * size * 0.36, Vec3::Y, -right, &Text::new(&s.text, face, size).fit(s.h * 0.86), &ink);
         } else {
             // the first letter large, the whole name under it
             let first: String = s.text.trim_start_matches("The ").chars().take(1).collect();
-            lettering::write(k, o - Vec3::Y * hh * 0.18, right, Vec3::Y, &Text::new(&first, face, hh * 0.8).fit(hw * 1.5).raised(0.02), &ink);
-            lettering::write(k, o - Vec3::Y * hh * 0.62, right, Vec3::Y, &Text::new(&s.text, face, hh * 0.26).fit(hw * 1.7).raised(0.02), &ink);
+            lettering::write(k, o - Vec3::Y * hh * 0.18, right, Vec3::Y, &Text::new(&first, face, hh * 0.8).fit(hw * 1.5), &ink);
+            lettering::write(k, o - Vec3::Y * hh * 0.62, right, Vec3::Y, &Text::new(&s.text, face, hh * 0.26).fit(hw * 1.7), &ink);
         }
     }
 }
@@ -570,8 +570,7 @@ mod tests {
                 assert!(v.pos.iter().all(|x| x.abs() <= 0.51), "{year} {hang}: {:?}", v.pos);
             }
             let up = SignSpec { hang: String::new(), blade: true, w: 0.6, h: if year > 1960 { 1.5 } else { 0.7 }, ..s.clone() };
-            let m = sign_unit(&up);
-            assert!(m.vertices.iter().all(|v| v.pos.iter().all(|x| x.abs() <= 0.51)), "{year}: a sign on brackets");
+            assert!(sign_unit(&up).vertices.iter().all(|v| v.pos.iter().all(|x| x.abs() <= 0.51)), "{year}: a sign on brackets");
             // (as an entity keeps it: other kits have keys of their own there)
             assert_eq!(kit::from_data(&json!({"kit": {"sign": s}})).unwrap().indices.len(), m.indices.len());
         }
