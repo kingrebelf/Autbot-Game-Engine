@@ -7,6 +7,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Streets that look like streets
 - Asphalt is a neutral, stony grey with darker, polished wheel tracks, oil down the middle of the lane, cracks that
   wander, tar seals, crazed corners, and trenches cut and filled again. Before, it was brown and cloudy with squiggles.
+- The stones of the asphalt, the sand in the concrete and the grit of earth roads are textures now: sharp at your feet
+  and fading evenly into the distance, instead of ending in a blur after three metres.
 - Overlapping pieces of a junction look like one sheet. Stones, stains and cracks belong to the place, not the piece.
 - Streets with a kerb have manholes set in a collar, valve covers, drain grates and, in the Americas, a concrete gutter.
 - Pavements are poured squares, long bays, blocks or flags, as the region has them, with gum, stains, moss in the joints
