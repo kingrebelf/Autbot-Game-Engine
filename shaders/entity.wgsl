@@ -2511,6 +2511,157 @@ fn mannequin(x_: f32, y: f32, k: vec2f, soft: f32) -> vec4f {
     return vec4f(c, cover * step(0.0, y));
 }
 
+// The entrance hall of an office block or tower, one long room behind all its panes: a floor of polished slabs, a row
+// of columns, seats and plants near the glass, a desk, and a stone wall with the lifts at the back.
+// `o` = where the ray enters (x along the front, y over the floor), `d` its way (along, up, in), `high` = the ceiling,
+// `sky` = daylight at the glass, `sun` = sunshine and `l` its way in the same frame, `fw` = metres to a pixel.
+fn hall_room(o: vec3f, d: vec3f, high: f32, glass_top: f32, sky: vec3f, sun: vec3f, l: vec3f, lamp: vec3f, fw: f32) -> vec3f {
+    let deep = 7.0;
+    let look = g_house;
+    let ty = select(-o.y / d.y, (high - o.y) / d.y, d.y > 0.0);
+    let tz = deep / d.z;
+    let t = min(abs(ty), tz);
+    let p = o + d * t;
+    let f = fw * (1.0 + p.z * 0.15);
+    let stone = mix(vec3f(0.60, 0.57, 0.52), vec3f(0.33, 0.34, 0.35), step(0.6, look.x));
+    let timber = mix(vec3f(0.27, 0.16, 0.085), vec3f(0.42, 0.29, 0.17), look.y);
+    // rows of thin lights along the ceiling
+    var c = vec3f(0.74, 0.73, 0.70);
+    var glow = 0.0;
+    var mirror = vec3f(0.0);
+    let back_lit = sky * 0.07 + lamp * 0.85;
+    if (t == tz) {
+        // slabs of stone, a stretch of timber behind the desk, and the lifts in pairs
+        let slab = vec2f(floor(p.x / 1.5), floor(p.y / 1.0));
+        c = stone * (0.90 + 0.16 * h1(slab, 290u)) * (0.94 + 0.12 * vn(p.xy * vec2f(1.6, 5.0), 291u));
+        c *= 1.0 - 0.45 * max(part_every(p.x, 0.0, 0.012, 1.5, f), part_every(p.y, 0.0, 0.012, 1.0, f));
+        let bay = 15.0;
+        let b = p.x - floor(p.x / bay) * bay;
+        if (b < 6.0) {
+            c = timber * (0.85 + 0.3 * h1(vec2f(floor(p.x / 0.12), 0.0), 292u)) * (1.0 - 0.6 * part_every(p.x, 0.0, 0.03, 0.12, f));
+            // the name of the house as a strip of light letters
+            let w = abs(b - 3.0);
+            let letter = floor((b - 1.9) / 0.17);
+            let ink = step(0.12, h1(vec2f(letter, floor(p.x / bay)), 293u)) * part_every(b - 1.9, 0.025, 0.14, 0.17, f);
+            c = mix(c, vec3f(0.80, 0.78, 0.72), ink * step(w, 1.1) * part_in(p.y, 2.05, 2.24, f));
+        } else if (b > 8.0 && b < 13.6 && p.y < 2.55) {
+            let q = (b - 8.0) - floor((b - 8.0) / 1.9) * 1.9;
+            let leaf = part_in(q, 0.35, 1.45, f) * part_in(p.y, 0.0, 2.2, f);
+            let round_ = part_in(q, 0.25, 1.55, f) * part_in(p.y, 0.0, 2.3, f);
+            c = mix(c, vec3f(0.16, 0.16, 0.165), round_);
+            let steel = vec3f(0.44, 0.45, 0.46) * (0.80 + 0.35 * smoothstep(0.3, 1.9, p.y) + 0.10 * sin(q * 9.0 + look.z * 6.0));
+            c = mix(c, steel * (1.0 - 0.7 * part_in(q, 0.892, 0.908, f)), leaf);
+            glow = 0.9 * part_in(q, 0.80, 1.0, f) * part_in(p.y, 2.36, 2.44, f);
+        }
+        // light let into the ceiling washes down the wall
+        c *= 0.75 + 0.75 * exp(-(high - p.y) * 1.3);
+    } else if (d.y > 0.0) {
+        glow = 2.4 * part_every(p.x, 0.3, 2.1, 2.4, f) * part_every(p.z, 0.70, 0.80, 1.4, f);
+    } else {
+        let tile = floor(p.xz / 0.9);
+        c = mix(vec3f(0.42, 0.40, 0.37), vec3f(0.17, 0.17, 0.175), step(0.5, look.z)) * (0.92 + 0.14 * h1(tile, 294u));
+        c *= 1.0 - 0.35 * max(part_every(p.x, 0.0, 0.01, 0.9, f), part_every(p.z, 0.0, 0.01, 0.9, f));
+        // what the polish shows: the ceiling's lights, and the wall at the back
+        let r = vec3f(d.x, -d.y, d.z);
+        let up = high / r.y;
+        let far = (deep - p.z) / r.z;
+        let F = 0.05 + 0.95 * pow(1.0 - clamp(r.y, 0.0, 1.0), 5.0);
+        if (up < far) {
+            let q = p + r * up;
+            mirror = F * (lamp * (0.5 + 2.4 * part_every(q.x, 0.3, 2.1, 2.4, f * 3.0) * part_every(q.z, 0.68, 0.82, 1.4, f * 3.0)));
+        } else {
+            mirror = F * stone * back_lit;
+        }
+    }
+    // daylight falls off quickly; the lamps do the rest
+    let into = p.z / deep;
+    var got = c * (sky * 0.40 * (1.0 - 0.85 * smoothstep(0.0, 1.0, into)) + lamp * 0.85) + lamp * glow + mirror;
+    if (l.z > 0.02) {
+        let y = p.y + l.y * (p.z / l.z);
+        let lit = smoothstep(-0.02, 0.02, glass_top - y - 0.02 * p.z) * step(0.0, y);
+        got += c * sun * (lit * select(max(l.y, 0.0), l.z, t == tz) * select(0.0, 1.0, d.y < 0.0 || t == tz) + 0.05 * l.z * (1.0 - 0.6 * into));
+    }
+    // what stands in the hall, from the back to the glass
+    // the desk, a block of stone with a dark top, a screen and a lamp's glow at its foot
+    {
+        let s = 5.1 / d.z;
+        let q = o + d * s;
+        let b = q.x - floor(q.x / 15.0) * 15.0 - 3.0;
+        if (s < t && abs(b) < 1.7 && q.y < 1.42) {
+            let day = sky * 0.16 + lamp * 0.8;
+            if (q.y < 1.08) {
+                let top = part_in(q.y, 1.03, 1.08, f);
+                got = mix(mix(stone, timber, step(0.5, look.y)) * (0.75 + 0.35 * q.y), vec3f(0.05), top) * day + lamp * 0.5 * part_in(q.y, 0.05, 0.10, f);
+            } else if (abs(abs(b) - 0.75) < 0.27) {
+                got = vec3f(0.035) * day;
+            }
+        }
+    }
+    // columns
+    {
+        let s = 3.3 / d.z;
+        let q = o + d * s;
+        let x = (q.x / 7.5 - floor(q.x / 7.5) - 0.5) * 7.5 / 0.34;
+        if (s < t && abs(x) < 1.0) {
+            let m = sqrt(max(1.0 - x * x, 0.0));
+            let col = mix(vec3f(0.66, 0.64, 0.60), stone, step(0.5, look.z));
+            got = col * (sky * 0.34 * (0.15 + 0.85 * m) + lamp * (0.45 + 0.35 * abs(x)) + sun * 0.03);
+        }
+    }
+    // seats round a low table, and plants in tubs, turn about
+    {
+        let s = 1.7 / d.z;
+        let q = o + d * s;
+        let k = floor(q.x / 5.0);
+        let x = q.x - (k + 0.5) * 5.0 - 0.8 * (h1(vec2f(k, 0.0), 295u) - 0.5);
+        let light = sky * 0.42 + lamp * 0.7 + sun * 0.10;
+        if (s < t && q.y < 2.4) {
+            if (h1(vec2f(k, 1.0), 296u) > 0.42) {
+                let cloth = mix(vec3f(0.09, 0.10, 0.12), vec3f(0.34, 0.15, 0.07), step(0.5, h1(vec2f(look.x * 90.0, k), 297u)));
+                let a = abs(abs(x) - 1.15);
+                if (a < 0.42 && q.y > 0.12 && q.y < 0.78 - 0.5 * max(a - 0.34, 0.0)) {
+                    // an armchair: arms, a seat pushed in between, the back above it
+                    let arm = step(0.30, a);
+                    let high_ = select(q.y, q.y - 0.12, arm > 0.5);
+                    if (arm < 0.5 || q.y < 0.60) {
+                        got = cloth * light * (0.55 + 0.75 * smoothstep(0.1, 0.75, high_)) * (1.0 - 0.45 * part_in(q.y, 0.40, 0.44, f) * (1.0 - arm)) * (1.0 - 0.4 * smoothstep(0.26, 0.30, a) * (1.0 - arm));
+                    }
+                } else if (a < 0.36 && a > 0.32 && q.y < 0.12) {
+                    got = vec3f(0.05) * light;
+                } else if (abs(x) < 0.5 && abs(q.y - 0.38) < 0.02) {
+                    got = timber * 1.4 * light;
+                } else if (abs(abs(x) - 0.38) < 0.015 && q.y < 0.37) {
+                    got = vec3f(0.05) * light;
+                }
+            } else {
+                let y = q.y - 0.55;
+                if (abs(x) < 0.26 + 0.05 * q.y && y < 0.0) {
+                    got = mix(vec3f(0.50, 0.49, 0.46), vec3f(0.06), step(0.5, look.x)) * light * (0.45 + 0.55 * sqrt(max(1.0 - x * x * 9.0, 0.0)));
+                } else if (y >= 0.0) {
+                    // long leaves that rise from the tub and bend over
+                    var leaf = 0.0;
+                    var shade = 1.0;
+                    for (var j = 0; j < 9; j++) {
+                        let h = h1(vec2f(k, f32(j)), 298u);
+                        let lean = (f32(j) - 4.0) * 0.17 + 0.12 * (h - 0.5);
+                        let tall = 1.75 - 0.9 * abs(lean) - 0.35 * h;
+                        let v = y / tall;
+                        if (v < 1.0) {
+                            let wide = 0.075 * sqrt(v) * (1.0 - v) * 2.2 + 0.006;
+                            let off = abs(x - lean * v * v * 1.25 - lean * 0.15);
+                            let in_ = 1.0 - smoothstep(wide - f, wide + f, off);
+                            if (in_ > 0.3) { shade = (0.55 + 0.7 * h) * (0.6 + 0.6 * v) * (1.0 - 0.35 * step(off, 0.006)); }
+                            leaf = max(leaf, in_);
+                        }
+                    }
+                    got = mix(got, vec3f(0.055, 0.12, 0.035) * light * shade * 1.4, leaf);
+                }
+            }
+        }
+    }
+    return got;
+}
+
 // A window: returns the light from the room behind the glass (interior mapping in the window's own frame:
 // u across, v up, w into the room). The reflection comes from lit() with a glassy surface.
 fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
@@ -2550,6 +2701,15 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
     let tz = (rdp - o.z) / d.z;
     let t = min(min(abs(tx), abs(ty)), tz);
     let p = o + d * t;
+    if (what == 5) {
+        // (the panes of one hall look into one room; the glazing starts a step over its floor)
+        let way = select(1.0, -1.0, dot(Tu, Tin) < 0.0);
+        let along = (ox + (id + 0.5) * ww * way);
+        let at_glass = shadow_factor(i.rel, n, dist) * G.sun_dir.w;
+        let l = vec3f(dot(G.sun_dir.xyz, Tu), dot(G.sun_dir.xyz, Bu), dot(n, G.sun_dir.xyz));
+        let light = vec3f(1.0, 0.87, 0.70) * (0.42 + 1.5 * after_dark());
+        return hall_room(vec3f(along, fy * wh + 0.15, 0.0), d, wh + 0.45, wh + 0.15, indoors(sky_ambient(n)), G.sun_color.rgb * (0.8 * at_glass), l, light, fw * ww) * i.color.rgg * (1.0 - F);
+    }
     let rid = hash2(i32(id), i32(hu), 251u);
     let r0 = f32(rid & 255u) / 255.0;
     let r1 = f32((rid >> 8u) & 255u) / 255.0;
@@ -2584,17 +2744,14 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
             c = mix(c, paints[(rid >> 16u) % 6u] * 0.7, step(max(pic.x, pic.y), -0.04));
             c = mix(c, paints[(rid >> 18u) % 6u] * 0.30, step(abs(p.x - sofa_x), 0.95) * step(p.y, 0.55 + 0.30 * step(0.6, abs(p.x - sofa_x))));
         } else if (what > 3) {
-            // a panelled wall; before it the desk of a hall, or the counter of a café with its bottles and boards
-            let hall = what == 5;
+            // a panelled wall; before it the counter of a café with its bottles and boards
             let slat = select(1.0, 0.72, fract(p.x / 0.14) < 0.12);
             let wood = mix(vec3f(0.30, 0.19, 0.10), vec3f(0.44, 0.40, 0.35), r0);
             c = select(c, wood * slat, abs(p.x) < rw * 0.36 && p.y < 2.5);
-            if (!hall) {
-                c = mix(c, vec3f(0.03, 0.035, 0.035), step(abs(p.y - 2.15), 0.24) * step(abs(fract(p.x / 0.9) - 0.5), 0.44));
-                let g = floor(p.x / 0.09);
-                c = mix(c, goods_colour(vec2f(g, id)), step(1.42, p.y) * step(p.y, 1.55 + 0.22 * h1(vec2f(g, id), 253u)));
-            }
-            let desk = step(p.y, 1.08) * step(abs(p.x - (r1 - 0.5) * 0.6), select(9.0, 1.3, hall));
+            c = mix(c, vec3f(0.03, 0.035, 0.035), step(abs(p.y - 2.15), 0.24) * step(abs(fract(p.x / 0.9) - 0.5), 0.44));
+            let g = floor(p.x / 0.09);
+            c = mix(c, goods_colour(vec2f(g, id)), step(1.42, p.y) * step(p.y, 1.55 + 0.22 * h1(vec2f(g, id), 253u)));
+            let desk = step(p.y, 1.08);
             c = mix(c, mix(vec3f(0.50, 0.48, 0.44), vec3f(0.08, 0.075, 0.07), step(p.y, 1.02)), desk);
         } else {
             // shelves of goods up the wall
@@ -2632,7 +2789,7 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
     if (shop) {
         // the display in the window: two rows of boxes, bottles and jars on a low stage behind the glass
         let shine = sky * 0.55 + sunny * max(facing, 0.0) * 0.8 + lamp * 0.9;
-        var got = d.z <= 0.05 || what == 5;
+        var got = d.z <= 0.05;
         // what a tall window shows runs on over several panes: dressed figures, shelves up to the lintel, or goods
         let run = vec2f(floor(id / 4.0), hu);
         var show = select(1.0, h1(run, 263u), wh > 1.7);
