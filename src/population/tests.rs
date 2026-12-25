@@ -915,3 +915,21 @@ fn nobody_gestures_at_nothing() {
         }
     }
 }
+
+/// Whoever is shopping looks into the next shop as well, and some go home after one.
+#[test]
+fn shoppers_go_from_shop_to_shop() {
+    let mut places = town();
+    let first = places.len();
+    for k in 0..3 {
+        places.push(place(first + k, "shop", "commercial", [600.0 + 45.0 * k as f32, 600.0], 0, 4));
+    }
+    let mut went = 0;
+    for mut r in some_people(400).into_iter().filter(|r| r.age >= 18.0).take(100) {
+        (r.workplace, r.at, r.activity, r.money) = (None, Some(first), Activity::Shopping, 500.0);
+        let mut rng = Rng::new(r.id as u64 + 7);
+        let c = decide(&r, &places, &Default::default(), 24.0 + 11.0, &mut rng);
+        went += (c.activity == Activity::Shopping && c.place > first) as u32;
+    }
+    assert!((30..90).contains(&went), "{went} of 100 went on to another shop");
+}

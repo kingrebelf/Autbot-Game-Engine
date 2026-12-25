@@ -1563,7 +1563,14 @@ impl F {
         // (the colour of the units under them)
         let m = self.kitchen_colours().0;
         self.k.bx([-w, 0.0, -d], [w, h, d - 0.02], &m);
-        self.fronts(-w, w, 0.0, h, d - 0.02, (self.w / 0.5).round().max(1.0) as usize, 1, false, &m);
+        // (built overhead and let down: doors over one's head have their handles at the bottom)
+        let k = self.apart(|f| f.fronts(-w, w, 2.0, 2.0 + h, d - 0.02, (f.w / 0.5).round().max(1.0) as usize, 1, false, &m));
+        self.k.place_q(&k, v3(0.0, -2.0, 0.0), Quat::IDENTITY);
+        if self.e >= 5 && !self.analog && self.tier > 0 {
+            // a strip light along the back, burning over the worktop
+            self.k.bx([-w + 0.05, -0.012, -d + 0.05], [w - 0.05, 0.0, -d + 0.075], &Mat::new(M_GLOW, [1.0, 0.86, 0.66]).layer(40));
+            self.lit.push((v3(0.0, -0.03, 0.0), 0.7 * self.w.min(1.2)));
+        }
         // a rail under them hides the lamps over the worktop
         self.k.bx([-w, -0.035, d - 0.045], [w, 0.0, d - 0.027], &m);
         self.k.bx([-w, h, -d], [w, h + 0.012, d + 0.004], &m);

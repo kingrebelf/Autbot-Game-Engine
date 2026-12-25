@@ -67,19 +67,31 @@ pub fn copy_in_steps(e: &Engine) -> impl FnOnce() -> Option<RoadNetwork> + Send 
             let mut to = RoadNetwork::default();
             let (mut from, mut revision) = (0, None);
             loop {
-                const N: usize = 48;
+                const N: usize = 4;
                 let done = with(|s| {
+                    let t = std::time::Instant::now();
                     let n = s.nets.get(&b)?;
                     // (changed meanwhile: from the start)
-                    Some((*revision.get_or_insert(n.revision) == n.revision).then(|| n.copy_part(&mut to, from, N)))
+                    if *revision.get_or_insert(n.revision) != n.revision {
+                        return Some(None);
+                    }
+                    loop {
+                        if n.copy_part(&mut to, from, N) {
+                            return Some(Some(true));
+                        }
+                        from += N;
+                        if t.elapsed().as_micros() > 100 {
+                            return Some(Some(false));
+                        }
+                    }
                 })?;
                 match done {
                     None => continue 'again,
                     Some(true) => return Some(to),
-                    Some(false) => from += N,
+                    Some(false) => {}
                 }
-                // (the lock is not handed on by itself)
-                std::thread::yield_now();
+                // (a lock is not handed on: whoever takes it again at once keeps the frame waiting until all is copied)
+                std::thread::sleep(std::time::Duration::from_micros(300));
             }
         }
     }

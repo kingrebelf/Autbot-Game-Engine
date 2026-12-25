@@ -781,9 +781,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             }
             self.logs(v3(0.0, y + 0.02, -0.05), 0.24);
             // hood and bellows
-            let mut hood = self.apart(|f| f.k.turned(Vec3::ZERO, &[(w * 1.38, 0.0), (w * 0.45, 0.85), (w * 0.45, 1.0)], 4, [1.0; 2], &iron));
-            square_up(&mut hood, 1.0, d / w);
-            self.k.place(&hood, v3(0.0, 1.65, 0.0), 0.0);
+                self.hood(1.65, 1.0, [w * 0.976, d * 0.976], 0.33, 0.0, &iron);
             self.k.soft([w + 0.04, 0.45, -d + 0.1], [w + 0.2, 0.95, -d + 0.8], 0.06, &cloth);
             return;
         }
@@ -798,10 +796,12 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             }
         }
         self.k.bx([-w, top - 0.2, -d], [w, top, d - 0.14], &if breast { stone } else { dark });
-        self.k.bx([-w + jw, 0.08, -d], [w - jw, top - 0.2, -d + 0.06], &plain([0.07, 0.06, 0.055], 1.0));
+        self.k.bx([-w + jw, 0.08, -d], [w - jw, top - 0.2, -d + 0.06], &plain([0.028, 0.024, 0.022], 1.0));
+        // (the bricks beside the fire are black with soot, most of all above it)
+        let sooty = [0.3, 0.42, 0.24, 0.12].map(|k| brick.col * k);
         for s in [-1.0f32, 1.0] {
             let x = s * (w - jw - 0.002);
-            self.k.quad_uv([v3(x, 0.08, -d), v3(x, 0.08, d - 0.18), v3(x, top - 0.2, d - 0.18), v3(x, top - 0.2, -d)], [[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]], v3(-s, 0.0, 0.0), &brick, [0.4, 0.9, 0.7, 0.3]);
+            self.k.quad_uv_cols([v3(x, 0.08, -d), v3(x, 0.08, d - 0.18), v3(x, top - 0.2, d - 0.18), v3(x, top - 0.2, -d)], [[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]], v3(-s, 0.0, 0.0), &brick, sooty);
         }
         self.logs(v3(0.0, 0.1, -d * 0.3), (w - jw) * 0.7);
         if breast {
@@ -821,14 +821,48 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             self.k.bx([-w + jw, 0.08, d - 0.21], [w - jw, 0.3, d - 0.19], &iron);
             return;
         }
-        let mut hood = self.apart(|f| f.k.turned(Vec3::ZERO, &[(w * 1.414, 0.0), (w * 0.6, 0.9), (w * 0.6, 1.0)], 4, [1.0; 2], &limewash([0.74, 0.7, 0.62])));
-        square_up(&mut hood, 1.0, (d - 0.07) / w);
-        self.k.place(&hood, v3(0.0, top, -0.07), 0.0);
+        // plastered, or of the same stone as the jambs
+        let skin = if self.r.chance(0.5) { limewash([0.74, 0.7, 0.62]) } else { stone };
+        self.hood(top, 1.0, [w, d - 0.07], 0.424, -0.07, &skin);
         if item == "cauldron_hearth" {
             let c = v3(0.0, 0.55, -d * 0.2);
             self.k.turned(c, &[(0.0, -0.17), (0.13, -0.15), (0.2, -0.04), (0.19, 0.08), (0.22, 0.13), (0.2, 0.13), (0.17, 0.08), (0.0, 0.06)], 12, [1.0; 2], &iron);
             self.k.tube(&[c + v3(-0.2, 0.12, 0.0), c + v3(0.0, 0.36, 0.0), c + v3(0.2, 0.12, 0.0)], 0.008, 5, &iron);
             self.k.tube(&[c + v3(0.0, 0.36, 0.0), v3(0.0, top - 0.18, -d * 0.2)], 0.01, 5, &iron);
+        }
+    }
+
+    /// A smoke hood standing on `y`, `h` high: `foot` its half width and half depth at the mouth, drawn in to `neck` of
+    /// that nine tenths of the way up. The smoke that rolls out over the fire has blackened it from the mouth upwards.
+    fn hood(&mut self, y: f32, h: f32, foot: [f32; 2], neck: f32, z: f32, m: &Mat) {
+        const ROWS: usize = 10;
+        const COLS: usize = 6;
+        let half = |t: f32| { let k = 1.0 - (1.0 - neck) * (t / 0.9).min(1.0); v3(foot[0] * k, y + h * t, foot[1] * k) };
+        let blot = self.r.range([0.0, TAU]);
+        // the front, then the two sides (the back stands against the wall)
+        for (out, along) in [(Vec3::Z, Vec3::X), (Vec3::X, -Vec3::Z), (-Vec3::X, Vec3::Z)] {
+            let at = |c: usize, t: f32| {
+                let (b, u) = (half(t), c as f32 / COLS as f32 * 2.0 - 1.0);
+                (out + along * u) * b + v3(0.0, b.y, z)
+            };
+            let soot = |c: usize, t: f32| {
+                let u = c as f32 / COLS as f32 * 2.0 - 1.0;
+                let reach = 0.42 * (1.0 - 0.5 * u * u) + 0.09 * (u * 4.0 + blot).sin();
+                let front = if out.z > 0.5 { 0.8 } else { 0.65 };
+                // (soot is a little warmer than plain grey, and the whole hood has yellowed)
+                m.col * v3(0.92, 0.88, 0.8) * (Vec3::ONE - v3(0.94, 0.97, 1.0) * (front * (-(t / reach.max(0.08)).powi(2)).exp()))
+            };
+            for r in 0..ROWS {
+                // (a row ends where the slope does)
+                let (t0, t1) = if r + 1 == ROWS { (0.9, 1.0) } else { (0.9 * r as f32 / 9.0, 0.9 * (r + 1) as f32 / 9.0) };
+                for c in 0..COLS {
+                    let p = [at(c, t0), at(c + 1, t0), at(c + 1, t1), at(c, t1)];
+                    let n = (p[1] - p[0]).cross(p[3] - p[0]).normalize_or(out);
+                    let n = if n.dot(out) < 0.0 { -n } else { n };
+                    let uv = p.map(|p| [p.dot(along), p.y]);
+                    self.k.quad_uv_cols(p, uv, n, m, [soot(c, t0), soot(c + 1, t0), soot(c + 1, t1), soot(c, t1)]);
+                }
+            }
         }
     }
 
@@ -2131,22 +2165,6 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
                     self.wick(c + Vec3::Y * h * 0.535, 0.042);
                 }
             }
-        }
-    }
-}
-
-/// A four-sided turning has its corners on the axes: turn it an eighth so its sides face the room, scale the
-/// sides to `sx`, `sz`, and give the faces flat normals.
-fn square_up(k: &mut Kb, sx: f32, sz: f32) {
-    let q = Quat::from_rotation_y(FRAC_PI_4);
-    for v in &mut k.m.vertices {
-        v.pos = (q * Vec3::from(v.pos) * v3(sx, 1.0, sz)).to_array();
-    }
-    for t in k.m.indices.chunks(3) {
-        let p = [0, 1, 2].map(|i| Vec3::from(k.m.vertices[t[i] as usize].pos));
-        let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(Vec3::Y);
-        for i in t {
-            k.m.vertices[*i as usize].normal = crate::treegen::pack_snorm(n);
         }
     }
 }

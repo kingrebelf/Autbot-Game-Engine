@@ -55,6 +55,21 @@ The after column also pays for the new sky, light and woods that landed at the s
 22 ms were the GPU's own work, which would take as long under any API. The counters wgpu adds to shader loops were a
 further 1.3 to 1.8 ms, and they are off now. So the renderer stays on wgpu.
 
+### A full city street
+
+NVIDIA RTX 4090, 1920 x 1080, preset `high` with ray tracing on: a downtown street of a city of 227,000 people at
+8:24 in the morning, the crowd and traffic of the rush hour complete. 400 frames a view, two runs of each build in
+turn on a quiet PC.
+
+| Build | Average frame | GPU part of it |
+| --- | --- | --- |
+| a332f9d1 | 28.7 to 31.1 ms | 9.4 to 9.6 ms |
+| 1c16ada7, with most per-frame walks over all entities taken out, among other changes | 25.6 to 27.4 ms | 8.9 to 9.4 ms |
+
+A benchmark frame is again CPU and GPU time one after the other. In the game window the two overlap: the last frame is
+drawn while the world takes its next step (`render_thread`). Standing in a big office on the same PC, `bench --live`
+gave 17.0 ms with it and 23.2 ms without.
+
 ![The low preset from the same spot](images/preset_low.jpg)
 
 ## Measuring it yourself
@@ -102,6 +117,10 @@ is only where it stood. Many page faults at the same moment point to memory.
 few seconds, 4 MB at a time (`src/memory.rs`); `MIMALLOC_PURGE_DELAY=1000` leaves it to the allocator, to compare.
 Where several programs share one graphics card, `AUTBOT_BENCH_LOCK=<file>.lock` lets a benchmark load its world beside
 them and wait for the file's lock (`flock`) only before it measures.
+
+A city view starts with empty streets, and people take some 15 seconds to arrive. Give the same view four times
+(`--views "V;V;V;V"`) and compare the last two. Compare two builds only where steps that have nothing to do with the
+change took equally long, such as `finish post`: if they did not, the machine was busy.
 
 ### What a change costs
 
@@ -152,6 +171,10 @@ first second after start is not representative.
 | Half-resolution mist | The volumetric pass runs at half resolution. | `mist` |
 | Still entities keep their place | Where an entity stands on the curved planet, and its turn and size, are worked out when it changes and kept from frame to frame; most of a city never moves. | |
 | Entities on the frame's threads | Placing, choosing, sorting and culling entities, the check of the collision index against them and the search for animated ones run on the frame's threads. | |
+| Drawing beside the world | In the game window a frame is drawn on a thread of its own while the world takes its next step. | `render_thread` |
+| Only what changed | The solid things people walk into, the navigation map and others hear which entities changed instead of going through all of them each frame (`src/follow.rs`). | |
+| The main thread works along | Where the main thread needs a job done by several threads, it does pieces of it too, so it never waits for a thread to wake up (`src/together.rs`). | |
+| Moving meshes take turns | People and other moving meshes more than 15 m away have their ray tracing shape renewed in turn, not every frame. | `raytracing` |
 | Commands in pieces | The frame is recorded in four pieces (up to the shadows, the main pass, glass, post). wgpu checks and translates what was recorded when a piece is finished, and the pieces are finished side by side. | |
 | Lamp shadow maps | On GPUs without ray tracing, only the entities a chosen lamp reaches are looked at to see whether its shadow map is still good. | `local_shadow_maps` |
 | Ray tracing: what moved | The list of what can be hit is compared with the one last built, place by place, and only the places that differ are written; each mesh is looked at once however many entities use it. | `raytracing` |

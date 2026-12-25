@@ -234,8 +234,8 @@ fn slot_index(slot: &str) -> usize {
     SLOTS.iter().position(|s| *s == slot).unwrap_or(0)
 }
 
-/// The idles somebody standing about falls into now and then (`fidget` 1, 2, 3).
-pub const FIDGETS: [&str; 3] = ["idle_shift", "idle_look", "idle_fold_arms"];
+/// The idles somebody standing about falls into now and then (`fidget` 1, 2, 3 ...).
+pub const FIDGETS: [&str; 5] = ["idle_shift", "idle_look", "idle_fold_arms", "idle_hip", "idle_clasp"];
 
 /// The locomotion graph of a generated person, who has the whole clip library.
 fn human_graph(cfg: &ModelCfg, clips: &[ClipInfo]) -> (serde_json::Value, Gaits) {

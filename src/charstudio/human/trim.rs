@@ -488,13 +488,14 @@ pub fn collar(ward: &Wardrobe, m: &Made, neck: [f32; 3], k: &Collar, cols: usize
     let reach = ring.iter().zip(&edge).map(|(x, e)| (*e - x.1.p).dot(down(&x.1))).fold(0.0, f32::max).min(0.010) + 0.0045;
     let form = ward.form();
     let closed = k.open <= 0.0;
-    let (rs, rf) = (3usize, if k.fall[0] + k.fall[1] > 0.0 { if cols > 24 { 7usize } else { 4 } } else { 0 });
+    let (rs, rf) = (3usize, if k.fall[0] + k.fall[1] > 0.0 { if cols > 24 { if k.hood { 14usize } else { 7 } } else { 4 } } else { 0 });
     let rows = rs + if rf > 0 { rf + 1 } else { 0 };
     let mut grid: Vec<Vec<Vec3>> = vec![];
     let mut along = vec![];
     let mut run = 0.0;
     for (c, (a, s)) in ring.iter().enumerate() {
-        let front = 1.0 - super::rig::sstep(0.25, 1.9, a.abs());
+        // (a hood is all at the back: over the shoulders there is only its seam)
+        let front = 1.0 - if k.hood { super::rig::sstep(1.1, 2.7, a.abs()) } else { super::rig::sstep(0.25, 1.9, a.abs()) };
         let lerp = |x: [f32; 2]| (x[0] + (x[1] - x[0]) * front) * u;
         let r = (s.p - mid).reject_from_normalized(up).normalize_or(Vec3::Z);
         let (st, fl) = (lerp(k.stand), lerp(k.fall));
@@ -557,11 +558,15 @@ pub fn collar(ward: &Wardrobe, m: &Made, neck: [f32; 3], k: &Collar, cols: usize
         grid.push(col);
     }
     // (columns even out: what lies under a collar shows through it only softly)
-    for _ in 0..2 {
+    // (and so does a stand that may fall over: pushed off the neck here and drawn to it there, it would crumple)
+    // (as far along the cloth however many columns there are)
+    let rounds = if cols > 24 { (cols * cols / 162).max(8) } else { 2 };
+    let all = (rounds / 4).max(2);
+    for round in 0..rounds {
         let g = grid.clone();
         let n = g.len();
         for c in 0..n {
-            for j in rs + 1..=rows.min(g[c].len() - 1) {
+            for j in if rf > 0 && round >= all { 1 } else { rs + 1 }..=if round >= all && !k.hood { rs + 1 } else { rows }.min(g[c].len() - 1) {
                 let (a, b) = if closed { ((c + n - 2) % (n - 1), (c + 1) % (n - 1)) } else { (c.saturating_sub(1), (c + 1).min(n - 1)) };
                 if a != c && b != c {
                     grid[c][j] = g[c][j] * 0.5 + (g[a][j] + g[b][j]) * 0.25;

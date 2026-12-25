@@ -282,14 +282,36 @@ fn walk_chance(r: &Resident, hour: f32) -> f32 {
     c * if (7.0..9.5).contains(&hour) || (16.5..20.0).contains(&hour) { 1.35 } else if hour > 20.0 { 0.4 } else { 1.0 } * (1.0 - rain() * 1.2).max(0.05)
 }
 
-/// Where a walk leads next: someone's front a few streets off.
+/// Where a walk leads next: someone's front a few streets off, rather along shops and cafes than past closed doors.
 fn stroll_to(r: &Resident, places: &[Place], from: [f32; 2], rng: &mut Rng) -> Option<[f32; 2]> {
     let known = places.get(r.at.unwrap_or(r.home)).and_then(|p| p.around.as_ref()).filter(|a| !a.fronts.is_empty());
     let any = |rng: &mut Rng| match known {
         Some(a) => a.fronts[rng.below(a.fronts.len())] as usize,
         None => rng.below(places.len()),
     };
-    (0..40).map(|_| places[any(rng)].front()).find(|p| (110.0 * 110.0..520.0 * 520.0).contains(&d2(*p, from)))
+    let lively = |p: &Place| p.offer_bits() & offer("shopping") != 0 || p.offer_bits() & offer("cafe") != 0;
+    let mut first = None;
+    let mut seen = 0;
+    for _ in 0..40 {
+        let p = &places[any(rng)];
+        if !(110.0 * 110.0..520.0 * 520.0).contains(&d2(p.front(), from)) {
+            continue;
+        }
+        if lively(p) {
+            return Some(p.front());
+        }
+        first = first.or(Some(p.front()));
+        seen += 1;
+        if seen == 4 {
+            break;
+        }
+    }
+    first
+}
+
+/// One of `OFFERS` as its bit.
+fn offer(what: &str) -> u16 {
+    OFFERS.iter().position(|o| *o == what).map_or(0, |k| 1 << k)
 }
 
 /// Utility-based choice of the next activity.
@@ -381,11 +403,17 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
                 break;
             }
         }
-        // shopping
+        // shopping: from one shop to the next in the same street, two or three of them
+        if r.activity == Activity::Shopping && r.trip.is_none() && r.money > 30.0 && rng.chance(0.62) {
+            let next = (0..4).filter_map(|_| find_place(r, places, here, "shopping", hour, rng, 260.0)).find(|pl| Some(*pl) != r.at);
+            if let Some(pl) = next {
+                options.push((2.4, Activity::Shopping, pl, rng.range(0.1, 0.35), "on to the next shop".into()));
+            }
+        }
         if !child && r.money > 30.0 {
             let s = 0.35 + if r.likes.iter().any(|l| l == "shopping") { 0.6 } else { 0.0 } + n.fun * 0.3 + rng.range(-0.2, 0.2);
             if let Some(pl) = find_place(r, places, here, "shopping", hour, rng, 2000.0) {
-                options.push((s, Activity::Shopping, pl, rng.range(0.5, 1.5), "errands and shopping".into()));
+                options.push((s, Activity::Shopping, pl, rng.range(0.2, 0.9), "errands and shopping".into()));
             }
         }
         // worship on the weekly day

@@ -438,7 +438,7 @@ fn flow_ripples(wp: WPos, rot: mat3x3f, up: vec3f, dist: f32, flow: vec3f) -> ve
 // heights move from frame to frame, so the streaks run together. No marching: at most of these heights the first thing
 // met is far off, and its distance is read from the picture itself.
 const STREAK_TOP: f32 = 0.26;
-const STREAK_GAIN: f32 = 2.0;
+const STREAK_GAIN: f32 = 3.0;
 fn night_streaks(sky: vec3f, rel: vec3f, up: vec3f, v: vec3f, m: vec3f, sig: f32, fres: f32, k: f32, px: vec2f) -> vec3f {
     if (G.light.w < 0.5) { return sky; }
     let dims = vec2f(textureDimensions(fb_depth));
@@ -446,8 +446,9 @@ fn night_streaks(sky: vec3f, rel: vec3f, up: vec3f, v: vec3f, m: vec3f, sig: f32
     let at = dot(m, up);
     let side = normalize(m - up * at);
     let down = max(dot(-v, up), 0.0);
-    // (a facet turns the ray by twice its own slope)
-    let spread = 2.0 * sig + 0.06;
+    // (a facet turns the ray by twice its own slope; seen this low the steep ones hide behind the others, which keeps the
+    // light together)
+    let spread = min(0.5 * sig, 0.12) + 0.05;
     let q = px + 5.588238 * (G.cam_delta.w % 64.0);
     let j = fract(52.9829189 * fract(0.06711056 * q.x + 0.00583715 * q.y));
     var out = sky;

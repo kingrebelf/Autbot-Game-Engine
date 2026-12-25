@@ -4,6 +4,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Shopping streets draw people
+- Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
+- Nobody stands in a lamp post, a hydrant or a traffic light any more.
+- The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
+
+### Skylines by night from far off
+- Towers kilometres away keep lit and dark blocks of rooms. Past 1.5 km their windows ran together into one pale glow,
+  so a skyline looked lit by day.
+- The light of a town's streets stays low: it no longer reaches the tops of towers and hills far away.
+- Lit windows and lamps on a far bank lie brighter on the water by night, also when the wind ruffles it.
+- The gleam of a headlamp on a wet road falls off softly. It was a flat pale cone with hard edges.
+
 ### Fewer single long frames in a big city
 - Memory that is no longer needed goes back to Windows 4 MB at a time with a pause after each. All of it at once (up to
   850 MB after a city has loaded) stopped the picture for up to 60 ms, although another thread did the work.
@@ -13,6 +25,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
+
+### Hearths that burn
+- The flames in a hearth stand higher against bricks black with soot. They were lost before a pale, evenly lit back.
+- The soft shadows of a fire cost less than half as many rays with ray tracing on.
+
+### Smoked chimney hoods, whiter ceilings, fuller kitchens
+- The hood over an old hearth is plaster or stone, blackened by smoke over the mouth, with straight clean edges. It was one flat tan slab.
+- White ceilings are lit more by the floor, so they read as white.
+- Large kitchens have shelves, a side table, pictures and plants along their bare walls.
+
+### Kitchens lit over the worktop
+- Wall cupboards have a strip light under them that lights the worktop and the tiles, and their handles sit at the bottom of the doors.
+- The gaps between cupboard doors and drawers show from across a room.
 
 ### Shadows of buildings far off
 - Buildings cast shadows as far as `shadow_distance` reaches (700 m on high). They stopped at a third of it, so streets,
@@ -71,6 +96,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Red paint and brick stay red in the shade; the correction for purple shadows turned them olive. Tail lamps and
   indicators no longer colour a road that lies in daylight.
 - Panel gaps of cars some way off are faint lines, not black dashes.
+- Silver and grey paint mirrors clouds, sky and street through its flakes. Head and fog lamps that are off are clear
+  glass before a dark box, not white balls. The rubber along the sill runs into the wheel arches.
+- Without ray tracing, the shadows of small things (a door mirror, a railing) no longer show black and white specks.
 
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
@@ -2616,6 +2644,8 @@ in `Cargo.toml` is still 0.1.0.
   learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
   changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road. With ray tracing on, people
   further down the street take turns in having their shape renewed for the rays.
+- The main thread no longer sleeps while its helpers work: it takes pieces of the work itself (`src/together.rs`). In a
+  big city it had spent over 40% of its time waiting for threads to wake up, most of all when other programs were busy.
 
 ### Known problems
 
@@ -2651,6 +2681,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 ### Meadows from the air
 - Open grass seen from a hill or an aircraft is no longer smooth green paint. It has patches of
   tall and grazed grass with clear edges, low shrubs and tussocks (`shaders/terrain.wgsl`; docs/VEGETATION.md).
+- Offices and towers mirror the other side of the street in their glass: houses of several heights and colours, sunlit
+  above the shade of this side, the sky over their roofs. Every pane sits a little out of true, so the picture breaks from
+  one to the next. Ray tracing still puts the real street there where it reaches. Office windows show ceiling lights, desks
+  and roller blinds instead of the curtains of a home.
 
 ### Trees and wheat further off
 - Trees seen from afar have broken outlines with sky between their sprays, and dark gaps between the boughs. They were
@@ -2696,6 +2730,22 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   coats, suits and hats of the 1920s, kimonos, jeans of the 1980s. People in old towns wear them.
 - Caps, beanies, police caps and hard hats sit on the head and have real peaks.
 - Everyday clothes have everyday colours: mostly black, white, grey, navy and denim.
+- Cropped hair and buzz cuts are a close nap of short hairs, curls are a soft mass of coils, and hair ends thin out
+  instead of stopping at a line.
+- Aprons lie over the skirt and move with it; long skirts swing with a smooth outline. Hoods and jacket collars are
+  round and lie flat.
+- People seen from a few metres: cloth shows its crumples, wear and uneven dye instead of one flat colour, the cheeks,
+  nose and ears are redder than the brow and chin, and eyes keep their glint.
+- People stand in more ways: a hand on the hip, hands clasped in front or held behind the back (`idle_hip`,
+  `idle_clasp`, `idle_back`).
+- Men's shoulders are as wide as real men's, not swimmers', and heads fit their bodies.
+- A knee no longer slips out between the threads of a skirt in a walk, shirts stay under jackets however an arm is held,
+  and no two arms hang alike whatever is worn.
+
+### Entrance halls behind the glass
+- The ground floor of an office block, tower or hotel shows one long hall instead of a row of bare rooms: a polished
+  floor, columns, a desk before a timber wall, lifts, armchairs and plants, arranged and coloured by house.
+- No strip of soil sticks out like a shelf round the foot of towers any more.
 
 ## 0.1.0
 

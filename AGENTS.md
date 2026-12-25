@@ -120,7 +120,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Generated people (Character Studio):** `create_character {profile | preset | seed | describe, name?, detail?, out?,
   spawn?: {position, animation?}}` makes a rigged, animated person from measured shapes and photographed skins (all built in): body, face (eyes, teeth, 28 blend
   shapes incl. the cinematics visemes), skin tone, hair, beards and layered clothes, a UE-style skeleton with twist bones,
-  and 94 clips fitted to the body (walks, strafes, idles, sitting, swimming, fighting...: docs), as a `.glb` cached in `characters/cache/` by profile hash (same profile, same person).
+  and 97 clips fitted to the body (walks, strafes, idles, sitting, swimming, fighting...: docs), as a `.glb` cached in `characters/cache/` by profile hash (same profile, same person).
   `character_presets` (ruth, marcus, lena... and every slider), `edit_character {id | name, changes}`, `character_profile`;
   `set_player_character {model: "character:<name>"}`; `set_population {mesh: "generated"}` for residents.
   See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md).
