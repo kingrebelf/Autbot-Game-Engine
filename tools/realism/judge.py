@@ -193,7 +193,10 @@ def room(e, v, undo):
     x0, z0, x1, z1 = q["rect"]
     x0, x1, z0, z1 = min(x0, x1), max(x0, x1), min(z0, z1), max(z0, z1)
     y = floor["elevation"]
-    return {"x": x0 + 0.5, "y": y + 1.6, "z": z0 + 0.5, "look_at": [x1 - 0.5, y + 1.0, z1 - 0.5]}
+    a, b = x0 + 0.5, x1 - 0.5
+    c, d = z0 + 0.5, z1 - 0.5
+    x, z, tx, tz = [(a, c, b, d), (b, c, a, d), (b, d, a, c), (a, d, b, c)][v["inside"].get("corner", 0)]
+    return {"x": x, "y": y + 1.6, "z": z, "look_at": [tx, y + 1.0, tz]}
 
 
 def stand(e, cam, s, undo):
@@ -203,7 +206,8 @@ def stand(e, cam, s, undo):
     z = cam["z"] - math.cos(a) * s["ahead"] + math.sin(a) * s["right"]
     yaw = (cam["yaw"] + s["turn"]) % 360
     if "person" in s:
-        r = e.call("create_character", dict(s["person"], detail="hero", spawn={"position": [x, 0, z], "yaw": yaw, "animation": "idle"}))
+        # A model faces +Z and an entity's yaw turns it the other way round than a compass heading.
+        r = e.call("create_character", dict(s["person"], detail="hero", spawn={"position": [x, 0, z], "yaw": (180 - yaw) % 360, "animation": "idle"}))
         i = r["entity"]
         undo.append(("delete_entity", {"id": i["id"] if isinstance(i, dict) else i}))
     else:
