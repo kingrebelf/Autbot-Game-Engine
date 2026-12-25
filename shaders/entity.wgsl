@@ -865,7 +865,7 @@ fn roof_age(c_in: vec3f, uv: vec2f, lap: f32, much: f32) -> vec3f {
 
 fn tiles(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     // fired clay, duller than its srgb colour
-    let clay = sat(base, 0.52) * 0.80;
+    let clay = sat(base, 0.44) * vec3f(0.84, 0.86, 0.74);
     if ((layer & 8u) != 0u) {
         // ridge tiles: half round, along the ridge
         let f = fract(uv.x / 0.42) * 0.42;
@@ -890,7 +890,7 @@ fn tiles(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     let roll = cos(x * 3.14159);              // 1 on the roll, -1 in the trough
     let slope = -sin(x * 3.14159) * 0.024 * 3.14159 * 2.0 / tw;
     let each = 1.0 - smoothstep(0.12, 0.4, fw);
-    var b = clay * mix(1.0, 0.70 + 0.58 * r, each) * t.c;
+    var b = clay * mix(1.0, 0.76 + 0.44 * r, each) * t.c;
     b = mix(b, b * vec3f(0.62, 0.60, 0.62), step(0.88, r2) * each);
     b = mix(b, b * vec3f(1.12, 1.06, 0.88), step(r2, 0.25) * each);
     b = roof_age(b, uv, smoothstep(0.5, 1.0, fv), 1.0);
