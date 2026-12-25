@@ -78,7 +78,7 @@ fn lamps(p: vec3f, v: vec3f, white: f32) -> vec3f {
         if (li.color.w > -1.5) { att *= smoothstep(li.color.w, li.dir_inner.w, dot(-l, li.dir_inner.xyz)); }
         let on = max(dot(v, l), 0.0);
         let on2 = on * on;
-        sum += li.color.rgb * (att * mix(0.6 + 6.0 * on2 * on2 * on2, 1.3, white));
+        sum += li.color.rgb * (att * mix(0.6 + 6.0 * on2 * on2 * on2, 2.2, white));
     }
     return sum;
 }
