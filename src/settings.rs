@@ -269,6 +269,10 @@ pub struct Settings {
     pub cloth_budget: u32,
     /// Characters within this distance (m) simulate their cloth and hair; it fades to plain skinning over the next quarter.
     pub cloth_distance: f32,
+    /// Generated people near the camera blink, look about, breathe, and move their mouths when they talk (charlife/).
+    pub character_life: bool,
+    /// How far from the camera (m): expressions and speech to half of it, blinks and looks to all of it.
+    pub character_life_distance: f32,
     /// Skin animated entities with a compute shader (off: on the CPU, the old way).
     pub gpu_skinning: bool,
     /// Animated entities farther than this (metres) get a new pose less often; 0 = every frame.
@@ -458,6 +462,8 @@ impl Default for Settings {
             cloth: true,
             cloth_budget: 40_000,
             cloth_distance: 15.0,
+            character_life: true,
+            character_life_distance: 25.0,
             gpu_skinning: true,
             anim_lod_distance: 60.0,
             upscaler: "taau".into(),
@@ -870,6 +876,8 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("cloth_budget", 0.0, 1_000_000.0, "particles", Scope::Quality, "Most cloth and hair particles simulated per frame, nearest characters first (a dressed person with long hair has a few hundred to two thousand)."),
     info("cloth_distance", 0.0, 200.0, "m", Scope::Quality, "Characters within this distance simulate their cloth and hair (full detail within 60 % of it, fewer substeps beyond); it fades to plain skinning over the next quarter."),
     info("animated_vertex_budget", 0.0, 50_000_000.0, "vertices", Scope::Quality, "Most vertices all animated glTF entities may have together; entities past it stand still in their rest pose. Each costs 32 bytes on the GPU and 32 in memory per vertex (about 128 MB each for the default 4 million), plus 64 bytes per bone."),
+    info("character_life", 0.0, 1.0, "", Scope::Quality, "People made by the Character Studio live while they are near the camera: they blink, look at whoever they talk with, at the way they walk and at the player, breathe, sway a little, have a mood of their own, and move the mouth, brows and head when they talk or listen. What is set by hand (set_morph_weights, IK targets, interactions) wins."),
+    info("character_life_distance", 0.0, 200.0, "m", Scope::Quality, "How far from the camera character_life goes: expressions, speech and breath fade out from two fifths to half of this distance, blinks and looks go on to all of it."),
     info("gpu_skinning", 0.0, 1.0, "", Scope::Quality, "Skin animated glTF entities with a compute shader: the CPU only works out each pose's bone matrices. Off skins them on the CPU."),
     info("anim_lod_distance", 0.0, 10_000.0, "m", Scope::Quality, "Animated entities in view within this distance (and every one within 20 m) get a new pose every frame; beyond it every 2nd, then 4th (twice as far) and 8th frame (four times as far), and out of view every 16th. 0 = every frame."),
     info("upscaler", 0.0, 0.0, "", Scope::Quality, "How a frame rendered below the window's size reaches it: \"taau\" (default: temporal upscaling, the history is kept at the window's resolution), \"dlss\" (NVIDIA DLSS Super Resolution: RTX GPUs, Vulkan, builds with the dlss feature; elsewhere it falls back to taau) or \"off\" (TAA at the internal size, then a plain stretch)."),

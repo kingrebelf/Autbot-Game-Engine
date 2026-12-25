@@ -220,6 +220,8 @@ pub struct Engine {
     pub studio: crate::studio::Studio,
     /// Animated glTF entities and their models.
     pub anims: crate::anim::Anims,
+    /// blinks, looks, breath and speech of people near the camera (charlife/)
+    pub charlife: crate::charlife::World,
     /// hierarchy, selection, prefabs and hot reload (sceneedit/)
     pub sceneedit: crate::sceneedit::SceneEdit,
     /// BeamNG vehicles: mods, the soft-body simulation, driving (vehicle/world.rs)
@@ -510,6 +512,7 @@ impl Engine {
             studio: Default::default(),
             cinematic: Default::default(),
             anims: Default::default(),
+            charlife: Default::default(),
             sceneedit: Default::default(),
             vehicles: Default::default(),
             character: Default::default(),
