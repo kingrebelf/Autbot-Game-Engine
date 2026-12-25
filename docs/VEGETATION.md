@@ -125,6 +125,8 @@ The rules are those of a real wood (`generate_plants` and `Rivals` in `src/fores
   nearer pole are cool and moist, those that face the equator warm and dry, in either hemisphere; the effect fades
   out towards the equator.
 - **Water.** Within about 30 m of a river in temperate country willow and birch form a belt, through grassland too.
+- **River stones.** A running river lies in its own gravel and stones, from half a metre deep to the foot of the bank, in
+  bars with clean stretches between; upland rivers carry more and larger ones (`strand_stone` in `src/forest.rs`).
 - **Tree line.** In the last stretch below it trees are low and stand huddled in clumps with open ground between.
 
 All of it is worked out from the hashes of the neighbouring cells and the conditions at the tree's own spot. No

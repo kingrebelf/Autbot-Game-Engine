@@ -83,6 +83,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rock faces no longer smear into streaks close up. Snow frays at its edges, lies on ledges and slides off steep walls.
 - Beaches have a dark wet strip along the water.
 - Lava fields are black basalt on every kind of rock.
+- Rivers lie in their own gravel and stones instead of ending in a sharp cut, more and larger ones in the uplands.
+- Sand covers what lies under it: no more dark specks of turf between the ripples of a dune.
 - Ploughed and sown fields have real soil with clods and furrows; pastures are the grass of the land, with blades.
 
 ### Building fronts that look real up close
