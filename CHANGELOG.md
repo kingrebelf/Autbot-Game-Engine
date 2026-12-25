@@ -42,6 +42,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Bumpers meet the wings along a curve down into the wheel arches, rear doors are cut round the arch, and the dark chips
   at the bonnet's corner and under the bumpers are gone. A van's grey bumpers end in the arches without square steps.
 - Dipped headlights light the road from the bumper on.
+- Red paint and brick stay red in the shade; the correction for purple shadows turned them olive. Tail lamps and
+  indicators no longer colour a road that lies in daylight.
+- Panel gaps of cars some way off are faint lines, not black dashes.
 
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a

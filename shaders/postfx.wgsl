@@ -980,8 +980,10 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         let navy = day * smoothstep(0.0, 0.10, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0));
         c = mix(c, l0 * vec3f(0.97, 1.0, 1.05), 0.80 * navy);
         // (brown earth under the blue of an evening sky turned purple: its red and blue come down towards the green)
-        let mag = 0.5 * (c.r + c.b) - c.g;
-        c += vec3f(-0.5, 0.5, -0.9) * (day * 1.2 * max(mag, 0.0) * (1.0 - smoothstep(0.30, 0.60, l0)) * (1.0 - smoothstep(0.30, 0.55, sat)));
+        // (purple has more of both than of green: the mean of the two took a red car in the shade for purple as well,
+        // and turned it olive)
+        let mag = min(c.r, c.b) - c.g;
+        c += vec3f(-0.5, 0.5, -0.9) * (day * 2.0 * max(mag, 0.0) * (1.0 - smoothstep(0.30, 0.60, l0)) * (1.0 - smoothstep(0.30, 0.55, sat)));
         c = clamp(c + day * hi * vec3f(0.008, 0.003, -0.006), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);

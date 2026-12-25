@@ -267,7 +267,7 @@ fn headlamp(d: vec3f, axis: vec4f) -> f32 {
     // (the lamp's axis points 3.4 degrees down, the edge lies 0.9 degrees under level)
     let edge = 0.045 + select(clamp(x * 0.2, 0.0, 0.03), 0.0, axis.w > 3.5);
     let below = max(edge - y, 0.0);
-    let on = smoothstep(-0.007, 0.004, edge - y);
+    let on = smoothstep(-0.018, 0.012, edge - y);
     if (axis.w > 3.5) { return on * exp(-(x * x) / 0.8 - below / 0.12 - (below * below) / 0.09) + stray; }
     // (some spills on the road from the bumper on: a hundredth of the peak ten degrees down)
     let near = 0.034 * exp(-(x * x) / 0.55 - below / 0.14);
