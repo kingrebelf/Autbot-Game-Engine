@@ -4,6 +4,44 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Rain and snow fall in the world
+- Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
+  move, lean with the gusts, rush at you in a moving car, and pass behind whatever stands nearer.
+- Drops show the light behind them: faint against bright cloud, pale against dark trees, glinting under street lamps
+  and in headlights.
+- Drops splash where they land: on the ground, roads, roofs and cars.
+- Snowflakes swirl one by one, large and out of focus close by. Far off, rain and snow drift past in curtains.
+- As before, none of it falls in rooms or under water. Less falls under dense trees.
+
+### Fog, lamplight in the air, and lightning
+- Fog has banks and wisps that drift through it. The `fog` weather lies some 150 m deep under a half-clear sky: near things
+  are clear, the distance is swallowed in layers, the sun is a pale disc and throws no hard shadows.
+- Street lamps, headlights and fires light the fog, mist and rain round them: halos, cones and beams, with the shadows
+  of what stands in them where the lamp has a shadow map.
+- Mist gathers in patches and in hollows, and pools over the ground on still mornings. A strong wind over dry land raises dust.
+- The light in mist no longer bleeds over the edges of near things.
+- Lightning strikes at a place: a kinked channel with forked branches, its own shape each time, near and huge or far and
+  orange behind the rain. Many strikes stay in the cloud and light it from inside. Thunder follows by that distance.
+
+### Smoke, fire and explosions that look filmed
+- Smoke, steam, dust and spray billow, churn and break up as they age. They shade themselves, glow at the edges against
+  the sun, take the light of lamps and of their own fire, and fade where they meet the ground or a wall. They were
+  soft round discs.
+- Flames are tongues of fire with a hot core. Sparks and drops of water are streaks. Shards and splinters tumble.
+- An explosion is a flash, a rolling fireball that cools to dark smoke, sparks, a ring of dust and a column that lingers.
+  A splash is white water, drops and mist. New preset `blaze` for a car or a house on fire.
+- The wind carries smoke, and eddies stir it: new fields `wind`, `turbulence`, `kind`, `heat` and `flatten`.
+- Tyre smoke is dense at the wheel, rolls out and hangs; spray and dust trail behind a car in an unbroken plume.
+- Changing `size`, `speed`, `light` and the like of a preset made of several emitters scales all of them together.
+
+### Walls that fit their time
+- Rubble walls mix big and small stones, and many are pointed flush, with mortar dragged over the stones' edges. They
+  used to look like a net of equal, outlined cells.
+- Brick has finer courses, and many old walls are laid in English bond. Rain streaks under sills have no even spacing.
+- Plaster on a base of field stones has crumbled away over them in a ragged edge, not along a straight line.
+- Medieval houses have small windows, and town houses of two storeys and more in western Europe show their timber frame.
+- Painted doors, shutters and garage doors gather dust; siding weathers more.
+
 ### Corners and footings
 - Corners of brick, stone, plaster and concrete buildings are slightly worn round and catch the light, instead of two
   walls meeting in a razor-sharp line.
@@ -2375,6 +2413,10 @@ in `Cargo.toml` is still 0.1.0.
 - Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window
   fronts shimmer, also with the camera at rest, and blurred fine detail.
 - People, cars and everything else that moves by itself have smooth edges while they move, and leave no trail.
+
+### No more freezes with ray tracing in a busy city
+- With ray tracing on, a car or a person coming or going downtown made the engine prepare the whole city for ray tracing
+  again, which stopped the picture for most of a second. Only what came or went is prepared now.
 
 ### Known problems
 

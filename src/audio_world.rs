@@ -724,19 +724,14 @@ pub fn tick(e: &mut Engine, dt: f32) {
     }
 }
 
-/// How far off the lightning of the flash at `t` was, metres.
-pub fn strike_distance(t: f64) -> f32 {
-    let u = hash((t * 2.0) as u64 ^ 0x11f7);
-    350.0 + 8500.0 * u * u
-}
-
 /// Thunder follows the flash the sky shows, by three seconds a kilometre.
 fn thunder(e: &mut Engine) {
     let s = &e.settings;
     if s.rain < 0.5 && s.lightning < 1.999 {
         return;
     }
-    let (flash, az) = Engine::lightning(e.time, s.rain, s.lightning);
+    let strike = Engine::strike(e.time, s.rain, s.lightning);
+    let (flash, az) = (strike.flash, strike.azimuth);
     let last = e.audio.heard.last_strike;
     if flash < 0.55 || (e.time - last < 0.8 && e.time >= last) {
         return;
@@ -745,7 +740,7 @@ fn thunder(e: &mut Engine) {
     if s.lightning >= 1.999 && last > 0.0 && e.time >= last && e.time - last < 30.0 {
         return; // held on for a picture
     }
-    let d = strike_distance(e.time);
+    let d = strike.distance;
     let mut p = Play::new(Fx::Thunder(d).into(), (700.0 / d).powf(0.5).clamp(0.22, 1.15), 0.0, dsp::BUS_AMBIENCE, "thunder");
     p.pan = (az.sin() * e.audio.listener.right().x as f32 + az.cos() * e.audio.listener.right().z as f32) * 0.5;
     p.delay = d / sp::SPEED_OF_SOUND as f32;
@@ -867,7 +862,7 @@ mod tests {
 
     #[test]
     fn audio_world_thunder_comes_from_all_distances() {
-        let d: Vec<f32> = (0..400).map(|k| strike_distance(k as f64 * 7.3)).collect();
+        let d: Vec<f32> = (0..20_000).map(|k| Engine::strike(k as f64 * 0.3, 1.0, 1.0)).filter(|s| s.flash > 0.0).map(|s| s.distance).collect();
         assert!(d.iter().all(|x| (350.0..=8850.0).contains(x)));
         assert!(d.iter().any(|x| *x < 700.0) && d.iter().any(|x| *x > 6000.0));
     }

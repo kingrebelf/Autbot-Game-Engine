@@ -1,0 +1,187 @@
+{
+ "_about": "Showcase world: Terra with every Earth biome in natural-looking regions a few km across (climate.showcase_km), all 27 within about 5 km of the spawn, and one town of each style built near the spawn when the scene loads. Delete the build list for an empty planet.",
+ "engine": "autbot",
+ "version": "0.1.0",
+ "settings": {
+  "seed": 244,
+  "time_of_day": 10.0,
+  "cloud_cover": 0.25
+ },
+ "universe": {
+  "active": [
+   0,
+   0
+  ],
+  "galaxies": [
+   {
+    "name": "Home Galaxy",
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "systems": [
+     {
+      "bodies": [
+       {
+        "atmosphere": 0.0,
+        "axial_tilt": 0.0,
+        "biome": null,
+        "kind": "star",
+        "mass": 2.68e+28,
+        "name": "Helion",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 0.0,
+         "mean_anomaly": 0.0,
+         "period": 0.0,
+         "semi_major_axis": 0.0
+        },
+        "parent": "",
+        "preset": "",
+        "radius": 70000000.0,
+        "rotation_period": 0.0,
+        "seed": 1,
+        "spawn": [
+         0.0,
+         0.0
+        ],
+        "spin_phase": 0.0,
+        "surface_gravity": 365.02693877551013,
+        "terrain": null,
+        "tilt_azimuth": 0.0
+       },
+       {
+        "atmosphere": 1.0,
+        "axial_tilt": 20.8,
+        "biome": null,
+        "biomes": "all",
+        "climate": {
+         "contrast": 1.0,
+         "showcase_km": 2.5,
+         "temperature": 1.0,
+         "wetness": 1.0
+        },
+        "kind": "planet",
+        "mass": 1.5051603236439917e+22,
+        "name": "Terra",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 0.0,
+         "mean_anomaly": 40.0,
+         "period": 0.0,
+         "semi_major_axis": 15000000000.0
+        },
+        "parent": "Helion",
+        "preset": "showcase",
+        "radius": 320000.0,
+        "rotation_period": 85543.66179447024,
+        "seed": 244,
+        "spawn": [
+         -5.221,
+         -142.5125
+        ],
+        "spin_phase": 302.6658008469576,
+        "surface_gravity": 9.81,
+        "terrain": null,
+        "tilt_azimuth": 41.80189711033999
+       },
+       {
+        "atmosphere": 0.0,
+        "axial_tilt": 0.0,
+        "biome": null,
+        "kind": "moon",
+        "mass": 8.738387773449206e+19,
+        "name": "Selene",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 18.0,
+         "mean_anomaly": 205.0,
+         "period": 0.0,
+         "semi_major_axis": 4800000.0
+        },
+        "parent": "Terra",
+        "preset": "moon",
+        "radius": 60000.0,
+        "rotation_period": 0.0,
+        "seed": 23335,
+        "spawn": [
+         0.0,
+         0.0
+        ],
+        "spin_phase": 0.0,
+        "surface_gravity": 1.62,
+        "terrain": null,
+        "tilt_azimuth": 0.0
+       },
+       {
+        "atmosphere": 0.25,
+        "axial_tilt": 25.0,
+        "biome": null,
+        "kind": "planet",
+        "mass": 2.0437039256817503e+21,
+        "name": "Rust",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 2.0,
+         "mean_anomaly": 130.0,
+         "period": 0.0,
+         "semi_major_axis": 26000000000.0
+        },
+        "parent": "Helion",
+        "preset": "desert",
+        "radius": 192000.0,
+        "rotation_period": 90000.0,
+        "seed": 56167,
+        "spawn": [
+         0.0,
+         0.0
+        ],
+        "spin_phase": 0.0,
+        "surface_gravity": 3.7,
+        "terrain": null,
+        "tilt_azimuth": 0.0
+       }
+      ],
+      "name": "Helion System",
+      "position": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     }
+    ]
+   }
+  ],
+  "home": "Terra",
+  "name": "Autbot Universe"
+ },
+ "entities": [
+  {
+   "id": 9001,
+   "name": "fxbench",
+   "mesh": "cube",
+   "position": [
+    60,
+    -3,
+    40
+   ],
+   "scale": [
+    0.1,
+    0.1,
+    0.1
+   ],
+   "snap_to_ground": true,
+   "collider": false,
+   "script": "fn at(p,x,z) { particles(p, x, terrain_height(x,z)+0.1, z); }\nfn init() { set_data(ID,\"n\",0); }\nfn update(dt) { let n=get_data(ID,\"n\"); set_data(ID,\"n\",n+1); if n==1 { for i in 0..8 { at(\"campfire\", 46.0+i.to_float()*4.0, 40.0-(i%3).to_float()*4.0); } } }"
+  }
+ ]
+}
