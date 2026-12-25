@@ -1079,8 +1079,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // sides and undersides; and what leaves hide from the sky still gets the part that comes through and past them
     // (canopy_light by day): without it street trees were black cut-outs. (Light goes on from leaf to leaf: the gaps
     // between them darken a crown less than `occ`, made for walls and furniture, says.)
-    let through = mix(1.0, 1.0 / sqrt(max(occ, 0.1)), s.foliage);
-    amb += night * through * (sky_vis * sky_tint * mix(0.55 + 0.45 * nu.y, 0.75 + 0.25 * nu.y, town) + (1.0 - sky_vis) * 0.32 * (1.0 - g_indoors));
+    // (close by only: from some way off a crown is one soft shape whose shade is part of its colour, and a far shore of
+    // trees lit through and through stood there yellow-green as if by day)
+    let close = 1.0 - smoothstep(40.0, 160.0, dist);
+    let through = mix(1.0, 1.0 / sqrt(max(occ, 0.1)), s.foliage * close);
+    night_all *= 0.6 * close;
+    amb += night * through * (sky_vis * sky_tint * mix(0.55 + 0.45 * nu.y, 0.75 + 0.25 * nu.y, town) + (1.0 - sky_vis) * 0.32 * (1.0 - g_indoors) * mix(1.0, close, s.foliage));
     // lightning: for a moment the whole cloud base is a cold white lamp
     amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
     }
