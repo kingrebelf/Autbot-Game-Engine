@@ -9,7 +9,7 @@
 //! - `eye|r,g,b` (iris colour)
 //! - `<garment>|<pattern>|r,g,b|r,g,b` (cloth colour, pattern colour)
 //! - `<lash>|soft` (finer lashes)
-//! - `hair_<style>` (strands, tinted by the material, with their cut-out)
+//! - `strands` (all hair, beards, brows and lashes: drawn in strands.rs, not packed; pbr.wgsl gives it its colour)
 
 use glam::Vec3;
 use serde::Deserialize;
@@ -35,13 +35,6 @@ pub struct Asset {
     pub sim: String,
 }
 
-#[derive(Deserialize)]
-pub struct Shell {
-    pub layers: usize,
-    pub cols: usize,
-    pub rows: usize,
-}
-
 type Arr = (String, Vec<usize>, usize, usize);
 /// width, height, channels, offset, length, mean colour (linear)
 type Img = (u32, u32, u32, usize, usize, Vec<f32>);
@@ -56,7 +49,6 @@ struct Head {
     rig_names: Vec<String>,
     joints: HashMap<String, Vec<usize>>,
     assets: HashMap<String, Asset>,
-    shells: HashMap<String, Shell>,
     skin_means: HashMap<String, Vec<f32>>,
 }
 
@@ -210,20 +202,6 @@ impl Pack {
             near_w: if has { planes3(&self.bytes(&q("nb"))).into_iter().map(|c| c.map(|x| x as f32 / 255.0)).collect() } else { vec![] },
             cover,
         }
-    }
-
-    /// Hair worn as layers of cut-out skin (beards, cropped hair): the skin's vertices, uvs in one layer's tile,
-    /// triangles, how much grows at each vertex, and the layers.
-    #[allow(clippy::type_complexity)]
-    pub fn shell(&self, name: &str) -> (Vec<u16>, Vec<[f32; 2]>, Vec<[u32; 3]>, Vec<f32>, &Shell) {
-        let q = |k: &str| format!("s/{name}/{k}");
-        (
-            self.u16s(&q("v")),
-            planes2(&self.u16s(&q("uv"))).into_iter().map(|c| c.map(|x| x as f32 / 65535.0)).collect(),
-            planes3(&self.u16s(&q("tri"))).into_iter().map(|c| c.map(|x| x as u32)).collect(),
-            self.bytes(&q("g")).into_iter().map(|x| x as f32 / 255.0).collect(),
-            &self.head.shells[name],
-        )
     }
 
     pub fn has_image(&self, name: &str) -> bool {
@@ -496,7 +474,14 @@ pub fn encoded(name: &str) -> Option<(Vec<u8>, &'static str)> {
     {
         return Some((p.data[i.3..i.3 + i.4].to_vec(), "image/jpeg"));
     }
-    let im = texture(name)?;
+    let mut im = texture(name)?;
+    if name == "strands" {
+        // (other programs know a picture that is multiplied by the hair's colour: how light each strand is)
+        for p in im.pixels_mut() {
+            let l = (p.0[0] as f32 * 1.37).min(255.0) as u8;
+            p.0 = [l, l, l, p.0[3]];
+        }
+    }
     let mut out = std::io::Cursor::new(vec![]);
     if im.pixels().any(|p| p.0[3] < 255) {
         im.write_to(&mut out, image::ImageFormat::Png).ok()?;

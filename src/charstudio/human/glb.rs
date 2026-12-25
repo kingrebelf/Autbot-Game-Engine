@@ -2,7 +2,7 @@
 //! mesh with the blend shapes, and the rest) and one material per kind of surface.
 //!
 //! Materials are named so the renderer picks the right shading by name (scene.rs `gltf_shading`): `skin` (skin
-//! scattering), `hair_cards`, `eyebrow`, `eyelash`, `beard` (hair shading), `cloth_*` (fabric sheen), `cornea`
+//! scattering), `hair_strands`, `eyebrow`, `eyelash`, `beard` (hair shading), `cloth_*` (fabric sheen), `cornea`
 //! (see-through). Pictures are named, not held (`human:<name>`, pack.rs): the file is geometry, and a crowd shares
 //! its textures; `embed` writes them in for other programs. Blend shapes are sparse accessors with their names in
 //! `mesh.extras.targetNames`. Helper twist bones carry `extras.twist` {driver, axis, fraction}; the profile that made

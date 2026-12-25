@@ -62,7 +62,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         (b[467].y + b[468].y) * 0.5
     };
     debug_assert!((my - MOUTH).abs() < 0.3);
-    let mut sink = Sink { p: Piece::new(if stubble { "stubble" } else { "beard" }, Mat::Beard), head: ward.body.bone("head"), chin: ward.body.marks.chin_y };
+    let mut sink = Sink { p: Piece::new(if stubble { "stubble" } else { "beard" }, Mat::Beard), head: ward.body.bone("head"), chin: ward.body.marks.chin_y, both: !stubble };
     sink.p.tex = "strands".into();
     sink.p.morph = true;
     let (ink, grey) = pigment(r.facial_hair_color, r.age);
@@ -161,7 +161,7 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
     let mut g = Rng::new(r.seed ^ 0xb40e_77a1);
     let man = r.sex >= 0.5;
     let k = ward.body.marks.head.hh / 0.225;
-    let mut sink = Sink { p: Piece::new("brows", Mat::Brow), head: ward.body.bone("head"), chin: ward.body.marks.chin_y };
+    let mut sink = Sink { p: Piece::new("brows", Mat::Brow), head: ward.body.bone("head"), chin: ward.body.marks.chin_y, both: false };
     sink.p.tex = "strands".into();
     sink.p.morph = true;
     let (ink, grey) = brow_ink(r);
@@ -215,7 +215,7 @@ const LOWER: ([[f32; 3]; 12], [[f32; 3]; 12]) = (
 pub fn lashes(r: &Resolved, ward: &Wardrobe, here: &[Vec3], neutral: &[Vec3], refs: &[[u16; 3]], ref_w: &[[f32; 3]]) -> Piece {
     let mut g = Rng::new(r.seed ^ 0x1a54_e500);
     let head = ward.body.bone("head");
-    let mut sink = Sink { p: Piece::new("lashes", Mat::Lash), head, chin: ward.body.marks.chin_y };
+    let mut sink = Sink { p: Piece::new("lashes", Mat::Lash), head, chin: ward.body.marks.chin_y, both: true };
     sink.p.tex = "strands".into();
     sink.p.morph = true;
     let c = brow_ink(r).0;

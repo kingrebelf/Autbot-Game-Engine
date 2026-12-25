@@ -324,6 +324,9 @@ pub(super) struct Sink {
     pub(super) p: Piece,
     pub(super) head: usize,
     pub(super) chin: f32,
+    /// Are the ribbons laid now seen from behind too (hanging hair, whose far side shows past the neck)? The renderer
+    /// draws fronts only.
+    pub(super) both: bool,
 }
 
 impl Sink {
@@ -364,6 +367,10 @@ impl Sink {
                 let a = first + 2 * i as u32;
                 self.p.tris.push([a, a + 1, a + 2]);
                 self.p.tris.push([a + 1, a + 3, a + 2]);
+                if self.both {
+                    self.p.tris.push([a, a + 2, a + 1]);
+                    self.p.tris.push([a + 1, a + 2, a + 3]);
+                }
             }
         }
     }
@@ -763,7 +770,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
         rim: hat.then(|| Rim::new(c, worn)),
         ward,
     };
-    let mut sink = Sink { p: Piece::new("hair", Mat::HairCards), head: b.bone("head"), chin: b.marks.chin_y };
+    let mut sink = Sink { p: Piece::new("hair", Mat::HairCards), head: b.bone("head"), chin: b.marks.chin_y, both: false };
     sink.p.tex = "strands".into();
     let (pigment, grey) = pigment(r.hair_color, r.age);
     sink.p.tint = pigment;
@@ -1111,11 +1118,13 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
             })
             .collect()
     };
+    sink.both = !up;
     for (rib, r) in &ribbons {
         let ward = h.ward;
         let ws: Vec<W> = rib.line.iter().map(|p| sink.weights(ward, *p, h.out_of(*p).1)).collect();
         sink.lay(rib, |i, _| (r.refs, r.w, ws[i]));
     }
+    sink.both = false;
 }
 
 fn sink_chin(h: &Head) -> f32 {
@@ -1211,6 +1220,7 @@ fn tail(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         let rib = Ribbon { line: pts.iter().map(|p| p.0).collect(), face: pts.iter().map(|p| p.1).collect(), lit: vec![], shard: 1.0, wide: [0.007 * k; 3], tile: strands::full(i), tag: tag(0.25, ink.share(q, u), u), occl: [0.5, 0.5], round: 0.4 };
         sink.lay(&rib, |_, _| (refs.0, refs.1, W::one(head)));
     }
+    sink.both = true;
     let len = (0.17 + 0.20 * (m.long - 0.86) / 0.34) * k * if h.man { 0.7 } else { 1.0 };
     let n = (330.0 * d.n) as usize;
     let coil = m.coil > 0.5;
@@ -1281,6 +1291,7 @@ fn afro(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, short: 
     let grow = |q: Vec3| scalp(q, m.back, m.line) * if faded { sstep(7.72, 7.98, q.y) } else { 1.0 };
     let n = if short { [520, 900, 420] } else { [560, 1100, 700] };
     for (l, (n, lo, hi)) in [(n[0], 0.15, 0.55), (n[1], 0.60, 0.95), (n[2], 0.92, 1.16)].into_iter().enumerate() {
+        sink.both = l == 2; // (the frizz at the outline is seen from every side)
         for r in roots(h.ward, (n as f32 * d.n.max(0.22)) as usize, rng, |q| q.y > 6.5, grow) {
             let u = [rng.f(), rng.f(), rng.f(), rng.f(), rng.f()];
             // hair stands off the skull, and fans out from its middle
