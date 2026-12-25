@@ -175,13 +175,15 @@ fn lamp_air(dir: vec3f, t0: f32, t1: f32, u: f32) -> vec3f {
             let L = to / sqrt(max(dist2, 1e-6));
             if (li.color.w > -1.5) {
                 // (the lens itself is seen from outside its beam as well, and lights the air close round it)
-                k *= max(smoothstep(li.color.w, li.dir_inner.w, dot(L, li.dir_inner.xyz)), 0.06);
+                // (a headlamp's peak is so bright that next to nothing of it goes astray)
+                k *= max(lamp_cone(li, L), select(0.06, 0.003, li.dir_inner.w > 1.5));
             }
             // droplets throw light forwards: a tight halo on a wide faint one
             sum += k * (0.55 * hg(-dot(L, dir), 0.75) + 0.45 / (4.0 * PI));
         }
         let c = sum / f32(looks) * arc / h;
-        if (c * max(li.color.r, max(li.color.g, li.color.b)) < 1e-4) { continue; }
+        // (by day it takes more to be seen)
+        if (c * max(li.color.r, max(li.color.g, li.color.b)) < mix(6e-3, 1e-4, smoothstep(0.0, 0.3, G.style.y))) { continue; }
         let to = dir * clamp(b + h * tan(a0 + arc * u), t0, t1) - lp;
         var lit = lamp_shadow(li, to, length(to));
         if (looks > 1) {
@@ -304,7 +306,9 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
     let start = min(roof_ends(dir), end);
     // (the way into a fog is short)
     let night = G.style.y > 0.5;
-    let steps = select(24, select(18, 14, night), air_bank > 0.0);
+    // (rain by day: no sun to throw shafts, and the light of lamps is worked out along each step, not sampled)
+    let grey = air_wet > 0.0 && !patchy && G.style.y < 0.5;
+    let steps = select(select(24, 12, grey), select(18, 14, night), air_bank > 0.0);
     let noise = ign(i.clip.xy);
     let L = G.sun_dir.xyz;
     let mu = dot(dir, L);
@@ -914,7 +918,10 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // darker than the picture's mean they are opened up a little, brighter ones held back.
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
     // (at night hardly so, and the whole picture is opened up instead: a lamp's glow held back would stand in a black ring)
-    let le = clamp(pow(avg / max(luma(bloom), 1e-5), mix(LOCAL_EXPOSURE, 0.10, G.style.y) * (1.0 - G.space.w)), 0.90, 2.2) * mix(1.0, 1.5, G.style.y * (1.0 - G.space.w));
+    // (with the sun low the sky round it is far brighter than the land: it is held back further, or its gold burns out white)
+    let tint = G.sun_color.rgb / max(luma(G.sun_color.rgb), 1e-3);
+    let gold = smoothstep(0.5, 1.6, tint.r - tint.b) * (1.0 - G.style.y) * G.space.y;
+    let le = clamp(pow(avg / max(luma(bloom), 1e-5), mix(mix(LOCAL_EXPOSURE, 0.42, gold), 0.10, G.style.y) * (1.0 - G.space.w)), mix(0.90, 0.45, gold), 2.2) * mix(1.0, 1.5, G.style.y * (1.0 - G.space.w));
     let e = e0 * le;
     var c = display(centre, e);
     if (style == 5) { c = style_paint(uv, px * max(dims.y / 1080.0, 1.0), e); }
@@ -931,6 +938,8 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         let w = -amp * (0.125 + 0.075 * sharp) * sharp;
         c = clamp((c + (n0 + n1 + n2 + n3) * w) / (1.0 + 4.0 * w), vec3f(0.0), vec3f(1.0));
     }
+    // (the curve pales bright colours: what was held back round a low sun gets its gold back)
+    c *= mix(vec3f(1.0), vec3f(1.0, 0.945, 0.80), gold * (1.0 - smoothstep(0.50, 0.92, le)));
     // contrast around mid grey, then saturation
     let ct = G.light2.y;
     c = pow(c, vec3f(1.0 / 2.2));
@@ -965,8 +974,8 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         c = l0 + (c - l0) * (1.0 + day * (0.06 * (1.0 - sat) - 0.22 * smoothstep(0.35, 0.85, sat) * smoothstep(-0.02, 0.10, max(c.g, c.b) - c.r)));
         let hi = l0 * l0 * l0;
         // (the curve strengthens what little blue the shade holds, most of all in the darkest tones, where it read as navy)
-        let navy = day * smoothstep(0.0, 0.25, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0));
-        c = mix(c, l0 * vec3f(0.96, 1.0, 1.07), 0.65 * navy);
+        let navy = day * smoothstep(0.0, 0.10, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0));
+        c = mix(c, l0 * vec3f(0.97, 1.0, 1.05), 0.80 * navy);
         c = clamp(c + day * hi * vec3f(0.008, 0.003, -0.006), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);

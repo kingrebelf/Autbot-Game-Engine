@@ -204,6 +204,9 @@ struct PlantAs {
     built: bool,
 }
 
+/// How long a frame may prepare acceleration structures for meshes that are new to it, in milliseconds.
+const NEW_BLAS_MS: f32 = 3.0;
+
 /// An entity's mesh (first index, base vertex, index count) and that mesh's look, or None where nothing of the
 /// mesh is solid.
 type KnownEnt = ((u32, i32, u32), Option<MeshLook>);
@@ -333,6 +336,8 @@ pub struct Rt {
     main_scratch: Vec<MainInst>,
     /// last frame's entities, in their order
     known_ents: Vec<KnownEnt>,
+    /// make the BLASes of all new meshes in this frame, however long it takes (stills)
+    pub whole: bool,
     /// one past the last plant in tlas_plants (1: none, only the dummy)
     plants_end: usize,
     n_total: usize,
@@ -793,6 +798,7 @@ impl Rt {
             main_list: MainList::default(),
             main_scratch: vec![],
             known_ents: vec![],
+            whole: false,
             plants_end: 1,
             n_total: 0,
             rebases: 0,
@@ -996,6 +1002,10 @@ impl Rt {
         let known = std::mem::take(&mut self.known_ents);
         let mut now_known: Vec<KnownEnt> = Vec::with_capacity(ents.len());
         let mut at = 0;
+        // New meshes come by the hundred when a town streams in, and one BLAS takes some 50 us to prepare: past
+        // `NEW_BLAS_MS` the others wait for the next frames (`later`). The largest on screen come first in `ents`.
+        let whole = self.whole || !self.laid;
+        let mut later: FxHashSet<(u32, i32, u32)> = Default::default();
         for e in ents {
             let k = (e.first_index, e.base_vertex, e.index_count);
             if let Some(old) = find_along(&known, &mut at, k)
@@ -1009,6 +1019,10 @@ impl Rt {
                     break 'mesh;
                 }
                 if !self.ents.contains_key(&k) {
+                    if !whole && t0.elapsed().as_secs_f32() * 1000.0 > NEW_BLAS_MS {
+                        later.insert(k);
+                        break 'mesh;
+                    }
                     // (leaf cards and impostors of entity meshes are left out: they would cast solid shadows)
                     let end = ((e.first_index + e.index_count) as usize).min(bufs.ent_indices.len());
                     let src = &bufs.ent_indices[(e.first_index as usize).min(end)..end];
@@ -1083,6 +1097,10 @@ impl Rt {
                 list.push(MainInst { blas: MainBlas::Entity(k), xf: mat3x4(Mat3::from_mat4(e.model), e.model.w_axis.truncate() + off), data: KIND_ENTITY << 22 | ent_custom(look, e.color), mask: MASK_ENTITY });
                 st.entities += 1;
             }
+        }
+        // (those that wait are looked at again in the next frame)
+        if !later.is_empty() {
+            now_known.retain(|e| !later.contains(&e.0));
         }
         self.known_ents = now_known;
         list.truncate(self.max_main);

@@ -778,14 +778,14 @@ pub fn tick(e: &mut Engine, dt: f32) {
         sample_surroundings(e);
         audio_world::surroundings(e);
     }
-    e.renderer.perf.cpu("sound: around", t.ms());
+    e.perf.cpu("sound: around", t.ms());
     let t = crate::perf::Stopwatch::new();
     update_emitters(e, dt);
-    e.renderer.perf.cpu("sound: voices", t.ms());
+    e.perf.cpu("sound: voices", t.ms());
 
     let t = crate::perf::Stopwatch::new();
     audio_world::tick(e, dt);
-    e.renderer.perf.cpu("sound: steps", t.ms());
+    e.perf.cpu("sound: steps", t.ms());
     let s = &e.settings;
     let mv = e.audio.mix.volume;
     let vols = [s.volume_ambience, s.volume_effects, s.volume_music, s.volume_ui, s.volume_dialogue, s.volume_vehicles];
@@ -877,7 +877,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
     let t = crate::perf::Stopwatch::new();
     anim_sounds(e);
     vehicle_engines(e);
-    e.renderer.perf.cpu("sound: engines", t.ms());
+    e.perf.cpu("sound: engines", t.ms());
 
     // a finished recording
     if let Some(rx) = &e.audio.cap_rx

@@ -72,6 +72,7 @@ average, median and 99th-percentile frame times, GPU time per stage and CPU time
 | `--path cruise`, `fastfly`, `walk` or `dig` | a steady low flight, a fast one that stresses streaming, or eye height at walking pace (sees near detail), or that walk with a small hole dug ahead every second and a half. `walk` with `--cam x,z,height,yaw,pitch` holds that height, yaw and pitch while walking east, for frames in motion that look at one thing |
 | `--views "x,z,height,yaw,pitch;..."` | measure several places in one run instead of flying the path: at each one the camera goes straight on at 1.5 m/s (or `--speed`), and with `--out` each saves its own picture (`FILE_0.png` ...). `@key=value` after a view changes a setting for that view only, so `"300,2350,1.7,180,0;300,2350,1.7,180,0@glass_refraction=false"` compares a setting in one place |
 | `--dump N` | with `--out`, save the last N frames as rendered in motion (`FILE_000.png` ...) |
+| `--live` | time frames as in play: the graphics card works beside the processor and at most two frames behind it, and drawing runs beside the world's next step. Without it every frame waits for the card, so processor and card add up |
 | `--speed N` | flight speed in m/s |
 | `--at LAT,LON` | start the path at this latitude and longitude instead of at the scene's spawn (a fixed view, so builds compare like for like even when a scene's spawn moves) |
 | `--out FILE.png` | also save the last frame as an image |
@@ -91,6 +92,9 @@ The last lines name the eight slowest frames, what each spent more time on than 
 it: start there when a flight stutters. `AUTBOT_BENCH_CSV=<file>` writes every timer of every frame as a table, which
 shows patterns (a spike every 20 frames, say). A busy machine makes random slow frames: a cause in the engine shows in
 the same frame of every run.
+`AUTBOT_RENDER_WAITS=1` (with `--live` or in the game) prints which code had to wait for the renderer while it was
+drawing: nothing in `Engine::update` should ask for it every frame (`src/render_ahead.rs`). The setting
+`render_thread=0` draws on the main thread, to compare.
 Each slow frame also says how long its thread ran before it waited for the graphics card ("its thread ran 12.0 of 81.8
 ms"). A thread that hardly ran was kept waiting by a lock, the system or another program, and the timer with the long time
 is only where it stood. Many page faults at the same moment point to memory.

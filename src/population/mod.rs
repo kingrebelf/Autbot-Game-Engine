@@ -460,7 +460,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
     let c = &mut e.population.cost;
     *c = Cost(c.0 + ms, c.1 + 1, c.2.max(ms));
     for (name, ms) in std::mem::take(&mut e.population.parts.1) {
-        e.renderer.perf.cpu(name, ms as f32);
+        e.perf.cpu(name, ms as f32);
     }
 }
 

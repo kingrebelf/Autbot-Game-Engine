@@ -288,7 +288,7 @@ pub fn run(e: &mut Engine, dt: f32) {
     let queued: std::collections::HashSet<u32> = jobs.iter().map(|j| j.id).collect();
     let stale: Vec<u32> = e.anims.cloth.inst.iter().filter(|(id, i)| !queued.contains(id) && (i.live || !e.anims.inst.contains_key(id))).map(|(id, _)| *id).collect();
     for id in stale {
-        e.renderer.skin.set_cloth(id, "", Vec::new, None);
+        e.skin.later(move |s| s.set_cloth(id, "", Vec::new, None));
         if let Some(i) = e.anims.cloth.inst.get_mut(&id) {
             i.live = false;
             i.state = sim::State::default();
@@ -310,7 +310,7 @@ pub fn run(e: &mut Engine, dt: f32) {
         let c = e.scripts.ctx.borrow();
         queued.iter().filter_map(|id| c.entity(*id)).map(|x| (x.id, (Vec3::from(x.position), x.rotation_quat(), Vec3::from(x.scale), x.snap_to_ground))).collect()
     };
-    let cam = e.renderer.skin.seen.clone();
+    let cam = e.skin.seen.clone();
     // nearest first, within the budget
     let mut order: Vec<(f32, Job)> = jobs.into_iter().map(|j| (cam.get(&j.base_vertex).map_or(0.0, |s| s.1), j)).collect();
     order.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -332,7 +332,7 @@ pub fn run(e: &mut Engine, dt: f32) {
         model: Arc<crate::anim::Model>,
     }
     let mut work: Vec<Work> = vec![];
-    let on_gpu = e.renderer.skin.len() > 0;
+    let on_gpu = !e.skin.ids.is_empty();
     let (frame, body) = (e.anims.frame, e.character.body_entity);
     let mut used = 0usize;
     for (d, j) in order {
@@ -440,14 +440,15 @@ pub fn run(e: &mut Engine, dt: f32) {
             });
         });
     }
-    let gpu = e.renderer.skin.len() > 0;
+    let gpu = !e.skin.ids.is_empty();
     for w in work {
         stats.simulated += 1;
         stats.particles += w.m.rest.len();
         let max_offset = w.out.iter().map(|o| Vec3::new(o[0], o[1], o[2]).length()).fold(0.0, f32::max);
-        if gpu && e.renderer.skin.has(w.id) {
+        if gpu && e.skin.ids.contains(&w.id) {
             let m = w.m.clone();
-            e.renderer.skin.set_cloth(w.id, &w.key, || m.map.clone(), Some(&w.out));
+            let (id, key, out) = (w.id, w.key.clone(), w.out.clone());
+            e.skin.later(move |s| s.set_cloth(id, &key, || m.map.clone(), Some(&out)));
         } else if let Some(range) = e.anims.inst.get(&w.id).map(|i| i.range) {
             // CPU skinning: skin again and add the offsets
             let morph = e.anims.morph(w.id, &w.model);
