@@ -13,7 +13,8 @@ use crate::vehicle::lights::*;
 use crate::vehicle::materials::M_VEH_GLASS;
 use crate::vehicle::bend::Bend;
 use glam::{DVec2, DVec3, Vec3};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Metres between grid lines, as a share of the finest model's, by level of detail; the last is [`Coach::distant`].
 pub const COARSE: [f64; 4] = [1.3, 2.4, 4.0, 10.0];
@@ -37,8 +38,14 @@ fn other_side(m: Mat) -> Mat {
 
 /// The body without its wheels, in pieces.
 fn pieces(l: &Look, s: &Spec, kind: &str, coarse: f64) -> Vec<Piece> {
-    // (a bus is large, and seen from further off)
-    let c = Coach::new(*l, kind, s.wheel_r, if kind == "bus" && coarse < 1.5 { coarse * 1.15 } else { coarse });
+    // (the bus is large, and seen from further off)
+    if matches!(kind, "bus" | "omnibus") {
+        return super::citybus::pieces(l, s.wheel_r, kind == "omnibus", if coarse < 1.5 { coarse * 1.15 } else { coarse }, other_side);
+    }
+    if matches!(kind, "vintage" | "delivery") {
+        return super::vintage::pieces(l, kind == "delivery", s.wheel_r, coarse, other_side);
+    }
+    let c = Coach::new(*l, kind, s.wheel_r, coarse);
     let mut out = vec![];
     let mut both = |p: Piece| {
         let m = p.mirrored(&p.name, other_side);
@@ -77,8 +84,38 @@ fn pieces(l: &Look, s: &Spec, kind: &str, coarse: f64) -> Vec<Piece> {
     }
     if near {
         out.push(fitout::cabin(&c, &[SHELL]));
+        out.push(fitout::car_wheel(&c, &[SHELL]));
     }
     out
+}
+
+/// The middles of the dipped and main beam lamps on the left of a car as they are drawn (left, back, up).
+fn lens_of(l: &Look, s: &Spec, kind: &str) -> [Option<DVec3>; 2] {
+    // (just the lamps where they are made by themselves: a whole body takes 40 ms)
+    let made: Vec<Piece> = match kind {
+        "bus" | "omnibus" | "vintage" | "delivery" => pieces(l, s, kind, COARSE[2]),
+        _ => Coach::new(*l, kind, s.wheel_r, COARSE[2]).lamps("").into(),
+    };
+    [F_LOWBEAM, F_HIGHBEAM].map(|f| {
+        let (mut sum, mut n) = (DVec3::ZERO, 0);
+        for p in &made {
+            for (q, _) in p.pos.iter().zip(&p.mat).filter(|(q, m)| q.x > 0.0 && m.id == 62 && m.layer == f) {
+                sum += *q;
+                n += 1;
+            }
+        }
+        (n > 0).then(|| sum / n as f64)
+    })
+}
+
+/// Where a built-in car's left dipped and main beams shine from: in the lamps one sees.
+pub fn beams(kind: &str) -> [Option<DVec3>; 2] {
+    static B: OnceLock<Mutex<HashMap<String, [Option<DVec3>; 2]>>> = OnceLock::new();
+    let mut known = B.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    *known.entry(kind.into()).or_insert_with(|| {
+        let (l, s) = super::look(kind);
+        lens_of(&l, &s, kind)
+    })
 }
 
 fn wheel_at(c: DVec3, out: DVec3, s: &Spec, l: &Look, kind: &str, coarse: f64) -> Piece {
@@ -98,7 +135,10 @@ pub fn soft(d: &VehicleDef, l: &Look, s: &Spec, coarse: f64) -> Visual {
     let id = glam::DMat3::IDENTITY;
     e.lump((lo + hi) * 0.5, (hi - lo) * 0.5, id, 0.15, 4, CAST, |q| q);
     e.lump(DVec3::new((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, hi.z), DVec3::new((hi.x - lo.x) * 0.38, (hi.y - lo.y) * 0.32, 0.05), id, 0.3, 4, PLASTIC, |q| q);
-    all.push(e);
+    // (the town bus has it under the rear seats, out of sight)
+    if !matches!(d.config.as_str(), "bus" | "omnibus") {
+        all.push(e);
+    }
     for w in &d.wheels {
         let (a, b) = (d.nodes[w.node1].pos, d.nodes[w.node2].pos);
         let mut p = wheel_at((a + b) * 0.5, (b - a).normalize_or(DVec3::X), s, l, &d.config, coarse);
@@ -164,7 +204,7 @@ fn bound(d: &VehicleDef, pieces: Vec<Piece>) -> Visual {
         let middle = wheel.map(|w| (rest[w.node1] + rest[w.node2]) * 0.5).zip(wheel);
         // (sheet metal, trim and what is fixed to it; a wheel turns, so it hangs on its own nodes)
         let steel = |m: &Mat| m.id == M_CAR && matches!(m.layer, finish::PAINT | finish::BUMPER | finish::RADIATOR | finish::PLASTIC | finish::GAP | finish::UNDER | finish::CHROME | finish::GRILLE | finish::BAND | finish::PLATE);
-        let bend = if wheel.is_none() { Bend::new(&rest, &on, &p.pos, &p.nor, p.mat.iter().map(steel).collect()).map(Arc::new) } else { None };
+        let bend = if wheel.is_none() && p.turns.is_none() { Bend::new(&rest, &on, &p.pos, &p.nor, p.mat.iter().map(steel).collect()).map(Arc::new) } else { None };
         let n = if bend.is_some() { 0 } else { p.pos.len() };
         let binds: Vec<_> = (0..n)
             .map(|i| {
@@ -173,6 +213,10 @@ fn bound(d: &VehicleDef, pieces: Vec<Piece>) -> Visual {
                 flex::bind(&rest, if out { &tyre } else { &on }, p.pos[i], p.nor[i]).unwrap_or_default()
             })
             .collect();
+        let (binds, rig) = match p.turns.filter(|_| bend.is_none()).and_then(|t| flex::Rig::steering(&rest, &on, &p.pos, &p.nor, t)) {
+            Some((b, r)) => (b, Some(r)),
+            None => (binds, None),
+        };
         let verts: Vec<Vertex> = (0..p.pos.len()).map(|i| vertex(&p, i)).collect();
         let first = vis.mesh.vertices.len() as u32;
         vis.mesh.indices.extend(p.idx.iter().map(|i| i + first));
@@ -183,7 +227,7 @@ fn bound(d: &VehicleDef, pieces: Vec<Piece>) -> Visual {
         nodes.dedup();
         let last = vec![Vec3::MAX; nodes.len()];
         let damage = broken(&p);
-        vis.chunks.push(flex::Chunk { name: p.name, first, binds, verts, nodes, last, dirty: true, rig: None, damage, bend });
+        vis.chunks.push(flex::Chunk { name: p.name, first, binds, verts, nodes, last, dirty: true, rig, damage, bend });
     }
     vis
 }
@@ -197,7 +241,7 @@ pub fn painted(v: &Visual, paint: [f32; 4]) -> Visual {
         chunks: v
             .chunks
             .iter()
-            .map(|c| flex::Chunk { name: c.name.clone(), first: c.first, binds: c.binds.clone(), verts: c.verts.iter().map(dye).collect(), nodes: c.nodes.clone(), last: c.last.clone(), dirty: true, rig: None, damage: c.damage.iter().map(DamageLook::copy).collect(), bend: c.bend.clone() })
+            .map(|c| flex::Chunk { name: c.name.clone(), first: c.first, binds: c.binds.clone(), verts: c.verts.iter().map(dye).collect(), nodes: c.nodes.clone(), last: c.last.clone(), dirty: true, rig: c.rig.clone(), damage: c.damage.iter().map(DamageLook::copy).collect(), bend: c.bend.clone() })
             .collect(),
         missing_meshes: vec![],
         missing_textures: vec![],

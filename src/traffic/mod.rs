@@ -65,9 +65,20 @@ pub struct Occ {
 pub enum BodyKind {
     Sedan,
     Hatch,
+    Estate,
+    Suv,
+    Pickup,
+    /// a saloon of the 1950s and 60s
+    Classic,
+    /// a saloon of about 1930
+    Vintage,
+    /// a delivery van of those years
+    Delivery,
     Van,
     /// goes round the bus stops (bus.rs)
     Bus,
+    /// and one of the 1940s to 60s
+    Omnibus,
 }
 
 impl BodyKind {
@@ -75,8 +86,15 @@ impl BodyKind {
         match self {
             BodyKind::Sedan => "sedan",
             BodyKind::Hatch => "hatch",
+            BodyKind::Estate => "estate",
+            BodyKind::Suv => "suv",
+            BodyKind::Pickup => "pickup",
+            BodyKind::Classic => "classic",
+            BodyKind::Vintage => "vintage",
+            BodyKind::Delivery => "delivery",
             BodyKind::Van => "van",
             BodyKind::Bus => "bus",
+            BodyKind::Omnibus => "omnibus",
         }
     }
     /// length, width (m) of the procedural car
@@ -84,8 +102,13 @@ impl BodyKind {
         match self {
             BodyKind::Sedan => (4.6, 1.8),
             BodyKind::Hatch => (4.0, 1.75),
+            BodyKind::Estate => (4.75, 1.8),
+            BodyKind::Suv => (4.65, 1.87),
+            BodyKind::Pickup => (5.5, 1.92),
+            BodyKind::Classic => (4.55, 1.7),
+            BodyKind::Vintage | BodyKind::Delivery => (4.2, 1.68),
             BodyKind::Van => (5.2, 2.0),
-            BodyKind::Bus => (7.5, 2.15),
+            BodyKind::Bus | BodyKind::Omnibus => (7.5, 2.2),
         }
     }
 }

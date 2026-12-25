@@ -79,6 +79,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   stacks of flat ovals.
 
 ### Crowds and traffic cost less
+- About a second after a city had loaded, one frame took 70 to 100 ms: the memory that loading had used went back to the
+  system all at once, while the frame waited. A thread of its own does that now.
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
   more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
   looked at a few people at a time, and the clothes of someone new are prepared before they come into view. The streets
@@ -98,6 +100,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The built-in cars (saloon, hatchback, van, small bus) have new bodies: pressed panels with shut lines, cut-out windows
   with seals, lamps with reflectors behind clear covers, grilles, mirrors, wipers, handles, number plates that differ, a
   cabin you see through the glass, alloy wheels with brake discs, tyres with tread and raised lettering.
+- Three more kinds drive in traffic: an estate with roof rails and an SUV with black plastic round its arches (`config:
+  "estate"`, `"suv"`), and a crew-cab pickup with an open bed (`"pickup"`). The mix of kinds is that of a western town.
+- Streets have cars of their year. Up to about 1940 upright saloons with a chromed radiator, bonnet louvres, wings of
+  their own, running boards, wire wheels and a spare on the tail (`"vintage"`); then round lamps, chromed bumpers and
+  hubcaps, a bonnet between its wings and the colours of the 1950s and 60s (`"classic"`), the last of them until 1990.
+- Old streets have delivery vans of their own (`"delivery"`): the chassis and front of the 1930 saloon, a square body with
+  two doors at the back and the spare wheel in the wing, in the colours shops had.
+- Streets of before about 1980 have the bus of their time (`"omnibus"`): a round roof in cream, small panes in painted
+  pillars, a windscreen in two halves, round lamps, a destination blind of cloth, brown leather seats.
+- The town bus has a flat front with a big windscreen and a lit destination sign, glass nearly all round, two folding
+  doors on the kerb side, a low floor, seats, poles and a driver's place. People board at its front door.
+- The steering wheel turns with the front wheels, clockwise to the right, in every built-in car and bus.
+- The van has flush sides, sliding doors on a rail, rear doors with panes, rub strips and unpainted bumpers.
 - Car paint is layered (colour, metal flakes, clear coat), with road dirt on the sills. Traffic has the colours real
   traffic has: mostly white, black, grey and silver.
 - Dents are smooth, crushed metal folds, its paint cracks down to primer and steel. Side windows burst into crumbs that
