@@ -3232,7 +3232,7 @@ Make a rigged, animated person from a profile (Character Studio): body, face wit
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `profile` | object | no | The person: {name, seed, describe, sex, age, height, weight, muscle, posture, body: {sliders}, face: {sliders}, skin: {tone, melanin, redness, freckles, weathering}, eyes: {color}, hair: {style, color}, facial_hair, clothing: [{garment, color, pattern}], detail}. All optional. |
+| `profile` | object | no | The person: {name, seed, describe, sex, age, height, weight, muscle, posture, body: {sliders}, face: {sliders}, skin: {tone, melanin, redness, freckles, weathering}, eyes: {color}, hair: {style, color}, facial_hair, clothing: [{garment, color, pattern, fabric}], year (what people of that time wear), region, cold (something warm over it), detail}. All optional. |
 | `preset` | string | no | Start from a preset (character_presets), e.g. ruth, marcus; profile fields go over it. |
 | `seed` | integer | no | Seed for everything the profile leaves out (same seed, same person). Minimum 0. |
 | `name` | string | no | Name (also the registry key for character:<name>). |
@@ -3249,7 +3249,7 @@ The Character Studio presets (example people such as Ruth, 72, warm and weathere
 
 No parameters.
 
-Returns: `{presets: [{name, description, profile}], sliders, hair_styles, facial_hair, garments, patterns, skin_tones, colors, details, blend_shapes}`
+Returns: `{presets: [{name, description, profile}], sliders, hair_styles, facial_hair, garments, patterns, fabrics, periods, regions, skin_tones, colors, details, blend_shapes}`
 
 ### `edit_character`
 

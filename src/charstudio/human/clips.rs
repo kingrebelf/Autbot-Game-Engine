@@ -7,6 +7,9 @@
 //! - the rest directions of the two skeletons are lined up (the library stands in a T, our people in an A);
 //! - the pelvis moves in proportion to the legs, the soles are put back on the ground with two-bone IK, and a foot in
 //!   contact travels backwards at exactly the clip's ground speed, so it does not slide;
+//! - the recordings are of a fighter, crouched, head down and arms out: standing people and walks are made here instead
+//!   (`own_stand`, `own_walk`: weight on one leg, arms that hang, the joint angles of an ordinary walk), and take only
+//!   the arms of clips that need theirs; other standing clips get their back and neck straightened (`upright`);
 //! - arms are kept out of the body's own width (belly, hips, a coat);
 //! - age, sex, weight, posture and the seed change the stride, cadence, arm swing, sway and stoop a little
 //!   (`Style`); a child's shorter legs step quicker by themselves;
@@ -88,6 +91,8 @@ struct Ix {
     ball: [usize; 2],
     /// each arm from the upper arm, from the forearm and from the hand out
     arm: [[Vec<usize>; 3]; 2],
+    /// each hand's fingers: (bone, which finger from the thumb, which joint from the knuckle)
+    fingers: [Vec<(usize, usize, usize)>; 2],
 }
 
 static BIN: &[u8] = include_bytes!("../../../assets/human/clips.bin");
@@ -111,8 +116,14 @@ fn lib() -> &'static Library {
             out
         };
         let arm = |s: &str| [below(f(&format!("upperarm_{s}"))), below(f(&format!("lowerarm_{s}"))), below(f(&format!("hand_{s}")))];
+        let fingers = |s: &str| {
+            let kinds = ["thumb", "index", "middle", "ring", "pinky"];
+            let which = |n: &str| kinds.iter().position(|k| n.strip_suffix(s).is_some_and(|n| n.starts_with(k)));
+            head.bones.iter().enumerate().filter_map(|(b, x)| Some((b, which(&x.name)?, (x.name.as_bytes()[x.name.len() - 3] - b'1') as usize))).collect()
+        };
         let ix = Ix {
             arm: [arm("l"), arm("r")],
+            fingers: [fingers("_l"), fingers("_r")],
             pelvis: f("pelvis"),
             spine: [f("spine_01"), f("spine_02"), f("spine_03")],
             neck: f("neck_01"),
@@ -245,7 +256,7 @@ const fn toward(name: &'static str, g: Spec, dir: f32, hips: f32, reverse: bool,
     Spec { name, dir, hips, reverse, stride: g.stride * stride, arms: g.arms * 0.7, ..g }
 }
 
-const WALK: Spec = gait("walk", "walk", 1.1, 0.83, 0.62, 0.9, 1.1);
+const WALK: Spec = gait("walk", "walk", 1.1, 0.83, 1.0, 1.0, 1.0);
 const RUN: Spec = gait("run", "run", 0.62, 0.79, 0.68, 0.5, 0.8);
 const CROUCH: Spec = gait("crouch_walk", "crouch_walk", 1.0, 0.72, 0.9, 1.0, 1.0);
 
@@ -264,10 +275,10 @@ const SPECS: &[Spec] = &[
     clip("idle_lantern", Legs::Stand),
     clip("idle_torch", Legs::Stand),
     WALK,
-    gait("walk_slow", "walk", 0.8, 0.98, 0.55, 0.8, 0.8),
-    gait("walk_fast", "walk", 1.22, 0.68, 0.68, 1.1, 1.3),
-    gait("walk_formal", "walk_formal", 1.1, 0.85, 0.62, 0.9, 1.0),
-    gait("walk_carry", "walk_carry", 1.1, 0.75, 0.62, 0.9, 1.0),
+    gait("walk_slow", "walk", 0.84, 0.98, 0.85, 0.9, 0.8),
+    gait("walk_fast", "walk", 1.24, 0.68, 1.0, 1.0, 1.25),
+    gait("walk_formal", "walk_formal", 1.06, 0.85, 1.0, 1.0, 1.0),
+    gait("walk_carry", "walk_carry", 1.0, 0.75, 0.9, 1.0, 1.0),
     gait("jog", "run", 0.43, 0.82, 0.48, 0.42, 0.62),
     RUN,
     gait("sprint", "sprint", 0.7, 0.82, 0.85, 0.7, 0.95),
@@ -398,6 +409,19 @@ impl Style {
     }
     fn lift(&self) -> f32 {
         (1.0 - 0.5 * self.elder) * (1.0 + 0.15 * self.child)
+    }
+    /// Which leg takes the weight when standing: 1 the left, -1 the right.
+    fn leg(&self) -> f32 {
+        if self.quirk[3] < 0.0 { -1.0 } else { 1.0 }
+    }
+    /// Where a standing person's foot is, and where it points: out in half hip widths, ahead in leg lengths; radians
+    /// to the left. The leg that rests is a little ahead and to the side, turned out more.
+    fn foot(&self, side: usize) -> (glam::Vec2, f32) {
+        let sg = if side == 0 { 1.0 } else { -1.0 };
+        let rests = sg != self.leg();
+        let wide = 1.0 - 0.12 * self.female + 0.28 * self.heavy + 0.16 * self.elder + 0.08 * self.quirk[0];
+        let out = 7.0 + 3.0 * self.quirk[1] + 6.0 * self.heavy + 4.0 * self.elder - 3.0 * self.child;
+        if rests { (glam::Vec2::new(wide * 1.16, 0.045 + 0.03 * (1.0 - self.elder) * (1.0 + self.quirk[2]) * 0.5), sg * (out + 7.0).to_radians()) } else { (glam::Vec2::new(wide * 0.94, -0.02), sg * out.to_radians()) }
     }
     fn sway(&self) -> f32 {
         1.0 + 0.45 * self.female + 0.5 * self.heavy + 0.2 * self.quirk[3]
@@ -565,7 +589,9 @@ impl Person {
         let c = source(s);
         let n = match (s.extra, s.trim) {
             (Extra::Turn(_), _) => return 0.9 * self.k.sqrt() * self.style.period(),
-            (Extra::Look | Extra::Shift, _) => (c.frames - 1) * 2,
+            (Extra::Look | Extra::Shift, _) => return 7.5,
+            // (long enough that nobody sees it come round)
+            _ if s.name == "idle" => return 9.6,
             (_, Some((a, b))) => b - a,
             _ => c.frames - 1,
         };
@@ -647,6 +673,10 @@ impl Lazy {
     /// The node whose translation the clip moves (without working the clip out).
     pub fn mover(&self) -> usize {
         self.person.nodes[lib().ix.pelvis]
+    }
+    /// How the person moves.
+    pub fn style(&self) -> Style {
+        self.person.style
     }
     /// Bytes it takes now.
     pub fn bytes(&self) -> usize {
@@ -771,9 +801,366 @@ fn wrap(a: f32) -> f32 {
     (a + PI).rem_euclid(TAU) - PI
 }
 
-/// How the standing clips' feet are moved from the library's stance (left foot forward, right foot back and turned
-/// out) to an ordinary one: offsets in leg lengths and turns, left and right.
-const STAND: [(Vec3, f32); 2] = [(Vec3::new(-0.085, 0.0, -0.16), 0.22), (Vec3::new(0.055, 0.0, 0.2), 0.5)];
+// ------------------------------------------------------------------ how people stand and walk
+
+/// What the body of a clip is made from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Made {
+    /// the recording as it is
+    No,
+    /// the recording with its fighter's crouch taken out of the back and the neck
+    Upright,
+    /// `own_stand`; `arms`: the recording's arms on it (somebody who gestures or holds something), else hanging
+    Stand { arms: bool },
+    /// `own_walk`, likewise
+    Walk { arms: bool },
+}
+
+impl Made {
+    fn of(s: &Spec) -> Made {
+        match s.src {
+            "walk" | "walk_formal" => Made::Walk { arms: false },
+            "walk_carry" => Made::Walk { arms: true },
+            "idle" if s.legs == Legs::Stand => Made::Stand { arms: false },
+            "idle_fold_arms" | "idle_talk" | "idle_phone" | "idle_no" | "yes" | "idle_lantern" | "idle_torch" => Made::Stand { arms: true },
+            _ if s.legs == Legs::Stand => Made::Upright,
+            _ => Made::No,
+        }
+    }
+}
+
+/// An arm that hangs. Angles in radians: the upper arm ahead of straight down, the bend of the elbow, away from the body.
+#[derive(Clone, Copy, Debug)]
+struct Hang {
+    ahead: f32,
+    elbow: f32,
+    out: f32,
+    /// how far the hand is turned in from facing the thigh (the thumb to the front)
+    turned: f32,
+    /// how curled the fingers are, 1 as in a hand at rest
+    curl: f32,
+}
+
+impl Hang {
+    /// The arm of a person who stands, left (0) or right.
+    fn of(st: &Style, side: usize) -> Hang {
+        // (no two arms hang alike)
+        let q = st.quirk[side] * if side == 0 { 1.0 } else { -1.0 };
+        let r = st.quirk[2 + side];
+        Hang {
+            ahead: (-3.0 + 3.0 * q + 2.5 * st.elder - 2.0 * st.heavy).to_radians(),
+            elbow: (15.0 + 5.0 * r - 3.0 * st.female + 8.0 * st.elder + 3.0 * st.heavy - 3.0 * st.child).to_radians(),
+            out: (6.0 - 1.5 * st.female + 5.0 * st.heavy + 1.5 * r).to_radians(),
+            turned: (17.0 + 8.0 * q + 9.0 * st.heavy).to_radians(),
+            curl: (1.05 + 0.22 * r + 0.15 * st.elder - 0.1 * st.female).max(0.6),
+        }
+    }
+}
+
+/// Hang an arm from the shoulder. `chest`: the chest's turn. (The library stands in a T with its palms down: an arm
+/// brought down to the side has the palm on the thigh and the elbow behind.)
+fn hang(at: &mut [Quat], ix: &Ix, side: usize, h: Hang, chest: Quat) {
+    let sg = if side == 0 { 1.0 } else { -1.0 };
+    let (rx, ry, rz) = (Quat::from_rotation_x, Quat::from_rotation_y, Quat::from_rotation_z);
+    let limb = |turn: f32, ahead: f32, out: f32| (chest * ry(-sg * turn) * rx(-ahead) * rz(-sg * (std::f32::consts::FRAC_PI_2 - out))).normalize();
+    at[ix.clavicle[side]] = (chest * rz(-sg * 0.06)).normalize();
+    at[ix.upper[side]] = limb(h.turned * 0.3, h.ahead, h.out);
+    at[ix.lower[side]] = limb(h.turned * 0.35, h.ahead + h.elbow, h.out * 0.55);
+    // (a loose wrist: the hand hangs straighter down than the forearm)
+    at[ix.hand[side]] = limb(h.turned, h.ahead + h.elbow * 0.62, h.out * 0.2 - 0.05);
+    curl(at, ix, side, h.curl);
+}
+
+/// The fingers of a hand at rest: each more curled than the one before it, from the index to the little finger.
+fn curl(at: &mut [Quat], ix: &Ix, side: usize, k: f32) {
+    const REST: [[f32; 3]; 5] = [[6.0, 10.0, 14.0], [15.0, 27.0, 14.0], [21.0, 33.0, 17.0], [25.0, 36.0, 19.0], [27.0, 34.0, 19.0]];
+    let sg = if side == 0 { 1.0 } else { -1.0 };
+    let hand = at[ix.hand[side]];
+    for &(b, finger, joint) in &ix.fingers[side] {
+        let a: f32 = REST[finger][..=joint].iter().sum::<f32>().to_radians() * k;
+        // the thumb comes in beside the index finger
+        let thumb = if finger == 0 { Quat::from_rotation_y(sg * 0.22) * Quat::from_rotation_x(0.25) } else { Quat::IDENTITY };
+        at[b] = (hand * Quat::from_rotation_z(-sg * a) * thumb).normalize();
+    }
+}
+
+/// How the recording's arm goes on a chest that is held another way: 1 where it hangs anyway, and is hung as in `hang`.
+fn hangs(w: &[Quat], n: usize, nb: usize, ix: &Ix, side: usize) -> f32 {
+    let l = lib();
+    let lib_rest = |b: usize| Vec3::from(l.head.bones[b].rest);
+    let dir = |f: usize, a: usize, b: usize| w[f * nb + a] * (lib_rest(b) - lib_rest(a)).normalize();
+    // (as it hangs least)
+    let low = (0..n).map(|f| dir(f, ix.upper[side], ix.lower[side]).y.max(dir(f, ix.lower[side], ix.hand[side]).y + 0.12)).fold(-1.0, f32::max);
+    1.0 - smooth01((low + 0.86) / 0.12)
+}
+
+/// Pelvis, back, neck and head of somebody upright: turns from rest, from the hips up.
+fn back(at: &mut [Quat], ix: &Ix, pelvis: Quat, chest: Quat) {
+    at[ix.pelvis] = pelvis;
+    for (b, k) in [(ix.spine[0], 0.3), (ix.spine[1], 0.65), (ix.spine[2], 1.0)] {
+        at[b] = pelvis.slerp(chest, k).normalize();
+    }
+}
+
+/// Somebody who stands: on one leg more than on the other, the hips and shoulders tilted against one another, the arms
+/// hanging, never quite still. `arms`: the recording's arms, and how its head moves, on this body.
+fn own_stand(w: &mut [Quat], pel: &mut [Vec3], n: usize, s: &Spec, st: &Style, arms: bool) {
+    let ix = &lib().ix;
+    let nb = lib().head.bones.len();
+    let rad = |yaw: f32, pitch: f32, roll: f32| Quat::from_euler(glam::EulerRot::YXZ, yaw.to_radians(), pitch.to_radians(), roll.to_radians());
+    let free = [0, 1].map(|side| if arms { hangs(w, n, nb, ix, side) } else { 1.0 });
+    let old_head = mean((0..n).map(|f| w[f * nb + ix.head]));
+    let old_chest = mean((0..n).map(|f| w[f * nb + ix.spine[2]]));
+    let leg = st.leg();
+    // the hand at the ear (the recording holds nothing, a foot away from the head), the other arm hangs
+    let phone = matches!(s.src, "idle_phone").then(|| (0..2).max_by(|&a, &b| {
+        let y = |side: usize| (w[ix.lower[side]] * Vec3::X * if side == 0 { 1.0 } else { -1.0 }).y;
+        y(a).total_cmp(&y(b))
+    }).unwrap());
+    for f in 0..n {
+        let u = f as f32 / (n - 1) as f32;
+        // (whole numbers of waves, so the clip closes)
+        let wave = |k: f32, at: f32| (TAU * (k * u + at)).sin();
+        let more = if arms { 0.5 } else { 1.0 };
+        let mut on = leg * (0.8 + 0.12 * more * wave(1.0, 0.1) + 0.06 * more * wave(2.0, 0.6));
+        if s.extra == Extra::Shift {
+            // over to the other leg, a while there, and back
+            let k = smooth01((u - 0.12) / 0.14) - smooth01((u - 0.78) / 0.14);
+            on *= 1.0 - 1.95 * k;
+        }
+        if matches!(s.extra, Extra::Turn(_)) {
+            on *= 0.2;
+        }
+        let at = &mut w[f * nb..(f + 1) * nb];
+        let slump = 2.0 + 2.5 * st.quirk[2] - 2.0 * st.female;
+        let hollow = 2.5 * st.female - 1.0 + 2.0 * st.heavy;
+        let pelvis = rad(-3.0 * on, hollow, 3.4 * on * (1.0 - 0.4 * st.elder));
+        // (the shoulders lean the other way, and turn a little as the weight goes)
+        let mut chest = rad(1.0 * on + 0.8 * more * wave(1.0, 0.35), slump - 2.0 * st.heavy + 0.5 * more * wave(2.0, 0.2), -1.6 * on);
+        let (o_head, o_chest) = (at[ix.head], at[ix.spine[2]]);
+        if arms {
+            chest *= old_chest.inverse() * o_chest;
+        }
+        // (what the recording's arms are carried by, before the chest is put upright)
+        let carry = chest * o_chest.inverse();
+        back(at, ix, pelvis, chest);
+        let head = rad(2.0 * st.quirk[0] - 0.5 * on, 1.0 + 1.5 * st.quirk[1] + 0.5 * more * wave(1.0, 0.8), 1.5 * st.quirk[3] + 0.6 * more * wave(1.0, 0.55));
+        at[ix.head] = if arms { head * old_head.inverse() * o_head } else { head }.normalize();
+        at[ix.neck] = at[ix.spine[2]].slerp(at[ix.head], 0.55);
+        for side in 0..2 {
+            let sg = if side == 0 { 1.0 } else { -1.0 };
+            turn_all(at, &ix.arm[side][0], carry);
+            at[ix.clavicle[side]] = (carry * at[ix.clavicle[side]]).normalize();
+            // (the recording talks with both hands before its chest all the time: people let them sink, one and then the
+            // other, and lift them to make a point)
+            let rests = if s.src == "idle_talk" { 0.52 + 0.3 * wave(1.0, 0.15 + 0.4 * side as f32) + 0.14 * wave(3.0, 0.5 * side as f32) } else if phone.is_some_and(|p| p != side) { 1.0 } else { free[side] };
+            if rests > 0.0 {
+                let mut h = Hang::of(st, side);
+                h.ahead += 0.7f32.to_radians() * more * wave(1.0, 0.2 + 0.3 * side as f32);
+                h.elbow += 1.2f32.to_radians() * more * wave(2.0, 0.7 + 0.4 * side as f32);
+                let before: Vec<Quat> = at.to_vec();
+                // (the arms hang down whichever way the chest leans)
+                hang(at, ix, side, h, Quat::from_rotation_y(yaw_of(chest)));
+                if rests < 1.0 {
+                    for &b in ix.arm[side][0].iter().chain([&ix.clavicle[side]]) {
+                        at[b] = before[b].slerp(at[b], rests).normalize();
+                    }
+                }
+            }
+            if phone == Some(side) {
+                at_the_ear(at, ix, side, chest, 0.02 * more * wave(2.0, 0.3));
+            }
+            // straight legs, the knees over the feet
+            let (_, points) = st.foot(side);
+            let knee = Quat::from_rotation_y(points * 0.75) * Quat::from_rotation_x(-0.06 * if sg == on.signum() { 0.2 } else { 1.0 });
+            at[ix.thigh[side]] = knee;
+            at[ix.calf[side]] = Quat::from_rotation_y(points * 0.9) * Quat::from_rotation_x(0.05);
+            at[ix.foot[side]] = Quat::from_rotation_y(points);
+            at[ix.ball[side]] = at[ix.foot[side]];
+        }
+        pel[f] = Vec3::new(0.034 * on, 0.0, 0.0);
+    }
+}
+
+/// A phone held to the ear: the elbow down in front, the forearm up, the palm to the cheek. `lift`: the elbow up (radians).
+fn at_the_ear(at: &mut [Quat], ix: &Ix, side: usize, chest: Quat, lift: f32) {
+    let l = lib();
+    let sg = if side == 0 { 1.0 } else { -1.0 };
+    let rest = |b: usize| Vec3::from(l.head.bones[b].rest);
+    let shoulder = |at: &[Quat]| at[ix.spine[2]] * (rest(ix.clavicle[side]) - rest(ix.neck)) + at[ix.clavicle[side]] * (rest(ix.upper[side]) - rest(ix.clavicle[side]));
+    at[ix.clavicle[side]] = (chest * Quat::from_rotation_z(sg * 0.10)).normalize();
+    // from the shoulder to the wrist, which lies beside the jaw
+    let ear = at[ix.neck] * (rest(ix.head) - rest(ix.neck)) + at[ix.head] * Vec3::new(sg * 0.115, -0.085, 0.07);
+    let to = ear - shoulder(at);
+    let (a, b) = ((rest(ix.lower[side]) - rest(ix.upper[side])).length(), (rest(ix.hand[side]) - rest(ix.lower[side])).length());
+    let d = to.length().clamp((a - b).abs() + 0.02, a + b - 0.01);
+    let along = to.normalize_or(Vec3::Y);
+    let way = Vec3::new(sg * 0.35, -1.2 + lift, 0.7);
+    let elbow = (way - along * way.dot(along)).normalize_or(Vec3::Z);
+    let x = (a * a + d * d - b * b) / (2.0 * d);
+    let bend = along * x + elbow * (a * a - x * x).max(0.0).sqrt();
+    let (upper, lower) = (bend.normalize(), (along * d - bend).normalize());
+    // (a bone of the library's arm lies along x with the palm down: turned so that it points `to` and its palm `palm`)
+    let lay = |to: Vec3, palm: Vec3| {
+        let x = to * sg;
+        let y = (-palm - x * (-palm).dot(x)).normalize_or(Vec3::Y);
+        Quat::from_mat3(&glam::Mat3::from_cols(x, y, x.cross(y))).normalize()
+    };
+    let cheek = Vec3::new(-sg, 0.1, 0.0);
+    let hand = lay(Vec3::new(-sg * 0.12, 0.93, -0.35).normalize(), cheek);
+    at[ix.upper[side]] = lay(upper, (lower - upper * lower.dot(upper)).normalize_or(cheek));
+    at[ix.lower[side]] = lay(lower, cheek);
+    at[ix.hand[side]] = hand;
+    curl(at, ix, side, 1.3);
+}
+
+/// A curve round a cycle through (percent, value), smooth.
+fn round(keys: &[(f32, f32)], x: f32) -> f32 {
+    let x = x.rem_euclid(1.0) * 100.0;
+    let n = keys.len();
+    let i = keys.iter().rposition(|k| k.0 <= x).unwrap_or(n - 1);
+    let key = |j: isize| {
+        let (q, r) = (j.div_euclid(n as isize), j.rem_euclid(n as isize) as usize);
+        (keys[r].0 + 100.0 * q as f32, keys[r].1)
+    };
+    let i = i as isize;
+    let (a, b, c, d) = (key(i - 1), key(i), key(i + 1), key(i + 2));
+    let t = (x - b.0) / (c.0 - b.0);
+    // (Hermite with the slopes of the neighbours)
+    let (m0, m1) = ((c.1 - a.1) / (c.0 - a.0) * (c.0 - b.0), (d.1 - b.1) / (d.0 - b.0) * (c.0 - b.0));
+    let (t2, t3) = (t * t, t * t * t);
+    b.1 * (2.0 * t3 - 3.0 * t2 + 1.0) + m0 * (t3 - 2.0 * t2 + t) + c.1 * (3.0 * t2 - 2.0 * t3) + m1 * (t3 - t2)
+}
+
+/// The joints of an ordinary walk over a cycle that begins as the heel comes down (degrees, as gait laboratories measure
+/// them): the thigh ahead of the vertical, the bend of the knee, and the ankle, toes up.
+const HIP: [(f32, f32); 11] = [(0.0, 29.0), (10.0, 24.0), (20.0, 15.0), (30.0, 5.0), (40.0, -4.0), (50.0, -11.0), (57.0, -9.0), (65.0, 3.0), (75.0, 21.0), (85.0, 31.0), (93.0, 31.0)];
+const KNEE: [(f32, f32); 12] = [(0.0, 5.0), (7.0, 13.0), (14.0, 18.0), (22.0, 14.0), (32.0, 7.0), (41.0, 5.0), (50.0, 12.0), (57.0, 28.0), (65.0, 50.0), (72.0, 60.0), (81.0, 45.0), (92.0, 10.0)];
+const ANKLE: [(f32, f32); 11] = [(0.0, 1.0), (6.0, -5.0), (13.0, -1.0), (28.0, 5.0), (43.0, 10.0), (52.0, 4.0), (59.0, -12.0), (64.0, -17.0), (73.0, -5.0), (83.0, 2.0), (92.0, 3.0)];
+
+/// Somebody who walks: heel first, over a nearly straight leg, off the ball of the foot; the hips turn with the leg that
+/// goes ahead, drop on the side of the leg that swings and move over the one that stands; the shoulders and arms go the
+/// other way round, and the head stays where it is.
+fn own_walk(w: &mut [Quat], pel: &mut [Vec3], n: usize, s: &Spec, st: &Style, arms: bool) {
+    let l = lib();
+    let ix = &l.ix;
+    let nb = l.head.bones.len();
+    let rest = |b: usize| Vec3::from(l.head.bones[b].rest);
+    let (rx, ry) = (Quat::from_rotation_x, Quat::from_rotation_y);
+    let rad = |yaw: f32, pitch: f32, roll: f32| Quat::from_euler(glam::EulerRot::YXZ, yaw.to_radians(), pitch.to_radians(), roll.to_radians());
+    let formal = s.src == "walk_formal";
+    // (a longer stride is a brisker walk)
+    let brisk = ((s.stride - 1.1) / 0.12).clamp(-2.0, 1.5);
+    let cycle = n - 1;
+    let free = [0, 1].map(|side| if arms { hangs(w, n, nb, ix, side) } else { 1.0 });
+    let mut hip_y = vec![0.0f32; n];
+    for f in 0..n {
+        // every gait begins with the middle of the left foot's step at a quarter of the cycle (`bake`); a foot is down for
+        // 62 hundredths of it
+        let mut u = (f as f32 / cycle as f32 - 0.25 + 0.31).rem_euclid(1.0);
+        if s.reverse {
+            u = (0.31 + 0.25 - f as f32 / cycle as f32).rem_euclid(1.0);
+        }
+        let at = &mut w[f * nb..(f + 1) * nb];
+        let o_chest = at[ix.spine[2]];
+        // once a cycle: +1 as the left heel comes down; twice: +1 at each heel
+        let one = (TAU * (u - 0.02)).cos();
+        let stand = (TAU * (u - 0.06)).sin();
+        // (each hip drops as the other leg takes the weight, and is level again soon after)
+        let drop = (TAU * (u - 0.02)).sin() + 0.35 * (TAU * 3.0 * (u - 0.02)).sin();
+        let pelvis = rad(-4.5 * one, 2.0 + 1.0 * brisk, 3.6 * drop);
+        let up = 2.5 + 0.8 * brisk - if formal { 2.0 } else { 0.0 } + 1.2 * st.quirk[2];
+        let chest = rad(4.0 * one, up, -1.0 * drop);
+        back(at, ix, pelvis, chest);
+        at[ix.head] = rad(0.6 * one, 1.5 + 0.5 * (2.0 * TAU * u).cos(), 0.0);
+        at[ix.neck] = at[ix.spine[2]].slerp(at[ix.head], 0.55);
+        let carry = chest * o_chest.inverse();
+        for side in 0..2 {
+            let sg = if side == 0 { 1.0 } else { -1.0 };
+            let v = u + 0.5 * side as f32;
+            let (hip, knee, ankle) = (round(&HIP, v), round(&KNEE, v), round(&ANKLE, v));
+            let (thigh, shin) = (hip, hip - knee);
+            let sole = shin + ankle;
+            // the toes stay flat on the ground while the heel comes up
+            let x = v.rem_euclid(1.0);
+            let bent = (-sole).clamp(0.0, 34.0) * smooth01((x - 0.36) / 0.08) * (1.0 - smooth01((x - 0.6) / 0.1));
+            let out = sg * (6.0 + 2.5 * st.quirk[1] + 5.0 * st.heavy + 3.0 * st.elder - 3.0 * st.female).to_radians();
+            let toe = ry(out);
+            at[ix.thigh[side]] = ry(out * 0.5) * rx(-thigh.to_radians());
+            at[ix.calf[side]] = ry(out * 0.7) * rx(-shin.to_radians());
+            at[ix.foot[side]] = toe * rx(-sole.to_radians());
+            at[ix.ball[side]] = toe * rx(-(sole + bent).to_radians());
+            turn_all(at, &ix.arm[side][0], carry);
+            at[ix.clavicle[side]] = (carry * at[ix.clavicle[side]]).normalize();
+            if free[side] > 0.5 {
+                // the arm goes with the other leg; the elbow gives as it comes to the front
+                let ahead = -(TAU * (v - 0.015)).cos();
+                let mut h = Hang::of(st, side);
+                let big = 1.0 + 0.12 * brisk - if formal { 0.25 } else { 0.0 };
+                h.ahead = (-4.0 + 17.0 * big * ahead + 3.0 * st.elder).to_radians();
+                h.elbow = h.elbow * 0.9 + (3.0 + 2.0 * brisk.max(0.0) + 10.0 * big * (0.5 + 0.5 * -(TAU * (v - 0.06)).cos())).to_radians();
+                h.turned *= 0.85;
+                hang(at, ix, side, h, ry(yaw_of(chest) * 0.5));
+            }
+        }
+        // the hips are as high as the leg that stands holds them
+        let need = |side: usize| {
+            let at = &w[f * nb..(f + 1) * nb];
+            let hip = at[ix.pelvis] * (rest(ix.thigh[side]) - rest(ix.pelvis));
+            let ankle = hip + at[ix.thigh[side]] * (rest(ix.calf[side]) - rest(ix.thigh[side])) + at[ix.calf[side]] * (rest(ix.foot[side]) - rest(ix.calf[side]));
+            let (a, b) = (rest(ix.foot[side]), rest(ix.ball[side]));
+            let low = [at[ix.foot[side]] * Vec3::new(0.0, -a.y, -0.05), at[ix.foot[side]] * Vec3::new(0.0, -a.y, b.z - a.z), at[ix.foot[side]] * (b - a) + at[ix.ball[side]] * Vec3::new(0.0, -b.y, 0.08)];
+            -(ankle.y + low.iter().map(|q| q.y).fold(f32::MAX, f32::min))
+        };
+        hip_y[f] = need(0).max(need(1));
+        pel[f] = Vec3::new(0.026 * stand, 0.0, 0.004 * (2.0 * TAU * (u - 0.1)).cos());
+    }
+    // (where one leg takes over from the other there is a corner: smoothed round the cycle)
+    for _ in 0..3 {
+        let was = hip_y.clone();
+        for f in 0..n {
+            hip_y[f] = (was[(f + cycle - 1) % cycle] + 2.0 * was[f % cycle] + was[(f + 1) % cycle]) * 0.25;
+        }
+    }
+    for f in 0..n {
+        pel[f].y = (hip_y[f] - rest(ix.pelvis).y) / l.head.leg;
+    }
+}
+
+/// The recordings are of a fighter: back bent, head down and forward, side on. What they do is kept, and the back and
+/// the neck are straightened by as much as they are bent when nothing is done.
+fn upright(w: &mut [Quat], n: usize) {
+    static BENT: OnceLock<Vec<Quat>> = OnceLock::new();
+    let l = lib();
+    let ix = &l.ix;
+    let nb = l.head.bones.len();
+    let bent = BENT.get_or_init(|| {
+        let i = raw(l.head.clips.iter().find(|c| c.name == "idle").unwrap());
+        let mut at = vec![Quat::IDENTITY; nb];
+        for (b, bone) in l.head.bones.iter().enumerate() {
+            at[b] = if bone.parent >= 0 { at[bone.parent as usize] * i.rot[b] } else { i.rot[b] };
+        }
+        at
+    });
+    // (only the bending: which way the body faces is put right later)
+    let straight = |b: usize, left: f32| {
+        let q = bent[b];
+        let yaw = Quat::from_rotation_y(yaw_of(q));
+        let lean = q * yaw.inverse();
+        (yaw * scale_turn((yaw.inverse() * lean * yaw).normalize(), left - 1.0) * yaw.inverse()).normalize()
+    };
+    let (chest, turns) = (straight(ix.spine[2], 0.15), [(ix.pelvis, 0.3), (ix.spine[0], 0.2), (ix.spine[1], 0.2), (ix.spine[2], 0.15), (ix.neck, 0.15), (ix.head, 0.1)].map(|(b, k)| (b, straight(b, k))));
+    for f in 0..n {
+        let at = &mut w[f * nb..(f + 1) * nb];
+        for (b, d) in turns {
+            at[b] = (d * at[b]).normalize();
+        }
+        for side in 0..2 {
+            at[ix.clavicle[side]] = (chest * at[ix.clavicle[side]]).normalize();
+            turn_all(at, &ix.arm[side][0], chest.slerp(Quat::IDENTITY, 0.5));
+        }
+    }
+}
 
 /// Fit one clip to one person.
 fn bake(p: &Person, s: &Spec) -> Frames {
@@ -800,7 +1187,8 @@ fn bake(p: &Person, s: &Spec) -> Frames {
     } else {
         match s.extra {
             Extra::Turn(_) => (28, Box::new(move |f| f * 2 % cycle)),
-            Extra::Look | Extra::Shift => (cycle * 2 + 1, Box::new(move |f| f % cycle)),
+            Extra::Look | Extra::Shift => (91, Box::new(|_| 0)),
+            _ if s.name == "idle" => (97, Box::new(|_| 0)),
             Extra::None => (c.frames, Box::new(|f| f)),
         }
     };
@@ -827,6 +1215,14 @@ fn bake(p: &Person, s: &Spec) -> Frames {
             off = off.lerp(i.pelvis[0], s.calm);
         }
         pel.push(off);
+    }
+    // how an ordinary person stands and walks, in place of the recording's fighter
+    let made = Made::of(s);
+    match made {
+        Made::Walk { arms } => own_walk(&mut w, &mut pel, n, s, st, arms),
+        Made::Stand { arms } => own_stand(&mut w, &mut pel, n, s, st, arms),
+        Made::Upright => upright(&mut w, n),
+        Made::No => {}
     }
     // where the recording's feet are (its own proportions), for the paths the feet follow
     let mut foot_path = [vec![Vec3::ZERO; n], vec![Vec3::ZERO; n]];
@@ -869,9 +1265,8 @@ fn bake(p: &Person, s: &Spec) -> Frames {
             }
         }
     }
-    // idle hands: the library's hang like a wrestler's, elbows out and half clenched
-    let idles = stand && s.src == "idle" || matches!(s.src, "idle_no" | "yes");
-    let (inward, hang, loose) = if idles { (0.55, 0.5, 0.5) } else if relaxed && gait { (0.5, 0.0, 0.45) } else { (0.0, 0.0, 0.0) };
+    // a runner's hands: the library's are half clenched, the elbows out
+    let (inward, hang, loose) = if relaxed && gait && made == Made::No { (0.5, 0.0, 0.45) } else { (0.0, 0.0, 0.0) };
     if inward > 0.0 {
         for f in 0..n {
             let at = &mut w[f * nb..(f + 1) * nb];
@@ -897,10 +1292,14 @@ fn bake(p: &Person, s: &Spec) -> Frames {
             }
         }
     }
-    // a slow run is not a sprint in slow motion: the chest twists less and stays more upright
-    if gait && s.src == "run" {
+    // a slow run is not a sprint in slow motion: the chest twists less, and stays more upright (the recording's runs bent
+    // over by thirty degrees and more, whatever the speed)
+    if gait && matches!(s.src, "run" | "sprint") {
         let k = (s.arms * 0.95).clamp(0.5, 1.0);
-        let up = Quat::from_rotation_x(-0.16 * (1.0 - k) / 0.5);
+        let bent = (mean((0..n - 1).map(|f| w[f * nb + ix.spine[2]])) * Vec3::Y).z.clamp(-1.0, 1.0).asin();
+        let goal = if s.reverse { 0.0 } else { (4.0 + 11.0 * s.stride).to_radians() };
+        let up = Quat::from_rotation_x((goal - bent).min(0.0));
+        let up_hips = Quat::from_rotation_x((goal - bent).min(0.0) * 0.5);
         let above = |b: usize| -> Vec<usize> {
             let mut v = vec![b];
             for (i, x) in l.head.bones.iter().enumerate() {
@@ -920,6 +1319,11 @@ fn bake(p: &Person, s: &Spec) -> Frames {
             turn_all(at, &head[1], d);
             at[ix.spine[1]] = scale_turn(d, 0.66) * at[ix.spine[1]];
             at[ix.spine[0]] = scale_turn(d, 0.33) * at[ix.spine[0]];
+            at[ix.pelvis] = (up_hips * at[ix.pelvis]).normalize();
+            // (the hands stay about where they were: not before the face)
+            for side in 0..2 {
+                turn_all(at, &ix.arm[side][0], Quat::from_rotation_x((bent - goal).max(0.0) * 0.6));
+            }
             // (the eyes stay on the way ahead)
             at[ix.neck] = scale_turn(d, 0.5).inverse() * at[ix.neck];
             at[ix.head] = keep;
@@ -942,13 +1346,12 @@ fn bake(p: &Person, s: &Spec) -> Frames {
         let old = at[ix.pelvis];
         let mut new = if sway != 1.0 { pel_mean * scale_turn(pel_mean.inverse() * old, sway) } else { old };
         let mut twist_all = 0.0;
-        if stand {
+        if stand && made == Made::Upright {
             // (the library stands side on, like a boxer: face front)
             new = Quat::from_rotation_y(-pel_yaw * 0.8) * new;
             twist_all = -chest_yaw * 0.8;
         }
         new = Quat::from_rotation_y(hips) * new;
-        let mut lean = 0.0;
         match s.extra {
             Extra::Look => {
                 // left, a while, right, a while, back
@@ -957,12 +1360,6 @@ fn bake(p: &Person, s: &Spec) -> Frames {
                 for (b, share) in [(ix.spine[1], 0.1), (ix.spine[2], 0.25), (ix.neck, 0.6), (ix.head, 1.0)] {
                     at[b] = Quat::from_rotation_y(look * share) * at[b];
                 }
-            }
-            Extra::Shift => {
-                let k = smooth01(u / 0.15) - 2.0 * smooth01((u - 0.45) / 0.15) + smooth01((u - 0.85) / 0.15);
-                lean = k;
-                new = Quat::from_rotation_z(-0.07 * k) * Quat::from_rotation_y(0.08 * k) * new;
-                pel[f].x += 0.045 * k;
             }
             _ => {}
         }
@@ -981,7 +1378,7 @@ fn bake(p: &Person, s: &Spec) -> Frames {
             at[ix.neck] = Quat::from_rotation_y(-twist_all * 0.5) * at[ix.neck];
         }
         let d = (new * old.inverse()).normalize();
-        let up_d = if stand { (new * (Quat::from_rotation_y(twist_all) * old).inverse()).normalize() } else { d };
+        let up_d = if stand && made == Made::Upright { (new * (Quat::from_rotation_y(twist_all) * old).inverse()).normalize() } else { d };
         at[ix.pelvis] = new.normalize();
         at[ix.spine[0]] = (scale_turn(up_d, 0.67) * at[ix.spine[0]]).normalize();
         at[ix.spine[1]] = (scale_turn(up_d, 0.33) * at[ix.spine[1]]).normalize();
@@ -1019,7 +1416,6 @@ fn bake(p: &Person, s: &Spec) -> Frames {
             }
         }
         q.y -= 0.02 * st.elder * if matches!(s.legs, Legs::Gait | Legs::Stand) { 1.0 } else { 0.0 };
-        q.y -= 0.004 * lean.abs();
     }
 
     // ---- on to this body: turns with the rest directions lined up, and the pelvis' place
@@ -1066,6 +1462,9 @@ fn bake(p: &Person, s: &Spec) -> Frames {
     for side in 0..2 {
         let sg = if side == 0 { 1.0 } else { -1.0 };
         let lib_hip = lib_rest(ix.thigh[side]).x;
+        // (standing clips: where this foot is on average, and which way it points)
+        let usual = foot_path[side].iter().sum::<Vec3>() / n as f32;
+        let points = yaw_of(mean((0..n).map(|f| w[f * nb + ix.foot[side]])));
         for f in 0..n {
             let q = foot_path[side][f];
             let mut turn = Quat::IDENTITY;
@@ -1073,9 +1472,9 @@ fn bake(p: &Person, s: &Spec) -> Frames {
                 let wide = (q.x - lib_hip) * p.k * 0.6 + hip_x(side) * st.width() * if s.dir != 0.0 { 1.25 } else { 1.0 };
                 across * Vec3::new(wide, 0.0, 0.0) + along * Vec3::new(0.0, 0.0, q.z * p.k * stride)
             } else if stand {
-                let (o, yaw) = STAND[side];
-                turn = Quat::from_rotation_y(yaw);
-                (Vec3::new(q.x, 0.0, q.z) + o * l.head.leg) * p.k + Vec3::X * sg * (0.03 * st.heavy + (hip_x(side).abs() - lib_hip.abs() * p.k) * 0.7) - Vec3::X * sg * 0.02 * st.female * p.k
+                let (spot, yaw) = st.foot(side);
+                turn = Quat::from_rotation_y(yaw - points);
+                Vec3::new(hip_x(side) * spot.x, 0.0, spot.y * p.leg) + Vec3::new(q.x - usual.x, 0.0, q.z - usual.z) * p.k
             } else {
                 Vec3::new(q.x, 0.0, q.z) * p.k + Vec3::X * sg * (hip_x(side).abs() - lib_hip.abs() * p.k)
             };

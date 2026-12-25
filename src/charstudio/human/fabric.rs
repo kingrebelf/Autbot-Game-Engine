@@ -1,0 +1,485 @@
+//! What clothes are made of, and the pictures of their making.
+//!
+//! `Stuff` is what the renderer needs to draw a cloth or a leather from close by: the kind (its threads, stitches or
+//! grain are made in shaders/entity.wgsl `cloth_close`, sharp at any distance) and the pattern in it. A garment's
+//! seams, stitching, pockets, creases and wear are painted here in code, once per kind of garment: `cut_<kind>` (a grey
+//! that multiplies the dye) and `cut_<kind>_n` (their relief). Patterns are laid out on the neutral body (cut.rs), so
+//! one picture serves everybody.
+
+use super::tailor::{Sheet, LEGS, LONG, TOPS};
+
+/// Kinds of stuff, by their number in the shader.
+pub const STUFFS: &[(&str, u32)] = &[
+    ("cotton", 1), ("twill", 2), ("denim", 3), ("jersey", 4), ("knit", 5), ("wool", 6), ("leather", 7), ("satin", 8), ("corduroy", 9), ("linen", 10), ("suede", 11),
+];
+/// Patterns, by theirs ("denim" and "knit" of older profiles are stuffs, not patterns).
+pub const WEAVES: &[(&str, u32)] = &[
+    ("plain", 0), ("stripes", 1), ("check", 2), ("pinstripe", 3), ("breton", 4), ("tartan", 5), ("herringbone", 6), ("dots", 7), ("floral", 8), ("windowpane", 9), ("fairisle", 10),
+];
+
+/// What a piece is made of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stuff {
+    pub kind: u32,
+    pub pattern: u32,
+    pub second: [f32; 3],
+    /// metres one picture (uv 0..1) spans
+    pub span: [f32; 2],
+}
+
+impl Stuff {
+    pub fn new(kind: &str, pattern: &str, second: [f32; 3], span: [f32; 2]) -> Stuff {
+        let f = |l: &[(&str, u32)], n: &str, d| l.iter().find(|x| x.0 == n).map_or(d, |x| x.1);
+        Stuff { kind: f(STUFFS, kind, 1), pattern: f(WEAVES, pattern, 0), second, span }
+    }
+    pub fn name(&self) -> &'static str {
+        STUFFS.iter().find(|x| x.1 == self.kind).map_or("cotton", |x| x.0)
+    }
+    /// As the renderer takes it (entity.wgsl `cloth_close`): four numbers, the second colour as square roots in 24 bits.
+    pub fn packed(&self) -> [f32; 4] {
+        let c = self.second.map(|x| (x.clamp(0.0, 1.0).sqrt() * 255.0).round() as u32);
+        [(self.kind + 16 * self.pattern) as f32, self.span[0], self.span[1], ((c[0] << 16) + (c[1] << 8) + c[2]) as f32]
+    }
+    /// How rough it is, and how much light its fuzz catches at the rim (a share of its colour, and its roughness).
+    pub fn surface(&self) -> (f32, f32, f32) {
+        match self.name() {
+            "cotton" => (0.82, 0.22, 0.5),
+            "twill" => (0.80, 0.28, 0.5),
+            "denim" => (0.86, 0.22, 0.6),
+            "jersey" => (0.88, 0.35, 0.55),
+            "knit" => (0.94, 0.75, 0.6),
+            "wool" => (0.93, 0.65, 0.55),
+            "leather" => (0.50, 0.0, 0.5),
+            "satin" => (0.56, 0.30, 0.4),
+            "corduroy" => (0.90, 0.8, 0.45),
+            "suede" => (0.92, 0.7, 0.45),
+            _ => (0.90, 0.25, 0.6),
+        }
+    }
+    /// How stiffly it bends (drape.rs `Hand`).
+    pub fn stiff(&self) -> f32 {
+        match self.name() {
+            "satin" => 0.10,
+            "cotton" => 0.26,
+            "jersey" => 0.20,
+            "linen" => 0.34,
+            "twill" => 0.36,
+            "knit" => 0.42,
+            "corduroy" => 0.5,
+            "wool" => 0.5,
+            "denim" => 0.55,
+            _ => 0.75,
+        }
+    }
+}
+
+/// A picture being painted, in decimetres of pattern: a grey and a height (millimetres).
+struct Canvas {
+    w: usize,
+    h: usize,
+    s: Sheet,
+    grey: Vec<f32>,
+    high: Vec<f32>,
+}
+
+fn rnd(x: i32, y: i32, s: u32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ s.wrapping_mul(0xC2B2_AE3D);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+    ((h ^ (h >> 15)) >> 8) as f32 / 16_777_216.0
+}
+fn noise(x: f32, y: f32, s: u32) -> f32 {
+    let (i, j) = (x.floor(), y.floor());
+    let f = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (u, v) = (f(x - i), f(y - j));
+    let (i, j) = (i as i32, j as i32);
+    let g = |a, b| rnd(i + a, j + b, s) * 2.0 - 1.0;
+    (g(0, 0) * (1.0 - u) + g(1, 0) * u) * (1.0 - v) + (g(0, 1) * (1.0 - u) + g(1, 1) * u) * v
+}
+fn sm(a: f32, b: f32, x: f32) -> f32 {
+    super::rig::sstep(a, b, x)
+}
+
+impl Canvas {
+    fn new(s: Sheet, w: usize, h: usize) -> Canvas {
+        Canvas { w, h, s, grey: vec![1.0; w * h], high: vec![0.0; w * h] }
+    }
+    fn per(&self) -> f32 {
+        self.w as f32 / self.s.w
+    }
+    /// Every texel within `r` of the box between two corners (sheet decimetres from the top left).
+    fn over(&mut self, lo: [f32; 2], hi: [f32; 2], mut f: impl FnMut(f32, f32, &mut f32, &mut f32)) {
+        let k = self.per();
+        let (x0, x1) = ((lo[0] * k).max(0.0) as usize, ((hi[0] * k).ceil().max(0.0) as usize).min(self.w));
+        let (y0, y1) = ((lo[1] * k).max(0.0) as usize, ((hi[1] * k).ceil().max(0.0) as usize).min(self.h));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = y * self.w + x;
+                f((x as f32 + 0.5) / k, (y as f32 + 0.5) / k, &mut self.grey[i], &mut self.high[i]);
+            }
+        }
+    }
+    /// Along a line of points: `f(distance across (signed), length along, grey, height)` within `r`.
+    fn line(&mut self, p: &[[f32; 2]], r: f32, f: impl Fn(f32, f32, &mut f32, &mut f32)) {
+        let mut run = 0.0;
+        for q in p.windows(2) {
+            let (a, b) = (q[0], q[1]);
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let l = d[0].hypot(d[1]).max(1e-6);
+            let (dx, dy) = (d[0] / l, d[1] / l);
+            self.over([a[0].min(b[0]) - r, a[1].min(b[1]) - r], [a[0].max(b[0]) + r, a[1].max(b[1]) + r], |x, y, g, h| {
+                let (px, py) = (x - a[0], y - a[1]);
+                let t = px * dx + py * dy;
+                if t >= 0.0 && t < l {
+                    let c = py * dx - px * dy;
+                    if c.abs() < r {
+                        f(c, run + t, g, h);
+                    }
+                }
+            });
+            run += l;
+        }
+    }
+    /// A seam: two edges sewn together, one side pressed over the other, puckered along the thread.
+    fn seam(&mut self, p: &[[f32; 2]]) {
+        self.line(p, 0.22, |c, t, g, h| {
+            *g *= 1.0 - 0.42 * (-(c / 0.008).powi(2)).exp() - 0.07 * (-(c / 0.05).powi(2)).exp();
+            *h += 0.5 * sm(-0.012, 0.012, c) * (1.0 - sm(0.05, 0.10, c)) - 0.35 * (-(c / 0.010).powi(2)).exp();
+            // (the thread draws the cloth together)
+            *h += 0.16 * noise(t * 9.0, 3.0, 71) * (-(c / 0.10).powi(2)).exp();
+        });
+    }
+    /// A row of stitches: thread lying in little dents. `tone`: the thread against the cloth.
+    fn stitch(&mut self, p: &[[f32; 2]], tone: f32) {
+        self.line(p, 0.05, |c, t, g, h| {
+            let s = (t / 0.032).fract();
+            let on = sm(0.12, 0.22, s) * (1.0 - sm(0.80, 0.92, s));
+            let k = (-(c / 0.0055).powi(2)).exp();
+            *g *= 1.0 - 0.20 * (-(c / 0.016).powi(2)).exp();
+            *g = *g * (1.0 - k * on * 0.9) + tone * k * on * 0.9;
+            *h += 0.32 * k * on - 0.28 * (-(c / 0.016).powi(2)).exp();
+        });
+    }
+    /// A hem or a band folded over and sewn down: thicker as far as the stitching. `d` = which side of the line.
+    fn fold(&mut self, p: &[[f32; 2]], width: f32, d: f32) {
+        self.line(p, width + 0.05, |c, t, g, h| {
+            let c = c * d;
+            if c > 0.0 {
+                *h += 0.55 * (1.0 - sm(width - 0.02, width + 0.01, c));
+            }
+            *h += 0.20 * noise(t * 6.0 + c * 5.0, 9.0, 72) * sm(0.0, width, c.max(0.0)) * (1.0 - sm(width, width + 0.05, c));
+            *g *= 1.0 - 0.10 * (-((c - width) / 0.02).powi(2)).exp();
+        });
+    }
+    /// Ribbing (welts, cuffs) in a box.
+    fn ribs(&mut self, lo: [f32; 2], hi: [f32; 2], period: f32) {
+        self.over(lo, hi, |x, _, g, h| {
+            let c = (x / period * std::f32::consts::TAU).cos();
+            *h += 0.55 * c.max(-0.6);
+            *g *= 0.90 + 0.10 * c;
+        });
+        for y in [lo[1], hi[1]] {
+            self.line(&[[lo[0], y], [hi[0], y]], 0.06, |c, _, g, h| {
+                *g *= 1.0 - 0.22 * (-(c / 0.012).powi(2)).exp();
+                *h -= 0.5 * (-(c / 0.014).powi(2)).exp();
+            });
+        }
+    }
+    /// Worn paler (or, below zero, darker) round a place.
+    fn worn(&mut self, at: [f32; 2], r: [f32; 2], k: f32, seed: u32) {
+        self.over([at[0] - r[0] * 2.0, at[1] - r[1] * 2.0], [at[0] + r[0] * 2.0, at[1] + r[1] * 2.0], |x, y, g, _| {
+            let d = ((x - at[0]) / r[0]).powi(2) + ((y - at[1]) / r[1]).powi(2);
+            *g += k * (-d).exp() * (0.8 + 0.35 * noise(x * 5.0, y * 1.5, seed));
+        });
+    }
+    /// Creases that cloth keeps where a joint bends it: `n` of them fanned round `at`, each `len` long, `turn` the angle
+    /// they run at. Finer than the folds of the mesh.
+    fn creases(&mut self, at: [f32; 2], n: usize, step: f32, len: f32, turn: f32, amp: f32, seed: u32) {
+        for i in 0..n {
+            let r = |k: u32| rnd(i as i32, k as i32, seed) - 0.5;
+            let o = (i as f32 - (n as f32 - 1.0) * 0.5) * step + r(1) * step * 0.9;
+            let a = turn + o / (step * n as f32) * 0.7 + r(2) * 0.5;
+            let l = len * (0.7 + r(3));
+            let c = [at[0] - turn.sin() * o + r(4) * len * 0.5, at[1] + turn.cos() * o];
+            let bow = r(5) * 0.35 * l;
+            let w = 0.085 + 0.13 * (r(6) + 0.5);
+            // (one side of a crease falls steeper than the other, and it is highest somewhere along the way)
+            let (lean, peak) = (0.75 + 0.5 * (r(7) + 0.5), 0.35 + 0.3 * (r(8) + 0.5));
+            let (ca, sa) = (a.cos(), a.sin());
+            let far = l * 0.5 + bow.abs() + w * 4.0;
+            self.over([c[0] - far, c[1] - far], [c[0] + far, c[1] + far], |x, y, g, h| {
+                let (px, py) = (x - c[0], y - c[1]);
+                let t = (px * ca + py * sa) / l + 0.5;
+                if !(0.0..1.0).contains(&t) {
+                    return;
+                }
+                let q = t * 2.0 - 1.0;
+                let across = py * ca - px * sa - bow * (1.0 - q * q) - 0.06 * noise(t * l * 2.2, i as f32 * 3.7, seed ^ 5);
+                let e = sm(0.0, peak, t) * (1.0 - sm(peak, 1.0, t));
+                // (it narrows towards its ends)
+                let w = w * (0.55 + 0.45 * e);
+                let u = across / if across > 0.0 { w } else { w * lean };
+                let k = (-u * u).exp() * e;
+                let valley = (-((across - w * 1.9) / (w * 1.1)).powi(2)).exp() * e;
+                *h += amp * 4.6 * (k - 0.55 * valley);
+                *g *= 1.0 + 0.03 * k - 0.08 * valley;
+            });
+        }
+    }
+    /// The cloth is never quite flat nor quite evenly dyed.
+    /// `rumple`: how much of the day it has been worn stays in it, millimetres.
+    fn finish(&mut self, mottle: f32, rumple: f32) {
+        let k = 1.0 / self.per();
+        for y in 0..self.h {
+            for x in 0..self.w {
+                let (fx, fy) = (x as f32 * k, y as f32 * k);
+                let i = y * self.w + x;
+                let n = noise(fx * 1.3, fy * 1.3, 81) * 0.6 + noise(fx * 4.1, fy * 3.7, 82) * 0.4;
+                self.grey[i] *= 0.95 + mottle * n;
+                self.high[i] += 0.32 * noise(fx * 2.6, fy * 2.1, 83) + 0.10 * noise(fx * 8.0, fy * 6.5, 84);
+                // soft ridges a few centimetres apart that run into each other
+                let (wx, wy) = (noise(fx * 0.9, fy * 0.9, 85), noise(fx * 0.9, fy * 0.9, 86));
+                let ridge = 1.0 - noise(fx * 1.5 + wx * 0.9, fy * 2.3 + wy * 0.9, 87).abs() * 2.2;
+                self.high[i] += rumple * ridge.max(0.0).powi(2) * (0.5 + 0.5 * noise(fx * 0.7, fy * 0.7, 88));
+            }
+        }
+    }
+    fn grey_picture(&self) -> image::RgbaImage {
+        image::RgbaImage::from_fn(self.w as u32, self.h as u32, |x, y| {
+            let g = self.grey[y as usize * self.w + x as usize].clamp(0.0, 1.0);
+            let v = if g <= 0.0031308 { g * 12.92 } else { 1.055 * g.powf(1.0 / 2.4) - 0.055 };
+            let v = (v * 255.0 + 0.5) as u8;
+            image::Rgba([v, v, v, 255])
+        })
+    }
+    fn normal_picture(&self) -> image::RgbaImage {
+        let mm = 100.0 / self.per(); // a texel's millimetres
+        let at = |x: i64, y: i64| self.high[y.clamp(0, self.h as i64 - 1) as usize * self.w + x.rem_euclid(self.w as i64) as usize];
+        image::RgbaImage::from_fn(self.w as u32, self.h as u32, |x, y| {
+            let (x, y) = (x as i64, y as i64);
+            let (dx, dy) = ((at(x + 1, y) - at(x - 1, y)) / (2.0 * mm), (at(x, y + 1) - at(x, y - 1)) / (2.0 * mm));
+            let n = glam::Vec3::new(-dx, dy, 1.0).normalize() * 0.5 + 0.5;
+            image::Rgba([(n.x * 255.0 + 0.5) as u8, (n.y * 255.0 + 0.5) as u8, (n.z * 255.0 + 0.5) as u8, 255])
+        })
+    }
+}
+
+/// The kinds of garment with a picture of their own.
+pub const CUTS: &[&str] = &["tee", "shirt", "knitwear", "hoodie", "jacket", "suit", "coat", "tunic", "gown", "jeans", "trousers", "chinos", "joggers", "breeches"];
+
+pub fn sheet(kind: &str) -> Sheet {
+    match kind {
+        "jeans" | "trousers" | "chinos" | "joggers" | "breeches" => LEGS,
+        "coat" | "tunic" | "gown" => LONG,
+        _ => TOPS,
+    }
+}
+
+/// `cut_<kind>` or `cut_<kind>_n`, as pack.rs `texture` asks for them.
+pub fn picture(name: &str) -> Option<image::RgbaImage> {
+    let name = name.strip_prefix("cut_")?;
+    let (kind, relief) = name.strip_suffix("_n").map_or((name, false), |k| (k, true));
+    if !CUTS.contains(&kind) {
+        return None;
+    }
+    let c = paint(kind);
+    Some(if relief { c.normal_picture() } else { c.grey_picture() })
+}
+
+fn paint(kind: &str) -> Canvas {
+    let s = sheet(kind);
+    let px = 128.0;
+    let mut c = Canvas::new(s, (s.w * px) as usize & !3, (s.h * px) as usize & !3);
+    // (places on the pattern pieces, as tailor.rs `on_sheet` lays them out)
+    let t = |u: f32, v: f32| [5.2 + u, s.top - v];
+    let a = |u: f32, along: f32| [13.3 + u, 0.4 + along];
+    let l = |u: f32, v: f32| [3.3 + u, s.top - v];
+    use std::f32::consts::FRAC_PI_2 as Q;
+    if s.top == LEGS.top {
+        let jean = kind == "jeans";
+        let hem = if kind == "breeches" { -4.3 } else { -7.35 };
+        // outer and inner seams, the seat's and the fly's
+        c.seam(&[l(0.0, 1.8), l(0.0, hem)]);
+        c.seam(&[l(3.27, -0.3), l(3.27, hem)]);
+        c.seam(&[l(-3.27, -0.3), l(-3.27, hem)]);
+        c.seam(&[l(2.28, 1.8), l(2.40, 0.8), l(2.62, 0.0), l(2.95, -0.35)]);
+        c.seam(&[l(-2.55, 1.8), l(-2.40, 0.8), l(-2.52, 0.0), l(-2.95, -0.4)]);
+        let thread = if jean { 1.25 } else { 0.62 };
+        if kind != "joggers" {
+            let j = [l(1.98, 1.42), l(2.0, 0.55), l(2.12, 0.05), l(2.45, -0.18)];
+            c.stitch(&j, thread);
+            c.fold(&[l(-3.3, 1.40), l(3.3, 1.40)], 0.36, -1.0);
+        }
+        if jean {
+            c.stitch(&[l(0.05, 1.3), l(0.05, -1.0)], thread);
+            c.stitch(&[l(-3.22, -0.4), l(-3.22, hem)], thread);
+            for o in [0.0, 0.06] {
+                c.stitch(&[l(-2.5, 0.88 - o), l(-0.02, 1.16 - o)], thread);
+                let p = [l(0.12, 0.72 - o), l(0.42, 0.62 - o), l(0.85, 0.80 - o), l(1.12, 1.18 - o), l(1.17, 1.40)];
+                c.stitch(&p, thread);
+            }
+            c.seam(&[l(-2.5, 0.92), l(-0.02, 1.20)]);
+            c.line(&[l(0.10, 0.78), l(0.42, 0.68), l(0.88, 0.85), l(1.17, 1.22), l(1.22, 1.40)], 0.10, |d, _, g, h| {
+                *g *= 1.0 - 0.45 * (-(d / 0.016).powi(2)).exp();
+                *h += 0.7 * sm(-0.01, 0.01, -d) * (1.0 - sm(0.04, 0.1, -d));
+            });
+            for o in [0.0f32, 0.055] {
+                // the patch pockets on the seat
+                let p = |x: f32, y: f32| l(-1.42 + x * (1.0 - o * 1.3), 0.02 + y * (1.0 - o * 1.3));
+                c.stitch(&[p(-0.66, 0.70), p(-0.62, -0.45), p(0.0, -0.78), p(0.62, -0.45), p(0.66, 0.70), p(-0.66, 0.70)], thread);
+            }
+            let b = |x: f32, y: f32| l(-1.42 + x, 0.02 + y);
+            c.line(&[b(-0.70, 0.74), b(-0.66, -0.48), b(0.0, -0.83), b(0.66, -0.48), b(0.70, 0.74), b(-0.70, 0.74)], 0.09, |d, _, g, h| {
+                *g *= 1.0 - 0.35 * (-(d / 0.012).powi(2)).exp();
+                *h += 0.8 * sm(-0.012, 0.012, -d) * (1.0 - sm(0.05, 0.09, -d));
+            });
+            // where the wearer wears them pale
+            c.worn(l(1.55, -1.5), [0.95, 1.7], 0.42, 91);
+            c.worn(l(1.6, -3.6), [0.8, 0.85], 0.55, 92);
+            c.worn(l(-1.6, -0.5), [0.95, 0.8], 0.42, 93);
+            c.worn(l(-1.6, -5.0), [0.8, 1.6], 0.20, 94);
+            c.worn(l(0.0, -4.0), [0.06, 5.0], 0.22, 95);
+            c.over([0.0, s.top + 7.18], [6.6, s.top + 7.4], |x, _, g, _| *g += 0.22 * (0.5 + noise(x * 14.0, 1.0, 96)));
+            c.grey.iter_mut().for_each(|g| *g *= 0.62);
+            // whiskers across the lap, honeycombs behind the knee
+            for side in [1.0f32] {
+                for i in 0..7 {
+                    let y = 0.15 - i as f32 * 0.20;
+                    c.line(&[l(2.7, y - 0.25), l(1.7, y - 0.02 + 0.1 * side), l(0.7, y + 0.16)], 0.12, |d, t, g, _| *g += 0.16 * (-(d / 0.035).powi(2)).exp() * sm(0.0, 0.4, t) * (1.0 - sm(1.2, 2.0, t)));
+                }
+            }
+        } else if kind != "joggers" {
+            // slanted pockets, a buttoned one behind
+            c.seam(&[l(0.78, 1.38), l(0.12, 0.05)]);
+            if kind == "chinos" {
+                c.stitch(&[l(0.84, 1.36), l(0.18, 0.05)], 0.7);
+            }
+            for y in [0.62, 0.58] {
+                c.seam(&[l(-2.05, y), l(-0.85, y)]);
+            }
+            if kind == "trousers" {
+                // pressed creases, front and back
+                for u in [1.65, -1.65] {
+                    c.line(&[l(u, 0.6), l(u, hem)], 0.25, |d, t, g, h| {
+                        let k = sm(0.0, 1.0, t);
+                        *h += 1.1 * (-(d.abs() / 0.045)).exp() * k;
+                        *g *= 1.0 + 0.03 * (-(d / 0.02).powi(2)).exp() * k;
+                    });
+                }
+            }
+        } else {
+            c.ribs(l(-3.3, hem + 0.55), l(3.3, hem), 0.055);
+            c.ribs(l(-3.3, 1.8), l(3.3, 1.35), 0.055);
+            c.seam(&[l(0.7, 1.3), l(0.15, 0.2)]);
+        }
+        if !matches!(kind, "joggers" | "breeches") {
+            for y in [0.20, if jean { 0.26 } else { 0.20 }] {
+                c.stitch(&[l(-3.3, hem + y), l(3.3, hem + y)], thread);
+            }
+            c.fold(&[l(-3.3, hem), l(3.3, hem)], 0.2, -1.0);
+        }
+        // creases at the crotch, behind the knee, above the shoe
+        let k = if jean { 0.55 } else { 0.42 };
+        c.creases(l(2.3, -0.35), 6, 0.17, 1.5, -0.42, k, 11);
+        c.creases(l(-2.3, -0.75), 5, 0.20, 1.6, 0.35, k, 12);
+        if kind != "breeches" {
+            c.creases(l(-1.65, -3.55), 9, 0.17, 1.9, 0.12, k * 1.1, 13);
+            c.creases(l(1.5, -3.2), 5, 0.24, 1.2, -0.2, k * 0.6, 14);
+            c.creases(l(1.2, -6.5), 7, 0.17, 1.6, 0.25, k, 15);
+            c.creases(l(-1.4, -6.6), 7, 0.17, 1.6, -0.2, k, 16);
+        }
+        c.finish(if jean { 0.10 } else { 0.035 }, match kind { "jeans" => 0.9, "trousers" => 0.45, _ => 0.9 });
+        return c;
+    }
+    // --- the upper body: sides, shoulders, sleeves
+    let long = s.h > 9.0;
+    let low = if long { -9.6 } else { -1.6 };
+    let knit = matches!(kind, "knitwear" | "hoodie" | "tee");
+    for u in [2.6, -2.6] {
+        c.seam(&[t(u, 4.0), t(u, low)]);
+        c.seam(&[t(u, 6.0), t(u, 4.9)]);
+    }
+    c.seam(&[a(2.47, 0.2), a(2.47, 4.6)]);
+    c.seam(&[a(-2.47, 0.2), a(-2.47, 4.6)]);
+    match kind {
+        "tee" => {
+            for o in [0.18, 0.23] {
+                c.stitch(&[a(-2.5, 1.5 - o), a(2.5, 1.5 - o)], 0.85);
+                c.stitch(&[t(-5.2, -0.35 + o), t(5.2, -0.35 + o)], 0.85);
+            }
+        }
+        "shirt" => {
+            // a yoke across the shoulder blades with two pleats, darts, cuffs
+            c.seam(&[t(-5.2, 4.75), t(-3.4, 4.8), t(-2.8, 5.0)]);
+            c.seam(&[t(5.2, 4.75), t(3.4, 4.8), t(2.8, 5.0)]);
+            c.seam(&[a(-2.5, 3.92), a(2.5, 3.92)]);
+            c.stitch(&[a(-2.5, 3.97), a(2.5, 3.97)], 0.88);
+            c.stitch(&[a(-2.5, 4.5), a(2.5, 4.5)], 0.88);
+            c.fold(&[a(-2.5, 4.55), a(2.5, 4.55)], 0.62, -1.0);
+            for u in [-1.4, -1.0] {
+                // tucks into the cuff
+                c.line(&[a(u, 3.92), a(u + 0.05, 3.2)], 0.14, |d, t, _, h| *h += 0.8 * (-(d / 0.03).powi(2)).exp() * (1.0 - sm(0.1, 0.75, t)));
+            }
+            for o in [0.09] {
+                c.stitch(&[t(-5.2, -0.35 + o), t(5.2, -0.35 + o)], 0.88);
+            }
+        }
+        "knitwear" => {
+            c.ribs(a(-2.5, 4.0), a(2.5, 4.7), 0.045);
+            c.ribs(t(-5.2, 0.22), t(5.2, -0.42), 0.05);
+        }
+        "hoodie" => {
+            c.ribs(a(-2.5, 4.0), a(2.5, 4.7), 0.05);
+            c.ribs(t(-5.2, 0.12), t(5.2, -0.5), 0.055);
+            for u in [2.55, -2.55] {
+                c.stitch(&[t(u, 4.0), t(u, 0.2)], 0.85);
+            }
+        }
+        "jacket" => {
+            for o in [0.0, 0.06] {
+                c.stitch(&[a(-2.5, 4.30 + o), a(2.5, 4.30 + o)], 0.7);
+                c.stitch(&[t(-5.2, -0.05 + o), t(5.2, -0.05 + o)], 0.7);
+            }
+            c.seam(&[t(-2.6, 4.6), t(-5.2, 4.55)]);
+            c.seam(&[t(2.6, 4.6), t(5.2, 4.55)]);
+            c.seam(&[t(-2.6, 4.45), t(-0.3, 4.40)]);
+            c.seam(&[t(2.6, 4.45), t(0.3, 4.40)]);
+        }
+        "suit" | "coat" => {
+            // the long seams that shape the waist, the vent, the sleeve's back seam
+            for u in [1.55, -1.55] {
+                c.seam(&[t(u, 3.6), t(u, 1.0)]);
+                c.seam(&[t(u * 2.55, 4.6), t(u * 2.35, 2.0), t(u * 2.45, low)]);
+            }
+            c.seam(&[t(5.18, 5.6), t(5.18, low)]);
+            c.seam(&[a(-1.5, 0.3), a(-1.4, 2.3), a(-1.5, 4.6)]);
+        }
+        "gown" => {
+            for u in [1.35, -1.35] {
+                c.seam(&[t(u, 4.6), t(u * 0.95, 3.4), t(u * 0.72, 2.0)]);
+                c.seam(&[t(u * 3.1, 4.8), t(u * 3.2, 2.0)]);
+            }
+        }
+        _ => {}
+    }
+    // creases: the armpits, the crook of the arm, the wrists, round the waist
+    let k = match kind {
+        "knitwear" => 0.25,
+        "hoodie" => 0.38,
+        "suit" | "coat" => 0.30,
+        "jacket" => 0.5,
+        _ => 0.46,
+    };
+    for (m, seed) in [(1.0f32, 21u32), (-1.0, 31)] {
+        c.creases(t(2.05 * m, 4.0), 6, 0.17, 1.4, 0.75 * m, k, seed);
+        c.creases(t(3.3 * m, 4.0), 5, 0.20, 1.5, -0.7 * m, k, seed + 1);
+        c.creases(t(2.4 * m, 1.9), 6, 0.22, 2.0, 0.12 * m, k * 0.7, seed + 2);
+        c.creases(t(4.3 * m, 1.8), 6, 0.20, 1.9, -0.1 * m, k * 0.8, seed + 3);
+    }
+    c.creases(a(1.0, 2.25), 9, 0.17, 1.8, 0.1, k * 1.15, 41);
+    c.creases(a(-1.6, 2.5), 6, 0.19, 1.3, -0.35, k * 0.8, 42);
+    c.creases(a(-2.0, 0.7), 5, 0.2, 1.2, 0.9 - Q, k, 43);
+    c.creases(a(0.6, 3.55), 6, 0.16, 1.7, -0.12, k, 44);
+    c.finish(if knit { 0.03 } else { 0.035 }, match kind { "suit" | "coat" => 0.5, "knitwear" => 0.3, "hoodie" => 0.8, "tee" => 0.8, _ => 1.0 });
+    c
+}

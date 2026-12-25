@@ -67,7 +67,50 @@ pub struct Capsule {
     pub a: Vec3,
     pub b: Vec3,
     pub r: f32,
+    /// a leg is not round: how far its skin (or its trousers) reaches from the bone, by place along it and by turn
+    pub outline: Option<Box<Outline>>,
 }
+
+/// Radii of a limb at `ALONG` places by `ROUND` turns, the turns counted from `x` towards `y` (bind space).
+#[derive(Clone, Debug)]
+pub struct Outline {
+    pub x: Vec3,
+    pub y: Vec3,
+    pub r: [[f32; ROUND]; ALONG],
+}
+const ALONG: usize = 5;
+const ROUND: usize = 12;
+
+impl Outline {
+    /// Round the points `pts` about the line `a`-`b`; where there are none, `r`.
+    fn new(pts: &[Vec3], a: Vec3, b: Vec3, r: f32) -> Outline {
+        let dir = (b - a).normalize();
+        let (x, y) = dir.any_orthonormal_pair();
+        let mut o = Outline { x, y, r: [[r; ROUND]; ALONG] };
+        for p in pts {
+            let t = (*p - a).dot(dir) / (b - a).length();
+            if !(-0.05..=1.05).contains(&t) {
+                continue;
+            }
+            let d = *p - a - dir * (*p - a).dot(dir);
+            let i = (t.clamp(0.0, 0.999) * ALONG as f32) as usize;
+            let k = (d.dot(y).atan2(d.dot(x)).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * ROUND as f32) as usize % ROUND;
+            o.r[i][k] = o.r[i][k].max(d.length());
+        }
+        o
+    }
+    fn at(&self, t: f32, turn: f32) -> f32 {
+        let i = (t * ALONG as f32 - 0.5).clamp(0.0, (ALONG - 1) as f32);
+        let k = (turn.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * ROUND as f32 - 0.5).rem_euclid(ROUND as f32);
+        let (i0, k0) = (i as usize, k as usize % ROUND);
+        let (fi, fk) = (i - i0 as f32, k - k.floor());
+        let row = |i: usize| self.r[i][k0] * (1.0 - fk) + self.r[i][(k0 + 1) % ROUND] * fk;
+        row(i0) * (1.0 - fi) + row((i0 + 1).min(ALONG - 1)) * fi
+    }
+}
+
+/// How far cloth reaches down to the leg under it: less than its skin by this much, plus the collision margin.
+const SKIN_IN: f32 = 0.003;
 
 /// One simulated part of a model: its particles are `first..first + count` of the model's.
 #[derive(Clone, Debug)]
@@ -262,7 +305,15 @@ pub fn build(src: &ModelSrc) -> ClothModel {
         } else {
             (a, b)
         };
-        m.capsules.push(Capsule { palette: bone.palette, name: bone.name.clone(), a: a2, b: b2, r });
+        // (for skirts and coat tails: a round capsule well inside the skin lets a thigh through the cloth)
+        let name = bone.name.to_lowercase();
+        let leg = a != b && !name.contains("twist") && ["thigh", "calf", "upleg", "shin"].iter().any(|k| name.contains(k)) && m.parts.iter().any(|p| !p.hair);
+        let outline = leg.then(|| {
+            let side = (a.x + b.x).signum();
+            let own: Vec<Vec3> = src.body.iter().map(|&v| src.pos[v as usize]).filter(|p| p.x * side > 0.0 && seg_dist(*p, a, b).0 < 0.16).collect();
+            Box::new(Outline::new(&own, a2, b2, r))
+        });
+        m.capsules.push(Capsule { palette: bone.palette, name: bone.name.clone(), a: a2, b: b2, r, outline });
     }
     finish(&mut m);
     m
@@ -373,6 +424,16 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
         .map(|c| {
             let mat = pal.get(c.palette as usize).copied().unwrap_or(Mat4::IDENTITY);
             (mat.transform_point3(c.a), mat.transform_point3(c.b), c.r + prm.thickness)
+        })
+        .collect();
+    // (each leg's outline: which way its turns are counted now, its largest radius)
+    let legs: Vec<Option<(Vec3, Vec3, f32, &Outline)>> = m
+        .capsules
+        .iter()
+        .map(|c| {
+            let o = c.outline.as_deref()?;
+            let mat = pal.get(c.palette as usize).copied().unwrap_or(Mat4::IDENTITY);
+            Some((mat.transform_vector3(o.x), mat.transform_vector3(o.y), o.r.iter().flatten().fold(0.0, |a: f32, b| a.max(*b)), o))
         })
         .collect();
     let subs = prm.substeps.max(1);
@@ -496,6 +557,18 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
                 for &k in &near[i] {
                     let Some(&(ca, cb, r)) = caps.get(k as usize) else { break };
                     let (dist, c) = seg_dist(st.x[i], ca, cb);
+                    let mut r = r;
+                    if let Some((x, y, most, o)) = legs.get(k as usize).copied().flatten()
+                        && !m.parts[m.part_of[i] as usize].hair
+                        && dist < most + prm.thickness
+                    {
+                        let (d, ab) = (st.x[i] - c, cb - ca);
+                        let t = (st.x[i] - ca).dot(ab) / ab.length_squared().max(1e-9);
+                        // (beyond its ends the round capsule holds)
+                        if (0.0..=1.0).contains(&t) {
+                            r = r.max(o.at(t, d.dot(y).atan2(d.dot(x))) - SKIN_IN + prm.thickness);
+                        }
+                    }
                     if dist < r {
                         let dir = if dist > 1e-7 { (st.x[i] - c) / dist } else { (tg - c).normalize_or(Vec3::Y) };
                         st.x[i] = c + dir * r;
@@ -549,7 +622,9 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
     }
     for i in 0..n {
         let d = (st.x[i] - st.target[i]) * fade;
-        let dn = if ns[i] != Vec3::ZERO && nt[i] != Vec3::ZERO { (ns[i].normalize() - nt[i].normalize()) * fade } else { Vec3::ZERO };
+        // (hair is lit by the outline of the whole head of it: ribbons lying every way have no common normal to turn)
+        let hair = m.parts.get(m.part_of[i] as usize).is_some_and(|p| p.hair);
+        let dn = if !hair && ns[i] != Vec3::ZERO && nt[i] != Vec3::ZERO { (ns[i].normalize() - nt[i].normalize()) * fade } else { Vec3::ZERO };
         out.push([d.x, d.y, d.z, 0.0, dn.x, dn.y, dn.z, 0.0]);
     }
 }

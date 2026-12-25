@@ -582,12 +582,18 @@ Any entity, primitives included, can be given a model for its plain materials th
   is the light scattered under the skin over a sphere of the surface's curvature, fitted per channel as a wrapped
   Lambert whose wrap grows with the curvature (from the screen derivatives of the normal) and the channel's
   scattering length (red 1, green 0.37, blue 0.18). Small, curved parts (nose, ears, lips, the neck's edge) get a
-  red terminator; a broad cheek hardly changes. Shadow edges are reddened the same way. Two specular lobes (the
-  skin's own and a sharper oily one, f0 0.028). **Transmission:** where the point is in the sun's shadow, the
+  red terminator; a broad cheek hardly changes. Shadow edges are reddened the same way, within the penumbra only. Two specular lobes (the
+  skin's own and a sharper oily one, f0 0.028), dimmed by the occlusion of the point (Lagarde), so nostrils, sockets
+  and the corners of the mouth do not shine. The shine sees the pores' full relief, the light under the skin 45 % of
+  it. Fine hairs catch light at the silhouette. Generated people carry maps of their own for this
+  (`skin_close` in `entity.wgsl`); other skin materials are shaded without them. **Transmission:** where the point is in the sun's shadow, the
   shadow map's depth says how much of the body lies between it and the sun (`shadow_gap`, metres past the first
   surface the sun meets); light that crosses it is attenuated per channel by Beer-Lambert over a quarter of the
   scattering lengths, so an ear (6-7 mm) against the sun glows red and a head (15 cm) stays dark. Lamps wrap a
   little further round skin.
+- **Eyes** of generated people (`SHADE_EYE`, `eye_close`). One surface with an analytic cornea: the view ray is bent at
+  the cornea and meets a flat iris 2.4 mm behind it; the shine is the cornea's (roughness 0.045) and runs into the tear
+  film over the white; the sky's catchlight is a small spot placed towards the sun's side.
 - **Hair** (`hair_shading`). Kajiya-Kay with Marschner's two shifted highlights along the strand direction: a white
   primary (R) shifted to the tip and a broader secondary (TRT) coloured by the hair, shifted to the root; the
   diffuse wraps a quarter round; light through the hair against the sun (TT) by the same shadow-map gap. The
@@ -595,7 +601,9 @@ Any entity, primitives included, can be given a model for its plain materials th
   without usable uvs it is down the entity's up axis. Hair cards are cut out by a **dither of their alpha** that
   changes every frame (interleaved gradient noise), which TAA averages into soft strands: an alpha-tested (`MASK`)
   card dithers round its cut-off, and a hair material with `alphaMode: BLEND` is drawn opaque with a stochastic
-  cut-out instead of in the glass pass (no sorting).
+  cut-out instead of in the glass pass (no sorting). Generated people's hair (`extras.strands` on the material) also
+  shifts each strand's highlight a little by its own number and shades the diffuse part by the angle between strand and
+  sun, so the highlight breaks up into strands.
 - **Clear coat** (`material_layers`). A second, smooth GGX lobe over the base with its own reflection of the sky;
   the base underneath loses what the coat's Fresnel reflects.
 - **Sheen** (`material_layers`). Estevez and Kulla's "Charlie" distribution with Neubelt's visibility, plus a share

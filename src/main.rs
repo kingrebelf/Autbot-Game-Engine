@@ -7,6 +7,7 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod memory;
 mod raytrace;
+mod charlife;
 mod sky_clouds;
 mod skyatmo;
 mod waves;
