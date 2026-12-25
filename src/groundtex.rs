@@ -321,7 +321,7 @@ mod tests {
         }
     }
 
-    /// Summits around the far-terrain review spot (w8_shots.sh): where the mountains are and how high.
+    /// Summits around the far-terrain review spot: where the mountains are and how high.
     #[test]
     #[ignore]
     fn find_far_summits() {
