@@ -2152,25 +2152,30 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let blotch = (big.w - 0.5) * 1.2 + (mid.w - 0.5) * 0.8;
     let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
     // (what haemoglobin takes out: green and blue; and melanin: blue most)
-    let blood = (z.z * (0.22 + 0.55 * who.w) + blotch * (0.10 + 0.22 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel);
-    let brown = blotch * 0.10 * (0.6 + worn) + y.y * (0.10 + 0.14 * who.y + 0.10 * mel);
+    let blood = (z.z * (0.13 + 0.42 * who.w) + blotch * (0.07 + 0.20 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    let brown = blotch * 0.05 * (0.5 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young
     let spots = pbr_extra(flags, 3u, uv * 6.1 + own.yx, dux * 6.1, duy * 6.1).w;
-    dye += spots * (0.06 + 0.75 * who.y * worn) * fair * (1.0 - lips) * vec3f(0.55, 0.95, 1.2);
+    dye += spots * (0.75 * who.y * worn) * fair * (1.0 - lips) * vec3f(0.55, 0.95, 1.2);
     var a = (*s).albedo * exp(-dye * near);
     // lips: more blood through thinner skin; on dark skin browner towards the edge
     let lum = dot(a, vec3f(0.3, 0.6, 0.1));
-    a = mix(a, mix(a, vec3f(lum), 0.25) * mix(vec3f(0.94, 0.70, 0.72), vec3f(0.80, 0.62, 0.62), mel) * (1.0 + 0.35 * (mid.w - 0.5)), lips * near * 0.85);
+    a = mix(a, mix(a, vec3f(lum), 0.35) * mix(vec3f(0.84, 0.62, 0.64), vec3f(0.74, 0.60, 0.60), mel) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
     // the shadow of a shaved beard: dark hair seen through the skin looks blue-grey
     let stub = more.x * y.x * (0.75 + 0.5 * mid.w) * near;
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(0.62, 0.66, 0.72), stub * mix(0.42, 0.25, mel));
     // the lids' wet edge and the red corner
-    a = mix(a, a * vec3f(1.0, 0.66, 0.62), y.z * 0.5 * near);
+    a = mix(a, a * vec3f(0.96, 0.76, 0.72), y.z * 0.5 * near);
+
+    // the photographs' lids and hollows are orange (their own soft shade, taken for colour): skin there is thin and
+    // rather violet, and what light reaches a fold is no redder than the light beside it
+    let fold = max(y.y * 0.55, (1.0 - (*s).ao) * 0.5) * (1.0 - lips) * near;
+    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * mix(vec3f(1.22, 0.94, 0.84), vec3f(1.12, 0.95, 0.88), mel), fold);
 
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
     let oil = clamp(z.x * (0.35 + 0.9 * more.y), 0.0, 1.0);
-    var rough = (*s).rough + 0.06 - 0.20 * oil + 0.10 * (mid.w - 0.5) + 0.05 * who.y;
+    var rough = (*s).rough + 0.05 - 0.13 * oil + 0.10 * (mid.w - 0.5) + 0.05 * who.y;
     rough = mix(rough, 0.36 + 0.14 * (mid.w - 0.5), lips * 0.8);
     rough = mix(rough, 0.14, y.z * smoothstep(0.75, 1.0, y.z));
     var cavity = 1.0;
@@ -2197,7 +2202,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let old = who.y;
         let w1 = (0.25 + 1.0 * y.w) * skin * (0.8 + 0.4 * more.y);
         let w2 = (0.35 + 0.35 * y.w + 0.4 * worn) * skin;
-        let wl = mix(0.16 + 0.35 * old + 0.55 * hand + 0.35 * y.y, 0.8, lips);
+        let wl = mix(0.16 + 0.35 * old + 0.55 * hand + 0.35 * y.y, 1.5, lips);
         let d = (p1.xy - 0.5) * 2.0 * w1 + (p2.yx - 0.5) * 2.0 * w2 + (l1.xy - 0.5) * 2.0 * wl;
         let tilt = (T * d.x + B * d.y) * (k * fade);
         (*s).tangent = normalize(bent + tilt);
@@ -2233,6 +2238,8 @@ fn eye_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: 
     let r = length(p);
     (*s).f0 = 0.025;
     (*s).rough = 0.10;
+    // (the white is no whiter than skin: pinkish grey, yellower on the old)
+    (*s).albedo *= mix(vec3f(0.80, 0.76, 0.73), vec3f(0.76, 0.68, 0.58), (*s).sss.x);
     (*s).tangent = ng;
     let r1 = cross(dpy, ng);
     let r2 = cross(ng, dpx);
@@ -2271,11 +2278,14 @@ fn eye_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: 
         let col = pbr_base(flags, c + q * EYE_IRIS_R, dux, duy, (*s).albedo) * (1.0 - 0.8 * root);
         // the iris is a shallow bowl, and the cornea throws the light on its far side
         let n_iris = normalize(axis - lat * 0.45 * r);
-        (*s).albedo = mix((*s).albedo, col * 1.25, behind);
+        (*s).albedo = mix((*s).albedo, col * 0.72, behind);
         (*s).n = normalize(mix(ng, n_iris, behind));
         (*s).coat.w = 0.0;
     }
+    // (sss carries the eye's age this far; lit() reads nothing of it)
     (*s).rough = mix(0.045, 0.13, rim);
+    // (the lids' and the lashes' shade: a soft dark band under the upper lid, and towards the corners)
+    (*s).albedo *= mix(vec3f(0.42, 0.36, 0.34), vec3f(1.0), smoothstep(0.12, 0.72, (*s).ao));
 }
 
 // Anchor the marks in the skin atlas so they follow both skinning and facial expressions.

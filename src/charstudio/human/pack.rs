@@ -384,7 +384,7 @@ fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
         } else if let Some(f) = a.strip_prefix('f').and_then(|x| x.parse::<f32>().ok()) {
             let m = p.jpeg("freckle")?.to_luma8();
             // spots of a millimetre or so, thrown over a grid
-            let cell = 9u32;
+            let cell = 7u32;
             for cy in 0..size / cell {
                 for cx in 0..size / cell {
                     let (r0, r1, r2, r3) = (rnd(cx, cy, 1), rnd(cx, cy, 2), rnd(cx, cy, 3), rnd(cx, cy, 4));
@@ -393,7 +393,7 @@ fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
                     if r2 > k * 0.85 {
                         continue;
                     }
-                    let r = 1.0 + 2.4 * r3 * r3;
+                    let r = 0.8 + 1.9 * r3 * r3 * r3;
                     let deep = 0.30 + 0.35 * rnd(cx, cy, 5);
                     for y in (py - r - 1.0).max(0.0) as u32..=((py + r + 1.0) as u32).min(size - 1) {
                         for x in (px - r - 1.0).max(0.0) as u32..=((px + r + 1.0) as u32).min(size - 1) {
@@ -444,7 +444,7 @@ fn eye(p: &Pack, color: Option<[f32; 3]>) -> Option<image::RgbaImage> {
     let step = |a: f32, b: f32, x: f32| super::rig::sstep(a, b, x);
     // (named eye colours are what people call them; irises are greyer, and pale ones lighter than their name)
     let grey = color.iter().sum::<f32>() / 3.0;
-    let color = color.map(|c| (c * 0.55 + grey * 0.45) * 0.95);
+    let color = color.map(|c| (c * 0.48 + grey * 0.52) * 0.85);
     // blue and grey irises have hardly any amber, green and hazel ones the most
     let amber = 0.25 + 0.5 * step(0.0, 0.08, color[1] - color[2]);
     let tau = std::f32::consts::TAU;

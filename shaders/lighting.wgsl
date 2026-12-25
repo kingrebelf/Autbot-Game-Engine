@@ -705,6 +705,16 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         refl_w = env_brdf(s.f0, rough, max(nov, 0.4)) * (1.0 - rough * 0.6) * s.sss.z * 0.6 * s_ao;
     }
     col += refl * refl_w;
+    if (eye) {
+        // the catchlight: whatever is bright in front of a face (the open sky past the brow, a window, a pale wall)
+        // stands in the cornea as a small sharp spot, up and to the light's side. Neither the brows' solid cards nor
+        // one ray of reflection a pixel would leave it steady, so it has a place of its own.
+        let lit_side = normalize(L - s.up * dot(L, s.up) + v * 0.01);
+        let toward = normalize(v * 0.8 + s.up * 0.62 + lit_side * 0.42);
+        let hc = normalize(v + toward);
+        let spot = smoothstep(0.9940, 0.9985, dot(ns, hc)) * smoothstep(0.1, 0.05, s.rough);
+        col += (amb * 0.9 + sun * sh * 0.35) * spot * s.ao;
+    }
     // (the sky in the peach fuzz at the silhouette)
     if (skin) { col += (albedo * 0.5 + 0.08) * amb * occ * (pow(1.0 - nov, 3.5) * 0.35 * s.sss.w); }
     if (coat > 0.0 || dot(sheen, sheen) > 0.0) {
@@ -750,14 +760,14 @@ fn lit_layers(coat: f32, coat_rough: f32, sheen: vec3f, sheen_rough: f32, n: vec
 fn skin_diffuse(ndl: f32, sh: f32, sss: vec4f, curv: f32) -> vec3f {
     // (Penner's table for skin: on a cheek's 10 cm the red hardly passes the terminator, on a nose's 1 cm it goes 30
     // degrees round; more than that and the shaded half of every face glows)
-    let w = clamp(sss.rgb * sss.w * (0.03 + curv * 0.0065), vec3f(0.0), vec3f(0.6));
+    let w = clamp(sss.rgb * sss.w * (0.03 + curv * 0.0045), vec3f(0.0), vec3f(0.4));
     let d = pow(clamp((vec3f(ndl) + w) / (1.0 + w), vec3f(0.0), vec3f(1.0)), 1.0 + w);
     // the shadow's edge reddened (light scattered a few millimetres into the shade), within the penumbra only: the
     // power lifts a visibility of 0.05 to 0.3 in red, and the long faint tail of a soft shadow (a collar's, the
     // chin's, hair cards' over the neck) then lit whole shaded areas orange, triangle by triangle where the
     // shadow map's own noise lies
     let shl = clamp(sh, 0.0, 1.0);
-    let shc = mix(vec3f(shl), pow(vec3f(shl), 1.0 / (1.0 + 3.0 * w)), smoothstep(0.1, 0.4, shl));
+    let shc = mix(vec3f(shl), pow(vec3f(shl), 1.0 / (1.0 + 0.5 * w)), smoothstep(0.1, 0.4, shl));
     return d * shc;
 }
 

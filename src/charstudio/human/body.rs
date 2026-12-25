@@ -130,7 +130,7 @@ fn rest_lids(p: &Pack, r: &Resolved, rng: &mut Rng, v: &mut [Vec3]) -> [f32; 2] 
         p.add(&format!("e/eye-{}-closure", if right { "right" } else { "left" }), 1.0, &mut d);
         let (eye, e) = (eye_middle(p, right, v), LID[usize::from(right)]);
         // (millimetres above the pupil's middle; a unit is 100 mm; one lid hangs a trace lower than the other)
-        let want = iris_radius(r.age) * 1000.0 - 1.9 - both - 0.6 * old - 0.2 * r.sex + rng.normal(0.18).clamp(-0.3, 0.3);
+        let want = iris_radius(r.age) * 1000.0 - 2.1 - both - 0.6 * old - 0.2 * r.sex + rng.normal(0.18).clamp(-0.3, 0.3);
         let close = ((v[e].y - eye.y) * 100.0 - want) / (-d[e].y * 100.0).max(1.0);
         let close = close.clamp(-0.2, 0.45);
         v.iter_mut().zip(&d).for_each(|(a, b)| *a += *b * close);
@@ -245,6 +245,9 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
         }
         p.axis(n, x * soft, &mut v);
     }
+    // the lips meet (as they come, a slit of teeth shows along the mouth's whole width)
+    p.add("e/mouth-open", -0.06, &mut v);
+    p.add("e/mouth-part-later", -0.08, &mut v);
     // the trace of a smile
     p.add("e/mouth-corner-puller", 0.05 + 0.10 * rng.f(), &mut v);
     // --- the head's size, about the top of the neck
