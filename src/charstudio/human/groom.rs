@@ -1182,10 +1182,12 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                     }
                     // (which draws it in over the round of the brow: out of the skin again, a turned ribbon's edge too,
                     // or it comes and goes there in dashes)
-                    let edge = sag + roll.abs() * x.wide * 0.0005 * h.k;
+                    // (over bare skin alone, and each layer over the one before: on the crown the layers have their places)
+                    let edge = sag + (roll.abs() * x.wide * 0.0005 + 0.0008 * j.layer) * h.k;
                     for p in line.iter_mut().skip(1).filter(|p| p.y >= sink_chin(h)) {
                         if let Some(hit) = h.around.at(*p)
                             && hit.d < edge
+                            && scalp(hit.q, m.back, m.line) < 0.25
                         {
                             *p += hit.n * (edge - hit.d).min(0.008);
                         }
