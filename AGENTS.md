@@ -166,8 +166,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   cast shadows: ray traced on GPUs that can, else shadow maps for the nearest few (`local_shadows`, `set_light {shadows, size}`). `list_lights`,
   `light_presets`. Scripts: `light_on`, `set_light`, `set_light_color`. See [docs/LIGHTS.md](docs/LIGHTS.md).
 - **Particles:** `spawn_particles {preset, position | entity, style?}` starts smoke, fire, campfire, sparks, dust, steam,
-  splash, explosion, magic, fireflies, leaves, snow, waterfall_mist or blood; any field changes (`style: {rate, size,
-  color, glow...}`). `update_particles`, `stop_particles`, `list_particles`, `particle_presets`. Scripts: `particles`,
+  splash, explosion, blaze (a car or house on fire), magic, fireflies, leaves, snow, waterfall_mist or blood; any field
+  changes (`style: {rate, size, color, glow, wind...}`; presets of several emitters scale as one). `update_particles`, `stop_particles`, `list_particles`, `particle_presets`. Scripts: `particles`,
   `particles_on`, `stop_particles`. See [docs/PARTICLES.md](docs/PARTICLES.md).
 - **Game UI:** `ui_show {id, kind: "text"|"panel"|"bar"|"dialogue"|"tracker"|"marker"|"counter"|"stars"|"ammo"|"prompt"|"icon"|"banner",
   anchor, offset, size, title, text, items, icon, color, value, max}` puts a game's own interface on screen (`ui_update`,

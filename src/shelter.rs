@@ -1,5 +1,5 @@
-//! What stands over the camera while it rains or snows. The streaks and flakes are drawn over the finished picture
-//! (postfx.wgsl), which knows how far away things are but not what is under a roof: without this it rains in every
+//! What stands over the camera while it rains or snows. Drops and flakes are made round the camera (precip.wgsl) and
+//! are hidden behind what stands in front of them, but do not know what is under a roof: without this it rains in every
 //! room. A few times a second the triangles over the eye are looked up; when there are some, the roofed space round
 //! the eye becomes a box (`DryBox`), and only what falls beyond that box is drawn, so rain is still seen through a
 //! window or a hangar door.
@@ -7,7 +7,7 @@
 use crate::engine::Engine;
 use glam::{DMat3, DVec3, Vec2, Vec3};
 
-/// How far from the eye a roof is followed (m). The farthest sheet of rain is drawn at 22 m.
+/// How far from the eye a roof is followed (m). Single drops are drawn to 45 m.
 const REACH: f32 = 60.0;
 /// Triangles looked at in one go, nearest things first.
 const MOST_TRIANGLES: usize = 250_000;
@@ -90,9 +90,9 @@ impl Roofs {
     }
 }
 
-/// Look again at what is over the camera, if it is raining or snowing.
+/// Look again at what is over the camera, if it is raining or snowing or there is fog to keep out.
 pub fn update(e: &mut Engine, eye: DVec3) {
-    if e.settings.rain <= 0.0 && e.settings.snow <= 0.0 {
+    if e.settings.rain <= 0.0 && e.settings.snow <= 0.0 && e.settings.fog_density < 0.0012 {
         e.shelter.dry = None;
         e.shelter.at = None;
         return;

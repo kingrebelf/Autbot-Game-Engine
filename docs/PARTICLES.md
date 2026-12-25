@@ -2,9 +2,15 @@
 
 Smoke, fire, sparks, dust, steam, splashes, explosions, magic and more, on the body the player is on. An
 emitter makes particles by a preset; any field of the preset can be changed. Particles are simulated on the
-CPU (gravity of the body, drag, drift, the ground under the emitter) and drawn as soft discs that face the
-camera, lit by the sun and sky like everything else, sorted far to near. Smoke covers what is behind it;
-fire, sparks and magic add light. At most 32,768 particles are drawn (the nearest), from at most 256 emitters.
+CPU: gravity of the body, drag towards the wind (the `wind` setting, weaker near the ground), slow eddies, the ground
+under the emitter. At most 32,768 particles are drawn (the nearest), from at most 256 emitters.
+
+They are drawn as quads that face the camera, sorted far to near, and look like what they are (`kind`): a puff of
+smoke is a cut through billowing 3D noise that churns, spreads and breaks up as it ages; it shades itself, lights up
+at the edges against the sun, takes the light of the sky, of lamps and of its own fire, stands in the shadow of
+hills and clouds, and thins out where it meets the ground, a wall or the camera. Flames lick upwards and pale towards
+their hot core. Sparks and drops are streaks as long as they move while a shutter is open. The light is worked
+out at the corners of a quad, so thick smoke costs a few texture reads a pixel and layer (shaders/particle.wgsl).
 
 ## Presets
 
@@ -18,8 +24,9 @@ fire, sparks and magic add light. At most 32,768 particles are drawn (the neares
 | `sparks` | hot sparks flung out, falling and bouncing |
 | `dust` | a puff thrown up from the ground (burst) |
 | `steam` | white steam rising and fading quickly |
-| `splash` | water thrown up and falling back (burst) |
-| `explosion` | a fireball with smoke (burst) |
+| `splash` | water thrown up and falling back: drops, white water, mist (three emitters, burst) |
+| `explosion` | flash, rolling fireball that cools to dark smoke, sparks, a ring of dust where the ground is near, a column that lingers (six emitters, burst) |
+| `blaze` | a car or a building on fire: tall flames, thick smoke lit from below, embers (three emitters) |
 | `magic` | floating motes of coloured light |
 | `fireflies` | small glowing insects over an area |
 | `leaves` | leaves drifting down |
@@ -43,10 +50,18 @@ list_particles   {}
 
 Style fields: `rate` (per second), `burst` (at the start), `life` [min, max] s, `speed` [min, max] m/s,
 `direction`, `spread` (cone half-angle, degrees; 180 every way), `radius` (start disc), `gravity` (multiple of
-the body's; negative rises), `drag` (per second), `drift` [x, y, z] m/s (wind), `size` [birth, death] m,
+the body's; negative rises), `drag` (per second), `wind` (share of the wind that carries it, 0 to 1), `turbulence`
+(speed of the eddies that stir it, m/s), `drift` [x, y, z] m/s (on top of the wind), `size` [birth, death] m,
 `color` [birth, death] as `#rrggbbaa` (alpha is opacity), `glow` (light given off), `additive` (0 covers, 1 adds
 light), `spin` (degrees per second), `bounce` (off the ground under the emitter; -1 passes through), `duration`
-(0 = until stopped), `max` (particles alive). One colour or one number stands for both ends.
+(0 = until stopped), `max` (particles alive), `kind` (`puff`, `flame`, `spark`, `drop`, `disc`, `chip`, `leaf`),
+`heat` (the share of its life a puff glows as a fireball before it is smoke), `flatten` (0 to 1: 1 sends particles out
+along the ground, and only where the ground is near). One colour or one number stands for both ends.
+
+**Presets of several emitters** (`campfire`, `blaze`, `splash`, `explosion`) take changes as one thing: `size`, `speed`,
+`life`, `radius`, `light`, `rate` and `burst` scale every part in the same proportion, `wind`, `drift` and `turbulence`
+go to all of them, and the other fields change the main part (the first id returned). An explosion with twice the
+preset's `size` is twice as large throughout, with its sparks still sparks.
 
 ## Scripts
 

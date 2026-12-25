@@ -153,7 +153,8 @@ pub struct Globals {
     /// Cloud shadows (cloudshadow.rs `uniform`): x half the map's side (m), y how dark (0 = off), z texels, w 0.
     pub cshadow: [f32; 4],
     /// Shading models of characters and props (lighting.wgsl): x 1 = skin subsurface scattering (`skin_sss`), y 1 =
-    /// hair highlights (`hair_shading`), z 1 = clear coat and sheen layers (`material_layers`), w 0.
+    /// hair highlights (`hair_shading`), z 1 = clear coat and sheen layers (`material_layers`),
+    /// w how far off lightning strikes (m, negative: inside the cloud, `Engine::strike`).
     pub shade: [f32; 4],
     /// Shadows of local lights (local_shadows.rs): x 0 off, 1 ray traced, 2 shadow maps (the engine puts 1 for on, the
     /// renderer what the GPU and this frame allow); y how many lights a pixel shadows (rays); z lights with maps; w 0.
@@ -280,8 +281,12 @@ pub struct ParticleGpu {
     pub size: f32,
     /// rgb albedo, a opacity
     pub color: [f32; 4],
-    /// x glow, y rotation (radians), z additive 0..1, w unused
+    /// x glow, y rotation (radians), z additive 0..1, w kind (`particles::Kind`)
     pub params: [f32; 4],
+    /// velocity in the render frame (m/s), w seconds since birth
+    pub vel: [f32; 4],
+    /// x how much of its life has passed 0..1, y its own random number 0..1, z heat 0..1, w unused
+    pub more: [f32; 4],
 }
 
 /// One local light for the GPU (see `LocalLight` in shaders/lighting.wgsl).
@@ -815,6 +820,8 @@ pub struct Renderer {
     p_particle: wgpu::RenderPipeline,
     /// lamps too far off for their own lens to show (particle.wgsl vs_glare)
     p_glare: wgpu::RenderPipeline,
+    /// rain and snow (precip.rs)
+    precip: crate::precip::Precip,
     // text
     glyph_buf: wgpu::Buffer,
     text_screen_buf: wgpu::Buffer,
@@ -1081,6 +1088,8 @@ fn shader_dir_override(mut full: String) -> String {
         ("veg.wgsl", include_str!("../shaders/veg.wgsl")),
         ("cull.wgsl", include_str!("../shaders/cull.wgsl")),
         ("grass.wgsl", include_str!("../shaders/grass.wgsl")),
+        ("particle.wgsl", include_str!("../shaders/particle.wgsl")),
+        ("precip.wgsl", include_str!("../shaders/precip.wgsl")),
         ("rooms.wgsl", include_str!("../shaders/rooms.wgsl")),
     ] {
         let Ok(disk) = std::fs::read_to_string(std::path::Path::new(&dir).join(name)) else { continue };
@@ -1908,6 +1917,7 @@ impl Renderer {
             Box::new(|| module(dev, "particle", include_str!("../shaders/particle.wgsl"), true)),
             Box::new(|| module(dev, "text", &crate::hdr::with_hdr(include_str!("../shaders/text.wgsl")), false)),
             Box::new(|| module(dev, "gully bake", include_str!("../shaders/gully_bake.wgsl"), true)),
+            Box::new(|| module(dev, "precip", include_str!("../shaders/precip.wgsl"), true)),
         ];
         mod_jobs.par_iter().map(|j| j()).collect()
         };
@@ -1917,7 +1927,7 @@ impl Renderer {
         let m_terrain_nv = [next(), next()];
         let m_terrain_dl = [next(), next()];
         let m_terrain_k = [next(), next()];
-        let (m_terrain_lp, m_terrain_lp_s, m_grass_s, m_water_s, m_ent, m_particle, m_text, m_gully_bake) = (next(), next(), next(), next(), next(), next(), next(), next());
+        let (m_terrain_lp, m_terrain_lp_s, m_grass_s, m_water_s, m_ent, m_particle, m_text, m_gully_bake, m_precip) = (next(), next(), next(), next(), next(), next(), next(), next(), next());
 
         let compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(l), module: m, entry_point: Some(entry), compilation_options: Default::default(), cache: pcache.as_ref() })
@@ -2122,6 +2132,7 @@ impl Renderer {
         let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
         let p_particle = render("particle", &l_storage, &m_particle, "vs", Some("fs"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false), &[]);
         let p_glare = render("glare", &l_storage, &m_particle, "vs_glare", Some("fs_glare"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false), &[]);
+        let precip = crate::precip::Precip::new(&device, &m_precip, [&bgl_globals, &bgl_pass], depth_main(false, ge), msaa_state(false), pcache.as_ref());
         let p_ent_shadow = render("entity shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         let p_ent_local_shadow = render("entity local light shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], wgpu::PrimitiveState { cull_mode: None, ..Default::default() }, depth_shadow.clone(), ms1, &[]);
         let meshlet = crate::meshlets::MeshletGpu::new(&device, &hiz.bgl_cull, pcache.as_ref());
@@ -2334,6 +2345,7 @@ impl Renderer {
             bg_particles,
             p_particle,
             p_glare,
+            precip,
             glyph_buf,
             text_screen_buf,
             bg_text,
@@ -3387,6 +3399,7 @@ impl Renderer {
             globals.post[3] = 0.0;
         }
         q.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
+        self.precip.prepare(q, &globals);
         // pass uniforms: 0 = main, 1..4 = cascades
         let mut passes = vec![0u8; (PASS_STRIDE * 6) as usize];
         for i in 0..6 {
@@ -4538,18 +4551,11 @@ impl Renderer {
                     }
                 }
             }
-            self.perf.gpu_mark_rp(&mut pass, "particles");
+            self.perf.gpu_mark_rp(&mut pass, "glare");
             if f.lights.len() > 0 {
                 pass.set_pipeline(&self.p_glare);
                 pass.set_bind_group(2, &self.bg_particles, &[]);
                 pass.draw(0..6, 0..f.lights.len().min(MAX_LIGHTS) as u32);
-                draws += 1;
-            }
-            // (with glass in view the particles come after it, in the glass pass: smoke in front of a window stays)
-            if n_parts > 0 && !glass_on {
-                pass.set_pipeline(&self.p_particle);
-                pass.set_bind_group(2, &self.bg_particles, &[]);
-                pass.draw(0..6, 0..n_parts as u32);
                 draws += 1;
             }
             draws += 5;
@@ -4574,7 +4580,7 @@ impl Renderer {
                 d.skip();
             }
         }
-        // the glass pass: see-through glass over a copy of the opaque scene, then the particles
+        // the glass pass: see-through glass over a copy of the opaque scene
         if glass_on {
             self.perf.gpu_mark(&mut enc, "glass");
             self.postfx.copy_scene(&mut enc);
@@ -4606,18 +4612,45 @@ impl Renderer {
             pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
             draw_args(&mut pass, &self.ent_args_buf, run_glass.first, run_glass.draws);
             draws += run_glass.draws;
-            if n_parts > 0 {
-                pass.set_bind_group(0, &self.bg_main[1 - self.postfx.parity()], &[]);
-                pass.set_pipeline(&self.p_particle);
-                pass.set_bind_group(2, &self.bg_particles, &[]);
-                pass.draw(0..6, 0..n_parts as u32);
-                draws += 1;
-            }
         }
         // post
         parts.push(std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame post") })));
         self.perf.gpu_mark(&mut enc, "post");
         self.postfx.run_pre(&mut enc, &self.bg_post);
+        // Smoke, sparks, rain and snow, after the mist: that is laid over the picture by the depth of the solid scene,
+        // so smoke drawn before it wore the mist of the hills behind it, with a line where it crossed the skyline.
+        if n_parts > 0 || self.precip.counts.any() {
+            self.perf.gpu_mark(&mut enc, "particles");
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("particles"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: self.postfx.hdr(),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: self.postfx.depth(),
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.bg_main[1 - self.postfx.parity()], &[]);
+            pass.set_bind_group(1, &self.bg_pass, &[0]);
+            if n_parts > 0 {
+                pass.set_pipeline(&self.p_particle);
+                pass.set_bind_group(2, &self.bg_particles, &[]);
+                pass.draw(0..6, 0..n_parts as u32);
+                draws += 1;
+            }
+            self.perf.gpu_mark_rp(&mut pass, "rain and snow");
+            draws += self.precip.draw(&mut pass);
+            self.perf.gpu_mark_rp(&mut pass, "particles end");
+        }
+        self.perf.gpu_mark(&mut enc, "resolve");
         // the temporal resolve: DLSS where it is the upscaler (its command buffer goes in the same submit, right
         // after everything recorded so far), else the TAA / TAAU pass
         let mut before: Vec<wgpu::CommandBuffer> = vec![];
@@ -5077,6 +5110,7 @@ mod module_source_tests {
             ("postfx", postfx.as_str()),
             ("cloud_shadow", include_str!("../shaders/cloud_shadow.wgsl")),
             ("particle", include_str!("../shaders/particle.wgsl")),
+            ("precip", include_str!("../shaders/precip.wgsl")),
             ("denoise", include_str!("../shaders/denoise.wgsl")),
             ("cull", include_str!("../shaders/cull.wgsl")),
         ] {
