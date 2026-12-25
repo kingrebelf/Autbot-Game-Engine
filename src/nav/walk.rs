@@ -222,6 +222,9 @@ pub struct WalkNet {
     /// carriageway pieces: ends and half width
     roads: Vec<(Vec2, Vec2, f32)>,
     rgrid: Grid,
+    /// lamp posts, hydrants, signals: where they stand and how wide their foot is. Nobody stands in them
+    posts: Vec<(Vec2, f32)>,
+    post_grid: Grid,
 }
 
 #[derive(PartialEq)]
@@ -260,6 +263,22 @@ impl WalkNet {
         }
         w.index();
         w
+    }
+
+    /// The same with these posts (place, radius of the foot) on its pavements.
+    pub fn with_posts(mut self, posts: Vec<(P2, f32)>) -> WalkNet {
+        for (p, r) in posts {
+            let (p, i) = (v(p), self.posts.len() as u32);
+            put(&mut self.post_grid, p - Vec2::ONE, p + Vec2::ONE, (i, 0));
+            self.posts.push((p, r.min(0.65)));
+        }
+        self
+    }
+
+    /// Would someone standing here stand in a lamp post or right up against it?
+    pub fn at_post(&self, p: P2) -> bool {
+        let p = v(p);
+        self.post_grid.get(&cell(p)).is_some_and(|l| l.iter().any(|(i, _)| self.posts[*i as usize].0.distance(p) < self.posts[*i as usize].1 + 0.35))
     }
 
     fn node(&mut self, p: Vec2) -> u32 {
@@ -480,9 +499,9 @@ impl WalkNet {
         })
     }
 
-    /// A place someone can stand about: out of the walls, off the road and not on anyone's steps.
+    /// A place someone can stand about: out of the walls and lamp posts, off the road and not on anyone's steps.
     pub fn standable(&self, p: P2) -> bool {
-        !self.solid(p, 0.4) && !self.carriageway(p) && self.steps_at(p, 0.3).next().is_none()
+        !self.solid(p, 0.4) && !self.at_post(p) && !self.carriageway(p) && self.steps_at(p, 0.3).next().is_none()
     }
 
     /// The first wall a straight walk runs into.
@@ -800,6 +819,7 @@ impl WalkNet {
     pub fn open_ring(&self, near: P2, reach: f32, taken: &[P2], gap: f32, radius: f32) -> Option<P2> {
         let ok = |p: P2| {
             !self.solid(p, 0.4)
+                && !self.at_post(p)
                 && taken.iter().all(|q| v(*q).distance_squared(v(p)) > gap * gap)
                 && (0..8).all(|k| {
                     let t = k as f32 * std::f32::consts::FRAC_PI_4;

@@ -6,6 +6,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Shopping streets draw people
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
+- Nobody stands in a lamp post, a hydrant or a traffic light any more.
 
 ### Fewer single long frames in a big city
 - Memory that is no longer needed goes back to Windows 4 MB at a time with a pause after each. All of it at once (up to
