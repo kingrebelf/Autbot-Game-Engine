@@ -4,6 +4,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Still, soft shadows by the fire
+- With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
+
 ### Shadows of buildings far off
 - Buildings cast shadows as far as `shadow_distance` reaches (700 m on high). They stopped at a third of it, so streets,
   squares and towers further down the avenue stood in flat light on cards without ray tracing.
