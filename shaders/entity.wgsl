@@ -4066,9 +4066,12 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
     let grime = e.shade.y;
     let side = uv.y < 1.3;
     let n1 = fbm_aa(uv * vec2f(2.3, 5.0), 4u, 701u, 5.0, fw);
-    let n2 = vn(vec2f(uv.x * 34.0, uv.y * 2.6), 702u) * (1.0 - smoothstep(0.012, 0.04, fw));
+    // (what ran down the doors: here a few broad runs, there many fine ones, elsewhere none)
+    let runs = smoothstep(-0.15, 0.45, vn(vec2f(uv.x * 2.1, uv.y * 0.7), 707u));
+    let n2 = (vn(vec2f(uv.x * 47.0 + uv.y * 1.5, uv.y * 2.2), 702u) * runs * 0.9 + vn(vec2f(uv.x * 9.0, uv.y * 1.6), 708u) * 0.8)
+        * (1.0 - smoothstep(0.012, 0.04, fw));
     let low = select(0.0, 1.0 - smoothstep(0.16, 0.30 + 0.34 * grime, uv.y + n1 * 0.09 + n2 * 0.035), side);
-    var film = clamp(low * (0.25 + grime * 0.75) + grime * 0.16 * (0.6 + n1 * 0.8), 0.0, 0.95);
+    var film = clamp(low * (0.25 + grime * 0.75) + grime * 0.16 * (0.6 + n1 * 0.45), 0.0, 0.95);
     let mud = vec3f(0.135, 0.115, 0.092);
     switch layer {
         case 0u, 23u: { // paint: colour and flakes under a clear coat (23: on a bumper's plastic)
@@ -4077,14 +4080,14 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             // (silver and grey are mostly aluminium flakes: they mirror the sky and the street as a blur, light above
             // and dark along the flanks, and have little colour of their own)
             let silver = flake * smoothstep(0.55, 0.9, min(base.r, min(base.g, base.b)) / max(max(base.r, max(base.g, base.b)), 1e-3));
-            m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake) * (1.0 - 0.45 * silver);
+            m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake) * (1.0 - 0.62 * silver);
             // (grains of 0.4 mm, there only while a pixel can hold one: any further off they were a coarse speckle)
             let grain = flake * (1.0 - smoothstep(0.0003, 0.0011, fw));
             if (grain > 0.0) {
                 m.alb *= 1.0 + (step(0.93, h1(uv * 2600.0, 703u)) * 0.8 - 0.056) * grain;
             }
             m.rough = mix(0.5, 0.33, flake);
-            m.f0 = mix(0.03, 0.03 + mix(0.4, 0.95, silver) * lum(base), flake);
+            m.f0 = mix(0.03, 0.03 + mix(0.4, 1.15, silver) * lum(base), flake);
             // orange peel: the coat is not quite flat, a few micrometres over some millimetres
             m.h = vn(uv * 210.0, 704u) * 0.0000045 * (1.0 - smoothstep(0.0012, 0.004, fw)) + vn(uv * 7.0, 705u) * 0.00003;
             o.coat = vec2f(1.0, 0.035);
@@ -4227,7 +4230,8 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
     // (on a tyre it is a grey dust more than mud)
     let soil = select(mud, vec3f(0.092, 0.087, 0.08), layer == 10u || layer == 11u);
     m.alb = mix(m.alb, soil * (0.8 + 0.3 * n1), film);
-    m.rough = mix(m.rough, 0.88, sqrt(film));
+    // (in step with the film: the thinnest haze must not dull the paint in blotches)
+    m.rough = mix(m.rough, 0.88, min(film * 1.3, 1.0));
     m.f0 = mix(m.f0, 0.03, film);
     m.h *= 1.0 - film;
     o.coat.x *= 1.0 - film;
