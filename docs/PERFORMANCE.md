@@ -173,7 +173,6 @@ first second after start is not representative.
 | Entities on the frame's threads | Placing, choosing, sorting and culling entities, the check of the collision index against them and the search for animated ones run on the frame's threads. | |
 | Drawing beside the world | In the game window a frame is drawn on a thread of its own while the world takes its next step. | `render_thread` |
 | Only what changed | The solid things people walk into, the navigation map and others hear which entities changed instead of going through all of them each frame (`src/follow.rs`). | |
-| The main thread works along | Where the main thread needs a job done by several threads, it does pieces of it too, so it never waits for a thread to wake up (`src/together.rs`). | |
 | Moving meshes take turns | People and other moving meshes more than 15 m away have their ray tracing shape renewed in turn, not every frame. | `raytracing` |
 | Commands in pieces | The frame is recorded in four pieces (up to the shadows, the main pass, glass, post). wgpu checks and translates what was recorded when a piece is finished, and the pieces are finished side by side. | |
 | Lamp shadow maps | On GPUs without ray tracing, only the entities a chosen lamp reaches are looked at to see whether its shadow map is still good. | `local_shadow_maps` |

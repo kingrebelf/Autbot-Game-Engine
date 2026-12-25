@@ -1045,7 +1045,8 @@ pub fn city_light(x: f32, z: f32) -> f32 {
         let away = ((p.centre[0] - x).hypot(p.centre[1] - z) - p.radius_m).max(0.0) / 2500.0;
         p.population as f32 * crate::noise::smoothstep(1885.0, 1965.0, p.year as f32) / (1.0 + away * away)
     }).sum();
-    1.0 - (-people / 40_000.0).exp()
+    // (the glow over a town grows more slowly than its people: a suburb has its lamps in every street too)
+    1.0 - (-(people / 40_000.0).powf(0.6)).exp()
 }
 
 /// How built up a place is, for what its cars mirror: 0 from 250 m outside a town that stands to 1 inside it, and there
