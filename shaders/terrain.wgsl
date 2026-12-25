@@ -1516,8 +1516,8 @@ fn hblend(base: GroundTex, top: GroundTex, w: f32) -> GroundTex {
 // One order of the rills that run down a steep slope, too fine for the mesh (gully.rs carries the wide ones, and none on
 // an alpine range): stripes along the fall line, 2^n m apart, each corner of a square lattice with a phase of its own
 // (the phasor noise of `gully`). `dir`: across the slope, in the plane of axes a and b. Returns 0 in the bed to 1 on
-// the rib, and the slope of that across, for one spacing.
-fn rill(p: WPos, a: u32, c: u32, n: u32, dir: vec2f, seed: u32) -> vec2f {
+// the rib, and the slope of that across, for one spacing. `wander` (turns) moves the stripes sideways, so they wind.
+fn rill(p: WPos, a: u32, c: u32, n: u32, dir: vec2f, wander: f32, seed: u32) -> vec2f {
     let l = lattice(p, 1, n, vec3i(0));
     let ci = vec2i(l.c[a], l.c[c]);
     let f = vec2f(l.f[a], l.f[c]);
@@ -1527,7 +1527,7 @@ fn rill(p: WPos, a: u32, c: u32, n: u32, dir: vec2f, seed: u32) -> vec2f {
         let o = vec2i(k & 1, k >> 1u);
         let w = select(1.0 - u.x, u.x, o.x == 1) * select(1.0 - u.y, u.y, o.y == 1);
         let ph = f32(hash3(vec3i(ci + o, i32(a)), seed) >> 8u) * (1.0 / 16777216.0);
-        let t = 6.2831853 * (dot(f - vec2f(o), dir) + ph);
+        let t = 6.2831853 * (dot(f - vec2f(o), dir) + ph + wander);
         acc += (w * (0.25 + 1.5 * min(fract(ph * 7.0), 0.5))) * vec2f(cos(t), sin(t));
     }
     let m = max(length(acc), 0.4);
@@ -1854,9 +1854,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         }
         fray_r = frayed_by + 0.4 * wa * vnoise_d(vec2f(h * 0.4, var1 * 6.0), 0x543u).x;
     }
-    // Rills and ribs down the steep ground of the middle distance: 32 m and 8 m apart, the finer ones turned into the
+    // Rills and ribs down the steep ground of the middle distance: 64 m and 16 m apart, strong on one hillside and faint on
+    // the next, none on a sheer wall; the finer ones turned into the
     // beds of the wider. Water, stones and snow go down the beds, bedrock stands out on the ribs.
-    let rill_w = smoothstep(60.0, 220.0, dist) * (1.0 - smoothstep(5.0, 12.0, fpx)) * smoothstep(0.05, 0.16, slope) * (1.0 - forest) * (1.0 - 0.8 * i.mesa.z) * (1.0 - 0.85 * bs.b.w) * (1.0 - tended.y) * select(0.0, 1.0, wet_world);
+    let rill_w = smoothstep(60.0, 220.0, dist) * (1.0 - smoothstep(10.0, 24.0, fpx)) * smoothstep(0.05, 0.16, slope) * (1.0 - smoothstep(0.30, 0.50, slope)) * (0.2 + 0.8 * smoothstep(-0.2, 0.4, moist_n)) * (1.0 - forest) * (1.0 - 0.8 * i.mesa.z) * (1.0 - 0.85 * bs.b.w) * (1.0 - tended.y) * select(0.0, 1.0, wet_world);
     var bed = 0.0;                   // 1 in the bed of a rill, about -0.4 on the rib
     var rill_g = vec3f(0.0);
     if (rill_w > 0.01) {
@@ -1869,17 +1870,17 @@ fn terrain_material(i0: VOut) -> GroundMat {
         var gg = vec2f(bn[a], bn[c]);
         gg /= max(length(gg), 1e-4);
         let d1 = vec2f(-gg.y, gg.x);
-        let r1 = rill(wp, a, c, 5u, d1, 0x711u);
+        let r1 = rill(wp, a, c, 6u, d1, 1.3 * (var1 - 0.5) + 0.8 * (patch_n - 0.5), 0x711u);
         bed = 0.8 - 1.2 * r1.x;
-        var g2 = d1 * (0.42 * r1.y);
-        let fine = 1.0 - smoothstep(1.4, 3.2, fpx);
+        var g2 = d1 * (0.24 * r1.y);
+        let fine = 1.0 - smoothstep(3.0, 7.0, fpx);
         if (fine > 0.0) {
             // (down the wall of the wider bed as well)
             let gd = normalize(gg - g2 * 0.8);
             let d2 = vec2f(-gd.y, gd.x);
-            let r2 = rill(wp, a, c, 3u, d2, 0x712u);
+            let r2 = rill(wp, a, c, 4u, d2, 2.2 * (patch_n - 0.5) + 1.5 * (var2 - 0.5), 0x712u);
             bed += fine * 0.5 * (0.8 - 1.2 * r2.x);
-            g2 += d2 * (0.34 * fine * r2.y);
+            g2 += d2 * (0.22 * fine * r2.y);
         }
         bed *= rill_w;
         rill_g[a] = g2.x * rill_w;
@@ -1971,7 +1972,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (biomes with rock pavement show bedrock on level ground too: lava, summits, desert floors)
     // (blown sand lies at its angle of repose: the slip face of a dune is sand, not bedrock)
     var rock_w = max(smoothstep(0.23, 0.34, slope + far_rk + (var1 - 0.5) * 0.10 - 0.12 * bs.b.w), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
-    rock_w = frayed(rock_w, fray_r - 0.5 * bed, max(mid, rill_w));
+    rock_w = frayed(rock_w, fray_r - 0.4 * bed, max(mid, rill_w));
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
     // (biomes: a shore of mud, peat or bedrock has no strand of sand and gravel)
     let strand = select(1.0, (1.0 - smoothstep(0.08, 0.3, bs.e.z)) * (1.0 - smoothstep(0.3, 0.6, bs.e.y)), bio);
@@ -1989,7 +1990,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // scree chutes in the gullies of high ground, and scree fields above the trees
     let scree_far = smoothstep(0.42, 0.80, gul_w * (-gv) * 0.30 + alp * 0.85 + slope * 1.4 + (var2 - 0.5) * 0.3) * max(gul_w, alp) * 0.9;
     peb_w = max(peb_w, scree_far);
-    peb_w = max(peb_w, 0.85 * smoothstep(0.15, 0.55, bed) * smoothstep(0.10, 0.20, slope));
+    peb_w = max(peb_w, 0.6 * smoothstep(0.15, 0.65, bed) * smoothstep(0.10, 0.20, slope));
     // a canyon's walls are rock, with talus at the foot and debris on the ledges: no turf on every bed
     peb_w = max(peb_w, i.mesa.z * 0.55 * smoothstep(0.10, 0.22, slope) * (1.0 - smoothstep(0.34, 0.52, slope)));
     // (a stony patch of a biome: from further off it is stones with grass and soil between them, so its edge
@@ -2811,7 +2812,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     n = normalize(n + rot * joint_g * (1.0 - snow_amt));
     if (rill_w > 0.01) {
         n = normalize(n - rot * rill_g * (1.0 - 0.6 * max(snow_amt, ice_w)));
-        m.ao *= 1.0 - 0.35 * max(bed, 0.0);
+        m.ao *= 1.0 - 0.2 * max(bed, 0.0);
     }
     if (lump_fade > 0.0) {
         let dg = rot * lump_g;
