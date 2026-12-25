@@ -159,7 +159,7 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
     let shell_steel = |y: f64| {
         let h = zone(y);
         let deform = (SOFT + HARD * h) * m;
-        // (damped so that the brakes' pulsing, hard on them in a bend at 25 km/h, does not shake the rails until they bend)
+        // (damped enough that the brakes' pulsing does not make the rails ring)
         Steel(k, 320.0, deform, deform * 9.0)
     };
     // within a ring, and from ring to ring
@@ -321,7 +321,9 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
     // ---------------------------------------------------------------- suspension
     let r = s.wheel_r;
     let mut rows: Vec<Map<String, Value>> = vec![];
-    let link = Steel(4.0e6, 400.0, 9.0e4 * m, 4.0e5 * m);
+    // (a link's rubber bushings swallow about a tenth of a swing. With next to nothing the wheel shook on its links at
+    // 25 to 30 km/h, where the tyre's nodes meet the road at the links' own 40 Hz, until the front rails bent)
+    let link = Steel(4.0e6, 2500.0, 9.0e4 * m, 4.0e5 * m);
     for (name, y, side, is_front) in [("FL", look.axle_f, 1.0, true), ("FR", look.axle_f, -1.0, true), ("RL", look.axle_r, 1.0, false), ("RR", look.axle_r, -1.0, false)] {
         let t = s.track * 0.5;
         let at = |x: f64, dy: f64, z: f64| DVec3::new(side * x, y + dy, z);

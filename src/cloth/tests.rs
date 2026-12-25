@@ -138,6 +138,16 @@ fn level_of_detail_changes_do_not_pop() {
 }
 
 #[test]
+fn cloth_out_of_view_is_stepped_less_often() {
+    assert_eq!(super::every(None, 15.0), 1, "not drawn yet: nothing is known");
+    assert_eq!(super::every(Some((true, 3.0)), 15.0), 1);
+    assert_eq!(super::every(Some((true, 12.0)), 15.0), 2);
+    assert_eq!(super::every(Some((false, 3.0)), 15.0), 4);
+    // someone running, stepped every 4th frame at 20 frames a second, has not teleported
+    assert!(!super::teleported(Vec3::new(5.0 * 4.0 / 20.0, 0.0, 0.0), 20.0, 0.0));
+}
+
+#[test]
 fn teleports_reset_and_walking_does_not() {
     assert!(super::teleported(Vec3::new(3.0, 0.0, 0.0), 0.0, 0.0));
     assert!(super::teleported(Vec3::ZERO, 120.0, 0.0));

@@ -239,15 +239,15 @@ fn shared_meshes_fit_the_car() {
     }
 }
 
-/// The brakes' pulsing in a bend is a matter of luck in one run: a hair more lock and the van's rails shook until they
-/// bent. So the heavy ones, and the oldest, at several angles.
+/// The wheels must not shake on their links while they brake in a bend. One run says little: a hair more lock and the
+/// van's front rails bent. So the heavy ones, and the oldest, at several angles.
 #[test]
 fn braking_hard_in_a_bend_bends_nothing() {
     let cfg = PhysicsCfg::default();
     let bad: Vec<String> = KINDS
         .iter()
         .filter(|k| ["van", "pickup", "vintage"].contains(k))
-        .flat_map(|k| [0.35, 0.365, 0.38, 0.42].map(|steer| (k, steer)))
+        .flat_map(|k| [0.28, 0.30, 0.33, 0.35, 0.365, 0.38, 0.42, 0.69].map(|steer| (k, steer)))
         .filter_map(|(k, steer)| {
             let mut s = parked(&def(k).unwrap(), &cfg);
             s.controls.throttle = 1.0;
