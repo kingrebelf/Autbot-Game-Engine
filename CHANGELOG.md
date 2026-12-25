@@ -13,6 +13,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Streets have cars of their year. Up to about 1940 upright saloons with a chromed radiator, bonnet louvres, wings of
   their own, running boards, wire wheels and a spare on the tail (`"vintage"`); then round lamps, chromed bumpers and
   hubcaps, a bonnet between its wings and the colours of the 1950s and 60s (`"classic"`), the last of them until 1990.
+- Old streets have delivery vans of their own (`"delivery"`): the chassis and front of the 1930 saloon, a square body with
+  two doors at the back and the spare wheel in the wing, in the colours shops had.
 - The town bus has a flat front with a big windscreen and a lit destination sign, glass nearly all round, two folding
   doors on the kerb side, a low floor, seats, poles and a driver's place. People board at its front door.
 - The van has flush sides, sliding doors on a rail, rear doors with panes, rub strips and unpainted bumpers.

@@ -57,7 +57,7 @@ pub fn hips(kind: usize) -> Vec3 {
                 let (l, s) = look(k);
                 let (x, front, hip) = if *k == "bus" {
                     citybus::seat(&l)
-                } else if *k == "vintage" {
+                } else if matches!(*k, "vintage" | "delivery") {
                     vintage::seat(&l)
                 } else {
                     let c = Coach::new(l, k, s.wheel_r, skin::COARSE[3]);

@@ -39,7 +39,7 @@ use look::Look;
 mod tests;
 
 /// The kinds on offer, for tools and docs.
-pub const KINDS: &[&str] = &["sedan", "hatch", "van", "bus", "estate", "suv", "pickup", "classic", "vintage"];
+pub const KINDS: &[&str] = &["sedan", "hatch", "van", "bus", "estate", "suv", "pickup", "classic", "vintage", "delivery"];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Spec {
@@ -64,6 +64,7 @@ pub fn spec(kind: &str) -> Option<Spec> {
         "suv" => Spec { length: 4.55, width: 1.87, body_h: 0.82, cabin_h: 0.58, mass: 1680.0, wheelbase: 2.68, track: 1.6, wheel_r: 0.36, torque: 300.0 },
         "classic" => Spec { length: 4.45, width: 1.68, body_h: 0.76, cabin_h: 0.60, mass: 1150.0, wheelbase: 2.62, track: 1.40, wheel_r: 0.325, torque: 130.0 },
         "vintage" => Spec { length: 4.10, width: 1.65, body_h: 0.82, cabin_h: 0.72, mass: 1050.0, wheelbase: 2.63, track: 1.42, wheel_r: 0.36, torque: 128.0 },
+        "delivery" => Spec { length: 4.10, width: 1.65, body_h: 0.82, cabin_h: 0.86, mass: 1180.0, wheelbase: 2.63, track: 1.42, wheel_r: 0.36, torque: 128.0 },
         "pickup" => Spec { length: 5.4, width: 1.92, body_h: 0.84, cabin_h: 0.66, mass: 2050.0, wheelbase: 3.3, track: 1.64, wheel_r: 0.385, torque: 420.0 },
         "van" => Spec { length: 5.0, width: 1.95, body_h: 1.05, cabin_h: 0.75, mass: 2000.0, wheelbase: 3.1, track: 1.68, wheel_r: 0.33, torque: 320.0 },
         // (a town's small bus: some twenty seats)

@@ -275,7 +275,7 @@ fn drivers_fit_their_cars() {
         println!("driver {who}: {lo:.2} to {hi:.2}, {} triangles", m.indices.len() / 3);
         for (k, kind) in KINDS.iter().enumerate() {
             let (l, s) = look(kind);
-            let w = if *kind == "bus" { citybus::wheel(&l) } else if *kind == "vintage" { vintage::wheel(&l) } else { fitout::steering(&coach::Coach::new(l, kind, s.wheel_r, 10.0)) };
+            let w = if *kind == "bus" { citybus::wheel(&l) } else if matches!(*kind, "vintage" | "delivery") { vintage::wheel(&l) } else { fitout::steering(&coach::Coach::new(l, kind, s.wheel_r, 10.0)) };
             let h = drivers::hips(k);
             let wheel = Vec3::new(-w.x as f32, w.z as f32, w.y as f32);
             let near = m.vertices.iter().map(|v| (Vec3::from(v.pos) + h - wheel).length()).fold(9.0, f32::min);

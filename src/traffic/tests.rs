@@ -1191,8 +1191,10 @@ fn cars_are_of_their_streets_time() {
         }
         sim.cars.iter().filter(|c| c.body == kind).count() as f32 / sim.cars.len() as f32
     };
-    use BodyKind::{Classic, Vintage};
-    assert_eq!((share(Some(1925), Vintage), share(Some(1960), Classic), share(Some(1995), Classic), share(None, Classic)), (1.0, 1.0, 0.0, 0.0));
-    let (last, mixed) = (share(Some(1947), Vintage), share(Some(1981), Classic));
+    use BodyKind::{Classic, Delivery, Vintage};
+    let (cars, vans) = (share(Some(1925), Vintage), share(Some(1925), Delivery));
+    assert!((0.03..0.5).contains(&vans), "{vans}");
+    assert_eq!((cars + vans, share(Some(1960), Classic), share(Some(1995), Classic), share(None, Classic)), (1.0, 1.0, 0.0, 0.0));
+    let (last, mixed) = (share(Some(1947), Vintage) + share(Some(1947), Delivery), share(Some(1981), Classic));
     assert!((0.2..0.8).contains(&mixed) && (0.2..0.8).contains(&last), "{last} {mixed}");
 }

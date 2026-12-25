@@ -25,7 +25,7 @@ impl Style {
         match kind {
             "van" | "bus" => Style::Steel,
             "classic" => Style::Capped,
-            "vintage" => Style::Wire,
+            "vintage" | "delivery" => Style::Wire,
             "hatch" => Style::Spokes(7),
             "estate" => Style::Spokes(10),
             "suv" => Style::Spokes(5),

@@ -52,6 +52,15 @@ const PREWAR_PAINTS: [(f32, [f32; 3]); 7] = [
     (6.0, [0.30, 0.23, 0.13]),
     (5.0, [0.10, 0.06, 0.035]),
 ];
+/// Shops had their vans in colours one knew them by.
+const DELIVERY_PAINTS: [(f32, [f32; 3]); 6] = [
+    (24.0, [0.016, 0.055, 0.030]),
+    (20.0, [0.11, 0.011, 0.012]),
+    (18.0, [0.014, 0.032, 0.095]),
+    (16.0, [0.007, 0.007, 0.008]),
+    (12.0, [0.50, 0.42, 0.27]),
+    (10.0, [0.12, 0.065, 0.030]),
+];
 /// Before the first year a street has only cars of the time before, from the second on none of them: saloons of about
 /// 1930 give way to those of the 50s and 60s, and those to today's.
 const PREWAR: (i32, i32) = (1938, 1956);
@@ -65,7 +74,11 @@ fn of_its_time(sim: &TrafficSim, net: &RoadNetwork, l: LaneId, c: &mut Car) {
     let left = |(a, b): (i32, i32)| (b - year) as f32 / (b - a) as f32;
     let (paint, x) = (r(1), r(2));
     if x < left(OLD_CARS) && !sim.cfg.any_year {
-        c.body = if x < left(PREWAR) { BodyKind::Vintage } else { BodyKind::Classic };
+        c.body = match (x < left(PREWAR), c.body) {
+            (true, BodyKind::Van) => BodyKind::Delivery,
+            (true, _) => BodyKind::Vintage,
+            _ => BodyKind::Classic,
+        };
         (c.len, c.width) = c.body.size();
         c.paint = paint_of(c.body, paint);
     }
@@ -77,6 +90,7 @@ fn paint_of(kind: BodyKind, r: f32) -> [f32; 3] {
         BodyKind::Van => &VAN_PAINTS,
         BodyKind::Classic => &OLD_PAINTS,
         BodyKind::Vintage => &PREWAR_PAINTS,
+        BodyKind::Delivery => &DELIVERY_PAINTS,
         _ => &PAINTS,
     };
     let mut left = r * list.iter().map(|p| p.0).sum::<f32>();

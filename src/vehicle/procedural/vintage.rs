@@ -1,5 +1,6 @@
 //! A saloon of about 1930: an upright body on a chassis, a bonnet with louvres behind a chromed radiator, wings of their
-//! own over wire wheels, running boards between them, the spare wheel on the tail. Made for the car's left and mirrored;
+//! own over wire wheels, running boards between them, the spare wheel on the tail. And the delivery van on the same
+//! chassis: a square body with two doors at the back, the spare wheel in the wing. Made for the car's left and mirrored;
 //! in the car's frame: +x left, +y back, +z up.
 
 use super::coach::{cup, curve, dome, mix, ring, smooth};
@@ -13,6 +14,8 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// Wings and chassis: always black.
 const ENAMEL: Mat = car([0.007, 0.007, 0.008], finish::GLOSS);
+/// Parcels and boards.
+const CARDBOARD: Mat = car([0.30, 0.20, 0.11], finish::LEATHER);
 /// The leathercloth let into the roof.
 const CLOTH: Mat = car([0.016, 0.016, 0.017], finish::LEATHER);
 
@@ -35,6 +38,8 @@ const WING: (f64, f64) = (0.47, 0.825);
 
 struct Car {
     l: Look,
+    /// a delivery van
+    van: bool,
     r: f64,
     coarse: f64,
     /// round the body from the windscreen's post to the middle of the tail: the line by equal steps
@@ -43,7 +48,7 @@ struct Car {
 }
 
 impl Car {
-    fn new(l: Look, r: f64, coarse: f64) -> Car {
+    fn new(l: Look, van: bool, r: f64, coarse: f64) -> Car {
         let raw: Vec<DVec2> = (0..=4000)
             .map(|i| {
                 let t = i as f64 / 4000.0;
@@ -53,7 +58,8 @@ impl Car {
                 } else {
                     // a squarish quarter
                     let a = (t - 0.4) / 0.6 * FRAC_PI_2;
-                    DVec2::new(WIDE * a.cos().max(0.0).powf(0.52), TURN + (TAIL - TURN) * a.sin().powf(0.52))
+                    let e = if van { 0.17 } else { 0.52 };
+                    DVec2::new(WIDE * a.cos().max(0.0).powf(e), TURN + (TAIL - TURN) * a.sin().powf(e))
                 }
             })
             .collect();
@@ -72,7 +78,11 @@ impl Car {
                 raw[j].lerp(raw[j + 1], ((want - way[j]) / (way[j + 1] - way[j]).max(1e-12)).clamp(0.0, 1.0))
             })
             .collect();
-        Car { l, r, coarse, line, len }
+        Car { l, van, r, coarse, line, len }
+    }
+    /// Where the side doors are cut.
+    fn doors(&self) -> &'static [f64] {
+        if self.van { &DOORS[..2] } else { &DOORS }
     }
     fn near(&self) -> bool {
         self.coarse < 1.6
@@ -153,13 +163,19 @@ impl Car {
     fn side_window(&self, a: &At) -> f64 {
         let (lo, hi) = (self.belt() + 0.05, self.l.top - 0.235);
         let one = |y0: f64, y1: f64| slab(a.p.y, a.p.z, ((y0 + y1) * 0.5, (lo + hi) * 0.5), ((y1 - y0) * 0.5, (hi - lo) * 0.5), 0.045);
-        one(DOORS[0] + 0.05, DOORS[1] - 0.05).min(one(DOORS[1] + 0.05, DOORS[2] - 0.06))
+        let front = one(DOORS[0] + 0.05, DOORS[1] - 0.05);
+        if self.van { front } else { front.min(one(DOORS[1] + 0.05, DOORS[2] - 0.06)) }
     }
     fn rear_window(&self, a: &At) -> f64 {
+        if self.van {
+            // (one in each door)
+            return slab((self.len - a.u).abs(), a.p.z, (0.27, self.belt() + 0.27), (0.16, 0.13), 0.035);
+        }
         slab((self.len - a.u).abs(), a.p.z, (0.0, self.belt() + 0.23), (0.27, 0.115), 0.06)
     }
     fn from_arch(&self, a: &At) -> f64 {
-        (a.p.y - self.l.axle_r).hypot(a.p.z - self.r) - (self.r + 0.06)
+        // (the tail between the wheels is whole)
+        ((a.p.y - self.l.axle_r).hypot(a.p.z - self.r) - (self.r + 0.06)).max(WING.0 - a.p.x.abs())
     }
 
     // ------------------------------------------------------------ parts
@@ -186,21 +202,22 @@ impl Car {
         if self.plain() {
             self.cut(&mut b, (0.0, self.len), (0.0, top), if self.far() { (0.018, 0.03) } else { (0.035, 0.045) }, RAW, 0.0, PAINT, |a| -self.from_arch(&a));
         }
-        for w in DOORS.windows(2).filter(|_| !self.plain()) {
+        for w in self.doors().windows(2).filter(|_| !self.plain()) {
             self.cut(&mut b, (self.s_at(w[0]) - 0.03, self.s_at(w[1]) + 0.03), (0.0, top), g, deep, 0.0, PAINT, |a| {
                 both(both(w[0] - a.p.y, a.p.y - w[1], 0.0), SILL + 0.03 - a.p.z, 0.03).max(-self.from_arch(&a))
             });
         }
         if self.plain() && !self.far() {
-            for y in DOORS {
+            for &y in self.doors() {
                 let s = self.s_at(y);
                 self.cut(&mut b, (s - 0.004, s + 0.004), (0.03, top), (0.01, 0.05), RAW, 0.002, GAP, |a| -self.from_arch(&a));
             }
         }
         if !self.plain() {
+            let last = self.doors()[self.doors().len() - 1];
             self.cut(&mut b, (0.0, self.s_at(DOORS[0]) + 0.03), (0.0, top), g, STEEL, 0.0, PAINT, |a| a.p.y - DOORS[0]);
-            self.cut(&mut b, (self.s_at(DOORS[2]) - 0.03, self.len), (0.0, top), g, STEEL, 0.0, PAINT, |a| (DOORS[2] - a.p.y).max(-self.from_arch(&a)));
-            self.cut(&mut b, (0.0, self.s_at(DOORS[2])), (0.0, 0.05), g, RAW, 0.0, PAINT, |a| -self.from_arch(&a));
+            self.cut(&mut b, (self.s_at(last) - 0.03, self.len), (0.0, top), g, STEEL, 0.0, PAINT, |a| (last - a.p.y).max(-self.from_arch(&a)));
+            self.cut(&mut b, (0.0, self.s_at(last)), (0.0, 0.05), g, RAW, 0.0, PAINT, |a| -self.from_arch(&a));
             // dark behind the joints
             self.cut(&mut b, (0.0, self.len), (0.0, top), (0.12, 0.1), RAW, -0.022, GAP, |a| -self.from_arch(&a) - 0.01);
         }
@@ -226,15 +243,18 @@ impl Car {
             b.lump(DVec3::new(0.0, l.axle_r, self.r - 0.03), DVec3::new(0.14, 0.14, 0.13), DMat3::IDENTITY, 0.8, 4, ENAMEL, |q| q);
         }
         self.wings(&mut b);
+        if self.van && !self.far() {
+            self.back_doors(&mut b);
+        }
         if self.near() {
             // handles, hinges
-            for y in [DOORS[1] - 0.075, DOORS[1] + 0.075] {
+            for y in [DOORS[1] - 0.075, DOORS[1] + 0.075].into_iter().take(if self.van { 1 } else { 2 }) {
                 let p = self.wall(self.s_at(y), self.v_at(self.belt() - 0.10));
                 let d = if y < DOORS[1] { -1.0 } else { 1.0 };
                 b.bar(&[p, p + DVec3::X * 0.032, p + DVec3::new(0.036, d * 0.05, 0.0), p + DVec3::new(0.030, d * 0.10, -0.004)], 0.007, 7, CHROME);
                 dome(&mut b, p + DVec3::X * 0.001, DVec3::X, 0.017, 0.004, 12, CHROME);
             }
-            for y in [DOORS[0], DOORS[2]] {
+            for y in [DOORS[0], DOORS[2]].into_iter().take(if self.van { 1 } else { 2 }) {
                 for z in [0.62, 0.95] {
                     let p = self.wall(self.s_at(y), self.v_at(z));
                     b.bar(&[p - DVec3::Z * 0.035, p + DVec3::Z * 0.035], 0.008, 7, PAINT);
@@ -242,6 +262,38 @@ impl Car {
             }
         }
         b
+    }
+
+    /// Joints, hinges and the handle of the van's back doors, and the moulding round the panel on its side.
+    fn back_doors(&self, b: &mut Piece) {
+        let half = 0.50;
+        let (lo, hi) = (self.v_at(SILL + 0.05), self.v_at(self.l.top - 0.215));
+        for s in [self.len - half, self.len - 0.002] {
+            self.cut(b, (s - 0.003, (s + 0.003).min(self.len)), (lo, hi), (0.01, 0.1), RAW, 0.0014, GAP, |_| -1.0);
+        }
+        for v in [lo, hi] {
+            self.cut(b, (self.len - half, self.len), (v - 0.004, v + 0.004), (0.1, 0.01), RAW, 0.0014, GAP, |_| -1.0);
+        }
+        let on = |y: f64, z: f64, out: f64| {
+            let s = self.s_at(y);
+            self.wall(s, self.v_at(z)) + self.round(s).1.extend(0.0) * out
+        };
+        let (y0, y1, z0, z1) = (DOORS[1] + 0.10, TAIL - 0.17, self.belt() + 0.07, self.l.top - 0.27);
+        let mut frame: Vec<DVec3> = grid(y0, y1, 0.1).into_iter().map(|y| on(y, z0, 0.002)).collect();
+        frame.extend(grid(y0, y1, 0.1).into_iter().rev().map(|y| on(y, z1, 0.002)));
+        frame.push(on(y0, z0, 0.002));
+        b.bar(&frame, 0.006, if self.near() { 6 } else { 4 }, PAINT);
+        if self.near() {
+            let at = |x: f64, z: f64| self.wall(self.len - x, self.v_at(z));
+            for z in [0.62, 1.02, 1.50] {
+                let p = at(half, z);
+                b.bar(&[p - DVec3::Z * 0.04, p + DVec3::Z * 0.04], 0.010, 7, PAINT);
+                b.bar(&[p, at(half - 0.13, z) + DVec3::Y * 0.003], 0.007, 6, PAINT);
+            }
+            let p = at(0.07, self.belt() - 0.02);
+            b.bar(&[p, p + DVec3::Y * 0.035, p + DVec3::new(-0.05, 0.040, 0.0), p + DVec3::new(-0.13, 0.036, -0.004)], 0.008, 7, CHROME);
+            dome(b, p + DVec3::Y * 0.001, DVec3::Y, 0.020, 0.005, 12, CHROME);
+        }
     }
 
     /// The angles across the bonnet.
@@ -395,7 +447,7 @@ impl Car {
         self.cut(&mut c, (0.0, self.len), (lo, 2.0), (0.03, 0.035), Edge { gap: 0.0, roll: 0.004, depth: 0.03 }, 0.0, PAINT, |a| if self.plain() { -1.0 } else { -open(&a) });
         if !self.far() {
             // the doors' joints go on up
-            for y in DOORS {
+            for &y in self.doors() {
                 let s = self.s_at(y);
                 self.cut(&mut c, (s - 0.003, s + 0.003), (lo, self.v_at(self.l.top - 0.21)), (0.01, 0.1), RAW, 0.0012, GAP, |_| -1.0);
             }
@@ -469,8 +521,8 @@ impl Car {
             DVec3::new(u * mix(x[0], x[1], v), self.screen_y(z) - if self.near() { 0.0 } else { 0.004 }, z)
         });
         let lo = self.v_at(self.belt());
-        self.cut(&mut o[1], (self.len - 0.32, self.len), (lo, 1.0), g, RAW, lift, m, |a| self.rear_window(&a) - 0.003);
-        self.cut(&mut o[2], (0.0, self.s_at(DOORS[2])), (lo, 1.0), g, RAW, lift, m, |a| self.side_window(&a) - 0.003);
+        self.cut(&mut o[1], (self.len - if self.van { 0.48 } else { 0.32 }, self.len), (lo, 1.0), g, RAW, lift, m, |a| self.rear_window(&a) - 0.003);
+        self.cut(&mut o[2], (0.0, self.s_at(self.doors()[self.doors().len() - 1])), (lo, 1.0), g, RAW, lift, m, |a| self.side_window(&a) - 0.003);
         o
     }
 
@@ -537,12 +589,13 @@ impl Car {
     /// What stands in the middle or on one side only: spare wheel, plates, wiper, mirror, seats.
     fn middle(&self) -> Vec<Piece> {
         let mut b = Piece::new("spare wheel", &[SHELL]);
-        let c = DVec3::new(0.0, TAIL + 0.115, 0.70);
-        rims::wheel(&mut b, c, DVec3::Y, self.r, self.r * 0.70, self.l.tyre * 0.5, rims::Style::Wire, self.coarse.max(1.0) * 1.2);
+        // (the van's, clear of its back doors, stands in a well of the left wing)
+        let (c, out) = if self.van { (DVec3::new(0.655, -0.60, 0.70), DVec3::X) } else { (DVec3::new(0.0, TAIL + 0.115, 0.70), DVec3::Y) };
+        rims::wheel(&mut b, c, out, self.r, self.r * 0.70, self.l.tyre * 0.5, rims::Style::Wire, self.coarse.max(1.0) * 1.2);
         if self.far() {
             return vec![b];
         }
-        b.bar(&[DVec3::new(0.0, TAIL - 0.03, 0.70), c], 0.05, 8, ENAMEL);
+        b.bar(&[if self.van { DVec3::new(0.45, c.y, c.z) } else { DVec3::new(0.0, TAIL - 0.03, 0.70) }, c], 0.05, 8, ENAMEL);
         for (c, end) in [(DVec3::new(0.0, RAD - 0.20, 0.44), -1.0), (DVec3::new(-0.56, self.l.hl - 0.03, 0.62), 1.0)] {
             let first = b.pos.len() as u32;
             let (w, h) = (0.17, 0.055);
@@ -584,8 +637,19 @@ impl Car {
             p.add(&if s < 0.0 { q.mirrored("", |m| m) } else { q });
             fitout::seat(&mut p, DVec3::new(s * x, front, hip), 0.235, HIDE, false);
         }
-        p.lump(DVec3::new(0.0, 0.84, hip - 0.08), DVec3::new(0.50, 0.25, 0.10), DMat3::IDENTITY, 0.3, 6, HIDE, |q| q);
-        p.lump(DVec3::new(0.0, 1.06, hip + 0.22), DVec3::new(0.47, 0.08, 0.31), DMat3::from_rotation_x(-0.22), 0.3, 6, HIDE, |q| q);
+        if self.van {
+            // boards behind the seats, half the way up, and parcels
+            let w = self.wall(self.s_at(0.5), 0.6).x - 0.03;
+            for d in [-1.0, 1.0] {
+                p.sheet(&[-w, w], &[SILL + 0.06, 1.20], DVec3::Y * d, CARDBOARD, |x, z| DVec3::new(x, DOORS[1] + 0.12 + d * 0.01, z));
+            }
+            for (x, y, z, h) in [(0.30, 0.86, 0.17, DVec3::new(0.20, 0.17, 0.17)), (-0.26, 0.80, 0.14, DVec3::new(0.24, 0.20, 0.14)), (-0.22, 0.82, 0.40, DVec3::new(0.16, 0.14, 0.12)), (0.10, 1.14, 0.12, DVec3::new(0.18, 0.11, 0.12))] {
+                p.lump(DVec3::new(x, y, SILL + 0.07 + z), h, DMat3::from_rotation_z(x * 0.4), 0.03, 1, CARDBOARD, |q| q);
+            }
+        } else {
+            p.lump(DVec3::new(0.0, 0.84, hip - 0.08), DVec3::new(0.50, 0.25, 0.10), DMat3::IDENTITY, 0.3, 6, HIDE, |q| q);
+            p.lump(DVec3::new(0.0, 1.06, hip + 0.22), DVec3::new(0.47, 0.08, 0.31), DMat3::from_rotation_x(-0.22), 0.3, 6, HIDE, |q| q);
+        }
         // a painted board with an oval of dials
         let y = SCREEN + 0.05;
         p.sheet(&grid(-1.0, 1.0, 0.25), &[0.0, 0.5, 1.0], DVec3::Y, PAINT, |u, v| DVec3::new(u * 0.55, y, mix(self.belt() - 0.17, self.belt() + 0.04, v)));
@@ -626,8 +690,8 @@ pub fn wheel(l: &Look) -> DVec3 {
 }
 
 /// The body without its wheels, in pieces (skin.rs hangs them on their nodes). `other`: a left lamp's stuff on the right.
-pub fn pieces(l: &Look, r: f64, coarse: f64, other: fn(Mat) -> Mat) -> Vec<Piece> {
-    let c = Car::new(*l, r, coarse);
+pub fn pieces(l: &Look, van: bool, r: f64, coarse: f64, other: fn(Mat) -> Mat) -> Vec<Piece> {
+    let c = Car::new(*l, van, r, coarse);
     let pair = |mut p: Piece| {
         p.add(&p.mirrored(&p.name, other));
         p
