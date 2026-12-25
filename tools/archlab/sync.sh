@@ -3,6 +3,7 @@
 R=$1; L=$2; mkdir -p $L/src/architect/highways $L/rules/architect
 put() { cmp -s "$1" "$2" || cp "$1" "$2"; }
 for f in $R/src/architect/*.rs; do b=$(basename $f); case $b in agent.rs|lod.rs|site_tools.rs|site_traffic.rs|mod.rs|tests.rs) ;; *) put $f $L/src/architect/$b;; esac; done
+mkdir -p $L/src/architect/props; for f in $R/src/architect/props/*.rs; do put $f $L/src/architect/props/$(basename $f); done
 mkdir -p $L/src/architect/wheeled $L/src/vehicle/procedural; for f in $R/src/architect/wheeled/*.rs; do put $f $L/src/architect/wheeled/$(basename $f); done
 for b in coach fitout look piece rims sheet standing; do put $R/src/vehicle/procedural/$b.rs $L/src/vehicle/procedural/$b.rs; done
 for f in $R/src/architect/highways/*.rs; do b=$(basename $f); case $b in agent.rs|globe.rs|mod.rs|tests.rs) ;; *) put $f $L/src/architect/highways/$b;; esac; done
