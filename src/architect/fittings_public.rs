@@ -11,7 +11,9 @@ impl F {
         match item {
             // front of house
             "public_counter" | "service_counter" | "ticket_window" => self.glass_counter(item),
-            "issue_desk" | "nurse_station" | "booking_desk" => self.island_desk(item),
+            "issue_desk" | "nurse_station" | "booking_desk" | "reception_point" => self.island_desk(item),
+            "entry_mat" => self.entry_mat(),
+            "hand_gel" => self.hand_gel(),
             "beam_seats" => self.beam_seats(),
             "leaflet_rack" | "newspaper_rack" => self.leaflets(),
             "ticket_machine" | "self_checkout" | "fingerprint_station" | "scales" => self.info_kiosk(item),
@@ -156,6 +158,32 @@ impl F {
                 self.k.turned(v3(-w * 0.3, h, d - 0.2), &[(0.03, 0.0), (0.04, 0.12), (0.03, 0.14), (0.01, 0.17)], 10, [1.0; 2], &plain([0.6, 0.8, 0.9], 0.3));
             }
         }
+    }
+
+    /// Ribbed matting in a metal frame, let into the floor inside a street door.
+    fn entry_mat(&mut self) {
+        let (w, d, h) = self.half();
+        let (rib, bar) = (carpet([0.12, 0.12, 0.13]), steel());
+        self.k.bx([-w, 0.0, -d], [w, h * 0.35, d], &plain([0.05, 0.05, 0.055], 0.9));
+        let n = (self.d / 0.045) as usize;
+        for i in 0..n {
+            let z = -d + 0.02 + (self.d - 0.04) * (i as f32 + 0.5) / n as f32;
+            self.k.bx([-w + 0.015, 0.0, z - 0.017], [w - 0.015, h * 0.8, z + 0.017], &rib);
+        }
+        for s in SIDES {
+            self.k.bx([(s * w).min(s * (w - 0.012)), 0.0, -d], [(s * w).max(s * (w - 0.012)), h, d], &bar);
+            self.k.bx([-w, 0.0, (s * d).min(s * (d - 0.012))], [w, h, (s * d).max(s * (d - 0.012))], &bar);
+        }
+    }
+
+    /// A soap or hand gel dispenser on the wall, its drip tray under it.
+    fn hand_gel(&mut self) {
+        let (w, d, h) = self.half();
+        self.k.bx([-w, 0.0, -d], [w, h, -d + 0.006], &plain([0.2, 0.42, 0.62], 0.5));
+        self.k.pad([-w * 0.8, h * 0.3, -d], [w * 0.8, h * 0.94, d * 0.8], 0.018, 0.0, 63, &white());
+        self.k.bx([-w * 0.35, h * 0.42, d * 0.8], [w * 0.35, h * 0.72, d * 0.8 + 0.002], &plain([0.45, 0.62, 0.72], 0.25));
+        self.k.pad([-w * 0.45, h * 0.23, 0.0], [w * 0.45, h * 0.32, d], 0.008, 0.0, 63, &grey());
+        self.k.pad([-w * 0.7, 0.0, -d], [w * 0.7, 0.012, d], 0.005, 0.0, 63, &grey());
     }
 
     fn beam_seats(&mut self) {

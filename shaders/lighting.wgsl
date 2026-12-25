@@ -720,11 +720,29 @@ fn local_shadow_map(li: LocalLight, rel: vec3f, n_in: vec3f, frag: vec2f) -> f32
     let uv0 = vec2f(dot(p, ax[1]), dot(p, ax[2])) / (zv * tanh);
     if (any(abs(uv0) > vec2f(1.0))) { return 1.0; }
     let a = range / (range - LS_NEAR);
-    let zb = zv * 0.995 - 0.01;
-    let refz = a * (zb - LS_NEAR) / max(zb, LS_NEAR);
     // four taps on a small rotated square (wider for a larger light), clamped into the face; TAA blends the rotation
     let ang = ign(frag) * 6.2831853;
     let rad = (1.2 + li.shadow.y * 8.0) / LS_RES;
+    if (li.shadow.y > 0.3) {
+        // a fire is as wide as what it stands behind: its shadows have no edge to speak of. Taps over a wide disc, each
+        // against the depth the lit surface itself has there, or a floor would shade itself.
+        let flat_ = dot(p, n);
+        var soft = 0.0;
+        for (var k = 0; k < 8; k++) {
+            let a2 = ang + f32(k) * 2.3999632;
+            let r2 = sqrt((f32(k) + 0.5 + 0.5 * fract(ang * 7.31)) / 8.5) * li.shadow.y * 0.30;
+            let q = clamp(uv0 + vec2f(cos(a2), sin(a2)) * r2, vec2f(-0.999), vec2f(0.999));
+            let ray = dot(ax[0] + (ax[1] * q.x + ax[2] * q.y) * tanh, n);
+            var z = zv;
+            if (abs(ray) > 1e-3) { z = clamp(flat_ / ray, zv * 0.4, zv * 1.6); }
+            z = max(z * 0.985 - 0.02, LS_NEAR);
+            let uv = vec2f(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+            soft += textureSampleCompareLevel(local_shadow_tex, shadow_sampler, uv, i32(layer), a * (z - LS_NEAR) / z);
+        }
+        return soft * 0.125;
+    }
+    let zb = zv * 0.995 - 0.01;
+    let refz = a * (zb - LS_NEAR) / max(zb, LS_NEAR);
     var vis = 0.0;
     for (var k = 0; k < 4; k++) {
         let a2 = ang + f32(k) * 1.5707963;
