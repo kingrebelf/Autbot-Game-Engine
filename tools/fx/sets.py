@@ -38,3 +38,27 @@ def close():
             c=cam(4.0 if n=="campfire" else 9,yaw,1.5,2 if n=="campfire" else 14); stop(); call("spawn_particles",{"preset":n,"position":[X,y+0.05,Z]},quiet=True); shot("warm",**c); call("step",{"seconds":6}); shot(f"close_{n}_{l}",**c)
     stop()
 SETS=dict(run=run,burst=burst,boom=boom,close=close)
+ROAD=None
+def road(surface=None,**k):
+    """A straight piece of road on the pad: (x, z, yaw) at its middle."""
+    global ROAD
+    pad()
+    call("edit_terrain",{"kind":"flatten","x":X,"z":Z,"radius":140,"falloff":30,"height":h(X,Z)})
+    call("edit_terrain",{"kind":"clear","x":X,"z":Z,"radius":150})
+    r=call("plan_road",dict({"from":[X-120,Z],"to":[X+120,Z],"build":True,"name":"fxroad"},**k)); print(json.dumps(r)[:600],flush=True); call("step",{"seconds":1})
+def car(tag,scenes,throttle,brake,hand,secs,start,shots,wet=0,hour=14,**k):
+    road(**k); call("set_settings",{"weather":"rain" if wet else "fair","time_of_day":hour,"wetness":wet if wet else 0})
+    y=h(X,Z); c=lambda dx,dz,up,yaw,p:dict(x=X+dx,z=Z+dz,y=y+up,yaw=yaw,pitch=p)
+    v=call("vehicle_spawn",{"model":"procedural","config":"sedan","position":[X+start,Z+1.8],"yaw":90,"paint":"#8a1512"}); shot("warm",**c(*scenes[0]))
+    if not v: return
+    i=v["id"]; call("step",{"seconds":1}); call("vehicle_control",{"id":i,"throttle":throttle,"brake":brake,"handbrake":hand,"steer":0})
+    for n,s in enumerate(secs):
+        call("step",{"seconds":s}); st=call("vehicle_state",{"id":i}); pos=st.get("position",[X,0,Z]); print(tag,st.get("speed_kmh"),[ (w.get("surface"),w.get("slip")) for w in st.get("wheels",[])],pos,flush=True)
+        dx=pos[0]-X
+        for m,(ox,oz,up,yaw,p) in enumerate(scenes): shot(f"{tag}_{n}_{m}",**c(dx+ox,oz,up,yaw,p))
+    call("vehicle_remove",{"id":i}); stop()
+def burnout(): car("burnout",[(-7,9,1.5,45,0),(-11,1,1.2,85,2)],1,0.0,1,[2,2.5],0,None)
+def wetroad(): car("wet",[(-9,7,1.4,50,-1),(-14,2,1.3,88,0)],1,0,0,[5.5],-100,None,wet=1,hour=15)
+def dirt(): 
+    pad(); call("clear_settlement",{"name":"fxroad"},quiet=True); car("dirt",[(-9,8,1.6,50,0),(-22,5,3,80,-2)],1,0,0,[5],-90,None,era="medieval")
+SETS.update(burnout=burnout,wetroad=wetroad,dirt=dirt)
