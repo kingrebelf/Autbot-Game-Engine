@@ -2939,7 +2939,7 @@ fn from_foot(rel: vec3f, ent: u32) -> vec3f {
     return rel - ents[ent].model[3].xyz + 0.5 * ents[ent].model[1].xyz;
 }
 
-fn street_mirror(n: vec3f, nn: vec3f, T: vec3f, at: vec3f, rel: vec3f, fw: f32) -> vec4f {
+fn facing_houses(n: vec3f, nn: vec3f, T: vec3f, at: vec3f, rel: vec3f, fw: f32) -> vec4f {
     let dist = max(length(rel), 0.1);
     let r = reflect(rel / dist, nn);
     let away = dot(r, n);
@@ -3172,8 +3172,8 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     nn = normalize(n + (T * ((h1_ - 0.5) * tilt + bulge.x) + B * ((h2_ - 0.5) * tilt + bulge.y + ajar)) * still * max(glass, panel * sheet) * open);
     let mirrors = max(glass, panel * sheet) * open;
     if (i.ao >= 0.5 && mirrors > 0.01) {
-        g_street = street_mirror(n, nn, T, from_foot(i.rel, i.ent), i.rel, fm);
-        g_street.a *= mirrors * seen;
+        g_facing = facing_houses(n, nn, T, from_foot(i.rel, i.ent), i.rel, fm);
+        g_facing.a *= mirrors * seen;
     }
 
     // ---- the solid parts: stone or metal in its joints, streaked by the rain
@@ -4102,8 +4102,8 @@ fn shade(i: VOut) -> vec4f {
             s.f0 = mix(0.05, 0.2, coated);
             let Tl = level_along(i.rel, n, Tn);
             let at = from_foot(i.rel, i.ent);
-            g_street = street_mirror(n, s.n, Tl, at, i.rel, fwm);
-            g_street.a *= coated;
+            g_facing = facing_houses(n, s.n, Tl, at, i.rel, fwm);
+            g_facing.a *= coated;
             g_outer = true;
             add = office_room(i, n, layer, Tl, at.y, fwm) * (1.0 - s.f0) * i.color;
         } else {

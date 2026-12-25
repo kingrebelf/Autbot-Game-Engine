@@ -806,7 +806,7 @@ const NIGHT_SKY: vec3f = vec3f(0.056, 0.080, 0.150);
 const NIGHT_TOWN: vec3f = vec3f(0.480, 0.375, 0.280);
 
 // What a pane mirrors in place of the sky, and how much of it (0: the sky).
-var<private> g_street: vec4f = vec4f(0.0);
+var<private> g_facing: vec4f = vec4f(0.0);
 // Set for the outer glass of a building, which is never in a room: the rooms behind it reach right up to it.
 var<private> g_outer: bool = false;
 
@@ -1082,8 +1082,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         env_coat = mix(env_sky, env_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
     }
     var refl = env * occ * sky_vis * sd;
-    // (office glass sees the houses across the street, entity.wgsl `street_mirror`, where no ray finds the real ones)
-    refl = mix(refl, g_street.rgb * occ, g_street.a);
+    // (office glass sees the houses across the street, entity.wgsl `facing_houses`, where no ray finds the real ones)
+    refl = mix(refl, g_facing.rgb * occ, g_facing.a);
     if (skin || eye) {
         // (what looks down mirrors the ground, not the horizon: the underside of a nose, the lower half of an eye)
         refl = mix(ground_alb * ground_irr * sd * occ, env_sky * occ * sky_vis * sd, smoothstep(-0.25, 0.2, r.y)) * shine;
