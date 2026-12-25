@@ -561,7 +561,9 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     if (k > 1.0) { hist = centre + dv / k; }
     let h = from_ycocg(hist);
     // upscaling: a sample that fell squarely on this pixel counts for more than one that fell between pixels
-    let blend = max(select(mix(0.08, 0.04, calm), 0.02 + 0.2 * conf, up), fresh);
+    // (a history that has just begun: all its frames count alike)
+    let young = max(G.light.w - 1.0, 0.0) * select(1.0, conf, up);
+    let blend = max(max(select(mix(0.08, 0.04, calm), 0.02 + 0.2 * conf, up), fresh), young);
     let wc = blend / (1.0 + luma(cur));
     let wh = (1.0 - blend) / (1.0 + luma(h));
     return vec4f(max(finite3((cur * wc + h * wh) / (wc + wh)), vec3f(0.0)), 1.0);

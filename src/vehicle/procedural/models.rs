@@ -245,7 +245,7 @@ impl Paint {
     pub fn of(color: [f32; 3], lamps: f32, seed: u64) -> Paint {
         let r = |k: u64| ((seed.wrapping_add(k).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) & 0xffff) as f32 / 65535.0;
         // (most are a week from their last wash, a few have never seen one)
-        Paint { color, lamps, dirt: 0.08 + 0.55 * r(1).powi(3) + 0.12 * r(2), plate: ((seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)) >> 44) as u32 & 0xffff }
+        Paint { color, lamps, dirt: 0.14 + 0.52 * r(1).powi(3) + 0.12 * r(2), plate: ((seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)) >> 44) as u32 & 0xffff }
     }
     /// `Ent.shade` of material 68 (entity.wgsl car_surface).
     fn shade(&self) -> [f32; 4] {
