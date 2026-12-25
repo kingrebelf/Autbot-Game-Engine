@@ -544,7 +544,10 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
             open *= room_box(s.pos_range, l) * room_box(s.color, l) * room_box(s.dir_inner, l) * room_box(s.shadow, l);
         }
     }
-    return (r1.color.rgb * (burn * lamps) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn + bounced * r0.color.rgb) * open;
+    // most lamps shine down: the ceiling, and a little the walls, get their light first from the floor
+    let below = 0.5 - 0.5 * ln.y;
+    let back = r0.dir_inner.rgb * (dot(r1.color.rgb, vec3f(0.33)) * burn * 0.55 * below * below / (4.0 * h.x * h.z));
+    return (r1.color.rgb * (burn * lamps) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn + r1.shadow.rgb + back + bounced * r0.color.rgb) * open;
 }
 
 fn room_light(p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
@@ -590,15 +593,18 @@ fn room_mirror(p: vec3f, r: vec3f, rough: f32, up: vec3f) -> vec3f {
     let n_lamp = min(u32(r0.pos_range.w), 12u);
     let n_win = min(u32(r0.color.w), 8u);
     let burn = room_burn(n_win, r1.pos_range.w);
-    let even = r0.pos_range.rgb * burn;
+    let even = r0.pos_range.rgb * burn + r1.shadow.rgb;
     let flux = r1.color.rgb * burn;
     let t3 = (sign(d) * h - l) / select(d, vec3f(1e-5), abs(d) < vec3f(1e-5));
     let t = min(abs(t3.x), min(abs(t3.y), abs(t3.z)));
     let floor_e = even + flux * 0.5 / (4.0 * h.x * h.z);
     var paint = r0.shadow.rgb * mix(even, floor_e, 0.5);
-    if (abs(t3.y) <= t) { paint = select(r0.dir_inner.rgb * floor_e, r1.pos_range.rgb * even, d.y > 0.0); }
+    // (where wall meets floor or ceiling is as blurred as the surface is rough)
+    let flat_paint = select(r0.dir_inner.rgb * floor_e, r1.pos_range.rgb * even, d.y > 0.0);
+    let soft = clamp(1.6 * rough, 0.01, 0.6);
+    paint = mix(paint, flat_paint, smoothstep(1.0 - soft, 1.0 + soft, min(abs(t3.x), abs(t3.z)) / max(abs(t3.y), 1e-4)));
     // (a matt surface or an eggshell wall shows neither lamps nor windows: the light it gets from them is in room_light)
-    let shows = smoothstep(0.6, 0.35, rough);
+    let shows = smoothstep(0.66, 0.42, rough);
     if (shows <= 0.0) { return paint; }
     let lobe = 1.5 * rough * rough + 0.004;
     var at = base + 2u;
@@ -720,11 +726,29 @@ fn local_shadow_map(li: LocalLight, rel: vec3f, n_in: vec3f, frag: vec2f) -> f32
     let uv0 = vec2f(dot(p, ax[1]), dot(p, ax[2])) / (zv * tanh);
     if (any(abs(uv0) > vec2f(1.0))) { return 1.0; }
     let a = range / (range - LS_NEAR);
-    let zb = zv * 0.995 - 0.01;
-    let refz = a * (zb - LS_NEAR) / max(zb, LS_NEAR);
     // four taps on a small rotated square (wider for a larger light), clamped into the face; TAA blends the rotation
     let ang = ign(frag) * 6.2831853;
     let rad = (1.2 + li.shadow.y * 8.0) / LS_RES;
+    if (li.shadow.y > 0.3) {
+        // a fire is as wide as what it stands behind: its shadows have no edge to speak of. Taps over a wide disc, each
+        // against the depth the lit surface itself has there, or a floor would shade itself.
+        let flat_ = dot(p, n);
+        var soft = 0.0;
+        for (var k = 0; k < 8; k++) {
+            let a2 = ang + f32(k) * 2.3999632;
+            let r2 = sqrt((f32(k) + 0.5 + 0.5 * fract(ang * 7.31)) / 8.5) * li.shadow.y * 0.30;
+            let q = clamp(uv0 + vec2f(cos(a2), sin(a2)) * r2, vec2f(-0.999), vec2f(0.999));
+            let ray = dot(ax[0] + (ax[1] * q.x + ax[2] * q.y) * tanh, n);
+            var z = zv;
+            if (abs(ray) > 1e-3) { z = clamp(flat_ / ray, zv * 0.4, zv * 1.6); }
+            z = max(z * 0.985 - 0.02, LS_NEAR);
+            let uv = vec2f(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+            soft += textureSampleCompareLevel(local_shadow_tex, shadow_sampler, uv, i32(layer), a * (z - LS_NEAR) / z);
+        }
+        return soft * 0.125;
+    }
+    let zb = zv * 0.995 - 0.01;
+    let refz = a * (zb - LS_NEAR) / max(zb, LS_NEAR);
     var vis = 0.0;
     for (var k = 0; k < 4; k++) {
         let a2 = ang + f32(k) * 1.5707963;
@@ -1000,7 +1024,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         let rr = reflect(-v, n);
         // (what is matt mirrors the room as one blur, much like the light it gets: no need to look the room up again)
         var seen = room_e * 0.5;
-        if (rough < 0.6) { seen = room_mirror(rel, rr, rough, s.up); }
+        if (rough < 0.66) { seen = room_mirror(rel, rr, rough, s.up); }
         refl = mix(refl, seen * occ, in_room);
         if (coat > 0.0) { env_coat = mix(env_coat, room_mirror(rel, rr, s.coat.y, s.up), in_room); }
     }

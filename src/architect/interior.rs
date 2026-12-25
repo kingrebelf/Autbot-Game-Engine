@@ -18,7 +18,7 @@ use super::props::indoor::{Dresser, Spot};
 use crate::lights::EntityLight;
 use crate::roomlight::RoomLight;
 use crate::treegen::Mesh;
-use glam::{Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::f32::consts::PI;
@@ -1116,7 +1116,7 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
                     let prof: Vec<(f32, f32)> = match e {
                         0..=2 => vec![(0.0, 0.0), (0.0, out), (t, out), (t, 0.0)],
                         3 | 4 => vec![(0.0, 0.0), (0.0, 0.012), (0.012, 0.012), (0.015, 0.016), (t * 0.5, 0.016), (t * 0.62, 0.018), (t * 0.75, 0.025), (t * 0.9, 0.027), (t, 0.024), (t, 0.0)],
-                        _ => vec![(0.0, 0.0), (0.0, 0.01), (0.004, 0.013), (t * 0.55, 0.016), (t * 0.8, 0.021), (t - 0.004, 0.021), (t, 0.017), (t, 0.0)],
+                        _ => vec![(0.0, -0.004), (0.0, 0.008), (0.006, 0.0135), (t * 0.55, 0.016), (t * 0.8, 0.021), (t - 0.004, 0.021), (t, 0.017), (t, 0.0)],
                     };
                     casing(&mut o, hole, y0, &prof, &f.trim);
                     if matches!(e, 3 | 4) && tier >= 2 {
@@ -1933,7 +1933,7 @@ const OFTEN: [&str; 12] = ["workstation", "desk", "computer_desk", "classroom_de
 
 /// What lights the room and what its light falls on (roomlight.rs): lamps, windows, furniture and colours, from the
 /// middle of the room's floor plan at half the storey's height.
-fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f32, top: f32, lamps: &[(FurnSpec, [f32; 3], f32)]) -> RoomLight {
+fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f32, top: f32, lamps: &[(FurnSpec, [f32; 3], f32)], small: &[(Vec3, f32)], fire: bool) -> RoomLight {
     let e = era_index(&st.era);
     let c = Vec2::new((r.rect[0] + r.rect[2]) * 0.5, (r.rect[1] + r.rect[3]) * 0.5);
     let (w, d) = (r.rect[2] - r.rect[0], r.rect[3] - r.rect[1]);
@@ -1954,6 +1954,19 @@ fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f3
         // (what is let into the ceiling or close under it throws no light on it)
         q.set_lamps(&lamps.iter().map(|(s, at, _)| [at[0], r3c(if flat || lamps.len() > crate::roomlight::MAX_LAMPS || s.size[1] < 0.15 && at[1] - up > mid - 0.25 { mid - 0.004 } else { (at[1] + s.size[1] * 0.4 - up).min(mid - 0.03) }), at[2], s.size[0] * 0.5, s.size[2] * 0.5]).collect::<Vec<_>>());
     }
+    // lamps and candles on the furniture, as far as there is room for them
+    let own = q.lamps.len();
+    if own > 0 && own < crate::roomlight::MAX_LAMPS {
+        let mut small: Vec<_> = small.iter().filter(|(v, _)| v.x.abs() < w * 0.5 && v.z.abs() < d * 0.5).collect();
+        small.sort_by(|a, b| b.1.total_cmp(&a.1));
+        small.truncate(crate::roomlight::MAX_LAMPS - own);
+        let more: f32 = small.iter().map(|s| s.1).sum();
+        let sum = q.flux + more;
+        q.lamps.iter_mut().for_each(|l| l[3] = r3c(l[3] * q.flux / sum));
+        q.lamps.extend(small.iter().map(|(v, k)| [r3c(v.x), r3c(v.y - mid), r3c(v.z), r3c(k / sum), 0.05, 0.05]));
+        q.flux = r3c(sum);
+    }
+    q.fire = if fire { 3.5 } else { 0.0 };
     let windows = l.windows.iter().filter(|v| v.room == r.id).map(|v| {
         let x = v.axis == Axis::X;
         let side = if x { if v.at < c.y { 0.0 } else { 2.0 } } else if v.at > c.x { 1.0 } else { 3.0 };
@@ -1984,6 +1997,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
         // flat panels where the ceiling is a grid of tiles
         let panels = matches!(era_index(&pt.era), 5 | 6) && super::civic::look_of(&p.building, &r.kind).is_some_and(|k| matches!(k, "" | "carpet" | "library" | "lab" | "kids" | "theatre" | "wet"));
         let mut fire = false;
+        let mut lit: Vec<(Vec3, f32)> = vec![];
         let models = Dresser::new(pt, p, l, r, top);
         for (n, it) in l.items.iter().filter(|i| i.room == r.id).enumerate() {
             let [x0, z0, x1, z1] = it.rect;
@@ -2023,6 +2037,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             if models.stand_in(pt, s, it, &spot, n, &spec) {
                 continue;
             }
+            lit.extend(lamps_on(&spec).into_iter().map(|(v, k)| (v3(q.x - c.x, foot, q.y - c.y) + Quat::from_rotation_y(yaw) * v, k)));
             if mounted || size[1] < 0.05 && it.kind == "decor" {
                 small.push((spec, local, r3c(yaw)));
                 continue;
@@ -2047,17 +2062,17 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             if let Some((y, z, fs)) = flame {
                 fire = true;
                 *lamps_left -= 1;
-                pt.light = Some(EntityLight { color: "#ff9a4a".into(), brightness: 1.4, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.25, 0.0], size: 0.35, ..Default::default() });
+                pt.light = Some(EntityLight { color: "#ffbd80".into(), brightness: 1.4, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.25, 0.0], size: 0.35, ..Default::default() });
                 let fspec = FurnSpec { item: "flames".into(), size: fs.map(|v| (v * 20.0).round() / 20.0), seed: seed % 4, ..Default::default() };
                 let fsz = Vec3::from(fspec.size);
-                s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 5.0, false, json!({}));
+                s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 0.0, false, json!({}));
             }
         }
         let taken = models.along_walls(pt, s);
         if !r.outdoor && !fire {
             under_windows(pt, s, l, r, seed, &taken, &mut small);
         }
-        let mut whole = (!r.outdoor).then(|| Box::new(room_light(p, l, r, st, s.wall_h, top, &lamps)));
+        let mut whole = (!r.outdoor).then(|| Box::new(room_light(p, l, r, st, s.wall_h, top, &lamps, &lit, fire)));
         // a room without lamps of its own is lit by its windows alone
         let unlit = |room| EntityLight { brightness: 1e-3, range: 0.1, shadows: false, room, ..Default::default() };
         if !small.is_empty() {
