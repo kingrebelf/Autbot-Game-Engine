@@ -340,13 +340,30 @@ numbers (`src/vehicle/procedural.rs`). The same cars are the traffic.
 - Double wishbones with springs, two-stage shock absorbers and bump stops, a steering rack, twelve-spoke air-filled
   tyres, ABS, traction and stability control (theirs, whatever the settings say) and rear-wheel drive with five gears. The sedan does 0 to 100 km/h in about 12 s.
 
-**What you see** (`procedural/skin.rs`, about 6,000 triangles) is modelled round that frame and bound to its nodes: it
-bends where the metal bends. The windscreen, the side windows and the rear window craze and the lamps of a corner go
-dark (and stop lighting the road) once the metal round them has bent (deform groups `glass_front`, `glass_rear`,
-`glass_left`, `glass_right`, `lamp_FL`, `lamp_FR`, `lamp_RL`, `lamp_RR`). There is no interior, so the glass is dark.
+**What you see** is modelled round that frame: coachwork cut from curved surfaces with shut lines, seals and rolled
+edges (`procedural/sheet.rs`, `coach.rs`), a cabin (`fitout.rs`), wheels with tread, lettering and brake discs
+(`rims.rs`). It has a material of its own (id 68, `car_surface` in `shaders/entity.wgsl`): paint with flakes under a
+clear coat, moulded plastic, rubber, chrome, glass, number plates (each car its own), and road dirt.
+
+- **Whole cars share meshes** (`procedural/models.rs`): a body and a wheel per kind in four levels of detail (about
+  100,000 triangles up to 13 m, where you see into the cabin, 21,000 up to 34 m, 8,000 up to 85 m, 1,300 beyond),
+  painted per instance and made in the background when first wanted.
+- **A bent car gets a mesh of its own** once its metal is bent by 2 cm or more, a tyre is flat or a lamp or pane is gone.
+  Every vertex blends the movements of the eight nearest nodes (`src/vehicle/bend.rs`), so dents are smooth; crushed
+  steel folds, its paint cracks to primer and bare metal, a bumper's to black plastic. Where a bumper has come off you
+  see the beam, the radiator and its frame. `vehicle_reset` gives the shared meshes back.
+- **Drivers** (`procedural/drivers.rs`): twelve bodies of the character generator, posed once in its `drive` clip and
+  shared by all traffic cars within 13 m, where you see through the glass.
+- **Lamps and glass** go with the metal round them (deform groups `glass_front`, `glass_rear`, `glass_left`,
+  `glass_right`, `lamp_FL`, `lamp_FR`, `lamp_RL`, `lamp_RR`): the windscreen crazes and stays, the other panes fall
+  out, the lamps go dark. Crumbs of glass, splinters and a pool of coolant stay on the road (`procedural/debris.rs`, the
+  last 60 heaps).
 
 **Switching it off** works as for mods: `set_vehicle_physics {profile}` with `softbody` (the default) dents, `durable`
 and `arcade` do not, `damage_scale` makes them tougher or softer. The profile is saved with the game's scenes.
+
+**Before a wall** too: a car that a script or an agent drives turns soft when something fixed stands where it will be
+within a second (`near_time`), so it dents like the one you drive.
 
 **In traffic** a car becomes a soft body only when it is in a crash or about to be, at most `crash_budget` (8) of them at
 once, nearest first; the others near it are rigid, and it keeps its dents when it goes back to a cheaper level. What

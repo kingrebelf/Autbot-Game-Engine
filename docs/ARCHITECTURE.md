@@ -118,7 +118,7 @@ flowchart TB
 | `src/terrain.rs` | 280 | Quadtree node selection on the six faces of the cube-sphere. |
 | `src/forest.rs` | 560 | Vegetation tiles: request, generate, upload, evict; placement rules; trunk collision; census. |
 | `src/treegen.rs` | 1,250 | Procedural meshes for the 24 archetypes and their levels of detail. |
-| `src/vegtex.rs`, `src/groundtex.rs`, `src/vegtex_gpu.rs` | 1,510 | Procedural bark, leaf and ground textures and their upload. |
+| `src/vegtex.rs`, `src/groundtex.rs`, `src/vegtex_gpu.rs` | 1,510 | Procedural bark and leaf textures, ground textures from the photo scans in `assets/scans`, and their upload. |
 | `src/impostor.rs` | 240 | Bakes the tree impostor atlases on the CPU. |
 | `src/renderer.rs` | 1,670 | wgpu resources and the frame's passes; screenshots. |
 | `src/ent_draw.rs` | 580 | Which entities are drawn (projected size, dissolve band, budget, shadow casters per cascade) and the sub-allocated arena that holds every entity mesh. See [PERFORMANCE.md](PERFORMANCE.md#entities-at-city-scale). |

@@ -12,8 +12,6 @@
 //! The files are built into the executable (build.rs lists them); assets/scans/SOURCES.json says where each comes
 //! from. To add one: an entry there, then `python3 tools/scans/pack.py <area> <name>`.
 
-#![allow(dead_code)] // (the ground, the plants and the buildings are about to draw with them)
-
 use rayon::prelude::*;
 
 mod files {
@@ -34,6 +32,7 @@ pub struct Scan {
     /// normal x, normal y, roughness, ambient occlusion
     pub normal_rough_ao: Vec<[u8; 4]>,
     /// opacity, translucency, roughness
+    #[allow(dead_code)]
     pub mask: Option<Vec<[u8; 3]>>,
 }
 
@@ -102,6 +101,7 @@ impl Scan {
 
     /// As a layer of the generated texture arrays (vegtex.rs, surftex.rs): linear colour and height, normal, roughness
     /// and occlusion. For an array that holds tints, `recolour([0.5; 3])` first.
+    #[allow(dead_code)]
     pub fn layer(&self) -> crate::vegtex::Layer {
         let lut: Vec<f32> = (0..=255).map(linear).collect();
         let a = self.color_height.iter().map(|p| [lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize], p[3] as f32 / 255.0]).collect();
@@ -111,6 +111,7 @@ impl Scan {
 }
 
 /// The side of a scan's square in metres (assets/scans/SOURCES.json).
+#[allow(dead_code)]
 pub fn metres(area: &str, name: &str) -> Option<f32> {
     static LIST: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../assets/scans/SOURCES.json")).unwrap_or_default());
     LIST[area][name]["metres"].as_f64().map(|m| m as f32)

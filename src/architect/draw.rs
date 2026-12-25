@@ -745,8 +745,18 @@ fn draw_open_site(pt: &mut Painter, b: &super::settlement::Site) {
                     let (lx, lz) = if along_x { (along, off) } else { (off, along) };
                     let q = at(lx, lz);
                     let col = [[0.45, 0.2, 0.15], [0.2, 0.3, 0.4], [0.4, 0.4, 0.42], [0.55, 0.45, 0.2]][(k as usize + t as usize) % 4];
-                    let s = if along_x { Vec3::new(14.0, 3.6, 2.9) } else { Vec3::new(2.9, 3.6, 14.0) };
-                    pt.put("wagon", "cube", Vec3::new(q.x, g(pt, q) + 2.1, q.y), [yaw, 0.0, 0.0], s, col, 0.0, true, data.clone());
+                    let tech = super::epoch::tech_of(pt.year);
+                    let long = if tech < 6.8 { 8.0 } else { 14.0 };
+                    let item = super::sitekit::SiteItem { kind: "wagon".into(), size: [2.9, 4.0, long], colors: vec![col], text: String::new(), year: pt.year, tech, region: pt.region.clone(), seed: (k * 5 + t * 3) as u64 % 12 };
+                    let (name, mid, size) = pt.model(&item);
+                    let turn = if along_x { yaw + 90.0 } else { yaw };
+                    let mut own = data.clone();
+                    if let Some(o) = own.as_object_mut() {
+                        o.insert("kit".into(), json!({"o": item}));
+                        o.insert("foot".into(), json!(mid));
+                    }
+                    let up = glam::Quat::from_rotation_y(turn.to_radians()) * mid;
+                    pt.put("wagon", &name, Vec3::new(q.x, g(pt, q) + 0.24, q.y) + up, [turn, 0.0, 0.0], size, [1.0; 3], 0.0, true, own);
                 }
             }
             // a signal box at one end
@@ -1245,7 +1255,8 @@ fn draw_field(pt: &mut Painter, f: &super::settlement::Field, i: usize) {
     let (crop, boundary) = if matches!(pt.region.as_str(), "east_asia" | "south_east_asia") && matches!(crop, 0 | 7) { (5, "bund") } else { (crop, boundary) };
     let c = Vec2::from(f.centre);
     let size = Vec2::from(f.size);
-    if f.kind != "cemetery" {
+    // (a pasture is the land's own grass, with its blades: a painted sheet over it had none)
+    if f.kind != "cemetery" && crop != 4 {
         draw_patch_ex(pt, "field", c, size, f.angle_deg, &format!("crop:{crop}"), 0.0, 4.0);
     }
     if boundary.is_empty() {

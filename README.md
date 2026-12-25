@@ -528,9 +528,14 @@ levels: a full soft body near you, a rigid body a little further out, a light ca
 an abstract position on a route in the distance. It switches between them without a jolt and keeps its dents.
 
 No mod is needed for any of it. The built-in sedan, hatchback and van are soft bodies too, with crumple zones, a bonnet
-on hinges, bumpers that tear off, wishbone suspension and air-filled tyres. In a crash the nose folds up, the
-windscreen crazes and the headlamps go out. Traffic cars become soft bodies only when they are in a crash, so a street
+on hinges, bumpers that tear off, wishbone suspension and air-filled tyres. They are modelled like the real ones, with
+shut lines and seals, a cabin behind the glass, layered paint, tyres with tread and number plates of their own. In a
+crash the nose folds up and its paint cracks to bare steel, the windscreen crazes, the headlamps go out, and glass and
+coolant stay on the road. Traffic cars become soft bodies only when they are in a crash, so a street
 full of them stays cheap, and one setting turns damage off for a game that does not want it.
+
+![A white saloon on a street at noon, traffic behind it](docs/images/vehicles/street_noon.jpg)
+![The same street in the rain: a hatchback from behind, wet asphalt, traffic with its lamps on](docs/images/vehicles/street_rain.jpg)
 
 ![A built-in sedan that ran into a parked hatchback, and one that drove into a concrete wall at 55 km/h](docs/images/vehicles/builtin_crash.jpg)
 
@@ -712,7 +717,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/terrain.rs      cube-sphere CDLOD quadtree
     src/forest.rs       vegetation tiles: streaming, placement, collision
     src/treegen.rs      plant, rock and deadwood meshes with LODs
-    src/vegtex.rs, groundtex.rs, impostor.rs    generated textures and impostor atlases
+    src/vegtex.rs, groundtex.rs, scans.rs, impostor.rs    generated and photographed textures, impostor atlases
     src/renderer.rs     wgpu renderer: pipelines and passes
     src/culling.rs, hiz.rs, shadows.rs, postfx.rs, perf.rs    culling inputs, depth pyramid, cascades, post-processing, timers
     src/player.rs       the player's physics: walk, swim, fly, noclip, orbit

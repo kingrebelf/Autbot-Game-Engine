@@ -11,7 +11,7 @@
 
 use super::levels::{body_frame, Level, LevelState, RigidBody, Shape};
 use super::sim::Sim;
-use crate::coupling::{Proxy, Side, Touch, What};
+use crate::coupling::{OUT_MAX, OUT_RATE, Proxy, Side, Touch, What};
 use crate::engine::Engine;
 use crate::solids::{Kind, Solid};
 use glam::{DMat3, DVec3};
@@ -107,6 +107,12 @@ impl Side for Soft<'_> {
     }
     fn bulk(&self, _: DVec3, _: DVec3) -> (DVec3, f64) {
         (self.bulk, 1.0 / self.sim.mass.max(1.0))
+    }
+    /// A tyre's node weighs a few hundred grams and carries a corner of the car: within one step the load presses it in at
+    /// some metres a second, and let out as slowly as a panel it would come to rest a hand deep in a slab.
+    #[inline]
+    fn way_out(&self, p: &Pt, h: f64) -> (f64, f64) {
+        if p.b[0] == 1.0 && self.sim.wheel_of(p.n[0] as usize) >= 0 { (0.2 / h, 6.0) } else { (OUT_RATE, OUT_MAX) }
     }
 }
 
@@ -454,6 +460,21 @@ pub fn scenery(e: &Engine, body: usize, sim: &Sim, dt: f64) -> Vec<Proxy> {
     // stones and dead wood
     out.extend(stones(e, (lo + hi) * 0.5, ((hi - lo) * 0.5).length() + grow));
     out
+}
+
+/// Whether something fixed stands where the car (its middle, velocity, half its length) will be within `ahead` seconds.
+pub fn in_the_way(e: &Engine, body: usize, at: DVec3, vel: DVec3, half_len: f64, ahead: f64) -> bool {
+    let run = half_len + vel.length() * ahead;
+    let dir = vel.normalize_or_zero();
+    let mut hit = false;
+    let mut d = half_len * 0.5;
+    while d < run + 1.0 && !hit {
+        let c = at + dir * d.min(run);
+        // (from the bumper up, so the road and its kerbs do not count)
+        e.solids.near(body, c - DVec3::new(0.8, 0.05, 0.8), c + DVec3::new(0.8, 0.3, 0.8), |x| hit |= x.solid || x.dynamic);
+        d += 1.0;
+    }
+    hit
 }
 
 /// The stones, stumps and dead trunks of the forest within `r` metres of `at`, as things that stand still.
