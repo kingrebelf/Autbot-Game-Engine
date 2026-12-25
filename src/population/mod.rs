@@ -114,6 +114,8 @@ pub struct PopState {
     no_room: HashMap<u32, i64>,
     /// got on a bus: not at the stop again before this time
     boarded: HashMap<u32, f64>,
+    /// on the way to a bus's door, and the stop it stands at
+    to_door: HashMap<u32, [f32; 2]>,
     /// how many got on a bus since the population was made or loaded
     bus_riders: u64,
     /// residents others walk with
@@ -1071,6 +1073,7 @@ pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
     st.leaders.clear();
     st.no_room.clear();
     st.boarded.clear();
+    st.to_door.clear();
     st.bus_riders = 0;
     st.settle_until = e.time + 4.0;
     Ok(())

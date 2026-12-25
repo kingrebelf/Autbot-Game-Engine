@@ -157,10 +157,12 @@ Where a town has bus stops (the planner puts them up in towns from the 20th cent
 5:00 to 23:30 (`src/traffic/bus.rs`). A round takes each stop in turn, always the one soonest reached of those not yet
 served; there is a bus for about every seven minutes of it, ten at most. A bus moves into the lane beside the pavement,
 waiting for a gap if it must (after half a minute without one it drives past), draws in to the kerb, stands there for
-16 seconds and pulls out when nobody is coming from behind; cars overtake it where the other lane is free. The commuters who wait at
+16 seconds, up to 20 more while people are still walking to its door, and pulls out when nobody is coming from behind; cars overtake it where the other lane is free. The commuters who wait at
 the stop ([POPULATION.md](POPULATION.md)) walk to its door and are gone with it; who is
-still on the way but close runs for it. `population_info` counts them (`bus_riders`). `traffic_state` lists `bus_stops` and
-`buses` (the stop each goes to, and `at_stop` while it stands there). `traffic_start {buses: false}` or `set_traffic {buses: false}` leaves them out.
+still on the way but close runs for it. `population_info` counts
+them as they reach the door (`bus_riders`). `traffic_state` lists `bus_stops` and
+`buses` (the stop each goes to, `at_stop` while it stands there, and how long it has stood, `stood_s`; the engine runs on
+between two calls, so use this and not the time between them). `traffic_start {buses: false}` or `set_traffic {buses: false}` leaves them out.
 
 ## Parking
 
