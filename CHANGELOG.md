@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Rain and snow fall in the world
+- Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
+  move, lean with the gusts, rush at you in a moving car, and pass behind whatever stands nearer.
+- Drops show the light behind them: faint against bright cloud, pale against dark trees, glinting under street lamps
+  and in headlights.
+- Drops splash where they land: on the ground, roads, roofs and cars.
+- Snowflakes swirl one by one, large and out of focus close by. Far off, rain and snow drift past in curtains.
+- As before, none of it falls in rooms or under water. Less falls under dense trees.
+
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
   crystals, twisted, round and tapering towers, braced and stacked ones, slabs, balconied flats, pencil towers and more,

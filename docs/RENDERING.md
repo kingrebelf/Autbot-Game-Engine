@@ -27,6 +27,7 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [Sky, sun, stars and clouds](#sky-sun-stars-and-clouds)
 - [Cloud shadows and light shafts](#cloud-shadows-and-light-shafts)
 - [Volumetric mist and fog](#volumetric-mist-and-fog)
+- [Rain and snow](#rain-and-snow)
 - [Temporal anti-aliasing](#temporal-anti-aliasing)
 - [Upscaling: render scale, TAAU and DLSS](#upscaling-render-scale-taau-and-dlss)
 - [Bloom, exposure and tone mapping](#bloom-exposure-and-tone-mapping)
@@ -59,9 +60,9 @@ All passes are recorded into one command buffer per frame (`Renderer::render`).
 | 1 | Compute | Bakes the sky lookup texture and the cloud shadow map ([Cloud shadows](#cloud-shadows-and-light-shafts)). Marches the clouds at half size. Sorts the local lights into clusters ([Local lights](#local-lights-clustered)). Culls vegetation tiles, then instances, and chooses levels of detail ([VEGETATION.md](VEGETATION.md#culling)). Prepares the grass grid. |
 | 2 | Shadow cascades | Depth of terrain, vegetation and entities as seen from the sun, in up to four cascades. Far cascades are not redrawn every frame. |
 | 3 | Sky occlusion map | Depth of the vegetation around the camera, seen from straight above. |
-| 4 | Main | Depth pre-pass for near vegetation, then near vegetation, far vegetation (impostors), entities, terrain, grass, sky, water. |
+| 4 | Main | Depth pre-pass for near vegetation, then near vegetation, far vegetation (impostors), entities, terrain, grass, sky, water, particles, rain and snow. |
 | 5 | Shadow denoiser | With ray-traced shadows: one shadow ray a pixel from what the depth buffer saw, accumulated over frames and filtered along surfaces, for the next frame's shading ([below](#shadow-denoiser)). |
-| 6 | Glass | Only when see-through glass is in view (`glass_refraction`): the opaque picture is copied, then car glass, the kit's clear glass and glTF `BLEND` materials are drawn over it, then the particles ([Glass and refraction](#glass-and-refraction)). |
+| 6 | Glass | Only when see-through glass is in view (`glass_refraction`): the opaque picture is copied, then car glass, the kit's clear glass and glTF `BLEND` materials are drawn over it, then the particles, rain and snow ([Glass and refraction](#glass-and-refraction)). |
 | 7 | Hi-Z | Builds a depth pyramid from the finished depth buffer. Next frame's culling uses it to skip hidden vegetation. |
 | 8 | Post-processing | Volumetric mist (half resolution) and its composite, TAA or temporal upscaling (or DLSS), screen-space AO and bounce light (used by the next frame), bloom, automatic exposure, tone mapping, grading and sharpening. HUD and console text last. |
 
@@ -703,6 +704,31 @@ do not crawl visibly, but a cloud edge can shimmer slightly at 256.
   sun shafts appear between trees and under the canopy edge. 0 turns the pass off.
 - **Height fog** (`fog_density`, `fog_falloff`): an analytic exponential fog applied in the scene shaders, tinted
   by the sky lookup. It gives distant ridges their separation.
+
+## Rain and snow
+
+`src/precip.rs`, `shaders/precip.wgsl`. Falling rain and snow are things in the world, not a layer over the picture. The
+GPU makes every drop and flake from its number; the CPU only says how many to draw and keeps the running sums (how far
+things have fallen, where the wind has carried them), so a change of wind or rain moves nothing by a jump. In dry weather
+nothing is drawn.
+
+- **Boxes.** Drops and flakes fill three boxes of 10, 30 and 90 m that wrap round the camera, so each keeps its place in
+  the world while you move through it. What stands in front of them hides them (the scene's depth). At most 44,000
+  drops and 60,000 flakes, fewer the lighter it falls.
+- **Rain.** Drops of 1 to 3.4 mm fall at 6 to 9 m/s and lean with the wind and its gusts. A streak is as long as the drop
+  moves past the eye while a shutter of 1/60 s is open, so from a moving car they come at the windscreen. A
+  streak is never thinner than a pixel; it gets fainter instead. A drop shows what it bends into the eye, mostly sky:
+  pale against dark trees, hardly seen against bright cloud, and a glint when a lamp or the sun is behind it.
+- **Snow.** Flakes of 2 to 9 mm fall at 0.8 to 1.6 m/s, each on its own eddies, out of focus close to the eye, lit by the
+  sky, the sun and lamps.
+- **Splashes.** Within 10 m, drops land in cells of the ground that stay put. Where a cell's surface lies is read from last
+  frame's depth, so the ground, a roof and the bonnet of a car all splash; walls and grass do not.
+- **Far curtains.** Beyond the boxes, three tubes at 40, 80 and 160 m carry fine threads and sheets that drift with the
+  gusts.
+- **Shelter.** Nothing is drawn in the roofed space round the camera (`src/shelter.rs`), under water, in space or above
+  the clouds, and less falls under dense trees (the [sky occlusion map](#sky-occlusion-map)).
+- **With TAA.** A streak is somewhere else every frame, and the temporal resolve would average it away. What covers a
+  pixel is taken off the picture's alpha, and there `fs_taa` trusts the new frame over the history.
 
 ## Temporal anti-aliasing
 
