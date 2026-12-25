@@ -489,6 +489,10 @@ pub fn step(r: &mut Resident, places: &[Place], homes: &super::Lookup<u32, usize
             r.until = r.trip.as_ref().map_or(now, |t| t.arrive);
             return true;
         }
+        if c.stroll && Some(c.place) == r.workplace {
+            // (nowhere to walk to: straight back in)
+            r.activity = Activity::Work;
+        }
         if r.at != Some(c.place) || r.spot.is_some() {
             let mut start = now;
             if matches!(c.activity, Activity::Work | Activity::School) && r.spot.is_none() {
