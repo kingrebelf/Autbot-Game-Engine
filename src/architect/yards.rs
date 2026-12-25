@@ -67,6 +67,8 @@ fn strip_mesh(k: &mut Kb, t: &Strip, region: &str) {
         "paint" => Mat::new(kit::M_PAINT, [0.82, 0.82, 0.8]),
         s => kit::road_material(s, region),
     };
+    // (nobody drives over a yard in one line: no ruts)
+    let m = if m.id == kit::M_DIRT { Mat { layer: m.layer | 4, ..m } } else { m };
     let skirt = if t.s.starts_with("crop:") || t.s == "grass" { 0.25 } else { 0.18 };
     let edge = if matches!(t.s.as_str(), "asphalt" | "concrete" | "stone_paving" | "composite") { Mat::new(kit::M_CURB, [0.55, 0.54, 0.52]) } else { m };
     let (nr, nc) = (t.rows.len(), t.rows.first().map_or(0, |r| r.len()));
