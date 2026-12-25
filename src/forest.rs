@@ -12,11 +12,14 @@ use crate::procgen::{self, BodyData, Stamps, WPos};
 use crate::terrain::{cube_dir, face_arc, FACES};
 use bytemuck::{Pod, Zeroable};
 use crossbeam_channel::{unbounded, Receiver, Sender};
-use glam::{DMat3, DVec3, Vec2, Vec3};
+use glam::{DMat3, DVec3, IVec2, Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 pub const TILE_CAP: usize = 1024;
+/// Slots for the trees that stand as entities (planted by towns, agents and people): 32,768 of them. (With one slot, a
+/// city's streets and parks showed 1,024 trees, whichever came first in the list.)
+pub const EXTRA_SLOTS: u32 = 32;
 /// Slots for loose vegetation (felled trees while they fall and lie whole): one instance
 /// each, with a transform of its own so a trunk can turn to any angle (see destruction.rs).
 pub const LOOSE_SLOTS: u32 = 32;
@@ -213,8 +216,13 @@ pub struct Forest {
     pub total_slots: u32,
     pub cleared_slots: Vec<u32>,
     pub stats_generated: u64,
-    /// Agent-placed vegetation (tree:* entities), drawn from a reserved slot.
-    pub extra: Vec<Instance>,
+    /// Trees that stand as entities (`tree:*`), as last handed in; see `set_extra`.
+    extra: Vec<Instance>,
+    /// what each of the `EXTRA_SLOTS` holds on the GPU (none: not known, to be sent)
+    extra_sent: Vec<Option<Vec<Instance>>>,
+    /// with more trees than there is room for: the area whose nearest trees are shown
+    extra_near: IVec2,
+    /// first of the `EXTRA_SLOTS`
     pub extra_slot: u32,
     /// first of the `LOOSE_SLOTS` loose slots
     pub loose_base: u32,
@@ -261,6 +269,8 @@ impl Forest {
             cleared_slots: vec![],
             stats_generated: 0,
             extra: vec![],
+            extra_sent: vec![],
+            extra_near: IVec2::ZERO,
             extra_slot: 0,
             loose_base: 0,
             edits: HashMap::new(),
@@ -306,8 +316,9 @@ impl Forest {
             base += count;
         }
         self.extra_slot = base;
-        self.loose_base = base + 1;
-        self.total_slots = base + 1 + LOOSE_SLOTS;
+        self.loose_base = base + EXTRA_SLOTS;
+        self.total_slots = base + EXTRA_SLOTS + LOOSE_SLOTS;
+        self.forget_extra();
         self.pending.clear();
         self.stale.clear();
         self.data.clear();
@@ -319,6 +330,45 @@ impl Forest {
         self.cleared_slots = (0..base).collect();
         self.last_scan = None;
         self.wanted.clear();
+    }
+
+    /// All trees that stand as entities are sent again with the next `set_extra`.
+    pub fn forget_extra(&mut self) {
+        self.extra.clear();
+        self.extra_sent = vec![None; EXTRA_SLOTS as usize];
+    }
+
+    /// The trees that stand as entities, in the frame of the site, every frame; `eye` is the camera there. Gives the slots
+    /// that changed. Neighbours share a slot, so that a slot out of sight is passed over as a whole.
+    pub fn set_extra(&mut self, trees: Vec<Instance>, eye: Vec3) -> Vec<Upload> {
+        const ROOM: usize = EXTRA_SLOTS as usize * TILE_CAP;
+        let same = |a: &[Instance], b: &[Instance]| a.len() == b.len() && bytemuck::cast_slice::<_, u8>(a) == bytemuck::cast_slice::<_, u8>(b);
+        let near = if trees.len() > ROOM { (Vec2::new(eye.x, eye.z) / 64.0).floor().as_ivec2() } else { IVec2::ZERO };
+        if same(&trees, &self.extra) && near == self.extra_near && self.extra_sent.iter().all(|s| s.is_some()) {
+            return vec![];
+        }
+        let mut show = trees.clone();
+        (self.extra, self.extra_near) = (trees, near);
+        if show.len() > ROOM {
+            show.select_nth_unstable_by(ROOM, |a, b| Vec3::from(a.pos).distance_squared(eye).total_cmp(&Vec3::from(b.pos).distance_squared(eye)));
+            show.truncate(ROOM);
+        }
+        // (cells of 64 m along a curve that keeps neighbours together)
+        let spread = |v: f32| {
+            let v = ((v / 64.0).floor() as i32).clamp(-32768, 32767) + 32768;
+            (0..16).fold(0u32, |m, b| m | ((v as u32 >> b) & 1) << (2 * b))
+        };
+        show.sort_by_cached_key(|t| (spread(t.pos[0]) | spread(t.pos[2]) << 1, t.pos[0].to_bits(), t.pos[2].to_bits(), t.packed));
+        let mut parts = show.chunks(TILE_CAP);
+        let mut out = vec![];
+        for (i, sent) in self.extra_sent.iter_mut().enumerate() {
+            let part = parts.next().unwrap_or(&[]);
+            if !sent.as_ref().is_some_and(|s| same(s, part)) {
+                *sent = Some(part.to_vec());
+                out.push(Upload { slot: self.extra_slot + i as u32, instances: Arc::new(part.to_vec()) });
+            }
+        }
+        out
     }
 
     pub fn layer_radius(&self, layer: usize) -> f32 {
@@ -2050,6 +2100,29 @@ mod scan_tests {
 
     /// Leaving out the tiles known from the last scan finds the same missing tiles, in the same order, as looking at
     /// every tile in range.
+    #[test]
+    fn every_planted_tree_of_a_town_is_drawn() {
+        let mut f = Forest::new(400.0, 60.0, 20_000.0, &[]);
+        let tree = |i: usize| Instance::new(Vec3::new((i % 80) as f32 * 9.0 - 300.0, 0.0, (i / 80) as f32 * 9.0 - 300.0), 1, 0.0, 1.0);
+        let all: Vec<_> = (0..5000).map(tree).collect();
+        let ups = f.set_extra(all.clone(), Vec3::ZERO);
+        assert_eq!(ups.len(), EXTRA_SLOTS as usize, "every slot is told what it holds");
+        assert_eq!(ups.iter().map(|u| u.instances.len()).sum::<usize>(), 5000);
+        assert!(ups.iter().all(|u| u.slot >= f.extra_slot && u.slot < f.loose_base && u.instances.len() <= TILE_CAP));
+        assert!(f.set_extra(all.clone(), Vec3::X).is_empty(), "nothing changed");
+        // the order of the list says nothing: the same trees need no upload
+        assert!(f.set_extra(all.iter().rev().copied().collect(), Vec3::ZERO).is_empty());
+        // fewer: slots that held trees are emptied
+        assert!(f.set_extra(all[..100].to_vec(), Vec3::ZERO).iter().skip(1).all(|u| u.instances.is_empty()));
+        // more than there is room for: the nearest stay
+        let far = (0..EXTRA_SLOTS as usize * TILE_CAP).map(|i| Instance::new(Vec3::new(5000.0 + i as f32 * 0.1, 0.0, 0.0), 1, 0.0, 1.0));
+        let ups = f.set_extra(far.chain(all.iter().copied()).collect(), Vec3::ZERO);
+        let near = ups.iter().flat_map(|u| u.instances.iter()).filter(|t| t.pos[0] < 1000.0).count();
+        assert_eq!(near, 5000);
+        f.forget_extra();
+        assert_eq!(f.set_extra(vec![], Vec3::ZERO).len(), EXTRA_SLOTS as usize);
+    }
+
     #[test]
     fn a_scan_from_what_is_known_misses_no_tile() {
         let radius = 320_000.0;

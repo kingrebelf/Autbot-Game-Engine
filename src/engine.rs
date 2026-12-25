@@ -733,7 +733,7 @@ impl Engine {
             self.renderer.resize_pool(self.forest.total_slots);
             self.forest.cleared_slots.clear();
         }
-        self.forest.extra.clear(); // re-uploaded next frame
+        self.forest.forget_extra(); // re-uploaded next frame
     }
 
     /// Terrain edits of body `b`, compiled.
@@ -1806,8 +1806,9 @@ impl Engine {
         let site = self.sites[fb];
         let site_frame = DMat3::from_cols(site.east, site.up, site.south);
         let site_origin = site.up * site.radius;
-        if let Some(x) = tile_xf.get_mut(self.forest.extra_slot as usize) {
-            *x = TileXf::new(a * site_frame, a * (site_origin - eye));
+        let planted = self.forest.extra_slot as usize..(self.forest.extra_slot + crate::forest::EXTRA_SLOTS) as usize;
+        if let Some(x) = tile_xf.get_mut(planted.clone()) {
+            x.fill(TileXf::new(a * site_frame, a * (site_origin - eye)));
         }
         // felled trees: each in a loose slot with its own turned frame
         crate::destruction::write_xf(self, &mut tile_xf, a, eye);
@@ -1834,7 +1835,9 @@ impl Engine {
                         put(slot, eye + a.transpose() * rel, None, &mut self.tile_aux);
                     }
             }
-            put(self.forest.extra_slot as usize, site_origin, Some(site_frame), &mut self.tile_aux);
+            for slot in planted {
+                put(slot, site_origin, Some(site_frame), &mut self.tile_aux);
+            }
         }
         let tile_aux: Vec<[f32; 16]> = if aux_dirty || self.tile_aux_key.2 >= 90 {
             self.tile_aux_key.2 = 0;
@@ -2184,12 +2187,9 @@ impl Engine {
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
             crate::character::draw(self, b2r, center, &mut ents);
         }
-        extra.truncate(crate::forest::TILE_CAP);
-        let extra_changed = extra.len() != self.forest.extra.len() || extra.iter().zip(self.forest.extra.iter()).any(|(a, b)| a.pos != b.pos || a.packed != b.packed);
-        if extra_changed {
-            self.forest.extra = extra;
-            let up = crate::forest::Upload { slot: self.forest.extra_slot, instances: Arc::new(self.forest.extra.clone()) };
-            self.renderer.upload_tiles(&[up], &[]);
+        let planted = self.forest.set_extra(extra, self.player_local().as_vec3());
+        if !planted.is_empty() {
+            self.renderer.upload_tiles(&planted, &[]);
         }
         self.renderer.perf.cpu("bf particles, rocks", part.ms());
         let s = &self.settings;
