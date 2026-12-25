@@ -45,7 +45,7 @@ pub struct Mat {
     pub layer: u32,
 }
 
-const fn car(c: [f32; 3], f: u32) -> Mat {
+pub const fn car(c: [f32; 3], f: u32) -> Mat {
     Mat { col: [c[0], c[1], c[2], 0.0], id: M_CAR, layer: f }
 }
 

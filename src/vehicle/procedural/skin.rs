@@ -41,6 +41,9 @@ fn pieces(l: &Look, s: &Spec, kind: &str, coarse: f64) -> Vec<Piece> {
     if kind == "bus" {
         return super::citybus::pieces(l, s.wheel_r, if coarse < 1.5 { coarse * 1.15 } else { coarse }, other_side);
     }
+    if kind == "vintage" {
+        return super::vintage::pieces(l, s.wheel_r, coarse, other_side);
+    }
     let c = Coach::new(*l, kind, s.wheel_r, coarse);
     let mut out = vec![];
     let mut both = |p: Piece| {

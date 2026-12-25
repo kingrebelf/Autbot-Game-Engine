@@ -1216,8 +1216,8 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .returns("{files_added, models}")
             .run(t_mount),
         Tool::new("vehicle_spawn", "vehicles", "Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configuration and simulated as a soft body (nodes and beams) under the vehicle physics profile. Default: the first model, its default configuration, 7 m in front of the player.")
-            .param(string("model", "Model folder name (e.g. r34kovl); a part of the name is enough. 'procedural' spawns a built-in car (config sedan, estate, hatch, suv, pickup, classic, van or bus; no mod needed; a soft body like the mods, with crash damage)."))
-            .param(string("config", "Configuration (.pc) name; a part is enough. Default: the model's default. For model 'procedural': sedan, estate, hatch, suv, pickup, classic, van or bus."))
+            .param(string("model", "Model folder name (e.g. r34kovl); a part of the name is enough. 'procedural' spawns a built-in car (config sedan, estate, hatch, suv, pickup, classic, vintage, van or bus; no mod needed; a soft body like the mods, with crash damage)."))
+            .param(string("config", "Configuration (.pc) name; a part is enough. Default: the model's default. For model 'procedural': sedan, estate, hatch, suv, pickup, classic, vintage, van or bus."))
             .param(vec2("position", "[x, z] in the site frame (height comes from the ground)."))
             .param(num("yaw", "Heading in degrees (0 north, 90 east).").range(-720.0, 720.0))
             .param(any("paint", "'#rrggbb', a colour name, [r, g, b] (0-1, linear) or a list of up to three of those (paints 1-3). Default: the configuration's."))

@@ -42,7 +42,19 @@ const OLD_PAINTS: [(f32, [f32; 3]); 11] = [
     (3.0, [0.36, 0.022, 0.014]),
     (2.0, [0.33, 0.24, 0.15]),
 ];
-/// Streets up to a year have only cars of the 1950s and 60s; by the second year the last are gone.
+/// And about 1930: mostly black, else dark blue, green, maroon, grey and sand.
+const PREWAR_PAINTS: [(f32, [f32; 3]); 7] = [
+    (45.0, [0.007, 0.007, 0.008]),
+    (13.0, [0.012, 0.026, 0.07]),
+    (13.0, [0.016, 0.05, 0.03]),
+    (10.0, [0.085, 0.010, 0.012]),
+    (8.0, [0.13, 0.14, 0.14]),
+    (6.0, [0.30, 0.23, 0.13]),
+    (5.0, [0.10, 0.06, 0.035]),
+];
+/// Before the first year a street has only cars of the time before, from the second on none of them: saloons of about
+/// 1930 give way to those of the 50s and 60s, and those to today's.
+const PREWAR: (i32, i32) = (1938, 1956);
 const OLD_CARS: (i32, i32) = (1972, 1990);
 
 /// Give a new car the body of its street's time.
@@ -50,9 +62,10 @@ fn of_its_time(sim: &TrafficSim, net: &RoadNetwork, l: LaneId, c: &mut Car) {
     let Some(year) = net.road(RoadId(l.road)).filter(|r| r.motoring() > 0.0).and_then(|r| r.year) else { return };
     // (drawn from the car's number, so that everything else about the traffic stays as it was)
     let r = |k: u32| (c.id.wrapping_mul(0x9E37_79B1).wrapping_add(k.wrapping_mul(0x85EB_CA6B)) >> 8) as f32 / (1 << 24) as f32;
-    let (paint, old) = (r(1), r(2) < (OLD_CARS.1 - year) as f32 / (OLD_CARS.1 - OLD_CARS.0) as f32);
-    if old && !sim.cfg.any_year {
-        c.body = BodyKind::Classic;
+    let left = |(a, b): (i32, i32)| (b - year) as f32 / (b - a) as f32;
+    let (paint, x) = (r(1), r(2));
+    if x < left(OLD_CARS) && !sim.cfg.any_year {
+        c.body = if x < left(PREWAR) { BodyKind::Vintage } else { BodyKind::Classic };
         (c.len, c.width) = c.body.size();
         c.paint = paint_of(c.body, paint);
     }
@@ -63,6 +76,7 @@ fn paint_of(kind: BodyKind, r: f32) -> [f32; 3] {
     let list: &[(f32, [f32; 3])] = match kind {
         BodyKind::Van => &VAN_PAINTS,
         BodyKind::Classic => &OLD_PAINTS,
+        BodyKind::Vintage => &PREWAR_PAINTS,
         _ => &PAINTS,
     };
     let mut left = r * list.iter().map(|p| p.0).sum::<f32>();

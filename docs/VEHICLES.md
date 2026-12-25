@@ -326,7 +326,7 @@ stuck.
 
 ## Built-in cars
 
-No mod is needed: `vehicle_spawn {model: "procedural", config: "sedan" | "estate" | "hatch" | "suv" | "pickup" | "classic" | "van" | "bus"}` builds a car from a few
+No mod is needed: `vehicle_spawn {model: "procedural", config: "sedan" | "estate" | "hatch" | "suv" | "pickup" | "classic" | "vintage" | "van" | "bus"}` builds a car from a few
 numbers (`src/vehicle/procedural.rs`). The same cars are the traffic.
 
 ![A built-in sedan that ran into a parked hatchback, and one that drove into a concrete wall at 55 km/h](images/vehicles/builtin_crash.jpg)
@@ -341,7 +341,7 @@ numbers (`src/vehicle/procedural.rs`). The same cars are the traffic.
   tyres, ABS, traction and stability control (theirs, whatever the settings say) and rear-wheel drive with five gears. The sedan does 0 to 100 km/h in about 12 s.
 
 **What you see** is modelled round that frame: coachwork cut from curved surfaces with shut lines, seals and rolled
-edges (`procedural/sheet.rs`, `coach.rs`; the town bus in `citybus.rs`), a cabin (`fitout.rs`), wheels with tread, lettering and brake discs
+edges (`procedural/sheet.rs`, `coach.rs`; the town bus in `citybus.rs`, the car of 1930 in `vintage.rs`), a cabin (`fitout.rs`), wheels with tread, lettering and brake discs
 (`rims.rs`). It has a material of its own (id 68, `car_surface` in `shaders/entity.wgsl`): paint with flakes under a
 clear coat, moulded plastic, rubber, chrome, glass, number plates (each car its own), and road dirt.
 

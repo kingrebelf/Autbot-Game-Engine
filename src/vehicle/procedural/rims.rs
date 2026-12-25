@@ -16,6 +16,8 @@ pub enum Style {
     Steel,
     /// a painted steel disc with a chromed cap, as before about 1975
     Capped,
+    /// a painted rim on wire spokes
+    Wire,
 }
 
 impl Style {
@@ -23,6 +25,7 @@ impl Style {
         match kind {
             "van" | "bus" => Style::Steel,
             "classic" => Style::Capped,
+            "vintage" => Style::Wire,
             "hatch" => Style::Spokes(7),
             "estate" => Style::Spokes(10),
             "suv" => Style::Spokes(5),
@@ -105,6 +108,21 @@ pub fn wheel(p: &mut Piece, c: DVec3, out: DVec3, r: f64, hub: f64, hw: f64, sty
     lathe(&[(hub - 0.003, hw * 0.85), (hub + 0.001, hw * 0.92), (hub - 0.004, hw * 0.95), (lip, hw * 0.92), (lip - 0.003, hw * 0.82)], m, (0.0, 1.0));
     lathe(&[(lip - 0.003, hw * 0.82), (lip - 0.014, hw * 0.55), (lip - 0.018, -hw * 0.85)], if steel { m } else { DARK_ALLOY }, (-1.0, 0.0));
     lathe(&[(hub, -hw * 0.86), (0.05, -hw * 0.7)], UNDER, (0.0, -1.0));
+    if style == Style::Wire {
+        // a painted well, spokes crossing from both ends of the hub, a drum behind them, a bright cap
+        let paint = Mat { col: [0.55, 0.50, 0.38, 0.0], ..ALLOY };
+        lathe(&[(lip - 0.004, hw * 0.84), (lip - 0.022, hw * 0.52), (lip - 0.034, 0.0), (lip - 0.022, -hw * 0.6)], paint, (-1.0, 0.0));
+        lathe(&[(lip * 0.62, -hw * 0.95), (lip * 0.62, -hw * 0.25), (lip * 0.58, -hw * 0.15), (0.03, -hw * 0.10)], car_drum(), (0.6, 1.0));
+        lathe(&[(0.052, -hw * 0.3), (0.052, hw * 0.95), (0.046, hw * 1.12), (0.036, hw * 1.20), (0.0, hw * 1.26)], CHROME, (0.6, 1.0));
+        let n = if fine { 40 } else { 20 };
+        for k in 0..n {
+            let t = TAU * k as f64 / n as f64;
+            let lean = if k % 2 == 0 { 0.30 } else { -0.30 };
+            let o = if k % 4 < 2 { hw * 0.85 } else { -hw * 0.2 };
+            p.bar(&[at(t - lean, 0.050, o), at(t, lip - 0.030, hw * 0.05)], if fine { 0.0026 } else { 0.004 }, if fine { 5 } else { 3 }, paint);
+        }
+        return;
+    }
     if steel {
         // a pressed disc, domed at the hub, with round holes
         let rr = lip - 0.012;
@@ -134,7 +152,7 @@ pub fn wheel(p: &mut Piece, c: DVec3, out: DVec3, r: f64, hub: f64, hw: f64, sty
     let (count, twin) = match style {
         Style::Twin(k) => (k, true),
         Style::Spokes(k) => (k, false),
-        Style::Steel | Style::Capped => (0, false),
+        Style::Steel | Style::Capped | Style::Wire => (0, false),
     };
     let rows = grid(0.0, 1.0, if fine { 0.125 } else { 0.5 });
     // (across a spoke: place, drop)
@@ -181,6 +199,10 @@ pub fn wheel(p: &mut Piece, c: DVec3, out: DVec3, r: f64, hub: f64, hw: f64, sty
         ring(p, at(0.0, 0.0, hw * 0.705), out, 0.029, 0.002, 20, CHROME);
     }
     dome(p, at(0.0, 0.0, hw * 0.70), out, 0.028, 0.006, if fine { 20 } else { 8 }, DARK_ALLOY);
+}
+
+fn car_drum() -> Mat {
+    Mat { col: [0.02, 0.02, 0.021, 0.0], ..CAST }
 }
 
 fn smooth_end(v: f64) -> f64 {

@@ -3,7 +3,7 @@
 //! hold still, and they cost one instance each instead of a skeleton.
 
 use super::coach::Coach;
-use super::{citybus, fitout, look, skin, KINDS};
+use super::{citybus, fitout, look, skin, vintage, KINDS};
 use crate::renderer::{EntGpu, EntityDraw, MeshRange, Renderer};
 use crate::treegen::Mesh;
 use glam::{Mat4, Vec3};
@@ -57,6 +57,8 @@ pub fn hips(kind: usize) -> Vec3 {
                 let (l, s) = look(k);
                 let (x, front, hip) = if *k == "bus" {
                     citybus::seat(&l)
+                } else if *k == "vintage" {
+                    vintage::seat(&l)
                 } else {
                     let c = Coach::new(l, k, s.wheel_r, skin::COARSE[3]);
                     let r = fitout::room(&c);
