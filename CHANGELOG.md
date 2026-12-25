@@ -32,6 +32,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   cloud is wispy instead of combed.
 - With ray tracing on, street lamps light the street at night (each stood in the shadow of its own housing).
 - Shallow water is green-grey instead of turquoise, and shore foam fades with distance.
+- The day sky pales to white towards the horizon and far hills sink into that haze. The sea mirrors clouds as soft bands
+  instead of patches with hard outlines.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
