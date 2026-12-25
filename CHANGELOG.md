@@ -4,6 +4,44 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Rain and snow fall in the world
+- Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
+  move, lean with the gusts, rush at you in a moving car, and pass behind whatever stands nearer.
+- Drops show the light behind them: faint against bright cloud, pale against dark trees, glinting under street lamps
+  and in headlights.
+- Drops splash where they land: on the ground, roads, roofs and cars.
+- Snowflakes swirl one by one, large and out of focus close by. Far off, rain and snow drift past in curtains.
+- As before, none of it falls in rooms or under water. Less falls under dense trees.
+
+### Fog, lamplight in the air, and lightning
+- Fog has banks and wisps that drift through it. The `fog` weather lies some 150 m deep under a half-clear sky: near things
+  are clear, the distance is swallowed in layers, the sun is a pale disc and throws no hard shadows.
+- Street lamps, headlights and fires light the fog, mist and rain round them: halos, cones and beams, with the shadows
+  of what stands in them where the lamp has a shadow map.
+- Mist gathers in patches and in hollows, and pools over the ground on still mornings. A strong wind over dry land raises dust.
+- The light in mist no longer bleeds over the edges of near things.
+- Lightning strikes at a place: a kinked channel with forked branches, its own shape each time, near and huge or far and
+  orange behind the rain. Many strikes stay in the cloud and light it from inside. Thunder follows by that distance.
+
+### Smoke, fire and explosions that look filmed
+- Smoke, steam, dust and spray billow, churn and break up as they age. They shade themselves, glow at the edges against
+  the sun, take the light of lamps and of their own fire, and fade where they meet the ground or a wall. They were
+  soft round discs.
+- Flames are tongues of fire with a hot core. Sparks and drops of water are streaks. Shards and splinters tumble.
+- An explosion is a flash, a rolling fireball that cools to dark smoke, sparks, a ring of dust and a column that lingers.
+  A splash is white water, drops and mist. New preset `blaze` for a car or a house on fire.
+- The wind carries smoke, and eddies stir it: new fields `wind`, `turbulence`, `kind`, `heat` and `flatten`.
+- Tyre smoke is dense at the wheel, rolls out and hangs; spray and dust trail behind a car in an unbroken plume.
+- Changing `size`, `speed`, `light` and the like of a preset made of several emitters scales all of them together.
+
+### Walls that fit their time
+- Rubble walls mix big and small stones, and many are pointed flush, with mortar dragged over the stones' edges. They
+  used to look like a net of equal, outlined cells.
+- Brick has finer courses, and many old walls are laid in English bond. Rain streaks under sills have no even spacing.
+- Plaster on a base of field stones has crumbled away over them in a ragged edge, not along a straight line.
+- Medieval houses have small windows, and town houses of two storeys and more in western Europe show their timber frame.
+- Painted doors, shutters and garage doors gather dust; siding weathers more.
+
 ### Corners and footings
 - Corners of brick, stone, plaster and concrete buildings are slightly worn round and catch the light, instead of two
   walls meeting in a razor-sharp line.
@@ -19,6 +57,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   hangs in locks. Butterflies have their true size.
 - Woods seen from the air are heaps of boughs with dark clefts between them. Far crowns used to be smooth pads.
 - `census` also says where the nearest animal of each kind stands.
+
+### Streets closer to what one sees in a city
+- Cars wear the colours cars have: four in five are white, black, grey or silver, the rest mostly dark blue and red, and
+  most vans are white. One in eleven is a van, where it was one in five.
+- At lunch more people leave work, over a longer midday, and walk a few streets to eat instead of next door.
+- People who stand still no longer hover over a pavement or sink into it when the street under them is drawn after they
+  came, and nobody holds an arm out at nothing any more when they do odd jobs in front of a house.
 
 ### Crowds and traffic cost less
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
@@ -63,6 +108,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   cloud is wispy instead of combed.
 - With ray tracing on, street lamps light the street at night (each stood in the shadow of its own housing).
 - Shallow water is green-grey instead of turquoise, and shore foam fades with distance.
+- The day sky pales to white towards the horizon and far hills sink into that haze. The sea mirrors clouds as soft bands
+  instead of patches with hard outlines.
+- A low sun paints what it reaches gold again, shade at noon is a neutral grey instead of navy, and the noon sky is a clearer blue.
+- Night streets are exposed brighter, lamps have no dark ring round them, and their posts no longer shine.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
@@ -153,6 +202,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   and leaves along the kerb. Kerbs are stones with chipped edges and dirt at their foot.
 - Paint is worn where the tyres run and is no longer pure white or yellow.
 - Setts, river cobbles, gravel tracks and dirt lanes have real stones, ruts and washed edges.
+- River cobbles are bedded in sand and worn flat where people walk, so a low sun no longer turns them into separate balls.
+- Old towns of the Middle East, Asia, Africa and the Americas have streets of beaten earth (`earth`) instead of cobbles.
+- Webs of cracks in old asphalt thin out to hairs at their edge instead of ending at once.
+- The edge of a square or a yard is a bank of earth and grass, no longer a row of paving stones stood on end.
 - Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
 - The painted lanes of a wide street stay at most 3.5 m, so its parking lanes show as such.
 
@@ -2366,10 +2419,18 @@ in `Cargo.toml` is still 0.1.0.
 - Earlier in this cycle: `setup.bat` and `install.ps1`, `CONTRIBUTING.md`, `.gitattributes`, `.editorconfig`,
   `rust-toolchain.toml`, the first `docs/` folder and examples.
 
+### All of a city's trees
+- Streets, parks and gardens show every tree that was planted there. Only 1,024 trees were drawn at a time, whichever
+  came first, so parks in a big city could stand empty.
+
 ### A steadier picture
 - Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window
   fronts shimmer, also with the camera at rest, and blurred fine detail.
 - People, cars and everything else that moves by itself have smooth edges while they move, and leave no trail.
+
+### No more freezes with ray tracing in a busy city
+- With ray tracing on, a car or a person coming or going downtown made the engine prepare the whole city for ray tracing
+  again, which stopped the picture for most of a second. Only what came or went is prepared now.
 
 ### Known problems
 
