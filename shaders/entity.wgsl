@@ -2203,8 +2203,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let old = who.y;
         // (arms, neck and legs: finer and flatter than a face's skin, and dry)
         let limb = 1.0 - clamp(max(z.x * 12.0 - 0.4, max(hand, z.z * 3.0)), 0.0, 1.0);
-        let w1 = (0.25 + 1.0 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);
-        let w2 = (0.35 + 0.35 * y.w + 0.4 * worn) * (1.0 - 0.75 * limb) * skin;
+        let w1 = (0.16 + 1.05 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);
+        let w2 = (0.24 + 0.38 * y.w + 0.26 * worn) * (1.0 - 0.75 * limb) * skin;
         let wl = mix(0.16 + 0.35 * old + 0.55 * hand + 0.35 * y.y, 1.5, lips);
         let d = (p1.xy - 0.5) * 2.0 * w1 + (p2.yx - 0.5) * 2.0 * w2 + (l1.xy - 0.5) * 2.0 * wl;
         let tilt = (T * d.x + B * d.y) * (k * fade);
