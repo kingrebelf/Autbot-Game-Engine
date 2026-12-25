@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Skylines by night from far off
+- Towers kilometres away keep lit and dark blocks of rooms. Past 1.5 km their windows ran together into one pale glow,
+  so a skyline looked lit by day.
+- The light of a town's streets stays low: it no longer reaches the tops of towers and hills far away.
+- Lit windows and lamps on a far bank lie brighter on the water by night, also when the wind ruffles it.
+- The gleam of a headlamp on a wet road falls off softly. It was a flat pale cone with hard edges.
+
 ### Fewer single long frames in a big city
 - Memory that is no longer needed goes back to Windows 4 MB at a time with a pause after each. All of it at once (up to
   850 MB after a city has loaded) stopped the picture for up to 60 ms, although another thread did the work.
@@ -71,6 +78,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Red paint and brick stay red in the shade; the correction for purple shadows turned them olive. Tail lamps and
   indicators no longer colour a road that lies in daylight.
 - Panel gaps of cars some way off are faint lines, not black dashes.
+- Silver and grey paint mirrors clouds, sky and street through its flakes. Head and fog lamps that are off are clear
+  glass before a dark box, not white balls. The rubber along the sill runs into the wheel arches.
+- Without ray tracing, the shadows of small things (a door mirror, a railing) no longer show black and white specks.
 
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
@@ -2646,6 +2656,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 ### Meadows from the air
 - Open grass seen from a hill or an aircraft is no longer smooth green paint. It has patches of
   tall and grazed grass with clear edges, low shrubs and tussocks (`shaders/terrain.wgsl`; docs/VEGETATION.md).
+- Offices and towers mirror the other side of the street in their glass: houses of several heights and colours, sunlit
+  above the shade of this side, the sky over their roofs. Every pane sits a little out of true, so the picture breaks from
+  one to the next. Ray tracing still puts the real street there where it reaches. Office windows show ceiling lights, desks
+  and roller blinds instead of the curtains of a home.
 
 ### Trees and wheat further off
 - Trees seen from afar have broken outlines with sky between their sprays, and dark gaps between the boughs. They were
