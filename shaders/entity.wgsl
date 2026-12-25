@@ -4834,6 +4834,8 @@ fn shade(i: VOut) -> vec4f {
     if (mid == M_CAR || mid == 60u || mid == 62u) {
         g_street = G.world.w;
         g_bend = curv;
+        // (the uv of a car's sides holds the height over the road)
+        if (mid == M_CAR && uv.y > 0.0 && uv.y < 1.3) { g_high = uv.y; }
     }
     if (plain || mid == 59u || mid == M_CAR) {
         s.shade = shade;

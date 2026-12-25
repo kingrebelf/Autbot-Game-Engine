@@ -1021,8 +1021,13 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let around = mix(leaves, vec3f(dot(leaves, vec3f(0.3, 0.6, 0.1))), g_indoors);
     ground_irr = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis)
         + sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL * sky_vis;
+    var down_irr = ground_irr;
+    if (g_street > 0.0) {
+        // (the road right beside a car's shaded side lies in the car's own shadow)
+        down_irr -= sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis) * 0.6 * own_shade(n, L, s.up, 1.0);
+    }
     amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
-        + around + ground_alb * ground_irr * down) * sd;
+        + around + ground_alb * down_irr * down) * sd;
     // traced global illumination where the light probes reach (rt.wgsl gi_ambient): sky, shade under the
     // trees and light bounced off the ground and the leaves, all from rays instead of the estimate above
     gi = gi_ambient(rel, n);
@@ -1080,7 +1085,18 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         // (below the horizon a smooth surface mirrors the ground, not the sky: the dark line along a car's flank, the
         // street in a shop window's lower half. What stands along the horizon, houses and trees, is dark as well.
         // Rough ones keep the estimate they always had.)
-        let env_low = ground_mirror(r, ground_irr) * (1.0 - g_indoors);
+        var road_irr = ground_irr;
+        if (g_street > 0.0) {
+            let w = reflect(-v, n);
+            let fall = max(-dot(w, s.up), 0.02);
+            let far = g_high / fall * sqrt(max(1.0 - fall * fall, 0.0));
+            road_irr -= sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis) * own_shade(n, L, s.up, far);
+            // (by night the lamps light the road and the fronts that it mirrors)
+            let lamps = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z * g_town) * (1.6 * G.style.y * G.space.y);
+            road_irr += lamps;
+            ground_irr += lamps;
+        }
+        let env_low = ground_mirror(r, road_irr) * (1.0 - g_indoors);
         var env_base = env_sky;
         if (g_street > 0.0) {
             // (a car in a street mirrors its trees and houses against the sky)
@@ -1197,6 +1213,17 @@ fn ground_mirror(r: vec3f, irr: vec3f) -> vec3f {
 var<private> g_street: f32 = 0.0;
 // How curved that surface is, 1/m: what a bent mirror shows is packed closer.
 var<private> g_bend: f32 = 0.0;
+// How high over the road that surface is, metres.
+var<private> g_high: f32 = 0.9;
+// How much of the road `far` metres out from a car's side `n` lies in the car's own shadow. The shadow of a body 1.5 m
+// high reaches as far as the sun is low, on the side that looks away from it.
+fn own_shade(n: vec3f, L: vec3f, up: vec3f, far: f32) -> f32 {
+    let high = dot(L, up);
+    let nf = n - up * dot(n, up);
+    let away = -dot(nf, L - up * high) / max(length(nf), 0.05);
+    let reach = 1.5 * away / max(high, 0.05);
+    return smoothstep(0.0, 0.15, reach) * (1.0 - smoothstep(reach * 0.85, reach * 1.1 + 0.05, far));
+}
 // How much of the light of a town's streets gets here by night: less up on a tower (facade in entity.wgsl).
 var<private> g_town: f32 = 1.0;
 
