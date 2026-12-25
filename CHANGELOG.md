@@ -34,6 +34,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Tyre smoke is dense at the wheel, rolls out and hangs; spray and dust trail behind a car in an unbroken plume.
 - Changing `size`, `speed`, `light` and the like of a preset made of several emitters scales all of them together.
 
+### Walls that fit their time
+- Rubble walls mix big and small stones, and many are pointed flush, with mortar dragged over the stones' edges. They
+  used to look like a net of equal, outlined cells.
+- Brick has finer courses, and many old walls are laid in English bond. Rain streaks under sills have no even spacing.
+- Plaster on a base of field stones has crumbled away over them in a ragged edge, not along a straight line.
+- Medieval houses have small windows, and town houses of two storeys and more in western Europe show their timber frame.
+- Painted doors, shutters and garage doors gather dust; siding weathers more.
+
 ### Corners and footings
 - Corners of brick, stone, plaster and concrete buildings are slightly worn round and catch the light, instead of two
   walls meeting in a razor-sharp line.
