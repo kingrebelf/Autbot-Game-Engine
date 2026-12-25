@@ -2278,6 +2278,11 @@ in `Cargo.toml` is still 0.1.0.
 - Earlier in this cycle: `setup.bat` and `install.ps1`, `CONTRIBUTING.md`, `.gitattributes`, `.editorconfig`,
   `rust-toolchain.toml`, the first `docs/` folder and examples.
 
+### A steadier picture
+- Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window
+  fronts shimmer, also with the camera at rest, and blurred fine detail.
+- People, cars and everything else that moves by itself have smooth edges while they move, and leave no trail.
+
 ### Known problems
 
 See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultra` or `extreme` tree distances;
