@@ -118,11 +118,21 @@ mod tests {
             }
         }
         assert!(m.since().ran_ms >= 60.0, "at work: {:?}", m.since());
-        // 64 MB touched for the first time
-        let m = Meter::now();
-        let v = std::hint::black_box(vec![1u8; 64 << 20]);
-        let h = m.since();
-        assert!(h.faults > 0 && h.memory_mb > 32.0, "new memory: {h:?}");
-        drop(v);
+        // 64 MB touched for the first time (the count is the whole program's: other tests, running beside this one, may
+        // give back as much in the same moment, so it gets a few tries)
+        let grew = || {
+            let m = Meter::now();
+            let v = std::hint::black_box(vec![1u8; 64 << 20]);
+            let h = m.since();
+            drop(v);
+            h
+        };
+        let tries: Vec<Held> = (0..20)
+            .map(|k| {
+                std::thread::sleep(std::time::Duration::from_millis(10 * k));
+                grew()
+            })
+            .collect();
+        assert!(tries.iter().any(|h| h.faults > 0 && h.memory_mb > 32.0), "new memory: {tries:?}");
     }
 }
