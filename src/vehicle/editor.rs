@@ -259,7 +259,8 @@ pub fn lights(e: &Engine, b2r: DMat3, center: DVec3, out: &mut Vec<crate::render
             let c = l.color;
             let el = crate::lights::EntityLight {
                 color: format!("#{:02x}{:02x}{:02x}", (c[0].clamp(0.0, 1.0) * 255.0) as u8, (c[1].clamp(0.0, 1.0) * 255.0) as u8, (c[2].clamp(0.0, 1.0) * 255.0) as u8),
-                brightness: l.brightness * if lights::beam(l.function).is_some() { lights::by_day(sun) } else { 1.0 },
+                // (a tail lamp or an indicator does not colour a road that lies in daylight)
+                brightness: l.brightness * lights::by_day(sun).powi(if lights::beam(l.function).is_some() { 1 } else { 2 }),
                 range: l.range,
                 spot: l.spot,
                 direction: dir.as_vec3().to_array(),
