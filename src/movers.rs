@@ -57,6 +57,13 @@ pub enum Key {
     Resident(u32),
 }
 
+/// Where a tracked thing is in this frame, and how it moved since the last.
+pub struct Seen {
+    key: Key,
+    place: (DVec3, Mat3),
+    mover: Option<Mover>,
+}
+
 /// Remembers where the tracked things were, on their body (the render axes change).
 #[derive(Default)]
 pub struct Tracker {
@@ -68,18 +75,31 @@ pub struct Tracker {
 impl Tracker {
     /// `d` is drawn in this frame, on the body whose frame is at `b2r`, `center` relative to the camera.
     pub fn track(&mut self, key: Key, d: &EntityDraw, b2r: DMat3, center: DVec3) {
+        if let Some(seen) = self.see(key, d, b2r, center) {
+            self.keep(seen);
+        }
+    }
+
+    /// The part of `track` that changes nothing, for many at once on several threads; `keep` what it returns. None when
+    /// it is too far away for a movement to show.
+    pub fn see(&self, key: Key, d: &EntityDraw, b2r: DMat3, center: DVec3) -> Option<Seen> {
         let now = Mat4::from_cols_array_2d(&d.gpu.model);
         // (a big city has thousands of cars and people under way, most of them too far off for their movement to show)
         if now.w_axis.truncate().length() > REACH * Mover::radius(d.mesh, &now) * 1.1 {
-            return;
+            return None;
         }
         let r2b = b2r.transpose();
         let place = (r2b * (now.w_axis.truncate().as_dvec3() - center), r2b.as_mat3() * Mat3::from_mat4(now));
-        if let Some((p, m)) = self.last.get(&key) {
+        let mover = self.last.get(&key).and_then(|(p, m)| {
             let was = Mat4::from_translation((b2r * *p + center).as_vec3()) * Mat4::from_mat3(b2r.as_mat3() * *m);
-            self.found.extend(Mover::new(d.mesh, now, was));
-        }
-        self.next.insert(key, place);
+            Mover::new(d.mesh, now, was)
+        });
+        Some(Seen { key, place, mover })
+    }
+
+    pub fn keep(&mut self, seen: Seen) {
+        self.found.extend(seen.mover);
+        self.next.insert(seen.key, seen.place);
     }
 
     /// The frame's movers, the nearest where there are too many.

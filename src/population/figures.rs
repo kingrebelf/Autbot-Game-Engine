@@ -97,6 +97,10 @@ pub fn mesh(female: bool, clothes: usize, pose: usize) -> Mesh {
     m
 }
 
+/// Who, where, facing where, walking, and the cell of the heights they stand in.
+type Placed = (u32, [f32; 2], [f32; 2], bool, (i32, i32));
+type Drawn = (EntityDraw, Option<crate::movers::Seen>);
+
 /// Draw them, where the simulation has them now.
 pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw>) {
     if e.population.figures.is_empty() || !e.population.settings.enabled {
@@ -119,8 +123,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         }
         *slot = e.renderer.ent_meshes.get(&name).copied();
     }
-    // Thousands of them: where each is, then the heights not known yet, then the drawing, the first and last on all
-    // the frame's threads.
+    // Thousands of them, on all the frame's threads. Who comes to ground whose height is not known yet follows after it.
     use rayon::prelude::*;
     let time = e.time;
     let st = &e.population;
@@ -151,18 +154,8 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let cell = ((p[0] / CELL).round() as i32, (p[1] / CELL).round() as i32);
         Some((*i, p, dir, moving, cell))
     };
-    let list = &st.figures[..st.figures.len().min(MOST)];
-    let found: Vec<_> = crate::engine::frame_pool().install(|| list.par_iter().with_min_len(128).filter_map(place).collect());
-    // (nobody gets a height looked up for the first time while others wait too long: the rest come with the next frame)
-    let mut fresh = 400;
-    for (.., cell) in &found {
-        if fresh > 0 && !heights.at.contains_key(cell) {
-            fresh -= 1;
-            heights.at.insert(*cell, super::bodies::surface(e, [cell.0 as f32 * CELL, cell.1 as f32 * CELL]));
-        }
-    }
-    let figure = |(i, p, dir, moving, cell): &(u32, [f32; 2], [f32; 2], bool, (i32, i32))| {
-        let y = *heights.at.get(cell)?;
+    let movers = &e.movers;
+    let figure = |(i, p, dir, moving, _): &Placed, y: f32| {
         let r = &residents[*i as usize];
         let tall = r.looks.height_m / 1.75;
         // a stride of two steps is some 1.5 m
@@ -179,12 +172,41 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let rot = (b2r * DMat3::from_cols(ex, eu, ez) * turn).as_mat3();
         let model = Mat4::from_translation((b2r * wp + center).as_vec3()) * Mat4::from_mat3(rot) * Mat4::from_scale(Vec3::splat(tall));
         let shade = 0.75 + 0.4 * quirk(r.id, 45);
-        Some((EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [shade, shade, shade, 1.0], params: [0.0; 4], shade: [0.0; 4] } }, moving.then_some(r.id)))
+        let d = EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [shade, shade, shade, 1.0], params: [0.0; 4], shade: [0.0; 4] } };
+        let seen = moving.then(|| movers.see(crate::movers::Key::Resident(r.id), &d, b2r, center)).flatten();
+        Some((d, seen))
     };
-    let drawn: Vec<(EntityDraw, Option<u32>)> = crate::engine::frame_pool().install(|| found.par_iter().with_min_len(128).filter_map(figure).collect());
-    for (d, moving) in drawn {
-        if let Some(id) = moving {
-            e.movers.track(crate::movers::Key::Resident(id), &d, b2r, center);
+    let list = &st.figures[..st.figures.len().min(MOST)];
+    // (drawn, or still in want of a height)
+    let known = &heights.at;
+    let one = |i: &u32| {
+        let p = place(i)?;
+        match known.get(&p.4) {
+            Some(y) => figure(&p, *y).map(Ok),
+            None => Some(Err(p)),
+        }
+    };
+    let found: Vec<Result<Drawn, Placed>> = crate::engine::frame_pool().install(|| list.par_iter().with_min_len(128).filter_map(one).collect());
+    // (nobody gets a height looked up for the first time while others wait too long: the rest come with the next frame)
+    let mut fresh = 400;
+    let mut drawn: Vec<Drawn> = Vec::with_capacity(found.len());
+    for f in found {
+        match f {
+            Ok(d) => drawn.push(d),
+            Err(p) => {
+                let cell = p.4;
+                if fresh > 0 && !heights.at.contains_key(&cell) {
+                    fresh -= 1;
+                    heights.at.insert(cell, super::bodies::surface(e, [cell.0 as f32 * CELL, cell.1 as f32 * CELL]));
+                }
+                drawn.extend(heights.at.get(&cell).and_then(|y| figure(&p, *y)));
+            }
+        }
+    }
+    ents.reserve(drawn.len());
+    for (d, seen) in drawn {
+        if let Some(seen) = seen {
+            e.movers.keep(seen);
         }
         ents.push(d);
     }
