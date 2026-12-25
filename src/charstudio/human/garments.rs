@@ -1,0 +1,915 @@
+//! What a person wears, layer by layer: which pattern each garment is cut to (tailor.rs), what it is made of
+//! (fabric.rs), and what is sewn on it (trim.rs). Shoes, caps and hard hats are the packed models (wear.rs `put_on`);
+//! other hats are made here.
+//!
+//! The order is from the skin outwards. Every layer hangs on the ones under it, and what it covers is taken out of
+//! them, so nothing can come through when the body moves.
+
+use super::cut::{self, Cloth, Cv, Zone};
+use super::drape::Hand;
+use super::fabric::{self, Stuff};
+use super::pack::pack;
+use super::profile::{Garment, Resolved, Rng};
+use super::rig::{sstep, W};
+use super::tailor::{self, Made, Pattern, Sheet};
+use super::trim::{self, Bit, Collar, Flat};
+use super::wear::{dyed, tint_for, Look, Wardrobe};
+use super::{Mat, Piece};
+use glam::Vec3;
+
+/// How finely a detail level is made: the vertices of a garment, whether small things (buttons, pockets) are there.
+#[derive(Clone, Copy)]
+struct Fine {
+    count: f32,
+    small: bool,
+    cols: usize,
+    rounds: usize,
+}
+
+/// A garment being made: its cloth and everything sewn on it.
+struct Sewn {
+    piece: Piece,
+    /// parts of other stuff or colour
+    extra: Vec<Piece>,
+    cover: Vec<bool>,
+    /// base height of its lower edge: what hangs out below it stays
+    hem: f32,
+    /// itself as it hangs, for a belt to go round
+    made: Option<Made>,
+}
+
+pub fn stuff_of(g: &Garment, usual: &str, sheet: &Sheet) -> Stuff {
+    let kind = if !g.fabric.is_empty() { g.fabric.as_str() } else { match g.pattern.as_str() { "denim" => "denim", "knit" => "knit", _ => usual } };
+    Stuff::new(kind, &g.pattern, g.pattern_color, [sheet.w * 0.1, sheet.h * 0.1])
+}
+
+/// The dye of a garment whose picture is `cut`.
+fn dye(cut: &str, color: [f32; 3]) -> Look {
+    if cut.is_empty() {
+        return Look { tint: color, ..Default::default() };
+    }
+    let tex = format!("cut_{cut}");
+    Look { tint: tint_for(&tex, color), nor: format!("{tex}_n"), tex }
+}
+
+/// A small part of its own colour and stuff, uvs in decimetres.
+fn part(name: &str, mat: Mat, color: [f32; 3], stuff: Option<Stuff>, b: Bit) -> Piece {
+    let mut p = Piece::new(name, mat);
+    p.tint = color;
+    p.stuff = stuff.map(|s| Stuff { span: [0.1, 0.1], ..s });
+    tailor::sew(&mut p, b, None);
+    p
+}
+fn cloth(k: &str) -> Mat {
+    Mat::Cloth(k.into())
+}
+fn solid(k: &str, rough: f32) -> Mat {
+    Mat::Plain(k.into(), rough)
+}
+
+/// How a kind of garment is cut and made up.
+#[derive(Clone, Default)]
+struct Style {
+    pat: Pattern,
+    /// its picture (fabric.rs), its usual stuff
+    cut: &'static str,
+    stuff: &'static str,
+    collar: Option<Collar>,
+    /// buttons down the front: from, to (base height), how many; the front's strip stands off the cloth
+    buttons: Option<(f32, f32, usize)>,
+    lapel: bool,
+    /// patch or flap pockets: place across and up (dm), size, flap
+    pockets: Vec<([f32; 2], [f32; 2], bool)>,
+    /// an edging: how wide
+    edging: f32,
+    thick: f32,
+    /// how many vertices, against a plain top
+    share: f32,
+}
+
+fn hand(stiff: f32) -> Hand {
+    Hand { stiff, rounds: 90, gap: 0.0025, grip: 0.45, wraps: false, bare: false }
+}
+
+fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
+    let mut j = |s: f32| (rng.f() - 0.5) * 2.0 * s;
+    let shirt_collar = Collar { stand: [0.36, 0.30], fall: [0.46, 0.70], open: 0.20, spread: 0.20, thick: 0.0014, puff: 0.0, steep: 0.62, hood: false };
+    let wide = |a: f32, b: f32| if man { a } else { b };
+    let top = Pattern::default();
+    let full = 1.0f32;
+    match k {
+        "tshirt" => Style {
+            pat: Pattern { neck: [0.70, 0.14 + j(0.05), 0.0], sleeve: 1.5 + j(0.2), hem: 0.10 + j(0.15), ease: wide(0.13, 0.09) + j(0.04), fall: wide(0.30, 0.42), hug: wide(0.12, 0.30), arm_r: [0.0, 0.82 + j(0.08), 0.8], slack: [0.05, 0.0, 0.05], ..top },
+            cut: "tee", stuff: "jersey", thick: 0.0016, share: full,
+            collar: Some(Collar { stand: [0.19, 0.19], fall: [0.0; 2], open: 0.0, spread: 0.0, thick: 0.0024, puff: -0.0012, steep: 0.0, hood: false }),
+            ..Default::default()
+        },
+        "polo" => Style {
+            pat: Pattern { neck: [0.67, 0.08, 0.0], sleeve: 1.55, hem: 0.10, ease: wide(0.13, 0.09), fall: wide(0.28, 0.40), hug: 0.18, arm_r: [0.0, 0.84, 0.8], slack: [0.05, 0.0, 0.05], ..top },
+            cut: "tee", stuff: "jersey", thick: 0.0016, share: full, collar: Some(Collar { stand: [0.24, 0.18], fall: [0.42, 0.55], spread: 0.12, open: 0.18, thick: 0.0020, puff: 0.0006, steep: 0.6, hood: false }),
+            buttons: Some((5.0, 4.1, 3)), ..Default::default()
+        },
+        "shirt" | "blouse" => {
+            let blouse = k == "blouse";
+            Style {
+                pat: Pattern { neck: [if blouse { 0.72 } else { 0.655 }, 0.07, if blouse { 0.9 } else { 0.0 }], sleeve: 4.55, hem: 0.0, ease: if blouse { 0.13 } else { wide(0.13, 0.09) }, fall: wide(0.26, 0.38), hug: if blouse { 0.2 } else { wide(0.1, 0.25) }, arm_r: if blouse { [0.0, 0.70, 0.60] } else { [0.0, 0.55, 0.47] }, slack: [0.07, 0.0, 0.05], ..top },
+                cut: "shirt", stuff: if blouse { "satin" } else { "cotton" }, thick: 0.0012, share: full, collar: (!blouse).then_some(shirt_collar), buttons: Some((if blouse { 4.4 } else { 5.15 }, 0.0, if blouse { 5 } else { 7 })), edging: if blouse { 0.22 } else { 0.0 },
+                pockets: if !blouse && j(1.0) > 0.0 { vec![([1.15, 3.95], [0.95, 1.05], false)] } else { vec![] }, ..Default::default()
+            }
+        }
+        "chemise" => Style {
+            // a loose linen shirt gathered at the neck and wrists: under everything for six hundred years
+            pat: Pattern { neck: [0.78, 0.14, 0.75], sleeve: 4.5, hem: -1.2, ease: 0.34, fall: 0.02, arm_r: [0.0, 0.98, 0.72], slack: [0.16, 0.0, 0.07], flare: 0.2, ..top },
+            cut: "tunic", stuff: "linen", thick: 0.0014, share: full, collar: Some(Collar { stand: [0.24, 0.16], fall: [0.0; 2], open: 0.35, spread: 0.0, thick: 0.0018, puff: 0.001, steep: 0.0, hood: false }), ..Default::default()
+        },
+        "sweater" | "turtleneck" => {
+            let roll = k == "turtleneck";
+            Style {
+                pat: Pattern { neck: [if roll { 0.64 } else { 0.72 }, 0.09, 0.0], sleeve: 4.68, hem: 0.18, ease: 0.15, fall: wide(0.24, 0.36), hug: wide(0.10, 0.2), arm_r: [0.0, 0.60, 0.42], slack: [0.045, 0.0, 0.045], tuck: true, band: [0.10, 0.6], ..top },
+                cut: "knitwear", stuff: "knit", thick: 0.0040, share: full,
+                collar: Some(if roll { Collar { stand: [0.85, 0.72], fall: [0.72, 0.62], open: 0.0, spread: 0.0, thick: 0.0035, puff: 0.0025, steep: 1.0, hood: false } } else { Collar { stand: [0.24, 0.24], fall: [0.0; 2], open: 0.0, spread: 0.0, thick: 0.0045, puff: -0.001, steep: 0.0, hood: false } }), ..Default::default()
+            }
+        }
+        "hoodie" => Style {
+            pat: Pattern { neck: [0.76, 0.10, 0.0], sleeve: 4.7, hem: 0.15, ease: 0.20, fall: 0.16, arm_r: [0.0, 0.68, 0.45], slack: [0.055, 0.0, 0.05], tuck: true, band: [0.10, 0.6], ..top },
+            cut: "hoodie", stuff: "jersey", thick: 0.0036, share: full,
+            collar: Some(Collar { stand: [0.52, 0.12], fall: [2.1, 0.16], open: 0.0, spread: 0.0, thick: 0.0045, puff: 0.014, steep: 0.92, hood: true }),
+            pockets: vec![([0.0, 1.15], [2.9, 1.5], false)], ..Default::default()
+        },
+        "cardigan" => Style {
+            pat: Pattern { neck: [0.86, 0.08, 1.9], sleeve: 4.6, hem: -0.25, ease: 0.15, fall: 0.22, arm_r: [0.0, 0.62, 0.45], slack: [0.05, 0.0, 0.06], open: Some([3.75, -9.0, 0.03, 0.55 + j(0.35)]), ..top },
+            cut: "knitwear", stuff: "knit", thick: 0.0038, share: full, edging: 0.30, pockets: vec![([1.75, 0.75], [1.15, 1.15], false)], ..Default::default()
+        },
+        "waistcoat" => Style {
+            pat: Pattern { neck: [0.90, 0.05, if year < 1830.0 { 0.9 } else { 2.1 }], hem: if year < 1800.0 { -0.9 } else { 0.42 }, sleeve: 0.0, ease: 0.10, fall: 0.55, hug: 0.35, slack: [0.0, 0.0, 0.01], ..top },
+            cut: "suit", stuff: "twill", thick: 0.0028, share: 0.8, buttons: Some((if year < 1830.0 { 4.6 } else { 3.3 }, 0.95, if year < 1830.0 { 9 } else { 5 })), edging: 0.0, pockets: vec![([1.35, 1.55], [0.85, 0.22], true)], ..Default::default()
+        },
+        "jacket" => Style {
+            pat: Pattern { neck: [0.76, 0.06, 0.0], sleeve: 4.62, hem: 0.40, ease: 0.17, fall: 0.18, arm_r: [0.0, 0.66, 0.57], slack: [0.05, 0.0, 0.05], open: Some([5.7, -9.0, 0.25, 0.75 + j(0.2)]), ..top },
+            cut: "jacket", stuff: "twill", thick: 0.0032, share: 1.1, collar: Some(Collar { stand: [0.34, 0.22], fall: [0.62, 0.78], open: 0.50, spread: 0.22, thick: 0.0030, puff: 0.001, steep: 0.5, hood: false }), edging: 0.26,
+            pockets: vec![([1.75, 3.9], [1.15, 0.42], true), ([1.95, 1.05], [1.05, 0.28], true)], ..Default::default()
+        },
+        "suit" => Style {
+            pat: Pattern { neck: [0.71, 0.02, 0.0], sleeve: 4.42, hem: -0.50, ease: 0.10, fall: wide(0.62, 0.72), hug: wide(0.40, 0.5), arm_r: [0.0, 0.62, 0.56], slack: [0.035, 0.0, 0.02], open: Some([5.7, 2.15, 0.78, 0.02]), flare: 0.05, ..top },
+            cut: "suit", stuff: "twill", thick: 0.0034, share: 1.15, lapel: true, buttons: Some((2.0, 1.1, 2)), collar: Some(Collar { stand: [0.36, 0.22], fall: [0.50, 0.50], open: 0.92, spread: 0.0, thick: 0.0030, puff: 0.0005, steep: 0.55, hood: false }),
+            pockets: vec![([1.75, 0.55], [1.45, 0.50], true), ([1.45, 4.0], [0.95, 0.22], true)], ..Default::default()
+        },
+        "coat" | "frock_coat" => {
+            let frock = k == "frock_coat";
+            Style {
+                pat: Pattern { neck: [0.74, 0.02, 0.0], sleeve: 4.58, hem: if frock { -3.3 } else { -3.0 + j(0.8) }, ease: if frock { 0.16 } else { 0.18 }, fall: if frock { 0.55 } else { 0.24 }, hug: if frock { 0.3 } else { 0.12 }, arm_r: [0.0, 0.76, 0.66], slack: [0.07, 0.0, 0.02], open: Some([5.7, if frock && year < 1800.0 { -9.0 } else { 1.9 }, 0.78, 0.03]), flare: if frock { 0.9 } else { 0.35 }, swing: 0.85, ..top },
+                cut: "coat", stuff: "wool", thick: 0.0042, share: 1.35, lapel: !(frock && year < 1800.0), buttons: Some(if frock && year < 1800.0 { (4.9, 0.8, 9) } else { (1.75, 0.0, 3) }), collar: Some(Collar { stand: [0.40, 0.24], fall: if frock && year < 1800.0 { [0.12, 0.12] } else { [0.62, 0.62] }, open: 0.92, spread: 0.0, thick: 0.0040, puff: 0.001, steep: 0.55, hood: false }),
+                pockets: vec![([1.85, 0.35], [1.5, 0.55], true)], ..Default::default()
+            }
+        }
+        "vest" => Style {
+            pat: Pattern { neck: [0.86, 0.10, 1.2], sleeve: 0.0, hem: -0.2, ease: 0.42, fall: 0.03, slack: [0.0, 0.0, 0.03], open: Some([4.6, -9.0, 0.09, 0.20]), ..top },
+            cut: "", stuff: "jersey", thick: 0.0020, share: 0.7, edging: 0.14, ..Default::default()
+        },
+        // --- from the hips down
+        "trousers" | "chinos" | "jeans" | "joggers" | "leggings" | "hose" | "breeches" | "shorts" | "overalls" => {
+            let (cut, stuff, r, slack, ease, stop, thick) = match k {
+                "jeans" => ("jeans", "denim", if man { [0.98, 0.76, 0.66] } else { [0.93, 0.66, 0.56] }, 0.045, 0.045, -7.45, 0.0026),
+                "overalls" => ("jeans", "denim", [1.12, 0.92, 0.84], 0.05, 0.12, -7.4, 0.0026),
+                "chinos" => ("chinos", "twill", if man { [1.0, 0.76, 0.64] } else { [0.95, 0.68, 0.54] }, 0.04, 0.07, -7.4, 0.0022),
+                "joggers" => ("joggers", "jersey", [1.02, 0.86, 0.62], 0.10, 0.12, -7.3, 0.0030),
+                "leggings" => ("", "jersey", [0.0; 3], 0.0, 0.012, -7.25, 0.0012),
+                "hose" => ("", "wool", [0.0; 3], 0.012, 0.03, -7.5, 0.0016),
+                "breeches" => ("breeches", "twill", [1.12, 0.80, 0.62], 0.06, 0.14, -4.3, 0.0026),
+                "shorts" => ("chinos", "twill", [1.12, 1.0, 1.0], 0.02, 0.10, -2.9 + j(0.5), 0.0022),
+                _ => ("trousers", "twill", if (1925.0..1957.0).contains(&year) { [1.18, 1.02, 0.95] } else if (1967.0..1980.0).contains(&year) { [0.98, 0.76, 1.05] } else if man { [1.05, 0.84, 0.74] } else { [1.0, 0.76, 0.68] }, 0.032, 0.08, -7.45, 0.0022),
+            };
+            let high = if (1830.0..1960.0).contains(&year) || k == "breeches" { 2.1 } else { 1.75 };
+            Style {
+                pat: Pattern { waist: if k == "hose" { 1.5 } else { high }, leg: Some(stop), ease, fall: 0.5, hug: if ease < 0.05 { 0.85 } else { 0.35 }, leg_r: r, slack: [0.0, slack, 0.01], tuck: false, ..top },
+                cut, stuff, thick, share: 0.95, ..Default::default()
+            }
+        }
+        "skirt" => Style {
+            pat: Pattern { waist: 1.85, hem: if year < 1915.0 { -7.6 } else if year < 1926.0 { -4.6 } else if year < 1965.0 { -4.7 } else { -2.9 + j(0.9) }, ease: 0.03, fall: 0.5, hug: 0.6, flare: if year < 1915.0 { 2.5 } else if (1946.0..1965.0).contains(&year) { 2.6 } else { 0.7 }, gather: if year < 1965.0 { 14.0 } else { 7.0 }, slack: [0.0; 3], swing: 0.95, ..top },
+            cut: "", stuff: "twill", thick: 0.0018, share: if year < 1965.0 { 1.3 } else { 0.9 }, ..Default::default()
+        },
+        // --- in one piece, or of another time
+        "dress" => {
+            let t20 = (1919.0..1932.0).contains(&year);
+            let t50 = (1938.0..1965.0).contains(&year);
+            Style {
+                pat: Pattern { neck: [if t20 { 0.92 } else { 0.95 }, 0.35, if t50 { 0.8 } else { 0.0 }], sleeve: if t20 { 0.55 } else { 0.9 + j(0.5) }, hem: if t20 { -4.0 } else if t50 { -4.6 } else { -3.1 + j(0.7) }, ease: if t20 { 0.22 } else { 0.07 }, fall: if t20 { 0.0 } else { 0.65 }, hug: if t20 { 0.0 } else { 0.45 }, arm_r: [0.0, 0.8, 0.8], flare: if t20 { 0.45 } else if t50 { 2.3 } else { 1.2 }, gather: if t20 { 0.0 } else { 11.0 }, slack: [0.03, 0.0, 0.01], swing: 0.95, ..top },
+                cut: if t20 { "gown" } else { "gown" }, stuff: "cotton", thick: 0.0014, share: 1.35, edging: 0.10, ..Default::default()
+            }
+        }
+        "gown" => {
+            // a long dress with a fitted body: from the high middle ages to 1914, the skirt's width follows the time
+            let (flare, gather) = if year < 1500.0 { (1.9, 9.0) } else if year < 1700.0 { (3.2, 14.0) } else if year < 1795.0 { (4.2, 16.0) } else if year < 1825.0 { (1.3, 10.0) } else if year < 1870.0 { (5.2, 18.0) } else { (2.6, 12.0) };
+            let square = (1500.0..1830.0).contains(&year);
+            Style {
+                pat: Pattern { neck: [if square { 1.02 } else if year < 1500.0 { 0.92 } else { 0.70 }, if square { 0.55 } else { 0.2 }, 0.0], sleeve: if (1700.0..1830.0).contains(&year) { 2.7 } else { 4.5 }, hem: -7.75, ease: 0.035, fall: 0.9, hug: 0.55, arm_r: if (1890.0..1900.0).contains(&year) { [1.4, 0.75, 0.45] } else { [0.0, 0.62, 0.46] }, flare, gather, slack: [0.05, 0.0, 0.0], swing: 0.85, hand: Hand { rounds: 110, ..hand(0.4) }, ..top },
+                cut: "gown", stuff: if year < 1500.0 { "wool" } else { "cotton" }, thick: 0.0020, share: 2.0, edging: if year < 1500.0 { 0.16 } else { 0.20 }, buttons: (year >= 1830.0).then_some((5.1, 1.9, 9)), ..Default::default()
+            }
+        }
+        "tunic" => Style {
+            pat: Pattern { neck: [0.86, 0.12, 0.45], sleeve: if year < 500.0 { 1.7 } else { 4.4 }, hem: if year < 500.0 { -3.0 } else { -2.7 + j(0.5) }, ease: 0.28, fall: 0.03, arm_r: if year < 500.0 { [0.0, 1.15, 1.1] } else { [0.0, 0.90, 0.60] }, slack: [0.08, 0.0, 0.03], flare: 0.8, swing: 0.92, ..top },
+            cut: "tunic", stuff: "linen", thick: 0.0022, share: 1.35, edging: 0.22, ..Default::default()
+        },
+        "robe" | "kimono" => {
+            let k = k == "kimono";
+            Style {
+                pat: Pattern { neck: [0.84, 0.06, if k { 0.75 } else { 0.5 }], sleeve: if k { 4.2 } else { 4.4 }, hem: -7.3, ease: 0.26, fall: 0.06, arm_r: if k { [1.1, 1.25, 1.5] } else { [1.0, 1.05, 1.15] }, slack: [0.03, 0.0, 0.02], flare: if k { 0.15 } else { 1.3 }, swing: 0.85, hand: hand(0.35), ..top },
+                cut: "tunic", stuff: if k { "satin" } else { "wool" }, thick: 0.0026, share: 1.9, edging: if k { 0.55 } else { 0.24 }, ..Default::default()
+            }
+        }
+        "tech_jacket" => Style {
+            // (the near future: technical cloth, clean seams, a stand collar)
+            pat: Pattern { neck: [0.74, 0.08, 0.0], sleeve: 4.6, hem: -0.45, ease: 0.14, fall: 0.35, hug: 0.2, arm_r: [0.0, 0.70, 0.52], slack: [0.09, 0.0, 0.04], open: Some([5.7, 4.2, 0.10, 0.02]), ..top },
+            cut: "jacket", stuff: "satin", thick: 0.0026, share: 1.1, collar: Some(Collar { stand: [0.62, 0.50], fall: [0.0; 2], open: 0.16, spread: 0.0, thick: 0.0032, puff: 0.001, steep: 0.0, hood: false }), edging: 0.10, pockets: vec![([1.2, 3.9], [1.0, 0.16], true)], ..Default::default()
+        },
+        _ => Style { pat: top, cut: "tee", stuff: "jersey", thick: 0.0016, share: 1.0, ..Default::default() },
+    }
+}
+
+/// Zones for the flat view of a garment's front, back and what hangs from them.
+fn trunk(z: Zone, b: Vec3) -> Option<Zone> {
+    (z == Zone::Torso || b.y > 0.0 && cut::arm(b) <= 0.0).then_some(Zone::Torso)
+}
+
+/// Cut, hang and sew one garment, and put it on.
+fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option<f32>, r: &Resolved) -> Sewn {
+    let k = g.kind.as_str();
+    let mut pat = st.pat.clone();
+    let sheet = if st.cut.is_empty() { tailor::LONG } else { fabric::sheet(st.cut) };
+    let stuff = stuff_of(g, st.stuff, &sheet);
+    pat.hand.stiff = stuff.stiff();
+    // (a child's arms are thinner for their length)
+    let slim = (0.68 + 0.021 * r.age).min(1.0);
+    pat.arm_r = [pat.arm_r[0], pat.arm_r[1] * 0.82 * slim, pat.arm_r[2] * 0.86 * slim];
+    pat.hand.rounds = (pat.hand.rounds * fine.rounds / 90).max(24);
+    pat.hand.bare = pat.sleeve <= 0.0 && pat.waist > 6.0;
+    pat.hand.gap = 0.0012 + st.thick * 0.5;
+    if !fine.small && matches!(super::profile::slot(k), "mid" | "outer") {
+        // (large triangles need more room over the layer below)
+        pat.ease += 0.06;
+        pat.hand.gap += 0.003;
+    }
+    if let Some(waist) = tucked {
+        pat.hem = waist - 0.24;
+        pat.flare = 0.0;
+        pat.tuck = true;
+        // (flat under the waistband, full above it)
+        pat.band = [0.34, 1.0];
+        pat.ease *= 0.75;
+    }
+    ward.stand();
+    let mut m = tailor::make(ward, &pat, (fine.count * st.share) as usize, r.seed ^ k.len() as u64 * 7919);
+    ward.wore(&m, tucked.map_or(-9.0, |w| w + 0.02));
+    let legs = pat.leg.is_some();
+    let skirt = (pat.gather > 0.0).then(|| {
+        // the width of the hem, in whole turns of the stuff
+        let low: Vec<Vec3> = m.cloth.v.iter().filter(|v| v.hang > 0.0 && v.b.y < pat.hem + 0.3).map(|v| v.p).collect();
+        let r = low.iter().map(|p| p.x.hypot(p.z - 0.35 * ward.body.unit)).sum::<f32>() / low.len().max(1) as f32;
+        (r * std::f32::consts::TAU / ward.body.unit).round().max(8.0)
+    });
+    // --- flat pieces are laid on before the edges are turned in
+    let color = g.color;
+    let trim_color = if st.edging > 0.0 && !matches!(k, "cardigan" | "jacket" | "dress" | "blouse" | "gown" | "vest" | "tech_jacket") { g.pattern_color } else { color };
+    let mut own = Bit::default();
+    let mut other: Vec<Piece> = vec![];
+    if fine.cols > 12 || matches!(k, "suit" | "coat" | "overalls" | "vest") {
+        let flat = Flat::new(&m, trunk);
+        let nv = if fine.cols > 40 { 22usize } else if fine.small { 14 } else { 6 };
+        if st.edging > 0.0 && fine.small {
+            let front = pat.open;
+            let edge = trim::facing(
+                &m,
+                |v| {
+                    let neck = tailor::neck_field(v.b, pat.neck).abs() < 0.03;
+                    let opening = front.is_some_and(|o| v.b.z > 0.2 && v.b.x.abs() < o[2].max(o[3]) + 0.04 && v.b.y < o[0] + 0.05 && v.hang < 9.0) && v.b.y > pat.hem + 0.02;
+                    let hem = matches!(k, "tunic" | "robe") && (v.b.y - pat.hem).abs() < 0.03;
+                    (neck && st.collar.is_none()) || opening || hem
+                },
+                |_| st.edging, (st.edging / 0.14).ceil() as usize, 0.0014 + st.thick * 0.55,
+            );
+            if trim_color == color {
+                own.add(edge);
+            } else {
+                other.push(part(k, cloth(k), trim_color, Some(Stuff { pattern: 0, ..stuff }), edge));
+            }
+        }
+        if st.lapel {
+            let open = pat.open.unwrap_or([5.7, 2.1, 0.78, 0.0]);
+            let low = open[1].max(1.0) + 0.04;
+            own.add(trim::facing(
+                &m,
+                |v| v.b.z > 0.35 && v.b.y > low && v.b.y < 5.42 && v.b.x.abs() < open[2] + 0.1 && v.hang == 0.0 && tailor::neck_field(v.b, pat.neck) > 0.02,
+                move |v| {
+                    // from the notch, where it is widest, a long curve down to the button
+                    let t = ((5.05 - v.b.y) / (5.05 - low)).clamp(0.0, 1.0);
+                    if v.b.y > 5.05 { 0.40 } else { 0.80 * (1.0 - t.powf(1.8)) + 0.03 }
+                },
+                if fine.cols > 12 { 5 } else { 2 },
+                0.0062,
+            ));
+        }
+        if let Some((a, z, n)) = st.buttons
+            && fine.small
+        {
+            let double = k == "coat" && r.sex >= 0.5 && r.seed % 3 == 0;
+            let plain = !matches!(k, "gown" | "waistcoat" | "coat" | "suit" | "frock_coat");
+            let low = if let Some(w) = tucked { w + 0.06 } else if k == "gown" { z - 0.1 } else if pat.hem > z { pat.hem + 0.02 } else if k == "polo" { z - 0.15 } else { pat.hem.max(-6.0) + 0.01 };
+            if pat.open.is_none() || st.lapel {
+                let w = if plain { 0.17 } else { 0.02 };
+                let from = if st.lapel { a + 0.12 } else { a + 0.22 };
+                // the front edge that lies on top, and its strip
+                own.add(flat.patch(if plain { 4 } else { 3 }, nv * 2, |s, t| cut::front(if plain { (s - 0.5) * 2.0 * w } else { -0.10 + s * 0.35 }, from + (low - from) * t), |s, _| if plain { 0.0011 } else { 0.0026 * (1.0 - s) }));
+            }
+            let (size, c) = match k {
+                "coat" | "frock_coat" => (0.0105, if year_brass(r) { [0.75, 0.55, 0.25] } else { [0.03, 0.028, 0.026] }),
+                "suit" => (0.0095, color.map(|x| x * 0.45 + 0.008)),
+                "waistcoat" => (0.0070, if year_brass(r) { [0.75, 0.55, 0.25] } else { color.map(|x| x * 0.4 + 0.01) }),
+                _ => (0.0055, if color.iter().sum::<f32>() > 0.9 { [0.72, 0.70, 0.66] } else { color.map(|x| x * 0.5 + 0.02) }),
+            };
+            let mut b = Bit::default();
+            for i in 0..n {
+                let v = a + (z - a) * i as f32 / (n - 1).max(1) as f32;
+                if v < low + 0.05 {
+                    continue;
+                }
+                let u = if pat.open.is_some() && !st.lapel { 0.22 } else if double { 0.55 } else { 0.0 };
+                b.add(flat.button([u, v], size, if fine.cols > 40 { 14 } else { 8 }));
+                if double {
+                    b.add(flat.button([-u, v], size, 8));
+                }
+            }
+            if !b.tris.is_empty() {
+                let brass = year_brass(r) && matches!(k, "coat" | "frock_coat" | "waistcoat");
+                other.push(part(if brass { "button_brass" } else { "button" }, solid(if brass { "button_brass" } else { "button" }, 0.32), c, None, b));
+            }
+        }
+        for &(at, size, flap) in &st.pockets {
+            if !fine.small {
+                break;
+            }
+            let pouch = k == "hoodie";
+            for side in [1.0f32, -1.0] {
+                if (pouch || k == "shirt" || size[1] < 0.23) && side < 0.0 {
+                    continue;
+                }
+                let th = if flap { 0.0012 + st.thick * 0.7 } else { st.thick * 0.8 + 0.0006 };
+                own.add(flat.patch(
+                    6, if flap { 3 } else { 6 },
+                    |s, t| {
+                        let x = (s - 0.5) * size[0];
+                        // (a pouch narrows upwards; a flap's corners are rounded, a pocket's point is low)
+                        let narrow = if pouch { 1.0 - 0.38 * (1.0 - t) } else { 1.0 };
+                        let round = if flap { -0.10 * (2.0 * s - 1.0).abs().powi(6) } else { 0.0 };
+                        [side * (at[0] + x * narrow), at[1] + (0.5 - t) * size[1] - round * t]
+                    },
+                    |_, t| th * if flap { 1.0 + 0.5 * t } else { 1.0 },
+                ));
+            }
+        }
+        if k == "hoodie" && fine.small {
+            // the cord's two ends
+            let mut b = Bit::default();
+            for (x, l) in [(0.42f32, 1.25f32), (-0.42, 1.12)] {
+                b.add(flat.patch(2, 10, |s, t| cut::front(x + (s - 0.5) * 0.055 + 0.03 * (t * 5.0 + x).sin(), 5.12 - l * t), |s, _| 0.002 + 0.004 * (s * 3.1416).sin()));
+            }
+            other.push(part("hoodie_cord", cloth("cord"), [0.6, 0.6, 0.58], None, b));
+        }
+        if k == "vest" {
+            let tape = Stuff { kind: 8, pattern: 0, ..stuff };
+            let mut b = Bit::default();
+            for v in [2.6, 1.2] {
+                for s in [1.0f32, -1.0] {
+                    b.add(flat.patch(24, 2, |a, t| [s * (0.25 + a * 4.95), v + 0.25 - t * 0.5], |_, _| 0.0016));
+                }
+            }
+            for s in [1.0f32, -1.0] {
+                b.add(flat.band(2, 8, |a, t| [s * (1.35 + (a - 0.5) * 0.5), 5.0 - t * 2.2], |_, _| 0.0028, |_| 0.05));
+                b.add(flat.band(2, 8, |a, t| [s * (3.85 + (a - 0.5) * 0.5), 5.0 - t * 2.2], |_, _| 0.0028, |_| 0.05));
+            }
+            other.push(part("vest", cloth("vest"), [0.55, 0.57, 0.60], Some(tape), b));
+        }
+    }
+    if let Some(c) = &st.collar {
+        let bit = trim::collar(ward, &m, pat.neck, c, fine.cols);
+        if g.kind == "polo" || g.kind == "sweater" || !matches!(k, "kimono") {
+            ward.out_add(&bit, c.thick + c.puff + 0.006);
+            own.add(bit);
+        }
+    }
+    let cover = m.cover.clone();
+    trim::hem(&mut m, st.thick, if fine.small { 0.016 } else { 0.010 });
+    let look = dye(st.cut, color);
+    let mat = if k.contains("leather") || g.fabric == "leather" { Mat::Leather(k.into()) } else { cloth(if k == "jeans" { "denim" } else { k }) };
+    let upper = |c: &Cloth, t: &[u32; 3]| skirt.is_none() || t.iter().all(|&i| c.v[i as usize].hang <= 1e-4);
+    let mut piece = tailor::piece(&m, k, mat.clone(), &look, &sheet, legs, upper, None);
+    piece.stuff = Some(stuff);
+    tailor::sew(&mut piece, own, Some(&sheet));
+    if let Some(w) = skirt {
+        let mut s = tailor::piece(&m, k, mat, &Look { tint: color, ..Default::default() }, &sheet, false, |c, t| !upper(c, t), Some(w));
+        s.stuff = Some(Stuff { span: [0.1, 0.1], ..stuff });
+        pin(&mut s, &m, ward, pat.hem);
+        if piece.tris.is_empty() {
+            piece = s;
+        } else {
+            other.push(s);
+        }
+    } else if pat.leg.is_none() && pat.hem < -1.9 {
+        pin(&mut piece, &m, ward, pat.hem);
+    }
+    // the folds hide the light from themselves
+    Sewn { piece, extra: other, cover, hem: if legs { -9.0 } else { pat.hem }, made: Some(m) }
+}
+
+fn year_brass(r: &Resolved) -> bool {
+    r.year < 1830.0
+}
+
+/// Skirts, robes and coat tails are simulated near the camera (src/cloth): held at the hips, free towards the hem.
+fn pin(p: &mut Piece, m: &Made, ward: &Wardrobe, hem: f32) {
+    let b = ward.body;
+    let (top, low) = (b.at("pelvis").y, p.pos.iter().map(|v| v.y).fold(f32::MAX, f32::min));
+    let _ = (m, hem);
+    p.pin = p.pos.iter().map(|v| 1.0 - sstep(0.0, (top - low).max(0.05) * 0.55, top - 0.03 * b.marks.height - v.y)).collect();
+    let kind = match p.name.as_str() {
+        "coat" | "frock_coat" | "robe" | "kimono" | "cloak" => "coat",
+        "skirt" => "skirt",
+        _ => "dress",
+    };
+    p.sim = format!("cloth:{kind}");
+}
+
+/// The inside of a cloak shows between the legs and as it swings: the same cloth once more, facing in.
+fn line_inside(p: &mut Piece) {
+    let mut new = std::collections::HashMap::<u32, u32>::new();
+    let low: Vec<[u32; 3]> = p.tris.iter().copied().filter(|t| t.iter().all(|&i| p.high[i as usize] < 3.6)).collect();
+    for t in low {
+        let t = t.map(|i| {
+            *new.entry(i).or_insert_with(|| {
+                let k = i as usize;
+                p.pos.push(p.pos[k]);
+                p.nrm.push(-p.nrm[k]);
+                p.uv.push(p.uv[k]);
+                p.high.push(p.high[k]);
+                p.bound.push(p.pos.len() as u16 - 1);
+                p.weights.push(p.weights[k]);
+                p.refs.push(p.refs[k]);
+                p.ref_w.push(p.ref_w[k]);
+                p.pin.push(p.pin[k]);
+                if !p.occl.is_empty() {
+                    p.occl.resize(p.pos.len() - 1, 1.0);
+                    p.occl.push(p.occl[k] * 0.55);
+                }
+                p.pos.len() as u32 - 1
+            })
+        });
+        p.tris.push([t[0], t[2], t[1]]);
+    }
+}
+
+/// Everything worn, from the skin outwards.
+pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
+    let man = r.sex >= 0.5;
+    let mut rng = Rng::new(r.seed ^ 0xc107);
+    let fine = match r.detail.as_str() {
+        "crowd" => Fine { count: 430.0, small: false, cols: 11, rounds: 40 },
+        "hero" => Fine { count: if r.clothing.iter().any(|g| matches!(super::profile::slot(&g.kind), "mid" | "outer")) { 17_000.0 } else { 18_500.0 }, small: true, cols: 72, rounds: 150 },
+        // (three layers share what two may have: standard stays within 45,000 vertices in all)
+        _ if r.clothing.iter().any(|g| matches!(super::profile::slot(&g.kind), "mid" | "outer")) => Fine { count: 3_700.0, small: true, cols: 34, rounds: 90 },
+        _ => Fine { count: 5_300.0, small: true, cols: 36, rounds: 90 },
+    };
+    let find = |k: &[&str]| r.clothing.iter().find(|g| k.contains(&g.kind.as_str()));
+    let slot = |s: &str| r.clothing.iter().find(|g| super::profile::slot(&g.kind) == s);
+    let spare = |color: [f32; 3], kind: &str| Garment { kind: kind.into(), color, pattern: "plain".into(), pattern_color: color, fabric: String::new() };
+    let whole = slot("dress");
+    let mid = slot("mid");
+    let outer = slot("outer");
+    // nobody goes without: what a profile leaves out is filled in
+    let (spare_top, spare_legs) = if r.year < 1880.0 { (spare([0.55, 0.51, 0.42], "chemise"), spare([0.10, 0.08, 0.06], "breeches")) } else { (spare([0.6, 0.6, 0.58], "tshirt"), spare([0.05, 0.06, 0.09], "trousers")) };
+    let closed_mid = mid.is_some_and(|g| matches!(g.kind.as_str(), "sweater" | "hoodie" | "turtleneck"));
+    let top = if whole.is_some() { None } else { slot("top").or((!closed_mid).then_some(&spare_top)) };
+    let long_whole = whole.is_some_and(|g| matches!(g.kind.as_str(), "robe" | "kimono" | "gown"));
+    let legs = if whole.is_some() { slot("legs").filter(|_| true) } else { Some(slot("legs").unwrap_or(&spare_legs)) };
+    let feet = slot("feet");
+
+    let mut pieces: Vec<(Piece, Vec<[u16; 3]>, usize)> = vec![];
+    // which skin each layer covers, to thin out the layers below it
+    let mut covers: Vec<Vec<bool>> = vec![];
+    let hems = std::cell::RefCell::new(Vec::<f32>::new());
+    let add = |pieces: &mut Vec<(Piece, Vec<[u16; 3]>, usize)>, covers: &mut Vec<Vec<bool>>, s: Sewn| {
+        for p in std::iter::once(s.piece).chain(s.extra) {
+            let near = p.refs.clone();
+            pieces.push((p, near, covers.len()));
+        }
+        hems.borrow_mut().push(s.hem);
+        covers.push(s.cover);
+    };
+    let packed = |ward: &mut Wardrobe, pieces: &mut Vec<(Piece, Vec<[u16; 3]>, usize)>, covers: &mut Vec<Vec<bool>>, name: &str, label: &str, mat: Mat, look: Look, gap: f32, stuff: Option<Stuff>| {
+        let (mut p, m) = ward.put_on(name, label, mat, &look, gap);
+        p.stuff = stuff;
+        pieces.push((p, m.near, covers.len()));
+        hems.borrow_mut().push(-9.0);
+        covers.push(m.cover);
+    };
+    // --- feet
+    let short_legs = matches!(legs.map(|g| g.kind.as_str()), Some("shorts" | "skirt" | "breeches") | None);
+    let hide = |k: &str, second: [f32; 3]| Some(Stuff::new(k, "plain", second, [0.36, 0.36]));
+    if short_legs && !long_whole && feet.is_some() && (r.year >= 1500.0) && whole.is_none_or(|_| r.year < 1960.0) {
+        // stockings under breeches and old skirts, socks today
+        if r.year < 1960.0 {
+            let c = if man { [0.55, 0.53, 0.47] } else if r.year < 1915.0 { [0.05, 0.045, 0.045] } else { [0.42, 0.27, 0.18] };
+            let mut st = style("leggings", man, r.year, &mut rng);
+            st.stuff = "satin";
+            let mut g = spare(c, "stockings");
+            g.fabric = "jersey".into();
+            let s = make(ward, &g, &st, Fine { count: fine.count * 0.35, ..fine }, None, r);
+            add(&mut pieces, &mut covers, s);
+        } else if legs.is_none_or(|l| l.kind != "skirt") {
+            packed(ward, &mut pieces, &mut covers, "socks", "socks", cloth("socks"), Look { tint: [0.62, 0.62, 0.6], ..Default::default() }, 0.02, Some(Stuff::new("jersey", "plain", [0.0; 3], [0.48, 0.48])));
+        }
+    }
+    if let Some(g) = feet {
+        if g.kind == "boots" {
+            packed(ward, &mut pieces, &mut covers, "boot_shaft", "boots", Mat::Leather("boots".into()), dyed("leather", g), 0.05, hide("leather", [0.0; 3]));
+            packed(ward, &mut pieces, &mut covers, "shoes_boot", "boots", Mat::Leather("boots".into()), dyed("shoes_boot", g), 0.02, hide("leather", [0.0; 3]));
+        } else {
+            let smart = r.year < 1960.0 || g.kind == "loafers" || outer.is_some_and(|o| o.kind == "suit") || legs.is_some_and(|l| l.kind == "trousers") && r.age > 30.0;
+            let lum = g.color.iter().sum::<f32>() / 3.0;
+            let kind = if g.kind != "sneakers" && (smart && lum < 0.4 || r.year < 1960.0) { "shoes_leather" } else if rng.f() < 0.5 { "shoes_trainer" } else { "shoes_runner" };
+            let leather = kind == "shoes_leather";
+            let mat = if leather { Mat::Leather("shoes".into()) } else { cloth("shoes") };
+            let mut look = dyed(kind, g);
+            if leather && lum < 0.03 {
+                // (black shoes: the black pair's own polish)
+                look = Look { tex: "shoes_formal".into(), nor: "shoes_formal_n".into(), tint: tint_for("shoes_formal", [0.02, 0.02, 0.022]) };
+            }
+            packed(ward, &mut pieces, &mut covers, kind, "shoes", mat, look, 0.02, if leather { hide(if r.year < 1500.0 { "suede" } else { "leather" }, [0.0; 3]) } else { None });
+        }
+    }
+    // --- shirt and legs: a shirt that is tucked in goes on first
+    let formal = outer.is_some_and(|o| matches!(o.kind.as_str(), "suit" | "frock_coat")) || mid.is_some_and(|m| m.kind == "waistcoat");
+    let legs_tuck = legs.is_some_and(|l| matches!(l.kind.as_str(), "trousers" | "chinos" | "skirt" | "breeches" | "overalls"));
+    let tuck = top.is_some_and(|t| match t.kind.as_str() {
+        "shirt" | "blouse" => formal || slot("waist").is_some() || legs_tuck && (r.year < 1970.0 || rng.f() < 0.65),
+        "chemise" => true,
+        "polo" | "tshirt" => slot("waist").is_some() || legs_tuck && (r.year < 1970.0 && r.year > 1900.0) || legs.is_some_and(|l| l.kind == "overalls") || legs.is_some_and(|l| l.kind == "skirt"),
+        _ => false,
+    });
+    let year = r.year;
+    let belted = slot("waist").cloned().or_else(|| match () {
+        _ if whole.is_some_and(|g| matches!(g.kind.as_str(), "tunic" | "robe")) => Some(spare([0.10, 0.055, 0.03], "belt")),
+        _ if whole.is_some_and(|g| g.kind == "kimono") => Some(Garment { color: whole.map_or([0.1; 3], |g| g.pattern_color), ..spare([0.1; 3], "sash") }),
+        _ if tuck && year > 1920.0 && legs.is_some_and(|l| matches!(l.kind.as_str(), "trousers" | "chinos")) && man => Some(spare([0.035, 0.022, 0.014], "belt")),
+        _ => None,
+    });
+    let waist = legs.map(|g| style(&g.kind, man, year, &mut Rng::new(r.seed)).pat.waist).filter(|w| *w < 6.0).unwrap_or(1.75);
+    let on = |ward: &mut Wardrobe, g: &Garment, tuck: bool, rng: &mut Rng| {
+        let mut st = style(&g.kind, man, year, rng);
+        if (outer.is_some() || mid.is_some()) && slot("top").is_some_and(|t| t.kind == g.kind) {
+            // (a pocket nobody sees only shows at its edge)
+            st.pockets.clear();
+            if let Some(c) = st.collar.as_mut().filter(|c| c.fall[1] > 0.0) {
+                // (its collar goes in under the other's lapels)
+                (c.fall, c.spread) = ([c.fall[0] * 0.85, c.fall[1] * 0.80], c.spread * 0.3);
+            }
+        }
+        if g.kind == "leggings" && year < 1960.0 {
+            st.stuff = "wool";
+        }
+        if let Some(b) = belted.as_ref().filter(|_| super::profile::slot(&g.kind) == "dress") {
+            st.pat.cinch = if b.kind == "sash" { 2.35 } else { 1.95 };
+        }
+        // (no crinoline goes under a coat)
+        if matches!(g.kind.as_str(), "skirt" | "dress") && outer.is_some_and(|o| matches!(o.kind.as_str(), "coat" | "frock_coat")) {
+            st.pat.flare *= 0.3;
+            st.pat.gather = 0.0;
+        }
+        make(ward, g, &st, fine, tuck.then_some(waist), r)
+    };
+    // (what a belt goes round)
+    let mut round: Option<Made> = None;
+    // (what a tie or a bib lies on)
+    let mut chest: Option<Made> = None;
+    for turn in 0..2 {
+        if (turn == 0) == tuck {
+            if let Some(g) = top {
+                let mut s = on(ward, g, tuck, &mut rng);
+                chest = s.made.take();
+                add(&mut pieces, &mut covers, s);
+            }
+        } else if let Some(g) = legs {
+            let mut s = on(ward, g, false, &mut rng);
+            round = s.made.take();
+            add(&mut pieces, &mut covers, s);
+        }
+    }
+    if let Some(g) = whole {
+        let mut s = on(ward, g, false, &mut rng);
+        round = s.made.take();
+        add(&mut pieces, &mut covers, s);
+    }
+    // --- what goes round the waist and the neck, and over it all
+    if let Some(g) = legs.filter(|g| g.kind == "overalls") {
+        let s = bib(ward, chest.as_ref(), g, fine);
+        add(&mut pieces, &mut covers, s);
+    }
+    if let (Some(g), Some(m)) = (&belted, &round)
+        && (fine.small || g.kind == "sash")
+    {
+        let s = belt(m, g, whole.is_some(), waist, r, fine);
+        add(&mut pieces, &mut covers, s);
+    }
+    if let (Some(g), Some(m)) = (find(&["tie"]), &chest) {
+        let s = tie(m, g, fine, ward.body.unit);
+        add(&mut pieces, &mut covers, s);
+    }
+    for g in [mid, outer].into_iter().flatten() {
+        let s = on(ward, g, false, &mut rng);
+        add(&mut pieces, &mut covers, s);
+    }
+    if let Some(g) = find(&["apron"]) {
+        let s = apron(ward, g, r, fine, whole.or(legs).is_some_and(|x| matches!(x.kind.as_str(), "gown" | "skirt") && year < 1915.0));
+        add(&mut pieces, &mut covers, s);
+    }
+    if let Some(g) = slot("neck") {
+        let s = scarf(ward, g, r, fine);
+        add(&mut pieces, &mut covers, s);
+    }
+    if let Some(g) = slot("over") {
+        let s = over(ward, g, r, fine);
+        add(&mut pieces, &mut covers, s);
+    }
+    if let Some(g) = slot("carry")
+        && fine.small
+    {
+        let s = bag(ward, g, r, fine);
+        add(&mut pieces, &mut covers, s);
+    }
+    // --- hats
+    if let Some(g) = slot("head") {
+        let k = match g.kind.as_str() {
+            "hat" if year < 1960.0 => "fedora",
+            "hat" if r.age < 42.0 || rng.f() < 0.35 => "cap",
+            "hat" => "fedora",
+            k => k,
+        };
+        match k {
+            "fedora" => {
+                let tex = pack().asset(k).tex.clone();
+                packed(ward, &mut pieces, &mut covers, k, "hat", cloth("hat"), dyed(&tex, g), 0.08, Some(Stuff::new("wool", "plain", [0.0; 3], [0.29, 0.29])));
+            }
+            _ => {
+                let s = super::hats::make(ward, g, k, r, fine.small);
+                add(&mut pieces, &mut covers, Sewn { piece: s.0, extra: s.1, cover: s.2, hem: 0.0, made: None });
+            }
+        }
+    }
+    // --- what outer layers hide of the inner ones
+    let n = covers.len();
+    let hems = hems.into_inner();
+    let mut over = vec![vec![false; ward.body.v.len()]; n];
+    // (for what is stiff and stands off the body, a belt: hidden nearer to the edge, or it comes through)
+    let mut tight = over.clone();
+    // (how far down cloth above hangs over each layer)
+    let mut low = vec![9.0f32; n];
+    let mut acc = vec![false; ward.body.v.len()];
+    for k in (0..n).rev() {
+        // (well inside the edges of all of it together: a shirt that ends in a skirt leaves no strip between them)
+        over[k] = ward.inside(&acc, if fine.cols > 40 { 3 } else if fine.small { 2 } else { 0 });
+        tight[k] = ward.inside(&acc, fine.small as usize);
+        low[k] = (k + 1..n).filter(|&j| !covers[j].is_empty()).map(|j| hems[j]).fold(9.0, f32::min);
+        if !covers[k].is_empty() {
+            for (a, c) in acc.iter_mut().zip(&covers[k]) {
+                *a |= *c;
+            }
+        }
+    }
+    let mut out: Vec<Piece> = vec![];
+    let mut layers = vec![];
+    for (mut p, near, layer) in pieces {
+        if !near.is_empty() {
+            if p.high.is_empty() {
+                let stiff = matches!(p.name.as_str(), "belt" | "buckle");
+                ward.hide_under(&mut p, &near, if stiff { &tight[layer] } else { &over[layer] }, |_| true);
+            } else {
+                let high = std::mem::take(&mut p.high);
+                ward.hide_under(&mut p, &near, &over[layer], |i| high.get(i).is_none_or(|y| *y > low[layer] + 0.5));
+            }
+        }
+        p.compact();
+        if !p.tris.is_empty() {
+            out.push(p);
+            layers.push(layer);
+        }
+    }
+    if !fine.small {
+        let worn = |p: &Piece| !["shoes", "boots", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat");
+        for l in (0..n).rev() {
+            let above: Vec<[Vec3; 3]> = out.iter().zip(&layers).filter(|(p, k)| **k > l && worn(p)).flat_map(|(p, _)| p.tris.iter().map(|t| t.map(|i| p.pos[i as usize]))).collect();
+            for (p, _) in out.iter_mut().zip(&layers).filter(|(p, k)| **k == l && worn(p)) {
+                super::drape::drop_under(p, &above, &ward.nrm);
+                super::drape::press_under(p, &above, &ward.nrm);
+            }
+        }
+    }
+    out.retain(|p| !p.tris.is_empty());
+    let bare = super::drape::Form::new(&ward.body.v, ward.w, &vec![0.0; ward.body.v.len()], super::drape::at_ease(ward.body));
+    for p in out.iter_mut().filter(|p| !["shoes", "boots", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat")) {
+        bare.clear(p, &ward.covered);
+    }
+    out
+}
+/// What a set of flat pieces is laid on: the skin with everything worn so far, seen flat.
+fn worn_flat(ward: &mut Wardrobe, low: f32) -> Made {
+    ward.stand();
+    let b = ward.body;
+    let mut c = Cloth::from_skin(b, |q| (-cut::arm(q)).min(5.9 - q.y).min(q.y - low));
+    c.refine(0.03);
+    c.score(|v| v.b.x);
+    let mix = |v: &Cv, f: &dyn Fn(usize) -> Vec3| (0..3).map(|j| f(v.r[j] as usize) * v.w[j]).sum::<Vec3>();
+    for v in &mut c.v {
+        let n = mix(v, &|i| ward.soft_n[i]).normalize_or(Vec3::Y);
+        let o: f32 = (0..3).map(|j| ward.out[v.r[j] as usize] * v.w[j]).sum();
+        v.p = mix(v, &|i| ward.soft[i]) + n * o;
+    }
+    // (tight over hollows, as a strap is)
+    let near = c.near();
+    for _ in 0..6 {
+        let p: Vec<Vec3> = c.v.iter().map(|v| v.p).collect();
+        let n = c.normals();
+        for i in 0..p.len() {
+            let m = near[i].iter().map(|&j| p[j as usize]).sum::<Vec3>() / near[i].len().max(1) as f32;
+            c.v[i].p += n[i] * (m - p[i]).dot(n[i]).max(0.0) * 0.8;
+        }
+    }
+    let ws: Vec<W> = c.v.iter().map(|v| cut::weights(v, ward.w, b, 0.6)).collect();
+    let touch = vec![None; c.v.len()];
+    Made { cloth: c, touch, ws, cover: vec![false; b.v.len()] }
+}
+
+fn plain_part(k: &str, g: &Garment, usual: &str, b: Bit) -> Piece {
+    let s = stuff_of(g, usual, &tailor::LONG);
+    let mat = if s.name() == "leather" { Mat::Leather(k.into()) } else { cloth(k) };
+    part(k, mat, g.color, Some(s), b)
+}
+
+fn belt(m: &Made, g: &Garment, over_all: bool, waist: f32, r: &Resolved, fine: Fine) -> Sewn {
+    let f = Flat::new(m, trunk);
+    let sash = g.kind == "sash";
+    let y = if sash { 2.35 } else if over_all { 1.95 } else { waist - 0.19 };
+    let h = if sash { 1.35 } else if over_all { 0.42 } else { 0.32 };
+    let mut b = Bit::default();
+    let n = if fine.small { 26 } else { 10 };
+    for s in [1.0f32, -1.0] {
+        b.add(f.patch(n, if sash { 5 } else { 3 }, |a, t| [s * (a * 5.2), y + h * (0.5 - t)], |_, t| if sash { 0.007 } else { 0.0045 } + if sash { 0.004 * (t * 3.1416).sin() } else { 0.0012 }));
+    }
+    let mut extra = vec![];
+    if !sash && fine.small {
+        // the buckle, and the end of the belt past it
+        let mut k = Bit::default();
+        for (x0, x1, y0, y1) in [(-0.24, 0.24, 0.23, 0.17), (-0.24, 0.24, -0.17, -0.23), (-0.24, -0.18, 0.23, -0.23), (0.18, 0.24, 0.23, -0.23), (-0.02, 0.2, 0.02, -0.02)] {
+            k.add(f.patch(3, 3, |a, t| [x0 + (x1 - x0) * a, y + y0 + (y1 - y0) * t], |_, _| 0.0085));
+        }
+        extra.push(part("buckle", solid("buckle", 0.30), if r.year < 1900.0 { [0.55, 0.38, 0.16] } else { [0.62, 0.60, 0.57] }, None, k));
+        if over_all {
+            b.add(f.patch(3, 10, |a, t| [0.45 + (a - 0.5) * 0.30 + t * 0.10, y - 0.05 - t * 1.3], |_, _| 0.009));
+        } else {
+            b.add(f.patch(4, 3, |a, t| [0.22 + a * 0.85, y + h * 0.95 * (0.5 - t)], |_, _| 0.0085));
+        }
+    } else if sash {
+        b.add(f.patch(6, 6, |a, t| [2.0f32.mul_add(a, 4.2), y + 0.9 * (0.5 - t)], |a, t| 0.02 + 0.045 * (a * 3.1416).sin() * (t * 3.1416).sin()));
+    }
+    Sewn { piece: plain_part("belt", g, if sash { "satin" } else { "leather" }, b), extra, cover: vec![], hem: 0.0, made: None }
+}
+
+fn tie(m: &Made, g: &Garment, fine: Fine, unit: f32) -> Sewn {
+    let f = Flat::new(m, trunk);
+    let mut b = Bit::default();
+    let (nu, nv) = if fine.small { (4, 26) } else { (2, 8) };
+    // the blade, and the knot over its top
+    let w = |t: f32| if t < 0.93 { 0.15 + 0.17 * t } else { 0.31 * (1.0 - t) / 0.07 + 0.005 };
+    b.add(f.band(nu, nv, |s, t| cut::front((s - 0.5) * 2.0 * w(t), 5.12 - 3.35 * t), |s, t| 0.003 + 0.005 * (1.0 - (2.0 * s - 1.0).powi(2)) * (1.0 - 0.6 * t), |t| 2.0 * w(t) * unit));
+    b.add(f.patch(nu + 2, 5, |s, t| cut::front((s - 0.5) * (0.46 - 0.14 * t), 5.40 - 0.40 * t), |s, t| 0.004 + 0.012 * (s * 3.1416).sin().max(0.0).sqrt() * (0.6 + 0.4 * (t * 3.1416).sin())));
+    Sewn { piece: plain_part("tie", g, "satin", b), extra: vec![], cover: vec![], hem: 0.0, made: None }
+}
+
+fn apron(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine, _long: bool) -> Sewn {
+    let _ = r;
+    // a panel hung from the waist, as a narrow skirt open at the back, and its ties
+    let open_back = |v: &Cv| v.b.z > 0.45 || v.b.x.abs() > 1.35;
+    let mut st = style("skirt", false, r.year, &mut Rng::new(r.seed));
+    st.pat.waist = 1.95;
+    st.pat.hem = if r.year < 1915.0 { -6.3 } else { -2.6 };
+    st.pat.flare = if r.year < 1500.0 { 1.4 } else if r.year < 1800.0 { 3.2 } else if r.year < 1915.0 { 2.0 } else { 0.7 };
+    st.pat.gather = 9.0;
+    ward.stand();
+    let mut m = tailor::make(ward, &st.pat, (fine.count * 1.1) as usize, r.seed ^ 77);
+    m.cloth.tris.retain(|t| t.iter().all(|&i| open_back(&m.cloth.v[i as usize])));
+    let u = ward.body.unit;
+    for (v, n) in m.cloth.v.iter_mut().zip(m.ws.iter()) {
+        let _ = n;
+        v.p.z += 0.004 * u * 10.0;
+    }
+    trim::hem(&mut m, 0.0016, 0.012);
+    let stuff = stuff_of(g, "linen", &tailor::LONG);
+    let mut piece = tailor::piece(&m, "apron", cloth("apron"), &Look { tint: g.color, ..Default::default() }, &tailor::LONG, false, |_, _| true, Some(18.0));
+    piece.stuff = Some(Stuff { span: [0.1, 0.1], ..stuff });
+    let w = worn_flat(ward, 0.6);
+    let f = Flat::new(&w, trunk);
+    let mut b = Bit::default();
+    for s in [1.0f32, -1.0] {
+        b.add(f.patch(if fine.small { 22 } else { 8 }, 2, |a, t| [s * a * 5.2, 2.02 - 0.24 * t], |_, _| 0.0075));
+    }
+    tailor::sew(&mut piece, b, None);
+    pin(&mut piece, &m, ward, st.pat.hem);
+    Sewn { piece, extra: vec![], cover: vec![], hem: 0.0, made: None }
+}
+
+/// The front of overalls and their straps.
+fn bib(ward: &mut Wardrobe, top: Option<&Made>, g: &Garment, fine: Fine) -> Sewn {
+    let skin;
+    let m = match top {
+        Some(m) => m,
+        None => {
+            skin = worn_flat(ward, 0.6);
+            &skin
+        }
+    };
+    let f = Flat::new(m, trunk);
+    let mut b = Bit::default();
+    let (nu, nv) = if fine.small { (12, 14) } else { (4, 5) };
+    // (coarse cloth cuts corners: further off it)
+    let off = if fine.small { 0.0 } else { 0.009 };
+    b.add(f.patch(nu, nv, |s, t| [(s - 0.5) * (2.2 + 1.5 * t * t), 3.95 - 2.35 * t], |_, _| 0.0045 + off));
+    b.add(f.patch(nu, nv / 2, |s, t| [(s - 0.5) * 1.5, 3.55 - 1.05 * t], |_, _| 0.0065 + off));
+    b.add(f.patch(nu, nv, |s, t| [5.2 - (s - 0.5) * (1.4 + 3.2 * t * t), 2.9 - 1.3 * t], |_, _| 0.0045 + off));
+    for s in [1.0f32, -1.0] {
+        let line = move |q: Vec3| q.x * s - if q.z > 0.0 { 1.14 - 0.12 * (5.6 - q.y) } else { 1.14 - 0.20 * (5.6 - q.y) };
+        b.add(f.strap(line, |q| q.x * s > 0.0 && q.y > if q.z > 0.0 { 3.75 } else { 2.75 }, if fine.small { 26 } else { 9 }, 0.034, 0.0055 + off));
+    }
+    let mut extra = vec![];
+    if fine.small {
+        let mut k = Bit::default();
+        for s in [1.0f32, -1.0] {
+            k.add(f.patch(3, 3, |a, t| [s * (0.92 + (a - 0.5) * 0.42), 3.86 - 0.34 * t], |_, _| 0.0085));
+        }
+        extra.push(part("buckle", solid("buckle", 0.32), [0.55, 0.45, 0.28], None, k));
+    }
+    ward.out_add(&b, 0.006);
+    Sewn { piece: plain_part("overalls", g, "denim", b), extra, cover: vec![], hem: 0.0, made: None }
+}
+
+fn scarf(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
+    let mut m = worn_flat(ward, 0.6);
+    let neck = [0.80, 0.18, 0.0];
+    m.cloth.trim(|v| tailor::neck_field(v.b, neck));
+    m.ws = m.cloth.v.iter().map(|v| cut::weights(v, ward.w, ward.body, 0.6)).collect();
+    m.touch = vec![None; m.cloth.v.len()];
+    let mut b = Bit::default();
+    for (st, fl, puff) in [(0.72, 0.62, 0.013), (0.42, 0.70, 0.016)] {
+        b.add(trim::collar(ward, &m, neck, &Collar { stand: [st, st * 0.72], fall: [fl, fl + 0.12], open: 0.0, spread: 0.0, thick: 0.0045, puff, steep: 0.75, hood: false }, fine.cols));
+    }
+    let f = Flat::new(&m, trunk);
+    let side = if r.seed % 2 == 0 { 1.0f32 } else { -1.0 };
+    for (x, long) in [(0.55, 2.9), (-0.35, 2.3)] {
+        b.add(f.patch(if fine.small { 8 } else { 3 }, if fine.small { 18 } else { 6 }, |s, t| [side * (x + (s - 0.5) * 1.15), 4.95 - long * t], |s, t| 0.010 + 0.005 * (s * 18.0).cos() * (1.0 - 0.6 * t) + 0.010 * (1.0 - t)));
+    }
+    Sewn { piece: plain_part("scarf", g, "knit", b), extra: vec![], cover: vec![], hem: 0.0, made: None }
+}
+
+fn over(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
+    let shawl = g.kind == "shawl";
+    ward.stand();
+    let stuff = stuff_of(g, if shawl { "knit" } else { "wool" }, &tailor::LONG);
+    let h = Hand { stiff: stuff.stiff() * 0.8, rounds: fine.rounds * 3 / 2, gap: 0.004, grip: 0.4, wraps: true, bare: false };
+    let (hem, gap, wide) = if shawl { (1.6, 0.35, 0.3) } else { (-5.6, 0.62, 1.3) };
+    let mut m = tailor::cloak(ward, hem, gap, wide, &h, (fine.count * if shawl { 0.7 } else { 1.05 }) as usize, r.seed);
+    trim::hem(&mut m, 0.0040, 0.02);
+    let mut piece = tailor::piece(&m, &g.kind, cloth(&g.kind), &Look { tint: g.color, ..Default::default() }, &tailor::LONG, false, |_, _| true, Some(24.0));
+    piece.stuff = Some(Stuff { span: [0.1, 0.1], ..stuff });
+    let mut extra = vec![];
+    if !shawl {
+        pin(&mut piece, &m, ward, hem);
+        line_inside(&mut piece);
+        if fine.small {
+            // a round brooch at the throat
+            let w = worn_flat(ward, 0.6);
+            let f = Flat::new(&w, trunk);
+            extra.push(part("buckle", solid("buckle", 0.3), [0.60, 0.42, 0.18], None, f.button([0.0, 4.95], 0.018, 14)));
+        }
+    }
+    Sewn { piece, extra, cover: vec![], hem: 0.0, made: None }
+}
+
+fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
+    let m = worn_flat(ward, -0.3);
+    let f = Flat::new(&m, trunk);
+    let s = if r.seed % 2 == 0 { 1.0f32 } else { -1.0 };
+    let mut b = Bit::default();
+    // the strap: over one shoulder, across chest and back, to the bag on the other hip
+    let n = if fine.small { 22 } else { 8 };
+    b.add(f.strap(|q| q.x * s - (0.95 - 0.66 * (5.6 - q.y)), |q| q.y > 1.15, n * 2, 0.032, 0.006));
+    b.add(f.patch(10, 10, |a, t| [-s * (1.75 + 1.9 * a), 1.35 - 1.7 * t], |a, t| 0.004 + 0.045 * ((a * 3.1416).sin() * (t * 3.1416).sin()).abs().powf(0.35)));
+    b.add(f.patch(10, 6, |a, t| [-s * (1.72 + 1.96 * a), 1.42 - 1.0 * t], |a, t| 0.008 + 0.046 * ((a * 3.1416).sin() * (0.15 + t * 0.55 * 3.1416).sin()).abs().powf(0.35)));
+    Sewn { piece: plain_part("bag", g, "leather", b), extra: vec![], cover: vec![], hem: 0.0, made: None }
+}

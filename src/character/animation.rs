@@ -138,6 +138,10 @@ pub struct Gaits {
     /// by direction of travel, degrees from ahead (+ right), in order
     walk: Vec<(f32, Gait)>,
     crouch: Vec<(f32, Gait)>,
+    /// how much faster than by itself somebody standing breathes and sways while they are blended with a gait (walking,
+    /// crouching): in step with it. A long idle would otherwise stretch the first and the last step, and the feet
+    /// slide. 0: the graph has no `still_rate`.
+    still: [f32; 2],
 }
 
 /// Speed at which clips blended in step (each at weight w) have to play for the ground to go by at `speed`: the blend
@@ -193,7 +197,7 @@ pub fn locomotion_graph(cfg: &ModelCfg, available: &[ClipInfo]) -> Option<(serde
     let clip = |name: &str| json!({"type": "clip", "clip": name, "speed": "rate"});
     let blend = |kids: &[(f32, String)]| json!({"type": "blend1d", "param": "speed", "children": kids.iter().map(|(a, n)| json!({"at": a, "node": clip(n)})).collect::<Vec<_>>()});
     let idx = slot_index;
-    let mut gaits = Gaits { walk: vec![(0.0, loco.iter().map(|(v, n)| gait(*v, n)).collect())], crouch: vec![] };
+    let mut gaits = Gaits { walk: vec![(0.0, loco.iter().map(|(v, n)| gait(*v, n)).collect())], ..Default::default() };
     let mut states = serde_json::Map::new();
     states.insert("locomotion".into(), blend(&loco));
     let mut tr = vec![];
@@ -238,12 +242,14 @@ fn human_graph(cfg: &ModelCfg, clips: &[ClipInfo]) -> (serde_json::Value, Gaits)
     use serde_json::json;
     let info = |n: &str| clips.iter().find(|c| c.name == n);
     let speed = |n: &str| cfg.clip_speeds.get(n).copied().or_else(|| info(n).map(|c| c.speed)).unwrap_or(0.0);
-    let clip = |n: &str| json!({"type": "clip", "clip": n, "speed": "rate"});
     let once = |n: &str| json!({"type": "clip", "clip": n, "loop": false});
     // a blend by speed for each direction, then a blend by direction
-    let space = |sets: &[(f32, &[&str])]| -> (serde_json::Value, Vec<(f32, Gait)>) {
+    let space = |sets: &[(f32, &[&str])]| -> (serde_json::Value, Vec<(f32, Gait)>, f32) {
         let mut kids = vec![];
         let mut gaits = vec![];
+        let seconds = |n: &str| info(n).map_or(1.0, |c| c.seconds.max(1e-3));
+        // (a cycle of the slowest gait ahead: as long as the standing clip lasts in a blend with any of them)
+        let step = sets.iter().find(|s| s.0 == 0.0).and_then(|s| s.1.get(1)).map_or(1.0, |n| seconds(n));
         for (deg, names) in sets {
             let mut by_speed = vec![];
             let mut g: Gait = vec![];
@@ -252,16 +258,17 @@ fn human_graph(cfg: &ModelCfg, clips: &[ClipInfo]) -> (serde_json::Value, Gaits)
                 if g.last().is_some_and(|l| v < l.0 + 0.05) || info(n).is_none() {
                     continue;
                 }
-                let t = info(n).map_or(1.0, |c| c.seconds.max(1e-3));
+                let still = g.is_empty();
+                let t = if still { step } else { seconds(n) };
                 g.push((v, v * t, t));
-                by_speed.push(json!({"at": v, "node": clip(n)}));
+                by_speed.push(json!({"at": v, "node": {"type": "clip", "clip": n, "speed": if still { "still_rate" } else { "rate" }}}));
             }
             kids.push(json!({"at": deg, "node": {"type": "blend1d", "param": "speed", "children": by_speed}}));
             gaits.push((*deg, g));
         }
-        (json!({"type": "blend1d", "param": "direction", "children": kids}), gaits)
+        (json!({"type": "blend1d", "param": "direction", "children": kids}), gaits, seconds(sets[0].1[0]) / step)
     };
-    let (walk, gw) = space(&[
+    let (walk, gw, still_w) = space(&[
         (-180.0, &["idle", "walk_back", "run_back"]),
         (-135.0, &["idle", "walk_back_left", "run_back_left"]),
         (-90.0, &["idle", "walk_left", "run_left"]),
@@ -272,7 +279,7 @@ fn human_graph(cfg: &ModelCfg, clips: &[ClipInfo]) -> (serde_json::Value, Gaits)
         (135.0, &["idle", "walk_back_right", "run_back_right"]),
         (180.0, &["idle", "walk_back", "run_back"]),
     ]);
-    let (crouch, gc) = space(&[
+    let (crouch, gc, still_c) = space(&[
         (-180.0, &["crouch_idle", "crouch_back"]),
         (-90.0, &["crouch_idle", "crouch_left"]),
         (0.0, &["crouch_idle", "crouch_walk"]),
@@ -329,14 +336,14 @@ fn human_graph(cfg: &ModelCfg, clips: &[ClipInfo]) -> (serde_json::Value, Gaits)
         tr.push(json!({"from": n, "to": "locomotion", "exit_time": 0.88, "duration": 0.6}));
     }
     let graph = json!({
-        "params": {"speed": 0.0, "direction": 0.0, "grounded": true, "crouch": false, "aim": false, "state": 0.0, "rate": 1.0,
+        "params": {"speed": 0.0, "direction": 0.0, "grounded": true, "crouch": false, "aim": false, "state": 0.0, "rate": 1.0, "still_rate": 1.0,
                    "aim_w": 0.0, "turn": 0.0, "turn_rate": 1.0, "fall": 0.0, "fidget": 0.0},
         "layers": [
             {"name": "base", "node": {"type": "machine", "start": "locomotion", "states": states, "transitions": tr}},
             {"name": "aim", "node": "pistol_idle", "weight": "aim_w", "mask": {"include": ["clavicle_l", "clavicle_r"]}}
         ]
     });
-    (graph, Gaits { walk: gw, crouch: gc })
+    (graph, Gaits { walk: gw, crouch: gc, still: [still_w, still_c] })
 }
 
 /// The parameters the locomotion graph reads, from the locomotion state.
@@ -349,6 +356,10 @@ pub fn graph_params(s: &LocoState, graph: &serde_json::Value, gaits: &Gaits) -> 
     let mut m = serde_json::Map::new();
     for (k, v) in [("speed", json!(s.speed)), ("direction", json!(s.direction)), ("grounded", json!(s.grounded)), ("crouch", json!(crouch)), ("aim", json!(s.aiming)), ("state", json!(state)), ("rate", json!(rate))] {
         m.insert(k.into(), v);
+    }
+    if graph.pointer("/params/still_rate").is_some() {
+        let k = if s.speed < 0.05 { 1.0 } else { gaits.still[(crouch && !gaits.crouch.is_empty()) as usize] * rate };
+        m.insert("still_rate".into(), json!(k));
     }
     if graph.pointer("/params/aim_w").is_some() {
         // (the turn clips step round by 90 degrees in 0.9 s)
@@ -499,6 +510,16 @@ mod tests {
             let r = pace(&gaits.walk, 0.0, v);
             assert!((0.75..1.6).contains(&r), "at {v} m/s the blend plays at {r}");
         }
+        // starting and stopping: the long idle does not stretch the steps, whichever way
+        for (deg, _) in &gaits.walk {
+            for v in [0.1, 0.3, 0.6] {
+                let r = pace(&gaits.walk, *deg, v);
+                assert!((0.6..1.7).contains(&r), "{deg} degrees at {v} m/s the blend plays at {r}");
+            }
+        }
+        let still = |speed| graph_params(&LocoState { speed, grounded: true, action: "walk", ..Default::default() }, &g, &gaits)["still_rate"].as_f64().unwrap();
+        assert_eq!(still(0.0), 1.0);
+        assert!(still(0.5) > 4.0, "{}", still(0.5));
     }
 
     #[test]

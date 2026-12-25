@@ -11,6 +11,7 @@ autbot_faults.log
 !docs/images/
 !docs/images/*.png
 !assets/earth/*.png
+!assets/human/*.png
 !docs/images/*.jpg
 !docs/images/cinematic/
 !docs/images/cinematic/*.png
@@ -40,3 +41,4 @@ characters/cache/
 
 # Light copies of the prop library's models (tools/props/build_pack.py makes them)
 assets/props/
+__pycache__/

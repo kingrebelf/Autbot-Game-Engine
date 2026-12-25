@@ -2330,6 +2330,7 @@ fn crop_run(b: u32, p: WPos, run: vec2u, o0: CropAt) -> CropAt {
         let edge = min(min(u, len - u), st.cf.w - abs(v));
         if (edge <= 0.0) { continue; }
         let crop = i32(st.p.y - 7.0 + 0.5);
+        if (crop == 3 || crop == 6) { continue; } // (ploughed; vines: no plants of the ground's own)
         // (the rows entity.wgsl crop_rows paints on the soil: how far apart along and across them, and where they start)
         var step = vec2f(0.0);
         var start = vec2f(0.0);

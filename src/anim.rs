@@ -892,7 +892,8 @@ impl Anims {
         let want = model.clip(clip);
         if want != i.clip {
             i.rested = false;
-            i.from = Some((i.clip, i.time, 1.0));
+            // (somebody who has just come has no pose yet to come out of: no first moment with the arms held out)
+            i.from = (i.clip.is_some() || !i.pose.is_empty()).then_some((i.clip, i.time, 1.0));
             // from one gait to another the legs carry on where they were in the stride
             let gait = |c: Option<usize>| c.and_then(|c| model.clips.get(c)).filter(|c| c.speed > 0.0);
             let phase = gait(i.clip).zip(gait(want)).map(|(a, b)| i.time / a.duration.max(1e-3) * b.duration);
@@ -939,6 +940,12 @@ impl Anims {
     /// An entity's morph target weights now: its clip's (blended from the old one like the pose), then those set
     /// by hand. Empty for a model without morph targets.
     pub fn morph(&self, id: u32, model: &Model) -> Vec<f32> {
+        self.morph_with(id, model, &[])
+    }
+
+    /// The same with what the face does of itself (charlife/: morph target and weight) over the clip and under what is
+    /// set by hand.
+    pub fn morph_with(&self, id: u32, model: &Model, face: &[(usize, f32)]) -> Vec<f32> {
         let Some(i) = self.inst.get(&id) else { return vec![] };
         if model.morph_names.is_empty() {
             return vec![];
@@ -948,6 +955,11 @@ impl Anims {
             let old = model.morph_weights(c, t);
             let b = b.clamp(0.0, 1.0);
             w.iter_mut().zip(&old).for_each(|(x, o)| *x += (o - *x) * b);
+        }
+        for (k, v) in face {
+            if let Some(x) = w.get_mut(*k) {
+                *x = (*x + v).clamp(x.min(0.0), x.max(1.0));
+            }
         }
         for (k, v) in &i.morph_set {
             if let Some(x) = w.get_mut(*k) {
@@ -1050,7 +1062,7 @@ pub fn due(e: &crate::engine::Engine, id: u32) -> bool {
 /// palette and weights are uploaded; on the CPU fallback, its skinned vertices.
 pub fn upload_pose(e: &mut crate::engine::Engine, id: u32, model: &Model, pose: &[Trs], morph: &[f32]) {
     // (nothing plays, no graph and no IK at work: this pose stays until something changes)
-    let ik = e.anims.ik.ents.contains_key(&id) || e.anims.ragdolls.active(id) || e.interact.posing(id) || crate::cloth::wants(e, id);
+    let ik = e.charlife.has(id) || e.anims.ik.ents.contains_key(&id) || e.anims.ragdolls.active(id) || e.interact.posing(id) || crate::cloth::wants(e, id);
     let Some(i) = e.anims.inst.get_mut(&id) else { return };
     i.rested = i.clip.is_none() && i.from.is_none() && i.graph.is_none() && !ik;
     let range = i.range;
@@ -1106,14 +1118,14 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         e.skin.look(&e.renderer);
     }
     let (inst, wanted) = (&e.anims.inst, &e.anims.wanted);
-    let list: Vec<(u32, String, String, f32, bool, crate::animgraph::Fields, String, bool)> = {
+    let list: Vec<(u32, String, String, f32, bool, crate::animgraph::Fields, String, bool, Option<crate::charlife::Near>)> = {
         use rayon::prelude::*;
         let ctx = e.scripts.ctx.borrow();
         let all: &[crate::scene::Entity] = &ctx.entities;
         let animated = |x: &&crate::scene::Entity| is_model(&x.mesh) && (!x.animation.is_empty() || !x.anim_graph.is_null() || inst.contains_key(&x.id) || wanted.contains(&x.id));
         // (looking through a city takes a millisecond on one core)
         let found: Vec<&crate::scene::Entity> = if all.len() > 2048 { crate::engine::frame_pool().install(|| all.par_iter().with_min_len(512).filter(animated).collect()) } else { all.iter().filter(animated).collect() };
-        found.into_iter().map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, crate::animgraph::Fields::of(x, inst.get(&x.id)), x.animation_source.clone(), x.foot_ik)).collect()
+        found.into_iter().map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, crate::animgraph::Fields::of(x, inst.get(&x.id)), x.animation_source.clone(), x.foot_ik, crate::charlife::near(e, x))).collect()
     };
     // entities that went away, or changed model, give their vertices back
     let ids: std::collections::HashMap<u32, &str> = list.iter().map(|l| (l.0, l.1.as_str())).collect();
@@ -1140,8 +1152,10 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     let budget = e.settings.animated_vertex_budget as usize;
     let mut finished = vec![];
     let mut graphs = crate::animgraph::FrameOut::default();
+    // who near the camera lives, and what goes on between them (charlife/)
+    crate::charlife::frame(e, list.iter().map(|l| (l.0, l.1.as_str(), l.2.as_str(), &l.8)), dt);
     let mut plain: Vec<(u32, String, Arc<Model>)> = vec![];
-    for (id, mesh, clip, speed, once, fields, source, feet) in list {
+    for (id, mesh, clip, speed, once, fields, source, feet, _) in list {
         if !e.anims.models.contains_key(&mesh)
             && let Err(err) = crate::agent::check_path(&mesh, None) {
                 e.anims.models.insert(mesh.clone(), Err(err));
@@ -1213,7 +1227,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
             continue;
         }
         // (most of a crowd: a clip and nothing else, worked out on all the frame's threads after this loop)
-        if gpu && !feet && Some(id) != e.character.body_entity && !e.interact.posing(id) && !e.anims.ik.ents.contains_key(&id) && !e.anims.ragdolls.ents.contains_key(&id) && e.anims.inst.get(&id).is_some_and(|i| i.graph.is_none()) {
+        if gpu && !feet && !e.charlife.has(id) && Some(id) != e.character.body_entity && !e.interact.posing(id) && !e.anims.ik.ents.contains_key(&id) && !e.anims.ragdolls.ents.contains_key(&id) && e.anims.inst.get(&id).is_some_and(|i| i.graph.is_none()) {
             plain.push((id, mesh, model));
             continue;
         }
@@ -1222,6 +1236,8 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         let ik_dt = e.anims.inst.get_mut(&id).map(|i| std::mem::take(&mut i.ik_dt)).unwrap_or(dt);
         // the player's own body: leaning, landing, aiming, looking (character/body.rs)
         crate::character::body::apply(e, id, &model, &mut pose);
+        // breath, looks and the face of people near the camera (charlife/)
+        let face = crate::charlife::apply(e, id, &mut pose);
         // contextual interactions (interact/): sitting, carrying, stepping over... before IK, reaches after it
         crate::interact::pose_pre(e, id, &model, &mut pose);
         crate::ik::apply(e, id, &model, &mut pose, ik_dt);
@@ -1229,7 +1245,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         // 3b. the rag doll (ragdoll.rs): the physics pose wins by weight
         crate::ragdoll::apply_entity(e, id, &model, &mut pose, ik_dt);
         // 4. skinning: GPU palette, or CPU fallback
-        let morph = e.anims.morph(id, &model);
+        let morph = e.anims.morph_with(id, &model, &face);
         upload_pose(e, id, &model, &pose, &morph);
         // 5. cloth and hair (cloth/): queued with this pose's palette, stepped together after the loop
         let pal = std::mem::take(&mut e.anims.palette);
@@ -1242,6 +1258,8 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
             }
         }
     }
+    let life = e.charlife.ms;
+    e.perf.cpu("sim life", life);
     e.perf.cpu("anim each", t.ms());
     let t = crate::perf::Stopwatch::new();
     pose_plain(e, plain);

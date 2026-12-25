@@ -9,7 +9,11 @@
 //! - `eye|r,g,b` (iris colour)
 //! - `<garment>|<pattern>|r,g,b|r,g,b` (cloth colour, pattern colour)
 //! - `<lash>|soft` (finer lashes)
-//! - `hair_<style>` (strands, tinted by the material, with their cut-out)
+//! - `cut_<garment>`, `cut_<garment>_n` (a garment's seams, pockets and creases, painted in code: fabric.rs)
+//! - `strands` (all hair, beards, brows and lashes: drawn in strands.rs, not packed; pbr.wgsl gives it its colour)
+//!
+//! Beside the pack lie the maps of the skin's zones and relief, made by tools/human/skin_maps.py: `skin_zones`,
+//! `skin_zones2`, `skin_pores` and `skin_lines` (what is in them: entity.wgsl `skin_close`), and `skin_ao`.
 
 use glam::Vec3;
 use serde::Deserialize;
@@ -22,6 +26,21 @@ pub const PREFIX: &str = "human:";
 
 static BIN: &[u8] = include_bytes!("../../../assets/human/people.bin");
 
+/// The maps every skin shares, in the order the shader numbers them (entity.wgsl `pbr_extra`).
+pub const SKIN_MAPS: [&str; 4] = ["skin_zones", "skin_zones2", "skin_pores", "skin_lines"];
+static SKIN_MAP_FILES: [&[u8]; 4] = [
+    include_bytes!("../../../assets/human/skin_zones.png"),
+    include_bytes!("../../../assets/human/skin_zones2.png"),
+    include_bytes!("../../../assets/human/skin_pores.png"),
+    include_bytes!("../../../assets/human/skin_lines.png"),
+];
+
+/// How open the skin is at each base vertex, 0 (deep in a nostril) to 1.
+pub fn skin_ao() -> &'static [f32] {
+    static A: OnceLock<Vec<f32>> = OnceLock::new();
+    A.get_or_init(|| include_bytes!("../../../assets/human/skin_ao.bin").iter().map(|&x| x as f32 / 255.0).collect())
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct Asset {
     pub tex: String,
@@ -33,13 +52,6 @@ pub struct Asset {
     pub uv: [f32; 3],
     #[serde(default)]
     pub sim: String,
-}
-
-#[derive(Deserialize)]
-pub struct Shell {
-    pub layers: usize,
-    pub cols: usize,
-    pub rows: usize,
 }
 
 type Arr = (String, Vec<usize>, usize, usize);
@@ -56,7 +68,6 @@ struct Head {
     rig_names: Vec<String>,
     joints: HashMap<String, Vec<usize>>,
     assets: HashMap<String, Asset>,
-    shells: HashMap<String, Shell>,
     skin_means: HashMap<String, Vec<f32>>,
 }
 
@@ -212,20 +223,6 @@ impl Pack {
         }
     }
 
-    /// Hair worn as layers of cut-out skin (beards, cropped hair): the skin's vertices, uvs in one layer's tile,
-    /// triangles, how much grows at each vertex, and the layers.
-    #[allow(clippy::type_complexity)]
-    pub fn shell(&self, name: &str) -> (Vec<u16>, Vec<[f32; 2]>, Vec<[u32; 3]>, Vec<f32>, &Shell) {
-        let q = |k: &str| format!("s/{name}/{k}");
-        (
-            self.u16s(&q("v")),
-            planes2(&self.u16s(&q("uv"))).into_iter().map(|c| c.map(|x| x as f32 / 65535.0)).collect(),
-            planes3(&self.u16s(&q("tri"))).into_iter().map(|c| c.map(|x| x as u32)).collect(),
-            self.bytes(&q("g")).into_iter().map(|x| x as f32 / 255.0).collect(),
-            &self.head.shells[name],
-        )
-    }
-
     pub fn has_image(&self, name: &str) -> bool {
         self.head.images.contains_key(name)
     }
@@ -233,6 +230,8 @@ impl Pack {
         match self.head.images.get(name).map(|i| i.5.as_slice()) {
             Some([r, g, b, ..]) => [*r, *g, *b],
             Some([l]) => [*l; 3],
+            _ if name == "cut_jeans" => [0.60; 3],
+            _ if name.starts_with("cut_") => [0.92; 3],
             _ => [1.0; 3],
         }
     }
@@ -302,8 +301,20 @@ pub fn texture(name: &str) -> Option<image::RgbaImage> {
     let mut parts = name.split('|');
     let base = parts.next()?;
     let args: Vec<&str> = parts.collect();
+    if let Some(i) = SKIN_MAPS.iter().position(|m| *m == base) {
+        return image::load_from_memory_with_format(SKIN_MAP_FILES[i], image::ImageFormat::Png).ok().map(|i| i.to_rgba8());
+    }
+    if base.starts_with("cut_") {
+        return super::fabric::picture(base);
+    }
     if base.starts_with("skin_") && !base.ends_with("_n") {
         return skin(p, base, &args);
+    }
+    if base.starts_with("skin_") {
+        return skin_relief(p, base);
+    }
+    if base == "strands" {
+        return Some(super::strands::atlas());
     }
     if base == "eye" {
         return eye(p, args.first().and_then(|a| floats(a)));
@@ -329,21 +340,55 @@ pub fn texture(name: &str) -> Option<image::RgbaImage> {
     p.jpeg(base).map(|i| i.to_rgba8())
 }
 
+/// A small mask read between its texels, for a picture `size` across.
+fn mask_at(m: &image::GrayImage, size: u32, x: u32, y: u32) -> f32 {
+    let k = m.width() as f32 / size as f32;
+    let (fx, fy) = (((x as f32 + 0.5) * k - 0.5).max(0.0), ((y as f32 + 0.5) * k - 0.5).max(0.0));
+    let (x0, y0) = (fx as u32, fy as u32);
+    let (x1, y1) = ((x0 + 1).min(m.width() - 1), (y0 + 1).min(m.height() - 1));
+    let (tx, ty) = (fx.fract(), fy.fract());
+    let g = |x, y| m.get_pixel(x, y).0[0] as f32 / 255.0;
+    (g(x0, y0) * (1.0 - tx) + g(x1, y0) * tx) * (1.0 - ty) + (g(x0, y1) * (1.0 - tx) + g(x1, y1) * tx) * ty
+}
+
+/// The photographs' relief. It was read off their lightness, so it holds folds and lines, but also every mottle and the
+/// stubble of shaved heads as bumps: it is halved on the face (skin_close adds the pores) and taken off the scalp.
+fn skin_relief(p: &Pack, base: &str) -> Option<image::RgbaImage> {
+    let mut im = p.jpeg(base)?.to_rgba8();
+    let m = p.jpeg("scalp")?.to_luma8();
+    let size = im.width();
+    for (x, y, c) in im.enumerate_pixels_mut() {
+        let k = 0.5 * (1.0 - 0.94 * mask_at(&m, size, x, y));
+        for i in 0..2 {
+            c.0[i] = (127.5 + (c.0[i] as f32 - 127.5) * k).round() as u8;
+        }
+    }
+    Some(im)
+}
+
 /// A skin with its painted scalp taken off (bald) and freckles put on.
 fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
     let mut im = p.jpeg(base)?.to_rgba8();
     let size = im.width();
-    let at = |m: &image::GrayImage, x: u32, y: u32| -> f32 {
-        // (a small mask, read between its texels)
-        let k = m.width() as f32 / size as f32;
-        let (fx, fy) = (((x as f32 + 0.5) * k - 0.5).max(0.0), ((y as f32 + 0.5) * k - 0.5).max(0.0));
-        let (x0, y0) = (fx as u32, fy as u32);
-        let (x1, y1) = ((x0 + 1).min(m.width() - 1), (y0 + 1).min(m.height() - 1));
-        let (tx, ty) = (fx.fract(), fy.fract());
-        let g = |x, y| m.get_pixel(x, y).0[0] as f32 / 255.0;
-        (g(x0, y0) * (1.0 - tx) + g(x1, y0) * tx) * (1.0 - ty) + (g(x0, y1) * (1.0 - tx) + g(x1, y1) * tx) * ty
-    };
+    let at = |m: &image::GrayImage, x: u32, y: u32| mask_at(m, size, x, y);
     let fore = p.skin_mean(base).2;
+    // the photographed people were flushed in patches, the old ones most: their colour is drawn towards the face's
+    // own, keeping how light each place is (but for the lips)
+    let calm = if base.starts_with("skin_old") { 0.65 } else if base.starts_with("skin_middleage") { 0.5 } else { 0.35 };
+    let zones = image::load_from_memory_with_format(SKIN_MAP_FILES[0], image::ImageFormat::Png).ok()?.to_rgba8();
+    let lips = image::GrayImage::from_fn(zones.width(), zones.height(), |x, y| image::Luma([zones.get_pixel(x, y).0[1]]));
+    let light = |c: [f32; 3]| 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];
+    let lf = light(fore).max(1e-3);
+    for (x, y, c) in im.enumerate_pixels_mut() {
+        // (the grey cloth painted on every skin is not skin)
+        let spread = c.0[0].max(c.0[1]).max(c.0[2]) - c.0[0].min(c.0[1]).min(c.0[2]);
+        let k = calm * (1.0 - at(&lips, x, y)) * ((spread as f32 - 24.0) / 14.0).clamp(0.0, 1.0);
+        let v = [0, 1, 2].map(|i| dec(c.0[i]));
+        let l = light(v) / lf;
+        for i in 0..3 {
+            c.0[i] = enc(v[i] + (fore[i] * l - v[i]) * k);
+        }
+    }
     for a in args {
         if *a == "bald" {
             let m = p.jpeg("scalp")?.to_luma8();
@@ -363,7 +408,7 @@ fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
         } else if let Some(f) = a.strip_prefix('f').and_then(|x| x.parse::<f32>().ok()) {
             let m = p.jpeg("freckle")?.to_luma8();
             // spots of a millimetre or so, thrown over a grid
-            let cell = 9u32;
+            let cell = 7u32;
             for cy in 0..size / cell {
                 for cx in 0..size / cell {
                     let (r0, r1, r2, r3) = (rnd(cx, cy, 1), rnd(cx, cy, 2), rnd(cx, cy, 3), rnd(cx, cy, 4));
@@ -372,7 +417,7 @@ fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
                     if r2 > k * 0.85 {
                         continue;
                     }
-                    let r = 1.0 + 2.4 * r3 * r3;
+                    let r = 0.8 + 1.9 * r3 * r3 * r3;
                     let deep = 0.30 + 0.35 * rnd(cx, cy, 5);
                     for y in (py - r - 1.0).max(0.0) as u32..=((py + r + 1.0) as u32).min(size - 1) {
                         for x in (px - r - 1.0).max(0.0) as u32..=((px + r + 1.0) as u32).min(size - 1) {
@@ -401,35 +446,63 @@ fn noise(x: u32, y: u32, s: u32) -> f32 {
     rnd(x, y, s) * 2.0 - 1.0
 }
 
-/// MakeHuman's eye with another iris: its fibres and dark rim kept, their colour replaced.
+/// Noise in 0..1 between lattice points; x repeats every `wrap` (0: does not).
+fn smooth_noise(x: f32, y: f32, wrap: u32, seed: u32) -> f32 {
+    let (x0, y0) = (x.floor(), y.floor());
+    let (tx, ty) = (x - x0, y - y0);
+    let (tx, ty) = (tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty));
+    let at = |i: f32, j: f32| {
+        let i = if wrap > 0 { (i as i32).rem_euclid(wrap as i32) } else { i as i32 };
+        rnd((i + 4096) as u32, (j as i32 + 4096) as u32, seed)
+    };
+    (at(x0, y0) * (1.0 - tx) + at(x0 + 1.0, y0) * tx) * (1.0 - ty) + (at(x0, y0 + 1.0) * (1.0 - tx) + at(x0 + 1.0, y0 + 1.0) * tx) * ty
+}
+
+/// MakeHuman's white of the eye with an iris painted in: fibres that run out from the pupil and cross, a collarette
+/// where the two muscles meet, darker pits between the fibres, amber round the pupil and a soft dark rim. Flat and
+/// without a highlight: the shader puts it behind the cornea and lights it.
 fn eye(p: &Pack, color: Option<[f32; 3]>) -> Option<image::RgbaImage> {
     let mut im = p.jpeg("eye")?.to_rgba8();
     let Some(color) = color else { return Some(im) };
-    // (named eye colours are what people call them; irises are greyer)
-    let grey = color.iter().sum::<f32>() / 3.0;
-    let color = color.map(|c| (c * 0.6 + grey * 0.4) * 0.85);
     let s = im.width() as f32;
-    for (cx, cy) in EYE_CENTRES {
-        let (cx, cy, r) = (cx * s, cy * s, IRIS_R * s);
-        for y in (cy - r * 1.2) as u32..(cy + r * 1.2) as u32 {
-            for x in (cx - r * 1.2) as u32..(cx + r * 1.2) as u32 {
-                let d = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt() / r;
-                let k = 1.0 - ((d - 0.97) / 0.10).clamp(0.0, 1.0);
-                if k <= 0.0 {
-                    continue;
-                }
+    let step = |a: f32, b: f32, x: f32| super::rig::sstep(a, b, x);
+    // (named eye colours are what people call them; irises are greyer, and pale ones lighter than their name)
+    let grey = color.iter().sum::<f32>() / 3.0;
+    let keep = 0.48 - 0.16 * step(0.0, 0.1, color[2] - color[0]);
+    let color = color.map(|c| (c * keep + grey * (1.0 - keep)) * 0.8);
+    // blue and grey irises have hardly any amber, green and hazel ones the most
+    let amber = 0.25 + 0.5 * step(0.0, 0.08, color[1] - color[2]);
+    let tau = std::f32::consts::TAU;
+    for (which, (cx, cy)) in EYE_CENTRES.into_iter().enumerate() {
+        let (cx, cy, r, seed) = (cx * s, cy * s, IRIS_R * s, 40 + 20 * which as u32);
+        for y in (cy - r * 1.25) as u32..(cy + r * 1.25) as u32 {
+            for x in (cx - r * 1.25) as u32..(cx + r * 1.25) as u32 {
+                let (dx, dy) = ((x as f32 + 0.5 - cx) / r, (y as f32 + 0.5 - cy) / r);
+                let d = (dx * dx + dy * dy).sqrt();
+                let k = 1.0 - step(0.93, 1.12, d);
                 let c = im.get_pixel_mut(x, y);
-                // (the brown iris is nearly all red: its red channel holds the fibres)
-                let l = dec(c.0[0]);
-                let fibre = (l / 0.10).powf(0.9);
-                let pupil = ((d - 0.30) / 0.06).clamp(0.0, 1.0);
-                let rim = 1.0 - 0.75 * ((d - 0.80) / 0.2).clamp(0.0, 1.0).powi(2);
-                let warm = 1.0 - ((d - 0.36) / 0.22).clamp(0.0, 1.0);
-                for i in 0..3 {
-                    // a little amber round the pupil, as most eyes have
-                    let base = color[i] * (1.0 - warm * 0.35) + [0.28, 0.15, 0.04][i] * warm * 0.35;
-                    let v = base * (0.35 + 0.75 * fibre.min(2.2)) * rim * pupil + 0.002;
-                    c.0[i] = enc(dec(c.0[i]) * (1.0 - k) + v * k);
+                if k > 0.0 {
+                    let a = dy.atan2(dx) / tau + 0.5;
+                    // fibres: ridges round the circle that wander as they run outwards
+                    let ridge = |n: u32, drift: f32, long: f32, q: u32| {
+                        let w = (smooth_noise(a * 18.0, d * 3.0, 18, seed + q) - 0.5) * drift;
+                        1.0 - (smooth_noise(a * n as f32 + w, d * long, n, seed + q + 1) * 2.0 - 1.0).abs()
+                    };
+                    let fibre = 0.5 * ridge(46, 2.6, 3.0, 1).powi(2) + 0.35 * ridge(92, 3.0, 5.0, 3).powi(2) + 0.25 * ridge(170, 3.0, 9.0, 5);
+                    let edge = 0.52 + 0.09 * (smooth_noise(a * 11.0, 0.0, 11, seed + 7) - 0.5);
+                    let collar = (-((d - edge) / 0.045).powi(2)).exp();
+                    let inner = 1.0 - step(edge - 0.03, edge + 0.05, d);
+                    // pits, mostly just outside the collarette
+                    let pit = step(0.70, 0.86, smooth_noise(a * 13.0, d * 6.0, 13, seed + 8)) * step(edge, edge + 0.08, d) * (1.0 - step(0.78, 0.9, d));
+                    let pupil = step(0.27, 0.315, d);
+                    let rim = 1.0 - 0.82 * step(0.74, 0.985, d).powf(1.6);
+                    let warm = amber * (inner * 0.8 + 0.25 * (1.0 - step(0.5, 0.8, d)) * smooth_noise(a * 9.0, d * 4.0, 9, seed + 9));
+                    let light = (0.45 + 0.95 * fibre + 0.45 * collar) * (1.0 - 0.55 * pit) * (1.0 - 0.25 * inner);
+                    let own = [0.24, 0.135, 0.045].map(|v| v * (0.35 + 2.6 * grey).min(1.0));
+                    for i in 0..3 {
+                        let v = (color[i] * (1.0 - warm) + own[i] * warm) * light * rim * pupil + 0.0015;
+                        c.0[i] = enc(dec(c.0[i]) * (1.0 - k) + v * k);
+                    }
                 }
             }
         }
@@ -493,7 +566,14 @@ pub fn encoded(name: &str) -> Option<(Vec<u8>, &'static str)> {
     {
         return Some((p.data[i.3..i.3 + i.4].to_vec(), "image/jpeg"));
     }
-    let im = texture(name)?;
+    let mut im = texture(name)?;
+    if name == "strands" {
+        // (other programs know a picture that is multiplied by the hair's colour: how light each strand is)
+        for p in im.pixels_mut() {
+            let l = (p.0[0] as f32 * 1.37).min(255.0) as u8;
+            p.0 = [l, l, l, p.0[3]];
+        }
+    }
     let mut out = std::io::Cursor::new(vec![]);
     if im.pixels().any(|p| p.0[3] < 255) {
         im.write_to(&mut out, image::ImageFormat::Png).ok()?;
