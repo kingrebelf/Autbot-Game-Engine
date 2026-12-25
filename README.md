@@ -234,6 +234,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
 | place objects where they physically belong and check a world for floating, buried or blocked things | [docs/PLACEMENT.md](docs/PLACEMENT.md) |
 | capture builds and catch visual and performance regressions | [docs/BUILDS.md](docs/BUILDS.md) |
+| judge the picture against photographs from fixed views | [docs/REALISM.md](docs/REALISM.md) |
 
 | dress towns with your own prop models by period, region and place | [docs/PROPS.md](docs/PROPS.md) |
 | index, search and import your asset library (LODs, collision, thumbnails, licences) | [docs/ASSETS.md](docs/ASSETS.md) |
