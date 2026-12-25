@@ -22,6 +22,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   distance they melt away. Drops on paint and glass show from further off.
 - Headlights light the fog and rain in their beam only; they glowed all round and bleached the street by day.
 
+### Cliffs and hillsides
+- Cliffs at the edge of canyon country are layered rock walls. They were lit and painted as level ground, so soil and snow ran down them like wax.
+- Hillsides in the middle distance have relief, rock that comes out along its beds, tongues of scree and single bushes. They were soft blots of three colours.
+- Slopes turned from a low sun stay dark. Their bumps caught the light as yellow flecks.
+
 ### River banks and boulders up close
 - Turf and loose stones mix along the edge of a river bank or beach. It was one cut line.
 - Lichen grows on boulders in small round colonies. It lay in wide patches that looked like camouflage and ran down the sides in streaks.
@@ -118,6 +123,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Entrance halls of public buildings always have their reception desk, seats, plants, notices and a mat at the door.
 - Kitchens have wall cupboards on both sides of the cooker hood, in line over every free stretch of worktop and in the
   colour of the units below.
+- Polished floors and tables mirror each lamp as a soft streak drawn out towards you, ceilings are the lightest surface of a
+  room, and living rooms have more along their walls: a console with a lamp, a dresser or shelves, and more pictures.
 
 ### Kitchens and bakeries
 - A cooker hood reaches the ceiling, and cupboards, shelves and pictures hang beside it instead of through it.
@@ -130,6 +137,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - At lunch more people leave work, over a longer midday, and walk a few streets to eat instead of next door.
 - People who stand still no longer hover over a pavement or sink into it when the street under them is drawn after they
   came, and nobody holds an arm out at nothing any more when they do odd jobs in front of a house.
+- A street keeps its people when the clock is put back by up to half an hour, as every picture of a set hour did. They were all
+  sent away, so pictures of a busy avenue showed one person. After a larger jump they are back before the picture is taken.
+- Whoever waits for the others to come and talk just waits, and nobody eats out of an empty hand any more.
 
 ### Meadows and crowns a step closer
 - Wild grass grows in glades again. None did within 75 m of the place where the start world begins, only a green lawn.

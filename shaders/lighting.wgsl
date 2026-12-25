@@ -559,7 +559,8 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     }
     // most lamps shine down: the ceiling, and a little the walls, get their light first from the floor
     let below = 0.5 - 0.5 * ln.y;
-    let back = r0.dir_inner.rgb * (dot(r1.color.rgb, vec3f(0.33)) * burn * 0.55 * below * below / (4.0 * h.x * h.z));
+    let boards = mix(r0.dir_inner.rgb, vec3f(dot(r0.dir_inner.rgb, vec3f(0.27, 0.62, 0.11))), 0.6);
+    let back = boards * (dot(r1.color.rgb, vec3f(0.33)) * burn * 1.1 * below * below / (4.0 * h.x * h.z));
     return (r1.color.rgb * (burn * lamps) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn + r1.shadow.rgb + back + bounced * r0.color.rgb) * open;
 }
 
@@ -570,14 +571,28 @@ fn room_light(p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     return e;
 }
 
-// One lamp seen from `l` along `d`, blurred by `lobe`: how much of its light per square metre shows.
+// One lamp seen from `l` along `d`, blurred by `lobe`: how much of its light per square metre shows. A small lamp makes a
+// soft streak drawn out towards the eye (the lobe laid over the ceiling, with the long tail of a real varnish), a wide
+// one keeps its shape. `t`: how far off the room's nearest side is that way.
 fn room_glint(a: vec4f, l: vec3f, d: vec3f, t: f32, lobe: f32) -> f32 {
     let s = room_pack(a.z);
     let tl = (floor(a.w) / 64.0 - l.y) / select(d.y, 1e-5, abs(d.y) < 1e-5);
-    if (tl <= 0.0 || tl > t + 0.6) { return 0.0; }
+    if (tl <= 0.0 || tl > t * 1.7 + 0.6) { return 0.0; }
     let b = lobe * tl + 0.01;
-    let e = abs(l.xz + d.xz * tl - a.xy) - s;
-    return fract(a.w) * smoothstep(b, -min(b, s.x), e.x) * smoothstep(b, -min(b, s.y), e.y) / (4.0 * (s.x + b) * (s.y + b));
+    let q = l.xz + d.xz * tl - a.xy;
+    if (max(s.x, s.y) > 0.45) {
+        let e = abs(q) - s;
+        return fract(a.w) * smoothstep(b, -min(b, s.x), e.x) * smoothstep(b, -min(b, s.y), e.y) / (4.0 * (s.x + b) * (s.y + b));
+    }
+    let along = d.xz / max(length(d.xz), 1e-4);
+    let u = dot(q, along);
+    let v = q.x * along.y - q.y * along.x;
+    let r2 = s.x * s.y * 1.2;
+    let bu = b / max(d.y, 0.16);
+    let su = bu * bu + r2;
+    let sv = b * b * 0.7 + r2;
+    let k = 1.0 + u * u / su + v * v / sv;
+    return fract(a.w) * smoothstep(t * 1.7 + 0.6, t, tl) / (PI * sqrt(su * sv) * k * k);
 }
 
 // One window seen from `l` along `d`: how much of it shows.
@@ -617,7 +632,7 @@ fn room_mirror(p: vec3f, r: vec3f, rough: f32, up: vec3f) -> vec3f {
     let soft = clamp(1.6 * rough, 0.01, 0.6);
     paint = mix(paint, flat_paint, smoothstep(1.0 - soft, 1.0 + soft, min(abs(t3.x), abs(t3.z)) / max(abs(t3.y), 1e-4)));
     // (a matt surface or an eggshell wall shows neither lamps nor windows: the light it gets from them is in room_light)
-    let shows = smoothstep(0.66, 0.42, rough);
+    let shows = smoothstep(0.6, 0.42, rough);
     if (shows <= 0.0) { return paint; }
     let lobe = 1.5 * rough * rough + 0.004;
     var at = base + 2u;
@@ -1069,7 +1084,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         let rr = reflect(-v, n);
         // (what is matt mirrors the room as one blur, much like the light it gets: no need to look the room up again)
         var seen = room_e * 0.5;
-        if (rough < 0.66) { seen = room_mirror(rel, rr, rough, s.up); }
+        if (rough < 0.6) { seen = room_mirror(rel, rr, rough, s.up); }
         refl = mix(refl, seen * occ, in_room);
         if (coat > 0.0) { env_coat = mix(env_coat, room_mirror(rel, rr, s.coat.y, s.up), in_room); }
     }
