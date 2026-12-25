@@ -294,10 +294,15 @@ pub(super) struct Drawn {
     ground: f32,
 }
 
+/// Draw a piece of a room, or leave it out: a lamp still shines out of the windows.
+pub(super) fn show_room(x: &mut Entity, shown: bool) {
+    if x.light.is_some() { x.unseen = !shown } else { x.hidden = !shown }
+}
+
 impl Drawn {
-    /// Put the next few entities, with the meshes they need, into the world. True when that was the last. `rooms` gets
-    /// what is not a lamp, `hidden` keeps those out of sight.
-    pub fn put(&mut self, e: &mut Engine, ids: &mut Vec<u32>, rooms: &mut Vec<u32>, hidden: bool, (entities, meshes): (usize, usize)) -> bool {
+    /// Put the next few entities, with the meshes they need, into the world. True when that was the last. `hidden` keeps
+    /// them out of sight, all but the light of the lamps.
+    pub fn put(&mut self, e: &mut Engine, ids: &mut Vec<u32>, hidden: bool, (entities, meshes): (usize, usize)) -> bool {
         let mut slice = vec![];
         let mut need: Vec<(String, crate::treegen::Mesh)> = vec![];
         while slice.len() < entities && need.len() < meshes {
@@ -311,13 +316,10 @@ impl Drawn {
         }
         e.add_town_meshes(&need);
         for mut x in slice {
-            let lamp = x.light.is_some();
-            x.hidden |= hidden && !lamp;
-            let id = e.spawn_entity(x);
-            ids.push(id);
-            if !lamp {
-                rooms.push(id);
+            if hidden {
+                show_room(&mut x, false);
             }
+            ids.push(e.spawn_entity(x));
         }
         self.entities.is_empty()
     }
@@ -380,7 +382,7 @@ pub(super) fn draw_interior(e: &mut Engine, plan: &str, b: &super::settlement::S
     };
     std::thread::Builder::new()
         .name("interior".into())
-        .spawn(move || match work() {
+        .spawn(move || match { crate::robust::step_back(); work() } {
             Ok(d) => {
                 let _ = tx.send(d);
             }
@@ -1021,6 +1023,18 @@ pub fn plan_names() -> Vec<String> {
     PLANS.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect()
 }
 
+/// How much of a lit town lies round a place, 0 (open country) to 1 (the middle of a big city), from the people of the
+/// plans built near it: what colours the night sky and washes out the stars. Before electric light there is none of it.
+pub fn city_light(x: f32, z: f32) -> f32 {
+    let plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
+    let people: f32 = plans.values().filter(|s| s.network.is_none() && !s.entities.is_empty()).map(|s| {
+        let p = &s.plan;
+        let away = ((p.centre[0] - x).hypot(p.centre[1] - z) - p.radius_m).max(0.0) / 2500.0;
+        p.population as f32 * crate::noise::smoothstep(1885.0, 1965.0, p.year as f32) / (1.0 + away * away)
+    }).sum();
+    1.0 - (-people / 40_000.0).exp()
+}
+
 /// Look at every settlement plan (name, plan, whether it is built) and the cities' plan lists.
 #[allow(clippy::type_complexity)]
 pub fn with_plans<R>(f: impl FnOnce(&[(&String, &SettlementPlan, bool)], &[(String, Vec<String>)]) -> R) -> R {
@@ -1647,34 +1661,49 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
         return 0;
     }
     // ---- what is in the way of the sites and their roads
-    let strips = |p: &SettlementPlan| -> Vec<Obb> {
-        let bands = p.roads.iter().flat_map(|r| {
+    let strips = |st: &Stored| -> Vec<Obb> {
+        let p = &st.plan;
+        let ways: Vec<super::roads::Road> = st.network.iter().flat_map(|n| n.ways.iter().map(|w| w.as_road())).collect();
+        let bands = p.roads.iter().chain(&ways).flat_map(|r| {
             let l = r.xz();
-            l.windows(2).map(|w| Obb { c: (w[0] + w[1]) * 0.5, half: Vec2::new(w[0].distance(w[1]) * 0.5, r.width_m * 0.5 + 0.5), angle: -(w[1] - w[0]).y.atan2((w[1] - w[0]).x) }).collect::<Vec<_>>()
+            // (not under its bridges)
+            let mut s = 0.0;
+            let on_land = |w: &&[Vec2]| {
+                s += w[0].distance(w[1]);
+                !super::junctions::separated(r, s)
+            };
+            l.windows(2).filter(on_land).map(|w| Obb { c: (w[0] + w[1]) * 0.5, half: Vec2::new(w[0].distance(w[1]) * 0.5, r.width_m * 0.5 + 0.5), angle: -(w[1] - w[0]).y.atan2((w[1] - w[0]).x) }).collect::<Vec<_>>()
         });
         bands.chain(p.pads.iter().map(|q| q.obb())).collect()
     };
-    let late: Vec<(String, Vec<Obb>)> = all.iter().filter(|(k, s)| s.plan.facility.is_some() || k.starts_with("freight:")).map(|(k, s)| (k.clone(), strips(&s.plan))).collect();
+    let late: Vec<(String, Vec<Obb>)> = all.iter().filter(|(k, s)| s.plan.facility.is_some() || s.network.is_some() || k.starts_with("freight:")).map(|(k, s)| (k.clone(), strips(s))).collect();
     let bounds = |v: &[Obb]| v.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), o| (a.min(o.c - o.half.length()), b.max(o.c + o.half.length())));
     let late: Vec<(Vec2, Vec2, Vec<Obb>)> = late.into_iter().filter(|l| !l.1.is_empty()).map(|(_, v)| { let (a, b) = bounds(&v); (a, b, v) }).collect();
     let mut jobs: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut down = 0;
-    for (k, (name, s)) in all.iter_mut().enumerate().filter(|(_, (n, s))| s.plan.facility.is_none() && !n.starts_with("freight:") && !s.plan.buildings.is_empty()) {
+    for (k, (name, s)) in all.iter_mut().enumerate().filter(|(_, (n, s))| s.plan.facility.is_none() && s.network.is_none() && !n.starts_with("freight:") && !s.plan.buildings.is_empty()) {
         let hit = |o: &Obb| late.iter().any(|(a, b, v)| o.c.cmpgt(*a - 40.0).all() && o.c.cmplt(*b + 40.0).all() && v.iter().any(|q| q.overlaps(o)));
         let gone: Vec<usize> = s.plan.buildings.iter().filter(|b| hit(&b.obb)).map(|b| b.id).collect();
-        if gone.is_empty() {
+        // a car park goes whole, with the drive to it
+        let ground = |f: &super::settlement::Feature| super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians());
+        let lots: Vec<Obb> = s.plan.features.iter().filter(|f| f.kind == "parking").map(ground).filter(|o| hit(o)).collect();
+        if gone.is_empty() && lots.is_empty() {
             continue;
         }
         let st = Arc::make_mut(s);
+        st.plan.features.retain(|f| !matches!(f.kind.as_str(), "parking" | "drive") || !lots.iter().any(|o| o.overlaps(&ground(f))));
         let mut patches = std::collections::HashSet::new();
         // (what stood against their walls and before their doors goes with them)
         let round: Vec<Obb> = st.plan.buildings.iter().filter(|b| gone.contains(&b.id)).map(|b| b.lot.unwrap_or(b.obb).grow(0.5)).collect();
         for b in st.plan.buildings.iter().filter(|b| gone.contains(&b.id)) {
             patches.extend(super::yards::patches_of(&b.lot.unwrap_or(b.obb).grow(45.0)));
         }
+        for o in &lots {
+            patches.extend(super::yards::patches_of(&o.grow(45.0)));
+        }
         st.plan.buildings.retain(|b| !gone.contains(&b.id));
         st.plan.housed_households = st.plan.buildings.iter().map(|b| b.households).sum();
-        st.plan.notes.push(format!("{} building(s) made way for a port, airport or works and its roads.", gone.len()));
+        st.plan.notes.push(format!("{} building(s) and {} car park(s) made way for a highway, port, airport or works.", gone.len(), lots.len()));
         down += gone.len();
         let body = body_name(e);
         remove_ids_if(e, &st.entities, |x| {
@@ -1685,6 +1714,7 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
                 None if of("kind").is_some_and(|v| v == "yards") => patches.contains(&super::yards::patch_at(at)),
                 // lamps, trees and benches along what is now a road
                 None if of("road").is_some() || of("feature").is_none() => false,
+                None if of("feature").is_some_and(|v| v == "parking" || v == "drive") => lots.iter().any(|o| o.overlaps(&foot_of(x))),
                 None => x.data.pointer("/kit/p").is_some() && round.iter().any(|o| o.contains(at)) || hit(&foot_of(x)),
             }
         });

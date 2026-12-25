@@ -235,7 +235,7 @@ fn ahead_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
-        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("ahead {i}")).build().expect("look-ahead thread pool")
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("ahead {i}")).start_handler(|_| crate::robust::step_back()).build().expect("look-ahead thread pool")
     })
 }
 
