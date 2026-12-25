@@ -267,9 +267,10 @@ impl Yards<'_, '_> {
         }
         let n = ((x[1] - x[0]) / 1.5).ceil() as usize;
         let row = |z: f32, slab: bool| -> Vec<Vec3> {
+            // (from the far side: the same way round as `strip`, whose other side is not drawn)
             (0..=n)
                 .map(|j| {
-                    let p = lot.to_world(Vec2::new(x[0] + (x[1] - x[0]) * j as f32 / n as f32, z));
+                    let p = lot.to_world(Vec2::new(x[1] - (x[1] - x[0]) * j as f32 / n as f32, z));
                     let y = self.y(p) + lift + 0.01;
                     // (never a high step, should the street rise away from the plot)
                     Vec3::new(p.x, if slab { self.slab_at(p).map_or(y, |s| s.clamp(y, y + 0.6) + 0.005) } else { y }, p.y)
