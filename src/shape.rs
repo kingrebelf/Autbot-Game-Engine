@@ -1238,12 +1238,12 @@ mod tests {
     }
 
     const GOLDEN: &[(&str, u64)] = &[
-        ("earthlike", 0x766f350610e7cdbd), // (changed when high faces kept their ribs and clefts: alpine3; when the rivers became carved channels: op river; with the mountain types: alpine ranges and crags; when rivers began to rise in the ranges: belt_source; with waterfalls and tributaries; with the broken crests; and with the river deltas' fans and their frayed sides; and with the gully networks; and with the wider sea fans)
+        ("earthlike", 0x5ec863e4247e36f2), // (changed when high faces kept their ribs and clefts: alpine3; when the rivers became carved channels: op river; with the mountain types: alpine ranges and crags; when rivers began to rise in the ranges: belt_source; with waterfalls and tributaries; with the broken crests; and with the river deltas' fans and their frayed sides; and with the gully networks; and with the wider sea fans; and with the horns and the canyon walls' buttresses)
         ("moon", 0x3a175923346f96a8),
         ("desert", 0x6c542fa5d1227c94),
         ("archipelago", 0x41ce79c4af072c33),
         ("ice", 0x3ba96c310985d4c8),
-        ("biomes", 0xcdb3d521c8802f2f), // (changed when high faces kept their ribs and clefts: alpine3; when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests; and with the river deltas' fans; and with the ergs; and with the gully networks; and with the wider sea fans and the linear dunes' slip faces; and with the star dunes' arms and the bigger lake fans)
+        ("biomes", 0x65f7d40a674bd172), // (changed when high faces kept their ribs and clefts: alpine3; when the hot desert got its dunes: field_extra; with the carved rivers; with the mountain types; with belt_source; when flatness 1 stopped lowering the hills where the level-country noise passes 1.02; with waterfalls and tributaries; and with the broken crests; and with the river deltas' fans; and with the ergs; and with the gully networks; and with the wider sea fans and the linear dunes' slip faces; and with the star dunes' arms and the bigger lake fans; and with the horns and the canyon walls' buttresses)
     ];
 
     #[test]

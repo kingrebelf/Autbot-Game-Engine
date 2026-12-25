@@ -561,7 +561,9 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     if (k > 1.0) { hist = centre + dv / k; }
     let h = from_ycocg(hist);
     // upscaling: a sample that fell squarely on this pixel counts for more than one that fell between pixels
-    let blend = max(select(mix(0.08, 0.04, calm), 0.02 + 0.2 * conf, up), fresh);
+    // (a history that has just begun: all its frames count alike)
+    let young = max(G.light.w - 1.0, 0.0) * select(1.0, conf, up);
+    let blend = max(max(select(mix(0.08, 0.04, calm), 0.02 + 0.2 * conf, up), fresh), young);
     let wc = blend / (1.0 + luma(cur));
     let wh = (1.0 - blend) / (1.0 + luma(h));
     return vec4f(max(finite3((cur * wc + h * wh) / (wc + wh)), vec3f(0.0)), 1.0);
@@ -952,7 +954,10 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     let fd = depth_at(vec2i(i.uv * vec2f(textureDimensions(t_depth))));
     var far = 1.0;
     if (fd > 0.0) { far = smoothstep(40.0, 400.0, length(rel_at(i.uv, fd))); }
-    let lift = dk * mix(0.3, 1.0, far);
+    // (in a lit town the glow over it and the glare of its lamps reach into the shade as well: a tree or a car away from
+    // the lamps is a dim shape, not a hole in the picture)
+    let town = sqrt(clamp(G.swell2.z, 0.0, 1.0));
+    let lift = dk * mix(mix(0.3, 0.8, town), 1.0, far);
     if (ct > 1.0) {
         // more contrast as a smooth S-curve: shadows deepen and highlights roll off without
         // clipping either end (a straight line through mid grey crushes both)
