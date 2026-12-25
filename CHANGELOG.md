@@ -70,6 +70,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - People who stand still no longer hover over a pavement or sink into it when the street under them is drawn after they
   came, and nobody holds an arm out at nothing any more when they do odd jobs in front of a house.
 
+### Meadows and crowns a step closer
+- Wild grass grows in glades again. None did within 75 m of the place where the start world begins, only a green lawn.
+- Blades of grass close by are half as wide, bend smoothly, and have a keel, ribs, brown flecks and withered tips.
+- Crowns of broadleaf trees are made of tufts of leaves with sky between them. From twenty metres on they used to be
+  stacks of flat ovals.
+
 ### Crowds and traffic cost less
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
   more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
