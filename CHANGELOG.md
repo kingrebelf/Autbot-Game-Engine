@@ -9,6 +9,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
+### Night light in towns
+- City lights on water reach most of the way to the viewer and break up on the near waves; the near water is no longer
+  black.
+- Lamps and headlamps lie sharp in puddles, and the dips of rough wet asphalt cut their gleam into short bars.
+- Trees and dark cars away from the lamps are dim shapes under a town's glow instead of black cut-outs.
+- Small towns and suburbs have more of that glow.
+
 ### Skylines by night from far off
 - Towers kilometres away keep lit and dark blocks of rooms. Past 1.5 km their windows ran together into one pale glow,
   so a skyline looked lit by day.
