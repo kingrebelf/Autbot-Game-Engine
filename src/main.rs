@@ -120,6 +120,7 @@ mod rumble;
 mod gameplay;
 mod gameplay_api;
 mod rigid;
+mod held;
 mod robust;
 mod buoyancy;
 mod coupling;
@@ -873,6 +874,7 @@ fn bench_path(e: &mut Engine, o: &Opts) -> Result<(), String> {
     let (mut pending_max, mut pending_sum, mut uploads) = (0usize, 0usize, 0u64);
     let mut ground_baked = 0u64;
     let mut notes: Vec<String> = vec![];
+    let mut held: Vec<held::Held> = vec![];
     for i in 0..o.frames {
         let t = i as f32 / 60.0;
         let mut x = start.x as f32 + t * speed;
@@ -898,12 +900,14 @@ fn bench_path(e: &mut Engine, o: &Opts) -> Result<(), String> {
         }
         e.place_camera(x, z, height, yaw, pitch);
         e.renderer.perf.tag = i as u32;
+        let meter = held::Meter::now();
         let f0 = Instant::now();
         if dig && i % 90 == 45 {
             e.add_stamp(serde_json::from_value(serde_json::json!({"x": x + 12.0, "z": z, "radius": 2.5, "height": -1.0, "kind": 1.0, "falloff": 1.5})).map_err(|e| e.to_string())?);
         }
         e.update(1.0 / 60.0);
         e.render_to(&view, w, h);
+        held.push(meter.since());
         let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
         times.push(f0.elapsed().as_secs_f32() * 1000.0);
         // (a fly-down keeps --dump frames spread evenly over the whole descent)
@@ -1011,12 +1015,18 @@ fn bench_path(e: &mut Engine, o: &Opts) -> Result<(), String> {
     }
     // AUTBOT_BENCH_CSV=<file>: every timer of every frame, to look for patterns
     if let Ok(path) = std::env::var("AUTBOT_BENCH_CSV") {
-        std::fs::write(&path, e.renderer.perf.csv(o.frames as u32)).map_err(|e| format!("cannot write {path}: {e}"))?;
+        let table = e.renderer.perf.csv(o.frames as u32);
+        let mut lines = table.lines();
+        let mut out = format!("{},{}\n", lines.next().unwrap_or("frame"), held::Held::COLUMNS);
+        for (line, h) in lines.zip(&held) {
+            out += &format!("{line},{}\n", h.cells());
+        }
+        std::fs::write(&path, out).map_err(|e| format!("cannot write {path}: {e}"))?;
     }
     // where the stutter comes from: what the slowest frames spent more on than a usual one
     for (i, ms) in slowest {
         let parts: Vec<String> = e.renderer.perf.slow_parts(i as u32).iter().filter(|p| p.1 - p.2 > 1.0).take(6).map(|(k, a, m)| format!("{k} {a:.1} (usually {m:.1})")).collect();
-        println!("  slow frame {i}: {ms:.1} ms: {} ({})", parts.join(" | "), notes[i]);
+        println!("  slow frame {i}: {ms:.1} ms: {} ({}; {})", parts.join(" | "), held[i].words(), notes[i]);
     }
     Ok(())
 }
