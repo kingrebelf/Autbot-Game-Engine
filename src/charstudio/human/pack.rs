@@ -310,6 +310,9 @@ pub fn texture(name: &str) -> Option<image::RgbaImage> {
     if base.starts_with("skin_") && !base.ends_with("_n") {
         return skin(p, base, &args);
     }
+    if base.starts_with("skin_") {
+        return skin_relief(p, base);
+    }
     if base == "strands" {
         return Some(super::strands::atlas());
     }
@@ -337,21 +340,53 @@ pub fn texture(name: &str) -> Option<image::RgbaImage> {
     p.jpeg(base).map(|i| i.to_rgba8())
 }
 
+/// A small mask read between its texels, for a picture `size` across.
+fn mask_at(m: &image::GrayImage, size: u32, x: u32, y: u32) -> f32 {
+    let k = m.width() as f32 / size as f32;
+    let (fx, fy) = (((x as f32 + 0.5) * k - 0.5).max(0.0), ((y as f32 + 0.5) * k - 0.5).max(0.0));
+    let (x0, y0) = (fx as u32, fy as u32);
+    let (x1, y1) = ((x0 + 1).min(m.width() - 1), (y0 + 1).min(m.height() - 1));
+    let (tx, ty) = (fx.fract(), fy.fract());
+    let g = |x, y| m.get_pixel(x, y).0[0] as f32 / 255.0;
+    (g(x0, y0) * (1.0 - tx) + g(x1, y0) * tx) * (1.0 - ty) + (g(x0, y1) * (1.0 - tx) + g(x1, y1) * tx) * ty
+}
+
+/// The photographs' relief. It was read off their lightness, so it holds folds and lines, but also every mottle and the
+/// stubble of shaved heads as bumps: it is halved on the face (skin_close adds the pores) and taken off the scalp.
+fn skin_relief(p: &Pack, base: &str) -> Option<image::RgbaImage> {
+    let mut im = p.jpeg(base)?.to_rgba8();
+    let m = p.jpeg("scalp")?.to_luma8();
+    let size = im.width();
+    for (x, y, c) in im.enumerate_pixels_mut() {
+        let k = 0.5 * (1.0 - 0.94 * mask_at(&m, size, x, y));
+        for i in 0..2 {
+            c.0[i] = (127.5 + (c.0[i] as f32 - 127.5) * k).round() as u8;
+        }
+    }
+    Some(im)
+}
+
 /// A skin with its painted scalp taken off (bald) and freckles put on.
 fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
     let mut im = p.jpeg(base)?.to_rgba8();
     let size = im.width();
-    let at = |m: &image::GrayImage, x: u32, y: u32| -> f32 {
-        // (a small mask, read between its texels)
-        let k = m.width() as f32 / size as f32;
-        let (fx, fy) = (((x as f32 + 0.5) * k - 0.5).max(0.0), ((y as f32 + 0.5) * k - 0.5).max(0.0));
-        let (x0, y0) = (fx as u32, fy as u32);
-        let (x1, y1) = ((x0 + 1).min(m.width() - 1), (y0 + 1).min(m.height() - 1));
-        let (tx, ty) = (fx.fract(), fy.fract());
-        let g = |x, y| m.get_pixel(x, y).0[0] as f32 / 255.0;
-        (g(x0, y0) * (1.0 - tx) + g(x1, y0) * tx) * (1.0 - ty) + (g(x0, y1) * (1.0 - tx) + g(x1, y1) * tx) * ty
-    };
+    let at = |m: &image::GrayImage, x: u32, y: u32| mask_at(m, size, x, y);
     let fore = p.skin_mean(base).2;
+    // the photographed people were flushed in patches, the old ones most: their colour is drawn towards the face's
+    // own, keeping how light each place is (but for the lips)
+    let calm = if base.starts_with("skin_old") { 0.65 } else if base.starts_with("skin_middleage") { 0.5 } else { 0.35 };
+    let zones = image::load_from_memory_with_format(SKIN_MAP_FILES[0], image::ImageFormat::Png).ok()?.to_rgba8();
+    let lips = image::GrayImage::from_fn(zones.width(), zones.height(), |x, y| image::Luma([zones.get_pixel(x, y).0[1]]));
+    let light = |c: [f32; 3]| 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];
+    let lf = light(fore).max(1e-3);
+    for (x, y, c) in im.enumerate_pixels_mut() {
+        let k = calm * (1.0 - at(&lips, x, y));
+        let v = [0, 1, 2].map(|i| dec(c.0[i]));
+        let l = light(v) / lf;
+        for i in 0..3 {
+            c.0[i] = enc(v[i] + (fore[i] * l - v[i]) * k);
+        }
+    }
     for a in args {
         if *a == "bald" {
             let m = p.jpeg("scalp")?.to_luma8();

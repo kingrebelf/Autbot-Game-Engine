@@ -230,7 +230,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-40";
+pub const GENERATOR_VERSION: &str = "charstudio-41h";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -275,7 +275,7 @@ pub fn skin_look(r: &profile::Resolved) -> (String, String, [f32; 3]) {
     let sex = if r.sex >= 0.5 { "male" } else { "female" };
     let mut tex = format!("skin_{age}_{race}_{sex}");
     let mean = pack::pack().skin_mean(&tex).1;
-    let want = albedo(r.melanin, r.redness);
+    let want = albedo(r.melanin, blood(r));
     let tint = [0, 1, 2].map(|i| (want[i] / mean[i]).clamp(0.0, 1.0));
     // (without the hair MakeHuman's skins have painted on the scalp: it is another person's colour and hairline)
     tex += "|bald";
@@ -283,6 +283,11 @@ pub fn skin_look(r: &profile::Resolved) -> (String, String, [f32; 3]) {
         tex += &format!("|f{:.1}", r.freckles);
     }
     (tex, format!("skin_{age}_{sex}_n"), tint)
+}
+
+/// How red a person's blood shows: old skin is paler than its owner's was, with less blood under it.
+fn blood(r: &profile::Resolved) -> f32 {
+    r.redness * (1.0 - 0.5 * rig::sstep(40.0, 78.0, r.age))
 }
 
 /// What the renderer adds to the photographed skin close up (entity.wgsl `skin_close`), each 0..1: how dark it is, how
@@ -300,7 +305,7 @@ pub fn skin_traits(r: &profile::Resolved) -> serde_json::Value {
     // (teenagers' skin is the oiliest, children's and old people's dry)
     let oil = (0.35 + 0.4 * rng.f() + 0.2 * rig::sstep(11.0, 16.0, r.age) * (1.0 - rig::sstep(20.0, 30.0, r.age)) - 0.25 * old) * (0.5 + 0.5 * rig::sstep(8.0, 15.0, r.age));
     let v = |x: f32| (x.clamp(0.0, 1.0) * 1000.0).round() / 1000.0;
-    serde_json::json!({"melanin": v(r.melanin), "age": v(old), "weathering": v(r.weathering), "redness": v(r.redness), "beard": v(beard), "oil": v(oil), "own": v(rng.f())})
+    serde_json::json!({"melanin": v(r.melanin), "age": v(old), "weathering": v(r.weathering), "redness": v(blood(r)), "beard": v(beard), "oil": v(oil), "own": v(rng.f())})
 }
 
 /// Make a character from a resolved profile (on the generator's pool).

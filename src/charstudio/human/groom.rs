@@ -65,7 +65,7 @@ fn is_ear(q: Vec3) -> bool {
 }
 
 impl Around {
-    fn new(ward: &Wardrobe, worn: &[Piece], hat: bool) -> Around {
+    fn new(ward: &Wardrobe, worn: &[Piece], hat: bool, over: bool) -> Around {
         let p = pack();
         let b = ward.body;
         let mut raw: Vec<Point> = vec![];
@@ -135,7 +135,8 @@ impl Around {
             let of = || (0..p.base.len()).filter(|&i| !p.ring[i].is_empty() && is_ear(p.base[i]) && p.base[i].x * s > 0.0);
             let (lo, hi) = of().fold((Vec3::MAX, Vec3::MIN), |a, i| (a.0.min(b.v[i]), a.1.max(b.v[i])));
             // (hair presses them to the head)
-            ((lo + hi) * 0.5 - Vec3::X * (s * 0.20 * (hi.x - lo.x)), (hi - lo) * Vec3::new(0.24, 0.5, 0.5))
+            let (inward, wide) = if over { (0.10, 0.42) } else { (0.20, 0.24) };
+            ((lo + hi) * 0.5 - Vec3::X * (s * inward * (hi.x - lo.x)), (hi - lo) * Vec3::new(wide, 0.5, 0.5))
         });
         Around { lo, dim, start: count, pts, ears }
     }
@@ -200,7 +201,7 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     // over the forehead, up into the temples and down the sideburn
     let peak = 0.05 * line[0] * (1.0 - sstep(0.0, 0.16, x));
     let ragged = 0.018 * (q.x * 23.0 + line[1] * 9.0).sin() + 0.012 * (q.x * 51.0 + line[2] * 20.0).sin();
-    let front = 7.92 - peak + ragged + 0.05 * line[1] + 0.09 * sstep(0.12, 0.42, x) - 0.62 * sstep(0.47, 0.72, x);
+    let front = 7.87 - peak + ragged + 0.05 * line[1] + 0.09 * sstep(0.12, 0.42, x) - 0.62 * sstep(0.47, 0.72, x);
     // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it)
     let gone = back * (0.10 + 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x)));
     let nape = 6.70 + 0.10 * (1.0 - sstep(0.0, 0.30, x)) * (0.4 + line[2]) + 0.012 * (q.x * 31.0).sin();
@@ -592,20 +593,20 @@ impl Head<'_> {
         // (shorter all round the edges, longer on the top)
         let nape = sstep(7.5, 6.8, q.y) * sstep(0.35, 0.0, q.z);
         let base = Comb { len: 0.05, cut: f32::MIN, lift: 0.3, high: 2.0 * mm, hold: 0.05, stiff: 0.6, hug: 0.5, curl: 0.0, pitch: 0.05, clump: 0.5 };
-        let long_cut = |y: f32| Comb { len: 0.75, cut: y, lift: 0.06 + 0.12 * layer, high: (2.0 + 13.0 * layer * m.full) * mm, hold: 0.055, stiff: 0.72, hug: 0.30, curl: 0.0, pitch: 0.12, clump: 0.34 - 0.16 * m.wave };
+        let long_cut = |y: f32| Comb { len: 0.75, cut: y, lift: 0.06 + 0.12 * layer, high: (2.0 + 13.0 * layer * m.full) * mm, hold: 0.055, stiff: 0.72, hug: 0.30, curl: 0.0, pitch: 0.12, clump: 0.18 - 0.08 * m.wave };
         let mut c = match self.style {
             "afro" => Comb { len: (2.5 + 7.0 * sstep(7.2, 7.8, q.y)) * mm, lift: 0.45, high: 0.4 * mm, hug: 0.0, stiff: 0.9, clump: 0.0, ..base },
             "buzz" => Comb { len: (2.0 + 2.6 * m.long + 1.2 * u) * mm, lift: 0.34, high: 0.4 * mm, hug: 0.0, stiff: 0.9, clump: 0.0, ..base },
             "fade" => {
                 let sides = 3.0 + 9.0 * sstep(7.2, 7.8, q.y);
                 let up = if m.way == 2 { 0.75 } else { 0.5 };
-                Comb { len: (sides + (26.0 + 16.0 * m.long * (0.8 + 0.4 * u)) * top * old) * mm, lift: 0.35 + (up - 0.35) * top, high: (0.5 + 9.0 * layer * top * m.full) * mm, hug: 0.35 * top, stiff: 0.8, clump: 0.6 * top, ..base }
+                Comb { len: (sides + (26.0 + 16.0 * m.long * (0.8 + 0.4 * u)) * top * old) * mm, lift: 0.35 + (up - 0.35) * top, high: (0.5 + 9.0 * layer * top * m.full) * mm, hug: 0.35 * top, stiff: 0.8, clump: 0.25 * top, ..base }
             }
             "short" if self.man => {
                 // (tapered: a few millimetres at the nape and round the ears, longer upwards)
                 let low = sstep(6.9, 7.7, q.y);
                 let sides = 9.0 + 18.0 * low - 3.0 * nape;
-                Comb { len: (sides + (22.0 + 15.0 * m.long * (0.7 + 0.6 * u)) * top * old) * m.long * mm, lift: 0.16 + 0.36 * top, high: (0.6 + (0.6 + 2.6 * low + 8.0 * top) * layer * m.full) * mm, hug: 0.6 - 0.15 * top, stiff: 0.72, clump: 0.22 + 0.26 * top, ..base }
+                Comb { len: (sides + (22.0 + 15.0 * m.long * (0.7 + 0.6 * u)) * top * old) * m.long * mm, lift: 0.16 + 0.36 * top, high: (0.6 + (0.6 + 2.6 * low + 8.0 * top) * layer * m.full) * mm, hug: 0.6 - 0.15 * top, stiff: 0.72, clump: 0.10 + 0.12 * top, ..base }
             }
             "short" => {
                 let sides = 30.0 + 22.0 * sstep(7.0, 7.8, q.y) - 6.0 * nape;
@@ -789,7 +790,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     let c = b.at("head");
     let crown = b.marks.crown_y;
     let h = Head {
-        around: Around::new(ward, worn, hat),
+        around: Around::new(ward, worn, hat, matches!(style, "long" | "bob" | "curly")),
         me,
         style,
         faded: r.hair_style == "fade",
@@ -829,10 +830,11 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
         }
         _ => {
             locks(&h, &mut sink, &mut rng, &d, &ink);
-            if d.n > 0.5 && matches!(style, "long" | "bob") {
-                wisps(&h, &mut sink, &mut rng, &d, &ink, 150.0);
-            }
         }
+    }
+    // (where the hairline shows, it is fine short hairs with the skin between them)
+    if d.n > 0.5 && !matches!(style, "ponytail" | "bun") {
+        wisps(&h, &mut sink, &mut rng, &d, &ink, 260.0);
     }
     let mut p = sink.p;
     if let Some(rim) = &h.rim {
@@ -867,6 +869,10 @@ fn place(b: &super::body::Body, q: Vec3) -> Vec3 {
 pub fn pigment(c: [f32; 3], age: f32) -> ([f32; 3], f32) {
     let natural = c[0] >= c[1] && c[1] >= c[2];
     let c = if natural { [c[0] * 0.78, c[1].max(c[0] * 0.36) * 0.80, c[2].max(c[1].max(c[0] * 0.36) * 0.42) * 0.82] } else { c };
+    // (red hair is a brown with little brown in it, not orange)
+    let red = if natural { 0.42 * sstep(0.55, 0.85, 1.0 - c[2] / c[0].max(1e-3)) * sstep(0.08, 0.20, c[0]) } else { 0.0 };
+    let l0 = 0.35 * c[0] + 0.55 * c[1] + 0.10 * c[2];
+    let c = [0, 1, 2].map(|i| (c[i] + ([1.25, 0.92, 0.70][i] * l0 - c[i]) * red) * (1.0 - 0.25 * red));
     let l = (c[0] + c[1] + c[2]) / 3.0;
     // (no colour in it: grey, white or black)
     let pale = 1.0 - (c[0] - c[2]) / c[0].max(1e-3);
@@ -913,8 +919,9 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, coarse: bool) {
     let tg = tag(0.36, ink.share(Vec3::new(0.0, 8.4, 0.0), 0.5), 0.5);
     // a vertex of the cap, `u` across the tile
     let put = |sink: &mut Sink, x: Vec3, n: Vec3, q: Vec3, w: ([u16; 3], [f32; 3]), u: f32| {
-        // (hair is fine and sparse for the first centimetre behind the hairline)
-        let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { 2.0 } else { 1.3 });
+        // (hair is fine and sparse for the first centimetre behind the hairline, and cropped hair shows skin everywhere)
+        let most = if h.style == "buzz" { 0.80 } else { 1.0 };
+        let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { 2.4 } else { 1.4 }) * most;
         if parted {
             // the scalp shows a little along the parting
             cover *= 1.0 - 0.22 * sstep(0.035, 0.008, (q.x - h.me.part).abs()) * sstep(0.0, 0.3, q.z);
@@ -979,14 +986,16 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         let len = c.len * (0.7 + 0.3 * r.grow);
         let line = h.grow(r, &Comb { len: len * 1.35 + 0.0025 * h.k, ..c }, bend);
         let line = even(&line, if d.n < 0.5 { 2 } else { 3 });
-        let face = line.iter().map(|p| h.out_of(*p).0).collect();
+        let face: Vec<Vec3> = line.iter().map(|p| h.out_of(*p).0).collect();
+        let lit = line.iter().zip(&face).map(|(p, n)| h.outward(*p, *n)).collect();
         let w = 0.0085 * h.k * if d.n < 0.5 { 2.2 } else { d.wide.sqrt() } * (0.8 + 0.5 * u);
         let coil = h.me.coil > 0.5;
         let rib = Ribbon {
             line,
             face,
-            lit: vec![],
-            shard: 1.0,
+            // (a patch lit by its own lean is a tile: they are parts of one short nap)
+            lit,
+            shard: 0.3,
             wide: [w, w, w * 0.9],
             tile: if coil { strands::coarse() } else { strands::crop((u2 * 3.0) as usize + (r.grow < 0.7) as usize) },
             tag: tag(if fade { 0.37 } else { 0.42 } + 0.20 * u, ink.share(r.q, u2), u),
@@ -1007,7 +1016,7 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32
     for r in roots(h.ward, (n * d.n) as usize, rng, |q| q.y > 6.5, edge) {
         let u = [rng.f(), rng.f(), rng.f()];
         let bend = Vec3::new(rng.normal(0.25), rng.normal(0.15), rng.normal(0.25));
-        let c = Comb { len: (0.010 + 0.018 * u[0] * u[0]) * h.k, cut: f32::MIN, lift: 0.06 + 0.12 * u[1], high: 0.0012, hold: 0.05, stiff: 0.6, hug: 0.6, curl: 0.0, pitch: 0.05, clump: 0.0 };
+        let c = Comb { len: if matches!(h.style, "buzz" | "afro" | "fade") { 0.004 + 0.003 * u[0] } else { 0.008 + 0.016 * u[0] * u[0] } * h.k, cut: f32::MIN, lift: 0.06 + 0.12 * u[1], high: 0.0012, hold: 0.05, stiff: 0.6, hug: 0.6, curl: 0.0, pitch: 0.05, clump: 0.0 };
         let line = even(&h.grow(&r, &c, bend), 4);
         let face = line.iter().map(|p| h.out_of(*p).0).collect();
         let w = 0.0065 * h.k * d.wide.sqrt();
@@ -1026,8 +1035,8 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     // --- how many, how wide, in what layers
     let lay = |n: usize, lo: f32, hi: f32, wide: f32, kind: u8, occl: [f32; 2], roll: f32| Layer { n, lo, hi, wide, kind, occl, roll };
     let layers: Vec<Layer> = match h.style {
-        "long" => vec![lay(190, 0.0, 0.25, 14.0, 0, [0.30, 0.55], 0.15), lay(310, 0.3, 0.75, 10.0, 0, [0.45, 0.85], 0.35), lay(240, 0.75, 1.0, 8.0, 1, [0.6, 1.0], 0.5), lay(75, 0.8, 1.3, 8.0, 2, [0.7, 1.0], 0.9)],
-        "bob" => vec![lay(210, 0.0, 0.25, 13.0, 0, [0.30, 0.55], 0.15), lay(360, 0.3, 0.75, 10.0, 0, [0.45, 0.85], 0.35), lay(280, 0.75, 1.0, 8.0, 1, [0.6, 1.0], 0.5), lay(90, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.9)],
+        "long" => vec![lay(190, 0.0, 0.25, 19.0, 0, [0.30, 0.55], 0.15), lay(310, 0.3, 0.75, 14.0, 0, [0.45, 0.85], 0.30), lay(240, 0.75, 1.0, 11.0, 1, [0.6, 1.0], 0.5), lay(75, 0.8, 1.3, 8.0, 2, [0.7, 1.0], 0.9)],
+        "bob" => vec![lay(210, 0.0, 0.25, 16.0, 0, [0.30, 0.55], 0.15), lay(360, 0.3, 0.75, 12.0, 0, [0.45, 0.85], 0.35), lay(280, 0.75, 1.0, 8.0, 1, [0.6, 1.0], 0.5), lay(90, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.9)],
         "curly" => vec![lay(190, 0.0, 0.3, 12.0, 3, [0.25, 0.5], 0.4), lay(350, 0.3, 1.0, 9.5, 3, [0.4, 0.95], 0.8), lay(110, 0.8, 1.25, 9.0, 4, [0.6, 1.0], 1.2)],
         "ponytail" | "bun" => vec![lay(330, 0.0, 0.5, 11.0, 0, [0.6, 0.6], 0.1), lay(330, 0.5, 1.0, 8.0, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
         "fade" => vec![lay(420, 0.0, 0.5, 8.0, 0, [0.4, 0.8], 0.4), lay(420, 0.5, 1.0, 7.0, 1, [0.55, 1.0], 0.6), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
@@ -1083,7 +1092,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let (g, x) = (&guides[j.g], &layers[j.l]);
                 let loose = matches!(x.kind, 2 | 4);
                 let c = h.comb(j.r.q, j.layer, 0.6 * g.u + 0.4 * j.u[0]);
-                let bend = g.bend + j.side * if loose { 0.10 } else { 0.02 } * if up { 0.4 } else { 1.0 };
+                let bend = g.bend + j.side * if loose { 0.10 } else if matches!(h.style, "short" | "fade") { 0.07 } else { 0.02 } * if up { 0.4 } else { 1.0 };
                 let raw = if up { h.gathered(&j.r, (0.0018 + 0.0045 * j.layer) * h.k) } else { h.grow(&j.r, &c, bend) };
                 let run: f32 = raw.windows(2).map(|w| (w[1] - w[0]).length()).sum();
                 let seg = if curly { 0.0088 } else if long { 0.031 - 0.005 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
@@ -1156,6 +1165,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let wavy = (long && m.wave > 0.55) || curly;
                 let tile = match x.kind {
                     0 | 3 if j.r.grow < 0.6 => strands::thin(k),
+                    0 | 1 if matches!(h.style, "short" | "fade") && h.man && k % 3 != 0 => strands::crop(k % 3),
                     0 | 3 if wavy => strands::wavy(k),
                     0 | 3 => strands::full(k),
                     1 if wavy && k % 2 == 0 => strands::wavy(k),
@@ -1164,7 +1174,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                     _ => strands::stray(k),
                 };
                 let tone = 0.5 + (g.tone - 0.5) * 0.22 + (j.u[0] - 0.5) * 0.12 + 0.06 * (j.layer - 0.5);
-                (Ribbon { line, face, lit, shard: 0.35, wide: [w * if up { 1.0 } else { 0.8 }, w, w * if up { 0.45 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
+                (Ribbon { line, face, lit, shard: 0.35, wide: [w * if up { 1.0 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.9 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
             })
             .collect()
     };
