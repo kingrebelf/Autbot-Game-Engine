@@ -9,6 +9,9 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 pub(super) const CORNERS: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
 
+/// Printed boxes: cereal, crackers.
+const BOXES: [[f32; 3]; 3] = [[0.66, 0.5, 0.29], [0.4, 0.28, 0.25], [0.44, 0.54, 0.58]];
+
 impl F {
     /// Build one of this file's pieces; false if there is no such thing.
     pub fn fitting(&mut self, item: &str) -> bool {
@@ -57,6 +60,8 @@ impl F {
             "seat_row" => self.seat_row(),
             "stage" => self.stage(),
             "rug" => self.rug(),
+            "radiator" => self.radiator(),
+            "sill_things" => self.sill_things(),
             "plant" => self.plant(),
             "picture" => self.picture(),
             "mirror" => self.mirror(),
@@ -72,72 +77,142 @@ impl F {
 
     fn exam_table(&mut self) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let (pad, white) = (plain([0.2, 0.42, 0.5], 0.5), plain([0.86, 0.87, 0.88], 0.4));
-        self.k.bx([-w + 0.05, 0.0, -d + 0.25], [w - 0.05, h - 0.12, d - 0.2], &white);
-        self.fronts(-w + 0.05, w - 0.05, 0.05, h - 0.14, d - 0.2, 1, 2, true, &white);
-        self.k.soft([-w, h - 0.12, -d + 0.55], [w, h, d], 0.03, &pad);
-        self.k.beam(v3(-w, h + 0.05, -d + 0.31), v3(w, h + 0.05, -d + 0.31), v3(0.0, 1.0, 0.36), 0.6, 0.1, &pad);
-        self.k.bx([-w + 0.12, h, -d + 0.6], [w - 0.12, h + 0.005, d], &plain([0.95, 0.95, 0.93], 0.9));
+        let (pad, white, metal) = (plain([0.33, 0.42, 0.45], 0.5), plain([0.8, 0.8, 0.79], 0.42), self.c.metal);
+        self.k.bx([-w + 0.08, 0.0, -d + 0.28], [w - 0.08, 0.07, d - 0.24], &plain([0.2, 0.2, 0.21], 0.6));
+        self.k.bx([-w + 0.05, 0.07, -d + 0.25], [w - 0.05, h - 0.12, d - 0.2], &white);
+        self.fronts(-w + 0.05, w - 0.05, 0.075, h - 0.125, d - 0.2, 1, 2, true, &white);
+        self.k.bx([-w + 0.02, h - 0.12, -d + 0.02], [w - 0.02, h - 0.095, d - 0.02], &metal);
+        self.k.pad([-w, h - 0.095, -d + 0.555], [w, h, d], 0.03, 0.006, 63, &pad);
+        // the head end, raised on its ratchet
+        let head = self.apart(|f| f.k.pad([-w, -0.095, -0.52], [w, 0.0, 0.0], 0.03, 0.006, 63, &pad));
+        self.k.place_q(&head, v3(0.0, h, -d + 0.55), Quat::from_rotation_x(0.42));
+        self.k.tube(&[v3(0.0, h - 0.1, -d + 0.2), v3(0.0, h + 0.04, -d + 0.25)], 0.012, 8, &metal);
+        // a strip of paper off a roll, creased where the last one lay
+        let seed = self.wob();
+        let vs: Vec<f32> = (0..=10).map(|i| i as f32 / 10.0).collect();
+        self.k.sheet(&[-0.22, -0.1, 0.0, 0.1, 0.22], &vs, true, &plain([0.86, 0.86, 0.84], 0.9), 1.0, |u, v| v3(u, h + 0.004 + 0.003 * super::shapes::ripple(u * 22.0, v * 24.0, seed).abs(), -d + 0.56 + (2.0 * d - 0.56) * v), |u, v| [u, v]);
+        self.k.eased(v3(0.0, 0.17, d - 0.05), [Vec3::X, Vec3::Y, Vec3::Z], v3(w - 0.12, 0.014, 0.13), 0.006, &metal);
     }
 
     // -------------------------------------------------------------- counters
 
     fn counter(&mut self, item: &str) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let (wd, dark, pale, metal, iron, cloth, cloth2) = (self.c.wood, self.c.dark, self.c.pale, self.c.metal, self.c.iron, self.c.cloth, self.c.cloth2);
-        let top = if self.e >= 5 { dressed_stone([0.72, 0.71, 0.69]) } else { dark };
+        let (wd, dark, pale, metal, iron, cloth) = (self.c.wood, self.c.dark, self.c.pale, self.c.metal, self.c.iron, self.c.cloth);
+        let white = plain([0.76, 0.76, 0.74], 0.42);
+        let shop = item == "checkout" && self.e >= 5;
+        let top = if shop { plain([0.6, 0.6, 0.59], 0.35) } else if self.e >= 5 { dressed_stone([0.66, 0.65, 0.63]) } else { wood([0.42, 0.29, 0.19]) };
+        let body = if shop { white } else { wd };
         // customers stand on the +z side, staff behind
-        self.k.bx([-w, 0.0, -d + 0.06], [w, h - 0.04, d - 0.08], &wd);
-        self.k.soft([-w - 0.02, h - 0.045, -d], [w + 0.02, h, d], 0.012, &top);
-        self.k.bx([-w, 0.0, d - 0.08], [w, 0.1, d - 0.04], &dark);
-        let n = (self.w / 0.6).round().max(2.0) as usize;
-        for i in 0..n {
-            let (a, b) = (-w + self.w * i as f32 / n as f32 + 0.05, -w + self.w * (i + 1) as f32 / n as f32 - 0.05);
-            if self.e < 5 || item == "bar_counter" {
-                self.k.bx([a, 0.16, d - 0.08], [b, 0.2, d - 0.06], &dark);
-                self.k.bx([a, h - 0.14, d - 0.08], [b, h - 0.1, d - 0.06], &dark);
-                self.k.bx([a, 0.2, d - 0.08], [a + 0.04, h - 0.14, d - 0.06], &dark);
-                self.k.bx([b - 0.04, 0.2, d - 0.08], [b, h - 0.14, d - 0.06], &dark);
-            } else {
-                for j in 0..5 {
-                    let x = a + (b - a) * j as f32 / 5.0;
-                    self.k.bx([x, 0.12, d - 0.08], [x + 0.03, h - 0.06, d - 0.065], &pale);
-                }
+        self.k.bx([-w + 0.02, 0.0, -d + 0.1], [w - 0.02, 0.09, d - 0.11], &plain([0.13, 0.13, 0.135], 0.6));
+        self.k.bx([-w, 0.09, -d + 0.06], [w, h - 0.034, d - 0.08], &body);
+        self.k.eased(v3(0.0, h - 0.017, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w + 0.012, 0.017, d), 0.005, &top);
+        self.fronts(-w + 0.1, w - 0.1, 0.1, h - 0.04, -d + 0.06, 1, 1, false, &body);
+        if self.e < 5 || item == "bar_counter" {
+            // panelled in stiles and rails, a plinth and a moulding under the top
+            let n = (self.w / 0.62).round().max(2.0) as usize;
+            for i in 0..n {
+                let (a, b) = (-w + self.w * i as f32 / n as f32, -w + self.w * (i + 1) as f32 / n as f32);
+                self.k.moulded(a, b, 0.14, h - 0.07, d - 0.08, &[(0.0, 0.0), (0.0, 0.02), (0.07, 0.02), (0.074, 0.028), (0.084, 0.026), (0.092, 0.006), (0.098, 0.006), (0.14, 0.014)], &wd, &wd);
+            }
+            self.k.bx([-w, 0.0, d - 0.08], [w, 0.14, d - 0.045], &dark);
+            self.k.bx([-w, h - 0.07, d - 0.08], [w, h - 0.034, d - 0.035], &dark);
+            self.k.lath(v3(-w, h - 0.085, d - 0.058), v3(w, h - 0.085, d - 0.058), v3(0.0, 0.7, 0.7), 0.03, 0.018, &dark);
+        } else if shop {
+            self.k.bx([-w, 0.42, d - 0.08], [w, 0.52, d - 0.066], &plain([0.33, 0.4, 0.42], 0.45));
+            self.k.bx([-w, 0.09, d - 0.08], [w, 0.2, d - 0.072], &metal);
+        } else {
+            // slats
+            let n = (self.w / 0.062).round() as usize;
+            for i in 0..n {
+                let x = -w + self.w * (i as f32 + 0.5) / n as f32;
+                self.k.bx([x - 0.019, 0.09, d - 0.08], [x + 0.019, h - 0.034, d - 0.058], &pale);
             }
         }
         match item {
             "bar_counter" => {
-                self.k.tube(&[v3(-w, 0.2, d + 0.04), v3(w, 0.2, d + 0.04)], 0.02, 6, &metal);
+                self.k.tube(&[v3(-w, 0.2, d + 0.05), v3(w, 0.2, d + 0.05)], 0.019, 12, &metal);
+                for i in 0..(self.w / 1.0) as usize + 1 {
+                    let x = (-w + 0.08 + i as f32).min(w - 0.08);
+                    self.k.tube(&[v3(x, 0.2, d - 0.05), v3(x, 0.2, d + 0.05)], 0.012, 8, &metal);
+                }
+                // pumps on a drip tray
+                self.k.bx([-0.36, h, -0.06], [0.36, h + 0.012, 0.1], &metal);
                 for i in 0..3 {
                     let x = -0.24 + i as f32 * 0.24;
-                    self.k.bx([x - 0.03, h, -0.08], [x + 0.03, h + 0.04, 0.02], &metal);
-                    self.k.turned(v3(x, h + 0.04, -0.03), &[(0.012, 0.0), (0.012, 0.16), (0.022, 0.2), (0.024, 0.36), (0.0, 0.38)], 8, [1.0; 2], &if self.e < 3 { dark } else { iron });
+                    self.k.turned(v3(x, h, -0.08), &[(0.034, 0.0), (0.034, 0.02), (0.022, 0.03), (0.02, 0.1), (0.024, 0.11), (0.01, 0.13), (0.011, 0.17), (0.02, 0.21), (0.022, 0.32), (0.012, 0.36), (0.0, 0.365)], 14, [1.0; 2], &if self.e < 3 { dark } else { iron });
+                    self.k.tube(&[v3(x, h + 0.09, -0.07), v3(x, h + 0.1, 0.0), v3(x, h + 0.05, 0.03)], 0.008, 8, &metal);
                 }
-                for i in 0..4 {
-                    self.k.turned(v3(w * 0.5 + i as f32 * 0.1, h, -0.12), &[(0.03, 0.0), (0.04, 0.14), (0.036, 0.14), (0.027, 0.01)], 8, [1.0; 2], &clear_glass());
+                for i in 0..5 {
+                    let x = w * 0.5 + i as f32 * 0.09;
+                    let z = self.r.range([-0.17, -0.12]);
+                    self.tumbler(v3(x, h, z));
                 }
+                self.tumbler(v3(-w * 0.55, h, d - 0.14));
+                self.folded(v3(-w * 0.75, h, -0.12), 0.2, 0.24, 0.16, 2);
                 // stools along the front
                 let k = (self.w / 0.8) as usize;
                 for i in 0..k {
-                    let x = -w + self.w * (i as f32 + 0.5) / k as f32;
-                    self.k.turned(v3(x, 0.7, d + 0.35), &[(0.15, 0.0), (0.17, 0.02), (0.16, 0.07), (0.0, 0.08)], 10, [1.0; 2], &cloth);
+                    let (j, q) = (self.r.range([-0.05, 0.05]), self.r.range([0.0, 0.5]));
+                    let c = v3(-w + self.w * (i as f32 + 0.5) / k as f32 + j, 0.0, d + 0.35);
+                    self.k.turned(c, &[(0.0, 0.69), (0.155, 0.69), (0.165, 0.7), (0.175, 0.725), (0.17, 0.75), (0.13, 0.768), (0.0, 0.774)], 20, [1.0; 2], &cloth);
+                    self.k.turned(c, &[(0.166, 0.694), (0.172, 0.7), (0.166, 0.706)], 20, [1.0; 2], &metal);
+                    let at = |t: f32, y: f32| c + v3(t.cos(), 0.0, t.sin()) * (0.115 + 0.075 * (1.0 - y / 0.7)) + Vec3::Y * y;
+                    let ring: Vec<Vec3> = (0..=12).map(|i| at(q + if i == 12 { 0.0 } else { i as f32 / 12.0 * TAU }, 0.24)).collect();
+                    self.k.tube(&ring, 0.008, 6, &metal);
                     for a in 0..4 {
-                        let t = a as f32 * FRAC_PI_2 + 0.78;
-                        self.k.tube(&[v3(x + t.cos() * 0.18, 0.0, d + 0.35 + t.sin() * 0.18), v3(x + t.cos() * 0.11, 0.71, d + 0.35 + t.sin() * 0.11)], 0.014, 5, &dark);
+                        let t = a as f32 * FRAC_PI_2 + q;
+                        self.k.tube(&[at(t, 0.0), at(t, 0.7)], 0.013, 8, &dark);
                     }
                 }
             }
             "checkout" => {
-                self.k.bx([-w + 0.05, h, -d + 0.18], [w * 0.3, h + 0.012, d - 0.18], &iron);
-                self.till(v3(w * 0.6, h, -0.05));
+                // the belt between its steel sides, a divider and a few things on it
+                self.k.bx([-w + 0.05, h, -d + 0.14], [w * 0.3, h + 0.01, -d + 0.18], &metal);
+                self.k.bx([-w + 0.05, h, d - 0.18], [w * 0.3, h + 0.01, d - 0.14], &metal);
+                self.k.bx([-w + 0.05, h, -d + 0.18], [w * 0.3, h + 0.006, d - 0.18], &plain([0.12, 0.12, 0.125], 0.7));
+                self.k.bx([w * 0.3, h, -d + 0.18], [w * 0.3 + 0.26, h + 0.006, d - 0.18], &metal);
+                self.k.bx([w * 0.3 + 0.04, h + 0.0062, -0.09], [w * 0.3 + 0.22, h + 0.0066, 0.09], &plain([0.08, 0.09, 0.1], 0.2));
+                self.k.eased(v3(-w * 0.3, h + 0.024, 0.0), [v3(0.1, 0.0, 1.0).normalize(), Vec3::Y, v3(1.0, 0.0, -0.1).normalize()], v3(0.2, 0.018, 0.018), 0.006, &plain([0.7, 0.6, 0.36], 0.5));
+                let k = self.apart(|f| f.stock(-0.3, 0.3, 0.0, -0.1, 0.12, 0.3, 1));
+                self.k.place(&k, v3(-w * 0.62, h + 0.006, -0.04), 0.12);
+                self.till(v3(w * 0.72, h, -0.08));
+                // bags on their rack
+                self.k.pad([w * 0.72 - 0.15, h, d - 0.24], [w * 0.72 + 0.12, h + 0.03, d - 0.05], 0.012, 0.006, 59, &plain([0.68, 0.57, 0.43], 0.9));
             }
             "reception_desk" => {
-                self.k.soft([-w, h, d - 0.28], [w, h + 0.14, d - 0.05], 0.012, &wd);
-                self.till(v3(w * 0.4, h - 0.02, -0.15));
+                // a raised ledge to write at, behind it the desk itself
+                self.k.bx([-w, h, d - 0.1], [w, h + 0.12, d - 0.075], &wd);
+                self.k.eased(v3(0.0, h + 0.132, d - 0.15), [Vec3::X, Vec3::Y, Vec3::Z], v3(w + 0.012, 0.013, 0.15), 0.005, &top);
+                if self.e >= 5 && !self.analog {
+                    let x = w * 0.36;
+                    let screen = self.apart(|f| {
+                        f.flat_screen(Vec3::ZERO, 0.0, 0.52);
+                        f.keyboard(v3(-0.03, 0.0, 0.27), -0.27);
+                    });
+                    self.k.place(&screen, v3(x, h, 0.1), PI - 0.15);
+                } else {
+                    self.till(v3(w * 0.4, h, -0.15));
+                }
+                self.telephone(v3(-w * 0.15, h, -0.08), PI + 0.2);
+                self.in_tray(v3(-w * 0.62, h, 0.0), PI);
+                self.open_book(v3(-w * 0.35, h + 0.145, d - 0.15), 0.05);
+                self.pens(v3(-w * 0.35 + 0.28, h + 0.145, d - 0.14));
+                self.vase(v3(w * 0.8, h + 0.145, d - 0.15), 0.24);
             }
             _ => {
-                self.till(v3(w * 0.55, h, -0.02));
-                self.k.bx([-w * 0.8, h, -0.12], [-w * 0.8 + 0.3, h + 0.16, 0.12], &cloth2);
+                self.till(v3(w * 0.55, h, -0.04));
+                self.newspaper(v3(-w * 0.1, h, 0.08), 0.1);
+                // a balance or a card reader, paper to wrap things in, a jar of sweets
+                let paper = plain([0.62, 0.53, 0.41], 0.95);
+                self.k.tube(&[v3(-w * 0.82, h + 0.075, -0.13), v3(-w * 0.82 + 0.5, h + 0.075, -0.13)], 0.045, 14, &paper);
+                for s in [0.0f32, 0.5] {
+                    self.k.bx([-w * 0.82 + s - 0.012, h, -0.17], [-w * 0.82 + s + 0.012, h + 0.13, -0.09], &iron);
+                }
+                self.jars(v3(-w * 0.78, h, 0.14), 3);
+                if self.e >= 5 && !self.analog {
+                    self.mobile(v3(w * 0.3, h, d - 0.16), 0.2);
+                }
             }
         }
     }
@@ -146,19 +221,90 @@ impl F {
     pub fn till(&mut self, at: Vec3) {
         let (m, dark, iron) = (self.c.metal, self.c.dark, self.c.iron);
         if self.e < 3 {
-            self.k.tube(&[at, at + Vec3::Y * 0.36], 0.01, 5, &m);
-            self.k.tube(&[at + v3(-0.2, 0.34, 0.0), at + v3(0.2, 0.34, 0.0)], 0.006, 4, &m);
+            // a balance: turned pillar, beam, pans on three chains
+            let brass = bright([0.66, 0.52, 0.32], 0.35);
+            self.k.turned(at, &[(0.0, 0.001), (0.07, 0.001), (0.072, 0.012), (0.05, 0.022), (0.012, 0.035), (0.01, 0.17), (0.016, 0.19), (0.009, 0.21), (0.008, 0.34), (0.014, 0.352), (0.0, 0.37)], 16, [1.0; 2], &brass);
+            self.k.sweep(&[(at + v3(-0.2, 0.33, 0.0), 0.006, 0.006), (at + v3(0.0, 0.342, 0.0), 0.008, 0.016), (at + v3(0.2, 0.348, 0.0), 0.006, 0.006)], Vec3::Z, &brass);
             for s in [-1.0f32, 1.0] {
-                self.k.turned(at + v3(s * 0.2, 0.1, 0.0), &[(0.02, 0.0), (0.08, 0.02), (0.07, 0.02), (0.0, 0.006)], 9, [1.0; 2], &m);
-                self.k.tube(&[at + v3(s * 0.2, 0.34, 0.0), at + v3(s * 0.2, 0.11, 0.0)], 0.002, 3, &m);
+                let y = 0.1 + 0.018 * s;
+                self.k.turned(at + v3(s * 0.2, y - 0.02, 0.0), &[(0.0, 0.0), (0.05, 0.004), (0.082, 0.022), (0.08, 0.022), (0.048, 0.007), (0.0, 0.003)], 16, [1.0; 2], &brass);
+                for i in 0..3 {
+                    let a = i as f32 * TAU / 3.0;
+                    self.k.cord(&[at + v3(s * 0.2, 0.33 + 0.009 * (s + 1.0), 0.0), at + v3(s * 0.2 + a.cos() * 0.08, y, a.sin() * 0.08)], 0.0014, &brass);
+                }
+            }
+            for i in 0..3 {
+                self.k.turned(at + v3(0.03 + 0.045 * i as f32, 0.0, 0.11), &[(0.016 - 0.003 * i as f32, 0.0), (0.016 - 0.003 * i as f32, 0.026 - 0.004 * i as f32), (0.005, 0.03), (0.007, 0.038), (0.0, 0.042)], 10, [1.0; 2], &brass);
             }
         } else if self.e < 5 {
-            self.k.bx([at.x - 0.2, at.y, at.z - 0.2], [at.x + 0.2, at.y + 0.16, at.z + 0.2], &dark);
-            self.k.soft([at.x - 0.18, at.y + 0.16, at.z - 0.18], [at.x + 0.18, at.y + 0.46, at.z + 0.1], 0.06, &m);
+            // a cash register: drawer, a curved nickel case, four rows of keys, a glass top with its flags, a crank
+            let case = bright([0.6, 0.52, 0.4], 0.4);
+            self.k.bx([at.x - 0.21, at.y, at.z - 0.2], [at.x + 0.21, at.y + 0.11, at.z + 0.2], &dark);
+            self.k.moulded(at.x - 0.18, at.x + 0.18, at.y + 0.02, at.y + 0.095, at.z - 0.2, &[(0.0, -0.001), (0.0, -0.006)], &dark, &dark);
+            let line = [(0.11f32, -0.19f32), (0.17, -0.185), (0.27, -0.1), (0.33, -0.03), (0.42, -0.01), (0.46, 0.02), (0.47, 0.08), (0.45, 0.15), (0.11, 0.18)];
+            let vs: Vec<f32> = (0..line.len()).map(|i| i as f32).collect();
+            let l = |v: f32| { let i = (v as usize).min(line.len() - 2); let k = v - i as f32; (line[i].0 + (line[i + 1].0 - line[i].0) * k, line[i].1 + (line[i + 1].1 - line[i].1) * k) };
+            self.k.sheet(&[-0.18, 0.0, 0.18], &vs, true, &case, 1.0, |u, v| { let (y, z) = l(v); at + v3(u, y, z) }, |u, v| [u, v * 0.08]);
+            for s in [-1.0f32, 1.0] {
+                for i in 0..line.len() - 2 {
+                    let (a, b, c) = (line[0], line[i + 1], line[i + 2]);
+                    self.k.tri_uv([at + v3(s * 0.18, a.0, a.1), at + v3(s * 0.18, b.0, b.1), at + v3(s * 0.18, c.0, c.1)], [[a.1, a.0], [b.1, b.0], [c.1, c.0]], Vec3::X * s, &case);
+                }
+            }
+            for i in 0..8 {
+                for j in 0..3 {
+                    let (y, z) = l(1.1 + 0.33 * j as f32);
+                    let c = at + v3(-0.14 + 0.04 * i as f32, y + 0.022, z - 0.022);
+                    let k = self.apart(|f| f.k.spun(Vec3::ZERO, &[(0.004, -0.03), (0.004, 0.0), (0.011, 0.0), (0.011, 0.004), (0.0, 0.005)], 8, [1.0; 2], &if (i + j) % 5 == 0 { dark } else { f.c.china }));
+                    self.k.place_q(&k, c, Quat::from_rotation_x(-0.7));
+                }
+            }
+            self.k.bx([at.x - 0.15, at.y + 0.35, at.z - 0.034], [at.x + 0.15, at.y + 0.42, at.z - 0.028], &plain([0.12, 0.13, 0.13], 0.2));
+            // the customer's side: a pressed panel, a maker's plate, the flags with the sum behind glass
+            let brass = bright([0.55, 0.44, 0.27], 0.35);
+            let plate = self.apart(|f| {
+                f.k.moulded(-0.165, 0.165, 0.02, 0.27, 0.0, &[(0.0, 0.0), (0.0, 0.004), (0.004, 0.008), (0.012, 0.008), (0.018, 0.003), (0.03, 0.003), (0.034, 0.006), (0.04, 0.006), (0.044, 0.003)], &case, &case);
+                f.k.moulded(-0.06, 0.06, 0.12, 0.17, 0.003, &[(0.0, 0.0), (0.0, 0.002), (0.004, 0.003)], &brass, &brass);
+            });
+            self.k.place_q(&plate, at + v3(0.0, 0.115, 0.1795), Quat::from_rotation_x(-0.088));
+            self.k.bx([at.x - 0.16, at.y + 0.455, at.z + 0.0], [at.x + 0.16, at.y + 0.475, at.z + 0.13], &case);
+            for s in [-1.0f32, 1.0] {
+                self.k.bx([at.x + s * 0.155 - 0.006, at.y + 0.475, at.z + 0.04], [at.x + s * 0.155 + 0.006, at.y + 0.55, at.z + 0.1], &case);
+            }
+            self.k.bx([at.x - 0.165, at.y + 0.55, at.z + 0.03], [at.x + 0.165, at.y + 0.565, at.z + 0.11], &case);
+            for (i, x) in [-0.09f32, -0.03, 0.05].into_iter().enumerate() {
+                self.k.bx([at.x + x - 0.022, at.y + 0.475, at.z + 0.068], [at.x + x + 0.022, at.y + 0.53 - 0.006 * (i % 2) as f32, at.z + 0.071], &plain([0.84, 0.82, 0.75], 0.6));
+            }
+            self.k.tube(&[at + v3(0.18, 0.2, 0.05), at + v3(0.215, 0.2, 0.05), at + v3(0.22, 0.28, 0.0)], 0.007, 8, &m);
+            self.k.tube(&[at + v3(0.22, 0.28, 0.0), at + v3(0.27, 0.285, 0.0)], 0.011, 10, &dark);
         } else {
-            self.k.bx([at.x - 0.17, at.y, at.z - 0.15], [at.x + 0.17, at.y + 0.09, at.z + 0.2], &iron);
-            self.k.bx([at.x - 0.03, at.y + 0.05, at.z], [at.x + 0.03, at.y + 0.2, at.z + 0.04], &iron);
-            self.k.beam(at + v3(-0.16, 0.23, 0.03), at + v3(0.16, 0.23, 0.03), v3(0.0, -0.2, -1.0), 0.22, 0.03, &iron);
+            // a drawer, a screen on a stalk turned to the cashier, a card reader and the receipt printer
+            self.k.bx([at.x - 0.2, at.y, at.z - 0.19], [at.x + 0.2, at.y + 0.095, at.z + 0.19], &iron);
+            self.k.bx([at.x - 0.17, at.y + 0.04, at.z - 0.193], [at.x + 0.17, at.y + 0.043, at.z - 0.19], &m);
+            self.k.tube(&[at + v3(0.0, 0.09, 0.05), at + v3(0.0, 0.2, 0.05)], 0.02, 10, &iron);
+            let screen = self.apart(|f| {
+                f.k.eased(Vec3::ZERO, [Vec3::X, Vec3::Y, Vec3::Z], v3(0.17, 0.115, 0.012), 0.005, &iron);
+                f.k.bx([-0.16, -0.105, 0.012], [0.16, 0.105, 0.0125], &plain([0.62, 0.66, 0.68], 0.25));
+                for i in 0..12 {
+                    let (x, y) = (-0.148 + 0.05 * (i % 4) as f32, -0.095 + 0.055 * (i / 4) as f32);
+                    let c = [[0.4, 0.5, 0.55], [0.66, 0.6, 0.42], [0.48, 0.55, 0.45], [0.6, 0.45, 0.4]][(i * 7 / 3) % 4];
+                    f.k.bx([x, y, 0.0125], [x + 0.044, y + 0.048, 0.0128], &plain(c, 0.3));
+                }
+                f.k.bx([0.06, -0.095, 0.0125], [0.15, 0.095, 0.0128], &plain([0.85, 0.85, 0.84], 0.3));
+            });
+            self.k.place_q(&screen, at + v3(0.0, 0.27, 0.03), Quat::from_rotation_y(PI) * Quat::from_rotation_x(-0.35));
+            self.k.pad([at.x + 0.23, at.y, at.z - 0.1], [at.x + 0.36, at.y + 0.13, at.z + 0.06], 0.02, 0.0, 59, &iron);
+            self.k.bx([at.x + 0.26, at.y + 0.13, at.z - 0.02], [at.x + 0.33, at.y + 0.19, at.z - 0.0195], &plain([0.86, 0.86, 0.84], 0.8));
+            let reader = self.apart(|f| {
+                f.k.eased(Vec3::ZERO, [Vec3::X, Vec3::Y, Vec3::Z], v3(0.037, 0.012, 0.08), 0.008, &plain([0.16, 0.17, 0.18], 0.4));
+                f.k.bx([-0.028, 0.012, -0.065], [0.028, 0.0125, -0.02], &plain([0.55, 0.64, 0.66], 0.25));
+                for i in 0..12 {
+                    let (x, z) = (-0.022 + 0.022 * (i % 3) as f32, -0.002 + 0.016 * (i / 3) as f32);
+                    f.k.bx([x - 0.008, 0.012, z - 0.005], [x + 0.008, 0.0145, z + 0.005], &plain([0.5, 0.5, 0.5], 0.5));
+                }
+            });
+            self.k.place_q(&reader, at + v3(-0.29, 0.05, 0.16), Quat::from_rotation_x(0.5));
+            self.k.tube(&[at + v3(-0.29, 0.0, 0.13), at + v3(-0.29, 0.045, 0.15)], 0.014, 8, &iron);
         }
     }
 
@@ -169,101 +315,195 @@ impl F {
         let unit = match self.e {
             0..=2 => self.c.wood,
             3 | 4 => Mat::new(M_PAINT, [0.72, 0.74, 0.62]),
-            _ => Mat::new(M_PAINT, [[0.9, 0.9, 0.87], [0.3, 0.38, 0.36], [0.24, 0.3, 0.42], [0.78, 0.77, 0.72]][self.tone(4)]),
+            _ => Mat::new(M_PAINT, [[0.82, 0.81, 0.78], [0.33, 0.38, 0.35], [0.27, 0.31, 0.37], [0.66, 0.63, 0.57]][self.tone(4)]),
         };
-        let top = if self.e >= 5 && self.tone(3) > 0 { dressed_stone([0.3, 0.3, 0.31]) } else { wood([0.6, 0.42, 0.25]) };
+        let top = if self.e >= 5 && self.tone(3) > 0 { dressed_stone(if self.tone(2) == 0 { [0.27, 0.27, 0.275] } else { [0.74, 0.73, 0.7] }) } else { wood([0.6, 0.46, 0.31]) };
         (unit, top)
     }
 
     /// A choice of n fixed by this piece's colours (the same for every piece of a set).
-    fn tone(&self, n: usize) -> usize {
+    pub(super) fn tone(&self, n: usize) -> usize {
         let c = self.c.cloth.col;
         ((c.x * 977.0 + c.y * 571.0 + c.z * 331.0) as usize) % n
     }
 
     fn worktop(&mut self, x0: f32, x1: f32, m: &Mat) {
-        let d = self.d * 0.5;
-        self.k.bx([x0, self.h - 0.04, -d], [x1, self.h, d + 0.02], m);
+        self.top_slab([x0, x1, -self.d * 0.5, self.d * 0.5 + 0.02], self.h - 0.036, self.h, None, m);
+    }
+
+    /// A worktop in one piece, its front arris rounded, with an opening let into it.
+    fn top_slab(&mut self, [x0, x1, z0, z1]: [f32; 4], y0: f32, y1: f32, hole: Option<[f32; 4]>, m: &Mat) {
+        let r = 0.006;
+        let flat = |k: &mut Kb, a: f32, b: f32, c: f32, e: f32| k.quad_uv([v3(a, y1, c), v3(b, y1, c), v3(b, y1, e), v3(a, y1, e)], [[a, c], [b, c], [b, e], [a, e]], Vec3::Y, m, [1.0; 4]);
+        let zf = z1 - r;
+        if let Some([a, b, c, e]) = hole {
+            flat(&mut self.k, x0, x1, z0, c);
+            flat(&mut self.k, x0, x1, e, zf);
+            flat(&mut self.k, x0, a, c, e);
+            flat(&mut self.k, b, x1, c, e);
+        } else {
+            flat(&mut self.k, x0, x1, z0, zf);
+        }
+        let line = [(zf, y1), (z1 - r * 0.3, y1 - r * 0.3), (z1, y1 - r), (z1, y0 + 0.002), (z1 - 0.002, y0), (z1 - 0.06, y0)];
+        let run: Vec<f32> = line.iter().scan((zf, y1, 0.0f32), |s, p| { s.2 += (p.0 - s.0).hypot(p.1 - s.1); (s.0, s.1) = *p; Some(s.2) }).collect();
+        let nr = [Vec3::Y, v3(0.0, 0.7, 0.7), Vec3::Z, Vec3::Z, v3(0.0, -0.7, 0.7), -Vec3::Y];
+        let base = self.k.m.vertices.len() as u32;
+        for x in [x0, x1] {
+            for (i, p) in line.iter().enumerate() {
+                self.k.m.vert_ex(v3(x, p.1, p.0), nr[i], m.col, 0.0, [x, zf + run[i]], m.id, if i > 3 { 0.6 } else { 1.0 }, m.layer >> 8, m.layer);
+            }
+        }
+        for i in 0..5 {
+            self.k.m.quad(base + i, base + i + 1, base + i + 7, base + i + 6);
+        }
+        for (x, s) in [(x0, -1.0f32), (x1, 1.0)] {
+            self.k.quad_uv([v3(x, y0, z0), v3(x, y0, z1 - 0.002), v3(x, y1 - 0.002, z1 - 0.002), v3(x, y1, z0)], [[z0, y0], [z1, y0], [z1, y1], [z0, y1]], Vec3::X * s, m, [1.0; 4]);
+        }
+    }
+
+    /// A vessel through rings of (half width, back, front, height, corner radius): up the outside, over the rim and
+    /// down the inside, or any part of that way.
+    pub(super) fn vessel(&mut self, c: Vec3, rings: &[[f32; 5]], m: &Mat) {
+        let ring = |i: usize, u: f32| {
+            let [w, z0, z1, y, r] = rings[i];
+            let r = r.min(w * 0.999).min((z1 - z0) * 0.4995).max(1e-4);
+            let q = (u as usize).min(23);
+            let (k, f) = (q / 6, (q % 6) as f32 + u - q as f32);
+            let [cx, cz] = [[w - r, z1 - r], [-w + r, z1 - r], [-w + r, z0 + r], [w - r, z0 + r]][k];
+            let next = [[-w + r, z1 - r], [-w + r, z0 + r], [w - r, z0 + r], [w - r, z1 - r]][k];
+            let t = k as f32 * FRAC_PI_2 + FRAC_PI_2 * (f / 5.0).min(1.0);
+            let k = (f - 5.0).max(0.0);
+            v3(cx + (next[0] - cx) * k + t.cos() * r, y, cz + (next[1] - cz) * k + t.sin() * r)
+        };
+        // a small last ring closes to a point
+        let shut = rings[rings.len() - 1][0] < 0.05;
+        let us: Vec<f32> = (0..=24).map(|i| i as f32).collect();
+        let vs: Vec<f32> = (0..rings.len()).map(|i| i as f32).collect();
+        let p = |u: f32, v: f32| {
+            let i = (v as usize).min(rings.len() - 2);
+            let b = if shut && i + 2 == rings.len() { let l = rings[i + 1]; v3(0.0, l[3], (l[1] + l[2]) * 0.5) + v3(u.sin(), 0.0, u.cos()) * 1e-4 } else { ring(i + 1, u) };
+            c + ring(i, u).lerp(b, v - i as f32)
+        };
+        self.k.sheet(&us, &vs, true, m, 1.0, p, |u, v| [u * 0.05, v * 0.05]);
     }
 
     fn base_units(&mut self, x0: f32, x1: f32, m: &Mat) {
-        let (d, dark) = (self.d * 0.5, self.c.dark);
-        self.k.bx([x0, 0.0, -d], [x1, 0.1, d - 0.07], &dark);
-        self.k.bx([x0, 0.1, -d], [x1, self.h - 0.04, d - 0.03], m);
+        let d = self.d * 0.5;
+        self.k.bx([x0, 0.0, -d], [x1, 0.1, d - 0.07], &Mat { col: m.col * 0.55, ..*m });
+        self.k.bx([x0, 0.1, -d], [x1, self.h - 0.036, d - 0.04], m);
     }
 
     /// Counter, sink and dishwasher.
     fn kitchen_run(&mut self) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let (metal, china, pale) = (self.c.metal, self.c.china, self.c.pale);
+        let (metal, china) = (self.c.metal, self.c.china);
         if self.e < 3 {
-            // a plank dresser with crocks
+            // a plank dresser with crocks, a board, a jug and bread
             let (wd, dark) = (self.c.wood, self.c.dark);
-            self.k.bx([-w, h - 0.06, -d], [w, h, d], &wd);
+            self.k.eased(v3(0.0, h - 0.03, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w, 0.03, d), 0.01, &wd);
             for x in [-w + 0.06, 0.0, w - 0.06] {
                 self.k.bx([x - 0.05, 0.0, -d + 0.03], [x + 0.05, h - 0.06, d - 0.05], &dark);
             }
             self.k.bx([-w, 0.22, -d], [w, 0.26, d - 0.06], &wd);
-            for i in 0..5 {
-                let x = -w + self.w * (i as f32 + 0.5) / 5.0;
-                let s = self.r.range([0.09, 0.15]);
-                self.pot(v3(x, if i % 2 == 0 { h } else { 0.26 }, 0.0), s, s * 2.0, &plain([0.6, 0.38, 0.26], 0.7));
-            }
+            self.larder(-w + 0.12, -0.08, 0.26, h - 0.36, 0);
+            self.larder(0.08, w - 0.12, 0.26, h - 0.36, 0);
+            let yaw = self.r.range([-0.3, 0.3]);
+            self.board_and_knife(v3(0.1, h, 0.04), yaw);
+            self.half_loaf(v3(0.5, h, 0.0), -yaw);
+            self.jug(v3(-0.35, h, 0.02), yaw, 0.24);
+            self.jars(v3(-w + 0.12, h, -0.08), 3);
+            self.bowl(v3(w - 0.2, h, 0.04), 0.14, &china, true);
             return;
         }
         let (unit, top) = self.kitchen_colours();
-        self.base_units(-w, w, &unit);
-        // cupboards, the sink base in the middle, drawers at the end
+        // cupboards, the sink base in the middle (open above, where the bowl hangs), drawers at the end
         let sink = 0.3;
-        let n = ((w - sink) / 0.5).round().max(1.0) as usize;
-        self.fronts(-w, -sink, 0.11, h - 0.05, d - 0.03, n, 1, false, &unit);
-        self.fronts(-sink, sink, 0.11, h - 0.05, d - 0.03, 2, 1, false, &unit);
-        self.fronts(sink, w, 0.11, h - 0.05, d - 0.03, n.div_ceil(2), 3, true, &unit);
-        // worktop round the bowl
-        let (sx, sz) = (0.26, 0.2);
-        self.worktop(-w, -sx, &top);
-        self.worktop(sx, w, &top);
-        self.k.bx([-sx, h - 0.04, -d], [sx, h, -sz], &top);
-        self.k.bx([-sx, h - 0.04, sz], [sx, h, d + 0.02], &top);
-        let bowl = if self.e >= 5 { metal } else { china };
-        let b = h - 0.17;
-        self.k.bx([-sx, h - 0.045, -sz], [sx, b, sz], &bowl);
-        let t = h + 0.002;
-        for (p, n) in [
-            ([v3(-sx, b, -sz), v3(sx, b, -sz), v3(sx, t, -sz), v3(-sx, t, -sz)], Vec3::Z),
-            ([v3(-sx, b, sz), v3(sx, b, sz), v3(sx, t, sz), v3(-sx, t, sz)], -Vec3::Z),
-            ([v3(-sx, b, -sz), v3(-sx, b, sz), v3(-sx, t, sz), v3(-sx, t, -sz)], Vec3::X),
-            ([v3(sx, b, -sz), v3(sx, b, sz), v3(sx, t, sz), v3(sx, t, -sz)], -Vec3::X),
-        ] {
-            self.k.quad_uv(p, [[0.0; 2]; 4], n, &bowl, [0.6, 0.6, 1.0, 1.0]);
+        self.k.bx([-w, 0.0, -d], [w, 0.1, d - 0.07], &Mat { col: unit.col * 0.55, ..unit });
+        self.k.bx([-sink, 0.1, -d], [sink, h - 0.26, d - 0.042], &unit);
+        for (a, b) in [(-w, -sink), (sink, w)] {
+            self.k.bx([a, 0.1, -d], [b, h - 0.036, d - 0.04], &unit);
         }
-        self.k.tube(&[v3(0.0, h, -sz - 0.05), v3(0.0, h + 0.24, -sz - 0.05), v3(0.0, h + 0.29, -sz), v3(0.0, h + 0.25, -sz + 0.08)], 0.012, 7, &metal);
-        self.k.tube(&[v3(0.03, h + 0.05, -sz - 0.05), v3(0.09, h + 0.08, -sz - 0.05)], 0.008, 5, &metal);
-        // drainer ridges
-        for i in 0..6 {
-            let x = sx + 0.06 + i as f32 * 0.055;
-            self.k.bx([x, h, -0.17], [x + 0.012, h + 0.004, 0.17], &metal);
+        let n = ((w - sink) / 0.5).round().max(1.0) as usize;
+        let (z, y0, y1) = (d - 0.04, 0.104, h - 0.05);
+        self.fronts(-w, -sink, y0, y1, z, n, 1, false, &unit);
+        self.fronts(-sink, sink, y0, y1, z, 2, 1, false, &unit);
+        self.fronts(sink, w, y0, y1, z, n.div_ceil(2), 3, true, &unit);
+        let (sx, z0, z1) = (0.265, -0.19, 0.215);
+        self.top_slab([-w, w, -d, d + 0.02], h - 0.036, h, Some([-sx, sx, z0, z1]), &top);
+        let deep = 0.18;
+        if self.e >= 5 {
+            // a pressed steel bowl let in from above, with its drainer
+            let steel = bright([0.66, 0.67, 0.68], 0.34);
+            self.vessel(v3(0.0, h, 0.0), &[[sx + 0.03, z0 - 0.03, z1 + 0.03, 0.0005, 0.035], [sx + 0.029, z0 - 0.029, z1 + 0.029, 0.003, 0.035], [sx - 0.008, z0 + 0.008, z1 - 0.008, 0.0025, 0.05], [sx - 0.016, z0 + 0.016, z1 - 0.016, -0.012, 0.055], [sx - 0.028, z0 + 0.028, z1 - 0.028, -deep + 0.035, 0.05], [sx - 0.045, z0 + 0.045, z1 - 0.045, -deep + 0.004, 0.04], [0.02, 0.0, 0.03, -deep - 0.004, 0.015]], &steel);
+            self.k.turned(v3(0.0, h - deep, 0.015), &[(0.042, 0.001), (0.036, 0.004), (0.03, 0.001), (0.0, 0.0)], 16, [1.0; 2], &metal);
+            let (a, b) = (sx + 0.028, (sx + 0.44).min(w - 0.03));
+            self.k.bx([a, h, z0 - 0.02], [b, h + 0.0032, z1 + 0.02], &steel);
+            for i in 0..8 {
+                let z = z0 + 0.02 + (z1 - z0 - 0.04) * i as f32 / 7.0;
+                self.k.lath(v3(a + 0.03, h + 0.004, z), v3(b - 0.03, h + 0.0044, z), Vec3::Y, 0.009, 0.0062, &steel);
+            }
+        } else {
+            // a stoneware sink with a thick rolled rim
+            self.vessel(v3(0.0, h, 0.0), &[[sx + 0.012, z0 - 0.012, z1 + 0.012, 0.0, 0.03], [sx + 0.01, z0 - 0.01, z1 + 0.01, 0.012, 0.03], [sx - 0.004, z0 + 0.004, z1 - 0.004, 0.016, 0.035], [sx - 0.02, z0 + 0.02, z1 - 0.02, 0.004, 0.04], [sx - 0.028, z0 + 0.028, z1 - 0.028, -deep + 0.03, 0.045], [sx - 0.05, z0 + 0.05, z1 - 0.05, -deep, 0.04], [0.02, 0.0, 0.03, -deep - 0.004, 0.015]], &china);
+        }
+        // a mixer tap: a swan neck on a round base, a lever at its side
+        let t = v3(0.0, h, z0 - 0.06);
+        if self.e >= 5 {
+            self.k.turned(t, &[(0.027, 0.0), (0.027, 0.006), (0.0225, 0.009), (0.021, 0.075), (0.0125, 0.084)], 16, [1.0; 2], &metal);
+            let mut neck = vec![t + Vec3::Y * 0.08, t + Vec3::Y * 0.25];
+            neck.extend((1..=7).map(|i| { let a = i as f32 / 7.0 * PI * 1.03; t + v3(0.0, 0.25 + a.sin() * 0.085, 0.085 - a.cos() * 0.085) }));
+            let end = neck[neck.len() - 1];
+            neck.push(end - Vec3::Y * 0.05);
+            self.k.tube(&neck, 0.0115, 12, &metal);
+            self.k.tube(&[t + v3(0.018, 0.05, 0.0), t + v3(0.045, 0.052, 0.0), t + v3(0.075, 0.095, 0.005)], 0.0055, 8, &metal);
+        } else {
+            for s in [-0.075f32, 0.075] {
+                self.k.tube(&[t + v3(s, 0.16, -0.05), t + v3(s, 0.16, 0.02), t + v3(s, 0.17, 0.06), t + v3(s, 0.12, 0.075)], 0.012, 10, &metal);
+                self.k.tube(&[t + v3(s, 0.17, 0.01), t + v3(s, 0.205, 0.01)], 0.007, 8, &metal);
+                self.k.tube(&[t + v3(s - 0.032, 0.208, 0.01), t + v3(s + 0.032, 0.208, 0.01)], 0.006, 8, &metal);
+            }
         }
         self.splashback(-w, w);
-        // kettle, board and jars
-        self.k.turned(v3(-w + 0.25, h, -0.05), &[(0.08, 0.0), (0.085, 0.05), (0.06, 0.18), (0.015, 0.2), (0.015, 0.225), (0.0, 0.23)], 10, [1.0; 2], &metal);
-        self.k.beam(v3(w - 0.35, h + 0.005, -d + 0.09), v3(w - 0.35, h + 0.33, -d + 0.035), v3(0.0, 0.15, 1.0), 0.24, 0.018, &pale);
-        for i in 0..3 {
-            let x = -w + 0.45 + i as f32 * 0.13;
-            self.k.turned(v3(x, h, -d + 0.12), &[(0.045, 0.0), (0.05, 0.02), (0.05, 0.12), (0.035, 0.13), (0.035, 0.15), (0.0, 0.155)], 9, [1.0; 2], &china);
+        // what is left standing on it: by the sink, by the wall, where someone was cutting
+        self.sink_things(v3(-sx - 0.09, h, -d + 0.09));
+        if w - sx > 0.75 && self.r.chance(0.8) {
+            self.dish_rack(v3(sx + 0.24, h + 0.004, 0.015));
         }
+        let mut x = -w + 0.17;
+        let yaw = self.r.range([-0.4, 0.4]);
+        self.kettle(v3(x, h, -d + 0.17), 0.6 + yaw);
+        x += 0.26;
+        if self.e >= 5 && x < -sx - 0.42 {
+            self.toaster(v3(x + 0.02, h, -d + 0.15), yaw * 0.3);
+            x += 0.3;
+        }
+        if x < -sx - 0.25 {
+            self.jars(v3(x - 0.04, h, -d + 0.1), if x < -sx - 0.45 { 3 } else { 2 });
+        }
+        if w - sx > 0.75 {
+            self.utensils(v3(w - 0.12, h, -d + 0.13));
+            // a second board and a tray stood against the wall
+            self.k.lath(v3(w - 0.36, h + 0.004, -d + 0.1), v3(w - 0.36, h + 0.34, -d + 0.03), v3(0.0, 0.2, 1.0), 0.24, 0.018, &wood([0.6, 0.44, 0.29]));
+        }
+        self.board_and_knife(v3((-w - sx) * 0.5, h, 0.08), yaw * 0.6);
+        // a towel over the oven-side handle
+        let tw = self.c.linen;
+        self.throw(v3(-sx * 0.55, h - 0.15, z + 0.045), 0.0, 0.016, 0.2, 0.32, 0.22, &tw);
     }
 
+    /// Two courses of glazed tiles in broken bond, each with its eased edge, over the joint colour.
     fn splashback(&mut self, x0: f32, x1: f32) {
         let (z, h) = (-self.d * 0.5, self.h);
-        let m = if self.e >= 5 { plain([0.86, 0.88, 0.87], 0.25) } else { plain([0.85, 0.85, 0.8], 0.3) };
-        self.k.bx([x0, h, z], [x1, h + 0.2, z + 0.004], &plain([0.6, 0.6, 0.58], 0.8));
-        let n = ((x1 - x0) / 0.2).round().max(1.0) as usize;
-        for j in 0..2 {
-            for i in 0..n {
-                let (a, b) = (x0 + (x1 - x0) * i as f32 / n as f32, x0 + (x1 - x0) * (i + 1) as f32 / n as f32);
-                let y = h + j as f32 * 0.1;
-                self.k.bx([a + 0.002, y + 0.002, z], [b - 0.002, y + 0.098, z + 0.01], &m);
+        let c = if self.e >= 5 { [[0.82, 0.82, 0.8], [0.68, 0.72, 0.69], [0.8, 0.77, 0.71]][self.tone(3)] } else { [0.8, 0.78, 0.72] };
+        self.k.bx([x0, h, z], [x1, h + 0.225, z + 0.004], &plain([0.62, 0.61, 0.58], 0.9));
+        for j in 0..3 {
+            let mut a = x0 - if j % 2 == 0 { 0.0 } else { 0.075 };
+            while a < x1 - 0.01 {
+                let (p, q) = (a.max(x0) + 0.001, (a + 0.15).min(x1) - 0.001);
+                let y = h + 0.075 * j as f32;
+                let k = self.r.range([0.965, 1.02]);
+                self.k.moulded(p, q, y + 0.001, y + 0.074, z, &[(0.0, 0.004), (0.0025, 0.009)], &plain(shade(c, k), 0.2), &plain(shade(c, k), 0.2));
+                a += 0.15;
             }
         }
     }
@@ -285,75 +525,176 @@ impl F {
         }
         if self.e == 4 {
             // a cast-iron range: fire box, two ovens, hot plates and a flue
+            let black = plain([0.09, 0.09, 0.095], 0.45);
             self.k.bx([-c, 0.06, -d], [c, h - 0.05, d - 0.04], &iron);
-            self.k.soft([-c - 0.02, h - 0.05, -d], [c + 0.02, h - 0.01, d], 0.012, &iron);
+            self.k.eased(v3(0.0, h - 0.03, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(c + 0.02, 0.02, d), 0.008, &iron);
             self.legs(c * 2.0, self.d - 0.06, 0.07, 0.06, &iron);
-            for (a, b, y0, y1) in [(-c + 0.05, -0.18, 0.14, 0.7), (0.18, c - 0.05, 0.14, 0.7), (-0.13, 0.13, 0.42, 0.7)] {
-                self.k.soft([a, y0, d - 0.05], [b, y1, d - 0.02], 0.012, &plain([0.11, 0.11, 0.115], 0.4));
-                self.k.bx([a + 0.03, y1 - 0.06, d - 0.02], [b - 0.03, y1 - 0.045, d + 0.01], &metal);
+            for (a, b, y0, y1) in [(-c + 0.05, -0.18, 0.14, 0.7), (0.18, c - 0.05, 0.14, 0.7), (-0.13, 0.13, 0.42, 0.7), (-0.13, 0.13, 0.14, 0.38)] {
+                self.k.moulded(a, b, y0, y1, d - 0.04, &[(0.0, 0.0), (0.0, 0.016), (0.004, 0.02), (0.025, 0.02), (0.03, 0.026), (0.036, 0.02), (0.05, 0.014)], &black, &black);
+                self.grip(v3((a + b) * 0.5 - 0.05, y1 - 0.035, d - 0.02), v3((a + b) * 0.5 + 0.05, y1 - 0.035, d - 0.02), Vec3::Z * 0.035, 0.007, &metal);
+                for y in [y0 + 0.06, y1 - 0.06] {
+                    self.k.tube(&[v3(a - 0.004, y - 0.025, d - 0.026), v3(a - 0.004, y + 0.025, d - 0.026)], 0.008, 8, &metal);
+                }
             }
             for x in [-c * 0.55, 0.0, c * 0.55] {
-                self.k.turned(v3(x, h - 0.012, 0.02), &[(0.11, 0.0), (0.11, 0.012), (0.0, 0.014)], 12, [1.0; 2], &plain([0.12, 0.12, 0.12], 0.4));
+                self.k.turned(v3(x, h - 0.011, 0.02), &[(0.112, 0.0), (0.11, 0.008), (0.082, 0.008), (0.08, 0.005), (0.077, 0.008), (0.0, 0.008)], 20, [1.0; 2], &plain([0.13, 0.13, 0.13], 0.4));
             }
-            self.k.tube(&[v3(-c, h * 0.86, d + 0.04), v3(c, h * 0.86, d + 0.04)], 0.012, 6, &metal);
-            self.k.prism(v3(0.0, 0.0, -d + 0.12), 0.08, h, h + 1.35, 10, &iron, false);
-            self.k.turned(v3(c * 0.55, h, 0.02), &[(0.1, 0.0), (0.11, 0.12), (0.1, 0.12), (0.09, 0.02), (0.0, 0.02)], 10, [1.0; 2], &bright([0.72, 0.42, 0.25], 0.3));
+            self.k.tube(&[v3(-c, h - 0.1, d + 0.04), v3(c, h - 0.1, d + 0.04)], 0.011, 10, &metal);
+            for x in [-c + 0.03, c - 0.03] {
+                self.k.tube(&[v3(x, h - 0.1, d - 0.05), v3(x, h - 0.1, d + 0.04)], 0.008, 8, &metal);
+            }
+            self.k.post(v3(0.0, 0.0, -d + 0.12), 0.075, h, h + 1.35, 16, &iron, false);
+            for y in [h + 0.02, h + 0.65] {
+                self.k.turned(v3(0.0, y, -d + 0.12), &[(0.075, 0.0), (0.084, 0.004), (0.084, 0.026), (0.075, 0.03)], 16, [1.0; 2], &iron);
+            }
+            let copper = bright([0.62, 0.42, 0.3], 0.32);
+            self.saucepan(v3(c * 0.55, h - 0.002, 0.02), 0.1, 0.12, 0.5, &copper);
+            self.kettle(v3(-c * 0.55, h - 0.002, 0.0), 0.8);
+            self.throw(v3(c * 0.4, h - 0.09, d + 0.04), 0.0, 0.026, 0.26, 0.34, 0.24, &self.c.linen.clone());
             return;
         }
-        let black = plain([0.05, 0.05, 0.055], 0.24);
-        self.k.bx([-c, 0.08, -d], [c, h - 0.02, d - 0.03], &metal);
-        self.k.bx([-c + 0.004, h - 0.02, -d], [c - 0.004, h + 0.004, d + 0.01], &black);
-        self.k.bx([-c + 0.03, 0.2, d - 0.03], [c - 0.03, h - 0.2, d - 0.008], &black);
-        self.k.tube(&[v3(-c + 0.05, h - 0.17, d + 0.025), v3(c - 0.05, h - 0.17, d + 0.025)], 0.01, 6, &metal);
+        let (black, steel) = (plain([0.05, 0.05, 0.055], 0.2), bright([0.6, 0.61, 0.62], 0.36));
+        self.k.bx([-c, 0.0, -d], [c, 0.09, d - 0.07], &iron);
+        self.k.bx([-c, 0.09, -d], [c, h - 0.006, d - 0.04], &steel);
+        // a drawer, the oven door with its dark window, the panel with the knobs, the hob
+        self.k.moulded(-c + 0.002, c - 0.002, 0.095, 0.205, d - 0.04, &[(0.0, 0.0), (0.0, 0.017), (0.002, 0.02)], &steel, &steel);
+        self.k.moulded(-c + 0.002, c - 0.002, 0.211, h - 0.125, d - 0.04, &[(0.0, 0.0), (0.0, 0.025), (0.002, 0.028), (0.05, 0.028)], &steel, &black);
+        self.k.moulded(-c + 0.09, c - 0.09, 0.29, h - 0.24, d - 0.0125, &[(0.0, 0.0), (0.004, 0.0004)], &black, &plain([0.1, 0.095, 0.09], 0.12));
+        self.grip(v3(-c + 0.05, h - 0.165, d - 0.012), v3(c - 0.05, h - 0.165, d - 0.012), Vec3::Z * 0.045, 0.009, &metal);
+        self.k.moulded(-c + 0.002, c - 0.002, h - 0.119, h - 0.008, d - 0.04, &[(0.0, 0.0), (0.0, 0.028), (0.002, 0.03)], &steel, &steel);
         for i in 0..5 {
-            let x = -c + 0.08 + (c * 2.0 - 0.16) * i as f32 / 4.0;
-            self.k.bx([x - 0.016, h - 0.11, d - 0.03], [x + 0.016, h - 0.078, d + 0.003], &iron);
+            let x = -c + 0.07 + (c * 2.0 - 0.14) * [0.0, 0.2, 0.5, 0.8, 1.0][i];
+            if i == 2 {
+                self.k.bx([x - 0.045, h - 0.088, d - 0.01], [x + 0.045, h - 0.048, d - 0.0094], &black);
+                continue;
+            }
+            self.k.turned_z(v3(x, h - 0.066, d - 0.01), &[(0.024, 0.0), (0.024, 0.003), (0.019, 0.004), (0.0175, 0.022), (0.015, 0.024), (0.0, 0.024)], 16, &iron);
+            let a = self.r.range([-0.2, 0.2]) + if i == 1 { 1.9 } else { 0.0 };
+            self.k.block(v3(x, h - 0.066, d + 0.0145) + v3(a.sin(), a.cos(), 0.0) * 0.009, [v3(a.cos(), -a.sin(), 0.0), v3(a.sin(), a.cos(), 0.0), Vec3::Z], v3(0.0012, 0.007, 0.0006), &plain([0.85, 0.85, 0.84], 0.5));
         }
-        for (x, z, r) in [(-0.14, -0.13, 0.085), (0.14, -0.13, 0.07), (-0.14, 0.13, 0.07), (0.14, 0.13, 0.095)] {
-            self.k.turned(v3(x, h + 0.004, z), &[(r, 0.0), (r - 0.012, 0.003), (r - 0.024, 0.0)], 14, [1.0; 2], &plain([0.2, 0.2, 0.21], 0.3));
+        self.k.eased(v3(0.0, h - 0.001, 0.004), [Vec3::X, Vec3::Y, Vec3::Z], v3(c - 0.001, 0.005, d), 0.002, &black);
+        let rings = [(-0.14f32, -0.13f32, 0.09f32), (0.14, -0.13, 0.072), (-0.14, 0.13, 0.072), (0.14, 0.13, 0.1)];
+        if self.tone(2) == 0 {
+            // gas: burners with their caps under cast grates
+            for (x, z, r) in rings {
+                self.k.turned(v3(x, h + 0.004, z), &[(r * 0.5, 0.0), (r * 0.48, 0.01), (r * 0.36, 0.012), (r * 0.36, 0.018), (0.0, 0.021)], 14, [1.0; 2], &iron);
+                for a in 0..4 {
+                    let q = a as f32 * FRAC_PI_2;
+                    let o = v3(q.cos(), 0.0, q.sin());
+                    self.k.sweep(&[(v3(x, h + 0.004, z) + o * 0.125, 0.009, 0.009), (v3(x, h + 0.03, z) + o * 0.12, 0.009, 0.009), (v3(x, h + 0.032, z) + o * 0.03, 0.008, 0.008)], v3(-o.z, 0.0, o.x), &iron);
+                }
+            }
+        } else {
+            for (x, z, r) in rings {
+                for k in [1.0f32, 0.62] {
+                    self.k.turned(v3(x, h + 0.004, z), &[(r * k, 0.0002), (r * k - 0.0016, 0.0004), (r * k - 0.0032, 0.0002)], 24, [1.0; 2], &plain([0.34, 0.34, 0.35], 0.3));
+                }
+            }
         }
-        // a pan on the back ring
-        self.k.turned(v3(-0.14, h + 0.006, -0.13), &[(0.085, 0.0), (0.095, 0.02), (0.095, 0.12), (0.088, 0.12), (0.085, 0.02), (0.0, 0.02)], 12, [1.0; 2], &metal);
-        self.k.tube(&[v3(-0.14, h + 0.11, -0.05), v3(-0.14, h + 0.13, 0.12)], 0.009, 5, &iron);
+        let y = h + if self.tone(2) == 0 { 0.036 } else { 0.005 };
+        self.saucepan(v3(-0.14, y, -0.13), 0.092, 0.11, 2.2, &bright([0.68, 0.69, 0.7], 0.26));
+        if self.r.chance(0.6) {
+            self.saucepan(v3(0.14, y, 0.12), 0.115, 0.045, 1.3, &plain([0.1, 0.1, 0.105], 0.4));
+        }
         self.splashback(-w, w);
-        // extractor: a tapering steel hood and its flue
-        let mut hood = self.apart(|f| f.k.turned(Vec3::ZERO, &[(0.42, 0.0), (0.42, 0.05), (0.17, 0.22), (0.17, 0.72)], 4, [1.0; 2], &metal));
-        square_up(&mut hood, 1.0, 0.75);
-        self.k.place(&hood, v3(0.0, 1.62, -d + 0.23), 0.0);
-        self.k.bx([-0.28, 1.615, -d + 0.02], [0.28, 1.622, -d + 0.43], &iron);
+        if w > c + 0.2 {
+            // oil, salt and pepper to hand
+            self.bottle(v3(c + 0.08, h, -d + 0.09), 0.032, 0.27, &plain([0.38, 0.36, 0.14], 0.2), [0.8, 0.76, 0.62], [0.2, 0.22, 0.18]);
+            for i in 0..2 {
+                self.k.turned(v3(c + 0.16 + 0.06 * i as f32, h, -d + 0.1), &[(0.022, 0.0), (0.024, 0.01), (0.015, 0.05), (0.019, 0.08), (0.012, 0.09), (0.016, 0.105), (0.0, 0.118)], 12, [1.0; 2], &wood([[0.55, 0.38, 0.24], [0.28, 0.19, 0.13]][i]));
+            }
+            let yaw = self.r.range([-0.3, 0.3]);
+            if self.r.chance(0.5) {
+                self.board_and_knife(v3(-(w + c) * 0.5, h, 0.05), yaw + 1.4);
+            } else {
+                let china = self.c.china;
+                self.bowl(v3(-(w + c) * 0.5, h, -0.02), 0.13, &china, true);
+            }
+        }
+        // extractor: a canopy with its lip, a tapering hood and the flue
+        self.k.bx([-0.3, 1.62, -d], [0.3, 1.672, -d + 0.47], &steel);
+        self.k.bx([-0.285, 1.616, -d + 0.015], [0.285, 1.6205, -d + 0.455], &plain([0.24, 0.24, 0.245], 0.5));
+        for x in [-0.15f32, 0.15] {
+            self.k.bx([x - 0.12, 1.612, -d + 0.05], [x + 0.12, 1.6165, -d + 0.36], &bright([0.5, 0.5, 0.51], 0.5));
+        }
+        let hood = |t: f32| (0.3 + (0.125 - 0.3) * t, -d + 0.47 + (0.25 - 0.47) * t, 1.672 + 0.2 * t);
+        let ((a, z, y), (b, z2, y2)) = (hood(0.0), hood(1.0));
+        self.k.quad_uv([v3(-a, y, z), v3(a, y, z), v3(b, y2, z2), v3(-b, y2, z2)], [[0.0; 2]; 4], v3(0.0, 0.74, 0.67), &steel, [1.0; 4]);
+        for s in [-1.0f32, 1.0] {
+            self.k.quad_uv([v3(s * a, y, -d), v3(s * a, y, z), v3(s * b, y2, z2), v3(s * b, y2, -d)], [[0.0; 2]; 4], v3(s * 0.75, 0.66, 0.0), &steel, [1.0; 4]);
+        }
+        self.k.bx([-0.125, 1.872, -d], [0.125, 2.34, -d + 0.25], &steel);
+        for i in 0..4 {
+            self.k.turned_z(v3(-0.06 + 0.04 * i as f32, 1.646, -d + 0.47), &[(0.007, 0.0), (0.006, 0.003), (0.0, 0.003)], 10, &iron);
+        }
+    }
+
+    /// A pan with a rolled lip and its handle turned to `yaw`.
+    pub(super) fn saucepan(&mut self, at: Vec3, r: f32, h: f32, yaw: f32, m: &Mat) {
+        self.k.turned(at, &[(r * 0.9, 0.0), (r * 0.98, 0.006), (r, h - 0.003), (r * 1.03, h), (r * 0.98, h), (r * 0.96, 0.01), (0.0, 0.008)], 22, [1.0; 2], m);
+        let o = v3(yaw.cos(), 0.0, yaw.sin());
+        let iron = self.c.iron;
+        self.k.sweep(&[(at + o * r * 0.98 + Vec3::Y * (h - 0.014), 0.018, 0.005), (at + o * (r + 0.05) + Vec3::Y * (h + 0.004), 0.013, 0.009), (at + o * (r + 0.17) + Vec3::Y * (h + 0.012), 0.022, 0.012)], v3(-o.z, 0.0, o.x), &iron);
     }
 
     fn fridge(&mut self) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let (wd, metal) = (self.c.wood, self.c.metal);
+        let (wd, metal, iron) = (self.c.wood, self.c.metal, self.c.iron);
         if self.e < 5 {
             // a larder cupboard with gauze in its doors
-            self.k.bx([-w, 0.1, -d], [w, h, d - 0.03], &wd);
+            self.k.bx([-w, 0.1, -d], [w, h - 0.03, d - 0.03], &wd);
+            self.k.eased(v3(0.0, h - 0.015, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w + 0.02, 0.015, d), 0.006, &wd);
             self.legs(self.w, self.d - 0.03, 0.12, 0.06, &wd);
-            self.fronts(-w + 0.01, w - 0.01, 0.12, h - 0.02, d - 0.03, 2, 1, false, &wd);
+            self.fronts(-w + 0.01, w - 0.01, 0.12, h - 0.05, d - 0.03, 2, 1, false, &wd);
             for s in [-1.0f32, 1.0] {
-                self.k.bx([s * w * 0.5 - w * 0.33, h * 0.55, d - 0.012], [s * w * 0.5 + w * 0.33, h - 0.1, d - 0.006], &plain([0.5, 0.5, 0.46], 0.6));
+                self.k.moulded(s * w * 0.5 - w * 0.33, s * w * 0.5 + w * 0.33, h * 0.55, h - 0.12, d - 0.012, &[(0.0, 0.0), (0.0, 0.006), (0.012, 0.006), (0.014, 0.0005)], &wd, &plain([0.34, 0.34, 0.31], 0.8));
             }
+let m = plain(self.any(&super::clutter::GLAZE), 0.4);
+            self.pot(v3(-w * 0.4, h, 0.0), 0.13, 0.24, &m);
             return;
         }
-        let m = if self.tone(2) == 0 { bright([0.78, 0.79, 0.81], 0.35) } else { plain([0.92, 0.92, 0.91], 0.3) };
-        self.k.soft([-w, 0.02, -d], [w, h, d - 0.07], 0.012, &m);
-        for (a, b) in [(0.05, 0.68), (0.69, h - 0.01)] {
-            self.k.soft([-w, a, d - 0.065], [w, b, d], 0.018, &m);
-            let (y0, y1) = if a < 0.1 { (b - 0.4, b - 0.08) } else { (a + 0.08, a + 0.55) };
-            self.k.tube(&[v3(-w + 0.06, y0, d + 0.035), v3(-w + 0.06, y1, d + 0.035)], 0.011, 6, &metal);
+        let m = if self.tone(2) == 0 { bright([0.62, 0.63, 0.64], 0.36) } else { plain([0.83, 0.83, 0.81], 0.32) };
+        for (x, z) in CORNERS {
+            self.k.post(v3(x * (w - 0.06), 0.0, z * (d - 0.09)), 0.018, 0.0, 0.03, 10, &iron, false);
         }
+        self.k.bx([-w, 0.03, -d], [w, h, d - 0.068], &m);
+        self.k.bx([-w + 0.01, 0.055, d - 0.068], [w - 0.01, h - 0.008, d - 0.058], &plain([0.2, 0.2, 0.2], 0.8));
+        for (a, b) in [(0.055, 0.68), (0.688, h - 0.004)] {
+            self.k.pad([-w, a, d - 0.058], [w, b, d], 0.012, 0.0, 47, &m);
+            let (y0, y1) = if a < 0.1 { (b - 0.36, b - 0.08) } else { (a + 0.08, a + 0.5) };
+            self.grip(v3(-w + 0.055, y0, d), v3(-w + 0.055, y1, d), Vec3::Z * 0.045, 0.0095, &metal);
+        }
+        // notes and a photograph under magnets
+        for i in 0..self.r.int(2, 5) {
+            let (x, y, a) = (self.r.range([-0.1, w - 0.12]), 1.1 + 0.1 * i as f32 + self.r.range([0.0, 0.12]), self.r.range([-0.1, 0.1]));
+            let (pw, ph) = (self.r.range([0.035, 0.07]), self.r.range([0.04, 0.09]));
+            let c = self.any(&[[0.86, 0.85, 0.81], [0.8, 0.74, 0.55], [0.62, 0.68, 0.7], [0.72, 0.56, 0.48]]);
+            self.k.block(v3(x, y.min(h - 0.12), d + 0.0012 + 0.0004 * i as f32), [v3(a.cos(), a.sin(), 0.0), v3(-a.sin(), a.cos(), 0.0), Vec3::Z], v3(pw, ph, 0.0006), &plain(c, 0.85));
+            let mc = self.any(&[[0.55, 0.22, 0.2], [0.24, 0.3, 0.38], [0.2, 0.2, 0.2], [0.68, 0.56, 0.3]]);
+            self.k.turned_z(v3(x, (y + ph - 0.012).min(h - 0.06), d + 0.002), &[(0.011, 0.0), (0.011, 0.005), (0.008, 0.007), (0.0, 0.007)], 10, &plain(mc, 0.4));
+        }
+        if self.r.chance(0.6) {
+            self.basket(v3(w * 0.3, h, -0.05), 0.17, 0.13, 0.15);
+        }
+        self.k.pad([-w + 0.08, h, -0.18], [-w + 0.3, h + 0.27, -0.08], 0.006, 0.0, 59, &plain(BOXES[self.tone(3)], 0.6));
     }
 
     fn island(&mut self) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
         let (unit, top) = self.kitchen_colours();
-        let (dark, china) = (self.c.dark, self.c.china);
-        self.k.bx([-w + 0.05, 0.1, -d + 0.05], [w - 0.05, h - 0.04, d - 0.05], &unit);
-        self.k.bx([-w + 0.1, 0.0, -d + 0.1], [w - 0.1, 0.1, d - 0.1], &dark);
-        self.k.soft([-w, h - 0.04, -d], [w, h, d], 0.01, &top);
-        self.fronts(-w + 0.05, w - 0.05, 0.11, h - 0.05, d - 0.05, 3, 1, false, &unit);
-        self.k.turned(v3(0.2, h, 0.0), &[(0.07, 0.0), (0.17, 0.08), (0.16, 0.08), (0.0, 0.02)], 12, [1.0; 2], &china);
+        let china = self.c.china;
+        self.k.bx([-w + 0.05, 0.1, -d + 0.05], [w - 0.05, h - 0.036, d - 0.07], &unit);
+        self.k.bx([-w + 0.1, 0.0, -d + 0.1], [w - 0.1, 0.1, d - 0.12], &Mat { col: unit.col * 0.55, ..unit });
+        self.k.eased(v3(0.0, h - 0.018, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w, 0.018, d), 0.006, &top);
+        self.fronts(-w + 0.05, w - 0.05, 0.104, h - 0.05, d - 0.07, 3, 1, false, &unit);
+        // what the family leaves there: fruit, a letter or two, a mug, a cookery book
+        self.bowl(v3(0.28, h, -0.06), 0.16, &china, true);
+        let yaw = self.r.range([-0.5, 0.5]);
+        self.open_book(v3(-w * 0.45, h, 0.08), yaw * 0.5);
+        self.board_and_knife(v3(w * 0.72, h, 0.1), yaw);
+        self.mug(v3(-w * 0.12, h, 0.16), yaw * 5.0);
+        self.papers(v3(-w * 0.78, h, -0.16), yaw + 0.4, 0.001);
+        self.vase(v3(0.0, h, -d * 0.45), 0.22);
     }
 
     fn cook_line(&mut self) {
@@ -469,7 +810,7 @@ impl F {
             for s in [-1.0f32, 1.0] {
                 let p = v3(s * w * 0.75, top + 0.05, -d + 0.16);
                 self.k.turned(p, &[(0.04, 0.0), (0.012, 0.03), (0.012, 0.16), (0.03, 0.18)], 8, [1.0; 2], &metal);
-                self.k.prism(p, 0.011, 0.18, 0.32, 6, &linen, true);
+                self.k.post(p, 0.011, 0.18, 0.32, 6, &linen, true);
                 self.k.tube(&[v3(s * 0.22, 0.08, d - 0.24), v3(s * 0.22, 0.4, d - 0.24)], 0.014, 6, &metal);
             }
             self.k.bx([-w + jw, 0.08, d - 0.21], [w - jw, 0.3, d - 0.19], &iron);
@@ -525,39 +866,72 @@ impl F {
 
     fn wc(&mut self, bars: bool) {
         let d = self.d * 0.5;
-        let (china, metal, linen) = (self.c.china, self.c.metal, self.c.linen);
-        let seat = plain(if self.e < 5 { [0.32, 0.18, 0.1] } else { [0.95, 0.95, 0.94] }, 0.3);
-        // foot, bowl, seat and lid
-        let c = v3(0.0, 0.0, d - 0.28);
-        self.k.turned(c - Vec3::Z * 0.06, &[(0.13, 0.0), (0.11, 0.05), (0.1, 0.16), (0.15, 0.27), (0.19, 0.36), (0.19, 0.4)], 14, [0.95, 1.3], &china);
-        self.k.turned(c, &[(0.19, 0.385), (0.2, 0.4), (0.2, 0.415), (0.12, 0.42), (0.11, 0.4), (0.07, 0.28), (0.0, 0.26)], 14, [0.95, 1.28], &seat);
-        self.k.soft([-0.18, 0.39, -d + 0.2], [0.18, 0.43, d - 0.44], 0.015, &seat);
-        self.k.beam(v3(0.0, 0.42, -d + 0.22), v3(0.0, 0.83, -d + 0.2), Vec3::Z, 0.36, 0.022, &seat);
-        self.k.soft([-0.11, 0.0, -d], [0.11, 0.38, -d + 0.3], 0.03, &china);
-        if self.e < 5 {
-            // a high cistern, a flush pipe and a chain
-            self.k.soft([-0.22, 1.85, -d], [0.22, 2.15, -d + 0.2], 0.02, &china);
-            self.k.tube(&[v3(0.0, 0.4, -d + 0.05), v3(0.0, 1.86, -d + 0.05)], 0.018, 6, &metal);
-            self.k.tube(&[v3(0.2, 1.95, -d + 0.21), v3(0.2, 1.2, -d + 0.21)], 0.004, 4, &metal);
-            self.k.soft([0.185, 1.1, -d + 0.195], [0.215, 1.2, -d + 0.225], 0.013, &china);
-        } else {
-            self.k.soft([-0.19, 0.42, -d], [0.19, 0.8, -d + 0.17], 0.03, &china);
-            self.k.soft([-0.2, 0.8, -d], [0.2, 0.83, -d + 0.185], 0.012, &china);
-            self.k.prism(v3(0.0, 0.0, -d + 0.09), 0.025, 0.83, 0.838, 10, &metal, true);
+        let (china, metal, iron) = (self.c.china, self.c.metal, self.c.iron);
+        let old = self.e < 5;
+        let seat = if old { wood([0.34, 0.21, 0.13]) } else { plain([0.86, 0.86, 0.84], 0.25) };
+        // the pan: a waisted foot, the bowl's egg shape, a rolled rim, and down inside to the water
+        let (b, f) = (-d + 0.19, d - 0.02);
+        let len = f - b;
+        let egg = |k: f32, y: f32, w: f32| [w, b + len * (1.0 - k) * 0.35, f - len * (1.0 - k) * 0.65, y, w * 0.985];
+        self.vessel(Vec3::ZERO, &[egg(0.7, 0.0, 0.115), egg(0.69, 0.02, 0.112), egg(0.63, 0.1, 0.1), egg(0.66, 0.2, 0.118), egg(0.82, 0.3, 0.158), egg(0.95, 0.365, 0.18), egg(0.965, 0.39, 0.183), egg(0.95, 0.4, 0.178), egg(0.78, 0.4, 0.138), egg(0.75, 0.385, 0.13), egg(0.6, 0.3, 0.11), egg(0.36, 0.235, 0.07)], &china);
+        let water = egg(0.4, 0.255, 0.082);
+        self.vessel(Vec3::ZERO, &[water, [0.01, (water[1] + water[2]) * 0.5 - 0.01, (water[1] + water[2]) * 0.5 + 0.01, 0.255, 0.01]], &plain([0.62, 0.67, 0.67], 0.08));
+        self.k.pad([-0.105, 0.0, -d], [0.105, 0.36, b + 0.16], 0.03, 0.0, 59, &china);
+        // the seat, open in the middle, the lid leaning back on the cistern
+        self.vessel(Vec3::ZERO, &[egg(0.96, 0.404, 0.181), egg(0.985, 0.408, 0.187), egg(0.985, 0.418, 0.187), egg(0.96, 0.424, 0.181), egg(0.8, 0.424, 0.133), egg(0.77, 0.418, 0.127), egg(0.77, 0.404, 0.127)], &seat);
+        let lid = self.apart(|q| q.vessel(Vec3::ZERO, &[[0.183, 0.0, len * 0.97, 0.0, 0.18], [0.187, -0.004, len * 0.985, 0.004, 0.184], [0.187, -0.004, len * 0.985, 0.012, 0.184], [0.178, 0.004, len * 0.96, 0.018, 0.175], [0.001, len * 0.499, len * 0.501, 0.021, 0.001]], &seat));
+        let under = self.apart(|q| q.vessel(Vec3::ZERO, &[[0.001, len * 0.499, len * 0.501, -0.001, 0.001], [0.183, 0.0, len * 0.97, 0.0, 0.18]], &seat));
+        for k in [&lid, &under] {
+            self.k.place_q(k, v3(0.0, 0.424, b + 0.01), Quat::from_rotation_x(-FRAC_PI_2 - if old { 0.09 } else { -0.03 }));
         }
-        // paper roll
-        self.k.tube(&[v3(0.26, 0.68, -d + 0.05), v3(0.37, 0.68, -d + 0.05)], 0.045, 9, &linen);
+        for x in [-0.075f32, 0.075] {
+            self.k.tube(&[v3(x - 0.022, 0.42, b + 0.02), v3(x + 0.022, 0.42, b + 0.02)], 0.0095, 10, &if old { metal } else { seat });
+        }
+        if old {
+            // a high cistern on brackets, a flush pipe and a chain with its pull
+            self.k.pad([-0.23, 1.86, -d], [0.23, 2.12, -d + 0.2], 0.02, 0.0, 63, &china);
+            self.k.eased(v3(0.0, 2.13, -d + 0.1), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.24, 0.012, 0.11), 0.006, &china);
+            for s in [-0.16f32, 0.16] {
+                self.k.sweep(&[(v3(s, 1.72, -d + 0.008), 0.02, 0.012), (v3(s, 1.8, -d + 0.03), 0.02, 0.01), (v3(s, 1.853, -d + 0.17), 0.02, 0.01)], Vec3::X, &iron);
+            }
+            self.k.tube(&[v3(0.0, 0.34, -d + 0.05), v3(0.0, 1.87, -d + 0.05)], 0.017, 12, &metal);
+            for y in [0.8, 1.45] {
+                self.k.turned(v3(0.0, y, -d + 0.05), &[(0.017, 0.0), (0.022, 0.002), (0.022, 0.016), (0.017, 0.018)], 12, [1.0; 2], &metal);
+            }
+            self.k.tube(&[v3(0.1, 2.0, -d + 0.2), v3(0.27, 1.99, -d + 0.21)], 0.005, 6, &metal);
+            self.k.cord(&[v3(0.265, 1.99, -d + 0.21), v3(0.265, 1.22, -d + 0.21)], 0.0025, &metal);
+            self.k.turned(v3(0.265, 1.12, -d + 0.21), &[(0.0, 0.0), (0.012, 0.008), (0.016, 0.04), (0.009, 0.085), (0.0, 0.1)], 12, [1.0; 2], &china);
+        } else {
+            // a close cistern, its lid proud all round, a push button
+            self.k.pad([-0.185, 0.36, -d], [0.185, 0.785, -d + 0.165], 0.03, 0.004, 59, &china);
+            self.k.pad([-0.194, 0.79, -d], [0.194, 0.825, -d + 0.176], 0.012, 0.003, 63, &china);
+            self.k.turned(v3(0.0, 0.825, -d + 0.085), &[(0.027, 0.0), (0.0265, 0.004), (0.023, 0.005), (0.0225, 0.003), (0.0, 0.0035)], 18, [1.0; 2], &metal);
+            self.k.tube(&[v3(-0.13, 0.4, -d + 0.05), v3(-0.16, 0.24, -d + 0.05), v3(-0.16, 0.18, -d + 0.005)], 0.006, 7, &metal);
+        }
+        // paper on its holder, the end hanging; a spare on the floor with the brush
+        let paper = plain([0.87, 0.86, 0.84], 0.95);
+        let r = v3(0.31, 0.68, -d + 0.07);
+        self.k.turned_between(r - Vec3::X * 0.05, r + Vec3::X * 0.05, &[(0.02, 0.0), (0.052, 0.0), (0.052, 1.0), (0.02, 1.0), (0.02, 0.0)], 18, &paper);
+        self.k.bx([r.x - 0.05, r.y - 0.14, r.z + 0.0505], [r.x + 0.05, r.y, r.z + 0.052], &paper);
+        self.k.tube(&[v3(r.x + 0.075, r.y + 0.03, -d), v3(r.x + 0.075, r.y + 0.03, r.z), v3(r.x + 0.075, r.y, r.z), v3(r.x - 0.06, r.y, r.z)], 0.005, 8, &metal);
+        let s = v3(-0.27, 0.0, -d + 0.08);
+        self.k.turned(s, &[(0.045, 0.0), (0.048, 0.01), (0.043, 0.12), (0.037, 0.12), (0.038, 0.02), (0.0, 0.02)], 16, [1.0; 2], &china);
+        self.k.turned(s, &[(0.018, 0.05), (0.02, 0.1), (0.006, 0.13), (0.0055, 0.32), (0.009, 0.36), (0.0, 0.375)], 10, [1.0; 2], &if old { seat } else { metal });
+        if !bars {
+            self.k.turned(v3(0.29, 0.0, -d + 0.08), &[(0.02, 0.0), (0.054, 0.0), (0.054, 0.1), (0.02, 0.1), (0.02, 0.06)], 16, [1.0; 2], &paper);
+        }
         if bars {
             for s in [-1.0f32, 1.0] {
-                let x = s * 0.33;
-                self.k.tube(&[v3(x, 0.7, -d), v3(x, 0.7, d - 0.05), v3(x, 0.82, d - 0.05), v3(x, 0.82, -d)], 0.016, 7, &metal);
+                let x = s * 0.35;
+                self.k.tube(&[v3(x, 0.7, -d + 0.01), v3(x, 0.7, d - 0.09), v3(x, 0.715, d - 0.055), v3(x, 0.805, d - 0.055), v3(x, 0.82, d - 0.09), v3(x, 0.82, -d + 0.01)], 0.016, 12, &metal);
+                self.k.eased(v3(x, 0.76, -d + 0.006), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.045, 0.11, 0.006), 0.003, &metal);
             }
         }
     }
 
     fn stall(&mut self) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let panel = if self.e >= 5 { plain([0.42, 0.52, 0.56], 0.4) } else { self.c.wood };
+        let panel = if self.e >= 5 { plain([[0.5, 0.55, 0.55], [0.62, 0.6, 0.56], [0.36, 0.41, 0.43]][self.tone(3)], 0.42) } else { self.c.wood };
         let metal = self.c.metal;
         for s in [-1.0f32, 1.0] {
             self.k.bx([s * (w - 0.01) - 0.01, 0.15, -d], [s * (w - 0.01) + 0.01, h, d], &panel);
@@ -569,7 +943,12 @@ impl F {
         self.k.bx([-w, h, d - 0.035], [w, h + 0.05, d - 0.005], &metal);
         let mut door = Kb::default();
         door.bx([-dw, 0.15, -0.01], [0.0, h - 0.02, 0.01], &panel);
-        door.bx([-dw + 0.05, 1.0, 0.01], [-dw + 0.09, 1.08, 0.03], &metal);
+        door.turned_z(v3(-dw + 0.07, 1.02, 0.01), &[(0.024, 0.0), (0.024, 0.004), (0.02, 0.006), (0.0, 0.006)], 16, &metal);
+        door.eased(v3(-dw + 0.07, 1.02, 0.02), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.004, 0.018, 0.006), 0.002, &metal);
+        door.tube(&[v3(-dw * 0.5, 1.72, -0.01), v3(-dw * 0.5, 1.7, -0.05), v3(-dw * 0.5, 1.735, -0.06)], 0.006, 8, &metal);
+        for y in [0.4, h - 0.3] {
+            door.tube(&[v3(-0.004, y - 0.04, 0.008), v3(-0.004, y + 0.04, 0.008)], 0.008, 8, &metal);
+        }
         self.k.place(&door, v3(w - 0.05, 0.0, d - 0.02), -0.35);
         // the pan at the back wall
         let wide = self.w > 1.3;
@@ -590,7 +969,7 @@ impl F {
             self.k.soft([s * 0.16 - 0.05, 0.04, -0.1], [s * 0.16 + 0.05, 0.065, 0.16], 0.01, &china);
         }
         self.k.tube(&[v3(w, 0.5, -d), v3(w, 0.5, -d + 0.08), v3(w, 0.44, -d + 0.08)], 0.012, 5, &metal);
-        self.k.turned(v3(w - 0.02, 0.0, -d + 0.14), &[(0.09, 0.0), (0.12, 0.22), (0.11, 0.22), (0.08, 0.03), (0.0, 0.03)], 10, [1.0; 2], &plain([0.25, 0.42, 0.6], 0.5));
+        self.k.turned(v3(w - 0.02, 0.0, -d + 0.14), &[(0.09, 0.0), (0.12, 0.22), (0.11, 0.22), (0.08, 0.03), (0.0, 0.03)], 10, [1.0; 2], &plain([0.38, 0.47, 0.52], 0.5));
     }
 
     fn privy(&mut self) {
@@ -616,42 +995,90 @@ impl F {
 
     fn basin_bowl(&mut self, c: Vec3, w: f32, d: f32) {
         let (china, metal) = (self.c.china, self.c.metal);
-        let r = w * 0.5;
-        self.k.turned(c, &[(r * 0.35, -0.17), (r * 0.8, -0.08), (r, -0.01), (r, 0.0), (r * 0.84, 0.0), (r * 0.7, -0.06), (r * 0.3, -0.11), (0.0, -0.12)], 16, [1.0, d / w], &china);
-        let z = c.z - d * 0.5;
-        self.k.soft([c.x - w * 0.4, c.y - 0.1, z - 0.03], [c.x + w * 0.4, c.y + 0.005, z + 0.09], 0.02, &china);
-        self.k.tube(&[v3(c.x, c.y, z + 0.04), v3(c.x, c.y + 0.12, z + 0.04), v3(c.x, c.y + 0.13, z + 0.14), v3(c.x, c.y + 0.1, z + 0.15)], 0.011, 7, &metal);
+        // outside from under the bowl, over a soft rim, and in; the tap ledge at the back is wider than the rest
+        let (h, b, f) = (w * 0.5, -d * 0.5, d * 0.5);
+        let r = (w.min(d) * 0.42).min(0.16);
+        self.vessel(c, &[[h * 0.4, b + d * 0.2, f - d * 0.36, -0.15, r * 0.5], [h * 0.78, b + d * 0.05, f - d * 0.14, -0.1, r * 0.8], [h * 0.97, b, f - 0.012, -0.03, r], [h, b, f, -0.012, r], [h * 0.995, b + 0.002, f - 0.002, -0.003, r], [h * 0.97, b + 0.006, f - 0.008, 0.0, r * 0.96], [h * 0.88, b + 0.085, f - 0.028, -0.001, r * 0.88], [h * 0.85, b + 0.092, f - 0.035, -0.008, r * 0.85], [h * 0.76, b + 0.105, f - 0.055, -0.06, r * 0.8], [h * 0.52, b + 0.13, f - 0.11, -0.108, r * 0.6], [0.022, 0.018, 0.062, -0.118, 0.022]], &china);
+        self.k.turned(c + v3(0.0, -0.1175, 0.04), &[(0.024, 0.0), (0.022, 0.003), (0.016, 0.001), (0.0, -0.001)], 14, [1.0; 2], &metal);
+        let t = c + v3(0.0, 0.0, b + 0.045);
         if self.e < 5 {
             for s in [-1.0f32, 1.0] {
-                self.k.soft([c.x + s * 0.1 - 0.02, c.y, z + 0.02], [c.x + s * 0.1 + 0.02, c.y + 0.05, z + 0.06], 0.012, &metal);
+                let p = t + v3(s * w * 0.27, 0.0, 0.0);
+                self.k.turned(p, &[(0.019, 0.0), (0.019, 0.005), (0.012, 0.012), (0.011, 0.055), (0.015, 0.06), (0.0, 0.066)], 12, [1.0; 2], &metal);
+                self.k.tube(&[p + Vec3::Y * 0.04, p + v3(0.0, 0.055, 0.05), p + v3(0.0, 0.04, 0.075)], 0.009, 9, &metal);
+                for q in [Vec3::X, Vec3::Z] {
+                    self.k.tube(&[p + Vec3::Y * 0.074 - q * 0.024, p + Vec3::Y * 0.074 + q * 0.024], 0.0055, 8, &metal);
+                }
             }
         } else {
-            self.k.tube(&[v3(c.x, c.y + 0.12, z + 0.04), v3(c.x, c.y + 0.17, z)], 0.007, 5, &metal);
+            self.k.turned(t, &[(0.025, 0.0), (0.025, 0.004), (0.02, 0.007), (0.0195, 0.075), (0.021, 0.08), (0.02, 0.105), (0.0, 0.108)], 16, [1.0; 2], &metal);
+            self.k.sweep(&[(t + v3(0.0, 0.055, 0.012), 0.024, 0.016), (t + v3(0.0, 0.062, 0.07), 0.022, 0.013), (t + v3(0.0, 0.052, 0.118), 0.02, 0.011)], Vec3::X, &metal);
+            self.k.sweep(&[(t + v3(0.0, 0.105, 0.0), 0.014, 0.008), (t + v3(0.0, 0.13, 0.055), 0.01, 0.005)], Vec3::X, &metal);
+        }
+    }
+
+    /// Soap in a dish or a pump, and brushes in a glass.
+    pub(super) fn wash_things(&mut self, at: Vec3, soap: Vec3) {
+        let (china, metal) = (self.c.china, self.c.metal);
+        self.k.turned(at, &[(0.032, 0.0), (0.036, 0.09), (0.0335, 0.09), (0.03, 0.012), (0.0, 0.012)], 14, [1.0; 2], &china);
+        for (i, c) in [[0.56, 0.66, 0.68], [0.78, 0.6, 0.5], [0.8, 0.8, 0.76]].into_iter().take(if self.e < 5 { 1 } else { 2 }).enumerate() {
+            let a = 0.7 + 2.6 * i as f32;
+            let o = v3(a.cos(), 0.0, a.sin());
+            let m = if self.e < 5 { wood([0.6, 0.46, 0.3]) } else { plain(c, 0.35) };
+            self.k.sweep(&[(at + Vec3::Y * 0.015 - o * 0.015, 0.008, 0.005), (at + Vec3::Y * 0.12 + o * 0.03, 0.007, 0.005), (at + Vec3::Y * 0.185 + o * 0.052, 0.011, 0.006)], v3(-o.z, 0.0, o.x), &m);
+            self.k.block(at + Vec3::Y * 0.172 + o * 0.056, [v3(-o.z, 0.0, o.x), Vec3::Y, o], v3(0.005, 0.013, 0.006), &plain([0.86, 0.87, 0.86], 0.9));
+        }
+        if self.e < 5 {
+            self.k.turned(soap, &[(0.0, 0.0), (0.03, 0.002), (0.045, 0.014), (0.043, 0.014), (0.028, 0.006), (0.0, 0.005)], 14, [1.0, 0.75], &china);
+            self.k.pad([soap.x - 0.028, soap.y + 0.006, soap.z - 0.018], [soap.x + 0.028, soap.y + 0.026, soap.z + 0.018], 0.009, 0.003, 63, &plain([0.78, 0.72, 0.58], 0.4));
+        } else {
+            let c = self.any(&super::clutter::GLAZE);
+            self.k.turned(soap, &[(0.03, 0.0), (0.032, 0.004), (0.032, 0.1), (0.026, 0.115), (0.011, 0.12), (0.011, 0.135), (0.0, 0.135)], 14, [1.0; 2], &plain(c, 0.35));
+            self.k.tube(&[soap + Vec3::Y * 0.13, soap + Vec3::Y * 0.158, soap + v3(0.0, 0.156, 0.04)], 0.0045, 8, &metal);
         }
     }
 
     fn basin(&mut self) {
         let (d, h) = (self.d * 0.5, self.h);
-        let (china, wd, dark, cloth2) = (self.c.china, self.c.wood, self.c.dark, self.c.cloth2);
+        let (china, wd, dark, metal, linen) = (self.c.china, self.c.wood, self.c.dark, self.c.metal, self.c.linen);
         if self.e < 4 {
             // a washstand with a jug in its bowl
             self.legs(self.w, self.d, h - 0.1, 0.05, &dark);
-            self.k.bx([-self.w * 0.5, h - 0.12, -d], [self.w * 0.5, h - 0.08, d], &wd);
-            self.k.turned(v3(0.0, h - 0.08, 0.02), &[(0.08, 0.0), (0.19, 0.12), (0.18, 0.12), (0.0, 0.02)], 14, [1.0; 2], &china);
-            self.pot(v3(0.0, h - 0.06, 0.02), 0.07, 0.24, &china);
+            self.k.eased(v3(0.0, h - 0.1, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(self.w * 0.5, 0.02, d), 0.008, &wd);
+            self.k.turned(v3(0.0, h - 0.08, 0.02), &[(0.08, 0.0), (0.09, 0.012), (0.17, 0.07), (0.195, 0.12), (0.19, 0.123), (0.165, 0.075), (0.08, 0.022), (0.0, 0.02)], 24, [1.0; 2], &china);
+            self.jug(v3(0.0, h - 0.06, 0.02), 0.5, 0.26);
+            self.throw(v3(self.w * 0.5 - 0.05, h - 0.078, 0.02), FRAC_PI_2, 0.03, 0.2, 0.26, 0.06, &linen);
             return;
         }
         if self.e >= 5 && self.tier >= 2 {
             // a small vanity unit
             let (unit, _) = self.kitchen_colours();
-            self.k.bx([-self.w * 0.45, 0.25, -d], [self.w * 0.45, h - 0.1, d - 0.05], &unit);
-            self.fronts(-self.w * 0.45, self.w * 0.45, 0.26, h - 0.12, d - 0.05, 1, 2, true, &unit);
-            self.k.soft([-self.w * 0.5, h - 0.1, -d], [self.w * 0.5, h - 0.02, d], 0.02, &china);
+            let (a, y1) = (self.w * 0.45, h - 0.075);
+            self.k.bx([-a, 0.25, -d], [a, h - 0.19, d - 0.055], &unit);
+            for x in [-a, a - 0.018] {
+                self.k.bx([x, h - 0.2, -d], [x + 0.018, y1, d - 0.055], &unit);
+            }
+            self.k.bx([-a, h - 0.2, d - 0.07], [a, y1, d - 0.055], &unit);
+            self.fronts(-a, a, 0.254, y1, d - 0.055, 1, 2, true, &unit);
+            let (hw, r) = (self.w * 0.5, 0.02);
+            self.vessel(v3(0.0, h, 0.0), &[[hw - 0.004, -d, d - 0.006, -0.072, r], [hw, -d, d, -0.066, r], [hw, -d, d, -0.008, r], [hw - 0.006, -d, d - 0.006, 0.0, r], [hw - 0.045, -d + 0.1, d - 0.04, -0.001, 0.05], [hw - 0.055, -d + 0.108, d - 0.05, -0.012, 0.055], [hw - 0.075, -d + 0.12, d - 0.07, -0.085, 0.06], [hw - 0.12, -d + 0.15, d - 0.11, -0.112, 0.05], [0.02, 0.0, 0.04, -0.118, 0.02]], &china);
+            let t = v3(0.0, h, -d + 0.055);
+            self.k.turned(t, &[(0.025, 0.0), (0.025, 0.004), (0.02, 0.007), (0.0195, 0.075), (0.021, 0.08), (0.02, 0.105), (0.0, 0.108)], 16, [1.0; 2], &metal);
+            self.k.sweep(&[(t + v3(0.0, 0.055, 0.012), 0.024, 0.016), (t + v3(0.0, 0.062, 0.07), 0.022, 0.013), (t + v3(0.0, 0.052, 0.118), 0.02, 0.011)], Vec3::X, &metal);
+            self.k.sweep(&[(t + v3(0.0, 0.105, 0.0), 0.014, 0.008), (t + v3(0.0, 0.13, 0.055), 0.01, 0.005)], Vec3::X, &metal);
+            self.wash_things(v3(self.w * 0.39, h, -d + 0.05), v3(-self.w * 0.38, h, -d + 0.05));
         } else {
-            self.k.turned(v3(0.0, 0.0, -0.05), &[(0.1, 0.0), (0.08, 0.06), (0.065, 0.4), (0.09, h - 0.16)], 12, [1.0; 2], &china);
+            self.k.turned(v3(0.0, 0.0, -0.05), &[(0.115, 0.0), (0.11, 0.02), (0.085, 0.07), (0.068, 0.3), (0.07, h - 0.24), (0.105, h - 0.12)], 20, [1.0, 0.9], &china);
+            self.basin_bowl(v3(0.0, h, 0.0), self.w * 0.98, self.d * 0.98);
+            self.wash_things(v3(self.w * 0.37, h, -d + 0.045), v3(-self.w * 0.36, h, -d + 0.045));
         }
-        self.basin_bowl(v3(0.0, h, 0.02), self.w * 0.96, self.d * 0.86);
-        self.k.turned(v3(self.w * 0.38, h + 0.003, -d + 0.07), &[(0.03, 0.0), (0.032, 0.09), (0.012, 0.11), (0.012, 0.15), (0.0, 0.15)], 8, [1.0; 2], &cloth2);
+        // a towel on its ring
+        let x = self.w * 0.5 + 0.14;
+        self.k.tube(&[v3(x, h + 0.33, -d), v3(x, h + 0.33, -d + 0.05)], 0.009, 8, &metal);
+        let ring: Vec<Vec3> = (0..=16).map(|i| { let (s, c) = (if i == 16 { 0.0 } else { i as f32 / 16.0 * TAU }).sin_cos(); v3(x + s * 0.075, h + 0.255 + c * 0.075, -d + 0.045) }).collect();
+        self.k.tube(&ring, 0.004, 7, &metal);
+        let towel = self.c.cloth2;
+        self.throw(v3(x, h + 0.183, -d + 0.045), 0.0, 0.012, 0.15, 0.36, 0.28, &towel);
     }
 
     fn basins(&mut self, public: bool) {
@@ -669,42 +1096,65 @@ impl F {
             self.k.bx([-w, 0.1, -d], [w, h - 0.05, d - 0.03], &unit);
             self.fronts(-w, w, 0.11, h - 0.06, d - 0.03, 4, 1, false, &unit);
         }
-        self.k.soft([-w, h - 0.05, -d], [w, h - 0.01, d], 0.01, &top);
+        self.k.eased(v3(0.0, h - 0.03, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w, 0.02, d), 0.006, &top);
         for i in 0..n {
             let x = -w + self.w * (i as f32 + 0.5) / n as f32;
-            self.basin_bowl(v3(x, h, 0.02), 0.44, 0.36);
+            self.basin_bowl(v3(x, h + 0.105, 0.02), 0.44, 0.38);
+            if !public {
+                self.wash_things(v3(x + 0.28, h - 0.01, -d + 0.09), v3(x - 0.28, h - 0.01, -d + 0.09));
+            }
+        }
+        if !public {
+            self.folded(v3(0.0, h - 0.01, 0.05), 0.0, 0.17, 0.24, 2);
         }
         // the mirror over them
-        self.k.bx([-w + 0.04, h + 0.25, -d], [w - 0.04, h + 1.05, -d + 0.015], &metal);
-        self.k.bx([-w + 0.05, h + 0.26, -d + 0.015], [w - 0.05, h + 1.04, -d + 0.018], &bright([0.95, 0.97, 0.98], 0.08));
+        self.k.moulded(-w + 0.04, w - 0.04, h + 0.25, h + 1.05, -d, &[(0.0, 0.0), (0.0, 0.018), (0.002, 0.02), (0.009, 0.02), (0.01, 0.012)], &metal, &bright([0.66, 0.71, 0.74], 0.06));
     }
 
     fn shower(&mut self) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
         let (china, metal) = (self.c.china, self.c.metal);
-        self.k.soft([-w, 0.0, -d], [w, 0.06, d], 0.02, &china);
-        self.k.prism(Vec3::ZERO, 0.05, 0.06, 0.064, 10, &metal, true);
+        // a tray that falls to the waste
+        self.vessel(Vec3::ZERO, &[[w, -d, d, 0.0, 0.02], [w, -d, d, 0.052, 0.02], [w - 0.004, -d + 0.004, d - 0.004, 0.06, 0.02], [w - 0.045, -d + 0.045, d - 0.045, 0.06, 0.03], [w - 0.055, -d + 0.055, d - 0.055, 0.045, 0.04], [0.05, -0.05, 0.05, 0.032, 0.049]], &china);
+        self.k.turned(v3(0.0, 0.032, 0.0), &[(0.055, 0.0), (0.053, 0.005), (0.045, 0.004), (0.0, 0.004)], 18, [1.0; 2], &metal);
         // tiled back, glass sides, a sliding door left half open
-        let tile = plain([0.72, 0.8, 0.82], 0.25);
+        let c = [[0.72, 0.75, 0.74], [0.8, 0.78, 0.74], [0.56, 0.62, 0.62]][self.tone(3)];
+        self.k.bx([-w, 0.06, -d], [w, h, -d + 0.005], &plain([0.62, 0.61, 0.59], 0.9));
         let (nx, ny) = ((self.w / 0.225).round() as usize, ((h - 0.06) / 0.3).round() as usize);
         for i in 0..nx {
             for j in 0..ny {
                 let (a, y) = (-w + self.w * i as f32 / nx as f32, 0.06 + (h - 0.06) * j as f32 / ny as f32);
-                self.k.bx([a + 0.002, y + 0.002, -d], [a + self.w / nx as f32 - 0.002, y + (h - 0.06) / ny as f32 - 0.002, -d + 0.01], &tile);
+                let m = plain(shade(c, self.r.range([0.96, 1.03])), 0.22);
+                self.k.moulded(a + 0.001, a + self.w / nx as f32 - 0.001, y + 0.001, y + (h - 0.06) / ny as f32 - 0.001, -d, &[(0.0, 0.005), (0.002, 0.009)], &m, &m);
             }
         }
         let gl = clear_glass();
         for s in [-1.0f32, 1.0] {
-            self.k.bx([s * (w - 0.01) - 0.004, 0.06, -d], [s * (w - 0.01) + 0.004, h - 0.03, d], &gl);
+            self.k.bx([s * (w - 0.01) - 0.003, 0.075, -d + 0.02], [s * (w - 0.01) + 0.003, h - 0.03, d - 0.02], &gl);
+            for (y0, y1) in [(0.058, 0.08), (h - 0.03, h)] {
+                self.k.bx([s * (w - 0.01) - 0.01, y0, -d + 0.01], [s * (w - 0.01) + 0.01, y1, d], &metal);
+            }
+            self.k.bx([s * (w - 0.01) - 0.01, 0.06, d - 0.03], [s * (w - 0.01) + 0.01, h, d], &metal);
         }
-        self.k.bx([-w, 0.06, d - 0.02], [0.0, h - 0.03, d - 0.012], &gl);
-        for y in [0.06, h - 0.03] {
-            self.k.bx([-w, y, d - 0.03], [w, y + 0.025, d], &metal);
+        self.k.bx([-w + 0.02, 0.08, d - 0.02], [0.0, h - 0.03, d - 0.014], &gl);
+        self.k.bx([-w + 0.16, 0.08, d - 0.008], [0.16, h - 0.03, d - 0.002], &gl);
+        for (y0, y1) in [(0.058, 0.08), (h - 0.03, h)] {
+            self.k.bx([-w, y0, d - 0.03], [w, y1, d], &metal);
         }
-        self.k.bx([-0.012, 0.06, d - 0.026], [0.012, h - 0.03, d - 0.006], &metal);
-        self.k.tube(&[v3(0.0, 1.0, -d + 0.03), v3(0.0, h - 0.02, -d + 0.03), v3(0.0, h, -d + 0.1), v3(0.0, h, -d + 0.32)], 0.011, 6, &metal);
-        self.k.turned(v3(0.0, h - 0.03, -d + 0.32), &[(0.0, -0.002), (0.1, 0.0), (0.1, 0.012), (0.02, 0.03)], 14, [1.0; 2], &metal);
-        self.k.soft([-0.12, 1.02, -d + 0.01], [0.12, 1.07, -d + 0.07], 0.02, &metal);
+        self.k.bx([-0.012, 0.08, d - 0.026], [0.012, h - 0.03, d - 0.01], &metal);
+        self.grip(v3(0.12, 0.9, d - 0.002), v3(0.12, 1.15, d - 0.002), Vec3::Z * 0.035, 0.008, &metal);
+        // valve, riser, a rose overhead and a hand set on a hose
+        self.k.tube(&[v3(0.0, 1.05, -d + 0.045), v3(0.0, h - 0.05, -d + 0.045), v3(0.0, h - 0.015, -d + 0.08), v3(0.0, h - 0.015, -d + 0.34), v3(0.0, h - 0.05, -d + 0.36)], 0.0105, 10, &metal);
+        self.k.turned(v3(0.0, h - 0.065, -d + 0.36), &[(0.0, 0.0), (0.098, 0.0), (0.1, 0.003), (0.099, 0.01), (0.03, 0.016), (0.014, 0.024)], 24, [1.0; 2], &metal);
+        self.k.turned_between(v3(-0.14, 1.05, -d + 0.045), v3(0.14, 1.05, -d + 0.045), &[(0.0, 0.0), (0.021, 0.0), (0.021, 0.2), (0.018, 0.21), (0.018, 0.79), (0.021, 0.8), (0.021, 1.0), (0.0, 1.0)], 16, &metal);
+        self.k.tube(&[v3(0.02, 1.52, -d + 0.05), v3(0.07, 1.55, -d + 0.1), v3(0.075, 1.68, -d + 0.13)], 0.011, 9, &metal);
+        self.k.cord(&[v3(0.07, 1.55, -d + 0.1), v3(0.12, 1.3, -d + 0.07), v3(0.1, 0.8, -d + 0.05), v3(0.03, 0.72, -d + 0.045), v3(-0.01, 0.85, -d + 0.045), v3(0.0, 1.03, -d + 0.045)], 0.0065, &metal);
+        // bottles on a corner shelf
+        self.k.bx([-w + 0.02, 1.12, -d], [-w + 0.24, 1.126, -d + 0.11], &gl);
+        for (i, c) in [[0.8, 0.79, 0.74], [0.4, 0.5, 0.5], [0.66, 0.5, 0.42]].into_iter().enumerate() {
+            let t = self.r.range([0.16, 0.22]);
+            self.bottle(v3(-w + 0.065 + 0.065 * i as f32, 1.126, -d + 0.055), 0.026, t, &plain(c, 0.35), [0.85, 0.84, 0.8], [0.3, 0.3, 0.3]);
+        }
     }
 
     fn bath(&mut self) {
@@ -720,59 +1170,66 @@ impl F {
             }
             return;
         }
-        // a shell of rounded rectangles: outside, rim, and down the inside; free-standing on claw feet in its day
+        // rounded all round: outside, rim, and down the inside; free-standing on claw feet in its day
         let free = self.e == 4;
         let foot = if free { 0.13 } else { 0.0 };
-        let ring = |ins: f32, y: f32, k: f32| -> Vec<Vec3> {
-            let (a, b) = (w - ins, d - ins);
-            let r = k.min(b);
-            let mut v = vec![];
-            for (cx, cz, t0) in [(a - r, b - r, 0.0), (-a + r, b - r, FRAC_PI_2), (-a + r, -b + r, PI), (a - r, -b + r, PI + FRAC_PI_2)] {
-                for i in 0..5 {
-                    let t: f32 = t0 + FRAC_PI_2 * i as f32 / 4.0;
-                    v.push(v3(cx + t.cos() * r, y, cz + t.sin() * r));
-                }
+        let ring = |i: f32, y: f32, r: f32| [w - i, -d + i, d - i, y, r];
+        let mut rings = if free {
+            vec![ring(0.16, foot, 0.2), ring(0.09, foot + 0.06, 0.26), ring(0.035, foot + 0.24, 0.32), ring(0.02, h - 0.03, 0.33), ring(0.003, h - 0.022, 0.34), ring(0.0, h - 0.01, 0.34), ring(0.008, h, 0.34), ring(0.03, h, 0.32), ring(0.042, h - 0.012, 0.31)]
+        } else {
+            // a panelled front under the roll
+            self.k.bx([-w + 0.01, 0.0, d - 0.04], [w - 0.01, h - 0.036, d - 0.025], &china);
+            for s in [-1.0f32, 1.0] {
+                self.k.bx([s * (w - 0.017) - 0.007, 0.0, -d], [s * (w - 0.017) + 0.007, h - 0.036, d - 0.04], &china);
             }
-            v
+            self.k.moulded(-w + 0.012, w - 0.012, 0.07, h - 0.042, d - 0.025, &[(0.0, 0.0), (0.0, 0.01), (0.05, 0.01), (0.056, 0.005)], &china, &china);
+            vec![ring(0.004, h - 0.042, 0.02), ring(0.0, h - 0.036, 0.022), ring(0.0, h - 0.008, 0.022), ring(0.008, h, 0.025), ring(0.05, h, 0.14), ring(0.062, h - 0.012, 0.17)]
         };
-        let rad = if free { 0.33 } else { 0.03 };
-        let mut rings = if free { vec![ring(0.12, foot, 0.25), ring(0.02, foot + 0.2, rad), ring(0.025, h - 0.03, rad), ring(0.0, h - 0.02, rad), ring(0.0, h, rad)] } else { vec![ring(0.02, 0.0, rad), ring(0.02, h - 0.03, rad), ring(0.0, h - 0.03, rad), ring(0.0, h, rad)] };
-        rings.extend([ring(0.055, h, 0.26), ring(0.09, h - 0.1, 0.25), ring(0.16, foot + 0.14, 0.2), ring(0.24, foot + 0.1, 0.14)]);
-        for q in rings.windows(2) {
-            let n = q[0].len();
-            for i in 0..n {
-                let j = (i + 1) % n;
-                let p = [q[0][i], q[1][i], q[1][j], q[0][j]];
-                let nn = (p[1] - p[0]).cross(p[2] - p[0]) + (p[2] - p[0]).cross(p[3] - p[0]);
-                self.k.quad_uv(p, [[0.0; 2]; 4], nn.normalize_or(Vec3::Y), &china, [1.0; 4]);
-            }
-        }
-        let fl = &rings[rings.len() - 1];
-        for i in 0..fl.len() {
-            self.k.tri_uv([v3(0.0, foot + 0.1, 0.0), fl[(i + 1) % fl.len()], fl[i]], [[0.0; 2]; 3], Vec3::Y, &china);
-        }
+        rings.extend([ring(0.085, h - 0.12, 0.2), ring(0.12, foot + 0.16, 0.19), ring(0.17, foot + 0.115, 0.16), ring(0.26, foot + 0.1, 0.1), [0.03, -0.03, 0.03, foot + 0.096, 0.02]]);
+        self.vessel(Vec3::ZERO, &rings, &china);
         if free {
             for (x, z) in CORNERS {
-                self.k.tube(&[v3(x * (w - 0.18), 0.0, z * (d - 0.06)), v3(x * (w - 0.25), foot + 0.06, z * (d - 0.14))], 0.03, 6, &metal);
+                self.k.sweep(&[(v3(x * (w - 0.27), foot + 0.05, z * (d - 0.17)), 0.07, 0.03), (v3(x * (w - 0.25), foot * 0.65, z * (d - 0.125)), 0.055, 0.035), (v3(x * (w - 0.25), 0.025, z * (d - 0.14)), 0.035, 0.03), (v3(x * (w - 0.25), 0.0, z * (d - 0.12)), 0.06, 0.035)], v3(1.0, 0.0, 0.0), &metal);
             }
         }
-        let x = w - 0.07;
-        self.k.tube(&[v3(x, h, 0.0), v3(x, h + 0.1, 0.0), v3(x - 0.12, h + 0.1, 0.0), v3(x - 0.13, h + 0.07, 0.0)], 0.014, 7, &metal);
-        for s in [-1.0f32, 1.0] {
-            self.k.soft([x - 0.025, h, s * 0.1 - 0.025], [x + 0.025, h + 0.06, s * 0.1 + 0.025], 0.014, &metal);
+        // taps at the end, waste, overflow
+        let x = w - 0.06;
+        if free {
+            for s in [-1.0f32, 1.0] {
+                self.k.tube(&[v3(x, h - 0.02, s * 0.09), v3(x, h + 0.075, s * 0.09)], 0.012, 10, &metal);
+                self.k.tube(&[v3(x, h + 0.05, s * 0.09), v3(x - 0.07, h + 0.055, s * 0.07), v3(x - 0.09, h + 0.03, s * 0.065)], 0.011, 10, &metal);
+                for q in [Vec3::X, Vec3::Z] {
+                    self.k.tube(&[v3(x, h + 0.09, s * 0.09) - q * 0.03, v3(x, h + 0.09, s * 0.09) + q * 0.03], 0.006, 8, &metal);
+                }
+            }
+        } else {
+            self.k.turned_between(v3(x + 0.02, h + 0.05, -0.12), v3(x + 0.02, h + 0.05, 0.12), &[(0.0, 0.0), (0.021, 0.0), (0.021, 0.2), (0.017, 0.21), (0.017, 0.79), (0.021, 0.8), (0.021, 1.0), (0.0, 1.0)], 16, &metal);
+            for s in [-0.06f32, 0.06] {
+                self.k.tube(&[v3(x + 0.02, h, s), v3(x + 0.02, h + 0.05, s)], 0.011, 10, &metal);
+            }
+            self.k.sweep(&[(v3(x + 0.01, h + 0.052, 0.0), 0.034, 0.018), (v3(x - 0.09, h + 0.046, 0.0), 0.03, 0.012)], Vec3::Z, &metal);
         }
-        // a towel over the edge
-        self.k.soft([-0.3, h - 0.28, d - 0.004], [0.06, h + 0.012, d + 0.014], 0.006, &towel);
-        self.k.soft([-0.3, h, d - 0.1], [0.06, h + 0.014, d + 0.014], 0.006, &towel);
+        self.k.turned(v3(w - 0.32, foot + 0.099, 0.0), &[(0.034, 0.0), (0.032, 0.004), (0.024, 0.002), (0.0, 0.002)], 16, [1.0; 2], &metal);
+        // a towel over the edge, a rack of bottles at the wall end, a mat on the floor
+        self.throw(v3(-0.1, h, d - 0.022), 0.0, 0.05, 0.42, 0.3, 0.2, &towel);
+        for (i, c) in [[0.8, 0.79, 0.74], [0.45, 0.52, 0.5], [0.68, 0.52, 0.44]].into_iter().enumerate().take(if free { 0 } else { 3 }) {
+            let t = self.r.range([0.17, 0.23]);
+            self.bottle(v3(-w + 0.07 + 0.07 * i as f32, h, -d + 0.03), 0.024, t, &plain(c, 0.35), [0.85, 0.84, 0.8], [0.3, 0.3, 0.3]);
+        }
     }
 
     fn urinal(&mut self) {
         let d = self.d * 0.5;
         let (china, metal) = (self.c.china, self.c.metal);
-        self.k.soft([-0.18, 0.55, -d], [0.18, 1.15, -d + 0.1], 0.04, &china);
-        self.k.turned(v3(0.0, 0.55, -d + 0.14), &[(0.05, -0.06), (0.16, 0.05), (0.18, 0.18), (0.15, 0.18), (0.1, 0.06), (0.0, 0.03)], 14, [1.0, 1.05], &china);
-        self.k.tube(&[v3(0.0, 1.13, -d + 0.05), v3(0.0, 1.35, -d + 0.05)], 0.014, 6, &metal);
-        self.k.bx([0.21, 0.5, -d], [0.225, 1.3, d + 0.05], &plain([0.7, 0.74, 0.76], 0.4));
+        self.k.pad([-0.175, 0.56, -d], [0.175, 1.14, -d + 0.08], 0.035, 0.0, 47, &china);
+        self.vessel(v3(0.0, 0.0, 0.0), &[[0.04, -d + 0.02, -d + 0.14, 0.45, 0.038], [0.1, -d + 0.01, -d + 0.22, 0.5, 0.09], [0.165, -d + 0.01, -d + 0.31, 0.6, 0.15], [0.182, -d + 0.01, -d + 0.345, 0.69, 0.165], [0.18, -d + 0.012, -d + 0.35, 0.7, 0.163], [0.166, -d + 0.05, -d + 0.334, 0.702, 0.15], [0.14, -d + 0.07, -d + 0.3, 0.63, 0.12], [0.08, -d + 0.09, -d + 0.23, 0.56, 0.065], [0.02, -d + 0.13, -d + 0.17, 0.545, 0.018]], &china);
+        self.k.turned(v3(0.0, 0.546, -d + 0.15), &[(0.03, 0.0), (0.028, 0.004), (0.0, 0.005)], 14, [1.0; 2], &metal);
+        self.k.tube(&[v3(0.0, 1.13, -d + 0.045), v3(0.0, 1.36, -d + 0.045)], 0.013, 10, &metal);
+        self.k.turned_z(v3(0.0, 1.3, -d + 0.05), &[(0.03, 0.0), (0.03, 0.012), (0.02, 0.018), (0.02, 0.03), (0.0, 0.032)], 16, &metal);
+        self.k.bx([0.21, 0.5, -d], [0.226, 1.3, d + 0.05], &plain([0.6, 0.63, 0.63], 0.4));
+        for y in [0.62, 1.18] {
+            self.k.bx([0.195, y - 0.03, -d], [0.241, y + 0.03, -d + 0.04], &metal);
+        }
     }
 
     fn washer(&mut self) {
@@ -790,19 +1247,39 @@ impl F {
             }
             return;
         }
-        let white = plain([0.92, 0.92, 0.92], 0.3);
-        // the porthole, turned lying down and stood up to face the room
-        let mut port = Kb::default();
-        port.turned(Vec3::ZERO, &[(0.2, 0.0), (0.2, 0.025), (0.15, 0.03), (0.13, 0.012)], 18, [1.0; 2], &metal);
-        port.turned(Vec3::ZERO, &[(0.14, 0.02), (0.0, 0.035)], 18, [1.0; 2], &plain([0.05, 0.06, 0.07], 0.22));
-        for (a, b) in [(-w, -0.01), (0.01, w)] {
+        let white = plain([0.82, 0.82, 0.81], 0.32);
+        let grey = plain([0.56, 0.57, 0.58], 0.4);
+        for (i, (a, b)) in [(-w, -0.004), (0.004, w)].into_iter().enumerate() {
             let c = (a + b) * 0.5;
-            self.k.soft([a, 0.02, -d], [b, h, d - 0.02], 0.015, &white);
-            self.k.bx([a + 0.02, h - 0.12, d - 0.02], [b - 0.02, h - 0.02, d - 0.012], &plain([0.8, 0.81, 0.82], 0.35));
-            self.k.place_q(&port, v3(c, 0.44, d - 0.022), Quat::from_rotation_x(FRAC_PI_2));
-            self.k.bx([c + 0.12, h - 0.09, d - 0.015], [c + 0.17, h - 0.045, d + 0.008], &metal);
+            self.k.bx([a + 0.02, 0.0, -d + 0.05], [b - 0.02, 0.02, d - 0.05], &iron);
+            self.k.pad([a, 0.02, -d], [b, h - 0.03, d - 0.02], 0.012, 0.0, 63, &white);
+            self.k.pad([a, h - 0.028, -d], [b, h, d - 0.014], 0.01, 0.0, 63, &white);
+            // the panel: drawer, dial, a dark strip of figures and a row of buttons
+            self.k.moulded(a + 0.02, a + 0.19, h - 0.135, h - 0.045, d - 0.02, &[(0.0, 0.0), (0.0, 0.002), (0.002, 0.004)], &white, &white);
+            self.k.bx([a + 0.2, h - 0.12, d - 0.02], [a + 0.33, h - 0.06, d - 0.018], &plain([0.05, 0.055, 0.06], 0.2));
+            self.k.turned_z(v3(b - 0.2, h - 0.09, d - 0.02), &[(0.034, 0.0), (0.034, 0.003), (0.027, 0.004), (0.026, 0.024), (0.023, 0.027), (0.0, 0.027)], 20, &grey);
+            for k in 0..4 {
+                self.k.turned_z(v3(b - 0.13 + 0.03 * k as f32, h - 0.09, d - 0.02), &[(0.0085, 0.0), (0.008, 0.003), (0.0, 0.003)], 10, &grey);
+            }
+            // the porthole: ring, bowed glass, the drum's dark and what turns in it
+            let o = v3(c, 0.44, d - 0.02);
+            let rim = if i == 0 { metal } else { grey };
+            self.k.turned_z(o, &[(0.205, 0.0), (0.205, 0.016), (0.2, 0.024), (0.185, 0.03), (0.155, 0.026), (0.148, 0.012)], 28, &rim);
+            self.k.turned_z(o, &[(0.15, 0.012), (0.1, 0.03), (0.05, 0.038), (0.0, 0.04)], 24, &plain([0.05, 0.06, 0.065], 0.08));
+            self.k.eased(o + v3(-0.185, 0.0, 0.026), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.013, 0.045, 0.012), 0.005, &rim);
+            self.k.moulded(b - 0.14, b - 0.03, 0.05, 0.13, d - 0.02, &[(0.0, 0.0), (0.0, 0.001), (0.002, 0.003)], &white, &white);
         }
-        self.k.soft([-w + 0.1, h, -0.2], [-w + 0.55, h + 0.22, 0.15], 0.04, &cloth2);
+        // folded washing, a basket of it, powder
+        self.folded(v3(w * 0.45, h, 0.0), 0.05, 0.3, 0.26, 4);
+        self.basket(v3(-w * 0.55, h, 0.0), 0.22, 0.16, 0.2);
+        for i in 0..3 {
+            let (x, z, a) = (-w * 0.55 + 0.09 * (i as f32 - 1.0), 0.05 * (i as f32 - 1.0), i as f32 * 1.1);
+            let m = [cloth2, self.c.linen, self.c.cloth][i];
+            let seed = self.wob();
+            self.k.pillow(v3(x, h + 0.19 + 0.012 * i as f32, z), Quat::from_rotation_y(a) * Quat::from_rotation_x(-1.45), 0.2, 0.16, 0.08, seed, &m, None);
+        }
+        let g = plain([0.5, 0.58, 0.6], 0.4);
+        self.bottle(v3(w * 0.05, h, -d + 0.12), 0.05, 0.27, &g, [0.84, 0.83, 0.79], [0.3, 0.38, 0.45]);
     }
 
     fn pool(&mut self) {
@@ -843,7 +1320,7 @@ impl F {
             self.k.bx([x - 0.012, h + 0.14, -d + 0.02], [x + 0.012, h + 0.44, -d + 0.045], &pale);
             self.k.bx([x - 0.055, h + 0.42, -d + 0.02], [x + 0.055, h + 0.47, -d + 0.06], &iron);
         }
-        self.k.beam(v3(w - 0.75, h + 0.25, -d + 0.03), v3(w - 0.25, h + 0.32, -d + 0.03), Vec3::Z, 0.1, 0.006, &metal);
+        self.k.lath(v3(w - 0.75, h + 0.25, -d + 0.03), v3(w - 0.25, h + 0.32, -d + 0.03), Vec3::Z, 0.1, 0.006, &metal);
         for i in 0..3 {
             let x = -w + 0.3 + i as f32 * 0.4;
             self.k.bx([x, 0.24, -0.15], [x + 0.3, 0.38 + 0.05 * (i % 2) as f32, 0.15], &cloth);
@@ -853,7 +1330,7 @@ impl F {
     fn anvil(&mut self) {
         let iron = plain([0.13, 0.13, 0.14], 0.45);
         let (h, wd, pale) = (self.h, self.c.dark, self.c.pale);
-        self.k.prism(Vec3::ZERO, 0.17, 0.0, h - 0.3, 12, &wd, true);
+        self.k.post(Vec3::ZERO, 0.17, 0.0, h - 0.3, 12, &wd, true);
         self.k.bx([-0.13, h - 0.3, -0.1], [0.13, h - 0.24, 0.1], &iron);
         self.k.bx([-0.07, h - 0.24, -0.06], [0.07, h - 0.11, 0.06], &iron);
         self.k.bx([-0.18, h - 0.11, -0.065], [0.14, h, 0.065], &iron);
@@ -887,8 +1364,8 @@ impl F {
             }
             self.k.place_q(&wheel, v3(w, h * 0.45, 0.0), Quat::from_rotation_z(FRAC_PI_2));
         } else {
-            self.k.prism(v3(-w * 0.6, 0.0, -d * 0.4), 0.03, h - 0.02, h + 0.2, 8, &metal, false);
-            self.k.prism(v3(-w * 0.6, 0.0, -d * 0.4), 0.045, h + 0.2, h + 0.35, 10, &plain([0.9, 0.55, 0.1], 0.4), true);
+            self.k.post(v3(-w * 0.6, 0.0, -d * 0.4), 0.03, h - 0.02, h + 0.2, 8, &metal, false);
+            self.k.post(v3(-w * 0.6, 0.0, -d * 0.4), 0.045, h + 0.2, h + 0.35, 10, &plain([0.9, 0.55, 0.1], 0.4), true);
         }
     }
 
@@ -902,7 +1379,7 @@ impl F {
             }
             for i in 0..3 {
                 let y = h * i as f32 / 3.0;
-                self.k.beam(v3(x, y + 0.1, -d + 0.05), v3(x, y + h / 3.0 - 0.1, d - 0.05), Vec3::X, 0.05, 0.03, &blue);
+                self.k.lath(v3(x, y + 0.1, -d + 0.05), v3(x, y + h / 3.0 - 0.1, d - 0.05), Vec3::X, 0.05, 0.03, &blue);
             }
         }
         for l in 0..3 {
@@ -1001,7 +1478,7 @@ impl F {
         self.k.soft([-w + 0.05, 0.4, -d + 0.02], [w - 0.05, 0.66, -d + 0.4], 0.08, &hay);
         for i in 0..8 {
             let x = -w + self.w * (i as f32 + 0.5) / 8.0;
-            self.k.beam(v3(x, 1.0, -d + 0.03), v3(x, 1.65, -d + 0.35), Vec3::X, 0.03, 0.03, &dark);
+            self.k.lath(v3(x, 1.0, -d + 0.03), v3(x, 1.65, -d + 0.35), Vec3::X, 0.03, 0.03, &dark);
         }
         self.k.bx([-w, 1.63, -d + 0.32], [w, 1.69, -d + 0.38], &dark);
         self.k.soft([-w + 0.08, 1.15, -d + 0.02], [w - 0.08, 1.6, -d + 0.2], 0.08, &hay);
@@ -1038,7 +1515,7 @@ impl F {
         let wd = self.c.wood;
         self.k.turned(Vec3::ZERO, &[(0.27, 0.0), (0.28, 0.14), (0.24, 0.16)], 16, [1.0; 2], &stone);
         self.k.turned(Vec3::ZERO, &[(0.24, 0.17), (0.23, 0.29), (0.06, 0.32), (0.05, 0.22), (0.0, 0.22)], 16, [1.0; 2], &stone);
-        self.k.prism(v3(0.17, 0.0, 0.0), 0.015, 0.29, 0.44, 6, &wd, true);
+        self.k.post(v3(0.17, 0.0, 0.0), 0.015, 0.29, 0.44, 6, &wd, true);
         self.k.turned(Vec3::ZERO, &[(0.3, 0.0), (0.27, 0.02)], 12, [1.0; 2], &plain([0.8, 0.74, 0.58], 1.0));
     }
 
@@ -1046,12 +1523,12 @@ impl F {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
         let (wd, linen, cloth) = (self.c.wood, self.c.linen, self.c.cloth);
         for x in [-w + 0.06, w - 0.06] {
-            self.k.beam(v3(x, 0.0, d * 0.4), v3(x, h, -d * 0.7), Vec3::X, 0.08, 0.07, &wd);
+            self.k.lath(v3(x, 0.0, d * 0.4), v3(x, h, -d * 0.7), Vec3::X, 0.08, 0.07, &wd);
         }
         self.k.tube(&[v3(-w, h - 0.05, -d * 0.66), v3(w, h - 0.05, -d * 0.66)], 0.045, 8, &wd);
         self.k.tube(&[v3(-w, 0.9, d * 0.05), v3(w, 0.9, d * 0.05)], 0.025, 6, &wd);
         let (a, b) = (v3(0.0, h - 0.1, -d * 0.6), v3(0.0, h * 0.6, -d * 0.18));
-        self.k.beam(a, b, v3(0.0, 0.35, 1.0), self.w - 0.35, 0.012, &cloth);
+        self.k.lath(a, b, v3(0.0, 0.35, 1.0), self.w - 0.35, 0.012, &cloth);
         let n = 16;
         for i in 0..n {
             let x = -w + 0.2 + (self.w - 0.4) * i as f32 / (n - 1) as f32;
@@ -1085,7 +1562,7 @@ impl F {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
         let (wd, dark) = (self.c.wood, self.c.dark);
         self.k.bx([-w, 0.41, -d + 0.05], [w, 0.45, d - 0.03], &wd);
-        self.k.beam(v3(-w, 0.66, -d + 0.055), v3(w, 0.66, -d + 0.055), v3(0.0, 0.15, 1.0), h - 0.43, 0.025, &wd);
+        self.k.lath(v3(-w, 0.66, -d + 0.055), v3(w, 0.66, -d + 0.055), v3(0.0, 0.15, 1.0), h - 0.43, 0.025, &wd);
         self.k.bx([-w, h - 0.02, -d - 0.03], [w, h + 0.015, -d + 0.05], &dark);
         self.k.bx([-w, 0.0, -d + 0.2], [w, 0.41, -d + 0.22], &dark);
         for x in [-w + 0.025, w - 0.025] {
@@ -1111,7 +1588,7 @@ impl F {
         for s in [-1.0f32, 1.0] {
             let p = v3(s * w * 0.62, h, 0.0);
             self.k.turned(p, &[(0.07, 0.0), (0.02, 0.05), (0.03, 0.14), (0.015, 0.2), (0.04, 0.25)], 10, [1.0; 2], &metal);
-            self.k.prism(p, 0.018, 0.25, 0.5, 8, &linen, true);
+            self.k.post(p, 0.018, 0.25, 0.5, 8, &linen, true);
         }
     }
 
@@ -1119,8 +1596,8 @@ impl F {
         let (wd, dark, linen, h) = (self.c.wood, self.c.dark, self.c.linen, self.h);
         self.k.bx([-0.25, 0.0, -0.22], [0.25, 0.06, 0.22], &dark);
         self.k.turned(Vec3::ZERO, &[(0.12, 0.06), (0.05, 0.14), (0.07, 0.5), (0.045, 0.6), (0.09, h - 0.12)], 8, [1.0; 2], &wd);
-        self.k.beam(v3(-0.28, h - 0.04, 0.0), v3(0.28, h - 0.04, 0.0), v3(0.0, 1.0, -0.4), 0.46, 0.03, &wd);
-        self.k.beam(v3(-0.2, h - 0.01, 0.0), v3(0.2, h - 0.01, 0.0), v3(0.0, 1.0, -0.4), 0.3, 0.035, &linen);
+        self.k.lath(v3(-0.28, h - 0.04, 0.0), v3(0.28, h - 0.04, 0.0), v3(0.0, 1.0, -0.4), 0.46, 0.03, &wd);
+        self.k.lath(v3(-0.2, h - 0.01, 0.0), v3(0.2, h - 0.01, 0.0), v3(0.0, 1.0, -0.4), 0.3, 0.035, &linen);
     }
 
     fn mihrab(&mut self) {
@@ -1132,7 +1609,7 @@ impl F {
         let (z0, z1) = (-d, -d + 0.22);
         for s in [-1.0f32, 1.0] {
             self.k.bx([c + s * 0.6 - 0.12, 0.0, z0], [c + s * 0.6 + 0.12, h - 0.28, z1 + 0.02], &blue);
-            self.k.prism(v3(c + s * 0.44, 0.0, z1 - 0.02), 0.045, 0.0, 1.55, 8, &stone, true);
+            self.k.post(v3(c + s * 0.44, 0.0, z1 - 0.02), 0.045, 0.0, 1.55, 8, &stone, true);
         }
         self.k.bx([c - 0.72, h - 0.28, z0], [c + 0.72, h, z1 + 0.02], &blue);
         self.k.bx([c - 0.48, 0.0, z0], [c + 0.48, h - 0.28, z0 + 0.03], &plain([0.12, 0.38, 0.4], 0.35));
@@ -1150,7 +1627,7 @@ impl F {
             self.k.bx([w - 0.85, 0.0, z - 0.16], [w - 0.05, 0.22 * (i + 1) as f32, z], &wd);
         }
         for x in [w - 0.87, w - 0.03] {
-            self.k.beam(v3(x, 0.8, d - 0.05), v3(x, 2.0, -d + 0.1), Vec3::X, 0.12, 0.03, &dark);
+            self.k.lath(v3(x, 0.8, d - 0.05), v3(x, 2.0, -d + 0.1), Vec3::X, 0.12, 0.03, &dark);
         }
     }
 
@@ -1161,7 +1638,7 @@ impl F {
         self.k.bx([-w, 0.0, -d], [w, 0.5, d], &red);
         self.k.soft([-w - 0.04, 0.5, -d], [w + 0.04, 0.56, d + 0.03], 0.015, &dark);
         for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 0.45), (-1.0f32, 0.45f32)] {
-            self.k.prism(v3(x * (w - 0.12), 0.0, z * (d - 0.12)), 0.05, 0.56, h - 0.25, 10, &red, false);
+            self.k.post(v3(x * (w - 0.12), 0.0, z * (d - 0.12)), 0.05, 0.56, h - 0.25, 10, &red, false);
         }
         self.k.bx([-w + 0.05, h - 0.27, -d], [w - 0.05, h - 0.2, d * 0.6], &gold);
         self.k.cone(v3(0.0, 0.0, -d * 0.2), w * 1.35, h - 0.2, h + 0.35, 4, &Mat::new(M_SLATE, [0.2, 0.2, 0.22]), FRAC_PI_4);
@@ -1255,114 +1732,281 @@ impl F {
 
     // -------------------------------------------------------------- decor
 
+    /// A steel panel radiator with its valve, or cast-iron columns on feet.
+    fn radiator(&mut self) {
+        let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
+        let metal = self.c.metal;
+        if self.e < 5 {
+            let m = plain([[0.55, 0.52, 0.46], [0.33, 0.35, 0.34], [0.7, 0.68, 0.62]][self.tone(3)], 0.45);
+            let n = (self.w / 0.062).round() as usize;
+            let foot = 0.08;
+            for i in 0..n {
+                let x = -w + self.w * (i as f32 + 0.5) / n as f32;
+                let y0 = if i == 0 || i + 1 == n { 0.0 } else { foot };
+                for z in [-d * 0.62, 0.0, d * 0.62] {
+                    self.k.eased(v3(x, (foot + h) * 0.5, z), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.021, (h - foot) * 0.5 - 0.02, d * 0.24), 0.011, &m);
+                }
+                self.k.eased(v3(x, h - 0.022, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.029, 0.026, d), 0.014, &m);
+                self.k.eased(v3(x, foot + 0.02, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.029, 0.024, d), 0.014, &m);
+                if y0 == 0.0 {
+                    for z in [-d * 0.7, d * 0.7] {
+                        self.k.leg(v3(x, foot + 0.01, z), v3(x, 0.0, z * 1.15), 0.034, 0.03, &m);
+                    }
+                }
+            }
+            self.k.tube(&[v3(w - 0.01, foot + 0.02, 0.0), v3(w + 0.05, foot + 0.02, 0.0), v3(w + 0.05, 0.0, 0.0)], 0.013, 9, &metal);
+            self.k.turned(v3(w + 0.05, foot + 0.03, 0.0), &[(0.013, 0.0), (0.02, 0.01), (0.022, 0.03), (0.01, 0.038), (0.0, 0.04)], 12, [1.0; 2], &self.c.dark.clone());
+            return;
+        }
+        let m = plain([0.78, 0.78, 0.765], 0.4);
+        // pressed channels down the face, between plain margins
+        let n = ((self.w - 0.05) / 0.05).round() as usize;
+        let mut us = vec![-w];
+        for i in 0..n {
+            let (a, p) = (-w + 0.025, (self.w - 0.05) / n as f32);
+            us.extend([0.12, 0.3, 0.7, 0.88].map(|k| a + p * (i as f32 + k)));
+        }
+        us.push(w);
+        let depth = |u: f32| { let t = ((u + w - 0.025) / ((self.w - 0.05) / n as f32)).rem_euclid(1.0); if u <= -w + 0.026 || u >= w - 0.026 { 0.0 } else { -0.007 * ((0.5 - (t - 0.5).abs() - 0.12) / 0.18).clamp(0.0, 1.0) } };
+        let line = [0.0f32, 0.02, 0.05, h - 0.05, h - 0.02, h];
+        let face = |u: f32, y: f32| v3(u, y, d - 0.004 + depth(u) * ((y.min(h - y) - 0.02) / 0.025).clamp(0.0, 1.0) - 0.006 * (1.0 - (y.min(h - y) / 0.02).min(1.0)));
+        self.k.sheet(&us, &line, false, &m, 1.0, face, |u, y| [u, y]);
+        self.k.bx([-w, 0.0, -d + 0.03], [w, h - 0.002, d - 0.016], &m);
+        // side covers and the slotted top
+        for s in [-1.0f32, 1.0] {
+            self.k.eased(v3(s * (w + 0.004), h * 0.5, 0.012), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.005, h * 0.5 + 0.003, d - 0.018), 0.003, &m);
+        }
+        let slots = (self.w / 0.03) as usize;
+        self.k.bx([-w, h - 0.002, -d + 0.03], [w, h + 0.002, d - 0.012], &m);
+        for i in 0..slots {
+            let x = -w + 0.02 + (self.w - 0.04) * i as f32 / (slots - 1) as f32;
+            self.k.quad_uv([v3(x - 0.004, h + 0.0024, -d + 0.045), v3(x + 0.004, h + 0.0024, -d + 0.045), v3(x + 0.004, h + 0.0024, d - 0.024), v3(x - 0.004, h + 0.0024, d - 0.024)], [[0.0; 2]; 4], Vec3::Y, &plain([0.16, 0.16, 0.16], 0.9), [1.0; 4]);
+        }
+        for (s, y) in [(-1.0f32, 0.05f32), (1.0, 0.05)] {
+            self.k.tube(&[v3(s * w, y, 0.0), v3(s * (w + 0.045), y, 0.0), v3(s * (w + 0.045), -0.12, 0.0)], 0.0075, 8, &m);
+        }
+        self.k.turned_between(v3(w + 0.045, 0.05, 0.0), v3(w + 0.045, 0.14, 0.0), &[(0.012, 0.0), (0.013, 0.2), (0.021, 0.3), (0.022, 0.88), (0.018, 1.0), (0.0, 1.0)], 14, &plain([0.82, 0.82, 0.8], 0.4));
+    }
+
+    /// What gathers on a window sill: a plant or two, a photograph, a jar, some books.
+    fn sill_things(&mut self) {
+        let w = self.w * 0.5 - 0.06;
+        let mut x = -w;
+        for _ in 0..self.r.int(1, 3) {
+            x += self.r.range([0.02, 0.3]) * self.w;
+            if x > w {
+                break;
+            }
+            let at = v3(x, 0.0, 0.0);
+            match self.r.int(0, 5) {
+                0 | 1 => self.little_plant(at),
+                2 => self.photo(at, 0.1, 0.1, 0.14),
+                3 => {
+                    let m = plain(self.any(&super::clutter::GLAZE), 0.35);
+                    self.pot(at, 0.042, 0.13, &m);
+                }
+                4 => self.vase(at, 0.15),
+                _ => self.candle(at),
+            }
+            x += 0.14;
+        }
+    }
+
     fn rug(&mut self) {
         let (w, d) = (self.w * 0.5, self.d * 0.5);
         let (a, b, c) = (self.c.cloth, self.c.cloth2, self.c.linen);
-        let mut y = 0.006;
-        // nested borders; a medallion or stripes in the field
-        for (ins, m) in [(0.0, a), (0.09, b), (0.13, a), (0.2, c), (0.22, a)] {
-            if w - ins > 0.1 && d - ins > 0.1 {
-                self.k.bx([-w + ins, 0.0, -d + ins], [w - ins, y, d - ins], &m);
-                y += 0.0012;
+        // bound edges, then nested borders; a medallion, stripes or a plain field with a rib
+        self.k.eased(v3(0.0, 0.004, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w, 0.004, d), 0.0035, &a);
+        let mut y = 0.0084;
+        let lay = |k: &mut Kb, y: &mut f32, x: f32, z: f32, hx: f32, hz: f32, m: &Mat| {
+            let l = *y;
+            k.quad_uv([v3(x - hx, l, z - hz), v3(x + hx, l, z - hz), v3(x + hx, l, z + hz), v3(x - hx, l, z + hz)], [[x - hx, z - hz], [x + hx, z - hz], [x + hx, z + hz], [x - hx, z + hz]], Vec3::Y, m, [1.0; 4]);
+            *y += 0.0005;
+        };
+        let style = self.r.int(0, 2);
+        if self.e < 5 || style == 0 {
+            for (ins, m) in [(0.07, b), (0.1, a), (0.17, c), (0.18, b), (0.2, a)] {
+                lay(&mut self.k, &mut y, 0.0, 0.0, (w - ins).max(0.05), (d - ins).max(0.05), &m);
             }
-        }
-        if self.e >= 5 && self.r.chance(0.5) {
-            for i in 0..5 {
-                let x = (-0.8 + 0.4 * i as f32) * (w - 0.3);
-                self.k.bx([x - 0.03, 0.0, -d + 0.26], [x + 0.03, y, d - 0.26], &b);
+            for (i, z) in [-1.0f32, 1.0].into_iter().enumerate() {
+                for j in 0..((w - 0.3) / 0.11) as usize {
+                    let x = -w + 0.2 + 0.11 * (j as f32 + 0.5 * i as f32 + 0.5);
+                    lay(&mut self.k, &mut y, x, z * (d - 0.135), 0.018, 0.018, &[b, c][j % 2]);
+                    y -= 0.0005;
+                }
+            }
+            for (k, m) in [(0.8f32, b), (0.72, c), (0.68, a), (0.4, b), (0.34, a), (0.14, c)] {
+                let (hx, hz) = ((w - 0.28) * k, (d - 0.26) * k);
+                y += 0.0005;
+                // a stepped lozenge
+                let n = 6;
+                for i in 0..n {
+                    let (z0, z1) = (hz * i as f32 / n as f32, hz * (i + 1) as f32 / n as f32);
+                    let x = hx * (1.0 - i as f32 / n as f32);
+                    for s in [-1.0f32, 1.0] {
+                        let (p, q) = (z0.min(z1) * s, z0.max(z1) * s);
+                        self.k.quad_uv([v3(-x, y, p), v3(x, y, p), v3(x, y, q), v3(-x, y, q)], [[-x, p], [x, p], [x, q], [-x, q]], Vec3::Y, &m, [1.0; 4]);
+                    }
+                }
+            }
+        } else if style == 1 {
+            let n = 11;
+            for i in 0..n {
+                let x = -w + 0.06 + (self.w - 0.12) * (i as f32 + 0.5) / n as f32;
+                let hx = [0.02f32, 0.055, 0.012, 0.03][(i * 3 + 1) % 4];
+                lay(&mut self.k, &mut y, x, 0.0, hx, d - 0.03, &[b, c][i % 2]);
+                y -= 0.0005;
             }
         } else {
-            for (k, m) in [(0.62, b), (0.5, c), (0.42, a), (0.18, b)] {
-                self.k.turned(Vec3::ZERO, &[((w - 0.25) * k, y), (0.0, y)], 4, [1.0, (d - 0.25) / (w - 0.25)], &m);
-                y += 0.0012;
-            }
+            lay(&mut self.k, &mut y, 0.0, 0.0, w - 0.05, d - 0.05, &c);
+            lay(&mut self.k, &mut y, 0.0, 0.0, w - 0.06, d - 0.06, &Mat { col: a.col * 1.06, ..a });
         }
+        let n = (self.d / 0.045) as usize;
         for s in [-1.0f32, 1.0] {
-            for i in 0..18 {
-                let z = -d + self.d * (i as f32 + 0.5) / 18.0;
-                self.k.bx([s * w, 0.0, z - 0.012], [s * (w + 0.05), 0.004, z + 0.012], &c);
+            for i in 0..n {
+                let z = -d + self.d * (i as f32 + 0.5) / n as f32;
+                let (l, k) = (self.r.range([0.04, 0.055]), self.r.range([-0.008, 0.008]));
+                let q = [v3(s * w, 0.005, z - 0.011), v3(s * w, 0.005, z + 0.011), v3(s * (w + l), 0.0015, z + 0.016 + k), v3(s * (w + l), 0.0015, z - 0.013 + k)];
+                self.k.quad_uv(q, q.map(|p| [p.x, p.z]), Vec3::Y, &c, [0.8, 0.8, 1.0, 1.0]);
             }
         }
     }
 
     fn plant(&mut self) {
         let h = self.h;
-        let clay = plain([0.6, 0.35, 0.22], 0.8);
-        let pot = if self.e < 5 { clay } else { [self.c.china, self.c.iron, clay][self.r.int(0, 2) as usize] };
+        let clay = plain([0.58, 0.39, 0.29], 0.85);
+        let pot = if self.e < 5 { clay } else { [self.c.china, self.c.iron, clay, plain([0.56, 0.55, 0.52], 0.8)][self.r.int(0, 3) as usize] };
         let r = self.w.min(self.d) * 0.42;
-        self.k.turned(Vec3::ZERO, &[(r * 0.72, 0.0), (r, h * 0.26), (r * 0.9, h * 0.26), (r * 0.85, h * 0.22), (0.0, h * 0.22)], 12, [1.0; 2], &pot);
-        let c = if self.r.chance(0.5) { [0.16, 0.34, 0.13] } else { [0.25, 0.42, 0.18] };
-        // arching blades: each leaf a folded strip of three quads
-        for i in 0..15 {
-            let a = i as f32 * 2.4;
-            let up = self.r.range([0.55, 1.0]);
-            let out = self.r.range([0.2, 0.34]) * (1.3 - up * 0.6);
-            let m = plain(shade(c, self.r.range([0.75, 1.25])), 0.45);
-            let (dir, side) = (v3(a.cos(), 0.0, a.sin()), v3(-a.sin(), 0.0, a.cos()));
-            let y0 = h * 0.22;
-            let p = |t: f32| dir * out * t * t + Vec3::Y * (y0 + (h - y0) * up * (t * 1.55 - 0.55 * t * t));
-            let wd = |t: f32| 0.055 * (PI * (t * 0.85 + 0.1)).sin();
-            for k in 0..3 {
-                let (t0, t1) = (k as f32 / 3.0, (k + 1) as f32 / 3.0);
-                let q = [p(t0) - side * wd(t0), p(t0) + side * wd(t0), p(t1) + side * wd(t1), p(t1) - side * wd(t1)];
-                let nn = side.cross(q[3] - q[0]).normalize_or(Vec3::Y);
-                self.k.quad_uv(q, [[0.0; 2]; 4], nn, &m, [0.7, 0.7, 1.0, 1.0]);
-                self.k.quad_uv(q, [[0.0; 2]; 4], -nn, &m, [0.6, 0.6, 0.9, 0.9]);
+        self.k.turned(Vec3::ZERO, &[(r * 0.68, 0.0), (r * 0.72, 0.01), (r * 0.92, h * 0.21), (r, h * 0.215), (r, h * 0.255), (r * 0.98, h * 0.26), (r * 0.9, h * 0.258), (r * 0.86, h * 0.235)], 24, [1.0; 2], &pot);
+        self.k.turned(Vec3::ZERO, &[(r * 0.88, h * 0.236), (r * 0.5, h * 0.243), (0.0, h * 0.24)], 14, [1.0; 2], &plain([0.16, 0.12, 0.09], 1.0));
+        self.k.turned(Vec3::ZERO, &[(r * 0.72, 0.001), (r * 0.95, 0.012), (r * 0.93, 0.013), (r * 0.7, 0.005)], 20, [1.0; 2], &pot);
+        let y0 = h * 0.235;
+        let kind = self.r.int(0, 2);
+        match kind {
+            // arching fronds, the young ones upright
+            0 => {
+                for (n, len, droop, spread) in [(9, 1.05, 0.42, 0.26), (10, 0.82, 0.65, 0.5)] {
+                    self.leaves(v3(0.0, y0, 0.0), n, h * len, 0.06, droop, [0.27, 0.37, 0.19], spread);
+                }
+            }
+            // stiff sword leaves
+            1 => {
+                for (n, len, spread) in [(8, 0.86, 0.07), (9, 0.62, 0.15)] {
+                    self.leaves(v3(0.0, y0, 0.0), n, h * len, 0.062, 0.04, [0.3, 0.39, 0.25], spread);
+                }
+            }
+            // a small tree: two stems, broad dark leaves in tiers
+            _ => {
+                let bark = plain([0.37, 0.3, 0.23], 0.9);
+                for (x, z, top) in [(-0.03f32, 0.02f32, 0.93f32), (0.035, -0.02, 0.72)] {
+                    self.k.tube(&[v3(x, y0 - 0.02, z), v3(x * 1.6, h * 0.5, z * 1.4), v3(x * 1.2, h * top, z * 2.6)], 0.011, 8, &bark);
+                    for i in 0..5 {
+                        let t = 0.42 + (top - 0.42) * i as f32 / 4.0;
+                        self.leaves(v3(x * 1.4, h * t, z * 2.0), if i == 4 { 7 } else { 5 }, 0.27 - 0.015 * i as f32, 0.12, 0.5, [0.21, 0.31, 0.18], if i == 4 { 0.5 } else { 0.95 });
+                    }
+                }
+            }
+        }
+    }
+
+    /// One framed picture with its lower left corner at (x0, y0).
+    fn framed(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) {
+        let old = self.e < 5;
+        let gilt = bright([0.62, 0.49, 0.29], 0.42);
+        let fr = if old { [gilt, self.c.dark][self.r.int(0, 1) as usize] } else { [self.c.iron, self.c.pale, plain([0.82, 0.82, 0.8], 0.5), self.c.wood][self.r.int(0, 3) as usize] };
+        let t = if old { 0.05 } else { 0.016 };
+        let small = (x1 - x0).min(y1 - y0);
+        let m = if old { 0.0 } else { small * self.r.range([0.1, 0.2]) };
+        let board = plain([0.87, 0.86, 0.82], 0.95);
+        if old {
+            self.k.moulded(x0, x1, y0, y1, -0.02, &[(0.0, 0.0), (0.0, 0.028), (0.006, 0.036), (0.014, 0.038), (0.024, 0.026), (t - 0.01, 0.018), (t - 0.004, 0.021), (t, 0.012)], &fr, &board);
+        } else {
+            self.k.moulded(x0, x1, y0, y1, -0.02, &[(0.0, 0.0), (0.0, 0.028), (0.0015, 0.03), (t - 0.0015, 0.03), (t, 0.028), (t, 0.012)], &fr, &board);
+        }
+        let (x0, x1, y0, y1) = (x0 + t + m, x1 - t - m, y0 + t + m, y1 - t - m);
+        let (w, h, z) = (x1 - x0, y1 - y0, -0.0078);
+        let rough = if old { 0.45 } else { 0.8 };
+        let seed = self.wob();
+        // a strip of paint up to a wandering line, coat upon coat
+        let coat = |k: &mut Kb, i: usize, c: [f32; 3], line: &dyn Fn(f32) -> f32| {
+            let us: Vec<f32> = (0..=14).map(|i| i as f32 / 14.0).collect();
+            k.sheet(&us, &[0.0, 1.0], false, &plain(c, rough), 1.0, |u, v| v3(x0 + w * u, y0 + h * v * line(u).clamp(0.02, 1.0), z + 0.0004 * i as f32), |u, v| [u * w, v * h]);
+        };
+        let wave = |u: f32, f: f32, s: f32| super::shapes::ripple(u * f, s, seed + s);
+        match self.r.int(0, 4) {
+            // a landscape: sky, far hills, a wood, the near field
+            0 | 1 => {
+                let set = [[[0.72, 0.74, 0.72], [0.78, 0.71, 0.6], [0.5, 0.56, 0.58], [0.31, 0.36, 0.28], [0.52, 0.48, 0.33], [0.4, 0.35, 0.24]], [[0.62, 0.68, 0.72], [0.74, 0.76, 0.74], [0.4, 0.48, 0.53], [0.27, 0.35, 0.37], [0.44, 0.5, 0.5], [0.62, 0.6, 0.5]]][self.r.int(0, 1) as usize];
+                coat(&mut self.k, 0, set[0], &|_| 1.0);
+                coat(&mut self.k, 1, set[1], &|u| 0.72 + 0.05 * wave(u, 5.0, 1.0));
+                coat(&mut self.k, 2, set[2], &|u| 0.52 + 0.09 * wave(u, 6.0, 2.0));
+                coat(&mut self.k, 3, set[3], &|u| 0.4 + 0.05 * wave(u, 17.0, 3.0) + 0.05 * wave(u, 4.0, 4.0));
+                coat(&mut self.k, 4, set[4], &|u| 0.3 + 0.05 * wave(u, 4.0, 5.0));
+                coat(&mut self.k, 5, set[5], &|u| 0.12 + 0.06 * wave(u, 6.0, 6.0));
+            }
+            // a print: a few rounded shapes in three inks
+            2 if !old => {
+                coat(&mut self.k, 0, [0.83, 0.79, 0.71], &|_| 1.0);
+                let s = w.min(h);
+                for (i, c) in [[0.66, 0.42, 0.31], [0.27, 0.33, 0.36], [0.73, 0.6, 0.4], [0.45, 0.5, 0.42]].into_iter().enumerate() {
+                    let (cx, cy) = (x0 + w * self.r.range([0.3, 0.7]), y0 + h * self.r.range([0.25, 0.75]));
+                    let (rx, ry) = (s * self.r.range([0.13, 0.24]), s * self.r.range([0.13, 0.24]));
+                    let vs: Vec<f32> = (0..=14).map(|i| i as f32 / 14.0 * TAU).collect();
+                    self.k.sheet(&[0.0, 1.0], &vs, false, &plain(c, rough), 1.0, |u, v| v3((cx + u * rx * v.cos()).clamp(x0, x1), (cy + u * ry * v.sin() * (1.0 + 0.25 * v.cos())).clamp(y0, y1), z + 0.0004 * (i + 1) as f32), |u, v| [u, v]);
+                }
+            }
+            // a photograph: a dark shore and a bright sea
+            3 if !old => {
+                coat(&mut self.k, 0, [0.76, 0.76, 0.75], &|_| 1.0);
+                coat(&mut self.k, 1, [0.58, 0.58, 0.58], &|u| 0.62 + 0.03 * wave(u, 5.0, 1.0));
+                coat(&mut self.k, 2, [0.4, 0.4, 0.4], &|_| 0.45);
+                coat(&mut self.k, 3, [0.17, 0.17, 0.17], &|u| 0.1 + 0.3 * (u - 0.35).max(0.0) + 0.05 * wave(u, 13.0, 2.0));
+            }
+            // a sitter: dark ground, shoulders, collar and head
+            _ => {
+                coat(&mut self.k, 0, if old { [0.23, 0.18, 0.13] } else { [0.6, 0.6, 0.57] }, &|_| 1.0);
+                let (cx, s) = (x0 + w * 0.5, h * 0.5);
+                let coat2 = self.c.cloth;
+                coat(&mut self.k, 1, [0.13, 0.12, 0.12], &|u| (0.4 - 1.5 * ((u - 0.5).abs() * w / h - 0.08).max(0.0).powi(2) - 0.25 * (u - 0.5).abs() * w / h).max(0.02));
+                let _ = coat2;
+                for (dx, y, rx, ry, c) in [(0.0f32, 0.78f32, 0.14f32, 0.16f32, [0.72, 0.69, 0.62]), (0.0, 0.93, 0.1, 0.16, [0.58, 0.43, 0.34]), (0.01, 1.22, 0.215, 0.27, [0.21, 0.15, 0.11]), (0.0, 1.15, 0.175, 0.235, [0.66, 0.51, 0.41])] {
+                    let vs: Vec<f32> = (0..=14).map(|i| i as f32 / 14.0 * TAU).collect();
+                    let k = z + 0.0008 + (y + dx).fract() * 0.0003 + if rx < 0.18 && ry > 0.2 { 0.0012 } else if ry > 0.2 { 0.0008 } else { 0.0004 };
+                    self.k.sheet(&[0.0, 1.0], &vs, false, &plain(c, rough), 1.0, |u, v| v3(cx + dx * s + u * rx * s * v.cos(), y0 + y * s + u * ry * s * v.sin(), k), |u, v| [u, v]);
+                }
             }
         }
     }
 
     fn picture(&mut self) {
         let (w, h) = (self.w * 0.5, self.h);
-        let (linen, cloth) = (self.c.linen, self.c.cloth);
-        let fr = if self.e < 5 { bright([0.8, 0.6, 0.28], 0.4) } else { [self.c.iron, self.c.pale, self.c.linen][self.r.int(0, 2) as usize] };
-        let t = 0.035;
-        for (a, b, c, d) in [(-w, w, 0.0, t), (-w, w, h - t, h), (-w, -w + t, t, h - t), (w - t, w, t, h - t)] {
-            self.k.bx([a, c, -0.02], [b, d, 0.015], &fr);
-        }
-        self.k.bx([-w + t, t, -0.02], [w - t, h - t, 0.0], &linen);
-        let m = if self.e < 5 { 0.0 } else { 0.05 };
-        let (x0, x1, y0, y1) = (-w + t + m, w - t - m, t + m, h - t - m);
-        match self.r.int(0, 2) {
-            0 => {
-                // a landscape: sky, far hills, near field, a sun
-                for (i, (c, y)) in [([0.62, 0.72, 0.78], 1.0), ([0.42, 0.52, 0.58], 0.55), ([0.33, 0.42, 0.27], 0.42), ([0.5, 0.45, 0.24], 0.22)].into_iter().enumerate() {
-                    self.k.bx([x0, y0, 0.0], [x1, y0 + (y1 - y0) * y, 0.002 + i as f32 * 0.001], &plain(c, 0.6));
-                }
-                self.k.bx([x1 - 0.17, y1 - 0.12, 0.0], [x1 - 0.11, y1 - 0.06, 0.004], &plain([0.95, 0.85, 0.6], 0.6));
+        // one across, two of a size, a big one with two small, or an upright
+        match if self.w < 0.55 { 0 } else { self.r.int(0, 4) } {
+            0 | 1 => self.framed(-w, 0.0, w, h),
+            2 => {
+                self.framed(-w, 0.03, -0.025, h - 0.03);
+                self.framed(0.025, 0.03, w, h - 0.03);
             }
-            1 => {
-                // blocks of colour
-                let mut p = vec![(x0, x1, y0, y1)];
-                for i in 0..4 {
-                    let (a, b, c, d) = p.remove(0);
-                    let t = self.r.range([0.35, 0.65]);
-                    if i % 2 == 0 {
-                        p.extend([(a, a + (b - a) * t, c, d), (a + (b - a) * t, b, c, d)]);
-                    } else {
-                        p.extend([(a, b, c, c + (d - c) * t), (a, b, c + (d - c) * t, d)]);
-                    }
-                }
-                let cs = [[0.75, 0.3, 0.2], [0.9, 0.85, 0.75], [0.2, 0.3, 0.4], [0.85, 0.62, 0.25], [0.45, 0.5, 0.45]];
-                for (i, (a, b, c, d)) in p.into_iter().enumerate() {
-                    self.k.bx([a, c, 0.0], [b, d, 0.003], &plain(cs[i % 5], 0.7));
-                }
+            3 => {
+                let x = w * 0.25;
+                self.framed(-w, 0.0, x - 0.02, h);
+                self.framed(x + 0.02, h * 0.53, w, h - 0.01);
+                self.framed(x + 0.02, 0.03, w - 0.03, h * 0.47);
             }
-            _ => {
-                // a portrait: dark ground, shoulders and head
-                self.k.bx([x0, y0, 0.0], [x1, y1, 0.002], &plain([0.2, 0.15, 0.11], 0.5));
-                let k = (y1 - y0) * 0.5;
-                self.k.soft([-k * 0.55, y0, 0.0], [k * 0.55, y0 + k * 0.85, 0.008], 0.004, &cloth);
-                self.k.soft([-k * 0.24, y0 + k * 0.8, 0.0], [k * 0.24, y0 + k * 1.5, 0.012], 0.006, &plain([0.72, 0.54, 0.42], 0.6));
-            }
+            _ => self.framed(-h * 0.42, -0.05, h * 0.42, h + 0.08),
         }
     }
 
     fn mirror(&mut self) {
         let (w, h) = (self.w * 0.5, self.h);
-        let fr = if self.e < 5 { bright([0.8, 0.6, 0.28], 0.4) } else { self.c.metal };
-        self.k.bx([-w, 0.0, -0.015], [w, h, 0.005], &fr);
-        self.k.bx([-w + 0.025, 0.025, 0.005], [w - 0.025, h - 0.025, 0.008], &bright([0.66, 0.71, 0.74], 0.06));
+        let glass = bright([0.66, 0.71, 0.74], 0.06);
+        if self.e < 5 {
+            let gilt = bright([0.62, 0.49, 0.29], 0.42);
+            self.k.moulded(-w, w, 0.0, h, -0.015, &[(0.0, 0.0), (0.0, 0.024), (0.006, 0.032), (0.016, 0.034), (0.026, 0.022), (0.04, 0.016), (0.044, 0.018), (0.05, 0.01), (0.068, 0.013)], &gilt, &glass);
+        } else {
+            let fr = [self.c.metal, self.c.pale, self.c.iron][self.tone(3)];
+            self.k.moulded(-w, w, 0.0, h, -0.015, &[(0.0, 0.0), (0.0, 0.022), (0.0015, 0.024), (0.011, 0.024), (0.0125, 0.022), (0.0125, 0.014), (0.03, 0.016)], &fr, &glass);
+        }
     }
 
     fn tapestry(&mut self) {
@@ -1391,16 +2035,25 @@ impl F {
         self.k.bx([-w, 0.0, -d], [w, h * 0.8, -d + 0.02], &wd);
         for s in [-1.0f32, 1.0] {
             self.k.bx([s * (w - 0.012) - 0.012, 0.0, -d], [s * (w - 0.012) + 0.012, h * 0.8, d * 0.6], &wd);
-            self.k.beam(v3(0.0, h, -0.01), v3(s * (w + 0.04), h * 0.76, -0.01), Vec3::Z, 0.025, d * 1.7, &wd);
+            self.k.lath(v3(0.0, h, -0.01), v3(s * (w + 0.04), h * 0.76, -0.01), Vec3::Z, 0.025, d * 1.7, &wd);
         }
         self.k.turned(v3(0.0, 0.03, -0.02), &[(0.06, 0.0), (0.05, 0.12), (0.07, 0.2), (0.025, 0.24), (0.04, 0.29), (0.0, 0.35)], 9, [1.0, 0.7], &gold);
-        self.k.prism(v3(w * 0.6, 0.03, d * 0.3), 0.012, 0.0, 0.08, 6, &linen, true);
+        self.k.post(v3(w * 0.6, 0.03, d * 0.3), 0.012, 0.0, 0.08, 6, &linen, true);
     }
 
     fn switch(&mut self) {
         let (w, h, china) = (self.w * 0.5, self.h, self.c.china);
-        self.k.bx([-w, 0.0, -0.01], [w, h, 0.0], &china);
-        self.k.bx([-w * 0.45, h * 0.3, 0.0], [w * 0.45, h * 0.7, 0.006], &china);
+        if self.e < 5 {
+            // brass dome and dolly
+            let brass = bright([0.6, 0.48, 0.3], 0.38);
+            self.k.turned_z(v3(0.0, h * 0.5, -0.01), &[(w, 0.0), (w * 0.98, 0.006), (w * 0.7, 0.022), (w * 0.25, 0.028), (0.0, 0.028)], 18, &brass);
+            self.k.tube(&[v3(0.0, h * 0.5, 0.014), v3(0.0, h * 0.5 + 0.012, 0.034)], 0.0045, 8, &brass);
+            return;
+        }
+        self.k.moulded(-w, w, 0.0, h, -0.01, &[(0.0, 0.0), (0.0, 0.006), (0.003, 0.0085), (w * 0.55, 0.0085), (w * 0.57, 0.007)], &china, &china);
+        // the rocker, pressed one way
+        let q = Quat::from_rotation_x(0.09);
+        self.k.eased(v3(0.0, h * 0.5, 0.0005), [Vec3::X, q * Vec3::Y, q * Vec3::Z], v3(w * 0.42, h * 0.3, 0.0025), 0.0012, &china);
     }
 
     fn hydroponics(&mut self) {
@@ -1430,60 +2083,97 @@ impl F {
         let glow = plain([1.0, 0.95, 0.86], 0.6);
         let (iron, metal) = (self.c.iron, plain([0.2, 0.15, 0.08], 0.4));
         match kind {
-            // a hanging globe
             "bulb_pendant" => {
-                self.k.prism(Vec3::ZERO, 0.05, h - 0.02, h, 10, &iron, false);
-                self.k.tube(&[v3(0.0, h * 0.75, 0.0), v3(0.0, h, 0.0)], 0.006, 5, &iron);
-                self.k.turned(Vec3::ZERO, &[(0.0, 0.0), (w * 0.5, h * 0.06), (w * 0.8, h * 0.3), (w * 0.5, h * 0.62), (w * 0.14, h * 0.72), (w * 0.14, h * 0.78)], 14, [1.0; 2], &glow);
+                // on its flex from a rose: an opal globe, or a bare lamp under an enamelled shade
+                self.k.turned(Vec3::ZERO, &[(0.02, h - 0.03), (0.046, h - 0.022), (0.05, h - 0.004), (0.05, h)], 18, [1.0; 2], &iron);
+                self.k.tube(&[v3(0.0, h * 0.72, 0.0), v3(0.0, h - 0.02, 0.0)], 0.0035, 6, &iron);
+                if self.e < 5 || self.tone(2) == 0 {
+                    let green = plain([0.045, 0.06, 0.052], 0.35);
+                    self.k.turned(Vec3::ZERO, &[(w, h * 0.16), (w * 1.005, h * 0.175), (w * 0.8, h * 0.34), (w * 0.42, h * 0.52), (w * 0.2, h * 0.6), (w * 0.17, h * 0.72), (0.0, h * 0.75)], 28, [1.0; 2], &green);
+                    self.k.turned(Vec3::ZERO, &[(w * 0.15, h * 0.56), (w * 0.4, h * 0.5), (w * 0.78, h * 0.32), (w * 0.985, h * 0.165)], 28, [1.0; 2], &plain([0.3, 0.28, 0.24], 0.5));
+                    self.k.turned(Vec3::ZERO, &[(0.0, h * 0.12), (0.016, h * 0.13), (0.03, h * 0.19), (0.032, h * 0.25), (0.024, h * 0.33), (0.014, h * 0.4), (0.013, h * 0.48)], 14, [1.0; 2], &glow);
+                } else {
+                    let r = h * 0.33;
+                    let globe: Vec<(f32, f32)> = (0..=11).map(|i| { let a = -FRAC_PI_2 + (FRAC_PI_2 + 1.12) * i as f32 / 11.0; (r * a.cos().max(0.0), r + r * a.sin()) }).collect();
+                    self.k.turned(Vec3::ZERO, &globe, 28, [1.0; 2], &glow);
+                    let y = r + r * 1.12f32.sin();
+                    self.k.turned(Vec3::ZERO, &[(r * 0.46, y - 0.008), (r * 0.46, y + 0.012), (r * 0.3, y + 0.02), (0.012, y + 0.03), (0.01, y + 0.06), (0.0, y + 0.062)], 20, [1.0; 2], &iron);
+                }
             }
             // a drum of opal glass on the ceiling
             "led_ceiling" => {
                 let r = w.min(0.22);
-                self.k.turned(Vec3::ZERO, &[(0.0, 0.0), (r * 0.8, 0.004), (r * 0.97, h * 0.3), (r, h * 0.8)], 20, [1.0; 2], &glow);
-                self.k.turned(Vec3::ZERO, &[(r, h * 0.7), (r * 1.06, h * 0.7), (r * 1.06, h)], 20, [1.0; 2], &iron);
+                self.k.turned(Vec3::ZERO, &[(0.0, -0.004), (r * 0.5, 0.0), (r * 0.85, h * 0.12), (r * 0.96, h * 0.3), (r, h * 0.5), (r, h * 0.74)], 32, [1.0; 2], &glow);
+                self.k.turned(Vec3::ZERO, &[(r * 0.99, h * 0.66), (r * 1.035, h * 0.68), (r * 1.045, h * 0.74), (r * 1.045, h)], 32, [1.0; 2], &iron);
             }
             // a black rail with lamp heads turned to the walls
             "track_spots" => {
                 self.k.bx([-w, h - 0.03, -0.018], [w, h, 0.018], &iron);
                 for (i, x) in [-0.8f32, -0.28, 0.28, 0.8].into_iter().enumerate() {
                     let side = if i % 2 == 0 { 1.0 } else { -1.0 };
-                    let (a, b) = (v3(x * w, h * 0.55, side * 0.01), v3(x * w, h * 0.12, side * 0.075));
-                    self.k.tube(&[v3(x * w, h - 0.03, 0.0), a], 0.008, 5, &iron);
-                    self.k.tube(&[a + (a - b) * 0.25, b], 0.034, 10, &iron);
-                    self.k.tube(&[b, b + (b - a) * 0.04], 0.029, 10, &glow);
+                    let turn = self.r.range([-0.03, 0.03]);
+                    let (a, b) = (v3(x * w, h * 0.55, side * 0.01), v3(x * w + turn, h * 0.12, side * 0.075));
+                    self.k.eased(v3(x * w, h - 0.037, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.045, 0.009, 0.015), 0.004, &iron);
+                    self.k.tube(&[v3(x * w, h - 0.04, 0.0), a], 0.006, 8, &iron);
+                    let back = a + (a - b) * 0.25;
+                    self.k.turned_between(back, b, &[(0.0, 0.0), (0.024, 0.0), (0.031, 0.08), (0.033, 0.3), (0.036, 1.0), (0.032, 1.0), (0.027, 0.86)], 18, &iron);
+                    self.k.turned_between(back, b, &[(0.029, 0.9), (0.0, 0.9)], 16, &glow);
                 }
             }
             "downlight" => {
-                self.k.turned(Vec3::ZERO, &[(w * 0.72, h), (w * 0.72, h * 0.2), (w, 0.0), (w, h)], 16, [1.0; 2], &plain([0.93, 0.93, 0.92], 0.5));
-                self.k.turned(Vec3::ZERO, &[(0.0, h * 0.3), (w * 0.72, h * 0.3)], 14, [1.0; 2], &glow);
+                self.k.spun(Vec3::ZERO, &[(w * 0.72, h * 0.3), (w * 0.86, 0.004), (w * 0.93, 0.0), (w, h * 0.12), (w, h)], 20, [1.0; 2], &plain([0.34, 0.34, 0.335], 0.5));
+                self.k.spun(Vec3::ZERO, &[(0.0, h * 0.3), (w * 0.72, h * 0.3)], 20, [1.0; 2], &glow);
             }
             // a fabric drum close under the ceiling
             "shade_light" => {
-                let cloth = plain([1.0, 0.9, 0.74], 0.9);
-                self.k.prism(Vec3::ZERO, 0.05, h - 0.02, h, 12, &metal, false);
-                self.k.tube(&[v3(0.0, h * 0.6, 0.0), v3(0.0, h, 0.0)], 0.008, 6, &metal);
-                self.k.turned(Vec3::ZERO, &[(0.0, 0.012), (w * 0.96, 0.012), (w, 0.0), (w * 0.96, h * 0.75), (0.0, h * 0.75)], 24, [1.0; 2], &cloth);
+                let cloth = plain([0.93, 0.83, 0.68], 0.9);
+                self.k.turned(Vec3::ZERO, &[(0.02, h - 0.03), (0.055, h - 0.02), (0.06, h - 0.003), (0.06, h)], 18, [1.0; 2], &metal);
+                self.k.tube(&[v3(0.0, h * 0.6, 0.0), v3(0.0, h - 0.02, 0.0)], 0.007, 8, &metal);
+                self.k.turned(Vec3::ZERO, &[(0.0, 0.014), (w * 0.955, 0.014)], 28, [1.0; 2], &glow);
+                self.k.turned(Vec3::ZERO, &[(w * 0.955, 0.014), (w * 0.965, 0.0), (w, 0.0), (w * 0.975, h * 0.75), (w * 0.955, h * 0.752), (w * 0.955, h * 0.7), (0.0, h * 0.68)], 32, [1.0; 2], &cloth);
+                for y in [0.0, h * 0.72] {
+                    let r = w * (1.0 - 0.025 * y / (h * 0.75)) + 0.0008;
+                    self.k.turned(Vec3::ZERO, &[(r, y), (r + 0.001, y + 0.002), (r + 0.001, y + 0.009), (r, y + 0.011)], 32, [1.0; 2], &Mat { col: cloth.col * 0.62, ..cloth });
+                }
+                for i in 0..3 {
+                    let a = i as f32 * TAU / 3.0;
+                    self.k.cord(&[v3(0.0, h * 0.74, 0.0), v3(a.cos() * w * 0.96, h * 0.74, a.sin() * w * 0.96)], 0.002, &metal);
+                }
             }
             "led_panel" | "ambient_strip" => {
-                self.k.bx([-w, 0.0, -d], [w, h, d], &iron);
-                self.k.bx([-w + 0.015, -0.002, -d + 0.01], [w - 0.015, h * 0.5, d - 0.01], &glow);
+                // a slim frame round the sheet of light, which sits a little above it
+                let fr = plain([0.3, 0.3, 0.3], 0.45);
+                let t = (w.min(d) * 0.12).min(0.014);
+                let k = self.apart(|f| f.k.moulded(-w, w, -d, d, 0.0, &[(0.0, -h), (0.0, 0.0), (t, 0.0), (t, -h * 0.2)], &fr, &glow));
+                self.k.place_q(&k, Vec3::ZERO, Quat::from_rotation_x(FRAC_PI_2));
             }
             "torch_bracket" => {
                 self.k.tube(&[v3(0.0, h * 0.25, -d), v3(0.0, h * 0.35, d * 0.4)], 0.012, 5, &iron);
-                self.k.turned(v3(0.0, 0.0, d * 0.4), &[(0.012, 0.0), (0.025, h * 0.5), (0.04, h * 0.62)], 7, [1.0; 2], &plain([0.12, 0.08, 0.05], 1.0));
-                self.k.turned(v3(0.0, h * 0.6, d * 0.4), &[(0.03, 0.0), (0.05, 0.06), (0.025, 0.16), (0.0, 0.24)], 7, [1.0; 2], &plain([1.0, 0.6, 0.2], 1.0));
+                self.k.turned(v3(0.0, 0.0, d * 0.4), &[(0.0, -0.02), (0.014, -0.012), (0.017, h * 0.2), (0.026, h * 0.48), (0.034, h * 0.5), (0.041, h * 0.63), (0.03, h * 0.65), (0.0, h * 0.64)], 12, [1.0; 2], &plain([0.12, 0.08, 0.05], 1.0));
+                self.k.turned(v3(0.0, h * 0.6, d * 0.4), &[(0.026, 0.0), (0.043, 0.04), (0.045, 0.075), (0.03, 0.13), (0.013, 0.19), (0.0, 0.25)], 12, [1.0; 2], &plain([1.0, 0.6, 0.2], 1.0));
             }
             "gas_lamp" => {
-                self.k.tube(&[v3(0.0, h * 0.4, -d), v3(0.0, h * 0.2, 0.0), v3(0.0, h * 0.4, d * 0.2)], 0.008, 5, &metal);
-                self.k.turned(v3(0.0, h * 0.4, d * 0.2), &[(0.02, 0.0), (0.06, 0.05), (0.07, 0.12), (0.055, 0.18), (0.05, 0.18)], 12, [1.0; 2], &glow);
+                // a wall plate, a swan-necked arm with its tap, a glass bell open at the top, the mantle in it
+                self.k.turned_z(v3(0.0, h * 0.36, -d), &[(0.038, 0.0), (0.036, 0.006), (0.022, 0.01), (0.014, 0.022), (0.0, 0.024)], 18, &metal);
+                self.k.tube(&[v3(0.0, h * 0.36, -d), v3(0.0, h * 0.33, -d * 0.45), v3(0.0, h * 0.18, -d * 0.1), v3(0.0, h * 0.2, d * 0.15), v3(0.0, h * 0.34, d * 0.2)], 0.007, 9, &metal);
+                self.k.tube(&[v3(-0.022, h * 0.3, d * 0.2), v3(0.022, h * 0.3, d * 0.2)], 0.0035, 6, &metal);
+                let c = v3(0.0, h * 0.34, d * 0.2);
+                self.k.turned(c, &[(0.01, -0.01), (0.026, 0.0), (0.034, 0.006), (0.034, 0.016), (0.026, 0.02)], 16, [1.0; 2], &metal);
+                self.k.turned(c, &[(0.03, 0.012), (0.05, 0.035), (0.066, 0.075), (0.068, 0.105), (0.058, 0.15), (0.05, 0.175), (0.056, 0.2), (0.054, 0.2), (0.047, 0.175)], 22, [1.0; 2], &glow);
             }
             _ => {
-                // candles and oil lamps on a wall bracket
-                self.k.bx([-0.03, 0.0, -d], [0.03, h * 0.6, -d + 0.01], &metal);
-                self.k.tube(&[v3(0.0, h * 0.1, -d), v3(0.0, h * 0.1, d * 0.5)], 0.007, 5, &metal);
-                self.k.turned(v3(0.0, h * 0.1, d * 0.5), &[(0.012, 0.0), (0.035, 0.015), (0.035, 0.02), (0.0, 0.02)], 9, [1.0; 2], &metal);
-                self.k.prism(v3(0.0, 0.0, d * 0.5), 0.011, h * 0.1 + 0.02, h * 0.72, 7, &plain([0.5, 0.45, 0.36], 0.8), true);
-                self.k.turned(v3(0.0, h * 0.72, d * 0.5), &[(0.004, 0.0), (0.011, 0.015), (0.006, 0.035), (0.0, 0.055)], 6, [1.0; 2], &plain([1.0, 0.75, 0.35], 1.0));
+                // a bracket with a bright plate behind the flame: an oil lamp with its chimney, or a candle
+                self.k.turned_z(v3(0.0, h * 0.5, -d), &[(0.05, 0.0), (0.05, 0.003), (0.044, 0.007), (0.02, 0.003), (0.0, 0.003)], 20, &metal);
+                let c = v3(0.0, h * 0.1, d * 0.4);
+                self.k.tube(&[v3(0.0, h * 0.25, -d + 0.004), v3(0.0, h * 0.02, -d * 0.4), c - Vec3::Y * 0.004], 0.006, 9, &metal);
+                self.k.turned(c, &[(0.0, -0.006), (0.02, -0.004), (0.036, 0.006), (0.037, 0.014), (0.035, 0.014), (0.03, 0.006), (0.0, 0.004)], 18, [1.0; 2], &metal);
+                if kind.contains("oil") {
+                    self.k.turned(c, &[(0.024, 0.006), (0.036, 0.018), (0.036, 0.03), (0.02, 0.044), (0.014, 0.05), (0.02, 0.054), (0.02, 0.062)], 16, [1.0; 2], &metal);
+                    self.k.turned(c, &[(0.018, 0.06), (0.027, 0.08), (0.026, 0.1), (0.014, 0.13), (0.013, h * 0.86), (0.011, h * 0.86)], 16, [1.0; 2], &glow);
+                } else {
+                    self.k.turned(c, &[(0.0125, 0.004), (0.0115, h * 0.5), (0.013, h * 0.515), (0.011, h * 0.53), (0.007, h * 0.52), (0.0, h * 0.515)], 14, [1.0; 2], &plain([0.46, 0.42, 0.34], 0.6));
+                    self.k.turned(c, &[(0.003, h * 0.53), (0.0085, h * 0.6), (0.0095, h * 0.65), (0.006, h * 0.74), (0.0, h * 0.86)], 12, [1.0; 2], &plain([1.0, 0.76, 0.4], 1.0));
+                }
             }
         }
     }

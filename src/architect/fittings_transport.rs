@@ -217,8 +217,8 @@ impl F {
         let (body, dark) = (plain([0.87, 0.88, 0.89], 0.3), self.c.iron);
         self.k.soft([-w, 0.0, -d], [w, 0.05, d], 0.02, &dark);
         self.k.soft([-w * 0.8, 0.05, -d * 0.6], [w * 0.8, h * 0.62, d * 0.35], 0.04, &body);
-        self.k.beam(v3(0.0, h * 0.62, d * 0.1), v3(0.0, h * 0.97, -d * 0.3), v3(0.0, 0.4, 1.0), self.w * 0.9, 0.06, &dark);
-        self.k.beam(v3(0.0, h * 0.65, d * 0.1 + 0.032), v3(0.0, h * 0.94, -d * 0.24 + 0.032), v3(0.0, 0.4, 1.0), self.w * 0.76, 0.008, &glow([0.75, 0.85, 0.95], 7));
+        self.k.lath(v3(0.0, h * 0.62, d * 0.1), v3(0.0, h * 0.97, -d * 0.3), v3(0.0, 0.4, 1.0), self.w * 0.9, 0.06, &dark);
+        self.k.lath(v3(0.0, h * 0.65, d * 0.1 + 0.032), v3(0.0, h * 0.94, -d * 0.24 + 0.032), v3(0.0, 0.4, 1.0), self.w * 0.76, 0.008, &glow([0.75, 0.85, 0.95], 7));
         self.k.bx([-w * 0.8, h * 0.42, d * 0.35], [w * 0.8, h * 0.56, d * 0.35 + 0.01], &plain(a, 0.4));
         self.k.bx([-0.07, h * 0.3, d * 0.35], [0.07, h * 0.33, d * 0.35 + 0.015], &plain(b, 0.4));
     }
@@ -308,11 +308,11 @@ impl F {
                 let p: Vec<Vec3> = (0..=5).map(|i| { let t = (i as f32 / 5.0 - 0.5) * 1.5; c + v3(s * t.cos() * 0.62, 0.0, t.sin() * 0.62) }).collect();
                 for q in p.windows(2) {
                     let n = v3(q[1].z - q[0].z, 0.0, q[0].x - q[1].x).normalize_or(Vec3::X);
-                    self.k.beam(q[0] + Vec3::Y * 1.12, q[1] + Vec3::Y * 1.12, n, 2.2, 0.03, &plain([0.55, 0.66, 0.72], 0.15));
+                    self.k.lath(q[0] + Vec3::Y * 1.12, q[1] + Vec3::Y * 1.12, n, 2.2, 0.03, &plain([0.55, 0.66, 0.72], 0.15));
                 }
             }
-            self.k.prism(v3(ax, 0.0, 0.0), 0.72, 0.0, 0.03, 20, &iron, true);
-            self.k.prism(v3(ax, 0.0, 0.0), 0.72, 2.2, 2.35, 20, &grey, true);
+            self.k.post(v3(ax, 0.0, 0.0), 0.72, 0.0, 0.03, 20, &iron, true);
+            self.k.post(v3(ax, 0.0, 0.0), 0.72, 2.2, 2.35, 20, &grey, true);
         }
         // the panel between lanes
         self.k.bx([w - 0.05, 0.0, -d * 0.5], [w, 1.3, d * 0.5], &plain([0.62, 0.66, 0.7], 0.3));
@@ -599,9 +599,9 @@ impl F {
                     let q = lh * 0.27;
                     let n = Vec3::Z * s;
                     let side = dir.cross(n);
-                    self.k.beam(o - dir * q, o + dir * q * 0.8, n, lh * 0.09, 0.004, &ink);
+                    self.k.lath(o - dir * q, o + dir * q * 0.8, n, lh * 0.09, 0.004, &ink);
                     for k in [-1.0f32, 1.0] {
-                        self.k.beam(o + dir * q, o + dir * q * 0.15 + side * k * q * 0.8, n, lh * 0.09, 0.004, &ink);
+                        self.k.lath(o + dir * q, o + dir * q * 0.15 + side * k * q * 0.8, n, lh * 0.09, 0.004, &ink);
                     }
                 }
                 let (o, al, room) = if arrow.is_some() { (v3(0.0, cy - lh * 0.2, zz) - r * (w - lh * 1.05), Align::Left, self.w - lh * 1.4) } else { (v3(0.0, cy - lh * 0.2, zz), Align::Centre, self.w * 0.9) };
@@ -702,9 +702,9 @@ impl F {
         } else {
             let m = if year < 1990 { Mat::new(M_CONCRETE, [0.72, 0.71, 0.68]) } else { plain([0.86, 0.87, 0.88], 0.35) };
             let steel = self.c.metal;
-            self.k.prism(Vec3::ZERO, r * 0.86, 0.0, h, 20, &m, false);
-            self.k.prism(Vec3::ZERO, r, 0.0, 0.32, 20, &steel, true);
-            self.k.prism(Vec3::ZERO, r * 0.93, h - 0.08, h, 20, &steel, true);
+            self.k.post(Vec3::ZERO, r * 0.86, 0.0, h, 20, &m, false);
+            self.k.post(Vec3::ZERO, r, 0.0, 0.32, 20, &steel, true);
+            self.k.post(Vec3::ZERO, r * 0.93, h - 0.08, h, 20, &steel, true);
         }
     }
 
@@ -712,17 +712,17 @@ impl F {
         let (r, z) = (self.w * 0.5, self.d * 0.5);
         let (iron, white) = (self.c.iron, plain([0.95, 0.94, 0.9], 0.5));
         let from = self.k.m.vertices.len();
-        self.k.prism(Vec3::ZERO, r, -z, z * 0.7, 28, &iron, true);
-        self.k.prism(Vec3::ZERO, r * 0.92, z * 0.7, z * 0.75, 28, &white, true);
+        self.k.post(Vec3::ZERO, r, -z, z * 0.7, 28, &iron, true);
+        self.k.post(Vec3::ZERO, r * 0.92, z * 0.7, z * 0.75, 28, &white, true);
         super::sitekit::shift(&mut self.k, from, glam::Mat3::from_rotation_x(FRAC_PI_2), v3(0.0, r, 0.0));
         let face = z * 0.75 + 0.004;
         for i in 0..12 {
             let a = i as f32 / 12.0 * PI * 2.0;
             let o = v3(a.sin(), a.cos(), 0.0);
-            self.k.beam(v3(0.0, r, face) + o * r * if i % 3 == 0 { 0.7 } else { 0.78 }, v3(0.0, r, face) + o * r * 0.86, Vec3::Z, r * if i % 3 == 0 { 0.07 } else { 0.035 }, 0.004, &iron);
+            self.k.lath(v3(0.0, r, face) + o * r * if i % 3 == 0 { 0.7 } else { 0.78 }, v3(0.0, r, face) + o * r * 0.86, Vec3::Z, r * if i % 3 == 0 { 0.07 } else { 0.035 }, 0.004, &iron);
         }
         for (a, l, t) in [(5.2f32, 0.48, 0.075), (0.9, 0.74, 0.05)] {
-            self.k.beam(v3(0.0, r, face + 0.004), v3(a.sin() * l * r, r + a.cos() * l * r, face + 0.004), Vec3::Z, t * r, 0.005, &iron);
+            self.k.lath(v3(0.0, r, face + 0.004), v3(a.sin() * l * r, r + a.cos() * l * r, face + 0.004), Vec3::Z, t * r, 0.005, &iron);
         }
     }
 
@@ -743,7 +743,7 @@ impl F {
         let home = v3(self.r.range([-0.2, 0.2]) * w, h * 0.5, d);
         for _ in 0..7 {
             let p = v3(self.r.range([-w * 0.85, w * 0.85]), self.r.range([h * 0.15, h * 0.85]), d);
-            self.k.beam(home, p, Vec3::Z, 0.012, 0.003, &red);
+            self.k.lath(home, p, Vec3::Z, 0.012, 0.003, &red);
             self.k.bx([p.x - 0.02, p.y - 0.02, d - 0.002], [p.x + 0.02, p.y + 0.02, d + 0.004], &red);
         }
     }
@@ -755,10 +755,10 @@ impl F {
         self.k.bx([-w + 0.04, 0.12, -d + 0.2], [w - 0.04, 0.135, d - 0.04], &metal);
         self.k.bx([-0.06, 0.1, -d + 0.02], [0.06, h - 0.4, -d + 0.14], &iron);
         let from = self.k.m.vertices.len();
-        self.k.prism(Vec3::ZERO, 0.24, -0.06, 0.05, 22, &metal, true);
-        self.k.prism(Vec3::ZERO, 0.21, 0.05, 0.055, 22, &plain([0.94, 0.93, 0.88], 0.5), true);
+        self.k.post(Vec3::ZERO, 0.24, -0.06, 0.05, 22, &metal, true);
+        self.k.post(Vec3::ZERO, 0.21, 0.05, 0.055, 22, &plain([0.94, 0.93, 0.88], 0.5), true);
         super::sitekit::shift(&mut self.k, from, glam::Mat3::from_rotation_x(FRAC_PI_2), v3(0.0, h - 0.24, -d + 0.1));
-        self.k.beam(v3(0.0, h - 0.24, -d + 0.16), v3(0.1, h - 0.1, -d + 0.16), Vec3::Z, 0.012, 0.004, &iron);
+        self.k.lath(v3(0.0, h - 0.24, -d + 0.16), v3(0.1, h - 0.1, -d + 0.16), Vec3::Z, 0.012, 0.004, &iron);
     }
 
     fn bins(&mut self, year: i32) {
@@ -867,7 +867,7 @@ impl F {
             self.k.soft([x, h, -d + 0.02], [x1, h + 0.42, -d + 0.36], 0.015, &iron);
             for j in 0..4 {
                 let c = v3(x + (x1 - x) * (0.2 + 0.2 * j as f32), h + if j % 2 == 0 { 0.13 } else { 0.28 }, -d + 0.37);
-                self.k.beam(c - Vec3::X * 0.035, c + Vec3::X * 0.035, Vec3::Z, 0.07, 0.02, &metal);
+                self.k.lath(c - Vec3::X * 0.035, c + Vec3::X * 0.035, Vec3::Z, 0.07, 0.02, &metal);
             }
             self.k.bx([x + 0.05, h + 0.33, -d + 0.36], [x + 0.13, h + 0.38, -d + 0.365], &glow([1.0, 0.65, 0.25], 9));
         }
