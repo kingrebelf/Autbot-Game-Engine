@@ -272,7 +272,7 @@ fn trim_paint(uv: vec2f, base: vec3f, px: vec2f) -> Mt {
     let br = rn(uv, vec2f(5.0, 520.0), 351u, px);
     let sag = rn(uv, vec2f(14.0, 40.0), 352u, px);
     let sm = smudge(uv, 353u, px);
-    return mt(base * (1.0 + 0.012 * br - 0.02 * sm), 0.000014 * br + 0.00005 * sag, 0.30 + 0.12 * sm + 0.03 * br);
+    return mt(base * (1.0 + 0.012 * br - 0.02 * sm), 0.000005 * br + 0.00005 * sag, 0.30 + 0.12 * sm + 0.03 * br);
 }
 
 // Glazed wall tile. Layer: 0 0.15 m square, 1 0.2 x 0.1 bonded, 2 0.3 x 0.6 standing, 3 0.1 square.

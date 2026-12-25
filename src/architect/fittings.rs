@@ -623,7 +623,9 @@ impl F {
         for s in [-1.0f32, 1.0] {
             self.k.quad_uv([v3(s * a, y, -d), v3(s * a, y, z), v3(s * b, y2, z2), v3(s * b, y2, -d)], [[0.0; 2]; 4], v3(s * 0.75, 0.66, 0.0), &steel, [1.0; 4]);
         }
-        self.k.bx([-0.125, 1.872, -d], [0.125, 2.34, -d + 0.25], &steel);
+        // (up to the ceiling, where a collar closes the gap)
+        let top = if self.head > 2.0 { self.head } else { 2.34 };
+        self.k.bx([-0.125, 1.872, -d], [0.125, top - 0.002, -d + 0.25], &steel);
         for i in 0..4 {
             self.k.turned_z(v3(-0.06 + 0.04 * i as f32, 1.646, -d + 0.47), &[(0.007, 0.0), (0.006, 0.003), (0.0, 0.003)], 10, &iron);
         }
@@ -953,7 +955,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         // the pan at the back wall
         let wide = self.w > 1.3;
         let mut r = Rng::new(1);
-        let mut o = F { k: Kb::default(), c: colours(self.e, self.tier, &mut r), r, e: self.e, tier: self.tier, analog: self.analog, w: 0.4, h: 0.8, d: 0.7 };
+        let mut o = F { k: Kb::default(), c: colours(self.e, self.tier, &mut r), r, e: self.e, tier: self.tier, head: 0.0, analog: self.analog, w: 0.4, h: 0.8, d: 0.7 };
         o.wc(wide);
         self.k.place(&o.k, v3(if wide { -w + 0.5 } else { 0.0 }, 0.0, -d + 0.36), 0.0);
     }
