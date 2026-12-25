@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Shadows of buildings far off
+- Buildings cast shadows as far as `shadow_distance` reaches (700 m on high). They stopped at a third of it, so streets,
+  squares and towers further down the avenue stood in flat light on cards without ray tracing.
+- The edge of a tower's shadow is as soft as its height makes it.
+
+### City lights drawn out over the water
+- By night the windows and lamps of a far bank lie on the water as long broken streaks that reach towards you, instead
+  of short faint columns by the shore.
+
 ### Rain on cars, glass and walls
 - Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
@@ -110,6 +119,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Table lamps, floor lamps and candles on furniture are lit and light what is round them.
 - The picture is exposed for the room you stand in: white ceilings and walls look white, not grey-brown.
 - Entrance halls of public buildings always have their reception desk, seats, plants, notices and a mat at the door.
+- Kitchens have wall cupboards on both sides of the cooker hood, in line over every free stretch of worktop and in the
+  colour of the units below.
 
 ### Kitchens and bakeries
 - A cooker hood reaches the ceiling, and cupboards, shelves and pictures hang beside it instead of through it.
@@ -319,6 +330,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The edge of a square or a yard is a bank of earth and grass, no longer a row of paving stones stood on end.
 - Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
 - The painted lanes of a wide street stay at most 3.5 m, so its parking lanes show as such.
+- Kerbs are low where a drive crosses the pavement: houses, parking garages and car parks. The slabs rise from there to
+  their full height at the back.
+- The way in to a car park rises to the pavement instead of ending at a 30 cm step below it.
+- The lines of car parks follow the asphalt they are painted on and no longer vanish into it, and they wear like the
+  lines of the road.
+- One set of lines on a car park, where the cars stand: two or three were painted over each other.
+- Asphalt close to the camera is a fine grain, no longer like loose gravel.
+- Streets of beaten earth show cart ruts, paler trodden ways beside them and stones gathered along the edges.
 
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
@@ -568,6 +587,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The road to an airport, port or industrial estate arrives level with its gate, on a bank or in a cutting. It followed the
   land and could end 11 m below the levelled site, so nobody could drive in. `clashes` reports such a step
   (`step_between_roads`). These roads are also part of the city's lane network now, so traffic finds its way there. Garages have a paved drive to their gates and stairs behind the glass of their tower.
+- Where a road ends on another place's road (an avenue on an old town's street, an airport's road at its gate) one of the
+  two comes level with the other, by a ramp done before its next junction, and the ground is graded with it. Steps up to
+  15 m and thin dark gaps across the asphalt are gone. A finished highway stays as it is and the street comes to it.
+- `plan_building` levels the ground under the building, with banks around, and keeps trees 5 m off. On a slope the hill came up
+  through the ground floor.
+- `road_network_check` names the places it finds cut off from the rest (a street and a point of each).
 - Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
   stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.

@@ -96,6 +96,18 @@ impl RoadNetwork {
         comps
     }
 
+    /// Where the first few parts of the network are: a street of each and a point on it.
+    fn places_of(&self, comps: &[Vec<LaneId>]) -> String {
+        let mut out = String::new();
+        for c in comps.iter().take(4) {
+            let Some(l) = c.first().and_then(|id| self.lane(*id)) else { continue };
+            let p = l.points[l.points.len() / 2];
+            let name = self.road(RoadId(l.id.road)).map_or("", |r| &r.name);
+            out += &format!("; {} by {name} at [{:.0}, {:.0}]", c.len(), p.x, p.z);
+        }
+        out
+    }
+
     pub fn check(&self) -> Report {
         let mut rep = Report::default();
         for l in self.lanes_iter() {
@@ -129,7 +141,7 @@ impl RoadNetwork {
         rep.largest_component = comps.first().map(|c| c.len()).unwrap_or(0);
         if comps.len() > 1 {
             let small: usize = comps.iter().skip(1).map(|c| c.len()).sum();
-            rep.warnings.push(format!("{} lanes are outside the largest strongly connected part ({} parts): from some of them you cannot get everywhere", small, comps.len()));
+            rep.warnings.push(format!("{} lanes are outside the largest strongly connected part ({} parts): from some of them you cannot get everywhere{}", small, comps.len(), self.places_of(&comps[1..])));
         }
         for j in self.junctions_iter() {
             for c in &j.connectors {

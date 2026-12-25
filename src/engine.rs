@@ -32,6 +32,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Smallest thing (metres across) that casts a shadow into the far cascade.
+const FAR_CASTER_SIZE: f32 = 6.0;
 const MAX_GPU_BODIES: usize = 8;
 const GRASS_SPACING: f64 = 0.42;
 /// The grass grid is 600 cells across at most (`grass_side` in grass.wgsl); this is its half width in metres.
@@ -2489,8 +2491,12 @@ impl Engine {
             mpp: globals.screen[3],
             min_pixels: s.entity_min_pixels,
             budget: s.entity_budget as usize,
-            shadow_texel: [cull.views[1].mpp_const, cull.views[2].mpp_const, cull.views[3].mpp_const],
-            shadow_min_texels: [cull.views[1].min_pixels, cull.views[2].min_pixels, cull.views[3].min_pixels],
+            shadow_texel: std::array::from_fn(|c| cull.views[c + 1].mpp_const),
+            // (into the far cascade only buildings and the like: small things' shadows cannot be seen that far off)
+            shadow_min_texels: std::array::from_fn(|c| {
+                let v = &cull.views[c + 1];
+                if c == 3 { v.min_pixels.max(FAR_CASTER_SIZE / v.mpp_const.max(1e-6)) } else { v.min_pixels }
+            }),
             shadow_min_pixels: s.entity_shadow_pixels,
         };
         FrameOwned {

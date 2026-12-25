@@ -199,8 +199,9 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
     let (region, era) = place_of(plan);
     let mut pt = Painter::new(e, vec!["architect".into(), format!("settlement:{name}")], body, left, region, era);
     pt.year = super::props::year_of(plan.year, &pt.era);
-    for r in &plan.roads {
-        draw_road(&mut pt, r);
+    let drives = if plan.facility.is_none() { super::yards::Drives::new(&*pt.e, &pt.era, &pt.region, plan, &|_| true) } else { Default::default() };
+    for (r, drops) in plan.roads.iter().zip(drives.crossings(plan)) {
+        draw_road(&mut pt, r, drops);
     }
     // squares: paving draped on the ground
     for s in &plan.squares {
@@ -270,7 +271,7 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
     }
     super::signs::draw_signs(&mut pt, plan, name);
     if plan.facility.is_none() {
-        let (trees, fences) = super::yards::draw_yards(&mut pt, plan, None);
+        let (trees, fences) = super::yards::draw_yards(&mut pt, plan, &drives, None);
         super::props::dress(&mut pt, plan, &trees, &fences);
     }
     super::sitedraw::draw(&mut pt, plan);
@@ -393,14 +394,22 @@ pub fn draw_approach(e: &mut dyn Canvas, b: &super::settlement::Site, tags: Vec<
 pub(super) fn draw_parts(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, body: String, left: usize, roads: &[usize], patches: &std::collections::HashSet<(i32, i32)>) -> Vec<u32> {
     let of = |f: &dyn Fn(&super::settlement::Site) -> String, k: &str| plan.buildings.first().map(f).unwrap_or_else(|| plan.stats.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string());
     let mut pt = Painter::new(e, vec!["architect".into(), format!("settlement:{name}")], body, left, of(&|b| b.region.clone(), "region"), of(&|b| b.era.clone(), "era"));
-    for k in roads {
-        draw_road(&mut pt, &plan.roads[*k]);
+    let lines: Vec<(Vec<Vec2>, f32)> = roads.iter().map(|k| (plan.roads[*k].xz(), plan.roads[*k].width_m * 0.5)).collect();
+    let near = |o: &Obb| {
+        super::yards::patches_of(&o.grow(45.0)).any(|p| patches.contains(&p)) || lines.iter().any(|(l, hw)| geom::dist_point_poly(o.c, l).0 < hw + o.half.length() + 2.0)
+    };
+    let drives = super::yards::Drives::new(&*pt.e, &pt.era, &pt.region, plan, &near);
+    if !roads.is_empty() {
+        let mut drops = drives.crossings(plan);
+        for k in roads {
+            draw_road(&mut pt, &plan.roads[*k], std::mem::take(&mut drops[*k]));
+        }
     }
     if !roads.is_empty() {
         draw_hydrants(&mut pt, plan);
     }
     if !patches.is_empty() {
-        super::yards::draw_yards(&mut pt, plan, Some(patches));
+        super::yards::draw_yards(&mut pt, plan, &drives, Some(patches));
     }
     pt.upload();
     pt.ids
@@ -680,6 +689,8 @@ struct Bed<'a> {
     dist: Vec<f32>,
     crown: Vec<f32>,
     bridges: Vec<(f32, f32)>,
+    /// where the kerb is low for a drive (yards.rs)
+    drops: Vec<super::yards::Crossing>,
 }
 
 impl<'a> Bed<'a> {
@@ -694,7 +705,30 @@ impl<'a> Bed<'a> {
             crown[i - 1] = crown[i - 1].min(crown[i] + (dist[i] - dist[i - 1]) / 12.0);
         }
         let bridges = r.structures.iter().filter(|st| st.kind == "bridge").map(|st| (st.from_m - 2.0, st.to_m + 2.0)).collect();
-        Self { road: r, xz, dist, crown, bridges }
+        Self { road: r, xz, dist, crown, bridges, drops: vec![] }
+    }
+
+    /// Low kerbs at these drives: not in the returns of a corner, and not on a bridge.
+    fn with_drops(mut self, drops: Vec<super::yards::Crossing>) -> Self {
+        let end = *self.dist.last().unwrap_or(&0.0);
+        self.drops = drops
+            .into_iter()
+            .filter(|c| {
+                let reach = c.half + KERB_RAMP;
+                let n = (reach * 2.0).ceil() as i32;
+                c.s > reach && c.s < end - reach && (-n..=n).map(|i| c.s + reach * i as f32 / n as f32).all(|s| {
+                    let e = self.edge(s, c.side);
+                    !e.open && e.out == 0.0 && e.turn == 0.0 && !self.on_bridge(s)
+                })
+            })
+            .collect();
+        self
+    }
+
+    /// How high the kerb stands here, as a share of its full height.
+    fn kerb(&self, s: f32, side: f32) -> f32 {
+        let up = |c: &super::yards::Crossing| ((s - c.s).abs() - c.half) / KERB_RAMP;
+        self.drops.iter().filter(|c| c.side == side).map(up).fold(1.0, f32::min).clamp(KERB_LOW, 1.0)
     }
 
     fn on_bridge(&self, s: f32) -> bool {
@@ -726,6 +760,9 @@ impl<'a> Bed<'a> {
         for m in &self.road.mouths {
             m.samples(&mut rows);
         }
+        for c in &self.drops {
+            rows.extend([c.half, c.half + KERB_RAMP].iter().flat_map(|r| [c.s - r, c.s + r]));
+        }
         rows.retain(|s| *s >= 0.0 && *s <= *self.dist.last().unwrap());
         rows.sort_unstable_by(f32::total_cmp);
         rows.dedup_by(|a, b| (*a - *b).abs() < 0.001);
@@ -756,6 +793,9 @@ impl Section {
 const PAVEMENT: f32 = 0.12;
 /// The step up from the carriageway to the pavement.
 const KERB: f32 = 0.15;
+/// What is left of that step at a drive, as a share of it, and how far the kerb takes to come down to it.
+const KERB_LOW: f32 = 0.15;
+const KERB_RAMP: f32 = 0.9;
 const SHOULDER: f32 = 2.5;
 
 /// Run per rise of a road's embankment (1:2, a bank that grass and a mower can hold).
@@ -796,6 +836,24 @@ pub fn pad_edits(plan: &SettlementPlan, body: &str) -> Vec<StampDef> {
         edits.extend(footprint_edits(&b.obb, level, 0.0, (1.5 + 1.6 * depth).clamp(2.0, 7.0), body));
     }
     edits
+}
+
+/// The level ground for one building by itself, cut into the slope as deep as it is filled out below, and the highest
+/// point of the land under it now.
+pub fn building_pad(g: &dyn Ground, o: &Obb) -> (super::sites::Pad, f32) {
+    let (nx, nz) = ((o.half.x * 2.0 / 3.0).ceil().clamp(2.0, 60.0) as i32, (o.half.y * 2.0 / 3.0).ceil().clamp(2.0, 60.0) as i32);
+    let at = |i: i32, n: i32, half: f32| (i as f32 / n as f32 * 2.0 - 1.0) * half;
+    let land: Vec<f32> = (0..=nx).flat_map(|i| (0..=nz).map(move |j| (i, j))).map(|(i, j)| o.to_world(Vec2::new(at(i, nx, o.half.x), at(j, nz, o.half.y)))).map(|p| g.height(p.x, p.y)).collect();
+    let (lo, hi) = land.iter().fold((f32::MAX, f32::MIN), |(lo, hi), h| (lo.min(*h), hi.max(*h)));
+    let mut level = land.iter().sum::<f32>() / land.len() as f32;
+    if lo < g.water_level() {
+        level = level.max(g.water_level() + 0.5);
+    }
+    let depth = (hi - level).max(level - lo);
+    // a path's width beyond the walls
+    let (half, long) = (o.half.x + 1.5, o.half.y + 1.5);
+    let (a, b) = (o.to_world(Vec2::new(0.0, -long)), o.to_world(Vec2::new(0.0, long)));
+    (super::sites::Pad { a: a.into(), b: b.into(), half, ya: level, yb: level, ease: (1.5 + 1.6 * depth).clamp(2.0, 14.0), bare: true }, hi)
 }
 
 /// The discs that cover a building's footprint: a level pad (`kind` 0), or no more than cleared of plants (2).
@@ -943,6 +1001,7 @@ fn road_row(bd: &Bed, s: f32, offs: &[f32], ground: &dyn Fn(f32, f32) -> f32) ->
     let inner = hw - sidewalk;
     let edges = [bd.edge(s, -1.0), bd.edge(s, 1.0)];
     let deck = bd.on_bridge(s);
+    let kerbs = [bd.kerb(s, -1.0), bd.kerb(s, 1.0)];
     offs.iter().map(|&o| {
         let sign = o.signum();
         let e = edges[usize::from(o > 0.0)];
@@ -960,7 +1019,13 @@ fn road_row(bd: &Bed, s: f32, offs: &[f32], ground: &dyn Fn(f32, f32) -> f32) ->
         let walk = if outside && !e.open { (o.abs() - inner).clamp(0.0, sidewalk.min(limit * 0.9)) } else { 0.0 };
         let mut q = kerb + dir * walk;
         let offset = if outside { (inner + walk) * sign } else { o };
-        let mut y = section.top(offset) + if walk > 0.01 { KERB } else { 0.0 };
+        let mut y = section.top(offset) + if walk > 0.01 {
+            // at a drive the slabs rise from the low kerb to their full height at the back of the pavement
+            let low = kerbs[usize::from(o > 0.0)];
+            KERB * (low + (1.0 - low) * ((walk - 0.15) / (sidewalk - 0.15).max(0.1)).clamp(0.0, 1.0))
+        } else {
+            0.0
+        };
         if o.abs() > hw + 0.01 && !deck && !e.open {
             let run = bank_reach(ground, q, dir, y, o.abs() - hw).min(limit - walk);
             q += dir * run;
@@ -970,9 +1035,10 @@ fn road_row(bd: &Bed, s: f32, offs: &[f32], ground: &dyn Fn(f32, f32) -> f32) ->
     }).collect()
 }
 
-fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
+/// `drops`: where drives cross its pavements.
+fn draw_road(pt: &mut Painter, r: &super::roads::Road, drops: Vec<super::yards::Crossing>) {
     use super::kit;
-    let bd = Bed::new(r);
+    let bd = Bed::new(r).with_drops(drops);
     if bd.xz.len() < 2 || *bd.dist.last().unwrap() < 1.0 { return; }
     let hw = r.width_m * 0.5;
     let sidewalk = r.drawn_sidewalk();
@@ -1051,6 +1117,28 @@ fn draw_patch(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f32,
     draw_patch_ex(pt, what, c, size, angle_deg, surface, 1.5, 2.0);
 }
 
+/// The level of paving at a point: above the highest ground within `reach` metres.
+pub(super) fn paving_level(ground: &dyn Fn(f32, f32) -> f32, q: Vec2, reach: f32) -> f32 {
+    if reach <= 0.0 {
+        return ground(q.x, q.y) + 0.12;
+    }
+    let round = [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y, Vec2::new(0.7, 0.7), Vec2::new(-0.7, 0.7), Vec2::new(0.7, -0.7), Vec2::new(-0.7, -0.7)];
+    round.iter().map(|d| q + *d * reach).fold(ground(q.x, q.y), |g, r| g.max(ground(r.x, r.y))) + 0.08
+}
+
+/// The points of a sheet that `draw_patch_ex` lays, without its rim.
+pub(super) fn sheet_rows(ground: &(dyn Fn(f32, f32) -> f32 + Sync), c: Vec2, size: Vec2, angle_deg: f32, reach: f32, cell: f32) -> Vec<Vec<Vec3>> {
+    use rayon::prelude::*;
+    let a = angle_deg.to_radians();
+    let (ax, az) = (Vec2::new(a.cos(), -a.sin()), Vec2::new(a.sin(), a.cos()));
+    let [nx, nz] = [size.x, size.y].map(|s| (s / cell).ceil().max(1.0) as usize);
+    let at = |i: usize, j: usize| {
+        let q = c + ax * (size.x * (i as f32 / nx as f32 - 0.5)) + az * (size.y * (j as f32 / nz as f32 - 0.5));
+        Vec3::new(q.x, paving_level(ground, q, reach), q.y)
+    };
+    (0..=nz).into_par_iter().map(|j| (0..=nx).map(|i| at(i, j)).collect()).collect()
+}
+
 /// `reach`: the surface stays above the highest ground within this many metres (0 = follow the ground);
 /// `cell`: grid spacing.
 #[allow(clippy::too_many_arguments)]
@@ -1071,18 +1159,7 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
     let mut zs: Vec<f32> = vec![-size.y * 0.5 - skirt];
     zs.extend((0..=nz).map(|j| -size.y * 0.5 + size.y * j as f32 / nz as f32));
     zs.push(size.y * 0.5 + skirt);
-    // the paving level at each grid point: above the highest ground within 1.5 m
     let ground = pt.e.ground_fn();
-    let level = |q: Vec2| -> f32 {
-        let mut g = ground(q.x, q.y);
-        if reach > 0.0 {
-            for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y, Vec2::new(0.7, 0.7), Vec2::new(-0.7, 0.7), Vec2::new(0.7, -0.7), Vec2::new(-0.7, -0.7)] {
-                let r = q + d * reach;
-                g = g.max(ground(r.x, r.y));
-            }
-        }
-        g + if reach > 0.0 { 0.08 } else { 0.12 }
-    };
     use rayon::prelude::*;
     let rows: Vec<Vec<[f32; 3]>> = zs.par_iter().enumerate().map(|(j, &lz)| {
         offs.iter().enumerate().map(|(i, &lx)| {
@@ -1090,7 +1167,7 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
             // a round patch (turning circle): grid points outside the circle go under the grass
             let out_of_round = round && (lx * lx + lz * lz).sqrt() > size.x.min(size.y) * 0.5;
             let rim = j == 0 || j + 1 == zs.len() || i == 0 || i + 1 == offs.len() || out_of_round;
-            let y = if rim { ground(q.x, q.y) - 0.3 } else { level(q) };
+            let y = if rim { ground(q.x, q.y) - 0.3 } else { paving_level(&*ground, q, reach) };
             to_local(Vec3::new(q.x, y, q.y)).to_array()
         }).collect()
     }).collect();
@@ -1475,6 +1552,27 @@ mod road_tests {
                 assert_ne!(layer >> 4, 0, "keep the asphalt width for shading");
             }
         }
+    }
+
+    #[test]
+    fn kerbs_are_low_at_drives_but_not_in_corners() {
+        let mut roads = extend([main_road(), street(Vec2::Y * 9.0, Vec2::Y * 65.0)]);
+        grading::join(&mut roads.iter_mut().collect::<Vec<_>>());
+        let drop = |s| super::super::yards::Crossing { s, side: 1.0, half: 1.5 };
+        let bed = Bed::new(&roads[0]).with_drops(vec![drop(20.0), drop(47.0)]);
+        assert_eq!(bed.drops.len(), 1, "none in the corner of the side street");
+        assert!([17.6, 18.5, 21.5, 22.4].iter().all(|s| bed.rows().iter().any(|r| (r - s).abs() < 0.001)));
+        let offsets = kit::road_offsets(10.0, 2.0);
+        // the step at the kerb, and how the back of the pavement lies against a full one
+        let at = |s: f32| {
+            let r = road_row(&bed, s, &offsets, &|_, _| 60.0);
+            let full = road_row(&Bed::new(&roads[0]), s, &offsets, &|_, _| 60.0);
+            (r[8].y - r[7].y, r[9].y - full[9].y, r[2].y - full[2].y)
+        };
+        let (step, back, across) = at(20.0);
+        assert!((0.01..0.04).contains(&step), "{step}");
+        assert!(back.abs() < 1e-4 && across == 0.0, "{back} {across}");
+        assert!(at(17.0).0 > 0.14 && at(23.0).0 > 0.14);
     }
 
     #[test]

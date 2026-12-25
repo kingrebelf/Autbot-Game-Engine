@@ -8,11 +8,11 @@ use super::terrain::{Flat, Ground, Valley};
 use super::*;
 use glam::Vec2;
 
-fn lib() -> &'static Library {
+pub(super) fn lib() -> &'static Library {
     Library::get()
 }
 
-fn profile(era: &str, region: &str, wealth: &str, settlement: &str) -> Profile {
+pub(super) fn profile(era: &str, region: &str, wealth: &str, settlement: &str) -> Profile {
     Profile { era: era.into(), region: region.into(), wealth: wealth.into(), settlement: settlement.into(), overrides: Value::Null, year: epoch::year_in(era), technology: epoch::tech_of(epoch::year_in(era)) }
 }
 
@@ -590,6 +590,62 @@ fn a_road_starts_level_with_the_gate_it_leaves() {
     }
 }
 
+/// Roads of two plans that end on each other come level: the longer one gives way, once and exactly, also on a slope,
+/// and it is done before its next junction.
+#[test]
+fn ends_of_two_plans_come_level() {
+    let ground = Flat { h: 60.0, water: 40.0 };
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let router = roads::Router { g: &ground, rs: &rs, seed: 1 };
+    let road = |id: usize, a: Vec2, b: Vec2| router.build_line(id, "main", &[a, b], "test").unwrap();
+    let height = |r: &roads::Road, x: f32| r.points.iter().min_by(|a, b| (a[0] - x).abs().total_cmp(&(b[0] - x).abs())).unwrap()[1];
+    for (step, at) in [(1.0f32, 90.0), (6.0, 200.0), (-6.0, 200.0)] {
+        // a stub out of a gate, sloping a little; the way that goes on from it, with a side street
+        let mut stub = road(0, Vec2::new(-60.0, 0.0), Vec2::ZERO);
+        stub.points.iter_mut().for_each(|p| p[1] += step - p[0] * 0.02);
+        let mut way = road(0, Vec2::ZERO, Vec2::X * 700.0);
+        let mut side = road(1, Vec2::new(at, 0.0), Vec2::new(at, 200.0));
+        let changed = grading::seams(&mut [&mut stub, &mut way, &mut side], &[0, 1, 1]);
+        assert!(changed[1], "{changed:?}");
+        assert!((way.points[0][1] - stub.points.last().unwrap()[1]).abs() < 0.03, "{} on {}", way.points[0][1], stub.points.last().unwrap()[1]);
+        assert!((stub.points.last().unwrap()[1] - 60.0 - step).abs() < 0.5, "the stub stays");
+        assert!((height(&way, at) - side.points[0][1]).abs() < 0.05, "{step}: the side street is still level");
+        // a highway is drawn already: it stays as it is
+        let mut fixed = road(0, Vec2::ZERO, Vec2::X * 700.0);
+        let mut stub = road(0, Vec2::new(-160.0, 0.0), Vec2::ZERO);
+        stub.points.iter_mut().for_each(|p| p[1] += step);
+        let was = fixed.points.clone();
+        grading::seams(&mut [&mut fixed, &mut stub], &[usize::MAX, 0]);
+        assert_eq!(fixed.points, was);
+        assert!((stub.points.last().unwrap()[1] - was[0][1]).abs() < 0.03);
+    }
+}
+
+/// The land never comes through the floor of a building put on a slope with a knoll between the corners.
+#[test]
+fn a_lone_building_stands_on_level_ground() {
+    struct Knoll;
+    impl Ground for Knoll {
+        fn height(&self, x: f32, z: f32) -> f32 {
+            100.0 + x * 0.2 + 4.0 * (-(Vec2::new(x - 12.0, z - 9.0).length_squared()) / 40.0).exp()
+        }
+        fn water_level(&self) -> f32 {
+            40.0
+        }
+    }
+    let o = geom::Obb { c: Vec2::new(5.0, 3.0), half: Vec2::new(32.0, 20.0), angle: 0.6 };
+    let (pad, top) = draw::building_pad(&Knoll, &o);
+    assert!(top > 104.0, "{top}: the knoll is seen");
+    assert!(pad.ya < top - 2.0 && pad.ya > 98.0);
+    let land = sites::Shaped::new(&Knoll, &[], std::slice::from_ref(&pad));
+    for i in -20..=20 {
+        for j in -20..=20 {
+            let p = o.to_world(o.half * Vec2::new(i as f32, j as f32) / 20.0);
+            assert!((land.height(p.x, p.y) - pad.ya).abs() < 0.01, "{p}: {}", land.height(p.x, p.y));
+        }
+    }
+}
+
 /// Somewhere to draw that only remembers what was put there.
 struct Bed(Vec<crate::scene::Entity>);
 
@@ -965,6 +1021,34 @@ fn walls_belong_to_their_time() {
 }
 
 /// Whoever comes in at the street door finds somebody to ask, however small the hall is, and somewhere to sit.
+/// Wall cupboards hang over the worktops of a modern kitchen, clear of the cooker's hood and of windows.
+#[test]
+fn kitchens_have_wall_cupboards() {
+    let rs = lib().resolve(&profile("modern", "western_europe", "middle", "town")).unwrap();
+    let (mut kitchens, mut with) = (0, 0);
+    for b in ["suburban_house", "terraced_house", "cottage", "apartment_block"].into_iter().filter(|b| rs.buildings.contains_key(*b)) {
+        for seed in 1..9 {
+            let Ok(p) = plan_building(&rs, &Input { building: b.into(), tier: "middle".into(), seed, ..Default::default() }) else { continue };
+            for (l, r) in p.levels.iter().flat_map(|l| l.rooms.iter().map(move |r| (l, r))).filter(|(_, r)| matches!(r.kind.as_str(), "kitchen" | "kitchen_diner")) {
+                let here: Vec<_> = l.items.iter().filter(|i| i.room == r.id).collect();
+                let cups: Vec<_> = here.iter().filter(|i| i.item == "wall_cabinets").collect();
+                kitchens += 1;
+                with += !cups.is_empty() as i32;
+                for c in cups {
+                    let [x0, z0, x1, z1] = c.rect;
+                    assert!(x0 > r.rect[0] - 0.01 && x1 < r.rect[2] + 0.01 && z0 > r.rect[1] - 0.01 && z1 < r.rect[3] + 0.01, "{b} {seed}: a cupboard sticks out of the room");
+                    for s in here.iter().filter(|i| i.item == "stove") {
+                        let (x, z) = ((s.rect[0] + s.rect[2]) * 0.5, (s.rect[1] + s.rect[3]) * 0.5);
+                        assert!(x < x0 - 0.29 || x > x1 + 0.29 || z < z0 - 0.29 || z > z1 + 0.29, "{b} {seed}: a cupboard in the hood");
+                    }
+                }
+            }
+        }
+    }
+    println!("{with} of {kitchens} kitchens");
+    assert!(with * 10 >= kitchens * 7, "only {with} of {kitchens} kitchens have wall cupboards");
+}
+
 #[test]
 fn an_entrance_hall_has_its_desk_and_seats() {
     for year in [1890, 1955, 2024] {

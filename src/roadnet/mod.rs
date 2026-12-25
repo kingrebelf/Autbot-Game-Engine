@@ -342,6 +342,9 @@ pub struct Lot {
     /// rectangles the bays keep out of (the building the lot serves)
     #[serde(default)]
     pub keepout: Vec<parking::Keepout>,
+    /// its lines are drawn with the ground of its town (src/architect/yards.rs)
+    #[serde(default)]
+    pub painted: bool,
     #[serde(skip)]
     pub spaces: Vec<ParkingSpace>,
     #[serde(skip)]
