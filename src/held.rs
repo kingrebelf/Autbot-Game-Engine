@@ -118,11 +118,18 @@ mod tests {
             }
         }
         assert!(m.since().ran_ms >= 60.0, "at work: {:?}", m.since());
-        // 64 MB touched for the first time
-        let m = Meter::now();
-        let v = std::hint::black_box(vec![1u8; 64 << 20]);
-        let h = m.since();
-        assert!(h.faults > 0 && h.memory_mb > 32.0, "new memory: {h:?}");
-        drop(v);
+        // 64 MB touched for the first time (the count is the whole process's: another test that frees its memory in the
+        // same moment hides some of it, so there are a few tries)
+        let mut tries = vec![];
+        let seen = (0..20).any(|_| {
+            let m = Meter::now();
+            let v = std::hint::black_box(vec![1u8; 64 << 20]);
+            let h = m.since();
+            drop(v);
+            let ok = h.faults > 0 && h.memory_mb > 32.0;
+            tries.push(h);
+            ok
+        });
+        assert!(seen, "new memory: {tries:?}");
     }
 }
