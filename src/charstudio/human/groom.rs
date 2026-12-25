@@ -198,42 +198,44 @@ impl Around {
 /// `line`: this person's own hairline.
 fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let x = q.x.abs();
-    // over the forehead, up into the temples and down the sideburn
+    let b = back.max(0.0);
+    // --- over the forehead and up into the temples
     let peak = 0.05 * line[0] * (1.0 - sstep(0.0, 0.16, x));
     let ragged = 0.018 * (q.x * 23.0 + line[1] * 9.0).sin() + 0.012 * (q.x * 51.0 + line[2] * 20.0).sin();
-    let front = 7.87 - peak + ragged + 0.05 * line[1] + 0.045 * sstep(0.12, 0.42, x) - 0.62 * sstep(0.47, 0.72, x);
-    // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it)
-    let gone = back * (0.10 + 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x)));
-    let nape = 6.70 + 0.10 * (1.0 - sstep(0.0, 0.30, x)) * (0.4 + line[2]) + 0.012 * (q.x * 31.0).sin();
-    let t = 1.0 - sstep(0.02, 0.62, q.z);
-    let mut l = front * (1.0 - t) + nape * t;
-    // (it recedes from the front, and thins out before it goes)
-    let gone = gone * (1.0 - t);
-    // (over centimetres: a receding hairline is no line. Half of that lies before where it would have ended)
-    let soft = 0.15 + 0.85 * back.max(0.0) * (1.0 - t);
-    let gone = gone - 0.30 * back.max(0.0) * (1.0 - t);
-    // (`past` below is measured upwards, or backwards: beside the temples and in their bays, where the hairline runs steeply, that is
-    // two or three times the way across it, and what is soft over the forehead would be a hard edge there)
-    let steep = {
-        let b = back.max(0.0);
-        let step = |f: &dyn Fn(f32) -> f32| (f(x + 0.02) - f(x - 0.02)).abs() / 0.04;
-        let up = step(&|x| 0.045 * sstep(0.12, 0.42, x) - 0.62 * sstep(0.47, 0.72, x) + b * 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x)));
-        let along = 0.9 * b * step(&|x| sstep(0.2, 0.5, x));
-        ((1.0 + up.max(along).powi(2)).sqrt().min(3.0) - 1.0) * (1.0 - t)
-    };
-    let back = back.max(0.0);
-    // round behind the ear
-    if q.z < 0.62 {
-        l = l.max(7.46 - 0.95 * sstep(0.24, -0.04, q.z) - 1.2 * sstep(0.66, 0.36, x));
-    }
-    if x > 0.55 && q.z > 0.50 && q.z < 0.80 {
-        l = l.min(7.18 + 0.6 * sstep(0.66, 0.84, q.z));
-    }
+    let edge = |x: f32| 0.045 * sstep(0.12, 0.42, x) - 0.62 * sstep(0.47, 0.72, x);
+    let bay = |x: f32| 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x));
+    let front = 7.87 - peak + ragged + 0.05 * line[1] + edge(x);
+    // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it. It
+    // recedes from the front, and thins out before it goes, over centimetres: a receding hairline is no line. Half of
+    // that lies before where it would have ended. The sides stay)
+    let soft = 0.15 + 0.85 * b * (1.0 - sstep(0.50, 0.70, x));
+    let past = q.y - front - back * (0.10 + bay(x)) + 0.30 * b;
     // (measured backwards on the crown, where up is no longer away from the hairline)
-    let past = if q.y > 7.75 && q.z > 0.3 { (q.y - l - gone).max((1.30 - 0.75 * back - 0.06 * line[1] - q.z) * 0.9 - 0.9 * sstep(0.2, 0.5, x) * back) } else { q.y - l - gone };
-    let ear = if q.y < 7.6 { sstep(0.79, 0.75, x) } else { 1.0 };
-    let crown = back * back * 1.1 * sstep(0.62, 0.25, ((q - Vec3::new(0.0, 8.42, 0.0)) * Vec3::new(1.0, 0.8, 1.0)).length());
-    sstep(-0.35 * soft * steep, soft * (1.0 + 0.65 * steep), past) * ear * (1.0 - crown.min(0.93))
+    let along = (1.30 - 0.75 * b - 0.06 * line[1] - q.z) * 0.9 - 0.9 * sstep(0.2, 0.5, x) * b;
+    let past = past + (along - past).max(0.0) * sstep(7.70, 7.95, q.y);
+    // (upwards or backwards is two or three times the way across a hairline that runs steeply, as beside the temples and
+    // in their bays: what is soft over the forehead would be a hard edge there)
+    let steep = {
+        let step = |f: &dyn Fn(f32) -> f32| (f(x + 0.02) - f(x - 0.02)).abs() / 0.04;
+        let k = step(&|x| edge(x) + b * bay(x)).max(0.9 * b * step(&|x| sstep(0.2, 0.5, x)));
+        (1.0 + k * k).sqrt().min(3.0) - 1.0
+    };
+    let front = sstep(-0.35 * soft * steep, soft * (1.0 + 0.65 * steep), past);
+    // --- down before the ear: to its middle on a man, short on women and children
+    let low = if back >= 0.0 { 7.06 } else { 7.20 } + 0.05 * line[1];
+    let burn = sstep(low - 0.02, low + 0.16, q.y) * sstep(0.86, 0.73, q.z - 0.14 * sstep(7.12, 7.42, q.y)) * sstep(0.58, 0.64, q.z + 0.3 * sstep(7.30, 7.50, q.y)) * sstep(0.60, 0.66, x);
+    // --- round over the ear, close behind it and across the nape, where it tapers
+    let wob = 0.012 * (q.x * 31.0).sin();
+    let nape = 6.66 + 0.10 * (1.0 - sstep(0.0, 0.30, x)) * (0.4 + line[2]) + wob;
+    let ear = 0.10 + 0.17 * sstep(6.85, 7.40, q.y) + wob + 0.005 * (q.y * 37.0 + line[0] * 9.0).sin();
+    let behind = sstep(ear + 0.09, ear - 0.10, q.z) * sstep(nape, nape + 0.36, q.y);
+    let over = sstep(7.38, 7.54, q.y + wob);
+    let w = sstep(0.35, 0.62, q.z);
+    let grow = behind.max(over) * (1.0 - w) + front.max(burn) * w;
+    // (none on the ears themselves)
+    let off = if q.y > 7.6 { 1.0 } else if q.z > 0.62 { sstep(0.82, 0.78, x) } else { sstep(0.79, 0.75, x) };
+    let crown = b * b * 1.1 * sstep(0.62, 0.25, ((q - Vec3::new(0.0, 8.42, 0.0)) * Vec3::new(1.0, 0.8, 1.0)).length());
+    grow * off * (1.0 - crown.min(0.93))
 }
 
 /// A place hair grows from.

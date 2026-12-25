@@ -70,7 +70,9 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrM
     o.sheen = vec3f(0.0);
     // the hair beneath the locks is a shade on the scalp's skin: a mixture of
     // the two in one colour. Cut out by a dither like the strands, half a cover is a grid of dots in every picture
-    if (strand_shade(uv, m)) {
+    // (where it is solid it is hair, and lit as hair is: lit as skin it was near black away from the sun, and showed between
+    // the patches of short hair on the back of a head as the rims of scales)
+    if (strand_shade(uv, m) && b.a < 0.97) {
         o.albedo = mix(m.layer.rgb, o.albedo, 1.0 - pow(1.0 - b.a, 1.9));
         o.alpha = smoothstep(0.01, 0.20, b.a);
         o.shade = (o.shade & 0xfffffff0u) | SHADE_SKIN;
