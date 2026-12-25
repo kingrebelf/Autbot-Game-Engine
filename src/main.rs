@@ -49,7 +49,9 @@ mod dlss;
 mod beasts;
 mod biomes;
 mod procgen;
+mod follow;
 mod stamp_grid;
+mod steady;
 mod shape;
 mod renderer;
 mod scans;
@@ -178,6 +180,7 @@ COMMANDS
   tools [--markdown]   list every agent tool (JSON, or a Markdown reference)
   shot --out a.png     render one screenshot and exit
   bench                timed fly-through, prints frame times
+  steady               how much the picture flickers and blurs in motion (--views)
   package --game <dir> --out <dir> [--exe <engine> --target windows|linux|macos]
                        make a game folder (with game.json) into a folder for players
   help | version
@@ -274,7 +277,7 @@ pub struct Opts {
     pub speed: Option<f32>,
 }
 
-pub const COMMANDS: &[&str] = &["play", "studio", "headless", "mcp", "call", "tools", "shot", "bench", "package", "help", "version"];
+pub const COMMANDS: &[&str] = &["play", "studio", "headless", "mcp", "call", "tools", "shot", "bench", "steady", "package", "help", "version"];
 const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--studio", "--no-audio", "--game", "--exe", "--target", "--hud", "--frames", "--dump", "--time", "--clock", "--set", "--cam", "--views", "--at", "--markdown", "--path", "--speed", "--dir", "--exit-with-parent", "--help", "--version"];
 
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
@@ -780,6 +783,30 @@ fn run_bench(o: Opts) -> Result<(), String> {
         println!("view {i}: {cam:?} {}", sets.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" "));
         e.place_camera(cam[0], cam[1], cam[2], cam[3], cam[4].clamp(-89.0, 89.0));
         bench_path(&mut e, &one)?;
+    }
+    Ok(())
+}
+
+/// `autbot steady`: shimmer, blur and error of the picture in motion at each of the `--views` (steady.rs).
+fn run_steady(o: Opts) -> Result<(), String> {
+    let mut e = offscreen_engine(&o)?;
+    let size = o.size.unwrap_or((1920, 1080));
+    if o.views.is_empty() {
+        return Err("steady needs --views \"x,z,height,yaw,pitch;...\"".into());
+    }
+    println!("on {}, {}x{}, render_scale {}, upscaler {}, msaa {}", e.renderer.adapter_name, size.0, size.1, e.settings.render_scale, e.settings.upscaler, e.settings.msaa);
+    let before = e.settings.clone();
+    for (i, (cam, sets)) in o.views.iter().enumerate() {
+        let old = std::mem::replace(&mut e.settings, before.clone());
+        for (k, v) in sets {
+            e.settings.set_checked(k, serde_json::Value::String(v.clone())).map_err(|er| format!("--views {k}={v}: {er}"))?;
+        }
+        e.apply_settings_change(&old);
+        let out = (o.out != "shot.png").then(|| format!("{}_{i}", o.out.trim_end_matches(".png")));
+        for (mv, s) in steady::run(&mut e, *cam, size, out.as_deref())? {
+            println!("steady view {i} {mv:<6} shimmer {:.2} (worst hundredth {:.1})  error {:.2}  sharpness {:.2}", s.shimmer, s.shimmer_p99, s.error, s.sharpness);
+        }
+        check_device()?;
     }
     Ok(())
 }
@@ -2084,6 +2111,7 @@ fn run(mut o: Opts) -> Result<(), String> {
         "headless" => run_headless(o),
         "shot" => run_shot(o),
         "bench" => run_bench(o),
+        "steady" => run_steady(o),
         "mcp" => mcp::run(o.port, o.headless_mcp, o.passthrough.clone()).map_err(|e| e.to_string()),
         "call" => {
             let method = o.positional.first().cloned().unwrap_or_else(|| "describe".into());
