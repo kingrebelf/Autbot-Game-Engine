@@ -1775,9 +1775,15 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
         if !list.is_empty() {
             let again: Vec<usize> = list.iter().map(|&i| index[i].1).collect();
             let ids: Vec<u64> = again.iter().map(|i| st.plan.roads[*i].id as u64).collect();
+            let mut moved: Vec<(super::roads::Road, super::roads::Road)> = vec![];
             for i in list {
-                st.plan.roads[index[i].1] = std::mem::take(&mut own[i]);
+                let new = std::mem::take(&mut own[i]);
+                let old = std::mem::replace(&mut st.plan.roads[index[i].1], new.clone());
+                if old.points.len() != new.points.len() || old.points.iter().zip(&new.points).any(|(a, b)| (a[1] - b[1]).abs() > 0.02) {
+                    moved.push((old, new));
+                }
             }
+            regrade(e, st, moved);
             let of = |x: &crate::scene::Entity, l: &str| x.data.pointer(&format!("/kit/{l}/seed")).and_then(|v| v.as_u64());
             // (its hydrants stand on the pavements: they are set down again on the new ones)
             remove_ids_if(e, &st.entities, |x| x.data.get("feature").is_some_and(|v| v == "hydrant"));
@@ -1794,6 +1800,30 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
     e.gc_generated_meshes();
     bump();
     down
+}
+
+/// The beds of roads that have got another height: the old ones out of the ground, the new ones in.
+fn regrade(e: &mut Engine, st: &mut Stored, moved: Vec<(super::roads::Road, super::roads::Road)>) {
+    if moved.is_empty() {
+        return;
+    }
+    let at = |p: [f32; 2]| p.map(f32::to_bits);
+    let bed = |s: &crate::engine::StampDef| s.road_end.filter(|_| s.kind == 3.0).map(|q| (at([s.x, s.z]), at([q[0], q[2]])));
+    let mut spots: std::collections::HashSet<[u32; 2]> = Default::default();
+    moved.iter().for_each(|(old, _)| spots.extend(old.points.iter().map(|p| at([p[0], p[2]]))));
+    let old = |s: &crate::engine::StampDef| bed(s).is_some_and(|(a, b)| spots.contains(&a) && spots.contains(&b));
+    let key = |s: &crate::engine::StampDef| (bed(s), s.height.to_bits(), s.body.clone());
+    let gone: std::collections::HashSet<_> = st.stamps.iter().filter(|s| old(s)).map(key).collect();
+    st.stamps.retain(|s| !old(s));
+    e.stamps.retain(|s| !(old(s) && gone.contains(&key(s))));
+    e.compile_stamps();
+    let new: Vec<super::roads::Road> = moved.into_iter().map(|m| m.1).collect();
+    let edits = road_edits(&new, &body_name(e), &EngineGround(e));
+    let room = Engine::MAX_TERRAIN_EDITS.saturating_sub(e.stamps.len());
+    let edits = &edits[..edits.len().min(room)];
+    e.stamps.extend(edits.iter().cloned());
+    st.stamps.extend(edits.iter().cloned());
+    e.compile_stamps();
 }
 
 /// The ground a small thing stands on.

@@ -590,6 +590,37 @@ fn a_road_starts_level_with_the_gate_it_leaves() {
     }
 }
 
+/// Roads of two plans that end on each other come level: the longer one gives way, once and exactly, also on a slope,
+/// and it is done before its next junction.
+#[test]
+fn ends_of_two_plans_come_level() {
+    let ground = Flat { h: 60.0, water: 40.0 };
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let router = roads::Router { g: &ground, rs: &rs, seed: 1 };
+    let road = |id: usize, a: Vec2, b: Vec2| router.build_line(id, "main", &[a, b], "test").unwrap();
+    let height = |r: &roads::Road, x: f32| r.points.iter().min_by(|a, b| (a[0] - x).abs().total_cmp(&(b[0] - x).abs())).unwrap()[1];
+    for (step, at) in [(1.0f32, 90.0), (6.0, 200.0), (-6.0, 200.0)] {
+        // a stub out of a gate, sloping a little; the way that goes on from it, with a side street
+        let mut stub = road(0, Vec2::new(-60.0, 0.0), Vec2::ZERO);
+        stub.points.iter_mut().for_each(|p| p[1] += step - p[0] * 0.02);
+        let mut way = road(0, Vec2::ZERO, Vec2::X * 700.0);
+        let mut side = road(1, Vec2::new(at, 0.0), Vec2::new(at, 200.0));
+        let changed = grading::seams(&mut [&mut stub, &mut way, &mut side], &[0, 1, 1]);
+        assert!(changed[1], "{changed:?}");
+        assert!((way.points[0][1] - stub.points.last().unwrap()[1]).abs() < 0.03, "{} on {}", way.points[0][1], stub.points.last().unwrap()[1]);
+        assert!((stub.points.last().unwrap()[1] - 60.0 - step).abs() < 0.5, "the stub stays");
+        assert!((height(&way, at) - side.points[0][1]).abs() < 0.05, "{step}: the side street is still level");
+        // a highway is drawn already: it stays as it is
+        let mut fixed = road(0, Vec2::ZERO, Vec2::X * 700.0);
+        let mut stub = road(0, Vec2::new(-160.0, 0.0), Vec2::ZERO);
+        stub.points.iter_mut().for_each(|p| p[1] += step);
+        let was = fixed.points.clone();
+        grading::seams(&mut [&mut fixed, &mut stub], &[usize::MAX, 0]);
+        assert_eq!(fixed.points, was);
+        assert!((stub.points.last().unwrap()[1] - was[0][1]).abs() < 0.03);
+    }
+}
+
 /// Somewhere to draw that only remembers what was put there.
 struct Bed(Vec<crate::scene::Entity>);
 
