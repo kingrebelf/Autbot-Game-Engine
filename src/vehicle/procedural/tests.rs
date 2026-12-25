@@ -202,6 +202,8 @@ fn shared_meshes_fit_the_car() {
         let d = def(k).unwrap();
         let fit = models::Fit::new(&d);
         let mut s = parked(&d, &cfg);
+        let sag = |s: &Sim| -> Vec<f64> { d.wheels.iter().map(|w| ((w.radius - models::wheel(s, w).unwrap().1.y) * 1000.0).round()).collect() };
+        println!("{k}: standing, its hubs sit lower than the tyres' radius by {:?} mm", sag(&s));
         let mut worst = fit.pose(&s).dent;
         s.controls.throttle = 1.0;
         for i in 0..60 * 8 {
@@ -219,6 +221,8 @@ fn shared_meshes_fit_the_car() {
         for _ in 0..60 * 4 {
             s.advance(1.0 / 60.0, &cfg);
         }
+        println!("{k}: after driving {:?} mm, flat: {:?}", sag(&s), s.damage.punctured);
+        assert!(s.damage.punctured.is_empty(), "{k}: driving burst {:?}", s.damage.punctured);
         // the ground under its middle is where the wheels' feet are
         let at = fit.pose(&s).p;
         assert!(at.y.abs() < 0.12, "{k}: the body's origin is {:.2} m off the ground", at.y);
@@ -228,5 +232,25 @@ fn shared_meshes_fit_the_car() {
         }
         let (d, _, _, s) = into_wall(k, 40.0, &cfg);
         assert!(models::shows(&s, models::Fit::new(&d).pose(&s).dent), "{k}: the crash shows");
+    }
+}
+
+/// A driver sits in the car they are in: head under the roof, hands at the wheel, feet over the floor.
+#[test]
+fn drivers_fit_their_cars() {
+    for who in 0..2 {
+        let m = drivers::sitting(who).unwrap();
+        let (lo, hi) = m.vertices.iter().fold((Vec3::splat(9.0), Vec3::splat(-9.0)), |(a, b), v| (a.min(v.pos.into()), b.max(v.pos.into())));
+        println!("driver {who}: {lo:.2} to {hi:.2}, {} triangles", m.indices.len() / 3);
+        for (k, kind) in KINDS.iter().enumerate() {
+            let (l, s) = look(kind);
+            let c = coach::Coach::new(l, kind, s.wheel_r, 10.0);
+            let (h, w) = (drivers::hips(k), fitout::steering(&c));
+            let wheel = Vec3::new(-w.x as f32, w.z as f32, w.y as f32);
+            let near = m.vertices.iter().map(|v| (Vec3::from(v.pos) + h - wheel).length()).fold(9.0, f32::min);
+            println!("  {kind}: head {:.2} under the roof's {:.2}, feet {:.2} over the floor's {:.2}, {near:.2} m from the wheel's middle", h.y + hi.y, c.l.top, h.y + lo.y, c.l.floor);
+            assert!(h.y + hi.y < c.l.top as f32 + 0.01, "{kind}: the head is through the roof");
+            assert!(near < 0.24, "{kind}: the hands do not reach the wheel");
+        }
     }
 }

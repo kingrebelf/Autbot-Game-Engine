@@ -12,6 +12,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   traffic has: mostly white, black, grey and silver.
 - Dents are smooth, crushed metal folds, its paint cracks down to primer and steel. Side windows burst into crumbs that
   stay on the road with splinters of lamps and a pool from the radiator; a windscreen crazes and holds.
+- Headlamps throw a real beam: brightest under a sharp edge just below level, faint on the road close by, so the road
+  is lit evenly and a wall ahead shows the edge. Tail, brake and reversing lamps are as bright as real ones.
+- A car nobody drives that is about to hit a wall becomes a soft body first, so it dents. Before, it stopped unmarked.
+- Traffic cars have people at the wheel, seen through the glass.
+- The small bus stands on tyres made for its weight: with a car's they burst by themselves and it sat 7 cm too low.
 - Under every car lies the dark that is there in reality, in the shade too.
 - All cars of a kind share their meshes, in four levels of detail; only a bent car has a mesh of its own.
 - 12 kinds of aircraft and 18 kinds of ships are modelled again, from the canoe and the cog to the container ship and the

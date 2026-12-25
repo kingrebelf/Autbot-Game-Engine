@@ -754,7 +754,7 @@ const FAR_CELL: f32 = 2.0;
 
 fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<crate::renderer::EntityDraw>) {
     use crate::vehicle::lights as vl;
-    use crate::vehicle::procedural::models;
+    use crate::vehicle::procedural::{drivers, models};
     use glam::{DMat3, Mat4};
     m.sim.stats.far_drawn = 0;
     let radius = m.sim.cfg.far_draw_radius;
@@ -816,12 +816,17 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
                 mask |= 1 << vl::F_SIGNAL_R;
             }
         }
-        cars.push((models::index(c.body.name()), models::level(rel.length() as f32), models::Paint::of(c.paint, mask as f32, c.id as u64), model));
+        cars.push((models::index(c.body.name()), models::level(rel.length() as f32), models::Paint::of(c.paint, mask as f32, c.id as u64), model, (!parked).then_some(c.id as u64)));
         n += 1;
     }
     let mut shared = models::Shared::now(&e.renderer);
     let under = models::Shade::now(&mut e.renderer);
-    for (kind, lod, paint, model) in cars {
+    let people = drivers::People::now(&mut e.renderer);
+    for (kind, lod, paint, model, driver) in cars {
+        // (further off the glass is dark, and nobody is seen behind it)
+        if lod == 0 {
+            ents.extend(driver.and_then(|id| people.draw(kind, id, model)));
+        }
         ents.extend(under.draw(kind, model, model.w_axis.truncate().length()));
         if let Some(mesh) = shared.get(&mut e.renderer, kind, models::Part::Whole, lod) {
             ents.push(paint.draw(mesh, model));

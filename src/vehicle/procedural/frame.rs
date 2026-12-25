@@ -393,13 +393,15 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
         (bd.limit_spring, bd.limit_damp, bd.limit_damp_rebound) = (rate * 6.0, 400.0, 400.0);
         bd.name = format!("shock_{name}");
         let mut row = Map::new();
+        // (a heavy vehicle's tyre has more plies and more air: with a car's walls a bus tyre blew itself up and burst)
+        let stout = m.max(1.0).powf(0.8);
         for (key, v) in [
             ("name", json!(name)), ("hubGroup", json!(format!("wheel_{name}"))), ("group", json!(format!("tire_{name}"))),
             ("node1", json!(format!("{name}i"))), ("node2", json!(format!("{name}o"))), ("nodeArm", json!(format!("{name}u"))), ("wheelDir", json!(side)),
-            ("radius", json!(r)), ("hubRadius", json!(r * 0.66)), ("tireWidth", json!(look.tyre)), ("hubWidth", json!(look.tyre)), ("numRays", json!(12)), ("hasTire", json!(true)), ("pressurePSI", json!(32.0 * m)),
-            ("wheelSideBeamSpring", json!(2.0e4)), ("wheelSideBeamDamp", json!(25)), ("wheelReinfBeamSpring", json!(4.0e4)), ("wheelReinfBeamDamp", json!(20)),
-            ("wheelSideReinfBeamSpring", json!(1.2e5)), ("wheelSideReinfBeamDamp", json!(30)),
-            ("frictionCoef", json!(1.15)), ("slidingFrictionCoef", json!(0.92)), ("nodeWeight", json!(0.38)), ("hubNodeWeight", json!(0.4)),
+            ("radius", json!(r)), ("hubRadius", json!(r * 0.66)), ("tireWidth", json!(look.tyre)), ("hubWidth", json!(look.tyre)), ("numRays", json!(12)), ("hasTire", json!(true)), ("pressurePSI", json!(32.0 * m.powf(0.8))),
+            ("wheelSideBeamSpring", json!(2.0e4 * stout)), ("wheelSideBeamDamp", json!(25.0 * stout)), ("wheelReinfBeamSpring", json!(4.0e4 * stout)), ("wheelReinfBeamDamp", json!(20.0 * stout)),
+            ("wheelSideReinfBeamSpring", json!(1.2e5 * stout)), ("wheelSideReinfBeamDamp", json!(30.0 * stout)),
+            ("frictionCoef", json!(1.15)), ("slidingFrictionCoef", json!(0.92)), ("nodeWeight", json!(0.38 * stout)), ("hubNodeWeight", json!(0.4 * stout)),
             ("brakeTorque", json!(if is_front { 2400.0 } else { 1300.0 } * m)), ("parkingTorque", json!(if is_front { 0.0 } else { 1700.0 * m })), ("enableABS", json!(true)),
         ] {
             row.insert(key.into(), v);

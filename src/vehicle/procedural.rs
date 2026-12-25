@@ -19,6 +19,7 @@ use serde_json::json;
 
 pub(crate) mod coach;
 pub mod debris;
+pub mod drivers;
 mod fitout;
 mod frame;
 pub(crate) mod look;

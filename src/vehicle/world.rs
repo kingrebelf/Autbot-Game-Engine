@@ -5,7 +5,7 @@
 use super::assemble::{self, Options};
 use super::def::VehicleDef;
 use super::flex::{self, Visual};
-use super::procedural::{debris, models};
+use super::procedural::{debris, drivers, models};
 use super::sim::{Controls, Ground, PhysicsCfg, Sim, Trunk, PROFILES};
 use super::vfs::Vfs;
 use crate::engine::Engine;
@@ -770,6 +770,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     let mut list = std::mem::take(&mut e.vehicles.list);
     let mut shared = models::Shared::now(&e.renderer);
     let under = models::Shade::now(&mut e.renderer);
+    let people = drivers::People::now(&mut e.renderer);
     let mut fallen = vec![];
     for v in list.iter_mut().filter(|v| v.body == fb && v.lv.level != super::levels::Level::Abstract) {
         let (f, o) = car_frame(&v.sim);
@@ -799,6 +800,12 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             own_mesh(&mut e.renderer, v, q.dent, rel.length());
             if f.y_axis.y > 0.8 && v.sim.wheels.iter().any(|w| w.contacts > 0) {
                 ents.extend(under.draw(models::index(&v.config), place(q.m, q.p), rel.length()));
+            }
+        }
+        // a traffic car's driver (a wreck stands empty)
+        if let (Some(q), Some(id), 0) = (&pose, v.name.strip_prefix("traffic:").and_then(|n| n.parse::<u64>().ok()), models::level(rel.length())) {
+            if v.range.is_none() {
+                ents.extend(people.draw(models::index(&v.config), id, place(q.m, q.p)));
             }
         }
         let paint = models::Paint::of([v.paints[0][0], v.paints[0][1], v.paints[0][2]], super::editor::lamp_mask(v), v.name.strip_prefix("traffic:").and_then(|n| n.parse().ok()).unwrap_or(v.id as u64 + 7));

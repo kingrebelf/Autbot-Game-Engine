@@ -255,6 +255,13 @@ pub fn look_height(l: &Look) -> f32 {
     }
 }
 
+/// The body of a look: its file, made now if need be (a second or so: not on the frame's thread), and its model.
+pub fn body_of(l: &Look) -> Result<(String, crate::anim::Model), String> {
+    let m = build(&l.profile(), None)?;
+    let model = crate::anim::load(&m.path).map_err(|e| e.to_string())?;
+    Ok((m.path, model))
+}
+
 impl Look {
     /// How badly `o` stands in for this look (None: not at all; a child is no stand-in for a grown-up).
     pub fn distance(&self, o: &Look) -> Option<u32> {
@@ -391,9 +398,8 @@ impl Wardrobe {
             self.jobs.push((l, rx));
             human::pool().spawn(move || {
                 let r = std::panic::catch_unwind(|| {
-                    let m = build(&l.profile(), None)?;
-                    let model = crate::anim::load(&m.path).map_err(|e| e.to_string())?;
-                    Ok((m.path, std::sync::Arc::new(model)))
+                    let (path, model) = body_of(&l)?;
+                    Ok((path, std::sync::Arc::new(model)))
                 })
                 .unwrap_or_else(|_| Err("making a resident's body failed".into()));
                 let _ = tx.send((l, r));
