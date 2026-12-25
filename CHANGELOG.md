@@ -57,6 +57,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - A scene with a big city no longer holds every resident and lane: they are made again from its plans, with what the
   player changed about people.
 
+### Streets that look like streets
+- Asphalt is a neutral, stony grey with darker, polished wheel tracks, oil down the middle of the lane, cracks that
+  wander, tar seals, crazed corners, and trenches cut and filled again. Before, it was brown and cloudy with squiggles.
+- Overlapping pieces of a junction look like one sheet. Stones, stains and cracks belong to the place, not the piece.
+- Streets with a kerb have manholes set in a collar, valve covers, drain grates and, in the Americas, a concrete gutter.
+- Pavements are poured squares, long bays, blocks or flags, as the region has them, with gum, stains, moss in the joints
+  and leaves along the kerb. Kerbs are stones with chipped edges and dirt at their foot.
+- Paint is worn where the tyres run and is no longer pure white or yellow.
+- Setts, river cobbles, gravel tracks and dirt lanes have real stones, ruts and washed edges.
+- Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
+- The painted lanes of a wide street stay at most 3.5 m, so its parking lanes show as such.
+
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
   crystals, twisted, round and tapering towers, braced and stacked ones, slabs, balconied flats, pencil towers and more,
