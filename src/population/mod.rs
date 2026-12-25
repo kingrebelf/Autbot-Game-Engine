@@ -765,8 +765,7 @@ impl PopState {
         let list: Vec<(usize, usize)> = if share < 2048 {
             (0..share).filter_map(moves).collect()
         } else {
-            use rayon::prelude::*;
-            crate::engine::frame_pool().install(|| (0..share).into_par_iter().with_min_len(1024).filter_map(moves).collect())
+            crate::together::each(share.div_ceil(1024), |p| (p * 1024..((p + 1) * 1024).min(share)).filter_map(moves).collect::<Vec<_>>()).into_iter().flatten().collect()
         };
         for (done, (k, i)) in list.into_iter().enumerate() {
             // (when many are due at once the rest have their turn in the next frames)

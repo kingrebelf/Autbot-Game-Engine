@@ -101,8 +101,10 @@ fn shadow_soft(rel_pos: vec3f, n: vec3f, view_dist: f32, frag: vec2f) -> f32 {
     let search = max(40.0 * G.rt.z * uv_per_m, texel * 2.0);
     var blk = 0.0;
     var nblk = 0.0;
-    for (var i = 0; i < 8; i++) {
-        let suv = uv + rot * pd[i] * search;
+    // (every other one close in, and one in the middle: all of them on the wide ring missed a caster as small as a door
+    // mirror in some pixels and not in others, which speckled its shadow)
+    for (var i = 0; i < 9; i++) {
+        let suv = uv + rot * select(pd[i & 7] * select(1.0, 0.3, (i & 1) == 1), vec2f(0.0), i == 8) * search;
         let z = textureLoad(shadow_map, vec2i(clamp(suv, vec2f(0.0), vec2f(0.9999)) * dims), c, 0);
         if (z < lp.z) {
             blk += z;
@@ -329,7 +331,9 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
         let a = max(rough * rough, 0.02);
         let nov = max(dot(n, v), 1e-3);
         let fr = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
-        c += vec3f(PI * min(d_ggx(max(dot(n, h), 0.0), a) * v_smith(nov, ndl_raw, a) * fr, 8.0) * ndl_raw);
+        // (held back softly: cut off at a value, a headlamp on a wet road was a flat pale cone with hard edges)
+        let hl = d_ggx(max(dot(n, h), 0.0), a) * v_smith(nov, ndl_raw, a) * fr;
+        c += vec3f(PI * hl / (1.0 + hl * (1.0 / 24.0)) * ndl_raw);
     }
     return c * li.color.rgb * att;
 }
@@ -560,7 +564,7 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     // most lamps shine down: the ceiling, and a little the walls, get their light first from the floor
     let below = 0.5 - 0.5 * ln.y;
     let boards = mix(r0.dir_inner.rgb, vec3f(dot(r0.dir_inner.rgb, vec3f(0.27, 0.62, 0.11))), 0.6);
-    let back = boards * (dot(r1.color.rgb, vec3f(0.33)) * burn * 1.1 * below * below / (4.0 * h.x * h.z));
+    let back = boards * (dot(r1.color.rgb, vec3f(0.33)) * burn * 1.6 * below * below / (4.0 * h.x * h.z));
     return (r1.color.rgb * (burn * lamps) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn + r1.shadow.rgb + back + bounced * r0.color.rgb) * open;
 }
 
@@ -805,6 +809,11 @@ var<private> g_place_snow: f32 = -1.0;
 const NIGHT_SKY: vec3f = vec3f(0.056, 0.080, 0.150);
 const NIGHT_TOWN: vec3f = vec3f(0.480, 0.375, 0.280);
 
+// What a pane mirrors in place of the sky, and how much of it (0: the sky).
+var<private> g_facing: vec4f = vec4f(0.0);
+// Set for the outer glass of a building, which is never in a room: the rooms behind it reach right up to it.
+var<private> g_outer: bool = false;
+
 fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let dist = length(rel);
     let v = -rel / max(dist, 1e-4);
@@ -898,7 +907,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let nov = max(dot(n, v), 1e-3);
     let ss = screen_gi(rel);
     // inside a furnished room its own lamps and windows light everything, not the sky's estimate (roomlight.rs)
-    let in_room = room_find(rel + s.n * 0.06, s.up);
+    var in_room = 0.0;
+    if (!g_outer) { in_room = room_find(rel + s.n * 0.06, s.up); }
     let room_sun = sun * s.sun_occ;
 
     // Shading models of characters and props (Settings skin_sss, hair_shading, material_layers: G.shade)
@@ -1038,7 +1048,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // does not reach is dim but readable instead of black (and the exposure no longer has to blow the
     // moonlit patches out to find something to show)
     // (in a town it is the lamps' light come back from the haze and the walls, warm and grey, that fills the shade)
-    amb += mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * sky_vis * sky_tint * (0.55 + 0.45 * nu.y));
+    // (it stays in the streets: high walls get little of it, and hills kilometres off next to none)
+    let town = G.swell2.z * g_town * mix(1.0, 0.25, smoothstep(1000.0, 5000.0, dist));
+    amb += mix(NIGHT_SKY, NIGHT_TOWN, town) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * sky_vis * sky_tint * (0.55 + 0.45 * nu.y));
     // lightning: for a moment the whole cloud base is a cold white lamp
     amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
     }
@@ -1081,6 +1093,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         env_coat = mix(env_sky, env_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
     }
     var refl = env * occ * sky_vis * sd;
+    // (office glass sees the houses across the street, entity.wgsl `facing_houses`, where no ray finds the real ones)
+    refl = mix(refl, g_facing.rgb * occ, g_facing.a);
     if (skin || eye) {
         // (what looks down mirrors the ground, not the horizon: the underside of a nose, the lower half of an eye)
         refl = mix(ground_alb * ground_irr * sd * occ, env_sky * occ * sky_vis * sd, smoothstep(-0.25, 0.2, r.y)) * shine;
@@ -1179,6 +1193,8 @@ fn ground_mirror(r: vec3f, irr: vec3f) -> vec3f {
 // How much of a street's trees and houses the surface being lit mirrors where no ray is traced for it, 0..1: the
 // materials of vehicles set it (entity.wgsl), from how built up the land round the camera is (G.world.w).
 var<private> g_street: f32 = 0.0;
+// How much of the light of a town's streets gets here by night: less up on a tower (facade in entity.wgsl).
+var<private> g_town: f32 = 1.0;
 
 // The trees and houses along a street, as a mirror at `rel` shows them in the render-frame direction `d` (`y`: its
 // height over the horizon): a ragged dark line against the sky, on a ring `STREET_RING` metres round the mirror. It

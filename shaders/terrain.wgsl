@@ -1515,18 +1515,19 @@ fn hblend(base: GroundTex, top: GroundTex, w: f32) -> GroundTex {
 
 // One order of the rills that run down a steep slope, too fine for the mesh (gully.rs carries the wide ones, and none on
 // an alpine range): stripes along the fall line, 2^n m apart, each corner of a square lattice with a phase of its own
-// (the phasor noise of `gully`). `dir`: across the slope, in the plane of axes a and b. Returns 0 in the bed to 1 on
+// (the phasor noise of `gully`). `dir`: across the slope, in the plane of the two axes after `ax` (yz, zx, xy). Returns 0 in the bed to 1 on
 // the rib, and the slope of that across, for one spacing. `wander` (turns) moves the stripes sideways, so they wind.
-fn rill(p: WPos, a: u32, c: u32, n: u32, dir: vec2f, wander: f32, seed: u32) -> vec2f {
+fn rill(p: WPos, ax: u32, n: u32, dir: vec2f, wander: f32, seed: u32) -> vec2f {
     let l = lattice(p, 1, n, vec3i(0));
-    let ci = vec2i(l.c[a], l.c[c]);
-    let f = vec2f(l.f[a], l.f[c]);
+    // (picked by select, not by index: an index worked out at run time puts the vector in memory)
+    let ci = select(select(l.c.xy, l.c.zx, ax == 1u), l.c.yz, ax == 0u);
+    let f = select(select(l.f.xy, l.f.zx, ax == 1u), l.f.yz, ax == 0u);
     let u = f * f * (3.0 - 2.0 * f);
     var acc = vec2f(0.0);
     for (var k = 0; k < 4; k++) {
         let o = vec2i(k & 1, k >> 1u);
         let w = select(1.0 - u.x, u.x, o.x == 1) * select(1.0 - u.y, u.y, o.y == 1);
-        let ph = f32(hash3(vec3i(ci + o, i32(a)), seed) >> 8u) * (1.0 / 16777216.0);
+        let ph = f32(hash3(vec3i(ci + o, i32(ax)), seed) >> 8u) * (1.0 / 16777216.0);
         let t = 6.2831853 * (dot(f - vec2f(o), dir) + ph + wander);
         acc += (w * (0.25 + 1.5 * min(fract(ph * 7.0), 0.5))) * vec2f(cos(t), sin(t));
     }
@@ -1860,18 +1861,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (what would hardly show is not worked out at all)
     let rill_w = max(1.1 * smoothstep(60.0, 220.0, dist) * (1.0 - smoothstep(10.0, 24.0, fpx)) * smoothstep(0.05, 0.16, slope) * (1.0 - smoothstep(0.30, 0.50, slope)) * (0.2 + 0.8 * smoothstep(-0.2, 0.4, moist_n)) * (1.0 - forest) * (1.0 - 0.8 * i.mesa.z) * (1.0 - 0.85 * bs.b.w) * (1.0 - tended.y) * select(0.0, 1.0, wet_world) - 0.1, 0.0);
     var bed = 0.0;                   // 1 in the bed of a rill, about -0.4 on the rib
-    var rill_g = vec3f(0.0);
     if (rill_w > 0.0) {
         let bn = transpose(rot) * geo_n;
         let bu = abs(transpose(rot) * up);
         var ax = 2u;
         if (bu.x >= bu.y && bu.x >= bu.z) { ax = 0u; } else if (bu.y >= bu.z) { ax = 1u; }
-        let a = (ax + 1u) % 3u;
-        let c = (ax + 2u) % 3u;
-        var gg = vec2f(bn[a], bn[c]);
+        var gg = select(select(bn.xy, bn.zx, ax == 1u), bn.yz, ax == 0u);
         gg /= max(length(gg), 1e-4);
         let d1 = vec2f(-gg.y, gg.x);
-        let r1 = rill(wp, a, c, 6u, d1, 1.3 * (var1 - 0.5) + 0.8 * (patch_n - 0.5), 0x711u);
+        let r1 = rill(wp, ax, 6u, d1, 1.3 * (var1 - 0.5) + 0.8 * (patch_n - 0.5), 0x711u);
         bed = 0.8 - 1.2 * r1.x;
         var g2 = d1 * (0.32 * r1.y);
         let fine = (1.0 - smoothstep(3.0, 7.0, fpx)) * smoothstep(0.1, 0.3, rill_w);
@@ -1879,13 +1877,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // (down the wall of the wider bed as well)
             let gd = normalize(gg - g2 * 0.8);
             let d2 = vec2f(-gd.y, gd.x);
-            let r2 = rill(wp, a, c, 4u, d2, 2.2 * (patch_n - 0.5) + 1.5 * (var2 - 0.5), 0x712u);
+            let r2 = rill(wp, ax, 4u, d2, 2.2 * (patch_n - 0.5) + 1.5 * (var2 - 0.5), 0x712u);
             bed += fine * 0.5 * (0.8 - 1.2 * r2.x);
             g2 += d2 * (0.28 * fine * r2.y);
         }
         bed *= rill_w;
-        rill_g[a] = g2.x * rill_w;
-        rill_g[c] = g2.y * rill_w;
+        g2 *= rill_w;
+        fray_g += select(select(vec3f(g2, 0.0), vec3f(g2.y, 0.0, g2.x), ax == 1u), vec3f(0.0, g2), ax == 0u);
     }
     var lump_g = vec3f(0.0);
     var hollow = 0.0;
@@ -2826,10 +2824,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     n = normalize(n + g.w * (1.15 * (1.0 - snow_amt)) + snow_n * snow_amt);
     n = normalize(n + rot * joint_g * (1.0 - snow_amt));
-    if (rill_w > 0.0) {
-        n = normalize(n - rot * rill_g * (1.0 - 0.6 * max(snow_amt, ice_w)));
-        m.ao *= 1.0 - 0.2 * max(bed, 0.0);
-    }
+    m.ao *= 1.0 - 0.2 * max(bed, 0.0);
     if (lump_fade > 0.0) {
         let dg = rot * lump_g;
         // moss swells into cushions over the lumps it grows on
@@ -2839,7 +2834,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (a sand sea is smooth between its dunes: wind levels what frost and roots heave up elsewhere)
     if (mid > 0.0) {
         let dg = rot * fray_g;
-        n = normalize(n - (dg - up * dot(dg, up)) * (mix(0.35, 1.0, max(rock_w, 0.8 * peb_w)) * (1.0 - forest) * (1.0 - 0.6 * snow_amt) * (1.0 - 0.8 * bs.b.w)));
+        n = normalize(n - (dg - up * dot(dg, up)) * (mix(0.35 + 0.5 * min(2.0 * rill_w, 1.0), 1.0, max(rock_w, 0.8 * peb_w)) * (1.0 - forest) * (1.0 - 0.6 * snow_amt) * (1.0 - 0.8 * bs.b.w)));
     }
     let meso_w = meso_fade * (1.0 - rock_w) * (1.0 - 0.75 * forest) * (1.0 - snow_amt * 0.5) * (1.0 - 0.85 * bs.b.w);
     if (meso_w > 0.0) {
