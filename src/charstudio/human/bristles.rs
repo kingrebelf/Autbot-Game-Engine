@@ -23,7 +23,8 @@ fn field(q: Vec3, style: &str, my: f32) -> f32 {
     let front = sstep(0.35, 0.7, q.z);
     let cheek = my + 0.07 + 1.15 * (x - 0.30).max(0.0).powf(1.3) + 0.012 * (q.z * 37.0).sin();
     let under = sstep(5.98, 6.20, q.y - 0.25 * (0.9 - q.z).clamp(0.0, 0.5));
-    let beard = sstep(0.0, 0.14, cheek - q.y) * off * under * sstep(7.33, 7.20, q.y) * sstep(0.02, 0.22, q.z);
+    // (up along the jaw it stays before the ear)
+    let beard = sstep(0.0, 0.14, cheek - q.y) * off * under * sstep(7.33, 7.20, q.y) * sstep(0.02, 0.22, q.z - 0.52 * sstep(6.75, 7.05, q.y));
     let nose = my + 0.175;
     let lip = sstep(0.0, 0.04, q.y - (my + 0.03)) * sstep(0.0, 0.05, nose - q.y) * sstep(0.0, 0.08, 0.33 - x) * off * front * (0.45 + 0.55 * sstep(0.0, 0.035, x));
     let corner = sstep(0.0, 0.05, 0.075 - (x - 0.31).abs()) * sstep(-0.12, -0.03, q.y - my) * sstep(0.0, 0.06, my + 0.08 - q.y) * front * 0.9;
@@ -110,11 +111,12 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
             line.push(root.p + along * (s * (1.0 - 0.25 * t)) + out + fall + sway);
         }
         let face = (root.n + bend * 0.8).normalize_or(root.n);
-        let w = (if stubble && whole { 0.0105 } else if stubble { 0.0088 } else { 0.0078 + 0.0032 * u[2] }) * k * wide;
+        let w = (if stubble && whole { 0.0125 } else if stubble { 0.0088 } else { 0.0078 + 0.0032 * u[2] }) * k * wide;
         let pick = (u[3] * 40.0) as usize;
-        let tile = if stubble && whole { strands::crop(pick % 2) } else if stubble { strands::stubble(pick) } else if pick % 3 != 0 { strands::crop(pick % 2) } else { strands::coarse() };
+        // (dense where the beard is full, and a few hairs at its edge)
+        let tile = if stubble && whole && root.grow > 0.35 + 0.5 * u[2] { strands::nap() } else if stubble && whole { strands::crop(pick % 2) } else if stubble { strands::stubble(pick) } else if pick % 3 != 0 { strands::crop(pick % 2) } else { strands::coarse() };
         let share = (grey + 0.25 * at_chin * grey + (u[2] - 0.5) * 0.3 * grey).clamp(0.0, 1.0);
-        let rib = Ribbon { line, face: vec![face; rows], lit: vec![], shard: 1.0, wide: [w, w, w * 0.75], tile, tag: tag(0.46 + 0.26 * (u[1] - 0.5), share, u[0]), occl: if stubble { [0.9, 1.0] } else { [0.62, 0.75 + 0.25 * u[0]] }, round: 0.25 };
+        let rib = Ribbon { line, face: vec![face; rows], lit: vec![], shard: 1.0, wide: [w, w, w * 0.75], tile, tag: tag(0.46 + 0.26 * (u[1] - 0.5), share, u[0]), occl: if stubble && whole { [0.62, 0.70] } else if stubble { [0.9, 1.0] } else { [0.62, 0.75 + 0.25 * u[0]] }, round: 0.25 };
         let mut ws = W::default();
         (0..3).for_each(|k| ws.mix(&ward.w[root.refs[k] as usize], root.w[k]));
         let ws = ws.limited();
