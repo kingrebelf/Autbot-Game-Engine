@@ -11,7 +11,9 @@ use crate::vehicle::def::VehicleDef;
 use crate::vehicle::flex::{self, DamageLook, Visual};
 use crate::vehicle::lights::*;
 use crate::vehicle::materials::M_VEH_GLASS;
+use crate::vehicle::bend::Bend;
 use glam::{DVec2, DVec3, Vec3};
+use std::sync::Arc;
 
 /// Metres between grid lines, as a share of the finest model's, by level of detail; the last is [`Coach::distant`].
 pub const COARSE: [f64; 4] = [1.3, 2.4, 4.0, 10.0];
@@ -159,7 +161,11 @@ fn bound(d: &VehicleDef, pieces: Vec<Piece>) -> Visual {
         };
         let tyre: Vec<u32> = wheel.map(|w| w.hub_nodes.iter().chain(&w.tire_nodes).map(|&i| i as u32).collect()).unwrap_or_default();
         let middle = wheel.map(|w| (rest[w.node1] + rest[w.node2]) * 0.5).zip(wheel);
-        let binds: Vec<_> = (0..p.pos.len())
+        // (sheet metal, trim and what is fixed to it; a wheel turns, so it hangs on its own nodes)
+        let steel = |m: &Mat| m.id == M_CAR && matches!(m.layer, finish::PAINT | finish::PLASTIC | finish::GAP | finish::UNDER | finish::CHROME | finish::GRILLE | finish::BAND | finish::PLATE);
+        let bend = if wheel.is_none() { Bend::new(&rest, &on, &p.pos, &p.nor, p.mat.iter().map(steel).collect()).map(Arc::new) } else { None };
+        let n = if bend.is_some() { 0 } else { p.pos.len() };
+        let binds: Vec<_> = (0..n)
             .map(|i| {
                 // (the rim keeps its shape on a flat tyre)
                 let out = middle.is_some_and(|(c, w)| DVec2::new(p.pos[i].y - c.y, p.pos[i].z - c.z).length() > w.radius * RIM + 0.004);
@@ -171,12 +177,12 @@ fn bound(d: &VehicleDef, pieces: Vec<Piece>) -> Visual {
         vis.mesh.indices.extend(p.idx.iter().map(|i| i + first));
         vis.mesh.vertices.extend_from_slice(&verts);
         vis.triangles += p.idx.len() / 3;
-        let mut nodes: Vec<u32> = binds.iter().flat_map(|b| b.n).collect();
+        let mut nodes: Vec<u32> = if bend.is_some() { on } else { binds.iter().flat_map(|b| b.n).collect() };
         nodes.sort_unstable();
         nodes.dedup();
         let last = vec![Vec3::MAX; nodes.len()];
         let damage = broken(&p);
-        vis.chunks.push(flex::Chunk { name: p.name, first, binds, verts, nodes, last, dirty: true, rig: None, damage });
+        vis.chunks.push(flex::Chunk { name: p.name, first, binds, verts, nodes, last, dirty: true, rig: None, damage, bend });
     }
     vis
 }
@@ -190,7 +196,7 @@ pub fn painted(v: &Visual, paint: [f32; 4]) -> Visual {
         chunks: v
             .chunks
             .iter()
-            .map(|c| flex::Chunk { name: c.name.clone(), first: c.first, binds: c.binds.clone(), verts: c.verts.iter().map(dye).collect(), nodes: c.nodes.clone(), last: c.last.clone(), dirty: true, rig: None, damage: c.damage.iter().map(DamageLook::copy).collect() })
+            .map(|c| flex::Chunk { name: c.name.clone(), first: c.first, binds: c.binds.clone(), verts: c.verts.iter().map(dye).collect(), nodes: c.nodes.clone(), last: c.last.clone(), dirty: true, rig: None, damage: c.damage.iter().map(DamageLook::copy).collect(), bend: c.bend.clone() })
             .collect(),
         missing_meshes: vec![],
         missing_textures: vec![],

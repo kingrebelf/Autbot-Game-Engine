@@ -1820,7 +1820,8 @@ struct Car { m: Mt, coat: vec2f };
 
 // uv: where on the car the point was when it was built, in metres (along, up; from 2 on: the bonnet, windows and roof);
 // amounts in Ent.shade: y dirt, z the plate's number, w flakes in the paint.
-fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32) -> Car {
+// worn: 0 sound .. 1 crushed (src/vehicle/bend.rs, in the vertex's occlusion byte).
+fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, worn: f32) -> Car {
     var o: Car;
     var m = mt(base, 0.0, 0.5);
     o.coat = vec2f(0.0, 0.03);
@@ -1847,12 +1848,30 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32) ->
             // orange peel: the coat is not quite flat, a few micrometres over some millimetres
             m.h = vn(uv * 210.0, 704u) * 0.0000045 * (1.0 - smoothstep(0.0012, 0.004, fw)) + vn(uv * 7.0, 705u) * 0.00003;
             o.coat = vec2f(1.0, 0.035);
+            if (worn > 0.02) {
+                // crushed: the coat crazes and flakes off along the creases, down to grey primer, then to bright
+                // steel; what scraped along it left scores
+                let a = fbm_aa(uv * vec2f(9.0, 13.0), 4u, 731u, 13.0, fw) * 0.5 + 0.5;
+                let b = abs(vn(uv * vec2f(31.0, 24.0) + a * 1.3, 732u));
+                let score = smoothstep(0.62, 0.8, vn(vec2f(uv.x * 3.0, uv.y * 260.0), 733u) + a * 0.35) * (1.0 - smoothstep(0.002, 0.008, fw));
+                let crack = 1.0 - smoothstep(0.02, 0.05 + fw * 12.0, b);
+                let k = worn * 1.25 + a * 0.75 - 1.05;
+                let primer = clamp(smoothstep(0.0, 0.06, k) + (crack * 0.7 + score) * smoothstep(0.08, 0.5, worn), 0.0, 1.0);
+                let steel = clamp(smoothstep(0.16, 0.22, k) + score * smoothstep(0.35, 0.7, worn) * 0.7, 0.0, 1.0);
+                m.alb = mix(m.alb, vec3f(0.2, 0.2, 0.195), primer);
+                m.alb = mix(m.alb, vec3f(0.16, 0.155, 0.15), steel);
+                m.rough = mix(mix(m.rough, 0.7, primer), 0.38, steel);
+                m.f0 = mix(mix(m.f0, 0.04, primer), 0.45, steel);
+                o.coat.x = 1.0 - max(primer, smoothstep(0.3, 0.9, worn) * 0.5);
+            }
         }
         case 1u: { // moulded plastic, grained
             let g = vn(uv * 900.0, 706u) * near;
             m.h = g * 0.00006;
             m.alb = base * (1.0 + 0.12 * n1);
             m.rough = 0.56;
+            // (torn plastic is pale)
+            m.alb = mix(m.alb, vec3f(0.12), smoothstep(0.55, 0.8, worn * 0.8 + n1 * 0.4) * step(0.05, worn));
         }
         case 2u, 10u: { // rubber, and the tread
             m.alb = base * (1.0 + 0.2 * n1);
@@ -2065,7 +2084,7 @@ fn shade(i: VOut) -> vec4f {
             m.f0 = 0.55;
         }
         case M_CAR: {
-            let c = car_surface(uv, base, fw, layer, e, clamp(-dot(n, normalize(i.rel)), 0.0, 1.0));
+            let c = car_surface(uv, base, fw, layer, e, clamp(-dot(n, normalize(i.rel)), 0.0, 1.0), 1.0 - i.ao);
             m = c.m;
             sh_layer = vec4f(c.coat, 0.0, 0.0);
             shade = select(0u, SHADE_COAT, c.coat.x > 0.01);
@@ -2215,7 +2234,7 @@ fn shade(i: VOut) -> vec4f {
         s.n = n;
         s.rough = m.rough;
         s.f0 = m.f0;
-        s.ao = m.ao * mix(1.0, i.ao, 0.85);
+        s.ao = m.ao * select(mix(1.0, i.ao, 0.85), 1.0, mid == M_CAR);
         add = m.emit;
         if (pw > 0.0) {
             s.up = local_up(i.rel);
