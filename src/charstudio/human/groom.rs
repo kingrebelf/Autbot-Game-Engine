@@ -581,7 +581,7 @@ impl Head<'_> {
         let long_cut = |y: f32| Comb { len: 0.75, cut: y, lift: 0.35 + 0.35 * layer, high: (2.0 + 13.0 * layer * m.full) * mm, hold: 0.055, stiff: 0.72, hug: 0.30, curl: 0.0, pitch: 0.12, clump: 0.55 };
         let mut c = match self.style {
             "afro" => Comb { len: (2.5 + 7.0 * sstep(7.2, 7.8, q.y)) * mm, lift: 0.45, high: 0.4 * mm, hug: 0.0, stiff: 0.9, clump: 0.0, ..base },
-            "buzz" => Comb { len: (5.0 + 3.0 * m.long + 2.0 * u) * mm, lift: 0.42, high: 0.4 * mm, hug: 0.0, stiff: 0.9, clump: 0.0, ..base },
+            "buzz" => Comb { len: (2.0 + 2.6 * m.long + 1.2 * u) * mm, lift: 0.34, high: 0.4 * mm, hug: 0.0, stiff: 0.9, clump: 0.0, ..base },
             "fade" => {
                 let sides = 3.0 + 9.0 * sstep(7.2, 7.8, q.y);
                 let up = if m.way == 2 { 0.75 } else { 0.5 };
@@ -603,7 +603,7 @@ impl Head<'_> {
             }
             "bob" => {
                 // cut to a line between the mouth and the chin, a little longer in front
-                let y = b.marks.chin_y + (0.012 + 0.045 * (m.long - 0.86) / 0.34 - 0.018 * sstep(0.0, 0.9, q.z)) * k + u * u * 0.018 * k;
+                let y = b.marks.chin_y + (0.012 + 0.045 * (m.long - 0.86) / 0.34 - 0.018 * sstep(0.0, 0.9, q.z)) * k + u * u * 0.030 * k;
                 long_cut(y)
             }
             "long" => {
@@ -770,14 +770,14 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
         rim: hat.then(|| Rim::new(c, worn)),
         ward,
     };
-    let mut sink = Sink { p: Piece::new("hair", Mat::HairCards), head: b.bone("head"), chin: b.marks.chin_y, both: false };
+    let mut sink = Sink { p: Piece::new(if style == "afro" { "hair_coils" } else { "hair" }, Mat::HairCards), head: b.bone("head"), chin: b.marks.chin_y, both: false };
     sink.p.tex = "strands".into();
     let (pigment, grey) = pigment(r.hair_color, r.age);
     sink.p.tint = pigment;
     let ink = Ink { grey, age: r.age };
     cap(&h, &mut sink, &ink);
     match style {
-        "buzz" => cropped(&h, &mut sink, &mut rng, &d, &ink, 1500),
+        "buzz" => cropped(&h, &mut sink, &mut rng, &d, &ink, 1700),
         "fade" => {
             cropped(&h, &mut sink, &mut rng, &d, &ink, 1100);
             locks(&h, &mut sink, &mut rng, &d, &ink);
@@ -869,7 +869,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink) {
     // a vertex of the cap, `u` across the tile
     let put = |sink: &mut Sink, x: Vec3, n: Vec3, q: Vec3, w: ([u16; 3], [f32; 3]), u: f32| {
         // (hair is fine and sparse for the first centimetre behind the hairline)
-        let mut cover = scalp(q, h.me.back, h.me.line).powf(1.4);
+        let mut cover = scalp(q, h.me.back, h.me.line).powf(2.0);
         if parted {
             // the scalp shows a little along the parting
             cover *= 1.0 - 0.35 * sstep(0.035, 0.008, (q.x - h.me.part).abs()) * sstep(0.0, 0.3, q.z);
@@ -933,7 +933,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         let c = h.comb(r.q, u2, u);
         let bend = Vec3::new(rng.normal(0.22), rng.normal(0.12), rng.normal(0.22));
         let len = c.len * (0.7 + 0.3 * r.grow);
-        let line = h.grow(r, &Comb { len: len * 1.5 + 0.003, ..c }, bend);
+        let line = h.grow(r, &Comb { len: len * 1.35 + 0.0025 * h.k, ..c }, bend);
         let line = even(&line, 3);
         let face = line.iter().map(|p| h.out_of(*p).0).collect();
         let w = 0.0085 * h.k * d.wide.sqrt() * (0.8 + 0.5 * u);

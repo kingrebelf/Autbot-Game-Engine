@@ -100,7 +100,8 @@ fn material(p: &Piece, rough: f32, tex: &mut dyn FnMut(&str) -> usize) -> Value 
         Mat::Lash => strands("eyelash", 0.6, 0.35),
         Mat::Brow => grown("eyebrow", 0.55),
         Mat::Beard => grown(if p.name == "stubble" { "beard_stubble" } else { "beard" }, 0.5),
-        Mat::HairCards => grown("hair_strands", 0.42),
+        // (coils point every way: no band of light runs over them)
+        Mat::HairCards => grown("hair_strands", if p.name == "hair_coils" { 0.85 } else { 0.42 }),
         Mat::Cloth(k) => {
             let m = super::pack::mean_color(&p.tex);
             let sheen = [0, 1, 2].map(|i| (c[i] * m[i] * 0.35 + 0.01).min(1.0));

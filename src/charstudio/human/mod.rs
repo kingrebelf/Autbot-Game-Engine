@@ -240,9 +240,8 @@ pub fn skin_look(r: &profile::Resolved) -> (String, String, [f32; 3]) {
     let mean = pack::pack().skin_mean(&tex).1;
     let want = albedo(r.melanin, r.redness);
     let tint = [0, 1, 2].map(|i| (want[i] / mean[i]).clamp(0.0, 1.0));
-    if r.hair_style == "bald" {
-        tex += "|bald";
-    }
+    // (without the hair MakeHuman's skins have painted on the scalp: it is another person's colour and hairline)
+    tex += "|bald";
     if r.freckles > 0.05 {
         tex += &format!("|f{:.1}", r.freckles);
     }
