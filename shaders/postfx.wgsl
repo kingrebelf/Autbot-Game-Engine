@@ -561,8 +561,10 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     if (k > 1.0) { hist = centre + dv / k; }
     let h = from_ycocg(hist);
     // upscaling: a sample that fell squarely on this pixel counts for more than one that fell between pixels
-    // (a history that has just begun: all its frames count alike)
-    let young = max(G.light.w - 1.0, 0.0) * select(1.0, conf, up);
+    // (a history that has just begun: a mean of its frames, the later ones counting for more, as contact shade and
+    // ray traced light are still full of dots in the first few)
+    let nth = 1.0 / max(G.light.w - 1.0, 1e-4);
+    let young = 2.0 / (nth + 1.0) * select(1.0, conf, up);
     let blend = max(max(select(mix(0.08, 0.04, calm), 0.02 + 0.2 * conf, up), fresh), young);
     let wc = blend / (1.0 + luma(cur));
     let wh = (1.0 - blend) / (1.0 + luma(h));
@@ -686,8 +688,10 @@ fn fs_gi(i: VOut) -> GiOut {
         let my = length(p + G.cam_delta.xyz);
         if (abs(pdist - my) < 0.04 * my + 0.08) {
             let prev = textureLoad(t_b, ppx, 0);
-            ao = mix(prev.a, ao, 0.1);
-            gi = mix(prev.rgb, gi, 0.1);
+            // (a history that has just begun: evenly, or its first frame's dots would stay for dozens of frames)
+            let w = max(0.1, G.light.w - 1.0);
+            ao = mix(prev.a, ao, w);
+            gi = mix(prev.rgb, gi, w);
         }
     }
     o.gi = vec4f(finite3(gi), clamp(ao, 0.0, 1.0));
