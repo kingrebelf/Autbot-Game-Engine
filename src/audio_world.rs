@@ -10,7 +10,7 @@ use crate::audio_foley::{Shoe, Surface};
 use crate::audio_fx::{Fx, Gun, Mat, Ui};
 use crate::audio_spatial::{self as sp, Falloff, Obstacle};
 use crate::engine::Engine;
-use glam::{DVec2, DVec3, Vec3};
+use glam::{DVec2, DVec3};
 use serde_json::Value;
 use std::collections::HashMap;
 

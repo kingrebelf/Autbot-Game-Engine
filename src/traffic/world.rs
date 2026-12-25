@@ -237,7 +237,7 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
         let home = e.cosmos.home;
         let bname = body(e);
         let mut seen = HashSet::new();
-        for x in e.nav.agents.keys().filter_map(|id| c.entity(*id)).filter(|x| (if x.body.is_empty() { fb == home } else { x.body == bname })) {
+        for x in e.nav.agents.keys().filter_map(|id| c.entity(*id)).filter(|x| if x.body.is_empty() { fb == home } else { x.body == bname }) {
             let p = Vec2::new(x.position[0], x.position[2]);
             let vel = match m.npc_prev.get(&x.id) {
                 Some((q, t)) if now > *t => (p - *q) / (now - t) as f32,
