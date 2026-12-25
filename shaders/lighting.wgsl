@@ -1062,6 +1062,7 @@ const CLOUD_EXT: f32 = 0.030;
 // tops. `fine`: their edges frayed by the detail noise; `near` 0..1: the small puffs seen from close by.
 // `blur` (mip levels): the shapes softened, for the light's long strides through them.
 var<private> g_cl_blur: f32 = 0.0;
+var<private> g_cl_crease: f32 = 0.0; // how deep between two billows the last fine sample lay, 0..1
 var<private> g_cl_pix: f32 = 0.0; // the pixel's size at the sample (m)
 fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let tm = G.cam_pos.w;
@@ -1081,6 +1082,8 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let tall = mix(smoothstep(0.15, 0.75, c), 0.45, solid);
     let rise = pow(h, 1.4) * mix(1.15, 0.42, tall);
     var v = b.r + (b.g - 0.45) * 0.16 + (b.b - 0.45) * 0.08 - (1.0 - c) - rise * mix(1.0, 0.55, solid);
+    // (no crumbs: a puff smaller than this has long dried up)
+    v -= 0.015 * (1.0 - solid);
     if (v <= 0.0) { return 0.0; }
     var lowest = 1.0;
     if (fine) {
@@ -1095,10 +1098,12 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
         v -= m.a * 0.20 * ragged * (1.0 - smoothstep(0.10, 0.45, v));
         lowest = smoothstep(0.0, 0.10, h - 0.07 * m.a * (1.0 - solid));
         if (near > 0.0) {
-            let e2 = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(wpos_add(p, vec3f(tm * 12.0, tm * 4.0, tm * 5.0)), 7u), log2(max(g_cl_pix / 2.0, 1.0)));
-            fr += (0.5 - e2.r) * 0.65 * near;
+            let e2 = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(wpos_add(p, vec3f(tm * 12.0, tm * 4.0, tm * 5.0)), 9u), log2(max(g_cl_pix / 8.0, 1.0)));
+            // (billows upon billows, 130 down to 30 m across: the strides follow nothing finer)
+            fr += (0.62 - e2.r) * 1.15 * near * smoothstep(0.03, 0.26, h);
         }
-        v -= max(fr, 0.0) * 0.24 * (1.0 - smoothstep(0.12, 0.50, v));
+        g_cl_crease = clamp(fr, 0.0, 1.2) * (1.0 - smoothstep(0.10, 0.45, v));
+        v -= max(fr, 0.0) * 0.26 * (1.0 - smoothstep(0.14, 0.60, v));
         if (v <= 0.0) { return 0.0; }
     } else {
         v -= 0.10 * (1.0 - smoothstep(0.10, 0.45, v));
@@ -1106,7 +1111,7 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     // (denser towards the top, as the droplets grow on the way up: the base is thin mist, and so are the edges down
     // there, which ended in a hard bright rim before)
     let water = mix(0.22 + 0.78 * smoothstep(0.0, 0.40, h), 0.55 + 0.45 * h, solid);
-    var dn = clamp(v * mix(4.0, 7.0, smoothstep(0.05, 0.35, h)) / (1.0 + 0.5 * g_cl_blur), 0.0, 1.0) * foot * lowest * water;
+    var dn = clamp(v * mix(4.0, 15.0, smoothstep(0.07, 0.38, h) * (1.0 - 0.6 * solid)) / (1.0 + 0.5 * g_cl_blur), 0.0, 1.0) * foot * lowest * water;
     // a closed sheet is not of one thickness: it lets more light through here than there
     if (solid > 0.0) { dn *= mix(1.0, 0.12 + 1.5 * smoothstep(0.15, 0.85, 0.45 * group.g + 0.75 * (b.r - 0.2)), solid); }
     return dn;
@@ -1422,6 +1427,7 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
         let d = cloud_shape(p, f, true, 1.0 - smoothstep(4000.0, 8000.0, ts));
         if (d <= 0.002) { clear_n++; continue; }
         clear_n = 0;
+        let open_l = 1.0 - 0.45 * clamp(g_cl_crease, 0.0, 1.0);
         // the cloud between here and the sun: taps ever further apart, the first with the frayed edges
         var od = 0.0;
         var ls = 0.0;
@@ -1452,6 +1458,8 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
         lum += sun * (max(lup, 0.04) * 0.40 / (1.0 + 0.18 * od));
         // sky light: all of it at the tops, a part filtered down through the cloud at the base; and the lit ground
         lum += sky_l * (0.30 + 0.75 * f);
+        // (between two billows less of everything comes in)
+        lum *= open_l;
         lum += (sun * max(lup, 0.0) * 0.14 + zen * 0.12) * (1.0 - f);
         if (glow_on > 0.0) {
             // (lit while the sun is above this height's own horizon; the light comes in low, so mostly from below)
