@@ -2417,6 +2417,10 @@ in `Cargo.toml` is still 0.1.0.
 - Earlier in this cycle: `setup.bat` and `install.ps1`, `CONTRIBUTING.md`, `.gitattributes`, `.editorconfig`,
   `rust-toolchain.toml`, the first `docs/` folder and examples.
 
+### All of a city's trees
+- Streets, parks and gardens show every tree that was planted there. Only 1,024 trees were drawn at a time, whichever
+  came first, so parks in a big city could stand empty.
+
 ### A steadier picture
 - Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window
   fronts shimmer, also with the camera at rest, and blurred fine detail.
