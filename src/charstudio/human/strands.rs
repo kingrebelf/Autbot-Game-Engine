@@ -253,7 +253,7 @@ pub fn atlas() -> image::RgbaImage {
     lock(&mut s, 11 * COL, COL, 0, H, 61, &Lock { n: 14, half: [0.8, 1.2], bundles: 5, gather: 0.3, waves: 4.0, swing: 11.0, short: 0.6, late: 0.1 });
     // cropped hair: each hair with its own root, so that a small card is a patch of them
     for k in 0..4 {
-        lock(&mut s, 12 * COL, COL, k * q, q, 71 + k as u64, &Lock { n: 46 - 7 * k, half: [0.9, 1.5], bundles: 9, gather: 0.12, waves: 0.0, swing: 0.0, short: 0.6, late: 0.75 });
+        lock(&mut s, 12 * COL, COL, k * q, q, 71 + k as u64, &Lock { n: 30 - 5 * k, half: [0.8, 1.3], bundles: 9, gather: 0.10, waves: 0.0, swing: 0.0, short: 0.85, late: 0.75 });
     }
     for y in 0..2 * q {
         // (an even shade, no strands: the scalp's triangles spread a few texels over centimetres, and any strand here

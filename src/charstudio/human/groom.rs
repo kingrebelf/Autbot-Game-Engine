@@ -920,7 +920,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, coarse: bool) {
     // a vertex of the cap, `u` across the tile
     let put = |sink: &mut Sink, x: Vec3, n: Vec3, q: Vec3, w: ([u16; 3], [f32; 3]), u: f32| {
         // (hair is fine and sparse for the first centimetre behind the hairline, and cropped hair shows skin everywhere)
-        let most = if h.style == "buzz" { 0.80 } else { 1.0 };
+        let most = if h.style == "buzz" { 0.86 } else { 1.0 };
         let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { 2.4 } else { 1.4 }) * most;
         if parted {
             // the scalp shows a little along the parting
@@ -932,7 +932,8 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, coarse: bool) {
         sink.p.refs.push(w.0);
         sink.p.ref_w.push(w.1);
         sink.p.weights.push(W::one(sink.head));
-        sink.p.occl.push(if short { 0.6 } else { 0.35 });
+        // (bare skin at its edge lies in no shade of the hair's)
+        sink.p.occl.push(1.0 + (if short { 0.7 } else { 0.35 } - 1.0) * cover);
         sink.p.pos.len() as u32 - 1
     };
     let mut deep = std::collections::HashMap::new();
@@ -1035,12 +1036,12 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     // --- how many, how wide, in what layers
     let lay = |n: usize, lo: f32, hi: f32, wide: f32, kind: u8, occl: [f32; 2], roll: f32| Layer { n, lo, hi, wide, kind, occl, roll };
     let layers: Vec<Layer> = match h.style {
-        "long" => vec![lay(170, 0.0, 0.25, 19.0, 0, [0.30, 0.55], 0.15), lay(285, 0.3, 0.75, 14.0, 0, [0.45, 0.85], 0.30), lay(240, 0.75, 1.0, 11.0, 1, [0.6, 1.0], 0.5), lay(75, 0.8, 1.3, 8.0, 2, [0.7, 1.0], 0.9)],
+        "long" => vec![lay(170, 0.0, 0.25, 16.0, 0, [0.42, 0.60], 0.08), lay(285, 0.3, 0.75, 12.0, 0, [0.55, 0.85], 0.16), lay(240, 0.75, 1.0, 9.5, 1, [0.7, 1.0], 0.28), lay(75, 0.8, 1.3, 8.0, 2, [0.7, 1.0], 0.9)],
         "bob" => vec![lay(190, 0.0, 0.25, 16.0, 0, [0.30, 0.55], 0.15), lay(335, 0.3, 0.75, 12.0, 0, [0.45, 0.85], 0.35), lay(280, 0.75, 1.0, 8.0, 1, [0.6, 1.0], 0.5), lay(90, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.9)],
         "curly" => vec![lay(190, 0.0, 0.3, 12.0, 3, [0.25, 0.5], 0.4), lay(350, 0.3, 1.0, 9.5, 3, [0.4, 0.95], 0.8), lay(110, 0.8, 1.25, 9.0, 4, [0.6, 1.0], 1.2)],
         "ponytail" | "bun" => vec![lay(330, 0.0, 0.5, 11.0, 0, [0.6, 0.6], 0.1), lay(330, 0.5, 1.0, 8.0, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
-        "fade" => vec![lay(390, 0.0, 0.5, 8.0, 0, [0.4, 0.8], 0.4), lay(390, 0.5, 1.0, 7.0, 1, [0.55, 1.0], 0.6), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
-        _ => vec![lay(325, 0.0, 0.4, 10.0, 0, [0.4, 0.75], 0.3), lay(445, 0.4, 1.0, 8.0, 1, [0.55, 1.0], 0.5), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
+        "fade" => vec![lay(390, 0.0, 0.5, 8.0, 0, [0.6, 0.8], 0.3), lay(390, 0.5, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
+        _ => vec![lay(325, 0.0, 0.4, 9.0, 0, [0.6, 0.78], 0.25), lay(445, 0.4, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
     };
     let guides_n = ((if long { 130.0 } else if curly { 190.0 } else { 260.0 }) * d.n.powf(0.6)) as usize;
     let top_only = h.style == "fade";
@@ -1165,7 +1166,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let wavy = (long && m.wave > 0.55) || curly;
                 let tile = match x.kind {
                     0 | 3 if j.r.grow < 0.6 => strands::thin(k),
-                    0 | 1 if matches!(h.style, "short" | "fade") && h.man && k % 3 != 0 => strands::crop(k % 3),
+                    0 | 1 if matches!(h.style, "short" | "fade") && h.man && k % 3 == 0 => strands::crop(k % 2),
                     0 | 3 if wavy => strands::wavy(k),
                     0 | 3 => strands::full(k),
                     1 if wavy && k % 2 == 0 => strands::wavy(k),
@@ -1174,7 +1175,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                     _ => strands::stray(k),
                 };
                 let tone = 0.5 + (g.tone - 0.5) * 0.22 + (j.u[0] - 0.5) * 0.12 + 0.06 * (j.layer - 0.5);
-                (Ribbon { line, face, lit, shard: 0.35, wide: [w * if up { 1.0 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.9 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
+                (Ribbon { line, face, lit, shard: if long { 0.18 } else { 0.25 }, wide: [w * if up { 1.0 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.75 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
             })
             .collect()
     };

@@ -536,7 +536,8 @@ pub fn gltf_shading(mat: &gltf::Material) -> Shading {
         let extras = mat.extras().as_ref().and_then(|x| serde_json::from_str::<serde_json::Value>(x.get()).ok());
         if let Some(g) = extras.as_ref().and_then(|x| x.get("strands")) {
             let g = rgb(Some(g), "grey", [0.56, 0.55, 0.53]);
-            s.layer[3] = 1.0;
+            let skin = rgb(Some(g), "skin", [0.0; 3]);
+            s.layer = [skin[0], skin[1], skin[2], 1.0];
             s.sheen = [g[0], g[1], g[2], 0.0];
         }
     }

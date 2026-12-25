@@ -285,6 +285,13 @@ pub fn skin_look(r: &profile::Resolved) -> (String, String, [f32; 3]) {
     (tex, format!("skin_{age}_{sex}_n"), tint)
 }
 
+/// The colour of a person's skin as a whole (what shows between the hairs of the head).
+fn scalp_colour(r: &profile::Resolved) -> [f32; 3] {
+    let (tex, _, tint) = skin_look(r);
+    let mean = pack::pack().skin_mean(tex.split('|').next().unwrap_or(&tex)).1;
+    [0, 1, 2].map(|i| mean[i] * tint[i])
+}
+
 /// How red a person's blood shows: old skin is paler than its owner's was, with less blood under it.
 fn blood(r: &profile::Resolved) -> f32 {
     r.redness * (1.0 - 0.5 * rig::sstep(40.0, 78.0, r.age))

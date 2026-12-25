@@ -3615,7 +3615,7 @@ fn shade(i: VOut) -> vec4f {
                 // as strands do, by one's gaps and the other's, not by the thickest alone)
                 let d = fract(ign(i.clip.xy) + p.layer.y);
                 let t = select(mix(p.cut * 0.5, min(p.cut * 1.5, 0.98), d), max(d, 0.02), p.cut < 0.0);
-                if (p.alpha < t) { discard; }
+                if ((p.alpha - 0.42) * 1.35 + 0.42 < t) { discard; }
             } else if (p.alpha < select(p.cut, 0.5, p.cut < 0.0)) { discard; }
             shade = p.shade;
             sh_ext = p.ext;
@@ -3854,7 +3854,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
 
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
     let oil = clamp(z.x * (0.35 + 0.9 * more.y), 0.0, 1.0);
-    var rough = (*s).rough + 0.05 - 0.13 * oil + 0.10 * (mid.w - 0.5) + 0.05 * who.y;
+    var rough = (*s).rough + 0.05 - 0.10 * oil + 0.10 * (mid.w - 0.5) + 0.05 * who.y;
     rough = mix(rough, 0.36 + 0.14 * (mid.w - 0.5), lips * 0.8);
     rough = mix(rough, 0.24, y.z * smoothstep(0.75, 1.0, y.z));
     var cavity = 1.0;

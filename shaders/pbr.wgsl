@@ -63,6 +63,15 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrM
     let pig = pow(max(m.base.rgb, vec3f(1e-4)), vec3f(clamp(1.2 - 0.2 * own, 0.8, 1.3))) * (0.55 + 0.45 * own);
     o.albedo = mix(pig, m.sheen.rgb * (0.45 + 0.55 * min(own, 1.3)), grey);
     o.sheen = vec3f(0.0);
+    // the hair beneath the locks (the atlas's eighth column, upper half) is a shade on the scalp's skin: a mixture of
+    // the two in one colour. Cut out by a dither like the strands, half a cover is a grid of dots in every picture
+    let f = fract(uv);
+    if (f.y < 0.5 && floor(f.x * 16.0) == 8.0 && m.layer.x > 0.0) {
+        o.albedo = mix(m.layer.rgb, o.albedo, smoothstep(0.0, 1.0, b.a));
+        o.alpha = smoothstep(0.01, 0.20, b.a);
+        o.shade = (o.shade & 0xfffffff0u) | SHADE_SKIN;
+        o.ext = vec4f(0.5, 0.18, 0.09, 1.0) * vec4f(vec3f(1.0 - b.a), 1.0);
+    }
     // for the light on it (entity.wgsl): how light the strand is, and a number of the ribbon's own
     o.layer = vec4f(own, fract(iu * 0.618 + floor(uv.y) * 0.381), b.b, 1.0);
     return o;

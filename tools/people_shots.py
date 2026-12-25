@@ -57,7 +57,7 @@ def main():
                     break
             except OSError:
                 pass
-            if time.time() - t0 > 240:
+            if time.time() - t0 > 900:
                 sys.exit("engine did not start")
             time.sleep(1)
         call("set_settings", dict({"time_scale": 0, "time_of_day": float(kv.get("time", 10)), "weather": "fair", "cloud_cover": 0.1, "wetness": 0.0}, **{k[4:]: float(v) for k, v in kv.items() if k.startswith("set.")}))

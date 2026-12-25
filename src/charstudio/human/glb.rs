@@ -90,7 +90,9 @@ fn material(p: &Piece, r: &super::profile::Resolved, tex: &mut dyn FnMut(&str) -
     let strands = |n: &str, r: f32, cut: f32| json!({"name": n, "alphaMode": "MASK", "alphaCutoff": cut, "doubleSided": true, "pbrMetallicRoughness": pbr(r)});
     // ribbons of the strand atlas (groom.rs): see-through by its alpha, their colour worked out from the hair's own and
     // the grey in it (scene.rs `gltf_shading`, pbr.wgsl)
-    let grown = |n: &str, r: f32| json!({"name": n, "alphaMode": "BLEND", "doubleSided": true, "pbrMetallicRoughness": pbr(r), "extras": {"strands": {"grey": super::groom::GREY}}});
+    // (and the skin it grows on, for the shade of the roots over the scalp)
+    let scalp = super::scalp_colour(r);
+    let grown = |n: &str, r: f32| json!({"name": n, "alphaMode": "BLEND", "doubleSided": true, "pbrMetallicRoughness": pbr(r), "extras": {"strands": {"grey": super::groom::GREY, "skin": scalp}}});
     let mut v = match &p.mat {
         // (what the skin shader needs to know of the person beside the picture, scene.rs `gltf_shading`)
         Mat::Skin => json!({"name": "skin", "pbrMetallicRoughness": pbr(rough), "extensions": {"AUTBOT_skin": super::skin_traits(r)}}),
