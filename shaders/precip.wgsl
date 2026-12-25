@@ -162,7 +162,7 @@ fn vs_rain(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let px = G.screen.w * c.w;
     // 1 to 3.4 mm across, never drawn finer than a pixel but fainter; near the eye far out of focus, a pale smear
     let size = 0.0010 + 0.0024 * h * h;
-    let blur = 0.0065 * clamp(1.0 / d - 0.33, 0.0, 1.6);
+    let blur = 0.0065 * clamp(1.0 / d - 0.22, 0.0, 1.6);
     let soft = size + blur;
     let w = max(soft, px * 1.1);
     let q = quad(vi);
@@ -172,7 +172,8 @@ fn vs_rain(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     o.uv = vec2f(q.x * wide / (0.5 * w), q.y);
     // (few catch the light well, most are next to nothing, and with distance they melt into the veil)
     let h8 = rand_u(ii * 7u + 8u);
-    let a = 0.42 * (0.18 + 0.82 * h8 * h8 * h8) / (1.0 + d * 0.07) * (size / soft) * pow(soft / w, 0.62) * edge * smoothstep(0.35, 0.8, d);
+    let a = 0.42 * (0.18 + 0.82 * h8 * h8 * h8) / (1.0 + d * 0.07) * (size / soft) * pow(soft / w, 0.62) * edge * smoothstep(0.35, 0.8, d)
+        / (1.0 + 0.35 * max(w / px - 1.5, 0.0));   // (no single drop close by draws the eye)
     o.col = vec4f(drop_light(p, v), a * exp(-G.fog.x * d));
     o.k = vec4f(rand_u(ii * 7u + 9u) * 6.28, len / max(size * 24.0, px * 14.0), 0.5 * w / px, blur / soft);
     return o;

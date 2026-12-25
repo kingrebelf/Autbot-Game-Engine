@@ -3114,7 +3114,7 @@ fn bead_layer(q: vec2f, cell: f32, fill: f32, seed: u32) -> vec3f {
     let k = hash2(i32(c.x), i32(c.y), seed);
     let r = vec4f(f32(k & 255u), f32((k >> 8u) & 255u), f32((k >> 16u) & 255u), f32(k >> 24u)) / 255.0;
     if (r.x > fill) { return vec3f(0.0); }
-    let rad = mix(0.12, 0.34, r.y * r.y) * (0.6 + 0.4 * fill);
+    let rad = mix(0.12, 0.36, r.y * sqrt(r.y)) * (0.6 + 0.4 * fill);
     var d = (p - c - 0.5 - (r.zw - 0.5) * (0.96 - 2.0 * rad)) / rad;
     // (none quite round)
     d *= 1.0 + 0.16 * sin(atan2(d.y, d.x) * 2.0 + r.w * 6.28);
@@ -3135,16 +3135,16 @@ fn bead_runs(q: vec2f, seed: u32) -> vec3f {
     let y = q.y + t + 0.035 * sin(t * 21.0 + r.x * 6.0) * smoothstep(0.1, 0.4, r.x);
     let row = floor(y / span);
     let k2 = hash2(i32(c), i32(row), seed + 1u);
-    if ((k2 & 255u) > 150u) { return vec3f(0.0); }
+    if ((k2 & 255u) > 190u) { return vec3f(0.0); }
     let up = y - row * span - 0.03; // metres above the drop's middle
     let path = (0.5 + 0.28 * vn(vec2f(q.y * 9.0, c * 3.1), seed + 2u)) * w;
     let dx = q.x - c * w - path;
-    let head = 0.0034;
+    let head = 0.0040;
     var d = vec2f(dx, up * select(1.0, 0.55, up > 0.0)) / head;
     let l = dot(d, d);
     if (l < 1.0) { return vec3f(d * (0.35 + 0.85 * l), 1.0); }
     if (up > 0.0 && up < span * 0.7) {
-        let thin = 0.0017 * (1.0 - up / (span * 0.7)) * (0.7 + 0.5 * vn(vec2f(q.y * 160.0, c), seed + 3u));
+        let thin = 0.0021 * (1.0 - up / (span * 0.7)) * (0.7 + 0.5 * vn(vec2f(q.y * 160.0, c), seed + 3u));
         if (abs(dx) < thin) { return vec3f(dx / thin * 0.7, 0.0, 0.8); }
     }
     return vec3f(0.0);
@@ -3181,7 +3181,7 @@ fn rain_beads(e: Ent, rel: vec3f, n: vec3f, fwm: f32) -> Beads {
     if (steep > 0.02 && a.y < 0.62) {
         g = bead_runs(q, 951u) * large * steep * min(smoothstep(0.0, 0.15, G.wet.z) + 0.25 * amount, 1.0);
     }
-    if (g.z <= 0.0) { g = bead_layer(q, 0.016, amount * mix(0.75, 0.45, steep), 954u) * large; }
+    if (g.z <= 0.0) { g = bead_layer(q, 0.016, amount * mix(0.9, 0.72, steep), 954u) * large; }
     if (g.z <= 0.0 && small > 0.0) { g = bead_layer(q + 0.31, 0.0058, amount * 0.8, 955u) * small; }
     if (g.z <= 0.0) { return o; }
     o.cover = g.z;
