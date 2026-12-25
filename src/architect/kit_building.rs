@@ -649,7 +649,8 @@ fn wall(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], 
     // (entity.wgsl reads the tag, and in `ao` how far up a strip a point is)
     const RUN: f32 = 1.3;
     let mut strips: Vec<[f32; 4]> = vec![];
-    if !st.lite && stains(m.id) {
+    // (the lower storeys of a big building come first: once it has many pieces, those high up go without)
+    if !st.lite && stains(m.id) && k.m.triangles() < 16_000 {
         for o in ops.iter().filter(|o| matches!(o.kind, K::Win | K::Strip) && o.hood != 9) {
             let (a, b) = ((o.u0 - 0.12).max(0.0), (o.u1 + 0.12).min(len));
             // down to the next opening at most, and never into a neighbour's strip
@@ -2334,18 +2335,21 @@ fn steps(k: &mut Kb, st: &Style, f: &Fr, u: f32, w: f32, y0: f32, drop: f32) {
         }
     }
     if n > 4 {
-        let rm = Mat::new(M_METAL, [0.13, 0.13, 0.14]);
+        let old = st.age == Age::Old;
+        // (iron rails are later than the middle ages: before them oak)
+        let rm = if old { Mat::new(M_WOOD, [0.35, 0.3, 0.24]) } else { Mat::new(M_METAL, [0.13, 0.13, 0.14]) };
+        let th = if old { 0.075 } else { 0.05 };
         let end = land + (n - 1) as f32 * going;
         let ye = y0 - drop * (n - 1) as f32 / n as f32;
         for s in [-1.0f32, 1.0] {
             let x = u + s * (hw - 0.06);
-            k.beam(f.at(x, y0 + 0.95, 0.02), f.at(x, y0 + 0.95, land), f.t, 0.05, 0.04, &rm);
-            k.beam(f.at(x, y0 + 0.95, land), f.at(x, ye + 0.95, end), f.t, 0.05, 0.04, &rm);
+            k.beam(f.at(x, y0 + 0.95, 0.02), f.at(x, y0 + 0.95, land), f.t, th, th * 0.8, &rm);
+            k.beam(f.at(x, y0 + 0.95, land), f.at(x, ye + 0.95, end), f.t, th, th * 0.8, &rm);
             let np = ((end / 0.9).ceil() as usize).max(2);
             for i in 0..=np {
                 let d = 0.05 + (end - 0.08) * i as f32 / np as f32;
                 let y = if d < land { y0 } else { y0 + (ye - y0) * (d - land) / (end - land).max(0.1) };
-                k.beam(f.at(x, y - 0.1, d), f.at(x, y + 0.95, d), f.t, 0.035, 0.035, &rm);
+                k.beam(f.at(x, y - 0.1, d), f.at(x, y + 0.95, d), f.t, th * 0.7, th * 0.7, &rm);
             }
         }
     }
@@ -2420,7 +2424,7 @@ fn balcony(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: f32, deep: f32, rail:
             k.obox(c + Vec3::Y * (y0 + 0.03), [t, Vec3::Y, n], Vec3::new(l * 0.5, 0.02, 0.02), &m);
         } else {
             // panes or panels between slim posts, with a gap to each other
-            let np = if st.lite { 1 } else { (l / 1.4).round().max(1.0) as usize };
+            let np = if st.lite || k.m.triangles() > 16_000 { 1 } else { (l / 1.4).round().max(1.0) as usize };
             for i in 0..np {
                 let p = a + t * l * (i as f32 + 0.5) / np as f32;
                 let gap = if np > 1 { 0.015 } else { 0.0 };
