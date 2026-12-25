@@ -301,6 +301,8 @@ struct Style {
     /// many windows: leave out the smallest pieces
     lite: bool,
     party: bool,
+    /// how far down the footing goes (below 0): whatever stands on the ground beside the walls reaches it too
+    foot: f32,
     /// the name for its signs, the year and region of their letters
     sign: String,
     year: i32,
@@ -386,6 +388,10 @@ fn style(s: &KitSpec) -> Style {
     if early {
         wall = if old { WallKind::Stone } else { WallKind::Brick };
     }
+    // two and more storeys of plain plaster are a later fashion: a medieval town house north of the Alps shows its frame
+    if s.era == "medieval" && wall == WallKind::Plaster && s.floors >= 2 && matches!(s.category.as_str(), "residential" | "commercial") && s.region == "western_europe" {
+        wall = WallKind::HalfTimber;
+    }
     let mut wall_mat = if early && !old { Mat::new(M_BRICK, r.pick(&[[0.56, 0.32, 0.24], [0.62, 0.45, 0.33], [0.48, 0.28, 0.22]])) } else { wall_material(wall, &s.wall) };
     let mut roof_mat = roof_material(&s.roof_mat, &s.roof);
     roof_mat.col = srgb(s.roof_color);
@@ -466,8 +472,8 @@ fn style(s: &KitSpec) -> Style {
         accent,
         shutter,
         bay: if age == Age::Future { r.range(2.5, 3.0) } else if old { r.range(2.4, 3.1) } else { r.range(2.6, 3.3) },
-        win_w: if hot { r.range(0.6, 0.8) } else if matches!(s.era.as_str(), "prehistoric" | "ancient") { 0.7 } else if old { r.range(0.85, 1.1) } else if age == Age::Future { r.range(1.7, 2.1) } else if modern { r.range(1.2, 1.7) } else { r.range(0.95, 1.15) },
-        win_h: if hot { r.range(1.0, 1.3) } else if matches!(s.era.as_str(), "prehistoric" | "ancient") { 0.9 } else if old { r.range(1.1, 1.35) } else if age == Age::Future { (s.floor_h - 0.75).clamp(1.8, 2.4) } else if modern { r.range(1.3, 1.5) } else { r.range(1.6, 1.85) },
+        win_w: if hot { r.range(0.6, 0.8) } else if matches!(s.era.as_str(), "prehistoric" | "ancient") { 0.7 } else if old { r.range(0.55, 0.8) } else if age == Age::Future { r.range(1.7, 2.1) } else if modern { r.range(1.2, 1.7) } else { r.range(0.95, 1.15) },
+        win_h: if hot { r.range(1.0, 1.3) } else if matches!(s.era.as_str(), "prehistoric" | "ancient") { 0.9 } else if old { r.range(0.8, 1.05) } else if age == Age::Future { (s.floor_h - 0.75).clamp(1.8, 2.4) } else if modern { r.range(1.3, 1.5) } else { r.range(1.6, 1.85) },
         sill_h: if age == Age::Future { 0.35 } else if modern { 0.9 } else { 0.8 },
         reveal: match wall {
             WallKind::Stone | WallKind::Rubble | WallKind::Mud => 0.28,
@@ -506,6 +512,7 @@ fn style(s: &KitSpec) -> Style {
         garden: matches!(s.form.as_str(), "" | "mansion" | "modern_villa") && !s.stilts && s.door_drop > 2.4 && s.plinth > 2.4,
         lite: false,
         party: s.party_wall,
+        foot: -s.plinth.max(0.3),
         sign: s.sign.clone(),
         year: s.year,
         region: s.region.clone(),
@@ -643,9 +650,21 @@ fn stains(id: u32) -> bool {
     matches!(id, M_PLASTER | M_BRICK | M_STONE | M_SIDING | M_CONCRETE | M_RUBBLE | M_MUD)
 }
 
+/// How far from a corner of a building its walls begin to turn (metres).
+const ARRIS: f32 = 0.035;
+
 /// A wall from y0 to y1 with holes for its openings, then the openings themselves.
 #[allow(clippy::too_many_arguments)]
 fn wall(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], m: &Mat) {
+    wall_round(k, st, f, len, y0, y1, ops, m, [false; 2]);
+}
+
+/// [`wall`] with the edge at its start and at its end worn round where `round` says so.
+#[allow(clippy::too_many_arguments)]
+fn wall_round(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], m: &Mat, round: [bool; 2]) {
+    // over a base of field stones the coat has crumbled away (entity.wgsl `plaster`, `stony`)
+    let stony = Mat { layer: m.layer | 2, ..*m };
+    let m = if st.wall == WallKind::Plaster && st.plinth.id == M_RUBBLE && m.id == M_PLASTER && y0 < 0.1 { &stony } else { m };
     let ops: Vec<Op> = ops.iter().copied().filter(|o| o.u0 > -1e-3 && o.u1 < len + 1e-3 && o.y0 > y0 - 1e-3 && o.y1 < y1 + 1e-3 && o.u1 - o.u0 > 0.2 && o.y1 - o.y0 > 0.2).collect();
     // what the rain washes off the sills runs down the wall under them: strips [u0, u1, foot, top] cut out of the wall
     // (entity.wgsl reads the tag, and in `ao` how far up a strip a point is)
@@ -664,6 +683,7 @@ fn wall(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], 
             }
         }
     }
+    let soft = !st.lite && !st.quoins && stains(m.id) && k.m.triangles() < 16_000;
     let mut ys: Vec<f32> = vec![y0, y1];
     for (a, b) in ops.iter().map(|o| (o.y0, o.y1)).chain(strips.iter().map(|t| (t[2], t[3]))) {
         ys.push(a);
@@ -680,7 +700,18 @@ fn wall(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], 
         let mut u = 0.0;
         for (c0, c1) in cuts.iter().chain(std::iter::once(&(len, len))) {
             if *c0 > u + 1e-4 {
-                k.rect_n(f.o, f.t, Vec3::Y, u, *c0, a, b, Vec2::ZERO, m, [ao_at(a), ao_at(b)], f.n);
+                let ao = [ao_at(a), ao_at(b)];
+                let (mut from, mut to) = (u, *c0);
+                // nobody ever built a corner as sharp as a razor: its last few centimetres turn towards the next wall
+                if soft && round[0] && u == 0.0 && to > 3.0 * ARRIS {
+                    k.rect_bent(f.o, f.t, Vec3::Y, [0.0, ARRIS], [a, b], m, ao, [(f.n - f.t).normalize(), f.n]);
+                    from = ARRIS;
+                }
+                if soft && round[1] && to >= len - 1e-4 && to - from > 3.0 * ARRIS {
+                    k.rect_bent(f.o, f.t, Vec3::Y, [to - ARRIS, to], [a, b], m, ao, [f.n, (f.n + f.t).normalize()]);
+                    to -= ARRIS;
+                }
+                k.rect_n(f.o, f.t, Vec3::Y, from, to, a, b, Vec2::ZERO, m, ao, f.n);
             }
             u = u.max(*c1);
         }
@@ -1375,7 +1406,10 @@ fn mass(k: &mut Kb, st: &Style, s: &KitSpec, m: &Mass, r: &mut R) {
         if m.faces[i] == Fa::Shop {
             shop_wall(k, st, s, m, f, *len, &ops, r);
         } else {
-            wall(k, st, f, *len, m.y0, top, &ops, &st.wall_mat);
+            // (where the next wall stands in the open, this one's edge is worn round)
+            let open = |j: usize| m.faces[j] != Fa::Skip && !(st.party && j % 2 == 1);
+            let round = [open(i) && open((i + 3) % 4), open(i) && open((i + 1) % 4)];
+            wall_round(k, st, f, *len, m.y0, top, &ops, &st.wall_mat, round);
         }
         if !matches!(m.faces[i], Fa::Arcade | Fa::Blind) || (m.faces[i] == Fa::Blind && !st.party) {
             clutter(k, st, s, m, f, *len, i, &ops);
@@ -5033,7 +5067,9 @@ fn barn(k: &mut Kb, c: &Cx, r: &mut R) {
 fn buttress(k: &mut Kb, st: &Style, f: &Fr, u: f32, w: f32, out: f32, h: f32) {
     let m = st.wall_mat;
     let (a, b) = (u - w * 0.5, u + w * 0.5);
-    for (y0, y1, d) in [(-0.2, h * 0.5, out), (h * 0.5, h * 0.86, out * 0.62)] {
+    // it stands on the same footing as the wall, down to the lowest ground around the building
+    slab(k, f, [a - 0.06, b + 0.06], [st.foot, 0.05], [0.0, out + 0.12], &st.plinth);
+    for (y0, y1, d) in [(0.05, h * 0.5, out), (h * 0.5, h * 0.86, out * 0.62)] {
         slab(k, f, [a, b], [y0, y1], [0.0, d], &m);
         // weathered set-off
         let i = if d == out { out * 0.62 } else { 0.0 };

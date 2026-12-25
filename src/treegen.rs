@@ -2427,28 +2427,58 @@ fn card_plant(sp: &Species, lod: u32) -> Mesh {
         let s = sp.card * rng.range(0.8, 1.25);
         let tint = Vec3::new(rng.range(0.82, 1.0), rng.range(0.88, 1.0), rng.range(0.8, 1.0));
         if flat {
-            // rosette lying just above the litter, slightly tilted
+            // A rosette: its leaves rise from the crown in the middle and bend over towards their tips. A bowl of a
+            // few quads for the near mesh, one flat card further off.
             let tilt = rng.unit() * 0.25;
             let u = (Vec3::new(a.cos(), 0.0, a.sin()) + Vec3::Y * tilt.x).normalize() * s * 0.5;
             let v = (Vec3::new(-a.sin(), 0.0, a.cos()) + Vec3::Y * tilt.z).normalize() * s * 0.5;
-            let c = off + Vec3::Y * rng.range(0.03, 0.09);
-            let nn = Vec3::Y;
-            let i0 = mesh.vert_ex(c - u - v, nn, tint, 0.05, [0.0, 0.0], MAT_LEAF, 0.6, lod, sp.leaf);
-            let i1 = mesh.vert_ex(c + u - v, nn, tint, 0.05, [1.0, 0.0], MAT_LEAF, 0.6, lod, sp.leaf);
-            let i2 = mesh.vert_ex(c + u + v, nn, tint, 0.05, [1.0, 1.0], MAT_LEAF, 0.6, lod, sp.leaf);
-            let i3 = mesh.vert_ex(c - u + v, nn, tint, 0.05, [0.0, 1.0], MAT_LEAF, 0.6, lod, sp.leaf);
-            mesh.quad(i0, i1, i2, i3);
+            let c = off + Vec3::Y * if lod == 0 { rng.range(0.004, 0.03) } else { rng.range(0.03, 0.07) };
+            let cells = if lod == 0 { 4u32 } else { 1 };
+            let base = mesh.vertices.len() as u32;
+            for iy in 0..=cells {
+                for ix in 0..=cells {
+                    let (x, y) = (ix as f32 / cells as f32 * 2.0 - 1.0, iy as f32 / cells as f32 * 2.0 - 1.0);
+                    let r = (x * x + y * y).sqrt();
+                    let (rise, slope, ao) = if lod == 0 { ((0.9 - 0.55 * r) * r, 0.9 - 1.1 * r, 0.30 + 0.55 * r.min(1.0)) } else { (0.0, 0.0, 0.65) };
+                    let out = (u * x + v * y).normalize_or_zero();
+                    let q = c + u * x + v * y + Vec3::Y * rise * s * 0.5;
+                    mesh.vert_ex(q, (Vec3::Y - out * slope).normalize(), tint, 0.05 + 0.1 * r, [(x + 1.0) * 0.5, (y + 1.0) * 0.5], MAT_LEAF, ao, lod, sp.leaf);
+                }
+            }
+            for iy in 0..cells {
+                for ix in 0..cells {
+                    let i0 = base + iy * (cells + 1) + ix;
+                    // (wound to face up, or its relief is lit from the wrong side)
+                    mesh.quad(i0, i0 + cells + 1, i0 + cells + 2, i0 + 1);
+                }
+            }
         } else {
+            // A tuft grows from one foot and opens upwards, its tips bent over; the card is drawn together at the
+            // bottom accordingly (a flower's stems stand further apart than grass).
             let side = Vec3::new(a.cos(), 0.0, a.sin());
-            let lean = Vec3::new(-a.sin(), 0.0, a.cos()) * rng.range(-0.25, 0.25);
-            let up = (Vec3::Y + lean).normalize() * s;
+            let across = Vec3::new(-a.sin(), 0.0, a.cos());
+            let lean = rng.range(-0.22, 0.22);
+            let bend = rng.range(-0.30, 0.30);
+            let foot = if sp.leaf == LEAF_GRASS { 0.26 } else { 0.55 };
             let nn = (Vec3::Y * 0.9 + side.cross(Vec3::Y) * 0.3).normalize();
             let b = off - Vec3::Y * 0.02;
-            let i0 = mesh.vert_ex(b - side * s * 0.5, nn, tint, 0.0, [0.0, 0.0], MAT_LEAF, 0.45, lod, sp.leaf);
-            let i1 = mesh.vert_ex(b + side * s * 0.5, nn, tint, 0.0, [1.0, 0.0], MAT_LEAF, 0.45, lod, sp.leaf);
-            let i2 = mesh.vert_ex(b + side * s * 0.5 + up, nn, tint, 0.8, [1.0, 1.0], MAT_LEAF, 1.0, lod, sp.leaf);
-            let i3 = mesh.vert_ex(b - side * s * 0.5 + up, nn, tint, 0.8, [0.0, 1.0], MAT_LEAF, 1.0, lod, sp.leaf);
-            mesh.quad(i0, i1, i2, i3);
+            let (rows, cols) = if lod == 0 { (3u32, 2u32) } else { (1, 1) };
+            let base = mesh.vertices.len() as u32;
+            for iy in 0..=rows {
+                let t = iy as f32 / rows as f32;
+                let spread = foot + (1.08 - foot) * t.powf(0.8);
+                let mid = b + Vec3::Y * (1.0 - 0.18 * bend.abs() * t) * (s * t) + across * (lean * t + bend * t * t) * s;
+                for ix in 0..=cols {
+                    let x = ix as f32 / cols as f32;
+                    mesh.vert_ex(mid + side * (s * (x - 0.5) * spread), nn, tint, 0.8 * t * t, [x, t], MAT_LEAF, 0.35 + 0.65 * t, lod, sp.leaf);
+                }
+            }
+            for iy in 0..rows {
+                for ix in 0..cols {
+                    let i0 = base + iy * (cols + 1) + ix;
+                    mesh.quad(i0, i0 + 1, i0 + cols + 2, i0 + cols + 1);
+                }
+            }
         }
     }
     mesh
@@ -3236,6 +3266,28 @@ pub fn rotate_y(m: &mut Mesh, ang: f32) {
 mod tests {
     use super::*;
 
+    /// A leaf lying flat faces the sky: wound the other way its relief is lit from the wrong side.
+    #[test]
+    fn flat_leaves_face_up() {
+        for a in build_archetypes() {
+            for (lod, m) in a.lods.iter().enumerate().take(2) {
+                let (mut right, mut wrong) = (0.0f32, 0.0f32);
+                for t in m.indices.chunks(3) {
+                    let v = [0, 1, 2].map(|k| &m.vertices[t[k] as usize]);
+                    let p = v.map(|v| Vec3::from(v.pos));
+                    let g = (p[1] - p[0]).cross(p[2] - p[0]);
+                    let n: Vec3 = v.iter().map(|v| Vec3::from([0, 8, 16].map(|b| (v.normal >> b) as u8 as i8 as f32 / 127.0))).sum();
+                    // (only what lies flat and says it looks up)
+                    if g.y.abs() > g.length() * 0.8 && n.y > n.length() * 0.8 {
+                        *if g.y > 0.0 { &mut right } else { &mut wrong } += g.length();
+                    }
+                }
+                println!("{:14} lod{lod} up {right:9.4} down {wrong:9.4}", a.species.name);
+                assert!(a.species.leaf != LEAF_HERB || wrong < right * 0.05, "{} lod{lod}: leaves lie upside down", a.species.name);
+            }
+        }
+    }
+
     /// Every species builds, the mid LOD is lighter than the near one, and no mesh is degenerate.
     #[test]
     fn species_meshes_are_sound() {
@@ -3283,4 +3335,3 @@ mod tests {
         }
     }
 }
-

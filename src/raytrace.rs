@@ -216,6 +216,12 @@ fn find_along(known: &[KnownEnt], at: &mut usize, k: (u32, i32, u32)) -> Option<
     Some(known[j])
 }
 
+/// Whether index `i` lies in one of these (start, length) ranges, which are sorted and apart from each other.
+fn in_ranges(ranges: &[(u32, u32)], i: u32) -> bool {
+    let k = ranges.partition_point(|r| r.0 <= i);
+    k > 0 && i - ranges[k - 1].0 < ranges[k - 1].1
+}
+
 struct EntAs {
     blas: wgpu::Blas,
     size: wgpu::BlasTriangleGeometrySizeDescriptor,
@@ -866,11 +872,16 @@ impl Rt {
         self.gi_stale = true;
     }
 
-    /// The entity buffers were rebuilt (meshes added or removed): every entity BLAS is made again.
-    pub fn entity_buffers_changed(&mut self) {
-        self.ents.clear();
-        self.known_ents.clear();
-        self.ent_dirty.clear();
+    /// These meshes are gone, `freed` their (first index, index count): their BLASes go with them, before another mesh
+    /// takes their place. All others stay: a BLAS holds its own copy of the shape, so neither this nor larger buffers
+    /// (their contents are copied over) are a reason to make it again. A big city has 16,000 of them, which takes most of
+    /// a second, and in its traffic a car gets or loses its body in many a frame.
+    pub fn entity_meshes_gone(&mut self, freed: &[(u32, u32)]) {
+        let mut freed = freed.to_vec();
+        freed.sort_unstable();
+        self.ents.retain(|k, _| !in_ranges(&freed, k.0));
+        self.known_ents.retain(|(k, _)| !in_ranges(&freed, k.0));
+        self.ent_dirty.retain(|k| !in_ranges(&freed, k.0));
     }
 
     /// An entity mesh got new vertices (animation, soft-body vehicles).
@@ -1256,6 +1267,14 @@ mod tests {
     }
 
     #[test]
+    fn only_what_was_freed_is_forgotten() {
+        let freed = [(10, 6), (16, 3), (40, 9)];
+        let gone: Vec<u32> = (0..60).filter(|&i| super::in_ranges(&freed, i)).collect();
+        assert_eq!(gone, (10..19).chain(40..49).collect::<Vec<u32>>());
+        assert!(!super::in_ranges(&[], 0));
+    }
+
+    #[test]
     fn last_frames_list_is_followed_past_changes() {
         use super::*;
         let known: Vec<KnownEnt> = (0..10u32).map(|i| ((i, 0, 3), Some(MeshLook { mean: [i as f32; 4], windows: false }))).collect();
@@ -1469,6 +1488,7 @@ mod tests {
             ("postfx", postfx.as_str()),
             ("cloud_shadow", include_str!("../shaders/cloud_shadow.wgsl")),
             ("particle", include_str!("../shaders/particle.wgsl")),
+            ("precip", include_str!("../shaders/precip.wgsl")),
             ("denoise", include_str!("../shaders/denoise.wgsl")),
         ] {
             let planet = include_str!("../shaders/planet.wgsl");

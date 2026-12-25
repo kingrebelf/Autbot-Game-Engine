@@ -4,6 +4,60 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Rain and snow fall in the world
+- Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
+  move, lean with the gusts, rush at you in a moving car, and pass behind whatever stands nearer.
+- Drops show the light behind them: faint against bright cloud, pale against dark trees, glinting under street lamps
+  and in headlights.
+- Drops splash where they land: on the ground, roads, roofs and cars.
+- Snowflakes swirl one by one, large and out of focus close by. Far off, rain and snow drift past in curtains.
+- As before, none of it falls in rooms or under water. Less falls under dense trees.
+
+### Fog, lamplight in the air, and lightning
+- Fog has banks and wisps that drift through it. The `fog` weather lies some 150 m deep under a half-clear sky: near things
+  are clear, the distance is swallowed in layers, the sun is a pale disc and throws no hard shadows.
+- Street lamps, headlights and fires light the fog, mist and rain round them: halos, cones and beams, with the shadows
+  of what stands in them where the lamp has a shadow map.
+- Mist gathers in patches and in hollows, and pools over the ground on still mornings. A strong wind over dry land raises dust.
+- The light in mist no longer bleeds over the edges of near things.
+- Lightning strikes at a place: a kinked channel with forked branches, its own shape each time, near and huge or far and
+  orange behind the rain. Many strikes stay in the cloud and light it from inside. Thunder follows by that distance.
+
+### Smoke, fire and explosions that look filmed
+- Smoke, steam, dust and spray billow, churn and break up as they age. They shade themselves, glow at the edges against
+  the sun, take the light of lamps and of their own fire, and fade where they meet the ground or a wall. They were
+  soft round discs.
+- Flames are tongues of fire with a hot core. Sparks and drops of water are streaks. Shards and splinters tumble.
+- An explosion is a flash, a rolling fireball that cools to dark smoke, sparks, a ring of dust and a column that lingers.
+  A splash is white water, drops and mist. New preset `blaze` for a car or a house on fire.
+- The wind carries smoke, and eddies stir it: new fields `wind`, `turbulence`, `kind`, `heat` and `flatten`.
+- Tyre smoke is dense at the wheel, rolls out and hangs; spray and dust trail behind a car in an unbroken plume.
+- Changing `size`, `speed`, `light` and the like of a preset made of several emitters scales all of them together.
+
+### Walls that fit their time
+- Rubble walls mix big and small stones, and many are pointed flush, with mortar dragged over the stones' edges. They
+  used to look like a net of equal, outlined cells.
+- Brick has finer courses, and many old walls are laid in English bond. Rain streaks under sills have no even spacing.
+- Plaster on a base of field stones has crumbled away over them in a ragged edge, not along a straight line.
+- Medieval houses have small windows, and town houses of two storeys and more in western Europe show their timber frame.
+- Painted doors, shutters and garage doors gather dust; siding weathers more.
+
+### Corners and footings
+- Corners of brick, stone, plaster and concrete buildings are slightly worn round and catch the light, instead of two
+  walls meeting in a razor-sharp line.
+- Church and castle buttresses stand on a footing that reaches the ground on a slope; they used to float over it.
+
+### Woods with a floor, and animals that have lived
+- Woods have an understorey: seedlings, bushes and thickets between the trunks and trees as far as one sees. Seasonal
+  dry forest used to be a field with a few trees on it.
+- Fallen leaves are photographed oak, beech, maple and birch leaves, curled and browned, instead of drawn plates.
+- Herbs grow as rosettes of folded leaves in a true green, grass tufts open from one narrow foot, and where grass is thin
+  it stands in small tufts instead of combs.
+- Coats of large animals are worn and greyed in patches, legs are dusty, muscles catch the light. A bison's cape
+  hangs in locks. Butterflies have their true size.
+- Woods seen from the air are heaps of boughs with dark clefts between them. Far crowns used to be smooth pads.
+- `census` also says where the nearest animal of each kind stands.
+
 ### Crowds and traffic cost less
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
   more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
@@ -11,6 +65,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   are as busy as before.
 - What happens to a city four times a second (events, who notices them, pavements, who comes into view) no longer falls
   into one frame, and street sound looks up the ground once instead of thousands of times a second.
+- Street sound no longer measures the distance to every lane of the city for each car and footstep: in a city of 300,000
+  it went from 6 to 12 ms a frame to under 1 ms. Cars crossing a junction sound like cars on asphalt there too.
+- The clothes of people out of view move every 4th frame and those of people some way off every 2nd; up close nothing changes.
 - A car that comes near takes half the time to make, and the memory for a crowd's bodies is set aside when people move in
   instead of growing in the middle of a walk.
 - Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
@@ -114,6 +171,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Streets that look like streets
 - Asphalt is a neutral, stony grey with darker, polished wheel tracks, oil down the middle of the lane, cracks that
   wander, tar seals, crazed corners, and trenches cut and filled again. Before, it was brown and cloudy with squiggles.
+- The stones of the asphalt, the sand in the concrete and the grit of earth roads are textures now: sharp at your feet
+  and fading evenly into the distance, instead of ending in a blur after three metres.
 - Overlapping pieces of a junction look like one sheet. Stones, stains and cracks belong to the place, not the piece.
 - Streets with a kerb have manholes set in a collar, valve covers, drain grates and, in the Americas, a concrete gutter.
 - Pavements are poured squares, long bays, blocks or flags, as the region has them, with gum, stains, moss in the joints
@@ -394,6 +453,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   leaves by its gate and not back through the site, and a street on a slope reaches the main road beside it.
 - Pavements lie 30 cm over the ground beside them, with a grass bank between. Shop fronts, garden paths and drives now rise
   over that bank to the slabs, and shops on a street with pavements stand on paving, not on lawn.
+- The main street of a residential district has two lanes, 13 m with its pavements, not four lanes past the garden gates.
+- Lamps, hydrants and bus stops no longer stand in a street that crosses theirs (one in twenty did): they move along the
+  kerb until they are clear of every road.
+- Hydrants stand on the pavement, just behind the kerb. They stood behind it, on lawns and against fronts.
 - Ceiling lamps no longer hang in the open beside public buildings: seen from the street only their light is there.
 
 ### People who look like people
@@ -2333,6 +2396,10 @@ in `Cargo.toml` is still 0.1.0.
 - Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window
   fronts shimmer, also with the camera at rest, and blurred fine detail.
 - People, cars and everything else that moves by itself have smooth edges while they move, and leave no trail.
+
+### No more freezes with ray tracing in a busy city
+- With ray tracing on, a car or a person coming or going downtown made the engine prepare the whole city for ray tracing
+  again, which stopped the picture for most of a second. Only what came or went is prepared now.
 
 ### Known problems
 

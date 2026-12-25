@@ -185,7 +185,7 @@ Returns: `{sites: [{x, z, height, slope_deg, forest_density, height_range}], sam
 
 ### `census`
 
-Count streamed vegetation by species around x,z within radius. Only tiles that are loaded are counted.
+Count streamed vegetation and animals by species around x,z within radius, and say where the nearest animal of each kind stands. Only tiles that are loaded are counted.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -193,7 +193,7 @@ Count streamed vegetation by species around x,z within radius. Only tiles that a
 | `z` | number | no | Centre Z. Default: the player. |
 | `radius` | number | no | Radius in metres (default 100). Minimum 0. |
 
-Returns: `{radius, counts: {species: n}}`
+Returns: `{radius, counts: {species: n}, fauna: {kind: n}, nearest: {kind: [x, z]}}`
 
 ## terrain
 
@@ -3326,16 +3326,16 @@ Returns: `{presets: [{name, about, style}]}`
 
 ### `spawn_particles`
 
-Start a particle effect (smoke, fire, campfire, sparks, dust, steam, splash, explosion, magic, fireflies, leaves, snow, waterfall_mist, blood) at a place or on an entity, on the body the player is on. Bursts (dust, splash, explosion, blood) remove themselves when done; others run until stop_particles or their duration.
+Start a particle effect (smoke, fire, campfire, sparks, dust, steam, splash, explosion, blaze, magic, fireflies, leaves, snow, waterfall_mist, blood) at a place or on an entity, on the body the player is on. Bursts (dust, splash, explosion, blood) remove themselves when done; others run until stop_particles or their duration.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `preset` | string | yes | Effect name (particle_presets). |
 | `position` | any | no | [x, y, z] in the site frame, or [x, z] on the ground. Default: where the player stands. |
 | `entity` | integer | no | Follow this entity (its position plus nothing else); stops when it is deleted. |
-| `style` | object | no | Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, size [birth,death] m, color ["#rrggbbaa" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. |
+| `style` | object | no | Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, wind (share of the wind setting that carries it, 0 none 1 all), turbulence (eddies, m/s), kind (puff, flame, spark, drop, disc, chip, leaf), heat (share of its life a puff glows as a fireball), flatten (0..1, 1 = out along the ground), size [birth,death] m, color ["#rrggbbaa" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. For presets of several emitters size, speed, life, radius, light, rate and burst scale all parts alike, drift, wind and turbulence go to all, the rest to the main one. |
 
-Returns: `{ids: [id...]} (compound presets such as campfire make several emitters)`
+Returns: `{ids: [id...]} (compound presets such as campfire, blaze, splash and explosion make several emitters, the main one first)`
 
 ### `update_particles`
 
@@ -3344,7 +3344,7 @@ Change a running emitter: its style fields, position, or whether it runs.
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | integer | yes | Emitter id. |
-| `style` | object | no | Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, size [birth,death] m, color ["#rrggbbaa" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. |
+| `style` | object | no | Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, wind (share of the wind setting that carries it, 0 none 1 all), turbulence (eddies, m/s), kind (puff, flame, spark, drop, disc, chip, leaf), heat (share of its life a puff glows as a fireball), flatten (0..1, 1 = out along the ground), size [birth,death] m, color ["#rrggbbaa" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. For presets of several emitters size, speed, life, radius, light, rate and burst scale all parts alike, drift, wind and turbulence go to all, the rest to the main one. |
 | `position` | any | no | [x, y, z] in the site frame. |
 | `running` | boolean | no | false stops making new particles (the ones alive fade out); true starts again. |
 
