@@ -213,6 +213,58 @@ fn end_hit(l: &Line, i: usize, a: Vec2, b: Vec2, width: f32) -> Option<(f32, f32
     None
 }
 
+/// Open the kerbs where roads of finished plans meet each other. The plans keep their heights, but for the last metres
+/// of a road that ends on another plan's. `plan` says whose road each is; true for the roads that have changed.
+pub(super) fn seams(roads: &mut [&mut Road], plan: &[usize]) -> Vec<bool> {
+    const EASE_M: f32 = 30.0;
+    let mut offsets = vec![];
+    let mut at = 0;
+    let mut lines: Vec<_> = roads
+        .iter()
+        .map(|r| {
+            let pts = r.xz();
+            offsets.push(at);
+            at += pts.len();
+            Line { offset: at - pts.len(), s: stations(&pts), distance: vec![f32::INFINITY; pts.len()], mouths: vec![], pts }
+        })
+        .collect();
+    let links = crossings(roads, &mut lines);
+    let mut changed = vec![false; roads.len()];
+    let place = |i: usize| {
+        let k = offsets.partition_point(|&o| o <= i) - 1;
+        (k, i - offsets[k])
+    };
+    for (a, b) in links {
+        let ((k, i), (o, j)) = (place(a), place(b));
+        if plan[k] == plan[o] {
+            continue;
+        }
+        for (k, i, o, j) in [(k, i, o, j), (o, j, k, i)] {
+            let n = roads[k].points.len();
+            let (s, total) = (&lines[k].s, lines[k].s[n - 1]);
+            let dy = roads[o].points[j][1] - roads[k].points[i][1];
+            if i != 0 && i + 1 != n || total < EASE_M || !(0.03..3.5).contains(&dy.abs()) {
+                continue;
+            }
+            for (p, s) in roads[k].points.iter_mut().zip(s) {
+                let t = (1.0 - (s - if i == 0 { 0.0 } else { total }).abs() / EASE_M).max(0.0);
+                p[1] += dy * t * t * (3.0 - 2.0 * t);
+            }
+            changed[k] = true;
+            break;
+        }
+    }
+    for (k, (r, l)) in roads.iter_mut().zip(lines).enumerate() {
+        if l.mouths.len() > r.mouths.len() {
+            r.mouths = l.mouths;
+            r.junction.resize(l.distance.len(), false);
+            r.junction.iter_mut().zip(&l.distance).for_each(|(j, d)| *j |= *d == 0.0);
+            changed[k] = true;
+        }
+    }
+    changed
+}
+
 pub(super) fn join(roads: &mut [&mut Road]) {
     // A district can be graded again together with the city arterials.
     for r in roads.iter_mut() {

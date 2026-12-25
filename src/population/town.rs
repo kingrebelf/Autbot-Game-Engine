@@ -27,10 +27,37 @@ pub struct Town {
     checked: f64,
     by_front: HashMap<(i32, i32), usize>,
     routes: HashMap<[i32; 4], Arc<Path>>,
+    /// routes to be worked out on another thread, and those being worked out
+    asked: Vec<Ask>,
+    out: std::collections::HashSet<[i32; 4]>,
+    planned: Option<Receiver<Vec<([i32; 4], Path)>>>,
     /// how long the last build took (off the frame)
     pub built_ms: f32,
     /// the crossings belong to the engine's road network (so its signals apply)
     pub signals: bool,
+}
+
+/// A route to work out: its key, its ends, and the doors at them.
+type Ask = ([i32; 4], P2, P2, Option<P2>, Option<P2>);
+
+/// The walk from `from` to `to`, out of the first door and in at the last.
+fn walk(net: &WalkNet, (_, from, to, first, last): &Ask) -> Path {
+    let path = net.route(*from, *to);
+    if path.pts.len() < 2 || first.is_none() && last.is_none() {
+        return path;
+    }
+    let mut pts = path.pts.clone();
+    let shift = first.map_or(0.0, |d| super::genesis::d2(d, *from).sqrt());
+    if let Some(d) = first {
+        pts.insert(0, *d);
+    }
+    if let Some(d) = last {
+        pts.push(*d);
+    }
+    let crossings = path.crossings.iter().map(|c| crate::nav::walk::Cross { s0: c.s0 + shift, s1: c.s1 + shift, id: c.id }).collect();
+    let mut path = Path::new(pts);
+    path.crossings = crossings;
+    path
 }
 
 fn quant(p: P2) -> (i32, i32) {
@@ -81,6 +108,10 @@ impl Town {
                         st.town.built_ms = b.ms;
                         st.town.signals = !b.own_roads;
                         st.town.routes.clear();
+                        // (what is being worked out is for the old pavements)
+                        st.town.planned = None;
+                        st.town.asked.clear();
+                        st.town.out.clear();
                         for r in st.residents.iter_mut() {
                             r.walk = None;
                         }
@@ -176,34 +207,62 @@ impl Town {
     /// routes that had to be planned.
     pub fn route(&mut self, places: &[Place], from: P2, to: P2, fresh: &mut usize) -> Option<Arc<Path>> {
         let net = self.net.clone()?;
-        let (a, b) = (quant(from), quant(to));
-        let key = [a.0, a.1, b.0, b.1];
-        if let Some(p) = self.routes.get(&key) {
+        let ask = self.ask(places, from, to);
+        if let Some(p) = self.routes.get(&ask.0) {
             return Some(p.clone());
         }
         *fresh += 1;
-        let mut path = net.route(from, to);
-        let door = |p: P2| self.place_at(p).map(|i| places[i].door).filter(|d| super::genesis::d2(*d, p) < 16.0);
-        let (first, last) = (door(from), door(to));
-        if path.pts.len() >= 2 && (first.is_some() || last.is_some()) {
-            let mut pts = path.pts.clone();
-            let shift = first.map_or(0.0, |d| super::genesis::d2(d, from).sqrt());
-            if let Some(d) = first {
-                pts.insert(0, d);
-            }
-            if let Some(d) = last {
-                pts.push(d);
-            }
-            let crossings = path.crossings.iter().map(|c| crate::nav::walk::Cross { s0: c.s0 + shift, s1: c.s1 + shift, id: c.id }).collect();
-            path = Path::new(pts);
-            path.crossings = crossings;
+        let p = Arc::new(walk(&net, &ask));
+        self.keep(ask.0, p.clone());
+        Some(p)
+    }
+
+    /// The same if it is known; else it is worked out on another thread and known a moment later.
+    pub fn route_later(&mut self, places: &[Place], from: P2, to: P2) -> Option<Arc<Path>> {
+        let ask = self.ask(places, from, to);
+        if let Some(p) = self.routes.get(&ask.0) {
+            return Some(p.clone());
         }
-        if self.routes.len() > 2048 {
+        if self.asked.len() < 256 && !self.out.contains(&ask.0) {
+            self.asked.push(ask);
+        }
+        None
+    }
+
+    fn ask(&self, places: &[Place], from: P2, to: P2) -> Ask {
+        let (a, b) = (quant(from), quant(to));
+        let door = |p: P2| self.place_at(p).map(|i| places[i].door).filter(|d| super::genesis::d2(*d, p) < 16.0);
+        ([a.0, a.1, b.0, b.1], from, to, door(from), door(to))
+    }
+
+    fn keep(&mut self, key: [i32; 4], p: Arc<Path>) {
+        if self.routes.len() > 8192 {
             self.routes.clear();
         }
-        let p = Arc::new(path);
-        self.routes.insert(key, p.clone());
-        Some(p)
+        self.routes.insert(key, p);
+    }
+
+    /// Take the routes that have been worked out.
+    pub fn collect(&mut self) {
+        match self.planned.as_ref().map(|rx| rx.try_recv()) {
+            Some(Ok(l)) => l.into_iter().for_each(|(k, p)| self.keep(k, Arc::new(p))),
+            Some(Err(TryRecvError::Empty)) | None => return,
+            Some(Err(_)) => {}
+        }
+        self.planned = None;
+        self.out.clear();
+    }
+
+    /// Have the routes asked for worked out.
+    pub fn send(&mut self) {
+        let Some(net) = self.net.clone().filter(|_| self.planned.is_none() && !self.asked.is_empty()) else { return };
+        let list = std::mem::take(&mut self.asked);
+        self.out = list.iter().map(|a| a.0).collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.planned = Some(rx);
+        crate::engine::side_pool().spawn(move || {
+            let _ = tx.send(list.iter().map(|a| (a.0, walk(&net, a))).collect());
+        });
     }
 }
 
