@@ -34,9 +34,16 @@ pub fn bright(c: [f32; 3], rough: f32) -> Mat {
 }
 /// Wood, `c` its hue: real timber is far greyer than the browns people name (oak is about 0.36, 0.23, 0.13 linear).
 pub fn wood(c: [f32; 3]) -> Mat {
-    let l = srgb(c);
-    let y = l.dot(Vec3::new(0.27, 0.62, 0.11)).max(1e-4);
-    Mat { id: M_WOOD, col: (l / y).powf(0.6) * y, tint: false, layer: 0 }
+    toned(Mat::new(M_WOOD, c), 0.6)
+}
+/// The film curve (postfx.wgsl `agx`) widens hues, so what is measured goes in narrower: `k` of the chroma stays.
+fn toned(m: Mat, k: f32) -> Mat {
+    let y = m.col.dot(Vec3::new(0.27, 0.62, 0.11)).max(1e-4);
+    Mat { col: (m.col / y).powf(k) * y, ..m }
+}
+/// Wood never varnished: beams, boards overhead, scrubbed tables.
+pub fn bare(m: &Mat) -> Mat {
+    Mat { layer: m.layer | 64, ..*m }
 }
 pub fn clear_glass() -> Mat {
     Mat::new(M_GLASS, [0.93, 0.97, 0.95]).layer(CLEAR)
@@ -1207,7 +1214,7 @@ mod kind {
 }
 
 fn smooth(c: [f32; 3], kind: u32, byte: u32) -> Mat {
-    Mat::new(M_SMOOTH, c).layer(kind << 8 | byte.min(255))
+    toned(Mat::new(M_SMOOTH, c).layer(kind << 8 | byte.min(255)), 0.7)
 }
 fn byte(rough: f32) -> u32 {
     (rough.clamp(0.05, 1.0) * 255.0) as u32
@@ -1264,23 +1271,23 @@ pub fn paper(c: [f32; 3]) -> Mat {
 }
 /// Wall paint: matt emulsion, or (`wipes`) the eggshell of dados and halls.
 pub fn wall_paint(c: [f32; 3], wipes: bool) -> Mat {
-    Mat::new(M_PLASTER, c).layer(wipes as u32)
+    toned(Mat::new(M_PLASTER, c).layer(wipes as u32), 0.7)
 }
 /// Printed wallpaper: 0 damask, 1 stripes, 2 sprigs, 3 plain with a woven face.
 pub fn wallpaper(c: [f32; 3], pattern: u32) -> Mat {
-    Mat::new(M_PLASTER, c).layer(1 << 8 | pattern)
+    toned(Mat::new(M_PLASTER, c).layer(1 << 8 | pattern), 0.7)
 }
 /// Plaster laid on by hand and limewashed.
 pub fn limewash(c: [f32; 3]) -> Mat {
-    Mat::new(M_PLASTER, c).layer(4 << 8)
+    toned(Mat::new(M_PLASTER, c).layer(4 << 8), 0.7)
 }
 /// Glazed wall tile: 0 0.15 m square, 1 0.2 x 0.1 in bond, 2 0.3 x 0.6, 3 0.1 m square.
 pub fn wall_tile(c: [f32; 3], format: u32) -> Mat {
-    Mat::new(M_BRICK, c).layer(1 << 8 | format)
+    toned(Mat::new(M_BRICK, c).layer(1 << 8 | format), 0.7)
 }
 /// Paint straight on blockwork, or on brick.
 pub fn painted_masonry(c: [f32; 3], brick: bool) -> Mat {
-    Mat::new(M_BRICK, c).layer(if brick { 3 << 8 } else { 2 << 8 })
+    toned(Mat::new(M_BRICK, c).layer(if brick { 3 << 8 } else { 2 << 8 }), 0.7)
 }
 /// Slabs of polished stone or marble, `side` metres square (0.1 to 1.5).
 pub fn stone_slabs(c: [f32; 3], side: f32) -> Mat {
@@ -1313,7 +1320,7 @@ pub fn herringbone(c: [f32; 3], width: f32) -> Mat {
 }
 /// Wood whose uvs already run along the grain (`grain_along` leaves it alone).
 pub fn along_grain(m: &Mat) -> Mat {
-    Mat { layer: 3 << 8, ..*m }
+    Mat { layer: 3 << 8 | m.layer & 255, ..*m }
 }
 /// Floor paint or poured resin on concrete; `floated`: bare concrete.
 pub fn epoxy(c: [f32; 3]) -> Mat {

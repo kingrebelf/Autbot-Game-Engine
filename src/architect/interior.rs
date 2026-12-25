@@ -510,7 +510,7 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
         _ => boards(c, [0.07, 0.12, 0.18][hr.int(0, 2) as usize], false),
     };
     let plank = planks(oak, &mut hr);
-    let beam = wood([0.3, 0.2, 0.13]);
+    let beam = bare(&wood([0.3, 0.2, 0.13]));
     let earth = Mat::new(M_MUD, [0.45, 0.35, 0.25]);
     let stone = flagstone(pick(&mut hr, &[[0.55, 0.52, 0.47], [0.6, 0.55, 0.46], [0.48, 0.48, 0.47]]));
     let stone2 = flagstone([0.38, 0.37, 0.36]);
@@ -548,7 +548,7 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
             f.ceiling = limewash([0.88, 0.86, 0.8]);
             f.skirt = None;
             f.trim = beam;
-            f.floor = if tier < 1 { laid(earth) } else if tier < 3 { laid(quarry_tile([0.58, 0.4, 0.31], 0.3)) } else { laid(checkered(stone_slabs([0.84, 0.82, 0.77], 0.4))) };
+            f.floor = if tier < 1 { laid(earth) } else if tier < 3 { laid(quarry_tile([0.52, 0.38, 0.31], 0.3)) } else { laid(checkered(stone_slabs([0.84, 0.82, 0.77], 0.4))) };
             f.beams = true;
             f.curtains = 0;
         }
@@ -557,13 +557,13 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
             f.skirt = None;
             f.trim = beam;
             f.floor = if level > 0 { laid(boards([0.44, 0.33, 0.23], 0.24, true)) } else if tier < 2 && !sacred { laid(earth) } else { (Floor::Flags, stone, stone2) };
-            f.ceiling = wood([0.36, 0.26, 0.17]);
+            f.ceiling = bare(&wood([0.36, 0.26, 0.17]));
             f.beams = true;
             f.panels = tier >= 3 && live;
             f.curtains = 0;
         }
         3 | 4 => {
-            let paper = pick(&mut r, &[[0.53, 0.57, 0.49], [0.63, 0.52, 0.47], [0.52, 0.55, 0.59], [0.75, 0.7, 0.59], [0.5, 0.35, 0.33]]);
+            let paper = pick(&mut r, &[[0.53, 0.57, 0.49], [0.63, 0.52, 0.47], [0.52, 0.55, 0.59], [0.75, 0.7, 0.59], [0.44, 0.32, 0.3]]);
             let trim = if tier >= 3 { white } else { [Mat::new(M_PAINT, [0.3, 0.2, 0.13]), white, Mat::new(M_PAINT, [0.55, 0.52, 0.42])][hr.int(0, 2) as usize] };
             f.trim = trim;
             f.skirt = Some((0.2, trim));
@@ -577,6 +577,9 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
             };
             f.cornice = tier >= 2 && home && !work;
             f.panels = tier >= 3 && live;
+            if f.panels {
+                f.dado = Some((1.03, trim, false));
+            }
             f.beams = e == 3 && tier < 3;
             if e == 4 && (circulation || public) {
                 f.dado = Some((1.0, wall_paint([0.31, 0.35, 0.31], true), true));
@@ -584,7 +587,7 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
             if e == 4 && circulation && home && tier >= 2 && level == 0 {
                 f.floor = laid(checkered(floor_tile([0.8, 0.77, 0.7], 0.2)));
             } else if cook || wet {
-                f.floor = laid(quarry_tile([0.5, 0.32, 0.25], 0.23));
+                f.floor = laid(quarry_tile([0.45, 0.32, 0.27], 0.23));
             }
         }
         5 => {
@@ -604,6 +607,7 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
                     _ => laid(vinyl([0.63, 0.65, 0.63])),
                 };
                 f.skirt = Some((0.1, plain([0.25, 0.27, 0.29], 0.6)));
+                f.grid = matches!(kind, "office" | "open_office" | "meeting" | "corridor" | "classroom" | "waiting" | "exam_room" | "ward");
                 if matches!(kind, "corridor" | "classroom" | "ward" | "waiting" | "exam_room" | "stair") {
                     f.dado = Some((1.1, wall_paint(pick(&mut hr, &[[0.63, 0.69, 0.7], [0.69, 0.71, 0.63], [0.75, 0.69, 0.6]]), true), true));
                 }
@@ -712,7 +716,7 @@ fn civic_finish(f: &mut Finish, look: &str, kind: &str, e: u8, r: &mut Rng, hr: 
     let hall = matches!(kind, "corridor" | "stair" | "landing" | "lift" | "waiting");
     let sheet = |c: [f32; 3]| laid(vinyl(c));
     let carpet = |c: [f32; 3]| laid(carpet_tile(c));
-    let quarry = laid(quarry_tile([0.48, 0.31, 0.25], 0.2));
+    let quarry = laid(quarry_tile([0.43, 0.31, 0.26], 0.2));
     let check = laid(checkered(floor_tile([0.8, 0.78, 0.73], 0.3)));
     let raw = laid(floated([0.56, 0.56, 0.54]));
     let boards = f.floor;
@@ -1083,7 +1087,7 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
                 for j in 0..=n {
                     let x = (-half + len * j as f32 / n as f32).clamp(-half + 0.07, half - 0.07);
                     if !hs.iter().any(|q| q.a - 0.14 < x && x < q.b + 0.14) {
-                        o.bx([x - 0.07, 0.0, 0.0], [x + 0.07, h - 0.01, 0.025], &wood([0.27, 0.18, 0.11]));
+                        o.bx([x - 0.07, 0.0, 0.0], [x + 0.07, h - 0.01, 0.025], &bare(&wood([0.27, 0.18, 0.11])));
                     }
                 }
             }
@@ -1191,7 +1195,7 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
             }
             if f.beams && room.ceil_voids.is_empty() && x1 - x0 > 1.2 && z1 - z0 > 1.2 {
                 // joists the short way, a heavy beam across them
-                let m = wood([0.27, 0.18, 0.11]);
+                let m = bare(&wood([0.27, 0.18, 0.11]));
                 let along_x = x1 - x0 < z1 - z0;
                 let (len, cx, cz) = (if along_x { z1 - z0 } else { x1 - x0 }, (x0 + x1) * 0.5, (z0 + z1) * 0.5);
                 let n = (len / 0.65f32.max(len / 24.0)).round() as usize;

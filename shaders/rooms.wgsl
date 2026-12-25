@@ -36,7 +36,7 @@ fn rj(d: f32, w: f32, fw: f32) -> f32 {
 
 // Fingers, sleeves and cloths: 0 on a clean patch to 1 on a dull one
 fn smudge(p: vec2f, s: u32, px: vec2f) -> f32 {
-    return smoothstep(-0.1, 0.9, rn(p, vec2f(5.0, 6.5), s, px) + 0.55 * rn(p, vec2f(23.0, 31.0), s + 1u, px));
+    return smoothstep(-0.7, 1.0, rn(p, vec2f(5.0, 6.5), s, px) + 0.4 * rn(p, vec2f(23.0, 31.0), s + 1u, px));
 }
 
 // Rubs, trolley and heel marks: thin streaks along u, few and in clusters
@@ -78,7 +78,7 @@ fn wood_face(p: vec2f, seed: f32, wide: f32, px: vec2f) -> Grain {
     let t = r / pitch;
     let foot = (abs(y / r) * px.y + 0.02 * px.x) / pitch;
     let f = fract(t);
-    let year = 0.55 + 0.45 * hashf(i32(floor(t)), i32(seed), 309u);
+    let year = 0.25 + 0.75 * hashf(i32(floor(t)), i32(seed), 309u);
     // pale early wood darkening into the late wood, which ends sharply
     let late = smoothstep(0.25, 0.92, f) * (1.0 - smoothstep(0.95 - min(foot, 0.4), 1.0, f));
     g.ring = mix(0.30, late * year, 1.0 - smoothstep(0.25, 0.7, foot));
@@ -95,13 +95,12 @@ fn wood_tone(base: vec3f, g: Grain, k: f32) -> vec3f {
 }
 
 // furniture and joinery: grain along u, a new board every 4 m of v (interior.rs `grain_along`)
-fn room_wood(uv: vec2f, base: vec3f, px: vec2f) -> Mt {
+fn room_wood(uv: vec2f, base: vec3f, px: vec2f, raw: bool) -> Mt {
     let k = floor(uv.y / 4.0 + 0.5);
     let p = vec2f(uv.x, uv.y - k * 4.0);
     let g = wood_face(p, k + 11.0, 0.5, px);
     let sm = smudge(uv, 315u, px);
-    var o = mt(wood_tone(base, g, 0.8), (g.ring * 0.00003 - g.pore * 0.00006), 0.40 + 0.13 * sm + 0.10 * g.pore + 0.04 * g.fibre);
-    return o;
+    return mt(wood_tone(base, g, 0.65), (g.ring * 0.00003 - g.pore * 0.00006) * select(1.0, 3.0, raw), select(0.40, 0.72, raw) + 0.13 * sm + 0.10 * g.pore + 0.04 * g.fibre);
 }
 
 // A floor of boards along u, or herringbone blocks (kind 2). Layer: the board's width in cm, +128 = old wide boards,
@@ -191,7 +190,7 @@ fn wall_paint(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32) -> Mt {
     // hands and shoulders polish a wall, shoes and brooms mark its foot
     if (y > -0.05 && y < 2.2) {
         let sm = smudge(uv, 337u, px);
-        rough += (select(-0.05, 0.12, glossy)) * sm;
+        rough += (select(-0.05, 0.09, glossy)) * sm;
         b *= 1.0 - 0.012 * sm;
         let low = 1.0 - smoothstep(0.12, 0.55, y);
         if (low > 0.0) {
@@ -203,6 +202,15 @@ fn wall_paint(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32) -> Mt {
     return mt(b, h, rough);
 }
 
+// How far inside a pointed leaf `q` is, metres: it starts at 0, runs `l` along `dir`, is `w` wide each way and bends off
+// by `bend` at its tip.
+fn petal(q: vec2f, dir: vec2f, l: f32, w: f32, bend: f32) -> f32 {
+    let t = dot(q, dir) / l;
+    let y = q.x * dir.y - q.y * dir.x;
+    let k = clamp(t, 0.0, 1.0);
+    return min(w * 4.0 * k * (1.0 - k) * (1.25 - 0.5 * k) - abs(y - bend * k * k), min(t, 1.0 - t) * l);
+}
+
 // Printed paper in drops 0.53 m wide. Layer: 0 a damask, 1 stripes, 2 sprigs, 3 plain with a woven face.
 fn wallpaper(uv: vec2f, base: vec3f, px: vec2f, layer: u32) -> Mt {
     let fw = max(px.x, px.y);
@@ -211,19 +219,25 @@ fn wallpaper(uv: vec2f, base: vec3f, px: vec2f, layer: u32) -> Mt {
     var col = base * vec3f(0.70, 0.71, 0.70);
     if (lum(base) < 0.12) { col = base * 1.6; }
     if (layer == 0u) {
-        // a palmette in an ogee frame, half a drop lower in each second column
+        // a leafed medallion in an ogee frame, half a drop lower in each second column
         let w = 0.265;
-        let hgt = 0.38;
+        let hgt = 0.42;
         let cx = floor(uv.x / w);
         let q = vec2f(abs(fract(uv.x / w) - 0.5) * w, (fract(uv.y / hgt + 0.5 * f32(i32(cx) & 1)) - 0.5) * hgt);
-        let a = atan2(q.x, q.y);
-        let r = length(q * vec2f(1.35, 1.0));
-        let leaf = 0.082 + 0.021 * cos(a * 9.0) + 0.02 * cos(a * 2.0);
-        let blur = 0.0012 + fw;
-        let core = smoothstep(-blur, blur, leaf - r) * smoothstep(-blur, blur, abs(r - 0.047 - 0.01 * cos(a * 5.0)) - 0.0045);
-        let ogee = abs(q.x - w * (0.25 + 0.215 * cos(q.y / hgt * 6.2832 + 3.14159)));
-        let frame = smoothstep(-blur, blur, 0.006 + 0.004 * cos(q.y * 130.0) - abs(ogee - 0.004));
-        ink = max(core, frame) * (1.0 - 0.7 * smoothstep(0.02, 0.06, fw)) + 0.25 * smoothstep(0.02, 0.06, fw);
+        let far = smoothstep(0.012, 0.04, fw);
+        if (far < 1.0) {
+            let bud = petal(q - vec2f(0.0, -0.03), vec2f(0.0, 1.0), 0.105, 0.026, 0.0);
+            let seam = abs(petal(q - vec2f(0.0, -0.016), vec2f(0.0, 1.0), 0.074, 0.015, 0.0)) - 0.0018;
+            var leaf = petal(q - vec2f(0.0, -0.052), vec2f(0.86, 0.51), 0.082, 0.0095, -0.026);
+            leaf = max(leaf, petal(q - vec2f(0.0, -0.056), vec2f(0.90, -0.44), 0.05, 0.008, 0.017));
+            leaf = max(leaf, petal(q - vec2f(0.0, -0.045), vec2f(0.0, -1.0), 0.07, 0.0065, 0.0));
+            leaf = max(leaf, petal(q - vec2f(0.0, 0.082), vec2f(0.5, 0.866), 0.034, 0.006, 0.012));
+            let side = w * (0.25 + 0.2 * cos(q.y / hgt * 6.2832));
+            let frame = 0.0032 + 0.0022 * cos(q.y * 6.2832 / 0.035) - abs(q.x - side) * 0.75;
+            let blur = 0.0007 + fw * 0.6;
+            ink = smoothstep(-blur, blur, max(max(min(bud, seam), leaf), frame));
+        }
+        ink = mix(ink, 0.27, far);
     } else if (layer == 1u) {
         let t = abs(fract(uv.x / 0.106) - 0.5) * 0.106;
         ink = smoothstep(-0.0006 - fw, 0.0006 + fw, 0.0265 - t);
@@ -301,24 +315,23 @@ fn painted_block(uv: vec2f, base: vec3f, px: vec2f, brick_: bool) -> Mt {
     let row = floor(q.y);
     let x = q.x + select(0.0, 0.5, (i32(row) & 1) == 1);
     let e = (0.5 - abs(vec2f(fract(x), fract(q.y)) - 0.5)) * size;
-    let d = min(e.x, e.y);
     let id = vec2f(floor(x), row);
     let r1 = rh(id, 371u);
     let near = 1.0 - smoothstep(0.004, 0.012, max(px.x, px.y));
-    let furrow = (1.0 - smoothstep(0.002, 0.0075, d)) * near;
+    let furrow = 1.0 - min(rj(e.x, 0.009, px.x), rj(e.y, 0.009, px.y));
     let c = chip(uv, 0.0155, 372u, max(px.x, px.y));
     let pit = c.x * smoothstep(0.35, 1.0, c.y) * near;
     let grain = rn(uv, vec2f(270.0), 373u, px);
     let sm = smudge(uv, 374u, px);
-    var b = base * (0.98 + 0.03 * r1) * (1.0 - 0.18 * furrow - 0.10 * pit + 0.015 * grain);
+    var b = base * (0.98 + 0.03 * r1) * (1.0 - 0.16 * furrow - 0.05 * pit + 0.015 * grain);
     let y = uv.y + ROOM_WALL_V;
     let low = 1.0 - smoothstep(0.1, 0.7, y);
     if (low > 0.0) {
         b = mix(b, b * vec3f(0.5, 0.48, 0.45), scuffs(uv, 375u, px) * low * 0.5) * (1.0 - 0.09 * low);
     }
-    var o = mt(b, -0.0022 * furrow - 0.00035 * pit + 0.00009 * grain, 0.50 + 0.12 * sm);
+    var o = mt(b, -0.0022 * furrow * near - 0.0002 * pit + 0.00009 * grain, 0.50 + 0.12 * sm);
     g_room_tilt = vec2f(0.0, (r1 - 0.5) * 0.006);
-    o.ao = 1.0 - 0.35 * furrow - 0.1 * pit;
+    o.ao = 1.0 - 0.3 * furrow - 0.04 * pit;
     return o;
 }
 
@@ -435,9 +448,11 @@ fn room_stone(uv: vec2f, base_in: vec3f, px: vec2f, side: f32, worn: bool, check
     let v1 = vnoise_d(p * vec2f(1.1, 3.0) + warp * 0.9 + fray * vec2f(0.05, 0.10), 405u);
     let v2 = vnoise_d(p * vec2f(3.1, 7.5) + warp * 1.7 + fray * vec2f(0.10, 0.16), 406u);
     let fw = max(px.x, px.y);
+    // (not round the hills and hollows of the noise, where the crossing closes on itself)
+    let run = smoothstep(vec2f(0.5, 1.2), vec2f(1.6, 3.6), vec2f(length(v1.yz * vec2f(1.1, 3.0)), length(v2.yz * vec2f(3.1, 7.5))));
     let t1 = abs(v1.x) / (length(v1.yz * vec2f(1.1, 3.0)) + 0.5);
     let t2 = abs(v2.x) / (length(v2.yz * vec2f(3.1, 7.5)) + 1.0);
-    let vein = (1.0 - smoothstep(0.0, 0.004 + 0.022 * max(cloud, 0.0) + fw, t1)) * smoothstep(-0.25, 0.45, warp.x) + (1.0 - smoothstep(0.0, 0.0025 + fw, t2)) * 0.45 * smoothstep(0.0, 0.6, warp.y);
+    let vein = (1.0 - smoothstep(0.0, 0.004 + 0.022 * max(cloud, 0.0) + fw, t1)) * smoothstep(-0.25, 0.45, warp.x) * run.x + (1.0 - smoothstep(0.0, 0.0025 + fw, t2)) * 0.45 * smoothstep(0.0, 0.6, warp.y) * run.y;
     let cry = rn(uv, vec2f(330.0), 407u, px);
     let light = lum(base) > 0.16;
     var b = base * (1.0 + 0.10 * tone + 0.055 * cloud + 0.05 * cry);
@@ -547,7 +562,7 @@ fn carpet(uv: vec2f, base: vec3f, px: vec2f, layer: u32, tile_: bool) -> Mt {
     if (tile_) {
         let rows = sin(p.x * 1700.0) * (1.0 - smoothstep(0.0010, 0.0019, q.x));
         tuft = 0.45 * rows + 0.6 * rn(p, vec2f(270.0, 190.0), 442u, q);
-        yarn = rn(p, vec2f(240.0, 26.0), 443u, q) + 0.6 * rn(p, vec2f(48.0, 5.0), 444u, q);
+        yarn = rn(p, vec2f(240.0, 34.0), 443u, q) + 0.3 * rn(p, vec2f(60.0, 17.0), 444u, q);
     } else {
         tuft = 0.6 * rn(p, vec2f(210.0), 445u, q) + 0.5 * rn(p, vec2f(480.0), 446u, q);
         yarn = 0.8 * rn(p, vec2f(90.0), 447u, q);
@@ -706,7 +721,7 @@ fn room_material(m: ptr<function, Mt>, mid: u32, kind: u32, layer: u32, uv: vec2
             *m = room_stone(uv, base, px, f32(kind) * 0.1, (layer & 4u) != 0u, (layer & 8u) != 0u);
         }
         case 36u: {
-            if (kind == 0u || kind == 3u) { *m = room_wood(uv, base, px); } else { *m = floor_boards(uv, base, px, layer, kind == 2u); }
+            if (kind == 0u || kind == 3u) { *m = room_wood(uv, base, px, (layer & 64u) != 0u); } else { *m = floor_boards(uv, base, px, layer, kind == 2u); }
         }
         case 42u: {
             if ((layer & 1u) != 0u) { *m = painted_block(uv, base, px, false); } else { *m = room_concrete(uv, base, px, kind); }
