@@ -846,6 +846,9 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
             }
         }
         ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [c.paint[0], c.paint[1], c.paint[2], 1.0], params: [0.0, 0.0, 0.0, mask as f32], shade: [0.0; 4] } });
+        if let Some(d) = ents.last() {
+            e.movers.track(crate::movers::Key::Traffic(c.id), d, b2r, center);
+        }
         n += 1;
     }
     m.sim.stats.far_drawn = n;

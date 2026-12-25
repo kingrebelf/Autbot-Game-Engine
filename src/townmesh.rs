@@ -27,6 +27,11 @@ impl TownMeshes {
         self.waiting.len() < MOST_WAITING && !self.waiting.contains(name) && !self.refused.contains(name)
     }
 
+    /// Meshes being made.
+    pub fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+
     /// Start making a mesh from the recipe in an entity's data.
     pub fn ask(&mut self, name: &str, data: &Value) {
         self.waiting.insert(name.to_string());
