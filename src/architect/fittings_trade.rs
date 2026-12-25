@@ -1571,6 +1571,7 @@ impl F {
             self.k.bx([-w + 0.05, -0.012, -d + 0.05], [w - 0.05, 0.0, -d + 0.075], &Mat::new(M_GLOW, [1.0, 0.86, 0.66]).layer(40));
             self.lit.push((v3(0.0, -0.03, 0.0), 0.7 * self.w.min(1.2)));
         }
+        super::greenery::wall_shade(&mut self.k, [-w, 0.0, w, h], -d + 0.004, 0.13, 0.5, [true, true, true, false]);
         // a rail under them hides the lamps over the worktop
         self.k.bx([-w, -0.035, d - 0.045], [w, 0.0, d - 0.027], &m);
         self.k.bx([-w, h, -d], [w, h + 0.012, d + 0.004], &m);

@@ -315,7 +315,7 @@ impl F {
         let unit = match self.e {
             0..=2 => self.c.wood,
             3 | 4 => Mat::new(M_PAINT, [0.72, 0.74, 0.62]),
-            _ => Mat::new(M_PAINT, [[0.82, 0.81, 0.78], [0.33, 0.38, 0.35], [0.27, 0.31, 0.37], [0.66, 0.63, 0.57]][self.tone(4)]),
+            _ => Mat::new(M_PAINT, [[0.82, 0.81, 0.78], [0.33, 0.38, 0.35], [0.27, 0.31, 0.37], [0.43, 0.5, 0.5]][self.tone(4)]),
         };
         let top = if self.e >= 5 && self.tone(3) > 0 { dressed_stone(if self.tone(2) == 0 { [0.27, 0.27, 0.275] } else { [0.74, 0.73, 0.7] }) } else { wood([0.6, 0.46, 0.31]) };
         (unit, top)
@@ -655,17 +655,31 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             self.pot(v3(-w * 0.4, h, 0.0), 0.13, 0.24, &m);
             return;
         }
-        let m = if self.tone(2) == 0 { bright([0.62, 0.63, 0.64], 0.36) } else { plain([0.83, 0.83, 0.81], 0.32) };
+        let steel = self.tone(3) > 0;
+        let m = if steel { bright([0.6, 0.61, 0.62], 0.36) } else { plain([0.83, 0.83, 0.81], 0.32) };
         for (x, z) in CORNERS {
             self.k.post(v3(x * (w - 0.06), 0.0, z * (d - 0.09)), 0.018, 0.0, 0.03, 10, &iron, false);
         }
         self.k.bx([-w, 0.03, -d], [w, h, d - 0.068], &m);
-        self.k.bx([-w + 0.01, 0.055, d - 0.068], [w - 0.01, h - 0.008, d - 0.058], &plain([0.2, 0.2, 0.2], 0.8));
-        for (a, b) in [(0.055, 0.68), (0.688, h - 0.004)] {
+        self.k.bx([-w + 0.01, 0.055, d - 0.068], [w - 0.01, h - 0.008, d - 0.058], &plain([0.06, 0.06, 0.06], 0.8));
+        let grip = if steel { metal } else { plain([0.3, 0.31, 0.32], 0.35) };
+        for (a, b) in [(0.055, 0.677), (0.691, h - 0.004)] {
             self.k.pad([-w, a, d - 0.058], [w, b, d], 0.012, 0.0, 47, &m);
             let (y0, y1) = if a < 0.1 { (b - 0.36, b - 0.08) } else { (a + 0.08, a + 0.5) };
-            self.grip(v3(-w + 0.055, y0, d), v3(-w + 0.055, y1, d), Vec3::Z * 0.045, 0.0095, &metal);
+            self.grip(v3(-w + 0.055, y0, d), v3(-w + 0.055, y1, d), Vec3::Z * 0.05, 0.012, &grip);
         }
+        if self.tier >= 2 && !self.analog && self.r.chance(0.5) {
+            // a black panel with the place to fill a glass
+            let y = (h * 0.62).min(1.12);
+            self.k.pad([-0.1, y, d - 0.002], [0.12, y + 0.36, d + 0.004], 0.006, 0.0, 47, &plain([0.05, 0.05, 0.055], 0.25));
+            self.k.bx([-0.07, y + 0.03, d + 0.004], [0.09, y + 0.21, d + 0.0045], &plain([0.012, 0.012, 0.013], 0.7));
+            self.k.bx([-0.07, y + 0.03, d + 0.004], [0.09, y + 0.036, d + 0.02], &metal);
+            self.k.bx([-0.012, y + 0.17, d + 0.004], [0.032, y + 0.21, d + 0.018], &grip);
+            for i in 0..3 {
+                let x = -0.055 + 0.05 * i as f32;
+                self.k.bx([x, y + 0.285, d + 0.004], [x + 0.02, y + 0.288, d + 0.0045], &plain([0.75, 0.8, 0.84], 0.5));
+            }
+        } else {
         // notes and a photograph under magnets
         for i in 0..self.r.int(2, 5) {
             let (x, y, a) = (self.r.range([-0.1, w - 0.12]), 1.1 + 0.1 * i as f32 + self.r.range([0.0, 0.12]), self.r.range([-0.1, 0.1]));
@@ -674,6 +688,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             self.k.block(v3(x, y.min(h - 0.12), d + 0.0012 + 0.0004 * i as f32), [v3(a.cos(), a.sin(), 0.0), v3(-a.sin(), a.cos(), 0.0), Vec3::Z], v3(pw, ph, 0.0006), &plain(c, 0.85));
             let mc = self.any(&[[0.55, 0.22, 0.2], [0.24, 0.3, 0.38], [0.2, 0.2, 0.2], [0.68, 0.56, 0.3]]);
             self.k.turned_z(v3(x, (y + ph - 0.012).min(h - 0.06), d + 0.002), &[(0.011, 0.0), (0.011, 0.005), (0.008, 0.007), (0.0, 0.007)], 10, &plain(mc, 0.4));
+        }
         }
         if self.r.chance(0.6) {
             self.basket(v3(w * 0.3, h, -0.05), 0.17, 0.13, 0.15);
@@ -768,7 +783,8 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             return self.fire_pit();
         }
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let stone = if self.e == 4 || self.e == 3 && self.r.chance(0.5) { dressed_stone([0.84, 0.82, 0.78]) } else { Mat::new(M_RUBBLE, [0.74, 0.7, 0.62]) };
+        let stone = if self.e == 4 || self.e == 3 && self.r.chance(0.5) { dressed_stone([0.84, 0.82, 0.78]) } else { Mat::new(M_RUBBLE, [0.9, 0.86, 0.78]) };
+        let first = self.k.m.vertices.len();
         let brick = Mat::new(M_BRICK, [0.42, 0.25, 0.19]);
         let (iron, dark, metal, linen, china, cloth) = (self.c.iron, self.c.dark, self.c.metal, self.c.linen, self.c.china, self.c.cloth);
         self.k.bx([-w, 0.0, -d], [w, 0.08, d], &dressed_stone([0.5, 0.48, 0.45]));
@@ -824,6 +840,12 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         // plastered, or of the same stone as the jambs
         let skin = if self.r.chance(0.5) { limewash([0.74, 0.7, 0.62]) } else { stone };
         self.hood(top, 1.0, [w, d - 0.07], 0.424, -0.07, &skin);
+        // (a hearth is built of stones one man can lift, smaller than those of a house wall)
+        for v in &mut self.k.m.vertices[first..] {
+            if v.flags & 0xff == M_RUBBLE {
+                v.uv = v.uv.map(|c| c * 1.8);
+            }
+        }
         if item == "cauldron_hearth" {
             let c = v3(0.0, 0.55, -d * 0.2);
             self.k.turned(c, &[(0.0, -0.17), (0.13, -0.15), (0.2, -0.04), (0.19, 0.08), (0.22, 0.13), (0.2, 0.13), (0.17, 0.08), (0.0, 0.06)], 12, [1.0; 2], &iron);

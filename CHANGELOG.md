@@ -11,6 +11,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
+### Peaks with horns, canyon walls with buttresses
+- High ridges no longer end in one level line: horns stand up to 300 m over their shoulders, with saddles between them.
+- The walls round canyon country are broken into bays, buttresses and pinnacles that step up over ledges. They were smooth cones.
+- This changes the height of the land there (above 800 m, and at high edges of canyon country). Low land, where towns stand,
+  keeps its height.
+
 ### Night light in towns
 - City lights on water reach most of the way to the viewer and break up on the near waves; the near water is no longer
   black.
@@ -34,6 +40,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
+
+### Old rooms with a past, kitchens in colour
+- Limewashed walls are darkened by smoke towards the ceiling, rubbed where people lean, and mended in patches.
+- The light of a hearth ends softly at the edges of its opening and reaches further round the room; candles light the table around them.
+- Hearths are built of smaller, lighter stones.
+- Kitchens have slate, stone, wooden or chequered floors and often one coloured wall. Fridges are steel more often, some with a water dispenser.
+- Wall cupboards throw a soft shade on the wall behind them.
 
 ### Mountain walls, ledges and rills
 - Ice no longer lies as a smooth white sheet on mountain walls: rock comes through it, and snow stays on ledges and in clefts.
@@ -2784,6 +2797,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 ### Truer mirror images in office glass
 - The houses that office glass mirrors have window frames, floor lines, balconies, roofs of different heights and trees
   before them, and the image breaks and bends from pane to pane. Seen straight on, the glass hides less of the room.
+
+### Softer hair up close
+- A receding hairline thins out over centimetres, with skin between the last hairs, and no longer ends in hard-edged patches.
+- Full beards are dense to the skin, without bald spots, and stay in front of the earlobe.
+- Long hair leads over a collar or a shoulder in one bend and tapers to fine ends, where single ribbons used to kink.
+
+### Stills without a weave
+- Screenshots no longer show a fine checkered weave on shaded walls, awnings and balcony undersides. Contact shade kept
+  the dots of its first frame for dozens of frames; its first frames now count alike.
 
 ## 0.1.0
 

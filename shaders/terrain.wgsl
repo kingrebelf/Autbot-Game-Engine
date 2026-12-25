@@ -384,6 +384,7 @@ fn crag3_3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, s: u32) -> vec3f {
 fn crest_breakup3(p0: WPos, p1: WPos, p2: WPos, s: u32, mtn: vec3f, above: vec3f) -> vec3f {
     let w = smoothstep(vec3f(300.0), vec3f(1100.0), mtn) * smoothstep(vec3f(100.0), vec3f(400.0), above);
     var v = vec3f(0.0);
+    var x1 = vec3f(0.0);
     for (var o = 0u; o < 4u; o++) {
         let f = crest_fade(800.0 * exp2(-f32(o)));
         if (f <= 0.0) { break; }
@@ -391,9 +392,13 @@ fn crest_breakup3(p0: WPos, p1: WPos, p2: WPos, s: u32, mtn: vec3f, above: vec3f
         let x = vec3f(q.p.x, q.q.x, q.r.x);
         let c = max(1.0 - 2.6 * abs(x), vec3f(0.0));
         v -= f * c * c * (1.0 - 0.25 * f32(o));
-        if (o == 1u) { let t = max(x, vec3f(0.0)); v += f * 0.8 * t * t; }
+        if (o == 1u) { let t = max(x, vec3f(0.0)); v += f * 0.8 * t * t; x1 += f * x; }
+        if (o == 2u) { x1 += f * x; }
     }
-    return min(0.2 * mtn, vec3f(CREST_DEPTH)) * w * v;
+    let d = min(0.2 * mtn, vec3f(CREST_DEPTH)) * w * v;
+    let e = max(above + d - 800.0, vec3f(0.0));
+    let t = e / (e + 500.0);
+    return d + CREST_HORN * w * t * t * (smoothstep(vec3f(-0.2), vec3f(0.5), x1) - 0.2);
 }
 
 fn and3(a: vec3<bool>, b: vec3<bool>) -> vec3<bool> { return vec3<bool>(a.x && b.x, a.y && b.y, a.z && b.z); }

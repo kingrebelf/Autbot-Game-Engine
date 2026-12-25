@@ -185,7 +185,7 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
     // model matrix translation is camera-relative (set on the CPU)
     var wp = (e.model * vec4f(v.pos, 1.0)).xyz;
     let m = v.flags & 255u;
-    if (m == M_FLAME) {
+    if (m == M_FLAME && ((v.flags >> 20u) & 255u) < 2u) {
         // a card that turns about its upright to face the eye
         let across = cross(wp, normalize(e.model[1].xyz));
         wp += across * (v.uv.x * 0.5 * v.color.x * v.color.x / max(length(across), 1e-5));
@@ -4947,6 +4947,11 @@ fn shade(i: VOut) -> vec4f {
 // An open flame on its card (M_FLAME): the light it gives, and how much of what lies behind it hides. Soot glows by its
 // heat: near white in the thick of it, orange where it thins out; low down gas burns blue and is nearly clear.
 fn flame_light(i: VOut) -> vec4f {
+    if (((i.flags >> 20u) & 255u) == 2u) {
+        // no flame but the shade in the angle between a cupboard and its wall: uv from its edge outwards
+        let s = max(1.0 - length(i.uv), 0.0);
+        return vec4f(0.0, 0.0, 0.0, i.color.x * s * s);
+    }
     let size = i.color.xy * i.color.xy; // metres
     let seed = i.color.z * 37.0;
     let t = fract(G.cam_pos.w / 900.0) * 900.0;
@@ -5275,7 +5280,7 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     if (mid == 60u && (layer | 1u) == (CAR_SHADE | 1u)) { discard; }
     if (mid == M_FLAME) {
         let fl = flame_light(i);
-        if (max(fl.r, fl.b) < 0.01) { discard; }
+        if (max(max(fl.r, fl.b), fl.a) < 0.01) { discard; }
         let back = textureSampleLevel(fb_color, lin_sampler, i.clip.xy / G.screen.xy, 0.0).rgb;
         return vec4f(back * (1.0 - fl.a) + fl.rgb, 1.0);
     }

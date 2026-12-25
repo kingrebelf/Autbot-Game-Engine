@@ -597,7 +597,9 @@ fn room_glint(a: vec4f, l: vec3f, d: vec3f, t: f32, lobe: f32) -> f32 {
     let su = bu * bu + r2;
     let sv = b * b * 0.7 + r2;
     let k = 1.0 + u * u / su + v * v / sv;
-    return fract(a.w) * smoothstep(t * 1.7 + 0.6, t, tl) / (PI * sqrt(su * sv) * k * k);
+    // (right beside a candle the grain and the wax break its image up)
+    let close = mix(0.12, 1.0, smoothstep(0.1, 1.1, tl));
+    return close * fract(a.w) * smoothstep(t * 1.7 + 0.6, t, tl) / (PI * sqrt(su * sv) * k * k);
 }
 
 // One window seen from `l` along `d`: how much of it shows.
@@ -769,7 +771,7 @@ fn local_shadow_map(li: LocalLight, rel: vec3f, n_in: vec3f, frag: vec2f) -> f32
         var soft = 0.0;
         for (var k = 0; k < 8; k++) {
             let a2 = ang + f32(k) * 2.3999632;
-            let r2 = sqrt((f32(k) + 0.5 + 0.5 * fract(ang * 7.31)) / 8.5) * li.shadow.y * 0.30;
+            let r2 = sqrt((f32(k) + 0.5 + 0.5 * fract(ang * 7.31)) / 8.5) * li.shadow.y * 0.55;
             let q = clamp(uv0 + vec2f(cos(a2), sin(a2)) * r2, vec2f(-0.999), vec2f(0.999));
             let ray = dot(ax[0] + (ax[1] * q.x + ax[2] * q.y) * tanh, n);
             var z = zv;

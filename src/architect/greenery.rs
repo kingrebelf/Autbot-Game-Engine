@@ -347,7 +347,7 @@ impl F {
 
     /// The flame of a candle or a lamp whose wick ends at `at`.
     pub(super) fn wick(&mut self, at: Vec3, h: f32) {
-        self.lit.push((at, 0.3));
+        self.lit.push((at, 0.55));
         flame(&mut self.k, at - Vec3::Y * h * 0.1, h * 0.42, h, 0, self.r.range([0.0, 1.0]));
     }
 
@@ -364,6 +364,22 @@ impl F {
             self.k.soft([p.x - s, 0.0, p.z - s * 0.7], [p.x + s, s, p.z + s * 0.7], s * 0.45, &m);
         }
         self.fire(Vec3::ZERO, w * 1.15, h);
+    }
+}
+
+/// The shade a cupboard on the wall throws round itself, on the wall at `z`: over the edges of the rectangle and
+/// `reach` metres beyond, fading out. `sides`: left, right, top, bottom.
+pub(super) fn wall_shade(k: &mut Kb, [x0, y0, x1, y1]: [f32; 4], z: f32, reach: f32, dark: f32, sides: [bool; 4]) {
+    let (xs, ys) = ([x0 - reach, x0, x1, x1 + reach], [y0 - reach, y0, y1, y1 + reach]);
+    let on = |i: usize, j: usize| (i != 0 || sides[0]) && (i != 2 || sides[1]) && (j != 2 || sides[2]) && (j != 0 || sides[3]) && (i, j) != (1, 1);
+    let far = |i: usize| if i == 0 || i == 3 { 1.0 } else { 0.0 };
+    for (i, j) in (0..3).flat_map(|i| (0..3).map(move |j| (i, j))).filter(|(i, j)| on(*i, *j)) {
+        let v = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(a, b)| {
+            let n = k.m.vert_ex(Vec3::new(xs[a], ys[b], z), Vec3::Z, Vec3::splat(dark), 0.0, [far(a), far(b)], M_FLAME, 1.0, 0, 2);
+            k.m.vertices[n as usize].flags |= INDOORS;
+            n
+        });
+        k.m.quad(v[0], v[1], v[2], v[3]);
     }
 }
 
