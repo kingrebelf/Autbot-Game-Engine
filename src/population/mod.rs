@@ -60,13 +60,16 @@ impl Default for PopSettings {
     }
 }
 
+/// Asked for tens of thousands of people a second.
+pub type Lookup<K, V> = rustc_hash::FxHashMap<K, V>;
+
 /// Things looked up all the time, made again only when people come or go.
 #[derive(Default)]
 pub struct Cache {
     /// resident id -> where they are in the list
-    pub index: HashMap<u32, usize>,
-    homes: HashMap<u32, usize>,
-    households: HashMap<u64, Vec<usize>>,
+    pub index: Lookup<u32, usize>,
+    homes: Lookup<u32, usize>,
+    households: Lookup<u64, Vec<usize>>,
     key: (usize, u32, u32),
 }
 
@@ -166,6 +169,7 @@ struct Reach {
     at: P2,
     cursor: usize,
     round: usize,
+    look: bodies::LookOut,
 }
 
 type P2 = [f32; 2];
@@ -180,11 +184,28 @@ impl PopState {
         if self.cache.key == key && self.cache.index.len() == key.0 {
             return;
         }
-        let mut households: HashMap<u64, Vec<usize>> = HashMap::new();
-        for (i, r) in self.residents.iter().enumerate() {
-            households.entry(r.household).or_default().push(i);
+        // (a city of 300,000: all three at once, and only for those who are new when a town joins others)
+        let mut c = std::mem::take(&mut self.cache);
+        let known = c.key.0;
+        let grown = known > 0 && known < key.0 && c.index.len() == known && self.residents[known - 1].id == c.key.2 && c.key.1 == key.1;
+        let from = if grown { known } else { 0 };
+        if from == 0 {
+            c = Cache::default();
         }
-        self.cache = Cache { index: self.index(), homes: self.residents.iter().map(|r| (r.id, r.home)).collect(), households, key };
+        c.key = key;
+        let list = &self.residents[from..];
+        let Cache { index, homes, households, .. } = &mut c;
+        crate::engine::frame_pool().scope(|s| {
+            s.spawn(|_| index.extend(list.iter().enumerate().map(|(i, r)| (r.id, from + i))));
+            s.spawn(|_| homes.extend(list.iter().map(|r| (r.id, r.home))));
+            s.spawn(|_| {
+                households.reserve(list.len() / 3);
+                for (i, r) in list.iter().enumerate() {
+                    households.entry(r.household).or_default().push(from + i);
+                }
+            });
+        });
+        self.cache = c;
     }
 
     /// Where someone is now: their body, or where the simulation has them.
@@ -342,7 +363,6 @@ fn add_people(st: &mut PopState, places: Vec<Place>, made: Option<Vec<Resident>>
     st.seed = seed;
     index_around(&mut st.places);
     st.reach = Default::default();
-    st.cache.key = Default::default();
     (n, st.places.len() - base)
 }
 
@@ -351,6 +371,10 @@ fn remove_plans(st: &mut PopState, plans: &std::collections::BTreeSet<String>) {
         return;
     }
     let keep: Vec<bool> = st.places.iter().map(|p| !plans.contains(&p.plan)).collect();
+    if keep.iter().all(|k| *k) {
+        return; // (nobody lives there yet)
+    }
+    st.figures.clear();
     let mut remap = vec![usize::MAX; st.places.len()];
     let mut k = 0;
     for (i, &kp) in keep.iter().enumerate() {
@@ -406,7 +430,7 @@ pub struct Cost(f64, u32, f64);
 
 /// The parts of a tick and the longest each took (ms) since population_info was last asked.
 #[derive(Default)]
-struct Parts(Vec<(&'static str, f64)>);
+struct Parts(Vec<(&'static str, f64)>, Vec<(&'static str, f64)>);
 
 impl Parts {
     fn note(&mut self, name: &'static str, from: std::time::Instant) -> std::time::Instant {
@@ -416,6 +440,8 @@ impl Parts {
             Some(p) => p.1 = p.1.max(ms),
             None => self.0.push((name, ms)),
         }
+        // (and for the frame's profile)
+        self.1.push((name, ms));
         now
     }
 }
@@ -426,6 +452,9 @@ pub fn tick(e: &mut Engine, dt: f32) {
     let ms = t.elapsed().as_secs_f64() * 1000.0;
     let c = &mut e.population.cost;
     *c = Cost(c.0 + ms, c.1 + 1, c.2.max(ms));
+    for (name, ms) in std::mem::take(&mut e.population.parts.1) {
+        e.renderer.perf.cpu(name, ms as f32);
+    }
 }
 
 fn tick_all(e: &mut Engine, dt: f32) {
@@ -448,16 +477,16 @@ fn tick_all(e: &mut Engine, dt: f32) {
     }
     e.population.clock = Some(now);
     e.population.recache();
-    let t = e.population.parts.note("clock", t);
+    let t = e.population.parts.note("people: clock", t);
     if std::mem::take(&mut e.population.chosen) {
         bodies::embody(e, now);
     }
     // embodied walkers move every frame; daily life goes on a share of the people at a time, everyone within a
     // quarter of a second, so no frame carries them all
     bodies::spawn_some(e);
-    let t = e.population.parts.note("spawn", t);
+    let t = e.population.parts.note("people: spawn", t);
     bodies::frame(e, dt);
-    let t = e.population.parts.note("walk", t);
+    let t = e.population.parts.note("people: walk", t);
     let me = player_xz(e);
     let rate = (e.clock_rate() / 3600.0) as f64;
     // (after a jump of the clock hours are to be lived through: a few people at a time then, within a frame's means)
@@ -474,7 +503,9 @@ fn tick_all(e: &mut Engine, dt: f32) {
     }
     let near = (e.population.reach.near.len() as f32 * (dt / TICK_S)).ceil() as usize;
     e.population.live_near(now, near, rate);
-    let t = e.population.parts.note("live", t);
+    let t = e.population.parts.note("people: live", t);
+    bodies::look_out(&mut e.population, now, e.time, me, near);
+    let t = e.population.parts.note("people: look", t);
     e.population.acc += dt;
     if e.population.acc < TICK_S {
         return;
@@ -486,18 +517,18 @@ fn tick_all(e: &mut Engine, dt: f32) {
     if e.population.settings.events {
         events_tick(e, now);
     }
-    let t = e.population.parts.note("events", t);
+    let t = e.population.parts.note("people: events", t);
     mind_tick(e, now);
-    let t = e.population.parts.note("mind", t);
+    let t = e.population.parts.note("people: mind", t);
     town::Town::refresh(e);
-    let t = e.population.parts.note("pavements", t);
+    let t = e.population.parts.note("people: pavements", t);
     bodies::choose(e, now);
-    e.population.parts.note("choose", t);
+    e.population.parts.note("people: choose", t);
 }
 
 /// Live one person from `last` to `now`. True when they set off or arrived.
 #[allow(clippy::too_many_arguments)]
-fn live_one(r: &mut Resident, last: &mut f64, due: &mut f64, places: &[Place], homes: &HashMap<u32, usize>, embodied: bool, seed: u64, now: f64) -> bool {
+fn live_one(r: &mut Resident, last: &mut f64, due: &mut f64, places: &[Place], homes: &Lookup<u32, usize>, embodied: bool, seed: u64, now: f64) -> bool {
     if now <= *last {
         *last = now;
         *due = now;
@@ -521,8 +552,9 @@ fn live_one(r: &mut Resident, last: &mut f64, due: &mut f64, places: &[Place], h
 impl PopState {
     /// Go back a few hours and live them again, so that at `now` people are where such a day would have them.
     fn rewind(&mut self, now: f64) {
+        use rayon::prelude::*;
         let from = now - 3.0;
-        for (r, l) in self.residents.iter_mut().zip(self.last.iter_mut()) {
+        let back = |(r, l): (&mut Resident, &mut f64)| {
             r.trip = None;
             r.walk = None;
             r.with = None;
@@ -541,7 +573,8 @@ impl PopState {
             // (nights in the middle of the past: whoever would be at work since long goes there first)
             r.until = from + sim::quirk(r.id, 61) as f64 * 0.5;
             *l = from;
-        }
+        };
+        crate::engine::frame_pool().install(|| self.residents.par_iter_mut().zip(self.last.par_iter_mut()).with_min_len(2048).for_each(back));
         self.street = Default::default();
         self.door_free.clear();
         self.leaders.clear();
@@ -1623,6 +1656,8 @@ pub fn clear_population(e: &mut Engine, p: &Value) -> Result<Value, String> {
             st.residents.clear();
             st.places.clear();
             st.last.clear();
+            st.figures.clear();
+            st.cache = Default::default();
         }
     }
     // (sent away: they do not come back by themselves)
