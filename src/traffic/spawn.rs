@@ -55,7 +55,8 @@ pub fn new_car(sim: &mut TrafficSim, seg: Seg, s: f32, personality: Option<Perso
         0..=21 => BodyKind::Sedan,
         22..=47 => BodyKind::Hatch,
         48..=58 => BodyKind::Estate,
-        59..=85 => BodyKind::Suv,
+        59..=79 => BodyKind::Suv,
+        80..=87 => BodyKind::Pickup,
         _ => BodyKind::Van,
     };
     let (len, width) = kind.size();

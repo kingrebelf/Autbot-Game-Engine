@@ -23,6 +23,7 @@ impl Style {
             "hatch" => Style::Spokes(7),
             "estate" => Style::Spokes(10),
             "suv" => Style::Spokes(5),
+            "pickup" => Style::Spokes(6),
             _ => Style::Twin(5),
         }
     }

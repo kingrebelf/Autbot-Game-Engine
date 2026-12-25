@@ -177,7 +177,7 @@ pub static RECIPES: &[Recipe] = &[
         id: "car", group: "Life", title: "Vehicle", icon: Icon::Car, tool: "vehicle_spawn", fixed: r#"{"model": "procedural"}"#, place: Place::At("position"), drastic: false,
         about: "A built-in car. BeamNG mods in the mods folder are placed with the vehicle_spawn tool (Ctrl+K).",
         fields: &[
-            f("config", "Body", Kind::Of(&[("sedan", "Sedan"), ("estate", "Estate"), ("hatch", "Hatchback"), ("suv", "SUV"), ("van", "Van"), ("bus", "Bus")])),
+            f("config", "Body", Kind::Of(&[("sedan", "Sedan"), ("estate", "Estate"), ("hatch", "Hatchback"), ("suv", "SUV"), ("pickup", "Pickup"), ("van", "Van"), ("bus", "Bus")])),
             f("paint", "Paint", Kind::Of(&[("", "Any"), ("#b3201f", "Red"), ("#1d4f91", "Blue"), ("#1c1e22", "Black"), ("#e8e8e4", "White"), ("#8d949c", "Silver"), ("#2f5b3a", "Green")])),
             f("yaw", "Facing", Kind::Num { lo: -180.0, hi: 180.0, def: 0.0, log: false, unit: "°" }),
         ],

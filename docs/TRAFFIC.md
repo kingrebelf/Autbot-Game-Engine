@@ -1,6 +1,6 @@
 # Traffic: cars that drive the road network
 
-The traffic AI fills a body's [road network](ROADS.md) with procedural cars (sedans, estates, hatchbacks, SUVs and vans in varied
+The traffic AI fills a body's [road network](ROADS.md) with procedural cars (sedans, estates, hatchbacks, SUVs, pickups and vans in varied
 paint) that drive it like people do. Every driver has a personality. It follows the car ahead, changes lane and
 overtakes, obeys signals, signs and give-way rules, keeps junctions clear, stops for people, parks, pulls over for
 emergency vehicles and reacts to crashes. Cars far from the camera are only data and cost well under a microsecond

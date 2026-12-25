@@ -183,7 +183,7 @@ impl Coach {
         let base = Outline::new((f1 - f0) * 0.5, l.hw - if van { 0.026 } else { 0.078 }, p, m, (f0 + f1) * 0.5);
         let top = Outline::new((t1 - t0) * 0.5, l.hw - if van { 0.095 } else { l.tumble + 0.03 }, p, m, (t0 + t1) * 0.5);
         let (qa, qc) = (base.facing(0.52), base.facing(1.5));
-        Coach { l, kind: match kind { "van" => "van", "hatch" => "hatch", "estate" => "estate", "suv" => "suv", _ => "sedan" }, van, r, round, base, top, qa, qc, coarse }
+        Coach { l, kind: match kind { "van" => "van", "hatch" => "hatch", "estate" => "estate", "suv" => "suv", "pickup" => "pickup", _ => "sedan" }, van, r, round, base, top, qa, qc, coarse }
     }
     /// How a panel's edge is finished in this model: from afar only the gap is left, and further off nothing.
     fn edge(&self, e: Edge) -> Edge {
@@ -350,7 +350,41 @@ impl Coach {
             "van" => &[-1.40, -0.36, 0.84],
             "hatch" => &[-0.52, 0.50, 1.24],
             "suv" => &[-0.54, 0.48, 1.30],
+            // (the last is the gap between cab and bed)
+            "pickup" => &[-0.82, 0.12, 0.90, 0.985],
             _ => &[-0.55, 0.46, 1.32],
+        }
+    }
+    fn pickup(&self) -> bool {
+        self.kind == "pickup"
+    }
+    /// Lamps and grille of a working vehicle: upright, square.
+    fn square(&self) -> bool {
+        self.van || self.pickup()
+    }
+    /// The opening of a pickup's bed: seen from above, metres outside it.
+    fn bed(&self, x: f64, y: f64) -> f64 {
+        let l = &self.l;
+        slab(x, y, (0.0, (1.08 + l.hl - 0.12) * 0.5), (l.hw - 0.13, (l.hl - 0.12 - 1.08) * 0.5), 0.06)
+    }
+    /// Its floor and walls, the boxes over the wheels.
+    fn load_bed(&self, b: &mut Piece) {
+        let l = &self.l;
+        let (y0, y1, x, z) = (1.08, l.hl - 0.12, l.hw - 0.13, l.floor + 0.42);
+        let top = |x: f64, y: f64| self.deck(x, y) - 0.002;
+        let (us, vs) = (grid(0.0, x, self.step(0.06)), grid(y0, y1, self.step(0.1)));
+        // (ribbed, as pressed steel under a liner is)
+        b.sheet(&us, &vs, DVec3::Z, PLASTIC, |x, y| DVec3::new(x.min(l.half_width(y) - 0.12), y, z + 0.008 * (x * 42.0).sin().clamp(-0.5, 0.5)));
+        b.sheet(&vs, &[0.0, 0.3, 1.0], -DVec3::X, PLASTIC, |y, v| {
+            let x = x.min(l.half_width(y) - 0.12);
+            DVec3::new(x - 0.01 * (1.0 - v), y, mix(z, top(x, y), v))
+        });
+        for (y, out) in [(y0, DVec3::Y), (y1, -DVec3::Y)] {
+            let k = (l.half_width(y) - 0.12).min(x) / x;
+            b.sheet(&grid(0.0, x, self.step(0.2)), &[0.0, 1.0], out, PLASTIC, |x, v| DVec3::new(x * k, y, mix(z, top(x * k, y), v)));
+        }
+        if self.coarse < 4.5 {
+            b.lump(DVec3::new(x - 0.07, l.axle_r, z + 0.06), DVec3::new(0.11, 0.44, 0.14), DMat3::IDENTITY, 0.2, 4, PLASTIC, |q| q);
         }
     }
     fn suv(&self) -> bool {
@@ -368,21 +402,24 @@ impl Coach {
     }
     /// The headlamp's lower edge, along which the bumper is cut as well.
     fn chin(&self, s: f64) -> f64 {
-        if self.van { self.brow(s) - 0.17 } else { self.brow(s) - mix(0.075, 0.125, smooth(0.35, 0.95, s)) }
+        if self.square() { self.brow(s) - 0.17 } else { self.brow(s) - mix(0.075, 0.125, smooth(0.35, 0.95, s)) }
     }
     fn headlamp(&self, s: f64, z: f64) -> f64 {
-        let (s0, s1) = if self.van { (0.56, 1.02) } else { (0.40, 1.08) };
+        let (s0, s1) = if self.square() { (0.56, 1.02) } else { (0.40, 1.08) };
         let k = self.l.hw / 0.9;
         // (the ends lean with the wing)
         let a = both(z - self.brow(s), self.chin(s) - z, 0.012);
         let lean = (z - self.chin(s)) * 0.8;
         both(a, both(s0 * k + lean * 0.5 - s, s - s1 * k - lean, 0.02), 0.02)
     }
+    fn grille_h(&self) -> f64 {
+        if self.pickup() { 0.28 } else if self.van { 0.2 } else { 0.205 }
+    }
     fn grille(&self, s: f64, z: f64) -> f64 {
         let k = self.l.hw / 0.9;
-        let (hi, lo) = (self.brow(0.0) - 0.012, if self.van { self.brow(0.0) - 0.2 } else { self.brow(0.0) - 0.205 });
+        let (hi, lo) = (self.brow(0.0) - 0.012, self.brow(0.0) - self.grille_h());
         let t = ((z - lo) / (hi - lo)).clamp(0.0, 1.0);
-        let hw = if self.van { 0.5 } else { mix(0.27, 0.385, smooth(0.0, 0.75, t)) } * k;
+        let hw = if self.square() { 0.5 } else { mix(0.27, 0.385, smooth(0.0, 0.75, t)) } * k;
         both(s.abs() - hw, (z - (hi + lo) * 0.5).abs() - (hi - lo) * 0.5, 0.03)
     }
     fn intake(&self, s: f64, z: f64) -> f64 {
@@ -401,7 +438,7 @@ impl Coach {
     fn taillamp(&self, t: f64, z: f64) -> f64 {
         let k = self.l.hw / 0.9;
         let d = self.l.deck;
-        if self.van {
+        if self.square() {
             return slab(t, z, (0.86 * k, d - 0.14), (0.075, 0.2), 0.03);
         }
         let (a, b) = (0.40 * k, 1.12 * k);
@@ -412,14 +449,14 @@ impl Coach {
     }
     /// Height of the joint between the rear bumper and what is above it.
     fn rear_joint(&self, t: f64) -> f64 {
-        self.l.deck - if self.van { 0.40 } else { 0.31 } + 0.03 * smooth(0.6, 1.2, t)
+        self.l.deck - if self.square() { 0.40 } else { 0.31 } + 0.03 * smooth(0.6, 1.2, t)
     }
     /// Half the width of the boot lid or rear door.
     fn lid(&self) -> f64 {
-        self.l.hw * if self.van { 0.86 } else { 0.68 }
+        self.l.hw * if self.van { 0.86 } else if self.pickup() { 0.83 } else { 0.68 }
     }
     fn plate_r(&self) -> f64 {
-        self.l.deck - if self.van { 0.30 } else { 0.215 }
+        self.l.deck - if self.square() { 0.30 } else { 0.215 }
     }
 
     // ------------------------------------------------------------ the body
@@ -550,8 +587,10 @@ impl Coach {
         // (coarsely cut, the wings run on a little under the bonnet, so its corners show no hole)
         let tuck = if self.coarse >= 1.5 { 0.05 } else { 0.0 };
         self.top_skin(&mut b, (0.3, wx.1), (wy.0, l.cowl + 0.6), 0.04, STEEL, 0.0, PAINT, |a| self.off_deck(a.p).max(-self.on_hood(a.p.x, a.p.y) - tuck).max(-(self.base.dist(DVec2::new(a.p.x, a.p.y)) + 0.03)).max(a.p.y - self.hood_end(a.p.x).max(l.cowl - 0.02) - 0.55));
-        self.top_skin(&mut b, (0.3, wx.1), (l.cowl + 0.3, wy.1), 0.05, STEEL, 0.0, PAINT, |a| self.off_deck(a.p).max(-(self.base.dist(DVec2::new(a.p.x, a.p.y)) + 0.03)).max(if self.van { -1.0 } else { -self.on_lid(a.p.x, a.p.y) }).max(self.hood_end(a.p.x).max(l.cowl - 0.02) + 0.5 - a.p.y));
-        if !self.van {
+        self.top_skin(&mut b, (if self.pickup() { 0.0 } else { 0.3 }, wx.1), (l.cowl + 0.3, wy.1), if self.pickup() { 0.035 } else { 0.05 }, STEEL, 0.0, PAINT, |a| self.off_deck(a.p).max(-(self.base.dist(DVec2::new(a.p.x, a.p.y)) + 0.03)).max(if self.van { -1.0 } else if self.pickup() { -self.bed(a.p.x, a.p.y) } else { -self.on_lid(a.p.x, a.p.y) }).max(self.hood_end(a.p.x).max(l.cowl - 0.02) + 0.5 - a.p.y));
+        if self.pickup() {
+            self.load_bed(&mut b);
+        } else if !self.van {
             self.top_skin(&mut b, (0.0, self.lid() + 0.02), (l.tail - 0.02, wy.1), 0.035, STEEL, 0.0, PAINT, |a| self.on_lid(a.p.x, a.p.y).max(self.off_deck(a.p)));
         }
         self.top_skin(&mut h, (0.0, l.hw * l.hood_edge + 0.02), (wy.0, l.cowl + 0.05), 0.04, STEEL, 0.0, PAINT, |a| self.on_hood(a.p.x, a.p.y).max(self.off_deck(a.p)));
@@ -652,7 +691,7 @@ impl Coach {
         let l = &self.l;
         let fine = self.coarse < 1.5;
         let doors = self.doors();
-        for &y1 in &doors[1..] {
+        for &y1 in &doors[1..if self.pickup() { 3 } else { doors.len() }] {
             // (a sliding door is pulled at its front edge)
             let y = if self.van && y1 > 0.0 { doors[1] + 0.15 } else { y1 - 0.13 };
             let s = self.s_at(y);
@@ -730,7 +769,7 @@ impl Coach {
                 }
             }
         };
-        let (hi, lo) = (self.brow(0.0) - 0.012, self.brow(0.0) - if self.van { 0.2 } else { 0.205 });
+        let (hi, lo) = (self.brow(0.0) - 0.012, self.brow(0.0) - self.grille_h());
         let g = |s: f64, z: f64| self.grille(s, z);
         bars(lo, hi, if fine { 9 } else { 3 }, 0.0055, 0.022, GLOSS, &g);
         let il = l.floor + 0.045;
@@ -785,7 +824,7 @@ impl Coach {
         let len = self.round.len;
         let fine = self.coarse < 1.5;
         let mut h = Piece::new("headlamp", &[shell]);
-        let (s0, s1) = if self.van { (0.5, 1.2) } else { (0.36, 1.25) };
+        let (s0, s1) = if self.square() { (0.5, 1.2) } else { (0.36, 1.25) };
         let g = if fine { (0.022, 0.012) } else { (0.05, 0.03) };
         let span = (s0 * k, s1 * k);
         let w = (0.35, 0.95);
@@ -802,9 +841,9 @@ impl Coach {
         };
         let ahead = -DVec3::Y;
         // two projectors in chromed cups
-        for (i, s) in (if self.van { [0.66, 0.84] } else { [0.60, 0.78] }).into_iter().enumerate() {
+        for (i, s) in (if self.square() { [0.66, 0.84] } else { [0.60, 0.78] }).into_iter().enumerate() {
             let c = place(s * k, 0.03);
-            let r = if self.van { 0.05 } else { [0.031, 0.034][i] };
+            let r = if self.square() { 0.05 } else { [0.031, 0.034][i] };
             if fine {
                 cup(&mut h, c, ahead, r * 1.35, r, 0.035, 20, REFLECTOR);
                 dome(&mut h, c - ahead * 0.02, ahead, r, 0.022, 16, lamp(HEAD, [3, 2][i]));
@@ -817,7 +856,7 @@ impl Coach {
             let p = self.flank(s, self.w_at(s, z));
             p - self.round.out(DVec2::new(p.x, p.y)).extend(0.0) * d
         };
-        let (a, z) = ((s0 + 0.10) * k, (if self.van { 0.95 } else { 1.0 }) * k);
+        let (a, z) = ((s0 + 0.10) * k, (if self.square() { 0.95 } else { 1.0 }) * k);
         let drl: Vec<DVec3> = grid(a, z, 0.035).into_iter().map(|s| sv(s, self.chin(s) + 0.022, if fine { 0.014 } else { -0.002 })).collect();
         h.bar(&drl, 0.0055, if fine { 6 } else { 3 }, lamp([0.85, 0.87, 0.86], 1));
         let sig: Vec<DVec3> = grid(mix(a, z, 0.45), z, 0.035).into_iter().map(|s| sv(s, self.brow(s) - 0.022, if fine { 0.016 } else { -0.002 })).collect();
@@ -831,12 +870,12 @@ impl Coach {
         let mut t = Piece::new("tail lamp", &[shell]);
         let span = (len - 1.3 * k, len - 0.3 * k);
         let w = (0.2, 0.95);
-        let c = if self.van { (0.86 * k, l.deck - 0.14) } else { (0.0, 0.0) };
+        let c = if self.square() { (0.86 * k, l.deck - 0.14) } else { (0.0, 0.0) };
         let tl = |a: &At| self.taillamp(len - a.u, a.p.z);
         // the lens: red all over, with the lit parts laid in it
         self.skin(&mut t, span, w, g, Edge { gap: 0.0015, roll: 0.004, depth: 0.014 }, 0.0, lens(RED), |a| tl(&a) + 0.001);
         let mut part = |m: Mat, f: &dyn Fn(f64, f64) -> f64| self.skin(&mut t, span, w, (g.0 * 0.6, g.1 * 0.7), RAW, 0.0015, m, |a| f(len - a.u, a.p.z).max(tl(&a) + 0.009));
-        if self.van {
+        if self.square() {
             part(lamp(RED, 4), &|t, z| slab(t, z, (c.0, c.1 + 0.13), (0.2, 0.055), 0.0));
             part(lamp(RED, 5), &|t, z| slab(t, z, (c.0, c.1 + 0.02), (0.2, 0.045), 0.0));
             part(lamp(AMBER, 7), &|t, z| slab(t, z, (c.0, c.1 - 0.075), (0.2, 0.04), 0.0));
@@ -847,7 +886,7 @@ impl Coach {
             part(lamp(AMBER, 7), &|t, z| (self.taillamp(t, z) + 0.03).max((0.55 * k - t).max(t - 0.645 * k)));
             part(lamp([0.62, 0.62, 0.62], 6), &|t, z| (self.taillamp(t, z) + 0.03).max((0.44 * k - t).max(t - 0.535 * k)));
         }
-        if !self.van {
+        if !self.square() {
             let c = (0.8 * k, l.deck - 0.15);
             let line: Vec<DVec3> = traced(&|t, z| self.taillamp(t, z) + 0.017, c, (0.0, std::f64::consts::TAU), if fine { 60 } else { 16 }).into_iter().map(|(t, z)| self.flank(len - t, self.w_at(len - t, z))).collect();
             t.bar(&line, 0.0045, if fine { 6 } else { 3 }, lamp(RED, 4));
@@ -881,7 +920,7 @@ impl Coach {
         let front = 0.05 - self.past(a, self.qa);
         let rear = match self.kind {
             "van" => a.p.y - (self.doors()[1] - 0.05),
-            "hatch" | "estate" | "suv" => self.past(a, self.qc) + 0.17,
+            "hatch" | "estate" | "suv" | "pickup" => self.past(a, self.qc) + 0.17,
             _ => self.past(a, self.qc) + 0.20 - 0.05 * (a.v / V0),
         };
         both(both(front, rear, 0.05), self.band(a, lo, hi), 0.03)
@@ -891,6 +930,7 @@ impl Coach {
         match self.kind {
             "van" => vec![],
             "hatch" => vec![(self.doors()[1] - 0.02, 0.045), (self.doors()[2] - 0.06, 0.03)],
+            "pickup" => vec![(self.doors()[1] - 0.02, 0.045)],
             "estate" | "suv" => vec![(self.doors()[1] - 0.02, 0.045), (self.doors()[2] - 0.02, 0.04)],
             _ => vec![(self.doors()[1] - 0.02, 0.045), (self.doors()[2] - 0.14, 0.018)],
         }

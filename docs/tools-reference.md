@@ -2372,7 +2372,7 @@ No parameters.
 
 ### `traffic_start`
 
-Start traffic on this body's road network: procedural cars (sedans, estates, hatchbacks, SUVs, vans in varied paint) fill the roads in an area at the density the network's profiles give for the hour, times `density`, plus parked cars. Each driver has a personality and follows the car ahead (IDM), changes lane and overtakes (MOBIL), obeys signals, stop and give-way signs and roundabouts, keeps junctions clear, stops for people, parks, pulls over for emergency vehicles. Cars near the camera are real vehicles; distant ones are abstract and cheap. Replaces running traffic. See docs/TRAFFIC.md.
+Start traffic on this body's road network: procedural cars (sedans, estates, hatchbacks, SUVs, pickups, vans in varied paint) fill the roads in an area at the density the network's profiles give for the hour, times `density`, plus parked cars. Each driver has a personality and follows the car ahead (IDM), changes lane and overtakes (MOBIL), obeys signals, stop and give-way signs and roundabouts, keeps junctions clear, stops for people, parks, pulls over for emergency vehicles. Cars near the camera are real vehicles; distant ones are abstract and cheap. Replaces running traffic. See docs/TRAFFIC.md.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |

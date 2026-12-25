@@ -326,7 +326,7 @@ stuck.
 
 ## Built-in cars
 
-No mod is needed: `vehicle_spawn {model: "procedural", config: "sedan" | "estate" | "hatch" | "suv" | "van" | "bus"}` builds a car from a few
+No mod is needed: `vehicle_spawn {model: "procedural", config: "sedan" | "estate" | "hatch" | "suv" | "pickup" | "van" | "bus"}` builds a car from a few
 numbers (`src/vehicle/procedural.rs`). The same cars are the traffic.
 
 ![A built-in sedan that ran into a parked hatchback, and one that drove into a concrete wall at 55 km/h](images/vehicles/builtin_crash.jpg)

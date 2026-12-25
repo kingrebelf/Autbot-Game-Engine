@@ -522,7 +522,7 @@ each other at every one of the 2000 solver steps a second, with momentum conserv
 levels: a full soft body near you, a rigid body a little further out, a light car on its lane further still, and
 an abstract position on a route in the distance. It switches between them without a jolt and keeps its dents.
 
-No mod is needed for any of it. The built-in sedan, estate, hatchback, SUV and van are soft bodies too, with crumple zones, a bonnet
+No mod is needed for any of it. The built-in sedan, estate, hatchback, SUV, pickup and van are soft bodies too, with crumple zones, a bonnet
 on hinges, bumpers that tear off, wishbone suspension and air-filled tyres. They are modelled like the real ones, with
 shut lines and seals, a cabin behind the glass, layered paint, tyres with tread and number plates of their own. In a
 crash the nose folds up and its paint cracks to bare steel, the windscreen crazes, the headlamps go out, and glass and

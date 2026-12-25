@@ -8,8 +8,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The built-in cars (saloon, hatchback, van, small bus) have new bodies: pressed panels with shut lines, cut-out windows
   with seals, lamps with reflectors behind clear covers, grilles, mirrors, wipers, handles, number plates that differ, a
   cabin you see through the glass, alloy wheels with brake discs, tyres with tread and raised lettering.
-- Two more kinds drive in traffic: an estate with roof rails and an SUV with black plastic round its arches (`config:
-  "estate"`, `"suv"`). The mix of kinds is that of a western town.
+- Three more kinds drive in traffic: an estate with roof rails and an SUV with black plastic round its arches (`config:
+  "estate"`, `"suv"`), and a crew-cab pickup with an open bed (`"pickup"`). The mix of kinds is that of a western town.
 - The town bus has a flat front with a big windscreen and a lit destination sign, glass nearly all round, two folding
   doors on the kerb side, a low floor, seats, poles and a driver's place. People board at its front door.
 - The van has flush sides, sliding doors on a rail, rear doors with panes, rub strips and unpainted bumpers.
