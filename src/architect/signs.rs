@@ -59,6 +59,18 @@ pub struct SignSpec {
     pub seed: u64,
 }
 
+/// How the names of sign meshes begin.
+pub const MESH: &str = "arch:sign";
+/// A sign less than this many pixels high is not drawn: nobody can read it, a city has thousands of them, and each
+/// has a mesh of its own.
+const LEGIBLE_PX: f32 = 2.0;
+
+/// Whether an entity is a sign too far off to matter: `scale` = its size, `dist` metres away, `mpp` = metres per pixel
+/// at one metre.
+pub fn too_far(mesh: &str, scale: [f32; 3], dist: f32, mpp: f32) -> bool {
+    scale[1] < dist * mpp * LEGIBLE_PX && mesh.starts_with(MESH)
+}
+
 const THICK: f32 = 0.05;
 /// How far a hanging sign reaches out from its wall, and how high bracket and board are together.
 const REACH: f32 = 0.95;
@@ -68,7 +80,7 @@ const BLADE: f32 = 0.2;
 
 impl SignSpec {
     pub fn key(&self) -> String {
-        format!("arch:s{:016x}", hash_str(&serde_json::to_string(self).unwrap_or_default()))
+        format!("{MESH}{:016x}", hash_str(&serde_json::to_string(self).unwrap_or_default()))
     }
     /// The box it fills: across, up, out of the wall.
     pub fn size(&self) -> Vec3 {
@@ -566,6 +578,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn far_signs_are_left_out() {
+        let mpp = (30f32.to_radians()).tan() * 2.0 / 1080.0;
+        let key = SignSpec { text: "Bakery".into(), w: 4.0, h: 0.6, year: 2020, ..Default::default() }.key();
+        assert!(!too_far(&key, [4.0, 0.6, 0.1], 150.0, mpp) && too_far(&key, [4.0, 0.6, 0.1], 500.0, mpp));
+        // (a telescope brings them back, and nothing else goes)
+        assert!(!too_far(&key, [4.0, 0.6, 0.1], 500.0, mpp * 0.2) && !too_far("arch:m1", [4.0, 0.6, 0.1], 5000.0, mpp));
     }
 
     #[test]
