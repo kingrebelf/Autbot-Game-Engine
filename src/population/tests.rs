@@ -874,3 +874,44 @@ fn towns_joining_keep_the_lookups_right() {
     right(&st);
     assert!(st.residents.iter().all(|r| st.places[r.home].plan != "a"));
 }
+
+/// Setting the clock back by a minute, as a second picture of the same hour does, must not empty the streets.
+#[test]
+fn a_clock_put_back_a_little_leaves_people_where_they_are() {
+    let minute = 1.0 / 60.0;
+    // a minute passes and is taken back, over and over
+    let (mut last, mut ahead) = (Some(13.0), 0.0);
+    for _ in 0..20 {
+        for world in [13.0 + minute, 13.0] {
+            let (now, a, jumped) = super::follow_clock(last, ahead, world);
+            assert!(!jumped && now >= last.unwrap() && (now - world - a).abs() < 1e-9 && a <= super::AHEAD, "{now} {a}");
+            (last, ahead) = (Some(now), a);
+        }
+    }
+    assert!(ahead > 0.2, "they ran on: {ahead}");
+    // time that passes brings them back to the world's
+    for k in 0..600 {
+        let (now, a, jumped) = super::follow_clock(last, ahead, 13.0 + k as f64 * minute);
+        assert!(!jumped && now >= last.unwrap());
+        (last, ahead) = (Some(now), a);
+    }
+    assert_eq!(ahead, 0.0);
+    // another part of the day is a jump, either way
+    assert_eq!(super::follow_clock(Some(13.0), 0.2, 8.0), (8.0, 0.0, true));
+    assert_eq!(super::follow_clock(Some(13.0), 0.2, 17.5), (17.5, 0.0, true));
+}
+
+/// A hand held out needs somebody or something to hold it out to.
+#[test]
+fn nobody_gestures_at_nothing() {
+    use super::street::Stance;
+    let out = ["yes", "interact", "consume", "idle_talk", "sit_talk", "idle_no"];
+    for stance in [Stance::Stand, Stance::FoldArms, Stance::Phone, Stance::Talk, Stance::Sit, Stance::Eat, Stance::Window, Stance::Queue, Stance::Lean, Stance::Work, Stance::Watch] {
+        for id in 0..200 {
+            for k in 0..20 {
+                let clip = stance.clips(id, k as f64 * 9.0, false, false)[0];
+                assert!(!out.contains(&clip), "{stance:?} alone: {clip}");
+            }
+        }
+    }
+}

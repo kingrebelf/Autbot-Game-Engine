@@ -267,14 +267,14 @@ fn pose(e: &mut Engine, bodies: &mut BTreeMap<u32, Body>, people: &[Walker], t: 
                 } else if q.turning().abs() > if b.clip.starts_with("turn_") { 0.25 } else { 0.7 } && !(b.sits && b.clip.starts_with("sit")) {
                     pick(if q.turning() > 0.0 { &["turn_left", "idle"] } else { &["turn_right", "idle"] })
                 } else if let Some(s) = at_stand {
-                    let speaks = s.circle != 0 && st.street.speaker(s.circle, t, |m| m == *id || st.street.stands.get(&m).is_some_and(|o| bodies_near(people, st, m, o))) == Some(*id);
-                    let l = s.stance.clips(*id, t, speaks);
+                    let word = if s.circle == 0 { None } else { st.street.speaker(s.circle, t, |m| m == *id || st.street.stands.get(&m).is_some_and(|o| bodies_near(people, st, m, o))) };
+                    let l = s.stance.clips(*id, t, word == Some(*id), word.is_some());
                     let c = pick(l);
                     b.sits = s.stance == Stance::Sit;
                     speed = 0.92 + 0.16 * sim::quirk(*id, 23);
                     if b.sits && !c.starts_with("sit") { "idle" } else { c }
                 } else if q.hold == Hold::Kerb || q.hold == Hold::Queue {
-                    pick(Stance::Queue.clips(*id, t, false))
+                    pick(Stance::Queue.clips(*id, t, false, false))
                 } else {
                     pick(&["idle"])
                 };
