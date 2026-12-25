@@ -68,6 +68,9 @@ fn apply_settings(cfg: &mut TrafficConfig, p: &Value) -> Result<(), String> {
     if let Some(x) = f("window") {
         cfg.window = if x <= 0.0 { 0.0 } else { x.clamp(300.0, 10000.0) };
     }
+    if let Some(x) = p.get("any_year").and_then(Value::as_bool) {
+        cfg.any_year = x;
+    }
     if let Some(x) = f("far_draw_radius") {
         cfg.far_draw_radius = x.clamp(0.0, 5000.0);
     }
@@ -236,6 +239,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(boolean("respawn", "Keep the density by spawning cars and giving finished cars new trips (default true)."))
             .param(num("far_draw_radius", "Cars without a body are drawn as simple instanced cars out to this distance from the camera, so views from above look as busy as the traffic is (default 1500 m, 0 = off).").range(0.0, 5000.0))
             .param(num("window", "In a city too big to fill (more than 120 km of lanes) the cars are kept within this distance of the camera, as dense as the streets there ask for, and go with it (default 1200 m, 0 = spread max_cars over the whole network).").range(0.0, 10000.0))
+            .param(boolean("any_year", "Drive also on the streets of places from before there were cars (1912). Default false: those get no cars, and streets up to 1960 get fewer than today."))
             .param(boolean("buses", "Buses go round the bus stops of the towns here between 5:00 and 23:30, wait at each and take on the commuters who stand there (default true)."))
     };
     vec![
