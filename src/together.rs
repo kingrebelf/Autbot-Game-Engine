@@ -51,6 +51,20 @@ impl Shared {
     }
 }
 
+/// Work as one of `helpers`, after calling the others. Waking a thread costs the one who wakes it 10 to 30 microseconds
+/// on Windows. When the caller woke all eight, that took it longer than many of these steps do: so it wakes one, and each
+/// who comes wakes two more, as long as there are pieces left.
+fn help(s: Arc<Shared>, helpers: usize) {
+    let others = helpers - 1;
+    for part in [others / 2, others - others / 2] {
+        if part > 0 && s.next.load(Ordering::Relaxed) < s.n {
+            let s = s.clone();
+            rayon::spawn(move || help(s, part));
+        }
+    }
+    s.work();
+}
+
 /// Do the pieces 0 to `n` with the frame's threads and this one, in any order; back when all are done.
 fn share(n: usize, job: &(dyn Fn(usize) + Sync)) {
     if n <= 1 {
@@ -62,10 +76,8 @@ fn share(n: usize, job: &(dyn Fn(usize) + Sync)) {
     let job: *const (dyn Fn(usize) + Sync) = unsafe { std::mem::transmute(job) };
     let s = Arc::new(Shared { n, next: AtomicUsize::new(0), left: AtomicUsize::new(n), failed: Mutex::new(None), caller: std::thread::current(), job });
     let pool = crate::engine::frame_pool();
-    for _ in 0..pool.current_num_threads().min(n - 1) {
-        let s = s.clone();
-        pool.spawn(move || s.work());
-    }
+    let (helpers, first) = (pool.current_num_threads().min(n - 1), s.clone());
+    pool.spawn(move || help(first, helpers));
     s.work();
     // the last pieces are being done by others: they take a moment, less than going to sleep and waking up does
     let mut spins = 0;
@@ -149,5 +161,38 @@ mod tests {
         let p = r.expect_err("it fails");
         assert_eq!(p.downcast_ref::<String>().map(|s| s.as_str()), Some("piece 57 fails"));
         assert_eq!(each(100, |i| i).len(), 100, "and the next call works");
+    }
+
+    /// How long the caller is held up by a small step, its helpers asleep before it: `cargo test --release
+    /// how_long_a_small_step_takes -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn how_long_a_small_step_takes() {
+        use rayon::prelude::*;
+        fn busy(us: u64) {
+            let t = std::time::Instant::now();
+            while t.elapsed().as_nanos() < us as u128 * 1000 {
+                std::hint::spin_loop();
+            }
+        }
+        let pool = crate::engine::frame_pool();
+        for (n, us) in [(4, 5), (16, 5), (16, 20), (64, 20)] {
+            let time = |f: &dyn Fn()| {
+                let mut t: Vec<f32> = (0..400)
+                    .map(|_| {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                        let t = std::time::Instant::now();
+                        f();
+                        t.elapsed().as_secs_f32() * 1e6
+                    })
+                    .collect();
+                t.sort_by(f32::total_cmp);
+                (t[t.len() / 2], t[t.len() * 9 / 10])
+            };
+            let alone = time(&|| (0..n).for_each(|_| busy(us)));
+            let waits = time(&|| pool.install(|| (0..n).into_par_iter().for_each(|_| busy(us))));
+            let along = time(&|| drop(each(n, |_| busy(us))));
+            println!("{n} pieces of {us} us: alone {alone:.0?}, waiting for the pool {waits:.0?}, working along {along:.0?} us (median, 90%)");
+        }
     }
 }
