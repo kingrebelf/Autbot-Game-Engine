@@ -199,11 +199,11 @@ Returns: `{radius, counts: {species: n}}`
 
 ### `edit_terrain`
 
-Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only. Up to 262,144 edits; a height query only visits the edits near the point, so thousands (a flatten per plot, a string along each road) cost about what a few do.
+Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only (it becomes lawn). glade: a wild clearing in the woods: no trees, but meadow, flowers and a ragged edge of bushes and young trees. Up to 262,144 edits; a height query only visits the edits near the point, so thousands (a flatten per plot, a string along each road) cost about what a few do.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `kind` | string | yes | What to do. One of: flatten, raise, clear. |
+| `kind` | string | yes | What to do. One of: flatten, raise, clear, glade. |
 | `x` | number | no | Centre X (or pass lat/lon). |
 | `z` | number | no | Centre Z (or pass lat/lon). |
 | `lat` | number | no | Latitude in degrees, instead of x/z. Range -90 to 90. |

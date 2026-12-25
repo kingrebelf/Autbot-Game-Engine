@@ -293,6 +293,8 @@ var<private> g_duy: vec2f;
 var<private> g_vt: vec3f;
 var<private> g_st: vec3f;
 var<private> g_age: f32;
+// three numbers of the building, 0..1: from its size and the way it faces, so near and far and from every side the same
+var<private> g_house: vec3f;
 
 // One texel of a surface: `c` multiplies the material's colour (1 on average), `g` the slope along u and v.
 struct Srf { c: vec3f, h: f32, g: vec2f, rough: f32, ao: f32 };
@@ -508,7 +510,7 @@ fn brick(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     let d = e.x + (t.h - 0.55) * 0.005 * (1.0 - far);
     let on = mix(covers(d, 0.0052, fw), 0.82, far);
     // srgb brick reds are far too pure for fired clay
-    var clay = sat(base, 0.50) * 0.92;
+    var clay = sat(base, 0.38 + 0.10 * g_house.x) * mix(0.98, 0.78, g_age * g_house.y);
     if ((layer & 1u) == 1u && (layer & 3u) != 3u) {
         clay = vec3f(lum(base)) * vec3f(0.95, 0.96, 1.0);
     }
@@ -580,7 +582,10 @@ fn ashlar(uv: vec2f, base: vec3f, fw: f32, smooth_: bool) -> Mt {
 fn rubble(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     let wob = vec2f(vn(uv * vec2f(5.0, 5.0), 46u), vn(uv * vec2f(5.0, 5.0) + 9.0, 47u));
     let fine = vec2f(vn(uv * 17.0, 48u), vn(uv * 17.0 + 5.0, 49u));
-    let p = uv * vec2f(2.7, 5.2) + wob * vec2f(0.13, 0.17) + fine * vec2f(0.035, 0.05);
+    // (each house has its own quarry and mason: the size of the stones, how flat they lie, how they are pointed)
+    let lay = g_house;
+    let size = mix(0.72, 1.45, lay.x);
+    let p = uv * vec2f(mix(2.3, 3.4, lay.y), mix(6.0, 4.0, lay.y)) * size + wob * vec2f(0.13, 0.17) + fine * vec2f(0.035, 0.05);
     let i = floor(p);
     let f = p - i;
     var d1 = 9.0;
@@ -615,7 +620,7 @@ fn rubble(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     let t = surf(S_SPLIT, uv + vec2f(r * 11.0, r2 * 8.0));
     let u = surf(S_RENDER, uv);
     let on = mix(covers(edge + (t.h - 0.5) * 0.012, 0.012, fw * 1.4), 0.8, far);
-    var b = sat(base, 0.55) * (0.55 + 0.60 * r) * t.c;
+    var b = sat(base, mix(0.35, 0.60, lay.z)) * mix(0.82, 1.08, lay.y) * (0.55 + 0.60 * r) * t.c;
     b = mix(b, b * vec3f(1.10, 0.99, 0.84), r2 * 0.6);
     b = mix(b, b * vec3f(0.80, 0.86, 0.95), step(0.7, h1(id, 40u)) * 0.85);
     // lime pointing: about as light as the stone, greyer with age
@@ -846,15 +851,33 @@ fn concrete(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
 fn mud(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     let t = surf(S_RENDER, uv * 0.8);
     let s = surf(S_SPLIT, uv * 0.55 + 3.0);
+    let u = surf_at(S_PLASTER, 5.3, uv + 1.7, false);
     let p = faults(uv * 1.7);
-    var b = sat(base, 0.8) * 0.92 * mix(t.c, s.c, 0.5);
-    // straw flecks
-    let straw = smoothstep(0.82, 0.9, vn(uv * vec2f(60.0, 9.0), 123u)) * (1.0 - smoothstep(0.003, 0.01, fw));
-    b = mix(b, vec3f(0.42, 0.33, 0.17), straw * 0.45);
-    b *= 1.0 - 0.45 * p.x;
+    let g = stains(uv * 0.6 + 2.0);
+    let big = stains(uv * 0.13 + 7.0);
+    // earth is duller and greyer than its rule colour, and no two batches of it match
+    var b = sat(base, 0.52) * vec3f(0.98, 0.95, 0.88) * mix(vec3f(1.0), t.c, 0.55) * mix(vec3f(1.0), s.c, 0.25) * mix(vec3f(1.0), u.c, 0.5);
+    b *= (0.82 + 0.30 * g_house.x) * (1.0 + 0.13 * vn(uv * vec2f(0.30, 0.55), 126u));
+    b = mix(b, vec3f(lum(b)) * vec3f(1.12, 1.0, 0.84), 0.45 * g_house.y);
+    // patches of fresh plaster, darker or paler, each with an edge where the hand stopped
+    let pw = 0.5 + 0.5 * vn(uv * vec2f(0.55, 0.7) + 0.25 * vec2f(vn(uv * 2.3, 127u), vn(uv * 2.3 + 4.0, 128u)), 129u);
+    let patch_ = smoothstep(0.64, 0.655 + fw, pw);
+    b *= mix(1.0, 0.80 + 0.36 * step(0.5, big.g), patch_);
+    b *= 1.0 - 0.18 * (smoothstep(0.62, 0.64, pw) - patch_);
+    // rain has washed runs down from the parapet and thinned the coat: straw shows, then the bricks of mud under it
+    b *= 1.0 - 0.22 * g.r * smoothstep(0.3, 0.8, big.r);
+    let straw = smoothstep(0.80, 0.9, vn(uv * vec2f(60.0, 9.0), 123u)) * (1.0 - smoothstep(0.003, 0.01, fw));
+    b = mix(b, vec3f(0.42, 0.34, 0.20), straw * 0.35);
+    let bare = smoothstep(0.66, 0.70, 0.5 + 0.5 * vn(uv * 0.42 + 0.17 * vec2f(vn(uv * 1.9, 130u), vn(uv * 1.9 + 8.0, 131u)), 132u)) * (1.0 - patch_);
+    let row = floor(uv.y / 0.12);
+    let bx = uv.x / 0.36 + 0.5 * (row - 2.0 * floor(row * 0.5));
+    let q = vec2f(fract(bx) * 0.36, fract(uv.y / 0.12) * 0.12);
+    let joint = 1.0 - smoothstep(0.004, 0.016 + fw, min(min(q.x, 0.36 - q.x), min(q.y, 0.12 - q.y)));
+    b = mix(b, b * (0.70 + 0.25 * h1(vec2f(floor(bx), row), 134u)) * (1.0 - 0.35 * joint * (1.0 - smoothstep(0.02, 0.06, fw))), bare);
+    b *= 1.0 - 0.5 * p.x;
     var o = mt(b, 0.0, 0.95);
-    o.g = t.g * 0.6 + s.g * 0.35;
-    o.ao = t.ao * (1.0 - 0.25 * p.x);
+    o.g = t.g * 0.55 + s.g * 0.3 + u.g * 0.3;
+    o.ao = t.ao * (1.0 - 0.25 * p.x) * (1.0 - 0.25 * bare * joint);
     return o;
 }
 
@@ -968,7 +991,8 @@ fn thatch(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     let g2 = stains(uv * 0.3 + 4.0);
     let far = smoothstep(0.01, 0.06, fw);
     // straw goes from gold to grey in two winters
-    let fresh = sat(base, 0.7) * 0.85;
+    // (straw and reed are never tile red, whatever roof colour the rules picked for the street)
+    let fresh = vec3f(0.36, 0.285, 0.165) * clamp(0.75 + lum(base), 0.75, 1.25);
     let old = vec3f(0.175, 0.155, 0.125);
     var b = mix(fresh, old, clamp(0.35 + 0.65 * g_age + 0.4 * (g.g - 0.5), 0.0, 1.0));
     b *= mix(t.c, vec3f(1.0), 0.15) * mix(vec3f(1.0), u2.c, 0.45);
@@ -976,11 +1000,11 @@ fn thatch(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     let moss = smoothstep(0.5, 0.85, g2.g + 0.3 * (g.a - 0.5)) * smoothstep(0.35, 0.9, g_age);
     b = mix(b, vec3f(0.06, 0.075, 0.025), moss * 0.55);
     // the edge of a coat every so often: a soft step
-    let co = fract(uv.y / 0.95 + 0.12 * vn(uv * vec2f(1.1, 0.4), 154u));
+    let co = fract(uv.y / 1.15 + 0.16 * vn(uv * vec2f(0.8, 0.4), 154u) + 0.05 * vn(uv * vec2f(5.0, 1.0), 155u));
     var o = mt(b, 0.0, 0.97);
     o.g = t.g * (1.0 - 0.5 * far) + u2.g * 0.35 + vec2f(0.0, -0.06);
-    o.ao = t.ao * mix(1.0, 0.75, smoothstep(0.88, 1.0, co));
-    o.sun = mix(1.0, lap_sun(co, 0.95, 0.035, fw + 0.02), 0.7);
+    o.ao = t.ao * mix(1.0, 0.88, smoothstep(0.80, 1.0, co));
+    o.sun = mix(1.0, lap_sun(co, 1.15, 0.03, fw + 0.03), 0.35);
     return o;
 }
 
@@ -1686,14 +1710,60 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
     }
 }
 
-fn hedge(uv: vec2f, base: vec3f, fw: f32) -> Mt {
-    let n = fbm_aa(uv * 6.0, 4u, 271u, 6.0, fw);
+// A clipped hedge: small leaves lying over each other in every direction, dark between them, the outer growth paler.
+// Layer 1: one leaf standing out of it (kit.rs Kb::hedge; uv.x is its tone, uv.y runs from stalk to tip).
+fn hedge(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    if (layer == 1u) {
+        var one = mt(base * vec3f(1.15, 1.12, 0.9) * (0.65 + 0.7 * uv.x) * (0.8 + 0.3 * uv.y), 0.0, 0.55);
+        one.ao = 0.9;
+        return one;
+    }
     let big = fbm_aa(uv * 0.8, 3u, 272u, 0.8, fw);
-    let leaf = smoothstep(-0.3, 0.5, n);
-    var b = base * (0.6 + 0.6 * leaf) * (0.9 + 0.2 * big);
-    b = mix(b, b * vec3f(1.2, 1.1, 0.7), smoothstep(0.4, 0.8, big) * 0.4);
-    var o = mt(b, n * 0.06 + big * 0.08, 0.85);
-    o.ao = 0.55 + 0.45 * leaf;
+    let mid = fbm_aa(uv * 5.0, 3u, 271u, 5.0, fw);
+    // how it looks from further off: clumps, their hollows in shade
+    let clump = smoothstep(-0.45, 0.45, mid);
+    var tone = 0.52 + 0.62 * clump;
+    var ao = 0.5 + 0.5 * clump;
+    var h = mid * 0.03 + big * 0.05;
+    // (the single leaves, too small to tell apart, are still a grain)
+    let grain = fbm_aa(uv * 23.0, 2u, 276u, 23.0, fw);
+    tone *= 1.0 + 0.9 * grain + 0.7 * fbm_aa(uv * 11.0, 1u, 278u, 11.0, fw);
+    ao *= 1.0 - 0.5 * clamp(-grain * 2.0, 0.0, 1.0);
+    h += grain * 0.008;
+    let near = 1.0 - smoothstep(0.009, 0.024, fw);
+    if (near > 0.0) {
+        let p = uv / 0.030;
+        let c0 = floor(p);
+        var top = -1.0;
+        // (between them the next layer of leaves, in the shade of these)
+        var lt = 0.16 + 0.26 * smoothstep(0.35, 0.65, vn(uv * vec2f(47.0, 61.0), 277u) * 0.5 + 0.5);
+        var lh = -0.012;
+        for (var k = 0; k < 9; k++) {
+            let c = c0 + vec2f(f32(k % 3) - 1.0, f32(k / 3) - 1.0);
+            let r1 = h1(c, 273u);
+            let r2 = h1(c, 274u);
+            let r3 = h1(c, 275u);
+            let a = r3 * 6.2831853;
+            var q = p - c - 0.5 - (vec2f(r1, r2) - 0.5) * 0.8;
+            q = vec2f(q.x * cos(a) + q.y * sin(a), q.y * cos(a) - q.x * sin(a));
+            // an oval leaf 4 cm long with a point, folded along its rib
+            let w = 0.40 * (1.0 - q.x * q.x / 0.62) * (1.0 - 0.25 * q.x);
+            let order = fract(r1 * 7.0 + r2 * 3.0);
+            if (abs(q.y) < w && order > top) {
+                top = order;
+                let rim = 1.0 - abs(q.y) / max(w, 0.01);
+                lt = (0.55 + 0.75 * order) * (0.82 + 0.36 * r2) * (0.90 + 0.16 * smoothstep(0.0, 0.12, abs(q.y)));
+                lh = order * 0.012 + abs(q.y) * 0.004 + q.x * (r1 - 0.5) * 0.012 + 0.002 * min(rim * 4.0, 1.0);
+            }
+        }
+        tone = mix(tone, lt * (0.72 + 0.4 * clump), near);
+        ao = mix(ao, clamp(0.25 + 0.9 * top, 0.15, 1.0), near);
+        h += lh * near;
+    }
+    var b = base * tone * (0.9 + 0.25 * big);
+    b = mix(b, b * vec3f(1.25, 1.12, 0.75), smoothstep(0.2, 0.7, big + 0.3 * mid) * 0.5);
+    var o = mt(b, h, mix(0.85, 0.62, near));
+    o.ao = ao;
     return o;
 }
 
@@ -1781,11 +1851,22 @@ fn loose_stones(uv: vec2f, n: f32, share: f32, s: u32, fw: f32) -> vec3f {
     return vec3f(cover, c.y, cover * clamp(1.0 - c.x / r, 0.0, 1.0));
 }
 
-// Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn.
+// Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn, 8 bark mulch.
 fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     if ((layer & 6u) == 6u) {
         // (a bank below a town pavement is kept grass)
         return lawn_mat(uv, vec3f(0.062, 0.104, 0.040), fw, wq);
+    }
+    if ((layer & 8u) == 8u) {
+        // bark mulch: chips lying every way, dark between them
+        let m = fbm_aa(uv * 0.7, 5u, 211u, 0.7, fw);
+        let q = uv + 0.02 * vec2f(sin(uv.y * 31.0), sin(uv.x * 27.0));
+        let c1 = vn(vec2f(q.x * 0.8 + q.y * 0.6, q.y * 0.8 - q.x * 0.6) * vec2f(26.0, 78.0), 215u);
+        let c2 = vn(vec2f(q.x * 0.4 - q.y * 0.9, q.y * 0.4 + q.x * 0.9) * vec2f(24.0, 71.0), 216u);
+        let top = max(c1, c2);
+        let show = 1.0 - smoothstep(0.006, 0.03, fw);
+        let b = base * (0.85 + 0.2 * m) * mix(1.0, mix(0.35, 1.45, smoothstep(-0.25, 0.6, top)), show) * (1.0 + 0.25 * m);
+        return mt(b, top * 0.012 * show + m * 0.02, 0.95);
     }
     let gravel = (layer & 1u) == 1u;
     let n = fbm_aa(wq * 0.7, 5u, 211u, 0.7, fw);
@@ -2114,7 +2195,7 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
     }
     let ww = max(f32(layer) * 0.1, 0.4);
     let wh = max(hu * 0.1, 0.4);
-    let T = normalize(Tin - n * dot(Tin, n));
+    let T = level_along(i.rel, n, Tin);
     var Bu = normalize(cross(T, n));
     if (Bu.y < 0.0) {
         Bu = -Bu;
@@ -2371,6 +2452,19 @@ fn part_every(x: f32, a: f32, b: f32, per: f32, f_in: f32) -> f32 {
     return mix(min(c, 1.0), mean, smoothstep(per * 0.7, per * 1.5, f));
 }
 
+// The level direction along a wall, the way `T_in` runs. That one comes from differences between neighbouring pixels,
+// whose rounding breaks what is seen deep in a room (its ceiling lights above all) into dust; the wall's normal is exact.
+fn level_along(rel: vec3f, n: vec3f, T_in: vec3f) -> vec3f {
+    let own = normalize(T_in - n * dot(T_in, n));
+    let c = cross(local_up(rel), n);
+    let l = length(c);
+    if (l < 0.3) { return own; }
+    let t = c / l;
+    let along = dot(t, own);
+    if (abs(along) < 0.98) { return own; }
+    return select(-t, t, along > 0.0);
+}
+
 // The room behind a window: `o` where the ray enters (metres: across, over the floor), `d` its way (across, up, in).
 fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, amb: vec3f, fw: f32, night: f32) -> vec3f {
     let d = vec3f(d_in.xy, max(d_in.z, 0.02));
@@ -2435,8 +2529,9 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let fm = max(f.x, f.y);
     let dist = length(i.rel);
     let rd = i.rel / max(dist, 1e-4);
-    let T = normalize(T_in - n * dot(T_in, n));
-    let B = normalize(B_in - n * dot(B_in, n) - T * dot(B_in, T));
+    let T = level_along(i.rel, n, T_in);
+    let b_ = cross(n, T);
+    let B = select(-b_, b_, dot(b_, B_in) > 0.0);
     let vd = vec3f(dot(rd, T), dot(rd, B), max(-dot(rd, n), 0.0));
     let L = G.sun_dir.xyz;
     let sd = vec3f(dot(L, T), dot(L, B), dot(L, n));
@@ -2727,6 +2822,8 @@ fn shade(i: VOut) -> vec4f {
         g_vt = vec3f(dot(v, Tw), dot(v, Bw), dot(v, n));
         g_st = vec3f(dot(G.sun_dir.xyz, Tw), dot(G.sun_dir.xyz, Bw), dot(G.sun_dir.xyz, n));
         // (from the colour alone, smoothly: every part of a building has the same, near and far)
+        let hs = floor(vec4f(length(e.model[0].xyz), length(e.model[2].xyz), length(e.model[1].xyz), e.model[0].x / max(length(e.model[0].xyz), 1e-4)) * vec4f(50.0, 50.0, 20.0, 100.0) + 0.5);
+        g_house = vec3f(hashf(i32(hs.x), i32(hs.y), 281u), hashf(i32(hs.z), i32(hs.x), 282u), hashf(i32(hs.y), i32(hs.w), 283u));
         g_age = select(0.5 + 0.5 * sin(dot(base, vec3f(61.0, 97.0, 43.0))), 0.0, indoors);
     }
     switch mid {
@@ -2756,7 +2853,7 @@ fn shade(i: VOut) -> vec4f {
         case 55u: { m = curb(uv, base, fw); }
         case 56u: { m = lawn_mat(uv, base, fw, wq); }
         case 57u: { m = crop(uv, fw, layer, base); }
-        case 58u: { m = hedge(uv, base, fw); }
+        case 58u: { m = hedge(uv, base, fw, layer); }
         // vehicles (src/vehicle/materials.rs): the colour comes sampled from the mod's textures; the layer byte is roughness
         case 59u: {
             let r = f32(layer) / 255.0;
