@@ -218,7 +218,7 @@ pub fn preset(name: &str) -> Option<Style> {
             duration: 0.1,
             ..base
         },
-        "steam" => Style { rate: 25.0, life: [1.5, 3.0], speed: [0.8, 1.6], size: [0.3, 2.2], color: s("#eef2f4a8", "#ffffff00"), gravity: -0.08, ..base },
+        "steam" => Style { rate: 25.0, life: [1.5, 3.0], speed: [0.8, 1.6], size: [0.3, 2.2], color: s("#eef2f430", "#ffffff00"), gravity: -0.08, ..base },
         "splash" => Style {
             rate: 0.0,
             burst: 150,
@@ -240,19 +240,19 @@ pub fn preset(name: &str) -> Option<Style> {
         },
         "explosion" => Style {
             rate: 0.0,
-            burst: 80,
-            life: [1.1, 2.6],
-            speed: [3.0, 11.0],
-            spread: 110.0,
+            burst: 90,
+            life: [1.6, 3.6],
+            speed: [3.0, 13.0],
+            spread: 95.0,
             radius: 0.6,
             gravity: -0.12,
             drag: 2.6,
             wind: 0.5,
             turbulence: 1.2,
-            size: [1.3, 4.4],
+            size: [1.6, 5.6],
             color: s("#2c2926f0", "#4a454000"),
-            glow: 14.0,
-            heat: 0.55,
+            glow: 8.0,
+            heat: 0.62,
             light: 14.0,
             spin: 45.0,
             duration: 0.1,
@@ -375,11 +375,11 @@ fn parts_of(name: &str) -> Vec<(&'static str, Style)> {
         ],
         "explosion" => vec![
             ("fireball", p("explosion")),
-            ("flash", Style { burst: 1, life: [0.09, 0.09], speed: [0.0, 0.0], radius: 0.0, gravity: 0.0, turbulence: 0.0, kind: Kind::Disc, heat: 0.0, size: [7.0, 13.0], color: s("#fff0d8", "#ffc07000"), glow: 60.0, additive: 1.0, light: 0.0, spin: 0.0, ..p("explosion") }),
-            ("smoke", Style { burst: 45, life: [3.0, 6.5], speed: [1.5, 6.5], spread: 75.0, radius: 0.7, gravity: -0.05, drag: 1.7, heat: 0.12, size: [1.4, 7.0], color: s("#2a2724d0", "#5a565200"), light: 0.0, glow: 10.0, ..p("explosion") }),
+            ("flash", Style { burst: 1, life: [0.1, 0.1], speed: [0.0, 0.0], radius: 0.0, gravity: 0.0, turbulence: 0.0, kind: Kind::Disc, heat: 0.0, size: [9.0, 15.0], color: s("#ffe2b8d0", "#ffa85000"), glow: 26.0, additive: 1.0, light: 0.0, spin: 0.0, ..p("explosion") }),
+            ("smoke", Style { burst: 60, life: [4.5, 9.5], speed: [2.0, 9.5], spread: 70.0, radius: 0.9, gravity: -0.05, drag: 1.5, heat: 0.12, size: [1.6, 8.0], color: s("#1f1c1ae8", "#4a464200"), light: 0.0, glow: 10.0, ..p("explosion") }),
             ("sparks", Style { rate: 0.0, burst: 130, duration: 0.1, life: [0.5, 1.9], speed: [8.0, 26.0], spread: 100.0, gravity: 1.0, drag: 0.9, turbulence: 0.0, size: [0.03, 0.015], ..p("sparks") }),
-            ("dust", Style { burst: 60, life: [1.8, 4.5], speed: [5.0, 13.0], spread: 88.0, radius: 0.8, flatten: 0.92, drag: 2.4, size: [0.9, 4.2], color: s("#8e806ca0", "#a89c8800"), ..p("dust") }),
-            ("column", Style { rate: 14.0, burst: 0, duration: 1.4, life: [4.5, 9.0], speed: [2.0, 4.5], spread: 14.0, radius: 0.8, gravity: -0.07, drag: 0.5, heat: 0.0, wind: 1.0, size: [1.4, 7.0], color: s("#322e2bb0", "#5e5a5600"), light: 0.0, glow: 0.0, ..p("explosion") }),
+            ("dust", Style { burst: 60, life: [1.5, 3.8], speed: [6.0, 15.0], spread: 88.0, radius: 0.8, flatten: 0.96, gravity: 0.0, drag: 2.4, size: [0.7, 3.0], color: s("#7d715f98", "#8a7f6e00"), ..p("dust") }),
+            ("column", Style { rate: 18.0, burst: 0, duration: 4.0, life: [5.0, 10.0], speed: [2.0, 4.5], spread: 14.0, radius: 0.8, gravity: -0.07, drag: 0.5, heat: 0.0, wind: 1.0, size: [1.4, 7.0], color: s("#24211fd0", "#524e4a00"), light: 0.0, glow: 0.0, ..p("explosion") }),
         ],
         "splash" => vec![
             ("drops", p("splash")),
@@ -816,7 +816,7 @@ pub fn draw(p: &mut Particles, place: &dyn Fn([f64; 3]) -> Option<(DVec3, DMat3)
             let v = ax * q.vel;
             p.scratch.push((
                 rel.length_squared(),
-                ParticleGpu { pos: rel.to_array(), size, color: [col[0], col[1], col[2], a], params: [st.glow * (1.0 - t * 0.5), q.rot, st.additive, st.kind as u32 as f32], vel: [v.x, v.y, v.z, q.age], more: [t, q.seed, heat, 0.0] },
+                ParticleGpu { pos: rel.to_array(), size, color: [col[0], col[1], col[2], a], params: [st.glow * (1.0 - t * 0.5), q.rot, st.additive, st.kind as u32 as f32], vel: [v.x, v.y, v.z, q.age], more: [t, q.seed, heat, (st.heat > 0.0) as u32 as f32] },
             ));
         }
     }

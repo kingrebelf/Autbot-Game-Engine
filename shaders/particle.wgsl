@@ -10,7 +10,7 @@ struct PassU { view_proj: mat4x4f, params: vec4u };
 // params: x glow (light given off, times rgb), y rotation (radians), z additive 0..1, w kind (K_*)
 // vel: xyz velocity in the render frame (m/s), w seconds since birth
 // more: x how much of its life has passed 0..1, y its own random number 0..1, z heat 0..1 (a fireball that has not
-// cooled to smoke yet), w unused
+// cooled to smoke yet), w 1 = a fireball or its smoke: `glow` is that of its heat alone
 struct Part { pos: vec3f, size: f32, color: vec4f, params: vec4f, vel: vec4f, more: vec4f };
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> parts: array<Part>;
@@ -178,6 +178,14 @@ fn puff(c: vec2f, base: vec3f, grain: f32, eaten: f32, lod: f32) -> vec2f {
     return vec2f(max(d, 0.0), b);
 }
 
+// The fine curls on it, -1..1: noise bent by the billows it rides on, a few times finer. They fray thin smoke into
+// wisps and leave its thick parts whole.
+fn curls(c: vec2f, base: vec3f, grain: f32, b: f32, lod: f32) -> f32 {
+    let q = vec2f(c.x + b * 0.8, c.y - b * 0.6) * (grain * 2.9);
+    let n = textureSampleLevel(cloud_noise, noise_sampler, base.zxy + vec3f(q, base.z * 2.0), lod + 1.5);
+    return n.g * 0.6 + n.b * 0.5 + n.a * 0.35 - 0.86;
+}
+
 // Fire's colour from its own colour and how hot it is there (0 the last dull glow, 1 the core): cooler parts redden,
 // hot ones pale towards white, the way a body that glows does. Works for a flame of any colour.
 fn hot(c: vec3f, h: f32) -> vec3f {
@@ -221,7 +229,9 @@ fn fs(i: VOut) -> @location(0) vec4f {
         // pixels to a texel of the noise: a puff far off reads its smaller copies
         let lod = max(log2(grain * 128.0 * dist * G.screen.w / max(p.size, 0.01)) + 1.0, 0.0);
         let eaten = 0.05 + 0.75 * age;
-        let d = puff(i.uv, base, grain, eaten, lod);
+        var d = puff(i.uv, base, grain, eaten, lod);
+        if (d.x <= 0.004) { discard; }
+        d.x += curls(i.uv, base, grain, d.y, lod) * (0.55 + 0.6 * age) * exp(-0.9 * d.x);
         if (d.x <= 0.004) { discard; }
         let cover = 1.0 - exp(-3.2 * d.x);
         a *= cover * meets(i.rel, clamp(p.size * 0.30, 0.05, 1.2));
@@ -243,7 +253,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let nz = sqrt(max(1.0 - dot(i.scr, i.scr) * 0.9, 0.0));
         let n = normalize(vec3f(i.scr + 0.0, 0.35 + nz));
         // the hollows between billows are darker
-        let hollow = mix(0.62, 1.06, smoothstep(0.30, 0.78, d.y));
+        let hollow = mix(0.60, 1.06, smoothstep(0.30, 0.78, d.y));
         let wrap = 0.55 + 0.45 * dot(n, i.sun_dir);
         col = i.sun * (through * wrap * 0.92 + fwd);
         col += mix(i.amb_dn, i.amb_up, 0.5 + 0.5 * n.y) * mix(1.0, hollow, 0.85) * (1.0 - 0.25 * dense * min(d.x, 1.0));
@@ -255,7 +265,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let h = clamp(heat * 1.5 - 0.35 + (0.60 - d.y) * 1.7, 0.0, 1.0) * smoothstep(0.0, 0.35, heat);
             let fire = hot(vec3f(1.0, 0.36, 0.07), h) * glow * cover;
             col = col * (1.0 - 0.7 * h) + fire;
-        } else {
+        } else if (p.more.w < 0.5) {
             col = col * (1.0 - add) + p.color.rgb * glow;
         }
     } else if (kind == K_FLAME) {
@@ -300,7 +310,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
         col = (i.sun * (0.15 + 0.75 * face) + mix(i.amb_dn, i.amb_up, face) + i.lamp * 0.6) * p.color.rgb * rib + p.color.rgb * glow;
     } else {
         // a soft ball of light, or a flake: bright in the middle where it glows
-        let shape = 1.0 - smoothstep(0.35, 1.0, sqrt(r2));
+        let shape = select(1.0 - smoothstep(0.35, 1.0, sqrt(r2)), (1.0 - r2) * (1.0 - r2) * exp(-2.5 * r2), add > 0.5);
         a *= shape;
         col = (i.sun * 0.6 + mix(i.amb_dn, i.amb_up, 0.6) + i.lamp * 0.6) * p.color.rgb * (1.0 - add);
         col += p.color.rgb * (glow * (0.35 + 1.3 * shape * shape));
