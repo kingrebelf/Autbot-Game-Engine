@@ -150,6 +150,12 @@ fn neighbours(except: &str) -> Vec<Neighbour> {
     out
 }
 
+/// The roads outside the towns (a town keeps its own clear by its radius): arterials, highways, freight roads.
+fn country_roads() -> Vec<([Vec2; 2], f32)> {
+    let ways = agent::plans_where(|_, p| (p.facility.is_none() && p.buildings.is_empty()).then(|| p.roads.iter().filter(|r| r.class != "path").map(|r| (geom::simplify(&r.xz(), 3.0), r.width_m * 0.5)).collect::<Vec<_>>()));
+    ways.into_iter().flatten().flat_map(|(l, half)| l.windows(2).map(|w| ([w[0], w[1]], half)).collect::<Vec<_>>()).collect()
+}
+
 fn pair(p: &Value, k: &str) -> Option<Vec2> {
     p.get(k).and_then(|v| serde_json::from_value::<[f32; 2]>(v.clone()).ok()).map(Vec2::from)
 }
@@ -241,6 +247,7 @@ pub fn plan_site(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let opt = SiteOptions { seed, plan: name.clone(), size: size.clone(), population: people, town: town_name.clone(), town_at: town.map(|t| t.at), industries: parts, beside: if beside == "town" { String::new() } else { beside.clone() }, wind_from_deg: wind };
     let heading = fnum(p, "heading").map(|h| h.rem_euclid(360.0));
     let others = neighbours(&name);
+    let country = country_roads();
     let side_to_town = |o: Vec2, d: Vec2| if town.is_some_and(|t| Vec2::new(-d.y, d.x).dot(t.at - o) < 0.0) { -1.0 } else { 1.0 };
     // ---- where
     // a size nobody asked for may shrink where the land has no room for it
@@ -260,7 +267,7 @@ pub fn plan_site(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let size = size.to_string();
         let g = EngineGround(e);
         let km = fnum(p, "search_km");
-        let read = |c: Vec2, km: f32| Field::read(&g, c, km * 1000.0, (km * 1000.0 / 190.0).clamp(15.0, 90.0));
+        let read = |c: Vec2, km: f32| Field { roads: country.clone(), ..Field::read(&g, c, km * 1000.0, (km * 1000.0 / 190.0).clamp(15.0, 90.0)) };
         Ok(match kind.as_str() {
             "airport" => {
                 let found = match exact {
@@ -439,9 +446,15 @@ fn connect(e: &mut Engine, name: &str, f: &Facility, rs: &RuleSet, seed: u64, to
         }
         road
     };
+    // the site was levelled: its own road says how high the gate lies, not the land that was there
+    let level = agent::plans_where(|n, p| {
+        (n == name).then(|| p.roads.iter().flat_map(|r| &r.points).map(|q| (Vec2::new(q[0], q[2]).distance(gate), q[1])).min_by(|a, b| a.0.total_cmp(&b.0)))?
+    });
+    let level = level.first().filter(|l| l.0 < 6.0).map_or(g.pos[1], |l| l.1);
     match road {
         Err(x) => json!({"note": x}),
-        Ok(r) => {
+        Ok(mut r) => {
+            super::grading::start_level(&mut r, level);
             let (len, steep) = (r.length_m, r.steepest_pct);
             let plan = SettlementPlan { roads: vec![r], year: rs.year, centre: from.into(), label: format!("Road to {}", f.name.name), stats: json!({"era": rs.era, "region": rs.region}), ..SettlementPlan::empty() };
             match agent::keep_plan(e, &format!("freight:{name}:1"), plan, json!({"site": name}), true, true, 4000) {

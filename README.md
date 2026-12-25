@@ -311,6 +311,10 @@ used leaf by leaf from arm's length to the horizon:
 
 ![An oak, a birch trunk, a spruce and beech boughs](docs/images/trees_photo.jpg)
 
+So is the natural ground, from the grains under your feet to the far mountains:
+
+![Ground from photographs: a beach, canyon country, a lava field and an alpine range](docs/images/ground_photo.jpg)
+
 
 ![Character Studio: the nine presets, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
 
@@ -413,7 +417,8 @@ without a restart; [docs/RENDERING.md](docs/RENDERING.md) explains how each part
   flat bases and bright rims, and hold the last light after sunset. All shade and every reflection takes its light from
   that sky, clouds included. Lakes and seas carry a real wind-sea spectrum: glitter towards the sun, clouds in the
   mirror, light through the crests. Nights are lit by the
-  real moon: bright when it is full, starlit when it is down. Details: [docs/RENDERING.md](docs/RENDERING.md#sky-sun-stars-and-clouds).
+  real moon: bright when it is full, starlit when it is down. Over a lit city the haze and the clouds glow a dull orange,
+  its shade is warm instead of blue, and windows shine in long streaks on the water. Details: [docs/RENDERING.md](docs/RENDERING.md#sky-sun-stars-and-clouds).
 
 ![The same places before (left) and after (right): noon, golden hour, sunset, overcast](docs/images/rendering/sky_before_after.jpg)
 
@@ -422,6 +427,10 @@ without a restart; [docs/RENDERING.md](docs/RENDERING.md) explains how each part
 | ![Evening on the coast, just before the sun is gone](docs/images/rendering/coast_evening.jpg) | ![Open water in a breeze](docs/images/rendering/open_sea.jpg) |
 | ![A lake shore at midday](docs/images/rendering/shore.jpg) | ![Above the clouds](docs/images/rendering/above_the_clouds.jpg) |
 | ![Tundra under snow in the morning](docs/images/rendering/snow.jpg) | |
+
+![A city at 22:00 before (left) and after (right), from a roof and at a street corner; the town plan changed in between](docs/images/rendering/city_night_before_after.jpg)
+
+![Lit windows across the water at night, before (left) and after (right)](docs/images/rendering/night_water_before_after.jpg)
 
 - **Cloud shadows and HDR.** The clouds cast shadows that drift over the hills, the trees and the water, and
   the mist's sun shafts come through the gaps between them (`cloud_shadows`). On an HDR monitor with Windows HDR
@@ -527,17 +536,20 @@ each other at every one of the 2000 solver steps a second, with momentum conserv
 levels: a full soft body near you, a rigid body a little further out, a light car on its lane further still, and
 an abstract position on a route in the distance. It switches between them without a jolt and keeps its dents.
 
-No mod is needed for any of it. The built-in sedan, hatchback and van are soft bodies too, with crumple zones, a bonnet
+No mod is needed for any of it. The built-in sedan, estate, hatchback, SUV, pickup and van are soft bodies too, with crumple zones, a bonnet
 on hinges, bumpers that tear off, wishbone suspension and air-filled tyres. They are modelled like the real ones, with
 shut lines and seals, a cabin behind the glass, layered paint, tyres with tread and number plates of their own. In a
 crash the nose folds up and its paint cracks to bare steel, the windscreen crazes, the headlamps go out, and glass and
 coolant stay on the road. Traffic cars become soft bodies only when they are in a crash, so a street
-full of them stays cheap, and one setting turns damage off for a game that does not want it.
+full of them stays cheap, and one setting turns damage off for a game that does not want it. Streets have the vehicles
+of their year: upright saloons and delivery vans in 1930, round cars and buses in the 1950s and 60s, today's after that.
 
+![Built-in vehicles: SUV, estate, pickup, van, town bus, a saloon of the 1950s and one of 1930](docs/images/vehicles/kinds.jpg)
+![Two towns with the vehicles of their year: buses, saloons and a delivery van of 1930 above, a saloon and a bus of 1958 below](docs/images/vehicles/old_streets.jpg)
 ![A white saloon on a street at noon, traffic behind it](docs/images/vehicles/street_noon.jpg)
 ![The same street in the rain: a hatchback from behind, wet asphalt, traffic with its lamps on](docs/images/vehicles/street_rain.jpg)
 
-![A built-in sedan that ran into a parked hatchback, and one that drove into a concrete wall at 55 km/h](docs/images/vehicles/builtin_crash.jpg)
+![A built-in sedan after a wall: folded bonnet, cracked paint down to the steel, burst side windows](docs/images/vehicles/builtin_crash.jpg)
 
 `road_network_build {settlement}` turns a town's roads into a lane-level network: lanes by direction, junctions
 with a connector for every allowed turn, traffic signals with protected turns, pedestrian phases and green waves,

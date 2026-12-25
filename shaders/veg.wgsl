@@ -2261,6 +2261,8 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             let lean = vec3f(rand_u(own), rand_u(own + 7919u), rand_u(own + 15839u)) - 0.5;
             m.normal = normalize(m.normal + lean * 1.5 * apart);
             m.albedo *= 1.0 + (rand_u(own + 23761u) - 0.5) * 0.36 * apart;
+            // (a tuft stands before the next one's shade)
+            if (layer < 4) { m.albedo *= 1.0 + 0.32 * leaf_tuft(i) * apart; }
             // (and one in the next one's shade lets no sun through)
             m.translucency *= mix(1.0, 0.25 + 1.15 * rand_u(own + 31337u), apart);
         }
@@ -2349,7 +2351,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         var crown_h = i.uv.y;
         if (mat == MAT_IMPOSTOR_TOP) { crown_h = clamp(m.depth.y / max(imp_half(i.imp_r.x), 0.01) * 0.5 + 0.62, 0.0, 1.0); }
         let pit = smoothstep(0.30, 0.92, crown_h);
-        m.albedo *= mix(0.60, 1.0, pit);
+        m.albedo *= mix(0.72, 1.05, pit);
         // The mesh this card stands for shades itself: only the leaves on the sunward shell of the crown are
         // in the sun, the rest of the crown lies in its own shadow. A card cannot cast that shadow on itself,
         // so it is worked out from where the texel sits in the crown.
@@ -2358,7 +2360,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             rad = right * (i.uv.x * 2.0 - 1.0) + vec3f(0.0, 1.3, 0.0) * (i.uv.y * 2.0 - 1.15) + fwd * (dot(m.depth, fwd) / max(imp_half(i.imp_r.x), 0.01) + 0.25);
         }
         let own_shade = smoothstep(-0.50, 0.45, dot(normalize(rad), G.sun_dir.xyz));
-        m.albedo *= mix(0.58, 0.95, own_shade);
+        m.albedo *= mix(0.68, 1.0, own_shade);
         m.alpha *= smoothstep(0.16, 0.66, a.a);
         m.alpha -= 0.5;
         m.translucency = b.z;
@@ -2532,7 +2534,8 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     s.albedo = alb;
     s.n = m.normal;
     s.rough = m.roughness;
-    s.ao = mix(0.35, 1.0, m.ao);
+    // (light goes from leaf to leaf until it finds a way out: the shade in a crown is green, never black)
+    s.ao = mix(select(0.35, 0.75, foliage), 1.0, m.ao);
     s.sun_occ = m.sun;
     if ((i.mat & 0xffu) == MAT_BARK) { s.sun_occ *= mix(1.0, crown_gloom(i.ao), smoothstep(25.0, 70.0, length(i.rel))); }
     // (snow on leaves and needles by the one rule for every distance: tree_snow in lighting.wgsl)
@@ -2545,18 +2548,19 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // (a leaf of the forest floor is dusty and lies flat: with a tree leaf's wax it mirrors the sky all over)
         s.f0 = mix(select(0.028, 0.012, m.roughness > 0.8 || ((i.mat >> 8u) & 0xffu) == 11u), 0.004, sqrt(far));
         // (close by every leaf is a thin sheet of its own: lit on the side that faces the sun, glowing on the other,
-        // dark in another's shadow. Far off a pixel is many leaves and the light is spread over them)
-        let blend = smoothstep(15.0, 90.0, length(i.rel));
+        // dark in another's shadow. From some steps back a crown is a cloud of leaves: light goes on from one to the next, so
+        // its shaded side is dim and green, not black)
+        let blend = smoothstep(3.0, 20.0, length(i.rel));
         s.wrap = mix(0.12, 0.35, blend) * (1.0 - m.canopy);
-        s.leak = mix(0.05, 0.20, blend) * (1.0 - m.canopy);
+        s.leak = mix(0.10, 0.34, blend) * (1.0 - m.canopy);
         // (a turned leaf has lost its chlorophyll: the light that comes through it is warm, not green)
         // (light that has gone through a leaf has met its green twice as long as light thrown back: yellow-green and
         // strong, brighter than the lit side of the same leaf; hardly any comes through a needle)
         let glow = 0.85 * alb * mix(vec3f(1.00, 1.08, 0.38), vec3f(1.30, 0.90, 0.38), clamp(i.sea.x, 0.0, 1.0)) * mix(0.25, 1.0, smoothstep(0.30, 0.85, height01));
-        let even = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.35 + 0.65 * m.translucency);
+        let even = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.35 + 0.65 * m.translucency) * 2.0;
         s.trans = mix(glow * m.translucency, even, blend) * (1.0 - m.canopy);
         // leaves deep in the crown or near the ground see little open sky
-        s.sky_vis = mix(mix(mix(0.24, 0.42, blend), 1.0, height01 * height01), 1.0, m.canopy);
+        s.sky_vis = mix(mix(mix(0.42, 0.60, blend), 1.0, height01 * height01), 1.0, m.canopy);
     } else {
         // bark is dark and deeply rough: at the usual 4 % the sky's mirror image outweighs its own colour and
         // shaded trunks turn blue
@@ -2633,6 +2637,19 @@ fn imp_boughs(i: VOut, depth: vec3f, n: vec3f, pix: f32) -> vec4f {
     return vec4f(normalize(at + n * 0.35), on);
 }
 
+// The tufts a crown's leaves hang in, a hand or two across, about -1 to 1: laid out in the tree, not on the card, so no two
+// sprays are alike.
+fn leaf_tuft(i: VOut) -> f32 {
+    let o = f32(i.seed % 61u);
+    return 0.75 * (vnoise_d(vec2f(i.opos.x * 5.6 + o, i.opos.y * 5.1), 211u).x + vnoise_d(vec2f(i.opos.z * 6.3 - o, i.opos.y * 6.0 + 17.3), 223u).x);
+}
+// How much of a broadleaf spray is there, some way off, 0 to 1: sky shows between its tufts and its rim is frayed. The card's
+// own image has shrunk to an even oval by then, and a crown of even ovals is a stack of plates.
+fn spray_lace(i: VOut) -> f32 {
+    let rim = length(vec2f((i.uv.x - 0.5) * 2.0, (i.uv.y - 0.5) * 1.8));
+    return smoothstep(-0.12, 0.16, leaf_tuft(i) + 0.46 - 0.62 * rim);
+}
+
 // Coverage of a fragment (1 or 0). The one place that decides which pixels
 // vegetation covers: used by the colour pass and by the depth pre-pass, which
 // must agree. Hard cut-out; temporal anti-aliasing resolves the edges, and the
@@ -2663,7 +2680,8 @@ fn veg_alpha(i: VOut) -> f32 {
         let thin = select(vec2f(0.14, 0.40), vec2f(0.04, 0.16), is_needle(layer)); // (needles stand out of their card's plane)
         let flat_on = mix(1.0, smoothstep(thin.x, thin.y, edge), smoothstep(4.0, 9.0, length(i.rel)));
         if (lod > 1.6) {
-            let cover = flat_on * mix(smoothstep(0.26, 0.74, ta), min(ta * select(LEAF_FULL, NEEDLE_FULL, is_needle(layer)), 1.0), clamp(lod - 1.8, 0.0, 1.0));
+            var cover = flat_on * mix(smoothstep(0.26, 0.74, ta), min(ta * select(LEAF_FULL, NEEDLE_FULL, is_needle(layer)), 1.0), clamp(lod - 1.8, 0.0, 1.0));
+            if (layer < 4) { cover *= mix(1.0, spray_lace(i), clamp(lod - 1.6, 0.0, 1.0)); }
             a = select(-1.0, 1.0, cover > ign(i.clip.xy + vec2f(23.0, 41.0)));
         }
         if (i.sea.w > 0.5) {
@@ -2781,7 +2799,7 @@ fn fs_shadow(i: VOut) {
             // the small mips hold the share leaves cover (vegtex.rs COVER_MIP): that share of the light is held back,
             // in patches of a hand's width that stay put on the tree, and the ground is dappled
             let leafy = floor(vec2f(dot(i.opos, lx), dot(i.opos, ly)) / 0.07);
-            a = min(ta * 1.3, 1.0) - 0.04 - 0.92 * hashf(i32(leafy.x), i32(leafy.y), i.seed + 55u);
+            a = min(ta * 1.3, 1.0) * select(1.0, spray_lace(i), layer < 4) - 0.04 - 0.92 * hashf(i32(leafy.x), i32(leafy.y), i.seed + 55u);
         }
         if (i.sea.w > 0.5) {
             // a bare spray where the shadow map is too coarse for its twigs: the shade of a haze of twigs, as it

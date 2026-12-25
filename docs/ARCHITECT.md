@@ -279,7 +279,7 @@ plan, with procedural materials in the entity shader, no texture files.
   fills the ground to support the pavement and blends both banks into the hillside. Surfaces by era and region (asphalt with
   lane markings and repairs, setts, flagstones, concrete, gravel, dirt with ruts), with kerbs and pavements where the
   rules give them. Streets and lanes bridge water only (the sea or a river); faster roads also bridge deep dry valleys. Stone bridges are arched, with cutwaters on the piers; later eras build concrete beam bridges. Squares and yards are paved patches draped the same way.
-- **Fields** are crops drawn on the ground (ripe and young cereal, stubble, ploughed furrows, vegetables, vineyard and
+- **Fields** are crops that stand in rows on tilled ground (ripe and young cereal, stubble, ploughed furrows, vegetables, vineyard and
   orchard rows, paddies, pasture), with a boundary that suits the place: hedges, dry stone walls, post and rail,
   wattle, paddy bunds; medieval open-field strips have none.
 - **Yards** (`src/architect/yards.rs`) belong to the region, era and wealth: front walks and drives to the garage,
@@ -407,7 +407,7 @@ way (the `notes` name it, `undo` brings it back); towns further out keep their g
 the main roads lead to their streets. A highway network within 12 km is taken up and laid again round the city; without
 one the city gets its own lane network (`lanes: false` leaves it out). Houses that end up under a port, airport or its
 road make way too. `clashes` in the result lists what is still wrong, if anything: `building_on_road`,
-`parking_on_road`, `buildings_overlap`, `kerb_across_lanes` and `doubled_road`, each with its place.
+`parking_on_road`, `buildings_overlap`, `kerb_across_lanes`, `doubled_road` and `step_between_roads`, each with its place.
 
 ## Building distance tiers
 

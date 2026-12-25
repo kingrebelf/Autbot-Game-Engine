@@ -372,8 +372,13 @@ pub fn lamps(d: &VehicleDef) -> Vec<Lamp> {
     if !have(F_SIGNAL_R, &out) {
         want.extend([(F_SIGNAL_R, -0.85, -0.95, zf), (F_SIGNAL_R, -0.85, 0.95, zr)]);
     }
+    let drawn = if d.model == "procedural" { super::procedural::beams(&d.config) } else { [None; 2] };
     for (f, fx, fy, z) in want {
-        let at = DVec3::new(c.x + fx * w, c.y + fy * l, z);
+        let mut at = DVec3::new(c.x + fx * w, c.y + fy * l, z);
+        // (the built-in cars' lenses are known; cars of old have one lamp for both beams)
+        if let Some(lens) = match f { F_LOWBEAM => drawn[0], F_HIGHBEAM => drawn[1].or(drawn[0]), _ => None } {
+            at = DVec3::new(lens.x * fx.signum(), lens.y, lens.z);
+        }
         let Some(node) = d.nodes.iter().enumerate().filter(|(_, n)| n.wheel.is_none()).min_by(|a, bb| a.1.pos.distance_squared(at).partial_cmp(&bb.1.pos.distance_squared(at)).unwrap_or(std::cmp::Ordering::Equal)).map(|x| x.0) else { continue };
         let dir = match f {
             F_LOWBEAM | F_HIGHBEAM => DVec3::new(0.0, -1.0, if f == F_LOWBEAM { -0.06 } else { -0.02 }).normalize(),
@@ -413,8 +418,9 @@ pub fn beam(f: u32) -> Option<f32> {
 /// BeamNG's light brightness and range to the engine's (src/lights.rs: brightness 1 = the noon sun at 1 m).
 fn scale_light(f: u32, bng: f32, range: f32) -> (f32, f32) {
     match f {
-        F_LOWBEAM => (30.0 * bng / 0.7, range.clamp(20.0, 60.0)),
-        F_HIGHBEAM => (55.0 * bng / 0.8, range.clamp(40.0, 100.0)),
+        // (at 10 m a pair gives the road about half a street lamp's light: 10 lux beside 15 to 20)
+        F_LOWBEAM => (65.0 * bng / 0.7, range.clamp(20.0, 60.0)),
+        F_HIGHBEAM => (120.0 * bng / 0.8, range.clamp(40.0, 100.0)),
         F_FOG => (10.0, range.clamp(10.0, 30.0)),
         F_BRAKE => (0.35, 7.0),
         F_TAIL => (0.05, 4.0),

@@ -116,14 +116,18 @@ impl Line {
                 if len - s < 0.2 {
                     mouth.hi = mouth.hi.max(len + 1.0);
                 }
-                // Level both stations bracketing each return, even at a skew crossing.
-                let (lo, hi) = mouth.extent();
-                let a = self.s.partition_point(|&d| d < lo).saturating_sub(1);
-                let b = self.s.partition_point(|&d| d < hi).min(self.s.len() - 1);
-                self.distance[a..=b].fill(0.0);
-                self.mouths.push(mouth);
+                self.open(mouth);
             }
         }
+    }
+
+    // Level both stations bracketing each return, even at a skew crossing.
+    fn open(&mut self, mouth: Mouth) {
+        let (lo, hi) = mouth.extent();
+        let a = self.s.partition_point(|&d| d < lo).saturating_sub(1);
+        let b = self.s.partition_point(|&d| d < hi).min(self.s.len() - 1);
+        self.distance[a.min(b)..=b].fill(0.0);
+        self.mouths.push(mouth);
     }
 
     fn mark(&mut self, at: f32, half: f32) {
@@ -198,7 +202,52 @@ fn crossings(roads: &[&mut Road], lines: &mut [Line]) -> Vec<(usize, usize)> {
             cells.entry((mid.x, mid.y)).or_default().push((k, i));
         }
     }
+    carry(roads, lines);
     links
+}
+
+// A street is often cut into several roads that go on from each other. A crossing close to such a cut opens the kerb of
+// the next piece as well, or a few metres of it would stand in the junction.
+fn carry(roads: &[&mut Road], lines: &mut [Line]) {
+    let key = |p: Vec2| (p / 2.0).round().as_ivec2();
+    let mut ends: HashMap<glam::IVec2, Vec<(usize, bool)>> = HashMap::new();
+    for (k, l) in lines.iter().enumerate() {
+        for last in [false, true] {
+            ends.entry(key(if last { l.pts[l.pts.len() - 1] } else { l.pts[0] })).or_default().push((k, last));
+        }
+    }
+    // where a road stops and which way it was going there
+    let tip = |l: &Line, last: bool| {
+        let n = l.pts.len();
+        let (p, q) = if last { (l.pts[n - 1], l.pts[n - 2]) } else { (l.pts[0], l.pts[1]) };
+        (p, (p - q).normalize_or_zero())
+    };
+    let mut more: Vec<(usize, Mouth)> = vec![];
+    for (k, l) in lines.iter().enumerate() {
+        let len = l.s[l.s.len() - 1];
+        for last in [false, true] {
+            let (p, dir) = tip(l, last);
+            // (the mouths that reach past this end, measured from it outwards)
+            let past = l.mouths.iter().map(|m| if last { m.moved(-len) } else { m.turned(0.0) }).filter(|m| m.extent().1 > 0.1);
+            for m in past {
+                for &(o, at_end) in ends.get(&key(p)).into_iter().flatten() {
+                    let (q, back) = tip(&lines[o], at_end);
+                    if o == k || q.distance(p) > 0.1 || back.dot(dir) > -0.94 || (roads[o].width_m - roads[k].width_m).abs() > 0.5 {
+                        continue;
+                    }
+                    let to = lines[o].s[lines[o].s.len() - 1];
+                    let m = if at_end { m.turned(to) } else { m };
+                    let there = |x: &Mouth| x.side == m.side && x.lo <= m.lo.max(0.0) + 0.5 && x.hi >= m.hi.min(to) - 0.5;
+                    if !lines[o].mouths.iter().chain(more.iter().filter(|x| x.0 == o).map(|x| &x.1)).any(there) {
+                        more.push((o, m));
+                    }
+                }
+            }
+        }
+    }
+    for (o, m) in more {
+        lines[o].open(m);
+    }
 }
 
 fn end_hit(l: &Line, i: usize, a: Vec2, b: Vec2, width: f32) -> Option<(f32, f32)> {
@@ -211,6 +260,30 @@ fn end_hit(l: &Line, i: usize, a: Vec2, b: Vec2, width: f32) -> Option<(f32, f32
         }
     }
     None
+}
+
+/// Bring the start of a road to the level `y` of what it leaves from. Where the land lies lower or higher it climbs or
+/// falls to its own line as steeply as such a road may, on a bank or in a cutting.
+pub(super) fn start_level(r: &mut Road, y: f32) {
+    let s = stations(&r.xz());
+    let Some(first) = r.points.first().map(|p| p[1]) else { return };
+    if (y - first).abs() < 0.02 {
+        return;
+    }
+    let grade = (r.max_grade_pct * 0.0085).clamp(0.03, 0.1);
+    let was: Vec<f32> = r.points.iter().map(|p| p[1]).collect();
+    let line: Vec<f32> = was.iter().zip(&s).map(|(&h, &d)| h.clamp(y - grade * d, y + grade * d)).collect();
+    // take the edge off where the two lines meet
+    let len = s[s.len() - 1];
+    for (i, p) in r.points.iter_mut().enumerate() {
+        let reach = 24.0f32.min(s[i]).min(len - s[i]);
+        let (lo, hi) = (s.partition_point(|&d| d < s[i] - reach - 0.01), s.partition_point(|&d| d <= s[i] + reach + 0.01));
+        // (only by what the ramp changes: the rest of the road is smooth as it is)
+        let off = |j: usize| line[j] - was[j];
+        let mean = (lo..hi).map(off).sum::<f32>() / (hi - lo).max(1) as f32;
+        p[1] = was[i] + mean;
+    }
+    r.measure(false).expect("a ramp permits additional earthwork");
 }
 
 /// Open the kerbs where roads of finished plans meet each other. The plans keep their heights, but for the last metres

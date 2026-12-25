@@ -13,6 +13,9 @@
 use super::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
+#[path = "kit_open.rs"]
+mod kit_open;
+pub use kit_open::garage_drive;
 #[path = "kit_towers.rs"]
 mod kit_towers;
 pub use kit_towers::{FAR_PUNCHED, FAR_RIBBON, far_tower, far_windows};
@@ -2588,6 +2591,11 @@ fn garden_level(k: &mut Kb, st: &Style, s: &KitSpec, f0: &Fr) {
     slab(k, &f, [c - 0.8, c + 0.8], [y0 - 0.4, y0 + 0.02], [0.0, 0.5], &st.sill);
 }
 
+/// Glass with nothing of its own behind it: the street, the wall and the sky show through (entity.wgsl `fs_glass`).
+pub fn clear_glass() -> Mat {
+    Mat::new(M_GLASS, [0.955, 0.985, 0.975]).layer(255)
+}
+
 /// A slab with rails: style 0 glass or solid panels, 1 panel in the accent colour, 2 iron bars.
 #[allow(clippy::too_many_arguments)]
 fn balcony(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: f32, deep: f32, rail: u8) {
@@ -2595,7 +2603,7 @@ fn balcony(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: f32, deep: f32, rail:
     slab(k, f, u, [y - 0.18, y], [0.0, deep], &conc);
     let iron = Mat::new(M_METAL, [0.14, 0.15, 0.16]);
     let (m, th) = match rail {
-        0 => (Mat::new(M_METAL, [0.5, 0.6, 0.62]).layer(0), 0.03),
+        0 => (clear_glass(), 0.02),
         1 => (st.accent, 0.04),
         _ => (iron, 0.03),
     };
@@ -4872,7 +4880,7 @@ fn hall(k: &mut Kb, c: &Cx, r: &mut R) {
     }
     sign_band(k, &st, &Fr::new(Vec3::new(x0, 0.0, z0 + 0.55), Vec3::X), [c.w * 0.5 - (c.w * 0.18).min(9.0), c.w * 0.5 + (c.w * 0.18).min(9.0)], [h - 1.3, h - 0.1], 0.2, r);
     let zs = z0 + front_d;
-    if c.is(&["airport_terminal"]) || s.category != "transport" {
+    if c.is(&["airport_terminal"]) || matches!(s.form.as_str(), "airfield" | "airport") || s.category != "transport" {
         // the gates behind it under a lower roof, glazed all round. (A terminal's rooms fill its whole footprint to the
         // full height, src/architect/terminal.rs: a shell smaller than they are lets their lamps show in the sky)
         let whole = c.is(&["airport_terminal"]);
@@ -9200,6 +9208,11 @@ fn compose_shell(s: &KitSpec) -> Kb {
         "modern_villa" => villa_modern(k, c, r),
         "arcade" => market_hall(k, c, r),
         "marina" => marina(k, c, r),
+        "parking" => kit_open::garage(k, c, r),
+        "vertiport" => kit_open::vertiport(k, c, r),
+        "fountain" => kit_open::fountain_house(k, c, r),
+        "stepwell" => kit_open::stepwell(k, c, r),
+        "airfield" | "airport" => hall(k, c, r),
         _ => match s.building.as_str() {
             "barn" | "tithe_barn" | "boathouse" => barn(k, c, r),
             "smithy" | "latrine_block" => outbuilding(k, c, r),
@@ -9262,7 +9275,7 @@ mod tests {
     use super::*;
 
     /// Forms the canvas draws with its own code (or not as a building at all).
-    const ELSEWHERE: [&str; 13] = ["park", "pitch", "construction_site", "rail_yard", "airfield", "airport", "vertiport", "parking", "fountain", "stepwell", "stone_circle", "mound", "racetrack"];
+    const ELSEWHERE: [&str; 7] = ["park", "pitch", "construction_site", "rail_yard", "stone_circle", "mound", "racetrack"];
 
     /// One spec per building type and style it can plausibly meet.
     fn specs() -> Vec<(String, KitSpec)> {

@@ -518,6 +518,9 @@ pub struct FrameData<'a> {
     pub lights: &'a [LightGpu],
     /// bin the lights into clusters on the GPU (light_clusters.wgsl); else every pixel loops over the first `FALLBACK_LIGHTS`
     pub lights_clustered: bool,
+    /// the first of `lights` that are headers of rooms, and what they point at (roomlight.rs)
+    pub rooms_lit: usize,
+    pub room_data: &'a [LightGpu],
     pub glyphs: &'a [Glyph],
     /// the minimap image when it changed or exists: (version, cells across, RGBA8 pixels as 0xAABBGGRR,
     /// view: [shift u, shift v, scale, rotation] from the screen's minimap to the image, see text.wgsl)
@@ -1043,9 +1046,9 @@ pub fn module_source(src: &str, with_common: bool, rt: crate::raytrace::Code) ->
 /// The entity module's own source: the materials, then the surfaces of rooms.
 pub const ENTITY_WGSL: &str = concat!(include_str!("../shaders/entity.wgsl"), "\n", include_str!("../shaders/rooms.wgsl"));
 
-/// The grass's draws (grass.wgsl): entry point and vertices of an instance: 7 blades of 21 vertices, 9 under-layer
+/// The grass's draws (grass.wgsl): entry point and vertices of an instance: 7 blades of 33 vertices, 9 under-layer
 /// cards, 3 cards of the far sward, 7 blades of 9 vertices. Their runs in the list of what is in view are LIST_* there.
-const GRASS_DRAWS: [(&str, u32); 4] = [("vs", 147), ("vs_card", 54), ("vs_far", 18), ("vs_mid", 63)];
+const GRASS_DRAWS: [(&str, u32); 4] = [("vs", 231), ("vs_card", 54), ("vs_far", 18), ("vs_mid", 63)];
 const GRASS_LIST_MID: u64 = 8192 + 65536 + 65536;
 /// The far sward reaches this many times as far as the blades, up to a limit (m), on cells of FAR x 0.42 m, this many
 /// a side at most.
@@ -3979,10 +3982,14 @@ impl Renderer {
             let ls = [mode as f32, f.globals.lshadow[1], f.globals.lshadow[2], 0.0];
             q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, lshadow) as u64, bytemuck::cast_slice(&ls));
             let h = crate::lights::LIGHTS_HEADER;
-            let mut data = vec![0u8; h + n * std::mem::size_of::<LightGpu>()];
-            data[..16].copy_from_slice(bytemuck::cast_slice(&[n as u32, self.lights_binned as u32, 0, 0]));
+            // (what the rooms' headers point at follows the lights, out of reach of every loop over them)
+            let rd = &f.room_data[..f.room_data.len().min(MAX_LIGHTS - n)];
+            let first = h + n * std::mem::size_of::<LightGpu>();
+            let mut data = vec![0u8; first + std::mem::size_of_val(rd)];
+            data[..16].copy_from_slice(bytemuck::cast_slice(&[n as u32, self.lights_binned as u32, 0, f.rooms_lit as u32]));
             data[16..h].copy_from_slice(bytemuck::cast_slice(&f.globals.view_proj));
-            data[h..].copy_from_slice(bytemuck::cast_slice(&lights));
+            data[h..first].copy_from_slice(bytemuck::cast_slice(&lights));
+            data[first..].copy_from_slice(bytemuck::cast_slice(rd));
             q.write_buffer(&self.lights_buf, 0, &data);
         }
         self.perf.cpu("re lights", part.ms());

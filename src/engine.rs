@@ -1922,6 +1922,7 @@ impl Engine {
         // entities
         let mut ents = vec![];
         let mut lights = vec![];
+        let mut rooms = vec![];
         // (taken out for the loop and put back after it, instead of copying thousands of entities every frame)
         let list: Vec<Entity> = std::mem::take(&mut self.scripts.ctx.borrow_mut().entities);
         let mut extra = vec![];
@@ -1931,6 +1932,7 @@ impl Engine {
         struct Placed {
             ents: Vec<EntityDraw>,
             lights: Vec<renderer::LightGpu>,
+            rooms: Vec<crate::roomlight::RoomGpu>,
             /// places in the list of those that go one by one
             slow: Vec<usize>,
             /// parts of a town and props whose mesh is not made yet, and whether it is the one for afar
@@ -2022,11 +2024,17 @@ impl Engine {
                 } else if kit && mesh.is_none() && town.wants(&e.mesh) {
                     out.asks.push((i, false));
                 }
-                out.lights.extend(e.light.as_ref().filter(|l| l.shines(dark)).map(|l| {
+                if let Some(l) = e.light.as_ref().filter(|l| l.shines(dark) || l.room.is_some()) {
                     let axes = crate::lights::entity_axes(b2r * kept.axes, e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
-                    crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
-                }));
+                    let at = b2r * wp + center;
+                    let g = crate::lights::gpu(l, at + off, axes, time, e.id);
+                    match &l.room {
+                        Some(r) if at.length() < (crate::roomlight::REACH + Vec3::from(r.half).length()) as f64 => out.rooms.push(crate::roomlight::gpu(r, at, axes, g, l.shines(dark))),
+                        _ if l.shines(dark) => out.lights.push(g),
+                        _ => {}
+                    }
+                }
                 let Some(mesh) = mesh else { return };
                 if e.unseen || rel.length() > 400_000.0 {
                     return; // (not to be drawn; its light still counts)
@@ -2069,6 +2077,7 @@ impl Engine {
             ents.append(&mut q.ents);
             self.movers.found.append(&mut q.movers);
             lights.append(&mut q.lights);
+            rooms.append(&mut q.rooms);
             for i in q.slow {
                 let e = &list[i];
                 let bi = self.body_or_home(&e.body);
@@ -2174,8 +2183,12 @@ impl Engine {
             }
             _ => vec![],
         };
-        let lights = crate::lights::pick(lights, self.settings.max_lights as usize);
-        self.lights_drawn = lights.len();
+        let (room_heads, room_data, plain) = crate::roomlight::pick(rooms);
+        lights.extend(plain);
+        let most = (self.settings.max_lights as usize).min(renderer::MAX_LIGHTS - room_heads.len() - room_data.len());
+        let lights: Vec<_> = room_heads.iter().copied().chain(crate::lights::pick(lights, most)).collect();
+        self.lights_drawn = lights.len() - room_heads.len();
+        let rooms_lit = room_heads.len();
         // sandstone arches and sea stacks (AUDIT W11): placed rock, drawn with the entities, the near meshes within 700 m
         let mut stack_fx = [[0.0f32; 4]; 2 * crate::renderer::STACK_SLOTS];
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
@@ -2472,6 +2485,8 @@ impl Engine {
             particles,
             lights,
             lights_clustered: self.settings.clustered_lights,
+            rooms_lit,
+            room_data,
             glyphs,
             minimap,
             post: [exposure, s.saturation, 0.35, if srgb { 1.0 } else { 0.0 }],
@@ -5064,6 +5079,9 @@ pub struct FrameOwned {
     pub particles: Vec<renderer::ParticleGpu>,
     pub lights: Vec<renderer::LightGpu>,
     pub lights_clustered: bool,
+    /// the first of `lights` that are headers of rooms, and what they point at (roomlight.rs)
+    pub rooms_lit: usize,
+    pub room_data: Vec<renderer::LightGpu>,
     pub glyphs: Vec<Glyph>,
     pub minimap: Option<(u64, u32, std::sync::Arc<Vec<u32>>, [f32; 4])>,
     pub post: [f32; 4],
@@ -5102,6 +5120,8 @@ impl FrameOwned {
             particles: &self.particles,
             lights: &self.lights,
             lights_clustered: self.lights_clustered,
+            rooms_lit: self.rooms_lit,
+            room_data: &self.room_data,
             glyphs: &self.glyphs,
             minimap: self.minimap.as_ref().map(|(v, n, px, view)| (*v, *n, px.as_slice(), *view)),
             post: self.post,

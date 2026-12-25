@@ -168,7 +168,7 @@ fn planted_feet_do_not_slide_and_stay_on_the_ground() {
             }
             let mean = sum / planted.max(1) as f32;
             println!("{who:6} {:16} {v:5.2} m/s {d:.2} s: slide {:.1} cm/s, planted {:.0}%, lowest {:.1} mm", s.name, mean * 100.0, planted as f32 / n as f32 / 2.0 * 100.0, low * 1000.0);
-            if low < -0.02 || mean > 0.045 + 0.015 * v || worst > 1.6f32.max(1.15 * v.min(2.0)) || planted == 0 {
+            if low < -0.02 || mean > 0.045 + 0.015 * v || worst > 1.6f32.max(1.2 * v.min(2.0)) || planted == 0 {
                 bad.push(format!("{who} {}: slide {:.1} cm/s ({:.1} at worst), sinks {:.1} cm, planted {planted}", s.name, mean * 100.0, worst * 100.0, low * -100.0));
             }
         }

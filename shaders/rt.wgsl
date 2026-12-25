@@ -205,6 +205,9 @@ fn rt_reflect(o_rel: vec3f, d: vec3f, tmax: f32) -> vec4f {
     if (h.y < 0.5) { alb = vec3f(0.07, 0.10, 0.05); } else if (h.y < 1.5) { alb = vec3f(0.13, 0.12, 0.09); }
     let g = gi_ambient(hp + n * 0.05, n);
     var light = mix(sky_ambient(align_to_y(n, up)) * 0.6 * sky_day(up), g.rgb, g.w);
+    // (in a furnished room: by its lamps and windows)
+    let in_room = room_find(hp + n * 0.06, up);
+    if (in_room > 0.0) { light = mix(light, room_light(hp, n, up, G.sun_color.rgb * G.sun_dir.w), in_room); }
     let L = G.sun_dir.xyz;
     let lu = dot(up, L);
     let ndl = select(0.45 * lu, max(dot(n, L), 0.0), face.known || h.y < 1.5);
@@ -441,6 +444,9 @@ fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f {
     }
     let g = gi_ambient(p + n * 0.05, n);
     var light = mix(sky_ambient(align_to_y(n, up)) * 0.6 * sky_day(up), g.rgb, g.w);
+    // (in a furnished room: by its lamps and windows)
+    let in_room = room_find(p + n * 0.06, up);
+    if (in_room > 0.0) { light = mix(light, room_light(p, n, up, G.sun_color.rgb * G.sun_dir.w), in_room); }
     let L = G.sun_dir.xyz;
     let lu = dot(up, L);
     let ndl = select(0.45 * lu, max(dot(n, L), 0.0), solid);

@@ -18,6 +18,7 @@ pub(crate) fn car(kind: &str, coarse: f64) -> Option<(Coach, Piece)> {
         p.add(&q.mirrored("", |m| m));
     }
     p.add(&fitout::cabin(&c, &[]));
+    p.add(&fitout::car_wheel(&c, &[]));
     for x in [-1.0, 1.0] {
         for y in [l.axle_f, l.axle_r] {
             rims::wheel(&mut p, DVec3::new(x * s.track * 0.5, y, s.wheel_r), DVec3::X * x, s.wheel_r, s.wheel_r * 0.70, l.tyre * 0.5, rims::Style::of(kind), coarse * 1.5);

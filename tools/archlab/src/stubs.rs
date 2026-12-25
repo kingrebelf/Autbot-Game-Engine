@@ -33,6 +33,10 @@ pub mod lights {
     pub struct EntityLight { pub color: String, pub brightness: f32, pub range: f32, pub spot: f32, pub direction: [f32; 3], pub offset: [f32; 3], pub flicker: f32, pub on: bool, pub dusk: bool, pub shadows: bool, pub size: f32 }
 }
 pub mod engine {
+    pub fn frame_pool() -> &'static rayon::ThreadPool {
+        static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+        POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().build().unwrap())
+    }
     #[derive(Clone, Debug, Default)]
     pub struct StampDef { pub road_end: Option<[f32; 3]>, pub x: f32, pub z: f32, pub radius: f32, pub height: f32, pub kind: f32, pub falloff: f32, pub body: String }
 }

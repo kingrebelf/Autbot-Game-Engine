@@ -9,11 +9,11 @@ use super::roads::Road;
 use super::settlement::SettlementPlan;
 use glam::Vec2;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Clash {
-    /// `building_on_road`, `parking_on_road`, `kerb_across_lanes`, `doubled_road` or `buildings_overlap`
+    /// `building_on_road`, `parking_on_road`, `kerb_across_lanes`, `doubled_road`, `step_between_roads` or `buildings_overlap`
     pub kind: &'static str,
     pub pos: [f32; 2],
     /// metres of kerb or road concerned (0 for buildings)
@@ -75,6 +75,20 @@ impl Index {
         out.dedup();
         out
     }
+}
+
+/// The roads near `p`: how far off, the end point of their nearest piece, and whether `p` lies past the end of the
+/// road, on from it, not beside it.
+fn nearest(lines: &[Line], index: &Index, p: Vec2) -> BTreeMap<usize, (f32, usize, bool)> {
+    let mut out: BTreeMap<usize, (f32, usize, bool)> = BTreeMap::new();
+    for &(j, m) in index.at(p) {
+        let o = &lines[j].pts;
+        let (d, t) = geom::dist_point_seg(p, o[m - 1], o[m]);
+        if out.get(&j).is_none_or(|b| d < b.0) {
+            out.insert(j, (d, m, t <= 0.0 && m == 1 || t >= 1.0 && m + 1 == o.len()));
+        }
+    }
+    out
 }
 
 /// The clashes among finished plans (name, plan), each reported once. How the ways of one highway network join is the
@@ -161,31 +175,20 @@ pub fn find(plans: &[(&str, &SettlementPlan)]) -> Vec<Clash> {
                     continue;
                 }
                 let q = p + out * side * (half - 0.3);
-                let mut seen = vec![];
-                for &(j, m) in index.at(q) {
+                for (j, (d, m, past)) in nearest(&lines, &index, q) {
                     let o = &lines[j];
                     // inside the lanes of the other, not just on its pavement
                     let lanes = o.road.width_m * 0.5 - o.road.drawn_sidewalk() - 0.6;
-                    let (d, t) = geom::dist_point_seg(q, o.pts[m - 1], o.pts[m]);
-                    let inside = d < lanes && (t > 0.0 || m > 1) && (t < 1.0 || m + 1 < o.pts.len());
-                    if apart(j) && !seen.contains(&j) && inside && level(j, m) {
-                        seen.push(j);
+                    if apart(j) && !past && d < lanes && level(j, m) {
                         kerb.entry(j).or_insert((0.0, q)).0 += 1.0;
                     }
                 }
             }
             // another road under this one, going the same way
-            let mut seen = vec![];
-            for &(j, m) in index.at(p) {
+            for (j, (d, m, past)) in nearest(&lines, &index, p) {
                 let o = &lines[j];
-                // (beside it, not on from its end)
-                let (d, t) = geom::dist_point_seg(p, o.pts[m - 1], o.pts[m]);
-                if t <= 0.0 && m == 1 || t >= 1.0 && m + 1 == o.pts.len() {
-                    continue;
-                }
                 let same = (o.pts[m] - o.pts[m - 1]).normalize_or_zero().dot(dir).abs() > 0.94;
-                if j < k && apart(j) && !seen.contains(&j) && same && d < (o.road.width_m + r.width_m) * 0.5 - 1.0 && level(j, m) {
-                    seen.push(j);
+                if j < k && apart(j) && !past && same && d < (o.road.width_m + r.width_m) * 0.5 - 1.0 && level(j, m) {
                     along.entry(j).or_insert((0.0, p)).0 += 1.0;
                 }
             }
@@ -199,6 +202,29 @@ pub fn find(plans: &[(&str, &SettlementPlan)]) -> Vec<Clash> {
             // (roads that go on into each other share a little at the joint)
             if m >= 4.0 * LEAST_M {
                 out.push(Clash { kind: "doubled_road", pos: q.into(), length_m: m, what: format!("{} runs along on {}", name(l), name(&lines[j])), plans: [l.plan.into(), lines[j].plan.into()] });
+            }
+        }
+    }
+    // ---- roads that meet in plan but not in height: a wall across the way
+    for (k, l) in lines.iter().enumerate() {
+        let n = l.pts.len();
+        for i in [0, n - 1] {
+            if separated(l.road, l.s[i]) {
+                continue;
+            }
+            let (p, y) = (l.pts[i], l.road.points[i][1]);
+            let step = nearest(&lines, &index, p).into_iter().filter(|&(j, (d, m, _))| j != k && d < 0.5 && !separated(lines[j].road, lines[j].s[m])).map(|(j, (_, m, _))| {
+                let o = &lines[j];
+                let t = geom::dist_point_seg(p, o.pts[m - 1], o.pts[m]).1.clamp(0.0, 1.0);
+                (o.road.points[m - 1][1] * (1.0 - t) + o.road.points[m][1] * t - y, j)
+            });
+            // (it is enough to come level with one of them: another may pass over or under)
+            if let Some((dy, j)) = step.min_by(|a, b| a.0.abs().total_cmp(&b.0.abs())).filter(|s| s.0.abs() > 1.0) {
+                // two ends that meet are one fault
+                let both = [0, lines[j].pts.len() - 1].iter().any(|&e| lines[j].pts[e].distance(p) < 0.5);
+                if !both || k < j {
+                    out.push(Clash { kind: "step_between_roads", pos: p.into(), length_m: dy.abs(), what: format!("{} and {} meet {:.1} m apart in height", name(l), name(&lines[j]), dy.abs()), plans: [l.plan.into(), lines[j].plan.into()] });
+                }
             }
         }
     }

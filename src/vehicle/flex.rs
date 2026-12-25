@@ -103,6 +103,36 @@ pub struct Rig {
     last_angle: f32,
 }
 
+impl Rig {
+    /// The `prop` of a rig that the car itself makes, with no row in `VehicleDef::props`.
+    pub const OWN: usize = usize::MAX;
+
+    /// A built-in car's steering wheel about its middle and axis (towards the driver): the rig, and the points `pos`
+    /// with the normals `nor` all hung on one frame of three nodes.
+    pub fn steering(rest: &[DVec3], on: &[u32], pos: &[DVec3], nor: &[DVec3], (middle, axis): (DVec3, DVec3)) -> Option<(Vec<Bind>, Rig)> {
+        let n = bind(rest, on, middle, axis)?.n;
+        let p0 = rest[n[0] as usize];
+        let m = frame(p0, rest[n[1] as usize], rest[n[2] as usize]);
+        if m.determinant().abs() < 1e-14 {
+            return None;
+        }
+        let inv = m.inverse();
+        let binds = pos.iter().zip(nor).map(|(p, v)| Bind { n, c: (inv * (*p - p0)).as_vec3().to_array(), nc: (inv * *v).as_vec3().to_array() }).collect();
+        let rig = Rig {
+            prop: Rig::OWN,
+            func: "steering".into(),
+            pivot: middle.as_vec3(),
+            axis: axis.as_vec3(),
+            m_rest: m.as_mat3(),
+            inv_rest: inv.as_mat3(),
+            p0_rest: p0.as_vec3(),
+            angle: 0.0,
+            last_angle: 0.0,
+        };
+        Some((binds, rig))
+    }
+}
+
 /// Paint finish per slot (tuning.rs `PaintSlot`): metallic, roughness, clear coat, all 0..1.
 #[derive(Clone, Copy, Debug)]
 pub struct Finish {

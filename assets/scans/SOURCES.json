@@ -170,5 +170,97 @@
    "metres": 1.2,
    "note": "bleached to a birch's white, with scars from bark_oak: tools/scans/plants.py birch()"
   }
+ },
+ "walls": {
+  "bricks": {
+   "site": "Poly Haven",
+   "id": "red_brick",
+   "page": "https://polyhaven.com/a/red_brick",
+   "licence": "CC0 1.0",
+   "metres": 0.9,
+   "note": "single bricks cut out of three walls: tools/scans/walls.py",
+   "also": [
+    {
+     "site": "Poly Haven",
+     "id": "brick_wall_02",
+     "page": "https://polyhaven.com/a/brick_wall_02",
+     "licence": "CC0 1.0"
+    },
+    {
+     "site": "Poly Haven",
+     "id": "medieval_red_brick",
+     "page": "https://polyhaven.com/a/medieval_red_brick",
+     "licence": "CC0 1.0"
+    }
+   ]
+  },
+  "thatch": {
+   "site": "Poly Haven",
+   "id": "reed_roof_04",
+   "page": "https://polyhaven.com/a/reed_roof_04",
+   "licence": "CC0 1.0",
+   "metres": 2.0,
+   "note": "without the ridge: tools/scans/walls.py"
+  },
+  "rubble": {
+   "site": "Poly Haven",
+   "id": "old_stone_wall",
+   "page": "https://polyhaven.com/a/old_stone_wall",
+   "licence": "CC0 1.0",
+   "metres": 2.0,
+   "px": 1024,
+   "flatten": 0.8,
+   "saturation": 0.7
+  },
+  "slabs": {
+   "site": "Poly Haven",
+   "id": "castle_wall_slates",
+   "page": "https://polyhaven.com/a/castle_wall_slates",
+   "licence": "CC0 1.0",
+   "metres": 2.5,
+   "px": 1024,
+   "flatten": 0.8,
+   "saturation": 0.7
+  },
+  "ledges": {
+   "site": "Poly Haven",
+   "id": "rustic_stone_wall_02",
+   "page": "https://polyhaven.com/a/rustic_stone_wall_02",
+   "licence": "CC0 1.0",
+   "metres": 1.5,
+   "px": 1024,
+   "flatten": 0.8,
+   "saturation": 0.7
+  },
+  "plaster": {
+   "site": "Poly Haven",
+   "id": "painted_plaster_wall",
+   "page": "https://polyhaven.com/a/painted_plaster_wall",
+   "licence": "CC0 1.0",
+   "metres": 2.0,
+   "px": 1024,
+   "flatten": 0.8,
+   "saturation": 0.6
+  },
+  "concrete": {
+   "site": "ambientCG",
+   "id": "Concrete046",
+   "page": "https://ambientcg.com/a/Concrete046",
+   "licence": "CC0 1.0",
+   "metres": 2.4,
+   "px": 1024,
+   "flatten": 0.8,
+   "saturation": 0.5
+  },
+  "wood": {
+   "site": "Poly Haven",
+   "id": "rough_wood",
+   "page": "https://polyhaven.com/a/rough_wood",
+   "licence": "CC0 1.0",
+   "metres": 0.5,
+   "px": 1024,
+   "flatten": 0.8,
+   "saturation": 0.7
+  }
  }
 }

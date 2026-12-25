@@ -27,6 +27,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   hips. They used to stand and walk crouched like wrestlers.
 - The player's body takes steps of the right length from the first one, also at a slow walk.
 
+### Clothes cut for people, and for their time
+- Clothes are cut and hung piece by piece: folds where cloth is pressed or pulled, seams, hems, buttons, collars that lie
+  on the neck, belts, ties, scarves, bags and hats, in cotton, wool, denim, knit, leather and more, with threads that
+  show up close.
+- `year`, `region` and `cold` in a profile dress a person for their time and place: tunics and cloaks, gowns and frock
+  coats, suits and hats of the 1920s, kimonos, jeans of the 1980s. People in old towns wear them.
+- Everyday clothes have everyday colours: mostly black, white, grey, navy and denim.
+
+### Rain on cars, glass and walls
+- Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
+- Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
+- Cars on wet roads throw up a wisp at the tyres in town and a plume at motorway speed.
+
 ### Rain and snow fall in the world
 - Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
   move, lean with the gusts, rush at you in a moving car, and pass behind whatever stands nearer.
@@ -81,6 +94,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Woods seen from the air are heaps of boughs with dark clefts between them. Far crowns used to be smooth pads.
 - `census` also says where the nearest animal of each kind stands.
 
+### Rooms lit by all their lamps and windows
+- Every lamp in a room gives light, not one spot on the ceiling for all of them. Daylight comes in through the windows and
+  fades into the room, light bounces off floor and walls, corners and the floor under furniture are darker, and polished
+  floors mirror windows and lamps. Street lamps no longer shine through walls into rooms.
+
 ### Streets closer to what one sees in a city
 - Cars wear the colours cars have: four in five are white, black, grey or silver, the rest mostly dark blue and red, and
   most vans are white. One in eleven is a van, where it was one in five.
@@ -88,7 +106,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - People who stand still no longer hover over a pavement or sink into it when the street under them is drawn after they
   came, and nobody holds an arm out at nothing any more when they do odd jobs in front of a house.
 
+### Meadows and crowns a step closer
+- Wild grass grows in glades again. None did within 75 m of the place where the start world begins, only a green lawn.
+- Blades of grass close by are half as wide, bend smoothly, and have a keel, ribs, brown flecks and withered tips.
+- Crowns of broadleaf trees are made of tufts of leaves with sky between them. From twenty metres on they used to be
+  stacks of flat ovals.
+
 ### Crowds and traffic cost less
+- About a second after a city had loaded, one frame took 70 to 100 ms: the memory that loading had used went back to the
+  system all at once, while the frame waited. A thread of its own does that now.
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
   more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
   looked at a few people at a time, and the clothes of someone new are prepared before they come into view. The streets
@@ -100,6 +126,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The clothes of people out of view move every 4th frame and those of people some way off every 2nd; up close nothing changes.
 - A car that comes near takes half the time to make, and the memory for a crowd's bodies is set aside when people move in
   instead of growing in the middle of a walk.
+- When a city's pavements are renewed, its people hear of it a share at a time instead of all in one frame.
 - Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
   another scene is loaded.
 
@@ -107,6 +134,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The built-in cars (saloon, hatchback, van, small bus) have new bodies: pressed panels with shut lines, cut-out windows
   with seals, lamps with reflectors behind clear covers, grilles, mirrors, wipers, handles, number plates that differ, a
   cabin you see through the glass, alloy wheels with brake discs, tyres with tread and raised lettering.
+- Three more kinds drive in traffic: an estate with roof rails and an SUV with black plastic round its arches (`config:
+  "estate"`, `"suv"`), and a crew-cab pickup with an open bed (`"pickup"`). The mix of kinds is that of a western town.
+- Streets have cars of their year. Up to about 1940 upright saloons with a chromed radiator, bonnet louvres, wings of
+  their own, running boards, wire wheels and a spare on the tail (`"vintage"`); then round lamps, chromed bumpers and
+  hubcaps, a bonnet between its wings and the colours of the 1950s and 60s (`"classic"`), the last of them until 1990.
+- Old streets have delivery vans of their own (`"delivery"`): the chassis and front of the 1930 saloon, a square body with
+  two doors at the back and the spare wheel in the wing, in the colours shops had.
+- Streets of before about 1980 have the bus of their time (`"omnibus"`): a round roof in cream, small panes in painted
+  pillars, a windscreen in two halves, round lamps, a destination blind of cloth, brown leather seats.
+- The town bus has a flat front with a big windscreen and a lit destination sign, glass nearly all round, two folding
+  doors on the kerb side, a low floor, seats, poles and a driver's place. People board at its front door.
+- The steering wheel turns with the front wheels, clockwise to the right, in every built-in car and bus.
+- The van has flush sides, sliding doors on a rail, rear doors with panes, rub strips and unpainted bumpers.
 - Car paint is layered (colour, metal flakes, clear coat), with road dirt on the sills. Traffic has the colours real
   traffic has: mostly white, black, grey and silver.
 - Dents are smooth, crushed metal folds, its paint cracks down to primer and steel. Side windows burst into crumbs that
@@ -158,6 +198,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   instead of patches with hard outlines.
 - A low sun paints what it reaches gold again, shade at noon is a neutral grey instead of navy, and the noon sky is a clearer blue.
 - Night streets are exposed brighter, lamps have no dark ring round them, and their posts no longer shine.
+- Over a city at night the clouds are lit from below in dull orange, lit windows are mirrored in rippled water, and the
+  streets between the lamps are readable.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
@@ -178,6 +220,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rock faces no longer smear into streaks close up. Snow frays at its edges, lies on ledges and slides off steep walls.
 - Beaches have a dark wet strip along the water.
 - Lava fields are black basalt on every kind of rock.
+- Rivers lie in their own gravel and stones instead of ending in a sharp cut, more and larger ones in the uplands.
+- Sand covers what lies under it: no more dark specks of turf between the ripples of a dune.
 - Ploughed and sown fields have real soil with clods and furrows; pastures are the grass of the land, with blades.
 
 ### Building fronts that look real up close
@@ -492,6 +536,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
   runs up to them. They were a plain block across the road.
 - A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
+- Parking garages are modelled: open decks and ramps with parked cars, brick, concrete, blade or sheet metal screens, gates
+  with barriers and a ticket machine, glazed stair towers, lit signs. They were a plain white block, and so were air-taxi
+  ports, the airport buildings of a small town, stepwells and fountain houses; rail yards had plain bars for tracks and a
+  box for a signal box. A test draws every type of building and whole cities and fails on any plain block.
+- A crossing close to where one street goes on into the next opens the kerbs of both, ports, airports and factories keep off
+  country roads and highways, and the road check no longer reports two roads that merely go on from each other.
+- The road to an airport, port or industrial estate arrives level with its gate, on a bank or in a cutting. It followed the
+  land and could end 11 m below the levelled site, so nobody could drive in. `clashes` reports such a step
+  (`step_between_roads`). These roads are also part of the city's lane network now, so traffic finds its way there. Garages have a paved drive to their gates and stairs behind the glass of their tower.
 - Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
   stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
@@ -2480,6 +2533,24 @@ in `Cargo.toml` is still 0.1.0.
 
 See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultra` or `extreme` tree distances;
 `set_settings` refuses the `extreme` preset; `emit` loses object maps; `remove_body` leaves entities behind.
+
+### Fields that stand
+- The fields of towns and villages bear plants instead of a painted sheet: ripe grain with ears, young grain, vegetables
+  and rice in their rows, stubble, and pasture grazed short. They sway in the wind and reach to the far end of the field.
+- The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
+- Winter snow lies in the clearings of a wood and not on the ferns under its trees. It used to be the other way round.
+
+### Glass that is glass
+- Balconies with glass fronts are see-through under a steel handrail; they used to be solid teal panels.
+- Windows of flats, offices and towers differ more: blinds at many heights (whole stretches of an office floor alike),
+  nets one sees through, a few flats' windows tilted open. Rooms by day are lit in neutral light, not blue.
+- Stone and brick towers have duller, uneven tones that lighten towards the top, instead of one pure colour.
+
+### Walls from photographs
+- Brick walls are laid from photographs of 64 real bricks: clean ones in new walls, reclaimed and hand-made ones in old
+  walls. Rubble walls are photographed walls of field stones, castle slabs or thin ledges, one kind per house.
+- Plaster, concrete, old timber and reed roofs have photographed surfaces too. All photos are public domain (CC0), with
+  their sources in `assets/scans/SOURCES.json`.
 
 ## 0.1.0
 
