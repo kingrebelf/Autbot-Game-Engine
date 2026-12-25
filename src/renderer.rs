@@ -3182,6 +3182,7 @@ impl Renderer {
                 let stop = self.warm_stop.clone();
                 let pc = self.pipe_cache.clone();
                 let made = std::thread::Builder::new().name("pipelines".into()).spawn(move || {
+                    crate::robust::step_back();
                     for m in &later {
                         if stop.load(std::sync::atomic::Ordering::Relaxed) {
                             break;

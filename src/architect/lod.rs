@@ -112,14 +112,13 @@ struct Block {
 }
 
 struct Interior {
+    /// Its entities. They are drawn only while the shell is not: the modelled building is not a plain box, and its
+    /// rooms would show where it is smaller than its footprint. The light of the lamps falls out of the windows.
     ids: Vec<u32>,
     /// The storey the furnished ones are centred on (None: every storey is furnished).
     level: Option<u32>,
     /// Rooms being worked out on another thread, or being put into the world a few at a time.
     job: Option<Job>,
-    /// what of it is drawn only while the shell is not (all but the lamps, whose light falls out of the windows): the
-    /// modelled building is not a plain box, and its rooms would show where it is smaller than its footprint
-    rooms: Vec<u32>,
     shell: Option<u32>,
     /// the shell lets the player through (its door is near)
     shell_open: bool,
@@ -135,8 +134,6 @@ struct Job {
     drawn: Option<agent::Drawn>,
     /// Entities of it that are in the world already.
     ids: Vec<u32>,
-    /// Those of them that are not lamps.
-    rooms: Vec<u32>,
 }
 
 /// Entities and meshes put into the world per frame while an interior arrives, so that walking up to a hospital does
@@ -162,20 +159,19 @@ fn deliver(e: &mut Engine, st: &mut State, now: impl Fn(&(String, usize)) -> boo
         }
         let Some(d) = job.drawn.as_mut() else { continue };
         // (with a shell round them the rooms stay out of sight until all of them are there and the player is in the doorway)
-        let done = d.put(e, &mut job.ids, &mut job.rooms, it.shell.is_some(), if all { (usize::MAX, usize::MAX) } else { (ENTITIES_A_FRAME, MESHES_A_FRAME) });
+        let done = d.put(e, &mut job.ids, it.shell.is_some(), if all { (usize::MAX, usize::MAX) } else { (ENTITIES_A_FRAME, MESHES_A_FRAME) });
         if done {
             // the new rooms stand: the ones they replace go
             gone.extend(std::mem::replace(&mut it.ids, std::mem::take(&mut job.ids)));
-            it.rooms = std::mem::take(&mut job.rooms);
             if it.shell_hidden {
-                shown.extend(it.rooms.iter().copied());
+                shown.extend(it.ids.iter().copied());
             }
             it.level = job.level;
             it.job = None;
         }
     }
     if !shown.is_empty() {
-        e.scripts.ctx.borrow_mut().entities.iter_mut().filter(|x| shown.contains(&x.id)).for_each(|x| x.hidden = false);
+        e.scripts.ctx.borrow_mut().entities.iter_mut().filter(|x| shown.contains(&x.id)).for_each(|x| agent::show_room(x, true));
     }
     if !gone.is_empty() {
         remove(e, &gone);
@@ -686,17 +682,17 @@ fn update(e: &mut Engine) {
         if let Some(it) = st.interiors.get_mut(k) {
             // up or down the stairs: furnish round the storey the player is on now
             if it.level != level && it.job.is_none() && !it.ids.is_empty() {
-                it.job = agent::draw_interior(e, &k.0, site, level).ok().map(|rx| Job { level, rx, drawn: None, ids: vec![], rooms: vec![] });
+                it.job = agent::draw_interior(e, &k.0, site, level).ok().map(|rx| Job { level, rx, drawn: None, ids: vec![] });
             }
             continue;
         }
         if st.interiors.len() >= s.max_interiors {
             continue;
         }
-        let job = agent::draw_interior(e, &k.0, site, level).ok().map(|rx| Job { level, rx, drawn: None, ids: vec![], rooms: vec![] });
+        let job = agent::draw_interior(e, &k.0, site, level).ok().map(|rx| Job { level, rx, drawn: None, ids: vec![] });
         let shell = st.shells.get(k).copied();
         let col = shell.and_then(|sh| e.scripts.ctx.borrow().entities.iter().find(|x| x.id == sh).map(|x| x.collider)).unwrap_or(false);
-        st.interiors.insert(k.clone(), Interior { ids: vec![], rooms: vec![], level, job, shell, shell_open: false, shell_hidden: false, shell_collider: col });
+        st.interiors.insert(k.clone(), Interior { ids: vec![], level, job, shell, shell_open: false, shell_hidden: false, shell_collider: col });
     }
     // at the door already (set down there, or a very quick walker): the rooms cannot wait
     let at_door = |k: &(String, usize)| sites.get(k).is_some_and(|b| b.obb.grow(0.5).contains(me) || reach(b, me) <= s.enter_m);
@@ -706,6 +702,7 @@ fn update(e: &mut Engine) {
     }
     // shells open when the player is at the door or inside
     let mut open_now = 0;
+    let mut rooms: HashMap<u32, bool> = HashMap::new();
     let mut collider_off: Vec<u32> = vec![];
     let mut collider_on: Vec<u32> = vec![];
     // someone in a terminal looks along its piers, and out of a pier into the terminal: their shells must not stand in
@@ -723,7 +720,7 @@ fn update(e: &mut Engine) {
             if hidden != it.shell_hidden {
                 it.shell_hidden = hidden;
                 hide.insert(sh, hidden);
-                hide.extend(it.rooms.iter().map(|id| (*id, !hidden)));
+                rooms.extend(it.ids.iter().map(|id| (*id, hidden)));
             }
             if inside != it.shell_open {
                 it.shell_open = inside;
@@ -734,11 +731,14 @@ fn update(e: &mut Engine) {
         }
         open_now += it.shell_open as u32;
     }
-    if !hide.is_empty() || !collider_off.is_empty() || !collider_on.is_empty() {
+    if !hide.is_empty() || !rooms.is_empty() || !collider_off.is_empty() || !collider_on.is_empty() {
         let mut c = e.scripts.ctx.borrow_mut();
         for x in c.entities.iter_mut() {
             if let Some(h) = hide.get(&x.id) {
                 x.hidden = *h;
+            }
+            if let Some(shown) = rooms.get(&x.id) {
+                agent::show_room(x, *shown);
             }
             if collider_off.contains(&x.id) {
                 x.collider = false;
