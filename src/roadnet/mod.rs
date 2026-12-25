@@ -604,6 +604,10 @@ impl RoadNetwork {
     /// when that was all. For a copy that nobody has to wait for (`tools::copy_in_steps`).
     pub(crate) fn copy_part(&self, to: &mut RoadNetwork, from: usize, n: usize) -> bool {
         let part = |len: usize| from.min(len)..(from + n).min(len);
+        if from == 0 {
+            to.roads.reserve(self.roads.len());
+            to.junctions.reserve(self.junctions.len());
+        }
         to.roads.extend_from_slice(&self.roads[part(self.roads.len())]);
         to.junctions.extend_from_slice(&self.junctions[part(self.junctions.len())]);
         if from + n < self.roads.len().max(self.junctions.len()) {

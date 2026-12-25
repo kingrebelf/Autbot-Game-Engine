@@ -209,7 +209,7 @@ fn foot_planting_agrees_with_the_clips() {
 
 #[test]
 fn every_clip_is_there_finite_and_closes() {
-    const CONTRACT: &str = "idle idle_fold_arms idle_talk idle_phone idle_rail idle_no yes walk walk_formal walk_carry run sprint crouch_idle crouch_walk jump fall land swim swim_idle \
+    const CONTRACT: &str = "idle idle_hip idle_clasp idle_back idle_fold_arms idle_talk idle_phone idle_rail idle_no yes walk walk_formal walk_carry run sprint crouch_idle crouch_walk jump fall land swim swim_idle \
         sit_enter sit_idle sit_talk sit_exit drive interact pickup consume fix_kneel dance death hit_chest hit_head knockback get_up roll climb_up push punch_jab punch_cross \
         aim pistol_idle pistol_shoot pistol_reload throw walk_back walk_left walk_right run_back run_left run_right turn_left turn_right walk_slow walk_fast jog";
     for (who, m) in people() {

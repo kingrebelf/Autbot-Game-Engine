@@ -734,7 +734,9 @@ impl<'a> Bed<'a> {
     }
 
     fn side(&self, i: usize) -> Vec2 {
-        let tan = (self.xz[(i + 1).min(self.xz.len() - 1)] - self.xz[i.saturating_sub(1)]).normalize_or(Vec2::X);
+        let last = self.xz.len() - 1;
+        let through = if i == 0 { self.road.through[0] } else if i == last { self.road.through[1] } else { None };
+        let tan = through.map_or_else(|| (self.xz[(i + 1).min(last)] - self.xz[i.saturating_sub(1)]).normalize_or(Vec2::X), Vec2::from);
         Vec2::new(-tan.y, tan.x)
     }
 
@@ -943,6 +945,43 @@ pub fn road_edits(roads: &[super::roads::Road], body: &str, ground: &dyn Ground)
         }
     }
     edits
+}
+
+/// Two roads that go on from each other in a bend share their last cross-section: no wedge stays open between them. The
+/// kerbs run on, within a plan and between two.
+#[test]
+fn a_road_that_goes_on_as_another_leaves_no_gap() {
+    use super::{grading, roads::Router, rules::RuleSet, terrain::Flat};
+    let g = Flat { h: 60.0, water: 0.0 };
+    let rs = RuleSet::default();
+    let router = Router { g: &g, rs: &rs, seed: 1 };
+    for deg in [1.0f32, 8.0, 24.0] {
+        let turn = Vec2::from_angle(deg.to_radians());
+        for (two_plans, back) in [(false, false), (true, false), (true, true)] {
+            let mut a = router.build_line(0, "street", &[Vec2::new(-80.0, 0.0), Vec2::ZERO], "test").unwrap();
+            let line = if back { [turn * 80.0, Vec2::ZERO] } else { [Vec2::ZERO, turn * 80.0] };
+            let mut b = router.build_line(1, "street", &line, "test").unwrap();
+            if two_plans {
+                assert_eq!(grading::seams(&mut [&mut a, &mut b], &[0, 1]), [true, true]);
+                assert_eq!(grading::seams(&mut [&mut a, &mut b], &[0, 1]), [false, false], "once is enough");
+            } else {
+                grading::join(&mut [&mut a, &mut b]);
+            }
+            assert!(a.mouths.is_empty() && b.mouths.is_empty(), "{deg}: no corner, no opening");
+            let offs = super::kit::road_offsets(a.width_m, a.drawn_sidewalk());
+            let row = |r: &super::roads::Road, end: bool| {
+                let bd = Bed::new(r);
+                road_row(&bd, if end { bd.dist[bd.dist.len() - 1] } else { 0.0 }, &offs, &|_, _| 59.0)
+            };
+            let (ends, mut starts) = (row(&a, true), row(&b, back));
+            if back {
+                starts.reverse();
+            }
+            for (p, q) in ends.iter().zip(&starts) {
+                assert!(p.distance(*q) < 0.02, "{deg} {two_plans} {back}: {p} and {q}");
+            }
+        }
+    }
 }
 
 #[test]

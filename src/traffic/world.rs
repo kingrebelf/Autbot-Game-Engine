@@ -882,8 +882,7 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
     };
     const PART: usize = 128;
     let all = |net: Option<&RoadNetwork>| -> Vec<_> {
-        use rayon::prelude::*;
-        crate::engine::frame_pool().install(|| sim.cars.par_chunks(PART).enumerate().map(|(i, cars)| some(net, cars, i * PART)).collect())
+        crate::together::chunks(&sim.cars, PART, |i, cars| some(net, cars, i * PART))
     };
     let parts = crate::roadnet::tools::with_network(e, |net| all(Some(net))).unwrap_or_else(|| all(None));
     let (mut cars, mut asks) = (vec![], vec![]);
@@ -899,13 +898,12 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
         let ys: Vec<Option<f32>> = if late {
             vec![None; part.len()]
         } else {
-            use rayon::prelude::*;
             let height = |&(ci, p, _): &(usize, Vec2, Vec2)| {
                 let c = &m.sim.cars[ci];
                 let cell = cell_of(c, p);
                 crate::vehicle::decks::from_height(c.y as f64 + 1.0, || ground(cell.0 as f64 * FAR_CELL as f64, cell.1 as f64 * FAR_CELL as f64) as f32)
             };
-            crate::engine::frame_pool().install(|| part.par_iter().map(|a| Some(height(a))).collect())
+            crate::together::chunks(part, 2, |_, l| l.iter().map(|a| Some(height(a))).collect::<Vec<_>>()).into_iter().flatten().collect()
         };
         for (&(ci, p, heading), y) in part.iter().zip(ys) {
             let c = &m.sim.cars[ci];

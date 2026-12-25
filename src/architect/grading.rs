@@ -141,9 +141,74 @@ impl Line {
     }
 }
 
+/// An end of a road: whose, and whether it is the last point.
+type End = (usize, bool);
+
+/// The point of a road's end and which way the road leaves by it.
+fn tip(l: &Line, last: bool) -> (Vec2, Vec2) {
+    let n = l.pts.len();
+    let (p, q) = if last { (l.pts[n - 1], l.pts[n - 2]) } else { (l.pts[0], l.pts[1]) };
+    (p, (p - q).normalize_or_zero())
+}
+
+/// The ends that go on from each other: by twos, the straightest first. A bend of up to 60 degrees where only two
+/// meet, up to 20 where others join them.
+fn pairs(lines: &[Line]) -> HashMap<End, End> {
+    let mut spots: HashMap<glam::IVec2, Vec<End>> = HashMap::new();
+    for (k, l) in lines.iter().enumerate().filter(|(_, l)| l.pts.len() > 1) {
+        for last in [false, true] {
+            spots.entry(tip(l, last).0.floor().as_ivec2()).or_default().push((k, last));
+        }
+    }
+    let mut found: Vec<(f32, End, End, usize)> = vec![];
+    for (k, l) in lines.iter().enumerate().filter(|(_, l)| l.pts.len() > 1) {
+        for last in [false, true] {
+            let (p, dir) = tip(l, last);
+            let (lo, hi) = ((p - 0.1).floor().as_ivec2(), (p + 0.1).floor().as_ivec2());
+            let mut here = vec![];
+            for x in lo.x..=hi.x {
+                for y in lo.y..=hi.y {
+                    here.extend(spots.get(&glam::IVec2::new(x, y)).into_iter().flatten().copied().filter(|&e| e != (k, last) && tip(&lines[e.0], e.1).0.distance(p) <= 0.1));
+                }
+            }
+            let n = here.len();
+            found.extend(here.into_iter().filter(|&e| e > (k, last)).map(|e| (dir.dot(tip(&lines[e.0], e.1).1), (k, last), e, n)));
+        }
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+    let mut out = HashMap::new();
+    for (dot, a, b, n) in found {
+        if dot < if n == 1 { -0.5 } else { -0.94 } && !out.contains_key(&a) && !out.contains_key(&b) {
+            out.insert(a, b);
+            out.insert(b, a);
+        }
+    }
+    out
+}
+
+/// Let the ends that go on from each other end square to one direction, halfway between theirs; one that `fixed` holds
+/// keeps its own and the other follows it. True for the roads that have changed.
+fn run_through(roads: &mut [&mut Road], lines: &[Line], pairs: &HashMap<End, End>, fixed: impl Fn(usize) -> bool) -> Vec<bool> {
+    let mut changed = vec![false; roads.len()];
+    for (&(k, last), &(o, end)) in pairs {
+        if fixed(k) {
+            continue;
+        }
+        let (out, back) = (tip(&lines[k], last).1, tip(&lines[o], end).1);
+        let on = if fixed(o) { -back } else { (out - back).normalize_or(out) };
+        let through = if last { on } else { -on };
+        let old = &mut roads[k].through[usize::from(last)];
+        if old.is_none_or(|t| Vec2::from(t).distance(through) > 1e-3) {
+            *old = Some(through.into());
+            changed[k] = true;
+        }
+    }
+    changed
+}
+
 // Crossings, T mouths and end-to-end joins. Index short segments by midpoint
 // so the work depends on the streets nearby, even in a multi-district city.
-fn crossings(roads: &[&mut Road], lines: &mut [Line]) -> Vec<(usize, usize)> {
+fn crossings(roads: &[&mut Road], lines: &mut [Line], pairs: &HashMap<End, End>) -> Vec<(usize, usize)> {
     let mut cells: HashMap<(i32, i32), Vec<(usize, usize)>> = HashMap::new();
     let mut links = vec![];
     let cell = roads.iter().map(|r| r.width_m * 0.5).fold(8.0, f32::max) + 5.0;
@@ -190,8 +255,16 @@ fn crossings(roads: &[&mut Road], lines: &mut [Line]) -> Vec<(usize, usize)> {
                             && !contacts.iter().any(|&(id, x, y)| id == o && (x - s).abs() < 0.2 && (y - os).abs() < 0.2)
                         {
                             contacts.push((o, s, os));
-                            l.meet(s, roads[k], other, os, roads[o]);
-                            other.meet(os, roads[o], l, s, roads[k]);
+                            // (a road that goes on as another of its width, bending by 25 degrees at most, has no corner there: its
+                            // kerbs run on)
+                            let end = |s: f32, all: &[f32]| if s < 0.2 { Some(false) } else { (s > all[all.len() - 1] - 0.2).then_some(true) };
+                            let on = end(s, &l.s).zip(end(os, &other.s)).is_some_and(|(a, b)| {
+                                pairs.get(&(k, a)) == Some(&(o, b)) && (hw - ow).abs() < 0.3 && tip(l, a).1.dot(tip(other, b).1) < -0.9
+                            });
+                            if !on {
+                                l.meet(s, roads[k], other, os, roads[o]);
+                                other.meet(os, roads[o], l, s, roads[k]);
+                            }
                         }
                         l.mark(s, ow + 2.0);
                         other.mark(os, hw + 2.0);
@@ -216,12 +289,6 @@ fn carry(roads: &[&mut Road], lines: &mut [Line]) {
             ends.entry(key(if last { l.pts[l.pts.len() - 1] } else { l.pts[0] })).or_default().push((k, last));
         }
     }
-    // where a road stops and which way it was going there
-    let tip = |l: &Line, last: bool| {
-        let n = l.pts.len();
-        let (p, q) = if last { (l.pts[n - 1], l.pts[n - 2]) } else { (l.pts[0], l.pts[1]) };
-        (p, (p - q).normalize_or_zero())
-    };
     let mut more: Vec<(usize, Mouth)> = vec![];
     for (k, l) in lines.iter().enumerate() {
         let len = l.s[l.s.len() - 1];
@@ -377,8 +444,23 @@ pub(super) fn seams(roads: &mut [&mut Road], plan: &[usize]) -> Vec<bool> {
             Line { offset: at - pts.len(), s: stations(&pts), distance: vec![f32::INFINITY; pts.len()], mouths: vec![], pts }
         })
         .collect();
-    let links = crossings(roads, &mut lines);
+    let pairs = pairs(&lines);
+    let links = crossings(roads, &mut lines, &pairs);
     let mut changed = level_ends(roads, plan, &links);
+    let fixed = |k: usize| plan[k] == usize::MAX;
+    run_through(roads, &lines, &pairs, fixed).into_iter().zip(&mut changed).for_each(|(now, c)| *c |= now);
+    // ends that have come to another plan's lie as flat as that one does
+    for (&(k, last), &(o, end)) in &pairs {
+        if fixed(k) || plan[k] == plan[o] {
+            continue;
+        }
+        let at = |r: &Road, last: bool| if last { r.points.len() - 1 } else { 0 };
+        let flat = !fixed(o) || roads[o].junction.get(at(roads[o], end)).copied().unwrap_or(false);
+        let i = at(roads[k], last);
+        let n = roads[k].points.len();
+        roads[k].junction.resize(n, false);
+        changed[k] |= std::mem::replace(&mut roads[k].junction[i], flat) != flat;
+    }
     for (k, (r, l)) in roads.iter_mut().zip(lines).enumerate() {
         if l.mouths.len() > r.mouths.len() {
             r.mouths = l.mouths;
@@ -394,6 +476,7 @@ pub(super) fn join(roads: &mut [&mut Road]) {
     // A district can be graded again together with the city arterials.
     for r in roads.iter_mut() {
         r.mouths.clear();
+        r.through = [None; 2];
         r.junction.fill(false);
     }
     if roads.len() < 2 {
@@ -410,7 +493,9 @@ pub(super) fn join(roads: &mut [&mut Road]) {
             Line { offset, s: stations(&pts), distance: vec![f32::INFINITY; pts.len()], mouths: vec![], pts }
         })
         .collect();
-    let links = crossings(roads, &mut lines);
+    let pairs = pairs(&lines);
+    let links = crossings(roads, &mut lines, &pairs);
+    run_through(roads, &lines, &pairs, |_| false);
     if links.is_empty() {
         return;
     }

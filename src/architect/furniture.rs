@@ -198,7 +198,7 @@ pub fn furniture(s: &FurnSpec) -> Mesh {
 
 /// The lamps and candles burning on a piece, from the middle of its foot.
 pub(super) fn lamps_on(s: &FurnSpec) -> Vec<(Vec3, f32)> {
-    if s.item == "floor_lamp" || ["table", "nightstand", "console", "desk", "dresser", "trestle"].iter().any(|k| s.item.contains(k)) { build(s).lit } else { vec![] }
+    if s.item == "floor_lamp" || ["table", "nightstand", "console", "desk", "dresser", "trestle", "wall_cabinets"].iter().any(|k| s.item.contains(k)) { build(s).lit } else { vec![] }
 }
 
 fn build(s: &FurnSpec) -> F {
@@ -291,8 +291,8 @@ impl F {
         self.k.quad_uv([v3(x0, y0, z + 0.0006), v3(x1, y0, z + 0.0006), v3(x1, y1, z + 0.0006), v3(x0, y1, z + 0.0006)], [[0.0; 2]; 4], Vec3::Z, &deep, [1.0; 4]);
         for i in 0..cols {
             for j in 0..rows {
-                let (a, b) = (x0 + cw * i as f32 + 0.0018, x0 + cw * (i + 1) as f32 - 0.0018);
-                let (p, q) = (y0 + rh * j as f32 + 0.0018, y0 + rh * (j + 1) as f32 - 0.0018);
+                let (a, b) = (x0 + cw * i as f32 + 0.0025, x0 + cw * (i + 1) as f32 - 0.0025);
+                let (p, q) = (y0 + rh * j as f32 + 0.0025, y0 + rh * (j + 1) as f32 - 0.0025);
                 let (w, h) = (b - a, q - p);
                 // older joinery has a raised panel in a moulded frame, shaker kitchens a flat one
                 let t = (w.min(h) * 0.22).min(0.062);
