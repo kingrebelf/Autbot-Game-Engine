@@ -104,7 +104,7 @@ impl F {
         k
     }
     pub(super) fn rod(&mut self, a: Vec3, b: Vec3, r: f32, m: &Mat) {
-        self.k.tube(&[a, b], r, 6, m);
+        self.k.tube(&[a, b], r, 8, m);
     }
     /// A turned shape whose axis runs from `a` towards `b`.
     pub(super) fn lying(&mut self, a: Vec3, b: Vec3, prof: &[(f32, f32)], n: usize, m: &Mat) {
@@ -183,13 +183,13 @@ impl F {
         let k = self.apart(|f| {
             let m = plain([0.12, 0.14, 0.13], 0.4);
             f.k.soft([-0.19, 0.01, -0.16], [0.19, 0.12, 0.02], 0.02, &m);
-            f.k.beam(v3(0.0, 0.04, 0.17), v3(0.0, 0.09, 0.0), Vec3::Y, 0.34, 0.03, &m);
+            f.k.lath(v3(0.0, 0.04, 0.17), v3(0.0, 0.09, 0.0), Vec3::Y, 0.34, 0.03, &m);
             f.drum(v3(-0.23, 0.15, -0.09), v3(0.23, 0.15, -0.09), 0.025, 10, &black());
-            f.k.beam(v3(0.0, 0.13, -0.12), v3(0.0, 0.32, -0.17), Vec3::Z, 0.21, 0.002, &white());
+            f.k.lath(v3(0.0, 0.13, -0.12), v3(0.0, 0.32, -0.17), Vec3::Z, 0.21, 0.002, &white());
             for row in 0..4 {
                 for i in 0..10 {
                     let (x, y, z) = (-0.14 + 0.03 * i as f32 + 0.005 * row as f32, 0.068 + 0.014 * row as f32, 0.15 - 0.034 * row as f32);
-                    f.k.bx([x - 0.01, y, z - 0.01], [x + 0.01, y + 0.012, z + 0.01], &plain([0.85, 0.83, 0.75], 0.5));
+                    f.k.spun(v3(x, y, z), &[(0.0105, 0.004), (0.0105, 0.0085), (0.0, 0.0095)], 8, [1.0; 2], &plain([0.78, 0.75, 0.67], 0.5));
                 }
             }
         });
@@ -200,10 +200,7 @@ impl F {
         if self.analog {
             return self.typewriter(at + Vec3::Z * 0.1);
         }
-        let k = self.apart(|f| f.screen(-w * 0.5, 0.12, w * 0.5, 0.12 + w * 0.58, 0.0));
-        self.k.place(&k, at, 0.0);
-        self.k.bx([at.x - 0.025, at.y, at.z - 0.06], [at.x + 0.025, at.y + 0.2, at.z - 0.03], &black());
-        self.k.bx([at.x - 0.11, at.y, at.z - 0.13], [at.x + 0.11, at.y + 0.012, at.z + 0.05], &black());
+        self.flat_screen(at - Vec3::Z * 0.02, 0.0, w);
     }
     /// The tools of the day on a desk: a screen and keys, or a telephone, a ledger and a lamp.
     pub(super) fn desk_top(&mut self, at: Vec3, turned: bool) {
@@ -212,20 +209,27 @@ impl F {
             if f.analog {
                 f.typewriter(Vec3::ZERO);
                 f.table_lamp(v3(-0.42, 0.0, -0.12));
-                let black = black();
-                f.k.soft([0.32, 0.0, -0.12], [0.5, 0.07, 0.04], 0.03, &black);
-                f.k.soft([0.3, 0.08, -0.06], [0.52, 0.12, -0.01], 0.02, &black);
+                f.telephone(v3(0.41, 0.0, -0.03), -0.2);
+                f.papers(v3(0.38, 0.0, 0.17), 0.15, 0.008);
                 return;
             }
             if e >= 5 {
-                f.screen_on(v3(0.0, 0.0, -0.14), 0.52);
-                f.k.bx([-0.2, 0.0, 0.08], [0.2, 0.018, 0.2], &black());
-                f.k.soft([0.26, 0.0, 0.1], [0.32, 0.03, 0.2], 0.013, &black());
+                f.screen_on(v3(0.0, 0.0, -0.14), 0.54);
+                f.keyboard(v3(-0.04, 0.0, 0.15), -0.27);
+                let x = if f.r.chance(0.5) { -0.4 } else { 0.42 };
+                let yaw = f.r.range([-0.25, 0.25]);
+                match f.r.int(0, 3) {
+                    0 => f.papers(v3(x, 0.0, 0.06), yaw, 0.004),
+                    1 => f.notebook(v3(x, 0.0, 0.08), yaw),
+                    2 => f.mug(v3(x, 0.0, 0.0), yaw * 6.0),
+                    _ => f.pens(v3(x, 0.0, -0.1)),
+                }
                 return;
             }
-            let (linen, iron, dark) = (f.c.linen, f.c.iron, f.c.dark);
-            f.k.bx([-0.16, 0.0, -0.02], [0.14, 0.02, 0.2], &dark);
-            f.k.bx([-0.15, 0.02, -0.01], [0.13, 0.026, 0.19], &linen);
+            let (iron, dark) = (f.c.iron, f.c.dark);
+            f.k.bx([-0.19, 0.0, -0.05], [0.17, 0.004, 0.22], &dark);
+            f.open_book(v3(-0.01, 0.004, 0.09), 0.04);
+            f.papers(v3(-0.36, 0.0, 0.12), 0.2, 0.003);
             f.table_lamp(v3(-0.32, 0.0, -0.12));
             let phone: &[(f32, f32)] = &[(0.06, 0.0), (0.06, 0.02), (0.016, 0.03), (0.016, 0.24), (0.04, 0.27), (0.02, 0.29)];
             let ink: &[(f32, f32)] = &[(0.03, 0.0), (0.035, 0.04), (0.015, 0.05)];
@@ -266,7 +270,7 @@ impl F {
     pub(super) fn gauge(&mut self, c: Vec3, r: f32) {
         self.lying(c, c + Vec3::Z, &[(0.0, 0.0), (r, 0.0), (r, r * 0.4), (r * 0.9, r * 0.45)], 14, &black());
         self.lying(c + Vec3::Z * r * 0.3, c + Vec3::Z * 9.0, &[(r * 0.9, 0.0), (0.0, 0.001)], 14, &white());
-        self.k.beam(c + v3(r * 0.2, -r * 0.2, r * 0.32), c + v3(-r * 0.5, r * 0.5, r * 0.32), Vec3::Z, r * 0.07, 0.002, &paint(RED));
+        self.k.lath(c + v3(r * 0.2, -r * 0.2, r * 0.32), c + v3(-r * 0.5, r * 0.5, r * 0.32), Vec3::Z, r * 0.07, 0.002, &paint(RED));
     }
     /// A guard rail round a rectangle.
     pub(super) fn guard(&mut self, x: f32, z: f32, y: f32, m: &Mat) {
@@ -362,14 +366,14 @@ impl F {
         for i in 1..9 {
             let y = (h * (0.3 + 0.05 * i as f32) + self.r.range([-0.1, 0.1])).clamp(0.1, h - 0.1);
             let q = v3(-w + 0.04 + (self.w - 0.08) * i as f32 / 8.0, y, 0.004);
-            self.k.beam(p, q, Vec3::Z, 0.05, 0.002, &rv);
+            self.k.lath(p, q, Vec3::Z, 0.05, 0.002, &rv);
             p = q;
         }
         for i in 0..5 {
             let t = self.r.range([-0.2, 0.2]);
             let (x, y) = (-w + self.w * (0.15 + 0.17 * i as f32), h * (0.15 + 0.17 * i as f32));
-            self.k.beam(v3((x + t).clamp(-w + 0.05, w - 0.05), 0.05, 0.005), v3(x, h - 0.05, 0.005), Vec3::Z, 0.014, 0.002, &rd);
-            self.k.beam(v3(-w + 0.05, y, 0.0055), v3(w - 0.05, (y + t).clamp(0.05, h - 0.05), 0.0055), Vec3::Z, 0.014, 0.002, &rd);
+            self.k.lath(v3((x + t).clamp(-w + 0.05, w - 0.05), 0.05, 0.005), v3(x, h - 0.05, 0.005), Vec3::Z, 0.014, 0.002, &rd);
+            self.k.lath(v3(-w + 0.05, y, 0.0055), v3(w - 0.05, (y + t).clamp(0.05, h - 0.05), 0.0055), Vec3::Z, 0.014, 0.002, &rd);
         }
         for i in 0..6 {
             let p = v3(self.r.range([-w + 0.15, w - 0.15]), self.r.range([0.15, h - 0.15]), 0.02);
@@ -440,7 +444,7 @@ impl F {
         for i in 0..26 {
             let (s, co) = (i as f32 / 26.0 * TAU).sin_cos();
             let p = v3(co * w * 0.9, h * 0.5 + s * h * 0.46, 0.0);
-            self.k.beam(p, p + v3(-s * 0.13, co * 0.13, 0.03), Vec3::Z, 0.055, 0.012, &metal);
+            self.k.lath(p, p + v3(-s * 0.13, co * 0.13, 0.03), Vec3::Z, 0.055, 0.012, &metal);
         }
         for (j, m) in [metal, paint(c)].iter().enumerate() {
             let (g, z) = (0.03 * j as f32, 0.02 + 0.02 * j as f32);
@@ -454,7 +458,7 @@ impl F {
             }
         }
         self.k.bx([-w * 0.5, h * 0.64, 0.0], [w * 0.5, h * 0.74, 0.05], &metal);
-        self.k.beam(v3(-w * 0.36, h * 0.58, 0.04), v3(w * 0.22, h * 0.28, 0.04), Vec3::Z, 0.1, 0.02, &white());
+        self.k.lath(v3(-w * 0.36, h * 0.58, 0.04), v3(w * 0.22, h * 0.28, 0.04), Vec3::Z, 0.1, 0.02, &white());
     }
 
     fn pin_board(&mut self, face: &Mat) {
@@ -626,7 +630,7 @@ impl F {
                     self.rod(v3(x, h * 0.6 - 0.18, 0.0), v3(x, h * 0.6, 0.0), 0.005, &steel());
                 }
                 _ => {
-                    self.k.beam(v3(x - 0.07, h * 0.2, -0.01), v3(x + 0.03, h * 0.62, -0.01), Vec3::Z, 0.1, 0.004, &steel());
+                    self.k.lath(v3(x - 0.07, h * 0.2, -0.01), v3(x + 0.03, h * 0.62, -0.01), Vec3::Z, 0.1, 0.004, &steel());
                     self.k.soft([x - 0.01, h * 0.62, -0.02], [x + 0.09, h * 0.76, 0.01], 0.013, &wd);
                 }
             }

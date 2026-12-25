@@ -1128,7 +1128,7 @@ mod tests {
     #[test]
     fn pbr_shader_validates() {
         use wgpu::naga;
-        let ent = pbr_source(include_str!("../shaders/entity.wgsl"));
+        let ent = pbr_source(crate::renderer::ENTITY_WGSL);
         assert!(ent.contains("pbr_tex"), "stub not replaced");
         let base = format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"), ent);
         for full in [with_enable(base.clone()), with_enable(crate::raytrace::rt_source(&base, crate::raytrace::Code::Hits))] {
@@ -1256,7 +1256,7 @@ mod tests {
     fn glass_and_puddle_shaders_validate() {
         use wgpu::naga;
         let pre = format!("{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"));
-        let ent = include_str!("../shaders/entity.wgsl");
+        let ent = crate::renderer::ENTITY_WGSL;
         let plain = format!("{pre}\n{ent}");
         let pbr = format!("{pre}\n{}", pbr_source(ent));
         for (name, full) in [
@@ -1353,7 +1353,7 @@ mod tests {
     #[test]
     fn shading_models_validate() {
         use wgpu::naga;
-        let ent = include_str!("../shaders/entity.wgsl");
+        let ent = crate::renderer::ENTITY_WGSL;
         assert!(ent.contains("strand_dir") && ent.contains("dirt_layer"));
         let light = include_str!("../shaders/lighting.wgsl");
         assert!(light.contains("fn skin_diffuse") && light.contains("fn hair_spec") && light.contains("fn lit_layers") && light.contains("fn shadow_gap"));
