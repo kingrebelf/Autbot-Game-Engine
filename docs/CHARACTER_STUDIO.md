@@ -179,8 +179,8 @@ the range is a repeated run with other work on the machine):
 
 | Detail | Vertices (all pieces) | Triangles | Generation | `.glb` |
 | --- | --- | --- | --- | --- |
-| crowd | about 9,000 | 12,500 | 95 to 130 ms | 1.4 MB |
-| standard | about 20,600 | 33,500 | 88 to 170 ms | 3.0 MB |
+| crowd | about 8,700 | 12,200 | 95 to 130 ms | 1.4 MB |
+| standard | about 28,400 | 49,000 | 88 to 170 ms | 5.3 MB |
 | hero | about 52,000 | 94,000 | 95 to 160 ms | 8.1 MB |
 
 The previous generator needed 26,000, 75,000 and 191,000 vertices, 0.34, 1.45 and 3.9 s, and 5, 16 and 39 MB for the
