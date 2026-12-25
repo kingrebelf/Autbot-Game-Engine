@@ -472,7 +472,7 @@ pub const ALPINE_JOIN: f32 = 2.6;
 pub const CREST_SEED: u32 = 0x5c3e7;
 pub const CREST_DEPTH: f32 = 450.0;
 /// How much higher the highest horns can stand (the last line of `crest_breakup` adds at most 0.8 of it).
-pub const CREST_HORN: f32 = 600.0;
+pub const CREST_HORN: f32 = 900.0;
 pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
     let w = smoothstep(300.0, 1100.0, mtn) * smoothstep(100.0, 400.0, above);
     if w <= 0.0 {
@@ -490,7 +490,7 @@ pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
             v += 0.8 * t * t;
             x1 += x;
         } else if o == 2 {
-            x1 += 0.6 * x;
+            x1 += x;
         }
     }
     let d = (0.2 * mtn).min(CREST_DEPTH) * w * v;

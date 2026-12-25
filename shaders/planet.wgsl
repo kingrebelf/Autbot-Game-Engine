@@ -440,7 +440,7 @@ fn crag3(p: WPos, k: i32, n: u32, s: u32) -> f32 {
 // scaled by crest_k. Twin of crest_breakup in procgen.rs.
 const CREST_SEED: u32 = 0x5c3e7u;
 const CREST_DEPTH: f32 = 450.0;
-const CREST_HORN: f32 = 600.0;
+const CREST_HORN: f32 = 900.0;
 fn crest_fade(w: f32) -> f32 {
     if (g_lmin <= 0.0) { return 1.0; }
     return clamp(w / g_lmin - 1.0, 0.0, 1.0);
@@ -458,7 +458,7 @@ fn crest_breakup(p: WPos, s: u32, mtn: f32, above: f32) -> f32 {
         v -= f * c * c * (1.0 - 0.25 * f32(o));
         // (the teeth stand between the 1024 m cuts, where that octave is furthest above them)
         if (o == 1u) { let t = max(x, 0.0); v += f * 0.8 * t * t; x1 += f * x; }
-        if (o == 2u) { x1 += 0.6 * f * x; }
+        if (o == 2u) { x1 += f * x; }
     }
     let d = min(0.2 * mtn, CREST_DEPTH) * w * v;
     // (horns: see procgen.rs)

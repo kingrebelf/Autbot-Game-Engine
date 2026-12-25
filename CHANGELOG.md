@@ -10,7 +10,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
 ### Peaks with horns, canyon walls with buttresses
-- High ridges no longer end in one level line: horns stand up to 200 m over their shoulders, with saddles between them.
+- High ridges no longer end in one level line: horns stand up to 300 m over their shoulders, with saddles between them.
 - The walls round canyon country are broken into bays, buttresses and pinnacles that step up over ledges. They were smooth cones.
 - This changes the height of the land there (only above 800 m, and at the edge of canyon country). Towns and roads of a new
   world are planned on the new land.

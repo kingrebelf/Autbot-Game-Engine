@@ -393,7 +393,7 @@ fn crest_breakup3(p0: WPos, p1: WPos, p2: WPos, s: u32, mtn: vec3f, above: vec3f
         let c = max(1.0 - 2.6 * abs(x), vec3f(0.0));
         v -= f * c * c * (1.0 - 0.25 * f32(o));
         if (o == 1u) { let t = max(x, vec3f(0.0)); v += f * 0.8 * t * t; x1 += f * x; }
-        if (o == 2u) { x1 += 0.6 * f * x; }
+        if (o == 2u) { x1 += f * x; }
     }
     let d = min(0.2 * mtn, vec3f(CREST_DEPTH)) * w * v;
     let e = max(above + d - 800.0, vec3f(0.0));
