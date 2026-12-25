@@ -184,13 +184,19 @@ impl<'a> Painter<'a> {
     }
 }
 
+/// The region and era a plan is in (one without buildings, such as a road, carries them in its stats).
+pub(super) fn place_of(plan: &SettlementPlan) -> (String, String) {
+    let from_stats = |k: &str| plan.stats.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    match plan.buildings.first() {
+        Some(b) => (b.region.clone(), b.era.clone()),
+        None => (from_stats("region"), from_stats("era")),
+    }
+}
+
 /// `field_planes`: draw each field as a flat coloured plane (a diagram look). Off by default: a flat untextured
 /// card over rolling ground read as a yellow sheet with a floating edge, so fields are open cleared ground instead.
 pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, body: String, left: usize, field_planes: bool) -> (Vec<u32>, BTreeMap<String, u32>) {
-    // a plan without buildings (one road) carries its era and region in its stats
-    let from_stats = |k: &str| plan.stats.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-    let region = plan.buildings.first().map(|b| b.region.clone()).unwrap_or_else(|| from_stats("region"));
-    let era = plan.buildings.first().map(|b| b.era.clone()).unwrap_or_else(|| from_stats("era"));
+    let (region, era) = place_of(plan);
     let mut pt = Painter::new(e, vec!["architect".into(), format!("settlement:{name}")], body, left, region, era);
     pt.year = super::props::year_of(plan.year, &pt.era);
     for r in &plan.roads {
@@ -1237,27 +1243,38 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
     pt.put_kit(what, name, move || kit::road(&sp, &rg), origin, [0.0; 3], Vec3::ONE, [1.0; 3], false, data);
 }
 
-/// A field: crops in rows draped on the ground, and a boundary that suits the place (hedges, dry stone
-/// walls, post and rail, paddy bunds; open-field strips have none).
-fn draw_field(pt: &mut Painter, f: &super::settlement::Field, i: usize) {
-    let h = fxhash(&format!("{:?}{}", f.centre, i));
+/// What a field bears (the `crop` layer of entity.wgsl: 0 ripe grain, 1 young grain, 2 vegetables, 3 ploughed, 4 pasture,
+/// 5 rice, 6 vines, 7 stubble) and what stands round it.
+pub(super) fn field_crop(f: &super::settlement::Field, i: usize, region: &str, era: &str) -> (u32, &'static str) {
+    let h = field_hash(f, i);
     let pick = |n: u64| (h >> 8) % n;
     let (crop, boundary) = match f.kind.as_str() {
         "cemetery" => (4, "stone"),
         "paddies" => (5, "bund"),
         "strips" => ([0, 1, 3, 7, 4, 2][pick(6) as usize], ""),
         "open_field" => ([0, 0, 1, 3, 7, 4][pick(6) as usize], if pick(5) == 0 { "hedge" } else { "" }),
-        "gardens" => ([2, 2, 1, 3, 6][pick(5) as usize], if matches!(pt.era.as_str(), "prehistoric" | "ancient" | "medieval") { "wattle" } else { "hedge" }),
+        "gardens" => ([2, 2, 1, 3, 6][pick(5) as usize], if matches!(era, "prehistoric" | "ancient" | "medieval") { "wattle" } else { "hedge" }),
         "terraces" => ([1, 6, 2][pick(3) as usize], "stone"),
-        _ => ([0, 1, 7, 3, 4, 0][pick(6) as usize], if pt.region == "western_europe" { ["hedge", "stone"][pick(2) as usize] } else { "rail" }),
+        _ => ([0, 1, 7, 3, 4, 0][pick(6) as usize], if region == "western_europe" { ["hedge", "stone"][pick(2) as usize] } else { "rail" }),
     };
     // rice country: cereal fields are paddies
-    let (crop, boundary) = if matches!(pt.region.as_str(), "east_asia" | "south_east_asia") && matches!(crop, 0 | 7) { (5, "bund") } else { (crop, boundary) };
+    if matches!(region, "east_asia" | "south_east_asia") && matches!(crop, 0 | 7) { (5, "bund") } else { (crop, boundary) }
+}
+
+fn field_hash(f: &super::settlement::Field, i: usize) -> u64 {
+    fxhash(&format!("{:?}{}", f.centre, i))
+}
+
+/// A field: crops in rows draped on the ground (the plants in them are grown by grass.wgsl), and a boundary that suits the place (hedges, dry stone
+/// walls, post and rail, paddy bunds; open-field strips have none).
+fn draw_field(pt: &mut Painter, f: &super::settlement::Field, i: usize) {
+    let h = field_hash(f, i);
+    let (crop, boundary) = field_crop(f, i, &pt.region, &pt.era);
     let c = Vec2::from(f.centre);
     let size = Vec2::from(f.size);
     // (a pasture is the land's own grass, with its blades: a painted sheet over it had none)
     if f.kind != "cemetery" && crop != 4 {
-        draw_patch_ex(pt, "field", c, size, f.angle_deg, &format!("crop:{crop}"), 0.0, 4.0);
+        draw_patch_ex(pt, "field", c, size, f.angle_deg, &format!("crop:{crop}"), 0.0, 2.0); // (fine enough for the plants to stand on it)
     }
     if boundary.is_empty() {
         return;
