@@ -137,7 +137,7 @@ pub fn from_settlement(plan: &crate::architect::settlement::SettlementPlan, name
         }
     }
     let era = plan.buildings.first().map(|b| b.era.clone()).unwrap_or_else(|| plan.stats.get("era").and_then(|v| v.as_str()).unwrap_or("modern").to_string());
-    let year = if plan.year != 0 { plan.year } else { crate::architect::epoch::year_in(&era) };
+    let year = plan.year_or_era();
     roads.iter_mut().for_each(|r| r.year = Some(year));
     let mut lots = vec![];
     for f in plan.features.iter().filter(|f| f.kind == "parking") {

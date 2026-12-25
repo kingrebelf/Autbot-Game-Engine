@@ -2311,7 +2311,9 @@ impl Engine {
         // model textures: their size limit and budget (pbr.rs; a new size reloads them)
         crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32, s.texture_compression, s.texture_streaming);
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance.min(GRASS_MAX) } else { 0.0 };
-        let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
+        // (from this far above the ground there is none in reach, and working the tufts out is wasted)
+        let above = cam_anchor.y - ground_h;
+        let grass_radius = if s.style == "lowpoly" || above > 2.5 * grass_radius { 0.0 } else { grass_radius };
         let mut glyphs = vec![];
         // the game's own widgets, under the engine HUD and in screenshots too
         (self.game_ui.scale, self.game_ui.subtitle_scale) = (self.settings.hud_scale, self.settings.subtitle_scale);

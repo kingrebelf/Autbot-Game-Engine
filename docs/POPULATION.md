@@ -12,7 +12,7 @@ them, react in character, tell their friends, and are saved with scenes and save
 
 When what `plan_settlement` or `plan_city` builds stands, or a scene with it is loaded, its people move in, its
 streets get lanes, traffic lights and crossings, and traffic starts. Nobody has to ask. The people are made on another
-thread, the road network in one go as soon as the last building stands. Towns from before 1912 get people but no cars.
+thread, the road network in one go as soon as the last building stands. Towns from before 1912 get people but no cars, also when they share a world with modern ones, and people from before 1900 wear plain wool and linen instead of today's clothes.
 
 - The setting `city_life: false` (`set_settings {"city_life": false}`) turns it off: then only what you ask for
   happens.

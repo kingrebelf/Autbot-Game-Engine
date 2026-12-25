@@ -15,11 +15,13 @@ pub struct RouteOptions {
     pub depart: f64,
     /// seconds a lane change costs on top of its distance
     pub lane_change_s: f32,
+    /// not over streets of a time before cars
+    pub motor: bool,
 }
 
 impl Default for RouteOptions {
     fn default() -> Self {
-        RouteOptions { emergency: false, depart: 0.0, lane_change_s: 3.0 }
+        RouteOptions { emergency: false, depart: 0.0, lane_change_s: 3.0, motor: false }
     }
 }
 
@@ -177,7 +179,7 @@ impl RoadNetwork {
             // through junctions
             for &cid in &l.successors {
                 let Some(c) = self.connector(cid) else { continue };
-                if c.from_s < entry_s - 0.5 {
+                if c.from_s < entry_s - 0.5 || opt.motor && !em && self.road(RoadId(c.to.road)).is_some_and(|r| r.motoring() == 0.0) {
                     continue;
                 }
                 let tc = t + ((c.from_s - entry_s).max(0.0) / v) as f64;

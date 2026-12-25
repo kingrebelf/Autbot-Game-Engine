@@ -16,6 +16,7 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [Shadow denoiser](#shadow-denoiser)
 - [Global illumination](#global-illumination)
 - [Textured materials (PBR, up to 8K)](#textured-materials-pbr-up-to-8k)
+- [Walls and roofs of buildings](#walls-and-roofs-of-buildings)
 - [Local lights (clustered)](#local-lights-clustered)
 - [Shadows of local lights](#shadows-of-local-lights)
 - [Wet weather and puddles](#wet-weather-and-puddles)
@@ -301,6 +302,26 @@ only the pages (tiles of 128 x 128 texels) that the screen samples:
 4. **Costs.** Two dependent texture reads per sample, page borders (about 13% more memory at 128 px pages), the
    feedback pass and its readback latency. Pages stay BC-compressed, so no transcoding. wgpu has no sparse
    (tiled) resources, so the atlas and page table approach is the portable one.
+## Walls and roofs of buildings
+
+The building kit's materials (`shaders/entity.wgsl`: `brick`, `ashlar`, `rubble`, `plaster`, `siding`, `wood`, `paint`,
+`concrete`, `tiles`, `slate`, `thatch`, `metal` ...) work out their own layout (bricks, courses, boards) from UVs in metres,
+and take the grain from a texture array.
+
+- **Surfaces** (`src/surftex.rs`): 12 layers of 1024 x 1024 made at the first start and kept in the texture cache with
+  the leaves (`src/vegtex_gpu.rs`). `wall_tex_a` holds tint and height, `wall_tex_b` slope, roughness and occlusion (group 0,
+  bindings 30 to 32). `surf(layer, metres)` reads one; `S_GRIME` is a mask for stains, runs, moss and faults.
+- **A new layer:** add its constant and `TILE_M` entry in `src/surftex.rs` and the same constant in `entity.wgsl` (a test
+  compares them).
+- **Joints** are filtered by the share of a pixel they cover (`covers`), so walls do not shimmer far away, and shade
+  their own edges from the sun (`sun_shift`, `lap_sun`).
+- **Weather** (`weather`): soot, runs, damp and moss, stronger on some buildings than on others (`g_age`, from the
+  colour). A strip of wall under a sill has the tag `SILL_STAIN` (`src/architect/kit_building.rs`) and gets streaks.
+- **Rooms** (`glass_room`): the ray goes on behind the pane into a box with furniture, cloth and goods; the sun is cast
+  through the opening on its floor and walls. No geometry is drawn for it.
+- Try a change without compiling: `AUTBOT_SHADER_DIR=<folder>`. Pictures of fronts in several towns:
+  `tools/shoot_fronts.py`.
+
 ## Local lights (clustered)
 
 Lamps, street lights, signs, torches, fires, explosions and the lamps of entities are point and spot lights
