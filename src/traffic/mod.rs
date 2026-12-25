@@ -310,6 +310,8 @@ pub struct TrafficConfig {
     /// in a city too big to fill (more than `BIG_NETWORK_M` of lanes) the cars are kept within this distance of the
     /// camera, at the density the streets there call for, m (0: spread over the whole network)
     pub window: f32,
+    /// drive also on the streets of places from before cars
+    pub any_year: bool,
 }
 
 impl Default for TrafficConfig {
@@ -332,6 +334,7 @@ impl Default for TrafficConfig {
             far_draw_radius: 1500.0,
             buses: true,
             window: 1200.0,
+            any_year: false,
         }
     }
 }
@@ -515,10 +518,16 @@ impl TrafficSim {
         }
     }
 
+    /// The share of today's traffic a street has in its year (0: no cars there).
+    pub fn motoring(&self, net: &RoadNetwork, l: LaneId) -> f32 {
+        if self.cfg.any_year { 1.0 } else { net.road(RoadId(l.road)).map_or(1.0, |r| r.motoring()) }
+    }
+
     /// Build the per-network lookups (again, when the network changed).
     pub fn ensure_index(&mut self, net: &RoadNetwork) {
-        let sig = (net.lanes_iter().count(), net.connectors_iter().count(), net.spaces_iter().count(), net.lanes_iter().map(|l| l.length as f64).sum::<f64>().to_bits());
-        if sig == self.index.signature && !self.index.lanes.is_empty() {
+        let motor = net.roads_iter().filter(|r| self.cfg.any_year || r.motoring() > 0.0).count();
+        let sig = (net.lanes_iter().count() + (motor << 32), net.connectors_iter().count(), net.spaces_iter().count(), net.lanes_iter().map(|l| l.length as f64).sum::<f64>().to_bits());
+        if sig == self.index.signature {
             return;
         }
         let mut ix = NetIndex { signature: sig, ..Default::default() };
@@ -532,7 +541,7 @@ impl TrafficSim {
             }
         }
         for l in net.lanes_iter() {
-            if l.length < 1.0 || l.successors.is_empty() && l.predecessors.is_empty() {
+            if l.length < 1.0 || l.successors.is_empty() && l.predecessors.is_empty() || self.motoring(net, l.id) == 0.0 {
                 continue;
             }
             let mid = geom::xz(geom::at(&l.points, l.length * 0.5).0);
@@ -548,7 +557,7 @@ impl TrafficSim {
         }
         ix.lane_weight_total = ix.lanes.iter().map(|x| x.1).sum();
         for s in net.spaces_iter() {
-            if s.lane.is_some() && inside(geom::xz(s.pos)) {
+            if s.lane.is_some_and(|l| self.motoring(net, l) > 0.0) && inside(geom::xz(s.pos)) {
                 ix.spaces.push(s.id);
                 ix.all_spaces.push((s.id, geom::xz(s.pos)));
                 ix.spaces_on.entry(s.lane.unwrap()).or_default().push((s.id, s.lane_s));
@@ -907,7 +916,7 @@ impl TrafficSim {
         let Seg::Lane(l) = self.cars[i].seg else { return };
         let Some(lane) = net.lane(l) else { return };
         let t = self.t;
-        let open: Vec<ConnectorId> = lane.successors.iter().copied().filter(|k| net.connector_open(*k, t, self.cars[i].emergency)).collect();
+        let open: Vec<ConnectorId> = lane.successors.iter().copied().filter(|k| net.connector_open(*k, t, self.cars[i].emergency) && (self.cars[i].emergency || net.connector(*k).is_some_and(|c| self.motoring(net, c.to) > 0.0))).collect();
         if open.is_empty() {
             self.cars[i].lane_wait = 0.0;
             return;
@@ -915,7 +924,7 @@ impl TrafficSim {
         let k = open[(self.rand() * open.len() as f32) as usize % open.len()];
         let Some(con) = net.connector(k) else { return };
         let (dl, ds) = (self.cars[i].dest_lane(), self.cars[i].dest_s());
-        let opt = RouteOptions { emergency: self.cars[i].emergency, depart: t, ..Default::default() };
+        let opt = RouteOptions { emergency: self.cars[i].emergency, depart: t, motor: !self.cfg.any_year, ..Default::default() };
         let mut plan = VecDeque::from([RoadId(con.to.road)]);
         let routed = dl.and_then(|dl| net.route((con.to, con.to_s), (dl, ds), &opt).ok());
         let c = &mut self.cars[i];

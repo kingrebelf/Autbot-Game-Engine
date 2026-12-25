@@ -14,6 +14,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Fronts carry what real ones do: air conditioners, vents, meters, cables, soil pipes, door lamps, letter boxes, iron tie
   plates on old brick. Clay tiles break the line of the eaves, old timber posts are no longer ruler-straight.
 
+### Towns keep to their time
+- No more modern cars in a medieval village: all towns of a world share one road network, and traffic looked only at
+  whether one of them was modern. Now cars, parked cars and buses keep out of places from before 1912, and there are
+  fewer of them up to 1960. `any_year: true` in `traffic_start` lets them in.
+- People in towns from before 1900 wear plain dresses, shirts, coats and boots in the colours of plant dyes, not jeans,
+  T-shirts and uniforms.
+
 ### Cities: less work per frame
 - A newly built town no longer stutters while the distant models of its props are being made: the frame does not wait
   for them, and a screenshot or a measurement makes them first.
