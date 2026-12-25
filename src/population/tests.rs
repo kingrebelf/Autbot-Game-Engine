@@ -843,3 +843,34 @@ fn the_same_places_and_seed_make_the_same_people() {
     assert_eq!(a.len(), b.len());
     assert!(a.iter().zip(&b).all(|(x, y)| x.id == y.id && x.name == y.name && x.home == y.home && x.workplace == y.workplace && x.shift == y.shift));
 }
+
+/// Towns move in one after the other: the look-up tables grow with them and are the same as if made at once.
+#[test]
+fn towns_joining_keep_the_lookups_right() {
+    let named = |plan: &str| {
+        let mut l = town();
+        l.iter_mut().for_each(|p| p.plan = plan.into());
+        l
+    };
+    let mut st = super::PopState::default();
+    for (k, plan) in ["a", "b", "c"].iter().enumerate() {
+        let (n, places) = super::add_population(&mut st, named(plan), 3 + k as u64, 500, 8.0);
+        assert!(n > 0 && places == town().len());
+        st.recache();
+    }
+    let right = |st: &super::PopState| {
+        assert_eq!(st.cache.index.len(), st.residents.len());
+        for (i, r) in st.residents.iter().enumerate() {
+            assert_eq!(st.cache.index[&r.id], i);
+            assert_eq!(st.cache.homes[&r.id], r.home);
+            assert!(st.cache.households[&r.household].contains(&i));
+        }
+        assert_eq!(st.cache.households.values().map(|l| l.len()).sum::<usize>(), st.residents.len());
+    };
+    right(&st);
+    // one of them goes: everybody after them moves up
+    super::remove_plans(&mut st, &std::collections::BTreeSet::from(["a".to_string()]));
+    st.recache();
+    right(&st);
+    assert!(st.residents.iter().all(|r| st.places[r.home].plan != "a"));
+}

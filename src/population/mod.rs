@@ -363,7 +363,6 @@ fn add_people(st: &mut PopState, places: Vec<Place>, made: Option<Vec<Resident>>
     st.seed = seed;
     index_around(&mut st.places);
     st.reach = Default::default();
-    st.cache.key = Default::default();
     (n, st.places.len() - base)
 }
 
@@ -372,6 +371,10 @@ fn remove_plans(st: &mut PopState, plans: &std::collections::BTreeSet<String>) {
         return;
     }
     let keep: Vec<bool> = st.places.iter().map(|p| !plans.contains(&p.plan)).collect();
+    if keep.iter().all(|k| *k) {
+        return; // (nobody lives there yet)
+    }
+    st.figures.clear();
     let mut remap = vec![usize::MAX; st.places.len()];
     let mut k = 0;
     for (i, &kp) in keep.iter().enumerate() {
@@ -1653,6 +1656,8 @@ pub fn clear_population(e: &mut Engine, p: &Value) -> Result<Value, String> {
             st.residents.clear();
             st.places.clear();
             st.last.clear();
+            st.figures.clear();
+            st.cache = Default::default();
         }
     }
     // (sent away: they do not come back by themselves)
