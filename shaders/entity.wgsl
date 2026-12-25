@@ -205,6 +205,8 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
             // A road's verge runs down under the ground beside it. Close by, where the ground's mesh is exact, it must not
             // show through: the buried part lies in shadow and drew a black line along the road.
             if (m == M_DIRT && ((v.flags >> 20u) & 2u) != 0u) { bias *= mix(0.06, 1.0, smoothstep(30.0, 110.0, d)); }
+            // (nor may a field's soil come forward over the plants that stand in it, grass.wgsl)
+            if (m == M_CROP) { bias *= mix(0.06, 1.0, smoothstep(60.0, 180.0, d)); }
             // A street lies a hand above the ground cut for it: close by, where the ground's mesh is exact, it needs hardly
             // any help, and brought forward by the whole 0.3 m it hid the feet of tyres and people standing on it.
             if (street || m == M_COBBLE || ground_light) { bias *= mix(0.15, 1.0, smoothstep(25.0, 90.0, d)); }
@@ -1732,7 +1734,8 @@ fn highway(uv: vec2f, info: vec3f, lines: f32, px: vec2f, layer: u32, wq: vec2f)
 // (1 on the boundary, fading over the first grid cell), info.g = the field's own random number.
 fn crop(uv_in: vec2f, fw: f32, layer: u32, info: vec3f) -> Mt {
     let seed = info.g;
-    let uv = uv_in + vec2f(seed * 517.0, seed * 311.0);
+    // (whole rows of every crop, so that the plants grass.wgsl grows stand in them: crop_ground in planet.wgsl)
+    let uv = uv_in + vec2f(floor(seed * 5.99), floor(fract(seed * 17.3) * 6.0)) * 2244.0;
     var o = crop_rows(uv, fw, layer);
     // each field its own tone, and broad patches (soil, moisture, lodging) that read from far away
     let ft = seed - 0.5;
@@ -1794,6 +1797,8 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
     let soil_c = vec3f(0.115, 0.082, 0.056) * (0.85 + 0.25 * n) * (0.9 + 0.2 * n2);
     let detail = 1.0 - smoothstep(0.08, 0.3, fw);
     let ground = field_soil(uv, soil_c, fw);
+    // (the plants themselves stand in the rows, grass.wgsl; the painted ones take over where those thin out)
+    let paint = smoothstep(0.03, 0.14, fw);
     switch layer {
         case 0u, 7u: {
             // ripe cereal (0) or stubble with windrows of straw (7): stalks along the rows, tramlines every 12 m
@@ -1814,7 +1819,9 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
             o.ao = st.ao;
             let tl = fract(y / 12.0) * 12.0;
             let tram = 1.0 - smoothstep(0.12, 0.3, min(abs(tl - 5.0), abs(tl - 6.9)) + 0.06 * n2);
-            return mt_over(ground, o, cover * (1.0 - 0.8 * tram));
+            // (between the stalks: earth with chaff and broken straw on it)
+            let mat = smoothstep(0.35, 0.8, st.h + 0.25 * n2) * select(0.45, 0.75, layer == 7u);
+            return mt_over(ground, o, mix(mat, cover, paint) * (1.0 - 0.8 * tram));
         }
         case 1u: {
             // young cereal: green rows over soil
@@ -1822,7 +1829,7 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
             let r = abs(fract(y / 0.17) * 2.0 - 1.0);
             let cover = mix(0.45, 0.85, smoothstep(-0.4, 0.5, n));
             let k = smoothstep(1.0 - cover - 0.1, 1.0 - cover + 0.35, 1.0 - r + 0.7 * (lf.h / 0.03 - 0.5)) * detail + cover * (1.0 - detail);
-            return mt_over(ground, lf, k);
+            return mt_over(ground, lf, k * paint);
         }
         case 2u: {
             // vegetables: clumps in rows 0.75 m apart
@@ -1833,9 +1840,9 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
             let lf = field_leaf(uv, 0.7, g);
             let big = 0.8 + 0.4 * h1(cell, 275u);
             let clump = 1.0 - smoothstep(0.16 * big, 0.31 * big, length(vec2f(rx * 0.4 / 0.75, ry)) + 0.06 * n2 - 0.10 * (lf.h / 0.03 - 0.5));
-            var o = mt_over(ground, lf, mix(0.3, clump, detail));
-            o.h += 0.10 * clump * detail;
-            o.ao *= mix(0.75, 1.0, clump);
+            var o = mt_over(ground, lf, mix(0.3, clump, detail) * paint);
+            o.h += 0.10 * clump * detail * paint;
+            o.ao *= mix(1.0, mix(0.75, 1.0, clump), paint);
             return o;
         }
         case 3u: {
@@ -1852,7 +1859,7 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
         case 5u: {
             // paddy: still water with rows of rice
             let r = abs(fract(y / 0.3) * 2.0 - 1.0);
-            let plant = smoothstep(0.6, 0.9, r + 0.1 * n2) * smoothstep(-0.2, 0.4, n + 0.2);
+            let plant = smoothstep(0.6, 0.9, r + 0.1 * n2) * smoothstep(-0.2, 0.4, n + 0.2) * paint;
             let lf = field_leaf(uv, 0.6, vec3f(0.08, 0.13, 0.04));
             var o = mt(mix(vec3f(0.03, 0.04, 0.035), lf.alb, plant), plant * 0.04, mix(0.08, 0.8, plant));
             o.g = lf.g * plant;
@@ -2935,6 +2942,113 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     return o;
 }
 
+// ------------------------------------------------------------------ rain on things
+
+// Rain on what does not soak it up (paint, glass, chrome): drops that stand on it, each a small lens, and on steep
+// faces drops that run down and leave a trail of small ones. `n`: the surface; the drops are laid out in the entity's
+// own frame, so they ride along with a car.
+struct Beads { n: vec3f, cover: f32, rough: f32 };
+
+// One layer of standing drops in cells of `cell` metres, `fill` of them taken: xy the slope of the water, z 1 inside.
+fn bead_layer(q: vec2f, cell: f32, fill: f32, seed: u32) -> vec3f {
+    let p = q / cell;
+    let c = floor(p);
+    let k = hash2(i32(c.x), i32(c.y), seed);
+    let r = vec4f(f32(k & 255u), f32((k >> 8u) & 255u), f32((k >> 16u) & 255u), f32(k >> 24u)) / 255.0;
+    if (r.x > fill) { return vec3f(0.0); }
+    let rad = mix(0.12, 0.34, r.y * r.y) * (0.6 + 0.4 * fill);
+    var d = (p - c - 0.5 - (r.zw - 0.5) * (0.96 - 2.0 * rad)) / rad;
+    // (none quite round)
+    d *= 1.0 + 0.16 * sin(atan2(d.y, d.x) * 2.0 + r.w * 6.28);
+    let l = dot(d, d);
+    if (l > 1.0) { return vec3f(0.0); }
+    return vec3f(d * (0.35 + 0.85 * l), 1.0);
+}
+
+// Drops running down a steep face (q.y up, metres): they stick, let go and run, and what they leave breaks into beads.
+fn bead_runs(q: vec2f, seed: u32) -> vec3f {
+    let w = 0.034;
+    let c = floor(q.x / w);
+    let k = hash2(i32(c), 3, seed);
+    let r = vec4f(f32(k & 255u), f32((k >> 8u) & 255u), f32((k >> 16u) & 255u), f32(k >> 24u)) / 255.0;
+    let span = 0.5 + 0.7 * r.y;
+    let t = G.cam_pos.w * (0.05 + 0.13 * r.z) + r.w * 9.0;
+    // (in fits and starts)
+    let y = q.y + t + 0.035 * sin(t * 21.0 + r.x * 6.0) * smoothstep(0.1, 0.4, r.x);
+    let row = floor(y / span);
+    let k2 = hash2(i32(c), i32(row), seed + 1u);
+    if ((k2 & 255u) > 150u) { return vec3f(0.0); }
+    let up = y - row * span - 0.03; // metres above the drop's middle
+    let path = (0.5 + 0.28 * vn(vec2f(q.y * 9.0, c * 3.1), seed + 2u)) * w;
+    let dx = q.x - c * w - path;
+    let head = 0.0034;
+    var d = vec2f(dx, up * select(1.0, 0.55, up > 0.0)) / head;
+    let l = dot(d, d);
+    if (l < 1.0) { return vec3f(d * (0.35 + 0.85 * l), 1.0); }
+    if (up > 0.0 && up < span * 0.7) {
+        let thin = 0.0017 * (1.0 - up / (span * 0.7)) * (0.7 + 0.5 * vn(vec2f(q.y * 160.0, c), seed + 3u));
+        if (abs(dx) < thin) { return vec3f(dx / thin * 0.7, 0.0, 0.8); }
+    }
+    return vec3f(0.0);
+}
+
+fn rain_beads(e: Ent, rel: vec3f, n: vec3f, fwm: f32) -> Beads {
+    var o = Beads(n, 0.0, 0.0);
+    let wet = G.wet.x * (1.0 - g_indoors);
+    let up = dot(n, local_up(rel));
+    let open = smoothstep(-0.35, 0.05, up);
+    let amount = smoothstep(0.04, 0.5, wet) * open;
+    if (amount <= 0.01) { return o; }
+    // unresolved, the drops only break the reflection up a little
+    o.rough = 0.05 * amount * smoothstep(0.001, 0.006, fwm);
+    if (fwm > 0.02) { return o; }
+    let ax = normalize(e.model[0].xyz);
+    let ay = normalize(e.model[1].xyz);
+    let az = normalize(e.model[2].xyz);
+    let p = rel - e.model[3].xyz;
+    let l = vec3f(dot(p, ax), dot(p, ay), dot(p, az));
+    let a = abs(vec3f(dot(n, ax), dot(n, ay), dot(n, az)));
+    // the plane of the entity's frame the face lies nearest to
+    var q = l.xz;
+    var T = ax;
+    var B = az;
+    if (a.y < 0.62) {
+        if (a.x > a.z) { q = l.zy; T = az; } else { q = l.xy; T = ax; }
+        B = ay;
+    }
+    let small = 1.0 - smoothstep(0.0006, 0.0016, fwm);
+    let large = 1.0 - smoothstep(0.0018, 0.0060, fwm);
+    let steep = 1.0 - smoothstep(0.45, 0.85, up);
+    var g = vec3f(0.0);
+    if (steep > 0.02 && a.y < 0.62) {
+        g = bead_runs(q, 951u) * large * steep * min(smoothstep(0.0, 0.15, G.wet.z) + 0.25 * amount, 1.0);
+    }
+    if (g.z <= 0.0) { g = bead_layer(q, 0.016, amount * mix(0.75, 0.45, steep), 954u) * large; }
+    if (g.z <= 0.0 && small > 0.0) { g = bead_layer(q + 0.31, 0.0058, amount * 0.8, 955u) * small; }
+    if (g.z <= 0.0) { return o; }
+    o.cover = g.z;
+    let t = T * g.x + B * g.y;
+    o.n = normalize(n + (t - n * dot(t, n)) * 1.1);
+    return o;
+}
+
+// Rain runs down a wall in streaks: some of it stays nearly dry under what sticks out, some soaks right through.
+// Returns how much water a spot holds against the even share (lighting.wgsl g_soak).
+fn wall_runs(rel: vec3f, n: vec3f, fwm: f32) -> f32 {
+    let steep = 1.0 - smoothstep(0.25, 0.6, abs(n.y));
+    if (G.wet.x < 0.02 || steep <= 0.0) { return 1.0; }
+    let p = G.cam_pos.xyz + rel;
+    let u = dot(p.xz, normalize(vec2f(-n.z, n.x) + vec2f(1e-5, 0.0)));
+    let wide = vn(vec2f(u * 0.55, p.y * 0.16), 961u);
+    let mid = vn(vec2f(u * 2.3 + wide, p.y * 0.21), 962u) * (1.0 - smoothstep(0.12, 0.4, fwm));
+    let thin = vn(vec2f(u * 9.0 + mid, p.y * 0.35), 963u) * (1.0 - smoothstep(0.03, 0.1, fwm));
+    let k = 0.2 + 2.5 * smoothstep(-0.38, 0.34, 0.65 * wide + 0.8 * mid + 0.45 * thin);
+    // (the wetter it gets the more the streaks run together; drying, they are the last to go)
+    let even = smoothstep(0.75, 1.0, G.wet.x) * 0.2;
+    return mix(1.0, clamp(mix(k, 1.6, even), 0.12, 2.6), steep);
+}
+
+
 // ------------------------------------------------------------------ the built-in cars
 
 // Finishes of material 68 (src/vehicle/procedural/piece.rs `finish`): the layer byte.
@@ -3538,6 +3652,17 @@ fn shade(i: VOut) -> vec4f {
             dirt_layer(&s, e, i.rel, fwm);
         }
     }
+    if (G.wet.x > 0.02 && !indoors) {
+        // (a car's chrome 3, lamp reflectors 7, dark glass 16 and lenses 17 have no coat of their own)
+        if ((shade & SHADE_COAT) != 0u || mid == M_GLASS || (mid == M_CAR && (layer == 3u || layer == 7u || layer == 16u || layer == 17u))) {
+            let b = rain_beads(e, i.rel, s.n, fwm);
+            s.n = b.n;
+            s.rough = mix(s.rough + b.rough, 0.03, b.cover);
+            s.coat.y = mix(s.coat.y + b.rough, 0.03, b.cover);
+        } else if (s.rough > 0.4) {
+            g_soak = wall_runs(i.rel, normalize(i.normal), fwm);
+        }
+    }
     var col = lit(s, i.rel, i.clip.xy);
     col += add + i.color * e.params.x;
     return vec4f(apply_fog(col, i.rel), 1.0);
@@ -3686,6 +3811,13 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
         thick = 0.0;
     } else {
         discard;
+    }
+    // rain on it: each drop a lens that shows what lies behind bent aside
+    if (G.wet.x > 0.02 && (mid == 60u || mid == M_GLASS)) {
+        let b = rain_beads(e, i.rel, s.n, max(length(vec2f(length(dpx), length(dpy))), 1e-4));
+        s.n = b.n;
+        s.rough = mix(s.rough + b.rough, 0.03, b.cover);
+        depth = mix(depth, 0.3, b.cover);
     }
     n = s.n;
     let nov = clamp(-dot(rd, n), 1e-3, 1.0);

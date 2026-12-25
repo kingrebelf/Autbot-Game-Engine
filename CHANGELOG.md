@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Rain on cars, glass and walls
+- Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
+- Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
+- Cars on wet roads throw up a wisp at the tyres in town and a plume at motorway speed.
+
 ### Rain and snow fall in the world
 - Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
   move, lean with the gusts, rush at you in a moving car, and pass behind whatever stands nearer.
@@ -77,6 +82,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The clothes of people out of view move every 4th frame and those of people some way off every 2nd; up close nothing changes.
 - A car that comes near takes half the time to make, and the memory for a crowd's bodies is set aside when people move in
   instead of growing in the middle of a walk.
+- When a city's pavements are renewed, its people hear of it a share at a time instead of all in one frame.
 - Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
   another scene is loaded.
 
@@ -155,6 +161,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rock faces no longer smear into streaks close up. Snow frays at its edges, lies on ledges and slides off steep walls.
 - Beaches have a dark wet strip along the water.
 - Lava fields are black basalt on every kind of rock.
+- Rivers lie in their own gravel and stones instead of ending in a sharp cut, more and larger ones in the uplands.
+- Sand covers what lies under it: no more dark specks of turf between the ripples of a dune.
 - Ploughed and sown fields have real soil with clods and furrows; pastures are the grass of the land, with blades.
 
 ### Building fronts that look real up close
@@ -2466,6 +2474,12 @@ in `Cargo.toml` is still 0.1.0.
 
 See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultra` or `extreme` tree distances;
 `set_settings` refuses the `extreme` preset; `emit` loses object maps; `remove_body` leaves entities behind.
+
+### Fields that stand
+- The fields of towns and villages bear plants instead of a painted sheet: ripe grain with ears, young grain, vegetables
+  and rice in their rows, stubble, and pasture grazed short. They sway in the wind and reach to the far end of the field.
+- The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
+- Winter snow lies in the clearings of a wood and not on the ferns under its trees. It used to be the other way round.
 
 ## 0.1.0
 

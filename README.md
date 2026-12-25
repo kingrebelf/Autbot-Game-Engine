@@ -311,6 +311,10 @@ used leaf by leaf from arm's length to the horizon:
 
 ![An oak, a birch trunk, a spruce and beech boughs](docs/images/trees_photo.jpg)
 
+So is the natural ground, from the grains under your feet to the far mountains:
+
+![Ground from photographs: a beach, canyon country, a lava field and an alpine range](docs/images/ground_photo.jpg)
+
 
 ![Character Studio: the nine presets, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
 
