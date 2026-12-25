@@ -56,6 +56,7 @@ mod movers;
 mod stamp_grid;
 mod steady;
 mod shape;
+mod render_ahead;
 mod renderer;
 mod scans;
 mod scene;
@@ -215,12 +216,14 @@ OPTIONS
   --game <dir>             run the game in this folder (its game.json); a packaged game
                            runs by itself because game.json sits beside the executable
   shot:   --out <file.png> --cam x,z,height,yaw,pitch --hud
-  bench:  --frames <n> --path cruise|fastfly|walk|dig --speed <m/s> --out <file.png> --dump <n>
+  bench:  --frames <n> --path cruise|fastfly|walk|dig --speed <m/s> --out <file.png> --dump <n> --live
           --views <x,z,height,yaw,pitch;...> (measure each place in turn: the camera goes ahead at
            --speed, 1.5 m/s if not given; @key=value after a view changes a setting for it)
           --at <lat,lon> (start the path there instead of at the spawn: a fixed view to compare
            builds with; the reference for scenes/showcase.json is --at 4.2,-35)
-          (--dump saves the last n frames as they were rendered in motion: <file>_000.png ...;
+          (--live times frames as in play, the graphics card working beside the processor; without
+          it each frame waits for the card, which adds the two up;
+          --dump saves the last n frames as they were rendered in motion: <file>_000.png ...;
            --path walk with --cam holds that height, yaw and pitch while walking east)
 
 FILES
@@ -275,6 +278,8 @@ pub struct Opts {
     pub frames: u32,
     /// bench: also save this many of the last frames, as rendered in motion
     pub dump: u32,
+    /// bench: as in play, the graphics card two frames behind and drawing beside the world's next step
+    pub live: bool,
     pub sets: Vec<(String, String)>,
     /// Flags to hand to an engine started by `mcp`.
     pub passthrough: Vec<String>,
@@ -284,7 +289,7 @@ pub struct Opts {
 }
 
 pub const COMMANDS: &[&str] = &["play", "studio", "headless", "mcp", "call", "tools", "shot", "bench", "steady", "package", "help", "version"];
-const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--studio", "--no-audio", "--game", "--exe", "--target", "--hud", "--frames", "--dump", "--time", "--clock", "--set", "--cam", "--views", "--at", "--markdown", "--path", "--speed", "--dir", "--exit-with-parent", "--help", "--version"];
+const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--studio", "--no-audio", "--game", "--exe", "--target", "--hud", "--frames", "--dump", "--live", "--time", "--clock", "--set", "--cam", "--views", "--at", "--markdown", "--path", "--speed", "--dir", "--exit-with-parent", "--help", "--version"];
 
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
     let bad = || format!("--size expects WIDTHxHEIGHT, for example 1920x1080 (got '{s}')");
@@ -340,6 +345,7 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
         markdown: false,
         frames: 600,
         dump: 0,
+        live: false,
         sets: vec![],
         views: vec![],
         passthrough: vec![],
@@ -420,6 +426,7 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
                 o.frames = v.parse::<u32>().ok().filter(|n| (1..=1_000_000).contains(n)).ok_or(format!("--frames expects a whole number of 1 or more (got '{v}')"))?;
                 forward = false;
             }
+            "--live" => o.live = true,
             "--dump" => {
                 let v = value(args, &mut i, a)?;
                 o.dump = v.parse::<u32>().ok().filter(|n| (1..=600).contains(n)).ok_or(format!("--dump expects a number of frames from 1 to 600 (got '{v}')"))?;
@@ -875,6 +882,8 @@ fn bench_path(e: &mut Engine, o: &Opts) -> Result<(), String> {
     let (mut pending_max, mut pending_sum, mut uploads) = (0usize, 0usize, 0u64);
     let mut ground_baked = 0u64;
     let mut notes: Vec<String> = vec![];
+    // (--live: what the graphics card was handed and may not have done yet)
+    let behind: Arc<std::sync::Mutex<std::collections::VecDeque<wgpu::SubmissionIndex>>> = Default::default();
     let mut held: Vec<held::Held> = vec![];
     for i in 0..o.frames {
         let t = i as f32 / 60.0;
@@ -900,13 +909,28 @@ fn bench_path(e: &mut Engine, o: &Opts) -> Result<(), String> {
             pitch = -28.0;
         }
         e.place_camera(x, z, height, yaw, pitch);
-        e.renderer.perf.tag = i as u32;
+        e.perf.set_tag(i as u32);
         let meter = held::Meter::now();
         let f0 = Instant::now();
         if dig && i % 90 == 45 {
             e.add_stamp(serde_json::from_value(serde_json::json!({"x": x + 12.0, "z": z, "radius": 2.5, "height": -1.0, "kind": 1.0, "falloff": 1.5})).map_err(|e| e.to_string())?);
         }
         e.update(1.0 / 60.0);
+        if o.live {
+            let behind = behind.clone();
+            e.render_window(view.clone(), w, h, Box::new(move |r| {
+                let mut q = behind.lock().unwrap_or_else(|e| e.into_inner());
+                q.push_back(r.queue.submit([]));
+                if q.len() > 2 {
+                    let _ = r.device.poll(wgpu::PollType::Wait { submission_index: q.pop_front(), timeout: None });
+                }
+            }));
+            times.push(f0.elapsed().as_secs_f32() * 1000.0);
+            held.push(meter.since());
+            // (looking at the renderer's numbers would wait for it)
+            notes.push(String::new());
+            continue;
+        }
         e.render_to(&view, w, h);
         held.push(meter.since());
         let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
@@ -942,8 +966,9 @@ fn bench_path(e: &mut Engine, o: &Opts) -> Result<(), String> {
     let avg = times.iter().sum::<f32>() / times.len() as f32;
     let p99 = times[((times.len() as f32 * 0.99) as usize).clamp(1, times.len()) - 1];
     println!(
-        "bench {} {}x{} on {}: avg {:.2} ms ({:.0} fps), median {:.2} ms, p99 {:.2} ms, worst {:.2} ms, instances resident {}",
+        "bench {}{} {}x{} on {}: avg {:.2} ms ({:.0} fps), median {:.2} ms, p99 {:.2} ms, worst {:.2} ms, instances resident {}",
         o.path,
+        if o.live { " live" } else { "" },
         w,
         h,
         e.renderer.adapter_name,
@@ -1831,6 +1856,7 @@ impl App {
             el.exit();
             return;
         }
+        st.engine.renderer.wait(); // (the frame before must be shown before the next one's picture is asked for)
         let frame = match st.surface.get_current_texture() {
             // Suboptimal still gives a usable frame; some drivers report it on every frame
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
@@ -1847,17 +1873,26 @@ impl App {
             st.splash = None;
         }
         // the world renders (and streams in) under the splash, which then fades off it
-        st.engine.render_window(&view, w, h);
-        if studio::active(&st.engine)
-            && let Some(host) = st.studio.as_mut()
-        {
-            host.paint(&st.engine.renderer.device, &st.engine.renderer.queue, &view, w, h);
+        let over = st.splash.is_some() || studio::active(&st.engine);
+        if over {
+            // the editor's panels or the splash come over the world before the picture is shown
+            st.engine.render_window(view.clone(), w, h, Box::new(|_| {}));
+            if studio::active(&st.engine)
+                && let Some(host) = st.studio.as_mut()
+            {
+                host.paint(&st.engine.renderer.device, &st.engine.renderer.queue, &view, w, h);
+            }
+            if let Some(s) = &st.splash {
+                s.draw(&st.engine.renderer.device, &st.engine.renderer.queue, &view, w, h, true);
+            }
+            st.window.pre_present_notify();
+            st.engine.renderer.queue.present(frame);
+        } else {
+            st.window.pre_present_notify();
+            st.engine.render_window(view, w, h, Box::new(move |r| {
+                r.queue.present(frame);
+            }));
         }
-        if let Some(s) = &st.splash {
-            s.draw(&st.engine.renderer.device, &st.engine.renderer.queue, &view, w, h, true);
-        }
-        st.window.pre_present_notify();
-        st.engine.renderer.queue.present(frame);
         st.window.set_title(&format!("{} - {:.0} fps{}", package::window_title(), st.engine.fps, if st.engine.agent.paused { " (paused)" } else { "" }));
     }
 }
