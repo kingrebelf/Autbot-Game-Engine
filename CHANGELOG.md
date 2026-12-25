@@ -2813,7 +2813,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 ### Moustaches, hairlines and short hair
 - Moustaches are full, with their own share of hairs over an even shade, in beards and goatees too.
 - Hairlines have soft edges, sideburns, a close line behind the ear and a tapered nape, without single dark locks on bare
-  temples. Brows lie on an even shade and no longer gather in blots.
+  temples. Brows are closer and more even.
 - Short hair away from the sun is one head of hair: the contact shade no longer draws a dark rim round every lock.
 
 ## 0.1.0
