@@ -1958,7 +1958,9 @@ fn shade(i: VOut) -> vec4f {
             if ((p.shade & 15u) == SHADE_HAIR && G.shade.y > 0.5 && p.cut != 0.0) {
                 // hair cards: cut out by a dither of their alpha that changes every frame, which TAA averages into
                 // soft strands (a material that was see-through: by its alpha alone)
-                let d = ign(i.clip.xy);
+                // (each ribbon of strands with its own turn of it: ribbons over one another then hide what lies beneath
+                // as strands do, by one's gaps and the other's, not by the thickest alone)
+                let d = fract(ign(i.clip.xy) + p.layer.y);
                 let t = select(mix(p.cut * 0.5, min(p.cut * 1.5, 0.98), d), max(d, 0.02), p.cut < 0.0);
                 if (p.alpha < t) { discard; }
             } else if (p.alpha < select(p.cut, 0.5, p.cut < 0.0)) { discard; }
@@ -2090,6 +2092,11 @@ fn shade(i: VOut) -> vec4f {
         }
         if ((shade & 15u) == SHADE_HAIR) {
             s.tangent = strand_dir(s.n, dpx, dpy, dux, duy, normalize(e.model[1].xyz), sh_ext.w);
+            if (sh_layer.x > 0.0 && sh_layer.z < 0.03) {
+                // (the hair beneath the locks lies on its picture in no direction: down the head, then)
+                s.tangent = strand_dir(s.n, dpx, dpy, vec2f(0.0), vec2f(0.0), normalize(e.model[1].xyz), 0.0);
+                s.sss.z *= 0.35;
+            }
             s.f0 = 0.046;
         }
         // the entity's dirt: dust and grime in patches, most on its lower part, over every layer (rain turns it

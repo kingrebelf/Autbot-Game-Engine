@@ -41,3 +41,4 @@ characters/cache/
 
 # Light copies of the prop library's models (tools/props/build_pack.py makes them)
 assets/props/
+__pycache__/

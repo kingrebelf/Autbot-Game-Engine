@@ -2,7 +2,7 @@
 //! mesh with the blend shapes, and the rest) and one material per kind of surface.
 //!
 //! Materials are named so the renderer picks the right shading by name (scene.rs `gltf_shading`): `skin` (skin
-//! scattering), `hair_cards`, `eyebrow`, `eyelash`, `beard` (hair shading), `cloth_*` (fabric sheen), `eye`
+//! scattering), `hair_strands`, `eyebrow`, `eyelash`, `beard` (hair shading), `cloth_*` (fabric sheen), `eye`
 //! (iris behind a clear cornea). Pictures are named, not held (`human:<name>`, pack.rs): the file is geometry, and a crowd shares
 //! its textures; `embed` writes them in for other programs. Blend shapes are sparse accessors with their names in
 //! `mesh.extras.targetNames`. Helper twist bones carry `extras.twist` {driver, axis, fraction}; the profile that made
@@ -88,16 +88,21 @@ fn material(p: &Piece, r: &super::profile::Resolved, tex: &mut dyn FnMut(&str) -
     let pbr = |r: f32| json!({"baseColorFactor": [c[0], c[1], c[2], 1.0], "metallicFactor": 0.0, "roughnessFactor": r});
     // (alpha: strands are cut out; the renderer dithers the edge, docs/RENDERING.md)
     let strands = |n: &str, r: f32, cut: f32| json!({"name": n, "alphaMode": "MASK", "alphaCutoff": cut, "doubleSided": true, "pbrMetallicRoughness": pbr(r)});
+    // ribbons of the strand atlas (groom.rs): see-through by its alpha, their colour worked out from the hair's own and
+    // the grey in it (scene.rs `gltf_shading`, pbr.wgsl)
+    let grown = |n: &str, r: f32| json!({"name": n, "alphaMode": "BLEND", "doubleSided": true, "pbrMetallicRoughness": pbr(r), "extras": {"strands": {"grey": super::groom::GREY}}});
     let mut v = match &p.mat {
         // (what the skin shader needs to know of the person beside the picture, scene.rs `gltf_shading`)
         Mat::Skin => json!({"name": "skin", "pbrMetallicRoughness": pbr(rough), "extensions": {"AUTBOT_skin": super::skin_traits(r)}}),
         Mat::Eye => json!({"name": "eye", "pbrMetallicRoughness": pbr(0.3), "extensions": {"AUTBOT_eye": {"age": super::rig::sstep(40.0, 85.0, r.age)}}}),
         Mat::Teeth => json!({"name": "teeth", "pbrMetallicRoughness": pbr(0.3)}),
         Mat::Tongue => json!({"name": "tongue", "pbrMetallicRoughness": pbr(0.4)}),
+        Mat::Lash if p.tex == "strands" => grown("eyelash", 0.55),
         Mat::Lash => strands("eyelash", 0.6, 0.35),
-        Mat::Brow => strands("eyebrow", 0.65, 0.3),
-        Mat::Beard => strands(if p.name == "stubble" { "beard_stubble" } else { "beard" }, 0.6, 0.4),
-        Mat::HairCards => strands("hair_cards", 0.5, 0.4),
+        Mat::Brow => grown("eyebrow", 0.55),
+        Mat::Beard => grown(if p.name == "stubble" { "beard_stubble" } else { "beard" }, 0.5),
+        // (coils point every way: no band of light runs over them)
+        Mat::HairCards => grown("hair_strands", if p.name == "hair_coils" { 0.85 } else { 0.42 }),
         Mat::Cloth(k) => {
             let m = super::pack::mean_color(&p.tex);
             let sheen = [0, 1, 2].map(|i| (c[i] * m[i] * 0.35 + 0.01).min(1.0));

@@ -564,7 +564,9 @@ Any entity, primitives included, can be given a model for its plain materials th
   without usable uvs it is down the entity's up axis. Hair cards are cut out by a **dither of their alpha** that
   changes every frame (interleaved gradient noise), which TAA averages into soft strands: an alpha-tested (`MASK`)
   card dithers round its cut-off, and a hair material with `alphaMode: BLEND` is drawn opaque with a stochastic
-  cut-out instead of in the glass pass (no sorting).
+  cut-out instead of in the glass pass (no sorting). Generated people's hair (`extras.strands` on the material) also
+  shifts each strand's highlight a little by its own number and shades the diffuse part by the angle between strand and
+  sun, so the highlight breaks up into strands.
 - **Clear coat** (`material_layers`). A second, smooth GGX lobe over the base with its own reflection of the sky;
   the base underneath loses what the coat's Fresnel reflects.
 - **Sheen** (`material_layers`). Estevez and Kulla's "Charlie" distribution with Neubelt's visibility, plus a share

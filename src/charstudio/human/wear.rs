@@ -18,7 +18,7 @@ pub struct Wardrobe<'a> {
     /// normals of the bare skin per base vertex
     pub nrm: Vec<Vec3>,
     /// how far out what is worn reaches over each skin vertex (metres)
-    out: Vec<f32>,
+    pub(super) out: Vec<f32>,
     /// skin under cloth (well inside its edges)
     pub covered: Vec<bool>,
     unit: f32,
@@ -357,161 +357,6 @@ fn pin_cloth(p: &mut Piece, b: &Body) {
     p.sim = format!("cloth:{}", if p.name == "coat_skirt" { "coat" } else { &p.name });
 }
 
-/// Which packed hairstyle a named style is, for this person.
-fn hair_asset(r: &Resolved) -> Option<&'static str> {
-    let man = r.sex >= 0.5;
-    Some(match r.hair_style.as_str() {
-        "bald" | "buzz" => return None,
-        "fade" => "hair_short04",
-        "short" if man => ["hair_short02", "hair_short04", "hair_short02"][(r.seed % 3) as usize],
-        "short" => ["hair_short03", "hair_short02"][(r.seed % 2) as usize],
-        "curly" => "hair_short01",
-        "bob" => "hair_bob02",
-        "long" => "hair_long01",
-        "ponytail" => "hair_ponytail01",
-        "bun" => "hair_bun",
-        "afro" => "hair_afro01",
-        _ => "hair_short02",
-    })
-}
-
-/// Hair on the head, under a hat if there is one.
-pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
-    let hat = worn.iter().any(|x| x.name.starts_with("hat"));
-    let p = pack();
-    let b = ward.body;
-    let mut out = vec![];
-    if matches!(r.hair_style.as_str(), "buzz" | "fade") {
-        out.push(shell("buzz", Mat::HairCards, r.hair_color, 0.035, ward));
-    }
-    let Some(name) = hair_asset(r) else { return out };
-    let m = p.mesh(name);
-    let mut pos = fitted(name, &m, b);
-    // --- nothing sinks into the skull, and a hat presses it down
-    let bodied: Vec<u16> = (0..b.v.len()).filter(|&i| !p.ring[i].is_empty() && p.base[i].y > 1.0 && p.base[i].x.abs() < 2.6).map(|i| i as u16).collect();
-    let skull: Vec<u16> = bodied.iter().copied().filter(|&i| p.base[i as usize].y > 5.6 && p.base[i as usize].x.abs() < 1.2).collect();
-    let near: Vec<u16> = {
-        use rayon::prelude::*;
-        pos.par_iter()
-            .map(|q| *if q.y < b.marks.chin_y { &bodied } else { &skull }.iter().min_by(|a, c| (b.v[**a as usize] - *q).length_squared().total_cmp(&(b.v[**c as usize] - *q).length_squared())).unwrap_or(&0))
-            .collect()
-    };
-    let hanging = b.marks.chin_y;
-    for (q, &s) in pos.iter_mut().zip(&near) {
-        let (s, n) = (s as usize, ward.nrm[s as usize]);
-        let d = (*q - b.v[s]).dot(n);
-        // long hair lies on what is worn, not in it
-        let worn = if q.y < hanging { ward.out[s] + 0.10 * b.unit } else { 0.0 };
-        let mut want = d.max(0.02 * b.unit).max(worn);
-        if hat && ward.out[s] > 0.0 && p.base[s].y > 5.6 {
-            want = want.min((ward.out[s] - 0.05 * b.unit).max(0.01 * b.unit));
-        }
-        if d.abs() < 1.6 * b.unit {
-            *q += n * (want - d);
-        }
-    }
-    let tex = p.asset(name).tex.clone();
-    let look = Look { tint: tint_for(&tex, r.hair_color), tex, nor: String::new() };
-    let mut tris = m.tri.clone();
-    if hat {
-        tris.retain(|t| !t.iter().all(|&i| ward.covered[near[m.v[i as usize] as usize] as usize]));
-        // no lock comes out through the crown: hair ends under the brim (its height all the way round the head)
-        const N: usize = 32;
-        let c = b.at("head");
-        let turn = |q: Vec3| (((q.x - c.x).atan2(q.z - c.z) / std::f32::consts::TAU + 0.5) * N as f32) as usize % N;
-        let round = worn.iter().any(|x| x.name == "hat" && x.tex.starts_with("fedora"));
-        let mut rim = [(f32::MIN, f32::MAX); N];
-        for q in worn.iter().filter(|x| x.name.starts_with("hat")).flat_map(|x| &x.pos) {
-            if !round && q.z > c.z {
-                continue; // (the peak hangs lower than the cap: hair cut to it would leave the temples bare)
-            }
-            // a brim's edge lies furthest out, a cap's lowest
-            let (r, k) = (if round { (q.x - c.x).hypot(q.z - c.z) } else { -q.y }, turn(*q));
-            if r > rim[k].0 {
-                rim[k] = (r, q.y);
-            }
-        }
-        let rim: Vec<f32> = (0..N).map(|k| rim[k].1.min(rim[(k + 1) % N].1).min(rim[(k + N - 1) % N].1)).collect();
-        // (in front, a peak hangs lower than the hat: only a brim all round counts there)
-        let above = |q: Vec3| (round || q.z < c.z) && q.y > rim[turn(q)] - 0.02 * b.unit;
-        tris.retain(|t| !t.iter().all(|&i| above(pos[m.v[i as usize] as usize])));
-        for q in pos.iter_mut().filter(|q| above(**q)) {
-            q.y = rim[turn(*q)] - 0.02 * b.unit;
-        }
-    }
-    let mut h = piece("hair", Mat::HairCards, &m, &pos, tris, ward.w, &look);
-    // --- shade inside the hair: strands near the skull get less sky
-    h.occl = h
-        .bound
-        .iter()
-        .map(|&v| {
-            let s = near[v as usize] as usize;
-            let d = (pos[v as usize] - b.v[s]).dot(ward.nrm[s]) / b.unit;
-            0.55 + 0.45 * sstep(0.02, 0.35, d)
-        })
-        .collect();
-    if p.asset(name).sim == "hair" {
-        // free below the ears for long hair, below the tie for a ponytail
-        let from = if name == "hair_ponytail01" { b.marks.head.origin.y - 0.02 } else { b.marks.chin_y + 0.01 };
-        let back = b.at("head").z - 0.09 * b.marks.height / 1.75;
-        h.pin = h.pos.iter().map(|q| if name == "hair_ponytail01" && q.z > back { 1.0 } else { 1.0 - sstep(0.0, 0.16, from - q.y) }).collect();
-        h.sim = "hair".into();
-    }
-    out.push(h);
-    out
-}
-
-/// Hair grown on the skin itself, in layers of cut-out strands (beards, stubble, a cropped head). `len` in
-/// MakeHuman units.
-fn shell(name: &str, mat: Mat, color: [f32; 3], len: f32, ward: &Wardrobe) -> Piece {
-    let (v, uv, tri, grow, s) = pack().shell(name);
-    let b = ward.body;
-    let mut p = Piece::new(if name == "buzz" { "hair" } else { "beard" }, mat);
-    p.tex = name.into();
-    p.tint = color.map(|c| c.clamp(0.0, 1.0));
-    let down = Vec3::new(0.0, -0.75, 0.12);
-    for k in 0..s.layers {
-        let t = if s.layers > 1 { k as f32 / (s.layers - 1) as f32 } else { 0.0 };
-        let first = p.pos.len() as u32;
-        let (cx, cy) = ((k % s.cols) as f32, (k / s.cols) as f32);
-        for i in 0..v.len() {
-            let q = v[i] as usize;
-            let g = grow[i];
-            // each layer lies further out and lower: strands grow down the face
-            let d = ward.nrm[q] * (0.008 + len * t * g.sqrt()) + if name == "buzz" || s.layers == 1 { Vec3::ZERO } else { down * (len * 1.1 * t * t * g) };
-            p.pos.push(b.v[q] + d * b.unit);
-            p.nrm.push(ward.nrm[q]);
-            p.uv.push([(uv[i][0] + cx) / s.cols as f32, (uv[i][1] + cy) / s.rows as f32]);
-            p.refs.push([v[i]; 3]);
-            p.ref_w.push([1.0, 0.0, 0.0]);
-            p.weights.push(ward.w[q].limited());
-            p.occl.push(0.55 + 0.45 * t);
-        }
-        p.tris.extend(tri.iter().map(|t| t.map(|i| i + first)));
-    }
-    p.morph = true;
-    p
-}
-
-pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
-    let len = match r.facial_hair.as_str() {
-        "stubble" => 0.0,
-        "moustache" => 0.05,
-        "goatee" => 0.09,
-        "beard" => 0.10,
-        _ => return None,
-    };
-    let mut p = shell(&r.facial_hair, Mat::Beard, r.facial_hair_color, len, ward);
-    if r.facial_hair == "stubble" {
-        p.name = "stubble".into();
-        // (cut hairs are finer than a texel: skin shows between them)
-        let skin = super::albedo(r.melanin, r.redness);
-        p.tint = [0, 1, 2].map(|i| p.tint[i] * 0.6 + skin[i] * 0.4);
-        p.occl.clear();
-    }
-    Some(p)
-}
-
 /// Eyes, cornea, teeth, tongue, lashes and brows.
 /// Shape MakeHuman's eyes into real ones: a ball with the clear cornea standing out over the iris (one surface: the
 /// shader looks through it at the iris behind, entity.wgsl eye_close), the iris its true 11.7 mm across, and what the
@@ -641,22 +486,17 @@ pub fn face_parts(r: &Resolved, ward: &Wardrobe) -> Vec<Piece> {
     }
     out.push(teeth);
     out.push(tongue);
-    let lash = if r.sex < 0.5 { ["lash1", "lash4"][(rng.u64() % 2) as usize] } else { "lash2" };
-    let soft = if r.sex >= 0.5 || r.age < 15.0 || r.age > 60.0 { "|soft" } else { "" };
-    let dark = r.hair_color.map(|c| (c * 0.35).min(0.05) + 0.006);
-    out.push(make(lash, "lashes", Mat::Lash, Look { tex: format!("{lash}{soft}"), nor: String::new(), tint: dark }));
-    // (the arched ones look cross on a resting face)
-    let brows: &[&str] = if r.sex < 0.5 { &["brow1", "brow10", "brow12", "brow1"] } else { &["brow12", "brow9", "brow1", "brow6"] };
-    // brows are darker than fair hair, and grey later than it
-    let c = r.hair_color;
-    let l = c.iter().sum::<f32>() / 3.0;
-    let k = if l > 0.12 && r.age < 60.0 { 0.45 } else { 0.8 };
-    let n = *rng.pick(brows);
-    let mut brow = make(n, "brows", Mat::Brow, Look { tex: n.into(), nor: String::new(), tint: c.map(|x| (x * k).clamp(0.004, 1.0)) });
-    // (a hair's breadth off the skin at any face shape)
-    for (q, nn) in brow.pos.iter_mut().zip(&brow.nrm) {
-        *q += *nn * 0.0006;
+    // --- lashes: a crowd wears MakeHuman's strips, a face seen close its own hairs
+    if r.detail == "crowd" {
+        let lash = if r.sex < 0.5 { ["lash1", "lash4"][(rng.u64() % 2) as usize] } else { "lash2" };
+        let soft = if r.sex >= 0.5 || r.age < 15.0 || r.age > 60.0 { "|soft" } else { "" };
+        let dark = r.hair_color.map(|c| (c * 0.35).min(0.05) + 0.006);
+        out.push(make(lash, "lashes", Mat::Lash, Look { tex: format!("{lash}{soft}"), nor: String::new(), tint: dark }));
+    } else {
+        let m = p.mesh("lash1");
+        let neutral: Vec<Vec3> = m.refs.iter().zip(&m.w).zip(&m.off).map(|((r, w), o)| (0..3).map(|j| p.base[r[j] as usize] * w[j]).sum::<Vec3>() + *o).collect();
+        out.push(super::bristles::lashes(r, ward, &fitted("lash1", &m, b), &neutral, &m.refs, &m.w));
     }
-    out.push(brow);
+    out.push(super::bristles::brows(r, ward));
     out
 }

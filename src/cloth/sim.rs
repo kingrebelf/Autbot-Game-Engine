@@ -549,7 +549,9 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
     }
     for i in 0..n {
         let d = (st.x[i] - st.target[i]) * fade;
-        let dn = if ns[i] != Vec3::ZERO && nt[i] != Vec3::ZERO { (ns[i].normalize() - nt[i].normalize()) * fade } else { Vec3::ZERO };
+        // (hair is lit by the outline of the whole head of it: ribbons lying every way have no common normal to turn)
+        let hair = m.parts.get(m.part_of[i] as usize).is_some_and(|p| p.hair);
+        let dn = if !hair && ns[i] != Vec3::ZERO && nt[i] != Vec3::ZERO { (ns[i].normalize() - nt[i].normalize()) * fade } else { Vec3::ZERO };
         out.push([d.x, d.y, d.z, 0.0, dn.x, dn.y, dn.z, 0.0]);
     }
 }

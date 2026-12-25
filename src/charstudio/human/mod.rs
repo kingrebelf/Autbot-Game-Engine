@@ -7,14 +7,17 @@
 //! engine's (clips.rs).
 
 pub mod body;
+pub mod bristles;
 pub mod clips;
 pub mod face;
 pub mod glb;
+pub mod groom;
 pub mod pack;
 pub mod profile;
 pub mod rig;
 /// Distance shapes: people no longer use them, the large animals (beasts.rs) are modelled from them.
 pub mod sdf;
+pub mod strands;
 pub mod wear;
 
 use glam::Vec3;
@@ -215,7 +218,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-26-skin";
+pub const GENERATOR_VERSION: &str = "charstudio-40";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -261,9 +264,8 @@ pub fn skin_look(r: &profile::Resolved) -> (String, String, [f32; 3]) {
     let mean = pack::pack().skin_mean(&tex).1;
     let want = albedo(r.melanin, r.redness);
     let tint = [0, 1, 2].map(|i| (want[i] / mean[i]).clamp(0.0, 1.0));
-    if r.hair_style == "bald" {
-        tex += "|bald";
-    }
+    // (without the hair MakeHuman's skins have painted on the scalp: it is another person's colour and hairline)
+    tex += "|bald";
     if r.freckles > 0.05 {
         tex += &format!("|f{:.1}", r.freckles);
     }
@@ -311,8 +313,8 @@ fn generate_here(r: &profile::Resolved) -> Character {
         let mut ward = wear::Wardrobe::new(&body, &w);
         let clothes = wear::dress(r, &mut ward);
         let mut all = wear::face_parts(r, &ward);
-        all.extend(wear::beard(r, &ward));
-        all.extend(wear::hair(r, &ward, &clothes));
+        all.extend(bristles::beard(r, &ward));
+        all.extend(groom::hair(r, &ward, &clothes));
         all.extend(clothes);
         (all, ward.covered, ward.nrm)
     };
@@ -345,9 +347,9 @@ fn generate_here(r: &profile::Resolved) -> Character {
                     (Mat::Teeth, _) => (500, 0.003),
                     (Mat::Tongue, _) => (120, 0.003),
                     (Mat::Eye, _) => (500, 0.0004),
-                    (Mat::HairCards, _) => (2_600, 0.004),
-                    (Mat::Beard, _) => (2_600, 0.002),
-                    (Mat::Lash | Mat::Brow, _) => (200, 0.001),
+                    // (hair is grown for its level of detail: groom.rs)
+                    (Mat::HairCards | Mat::Beard | Mat::Brow, _) => return,
+                    (Mat::Lash, _) => (200, 0.001),
                     _ => (1_300, 0.004),
                 };
                 x.simplify(n, e * size);

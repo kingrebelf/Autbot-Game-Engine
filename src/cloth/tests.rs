@@ -202,7 +202,8 @@ fn long_hair_is_pinned_at_the_scalp_and_free_at_the_tips() {
     let c = long_haired();
     let p = c.pieces.iter().find(|p| p.mat == Mat::HairCards).expect("long hair has cards");
     assert_eq!((p.sim.as_str(), p.pin.len()), ("hair", p.pos.len()));
-    assert!(p.uv.iter().all(|uv| (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1])));
+    // (whole numbers in the uv say how light a ribbon is and how grey: 64 and 16 steps)
+    assert!(p.uv.iter().all(|uv| (0.0..64.0).contains(&uv[0]) && (0.0..16.0).contains(&uv[1])));
     let (chin, h) = (c.body.marks.chin_y, c.body.marks.height);
     for (v, w) in p.pos.iter().zip(&p.pin) {
         assert!(v.y < chin + 0.05 * h || *w > 0.99, "a strand over the ears is loose: {w} at {v}");
@@ -216,7 +217,7 @@ fn long_hair_is_pinned_at_the_scalp_and_free_at_the_tips() {
 #[test]
 fn hair_pictures_are_cut_out_and_take_the_asked_colour() {
     for style in ["short", "curly", "afro", "bob", "long", "ponytail", "bun"] {
-        for (name, color) in [("black", [0.012, 0.011, 0.010]), ("brown", [0.09, 0.045, 0.02]), ("ginger", [0.42, 0.14, 0.04])] {
+        for (name, color) in [("black", [0.012, 0.011, 0.010]), ("brown", [0.09, 0.045, 0.02]), ("ginger", profile::named("ginger"))] {
             let c = human::generate(&resolve(json!({"seed": 41, "sex": "female", "age": 25, "detail": "crowd", "hair": {"style": style, "color": name}})));
             let p = c.pieces.iter().find(|p| p.mat == Mat::HairCards).unwrap();
             let im = human::pack::texture(&p.tex).unwrap();
