@@ -71,7 +71,7 @@ fn strip_mesh(k: &mut Kb, t: &Strip, region: &str) {
     // (nobody drives over a yard in one line: no ruts)
     let m = if m.id == kit::M_DIRT { Mat { layer: m.layer | 4, ..m } } else { m };
     let skirt = if t.s.starts_with("crop:") || t.s == "grass" { 0.25 } else { 0.18 };
-    let edge = if matches!(t.s.as_str(), "asphalt" | "concrete" | "stone_paving" | "composite") { Mat::new(kit::M_CURB, [0.55, 0.54, 0.52]) } else { m };
+    let edge = if matches!(t.s.as_str(), "asphalt" | "concrete" | "stone_paving" | "flags" | "composite") { Mat::new(kit::M_CURB, [0.55, 0.54, 0.52]) } else { m };
     let (nr, nc) = (t.rows.len(), t.rows.first().map_or(0, |r| r.len()));
     if nr < 2 || nc < 2 || t.rows.iter().any(|r| r.len() != nc) {
         return;
@@ -542,10 +542,10 @@ impl Yards<'_, '_> {
             let slabs: Vec<Option<Vec3>> = (0..=n)
                 .map(|i| {
                     let p = inner(i);
-                    (0..14).map(|t| p.xz() + out * (t as f32 * 0.25)).find(|q| self.slab_at(*q).is_some()).and_then(|q| {
+                    (0..28).map(|t| p.xz() + out * (t as f32 * 0.25)).find(|q| self.slab_at(*q).is_some()).and_then(|q| {
                         let q = q + out * 0.3;
                         let y = self.slab_at(q).or_else(|| self.slab_at(q - out * 0.3))?;
-                        ((y - p.y).abs() < 0.6).then(|| Vec3::new(q.x, y + 0.006, q.y))
+                        ((y - p.y).abs() < 0.3 + 0.1 * q.distance(p.xz())).then(|| Vec3::new(q.x, y + 0.006, q.y))
                     })
                 })
                 .collect();
@@ -555,7 +555,19 @@ impl Yards<'_, '_> {
                 let end = (i..n).find(|j| joined(*j) != joined(i)).unwrap_or(n);
                 let mid = (inner(i).xz() + inner(end).xz()) * 0.5;
                 if joined(i) {
-                    let rows = (i..=end).filter_map(|j| Some(vec![inner(j), slabs[j]?])).collect();
+                    let far = (i..=end).filter_map(|j| Some(slabs[j]?.distance(inner(j)))).fold(0.0, f32::max);
+                    let m = (far / 1.2).ceil().max(1.0) as usize;
+                    // (from the slabs in: the same way round as `strip`, whose other side is not drawn)
+                    let row = |(from, to): (Vec3, Vec3)| -> Vec<Vec3> {
+                        (0..=m)
+                            .map(|t| {
+                                let p = from.lerp(to, t as f32 / m as f32);
+                                let y = if t == 0 || t == m { p.y } else { p.y.max(self.y(p.xz()) + 0.06) };
+                                Vec3::new(p.x, y, p.z)
+                            })
+                            .collect()
+                    };
+                    let rows = (i..=end).filter_map(|j| Some(row((slabs[j]?, inner(j))))).collect();
                     self.patch(mid).0.push((surface.into(), rows));
                 } else {
                     let posts = (i..=end).map(inner).collect();

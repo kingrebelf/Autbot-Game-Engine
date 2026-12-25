@@ -1099,7 +1099,7 @@ fn draw_patch(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f32,
 
 /// What the paved squares of a place are laid with: as its streets, but never asphalt.
 pub(super) fn square_surface(plan: &SettlementPlan) -> &str {
-    plan.roads.iter().find(|r| r.class != "path" && r.class != "lane").map(|r| r.surface.as_str()).filter(|s| *s != "asphalt").unwrap_or("stone_paving")
+    plan.roads.iter().find(|r| r.class != "path" && r.class != "lane").map(|r| r.surface.as_str()).filter(|s| *s != "asphalt").unwrap_or("flags")
 }
 
 /// The level of paving at a point: above the highest ground within `reach` metres.
