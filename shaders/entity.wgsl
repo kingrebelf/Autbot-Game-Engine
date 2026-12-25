@@ -3658,6 +3658,16 @@ fn shade(i: VOut) -> vec4f {
             m = mt(base, 0.0, 0.1);
             m.f0 = 0.05;
             let lit = f32((u32(max(e.params.w, 0.0)) >> min(layer, 31u)) & 1u);
+            if (layer == 2u || layer == 3u || layer == 9u) {
+                // (a head or fog lamp that is off is a ball of clear glass before a dark box: it shows the street upside
+                // down, the sky at its foot and the road at its top, with a bright rim where it bends the light most)
+                let down = -dot(n, local_up(i.rel));
+                let rim = 1.0 - clamp(-dot(n, normalize(i.rel)), 0.0, 1.0);
+                let clear = 0.035 + 0.30 * smoothstep(0.22, 0.62, down) + 0.22 * smoothstep(0.45, 0.8, rim);
+                // (from far off the lamp is one pixel, half chrome)
+                m.alb = base * mix(clear, 0.35, max(lit, smoothstep(0.004, 0.015, fw)));
+                m.rough = 0.05;
+            }
             // (streets at night are lit far brighter here, against the sun, than real ones: so are the lamps, or a headlamp
             // that faces one would look like a white sticker. Head and fog lamps glare most, the red ones a little)
             let glare = select(1.2, 7.0, layer == 2u || layer == 3u || layer == 9u);

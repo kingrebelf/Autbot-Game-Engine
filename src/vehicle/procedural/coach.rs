@@ -886,9 +886,9 @@ impl Coach {
             c + turn * DVec3::new(a * glass.x, h.y * 0.352 + 0.002, e * glass.z)
         });
         b.lump(c + DVec3::new(-0.09, 0.015, -h.z * 0.8), DVec3::new(0.07, 0.022, 0.02), DMat3::from_rotation_y(-0.5), 0.6, 3, PLASTIC, |q| q);
-        // rubber along the sill
-        let (a, z) = (self.s_at(l.axle_f + self.arch_r() + 0.03), self.s_at(l.axle_r - self.arch_r() - 0.03));
-        self.skin(b, (a, z), (0.0, 0.2), (0.1, 0.012), RAW, 0.003, PLASTIC, |q| (q.p.z - (sill - 0.045)).max(l.floor + 0.004 - q.p.z));
+        // rubber along the sill, into the arches (cut short of them it left a step of paint at each wheel)
+        let (a, z) = (self.s_at(l.axle_f), self.s_at(l.axle_r));
+        self.skin(b, (a, z), (0.0, 0.2), (0.1, 0.012), RAW, 0.003, PLASTIC, |q| (q.p.z - (sill - 0.045)).max(l.floor + 0.004 - q.p.z).max(0.003 - self.from_arch(q.p.y, q.p.z)));
         if self.van && self.coarse < 4.5 {
             // rub strips door by door, the sliding door's rail, the joint of the rear doors
             let ends = [l.axle_f + self.arch_r() + 0.05, doors[1], doors[2], l.axle_r - self.arch_r() - 0.05];
