@@ -934,6 +934,8 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         let w = -amp * (0.125 + 0.075 * sharp) * sharp;
         c = clamp((c + (n0 + n1 + n2 + n3) * w) / (1.0 + 4.0 * w), vec3f(0.0), vec3f(1.0));
     }
+    // (the curve pales bright colours: what was held back round a low sun gets its gold back)
+    c *= mix(vec3f(1.0), vec3f(1.0, 0.945, 0.80), gold * (1.0 - smoothstep(0.50, 0.92, le)));
     // contrast around mid grey, then saturation
     let ct = G.light2.y;
     c = pow(c, vec3f(1.0 / 2.2));
