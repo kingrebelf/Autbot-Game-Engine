@@ -784,6 +784,8 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
         s => s,
     };
     let tie = if style == "bun" { Vec3::new(0.0, [8.02, 7.62, 7.30, 7.62][me.way], [-0.40, -0.56, -0.50, -0.56][me.way]) } else { Vec3::new(0.0, [7.75, 7.45, 7.95, 7.55][me.way], -0.56 + if me.way == 2 { 0.10 } else { 0.0 }) };
+    // (a hat's brim is above the tie, or the tail would come out through it)
+    let tie = if hat { Vec3::new(0.0, tie.y.min(7.28), -0.44) } else { tie };
     let c = b.at("head");
     let crown = b.marks.crown_y;
     let h = Head {

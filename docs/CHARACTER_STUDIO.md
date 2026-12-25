@@ -179,9 +179,9 @@ the range is a repeated run with other work on the machine):
 
 | Detail | Vertices (all pieces) | Triangles | Generation | `.glb` |
 | --- | --- | --- | --- | --- |
-| crowd | about 9,000 | 12,500 | 95 to 130 ms | 1.4 MB |
-| standard | about 20,600 | 33,500 | 88 to 170 ms | 3.0 MB |
-| hero | about 52,000 | 94,000 | 95 to 160 ms | 8.1 MB |
+| crowd | 8,500 to 10,600 | 12,000 to 14,500 | 95 to 130 ms | 1.4 MB |
+| standard | 34,000 to 47,000 | 55,000 to 80,000 | 0.1 to 0.6 s | 5 to 7 MB |
+| hero | 70,000 to 100,000 | 120,000 to 170,000 | 0.2 to 0.9 s | 11 to 15 MB |
 
 The previous generator needed 26,000, 75,000 and 191,000 vertices, 0.34, 1.45 and 3.9 s, and 5, 16 and 39 MB for the
 same three. Hats, beards, long hair and layers add up to 5,000 vertices at crowd and standard detail. A crowd person keeps
