@@ -477,7 +477,16 @@ fn create(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut out = made.to_json();
     if let Some(s) = p.get("spawn") {
         let s = s.as_object().ok_or("spawn must be an object like {\"position\": [0, 0, 5]}")?;
-        let pos = s.get("position").cloned().unwrap_or(json!([0.0, 0.0, 0.0]));
+        let mut pos = s.get("position").cloned().unwrap_or(json!([0.0, 0.0, 0.0]));
+        let snap = s.get("snap_to_ground").and_then(Value::as_bool).unwrap_or(true);
+        // (a street is drawn on a bed over the ground: shoes stand on it, not in it)
+        if snap
+            && !["body", "lat", "lon", "height"].iter().any(|k| s.contains_key(*k))
+            && let Some(q) = pos.as_array().filter(|a| a.len() == 3).and_then(|a| Some([a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?]))
+        {
+            let lift = e.road_lift(q[0], q[2], e.ground_on(e.frame_body, q[0], q[2]) as f64);
+            pos = json!([q[0], q[1] + lift, q[2]]);
+        }
         let yaw = s.get("yaw").and_then(Value::as_f64).unwrap_or(0.0);
         let anim = s.get("animation").and_then(Value::as_str).unwrap_or("idle");
         let mut sp = json!({
@@ -485,7 +494,7 @@ fn create(e: &mut Engine, p: &Value) -> Result<Value, String> {
             "name": made.resolved["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&made.name),
             "position": pos,
             "rotation": [yaw, 0.0, 0.0],
-            "snap_to_ground": s.get("snap_to_ground").and_then(Value::as_bool).unwrap_or(true),
+            "snap_to_ground": snap,
             // (the model's own colours: an entity's colour multiplies its textures, and the default is 0.8)
             "color": [1.0, 1.0, 1.0],
             "animation": anim,

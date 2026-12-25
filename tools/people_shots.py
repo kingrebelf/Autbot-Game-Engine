@@ -5,7 +5,7 @@
 
 Starts a headless engine (on the test server gpu-run.sh picks the graphics card; scene scenes/flora_test.json), stands the people on a stone floor
 and writes one jpg per person and view, then stops the engine. Views: face, profile, back, half, body, hands, lineup
-(everybody), walk (four moments of a step), talk (four moments of talking). `clip=idle_talk` changes what they play,
+(everybody), walk (four moments of a step), talk (four moments of talking). A person is a preset, s7 (any seed: a stranger of the crowd) or a profile file. `clip=idle_talk` changes what they play,
 `time=15.5` the hour (three-quarter sun by default), `detail=standard`, `bin=<file>` another program, `set.<setting>=v` a
 setting. AUTBOT_SHADER_DIR=<folder> tries shaders without a build. The last line gives the frame's GPU time."""
 import json, math, os, subprocess, sys, time, urllib.request
@@ -14,8 +14,6 @@ WHO = {
     "ruth": {"preset": "ruth"}, "marcus": {"preset": "marcus"}, "lena": {"preset": "lena"}, "hector": {"preset": "hector"},
     "amara": {"preset": "amara"}, "kenji": {"preset": "kenji"}, "maya": {"preset": "maya"}, "walter": {"preset": "walter"},
     "officer": {"preset": "officer"},
-    # strangers: what a crowd is made of
-    "s7": {"seed": 7}, "s21": {"seed": 21}, "s33": {"seed": 33}, "s48": {"seed": 48}, "s90": {"seed": 90}, "s112": {"seed": 112},
 }
 # distance (m), height of the camera and of what it looks at (shares of the person's height), field of view, turn, size
 VIEWS = {
@@ -75,7 +73,7 @@ def main():
         people = []
         for i, w in enumerate(who):
             at = [x0 + side[0] * (i - (len(who) - 1) / 2) * 1.6, h, z0 + side[1] * (i - (len(who) - 1) / 2) * 1.6]
-            prof = dict(WHO.get(w) or json.loads(open(w).read()), detail=kv.get("detail", "standard"))
+            prof = dict(WHO.get(w) or ({"seed": int(w[1:])} if w[0] == "s" and w[1:].isdigit() else json.loads(open(w).read())), detail=kv.get("detail", "standard"))
             r = call("create_character", dict({k: prof.pop(k) for k in ("preset", "seed") if k in prof}, profile=prof, name=os.path.basename(w).split(".")[0], spawn={"position": at, "snap_to_ground": False, "animation": kv.get("clip", "idle")}))
             if not r:
                 continue
