@@ -91,6 +91,8 @@ The last lines name the eight slowest frames, what each spent more time on than 
 it: start there when a flight stutters. `AUTBOT_BENCH_CSV=<file>` writes every timer of every frame as a table, which
 shows patterns (a spike every 20 frames, say). A busy machine makes random slow frames: a cause in the engine shows in
 the same frame of every run.
+Where several programs share one graphics card, `AUTBOT_BENCH_LOCK=<file>.lock` lets a benchmark load its world beside
+them and wait for the file's lock (`flock`) only before it measures.
 
 ### What a change costs
 

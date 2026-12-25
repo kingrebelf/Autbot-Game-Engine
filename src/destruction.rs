@@ -543,7 +543,7 @@ pub fn find_trees(e: &Engine, center: DVec3, radius: f64, limit: usize) -> Vec<F
         let forest = &e.forest;
         let new: Vec<TileKey> = keys.iter().copied().filter(|k| !forest.tile_known(*k, &stamps)).collect();
         if new.len() > 1 {
-            new.par_iter().for_each(|k| drop(forest.tile_now(*k, &data, &stamps)));
+            crate::engine::frame_pool().install(|| new.par_iter().for_each(|k| drop(forest.tile_now(*k, &data, &stamps))));
         }
     }
     let mut out = vec![];

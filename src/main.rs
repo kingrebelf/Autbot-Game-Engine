@@ -79,6 +79,7 @@ mod world;
 mod groundtex;
 mod litter;
 mod impostor;
+mod surftex;
 mod vegtex_gpu;
 mod universe;
 mod nav;
@@ -811,6 +812,17 @@ fn run_steady(o: Opts) -> Result<(), String> {
     Ok(())
 }
 
+/// Where several runs share a graphics card: `AUTBOT_BENCH_LOCK=<file>.lock` makes a benchmark wait for that file's lock
+/// before it measures and hold it until it is done, so that a world can load while others still draw. It holds
+/// `<file>.want` (shared) while it waits, for others to see. Nothing without the variable.
+fn card_to_itself() -> Result<Option<std::fs::File>, String> {
+    let Some(path) = std::env::var_os("AUTBOT_BENCH_LOCK").map(std::path::PathBuf::from) else { return Ok(None) };
+    let open = |p: &std::path::Path| std::fs::OpenOptions::new().append(true).create(true).open(p).map_err(|e| format!("AUTBOT_BENCH_LOCK {}: {e}", p.display()));
+    let (want, lock) = (open(&path.with_extension("want"))?, open(&path)?);
+    want.lock_shared().and_then(|_| lock.lock()).map_err(|e| format!("AUTBOT_BENCH_LOCK {}: {e}", path.display()))?;
+    Ok(Some(lock))
+}
+
 fn bench_path(e: &mut Engine, o: &Opts) -> Result<(), String> {
     let (w, h) = o.size.unwrap_or((1600, 900));
     let tex = e.renderer.device.create_texture(&wgpu::TextureDescriptor {
@@ -849,6 +861,7 @@ fn bench_path(e: &mut Engine, o: &Opts) -> Result<(), String> {
         e.render_to(&view, w, h);
         let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
     }
+    let _alone = card_to_itself()?;
     e.renderer.perf.reset();
     e.renderer.perf.keep_samples();
     let mut times = vec![];

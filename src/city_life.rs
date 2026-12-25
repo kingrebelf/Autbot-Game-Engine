@@ -14,8 +14,6 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::sync::mpsc;
 
-/// Cars came to ordinary streets about then.
-pub const CARS_FROM: i32 = 1912;
 /// Seconds without another plan before the work starts: whoever builds a town in many calls is not interrupted.
 const QUIET_S: f32 = 1.5;
 
@@ -83,7 +81,7 @@ fn towns() -> (Vec<Town>, Streets) {
             for x in [plan.centre[0], plan.centre[1], plan.radius_m, plan.population as f32] {
                 like = mix(like, x.to_bits() as u64);
             }
-            let motor = plan.roads.iter().any(|r| r.points.len() > 1) && year_of(plan) >= CARS_FROM;
+            let motor = plan.roads.iter().any(|r| r.points.len() > 1) && plan.year_or_era() >= crate::roadnet::CARS_FROM;
             if motor {
                 roads.of.insert(name.to_string());
                 roads.like = mix(mix(roads.like, like), plan.roads.len() as u64);
@@ -101,11 +99,6 @@ fn towns() -> (Vec<Town>, Streets) {
         }
         (out, roads)
     })
-}
-
-fn year_of(plan: &crate::architect::settlement::SettlementPlan) -> i32 {
-    let era = || plan.buildings.first().map(|b| b.era.clone()).or_else(|| plan.stats.get("era").and_then(|v| v.as_str()).map(str::to_string)).unwrap_or_else(|| "modern".into());
-    if plan.year != 0 { plan.year } else { crate::architect::epoch::year_in(&era()) }
 }
 
 /// The road network was built by hand: it is theirs.

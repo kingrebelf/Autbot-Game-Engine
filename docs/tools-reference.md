@@ -2392,6 +2392,7 @@ Start traffic on this body's road network: procedural cars (sedans, hatchbacks, 
 | `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
 | `far_draw_radius` | number | no | Cars without a body are drawn as simple instanced cars out to this distance from the camera, so views from above look as busy as the traffic is (default 1500 m, 0 = off). Range 0 to 5000. |
 | `window` | number | no | In a city too big to fill (more than 120 km of lanes) the cars are kept within this distance of the camera, as dense as the streets there ask for, and go with it (default 1200 m, 0 = spread max_cars over the whole network). Range 0 to 10000. |
+| `any_year` | boolean | no | Drive also on the streets of places from before there were cars (1912). Default false: those get no cars, and streets up to 1960 get fewer than today. |
 | `buses` | boolean | no | Buses go round the bus stops of the towns here between 5:00 and 23:30, wait at each and take on the commuters who stand there (default true). |
 
 Returns: `{started, cars, target_on_road, spawned, state}`
@@ -2433,6 +2434,7 @@ Change the running traffic's settings: density, car limits, personality mix, par
 | `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
 | `far_draw_radius` | number | no | Cars without a body are drawn as simple instanced cars out to this distance from the camera, so views from above look as busy as the traffic is (default 1500 m, 0 = off). Range 0 to 5000. |
 | `window` | number | no | In a city too big to fill (more than 120 km of lanes) the cars are kept within this distance of the camera, as dense as the streets there ask for, and go with it (default 1200 m, 0 = spread max_cars over the whole network). Range 0 to 10000. |
+| `any_year` | boolean | no | Drive also on the streets of places from before there were cars (1912). Default false: those get no cars, and streets up to 1960 get fewer than today. |
 | `buses` | boolean | no | Buses go round the bus stops of the towns here between 5:00 and 23:30, wait at each and take on the commuters who stand there (default true). |
 
 Returns: `same as traffic_state`

@@ -85,10 +85,13 @@ fn bar(k: &mut Kb, f: &Fr, u: [f32; 2], y: [f32; 2], d: [f32; 2], m: &Mat) {
     if dy < 1e-4 || du < 1e-4 {
         return;
     }
-    k.quad_uv([p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)], [[u[0], y[0]], [u[1], y[0]], [u[1], y[1]], [u[0], y[1]]], f.n, m, [1.0; 4]);
+    // wood grain runs along the piece
+    let turn = m.id == M_WOOD && dy > du;
+    let q = |a: f32, b: f32| if turn { [b, a] } else { [a, b] };
+    k.quad_uv([p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)], [q(u[0], y[0]), q(u[1], y[0]), q(u[1], y[1]), q(u[0], y[1])], f.n, m, [1.0; 4]);
     if dy >= du {
         for (a, s) in [(0, -1.0f32), (1, 1.0)] {
-            k.quad_uv([p(a, 0, 0), p(a, 0, 1), p(a, 1, 1), p(a, 1, 0)], [[0.0, y[0]], [dd, y[0]], [dd, y[1]], [0.0, y[1]]], f.t * s, m, [0.8; 4]);
+            k.quad_uv([p(a, 0, 0), p(a, 0, 1), p(a, 1, 1), p(a, 1, 0)], [q(0.0, y[0]), q(dd, y[0]), q(dd, y[1]), q(0.0, y[1])], f.t * s, m, [0.8; 4]);
         }
     } else {
         for (b, s) in [(0, -1.0f32), (1, 1.0)] {
@@ -293,6 +296,8 @@ struct Style {
     door_drop: f32,
     asian: bool,
     garden: bool,
+    /// not a private house: people come in from the street
+    public: bool,
     /// many windows: leave out the smallest pieces
     lite: bool,
     party: bool,
@@ -370,6 +375,10 @@ fn style(s: &KitSpec) -> Style {
     let (old, modern) = (age == Age::Old, matches!(age, Age::Modern | Age::Future));
     // a small house is never a glass box
     if house && wall == WallKind::Curtain && s.floors <= 3 {
+        wall = WallKind::Plaster;
+    }
+    // nobody hangs clapboard on a block of flats
+    if wall == WallKind::Siding && s.floors > 4 {
         wall = WallKind::Plaster;
     }
     // sheet metal, panels and poured concrete are modern: before that a shed or a mill was brick
@@ -491,6 +500,7 @@ fn style(s: &KitSpec) -> Style {
         glass_tint: Vec3::new(0.9, 0.93, 0.92),
         door_drop: s.door_drop.clamp(0.0, 4.0),
         asian,
+        public: !house || s.floors > 3,
         garden: matches!(s.form.as_str(), "" | "mansion" | "modern_villa") && !s.stilts && s.door_drop > 2.4 && s.plinth > 2.4,
         lite: false,
         party: s.party_wall,
@@ -623,21 +633,47 @@ fn head_curve(o: &Op, seg: usize, grow: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
+/// Tag in a wall material's layer (the bits over the material's own eight): a strip under a sill, streaked with dirt.
+const SILL_STAIN: u32 = 0x100;
+
+/// Walls that show the runs under their sills.
+fn stains(id: u32) -> bool {
+    matches!(id, M_PLASTER | M_BRICK | M_STONE | M_SIDING | M_CONCRETE | M_RUBBLE | M_MUD)
+}
+
 /// A wall from y0 to y1 with holes for its openings, then the openings themselves.
 #[allow(clippy::too_many_arguments)]
 fn wall(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], m: &Mat) {
     let ops: Vec<Op> = ops.iter().copied().filter(|o| o.u0 > -1e-3 && o.u1 < len + 1e-3 && o.y0 > y0 - 1e-3 && o.y1 < y1 + 1e-3 && o.u1 - o.u0 > 0.2 && o.y1 - o.y0 > 0.2).collect();
+    // what the rain washes off the sills runs down the wall under them: strips [u0, u1, foot, top] cut out of the wall
+    // (entity.wgsl reads the tag, and in `ao` how far up a strip a point is)
+    const RUN: f32 = 1.3;
+    let mut strips: Vec<[f32; 4]> = vec![];
+    // (the lower storeys of a big building come first: once it has many pieces, those high up go without)
+    if !st.lite && stains(m.id) && k.m.triangles() < 16_000 {
+        for o in ops.iter().filter(|o| matches!(o.kind, K::Win | K::Strip) && o.hood != 9) {
+            let (a, b) = ((o.u0 - 0.12).max(0.0), (o.u1 + 0.12).min(len));
+            // down to the next opening at most, and never into a neighbour's strip
+            let below = ops.iter().filter(|q| q.y1 < o.y0 + 1e-3 && q.u1 > a && q.u0 < b).map(|q| q.y1).fold(y0, f32::max);
+            let foot = (o.y0 - RUN).max(below);
+            let clear = ops.iter().all(|q| q.u0 >= b || q.u1 <= a || q.y0 >= o.y0 - 1e-3 || q.y1 <= foot + 1e-3) && strips.iter().all(|t| t[0] >= b || t[1] <= a || t[2] >= o.y0 || t[3] <= foot);
+            if o.y0 - foot > 0.3 && clear {
+                strips.push([a, b, foot, o.y0]);
+            }
+        }
+    }
     let mut ys: Vec<f32> = vec![y0, y1];
-    for o in &ops {
-        ys.push(o.y0);
-        ys.push(o.y1);
+    for (a, b) in ops.iter().map(|o| (o.y0, o.y1)).chain(strips.iter().map(|t| (t[2], t[3]))) {
+        ys.push(a);
+        ys.push(b);
     }
     ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
     ys.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
     for w in ys.windows(2) {
         let (a, b) = (w[0], w[1]);
         let mid = (a + b) * 0.5;
-        let mut cuts: Vec<(f32, f32)> = ops.iter().filter(|o| o.y0 <= mid && o.y1 >= mid).map(|o| (o.u0, o.u1)).collect();
+        let holes = ops.iter().filter(|o| o.y0 <= mid && o.y1 >= mid).map(|o| (o.u0, o.u1));
+        let mut cuts: Vec<(f32, f32)> = holes.chain(strips.iter().filter(|t| t[2] <= mid && t[3] >= mid).map(|t| (t[0], t[1]))).collect();
         cuts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         let mut u = 0.0;
         for (c0, c1) in cuts.iter().chain(std::iter::once(&(len, len))) {
@@ -646,6 +682,10 @@ fn wall(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], 
             }
             u = u.max(*c1);
         }
+    }
+    let sm = Mat { layer: m.layer | SILL_STAIN, ..*m };
+    for t in &strips {
+        k.rect_n(f.o, f.t, Vec3::Y, t[0], t[1], t[2], t[3], Vec2::ZERO, &sm, [1.0 - (t[3] - t[2]) / RUN, 1.0], f.n);
     }
     for o in &ops {
         if o.kind == K::Garage {
@@ -803,9 +843,11 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
             } else if o.kind == K::Strip {
                 let n = (w / 3.0).round().max(1.0) as usize;
                 let pw = w / n as f32;
+                // tall glazing at street level is a shop, a lobby or a showroom: furnished as one and lit at night
+                let shop = st.public && o.y0 < 0.8 && h > 1.6;
                 for i in 0..n {
                     let a = o.u0 + i as f32 * pw;
-                    glass(k, f, [a, a + pw], y, gd, st.glass_tint, false);
+                    glass(k, f, [a, a + pw], y, gd, st.glass_tint, shop);
                     if i > 0 {
                         rail(k, st.lite, f, [a - 0.035, a + 0.035], y, [gd, gd + 0.09], &fm);
                     }
@@ -1333,6 +1375,9 @@ fn mass(k: &mut Kb, st: &Style, s: &KitSpec, m: &Mass, r: &mut R) {
         } else {
             wall(k, st, f, *len, m.y0, top, &ops, &st.wall_mat);
         }
+        if !matches!(m.faces[i], Fa::Arcade | Fa::Blind) || (m.faces[i] == Fa::Blind && !st.party) {
+            clutter(k, st, s, m, f, *len, i, &ops);
+        }
         if m.faces[i] == Fa::Arcade {
             // the wall behind the arches
             let (cs, bw) = bays(*len, st.bay, false);
@@ -1349,6 +1394,168 @@ fn mass(k: &mut Kb, st: &Style, s: &KitSpec, m: &Mass, r: &mut R) {
     }
     corner_trim(k, st, m);
     roof(k, st, s, m, r);
+}
+
+/// What builders, plumbers and electricians have hung on a wall over the years: air bricks, vents, meters and their
+/// conduits, soil pipes, cables, air conditioners, dishes, a lamp, a letter box and a number at the door. Placed where
+/// no window is, by a random stream of its own, so that the building itself stays as it was.
+#[allow(clippy::too_many_arguments)]
+fn clutter(k: &mut Kb, st: &Style, s: &KitSpec, m: &Mass, f: &Fr, len: f32, side: usize, ops: &[Op]) {
+    // (a big building reads by its masses: past a budget it goes without)
+    let budget = if s.w * s.d > 2500.0 { 3_000 } else { 14_000 };
+    if st.age == Age::Old || st.asian || len < 2.5 || s.region.is_empty() || k.m.triangles() > budget {
+        return;
+    }
+    let mut r = R(s.seed.wrapping_mul(0xD134_2543_DE82_EF95) ^ ((side as u64 + 1) << 32) ^ (((m.x[0] + m.z[0] * 7.0) * 64.0) as i64 as u64) | 1);
+    let (top, y0) = (m.top(), m.y0);
+    let free = |u: [f32; 2], y: [f32; 2]| {
+        u[0] > 0.3 && u[1] < len - 0.3 && y[1] < top - 0.3 && !ops.iter().any(|o| o.u0 - 0.32 < u[1] && o.u1 + 0.32 > u[0] && o.y0 - 0.12 < y[1] && o.y1 + 0.28 > y[0])
+    };
+    let front = side == 0;
+    let modern = st.age == Age::Modern;
+    let shop = m.faces[side] == Fa::Shop;
+    let from = if shop { y0 + m.fh + 0.4 } else { y0 };
+    let house = s.category == "residential";
+    let iron = Mat::new(M_METAL, [0.16, 0.16, 0.17]);
+    let grey = Mat::new(M_PAINT, [0.56, 0.57, 0.56]);
+    let white = Mat::new(M_PAINT, [0.86, 0.86, 0.83]);
+    let dark = Mat::new(M_PAINT, [0.05, 0.05, 0.05]);
+    // a small louvred grille
+    let grille = |k: &mut Kb, u: f32, y: f32, w: f32, h: f32, fm: &Mat| {
+        slab(k, f, [u, u + w], [y, y + h], [0.0, 0.018], fm);
+        let n = (h / 0.045).round().max(2.0) as usize;
+        for i in 0..n {
+            let a = y + 0.012 + (h - 0.024) * i as f32 / n as f32;
+            panel(k, f, [u + 0.014, u + w - 0.014], [a, a + 0.018], 0.0195, &dark);
+        }
+    };
+    // air bricks near the ground
+    if y0 < 0.1 && !shop && matches!(st.wall, WallKind::Brick | WallKind::Stone | WallKind::Plaster) {
+        let clay = if st.wall == WallKind::Brick { Mat::new(M_BRICK, [0.42, 0.25, 0.19]).layer(3) } else { grey };
+        let n = (len / 3.6).floor().max(1.0) as usize;
+        for i in 0..n {
+            let u = len * (i as f32 + 0.5) / n as f32 + r.range(-0.5, 0.5);
+            if free([u - 0.05, u + 0.28], [y0 + 0.16, y0 + 0.32]) {
+                grille(k, u, y0 + 0.17, 0.225, 0.075 * 1.9, &clay);
+            }
+        }
+    }
+    // kitchen and bathroom vents upstairs
+    if !front || r.chance(0.3) {
+        for fl in 0..m.floors.min(6) {
+            let (u, y) = (r.range(0.5, len - 0.8), y0 + fl as f32 * m.fh + r.range(1.9, 2.3).min(m.fh - 0.5));
+            if y > from && r.chance(0.6) && free([u, u + 0.2], [y, y + 0.2]) {
+                grille(k, u, y, 0.17, 0.17, if modern { &white } else { &iron });
+            }
+        }
+    }
+    // the soil pipe up the back, its branch and its brackets
+    if side == 2 && !matches!(st.age, Age::Future | Age::Classic) {
+        for _ in 0..6 {
+            let u = r.range(0.6, len - 0.7);
+            if ops.iter().all(|o| o.u0 - 0.2 > u + 0.06 || o.u1 + 0.2 < u - 0.06) {
+                let pm = if modern { grey } else { iron };
+                bar(k, f, [u - 0.055, u + 0.055], [y0, top - 0.25], [0.03, 0.14], &pm);
+                let mut y = y0 + 1.0;
+                while y < top - 0.6 {
+                    slab(k, f, [u - 0.085, u + 0.085], [y, y + 0.05], [0.0, 0.15], &pm);
+                    y += 1.8;
+                }
+                break;
+            }
+        }
+    }
+    if !modern {
+        // iron tie plates of old walls that were pulled straight again
+        if st.wall == WallKind::Brick && m.floors >= 2 && r.chance(0.35) {
+            for i in 0..2 {
+                let (u, y) = (len * (0.3 + 0.4 * i as f32), y0 + m.fh - 0.12);
+                if free([u - 0.15, u + 0.15], [y - 0.15, y + 0.15]) {
+                    ring(k, f.at(u, y, 0.0), f.t, Vec3::Y, f.n, 0.15, 0.05, 0.03, 10, &iron);
+                    slab(k, f, [u - 0.03, u + 0.03], [y - 0.12, y + 0.12], [0.0, 0.035], &iron);
+                }
+            }
+        }
+    } else if y0 < 0.1 {
+        // the meters, and the conduit that feeds them
+        let near = if r.chance(0.5) { 0.45 } else { len - 1.0 };
+        if side == 1 || side == 3 || (front && st.party && !shop) {
+            if free([near, near + 0.4], [y0 + 0.9, y0 + 1.6]) {
+                slab(k, f, [near, near + 0.36], [y0 + 1.0, y0 + 1.5], [0.0, 0.17], &grey);
+                panel(k, f, [near + 0.05, near + 0.31], [y0 + 1.2, y0 + 1.42], 0.172, &dark);
+                if ops.iter().all(|o| o.u0 - 0.05 > near + 0.2 || o.u1 + 0.05 < near + 0.16) {
+                    bar(k, f, [near + 0.165, near + 0.195], [y0 + 1.5, top - 0.3], [0.0, 0.03], &grey);
+                }
+            }
+        }
+        // a telephone cable run along the floor line, tacked up by hand
+        if r.chance(0.7) && !shop {
+            let y = y0 + if m.floors > 1 { m.fh - 0.09 } else { m.fh - 0.45 };
+            let n = (len / 1.6).ceil() as usize;
+            if ops.iter().all(|o| o.y0 > y + 0.05 || o.y1 < y - 0.2) {
+                for i in 0..n {
+                    let (a, b) = (len * i as f32 / n as f32, len * (i + 1) as f32 / n as f32);
+                    let (p, q) = (y + 0.018 * (i as f32 * 2.3).sin(), y + 0.018 * ((i + 1) as f32 * 2.3).sin());
+                    k.beam(f.at(a, p, 0.012), f.at(b, q, 0.012), f.n, 0.014, 0.014, &dark);
+                }
+            }
+        }
+    }
+    // air conditioners: many where it is hot or crowded, a few elsewhere, on the front only where people don't mind
+    let hot = matches!(s.region.as_str(), "east_asia" | "south_asia" | "southeast_asia" | "middle_east" | "north_africa" | "latin_america" | "sub_saharan_africa" | "mediterranean");
+    let share = if !modern || s.w * s.d > 1200.0 { 0.0 } else if hot { if front { 0.22 } else { 0.5 } } else if front { 0.0 } else if house { 0.10 } else { 0.25 };
+    if share > 0.0 {
+        for o in ops.iter().filter(|o| o.kind == K::Win && o.y0 > from) {
+            let (w, h) = (0.82, 0.56);
+            let u = if r.chance(0.5) { o.u1 + 0.36 } else { o.u0 - 0.36 - w };
+            let y = o.y0 + r.range(-0.35, 0.1);
+            if !r.chance(share) || !free([u, u + w], [y - 0.08, y + h]) {
+                continue;
+            }
+            slab(k, f, [u, u + w], [y, y + h], [0.10, 0.40], &white);
+            let c = f.at(u + w * 0.42, y + h * 0.5, 0.402);
+            disc(k, c, f.t, Vec3::Y, f.n, 0.215, 14, &dark);
+            for q in [0.21, 0.145, 0.08] {
+                ring(k, c, f.t, Vec3::Y, f.n, q, 0.012, 0.006, 12, &grey);
+            }
+            for a in [u + 0.1, u + w - 0.14] {
+                slab(k, f, [a, a + 0.04], [y - 0.05, y], [0.0, 0.40], &grey);
+            }
+            // the pipes to the room
+            bar(k, f, [u + w - 0.09, u + w - 0.03], [y + h, y + h + 0.3], [0.0, 0.05], &white);
+        }
+    }
+    // a dish
+    if modern && house && r.chance(if front { 0.12 } else { 0.25 }) && m.floors >= 2 {
+        let (u, y) = (if r.chance(0.5) { 0.7 } else { len - 0.7 }, top - 1.0);
+        if free([u - 0.35, u + 0.35], [y - 0.4, y + 0.35]) {
+            let c = f.at(u, y, 0.34);
+            let n = (f.n + Vec3::Y * 0.55 + f.t * r.range(-0.5, 0.5)).normalize();
+            let t = Vec3::Y.cross(n).normalize();
+            disc(k, c, t, n.cross(t), n, 0.30, 16, &Mat::new(M_PAINT, [0.72, 0.72, 0.70]));
+            disc(k, c - n * 0.004, t, n.cross(t), -n, 0.30, 16, &grey);
+            k.beam(f.at(u, y - 0.12, 0.0), c - n * 0.01, f.t, 0.035, 0.035, &grey);
+            k.beam(c - n.cross(t) * 0.28, c + n * 0.30, t, 0.018, 0.018, &grey);
+        }
+    }
+    // at the front door: a lamp, a letter box, the number
+    if front && !shop {
+        if let Some(d) = ops.iter().find(|o| o.kind == K::Door && o.y0 < y0 + 0.2) {
+            let u = d.u1 + 0.26;
+            if d.u1 + 0.5 < len {
+                let y = d.y0 + 1.95;
+                slab(k, f, [u - 0.05, u + 0.05], [y + 0.12, y + 0.2], [0.0, 0.1], &iron);
+                slab(k, f, [u - 0.055, u + 0.055], [y - 0.1, y + 0.12], [0.03, 0.14], &Mat::new(M_PAINT, [1.0, 0.86, 0.62]).layer(8));
+                slab(k, f, [u - 0.065, u + 0.065], [y - 0.12, y - 0.1], [0.02, 0.15], &iron);
+                if house && r.chance(0.7) {
+                    let box_ = Mat::new(M_PAINT, r.pick(&[[0.12, 0.12, 0.13], [0.42, 0.08, 0.07], [0.15, 0.25, 0.18], [0.6, 0.6, 0.58]]));
+                    slab(k, f, [u - 0.14, u + 0.14], [d.y0 + 1.05, d.y0 + 1.4], [0.0, 0.11], &box_);
+                    panel(k, f, [u - 0.1, u + 0.1], [d.y0 + 1.31, d.y0 + 1.335], 0.112, &dark);
+                }
+                slab(k, f, [u - 0.08, u + 0.08], [d.y0 + 1.55, d.y0 + 1.66], [0.0, 0.012], &if modern { iron } else { white });
+            }
+        }
+    }
 }
 
 /// Floor bands, cornices, framing and downpipes of one face.
@@ -1401,9 +1608,16 @@ fn timber_frame(k: &mut Kb, st: &Style, m: &Mass, f: &Fr, len: f32) {
         }
         us.sort_by(|a, b| a.partial_cmp(b).unwrap());
         us.dedup_by(|a, b| (*a - *b).abs() < 0.3);
-        for u in &us {
+        // (hewn by hand: no two of a width, none quite upright)
+        let rough = |i: usize| ((i as f32 * 12.9898 + fl as f32 * 78.233 + len * 3.7 + f.n.x * 5.1).sin() * 43758.547).fract();
+        for (i, u) in us.iter().enumerate() {
             let u = u.clamp(0.1, len - 0.1);
-            bar(k, f, [u - 0.09, u + 0.09], [y0 + 0.2, y1 - 0.2], [0.0, 0.045], &oak);
+            if st.asian {
+                bar(k, f, [u - 0.09, u + 0.09], [y0 + 0.2, y1 - 0.2], [0.0, 0.045], &oak);
+                continue;
+            }
+            let (a, b) = (rough(i) * 0.025, rough(i + 40) * 0.025);
+            k.beam(f.at(u + a, y0 + 0.17, 0.018), f.at(u + b, y1 - 0.17, 0.018), f.n, 0.18 + 0.05 * rough(i + 80), 0.07, &oak);
         }
         if st.asian {
             continue;
@@ -1454,7 +1668,14 @@ fn corner_trim(k: &mut Kb, st: &Style, m: &Mass) {
 
 fn downpipe(k: &mut Kb, f: &Fr, u: f32, y0: f32, y1: f32) {
     let m = Mat::new(M_METAL, [0.3, 0.31, 0.32]);
-    bar(k, f, [u - 0.045, u + 0.045], [y0, y1], [0.02, 0.11], &m);
+    bar(k, f, [u - 0.045, u + 0.045], [y0 + 0.12, y1], [0.03, 0.12], &m);
+    // collars where the lengths join, a shoe at the foot, the swan neck up to the gutter
+    let mut y = y0 + 0.9;
+    while y < y1 - 0.4 {
+        slab(k, f, [u - 0.07, u + 0.07], [y, y + 0.06], [0.0, 0.135], &m);
+        y += 1.83;
+    }
+    k.beam(f.at(u, y0 + 0.16, 0.075), f.at(u, y0 + 0.04, 0.19), f.t, 0.09, 0.09, &m);
 }
 
 /// A gable: the triangle of wall above the eaves with a hole for an attic light.
@@ -1535,6 +1756,22 @@ pub(super) fn roof_plane(k: &mut Kb, a: Vec3, b: Vec3, c: Vec3, d: Vec3, th: f32
         let e = n.cross(q - p).normalize();
         let e = if e.dot((p + q) * 0.5 - c0) < 0.0 { -e } else { e };
         k.quad_uv([p, q, q + o, p + o], [[0.0, 0.0], [l, 0.0], [l, th], [0.0, th]], e, edge, [1.0; 4]);
+    }
+    // the rolls of the lowest course break the line of the eaves (0.21 m apart, as entity.wgsl `tiles` draws them)
+    let len = (b - a).length();
+    if top.id == M_TILE && (a.y - b.y).abs() < 1e-3 && a.y < d.y - 0.1 && (1.0..30.0).contains(&len) {
+        const TILE: f32 = 0.21;
+        for i in 0..(len / TILE) as usize {
+            let at = |u: f32, v: f32, h: f32| a + along * ((i as f32 + u) * TILE) + up * v + n * h;
+            let prof = [(0.22, 0.0), (0.34, 0.03), (0.5, 0.042), (0.66, 0.03), (0.78, 0.0)];
+            for w in prof.windows(2) {
+                let ((u0, h0), (u1, h1)) = (w[0], w[1]);
+                let nn = (n * (u1 - u0) * TILE - along * (h1 - h0)).normalize();
+                let uv = |u: f32, v: f32| [(i as f32 + u) * TILE, v];
+                k.quad_uv([at(u0, -0.05, h0), at(u1, -0.05, h1), at(u1, 0.22, h1 * 0.15), at(u0, 0.22, h0 * 0.15)], [uv(u0, 0.01), uv(u1, 0.01), uv(u1, 0.22), uv(u0, 0.22)], nn, top, [1.0; 4]);
+                k.tri_uv([at(0.5, -0.05, -0.012), at(u0, -0.05, h0), at(u1, -0.05, h1)], [uv(0.5, 0.0), uv(u0, 0.02), uv(u1, 0.02)], -up, top);
+            }
+        }
     }
 }
 
@@ -2100,18 +2337,21 @@ fn steps(k: &mut Kb, st: &Style, f: &Fr, u: f32, w: f32, y0: f32, drop: f32) {
         }
     }
     if n > 4 {
-        let rm = Mat::new(M_METAL, [0.13, 0.13, 0.14]);
+        let old = st.age == Age::Old;
+        // (iron rails are later than the middle ages: before them oak)
+        let rm = if old { Mat::new(M_WOOD, [0.35, 0.3, 0.24]) } else { Mat::new(M_METAL, [0.13, 0.13, 0.14]) };
+        let th = if old { 0.075 } else { 0.05 };
         let end = land + (n - 1) as f32 * going;
         let ye = y0 - drop * (n - 1) as f32 / n as f32;
         for s in [-1.0f32, 1.0] {
             let x = u + s * (hw - 0.06);
-            k.beam(f.at(x, y0 + 0.95, 0.02), f.at(x, y0 + 0.95, land), f.t, 0.05, 0.04, &rm);
-            k.beam(f.at(x, y0 + 0.95, land), f.at(x, ye + 0.95, end), f.t, 0.05, 0.04, &rm);
+            k.beam(f.at(x, y0 + 0.95, 0.02), f.at(x, y0 + 0.95, land), f.t, th, th * 0.8, &rm);
+            k.beam(f.at(x, y0 + 0.95, land), f.at(x, ye + 0.95, end), f.t, th, th * 0.8, &rm);
             let np = ((end / 0.9).ceil() as usize).max(2);
             for i in 0..=np {
                 let d = 0.05 + (end - 0.08) * i as f32 / np as f32;
                 let y = if d < land { y0 } else { y0 + (ye - y0) * (d - land) / (end - land).max(0.1) };
-                k.beam(f.at(x, y - 0.1, d), f.at(x, y + 0.95, d), f.t, 0.035, 0.035, &rm);
+                k.beam(f.at(x, y - 0.1, d), f.at(x, y + 0.95, d), f.t, th * 0.7, th * 0.7, &rm);
             }
         }
     }
@@ -2185,7 +2425,17 @@ fn balcony(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: f32, deep: f32, rail:
             }
             k.obox(c + Vec3::Y * (y0 + 0.03), [t, Vec3::Y, n], Vec3::new(l * 0.5, 0.02, 0.02), &m);
         } else {
-            k.obox(c + Vec3::Y * (y0 + y1 - 0.04) * 0.5, [t, Vec3::Y, n], Vec3::new(l * 0.5, (y1 - y0) * 0.5 - 0.02, th * 0.5), &m);
+            // panes or panels between slim posts, with a gap to each other
+            let np = if st.lite || k.m.triangles() > 16_000 { 1 } else { (l / 1.4).round().max(1.0) as usize };
+            for i in 0..np {
+                let p = a + t * l * (i as f32 + 0.5) / np as f32;
+                let gap = if np > 1 { 0.015 } else { 0.0 };
+                k.obox(p + Vec3::Y * (y0 + y1 - 0.04) * 0.5, [t, Vec3::Y, n], Vec3::new(l * 0.5 / np as f32 - gap, (y1 - y0) * 0.5 - 0.02, th * 0.5), &m);
+            }
+            for i in 1..np {
+                let p = a + t * l * i as f32 / np as f32 - n * (th * 0.5 + 0.015);
+                k.obox(p + Vec3::Y * (y - 0.02 + y1) * 0.5, [t, Vec3::Y, n], Vec3::new(0.014, (y1 - y + 0.02) * 0.5, 0.014), &iron);
+            }
         }
         k.obox(c + Vec3::Y * (y1 + 0.03), [t, Vec3::Y, n], Vec3::new(l * 0.5, 0.025, 0.035), &iron);
     }
