@@ -758,11 +758,12 @@ pub fn embody(e: &mut Engine, now: f64) {
     wardrobe(e, &cands, cold);
     let mut missing = std::mem::take(&mut e.population.to_spawn);
     missing.clear();
-    for &(_, id, i) in &cands {
+    for &(d, id, i) in &cands {
         let Some(&(tier, _)) = want.get(&id) else { continue };
         if !e.population.bodies.contains_key(&id) {
             missing.push((id, tier));
-            if e.population.wardrobe.filling() {
+            // (a simple figure walks there until their turn comes, but not close by)
+            if e.population.wardrobe.filling() || d > 40.0 * 40.0 {
                 e.population.figures.push(i as u32);
             }
             continue;
