@@ -19,6 +19,7 @@
 
 pub mod aids;
 pub mod beams;
+pub mod bend;
 pub mod grip;
 pub mod assemble;
 pub mod bodies;
