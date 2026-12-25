@@ -801,9 +801,10 @@ fn settle_walker(q: &mut Walker, r: &Resident, leaders: &std::collections::HashS
     q.radius = if r.age < 13.0 { 0.2 } else { 0.27 };
 }
 
-fn look_of(r: &Resident, cold: bool) -> Look {
+fn look_of(r: &Resident, places: &[Place], cold: bool) -> Look {
     let job = r.workplace.is_some() && r.occupation != "student" && (r.activity == Activity::Work || r.activity == Activity::Eat && r.at == r.workplace);
-    resident_look(r.female, r.age, r.looks.skin, r.id, &r.occupation, &r.wealth, job, cold)
+    let look = resident_look(r.female, r.age, r.looks.skin, r.id, &r.occupation, &r.wealth, job, cold);
+    places.get(r.home).and_then(|p| p.year).map_or(look, |y| look.in_year(y, cold))
 }
 
 /// Have the bodies made that the people nearest the player need, and change stand-ins for the real thing where it
@@ -814,7 +815,7 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
     }
     let mut w = std::mem::take(&mut e.population.wardrobe);
     let st = &e.population;
-    let wanted: Vec<Look> = cands.iter().take(st.settings.max_full + st.settings.max_near).map(|(_, _, i)| look_of(&st.residents[*i], cold)).collect();
+    let wanted: Vec<Look> = cands.iter().take(st.settings.max_full + st.settings.max_near).map(|(_, _, i)| look_of(&st.residents[*i], &st.places, cold)).collect();
     let mut worn = worn(st);
     if let Some(old) = w.make_room(&wanted, &worn) {
         e.drop_model(&old);
@@ -875,7 +876,7 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool, worn: &mut H
     let r = &st.residents[i];
     let h = r.looks.height_m.clamp(0.8, 2.1);
     let generated = st.settings.mesh == "generated";
-    let look = look_of(r, cold);
+    let look = look_of(r, &st.places, cold);
     let (mesh, exact) = if generated {
         match st.wardrobe.pick(&look, worn) {
             Some((p, _)) if st.wardrobe.filling() && worn.get(p).is_some_and(|n| *n >= ALIKE) => return false,

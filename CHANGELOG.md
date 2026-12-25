@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Towns keep to their time
+- No more modern cars in a medieval village: all towns of a world share one road network, and traffic looked only at
+  whether one of them was modern. Now cars, parked cars and buses keep out of places from before 1912, and there are
+  fewer of them up to 1960. `any_year: true` in `traffic_start` lets them in.
+- People in towns from before 1900 wear plain dresses, shirts, coats and boots in the colours of plant dyes, not jeans,
+  T-shirts and uniforms.
+
 ### Cities come alive by themselves
 - When what `plan_settlement` or `plan_city` builds stands, or a scene with it is loaded, its people move in, its streets
   get lanes, traffic lights and crossings, and traffic starts. No other call is needed. The setting `city_life` turns it
