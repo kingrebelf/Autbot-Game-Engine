@@ -999,8 +999,8 @@ impl Coach {
         self.skin(f, (0.68 * k, 1.02 * k), (0.05, 0.6), (0.03, 0.02), RAW, -0.03, GLOSS, |a| self.fog(a.u, a.p.z) - 0.008);
         let p = at(0.86 * k, l.floor + 0.17, 0.02);
         let n = self.round.out(DVec2::new(p.x, p.y)).extend(0.0);
-        ring(f, p, n.lerp(-DVec3::Y, 0.6).normalize(), 0.032, 0.005, 12, REFLECTOR);
-        dome(f, p, n.lerp(-DVec3::Y, 0.6).normalize(), 0.031, 0.008, 12, lamp(HEAD, 9));
+        ring(f, p, n.lerp(-DVec3::Y, 0.6).normalize(), 0.032, 0.005, if fine { 28 } else { 12 }, REFLECTOR);
+        dome(f, p, n.lerp(-DVec3::Y, 0.6).normalize(), 0.031, 0.008, if fine { 28 } else { 12 }, lamp(HEAD, 9));
         // number plate
         self.plate(f, self.flank(0.0, self.w_at(0.0, l.floor + 0.2)) - DVec3::Y * 0.012, -1.0);
     }
