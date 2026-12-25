@@ -165,7 +165,13 @@ const OUTFITS: &[Outfit] = &[
     ("overalls", &[("shirt", [0.07, 0.13, 0.26], "plain"), ("trousers", [0.06, 0.11, 0.22], "plain"), ("boots", [0.03, 0.025, 0.02], "plain")]),
     ("winter", &[("shirt", [0.30, 0.09, 0.08], "knit"), ("coat", [0.07, 0.065, 0.06], "plain"), ("jeans", [0.05, 0.08, 0.15], "denim"), ("boots", [0.06, 0.04, 0.025], "plain")]),
     ("fire", &[("tshirt", [0.02, 0.025, 0.05], "plain"), ("jacket", [0.32, 0.25, 0.10], "plain"), ("trousers", [0.30, 0.24, 0.10], "plain"), ("boots", [0.012, 0.012, 0.012], "plain")]),
+    // before there were ready-made clothes (women wear the dress for the shirt and trousers)
+    ("olden", &[("shirt", [0.50, 0.44, 0.34], "plain"), ("trousers", [0.12, 0.085, 0.055], "plain"), ("boots", [0.09, 0.05, 0.025], "plain")]),
+    ("olden_winter", &[("shirt", [0.50, 0.44, 0.34], "plain"), ("coat", [0.13, 0.09, 0.06], "plain"), ("trousers", [0.12, 0.085, 0.055], "plain"), ("boots", [0.09, 0.05, 0.025], "plain")]),
 ];
+/// From when people wear what they buy ready-made, and from when they dress as today.
+const READY_MADE: i32 = 1900;
+const DRESS_AS_TODAY: i32 = 1960;
 
 fn outfit(occupation: &str, wealth: &str, age: f32, working: bool, cold: bool, roll: f32) -> usize {
     let by = |n: &str| OUTFITS.iter().position(|o| o.0 == n).unwrap_or(0);
@@ -202,6 +208,18 @@ fn outfit(occupation: &str, wealth: &str, age: f32, working: bool, cold: bool, r
 /// Clothes people choose themselves (in colours of their own), not a uniform.
 fn own_clothes(outfit: u8) -> bool {
     matches!(OUTFITS[outfit as usize].0, "casual" | "smart" | "office" | "winter")
+}
+
+/// Wool and linen dyed with plants, by a number of the look: (kirtle, tunic or coat; trousers).
+fn plant_dyed(garment: &str, n: usize) -> Option<[f32; 3]> {
+    const TOPS: [[f32; 3]; 7] = [[0.50, 0.44, 0.34], [0.30, 0.21, 0.12], [0.24, 0.07, 0.05], [0.10, 0.15, 0.24], [0.17, 0.19, 0.09], [0.38, 0.27, 0.10], [0.22, 0.20, 0.18]];
+    const LEGS: [[f32; 3]; 4] = [[0.12, 0.085, 0.055], [0.17, 0.15, 0.13], [0.08, 0.06, 0.045], [0.22, 0.17, 0.11]];
+    match garment {
+        "shirt" | "dress" => Some(TOPS[n % TOPS.len()]),
+        "coat" => Some(TOPS[(n + 3) % TOPS.len()]),
+        "trousers" => Some(LEGS[n % LEGS.len()]),
+        _ => None,
+    }
 }
 
 /// Colours of what people wear to an office or in winter: (garment slot, colour, pattern) by a number of the look, so
@@ -256,9 +274,30 @@ pub fn look_height(l: &Look) -> f32 {
 }
 
 impl Look {
+    fn olden(&self) -> bool {
+        OUTFITS[self.outfit as usize].0.starts_with("olden")
+    }
+
+    /// What the same person wears in another year.
+    pub fn in_year(mut self, year: i32, cold: bool) -> Look {
+        let by = |n: &str| OUTFITS.iter().position(|o| o.0 == n).unwrap_or(0) as u8;
+        if year < READY_MADE {
+            self.outfit = by(if cold { "olden_winter" } else { "olden" });
+        } else if year < DRESS_AS_TODAY {
+            self.outfit = match OUTFITS[self.outfit as usize].0 {
+                "casual" if self.band == 0 || self.female => by("olden"),
+                "casual" => by("smart"),
+                "builder" => by("overalls"),
+                "shop" => by("office"),
+                _ => self.outfit,
+            };
+        }
+        self
+    }
+
     /// How badly `o` stands in for this look (None: not at all; a child is no stand-in for a grown-up).
     pub fn distance(&self, o: &Look) -> Option<u32> {
-        if (self.band == 0) != (o.band == 0) || self.female != o.female {
+        if (self.band == 0) != (o.band == 0) || self.female != o.female || self.olden() != o.olden() {
             return None;
         }
         Some(self.band.abs_diff(o.band) as u32 * 4 + self.tone.abs_diff(o.tone) as u32 * 3 + if self.outfit != o.outfit { 8 + if o.outfit != 0 && o.outfit != 10 { 6 } else { 0 } } else { 0 } + (self.variant != o.variant) as u32)
@@ -281,11 +320,18 @@ impl Look {
             let n = self.variant as usize * 5 + self.band as usize * 3 + self.tone as usize * 2 + self.female as usize;
             let own = own_clothes(self.outfit);
             let suit = clothes.iter().any(|g| g.0 == "jacket");
+            let olden = self.olden();
             p["clothing"] = json!(clothes
                 .iter()
+                .filter(|g| !(olden && self.female && g.0 == "trousers"))
                 .map(|(g, c, pat)| {
                     // (a suit's trousers match its jacket)
                     let by = if suit && *g == "trousers" { "jacket" } else { g };
+                    let g = match *g {
+                        "shirt" if olden && self.female => &"dress",
+                        _ => g,
+                    };
+                    let c = &plant_dyed(g, n).filter(|_| olden).unwrap_or(*c);
                     let (c, pat) = if own { own_colour(by, n).unwrap_or((*c, pat)) } else { (*c, *pat) };
                     let g = if self.female && self.variant == 1 && *g == "trousers" && own { "skirt" } else { g };
                     json!({"garment": g, "color": c, "pattern": pat})

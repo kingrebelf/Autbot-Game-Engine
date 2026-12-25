@@ -37,7 +37,7 @@ pub fn round(net: &RoadNetwork, places: &[Vec2]) -> Vec<Stop> {
             let len = net.lane(lane)?.length;
             // (clear of the junctions at both ends, where the road is long enough for that)
             let s = if len > 20.0 { (s - DOOR).clamp(5.0, len - 6.0) } else { len * 0.5 };
-            (d < 14.0).then_some(Stop { pos, lane, s })
+            (d < 14.0 && net.road(RoadId(lane.road)).is_none_or(|r| r.motoring() > 0.0)).then_some(Stop { pos, lane, s })
         })
         .collect();
     let mut out: Vec<Stop> = vec![];
@@ -47,7 +47,7 @@ pub fn round(net: &RoadNetwork, places: &[Vec2]) -> Vec<Stop> {
                 let mut near: Vec<usize> = (0..left.len()).collect();
                 near.sort_by(|&a, &b| left[a].pos.distance(l.pos).total_cmp(&left[b].pos.distance(l.pos)));
                 near.truncate(5);
-                let time = |k: usize| net.route((l.lane, l.s), (left[k].lane, left[k].s), &RouteOptions::default()).map_or(f32::MAX, |r| r.time_s);
+                let time = |k: usize| net.route((l.lane, l.s), (left[k].lane, left[k].s), &RouteOptions { motor: true, ..Default::default() }).map_or(f32::MAX, |r| r.time_s);
                 near.into_iter().map(|k| (time(k), k)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1
             }
             None => 0,
@@ -71,7 +71,7 @@ pub fn go_on(sim: &mut TrafficSim, net: &RoadNetwork, i: usize) -> bool {
         if to.lane == from && (to.s - sim.cars[i].s).abs() < 20.0 {
             continue;
         }
-        let Ok(route) = net.route((from, sim.cars[i].s), (to.lane, to.s), &RouteOptions { depart: sim.t, ..Default::default() }) else { continue };
+        let Ok(route) = net.route((from, sim.cars[i].s), (to.lane, to.s), &RouteOptions { depart: sim.t, motor: !sim.cfg.any_year, ..Default::default() }) else { continue };
         let c = &mut sim.cars[i];
         c.bus = Some(next);
         c.dest = Dest::Lane { lane: to.lane, s: to.s };
