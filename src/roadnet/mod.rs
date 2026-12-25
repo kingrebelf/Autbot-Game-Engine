@@ -597,6 +597,23 @@ impl RoadNetwork {
     pub fn junctions_iter(&self) -> impl Iterator<Item = &Junction> {
         self.junctions.iter().flatten()
     }
+    /// A copy, made by all the frame's threads: a city's network has tens of thousands of lanes.
+    pub fn copy(&self) -> RoadNetwork {
+        use rayon::prelude::*;
+        let (roads, junctions) = crate::engine::frame_pool().install(|| rayon::join(|| self.roads.par_iter().with_min_len(64).cloned().collect(), || self.junctions.par_iter().with_min_len(64).cloned().collect()));
+        RoadNetwork {
+            roads,
+            junctions,
+            config: self.config.clone(),
+            lots: self.lots.clone(),
+            turn_rules: self.turn_rules.clone(),
+            closures: self.closures.clone(),
+            density: self.density.clone(),
+            occupancy: self.occupancy.clone(),
+            next_closure: self.next_closure,
+            revision: self.revision,
+        }
+    }
     pub fn lanes_iter(&self) -> impl Iterator<Item = &Lane> {
         self.roads_iter().flat_map(|r| r.lanes.iter())
     }
