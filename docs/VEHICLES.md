@@ -329,7 +329,9 @@ stuck.
 No mod is needed: `vehicle_spawn {model: "procedural", config: "sedan" | "estate" | "hatch" | "suv" | "pickup" | "classic" | "vintage" | "delivery" | "van" | "bus" | "omnibus"}` builds a car from a few
 numbers (`src/vehicle/procedural.rs`). The same cars are the traffic.
 
-![A built-in sedan that ran into a parked hatchback, and one that drove into a concrete wall at 55 km/h](images/vehicles/builtin_crash.jpg)
+![SUV, estate, pickup, van, town bus, a saloon of the 1950s and one of 1930](images/vehicles/kinds.jpg)
+
+![A built-in sedan after a wall: folded bonnet, cracked paint down to the steel, burst side windows](images/vehicles/builtin_crash.jpg)
 
 **They are soft bodies like the mods** (`procedural/frame.rs`, about 360 nodes and 2,200 beams; the small bus has some 390):
 

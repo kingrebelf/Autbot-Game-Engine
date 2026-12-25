@@ -532,12 +532,14 @@ on hinges, bumpers that tear off, wishbone suspension and air-filled tyres. They
 shut lines and seals, a cabin behind the glass, layered paint, tyres with tread and number plates of their own. In a
 crash the nose folds up and its paint cracks to bare steel, the windscreen crazes, the headlamps go out, and glass and
 coolant stay on the road. Traffic cars become soft bodies only when they are in a crash, so a street
-full of them stays cheap, and one setting turns damage off for a game that does not want it.
+full of them stays cheap, and one setting turns damage off for a game that does not want it. Streets have the vehicles
+of their year: upright saloons and delivery vans in 1930, round cars and buses in the 1950s and 60s, today's after that.
 
+![Built-in vehicles: SUV, estate, pickup, van, town bus, a saloon of the 1950s and one of 1930](docs/images/vehicles/kinds.jpg)
 ![A white saloon on a street at noon, traffic behind it](docs/images/vehicles/street_noon.jpg)
 ![The same street in the rain: a hatchback from behind, wet asphalt, traffic with its lamps on](docs/images/vehicles/street_rain.jpg)
 
-![A built-in sedan that ran into a parked hatchback, and one that drove into a concrete wall at 55 km/h](docs/images/vehicles/builtin_crash.jpg)
+![A built-in sedan after a wall: folded bonnet, cracked paint down to the steel, burst side windows](docs/images/vehicles/builtin_crash.jpg)
 
 `road_network_build {settlement}` turns a town's roads into a lane-level network: lanes by direction, junctions
 with a connector for every allowed turn, traffic signals with protected turns, pedestrian phases and green waves,
