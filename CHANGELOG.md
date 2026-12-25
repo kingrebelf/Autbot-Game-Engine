@@ -171,6 +171,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streets between the lamps are readable.
 - The road in the shade of tall buildings is a neutral grey, the sky round a low sun keeps its gold instead of burning out
   white, and mirror images in puddles and lakes fade out softly where the screen ends or something near hides them.
+- Pictures at noon are about half a stop brighter, so white walls and clouds in the sun come out near white and the sky
+  is clear blue; a lit skyline is mirrored in a wide lake at night; brown earth in evening shade is no longer purple.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.

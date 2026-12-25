@@ -815,7 +815,10 @@ fn exposure_scale() -> f32 {
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
     // Partial adaptation: dark scenes stay darker than bright ones. At full night the key is low, so a
     // moonlit forest reads as night (dim, blue, the moonlit side lighter) instead of a grey day.
-    let key = mix(0.33, mix(0.15, 0.24, G.swell2.z), G.style.y);
+    // (by day bright enough that white walls and clouds in the sun come out near white; less with the sun low)
+    let tint = G.sun_color.rgb / max(luma(G.sun_color.rgb), 1e-3);
+    let noon = (1.0 - smoothstep(0.3, 1.2, tint.r - tint.b)) * G.space.y;
+    let key = mix(0.33 * (1.0 + 0.45 * noon), mix(0.15, 0.24, G.swell2.z), G.style.y);
     // Snow and bright cloud are white, not the middle grey a meter takes them for: a scene brighter than the season's
     // ordinary ground can be keeps part of it.
     let ground = 0.52 * (1.0 - 0.5 * smoothstep(0.8, 1.0, G.style.z));
@@ -972,6 +975,9 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         // (the curve strengthens what little blue the shade holds, most of all in the darkest tones, where it read as navy)
         let navy = day * smoothstep(0.0, 0.10, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0));
         c = mix(c, l0 * vec3f(0.97, 1.0, 1.05), 0.80 * navy);
+        // (brown earth under the blue of an evening sky turned purple: its red and blue come down towards the green)
+        let mag = 0.5 * (c.r + c.b) - c.g;
+        c += vec3f(-0.5, 0.5, -0.9) * (day * 1.2 * max(mag, 0.0) * (1.0 - smoothstep(0.30, 0.60, l0)) * (1.0 - smoothstep(0.30, 0.55, sat)));
         c = clamp(c + day * hi * vec3f(0.008, 0.003, -0.006), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);
