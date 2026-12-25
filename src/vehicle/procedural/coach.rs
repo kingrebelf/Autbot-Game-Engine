@@ -166,6 +166,8 @@ const TURN: [f64; 3] = [0.075, 0.12, 0.06];
 /// Share of the flank's parameter below the turn, and of its height.
 const W0: f64 = 0.78;
 const H0: f64 = 0.84;
+/// Width of the wing's strip between the rear door and the wheel arch.
+const DOGLEG: f64 = 0.05;
 /// The row of a flank's grid that follows the line along the side (`along_line`).
 const LINE: f64 = 0.70 / H0 * W0;
 /// The same for the glasshouse, and how wide its turn into the roof is.
@@ -669,14 +671,14 @@ impl Coach {
         for i in 0..last {
             let (y0, y1) = (doors[i], doors[i + 1]);
             self.skin(&mut b, (self.s_at(y0) - 0.06, self.s_at(y1) + 0.08), (0.0, 1.0), (0.035, 0.03), STEEL, 0.0, PAINT, |a| {
-                both(both(line(y0, a.p.z) - a.p.y, a.p.y - line(y1, a.p.z), 0.0), sill - a.p.z, 0.035).max(0.05 - self.from_arch(a.p.y, a.p.z))
+                both(both(line(y0, a.p.z) - a.p.y, a.p.y - line(y1, a.p.z), 0.0), sill - a.p.z, 0.035).max(if a.p.y > 0.0 { DOGLEG } else { 0.0 } - self.from_arch(a.p.y, a.p.z))
             });
         }
         let yl = doors[last];
         self.skin(&mut b, (self.s_at(yl) - 0.5, len), (0.0, 1.0), (0.03, 0.026), deep, 0.0, PAINT, |a| {
             let t = len - a.u;
-            let ahead = (line(yl, a.p.z) - a.p.y).max(-0.05 + self.from_arch(a.p.y, a.p.z) * if a.p.y < l.axle_r { 1.0 } else { -1.0 } - if a.p.y < l.axle_r { 0.0 } else { 1.0 });
-            let ahead = ahead.min(line(yl, a.p.z) - a.p.y);
+            // (with a narrow strip down the front of the arch, which the door is cut round)
+            let ahead = (line(yl, a.p.z) - a.p.y).min(self.from_arch(a.p.y, a.p.z) - DOGLEG);
             let low = if a.p.y > l.axle_r { self.rear_side_joint(t, a.p.y) - a.p.z } else { sill - a.p.z };
             ahead.max(low).max(arch(&a)).max(-self.taillamp(t, a.p.z)).max(self.lid() - t)
         });
@@ -895,8 +897,8 @@ impl Coach {
                 let w = |d: f64| self.w_at((s.0 + s.1) * 0.5, l.floor + 0.42 + d);
                 self.skin(b, s, (w(-0.05), w(0.05)), (0.03, 0.008), Edge { gap: 0.0, roll: 0.004, depth: 0.012 }, 0.01, PLASTIC, |q| slab(q.u, q.p.z, ((s.0 + s.1) * 0.5, l.floor + 0.42), ((s.1 - s.0) * 0.5, 0.042), 0.012));
             }
-            let s = (self.s_at(doors[2] + 0.05), self.s_at(l.hl - 0.25));
-            self.skin(b, s, (self.w_at(s.0, l.belt - 0.10), self.w_at(s.0, l.belt - 0.082)), (0.1, 0.02), RAW, 0.001, GAP, |_| -1.0);
+            let s = (self.s_at(doors[2] + 0.05), self.s_at(l.hl - 0.32));
+            self.skin(b, s, (self.w_at(s.0, l.belt - 0.12), self.w_at(s.0, l.belt - 0.06)), (0.04, 0.01), RAW, 0.0025, GAP, |q| slab(q.u, q.p.z, ((s.0 + s.1) * 0.5, l.belt - 0.09), ((s.1 - s.0) * 0.5, 0.009), 0.004));
             let len = self.round.len;
             self.skin(b, (len - 0.003, len), (self.w_at(len, self.rear_joint(0.0)), 1.0), (0.01, 0.05), RAW, 0.0015, GAP, |a| -slab(0.0, a.p.z, (0.0, self.plate_r()), (0.3, 0.085), 0.0));
         }
