@@ -745,14 +745,23 @@ impl Coach {
         let dark = |a: &At| {
             let t = len - a.u;
             // (nothing to hide low down, where the body turns under)
-            (0.03 - self.from_arch(a.p.y, a.p.z)).max(l.floor + 0.06 - a.p.z).max(-self.headlamp(a.u, a.p.z) - 0.03).max(-self.taillamp(t, a.p.z) - 0.03).max(-self.grille(a.u, a.p.z) - 0.02).max(-self.intake(a.u, a.p.z) - 0.02).max(-self.fog(a.u, a.p.z) - 0.012)
+            (0.03 - self.from_arch(a.p.y, a.p.z)).max(l.floor + 0.06 - a.p.z).max(-self.headlamp(a.u, a.p.z) - 0.03).max(-self.taillamp(t, a.p.z) - 0.03).max(-self.grille(a.u, a.p.z) - 0.02)
                 // (the number plate's recess has a back of its own)
                 .max(-slab(t, a.p.z, (0.0, self.plate_r()), (0.30, 0.069), 0.0))
         };
-        self.skin(&mut b, (0.0, len), (0.03, 1.0), (if whole { 0.12 } else { 0.06 }, if whole { 0.07 } else { 0.035 }), shadow, behind, m, |a| if whole { dark(&a) } else { dark(&a).max(-nose(&a)).max(-tail(&a)) });
+        // (round lamps, grille and intake what shows is the dark of the nose, not the painted edge of a panel)
+        let mouth = |a: &At| self.headlamp(a.u, a.p.z).min(self.taillamp(len - a.u, a.p.z)).min(self.grille(a.u, a.p.z)).min(self.intake(a.u, a.p.z)).min(self.fog(a.u, a.p.z)) - 0.045;
+        let shut = |p: &mut Piece, s: (f64, f64), w: (f64, f64), step: (f64, f64), f: &dyn Fn(&At) -> f64| {
+            if whole {
+                return self.skin(p, s, w, step, shadow, behind, m, |a| f(&a));
+            }
+            self.skin(p, s, w, step, shadow, behind, m, |a| f(&a).max(-mouth(&a)));
+            self.skin(p, s, w, step, shadow, behind, GAP, |a| f(&a).max(mouth(&a)));
+        };
+        shut(&mut b, (0.0, len), (0.03, 1.0), (if whole { 0.12 } else { 0.06 }, if whole { 0.07 } else { 0.035 }), &|a| if whole { dark(a) } else { dark(a).max(-nose(a)).max(-tail(a)) });
         if !whole {
-            self.skin(&mut f, (0.0, 1.1 * l.hw / 0.9), (0.03, 0.95), (0.05, 0.035), shadow, behind, m, |a| dark(&a).max(nose(&a) - 0.015));
-            self.skin(&mut r, (len - 1.1 * l.hw / 0.9, len), (0.03, 0.95), (0.05, 0.035), shadow, behind, m, |a| dark(&a).max(tail(&a) - 0.015));
+            shut(&mut f, (0.0, 1.1 * l.hw / 0.9), (0.03, 0.95), (0.05, 0.035), &|a| dark(a).max(nose(a) - 0.015));
+            shut(&mut r, (len - 1.1 * l.hw / 0.9, len), (0.03, 0.95), (0.05, 0.035), &|a| dark(a).max(tail(a) - 0.015));
             self.skin(&mut b, (len - 1.1 * l.hw / 0.9, len), (0.03, 0.95), (0.08, 0.05), shadow, -0.055, PRIMED, |a| dark(&a).max(tail(&a) - 0.03));
             self.nose_frame(&mut b);
         }
