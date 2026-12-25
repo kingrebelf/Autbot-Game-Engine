@@ -294,6 +294,22 @@ fn foam_lace(wp: WPos, drift: vec3f) -> f32 {
     return smoothstep(-0.50, 0.40, 0.55 * a.x + 0.35 * b + 0.25 * c);
 }
 
+// Foam as it breaks up: `f` how much of it there is, 0..1, `lace` its texture. Thick foam is white all over, thinner
+// foam opens into a net and then into flecks, each with a crisp edge; close to the eye down to bubbles of a hand's width.
+fn foam_break(f: f32, lace: f32, wp: WPos, drift: vec3f, dist: f32) -> f32 {
+    if (f <= 0.01) { return 0.0; }
+    var l = lace;
+    let near = 1.0 - smoothstep(12.0, 45.0, dist);
+    if (near > 0.0) {
+        let q = wpos_add(wp, drift * 0.95);
+        let net = abs(vnoise3(q, 5, 1u, 95u).x + 0.5 * vnoise3(q, 11, 1u, 96u).x);
+        let grain = vnoise3(q, 13, 0u, 97u).x;
+        l = mix(l, clamp(0.55 * l + 0.62 - 1.5 * net + 0.22 * grain, 0.0, 1.0), near);
+    }
+    let soft = mix(0.45, 0.16, near);
+    return smoothstep(0.0, soft, f - (1.0 - l) * 0.85) * min(f * 2.5, 1.0);
+}
+
 // The white water round the sea stacks near the camera at `rel` (G.stacks, filled by the engine), 0..1.
 fn stack_surf(rel: vec3f, up: vec3f, wp: WPos) -> f32 {
     let dist = length(rel);
@@ -391,7 +407,9 @@ fn sea_slopes(wp: WPos, ub: vec3f, dist: f32, cosv: f32, open: f32) -> vec4f {
     sl -= ub * dot(sl, ub);
     // (far off the tiles would show their repeats: their slope joins the waves too small to see)
     sl *= 1.0 - 0.8 * smoothstep(500.0, 3000.0, dist);
-    return vec4f(sl, max(sq - dot(sl, sl), 0.0));
+    // (and the ripples of a few centimetres, finer than the tiles hold, are always too small to see: without them the
+    // water near the eye mirrored the clouds in clean contour lines, like oil)
+    return vec4f(sl, max(sq - dot(sl, sl), 0.0) + 0.22 * mss * clamp(1.0 + 0.9 * gust, 0.25, 2.0));
 }
 
 // Ripples of running water: the same small waves as a lake's, carried downstream. `flow` is the
@@ -521,13 +539,13 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let cos_t = sqrt(1.0 - (1.0 - cos_i * cos_i) * 0.5653); // 1 / 1.33^2
     let path = max(i.depth, 0.0) * (1.0 + 1.0 / cos_t);
     // light scattered back out of the water body: greener and brighter in the shallows
-    var scatter = mix(vec3f(0.030, 0.066, 0.054), vec3f(0.008, 0.031, 0.041), clamp(1.0 - exp(-i.depth * 0.10), 0.0, 1.0));
+    var scatter = mix(vec3f(0.030, 0.066, 0.054), vec3f(0.006, 0.021, 0.027), clamp(1.0 - exp(-i.depth * 0.10), 0.0, 1.0));
     // warm seas are clear: pale sand shows through metres of water and the shallows glow turquoise,
     // shading to deep blue over tens of metres (the band of colour round a tropical coast from the air)
     if (i.warm > 0.0) {
         // (from high up the whole shallow shelf shows its colour, as the Bahamas banks do from orbit)
-        let shelf = exp(-max(i.depth, 0.0) * mix(0.045, 0.012, smoothstep(30000.0, 300000.0, dist)));
-        scatter = mix(scatter, mix(vec3f(0.006, 0.030, 0.060), vec3f(0.035, 0.170, 0.150), shelf), i.warm);
+        let shelf = exp(-max(i.depth, 0.0) * mix(0.085, 0.012, smoothstep(30000.0, 300000.0, dist)));
+        scatter = mix(scatter, mix(vec3f(0.004, 0.019, 0.038), vec3f(0.040, 0.145, 0.130), shelf), i.warm);
     }
     // a cirque lake: dark teal, the glacial flour in it scattering a little blue-green out of the depths
     if (i.tarn > 0.0) { scatter = mix(scatter, mix(vec3f(0.018, 0.062, 0.066), vec3f(0.004, 0.024, 0.032), clamp(1.0 - exp(-i.depth * 0.15), 0.0, 1.0)), i.tarn); }
@@ -571,7 +589,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let u = fract(i.wave.x / SURF_TIMING.y + G.swell2.x + surf_along(wp) + lump * 0.06);
             let crest = pow(0.5 + 0.5 * cos(6.2831853 * u), 10.0);
             let trail = (1.0 - smoothstep(0.0, 0.22, u)) * smoothstep(-0.3, 0.3, lump + 0.25);
-            let brk = smoothstep(0.1, 0.5, i.wave.x) * (1.0 - smoothstep(1.6, 3.0, i.wave.x)) * clamp(G.swell2.y, 0.0, 1.0);
+            // (from afar and above they close up into a pale seam at the shore, not white scribble out in the bay)
+            let brk = smoothstep(0.1, 0.5, i.wave.x) * (1.0 - smoothstep(1.6, 3.0, i.wave.x)) * smoothstep(0.15, 1.2, G.swell2.y) * (1.0 - smoothstep(120.0, 420.0, dist) * smoothstep(0.5, 1.1, i.wave.x)) * mix(1.0, 0.35, smoothstep(150.0, 600.0, dist));
             let band = max(crest, trail * 0.75) * brk * smoothstep(-0.4, 0.2, lump);
             // (the lace below is the costly part: between the breakers, out past the waterline, there is no
             // foam for it to break up)
@@ -617,11 +636,12 @@ fn fs(i: VOut) -> @location(0) vec4f {
         // on the swell, the foam rides the crests and not the troughs
         let amp = 0.57 * pow(clamp(G.swell2.y, 0.0, 4.0), 1.3) + 0.05;
         let ridge = mix(1.0, smoothstep(-0.1, 0.8, swh / amp), smoothstep(0.3, 1.0, G.swell2.y));
-        let cap = smoothstep(thr - 0.10, thr + 0.22, brk) * line * (0.25 + 0.75 * lace) * ridge
+        var cap = smoothstep(thr - 0.10, thr + 0.22, brk) * line * ridge
             * smoothstep(1.2, 4.0, i.depth) * (1.0 - smoothstep(1200.0, 4000.0, dist));
+        cap = foam_break(cap * 1.25, lace, wp, drift, dist);
         if (cap > 0.0) {
             let foam_col = 0.80 * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
-            col = mix(col, foam_col, cap * 0.9);
+            col = mix(col, foam_col, cap * (0.55 + 0.25 * lace));
             a = max(a, cap);
         }
     }
