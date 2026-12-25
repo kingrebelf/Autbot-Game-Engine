@@ -8,7 +8,7 @@ and writes one jpg per person and view, then stops the engine. Views: face, prof
 (everybody), walk (four moments of a step), talk (four moments of talking). A person is a preset, s7 (any seed: a stranger of the crowd) or a profile file. `clip=idle_talk` changes what they play,
 `time=15.5` the hour (three-quarter sun by default), `detail=standard`, `bin=<file>` another program, `set.<setting>=v` a
 setting. AUTBOT_SHADER_DIR=<folder> tries shaders without a build. The last line gives the frame's GPU time."""
-import json, math, os, subprocess, sys, time, urllib.request
+import json, math, os, subprocess, sys, time, urllib.error, urllib.request
 
 WHO = {
     "ruth": {"preset": "ruth"}, "marcus": {"preset": "marcus"}, "lena": {"preset": "lena"}, "hector": {"preset": "hector"},
@@ -35,6 +35,13 @@ def main():
     os.makedirs(out, exist_ok=True)
     env = dict(os.environ)
     cmd = [os.path.expanduser(kv.get("bin", "./target/release/autbot")), "headless", "--no-audio", "--port", str(port), "--scene", "scenes/flora_test.json", "--preset", "high", "--size", "1920x1080"]
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2)
+        sys.exit(f"port {port} is taken: another engine's people would be in the pictures")
+    except urllib.error.HTTPError:
+        sys.exit(f"port {port} is taken: another engine's people would be in the pictures")
+    except OSError:
+        pass
     log = open(os.path.join(out, "engine.log"), "w")
     p = subprocess.Popen(cmd, cwd=d, env=env, stdout=log, stderr=log)
 

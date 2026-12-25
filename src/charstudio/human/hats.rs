@@ -46,8 +46,8 @@ fn ring(ward: &Wardrobe, y: f32, n: usize, about: Option<Vec3>) -> (Vec3, Vec<f3
 }
 
 pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool) -> (Piece, Vec<Piece>, Vec<bool>) {
-    let turned = matches!(k, "top_hat" | "bowler" | "straw_hat" | "cap" | "flat_cap" | "beanie" | "police_cap");
-    let close = matches!(k, "cap" | "flat_cap" | "beanie" | "police_cap");
+    let turned = matches!(k, "top_hat" | "bowler" | "straw_hat" | "cap" | "flat_cap" | "beanie" | "police_cap" | "hardhat");
+    let close = matches!(k, "cap" | "flat_cap" | "beanie" | "police_cap" | "hardhat");
     let b = ward.body;
     let u = b.unit;
     let p = pack();
@@ -62,6 +62,10 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
     let mut piece = Piece::new(if turned { "hat_round" } else { "hat" }, Mat::Cloth("hat".into()));
     piece.tint = g.color;
     piece.stuff = Some(stuff);
+    if k == "hardhat" {
+        piece.mat = Mat::Plain("hardhat".into(), 0.35);
+        piece.stuff = None;
+    }
     let mut extra = vec![];
     let base = if k == "beanie" { 7.45 } else if close { 7.60 } else { 7.86 };
     if turned {
@@ -78,6 +82,8 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
             "flat_cap" => vec![(0.0, 1.0, 0.03), (0.02, 1.0, -0.03), (0.04, 1.0, -0.03), (0.06, 1.0, 0.04), (0.14, 1.0, h * 0.20), (0.18, 1.0, h * 0.38), (0.15, 0.99, h * 0.56), (0.08, 0.92, h * 0.74), (0.02, 0.76, h * 0.90), (0.0, 0.52, h + 0.02), (0.0, 0.26, h + 0.06), (0.0, 0.0, h + 0.07)],
             // (a stiff band, a crown that stands out all round and is flat on top)
             "police_cap" => vec![(0.0, 1.0, 0.03), (0.02, 1.0, -0.03), (0.04, 1.0, -0.03), (0.05, 1.0, 0.02), (0.05, 1.0, 0.36), (0.09, 1.0, 0.40), (0.24, 1.0, h * 0.72), (0.30, 1.0, h * 0.86), (0.29, 1.0, h * 0.94), (0.20, 1.0, h + 0.02), (0.06, 0.80, h + 0.06), (0.0, 0.40, h + 0.08), (0.0, 0.0, h + 0.08)],
+            // (a shell that stands off the head, with a gutter of a brim)
+            "hardhat" => vec![(0.02, 1.0, 0.05), (0.10, 1.0, -0.02), (0.26, 1.0, -0.06), (0.28, 1.0, -0.04), (0.26, 1.0, -0.02), (0.15, 1.0, 0.04), (0.14, 1.0, h * 0.25), (0.13, 1.0, h * 0.45), (0.12, 0.95, h * 0.68), (0.09, 0.84, h * 0.90), (0.05, 0.66, h + 0.08), (0.02, 0.36, h + 0.20), (0.0, 0.0, h + 0.24)],
             // (a cuff turned up, and a loose crown)
             "beanie" => vec![(0.0, 1.0, 0.03), (0.01, 1.0, -0.03), (0.06, 1.0, -0.03), (0.09, 1.0, 0.02), (0.10, 1.0, 0.18), (0.08, 1.0, 0.33), (0.045, 1.0, 0.345), (0.05, 1.0, h * 0.52), (0.05, 0.95, h * 0.70), (0.04, 0.83, h * 0.87), (0.02, 0.64, h + 0.03), (0.0, 0.36, h + 0.13), (0.0, 0.0, h + 0.16)],
             "top_hat" => vec![(0.0, 1.0, -0.06), (0.10, 1.0, -0.06), (0.36, 1.0, -0.10), (0.48, 1.0, -0.05), (0.50, 1.0, 0.00), (0.46, 1.0, -0.01), (0.12, 1.0, 0.0), (0.03, 1.0, 0.03), (0.03, 1.0, 0.26), (0.00, 1.0, 0.8), (0.03, 1.0, 1.30), (0.05, 1.0, 1.36), (0.0, 0.94, 1.39), (0.0, 0.5, 1.39), (0.0, 0.0, 1.39)],
@@ -116,7 +122,7 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
         let weld: Vec<[u32; 3]> = piece.tris.iter().map(|t| t.map(|i| if i % w == w - 1 { i - (w - 1) } else { i })).collect();
         let nn = super::mesh_normals(&piece.pos, &weld);
         piece.nrm = (0..piece.pos.len() as u32).map(|i| nn[if i % w == w - 1 { i - (w - 1) } else { i } as usize]).collect();
-        if matches!(k, "cap" | "flat_cap" | "police_cap") {
+        if matches!(k, "cap" | "flat_cap" | "police_cap" | "hardhat") {
             let mut h = peak(k, g, stuff, small, c, &rad, u, tilt);
             h.weights = vec![head; h.pos.len()];
             finish(&mut h, ward);
@@ -278,6 +284,7 @@ fn peak(k: &str, g: &Garment, stuff: Stuff, small: bool, c: Vec3, rad: &[f32], u
     let (half, long, dip, thick) = match k {
         "cap" => (1.02f32, 0.72, 0.20, 0.45),
         "police_cap" => (0.95, 0.52, 0.42, 0.5),
+        "hardhat" => (0.9, 0.62, 0.10, 0.6),
         _ => (1.0, 0.36, 0.17, 0.8),
     };
     let mut h = Piece::new("hat_peak", Mat::Cloth("hat".into()));
@@ -287,6 +294,10 @@ fn peak(k: &str, g: &Garment, stuff: Stuff, small: bool, c: Vec3, rad: &[f32], u
         // (lacquered)
         h.mat = Mat::Plain("peak".into(), 0.18);
         h.tint = [0.012, 0.012, 0.014];
+        h.stuff = None;
+    }
+    if k == "hardhat" {
+        h.mat = Mat::Plain("hardhat".into(), 0.35);
         h.stuff = None;
     }
     let m = rad.len() as f32;
