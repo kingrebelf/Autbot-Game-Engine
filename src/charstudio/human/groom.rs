@@ -201,7 +201,7 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     // over the forehead, up into the temples and down the sideburn
     let peak = 0.05 * line[0] * (1.0 - sstep(0.0, 0.16, x));
     let ragged = 0.018 * (q.x * 23.0 + line[1] * 9.0).sin() + 0.012 * (q.x * 51.0 + line[2] * 20.0).sin();
-    let front = 7.87 - peak + ragged + 0.05 * line[1] + 0.09 * sstep(0.12, 0.42, x) - 0.62 * sstep(0.47, 0.72, x);
+    let front = 7.87 - peak + ragged + 0.05 * line[1] + 0.045 * sstep(0.12, 0.42, x) - 0.62 * sstep(0.47, 0.72, x);
     // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it)
     let gone = back * (0.10 + 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x)));
     let nape = 6.70 + 0.10 * (1.0 - sstep(0.0, 0.30, x)) * (0.4 + line[2]) + 0.012 * (q.x * 31.0).sin();
@@ -444,7 +444,7 @@ fn own(r: &Resolved) -> Own {
     let coil = sstep(0.45, 0.8, african);
     let wave = (g.f().powf(1.4) * (1.0 - 0.75 * asian) + 0.35 * african).min(1.0);
     let old = sstep(28.0, 72.0, r.age);
-    let back = if r.age < 15.0 || !man { 0.10 * old - 0.14 - 0.14 * g.f() } else { (old * (0.25 + 1.1 * g.f()) + sstep(22.0, 40.0, r.age) * 0.35 * g.f().powi(2)).clamp(0.0, 1.0) };
+    let back = if r.age < 15.0 || !man { 0.10 * old - 0.14 - 0.14 * g.f() } else { (old * (0.12 + 1.05 * g.f().powf(1.7)) + sstep(24.0, 42.0, r.age) * 0.28 * g.f().powi(3)).clamp(0.0, 1.0) };
     Own {
         side,
         part: if mid { side * 0.02 } else { side * (0.20 + 0.16 * g.f()) },
@@ -939,7 +939,13 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, coarse: bool) {
     let mut deep = std::collections::HashMap::new();
     for t in &p.skin_tri {
         let t = t.map(|i| i as usize);
-        if t.iter().any(|&i| p.base[i].y < 6.5) || t.iter().all(|&i| is_ear(p.base[i])) || t.iter().all(|&i| grows(i) < 0.01) {
+        if t.iter().any(|&i| p.base[i].y < 6.5) || t.iter().all(|&i| is_ear(p.base[i])) {
+            continue;
+        }
+        // (the skin's triangles are wider than a corner of the hairline: one whose corners are bare may have hair within)
+        let inner = |a: f32, b: f32| scalp(p.base[t[0]] * a + p.base[t[1]] * b + p.base[t[2]] * (1.0 - a - b), h.me.back, h.me.line);
+        let bare = t.iter().all(|&i| grows(i) < 0.01) && (coarse || [(0.34, 0.33), (0.5, 0.5), (0.5, 0.0), (0.0, 0.5), (0.67, 0.33), (0.33, 0.67), (0.67, 0.0), (0.33, 0.0), (0.0, 0.67), (0.0, 0.33)].iter().all(|&(a, b)| inner(a, b) < 0.01));
+        if bare {
             continue;
         }
         let whole = t.iter().all(|&i| grows(i) > 0.97) && !(parted && t.iter().any(|&i| (p.base[i].x - h.me.part).abs() < 0.2 && p.base[i].z > 0.0));
