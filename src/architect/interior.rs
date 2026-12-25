@@ -2050,7 +2050,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
                 pt.light = Some(EntityLight { color: "#ff9a4a".into(), brightness: 1.4, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.25, 0.0], size: 0.35, ..Default::default() });
                 let fspec = FurnSpec { item: "flames".into(), size: fs.map(|v| (v * 20.0).round() / 20.0), seed: seed % 4, ..Default::default() };
                 let fsz = Vec3::from(fspec.size);
-                s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 5.0, false, json!({}));
+                s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 0.0, false, json!({}));
             }
         }
         let taken = models.along_walls(pt, s);

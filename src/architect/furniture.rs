@@ -468,7 +468,8 @@ impl F {
         let (metal, linen, cloth) = (self.c.metal, self.c.linen, self.c.cloth);
         if self.e < 4 {
             self.k.turned(at, &[(0.05, 0.0), (0.05, 0.015), (0.012, 0.03), (0.012, 0.09), (0.03, 0.1)], 8, [1.0; 2], &metal);
-            self.k.post(at, 0.011, 0.1, 0.2, 6, &linen, true);
+            self.k.post(at, 0.011, 0.1, 0.2, 10, &linen, true);
+            self.wick(at + Vec3::Y * 0.205, 0.036);
         } else if self.e == 4 {
             self.k.turned(at, &[(0.06, 0.0), (0.05, 0.02), (0.02, 0.06), (0.06, 0.12), (0.04, 0.17)], 10, [1.0; 2], &metal);
             self.k.turned(at, &[(0.03, 0.17), (0.055, 0.24), (0.028, 0.34), (0.028, 0.38)], 10, [1.0; 2], &plain([0.95, 0.9, 0.78], 0.3));

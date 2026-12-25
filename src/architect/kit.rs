@@ -59,6 +59,14 @@ pub const M_HIGHWAY: u32 = 66;
 /// under the windows (3), bay width (2: 1.5, 3, 4.5, 6 m). An ao of 0 = the windows are blown out.
 pub const M_FACADE: u32 = 67;
 
+/// A house plant's leaf (greenery.rs; rooms.wgsl `leaf_face`). Uv: across it from edge to edge -1..1, along it 0..1.
+/// Layer: 0 veined, 1 fine veins from end to end, 2 banded.
+pub const M_LEAF: u32 = 70;
+
+/// An open flame (greenery.rs `flame`; entity.wgsl `flame_light`), see-through and drawn with the glass. Uv: across
+/// -1..1 and up 0..1. Colour: the roots of its width and height, its seed. Layer: 0 a candle's, 1 a wood fire's.
+pub const M_FLAME: u32 = 69;
+
 /// Signs, screens and lamps that shine by themselves. Layer: brightness (0 to 63), +64 = only after dark.
 pub const M_GLOW: u32 = 65;
 

@@ -346,7 +346,7 @@ pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool 
     let m = flags & 255;
     let layer = (flags >> 20) & 255;
     match m {
-        60 => true,
+        60 | crate::architect::kit::M_FLAME => true,
         41 => layer == 255,
         crate::pbr::M_PBR => {
             mats.get(pbr_index(flags)).is_some_and(|g| g.tex2[1] & crate::pbr::F_BLEND != 0)
