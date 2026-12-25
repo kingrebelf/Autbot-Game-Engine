@@ -124,6 +124,7 @@ impl Town {
         if let Some(rx) = &e.population.town.job {
             match rx.try_recv() {
                 Ok(b) => {
+                    let t = std::time::Instant::now();
                     let st = &mut e.population;
                     st.town.job = None;
                     if b.fronts.len() == st.places.len() {
@@ -147,6 +148,7 @@ impl Town {
                         st.town.asked.clear();
                         st.town.out.clear();
                     }
+                    st.parts.note("pavements: new ones", t);
                 }
                 Err(TryRecvError::Empty) => return,
                 Err(_) => e.population.town.job = None,
@@ -164,6 +166,7 @@ impl Town {
         if e.population.town.net.is_some() && e.population.town.sig == sig {
             return;
         }
+        let t = std::time::Instant::now();
         // another thread reads the plans too: copying a city's buildings takes longer than a frame has
         let real = crate::roadnet::tools::with_network(e, |n| (n.roads_iter().next().is_some()).then(|| n.copy())).flatten();
         let own_roads = real.is_none();
@@ -177,6 +180,7 @@ impl Town {
             let (data, site, stamps) = (e.cosmos.bodies[b].data.clone(), e.sites[b], e.body_stamps[b].clone());
             move |x: f32, z: f32| data.height_dir(site.dir(x as f64, z as f64), &stamps)
         };
+        e.population.parts.note("pavements: copies", t);
         let (tx, rx) = std::sync::mpsc::channel();
         let work = move || {
             crate::robust::step_back();
