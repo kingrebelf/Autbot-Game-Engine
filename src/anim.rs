@@ -1083,6 +1083,7 @@ pub fn upload_pose(e: &mut crate::engine::Engine, id: u32, model: &Model, pose: 
 
 /// Pose entities that only play a clip, on all the frame's threads, and hand their palettes to the GPU skinner.
 fn pose_plain(e: &mut crate::engine::Engine, list: Vec<(u32, String, Arc<Model>)>) {
+    use rayon::prelude::*;
     let anims = &e.anims;
     let one = |(id, _, model): &(u32, String, Arc<Model>)| -> Option<(Vec<Trs>, Vec<f32>, Vec<Mat4>)> {
         let pose = anims.pose(*id, model)?;
@@ -1090,7 +1091,7 @@ fn pose_plain(e: &mut crate::engine::Engine, list: Vec<(u32, String, Arc<Model>)
         model.palette(&pose, &mut palette);
         Some((pose, anims.morph(*id, model), palette))
     };
-    let out: Vec<_> = if list.len() < 8 { list.iter().map(one).collect() } else { crate::together::chunks(&list, 4, |_, l| l.iter().map(one).collect::<Vec<_>>()).into_iter().flatten().collect() };
+    let out: Vec<_> = if list.len() < 8 { list.iter().map(one).collect() } else { crate::engine::frame_pool().install(|| list.par_iter().with_min_len(4).map(one).collect()) };
     for ((id, mesh, model), done) in list.into_iter().zip(out) {
         let Some((pose, morph, palette)) = done else { continue };
         let mats = palette.clone();
@@ -1118,11 +1119,12 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     }
     let (inst, wanted) = (&e.anims.inst, &e.anims.wanted);
     let list: Vec<(u32, String, String, f32, bool, crate::animgraph::Fields, String, bool, Option<crate::charlife::Near>)> = {
+        use rayon::prelude::*;
         let ctx = e.scripts.ctx.borrow();
         let all: &[crate::scene::Entity] = &ctx.entities;
         let animated = |x: &&crate::scene::Entity| is_model(&x.mesh) && (!x.animation.is_empty() || !x.anim_graph.is_null() || inst.contains_key(&x.id) || wanted.contains(&x.id));
         // (looking through a city takes a millisecond on one core)
-        let found: Vec<&crate::scene::Entity> = if all.len() > 2048 { crate::together::chunks(all, 1024, |_, l| l.iter().filter(animated).collect::<Vec<_>>()).into_iter().flatten().collect() } else { all.iter().filter(animated).collect() };
+        let found: Vec<&crate::scene::Entity> = if all.len() > 2048 { crate::engine::frame_pool().install(|| all.par_iter().with_min_len(512).filter(animated).collect()) } else { all.iter().filter(animated).collect() };
         found.into_iter().map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, crate::animgraph::Fields::of(x, inst.get(&x.id)), x.animation_source.clone(), x.foot_ik, crate::charlife::near(e, x))).collect()
     };
     // entities that went away, or changed model, give their vertices back

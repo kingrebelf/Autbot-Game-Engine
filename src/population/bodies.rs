@@ -15,6 +15,7 @@ use crate::traffic::bus::{self, Service};
 use genesis::d2;
 use glam::Vec3;
 use serde_json::json;
+use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -30,10 +31,6 @@ const CHANGES_PER_TICK: usize = 6;
 const ALIKE: u32 = 9;
 /// How many get a place to stand or sit found for them in a tick, which takes longer the more there are already.
 const PLACES_PER_TICK: usize = 40;
-/// Fewer where the tick has taken this many seconds already (a street that has just come near fills up over some more
-/// ticks, not in one long frame), but this many in any case.
-const WHO_S: f32 = 0.002;
-const PLACES_AT_LEAST: usize = 8;
 /// In how many ticks all those indoors with nothing to show are looked at.
 const QUIET_ROUNDS: usize = 6;
 /// Closer than this, people come out of a door rather than being there already.
@@ -522,7 +519,7 @@ pub(super) fn look_out(st: &mut PopState, now: f64, time: f64, me: P2, share: us
         (out, stay)
     };
     let list = &look.list[look.at..end];
-    let found = if list.len() < 8192 { vec![sort(list)] } else { crate::together::chunks(list, 1024, |_, l| sort(l)) };
+    let found = if list.len() < 8192 { vec![sort(list)] } else { crate::engine::frame_pool().install(|| list.par_chunks(1024).map(sort).collect()) };
     look.at = end;
     for (out, stay) in found {
         look.out.extend(out);
@@ -611,7 +608,7 @@ pub fn choose(e: &mut Engine, now: f64) {
         if r.spot.is_none() {
             // (so many a tick, the others with the next: whoever has been asked is not asked again for a while)
             asked += 1;
-            if asked > ASKS_PER_TICK || !settle && (found > PLACES_PER_TICK || found > PLACES_AT_LEAST && !st.at_once && part.elapsed().as_secs_f32() > WHO_S) {
+            if asked > ASKS_PER_TICK || !settle && found > PLACES_PER_TICK {
                 continue;
             }
             // is there something of what they do here that shows from the street? (asked again now and then)
