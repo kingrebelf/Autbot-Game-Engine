@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Corners and footings
+- Corners of brick, stone, plaster and concrete buildings are slightly worn round and catch the light, instead of two
+  walls meeting in a razor-sharp line.
+- Church and castle buttresses stand on a footing that reaches the ground on a slope; they used to float over it.
+
 ### Woods with a floor, and animals that have lived
 - Woods have an understorey: seedlings, bushes and thickets between the trunks and trees as far as one sees. Seasonal
   dry forest used to be a field with a few trees on it.
