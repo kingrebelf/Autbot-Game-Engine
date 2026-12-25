@@ -1511,6 +1511,15 @@ impl Engine {
     }
 
     pub fn build_frame(&mut self, width: u32, height: u32, with_hud: bool) -> FrameOwned {
+        let mut f = self.frame_parts(width, height, with_hud);
+        let ms = f.select_entities();
+        self.perf.cpu("bf ent select", ms);
+        f
+    }
+
+    /// `build_frame` without the choice of the entities to draw, which needs nothing of the engine
+    /// (`FrameOwned::select_entities`).
+    fn frame_parts(&mut self, width: u32, height: u32, with_hud: bool) -> FrameOwned {
         let fb = self.frame_body;
         let t = self.utime();
         let pos = self.cosmos.positions(t);
@@ -2441,16 +2450,14 @@ impl Engine {
         let s = &self.settings;
         let cull = crate::culling::CullFrame::new(s, &shadow_plan, casters);
         // which entities to draw: big enough on screen, the largest first within the budget (src/ent_draw.rs)
-        let t_select = crate::perf::Stopwatch::new();
-        let entities = crate::ent_draw::select(ents, &crate::ent_draw::Select {
+        let select = crate::ent_draw::Select {
             mpp: globals.screen[3],
             min_pixels: s.entity_min_pixels,
             budget: s.entity_budget as usize,
             shadow_texel: [cull.views[1].mpp_const, cull.views[2].mpp_const, cull.views[3].mpp_const],
             shadow_min_texels: [cull.views[1].min_pixels, cull.views[2].min_pixels, cull.views[3].min_pixels],
             shadow_min_pixels: s.entity_shadow_pixels,
-        });
-        self.perf.cpu("bf ent select", t_select.ms());
+        };
         FrameOwned {
             globals,
             main_vp: vp,
@@ -2466,9 +2473,10 @@ impl Engine {
             map,
             tile_xf,
             tile_aux,
-            entities: entities.ents,
-            entity_bounds: entities.bounds,
-            entity_stats: entities.stats,
+            entities: ents,
+            entity_bounds: vec![],
+            entity_stats: Default::default(),
+            select: Some(select),
             movers: self.movers.finish(),
             particles,
             lights,
@@ -2612,12 +2620,14 @@ impl Engine {
     pub fn render_window(&mut self, out: wgpu::TextureView, w: u32, h: u32, after: crate::render_ahead::After) {
         let hud = self.settings.hud;
         let t = crate::perf::Stopwatch::new();
-        let f = self.build_frame(w, h, hud);
+        let mut f = self.frame_parts(w, h, hud);
         self.perf.cpu("build frame", t.ms());
         self.renderer.stats.resident_tiles = self.forest.resident_tiles() as u32;
         self.renderer.stats.resident_instances = self.forest.instance_count() as u32;
         self.renderer.perf.follow_tag();
         self.renderer.run(move |r| {
+            let ms = f.select_entities();
+            r.perf.cpu("bf ent select", ms);
             let t = crate::perf::Stopwatch::new();
             r.render_window(&f.as_frame(), &out);
             r.perf.cpu("render encode", t.ms());
@@ -5070,6 +5080,8 @@ pub struct FrameOwned {
     pub entities: Vec<EntityDraw>,
     pub entity_bounds: Vec<crate::ent_draw::EntBound>,
     pub entity_stats: crate::ent_draw::SelectStats,
+    /// what to choose the entities by, until `select_entities` has
+    pub select: Option<crate::ent_draw::Select>,
     pub movers: Vec<crate::movers::Mover>,
     pub particles: Vec<renderer::ParticleGpu>,
     pub lights: Vec<renderer::LightGpu>,
@@ -5089,6 +5101,16 @@ pub struct FrameOwned {
 }
 
 impl FrameOwned {
+    /// Of all entities, those to draw: big enough on screen, the largest first within the budget (src/ent_draw.rs).
+    /// Gives the milliseconds it took.
+    pub fn select_entities(&mut self) -> f32 {
+        let Some(by) = self.select.take() else { return 0.0 };
+        let t = crate::perf::Stopwatch::new();
+        let e = crate::ent_draw::select(std::mem::take(&mut self.entities), &by);
+        (self.entities, self.entity_bounds, self.entity_stats) = (e.ents, e.bounds, e.stats);
+        t.ms()
+    }
+
     pub fn as_frame(&self) -> FrameData<'_> {
         FrameData {
             globals: self.globals,
