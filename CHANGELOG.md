@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Shadows of buildings far off
+- Buildings cast shadows as far as `shadow_distance` reaches (700 m on high). They stopped at a third of it, so streets,
+  squares and towers further down the avenue stood in flat light on cards without ray tracing.
+- The edge of a tower's shadow is as soft as its height makes it.
+
 ### Rain on cars, glass and walls
 - Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.

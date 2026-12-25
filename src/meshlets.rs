@@ -339,7 +339,7 @@ impl ClusterArena {
 pub struct MeshletStats {
     /// the setting is on and the GPU can run it
     pub on: bool,
-    /// bit l: list l (0 camera, 1 camera dissolving, 2..4 shadow cascades) drew through clusters this frame
+    /// bit l: list l (0 camera, 1 camera dissolving, 2..4 the first three shadow cascades) drew through clusters this frame
     pub lists: u32,
     /// instance records and clusters tested this frame
     pub records: u32,
