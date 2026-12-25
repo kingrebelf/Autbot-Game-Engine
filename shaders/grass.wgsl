@@ -749,14 +749,16 @@ fn fs(i: VOut) -> @location(0) vec4f {
         // two overlapping rows of fine blades cut out of the card; each has its own height, lean and tone
         let x = (i.side * 0.5 + 0.5) * i.form;
         var hit = false;
-        for (var r = 0u; r < 2u; r++) {
-            let xr = x + f32(r) * 0.5;
+        // (close by they are three rows of narrow blades: two of broad ones are a comb of spikes)
+        let broad = select(smoothstep(0.03, 0.16, fwidth(x)), 1.0, i.form >= FAR_TEETH);
+        for (var r = 0u; r < select(3u, 2u, broad > 0.9); r++) {
+            let xr = x + f32(r) * select(0.37, 0.5, broad > 0.9);
             let cell = floor(xr);
             let ts = i.card + u32(cell) * 2246822519u + r * 3266489917u;
             let hg = 0.22 + 0.78 * rand_u(ts);
             let u = i.t / hg;
             let c = 0.5 + (rand_u(ts + 1u) - 0.5) * 0.4 + (rand_u(ts + 2u) - 0.5) * 1.6 * u * u;
-            if (u < 1.0 && abs(xr - cell - c) < select(0.26, 0.40, i.form >= FAR_TEETH) * (1.0 - u * 0.85)) {
+            if (u < 1.0 && abs(xr - cell - c) < select(mix(0.13, 0.26, broad), 0.40, i.form >= FAR_TEETH) * (1.0 - mix(u * u, u, broad) * 0.85)) {
                 hit = true;
                 tt = u;
                 alb = i.color * (0.65 + 0.7 * rand_u(ts + 3u));

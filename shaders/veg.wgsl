@@ -2334,7 +2334,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         var crown_h = i.uv.y;
         if (mat == MAT_IMPOSTOR_TOP) { crown_h = clamp(m.depth.y / max(imp_half(i.imp_r.x), 0.01) * 0.5 + 0.62, 0.0, 1.0); }
         let pit = smoothstep(0.30, 0.92, crown_h);
-        m.albedo *= mix(0.60, 1.0, pit);
+        m.albedo *= mix(0.72, 1.05, pit);
         // The mesh this card stands for shades itself: only the leaves on the sunward shell of the crown are
         // in the sun, the rest of the crown lies in its own shadow. A card cannot cast that shadow on itself,
         // so it is worked out from where the texel sits in the crown.
@@ -2343,7 +2343,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             rad = right * (i.uv.x * 2.0 - 1.0) + vec3f(0.0, 1.3, 0.0) * (i.uv.y * 2.0 - 1.15) + fwd * (dot(m.depth, fwd) / max(imp_half(i.imp_r.x), 0.01) + 0.25);
         }
         let own_shade = smoothstep(-0.50, 0.45, dot(normalize(rad), G.sun_dir.xyz));
-        m.albedo *= mix(0.58, 0.95, own_shade);
+        m.albedo *= mix(0.68, 1.0, own_shade);
         m.alpha *= smoothstep(0.16, 0.66, a.a);
         m.alpha -= 0.5;
         m.translucency = b.z;
@@ -2635,7 +2635,6 @@ fn imp_boughs(i: VOut, depth: vec3f, n: vec3f, pix: f32) -> vec4f {
     return vec4f(normalize(at + n * 0.35), on);
 }
 
-// Coverage of a fragment (1 or 0). The one place that decides which pixels
 // The tufts a crown's leaves hang in, a hand or two across, about -1 to 1: laid out in the tree, not on the card, so no two
 // sprays are alike.
 fn leaf_tuft(i: VOut) -> f32 {
@@ -2649,6 +2648,7 @@ fn spray_lace(i: VOut) -> f32 {
     return smoothstep(-0.12, 0.16, leaf_tuft(i) + 0.46 - 0.62 * rim);
 }
 
+// Coverage of a fragment (1 or 0). The one place that decides which pixels
 // vegetation covers: used by the colour pass and by the depth pre-pass, which
 // must agree. Hard cut-out; temporal anti-aliasing resolves the edges, and the
 // LOD cross-fade and distance fade are dithers.
