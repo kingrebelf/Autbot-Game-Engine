@@ -310,7 +310,7 @@ and take the grain from a texture array.
 
 - **Surfaces** (`src/surftex.rs`): 12 layers of 1024 x 1024 made at the first start and kept in the texture cache with
   the leaves (`src/vegtex_gpu.rs`). `wall_tex_a` holds tint and height, `wall_tex_b` slope, roughness and occlusion (group 0,
-  bindings 30 to 32). `surf(layer, metres)` reads one; `S_GRIME` and `S_CRACK` are masks for stains and faults.
+  bindings 30 to 32). `surf(layer, metres)` reads one; `S_GRIME` is a mask for stains, runs, moss and faults.
 - **A new layer:** add its constant and `TILE_M` entry in `src/surftex.rs` and the same constant in `entity.wgsl` (a test
   compares them).
 - **Joints** are filtered by the share of a pixel they cover (`covers`), so walls do not shimmer far away, and shade
