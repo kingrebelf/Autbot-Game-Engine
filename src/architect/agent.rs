@@ -835,6 +835,8 @@ const SITE_STAMPS: usize = 4000;
 /// cost every query near them, and fields beyond the biggest ten lose their trees one by one just as well, so
 /// towns are built as they always were.
 const FIELD_STAMPS: usize = 10;
+/// Most fields of one settlement whose crops stand; they do not overlap, so a place in one reads one edit more.
+const CROP_STAMPS: usize = 400;
 
 /// Make room for a settlement: one vegetation clearing over the built-up area, clearings over
 /// groups of fields, and trees taken out along roads and on outlying sites. `keep` terrain edits are left for what
@@ -943,6 +945,18 @@ fn clearings(e: &Engine, plan: &SettlementPlan, stamps: &mut Vec<crate::engine::
         } else {
             circles.push((c.x, c.y, r + 2.0));
         }
+    }
+    // what each field bears: its plants grow out of the ground (grass.wgsl)
+    let (region, era) = super::draw::place_of(plan);
+    for (i, f) in plan.fields.iter().enumerate().filter(|(_, f)| f.kind != "cemetery").take(room.min(CROP_STAMPS)) {
+        let (crop, _) = super::draw::field_crop(f, i, &region, &era);
+        if matches!(crop, 3 | 6) {
+            continue; // (bare furrows; vines are not grown yet)
+        }
+        let (c, a) = (Vec2::from(f.centre), f.angle_deg.to_radians());
+        let half = Vec2::new(a.sin(), a.cos()) * f.size[1] * 0.5;
+        let (p, q) = (c - half, c + half);
+        stamps.push(StampDef { road_end: Some([q.x, 0.0, q.y]), x: p.x, z: p.y, radius: f.size[0] * 0.5, height: 0.0, kind: crate::procgen::CROP + crop as f32, falloff: 1.0, body: body.clone() });
     }
     // outlying buildings and features
     for b in &plan.buildings {

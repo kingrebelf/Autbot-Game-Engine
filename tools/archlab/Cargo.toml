@@ -11,6 +11,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
 rayon = "1"
 ttf-parser = "0.25.1"
+meshopt = "0.6"
 [profile.dev]
 opt-level = 1
 debug = 1
