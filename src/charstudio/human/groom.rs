@@ -728,6 +728,10 @@ impl Head<'_> {
     }
 
     /// How far off the skin a root lies: over the cap, which is thickest behind the hairline.
+    /// How much of the hair at a place that has `g` of it is drawn: hardly any far out where a hairline has receded.
+    fn near(&self, g: f32) -> f32 {
+        g * (1.0 - self.me.back.clamp(0.0, 0.5) * 2.0 * sstep(0.5, 0.15, g))
+    }
     fn above_cap(&self, r: &Root) -> f32 {
         (0.0007 + 0.0008 * sstep(0.1, 0.6, r.grow)) * self.k
     }
@@ -927,7 +931,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
     let put = |sink: &mut Sink, x: Vec3, n: Vec3, q: Vec3, w: ([u16; 3], [f32; 3]), u: f32| {
         // (hair is fine and sparse for the first centimetre behind the hairline, and cropped hair shows skin everywhere)
         let most = if h.style == "buzz" { 0.90 } else { 1.0 };
-        let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { 2.4 } else { 1.4 }) * most;
+        let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { 2.4 - 1.2 * (h.me.back * 2.0).clamp(0.0, 1.0) } else { 1.4 }) * most;
         if parted {
             // the scalp shows a little along the parting
             cover *= 1.0 - 0.22 * sstep(0.035, 0.008, (q.x - h.me.part).abs()) * sstep(0.0, 0.3, q.z);
@@ -992,7 +996,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
 /// Very short hair: small cards, each a patch of hairs, lying at a low angle along the flow.
 fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: usize) {
     let fade = h.style != "buzz";
-    let all = roots(h.ward, (n as f32 * if d.n < 0.5 { 0.15 } else { d.n.max(1.9) * (1.0 + 0.3 * h.me.back.clamp(0.0, 1.0)) }) as usize, rng, |q| q.y > 6.5, |q| scalp(q, h.me.back, h.me.line));
+    let all = roots(h.ward, (n as f32 * if d.n < 0.5 { 0.15 } else { d.n.max(1.9) * (1.0 + 0.3 * h.me.back.clamp(0.0, 1.0)) }) as usize, rng, |q| q.y > 6.5, |q| h.near(scalp(q, h.me.back, h.me.line)));
     for r in &all {
         let (u, u2) = (rng.f(), rng.f());
         let c = h.comb(r.q, u2, u);
@@ -1006,11 +1010,9 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         // (a patch of nap is as long as it is wide, whatever its hairs: they are a third of it)
         let w = 0.0155 * h.k * if d.n < 0.5 { 2.2 } else { 0.88 } * (0.8 + 0.5 * u);
         let coil = h.me.coil > 0.5;
-        // (where it thins out the patches are small, and more and more of them a few hairs with skin between: neither a
-        // line where the nap ends nor islands of it)
-        let thin = h.me.back.clamp(0.0, 0.5) * 2.0 * sstep(1.0, 0.8, r.grow);
-        let w = w * (1.0 - 0.6 * thin);
-        let sparse = r.grow < 0.62 + 0.36 * thin * (u * 17.0).fract();
+        // (where it thins out over some way they are a few hairs each, over the cap's even shade: patches of nap apart
+        // from one another are spots)
+        let sparse = r.grow < 0.62 + 0.35 * (h.me.back * 2.0).clamp(0.0, 1.0);
         let rib = Ribbon {
             line,
             face,
@@ -1034,7 +1036,7 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32
     let edge = |q: Vec3| {
         let g = scalp(q, h.me.back, h.me.line);
         // (hardly any far out where a hairline has receded: they would stand on the forehead by themselves)
-        if g > 0.75 { 0.0 } else { g * (1.0 - h.me.back.clamp(0.0, 0.5) * 2.0 * sstep(0.5, 0.15, g)) }
+        if g > 0.75 { 0.0 } else { h.near(g) }
     };
     for r in roots(h.ward, (n * d.n) as usize, rng, |q| q.y > 6.5, edge) {
         let u = [rng.f(), rng.f(), rng.f()];

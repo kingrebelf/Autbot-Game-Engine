@@ -73,6 +73,9 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     // (the inside of the mouth has skin too)
     let grow = |q: Vec3| if q.z < 1.36 - 0.9 * q.x.abs() && q.x.abs() < 0.45 && q.y > my - 0.2 { 0.0 } else { field(q, style, my) };
     let whole = matches!(style, "beard" | "goatee") && count > 0.5;
+    if whole {
+        shade(&mut sink, ward, k, tag(0.42, grey, 0.5), &grow);
+    }
     for (i, root) in roots(ward, (n as f32 * count) as usize, &mut g, reach, grow).into_iter().enumerate() {
         // (under the hairs one sees a beard is dense with short ones: without them it is tufts on bare skin)
         let (stubble, long) = if whole && i % 5 > 1 { (true, 3.6) } else { (stubble, long) };
@@ -97,9 +100,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         };
         // (a card is longer than its hairs: they start all along it)
         let len = mm * 0.001 * k * (if stubble { 1.0 } else { 0.75 + 0.25 * root.grow }) + 0.002 * k;
-        // (dense where the beard is full, and a few hairs at its edge; not over the lip, or it hangs into the mouth)
-        let dense = stubble && whole && !lip && root.grow > 0.55 + 0.4 * u[2];
-        let len = if dense { 0.0095 * k * (0.8 + 0.4 * u[0]) } else if stubble { mm * 0.001 * k / 0.17 } else { len };
+        let len = if stubble { mm * 0.001 * k / 0.17 } else { len };
         let lift = if stubble { 0.10 } else { 0.20 + 0.16 * u[1] };
         let rows = if stubble { 2 } else { ((mm / 6.0) as usize).clamp(2, 5) + (count > 0.5) as usize };
         let mut line = Vec::with_capacity(rows);
@@ -113,17 +114,43 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
             line.push(root.p + along * (s * (1.0 - 0.25 * t)) + out + fall + sway);
         }
         let face = (root.n + bend * 0.8).normalize_or(root.n);
-        let w = (if dense { 0.0080 } else if stubble && whole { 0.0105 } else if stubble { 0.0088 } else { 0.0078 + 0.0032 * u[2] }) * k * wide;
+        let w = (if stubble && whole { 0.0105 } else if stubble { 0.0088 } else { 0.0078 + 0.0032 * u[2] }) * k * wide;
         let pick = (u[3] * 40.0) as usize;
-        let tile = if dense { strands::nap() } else if stubble && whole { strands::crop(pick % 2) } else if stubble { strands::stubble(pick) } else if pick % 3 != 0 { strands::crop(pick % 2) } else { strands::coarse() };
+        let tile = if stubble && whole { strands::crop(pick % 2) } else if stubble { strands::stubble(pick) } else if pick % 3 != 0 { strands::crop(pick % 2) } else { strands::coarse() };
         let share = (grey + 0.25 * at_chin * grey + (u[2] - 0.5) * 0.3 * grey).clamp(0.0, 1.0);
-        let rib = Ribbon { line, face: vec![face; rows], lit: vec![], shard: 1.0, wide: [w, w, w * 0.75], tile, tag: tag(0.46 + 0.26 * (u[1] - 0.5), share, u[0]), occl: if dense { [0.62, 0.70] } else if stubble { [0.9, 1.0] } else { [0.62, 0.75 + 0.25 * u[0]] }, round: 0.25 };
+        let rib = Ribbon { line, face: vec![face; rows], lit: vec![], shard: 1.0, wide: [w, w, w * 0.75], tile, tag: tag(0.46 + 0.26 * (u[1] - 0.5), share, u[0]), occl: if stubble { [0.9, 1.0] } else { [0.62, 0.75 + 0.25 * u[0]] }, round: 0.25 };
         let mut ws = W::default();
         (0..3).for_each(|k| ws.mix(&ward.w[root.refs[k] as usize], root.w[k]));
         let ws = ws.limited();
         sink.lay(&rib, |_, _| (root.refs, root.w, ws));
     }
     Some(sink.p)
+}
+
+/// What lies under a full beard: the skin itself half a millimetre up in an even shade of hair, thinning out to its edge. Between
+/// the hairs one sees more hair there, not skin.
+fn shade(sink: &mut Sink, ward: &Wardrobe, k: f32, tg: [f32; 2], grow: &dyn Fn(Vec3) -> f32) {
+    let (p, tl) = (pack(), strands::cap());
+    let much: Vec<f32> = p.base.iter().map(|q| if q.y > 5.85 && q.y < 7.45 && q.z > 0.0 && q.x.abs() < 0.86 { grow(*q) } else { 0.0 }).collect();
+    let mut at = std::collections::HashMap::new();
+    for t in p.skin_tri.iter().filter(|t| t.iter().any(|&i| much[i as usize] > 0.01)) {
+        let v = t.map(|i| {
+            *at.entry(i).or_insert_with(|| {
+                let i = i as usize;
+                let cover = 0.78 * much[i].powf(1.3);
+                let u = 0.5 + 0.4 * (i as f32 * 2.4).sin();
+                sink.p.pos.push(ward.body.v[i] + ward.nrm[i] * (0.0002 + 0.0004 * much[i]) * k);
+                sink.p.nrm.push(ward.nrm[i]);
+                sink.p.uv.push([tl.u[0] + (tl.u[1] - tl.u[0]) * u + tg[0], tl.v[0] + (tl.v[1] - tl.v[0]) * (0.02 + 0.93 * cover) + tg[1]]);
+                sink.p.refs.push([i as u16; 3]);
+                sink.p.ref_w.push([1.0, 0.0, 0.0]);
+                sink.p.weights.push(ward.w[i]);
+                sink.p.occl.push(1.0 - 0.3 * cover);
+                sink.p.pos.len() as u32 - 1
+            })
+        });
+        sink.p.tris.push(v);
+    }
 }
 
 /// The skin in front at (x, y) of the neutral face, as a root.
