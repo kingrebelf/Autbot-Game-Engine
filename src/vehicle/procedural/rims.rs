@@ -14,12 +14,15 @@ pub enum Style {
     Spokes(usize),
     /// pressed steel with holes round it
     Steel,
+    /// a painted steel disc with a chromed cap, as before about 1975
+    Capped,
 }
 
 impl Style {
     pub fn of(kind: &str) -> Style {
         match kind {
             "van" | "bus" => Style::Steel,
+            "classic" => Style::Capped,
             "hatch" => Style::Spokes(7),
             "estate" => Style::Spokes(10),
             "suv" => Style::Spokes(5),
@@ -95,7 +98,8 @@ pub fn wheel(p: &mut Piece, c: DVec3, out: DVec3, r: f64, hub: f64, hw: f64, sty
     lathe(&wall(1.0), SIDEWALL, (0.0, 1.0));
     lathe(&wall(-1.0), SIDEWALL, (0.0, -1.0));
     // the rim: a rolled lip, the barrel
-    let steel = style == Style::Steel;
+    let capped = style == Style::Capped;
+    let steel = style == Style::Steel || capped;
     let m = if steel { Mat { col: [0.32, 0.325, 0.33, 0.0], ..ALLOY } } else { ALLOY };
     let lip = hub - 0.012;
     lathe(&[(hub - 0.003, hw * 0.85), (hub + 0.001, hw * 0.92), (hub - 0.004, hw * 0.95), (lip, hw * 0.92), (lip - 0.003, hw * 0.82)], m, (0.0, 1.0));
@@ -105,9 +109,18 @@ pub fn wheel(p: &mut Piece, c: DVec3, out: DVec3, r: f64, hub: f64, hw: f64, sty
         // a pressed disc, domed at the hub, with round holes
         let rr = lip - 0.012;
         lathe(&[(rr, hw * 0.25), (rr * 0.86, hw * 0.42), (rr * 0.78, hw * 0.45), (rr * 0.62, hw * 0.40), (rr * 0.5, hw * 0.62), (rr * 0.36, hw * 0.68), (rr * 0.33, hw * 0.60), (0.0, hw * 0.60)], m, (0.0, 1.0));
+        if capped {
+            // a chromed cap over the nuts, pressed with a ring, and a bright trim ring at the rim
+            let c = rr * 0.56;
+            lathe(&[(c, hw * 0.60), (c * 0.98, hw * 0.70), (c * 0.86, hw * 0.78), (c * 0.76, hw * 0.79), (c * 0.70, hw * 0.76), (c * 0.62, hw * 0.79), (c * 0.40, hw * 0.88), (0.0, hw * 0.92)], CHROME, (0.0, 1.0));
+            lathe(&[(hub - 0.006, hw * 0.955), (lip - 0.004, hw * 0.94), (lip - 0.02, hw * 0.72)], CHROME, (0.0, 1.0));
+        }
         for k in 0..if fine { 10 } else { 5 } {
             let t = TAU * k as f64 / 10.0 * if fine { 1.0 } else { 2.0 };
             dome(p, at(t, rr * 0.72, hw * 0.445), out, 0.017, 0.001, 10, GAP);
+        }
+        if capped {
+            return;
         }
         lugs(p, &at, out, rr * 0.22, hw * 0.62, 5, 0.009);
         dome(p, at(0.0, 0.0, hw * 0.6), out, rr * 0.17, 0.02, 16, DARK_ALLOY);
@@ -121,7 +134,7 @@ pub fn wheel(p: &mut Piece, c: DVec3, out: DVec3, r: f64, hub: f64, hw: f64, sty
     let (count, twin) = match style {
         Style::Twin(k) => (k, true),
         Style::Spokes(k) => (k, false),
-        Style::Steel => (0, false),
+        Style::Steel | Style::Capped => (0, false),
     };
     let rows = grid(0.0, 1.0, if fine { 0.125 } else { 0.5 });
     // (across a spoke: place, drop)

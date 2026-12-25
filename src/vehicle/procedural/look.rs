@@ -60,6 +60,8 @@ impl Look {
             "estate" => Look { corner: (13.0, 3.1), cowl: -0.8, back: 1.55, tail: 2.14, roof_f: -0.04, roof_r: 1.86, tumble: 0.16, ..l },
             "suv" => Look { corner: (14.0, 3.3), nose: belt - 0.19, cowl: -0.8, back: 1.5, tail: 2.08, roof_f: -0.04, roof_r: 1.76, tumble: 0.155, tyre: 0.235, ..l },
             "pickup" => Look { corner: (18.0, 3.6), nose: belt - 0.13, deck: belt + 0.03, cowl: -1.08, back: 0.86, tail: 0.96, roof_f: -0.36, roof_r: 0.74, tumble: 0.15, hood_edge: 0.85, tyre: 0.255, ..l },
+            // (its bumpers stand off the body)
+            "classic" => Look { hl: l.hl - 0.085, corner: (11.0, 3.6), nose: belt - 0.12, deck: belt - 0.03, cowl: -0.74, back: 1.05, tail: 1.42, roof_f: -0.16, roof_r: 0.98, tumble: 0.18, hood_edge: 0.8, tyre: 0.165, ..l },
             "van" => Look { corner: (16.0, 4.0), nose: belt - 0.3, cowl: -1.62, back: 1.8, tail: 2.32, roof_f: -0.92, roof_r: 2.24, tumble: 0.14, hood_edge: 0.82, tyre: 0.215, ..l },
             "bus" => Look { corner: (22.0, 5.0), nose: belt - 0.26, cowl: -2.72, back: 2.9, tail: 3.5, roof_f: -1.95, roof_r: 3.44, tumble: 0.13, hood_edge: 0.82, tyre: 0.235, ..l },
             _ => l,

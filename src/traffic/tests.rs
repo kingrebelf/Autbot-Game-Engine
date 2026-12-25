@@ -1173,3 +1173,24 @@ fn a_bus_goes_on_with_a_queue_behind_it() {
     sim.cars[1].v = 8.0;
     assert!(!bus::may_go(&sim, &net, &sim.cars[0]), "a car is coming");
 }
+
+/// A street has the cars of its year: old saloons before 1972, some of them in the 1980s, none today.
+#[test]
+fn cars_are_of_their_streets_time() {
+    let street = |a: (f32, f32), b: (f32, f32), year| RoadInput { year, ..road(&[a, b], "local") };
+    let share = |year: Option<i32>| {
+        let roads: Vec<RoadInput> = (0..4).flat_map(|k| [((0.0, k as f32 * 120.0), (360.0, k as f32 * 120.0)), ((k as f32 * 120.0, 0.0), (k as f32 * 120.0, 360.0))]).map(|(a, b)| street(a, b, year)).collect();
+        let (mut net, _) = RoadNetwork::from_inputs(&roads, Config::default(), &|_, _| 0.0);
+        let mut sim = TrafficSim::new(TrafficConfig { density: 4.0, hour: Some(8.0), seed: 5, parked_share: 1.0, ..Default::default() });
+        sim.hour = 8.0;
+        spawn::fill(&mut sim, &mut net);
+        assert!(sim.cars.len() > 20, "{}", sim.cars.len());
+        for c in &sim.cars {
+            assert_eq!((c.len, c.width), c.body.size());
+        }
+        sim.cars.iter().filter(|c| c.body == BodyKind::Classic).count() as f32 / sim.cars.len() as f32
+    };
+    assert_eq!((share(Some(1958)), share(Some(1995)), share(None)), (1.0, 0.0, 0.0));
+    let mixed = share(Some(1981));
+    assert!((0.2..0.8).contains(&mixed), "{mixed}");
+}

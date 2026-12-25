@@ -183,7 +183,7 @@ impl Coach {
         let base = Outline::new((f1 - f0) * 0.5, l.hw - if van { 0.026 } else { 0.078 }, p, m, (f0 + f1) * 0.5);
         let top = Outline::new((t1 - t0) * 0.5, l.hw - if van { 0.095 } else { l.tumble + 0.03 }, p, m, (t0 + t1) * 0.5);
         let (qa, qc) = (base.facing(0.52), base.facing(1.5));
-        Coach { l, kind: match kind { "van" => "van", "hatch" => "hatch", "estate" => "estate", "suv" => "suv", "pickup" => "pickup", _ => "sedan" }, van, r, round, base, top, qa, qc, coarse }
+        Coach { l, kind: match kind { "van" => "van", "hatch" => "hatch", "estate" => "estate", "suv" => "suv", "pickup" => "pickup", "classic" => "classic", _ => "sedan" }, van, r, round, base, top, qa, qc, coarse }
     }
     /// How a panel's edge is finished in this model: from afar only the gap is left, and further off nothing.
     fn edge(&self, e: Edge) -> Edge {
@@ -216,6 +216,10 @@ impl Coach {
         z += ahead * 0.007 * (-(d * d + 0.02).sqrt() * if x.abs() > xc { 0.6 } else { 1.6 }).exp();
         // the bonnet stays high and turns down at the grille
         let nose = ((l.cowl - y) / (l.cowl + l.hl)).clamp(0.0, 1.0);
+        if self.classic() {
+            // the bonnet stands up between the wings
+            z += 0.045 * ahead * (1.0 - smooth(0.45, 0.80, u)) + 0.018 * smooth(0.72, 0.86, u);
+        }
         z + 0.05 * smooth(0.0, 0.8, nose) - 0.035 * nose.powi(6)
     }
     fn deck_at(&self, x: f64, y: f64) -> DVec3 {
@@ -243,6 +247,8 @@ impl Coach {
         let z0 = l.floor - 0.015 * kf + 0.03 * kr;
         let side: &[(f64, f64)] = if self.van {
             &[(0.0, 0.05), (0.08, 0.026), (0.2, 0.012), (0.45, 0.0), (0.7, 0.002), (0.84, 0.006), (1.0, 0.014)]
+        } else if self.classic() {
+            &[(0.0, 0.075), (0.07, 0.048), (0.16, 0.03), (0.35, 0.008), (0.55, 0.0), (0.7, 0.006), (0.84, 0.024), (1.0, 0.06)]
         } else {
             &[(0.0, 0.07), (0.07, 0.036), (0.16, 0.026), (0.3, 0.02), (0.55, 0.0), (0.7, 0.003), (0.84, 0.02), (1.0, 0.06)]
         };
@@ -272,7 +278,7 @@ impl Coach {
             let rise = 0.70 + 0.05 * ((p.y + 0.8) / 2.6).clamp(-0.4, 1.0);
             let d = (h - rise) / 0.05;
             let fade = smooth(-l.hl + 0.25, -l.hl + 0.9, p.y) * (1.0 - smooth(l.hl - 0.6, l.hl - 0.15, p.y));
-            puff += 0.009 * (-(d * d + 0.01).sqrt() * if d > 0.0 { 1.0 } else { 0.55 }).exp() * ks * fade;
+            puff += if self.classic() { 0.0 } else { 0.009 } * (-(d * d + 0.01).sqrt() * if d > 0.0 { 1.0 } else { 0.55 }).exp() * ks * fade;
             let dd = (h - 0.22) / 0.09;
             puff -= 0.012 * (-dd * dd).exp() * smooth(0.12, 0.5, self.from_arch(p.y, z)) * ks;
         } else if ks > 0.5 {
@@ -349,6 +355,7 @@ impl Coach {
         match self.kind {
             "van" => &[-1.40, -0.36, 0.84],
             "hatch" => &[-0.52, 0.50, 1.24],
+            "classic" => &[-0.60, 0.36, 1.12],
             "suv" => &[-0.54, 0.48, 1.30],
             // (the last is the gap between cab and bed)
             "pickup" => &[-0.82, 0.12, 0.90, 0.985],
@@ -387,6 +394,10 @@ impl Coach {
             b.lump(DVec3::new(x - 0.07, l.axle_r, z + 0.06), DVec3::new(0.11, 0.44, 0.14), DMat3::IDENTITY, 0.2, 4, PLASTIC, |q| q);
         }
     }
+    /// A car of the 1950s and 60s: round lamps, chromed bumpers, a bonnet between its wings.
+    pub(super) fn classic(&self) -> bool {
+        self.kind == "classic"
+    }
     fn suv(&self) -> bool {
         self.kind == "suv"
     }
@@ -402,9 +413,18 @@ impl Coach {
     }
     /// The headlamp's lower edge, along which the bumper is cut as well.
     fn chin(&self, s: f64) -> f64 {
-        if self.square() { self.brow(s) - 0.17 } else { self.brow(s) - mix(0.075, 0.125, smooth(0.35, 0.95, s)) }
+        if self.classic() { self.brow(s) - 0.235 } else if self.square() { self.brow(s) - 0.17 } else { self.brow(s) - mix(0.075, 0.125, smooth(0.35, 0.95, s)) }
+    }
+    /// The middle of a round headlamp and its radius.
+    fn eye(&self) -> (f64, f64, f64) {
+        let s = 0.70 * self.l.hw / 0.9;
+        (s, self.brow(s) - 0.115, 0.092)
     }
     fn headlamp(&self, s: f64, z: f64) -> f64 {
+        if self.classic() {
+            let (c, h, r) = self.eye();
+            return (s - c).hypot(z - h) - r;
+        }
         let (s0, s1) = if self.square() { (0.56, 1.02) } else { (0.40, 1.08) };
         let k = self.l.hw / 0.9;
         // (the ends lean with the wing)
@@ -413,16 +433,19 @@ impl Coach {
         both(a, both(s0 * k + lean * 0.5 - s, s - s1 * k - lean, 0.02), 0.02)
     }
     fn grille_h(&self) -> f64 {
-        if self.pickup() { 0.28 } else if self.van { 0.2 } else { 0.205 }
+        if self.classic() { 0.19 } else if self.pickup() { 0.28 } else if self.van { 0.2 } else { 0.205 }
     }
     fn grille(&self, s: f64, z: f64) -> f64 {
         let k = self.l.hw / 0.9;
         let (hi, lo) = (self.brow(0.0) - 0.012, self.brow(0.0) - self.grille_h());
         let t = ((z - lo) / (hi - lo)).clamp(0.0, 1.0);
-        let hw = if self.square() { 0.5 } else { mix(0.27, 0.385, smooth(0.0, 0.75, t)) } * k;
+        let hw = if self.classic() { mix(0.42, 0.46, t) } else if self.square() { 0.5 } else { mix(0.27, 0.385, smooth(0.0, 0.75, t)) } * k;
         both(s.abs() - hw, (z - (hi + lo) * 0.5).abs() - (hi - lo) * 0.5, 0.03)
     }
     fn intake(&self, s: f64, z: f64) -> f64 {
+        if self.classic() {
+            return 1.0;
+        }
         let k = self.l.hw / 0.9;
         let lo = self.l.floor + 0.045;
         let hi = lo + if self.van { 0.12 } else { 0.095 };
@@ -430,6 +453,9 @@ impl Coach {
     }
     /// The dark corner beside the intake.
     fn fog(&self, s: f64, z: f64) -> f64 {
+        if self.classic() {
+            return 1.0;
+        }
         let k = self.l.hw / 0.9;
         let c = self.l.floor + 0.17;
         slab(s, z - (s - 0.86 * k) * 0.25, (0.86 * k, c), (0.1, 0.045), 0.03)
@@ -438,6 +464,9 @@ impl Coach {
     fn taillamp(&self, t: f64, z: f64) -> f64 {
         let k = self.l.hw / 0.9;
         let d = self.l.deck;
+        if self.classic() {
+            return slab(t, z, (0.76 * k, d - 0.20), (0.05, 0.115), 0.048);
+        }
         if self.square() {
             return slab(t, z, (0.86 * k, d - 0.14), (0.075, 0.2), 0.03);
         }
@@ -449,7 +478,7 @@ impl Coach {
     }
     /// Height of the joint between the rear bumper and what is above it.
     fn rear_joint(&self, t: f64) -> f64 {
-        self.l.deck - if self.square() { 0.40 } else { 0.31 } + 0.03 * smooth(0.6, 1.2, t)
+        self.l.deck - if self.square() || self.classic() { 0.40 } else { 0.31 } + 0.03 * smooth(0.6, 1.2, t)
     }
     /// Half the width of the boot lid or rear door.
     fn lid(&self) -> f64 {
@@ -524,28 +553,31 @@ impl Coach {
         let mut r = Piece::new("bumper rear", &[br]);
         let arch = |a: &At| -self.from_arch(a.p.y, a.p.z);
         // (a van's are left unpainted: they get knocked)
-        let bumper = if self.van { PLASTIC } else { BUMPER };
+        let bumper = if self.classic() { PAINT } else if self.van { PLASTIC } else { BUMPER };
         let sill = l.floor + if self.van { 0.1 } else { 0.085 };
         let doors = self.doors();
         let d0 = doors[0];
         // a door's edge: upright, a little curved
         let line = |y: f64, z: f64| y + 0.05 * ((z - sill) / 0.7 - 0.45).powi(2) - 0.01;
         let sh = self.s_at(-l.hl + 0.02).max(self.hood_w(-l.hl)); // where the bonnet's side edge meets the nose
+        // (a round lamp sits in the wing: under the bonnet's edge the wing reaches further in)
+        let sw = if self.classic() { self.eye().0 - self.eye().2 - 0.05 } else { sh };
         let s0 = self.s_at(d0) + 0.12;
         let sr = self.s_at(l.axle_r - 0.55);
 
         // front wing
         self.skin(&mut b, (0.3, s0), (0.0, 1.0), (0.028, 0.028), deep, 0.0, PAINT, |a| {
             let low = if a.p.y < l.axle_f { self.chin(a.u) + 0.0 - a.p.z } else { sill - a.p.z };
+            let from = if a.p.z < self.brow(a.u) { sw } else { sh };
             let nose = both(self.brow(a.u) - a.p.z, sh - a.u, 0.0);
             let above = if a.p.y < -l.hl + 0.5 { nose.min(low.max(-(self.headlamp(a.u, a.p.z)))).max(-self.headlamp(a.u, a.p.z)) } else { low.max(-self.headlamp(a.u, a.p.z)) };
-            above.max(arch(&a)).max(a.p.y - line(d0, a.p.z)).max(if a.u < sh { sh - a.u } else { -1.0 })
+            above.max(arch(&a)).max(a.p.y - line(d0, a.p.z)).max(if a.u < from { from - a.u } else { -1.0 })
         });
         // the bonnet's leading edge, down to the grille and the lamps
         self.skin(&mut h, (0.0, sh + 0.02), (0.55, 1.0), (0.03, 0.014), Edge { depth: 0.02, ..STEEL }, 0.0, PAINT, |a| both(self.brow(a.u) - a.p.z, a.u - sh, 0.0));
         // bumper, front
         self.skin(&mut f, (0.0, self.s_at(l.axle_f)), (0.0, 0.95), (0.024, 0.018), deep, 0.0, bumper, |a| {
-            let hi = if self.headlamp(a.u, a.p.z) < 0.05 || a.p.y > -l.hl + 0.45 { a.p.z - self.chin(a.u) } else { a.p.z - self.brow(a.u) };
+            let hi = if self.classic() && a.u > sw || self.headlamp(a.u, a.p.z) < 0.05 || a.p.y > -l.hl + 0.45 { a.p.z - self.chin(a.u) } else { a.p.z - self.brow(a.u) };
             let hi = hi.max(-self.headlamp(a.u, a.p.z));
             hi.max(arch(&a)).max(-self.grille(a.u, a.p.z)).max(-self.intake(a.u, a.p.z)).max(-self.fog(a.u, a.p.z)).max(a.p.y - l.axle_f)
         });
@@ -580,7 +612,12 @@ impl Coach {
             (a.p.z - self.rear_joint(t)).max(arch(&a)).max(l.axle_r - a.p.y).max(-self.valance(t, a.p.z))
         });
         self.skin(&mut r, (len - 0.75 * l.hw / 0.9, len), (0.0, 0.5), (0.05, 0.02), RAW, -0.016, PLASTIC, |a| self.valance(len - a.u, a.p.z) - 0.01);
+        if self.classic() {
+            self.blade(&mut f, false);
+            self.blade(&mut r, true);
+        } else {
         self.skin(&mut r, (len - 0.98, len - 0.62), (0.1, 0.5), (0.03, 0.01), RAW, 0.002, lens([0.3, 0.004, 0.004]), |a| slab(len - a.u, a.p.z, (0.8 * l.hw / 0.9, self.rear_joint(0.0) - 0.16), (0.09, 0.014), 0.012));
+        }
 
         // deck: wings and boot in the shell, the bonnet by itself
         let (wx, wy) = ((0.0, l.hw), (-l.hl, l.hl));
@@ -594,6 +631,9 @@ impl Coach {
             self.top_skin(&mut b, (0.0, self.lid() + 0.02), (l.tail - 0.02, wy.1), 0.035, STEEL, 0.0, PAINT, |a| self.on_lid(a.p.x, a.p.y).max(self.off_deck(a.p)));
         }
         self.top_skin(&mut h, (0.0, l.hw * l.hood_edge + 0.02), (wy.0, l.cowl + 0.05), 0.04, STEEL, 0.0, PAINT, |a| self.on_hood(a.p.x, a.p.y).max(self.off_deck(a.p)));
+        if self.classic() && self.coarse < 4.5 {
+            self.spear(&mut h);
+        }
         // its underside
         let us = grid(0.0, 1.0, self.step(0.2));
         h.sheet(&us, &us, -DVec3::Z, UNDER, |u, v| {
@@ -630,9 +670,41 @@ impl Coach {
     }
     /// The dark panel low in the rear bumper.
     fn valance(&self, t: f64, z: f64) -> f64 {
+        if self.classic() {
+            return 1.0;
+        }
         let k = self.l.hw / 0.9;
         let hi = self.l.floor + 0.14;
         both(t.abs() - (0.66 - (z - self.l.floor) * 0.6) * k, z - hi, 0.03)
+    }
+
+    /// A chromed bumper on its irons, from the middle of an end round the corner, with an overrider.
+    fn blade(&self, p: &mut Piece, rear: bool) {
+        let len = self.round.len;
+        let way = |t: f64| if rear { len - t } else { t };
+        let z = self.l.floor + if rear { 0.20 } else { 0.17 };
+        let end = 0.98 * self.l.hw / 0.9 + 0.30;
+        let at = |t: f64, d: f64, h: f64| {
+            let s = way(t);
+            let q = self.flank(s, self.w_at(s, z));
+            // (it stands off the body and comes in to it at its end)
+            q + self.round.out(DVec2::new(q.x, q.y)).extend(0.0) * (d * mix(1.0, 0.45, smooth(end - 0.4, end, t))) + DVec3::Z * h
+        };
+        let out = |q: DVec3| self.round.out(DVec2::new(q.x, q.y)).extend(0.0);
+        let across: Vec<f64> = grid(-1.0, 1.0, if self.coarse < 1.5 { 0.125 } else { 0.5 });
+        let tall = |t: f64| 0.062 * mix(1.0, 0.72, smooth(end - 0.35, end, t)) * if t > end - 0.03 { (1.0 - ((t - end + 0.03) / 0.03).powi(2)).max(0.0).sqrt() } else { 1.0 };
+        let face = |t: f64, v: f64| at(t, 0.075 - 0.030 * v.powi(2) - 0.022 * v.powi(8) + 0.006 * (-(v / 0.22).powi(2)).exp(), v * tall(t));
+        p.sheet_by(&grid(0.0, end, self.step(0.03)), &across, out, CHROME, face);
+        if self.coarse > 4.5 {
+            return;
+        }
+        // its hollow back, seen from below
+        p.sheet_by(&grid(0.0, end, self.step(0.08)), &[-1.0, 1.0], |q| -out(q), UNDER, |t, v| at(t, 0.022, v * tall(t)));
+        let c = at(0.46, 0.085, 0.0);
+        p.lump(c, DVec3::new(0.028, 0.034, 0.105), DMat3::IDENTITY, 0.75, if self.coarse < 1.5 { 8 } else { 3 }, CHROME, |q| q);
+        for t in [0.3, 0.62] {
+            p.bar(&[at(t, 0.05, 0.0), at(t, -0.06, 0.0)], 0.018, 5, UNDER);
+        }
     }
 
     /// Linings of the wheel arches, the underside, the engine bay.
@@ -691,6 +763,9 @@ impl Coach {
         let l = &self.l;
         let fine = self.coarse < 1.5;
         let doors = self.doors();
+        if self.classic() {
+            return self.brightwork(b);
+        }
         for &y1 in &doors[1..if self.pickup() { 3 } else { doors.len() }] {
             // (a sliding door is pulled at its front edge)
             let y = if self.van && y1 > 0.0 { doors[1] + 0.15 } else { y1 - 0.13 };
@@ -743,6 +818,44 @@ impl Coach {
         }
     }
 
+    /// The bonnet's bright spear, from the nose back along its middle.
+    fn spear(&self, h: &mut Piece) {
+        let y0 = -self.l.hl + 0.10;
+        let line: Vec<DVec3> = grid(0.0, 1.0, 0.1).into_iter().map(|t| self.deck_at(0.0, y0 + 0.62 * t) + DVec3::Z * mix(0.024, 0.003, smooth(0.0, 1.0, t))).collect();
+        h.bar(&line, 0.0065, if self.coarse < 1.5 { 8 } else { 4 }, CHROME);
+        h.lump(line[0] + DVec3::Y * 0.05, DVec3::new(0.013, 0.085, 0.020), DMat3::from_rotation_x(0.05), 0.9, if self.coarse < 1.5 { 7 } else { 3 }, CHROME, |q| DVec3::new(q.x * (1.0 - 0.5 * q.y / 0.085), q.y, q.z));
+    }
+
+    /// Bright work of a car of the 1950s and 60s: a strip along the side, the bonnet's ornament, handles, a mirror.
+    fn brightwork(&self, b: &mut Piece) {
+        let l = &self.l;
+        let fine = self.coarse < 1.5;
+        let z = l.belt - 0.235;
+        let (s0, s1) = (self.s_at(-l.hl + 0.30), self.s_at(l.hl - 0.42));
+        let w = self.w_at((s0 + s1) * 0.5, z);
+        if self.coarse < 4.5 {
+            self.skin(b, (s0, s1), (w - 0.10, w + 0.10), (0.05, 0.012), Edge { gap: 0.0, roll: 0.0025, depth: 0.006 }, 0.005, CHROME, |a| slab(a.u, a.p.z, ((s0 + s1) * 0.5, z), ((s1 - s0) * 0.5, 0.0115), 0.01));
+        }
+        for &y1 in &self.doors()[1..] {
+            let s = self.s_at(y1 - 0.12);
+            let p = self.flank(s, self.w_at(s, l.belt - 0.12));
+            // a grip on two feet, its button behind it
+            let line = [(-0.075, 0.0), (-0.068, 0.026), (0.02, 0.033), (0.06, 0.026), (0.066, 0.0)].map(|(y, x)| p + DVec3::new(x, y, 0.0));
+            b.bar(&line, 0.0085, if fine { 8 } else { 4 }, CHROME);
+            if fine {
+                dome(b, p + DVec3::new(0.001, 0.085, 0.0), DVec3::X, 0.012, 0.012, 12, CHROME);
+            }
+        }
+        // a round mirror on a stalk
+        let y = l.cowl + 0.40;
+        let s = self.s_at(y);
+        let foot = self.flank(s, 0.93);
+        let c = foot + DVec3::new(0.075, 0.03, 0.115);
+        b.bar(&[foot, foot + DVec3::new(0.03, 0.0, 0.06), c], 0.007, 6, CHROME);
+        b.lump(c - DVec3::Y * 0.008, DVec3::new(0.062, 0.026, 0.056), DMat3::IDENTITY, 1.0, if fine { 8 } else { 3 }, CHROME, |q| DVec3::new(q.x, q.y.min(0.012), q.z));
+        dome(b, c + DVec3::Y * 0.0045, DVec3::Y, 0.052, 0.002, 18, CHROME);
+    }
+
     /// Behind the bumper's openings: bars, mesh, fog lamps, the number plate.
     fn front_face(&self, f: &mut Piece) {
         let l = &self.l;
@@ -771,7 +884,7 @@ impl Coach {
         };
         let (hi, lo) = (self.brow(0.0) - 0.012, self.brow(0.0) - self.grille_h());
         let g = |s: f64, z: f64| self.grille(s, z);
-        bars(lo, hi, if fine { 9 } else { 3 }, 0.0055, 0.022, GLOSS, &g);
+        bars(lo, hi, if self.classic() { 5 } else if fine { 9 } else { 3 }, if self.classic() { 0.0085 } else { 0.0055 }, if self.classic() { 0.008 } else { 0.022 }, if self.classic() { CHROME } else { GLOSS }, &g);
         let il = l.floor + 0.045;
         let i = |s: f64, z: f64| self.intake(s, z);
         bars(il, il + if self.van { 0.12 } else { 0.095 }, if fine { 5 } else { 2 }, 0.005, 0.02, PLASTIC, &i);
@@ -779,6 +892,9 @@ impl Coach {
         let zc = (lo + hi) * 0.5;
         let round: Vec<DVec3> = traced(&|s, z| self.grille(s, z) + 0.002, (0.0, zc), (0.0, std::f64::consts::PI), if fine { 40 } else { 12 }).into_iter().map(|(s, z)| at(s, z, -0.002)).collect();
         f.bar(&round, 0.0065, if fine { 6 } else { 3 }, if self.van { PLASTIC } else { CHROME });
+        if self.classic() {
+            return self.plate(f, self.flank(0.0, self.w_at(0.0, l.floor + 0.045)) - DVec3::Y * 0.02, -1.0);
+        }
         // the maker's mark
         let zc = mix(lo, hi, 0.72);
         let c = at(0.0, zc, 0.004);
@@ -817,6 +933,54 @@ impl Coach {
         }
     }
 
+    /// Round headlamp in a chromed ring with the small lamp under it, upright tail lamp.
+    fn round_lamps(&self, shell: &'static str) -> [Piece; 2] {
+        let len = self.round.len;
+        let fine = self.coarse < 1.5;
+        let k = self.l.hw / 0.9;
+        let mut h = Piece::new("headlamp", &[shell]);
+        let (s, z, r) = self.eye();
+        let on = |s: f64, z: f64| self.flank(s, self.w_at(s, z));
+        let n = if fine { 40 } else { 12 };
+        // it looks straight ahead: a short tunnel makes up for the wing's slope
+        let c = on(s, z);
+        let ahead = -DVec3::Y;
+        let foot = (0..n).map(|i| std::f64::consts::TAU * i as f64 / n as f64).map(|t| on(s + (r + 0.002) * t.sin(), z + (r + 0.002) * t.cos()).y).fold(f64::MIN, f64::max);
+        let face = c.y - 0.012;
+        let ts = grid(0.0, std::f64::consts::TAU, std::f64::consts::TAU / n as f64);
+        let mid = DVec3::new(c.x, face, c.z);
+        super::rims::turned(&mut h, mid, ahead, &ts, &[(r + 0.012, face - foot - 0.004), (r + 0.012, -0.004), (r + 0.008, 0.006), (r + 0.001, 0.010), (r - 0.008, 0.006), (r - 0.012, -0.006)], CHROME, (1.0, 0.6), &|t, q| [t as f32, q.1 as f32]);
+        let lens_r = r - 0.010;
+        if fine {
+            cup(&mut h, mid + ahead * 0.001, ahead, lens_r, lens_r * 0.35, 0.05, 32, REFLECTOR);
+            dome(&mut h, mid - ahead * 0.045, ahead, lens_r * 0.36, 0.03, 16, lamp(HEAD, 2));
+            dome(&mut h, mid - ahead * 0.012, ahead, 0.017, 0.012, 12, lamp(HEAD, 3));
+            dome(&mut h, mid, ahead, lens_r, 0.022, 32, COVER);
+        } else {
+            dome(&mut h, mid, ahead, lens_r, 0.02, 12, lamp(HEAD, 2));
+        }
+        // sidelight and indicator, one over the other
+        let q = on(s, z - r - 0.055);
+        let nn = self.round.out(DVec2::new(q.x, q.y)).extend(0.0).lerp(ahead, 0.4).normalize();
+        ring(&mut h, q + nn * 0.004, nn, 0.032, 0.005, if fine { 20 } else { 8 }, CHROME);
+        dome(&mut h, q + nn * 0.004, nn, 0.029, 0.014, if fine { 16 } else { 8 }, lamp(AMBER, 7));
+        let q2 = on(s - 0.085 * k, z - r - 0.055);
+        ring(&mut h, q2 + nn * 0.004, nn, 0.025, 0.004, if fine { 20 } else { 8 }, CHROME);
+        dome(&mut h, q2 + nn * 0.004, nn, 0.022, 0.010, if fine { 16 } else { 8 }, lamp([0.8, 0.82, 0.8], 1));
+
+        let mut t = Piece::new("tail lamp", &[shell]);
+        let span = (len - 1.05 * k, len - 0.5 * k);
+        let w = (0.2, 0.95);
+        let g = if fine { (0.014, 0.012) } else { (0.04, 0.03) };
+        let tl = |a: &At| self.taillamp(len - a.u, a.p.z);
+        let zc = self.l.deck - 0.20;
+        self.skin(&mut t, span, w, g, Edge { gap: -0.012, roll: 0.004, depth: 0.012 }, 0.010, CHROME, |a| tl(&a).max(-(tl(&a) + 0.008)));
+        for (m, lo, hi) in [(lamp(RED, 4), -0.02, 0.2), (lamp(RED, 5), -0.062, -0.022), (lamp(AMBER, 7), -0.2, -0.064)] {
+            self.skin(&mut t, span, w, g, Edge { gap: 0.0005, roll: 0.003, depth: 0.012 }, 0.016, m, |a| (tl(&a) + 0.006).max((lo - (a.p.z - zc)).max(a.p.z - zc - hi)));
+        }
+        [h, t]
+    }
+
     /// Lamps of the left side: (headlamp, tail lamp). Functions as in lights.rs; indicators are the left one's.
     pub fn lamps(&self, shell: &'static str) -> [Piece; 2] {
         let l = &self.l;
@@ -824,6 +988,9 @@ impl Coach {
         let len = self.round.len;
         let fine = self.coarse < 1.5;
         let mut h = Piece::new("headlamp", &[shell]);
+        if self.classic() {
+            return self.round_lamps(shell);
+        }
         let (s0, s1) = if self.square() { (0.5, 1.2) } else { (0.36, 1.25) };
         let g = if fine { (0.022, 0.012) } else { (0.05, 0.03) };
         let span = (s0 * k, s1 * k);
@@ -962,9 +1129,15 @@ impl Coach {
         let frame = |a: &At| {
             let w = self.side_window(a);
             let bars = self.pillars().iter().map(|&(y, h)| (a.p.y - y - 0.12 * (a.v - 0.5)).abs() - h).fold(1.0, f64::min);
-            w.max((-(w + 0.012)).min(bars))
+            w.max((-(w + 0.012)).min(if self.classic() { 1.0 } else { bars }))
         };
-        self.house_skin(&mut c, (self.qa, self.qc), (0.0, V0), (0.02, 0.05), Edge { gap: 0.0, roll: 0.002, depth: 0.012 }, -0.002, if self.van { SEAL } else { GLOSS }, |a| frame(&a));
+        if self.classic() {
+            // pillars in the car's colour, a bright edge on each side
+            let bars = |a: &At| self.pillars().iter().map(|&(y, h)| (a.p.y - y - 0.12 * (a.v - 0.5)).abs() - h).fold(1.0, f64::min);
+            self.house_skin(&mut c, (self.qa, self.qc), (0.0, V0), (0.02, 0.05), Edge { gap: 0.0, roll: 0.002, depth: 0.012 }, -0.002, CHROME, |a| self.side_window(&a).max(bars(&a)));
+            self.house_skin(&mut c, (self.qa, self.qc), (0.0, V0), (0.02, 0.05), Edge { gap: 0.0, roll: 0.002, depth: 0.004 }, 0.002, PAINT, |a| (self.side_window(&a) + 0.012).max(bars(&a) + 0.010));
+        }
+        self.house_skin(&mut c, (self.qa, self.qc), (0.0, V0), (0.02, 0.05), Edge { gap: 0.0, roll: 0.002, depth: 0.012 }, -0.002, if self.van { SEAL } else if self.classic() { CHROME } else { GLOSS }, |a| frame(&a));
         // a bright line under the windows
         self.house_skin(&mut c, (self.qa, self.qc), (0.0, 0.3), (0.06, 0.02), RAW, 0.003, if self.van { SEAL } else { CHROME }, |a| both(self.side_window(&a), ((a.v / V0 - 0.03) * self.slant(a.u)) - 0.014, 0.004));
         if self.van && self.coarse < 4.5 {
@@ -986,12 +1159,12 @@ impl Coach {
             let lift = if s.depth < 0.0 { 0.008 } else { -0.005 };
             self.house_skin(&mut c, (0.0, self.qa + 0.1), (0.0, V0), (0.05, 0.03), s, lift, GAP, |a| {
                 let w = self.windscreen(&a);
-                let wide = if a.v < 0.2 { 0.055 } else { 0.03 };
+                let wide = if self.classic() { 0.016 } else if a.v < 0.2 { 0.055 } else { 0.03 };
                 w.max(-(w + wide))
             });
             self.house_skin(&mut c, (self.qc - 0.2, self.base.len), (0.0, V0), (0.05, 0.03), s, lift, GAP, |a| {
                 let w = self.rear_window(&a);
-                w.max(-(w + 0.035))
+                w.max(-(w + if self.classic() { 0.016 } else { 0.035 }))
             });
         }
         // wipers
@@ -1011,7 +1184,7 @@ impl Coach {
                 c.bar(&[pivot, pivot + DVec3::Z * 0.02, mid + DVec3::new(0.0, -0.004, 0.012)], 0.006, 5, PLASTIC);
             }
         }
-        if !self.van && self.coarse < 3.0 {
+        if !self.van && !self.classic() && self.coarse < 3.0 {
             // aerial
             let y = l.roof_r - 0.12;
             c.lump(DVec3::new(0.0, y, self.roof(0.0, y) + 0.012), DVec3::new(0.02, 0.075, 0.03), DMat3::IDENTITY, 0.7, 5, PAINT, |q| DVec3::new(q.x * (1.0 - 0.5 * (q.z / 0.03).max(0.0)), q.y + 0.5 * q.z.max(0.0), q.z * (0.55 + 0.45 * q.y / 0.075)));

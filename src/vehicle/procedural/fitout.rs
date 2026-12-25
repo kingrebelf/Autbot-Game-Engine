@@ -20,6 +20,7 @@ pub fn room(c: &Coach) -> Room {
         "van" => Room { front: -0.72, hip: floor + 0.62, rows: vec![-0.72], floor: floor + 0.22 },
         "hatch" => Room { front: 0.18, hip: floor + 0.27, rows: vec![0.18, 0.98], floor },
         "pickup" => Room { front: -0.08, hip: floor + 0.36, rows: vec![-0.08, 0.66], floor: floor + 0.1 },
+        "classic" => Room { front: 0.12, hip: floor + 0.30, rows: vec![0.12, 0.90], floor },
         "suv" => Room { front: 0.18, hip: floor + 0.31, rows: vec![0.18, 1.02], floor },
         _ => Room { front: 0.22, hip: floor + 0.25, rows: vec![0.22, 1.08], floor },
     }
@@ -80,10 +81,10 @@ pub fn cabin(c: &Coach, on: &[&'static str]) -> Piece {
         for (i, &y) in r.rows.iter().enumerate() {
             if i == 0 {
                 for s in [1.0, -1.0] {
-                    seat(&mut p, DVec3::new(s * l.hw * 0.42, y, r.hip), 0.26, FABRIC, true);
+                    seat(&mut p, DVec3::new(s * l.hw * 0.42, y, r.hip), 0.26, if c.classic() { LEATHER } else { FABRIC }, !c.classic());
                 }
             } else {
-                bench(&mut p, DVec3::new(0.0, y, r.hip + 0.03), l.hw - 0.2);
+                bench(&mut p, DVec3::new(0.0, y, r.hip + 0.03), l.hw - 0.2, !c.classic());
             }
         }
         if c.van {
@@ -151,12 +152,12 @@ pub(crate) fn seat(p: &mut Piece, h: DVec3, w: f64, m: Mat, head: bool) {
 }
 
 /// The rear seat across the car.
-fn bench(p: &mut Piece, h: DVec3, w: f64) {
+fn bench(p: &mut Piece, h: DVec3, w: f64, heads: bool) {
     p.lump(h + DVec3::new(0.0, -0.19, -0.10), DVec3::new(w, 0.27, 0.085), DMat3::from_rotation_x(-0.10), 0.3, 9, FABRIC, |q| q);
     let lean = DMat3::from_rotation_x(-0.42);
     let c = h + DVec3::new(0.0, 0.16, 0.22);
     p.lump(c, DVec3::new(w * 0.97, 0.075, 0.31), lean, 0.3, 9, FABRIC, |q| q);
-    for x in [-0.42, 0.42] {
-        p.lump(c + lean * DVec3::new(0.0, 0.0, 0.36) + DVec3::X * x, DVec3::new(0.13, 0.045, 0.065), lean, 0.6, 5, FABRIC, |q| q);
+    for x in if heads { &[-0.42, 0.42][..] } else { &[] } {
+        p.lump(c + lean * DVec3::new(0.0, 0.0, 0.36) + DVec3::X * *x, DVec3::new(0.13, 0.045, 0.065), lean, 0.6, 5, FABRIC, |q| q);
     }
 }

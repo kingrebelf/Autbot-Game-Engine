@@ -10,6 +10,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   cabin you see through the glass, alloy wheels with brake discs, tyres with tread and raised lettering.
 - Three more kinds drive in traffic: an estate with roof rails and an SUV with black plastic round its arches (`config:
   "estate"`, `"suv"`), and a crew-cab pickup with an open bed (`"pickup"`). The mix of kinds is that of a western town.
+- Streets of a town set before 1972 have cars of their time: a saloon of the 1950s and 60s with round lamps, chromed
+  bumpers and hubcaps, a bonnet between its wings and the colours of those years (`"classic"`). The last leave by 1990.
 - The town bus has a flat front with a big windscreen and a lit destination sign, glass nearly all round, two folding
   doors on the kerb side, a low floor, seats, poles and a driver's place. People board at its front door.
 - The van has flush sides, sliding doors on a rail, rear doors with panes, rub strips and unpainted bumpers.

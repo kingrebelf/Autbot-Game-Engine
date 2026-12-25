@@ -28,9 +28,43 @@ const PAINTS: [(f32, [f32; 3]); 16] = [
 /// Vans: firms buy them white.
 const VAN_PAINTS: [(f32, [f32; 3]); 6] = [(62.0, [0.78, 0.78, 0.76]), (12.0, [0.40, 0.41, 0.42]), (9.0, [0.045, 0.048, 0.053]), (7.0, [0.012, 0.026, 0.085]), (5.0, [0.007, 0.007, 0.008]), (5.0, [0.31, 0.012, 0.01])];
 
+/// What cars were painted in the 1950s and 60s: black, grey, creams and soft greens and blues.
+const OLD_PAINTS: [(f32, [f32; 3]); 11] = [
+    (20.0, [0.008, 0.008, 0.009]),
+    (14.0, [0.62, 0.57, 0.44]),
+    (13.0, [0.24, 0.25, 0.25]),
+    (12.0, [0.70, 0.69, 0.64]),
+    (10.0, [0.17, 0.27, 0.36]),
+    (8.0, [0.27, 0.37, 0.29]),
+    (7.0, [0.012, 0.045, 0.03]),
+    (6.0, [0.014, 0.03, 0.085]),
+    (5.0, [0.13, 0.008, 0.012]),
+    (3.0, [0.36, 0.022, 0.014]),
+    (2.0, [0.33, 0.24, 0.15]),
+];
+/// Streets up to a year have only cars of the 1950s and 60s; by the second year the last are gone.
+const OLD_CARS: (i32, i32) = (1972, 1990);
+
+/// Give a new car the body of its street's time.
+fn of_its_time(sim: &TrafficSim, net: &RoadNetwork, l: LaneId, c: &mut Car) {
+    let Some(year) = net.road(RoadId(l.road)).filter(|r| r.motoring() > 0.0).and_then(|r| r.year) else { return };
+    // (drawn from the car's number, so that everything else about the traffic stays as it was)
+    let r = |k: u32| (c.id.wrapping_mul(0x9E37_79B1).wrapping_add(k.wrapping_mul(0x85EB_CA6B)) >> 8) as f32 / (1 << 24) as f32;
+    let (paint, old) = (r(1), r(2) < (OLD_CARS.1 - year) as f32 / (OLD_CARS.1 - OLD_CARS.0) as f32);
+    if old && !sim.cfg.any_year {
+        c.body = BodyKind::Classic;
+        (c.len, c.width) = c.body.size();
+        c.paint = paint_of(c.body, paint);
+    }
+}
+
 /// `r`: 0 to 1.
 fn paint_of(kind: BodyKind, r: f32) -> [f32; 3] {
-    let list: &[(f32, [f32; 3])] = if kind == BodyKind::Van { &VAN_PAINTS } else { &PAINTS };
+    let list: &[(f32, [f32; 3])] = match kind {
+        BodyKind::Van => &VAN_PAINTS,
+        BodyKind::Classic => &OLD_PAINTS,
+        _ => &PAINTS,
+    };
     let mut left = r * list.iter().map(|p| p.0).sum::<f32>();
     for (share, c) in list {
         left -= share;
@@ -319,6 +353,7 @@ fn wanted(sim: &mut TrafficSim, net: &RoadNetwork) -> f32 {
 /// Put a car on a lane at s with a trip. None when no trip could be found.
 pub fn add_car(sim: &mut TrafficSim, net: &mut RoadNetwork, lane: LaneId, s: f32, v: f32, personality: Option<Personality>) -> Option<CarId> {
     let mut c = new_car(sim, Seg::Lane(lane), s, personality);
+    of_its_time(sim, net, lane, &mut c);
     c.v = v;
     let id = c.id;
     sim.cars.push(c);
@@ -346,6 +381,7 @@ pub fn add_parked(sim: &mut TrafficSim, net: &mut RoadNetwork, sp: SpaceId) -> O
         return None;
     }
     let mut c = new_car(sim, Seg::Lane(lane), space.lane_s, None);
+    of_its_time(sim, net, lane, &mut c);
     let r = sim.rand() as f64;
     c.state = CarState::Parked { until: sim.t + 30.0 + r * 1500.0 };
     c.space = Some(sp);

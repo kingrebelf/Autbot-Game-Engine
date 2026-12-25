@@ -68,6 +68,8 @@ pub enum BodyKind {
     Estate,
     Suv,
     Pickup,
+    /// a saloon of the 1950s and 60s
+    Classic,
     Van,
     /// goes round the bus stops (bus.rs)
     Bus,
@@ -81,6 +83,7 @@ impl BodyKind {
             BodyKind::Estate => "estate",
             BodyKind::Suv => "suv",
             BodyKind::Pickup => "pickup",
+            BodyKind::Classic => "classic",
             BodyKind::Van => "van",
             BodyKind::Bus => "bus",
         }
@@ -93,6 +96,7 @@ impl BodyKind {
             BodyKind::Estate => (4.75, 1.8),
             BodyKind::Suv => (4.65, 1.87),
             BodyKind::Pickup => (5.5, 1.92),
+            BodyKind::Classic => (4.55, 1.7),
             BodyKind::Van => (5.2, 2.0),
             BodyKind::Bus => (7.5, 2.2),
         }
