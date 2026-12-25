@@ -1401,7 +1401,9 @@ fn mass(k: &mut Kb, st: &Style, s: &KitSpec, m: &Mass, r: &mut R) {
 /// no window is, by a random stream of its own, so that the building itself stays as it was.
 #[allow(clippy::too_many_arguments)]
 fn clutter(k: &mut Kb, st: &Style, s: &KitSpec, m: &Mass, f: &Fr, len: f32, side: usize, ops: &[Op]) {
-    if st.age == Age::Old || st.asian || len < 2.5 || matches!(s.region.as_str(), "") {
+    // (a big building reads by its masses: past a budget it goes without)
+    let budget = if s.w * s.d > 2500.0 { 3_000 } else { 14_000 };
+    if st.age == Age::Old || st.asian || len < 2.5 || s.region.is_empty() || k.m.triangles() > budget {
         return;
     }
     let mut r = R(s.seed.wrapping_mul(0xD134_2543_DE82_EF95) ^ ((side as u64 + 1) << 32) ^ (((m.x[0] + m.z[0] * 7.0) * 64.0) as i64 as u64) | 1);
