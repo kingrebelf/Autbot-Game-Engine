@@ -48,6 +48,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   instead of patches with hard outlines.
 - A low sun paints what it reaches gold again, shade at noon is a neutral grey instead of navy, and the noon sky is a clearer blue.
 - Night streets are exposed brighter, lamps have no dark ring round them, and their posts no longer shine.
+- Over a city at night the clouds are lit from below in dull orange, lit windows are mirrored in rippled water, and the
+  streets between the lamps are readable.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.

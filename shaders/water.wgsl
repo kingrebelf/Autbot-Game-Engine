@@ -515,7 +515,10 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let tilt = length(n - up * dot(n, up));
     // (nor for the open sea in a strong wind, whose faces are all steep)
     let rough = smoothstep(1.5, 3.0, G.swell2.y) * smoothstep(3.0, 10.0, i.wave.x);
-    refl = mix(refl, hit.rgb, hit.a * (1.0 - smoothstep(0.05, 0.16, tilt)) * (1.0 - smoothstep(0.03, 0.10, sig)) * (1.0 - rough));
+    // (at night the lit windows and lamps on the far bank are all there is to mirror, and every wave draws them out
+    // towards the eye: there a rougher water still shows them)
+    let nt = G.style.y;
+    refl = mix(refl, hit.rgb, hit.a * (1.0 - smoothstep(0.05 + 0.07 * nt, 0.16 + 0.24 * nt, tilt)) * (1.0 - smoothstep(0.03 + 0.07 * nt, 0.10 + 0.20 * nt, sig)) * (1.0 - rough));
     // near the camera, on GPUs that ray trace (rt_reflections), the reflected ray itself: exact on the swell's faces
     // too, and it finds what the screen does not show (the far side of a car, the trees behind the camera)
     let rtw = rt_refl_weight(0.02, dist);
