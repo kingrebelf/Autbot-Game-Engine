@@ -1836,7 +1836,13 @@ fn shade(i: VOut) -> vec4f {
         // (no snow lies on the rock the spray wets: none on a block in the surf or a ledge at the water line)
         g_place_snow = G.season_c.y * smoothstep(0.5 * e.params.y, e.params.y, ly);
     }
-    switch mid {
+    let indoors = (i.flags >> 31u) != 0u; // kit.rs INDOORS
+    g_indoors = select(0.0, 1.0, indoors);
+    var room = false;
+    if (indoors) {
+        room = room_material(&m, mid, (i.flags >> 16u) & 15u, layer, uv, base, px);
+    }
+    switch select(mid, 0u, room) {
         case 33u: { m = brick(uv, base, fw, layer); wall = (layer & 3u) != 3u; }
         case 34u: { m = ashlar(uv, base, fw, (layer & 2u) == 2u); wall = (layer & 2u) == 0u; }
         case 53u: { m = rubble(uv, base, fw); wall = true; }
@@ -1903,8 +1909,6 @@ fn shade(i: VOut) -> vec4f {
         }
         default: {}
     }
-    let indoors = (i.flags >> 31u) != 0u; // kit.rs INDOORS
-    g_indoors = select(0.0, 1.0, indoors);
     if (wall && !indoors) {
         m.alb = weather(m.alb, uv, fw, mid);
     }
@@ -2034,7 +2038,11 @@ fn shade(i: VOut) -> vec4f {
         }
     }
     // car paint (vehicles' material 59, glossy): a clear coat over it
-    if (mid == 59u && layer < 51u) {
+    if (g_room_sheen > 0.0) {
+        shade = SHADE_SHEEN;
+        sh_sheen = (s.albedo * 0.5 + 0.12) * g_room_sheen;
+        sh_layer = vec4f(0.0, 0.0, 0.5, 0.0);
+    } else if (mid == 59u && layer < 51u && !(room && (i.flags & 0xf0000u) != 0u)) {
         shade = SHADE_COAT;
         sh_layer = vec4f(1.0, 0.04, 0.0, 0.0);
     }

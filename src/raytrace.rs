@@ -1376,7 +1376,7 @@ mod tests {
             ("veg", include_str!("../shaders/veg.wgsl")),
             ("grass", include_str!("../shaders/grass.wgsl")),
             ("water", include_str!("../shaders/water.wgsl")),
-            ("entity", include_str!("../shaders/entity.wgsl")),
+            ("entity", crate::renderer::ENTITY_WGSL),
             ("sky", include_str!("../shaders/sky.wgsl")),
             ("postfx", postfx.as_str()),
             ("cloud_shadow", include_str!("../shaders/cloud_shadow.wgsl")),
