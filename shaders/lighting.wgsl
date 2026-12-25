@@ -597,7 +597,9 @@ fn room_glint(a: vec4f, l: vec3f, d: vec3f, t: f32, lobe: f32) -> f32 {
     let su = bu * bu + r2;
     let sv = b * b * 0.7 + r2;
     let k = 1.0 + u * u / su + v * v / sv;
-    return fract(a.w) * smoothstep(t * 1.7 + 0.6, t, tl) / (PI * sqrt(su * sv) * k * k);
+    // (right beside a candle the grain and the wax break its image up)
+    let close = mix(0.12, 1.0, smoothstep(0.1, 1.1, tl));
+    return close * fract(a.w) * smoothstep(t * 1.7 + 0.6, t, tl) / (PI * sqrt(su * sv) * k * k);
 }
 
 // One window seen from `l` along `d`: how much of it shows.
@@ -769,7 +771,7 @@ fn local_shadow_map(li: LocalLight, rel: vec3f, n_in: vec3f, frag: vec2f) -> f32
         var soft = 0.0;
         for (var k = 0; k < 8; k++) {
             let a2 = ang + f32(k) * 2.3999632;
-            let r2 = sqrt((f32(k) + 0.5 + 0.5 * fract(ang * 7.31)) / 8.5) * li.shadow.y * 0.30;
+            let r2 = sqrt((f32(k) + 0.5 + 0.5 * fract(ang * 7.31)) / 8.5) * li.shadow.y * 0.55;
             let q = clamp(uv0 + vec2f(cos(a2), sin(a2)) * r2, vec2f(-0.999), vec2f(0.999));
             let ray = dot(ax[0] + (ax[1] * q.x + ax[2] * q.y) * tanh, n);
             var z = zv;
@@ -1024,6 +1026,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     var gi = vec4f(0.0);
     // (what the ground outside sends back; smooth surfaces, skin and eyes mirror it below)
     var ground_irr = vec3f(0.0);
+    var road_sun = 1.0;
     var night_all = vec3f(0.0);
     let sd = sky_day(s.up);
     if (outside) {
@@ -1042,8 +1045,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     night_all = night;
     var down_irr = ground_irr;
     if (g_street > 0.0) {
-        // (the road right beside a car's shaded side lies in the car's own shadow)
-        down_irr -= sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis) * 0.6 * own_shade(n, L, s.up, 1.0);
+        // (the road beside a car lies in the car's own shadow on one side, in that of the houses in many a street)
+        let nf = n - s.up * dot(n, s.up);
+        let foot = rel - s.up * (g_high - 0.05);
+        road_sun = 0.5 * (road_lit(foot + nf * 1.3, s.up) + road_lit(foot + nf * 3.6, s.up));
+        road_sun = min(road_sun, 1.0 - 0.6 * own_shade(n, L, s.up, 1.0));
+        down_irr -= sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis) * (1.0 - road_sun);
     }
     amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + around + ground_alb * down_irr * down) * sd;
@@ -1104,17 +1111,31 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         // street in a shop window's lower half. What stands along the horizon, houses and trees, is dark as well.
         // Rough ones keep the estimate they always had.)
         var road_irr = ground_irr;
+        var coat_irr = ground_irr;
         if (g_street > 0.0) {
             let w = reflect(-v, n);
             let fall = max(-dot(w, s.up), 0.02);
             let far = g_high / fall * sqrt(max(1.0 - fall * fall, 0.0));
-            road_irr -= sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis) * own_shade(n, L, s.up, far);
-            // (by night the lamps light the road and the fronts that it mirrors)
-            let lamps = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z * g_town) * (1.6 * G.style.y * G.space.y);
+            let level = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis);
+            // (the clear coat shows where the shadow ends, the flakes under it a blur)
+            let spot = rel + w * min(g_high / fall, 25.0);
+            let there = min(road_lit(spot, s.up), 1.0 - own_shade(n, L, s.up, far));
+            coat_irr -= level * (1.0 - there);
+            road_irr -= level * (1.0 - 0.5 * (there + road_sun));
+            // (and the fronts over there stand in the same shade, but for their upper floors)
+            ground_irr -= level * 0.6 * (1.0 - road_sun);
+            // (by night the lamps light the road and the fronts it mirrors more than the shade between them, `night` above)
+            let lamps = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z * g_town) * (0.7 * G.style.y * G.space.y);
             road_irr += lamps;
+            coat_irr += lamps;
             ground_irr += lamps;
         }
-        let env_low = ground_mirror(r, road_irr) * (1.0 - g_indoors);
+        var env_low = ground_mirror(r, road_irr) * (1.0 - g_indoors);
+        var coat_low = ground_mirror(r, coat_irr) * (1.0 - g_indoors);
+        if (g_street > 0.0 && r.y < 0.1) {
+            env_low *= road_marks(rel, reflect(-v, n), n, s.up, rough);
+            coat_low *= road_marks(rel, reflect(-v, n), n, s.up, select(rough, s.coat.y, s.coat.x > 0.0));
+        }
         var env_base = env_sky;
         if (g_street > 0.0) {
             // (a car in a street mirrors its trees and houses against the sky)
@@ -1124,7 +1145,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
             env_sky = mix(env_sky, st.rgb, st.a);
         }
         env = mix(env_base, env_low, below_horizon(r.y, rough) * (1.0 - smoothstep(0.2, 0.5, rough)));
-        env_coat = mix(env_sky, env_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
+        env_coat = mix(env_sky, coat_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
     }
     var refl = env * occ * sky_vis * sd;
     // (office glass sees the houses across the street, entity.wgsl `facing_houses`, where no ray finds the real ones)
@@ -1244,6 +1265,19 @@ var<private> g_street: f32 = 0.0;
 var<private> g_bend: f32 = 0.0;
 // How high over the road that surface is, metres.
 var<private> g_high: f32 = 0.9;
+// Whether the sun reaches a point of the road near a car, 0..1: one look at the shadow map.
+fn road_lit(p: vec3f, up: vec3f) -> f32 {
+    let d = length(p);
+    if (d > G.cascade_splits.w * 0.85) { return 1.0; }
+    var c = 0u;
+    if (d > G.cascade_splits.x) { c = 1u; }
+    if (d > G.cascade_splits.y) { c = 2u; }
+    if (d > G.cascade_splits.z) { c = 3u; }
+    let lp = G.cascade_vp[c] * vec4f(p + up * (0.12 + 0.06 * f32(c * c + c)), 1.0);
+    let uv = lp.xy * vec2f(0.5, -0.5) + 0.5;
+    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return 1.0; }
+    return mix(1.0, textureSampleCompareLevel(shadow_map, shadow_sampler, uv, c, lp.z), G.misc.z);
+}
 // How much of the road `far` metres out from a car's side `n` lies in the car's own shadow. The shadow of a body 1.5 m
 // high reaches as far as the sun is low, on the side that looks away from it.
 fn own_shade(n: vec3f, L: vec3f, up: vec3f, far: f32) -> f32 {
@@ -1252,6 +1286,27 @@ fn own_shade(n: vec3f, L: vec3f, up: vec3f, far: f32) -> f32 {
     let away = -dot(nf, L - up * high) / max(length(nf), 0.05);
     let reach = 1.5 * away / max(high, 0.05);
     return smoothstep(0.0, 0.15, reach) * (1.0 - smoothstep(reach * 0.85, reach * 1.1 + 0.05, far));
+}
+// What a car's side sees of the street it stands in, as a factor on ground_mirror: patched asphalt, the line beside
+// the lane, the kerb and the paler pavement behind it, in bands along the car. `w` the mirror direction.
+fn road_marks(rel: vec3f, w: vec3f, n: vec3f, up: vec3f, rough: f32) -> f32 {
+    let fall = max(-dot(w, up), 0.03);
+    let hit = w * (g_high / fall);
+    let flat_hit = hit - up * dot(hit, up);
+    let far = length(flat_hit);
+    let nf = n - up * dot(n, up);
+    let out = abs(dot(flat_hit, nf)) / max(length(nf), 0.05);
+    // (how wide the mirror's blur and a pixel are where they meet the road)
+    let soft = (0.02 + rough * 0.8 + length(rel) * 0.0008 * (1.0 + g_bend)) * far * max(far / g_high, 1.0) * 0.5 + 0.03;
+    let at = wpos_from_rel(0u, rel + hit);
+    let p = vec3f(at.i % vec3i(8192)) + at.f;
+    let patches = vnoise_d(p.xz * 0.45 + p.y * 0.31, 746u).x * (1.0 - smoothstep(0.5, 2.0, soft))
+        + 0.7 * vnoise_d(p.xz * 2.1 + p.y * 1.7, 747u).x * (1.0 - smoothstep(0.1, 0.5, soft));
+    let line = clamp(0.12 / soft, 0.0, 1.0) * exp(-pow((out - 1.15) / (0.07 + soft), 2.0));
+    let kerb = smoothstep(4.2 - soft, 4.2 + soft, out);
+    let lip = clamp(0.15 / soft, 0.0, 1.0) * exp(-pow((out - 4.1) / (0.1 + soft), 2.0));
+    let k = mix(0.86, 1.75, kerb) * (1.0 + 0.45 * patches) * (1.0 - 0.45 * lip) + 1.6 * line;
+    return mix(1.0, k, min(g_street, 1.0) * (1.0 - smoothstep(0.4, 1.0, abs(dot(n, up)))));
 }
 // How much of the light of a town's streets gets here by night: less up on a tower (facade in entity.wgsl).
 var<private> g_town: f32 = 1.0;
