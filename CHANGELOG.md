@@ -2755,6 +2755,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The ground floor of an office block, tower or hotel shows one long hall instead of a row of bare rooms: a polished
   floor, columns, a desk before a timber wall, lifts, armchairs and plants, arranged and coloured by house.
 - No strip of soil sticks out like a shelf round the foot of towers any more.
+- Trees close by: a bough of oak, birch, beech or maple is painted as single leaves on twigs with the sky between them, not as a closed disc, and the shaded half of a crown passes on more light. Grain laid by the wind lies one way instead of crossing like hatching.
 
 ### Real shops behind the shop windows
 - All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
