@@ -314,6 +314,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The edge of a square or a yard is a bank of earth and grass, no longer a row of paving stones stood on end.
 - Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
 - The painted lanes of a wide street stay at most 3.5 m, so its parking lanes show as such.
+- Kerbs are low where a drive crosses the pavement: houses, parking garages and car parks. The slabs rise from there to
+  their full height at the back.
+- The way in to a car park rises to the pavement instead of ending at a 30 cm step below it.
+- The lines of car parks follow the asphalt they are painted on and no longer vanish into it, and they wear like the
+  lines of the road.
+- One set of lines on a car park, where the cars stand: two or three were painted over each other.
+- Asphalt close to the camera is a fine grain, no longer like loose gravel.
+- Streets of beaten earth show cart ruts, paler trodden ways beside them and stones gathered along the edges.
 
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,

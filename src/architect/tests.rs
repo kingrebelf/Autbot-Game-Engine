@@ -8,11 +8,11 @@ use super::terrain::{Flat, Ground, Valley};
 use super::*;
 use glam::Vec2;
 
-fn lib() -> &'static Library {
+pub(super) fn lib() -> &'static Library {
     Library::get()
 }
 
-fn profile(era: &str, region: &str, wealth: &str, settlement: &str) -> Profile {
+pub(super) fn profile(era: &str, region: &str, wealth: &str, settlement: &str) -> Profile {
     Profile { era: era.into(), region: region.into(), wealth: wealth.into(), settlement: settlement.into(), overrides: Value::Null, year: epoch::year_in(era), technology: epoch::tech_of(epoch::year_in(era)) }
 }
 
