@@ -2206,6 +2206,13 @@ mod tests {
         let c = net.copy();
         assert_eq!(serde_json::to_string(&c).unwrap(), serde_json::to_string(&net).unwrap());
         assert_eq!(c.revision, net.revision);
+        // and so is one made a few roads at a time
+        let (mut c, mut from) = (crate::roadnet::RoadNetwork::default(), 0);
+        while !net.copy_part(&mut c, from, 7) {
+            from += 7;
+        }
+        assert_eq!(serde_json::to_string(&c).unwrap(), serde_json::to_string(&net).unwrap());
+        assert_eq!(c.revision, net.revision);
     }
 
     #[test]
