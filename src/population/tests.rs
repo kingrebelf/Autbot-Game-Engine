@@ -847,15 +847,15 @@ fn the_same_places_and_seed_make_the_same_people() {
 /// Towns move in one after the other: the look-up tables grow with them and are the same as if made at once.
 #[test]
 fn towns_joining_keep_the_lookups_right() {
-    let town = |plan: &str| -> Vec<Place> {
-        let mut l = vec![place("house", 4), place("shop", 0), place("house", 9)];
+    let named = |plan: &str| {
+        let mut l = town();
         l.iter_mut().for_each(|p| p.plan = plan.into());
         l
     };
     let mut st = super::PopState::default();
     for (k, plan) in ["a", "b", "c"].iter().enumerate() {
-        let (n, places) = super::add_population(&mut st, town(plan), 3 + k as u64, 500, 8.0);
-        assert!(n > 0 && places == 3);
+        let (n, places) = super::add_population(&mut st, named(plan), 3 + k as u64, 500, 8.0);
+        assert!(n > 0 && places == town().len());
         st.recache();
     }
     let right = |st: &super::PopState| {
