@@ -1,7 +1,7 @@
 //! Procedural surface textures of what towns are built of (tileable), generated at startup and kept in the texture
 //! cache with the plants' and the ground's (vegtex_gpu.rs).
 //!
-//! One texture array in bind group 0 (common.wgsl `surf_a`, `surf_b`, `surf_samp`), read by entity.wgsl `surf`:
+//! One texture array in bind group 0 (common.wgsl `wall_tex_a`, `wall_tex_b`, `wall_smp`), read by entity.wgsl `surf`:
 //! A = tint rgb (0.5 = leaves the material's own colour as it is) + height, B = normal.xy + roughness + AO.
 //! The layouts (which brick, which board, which slate) are drawn by the shader, so no wall repeats; these are the
 //! grain, pits, runs and stains inside them, which noise per pixel can only hint at.

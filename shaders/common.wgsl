@@ -112,9 +112,9 @@ const SCARE_N: u32 = 64u;
 @group(0) @binding(28) var sky_irr: texture_2d<f32>;  // the light it sheds on a surface facing any way, as mean radiance
 @group(0) @binding(29) var water_waves: texture_2d_array<f32>; // the small waves of open water (waves.rs)
 // what buildings are made of (surftex.rs): tint and height; normal, roughness and occlusion. Fragment stage only.
-@group(0) @binding(30) var surf_a: texture_2d_array<f32>;
-@group(0) @binding(31) var surf_b: texture_2d_array<f32>;
-@group(0) @binding(32) var surf_samp: sampler;
+@group(0) @binding(30) var wall_tex_a: texture_2d_array<f32>;
+@group(0) @binding(31) var wall_tex_b: texture_2d_array<f32>;
+@group(0) @binding(32) var wall_smp: sampler;
 
 const PI: f32 = 3.14159265;
 

@@ -256,7 +256,7 @@ fn mt(alb: vec3f, h: f32, rough: f32) -> Mt {
 
 // ------------------------------------------------------------------ surfaces from textures (src/surftex.rs)
 
-// The layers of `surf_a` and `surf_b`, and how many metres of wall one repeat of each covers (surftex.rs TILE_M).
+// The layers of `wall_tex_a` and `wall_tex_b`, and how many metres of wall one repeat of each covers (surftex.rs TILE_M).
 const S_BRICK: i32 = 0;
 const S_RENDER: i32 = 1;
 const S_STONE: i32 = 2;
@@ -288,8 +288,8 @@ fn surf_at(l: i32, tile: f32, at: vec2f, turn: bool) -> Srf {
     let p = select(at, vec2f(at.y, -at.x), turn) * k;
     let dx = select(g_dux, vec2f(g_dux.y, -g_dux.x), turn) * k;
     let dy = select(g_duy, vec2f(g_duy.y, -g_duy.x), turn) * k;
-    let a = textureSampleGrad(surf_a, surf_samp, p, l, dx, dy);
-    let b = textureSampleGrad(surf_b, surf_samp, p, l, dx, dy);
+    let a = textureSampleGrad(wall_tex_a, wall_smp, p, l, dx, dy);
+    let b = textureSampleGrad(wall_tex_b, wall_smp, p, l, dx, dy);
     let n = b.xy * 2.0 - 1.0;
     let s = -n / sqrt(max(1.0 - dot(n, n), 0.1));
     var o: Srf;
@@ -309,13 +309,13 @@ fn surf(l: i32, at: vec2f) -> Srf {
 // the stains (S_GRIME): r runs, g soot, b lichen, a speckle
 fn stains(at: vec2f) -> vec4f {
     let k = 1.0 / 7.0;
-    return textureSampleGrad(surf_a, surf_samp, at * k, S_GRIME, g_dux * k, g_duy * k);
+    return textureSampleGrad(wall_tex_a, wall_smp, at * k, S_GRIME, g_dux * k, g_duy * k);
 }
 
 // x cracks, y patches
 fn faults(at: vec2f) -> vec2f {
     let k = 1.0 / 7.0;
-    return textureSampleGrad(surf_b, surf_samp, at * k, S_GRIME, g_dux * k, g_duy * k).zw;
+    return textureSampleGrad(wall_tex_b, wall_smp, at * k, S_GRIME, g_dux * k, g_duy * k).zw;
 }
 
 // The nearest edge of a piece `s` metres in size at `f` inside it: distance, and which way the edge lies.
@@ -357,7 +357,7 @@ fn weather(m_in: Mt, uv: vec2f, mid: u32, sill: f32) -> Mt {
     m.alb *= mix(vec3f(1.0), vec3f(0.95, 0.97, 1.0), age * soot) * k;
     if (sill > 0.0) {
         // tongues of dirt of all lengths, darkest where the water leaves the sill
-        let c = textureSampleGrad(surf_a, surf_samp, vec2f(uv.x * 0.9, uv.y * 0.12 + 0.37 * floor(uv.y / 2.4)), S_GRIME, g_dux * 0.9, g_duy * 0.9);
+        let c = textureSampleGrad(wall_tex_a, wall_smp, vec2f(uv.x * 0.9, uv.y * 0.12 + 0.37 * floor(uv.y / 2.4)), S_GRIME, g_dux * 0.9, g_duy * 0.9);
         let run = smoothstep(1.0 - sill, 1.25 - sill, c.r * 0.7 + 0.35 * c.a);
         m.alb *= 1.0 - (0.18 + 0.42 * age) * run * smoothstep(0.0, 0.35, sill);
         m.alb = mix(m.alb, vec3f(0.10, 0.11, 0.065), 0.25 * smoothstep(0.5, 1.0, age) * run * sill);
@@ -2377,7 +2377,7 @@ fn shade(i: VOut) -> vec4f {
             s.n = normalize(n + Tn * bulge.x + cross(n, Tn) * bulge.y);
             // dust in the corners, dried drops
             let q = vec2f(fract(uv.x) * max(f32(layer) * 0.1, 0.4), fract(uv.y) * max(floor(uv.y) * 0.1, 0.4)) + tilt * 9.0;
-            let film = textureSampleLevel(surf_a, surf_samp, q / 2.5, S_GRIME, clamp(log2(fwm * 410.0), 0.0, 9.0));
+            let film = textureSampleLevel(wall_tex_a, wall_smp, q / 2.5, S_GRIME, clamp(log2(fwm * 410.0), 0.0, 9.0));
             let rim = 1.0 - smoothstep(0.0, 0.12, min(min(fract(uv.x), 0.98 - fract(uv.x)), min(fract(uv.y), 0.98 - fract(uv.y))));
             s.albedo = vec3f(0.30, 0.29, 0.27) * (0.012 + 0.035 * film.g + 0.05 * rim * film.g + 0.03 * film.r);
             s.rough = 0.04 + 0.05 * film.g;
