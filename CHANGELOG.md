@@ -96,6 +96,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Table lamps, floor lamps and candles on furniture are lit and light what is round them.
 - The picture is exposed for the room you stand in: white ceilings and walls look white, not grey-brown.
 - Entrance halls of public buildings always have their reception desk, seats, plants, notices and a mat at the door.
+- Kitchens have wall cupboards on both sides of the cooker hood, in line over every free stretch of worktop and in the
+  colour of the units below.
 
 ### Kitchens and bakeries
 - A cooker hood reaches the ceiling, and cupboards, shelves and pictures hang beside it instead of through it.

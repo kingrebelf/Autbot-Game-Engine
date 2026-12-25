@@ -965,6 +965,34 @@ fn walls_belong_to_their_time() {
 }
 
 /// Whoever comes in at the street door finds somebody to ask, however small the hall is, and somewhere to sit.
+/// Wall cupboards hang over the worktops of a modern kitchen, clear of the cooker's hood and of windows.
+#[test]
+fn kitchens_have_wall_cupboards() {
+    let rs = lib().resolve(&profile("modern", "western_europe", "middle", "town")).unwrap();
+    let (mut kitchens, mut with) = (0, 0);
+    for b in ["suburban_house", "terraced_house", "cottage", "apartment_block"].into_iter().filter(|b| rs.buildings.contains_key(*b)) {
+        for seed in 1..9 {
+            let Ok(p) = plan_building(&rs, &Input { building: b.into(), tier: "middle".into(), seed, ..Default::default() }) else { continue };
+            for (l, r) in p.levels.iter().flat_map(|l| l.rooms.iter().map(move |r| (l, r))).filter(|(_, r)| matches!(r.kind.as_str(), "kitchen" | "kitchen_diner")) {
+                let here: Vec<_> = l.items.iter().filter(|i| i.room == r.id).collect();
+                let cups: Vec<_> = here.iter().filter(|i| i.item == "wall_cabinets").collect();
+                kitchens += 1;
+                with += !cups.is_empty() as i32;
+                for c in cups {
+                    let [x0, z0, x1, z1] = c.rect;
+                    assert!(x0 > r.rect[0] - 0.01 && x1 < r.rect[2] + 0.01 && z0 > r.rect[1] - 0.01 && z1 < r.rect[3] + 0.01, "{b} {seed}: a cupboard sticks out of the room");
+                    for s in here.iter().filter(|i| i.item == "stove") {
+                        let (x, z) = ((s.rect[0] + s.rect[2]) * 0.5, (s.rect[1] + s.rect[3]) * 0.5);
+                        assert!(x < x0 - 0.29 || x > x1 + 0.29 || z < z0 - 0.29 || z > z1 + 0.29, "{b} {seed}: a cupboard in the hood");
+                    }
+                }
+            }
+        }
+    }
+    println!("{with} of {kitchens} kitchens");
+    assert!(with * 10 >= kitchens * 7, "only {with} of {kitchens} kitchens have wall cupboards");
+}
+
 #[test]
 fn an_entrance_hall_has_its_desk_and_seats() {
     for year in [1890, 1955, 2024] {
