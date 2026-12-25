@@ -107,6 +107,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Entrance halls of public buildings always have their reception desk, seats, plants, notices and a mat at the door.
 - Kitchens have wall cupboards on both sides of the cooker hood, in line over every free stretch of worktop and in the
   colour of the units below.
+- Polished floors and tables mirror each lamp as a soft streak drawn out towards you, ceilings are the lightest surface of a
+  room, and living rooms have more along their walls: a console with a lamp, a dresser or shelves, and more pictures.
 
 ### Kitchens and bakeries
 - A cooker hood reaches the ceiling, and cupboards, shelves and pictures hang beside it instead of through it.
