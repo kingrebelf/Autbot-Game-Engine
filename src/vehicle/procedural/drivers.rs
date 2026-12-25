@@ -3,7 +3,7 @@
 //! hold still, and they cost one instance each instead of a skeleton.
 
 use super::coach::Coach;
-use super::{fitout, look, skin, KINDS};
+use super::{citybus, fitout, look, skin, KINDS};
 use crate::renderer::{EntGpu, EntityDraw, MeshRange, Renderer};
 use crate::treegen::Mesh;
 use glam::{Mat4, Vec3};
@@ -55,10 +55,15 @@ pub fn hips(kind: usize) -> Vec3 {
             .iter()
             .map(|k| {
                 let (l, s) = look(k);
-                let c = Coach::new(l, k, s.wheel_r, skin::COARSE[3]);
-                let (r, w) = (fitout::room(&c), fitout::steering(&c));
+                let (x, front, hip) = if *k == "bus" {
+                    citybus::seat(&l)
+                } else {
+                    let c = Coach::new(l, k, s.wheel_r, skin::COARSE[3]);
+                    let r = fitout::room(&c);
+                    (fitout::steering(&c).x, r.front, r.hip)
+                };
                 // (the joint of the hip is a hand's breadth over the cushion and before the backrest)
-                Vec3::new(-w.x as f32, r.hip as f32 + 0.07, r.front as f32 - 0.02)
+                Vec3::new(-x as f32, hip as f32 + 0.07, front as f32 - 0.02)
             })
             .collect()
     })[kind]

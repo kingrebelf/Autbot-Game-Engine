@@ -26,6 +26,11 @@ const SEATS: Mat = Mat { col: [0.03, 0.055, 0.16, 0.0], ..FABRIC };
 const POLE: Mat = Mat { col: [0.75, 0.42, 0.02, 0.0], ..PLASTIC };
 const WHITE: Mat = Mat { col: [0.7, 0.7, 0.68, 0.0], ..PLASTIC };
 
+/// Where the driver's hips are: left of the middle, along, up.
+pub fn seat(l: &Look) -> (f64, f64, f64) {
+    (0.55, -2.70, l.floor + 0.83)
+}
+
 struct Bus {
     l: Look,
     r: f64,
@@ -411,31 +416,32 @@ impl Bus {
             }
         }
         // the driver's place
-        let c = fitout::town_bus(l);
-        fitout::seat(&mut p, DVec3::new(c.x, c.front, c.hip), 0.24, FABRIC, true);
-        p.lump(DVec3::new(c.x, c.front - 0.05, c.hip - 0.45), DVec3::new(0.3, 0.42, 0.2), id, 0.15, 4, DASH, |q| q);
-        fitout::steering_wheel(&mut p, c.wheel(), 0.75);
-        p.lump(DVec3::new(c.x - 0.02, c.wheel().y - 0.26, c.wheel().z - 0.14), DVec3::new(0.42, 0.13, 0.10), id, 0.3, 6, PLASTIC, |q| q);
+        let (x, front, hip) = seat(l);
+        let wheel = DVec3::new(x, front - 0.42, hip + 0.22);
+        fitout::seat(&mut p, DVec3::new(x, front, hip), 0.24, FABRIC, true);
+        p.lump(DVec3::new(x, front - 0.05, hip - 0.45), DVec3::new(0.3, 0.42, 0.2), id, 0.15, 4, DASH, |q| q);
+        fitout::steering_wheel(&mut p, wheel, 0.75);
+        p.lump(DVec3::new(x - 0.02, wheel.y - 0.26, wheel.z - 0.14), DVec3::new(0.42, 0.13, 0.10), id, 0.3, 6, PLASTIC, |q| q);
         p.lump(DVec3::new(0.0, -l.hl + 0.32, 0.82), DVec3::new(w - 0.08, 0.17, 0.1), id, 0.25, 6, PLASTIC, |q| q);
-        p.lump(DVec3::new(c.x, c.wheel().y - 0.19, c.wheel().z - 0.02), DVec3::new(0.2, 0.05, 0.05), id, 0.5, 5, GLOSS, |q| q);
-        p.sheet(&[0.0, 0.5, 1.0], &[0.0, 0.5, 1.0], -DVec3::Y, LEATHER, |u, v| DVec3::new(mix(0.08, w - 0.02, u), c.front + 0.44, mix(FLOOR, 1.5, v)));
-        p.bar(&[DVec3::new(0.08, c.front + 0.44, FLOOR), DVec3::new(0.08, c.front + 0.44, l.top - 0.1)], 0.017, 6, POLE);
+        p.lump(DVec3::new(x, wheel.y - 0.19, wheel.z - 0.02), DVec3::new(0.2, 0.05, 0.05), id, 0.5, 5, GLOSS, |q| q);
+        p.sheet(&[0.0, 0.5, 1.0], &[0.0, 0.5, 1.0], -DVec3::Y, LEATHER, |u, v| DVec3::new(mix(0.08, w - 0.02, u), front + 0.44, mix(FLOOR, 1.5, v)));
+        p.bar(&[DVec3::new(0.08, front + 0.44, FLOOR), DVec3::new(0.08, front + 0.44, l.top - 0.1)], 0.017, 6, POLE);
         // seats, and the bars to hold on to
-        let mut seat = |x: f64, y: f64| fitout::seat(&mut p, DVec3::new(x, y, if y > STEP.0 { STEP.1 } else { FLOOR } + 0.45), 0.2, SEATS, false);
+        let mut place = |x: f64, y: f64| fitout::seat(&mut p, DVec3::new(x, y, if y > STEP.0 { STEP.1 } else { FLOOR } + 0.45), 0.2, SEATS, false);
         for y in [-1.25, -0.5, 0.25] {
-            seat(0.78, y);
-            seat(0.35, y);
+            place(0.78, y);
+            place(0.35, y);
         }
         for x in [-0.78, -0.35] {
-            seat(x, -1.05);
+            place(x, -1.05);
         }
         for y in [1.75, 2.45] {
             for x in [0.78, 0.35, -0.35, -0.78] {
-                seat(x, y);
+                place(x, y);
             }
         }
         for x in [0.8, 0.4, 0.0, -0.4, -0.8] {
-            seat(x, 3.1);
+            place(x, 3.1);
         }
         let mut pole = |x: f64, y: f64, z: f64| p.bar(&[DVec3::new(x, y, z), DVec3::new(x, y, l.top - 0.1)], 0.016, 6, POLE);
         for (x, y) in [(0.14, -1.0), (0.14, 0.5), (-0.14, -0.75), (-0.62, -0.62), (-0.62, 0.72), (-0.3, -2.55)] {

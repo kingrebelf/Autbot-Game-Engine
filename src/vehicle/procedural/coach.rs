@@ -149,7 +149,6 @@ pub struct Coach {
     pub l: Look,
     pub kind: &'static str,
     pub van: bool,
-    pub bus: bool,
     /// tyre radius
     pub r: f64,
     round: Outline,
@@ -175,8 +174,7 @@ const ARCH: f64 = 0.042;
 
 impl Coach {
     pub fn new(l: Look, kind: &str, r: f64, coarse: f64) -> Coach {
-        let bus = kind == "bus";
-        let van = bus || kind == "van";
+        let van = kind == "van";
         let round = Outline::new(l.hl, l.hw, l.corner.0, l.corner.1, 0.0);
         // foot of the glasshouse: the screens bow out at the middle
         let (f0, f1) = if van { (l.cowl - 0.1, l.tail + 0.02) } else { (l.cowl - 0.1, l.tail + 0.05) };
@@ -185,7 +183,7 @@ impl Coach {
         let base = Outline::new((f1 - f0) * 0.5, l.hw - if van { 0.055 } else { 0.078 }, p, m, (f0 + f1) * 0.5);
         let top = Outline::new((t1 - t0) * 0.5, l.hw - l.tumble - if van { 0.0 } else { 0.03 }, p, m, (t0 + t1) * 0.5);
         let (qa, qc) = (base.facing(0.52), base.facing(1.5));
-        Coach { l, kind: match kind { "van" => "van", "bus" => "bus", "hatch" => "hatch", "estate" => "estate", "suv" => "suv", _ => "sedan" }, van, bus, r, round, base, top, qa, qc, coarse }
+        Coach { l, kind: match kind { "van" => "van", "hatch" => "hatch", "estate" => "estate", "suv" => "suv", _ => "sedan" }, van, r, round, base, top, qa, qc, coarse }
     }
     /// How a panel's edge is finished in this model: from afar only the gap is left, and further off nothing.
     fn edge(&self, e: Edge) -> Edge {
@@ -350,7 +348,6 @@ impl Coach {
     pub fn doors(&self) -> &'static [f64] {
         match self.kind {
             "van" => &[-1.40, -0.36],
-            "bus" => &[-2.42, -1.52],
             "hatch" => &[-0.52, 0.50, 1.24],
             "suv" => &[-0.54, 0.48, 1.30],
             _ => &[-0.55, 0.46, 1.32],
@@ -689,10 +686,6 @@ impl Coach {
                 ring.min(low)
             });
         }
-        if self.bus {
-            // the band under the windows
-            self.skin(b, (self.s_at(doors[1]) + 0.05, self.s_at(l.hl - 0.5)), (0.3, 0.7), (0.12, 0.03), RAW, 0.003, BAND, |q| slab(0.0, q.p.z, (0.0, l.floor + 0.62), (1.0, 0.055), 0.0));
-        }
     }
 
     /// Behind the bumper's openings: bars, mesh, fog lamps, the number plate.
@@ -864,7 +857,7 @@ impl Coach {
         if self.kind == "van" {
             return 1.0;
         }
-        both(-self.past(a, self.qc) + if self.bus { 0.06 } else { 0.09 }, self.band(a, if self.van { 0.12 } else { 0.04 }, if self.van { 0.86 } else { 0.92 }), 0.06)
+        both(-self.past(a, self.qc) + 0.09, self.band(a, if self.van { 0.12 } else { 0.04 }, if self.van { 0.86 } else { 0.92 }), 0.06)
     }
     /// The opening of the side windows.
     fn side_window(&self, a: &At) -> f64 {
@@ -872,7 +865,6 @@ impl Coach {
         let front = 0.05 - self.past(a, self.qa);
         let rear = match self.kind {
             "van" => a.p.y - (self.doors()[1] - 0.05),
-            "bus" => self.past(a, self.qc) + 0.10,
             "hatch" | "estate" | "suv" => self.past(a, self.qc) + 0.17,
             _ => self.past(a, self.qc) + 0.20 - 0.05 * (a.v / V0),
         };
@@ -882,11 +874,6 @@ impl Coach {
     fn pillars(&self) -> Vec<(f64, f64)> {
         match self.kind {
             "van" => vec![],
-            "bus" => {
-                let (a, b) = (self.doors()[1] + 0.03, self.l.tail - 0.2);
-                let n = 4;
-                std::iter::once((-1.95, 0.02)).chain((0..n).map(|i| (mix(a, b, i as f64 / n as f64), 0.035))).collect()
-            }
             "hatch" => vec![(self.doors()[1] - 0.02, 0.045), (self.doors()[2] - 0.06, 0.03)],
             "estate" | "suv" => vec![(self.doors()[1] - 0.02, 0.045), (self.doors()[2] - 0.02, 0.04)],
             _ => vec![(self.doors()[1] - 0.02, 0.045), (self.doors()[2] - 0.14, 0.018)],
