@@ -1124,7 +1124,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     }
     e.anims.frame += 1;
     e.anims.posed = 0;
-    e.renderer.perf.cpu("anim list", t.ms());
+    e.perf.cpu("anim list", t.ms());
     let t = crate::perf::Stopwatch::new();
     let budget = e.settings.animated_vertex_budget as usize;
     let mut finished = vec![];
@@ -1229,13 +1229,13 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
             }
         }
     }
-    e.renderer.perf.cpu("anim each", t.ms());
+    e.perf.cpu("anim each", t.ms());
     let t = crate::perf::Stopwatch::new();
     pose_plain(e, plain);
-    e.renderer.perf.cpu("anim poses", t.ms());
+    e.perf.cpu("anim poses", t.ms());
     let t = crate::perf::Stopwatch::new();
     crate::cloth::run(e, dt);
-    e.renderer.perf.cpu("anim cloth", t.ms());
+    e.perf.cpu("anim cloth", t.ms());
     // which ranges the renderer should watch for the level of detail
     let watch: std::collections::HashMap<i32, f32> = e.anims.inst.values().filter_map(|i| Some((i.range.base_vertex, e.anims.models.get(&i.mesh)?.as_ref().ok()?.reach))).collect();
     e.renderer.skin.watch = watch;

@@ -190,5 +190,5 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     }
     e.population.heights = heights;
     e.population.parts.note("figures", t0);
-    e.renderer.perf.cpu("residents far", t0.elapsed().as_secs_f32() * 1000.0);
+    e.perf.cpu("residents far", t0.elapsed().as_secs_f32() * 1000.0);
 }

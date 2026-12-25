@@ -167,7 +167,10 @@ pub struct Engine {
     /// sandstone arches in canyon country round the camera (AUDIT W11)
     pub arches: crate::arches::Arches,
     pub terrain: Terrain,
-    pub renderer: Renderer,
+    /// (drawing on its own thread for part of a frame: see render_ahead.rs before using it in `update`)
+    pub renderer: crate::render_ahead::Lent<Renderer>,
+    /// how long the frame's steps take
+    pub perf: crate::perf::CpuTimes,
     pub player: Player,
     pub scripts: Scripts,
     pub(crate) script_inited: HashSet<String>,
@@ -514,7 +517,8 @@ impl Engine {
             forest,
             arches: Default::default(),
             terrain: Terrain::new(),
-            renderer,
+            perf: renderer.perf.cpu_times(),
+            renderer: crate::render_ahead::Lent::new(renderer),
             player: Player::new(DVec3::Y),
             scripts: Scripts::new(),
             script_inited: HashSet::new(),
@@ -1081,7 +1085,7 @@ impl Engine {
         // world streaming first: cells that finished loading join this frame, far ones leave (world/mod.rs)
         let t = crate::perf::Stopwatch::new();
         self.guarded("world streaming", |e| crate::world::tick(e, dt));
-        self.renderer.perf.cpu("world stream", t.ms());
+        self.perf.cpu("world stream", t.ms());
         if self.agent.paused {
             // paused: keep streaming and answering agents, but freeze the simulation
             self.stream(48);
@@ -1128,7 +1132,7 @@ impl Engine {
         } else {
             DVec3::ZERO
         };
-        self.renderer.perf.cpu("sim colliders", tc.ms());
+        self.perf.cpu("sim colliders", tc.ms());
         let input = if self.console.open || self.cinematic.takes_input() { Input::default() } else { self.input };
         // third person: the motor, the stance and the camera's pitch limits (character/mod.rs)
         let input = crate::character::merge_actions(self, input);
@@ -1163,7 +1167,7 @@ impl Engine {
         if self.vehicles.driving.is_none() && !crate::ragdoll::player_locked(self) && !crate::interact::player_locked(self) {
             self.player.update(dt, input, &env);
         }
-        self.renderer.perf.cpu("sim player", t.ms());
+        self.perf.cpu("sim player", t.ms());
         self.guarded("rigid bodies", |e| crate::worldphys::step_entities(e, dt as f64));
         // (the chase camera moves the player, so this comes after the player's own update)
         self.guarded("vehicles", |e| crate::vehicle::world::step(e, dt as f64));
@@ -1201,7 +1205,7 @@ impl Engine {
         }
         let t = crate::perf::Stopwatch::new();
         self.guarded("scripts", |e| e.scripts.update(dt as f64, &mut e.script_inited));
-        self.renderer.perf.cpu("sim scripts", t.ms());
+        self.perf.cpu("sim scripts", t.ms());
         let (cmds, logs) = {
             let mut c = self.scripts.ctx.borrow_mut();
             (std::mem::take(&mut c.commands), std::mem::take(&mut c.logs))
@@ -1221,12 +1225,12 @@ impl Engine {
         self.guarded("site traffic", |e| crate::architect::site_traffic::tick(e, dt));
         self.guarded("population", |e| crate::population::tick(e, dt));
         self.guarded("npcs and maps", |e| crate::navmap_api::tick(e, dt));
-        self.renderer.perf.cpu("sim npcs", t.ms());
+        self.perf.cpu("sim npcs", t.ms());
         // felled trees fall and lie; stumps rot, trees grow back
         let t = crate::perf::Stopwatch::new();
         self.guarded("destruction", |e| crate::destruction::tick(e, dt));
         self.guarded("breakables", |e| crate::breakables::tick(e, dt));
-        self.renderer.perf.cpu("sim destruction", t.ms());
+        self.perf.cpu("sim destruction", t.ms());
         // play time and autosave
         self.guarded("autosave", |e| crate::savegame::tick(e, dt));
         // game UI: what scripts asked for, and toasts running out
@@ -1235,16 +1239,16 @@ impl Engine {
         self.guarded("gameplay requests", |e| crate::gameplay_api::script_requests(e));
         let t = crate::perf::Stopwatch::new();
         self.guarded("gameplay", |e| crate::gameplay_api::tick(e, dt));
-        self.renderer.perf.cpu("sim gameplay", t.ms());
+        self.perf.cpu("sim gameplay", t.ms());
         // skeletons and moving parts of glTF models
         let t = crate::perf::Stopwatch::new();
         self.guarded("animation", |e| crate::anim::tick(e, dt));
-        self.renderer.perf.cpu("sim animation", t.ms());
+        self.perf.cpu("sim animation", t.ms());
         let t = crate::perf::Stopwatch::new();
         crate::particles::script_requests(self);
         crate::swell::falls_tick(self);
         self.guarded("particles", |e| crate::particles::tick(e, dt));
-        self.renderer.perf.cpu("sim particles", t.ms());
+        self.perf.cpu("sim particles", t.ms());
         // cutscenes: camera, actors, lights, dialogue, subtitles
         self.guarded("cutscenes", |e| crate::cinematic::tick(e, dt));
         self.game_ui.tick(dt);
@@ -1252,7 +1256,7 @@ impl Engine {
         // what the player hears
         let t = crate::perf::Stopwatch::new();
         self.guarded("audio", |e| crate::audio::tick(e, dt));
-        self.renderer.perf.cpu("sim audio", t.ms());
+        self.perf.cpu("sim audio", t.ms());
         // eye adaptation: open up the exposure under the forest canopy
         let eye = self.player.eye();
         let dir = eye.normalize_or_zero();
@@ -1270,7 +1274,7 @@ impl Engine {
         self.exposure_adapt += (target - self.exposure_adapt) * (dt * 1.5).min(1.0);
         let t = crate::perf::Stopwatch::new();
         self.stream(48);
-        self.renderer.perf.cpu("stream", t.ms());
+        self.perf.cpu("stream", t.ms());
         // events, deferred API replies (wait, poll_events), recorder
         crate::agent::tick(self, dt);
     }
@@ -1298,11 +1302,11 @@ impl Engine {
         let uploads = self.forest.update(cam, &self.cosmos.bodies[fb].data, &self.body_stamps[fb], max_uploads);
         let t = crate::perf::Stopwatch::new();
         self.arches.update(cam, &self.cosmos.bodies[fb].data, &self.body_stamps[fb]);
-        self.renderer.perf.cpu("arches", t.ms());
+        self.perf.cpu("arches", t.ms());
         let cleared = std::mem::take(&mut self.forest.cleared_slots);
         let t = crate::perf::Stopwatch::new();
         self.renderer.upload_tiles(&uploads, &cleared);
-        self.renderer.perf.cpu("tile upload", t.ms());
+        self.perf.cpu("tile upload", t.ms());
         self.renderer.stats.tiles_uploaded = uploads.len() as u32;
     }
 
@@ -1744,7 +1748,7 @@ impl Engine {
                 (shadow_nodes, shadow_node_first, shadow_node_counts) = Terrain::cull_shadow_casters(&keyed, counts, &main_planes, sun_dir, &splits, intervals, 8192);
             }
         }
-        self.renderer.perf.cpu("bf bodies", part.ms()); // (the parts of "build frame")
+        self.perf.cpu("bf bodies", part.ms()); // (the parts of "build frame")
         planets.extend_from_slice(bytemuck::cast_slice(&layers));
         // The terrain edits of the bodies drawn, with their hash grid (stamp_grid.rs), go to the GPU only when they
         // change: thousands of them are megabytes.
@@ -1781,7 +1785,7 @@ impl Engine {
                 }
             }
             self.gpu_edits_key = key;
-            self.renderer.perf.cpu("bf ground edits", t.ms());
+            self.perf.cpu("bf ground edits", t.ms());
         }
         // (ground agent) then the cirque lakes near the camera, kind 3 (the frame body is GPU body 0): see
         // Terrain::tarns_near and tarn_find in planet.wgsl, and its volcanoes (see procgen::Volcano, volc_get in
@@ -1913,7 +1917,7 @@ impl Engine {
             vec![]
         };
 
-        self.renderer.perf.cpu("bf tiles", part.ms());
+        self.perf.cpu("bf tiles", part.ms());
         let part = crate::perf::Stopwatch::new();
         // entities
         let mut ents = vec![];
@@ -2055,7 +2059,7 @@ impl Engine {
         }
         let moved = quick.iter().any(|q| q.moved);
         self.ent_places.0.update(list.len(), |i| list[i].id, moved, quick.iter_mut().flat_map(|q| std::mem::take(&mut q.places)));
-        self.renderer.perf.cpu("bf ent place", part.ms());
+        self.perf.cpu("bf ent place", part.ms());
         let slow = crate::perf::Stopwatch::new();
         ents.reserve_exact(quick.iter().map(|q| q.ents.len()).sum::<usize>() + 256);
         for mut q in quick {
@@ -2125,7 +2129,7 @@ impl Engine {
             crate::traffic::world::draw_far(self, b2r, center, &mut ents);
             crate::population::figures::draw(self, b2r, center, &mut ents);
         }
-        self.renderer.perf.cpu("bf ent list", slow.ms());
+        self.perf.cpu("bf ent list", slow.ms());
         {
             // put the entities back, keeping any a script or tool added meanwhile (none should)
             let mut ctx = self.scripts.ctx.borrow_mut();
@@ -2135,10 +2139,10 @@ impl Engine {
         {
             let t = crate::perf::Stopwatch::new();
             crate::townmesh::collect(self);
-            self.renderer.perf.cpu("bf ent new meshes", t.ms());
+            self.perf.cpu("bf ent new meshes", t.ms());
             crate::shelter::update(self, eye);
         }
-        self.renderer.perf.cpu("bf entities", part.ms());
+        self.perf.cpu("bf entities", part.ms());
         let part = crate::perf::Stopwatch::new();
         // particles live on the body the player is on
         let particles = match frames.iter().find(|f| f.0 == fb) {
@@ -2267,7 +2271,7 @@ impl Engine {
         if !planted.is_empty() {
             self.renderer.upload_tiles(&planted, &[]);
         }
-        self.renderer.perf.cpu("bf particles, rocks", part.ms());
+        self.perf.cpu("bf particles, rocks", part.ms());
         let s = &self.settings;
         // How dark the night is: 0 by day and through civil twilight, 1 once the sun is well under the
         // horizon. Night stays dark instead of being exposed up to look like day.
@@ -2431,7 +2435,7 @@ impl Engine {
             // the statistics HUD is off, but a menu or the console must still be seen
             glyphs.extend(self.overlay_glyphs(width, height));
         }
-        self.renderer.perf.cpu("bf interface", t_ui.ms());
+        self.perf.cpu("bf interface", t_ui.ms());
         let srgb = self.renderer.out_format.is_srgb();
         let s = &self.settings;
         let cull = crate::culling::CullFrame::new(s, &shadow_plan, casters);
@@ -2445,7 +2449,7 @@ impl Engine {
             shadow_min_texels: [cull.views[1].min_pixels, cull.views[2].min_pixels, cull.views[3].min_pixels],
             shadow_min_pixels: s.entity_shadow_pixels,
         });
-        self.renderer.perf.cpu("bf ent select", t_select.ms());
+        self.perf.cpu("bf ent select", t_select.ms());
         FrameOwned {
             globals,
             main_vp: vp,
@@ -2602,17 +2606,25 @@ impl Engine {
         ))
     }
 
-    /// Draw a frame into the window's surface texture (in HDR when the window is: `Renderer::set_hdr`).
-    pub fn render_window(&mut self, out: &wgpu::TextureView, w: u32, h: u32) {
+    /// Draw a frame into the window's surface texture (in HDR when the window is: `Renderer::set_hdr`) and do `after`
+    /// (show it), both beside the next `update` (render_ahead.rs).
+    pub fn render_window(&mut self, out: wgpu::TextureView, w: u32, h: u32, after: crate::render_ahead::After) {
         let hud = self.settings.hud;
         let t = crate::perf::Stopwatch::new();
         let f = self.build_frame(w, h, hud);
-        self.renderer.perf.cpu("build frame", t.ms());
+        self.perf.cpu("build frame", t.ms());
         self.renderer.stats.resident_tiles = self.forest.resident_tiles() as u32;
         self.renderer.stats.resident_instances = self.forest.instance_count() as u32;
-        let t = crate::perf::Stopwatch::new();
-        self.renderer.render_window(&f.as_frame(), out);
-        self.renderer.perf.cpu("render encode", t.ms());
+        self.renderer.perf.follow_tag();
+        self.renderer.run(move |r| {
+            let t = crate::perf::Stopwatch::new();
+            r.render_window(&f.as_frame(), &out);
+            r.perf.cpu("render encode", t.ms());
+            let t = crate::perf::Stopwatch::new();
+            after(r);
+            drop(f);
+            r.perf.cpu("render show", t.ms());
+        });
     }
 
     pub fn render_to(&mut self, out: &wgpu::TextureView, w: u32, h: u32) {
@@ -2620,12 +2632,13 @@ impl Engine {
         let hud = self.settings.hud && !crate::studio::active(self);
         let t = crate::perf::Stopwatch::new();
         let f = self.build_frame(w, h, hud);
-        self.renderer.perf.cpu("build frame", t.ms());
+        self.perf.cpu("build frame", t.ms());
         self.renderer.stats.resident_tiles = self.forest.resident_tiles() as u32;
         self.renderer.stats.resident_instances = self.forest.instance_count() as u32;
+        self.renderer.perf.follow_tag();
         let t = crate::perf::Stopwatch::new();
         self.renderer.render(&f.as_frame(), out);
-        self.renderer.perf.cpu("render encode", t.ms());
+        self.perf.cpu("render encode", t.ms());
     }
 
     pub fn screenshot(&mut self, w: u32, h: u32, hud: bool) -> image::RgbaImage {

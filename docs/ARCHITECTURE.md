@@ -172,7 +172,11 @@ flowchart LR
     other["curl, scripts,<br/>autbot.exe call"] -- "HTTP POST /rpc" --> rpc
 ```
 
-- **Main thread.** Everything that touches engine state runs here: input, physics, scripts, tools, rendering.
+- **Main thread.** Everything that touches engine state runs here: input, physics, scripts, tools.
+- **Render thread** (`render`, in the game window). Turns the finished frame into GPU commands, hands them in and shows
+  the picture, while the main thread already runs `Engine::update` for the next one. `Engine::renderer` is lent to it
+  (`src/render_ahead.rs`): code on the main thread that reaches for the renderer meanwhile waits until it is back, so
+  nothing has to be locked and the order of uploads stays the same. Everything off-screen draws on the main thread.
   There are no locks around the world.
 - **Worker pool** (rayon). Generates vegetation tiles, and at start-up the meshes, textures and impostors.
 - **World store thread** (`world-store`, one plain thread). Encodes unloaded cells, decodes cells coming back and

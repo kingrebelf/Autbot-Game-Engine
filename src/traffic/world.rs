@@ -208,7 +208,7 @@ pub fn step(e: &mut Engine, dt: f64) {
         let t0 = std::time::Instant::now();
         run(e, &mut m, dt.min(0.1) as f32);
         m.frame_ms = t0.elapsed().as_secs_f32() * 1000.0;
-        e.renderer.perf.cpu("sim traffic", m.frame_ms);
+        e.perf.cpu("sim traffic", m.frame_ms);
     }
     with(|s| {
         if !s.mgrs.contains_key(&b) {
@@ -507,9 +507,9 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
             }
         }
     }
-    e.renderer.perf.cpu("traffic: drivers", drive_ms);
+    e.perf.cpu("traffic: drivers", drive_ms);
     if bodies_ms > 0.0 {
-        e.renderer.perf.cpu("traffic: new bodies", bodies_ms);
+        e.perf.cpu("traffic: new bodies", bodies_ms);
     }
     // cars removed by the sim
     let alive: HashSet<CarId> = m.sim.cars.iter().map(|c| c.id).collect();
@@ -775,7 +775,7 @@ pub fn draw_far(e: &mut Engine, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<
     let t0 = std::time::Instant::now();
     draw_far_with(e, &mut m, b2r, center, ents);
     m.far_ms = t0.elapsed().as_secs_f32() * 1000.0;
-    e.renderer.perf.cpu("traffic far cars", m.far_ms);
+    e.perf.cpu("traffic far cars", m.far_ms);
     with(|s| {
         if !s.mgrs.contains_key(&b) {
             s.mgrs.insert(b, m);
