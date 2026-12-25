@@ -154,6 +154,7 @@ def one(e, book, v, now, path, w, h):
                 if i >= 14 and not p.get("bodies", {}).get("making") and seen[-1] <= seen[-4] * 1.03:
                     break
             crowd = {"steps": len(seen), "entities": p.get("entities"), "cars": cars}
+            cam.pop("time_of_day")  # setting the clock back that minute would send everyone away again
             shot((320, 180), warm, 20)
             e.call("step", {"seconds": 1})
             e.call("set_settings", {"time_scale": 0})
