@@ -293,7 +293,7 @@ fn stroll_to(r: &Resident, places: &[Place], from: [f32; 2], rng: &mut Rng) -> O
 }
 
 /// Utility-based choice of the next activity.
-pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<u32, usize>, now: f64, rng: &mut Rng) -> Choice {
+pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>, now: f64, rng: &mut Rng) -> Choice {
     let day = (now / 24.0).floor() as i64;
     let hour = (now - day as f64 * 24.0) as f32;
     let here = position(r, places, now);
@@ -425,7 +425,7 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
 /// Advance one resident to `now`. Returns true when they arrived somewhere or started a trip.
 /// `embodied`: their movement is done by an entity in the world, so trips end when that entity arrives,
 /// not by the clock.
-pub fn step(r: &mut Resident, places: &[Place], homes: &std::collections::HashMap<u32, usize>, now: f64, dh: f32, embodied: bool, seed: u64) -> bool {
+pub fn step(r: &mut Resident, places: &[Place], homes: &super::Lookup<u32, usize>, now: f64, dh: f32, embodied: bool, seed: u64) -> bool {
     if matches!(r.status, Status::Dead | Status::Arrested) {
         return false;
     }

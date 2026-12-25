@@ -119,6 +119,8 @@ pub struct Skinner {
     src_cpu: Vec<SrcVert>,
     models: HashMap<String, ModelSlot>,
     src_dirty: bool,
+    /// bytes of `src_cpu`, `mofs_cpu` and `morph_cpu` that are on the GPU
+    sent: [usize; 3],
     mofs_buf: wgpu::Buffer,
     mofs_cpu: Vec<u32>,
     morph_buf: wgpu::Buffer,
@@ -182,6 +184,7 @@ impl Skinner {
             src_cpu: vec![],
             models: HashMap::new(),
             src_dirty: false,
+            sent: [0; 3],
             mofs_buf: storage(device, "skin morph offsets", 0),
             mofs_cpu: vec![],
             morph_buf: storage(device, "skin morphs", 0),
@@ -318,9 +321,7 @@ impl Skinner {
             Some((lo, hi)) => (lo.min(a), hi.max(a + n)),
             None => (a, a + n),
         });
-        if !self.pending.contains(&id) {
-            self.pending.push(id);
-        }
+        self.pending.push(id);
     }
 
     /// An entity's morph target weights (one per target of its model); it is skinned at the next dispatch.
@@ -335,9 +336,7 @@ impl Skinner {
             Some((lo, hi)) => (lo.min(a), hi.max(a + n)),
             None => (a, a + n),
         });
-        if !self.pending.contains(&id) {
-            self.pending.push(id);
-        }
+        self.pending.push(id);
     }
 
     /// An entity's cloth offsets: for each proxy particle (position offset, 0, normal offset, 0) in model space,
@@ -369,6 +368,10 @@ impl Skinner {
             }
             self.cloth_cpu.truncate(want);
             self.cloth_grown = true;
+            self.cloth_dirty = Some(match self.cloth_dirty {
+                Some((lo, hi)) => (lo.min(at as usize), hi.max(want)),
+                None => (at as usize, want),
+            });
             at
         });
         let size = (d.len() * 8) as u32;
@@ -400,9 +403,7 @@ impl Skinner {
             None => (a, a + size as usize),
         });
         self.slots.insert(id, sl);
-        if !self.pending.contains(&id) {
-            self.pending.push(id);
-        }
+        self.pending.push(id);
     }
 
     /// Skin every entity with a new palette (or all of them when the vertex buffer is new: `vbuf_gen` changed).
@@ -426,17 +427,26 @@ impl Skinner {
                 self.src_buf = storage(device, "skin src", grown(bytes, self.max_bytes));
                 rebind = true;
             }
-            queue.write_buffer(&self.src_buf, 0, bytemuck::cast_slice(&self.src_cpu));
+            if rebind {
+                self.sent = [0; 3];
+            }
+            // (only the new model's part: all of them together are tens of MB)
+            let data: &[u8] = bytemuck::cast_slice(&self.src_cpu);
+            queue.write_buffer(&self.src_buf, self.sent[0] as u64, &data[self.sent[0]..]);
+            self.sent[0] = data.len();
             let max = self.max_bytes;
-            for (buf, data, label) in [(&mut self.mofs_buf, bytemuck::cast_slice::<u32, u8>(&self.mofs_cpu), "skin morph offsets"), (&mut self.morph_buf, bytemuck::cast_slice::<MorphGpu, u8>(&self.morph_cpu), "skin morphs")] {
+            let [_, mofs_sent, morph_sent] = &mut self.sent;
+            for (buf, data, label, sent) in [(&mut self.mofs_buf, bytemuck::cast_slice::<u32, u8>(&self.mofs_cpu), "skin morph offsets", mofs_sent), (&mut self.morph_buf, bytemuck::cast_slice::<MorphGpu, u8>(&self.morph_cpu), "skin morphs", morph_sent)] {
                 if data.is_empty() {
                     continue;
                 }
                 if buf.size() < data.len() as u64 {
                     *buf = storage(device, label, grown(data.len() as u64, max));
                     rebind = true;
+                    *sent = 0;
                 }
-                queue.write_buffer(buf, 0, data);
+                queue.write_buffer(buf, *sent as u64, &data[*sent..]);
+                *sent = data.len();
             }
         }
         if self.mw_grown {
@@ -469,8 +479,8 @@ impl Skinner {
             if self.cloth_buf.size() < bytes {
                 self.cloth_buf = storage(device, "skin cloth", grown(bytes, self.max_bytes));
                 rebind = true;
+                self.cloth_dirty = Some((0, self.cloth_cpu.len()));
             }
-            self.cloth_dirty = Some((0, self.cloth_cpu.len()));
         }
         if let Some((lo, hi)) = self.cloth_dirty.take() {
             let hi = hi.min(self.cloth_cpu.len());
@@ -482,6 +492,7 @@ impl Skinner {
         let vcount = (vbuf.size() / 32) as u32;
         let mut ids = std::mem::take(&mut self.pending);
         ids.sort_unstable();
+        ids.dedup();
         let mut jobs = Vec::with_capacity(ids.len());
         let mut total = 0u32;
         for id in ids {

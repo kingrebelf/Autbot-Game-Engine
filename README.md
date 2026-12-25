@@ -306,6 +306,11 @@ Two things set it apart:
 
 ![Inside a broadleaf forest laid out by competition for light: old trees, saplings, gaps](docs/images/forest_ecology.jpg)
 
+Most leaves, needles, ferns, flowers and barks are photographs of the real thing (CC0 scans, [sources](assets/scans/SOURCES.json)),
+used leaf by leaf from arm's length to the horizon:
+
+![An oak, a birch trunk, a spruce and beech boughs](docs/images/trees_photo.jpg)
+
 
 ![Character Studio: the nine presets, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
 
@@ -327,7 +332,7 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | ![The town from the air: a full street grid on land graded for it among wooded hills](docs/images/towns/air.jpg) | ![The kitchen of one of its houses, walked into from the street](docs/images/towns/kitchen.jpg) |
 | ![A container port built by plan_site: a ship of a made-up line, cranes and a full yard](docs/images/sites/container_port.jpg) | ![The hall of its airport terminal: escalators, flight board and daylight](docs/images/sites/terminal_hall.jpg) |
 | ![A city of districts planned by plan_city: downtown towers, neighbourhoods, a mall and an industrial estate](docs/images/city_districts.jpg) | ![Residents of a planned city walking to work on the pavement at half past eight](docs/images/residents_street.jpg) |
-| ![Downtown streets of a planned city: four-lane avenue, marked junctions, a pocket park between the towers](docs/images/city_streets.jpg) | |
+| ![Downtown streets of a planned city: four-lane avenue, marked junctions, a pocket park between the towers](docs/images/city_streets.jpg) | ![Downtown junction with four lanes, turn arrows, signals, cars parked at the kerb and wide pavements](docs/images/city_junction.jpg) |
 | ![Three foxes driven by one animation graph: survey, a walk-run blend and a run](docs/images/anim_graph_fox.jpg) | ![The mannequin sitting on a bench through an interaction point: hips on the seat, shins down, hands on the knees](docs/images/interaction_sit.jpg) |
 | ![The player's body knocked down as a full rag doll, lying face down](docs/images/ragdoll_player.jpg) | |
 

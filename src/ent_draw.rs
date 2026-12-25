@@ -357,6 +357,17 @@ impl MeshArena {
         (self.v.cap() - self.v.top()) as u64 >= nv && (self.i.cap() - self.i.top()) as u64 >= ni
     }
 
+    pub fn vertices_in_use(&self) -> u64 {
+        self.v.top() as u64
+    }
+
+    /// The copies in memory get the same room.
+    pub fn reserve_copies(&mut self, nv: usize, ni: usize) {
+        let (v, i) = (self.v.top() as usize + nv, self.i.top() as usize + ni);
+        self.cpu_vertices.reserve(v.saturating_sub(self.cpu_vertices.len()));
+        self.cpu_indices.reserve(i.saturating_sub(self.cpu_indices.len()));
+    }
+
     /// Make room for `nv` vertices and `ni` indices more (one growth for a whole batch). False when the GPU's
     /// largest buffer would not hold them.
     pub fn reserve(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, nv: u32, ni: u32) -> bool {

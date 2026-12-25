@@ -12,6 +12,8 @@ use std::sync::Arc;
 type P2 = [f32; 2];
 
 struct Built {
+    /// where each place's building stands now, and what the place offers
+    stand: Vec<(P2, P2, f32, u16)>,
     sig: u64,
     net: WalkNet,
     fronts: Vec<P2>,
@@ -96,25 +98,31 @@ impl Town {
                     st.town.job = None;
                     if b.fronts.len() == st.places.len() {
                         let old: Vec<P2> = st.places.iter().map(|p| p.front()).collect();
-                        for (p, f) in st.places.iter_mut().zip(&b.fronts) {
+                        for ((p, f), s) in st.places.iter_mut().zip(&b.fronts).zip(&b.stand) {
                             p.front = Some(*f);
+                            (p.centre, p.size, p.angle, p.mask) = *s;
                         }
-                        for r in st.residents.iter_mut() {
-                            super::sim::door_moved(r, &old, &st.places);
+                        {
+                            use rayon::prelude::*;
+                            let (residents, places) = (&mut st.residents, &st.places);
+                            crate::engine::frame_pool().install(|| {
+                                residents.par_iter_mut().with_min_len(4096).for_each(|r| {
+                                    super::sim::door_moved(r, &old, places);
+                                    r.walk = None;
+                                })
+                            });
                         }
                         st.town.by_front = st.places.iter().enumerate().map(|(i, p)| (quant(p.front()), i)).collect();
-                        st.town.net = Some(Arc::new(b.net));
+                        let was = (st.town.net.replace(Arc::new(b.net)), std::mem::take(&mut st.town.routes));
+                        // (tens of thousands of pieces to give back)
+                        crate::engine::side_pool().spawn(move || drop(was));
                         st.town.sig = b.sig;
                         st.town.built_ms = b.ms;
                         st.town.signals = !b.own_roads;
-                        st.town.routes.clear();
                         // (what is being worked out is for the old pavements)
                         st.town.planned = None;
                         st.town.asked.clear();
                         st.town.out.clear();
-                        for r in st.residents.iter_mut() {
-                            r.walk = None;
-                        }
                     }
                 }
                 Err(TryRecvError::Empty) => return,
@@ -133,54 +141,64 @@ impl Town {
         if e.population.town.net.is_some() && e.population.town.sig == sig {
             return;
         }
-        // the inputs, copied; the work happens on another thread
-        let sites = crate::architect::agent::stored_buildings(None);
-        let by: HashMap<(&str, usize), &crate::architect::settlement::Site> = sites.iter().map(|(p, s)| ((p.as_str(), s.id), s)).collect();
-        for p in e.population.places.iter_mut() {
-            p.mask = 0;
-            p.mask = p.offer_bits();
-            if let Some(s) = by.get(&(p.plan.as_str(), p.building)) {
-                p.centre = s.centre;
-                p.size = s.size;
-                p.angle = s.angle_deg.to_radians();
-            }
-        }
-        let mut solids: Vec<Solid> = sites.iter().filter(|(_, s)| !open_form(&s.form)).map(|(_, s)| Solid::new(s.centre, s.size, s.angle_deg.to_radians())).collect();
-        let plans: std::collections::BTreeSet<&String> = sites.iter().map(|(p, _)| p).collect();
+        // another thread reads the plans too: copying a city's buildings takes longer than a frame has
         let real = crate::roadnet::tools::with_network(e, |n| (n.roads_iter().next().is_some()).then(|| n.clone())).flatten();
         let own_roads = real.is_none();
-        let mut inputs = vec![];
-        let mut config = None;
-        for name in plans {
-            crate::architect::agent::with_plan(name, |plan| {
-                for f in &plan.features {
-                    let s = match f.kind.as_str() {
-                        "fountain" | "statue" | "market_stall" | "market_cross" | "well" | "fire_pit" => f.size,
-                        _ => continue,
-                    };
-                    solids.push(Solid::new([f.pos[0], f.pos[2]], [s[0].clamp(0.5, 12.0), s[2].clamp(0.5, 12.0)], f.yaw_deg.to_radians()));
-                }
-                if own_roads {
-                    let (r, _, c) = crate::roadnet::tools::from_settlement(plan, name);
-                    inputs.extend(r);
-                    config.get_or_insert_with(|| c.clone()).allow(&c);
-                }
-            });
-        }
-        let doors: Vec<_> = {
+        let mut places: Vec<Place> = {
             use rayon::prelude::*;
-            let ground = Engine::ground_fn(e);
-            sites.par_iter().filter(|(_, s)| !open_form(&s.form)).map(|(_, s)| crate::architect::draw::front_steps(s, &ground)).collect()
+            let l = &e.population.places;
+            crate::engine::frame_pool().install(|| l.par_iter().with_min_len(512).cloned().collect())
         };
-        let places = e.population.places.clone();
+        let ground = {
+            let b = e.frame_body;
+            let (data, site, stamps) = (e.cosmos.bodies[b].data.clone(), e.sites[b], e.body_stamps[b].clone());
+            move |x: f32, z: f32| data.height_dir(site.dir(x as f64, z as f64), &stamps)
+        };
         let (tx, rx) = std::sync::mpsc::channel();
         let work = move || {
+            crate::robust::step_back();
             let t = std::time::Instant::now();
+            let sites = crate::architect::agent::stored_buildings(None);
+            let by: HashMap<(&str, usize), &crate::architect::settlement::Site> = sites.iter().map(|(p, s)| ((p.as_str(), s.id), s)).collect();
+            for p in places.iter_mut() {
+                p.mask = 0;
+                p.mask = p.offer_bits();
+                if let Some(s) = by.get(&(p.plan.as_str(), p.building)) {
+                    p.centre = s.centre;
+                    p.size = s.size;
+                    p.angle = s.angle_deg.to_radians();
+                }
+            }
+            let mut solids: Vec<Solid> = sites.iter().filter(|(_, s)| !open_form(&s.form)).map(|(_, s)| Solid::new(s.centre, s.size, s.angle_deg.to_radians())).collect();
+            let plans: std::collections::BTreeSet<&String> = sites.iter().map(|(p, _)| p).collect();
+            let mut inputs = vec![];
+            let mut config = None;
+            for name in plans {
+                crate::architect::agent::with_plan(name, |plan| {
+                    for f in &plan.features {
+                        let s = match f.kind.as_str() {
+                            "fountain" | "statue" | "market_stall" | "market_cross" | "well" | "fire_pit" => f.size,
+                            _ => continue,
+                        };
+                        solids.push(Solid::new([f.pos[0], f.pos[2]], [s[0].clamp(0.5, 12.0), s[2].clamp(0.5, 12.0)], f.yaw_deg.to_radians()));
+                    }
+                    if own_roads {
+                        let (r, _, c) = crate::roadnet::tools::from_settlement(plan, name);
+                        inputs.extend(r);
+                        config.get_or_insert_with(|| c.clone()).allow(&c);
+                    }
+                });
+            }
+            let doors: Vec<_> = {
+                use rayon::prelude::*;
+                crate::engine::side_pool().install(|| sites.par_iter().filter(|(_, s)| !open_form(&s.form)).map(|(_, s)| crate::architect::draw::front_steps(s, &ground)).collect())
+            };
             let roads = real.or_else(|| (!inputs.is_empty()).then(|| RoadNetwork::from_inputs(&inputs, config.unwrap_or_default(), &|_, _| 0.0).0));
             let steps = doors.into_iter().flat_map(|s| s.boxes()).map(|(c, size, angle, top)| Step { at: Solid::new(c, size, angle), top }).collect();
             let net = WalkNet::build(roads.as_ref(), solids, steps);
             let fronts = places.iter().map(|p| front_of(&net, p)).collect();
-            let _ = tx.send(Built { sig, net, fronts, own_roads, ms: t.elapsed().as_secs_f32() * 1000.0 });
+            let stand = places.iter().map(|p| (p.centre, p.size, p.angle, p.mask)).collect();
+            let _ = tx.send(Built { stand, sig, net, fronts, own_roads, ms: t.elapsed().as_secs_f32() * 1000.0 });
         };
         if std::thread::Builder::new().name("pavements".into()).spawn(work).is_ok() {
             e.population.town.job = Some(rx);

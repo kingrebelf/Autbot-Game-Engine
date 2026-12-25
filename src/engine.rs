@@ -129,6 +129,8 @@ pub struct Engine {
     /// time there. Emptied when the ground changes (`compile_stamps`).
     snap_pos: SnapPos,
     /// where each entity stood in the last frame, in the order of the list (build_frame), and the site frames that was in
+    /// what moves by itself, for the temporal smoothing
+    pub movers: crate::movers::Tracker,
     ent_places: (crate::follow::Kept<EntPlace>, Vec<universe::Site>),
     /// terrain edits made one by one in this frame: (`time`, how many)
     edits_in_frame: (f64, u32),
@@ -328,7 +330,7 @@ pub(crate) fn frame_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8);
-        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("frame {i}")).build().expect("frame thread pool")
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("frame {i}")).start_handler(|_| crate::robust::step_forward()).build().expect("frame thread pool")
     })
 }
 
@@ -337,7 +339,7 @@ pub(crate) fn side_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
-        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("side {i}")).build().expect("side thread pool")
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("side {i}")).start_handler(|_| crate::robust::step_back()).build().expect("side thread pool")
     })
 }
 
@@ -433,7 +435,10 @@ impl Engine {
             // ready long before the first flight reaches an arch)
             static START: std::sync::Once = std::sync::Once::new();
             START.call_once(|| {
-                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| drop(rock_meshes()));
+                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| {
+                    crate::robust::step_back();
+                    drop(rock_meshes())
+                });
             });
         }
         let (r, s) = (settings.planet_radius as f64, settings.seed);
@@ -484,6 +489,7 @@ impl Engine {
             exposure_adapt: 1.0,
             frame_dt: 0.016,
             rain_after: 0.0,
+            movers: Default::default(),
             town_meshes: Default::default(),
             shelter: Default::default(),
             wetness: None,
@@ -711,7 +717,7 @@ impl Engine {
             let end = WPos::from_d(site.dir(x as f64, z as f64) * site.radius);
             end.delta(center).extend(y - st.height).to_array()
         });
-        (b, Stamp { road, center, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff })
+        (b, Stamp { road, center, radius: st.radius, height: st.height, kind: st.kind, falloff: if (st.kind - procgen::GLADE).abs() < 0.1 { st.falloff.max(st.radius * 0.65) } else { st.falloff } })
     }
 
     /// Drop what was worked out from the old ground.
@@ -924,7 +930,8 @@ impl Engine {
             let n = data.normal_dir(dir, &self.body_stamps[home], 1.0);
             let d = data.forest_density(WPos::from_d(dir * data.radius), up, h, 1.0 - n.dot(up));
             let dry = h >= data.sea_level + 3.0;
-            if i == 0 && dry && procgen::cleared(WPos::from_d(dir * data.radius), &self.body_stamps[home]) {
+            let here = WPos::from_d(dir * data.radius);
+            if i == 0 && dry && (procgen::cleared(here, &self.body_stamps[home]) || procgen::glade(here, &self.body_stamps[home]).is_some_and(|t| t < 1.0)) {
                 best.1 = p;
                 break;
             }
@@ -1510,9 +1517,17 @@ impl Engine {
         let dark = noise::smoothstep(0.01, 0.22, -sin_el) * (1.0 - in_space);
         // Under an overcast sky little direct sun gets through; above the cloud it shines as ever.
         let overcast = noise::smoothstep(0.55, 0.95, s.cloud_cover) * atmosphere;
-        let sun_int = sun_int * (1.0 - 0.92 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
+        let sun_int = sun_int * (1.0 - 0.97 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
-        let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) } else { sun_int };
+        // the lit town round the camera, for the colour of its night
+        let city_light = if night > 0.0 || dark > 0.0 {
+            let at = self.sites[fb].to_local(cam_dir * self.cosmos.bodies[fb].data.radius);
+            crate::architect::agent::city_light(at.x as f32, at.z as f32) * atmosphere
+        } else {
+            0.0
+        };
+        // (a town's lamps drown the moon: the eye sets itself by them)
+        let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) * (1.0 - 0.7 * city_light) } else { sun_int };
         // the same light as it reaches the clouds: no cloud in its way, and the air above them alone
         let by_sun = sun_dir.dot(sun_r) >= 0.9;
         let high_sun = |h: f64| {
@@ -1852,6 +1867,8 @@ impl Engine {
             asks: Vec<(usize, bool)>,
             /// places worked out anew
             places: Vec<crate::follow::New<EntPlace>>,
+            /// those that moved since the last frame
+            movers: Vec<crate::movers::Mover>,
             /// some entity is not where it was in the list
             moved: bool,
         }
@@ -1896,6 +1913,7 @@ impl Engine {
                 let kept = places.get(i, e.id, off);
                 out.moved |= *off != 0;
                 let made;
+                let mut was = None;
                 let kept = if let Some(k) = kept.filter(same) {
                     k
                 } else {
@@ -1915,6 +1933,7 @@ impl Engine {
                         local: Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO),
                     };
                     out.places.push((i, made));
+                    was = kept.filter(|k| k.body == bi);
                     &made
                 };
                 let wp = kept.wp;
@@ -1939,11 +1958,15 @@ impl Engine {
                     crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
                 }));
                 let Some(mesh) = mesh else { return };
-                if rel.length() > 400_000.0 {
-                    return; // (too far to draw; its light still counts)
+                if e.unseen || rel.length() > 400_000.0 {
+                    return; // (not to be drawn; its light still counts)
                 }
                 let frame = (b2r * kept.axes).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * kept.local;
+                if let Some(k) = was {
+                    let old = Mat4::from_translation((b2r * k.wp + center).as_vec3()) * Mat4::from_mat3((b2r * k.axes).as_mat3()) * k.local;
+                    out.movers.extend(crate::movers::Mover::new(mesh, model, old));
+                }
                 out.ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
             };
             // Waking the other threads takes longer than a few hundred entities do, except when many of them need the
@@ -1974,6 +1997,7 @@ impl Engine {
                 self.ask_town_mesh(&list[i], far);
             }
             ents.append(&mut q.ents);
+            self.movers.found.append(&mut q.movers);
             lights.append(&mut q.lights);
             for i in q.slow {
                 let e = &list[i];
@@ -1985,6 +2009,9 @@ impl Engine {
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                     lights.push(crate::lights::gpu(l, b2r * wp + center + off, axes, self.time, e.id));
+                }
+                if e.unseen {
+                    continue;
                 }
                 if let Some(sp) = e.mesh.strip_prefix("tree:") {
                     if let Some(ai) = self.archetypes.iter().position(|a| a.species.name == sp) {
@@ -2253,7 +2280,7 @@ impl Engine {
                 [n.0, so.0, n.1, so.1]
             },
             swell: crate::swell::phases(self.time),
-            swell2: [crate::swell::surf_phase(self.time), s.wind, 0.0, 0.0],
+            swell2: [crate::swell::surf_phase(self.time), s.wind, city_light, 0.0],
             scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
             sky_fx: {
                 let (t, ang) = crate::weather::clock(self.day + self.tod() / 24.0, radius);
@@ -2306,6 +2333,7 @@ impl Engine {
         // (from this far above the ground there is none in reach, and working the tufts out is wasted)
         let above = cam_anchor.y - ground_h;
         let grass_radius = if s.style == "lowpoly" || above > 2.5 * grass_radius { 0.0 } else { grass_radius };
+        let t_ui = crate::perf::Stopwatch::new();
         let mut glyphs = vec![];
         // the game's own widgets, under the engine HUD and in screenshots too
         (self.game_ui.scale, self.game_ui.subtitle_scale) = (self.settings.hud_scale, self.settings.subtitle_scale);
@@ -2333,6 +2361,7 @@ impl Engine {
             // the statistics HUD is off, but a menu or the console must still be seen
             glyphs.extend(self.overlay_glyphs(width, height));
         }
+        self.renderer.perf.cpu("bf interface", t_ui.ms());
         let srgb = self.renderer.out_format.is_srgb();
         let s = &self.settings;
         let cull = crate::culling::CullFrame::new(s, &shadow_plan, casters);
@@ -2365,6 +2394,7 @@ impl Engine {
             entities: entities.ents,
             entity_bounds: entities.bounds,
             entity_stats: entities.stats,
+            movers: self.movers.finish(),
             particles,
             lights,
             lights_clustered: self.settings.clustered_lights,
@@ -4001,7 +4031,7 @@ impl Engine {
         let n = d.normal_dir(dir, st, 1.0);
         let slope = 1.0 - n.dot(up);
         let wp = WPos::from_d(dir * d.radius);
-        let forest = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) { 0.0 } else { 1.0 };
+        let forest = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) || procgen::glade(wp, st).is_some_and(|t| t < 1.0) { 0.0 } else { 1.0 };
         let biome = if d.has_water && h < wl { "water" } else { d.biome_name(wp, up, h, slope) };
         (biome, n.dot(up).clamp(-1.0, 1.0).acos().to_degrees() as f64, forest as f64)
     }
@@ -4015,7 +4045,7 @@ impl Engine {
         let n = d.normal_dir(dir, st, 1.0);
         let slope = 1.0 - n.dot(up);
         let wp = WPos::from_d(dir * d.radius);
-        let dens = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) { 0.0 } else { 1.0 };
+        let dens = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) || procgen::glade(wp, st).is_some_and(|t| t < 1.0) { 0.0 } else { 1.0 };
         let l = self.sites[b].to_local(dir * d.radius);
         let (lat, lon) = universe::latlon_from_dir(dir);
         // (on a volcano: which, how far out on it, and its summit; see procgen::Volcano)
@@ -4260,7 +4290,8 @@ impl Engine {
                     "flatten" => 0.0,
                     "raise" => 1.0,
                     "clear" => 2.0,
-                    k => return Err(format!("unknown kind {k} (flatten|raise|clear)")),
+                    "glade" => procgen::GLADE,
+                    k => return Err(format!("unknown kind {k} (flatten|raise|clear|glade)")),
                 };
                 let b = self.api_body(p)?;
                 let (x, z) = if let (Some(lat), Some(lon)) = (num("lat"), num("lon")) {
@@ -4528,6 +4559,9 @@ impl Engine {
                     if k != "preset" && k != "physics" && k != "weather" {
                         next.set_checked(k, v.clone())?;
                     }
+                }
+                if let Some(on) = p.get("city_life") {
+                    self.city_life.off = *on == json!(false) || *on == json!(0);
                 }
                 self.settings = next;
                 self.apply_settings_change(&old);
@@ -4943,6 +4977,7 @@ pub struct FrameOwned {
     pub entities: Vec<EntityDraw>,
     pub entity_bounds: Vec<crate::ent_draw::EntBound>,
     pub entity_stats: crate::ent_draw::SelectStats,
+    pub movers: Vec<crate::movers::Mover>,
     pub particles: Vec<renderer::ParticleGpu>,
     pub lights: Vec<renderer::LightGpu>,
     pub lights_clustered: bool,
@@ -4980,6 +5015,7 @@ impl FrameOwned {
             entities: &self.entities,
             entity_bounds: &self.entity_bounds,
             entity_stats: self.entity_stats,
+            movers: &self.movers,
             particles: &self.particles,
             lights: &self.lights,
             lights_clustered: self.lights_clustered,

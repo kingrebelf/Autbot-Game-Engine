@@ -975,7 +975,7 @@ pub fn push(e: &mut Engine, key: u32, imp: Impulse) -> bool {
 
 fn entity_body(e: &Engine, id: u32) -> Option<usize> {
     let c = e.scripts.ctx.borrow();
-    let x = c.entities.iter().find(|x| x.id == id)?;
+    let x = c.entity(id)?;
     Some(e.body_index(&x.body).unwrap_or(e.cosmos.home))
 }
 
@@ -1112,7 +1112,7 @@ pub fn apply_entity(e: &mut Engine, id: u32, model: &crate::anim::Model, pose: &
     }
     let (ent, key) = {
         let c = e.scripts.ctx.borrow();
-        let Some(x) = c.entities.iter().find(|x| x.id == id) else { return };
+        let Some(x) = c.entity(id) else { return };
         (x.clone(), x.mesh.clone())
     };
     let overrides = ent.data.get("humanoid_map").filter(|v| v.is_object()).cloned();
@@ -1332,7 +1332,7 @@ fn key_of(e: &Engine, p: &Value) -> Result<u32, String> {
         Some(v) => {
             let id = v.as_u64().ok_or("id must be an entity id or \"player\"")? as u32;
             let c = e.scripts.ctx.borrow();
-            let x = c.entities.iter().find(|x| x.id == id).ok_or(format!("no entity {id}"))?;
+            let x = c.entity(id).ok_or(format!("no entity {id}"))?;
             if Some(id) == e.character.body_entity {
                 return Ok(id);
             }
@@ -1352,7 +1352,7 @@ fn check_humanoid(e: &mut Engine, key: u32) -> Result<(), String> {
     }
     let (mesh, data) = {
         let c = e.scripts.ctx.borrow();
-        let x = c.entities.iter().find(|x| x.id == key).ok_or(format!("no entity {key}"))?;
+        let x = c.entity(key).ok_or(format!("no entity {key}"))?;
         (x.mesh.clone(), x.data.get("humanoid_map").filter(|v| v.is_object()).cloned())
     };
     let model = e.anims.model(&mesh).map_err(|err| format!("entity {key}: {err}"))?;
