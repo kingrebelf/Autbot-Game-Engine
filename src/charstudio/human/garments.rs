@@ -655,10 +655,6 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         };
         match k {
             "hardhat" => packed(ward, &mut pieces, &mut covers, "hardhat", "hat", solid("hardhat", 0.35), Look { tint: g.color, ..Default::default() }, 0.12, None),
-            "police_cap" => {
-                packed(ward, &mut pieces, &mut covers, "police_cap", "hat", cloth("hat"), Look { tint: g.color, ..Default::default() }, 0.08, Some(Stuff::new("twill", "plain", [0.0; 3], [0.30, 0.30])));
-                packed(ward, &mut pieces, &mut covers, "police_peak", "hat_peak", solid("peak", 0.18), Look { tint: [0.012, 0.012, 0.014], ..Default::default() }, 0.0, None);
-            }
             "fedora" => {
                 let tex = pack().asset(k).tex.clone();
                 packed(ward, &mut pieces, &mut covers, k, "hat", cloth("hat"), dyed(&tex, g), 0.08, Some(Stuff::new("wool", "plain", [0.0; 3], [0.29, 0.29])));
