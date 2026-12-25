@@ -326,10 +326,12 @@ stuck.
 
 ## Built-in cars
 
-No mod is needed: `vehicle_spawn {model: "procedural", config: "sedan" | "hatch" | "van" | "bus"}` builds a car from a few
+No mod is needed: `vehicle_spawn {model: "procedural", config: "sedan" | "estate" | "hatch" | "suv" | "pickup" | "classic" | "vintage" | "delivery" | "van" | "bus" | "omnibus"}` builds a car from a few
 numbers (`src/vehicle/procedural.rs`). The same cars are the traffic.
 
-![A built-in sedan that ran into a parked hatchback, and one that drove into a concrete wall at 55 km/h](images/vehicles/builtin_crash.jpg)
+![SUV, estate, pickup, van, town bus, a saloon of the 1950s and one of 1930](images/vehicles/kinds.jpg)
+
+![A built-in sedan after a wall: folded bonnet, cracked paint down to the steel, burst side windows](images/vehicles/builtin_crash.jpg)
 
 **They are soft bodies like the mods** (`procedural/frame.rs`, about 360 nodes and 2,200 beams; the small bus has some 390):
 
@@ -341,7 +343,7 @@ numbers (`src/vehicle/procedural.rs`). The same cars are the traffic.
   tyres, ABS, traction and stability control (theirs, whatever the settings say) and rear-wheel drive with five gears. The sedan does 0 to 100 km/h in about 12 s.
 
 **What you see** is modelled round that frame: coachwork cut from curved surfaces with shut lines, seals and rolled
-edges (`procedural/sheet.rs`, `coach.rs`), a cabin (`fitout.rs`), wheels with tread, lettering and brake discs
+edges (`procedural/sheet.rs`, `coach.rs`; the town bus and that of the 1950s in `citybus.rs`, the car and the delivery van of 1930 in `vintage.rs`), a cabin (`fitout.rs`), wheels with tread, lettering and brake discs
 (`rims.rs`). It has a material of its own (id 68, `car_surface` in `shaders/entity.wgsl`): paint with flakes under a
 clear coat, moulded plastic, rubber, chrome, glass, number plates (each car its own), and road dirt.
 
@@ -459,7 +461,7 @@ tools). The full guide is [VEHICLE_EDITOR.md](VEHICLE_EDITOR.md); in short:
   each vehicle's tuning.
 - Lights work: headlights (L), indicators (, and .), hazards (/), brake and reverse lights; lamp meshes glow and
   headlights and brake lights cast real light (`vehicle_lights`, or the same fields in `vehicle_control`).
-- The steering wheel, rev counter and speedometer props move; `vehicle_state.dashboard` has the gauges and tells.
+- The steering wheel (of the built-in cars too), rev counter and speedometer props move; `vehicle_state.dashboard` has the gauges and tells.
 - `vehicle_seats {id}` gives every seat's hip, head, feet, steering wheel and pedals and every door's hinge and
   handle, with where to stand to get in, in the car frame and the world.
 - Engines are voiced by the audio engine; the tuning's sound curves are stored but not yet used by it.

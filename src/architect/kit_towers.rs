@@ -309,6 +309,18 @@ fn rail_band(k: &mut Kb, p: &[Vec2], d: f32, y: [f32; 2], m: &Mat) {
     }
 }
 
+/// The clear glass under such a rail: one face is seen from both sides.
+fn glass_band(k: &mut Kb, p: &[Vec2], d: f32, y: [f32; 2], m: &Mat) {
+    let b = grown(p, d);
+    for i in 0..p.len() {
+        let j = (i + 1) % p.len();
+        let w = b[i].distance(b[j]);
+        if w > 0.02 {
+            k.quad_uv([up(b[i], y[0]), up(b[j], y[0]), up(b[j], y[1]), up(b[i], y[1])], [[0.0, y[0]], [w, y[0]], [w, y[1]], [0.0, y[1]]], up(out(b[i], b[j]), 0.0), m, [1.0; 4]);
+        }
+    }
+}
+
 /// The roof of a tier: a deck behind a parapet with a coping.
 fn deck(k: &mut Kb, t: &T, p: &[Vec2], y: f32, par: f32, m: &Mat, wall: &Mat) {
     sheet(k, p, y, true, m);
@@ -709,13 +721,14 @@ pub(super) fn tower(k: &mut Kb, c: &Cx, r: &mut R, far: bool) {
             body(k, &mut t, &sk, &[(p.clone(), a), (p.clone(), up_to)], Lay::Round);
             if homes && !far {
                 // round balconies, open in turn
-                let rail = metal([0.55, 0.63, 0.66]);
+                let (rail, pane) = (metal([0.42, 0.44, 0.45]), clear_glass());
                 let deep = 1.3;
                 let few = if t.n > 46 { ellipse(h, 24) } else { p.clone() };
                 for i in 0..((up_to - a) / c.fh) as u32 {
                     let y = t.y(i as f32);
                     ledge(k, &few, [-0.1, deep], [y - 0.1, y + 0.1], &Mat::new(M_CONCRETE, if warm { [0.85, 0.8, 0.7] } else { white }));
-                    rail_band(k, &few, deep - 0.05, [y + 0.1, y + 1.1], &rail);
+                    glass_band(k, &few, deep - 0.05, [y + 0.1, y + 1.06], &pane);
+                    rail_band(k, &few, deep - 0.05, [y + 1.06, y + 1.12], &rail);
                 }
             } else {
                 bands(k, &t, &p, 0..((up_to - a) / c.fh) as u32 + 1, if t.n > 40 { 2 } else { 1 }, 0.3, 0.22, &metal_of);
@@ -1462,7 +1475,7 @@ fn balconies(k: &mut Kb, t: &T, w: [Vec2; 2], floors: u32, seed: u64, m: &Mat) {
     let n = ((l / 7.5).round() as usize).clamp(1, if floors > 28 { 3 } else { 4 });
     let step = l / n as f32;
     let (deep, wide) = (1.35, step * if seed % 3 == 0 { 0.8 } else { 0.55 });
-    let rail = if seed % 2 == 0 { metal([0.55, 0.64, 0.66]) } else { *m };
+    let glazed = seed % 2 == 0;
     for fl in 1..floors {
         let y = t.y(fl as f32);
         let sh = if seed % 5 == 0 && fl % 2 == 0 { step * 0.2 } else { 0.0 };
@@ -1470,15 +1483,27 @@ fn balconies(k: &mut Kb, t: &T, w: [Vec2; 2], floors: u32, seed: u64, m: &Mat) {
             let u = (i as f32 + 0.5) * step + sh;
             let (a, b) = ((u - wide * 0.5).max(0.1), (u + wide * 0.5).min(l - 0.1));
             slab(k, &f, [a, b], [y - 0.1, y + 0.1], [0.0, deep], m);
-            // a rail in one piece: front and ends, seen from both sides
-            let g = f.shift(0.0, deep);
-            panel(k, &g, [a, b], [y + 0.1, y + 1.12], 0.0, &rail);
-            let q = f.shift(0.0, deep - 0.05);
-            k.quad_uv([q.at(a, y + 0.1, 0.0), q.at(b, y + 0.1, 0.0), q.at(b, y + 1.12, 0.0), q.at(a, y + 1.12, 0.0)], [[0.0, 0.0], [b - a, 0.0], [b - a, 1.0], [0.0, 1.0]], -f.n, &rail, [0.8; 4]);
-            for (e, sg) in [(a, -1.0f32), (b, 1.0)] {
-                for (e, sg) in [(e, sg), (e - sg * 0.05, -sg)] {
-                    k.quad_uv([f.at(e, y + 0.1, 0.0), f.at(e, y + 0.1, deep), f.at(e, y + 1.12, deep), f.at(e, y + 1.12, 0.0)], [[0.0, 0.0], [deep, 0.0], [deep, 1.0], [0.0, 1.0]], f.t * sg, &rail, [1.0; 4]);
+            // the front and the ends, seen from both sides: a solid parapet, or clear glass under a steel rail
+            let band = |k: &mut Kb, y: [f32; 2], m: &Mat, both: bool| {
+                let g = f.shift(0.0, deep);
+                panel(k, &g, [a, b], y, 0.0, m);
+                let v = [0.0, y[1] - y[0]];
+                if both {
+                    let q = f.shift(0.0, deep - 0.05);
+                    k.quad_uv([q.at(a, y[0], 0.0), q.at(b, y[0], 0.0), q.at(b, y[1], 0.0), q.at(a, y[1], 0.0)], [[0.0, v[0]], [b - a, v[0]], [b - a, v[1]], [0.0, v[1]]], -f.n, m, [0.8; 4]);
                 }
+                for (e, sg) in [(a, -1.0f32), (b, 1.0)] {
+                    for (e, sg) in [(e, sg), (e - sg * 0.05, -sg)].into_iter().take(if both { 2 } else { 1 }) {
+                        k.quad_uv([f.at(e, y[0], 0.0), f.at(e, y[0], deep), f.at(e, y[1], deep), f.at(e, y[1], 0.0)], [[0.0, v[0]], [deep, v[0]], [deep, v[1]], [0.0, v[1]]], f.t * sg, m, [1.0; 4]);
+                    }
+                }
+            };
+            if glazed {
+                band(k, [y + 0.1, y + 1.07], &clear_glass(), false);
+                // (the inner side of a rail six centimetres high is not missed on a tower)
+                band(k, [y + 1.07, y + 1.13], &metal([0.42, 0.44, 0.45]), floors <= 40);
+            } else {
+                band(k, [y + 0.1, y + 1.12], m, true);
             }
         }
     }

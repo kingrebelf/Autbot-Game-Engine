@@ -35,6 +35,8 @@ pub mod finish {
     pub const RADIATOR: u32 = 22;
     /// paint on plastic: a bumper cracks and tears to its black plastic, not to steel
     pub const BUMPER: u32 = 23;
+    /// what one sees of the gaps between panels from some way off: the paint, darkened
+    pub const SHUT: u32 = 24;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,7 +47,7 @@ pub struct Mat {
     pub layer: u32,
 }
 
-const fn car(c: [f32; 3], f: u32) -> Mat {
+pub const fn car(c: [f32; 3], f: u32) -> Mat {
     Mat { col: [c[0], c[1], c[2], 0.0], id: M_CAR, layer: f }
 }
 
@@ -65,6 +67,7 @@ pub const CAST: Mat = car([0.2, 0.2, 0.21], finish::DISC);
 pub const DISC: Mat = car([0.34, 0.33, 0.32], finish::DISC);
 pub const UNDER: Mat = car([0.014, 0.014, 0.014], finish::UNDER);
 pub const GAP: Mat = car([0.004, 0.004, 0.004], finish::GAP);
+pub const SHUT: Mat = Mat { layer: finish::SHUT, ..PAINT };
 pub const REFLECTOR: Mat = car([0.75, 0.76, 0.78], finish::REFLECTOR);
 pub const BOWL: Mat = car([0.03, 0.031, 0.034], finish::GLOSS);
 pub const PLATE: Mat = car([0.72, 0.72, 0.69], finish::PLATE);
@@ -107,6 +110,8 @@ pub struct Piece {
     pub idx: Vec<u32>,
     /// vertices that look different once a deform group has fired
     pub breaks: Vec<(String, std::ops::Range<usize>)>,
+    /// a steering wheel: its middle, and its axis towards the driver
+    pub turns: Option<(DVec3, DVec3)>,
 }
 
 impl Piece {
@@ -233,6 +238,7 @@ impl Piece {
             mat: self.mat.iter().map(|m| mat(*m)).collect(),
             idx: self.idx.chunks_exact(3).flat_map(|t| [t[0], t[2], t[1]]).collect(),
             breaks: self.breaks.clone(),
+            turns: self.turns.map(|(p, a)| (flip(&p), flip(&a))),
         }
     }
     pub fn add(&mut self, o: &Piece) {

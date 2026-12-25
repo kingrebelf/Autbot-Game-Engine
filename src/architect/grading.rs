@@ -262,6 +262,30 @@ fn end_hit(l: &Line, i: usize, a: Vec2, b: Vec2, width: f32) -> Option<(f32, f32
     None
 }
 
+/// Bring the start of a road to the level `y` of what it leaves from. Where the land lies lower or higher it climbs or
+/// falls to its own line as steeply as such a road may, on a bank or in a cutting.
+pub(super) fn start_level(r: &mut Road, y: f32) {
+    let s = stations(&r.xz());
+    let Some(first) = r.points.first().map(|p| p[1]) else { return };
+    if (y - first).abs() < 0.02 {
+        return;
+    }
+    let grade = (r.max_grade_pct * 0.0085).clamp(0.03, 0.1);
+    let was: Vec<f32> = r.points.iter().map(|p| p[1]).collect();
+    let line: Vec<f32> = was.iter().zip(&s).map(|(&h, &d)| h.clamp(y - grade * d, y + grade * d)).collect();
+    // take the edge off where the two lines meet
+    let len = s[s.len() - 1];
+    for (i, p) in r.points.iter_mut().enumerate() {
+        let reach = 24.0f32.min(s[i]).min(len - s[i]);
+        let (lo, hi) = (s.partition_point(|&d| d < s[i] - reach - 0.01), s.partition_point(|&d| d <= s[i] + reach + 0.01));
+        // (only by what the ramp changes: the rest of the road is smooth as it is)
+        let off = |j: usize| line[j] - was[j];
+        let mean = (lo..hi).map(off).sum::<f32>() / (hi - lo).max(1) as f32;
+        p[1] = was[i] + mean;
+    }
+    r.measure(false).expect("a ramp permits additional earthwork");
+}
+
 /// Open the kerbs where roads of finished plans meet each other. The plans keep their heights, but for the last metres
 /// of a road that ends on another plan's. `plan` says whose road each is; true for the roads that have changed.
 pub(super) fn seams(roads: &mut [&mut Road], plan: &[usize]) -> Vec<bool> {
