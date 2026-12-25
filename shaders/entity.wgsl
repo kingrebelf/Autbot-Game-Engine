@@ -3088,41 +3088,61 @@ fn wall_runs(rel: vec3f, n: vec3f, fwm: f32) -> f32 {
 // Finishes of material 68 (src/vehicle/procedural/piece.rs `finish`): the layer byte.
 const M_CAR: u32 = 68u;
 
-// Digits and letters for number plates, 5 x 7 dots each (rows from the top, 5 bits a row).
-const CAR_FONT: array<vec2u, 31> = array<vec2u, 31>(
-    vec2u(0xa33ae62eu, 0x3u), vec2u(0x884210c4u, 0x3u), vec2u(0xc226422eu, 0x7u), vec2u(0xa306422eu, 0x3u), vec2u(0x11f4a988u, 0x2u), vec2u(0xa3083c3fu, 0x3u),
-    vec2u(0xa317842eu, 0x3u), vec2u(0x8422221fu, 0x0u), vec2u(0xa317462eu, 0x3u), vec2u(0xa10f462eu, 0x3u), vec2u(0x631fc62eu, 0x4u), vec2u(0xe317c62fu, 0x3u),
-    vec2u(0xa210862eu, 0x3u), vec2u(0xe318c62fu, 0x3u), vec2u(0xc217843fu, 0x7u), vec2u(0x4217843fu, 0x0u), vec2u(0xa31e862eu, 0x3u), vec2u(0x631fc631u, 0x4u),
-    vec2u(0x9284211cu, 0x1u), vec2u(0x52519531u, 0x4u), vec2u(0xc2108421u, 0x7u), vec2u(0x631ad771u, 0x4u), vec2u(0x631cd671u, 0x4u), vec2u(0x4217c62fu, 0x0u),
-    vec2u(0x5257c62fu, 0x4u), vec2u(0xe107043eu, 0x3u), vec2u(0x842109fu, 0x1u), vec2u(0x1518c631u, 0x1u), vec2u(0x62a22a31u, 0x4u), vec2u(0x8422a31u, 0x1u),
-    vec2u(0xc222221fu, 0x7u),
+// Digits and letters for number plates, as the stamps of the plate makers draw them: up to six strokes a sign on a
+// grid 22 wide and 44 high (from the top). A stroke is a line (6 bits each: ax, ay, bx, by) or, with a kind in the
+// top byte, a part of a circle (centre x, y, radius): 1 upper half, 2 lower, 3 right, 4 left, 5 whole, quarters
+// 6 upper right, 7 lower right, 8 lower left. 0: no more strokes.
+const CAR_FONT: array<u32, 186> = array<u32, 186>(
+    0x100b2cbu, 0x200b84bu, 0x8402c0u, 0x8562d6u, 0x0u, 0x0u, 0xb0c00cu, 0x20400cu, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x100b2cbu, 0x4942d6u, 0xb00494u, 0xb16b00u, 0x0u, 0x0u, 0x300b2cbu, 0x300b84bu, 0xb002u, 0x58b587u, 0xb0bb01u, 0x0u,
+    0x80000eu, 0x816800u, 0xb10510u, 0x0u, 0x0u, 0x0u, 0x3014u, 0x4c1003u, 0x4894c1u, 0x300d7c9u, 0xb09b00u, 0x0u,
+    0x500b84bu, 0xf741u, 0x0u, 0x0u, 0x0u, 0x0u, 0x16000u, 0xb07016u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x500b2cbu, 0x500b84bu, 0x0u, 0x0u, 0x0u, 0x0u, 0x500b2cbu, 0xb073d5u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0xbb00u, 0xbb16u, 0x792784u, 0x0u, 0x0u, 0x0u, 0xb00000u, 0x300b2cbu, 0x300b84bu, 0xb000u, 0x58b580u, 0xb0bb00u,
+    0x100b2cbu, 0x200b84bu, 0x8402c0u, 0x3162d6u, 0x856816u, 0x0u, 0xb00000u, 0xb000u, 0xb0bb00u, 0x600b2cbu, 0x700b84bu, 0x8562d6u,
+    0xb00000u, 0x15000u, 0x592580u, 0xb15b00u, 0x0u, 0x0u, 0xb00000u, 0x15000u, 0x592580u, 0x0u, 0x0u, 0x0u,
+    0x100b2cbu, 0x200b84bu, 0x8402c0u, 0x856616u, 0x61660du, 0x3162d6u, 0xb00000u, 0xb16016u, 0x596580u, 0x0u, 0x0u, 0x0u,
+    0x200b84bu, 0x856016u, 0x0u, 0x0u, 0x0u, 0x0u, 0xb00000u, 0x6c0015u, 0xb16488u, 0x0u, 0x0u, 0x0u,
+    0xb00000u, 0xb15b00u, 0x0u, 0x0u, 0x0u, 0x0u, 0xb00000u, 0xb16016u, 0x64b000u, 0x64b016u, 0x0u, 0x0u,
+    0xb00000u, 0xb16016u, 0xb16000u, 0x0u, 0x0u, 0x0u, 0xb00000u, 0x300c30au, 0xa000u, 0x60a600u, 0x0u, 0x0u,
+    0xb00000u, 0x300c30au, 0xa000u, 0x60a600u, 0xb1660cu, 0x0u, 0x100b2cbu, 0x800b2cbu, 0x600b84bu, 0x200b84bu, 0x0u, 0x0u,
+    0x16000u, 0xb0b00bu, 0x0u, 0x0u, 0x0u, 0x0u, 0x200b84bu, 0x840000u, 0x856016u, 0x0u, 0x0u, 0x0u,
+    0xb16000u, 0xb00016u, 0x0u, 0x0u, 0x0u, 0x0u, 0x5cb000u, 0x5cb016u, 0xb0b5cbu, 0x0u, 0x0u, 0x0u,
+    0x16000u, 0xb00016u, 0xb16b00u, 0x0u, 0x0u, 0x0u,
 );
 
-// One sign of a plate's font at q (0..1 across, 0..1 down): how much of the dot grid's ink is there, smooth between
-// the dots, so that a threshold gives rounded strokes.
+// One sign of a plate's font at q (0..1 across, 0..1 down): the distance to the edge of its ink, negative inside, in
+// 1/50 of the sign's height.
 fn car_sign(k: u32, q: vec2f) -> f32 {
-    let g = CAR_FONT[min(k, 30u)];
-    let p = q * vec2f(5.0, 7.0) - 0.5;
-    let c = floor(p);
-    let f = p - c;
-    var v = 0.0;
-    for (var j = 0; j < 2; j++) {
-        for (var i = 0; i < 2; i++) {
-            let x = i32(c.x) + i;
-            let y = i32(c.y) + j;
-            if (x < 0 || y < 0 || x > 4 || y > 6) { continue; }
-            let b = u32(y * 5 + x);
-            let bit = select((g.x >> b) & 1u, (g.y >> (b - 32u)) & 1u, b >= 32u);
-            v += f32(bit) * select(1.0 - f.x, f.x, i == 1) * select(1.0 - f.y, f.y, j == 1);
+    let p = q * vec2f(28.6, 50.6) - 3.3;
+    var d = 99.0;
+    for (var j = 0u; j < 6u; j++) {
+        let g = CAR_FONT[min(k, 30u) * 6u + j];
+        if (g == 0u) { break; }
+        let a = vec2f(f32(g & 63u), f32((g >> 6u) & 63u));
+        let kind = g >> 24u;
+        if (kind == 0u) {
+            let b = vec2f(f32((g >> 12u) & 63u), f32((g >> 18u) & 63u)) - a;
+            d = min(d, length(p - a - b * clamp(dot(p - a, b) / dot(b, b), 0.0, 1.0)));
+            continue;
         }
+        let r = f32((g >> 12u) & 63u);
+        // (each part of a circle by the side of its centre it lies on; past its ends other strokes go on)
+        let c = p - a;
+        let up = kind == 1u || kind == 6u;
+        let down = kind == 2u || kind == 7u || kind == 8u;
+        let right = kind == 3u || kind == 6u || kind == 7u;
+        let left = kind == 4u || kind == 8u;
+        if ((up && c.y > 0.0) || (down && c.y < 0.0) || (right && c.x < 0.0) || (left && c.x > 0.0)) { continue; }
+        d = min(d, abs(length(c) - r));
     }
-    return v;
+    return d - 3.3;
 }
 
 // A number plate, two letters, two digits, three letters, embossed (uv 0..1 across, 0..1 up).
 fn car_plate(uv: vec2f, seed: u32, fw: f32) -> Mt {
     let old = 0.5 + 0.5 * vn(uv * vec2f(14.0, 4.0), seed);
-    var ink = 0.0;
+    var ink = 99.0;
     let x = (uv.x - 0.08) / 0.84 * 7.6;
     // (a gap after the fourth sign)
     let k = select(floor(x), floor(x - 0.6), x > 4.0);
@@ -3133,11 +3153,11 @@ fn car_plate(uv: vec2f, seed: u32, fw: f32) -> Mt {
         let digit = k == 2.0 || k == 3.0;
         ink = car_sign(select(10u + r % 21u, r % 10u, digit), q);
     }
-    let w = clamp(fw * 14.0, 0.06, 0.5);
+    let w = clamp(fw * 55.0, 0.35, 8.0);
     let far = smoothstep(0.1, 0.35, fw);
-    let on = mix(smoothstep(0.46 - w, 0.46 + w, ink), 0.35 * step(0.17, uv.y) * step(uv.y, 0.83), far);
+    let on = mix(1.0 - smoothstep(-w, w, ink), 0.35 * step(0.17, uv.y) * step(uv.y, 0.83), far);
     let rim = max(abs(uv.x - 0.5) * 2.0 - 0.975, abs(uv.y - 0.5) * 2.0 - 0.9);
-    var m = mt(mix(vec3f(0.70, 0.70, 0.66) * (0.8 + 0.2 * old), vec3f(0.012, 0.013, 0.02), max(on, step(0.0, rim) * (1.0 - far))), ink * 0.0008, 0.32);
+    var m = mt(mix(vec3f(0.70, 0.70, 0.66) * (0.8 + 0.2 * old), vec3f(0.012, 0.013, 0.02), max(on, step(0.0, rim) * (1.0 - far))), (1.0 - smoothstep(-1.6, 0.8, ink)) * 0.0008, 0.32);
     m.f0 = 0.045;
     return m;
 }
@@ -3221,7 +3241,7 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             let a = fract(uv.x * 3.0) * 26.0;
             let k = floor(a);
             if (k < 9.0 && r > 0.40 && r < 0.64) {
-                word = smoothstep(0.35, 0.6, car_sign(10u + hash2(i32(k), 7, 912u) % 20u, vec2f((fract(a) - 0.1) / 0.8, (0.64 - r) / 0.24)));
+                word = 1.0 - smoothstep(-1.6, 0.4, car_sign(10u + hash2(i32(k), 7, 912u) % 20u, vec2f((fract(a) - 0.1) / 0.8, (0.64 - r) / 0.24)));
             }
             let relief = near * (ribs * 0.4 + rings + word * 1.1);
             m.h = relief * 0.0007;
@@ -3816,8 +3836,8 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     var add = vec3f(0.0);
     if (mid == 60u && (layer | 1u) == (CAR_SHADE | 1u)) { discard; }
     if (mid == 60u) {
-        // car glass: laminated or toughened, 4-5 mm, faintly green
-        tint = vec3f(0.86, 0.92, 0.89);
+        // car glass: laminated or toughened, 4-5 mm, greenish against the heat: some 77% of the light gets through
+        tint = vec3f(0.71, 0.80, 0.755);
         thick = 0.0045;
         if (layer == 9u) {
             // a laminated windscreen after a knock: it holds, crazed white (src/vehicle/procedural/skin.rs CRAZED)
@@ -3880,6 +3900,8 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     if (alpha > 0.0) {
         front_col += (lit(s, i.rel, i.clip.xy) - front_col + add) * alpha;
     }
+    // (a pane has two faces, and the far one mirrors as well, by what gets there and back)
+    if (mid == 60u || mid == M_GLASS) { front_col *= 1.0 + (1.0 - F) * (1.0 - F) * (1.0 - alpha); }
     let keep = (1.0 - F) * (1.0 - F) * (1.0 - alpha);
     let t = through * keep;
     // (what lies behind already carries the fog in front of the glass; the glass's own light is fogged here, and

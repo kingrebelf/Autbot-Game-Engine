@@ -935,11 +935,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let outside = in_room < 1.0 || G.rt_off.w > 0.5;
     var amb = vec3f(0.0);
     var gi = vec4f(0.0);
+    var ground_irr = vec3f(0.0);
     let sd = sky_day(s.up);
     if (outside) {
     let leaves = canopy_light(sky_vis);
     let around = mix(leaves, vec3f(dot(leaves, vec3f(0.3, 0.6, 0.1))), g_indoors);
-    let ground_irr = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis)
+    ground_irr = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis)
         + sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL * sky_vis;
     amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + around + ground_alb * ground_irr * down) * sd;
@@ -984,9 +985,17 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let r = align_to_y(reflect(-v, n), s.up);
     // (in a room it is the ceiling and walls that shine back, not the clouds: what is left of the sky is what its windows let in)
     var env = vec3f(0.0);
-    if (in_room < 1.0) { env = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors); }
+    var env_coat = vec3f(0.0);
+    if (in_room < 1.0) {
+        let env_sky = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
+        // (below the horizon a smooth surface mirrors the ground, not the sky: the dark line along a car's flank, the
+        // street in a shop window's lower half. What stands along the horizon, houses and trees, is dark as well.
+        // Rough ones keep the estimate they always had.)
+        let env_low = ground_mirror(r, ground_irr) * (1.0 - g_indoors);
+        env = mix(env_sky, env_low, below_horizon(r.y, rough) * (1.0 - smoothstep(0.2, 0.5, rough)));
+        env_coat = mix(env_sky, env_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
+    }
     var refl = env * occ * sky_vis * sd;
-    var env_coat = env * sky_vis * sd;
     if (in_room > 0.0) {
         let rr = reflect(-v, n);
         // (what is matt mirrors the room as one blur, much like the light it gets: no need to look the room up again)
@@ -1049,6 +1058,23 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     return col;
 }
 
+// How much of what a surface of this roughness mirrors in a direction `y` (its height over the horizon, -1..1) lies
+// below the skyline: far houses, trees and hills stand some 3 degrees over the horizon.
+fn below_horizon(y: f32, rough: f32) -> f32 {
+    let w = 0.02 + rough * 0.5;
+    return 1.0 - smoothstep(0.045 - w, 0.045 + w, y);
+}
+
+// What lies below the skyline, seen in a mirror: the lit ground (grey as a street is, a little brown), darker and
+// greener towards the horizon, where walls and trees turn their shaded sides to the eye. `irr`: the light on level
+// ground.
+fn ground_mirror(r: vec3f, irr: vec3f) -> vec3f {
+    let far = smoothstep(-0.22, 0.0, r.y);
+    let alb = mix(vec3f(0.165, 0.158, 0.145), vec3f(0.062, 0.066, 0.056), far);
+    // (`ground_irr` holds the light as `amb` counts it: irradiance over pi, so times the colour is what one sees)
+    return alb * irr;
+}
+
 // The clear coat (KHR_materials_clearcoat: car paint, varnish) and the sheen (KHR_materials_sheen: velvet, cloth)
 // over a surface: the coat a second, smooth GGX lobe with its own reflection of the sky; the sheen Estevez and
 // Kulla's "Charlie" lobe with Neubelt's visibility, which lights the rim of cloth. `sun_in` is the sun reaching
@@ -1060,10 +1086,12 @@ fn lit_layers(coat: f32, coat_rough: f32, sheen: vec3f, sheen_rough: f32, n: vec
     let noh = max(dot(n, h), 0.0);
     if (coat > 0.0) {
         let rc = clamp(coat_rough, 0.03, 1.0);
-        let a = max(rc * rc, 0.0009);
+        // (the sun is a disc half a degree wide: a coat smoother than that shows the disc, not a point too small for
+        // any pixel)
+        let a = max(rc * rc, 0.0055);
         if (ndl > 0.0) {
             let spec = d_ggx(noh, a) * v_smith(nov, ndl, a) * fresnel(0.04, max(dot(v, h), 0.0));
-            col += sun_in * PI * min(spec, 16.0) * ndl * coat;
+            col += sun_in * PI * min(spec, 60.0) * ndl * coat;
         }
         col += env * occ * env_brdf(0.04, rc, nov) * coat;
     }
