@@ -1315,3 +1315,87 @@ fn afro(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, short: 
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{generate, profile, Character};
+    use super::*;
+    use serde_json::json;
+
+    const STYLES: [&str; 9] = ["buzz", "short", "bob", "long", "ponytail", "fade", "curly", "afro", "bun"];
+
+    fn person(style: &str, sex: u32, age: u32, seed: u32, detail: &str) -> Character {
+        let v = json!({"seed": seed, "sex": sex, "age": age, "hair": {"style": style, "color": "brown"}, "detail": detail, "clothing": ["tshirt", "jeans", "shoes"]});
+        generate(&profile::resolve(&v).unwrap())
+    }
+    fn hair_of(c: &Character) -> &Piece {
+        c.pieces.iter().find(|p| p.mat == Mat::HairCards).expect("hair")
+    }
+
+    #[test]
+    fn hair_grows_on_the_scalp_only() {
+        let at = |x: f32, y: f32, z: f32| scalp(Vec3::new(x, y, z), 0.0, [0.5, 0.0, 0.5]);
+        assert!(at(0.0, 8.49, 0.2) > 0.99, "the crown");
+        assert!(at(0.3, 7.6, -0.4) > 0.99, "the back of the head");
+        assert!(at(0.0, 7.6, 1.35) < 0.01 && at(0.3, 7.7, 1.2) < 0.01, "the forehead");
+        assert!(at(0.0, 6.4, -0.2) < 0.01, "the neck");
+        assert!(at(0.8, 7.2, 0.5) < 0.01, "the ears");
+        // it recedes at the temples before the middle
+        let r = |x: f32, back: f32| scalp(Vec3::new(x, 8.12, 0.95), back, [0.5, 0.0, 0.5]);
+        assert!(r(0.36, 0.0) > 0.9 && r(0.36, 0.8) < 0.1);
+    }
+
+    #[test]
+    fn hair_lies_outside_the_head_and_off_the_eyes() {
+        for (i, style) in STYLES.iter().enumerate() {
+            for (sex, age) in [(0, 30), (1, 40), (0, 8)] {
+                let c = person(style, sex, age, 100 + i as u32, "crowd");
+                let p = hair_of(&c);
+                assert!(p.pos.iter().chain(&p.nrm).all(|v| v.is_finite()), "{style}");
+                let skin = c.pieces.iter().find(|p| p.mat == Mat::Skin).unwrap();
+                // against the skin's own nearest vertex: a lock may touch the scalp, not go into it
+                let mut deep = 0;
+                for v in p.pos.iter().step_by(7) {
+                    let k = (0..skin.pos.len()).min_by(|&a, &b| (skin.pos[a] - *v).length_squared().total_cmp(&(skin.pos[b] - *v).length_squared())).unwrap();
+                    if (*v - skin.pos[k]).dot(skin.nrm[k]) < -0.004 {
+                        deep += 1;
+                    }
+                }
+                assert!(deep * 7 * 100 < p.pos.len() * 2, "{style} {sex} {age}: {} of {} places in the head", deep * 7, p.pos.len());
+                let e = c.body.marks.eyes[0];
+                let over = p.pos.iter().filter(|v| (v.x.abs() - e.x.abs()).abs() < 0.012 && (v.y - e.y).abs() < 0.007 && v.z > e.z).count();
+                assert!(over < 12, "{style} {sex} {age}: {over} places before the eyes");
+            }
+        }
+    }
+
+    #[test]
+    fn a_head_of_hair_keeps_to_its_budget() {
+        for style in STYLES {
+            let n = |d: &str| hair_of(&person(style, 0, 30, 7, d)).pos.len();
+            let (crowd, std, hero) = (n("crowd"), n("standard"), n("hero"));
+            eprintln!("{style}: {crowd} / {std} / {hero} vertices");
+            assert!(crowd < 5_500 && std < 27_000 && hero < 60_000, "{style}: {crowd} / {std} / {hero}");
+        }
+    }
+
+    #[test]
+    fn the_same_seed_gives_the_same_hair_and_another_one_other_hair() {
+        let (a, b, c) = (person("bob", 0, 30, 7, "crowd"), person("bob", 0, 30, 7, "crowd"), person("bob", 0, 30, 8, "crowd"));
+        assert_eq!(hair_of(&a).pos, hair_of(&b).pos);
+        assert_ne!(hair_of(&a).pos.len(), hair_of(&c).pos.len());
+    }
+
+    #[test]
+    fn grey_hair_is_dark_hair_with_white_ones_in_it() {
+        let (c, none) = pigment([0.09, 0.045, 0.02], 30.0);
+        assert_eq!((c, none), ([0.09, 0.045, 0.02], 0.0));
+        let (dark, half) = pigment([0.30, 0.29, 0.28], 60.0);
+        assert!(dark[0] < 0.12 && half > 0.4 && half < 0.75, "{dark:?} {half}");
+        // black hair is not grey hair, whatever the age
+        assert!(pigment([0.012, 0.011, 0.010], 70.0).1 < 0.05);
+        // what a ribbon says comes back out of its uv
+        let t = tag(0.5, 1.0, 0.99);
+        assert_eq!(((t[0] % 16.0) as i32, (t[0] / 16.0) as i32, t[1] as i32), (8, 3, 15));
+    }
+}
