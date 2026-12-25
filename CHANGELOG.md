@@ -21,6 +21,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The small bus stands on tyres made for its weight: with a car's they burst by themselves and it sat 7 cm too low.
 - Under every car lies the dark that is there in reality, in the shade too.
 - All cars of a kind share their meshes, in four levels of detail; only a bent car has a mesh of its own.
+  They are made in the background as soon as the first car is in view, and a screenshot waits for them.
 - 12 kinds of aircraft and 18 kinds of ships are modelled again, from the canoe and the cog to the container ship and the
   airliner; so are carts, wagons, lorries, trailers, fuel tankers, fire engines, ambulances, railway wagons and airport
   vehicles of every period.

@@ -71,6 +71,21 @@ fn name(who: usize) -> String {
     format!("car:driver:{who}")
 }
 
+/// Make everyone here and now, on every core (for a picture).
+pub fn finish(r: &mut Renderer) {
+    use rayon::prelude::*;
+    let missing: Vec<usize> = (0..PEOPLE).filter(|&i| !r.ent_meshes.contains_key(&name(i))).collect();
+    let made: Vec<_> = missing.into_par_iter().map(|i| (i, sitting(i))).collect();
+    for (i, m) in made {
+        // (one that cannot be made is not tried again)
+        seats().lock().unwrap_or_else(|p| p.into_inner())[i] = Seat::Done;
+        match m {
+            Ok(m) => _ = r.add_entity_mesh(&name(i), &m),
+            Err(e) => log::warn!("a driver could not be made: {e}"),
+        }
+    }
+}
+
 impl People {
     pub fn now(r: &mut Renderer) -> People {
         let mut have: Vec<MeshRange> = (0..PEOPLE).filter_map(|i| r.ent_meshes.get(&name(i)).copied()).collect();
