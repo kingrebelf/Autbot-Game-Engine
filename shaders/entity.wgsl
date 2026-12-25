@@ -1384,10 +1384,10 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     if (far < 1.0) {
         let t = ground_grain(S_ASPHALT, uv_in);
         // tar hides them on a new road, years of tyres and frost bring them out
-        let bare = (0.45 + 0.65 * age) * (1.0 - far);
+        let bare = (0.45 + 0.65 * age) * (1.0 - far) * mix(1.15, 0.6, track);
         b *= mix(vec3f(1.0), t.c, bare);
         rough += (t.rough - 0.85) * 0.7 * bare;
-        slope = t.g * (0.55 + 0.45 * age) * (1.0 - 0.45 * track) * (1.0 - far);
+        slope = t.g * (0.55 + 0.45 * age) * mix(1.2, 0.4, track) * (1.0 - far);
         ao = mix(1.0, t.ao, bare);
         g_grain = (t.h - 0.55) * 0.004 * near;
     }
@@ -1396,8 +1396,8 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     let streak = vn(uv * vec2f(0.24, 2.1), 208u) * (1.0 - smoothstep(0.14, 0.55, fw));
     let drip = wear.z * smoothstep(-0.24, 0.72, streak + stain * 0.35);
     let polish = track * (0.55 + 0.43 * age + 0.19 * streak);
-    b *= 1.0 - 0.17 * polish - 0.26 * drip;
-    rough -= 0.12 * polish + 0.1 * drip;
+    b *= 1.0 - 0.25 * polish - 0.36 * drip;
+    rough -= 0.15 * polish + 0.1 * drip;
     // where they stop, oil in round drips; on open ground here and there
     if (fw < 0.05) {
         let o = road_cells(uv * 1.7, 209u);
@@ -2006,10 +2006,10 @@ fn cobbles(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     let moss = smoothstep(0.25, 0.75, vn(wq * 0.8, 260u) + 0.5 * vn(uv * 5.3, 263u) + 0.40 - 1.1 * used);
     // (sand, grit and dust trodden in up to the shoulders of the stones, not a black gap)
     let grit = 1.0 + 0.5 * n + 0.35 * fbm_aa(uv * 60.0, 2u, 271u, 60.0, fw);
-    let earth = mix(vec3f(0.125, 0.106, 0.083) * grit, vec3f(0.050, 0.060, 0.026), moss);
+    let earth = mix(vec3f(0.086, 0.073, 0.057) * grit, vec3f(0.050, 0.060, 0.026), moss);
     let fill = clamp(1.0 - stone + 0.55 * moss * (1.0 - dome) + 0.35 * smoothstep(0.35, 0.8, -sag) * (1.0 - dome), 0.0, 1.0);
     var o = mt(mix(b, earth, fill), max(dome * 0.012, 0.0062 + 0.0012 * n) + (r - 0.5) * 0.004 * many * stone + sag * 0.012 + n * 0.0012, mix(0.93, 0.66 - 0.16 * top, 1.0 - fill));
-    o.ao = mix(0.72, 1.0, mix(0.7, smoothstep(0.0, 0.6, dome), many));
+    o.ao = mix(0.58, 1.0, mix(0.7, smoothstep(0.0, 0.6, dome), many));
     street_litter(&o, uv, 0.05 * max(0.4 + 1.1 * vn(wq * 0.17, 310u), 0.0), fw);
     return o;
 }
