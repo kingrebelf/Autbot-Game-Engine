@@ -4,6 +4,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Woods with a floor, and animals that have lived
+- Woods have an understorey: seedlings, bushes and thickets between the trunks and trees as far as one sees. Seasonal
+  dry forest used to be a field with a few trees on it.
+- Fallen leaves are photographed oak, beech, maple and birch leaves, curled and browned, instead of drawn plates.
+- Herbs grow as rosettes of folded leaves in a true green, grass tufts open from one narrow foot, and where grass is thin
+  it stands in small tufts instead of combs.
+- Coats of large animals are worn and greyed in patches, legs are dusty, muscles catch the light. A bison's cape
+  hangs in locks. Butterflies have their true size.
+- Woods seen from the air are heaps of boughs with dark clefts between them. Far crowns used to be smooth pads.
+- `census` also says where the nearest animal of each kind stands.
+
 ### Crowds and traffic cost less
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
   more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is

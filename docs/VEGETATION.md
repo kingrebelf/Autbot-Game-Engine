@@ -67,6 +67,8 @@ There are no plant models. At start-up the engine builds everything from its rul
 - Close by, the leaf pictures hold the distance to the leaf's rim, which gives a sharp outline at any size. Once a pixel
   is wider than a few of their texels, the smaller pictures hold the share that leaves cover instead (`COVER_MIP`), and
   that share of the pixels is drawn. So a spray stays a lace of single leaves and never closes up into a plate.
+- On an impostor the boughs are drawn again as cells in the space of the crown (`imp_boughs` in `shaders/veg.wgsl`): each a
+  dome with a dark cleft round it, fading out as it shrinks to a pixel. The baked pictures alone run together into a pad.
 - Further off every leaf-sized piece of a spray still has a lean and a tone of its own, sprays seen edge-on are left out,
   and the greens drift over a crown from yellowish to bluish.
 
@@ -94,7 +96,7 @@ Bushes stand in clumps, since shrubs spread from the root, and are thickest alon
 the canopy seedlings, bushes, herbs and tall grass crowd in. Seedlings come up within a few metres of the trees that
 shed the seed, and neither they nor bushes grow through a trunk. Conifer woods of the north and the mountains
 have a knee-high carpet of bilberry. Around these the finest layer (0.5 m cells) lays leaf litter, cones, twigs,
-moss, pebbles and turf.
+moss, pebbles and turf. The litter's leaves are the photographed ones, each bent on a small grid and browned as they dry.
 
 `query_terrain` reports a biome label per point: `water`, `alpine` (above the snow line), `conifer forest` or
 `broadleaf forest` (density above 0.4), `meadow`, and on bodies without vegetation `rock` or `barren`.

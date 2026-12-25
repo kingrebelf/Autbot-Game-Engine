@@ -149,7 +149,7 @@ Three older names still work: `describe` (for `describe_engine`), `teleport` (`s
 | [`query_terrain`](tools-reference.md#query_terrain) | Height, slope, forest density and biome at one point {x,z} or many {points: [[x,z],...]}. |
 | [`raycast`](tools-reference.md#raycast) | Cast a ray and report the first thing it hits: terrain, water or an entity. Default: from the camera, in the view direction. |
 | [`find_sites`](tools-reference.md#find_sites) | Find building sites: flat, dry ground near a point, sorted flattest first. |
-| [`census`](tools-reference.md#census) | Count streamed vegetation by species around x,z within radius. Only tiles that are loaded are counted. |
+| [`census`](tools-reference.md#census) | Count streamed vegetation and animals by species around x,z within radius, and say where the nearest animal of each kind stands. Only tiles that are loaded are counted. |
 
 ### Terrain
 
