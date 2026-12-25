@@ -595,14 +595,15 @@ fn obstacles(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSeg], v0
             continue;
         }
         let Some((s_ahead, lat, lane_w, along)) = project_ahead(net, path, ob.pos, c) else { continue };
-        let reach = (lane_w + c.width) * 0.5 + ob.half_width;
+        let (deep, wide) = ob.extent(along);
+        let reach = (lane_w + c.width) * 0.5 + wide;
         if lat.abs() > reach {
             continue;
         }
         let v_ob = ob.vel.dot(along);
-        let gap = s_ahead - c.len * 0.5 - ob.half_len;
+        let gap = s_ahead - c.len * 0.5 - deep;
         // room to pass inside the lane?
-        let need = c.width * 0.5 + ob.half_width + 0.4 - lat.abs();
+        let need = c.width * 0.5 + wide + 0.4 - lat.abs();
         let room = lane_w * 0.5 - c.width * 0.5 + 0.3;
         if ob.vel.length() < 1.0 && need <= room && need > -0.2 && gap > 2.0 {
             let off = -lat.signum() * need.max(0.0);
@@ -614,7 +615,7 @@ fn obstacles(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSeg], v0
             }
             continue;
         }
-        if lat.abs() > lane_w * 0.5 + ob.half_width + c.width * 0.5 - 0.1 {
+        if lat.abs() > lane_w * 0.5 + wide + c.width * 0.5 - 0.1 {
             continue;
         }
         let al = idm::accel(&c.p.idm, c.v, v0.max(0.1), gap, c.v - v_ob);

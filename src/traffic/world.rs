@@ -248,17 +248,17 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
             };
             m.npc_prev.insert(x.id, (p, now));
             seen.insert(x.id);
-            obs.push(Obstacle { id: x.id, kind: ObstacleKind::Pedestrian, pos: p, vel: if vel.length() < 4.0 { vel } else { Vec2::ZERO }, half_len: 0.3, half_width: 0.3 });
+            obs.push(Obstacle { id: x.id, kind: ObstacleKind::Pedestrian, pos: p, vel: if vel.length() < 4.0 { vel } else { Vec2::ZERO }, half_len: 0.3, half_width: 0.3, heading: Vec2::ZERO });
         }
         m.npc_prev.retain(|k, _| seen.contains(k));
     }
     if player_on_foot(e, m) {
-        obs.push(Obstacle { id: 0, kind: ObstacleKind::Pedestrian, pos: focus, vel: Vec2::ZERO, half_len: 0.3, half_width: 0.35 });
+        obs.push(Obstacle { id: 0, kind: ObstacleKind::Pedestrian, pos: focus, vel: Vec2::ZERO, half_len: 0.3, half_width: 0.35, heading: Vec2::ZERO });
     }
     for v in e.vehicles.list.iter().filter(|v| !m.fleet_of.contains_key(&v.id)) {
         if let Some(p) = fleet::pose(e, v.id) {
             let vel = p.forward * p.speed;
-            obs.push(Obstacle { id: v.id, kind: ObstacleKind::Vehicle, pos: Vec2::new(p.position.x as f32, p.position.z as f32), vel: Vec2::new(vel.x as f32, vel.z as f32), half_len: v.lv.shape.half_len() as f32, half_width: v.lv.shape.half_width() as f32 });
+            obs.push(Obstacle { id: v.id, kind: ObstacleKind::Vehicle, pos: Vec2::new(p.position.x as f32, p.position.z as f32), vel: Vec2::new(vel.x as f32, vel.z as f32), half_len: v.lv.shape.half_len() as f32, half_width: v.lv.shape.half_width() as f32, heading: Vec2::new(p.forward.x as f32, p.forward.z as f32).normalize_or_zero() });
         }
     }
     m.sim.obstacles = obs;
