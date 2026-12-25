@@ -4,6 +4,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Shopping streets draw people
+- Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
+
 ### Skylines by night from far off
 - Towers kilometres away keep lit and dark blocks of rooms. Past 1.5 km their windows ran together into one pale glow,
   so a skyline looked lit by day.
@@ -2714,6 +2717,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   instead of stopping at a line.
 - Aprons lie over the skirt and move with it; long skirts swing with a smooth outline. Hoods and jacket collars are
   round and lie flat.
+
+### Entrance halls behind the glass
+- The ground floor of an office block, tower or hotel shows one long hall instead of a row of bare rooms: a polished
+  floor, columns, a desk before a timber wall, lifts, armchairs and plants, arranged and coloured by house.
+- No strip of soil sticks out like a shelf round the foot of towers any more.
 
 ## 0.1.0
 
