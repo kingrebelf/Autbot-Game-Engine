@@ -5,61 +5,55 @@
 use super::driver;
 use super::*;
 
-/// Paint (linear RGB) and how many cars in a hundred have it: what stands in a car park is white, black, grey and
-/// silver, some blue and red, and little else.
-const PAINTS: [(f32, [f32; 3]); 16] = [
-    (22.0, [0.78, 0.78, 0.76]),
-    (8.0, [0.66, 0.65, 0.61]),
-    (18.0, [0.007, 0.007, 0.008]),
-    (9.0, [0.045, 0.048, 0.053]),
-    (8.0, [0.105, 0.11, 0.118]),
-    (6.0, [0.2, 0.205, 0.21]),
-    (9.0, [0.40, 0.41, 0.42]),
-    (5.0, [0.012, 0.026, 0.085]),
-    (4.0, [0.022, 0.085, 0.27]),
-    (3.0, [0.31, 0.012, 0.01]),
-    (2.0, [0.105, 0.008, 0.012]),
-    (2.0, [0.016, 0.04, 0.028]),
-    (1.5, [0.2, 0.155, 0.105]),
-    (1.0, [0.055, 0.035, 0.025]),
-    (0.8, [0.42, 0.13, 0.012]),
-    (0.7, [0.20, 0.33, 0.36]),
+/// Paints of a street and how many cars in a hundred wear them (linear RGB, deep enough to stay themselves in the
+/// sun): four in five are white, black, grey or silver.
+const PAINTS: [([f32; 3], f32); 12] = [
+    ([0.72, 0.72, 0.70], 29.0),
+    ([0.012, 0.012, 0.014], 21.0),
+    ([0.10, 0.10, 0.11], 13.0),
+    ([0.035, 0.037, 0.042], 8.0),
+    ([0.38, 0.39, 0.41], 11.0),
+    ([0.012, 0.035, 0.13], 6.0),
+    ([0.03, 0.09, 0.24], 3.0),
+    ([0.20, 0.008, 0.008], 4.0),
+    ([0.07, 0.006, 0.010], 1.5),
+    ([0.012, 0.045, 0.025], 1.5),
+    ([0.20, 0.17, 0.12], 1.5),
+    ([0.08, 0.05, 0.03], 0.5),
 ];
-/// Vans: firms buy them white.
-const VAN_PAINTS: [(f32, [f32; 3]); 6] = [(62.0, [0.78, 0.78, 0.76]), (12.0, [0.40, 0.41, 0.42]), (9.0, [0.045, 0.048, 0.053]), (7.0, [0.012, 0.026, 0.085]), (5.0, [0.007, 0.007, 0.008]), (5.0, [0.31, 0.012, 0.01])];
 
 /// What cars were painted in the 1950s and 60s: black, grey, creams and soft greens and blues.
-const OLD_PAINTS: [(f32, [f32; 3]); 11] = [
-    (20.0, [0.008, 0.008, 0.009]),
-    (14.0, [0.62, 0.57, 0.44]),
-    (13.0, [0.24, 0.25, 0.25]),
-    (12.0, [0.70, 0.69, 0.64]),
-    (10.0, [0.17, 0.27, 0.36]),
-    (8.0, [0.27, 0.37, 0.29]),
-    (7.0, [0.012, 0.045, 0.03]),
-    (6.0, [0.014, 0.03, 0.085]),
-    (5.0, [0.13, 0.008, 0.012]),
-    (3.0, [0.36, 0.022, 0.014]),
-    (2.0, [0.33, 0.24, 0.15]),
+const OLD_PAINTS: [([f32; 3], f32); 11] = [
+    ([0.008, 0.008, 0.009], 20.0),
+    ([0.62, 0.57, 0.44], 14.0),
+    ([0.24, 0.25, 0.25], 13.0),
+    ([0.70, 0.69, 0.64], 12.0),
+    ([0.17, 0.27, 0.36], 10.0),
+    ([0.27, 0.37, 0.29], 8.0),
+    ([0.012, 0.045, 0.03], 7.0),
+    ([0.014, 0.03, 0.085], 6.0),
+    ([0.13, 0.008, 0.012], 5.0),
+    ([0.36, 0.022, 0.014], 3.0),
+    ([0.33, 0.24, 0.15], 2.0),
 ];
 /// And about 1930: mostly black, else dark blue, green, maroon, grey and sand.
-const PREWAR_PAINTS: [(f32, [f32; 3]); 7] = [
-    (45.0, [0.007, 0.007, 0.008]),
-    (13.0, [0.012, 0.026, 0.07]),
-    (13.0, [0.016, 0.05, 0.03]),
-    (10.0, [0.085, 0.010, 0.012]),
-    (8.0, [0.13, 0.14, 0.14]),
-    (6.0, [0.30, 0.23, 0.13]),
-    (5.0, [0.10, 0.06, 0.035]),
+const PREWAR_PAINTS: [([f32; 3], f32); 7] = [
+    ([0.007, 0.007, 0.008], 45.0),
+    ([0.012, 0.026, 0.07], 13.0),
+    ([0.016, 0.05, 0.03], 13.0),
+    ([0.085, 0.010, 0.012], 10.0),
+    ([0.13, 0.14, 0.14], 8.0),
+    ([0.30, 0.23, 0.13], 6.0),
+    ([0.10, 0.06, 0.035], 5.0),
 ];
 /// Shops had their vans in colours one knew them by.
-const DELIVERY_PAINTS: [(f32, [f32; 3]); 6] = [
-    (24.0, [0.016, 0.055, 0.030]),
-    (20.0, [0.11, 0.011, 0.012]),
-    (18.0, [0.014, 0.032, 0.095]),
-    (16.0, [0.007, 0.007, 0.008]),
-    (12.0, [0.50, 0.42, 0.27]),
-    (10.0, [0.12, 0.065, 0.030]),
+const DELIVERY_PAINTS: [([f32; 3], f32); 6] = [
+    ([0.016, 0.055, 0.030], 24.0),
+    ([0.11, 0.011, 0.012], 20.0),
+    ([0.014, 0.032, 0.095], 18.0),
+    ([0.007, 0.007, 0.008], 16.0),
+    ([0.50, 0.42, 0.27], 12.0),
+    ([0.12, 0.065, 0.030], 10.0),
 ];
 /// Before the first year a street has only cars of the time before, from the second on none of them: saloons of about
 /// 1930 give way to those of the 50s and 60s, and those to today's.
@@ -80,27 +74,31 @@ fn of_its_time(sim: &TrafficSim, net: &RoadNetwork, l: LaneId, c: &mut Car) {
             _ => BodyKind::Classic,
         };
         (c.len, c.width) = c.body.size();
-        c.paint = paint_of(c.body, paint);
+        c.paint = paint_for(c.body, paint);
     }
 }
 
-/// `r`: 0 to 1.
-fn paint_of(kind: BodyKind, r: f32) -> [f32; 3] {
-    let list: &[(f32, [f32; 3])] = match kind {
-        BodyKind::Van => &VAN_PAINTS,
+/// A paint for `x` in 0..1. Vans are what firms buy: most of them white.
+pub(super) fn paint_for(kind: BodyKind, x: f32) -> [f32; 3] {
+    let list: &[([f32; 3], f32)] = match kind {
         BodyKind::Classic => &OLD_PAINTS,
         BodyKind::Vintage => &PREWAR_PAINTS,
         BodyKind::Delivery => &DELIVERY_PAINTS,
         _ => &PAINTS,
     };
-    let mut left = r * list.iter().map(|p| p.0).sum::<f32>();
-    for (share, c) in list {
+    let x = match kind {
+        BodyKind::Van if x < 0.6 => return PAINTS[0].0,
+        BodyKind::Van => (x - 0.6) / 0.4,
+        _ => x,
+    };
+    let mut left = x * list.iter().map(|p| p.1).sum::<f32>();
+    for &(c, share) in list {
         left -= share;
         if left < 0.0 {
-            return *c;
+            return c;
         }
     }
-    list[0].1
+    list[0].0
 }
 
 /// A new car at a place, without a trip yet.
@@ -123,7 +121,7 @@ pub fn new_car(sim: &mut TrafficSim, seg: Seg, s: f32, personality: Option<Perso
     };
     let (len, width) = kind.size();
     let p = pers.params(r);
-    let paint = paint_of(kind, sim.rand());
+    let paint = paint_for(kind, sim.rand());
     let signals = sim.rand() < p.indicator_use;
     let runs_red = sim.rand() > p.red_compliance;
     Car {

@@ -326,7 +326,9 @@ const S_THATCH: i32 = 11;
 const S_ASPHALT: i32 = 12;
 const S_PAVE: i32 = 13;
 const S_SOIL: i32 = 14;
-const SURF_TILE = array<f32, 15>(0.9, 1.1, 1.7, 1.9, 2.7, 2.6, 1.0, 1.1, 1.3, 7.0, 2.3, 1.4, 1.3, 1.6, 1.5);
+const S_FIELD: i32 = 15;
+const S_TURF: i32 = 16;
+const SURF_TILE = array<f32, 17>(0.9, 1.1, 1.7, 1.9, 2.7, 2.6, 1.0, 1.1, 1.3, 7.0, 2.3, 1.4, 1.3, 1.6, 1.5, 1.9, 1.4);
 
 // Set by shade() before the material switch: the screen derivatives of the uv; the directions to the eye and to the
 // sun in the wall's own frame (x along u, y along v, z out of the wall); how worn the building is, 0..1.
@@ -1435,11 +1437,16 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
                 let reach = clamp(1.4 * old + 1.1 * vn(vec2f(x * 0.09, jl), 226u) - 0.35, 0.0, 1.0);
                 c = max(c, crack_or_seal(jy + 0.22 + 0.5 * crack_wander(x + jl * 53.0, 227u, fw), reach, ((q >> 8u) & 255u) < 130u, fw));
             }
-            let crazing = max(track, select(0.0, 0.6, open)) * smoothstep(0.22, 0.62, stain + 0.4 * drift) * (1.0 - smoothstep(0.018, 0.055, fw));
+            let crazing = max(track, select(0.0, 0.6, open)) * smoothstep(0.06, 0.70, stain + 0.4 * drift) * (1.0 - smoothstep(0.018, 0.055, fw));
             if (crazing > 0.0) {
                 let warp = vec2f(vn(uv * 5.7, 217u), vn(uv * 5.9, 218u)) * 0.45 + vec2f(vn(uv * 23.0, 217u), vn(uv * 21.0, 218u)) * 0.12;
                 let cell = road_cells(uv * 7.7 + warp, 224u);
-                c.x = max(c.x, line_aa(cell.z / 15.4, 0.005 + 0.004 * cell.y, fw) * crazing);
+                // the web grows from its middle: hairs that come and go at its edge, every crack open where it is worst
+                let come = 0.5 + 0.55 * vn(uv * 2.9, 219u);
+                let grown = smoothstep(come - 0.22, come + 0.22, crazing);
+                c.x = max(c.x, line_aa(cell.z / 15.4, (0.005 + 0.004 * cell.y) * (0.35 + 0.65 * grown), fw) * grown);
+                // damp and fine dirt come up through it
+                b *= 1.0 - 0.10 * crazing;
             }
             c *= mid_fade;
             b *= 1.0 - 0.82 * c.x;
@@ -1746,75 +1753,126 @@ fn crop(uv_in: vec2f, fw: f32, layer: u32, info: vec3f) -> Mt {
     return o;
 }
 
+// The soil of a field: the scan at two sizes, so that no tile shows, in the tone the place asks for.
+fn field_soil(uv: vec2f, tone: vec3f, fw: f32) -> Mt {
+    let t = surf(S_FIELD, uv);
+    let u = surf_at(S_FIELD, 7.3, vec2f(uv.y, -uv.x) + 3.1, false);
+    var o = mt(tone * t.c * mix(vec3f(1.0), u.c, 0.6), 0.0, 0.95);
+    o.h = t.h * 0.02;
+    o.g = t.g + u.g * 0.3;
+    o.ao = t.ao;
+    return o;
+}
+
+// `a` with `b` laid over it, `k` of the way
+fn mt_over(a: Mt, b: Mt, k: f32) -> Mt {
+    var o = a;
+    o.alb = mix(a.alb, b.alb, k);
+    o.h = mix(a.h, b.h, k);
+    o.g = mix(a.g, b.g, k);
+    o.rough = mix(a.rough, b.rough, k);
+    o.ao = mix(a.ao, b.ao, k);
+    o.f0 = mix(a.f0, b.f0, k);
+    return o;
+}
+
+// leaves of a crop seen from above: the turf scan in the crop's own green
+fn field_leaf(uv: vec2f, size: f32, tone: vec3f) -> Mt {
+    let t = surf_at(S_TURF, size, uv, false);
+    var o = mt(tone * mix(vec3f(1.0), t.c, 1.2), t.h * 0.03, 0.85);
+    o.g = t.g;
+    o.ao = t.ao;
+    return o;
+}
+
 fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
     let n = fbm_aa(uv * 0.08, 4u, 261u, 0.08, fw);
     let n2 = fbm_aa(uv * 0.9, 3u, 262u, 0.9, fw);
-    let soil = vec3f(0.13, 0.095, 0.065) * (0.8 + 0.35 * n2);
+    // (rows are never ruled: the drill wanders a hand or so over a few metres)
+    let wob = 0.05 * vn(uv * vec2f(0.21, 0.6), 269u) + 0.02 * vn(uv * vec2f(0.9, 2.0), 270u);
+    let y = uv.y + wob;
+    let soil_c = vec3f(0.115, 0.082, 0.056) * (0.85 + 0.25 * n) * (0.9 + 0.2 * n2);
     let detail = 1.0 - smoothstep(0.08, 0.3, fw);
+    let ground = field_soil(uv, soil_c, fw);
     switch layer {
         case 0u, 7u: {
-            // ripe cereal (0) or stubble with windrows (7): golden, rows faint, tramlines every 12 m
-            let stalk = fbm_aa(vec2f(uv.x * 9.0, uv.y * 60.0), 3u, 263u, 60.0, fw);
-            var b = vec3f(0.3, 0.2, 0.065) * (0.8 + 0.25 * n) * (0.9 + 0.2 * stalk);
+            // ripe cereal (0) or stubble with windrows of straw (7): stalks along the rows, tramlines every 12 m
+            let st = surf_at(S_THATCH, 1.1, vec2f(uv.y, uv.x), false);
+            let st2 = surf_at(S_THATCH, 4.7, vec2f(uv.y + 0.6 * n2, uv.x), false);
+            var b = vec3f(0.27, 0.195, 0.085) * (0.85 + 0.25 * n);
+            var cover = 0.92;
             if (layer == 7u) {
-                b = mix(b, vec3f(0.3, 0.25, 0.15), 0.5);
-                let row = smoothstep(0.6, 0.95, abs(fract(uv.y / 6.0) * 2.0 - 1.0));
-                b = mix(b, vec3f(0.24, 0.18, 0.08), row * 0.6);
+                b = vec3f(0.25, 0.205, 0.12) * (0.85 + 0.25 * n);
+                let row = smoothstep(0.55, 0.9, abs(fract(y / 6.0) * 2.0 - 1.0) + 0.15 * n2);
+                // stubble in drill rows 15 cm apart with soil between, under the windrows a thick mat
+                let r = smoothstep(0.35, 0.75, abs(fract(y / 0.15) * 2.0 - 1.0) + 0.35 * (st.h - 0.5) + 0.2 * n2);
+                cover = mix(mix(0.62, 0.35 + 0.55 * r, detail), 0.96, row);
+                b = mix(b, vec3f(0.29, 0.225, 0.11), row * 0.6);
             }
-            let tram = 1.0 - smoothstep(0.12, 0.25, min(abs(fract(uv.y / 12.0) * 12.0 - 5.0), abs(fract(uv.y / 12.0) * 12.0 - 6.9)));
-            b = mix(b, soil * 1.2, tram * 0.7);
-            return mt(b, stalk * 0.03 * detail - tram * 0.05, 0.9);
+            var o = mt(b * mix(vec3f(1.0), st.c, 1.1) * mix(vec3f(1.0), st2.c, 0.6), st.h * 0.03 * detail, 0.92);
+            o.g = vec2f(st.g.y, st.g.x) + vec2f(st2.g.y, st2.g.x) * 0.4;
+            o.ao = st.ao;
+            let tl = fract(y / 12.0) * 12.0;
+            let tram = 1.0 - smoothstep(0.12, 0.3, min(abs(tl - 5.0), abs(tl - 6.9)) + 0.06 * n2);
+            return mt_over(ground, o, cover * (1.0 - 0.8 * tram));
         }
         case 1u: {
             // young cereal: green rows over soil
-            let r = abs(fract(uv.y / 0.17) * 2.0 - 1.0);
-            let cover = mix(0.55, 0.95, smoothstep(-0.4, 0.5, n));
-            let leaf = smoothstep(1.0 - cover, 1.0 - cover + 0.3, 1.0 - r) * detail + cover * (1.0 - detail);
-            let g = vec3f(0.06, 0.11, 0.025) * (0.8 + 0.4 * n2);
-            return mt(mix(soil, g, leaf), leaf * 0.03, 0.85);
+            let lf = field_leaf(uv, 0.9, vec3f(0.062, 0.098, 0.03) * (0.85 + 0.3 * n2));
+            let r = abs(fract(y / 0.17) * 2.0 - 1.0);
+            let cover = mix(0.45, 0.85, smoothstep(-0.4, 0.5, n));
+            let k = smoothstep(1.0 - cover - 0.1, 1.0 - cover + 0.35, 1.0 - r + 0.7 * (lf.h / 0.03 - 0.5)) * detail + cover * (1.0 - detail);
+            return mt_over(ground, lf, k);
         }
         case 2u: {
             // vegetables: clumps in rows 0.75 m apart
-            let ry = fract(uv.y / 0.75) - 0.5;
-            let rx = fract(uv.x / 0.4) - 0.5;
-            let clump = 1.0 - smoothstep(0.18, 0.32, length(vec2f(rx * 0.4 / 0.75, ry)) + 0.05 * n2);
-            let g = mix(vec3f(0.04, 0.09, 0.03), vec3f(0.09, 0.13, 0.05), h1(vec2f(floor(uv.x / 0.4), floor(uv.y / 0.75)), 264u));
-            let c = mix(0.3, clump, detail);
-            var o = mt(mix(soil, g, c), c * 0.12, 0.85);
-            o.ao = mix(0.7, 1.0, c);
+            let cell = vec2f(floor(uv.x / 0.4), floor(y / 0.75));
+            let ry = fract(y / 0.75) - 0.5 + 0.10 * (h1(cell, 273u) - 0.5);
+            let rx = fract(uv.x / 0.4) - 0.5 + 0.25 * (h1(cell, 274u) - 0.5);
+            let g = mix(vec3f(0.045, 0.085, 0.032), vec3f(0.085, 0.12, 0.05), h1(cell, 264u));
+            let lf = field_leaf(uv, 0.7, g);
+            let big = 0.8 + 0.4 * h1(cell, 275u);
+            let clump = 1.0 - smoothstep(0.16 * big, 0.31 * big, length(vec2f(rx * 0.4 / 0.75, ry)) + 0.06 * n2 - 0.10 * (lf.h / 0.03 - 0.5));
+            var o = mt_over(ground, lf, mix(0.3, clump, detail));
+            o.h += 0.10 * clump * detail;
+            o.ao *= mix(0.75, 1.0, clump);
             return o;
         }
         case 3u: {
-            // ploughed: furrows
-            let f = abs(fract(uv.y / 0.32) * 2.0 - 1.0);
-            let clod = fbm_aa(uv * 6.0, 3u, 265u, 6.0, fw);
-            var b = soil * (0.75 + 0.3 * f) * (0.9 + 0.2 * clod);
-            var o = mt(b, (f * 0.07 + clod * 0.02) * detail, 0.95);
-            o.ao = mix(0.75, 1.0, f);
+            // ploughed: furrows, the slices broken into clods
+            let f = abs(fract(y / 0.34) * 2.0 - 1.0);
+            let clod = surf_at(S_FIELD, 0.95, uv + vec2f(0.4, 0.9), false);
+            var o = ground;
+            o.alb = o.alb * mix(vec3f(1.0), clod.c, 0.7) * (0.80 + 0.28 * f);
+            o.h = (smoothstep(0.1, 0.9, f + 0.4 * (clod.h - 0.5)) * 0.07 + clod.h * 0.03) * detail;
+            o.g += clod.g;
+            o.ao = ground.ao * clod.ao * mix(0.7, 1.0, f);
             return o;
         }
         case 5u: {
             // paddy: still water with rows of rice
-            let r = abs(fract(uv.y / 0.3) * 2.0 - 1.0);
-            let plant = smoothstep(0.6, 0.9, r) * smoothstep(-0.2, 0.4, n + 0.2);
-            var o = mt(mix(vec3f(0.03, 0.04, 0.035), vec3f(0.08, 0.14, 0.035), plant), plant * 0.04, mix(0.08, 0.8, plant));
+            let r = abs(fract(y / 0.3) * 2.0 - 1.0);
+            let plant = smoothstep(0.6, 0.9, r + 0.1 * n2) * smoothstep(-0.2, 0.4, n + 0.2);
+            let lf = field_leaf(uv, 0.6, vec3f(0.08, 0.13, 0.04));
+            var o = mt(mix(vec3f(0.03, 0.04, 0.035), lf.alb, plant), plant * 0.04, mix(0.08, 0.8, plant));
+            o.g = lf.g * plant;
             o.f0 = mix(0.06, 0.04, plant);
             return o;
         }
         case 6u: {
             // vineyard / orchard rows: dark green rows 2.2 m apart, grassy alleys
-            let r = abs(fract(uv.y / 2.2) * 2.0 - 1.0);
-            let row = smoothstep(0.55, 0.8, r + 0.1 * n2);
-            let g = vec3f(0.035, 0.065, 0.02) * (0.8 + 0.3 * fbm_aa(uv * 3.0, 3u, 266u, 3.0, fw));
-            let alley = mix(vec3f(0.09, 0.1, 0.045), soil, 0.4);
-            var o = mt(mix(alley, g, row), row * 0.4 * detail, 0.9);
-            o.ao = mix(0.75, 1.0, row);
+            let r = abs(fract(y / 2.2) * 2.0 - 1.0);
+            let lf = field_leaf(uv, 1.6, vec3f(0.04, 0.065, 0.024));
+            let row = smoothstep(0.55, 0.8, r + 0.1 * n2 + 0.2 * (lf.h / 0.03 - 0.5));
+            let alley = mt_over(ground, field_leaf(uv + 3.3, 1.4, vec3f(0.085, 0.098, 0.045)), smoothstep(-0.3, 0.4, n2 + 0.3));
+            var o = mt_over(alley, lf, row);
+            o.h += row * 0.4 * detail;
+            o.ao *= mix(0.75, 1.0, row);
             return o;
         }
         default: {
             // pasture
-            let g = mix(vec3f(0.06, 0.1, 0.03), vec3f(0.11, 0.12, 0.045), smoothstep(-0.5, 0.6, n)) * (0.9 + 0.2 * n2);
-            return mt(g, n2 * 0.01, 0.92);
+            return field_leaf(uv, 1.4, mix(vec3f(0.06, 0.085, 0.032), vec3f(0.10, 0.108, 0.045), smoothstep(-0.5, 0.6, n)) * (0.9 + 0.2 * n2));
         }
     }
 }
@@ -1889,15 +1947,19 @@ fn cobbles(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     var size = 0.12;
     if (layer == 1u) {
         size = 0.125;
-        let warp = vec2f(vn(uv * 3.1, 254u), vn(uv * 3.1, 255u)) * 0.12;
+        // (stretched here and squeezed there: no two loads from the river were alike)
+        let warp = vec2f(vn(uv * 3.1, 254u), vn(uv * 3.1, 255u)) * 0.20 + vec2f(vn(uv * 0.9, 261u), vn(uv * 0.9, 262u)) * 0.4;
         let c = road_cells(uv * 8.0 + warp, 201u);
         r = c.y;
         r2 = fract(c.y * 37.0);
         // 0 at its middle, 1 where it meets the next one; a pebble has no corners, so the earth fills them
         let q = 2.0 * c.x / max(2.0 * c.x + c.z, 1e-3) + 0.05 * vn(uv * 31.0, 256u) * (1.0 - smoothstep(0.004, 0.02, fw));
         let out = max(q, 0.55 + (c.x - 0.30) * 1.7);
-        stone = 1.0 - smoothstep(0.86, 0.97, out);
-        dome = sqrt(clamp(1.0 - out * out, 0.0, 1.0));
+        // some stand proud, some have sunk until the earth covers all but their crown
+        let rim = 0.93 + 0.05 * r - 0.22 * smoothstep(0.55, 1.0, r2) * (1.0 - 0.6 * used);
+        stone = 1.0 - smoothstep(rim - 0.09, rim + 0.03, out);
+        // wheels and shoes have worn the tops flat: only the shoulders are still round
+        dome = pow(clamp(1.0 - pow(out, mix(2.6, 4.5, used)), 0.0, 1.0), 0.6);
     } else {
         // each row its own width, each sett its own length
         let k = uv.x / 0.118 + 0.10 * vn(uv * vec2f(0.6, 1.1), 254u);
@@ -1941,10 +2003,12 @@ fn cobbles(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     b *= 1.0 + 0.14 * top;
     // earth between the stones, moss where nobody treads, spilling over the lower ones
     let moss = smoothstep(0.25, 0.75, vn(wq * 0.8, 260u) + 0.5 * vn(uv * 5.3, 263u) + 0.40 - 1.1 * used);
-    let earth = mix(vec3f(0.058, 0.049, 0.038) * (1.0 + 0.5 * n), vec3f(0.044, 0.052, 0.022), moss);
+    // (sand, grit and dust trodden in up to the shoulders of the stones, not a black gap)
+    let grit = 1.0 + 0.5 * n + 0.35 * fbm_aa(uv * 60.0, 2u, 271u, 60.0, fw);
+    let earth = mix(vec3f(0.125, 0.106, 0.083) * grit, vec3f(0.050, 0.060, 0.026), moss);
     let fill = clamp(1.0 - stone + 0.55 * moss * (1.0 - dome) + 0.35 * smoothstep(0.35, 0.8, -sag) * (1.0 - dome), 0.0, 1.0);
-    var o = mt(mix(b, earth, fill), dome * 0.016 + (r - 0.5) * 0.006 * many * stone + sag * 0.012 + n * 0.0012, mix(0.93, 0.66 - 0.16 * top, 1.0 - fill));
-    o.ao = mix(0.45, 1.0, mix(0.7, smoothstep(0.0, 0.7, dome), many));
+    var o = mt(mix(b, earth, fill), max(dome * 0.012, 0.0062 + 0.0012 * n) + (r - 0.5) * 0.004 * many * stone + sag * 0.012 + n * 0.0012, mix(0.93, 0.66 - 0.16 * top, 1.0 - fill));
+    o.ao = mix(0.72, 1.0, mix(0.7, smoothstep(0.0, 0.6, dome), many));
     street_litter(&o, uv, 0.05 * max(0.4 + 1.1 * vn(wq * 0.17, 310u), 0.0), fw);
     return o;
 }
@@ -1960,7 +2024,8 @@ fn loose_stones(uv: vec2f, n: f32, share: f32, s: u32, fw: f32) -> vec3f {
     return vec3f(cover, c.y, cover * clamp(1.0 - c.x / r, 0.0, 1.0));
 }
 
-// Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn, 8 bark mulch.
+// Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn, 8 bark mulch,
+// 16 a street of beaten earth in a town.
 fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     if ((layer & 6u) == 6u) {
         // (a bank below a town pavement is kept grass)
@@ -1987,7 +2052,22 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     var rough = 0.95;
     var ruts = 0.0;
     var grown = 0.0;
-    if ((layer & 6u) == 0u) {
+    if ((layer & 16u) == 16u) {
+        // feet, hooves and wheels over the whole width: beaten flat and pale in the middle, loose dust and sand blown
+        // up along the walls, wheel lines here and there that nobody keeps to
+        let trod = clamp(0.75 + 0.5 * vn(wq * 0.23, 253u) - 0.13 * abs(uv.y), 0.0, 1.0);
+        let loose = smoothstep(0.35, 0.8, 1.0 - trod + 0.35 * n);
+        let line = abs(fract(uv.y * 0.62 + 0.35 * vn(vec2f(uv.x * 0.07, 2.5), 265u)) - 0.5);
+        ruts = (1.0 - smoothstep(0.03, 0.10, line)) * smoothstep(0.0, 0.5, vn(uv * vec2f(0.13, 0.7), 266u)) * (1.0 - loose) * (1.0 - smoothstep(0.05, 0.2, fw));
+        b *= mix(1.0 + 0.10 * trod, 1.16, loose);
+        b *= 1.0 - 0.16 * ruts;
+        h = n * 0.012 + fine * mix(0.002, 0.006, loose) - ruts * 0.008;
+        // wind and feet leave the loose sand in small waves
+        let wave = sin(uv.x * 34.0 + 5.0 * vn(uv * 1.7, 267u) + uv.y * 9.0) * (1.0 - smoothstep(0.02, 0.06, fw));
+        h += wave * 0.0022 * loose;
+        rough -= 0.10 * trod * (1.0 - loose);
+        ruts = max(ruts, 0.8 * trod * (1.0 - loose));
+    } else if ((layer & 6u) == 0u) {
         // two ruts a cart's width apart, wandering a little; washboard and hoof marks between
         let wander = 0.18 * vn(vec2f(uv.x * 0.11, 0.5), 265u) + 0.05 * vn(vec2f(uv.x * 0.9, 1.5), 265u);
         let at = abs(abs(uv.y + wander) - 0.76);

@@ -791,7 +791,7 @@ impl Engine {
             self.renderer.resize_pool(self.forest.total_slots);
             self.forest.cleared_slots.clear();
         }
-        self.forest.extra.clear(); // re-uploaded next frame
+        self.forest.forget_extra(); // re-uploaded next frame
     }
 
     /// Terrain edits of body `b`, compiled.
@@ -1874,8 +1874,9 @@ impl Engine {
         let site = self.sites[fb];
         let site_frame = DMat3::from_cols(site.east, site.up, site.south);
         let site_origin = site.up * site.radius;
-        if let Some(x) = tile_xf.get_mut(self.forest.extra_slot as usize) {
-            *x = TileXf::new(a * site_frame, a * (site_origin - eye));
+        let planted = self.forest.extra_slot as usize..(self.forest.extra_slot + crate::forest::EXTRA_SLOTS) as usize;
+        if let Some(x) = tile_xf.get_mut(planted.clone()) {
+            x.fill(TileXf::new(a * site_frame, a * (site_origin - eye)));
         }
         // felled trees: each in a loose slot with its own turned frame
         crate::destruction::write_xf(self, &mut tile_xf, a, eye);
@@ -1902,7 +1903,9 @@ impl Engine {
                         put(slot, eye + a.transpose() * rel, None, &mut self.tile_aux);
                     }
             }
-            put(self.forest.extra_slot as usize, site_origin, Some(site_frame), &mut self.tile_aux);
+            for slot in planted {
+                put(slot, site_origin, Some(site_frame), &mut self.tile_aux);
+            }
         }
         let tile_aux: Vec<[f32; 16]> = if aux_dirty || self.tile_aux_key.2 >= 90 {
             self.tile_aux_key.2 = 0;
@@ -2261,12 +2264,9 @@ impl Engine {
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
             crate::character::draw(self, b2r, center, &mut ents);
         }
-        extra.truncate(crate::forest::TILE_CAP);
-        let extra_changed = extra.len() != self.forest.extra.len() || extra.iter().zip(self.forest.extra.iter()).any(|(a, b)| a.pos != b.pos || a.packed != b.packed);
-        if extra_changed {
-            self.forest.extra = extra;
-            let up = crate::forest::Upload { slot: self.forest.extra_slot, instances: Arc::new(self.forest.extra.clone()) };
-            self.renderer.upload_tiles(&[up], &[]);
+        let planted = self.forest.set_extra(extra, self.player_local().as_vec3());
+        if !planted.is_empty() {
+            self.renderer.upload_tiles(&planted, &[]);
         }
         self.renderer.perf.cpu("bf particles, rocks", part.ms());
         let s = &self.settings;
@@ -4132,7 +4132,7 @@ impl Engine {
         // (in karst: its share, how much is tower karst, the feature here and its height; see Shape::field_extra)
         let karst = d.karst_at(wp, up).map(|(k, t, f, dh)| json!({"share": k, "towers": t, "feature": f, "relief": dh}));
         json!({"x": l.x, "z": l.z, "lat": lat, "lon": lon, "height": h, "slope_deg": n.dot(up).clamp(-1.0, 1.0).acos().to_degrees(), "forest_density": dens,
-               "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "rock": d.rock_name(wp), "underwater": underwater, "body": d.name,
+               "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "rock": d.rock_name(wp, up), "underwater": underwater, "body": d.name,
                "volcano": volcano, "erg": erg, "karst": karst})
     }
 
@@ -5237,10 +5237,14 @@ pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest
     // the rock of the region (rock_kind, rock_tint and the red of sandstone as in terrain.wgsl): loose stones and
     // boulders are pieces of it. They are weathered and lichened, so they take its hue and most of its tone.
     let p0 = WPos::from_d(geo.origin.normalize() * body.radius);
-    let w = body.rock_kind(p0);
-    let red = procgen::smoothstep(-0.30, 0.30, procgen::vnoise3(p0, 1, 12, body.seed ^ 0x55).x);
+    let w = body.rock_at(p0, geo.origin.normalize().as_vec3());
+    let here = at(0.0, 0.0);
+    // (under rain and plants red stone weathers to buff and grey, as in terrain.wgsl; it keeps its red in the dry)
+    let dry = here.as_ref().map_or(1.0, |c| procgen::smoothstep(0.25, 0.65, c.arid));
+    let red = procgen::smoothstep(-0.30, 0.30, procgen::vnoise3(p0, 1, 12, body.seed ^ 0x55).x) * (0.15 + 0.85 * dry);
     let rk = ROCK_GRANITE * w[0] + ROCK_LIME * w[1] + ROCK_SAND_BUFF.lerp(ROCK_SAND_RED, red) * w[2] + ROCK_BASALT * w[3];
     let lum = rk.dot(Vec3::new(0.3, 0.6, 0.1)).max(0.05);
+    let rk = rk.lerp(Vec3::new(1.04, 1.0, 0.93) * lum, 0.45 * w[2] * (1.0 - dry));
     let rk = rk / lum * (1.0 + (lum - 1.0) * STONE_TONE);
     // (the weights of the four rocks, two to a float in 8-bit steps: veg.wgsl rock_pick gives each loose stone the
     // shape of one of them)
@@ -5264,14 +5268,15 @@ pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest
     };
     // (the water in the tile, as high as it comes: no shed leaf lies below it; y 0 marks none)
     let wat = if geo.water.is_finite() { [geo.water as f32, 1.0] } else { [0.0, 0.0] };
-    let Some(c) = at(0.0, 0.0) else { let t = rk - Vec3::ONE; return [0.0, 0.0, 0.0, wa, t.x, t.y, t.z, wb, snow[0], snow[1], snow[2], snow[3], wat[0], wat[1], 0.0, 0.0] };
+    let Some(c) = here else { let t = rk - Vec3::ONE; return [0.0, 0.0, 0.0, wa, t.x, t.y, t.z, wb, snow[0], snow[1], snow[2], snow[3], wat[0], wat[1], 0.0, 0.0] };
     let ax = at(STEP, 0.0).map_or(c.arid, |b| b.arid);
     let az = at(0.0, STEP).map_or(c.arid, |b| b.arid);
     let k = procgen::smoothstep(0.3, 0.7, c.arid);
     let hue = c.rock_tint.lerp(c.bare / c.bare.max_element().max(0.05) * 1.25, 0.5);
     // (the stone texture is a cool grey: warmed past the plain hue, or it turns mustard)
     let t = (hue * Vec3::new(0.92, 0.72, 0.78) - Vec3::ONE) * k * 0.8;
-    let t = (Vec3::ONE + t) * rk - Vec3::ONE;
+    // (and the biome's own tint of its rock, as the ground has it: pale boulders lay on black lava)
+    let t = (Vec3::ONE + t) * rk * Vec3::ONE.lerp(c.rock_tint, 1.0 - k) - Vec3::ONE;
     [c.arid, (ax - c.arid) / STEP as f32, (az - c.arid) / STEP as f32, wa, t.x, t.y, t.z, wb, snow[0], snow[1], snow[2], snow[3], wat[0], wat[1], 0.0, 0.0]
 }
 
@@ -5470,7 +5475,7 @@ mod rock_tests {
             let dir = sites[b].dir(x, z);
             let geo = crate::forest::TileGeo { origin: dir * d.radius, frame: glam::DMat3::IDENTITY, water: f64::NAN };
             let c = tile_climate(d, crate::procgen::Stamps::none(), &geo);
-            let w = d.rock_kind(WPos::from_d(dir * d.radius));
+            let w = d.rock_at(WPos::from_d(dir * d.radius), dir.as_vec3());
             // (the place's temperature for the plants' snow: a record, and colder up the mountain)
             assert!(c[12..] == [0.0; 4] && (d.climate.is_none() && c[8..12] == [0.0; 4] || c[10] >= 1.0 && c[9] < 0.0 && (c[11] - dir.y as f32).abs() < 1e-4), "{c:?}");
             let back = [c[3] % 256.0, (c[3] / 256.0).floor(), c[7] % 256.0, (c[7] / 256.0).floor()];
@@ -5494,7 +5499,7 @@ mod rock_tests {
                 let (x, z) = (ix as f64 * 500.0, iz as f64 * 500.0);
                 let dir = sites[b].dir(x, z);
                 let (h, wl) = d.height_water_dir(dir, crate::procgen::Stamps::none());
-                let rock = d.rock_name(WPos::from_d(dir * d.radius));
+                let rock = d.rock_name(WPos::from_d(dir * d.radius), dir.as_vec3());
                 *share.entry(rock).or_default() += 1;
                 if d.has_water && h < wl + 2.0 { continue; }
                 let n = d.normal_dir(dir, crate::procgen::Stamps::none(), 2.0);
