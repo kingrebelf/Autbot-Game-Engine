@@ -328,6 +328,11 @@ pub struct EntityDraw {
     pub gpu: EntGpu,
 }
 
+/// The textured material of a vertex with id `M_PBR`: its layer byte and the nibble at bit 16.
+fn pbr_index(flags: u32) -> usize {
+    (((flags >> 20) & 255) | (((flags >> 16) & 15) << 8)) as usize
+}
+
 /// Whether a vertex belongs to see-through glass (entity.wgsl `clear_glass` and `pbr_blend`): car glass, the
 /// building kit's glass with no room behind it, and textured materials with glTF alphaMode BLEND. `mats`: the
 /// textured materials (pbr.rs).
@@ -338,11 +343,29 @@ pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool 
         60 => true,
         41 => layer == 255,
         crate::pbr::M_PBR => {
-            let mi = (layer | ((flags >> 16) & 15) << 8) as usize;
-            mats.get(mi).is_some_and(|g| g.tex2[1] & crate::pbr::F_BLEND != 0)
+            mats.get(pbr_index(flags)).is_some_and(|g| g.tex2[1] & crate::pbr::F_BLEND != 0)
         }
         _ => false,
     }
+}
+
+/// Whether a mesh holds see-through glass; None when it names a textured material that is not in `mats` yet.
+pub fn mesh_has_glass(verts: &[Vertex], idx: &[u32], mats: &[crate::pbr::GpuMaterial]) -> Option<bool> {
+    let (mut last, mut open) = (None, false);
+    for i in idx {
+        let Some(v) = verts.get(*i as usize) else { continue };
+        // (neighbours are nearly always of one material: its id, layer and the rest of the index)
+        let f = v.flags & 0x0fff_00ff;
+        if last == Some(f) {
+            continue;
+        }
+        last = Some(f);
+        if clear_glass_vertex(v.flags, mats) {
+            return Some(true);
+        }
+        open |= f & 255 == crate::pbr::M_PBR && pbr_index(v.flags) >= mats.len();
+    }
+    (!open).then_some(false)
 }
 
 /// The order the plants' lists are drawn in and where each pass's run of draw arguments lies (cull.wgsl `finalize` lays
@@ -760,8 +783,9 @@ pub struct Renderer {
     ent_pbr: HashMap<(u32, i32), (Vec<u32>, f32)>,
     /// Whether each entity mesh (by first index and base vertex) holds see-through glass (`clear_glass_vertex`).
     /// Dropped with `ent_pbr` when a range is freed, and cleared when the textured materials change.
-    ent_glass: HashMap<(u32, i32), bool>,
-    /// how many textured materials there were when `ent_glass` was worked out
+    /// None: it names a textured material that is not registered yet.
+    ent_glass: HashMap<(u32, i32), Option<bool>>,
+    /// how many textured materials there were when the open answers of `ent_glass` were worked out
     ent_glass_mats: usize,
     pub ent_meshes: rustc_hash::FxHashMap<String, MeshRange>,
     /// GPU skinning of animated entities (src/skin.rs), dispatched at the start of each frame into the entity
@@ -3742,24 +3766,27 @@ impl Renderer {
         // scene. Without any in view there is no pass, and the opaque pass draws nothing as glass either way.
         let mut glass_seen: Vec<bool> = vec![];
         if f.globals.wet[3] > 0.5 && n_ents > 0 {
-            // (whether a textured material blends can change as materials are registered: work the answers out
-            // again when the number of materials changes)
+            // (A registered material never changes and a mesh comes after its own, so an answer holds as long as the
+            // mesh does; only a mesh that names a material not known yet is looked at again when more are.)
             let n_mats = crate::pbr::lib().materials().len();
             if n_mats != self.ent_glass_mats {
-                self.ent_glass.clear();
+                self.ent_glass.retain(|_, a| a.is_some());
                 self.ent_glass_mats = n_mats;
             }
+            let mut mats = vec![];
             let (arena, cache) = (&self.ent_arena, &mut self.ent_glass);
             glass_seen = f.entities[..n_ents]
                 .iter()
                 .zip(&ents_seen[0])
                 .map(|(e, &seen)| {
                     let m = e.mesh;
-                    seen && *cache.entry((m.first_index, m.base_vertex)).or_insert_with(|| {
-                        let mats = crate::pbr::lib().materials().to_vec();
+                    seen && cache.entry((m.first_index, m.base_vertex)).or_insert_with(|| {
+                        if mats.is_empty() {
+                            mats = crate::pbr::lib().materials().to_vec();
+                        }
                         let (verts, idx) = arena.mesh(m).unwrap_or((&[], &[]));
-                        idx.iter().any(|i| verts.get(*i as usize).is_some_and(|v| clear_glass_vertex(v.flags, &mats)))
-                    })
+                        mesh_has_glass(verts, idx, &mats)
+                    }).unwrap_or(false)
                 })
                 .collect();
         }

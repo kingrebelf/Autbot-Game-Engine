@@ -31,6 +31,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   for them, and a screenshot or a measurement makes them first.
 - What did not move is not worked out again: placing a city's entities and its collisions take a fraction of the time.
 - Stone and glass of far towers cost less to draw. The picture is the same.
+- Crowds and traffic: single frames of 20 ms and more are gone that came from looking for glass in every model again
+  when a new person appeared, and from waiting for a route or a piece of forest that another thread had begun.
+- No grass is worked out when the camera is too high above the ground to see any.
 - `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when
   a run was disturbed by other programs.
 
