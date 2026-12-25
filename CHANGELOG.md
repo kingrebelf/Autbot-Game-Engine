@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Shadows of buildings far off
+- Buildings cast shadows as far as `shadow_distance` reaches (700 m on high). They stopped at a third of it, so streets,
+  squares and towers further down the avenue stood in flat light on cards without ray tracing.
+- The edge of a tower's shadow is as soft as its height makes it.
+
+### City lights drawn out over the water
+- By night the windows and lamps of a far bank lie on the water as long broken streaks that reach towards you, instead
+  of short faint columns by the shore.
+
 ### Rain on cars, glass and walls
 - Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
@@ -307,6 +316,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The edge of a square or a yard is a bank of earth and grass, no longer a row of paving stones stood on end.
 - Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
 - The painted lanes of a wide street stay at most 3.5 m, so its parking lanes show as such.
+- Kerbs are low where a drive crosses the pavement: houses, parking garages and car parks. The slabs rise from there to
+  their full height at the back.
+- The way in to a car park rises to the pavement instead of ending at a 30 cm step below it.
+- The lines of car parks follow the asphalt they are painted on and no longer vanish into it, and they wear like the
+  lines of the road.
+- One set of lines on a car park, where the cars stand: two or three were painted over each other.
+- Asphalt close to the camera is a fine grain, no longer like loose gravel.
+- Streets of beaten earth show cart ruts, paler trodden ways beside them and stones gathered along the edges.
 
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
