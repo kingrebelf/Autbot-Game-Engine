@@ -2545,6 +2545,7 @@ fn name_board(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: [f32; 2], out: f32
 /// The name in raised letters on a wall, the foot of its capitals at `y`.
 #[allow(clippy::too_many_arguments)]
 fn letters(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: f32, h: f32, out: f32, m: &Mat) {
+    k.named = true;
     let face = super::super::lettering::face_for(st.year, &st.region, "official", 1);
     let name = if st.year < 1930 { st.sign.to_uppercase() } else { st.sign.clone() };
     // the reader faces the wall, so the line runs towards -u

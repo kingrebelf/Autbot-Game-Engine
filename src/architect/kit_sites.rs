@@ -166,7 +166,8 @@ fn harbour_office(k: &mut Kb, s: &KitSpec) {
 /// The name over the front (and, on a terminal, over the apron too): letters on a rail, lit after dark if there is
 /// electricity.
 pub fn name_sign(k: &mut Kb, s: &KitSpec) {
-    if s.sign.is_empty() || s.w < 4.0 {
+    // (public buildings have it over their entrance or along the frieze)
+    if s.sign.is_empty() || s.w < 4.0 || k.named {
         return;
     }
     let body = s.floors as f32 * s.floor_h;
