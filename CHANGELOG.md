@@ -2658,8 +2658,6 @@ in `Cargo.toml` is still 0.1.0.
   learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
   changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road. With ray tracing on, people
   further down the street take turns in having their shape renewed for the rays.
-- The main thread no longer sleeps while its helpers work: it takes pieces of the work itself (`src/together.rs`). In a
-  big city it had spent over 40% of its time waiting for threads to wake up, most of all when other programs were busy.
 
 ### Known problems
 

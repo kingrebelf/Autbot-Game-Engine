@@ -73,7 +73,6 @@ mod shadows;
 mod terrain;
 #[cfg(test)]
 mod tests_noise;
-mod together;
 mod tools;
 mod townmesh;
 mod treegen;
