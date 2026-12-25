@@ -4648,7 +4648,7 @@ impl Renderer {
             draws += self.precip.draw(&mut pass);
             self.perf.gpu_mark_rp(&mut pass, "particles end");
         }
-        self.perf.gpu_mark(&mut enc, "post 2");
+        self.perf.gpu_mark(&mut enc, "resolve");
         // the temporal resolve: DLSS where it is the upscaler (its command buffer goes in the same submit, right
         // after everything recorded so far), else the TAA / TAAU pass
         let mut before: Vec<wgpu::CommandBuffer> = vec![];
