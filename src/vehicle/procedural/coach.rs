@@ -486,6 +486,8 @@ impl Coach {
         let mut f = Piece::new("bumper front", &[bf]);
         let mut r = Piece::new("bumper rear", &[br]);
         let arch = |a: &At| -self.from_arch(a.p.y, a.p.z);
+        // (a van's are left unpainted: they get knocked)
+        let bumper = if self.van { PLASTIC } else { BUMPER };
         let sill = l.floor + if self.van { 0.1 } else { 0.085 };
         let doors = self.doors();
         let d0 = doors[0];
@@ -505,7 +507,7 @@ impl Coach {
         // the bonnet's leading edge, down to the grille and the lamps
         self.skin(&mut h, (0.0, sh + 0.02), (0.55, 1.0), (0.03, 0.014), Edge { depth: 0.02, ..STEEL }, 0.0, PAINT, |a| both(self.brow(a.u) - a.p.z, a.u - sh, 0.0));
         // bumper, front
-        self.skin(&mut f, (0.0, self.s_at(l.axle_f)), (0.0, 0.95), (0.024, 0.018), deep, 0.0, BUMPER, |a| {
+        self.skin(&mut f, (0.0, self.s_at(l.axle_f)), (0.0, 0.95), (0.024, 0.018), deep, 0.0, bumper, |a| {
             let hi = if self.headlamp(a.u, a.p.z) < 0.05 || a.p.y > -l.hl + 0.45 { a.p.z - self.chin(a.u) } else { a.p.z - self.brow(a.u) };
             let hi = hi.max(-self.headlamp(a.u, a.p.z));
             hi.max(arch(&a)).max(-self.grille(a.u, a.p.z)).max(-self.intake(a.u, a.p.z)).max(-self.fog(a.u, a.p.z)).max(a.p.y - l.axle_f)
@@ -536,7 +538,7 @@ impl Coach {
         });
         self.skin(&mut b, (len - 0.34, len), (0.2, 0.95), (0.05, 0.03), RAW, -0.03, PAINT, |a| slab(len - a.u, a.p.z, (0.0, self.plate_r()), (0.33, 0.1), 0.02));
         // bumper, rear
-        self.skin(&mut r, (sr, len), (0.0, 0.9), (0.028, 0.02), deep, 0.0, BUMPER, |a| {
+        self.skin(&mut r, (sr, len), (0.0, 0.9), (0.028, 0.02), deep, 0.0, bumper, |a| {
             let t = len - a.u;
             (a.p.z - self.rear_joint(t)).max(arch(&a)).max(l.axle_r - a.p.y).max(-self.valance(t, a.p.z))
         });

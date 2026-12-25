@@ -34,7 +34,7 @@ pub fn cabin(c: &Coach, on: &[&'static str]) -> Piece {
     let (y0, y1) = (l.cowl - 0.05, l.tail + if c.van { 0.6f64.min(l.hl - l.tail - 0.08) } else { -0.05 });
     let u = grid(-1.0, 1.0, 0.25);
     let vs = grid(0.0, 1.0, 0.1);
-    p.sheet(&u, &vs, DVec3::Z, CARPET, |u, v| DVec3::new(u * (l.hw - 0.12), mix(y0, y1, v), r.floor + 0.06 * (1.0 - (u.abs() * 5.0).min(1.0)) * f64::from(!c.van)));
+    p.sheet(&u, &vs, DVec3::Z, CARPET, |u, v| DVec3::new(u * (l.half_width(mix(y0, y1, v)) - 0.12), mix(y0, y1, v), r.floor + 0.06 * (1.0 - (u.abs() * 5.0).min(1.0)) * f64::from(!c.van)));
     for s in [1.0, -1.0] {
         p.sheet(&grid(0.0, 1.0, 0.06), &[0.0, 0.35, 0.5, 0.62, 0.7, 0.85, 1.0], DVec3::X * -s, LEATHER, |u, v| {
             let y = mix(y0, y1.min(l.hl - 0.3), u);
