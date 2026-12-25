@@ -5151,7 +5151,8 @@ pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest
     let hue = c.rock_tint.lerp(c.bare / c.bare.max_element().max(0.05) * 1.25, 0.5);
     // (the stone texture is a cool grey: warmed past the plain hue, or it turns mustard)
     let t = (hue * Vec3::new(0.92, 0.72, 0.78) - Vec3::ONE) * k * 0.8;
-    let t = (Vec3::ONE + t) * rk - Vec3::ONE;
+    // (and the biome's own tint of its rock, as the ground has it: pale boulders lay on black lava)
+    let t = (Vec3::ONE + t) * rk * Vec3::ONE.lerp(c.rock_tint, 1.0 - k) - Vec3::ONE;
     [c.arid, (ax - c.arid) / STEP as f32, (az - c.arid) / STEP as f32, wa, t.x, t.y, t.z, wb, snow[0], snow[1], snow[2], snow[3], wat[0], wat[1], 0.0, 0.0]
 }
 

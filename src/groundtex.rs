@@ -54,7 +54,7 @@ pub const GROUND_LAYERS: [GroundLayer; 16] = [
     layer("desert", 4, 0.030, SOIL_TONE),
     layer("mud", 4, 0.020, SOIL_TONE),
     layer("snow", 6, 0.040, [0.600, 0.620, 0.650]),
-    layer("ripples", 10, 0.018, SAND_TONE),
+    layer("ripples", 10, 0.011, SAND_TONE),
 ];
 
 /// One of the two pictures of a layer with all its mips, in the format the GPU takes.

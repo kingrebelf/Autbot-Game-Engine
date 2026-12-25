@@ -1206,7 +1206,7 @@ fn ground_relief(layer: i32) -> f32 {
         0.030,   // desert floor: stones on hard sand
         0.020,   // dry mud: plates with open cracks
         0.040,   // snow
-        0.018);  // wind ripples in sand
+        0.011);  // wind ripples in sand
     return d[clamp(layer, 0, 15)];
 }
 // How often each layer repeats in one far tile (15.3 m): whole numbers, so that the texture coordinates may wrap by
@@ -2529,8 +2529,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var snow_c = vec3f(0.85, 0.87, 0.92);
     if (snow_amt > 0.0 && near_w > 0.0) {
         let sn = ground_layer(G_SNOW, uvf, dxf, dyf, near_w, FAR_SOFT);
-        snow_c *= mix(vec3f(1.0), clamp(sn.a.rgb / ground_tone(G_SNOW), vec3f(0.6), vec3f(1.12)), near_w);
-        snow_n = sn.w * near_w;
+        // (its light and dark only: snow has no colours of its own, and the blurred scan had pink and yellow clouds in it)
+        snow_c *= mix(1.0, clamp(dot(sn.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(G_SNOW), vec3f(0.3, 0.6, 0.1)), 0.7, 1.12), near_w);
+        snow_n = sn.w * near_w * 0.7;
     }
     m.albedo = mix(m.albedo, snow_c, snow_amt);
     m.roughness = mix(m.roughness, 0.6, snow_amt);
