@@ -1,0 +1,115 @@
+{
+ "ground": {
+  "litter": {
+   "site": "ambientCG",
+   "id": "ScatteredLeaves009",
+   "page": "https://ambientcg.com/view?id=ScatteredLeaves009",
+   "licence": "CC0 1.0",
+   "metres": 1.7
+  },
+  "soil": {
+   "site": "ambientCG",
+   "id": "Ground103",
+   "page": "https://ambientcg.com/view?id=Ground103",
+   "licence": "CC0 1.0",
+   "metres": 2.0
+  },
+  "moss": {
+   "site": "ambientCG",
+   "id": "Moss002",
+   "page": "https://ambientcg.com/view?id=Moss002",
+   "licence": "CC0 1.0",
+   "metres": 1.0,
+   "px": 1024,
+   "saturation": 0.8
+  },
+  "turf": {
+   "site": "ambientCG",
+   "id": "Grass004",
+   "page": "https://ambientcg.com/view?id=Grass004",
+   "licence": "CC0 1.0",
+   "metres": 1.4,
+   "px": 1024
+  },
+  "scree": {
+   "site": "Poly Haven",
+   "id": "rocks_ground_01",
+   "page": "https://polyhaven.com/a/rocks_ground_01",
+   "licence": "CC0 1.0",
+   "metres": 2.0
+  },
+  "granite": {
+   "site": "ambientCG",
+   "id": "Rock058",
+   "page": "https://ambientcg.com/view?id=Rock058",
+   "licence": "CC0 1.0",
+   "metres": 3.0,
+   "saturation": 0.3
+  },
+  "sand": {
+   "site": "ambientCG",
+   "id": "Ground080",
+   "page": "https://ambientcg.com/view?id=Ground080",
+   "licence": "CC0 1.0",
+   "metres": 3.0
+  },
+  "limestone": {
+   "site": "ambientCG",
+   "id": "Rock023",
+   "page": "https://ambientcg.com/view?id=Rock023",
+   "licence": "CC0 1.0",
+   "metres": 3.0
+  },
+  "sandstone": {
+   "site": "Poly Haven",
+   "id": "cliff_side",
+   "page": "https://polyhaven.com/a/cliff_side",
+   "licence": "CC0 1.0",
+   "metres": 1.83,
+   "saturation": 0.7
+  },
+  "basalt": {
+   "site": "ambientCG",
+   "id": "Rock031",
+   "page": "https://ambientcg.com/view?id=Rock031",
+   "licence": "CC0 1.0",
+   "metres": 3.0,
+   "saturation": 0.4
+  },
+  "shingle": {
+   "site": "Poly Haven",
+   "id": "ganges_river_pebbles",
+   "page": "https://polyhaven.com/a/ganges_river_pebbles",
+   "licence": "CC0 1.0",
+   "metres": 2.16
+  },
+  "desert": {
+   "site": "Poly Haven",
+   "id": "dry_ground_rocks",
+   "page": "https://polyhaven.com/a/dry_ground_rocks",
+   "licence": "CC0 1.0",
+   "metres": 4.0
+  },
+  "mud": {
+   "site": "Poly Haven",
+   "id": "dry_ground_01",
+   "page": "https://polyhaven.com/a/dry_ground_01",
+   "licence": "CC0 1.0",
+   "metres": 4.0
+  },
+  "snow": {
+   "site": "ambientCG",
+   "id": "Snow006",
+   "page": "https://ambientcg.com/view?id=Snow006",
+   "licence": "CC0 1.0",
+   "metres": 2.5
+  },
+  "ripples": {
+   "site": "ambientCG",
+   "id": "Ground055S",
+   "page": "https://ambientcg.com/view?id=Ground055S",
+   "licence": "CC0 1.0",
+   "metres": 1.5
+  }
+ }
+}
