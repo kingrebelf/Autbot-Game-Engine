@@ -2876,7 +2876,7 @@ fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, a
     }
     let cloth = select(vec3f(0.72, 0.71, 0.68), mix(vec3f(0.8, 0.77, 0.7), vec3f(0.42, 0.4, 0.44), step(0.7, r0)), homes) * (0.93 + 0.07 * part_every(select(o.y, o.x, homes), 0.0, 0.03, 0.06, fw));
     // (cloth hangs right behind the glass, in nearly full daylight)
-    return mix(o_c, cloth * (amb * 1.9 + sun + lamp * 0.35), cover);
+    return mix(o_c, cloth * (amb * select(1.35, 1.9, homes) + sun * select(0.7, 1.0, homes) + lamp * 0.35), cover);
 }
 
 // The room behind an office's modelled pane: the same desks, ceiling lights and blinds as behind a tower's drawn ones.
@@ -2955,7 +2955,7 @@ fn street_mirror(n: vec3f, nn: vec3f, T: vec3f, at: vec3f, rel: vec3f, fw: f32) 
         // the sun comes over the roofs of this side: a line of shade across the houses, sharp enough to see
         let line = 21.0 - STREET_W * (1.0 + 2.2 * far) * max(L.y, 0.0) / max(face, 0.05);
         let lit_ = smoothstep(line - 0.4 - f, line + 0.4 + f, y);
-        var col = wall * (sun * face * lit_ + sky * (0.30 + 0.25 * clamp(y / 25.0, 0.0, 1.0)));
+        var col = wall * (sun * face * lit_ + sky * (0.48 + 0.27 * clamp(y / 25.0, 0.0, 1.0)) + sun * (max(L.y, 0.0) * 0.09));
         let room = vec2f(floor(x / bay), floor(fy / 3.4));
         let on = step(0.55, hashf(i32(room.x + c * 16.0), i32(room.y), 292u));
         let pane = sky * mix(0.05, 0.16, hashf(i32(room.x + c * 16.0), i32(room.y), 293u)) + vec3f(1.0, 0.74, 0.45) * (0.45 * dark * max(on * step(0.0, fy), shop));
@@ -3074,14 +3074,15 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     var pcol = wall;
     var prough = stone;
     var pf0 = 0.04;
+    var sheet = 0.0; // 1: the panels are painted glass, which mirrors like the windows do
     switch under {
-        case 0u: { pcol = vec3f(0.02, 0.028, 0.034); prough = 0.12; pf0 = 0.07; }
+        case 0u: { pcol = vec3f(0.02, 0.028, 0.034); prough = 0.05; pf0 = 0.14; sheet = 1.0; }
         case 1u: { pcol = vec3f(0.018, 0.018, 0.02); prough = 0.25; pf0 = 0.05; }
         case 2u: { pcol = vec3f(0.2, 0.21, 0.22); prough = 0.4; pf0 = 0.08; }
         case 3u: { pcol = vec3f(0.62, 0.62, 0.6); prough = 0.35; pf0 = 0.05; }
         case 4u: { pcol = vec3f(0.13, 0.085, 0.05); prough = 0.38; pf0 = 0.14; }
-        case 5u: { pcol = vec3f(0.06, 0.12, 0.19); prough = 0.25; pf0 = 0.06; }
-        case 6u: { pcol = vec3f(0.07, 0.14, 0.11); prough = 0.25; pf0 = 0.06; }
+        case 5u: { pcol = vec3f(0.036, 0.066, 0.1); prough = 0.05; pf0 = 0.16; sheet = 1.0; }
+        case 6u: { pcol = vec3f(0.042, 0.074, 0.062); prough = 0.05; pf0 = 0.16; sheet = 1.0; }
         default: { pcol = wall * 0.86; }
     }
     if (pat == 9u) { pcol = wall * 0.12; }
@@ -3101,13 +3102,13 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     if (pat == 7u) { bars = max(bars, part_every(g.x, 0.0, 0.04, 1.5, f.x)); }
 
     // ---- the glass
-    var tr = vec3f(0.62, 0.66, 0.65);
-    var gf0 = 0.07;
+    var tr = vec3f(0.52, 0.555, 0.55);
+    var gf0 = 0.14;
     var galb = vec3f(0.004);
     switch kind {
-        case 1u: { tr = vec3f(0.24, 0.38, 0.5); gf0 = 0.17; galb = vec3f(0.004, 0.012, 0.024); }
-        case 2u: { tr = vec3f(0.27, 0.42, 0.36); gf0 = 0.12; galb = vec3f(0.004, 0.018, 0.013); }
-        case 3u: { tr = vec3f(0.36, 0.24, 0.14); gf0 = 0.12; galb = vec3f(0.026, 0.014, 0.006); }
+        case 1u: { tr = vec3f(0.22, 0.30, 0.37); gf0 = 0.3; galb = vec3f(0.004, 0.012, 0.024); }
+        case 2u: { tr = vec3f(0.22, 0.31, 0.28); gf0 = 0.28; galb = vec3f(0.004, 0.018, 0.013); }
+        case 3u: { tr = vec3f(0.32, 0.23, 0.15); gf0 = 0.24; galb = vec3f(0.026, 0.014, 0.006); }
         case 4u: { tr = vec3f(0.2, 0.22, 0.24); gf0 = 0.4; galb = vec3f(0.012); }
         case 5u: { tr = vec3f(0.09, 0.095, 0.1); gf0 = 0.07; galb = vec3f(0.002); }
         case 6u: { tr = vec3f(0.3, 0.2, 0.07); gf0 = 0.26; galb = vec3f(0.14, 0.085, 0.022); }
@@ -3137,10 +3138,11 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let bulge = (vec2f(fract(g.x / pane_w), fract(g.y / fh)) - 0.5) * 0.006;
     // in homes a few stand open, tilted in at the head: they mirror another piece of sky
     let ajar = select(0.0, 0.16, homes && fract(h0 * 13.0 + h1_ * 7.0) > 0.92);
-    nn = normalize(n + (T * ((h1_ - 0.5) * tilt + bulge.x) + B * ((h2_ - 0.5) * tilt + bulge.y + ajar)) * still * glass * open);
-    if (i.ao >= 0.5 && glass * open > 0.01) {
+    nn = normalize(n + (T * ((h1_ - 0.5) * tilt + bulge.x) + B * ((h2_ - 0.5) * tilt + bulge.y + ajar)) * still * max(glass, panel * sheet) * open);
+    let mirrors = max(glass, panel * sheet) * open;
+    if (i.ao >= 0.5 && mirrors > 0.01) {
         g_street = street_mirror(n, nn, T, i.rel - ents[i.ent].model[3].xyz, i.rel, fm);
-        g_street.a *= glass * open * seen;
+        g_street.a *= mirrors * seen;
     }
 
     // ---- the solid parts: stone or metal in its joints, streaked by the rain
