@@ -378,32 +378,32 @@ pub fn species_catalog() -> Vec<Species> {
     use Form::*;
     let b = Species::base;
     let oak = Species {
-        height: 20.0, trunk_radius: 0.46, bark: SURF_OAK, bark_tile: 0.75, leaf: LEAF_OAK, card: 0.82, crown_start: 0.22, trunk_frac: 0.5,
+        height: 20.0, trunk_radius: 0.46, bark: SURF_OAK, bark_tile: 0.9, leaf: LEAF_OAK, card: 0.82, crown_start: 0.22, trunk_frac: 0.5,
         limbs: 8, limb_angle: 1.2, limb_len: 0.52, branch_n: 6, twig_n: 7, cards: 8, gnarl: 0.22, up: 0.28, droop: 0.15, leaf_droop: 0.15, flare: 0.75, relief: 0.020, seed: 101,
         ..b("oak", Broadleaf)
     };
     let birch = Species {
-        height: 18.0, trunk_radius: 0.19, bark: SURF_BIRCH, bark_tile: 0.6, leaf: LEAF_BIRCH, card: 0.72, crown_start: 0.31, trunk_frac: 0.82,
+        height: 18.0, trunk_radius: 0.19, bark: SURF_BIRCH, bark_tile: 1.2, leaf: LEAF_BIRCH, card: 0.72, crown_start: 0.31, trunk_frac: 0.82,
         limbs: 11, limb_angle: 0.80, limb_len: 0.36, branch_n: 5, twig_n: 6, cards: 6, gnarl: 0.12, up: 0.25, droop: 0.55, leaf_droop: 0.75, flare: 0.35, relief: 0.004, seed: 202,
         ..b("birch", Broadleaf)
     };
     let beech = Species {
-        height: 26.0, trunk_radius: 0.36, bark: SURF_BEECH, bark_tile: 0.9, leaf: LEAF_BEECH, card: 0.82, crown_start: 0.38, trunk_frac: 0.74,
+        height: 26.0, trunk_radius: 0.36, bark: SURF_BEECH, bark_tile: 1.3, leaf: LEAF_BEECH, card: 0.82, crown_start: 0.38, trunk_frac: 0.74,
         limbs: 11, limb_angle: 0.95, limb_len: 0.38, branch_n: 6, twig_n: 7, cards: 8, gnarl: 0.10, up: 0.30, droop: 0.30, leaf_droop: 0.25, flare: 0.62, relief: 0.006, seed: 303,
         ..b("beech", Broadleaf)
     };
     let maple = Species {
-        height: 17.0, trunk_radius: 0.30, bark: SURF_MAPLE, bark_tile: 0.7, leaf: LEAF_MAPLE, card: 0.86, crown_start: 0.24, trunk_frac: 0.55,
+        height: 17.0, trunk_radius: 0.30, bark: SURF_MAPLE, bark_tile: 1.1, leaf: LEAF_MAPLE, card: 0.86, crown_start: 0.24, trunk_frac: 0.55,
         limbs: 8, limb_angle: 0.95, limb_len: 0.47, branch_n: 6, twig_n: 6, cards: 8, gnarl: 0.14, up: 0.40, droop: 0.20, leaf_droop: 0.30, flare: 0.5, relief: 0.010, seed: 404,
         ..b("maple", Broadleaf)
     };
     let pine = Species {
-        height: 27.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 0.8, leaf: LEAF_PINE, card: 0.56, crown_start: 0.46, trunk_frac: 1.0,
+        height: 27.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 1.3, leaf: LEAF_PINE, card: 0.56, crown_start: 0.46, trunk_frac: 1.0,
         limbs: 24, limb_angle: 0.0, limb_len: 0.27, branch_n: 4, twig_n: 0, cards: 3, gnarl: 0.16, up: 0.75, droop: 0.05, leaf_droop: 0.0, flare: 0.35, relief: 0.018, seed: 505,
         ..b("pine", Whorled)
     };
     let spruce = Species {
-        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 0.80, crown_start: 0.14, trunk_frac: 1.0,
+        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.7, leaf: LEAF_SPRUCE, card: 0.80, crown_start: 0.14, trunk_frac: 1.0,
         limbs: 96, limb_angle: 0.0, limb_len: 0.24, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.32, leaf_droop: 0.0, flare: 0.4, relief: 0.006, seed: 606,
         ..b("spruce", Conifer)
     };
@@ -431,11 +431,11 @@ pub fn species_catalog() -> Vec<Species> {
         Species { height: 0.11, limbs: 5, seed: 1515, ..b("mushroom", Mushroom) },
         Species { height: 0.55, seed: 1616, ..b("rock", Rock) },
         Species { height: 2.3, seed: 1717, ..b("boulder", Rock) },
-        Species { height: 0.5, trunk_radius: 0.24, bark: SURF_OAK, bark_tile: 0.75, seed: 1818, ..b("log", Log) },
-        Species { height: 1.5, trunk_radius: 0.27, bark: SURF_OAK, bark_tile: 0.75, flare: 0.7, relief: 0.020, seed: 1919, ..b("stump", Stump) },
+        Species { height: 0.5, trunk_radius: 0.24, bark: SURF_OAK, bark_tile: 0.9, seed: 1818, ..b("log", Log) },
+        Species { height: 1.5, trunk_radius: 0.27, bark: SURF_OAK, bark_tile: 0.9, flare: 0.7, relief: 0.020, seed: 1919, ..b("stump", Stump) },
         Species { height: 0.1, bark: SURF_DEAD, bark_tile: 0.3, seed: 2020, ..b("twigs", Twigs) },
-        Species { height: 0.5, trunk_radius: 0.25, bark: SURF_OAK, bark_tile: 0.75, seed: 2121, ..b("fallen", Fallen) },
-        Species { height: 0.5, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, seed: 2222, ..b("windthrow", Windthrow) },
+        Species { height: 0.5, trunk_radius: 0.25, bark: SURF_OAK, bark_tile: 0.9, seed: 2121, ..b("fallen", Fallen) },
+        Species { height: 0.5, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.7, seed: 2222, ..b("windthrow", Windthrow) },
         Species { height: 0.085, ..b("leaflitter", Litter) },
         Species { height: 0.09, ..b("cones", Litter) },
         Species { height: 0.045, ..b("pebbles", Litter) },
@@ -446,15 +446,15 @@ pub fn species_catalog() -> Vec<Species> {
         Species { height: 0.11, ..b("drift", Litter) },
         // ---- Earth biome library
         Species {
-            height: 30.0, trunk_radius: 0.36, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_FIR, card: 0.85, crown_start: 0.16, trunk_frac: 1.0,
+            height: 30.0, trunk_radius: 0.36, bark: SURF_SPRUCE, bark_tile: 0.7, leaf: LEAF_FIR, card: 0.85, crown_start: 0.16, trunk_frac: 1.0,
             limbs: 31, limb_len: 0.17, branch_n: 5, cards: 2, gnarl: 0.05, up: 0.45, droop: 0.30, flare: 0.4, relief: 0.006, seed: 3401, ..b("fir", Whorled)
         },
         Species {
-            height: 27.0, trunk_radius: 0.33, bark: SURF_PINE, bark_tile: 0.7, leaf: LEAF_LARCH, card: 1.0, crown_start: 0.22, trunk_frac: 1.0,
+            height: 27.0, trunk_radius: 0.33, bark: SURF_PINE, bark_tile: 1.2, leaf: LEAF_LARCH, card: 1.0, crown_start: 0.22, trunk_frac: 1.0,
             limbs: 24, limb_len: 0.20, branch_n: 5, cards: 2, gnarl: 0.08, up: 0.55, droop: 0.45, flare: 0.45, relief: 0.016, seed: 3502, ..b("larch", Whorled)
         },
         Species {
-            height: 24.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 0.8, leaf: LEAF_PINE, card: 0.60, crown_start: 0.50, trunk_frac: 1.0,
+            height: 24.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 1.3, leaf: LEAF_PINE, card: 0.60, crown_start: 0.50, trunk_frac: 1.0,
             limbs: 19, limb_len: 0.30, branch_n: 4, cards: 3, gnarl: 0.20, up: 0.80, droop: 0.05, flare: 0.35, relief: 0.018, seed: 3603, ..b("scots_pine", Whorled)
         },
         // palms: `gnarl` is the lean of the stem, `up` how it curves back upright, `droop` how far below level the

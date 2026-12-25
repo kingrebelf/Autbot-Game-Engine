@@ -68,6 +68,7 @@ mod tools;
 mod townmesh;
 mod treegen;
 mod ui;
+mod plantscan;
 mod vegtex;
 mod weather;
 mod world;

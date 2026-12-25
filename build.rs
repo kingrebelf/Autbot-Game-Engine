@@ -2,7 +2,7 @@
 //! costs the icon in Explorer; the build carries on.
 
 /// A fingerprint of the engine's source, for caches of what it generates (the procedural textures): FNV-1a over
-/// every file under src/, in name order.
+/// every file under src/ and the photo scans, in name order.
 fn source_hash() -> u64 {
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         if let Ok(rd) = std::fs::read_dir(dir) {
@@ -14,6 +14,7 @@ fn source_hash() -> u64 {
     }
     let mut files = vec![];
     walk(std::path::Path::new("src"), &mut files);
+    walk(std::path::Path::new("assets/scans"), &mut files);
     files.sort();
     let mut h: u64 = 0xcbf29ce484222325;
     for f in files {
@@ -30,6 +31,7 @@ fn source_hash() -> u64 {
 
 fn main() {
     println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=assets/scans");
     println!("cargo:rustc-env=AUTBOT_SRC_HASH={:016x}", source_hash());
     println!("cargo:rerun-if-changed=assets/branding/autbot.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
