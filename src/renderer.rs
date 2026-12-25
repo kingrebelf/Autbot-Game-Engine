@@ -153,7 +153,8 @@ pub struct Globals {
     /// Cloud shadows (cloudshadow.rs `uniform`): x half the map's side (m), y how dark (0 = off), z texels, w 0.
     pub cshadow: [f32; 4],
     /// Shading models of characters and props (lighting.wgsl): x 1 = skin subsurface scattering (`skin_sss`), y 1 =
-    /// hair highlights (`hair_shading`), z 1 = clear coat and sheen layers (`material_layers`), w 0.
+    /// hair highlights (`hair_shading`), z 1 = clear coat and sheen layers (`material_layers`),
+    /// w how far off lightning strikes (m, negative: inside the cloud, `Engine::strike`).
     pub shade: [f32; 4],
     /// Shadows of local lights (local_shadows.rs): x 0 off, 1 ray traced, 2 shadow maps (the engine puts 1 for on, the
     /// renderer what the GPU and this frame allow); y how many lights a pixel shadows (rays); z lights with maps; w 0.

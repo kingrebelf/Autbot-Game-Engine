@@ -90,9 +90,9 @@ impl Roofs {
     }
 }
 
-/// Look again at what is over the camera, if it is raining or snowing.
+/// Look again at what is over the camera, if it is raining or snowing or there is fog to keep out.
 pub fn update(e: &mut Engine, eye: DVec3) {
-    if e.settings.rain <= 0.0 && e.settings.snow <= 0.0 {
+    if e.settings.rain <= 0.0 && e.settings.snow <= 0.0 && e.settings.fog_density < 0.0012 {
         e.shelter.dry = None;
         e.shelter.at = None;
         return;
