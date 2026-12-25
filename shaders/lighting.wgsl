@@ -256,6 +256,8 @@ fn light_cluster(rel: vec3f) -> i32 {
 fn headlamp(d: vec3f, axis: vec4f) -> f32 {
     let z = dot(d, axis.xyz);
     if (z < 0.2) { return 0.0; }
+    // (what strays off lens and glass, gone well before the lamp's own plane: cut off there it drew a line on the road)
+    let stray = 0.003 * smoothstep(0.2, 0.8, z);
     let side = normalize(cross(axis.xyz, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-5, 0.0, 0.0));
     let x = dot(d, side) / z;
     let y = dot(d, cross(side, axis.xyz)) / z;
@@ -266,9 +268,9 @@ fn headlamp(d: vec3f, axis: vec4f) -> f32 {
     let edge = 0.045 + select(clamp(x * 0.2, 0.0, 0.03), 0.0, axis.w > 3.5);
     let below = max(edge - y, 0.0);
     let on = smoothstep(-0.007, 0.004, edge - y);
-    if (axis.w > 3.5) { return on * exp(-(x * x) / 0.8 - below / 0.12 - (below * below) / 0.09) + 0.002; }
+    if (axis.w > 3.5) { return on * exp(-(x * x) / 0.8 - below / 0.12 - (below * below) / 0.09) + stray; }
     // (little of it on the road just ahead, or that would outshine everything further on)
-    return on * exp(-(below * below) / 0.012) * (0.75 * exp(-(x * x) / 0.023 - below / 0.045) + 0.3 * exp(-(x * x) / 0.25 - below / 0.09)) + 0.003;
+    return on * exp(-(below * below) / 0.012) * (0.75 * exp(-(x * x) / 0.023 - below / 0.045) + 0.3 * exp(-(x * x) / 0.25 - below / 0.09)) + stray;
 }
 
 fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32) -> vec3f {
