@@ -15,7 +15,6 @@ use crate::traffic::bus::{self, Service};
 use genesis::d2;
 use glam::Vec3;
 use serde_json::json;
-use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -519,7 +518,7 @@ pub(super) fn look_out(st: &mut PopState, now: f64, time: f64, me: P2, share: us
         (out, stay)
     };
     let list = &look.list[look.at..end];
-    let found = if list.len() < 8192 { vec![sort(list)] } else { crate::engine::frame_pool().install(|| list.par_chunks(1024).map(sort).collect()) };
+    let found = if list.len() < 8192 { vec![sort(list)] } else { crate::together::chunks(list, 1024, |_, l| sort(l)) };
     look.at = end;
     for (out, stay) in found {
         look.out.extend(out);
