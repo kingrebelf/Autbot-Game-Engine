@@ -120,7 +120,7 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
             match k {
                 // (above the brow, over the ears, down to the nape)
                 "beanie" => q.y - 0.10 * q.z - 7.36 + 0.10 * sstep(0.2, -0.6, q.z),
-                "flat_cap" => q.y - 0.16 * q.z - 7.72,
+                "flat_cap" => q.y - 0.16 * q.z - 7.54,
                 "coif" | "headscarf" | "bonnet" => (q.y - 6.55 + 0.75 * sstep(0.0, -0.5, q.z)).min(0.62 - q.z + 0.42 * (q.y - 7.45)),
                 _ => q.y - 7.7,
             }
@@ -196,7 +196,7 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
         if matches!(k, "flat_cap" | "bonnet") {
             // a stiffened peak in front, or a brim that frames the face
             let n = if small { 24 } else { 8 };
-            let (c, rad) = ring(ward, if k == "flat_cap" { 7.80 } else { 7.55 }, 64);
+            let (c, rad) = ring(ward, if k == "flat_cap" { 7.62 } else { 7.55 }, 64);
             let half = if k == "flat_cap" { 1.05f32 } else { 1.75 };
             let mut h = Piece::new("hat_peak", Mat::Cloth("hat".into()));
             h.tint = g.color;
@@ -208,8 +208,10 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
                 let edge = 1.0 - s.abs().powi(3);
                 for (j, (f, up)) in [(0.0f32, 0.004f32), (0.35, 0.0045), (0.7, 0.004), (1.0, 0.0015), (1.0, -0.0015), (0.5, -0.004), (0.0, -0.004)].iter().enumerate() {
                     let q = if k == "flat_cap" {
-                        let out = 0.03 + 0.46 * edge * f;
-                        Vec3::new(c.x + a.sin() * (r + out * u), c.y + (0.02 - 0.16 * f * edge) * u - 0.12 * s * s * u, c.z + a.cos() * (r + out * u))
+                        // (its inner edge is sewn in under the cap, so nothing shows between the two)
+                        let out = -0.02 + 0.51 * edge * f;
+                        let tuck = 0.13 * (1.0 - f / 0.35).max(0.0);
+                        Vec3::new(c.x + a.sin() * (r + out * u), c.y + (0.04 + tuck - 0.16 * f * edge) * u - 0.10 * s * s * u, c.z + a.cos() * (r + out * u))
                     } else {
                         // (up over the forehead and down past the cheeks)
                         let t = s * 2.15;
@@ -237,7 +239,7 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
         finish(&mut piece, ward);
     }
     // --- the scalp under it
-    let line = move |q: Vec3| if turned { q.y - 0.12 * q.z - base } else if matches!(k, "coif" | "headscarf" | "bonnet") { (q.y - 6.7).min(0.42 - q.z + 0.42 * (q.y - 7.45)) } else { q.y - 0.12 * q.z - if k == "beanie" { 7.48 } else { 7.75 } };
+    let line = move |q: Vec3| if turned { q.y - 0.12 * q.z - base } else if matches!(k, "coif" | "headscarf" | "bonnet") { (q.y - 6.7).min(0.42 - q.z + 0.42 * (q.y - 7.45)) } else { q.y - 0.12 * q.z - if k == "beanie" { 7.48 } else { 7.60 } };
     let cover: Vec<bool> = (0..p.base.len()).map(|i| !p.ring[i].is_empty() && p.base[i].x.abs() < 1.1 && p.base[i].y > 6.2 && line(p.base[i]) > 0.0).collect();
     for i in 0..cover.len() {
         if cover[i] {
