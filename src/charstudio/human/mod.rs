@@ -210,7 +210,8 @@ pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
 pub fn pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
-        let n = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 16);
+        // (people are made in play too: two thirds of the cores stay free for the frame)
+        let n = std::thread::available_parallelism().map_or(4, |n| n.get() / 3).clamp(2, 6);
         rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("charstudio {i}")).start_handler(|_| crate::robust::step_back()).build().expect("charstudio thread pool")
     })
 }

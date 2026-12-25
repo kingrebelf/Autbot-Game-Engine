@@ -640,7 +640,7 @@ pub(crate) fn placement(e: &crate::engine::Engine, ent: &crate::scene::Entity) -
 pub fn apply(e: &mut crate::engine::Engine, id: u32, model: &crate::anim::Model, pose: &mut [Trs], dt: f32) {
     let (ent, animated): (crate::scene::Entity, Vec<u32>) = {
         let c = e.scripts.ctx.borrow();
-        let Some(x) = c.entities.iter().find(|x| x.id == id) else { return };
+        let Some(x) = c.entity(id) else { return };
         let feet = x.foot_ik && e.settings.foot_ik;
         let has_targets = e.anims.ik.ents.get(&id).is_some_and(|s| !s.targets.is_empty());
         if !feet && !has_targets {
@@ -716,7 +716,7 @@ pub fn apply(e: &mut crate::engine::Engine, id: u32, model: &crate::anim::Model,
             .map(|t| {
                 let p = match &t.goal {
                     Goal::Point(p) => Some(*p),
-                    Goal::Entity(oid, off) => c.entities.iter().find(|x| x.id == *oid).map(|x| {
+                    Goal::Entity(oid, off) => c.entity(*oid).map(|x| {
                         let (pl, _) = placement(e, x);
                         pl.t + pl.r * (*off * Vec3::from(x.scale))
                     }),

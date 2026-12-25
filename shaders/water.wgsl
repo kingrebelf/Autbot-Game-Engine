@@ -545,7 +545,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     if (i.warm > 0.0) {
         // (from high up the whole shallow shelf shows its colour, as the Bahamas banks do from orbit)
         let shelf = exp(-max(i.depth, 0.0) * mix(0.085, 0.012, smoothstep(30000.0, 300000.0, dist)));
-        scatter = mix(scatter, mix(vec3f(0.004, 0.019, 0.038), vec3f(0.040, 0.145, 0.130), shelf), i.warm);
+        scatter = mix(scatter, mix(vec3f(0.004, 0.019, 0.038), vec3f(0.027, 0.088, 0.082), shelf), i.warm);
     }
     // a cirque lake: dark teal, the glacial flour in it scattering a little blue-green out of the depths
     if (i.tarn > 0.0) { scatter = mix(scatter, mix(vec3f(0.018, 0.062, 0.066), vec3f(0.004, 0.024, 0.032), clamp(1.0 - exp(-i.depth * 0.15), 0.0, 1.0)), i.tarn); }
@@ -579,7 +579,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
         // running water has no shore foam)
         // (nor in a delta's channels and lagoons, sheltered and too shallow for the surf: its lines came out as even
         // white dashes along them)
-        let still = (1.0 - smoothstep(0.0004, 0.01, dot(i.flow, i.flow))) * (1.0 - smoothstep(500.0, 1500.0, dist)) * (1.0 - smoothstep(0.2, 0.6, i.silt.w * f32(DELTA_CODE)));
+        let still = (1.0 - smoothstep(0.0004, 0.01, dot(i.flow, i.flow))) * (1.0 - smoothstep(180.0, 800.0, dist)) * (1.0 - smoothstep(0.2, 0.6, i.silt.w * f32(DELTA_CODE)));
         if (still > 0.0) {
             let wp = wpos_from_rel(i.body, i.rel);
             let t = G.cam_pos.w;
