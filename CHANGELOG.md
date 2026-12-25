@@ -2769,6 +2769,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Bakeries show bread and bookshops books, with a name over the door to match. Cafés have a counter with a coffee
   machine, cakes under glass and price boards.
 
+### Softer hair up close
+- A receding hairline thins out over centimetres, with skin between the last hairs, and no longer ends in hard-edged patches.
+- Full beards are dense to the skin, without bald spots, and stay in front of the earlobe.
+- Long hair leads over a collar or a shoulder in one bend and tapers to fine ends, where single ribbons used to kink.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.

@@ -54,7 +54,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         "moustache" => (330, 8.0 + 6.0 * g.f()),
         "goatee" => (840, 8.0 + 12.0 * g.f()),
         // (a crowd's beard has as few as ever)
-        "beard" => (if r.detail == "crowd" { 2100 } else { 2650 }, 11.0 + 22.0 * g.f().powf(1.4)),
+        "beard" => (if r.detail == "crowd" { 2100 } else { 1800 }, 11.0 + 22.0 * g.f().powf(1.4)),
         _ => return None,
     };
     let k = ward.body.marks.head.hh / 0.225;
@@ -74,15 +74,15 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     let grow = |q: Vec3| if q.z < 1.36 - 0.9 * q.x.abs() && q.x.abs() < 0.45 && q.y > my - 0.2 { 0.0 } else { field(q, style, my) };
     let whole = matches!(style, "beard" | "goatee") && count > 0.5;
     if whole {
-        shade(&mut sink, ward, k, tag(0.42, grey, 0.5), &grow);
+        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &grow);
     }
     for (i, root) in roots(ward, (n as f32 * count) as usize, &mut g, reach, grow).into_iter().enumerate() {
         // (under the hairs one sees a beard is dense with short ones: without them it is tufts on bare skin)
-        let (stubble, long) = if whole && i % 5 > 1 { (true, 3.6) } else { (stubble, long) };
-        let u = [g.f(), g.f(), g.f(), g.f()];
         let q = root.q;
         let x = q.x.abs();
         let lip = q.y > my + 0.02 && x < 0.36 && q.z > 1.0;
+        let (stubble, long) = if whole && !lip && i % 5 > 2 { (true, 3.6) } else { (stubble, long) };
+        let u = [g.f(), g.f(), g.f(), g.f()];
         // down the cheeks and a little forward; out to both sides from under the nose; forward and down under the chin
         let under = sstep(-0.2, -0.75, root.n.y);
         let flow = if lip { Vec3::new(q.x.signum() * (0.35 + x * 2.6), -0.75, 0.1) } else { Vec3::new(-q.x * 0.35, -1.0, 0.25 + 1.1 * under) };
@@ -129,7 +129,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
 
 /// What lies under a full beard: the skin itself half a millimetre up in an even shade of hair, thinning out to its edge. Between
 /// the hairs one sees more hair there, not skin.
-fn shade(sink: &mut Sink, ward: &Wardrobe, k: f32, tg: [f32; 2], grow: &dyn Fn(Vec3) -> f32) {
+fn shade(sink: &mut Sink, ward: &Wardrobe, k: f32, my: f32, tg: [f32; 2], grow: &dyn Fn(Vec3) -> f32) {
     let (p, tl) = (pack(), strands::cap());
     let much: Vec<f32> = p.base.iter().map(|q| if q.y > 5.85 && q.y < 7.45 && q.z > 0.0 && q.x.abs() < 0.86 { grow(*q) } else { 0.0 }).collect();
     let mut at = std::collections::HashMap::new();
@@ -137,14 +137,16 @@ fn shade(sink: &mut Sink, ward: &Wardrobe, k: f32, tg: [f32; 2], grow: &dyn Fn(V
         let v = t.map(|i| {
             *at.entry(i).or_insert_with(|| {
                 let i = i as usize;
-                let cover = 0.78 * much[i].powf(1.3);
+                let q = p.base[i];
+                // (a moustache is thinner: hairs over skin, or it is a smudge under the nose)
+                let cover = 0.86 * much[i].powf(1.3) * if q.y > my && q.x.abs() < 0.40 { 0.45 } else { 1.0 };
                 let u = 0.5 + 0.4 * (i as f32 * 2.4).sin();
                 sink.p.pos.push(ward.body.v[i] + ward.nrm[i] * (0.0002 + 0.0004 * much[i]) * k);
                 sink.p.nrm.push(ward.nrm[i]);
                 sink.p.uv.push([tl.u[0] + (tl.u[1] - tl.u[0]) * u + tg[0], tl.v[0] + (tl.v[1] - tl.v[0]) * (0.02 + 0.93 * cover) + tg[1]]);
                 sink.p.refs.push([i as u16; 3]);
                 sink.p.ref_w.push([1.0, 0.0, 0.0]);
-                sink.p.weights.push(ward.w[i]);
+                sink.p.weights.push(ward.w[i].limited());
                 sink.p.occl.push(1.0 - 0.3 * cover);
                 sink.p.pos.len() as u32 - 1
             })
