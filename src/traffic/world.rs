@@ -832,20 +832,22 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
                 mask |= 1 << vl::F_SIGNAL_R;
             }
         }
-        cars.push((models::index(c.body.name()), models::level(rel.length() as f32), models::Paint::of(c.paint, mask as f32, c.id as u64), model, (!parked).then_some(c.id as u64)));
+        cars.push((models::index(c.body.name()), models::level(rel.length() as f32), models::Paint::of(c.paint, mask as f32, c.id as u64), model, c.id, parked));
         n += 1;
     }
     let mut shared = models::Shared::now(&e.renderer);
     let under = models::Shade::now(&mut e.renderer);
     let people = drivers::People::now(&mut e.renderer);
-    for (kind, lod, paint, model, driver) in cars {
+    for (kind, lod, paint, model, id, parked) in cars {
         // (further off the glass is dark, and nobody is seen behind it)
-        if lod == 0 {
-            ents.extend(driver.and_then(|id| people.draw(kind, id, model)));
+        if lod == 0 && !parked {
+            ents.extend(people.draw(kind, id as u64, model));
         }
         ents.extend(under.draw(kind, model, model.w_axis.truncate().length()));
         if let Some(mesh) = shared.get(&mut e.renderer, kind, models::Part::Whole, lod) {
-            ents.push(paint.draw(mesh, model));
+            let d = paint.draw(mesh, model);
+            e.movers.track(crate::movers::Key::Traffic(id), &d, b2r, center);
+            ents.push(d);
         }
     }
     m.sim.stats.far_drawn = n;

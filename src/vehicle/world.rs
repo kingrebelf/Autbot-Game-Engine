@@ -9,6 +9,7 @@ use super::procedural::{debris, drivers, models};
 use super::sim::{Controls, Ground, PhysicsCfg, Sim, Trunk, PROFILES};
 use super::vfs::Vfs;
 use crate::engine::Engine;
+use crate::movers::Key;
 use crate::renderer::{EntityDraw, MeshRange};
 use glam::{DMat3, DVec3, Mat4, Vec3};
 use serde_json::{json, Value};
@@ -823,7 +824,10 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         // a traffic car's driver (a wreck stands empty)
         if let (Some(q), Some(id), 0) = (&pose, v.name.strip_prefix("traffic:").and_then(|n| n.parse::<u64>().ok()), models::level(rel.length())) {
             if v.range.is_none() {
-                ents.extend(people.draw(models::index(&v.config), id, place(q.m, q.p)));
+                if let Some(d) = people.draw(models::index(&v.config), id, place(q.m, q.p)) {
+                    e.movers.track(Key::Part(v.id, u8::MAX), &d, b2r, center);
+                    ents.push(d);
+                }
             }
         }
         let paint = paint_of(v);
@@ -833,11 +837,17 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             // (far off the wheels go with the body)
             let part = if lod + 1 < models::LEVELS { models::Part::Body } else { models::Part::Whole };
             if let Some(mesh) = shared.get(&mut e.renderer, kind, part, lod) {
-                ents.push(paint.draw(mesh, place(q.m, q.p)));
+                let d = paint.draw(mesh, place(q.m, q.p));
+                e.movers.track(Key::Vehicle(v.id), &d, b2r, center);
+                ents.push(d);
             }
             if part == models::Part::Body {
                 if let Some(mesh) = shared.get(&mut e.renderer, kind, models::Part::Wheel, lod) {
-                    ents.extend(v.sim.wheels.iter().filter_map(|w| models::wheel(&v.sim, &w.def)).map(|(m, p)| paint.draw(mesh, place(m, p))));
+                    for (i, (m, p)) in v.sim.wheels.iter().filter_map(|w| models::wheel(&v.sim, &w.def)).enumerate() {
+                        let d = paint.draw(mesh, place(m, p));
+                        e.movers.track(Key::Part(v.id, i as u8), &d, b2r, center);
+                        ents.push(d);
+                    }
                 }
             }
         }
@@ -883,7 +893,10 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             let r = MeshRange { first_index: range.first_index, index_count: 0, base_vertex: range.base_vertex + first as i32, radius: range.radius };
             e.renderer.write_entity_vertices(r, &verts);
         }
-        ents.extend(draw);
+        if let Some(d) = draw {
+            e.movers.track(Key::Vehicle(v.id), &d, b2r, center);
+            ents.push(d);
+        }
     }
     e.vehicles.list = list;
     draw_left(e, b2r, center, fallen, ents);
