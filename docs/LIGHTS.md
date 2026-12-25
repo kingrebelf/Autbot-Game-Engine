@@ -75,8 +75,8 @@ window lets in the sky and the lit ground outside, light bounces between floor, 
 corners and the floor under furniture lie in shade, and smooth floors mirror windows and lamps. What a room is made of
 stands in its lamp entity's `light.room` (written by `plan_building` and the planners of towns; see src/roomlight.rs).
 The nearest 64 rooms within 90 m are done this way; the others keep the plain light. In such a room other lights count
-only when they stand in the room themselves: a street lamp no longer shines through the wall. Switch the light off
-(`set_light {id, on: false}`) and the room goes back to the light that finds its way in from the sky.
+only when they stand in the room themselves: a street lamp no longer shines through the wall. `set_light {id,
+on: false}` puts the room's lamps out and leaves the daylight; `brightness` and `color` change them all.
 
 ## Scripts
 

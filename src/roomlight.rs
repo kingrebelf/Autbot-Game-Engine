@@ -30,7 +30,8 @@ pub struct RoomLight {
     pub centre: [f32; 3],
     /// half its size
     pub half: [f32; 3],
-    /// what the lamps give off together: light times square metres (a floor in noon sun gets 3 per square metre)
+    /// what the lamps give off together for each 1 of the light's `brightness`: light times square metres (a floor in
+    /// noon sun gets 3 per square metre)
     pub flux: f32,
     /// how much of that goes every way, not just down (0 a flat panel .. 1 a bare bulb)
     pub round: f32,
@@ -139,16 +140,17 @@ fn pack(a: f32, b: f32) -> f32 {
 }
 
 /// `rel`: the entity's place from the camera; `axes`: its frame in render space; `lamp`: its light as a plain one
-/// (colour, strength and flicker come from there).
-pub fn gpu(r: &RoomLight, rel: DVec3, axes: DMat3, lamp: LightGpu, brightness: f32) -> RoomGpu {
+/// (colour, strength and flicker come from there); `on`: whether the lamps burn. By day the windows light the room
+/// without them.
+pub fn gpu(r: &RoomLight, rel: DVec3, axes: DMat3, lamp: LightGpu, on: bool) -> RoomGpu {
     let c = (rel + axes * Vec3::from(r.centre).as_dvec3()).as_vec3();
     let half = Vec3::from(r.half);
     let q = (axes.transpose() * -c.as_dvec3()).as_vec3();
     let dist = (q.abs() - half).max(Vec3::ZERO).length();
     let x = (axes * DVec3::X).as_vec3();
     let header = LightGpu { pos_range: [c.x, c.y, c.z, half.length() + 0.5], color: [0.0, 0.0, 0.0, -3.0], dir_inner: [x.x, x.y, x.z, half.x], shadow: [-1.0, half.y, 0.0, half.z] };
-    // (the plain light's colour over its set strength: the hue, dimmed as a flame gutters)
-    let hue: [f32; 3] = std::array::from_fn(|i| lamp.color[i] / (3.0 * brightness).max(1e-6));
+    let hue = [0, 1, 2].map(|i| if on { lamp.color[i] / 3.0 } else { 0.0 });
+    let lamp = if on { lamp } else { LightGpu { color: [0.0, 0.0, 0.0, lamp.color[3]], ..lamp } };
     // (indoors the eye and a camera take most of a lamp's warmth for white: a third of it stays)
     let luma = hue[0] * 0.2126 + hue[1] * 0.7152 + hue[2] * 0.0722;
     let flux = hue.map(|h| (luma + (h - luma) * 0.35) * r.flux);
@@ -218,7 +220,7 @@ mod tests {
     fn the_nearest_rooms_get_headers_that_find_their_description() {
         let r = office();
         let lamp = LightGpu { pos_range: [0.0, 0.0, 0.0, 9.0], color: [3.0, 3.0, 3.0, -2.0], dir_inner: [0.0; 4], shadow: [-1.0, 0.1, 0.0, 0.0] };
-        let rooms: Vec<RoomGpu> = (0..80).rev().map(|i| gpu(&r, DVec3::new(i as f64 * 1.0, 0.0, 0.0), DMat3::IDENTITY, lamp, 1.0)).collect();
+        let rooms: Vec<RoomGpu> = (0..80).rev().map(|i| gpu(&r, DVec3::new(i as f64 * 1.0, 0.0, 0.0), DMat3::IDENTITY, lamp, true)).collect();
         assert_eq!(rooms.last().unwrap().dist, 0.0);
         let (heads, data, plain) = pick(rooms);
         assert_eq!(heads.len() + plain.len(), 80);

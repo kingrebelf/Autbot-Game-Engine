@@ -1953,14 +1953,15 @@ impl Engine {
                 } else if kit && mesh.is_none() && town.wants(&e.mesh) {
                     out.asks.push((i, false));
                 }
-                if let Some(l) = e.light.as_ref().filter(|l| l.shines(dark)) {
+                if let Some(l) = e.light.as_ref().filter(|l| l.shines(dark) || l.room.is_some()) {
                     let axes = crate::lights::entity_axes(b2r * kept.axes, e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                     let at = b2r * wp + center;
                     let g = crate::lights::gpu(l, at + off, axes, time, e.id);
                     match &l.room {
-                        Some(r) if at.length() < (crate::roomlight::REACH + Vec3::from(r.half).length()) as f64 => out.rooms.push(crate::roomlight::gpu(r, at, axes, g, l.brightness)),
-                        _ => out.lights.push(g),
+                        Some(r) if at.length() < (crate::roomlight::REACH + Vec3::from(r.half).length()) as f64 => out.rooms.push(crate::roomlight::gpu(r, at, axes, g, l.shines(dark))),
+                        _ if l.shines(dark) => out.lights.push(g),
+                        _ => {}
                     }
                 }
                 let Some(mesh) = mesh else { return };

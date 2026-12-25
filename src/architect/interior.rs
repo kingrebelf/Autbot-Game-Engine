@@ -2082,9 +2082,10 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
                 if room.is_some() || *lamps_left > 0 && !(fire && dim.x * dim.z < 25.0) {
                     *lamps_left -= 1;
                     let reach = Vec2::new(dim.x, dim.z).length();
+                    let brightness = (0.35 + dim.x * dim.z * 0.045).min(if nx * nz > 1.5 { 9.0 } else { 4.0 }) * if old { 0.5 } else { 1.0 };
                     pt.light = Some(EntityLight {
                         color: if old { "#ffb066" } else if era_index(&pt.era) == 4 { "#ffd09a" } else if p.is_public { "#fff1df" } else { "#ffdfb5" }.into(),
-                        brightness: (0.35 + dim.x * dim.z * 0.045).min(if nx * nz > 1.5 { 9.0 } else { 4.0 }) * if old { 0.5 } else { 1.0 },
+                        brightness,
                         range: (reach * 0.8).clamp(3.5, if nx * nz > 1.5 { 30.0 } else { 20.0 }),
                         offset: [0.0, top - s.wall_h * 0.5 - 0.8, 0.0],
                         flicker: if old { 0.15 } else { 0.0 },
@@ -2092,6 +2093,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
                         room: room.map(|mut w| {
                             w.centre[0] -= r3c(m.x);
                             w.centre[2] -= r3c(m.y);
+                            w.flux /= brightness;
                             w
                         }),
                         ..Default::default()
