@@ -93,7 +93,7 @@ fn populate_fills_homes_and_jobs_deterministically() {
 }
 
 fn run_day(places: &[Place], people: &mut [Resident], from: f64, hours: f64, step_h: f64) -> Vec<HashMap<Activity, usize>> {
-    let homes: HashMap<u32, usize> = people.iter().map(|r| (r.id, r.home)).collect();
+    let homes: Lookup<u32, usize> = people.iter().map(|r| (r.id, r.home)).collect();
     let mut log = vec![];
     let mut t = from;
     while t < from + hours {
@@ -140,7 +140,7 @@ fn people_keep_a_believable_day() {
 fn trips_take_time_and_end_at_the_door() {
     let places = town();
     let mut people = populate(&places, &GenOptions { seed: 5, max: 40, first_id: 1, incomers: 0 });
-    let homes: HashMap<u32, usize> = people.iter().map(|r| (r.id, r.home)).collect();
+    let homes: Lookup<u32, usize> = people.iter().map(|r| (r.id, r.home)).collect();
     let r = people.iter_mut().find(|r| r.occupation == "office worker").expect("an office worker");
     // just before their shift on a Monday
     let start = r.shift[0] as f64 - 0.5;
@@ -168,7 +168,7 @@ fn trips_take_time_and_end_at_the_door() {
 fn utility_choice_follows_needs() {
     let places = town();
     let people = populate(&places, &GenOptions { seed: 2, max: 0, first_id: 1, incomers: 0 });
-    let homes: HashMap<u32, usize> = people.iter().map(|r| (r.id, r.home)).collect();
+    let homes: Lookup<u32, usize> = people.iter().map(|r| (r.id, r.home)).collect();
     let mut r = people.iter().find(|r| r.occupation == "retired" || r.occupation == "unemployed").expect("someone free").clone();
     let mut rng = Rng::new(1);
     // starving at lunchtime on a Saturday: eat
@@ -403,7 +403,7 @@ mod mind_tests {
         use super::super::sim::*;
         let places = town();
         let mut r = populate(&places, &GenOptions { seed: 4, max: 1, first_id: 1, incomers: 0 }).remove(0);
-        let homes = std::collections::HashMap::from([(r.id, r.home)]);
+        let homes = super::Lookup::from_iter([(r.id, r.home)]);
         r.trip = None;
         r.spot = None;
         r.at = Some(r.home);
@@ -842,4 +842,35 @@ fn the_same_places_and_seed_make_the_same_people() {
     let (a, b) = (make(), make());
     assert_eq!(a.len(), b.len());
     assert!(a.iter().zip(&b).all(|(x, y)| x.id == y.id && x.name == y.name && x.home == y.home && x.workplace == y.workplace && x.shift == y.shift));
+}
+
+/// Towns move in one after the other: the look-up tables grow with them and are the same as if made at once.
+#[test]
+fn towns_joining_keep_the_lookups_right() {
+    let named = |plan: &str| {
+        let mut l = town();
+        l.iter_mut().for_each(|p| p.plan = plan.into());
+        l
+    };
+    let mut st = super::PopState::default();
+    for (k, plan) in ["a", "b", "c"].iter().enumerate() {
+        let (n, places) = super::add_population(&mut st, named(plan), 3 + k as u64, 500, 8.0);
+        assert!(n > 0 && places == town().len());
+        st.recache();
+    }
+    let right = |st: &super::PopState| {
+        assert_eq!(st.cache.index.len(), st.residents.len());
+        for (i, r) in st.residents.iter().enumerate() {
+            assert_eq!(st.cache.index[&r.id], i);
+            assert_eq!(st.cache.homes[&r.id], r.home);
+            assert!(st.cache.households[&r.household].contains(&i));
+        }
+        assert_eq!(st.cache.households.values().map(|l| l.len()).sum::<usize>(), st.residents.len());
+    };
+    right(&st);
+    // one of them goes: everybody after them moves up
+    super::remove_plans(&mut st, &std::collections::BTreeSet::from(["a".to_string()]));
+    st.recache();
+    right(&st);
+    assert!(st.residents.iter().all(|r| st.places[r.home].plan != "a"));
 }
