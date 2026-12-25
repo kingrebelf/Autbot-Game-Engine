@@ -58,6 +58,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Woods seen from the air are heaps of boughs with dark clefts between them. Far crowns used to be smooth pads.
 - `census` also says where the nearest animal of each kind stands.
 
+### Streets closer to what one sees in a city
+- Cars wear the colours cars have: four in five are white, black, grey or silver, the rest mostly dark blue and red, and
+  most vans are white. One in eleven is a van, where it was one in five.
+- At lunch more people leave work, over a longer midday, and walk a few streets to eat instead of next door.
+- People who stand still no longer hover over a pavement or sink into it when the street under them is drawn after they
+  came, and nobody holds an arm out at nothing any more when they do odd jobs in front of a house.
+
 ### Crowds and traffic cost less
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
   more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is

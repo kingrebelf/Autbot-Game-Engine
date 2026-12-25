@@ -101,7 +101,8 @@ impl Stance {
             },
             // (idle_rail needs a rail: against a wall the arms are folded)
             Stance::Lean => if roll < 0.7 { &["idle_fold_arms", "idle"] } else { &["idle_phone", "idle"] },
-            Stance::Work => if roll < 0.75 { &["fix_kneel", "interact", "idle"] } else { &["interact", "idle"] },
+            // (not "interact": without a thing in front of them that is an arm held out at nothing)
+            Stance::Work => if roll < 0.75 { &["fix_kneel", "idle"] } else { &["idle_look", "idle"] },
             Stance::Dance => &["dance", "idle_talk", "idle"],
             Stance::Watch => if roll < 0.4 { &["idle_fold_arms", "idle"] } else if roll < 0.55 { &["idle_phone", "idle"] } else if roll < 0.8 { &["idle_shift", "idle"] } else { &["idle"] },
             Stance::Cheer => if roll < 0.45 { &["dance", "yes", "idle"] } else if roll < 0.75 { &["yes", "idle"] } else { &["idle"] },
