@@ -11,7 +11,7 @@
 
 use super::levels::{body_frame, Level, LevelState, RigidBody, Shape};
 use super::sim::Sim;
-use crate::coupling::{Proxy, Side, Touch, What};
+use crate::coupling::{OUT_MAX, OUT_RATE, Proxy, Side, Touch, What};
 use crate::engine::Engine;
 use crate::solids::{Kind, Solid};
 use glam::{DMat3, DVec3};
@@ -107,6 +107,12 @@ impl Side for Soft<'_> {
     }
     fn bulk(&self, _: DVec3, _: DVec3) -> (DVec3, f64) {
         (self.bulk, 1.0 / self.sim.mass.max(1.0))
+    }
+    /// A tyre's node weighs a few hundred grams and carries a corner of the car: within one step the load presses it in at
+    /// some metres a second, and let out as slowly as a panel it would come to rest a hand deep in a slab.
+    #[inline]
+    fn way_out(&self, p: &Pt, h: f64) -> (f64, f64) {
+        if p.b[0] == 1.0 && self.sim.wheel_of(p.n[0] as usize) >= 0 { (0.2 / h, 6.0) } else { (OUT_RATE, OUT_MAX) }
     }
 }
 

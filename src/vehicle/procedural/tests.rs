@@ -235,6 +235,33 @@ fn shared_meshes_fit_the_car() {
     }
 }
 
+/// The brakes' pulsing in a bend is a matter of luck in one run: a hair more lock and the van's rails shook until they
+/// bent. So the heavy ones, and the oldest, at several angles.
+#[test]
+fn braking_hard_in_a_bend_bends_nothing() {
+    let cfg = PhysicsCfg::default();
+    let bad: Vec<String> = KINDS
+        .iter()
+        .filter(|k| ["van", "pickup", "vintage"].contains(k))
+        .flat_map(|k| [0.35, 0.365, 0.38, 0.42].map(|steer| (k, steer)))
+        .filter_map(|(k, steer)| {
+            let mut s = parked(&def(k).unwrap(), &cfg);
+            s.controls.throttle = 1.0;
+            for i in 0..60 * 8 {
+                s.controls.steer = if i > 200 { steer } else { 0.0 };
+                if i > 380 {
+                    s.controls.throttle = 0.0;
+                    s.controls.brake = 1.0;
+                }
+                s.advance(1.0 / 60.0, &cfg);
+            }
+            println!("{k} at {steer}: {:.1} J", s.damage.energy);
+            (s.damage.energy > 60.0).then(|| format!("{k} at {steer}: {:.0} J", s.damage.energy))
+        })
+        .collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
 /// A driver sits in the car they are in: head under the roof, hands at the wheel, feet over the floor.
 #[test]
 fn drivers_fit_their_cars() {
