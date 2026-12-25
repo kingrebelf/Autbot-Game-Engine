@@ -1031,10 +1031,10 @@ pub fn tick(e: &mut Engine, dt: f32) {
     }
     // what scripts can read back
     {
-        let st: HashMap<u32, String> = e.nav.agents.iter().map(|(id, a)| (*id, serde_json::to_value(&a.state).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default())).collect();
         let w = world(e);
         let mut c = e.scripts.ctx.borrow_mut();
-        c.nav_status = st;
+        c.nav_status.clear();
+        c.nav_status.extend(e.nav.agents.iter().map(|(id, a)| (*id, a.state.name())));
         c.nav_world = Some(w);
     }
     if e.nav.minimap.enabled {

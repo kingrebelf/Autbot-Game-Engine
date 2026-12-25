@@ -339,13 +339,13 @@ fn whereabouts(e: &Engine, d: &Value) -> Option<DVec3> {
     }
     let id = d["id"].as_u64().or(d["entity"].as_u64())? as u32;
     let c = e.scripts.ctx.borrow();
-    c.entities.iter().find(|x| x.id == id).and_then(|x| entity_pos(e, x))
+    c.entity(id).and_then(|x| entity_pos(e, x))
 }
 
 fn material_of(e: &Engine, id: Option<u64>) -> Option<Mat> {
     let id = id? as u32;
     let c = e.scripts.ctx.borrow();
-    let x = c.entities.iter().find(|x| x.id == id)?;
+    let x = c.entity(id)?;
     Some(if x.material.is_empty() { Mat::Stone } else { Mat::guess(&x.material) })
 }
 
@@ -767,9 +767,9 @@ fn steps(e: &mut Engine, dt: f32) {
     let mut seen: Vec<(u32, DVec3, Shoe)> = vec![];
     {
         let c = e.scripts.ctx.borrow();
-        for ent in c.entities.iter() {
+        for ent in e.anims.inst.keys().filter_map(|id| c.entity(*id)) {
             let (x, z) = (ent.position[0] as f64 - me.x, ent.position[2] as f64 - me.z);
-            if x * x + z * z > NEAR * NEAR || ent.hidden || !e.anims.inst.contains_key(&ent.id) || e.audio.anim_by_entity.contains_key(&ent.id) {
+            if x * x + z * z > NEAR * NEAR || ent.hidden || e.audio.anim_by_entity.contains_key(&ent.id) {
                 continue;
             }
             if let Some(p) = entity_pos(e, ent) {

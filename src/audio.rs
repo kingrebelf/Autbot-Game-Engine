@@ -492,7 +492,7 @@ fn anchor_state(e: &Engine, a: Anchor) -> Option<(DVec3, Option<DVec3>)> {
         Anchor::Moving(p) => Some((p, None)),
         Anchor::Entity(id) => {
             let c = e.scripts.ctx.borrow();
-            let ent = c.entities.iter().find(|x| x.id == id)?;
+            let ent = c.entity(id)?;
             let p = entity_pos(e, ent)?;
             let v = if ent.dynamic { Some(DVec3::new(ent.velocity[0] as f64, ent.velocity[1] as f64, ent.velocity[2] as f64)) } else { None };
             Some((p, v))
@@ -888,7 +888,7 @@ fn anim_sounds(e: &mut Engine) {
     for (id, m) in fire {
         let surface = m.surface.or_else(|| {
             let c = e.scripts.ctx.borrow();
-            let ent = c.entities.iter().find(|x| x.id == id)?;
+            let ent = c.entity(id)?;
             let p = entity_pos(e, ent)?;
             drop(c);
             Some(changed_surface(e, p))
@@ -1329,7 +1329,7 @@ fn play_sound(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let shoe = match p["shoe"].as_str() {
         Some(s) => Shoe::parse(s).ok_or_else(|| format!("unknown shoe '{s}': use one of {}", SHOES.join(", ")))?,
         None => entity
-            .and_then(|id| e.scripts.ctx.borrow().entities.iter().find(|x| x.id == id).and_then(|x| x.data.get("shoe").and_then(|s| s.as_str()).and_then(Shoe::parse)))
+            .and_then(|id| e.scripts.ctx.borrow().entity(id).and_then(|x| x.data.get("shoe").and_then(|s| s.as_str()).and_then(Shoe::parse)))
             .unwrap_or(e.audio.player_shoe),
     };
     let sound = match name {

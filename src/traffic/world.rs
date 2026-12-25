@@ -68,7 +68,7 @@ pub struct Manager {
     cam_placed: bool,
     last_player: Option<DVec3>,
     /// ground heights for the far cars, every 2 m, filled as they are needed (key: what the ground was built from)
-    far_heights: HashMap<(i32, i32, i32), f32>,
+    far_heights: rustc_hash::FxHashMap<(i32, i32, i32), f32>,
     far_key: usize,
     pub far_ms: f32,
     /// the network the bus stops were looked up for
@@ -136,6 +136,7 @@ pub fn start(e: &mut Engine, cfg: TrafficConfig) -> Result<Stats, String> {
     let n = sim.cars.len();
     sim.stats.cars = n;
     sim.recover = true;
+    sim.fill_ms = 1.5;
     let st = sim.stats.clone();
     let b = body(e);
     with(|s| {
@@ -152,7 +153,7 @@ pub fn start(e: &mut Engine, cfg: TrafficConfig) -> Result<Stats, String> {
             stall: HashMap::new(),
             cam_placed: true,
             last_player: None,
-            far_heights: HashMap::new(),
+            far_heights: Default::default(),
             far_key: 0,
             far_ms: 0.0,
             stops_for: None,
@@ -174,6 +175,13 @@ pub fn stop(e: &mut Engine) -> usize {
         net.occupancy.retain(|_, v| *v & TRAFFIC_TAG == 0);
     });
     n
+}
+
+/// Stop it, and do not start what a scene brought.
+pub fn forget(e: &mut Engine) {
+    let b = body(e);
+    with(|s| s.pending.remove(&b));
+    stop(e);
 }
 
 fn level_name(l: Level) -> &'static str {
@@ -229,7 +237,7 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
         let home = e.cosmos.home;
         let bname = body(e);
         let mut seen = HashSet::new();
-        for x in c.entities.iter().filter(|x| e.nav.agents.contains_key(&x.id) && (if x.body.is_empty() { fb == home } else { x.body == bname })) {
+        for x in e.nav.agents.keys().filter_map(|id| c.entity(*id)).filter(|x| (if x.body.is_empty() { fb == home } else { x.body == bname })) {
             let p = Vec2::new(x.position[0], x.position[2]);
             let vel = match m.npc_prev.get(&x.id) {
                 Some((q, t)) if now > *t => (p - *q) / (now - t) as f32,
@@ -759,6 +767,8 @@ pub fn draw_far(e: &mut Engine, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<
 }
 
 const FAR_CELL: f32 = 2.0;
+/// Most ground heights looked up in a frame: two thousand at once are a frame that takes too long.
+const FRESH_HEIGHTS: usize = 200;
 /// Within this many metres a parked car is drawn with the whole model.
 const NEAR_MODEL: f32 = 45.0;
 
@@ -796,8 +806,15 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
     let blink = (e.time % vl::BLINK_PERIOD) < vl::BLINK_PERIOD * 0.5;
     let r2 = radius * radius;
     let c2 = Vec2::new(cam.x as f32, cam.z as f32);
-    let poses: Vec<Option<(Vec2, Vec2)>> = crate::roadnet::tools::with_network(e, |net| m.sim.cars.iter().map(|c| if c.fleet.is_some() || c.remove || c.pos.is_none() { None } else { m.sim.drawn_pose(net, c).map(|(p, h)| (Vec2::new(p.x, p.z), h)) }).collect()).unwrap_or_default();
+    let poses: Vec<Option<(Vec2, Vec2)>> = crate::roadnet::tools::with_network(e, |net| {
+        use rayon::prelude::*;
+        let (sim, net): (&TrafficSim, &RoadNetwork) = (&m.sim, net);
+        let seen = |c: &Car| c.fleet.is_none() && !c.remove && c.pos.is_some_and(|p| p.distance_squared(c2) < (radius + 60.0).powi(2));
+        let pose = |c: &Car| if seen(c) { sim.drawn_pose(net, c).map(|(p, h)| (Vec2::new(p.x, p.z), h)) } else { None };
+        crate::engine::frame_pool().install(|| sim.cars.par_iter().with_min_len(64).map(pose).collect())
+    }).unwrap_or_default();
     let mut n = 0;
+    let mut fresh = FRESH_HEIGHTS;
     for (ci, c) in m.sim.cars.iter().enumerate() {
         if c.fleet.is_some() || c.remove {
             continue;
@@ -817,9 +834,17 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
         };
         // (cars on a bridge and under it are at the same spot, one storey of 5 m or more apart)
         let cell = ((p.x / FAR_CELL).round() as i32, (p.y / FAR_CELL).round() as i32, (c.y / 4.0).round() as i32);
-        let y = *m.far_heights.entry(cell).or_insert_with(|| {
-            crate::vehicle::decks::from_height(c.y as f64 + 1.0, || ground(cell.0 as f64 * FAR_CELL as f64, cell.1 as f64 * FAR_CELL as f64) as f32)
-        });
+        let y = match m.far_heights.get(&cell) {
+            Some(y) => *y,
+            // (on the lane as the network has it until its turn comes)
+            None if fresh == 0 => c.y,
+            None => {
+                fresh -= 1;
+                let y = crate::vehicle::decks::from_height(c.y as f64 + 1.0, || ground(cell.0 as f64 * FAR_CELL as f64, cell.1 as f64 * FAR_CELL as f64) as f32);
+                m.far_heights.insert(cell, y);
+                y
+            }
+        };
         let pos = DVec3::new(p.x as f64, y as f64, p.y as f64);
         let wp = site.to_body(pos);
         let rel = b2r * wp + center;

@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Crowds and traffic cost less
+- People and cars downtown take a fraction of the time they took: nobody searches the whole city's list of objects any
+  more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
+  looked at a few people at a time, and the clothes of someone new are prepared before they come into view. The streets
+  are as busy as before.
+- Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
+  another scene is loaded.
+
 ### Towns keep to their time
 - No more modern cars in a medieval village: all towns of a world share one road network, and traffic looked only at
   whether one of them was modern. Now cars, parked cars and buses keep out of places from before 1912, and there are
