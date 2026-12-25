@@ -4430,7 +4430,7 @@ fn cloth_pattern(kind: u32, q: vec2f, fw: f32) -> f32 {
         }
         case 17u: {                                                                   // marl: two dyes spun into one yarn
             let far = smoothstep(0.35, 1.0, fw / 0.006);
-            return clamp(0.32 + (0.55 * vn(q * vec2f(150.0, 620.0), 971u) * (1.0 - far) + 0.22 * vn(q * vec2f(60.0, 190.0), 972u) * (1.0 - smoothstep(0.35, 1.0, fw / 0.016))), 0.0, 1.0);
+            return clamp(0.32 + (0.50 * vn(q * vec2f(190.0, 620.0), 971u) * (1.0 - far) + 0.13 * vn(q * vec2f(110.0, 260.0), 972u) * (1.0 - smoothstep(0.35, 1.0, fw / 0.016))), 0.0, 1.0);
         }
         case 18u: {                                                                   // blotches of a hand's breadth
             let a = vn(q * vec2f(9.0, 13.0), 973u) + 0.45 * vn(q * 31.0, 974u);

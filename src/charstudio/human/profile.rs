@@ -838,7 +838,9 @@ pub fn pattern_color(pattern: &str, c: [f32; 3], roll: f32) -> [f32; 3] {
     if !BOLD.contains(&pattern) {
         return second_color(c);
     }
-    let among: &[&str] = if l > 0.18 { &["black", "navy", "navy", "madder", "teal", "forest", "burgundy", "charcoal", "woad"] } else { &["white", "off_white", "white", "oatmeal", "grey", "mustard", "sky", "dusty_pink", "sage"] };
+    // (whole parts of a garment go with its colour; lines and prints may be brighter)
+    let large = matches!(pattern, "chest_band" | "contrast_sleeves" | "colour_block");
+    let among: &[&str] = if large && l > 0.18 { &["navy", "charcoal", "navy", "black", "forest", "burgundy", "slate"] } else if large { &["grey", "slate", "off_white", "grey", "oatmeal", "charcoal"] } else if l > 0.18 { &["black", "navy", "navy", "madder", "teal", "forest", "burgundy", "charcoal", "woad"] } else { &["white", "off_white", "white", "oatmeal", "grey", "mustard", "sky", "dusty_pink", "sage"] };
     named(among[(roll.clamp(0.0, 0.999) * among.len() as f32) as usize])
 }
 
@@ -867,16 +869,16 @@ pub fn default_garment(kind: &str, year: f32, rng: &mut Rng) -> Garment {
         "trousers" => plain(&["charcoal", "khaki", "navy", "black", "slate", "brown", "grey"], &[("windowpane", if year < 1970.0 { 0.15 } else { 0.05 })]),
         "chinos" => plain(&["khaki", "khaki", "navy", "olive_drab", "oatmeal", "slate", "russet"], &[]),
         "joggers" => plain(&["grey", "charcoal", "black", "navy"], &[("side_stripes", since(1960.0, 0.35)), ("marl", 0.25)]),
-        "shorts" => plain(&["khaki", "navy", "olive_drab", "slate", "oatmeal"], &[("side_stripes", since(1960.0, 0.12)), ("camo", since(1980.0, 0.08))]),
-        "tshirt" => plain(&["white", "white", "off_white", "black", "black", "black", "grey", "grey", "navy", "navy", "charcoal", "slate", "oatmeal", "olive_drab", "burgundy", "sage"], &[("breton", 0.13), ("print", since(1965.0, 0.34)), ("chest_band", since(1960.0, 0.07)), ("contrast_sleeves", since(1960.0, 0.06)), ("marl", since(1960.0, 0.12))]),
+        "shorts" => plain(&["khaki", "navy", "olive_drab", "slate", "oatmeal"], &[("side_stripes", since(1960.0, 0.12)), ("camo", since(1980.0, 0.05))]),
+        "tshirt" => plain(&["white", "white", "off_white", "black", "black", "black", "grey", "grey", "navy", "navy", "charcoal", "slate", "oatmeal", "olive_drab", "burgundy", "sage"], &[("breton", 0.13), ("print", since(1965.0, 0.30)), ("chest_band", since(1960.0, 0.07)), ("contrast_sleeves", since(1960.0, 0.06)), ("marl", since(1960.0, 0.12))]),
         "polo" => plain(&["navy", "navy", "white", "black", "burgundy", "forest", "slate", "sky", "grey"], &[("breton", 0.1), ("tipped", 0.22), ("chest_band", since(1960.0, 0.12)), ("colour_block", since(1975.0, 0.08))]),
         "shirt" => plain(&["white", "white", "white", "sky", "sky", "off_white", "slate", "navy", "black", "grey", "sage"], &[("check", 0.18), ("stripes", 0.18), ("tartan", if year > 1950.0 { 0.10 } else { 0.0 })]),
         "blouse" => plain(&["white", "off_white", "off_white", "cream", "black", "navy", "slate", "dusty_pink", "sage", "burgundy"], &[("floral", 0.25), ("dots", 0.15)]),
         "sweater" | "turtleneck" => plain(&["grey", "grey", "navy", "navy", "charcoal", "black", "oatmeal", "oatmeal", "cream", "slate", "burgundy", "forest", "olive_drab"], &[("breton", 0.08), ("fairisle", if kind == "sweater" { 0.10 } else { 0.0 }), ("marl", 0.22), ("tipped", if kind == "sweater" { 0.07 } else { 0.0 }), ("chest_band", if kind == "sweater" { since(1960.0, 0.08) } else { 0.0 }), ("colour_block", if kind == "sweater" { since(1975.0, 0.08) } else { 0.0 })]),
-        "hoodie" => plain(&["grey", "grey", "charcoal", "black", "black", "navy", "navy", "oatmeal", "burgundy", "olive_drab"], &[("print", since(1965.0, 0.34)), ("marl", 0.22), ("contrast_sleeves", since(1970.0, 0.07)), ("colour_block", since(1975.0, 0.09)), ("side_stripes", since(1970.0, 0.05))]),
+        "hoodie" => plain(&["grey", "grey", "charcoal", "black", "black", "navy", "navy", "oatmeal", "burgundy", "olive_drab"], &[("print", since(1965.0, 0.28)), ("marl", 0.22), ("contrast_sleeves", since(1970.0, 0.07)), ("colour_block", since(1975.0, 0.09)), ("side_stripes", since(1970.0, 0.05))]),
         "cardigan" => plain(&["oatmeal", "grey", "navy", "burgundy", "sage", "charcoal", "dusty_pink"], &[("marl", 0.25), ("tipped", 0.12)]),
         "waistcoat" => plain(&["charcoal", "navy", "brown", "slate"], &[("windowpane", 0.1)]),
-        "jacket" => plain(&["black", "black", "black", "navy", "navy", "charcoal", "grey", "olive_drab", "khaki", "brown", "slate"], &[("quilted", since(1975.0, 0.26)), ("colour_block", since(1975.0, 0.13)), ("side_stripes", since(1965.0, 0.09)), ("contrast_sleeves", since(1950.0, 0.06)), ("camo", since(1985.0, 0.04))]),
+        "jacket" => plain(&["black", "black", "black", "navy", "navy", "charcoal", "grey", "olive_drab", "khaki", "brown", "slate"], &[("quilted", since(1975.0, 0.26)), ("colour_block", since(1975.0, 0.13)), ("side_stripes", since(1965.0, 0.09)), ("contrast_sleeves", since(1950.0, 0.06)), ("camo", since(1985.0, 0.02))]),
         "tech_jacket" => plain(&["slate", "charcoal", "off_white", "grey"], &[]),
         "dress" => plain(&["black", "black", "navy", "navy", "cream", "slate", "burgundy", "forest", "dusty_pink", "rust"], &[("floral", 0.3), ("dots", 0.12), ("stripes", 0.08)]),
         "gown" => plain(&["burgundy", "slate", "forest", "woad", "russet", "mauve"], &[]),
