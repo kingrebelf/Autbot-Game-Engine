@@ -386,6 +386,32 @@ pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fin
             [a, b, c].iter().for_each(|&k| p.pos[k] = near(p.pos[k] - out[k] * most, k));
         }
     }
+    if fine {
+        // the cloth beside what was pressed goes in with it, less and less over some centimetres: a step there would
+        // stand along the edge of an open jacket as a row of teeth
+        let mut deep: Vec<f32> = p.pos.iter().zip(&was).map(|(a, b)| (*a - *b).length()).collect();
+        for _ in 0..24 {
+            let mut next = deep.clone();
+            for t in &p.tris {
+                for k in 0..3 {
+                    let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                    let fall = (was[a] - was[b]).length() * 0.16;
+                    next[a] = next[a].max(deep[b] - fall);
+                    next[b] = next[b].max(deep[a] - fall);
+                }
+            }
+            if next == deep {
+                break;
+            }
+            deep = next;
+        }
+        for i in (0..p.pos.len()).filter(|&i| !neck[i]) {
+            let more = deep[i] - (p.pos[i] - was[i]).length();
+            if more > 1e-5 {
+                p.pos[i] -= out[i] * more;
+            }
+        }
+    }
 }
 
 /// The closest point of a triangle, and its weights there.

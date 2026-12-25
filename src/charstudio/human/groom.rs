@@ -1180,6 +1180,16 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                         }
                         face[rows - 1] = (f[rows - 1] + f[rows - 2]).normalize_or(f[rows - 1]);
                     }
+                    // (which draws it in over the round of the brow: out of the skin again, a turned ribbon's edge too,
+                    // or it comes and goes there in dashes)
+                    let edge = sag + roll.abs() * x.wide * 0.0005 * h.k;
+                    for p in line.iter_mut().skip(1).filter(|p| p.y >= sink_chin(h)) {
+                        if let Some(hit) = h.around.at(*p)
+                            && hit.d < edge
+                        {
+                            *p += hit.n * (edge - hit.d).min(0.008);
+                        }
+                    }
                 }
                 let lit = face.clone();
                 // turned a little about its own length, more towards the tip
