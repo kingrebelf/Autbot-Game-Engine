@@ -16,8 +16,8 @@ use glam::Vec3;
 const MOUTH: f32 = 6.690;
 
 /// How much beard grows at a place of the neutral face, 0..1, by style (a line from the sideburn down the cheek to the
-/// mouth's corner, free of the lips, ending above the throat).
-fn field(q: Vec3, style: &str, my: f32) -> f32 {
+/// mouth's corner, free of the lips, ending above the throat), and how much of that is the moustache over the lip.
+fn field(q: Vec3, style: &str, my: f32) -> (f32, f32) {
     let x = q.x.abs();
     let off = sstep(1.0, 1.35, (x / 0.27).hypot((q.y - my) / 0.085));
     let front = sstep(0.35, 0.7, q.z);
@@ -30,11 +30,12 @@ fn field(q: Vec3, style: &str, my: f32) -> f32 {
     let corner = sstep(0.0, 0.05, 0.075 - (x - 0.31).abs()) * sstep(-0.12, -0.03, q.y - my) * sstep(0.0, 0.06, my + 0.08 - q.y) * front * 0.9;
     let mou = lip.max(corner);
     let chin = sstep(0.0, 0.1, 0.27 - x) * sstep(0.0, 0.05, my - 0.075 - q.y) * sstep(6.06, 6.24, q.y) * off * front;
-    match style {
+    let all = match style {
         "moustache" => mou,
         "goatee" => chin.max(mou * 0.95),
         _ => beard.max(mou),
-    }
+    };
+    (all, lip)
 }
 
 /// A beard, a moustache or stubble.
@@ -51,10 +52,10 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     // how long it is worn (mm at the chin), how curly
     let (n, long) = match style {
         "stubble" => (1150, 1.6 + 1.6 * g.f()),
-        "moustache" => (330, 8.0 + 6.0 * g.f()),
+        "moustache" => (90, 8.0 + 6.0 * g.f()),
         "goatee" => (840, 8.0 + 12.0 * g.f()),
         // (a crowd's beard has as few as ever)
-        "beard" => (if r.detail == "crowd" { 2100 } else { 1800 }, 11.0 + 22.0 * g.f().powf(1.4)),
+        "beard" => (if r.detail == "crowd" { 1950 } else { 1500 }, 11.0 + 22.0 * g.f().powf(1.4)),
         _ => return None,
     };
     let k = ward.body.marks.head.hh / 0.225;
@@ -71,12 +72,17 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     sink.p.tint = ink;
     let reach = |q: Vec3| q.y > 5.85 && q.y < 7.45 && q.z > 0.0 && q.x.abs() < 0.86;
     // (the inside of the mouth has skin too)
-    let grow = |q: Vec3| if q.z < 1.36 - 0.9 * q.x.abs() && q.x.abs() < 0.45 && q.y > my - 0.2 { 0.0 } else { field(q, style, my) };
-    let whole = matches!(style, "beard" | "goatee") && count > 0.5;
+    let grow = |q: Vec3| if q.z < 1.36 - 0.9 * q.x.abs() && q.x.abs() < 0.45 && q.y > my - 0.2 { (0.0, 0.0) } else { field(q, style, my) };
+    let whole = !stubble && count > 0.5;
     if whole {
-        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &grow);
+        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| grow(q).0);
     }
-    for (i, root) in roots(ward, (n as f32 * count) as usize, &mut g, reach, grow).into_iter().enumerate() {
+    let mut all = roots(ward, (n as f32 * count) as usize, &mut g, reach, |q| grow(q).0 * if stubble || q.z < 1.0 { 1.0 } else { 1.0 - grow(q).1 });
+    if !stubble {
+        // (the lip is a hundredth of a beard's skin and gets its own share: spread over all of it, a moustache is a few hairs)
+        all.extend(roots(ward, (if style == "moustache" { 430.0 } else { 330.0 } * count) as usize, &mut g, reach, |q| grow(q).1));
+    }
+    for (i, root) in all.into_iter().enumerate() {
         // (under the hairs one sees a beard is dense with short ones: without them it is tufts on bare skin)
         let q = root.q;
         let x = q.x.abs();
@@ -86,7 +92,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         // down the cheeks and a little forward; out to both sides from under the nose; forward and down under the chin
         let under = sstep(-0.2, -0.75, root.n.y);
         let flow = if lip { Vec3::new(q.x.signum() * (0.35 + x * 2.6), -0.75, 0.1) } else { Vec3::new(-q.x * 0.35, -1.0, 0.25 + 1.1 * under) };
-        let bend = Vec3::new(g.normal(0.13), g.normal(0.09), g.normal(0.12));
+        let bend = Vec3::new(g.normal(0.13), g.normal(0.09), g.normal(0.12)) * if lip { 1.4 } else { 1.0 };
         let along = flow.normalize() + bend;
         let along = (along - root.n * along.dot(root.n)).normalize_or(Vec3::NEG_Y);
         // short on the cheeks, longest at the chin
@@ -94,7 +100,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         let mm = if stubble {
             long * (0.8 + 0.5 * u[0])
         } else if lip {
-            (long * 0.55).clamp(5.0, 10.0) * (0.7 + 0.5 * u[0])
+            (long * 0.6).clamp(6.5, 10.5) * (0.7 + 0.5 * u[0])
         } else {
             (5.0 + (long - 5.0) * (0.28 + 0.72 * at_chin)) * (0.65 + 0.6 * u[0])
         };
@@ -139,7 +145,7 @@ fn shade(sink: &mut Sink, ward: &Wardrobe, k: f32, my: f32, tg: [f32; 2], grow: 
                 let i = i as usize;
                 let q = p.base[i];
                 // (a moustache is thinner: hairs over skin, or it is a smudge under the nose)
-                let cover = 0.86 * much[i].powf(1.3) * if q.y > my && q.x.abs() < 0.40 { 0.45 } else { 1.0 };
+                let cover = 0.86 * much[i].powf(1.3) * if q.y > my && q.x.abs() < 0.40 { 0.60 } else { 1.0 };
                 let u = 0.5 + 0.4 * (i as f32 * 2.4).sin();
                 sink.p.pos.push(ward.body.v[i] + ward.nrm[i] * (0.0002 + 0.0004 * much[i]) * k);
                 sink.p.nrm.push(ward.nrm[i]);
@@ -207,17 +213,59 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
     let (thick, arch, start) = (if man { 0.034 + 0.016 * g.f() } else { 0.025 + 0.013 * g.f() }, if man { 0.0 } else { 0.007 } + 0.012 * g.f(), 0.085 + 0.03 * g.f());
     let thick = thick * if r.age < 12.0 { 0.75 } else { 1.0 };
     let bushy = 0.8 + 0.3 * g.f() + 0.3 * sstep(50.0, 75.0, r.age) * man as u32 as f32;
-    let n = if crowd { 26 } else if man { 125 } else { 105 };
+    let n = if crowd { 26 } else if man { 125 } else { 150 };
+    // the brow's middle line and half its height, along it
+    let mid = |s: f32| 7.400 + (0.036 + arch) * sstep(-0.05, 0.66, s) - (0.050 + arch) * sstep(0.55, 1.15, s);
+    let half = |s: f32| thick * (0.55 + 0.45 * sstep(0.0, 0.22, s)) * (1.0 - 0.62 * sstep(0.45, 1.0, s));
     for side in [1.0f32, -1.0] {
+        if !crowd && man {
+            // (an even shade under the hairs, as of a beard: between them one sees more of them, and without it they gather in blots.
+            // A woman's are finer and closer instead: a shade shows round them as a painted edge)
+            let (tl, tg) = (strands::cap(), tag(0.42, grey, 0.5));
+            const N: usize = 16;
+            let mut last: Option<[u32; 5]> = None;
+            for i in 0..=N {
+                let s = -0.03 + 1.06 * i as f32 / N as f32;
+                let mut row = [0u32; 5];
+                let mut whole = true;
+                for (j, id) in row.iter_mut().enumerate() {
+                    let a = (j as f32 - 2.0) * 0.6;
+                    let Some(root) = front(ward, side * (start + (0.525 - start) * s), mid(s) + a * half(s)) else {
+                        whole = false;
+                        break;
+                    };
+                    let cover = 0.55 * [0.0, 0.75, 1.0, 0.75, 0.0][j] * sstep(-0.03, 0.18, s) * sstep(1.03, 0.75, s);
+                    let u = 0.5 + 0.4 * (i as f32 * 2.4 + j as f32).sin();
+                    sink.p.pos.push(root.p + root.n * (0.00035 * k));
+                    sink.p.nrm.push(root.n);
+                    sink.p.uv.push([tl.u[0] + (tl.u[1] - tl.u[0]) * u + tg[0], tl.v[0] + (tl.v[1] - tl.v[0]) * (0.02 + 0.93 * cover) + tg[1]]);
+                    sink.p.refs.push(root.refs);
+                    sink.p.ref_w.push(root.w);
+                    let mut ws = W::default();
+                    (0..3).for_each(|k| ws.mix(&ward.w[root.refs[k] as usize], root.w[k]));
+                    sink.p.weights.push(ws.limited());
+                    sink.p.occl.push(1.0 - 0.15 * cover);
+                    *id = sink.p.pos.len() as u32 - 1;
+                }
+                if let (Some(b), true) = (last, whole) {
+                    for j in 0..4 {
+                        let q = [b[j], row[j], row[j + 1], b[j + 1]];
+                        // (seen from the front on both sides of the face)
+                        let q = if side > 0.0 { q } else { [q[3], q[2], q[1], q[0]] };
+                        sink.p.tris.push([q[0], q[1], q[2]]);
+                        sink.p.tris.push([q[0], q[2], q[3]]);
+                    }
+                }
+                last = whole.then_some(row);
+            }
+        }
         for i in 0..n {
             let u = [g.f(), g.f(), g.f(), g.f()];
             // along the brow, denser through the middle, and across it (-1 the lower edge .. 1 the upper)
             let s = (i as f32 + u[0]) / n as f32;
             let across = (u[1] + u[2]) - 1.0;
             let x = start + (0.525 - start) * s;
-            let mid = 7.400 + (0.036 + arch) * sstep(-0.05, 0.66, s) - (0.050 + arch) * sstep(0.55, 1.15, s);
-            let half = thick * (0.55 + 0.45 * sstep(0.0, 0.22, s)) * (1.0 - 0.62 * sstep(0.45, 1.0, s));
-            let y = mid + across * half;
+            let y = mid(s) + across * half(s);
             let Some(root) = front(ward, side * x, y) else { continue };
             // upright at the nose, along the brow further out
             let turn = sstep(-0.05, 0.42, s);
@@ -226,7 +274,7 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
             let along = (along - root.n * along.dot(root.n)).normalize_or(Vec3::Y);
             let len = (0.0052 + 0.0030 * u[3]) * k * bushy * (1.0 - 0.25 * sstep(0.7, 1.0, s)) * if crowd { 1.25 } else { 1.0 };
             let line: Vec<Vec3> = [0.0f32, 0.5, 1.0].iter().map(|&t| root.p + along * (len * t) + root.n * (0.0003 + 0.0009 * t * (1.3 - t)) * k).collect();
-            let w = 0.0034 * k * if crowd { 2.2 } else { 1.0 } * (1.0 - 0.3 * sstep(0.7, 1.0, s));
+            let w = if man || crowd { 0.0034 } else { 0.0028 } * k * if crowd { 2.2 } else { 1.0 } * (1.0 - 0.3 * sstep(0.7, 1.0, s));
             let rib = Ribbon { line, face: vec![root.n; 3], lit: vec![], shard: 1.0, wide: [w, w, w * 0.8], tile: strands::brow(), tag: tag(0.40 + 0.25 * u[3], grey + (u[1] - 0.5) * 0.4 * grey, u[0]), occl: [0.8, 1.0], round: 0.1 };
             let mut ws = W::default();
             (0..3).for_each(|k| ws.mix(&ward.w[root.refs[k] as usize], root.w[k]));
