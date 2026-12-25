@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Rooms lit by all their lamps and windows
+- Every lamp in a room gives light, not one spot on the ceiling for all of them. Daylight comes in through the windows and
+  fades into the room, light bounces off floor and walls, corners and the floor under furniture are darker, and polished
+  floors mirror windows and lamps. Street lamps no longer shine through walls into rooms.
+
 ### Old streets closer to the real thing
 - Thatch is a thick, soft coat that rolls over at the eaves and carries a saddle of straw on the ridge; it is straw-coloured
   whatever the other roofs of the street are.
