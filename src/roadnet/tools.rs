@@ -451,10 +451,14 @@ fn build(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut source = vec![];
     if let Some(name) = p.get("settlement").and_then(|v| v.as_str()) {
         // (a city is several plans: its districts and the roads between them)
-        for part in crate::architect::agent::plans_of(name) {
+        // and the roads that lead to its port, airport and works, or nobody could drive there
+        let mut parts = crate::architect::agent::plans_of(name);
+        let ways: Vec<String> = parts.iter().map(|p| format!("freight:{p}:")).collect();
+        parts.extend(crate::architect::agent::plan_names().into_iter().filter(|n| ways.iter().any(|w| n.starts_with(w))));
+        for part in parts {
             let Some(got) = crate::architect::agent::with_plan(&part, |plan| from_settlement(plan, &part)) else { continue };
             // the districts' streets say how the city is, the arterials have no buildings to tell from
-            if inputs.is_empty() || !part.ends_with("/arterials") {
+            if inputs.is_empty() || !part.ends_with("/arterials") && !part.starts_with("freight:") {
                 cfg = got.2;
             }
             inputs.extend(got.0);
