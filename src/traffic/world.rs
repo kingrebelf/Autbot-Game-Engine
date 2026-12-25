@@ -909,6 +909,7 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
     let mut shared = models::Shared::now(&e.renderer);
     let under = models::Shade::now(&mut e.renderer);
     let people = drivers::People::now(&mut e.renderer);
+    shared.sent = people.sent;
     for c in cars {
         // (further off the glass is dark, and nobody is seen behind it)
         if c.lod == 0 && !c.parked {
