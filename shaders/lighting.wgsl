@@ -270,7 +270,7 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
         if (street > 0.0) {
             let k = 1.0 / max(c, 0.40);
             let side = length(d - li.dir_inner.xyz * dot(d, li.dir_inner.xyz));
-            let own_post = mix(0.12, 1.0, max(smoothstep(1.8, 4.5, side), abs(dot(n, li.dir_inner.xyz))));
+            let own_post = mix(0.045, 1.0, max(smoothstep(1.8, 4.5, side), abs(dot(n, li.dir_inner.xyz))));
             att *= mix(1.0, (0.32 + 0.30 * k * k) * own_post * (dist2 / (dist2 + 6.0)), street);
         }
     }
@@ -612,7 +612,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     }
 
     // sky light, canopy-filtered light, and screen-space bounce
-    let occ = s_ao * ss.a;
+    // (leaves let light through and past them: what hides the sky from a crown hides less of it than a wall would)
+    let occ = s_ao * mix(ss.a, sqrt(ss.a), s.foliage);
     // sky light that reaches a shaded surface has been filtered by leaves on the way
     let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
     // A surface that does not face straight up sees ground instead of sky over part of

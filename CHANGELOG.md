@@ -46,6 +46,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Shallow water is green-grey instead of turquoise, and shore foam fades with distance.
 - The day sky pales to white towards the horizon and far hills sink into that haze. The sea mirrors clouds as soft bands
   instead of patches with hard outlines.
+- A low sun paints what it reaches gold again, shade at noon is a neutral grey instead of navy, and the noon sky is a clearer blue.
+- Night streets are exposed brighter, lamps have no dark ring round them, and their posts no longer shine.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.

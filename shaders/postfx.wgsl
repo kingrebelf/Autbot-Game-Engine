@@ -549,7 +549,7 @@ fn agx(c: vec3f) -> vec3f {
     v = agx_contrast(v);
     // look: slope / power / saturation
     let l = luma(v);
-    v = pow(max(v, vec3f(0.0)), vec3f(1.26));
+    v = pow(max(v, vec3f(0.0)), vec3f(1.30));
     v = l + 1.12 * (v - l);
     v = mi * v;
     return pow(clamp(v, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
@@ -575,10 +575,10 @@ fn display(hdr_in: vec3f, e: f32) -> vec3f {
     // white balance (warm/cool) in linear light
     let wb = G.light3.w;
     c *= vec3f(1.0 + 0.06 * wb, 1.0, 1.0 - 0.06 * wb);
-    // A camera (and the eye) sets its white by the light of the hour: a low sun still paints everything it reaches warm,
-    // but the picture is not one brown wash, and the shade beside it turns blue.
+    // A camera (and the eye) sets its white by the light of the hour, but only part of the way: a low sun paints
+    // everything it reaches gold, and the shade beside it is blue.
     let low = clamp(G.sun_color.rgb / max(luma(G.sun_color.rgb), 1e-3), vec3f(0.12), vec3f(3.0));
-    let own = pow(low, vec3f(-0.34 * (1.0 - G.style.y) * G.space.y));
+    let own = pow(low, vec3f(-0.16 * (1.0 - G.style.y) * G.space.y));
     c *= own / luma(own);
     if (G.light3.y < 0.5) { c = aces(c); } else { c = agx(c); }
     return c;
@@ -660,7 +660,8 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // Local exposure: the eye settles on each part of a scene. Where the surroundings (the wide blur of the bloom) are
     // darker than the picture's mean they are opened up a little, brighter ones held back.
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
-    let le = clamp(pow(avg / max(luma(bloom), 1e-5), (LOCAL_EXPOSURE + 0.24 * G.style.y) * (1.0 - G.space.w)), 0.90, 2.2 + 1.2 * G.style.y);
+    // (at night hardly so, and the whole picture is opened up instead: a lamp's glow held back would stand in a black ring)
+    let le = clamp(pow(avg / max(luma(bloom), 1e-5), mix(LOCAL_EXPOSURE, 0.10, G.style.y) * (1.0 - G.space.w)), 0.90, 2.2) * mix(1.0, 1.5, G.style.y * (1.0 - G.space.w));
     let e = e0 * le;
     var c = display(centre, e);
     if (style == 5) { c = style_paint(uv, px * max(dims.y / 1080.0, 1.0), e); }
@@ -702,17 +703,18 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     c = c + lift * 1.5 * c * pow(1.0 - c, vec3f(8.0)) * (c / (c + 0.005));
     if (style == 0) {
         // the photoreal look: the greens and blues of a sunlit scene are held back a little, as a camera's profile
-        // does (a lawn at noon is a dull yellow green), muted colours gain a touch, shadows lean a little cool and
-        // highlights a little warm
+        // does (a lawn at noon is a dull yellow green), muted colours gain a touch, highlights lean a little warm
         let day = 1.0 - dk;
         let mx = max(c.r, max(c.g, c.b));
         let mn = min(c.r, min(c.g, c.b));
         let sat = (mx - mn) / max(mx, 1e-4);
         let l0 = luma(c);
         c = l0 + (c - l0) * (1.0 + day * (0.06 * (1.0 - sat) - 0.22 * smoothstep(0.35, 0.85, sat) * smoothstep(-0.02, 0.10, max(c.g, c.b) - c.r)));
-        let sh = pow(1.0 - l0, 3.0);
         let hi = l0 * l0 * l0;
-        c = clamp(c + day * (sh * vec3f(-0.012, 0.0, 0.018) + hi * vec3f(0.008, 0.003, -0.006)), vec3f(0.0), vec3f(1.0));
+        // (the curve strengthens what little blue the shade holds, most of all in the darkest tones, where it read as navy)
+        let navy = day * smoothstep(0.0, 0.25, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0));
+        c = mix(c, l0 * vec3f(0.96, 1.0, 1.07), 0.65 * navy);
+        c = clamp(c + day * hi * vec3f(0.008, 0.003, -0.006), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);
     // in the dark the eye loses colour and what is left leans blue; what lamps and windows light keeps its own

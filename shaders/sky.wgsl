@@ -11,8 +11,8 @@ const R_GROUND: f32 = 6360000.0;
 const R_ATMO: f32 = 6460000.0;
 const BETA_R: vec3f = vec3f(5.802e-6, 13.558e-6, 33.1e-6);
 // the haze of a fair day: what it scatters and what it takes out
-const BETA_MS: f32 = 4.0e-5;
-const BETA_ME: f32 = 4.4e-5;
+const BETA_MS: f32 = 1.6e-5;
+const BETA_ME: f32 = 1.8e-5;
 const H_R: f32 = 8000.0;
 const H_M: f32 = 1200.0;
 // Ozone absorbs orange and green light high up: it keeps the sky overhead blue when the sun is low.
@@ -134,7 +134,7 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
     // made up here.
     let small = (1.0 - smoothstep(1.0e6, 5.0e6, G.planet.w)) * (1.0 - G.space.w);
     let pale = 0.80 * exp(-max(dir.y, 0.0) * 6.0) * small * smoothstep(0.10, 0.45, st.y);
-    c = mix(c, dot(c, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.95, 2.10, 2.32), pale);
+    c = mix(c, dot(c, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(2.30, 2.52, 2.80), pale);
     // overcast: the air under the clouds gets its light through them, grey and dimmer
     let oc = max(smoothstep(0.55, 0.95, G.style.z), 0.8 * smoothstep(0.0015, 0.008, G.fog.x)) * (1.0 - G.space.w);
     c = mix(c, vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(0.60, 0.62, 0.66), oc);
