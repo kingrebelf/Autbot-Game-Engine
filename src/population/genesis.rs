@@ -166,7 +166,7 @@ pub fn wage(occupation: &str) -> f32 {
         "manager" | "accountant" => 40.0,
         "office worker" | "police officer" | "firefighter" | "teacher" | "nurse" | "administrator" | "foreman" => 28.0,
         "mechanic" | "builder" | "driver" | "transport worker" | "airport worker" | "clerk" | "dispatcher" | "priest" | "coach" => 22.0,
-        "student" | "child" | "retired" | "unemployed" | "homemaker" => 0.0,
+        "student" | "child" | "retired" | "unemployed" | "homemaker" | "visitor" => 0.0,
         _ => 16.0,
     }
 }
@@ -184,7 +184,7 @@ const AT_HOME: [&str; 6] = ["weaver", "carpenter", "tailor", "servant", "potter"
 /// to a job elsewhere, before cars they worked the land or a trade at home; some keep house. Returns who goes by car.
 fn work_elsewhere(places: &[Place], people: &mut [Resident], idle: &[usize], seed: u64) -> Vec<usize> {
     let ways = |kind: &str| -> Vec<usize> { places.iter().enumerate().filter(|(_, p)| p.kind == kind).map(|(i, _)| i).collect() };
-    let (stops, roads, fields) = (ways(BUS_OUT), ways(ROAD_OUT), ways(FARMLAND));
+    let (stops, roads, fields) = ([ways(BUS_OUT), ways(TRAIN_OUT)].concat(), ways(ROAD_OUT), ways(FARMLAND));
     let mut by_car = vec![];
     if stops.is_empty() && roads.is_empty() && fields.is_empty() {
         return by_car;
@@ -239,6 +239,71 @@ fn work_elsewhere(places: &[Place], people: &mut [Resident], idle: &[usize], see
     by_car
 }
 
+/// People who live elsewhere and come into the city for the day: to the jobs its own people do not fill, and to see
+/// it. Home is where they arrive: the metro or railway station or the bus stop nearest to where they work, else the
+/// road into town.
+fn come_in(places: &[Place], people: &mut Vec<Resident>, seats: &[(usize, &'static str, [f32; 2], bool)], opt: &GenOptions, mut next: u32) {
+    let ways = |walk: bool| -> Vec<usize> { places.iter().enumerate().filter(|(_, p)| p.way_out() && (p.kind != ROAD_OUT) == walk).map(|(i, _)| i).collect() };
+    let (stops, roads) = (ways(true), ways(false));
+    // (a village with a job too many is not a city)
+    let n = seats.len().min(opt.incomers);
+    if n < 200 || stops.is_empty() && roads.is_empty() || places.iter().any(|p| p.year.is_some_and(|y| y < CARS_FROM)) {
+        return;
+    }
+    let mut rng = Rng::new(Rng::mix(opt.seed, 0x1_4c03));
+    let mut nearest: std::collections::HashMap<usize, Option<usize>> = Default::default();
+    // (those of one workplace together: neighbours in the list are looked after together)
+    let mut seats: Vec<_> = seats[..n].to_vec();
+    seats.sort_by_key(|s| s.0);
+    for (work, occ, shift, we) in seats {
+        let at = places[work].door;
+        // a train is worth a longer walk than a bus
+        let far = |i: usize| d2(places[i].door, at).sqrt() - if places[i].kind == TRAIN_OUT { 250.0 } else { 0.0 };
+        let near = *nearest.entry(work).or_insert_with(|| stops.iter().copied().filter(|s| far(*s) < 900.0).min_by(|a, b| far(*a).total_cmp(&far(*b))));
+        let drives = near.is_none() || !roads.is_empty() && rng.chance(0.25);
+        let Some(way) = (if drives { roads.iter().copied().min_by(|a, b| d2(places[*a].door, at).total_cmp(&d2(places[*b].door, at))).or(near) } else { near }) else { continue };
+        let (male, female, surnames) = names(&places[work].region);
+        let female_ = rng.chance(0.5);
+        let name = format!("{} {}", if female_ { rng.pick(female) } else { rng.pick(male) }, rng.pick(surnames));
+        // one in eight has no job here: a customer, a visitor
+        let visitor = rng.chance(0.125);
+        let early = (rng.below(7) as f32 - 3.0) * 0.25;
+        people.push(Resident {
+            id: next,
+            name,
+            female: female_,
+            age: rng.range(20.0, 66.0).round(),
+            home: way,
+            household: Rng::mix(Rng::mix(opt.seed, 0x1_4c04), next as u64),
+            workplace: (!visitor).then_some(work),
+            occupation: if visitor { "visitor".into() } else { occ.to_string() },
+            shift: if visitor { [0.0; 2] } else { [(shift[0] + early).rem_euclid(24.0), (shift[1] + early).rem_euclid(24.0)] },
+            weekend_work: we && !visitor,
+            personality: Personality { openness: rng.f(), conscientiousness: rng.f(), extraversion: rng.f(), agreeableness: rng.f(), neuroticism: rng.f() },
+            likes: vec![],
+            money: 0.0,
+            wealth: ["working", "middle", "middle", "middle", "affluent"][rng.below(5)].into(),
+            owns_car: false,
+            looks: Looks { skin: rng.f(), height_m: if female_ { rng.normal(1.63, 0.06) } else { rng.normal(1.77, 0.07) }, clothes: [rng.f(), rng.f(), rng.f()] },
+            relations: vec![],
+            needs: Needs { energy: rng.range(0.6, 1.0), hunger: rng.range(0.0, 0.4), social: rng.range(0.2, 0.8), fun: rng.range(0.2, 0.8) },
+            mood: Mood::default(),
+            memory: vec![],
+            opinion_of_player: 0.0,
+            activity: Activity::Sleep,
+            at: Some(way),
+            trip: None,
+            until: 0.0,
+            plan_day: -1,
+            status: Status::Ok,
+            spot: None,
+            walk: None,
+            with: None,
+        });
+        next += 1;
+    }
+}
+
 /// The year from which ordinary people have cars.
 const CARS_FROM: i32 = 1920;
 
@@ -250,6 +315,8 @@ pub struct GenOptions {
     pub max: usize,
     /// first id to hand out
     pub first_id: u32,
+    /// at most this many come in from outside to work or to look round, when the city has more jobs than people
+    pub incomers: usize,
 }
 
 /// Make the people of these places. Homes come from `households` / `occupants`, workplaces from `jobs`.
@@ -405,6 +472,7 @@ pub fn populate(places: &[Place], opt: &GenOptions) -> Vec<Resident> {
     }
     let idle: Vec<usize> = workers.iter().copied().filter(|w| people[*w].workplace.is_none()).collect();
     let drivers = work_elsewhere(places, &mut people, &idle, opt.seed);
+    come_in(places, &mut people, &seats[employable.min(seats.len())..], opt, next);
     // students go to the nearest school if there is one
     let schools: Vec<usize> = places.iter().enumerate().filter(|(_, p)| p.kind.contains("school") || p.kind.contains("academy")).map(|(i, _)| i).collect();
     for r in people.iter_mut().filter(|r| r.occupation == "student") {
@@ -460,14 +528,15 @@ pub fn populate(places: &[Place], opt: &GenOptions) -> Vec<Resident> {
         by_home.entry(r.home).or_default().push(i);
     }
     let n = people.len();
+    let mut near_home: std::collections::HashMap<usize, Vec<usize>> = Default::default();
     for a in 0..n {
         let friends = (people[a].personality.extraversion * 4.0).round() as usize + 1;
         for _ in 0..friends {
             // a friend from a home nearby most of the time
             let b = if rng.chance(0.7) {
                 let me = places[people[a].home].door;
-                let near: Vec<usize> = homes.iter().copied().filter(|&h| d2(places[h].door, me) < 400.0 * 400.0).collect();
-                let h = *rng.pick(if near.is_empty() { &homes } else { &near });
+                let near = near_home.entry(people[a].home).or_insert_with(|| homes.iter().copied().filter(|&h| d2(places[h].door, me) < 400.0 * 400.0).collect::<Vec<usize>>());
+                let h = *rng.pick(if near.is_empty() { &homes } else { &*near });
                 match by_home.get(&h) {
                     Some(v) if !v.is_empty() => v[rng.below(v.len())],
                     _ => continue,
