@@ -1882,8 +1882,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // beds of the wider. Water, stones and snow go down the beds, bedrock stands out on the ribs.
     // (what would hardly show is not worked out at all)
     let rill_w = max(1.1 * smoothstep(60.0, 220.0, dist) * (1.0 - smoothstep(10.0, 24.0, fpx)) * smoothstep(0.05, 0.16, slope) * (1.0 - smoothstep(0.30, 0.50, slope)) * (0.2 + 0.8 * smoothstep(-0.2, 0.4, moist_n)) * (1.0 - forest) * (1.0 - 0.8 * i.mesa.z) * (1.0 - 0.85 * bs.b.w) * (1.0 - tended.y) * select(0.0, 1.0, wet_world) - 0.1, 0.0);
-    // Clefts and chimneys down the walls, 128 m apart and very uneven: they cut the beds into blocks, each a little higher
-    // or lower than the next.
+    // Clefts and chimneys down the walls, 128 m apart and very uneven: they cut the beds into blocks.
     let cleft_w = smoothstep(200.0, 700.0, dist) * (1.0 - smoothstep(20.0, 50.0, fpx)) * smoothstep(0.24, 0.40, slope) * (1.0 - forest);
     var cleft = 0.0;                 // 1 in a cleft, about -0.4 on the buttress between two
     var bed = 0.0;                   // 1 in the bed of a rill, about -0.4 on the rib
@@ -2353,7 +2352,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // (the beds of an alpine range are folded: they dip this way and that over a kilometre or so (the slow
             // field that places the woods, already at hand), so their outcrops cross a face at an angle instead of
             // following its contours)
-            yb += i.slow.x * 110.0 * i.mesa.y + 9.0 * cleft;
+            yb += i.slow.x * 110.0 * i.mesa.y;
             var broken = 0.0;
             // ledges wander and break off along the face
             {
@@ -2851,7 +2850,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let s1 = vnoise_d(vec2f(bed_y * (1.0 / 13.0) + 1.2 * moist_n, along.x + 0.5 * along.y), 0x721u) * (1.0 - smoothstep(5.0, 12.0, bed_px));
         let s2 = vnoise_d(vec2f(bed_y * (1.0 / 4.5), along.x + along.y), 0x722u) * (1.0 - smoothstep(1.6, 4.0, bed_px));
         // (and the great bands a mountain is built of, some 20 m thick and some 150, that thin out and end along the face)
-        let y0 = bed_y + 60.0 * (var2 - 0.5);
+        let y0 = bed_y + 14.0 * (var2 - 0.5);
         let s0 = vnoise_d(vec2f(y0 * (1.0 / 70.0) + 1.1 * sin(y0 * (1.0 / 130.0)), 0.6 * along.x + 0.4 * along.y), 0x723u);
         // (between them stretches of massive rock with hardly a ledge)
         let few = 0.25 + 0.75 * smoothstep(-0.25, 0.25, s0.x + 0.3 * moist_n);
@@ -2883,23 +2882,28 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // Boulders and single shrubs on open slopes, past the reach of the real ones and for as long as a pixel can show one:
     // each stands up out of the ground, lit on its sunny side, with its shadow beside it.
-    let dot_w = smoothstep(260.0, 480.0, dist) * (1.0 - smoothstep(1.3, 3.0, fpx)) * smoothstep(0.015, 0.05, slope) * (1.0 - smoothstep(0.30, 0.42, slope)) * (1.0 - forest) * (1.0 - tended.y) * (1.0 - sand_w) * (1.0 - bs.b.w) * (1.0 - 0.8 * snow_amt);
+    let dot_w = smoothstep(0.015, 0.05, slope) * (1.0 - smoothstep(0.30, 0.42, slope)) * (1.0 - forest) * (1.0 - tended.y) * (1.0 - sand_w) * (1.0 - bs.b.w) * (1.0 - 0.8 * snow_amt) * select(0.0, 1.0, dist > 260.0);
     if (dot_w > 0.0) {
-        let c = strewn(wp, 3u, 0x724u);
-        let v = rot * c.xyz;
-        let d2 = v - geo_n * dot(v, geo_n);
-        // (thick in one place, none in the next)
-        let r = (0.10 + 0.22 * fract(c.w * 7.0)) * smoothstep(0.30, 0.62, patch_n * 0.7 + var1 * 0.5 + 0.35 * max(bed, 0.0)) + 0.001;
-        let l = length(v);
-        let on = dot_w * smoothstep(r * 1.15, r * 0.75, l);
-        // the shadow: the same ball seen from the sun, a little down-light
+        let thick = smoothstep(0.30, 0.62, patch_n * 0.7 + var1 * 0.5 + 0.35 * max(bed, 0.0));   // (dense in one place, none in the next)
         let sd = G.sun_dir.xyz - geo_n * dot(G.sun_dir.xyz, geo_n);
-        let sv = v - sd * (1.1 * r);
-        let shade = dot_w * (1.0 - on) * smoothstep(r * 1.5, r * 0.7, length(sv)) * smoothstep(0.02, 0.15, dot(G.sun_dir.xyz, up));
-        let shrub = step(bs.e.w * 0.5 + 0.35 * rock_w, fract(c.w * 3.0) * 0.9);
-        let tone = mix(ground_tone(rk_l) * rk_tint, mix(vec3f(0.050, 0.060, 0.028), bs.a.rgb * 0.35, 0.3), shrub) * (0.75 + 0.5 * c.w);
-        m.albedo = mix(m.albedo, tone, on * 0.9) * (1.0 - 0.55 * shade);
-        n = normalize(mix(n, normalize(geo_n * (r * 0.8) - d2), on * 0.85));
+        // (8 m apart, and from further off clumps and outcrops 32 m apart)
+        for (var k = 0; k < 2; k++) {
+            let w = dot_w * select(smoothstep(260.0, 480.0, dist) * (1.0 - smoothstep(1.2, 2.6, fpx)), smoothstep(400.0, 900.0, dist) * (1.0 - smoothstep(4.5, 10.0, fpx)), k == 1);
+            if (w <= 0.0) { continue; }
+            let c = strewn(wp, select(3u, 5u, k == 1), 0x724u + u32(k));
+            let v = rot * c.xyz;
+            // (flattened to the ground, or most would lie above or below it)
+            let vn = dot(v, geo_n);
+            let v1 = v - geo_n * (vn * 0.6);
+            let r = (0.10 + 0.24 * fract(c.w * 7.0)) * thick + 0.001;
+            let on = w * smoothstep(r * 1.15, r * 0.75, length(v1));
+            // the shadow: the same ball seen from the sun, a little down-light
+            let shade = w * (1.0 - on) * smoothstep(r * 1.5, r * 0.7, length(v1 - sd * (1.1 * r))) * smoothstep(0.02, 0.15, dot(G.sun_dir.xyz, up));
+            let shrub = step(bs.e.w * 0.5 + 0.35 * rock_w, fract(c.w * 3.0) * 0.9);
+            let tone = mix(ground_tone(rk_l) * rk_tint, mix(vec3f(0.035, 0.045, 0.020), bs.a.rgb * 0.25, 0.3), shrub) * (0.75 + 0.5 * c.w);
+            m.albedo = mix(m.albedo, tone, on * 0.9) * (1.0 - 0.6 * shade);
+            n = normalize(mix(n, normalize(geo_n * (r * 0.8) - (v - geo_n * vn)), on * 0.85));
+        }
     }
     // gullies and ribs of far hillsides: lit and shaded walls, a darker bed
     if (gul_w > 0.0) {
