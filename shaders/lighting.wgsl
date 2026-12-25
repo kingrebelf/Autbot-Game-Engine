@@ -1312,11 +1312,11 @@ fn cirrus(dir: vec3f) -> vec4f {
     let bend = textureSampleLevel(cloud_noise, noise_sampler, pw * 4.0, 0.0);
     let al = 2.0 * pw.x + pw.z;
     let ac = 2.0 * pw.z - pw.x;
-    let q0 = vec3f(al, 3.0 * pw.y, 3.0 * ac) + (bend.gbr - 0.5) * vec3f(0.34, 0.0, 0.42);
+    let q0 = vec3f(al, 5.0 * pw.y, 5.0 * ac) + (bend.gbr - 0.5) * vec3f(0.30, 0.0, 0.16);
     let a0 = textureSampleLevel(cloud_noise, noise_sampler, q0, 0.0);
-    let a1 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 5.0, 5.0) + vec3f(0.0, 0.0, (a0.b - 0.5) * 0.30)), 0.0);
+    let a1 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 5.0, 5.0) + vec3f(0.0, 0.0, (a0.b - 0.5) * 0.08)), 0.0);
     // the fibres the streaks are combed into
-    let a2 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 16.0, 16.0) + vec3f(0.0, 0.0, (a1.g - 0.5) * 0.55 + (a0.g - 0.5) * 0.35)), 0.0);
+    let a2 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 16.0, 16.0) + vec3f(0.0, 0.0, (a1.g - 0.5) * 0.12 + (a0.g - 0.5) * 0.25)), 0.0);
     let cover = 0.30 + 0.35 * smoothstep(0.05, 0.5, G.style.z);
     var d = smoothstep(1.0 - cover, 1.35 - cover * 0.5, bend.r * 0.45 + a0.r * 0.55);
     d *= 0.30 + 0.70 * smoothstep(0.25, 0.85, a1.r * 0.6 + a0.g * 0.6);
