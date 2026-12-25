@@ -130,6 +130,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - At lunch more people leave work, over a longer midday, and walk a few streets to eat instead of next door.
 - People who stand still no longer hover over a pavement or sink into it when the street under them is drawn after they
   came, and nobody holds an arm out at nothing any more when they do odd jobs in front of a house.
+- A street keeps its people when the clock is put back by up to half an hour, as every picture of a set hour did. They were all
+  sent away, so pictures of a busy avenue showed one person. After a larger jump they are back before the picture is taken.
+- Whoever waits for the others to come and talk just waits, and nobody eats out of an empty hand any more.
 
 ### Meadows and crowns a step closer
 - Wild grass grows in glades again. None did within 75 m of the place where the start world begins, only a green lawn.
