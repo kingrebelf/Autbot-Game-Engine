@@ -1282,6 +1282,8 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
         let spec = super::kit::PropSpec { kind: f.kind.clone(), era: pt.era.clone(), seed: match f.kind.as_str() { "market_stall" | "filter_bed" => (f.pos[0].to_bits() as u64) % 4, "hydrant" => (f.pos[0].to_bits() as u64) % super::hydrant::KINDS, _ => 0 } };
         let (_, _, cy) = super::kit::prop_m(&spec);
         let g = pt.e.ground(p.x, p.z);
+        // (a hydrant stands on the pavement, whose top is a little above the ground)
+        let g = if f.kind == "hydrant" { p.y.clamp(g, g + 0.4) } else { g };
         // lamps light up
         if matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch") {
             let modern = !matches!(pt.era.as_str(), "prehistoric" | "ancient" | "medieval" | "early_modern" | "industrial");
