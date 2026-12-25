@@ -726,16 +726,20 @@ fn residents_dress_for_who_they_are_and_what_they_do() {
     assert!(on.distance(&child).is_none() && on.distance(&woman).is_none());
     // in 1300 nobody wears a uniform, jeans or a T-shirt, and nobody of today stands in for them
     for l in [on, off, child, woman] {
-        for cold in [false, true] {
-            let old = l.in_year(1300, cold);
-            let p = old.profile();
-            resolve(p.clone());
-            for g in p["clothing"].as_array().unwrap() {
-                assert!(["shirt", "dress", "coat", "trousers", "boots"].contains(&g["garment"].as_str().unwrap()), "{p}");
+        for region in ["western_europe", "east_asia", "south_asia", "sub_saharan_africa", "latin_america"] {
+            for cold in [false, true] {
+                let old = l.in_year(1300, region, cold);
+                let r = resolve(old.profile());
+                for g in &r.clothing {
+                    assert!(!["shirt", "tshirt", "jeans", "jacket", "suit", "hoodie", "hat", "trousers", "coat"].contains(&g.kind.as_str()), "{region}: {}", g.kind);
+                }
+                assert!(!cold || r.clothing.iter().any(|g| g.kind == "cloak"));
+                assert!(old.distance(&l).is_none());
             }
-            assert!(old.distance(&l).is_none());
         }
-        assert_eq!(l.in_year(2025, false), l);
+        // a policeman of 1920 keeps his uniform
+        assert_eq!(l.in_year(1920, "western_europe", false).era == 0, l.outfit == on.outfit);
+        assert_eq!(l.in_year(2025, "western_europe", false), l);
     }
 }
 

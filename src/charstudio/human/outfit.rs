@@ -21,6 +21,8 @@ pub struct Who<'a> {
     pub age: f32,
     /// hair a hat would not sit on
     pub big_hair: bool,
+    /// something warm goes over it
+    pub cold: bool,
 }
 
 struct Draw<'r> {
@@ -51,6 +53,18 @@ const SOBER: &[&str] = &["black", "charcoal", "dark_brown", "navy", "brown", "sl
 const LEATHER: &[&str] = &["dark_brown", "brown", "tan_leather"];
 
 pub fn dress(w: &Who, rng: &mut Rng) -> Vec<Garment> {
+    let mut out = everyday(w, rng);
+    if w.cold && !out.iter().any(|g| matches!(g.kind.as_str(), "coat" | "cloak" | "frock_coat")) {
+        out.retain(|g| !matches!(g.kind.as_str(), "shawl" | "jacket" | "suit" | "cardigan" | "hoodie" | "bag"));
+        let kind = if w.year < 1830.0 { "cloak" } else { "coat" };
+        let mut g = default_garment(kind, w.year, rng);
+        g.color = named(rng.pick(&["russet", "charcoal", "dark_brown", "olive_drab", "navy"]));
+        out.push(g);
+    }
+    out
+}
+
+fn everyday(w: &Who, rng: &mut Rng) -> Vec<Garment> {
     let y = w.year;
     let child = w.age < 13.0;
     let mut d = Draw { rng, year: y, out: vec![] };

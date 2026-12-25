@@ -841,7 +841,7 @@ fn settle_walker(q: &mut Walker, r: &Resident, leaders: &std::collections::HashS
 fn look_of(r: &Resident, places: &[Place], cold: bool) -> Look {
     let job = r.workplace.is_some() && r.occupation != "student" && (r.activity == Activity::Work || r.activity == Activity::Eat && r.at == r.workplace);
     let look = resident_look(r.female, r.age, r.looks.skin, r.id, &r.occupation, &r.wealth, job, cold);
-    places.get(r.home).and_then(|p| p.year).map_or(look, |y| look.in_year(y, cold))
+    places.get(r.home).and_then(|p| Some((p.year?, &p.region))).map_or(look, |(y, region)| look.in_year(y, region, cold))
 }
 
 /// Have the bodies made that the people nearest the player need, and change stand-ins for the real thing where it

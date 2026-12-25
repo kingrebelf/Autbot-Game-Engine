@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Close pictures of generated people, always the same people in the same light, to compare two builds.
 
-    flock ~/gpu2.lock python3 tools/people_shots.py <checkout> <port> <outdir> [views=face,body] [who=lena,marcus] [k=v ...]
+    ~/gpu-run.sh python3 tools/people_shots.py <checkout> <port> <outdir> [views=face,body] [who=lena,marcus] [k=v ...]
 
-Starts a headless engine on GPU 2 of the test server (scene scenes/flora_test.json), stands the people on a stone floor
+Starts a headless engine (on the test server gpu-run.sh picks the graphics card; scene scenes/flora_test.json), stands the people on a stone floor
 and writes one jpg per person and view, then stops the engine. Views: face, profile, back, half, body, hands, lineup
 (everybody), walk (four moments of a step), talk (four moments of talking). `clip=idle_talk` changes what they play,
 `time=15.5` the hour (three-quarter sun by default), `detail=standard`, `bin=<file>` another program, `set.<setting>=v` a
@@ -35,7 +35,7 @@ def main():
     if who == ["all"]:
         who = list(WHO)
     os.makedirs(out, exist_ok=True)
-    env = dict(os.environ, DRI_PRIME="pci-0000_84_00_0!", MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE="1")
+    env = dict(os.environ)
     cmd = [os.path.expanduser(kv.get("bin", "./target/release/autbot")), "headless", "--no-audio", "--port", str(port), "--scene", "scenes/flora_test.json", "--preset", "high", "--size", "1920x1080"]
     log = open(os.path.join(out, "engine.log"), "w")
     p = subprocess.Popen(cmd, cwd=d, env=env, stdout=log, stderr=log)

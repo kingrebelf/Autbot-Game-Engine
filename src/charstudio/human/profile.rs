@@ -29,7 +29,7 @@ pub const PATTERNS: &[&str] = &["plain", "stripes", "check", "denim", "knit", "p
 /// What a garment is made of (fabric.rs `STUFFS`; each garment has its usual one).
 pub const FABRICS: &[&str] = &["cotton", "twill", "denim", "jersey", "knit", "wool", "leather", "satin", "corduroy", "linen", "suede"];
 pub const DETAILS: &[&str] = &["crowd", "standard", "hero"];
-const TOP: &[&str] = &["preset", "name", "seed", "describe", "sex", "age", "ancestry", "height", "weight", "muscle", "posture", "body", "face", "skin", "eyes", "hair", "facial_hair", "clothing", "detail", "year", "region"];
+const TOP: &[&str] = &["preset", "name", "seed", "describe", "sex", "age", "ancestry", "height", "weight", "muscle", "posture", "body", "face", "skin", "eyes", "hair", "facial_hair", "clothing", "detail", "year", "region", "cold"];
 
 /// Named skin tones: (melanin, redness).
 pub const TONES: &[(&str, f32, f32)] = &[
@@ -732,6 +732,11 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
         Some(v) => name_in(&v, "region", super::outfit::REGIONS)?,
         None => "europe".into(),
     };
+    let cold = match get(&o, "cold") {
+        Some(Value::Bool(b)) => b,
+        None => false,
+        Some(_) => return Err("cold must be true or false (something warm over the clothes of that year)".into()),
+    };
     // --- clothes
     let mut clothing: Vec<Garment> = vec![];
     match get(&o, "clothing") {
@@ -768,7 +773,7 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
         }
         Some(_) => return Err(format!("clothing must be a list like [\"tshirt\", {{\"garment\": \"jeans\", \"color\": \"denim\"}}]; garments: {}", GARMENTS.join(", "))),
         None => {
-            let who = super::outfit::Who { year, region: &region, man: sex >= 0.5, age, big_hair: matches!(hair_style.as_str(), "long" | "afro" | "bun" | "ponytail" | "curly") };
+            let who = super::outfit::Who { year, region: &region, man: sex >= 0.5, age, big_hair: matches!(hair_style.as_str(), "long" | "afro" | "bun" | "ponytail" | "curly"), cold };
             clothing = super::outfit::dress(&who, &mut rng);
         }
     }
