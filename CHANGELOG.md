@@ -8,6 +8,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
 - Cars on wet roads throw up a wisp at the tyres in town and a plume at motorway speed.
+- Drops close to the eye are pale smears out of focus, not white sticks. Splashes are small and uneven, few with a crown.
+- Headlights light the fog and rain in their beam only; they glowed all round and bleached the street by day.
 
 ### Rain and snow fall in the world
 - Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
