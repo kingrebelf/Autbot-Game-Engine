@@ -1300,6 +1300,7 @@ fn refresh_route(e: &mut Engine) {
     r.job = Some(rx);
     let (w, g) = (world(e), probe(e));
     std::thread::spawn(move || {
+        crate::robust::step_back();
         let profile = Profile::preset(if driving { "car" } else { "walker" }).unwrap_or_default();
         let (a, b) = (locate(&w, me, None), locate(&w, goal, None));
         let end = |x: End| if driving { End::Out(x.p2()) } else { x };
