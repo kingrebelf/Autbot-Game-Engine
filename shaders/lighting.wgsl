@@ -530,7 +530,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let lying = max(snow_lying(), select(G.season_c.y, g_place_snow, g_place_snow >= 0.0));
     // (ground and foliage share the sky and amount factors; tree_snow is the foliage rule written out)
     let n_up = dot(n, s.up);
-    let snowy = (1.0 - g_indoors) * smoothstep(0.15, 0.6, s.sky_vis) * min(lying * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
+    // (sky_vis, the map of the canopy, not the material's own guess: a clearing in a dense wood is white, the ferns under
+    // the trees round it are not)
+    let snowy = (1.0 - g_indoors) * smoothstep(0.15, 0.6, sky_vis) * min(lying * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
     albedo = mix(albedo, vec3f(0.86, 0.88, 0.92), snowy);
     let rough = mix(mix(s.rough, min(s.rough, mix(0.07, 0.3, porous)), film * 0.85), 0.8, snowy);
     let nov = max(dot(n, v), 1e-3);
