@@ -490,6 +490,7 @@ impl Engine {
         let (cosmos, sites) = build_cosmos(universe, &settings).expect("default universe");
         let n = cosmos.bodies.len();
         let home = cosmos.home;
+        crate::vehicle::procedural::warm_up();
         let mut e = Engine {
             cosmos,
             sites,

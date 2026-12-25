@@ -101,6 +101,16 @@ pub fn visual(d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
 
 pub use skin::beams;
 
+/// Work out in the background where every kind's lamps shine from and its driver sits: all kinds together take 50 to
+/// 150 ms, which used to fall on the frame that drew the first driver or made the first car of a kind.
+pub fn warm_up() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        crate::robust::later("car seats", || _ = drivers::hips(0));
+        crate::robust::later("car lamps", || KINDS.iter().for_each(|k| _ = beams(k)));
+    });
+}
+
 fn look(kind: &str) -> (Look, Spec) {
     let s = spec(kind).or_else(|| spec("sedan")).unwrap();
     (Look::of(kind, &s), s)

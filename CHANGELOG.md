@@ -46,6 +46,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
   frame any more, bent cars included.
+- Where drivers sit and lamps shine from is worked out in the background at the start. It fell on the frame with the
+  first driver in view: 15 ms on a fast PC, up to 90 on a busy server.
 
 ### Fog, lamplight in the air, and lightning
 - Fog has banks and wisps that drift through it. The `fog` weather lies some 150 m deep under a half-clear sky: near things

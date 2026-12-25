@@ -111,11 +111,15 @@ fn lens_of(l: &Look, s: &Spec, kind: &str) -> [Option<DVec3>; 2] {
 /// Where a built-in car's left dipped and main beams shine from: in the lamps one sees.
 pub fn beams(kind: &str) -> [Option<DVec3>; 2] {
     static B: OnceLock<Mutex<HashMap<String, [Option<DVec3>; 2]>>> = OnceLock::new();
-    let mut known = B.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    *known.entry(kind.into()).or_insert_with(|| {
-        let (l, s) = super::look(kind);
-        lens_of(&l, &s, kind)
-    })
+    let known = || B.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(b) = known().get(kind) {
+        return *b;
+    }
+    // (worked out with the list free: it takes 10 ms, and a frame may be asking for another kind)
+    let (l, s) = super::look(kind);
+    let b = lens_of(&l, &s, kind);
+    known().insert(kind.into(), b);
+    b
 }
 
 fn wheel_at(c: DVec3, out: DVec3, s: &Spec, l: &Look, kind: &str, coarse: f64) -> Piece {
