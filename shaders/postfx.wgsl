@@ -46,12 +46,70 @@ fn depth_at(px: vec2i) -> f32 {
 }
 
 // ------------------------------------------------------------ volumetrics
-// Half-resolution ray march through the shadow cascades: forest mist that
-// catches the sun as visible shafts. rgb = in-scattered light, a = transmittance.
+// Half-resolution ray march through the air near the camera: mist that catches the sun as visible shafts, banks and
+// wisps that drift through a fog, mist pooled over the ground on a still morning, dust in a dry wind, and the light of
+// lamps in all of it. rgb = in-scattered light, a = transmittance.
+// The even height fog is not in here: every surface wears it already (common.wgsl apply_fog). What the march
+// adds is what that leaves out: where the air is thicker than the mean, and the light of lamps.
 
-fn mist_density(world_y: f32) -> f32 {
-    let h = world_y - G.light3.x;
-    return G.light.z * exp(-max(h, 0.0) / 45.0);
+// How much of the height fog counts as a fog with banks in it (the rest is the haze of the day).
+const FOG_CLEAR: f32 = 0.0012;
+
+// What fills the air for this frame (air_setup).
+var<private> air_mist: f32;     // the mist near the ground (per metre)
+var<private> air_fog: f32;      // the even fog at the camera's height
+var<private> air_bank: f32;     // the banks in a thick fog
+var<private> air_low: f32;      // mist lying on the ground
+var<private> air_dust: f32;     // dust in a dry wind
+var<private> air_wet: f32;      // the fine spray under falling rain and between snowflakes: only lamps show it
+var<private> air_cam: vec3f;    // the camera's place on the tiling noise (512 m)
+var<private> air_up: vec3f;     // up, and the wind's drift, in the body's frame
+
+// By day in fair weather there is nothing but an even thin mist: a few comparisons say so, and the rest is skipped.
+fn air_plain() -> bool {
+    return G.light.z < 0.003 && G.style.y <= 0.02 && G.style.w <= 0.0 && snow_fall() <= 0.0 && G.fog.x <= FOG_CLEAR
+        && G.swell2.y < 1.4 && G.sun_true.y > 0.30;
+}
+fn air_amounts() {
+    let a0 = max(G.space.x - G.world.y, 0.0);
+    air_fog = G.fog.x * G.space.y * exp(-a0 * G.fog.y);
+    let ground_fog = G.fog.x * G.space.y * exp(-max(G.light3.x - G.world.y, 0.0) * G.fog.y);
+    let dry = 1.0 - clamp((G.style.w + snow_fall()) * 5.0, 0.0, 1.0);
+    air_mist = G.light.z;
+    air_bank = max(ground_fog - FOG_CLEAR, 0.0) * dry;
+    // cold air pools on still mornings, while the sun is low, where there is water in the ground to give
+    let still = 1.0 - smoothstep(0.7, 1.6, G.swell2.y);
+    let low_sun = smoothstep(-0.12, -0.02, G.sun_true.y) * (1.0 - smoothstep(0.10, 0.30, G.sun_true.y));
+    let morning = step(0.0, dot(G.sun_true.xyz, vec3f(1.0, 0.0, 0.0)));
+    air_low = 0.034 * still * low_sun * morning * smoothstep(0.18, 0.42, G.weather.y) * select(0.0, 1.0, G.light.z > 0.0) * dry;
+    air_dust = 0.0022 * smoothstep(1.4, 3.2, G.swell2.y) * (1.0 - smoothstep(0.08, 0.22, G.weather.y)) * (1.0 - smoothstep(0.0, 0.05, G.sky_fx.x)) * G.space.y * (1.0 - G.space.w) * dry;
+    air_wet = (0.0011 * G.style.w + 0.0009 * snow_fall()) * G.space.y;
+}
+fn air_setup() {
+    let rot = body_rot(0u);
+    air_up = local_up(vec3f(0.0)) * rot;
+    // (a steady walk downwind: tied to the wind setting, every change of it would sweep the banks along)
+    let wind = vec3f(0.9439, 0.0, 0.3304) * rot;
+    air_cam = tile_uvw(wpos_add(wpos_from_rel(0u, vec3f(0.0)), -wind * (G.cam_pos.w * 1.3 % 512.0) + air_up * (G.cam_pos.y * 1.8)), 9u);
+}
+
+// Does the air show the light of lamps: thick enough to hold it, at night or in a real fog?
+fn air_lamps() -> bool {
+    return LL.n.x > 0u && LL.n.y == 1u && air_fog + air_mist + air_wet > 0.0003 && (G.style.y > 0.02 || air_bank + air_wet > 0.0003);
+}
+// Anything in it besides an even thin mist?
+fn air_patchy() -> bool { return air_bank + air_low + air_dust > 1e-5; }
+// Where the air at `rel` lies between a gap (0) and the thick of a bank (1), with the banks lying flatter than they
+// are wide. `lod`: mip levels for a step longer than the noise is fine. `fine`: with wisps.
+fn air_bank_at(rel_b: vec3f, lod: f32, fine: f32) -> f32 {
+    let q = rel_b + air_up * (dot(rel_b, air_up) * 1.8);
+    let b = textureSampleLevel(cloud_noise, noise_sampler, air_cam + q * (1.0 / 512.0), lod);
+    var v = b.r;
+    if (fine > 0.0) {
+        let e = textureSampleLevel(cloud_detail, noise_sampler, air_cam * 8.0 + q * (1.0 / 64.0) + vec3f(0.0, G.cam_pos.w * 0.004, 0.0), lod);
+        v += (e.r - 0.45) * 0.7 * fine;
+    }
+    return clamp(v, 0.0, 1.0);
 }
 
 fn shadow_tap(rel: vec3f, view_dist: f32) -> f32 {
@@ -63,6 +121,76 @@ fn shadow_tap(rel: vec3f, view_dist: f32) -> f32 {
     let uv = lp.xy * vec2f(0.5, -0.5) + 0.5;
     if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return 1.0; }
     return textureSampleCompareLevel(shadow_map, shadow_sampler, uv, c, lp.z);
+}
+
+fn hg(mu: f32, g: f32) -> f32 {
+    let q = 1.0 + g * g - 2.0 * g * mu;
+    return (1.0 - g * g) / (4.0 * PI * q * sqrt(q));
+}
+
+// Shadow of a lamp at a place in the air: one look at its shadow map (none, or traced ones: unshadowed).
+fn lamp_shadow(li: LocalLight, to: vec3f, dist: f32) -> f32 {
+    if (li.shadow.x < 0.0 || G.lshadow.x < 1.5) { return 1.0; }
+    let spot = li.shadow.w > 0.0;
+    var ax: mat3x3f;
+    var layer = u32(li.shadow.x);
+    if (spot) { ax = ls_spot_axes(li.dir_inner.xyz); } else { let f = ls_face(to); ax = ls_axes(f); layer += f; }
+    let zv = dot(to, ax[0]);
+    if (zv <= LS_NEAR) { return 1.0; }
+    let uv = vec2f(dot(to, ax[1]), dot(to, ax[2])) / (zv * select(1.0, li.shadow.w, spot));
+    if (any(abs(uv) > vec2f(0.999))) { return 1.0; }
+    let range = li.pos_range.w;
+    let zb = zv * 0.99 - 0.03;
+    let refz = range / (range - LS_NEAR) * (zb - LS_NEAR) / max(zb, LS_NEAR);
+    return textureSampleCompareLevel(local_shadow_tex, shadow_sampler, vec2f(uv.x * 0.5 + 0.5, 0.5 - uv.y * 0.5), i32(layer), refz);
+}
+
+// Light of the lamps scattered towards the eye along the piece t0..t1 of the ray `dir`, for air that scatters all of
+// it (the caller weighs it by the air). The falloff with distance is integrated, not sampled, so the halo round a lamp
+// is smooth however long the piece is; cones and shadows are looked up at one place, chosen (`u`, 0..1) evenly in the
+// angle seen from the lamp, so mostly where the light is.
+fn lamp_air(dir: vec3f, t0: f32, t1: f32, u: f32) -> vec3f {
+    let cl = light_cluster(dir * mix(t0, t1, u));
+    if (cl < 0) { return vec3f(0.0); }
+    let g = LL.grid[cl];
+    var acc = vec3f(0.0);
+    for (var j = 0u; j < min(g.y, 24u); j++) {
+        let li = LL.l[LL.idx[g.x + j]];
+        let lp = li.pos_range.xyz;
+        let b = dot(lp, dir);
+        let h = sqrt(max(dot(lp, lp) - b * b, 0.0) + 0.03);
+        let range = li.pos_range.w;
+        if (h > range) { continue; }
+        let a0 = atan((t0 - b) / h);
+        let arc = atan((t1 - b) / h) - a0;
+        // (passing close by the lamp the piece goes in and out of its beam and all round it: several looks, or the
+        // halo would be all grain)
+        let looks = clamp(i32(arc * 4.0) + 1, 1, 5);
+        var sum = 0.0;
+        for (var q = 0; q < looks; q++) {
+            let to = dir * clamp(b + h * tan(a0 + arc * (f32(q) + u) / f32(looks)), t0, t1) - lp;
+            let dist2 = dot(to, to);
+            var k = max(1.0 - dist2 * dist2 / (range * range * range * range), 0.0);
+            k *= k;
+            let L = to / sqrt(max(dist2, 1e-6));
+            if (li.color.w > -1.5) {
+                // (the lens itself is seen from outside its beam as well, and lights the air close round it)
+                k *= max(smoothstep(li.color.w, li.dir_inner.w, dot(L, li.dir_inner.xyz)), 0.06);
+            }
+            // droplets throw light forwards: a tight halo on a wide faint one
+            sum += k * (0.55 * hg(-dot(L, dir), 0.75) + 0.45 / (4.0 * PI));
+        }
+        let c = sum / f32(looks) * arc / h;
+        if (c * max(li.color.r, max(li.color.g, li.color.b)) < 1e-4) { continue; }
+        let to = dir * clamp(b + h * tan(a0 + arc * u), t0, t1) - lp;
+        var lit = lamp_shadow(li, to, length(to));
+        if (looks > 1) {
+            let to2 = dir * clamp(b + h * tan(a0 + arc * fract(u + 0.5)), t0, t1) - lp;
+            lit = 0.5 * (lit + lamp_shadow(li, to2, length(to2)));
+        }
+        acc += li.color.rgb * (c * lit);
+    }
+    return acc * PI;
 }
 
 // Crepuscular rays: a radial blur of the bright sky towards the sun's place on screen. Gaps between
@@ -111,12 +239,8 @@ fn crep_rays(uv: vec2f, clip: vec2f, d0: f32) -> vec3f {
     return acc * (gate * air * 0.035);
 }
 
-@fragment
-fn fs_vol(i: VOut) -> @location(0) vec4f {
-    let d = depth_at(vec2i(i.clip.xy) * 2);
-    let rays = crep_rays(i.uv, i.clip.xy, d);
-    // no air mist when the eye is under water
-    if (G.light.z <= 0.0 || G.misc.w > 0.0) { return vec4f(rays, 1.0); }
+// The march through a thin even mist, which only shows the sun's shafts.
+fn thin_mist(i: VOut, d: f32) -> vec4f {
     let far = rel_at(i.uv, d);
     let len = length(far);
     let dir = far / max(len, 1e-4);
@@ -125,45 +249,172 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
     const STEPS: i32 = 24;
     let noise = ign(i.clip.xy);
     let L = G.sun_dir.xyz;
-    let mu = dot(dir, L);
-    let g = 0.55;
-    let phase = (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * mu, 1.5)) * 0.8 + 0.2 / (4.0 * PI);
-    let sun = G.sun_color.rgb * G.sun_dir.w * PI;
+    let sun = G.sun_color.rgb * (G.sun_dir.w * PI * (hg(dot(dir, L), 0.55) * 0.8 + 0.2 / (4.0 * PI)));
     let amb = sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL * 0.45;
     let sun_path = 45.0 / max(dot(local_up(vec3f(0.0)), L), 0.05);
     var trans = 1.0;
     var scat = vec3f(0.0);
-    // steps grow with distance so the near field is well sampled
-    var t0 = 0.0;
+    var t0 = min(roof_ends(dir), end);
+    let start = t0;
     for (var s = 0; s < STEPS; s++) {
         let f1 = f32(s + 1) / f32(STEPS);
-        let t1 = end * f1 * f1;
+        let t1 = start + (end - start) * f1 * f1;
         let ds = t1 - t0;
         let t = t0 + ds * noise;
         t0 = t1;
         let p = dir * t;
-        let sigma = mist_density(p.y + G.cam_pos.y);
+        let sigma = G.light.z * exp(-clamp(p.y + G.cam_pos.y - G.light3.x, -30.0, 400.0) / 45.0);
         if (sigma <= 1e-7) { continue; }
         // (the clouds' shadows too: shafts fall through the gaps between them)
-        // and the mist between here and the sun, a long way through when it is low
         let vis = shadow_tap(p, t) * cloud_shadow_map_at(p) * exp(-sigma * sun_path);
         let step_t = exp(-sigma * ds);
-        let light = sun * phase * vis + amb;
-        scat += trans * (1.0 - step_t) * light;
+        scat += (sun * vis + amb) * (trans * (1.0 - step_t));
         trans *= step_t;
+    }
+    return vec4f(scat, trans);
+}
+
+@fragment
+fn fs_vol(i: VOut) -> @location(0) vec4f {
+    let d = depth_at(vec2i(i.clip.xy) * 2);
+    let rays = crep_rays(i.uv, i.clip.xy, d);
+    // no air mist when the eye is under water
+    if (G.misc.w > 0.0 || G.space.w > 0.99) { return vec4f(rays, 1.0); }
+    if (air_plain()) {
+        if (G.light.z <= 0.0) { return vec4f(rays, 1.0); }
+        let v = thin_mist(i, d);
+        return vec4f(v.rgb + rays, v.a);
+    }
+    air_amounts();
+    let lamps = air_lamps();
+    let solid = air_mist + air_bank + air_low + air_dust;
+    if (solid <= 1e-6 && !lamps) { return vec4f(rays, 1.0); }
+    let patchy = air_patchy();
+    let uneven = patchy || air_mist > 0.003;
+    if (uneven) { air_setup(); }
+    let far = rel_at(i.uv, d);
+    let len = length(far);
+    let dir = far / max(len, 1e-4);
+    var max_d = G.cascade_splits.w * 0.95;
+    // (nothing to see farther into a fog)
+    if (air_bank > 0.0) { max_d = min(max_d, 5.0 / (air_fog + 0.5 * air_bank)); }
+    if (solid <= 1e-6) { max_d = min(max_d, 350.0); }
+    let end = select(min(len, max_d), max_d, d <= 0.0);
+    // (under a roof the air is a room's)
+    let start = min(roof_ends(dir), end);
+    // (the way into a fog is short)
+    let night = G.style.y > 0.5;
+    let steps = select(24, select(18, 14, night), air_bank > 0.0);
+    let noise = ign(i.clip.xy);
+    let L = G.sun_dir.xyz;
+    let mu = dot(dir, L);
+    let phase = hg(mu, 0.55) * 0.8 + 0.2 / (4.0 * PI);
+    // (fog droplets, larger than the haze of mist: a bright aureole round the sun, little elsewhere)
+    let phase_fog = 0.5 * hg(mu, 0.86) + 0.35 * hg(mu, 0.3) + 0.15 / (4.0 * PI);
+    let sun = G.sun_color.rgb * G.sun_dir.w * PI;
+    let sky = sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL + NIGHT_SKY * (0.5 * G.style.y);
+    var glow = sky;
+    if (patchy) { glow = fog_glow(dir); }
+    let sun_path = 45.0 / max(dot(local_up(vec3f(0.0)), L), 0.05);
+    let dir_b = dir * body_rot(0u);
+    // (by night the moon's shafts in a fog are too faint to look for)
+    let shafts = air_bank <= 0.0 || G.style.y < 0.5;
+    // (in a thick fog the light goes from droplet to droplet, and more of it finds the eye than comes in one bounce)
+    let many = 1.0 + 1.8 * smoothstep(0.0, 0.004, air_bank);
+    var trans = 1.0;
+    var scat = vec3f(0.0);
+    // steps grow with distance so the near field is well sampled
+    var t0 = start;
+    for (var s = 0; s < steps; s++) {
+        let f1 = f32(s + 1) / f32(steps);
+        let t1 = start + (end - start) * f1 * f1;
+        let ds = t1 - t0;
+        let t = t0 + ds * noise;
+        let p = dir * t;
+        let y = p.y + G.cam_pos.y;
+        let h = y - G.light3.x;
+        // (thicker in the hollows below)
+        let lie = exp(-clamp(h, -30.0, 400.0) / 45.0);
+        // (a thin mist is even: nobody would see its banks)
+        var n = 0.42;
+        if (uneven) {
+            let near = select(0.0, 1.0 - smoothstep(40.0, 110.0, t), patchy && !night);
+            n = air_bank_at(dir_b * t, max(log2(ds * 0.25), 0.0), near);
+        }
+        // the mist is never even: it is gathered in the thick of the banks
+        let mist = air_mist * lie * mix(0.45, 1.75, n);
+        var bank = 0.0;
+        var dust = 0.0;
+        if (patchy) {
+            bank = air_bank * 1.7 * smoothstep(0.30, 0.95, n) * smoothstep(2.0, 30.0, t) * exp(-clamp(h, -20.0, 400.0) * (G.fog.y * 1.6));
+            bank += air_low * smoothstep(0.15, 0.65, n) * exp(-max(h, 0.0) / (2.5 + 5.0 * n)) * smoothstep(2.0, 40.0, t);
+            dust = air_dust * (0.35 + 1.3 * n) * exp(-max(h, 0.0) / 120.0);
+        }
+        let sigma = mist + bank + dust;
+        let step_t = exp(-sigma * ds);
+        if (sigma > 1e-7) {
+            // (the clouds' shadows too: shafts fall through the gaps between them)
+            // and the mist between here and the sun, a long way through when it is low
+            var vis = 0.6;
+            if (shafts) { vis = shadow_tap(p, t) * cloud_shadow_map_at(p) * exp(-min(sigma, 0.004) * sun_path); }
+            let light = (mist * (sun * (phase * vis) + sky * 0.45) + bank * (sun * (phase_fog * vis * 0.7) + glow * (0.92 + 0.16 * n))
+                + dust * vec3f(1.0, 0.80, 0.58) * (sun * (phase * vis) + sky * 0.6)) / sigma;
+            scat += trans * (1.0 - step_t) * light;
+        }
+        if (lamps) {
+            // (dimmed on the way by the even fog too, which this march does not count)
+            let through = trans * exp(-air_fog * t - 0.5 * sigma * ds);
+            let hold = sigma + (air_fog * many + air_wet) * mix(1.0, 0.55 + 0.9 * n, select(0.0, 1.0, patchy)) + 0.4 * G.style.y * air_wet;
+            if (through > 0.01) { scat += lamp_air(dir, t0, t1, noise) * (hold * through); }
+        }
+        trans *= step_t;
+        // (all that is behind is lost in it)
+        if (trans * exp(-air_fog * t1) < 0.015) { break; }
+        t0 = t1;
     }
     return vec4f(scat + rays, trans);
 }
 
-// Upsample and composite over the scene (blend: one, src-alpha).
+// Upsample and composite over the scene (blend: one, src-alpha). Each half-size sample counts by how near its depth
+// is to this pixel's, so the light round a lamp does not run over the edge of the wall in front of it; where the
+// depths agree this is a smooth blur of three samples each way, which also takes the grain of the march out.
 @fragment
 fn fs_vol_apply(i: VOut) -> @location(0) vec4f {
-    let px = 1.0 / vec2f(textureDimensions(t_a));
-    var v = textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(0.5, 0.5), 0.0);
-    v += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(-0.5, 0.5), 0.0);
-    v += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(0.5, -0.5), 0.0);
-    v += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(-0.5, -0.5), 0.0);
-    return v * 0.25;
+    var plain = air_plain();
+    if (!plain) {
+        air_amounts();
+        plain = !air_patchy() && air_mist < 0.003 && !air_lamps();
+    }
+    if (plain) {
+        // (so little light in clear air that no edge shows it)
+        let px = 1.0 / vec2f(textureDimensions(t_a));
+        var v = textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(0.5, 0.5), 0.0);
+        v += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(-0.5, 0.5), 0.0);
+        v += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(0.5, -0.5), 0.0);
+        v += textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(-0.5, -0.5), 0.0);
+        return v * 0.25;
+    }
+    let dims = vec2i(textureDimensions(t_a));
+    let z0 = depth_at(vec2i(i.clip.xy));
+    let sp = i.clip.xy * 0.5 - 0.5;
+    let base = vec2i(floor(sp + 0.5));
+    let f = sp - vec2f(base);
+    var acc = vec4f(0.0);
+    var wsum = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let q = clamp(base + vec2i(x, y), vec2i(0), dims - 1);
+            let z = depth_at(q * 2);
+            let dd = vec2f(f32(x), f32(y)) - f;
+            // (nearly even weights: the march's jitter evens out over any three by three samples)
+            // (reverse depth: the ratio is that of the distances)
+            let r = abs(z - z0) / max(max(z, z0), 1e-7);
+            let w = exp(-0.45 * dot(dd, dd)) * (1e-4 + 1.0 / (1.0 + 900.0 * r * r));
+            acc += textureLoad(t_a, q, 0) * w;
+            wsum += w;
+        }
+    }
+    return acc / wsum;
 }
 
 // -------------------------------------------------------------------- TAA
@@ -251,6 +502,8 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
         cur = textureLoad(t_a, base, 0).rgb;
     }
     if (G.light3.z < 0.5 || G.light.w < 0.5) { return vec4f(finite3(cur), 1.0); }
+    // (rain and snow in front of this pixel, new every frame: precip.wgsl takes them off the alpha)
+    let fresh = smoothstep(0.0, 0.30, 1.0 - clamp(textureLoad(t_a, clamp(base, vec2i(0), dims - 1), 0).a, 0.0, 1.0)) * 0.85;
     var dmax = 0.0;
     var nearest = base;
     var m1 = vec3f(0.0);
@@ -304,7 +557,7 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     if (k > 1.0) { hist = centre + dv / k; }
     let h = from_ycocg(hist);
     // upscaling: a sample that fell squarely on this pixel counts for more than one that fell between pixels
-    let blend = select(mix(0.08, 0.04, calm), 0.02 + 0.2 * conf, up);
+    let blend = max(select(mix(0.08, 0.04, calm), 0.02 + 0.2 * conf, up), fresh);
     let wc = blend / (1.0 + luma(cur));
     let wh = (1.0 - blend) / (1.0 + luma(h));
     return vec4f(max(finite3((cur * wc + h * wh) / (wc + wh)), vec3f(0.0)), 1.0);
@@ -719,79 +972,6 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     let rods = dk * (1.0 - smoothstep(0.16, 0.42, max(c.r, max(c.g, c.b))));
     c = mix(vec3f(l), c, G.post.y * (1.0 - 0.55 * rods));
     c *= mix(vec3f(1.0), vec3f(0.80, 0.92, 1.12), rods);
-    // rain: drops caught by the shutter as short streaks, in four sheets at their own distances. What stands nearer
-    // than a sheet hides it, the far sheets are fine and dense, and every streak has its own place, length and light.
-    let rn = G.style.w * (1.0 - G.space.w);
-    if (rn > 0.0 && G.misc.w <= 0.0) {
-        var acc = 0.0;
-        var scene_d = 1.0e6;
-        if (fd > 0.0) { scene_d = length(rel_at(i.uv, fd)); }
-        let roof = roof_ends(normalize(rel_at(i.uv, max(fd, 1e-5))));
-        // the wind leans them, a little differently as gusts pass
-        let lean = 0.05 + 0.05 * clamp(G.fog.w, 0.0, 4.0) + 0.02 * sin(G.cam_pos.w * 0.7);
-        for (var layer = 0; layer < 4; layer++) {
-            let lf = f32(layer);
-            let dl = 1.6 * exp2(lf * 1.25);                     // metres to the sheet
-            let seen = select(0.0, smoothstep(dl * 0.8, dl * 1.3, scene_d), dl > roof);
-            if (seen <= 0.0) { continue; }
-            // columns a few centimetres apart at the sheet; a drop falls about 8 m/s
-            let cols = 16.0 * exp2(lf * 0.95);
-            let q = vec2f((i.uv.x * dims.x / dims.y + i.uv.y * lean) * cols, i.uv.y);
-            let ci = floor(q.x);
-            let h = fract(sin(ci * 127.1 + lf * 31.7) * 43758.5453);
-            let rows = 1.1 + 0.75 * lf;
-            let y = q.y * rows - G.cam_pos.w * (6.5 + 2.0 * h) * rows / (dl * 1.15) + h * 17.0;
-            let ri = floor(y);
-            let h2 = fract(sin((ci + ri * 57.0) * 91.7 + lf * 13.0) * 43758.5453);
-            let h3 = fract(h2 * 57.31 + 0.17);
-            if (h2 > 0.25 + 0.65 * rn) { continue; }
-            let len = (0.16 + 0.12 * h3) * rows / (dl * 0.62);
-            let fy = (fract(y) - 0.02 - h3 * max(0.96 - len, 0.0)) / len;
-            if (fy <= 0.0 || fy >= 1.0) { continue; }
-            let px_c = cols / dims.y;                           // one pixel, in columns
-            let w = max(0.022 * cols / (dl * 14.0), 0.55 * px_c);
-            let x = (fract(q.x) - 0.5 - (h3 - 0.5) * 0.8) / w;
-            acc += exp(-x * x) * smoothstep(0.0, 0.3, fy) * smoothstep(1.0, 0.6, fy) * seen * (0.4 + 0.6 * h3) * (0.42 - 0.045 * lf);
-        }
-        // a drop bends the bright sky into the eye: it lightens what is dark behind it and hardly shows on the sky
-        c = mix(c, max(c, vec3f(0.62, 0.66, 0.71) * (0.25 + 0.75 * (1.0 - dk))), min(acc, 0.6));
-    }
-    // Snow: flakes on seven sheets from arm's length to some thirty metres, each at its true size and speed on its
-    // sheet: a few large blurred ones close by, a fine curtain far off. Whatever stands nearer than a sheet hides it.
-    let sn = snow_fall() * (1.0 - G.space.w);
-    if (sn > 0.0 && G.misc.w <= 0.0) {
-        var clear = 1.0;
-        let tt = G.cam_pos.w;
-        var scene_d = 1.0e6;
-        if (fd > 0.0) { scene_d = length(rel_at(i.uv, fd)); }
-        let roof = roof_ends(normalize(rel_at(i.uv, max(fd, 1e-5))));
-        let vel = vec2f(-0.9 * G.fog.w, 1.2); // m/s across and down the picture
-        let run = normalize(vel);
-        for (var layer = 0; layer < 7; layer++) {
-            let lf = f32(layer);
-            let dl = 1.0 * exp2(lf * 0.8);
-            let seen = select(0.0, smoothstep(dl * 0.8, dl * 1.3, scene_d), dl > roof);
-            if (seen <= 0.0) { continue; }
-            let sc = 5.0 * exp2(lf * 0.62);        // cells in the picture's height
-            let m = sc / (dl * 1.15);              // cells in a metre of the sheet
-            var p = vec2f(i.uv.x * dims.x / dims.y, i.uv.y) * sc - vel * (tt * m) + vec2f(lf * 3.7, lf * 1.9);
-            p.x += 0.22 * sin(tt * 0.9 + floor(p.y) * 1.7 + lf);
-            let id = floor(p);
-            let h = fract(sin(dot(id, vec2f(127.1, 311.7)) + lf * 17.0) * 43758.5453);
-            if (fract(h * 7.31) > 0.25 + 0.70 * sn) { continue; }
-            let h2 = fract(h * 91.345 + 0.37);
-            let f = fract(p) - 0.5 - (vec2f(h, h2) - 0.5) * 0.6;
-            // (out of focus close by; never finer than a pixel, but fainter)
-            let r0 = (0.0025 + 0.0035 * h2 * h2) * m * (1.0 + 1.2 / (dl * dl));
-            let r = max(r0, 0.7 * sc / dims.y);
-            let len = r + length(vel) * 0.008 * m;
-            let e = vec2f(dot(f, run) / len, dot(f, vec2f(-run.y, run.x)) / r);
-            let edge = smoothstep(0.5, 0.4, max(abs(fract(p.x) - 0.5), abs(fract(p.y) - 0.5)));
-            clear *= 1.0 - exp(-dot(e, e)) * edge * seen * min(1.6 * r0 / len, 1.0) * (0.55 + 0.35 * h) / (1.0 + 0.7 / dl);
-        }
-        // (a flake is lit by the whole sky: white on what is dark, hardly seen on bright cloud)
-        c = mix(c, max(c, vec3f(0.90, 0.92, 0.96) * (0.25 + 0.75 * (1.0 - dk))), 1.0 - clear);
-    }
     let line_r = i32(max(round(ddims.y / 1080.0), 1.0));
     if (style == 1) {
         // toon: a few flat tones per colour, richer colour, ink outlines
