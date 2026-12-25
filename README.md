@@ -476,6 +476,11 @@ tracing): 37.6 to 26.4 ms at 2560 x 1440 on `high`, and 50 to 32 ms in fast flig
 marched at half size, plants and props that cast no visible shadow are left out of the shadow maps, and shaders do less
 work per pixel for the same picture. [docs/PERFORMANCE.md](docs/PERFORMANCE.md) has the figures and the reasons.
 
+Crowded cities have become cheaper too. The game window draws a frame while the world takes its next step, on another
+thread, and the engine no longer goes through every entity of a city each frame to see what changed. A downtown street
+at rush hour with ray tracing on takes about 26 ms at 1920 x 1080 in the benchmark on an RTX 4090, which counts CPU and
+GPU time one after the other. In play the two overlap.
+
 ## A persistent, streamed world
 
 The planet is cut into 256 m cells. Things in far cells are put away (in memory, then on disk) and come back as you
