@@ -135,7 +135,7 @@ fn state(e: &Engine, roads: usize, viol: usize) -> Value {
             "counts": {"total": s.cars, "driving": s.driving, "parked": s.parked, "crashed_or_on_scene": s.crashed, "pulled_over": s.pulled_over, "target_on_road": r2(s.target)},
             "levels": {"full": lv[0], "rigid": lv[1], "light": lv[2], "abstract": lv[3], "abstract_coarse": s.coarse},
             "bus_stops": sim.stops.iter().map(|s| [r2(s.pos.x), r2(s.pos.y)]).collect::<Vec<_>>(),
-            "buses": sim.cars.iter().filter(|c| c.bus.is_some()).map(|c| json!({"id": c.id, "stop": c.bus, "state": super::state_name(&c.state), "position": c.pos.map(|p| [r2(p.x), r2(p.y)]), "vehicle": c.fleet})).collect::<Vec<_>>(),
+            "buses": sim.cars.iter().filter(|c| c.bus.is_some()).map(|c| json!({"id": c.id, "stop": c.bus, "state": super::state_name(&c.state), "stood_s": super::bus::stood_s(sim, c).map(|s| r2(s as f32)), "position": c.pos.map(|p| [r2(p.x), r2(p.y)]), "vehicle": c.fleet})).collect::<Vec<_>>(),
             "mean_speed_kmh": r2(s.mean_speed_ms * 3.6),
             "trips_done": s.trips_done, "junction_entries": s.junction_entries, "lane_changes": s.lane_changes, "overtakes": s.overtakes, "parked_ok": s.parked_ok,
             "spawned": s.spawned, "despawned": s.despawned,

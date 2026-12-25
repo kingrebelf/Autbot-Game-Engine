@@ -1239,9 +1239,9 @@ impl TrafficSim {
                 self.cars[i].remove = true;
             }
             // pulls out when nobody is coming from behind
-            CarState::AtStop { until } if t > until => {
+            CarState::AtStop { until } if t > until && !bus::holds(self, &self.cars[i]) => {
                 let c = &self.cars[i];
-                let clear = c.wait > 40.0 || !matches!(c.seg, Seg::Lane(l) if !spawn::merge_free(self, net, l, c.s, c.id));
+                let clear = c.wait > 40.0 || bus::may_go(self, net, c);
                 if clear {
                     let c = &mut self.cars[i];
                     c.state = CarState::Driving;
