@@ -3430,14 +3430,17 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
         case 0u, 23u: { // paint: colour and flakes under a clear coat (23: on a bumper's plastic)
             let flake = e.shade.w;
             let edge = pow(1.0 - nov, 2.0);
-            m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake);
+            // (silver and grey are mostly aluminium flakes: they mirror the sky and the street as a blur, light above
+            // and dark along the flanks, and have little colour of their own)
+            let silver = flake * smoothstep(0.55, 0.9, min(base.r, min(base.g, base.b)) / max(max(base.r, max(base.g, base.b)), 1e-3));
+            m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake) * (1.0 - 0.45 * silver);
             // (grains of 0.4 mm, there only while a pixel can hold one: any further off they were a coarse speckle)
             let grain = flake * (1.0 - smoothstep(0.0003, 0.0011, fw));
             if (grain > 0.0) {
                 m.alb *= 1.0 + (step(0.93, h1(uv * 2600.0, 703u)) * 0.8 - 0.056) * grain;
             }
             m.rough = mix(0.5, 0.33, flake);
-            m.f0 = mix(0.03, 0.03 + 0.4 * lum(base), flake);
+            m.f0 = mix(0.03, 0.03 + mix(0.4, 0.95, silver) * lum(base), flake);
             // orange peel: the coat is not quite flat, a few micrometres over some millimetres
             m.h = vn(uv * 210.0, 704u) * 0.0000045 * (1.0 - smoothstep(0.0012, 0.004, fw)) + vn(uv * 7.0, 705u) * 0.00003;
             o.coat = vec2f(1.0, 0.035);
@@ -3976,6 +3979,16 @@ fn shade(i: VOut) -> vec4f {
             m = mt(base, 0.0, 0.1);
             m.f0 = 0.05;
             let lit = f32((u32(max(e.params.w, 0.0)) >> min(layer, 31u)) & 1u);
+            if (layer == 2u || layer == 3u || layer == 9u) {
+                // (a head or fog lamp that is off is a ball of clear glass before a dark box: it shows the street upside
+                // down, the sky at its foot and the road at its top, with a bright rim where it bends the light most)
+                let down = -dot(n, local_up(i.rel));
+                let rim = 1.0 - clamp(-dot(n, normalize(i.rel)), 0.0, 1.0);
+                let clear = 0.035 + 0.30 * smoothstep(0.22, 0.62, down) + 0.22 * smoothstep(0.45, 0.8, rim);
+                // (from far off the lamp is one pixel, half chrome)
+                m.alb = base * mix(clear, 0.35, max(lit, smoothstep(0.004, 0.015, fw)));
+                m.rough = 0.05;
+            }
             // (streets at night are lit far brighter here, against the sun, than real ones: so are the lamps, or a headlamp
             // that faces one would look like a white sticker. Head and fog lamps glare most, the red ones a little)
             let glare = select(1.2, 7.0, layer == 2u || layer == 3u || layer == 9u);

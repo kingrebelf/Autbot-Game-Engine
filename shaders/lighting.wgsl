@@ -101,8 +101,10 @@ fn shadow_soft(rel_pos: vec3f, n: vec3f, view_dist: f32, frag: vec2f) -> f32 {
     let search = max(40.0 * G.rt.z * uv_per_m, texel * 2.0);
     var blk = 0.0;
     var nblk = 0.0;
-    for (var i = 0; i < 8; i++) {
-        let suv = uv + rot * pd[i] * search;
+    // (every other one close in, and one in the middle: all of them on the wide ring missed a caster as small as a door
+    // mirror in some pixels and not in others, which speckled its shadow)
+    for (var i = 0; i < 9; i++) {
+        let suv = uv + rot * select(pd[i & 7] * select(1.0, 0.3, (i & 1) == 1), vec2f(0.0), i == 8) * search;
         let z = textureLoad(shadow_map, vec2i(clamp(suv, vec2f(0.0), vec2f(0.9999)) * dims), c, 0);
         if (z < lp.z) {
             blk += z;
