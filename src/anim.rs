@@ -1094,6 +1094,7 @@ fn pose_plain(e: &mut crate::engine::Engine, list: Vec<(u32, String, Arc<Model>)
 
 /// Every frame: advance the clips of animated entities and give the ones that need it a new pose.
 pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
+    let t = crate::perf::Stopwatch::new();
     let (inst, wanted) = (&e.anims.inst, &e.anims.wanted);
     let list: Vec<(u32, String, String, f32, bool, crate::animgraph::Fields, String, bool)> = {
         use rayon::prelude::*;
@@ -1123,6 +1124,8 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     }
     e.anims.frame += 1;
     e.anims.posed = 0;
+    e.renderer.perf.cpu("anim list", t.ms());
+    let t = crate::perf::Stopwatch::new();
     let budget = e.settings.animated_vertex_budget as usize;
     let mut finished = vec![];
     let mut graphs = crate::animgraph::FrameOut::default();
@@ -1226,6 +1229,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
             }
         }
     }
+    e.renderer.perf.cpu("anim each", t.ms());
     let t = crate::perf::Stopwatch::new();
     pose_plain(e, plain);
     e.renderer.perf.cpu("anim poses", t.ms());
