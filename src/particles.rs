@@ -1062,8 +1062,10 @@ mod tests {
         assert!(along(ids[0]) > 1.5, "{}", along(ids[0]));
         assert!(along(ids[1]).abs() < 0.6, "{}", along(ids[1]));
         // the eddies move it about without making it all go one way
-        let mean = (0..4000).map(|i| eddies(Vec3::new((i % 20) as f32, (i / 20 % 20) as f32, (i / 400) as f32) * 1.7, 3.0)).sum::<Vec3>() / 4000.0;
-        assert!(mean.length() < 0.15, "{mean}");
+        // (averaged over one whole wave each way)
+        let wave = std::f32::consts::TAU / 0.55 * Vec3::new(1.0, 1.0 / 1.13, 1.0 / 0.91);
+        let mean = (0..8000).map(|i| eddies(wave * Vec3::new((i % 20) as f32, (i / 20 % 20) as f32, (i / 400) as f32) / 20.0, 3.0)).sum::<Vec3>() / 8000.0;
+        assert!(mean.length() < 0.01, "{mean}");
     }
 
     /// The numbers of the kinds are the shader's.
