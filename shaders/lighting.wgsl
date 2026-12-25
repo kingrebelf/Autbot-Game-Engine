@@ -273,6 +273,14 @@ fn headlamp(d: vec3f, axis: vec4f) -> f32 {
     return on * exp(-(below * below) / 0.012) * (0.75 * exp(-(x * x) / 0.023 - below / 0.045) + 0.3 * exp(-(x * x) / 0.25 - below / 0.09)) + stray;
 }
 
+// How much of a lamp's peak goes the way `d` (unit, from the lamp): 1 for a bulb, its cone, or a headlamp's beam.
+// For light in the air, on smoke and on drops of rain (shade_local has the same for surfaces).
+fn lamp_cone(li: LocalLight, d: vec3f) -> f32 {
+    if (li.color.w <= -1.5) { return 1.0; }
+    if (li.dir_inner.w > 1.5) { return headlamp(d, li.dir_inner); }
+    return smoothstep(li.color.w, li.dir_inner.w, dot(d, li.dir_inner.xyz));
+}
+
 fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32) -> vec3f {
     let d = li.pos_range.xyz - rel;
     let dist2 = dot(d, d);

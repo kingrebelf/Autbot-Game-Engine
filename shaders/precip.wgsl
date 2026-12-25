@@ -75,7 +75,7 @@ fn lamps(p: vec3f, v: vec3f, white: f32) -> vec3f {
         let x = d2 / (range * range);
         let win = 1.0 - x * x;
         var att = win * win / (d2 + 0.25);
-        if (li.color.w > -1.5) { att *= smoothstep(li.color.w, li.dir_inner.w, dot(-l, li.dir_inner.xyz)); }
+        att *= lamp_cone(li, -l);
         let on = max(dot(v, l), 0.0);
         let on2 = on * on;
         sum += li.color.rgb * (att * mix(0.6 + 6.0 * on2 * on2 * on2, 2.2, white));
@@ -159,25 +159,27 @@ fn vs_rain(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     // (seen end on it is a dot)
     side = select(vec3f(1.0, 0.0, 0.0), side / sl, sl > 1e-3);
     let px = G.screen.w * c.w;
-    // 1 to 3.4 mm across, out of focus near the eye, and never drawn finer than a pixel but fainter
+    // 1 to 3.4 mm across, never drawn finer than a pixel but fainter; near the eye far out of focus, a pale smear
     let size = 0.0010 + 0.0024 * h * h;
-    let soft = size + 0.0028 * smoothstep(1.6, 0.4, d);
+    let blur = 0.0065 * clamp(1.0 / d - 0.33, 0.0, 1.6);
+    let soft = size + blur;
     let w = max(soft, px * 1.1);
     let q = quad(vi);
     let wide = 0.5 * w + 0.7 * px;
     var o: VOut;
     o.clip = P.view_proj * vec4f(p + side * (q.x * wide) + axis * ((q.y - 0.5) * (len + px)), 1.0);
     o.uv = vec2f(q.x * wide / (0.5 * w), q.y);
-    let a = 0.50 * pow(size / w, 0.62) * edge * smoothstep(0.35, 0.8, d) * (0.55 + 0.45 * rand_u(ii * 7u + 8u));
+    let a = 0.50 * (size / soft) * pow(soft / w, 0.62) * edge * smoothstep(0.35, 0.8, d) * (0.55 + 0.45 * rand_u(ii * 7u + 8u));
     o.col = vec4f(drop_light(p, v), a * exp(-G.fog.x * d));
-    o.k = vec4f(rand_u(ii * 7u + 9u) * 6.28, len / max(size * 24.0, px * 14.0), 0.5 * w / px, 0.0);
+    o.k = vec4f(rand_u(ii * 7u + 9u) * 6.28, len / max(size * 24.0, px * 14.0), 0.5 * w / px, blur / soft);
     return o;
 }
 
 @fragment
 fn fs_rain(i: VOut) -> @location(0) vec4f {
     let x = abs(i.uv.x);
-    let across = clamp((1.0 - x) * i.k.z + 0.5, 0.0, 1.0) * (1.0 - 0.45 * min(x * x, 1.0));
+    let bell = max(1.0 - x * x, 0.0);
+    let across = mix(clamp((1.0 - x) * i.k.z + 0.5, 0.0, 1.0) * (1.0 - 0.45 * min(x * x, 1.0)), 1.6 * bell * bell, i.k.w);
     let along = smoothstep(0.0, 0.25, i.uv.y) * smoothstep(1.0, 0.70, i.uv.y);
     // a big drop wobbles as it falls: the streak is a little uneven
     let bead = 0.95 + 0.12 * sin(i.uv.y * i.k.y * 6.28 + i.k.x);
@@ -302,7 +304,8 @@ fn vs_splash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
     let up = normalize(vec3f(0.0, 1.0, 0.0) - v * (v.y * 0.6));
     let right = normalize(cross(v, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4, 0.0, 0.0));
     let h2 = rand_u(s2 + 4u);
-    let size = 0.014 + 0.034 * h2 * h2;
+    // (most are a few millimetres of spatter; one in many throws up a real crown)
+    let size = 0.008 + 0.026 * h2 * h2 * h2;
     let q = vec2f(quad(vi).x * 1.2, quad(vi).y * 1.7 - 0.1);
     var o: VOut;
     let w = p * (1.0 - min(0.04 / d, 0.2)) + (right * q.x + up * q.y) * size;
@@ -310,7 +313,8 @@ fn vs_splash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
     o.uv = q;
     let px = G.screen.w * d / size;
     let fade = (1.0 - smoothstep(0.55, 1.0, far / (CELL * half))) * exp(-G.fog.x * d);
-    o.col = vec4f(drop_light(p, v), (0.35 + 0.40 * rand_u(s2 + 6u)) * fade);
+    let h6 = rand_u(s2 + 6u);
+    o.col = vec4f(drop_light(p, v) * 0.85, (0.12 + 0.50 * h6 * h6) * fade);
     o.k = vec4f(f, rand_u(s2 + 5u) * 6.28, px, clamp(-v.y, 0.0, 1.0));
     return o;
 }
@@ -334,7 +338,9 @@ fn fs_splash(i: VOut) -> @location(0) vec4f {
             let g = i.k.y + f32(k) * 0.8976 + 0.5 * sin(i.k.y * 7.0 + f32(k) * 2.3);
             let u = fract(sin(g * 47.3) * 2375.21);
             let foot = vec2f(cos(g), sin(g) * tilt) * open;
-            let jet = vec2f(cos(g) * 0.35, 0.35 + 0.75 * u) * sin(min(f * 3.0 + 0.15, 1.0) * PI * 0.6);
+            // (never a whole crown: some jets are missing, the rest lean the way the drop came)
+            if (fract(u * 7.31 + i.k.y) < 0.4) { continue; }
+            let jet = vec2f(cos(g) * 0.35 + 0.3 * sin(i.k.y * 3.0), 0.15 + 0.95 * u * u) * sin(min(f * 3.0 + 0.15, 1.0) * PI * 0.6);
             let w = i.uv - foot;
             let h = clamp(dot(w, jet) / max(dot(jet, jet), 1e-4), 0.0, 1.0);
             let off = length(w - jet * h) / (wide * (1.0 - 0.5 * h));

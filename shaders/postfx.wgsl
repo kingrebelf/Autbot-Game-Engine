@@ -175,7 +175,8 @@ fn lamp_air(dir: vec3f, t0: f32, t1: f32, u: f32) -> vec3f {
             let L = to / sqrt(max(dist2, 1e-6));
             if (li.color.w > -1.5) {
                 // (the lens itself is seen from outside its beam as well, and lights the air close round it)
-                k *= max(smoothstep(li.color.w, li.dir_inner.w, dot(L, li.dir_inner.xyz)), 0.06);
+                // (a headlamp's peak is so bright that next to nothing of it goes astray)
+                k *= max(lamp_cone(li, L), select(0.06, 0.003, li.dir_inner.w > 1.5));
             }
             // droplets throw light forwards: a tight halo on a wide faint one
             sum += k * (0.55 * hg(-dot(L, dir), 0.75) + 0.45 / (4.0 * PI));
