@@ -351,7 +351,7 @@ impl Street {
                     Some((id, _)) => id,
                     None => {
                         let seats = if rng.chance(0.55) { 2 } else if rng.chance(0.75) { 3 } else { 4 };
-                        let radius = [0.0, 0.0, 0.48, 0.62, 0.78][seats];
+                        let radius = [0.0, 0.0, 0.48, 0.7, 0.92][seats];
                         let c = net.open_ring(about(&mut rng), 6.0, &taken, 1.9, radius)?;
                         self.next_circle += 1;
                         self.circles.insert(self.next_circle, Circle { at: c, seats, place: pi, members: vec![], radius });
@@ -526,7 +526,7 @@ mod tests {
     fn groups_stand_in_loose_arcs() {
         for id in 1..400u32 {
             let seats = 2 + id as usize % 3;
-            let c = Circle { at: [10.0, 20.0], seats, place: 0, members: vec![], radius: [0.48, 0.62, 0.78][seats - 2] };
+            let c = Circle { at: [10.0, 20.0], seats, place: 0, members: vec![], radius: [0.48, 0.7, 0.92][seats - 2] };
             let all: Vec<(P2, P2)> = (0..seats).map(|k| place_in_circle(id, &c, 1.0, k)).collect();
             for (i, (p, face)) in all.iter().enumerate() {
                 assert!(d2(*p, c.at).sqrt() <= c.radius + 1e-3);
