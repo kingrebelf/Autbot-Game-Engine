@@ -346,35 +346,58 @@ fn fs_gi(i: VOut) -> GiOut {
     n = select(-p / max(dist, 1e-6), n / max(length(n), 1e-20), dot(n, n) > 1e-20);
     if (dot(n, p) > 0.0) { n = -n; }
 
-    let radius = clamp(0.25 + dist * 0.035, 0.3, 3.5);         // metres
-    let r_px = clamp(radius / (dist * G.screen.w), 4.0, 160.0); // pixels
-    let rot = ign(i.clip.xy) * 6.2831853;
-    const N: i32 = 8;
-    var occ = 0.0;
+    // How much of the hemisphere over the surface stands open (horizon search, Jimenez 2016): along two lines through
+    // the pixel, turned anew every frame, the highest thing on either side within `radius`. The steps lie close
+    // together near the pixel and far apart further out, so one search finds the thin dark line where a post meets the
+    // ground as well as the broad shade under eaves, in doorways and between houses.
+    let radius = clamp(1.2 + dist * 0.05, 1.5, 8.0);           // metres
+    let r_px = clamp(radius / (dist * G.screen.w), 6.0, 0.22 * dims.y); // pixels
+    let v = -p / max(dist, 1e-6);
+    let rot = ign(i.clip.xy);
+    let jit = fract(ign(i.clip.xy + vec2f(23.0, 71.0)) + 0.618034 * (G.cam_delta.w % 32.0));
+    let reach = min(radius, r_px * dist * G.screen.w * 1.2);
+    const SLICES: i32 = 2;
+    const STEPS: i32 = 5;
+    var open = 0.0;
     var bounce = vec3f(0.0);
-    for (var s = 0; s < N; s++) {
-        let fr = (f32(s) + 0.5) / f32(N);
-        let a = f32(s) * 2.399963 + rot;
-        let off = vec2f(cos(a), sin(a)) * r_px * sqrt(fr);
-        let suv = i.uv + off * inv;
-        if (any(suv < vec2f(0.0)) || any(suv > vec2f(1.0))) { continue; }
-        let spx = vec2i(suv * dims);
-        let sd = depth_at(spx);
-        if (sd <= 0.0) { continue; }
-        let sp = rel_at((vec2f(spx) + 0.5) * inv, sd);
-        let v = sp - p;
-        let l2 = dot(v, v);
-        let l = sqrt(l2) + 1e-4;
-        let nv = dot(n, v) / l;
-        let fall = clamp(1.0 - l2 / (radius * radius), 0.0, 1.0);
-        let w = max(nv - 0.08, 0.0) * fall;
-        occ += w;
-        // (t_a may be larger than the depth: the history is kept at the window's size when upscaling)
-        bounce += textureSampleLevel(t_a, s_clamp, (vec2f(spx) + 0.5) * inv, 0.0).rgb * w;
+    for (var s = 0; s < SLICES; s++) {
+        let a = (f32(s) + rot) * 3.14159265 / f32(SLICES);
+        let dir = vec2f(cos(a), sin(a));
+        // the plane through the eye's line and that line on screen
+        let q = rel_at(i.uv + dir * inv * 4.0, d) - p;
+        let along = normalize(q - v * dot(q, v));
+        let axis = cross(along, v);
+        let np = n - axis * dot(n, axis);
+        let nl = max(length(np), 1e-4);
+        let cn = clamp(dot(np, v) / nl, -1.0, 1.0);
+        let gam = select(-1.0, 1.0, dot(along, np) >= 0.0) * acos(cn);
+        for (var side = 0; side < 2; side++) {
+            let sg = select(-1.0, 1.0, side == 0);
+            let low = cos(gam + sg * 1.5707963);
+            var hc = low;
+            for (var k = 0; k < STEPS; k++) {
+                let fr = (f32(k) + jit) / f32(STEPS);
+                let suv = i.uv + dir * (sg * max(r_px * fr * fr, 1.0 + f32(k))) * inv;
+                if (any(suv < vec2f(0.0)) || any(suv > vec2f(1.0))) { break; }
+                let spx = vec2i(suv * dims);
+                let sd = depth_at(spx);
+                if (sd <= 0.0) { continue; }
+                let sv = rel_at((vec2f(spx) + 0.5) * inv, sd) - p;
+                let l = length(sv) + 1e-4;
+                let fall = clamp(1.0 - (l * l) / (reach * reach), 0.0, 1.0);
+                hc = max(hc, mix(low, dot(sv, v) / l, fall));
+                let nv = max(dot(n, sv) / l - 0.08, 0.0) * fall;
+                // (t_a may be larger than the depth: the history is kept at the window's size when upscaling)
+                if (nv > 0.0) { bounce += textureSampleLevel(t_a, s_clamp, (vec2f(spx) + 0.5) * inv, 0.0).rgb * nv; }
+            }
+            let h = sg * acos(clamp(hc, -1.0, 1.0));
+            // (never below the surface's own plane)
+            let hh = gam + clamp(h - gam, -1.5707963, 1.5707963);
+            open += nl * 0.25 * (cn + 2.0 * hh * sin(gam) - cos(2.0 * hh - gam));
+        }
     }
-    var ao = clamp(1.0 - occ / f32(N) * 3.2, 0.0, 1.0);
-    ao = ao * ao;
-    var gi = min(bounce / f32(N) * 1.6, vec3f(8.0));
+    var ao = clamp(open / f32(SLICES), 0.0, 1.0);
+    var gi = min(bounce / f32(SLICES * STEPS * 2) * 1.6, vec3f(8.0));
 
     // temporal accumulation
     let pc = G.prev_view_proj * vec4f(p + G.cam_delta.xyz, 1.0);
@@ -491,7 +514,7 @@ fn agx_contrast(x: vec3f) -> vec3f {
     return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
 }
 
-// AgX (minimal fit) with a moderately punchy look. Returns display-linear.
+// AgX (minimal fit) with the contrast and the calm colours of a photograph. Returns display-linear.
 fn agx(c: vec3f) -> vec3f {
     let m = mat3x3f(0.842479062253094, 0.0423282422610123, 0.0423756549057051,
                     0.0784335999999992, 0.878468636469772, 0.0784336,
@@ -507,8 +530,8 @@ fn agx(c: vec3f) -> vec3f {
     v = agx_contrast(v);
     // look: slope / power / saturation
     let l = luma(v);
-    v = pow(max(v, vec3f(0.0)), vec3f(1.12));
-    v = l + 1.3 * (v - l);
+    v = pow(max(v, vec3f(0.0)), vec3f(1.16));
+    v = l + 1.12 * (v - l);
     v = mi * v;
     return pow(clamp(v, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
 }
@@ -654,14 +677,15 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // (true black stays black: the deepest shade under a canopy is still dark)
     c = c + lift * 1.5 * c * pow(1.0 - c, vec3f(8.0)) * (c / (c + 0.005));
     if (style == 0) {
-        // the photoreal look: muted colours gain more than vivid ones (foliage does not go neon),
-        // shadows lean a little cool and highlights a little warm, as on film
+        // the photoreal look: the greens and blues of a sunlit scene are held back a little, as a camera's profile
+        // does (a lawn at noon is a dull yellow green), muted colours gain a touch, shadows lean a little cool and
+        // highlights a little warm
         let day = 1.0 - dk;
         let mx = max(c.r, max(c.g, c.b));
         let mn = min(c.r, min(c.g, c.b));
         let sat = (mx - mn) / max(mx, 1e-4);
         let l0 = luma(c);
-        c = l0 + (c - l0) * (1.0 + 0.22 * day * (1.0 - sat));
+        c = l0 + (c - l0) * (1.0 + day * (0.06 * (1.0 - sat) - 0.22 * smoothstep(0.35, 0.85, sat) * smoothstep(-0.02, 0.10, max(c.g, c.b) - c.r)));
         let sh = pow(1.0 - l0, 3.0);
         let hi = l0 * l0 * l0;
         c = clamp(c + day * (sh * vec3f(-0.012, 0.0, 0.018) + hi * vec3f(0.008, 0.003, -0.006)), vec3f(0.0), vec3f(1.0));

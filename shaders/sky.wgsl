@@ -11,8 +11,8 @@ const R_GROUND: f32 = 6360000.0;
 const R_ATMO: f32 = 6460000.0;
 const BETA_R: vec3f = vec3f(5.802e-6, 13.558e-6, 33.1e-6);
 // the haze of a fair day: what it scatters and what it takes out
-const BETA_MS: f32 = 5.0e-6;
-const BETA_ME: f32 = 5.6e-6;
+const BETA_MS: f32 = 4.0e-5;
+const BETA_ME: f32 = 4.4e-5;
 const H_R: f32 = 8000.0;
 const H_M: f32 = 1200.0;
 // Ozone absorbs orange and green light high up: it keeps the sky overhead blue when the sun is low.

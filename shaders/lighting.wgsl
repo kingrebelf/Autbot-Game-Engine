@@ -1066,22 +1066,31 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let rise = pow(h, 1.4) * mix(1.15, 0.42, tall);
     var v = b.r + (b.g - 0.45) * 0.16 + (b.b - 0.45) * 0.08 - (1.0 - c) - rise * mix(1.0, 0.55, solid);
     if (v <= 0.0) { return 0.0; }
+    var lowest = 1.0;
     if (fine) {
         let pd = wpos_add(p, vec3f(tm * 11.0, tm * 2.6, tm * 4.5));
         let e = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(pd, 10u), log2(max(g_cl_pix / 16.0, 1.0)));
         // wisps at the ragged base, billows above it
-        var fr = mix(e.r, 1.0 - e.r, smoothstep(0.05, 0.25, h));
+        var fr = mix(e.a, 1.0 - e.r, smoothstep(0.05, 0.35, h));
         fr = (fr - 0.5) * 1.9 + 0.55;
+        // and tatters a few hundred metres long where the cloud ends low down: a gap in a deck has a torn edge
+        let m = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(pb, 12u), max(log2(max(g_cl_pix / 64.0, 1.0)), g_cl_blur * 0.5));
+        let ragged = 1.0 - smoothstep(0.15, 0.55, h);
+        v -= m.a * 0.20 * ragged * (1.0 - smoothstep(0.10, 0.45, v));
+        lowest = smoothstep(0.0, 0.10, h - 0.07 * m.a * (1.0 - solid));
         if (near > 0.0) {
             let e2 = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(wpos_add(p, vec3f(tm * 12.0, tm * 4.0, tm * 5.0)), 7u), log2(max(g_cl_pix / 2.0, 1.0)));
             fr += (0.5 - e2.r) * 0.65 * near;
         }
         v -= max(fr, 0.0) * 0.24 * (1.0 - smoothstep(0.12, 0.50, v));
+        if (v <= 0.0) { return 0.0; }
     } else {
         v -= 0.10 * (1.0 - smoothstep(0.10, 0.45, v));
     }
-    // (denser towards the top, as the droplets grow on the way up)
-    var dn = clamp(v * 7.0 / (1.0 + 0.5 * g_cl_blur), 0.0, 1.0) * foot * (0.55 + 0.45 * h);
+    // (denser towards the top, as the droplets grow on the way up: the base is thin mist, and so are the edges down
+    // there, which ended in a hard bright rim before)
+    let water = mix(0.22 + 0.78 * smoothstep(0.0, 0.40, h), 0.55 + 0.45 * h, solid);
+    var dn = clamp(v * mix(4.0, 7.0, smoothstep(0.05, 0.35, h)) / (1.0 + 0.5 * g_cl_blur), 0.0, 1.0) * foot * lowest * water;
     // a closed sheet is not of one thickness: it lets more light through here than there
     if (solid > 0.0) { dn *= mix(1.0, 0.12 + 1.5 * smoothstep(0.15, 0.85, 0.45 * group.g + 0.75 * (b.r - 0.2)), solid); }
     return dn;
@@ -1241,6 +1250,13 @@ fn cloud_deck(dir: vec3f, t_max: f32) -> vec4f {
 
 // High ice cloud: thin combed streaks at 9 km, over the heaps, lit through and through. Seen from below only.
 const CIRRUS_ALT: f32 = 9000.0;
+// The noise look-up `q` with the step from texel to texel along x eased: drawn out many times along the wind, the
+// texture's straight blends showed as cross-hatching over the streaks.
+fn eased_x(q: vec3f) -> vec3f {
+    let x = q.x * f32(textureDimensions(cloud_noise).x) - 0.5;
+    let f = fract(x);
+    return vec3f((floor(x) + f * f * (3.0 - 2.0 * f) + 0.5) / f32(textureDimensions(cloud_noise).x), q.y, q.z);
+}
 fn cirrus(dir: vec3f) -> vec4f {
     let none = vec4f(0.0, 0.0, 0.0, 1.0);
     let alt = G.space.x;
@@ -1262,13 +1278,13 @@ fn cirrus(dir: vec3f) -> vec4f {
     let ac = 2.0 * pw.z - pw.x;
     let q0 = vec3f(al, 5.0 * pw.y, 5.0 * ac) + (bend.gbr - 0.5) * vec3f(0.30, 0.0, 0.22);
     let a0 = textureSampleLevel(cloud_noise, noise_sampler, q0, 0.0);
-    let a1 = textureSampleLevel(cloud_noise, noise_sampler, q0 * vec3f(3.0, 4.0, 4.0), 0.0);
+    let a1 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 4.0, 4.0)), 0.0);
     // the fibres the streaks are combed into
-    let a2 = textureSampleLevel(cloud_noise, noise_sampler, q0 * vec3f(4.0, 24.0, 24.0), 0.0);
+    let a2 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 16.0, 16.0) + vec3f(0.0, 0.0, (a0.g - 0.5) * 0.35)), 0.0);
     let cover = 0.30 + 0.35 * smoothstep(0.05, 0.5, G.style.z);
     var d = smoothstep(1.0 - cover, 1.35 - cover * 0.5, bend.r * 0.45 + a0.r * 0.55);
     d *= 0.30 + 0.70 * smoothstep(0.25, 0.85, a1.r * 0.6 + a0.g * 0.6);
-    d *= 0.55 + 0.75 * a2.r;
+    d *= 0.70 + 0.45 * a2.r;
     let op = (1.0 - exp(-d * 0.75)) * see;
     if (op < 0.002) { return none; }
     let mu = dot(dir, G.sun_dir.xyz);

@@ -985,20 +985,15 @@ fn planet_for(src: &str) -> String {
 }
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
-    make_module(device, name, module_source(src, with_common, rt_device(device)))
-}
-
-/// Whether this device's scene modules carry the ray tracing code (raytrace::with_rt).
-fn rt_device(device: &wgpu::Device) -> bool {
-    device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+    make_module(device, name, module_source(src, with_common, crate::raytrace::Code::of(device)))
 }
 
 /// The full text of a module of `src`: with the shared prefix (common, planet, lighting) when `with_common`, and the
-/// ray tracing code in place of its stub when `rt`. It depends on nothing but its arguments and the shader files
+/// ray tracing code `rt` in place of its stub. It depends on nothing but its arguments and the shader files
 /// (tests: `module_sources_are_the_same_every_time`), so a driver's cache of the compiled pipelines stays valid from
 /// one run to the next.
-pub fn module_source(src: &str, with_common: bool, rt: bool) -> String {
-    let rt_on = |full: String| if rt { crate::raytrace::rt_source(&full) } else { full };
+pub fn module_source(src: &str, with_common: bool, rt: crate::raytrace::Code) -> String {
+    let rt_on = |full: String| crate::raytrace::rt_source(&full, rt);
     crate::pbr::with_enable(if with_common { rt_on(format!("{}
 {}
 {}
@@ -1037,6 +1032,7 @@ fn grass_due(last: Option<[i32; 2]>, cell: [i32; 2], n_side: i32, row: u32) -> i
 /// without a compile (entity.wgsl but for its textured material, which pbr.wgsl replaces). Files that build.rs or a module edits heavily (planet.wgsl) are not looked up.
 fn shader_dir_override(mut full: String) -> String {
     let Ok(dir) = std::env::var("AUTBOT_SHADER_DIR") else { return full };
+    let hits = full.contains("ray_query<vertex_return>");
     for (name, built_in) in [
         ("common.wgsl", include_str!("../shaders/common.wgsl")),
         ("lighting.wgsl", include_str!("../shaders/lighting.wgsl")),
@@ -1045,6 +1041,7 @@ fn shader_dir_override(mut full: String) -> String {
         ("water.wgsl", include_str!("../shaders/water.wgsl")),
         ("postfx.wgsl", include_str!("../shaders/postfx.wgsl")),
         ("rt.wgsl", include_str!("../shaders/rt.wgsl")),
+        ("gi_update.wgsl", include_str!("../shaders/gi_update.wgsl")),
         ("terrain.wgsl", include_str!("../shaders/terrain.wgsl")),
         ("veg.wgsl", include_str!("../shaders/veg.wgsl")),
         ("cull.wgsl", include_str!("../shaders/cull.wgsl")),
@@ -1052,7 +1049,11 @@ fn shader_dir_override(mut full: String) -> String {
     ] {
         let Ok(disk) = std::fs::read_to_string(std::path::Path::new(&dir).join(name)) else { continue };
         // (lighting.wgsl is cut at its ray tracing stub, which rt.wgsl replaces)
-        let cut = |s: &str| s.split("// RT_STUB_BEGIN").next().unwrap_or("").to_string();
+        // (and the ray tracing files are changed where the GPU returns the triangles hit, raytrace.rs)
+        let cut = |s: &str| {
+            let s = s.split("// RT_STUB_BEGIN").next().unwrap_or("");
+            if hits { crate::raytrace::with_hits(s) } else { s.to_string() }
+        };
         let (a, b) = (cut(built_in), cut(&disk));
         if a != b && full.contains(&a) {
             full = full.replacen(&a, &b, 1);
@@ -1106,11 +1107,11 @@ fn module_shaped(device: &wgpu::Device, name: &str, src: &str) -> wgpu::ShaderMo
 /// (ground agent) A module on planet.wgsl with the shape field compiled in or not, the volcano code or not (VOLC_OFF),
 /// the river deltas' or not (DELTA_OFF), and the karst's or not (KARST_ON).
 fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, volc: bool, delta: bool, karst: bool) -> wgpu::ShaderModule {
-    make_module(device, name, module_planet_source(src, shaped, volc, delta, karst, rt_device(device)))
+    make_module(device, name, module_planet_source(src, shaped, volc, delta, karst, crate::raytrace::Code::of(device)))
 }
 
 /// The full text of a `module_planet` module (see `module_source`).
-pub fn module_planet_source(src: &str, shaped: bool, volc: bool, delta: bool, karst: bool, rt: bool) -> String {
+pub fn module_planet_source(src: &str, shaped: bool, volc: bool, delta: bool, karst: bool, rt: crate::raytrace::Code) -> String {
     const OFF: &str = "const SHAPE_CODE: bool = false;";
     let mut planet = planet_for(src);
     assert!(planet.contains(VOLC_ON), "planet.wgsl lost its VOLC_CODE switch");
@@ -1132,7 +1133,7 @@ pub fn module_planet_source(src: &str, shaped: bool, volc: bool, delta: bool, ka
 {}
 {}
 {}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src);
-    if rt { crate::raytrace::rt_source(&full) } else { full }
+    crate::raytrace::rt_source(&full, rt)
 }
 
 fn storage_entry(binding: u32, read_only: bool, vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
@@ -1389,7 +1390,7 @@ impl Renderer {
         // the clouds' noise and the finished sky (skyatmo.rs, 24 to 28)
         globals_entries.extend(crate::skyatmo::layout_entries(ALL));
         if rt_on {
-            globals_entries.extend(crate::raytrace::layout_entries());
+            globals_entries.extend(crate::raytrace::layout_entries(&device));
         }
         let bgl_globals = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("globals"), entries: &globals_entries });
         // The same without the two TLASes, for the passes that never trace (culling, bakes, shadow maps, post).
@@ -4974,8 +4975,10 @@ mod grass_tests {
 
 #[cfg(test)]
 mod module_source_tests {
+    use crate::raytrace::Code;
+
     /// The scene modules' full texts, as Renderer::new builds them, with and without ray tracing.
-    fn sources(rt: bool) -> Vec<(String, String)> {
+    fn sources(rt: Code) -> Vec<(String, String)> {
         let mut out = vec![];
         let postfx = crate::hdr::with_hdr(include_str!("../shaders/postfx.wgsl"));
         for (name, src) in [
@@ -5006,11 +5009,11 @@ mod module_source_tests {
     /// time, a hash map's order, a size), which would make every driver compile every pipeline again at each start.
     #[test]
     fn module_sources_are_the_same_every_time() {
-        for rt in [false, true] {
+        for rt in [Code::Off, Code::Rays, Code::Hits] {
             let (a, b) = (sources(rt), sources(rt));
             assert_eq!(a.len(), b.len());
             for ((na, sa), (_, sb)) in a.iter().zip(&b) {
-                assert!(sa == sb, "{na} (rt {rt}): the source differs between two builds");
+                assert!(sa == sb, "{na} (rt {rt:?}): the source differs between two builds");
             }
         }
     }
@@ -5026,7 +5029,7 @@ mod module_source_tests {
             let (m, info) = naga::back::pipeline_constants::process_overrides(&m, &info, None, &Default::default()).expect("overrides");
             naga::back::spv::write_vec(&m, &info, &naga::back::spv::Options::default(), None).expect("spir-v")
         };
-        for (name, src) in sources(true).into_iter().filter(|(n, _)| ["terrain", "water", "entity", "postfx"].contains(&n.as_str()) || n.ends_with("0111")) {
+        for (name, src) in sources(Code::Hits).into_iter().filter(|(n, _)| ["terrain", "water", "entity", "postfx"].contains(&n.as_str()) || n.ends_with("0111")) {
             let (a, b) = (spv(&src), spv(&src));
             assert!(a == b, "{name}: SPIR-V differs between two compiles");
             let h = a.iter().fold(0xcbf29ce484222325u64, |h, w| (h ^ *w as u64).wrapping_mul(0x100000001b3));

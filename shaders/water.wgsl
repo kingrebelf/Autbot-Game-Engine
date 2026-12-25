@@ -391,7 +391,9 @@ fn sea_slopes(wp: WPos, ub: vec3f, dist: f32, cosv: f32, open: f32) -> vec4f {
     sl -= ub * dot(sl, ub);
     // (far off the tiles would show their repeats: their slope joins the waves too small to see)
     sl *= 1.0 - 0.8 * smoothstep(500.0, 3000.0, dist);
-    return vec4f(sl, max(sq - dot(sl, sl), 0.0));
+    // (and the ripples of a few centimetres, finer than the tiles hold, are always too small to see: without them the
+    // water near the eye mirrored the clouds in clean contour lines, like oil)
+    return vec4f(sl, max(sq - dot(sl, sl), 0.0) + 0.22 * mss * clamp(1.0 + 0.9 * gust, 0.25, 2.0));
 }
 
 // Ripples of running water: the same small waves as a lake's, carried downstream. `flow` is the
@@ -521,13 +523,13 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let cos_t = sqrt(1.0 - (1.0 - cos_i * cos_i) * 0.5653); // 1 / 1.33^2
     let path = max(i.depth, 0.0) * (1.0 + 1.0 / cos_t);
     // light scattered back out of the water body: greener and brighter in the shallows
-    var scatter = mix(vec3f(0.030, 0.066, 0.054), vec3f(0.008, 0.031, 0.041), clamp(1.0 - exp(-i.depth * 0.10), 0.0, 1.0));
+    var scatter = mix(vec3f(0.030, 0.066, 0.054), vec3f(0.006, 0.021, 0.027), clamp(1.0 - exp(-i.depth * 0.10), 0.0, 1.0));
     // warm seas are clear: pale sand shows through metres of water and the shallows glow turquoise,
     // shading to deep blue over tens of metres (the band of colour round a tropical coast from the air)
     if (i.warm > 0.0) {
         // (from high up the whole shallow shelf shows its colour, as the Bahamas banks do from orbit)
-        let shelf = exp(-max(i.depth, 0.0) * mix(0.045, 0.012, smoothstep(30000.0, 300000.0, dist)));
-        scatter = mix(scatter, mix(vec3f(0.006, 0.030, 0.060), vec3f(0.035, 0.170, 0.150), shelf), i.warm);
+        let shelf = exp(-max(i.depth, 0.0) * mix(0.085, 0.012, smoothstep(30000.0, 300000.0, dist)));
+        scatter = mix(scatter, mix(vec3f(0.004, 0.019, 0.038), vec3f(0.040, 0.145, 0.130), shelf), i.warm);
     }
     // a cirque lake: dark teal, the glacial flour in it scattering a little blue-green out of the depths
     if (i.tarn > 0.0) { scatter = mix(scatter, mix(vec3f(0.018, 0.062, 0.066), vec3f(0.004, 0.024, 0.032), clamp(1.0 - exp(-i.depth * 0.15), 0.0, 1.0)), i.tarn); }

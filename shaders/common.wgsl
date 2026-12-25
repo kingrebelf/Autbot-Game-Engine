@@ -417,10 +417,10 @@ fn apply_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
     // (a low sun has already come a long way through the same haze)
     let inscatter = mix(horizon, horizon + G.sun_color.rgb * G.sun_dir.w * (0.25 - 0.17 * low), sun_amt);
     // Aerial perspective: air scatters blue light most (Rayleigh, sea-level coefficients, 8 km scale
-    // height) and every colour alike (the day's haze, about 40 km visibility at sea level, 1.2 km scale height). Hills a few kilometres off
+    // height) and every colour alike (the day's haze, about 25 km visibility at sea level, 1.2 km scale height). Hills a few kilometres off
     // turn bluer and paler and sink towards the sky behind them, which is how the eye judges distance.
     let ray = dist * G.space.y * atmo_mean(a0, a1, 1.0 / 8000.0) * vec3f(5.8e-6, 13.5e-6, 33.1e-6);
-    let mie = dist * G.space.y * atmo_mean(a0, a1, 1.0 / 1200.0) * 1.0e-4;
+    let mie = dist * G.space.y * atmo_mean(a0, a1, 1.0 / 1200.0) * 1.6e-4;
     let aerial = 1.0 - exp(-(ray + vec3f(mie)));
     let c = mix(col, horizon, aerial * 0.9);
     var res = mix(c, inscatter, ext);
