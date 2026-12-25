@@ -248,6 +248,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   to get the town's traffic lights. The roads to an old village have timber signs and no speed limits or power poles.
 - Old timber, clay and rubble houses are never blue or green, and medieval hanging signs are in earth colours.
 - No lanes, arrows or zebra stripes run across a town green: streets that go round a square are not carried on to its middle.
+- **A city planned in a world that has towns and highways already fits in with them.** `plan_city` used to lay its districts
+  over older towns and over the start world's highways, and districts ran into each other: buildings stood on roads and
+  kerbs crossed lanes in more than a hundred places. Now a town under the heart of the city makes way for it, others are
+  gone round and become quarters, main roads lead from town to town without doubling a street, and the highways are laid
+  again round the whole. Ports, works and airports join the city's own roads, and the city's streets are on the minimap.
+- `plan_city` reports `clashes`: anything left standing on a road, kerbs across lanes and doubled roads. `lanes: false`
+  leaves the lane network out.
+- Car parks of big buildings have a drive to the street and marked bays, or are left out. Bare ground between the bigger
+  buildings of a town becomes pocket plazas and small parks with paths, benches and trees. City blocks of four floors and
+  more stand on paving, not on lawn.
+- The name of a public building is written once, over its entrance or along its frieze. A second one in letters as large as
+  a warehouse's ran across the windows.
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed
