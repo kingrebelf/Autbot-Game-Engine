@@ -75,10 +75,11 @@ fn lamps(p: vec3f, v: vec3f, white: f32) -> vec3f {
         let x = d2 / (range * range);
         let win = 1.0 - x * x;
         var att = win * win / (d2 + 0.25);
-        att *= lamp_cone(li, -l);
+        // (a headlamp's peak is some hundred times a street lamp's: a drop crosses the beam in a blink)
+        att *= lamp_cone(li, -l) * select(1.0, 0.15, li.color.w > -1.5 && li.dir_inner.w > 1.5);
         let on = max(dot(v, l), 0.0);
         let on2 = on * on;
-        sum += li.color.rgb * (att * mix(0.6 + 6.0 * on2 * on2 * on2, 2.2, white));
+        sum += li.color.rgb * (att * mix(0.6 + 8.0 * on2 * on2 * on2, 2.2, white));
     }
     return sum;
 }
@@ -169,7 +170,9 @@ fn vs_rain(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     var o: VOut;
     o.clip = P.view_proj * vec4f(p + side * (q.x * wide) + axis * ((q.y - 0.5) * (len + px)), 1.0);
     o.uv = vec2f(q.x * wide / (0.5 * w), q.y);
-    let a = 0.50 * (size / soft) * pow(soft / w, 0.62) * edge * smoothstep(0.35, 0.8, d) * (0.55 + 0.45 * rand_u(ii * 7u + 8u));
+    // (few catch the light well, most are next to nothing, and with distance they melt into the veil)
+    let h8 = rand_u(ii * 7u + 8u);
+    let a = 0.42 * (0.18 + 0.82 * h8 * h8 * h8) / (1.0 + d * 0.07) * (size / soft) * pow(soft / w, 0.62) * edge * smoothstep(0.35, 0.8, d);
     o.col = vec4f(drop_light(p, v), a * exp(-G.fog.x * d));
     o.k = vec4f(rand_u(ii * 7u + 9u) * 6.28, len / max(size * 24.0, px * 14.0), 0.5 * w / px, blur / soft);
     return o;
@@ -314,7 +317,7 @@ fn vs_splash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
     let px = G.screen.w * d / size;
     let fade = (1.0 - smoothstep(0.55, 1.0, far / (CELL * half))) * exp(-G.fog.x * d);
     let h6 = rand_u(s2 + 6u);
-    o.col = vec4f(drop_light(p, v) * 0.85, (0.22 + 0.50 * h6 * h6) * fade);
+    o.col = vec4f(drop_light(p, v) * 0.85, (0.07 + 0.30 * h6 * h6 * h6) * fade);
     o.k = vec4f(f, rand_u(s2 + 5u) * 6.28, px, clamp(-v.y, 0.0, 1.0));
     return o;
 }
