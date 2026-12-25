@@ -541,6 +541,23 @@ fn clashes_are_found() {
     assert_eq!(kinds(&a, &b), ["building_on_road"]);
 }
 
+/// Lamps, hydrants and bus stops stand beside every street, also where theirs meets another.
+#[test]
+fn nothing_stands_in_a_street() {
+    for (wealth, kind, seed) in [("middle", "town", 3), ("affluent", "town", 8)] {
+        let plan = generate(&Flat { h: 60.0, water: 40.0 }, &lib().resolve(&profile("modern", "north_america", wealth, kind)).unwrap(), &Options { population: Some(4000), seed, ..Default::default() });
+        let kerb: Vec<_> = plan.features.iter().filter(|f| matches!(f.kind.as_str(), "street_light" | "hydrant" | "bus_stop")).collect();
+        assert!(kerb.len() > 60, "{} lamps, hydrants and stops", kerb.len());
+        for f in kerb {
+            let p = Vec2::new(f.pos[0], f.pos[2]);
+            for r in &plan.roads {
+                let d = geom::dist_point_poly(p, &r.xz()).0;
+                assert!(d > r.width_m * 0.5, "{} at {p} stands in road {} ({}), {d} m from its middle", f.kind, r.id, r.role);
+            }
+        }
+    }
+}
+
 /// Streets of a centre in the age of cars: kerb parking on both sides, pavements to walk on, room between the fronts.
 #[test]
 fn city_centre_streets_have_room_for_parking() {
