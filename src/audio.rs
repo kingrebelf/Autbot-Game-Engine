@@ -558,8 +558,7 @@ pub(crate) fn solid_near<'a>(all: &'a [crate::scene::Entity], me: DVec3, reach: 
     if all.len() <= 2048 {
         return all.iter().filter(near).collect();
     }
-    use rayon::prelude::*;
-    crate::engine::frame_pool().install(|| all.par_iter().with_min_len(1024).filter(near).collect())
+    crate::together::chunks(all, 1024, |_, l| l.iter().filter(near).collect::<Vec<_>>()).into_iter().flatten().collect()
 }
 
 fn obstacle_of(e: &Engine, ent: &crate::scene::Entity) -> Option<Obstacle> {

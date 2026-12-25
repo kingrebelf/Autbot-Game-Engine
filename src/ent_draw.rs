@@ -119,8 +119,7 @@ pub fn select(ents: Vec<EntityDraw>, s: &Select) -> Selection {
     let mut stats = SelectStats { submitted: ents.len() as u32, ..Default::default() };
     // measure every instance (on the frame pool when there are many: a town is 100,000 of them)
     let measured: Vec<(EntBound, f32)> = if ents.len() > 4096 {
-        use rayon::prelude::*;
-        crate::engine::frame_pool().install(|| ents.par_iter().with_min_len(1024).map(|e| measure(e, s)).collect())
+        crate::together::chunks(&ents, 1024, |_, l| l.iter().map(|e| measure(e, s)).collect::<Vec<_>>()).into_iter().flatten().collect()
     } else {
         ents.iter().map(|e| measure(e, s)).collect()
     };
@@ -154,8 +153,7 @@ pub fn select(ents: Vec<EntityDraw>, s: &Select) -> Selection {
         (e, b)
     };
     let (out, bounds): (Vec<EntityDraw>, Vec<EntBound>) = if keyed.len() > 4096 {
-        use rayon::prelude::*;
-        crate::engine::frame_pool().install(|| keyed.par_iter().with_min_len(1024).map(take).unzip())
+        crate::together::chunks(&keyed, 1024, |_, l| l.iter().map(take).collect::<Vec<_>>()).into_iter().flatten().unzip()
     } else {
         keyed.iter().map(take).unzip()
     };
