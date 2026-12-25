@@ -1754,9 +1754,6 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
     for (r, k) in own.iter().zip(plan.iter().copied()).chain(ways.iter().map(|r| (r, usize::MAX))) {
         lanes.add(r, k);
     }
-    for (k, (_, s)) in all.iter().enumerate() {
-        remove_ids_if(e, &s.entities, |x| x.data.get("feature").is_some() && x.data.get("road").is_none() && x.data.get("site").is_none() && lanes.blocked_by(x, k));
-    }
     let body = body_name(e);
     for (k, list) in jobs {
         let (name, s) = &mut all[k];
@@ -1768,12 +1765,17 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
                 st.plan.roads[index[i].1] = std::mem::take(&mut own[i]);
             }
             let of = |x: &crate::scene::Entity, l: &str| x.data.pointer(&format!("/kit/{l}/seed")).and_then(|v| v.as_u64());
+            // (its hydrants stand on the pavements: they are set down again on the new ones)
+            remove_ids_if(e, &st.entities, |x| x.data.get("feature").is_some_and(|v| v == "hydrant"));
             remove_ids_if(e, &st.entities, |x| x.data.get("road").is_some() && of(x, "r").or_else(|| of(x, "g")).is_some_and(|id| ids.contains(&id)));
             let left = budget(e, 40_000);
             let new = super::draw::draw_parts(e, &st.plan, name, body.clone(), left, &again, &Default::default());
             st.entities.extend(new);
         }
         PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name.clone(), s.clone());
+    }
+    for (k, (_, s)) in all.iter().enumerate() {
+        remove_ids_if(e, &s.entities, |x| x.data.get("feature").is_some() && x.data.get("road").is_none() && x.data.get("site").is_none() && lanes.blocked_by(x, k));
     }
     e.gc_generated_meshes();
     bump();
