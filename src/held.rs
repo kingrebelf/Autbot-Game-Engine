@@ -120,13 +120,14 @@ mod tests {
         assert!(m.since().ran_ms >= 60.0, "at work: {:?}", m.since());
         // 64 MB touched for the first time. The readings are of the whole program, and the tests that run beside this one
         // may give back more than that at the same moment: so look several times (keeping the memory, or it would be used
-        // again and nothing new be touched)
+        // again and nothing new be touched. A quarter of it is asked for: with large pages a build machine showed 28 to 32 MB
+        // of the 64 as new, eight times over)
         let (mut kept, mut seen) = (vec![], vec![]);
-        while kept.len() < 8 && !seen.last().is_some_and(|h: &Held| h.faults > 0 && h.memory_mb > 32.0) {
+        while kept.len() < 8 && !seen.last().is_some_and(|h: &Held| h.faults > 0 && h.memory_mb > 16.0) {
             let m = Meter::now();
             kept.push(std::hint::black_box(vec![1u8; 64 << 20]));
             seen.push(m.since());
         }
-        assert!(seen.last().is_some_and(|h| h.faults > 0 && h.memory_mb > 32.0), "new memory: {seen:?}");
+        assert!(seen.last().is_some_and(|h| h.faults > 0 && h.memory_mb > 16.0), "new memory: {seen:?}");
     }
 }
