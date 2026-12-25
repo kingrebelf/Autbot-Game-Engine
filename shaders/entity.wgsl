@@ -4450,6 +4450,9 @@ fn shade(i: VOut) -> vec4f {
                 s.tangent = strand_dir(s.n, dpx, dpy, vec2f(0.0), vec2f(0.0), normalize(e.model[1].xyz), 0.0);
                 // (and it is the shade between them: were it to shine, bare patches of it would lie on dark hair as grey felt)
                 s.sss.z *= 0.08;
+            } else if (sh_layer.x > 0.0 && fract(uv.x) > 0.75) {
+                // (cropped hair stands up at all angles: no band of light runs over it. Nor over coils: strands.rs, columns 12 to 15)
+                s.sss.z *= 0.25;
             }
             s.f0 = 0.046;
         }

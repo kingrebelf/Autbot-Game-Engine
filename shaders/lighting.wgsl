@@ -1152,7 +1152,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         // matters most for dark hair, whose own colour is nearly black). Card normals point out of the head, so
         // the crown and the silhouette are seen at grazing angles: Fresnel is not allowed to climb to a mirror
         // there, or every layer of cards reflects the whole sky and black hair turns grey.
-        refl_w = env_brdf(s.f0, rough, max(nov, 0.4)) * (1.0 - rough * 0.6) * s.sss.z * 0.6 * s_ao;
+        refl_w = env_brdf(s.f0, rough, max(nov, 0.4)) * (1.0 - rough * 0.6) * s.sss.z * 0.42 * s_ao;
     }
     col += refl * refl_w;
     if (eye) {
@@ -1302,7 +1302,7 @@ fn hair_spec(t: vec3f, n: vec3f, v: vec3f, l: vec3f, rough: f32, sss: vec4f, alb
     // (Marschner's azimuth: a strand shows its R lobe over the half of it that light and eye share)
     let av = normalize(v - t * dot(v, t) + n * 1e-4);
     let al = normalize(l - t * dot(l, t) + n * 1e-4);
-    let k = select(1.0, clamp(own, 0.35, 1.7) * 0.32 * sqrt(max(0.5 + 0.5 * dot(av, al), 0.0)), known);
+    let k = select(1.0, clamp(own, 0.35, 1.7) * 0.24 * sqrt(max(0.5 + 0.5 * dot(av, al), 0.0)), known);
     return min(vec3f(s1 * f * k) + albedo * (s2 * select(0.12, 0.30, known)), vec3f(8.0)) * (sss.z * 0.6);
 }
 

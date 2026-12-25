@@ -257,11 +257,10 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
     // the nose and the chin off the middle by a millimetre or two (all smooth, so that eyes and teeth go along)
     {
         let mut at = |sd: f32| rng.normal(sd).clamp(-2.0 * sd, 2.0 * sd) * grown.max(0.4);
-        let (eyes, lips, nose, chin, wide, deep) = (at(0.022), at(0.024), at(0.018), at(0.026), at(0.016), at(0.022));
+        let (eyes, lips, nose, chin, wide, deep) = (at(0.008), at(0.012), at(0.013), at(0.018), at(0.012), at(0.012));
         let (eye, mouth) = ((p.base[LID[0]] + p.base[LID[1]]) * 0.5, (p.base[LIPS[0]] + p.base[LIPS[1]]) * 0.5);
         let (half, tall) = ((p.base[LID[0]].x - p.base[LID[1]].x).abs() * 0.5, eye.y - mouth.y);
         let bump = |y: f32, at: f32, r: f32| (-((y - at) / r).powi(2)).exp();
-        if std::env::var("TR").is_ok() { println!("eye {eye} mouth {mouth} half {half} tall {tall}"); }
         for (q, b0) in v.iter_mut().zip(&p.base) {
             let k = super::rig::sstep(6.1, 6.5, b0.y) * if b0.x.abs() > 1.0 { 0.0 } else { 1.0 };
             if k == 0.0 {
