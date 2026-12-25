@@ -1,4 +1,5 @@
-//! Hair, grown: head hair, beards, brows and lashes as thousands of narrow ribbons of strands (strands.rs draws them).
+//! Head hair, grown as many narrow ribbons of strands (strands.rs draws them; bristles.rs grows beards, brows and
+//! lashes from the same).
 //!
 //! Hairs start from points spread evenly over the scalp, inside a hairline that knows the temples, the nape and how
 //! far it has receded. Each ribbon is combed step by step along the style's flow (from a parting, round a crown whorl,
@@ -219,19 +220,19 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
 
 /// A place hair grows from.
 #[derive(Clone, Copy)]
-struct Root {
-    p: Vec3,
-    n: Vec3,
-    q: Vec3,
-    refs: [u16; 3],
-    w: [f32; 3],
+pub(super) struct Root {
+    pub(super) p: Vec3,
+    pub(super) n: Vec3,
+    pub(super) q: Vec3,
+    pub(super) refs: [u16; 3],
+    pub(super) w: [f32; 3],
     /// how much grows here, 0..1 (the hairline is thin)
-    grow: f32,
+    pub(super) grow: f32,
 }
 
 /// `n` roots spread evenly (each new one the farthest of a few from those there are) over the skin where `grow`
 /// says, the first ones already evenly spread by themselves.
-fn roots(ward: &Wardrobe, n: usize, rng: &mut Rng, reach: impl Fn(Vec3) -> bool, grow: impl Fn(Vec3) -> f32) -> Vec<Root> {
+pub(super) fn roots(ward: &Wardrobe, n: usize, rng: &mut Rng, reach: impl Fn(Vec3) -> bool, grow: impl Fn(Vec3) -> f32) -> Vec<Root> {
     let p = pack();
     let b = ward.body;
     let mut tris: Vec<([usize; 3], f32)> = vec![];
@@ -290,31 +291,31 @@ fn roots(ward: &Wardrobe, n: usize, rng: &mut Rng, reach: impl Fn(Vec3) -> bool,
 // ------------------------------------------------------------------ ribbons
 
 /// What a ribbon carries besides its place: how light it is (0..1, a half the hair's own colour) and how grey.
-fn tag(tone: f32, grey: f32, own: f32) -> [f32; 2] {
+pub(super) fn tag(tone: f32, grey: f32, own: f32) -> [f32; 2] {
     let t = (tone.clamp(0.0, 1.0) * 15.0).round();
     [t + 16.0 * (own * 3.99).floor(), (grey.clamp(0.0, 1.0) * 15.0).round()]
 }
 
 /// One ribbon, ready to be laid out.
-struct Ribbon {
+pub(super) struct Ribbon {
     /// middle line, root to tip
-    line: Vec<Vec3>,
+    pub(super) line: Vec<Vec3>,
     /// which way the ribbon's face looks at each place, and the normal it is lit by
-    face: Vec<Vec3>,
+    pub(super) face: Vec<Vec3>,
     /// width at the root, at its widest and at the tip (m)
-    wide: [f32; 3],
-    tile: Tile,
-    tag: [f32; 2],
+    pub(super) wide: [f32; 3],
+    pub(super) tile: Tile,
+    pub(super) tag: [f32; 2],
     /// light that reaches it at the root and at the tip
-    occl: [f32; 2],
+    pub(super) occl: [f32; 2],
     /// how round it is across: 0 lit flat .. 1 lit like a rope
-    round: f32,
+    pub(super) round: f32,
 }
 
-struct Sink {
-    p: Piece,
-    head: usize,
-    chin: f32,
+pub(super) struct Sink {
+    pub(super) p: Piece,
+    pub(super) head: usize,
+    pub(super) chin: f32,
 }
 
 impl Sink {
@@ -328,7 +329,7 @@ impl Sink {
         w.limited()
     }
 
-    fn lay(&mut self, r: &Ribbon, mut bind: impl FnMut(usize, Vec3) -> ([u16; 3], [f32; 3], W)) {
+    pub(super) fn lay(&mut self, r: &Ribbon, mut bind: impl FnMut(usize, Vec3) -> ([u16; 3], [f32; 3], W)) {
         let n = r.line.len();
         if n < 2 {
             return;
@@ -802,9 +803,9 @@ pub fn pigment(c: [f32; 3], age: f32) -> ([f32; 3], f32) {
 }
 
 /// What decides a ribbon's colour.
-struct Ink {
-    grey: f32,
-    age: f32,
+pub(super) struct Ink {
+    pub(super) grey: f32,
+    pub(super) age: f32,
 }
 
 impl Ink {

@@ -7,6 +7,7 @@
 //! engine's (clips.rs).
 
 pub mod body;
+pub mod bristles;
 pub mod clips;
 pub mod face;
 pub mod glb;
@@ -271,7 +272,7 @@ fn generate_here(r: &profile::Resolved) -> Character {
         let mut ward = wear::Wardrobe::new(&body, &w);
         let clothes = wear::dress(r, &mut ward);
         let mut all = wear::face_parts(r, &ward);
-        all.extend(wear::beard(r, &ward));
+        all.extend(bristles::beard(r, &ward));
         all.extend(groom::hair(r, &ward, &clothes));
         all.extend(clothes);
         (all, ward.covered, ward.nrm)
@@ -305,9 +306,8 @@ fn generate_here(r: &profile::Resolved) -> Character {
                     (Mat::Eye, _) => (500, 0.0004),
                     (Mat::Cornea, _) => (250, 0.0003),
                     // (hair is grown for its level of detail: groom.rs)
-                    (Mat::HairCards, _) => return,
-                    (Mat::Beard, _) => (2_600, 0.002),
-                    (Mat::Lash | Mat::Brow, _) => (200, 0.001),
+                    (Mat::HairCards | Mat::Beard | Mat::Brow, _) => return,
+                    (Mat::Lash, _) => (200, 0.001),
                     _ => (1_300, 0.004),
                 };
                 x.simplify(n, e * size);

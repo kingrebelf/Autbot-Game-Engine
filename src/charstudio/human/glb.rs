@@ -96,9 +96,10 @@ fn material(p: &Piece, rough: f32, tex: &mut dyn FnMut(&str) -> usize) -> Value 
         Mat::Cornea => json!({"name": "cornea", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0.0, 0.0, 0.0, 0.01], "metallicFactor": 0.0, "roughnessFactor": 0.03}}),
         Mat::Teeth => json!({"name": "teeth", "pbrMetallicRoughness": pbr(0.3)}),
         Mat::Tongue => json!({"name": "tongue", "pbrMetallicRoughness": pbr(0.4)}),
+        Mat::Lash if p.tex == "strands" => grown("eyelash", 0.55),
         Mat::Lash => strands("eyelash", 0.6, 0.35),
-        Mat::Brow => strands("eyebrow", 0.65, 0.3),
-        Mat::Beard => strands(if p.name == "stubble" { "beard_stubble" } else { "beard" }, 0.6, 0.4),
+        Mat::Brow => grown("eyebrow", 0.55),
+        Mat::Beard => grown(if p.name == "stubble" { "beard_stubble" } else { "beard" }, 0.5),
         Mat::HairCards => grown("hair_strands", 0.42),
         Mat::Cloth(k) => {
             let m = super::pack::mean_color(&p.tex);
