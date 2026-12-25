@@ -8,7 +8,6 @@ use crate::engine::Engine;
 use crate::renderer::{EntGpu, EntityDraw};
 use crate::treegen::{Mesh, MAT_SOLID};
 use glam::{DMat3, DVec3, Mat4, Vec3};
-use std::collections::HashMap;
 
 /// Most figures drawn at a time.
 const MOST: usize = 3000;
@@ -30,7 +29,7 @@ const HAIR: [[f32; 3]; 3] = [[0.10, 0.06, 0.03], [0.02, 0.015, 0.012], [0.28, 0.
 
 #[derive(Default)]
 pub struct Heights {
-    at: HashMap<(i32, i32), f32>,
+    at: rustc_hash::FxHashMap<(i32, i32), f32>,
     key: usize,
 }
 
@@ -110,7 +109,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     let key = std::sync::Arc::as_ptr(&e.body_stamps[fb]) as usize ^ (std::sync::Arc::as_ptr(&e.vehicles.decks) as usize).rotate_left(17) ^ fb;
     let mut heights = std::mem::take(&mut e.population.heights);
     if heights.key != key || heights.at.len() > 60_000 {
-        heights = Heights { at: HashMap::new(), key };
+        heights = Heights { at: Default::default(), key };
     }
     let mut meshes: [Option<_>; 2 * CLOTHES.len() * POSES] = [None; 2 * CLOTHES.len() * POSES];
     for (k, slot) in meshes.iter_mut().enumerate() {
@@ -120,13 +119,17 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         }
         *slot = e.renderer.ent_meshes.get(&name).copied();
     }
-    // (nobody gets a height looked up for the first time while others wait too long: the rest come with the next frame)
-    let mut fresh = 400;
+    // Thousands of them: where each is, then the heights not known yet, then the drawing, the first and last on all
+    // the frame's threads.
+    use rayon::prelude::*;
+    let time = e.time;
     let st = &e.population;
-    for i in st.figures.iter().take(MOST) {
-        let Some(r) = st.residents.get(*i as usize) else { continue };
-        if !super::bodies::outside(r, now) || st.bodies.contains_key(&r.id) {
-            continue;
+    let reach2 = st.settings.far_m.powi(2) * 1.2;
+    let (residents, bodies, places, stands, at) = (&st.residents, &st.bodies, &st.places, &st.street.stands, st.reach.at);
+    let place = |i: &u32| {
+        let r = residents.get(*i as usize)?;
+        if !super::bodies::outside(r, now) || bodies.contains_key(&r.id) {
+            return None;
         }
         let (p, dir, moving) = match (&r.trip, &r.walk) {
             (Some(t), Some(w)) => {
@@ -136,34 +139,39 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
                 let side = (quirk(r.id, 31) - 0.5) * 1.1;
                 ([p[0] - d[1] * side, p[1] + d[0] * side], d, f < 1.0)
             }
-            (Some(_), None) => continue,
+            (Some(_), None) => return None,
             _ => {
-                let yaw = st.street.stands.get(&r.id).map_or(quirk(r.id, 9) * 6.0, |s| s.yaw);
-                (sim::position(r, &st.places, now), [yaw.sin(), yaw.cos()], false)
+                let yaw = stands.get(&r.id).map_or(quirk(r.id, 9) * 6.0, |s| s.yaw);
+                (sim::position(r, places, now), [yaw.sin(), yaw.cos()], false)
             }
         };
-        if d2(p, st.reach.at) > st.settings.far_m.powi(2) * 1.2 {
-            continue;
+        if d2(p, at) > reach2 {
+            return None;
         }
         let cell = ((p[0] / CELL).round() as i32, (p[1] / CELL).round() as i32);
-        let y = match heights.at.get(&cell) {
-            Some(y) => *y,
-            None if fresh == 0 => continue,
-            None => {
-                fresh -= 1;
-                let y = super::bodies::surface(e, [cell.0 as f32 * CELL, cell.1 as f32 * CELL]);
-                heights.at.insert(cell, y);
-                y
-            }
-        };
+        Some((*i, p, dir, moving, cell))
+    };
+    let list = &st.figures[..st.figures.len().min(MOST)];
+    let found: Vec<_> = crate::engine::frame_pool().install(|| list.par_iter().with_min_len(128).filter_map(place).collect());
+    // (nobody gets a height looked up for the first time while others wait too long: the rest come with the next frame)
+    let mut fresh = 400;
+    for (.., cell) in &found {
+        if fresh > 0 && !heights.at.contains_key(cell) {
+            fresh -= 1;
+            heights.at.insert(*cell, super::bodies::surface(e, [cell.0 as f32 * CELL, cell.1 as f32 * CELL]));
+        }
+    }
+    let figure = |(i, p, dir, moving, cell): &(u32, [f32; 2], [f32; 2], bool, (i32, i32))| {
+        let y = *heights.at.get(cell)?;
+        let r = &residents[*i as usize];
         let tall = r.looks.height_m / 1.75;
         // a stride of two steps is some 1.5 m
-        let pose = if moving { ((e.time * 0.95 * 4.0 + quirk(r.id, 21) as f64 * 4.0) as usize) % 4 } else { 4 };
+        let pose = if *moving { ((time * 0.95 * 4.0 + quirk(r.id, 21) as f64 * 4.0) as usize) % 4 } else { 4 };
         // (before the days of dyed cotton: brown, green and red wool)
-        let old = st.places.get(r.home).and_then(|p| p.year).is_some_and(|y| y < 1900);
+        let old = places.get(r.home).and_then(|p| p.year).is_some_and(|y| y < 1900);
         let k = (quirk(r.id, 44) * CLOTHES.len() as f32) as usize % CLOTHES.len();
         let look = if old { [2, 4, 5][k % 3] } else { k };
-        let Some(mesh) = meshes[(pose * CLOTHES.len() + look) * 2 + r.female as usize] else { continue };
+        let mesh = meshes[(pose * CLOTHES.len() + look) * 2 + r.female as usize]?;
         let wp = site.to_body(DVec3::new(p[0] as f64, y as f64, p[1] as f64));
         let f = DVec3::new(dir[0] as f64, 0.0, dir[1] as f64).normalize_or(DVec3::Z);
         let turn = DMat3::from_cols(DVec3::Y.cross(f), DVec3::Y, f);
@@ -171,8 +179,10 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let rot = (b2r * DMat3::from_cols(ex, eu, ez) * turn).as_mat3();
         let model = Mat4::from_translation((b2r * wp + center).as_vec3()) * Mat4::from_mat3(rot) * Mat4::from_scale(Vec3::splat(tall));
         let shade = 0.75 + 0.4 * quirk(r.id, 45);
-        ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [shade, shade, shade, 1.0], params: [0.0; 4], shade: [0.0; 4] } });
-    }
+        Some(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [shade, shade, shade, 1.0], params: [0.0; 4], shade: [0.0; 4] } })
+    };
+    let drawn: Vec<EntityDraw> = crate::engine::frame_pool().install(|| found.par_iter().with_min_len(128).filter_map(figure).collect());
+    ents.extend(drawn);
     e.population.heights = heights;
     e.population.parts.note("figures", t0);
     e.renderer.perf.cpu("residents far", t0.elapsed().as_secs_f32() * 1000.0);

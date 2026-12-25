@@ -177,6 +177,14 @@ fn model_for(w: &mut ClothWorld, path: &str, model: &crate::anim::Model, spec: &
     if let Some(m) = w.models.get(&key) {
         return m.clone();
     }
+    let built = build(path, model, spec, console);
+    w.models.insert(key, built.clone());
+    built
+}
+
+/// The proxy of a model (None: nothing of it is simulated). Reads the file again and takes a few milliseconds: for
+/// models that come while the game runs, away from the frame.
+pub fn build(path: &str, model: &crate::anim::Model, spec: &Value, console: &mut Vec<String>) -> Option<Arc<sim::ClothModel>> {
     let t0 = std::time::Instant::now();
     let parts = match parts_of(path, model, spec) {
         Ok(p) => p,
@@ -185,7 +193,7 @@ fn model_for(w: &mut ClothWorld, path: &str, model: &crate::anim::Model, spec: &
             vec![]
         }
     };
-    let built = if parts.iter().any(|p| p.pin.iter().any(|w| *w < 0.999)) {
+    if parts.iter().any(|p| p.pin.iter().any(|w| *w < 0.999)) {
         let pos: Vec<Vec3> = model.rest.vertices.iter().map(|v| Vec3::from(v.pos)).collect();
         let tris: Vec<[u32; 3]> = model.rest.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
         let mut simulated = vec![false; pos.len()];
@@ -210,9 +218,7 @@ fn model_for(w: &mut ClothWorld, path: &str, model: &crate::anim::Model, spec: &
         }
     } else {
         None
-    };
-    w.models.insert(key, built.clone());
-    built
+    }
 }
 
 /// Whether entity `id` (posed this frame) has cloth to simulate: then it keeps being posed (never rests).
@@ -221,13 +227,13 @@ pub fn wants(e: &Engine, id: u32) -> bool {
 }
 
 /// Called by the animation tick after an entity was posed (its palette is in `e.anims` palette scratch).
-pub fn queue(e: &mut Engine, id: u32, mesh: &str, model: &Arc<crate::anim::Model>, pal: &[Mat4]) {
+pub fn queue(e: &mut Engine, id: u32, mesh: &str, model: &Arc<crate::anim::Model>, pal: Vec<Mat4>) {
     if !e.settings.cloth || model.prims.is_empty() {
         return;
     }
     let Some(inst) = e.anims.inst.get(&id) else { return };
     let base_vertex = inst.range.base_vertex;
-    let spec = e.scripts.ctx.borrow().entities.iter().find(|x| x.id == id).and_then(|x| x.data.get("cloth").cloned()).unwrap_or(Value::Null);
+    let spec = e.scripts.ctx.borrow().entity(id).and_then(|x| x.data.get("cloth").cloned()).unwrap_or(Value::Null);
     let mut console = vec![];
     let m = model_for(&mut e.anims.cloth, mesh, model, &spec, &mut console);
     for c in console {
@@ -236,7 +242,7 @@ pub fn queue(e: &mut Engine, id: u32, mesh: &str, model: &Arc<crate::anim::Model
     if m.is_none() {
         return;
     }
-    e.anims.cloth.jobs.push(Job { id, key: key_of(mesh, &spec), model: model.clone(), pal: pal.to_vec(), base_vertex });
+    e.anims.cloth.jobs.push(Job { id, key: key_of(mesh, &spec), model: model.clone(), pal, base_vertex });
 }
 
 /// The wind at a place and time, in world space (m/s): the same travelling gust fronts the trees sway in
@@ -285,8 +291,10 @@ pub fn run(e: &mut Engine, dt: f32) {
     let time = e.time as f32;
     let wind = e.settings.wind;
     // the entities' transforms, sit and rag doll state
-    let ids: std::collections::HashSet<u32> = queued.clone();
-    let xfs: HashMap<u32, (Vec3, Quat, Vec3, bool)> = e.scripts.ctx.borrow().entities.iter().filter(|x| ids.contains(&x.id)).map(|x| (x.id, (Vec3::from(x.position), x.rotation_quat(), Vec3::from(x.scale), x.snap_to_ground))).collect();
+    let xfs: HashMap<u32, (Vec3, Quat, Vec3, bool)> = {
+        let c = e.scripts.ctx.borrow();
+        queued.iter().filter_map(|id| c.entity(*id)).map(|x| (x.id, (Vec3::from(x.position), x.rotation_quat(), Vec3::from(x.scale), x.snap_to_ground))).collect()
+    };
     let cam = e.renderer.skin.seen.clone();
     // nearest first, within the budget
     let mut order: Vec<(f32, Job)> = jobs.into_iter().map(|j| (cam.get(&j.base_vertex).map_or(0.0, |s| s.1), j)).collect();

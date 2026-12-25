@@ -474,6 +474,58 @@ fn get_on(st: &mut PopState) {
     bus::boarding(st.to_door.values().map(|p| (*p).into()).collect());
 }
 
+/// One round of looking at everyone near the player, a share of them each frame.
+#[derive(Default)]
+pub(super) struct LookOut {
+    /// who was near when the round began, and how many of them have been looked at
+    list: Vec<u32>,
+    at: usize,
+    /// (distance squared, id, index): under way in the open; and those at a place, inside or in front of it
+    out: Vec<(f32, u32, usize)>,
+    stay: Vec<(f32, u32, usize)>,
+}
+
+/// Look at the next `share` of those near. Tens of thousands downtown, nearly all of them indoors with nothing to show:
+/// those under way in the open are taken as they are, the others (`stay`) are looked at one by one in `choose`.
+pub(super) fn look_out(st: &mut PopState, now: f64, time: f64, me: P2, share: usize) {
+    let mut look = std::mem::take(&mut st.reach.look);
+    let end = look.at.saturating_add(share).min(look.list.len());
+    let near2 = st.settings.near_m * st.settings.near_m;
+    let far2 = near2.max(st.settings.far_m * st.settings.far_m);
+    let (residents, places, quiet, round) = (&st.residents, &st.places, &st.reach.quiet, st.reach.round);
+    let sort = |list: &[u32]| {
+        let (mut out, mut stay) = (vec![], vec![]);
+        for i in list.iter().map(|i| *i as usize) {
+            // (`quiet` ends when they set off. Should anything else have moved them, it is seen within a second:
+            // looking at every one of them each time is what takes long)
+            let Some(q) = quiet.get(i).filter(|q| **q <= time || i % QUIET_ROUNDS == round) else { continue };
+            let Some(r) = residents.get(i) else { continue };
+            let indoors = r.trip.is_none() && r.spot.is_none();
+            if indoors && *q > time || !matches!(r.status, Status::Ok | Status::Injured) {
+                continue;
+            }
+            let d = d2(sim::position(r, places, now), me);
+            if d > if indoors { near2 } else { far2 } {
+                continue;
+            }
+            if r.at.is_some() && r.trip.is_none() {
+                stay.push((d, r.id, i));
+            } else if outside(r, now) {
+                out.push((d, r.id, i));
+            }
+        }
+        (out, stay)
+    };
+    let list = &look.list[look.at..end];
+    let found = if list.len() < 8192 { vec![sort(list)] } else { crate::engine::frame_pool().install(|| list.par_chunks(1024).map(sort).collect()) };
+    look.at = end;
+    for (out, stay) in found {
+        look.out.extend(out);
+        look.stay.extend(stay);
+    }
+    st.reach.look = look;
+}
+
 /// Pick who gets an entity, give them their walks and stands, and spawn and remove entities to match.
 pub fn choose(e: &mut Engine, now: f64) {
     let Some(net) = e.population.town.net.clone() else { return };
@@ -499,40 +551,22 @@ pub fn choose(e: &mut Engine, now: f64) {
     let mut cands: Vec<(f32, u32, usize)> = std::mem::take(&mut st.cands);
     cands.clear();
     let mut fresh = 0;
-    let near = std::mem::take(&mut st.reach.near);
-    // Tens of thousands downtown, nearly all of them indoors with nothing to show: told apart on all cores. Those under
-    // way in the open are taken as they are, the others (`stay`) are looked at one by one.
-    let sorted: Vec<(Vec<(f32, u32, usize)>, Vec<(f32, usize)>)> = {
-        st.reach.round = (st.reach.round + 1) % QUIET_ROUNDS;
-        let (residents, places, quiet, round) = (&st.residents, &st.places, &st.reach.quiet, st.reach.round);
-        let sort = |list: &[u32]| {
-            let (mut out, mut stay) = (vec![], vec![]);
-            for i in list.iter().map(|i| *i as usize) {
-                // (`quiet` ends when they set off. Should anything else have moved them, it is seen within a second:
-                // looking at every one of them each time is what takes long)
-                if quiet[i] > time && i % QUIET_ROUNDS != round {
-                    continue;
-                }
-                let r = &residents[i];
-                let indoors = r.trip.is_none() && r.spot.is_none();
-                if indoors && quiet[i] > time || !matches!(r.status, Status::Ok | Status::Injured) {
-                    continue;
-                }
-                let d = d2(sim::position(r, places, now), me);
-                if d > if indoors { near2 } else { far2 } {
-                    continue;
-                }
-                if r.at.is_some() && r.trip.is_none() {
-                    stay.push((d, i));
-                } else if outside(r, now) {
-                    out.push((d, r.id, i));
-                }
-            }
-            (out, stay)
-        };
-        if near.len() < 4096 { vec![sort(&near)] } else { crate::engine::frame_pool().install(|| near.par_chunks(1024).map(sort).collect()) }
-    };
-    for &(d, id, i) in sorted.iter().flat_map(|x| &x.0) {
+    // (most have been looked at in the frames since the last time; after a jump of the clock all of them are new)
+    if settle || st.at_once {
+        st.reach.look = Default::default();
+    }
+    if st.reach.look.list.is_empty() {
+        st.reach.look.list.clone_from(&st.reach.near);
+    }
+    look_out(st, now, time, me, usize::MAX);
+    let look = std::mem::take(&mut st.reach.look);
+    st.reach.round = (st.reach.round + 1) % QUIET_ROUNDS;
+    st.reach.look.list.clone_from(&st.reach.near);
+    let same = |st: &PopState, i: usize, id: u32| st.residents.get(i).is_some_and(|r| r.id == id);
+    for (d, id, i) in look.out {
+        if !same(st, i, id) || !outside(&st.residents[i], now) {
+            continue;
+        }
         // nearly at the stop, and the bus is there: run for it
         let r = &st.residents[i];
         if let Some(door) = catches_bus(r, &st.places, now, sim::position(r, &st.places, now)).filter(|_| st.boarded.get(&id).is_none_or(|until| *until <= now)) {
@@ -545,7 +579,10 @@ pub fn choose(e: &mut Engine, now: f64) {
         cands.push((d, id, i));
     }
     let (mut asked, mut found) = (0, 0);
-    for (d, i) in sorted.into_iter().flat_map(|x| x.1) {
+    for (d, id, i) in look.stay {
+        if !same(st, i, id) || st.residents[i].trip.is_some() {
+            continue;
+        }
         let r = &st.residents[i];
         let Some(pi) = r.at else { continue };
         let p = &st.places[pi];
@@ -604,7 +641,6 @@ pub fn choose(e: &mut Engine, now: f64) {
             cands.push((d, st.residents[i].id, i));
         }
     }
-    st.reach.near = near;
     let part = st.parts.note("choose: who", part);
     if st.boarded.len() > 512 {
         st.boarded.retain(|_, until| *until > now);

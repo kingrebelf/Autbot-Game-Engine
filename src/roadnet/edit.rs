@@ -69,6 +69,7 @@ impl RoadNetwork {
         // spaces that are gone free their cars
         let alive: std::collections::HashSet<SpaceId> = self.spaces_iter().map(|s| s.id).collect();
         self.occupancy.retain(|k, _| alive.contains(k));
+        self.touched();
         Rebuilt { junctions: js.into_iter().collect(), roads: roads.into_iter().collect(), ms: t0.elapsed().as_secs_f32() * 1000.0 }
     }
 

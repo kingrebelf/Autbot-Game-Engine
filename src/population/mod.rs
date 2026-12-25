@@ -166,6 +166,7 @@ struct Reach {
     at: P2,
     cursor: usize,
     round: usize,
+    look: bodies::LookOut,
 }
 
 type P2 = [f32; 2];
@@ -406,7 +407,7 @@ pub struct Cost(f64, u32, f64);
 
 /// The parts of a tick and the longest each took (ms) since population_info was last asked.
 #[derive(Default)]
-struct Parts(Vec<(&'static str, f64)>);
+struct Parts(Vec<(&'static str, f64)>, Vec<(&'static str, f64)>);
 
 impl Parts {
     fn note(&mut self, name: &'static str, from: std::time::Instant) -> std::time::Instant {
@@ -416,6 +417,8 @@ impl Parts {
             Some(p) => p.1 = p.1.max(ms),
             None => self.0.push((name, ms)),
         }
+        // (and for the frame's profile)
+        self.1.push((name, ms));
         now
     }
 }
@@ -426,6 +429,9 @@ pub fn tick(e: &mut Engine, dt: f32) {
     let ms = t.elapsed().as_secs_f64() * 1000.0;
     let c = &mut e.population.cost;
     *c = Cost(c.0 + ms, c.1 + 1, c.2.max(ms));
+    for (name, ms) in std::mem::take(&mut e.population.parts.1) {
+        e.renderer.perf.cpu(name, ms as f32);
+    }
 }
 
 fn tick_all(e: &mut Engine, dt: f32) {
@@ -448,16 +454,16 @@ fn tick_all(e: &mut Engine, dt: f32) {
     }
     e.population.clock = Some(now);
     e.population.recache();
-    let t = e.population.parts.note("clock", t);
+    let t = e.population.parts.note("people: clock", t);
     if std::mem::take(&mut e.population.chosen) {
         bodies::embody(e, now);
     }
     // embodied walkers move every frame; daily life goes on a share of the people at a time, everyone within a
     // quarter of a second, so no frame carries them all
     bodies::spawn_some(e);
-    let t = e.population.parts.note("spawn", t);
+    let t = e.population.parts.note("people: spawn", t);
     bodies::frame(e, dt);
-    let t = e.population.parts.note("walk", t);
+    let t = e.population.parts.note("people: walk", t);
     let me = player_xz(e);
     let rate = (e.clock_rate() / 3600.0) as f64;
     // (after a jump of the clock hours are to be lived through: a few people at a time then, within a frame's means)
@@ -474,7 +480,9 @@ fn tick_all(e: &mut Engine, dt: f32) {
     }
     let near = (e.population.reach.near.len() as f32 * (dt / TICK_S)).ceil() as usize;
     e.population.live_near(now, near, rate);
-    let t = e.population.parts.note("live", t);
+    let t = e.population.parts.note("people: live", t);
+    bodies::look_out(&mut e.population, now, e.time, me, near);
+    let t = e.population.parts.note("people: look", t);
     e.population.acc += dt;
     if e.population.acc < TICK_S {
         return;
@@ -486,13 +494,13 @@ fn tick_all(e: &mut Engine, dt: f32) {
     if e.population.settings.events {
         events_tick(e, now);
     }
-    let t = e.population.parts.note("events", t);
+    let t = e.population.parts.note("people: events", t);
     mind_tick(e, now);
-    let t = e.population.parts.note("mind", t);
+    let t = e.population.parts.note("people: mind", t);
     town::Town::refresh(e);
-    let t = e.population.parts.note("pavements", t);
+    let t = e.population.parts.note("people: pavements", t);
     bodies::choose(e, now);
-    e.population.parts.note("choose", t);
+    e.population.parts.note("people: choose", t);
 }
 
 /// Live one person from `last` to `now`. True when they set off or arrived.

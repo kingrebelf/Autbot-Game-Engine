@@ -48,6 +48,10 @@ pub struct CityLife {
     /// someone sent the people away, stopped the traffic: not brought back until other plans come
     pub no_people: BTreeSet<String>,
     pub no_traffic: bool,
+    /// the traffic that runs was started here
+    pub traffic: bool,
+    /// someone turned the setting off: a scene that says otherwise does not turn it on again
+    pub off: bool,
     /// what a save changes about the people made again
     pub changed: Option<Value>,
 }
@@ -122,7 +126,7 @@ pub fn sent_away(e: &mut Engine, name: Option<&str>) {
 /// What a scene keeps: what somebody decided, not what is made again.
 pub fn save(e: &Engine) -> Value {
     let l = &e.city_life;
-    json!({"no_people": l.no_people, "no_traffic": l.no_traffic})
+    json!({"no_people": l.no_people, "no_traffic": l.no_traffic, "traffic": l.traffic})
 }
 
 /// Before the other sections of a scene: a new world, with what its scene says about it.
@@ -130,6 +134,9 @@ pub fn load(e: &mut Engine, v: &Value) {
     e.city_life = CityLife {
         no_people: serde_json::from_value(v["no_people"].clone()).unwrap_or_default(),
         no_traffic: v["no_traffic"].as_bool().unwrap_or(false),
+        off: e.city_life.off,
+        // (scenes from before this was written down had it from here nearly always)
+        traffic: v["traffic"].as_bool().unwrap_or(v["no_traffic"] == json!(false)),
         ..Default::default()
     };
 }
@@ -139,7 +146,30 @@ pub fn made_roads(e: &Engine) -> bool {
     e.city_life.roads.is_some()
 }
 
+/// The setting is off: who and what came by itself goes, and comes back when it is on again.
+fn put_away(e: &mut Engine) {
+    let l = &mut e.city_life;
+    if l.seen.is_none() && l.groups.is_empty() && !l.traffic {
+        return;
+    }
+    let plans = std::mem::take(&mut l.groups).into_iter().flat_map(|g| g.plans).collect::<BTreeSet<String>>();
+    let traffic = std::mem::take(&mut l.traffic);
+    (l.seen, l.wait, l.job) = (None, 0.0, None);
+    if !plans.is_empty() {
+        crate::population::leave(e, &plans);
+    }
+    if traffic {
+        crate::traffic::world::forget(e);
+    }
+}
+
 pub fn tick(e: &mut Engine, dt: f32) {
+    if e.city_life.off && e.settings.city_life {
+        e.settings.city_life = false;
+    }
+    if !e.settings.city_life {
+        put_away(e);
+    }
     if !e.settings.city_life || e.frame_body != e.cosmos.home || !e.pending_builds.is_empty() {
         return;
     }
@@ -256,8 +286,9 @@ fn streets(e: &mut Engine, roads: &Streets) {
         }
     }
     if !e.city_life.no_traffic && !crate::traffic::world::running(e) && !crate::traffic::world::waiting(e) {
-        if let Err(er) = crate::traffic::world::start(e, Default::default()) {
-            log::warn!("no traffic for the towns: {er}");
+        match crate::traffic::world::start(e, Default::default()) {
+            Ok(_) => e.city_life.traffic = true,
+            Err(er) => log::warn!("no traffic for the towns: {er}"),
         }
     }
 }
