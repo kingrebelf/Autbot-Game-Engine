@@ -578,7 +578,8 @@ impl Person {
                 slices[s] = slices[s - 1];
             }
         }
-        let arm_r = [part(&mut radii[0], 0.7).clamp(0.03 * k, 0.09 * k), part(&mut radii[1], 0.7).clamp(0.022 * k, 0.07 * k)];
+        // (a wide sleeve gives way between arm and body: it holds the elbow off no further than a stout arm would)
+        let arm_r = [part(&mut radii[0], 0.5).clamp(0.03 * k, 0.055 * k), part(&mut radii[1], 0.7).clamp(0.022 * k, 0.07 * k)];
         let sole = (rest[ix.ball[0]].z - rest[ix.foot[0]].z).max(0.04 * k);
         let root = m.parent(nodes[ix.pelvis]).map_or(Vec3::ZERO, |q| world[q].t);
         Some(Person { nodes, rest, root, align, leg, k, slices, slice_h, arm_r, heel: heel.clamp(0.15 * sole, 0.7 * sole), toe: toe.clamp(0.3 * sole, 1.1 * sole), style: Style::of(profile) })
