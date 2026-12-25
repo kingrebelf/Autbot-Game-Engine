@@ -4,6 +4,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Woods with a floor, and animals that have lived
+- Woods have an understorey: seedlings, bushes and thickets between the trunks and trees as far as one sees. Seasonal
+  dry forest used to be a field with a few trees on it.
+- Fallen leaves are photographed oak, beech, maple and birch leaves, curled and browned, instead of drawn plates.
+- Herbs grow as rosettes of folded leaves in a true green, grass tufts open from one narrow foot, and where grass is thin
+  it stands in small tufts instead of combs.
+- Coats of large animals are worn and greyed in patches, legs are dusty, muscles catch the light. A bison's cape
+  hangs in locks. Butterflies have their true size.
+- Woods seen from the air are heaps of boughs with dark clefts between them. Far crowns used to be smooth pads.
+- `census` also says where the nearest animal of each kind stands.
+
 ### Crowds and traffic cost less
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
   more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
@@ -11,6 +22,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   are as busy as before.
 - What happens to a city four times a second (events, who notices them, pavements, who comes into view) no longer falls
   into one frame, and street sound looks up the ground once instead of thousands of times a second.
+- Street sound no longer measures the distance to every lane of the city for each car and footstep: in a city of 300,000
+  it went from 6 to 12 ms a frame to under 1 ms. Cars crossing a junction sound like cars on asphalt there too.
+- The clothes of people out of view move every 4th frame and those of people some way off every 2nd; up close nothing changes.
 - A car that comes near takes half the time to make, and the memory for a crowd's bodies is set aside when people move in
   instead of growing in the middle of a walk.
 - Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
@@ -393,6 +407,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   leaves by its gate and not back through the site, and a street on a slope reaches the main road beside it.
 - Pavements lie 30 cm over the ground beside them, with a grass bank between. Shop fronts, garden paths and drives now rise
   over that bank to the slabs, and shops on a street with pavements stand on paving, not on lawn.
+- The main street of a residential district has two lanes, 13 m with its pavements, not four lanes past the garden gates.
+- Lamps, hydrants and bus stops no longer stand in a street that crosses theirs (one in twenty did): they move along the
+  kerb until they are clear of every road.
+- Hydrants stand on the pavement, just behind the kerb. They stood behind it, on lawns and against fronts.
 - Ceiling lamps no longer hang in the open beside public buildings: seen from the street only their light is there.
 
 ### People who look like people

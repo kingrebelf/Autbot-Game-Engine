@@ -549,7 +549,11 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
         wind *= 0.2;
     }
     let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
-    let half_w = select(0.085, 0.055, cb.mown);
+    // Where grass is thin (under trees, on stony ground) nothing hides a card's row of blades: it reads as a comb.
+    // There a card is a small tuft of a few blades that open out from one foot.
+    let sward = select(smoothstep(0.30, 0.75, amount), 1.0, cb.mown);
+    let teeth = select(floor(mix(4.0, CARD_TEETH, sward) + 0.5), MOWN_TEETH, cb.mown);
+    let half_w = select(0.085 * teeth / CARD_TEETH * mix(mix(0.55, 1.5, t), 1.0, sward), 0.055, cb.mown);
     let q = d + perp * s * half_w + top * t;
     // the root follows the slope of the ground under the tuft
     let wp = vec3f(p.x + q.x, h - (n.x * (d.x + perp.x * s * half_w) + n.z * (d.y + perp.y * s * half_w)) / max(n.y, 0.3) - 0.01 + ch * t, p.y + q.y);
@@ -564,7 +568,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     o.t = t;
     o.side = s;
     o.card = cseed | 1u;
-    o.form = select(CARD_TEETH, MOWN_TEETH, cb.mown);
+    o.form = teeth;
     if (cb.mown) { o.color = mown_tone(o.color); }
     return o;
 }

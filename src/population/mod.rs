@@ -723,21 +723,27 @@ impl PopState {
         if share == 0 {
             return;
         }
+        let t = std::time::Instant::now();
         let from = (self.reach.cursor + 1) % n;
         self.reach.cursor = (from + share - 1) % n;
         // (nearly all of them sit indoors until their time comes: thousands to look at for the few who move)
         let (residents, due, near) = (&self.residents, &self.reach.due, &self.reach.near);
         let moves = |k: usize| {
             let i = near[(from + k) % n] as usize;
-            (now >= due[i] || residents[i].trip.is_some() || residents[i].spot.is_some()).then_some(i)
+            (now >= due[i] || residents[i].trip.is_some() || residents[i].spot.is_some()).then_some((k, i))
         };
-        let list: Vec<usize> = if share < 2048 {
+        let list: Vec<(usize, usize)> = if share < 2048 {
             (0..share).filter_map(moves).collect()
         } else {
             use rayon::prelude::*;
             crate::engine::frame_pool().install(|| (0..share).into_par_iter().with_min_len(1024).filter_map(moves).collect())
         };
-        for i in list {
+        for (done, (k, i)) in list.into_iter().enumerate() {
+            // (when many are due at once the rest have their turn in the next frames)
+            if done % 16 == 15 && t.elapsed().as_secs_f32() > 0.003 {
+                self.reach.cursor = (from + k + n - 1) % n;
+                break;
+            }
             self.live(i, now, rate);
         }
     }
