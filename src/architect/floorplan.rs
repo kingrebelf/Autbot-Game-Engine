@@ -2535,7 +2535,11 @@ impl<'a> Ctx<'a> {
             if !r.contains(&body) || clear.iter().any(|c| !r.contains(c)) {
                 continue;
             }
-            if keep.iter().any(|k| k.overlaps(&body)) {
+            // (the chairs of a small table stand outside its body, before and behind it: no door opens through them)
+            let seats = if key == "cafe_table" { 0.42 } else { 0.0 };
+            let f2 = (seats * f32::from(facing[0].abs() > 0.5), seats * f32::from(facing[1].abs() > 0.5));
+            let taken = Rect::new(body.x0 - f2.0, body.z0 - f2.1, body.x1 + f2.0, body.z1 + f2.1);
+            if keep.iter().any(|k| k.overlaps(&taken)) {
                 continue;
             }
             // a bedside table stands in the space beside the bed
@@ -2750,6 +2754,13 @@ impl<'a> Ctx<'a> {
                 // kitchen cupboards hang over a worktop, not over bare floor
                 if key == "wall_cabinets" && room.kind.contains("kitchen") && !placed.iter().any(|p| (p.item.starts_with("kitchen_") && p.item != "kitchen_island" || p.item == "counter") && {
                     p.mount_height == 0.0 && p.body.intersect(&body).is_some_and(|o| o.area() > body.area() * 0.6)
+                }) {
+                    continue;
+                }
+                // the hood over a cooker goes up to the ceiling: cupboards stand to its sides
+                if key == "wall_cabinets" && placed.iter().any(|p| p.item == "stove" && {
+                    let (c, along) = (p.body.centre(), if e.axis == Axis::X { (0.33, p.body.d() * 0.5) } else { (p.body.w() * 0.5, 0.33) });
+                    Rect::new(c.x - along.0, c.y - along.1, c.x + along.0, c.y + along.1).overlaps(&body)
                 }) {
                     continue;
                 }
