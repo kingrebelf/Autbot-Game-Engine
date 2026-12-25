@@ -129,6 +129,8 @@ pub struct Engine {
     /// time there. Emptied when the ground changes (`compile_stamps`).
     snap_pos: SnapPos,
     /// where each entity stood in the last frame, in the order of the list (build_frame), and the site frames that was in
+    /// what moves by itself, for the temporal smoothing
+    pub movers: crate::movers::Tracker,
     ent_places: (crate::follow::Kept<EntPlace>, Vec<universe::Site>),
     /// terrain edits made one by one in this frame: (`time`, how many)
     edits_in_frame: (f64, u32),
@@ -483,6 +485,7 @@ impl Engine {
             exposure_adapt: 1.0,
             frame_dt: 0.016,
             rain_after: 0.0,
+            movers: Default::default(),
             town_meshes: Default::default(),
             shelter: Default::default(),
             wetness: None,
@@ -1848,6 +1851,8 @@ impl Engine {
             asks: Vec<(usize, bool)>,
             /// places worked out anew
             places: Vec<crate::follow::New<EntPlace>>,
+            /// those that moved since the last frame
+            movers: Vec<crate::movers::Mover>,
             /// some entity is not where it was in the list
             moved: bool,
         }
@@ -1892,6 +1897,7 @@ impl Engine {
                 let kept = places.get(i, e.id, off);
                 out.moved |= *off != 0;
                 let made;
+                let mut was = None;
                 let kept = if let Some(k) = kept.filter(same) {
                     k
                 } else {
@@ -1911,6 +1917,7 @@ impl Engine {
                         local: Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO),
                     };
                     out.places.push((i, made));
+                    was = kept.filter(|k| k.body == bi);
                     &made
                 };
                 let wp = kept.wp;
@@ -1940,6 +1947,10 @@ impl Engine {
                 }
                 let frame = (b2r * kept.axes).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * kept.local;
+                if let Some(k) = was {
+                    let old = Mat4::from_translation((b2r * k.wp + center).as_vec3()) * Mat4::from_mat3((b2r * k.axes).as_mat3()) * k.local;
+                    out.movers.extend(crate::movers::Mover::new(mesh, model, old));
+                }
                 out.ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
             };
             // Waking the other threads takes longer than a few hundred entities do, except when many of them need the
@@ -1970,6 +1981,7 @@ impl Engine {
                 self.ask_town_mesh(&list[i], far);
             }
             ents.append(&mut q.ents);
+            self.movers.found.append(&mut q.movers);
             lights.append(&mut q.lights);
             for i in q.slow {
                 let e = &list[i];
@@ -2358,6 +2370,7 @@ impl Engine {
             entities: entities.ents,
             entity_bounds: entities.bounds,
             entity_stats: entities.stats,
+            movers: self.movers.finish(),
             particles,
             lights,
             lights_clustered: self.settings.clustered_lights,
@@ -4932,6 +4945,7 @@ pub struct FrameOwned {
     pub entities: Vec<EntityDraw>,
     pub entity_bounds: Vec<crate::ent_draw::EntBound>,
     pub entity_stats: crate::ent_draw::SelectStats,
+    pub movers: Vec<crate::movers::Mover>,
     pub particles: Vec<renderer::ParticleGpu>,
     pub lights: Vec<renderer::LightGpu>,
     pub lights_clustered: bool,
@@ -4969,6 +4983,7 @@ impl FrameOwned {
             entities: &self.entities,
             entity_bounds: &self.entity_bounds,
             entity_stats: self.entity_stats,
+            movers: &self.movers,
             particles: &self.particles,
             lights: &self.lights,
             lights_clustered: self.lights_clustered,

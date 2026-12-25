@@ -723,6 +723,9 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let rot: Mat3 = (b2r * DMat3::from_cols(ex, eu, ez) * f).as_mat3();
         let model = Mat4::from_translation(rel) * Mat4::from_mat3(rot);
         ents.push(EntityDraw { mesh: range, gpu: EntGpu { model: model.to_cols_array_2d(), color: [1.0, 1.0, 1.0, 1.0], params: [0.0, 0.0, 0.0, super::editor::lamp_mask(v)], shade: [0.0; 4] } });
+        if let Some(d) = ents.last() {
+            e.movers.track(crate::movers::Key::Vehicle(v.id), d, b2r, center);
+        }
     }
     e.vehicles.list = list;
 }
