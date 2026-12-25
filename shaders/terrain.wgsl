@@ -1896,7 +1896,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         gg /= max(length(gg), 1e-4);
         let d1 = vec2f(-gg.y, gg.x);
         if (cleft_w > 0.0) {
-            let r0 = rill(wp, ax, 7u, d1, 2.4 * (var1 - 0.5) + 1.6 * (patch_n - 0.5), 0x713u);
+            let r0 = rill(wp, ax, 7u, d1, 0.5 * (var1 - 0.5) + 0.3 * (patch_n - 0.5), 0x713u);
             let keen = cleft_w * smoothstep(0.25, 0.65, var2 + 0.4 * moist_n);
             cleft = keen * (0.8 - 1.2 * r0.x);
             cleft_g = d1 * (0.55 * keen * r0.y);
