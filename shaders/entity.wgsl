@@ -2853,6 +2853,14 @@ fn indoors(sky: vec3f) -> vec3f {
     return mix(vec3f(lum(sky)) * vec3f(1.05, 1.0, 0.92), sky, 0.35);
 }
 
+// How brightly a block of 2^`lod` rooms and floors is lit by night, 1 on average (offices: in stretches of a floor).
+fn far_lights(room: vec2f, lod: f32, homes: bool) -> f32 {
+    let s = exp2(lod);
+    let c = floor(room / vec2f(s * select(3.0, 1.0, homes), s));
+    let h = hashf(i32(c.x), i32(c.y), 283u + u32(lod));
+    return 4.0 * h * h * h;
+}
+
 fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, amb: vec3f, sun: vec3f, fw: f32, night: f32) -> vec3f {
     let d = vec3f(d_in.xy, max(d_in.z, 0.02));
     let deep = select(9.0, 5.5, homes);
@@ -3011,6 +3019,7 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let f = max(px * vec2f(bw, fh), vec2f(1e-4));
     let fm = max(f.x, f.y);
     let dist = length(i.rel);
+    g_town = mix(1.0, 0.3, smoothstep(12.0, 80.0, q.y));
     let rd = i.rel / max(dist, 1e-4);
     let T = level_along(i.rel, n, T_in);
     let b_ = cross(n, T);
@@ -3152,7 +3161,15 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let amb = indoors(sky_ambient(n)) * 0.35;
     // far away the rooms are their average: dim by day, some lit by night
     let lit_mean = select(vec3f(0.92, 0.86, 0.74) * 0.46, vec3f(1.0, 0.74, 0.46) * 0.42, homes);
-    var inner = vec3f(0.5) * amb * 0.42 + lit_mean * mix(select(0.05, 0.0, homes), 0.42, night);
+    var some = 1.0;
+    // (not one even glow, though: offices are lit by the floor and flats here and there, so blocks of rooms a pixel or two
+    // in size still differ, few bright and most dark. `some` is 1 on average.)
+    let wide = max(f.x / room_w, f.y / fh) * 1.6;
+    if (night > 0.0 && wide > 0.3) {
+        let lod = max(log2(wide), 0.0);
+        some = mix(far_lights(vec2f(g.x / room_w, g.y / fh), floor(lod), homes), far_lights(vec2f(g.x / room_w, g.y / fh), floor(lod) + 1.0, homes), fract(lod));
+    }
+    var inner = vec3f(0.5) * amb * 0.42 + lit_mean * mix(select(0.05, 0.0, homes), 0.62 * some, night);
     let rfade = 1.0 - smoothstep(0.3, 0.8, max(f.x / room_w, f.y / fh));
     if (rfade > 0.0 && i.ao >= 0.5) {
         let rc = vec2f(floor(g.x / room_w), floor_n);
@@ -3430,14 +3447,17 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
         case 0u, 23u: { // paint: colour and flakes under a clear coat (23: on a bumper's plastic)
             let flake = e.shade.w;
             let edge = pow(1.0 - nov, 2.0);
-            m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake);
+            // (silver and grey are mostly aluminium flakes: they mirror the sky and the street as a blur, light above
+            // and dark along the flanks, and have little colour of their own)
+            let silver = flake * smoothstep(0.55, 0.9, min(base.r, min(base.g, base.b)) / max(max(base.r, max(base.g, base.b)), 1e-3));
+            m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake) * (1.0 - 0.45 * silver);
             // (grains of 0.4 mm, there only while a pixel can hold one: any further off they were a coarse speckle)
             let grain = flake * (1.0 - smoothstep(0.0003, 0.0011, fw));
             if (grain > 0.0) {
                 m.alb *= 1.0 + (step(0.93, h1(uv * 2600.0, 703u)) * 0.8 - 0.056) * grain;
             }
             m.rough = mix(0.5, 0.33, flake);
-            m.f0 = mix(0.03, 0.03 + 0.4 * lum(base), flake);
+            m.f0 = mix(0.03, 0.03 + mix(0.4, 0.95, silver) * lum(base), flake);
             // orange peel: the coat is not quite flat, a few micrometres over some millimetres
             m.h = vn(uv * 210.0, 704u) * 0.0000045 * (1.0 - smoothstep(0.0012, 0.004, fw)) + vn(uv * 7.0, 705u) * 0.00003;
             o.coat = vec2f(1.0, 0.035);
@@ -3976,6 +3996,16 @@ fn shade(i: VOut) -> vec4f {
             m = mt(base, 0.0, 0.1);
             m.f0 = 0.05;
             let lit = f32((u32(max(e.params.w, 0.0)) >> min(layer, 31u)) & 1u);
+            if (layer == 2u || layer == 3u || layer == 9u) {
+                // (a head or fog lamp that is off is a ball of clear glass before a dark box: it shows the street upside
+                // down, the sky at its foot and the road at its top, with a bright rim where it bends the light most)
+                let down = -dot(n, local_up(i.rel));
+                let rim = 1.0 - clamp(-dot(n, normalize(i.rel)), 0.0, 1.0);
+                let clear = 0.035 + 0.30 * smoothstep(0.22, 0.62, down) + 0.22 * smoothstep(0.45, 0.8, rim);
+                // (from far off the lamp is one pixel, half chrome)
+                m.alb = base * mix(clear, 0.35, max(lit, smoothstep(0.004, 0.015, fw)));
+                m.rough = 0.05;
+            }
             // (streets at night are lit far brighter here, against the sun, than real ones: so are the lamps, or a headlamp
             // that faces one would look like a white sticker. Head and fog lamps glare most, the red ones a little)
             let glare = select(1.2, 7.0, layer == 2u || layer == 3u || layer == 9u);
