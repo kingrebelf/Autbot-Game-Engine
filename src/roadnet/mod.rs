@@ -600,6 +600,25 @@ impl RoadNetwork {
     pub fn junctions_iter(&self) -> impl Iterator<Item = &Junction> {
         self.junctions.iter().flatten()
     }
+    /// The next `n` roads and junctions from number `from` on into `to`, which starts as `RoadNetwork::default()`. True
+    /// when that was all. For a copy that nobody has to wait for (`tools::copy_in_steps`).
+    pub(crate) fn copy_part(&self, to: &mut RoadNetwork, from: usize, n: usize) -> bool {
+        let part = |len: usize| from.min(len)..(from + n).min(len);
+        to.roads.extend_from_slice(&self.roads[part(self.roads.len())]);
+        to.junctions.extend_from_slice(&self.junctions[part(self.junctions.len())]);
+        if from + n < self.roads.len().max(self.junctions.len()) {
+            return false;
+        }
+        to.config = self.config.clone();
+        to.lots = self.lots.clone();
+        to.turn_rules = self.turn_rules.clone();
+        to.closures = self.closures.clone();
+        to.density = self.density.clone();
+        to.occupancy = self.occupancy.clone();
+        to.next_closure = self.next_closure;
+        to.revision = self.revision;
+        true
+    }
     /// A copy, made by all the frame's threads: a city's network has tens of thousands of lanes.
     pub fn copy(&self) -> RoadNetwork {
         use rayon::prelude::*;

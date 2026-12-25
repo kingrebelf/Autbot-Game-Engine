@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Fewer single long frames in a big city
+- Memory that is no longer needed goes back to Windows 4 MB at a time with a pause after each. All of it at once (up to
+  850 MB after a city has loaded) stopped the picture for up to 60 ms, although another thread did the work.
+- What starts an argument, a street show, a parade or an accident no longer goes through every resident on one thread, and
+  the search for open ground for a crowd gives up on bad places early: one such frame took 86 ms.
+- Copying a city's roads and buildings for the thread that makes the pavements no longer holds a frame up (6 to 16 ms).
+
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
 
@@ -61,6 +68,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Bumpers meet the wings along a curve down into the wheel arches, rear doors are cut round the arch, and the dark chips
   at the bonnet's corner and under the bumpers are gone. A van's grey bumpers end in the arches without square steps.
 - Dipped headlights light the road from the bumper on.
+- Red paint and brick stay red in the shade; the correction for purple shadows turned them olive. Tail lamps and
+  indicators no longer colour a road that lies in daylight.
+- Panel gaps of cars some way off are faint lines, not black dashes.
 
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
@@ -349,6 +359,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   lines of the road.
 - One set of lines on a car park, where the cars stand: two or three were painted over each other.
 - Asphalt close to the camera is a fine grain, no longer like loose gravel.
+- The paving of small city squares runs on to the pavement or ends in a granite edging instead of a grass bank, with
+  clipped hedges along two sides and the tree pits lying on it, not under it.
 - Streets of beaten earth show cart ruts, paler trodden ways beside them and stones gathered along the edges.
 
 ### Skylines with towers of their own
@@ -2644,6 +2656,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Wheat stands uneven in height and colour, laid flat here and there, with tractor lanes, and grass grows up to its edge.
 - Seed heads of wild grass are slim panicles instead of flat brown strips. Saplings carry leaves of different sizes at
   uneven steps.
+- Leaves close by glow when the sun is behind them. They fell into their own shadow and stood black against the sky
+  (without ray tracing). Rain no longer darkens leaves as if they were soil.
+- Street trees some 20 to 100 m off keep the outlines of their leaves, with sky between them.
+- Crowns against a low sun glow at the rim only, and conifers hardly at all.
+- The land between and round a town's fields is rough grass with bushes instead of lawn; field hedges have thorn bushes
+  and now and then a tree in them; thickets come up on open hills.
 
 ### Faces that look like people
 - Skin has pores, fine lines, redder and paler parts, oily and dry parts, spots by age, and the shadow of a shaved beard.

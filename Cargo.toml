@@ -49,6 +49,7 @@ uuid = { version = "1", optional = true }
 # wgpu-core with one change: ray tracing structures list each mesh once (vendor/wgpu-core/AUTBOT.md)
 [patch.crates-io]
 wgpu-core = { path = "vendor/wgpu-core" }
+libmimalloc-sys = { path = "vendor/libmimalloc-sys" }
 
 [features]
 default = []

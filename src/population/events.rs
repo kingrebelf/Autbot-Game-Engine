@@ -57,6 +57,13 @@ pub fn holiday(day: i64) -> bool {
     day.rem_euclid(28) == 13
 }
 
+/// Everyone that `f` picks, in their order: on the frame's threads, since a city has hundreds of thousands of them.
+fn those(residents: &[Resident], f: impl Fn(&Resident) -> bool + Sync) -> Vec<usize> {
+    use rayon::prelude::*;
+    let pick = || residents.par_iter().enumerate().with_min_len(4096).filter(|(_, r)| f(r)).map(|(i, _)| i).collect();
+    crate::engine::frame_pool().install(pick)
+}
+
 /// Roll for new events for the game hour that `now` falls in (call once per game hour; deterministic).
 pub fn roll(c: &Ctx, next_id: &mut u32) -> Vec<CityEvent> {
     let day = (c.now / 24.0).floor() as i64;
@@ -73,7 +80,7 @@ pub fn roll(c: &Ctx, next_id: &mut u32) -> Vec<CityEvent> {
     };
     // arguments: two people who are out, angry or who dislike each other
     if hour > 8.0 && rng.chance((0.25 * scale).min(0.9)) {
-        let out_now: Vec<&Resident> = c.residents.iter().filter(|r| r.age >= 14.0 && r.trip.is_none() && matches!(r.activity, Activity::Socialise | Activity::Leisure | Activity::Shopping | Activity::Eat) && r.at.is_some()).collect();
+        let out_now: Vec<&Resident> = those(c.residents, |r| r.age >= 14.0 && r.trip.is_none() && matches!(r.activity, Activity::Socialise | Activity::Leisure | Activity::Shopping | Activity::Eat) && r.at.is_some()).into_iter().map(|i| &c.residents[i]).collect();
         if out_now.len() >= 2 {
             let a = out_now[rng.below(out_now.len())];
             if let Some(b) = out_now.iter().filter(|b| b.id != a.id && b.at == a.at).min_by(|x, y| (x.mood.anger + x.personality.agreeableness).total_cmp(&(y.mood.anger + y.personality.agreeableness))) {
@@ -136,9 +143,9 @@ pub fn roll(c: &Ctx, next_id: &mut u32) -> Vec<CityEvent> {
     // traffic accidents, likelier at rush hour, where people drive
     let rush = (7.0..9.5).contains(&hour) || (16.5..19.0).contains(&hour);
     if rng.chance(((if rush { 0.12 } else { 0.03 }) * scale).min(0.5)) {
-        let drivers: Vec<&Resident> = c.residents.iter().filter(|r| r.trip.as_ref().is_some_and(|t| t.by_car)).collect();
+        let drivers = those(c.residents, |r| r.trip.as_ref().is_some_and(|t| t.by_car));
         if !drivers.is_empty() {
-            let d = drivers[rng.below(drivers.len())];
+            let d = &c.residents[drivers[rng.below(drivers.len())]];
             let at = d.trip.as_ref().unwrap().pos(c.now);
             out.push(new("accident", format!("{} has a car accident", d.name), at, None, 0.75, vec![d.id], "accident", 0.7, next_id));
         }
@@ -160,11 +167,16 @@ pub fn responders_for(kind: &str) -> &'static [&'static str] {
 /// Pick the nearest on-duty responders (at work now) for an emergency at `at`: up to `per_trade` of each trade.
 pub fn dispatch(places: &[Place], residents: &[Resident], kind: &str, at: [f32; 2], per_trade: usize) -> Vec<(usize, f32)> {
     let mut out = vec![];
-    for trade in responders_for(kind) {
-        let mut cands: Vec<(f32, usize)> = residents
+    let trades = responders_for(kind);
+    if trades.is_empty() {
+        return out;
+    }
+    let on_duty = those(residents, |r| r.activity == Activity::Work && r.trip.is_none() && r.status == Status::Ok && trades.contains(&r.occupation.as_str()));
+    for trade in trades {
+        let mut cands: Vec<(f32, usize)> = on_duty
             .iter()
-            .enumerate()
-            .filter(|(_, r)| r.occupation == *trade && r.activity == Activity::Work && r.trip.is_none() && r.status == Status::Ok)
+            .map(|&i| (i, &residents[i]))
+            .filter(|(_, r)| r.occupation == *trade)
             .map(|(i, r)| (d2(places[r.at.unwrap_or(r.home)].door, at), i))
             .collect();
         cands.sort_by(|a, b| a.0.total_cmp(&b.0));

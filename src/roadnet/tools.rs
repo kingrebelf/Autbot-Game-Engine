@@ -58,6 +58,33 @@ pub fn with_network<R>(e: &Engine, f: impl FnOnce(&mut RoadNetwork) -> R) -> Opt
     with(|s| s.nets.get_mut(&b).map(f))
 }
 
+/// For another thread: what copies the network of the body the engine is on, a few roads at a time, so that whoever
+/// needs the network meanwhile hardly waits. None when there is none (any more).
+pub fn copy_in_steps(e: &Engine) -> impl FnOnce() -> Option<RoadNetwork> + Send + 'static {
+    let b = body(e);
+    move || {
+        'again: loop {
+            let mut to = RoadNetwork::default();
+            let (mut from, mut revision) = (0, None);
+            loop {
+                const N: usize = 48;
+                let done = with(|s| {
+                    let n = s.nets.get(&b)?;
+                    // (changed meanwhile: from the start)
+                    Some((*revision.get_or_insert(n.revision) == n.revision).then(|| n.copy_part(&mut to, from, N)))
+                })?;
+                match done {
+                    None => continue 'again,
+                    Some(true) => return Some(to),
+                    Some(false) => from += N,
+                }
+                // (the lock is not handed on by itself)
+                std::thread::yield_now();
+            }
+        }
+    }
+}
+
 /// Edit the network in place under the lock.
 fn edit<R>(e: &Engine, f: impl FnOnce(&mut RoadNetwork) -> Result<R, String>) -> Result<R, String> {
     let b = body(e);

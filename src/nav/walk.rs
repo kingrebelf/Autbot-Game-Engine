@@ -815,16 +815,27 @@ impl WalkNet {
 
     /// How much of a disc of radius `r` people can stand in (0..1).
     pub fn openness(&self, c: P2, r: f32) -> f32 {
-        let mut n = 0;
-        let mut ok = 0;
-        for (ring, m) in [(0.0f32, 1), (0.35, 6), (0.7, 10), (1.0, 14)] {
+        self.openness_over(c, r, -1.0).unwrap_or(0.0)
+    }
+
+    /// The same, or nothing as soon as it is clear that it will not be more than `least` (streets full of walls and
+    /// cars: most places are out after a few looks).
+    fn openness_over(&self, c: P2, r: f32, least: f32) -> Option<f32> {
+        const RINGS: [(f32, i32); 4] = [(0.0, 1), (0.35, 6), (0.7, 10), (1.0, 14)];
+        const ALL: i32 = 31;
+        let mut ok = ALL;
+        for (ring, m) in RINGS {
             for k in 0..m {
                 let t = k as f32 / m as f32 * std::f32::consts::TAU;
-                n += 1;
-                ok += self.standable([c[0] + r * ring * t.cos(), c[1] + r * ring * t.sin()]) as i32;
+                if !self.standable([c[0] + r * ring * t.cos(), c[1] + r * ring * t.sin()]) {
+                    ok -= 1;
+                    if ok as f32 / ALL as f32 <= least {
+                        return None;
+                    }
+                }
             }
         }
-        ok as f32 / n as f32
+        Some(ok as f32 / ALL as f32)
     }
 
     /// Open ground for a crowd of radius `r` within `reach` metres of `near`: the first place that is nearly all
@@ -841,9 +852,9 @@ impl WalkNet {
             let p = [near[0] + d * ang.cos(), near[1] + d * ang.sin()];
             if self.standable(p) {
                 // (a little further away has to be a little better)
-                let o = self.openness(p, r) - d / reach * 0.15;
-                if o > best.0 {
-                    best = (o, p);
+                let far = d / reach * 0.15;
+                if let Some(o) = self.openness_over(p, r, best.0 + far) {
+                    best = (o - far, p);
                 }
             }
             k += 1.0;

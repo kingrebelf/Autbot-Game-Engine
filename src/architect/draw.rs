@@ -208,9 +208,7 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
         if super::yards::is_lawn(&pt.era, &pt.region, &s.kind) {
             continue; // laid out as a park with the yards
         }
-        let surface = plan.roads.iter().find(|r| r.class != "path" && r.class != "lane").map(|r| r.surface.clone()).unwrap_or_else(|| "stone_paving".into());
-        let surface = if surface == "asphalt" { "stone_paving".to_string() } else { surface };
-        draw_patch(&mut pt, "square", Vec2::from(s.centre), Vec2::from(s.size), s.angle_deg, &surface);
+        draw_patch(&mut pt, "square", Vec2::from(s.centre), Vec2::from(s.size), s.angle_deg, square_surface(plan));
     }
     // walls and towers
     for w in &plan.walls {
@@ -1156,6 +1154,11 @@ fn draw_patch(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f32,
     draw_patch_ex(pt, what, c, size, angle_deg, surface, 1.5, 2.0);
 }
 
+/// What the paved squares of a place are laid with: as its streets, but never asphalt.
+pub(super) fn square_surface(plan: &SettlementPlan) -> &str {
+    plan.roads.iter().find(|r| r.class != "path" && r.class != "lane").map(|r| r.surface.as_str()).filter(|s| *s != "asphalt").unwrap_or("flags")
+}
+
 /// The level of paving at a point: above the highest ground within `reach` metres.
 pub(super) fn paving_level(ground: &dyn Fn(f32, f32) -> f32, q: Vec2, reach: f32) -> f32 {
     if reach <= 0.0 {
@@ -1279,6 +1282,19 @@ fn draw_field(pt: &mut Painter, f: &super::settlement::Field, i: usize) {
     let data = json!({"kind": "field_boundary", "boundary": boundary, "kit": {"f": spec}});
     let sp = spec.clone();
     pt.put_kit("fence", name, move || super::kit::fence(&sp), origin, [0.0; 3], Vec3::ONE, [1.0; 3], false, data);
+    // a hedge that was let grow here and there: thorn bushes and now and then a full tree stand in its line
+    if boundary == "hedge" && f.kind != "gardens" {
+        for k in 0..4 {
+            let (a, b) = (corners[k], corners[(k + 1) % 4]);
+            let n = (a.distance(b) / 7.0) as usize;
+            for j in 1..n {
+                let q = a.lerp(b, (j as f32 + 0.6 * (place_dice(a, j as u32) - 0.5)) / n as f32);
+                let die = place_dice(q, 21);
+                let (mesh, tall) = if die < 0.10 { ("tree:oak", 0.62) } else if die < 0.42 { (["tree:maple", "tree:oak"][(die < 0.25) as usize], 0.24 + 0.10 * place_dice(q, 22)) } else { continue };
+                pt.put_tree(mesh, Vec3::new(q.x, pt.e.ground(q.x, q.y), q.y), tall, json!({"kind": "hedgerow"}));
+            }
+        }
+    }
 }
 
 pub(super) fn fxhash(s: &str) -> u64 {
