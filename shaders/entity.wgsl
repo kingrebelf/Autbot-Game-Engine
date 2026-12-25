@@ -4124,7 +4124,9 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             let c = uv * vec2f(250.0, 290.0) + vec2f(0.5 * floor(uv.y * 290.0), 0.0);
             let flash = hashf(i32(floor(c.x + g_vt.x * 7.0)), i32(floor(c.y + g_vt.y * 7.0)), 291u);
             let seen = 1.0 - smoothstep(0.0012, 0.003, fw);
-            m.alb = base * mix(0.42, 0.12 + 1.1 * flash * flash * flash, seen);
+            // (further off: patches of cubes that catch the light together, and its moulded rim)
+            let patchy = 0.30 + 0.30 * (1.0 - smoothstep(0.004, 0.012, fw)) * vn(uv * vec2f(60.0, 90.0) + g_vt.xy * 3.0, 292u);
+            m.alb = base * mix(patchy, 0.12 + 1.1 * flash * flash * flash, seen);
             m.rough = 0.06;
             m.f0 = 0.05;
             film *= 0.6;

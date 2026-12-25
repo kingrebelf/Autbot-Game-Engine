@@ -1096,7 +1096,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
             road_irr += lamps;
             ground_irr += lamps;
         }
-        let env_low = ground_mirror(r, road_irr) * (1.0 - g_indoors);
+        var env_low = ground_mirror(r, road_irr) * (1.0 - g_indoors);
+        var coat_low = env_low;
+        if (g_street > 0.0 && r.y < 0.1) {
+            env_low *= road_marks(rel, reflect(-v, n), n, s.up, rough);
+            coat_low *= road_marks(rel, reflect(-v, n), n, s.up, select(rough, s.coat.y, s.coat.x > 0.0));
+        }
         var env_base = env_sky;
         if (g_street > 0.0) {
             // (a car in a street mirrors its trees and houses against the sky)
@@ -1106,7 +1111,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
             env_sky = mix(env_sky, st.rgb, st.a);
         }
         env = mix(env_base, env_low, below_horizon(r.y, rough) * (1.0 - smoothstep(0.2, 0.5, rough)));
-        env_coat = mix(env_sky, env_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
+        env_coat = mix(env_sky, coat_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
     }
     var refl = env * occ * sky_vis * sd;
     // (office glass sees the houses across the street, entity.wgsl `facing_houses`, where no ray finds the real ones)
@@ -1223,6 +1228,27 @@ fn own_shade(n: vec3f, L: vec3f, up: vec3f, far: f32) -> f32 {
     let away = -dot(nf, L - up * high) / max(length(nf), 0.05);
     let reach = 1.5 * away / max(high, 0.05);
     return smoothstep(0.0, 0.15, reach) * (1.0 - smoothstep(reach * 0.85, reach * 1.1 + 0.05, far));
+}
+// What a car's side sees of the street it stands in, as a factor on ground_mirror: patched asphalt, the line beside
+// the lane, the kerb and the paler pavement behind it, in bands along the car. `w` the mirror direction.
+fn road_marks(rel: vec3f, w: vec3f, n: vec3f, up: vec3f, rough: f32) -> f32 {
+    let fall = max(-dot(w, up), 0.03);
+    let hit = w * (g_high / fall);
+    let flat_hit = hit - up * dot(hit, up);
+    let far = length(flat_hit);
+    let nf = n - up * dot(n, up);
+    let out = abs(dot(flat_hit, nf)) / max(length(nf), 0.05);
+    // (how wide the mirror's blur and a pixel are where they meet the road)
+    let soft = (0.02 + rough * 0.8 + length(rel) * 0.0008 * (1.0 + g_bend)) * far * max(far / g_high, 1.0) * 0.5 + 0.03;
+    let at = wpos_from_rel(0u, rel + hit);
+    let p = vec3f(at.i % vec3i(8192)) + at.f;
+    let patches = vnoise_d(p.xz * 0.45 + p.y * 0.31, 746u).x * (1.0 - smoothstep(0.5, 2.0, soft))
+        + 0.7 * vnoise_d(p.xz * 2.1 + p.y * 1.7, 747u).x * (1.0 - smoothstep(0.1, 0.5, soft));
+    let line = clamp(0.12 / soft, 0.0, 1.0) * exp(-pow((out - 1.15) / (0.07 + soft), 2.0));
+    let kerb = smoothstep(4.2 - soft, 4.2 + soft, out);
+    let lip = clamp(0.15 / soft, 0.0, 1.0) * exp(-pow((out - 4.1) / (0.1 + soft), 2.0));
+    let k = mix(0.86, 1.75, kerb) * (1.0 + 0.45 * patches) * (1.0 - 0.45 * lip) + 1.6 * line;
+    return mix(1.0, k, min(g_street, 1.0) * (1.0 - smoothstep(0.4, 1.0, abs(dot(n, up)))));
 }
 // How much of the light of a town's streets gets here by night: less up on a tower (facade in entity.wgsl).
 var<private> g_town: f32 = 1.0;
