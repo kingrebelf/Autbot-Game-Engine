@@ -866,6 +866,8 @@ pub struct Renderer {
     p_ent: wgpu::RenderPipeline,
     /// see-through glass over a copy of the opaque scene (entity.wgsl vs_glass / fs_glass)
     p_ent_glass: wgpu::RenderPipeline,
+    /// the dark under cars and what ran out of them, before the glass (entity.wgsl fs_on_road)
+    p_ent_on_road: wgpu::RenderPipeline,
     /// textured PBR materials (pbr.rs), where the GPU can draw them
     pbr: Option<crate::pbr::PbrGpu>,
     /// the entities in their dissolve band (shaders/entity.wgsl fs_fade): kept apart so the discard does not cost
@@ -2128,6 +2130,7 @@ impl Renderer {
         let p_ent_fade = render("entity fade", &l_ent, &m_ent, "vs", Some("fs_fade"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
         // (both faces: a car's far windows are seen through its near ones; it writes depth so the nearest wins)
         let p_ent_glass = render("entity glass", &l_ent, &m_ent, "vs_glass", Some("fs_glass"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
+        let p_ent_on_road = render("on the road", &l_ent, &m_ent, "vs_on_road", Some("fs_on_road"), &vl, &hdr_blend, prim(None), depth_main(false, ge), msaa_state(false), &[]);
         // particles: premultiplied alpha, tested against the depth buffer but not written to it
         let premul = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
         let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
@@ -2377,6 +2380,7 @@ impl Renderer {
             p_water_lean,
             p_ent,
             p_ent_glass,
+            p_ent_on_road,
             pbr,
             p_ent_fade,
             p_ent_shadow,
@@ -3847,6 +3851,19 @@ impl Renderer {
                 .collect();
         }
         let glass_on = glass_seen.iter().any(|b| *b);
+        // (of those, what lies on the road: drawn first, by itself)
+        let mut on_road = vec![false; glass_seen.len()];
+        if glass_on {
+            let lying = crate::vehicle::procedural::ON_ROAD.map(|n| self.ent_meshes.get(n).map(|m| (m.first_index, m.base_vertex)));
+            if lying.iter().any(|m| m.is_some()) {
+                for (i, g) in glass_seen.iter_mut().enumerate().filter(|(_, g)| **g) {
+                    let m = f.entities[i].mesh;
+                    if lying.contains(&Some((m.first_index, m.base_vertex))) {
+                        (*g, on_road[i]) = (false, true);
+                    }
+                }
+            }
+        }
         if f.globals.wet[3] > 0.5 && !glass_on {
             q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, wet) as u64 + 12, &0f32.to_le_bytes());
         }
@@ -4043,7 +4060,7 @@ impl Renderer {
         // every pass's entity draws, in one buffer
         let mut runs = EntRuns::default();
         let ents = &f.entities[..n_ents];
-        let (mut run_shadow, mut run_main, mut run_fade, mut run_glass) = ([EntRun::default(); 3], EntRun::default(), EntRun::default(), EntRun::default());
+        let (mut run_shadow, mut run_main, mut run_fade, mut run_glass, mut run_road) = ([EntRun::default(); 3], EntRun::default(), EntRun::default(), EntRun::default(), EntRun::default());
         let mut run_local = vec![];
         if n_ents > 0 {
             for c in 0..3 {
@@ -4056,6 +4073,7 @@ impl Renderer {
             run_fade = runs.add(ents, &ents_seen[0], n_solid..n_ents);
             if glass_on {
                 run_glass = runs.add(ents, &glass_seen, 0..n_ents);
+                run_road = runs.add(ents, &on_road, 0..n_ents);
             }
             run_local = ls_faces.iter().map(|(_, seen)| runs.add(ents, seen, 0..n_ents)).collect();
         }
@@ -4604,15 +4622,17 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.bg_glass[1 - self.postfx.parity()], &[]);
             pass.set_bind_group(1, &self.bg_pass, &[0]);
-            pass.set_pipeline(&self.p_ent_glass);
+            pass.set_pipeline(&self.p_ent_on_road);
             pass.set_bind_group(2, &self.bg_ent, &[]);
             if let Some(p) = self.pbr.as_ref() {
                 pass.set_bind_group(3, &p.bg, &[]);
             }
             pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
             pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+            draw_args(&mut pass, &self.ent_args_buf, run_road.first, run_road.draws);
+            pass.set_pipeline(&self.p_ent_glass);
             draw_args(&mut pass, &self.ent_args_buf, run_glass.first, run_glass.draws);
-            draws += run_glass.draws;
+            draws += run_glass.draws + run_road.draws;
         }
         // post
         parts.push(std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame post") })));

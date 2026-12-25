@@ -5,11 +5,13 @@
 use super::assemble::{self, Options};
 use super::def::VehicleDef;
 use super::flex::{self, Visual};
+use super::procedural::{debris, drivers, models};
 use super::sim::{Controls, Ground, PhysicsCfg, Sim, Trunk, PROFILES};
 use super::vfs::Vfs;
 use crate::engine::Engine;
-use crate::renderer::{EntGpu, EntityDraw, MeshRange};
-use glam::{DMat3, DVec3, Mat3, Mat4, Vec3};
+use crate::movers::Key;
+use crate::renderer::{EntityDraw, MeshRange};
+use glam::{DMat3, DVec3, Mat4, Vec3};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,7 +27,13 @@ pub struct Vehicle {
     pub sim: Sim,
     pub vis: Visual,
     pub mesh_name: String,
+    /// its own mesh: always there for a mod's car, for a built-in one once it is bent
     pub range: Option<MeshRange>,
+    /// a built-in car: how the meshes its kind shares go on it, and which level of detail its own mesh has
+    pub fit: Option<Box<models::Fit>>,
+    own: usize,
+    /// deform groups that have fired so far (what fell out of it lies on the road)
+    fired: Vec<String>,
     pub spawn_at: DVec3,
     pub spawn_yaw: f64,
     /// trees near the vehicle (the sim's trunks are these, in order)
@@ -57,13 +65,15 @@ pub struct Vehicles {
     pub fleet: super::levels::Fleet,
     /// the drawn road surfaces of the body in view (decks.rs), part of the ground vehicles stand on
     pub decks: Arc<super::decks::Decks>,
+    /// what crashes left on the road
+    pub left: std::collections::VecDeque<debris::Heap>,
     /// smoke, dust and spray from the wheels
     pub sprays: super::spray::Sprays,
 }
 
 impl Default for Vehicles {
     fn default() -> Self {
-        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new(), fleet: Default::default(), decks: Arc::new(Default::default()), sprays: Default::default() }
+        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new(), fleet: Default::default(), decks: Arc::new(Default::default()), sprays: Default::default(), left: Default::default() }
     }
 }
 
@@ -326,6 +336,15 @@ pub fn refresh_decks(e: &mut Engine) {
     }
 }
 
+/// How much higher a car set on the ground has to go to stand on what lies there: a slab, a ramp's foot, a deck of
+/// planks (a thing with a collider whose top is no more than a step up; it would start inside of it).
+fn on_top(e: &Engine, fb: usize, sim: &Sim) -> f64 {
+    const STEP: f64 = 0.6;
+    let things = super::bodies::scenery(e, fb, sim, 0.0);
+    let over = |at: DVec3, foot: f64| things.iter().filter(|t| matches!(t.what, crate::coupling::What::Entity(_))).flat_map(|t| &t.solids).filter_map(|s| s.top_at(at.x, at.z, foot + STEP)).filter(|(y, n)| n.y > 0.5 && *y < foot + STEP - 0.01).map(|(y, _)| y - foot).fold(0.0, f64::max);
+    sim.wheels.iter().filter_map(|w| Some((*sim.x.get(w.def.node1)?, w.def.radius))).map(|(hub, r)| over(hub, hub.y - r)).fold(0.0, f64::max)
+}
+
 pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
     e.vehicles.scan();
     refresh_decks(e);
@@ -400,7 +419,8 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     let t = std::time::Instant::now();
     let (paints, finish) = super::editor::spawn_paints(tuning.as_ref(), paints);
-    let vis = if procedural { super::procedural::visual(&def, &paints) } else { flex::build_with(&e.vehicles.vfs, &def, &paints, &finish) };
+    // (a built-in car is drawn with the meshes its kind shares until it is bent)
+    let vis = if procedural { Visual::none() } else { flex::build_with(&e.vehicles.vfs, &def, &paints, &finish) };
     let build_ms = t.elapsed().as_secs_f64() * 1000.0;
     let cfg = e.vehicles.cfg.clone();
     let yaw_r = yaw.to_radians();
@@ -424,13 +444,16 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
     };
     let gap = sim.x.iter().map(|q| q.y - ground(q.x, q.z)).fold(f64::MAX, f64::min);
     sim.translate(DVec3::new(0.0, 0.05 - gap, 0.0));
+    let up = on_top(e, fb, &sim);
+    sim.translate(DVec3::new(0.0, up, 0.0));
     // parked: handbrake on until someone drives it
     sim.controls.handbrake = 1.0;
-    let spawn_at = DVec3::new(x, 0.05 - gap, z);
+    let spawn_at = DVec3::new(x, 0.05 - gap + up, z);
     let id = e.vehicles.next_id;
     e.vehicles.next_id += 1;
     let mesh_name = format!("vehicle:{id}");
-    let range = Some(e.renderer.add_entity_mesh(&mesh_name, &vis.mesh));
+    let range = (!procedural).then(|| e.renderer.add_entity_mesh(&mesh_name, &vis.mesh));
+    let fit = procedural.then(|| Box::new(models::Fit::new(&def)));
     let name = p.get("name").and_then(Value::as_str).map(String::from).unwrap_or_else(|| format!("{} {id}", def.name));
     let mut lv = super::levels::LevelState::new(&sim, &def, super::levels::Level::Full);
     let level = match p.get("level").and_then(Value::as_str) {
@@ -447,12 +470,12 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "id": id, "name": name, "model": model, "config": def.config, "title": def.name,
         "position": [x, spawn_at.y, z], "yaw": yaw,
         "mass_kg": def.mass().round(), "nodes": def.nodes.len(), "beams": def.beams.len(), "wheels": def.wheels.len(),
-        "triangles_drawn": vis.triangles, "parts_drawn": vis.chunks.len(), "build_ms": build_ms.round(),
+        "triangles_drawn": vis.triangles, "parts_drawn": vis.chunks.len(), "shared_model": procedural, "build_ms": build_ms.round(),
         "missing_parts": def.missing, "stand_ins": def.substitutes, "latches": def.latches, "missing_meshes": vis.missing_meshes, "missing_textures": vis.missing_textures.len(), "flexbodies_replaced": vis.placement.iter().filter(|p| p.used != "raw vertices (as BeamNG)").count(), "flexbodies_off_their_nodes": vis.placement.iter().filter(|p| p.outside_used > 0.25 || p.rebound > 0).count(),
         "level": want_level.name(),
     });
     e.vehicles.list.push(Vehicle {
-        id, name, model, config: def.config.clone(), body: fb, def, sim, vis, mesh_name, range, spawn_at, spawn_yaw: yaw_r,
+        id, name, model, config: def.config.clone(), body: fb, def, sim, vis, mesh_name, range, fit, own: 0, fired: vec![], spawn_at, spawn_yaw: yaw_r,
         trees: vec![], tree_age: 1e9, ground_version: 0, last_energy: 0.0, drawn_damage: 0, log: vec![], paints, extra, lv,
     });
     out["tuning"] = super::editor::on_spawn(e, id, tuning, p);
@@ -515,6 +538,13 @@ pub fn step(e: &mut Engine, dt: f64) {
     // simulation levels: who is Full, Rigid, Light or Abstract this frame
     {
         let viewer = e.sites[fb].to_local(e.player.pos);
+        // a car about to run into something that stands there: a soft body before it hits, so that it dents
+        for v in list.iter_mut().filter(|v| v.body == fb && matches!(v.lv.level, super::levels::Level::Rigid | super::levels::Level::Light) && !v.lv.interact_only) {
+            let (at, vel) = (v.sim.com, v.sim.com_v);
+            if vel.length() > 4.0 && super::bodies::in_the_way(e, fb, at, vel, v.lv.shape.half_len(), cfg.levels.near_time) {
+                v.lv.last_contact = now;
+            }
+        }
         let mut cars: Vec<super::levels::CarMut> = list.iter_mut().filter(|v| v.body == fb).map(|v| super::levels::CarMut { id: v.id, sim: &mut v.sim, st: &mut v.lv, def: &v.def, driven: driving == Some(v.id), cfg: None }).collect();
         for c in fleet.policy(&mut cars, viewer, &cfg.levels, &ground_fn, now) {
             events.push(("vehicle_level", json!({"id": c.id, "from": c.from.name(), "to": c.to.name(), "reason": c.reason})));
@@ -705,18 +735,92 @@ fn chase_camera(e: &mut Engine, id: u32, dt: f64) {
 
 // ------------------------------------------------------------------ drawing
 
+/// Give a built-in car a mesh of its own once it is bent (and a coarser or finer one as the viewer moves).
+fn own_mesh(r: &mut crate::renderer::Renderer, v: &mut Vehicle, dent: f32, dist: f32) {
+    let flat = v.sim.wheels.iter().any(|w| w.punctured);
+    let glass = v.sim.deform.version != 0 && !v.sim.deform.fired_list().is_empty();
+    if v.range.is_none() && !flat && !glass && !models::shows(&v.sim, dent) {
+        return;
+    }
+    let want = if dist < 16.0 { 0 } else if dist > 22.0 || v.range.is_none() { 1 } else { v.own };
+    if v.range.is_some() && want == v.own {
+        return;
+    }
+    let Some(model) = models::soft(&v.config, want) else { return };
+    drop_own_mesh(r, v);
+    v.vis = models::painted(&model, [1.0; 4]);
+    v.range = Some(r.add_entity_mesh(&v.mesh_name, &v.vis.mesh));
+    v.own = want;
+    let s = &v.sim;
+    flex::show_damage(&mut v.vis, |g| s.deform.fired(g));
+}
+
+/// Back to the meshes its kind shares.
+pub fn drop_own_mesh(r: &mut crate::renderer::Renderer, v: &mut Vehicle) {
+    if v.range.take().is_some() {
+        // (freed ranges do not move the others)
+        r.remove_entity_meshes(&std::iter::once(v.mesh_name.clone()).collect());
+    }
+    v.vis = Visual::none();
+}
+
+/// Put down what fell out of cars since the last frame, and draw what lies about.
+fn draw_left(e: &mut Engine, b2r: DMat3, center: DVec3, fallen: Vec<(debris::Left, DVec3)>, ents: &mut Vec<EntityDraw>) {
+    let fb = e.frame_body;
+    if !fallen.is_empty() {
+        let ground = site_ground(e, fb);
+        let new: Vec<debris::Heap> = fallen.iter().map(|&(what, at)| debris::Heap { what, at: DVec3::new(at.x, ground(at.x, at.z), at.z), yaw: at.x * 7.0, body: fb, since: e.time }).collect();
+        drop(ground);
+        e.vehicles.left.extend(new);
+        while e.vehicles.left.len() > debris::MOST {
+            e.vehicles.left.pop_front();
+        }
+    }
+    let site = e.sites[fb];
+    for h in e.vehicles.left.iter().filter(|h| h.body == fb) {
+        let wp = site.to_body(h.at);
+        let rel = b2r * wp + center;
+        if rel.length() > 70.0 {
+            continue;
+        }
+        let (ex, eu, ez) = site.axes_at(wp);
+        let rot = b2r * DMat3::from_cols(ex, eu, ez) * DMat3::from_rotation_y(h.yaw);
+        let model = Mat4::from_translation(rel.as_vec3()) * Mat4::from_mat3(rot.as_mat3());
+        ents.push(debris::draw(&mut e.renderer, h.what, model, e.time - h.since));
+    }
+}
+
+/// Make the models of the cars that are about, and their drivers, here and now: a picture has no later frame that
+/// would show them instead of their stand-ins.
+pub fn finish_models(e: &mut Engine) {
+    let mut kinds: Vec<usize> = e.vehicles.list.iter().filter(|v| v.fit.is_some()).map(|v| models::index(&v.config)).collect();
+    kinds.extend(crate::traffic::world::kinds(e));
+    kinds.sort_unstable();
+    kinds.dedup();
+    if kinds.is_empty() {
+        return;
+    }
+    models::finish(&mut e.renderer, &kinds);
+    drivers::finish(&mut e.renderer);
+    for v in e.vehicles.list.iter().filter(|v| v.range.is_none() && v.fit.as_ref().is_some_and(|f| models::shows(&v.sim, f.pose(&v.sim).dent))) {
+        for lod in 0..2 {
+            models::soft_now(&v.config, lod);
+        }
+    }
+}
+
 /// Rewrite the parts that moved and add a draw for every vehicle on the body in view.
 pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw>) {
     let fb = e.frame_body;
     let site = e.sites[fb];
     let t0 = crate::perf::Stopwatch::new();
     let mut list = std::mem::take(&mut e.vehicles.list);
-    // each car's shape, worked out on the frame's own threads (never rayon's shared ones, see `frame_pool`)
-    type Shown = (Vec<(u32, Vec<crate::treegen::Vertex>)>, Option<EntityDraw>);
-    let one = |v: &mut Vehicle| -> Option<Shown> {
-        let range = v.range.filter(|_| v.body == fb && v.lv.level != super::levels::Level::Abstract)?;
+    let mut shared = models::Shared::now(&e.renderer);
+    let under = models::Shade::now(&mut e.renderer);
+    let people = drivers::People::now(&mut e.renderer);
+    let mut fallen = vec![];
+    for v in list.iter_mut().filter(|v| v.body == fb && v.lv.level != super::levels::Level::Abstract) {
         let (f, o) = car_frame(&v.sim);
-        let ft = f.transpose();
         let wp = site.to_body(o);
         let rel = (b2r * wp + center).as_vec3();
         if v.drawn_damage != v.sim.deform.version {
@@ -724,8 +828,65 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             let s = &v.sim;
             flex::show_damage(&mut v.vis, |g| s.deform.fired(g));
             let fired = s.deform.fired_list();
+            if let Some(fit) = &v.fit {
+                let q = fit.pose(s);
+                for g in fired.iter().filter(|g| !v.fired.contains(g)) {
+                    fallen.extend(debris::of(&v.config, g).into_iter().map(|(what, at)| (what, q.p + q.m * at)));
+                }
+                v.fired = fired.clone();
+            }
             v.extra.lamps.iter_mut().for_each(|l| l.broken = !l.group.is_empty() && fired.iter().any(|f| l.group.split(',').any(|g| g == f)));
         }
+        let (ex, eu, ez) = site.axes_at(wp);
+        let to_view = b2r * DMat3::from_cols(ex, eu, ez);
+        let place = |m: DMat3, p: DVec3| Mat4::from_translation((to_view * (p - o)).as_vec3() + rel) * Mat4::from_mat3((to_view * m).as_mat3());
+        let pose = v.fit.as_ref().map(|fit| fit.pose(&v.sim));
+        if let Some(q) = &pose {
+            own_mesh(&mut e.renderer, v, q.dent, rel.length());
+            if f.y_axis.y > 0.8 && v.sim.wheels.iter().any(|w| w.contacts > 0) {
+                ents.extend(under.draw(models::index(&v.config), place(q.m, q.p), rel.length()));
+            }
+        }
+        // a traffic car's driver (a wreck stands empty)
+        if let (Some(q), Some(id), 0) = (&pose, v.name.strip_prefix("traffic:").and_then(|n| n.parse::<u64>().ok()), models::level(rel.length())) {
+            if v.range.is_none() {
+                if let Some(d) = people.draw(models::index(&v.config), id, place(q.m, q.p)) {
+                    e.movers.track(Key::Part(v.id, u8::MAX), &d, b2r, center);
+                    ents.push(d);
+                }
+            }
+        }
+        let paint = paint_of(v);
+        if v.range.is_none() {
+            let (Some(q), true) = (&pose, rel.length() < 5000.0) else { continue };
+            let (kind, lod) = (models::index(&v.config), models::level(rel.length()));
+            // (far off the wheels go with the body)
+            let part = if lod + 1 < models::LEVELS { models::Part::Body } else { models::Part::Whole };
+            if let Some(mesh) = shared.get(&mut e.renderer, kind, part, lod) {
+                let d = paint.draw(mesh, place(q.m, q.p));
+                e.movers.track(Key::Vehicle(v.id), &d, b2r, center);
+                ents.push(d);
+            }
+            if part == models::Part::Body {
+                if let Some(mesh) = shared.get(&mut e.renderer, kind, models::Part::Wheel, lod) {
+                    for (i, (m, p)) in v.sim.wheels.iter().filter_map(|w| models::wheel(&v.sim, &w.def)).enumerate() {
+                        let d = paint.draw(mesh, place(m, p));
+                        e.movers.track(Key::Part(v.id, i as u8), &d, b2r, center);
+                        ents.push(d);
+                    }
+                }
+            }
+        }
+    }
+    // the shapes of the cars with a mesh of their own, on the frame's own threads (never rayon's shared ones, see
+    // `frame_pool`)
+    type Shown = (Vec<(u32, Vec<crate::treegen::Vertex>)>, Option<EntityDraw>);
+    let one = |v: &mut Vehicle| -> Option<Shown> {
+        let range = v.range.filter(|_| v.body == fb && v.lv.level != super::levels::Level::Abstract)?;
+        let (f, o) = car_frame(&v.sim);
+        let ft = f.transpose();
+        let wp = site.to_body(o);
+        let rel = (b2r * wp + center).as_vec3();
         let local: Vec<Vec3> = v.sim.x.iter().map(|x| (ft * (*x - o)).as_vec3()).collect();
         // (turning wheels of a car that is only rolling along are not worth a buffer write once they are a few pixels
         // across)
@@ -735,11 +896,16 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             return Some((changed, None));
         }
         let (ex, eu, ez) = site.axes_at(wp);
-        let rot: Mat3 = (b2r * DMat3::from_cols(ex, eu, ez) * f).as_mat3();
-        let model = Mat4::from_translation(rel) * Mat4::from_mat3(rot);
-        Some((changed, Some(EntityDraw { mesh: range, gpu: EntGpu { model: model.to_cols_array_2d(), color: [1.0, 1.0, 1.0, 1.0], params: [0.0, 0.0, 0.0, super::editor::lamp_mask(v)], shade: [0.0; 4] } })))
+        let model = Mat4::from_translation(rel) * Mat4::from_mat3((b2r * DMat3::from_cols(ex, eu, ez) * f).as_mat3());
+        let mut d = paint_of(v).draw(range, model);
+        if v.fit.is_none() {
+            // (a mod's materials carry their own colours)
+            d.gpu.color = [1.0; 4];
+            d.gpu.shade = [0.0; 4];
+        }
+        Some((changed, Some(d)))
     };
-    let shown: Vec<Option<Shown>> = if list.is_empty() {
+    let shown: Vec<Option<Shown>> = if list.iter().all(|v| v.range.is_none()) {
         vec![]
     } else {
         crate::engine::frame_pool().install(|| {
@@ -754,12 +920,18 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             e.renderer.write_entity_vertices(r, &verts);
         }
         if let Some(d) = draw {
-            e.movers.track(crate::movers::Key::Vehicle(v.id), &d, b2r, center);
+            e.movers.track(Key::Vehicle(v.id), &d, b2r, center);
             ents.push(d);
         }
     }
     e.vehicles.list = list;
+    draw_left(e, b2r, center, fallen, ents);
     e.perf.cpu("bf cars", t0.ms());
+}
+
+fn paint_of(v: &Vehicle) -> models::Paint {
+    let who = v.name.strip_prefix("traffic:").and_then(|n| n.parse().ok()).unwrap_or(v.id as u64 + 7);
+    models::Paint::of([v.paints[0][0], v.paints[0][1], v.paints[0][2]], super::editor::lamp_mask(v), who)
 }
 
 // ------------------------------------------------------------------ driving
@@ -992,6 +1164,10 @@ fn t_reset(e: &mut Engine, p: &Value) -> Result<Value, String> {
     super::levels::resync(&mut v.sim, &mut v.lv, &v.def, &ground);
     for c in v.vis.chunks.iter_mut() {
         c.dirty = true;
+    }
+    v.fired.clear();
+    if v.fit.is_some() {
+        drop_own_mesh(&mut e.renderer, v);
     }
     Ok(json!({"id": id, "repaired": true}))
 }

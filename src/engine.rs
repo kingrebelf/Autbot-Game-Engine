@@ -1331,6 +1331,7 @@ impl Engine {
         self.guarded("building tiers", crate::architect::lod::refresh);
         self.guarded("population", crate::population::arrive);
         self.make_town_meshes();
+        self.guarded("car models", crate::vehicle::world::finish_models);
     }
 
     /// Make the generated meshes that live entities name and the renderer no longer has, all at once (the frame loop
@@ -3575,6 +3576,7 @@ impl Engine {
         self.game_ui.widgets.clear();
         self.interact.vault = None;
         self.vehicles.cfg = Default::default();
+        self.vehicles.left.clear();
         if let Err(e) = crate::tools::call(self, "stop_sounds", &json!({})) {
             log::warn!("sounds of the old world: {}", e.message);
         }

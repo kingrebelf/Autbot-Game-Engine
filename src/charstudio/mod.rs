@@ -273,6 +273,13 @@ pub fn look_height(l: &Look) -> f32 {
     }
 }
 
+/// The body of a look: its file, made now if need be (a second or so: not on the frame's thread), and its model.
+pub fn body_of(l: &Look) -> Result<(String, crate::anim::Model), String> {
+    let m = build(&l.profile(), None)?;
+    let model = crate::anim::load(&m.path).map_err(|e| e.to_string())?;
+    Ok((m.path, model))
+}
+
 impl Look {
     fn olden(&self) -> bool {
         OUTFITS[self.outfit as usize].0.starts_with("olden")
@@ -447,10 +454,9 @@ impl Wardrobe {
             self.jobs.push((l, rx));
             human::pool().spawn(move || {
                 let r = std::panic::catch_unwind(|| {
-                    let m = build(&l.profile(), None)?;
-                    let model = crate::anim::load(&m.path).map_err(|e| e.to_string())?;
-                    let cloth = crate::cloth::build(&m.path, &model, &Value::Null, &mut vec![]);
-                    Ok(Sewn { skin: model.gpu_source(), model: std::sync::Arc::new(model), cloth, path: m.path })
+                    let (path, model) = body_of(&l)?;
+                    let cloth = crate::cloth::build(&path, &model, &Value::Null, &mut vec![]);
+                    Ok(Sewn { skin: model.gpu_source(), model: std::sync::Arc::new(model), cloth, path })
                 })
                 .unwrap_or_else(|_| Err("making a resident's body failed".into()));
                 let _ = tx.send((l, r));

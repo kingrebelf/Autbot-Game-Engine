@@ -378,6 +378,8 @@ fn remove_plans(st: &mut PopState, plans: &std::collections::BTreeSet<String>) {
     if keep.iter().all(|k| *k) {
         return; // (nobody lives there yet)
     }
+    // (while the numbers of the places still mean what they did)
+    town::tell(st, usize::MAX);
     st.figures.clear();
     st.starting.clear();
     let mut remap = vec![usize::MAX; st.places.len()];
@@ -483,6 +485,8 @@ fn tick_all(e: &mut Engine, dt: f32) {
     e.population.clock = Some(now);
     e.population.recache();
     let t = e.population.parts.note("people: clock", t);
+    town::tell(&mut e.population, town::TOLD);
+    let t = e.population.parts.note("people: doors", t);
     if std::mem::take(&mut e.population.chosen) {
         bodies::embody(e, now);
     }

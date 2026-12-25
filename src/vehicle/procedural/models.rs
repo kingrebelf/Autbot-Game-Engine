@@ -1,0 +1,285 @@
+//! The meshes the built-in cars are drawn with. A street holds hundreds of cars of a few kinds, so all whole cars of a
+//! kind share one body and one wheel mesh per level of detail, painted per instance. They are made in the background
+//! as soon as the first car is drawn, the near ones first; until one is ready the next simpler (or finer) one stands in.
+//! A screenshot does not make do with that: it waits for them ([`finish`]).
+//!
+//! A car that is bent has a mesh of its own ([`soft`]).
+
+use super::{in_car_frame, look, skin, KINDS};
+use crate::renderer::{EntGpu, EntityDraw, MeshRange, Renderer};
+use crate::treegen::{pack_snorm, Mesh, Vertex};
+use crate::vehicle::def::VehicleDef;
+use crate::vehicle::flex::Visual;
+use crate::vehicle::sim::Sim;
+use glam::{DMat3, DVec3, Mat4, Vec3};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// Up to this many metres away each level of detail is drawn; beyond, the last.
+pub const REACH: [f32; 3] = [13.0, 34.0, 85.0];
+pub const LEVELS: usize = 4;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Part {
+    /// without wheels
+    Body,
+    Wheel,
+    /// with its wheels, for cars that stand and for the far end of the street
+    Whole,
+}
+const PARTS: [Part; 3] = [Part::Body, Part::Wheel, Part::Whole];
+
+pub fn level(distance: f32) -> usize {
+    REACH.iter().position(|&r| distance < r).unwrap_or(LEVELS - 1)
+}
+
+/// A mesh in the car frame (right, up, back; the ground under its middle at the origin); a wheel is round its hub, the
+/// outside towards +x, in (out, back, up).
+pub fn mesh(kind: &str, part: Part, lod: usize) -> Mesh {
+    let (l, s) = look(kind);
+    let c = skin::COARSE[lod];
+    match part {
+        Part::Body => in_car_frame(skin::whole(&l, &s, kind, c, false)),
+        Part::Whole => in_car_frame(skin::whole(&l, &s, kind, c, true)),
+        Part::Wheel => skin::wheel(&l, &s, kind, c),
+    }
+}
+
+enum Slot<T> {
+    Making,
+    Made(Arc<T>),
+}
+type Store<K, T> = OnceLock<Mutex<HashMap<K, Slot<T>>>>;
+
+/// What is there under `key`; if nothing, it is made in the background.
+fn made<K: std::hash::Hash + Eq + Clone + Send + 'static, T: Send + Sync + 'static>(store: &'static Store<K, T>, key: K, make: impl FnOnce() -> T + Send + 'static) -> Option<Arc<T>> {
+    let map = store.get_or_init(Default::default);
+    let mut m = map.lock().unwrap_or_else(|p| p.into_inner());
+    match m.get(&key) {
+        Some(Slot::Made(v)) => Some(v.clone()),
+        Some(Slot::Making) => None,
+        None => {
+            m.insert(key.clone(), Slot::Making);
+            drop(m);
+            crate::robust::later("car model", move || {
+                let v = Arc::new(make());
+                map.lock().unwrap_or_else(|p| p.into_inner()).insert(key, Slot::Made(v));
+            });
+            None
+        }
+    }
+}
+
+static MESHES: Store<(usize, Part, usize), Mesh> = OnceLock::new();
+static SOFT: Store<(String, usize), Visual> = OnceLock::new();
+
+/// Put a mesh into the store unless someone has, or is at it.
+fn stock(key: (usize, Part, usize)) {
+    let map = MESHES.get_or_init(Default::default);
+    if map.lock().unwrap_or_else(|p| p.into_inner()).contains_key(&key) {
+        return;
+    }
+    let v = Arc::new(mesh(KINDS[key.0], key.1, key.2));
+    map.lock().unwrap_or_else(|p| p.into_inner()).insert(key, Slot::Made(v));
+}
+
+/// Make them all before they are wanted, one after the other in the background. Called with every frame that has cars.
+fn stock_up() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        for part in [Part::Whole, Part::Wheel, Part::Body] {
+            for kind in 0..KINDS.len() {
+                crate::robust::later("car models", move || (0..LEVELS).for_each(|lod| stock((kind, part, lod))));
+            }
+        }
+    });
+}
+
+/// Make what cars of these kinds are drawn with, here and now, on every core: for a picture, which nothing comes after.
+pub fn finish(r: &mut Renderer, kinds: &[usize]) {
+    use rayon::prelude::*;
+    let all = kinds.iter().flat_map(|&k| PARTS.iter().flat_map(move |&p| (0..LEVELS).map(move |l| (k, p, l))));
+    let missing: Vec<_> = all.filter(|&(k, p, l)| !r.ent_meshes.contains_key(&name(k, p, l))).collect();
+    let made: Vec<(_, Mesh)> = missing.into_par_iter().map(|(k, p, l)| (name(k, p, l), mesh(KINDS[k], p, l))).collect();
+    r.add_entity_meshes(&made);
+}
+
+fn make_soft(kind: &str, lod: usize) -> Visual {
+    let (l, s) = look(kind);
+    skin::soft(&super::def(kind).unwrap_or_default(), &l, &s, skin::COARSE[lod])
+}
+
+/// The model bound to its nodes, unpainted, once it is ready (`lod` 0 or 1).
+pub fn soft(kind: &str, lod: usize) -> Option<Arc<Visual>> {
+    let k = kind.to_string();
+    made(&SOFT, (k.clone(), lod), move || make_soft(&k, lod))
+}
+
+/// The same, made here and now if need be.
+pub fn soft_now(kind: &str, lod: usize) -> Arc<Visual> {
+    let map = SOFT.get_or_init(Default::default);
+    let key = (kind.to_string(), lod);
+    if let Some(Slot::Made(v)) = map.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
+        return v.clone();
+    }
+    let v = Arc::new(make_soft(kind, lod));
+    map.lock().unwrap_or_else(|p| p.into_inner()).insert(key, Slot::Made(v.clone()));
+    v
+}
+
+pub use skin::painted;
+
+pub fn index(kind: &str) -> usize {
+    KINDS.iter().position(|k| *k == kind).unwrap_or(0)
+}
+
+/// What the renderer has of them, looked up once a frame.
+pub struct Shared {
+    have: [[[Option<MeshRange>; LEVELS]; 3]; KINDS.len()],
+    /// meshes handed to the graphics card this frame (one at most, or the frame waits for them)
+    sent: usize,
+}
+
+impl Shared {
+    pub fn now(r: &Renderer) -> Shared {
+        stock_up();
+        let mut have = [[[None; LEVELS]; 3]; KINDS.len()];
+        for (k, a) in have.iter_mut().enumerate() {
+            for (p, b) in a.iter_mut().enumerate() {
+                for (l, c) in b.iter_mut().enumerate() {
+                    *c = r.ent_meshes.get(&name(k, PARTS[p], l)).copied();
+                }
+            }
+        }
+        Shared { have, sent: 0 }
+    }
+
+    /// The mesh to draw, or one that stands in for it.
+    pub fn get(&mut self, r: &mut Renderer, kind: usize, part: Part, lod: usize) -> Option<MeshRange> {
+        let p = PARTS.iter().position(|q| *q == part)?;
+        if let Some(m) = self.have[kind][p][lod] {
+            return Some(m);
+        }
+        if self.sent == 0 {
+            if let Some(m) = made(&MESHES, (kind, part, lod), move || mesh(KINDS[kind], part, lod)) {
+                self.sent += 1;
+                let m = r.add_entity_mesh(&name(kind, part, lod), &m);
+                self.have[kind][p][lod] = Some(m);
+                return Some(m);
+            }
+        }
+        let near = (lod + 1..LEVELS).chain((0..lod).rev()).find_map(|l| self.have[kind][p][l]);
+        near.or_else(|| {
+            // (nothing at all yet: the simplest takes a few milliseconds)
+            let l = LEVELS - 1;
+            let m = r.add_entity_mesh(&name(kind, part, l), &mesh(KINDS[kind], part, l));
+            self.have[kind][p][l] = Some(m);
+            Some(m)
+        })
+    }
+}
+
+/// The dark on the ground under a car (entity.wgsl CAR_SHADE): `m`, `p` its frame and the ground under its middle.
+pub struct Shade(MeshRange);
+
+impl Shade {
+    pub fn now(r: &mut Renderer) -> Shade {
+        Shade(r.ent_meshes.get("car:shade").copied().unwrap_or_else(|| {
+            let v = |x: f32, z: f32| Vertex { pos: [x, 0.0, z], normal: pack_snorm(Vec3::Y), color: u32::MAX, uv: [x, z], flags: 60 | 255 << 8 | 10 << 20 };
+            r.add_entity_mesh("car:shade", &Mesh { vertices: vec![v(-1.0, -1.0), v(1.0, -1.0), v(1.0, 1.0), v(-1.0, 1.0)], indices: vec![0, 2, 1, 0, 3, 2] })
+        }))
+    }
+    /// Nothing far off, where it would be less than a pixel high.
+    pub fn draw(&self, kind: usize, model: Mat4, distance: f32) -> Option<EntityDraw> {
+        let k = 0.9 * (1.0 - ((distance - 90.0) / 50.0).clamp(0.0, 1.0));
+        let s = super::spec(KINDS[kind])?;
+        let (x, z) = (s.width as f32 * 0.5, s.length as f32 * 0.5);
+        let m = model * Mat4::from_translation(Vec3::Y * 0.02) * Mat4::from_scale(Vec3::new(x + 0.5, 1.0, z + 0.5));
+        (k > 0.0).then(|| EntityDraw { mesh: self.0, gpu: EntGpu { model: m.to_cols_array_2d(), color: [x, z, k, 1.0], params: [0.0; 4], shade: [0.0; 4] } })
+    }
+}
+
+fn name(kind: usize, part: Part, lod: usize) -> String {
+    format!("car:{}:{part:?}:{lod}", KINDS[kind])
+}
+
+/// Colour, lamps and wear of one car.
+#[derive(Clone, Copy)]
+pub struct Paint {
+    pub color: [f32; 3],
+    /// bits of the light functions that are on (lights.rs)
+    pub lamps: f32,
+    /// 0 washed .. 1 filthy
+    pub dirt: f32,
+    pub plate: u32,
+}
+
+impl Paint {
+    /// Dirt and number plate from a number of the car's own.
+    pub fn of(color: [f32; 3], lamps: f32, seed: u64) -> Paint {
+        let r = |k: u64| ((seed.wrapping_add(k).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) & 0xffff) as f32 / 65535.0;
+        // (most are a week from their last wash, a few have never seen one)
+        Paint { color, lamps, dirt: 0.08 + 0.55 * r(1).powi(3) + 0.12 * r(2), plate: ((seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)) >> 44) as u32 & 0xffff }
+    }
+    /// `Ent.shade` of material 68 (entity.wgsl car_surface).
+    fn shade(&self) -> [f32; 4] {
+        // greys, silvers and darker colours are metallic as a rule; white, and strong reds and yellows, are not
+        let [r, g, b] = self.color;
+        let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
+        let solid = lo > 0.6 || (hi > 0.25 && lo < hi * 0.2) || hi < 0.012;
+        [0.0, self.dirt, self.plate as f32, if solid { 0.0 } else { 0.8 }]
+    }
+    pub fn draw(&self, mesh: MeshRange, model: Mat4) -> EntityDraw {
+        let c = self.color;
+        EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [c[0], c[1], c[2], 1.0], params: [0.0, 0.0, 0.0, self.lamps], shade: self.shade() } }
+    }
+}
+
+/// Where a whole car's meshes go, from its nodes.
+pub struct Fit {
+    /// nodes of the metal that is seen, and where they are at rest in the frame the meshes are in
+    nodes: Vec<u32>,
+    rest: Vec<Vec3>,
+}
+
+/// A whole car's body as its nodes have it: the car frame's columns, the ground under its middle, and how far
+/// (metres) the metal is off the shape it left the works in.
+pub struct Pose {
+    pub m: DMat3,
+    pub p: DVec3,
+    pub dent: f32,
+}
+
+/// Whether a car needs a mesh of its own: metal bent for good (work done on it, joules) and visibly so (metres). Hard
+/// driving alone makes nodes swing by some centimetres and come back; a whole car's panels do not flutter.
+pub fn shows(s: &Sim, dent: f32) -> bool {
+    s.damage.energy > 60.0 && dent > 0.02
+}
+
+impl Fit {
+    pub fn new(d: &VehicleDef) -> Fit {
+        let seen = [super::frame::SHELL, super::frame::HOOD, super::frame::BUMPER_F, super::frame::BUMPER_R, super::frame::ROOF];
+        let on = |n: &crate::vehicle::def::NodeDef| n.groups.iter().any(|g| seen.contains(&g.as_str()));
+        let (nodes, rest) = d.nodes.iter().enumerate().filter(|(_, n)| on(n)).map(|(i, n)| (i as u32, DVec3::new(-n.pos.x, n.pos.z, n.pos.y).as_vec3())).unzip();
+        Fit { nodes, rest }
+    }
+
+    pub fn pose(&self, s: &Sim) -> Pose {
+        let o = s.x.first().copied().unwrap_or(DVec3::ZERO);
+        let now: Vec<Vec3> = self.nodes.iter().map(|&i| s.x.get(i as usize).map_or(Vec3::ZERO, |x| (*x - o).as_vec3())).collect();
+        let (turn, from, to) = crate::vehicle::bend::rigid(&self.rest, &now);
+        let dent = self.rest.iter().zip(&now).map(|(r, x)| (turn * (*r - from) + to).distance_squared(*x)).fold(0.0, f32::max).sqrt();
+        let m = turn.as_dmat3();
+        Pose { m, p: o + to.as_dvec3() - m * from.as_dvec3(), dent }
+    }
+}
+
+/// A wheel's placement from its nodes: columns out, back, up (turning with it), and its middle.
+pub fn wheel(s: &Sim, w: &crate::vehicle::def::WheelDef) -> Option<(DMat3, DVec3)> {
+    let (a, b) = (*s.x.get(w.node1)?, *s.x.get(w.node2)?);
+    let out = (b - a).normalize_or_zero();
+    let c = (a + b) * 0.5;
+    let h = *s.x.get(*w.hub_nodes.first()?)? - c;
+    let y = (h - out * h.dot(out)).normalize_or_zero();
+    (out != DVec3::ZERO && y != DVec3::ZERO).then(|| (DMat3::from_cols(out, y, out.cross(y)), c))
+}
