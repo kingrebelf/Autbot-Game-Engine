@@ -457,13 +457,14 @@ fn crest_breakup(p: WPos, s: u32, mtn: f32, above: f32) -> f32 {
         let c = max(1.0 - 2.6 * abs(x), 0.0);
         v -= f * c * c * (1.0 - 0.25 * f32(o));
         // (the teeth stand between the 1024 m cuts, where that octave is furthest above them)
-        if (o == 1u) { let t = max(x, 0.0); v += f * 0.8 * t * t; x1 = f * x; }
+        if (o == 1u) { let t = max(x, 0.0); v += f * 0.8 * t * t; x1 += f * x; }
+        if (o == 2u) { x1 += 0.6 * f * x; }
     }
     let d = min(0.2 * mtn, CREST_DEPTH) * w * v;
     // (horns: see procgen.rs)
-    let e = max(above + d - 1100.0, 0.0);
+    let e = max(above + d - 800.0, 0.0);
     let t = e / (e + 500.0);
-    return d + CREST_HORN * w * t * t * (0.2 + smoothstep(-0.2, 0.5, x1));
+    return d + CREST_HORN * w * t * t * (smoothstep(-0.2, 0.5, x1) - 0.2);
 }
 // How much of the broken crests a body has (0: none): the relief and mountain_height knobs, in 256ths in bits 8..23 of
 // its flags; none under a slope cap or in the broad shape of the land. (d = k * crest_breakup(p, seed, mtn / k, (h - sea) / k))
@@ -1986,10 +1987,10 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
         let e2 = vnoise3(p, 3, 6u, seed ^ 0xb079u).x;
         let brk = 0.6 * e1 + 0.4 * e2;
         let m0 = min(q.cliff - 2.0, 1.0);
-        let m4 = clamp(m0 + 1.6 * m0 * (1.0 - m0) * brk, 0.0, 1.0) * 4.0;
+        let m4 = clamp(m0 + 1.2 * m0 * (1.0 - m0) * brk, 0.0, 1.0) * 4.0;
         let m = (floor(m4) + smoothstep(0.30, 0.70, m4 - floor(m4))) * 0.25;
         let open = smoothstep(4.0, 30.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
-        let n = fbm3(p, 1, 11u, 3u, seed ^ 0xb077u) + 0.035 * brk;
+        let n = fbm3(p, 1, 11u, 3u, seed ^ 0xb077u);
         o += m * open * (18.0 * smoothstep(-0.06, 0.04, n) + 80.0 * smoothstep(0.04, 0.07, n) + 60.0 * smoothstep(0.20, 0.23, n));
         // canyons (see field_extra in shape.rs)
         if (q.tcap >= 15.9) {

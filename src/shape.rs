@@ -508,12 +508,12 @@ impl Shape {
             let e2 = vnoise3(p, 3, 6, seed ^ 0xb079).x;
             let brk = 0.6 * e1 + 0.4 * e2;
             let m0 = (q.cliff - 2.0).min(1.0);
-            let m4 = (m0 + 1.6 * m0 * (1.0 - m0) * brk).clamp(0.0, 1.0) * 4.0;
+            let m4 = (m0 + 1.2 * m0 * (1.0 - m0) * brk).clamp(0.0, 1.0) * 4.0;
             let m = (m4.floor() + smoothstep(0.30, 0.70, m4 - m4.floor())) * 0.25;
             // buttes and mesas standing on the plains: where a 2 km noise is over a threshold the ground
             // steps up 80 m behind a cliff (a talus apron at its foot), and the largest carry a second tier
             let open = smoothstep(4.0, 30.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
-            let n = fbm3(p, 1, 11, 3, seed ^ 0xb077) + 0.035 * brk;
+            let n = fbm3(p, 1, 11, 3, seed ^ 0xb077);
             o += m * open * (18.0 * smoothstep(-0.06, 0.04, n) + 80.0 * smoothstep(0.04, 0.07, n) + 60.0 * smoothstep(0.20, 0.23, n));
             // canyons: trunk canyons run along the zero lines of an 8 km noise, side canyons along those of a 2 km
             // noise where a trunk is near, so they branch off it. Two cliffs with a bench between (a rim wall of
