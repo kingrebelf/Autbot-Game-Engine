@@ -235,8 +235,9 @@ impl Yards<'_, '_> {
             return;
         }
         let kind = if super::draw::young(p) { format!("{kind}_staked") } else { kind.to_string() };
-        let at = Vec3::new(p.x, self.y(p), p.y);
-        self.patch(p).1.push((kind, vec![at, at + Vec3::X * 0.75], (p.x * 8.0) as i64 as u64 ^ ((p.y * 8.0) as i64 as u64) << 20));
+        let rim = (0..8).map(|k| p + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * 0.75);
+        let posts = std::iter::once(p).chain(rim).map(|q| Vec3::new(q.x, self.y(q), q.y)).collect();
+        self.patch(p).1.push((kind, posts, (p.x * 8.0) as i64 as u64 ^ ((p.y * 8.0) as i64 as u64) << 20));
     }
 
     fn fence(&mut self, kind: &str, a: Vec2, b: Vec2, seed: u64) {

@@ -139,8 +139,9 @@ impl Leaves {
             }
             if s.broad {
                 // a broad leaf seen larger than its picture: the JPEG's blocks must not fray its outline
+                // (the stalk below it is hardly wider than the brush, and would go)
                 let src: Vec<f32> = l.shp.iter().map(|p| p[0]).collect();
-                for y in 2..n - 2 {
+                for y in 2..((1.0 - FOOT - s.stalk * LONG) * n as f32) as usize {
                     for x in 2..n - 2 {
                         let mut a = 0.0;
                         for dy in 0..5 {

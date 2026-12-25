@@ -1236,10 +1236,10 @@ fn hedge(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     var h = mid * 0.03 + big * 0.05;
     // (the single leaves, too small to tell apart, are still a grain)
     let grain = fbm_aa(uv * 23.0, 2u, 276u, 23.0, fw);
-    tone *= 1.0 + 0.9 * grain;
+    tone *= 1.0 + 0.9 * grain + 0.7 * fbm_aa(uv * 11.0, 1u, 278u, 11.0, fw);
     ao *= 1.0 - 0.5 * clamp(-grain * 2.0, 0.0, 1.0);
     h += grain * 0.008;
-    let near = 1.0 - smoothstep(0.008, 0.020, fw);
+    let near = 1.0 - smoothstep(0.009, 0.024, fw);
     if (near > 0.0) {
         let p = uv / 0.030;
         let c0 = floor(p);
@@ -1304,6 +1304,16 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     let fine = fbm_aa(uv * 14.0, 3u, 212u, 14.0, fw);
     var b = base * (0.85 + 0.2 * n) * (0.95 + 0.12 * fine);
     var h = n * 0.02 + fine * 0.004;
+    if ((layer & 8u) == 8u) {
+        // bark mulch: chips lying every way, dark between them
+        let q = uv + 0.02 * vec2f(sin(uv.y * 31.0), sin(uv.x * 27.0));
+        let c1 = vn(vec2f(q.x * 0.8 + q.y * 0.6, q.y * 0.8 - q.x * 0.6) * vec2f(26.0, 78.0), 215u);
+        let c2 = vn(vec2f(q.x * 0.4 - q.y * 0.9, q.y * 0.4 + q.x * 0.9) * vec2f(24.0, 71.0), 216u);
+        let top = max(c1, c2);
+        let show = 1.0 - smoothstep(0.006, 0.03, fw);
+        b = b * mix(1.0, mix(0.35, 1.45, smoothstep(-0.25, 0.6, top)), show) * (1.0 + 0.25 * n);
+        return mt(b, top * 0.012 * show + n * 0.02, 0.95);
+    }
     if ((layer & 1u) == 1u) {
         // gravel: small stones
         let s = smoothstep(0.35, 0.6, vn(uv * 35.0, 213u)) * (1.0 - smoothstep(0.004, 0.012, fw));
