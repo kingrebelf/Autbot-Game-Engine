@@ -31,6 +31,15 @@ fn rel_at(uv: vec2f, d: f32) -> vec3f {
     return p.xyz / p.w;
 }
 
+// Metres from the camera along `d` to the end of the roof it stands under (src/shelter.rs), 0 in the open.
+fn roof_ends(d: vec3f) -> f32 {
+    let p = vec3f(G.dry[0].w, G.dry[1].w, G.dry[2].w);
+    if (any(abs(p) > vec3f(1.0))) { return 0.0; }
+    let v = vec3f(dot(G.dry[0].xyz, d), dot(G.dry[1].xyz, d), dot(G.dry[2].xyz, d));
+    let t = (1.0 - p * sign(v)) / max(abs(v), vec3f(1e-6));
+    return min(t.x, min(t.y, t.z));
+}
+
 fn depth_at(px: vec2i) -> f32 {
     let dims = vec2i(textureDimensions(t_depth));
     return textureLoad(t_depth, clamp(px, vec2i(0), dims - 1), 0);
