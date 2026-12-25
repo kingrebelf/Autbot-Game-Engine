@@ -1663,6 +1663,47 @@ fn draw_stair(pt: &mut Painter, s: &Site, st: &super::floorplan::Stair, public: 
     }
 }
 
+/// Radiators under the windows where the wall is free, and what people put down on the sills.
+fn under_windows(pt: &Painter, s: &Site, l: &Level, r: &Room, seed: u64, small: &mut Vec<(FurnSpec, [f32; 3], f32)>) {
+    let (p, e) = (s.p, era_index(&pt.era));
+    let c = Vec2::new((r.rect[0] + r.rect[2]) * 0.5, (r.rect[1] + r.rect[3]) * 0.5);
+    let has = |k: &[&str]| k.iter().any(|k| r.kind.contains(k));
+    let bare = has(&["garage", "storage", "store", "stair", "lift", "plant", "cell", "vault", "machine", "workshop", "barn", "stable", "pool", "hangar"]);
+    let warm = !bare && (e == 5 || e == 4 && tier_index(&p.tier) >= 2);
+    let homely = has(&["living", "bed", "kitchen", "study", "dining", "parlour", "hall", "office", "sitting", "nursery", "library", "class", "lounge"]);
+    for (n, w) in l.windows.iter().filter(|w| w.room == r.id && w.sill > 0.35).enumerate() {
+        let along_x = w.axis == Axis::X;
+        let (lo, hi, mid) = if along_x { (r.rect[1], r.rect[3], c.y) } else { (r.rect[0], r.rect[2], c.x) };
+        let (face, inward) = if w.at < mid { (lo, 1.0) } else { (hi, -1.0) };
+        let facing = if along_x { Vec2::new(0.0, inward) } else { Vec2::new(inward, 0.0) };
+        let at = |out: f32| if along_x { Vec2::new(w.centre, face + inward * out) } else { Vec2::new(face + inward * out, w.centre) };
+        let yaw = r3c(facing.x.atan2(facing.y));
+        let mut add = |item: &str, size: [f32; 3], out: f32, foot: f32, n: usize| {
+            let q = at(out);
+            let spec = FurnSpec { item: item.into(), size, era: pt.era.clone(), tier: p.tier.clone(), seed: seed + 11 * (n as u64 % 5), ..Default::default() };
+            small.push((spec, [r3c(q.x - c.x), r3c(foot - s.wall_h * 0.5), r3c(q.y - c.y)], yaw));
+        };
+        // nothing may stand against that stretch of wall, on the floor or above it
+        let free = |half: f32, deep: f32| {
+            let (a, b) = (at(0.0), at(deep));
+            let g = if along_x { Vec2::new(half, 0.0) } else { Vec2::new(0.0, half) };
+            let (lo, hi) = (a.min(b) - g, a.max(b) + g);
+            !l.items.iter().any(|i| i.room == r.id && i.kind != "light" && i.height > 0.03 && overlap([lo.x, lo.y, hi.x, hi.y], i.rect)) && !l.doors.iter().any(|d| (d.a == r.id || d.b == r.id) && { let q = if d.axis == Axis::X { Vec2::new(d.centre, d.at) } else { Vec2::new(d.at, d.centre) }; q.distance(at(0.0)) < half + d.width * 0.5 + 0.15 })
+        };
+        let wide = ((w.width * 0.8).min(1.8) * 10.0).round() / 10.0;
+        if warm && w.sill >= 0.6 && w.width >= 0.7 && free(wide * 0.5 + 0.05, 0.2) {
+            let h = ((w.sill - 0.24).min(0.6) * 20.0).round() / 20.0;
+            add("radiator", [wide, h, if e == 4 { 0.16 } else { 0.1 }], if e == 4 { 0.1 } else { 0.07 }, if e == 4 { 0.0 } else { 0.12 }, 0);
+        }
+        if homely && e >= 2 && (hash_str(&r.id) >> (n % 16)) & 3 != 0 && w.width > 0.6 {
+            add("sill_things", [((w.width - 0.2) * 5.0).floor().max(1.0) / 5.0, 0.2, 0.1], 0.0, w.sill + 0.0045, n);
+        }
+    }
+}
+
+/// Pieces that stand in rows of their own kind: three makes of each, so that no two neighbours are twins.
+const OFTEN: [&str; 12] = ["workstation", "desk", "computer_desk", "classroom_desk", "gondola", "display_shelf", "bookshelf", "book_stack", "low_book_stack", "cafe_table", "steel_shelving", "armchair"];
+
 fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, lamps_left: &mut i32) {
     let p = s.p;
     let old = era_index(&pt.era) < 4;
@@ -1694,7 +1735,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, lamps_left: &mut i3
             let decor = it.kind == "decor" || mounted;
             // (what a terminal holds is bigger and varies by place, not by room)
             let transport = super::terminal::plans(&p.building);
-            let spec = FurnSpec { analog: era_index(&pt.era) == 5 && p.technology > 0.0 && p.technology < 7.9, item: it.item.clone(), size, era: pt.era.clone(), tier: p.tier.clone(), seed: seed + if decor { 11 * (n as u64 % 4) } else { 0 }, text: it.text.clone(), colors: it.colors.clone(), year: if transport { p.year } else { 0 } };
+            let spec = FurnSpec { analog: era_index(&pt.era) == 5 && p.technology > 0.0 && p.technology < 7.9, item: it.item.clone(), size, era: pt.era.clone(), tier: p.tier.clone(), seed: seed + if decor { 11 * (n as u64 % 4) } else if OFTEN.contains(&it.item.as_str()) { 11 * (n as u64 % 3) } else { 0 }, text: it.text.clone(), colors: it.colors.clone(), year: if transport { p.year } else { 0 } };
             let yaw = if facing == Vec2::ZERO { 0.0 } else { facing.x.atan2(facing.y) };
             let foot = if light && !on_wall { top - size[1] - 0.012 } else if light { it.mount_height } else if mounted { it.mount_height - size[1] * 0.5 } else { 0.0 };
             // hung things keep their back on the wall face
@@ -1738,6 +1779,9 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, lamps_left: &mut i3
                 let fsz = Vec3::from(fspec.size);
                 s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 5.0, false, json!({}));
             }
+        }
+        if !r.outdoor && !fire {
+            under_windows(pt, s, l, r, seed, &mut small);
         }
         if !small.is_empty() {
             let g = GroupSpec { size: dim.to_array().map(r3c), parts: small };
