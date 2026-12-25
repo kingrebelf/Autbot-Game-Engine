@@ -637,7 +637,7 @@ After TAA, a screen-space pass looks at the depth buffer around each pixel and c
 
 - **ambient occlusion:** how enclosed the point is by nearby geometry (creases between roots, the base of a
   trunk, the inside of a bush, the foot of a wall): the highest horizon to both sides of the point along two lines through
-  it, out to 1.5 m close by and 8 m far off, turned from pixel to pixel and frame to frame
+  it, out to 2.5 m close by and 10 m far off, turned from pixel to pixel and frame to frame
 - **bounce light:** light reflected from nearby lit surfaces, so a sunlit trunk tints the ground beside it
 
 The result is stored and used by the *next* frame's shading, reprojected to where each surface has moved. This

@@ -20,6 +20,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Woods seen from the air are heaps of boughs with dark clefts between them. Far crowns used to be smooth pads.
 - `census` also says where the nearest animal of each kind stands.
 
+### Crowds and traffic cost less
+- People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
+  more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
+  looked at a few people at a time, and the clothes of someone new are prepared before they come into view. The streets
+  are as busy as before.
+- What happens to a city four times a second (events, who notices them, pavements, who comes into view) no longer falls
+  into one frame, and street sound looks up the ground once instead of thousands of times a second.
+- A car that comes near takes half the time to make, and the memory for a crowd's bodies is set aside when people move in
+  instead of growing in the middle of a walk.
+- Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
+  another scene is loaded.
+
 ### Old streets closer to the real thing
 - Thatch is a thick, soft coat that rolls over at the eaves and carries a saddle of straw on the ridge; it is straw-coloured
   whatever the other roofs of the street are.
@@ -41,6 +53,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   instead of an even brown.
 - Foam on the waves breaks into a net with crisp edges.
 - Bays have no white scribbles of foam far from the shore, and the sea is greyer and less like glass. Rainbows need real rain.
+
+### Ground under things, grey skies, lamps
+- Cars, people and boxes stand in a dark line of shade where they meet the ground, also on a grey day.
+- An overcast sky is an even, softly lumpy sheet without torn dark holes, and lets less hard sunlight through. High thin
+  cloud is wispy instead of combed.
+- With ray tracing on, street lamps light the street at night (each stood in the shadow of its own housing).
+- Shallow water is green-grey instead of turquoise, and shore foam fades with distance.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
