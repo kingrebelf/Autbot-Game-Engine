@@ -608,6 +608,9 @@ fn presets_tool(_e: &mut Engine, _p: &Value) -> Result<Value, String> {
         "facial_hair": human::profile::FACIAL_HAIR,
         "garments": human::profile::GARMENTS,
         "patterns": human::profile::PATTERNS,
+        "fabrics": human::profile::FABRICS,
+        "periods": human::outfit::PERIODS.iter().map(|p| json!({"name": p.0, "year": p.1})).collect::<Vec<_>>(),
+        "regions": human::outfit::REGIONS,
         "skin_tones": human::profile::TONES.iter().map(|t| t.0).collect::<Vec<_>>(),
         "colors": human::profile::COLORS.iter().map(|c| c.0).collect::<Vec<_>>(),
         "details": human::profile::DETAILS,
@@ -619,7 +622,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{int, num, obj, string, Tool};
     vec![
         Tool::new("create_character", "character", "Make a rigged, animated person from a profile (Character Studio): body, face with eyes, teeth and 28 blend shapes (blinks, brows, smile, frown, jaw, 14 visemes), skin, hair, facial hair and clothes, on a UE-style humanoid skeleton. In the engine it has the whole library of about ninety human motions, fitted to its body, age and build (docs/CHARACTER_STUDIO.md, Animation); a copy written with out carries a core set of 26 for other programs. Written as a .glb (cached by the profile's hash in characters/cache/). Anything the profile leaves out is drawn from its seed. Use the result's model (character:<name>) with set_player_character, its path as a mesh, or pass spawn to place it. Profile fields: docs/CHARACTER_STUDIO.md and character_presets.")
-            .param(obj("profile", "The person: {name, seed, describe, sex, age, height, weight, muscle, posture, body: {sliders}, face: {sliders}, skin: {tone, melanin, redness, freckles, weathering}, eyes: {color}, hair: {style, color}, facial_hair, clothing: [{garment, color, pattern}], detail}. All optional."))
+            .param(obj("profile", "The person: {name, seed, describe, sex, age, height, weight, muscle, posture, body: {sliders}, face: {sliders}, skin: {tone, melanin, redness, freckles, weathering}, eyes: {color}, hair: {style, color}, facial_hair, clothing: [{garment, color, pattern, fabric}], year (what people of that time wear), region, detail}. All optional."))
             .param(string("preset", "Start from a preset (character_presets), e.g. ruth, marcus; profile fields go over it."))
             .param(int("seed", "Seed for everything the profile leaves out (same seed, same person).").min(0.0))
             .param(string("name", "Name (also the registry key for character:<name>)."))
@@ -630,7 +633,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .returns("{name, model, path, hash, cached, ms, profile, stats?, entity?}")
             .run(create),
         Tool::new("character_presets", "character", "The Character Studio presets (example people such as Ruth, 72, warm and weathered) with their profiles, and every choice a profile can make: body and face sliders, hair styles, facial hair, garments, patterns, skin tones, colours, detail levels and the blend shape names.")
-            .returns("{presets: [{name, description, profile}], sliders, hair_styles, facial_hair, garments, patterns, skin_tones, colors, details, blend_shapes}")
+            .returns("{presets: [{name, description, profile}], sliders, hair_styles, facial_hair, garments, patterns, fabrics, periods, regions, skin_tones, colors, details, blend_shapes}")
             .run(presets_tool),
         Tool::new("edit_character", "character", "Change a generated character: changes are merged into its profile (objects key by key) and it is made again. An id changes one entity. A name updates all linked copies (including unloaded ones) and the player if wearing it. Copies keep their position and animation.")
             .param(int("id", "A character entity (made with create_character spawn).").min(0.0))

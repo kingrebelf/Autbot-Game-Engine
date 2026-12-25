@@ -9,6 +9,7 @@
 //! - `eye|r,g,b` (iris colour)
 //! - `<garment>|<pattern>|r,g,b|r,g,b` (cloth colour, pattern colour)
 //! - `<lash>|soft` (finer lashes)
+//! - `cut_<garment>`, `cut_<garment>_n` (a garment's seams, pockets and creases, painted in code: fabric.rs)
 //! - `strands` (all hair, beards, brows and lashes: drawn in strands.rs, not packed; pbr.wgsl gives it its colour)
 //!
 //! Beside the pack lie the maps of the skin's zones and relief, made by tools/human/skin_maps.py: `skin_zones`,
@@ -229,6 +230,8 @@ impl Pack {
         match self.head.images.get(name).map(|i| i.5.as_slice()) {
             Some([r, g, b, ..]) => [*r, *g, *b],
             Some([l]) => [*l; 3],
+            _ if name == "cut_jeans" => [0.60; 3],
+            _ if name.starts_with("cut_") => [0.92; 3],
             _ => [1.0; 3],
         }
     }
@@ -300,6 +303,9 @@ pub fn texture(name: &str) -> Option<image::RgbaImage> {
     let args: Vec<&str> = parts.collect();
     if let Some(i) = SKIN_MAPS.iter().position(|m| *m == base) {
         return image::load_from_memory_with_format(SKIN_MAP_FILES[i], image::ImageFormat::Png).ok().map(|i| i.to_rgba8());
+    }
+    if base.starts_with("cut_") {
+        return super::fabric::picture(base);
     }
     if base.starts_with("skin_") && !base.ends_with("_n") {
         return skin(p, base, &args);

@@ -563,6 +563,13 @@ pub fn gltf_shading(mat: &gltf::Material) -> Shading {
         s.sheen = [l(base[0]), l(base[1]), l(base[2]), 0.0];
         s.layer[2] = 0.5;
     }
+    // what a person's garment is made of (charstudio/human/fabric.rs `Stuff::packed`, entity.wgsl `cloth_close`)
+    if s.shade & 15 == 0
+        && let Some(x) = mat.extras().as_ref().filter(|x| x.get().contains("stuff")).and_then(|x| serde_json::from_str::<serde_json::Value>(x.get()).ok())
+        && let Some(a) = x["stuff"].as_array().filter(|a| a.len() == 4)
+    {
+        s.ext = [0, 1, 2, 3].map(|i| a[i].as_f64().unwrap_or(0.0) as f32);
+    }
     s
 }
 

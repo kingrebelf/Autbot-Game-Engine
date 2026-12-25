@@ -515,7 +515,7 @@ impl Rim {
         (((q.x - c.x).atan2(q.z - c.z) / std::f32::consts::TAU + 0.5) * Rim::N as f32) as usize % Rim::N
     }
     fn new(c: Vec3, worn: &[Piece]) -> Rim {
-        let round = worn.iter().any(|x| x.name == "hat" && x.tex.starts_with("fedora"));
+        let round = worn.iter().any(|x| x.name == "hat_round" || x.name == "hat" && x.tex.starts_with("fedora"));
         let mut rim = [(f32::MIN, f32::MAX); Rim::N];
         for q in worn.iter().filter(|x| x.name.starts_with("hat")).flat_map(|x| &x.pos) {
             if !round && q.z > c.z + 0.02 {

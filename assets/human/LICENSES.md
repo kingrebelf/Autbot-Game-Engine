@@ -9,6 +9,9 @@
 | `people.bin`: worn things | Clothes, shoes, hats, hair, eyes, teeth, tongue, brows, lashes | MakeHuman system assets | CC0 1.0 (each `.mhclo` says so, and the packer refuses a file that does not) |
 | `skin_zones.png`, `skin_zones2.png`, `skin_pores.png`, `skin_lines.png`, `skin_ao.bin` | Zones of the skin (oil, lips, blood, beard, lids), its relief and its openness | Made by this project (`tools/human/skin_maps.py`) from the base mesh and noise | CC0 1.0 |
 
+The patterns, seams, creases, weaves and prints of clothes, and the hats of `hats.rs`, come from no file: they are made in
+code (`src/charstudio/human/fabric.rs`, `shaders/entity.wgsl`) and are ours.
+
 `clips.bin` is made by `tools/human/pack_clips.py` from the libraries' glTF clips: each bone's turn from the rest
 pose in the parent's frame, 6 bytes a key at 30 frames a second, the pelvis' place in leg lengths, loop flags, ground
 speed and the frames each foot is on the ground.

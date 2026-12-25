@@ -81,6 +81,7 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     o.ext = m.ext;
     o.layer = m.layer;
     o.sheen = m.sheen.rgb;
+    o.tint = m.base.rgb * tint;
     // base colour (the vertex colour already holds the texture sampled at the vertex: it stands in while the
     // texture streams in, and is the colour of painted car bodies)
     o.albedo = vcol;
@@ -88,7 +89,7 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
         let b = pbr_at(m.tex.x, uv, dux, duy);
         o.albedo = b.rgb * m.base.rgb * tint;
         o.alpha = b.a * m.base.a;
-        if (m.layer.w > 0.5) {
+        if ((m.tex2.w & 15u) == SHADE_HAIR && m.layer.w > 0.5) {
             o = strand_colour(o, b, uv, dux, duy, m);
         }
     }

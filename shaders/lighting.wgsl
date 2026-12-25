@@ -635,6 +635,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     }
     // (and no green ceilings from the light of the lawn outside)
     amb = mix(amb, dot(amb, vec3f(0.27, 0.62, 0.11)) * vec3f(1.02, 1.0, 0.95), 0.7 * g_indoors);
+    if ((s.shade & SHADE_SHEEN) != 0u) {
+        // Light that has come through leaves or off a lawn is greener than daylight. A camera's white balance and the
+        // eye take most of that out of cloth; left in, a grey cardigan under a tree is a green cardigan.
+        let green = max(amb.g - (amb.r + amb.b) * 0.5, 0.0) * 0.8;
+        amb += vec3f(0.62, -0.38, 0.62) * green;
+    }
     // a moonlit and starlit sky: at night the dome itself still glows faintly blue, so what the moon
     // does not reach is dim but readable instead of black (and the exposure no longer has to blow the
     // moonlit patches out to find something to show)
