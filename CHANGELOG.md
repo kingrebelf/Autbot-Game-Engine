@@ -200,6 +200,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Night streets are exposed brighter, lamps have no dark ring round them, and their posts no longer shine.
 - Over a city at night the clouds are lit from below in dull orange, lit windows are mirrored in rippled water, and the
   streets between the lamps are readable.
+- The road in the shade of tall buildings is a neutral grey, the sky round a low sun keeps its gold instead of burning out
+  white, and mirror images in puddles and lakes fade out softly where the screen ends or something near hides them.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
@@ -292,6 +294,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Setts, river cobbles, gravel tracks and dirt lanes have real stones, ruts and washed edges.
 - River cobbles are bedded in sand and worn flat where people walk, so a low sun no longer turns them into separate balls.
 - Old towns of the Middle East, Asia, Africa and the Americas have streets of beaten earth (`earth`) instead of cobbles.
+- Tyres polish two dark, smooth tracks a lane, with rougher asphalt and a line of oil between them. Sealed cracks stay dark
+  in the shade and no longer shine like a bright line under lamps.
 - Webs of cracks in old asphalt thin out to hairs at their edge instead of ending at once.
 - The edge of a square or a yard is a bank of earth and grass, no longer a row of paving stones stood on end.
 - Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.

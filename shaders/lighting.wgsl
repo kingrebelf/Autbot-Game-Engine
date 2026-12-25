@@ -962,7 +962,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // it: most of that blue goes, more where the light is a small share of the sky (between tall walls).
     let amb_l = dot(amb, vec3f(0.2126, 0.7152, 0.0722));
     let blue = clamp((amb.b - amb.r) / max(amb.b, 1e-4), 0.0, 1.0);
-    amb = mix(amb, amb_l * vec3f(0.955, 1.0, 1.085), 0.62 * smoothstep(0.05, 0.45, blue) * (1.0 - G.style.y));
+    amb = mix(amb, amb_l * vec3f(0.97, 1.0, 1.055), 0.78 * smoothstep(0.05, 0.45, blue) * (1.0 - G.style.y));
     // (and no green ceilings from the light of the lawn outside)
     amb = mix(amb, dot(amb, vec3f(0.27, 0.62, 0.11)) * vec3f(1.02, 1.0, 0.95), 0.7 * g_indoors);
     if ((s.shade & SHADE_SHEEN) != 0u) {
@@ -1266,9 +1266,17 @@ fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
         // behind what was on screen there: a hit if the surface is not far in front of the ray
         if (d > 0.5 && d < my) {
             if (my - d > (t - t_prev) * 2.5 + my * 0.05) { return vec4f(0.0); }
-            let edge = min(1.0 - abs(ndc.x), 1.0 - abs(ndc.y));
             let c = textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb;
-            return vec4f(c, smoothstep(0.0, 0.12, edge));
+            // The mirror image fades out where it ends, instead of stopping at a straight line: towards the sides of the
+            // screen, and beside something near that hides what comes next (looked for to both sides of the hit).
+            var open_side = 1.0;
+            for (var j = 0; j < 4; j++) {
+                let o = (f32(j) + 0.5 + 0.5 * noise) * 0.018;
+                let a = textureLoad(fb_depth, clamp(vec2i((uv + vec2f(o, 0.0)) * dims), vec2i(0), vec2i(dims) - 1), 0).x;
+                let b = textureLoad(fb_depth, clamp(vec2i((uv - vec2f(o, 0.0)) * dims), vec2i(0), vec2i(dims) - 1), 0).x;
+                if (min(select(1e9, a, a > 0.5), select(1e9, b, b > 0.5)) < my * 0.6) { open_side = f32(j) * 0.25; break; }
+            }
+            return vec4f(c, smoothstep(0.0, 0.35, 1.0 - abs(ndc.x)) * smoothstep(0.0, 0.12, 1.0 - abs(ndc.y)) * smoothstep(0.0, 1.0, open_side));
         }
         t_prev = t;
         t *= 1.45;
