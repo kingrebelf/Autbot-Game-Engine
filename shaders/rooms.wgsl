@@ -190,7 +190,7 @@ fn wall_paint(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32) -> Mt {
     // hands and shoulders polish a wall, shoes and brooms mark its foot
     if (y > -0.05 && y < 2.2) {
         let sm = smudge(uv, 337u, px);
-        rough += (select(-0.05, 0.09, glossy)) * sm;
+        rough += (select(-0.05, 0.05, glossy)) * sm;
         b *= 1.0 - 0.012 * sm;
         let low = 1.0 - smoothstep(0.12, 0.55, y);
         if (low > 0.0) {
@@ -520,11 +520,16 @@ fn floor_sheet(uv: vec2f, base: vec3f, px: vec2f, lino: bool) -> Mt {
         let m2 = rn(uv + w * 0.02, vec2f(38.0, 120.0), 424u, px);
         b *= 1.0 + 0.055 * m1 + 0.075 * m2;
     } else {
-        let c1 = chip(uv, 0.0085, 425u, fw);
-        let c2 = chip(uv + 0.21, 0.0048, 426u, fw);
-        let far = smoothstep(0.35, 0.9, fw / 0.0085);
-        b = mix(b, base * mix(0.70, 1.28, step(0.45, c1.y)), c1.x * (1.0 - far) * 0.65);
-        b = mix(b, base * mix(0.62, 1.22, c2.y), c2.x * (1.0 - smoothstep(0.35, 0.9, fw / 0.0048)) * 0.5);
+        let k1 = 1.0 - smoothstep(0.35, 0.9, fw / 0.0085);
+        let k2 = 1.0 - smoothstep(0.35, 0.9, fw / 0.0048);
+        if (k1 > 0.0) {
+            let c1 = chip(uv, 0.0085, 425u, fw);
+            b = mix(b, base * mix(0.70, 1.28, step(0.45, c1.y)), c1.x * k1 * 0.65);
+        }
+        if (k2 > 0.0) {
+            let c2 = chip(uv + 0.21, 0.0048, 426u, fw);
+            b = mix(b, base * mix(0.62, 1.22, c2.y), c2.x * k2 * 0.5);
+        }
     }
     let seam = rj((0.5 - abs(fract(uv.x / 2.0 + 0.25) - 0.5)) * 2.0, 0.0035, px.x);
     b *= mix(0.80, 1.0, seam);
