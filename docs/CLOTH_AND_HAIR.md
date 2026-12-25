@@ -1,8 +1,8 @@
 # Cloth and hair
 
 Characters' clothes and long hair move: a skirt swings round the legs as its wearer walks, coat tails lag behind a
-turn, hems and cuffs settle, long hair hangs, sways and blows in the wind. Hair is made of **hair cards** (sheets
-of cut-out strands). This works for every
+turn, hems and cuffs settle, long hair hangs, sways and blows in the wind. Hair is made of thousands
+of narrow **ribbons of strands**, grown in code. This works for every
 [Character Studio](CHARACTER_STUDIO.md) person and for any glTF character that names its cloth parts.
 
 ![A coat and a skirt swinging mid-walk, long hair in the wind](images/cloth_walk.jpg)
@@ -18,30 +18,42 @@ set_cloth {id: 1, garment: "coat", enabled: false}   # the coat back to plain sk
 set_settings {cloth: false}              # every character back to plain skinning
 ```
 
-## Hair cards
+## Hair
 
 Hair styles (`hair.style` in a profile): `bald`, `buzz`, `short`, `fade`, `bob`, `long`, `curly`, `afro`, `ponytail`,
-`bun`. Buzz is layers of short hairs on the scalp; every other style is a set of strand sheets.
+`bun`. Nothing of it is a modelled sheet: every head of hair is grown for its person (`src/charstudio/human/groom.rs`),
+beards, brows and lashes too (`bristles.rs`).
 
 ![Hair styles: short, fade, bob, long, curly, afro, ponytail and bun](images/hair_styles.jpg)
 
-How a style is put on (`src/charstudio/human/wear.rs`; the sheets are MakeHuman's CC0 hair, packed by
-`tools/human/pack_human.py`):
-
-- **Fit.** The sheets are bound to the head's surface, so they follow every skull. Vertices that would sink into the
-  skull are lifted off it. Hair below the chin lies on what is worn (a collar, a coat's shoulders), not in it.
-- **Hats.** Under a hat the hair is pressed below it, and ends at the brim.
-- **Colour.** The strand picture is tinted by the material, so one picture serves every colour. Light colours keep their
-  hue.
+- **Growing.** Roots are spread evenly over the scalp inside a hairline that knows temples, nape and ears. Each ribbon
+  (6 to 14 mm wide, 3 to 18 rows of vertices) is combed step by step along the style's flow: from a parting, round the
+  crown's whorl, back to a tie. Then its weight takes over. It stays outside the skull, the ears, the neck, a collar, and
+  inside a hat. Ribbons of one lock draw together towards their tips and wave or curl together.
+- **Layers.** A thin cap over the scalp, so that no skin shines through; full locks; thinner ones; a few stray hairs.
+- **One's own.** The seed sets the length, the side of the parting, how wavy the hair is, how full, the way a short cut
+  is combed, a fringe. With age men's hairlines recede at the temples and thin on the crown. The styles `short`,
+  `curly` and `fade` on tightly coiled hair are short coils.
+- **The picture** (`strands.rs`) is one atlas of 2048 x 1024 texels, drawn in code and shared by everybody. It holds no
+  colour: how light each strand is, a number of its own, and the cut-out. Whole numbers added to a ribbon's uv say how
+  light the ribbon is and how much of it is grey, and `strand_colour` in `pbr.wgsl` makes the colour: a lighter strand
+  has less pigment (brighter and less red), roots are darker, and grey hair is dark hair with white strands among it.
 - **Occlusion.** Each vertex carries how much light the hair around it lets in (the `_OCCLUSION` attribute): less near
   the skull. The engine's glTF loader reads `_OCCLUSION` on any model as the vertices' ambient occlusion. The hair
   shading eases it by the hair's brightness: light hair scatters light into the strands beneath, dark hair does not, so
   black hair stays black.
-- **Shading.** The materials (`hair_cards`, `beard`, `eyebrow`, `eyelash`) are `alphaMode: MASK`, which the renderer
-  dithers round its cut-off so TAA softens it, and get its hair shading (Kajiya-Kay with Marschner's shifted
-  highlights, [RENDERING.md](RENDERING.md#skin-hair-and-layered-materials)).
-- **Facial hair** (beard, moustache, goatee, stubble) is layers of cut-out hairs grown on the skin, each layer further out
-  and lower. They are in the face mesh and follow the jaw and the visemes.
+- **Shading.** The materials (`hair_strands`, `beard`, `eyebrow`, `eyelash`) are `alphaMode: BLEND` with
+  `extras.strands`: cut out by a dither of their alpha, which TAA averages into soft strands, and lit as hair (Kajiya-Kay
+  with Marschner's shifted highlights, each strand's a little off its neighbour's,
+  [RENDERING.md](RENDERING.md#skin-hair-and-layered-materials)). Ribbons are lit by the outline of the whole head of
+  hair more than by their own faces.
+- **Beards** follow the way hair grows on a face, short on the cheeks and long at the chin. Stubble is single hairs.
+  Brows are a hundred ribbons of a few hairs, upright by the nose and lying along the tail. All of these are in the
+  face mesh and follow the jaw, the lids and the visemes.
+- **Detail.** `crowd` people have a fifth of the ribbons, twice as wide; `hero` people twice as many, narrower.
+
+`tools/hair_lab` builds the generator on its own with a small software renderer, to see a change of a style in seconds
+instead of after an engine build.
 
 Short styles are skinned to the head. Long hair and the bob carry pin weights for the simulation: 1 above the chin,
 falling to 0 over 16 cm; a ponytail is free below its tie.
@@ -161,6 +173,8 @@ Proxies: hair 600 to 800 particles for long hair, a coat about 800, a skirt abou
 - Teleports reset (every particle on its target, at rest); walking does not.
 - Long hair is pinned at the scalp and free at the tips.
 - Hair pictures are cut out (clear and solid texels) and take the asked colour.
+- Hair grows on the scalp only, lies outside the head and off the eyes, keeps to a budget at each detail, and the same
+  seed gives the same hair.
 - Long hair and a skirt on a generated person in a strong wind while it turns: finite, moving, and no free particle
   inside a capsule.
 - The .glb carries the pins: the engine reads the hair and skirt parts and their pins from the file, and a part named
@@ -168,13 +182,13 @@ Proxies: hair 600 to 800 particles for long hair, a coat about 800, a skirt abou
 
 ## Limits
 
-- **Ray-traced and raster shadows treat cards as solid**: the entity shadow pass and the ray-traced BLAS take whole
+- **Ray-traced and raster shadows treat ribbons as solid**: the entity shadow pass and the ray-traced BLAS take whole
   triangles (as for other entity meshes), so hair casts the shadow of its volume, not of its strands. A non-opaque
   any-hit path for entity cards (like the plants' leaf cards) is not done.
 - No self-collision and no collision between layers (a coat over a skirt is kept apart only by both staying near
   the body). Cloth does not collide with the world (walls, other characters) apart from the floor and a seat.
 - The proxy is coarse (5 cm): folds smaller than that come only from the skinned shell.
-- Cards are drawn opaque with a dithered cut-out; without TAA they look grainy.
+- Ribbons are drawn opaque with a dithered cut-out; without TAA they look grainy.
 - Dark hair keeps its colour in daylight now (occlusion per card vertex), but the occlusion is a per-vertex estimate,
   not traced: hair under a hat brim or against a collar is not darkened by them.
 - A coat over a skirt: both are simulated but not against each other, so the skirt can show through the coat's

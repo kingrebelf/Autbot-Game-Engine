@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Hair that grows
+- People's hair is grown for each of them, lock by lock, instead of put on as a few sheets: natural hairlines, partings and crowns,
+  loose hairs, soft edges against the face, and tips that thin out. All ten styles look different on every person.
+- Hair has the colours hair has: copper instead of orange, darker roots, and grey as white strands among dark ones. Men's
+  hairlines recede with age.
+- Beards and stubble look grown, brows are single hairs that follow the brow bone, and lashes are finer.
+
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
   crystals, twisted, round and tapering towers, braced and stacked ones, slabs, balconied flats, pencil towers and more,

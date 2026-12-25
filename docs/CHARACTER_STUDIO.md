@@ -99,8 +99,8 @@ Every field is optional. `{}` is refused, so give at least a seed, a preset or o
 | `skin.freckles`, `skin.weathering`, `skin.roughness` | 0 to 1 | Weathering makes the skin look older than the person is (up to about twenty years) or younger. |
 | `ancestry` | european, african, asian, or shares such as `{"asian": 0.5, "african": 0.5}` | Whose faces the person takes after. Left out, it is drawn from the seed and the skin tone. |
 | `eyes.color` | a colour name or `[r, g, b]` | Iris colour; the pupil, limbal ring and fibres are added. |
-| `hair` | `{style, color}` or a style name | Styles: bald, buzz, short, fade, bob, long, curly, afro, ponytail, bun. "bald" is a shaved head. All but bald and buzz are cut-out strands ([CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md)). |
-| `facial_hair` | none, stubble, moustache, goatee, beard, or `{style, color}` | Layers of cut-out hairs grown on the skin; they move with the mouth. |
+| `hair` | `{style, color}` or a style name | Styles: bald, buzz, short, fade, bob, long, curly, afro, ponytail, bun. "bald" is a shaved head. All are grown as ribbons of strands ([CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md)). |
+| `facial_hair` | none, stubble, moustache, goatee, beard, or `{style, color}` | Hairs grown on the skin; they move with the mouth. |
 | `clothing` | list of `{garment, color, pattern, pattern_color}` | Garments: tshirt, shirt, jacket, coat, suit, vest, trousers, jeans, shorts, leggings, overalls, skirt, dress, shoes, boots, hat, cap, hardhat, police_cap. Patterns: plain, stripes, check, denim, knit. One garment per slot (a dress takes the legs too; a coat and a jacket are both outerwear). A top and something for the legs are always filled in when the list leaves them out: nobody goes unclothed, whatever their age. Skirts, dresses, coats and hems are simulated near the camera. |
 | `detail` | crowd, standard, hero | Mesh density. See the numbers below. |
 
@@ -131,7 +131,7 @@ must be from 2 to 100 (got 300)`, `clothing: jeans and dress cover the same part
 | Skin | One of eighteen photographed skins (young, middle-aged, old; three ancestries; two sexes) with the studio's light and shadow taken out, tinted to the tone that melanin and blood give, with lips, cheeks and nose a little redder. A normal map of the same person's pores and wrinkles. The material is named `skin`, so the renderer's subsurface scattering (`skin_sss`) applies. |
 | Eyes | Eyeball with a photographed iris tinted to the eye colour, behind a transparent cornea (material `cornea`). They follow `eye_l` and `eye_r`. Lashes and brows are cut-out strips on the skin and follow the lids and the forehead. |
 | Mouth | Upper and lower teeth with gums, and a tongue that lies on the floor of the mouth. The lower teeth and the tongue follow `jaw_open` and the visemes. |
-| Hair | Ten styles of cut-out strand sheets, tinted to the colour, held clear of the skull and of collars, and pressed under a hat. Long hair, bobs and ponytails are simulated. Beards, moustaches, goatees, stubble and buzz cuts are layers of short hairs grown on the skin. See [CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md). |
+| Hair | Ten styles, grown for each person as hundreds of narrow ribbons of strands inside a natural hairline, held clear of the skull and of collars, and pressed under a hat. Long hair, bobs and ponytails are simulated. Beards, brows, lashes and stubble are single hairs, a few to a ribbon. See [CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md). |
 | Skeleton | 59 bones in Unreal and Quaternius naming: root, pelvis, spine_01..03, neck_01, head, clavicle, upperarm, upperarm_twist_01, lowerarm, lowerarm_twist_01, hand, finger chains (thumb, index, middle, ring, pinky, three each), thigh, calf, foot and ball on each side, plus eye_l and eye_r. |
 | Weights | MakeHuman's weights for a game skeleton, at most four influences per vertex. The twist bones take part of the forearm's and the upper arm's roll. Each one has `extras.twist {driver, axis, fraction}` in the file, which the engine applies to any model with such extras. So a turned wrist twists along the forearm instead of pinching at the wrist. Clothes and hair take the weights of the skin they are bound to. |
 | Blend shapes | 28: `blink_l`, `blink_r`, `blink`, `eyes_wide`, `eyes_narrow`, `brow_up`, `brow_down`, `brow_inner_up`, `smile`, `smile_left`, `frown`, `cheek_raise`, `sneer`, `jaw_open` and the cinematics visemes `PP FF TH DD kk CH SS nn RR aa E ih oh ou`. Teeth, tongue, lashes, brows and beards move with the skin. Other names work as aliases: `mbp`, `fv`, `th`, `ee`, `oo`, `brow_raise` and the like. The shapes are combinations of MakeHuman's expression units, with normal deltas. |
@@ -224,7 +224,7 @@ used. Sources and licences: `assets/human/LICENSES.md`.
 - **Eighteen skins.** Two people of the same age band, sex and ancestry share pores, moles and wrinkles; shape, tone,
   freckles, eyes, hair and beard differ.
 - **Wrinkles** do not fold with expressions; they come with the skin's age.
-- **Hair** is sheets of strands, not strands. Very close up the sheets can be told apart.
+- **Hair** is ribbons of a few dozen strands, not strands. At crowd detail single ribbons can be told apart close up.
 - **Cloth and hair** are simulated on a coarse proxy (XPBD with body capsules, [CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md)).
 - **Skin detail** (dirt, sweat, blood, injury) uses the skin's UVs, so marks can break at their seams.
 - **Children** share the adults' garments, fitted down. There are no children's clothes as such.
