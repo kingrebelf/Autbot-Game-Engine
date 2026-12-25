@@ -2633,8 +2633,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // (soil and worn ground hold it best; in turf it is a sheen between the blades)
             let soil = clamp(soil_w + bare_w, 0.0, 1.0);
             puddle_w = smoothstep(t, t + 0.05, low) * flat * ground_ok * mix(0.55, 1.0, soil) * level
-                // (turf drinks what falls on it: a lawn has wet feet, not a flood; only its worn hollows stand in water)
-                * (1.0 - 0.92 * tended.y * (1.0 - soil));
+                // (a lawn drinks what falls on it: it has wet feet, not a flood)
+                * (1.0 - 0.97 * tended.y);
         }
     }
     if (puddle_w > 0.0) {
@@ -2646,7 +2646,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (standing water near the camera mirrors the scene: lit)
     g_puddle = pool_w;
     // (and a wet film lies on bare soil, mud and rock, hardly on turf: lit, ray-traced reflections)
-    g_film = mix(0.1, 0.8, clamp(soil_w + bare_w + rock_w + peb_w, 0.0, 1.0)) * (1.0 - 0.6 * sand_w);
+    g_film = mix(0.1, 0.8, clamp(soil_w + bare_w + rock_w + peb_w, 0.0, 1.0)) * (1.0 - 0.6 * sand_w) * (1.0 - 0.88 * tended.y);
     // The volcanoes (g_volc, see volcano_cone): the upper cone bare grey ash, black basalt where the lava field and its
     // tongues lie (the climate's lava, raised there), fraying out about two thirds of the way down; the snow slides
     // off its dark rock and melts on warm ground: only a cap at the summit (none in an active crater) and streaks in
