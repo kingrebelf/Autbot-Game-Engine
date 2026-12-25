@@ -1620,7 +1620,7 @@ impl Fleet {
             c.st.cost_ms = t.elapsed().as_secs_f64() * 1000.0;
         };
         if rest.len() >= 16 {
-            crate::together::chunks_mut(&mut rest, 4, |_, l| l.iter_mut().for_each(one));
+            crate::engine::frame_pool().install(|| rest.par_iter_mut().with_min_len(4).for_each(one));
         } else {
             rest.iter_mut().for_each(one);
         }
