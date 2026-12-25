@@ -67,6 +67,8 @@ There are no plant models. At start-up the engine builds everything from its rul
 - Close by, the leaf pictures hold the distance to the leaf's rim, which gives a sharp outline at any size. Once a pixel
   is wider than a few of their texels, the smaller pictures hold the share that leaves cover instead (`COVER_MIP`), and
   that share of the pixels is drawn. So a spray stays a lace of single leaves and never closes up into a plate.
+- On an impostor the boughs are drawn again as cells in the space of the crown (`imp_boughs` in `shaders/veg.wgsl`): each a
+  dome with a dark cleft round it, fading out as it shrinks to a pixel. The baked pictures alone run together into a pad.
 - Further off every leaf-sized piece of a spray still has a lean and a tone of its own, sprays seen edge-on are left out,
   and the greens drift over a crown from yellowish to bluish.
 

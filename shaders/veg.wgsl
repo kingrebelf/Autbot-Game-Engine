@@ -1462,6 +1462,19 @@ fn beast_material(i: VOut, m: ptr<function, VegMaterial>) {
     let mid = 1.0 - smoothstep(18.0, 60.0, dist);
     (*m).albedo *= 1.0 + fine * 0.22 * g1.x + mid * mix(0.10, 0.34, clump) * g2.x;
     (*m).normal = normalize((*m).normal + mid * mix(0.05, 0.22, clump) * vec3f(g2.z, g2.y, g2.z) + fine * 0.10 * vec3f(g1.y, g1.y, g1.z));
+    // Long hair (a bison's cape, a mane, a musk-ox's skirt) hangs in locks a finger wide: pale worn ends over dark roots,
+    // felted together in places
+    if (clump > 0.0) {
+        let own_l = f32(i.seed % 61u);
+        let wave = vnoise_d(vec2f(q.y * 9.0, (q.z + q.x) * 6.0 + own_l), 38u);
+        let l1 = vnoise_d(vec2f((q.z + 0.8 * q.x) * 30.0 + 1.6 * wave.x + own_l, q.y * 7.5), 39u);
+        let l2 = vnoise_d(vec2f((q.z + 0.8 * q.x) * 71.0 + 2.2 * wave.x, q.y * 15.0 - own_l), 40u);
+        let far_l = clump * (1.0 - smoothstep(25.0, 70.0, dist));
+        let lock = smoothstep(-0.55, 0.60, l1.x * 0.7 + l2.x * 0.45 + wave.x * 0.25);
+        (*m).albedo *= mix(vec3f(1.0), mix(vec3f(0.34, 0.31, 0.29), vec3f(1.25, 1.14, 1.02), lock), far_l);
+        (*m).ao *= mix(1.0, mix(0.62, 1.0, lock), far_l);
+        (*m).normal = normalize((*m).normal - far_l * vec3f(0.30 * l1.y + 0.16 * l2.y, 0.14 * l1.z, 0.36 * l1.y + 0.20 * l2.y));
+    }
     // No coat is one paint: it is worn and bleached in patches a hand across, dusty where the animal lies and wades,
     // and the muscles and ribs under a short coat catch the light
     let own = f32(i.seed % 83u);
@@ -2296,6 +2309,11 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             m.albedo *= 1.0 + (lv.y - 0.5) * 0.7 * leafy;
             m.normal = normalize(m.normal + (right * lv.x + up * (lv.y - 0.5)) * 0.9 * leafy);
         }
+        let bo = imp_boughs(i, m.depth, m.normal, length(dpdx(i.rel)));
+        // (a conifer's narrow spire has whorls, not domes: only a little of it)
+        let bw = bo.w * smoothstep(0.05, 0.4, b.z) * mix(0.35, 1.0, smoothstep(2.4, 4.2, imp_half(i.imp_r.x)));
+        m.normal = normalize(mix(m.normal, bo.xyz, 0.55 * bw));
+        m.albedo *= 1.0 + bw * (g_bough - 1.0);
         if (i.sea.x + i.sea.z + i.sea.w > 0.0) {
             // the leaves of the baked crown (the wood has no translucency) take the season's colour; where they
             // have fallen the texel stands for the twigs behind them
@@ -2580,6 +2598,37 @@ fn imp_leaves(i: VOut, duv1: vec2f, duv2: vec2f) -> vec3f {
     let c = floor(q + 0.42 * sin(q.yx * 2.3 + vec2f(0.0, 1.7)));
     let k = u32(i32(c.x) * 7919 + i32(c.y) * 104729) + i.seed * 13u + u32(i.imp.x) * 977u;
     return vec3f(rand_u(k) - 0.5, rand_u(k + 51787u), on);
+}
+
+// The boughs of a crown seen from afar. The baked pictures of a tree run together as they shrink and two of them are
+// mixed, which left the smooth pad of a crown. A real one is a heap of boughs, each a dome of its own with a dark cleft
+// round it: cells in the space of the crown (so the card seen from the side and the one from above agree), laid on the
+// baked surface. xyz: the normal of the bough, w: how much of it is there, less as a bough shrinks to a pixel. The tone
+// goes out in g_bough.
+var<private> g_bough: f32 = 1.0;
+fn imp_boughs(i: VOut, depth: vec3f, n: vec3f, pix: f32) -> vec4f {
+    g_bough = 1.0;
+    let size = clamp(imp_half(i.imp_r.x) * 0.46, 0.7, 2.6);
+    let on = 1.0 - smoothstep(0.22, 0.60, pix / size);
+    if (on <= 0.0) { return vec4f(n, 0.0); }
+    let p = (i.rel + depth + G.cam_pos.xyz) / size;
+    let c = vec3i(floor(p));
+    let f = p - floor(p);
+    let base = vec3i(select(vec3f(0.0), vec3f(-1.0), f < vec3f(0.5)));
+    var d1 = 9.0;
+    var d2 = 9.0;
+    var at = n;
+    var id = 0u;
+    for (var q = 0; q < 8; q++) {
+        let off = base + vec3i(q & 1, (q >> 1) & 1, (q >> 2) & 1);
+        let h = hash3(c + off, 71u);
+        let v = f - vec3f(off) - (vec3f(f32(h & 0x3ffu), f32((h >> 10u) & 0x3ffu), f32((h >> 20u) & 0x3ffu)) * (0.7 / 1023.0) + 0.15);
+        let d = dot(v, v);
+        if (d < d1) { d2 = d1; d1 = d; at = v; id = h; } else if (d < d2) { d2 = d; }
+    }
+    let cleft = smoothstep(0.0, 0.34, sqrt(d2) - sqrt(d1));
+    g_bough = mix(0.50, 1.16, cleft) * (0.88 + 0.24 * f32(id >> 24u) / 255.0) * mix(0.86, 1.10, smoothstep(-0.4, 0.5, at.y));
+    return vec4f(normalize(at + n * 0.35), on);
 }
 
 // Coverage of a fragment (1 or 0). The one place that decides which pixels
