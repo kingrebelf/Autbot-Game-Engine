@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Glass that is glass
+- Balconies with glass fronts are see-through under a steel handrail; they used to be solid teal panels.
+- Windows of flats, offices and towers differ more: blinds at many heights (whole stretches of an office floor alike),
+  nets one sees through, a few flats' windows tilted open. Rooms by day are lit in neutral light, not blue.
+
 ### Walls from photographs
 - Brick walls are laid from photographs of 64 real bricks: clean ones in new walls, reclaimed and hand-made ones in old
   walls. Rubble walls are photographed walls of field stones, castle slabs or thin ledges, one kind per house.

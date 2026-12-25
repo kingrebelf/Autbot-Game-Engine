@@ -2372,7 +2372,7 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
     }
     // daylight from the window, falling off into the room; after dark some rooms have the lamps on
     let day = clamp(G.sun_dir.w * max(G.sun_dir.y + 0.1, 0.0) * 3.0, 0.0, 1.0);
-    let sky = sky_ambient(n);
+    let sky = indoors(sky_ambient(n));
     let amb = sky * 0.34 * (1.0 - smoothstep(0.0, rdp, p.z) * 0.75);
     var inner = c * amb * lightk;
     // sunshine through the window: a bright patch on the floor and the walls that moves with the hour, and its bounce
@@ -2511,10 +2511,11 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
         var fold = 1.0;
         var net = false;
         let wave = sin(cx * ww * 52.0 + 2.5 * sin(cx * ww * 9.0 + r1 * 20.0));
-        if (r2 > 0.62) {
-            // a net over the whole window
-            cover = 0.74;
-            fold = 1.12 + 0.10 * wave * fine;
+        if (r2 > 0.72) {
+            // a net over the whole window: denser in its folds, and the room shows through it
+            let sway = sin(cx * ww * 17.0 + 1.7 * sin(cx * ww * 6.0 + r0 * 20.0));
+            cover = 0.50 + 0.16 * sway + 0.06 * wave * fine;
+            fold = 1.0 + 0.10 * sway + 0.08 * wave * fine;
             net = true;
         } else if (r2 > 0.44) {
             // a roller blind, let down to where someone left it, its bar at the foot
@@ -2534,7 +2535,7 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
         }
         var cloths = array<vec3f, 5>(vec3f(0.62, 0.59, 0.52), vec3f(0.54, 0.51, 0.45), vec3f(0.36, 0.20, 0.17), vec3f(0.27, 0.31, 0.35), vec3f(0.46, 0.41, 0.28));
         let cloth = select(cloths[(rid >> 27u) % 5u], vec3f(0.66, 0.65, 0.61), net) * fold;
-        inner = mix(inner, cloth * (sky * 0.80 + sunny * max(facing, 0.0) + lamp * 0.45), cover);
+        inner = mix(inner, cloth * (sky * 0.80 + sunny * max(facing, 0.0) + lamp * 0.45) * (0.72 + 0.28 * cy), cover);
     }
     return inner * select(i.color, i.color.rgg, shop) * (1.0 - F); // (blue 0 marks a shop)
 }
@@ -2576,7 +2577,12 @@ fn level_along(rel: vec3f, n: vec3f, T_in: vec3f) -> vec3f {
 }
 
 // The room behind a window: `o` where the ray enters (metres: across, over the floor), `d` its way (across, up, in).
-fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, amb: vec3f, fw: f32, night: f32) -> vec3f {
+// Daylight as it is in a room: it has come off walls, floors and the street and lost most of the sky's blue.
+fn indoors(sky: vec3f) -> vec3f {
+    return mix(vec3f(lum(sky)) * vec3f(1.05, 1.0, 0.92), sky, 0.35);
+}
+
+fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, amb: vec3f, sun: vec3f, fw: f32, night: f32) -> vec3f {
     let d = vec3f(d_in.xy, max(d_in.z, 0.02));
     let deep = select(9.0, 5.5, homes);
     let r = hash2(i32(cell.x), i32(cell.y), 271u);
@@ -2615,13 +2621,17 @@ fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, a
     }
     var o_c = c * (amb * (1.0 - 0.85 * smoothstep(0.0, 0.7, into)) + lamp * (0.55 + 0.45 * smoothstep(ceil_h, 0.0, p.y)) * 0.55) + lamp * glow;
     // blinds let down to some height, or curtains at the sides
-    let drop = select(0.0, h * (0.12 + 0.7 * r0), r2 > select(0.62, 0.8, homes));
+    // (offices: a whole stretch often has them at one height, some hang half down on their own)
+    let zone_ = hashf(i32(zone.x), i32(zone.y), 279u);
+    let level = select(r0 * r0, mix(zone_, r0, step(0.6, r1)), !homes);
+    let drop = select(0.0, h * (0.10 + 0.8 * level), r2 > select(select(0.75, 0.25, zone_ > 0.55), 0.5, homes));
     var cover = part_in(o.y, h - drop, h, max(fw, 0.01));
     if (homes && r1 > 0.45) {
         cover = max(cover, 1.0 - part_in(o.x, w * (0.1 + 0.16 * r0), w * (0.92 - 0.14 * r2), max(fw, 0.01)));
     }
     let cloth = select(vec3f(0.72, 0.71, 0.68), mix(vec3f(0.8, 0.77, 0.7), vec3f(0.42, 0.4, 0.44), step(0.7, r0)), homes) * (0.93 + 0.07 * part_every(select(o.y, o.x, homes), 0.0, 0.03, 0.06, fw));
-    return mix(o_c, cloth * (amb * 1.1 + lamp * 0.35), cover);
+    // (cloth hangs right behind the glass, in nearly full daylight)
+    return mix(o_c, cloth * (amb * 1.9 + sun + lamp * 0.35), cover);
 }
 
 fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) -> Facade {
@@ -2775,14 +2785,14 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let F = gf0 + (1.0 - gf0) * pow(1.0 - vd.z, 5.0);
     let day = clamp(G.sun_dir.w * max(G.sun_dir.y + 0.1, 0.0) * 3.0, 0.0, 1.0);
     let night = max(1.0 - smoothstep(0.0, 0.25, day), after_dark());
-    let amb = sky_ambient(n) * 0.35;
+    let amb = indoors(sky_ambient(n)) * 0.35;
     // far away the rooms are their average: dim by day, some lit by night
     let lit_mean = select(vec3f(0.92, 0.86, 0.74) * 0.46, vec3f(1.0, 0.74, 0.46) * 0.42, homes);
     var inner = vec3f(0.5) * amb * 0.42 + lit_mean * mix(select(0.05, 0.0, homes), 0.42, night);
     let rfade = 1.0 - smoothstep(0.3, 0.8, max(f.x / room_w, f.y / fh));
     if (rfade > 0.0 && i.ao >= 0.5) {
         let rc = vec2f(floor(g.x / room_w), floor_n);
-        let r = tower_room(rc, vec2f(g.x - rc.x * room_w, fy), vd, room_w, fh, homes, amb, fm, night);
+        let r = tower_room(rc, vec2f(g.x - rc.x * room_w, fy), vd, room_w, fh, homes, amb, G.sun_color.rgb * (G.sun_dir.w * max(sd.z, 0.0) * sunlit * 0.5), fm, night);
         inner = mix(inner, r, rfade);
     }
     var glass = 1.0 - max(panel, bars * (1.0 - panel));
@@ -2793,7 +2803,9 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let still = each * (1.0 - smoothstep(500.0, 1500.0, dist) * 0.5);
     let tilt = select(0.007, 0.0035, pat == 6u);
     let bulge = (vec2f(fract(g.x / pane_w), fract(g.y / fh)) - 0.5) * 0.006;
-    nn = normalize(n + (T * ((h1_ - 0.5) * tilt + bulge.x) + B * ((h2_ - 0.5) * tilt + bulge.y)) * still * glass * open);
+    // in homes a few stand open, tilted in at the head: they mirror another piece of sky
+    let ajar = select(0.0, 0.16, homes && fract(h0 * 13.0 + h1_ * 7.0) > 0.92);
+    nn = normalize(n + (T * ((h1_ - 0.5) * tilt + bulge.x) + B * ((h2_ - 0.5) * tilt + bulge.y + ajar)) * still * glass * open);
 
     // ---- the solid parts: stone or metal in its joints, streaked by the rain
     var solid = wall;
