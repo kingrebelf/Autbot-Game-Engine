@@ -472,7 +472,7 @@ fn redraw_proxy(e: &mut Engine, b: &Block) {
     let name = format!("{}:v{n}", old.split(":v").next().unwrap_or(&old));
     if boxes.is_empty() {
         // the last building of the block gone: a speck in place of an empty mesh
-        boxes.push(ProxyBox { centre: origin, size: Vec3::splat(0.01), yaw_deg: 0.0, wall: [0.5; 3], roof: [0.5; 3], pitch_m: 0.0, tower: None });
+        boxes.push(ProxyBox { centre: origin, size: Vec3::splat(0.01), yaw_deg: 0.0, wall: [0.5; 3], roof: [0.5; 3], pitch_m: 0.0, tower: None, windows: None });
     }
     let mesh = proxy_mesh(origin, &boxes);
     e.add_generated_meshes(&[(name.clone(), mesh)]);
@@ -492,6 +492,28 @@ pub struct ProxyBox {
     pub pitch_m: f32,
     /// a tower's own shape, and how far the middle of its box is over its foot
     pub tower: Option<(f32, std::sync::Arc<crate::treegen::Mesh>)>,
+    /// the height of a floor and the window pattern (`M_FACADE` layer) of a building with ordinary windows
+    pub windows: Option<(f32, u32)>,
+}
+
+/// Homes, shops and offices keep their rows of windows in the distance: which pattern, by age, floors and wall.
+fn windows_of(k: &Value) -> Option<(f32, u32)> {
+    use super::kit;
+    let form = k["form"].as_str().unwrap_or("");
+    let floors = k["floors"].as_u64().unwrap_or(1);
+    let ordinary = matches!(form, "" | "box" | "mansion" | "hotel" | "campus" | "palace" | "fire_station" | "harbour_office" | "museum" | "tower_block");
+    if !ordinary || floors < 2 || !matches!(k["category"].as_str().unwrap_or(""), "residential" | "commercial" | "civic") {
+        return None;
+    }
+    let recent = matches!(k["era"].as_str().unwrap_or(""), "modern" | "near_future" | "far_future");
+    let masonry = !matches!(k["wall"].as_str().unwrap_or(""), "concrete" | "glass" | "metal" | "timber_glass" | "panel" | "composite");
+    let office = k["category"].as_str() != Some("residential") && floors > 2;
+    let (pattern, bay) = match (recent, office, masonry) {
+        (true, true, false) => (kit::FAR_RIBBON, 1),
+        (true, true, true) => (kit::FAR_PUNCHED, 2),
+        _ => (kit::FAR_PUNCHED, 1),
+    };
+    Some((k["floor_h"].as_f64().unwrap_or(3.0) as f32, kit::far_windows(pattern, bay)))
 }
 
 /// A tower keeps its shape and its windows in the distance: its body (kit_towers.rs) with the middle of the entity's
@@ -517,6 +539,7 @@ impl ProxyBox {
             roof: if pitched { roof.unwrap_or([0.35, 0.33, 0.32]) } else { [0.42, 0.41, 0.4] },
             pitch_m: if pitched { k["roof_h"].as_f64().unwrap_or(0.0) as f32 } else { 0.0 },
             tower: far_shape(k),
+            windows: windows_of(k),
         }
     }
 }
@@ -546,7 +569,11 @@ pub fn proxy_mesh(origin: Vec3, boxes: &[ProxyBox]) -> crate::treegen::Mesh {
         let c = b.centre - origin;
         let eaves = half.y - pitch;
         let lid = if pitch > 0.0 { 0.0 } else { 0.25 };
-        kb.obox(c + Vec3::Y * ((eaves - half.y - lid) * 0.5), ax, Vec3::new(half.x, (eaves + half.y - lid) * 0.5, half.z), &wall);
+        match b.windows {
+            // (measured down from the eaves: how far the box reaches into the ground is not known here)
+            Some((floor_h, layer)) if eaves + half.y > 4.0 => kb.windowed(c, ax, half, eaves - lid, floor_h, b.wall, layer),
+            _ => kb.obox(c + Vec3::Y * ((eaves - half.y - lid) * 0.5), ax, Vec3::new(half.x, (eaves + half.y - lid) * 0.5, half.z), &wall),
+        }
         if pitch > 0.0 {
             // the ridge runs along the longer side
             let (l, w) = if half.x >= half.z { (ax[0] * half.x, ax[2] * half.z) } else { (ax[2] * half.z, ax[0] * half.x) };

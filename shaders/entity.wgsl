@@ -1711,6 +1711,48 @@ fn goods_colour(c: vec2f) -> vec3f {
     return mix(box_, hue * hue * (0.18 + 0.35 * b) + 0.05, 0.12 + 0.5 * step(0.74, h1(c, 258u)));
 }
 
+// A dressed figure in a shop window, `x` from its middle and `y` over the stage, in metres: colour, and how much of
+// the pixel it covers.
+fn mannequin(x: f32, y: f32, k: vec2f, soft: f32) -> vec4f {
+    let kind = h1(k, 261u);
+    let a = abs(x);
+    // the outline by height: legs, skirt or coat, waist, shoulders, neck, head
+    let hem = select(select(0.92, 0.42, kind > 0.45), 0.62, kind > 0.75);
+    let flare = select(0.155, 0.23, kind > 0.45);
+    var w = 0.0;
+    var cloth = 1.0;
+    if (y < hem) {
+        w = 0.058 + 0.022 * smoothstep(0.1, 0.9, y);
+        cloth = step(0.06, y) * step(kind, 0.45); // trousers, or bare legs of pale plastic
+    } else if (y < 1.08) {
+        w = mix(flare, 0.135, smoothstep(hem, 1.08, y));
+    } else if (y < 1.40) {
+        w = mix(0.135, 0.205, smoothstep(1.08, 1.36, y));
+    } else if (y < 1.47) {
+        w = mix(0.205, 0.06, smoothstep(1.40, 1.47, y));
+    } else if (y < 1.53) {
+        w = 0.045;
+        cloth = 0.0;
+    } else {
+        let h = (y - 1.645) / 0.125;
+        w = 0.082 * sqrt(max(1.0 - h * h, 0.0));
+        cloth = 0.0;
+    }
+    let off = select(a, abs(a - 0.085), y < hem);
+    let cover = (1.0 - smoothstep(w - soft, w + soft, off)) * step(0.0, y) * step(y, 1.77);
+    // arms hang a little away from the body
+    let arm_x = 0.215 + 0.03 * smoothstep(1.35, 0.95, 1.35 + 0.95 - y);
+    let arm = (1.0 - smoothstep(0.036 - soft, 0.036 + soft, abs(a - arm_x))) * step(0.82, y) * step(y, 1.38);
+    let top = goods_colour(k + 3.0) * 0.8;
+    let low = mix(vec3f(0.05, 0.055, 0.075), vec3f(0.24, 0.21, 0.17), h1(k, 262u));
+    let garment = select(top, select(low, top, kind > 0.45), y < 0.98);
+    var c = mix(vec3f(0.55, 0.52, 0.48), garment, max(cloth, step(cover, 0.5) * step(0.95, y)));
+    // round, with folds
+    c *= 0.50 + 0.55 * sqrt(max(1.0 - pow(min(off / max(w, 0.01), 1.0), 2.0), 0.0));
+    c *= 1.0 - 0.18 * cloth * smoothstep(0.55, 0.95, abs(sin(x * 34.0 + 2.0 * sin(y * 7.0 + kind * 20.0))));
+    return vec4f(c, max(cover, arm));
+}
+
 // A window: returns the light from the room behind the glass (interior mapping in the window's own frame:
 // u across, v up, w into the room). The reflection comes from lit() with a glassy surface.
 fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
@@ -1819,6 +1861,70 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
         // the display in the window: two rows of boxes, bottles and jars on a low stage behind the glass
         let shine = sky * 0.55 + sunny * max(facing, 0.0) * 0.8 + lamp * 0.9;
         var got = d.z <= 0.05;
+        // what a tall window shows runs on over several panes: dressed figures, shelves up to the lintel, or goods
+        let run = vec2f(floor(id / 4.0), hu);
+        let show = select(1.0, h1(run, 263u), wh > 1.7);
+        let blur = max(fw * ww, 0.003);
+        if (!got && show < 0.72) {
+            let along = o.x + (id + 0.5) * ww * select(1.0, -1.0, dot(Tu, Tin) < 0.0);
+            // a printed board hangs in some panes, close behind the glass
+            let b = o + d * (0.10 / d.z);
+            let bw = min(ww * 0.36, 0.55);
+            let by = b.y - sill - wh * 0.60;
+            if (r2 > 0.70 && abs(b.x) < bw && abs(by) < bw * 1.25) {
+                let hue = goods_colour(run + 9.0);
+                let u = b.x / bw;
+                let w = by / (bw * 1.25);
+                var c2 = mix(vec3f(0.66, 0.64, 0.59), hue * 1.2, step(w, 0.25));
+                c2 = mix(c2, vec3f(0.10, 0.09, 0.09), step(abs(w - 0.58), 0.10) * step(abs(u), 0.72) * step(0.32, h1(vec2f(floor(u * 9.0), id), 264u)));
+                c2 = mix(c2, vec3f(0.62, 0.60, 0.55), step(abs(w + 0.62), 0.05) * step(abs(u), 0.5) * step(0.3, h1(vec2f(floor(u * 16.0), id), 265u)));
+                inner = c2 * shine;
+                got = true;
+            } else if (show < 0.40) {
+                // figures, one a metre or so, on a low stage in front of a hung cloth or the open shop
+                let q = o + d * (0.75 / d.z);
+                let qx = along + d.x * (0.75 / d.z);
+                let g = floor(qx / 1.15);
+                let k = vec2f(g, run.x);
+                let m = mannequin(qx - (g + 0.5 + 0.22 * (h1(k, 266u) - 0.5)) * 1.15, q.y - sill - 0.12, k, blur);
+                let back = o + d * (1.35 / d.z);
+                if (h1(run, 267u) > 0.4 && back.y < sill + 2.3) {
+                    inner = paints[u32(h1(run, 268u) * 5.99)] * shine * (0.42 + 0.10 * sin(back.x * 30.0 + 2.0 * sin(back.x * 7.0)) * fine);
+                }
+                if (q.y < sill + 0.12) {
+                    inner = vec3f(0.34, 0.31, 0.27) * shine * 0.7;
+                } else if (h1(k, 269u) > 0.18) {
+                    inner = mix(inner, m.rgb * shine, m.a);
+                }
+                got = true;
+            } else {
+                // shelves of goods from the sill to over a man's head
+                let qx = along + d.x * (0.55 / d.z);
+                let y = o.y + d.y * (0.55 / d.z) - sill;
+                let pitch = 0.36;
+                let sh = floor(y / pitch);
+                let fy_ = y - sh * pitch;
+                if (y < 1.95) {
+                    let kin = vec2f(floor(qx / 0.62), sh + run.x * 5.0);
+                    let per = mix(0.09, 0.24, h1(kin, 270u));
+                    let g = floor(qx / per);
+                    let high = pitch * mix(0.35, 0.82, h1(kin, 271u)) * (0.92 + 0.16 * h1(vec2f(g, sh), 272u));
+                    let x = abs(fract(qx / per) - 0.5);
+                    var c2 = vec3f(0.10, 0.09, 0.08) * (0.5 + fy_);
+                    if (fy_ < high && x < 0.44 && y > 0.0 && h1(vec2f(g, sh), 273u) > 0.12) {
+                        c2 = goods_colour(select(kin, vec2f(g, sh), h1(kin, 274u) > 0.75));
+                        c2 = mix(c2, vec3f(0.60, 0.58, 0.52), 0.6 * step(abs(fy_ / high - 0.45), 0.14) * step(x, 0.34));
+                        c2 *= 1.0 - 0.5 * smoothstep(0.30, 0.46, x);
+                    }
+                    c2 = mix(c2, vec3f(0.42, 0.39, 0.34), step(pitch - 0.03, fy_));
+                    // (rows melt into one tone before they are finer than a pixel)
+                    c2 = mix(c2, vec3f(0.17, 0.15, 0.13), smoothstep(0.05, 0.14, blur));
+                    c2 = mix(c2, vec3f(0.42, 0.39, 0.34), step(abs(fract(qx / 1.24) - 0.5), 0.016));
+                    inner = c2 * shine;
+                    got = true;
+                }
+            }
+        }
         for (var row = 0; row < 2 && !got; row++) {
             let q = o + d * ((0.38 + 0.34 * f32(row)) / d.z);
             let base_y = sill + 0.06 + 0.12 * f32(row);

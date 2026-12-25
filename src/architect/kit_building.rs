@@ -15,7 +15,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 #[path = "kit_towers.rs"]
 mod kit_towers;
-pub use kit_towers::far_tower;
+pub use kit_towers::{FAR_PUNCHED, FAR_RIBBON, far_tower, far_windows};
 use kit_towers::tower;
 
 // ------------------------------------------------------------------ frames and primitives
@@ -2275,18 +2275,17 @@ fn bed(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], out: f32) 
     let m = if gravel { Mat::new(M_DIRT, [0.5, 0.48, 0.44]).layer(1) } else { Mat::new(M_DIRT, [0.33, 0.27, 0.2]) };
     let y = s.ground + 0.035;
     // the corners first, so that the sides meet
-    let wide: Vec<f32> = (0..4).map(|_| r.range(0.34, 0.5)).collect();
+    let wide: Vec<f32> = (0..4).map(|_| r.range(0.5, 0.7)).collect();
     for (i, (f, len)) in walls_of(x[0], x[1], z[0], z[1]).into_iter().enumerate() {
         let (w0, w1) = (wide[i], wide[(i + 1) % 4]);
         let n = (len / 1.3).ceil().clamp(2.0, 12.0) as usize;
         let mut last = (-w0 - out, w0);
         for j in 1..=n {
-            let next = if j == n { (len + out + w1, w1) } else { (len * j as f32 / n as f32, if gravel { r.range(0.40, 0.46) } else { r.range(0.26, 0.56) }) };
+            let next = if j == n { (len + out + w1, w1) } else { (len * j as f32 / n as f32, if gravel { r.range(0.58, 0.64) } else { r.range(0.4, 0.78) }) };
             let ((a, wa), (b, wb)) = (last, next);
             let (ia, ib) = (a.max(-out), b.min(len + out));
-            k.quad_uv([f.at(a, y, out + wa), f.at(b, y, out + wb), f.at(ib, y, out - 0.02), f.at(ia, y, out - 0.02)], [[a, out + wa], [b, out + wb], [ib, 0.0], [ia, 0.0]], Vec3::Y, &m, [0.95, 0.95, 0.7, 0.7]);
-            let (da, db) = (wa + 0.09, wb + 0.09);
-            k.quad_uv([f.at(a, y - 0.09, out + da), f.at(b, y - 0.09, out + db), f.at(b, y, out + wb), f.at(a, y, out + wa)], [[a, out + da], [b, out + db], [b, out + wb], [a, out + wa]], (Vec3::Y + f.n).normalize(), &m, [0.9; 4]);
+            // one sloping strip: where it dips under the grass is its edge
+            k.quad_uv([f.at(a, y - 0.09, out + wa), f.at(b, y - 0.09, out + wb), f.at(ib, y + 0.03, out - 0.02), f.at(ia, y + 0.03, out - 0.02)], [[a, out + wa], [b, out + wb], [ib, 0.0], [ia, 0.0]], (Vec3::Y * 4.0 + f.n).normalize(), &m, [0.95, 0.95, 0.7, 0.7]);
             last = next;
         }
     }
@@ -9123,7 +9122,7 @@ mod tests {
                 let s = KitSpec {
                     form: form.clone(), category: b["category"].as_str().unwrap_or("").into(), building: key.clone(), era: era.to_string(), region: region.to_string(), tier: "middle".into(),
                     wall: wall.to_string(), roof_mat: roof_mat.to_string(), roof_h: if roof == "flat" { 0.6 } else { w * 0.35 }, roof, w, d: area / w, floors, floor_h: b["floor_height_m"].as_f64().unwrap_or(3.0) as f32,
-                    plinth: [0.4, 1.0, 2.8, 0.5][i % 4], door_drop: [0.2, 0.6, 2.6, 0.3][i % 4], ground: [-0.2, -0.6, 0.0, -0.3][i % 4], party_wall: i % 3 == 0 && w < 9.0, roof_color: [0.4, 0.3, 0.3], params: params.clone(), seed: 11 + i as u64 * 7, ..Default::default()
+                    plinth: [0.4, 1.0, 2.8, 0.5][i % 4], door_drop: [0.2, 0.6, 2.6, 0.3][i % 4], ground: if b["category"] == "residential" { [-0.2, -0.6, 0.0, -0.3][i % 4] } else { 0.0 }, party_wall: i % 3 == 0 && w < 9.0, roof_color: [0.4, 0.3, 0.3], params: params.clone(), seed: 11 + i as u64 * 7, ..Default::default()
                 };
                 out.push((format!("{key}/{era}/{region}/{wall}"), s));
             }
