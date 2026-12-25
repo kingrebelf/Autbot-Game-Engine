@@ -69,11 +69,12 @@ impl<'a> Sampler<'a> {
         c
     }
 
-    /// Sample many lattice points on worker threads.
+    /// Sample many lattice points on worker threads: those of the pool this runs on, or the frame's own.
     pub fn prefetch(&mut self, pts: &[(i32, i32)], cell: f32) {
         let todo: Vec<(i32, i32)> = pts.iter().copied().filter(|&(i, j)| !self.cache.contains_key(&(i, j, cell.to_bits()))).collect();
         let me: &Sampler = self;
-        let got: Vec<((i32, i32), Cell)> = todo.par_iter().map(|&(i, j)| ((i, j), me.compute(i as f32 * cell, j as f32 * cell))).collect();
+        let work = || todo.par_iter().map(|&(i, j)| ((i, j), me.compute(i as f32 * cell, j as f32 * cell))).collect();
+        let got: Vec<((i32, i32), Cell)> = if rayon::current_thread_index().is_some() { work() } else { crate::engine::frame_pool().install(work) };
         self.samples += got.len();
         for ((i, j), c) in got {
             self.cache.insert((i, j, cell.to_bits()), c);
