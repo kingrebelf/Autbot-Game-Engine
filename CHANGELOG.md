@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Building fronts that look real up close
+- Walls and roofs of every period and region have surfaces of their own: brick, dressed and rubble stone, plaster, concrete,
+  boards, painted wood, tiles, slate, thatch and metal, with joints that cast shade, chips, stains and dust. Colours are
+  those of real materials, not of paint tubes.
+- Weather shows: soot in clouds, streaks under window sills, damp and moss at the foot of old walls, dust on the glass.
+- Behind the windows are furnished rooms with nets, drapes and blinds, and the sun falls through the window on the floor.
+  Shops show shelves and bottles, jars and boxes with labels.
+- Fronts carry what real ones do: air conditioners, vents, meters, cables, soil pipes, door lamps, letter boxes, iron tie
+  plates on old brick. Clay tiles break the line of the eaves, old timber posts are no longer ruler-straight.
+
 ### Cities come alive by themselves
 - When what `plan_settlement` or `plan_city` builds stands, or a scene with it is loaded, its people move in, its streets
   get lanes, traffic lights and crossings, and traffic starts. No other call is needed. The setting `city_life` turns it
