@@ -9,13 +9,16 @@ pairs of runs are averaged.
 
 A machine that is busy or saving power is slower in everything. Some passes do exactly the same work in every build
 (YARD): how long those took says how fast the graphics card was running, and the new times are corrected by it. A run
-whose card was more than 15% off is called out: run it again. Processor times vary much more; below 0.5 ms, or on a
-machine with other work, they mean little.
+whose card was more than 15% off is called out: run it again. The processor has such steps too (CPU_YARD): another
+program taking its cores makes them slower, and the steps that spread over all cores slower still, so processor times
+are not corrected, only called out. Below 0.5 ms, or on a machine with other work, they mean little.
 """
 import re
+import statistics
 import sys
 
 YARD = ("sky env", "cloud shadow", "sky clouds", "sky bake")
+CPU_YARD = ("finish post", "bf tiles", "finish begin", "bf particles, rocks", "sim player")
 # parts of a frame that contain others
 SUMS = ("gpu total", "build frame", "render encode", "render finish", "bf entities", "rt total", "re compute, rt")
 
@@ -67,6 +70,9 @@ def main(files):
         a, b = mean(old, v, "cpu"), mean(new, v, "cpu")
         one, two = (x.get("build frame", 0) + x.get("render encode", 0) + sum(t for k, t in x.items() if k.startswith("sim ")) for x in (a, b))
         print(f"  processor      {one:7.2f} -> {two:7.2f} ms  ({two - one:+.2f})")
+        slower = statistics.median([b[k] / a[k] for k in CPU_YARD if a.get(k) and k in b] or [1.0])
+        if slower > 1.1 or slower < 0.9:
+            print(f"  ! steps that never change took the processor {slower:.2f} times as long: other programs were busy in one of the runs.")
         rows = [(b.get(k, 0) - a.get(k, 0), k) for k in {*a, *b} if k not in SUMS]
         for diff, k in sorted(rows, key=lambda x: -abs(x[0])):
             if abs(diff) > max(0.25, 0.25 * a.get(k, 0)):

@@ -1269,11 +1269,10 @@ impl Engine {
         let missing: Vec<(String, Value)> = {
             let ctx = self.scripts.ctx.borrow();
             let mut seen = std::collections::HashSet::new();
-            ctx.entities
-                .iter()
-                .filter(|e| !e.hidden && e.mesh.starts_with("arch:") && !self.renderer.ent_meshes.contains_key(&e.mesh) && seen.insert(e.mesh.as_str()))
-                .map(|e| (e.mesh.clone(), e.data.clone()))
-                .collect()
+            let used: Vec<&Entity> = ctx.entities.iter().filter(|e| !e.hidden && e.mesh.starts_with("arch:") && seen.insert(e.mesh.as_str())).collect();
+            // (a library prop has a second mesh, for afar)
+            let far = used.iter().filter(|e| e.mesh.starts_with(crate::architect::props::MESH)).map(|e| (format!("{}{}", e.mesh, crate::architect::props::FAR), crate::architect::props::far_recipe(&e.data)));
+            used.iter().map(|e| (e.mesh.clone(), e.data.clone())).chain(far).filter(|m| !self.renderer.ent_meshes.contains_key(&m.0)).collect()
         };
         if missing.is_empty() {
             return;
@@ -1845,6 +1844,8 @@ impl Engine {
             lights: Vec<renderer::LightGpu>,
             /// places in the list of those that go one by one
             slow: Vec<usize>,
+            /// parts of a town and props whose mesh is not made yet, and whether it is the one for afar
+            asks: Vec<(usize, bool)>,
             /// places worked out anew
             places: Vec<crate::follow::New<EntPlace>>,
             /// some entity is not where it was in the list
@@ -1853,6 +1854,7 @@ impl Engine {
         let (mut quick, fresh): (Vec<Placed>, Vec<(u32, Snapped)>) = {
             use rayon::prelude::*;
             let (sites, cosmos, stamps, meshes, anim, time) = (&self.sites, &self.cosmos, &self.body_stamps, &self.renderer.ent_meshes, &self.anims.inst, self.time);
+            let town = &self.town_meshes;
             let frames = &frames;
             let known = self.snap_pos.read().unwrap_or_else(|e| e.into_inner());
             let known: &rustc_hash::FxHashMap<u32, Snapped> = &known;
@@ -1878,7 +1880,8 @@ impl Engine {
                     Some(i) if i.mesh == e.mesh => Some(i.range),
                     _ => meshes.get(&e.mesh).copied(),
                 };
-                if mesh.is_none() && !prop {
+                let kit = prop || e.mesh.starts_with("arch:");
+                if mesh.is_none() && !kit {
                     out.slow.push(i);
                     return;
                 }
@@ -1912,19 +1915,26 @@ impl Engine {
                 };
                 let wp = kept.wp;
                 let rel = (b2r * wp + center).as_vec3();
-                // (a library prop has a lighter model for afar; the slow way asks for the one that is missing)
-                if prop && rel.length() > crate::propmesh::far_from(e.scale) {
-                    mesh = meshes.get(&format!("{}{}", e.mesh, crate::architect::props::FAR)).copied();
+                // Meshes of a town are made on other cores when first wanted. A library prop has a lighter one for afar;
+                // until the right one is there the other stands in for it. (Without a stand-in the part is drawn some
+                // frames from now.)
+                let far = prop && rel.length() > crate::propmesh::far_from(e.scale);
+                if prop && (far || mesh.is_none()) {
+                    let name = format!("{}{}", e.mesh, crate::architect::props::FAR);
+                    let light = meshes.get(&name).copied();
+                    if if far { light.is_none() && town.wants(&name) } else { town.wants(&e.mesh) } {
+                        out.asks.push((i, far));
+                    }
+                    mesh = light.or(mesh);
+                } else if kit && mesh.is_none() && town.wants(&e.mesh) {
+                    out.asks.push((i, false));
                 }
-                let Some(mesh) = mesh else {
-                    out.slow.push(i);
-                    return;
-                };
                 out.lights.extend(e.light.as_ref().filter(|l| l.shines(dark)).map(|l| {
                     let axes = crate::lights::entity_axes(b2r * kept.axes, e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                     crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
                 }));
+                let Some(mesh) = mesh else { return };
                 if rel.length() > 400_000.0 {
                     return; // (too far to draw; its light still counts)
                 }
@@ -1956,6 +1966,9 @@ impl Engine {
         let slow = crate::perf::Stopwatch::new();
         ents.reserve_exact(quick.iter().map(|q| q.ents.len()).sum::<usize>() + 256);
         for mut q in quick {
+            for (i, far) in q.asks {
+                self.ask_town_mesh(&list[i], far);
+            }
             ents.append(&mut q.ents);
             lights.append(&mut q.lights);
             for i in q.slow {
@@ -1995,18 +2008,8 @@ impl Engine {
                 let rel = (b2r * wp + center).as_vec3();
                 let mesh = match self.anims.inst.get(&e.id) {
                     Some(i) if i.mesh == e.mesh => i.range,
-                    _ if e.mesh.starts_with(crate::architect::props::MESH) => {
-                        let Some(m) = self.prop_mesh(e, rel.length()) else { continue };
-                        m
-                    }
                     _ => {
-                        let Some(m) = self.mesh_for(&e.mesh) else {
-                            // (made on another core, drawn some frames from now)
-                            if e.mesh.starts_with("arch:") && self.town_meshes.wants(&e.mesh) {
-                                self.town_meshes.ask(&e.mesh, &e.data);
-                            }
-                            continue;
-                        };
+                        let Some(m) = self.mesh_for(&e.mesh) else { continue };
                         m
                     }
                 };
@@ -2417,23 +2420,18 @@ impl Engine {
         }
     }
 
-    /// The version of a library prop's mesh for this distance, asked for if it is not here yet; the other meanwhile.
-    fn prop_mesh(&mut self, e: &Entity, dist: f32) -> Option<renderer::MeshRange> {
+    /// Have the mesh of a part of a town made on another core, unless it is on its way. `far`: the lighter one of a
+    /// library prop, for where it is a few dozen pixels high.
+    fn ask_town_mesh(&mut self, e: &Entity, far: bool) {
         use crate::architect::props;
-        let far_name = format!("{}{}", e.mesh, props::FAR);
-        let far = dist > crate::propmesh::far_from(e.scale);
-        let (want, other) = if far { (&far_name, &e.mesh) } else { (&e.mesh, &far_name) };
-        if let Some(m) = self.renderer.ent_meshes.get(want) {
-            return Some(*m);
-        }
-        if self.town_meshes.wants(want) {
-            if far {
-                self.town_meshes.ask(want, &props::far_recipe(&e.data));
-            } else {
-                self.town_meshes.ask(want, &e.data);
+        if far {
+            let name = format!("{}{}", e.mesh, props::FAR);
+            if self.town_meshes.wants(&name) {
+                self.town_meshes.ask(&name, &props::far_recipe(&e.data));
             }
+        } else if self.town_meshes.wants(&e.mesh) {
+            self.town_meshes.ask(&e.mesh, &e.data);
         }
-        self.renderer.ent_meshes.get(other).copied()
     }
 
     /// Upload generated meshes (building kit) in one go.
