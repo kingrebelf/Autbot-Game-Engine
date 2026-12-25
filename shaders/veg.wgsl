@@ -2571,7 +2571,8 @@ fn veg_alpha(i: VOut) -> f32 {
         let lod = log2(max(texel, 1e-3));
         // A spray seen edge-on is a flat card giving itself away as a streak: it goes, and those that face the eye stay.
         let edge = abs(dot(normalize(cross(dpdx(i.rel), dpdy(i.rel))), normalize(i.rel)));
-        let flat_on = mix(1.0, smoothstep(0.14, 0.40, edge), smoothstep(4.0, 9.0, length(i.rel)));
+        let thin = select(vec2f(0.14, 0.40), vec2f(0.04, 0.16), is_needle(layer)); // (needles stand out of their card's plane)
+        let flat_on = mix(1.0, smoothstep(thin.x, thin.y, edge), smoothstep(4.0, 9.0, length(i.rel)));
         if (lod > 1.6) {
             let cover = flat_on * mix(smoothstep(0.26, 0.74, ta), min(ta * select(LEAF_FULL, NEEDLE_FULL, is_needle(layer)), 1.0), clamp(lod - 1.8, 0.0, 1.0));
             a = select(-1.0, 1.0, cover > ign(i.clip.xy + vec2f(23.0, 41.0)));

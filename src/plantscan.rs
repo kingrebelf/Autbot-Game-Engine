@@ -277,7 +277,7 @@ pub fn bark(layer: u32) -> Option<&'static Bark> {
     }
     match layer {
         SURF_OAK => b!("bark_oak", 0.150, 0.132, 0.110),
-        SURF_BIRCH => b!("bark_birch", 0.460, 0.435, 0.390),
+        SURF_BIRCH => b!("bark_birch", 0.480, 0.462, 0.425),
         SURF_BEECH => b!("bark_beech", 0.165, 0.163, 0.147),
         SURF_MAPLE => b!("bark_maple", 0.170, 0.155, 0.135),
         SURF_PINE => b!("bark_pine", 0.150, 0.108, 0.080),

@@ -403,7 +403,7 @@ pub fn species_catalog() -> Vec<Species> {
         ..b("pine", Whorled)
     };
     let spruce = Species {
-        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.7, leaf: LEAF_SPRUCE, card: 0.80, crown_start: 0.14, trunk_frac: 1.0,
+        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.7, leaf: LEAF_SPRUCE, card: 0.98, crown_start: 0.14, trunk_frac: 1.0,
         limbs: 96, limb_angle: 0.0, limb_len: 0.24, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.32, leaf_droop: 0.0, flare: 0.4, relief: 0.006, seed: 606,
         ..b("spruce", Conifer)
     };
@@ -2147,7 +2147,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             continue;
         }
         // the near LOD of a spruce spends its triangles on the boughs one can touch, not on the top
-        if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y > 8.0 && i % 3 == 2 {
+        if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y > 8.0 && i % 5 == 4 {
             continue;
         }
         let mid = c.base + c.along * c.len * 0.5;
