@@ -889,16 +889,21 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let down = 0.5 - 0.5 * nu.y;
     // (in a room the light comes back from plaster and floors, not from soil and leaves: no green ceilings)
     let ground_alb = mix(vec3f(0.17, 0.15, 0.085), vec3f(0.15, 0.145, 0.135), g_indoors);
+    // (a room replaces all of this estimate: deep inside one it is not worked out)
+    let outside = in_room < 1.0 || G.rt_off.w > 0.5;
+    var amb = vec3f(0.0);
+    var gi = vec4f(0.0);
+    let sd = sky_day(s.up);
+    if (outside) {
     let leaves = canopy_light(sky_vis);
     let around = mix(leaves, vec3f(dot(leaves, vec3f(0.3, 0.6, 0.1))), g_indoors);
     let ground_irr = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis)
         + sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL * sky_vis;
-    let sd = sky_day(s.up);
-    var amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
+    amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + around + ground_alb * ground_irr * down) * sd;
     // traced global illumination where the light probes reach (rt.wgsl gi_ambient): sky, shade under the
     // trees and light bounced off the ground and the leaves, all from rays instead of the estimate above
-    let gi = gi_ambient(rel, n);
+    gi = gi_ambient(rel, n);
     // (AUTBOT_GI_DEBUG=1: the probes' light alone, red where none reach; 2: the estimate it replaces)
     if (G.rt_off.w > 0.5 && G.rt_off.w < 2.5) { return select(amb, gi.rgb + vec3f(0.3 * (1.0 - gi.w), 0.0, 0.0), G.rt_off.w < 1.5); }
     if (gi.w > 0.0) {
@@ -918,6 +923,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     amb += mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * sky_vis * sky_tint * (0.55 + 0.45 * nu.y));
     // lightning: for a moment the whole cloud base is a cold white lamp
     amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
+    }
     if (in_room > 0.0) {
         amb = mix(amb, room_light(rel, n, s.up, room_sun), in_room);
     }
@@ -933,7 +939,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // sky reflection
     let r = align_to_y(reflect(-v, n), s.up);
     // (in a room it is the ceiling and walls that shine back, not the clouds: what is left of the sky is what its windows let in)
-    let env = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
+    var env = vec3f(0.0);
+    if (in_room < 1.0) { env = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors); }
     var refl = env * occ * sky_vis * sd;
     var env_coat = env * sky_vis * sd;
     if (in_room > 0.0) {
