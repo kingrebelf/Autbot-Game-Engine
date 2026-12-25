@@ -193,6 +193,15 @@ pub struct SettlementPlan {
 }
 
 impl SettlementPlan {
+    /// The year it stands in; plans that name only an era give a year of that era.
+    pub fn year_or_era(&self) -> i32 {
+        if self.year != 0 {
+            return self.year;
+        }
+        let era = self.buildings.first().map(|b| b.era.as_str()).or_else(|| self.stats.get("era").and_then(|v| v.as_str()));
+        super::epoch::year_in(era.unwrap_or("modern"))
+    }
+
     /// A plan with nothing in it.
     pub fn empty() -> SettlementPlan {
         SettlementPlan {

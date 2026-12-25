@@ -91,6 +91,19 @@ The last lines name the eight slowest frames, what each spent more time on than 
 it: start there when a flight stutters. `AUTBOT_BENCH_CSV=<file>` writes every timer of every frame as a table, which
 shows patterns (a spike every 20 frames, say). A busy machine makes random slow frames: a cause in the engine shows in
 the same frame of every run.
+Where several programs share one graphics card, `AUTBOT_BENCH_LOCK=<file>.lock` lets a benchmark load its world beside
+them and wait for the file's lock (`flock`) only before it measures.
+
+### What a change costs
+
+Bench both builds over the same `--views`, one after the other on the same machine, and compare the two outputs:
+
+    python3 tools/frame_cost.py old.txt new.txt [old2.txt new2.txt ...]
+
+It lists the passes and timers that changed, view by view. A machine with other work, or a graphics card that has
+clocked down, is slower in everything, which is easily taken for the fault of the change. So the script looks at steps
+that do the same work in every build (the sky's tables, the post-processing commands): it corrects the graphics card's
+times by them, and says when a run was disturbed so much that it should be repeated.
 
 ### From an agent
 

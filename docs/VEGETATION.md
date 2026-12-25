@@ -47,12 +47,12 @@ plants do not.
 
 ## Generated meshes and textures
 
-There are no model or image files. At start-up the engine builds everything in about two seconds:
+There are no model files. At start-up the engine builds everything in about two seconds:
 
 - **Meshes** (`src/treegen.rs`): each tree grows from a seed as a skeleton of trunk, limbs, branches and twigs,
   skinned with tubes; foliage is cards (flat quads carrying a leaf-cluster texture) placed along the twigs.
-- **Textures** (`src/vegtex.rs`, `src/groundtex.rs`): bark, stone and moss materials, 29 leaf and plant cards and
-  the ground materials, each with colour, normal and roughness, painted procedurally.
+- **Textures** (`src/vegtex.rs`, `src/groundtex.rs`): bark, 29 leaf and plant cards, each with colour,
+  normal and roughness, painted procedurally; stone, moss and the ground come from photo scans (`assets/scans`).
 - **Impostors** (`src/impostor.rs`): every tree is rendered from 8 directions around it plus from above into a
   1024 x 1024 atlas with colour, normals and depth. Distant trees are drawn from this atlas.
 

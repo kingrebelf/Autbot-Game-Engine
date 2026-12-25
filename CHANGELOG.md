@@ -4,6 +4,45 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Ground from photographs
+- Rock, scree, soil, sand, wind ripples, cracked mud, desert floor, shingle, moss, turf, leaf litter and snow are drawn
+  from 15 photo scans (all CC0, sources in `assets/scans/SOURCES.json`) instead of generated patterns, at their real
+  size and without visible repeats. The painted cracks, facets and round orange pebbles are gone.
+- Cliffs show beds or upright joints at the size of a cliff, up to the far mountains. Boulders and outcrops are made of
+  the same rock as the ground they lie on.
+- High mountains keep their ribs, clefts and ledges. Before, land far above sea level was drawn as if it were seen from
+  far away, so summits were smooth and stones could hang in the air above them.
+- Snow lies on ledges and in hollows with ragged edges instead of fading in like paint.
+- Red sandstone and its soil weather to buff and grey where it rains, so there are no more orange patches in meadows.
+
+### Building fronts that look real up close
+- Walls and roofs of every period and region have surfaces of their own: brick, dressed and rubble stone, plaster, concrete,
+  boards, painted wood, tiles, slate, thatch and metal, with joints that cast shade, chips, stains and dust. Colours are
+  those of real materials, not of paint tubes.
+- Weather shows: soot in clouds, streaks under window sills, damp and moss at the foot of old walls, dust on the glass.
+- Behind the windows are furnished rooms with nets, drapes and blinds, and the sun falls through the window on the floor.
+  Shops show shelves and bottles, jars and boxes with labels.
+- Fronts carry what real ones do: air conditioners, vents, meters, cables, soil pipes, door lamps, letter boxes, iron tie
+  plates on old brick. Clay tiles break the line of the eaves, old timber posts are no longer ruler-straight.
+
+### Towns keep to their time
+- No more modern cars in a medieval village: all towns of a world share one road network, and traffic looked only at
+  whether one of them was modern. Now cars, parked cars and buses keep out of places from before 1912, and there are
+  fewer of them up to 1960. `any_year: true` in `traffic_start` lets them in.
+- People in towns from before 1900 wear plain dresses, shirts, coats and boots in the colours of plant dyes, not jeans,
+  T-shirts and uniforms.
+
+### Cities: less work per frame
+- A newly built town no longer stutters while the distant models of its props are being made: the frame does not wait
+  for them, and a screenshot or a measurement makes them first.
+- What did not move is not worked out again: placing a city's entities and its collisions take a fraction of the time.
+- Stone and glass of far towers cost less to draw. The picture is the same.
+- Crowds and traffic: single frames of 20 ms and more are gone that came from looking for glass in every model again
+  when a new person appeared, and from waiting for a route or a piece of forest that another thread had begun.
+- No grass is worked out when the camera is too high above the ground to see any.
+- `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when
+  a run was disturbed by other programs.
+
 ### Cities come alive by themselves
 - When what `plan_settlement` or `plan_city` builds stands, or a scene with it is loaded, its people move in, its streets
   get lanes, traffic lights and crossings, and traffic starts. No other call is needed. The setting `city_life` turns it

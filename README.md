@@ -707,7 +707,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/terrain.rs      cube-sphere CDLOD quadtree
     src/forest.rs       vegetation tiles: streaming, placement, collision
     src/treegen.rs      plant, rock and deadwood meshes with LODs
-    src/vegtex.rs, groundtex.rs, impostor.rs    generated textures and impostor atlases
+    src/vegtex.rs, groundtex.rs, scans.rs, impostor.rs    generated and photographed textures, impostor atlases
     src/renderer.rs     wgpu renderer: pipelines and passes
     src/culling.rs, hiz.rs, shadows.rs, postfx.rs, perf.rs    culling inputs, depth pyramid, cascades, post-processing, timers
     src/player.rs       the player's physics: walk, swim, fly, noclip, orbit
