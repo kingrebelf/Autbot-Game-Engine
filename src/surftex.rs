@@ -31,11 +31,13 @@ pub const S_PAINT: usize = 8; // brushed paint; height = where it holds longest 
 pub const S_GRIME: usize = 9;
 pub const S_METAL: usize = 10; // sheet metal: scuffs, water marks
 pub const S_THATCH: usize = 11; // water reed, the stems along v
-pub const COUNT: usize = 12;
+pub const S_SOIL: usize = 12; // tilled earth, from the photo scan the ground uses
+pub const S_TURF: usize = 13; // short grass, from a photo scan
+pub const COUNT: usize = 14;
 
 /// How many metres of wall one repeat of a layer covers.
 #[cfg_attr(not(test), allow(dead_code))]
-pub const TILE_M: [f32; COUNT] = [0.9, 1.1, 1.7, 1.9, 2.7, 2.6, 1.0, 1.1, 1.3, 7.0, 2.3, 1.4];
+pub const TILE_M: [f32; COUNT] = [0.9, 1.1, 1.7, 1.9, 2.7, 2.6, 1.0, 1.1, 1.3, 7.0, 2.3, 1.4, 1.9, 1.4];
 
 fn sst(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
@@ -302,8 +304,13 @@ fn thatch(n: usize) -> Layer {
     })
 }
 
+/// A photo scan of the ground (assets/scans/ground) as a layer.
+fn scan(name: &str, n: usize) -> Layer {
+    crate::scans::load("ground", name, Some(n as u32)).expect("a scan built into the engine").layer()
+}
+
 pub fn build(n: usize) -> Vec<Layer> {
-    let jobs: [fn(usize) -> Layer; COUNT] = [brick, render, stone, split, plaster, concrete, wood, slate, paint, grime, metal, thatch];
+    let jobs: [fn(usize) -> Layer; COUNT] = [brick, render, stone, split, plaster, concrete, wood, slate, paint, grime, metal, thatch, |n| scan("soil", n), |n| scan("turf", n)];
     let mut out: Vec<Layer> = jobs.par_iter().map(|j| j(n)).collect();
     // the tint must leave a material's mean colour alone: 0.5 on average (the stains are no tint)
     for (i, l) in out.iter_mut().enumerate() {
@@ -332,7 +339,7 @@ mod tests {
     #[test]
     fn the_shader_knows_the_sizes() {
         let src = include_str!("../shaders/entity.wgsl");
-        for (i, name) in ["S_BRICK", "S_RENDER", "S_STONE", "S_SPLIT", "S_PLASTER", "S_CONCRETE", "S_WOOD", "S_SLATE", "S_PAINT", "S_GRIME", "S_METAL", "S_THATCH"].iter().enumerate() {
+        for (i, name) in ["S_BRICK", "S_RENDER", "S_STONE", "S_SPLIT", "S_PLASTER", "S_CONCRETE", "S_WOOD", "S_SLATE", "S_PAINT", "S_GRIME", "S_METAL", "S_THATCH", "S_SOIL", "S_TURF"].iter().enumerate() {
             assert!(src.contains(&format!("const {name}: i32 = {i};")), "{name}");
         }
         let list = src.split("const SURF_TILE = array<f32, ").nth(1).and_then(|s| s.split('(').nth(1)).and_then(|s| s.split(')').next()).unwrap();

@@ -1802,7 +1802,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
     // (biomes: a shore of mud, peat or bedrock has no strand of sand and gravel)
     let strand = select(1.0, (1.0 - smoothstep(0.08, 0.3, bs.e.z)) * (1.0 - smoothstep(0.3, 0.6, bs.e.y)), bio);
-    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1 - 0.14 * bs.b.w) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 * (1.0 - tended.y) + select(0.0, (1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2)) * strand, wet_world), 0.0, 1.0);
+    // How high above the water a shore's stones reach, 0..1 of the usual 2.6 m. On a plain that lies a metre or two over
+    // its lake that height went on for kilometres and drew it red with gravel: there, only the rim is shore. (An open
+    // sandy beach keeps its width.)
+    let rim = max(smoothstep(0.0003, 0.004, slope), smoothstep(0.3, 0.7, bs.b.w)) * 0.8 + 0.2;
+    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1 - 0.14 * bs.b.w) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 * (1.0 - tended.y) + select(0.0, (1.0 - smoothstep(wl + 0.8 * rim, wl + 2.6 * rim, h + var2 * rim)) * strand, wet_world), 0.0, 1.0);
     // scree chutes in the gullies of high ground, and scree fields above the trees
     let scree_far = smoothstep(0.42, 0.80, gul_w * (-gv) * 0.30 + alp * 0.85 + slope * 1.4 + (var2 - 0.5) * 0.3) * max(gul_w, alp) * 0.9;
     peb_w = max(peb_w, scree_far);
@@ -1830,7 +1834,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (bio) { rk_tint = mix(rk_tint, vec3f(dot(rk_tint, vec3f(0.3, 0.6, 0.1))) * vec3f(1.04, 1.0, 0.93), 0.45 * rk_k.z * (1.0 - max(smoothstep(0.25, 0.65, bs.e.w), i.mesa.x))); }
     }
     // Sand at the waterline.
-    let sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2, wl + 1.3, h + (var2 - 0.5) * 0.6)) * strand, wet_world);
+    let sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2 * rim, wl + 1.3 * rim, h + (var2 - 0.5) * 0.6 * rim)) * strand, wet_world);
 
     // Which rock, which stones, which bare ground lies here.
     var rk_l = G_ROCK;
@@ -2080,7 +2084,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         pb.a = vec4f(pb.a.rgb * bs.c.rgb, pb.a.a);
         // (biomes: a stone pavement to the horizon must not show its tile: beyond 40 to 140 m it keeps its tone, not its stones)
         if (bio && dist > 40.0) { pb.a = vec4f(mix(pb.a.rgb, mix(ground_tone(G_PEBBLES) * mix(0.62, 0.40, forest) * bs.c.rgb, bs.b.rgb * 0.78, bs.e.w * 0.7) * (0.80 + 0.40 * var1), smoothstep(40.0, 140.0, dist) * 0.88), pb.a.a); pb.w *= 1.0 - 0.8 * smoothstep(40.0, 140.0, dist); }
-        pb.a = vec4f(pb.a.rgb * mix(vec3f(1.0), rk_tint, 0.8), pb.a.a);
+        // (a river and the surf bring stones from far and wide: shingle is a mixture, greyer than the rock behind it)
+        let mixed = select(0.8, 0.8 - 0.45 * smoothstep(0.8, 1.6, rk_tint.r / max(rk_tint.g, 0.05)), peb_l == G_SHINGLE);
+        pb.a = vec4f(pb.a.rgb * mix(vec3f(1.0), rk_tint, mixed), pb.a.a);
         pb.b = vec4f(pb.b.xyz, pb.b.w * mix(1.0, gap, 0.7)); let hm = hmask(g, pb, peb_w, 3.0); g = hproud(g, pb, hm, near_w); proud = proud * (1.0 - hm.x) + clamp(hm.y * 0.45 + 0.5, 0.0, 1.0) * (0.01 + 0.04 * pb.a.a); }
     // Bedrock on steep slopes.
     // Bedrock where nothing loose can stay (from about 40 degrees).
@@ -2152,8 +2158,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // (painted beds come in stretches, not on every face from top to bottom, and fainter on the massive
             // rock of an alpine range: unbroken, they read as the grain of wood)
             let bed_far = far_w * rk_bed * (0.35 + 0.65 * smoothstep(-0.30, 0.15, dipn.x)) * (1.0 - 0.5 * i.mesa.y);
-            s2.y *= bed_far;
-            s1.y *= bed_far;
+            // (and mostly in canyon country: elsewhere the scan's own beds at 61 and 306 m do it, and ledges of one height
+            // from top to bottom ruled a mountain like lined paper)
+            s2.y *= bed_far * mix(0.45, 1.0, i.mesa.x);
+            s1.y *= bed_far * mix(0.20, 0.8, i.mesa.x);
             bed_y = yb;
             var sn = geo_n;
             sn = mix(sn, mix(riser_n, bedn, s2.x), s2.y * 0.9);

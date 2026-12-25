@@ -14,6 +14,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   far away, so summits were smooth and stones could hang in the air above them.
 - Snow lies on ledges and in hollows with ragged edges instead of fading in like paint.
 - Red sandstone and its soil weather to buff and grey where it rains, so there are no more orange patches in meadows.
+- Ploughed and sown fields have real soil with clods and furrows; pastures are the grass of the land, with blades.
+
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
 - Buildings more than 2 km away keep their rows of windows; only towers did before.
