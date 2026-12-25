@@ -215,6 +215,10 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   From 800 m above the sea the same function also raises the land (at most 0.8 of `CREST_HORN`, 900 m, in practice
   under 300 m): horns where its 1024 m and 512 m octaves are high, saddles between them.
   ![Horns and canyon walls](images/peaks_and_canyon_walls.jpg)
+- **Far slopes** (look only, terrain.wgsl): beyond 260 m open slopes carry boulders and shrubs with shadows
+  (`strewn`: one candidate per 8 m and per 32 m cell), drawn as balls along the line of sight until a pixel is wider
+  than they are. Rock walls get dark clefts down the fall line (`cleft`), and snow is blown off in streaks.
+  ![Far slopes before and after](images/far_slopes.jpg)
 - **Cirque lakes** (no layer: `tarn_cell`, `tarn_level`, `tarn_shape` in procgen.rs, twins in planet.wgsl; after
   the layers and the broken crests, on the same planets): small round tarns, 55 to 110 m across the water, in bowls
   high in the alpine ranges. One candidate place per cell of a 2048 m lattice; a tarn lies there if the alpine range
