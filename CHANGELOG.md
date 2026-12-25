@@ -2591,6 +2591,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Wheat stands uneven in height and colour, laid flat here and there, with tractor lanes, and grass grows up to its edge.
 - Seed heads of wild grass are slim panicles instead of flat brown strips. Saplings carry leaves of different sizes at
   uneven steps.
+- Leaves close by glow when the sun is behind them. They fell into their own shadow and stood black against the sky
+  (without ray tracing). Rain no longer darkens leaves as if they were soil.
+- Street trees some 20 to 100 m off keep the outlines of their leaves, with sky between them.
+- Crowns against a low sun glow at the rim only, and conifers hardly at all.
+- The land between and round a town's fields is rough grass with bushes instead of lawn; field hedges have thorn bushes
+  and now and then a tree in them; thickets come up on open hills.
 
 ## 0.1.0
 
