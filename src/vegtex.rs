@@ -940,6 +940,8 @@ struct TwigCfg {
 }
 
 struct LeafSpec {
+    /// where its petiole leaves the twig (the terminal leaf has none of its own)
+    from: Option<Vec2>,
     base: Vec2,
     ang: f32,
     len: f32,
@@ -976,10 +978,9 @@ fn grow_twig(cv: &mut Canvas, rng: &Rng, cfg: &TwigCfg, start: Vec2, ang0: f32, 
             if tip.x < margin || tip.x > n - margin || tip.y < margin || tip.y > n - margin {
                 continue;
             }
-            cv.seg(p, base, n * 0.0030, n * 0.0022, cfg.style.vein * 0.75, cfg.style.vein, 0.3, 0.0);
             let v = rng.range(-1.0, 1.0) * cfg.hue_var;
             let tint = Vec3::new(1.0 + v * 0.9, 1.0 + v * 0.35, 1.0 - v * 0.5) * rng.range(0.82, 1.12);
-            out.push(LeafSpec { base, ang: la + rng.range(-0.15, 0.15), len, tint, order: rng.next() });
+            out.push(LeafSpec { from: Some(p), base, ang: la + rng.range(-0.15, 0.15), len, tint, order: rng.next() });
         }
         side = -side;
         if depth == 0 && i > 0 && i + 1 < steps && rng.next() < cfg.side_twigs {
@@ -1001,8 +1002,26 @@ fn grow_twig(cv: &mut Canvas, rng: &Rng, cfg: &TwigCfg, start: Vec2, ang0: f32, 
     let dir = Vec2::new(ang.cos(), ang.sin());
     let tip = p + dir * (len + 3.0);
     if tip.x > margin && tip.x < n - margin && tip.y < n - margin && tip.y > margin {
-        out.push(LeafSpec { base: p + dir * 2.0, ang, len, tint: Vec3::splat(rng.range(0.9, 1.1)), order: 2.0 });
+        out.push(LeafSpec { from: None, base: p + dir * 2.0, ang, len, tint: Vec3::splat(rng.range(0.9, 1.1)), order: 2.0 });
     }
+}
+
+/// A bough in leaf is no closed fan: leaves keep out of each other's way and leave the twigs bare where the ones above
+/// take the light, so the sky shows through a hand's breadth from any leaf. Grown leaf on leaf, a spray is a solid disc, and
+/// a crown of discs has the outline of torn plates. (`leaves` in the order they are painted; `n`: edge of the image.)
+fn open_bough(leaves: &mut Vec<LeafSpec>, n: f32, seed: u32) {
+    let mut kept: Vec<Vec2> = vec![];
+    leaves.retain(|l| {
+        let mid = l.base + Vec2::new(l.ang.cos(), l.ang.sin()) * l.len * 0.45;
+        let (u, v) = (mid.x / n, mid.y / n);
+        let bare = pvn(u * 7.0, v * 7.0, 64, 64, seed + 900) > 0.46;
+        let crowded = kept.iter().any(|q| q.distance(mid) < l.len * 0.47);
+        if bare || crowded {
+            return false;
+        }
+        kept.push(mid);
+        true
+    });
 }
 
 fn twig_cluster(n: usize, cfg: TwigCfg, seed: u64) -> Layer {
@@ -1014,6 +1033,14 @@ fn twig_cluster(n: usize, cfg: TwigCfg, seed: u64) -> Layer {
     let cfg = TwigCfg { leaf_len: (cfg.leaf_len.0 * k, cfg.leaf_len.1 * k), spacing: cfg.spacing * k, petiole: cfg.petiole * k, ..cfg };
     grow_twig(&mut cv, &rng, &cfg, Vec2::new(nf * 0.5, 0.0), std::f32::consts::FRAC_PI_2 + rng.range(-0.08, 0.08), nf * if k < 1.0 { 0.88 } else { 0.78 }, nf * 0.011, 0, &mut leaves);
     leaves.sort_by(|a, b| a.order.partial_cmp(&b.order).unwrap());
+    if k < 1.0 {
+        open_bough(&mut leaves, nf, seed as u32);
+    }
+    for l in &leaves {
+        if let Some(p) = l.from {
+            cv.seg(p, l.base, nf * 0.0030, nf * 0.0022, cfg.style.vein * 0.75, cfg.style.vein, 0.3, 0.0);
+        }
+    }
     let count = leaves.len().max(1) as f32;
     for (i, l) in leaves.iter().enumerate() {
         // leaves underneath are shaded by the ones drawn over them

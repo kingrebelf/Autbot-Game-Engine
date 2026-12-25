@@ -437,7 +437,13 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     // (the leaves of a planted row's plants stand round in a ring)
     let ang = select(rand_u(bseed) * 6.283, 6.283 * rand_u(h0 + 51u) + 2.4 * f32(blade) + 0.5 * rand_u(bseed), crop >= 0);
     let lay = select(0.35 + 0.9 * cb.d, 0.0, crop >= 0);
-    let dir = normalize(vec2f(cos(ang), sin(ang)) + cb.out * lay + vec2f(1e-3, 0.0));
+    var dir = normalize(vec2f(cos(ang), sin(ang)) + cb.out * lay + vec2f(1e-3, 0.0));
+    if (crop == 0) {
+        // (where a storm has laid the grain, all of it lies the way the wind went, turning slowly over the field: stalks
+        // fallen each its own way crossed each other like hatching)
+        let way = 0.34 + 1.3 * vnoise_d(p * 0.035 + 11.0, 66u).x;
+        dir = normalize(mix(dir, vec2f(cos(way), sin(way)), min(crop_stand(crop, p).y * 4.0, 0.88)));
+    }
     let perp = vec2f(-dir.y, dir.x);
     var root = p + vec2f(cos(ang), sin(ang)) * (0.02 + 0.20 * rand_u(bseed + 1u)); // spread over the cell: a sward, with the clumping left to height and colour
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;

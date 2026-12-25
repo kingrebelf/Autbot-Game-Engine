@@ -94,11 +94,12 @@ fn build(input: &Value, out: Option<&str>) -> Result<Made, String> {
     if !std::path::Path::new(&path).exists() {
         let c = human::generate(&r);
         let bytes = human::glb::write(&c);
-        std::fs::create_dir_all(CACHE_DIR).map_err(|e| format!("cannot create {CACHE_DIR}: {e}"))?;
-        // (written aside, then moved: a reader never sees half a file)
-        let tmp = format!("{path}.{}.tmp", std::process::id());
-        std::fs::write(&tmp, &bytes).map_err(|e| format!("cannot write {tmp}: {e}"))?;
-        std::fs::rename(&tmp, &path).map_err(|e| format!("cannot write {path}: {e}"))?;
+        // (written aside, then moved: a reader never sees half a file. Two threads may make the same person at once:
+        // each has its own file aside, and whoever comes second leaves the first one's, which is the same)
+        let there = || std::path::Path::new(&path).exists();
+        if !there() {
+            crate::robust::write_atomic(std::path::Path::new(&path), &bytes).or_else(|e| if there() { Ok(()) } else { Err(e) })?;
+        }
         stats = Some(c.stats);
     }
     if let Some(o) = out {

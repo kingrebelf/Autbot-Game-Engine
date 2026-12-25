@@ -886,6 +886,9 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
                 k.show = o.show;
                 for i in 0..n {
                     let a = o.u0 + i as f32 * pw;
+                    if shop && o.show != 0 && o.show != 5 {
+                        k.shop_pane(i, n);
+                    }
                     glass(k, f, [a, a + pw], y, gd, st.glass_tint, shop);
                     if i > 0 {
                         rail(k, st.lite, f, [a - 0.035, a + 0.035], y, [gd, gd + 0.09], &fm);
@@ -4383,7 +4386,13 @@ fn shop_units(s: &KitSpec, sides: [[f32; 2]; 2]) -> Vec<([f32; 2], u8)> {
             if out.last().is_some_and(|l| l.1 == show) {
                 show = 1 + show % 4;
             }
-            out.push(([a + i as f32 * w, a + (i + 1) as f32 * w], show));
+            // (some of the shops with shelves sell books, some with tables bread)
+            let sells = match show {
+                2 if r.chance(0.3) => 7,
+                3 if r.chance(0.45) => 6,
+                s => s,
+            };
+            out.push(([a + i as f32 * w, a + (i + 1) as f32 * w], sells));
         }
     }
     out
