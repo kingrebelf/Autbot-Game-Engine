@@ -567,6 +567,29 @@ fn nothing_stands_in_a_street() {
     }
 }
 
+/// The road to an airport arrived eleven metres below its gate: the site had been levelled, the road followed the land.
+#[test]
+fn a_road_starts_level_with_the_gate_it_leaves() {
+    let ground = Flat { h: 60.0, water: 40.0 };
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let router = roads::Router { g: &ground, rs: &rs, seed: 1 };
+    let site = settlement::SettlementPlan { roads: vec![router.build_line(0, "main", &[Vec2::new(-120.0, 0.0), Vec2::ZERO], "test").unwrap()], ..settlement::SettlementPlan::empty() };
+    for rise in [11.0f32, -8.0] {
+        let mut way = router.build_line(0, "main", &[Vec2::ZERO, Vec2::X * 700.0], "exit").unwrap();
+        for p in &mut way.points {
+            p[1] -= rise;
+        }
+        let before = way.points.clone();
+        let faults = |r: &roads::Road| clash::find(&[("site", &site), ("way", &settlement::SettlementPlan { roads: vec![r.clone()], ..settlement::SettlementPlan::empty() })]).iter().map(|c| c.kind).collect::<Vec<_>>();
+        assert_eq!(faults(&way), ["step_between_roads"]);
+        grading::start_level(&mut way, site.roads[0].points.last().unwrap()[1]);
+        assert!(faults(&way).is_empty(), "{:?}", faults(&way));
+        assert!((way.points[0][1] - site.roads[0].points[0][1]).abs() < 0.05);
+        assert!(way.steepest_pct <= way.max_grade_pct, "{} %", way.steepest_pct);
+        assert_eq!(way.points.last(), before.last(), "the far end stays where it was");
+    }
+}
+
 /// Somewhere to draw that only remembers what was put there.
 struct Bed(Vec<crate::scene::Entity>);
 

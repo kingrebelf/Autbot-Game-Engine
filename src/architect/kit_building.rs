@@ -15,6 +15,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 #[path = "kit_open.rs"]
 mod kit_open;
+pub use kit_open::garage_drive;
 #[path = "kit_towers.rs"]
 mod kit_towers;
 pub use kit_towers::{FAR_PUNCHED, FAR_RIBBON, far_tower, far_windows};

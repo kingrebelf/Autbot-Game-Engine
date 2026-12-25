@@ -139,6 +139,7 @@ mod assets;
 mod vehicle;
 mod particles;
 mod lights;
+mod roomlight;
 mod local_shadows;
 mod prompts;
 mod propmesh;

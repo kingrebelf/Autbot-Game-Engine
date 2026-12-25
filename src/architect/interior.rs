@@ -16,6 +16,7 @@ use super::geom::{hash_str, Axis, Obb, Rng};
 use super::kit::*;
 use super::props::indoor::{Dresser, Spot};
 use crate::lights::EntityLight;
+use crate::roomlight::RoomLight;
 use crate::treegen::Mesh;
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -1702,7 +1703,7 @@ pub(super) fn draw(pt: &mut Painter, p: &BuildingPlan, o: Obb, floor: f32, roof:
             for dd in l.doors.iter().filter(|x| !x.open) {
                 draw_leaf(pt, &s, l, dd, public);
             }
-            furnish(pt, &s, l, li, &mut lamps_left);
+            furnish(pt, &s, l, li, &storey, &mut lamps_left);
         }
         if furnished && p.plan == "civic" {
             let signs = super::doorplates::of_level(p, li, l, &era, &|r| ceiling_of(p, l, li, r, s.wall_h));
@@ -1930,7 +1931,47 @@ fn under_windows(pt: &Painter, s: &Site, l: &Level, r: &Room, seed: u64, taken: 
 /// Pieces that stand in rows of their own kind: three makes of each, so that no two neighbours are twins.
 const OFTEN: [&str; 12] = ["workstation", "desk", "computer_desk", "classroom_desk", "gondola", "display_shelf", "bookshelf", "book_stack", "low_book_stack", "cafe_table", "steel_shelving", "armchair"];
 
-fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, lamps_left: &mut i32) {
+/// What lights the room and what its light falls on (roomlight.rs): lamps, windows, furniture and colours, from the
+/// middle of the room's floor plan at half the storey's height.
+fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f32, top: f32, lamps: &[(FurnSpec, [f32; 3], f32)]) -> RoomLight {
+    let e = era_index(&st.era);
+    let c = Vec2::new((r.rect[0] + r.rect[2]) * 0.5, (r.rect[1] + r.rect[3]) * 0.5);
+    let (w, d) = (r.rect[2] - r.rect[0], r.rect[3] - r.rect[1]);
+    // (heights from the middle of the room, which a hung ceiling lowers)
+    let mid = top * 0.5;
+    let up = mid - wall_h * 0.5;
+    let f = finish(&r.kind, e, tier_index(&p.tier), st.level, st, hash_str(&r.id) ^ p.seed);
+    let col = |m: &Mat| m.col.to_array().map(r3c);
+    let mut q = RoomLight { centre: [0.0, r3c(up), 0.0], half: [r3c(w * 0.5), r3c(mid), r3c(d * 0.5)], colors: [col(&f.floor.1), col(&f.wall), col(&f.ceiling)], open: r.open || super::civic::is_void(&r.kind), ..Default::default() };
+    if !lamps.is_empty() {
+        // as bright as such a room is planned, though the eye makes less of the difference between a dim room and a
+        // bright one than a light meter does
+        let lux = if r.lux_target > 0.0 { r.lux_target } else { 150.0 }.clamp(30.0, 1000.0);
+        let level = 0.7 * (lux / 500.0).powf(0.45) * if e < 4 { 0.4 } else if e == 4 { 0.75 } else { 1.0 };
+        q.flux = r3c(level * w * d);
+        let flat = lamps.iter().filter(|l| l.0.item == "ceiling_panel").count() * 2 > lamps.len();
+        q.round = if flat { 0.0 } else if e < 4 { 0.9 } else { 0.6 };
+        // (what is let into the ceiling or close under it throws no light on it)
+        q.set_lamps(&lamps.iter().map(|(s, at, _)| [at[0], r3c(if flat || lamps.len() > crate::roomlight::MAX_LAMPS || s.size[1] < 0.15 && at[1] - up > mid - 0.25 { mid - 0.004 } else { (at[1] + s.size[1] * 0.4 - up).min(mid - 0.03) }), at[2], s.size[0] * 0.5, s.size[2] * 0.5]).collect::<Vec<_>>());
+    }
+    let windows = l.windows.iter().filter(|v| v.room == r.id).map(|v| {
+        let x = v.axis == Axis::X;
+        let side = if x { if v.at < c.y { 0.0 } else { 2.0 } } else if v.at > c.x { 1.0 } else { 3.0 };
+        let head = v.head.min(top);
+        [side, r3c(v.centre - if x { c.x } else { c.y }), r3c((v.sill + head) * 0.5 - mid), r3c(v.width * 0.5), r3c(((head - v.sill) * 0.5).max(0.05))]
+    });
+    q.set_windows(windows.collect());
+    let mut boxes: Vec<_> = l.items.iter().filter(|i| i.room == r.id && i.kind != "light" && i.mount_height <= 0.0 && i.height > 0.2).map(|i| {
+        let [x0, z0, x1, z1] = i.rect;
+        [r3c((x0 + x1) * 0.5 - c.x), r3c((z0 + z1) * 0.5 - c.y), r3c(i.height.min(top)), r3c((x1 - x0) * 0.5), r3c((z1 - z0) * 0.5)]
+    }).collect();
+    boxes.sort_by(|a, b| (b[2] * (b[3] + b[4])).total_cmp(&(a[2] * (a[3] + a[4]))));
+    boxes.truncate(crate::roomlight::MAX_BOXES);
+    q.boxes = boxes;
+    q
+}
+
+fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, lamps_left: &mut i32) {
     let p = s.p;
     let old = era_index(&pt.era) < 4;
     for r in &l.rooms {
@@ -2006,7 +2047,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, lamps_left: &mut i3
             if let Some((y, z, fs)) = flame {
                 fire = true;
                 *lamps_left -= 1;
-                pt.light = Some(EntityLight { color: "#ff9a4a".into(), brightness: 1.4, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.25, 0.0], ..Default::default() });
+                pt.light = Some(EntityLight { color: "#ff9a4a".into(), brightness: 1.4, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.25, 0.0], size: 0.35, ..Default::default() });
                 let fspec = FurnSpec { item: "flames".into(), size: fs.map(|v| (v * 20.0).round() / 20.0), seed: seed % 4, ..Default::default() };
                 let fsz = Vec3::from(fspec.size);
                 s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 5.0, false, json!({}));
@@ -2016,7 +2057,13 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, lamps_left: &mut i3
         if !r.outdoor && !fire {
             under_windows(pt, s, l, r, seed, &taken, &mut small);
         }
+        let mut whole = (!r.outdoor).then(|| Box::new(room_light(p, l, r, st, s.wall_h, top, &lamps)));
+        // a room without lamps of its own is lit by its windows alone
+        let unlit = |room| EntityLight { brightness: 1e-3, range: 0.1, shadows: false, room, ..Default::default() };
         if !small.is_empty() {
+            if lamps.is_empty() {
+                pt.light = whole.take().map(|w| unlit(Some(w)));
+            }
             let g = GroupSpec { size: dim.to_array().map(r3c), parts: small };
             s.put(pt, "furniture", Recipe::Group(g), s.world(c.x, mid, c.y), 0.0, dim, 0.0, false, json!({"room": r.id}));
         }
@@ -2032,22 +2079,37 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, lamps_left: &mut i3
                     continue;
                 }
                 let dim = Vec3::new(bay.x, dim.y, bay.y);
-                if *lamps_left > 0 && !(fire && dim.x * dim.z < 25.0) {
+                let room = whole.take();
+                if room.is_some() || *lamps_left > 0 && !(fire && dim.x * dim.z < 25.0) {
                     *lamps_left -= 1;
                     let reach = Vec2::new(dim.x, dim.z).length();
+                    let brightness = (0.35 + dim.x * dim.z * 0.045).min(if nx * nz > 1.5 { 9.0 } else { 4.0 }) * if old { 0.5 } else { 1.0 };
                     pt.light = Some(EntityLight {
                         color: if old { "#ffb066" } else if era_index(&pt.era) == 4 { "#ffd09a" } else if p.is_public { "#fff1df" } else { "#ffdfb5" }.into(),
-                        brightness: (0.35 + dim.x * dim.z * 0.045).min(if nx * nz > 1.5 { 9.0 } else { 4.0 }) * if old { 0.5 } else { 1.0 },
+                        brightness,
                         range: (reach * 0.8).clamp(3.5, if nx * nz > 1.5 { 30.0 } else { 20.0 }),
                         offset: [0.0, top - s.wall_h * 0.5 - 0.8, 0.0],
                         flicker: if old { 0.15 } else { 0.0 },
                         shadows: false,
+                        room: room.map(|mut w| {
+                            w.centre[0] -= r3c(m.x);
+                            w.centre[2] -= r3c(m.y);
+                            w.flux /= brightness;
+                            w
+                        }),
                         ..Default::default()
                     });
                 }
                 let g = GroupSpec { size: dim.to_array().map(r3c), parts: part };
                 s.put(pt, "light", Recipe::Group(g), s.world(c.x + m.x, mid, c.y + m.y), 0.0, dim, 3.0, false, json!({"room": r.id}));
             }
+        }
+        if let Some(mut w) = whole {
+            // nothing else to carry it: a speck inside the ceiling does
+            let up = top + 0.05 - s.wall_h * 0.5;
+            w.centre[1] -= r3c(up);
+            pt.light = Some(unlit(Some(w)));
+            pt.put("light", "cube", s.world(c.x, mid + up, c.y), s.yaw(0.0), Vec3::splat(0.01), [0.8; 3], 0.0, false, json!({"room": r.id}));
         }
     }
 }
