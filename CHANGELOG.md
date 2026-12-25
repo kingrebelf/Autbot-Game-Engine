@@ -17,6 +17,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - This changes the height of the land there (above 800 m, and at high edges of canyon country). Low land, where towns stand,
   keeps its height.
 
+### Far slopes and rock walls
+- Open slopes past the reach of the real plants carry boulders and single shrubs with shadows, in loose patches. They
+  were blurred stripes of colour.
+- Rock walls far off have uneven beds, massive stretches and dark clefts instead of even stripes like brickwork.
+- Snow on high ridges is blown off in streaks, so a far snow field is no longer one smooth ramp.
+
 ### Night light in towns
 - City lights on water reach most of the way to the viewer and break up on the near waves; the near water is no longer
   black.
