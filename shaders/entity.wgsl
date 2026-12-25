@@ -1881,7 +1881,7 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
         case 2u, 10u: { // rubber, and the tread
             m.alb = base * (1.0 + 0.2 * n1);
             m.rough = select(0.6, 0.86, layer == 10u);
-            film = select(film, clamp(0.25 + grime * 0.6 + n1 * 0.15, 0.0, 0.9), layer == 10u);
+            film = select(film, clamp(0.12 + grime * 0.42 + n1 * 0.12, 0.0, 0.8), layer == 10u);
         }
         case 11u: { // a tyre's side: moulded rings, a ribbed band, raised lettering
             let r = uv.y;
@@ -1897,7 +1897,7 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             m.h = relief * 0.0007;
             m.alb = base * (1.0 + 0.25 * word * near + 0.15 * n1);
             m.rough = 0.66 - 0.1 * word * near;
-            film = clamp(0.10 + grime * 0.6 + n1 * 0.12, 0.0, 0.8);
+            film = clamp(0.03 + grime * 0.34 + n1 * 0.08, 0.0, 0.7);
         }
         case 3u, 7u: { // chrome and mirror reflectors
             m.alb = base * 0.25;
@@ -1954,7 +1954,9 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
         }
         default: {}
     }
-    m.alb = mix(m.alb, mud * (0.8 + 0.3 * n1), film);
+    // (on a tyre it is a grey dust more than mud)
+    let soil = select(mud, vec3f(0.092, 0.087, 0.08), layer == 10u || layer == 11u);
+    m.alb = mix(m.alb, soil * (0.8 + 0.3 * n1), film);
     m.rough = mix(m.rough, 0.88, sqrt(film));
     m.f0 = mix(m.f0, 0.03, film);
     m.h *= 1.0 - film;
