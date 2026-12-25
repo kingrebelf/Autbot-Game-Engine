@@ -580,7 +580,9 @@ pub fn choose(e: &mut Engine, now: f64) {
         cands.push((d, id, i));
     }
     let (mut asked, mut found) = (0, 0);
-    for (d, id, i) in look.stay {
+    // (whoever is in the open first: there are thousands at their desks in a dense centre, and so many a tick)
+    let (open, inside): (Vec<_>, Vec<_>) = look.stay.into_iter().partition(|(_, _, i)| st.residents.get(*i).and_then(|r| st.places.get(r.at?)).is_some_and(|p| p.offer_bits() & 1 << 11 != 0));
+    for (d, id, i) in open.into_iter().chain(inside) {
         if !same(st, i, id) || st.residents[i].trip.is_some() {
             continue;
         }

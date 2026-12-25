@@ -1646,6 +1646,23 @@ fn cells3n(p: WPos, k: i32, n: u32, s: u32) -> CellN {
     return CellN(f2 - f1, id, id2, dv / max(length(dv), 1e-4));
 }
 
+// Single things strewn over the land, one to a cell of 2^n m: from here to the nearest one's middle, in cells, and its
+// id 0..1. They lie in space, so the ground cuts them at every height and no two show the same size.
+fn strewn(p: WPos, n: u32, s: u32) -> vec4f {
+    let l = lattice(p, 1, n, vec3i(0));
+    let base = vec3i(select(vec3f(0.0), vec3f(-1.0), l.f < vec3f(0.5)));
+    var best = vec4f(9.0, 0.0, 0.0, 0.0);
+    var f1 = 9.0;
+    for (var k = 0; k < 8; k++) {
+        let off = base + vec3i(k & 1, (k >> 1u) & 1, k >> 2u);
+        let h = hash3(l.c + off, s);
+        let v = vec3f(off) + vec3f(f32(h & 0x3ffu), f32((h >> 10u) & 0x3ffu), f32((h >> 20u) & 0x3ffu)) * (0.7 / 1023.0) + 0.15 - l.f;
+        let d = dot(v, v);
+        if (d < f1) { f1 = d; best = vec4f(v, f32(h >> 24u) / 255.0); }
+    }
+    return best;
+}
+
 // Far off the climate and the woods are values at the vertices of a coarse grid, and borders drawn from them would
 // run along the grid's straight edges. Noise per pixel bends them into the ragged lines of real ones (see fs): four
 // fields from one fbm (the value and its slopes), 65 km down to 2 km; octaves finer than a few pixels fade, so it
@@ -1865,8 +1882,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // beds of the wider. Water, stones and snow go down the beds, bedrock stands out on the ribs.
     // (what would hardly show is not worked out at all)
     let rill_w = max(1.1 * smoothstep(60.0, 220.0, dist) * (1.0 - smoothstep(10.0, 24.0, fpx)) * smoothstep(0.05, 0.16, slope) * (1.0 - smoothstep(0.30, 0.50, slope)) * (0.2 + 0.8 * smoothstep(-0.2, 0.4, moist_n)) * (1.0 - forest) * (1.0 - 0.8 * i.mesa.z) * (1.0 - 0.85 * bs.b.w) * (1.0 - tended.y) * select(0.0, 1.0, wet_world) - 0.1, 0.0);
+    // Clefts and chimneys down the walls, 128 m apart and very uneven: they cut the beds into blocks.
+    let cleft_w = smoothstep(200.0, 700.0, dist) * (1.0 - smoothstep(20.0, 50.0, fpx)) * smoothstep(0.24, 0.40, slope) * (1.0 - forest);
+    var cleft = 0.0;                 // 1 in a cleft, about -0.4 on the buttress between two
     var bed = 0.0;                   // 1 in the bed of a rill, about -0.4 on the rib
-    if (rill_w > 0.0) {
+    var cleft_g = vec2f(0.0);
+    if (rill_w > 0.0 || cleft_w > 0.0) {
         let bn = transpose(rot) * geo_n;
         let bu = abs(transpose(rot) * up);
         var ax = 2u;
@@ -1874,6 +1895,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
         var gg = select(select(bn.xy, bn.zx, ax == 1u), bn.yz, ax == 0u);
         gg /= max(length(gg), 1e-4);
         let d1 = vec2f(-gg.y, gg.x);
+        if (cleft_w > 0.0) {
+            let r0 = rill(wp, ax, 7u, d1, 0.5 * (var1 - 0.5) + 0.3 * (patch_n - 0.5), 0x713u);
+            let keen = cleft_w * smoothstep(0.25, 0.65, var2 + 0.4 * moist_n);
+            cleft = keen * (0.8 - 1.2 * r0.x);
+            cleft_g = d1 * (0.55 * keen * r0.y);
+        }
         let r1 = rill(wp, ax, 6u, d1, 1.3 * (var1 - 0.5) + 0.8 * (patch_n - 0.5), 0x711u);
         bed = 0.8 - 1.2 * r1.x;
         var g2 = d1 * (0.32 * r1.y);
@@ -1886,8 +1913,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             bed += fine * 0.5 * (0.8 - 1.2 * r2.x);
             g2 += d2 * (0.28 * fine * r2.y);
         }
-        bed *= rill_w;
-        g2 *= rill_w;
+        bed = max(bed * rill_w, cleft) + min(cleft, 0.0);
+        g2 = g2 * rill_w + cleft_g;
         fray_g += select(select(vec3f(g2, 0.0), vec3f(g2.y, 0.0, g2.x), ax == 1u), vec3f(0.0, g2), ax == 0u);
     }
     var lump_g = vec3f(0.0);
@@ -1975,7 +2002,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (bio) { soil_w *= 1.0 - smoothstep(0.35, 0.65, bs.b.w) * (1.0 - smoothstep(0.2, 0.6, forest)); }
     // (biomes with rock pavement show bedrock on level ground too: lava, summits, desert floors)
     // (blown sand lies at its angle of repose: the slip face of a dune is sand, not bedrock)
-    var rock_w = max(smoothstep(0.23, 0.34, slope + far_rk + (var1 - 0.5) * 0.10 - 0.12 * bs.b.w), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
+    // (nor is there bedrock in the bank between a lawn and the terrace above it: that is turf, up to some 55 degrees)
+    var rock_w = max(smoothstep(0.23, 0.34, slope + far_rk + (var1 - 0.5) * 0.10 - 0.12 * bs.b.w - 0.20 * tended.y), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
     rock_w = frayed(rock_w, fray_r - 0.4 * bed, max(mid, rill_w));
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
     // (biomes: a shore of mud, peat or bedrock has no strand of sand and gravel)
@@ -2426,7 +2454,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let wth = clamp(patch_n * 1.3 - var1 * 0.3, 0.0, 1.0);
         rk.a = vec4f(rk.a.rgb * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * (1.0 - 0.18 * smoothstep(0.55, 0.9, moist)) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)), rk.a.a);
         // far away the ruled beds of one 15 m tile would repeat like lined paper: keep the banding faint
-        if (dist > 3000.0) { rk.a = vec4f(mix(rk.a.rgb, ground_tone(rk_l) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), smoothstep(3000.0, 12000.0, dist) * 0.5), rk.a.a); }
+        if (dist > 1500.0) { rk.a = vec4f(mix(rk.a.rgb, ground_tone(rk_l) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), smoothstep(1500.0, 5000.0, dist) * 0.8), rk.a.a); }
         // beyond the reach of the outcrop meshes their ledges and shadowed undersides are painted in
         let blk_w = smoothstep(120.0, 260.0, dist) * (1.0 - smoothstep(2500.0, 5000.0, dist));
         if (blk_w > 0.0) {
@@ -2752,6 +2780,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let sm = snow_raw * 1.5 - 0.25 + 0.38 * fray + rough_g * (ledge * 1.5 * smoothstep(0.02, 0.25, slope) + (0.5 - g.a.a) * 0.8) - 0.25 * gul_w * gv + 0.45 * bed;
         snow_amt = mix(snow_raw, smoothstep(0.30, 0.70, sm), 0.35 + 0.65 * rough_g) * smoothstep(0.0, 0.08, snow_raw);
     }
+    // Where snow lies all over a hillside the wind and the sun bare it in places: ribs, sunny banks and steeper ground come
+    // through in streaks, and the hollows and rills between them stay white.
+    let blown = snow_amt * smoothstep(0.02, 0.09, slope);
+    if (blown > 0.0) {
+        let w1 = vnoise3(wp, 1, 7u, 0x521u).x + select(0.0, 0.7 * vnoise3(wp, 1, 5u, 0x522u).x, dist < 9000.0) + select(0.0, 0.5 * vnoise3(wp, 1, 3u, 0x523u).x, dist < 2500.0);
+        snow_amt *= 1.0 - 0.9 * smoothstep(0.0, 0.02, blown) * smoothstep(0.10, 0.40, w1 + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv - 0.20) * smoothstep(0.02, 0.09, slope);
+    }
     var snow_n = vec3f(0.0);
     var snow_c = vec3f(0.85, 0.87, 0.92);
     if (snow_amt > 0.0 && near_w > 0.0) {
@@ -2822,9 +2857,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let along = vec2f(1.7 * moist_n, 3.0 * var1);
         let s1 = vnoise_d(vec2f(bed_y * (1.0 / 13.0) + 1.2 * moist_n, along.x + 0.5 * along.y), 0x721u) * (1.0 - smoothstep(5.0, 12.0, bed_px));
         let s2 = vnoise_d(vec2f(bed_y * (1.0 / 4.5), along.x + along.y), 0x722u) * (1.0 - smoothstep(1.6, 4.0, bed_px));
-        let out = shelf_w * (0.30 * s1.y + 0.24 * s2.y);
+        // (and the great bands a mountain is built of, some 20 m thick and some 150, that thin out and end along the face)
+        let y0 = bed_y + 14.0 * (var2 - 0.5);
+        let s0 = vnoise_d(vec2f(y0 * (1.0 / 70.0) + 1.1 * sin(y0 * (1.0 / 130.0)), 0.6 * along.x + 0.4 * along.y), 0x723u);
+        // (between them stretches of massive rock with hardly a ledge)
+        let few = 0.25 + 0.75 * smoothstep(-0.25, 0.25, s0.x + 0.3 * moist_n);
+        let out = shelf_w * (0.26 * s0.y + few * (0.30 * s1.y + 0.24 * s2.y));
         n = normalize(n - (up - geo_n * dot(up, geo_n)) * out);
-        m.albedo *= 1.0 + shelf_w * (0.20 * s1.x + 0.16 * s2.x);
+        m.albedo *= 1.0 + shelf_w * (0.30 * s0.x + few * (0.20 * s1.x + 0.16 * s2.x));
         m.ao *= 1.0 - 0.30 * clamp(out, 0.0, 1.0);
     }
     n = normalize(n + g.w * (1.15 * (1.0 - snow_amt)) + snow_n * snow_amt);
@@ -2848,6 +2888,38 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // hollows are ranker and see less sky, crowns are drier and paler
         m.albedo *= 1.0 + meso_w * (0.15 * smoothstep(-0.1, 0.7, meso_v) - 0.22 * smoothstep(-0.1, 0.7, -meso_v));
     }
+    // Boulders and single shrubs on open slopes, past the reach of the real ones and for as long as a pixel can show one:
+    // each stands up out of the ground, lit on its sunny side, with its shadow beside it.
+    let dot_w = smoothstep(0.015, 0.05, slope) * (1.0 - smoothstep(0.30, 0.42, slope)) * (1.0 - forest) * (1.0 - tended.y) * (1.0 - sand_w) * (1.0 - bs.b.w) * (1.0 - 0.8 * snow_amt) * select(0.0, 1.0, dist > 260.0);
+    let thick = smoothstep(0.30, 0.62, patch_n * 0.7 + var1 * 0.5 + 0.35 * max(bed, 0.0));   // (dense in one place, none in the next)
+    // (nothing to look for where none grow)
+    if (dot_w * thick > 0.0) {
+        // (what stands up is not drawn out as the ground is at a low angle: a pixel seen square on)
+        let fpd = dist * G.screen.w;
+        // (8 m apart, and from further off clumps and outcrops 32 m apart)
+        for (var k = 0; k < 2; k++) {
+            let w = dot_w * select(smoothstep(260.0, 480.0, dist) * (1.0 - smoothstep(1.6, 3.6, fpd)), smoothstep(400.0, 900.0, dist) * (1.0 - smoothstep(6.0, 14.0, fpd)), k == 1);
+            if (w <= 0.0) { continue; }
+            let c = strewn(wp, select(3u, 5u, k == 1), 0x724u + u32(k));
+            let v = rot * c.xyz;
+            // (a third of the places stay empty, and few are large: even spacing and one size look like a print)
+            let size = fract(c.w * 7.0);
+            let r = (0.06 + 0.18 * size * size) * thick * step(0.33, fract(c.w * 13.0)) + 0.001;
+            // a ball resting on the ground, as the line of sight passes it: it stands up at a low angle too
+            let q = v - geo_n * dot(v, geo_n) + geo_n * (r * 0.6);
+            let ray = i.rel / dist;
+            let miss = q - ray * dot(q, ray);
+            let on = w * (1.0 - smoothstep(r * 0.75, r * 1.1, length(miss))) * step(dot(q, ray), r);
+            // its shadow lies on the ground, longer when the sun is low
+            let sq = q - G.sun_dir.xyz * dot(q, G.sun_dir.xyz);
+            let shade = w * (1.0 - on) * (1.0 - smoothstep(r * 0.7, r * 1.3, length(sq))) * step(0.0, dot(q, G.sun_dir.xyz)) * smoothstep(0.02, 0.15, dot(G.sun_dir.xyz, up));
+            let shrub = step(0.25 + 0.45 * rock_w, fract(c.w * 3.0));
+            let tone = mix(ground_tone(rk_l) * rk_tint, mix(vec3f(0.030, 0.040, 0.018), bs.a.rgb * 0.2, 0.3), shrub) * (0.75 + 0.5 * c.w);
+            let ball = normalize(-miss - ray * sqrt(max(r * r - dot(miss, miss), 0.0)) + geo_n * (0.2 * r));
+            m.albedo = mix(m.albedo, tone, on * 0.95) * (1.0 - 0.65 * shade);
+            n = normalize(mix(n, ball, on * 0.8));
+        }
+    }
     // gullies and ribs of far hillsides: lit and shaded walls, a darker bed
     if (gul_w > 0.0) {
         n = normalize(n - (rot * gul_g) * (0.50 * gul_w * (1.0 - 0.5 * snow_amt)));
@@ -2858,7 +2930,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (i.mesa.w > 0.0) {
         let cf = smoothstep(150.0, 1500.0, dist) * (1.0 - snow_amt);
         m.albedo *= 1.0 - cf * (0.30 * smoothstep(0.2, 1.0, i.mesa.w) + 0.12 * i.mesa.z);
-        m.albedo *= 1.0 + i.mesa.z * smoothstep(60.0, 400.0, dist) * (1.0 - snow_amt) * 0.16 * sin(h * 0.39 + 1.5 * sin(h * 0.083));
+        m.albedo *= 1.0 + i.mesa.z * smoothstep(60.0, 400.0, dist) * (1.0 - snow_amt) * 0.36 * (bed_tone(h * (1.0 / 11.0) + 1.3 * sin(h * 0.037) + 1.5 * var1, 66u) - 0.5);
     }
     // open ground beyond the blades: sunlit tuft tops and the dark thatch between them
     let sward_far = blade_w * (1.0 - forest) * (1.0 - rock_w) * (1.0 - snow_amt) * (1.0 - sand_w) * (1.0 - peb_w) * (1.0 - soil_w) * (1.0 - bare_w);

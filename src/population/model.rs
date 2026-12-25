@@ -193,6 +193,17 @@ impl Place {
         ["park", "plaza", "square", "garden", "sports", "pitch", "market", "stadium", FARMLAND].iter().any(|s| k.contains(s))
     }
 
+    /// A square or small park of a town plan, which is no building.
+    pub fn square(&self) -> bool {
+        self.category == "away" && self.outdoor() && self.kind != FARMLAND
+    }
+
+    /// From how far (squared) people come here on their own. A square holds as many as its size, so it draws from a
+    /// round that grows with it: with one square in a whole centre everybody would go there, and most would find no room.
+    pub fn draws_from(&self) -> f32 {
+        if self.square() { 6.0 * self.size[0] * self.size[1] } else { f32::MAX }
+    }
+
     pub fn is_open(&self, hour: f32) -> bool {
         let [a, b] = self.open;
         if a == b {

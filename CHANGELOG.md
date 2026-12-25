@@ -4,9 +4,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Road cracks and city pavements
+- Cracks in asphalt open and close along their way, split and join again, send out short spurs and seldom run from kerb
+  to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
+- City pavements, kerbs and concrete gutters are the grey of trodden concrete, with more difference from slab to slab.
+  In the noon sun they burned out to near white.
+- The bank between a lawn in town and a raised square is turf. Bare rock showed there under the granite edging.
+
 ### Shopping streets draw people
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
 - At lunch more office workers go out, some only to fetch something, and many take a turn round the block before they go back in.
+- People use the squares and small parks of a town: they eat lunch there, sit on the benches and meet. Until now they did not know of them.
+- After a jump of the camera or the clock the people near by are known at once. In a big city it took seconds, and the street stayed empty that long.
+- After work more people walk past the shops before they go home, and fewer stand about in front of them.
 - The same person made twice at the same moment, such as two drivers, no longer fails with "cannot write characters/cache/...".
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
@@ -16,6 +26,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The walls round canyon country are broken into bays, buttresses and pinnacles that step up over ledges. They were smooth cones.
 - This changes the height of the land there (above 800 m, and at high edges of canyon country). Low land, where towns stand,
   keeps its height.
+
+### Far slopes and rock walls
+- Open slopes past the reach of the real plants carry boulders and single shrubs with shadows, in loose patches. They
+  were blurred stripes of colour.
+- Rock walls far off have uneven beds, massive stretches and dark clefts instead of even stripes like brickwork.
+- Snow on high ridges is blown off in streaks, so a far snow field is no longer one smooth ramp.
 
 ### Night light in towns
 - City lights on water reach most of the way to the viewer and break up on the near waves; the near water is no longer
@@ -2788,6 +2804,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - No strip of soil sticks out like a shelf round the foot of towers any more.
 - Trees close by: a bough of oak, birch, beech or maple is painted as single leaves on twigs with the sky between them, not as a closed disc, and the shaded half of a crown passes on more light. Grain laid by the wind lies one way instead of crossing like hatching.
 
+### Shop signs that can be read in the shade
+- Letters that light up at night are white or coloured acrylic by day, not dark grey, and modern ones with LEDs stay
+  faintly lit all day. One modern shop in four has coloured letters on a white box with lamps in it. Awnings are
+  brighter.
+
 ### Real shops behind the shop windows
 - All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
   another little box: clothes on rails behind the figures, aisles and coolers, tables of goods, a counter with a till.
@@ -2806,6 +2827,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 ### Stills without a weave
 - Screenshots no longer show a fine checkered weave on shaded walls, awnings and balcony undersides. Contact shade kept
   the dots of its first frame for dozens of frames; its first frames now count alike.
+
+### Moustaches, hairlines and short hair
+- Moustaches are full, with their own share of hairs over an even shade, in beards and goatees too.
+- Hairlines have soft edges, sideburns, a close line behind the ear and a tapered nape, without single dark locks on bare
+  temples. Brows are closer and more even.
+- Short hair away from the sun is one head of hair: the contact shade no longer draws a dark rim round every lock.
 
 ## 0.1.0
 
