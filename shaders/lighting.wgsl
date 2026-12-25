@@ -252,7 +252,7 @@ fn light_cluster(rel: vec3f) -> i32 {
 
 // The beam of a vehicle's headlamp as a share of its peak (`axis`.w: 2 low beam, 3 high beam, 4 fog lamp). A low beam
 // is brightest just under a sharp edge a little below level (the edge rises towards the kerb) and faint on the road
-// close by, so the lit road looks even; that is what the law asks of one.
+// close by, or that would outshine everything further on, so the lit road looks even; that is what the law asks of one.
 fn headlamp(d: vec3f, axis: vec4f) -> f32 {
     let z = dot(d, axis.xyz);
     if (z < 0.2) { return 0.0; }
@@ -269,8 +269,9 @@ fn headlamp(d: vec3f, axis: vec4f) -> f32 {
     let below = max(edge - y, 0.0);
     let on = smoothstep(-0.007, 0.004, edge - y);
     if (axis.w > 3.5) { return on * exp(-(x * x) / 0.8 - below / 0.12 - (below * below) / 0.09) + stray; }
-    // (little of it on the road just ahead, or that would outshine everything further on)
-    return on * exp(-(below * below) / 0.012) * (0.75 * exp(-(x * x) / 0.023 - below / 0.045) + 0.3 * exp(-(x * x) / 0.25 - below / 0.09)) + stray;
+    // (some spills on the road from the bumper on: a hundredth of the peak ten degrees down)
+    let near = 0.034 * exp(-(x * x) / 0.55 - below / 0.14);
+    return on * near + on * exp(-(below * below) / 0.012) * (0.75 * exp(-(x * x) / 0.023 - below / 0.045) + 0.3 * exp(-(x * x) / 0.25 - below / 0.09)) + stray;
 }
 
 // How much of a lamp's peak goes the way `d` (unit, from the lamp): 1 for a bulb, its cone, or a headlamp's beam.
