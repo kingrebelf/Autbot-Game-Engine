@@ -1144,11 +1144,11 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
             // (a car in a street mirrors its trees and houses against the sky)
             let w = reflect(-v, n);
             let st = street_mirror(rel, w, r.y, min(rough, 0.5), ground_irr, dot(L, w));
-            env_base = mix(env_sky, st.rgb, st.a * (1.0 - smoothstep(0.35, 0.6, rough)));
+            env_base = mix(env_sky, st.rgb, st.a * (1.0 - smoothstep(0.45, 0.8, rough)));
             env_sky = mix(env_sky, st.rgb, st.a);
         }
         // (the flakes under a car's clear coat mirror the street too, as a blur)
-        let keep = 1.0 - select(smoothstep(0.2, 0.5, rough), smoothstep(0.35, 0.6, rough), g_street > 0.0);
+        let keep = 1.0 - select(smoothstep(0.2, 0.5, rough), smoothstep(0.45, 0.8, rough), g_street > 0.0);
         env = mix(env_base, env_low, below_horizon(r.y, rough) * keep);
         env_coat = mix(env_sky, coat_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
     }

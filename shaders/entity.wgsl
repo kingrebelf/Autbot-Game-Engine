@@ -4071,7 +4071,7 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
     let n2 = (vn(vec2f(uv.x * 47.0 + uv.y * 1.5, uv.y * 2.2), 702u) * runs * 0.9 + vn(vec2f(uv.x * 9.0, uv.y * 1.6), 708u) * 0.8)
         * (1.0 - smoothstep(0.012, 0.04, fw));
     let low = select(0.0, 1.0 - smoothstep(0.16, 0.30 + 0.34 * grime, uv.y + n1 * 0.09 + n2 * 0.035), side);
-    var film = clamp(low * (0.25 + grime * 0.75) + grime * 0.16 * (0.6 + n1 * 0.8), 0.0, 0.95);
+    var film = clamp(low * (0.25 + grime * 0.75) + grime * 0.16 * (0.6 + n1 * 0.45), 0.0, 0.95);
     let mud = vec3f(0.135, 0.115, 0.092);
     switch layer {
         case 0u, 23u: { // paint: colour and flakes under a clear coat (23: on a bumper's plastic)
@@ -4230,7 +4230,8 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
     // (on a tyre it is a grey dust more than mud)
     let soil = select(mud, vec3f(0.092, 0.087, 0.08), layer == 10u || layer == 11u);
     m.alb = mix(m.alb, soil * (0.8 + 0.3 * n1), film);
-    m.rough = mix(m.rough, 0.88, sqrt(film));
+    // (in step with the film: the thinnest haze must not dull the paint in blotches)
+    m.rough = mix(m.rough, 0.88, min(film * 1.3, 1.0));
     m.f0 = mix(m.f0, 0.03, film);
     m.h *= 1.0 - film;
     o.coat.x *= 1.0 - film;
