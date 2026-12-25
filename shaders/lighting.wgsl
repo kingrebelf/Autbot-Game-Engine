@@ -323,9 +323,16 @@ fn ls_add(i: u32, c: vec3f, want: u32) -> vec3f {
 // the first LL.n.w lights (they shine nothing themselves; the clusters sort them like any other); what a header
 // points at lies after the last light, slot by slot: two of numbers, then the lamps (two to a slot), the windows and
 // the boxes (four to a slot).
+// The room a point stands in and, near a doorway, the one next to it, with their shares of its light. (Two of each and
+// no arrays: what is indexed at run time leaves the registers, which cost milliseconds.)
 var<private> rm_n: u32 = 0u;
-var<private> rm_i: array<u32, 3>;
-var<private> rm_w: array<f32, 3>;
+var<private> rm_a: u32 = 0u;
+var<private> rm_b: u32 = 0u;
+var<private> rm_wa: f32 = 0.0;
+var<private> rm_wb: f32 = 0.0;
+// what room_light read of the first of them, for room_mirror
+var<private> rm_r0: LocalLight;
+var<private> rm_r1: LocalLight;
 
 fn room_base(i: u32) -> u32 { return LL.n.x + u32(-3.0 - LL.l[i].color.w); }
 fn room_half(i: u32) -> vec3f { return vec3f(LL.l[i].dir_inner.w, LL.l[i].shadow.y, LL.l[i].shadow.w); }
@@ -342,7 +349,7 @@ fn room_pack(v: f32) -> vec2f { return vec2f(floor(v), fract(v) * 4096.0) / 64.0
 
 // (true: the point is wholly in this one, no need to look further)
 fn room_try(i: u32, p: vec3f, up: vec3f) -> bool {
-    if (rm_n >= 3u) { return false; }
+    if (rm_n >= 2u) { return true; }
     let q = p - LL.l[i].pos_range.xyz;
     let r = LL.l[i].pos_range.w;
     if (dot(q, q) > r * r) { return false; }
@@ -353,15 +360,16 @@ fn room_try(i: u32, p: vec3f, up: vec3f) -> bool {
     let open = LL.l[room_base(i)].shadow.w > 0.5;
     let w = clamp((select(0.13, 0.5, open) - out) / select(0.07, 1.0, open), 0.0, 1.0);
     if (w <= 0.0) { return false; }
-    rm_i[rm_n] = i;
-    rm_w[rm_n] = w;
+    if (rm_n == 0u) { rm_a = i; rm_wa = w; } else { rm_b = i; rm_wb = w; }
     rm_n++;
     return !open && w >= 1.0;
 }
 
-// The rooms a camera-relative point stands in (rm_i, with their shares rm_w); returns how much of its light is theirs.
+// The rooms a camera-relative point stands in (rm_a and rm_b, with their shares); returns how much of its light is theirs.
 fn room_find(p: vec3f, up: vec3f) -> f32 {
     rm_n = 0u;
+    rm_wa = 0.0;
+    rm_wb = 0.0;
     let rooms = LL.n.w;
     if (rooms == 0u || dot(p, p) > 14400.0) { return 0.0; }
     let cl = select(-1, light_cluster(p), LL.n.y == 1u);
@@ -375,19 +383,19 @@ fn room_find(p: vec3f, up: vec3f) -> f32 {
     } else {
         for (var i = 0u; i < min(rooms, 64u); i++) { if (room_try(i, p, up)) { break; } }
     }
-    var sum = 0.0;
-    for (var k = 0u; k < rm_n; k++) { sum += rm_w[k]; }
-    for (var k = 0u; k < rm_n; k++) { rm_w[k] /= max(sum, 1e-4); }
+    let sum = rm_wa + rm_wb;
+    rm_wa /= max(sum, 1e-4);
+    rm_wb /= max(sum, 1e-4);
     return min(sum, 1.0);
 }
 
 // Whether a lamp of its own (a fire, a candle) stands in one of the rooms found: the others are behind walls.
 fn room_holds(p: vec3f, up: vec3f) -> bool {
-    for (var k = 0u; k < rm_n; k++) {
-        let o = abs(room_dir(rm_i[k], p - LL.l[rm_i[k]].pos_range.xyz, up)) - room_half(rm_i[k]);
-        if (max(o.x, max(o.y, o.z)) < 0.4) { return true; }
-    }
-    return false;
+    return rm_n > 0u && room_in(rm_a, p, up) || rm_n > 1u && room_in(rm_b, p, up);
+}
+fn room_in(i: u32, p: vec3f, up: vec3f) -> bool {
+    let o = abs(room_dir(i, p - LL.l[i].pos_range.xyz, up)) - room_half(i);
+    return max(o.x, max(o.y, o.z)) < 0.4;
 }
 
 fn room_side(side: f32) -> vec3f {
@@ -455,13 +463,11 @@ fn room_box(b: vec4f, l: vec3f) -> f32 {
 
 // The light a room gives a point in it (the same units as the sky's: a white surface shows it as it is).
 // `n`: the surface's normal, `sun`: the sun outside these windows (room_outside has been called).
-fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
+fn room_light_one(i: u32, r0: LocalLight, r1: LocalLight, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     let h = room_half(i);
     let base = room_base(i);
     let l = clamp(room_dir(i, p - LL.l[i].pos_range.xyz, up), -h, h);
     let ln = room_dir(i, n, up);
-    let r0 = LL.l[base];
-    let r1 = LL.l[base + 1u];
     let n_lamp = min(u32(r0.pos_range.w), 12u);
     let n_win = min(u32(r0.color.w), 8u);
     let round = r1.pos_range.w;
@@ -509,9 +515,15 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
 }
 
 fn room_light(p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
-    room_outside(LL.l[room_base(rm_i[0]) + 1u].dir_inner.xyz, up, sun);
-    var e = vec3f(0.0);
-    for (var k = 0u; k < rm_n; k++) { e += room_light_one(rm_i[k], p, n, up, sun) * rm_w[k]; }
+    let base = room_base(rm_a);
+    rm_r0 = LL.l[base];
+    rm_r1 = LL.l[base + 1u];
+    room_outside(rm_r1.dir_inner.xyz, up, sun);
+    var e = room_light_one(rm_a, rm_r0, rm_r1, p, n, up, sun) * rm_wa;
+    if (rm_n > 1u) {
+        let b = room_base(rm_b);
+        e += room_light_one(rm_b, LL.l[b], LL.l[b + 1u], p, n, up, sun) * rm_wb;
+    }
     return e;
 }
 
@@ -540,11 +552,11 @@ fn room_pane(a: vec4f, h: vec3f, l: vec3f, d: vec3f, lobe: f32) -> f32 {
 // What a smooth surface in the room mirrors in the direction `r`: walls, ceiling, floor, and the windows and lamps on
 // them, blurred by the roughness (after room_light, which looked out of the windows).
 fn room_mirror(p: vec3f, r: vec3f, rough: f32, up: vec3f) -> vec3f {
-    let i = rm_i[0];
+    let i = rm_a;
     let h = room_half(i);
     let base = room_base(i);
-    let r0 = LL.l[base];
-    let r1 = LL.l[base + 1u];
+    let r0 = rm_r0;
+    let r1 = rm_r1;
     let l = clamp(room_dir(i, p - LL.l[i].pos_range.xyz, up), -h * 0.999, h * 0.999);
     let d = room_dir(i, r, up);
     let n_lamp = min(u32(r0.pos_range.w), 12u);
