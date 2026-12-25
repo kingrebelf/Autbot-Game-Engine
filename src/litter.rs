@@ -127,7 +127,7 @@ fn leaves(sp: &Species, lod: u32) -> Mesh {
     let mut mesh = Mesh::default();
     let rng = Rng::new(seed_of(sp));
     // (up close a patch is a real pile: leaves on leaves, with twig ends and mast between them)
-    let n = if lod == 0 { 21 } else { 7 };
+    let n = if lod == 0 { 19 } else { 7 };
     for k in 0..n {
         let a = rng.range(0.0, std::f32::consts::TAU);
         let rad = 0.36 * rng.next().sqrt();
