@@ -439,6 +439,10 @@ pub struct TrafficSim {
     pub cars: Vec<Car>,
     pub t: f64,
     pub index: NetIndex,
+    /// the network's revision `index` was made from, and whether every year counts
+    index_of_net: (u64, bool),
+    /// most time a step may take to fill new streets, ms (the engine's; none in a simulation of its own)
+    pub fill_ms: f32,
     /// the bus stops, in the order the buses take them
     pub stops: Vec<bus::Stop>,
     pub occ: HashMap<Seg, Vec<Occ>>,
@@ -494,6 +498,8 @@ impl TrafficSim {
             cars: vec![],
             t: 0.0,
             index: NetIndex::default(),
+            index_of_net: (0, false),
+            fill_ms: f32::MAX,
             stops: vec![],
             occ: HashMap::new(),
             obstacles: vec![],
@@ -542,6 +548,11 @@ impl TrafficSim {
 
     /// Build the per-network lookups (again, when the network changed).
     pub fn ensure_index(&mut self, net: &RoadNetwork) {
+        // (counting a city's lanes takes as long as driving on them)
+        if net.revision != 0 && self.index_of_net == (net.revision, self.cfg.any_year) {
+            return;
+        }
+        self.index_of_net = (net.revision, self.cfg.any_year);
         let motor = net.roads_iter().filter(|r| self.cfg.any_year || r.motoring() > 0.0).count();
         let sig = (net.lanes_iter().count() + (motor << 32), net.connectors_iter().count(), net.spaces_iter().count(), net.lanes_iter().map(|l| l.length as f64).sum::<f64>().to_bits());
         if sig == self.index.signature {

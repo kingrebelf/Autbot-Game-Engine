@@ -306,6 +306,11 @@ Two things set it apart:
 
 ![Inside a broadleaf forest laid out by competition for light: old trees, saplings, gaps](docs/images/forest_ecology.jpg)
 
+Most leaves, needles, ferns, flowers and barks are photographs of the real thing (CC0 scans, [sources](assets/scans/SOURCES.json)),
+used leaf by leaf from arm's length to the horizon:
+
+![An oak, a birch trunk, a spruce and beech boughs](docs/images/trees_photo.jpg)
+
 
 ![Character Studio: the nine presets, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
 
@@ -528,6 +533,9 @@ shut lines and seals, a cabin behind the glass, layered paint, tyres with tread 
 crash the nose folds up and its paint cracks to bare steel, the windscreen crazes, the headlamps go out, and glass and
 coolant stay on the road. Traffic cars become soft bodies only when they are in a crash, so a street
 full of them stays cheap, and one setting turns damage off for a game that does not want it.
+
+![A white saloon on a street at noon, traffic behind it](docs/images/vehicles/street_noon.jpg)
+![The same street in the rain: a hatchback from behind, wet asphalt, traffic with its lamps on](docs/images/vehicles/street_rain.jpg)
 
 ![A built-in sedan that ran into a parked hatchback, and one that drove into a concrete wall at 55 km/h](docs/images/vehicles/builtin_crash.jpg)
 

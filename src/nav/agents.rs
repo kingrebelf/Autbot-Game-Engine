@@ -55,6 +55,20 @@ pub enum State {
     Failed,
 }
 
+impl State {
+    /// As serde writes it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            State::Idle => "idle",
+            State::Planning => "planning",
+            State::Moving => "moving",
+            State::Waiting => "waiting",
+            State::Arrived => "arrived",
+            State::Failed => "failed",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Agent {
     pub id: u32,

@@ -1,0 +1,140 @@
+{
+ "about": "Photo scans of leaves, twigs and flowers, all CC0 1.0, cut out and packed into the sheets of this folder by tools/scans/plants.py. (The barks are in ../../SOURCES.json.)",
+ "scans": [
+  {
+   "id": "LeafSet016",
+   "site": "ambientCG",
+   "page": "https://ambientcg.com/a/LeafSet016",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "oak"
+   ]
+  },
+  {
+   "id": "LeafSet024",
+   "site": "ambientCG",
+   "page": "https://ambientcg.com/a/LeafSet024",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "beech"
+   ]
+  },
+  {
+   "id": "LeafSet010",
+   "site": "ambientCG",
+   "page": "https://ambientcg.com/a/LeafSet010",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "maple"
+   ]
+  },
+  {
+   "id": "LeafSet014",
+   "site": "ambientCG",
+   "page": "https://ambientcg.com/a/LeafSet014",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "shrub"
+   ]
+  },
+  {
+   "id": "LeafSet019",
+   "site": "ambientCG",
+   "page": "https://ambientcg.com/a/LeafSet019",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "flat"
+   ]
+  },
+  {
+   "id": "FlowerSet001",
+   "site": "ambientCG",
+   "page": "https://ambientcg.com/a/FlowerSet001",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "daisy"
+   ]
+  },
+  {
+   "id": "shrub_01",
+   "site": "Poly Haven",
+   "page": "https://polyhaven.com/a/shrub_01",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "birch"
+   ]
+  },
+  {
+   "id": "shrub_02",
+   "site": "Poly Haven",
+   "page": "https://polyhaven.com/a/shrub_02",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "willow"
+   ]
+  },
+  {
+   "id": "fern_02",
+   "site": "Poly Haven",
+   "page": "https://polyhaven.com/a/fern_02",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "fern"
+   ]
+  },
+  {
+   "id": "jacaranda_tree",
+   "site": "Poly Haven",
+   "page": "https://polyhaven.com/a/jacaranda_tree",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "pinnate"
+   ]
+  },
+  {
+   "id": "fir_tree_01",
+   "site": "Poly Haven",
+   "page": "https://polyhaven.com/a/fir_tree_01",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "fir"
+   ]
+  },
+  {
+   "id": "pine_tree_01",
+   "site": "Poly Haven",
+   "page": "https://polyhaven.com/a/pine_tree_01",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "pine"
+   ]
+  },
+  {
+   "id": "celandine_01",
+   "site": "Poly Haven",
+   "page": "https://polyhaven.com/a/celandine_01",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "yellow"
+   ]
+  },
+  {
+   "id": "dandelion_01",
+   "site": "Poly Haven",
+   "page": "https://polyhaven.com/a/dandelion_01",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "yellow"
+   ]
+  },
+  {
+   "id": "weed_plant_02",
+   "site": "Poly Haven",
+   "page": "https://polyhaven.com/a/weed_plant_02",
+   "licence": "CC0 1.0",
+   "used_in": [
+    "dock"
+   ]
+  }
+ ]
+}

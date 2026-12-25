@@ -103,7 +103,7 @@ fn t_start(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut cfg = TrafficConfig { area: area_of(e, p)?, ..Default::default() };
     apply_settings(&mut cfg, p)?;
     let st = world::start(e, cfg)?;
-    e.city_life.no_traffic = false;
+    (e.city_life.no_traffic, e.city_life.traffic) = (false, false);
     Ok(json!({"started": true, "cars": st.cars, "target_on_road": r2(st.target), "spawned": st.spawned, "state": state(e, 8, 0)}))
 }
 

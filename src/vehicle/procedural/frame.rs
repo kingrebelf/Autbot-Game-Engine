@@ -159,7 +159,8 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
     let shell_steel = |y: f64| {
         let h = zone(y);
         let deform = (SOFT + HARD * h) * m;
-        Steel(k, 160.0, deform, deform * 9.0)
+        // (damped so that the brakes' pulsing, hard on them in a bend at 25 km/h, does not shake the rails until they bend)
+        Steel(k, 320.0, deform, deform * 9.0)
     };
     // within a ring, and from ring to ring
     let pairs = |b: &mut Build, a: &[usize], c: &[usize], reach: f64| {
@@ -320,7 +321,7 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
     // ---------------------------------------------------------------- suspension
     let r = s.wheel_r;
     let mut rows: Vec<Map<String, Value>> = vec![];
-    let link = Steel(4.0e6, 200.0, 9.0e4 * m, 4.0e5 * m);
+    let link = Steel(4.0e6, 400.0, 9.0e4 * m, 4.0e5 * m);
     for (name, y, side, is_front) in [("FL", look.axle_f, 1.0, true), ("FR", look.axle_f, -1.0, true), ("RL", look.axle_r, 1.0, false), ("RR", look.axle_r, -1.0, false)] {
         let t = s.track * 0.5;
         let at = |x: f64, dy: f64, z: f64| DVec3::new(side * x, y + dy, z);
@@ -372,10 +373,10 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
         let body: Vec<usize> = shell.iter().copied().filter(|&i| b.d.nodes[i].pos.x * side > -0.1).collect();
         for (i, &a) in frame.iter().enumerate() {
             for &c in &frame[i + 1..] {
-                b.beam(a, c, Steel(3.0e6, 180.0, 5.0e4 * m, 4.0e5 * m));
+                b.beam(a, c, Steel(3.0e6, 360.0, 5.0e4 * m, 4.0e5 * m));
             }
             for c in b.near(a, &body, 5) {
-                b.beam(a, c, Steel(3.0e6, 180.0, 2.4e4 * m, 2.5e5 * m));
+                b.beam(a, c, Steel(3.0e6, 360.0, 2.4e4 * m, 2.5e5 * m));
             }
         }
         // spring, shock absorber with its stops: 1.4 Hz or so on a corner
