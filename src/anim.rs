@@ -1041,7 +1041,7 @@ pub fn due(e: &crate::engine::Engine, id: u32) -> bool {
     if i.rested {
         return false;
     }
-    let every = lod_every(e.renderer.skin.seen.get(&i.range.base_vertex).copied(), e.settings.anim_lod_distance);
+    let every = lod_every(e.skin.seen.get(&i.range.base_vertex).copied(), e.settings.anim_lod_distance);
     (e.anims.frame + id as u64).is_multiple_of(every)
 }
 
@@ -1054,10 +1054,13 @@ pub fn upload_pose(e: &mut crate::engine::Engine, id: u32, model: &Model, pose: 
     let Some(i) = e.anims.inst.get_mut(&id) else { return };
     i.rested = i.clip.is_none() && i.from.is_none() && i.graph.is_none() && !ik;
     let range = i.range;
-    if e.renderer.skin.has(id) {
+    if e.skin.ids.contains(&id) {
         model.palette(pose, &mut e.anims.palette);
-        e.renderer.skin.set_palette(id, &e.anims.palette);
-        e.renderer.skin.set_morph(id, morph);
+        let (palette, morph) = (e.anims.palette.clone(), morph.to_vec());
+        e.skin.later(move |s| {
+            s.set_palette(id, &palette);
+            s.set_morph(id, &morph);
+        });
     } else {
         model.palette(pose, &mut e.anims.palette);
         model.skin_palette(&e.anims.palette, morph, &mut e.anims.scratch);
@@ -1079,8 +1082,11 @@ fn pose_plain(e: &mut crate::engine::Engine, list: Vec<(u32, String, Arc<Model>)
     let out: Vec<_> = if list.len() < 8 { list.iter().map(one).collect() } else { crate::engine::frame_pool().install(|| list.par_iter().with_min_len(4).map(one).collect()) };
     for ((id, mesh, model), done) in list.into_iter().zip(out) {
         let Some((pose, morph, palette)) = done else { continue };
-        e.renderer.skin.set_palette(id, &palette);
-        e.renderer.skin.set_morph(id, &morph);
+        let mats = palette.clone();
+        e.skin.later(move |s| {
+            s.set_palette(id, &mats);
+            s.set_morph(id, &morph);
+        });
         e.anims.posed += 1;
         crate::cloth::queue(e, id, &mesh, &model, palette);
         let cloth = crate::cloth::wants(e, id);
@@ -1095,6 +1101,10 @@ fn pose_plain(e: &mut crate::engine::Engine, list: Vec<(u32, String, Arc<Model>)
 /// Every frame: advance the clips of animated entities and give the ones that need it a new pose.
 pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     let t = crate::perf::Stopwatch::new();
+    if e.skin.waiting() || e.skin.ok.is_none() {
+        e.skin.catch_up(&mut e.renderer.skin);
+        e.skin.look(&e.renderer);
+    }
     let (inst, wanted) = (&e.anims.inst, &e.anims.wanted);
     let list: Vec<(u32, String, String, f32, bool, crate::animgraph::Fields, String, bool)> = {
         use rayon::prelude::*;
@@ -1111,13 +1121,14 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     for id in gone {
         e.anims.remove(id);
         e.anims.wanted.remove(&id);
-        e.renderer.skin.unregister(id);
+        e.skin.unregister(id);
         crate::ik::forget(&mut e.anims.ik, id);
     }
     // GPU skinning, unless it is turned off or the entity vertex buffer is too big to bind
-    let gpu = e.settings.gpu_skinning && e.renderer.gpu_skinning_ok();
-    if !gpu && e.renderer.skin.len() > 0 {
-        e.renderer.skin.clear();
+    let gpu = e.settings.gpu_skinning && e.skin.ok == Some(true);
+    if !gpu && !e.skin.ids.is_empty() {
+        e.skin.ids.clear();
+        e.skin.later(|s| s.clear());
         for i in e.anims.inst.values_mut() {
             i.rested = false;
         }
@@ -1158,9 +1169,11 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
             };
             e.anims.add(id, &mesh, range);
         }
-        if gpu && !e.renderer.skin.has(id) {
+        if gpu && !e.skin.ids.contains(&id) {
             let range = e.anims.inst[&id].range;
             let ready = e.anims.sources.remove(&mesh);
+            e.skin.catch_up(&mut e.renderer.skin);
+            e.skin.ids.insert(id);
             e.renderer.skin.register(id, &mesh, model.bone_count() as u32, || ready.unwrap_or_else(|| model.gpu_source()), range);
             e.renderer.entity_mesh_deforms(range);
             e.anims.inst.get_mut(&id).unwrap().rested = false;
@@ -1238,7 +1251,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     e.perf.cpu("anim cloth", t.ms());
     // which ranges the renderer should watch for the level of detail
     let watch: std::collections::HashMap<i32, f32> = e.anims.inst.values().filter_map(|i| Some((i.range.base_vertex, e.anims.models.get(&i.mesh)?.as_ref().ok()?.reach))).collect();
-    e.renderer.skin.watch = watch;
+    e.skin.later(move |s| s.watch = watch);
     e.anims.total_vertices = e.anims.vertices();
     for f in finished {
         e.agent.emit(e.time, "animation_finished", f);

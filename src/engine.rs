@@ -169,6 +169,8 @@ pub struct Engine {
     pub terrain: Terrain,
     /// (drawing on its own thread for part of a frame: see render_ahead.rs before using it in `update`)
     pub renderer: crate::render_ahead::Lent<Renderer>,
+    /// what new poses change in the renderer's skinner, until the next frame is made (skin.rs)
+    pub skin: crate::skin::Desk,
     /// how long the frame's steps take
     pub perf: crate::perf::CpuTimes,
     pub player: Player,
@@ -518,6 +520,7 @@ impl Engine {
             arches: Default::default(),
             terrain: Terrain::new(),
             perf: renderer.perf.cpu_times(),
+            skin: Default::default(),
             renderer: crate::render_ahead::Lent::new(renderer),
             player: Player::new(DVec3::Y),
             scripts: Scripts::new(),
@@ -1520,6 +1523,10 @@ impl Engine {
     /// `build_frame` without the choice of the entities to draw, which needs nothing of the engine
     /// (`FrameOwned::select_entities`).
     fn frame_parts(&mut self, width: u32, height: u32, with_hud: bool) -> FrameOwned {
+        // (the first thing in a frame that needs the renderer: from here on it has to be done with the last one)
+        self.renderer.wait();
+        self.skin.catch_up(&mut self.renderer.skin);
+        self.skin.look(&self.renderer);
         let fb = self.frame_body;
         let t = self.utime();
         let pos = self.cosmos.positions(t);

@@ -43,7 +43,7 @@ fn note_wait() {
         return;
     }
     let trace = std::backtrace::Backtrace::force_capture().to_string();
-    let own = |l: &str| l.contains("autbot::") && !l.contains("render_ahead") && !l.contains("guard");
+    let own = |l: &str| l.contains("autbot::") && !l.contains("render_ahead") && !l.contains("<autbot::renderer::Renderer>") && !l.contains("guard");
     let who = trace.lines().filter(|l| own(l)).take(3).map(|l| l.split_once(": ").map_or(l, |x| x.1).trim()).collect::<Vec<_>>().join(" < ");
     let mut s = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     match s.1.iter_mut().find(|x| x.0 == who) {
