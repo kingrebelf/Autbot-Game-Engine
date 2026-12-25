@@ -270,6 +270,7 @@ pub fn lights(e: &Engine, b2r: DMat3, center: DVec3, out: &mut Vec<crate::render
                 // (inside the lamp's own glass and housing: a shadow would black it out)
                 shadows: false,
                 size: 0.1,
+                room: None,
             };
             let mut g = crate::lights::gpu(&el, rel, axes, e.time, v.id * 64 + l.function);
             if let (true, Some(beam)) = (l.spot > 0.0, lights::beam(l.function)) {

@@ -343,7 +343,276 @@ fn ls_add(i: u32, c: vec3f, want: u32) -> vec3f {
     return out;
 }
 
-fn local_lights(albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32, frag: vec2f) -> vec3f {
+// ---------------------------------------------------------- light inside rooms (src/roomlight.rs)
+// A furnished room is a box that knows its lamps, windows, furniture and colours. The headers of the nearest rooms are
+// the first LL.n.w lights (they shine nothing themselves; the clusters sort them like any other); what a header
+// points at lies after the last light, slot by slot: two of numbers, then the lamps, the windows and the boxes, four to
+// a slot.
+// The room a point stands in and, near a doorway, the one next to it, with their shares of its light. (Two of each and
+// no arrays: what is indexed at run time leaves the registers, which cost milliseconds.)
+var<private> rm_n: u32 = 0u;
+var<private> rm_a: u32 = 0u;
+var<private> rm_b: u32 = 0u;
+var<private> rm_wa: f32 = 0.0;
+var<private> rm_wb: f32 = 0.0;
+
+fn room_base(i: u32) -> u32 { return LL.n.x + u32(-3.0 - LL.l[i].color.w); }
+fn room_half(i: u32) -> vec3f { return vec3f(LL.l[i].dir_inner.w, LL.l[i].shadow.y, LL.l[i].shadow.w); }
+// A direction in the room's own frame (x and z along its walls, y up), and back.
+fn room_dir(i: u32, d: vec3f, up: vec3f) -> vec3f {
+    let x = LL.l[i].dir_inner.xyz;
+    return vec3f(dot(d, x), dot(d, up), dot(d, cross(x, up)));
+}
+fn room_out(i: u32, d: vec3f, up: vec3f) -> vec3f {
+    let x = LL.l[i].dir_inner.xyz;
+    return x * d.x + up * d.y + cross(x, up) * d.z;
+}
+fn room_pack(v: f32) -> vec2f { return vec2f(floor(v), fract(v) * 4096.0) / 64.0; }
+
+// (true: the point is wholly in this one, no need to look further)
+fn room_try(i: u32, p: vec3f, up: vec3f) -> bool {
+    if (rm_n >= 2u) { return true; }
+    let q = p - LL.l[i].pos_range.xyz;
+    let r = LL.l[i].pos_range.w;
+    if (dot(q, q) > r * r) { return false; }
+    let o = abs(room_dir(i, q, up)) - room_half(i);
+    let out = max(o.x, max(o.y, o.z));
+    if (out > 0.5) { return false; }
+    // (open to its neighbours: its light fades into theirs over a metre)
+    let open = LL.l[room_base(i)].shadow.w > 0.5;
+    let w = clamp((select(0.13, 0.5, open) - out) / select(0.07, 1.0, open), 0.0, 1.0);
+    if (w <= 0.0) { return false; }
+    if (rm_n == 0u) { rm_a = i; rm_wa = w; } else { rm_b = i; rm_wb = w; }
+    rm_n++;
+    return !open && w >= 1.0;
+}
+
+// The rooms a camera-relative point stands in (rm_a and rm_b, with their shares); returns how much of its light is theirs.
+fn room_find(p: vec3f, up: vec3f) -> f32 {
+    rm_n = 0u;
+    rm_wa = 0.0;
+    rm_wb = 0.0;
+    let rooms = LL.n.w;
+    if (rooms == 0u || dot(p, p) > 14400.0) { return 0.0; }
+    let cl = select(-1, light_cluster(p), LL.n.y == 1u);
+    if (cl >= 0) {
+        let g = LL.grid[cl];
+        for (var j = 0u; j < min(g.y, 64u); j++) {
+            let i = LL.idx[g.x + j];
+            if (i >= rooms) { break; }
+            if (room_try(i, p, up)) { break; }
+        }
+    } else {
+        for (var i = 0u; i < min(rooms, 64u); i++) { if (room_try(i, p, up)) { break; } }
+    }
+    let sum = rm_wa + rm_wb;
+    rm_wa /= max(sum, 1e-4);
+    rm_wb /= max(sum, 1e-4);
+    return min(sum, 1.0);
+}
+
+// Whether a lamp of its own (a fire, a candle) stands in one of the rooms found: the others are behind walls.
+fn room_holds(p: vec3f, up: vec3f) -> bool {
+    return rm_n > 0u && room_in(rm_a, p, up) || rm_n > 1u && room_in(rm_b, p, up);
+}
+fn room_in(i: u32, p: vec3f, up: vec3f) -> bool {
+    let o = abs(room_dir(i, p - LL.l[i].pos_range.xyz, up)) - room_half(i);
+    return max(o.x, max(o.y, o.z)) < 0.4;
+}
+
+fn room_side(side: f32) -> vec3f {
+    if (side < 0.5) { return vec3f(0.0, 0.0, -1.0); }
+    if (side < 1.5) { return vec3f(1.0, 0.0, 0.0); }
+    if (side < 2.5) { return vec3f(0.0, 0.0, 1.0); }
+    return vec3f(-1.0, 0.0, 0.0);
+}
+
+// What shines in through the windows of a room: the sky, with houses and trees before its lower part, and the lit
+// ground (rm_sky and rm_ground, worked out once a pixel for the way most windows look).
+var<private> rm_sky: vec3f;
+var<private> rm_ground: vec3f;
+fn room_outside(o: vec3f, up: vec3f, sun: vec3f) {
+    let sky = sky_ambient(align_to_y(normalize(o + up * 0.35), up)) / SKY_FILL * sky_day(up);
+    let night = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * (0.5 * G.style.y);
+    rm_ground = (sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.6 + sky) * vec3f(0.20, 0.19, 0.17) + night;
+    rm_sky = sky * 1.2 + night;
+}
+
+// By day few lamps burn at home where there are windows.
+fn room_burn(n_win: u32, round: f32) -> f32 {
+    return select(1.0, mix(0.55, 1.0, G.style.y), n_win > 0u && round > 0.1);
+}
+
+// One lamp's share of the light: `a` its x, z and half sizes, and in one number its height and share.
+fn room_lamp(a: vec4f, l: vec3f, ln: vec3f, round: f32) -> f32 {
+    let s = room_pack(a.z);
+    // (from the part of a large lamp that is nearer the point than its middle)
+    let e = a.xy + clamp(l.xz - a.xy, -s, s) * 0.5 - l.xz;
+    let d = vec3f(e.x, floor(a.w) / 64.0 - l.y, e.y);
+    let r2 = max(dot(d, d), 1e-4);
+    let ir = inverseSqrt(r2);
+    let down = max(d.y * ir, 0.0);
+    return fract(a.w) * max(dot(ln, d) * ir, 0.0) * mix(down, 0.25 + 0.25 * down, round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round));
+}
+
+// One window: x the share of the hemisphere it fills, y how high it shows (sky or ground), z the light it lets in for
+// the walls to spread, w the sun's part of that. `Ls`: to the sun, in the room's frame.
+fn room_window(a: vec4f, h: vec3f, l: vec3f, ln: vec3f, Ls: vec3f, spread: f32) -> vec4f {
+    let s = room_pack(a.w);
+    let area = 4.0 * s.x * s.y;
+    if (area <= 0.0) { return vec4f(0.0); }
+    let o = room_side(a.z);
+    let along = abs(o.zyx);
+    let mid = o * h + along * a.x + vec3f(0.0, a.y, 0.0);
+    let q = l - mid;
+    let d = (along * clamp(dot(q, along), -s.x, s.x) + vec3f(0.0, clamp(q.y, -s.y, s.y), 0.0)) * 0.5 - q;
+    let r2 = max(dot(d, d), 1e-4);
+    let ir = inverseSqrt(r2);
+    let f = area * max(dot(ln, d) * ir, 0.0) * max(dot(o, d) * ir, 0.0) / (PI * r2 + area);
+    let near = area * 1.9 / (1.0 + spread * r2 * ir);
+    return vec4f(f, smoothstep(-0.12, 0.18, d.y * ir), near, near * max(dot(o, Ls), 0.0) * 0.45);
+}
+
+// The share of the hemisphere over a floor point `l` that a box on the floor leaves open.
+fn room_box(b: vec4f, l: vec3f) -> f32 {
+    let s = room_pack(b.w);
+    let e = abs(l.xz - b.xy) - s;
+    if (b.z <= 0.0 || max(e.x, e.y) > b.z * 1.6) { return 1.0; }
+    let sd = length(max(e, vec2f(0.0))) + min(max(e.x, e.y), 0.0);
+    // (under it, a bed or a desk, more than beside it)
+    let wide = max(s.x, s.y);
+    let beside = 0.5 * (1.0 - max(sd, 0.0) / sqrt(sd * sd + b.z * b.z)) * wide / (wide + 0.8 * max(sd, 0.0)) * (1.0 - smoothstep(b.z * 0.9, b.z * 1.6, sd));
+    return 1.0 - select(beside, 0.5 + 0.38 * smoothstep(0.0, 0.5, -sd), sd < 0.0);
+}
+
+// The light a room gives a point in it (the same units as the sky's: a white surface shows it as it is).
+// `n`: the surface's normal, `sun`: the sun outside these windows (room_outside has been called).
+fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
+    let h = room_half(i);
+    let base = room_base(i);
+    let l = clamp(room_dir(i, p - LL.l[i].pos_range.xyz, up), -h, h);
+    let ln = room_dir(i, n, up);
+    let r0 = LL.l[base];
+    let r1 = LL.l[base + 1u];
+    let n_lamp = min(u32(r0.pos_range.w), 12u);
+    let n_win = min(u32(r0.color.w), 8u);
+    let round = r1.pos_range.w;
+    let burn = room_burn(n_win, round);
+    var at = base + 2u;
+    var lamps = 0.0;
+    for (var k = 0u; k < n_lamp; k += 4u) {
+        let s = LL.l[at + k / 4u];
+        lamps += room_lamp(s.pos_range, l, ln, round) + room_lamp(s.color, l, ln, round) + room_lamp(s.dir_inner, l, ln, round) + room_lamp(s.shadow, l, ln, round);
+    }
+    at += (n_lamp + 3u) / 4u;
+    var direct = vec3f(0.0);
+    var near = vec2f(0.0);
+    if (n_win > 0u) {
+        let Ls = room_dir(i, G.sun_dir.xyz, up);
+        let spread = 1.8 / max(h.x, h.z);
+        for (var k = 0u; k < n_win; k += 4u) {
+            let s = LL.l[at + k / 4u];
+            let a = room_window(s.pos_range, h, l, ln, Ls, spread);
+            let b = room_window(s.color, h, l, ln, Ls, spread);
+            let c = room_window(s.dir_inner, h, l, ln, Ls, spread);
+            let d = room_window(s.shadow, h, l, ln, Ls, spread);
+            let f = vec4f(a.x, b.x, c.x, d.x);
+            let y = vec4f(a.y, b.y, c.y, d.y);
+            direct += rm_sky * dot(f, y) + rm_ground * dot(f, 1.0 - y);
+            near += a.zw + b.zw + c.zw + d.zw;
+        }
+        at += (n_win + 3u) / 4u;
+    }
+    // the light that comes in lights the room again from its walls, most near the window; and the sun's patch does
+    let bounced = (rm_sky * 0.6 + rm_ground * 0.2) * near.x + sun * near.y;
+    // corners see less of the room, and what stands on the floor shades it
+    let g = h - abs(l);
+    let c3 = 1.0 - 0.30 * exp(-g / 0.22) * (1.0 - abs(ln));
+    var open = c3.x * c3.y * c3.z;
+    if (ln.y > 0.6 && l.y < 0.07 - h.y) {
+        let n_box = min(u32(r0.dir_inner.w), 32u);
+        for (var k = 0u; k < n_box; k += 4u) {
+            let s = LL.l[at + k / 4u];
+            open *= room_box(s.pos_range, l) * room_box(s.color, l) * room_box(s.dir_inner, l) * room_box(s.shadow, l);
+        }
+    }
+    return (r1.color.rgb * (burn * lamps) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn + bounced * r0.color.rgb) * open;
+}
+
+fn room_light(p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
+    room_outside(LL.l[room_base(rm_a) + 1u].dir_inner.xyz, up, sun);
+    var e = room_light_one(rm_a, p, n, up, sun) * rm_wa;
+    if (rm_n > 1u) { e += room_light_one(rm_b, p, n, up, sun) * rm_wb; }
+    return e;
+}
+
+// One lamp seen from `l` along `d`, blurred by `lobe`: how much of its light per square metre shows.
+fn room_glint(a: vec4f, l: vec3f, d: vec3f, t: f32, lobe: f32) -> f32 {
+    let s = room_pack(a.z);
+    let tl = (floor(a.w) / 64.0 - l.y) / select(d.y, 1e-5, abs(d.y) < 1e-5);
+    if (tl <= 0.0 || tl > t + 0.6) { return 0.0; }
+    let b = lobe * tl + 0.01;
+    let e = abs(l.xz + d.xz * tl - a.xy) - s;
+    return fract(a.w) * smoothstep(b, -min(b, s.x), e.x) * smoothstep(b, -min(b, s.y), e.y) / (4.0 * (s.x + b) * (s.y + b));
+}
+
+// One window seen from `l` along `d`: how much of it shows.
+fn room_pane(a: vec4f, h: vec3f, l: vec3f, d: vec3f, lobe: f32) -> f32 {
+    let s = room_pack(a.w);
+    let o = room_side(a.z);
+    let c = dot(o, d);
+    if (c <= 0.0 || s.x <= 0.0) { return 0.0; }
+    let tw = (dot(abs(o), h) - dot(o, l)) / c;
+    let b = lobe * tw / max(c, 0.2) + 0.015;
+    let w = l + d * tw;
+    let e = abs(vec2f(dot(w, abs(o.zyx)) - a.x, w.y - a.y)) - s;
+    return smoothstep(b, -min(b, s.x), e.x) * smoothstep(b, -min(b, s.y), e.y) * s.x * s.y / ((s.x + b * 0.5) * (s.y + b * 0.5));
+}
+
+// What a smooth surface in the room mirrors in the direction `r`: walls, ceiling, floor, and the windows and lamps on
+// them, blurred by the roughness (after room_light, which looked out of the windows).
+fn room_mirror(p: vec3f, r: vec3f, rough: f32, up: vec3f) -> vec3f {
+    let i = rm_a;
+    let h = room_half(i);
+    let base = room_base(i);
+    let r0 = LL.l[base];
+    let r1 = LL.l[base + 1u];
+    let l = clamp(room_dir(i, p - LL.l[i].pos_range.xyz, up), -h * 0.999, h * 0.999);
+    let d = room_dir(i, r, up);
+    let n_lamp = min(u32(r0.pos_range.w), 12u);
+    let n_win = min(u32(r0.color.w), 8u);
+    let burn = room_burn(n_win, r1.pos_range.w);
+    let even = r0.pos_range.rgb * burn;
+    let flux = r1.color.rgb * burn;
+    let t3 = (sign(d) * h - l) / select(d, vec3f(1e-5), abs(d) < vec3f(1e-5));
+    let t = min(abs(t3.x), min(abs(t3.y), abs(t3.z)));
+    let floor_e = even + flux * 0.5 / (4.0 * h.x * h.z);
+    var paint = r0.shadow.rgb * mix(even, floor_e, 0.5);
+    if (abs(t3.y) <= t) { paint = select(r0.dir_inner.rgb * floor_e, r1.pos_range.rgb * even, d.y > 0.0); }
+    // (a matt surface or an eggshell wall shows neither lamps nor windows: the light it gets from them is in room_light)
+    let shows = smoothstep(0.6, 0.35, rough);
+    if (shows <= 0.0) { return paint; }
+    let lobe = 1.5 * rough * rough + 0.004;
+    var at = base + 2u;
+    if (d.y > 0.0) {
+        var glint = 0.0;
+        for (var k = 0u; k < n_lamp; k += 4u) {
+            let s = LL.l[at + k / 4u];
+            glint += room_glint(s.pos_range, l, d, t, lobe) + room_glint(s.color, l, d, t, lobe) + room_glint(s.dir_inner, l, d, t, lobe) + room_glint(s.shadow, l, d, t, lobe);
+        }
+        paint += flux * (glint * shows);
+    }
+    at += (n_lamp + 3u) / 4u;
+    var pane = 0.0;
+    for (var k = 0u; k < n_win; k += 4u) {
+        let s = LL.l[at + k / 4u];
+        pane += room_pane(s.pos_range, h, l, d, lobe) + room_pane(s.color, h, l, d, lobe) + room_pane(s.dir_inner, h, l, d, lobe) + room_pane(s.shadow, h, l, d, lobe);
+    }
+    return mix(paint, mix(rm_ground, rm_sky, smoothstep(-0.12, 0.18, d.y)) * 0.8, min(pane, 1.0) * shows);
+}
+
+// `room`: how much of the point's light is that of the rooms it stands in (room_find)
+fn local_lights(albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32, frag: vec2f, up: vec3f, room: f32) -> vec3f {
     var col = vec3f(0.0);
     let total = min(LL.n.x, 4096u);
     if (total == 0u) { return col; }
@@ -355,12 +624,14 @@ fn local_lights(albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f
         let g = LL.grid[cl];
         for (var j = 0u; j < g.y; j++) {
             let i = LL.idx[g.x + j];
+            if (i < LL.n.w || room > 0.5 && !room_holds(LL.l[i].pos_range.xyz, up)) { continue; }
             col += ls_add(i, shade_local(LL.l[i], albedo, n, v, rel, rough, f0, wrap), want);
         }
     } else {
         // no cluster (off screen, or clustering off): the nearest lights
         let cnt = min(total, LC_FALLBACK);
-        for (var i = 0u; i < cnt; i++) {
+        for (var i = min(LL.n.w, total); i < min(LL.n.w + cnt, total); i++) {
+            if (room > 0.5 && !room_holds(LL.l[i].pos_range.xyz, up)) { continue; }
             col += ls_add(i, shade_local(LL.l[i], albedo, n, v, rel, rough, f0, wrap), want);
         }
     }
@@ -562,6 +833,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let rough = mix(mix(s.rough, min(s.rough, mix(0.07, 0.3, porous)), film * 0.85), 0.8, snowy);
     let nov = max(dot(n, v), 1e-3);
     let ss = screen_gi(rel);
+    // inside a furnished room its own lamps and windows light everything, not the sky's estimate (roomlight.rs)
+    let in_room = room_find(rel + s.n * 0.06, s.up);
+    let room_sun = sun * s.sun_occ;
 
     // Shading models of characters and props (Settings skin_sss, hair_shading, material_layers: G.shade)
     let model = s.shade & 15u;
@@ -639,8 +913,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     }
 
     // sky light, canopy-filtered light, and screen-space bounce
-    // (leaves let light through and past them: what hides the sky from a crown hides less of it than a wall would)
-    let occ = s_ao * mix(ss.a, sqrt(ss.a), s.foliage);
+    // (leaves let light through and past them: what hides the sky from a crown hides less of it than a wall would. And the
+    // light of a room knows its corners and furniture already: what the screen adds there is the shade of small things)
+    let occ = s_ao * mix(mix(ss.a, sqrt(ss.a), s.foliage), 0.3 + 0.7 * sqrt(ss.a), in_room);
     // sky light that reaches a shaded surface has been filtered by leaves on the way
     let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
     // A surface that does not face straight up sees ground instead of sky over part of
@@ -648,16 +923,21 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let down = 0.5 - 0.5 * nu.y;
     // (in a room the light comes back from plaster and floors, not from soil and leaves: no green ceilings)
     let ground_alb = mix(vec3f(0.17, 0.15, 0.085), vec3f(0.15, 0.145, 0.135), g_indoors);
+    // (a room replaces all of this estimate: deep inside one it is not worked out)
+    let outside = in_room < 1.0 || G.rt_off.w > 0.5;
+    var amb = vec3f(0.0);
+    var gi = vec4f(0.0);
+    let sd = sky_day(s.up);
+    if (outside) {
     let leaves = canopy_light(sky_vis);
     let around = mix(leaves, vec3f(dot(leaves, vec3f(0.3, 0.6, 0.1))), g_indoors);
     let ground_irr = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis)
         + sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL * sky_vis;
-    let sd = sky_day(s.up);
-    var amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
+    amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + around + ground_alb * ground_irr * down) * sd;
     // traced global illumination where the light probes reach (rt.wgsl gi_ambient): sky, shade under the
     // trees and light bounced off the ground and the leaves, all from rays instead of the estimate above
-    let gi = gi_ambient(rel, n);
+    gi = gi_ambient(rel, n);
     // (AUTBOT_GI_DEBUG=1: the probes' light alone, red where none reach; 2: the estimate it replaces)
     if (G.rt_off.w > 0.5 && G.rt_off.w < 2.5) { return select(amb, gi.rgb + vec3f(0.3 * (1.0 - gi.w), 0.0, 0.0), G.rt_off.w < 1.5); }
     if (gi.w > 0.0) {
@@ -677,26 +957,39 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     amb += mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * sky_vis * sky_tint * (0.55 + 0.45 * nu.y));
     // lightning: for a moment the whole cloud base is a cold white lamp
     amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
-    col += albedo * (amb * occ + ss.rgb * s.ao * (1.0 - gi.w));
+    }
+    if (in_room > 0.0) {
+        amb = mix(amb, room_light(rel, n, s.up, room_sun), in_room);
+    }
+    col += albedo * (amb * occ + ss.rgb * s.ao * (1.0 - gi.w) * (1.0 - 0.7 * in_room));
     if (tr > 0.0) {
         col += s.trans * sky_ambient(-nu) * sky_vis * occ * 0.5 * sd;
     }
 
     // lamps, torches and fires (skin and hair wrap their light a little further round)
     let lwrap = select(select(s.wrap, 0.33, hair), max(s.wrap, 0.3 * s.sss.w), skin);
-    col += local_lights(albedo, n, v, rel, rough, s.f0, lwrap, frag) * s.ao;
+    col += local_lights(albedo, n, v, rel, rough, s.f0, lwrap, frag, s.up, in_room) * s.ao;
 
     // sky reflection
     let r = align_to_y(reflect(-v, n), s.up);
     // (in a room it is the ceiling and walls that shine back, not the clouds: what is left of the sky is what its windows let in)
-    let env_sky = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
-    // (below the horizon a smooth surface mirrors the ground, not the sky: the dark line along a car's flank, the
-    // street in a shop window's lower half. What stands along the horizon, houses and trees, is dark as well.
-    // Rough ones keep the estimate they always had.)
-    let env_low = ground_mirror(r, ground_irr) * (1.0 - g_indoors);
-    let env = mix(env_sky, env_low, below_horizon(r.y, rough) * (1.0 - smoothstep(0.2, 0.5, rough)));
+    var env = vec3f(0.0);
+    var env_coat = vec3f(0.0);
+    if (in_room < 1.0) {
+        let env_sky = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
+        // (below the horizon a smooth surface mirrors the ground, not the sky: the dark line along a car's flank, the
+        // street in a shop window's lower half. What stands along the horizon, houses and trees, is dark as well.
+        // Rough ones keep the estimate they always had.)
+        let env_low = ground_mirror(r, ground_irr) * (1.0 - g_indoors);
+        env = mix(env_sky, env_low, below_horizon(r.y, rough) * (1.0 - smoothstep(0.2, 0.5, rough)));
+        env_coat = mix(env_sky, env_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
+    }
     var refl = env * occ * sky_vis * sd;
-    var env_coat = mix(env_sky, env_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
+    if (in_room > 0.0) {
+        let rr = reflect(-v, n);
+        refl = mix(refl, room_mirror(rel, rr, rough, s.up) * occ, in_room);
+        if (coat > 0.0) { env_coat = mix(env_coat, room_mirror(rel, rr, s.coat.y, s.up), in_room); }
+    }
     // Ray-traced reflections (rt.wgsl rt_reflection, GPUs that ray trace with rt_reflections on): every glossy surface
     // near the camera (the clear coat counts by its own roughness) mirrors the scene along one ray spread over its
     // lobe; where the ray escapes, what the screen-space march finds (things outside the acceleration structure: far

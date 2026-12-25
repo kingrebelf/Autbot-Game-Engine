@@ -446,9 +446,15 @@ fn connect(e: &mut Engine, name: &str, f: &Facility, rs: &RuleSet, seed: u64, to
         }
         road
     };
+    // the site was levelled: its own road says how high the gate lies, not the land that was there
+    let level = agent::plans_where(|n, p| {
+        (n == name).then(|| p.roads.iter().flat_map(|r| &r.points).map(|q| (Vec2::new(q[0], q[2]).distance(gate), q[1])).min_by(|a, b| a.0.total_cmp(&b.0)))?
+    });
+    let level = level.first().filter(|l| l.0 < 6.0).map_or(g.pos[1], |l| l.1);
     match road {
         Err(x) => json!({"note": x}),
-        Ok(r) => {
+        Ok(mut r) => {
+            super::grading::start_level(&mut r, level);
             let (len, steep) = (r.length_m, r.steepest_pct);
             let plan = SettlementPlan { roads: vec![r], year: rs.year, centre: from.into(), label: format!("Road to {}", f.name.name), stats: json!({"era": rs.era, "region": rs.region}), ..SettlementPlan::empty() };
             match agent::keep_plan(e, &format!("freight:{name}:1"), plan, json!({"site": name}), true, true, 4000) {
