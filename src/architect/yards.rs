@@ -10,7 +10,7 @@ use super::geom::{self, Obb};
 use super::kit::{self, FenceSpec, Kb, Mat};
 use super::settlement::{SettlementPlan, Site, Square};
 use crate::treegen::Mesh;
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -177,12 +177,17 @@ struct Plant(Vec2, &'static str, f32);
 
 struct Yards<'p, 'e> {
     pt: &'p mut Painter<'e>,
+    /// the streets with pavements: middle line, half the width, and the corners of the box round the line
+    walks: Vec<(Vec<Vec3>, f32, [Vec2; 2])>,
     patches: BTreeMap<(i32, i32), (Vec<(String, Vec<Vec<Vec3>>)>, Vec<(String, Vec<Vec3>, u64)>)>,
     plants: Vec<Plant>,
     /// only the ground of these patches, no trees or benches (None: everything)
     only: Option<&'p HashSet<(i32, i32)>>,
     fences: Vec<(Vec2, Vec2)>,
 }
+
+/// Plots begin this far behind the back edge of the pavement (settlement.rs, the plots along a street).
+const PLOT_GAP: f32 = 0.5;
 
 impl Yards<'_, '_> {
     fn patch(&mut self, p: Vec2) -> &mut (Vec<(String, Vec<Vec<Vec3>>)>, Vec<(String, Vec<Vec3>, u64)>) {
@@ -240,6 +245,54 @@ impl Yards<'_, '_> {
         let rim = (0..8).map(|k| p + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * 0.75);
         let posts = std::iter::once(p).chain(rim).map(|q| Vec3::new(q.x, self.y(q), q.y)).collect();
         self.patch(p).1.push((kind, posts, (p.x * 8.0) as i64 as u64 ^ ((p.y * 8.0) as i64 as u64) << 20));
+    }
+
+    /// The height of the slabs where the back edge of a street's pavement runs past `p`.
+    fn slab_at(&self, p: Vec2) -> Option<f32> {
+        self.walks.iter().find_map(|(l, hw, [lo, hi])| {
+            if p.distance(p.clamp(*lo, *hi)) > hw + 1.0 {
+                return None;
+            }
+            let (d, y) = l
+                .windows(2)
+                .map(|w| {
+                    let (a, b) = (w[0].xz(), w[1].xz());
+                    let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+                    (a.lerp(b, t).distance(p), w[0].y + (w[1].y - w[0].y) * t)
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))?;
+            // (draw.rs: a road falls 2 cm a metre from its middle, and the kerb is a step up of 15 cm)
+            ((d - hw).abs() < 0.35).then_some(y - 0.02 * hw + 0.15)
+        })
+    }
+
+    /// Whether the street in front of a lot has a pavement at its edge.
+    fn pavement_at(&self, lot: &Obb) -> bool {
+        self.slab_at(lot.to_world(Vec2::new(0.0, -lot.half.y - PLOT_GAP))).is_some()
+    }
+
+    /// The first metre of paving at the street. The slabs of a pavement lie about 30 cm over the ground beside them,
+    /// with a grass bank down to it: the paving rises over the bank to meet them. `end` is where the paving ends.
+    fn lip(&mut self, surface: &str, lot: &Obb, x: [f32; 2], end: f32, lift: f32) {
+        let z0 = -lot.half.y - PLOT_GAP;
+        let run = (end - 0.05 - z0).min(0.9);
+        if x[1] - x[0] < 0.3 || run < 0.3 || !self.pavement_at(lot) {
+            return;
+        }
+        let n = ((x[1] - x[0]) / 1.5).ceil() as usize;
+        let row = |z: f32, slab: bool| -> Vec<Vec3> {
+            // (from the far side: the same way round as `strip`, whose other side is not drawn)
+            (0..=n)
+                .map(|j| {
+                    let p = lot.to_world(Vec2::new(x[1] - (x[1] - x[0]) * j as f32 / n as f32, z));
+                    let y = self.y(p) + lift + 0.01;
+                    // (never a high step, should the street rise away from the plot)
+                    Vec3::new(p.x, if slab { self.slab_at(p).map_or(y, |s| s.clamp(y, y + 0.6) + 0.005) } else { y }, p.y)
+                })
+                .collect()
+        };
+        let rows = vec![row(z0 - 0.04, true), row(z0 + 0.05, true), row(z0 + run, false)];
+        self.patch(lot.to_world(Vec2::new((x[0] + x[1]) * 0.5, z0))).0.push((surface.into(), rows));
     }
 
     fn fence(&mut self, kind: &str, a: Vec2, b: Vec2, seed: u64) {
@@ -328,7 +381,17 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, only: O
     let roads: Vec<(Vec<Vec2>, f32)> = plan.roads.iter().map(|r| (r.xz(), r.width_m * 0.5)).collect();
     // no tree stands in a street, a building or a square
     let clear = |p: Vec2, r: f32| roads.iter().all(|(l, w)| geom::dist_point_poly(p, l).0 > w + r) && plan.squares.iter().all(|s| !s.obb.contains(p));
-    let mut ys = Yards { pt, patches: BTreeMap::new(), plants: vec![], only, fences: vec![] };
+    let walks = plan
+        .roads
+        .iter()
+        .filter(|r| r.drawn_sidewalk() > 0.0)
+        .map(|r| {
+            let l: Vec<Vec3> = r.points.iter().map(|p| Vec3::from(*p)).collect();
+            let (lo, hi) = l.iter().fold((Vec2::MAX, Vec2::MIN), |(lo, hi), p| (lo.min(p.xz()), hi.max(p.xz())));
+            (l, r.width_m * 0.5, [lo, hi])
+        })
+        .collect();
+    let mut ys = Yards { pt, walks, patches: BTreeMap::new(), plants: vec![], only, fences: vec![] };
     for b in &plan.buildings {
         if matches!(b.form.as_str(), "park" | "pitch" | "construction_site" | "rail_yard" | "airfield" | "airport") || b.stilts {
             continue;
@@ -386,16 +449,19 @@ fn home(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, lots: &Lots, r: &mut Dice
         if let Some([gx, gz, gw]) = g {
             let x = [bc.x + gx - gw * 0.5 - 0.2, bc.x + gx + gw * 0.5 + 0.2];
             ys.area(h.drive, &lot, x, [street, bc.y + gz - 0.05], 0.07);
+            ys.lip(h.drive, &lot, x, bc.y + gz, 0.07);
             drive = Some(x);
         } else {
             let (l, rr) = (bc.x - bh.x + hx, hx - bc.x - bh.x);
             if l.max(rr) >= 2.7 {
                 let x = if l > rr { [bc.x - bh.x - 2.7, bc.x - bh.x - 0.2] } else { [bc.x + bh.x + 0.2, bc.x + bh.x + 2.7] };
                 ys.area(h.drive, &lot, x, [street, bc.y + bh.y * 0.3], 0.07);
+                ys.lip(h.drive, &lot, x, bc.y, 0.07);
                 drive = Some(x);
             } else if gap > 5.4 && r.chance(0.6) {
                 let x = if r.chance(0.5) { [-hx + 0.4, -hx + 3.0] } else { [hx - 3.0, hx - 0.4] };
                 ys.area(h.drive, &lot, x, [street, front - 0.5], 0.07);
+                ys.lip(h.drive, &lot, x, front, 0.07);
                 drive = Some(x);
             }
         }
@@ -403,6 +469,7 @@ fn home(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, lots: &Lots, r: &mut Dice
     let near_drive = |x: f32, m: f32| drive.is_some_and(|d| x > d[0] - m && x < d[1] + m);
     if gap > 1.0 && !near_drive(bc.x, 0.3) {
         ys.area(h.path, &lot, [bc.x - 0.65, bc.x + 0.65], [street, front - 0.05], 0.06);
+        ys.lip(h.path, &lot, [bc.x - 0.65, bc.x + 0.65], front, 0.06);
     }
     // the street side: a low wall or hedge with openings for the gate and the drive
     let kind = r.pick(h.front);
@@ -507,12 +574,16 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, r: &mut Dice) {
     let street = -hz - 0.6;
     let shop = b.category == "commercial";
     let w = if shop { bh.x } else { (bh.x * 0.35).clamp(1.2, 3.5) };
-    // round the bigger blocks of a city the ground is paved from wall to street, not lawn
-    let paved = !h.old && b.floors >= 4 && matches!(b.category.as_str(), "commercial" | "residential");
+    // round the bigger blocks of a city, and shops on a street with pavements, the ground is paved from wall to street
+    let walk = ys.pavement_at(&lot);
+    let paved = !h.old && (b.floors >= 4 && matches!(b.category.as_str(), "commercial" | "residential") || shop && h.cars && walk);
     if paved {
         let (x0, x1) = (bc.x - bh.x, bc.x + bh.x);
         for (x, z) in [([-hx, hx], [street, front - 0.05]), ([-hx, hx], [back + 0.05, hz]), ([-hx, x0 - 0.05], [front - 0.05, back + 0.05]), ([x1 + 0.05, hx], [front - 0.05, back + 0.05])] {
             ys.area("concrete", &lot, x, z, 0.04);
+        }
+        for x in [[-hx, bc.x - w], [bc.x + w, hx]] {
+            ys.lip("concrete", &lot, x, front, 0.04);
         }
         for side in [-1.0f32, 1.0] {
             if front - street > 4.0 && hx > 9.0 {
@@ -520,7 +591,9 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, r: &mut Dice) {
             }
         }
     }
-    ys.area(if h.old { h.path } else { "stone_paving" }, &lot, [bc.x - w, bc.x + w], [street, front - 0.05], 0.07);
+    let way = if h.old { h.path } else { "stone_paving" };
+    ys.area(way, &lot, [bc.x - w, bc.x + w], [street, front - 0.05], 0.07);
+    ys.lip(way, &lot, [bc.x - w, bc.x + w], front, 0.07);
     if !paved && !shop && front - street > 3.0 {
         for (x0, x1) in [(bc.x - bh.x + 0.3, bc.x - w - 0.5), (bc.x + w + 0.5, bc.x + bh.x - 0.3)] {
             ys.fence("low_hedge", lot.to_world(Vec2::new(x0, front - 0.7)), lot.to_world(Vec2::new(x1, front - 0.7)), b.seed);

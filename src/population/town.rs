@@ -175,6 +175,7 @@ impl Town {
         let places = e.population.places.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         let work = move || {
+            crate::robust::step_back();
             let t = std::time::Instant::now();
             let roads = real.or_else(|| (!inputs.is_empty()).then(|| RoadNetwork::from_inputs(&inputs, config.unwrap_or_default(), &|_, _| 0.0).0));
             let steps = doors.into_iter().flat_map(|s| s.boxes()).map(|(c, size, angle, top)| Step { at: Solid::new(c, size, angle), top }).collect();

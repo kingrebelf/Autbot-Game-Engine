@@ -410,6 +410,15 @@ fn connect(e: &mut Engine, name: &str, f: &Facility, rs: &RuleSet, seed: u64, to
         }) {
             field.avoid.extend(near);
         }
+        // and out by the gate, not back through the site
+        for own in agent::plans_where(|n, p| {
+            (n == name).then(|| {
+                let of = |r: &super::roads::Road| super::geom::resample(&r.xz(), 20.0).into_iter().map(|q| (q, r.width_m * 0.5 + 14.0)).collect::<Vec<_>>();
+                p.roads.iter().filter(|r| r.points.len() > 1).flat_map(of).filter(|(c, r)| c.distance(from) > *r && c.distance(gate) > *r).collect::<Vec<_>>()
+            })
+        }) {
+            field.avoid.extend(own);
+        }
         // lorries need a road also over rough land: deeper cuttings and higher banks where the usual ones do not do
         let mut road = Err(String::new());
         for deeper in [1.0, 2.0, 3.5, 6.0] {

@@ -218,7 +218,10 @@ static QUEUE: OnceLock<Queue> = OnceLock::new();
 
 fn queue() -> &'static Queue {
     QUEUE.get_or_init(|| {
-        std::thread::Builder::new().name("textures".into()).spawn(worker).ok();
+        std::thread::Builder::new().name("textures".into()).spawn(|| {
+            crate::robust::step_back();
+            worker()
+        }).ok();
         Queue { jobs: Mutex::new(Jobs::default()), cv: Condvar::new() }
     })
 }

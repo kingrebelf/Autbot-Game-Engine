@@ -438,6 +438,7 @@ pub fn cut_soon(s: &KitSpec) -> bool {
         for _ in 0..n {
             let rx = rx.clone();
             let _ = std::thread::Builder::new().name("building cutter".into()).spawn(move || {
+                crate::robust::step_back();
                 for (key, s) in rx {
                     // (a building that cannot be cut must not take the thread with it: who asked cuts it, and sees why)
                     let _ = std::panic::catch_unwind(|| cut_cached(&s));
