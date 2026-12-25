@@ -169,6 +169,7 @@ fn default_body(e: &mut Engine) {
         DefaultBody::NotYet => {
             let (tx, rx) = std::sync::mpsc::channel();
             let make = move || {
+                crate::robust::step_back();
                 let made = crate::charstudio::model_path(DEFAULT_BODY).and_then(|path| {
                     let m = crate::anim::load(&path).map_err(|e| e.to_string())?;
                     // (the clips a player uses at once are fitted here too, not in the first frames)

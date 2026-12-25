@@ -156,6 +156,7 @@ impl Town {
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let work = move || {
+            crate::robust::step_back();
             let t = std::time::Instant::now();
             let sites = crate::architect::agent::stored_buildings(None);
             let by: HashMap<(&str, usize), &crate::architect::settlement::Site> = sites.iter().map(|(p, s)| ((p.as_str(), s.id), s)).collect();
