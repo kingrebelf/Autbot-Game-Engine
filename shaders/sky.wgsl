@@ -11,8 +11,8 @@ const R_GROUND: f32 = 6360000.0;
 const R_ATMO: f32 = 6460000.0;
 const BETA_R: vec3f = vec3f(5.802e-6, 13.558e-6, 33.1e-6);
 // the haze of a fair day: what it scatters and what it takes out
-const BETA_MS: f32 = 4.0e-5;
-const BETA_ME: f32 = 4.4e-5;
+const BETA_MS: f32 = 1.6e-5;
+const BETA_ME: f32 = 1.8e-5;
 const H_R: f32 = 8000.0;
 const H_M: f32 = 1200.0;
 // Ozone absorbs orange and green light high up: it keeps the sky overhead blue when the sun is low.
@@ -129,6 +129,12 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
         c += scatter(dh, G.sun_dir.xyz, G.sun_dir.w * MOON_SKY) * (1.0 - G.space.w);
     }
     c = screen_colour(c);
+    // Along the horizon of the real Earth one looks through so much air that every colour is scattered to the full and
+    // the day sky pales to white. The air over a small planet curves away eight times sooner: what its horizon lacks is
+    // made up here.
+    let small = (1.0 - smoothstep(1.0e6, 5.0e6, G.planet.w)) * (1.0 - G.space.w);
+    let pale = 0.80 * exp(-max(dir.y, 0.0) * 6.0) * small * smoothstep(0.10, 0.45, st.y);
+    c = mix(c, dot(c, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(2.30, 2.52, 2.80), pale);
     // overcast: the air under the clouds gets its light through them, grey and dimmer
     // (a fog is bright: it lies thin under the open sky, and the sun gets into it)
     let foggy = smoothstep(0.0015, 0.006, G.fog.x) * mix(0.45, 1.0, smoothstep(0.10, 0.40, G.sun_true.y));

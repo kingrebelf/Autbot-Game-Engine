@@ -980,24 +980,29 @@ peak.
 
 - **Terrain** (`shaders/terrain.wgsl`): cube-sphere quadtree patches, displaced by the body's terrain recipe in
   the vertex shader. The fragment shader chooses ground materials from height, slope, forest density and
-  moisture and blends 8 generated ground textures. Beyond `tree_distance` it paints the forest canopy, so the
+  moisture and blends 16 ground textures. Beyond `tree_distance` it paints the forest canopy, so the
   planet looks forested from any distance.
+  **Photographed surfaces.** 15 of the 16 are photo scans under CC0 (`assets/scans/ground`, sources in
+  `assets/scans/SOURCES.json`): leaf litter, soil, moss, turf, scree, granite, sand, limestone, sandstone, basalt,
+  shingle, desert floor, dry mud, snow and wind ripples; the needle carpet is generated. `GROUND_LAYERS` in
+  `src/groundtex.rs` gives each its real size, its depth and its mean colour (the shader holds the same tables, and a
+  test compares them). Each scan is recoloured to that mean, so the biomes' and rocks' own tints decide the colour and
+  the scan brings the detail. They are 2048 pixel BC7 arrays with mip levels (1024 without BC support), made once and
+  kept in the cache beside the executable.
+  **No repeating tiles.** `ground_read` draws a layer twice, shifted, and changes from one to the other along the
+  contours of a slow noise, seams following the heights. Rock looks alike at every size, so it is drawn at up to four
+  (the scan's own, 15, 61 and 306 m), each while it is large enough on the screen; granite and basalt take the joints
+  of the bedded limestone, turned upright, for the three larger ones. Loose ground is drawn at its real size near the
+  camera and keeps only a drift of colour further out.
+  **Snow** lies where the rock's relief lets it: on ledges and in hollows, not as an even coat.
+  **High ground.** The mesh leaves out detail too small to see at a distance. That distance counts from the ground
+  under the camera, not from the datum (`datum_dist`), so a summit 2 km up keeps its ribs and clefts.
   **Relief.** Up close the ground has real depth, by the same rule as bark: each ground layer has a height map
-  (the alpha of its first texture), a normal map made from it, and a depth in metres (`GROUND_RELIEF` in
-  `src/groundtex.rs`, the same table in the shader): bedrock joints 5 cm, scree 3.5 cm, moss 2 cm, soil 1.5 cm,
-  leaf litter 1.2 cm, needles 0.8 cm, sand 0.6 cm, turf 0.4 cm. Within about 8 m the view ray is traced into the
-  layer that covers the spot (on rock once for each projection it is laid from), a short second trace towards
+  (the alpha of its first texture), a normal map, and a depth in metres. Within about 8 m the view ray is traced into
+  the layer that covers the spot (on rock once for each projection it is laid from), a short second trace towards
   the sun gives the layer's own shadow (`Surface.sun_occ`), and cavities are darkened by their depth; it fades
-  out by 15 m. Sun cracks in dry mud are a formula, not a texture, and get their 1.5 cm the same way. The top of
-  the relief is the mesh surface, so plants, stones and litter still stand on the ground. Boulders and outcrop
-  blocks are vegetation meshes (`shaders/veg.wgsl`) and are not covered by this.
-  A height map can only hold what its texels resolve, and the far rock tile has 15 mm texels: a groove
-  narrower than about five of them, or a step inside one, comes back from the bilinear filter as a row of pits
-  one texel apart wherever it runs at an angle to the grid, and the trace shows every one. The bedding seams of
-  the rock layer are therefore five texels wide in the height (the dark line in the colour stays narrow), beds
-  reach their level over five texels, and a healed bedding plane has no seam from either side (`rock()` in
-  `src/groundtex.rs`). `AUTBOT_DUMP_GROUND=<dir> cargo test --release dump_ground -- --ignored` writes each
-  layer's height map for a look without a GPU.
+  out by 15 m. The top of the relief is the mesh surface, so plants, stones and litter still stand on the ground.
+  Boulders and outcrop blocks are vegetation meshes (`shaders/veg.wgsl`); they carry the same rock scans.
 - **Water** (`shaders/water.wgsl`): the sea-level sphere, drawn with the terrain's patches wherever the ground
   dips below it. Depth sets colour and opacity. Small waves come from a looping tile of a real wind-sea spectrum
   (`src/waves.rs`: 24 m, 128 x 128 texels, 48 moments of a 12 s loop), laid over the swell at several sizes. Waves

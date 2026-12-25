@@ -1173,3 +1173,26 @@ fn a_bus_goes_on_with_a_queue_behind_it() {
     sim.cars[1].v = 8.0;
     assert!(!bus::may_go(&sim, &net, &sim.cars[0]), "a car is coming");
 }
+
+/// Streets are white, black, grey and silver with a little blue and red; firms buy white vans.
+#[test]
+fn cars_wear_the_colours_of_a_real_street() {
+    use super::spawn::paint_for;
+    let shares = |kind: BodyKind| {
+        let n = 1000;
+        let (mut plain, mut white, mut pink) = (0, 0, 0);
+        for k in 0..n {
+            let c = paint_for(kind, (k as f32 + 0.5) / n as f32);
+            let (lo, hi) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
+            plain += (hi - lo < 0.04) as u32;
+            white += (lo > 0.6) as u32;
+            // red with blue in it and no green, bright enough to glow in the sun
+            pink += (c[0] > 0.1 && c[2] > c[1] * 2.0 + 0.02) as u32;
+        }
+        (plain, white, pink)
+    };
+    let (plain, white, pink) = shares(BodyKind::Sedan);
+    assert!((760..880).contains(&plain) && (240..340).contains(&white) && pink == 0, "{plain} {white} {pink}");
+    let (plain, white, pink) = shares(BodyKind::Van);
+    assert!(plain > 880 && white > 650 && pink == 0, "{plain} {white} {pink}");
+}

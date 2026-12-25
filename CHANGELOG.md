@@ -63,6 +63,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Woods seen from the air are heaps of boughs with dark clefts between them. Far crowns used to be smooth pads.
 - `census` also says where the nearest animal of each kind stands.
 
+### Streets closer to what one sees in a city
+- Cars wear the colours cars have: four in five are white, black, grey or silver, the rest mostly dark blue and red, and
+  most vans are white. One in eleven is a van, where it was one in five.
+- At lunch more people leave work, over a longer midday, and walk a few streets to eat instead of next door.
+- People who stand still no longer hover over a pavement or sink into it when the street under them is drawn after they
+  came, and nobody holds an arm out at nothing any more when they do odd jobs in front of a house.
+
 ### Crowds and traffic cost less
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
   more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
@@ -106,11 +113,31 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   cloud is wispy instead of combed.
 - With ray tracing on, street lamps light the street at night (each stood in the shadow of its own housing).
 - Shallow water is green-grey instead of turquoise, and shore foam fades with distance.
+- The day sky pales to white towards the horizon and far hills sink into that haze. The sea mirrors clouds as soft bands
+  instead of patches with hard outlines.
+- A low sun paints what it reaches gold again, shade at noon is a neutral grey instead of navy, and the noon sky is a clearer blue.
+- Night streets are exposed brighter, lamps have no dark ring round them, and their posts no longer shine.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
 - Buildings more than 2 km away keep their rows of windows; only towers did before.
 - Houses stand in a strip of gravel or bare soil instead of rising straight out of the lawn.
+
+### Ground from photographs
+- Rock, scree, soil, sand, wind ripples, cracked mud, desert floor, shingle, moss, turf, leaf litter and snow are drawn
+  from 15 photo scans (all CC0, sources in `assets/scans/SOURCES.json`) instead of generated patterns, at their real
+  size and without visible repeats. The painted cracks, facets and round orange pebbles are gone.
+- Cliffs show beds or upright joints at the size of a cliff, up to the far mountains. Boulders and outcrops are made of
+  the same rock as the ground they lie on.
+- High mountains keep their ribs, clefts and ledges. Before, land far above sea level was drawn as if it were seen from
+  far away, so summits were smooth and stones could hang in the air above them.
+- Snow lies on ledges and in hollows with ragged edges instead of fading in like paint.
+- Red sandstone and its soil weather to buff and grey where it rains, so there are no more orange patches in meadows.
+- Boulders have broken faces, each stone its own, with lichen on top and a soiled foot. They were all one smooth pillow.
+- Rock faces no longer smear into streaks close up. Snow frays at its edges, lies on ledges and slides off steep walls.
+- Beaches have a dark wet strip along the water.
+- Lava fields are black basalt on every kind of rock.
+- Ploughed and sown fields have real soil with clods and furrows; pastures are the grass of the land, with blades.
 
 ### Building fronts that look real up close
 - Walls and roofs of every period and region have surfaces of their own: brick, dressed and rubble stone, plaster, concrete,
@@ -178,6 +205,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   and leaves along the kerb. Kerbs are stones with chipped edges and dirt at their foot.
 - Paint is worn where the tyres run and is no longer pure white or yellow.
 - Setts, river cobbles, gravel tracks and dirt lanes have real stones, ruts and washed edges.
+- River cobbles are bedded in sand and worn flat where people walk, so a low sun no longer turns them into separate balls.
+- Old towns of the Middle East, Asia, Africa and the Americas have streets of beaten earth (`earth`) instead of cobbles.
+- Webs of cracks in old asphalt thin out to hairs at their edge instead of ending at once.
+- The edge of a square or a yard is a bank of earth and grass, no longer a row of paving stones stood on end.
 - Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
 - The painted lanes of a wide street stay at most 3.5 m, so its parking lanes show as such.
 
@@ -2390,6 +2421,10 @@ in `Cargo.toml` is still 0.1.0.
 - All images in `docs/images/` recaptured, including views from orbit, the moon and the desert planet.
 - Earlier in this cycle: `setup.bat` and `install.ps1`, `CONTRIBUTING.md`, `.gitattributes`, `.editorconfig`,
   `rust-toolchain.toml`, the first `docs/` folder and examples.
+
+### All of a city's trees
+- Streets, parks and gardens show every tree that was planted there. Only 1,024 trees were drawn at a time, whichever
+  came first, so parks in a big city could stand empty.
 
 ### A steadier picture
 - Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window

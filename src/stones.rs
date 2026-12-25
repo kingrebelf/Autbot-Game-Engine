@@ -95,16 +95,30 @@ pub fn habit(q: Vec3, kind: u32, c: f32, r: f32, sid: u32) -> Vec3 {
         (rr, a)
     } else {
         let (e, pw) = match kind {
-            0 => (Vec3::new(0.80 + 0.18 * j.x, 0.60 + 0.12 * j.y, 0.68 + 0.15 * j.z), 2.2),
+            0 => (Vec3::new(0.80 + 0.18 * j.x, 0.60 + 0.12 * j.y, 0.68 + 0.15 * j.z), 2.8),
             1 => (Vec3::new(0.74 + 0.16 * j.x, 0.50 + 0.12 * j.y, 0.60 + 0.15 * j.z), 5.0),
             _ => {
-                k = 0.85;
                 (Vec3::new(0.86 + 0.14 * j.x, 0.40 + 0.08 * j.y, 0.72 + 0.18 * j.z), 4.0)
             }
         };
         let e = e * r;
         let a = (u.abs() / e + Vec3::splat(1e-6)).powf(pw);
-        ((a.x + a.y + a.z).powf(-1.0 / pw), e.y)
+        let mut rr = (a.x + a.y + a.z).powf(-1.0 / pw);
+        // (the faces struck off it)
+        for f in 0..7u32 {
+            let fj = |a: u32, b: u32| rand_u(sid.wrapping_mul(a).wrapping_add(b));
+            let fj = Vec3::new(fj(43, 5 * f + 7), fj(47, 7 * f + 11), fj(53, 3 * f + 13));
+            let (sin, cos) = ((f as f32 + 0.8 * fj.x) * 2.3999632).sin_cos();
+            let fy = -0.15 + 1.1 * fj.y;
+            let flat = (1.0 - fy * fy).sqrt();
+            let nf = Vec3::new(cos * flat, fy, sin * flat);
+            let reach = u.dot(nf);
+            if reach > 0.05 {
+                rr = rr.min((e * nf).length() * (0.70 + 0.26 * fj.z) / reach);
+            }
+        }
+        k = 0.88;
+        (rr, e.y)
     };
     Vec3::Y * (c + k * (0.46 * r - half_h)) + u * (l + (rr - l) * k)
 }
@@ -235,7 +249,7 @@ impl Stones {
                 Some(Spot { at: geo.origin + geo.frame * Vec3::from(i.pos).as_dvec3(), reach, inst: *i, made: OnceLock::new() })
             })
             .collect();
-        let rock = body.rock_kind(crate::procgen::WPos::from_d(geo.origin.normalize() * body.radius));
+        let rock = body.rock_at(crate::procgen::WPos::from_d(geo.origin.normalize() * body.radius), geo.origin.normalize().as_vec3());
         let out = Arc::new(Tile { geo, rock, spots });
         let mut tiles = self.tiles.lock().unwrap_or_else(|p| p.into_inner());
         if tiles.len() >= KEEP {
@@ -353,7 +367,12 @@ mod tests {
         for s in [
             "var e = r * vec3f(0.80 + 0.18 * j.x, 0.60 + 0.12 * j.y, 0.68 + 0.15 * j.z);",
             "e = r * vec3f(0.74 + 0.16 * j.x, 0.50 + 0.12 * j.y, 0.60 + 0.15 * j.z); pw = 5.0;",
-            "e = r * vec3f(0.86 + 0.14 * j.x, 0.40 + 0.08 * j.y, 0.72 + 0.18 * j.z); pw = 4.0; k = 0.85;",
+            "e = r * vec3f(0.86 + 0.14 * j.x, 0.40 + 0.08 * j.y, 0.72 + 0.18 * j.z); pw = 4.0;",
+            "vec3f(rand_u(sid * 43u + 5u * f + 7u), rand_u(sid * 47u + 7u * f + 11u), rand_u(sid * 53u + 3u * f + 13u))",
+            "let th = (f32(f) + 0.8 * fj.x) * 2.3999632;",
+            "let fy = -0.15 + 1.1 * fj.y;",
+            "let t = length(e * nf) * (0.70 + 0.26 * fj.z) / reach;",
+            "k = 0.88;",
             "let a = r * (0.36 + 0.08 * j.y);",
             "let hl = r * (0.75 + 0.15 * j.x);",
             "vec3f(rand_u(sid * 31u + 1u), rand_u(sid * 37u + 2u), rand_u(sid * 41u + 3u))",
