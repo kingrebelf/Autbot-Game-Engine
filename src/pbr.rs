@@ -1291,6 +1291,13 @@ mod tests {
         assert!(cg(pbr(l, lod), &mats));
         assert!(!cg(pbr(5, 0), &mats));
         assert!(!cg(43, &mats));
+        // a whole mesh: an answer is final unless it names a material that is not registered yet
+        let mesh = |flags: &[u32]| flags.iter().map(|&flags| crate::treegen::Vertex { flags, ..bytemuck::Zeroable::zeroed() }).collect::<Vec<_>>();
+        use crate::renderer::mesh_has_glass as has;
+        assert_eq!(has(&mesh(&[43, 43, 60]), &[0, 1, 2], &mats), Some(true));
+        assert_eq!(has(&mesh(&[43, 43, 60]), &[0, 1, 1], &mats), Some(false), "a vertex no triangle uses");
+        assert_eq!(has(&mesh(&[pbr(5, 0), pbr(l, lod)]), &[0, 1], &mats), Some(true));
+        assert_eq!(has(&mesh(&[43, pbr(l, lod)]), &[0, 1], &mats[..290]), None);
     }
 
     /// A glTF material with alphaMode BLEND and no texture is still registered, marked see-through, with its alpha.
