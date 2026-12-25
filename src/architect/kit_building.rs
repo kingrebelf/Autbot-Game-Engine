@@ -4429,7 +4429,7 @@ fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, units: &[([f32; 2], u8)], h: f32, 
             let spot = |at: Vec3, w: f32, h: f32, blade: bool| crate::architect::signs::SignSpot { at, n: f.n, w, h, unit, blade, show };
             k.signs.push(spot(f.at((p + q) * 0.5, (y[0] + y[1]) * 0.5, 0.12), q - p - 0.4, y[1] - y[0], false));
             if r.chance(0.3) {
-                let c = Mat::new(M_PAINT, r.pick(&[[0.5, 0.13, 0.12], [0.13, 0.3, 0.22], [0.15, 0.22, 0.38], [0.24, 0.24, 0.25], [0.62, 0.5, 0.3]]));
+                let c = Mat::new(M_PAINT, r.pick(&[[0.62, 0.15, 0.13], [0.15, 0.4, 0.28], [0.18, 0.3, 0.52], [0.86, 0.82, 0.72], [0.76, 0.58, 0.3]]));
                 awning(k, f, [p + 0.2, q - 0.2], y[0], (y[0] - 2.1).clamp(0.4, 1.0) * 1.3, &c, &c);
             }
             if r.chance(0.55) {
