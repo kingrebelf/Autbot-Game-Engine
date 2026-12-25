@@ -820,12 +820,8 @@ pub fn prop_m(s: &PropSpec) -> (Mesh, Vec3, f32) {
             (k.m, Vec3::new(1.0, 1.5, 1.6), 0.75)
         }
         "hydrant" => {
-            let red = Mat::new(M_PAINT, [0.7, 0.08, 0.05]);
-            k.prism(Vec3::ZERO, 0.12, 0.0, 0.62, 10, &red, false);
-            k.prism(Vec3::ZERO, 0.14, 0.62, 0.68, 10, &red, false);
-            k.cone(Vec3::ZERO, 0.14, 0.68, 0.82, 10, &red, 0.0);
-            k.beam(Vec3::new(-0.2, 0.45, 0.0), Vec3::new(0.2, 0.45, 0.0), Vec3::Z, 0.09, 0.09, &red);
-            (k.m, Vec3::new(0.45, 0.85, 0.3), 0.42)
+            super::hydrant::hydrant(&mut k, s.seed);
+            (k.m, super::hydrant::SIZE, super::hydrant::SIZE.y * 0.5)
         }
         "bus_stop" => {
             let frame = Mat::new(M_METAL, [0.3, 0.32, 0.34]);

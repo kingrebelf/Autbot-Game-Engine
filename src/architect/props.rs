@@ -5,7 +5,7 @@
 //! down. The models are light copies in `assets/props`, made by `tools/props/build_pack.py` and not part of the
 //! repository. Without them towns keep their plain kit shapes and get only the props that are pieces of the engine's own
 //! (`item`: baskets, sacks, amphorae, what the library has none of). A plan never depends on any of this: everything
-//! here happens while drawing.
+//! here happens while drawing. Rooms get theirs in `indoor`.
 
 use super::draw::Painter;
 use super::furniture::{FurnSpec, furniture_unit};
@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
+
+pub mod indoor;
 
 const RULES: &str = include_str!("../../rules/architect/props.json");
 
@@ -47,6 +49,10 @@ pub struct Prop {
     item: String,
     #[serde(rename = "size")]
     item_size: [f32; 3],
+    /// indoors: width, height and depth of the part that counts (its solid box) where something sticks out of it
+    body: Option<[f32; 3]>,
+    /// indoors: hangs on the wall, its model as high above the floor as it belongs
+    base: Option<f32>,
     #[serde(skip)]
     file: PathBuf,
     #[serde(skip)]
@@ -95,6 +101,7 @@ impl Rule {
 pub struct Pack {
     props: Vec<Prop>,
     rules: Vec<Rule>,
+    indoors: indoor::Rules,
 }
 
 /// Where the models are: `AUTBOT_PROPS_DIR`, else `assets/props` in the working folder or beside the program.
@@ -120,14 +127,17 @@ impl Prop {
 }
 
 impl Pack {
-    fn read(rules: &str, index: &Value, dir: &std::path::Path) -> Pack {
-        let v: Value = serde_json::from_str(rules).unwrap_or_default();
+    fn read(rules: &str, rooms: &str, index: &Value, dir: &std::path::Path) -> Pack {
+        let [v, rooms]: [Value; 2] = [rules, rooms].map(|t| serde_json::from_str(t).unwrap_or_default());
         let made: HashMap<&str, &Value> = index["props"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_str()?, p))).collect();
-        let props = v["props"].as_array().into_iter().flatten().filter_map(|p| {
+        let props = [&v, &rooms].into_iter().flat_map(|v| v["props"].as_array()).flatten().filter_map(|p| {
             let mut p: Prop = serde_json::from_value(p.clone()).map_err(|e| log::warn!("props.json: {e}")).ok()?;
             if !p.item.is_empty() {
                 p.size = Vec3::from(p.item_size);
                 return (p.size.min_element() > 0.005).then_some(p);
+            }
+            if p.kind.is_empty() {
+                p.kind = p.id.clone();
             }
             let m = made.get(p.id.as_str())?;
             let name = m["file"].as_str().filter(|f| !f.contains(['/', '\\', ':']))?;
@@ -137,7 +147,7 @@ impl Pack {
         });
         let props = props.collect();
         let rules = v["rules"].as_array().into_iter().flatten().filter_map(|r| serde_json::from_value(r.clone()).map_err(|e| log::warn!("props.json: {e}")).ok()).collect();
-        Pack { props, rules }
+        Pack { props, rules, indoors: indoor::Rules::read(&rooms) }
     }
 
     /// The props of this machine (read once).
@@ -150,7 +160,7 @@ impl Pack {
             }
             let dir = folder().unwrap_or_default();
             let index = std::fs::read(dir.join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-            Pack::read(&super::read_override("props.json", RULES), &index, &dir)
+            Pack::read(&super::read_override("props.json", RULES), &super::read_override("props_indoor.json", indoor::RULES), &index, &dir)
         })
     }
 
@@ -170,25 +180,33 @@ impl Pack {
     }
 }
 
-/// The mesh of a recipe `{"p": id, "x": plain shape, "far": true}` in its unit box; the plain shape where there is no
-/// model (a scene made on another machine).
+/// The mesh of a recipe `{"p": id, "x" or "i": plain shape, "in": indoors, "far": true}` in its unit box; the plain
+/// shape where there is no model (a scene made on another machine).
 pub fn from_kit(k: &Value) -> Option<Mesh> {
     if let Some(piece) = k.get("piece") {
         return serde_json::from_value::<FurnSpec>(piece.clone()).ok().map(|s| furniture_unit(&s));
     }
     let far = k.get("far").is_some();
-    let model = Pack::get().find(k["p"].as_str()?).and_then(|p| Some(kit::unitize(crate::propmesh::load(&p.file, p.tris.unwrap_or(crate::propmesh::NEAR_TRIS), far)?, p.size, p.size.y * 0.5)));
-    model.or_else(|| k.get("x").and_then(|x| serde_json::from_value::<PropSpec>(x.clone()).ok()).map(|s| kit::prop_unit(&s)))
+    let model = Pack::get().find(k["p"].as_str()?).and_then(|p| {
+        if k.get("in").is_some() {
+            return indoor::mesh(p, far);
+        }
+        Some(kit::unitize(crate::propmesh::load(&p.file, p.tris.unwrap_or(crate::propmesh::NEAR_TRIS), far)?, p.size, p.size.y * 0.5))
+    });
+    let model = model.or_else(|| k.get("x").and_then(|x| serde_json::from_value::<PropSpec>(x.clone()).ok()).map(|s| kit::prop_unit(&s)));
+    model.or_else(|| k.get("i").and_then(super::interior::from_recipe))
 }
 
 /// The recipe of the far version of a prop entity's mesh.
 pub fn far_recipe(data: &Value) -> Value {
-    json!({"kit": {"p": data["kit"]["p"], "x": data["kit"]["x"], "far": true}})
+    let mut kit = data["kit"].clone();
+    kit["far"] = json!(true);
+    json!({"kit": kit})
 }
 
 /// Whether this machine has a model of this name.
 pub fn has(id: &str) -> bool {
-    Pack::get().find(id).is_some()
+    Pack::get().find(id.strip_suffix(indoor::INSIDE).unwrap_or(id)).is_some()
 }
 
 /// The props of this machine, for `architect_options`.
@@ -712,7 +730,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.glb"), "x").unwrap();
         let index: Vec<Value> = v["props"].as_array().unwrap().iter().map(|p| json!({"id": p["id"], "file": "a.glb", "size": [0.6, 1.0, 0.5]})).collect();
-        Pack::read(RULES, &json!({"props": index}), &dir)
+        Pack::read(RULES, "", &json!({"props": index}), &dir)
     }
 
     #[test]
@@ -753,7 +771,7 @@ mod tests {
     #[test]
     fn old_towns_have_things_to_stand_about() {
         // of the engine's own pieces, so on machines without the models too
-        let p = Pack::read(RULES, &json!({}), std::path::Path::new(""));
+        let p = Pack::read(RULES, "{}", &json!({}), std::path::Path::new(""));
         assert!(p.models().next().is_none());
         for (year, region) in [(100, "mediterranean"), (1250, "western_europe"), (1250, "middle_east"), (1700, "east_asia")] {
             let n = p.rules.iter().filter(|r| r.when(year)).filter_map(|r| p.pick(&r.kind, year, region, 0)).map(|x| &x.id).collect::<std::collections::HashSet<_>>().len();
