@@ -169,6 +169,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Night streets are exposed brighter, lamps have no dark ring round them, and their posts no longer shine.
 - Over a city at night the clouds are lit from below in dull orange, lit windows are mirrored in rippled water, and the
   streets between the lamps are readable.
+- The road in the shade of tall buildings is a neutral grey, the sky round a low sun keeps its gold instead of burning out
+  white, and mirror images in puddles and lakes fade out softly where the screen ends or something near hides them.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
