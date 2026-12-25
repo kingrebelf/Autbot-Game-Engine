@@ -11,6 +11,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
+### Peaks with horns, canyon walls with buttresses
+- High ridges no longer end in one level line: horns stand up to 300 m over their shoulders, with saddles between them.
+- The walls round canyon country are broken into bays, buttresses and pinnacles that step up over ledges. They were smooth cones.
+- This changes the height of the land there (above 800 m, and at high edges of canyon country). Low land, where towns stand,
+  keeps its height.
+
 ### Night light in towns
 - City lights on water reach most of the way to the viewer and break up on the near waves; the near water is no longer
   black.

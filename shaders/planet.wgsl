@@ -440,6 +440,7 @@ fn crag3(p: WPos, k: i32, n: u32, s: u32) -> f32 {
 // scaled by crest_k. Twin of crest_breakup in procgen.rs.
 const CREST_SEED: u32 = 0x5c3e7u;
 const CREST_DEPTH: f32 = 450.0;
+const CREST_HORN: f32 = 900.0;
 fn crest_fade(w: f32) -> f32 {
     if (g_lmin <= 0.0) { return 1.0; }
     return clamp(w / g_lmin - 1.0, 0.0, 1.0);
@@ -448,6 +449,7 @@ fn crest_breakup(p: WPos, s: u32, mtn: f32, above: f32) -> f32 {
     let w = smoothstep(300.0, 1100.0, mtn) * smoothstep(100.0, 400.0, above);
     if (w <= 0.0) { return 0.0; }
     var v = 0.0;
+    var x1 = 0.0;
     for (var o = 0u; o < 4u; o++) {
         let f = crest_fade(800.0 * exp2(-f32(o)));
         if (f <= 0.0) { break; }
@@ -455,9 +457,14 @@ fn crest_breakup(p: WPos, s: u32, mtn: f32, above: f32) -> f32 {
         let c = max(1.0 - 2.6 * abs(x), 0.0);
         v -= f * c * c * (1.0 - 0.25 * f32(o));
         // (the teeth stand between the 1024 m cuts, where that octave is furthest above them)
-        if (o == 1u) { let t = max(x, 0.0); v += f * 0.8 * t * t; }
+        if (o == 1u) { let t = max(x, 0.0); v += f * 0.8 * t * t; x1 += f * x; }
+        if (o == 2u) { x1 += f * x; }
     }
-    return min(0.2 * mtn, CREST_DEPTH) * w * v;
+    let d = min(0.2 * mtn, CREST_DEPTH) * w * v;
+    // (horns: see procgen.rs)
+    let e = max(above + d - 800.0, 0.0);
+    let t = e / (e + 500.0);
+    return d + CREST_HORN * w * t * t * (smoothstep(-0.2, 0.5, x1) - 0.2);
 }
 // How much of the broken crests a body has (0: none): the relief and mountain_height knobs, in 256ths in bits 8..23 of
 // its flags; none under a slope cap or in the broad shape of the land. (d = k * crest_breakup(p, seed, mtn / k, (h - sea) / k))
@@ -1975,14 +1982,21 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
     let a0 = h - zero_level(b);
     let seed = body_seed(b);
     if (q.cliff > 2.0) {
+        // (bays, buttresses and steps of the wall: see field_extra in shape.rs)
+        let e1 = vnoise3(p, 1, 6u, seed ^ 0xb078u).x;
+        let e2 = vnoise3(p, 3, 6u, seed ^ 0xb079u).x;
+        let brk = 0.6 * e1 + 0.4 * e2;
+        let m0 = min(q.cliff - 2.0, 1.0);
+        let m4 = clamp(m0 + 1.2 * m0 * (1.0 - m0) * brk, 0.0, 1.0) * 4.0;
+        let m = m0 + ((floor(m4) + smoothstep(0.30, 0.70, m4 - floor(m4))) * 0.25 - m0) * smoothstep(80.0, 160.0, a0);
         let open = smoothstep(4.0, 30.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
         let n = fbm3(p, 1, 11u, 3u, seed ^ 0xb077u);
-        o += min(q.cliff - 2.0, 1.0) * open * (18.0 * smoothstep(-0.06, 0.04, n) + 80.0 * smoothstep(0.04, 0.07, n) + 60.0 * smoothstep(0.20, 0.23, n));
+        o += m * open * (18.0 * smoothstep(-0.06, 0.04, n) + 80.0 * smoothstep(0.04, 0.07, n) + 60.0 * smoothstep(0.20, 0.23, n));
         // canyons (see field_extra in shape.rs)
         if (q.tcap >= 15.9) {
-            o += min(q.cliff - 2.0, 1.0) * 120.0 * smoothstep(4.0, 60.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
+            o += m * 120.0 * smoothstep(4.0, 60.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
         }
-        let deep = min(q.cliff - 2.0, 1.0) * smoothstep(60.0, 150.0, o - zero_level(b));
+        let deep = m * smoothstep(60.0, 150.0, o - zero_level(b));
         var wv = 0.0;
         if (deep > 0.0 && q.tcap >= 15.9) {
             let c1 = abs(fbm3(p, 1, 13u, 3u, seed ^ 0xca70u));
@@ -2005,7 +2019,7 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
         let ub = o + 7.0 * sin(o * 0.031) + 4.0 * sin(o * 0.083 + 1.7) + 3.0 * wv;
         let u = ub * (1.0 / 16.0);
         let hard = smoothstep(-0.5, 0.1, sin(floor(u) * 2.399 + 0.5));
-        o += min(q.cliff - 2.0, 1.0) * 0.7 * hard * ((floor(u) + smoothstep(0.30, 0.70, u - floor(u))) * 16.0 - ub);
+        o += m * 0.7 * hard * ((floor(u) + smoothstep(0.30, 0.70, u - floor(u))) * 16.0 - ub);
     }
     // (ground agent) the ergs: dune seas in regions of their own, the dunes by the wind of the region (see field_extra).
     // Compiled out of the pipelines of nodes no erg reaches (VOLC_CODE, see Terrain::node_bounds).
