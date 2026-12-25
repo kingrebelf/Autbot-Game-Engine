@@ -291,6 +291,10 @@ pub struct KitSpec {
     pub params: Vec<(String, f32)>,
     /// how far the ground in front of the door is below the ground floor (steps lead down to it)
     pub door_drop: f32,
+    /// where the levelled ground round a detached house lies, from its ground floor (0 = not known): a strip of gravel
+    /// or bare soil runs along the walls there
+    #[serde(skip_serializing_if = "is_zero")]
+    pub ground: f32,
     /// The name on its front, the colour of the letters and the year they were put up.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub sign: String,
@@ -326,7 +330,7 @@ impl KitSpec {
 
 #[path = "kit_building.rs"]
 mod kit_building;
-pub use kit_building::{Tread, approach, building, far_tower, garages, gate_head, sign_spots};
+pub use kit_building::{Tread, approach, building, FAR_PUNCHED, FAR_RIBBON, far_tower, far_windows, garages, gate_head, sign_spots};
 use kit_building::{R, ao_at, crenels, roof_plane};
 
 // ------------------------------------------------------------------ roads

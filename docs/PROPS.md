@@ -18,7 +18,7 @@ Above: an American town in 1955; below: a medieval town and a western European o
 | `src/architect/props.rs` | Picks and places props while a town is drawn. |
 | `src/propmesh.rs` | Loads a model on a side thread when something first sees it, and makes a far version with an eighth of the triangles. |
 
-Without `assets/props` a town keeps its plain kit benches, lamps and pumps and gets none of the extra props. Plans are
+Without `assets/props` a town keeps its plain kit benches, lamps and pumps and gets only the extra props that are pieces of the engine's own (below). Plans are
 the same either way, because props are put down while drawing. A scene that was saved with props shows the plain shape
 of a bench or lamp on a machine without the models, and leaves the others out.
 
@@ -54,12 +54,20 @@ Add an entry to `props`:
 - `pivot: "origin"` keeps the model's own middle (a lamp post with an arm) instead of the middle of its box.
 - `solids`: boxes one bumps into, `[x, y, z, half x, half y, half z]` in metres from its foot; `[]` for none.
 - `light`: where the lamp hangs. `glow`: how much of its own glow it keeps by day.
+- `skin`: another file of the library to take the textures from, for a light model that lost its own.
 - `metal`: how much of its colour and shine bare metal keeps (0.3 makes old iron of new steel).
 - `tris`: most triangles close by (10,000 if not given). Take the library's LOD1, or LOD2 for small things.
 
+The library has little from before 1850. An entry with `item` and `size` (width, height, depth) instead of `file` stands
+one of the engine's own pieces of furniture outside: `{"id": "amphorae", "kind": "amphorae", "years": [-1500, 650],
+"item": "amphora_rack", "size": [1.4, 1.7, 0.4]}`. The pieces are listed in `rules/architect/rooms.json`. They need no
+model, so every machine shows them; when the library gets the real thing, give it the same `kind`.
+
 Then give its `kind` a rule, unless it replaces a kit shape (`bench`, `street_light`, `pump`). `spot` is one of `kerb`
 (every `every_m` metres of street, `urban` for busy streets only), `front`, `side`, `yard`, `forecourt`, `row` (a line
-of posts before a building), `square`, `gate`, `site` and `site_gate` (building sites). Nothing is put in a road,
+of posts before a building), `square`, `stall` (beside the stalls of a
+market), `gate`, `site` and `site_gate` (building sites). `squares` limits a rule for squares to
+some kinds of them (`plaza`, `green`, `market_square`, `forum`), so that no fruit stand waits in a park. Nothing is put in a road,
 against a door, on steep or wet ground, or into something else.
 
 Several props of one kind for the same time and place are mixed. After a look at the news, note what does not fit in
