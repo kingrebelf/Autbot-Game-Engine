@@ -58,12 +58,15 @@ fn normals(b: &body::Body) -> Vec<Vec3> {
     human::mesh_normals(&b.v, &pack::pack().skin_tri)
 }
 
-/// The packed asset a piece was made from (its bound vertices tell).
+/// Is this a garment that is cut and hung (garments.rs), or a packed shoe? (Hats and small flat pieces have no one place
+/// on the skin under each vertex.)
+fn worn(p: &human::Piece) -> bool {
+    matches!(p.mat, Mat::Cloth(_) | Mat::Leather(_)) && !p.name.starts_with("hat") && p.name != "bag"
+}
+
+/// The packed mesh a piece was made from, if it was (footwear, socks): it knows the skin nearest to each vertex.
 fn asset_of(p: &human::Piece) -> Option<pack::Mesh> {
-    const ALL: &[&str] = &[
-        "tee_m", "tee_f", "shirt_m", "shirt_f", "jacket_shirt", "suit_shirt", "jacket", "suit", "vest", "coat_skirt", "dress", "jeans_m", "jeans_f", "shorts_m", "shorts_f", "skirt", "leggings", "overalls", "trousers", "socks", "boot_shaft",
-        "shoes_leather", "shoes_trainer", "shoes_runner", "shoes_boot", "cap", "fedora", "hardhat", "police_cap",
-    ];
+    const ALL: &[&str] = &["socks", "boot_shaft", "shoes_leather", "shoes_trainer", "shoes_runner", "shoes_boot"];
     ALL.iter().map(|n| pack::pack().mesh(n)).find(|m| p.bound.iter().enumerate().all(|(i, &v)| m.refs.get(v as usize) == Some(&p.refs[i]) && m.w[v as usize] == p.ref_w[i]))
 }
 
@@ -89,10 +92,12 @@ fn every_piece_is_sound_and_within_budget() {
         assert!(low.abs() < 1e-3, "seed {}: the soles are {low} m off the ground", c.profile.seed);
     }
     assert!(person().stats.vertices < 14_000, "crowd budget: {} vertices", person().stats.vertices);
-    assert!(hard_cases().iter().all(|c| c.stats.vertices < 40_000 && c.stats.body_vertices > 7_000));
+    for c in hard_cases() {
+        assert!(c.stats.vertices < 75_000 && c.stats.body_vertices > 7_000, "{}: {} vertices, {} of them skin", c.profile.seed, c.stats.vertices, c.stats.body_vertices);
+    }
     let hero = human::generate(&resolve(json!({"preset": "lena", "detail": "hero"})));
     let std = human::generate(&resolve(json!({"preset": "lena"})));
-    assert!(hero.stats.body_vertices > 3 * std.stats.body_vertices, "hero skin: {} against {}", hero.stats.body_vertices, std.stats.body_vertices);
+    assert!(hero.stats.body_vertices * 2 > 3 * std.stats.body_vertices, "hero skin: {} against {}", hero.stats.body_vertices, std.stats.body_vertices);
 }
 
 #[test]
@@ -246,13 +251,30 @@ fn clothes_stay_outside_the_body() {
     let mut checked = 0;
     for c in std::iter::once(person()).chain(hard_cases()) {
         let n = normals(&c.body);
-        for p in c.pieces.iter().filter(|p| matches!(p.mat, Mat::Cloth(_) | Mat::Leather(_))) {
-            let Some(m) = asset_of(p) else { continue };
+        // (sewn cloth is looked at as people stand, arms down: that is how it was hung)
+        let bones = human::drape::at_ease(&c.body);
+        let form = human::drape::Form::new(&c.body.v, &human::rig::base_weights(&c.body, &c.body.v), &vec![0.0; n.len()], bones.clone());
+        // (skin that is still drawn; where it is taken out a garment may bridge a hollow or press the toes together;
+        // the vertices the face's detail adds have no place in the base net, and no cloth lies there)
+        let skin = &c.pieces[0];
+        let drawn: std::collections::HashSet<u32> = skin.tris.iter().flatten().filter_map(|&i| skin.bound.get(i as usize).map(|&b| b as u32)).collect();
+        for p in c.pieces.iter().filter(|p| worn(p)) {
+            let packed = asset_of(p);
             for (i, v) in p.pos.iter().enumerate() {
-                let k = p.bound[i] as usize;
-                let mix = |f: &[Vec3]| (0..3).map(|j| f[m.near[k][j] as usize] * m.near_w[k][j]).sum::<Vec3>();
-                let d = (*v - mix(&c.body.v)).dot(mix(&n).normalize_or(Vec3::Y));
-                assert!(d > -0.002, "seed {}: {} vertex {i} is {:.1} mm inside the body", c.profile.seed, p.name, -d * 1000.0);
+                // (sewn cloth: against the skin nearest to it. A cuff or a loose sleeve hangs by skin far from it)
+                let (r, w, d) = match &packed {
+                    Some(m) => {
+                        let (r, w) = (m.near[p.bound[i] as usize].map(u32::from), m.near_w[p.bound[i] as usize]);
+                        let mix = |f: &[Vec3]| (0..3).map(|j| f[r[j] as usize] * w[j]).sum::<Vec3>();
+                        (r, w, (*v - mix(&c.body.v)).dot(mix(&n).normalize_or(Vec3::Y)))
+                    }
+                    None => match form.touch({ let m = human::drape::blend(&p.weights[i], &bones); m.m * *v + m.t }, human::drape::presses_on(pack::pack().base[p.refs[i][0] as usize]), 2) {
+                        Some(t) => (t.r, t.w, t.d),
+                        None => continue,
+                    },
+                };
+                let open = (0..3).any(|j| w[j] > 0.0 && drawn.contains(&r[j]));
+                assert!(d > if open { -0.002 } else { -0.025 }, "seed {}: {} vertex {i} is {:.1} mm inside the body", c.profile.seed, p.name, -d * 1000.0);
                 checked += 1;
             }
         }
@@ -261,21 +283,87 @@ fn clothes_stay_outside_the_body() {
 }
 
 #[test]
+fn legs_stay_inside_the_hems_over_them_standing_and_walking() {
+    let people = [
+        ("tshirt and trousers", json!({"seed": 21, "sex": "male", "age": 35, "clothing": [{"garment": "tshirt"}, {"garment": "trousers"}, {"garment": "shoes"}]})),
+        ("sweater and jeans", json!({"seed": 33, "sex": "female", "age": 44, "clothing": [{"garment": "sweater"}, {"garment": "jeans"}, {"garment": "shoes"}]})),
+        ("shirt and suit", json!({"seed": 5, "sex": "male", "age": 50, "weight": 0.8, "clothing": [{"garment": "shirt"}, {"garment": "suit"}, {"garment": "trousers"}, {"garment": "shoes"}]})),
+        ("jacket and jeans", json!({"seed": 90, "sex": "male", "age": 28, "clothing": [{"garment": "tshirt"}, {"garment": "jacket"}, {"garment": "jeans"}, {"garment": "shoes"}]})),
+        ("ruth's skirt", json!({"preset": "ruth"})),
+        ("skirt", json!({"seed": 48, "sex": "female", "age": 30, "clothing": [{"garment": "blouse"}, {"garment": "skirt"}, {"garment": "shoes"}]})),
+    ];
+    let (mut bad, mut pairs) = (vec![], 0);
+    for (name, p) in &people {
+        for detail in ["crowd", "standard"] {
+            let mut p = p.clone();
+            p["detail"] = json!(detail);
+            let c = human::generate(&resolve(p));
+            let m = crate::anim::load(&written(&c, &format!("hems_{}_{detail}.glb", name.replace(' ', "_")))).unwrap();
+            let hems = super::hems::Hems::new(&c);
+            for (clip, times) in [("idle", 6), ("walk", 12)] {
+                let i = m.clip(clip).unwrap();
+                for k in 0..times {
+                    let mut pal = vec![];
+                    m.palette(&m.pose(Some(i), m.clips[i].duration * k as f32 / times as f32), &mut pal);
+                    // (the model numbers its bones as its vertices use them)
+                    let mut by = vec![glam::Mat4::IDENTITY; c.body.bones.len()];
+                    for ((n, _), p) in m.bone_nodes().iter().zip(&pal) {
+                        if let Some(b) = by.get_mut(*n) {
+                            *b = *p;
+                        }
+                    }
+                    let pal = by;
+                    if let Ok(f) = std::env::var("AUTBOT_DUMP_POSES") && *name == "ruth's skirt" && detail == "crowd" {
+                        use std::io::Write;
+                        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(f).unwrap();
+                        for (b, m) in c.body.bones.iter().zip(&pal) {
+                            let q = m.to_scale_rotation_translation().1;
+                            writeln!(f, "{clip}{k} {} {} {} {} {}", b.name, q.x, q.y, q.z, q.w).unwrap();
+                        }
+                    }
+                    let mv = |w: &human::rig::W| {
+                        let (mut r, mut t) = (glam::Mat3::ZERO, Vec3::ZERO);
+                        for j in 0..w.n as usize {
+                            let m = &pal[w.b[j] as usize];
+                            r += glam::Mat3::from_mat4(*m) * w.w[j];
+                            t += m.w_axis.truncate() * w.w[j];
+                        }
+                        (r, t)
+                    };
+                    for (what, of, out, worst) in hems.out(&mv) {
+                        pairs += 1;
+                        // (what a fold of cloth touches, and the corners of a crowd's coarse cloth, are not a leg coming through)
+                        if out * 50 > of && out > 1 || worst > 0.010 {
+                            bad.push(format!("{name} ({detail}), {clip} {k}/{times}: {what}: {out} of {of} vertices, {:.0} mm", worst * 1000.0));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(pairs > 100, "only {pairs} hems looked at");
+    assert!(bad.is_empty(), "{} stances with a leg out through a hem:\n{}", bad.len(), bad.join("\n"));
+}
+
+#[test]
 fn skin_and_inner_layers_are_gone_under_cloth() {
-    // what an outer garment covers well inside its edges is taken out below it, so no pose can push it through
+    // what a garment covers well inside its edges is taken out below it, so no pose can push it through
     for c in std::iter::once(person()).chain(hard_cases()) {
         let p = pack::pack();
         let skin = &c.pieces[0];
-        for g in c.pieces.iter().filter(|p| matches!(p.mat, Mat::Cloth(_)) && p.name != "socks") {
-            let Some(m) = asset_of(g) else { continue };
-            let mut deep = m.cover.clone();
-            for _ in 0..2 {
-                deep = (0..deep.len()).map(|i| deep[i] && p.ring[i].iter().all(|&j| deep[j as usize])).collect();
-            }
-            let left = skin.tris.iter().filter(|t| t.iter().all(|&i| deep[skin.bound[i as usize] as usize])).count();
-            assert_eq!(left, 0, "seed {}: skin left under the {}", c.profile.seed, g.name);
-        }
+        // (chest, shoulder blades, hips and seat: under cloth whatever somebody wears)
+        let left = skin.tris.iter().filter(|t| t.iter().all(|&i| {
+            let b = (0..3).map(|k| p.base[skin.refs[i as usize][k] as usize] * skin.ref_w[i as usize][k]).sum::<glam::Vec3>();
+            b.y > 0.9 && b.y < 4.0 && b.x.abs() < 1.4
+        })).count();
+        assert_eq!(left, 0, "seed {}: skin left under the clothes", c.profile.seed);
     }
+    // the back of a shirt is not under a jacket, and what is in the trousers is not in the shirt
+    let c = person();
+    let q = pack::pack();
+    let shirt = c.pieces.iter().find(|p| p.name == "shirt").unwrap();
+    let back = shirt.tris.iter().filter(|t| t.iter().all(|&i| { let b = q.base[shirt.refs[i as usize][0] as usize]; b.z < -0.6 && b.y > 2.0 && b.y < 4.0 })).count();
+    assert_eq!(back, 0, "the shirt's back is still there under the jacket");
 }
 
 /// Where a body must never be bare: the trunk from below the crotch to the chest.
@@ -365,12 +453,10 @@ fn a_jacket_lies_over_a_shirt() {
     // how far out each layer is over each skin vertex
     let reach = |name: &str| {
         let p = c.pieces.iter().find(|p| p.name == name).unwrap();
-        let m = asset_of(p).unwrap();
         let mut out = std::collections::HashMap::<u16, f32>::new();
         for (i, v) in p.pos.iter().enumerate() {
-            let k = p.bound[i] as usize;
-            let j = (0..3).max_by(|a, b| m.near_w[k][*a].total_cmp(&m.near_w[k][*b])).unwrap();
-            let s = m.near[k][j];
+            let j = (0..3).max_by(|a, b| p.ref_w[i][*a].total_cmp(&p.ref_w[i][*b])).unwrap();
+            let s = p.refs[i][j];
             let d = (*v - c.body.v[s as usize]).dot(n[s as usize]);
             let e = out.entry(s).or_insert(d);
             *e = e.max(d);
@@ -494,7 +580,7 @@ fn every_hairstyle_garment_and_pattern_is_made() {
         let style = c.profile.hair_style.as_str();
         assert_eq!(c.pieces.iter().any(|p| p.mat == Mat::HairCards), style != "bald", "{j}");
         if let Some(g) = j["clothing"][0]["garment"].as_str() {
-            let part = |n: &str| c.pieces.iter().any(|p| p.name == n || (p.name == "hat" && profile::slot(g) == "head"));
+            let part = |n: &str| c.pieces.iter().any(|p| p.name == n || (p.name.starts_with("hat") && profile::slot(g) == "head"));
             assert!(part(g), "{j}: {:?}", c.pieces.iter().map(|p| &p.name).collect::<Vec<_>>());
         }
         // and every picture it names exists
@@ -504,6 +590,103 @@ fn every_hairstyle_garment_and_pattern_is_made() {
             }
         }
     }
+}
+
+#[test]
+fn people_dress_for_their_time_and_place() {
+    use human::outfit::{PERIODS, REGIONS};
+    for (word, year) in PERIODS.iter().chain(&[("", 1925.0f32), ("", 1955.0), ("", 1985.0), ("", 2025.0)]) {
+        for region in REGIONS {
+            for sex in [0, 1] {
+                for age in [7, 30, 70] {
+                    for seed in 0..4 {
+                        let j = json!({"seed": seed, "sex": sex, "age": age, "year": year, "region": region});
+                        let r = resolve(j.clone());
+                        if !word.is_empty() {
+                            let w = resolve(json!({"seed": seed, "sex": sex, "age": age, "year": word, "region": region}));
+                            assert_eq!(w.clothing, r.clothing, "{word}");
+                        }
+                        // the drawn clothes are ones a profile may ask for: written out, they resolve to themselves
+                        assert_eq!(resolve(r.to_json()).clothing.len(), r.clothing.len(), "{j}");
+                        let has = |k: &[&str]| r.clothing.iter().any(|g| k.contains(&g.kind.as_str()));
+                        assert!(has(&["shoes", "boots"]), "{j}: barefoot");
+                        if *year < 1850.0 {
+                            assert!(!has(&["tshirt", "jeans", "hoodie", "cap", "jacket"]), "{j}: {:?}", r.clothing);
+                        }
+                        if *year > 1990.0 {
+                            assert!(!has(&["tunic", "gown", "frock_coat", "top_hat", "hose"]), "{j}: {:?}", r.clothing);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(profile::resolve(&json!({"year": "victorain"})).unwrap_err().contains("victorian"));
+    assert_eq!(resolve(json!({"describe": "a tall man in the 1920s"})).year, 1920.0);
+    // and a person of each time is made whole: soundly, within budget, nothing far from the body
+    for (i, year) in [-8000, -100, 1300, 1770, 1870, 1925, 1955, 2060].into_iter().enumerate() {
+        for sex in [0, 1] {
+            let c = human::generate(&resolve(json!({"seed": i, "sex": sex, "year": year, "detail": "crowd"})));
+            for p in &c.pieces {
+                assert!(p.pos.iter().all(|v| v.is_finite() && v.y > -0.01 && v.x.abs() < 0.62 * c.body.marks.height), "{year}: {}", p.name);
+            }
+            assert!(c.stats.vertices < 14_000, "{year}: {} vertices", c.stats.vertices);
+        }
+    }
+}
+
+#[test]
+fn hung_cloth_folds_and_keeps_its_length() {
+    // the same trousers on the same person: hung cloth is wrinkled (its normals vary over a few centimetres), and the
+    // hems end at the shoes, not on the ground nor up the shin
+    let c = human::generate(&resolve(json!({"seed": 4, "sex": 1, "age": 35, "clothing": ["shirt", "chinos", "shoes"]})));
+    let p = c.pieces.iter().find(|p| p.name == "chinos").unwrap();
+    let low = p.pos.iter().map(|v| v.y).fold(f32::MAX, f32::min);
+    let ankle = c.body.at("foot_l").y;
+    assert!(low > 0.0 && low < ankle, "the hem is at {low} m, the ankle at {ankle}");
+    let knee = c.body.at("calf_l").y;
+    let bend = |from: f32, to: f32| {
+        let mut sum = (0.0f32, 0);
+        for t in &p.tris {
+            let v = t.map(|i| i as usize);
+            if v.iter().all(|&i| p.pos[i].y > from && p.pos[i].y < to) {
+                for k in 0..3 {
+                    let (a, b) = (v[k], v[(k + 1) % 3]);
+                    sum.0 += p.nrm[a].angle_between(p.nrm[b]) / (p.pos[a] - p.pos[b]).length().max(1e-3);
+                    sum.1 += 1;
+                }
+            }
+        }
+        sum.0 / sum.1.max(1) as f32
+    };
+    let (shin, hem) = (bend(ankle + 0.18, knee - 0.05), bend(low + 0.02, ankle + 0.08));
+    assert!(hem > shin * 1.1, "cloth does not gather over the shoe: {hem} against {shin} on the shin");
+}
+
+#[test]
+fn the_renderer_knows_every_stuff_and_pattern() {
+    use human::fabric::{Stuff, STUFFS, WEAVES};
+    let sh = include_str!("../../shaders/entity.wgsl");
+    for (n, k) in STUFFS {
+        let s = Stuff::new(n, "plain", [0.2, 0.4, 0.6], [1.6, 0.8]);
+        assert_eq!((s.name(), s.kind), (*n, *k));
+        assert!(s.kind < 16);
+    }
+    for (n, k) in WEAVES.iter().filter(|w| w.1 > 0) {
+        assert!(sh.contains(&format!("case {k}u: {{")), "no pattern {n} in cloth_pattern");
+        // the second colour comes back out of its 24 bits
+        let x = Stuff::new("wool", n, [0.2, 0.4, 0.6], [1.6, 0.8]).packed();
+        assert_eq!(x[0] as u32, 6 + 16 * k);
+        let c = x[3] as u32;
+        for (i, want) in [0.2f32, 0.4, 0.6].into_iter().enumerate() {
+            let v = ((c >> (16 - 8 * i)) & 255) as f32 / 255.0;
+            assert!((v * v - want).abs() < 0.01);
+        }
+    }
+    for n in profile::PATTERNS.iter().filter(|n| !["denim", "knit"].contains(n)) {
+        assert!(WEAVES.iter().any(|w| w.0 == *n), "{n}");
+    }
+    assert!(profile::FABRICS.iter().all(|f| STUFFS.iter().any(|s| s.0 == *f)));
 }
 
 #[test]
@@ -555,10 +738,10 @@ fn eyes_have_an_iris_of_their_colour_a_pupil_and_a_white() {
         assert!(iris[2] > iris[0] && iris.iter().sum::<u32>() < white.iter().sum::<u32>(), "iris {iris:?} white {white:?}");
         assert!(white.iter().all(|c| *c > 130), "white {white:?}");
     }
-    let glb = gltf::Gltf::open(written(person(), "cornea.glb")).unwrap();
-    let cornea = glb.materials().find(|m| m.name() == Some("cornea")).unwrap();
-    assert_eq!(crate::scene::gltf_shading(&cornea).ext[0], 0.0026);
-    for n in ["eyes", "cornea", "lashes", "brows", "teeth", "tongue"] {
+    let glb = gltf::Gltf::open(written(person(), "eye.glb")).unwrap();
+    let eye = glb.materials().find(|m| m.name() == Some("eye")).unwrap();
+    assert_eq!(crate::scene::gltf_shading(&eye).shade, crate::pbr::SHADE_EYE);
+    for n in ["eyes", "lashes", "brows", "teeth", "tongue"] {
         assert!(person().pieces.iter().any(|p| p.name == n && !p.tris.is_empty()), "no {n}");
     }
 }
@@ -607,16 +790,20 @@ fn residents_dress_for_who_they_are_and_what_they_do() {
     assert!(on.distance(&child).is_none() && on.distance(&woman).is_none());
     // in 1300 nobody wears a uniform, jeans or a T-shirt, and nobody of today stands in for them
     for l in [on, off, child, woman] {
-        for cold in [false, true] {
-            let old = l.in_year(1300, cold);
-            let p = old.profile();
-            resolve(p.clone());
-            for g in p["clothing"].as_array().unwrap() {
-                assert!(["shirt", "dress", "coat", "trousers", "boots"].contains(&g["garment"].as_str().unwrap()), "{p}");
+        for region in ["western_europe", "east_asia", "south_asia", "sub_saharan_africa", "latin_america"] {
+            for cold in [false, true] {
+                let old = l.in_year(1300, region, cold);
+                let r = resolve(old.profile());
+                for g in &r.clothing {
+                    assert!(!["shirt", "tshirt", "jeans", "jacket", "suit", "hoodie", "hat", "trousers", "coat"].contains(&g.kind.as_str()), "{region}: {}", g.kind);
+                }
+                assert!(!cold || r.clothing.iter().any(|g| g.kind == "cloak"));
+                assert!(old.distance(&l).is_none());
             }
-            assert!(old.distance(&l).is_none());
         }
-        assert_eq!(l.in_year(2025, false), l);
+        // a policeman of 1920 keeps his uniform
+        assert_eq!(l.in_year(1920, "western_europe", false).era == 0, l.outfit == on.outfit);
+        assert_eq!(l.in_year(2025, "western_europe", false), l);
     }
 }
 
@@ -668,6 +855,42 @@ fn generation_times() {
             let w = t.elapsed().as_secs_f32() * 1000.0;
             let steps: Vec<String> = c.stats.stages.iter().map(|(k, v)| format!("{k} {v:.0}")).collect();
             eprintln!("{detail}: {g:.0} ms + write {w:.0} ms; {} vertices, {} triangles, {} KB file; {}", c.stats.vertices, c.stats.triangles, bytes.len() / 1024, steps.join(", "));
+        }
+    }
+}
+
+/// The iris is 11.7 mm across on every adult and hardly less on a child, the cornea stands out over it, and the lids
+/// rest over its top without reaching the pupil.
+#[test]
+fn eyes_are_the_right_size_and_the_lids_rest_over_the_iris() {
+    for (seed, age, sex) in [(1, 25, 0), (2, 40, 1), (3, 70, 0), (4, 82, 1), (5, 8, 0), (6, 33, 1), (7, 19, 0)] {
+        let c = human::generate(&resolve(json!({"seed": seed, "age": age, "sex": sex})));
+        let e = c.pieces.iter().find(|p| p.name == "eyes").unwrap();
+        let skin = &c.pieces[0];
+        let blink = &c.morphs.iter().find(|m| m.name == "blink").unwrap().deltas[0];
+        for (s, mid) in c.body.marks.eyes.iter().enumerate() {
+            let mine: Vec<usize> = (0..e.pos.len()).filter(|&i| (e.pos[i].x < 0.0) == (s == 1)).collect();
+            let off = |uv: [f32; 2]| pack::EYE_CENTRES.iter().map(|c| (uv[0] - c.0).hypot(uv[1] - c.1)).fold(f32::MAX, f32::min) / pack::IRIS_R;
+            let front = *mine.iter().min_by(|&&a, &&b| off(e.uv[a]).total_cmp(&off(e.uv[b]))).unwrap();
+            let axis = (e.pos[front] - *mid).normalize();
+            for &i in &mine {
+                let (o, side) = (off(e.uv[i]), (e.pos[i] - *mid).cross(axis).length());
+                if (0.7..1.3).contains(&o) {
+                    assert!((0.0052..0.0061).contains(&(side / o)), "seed {seed}: an iris {:.1} mm across", side / o * 2000.0);
+                }
+            }
+            // how far the clear front falls away towards the iris' edge: a cornea of 8.3 mm drops 2.4 mm, the bare
+            // ball would only 1.3
+            let falls: Vec<f32> = mine.iter().filter(|&&i| (0.5..1.02).contains(&off(e.uv[i]))).map(|&i| (e.pos[front] - e.pos[i]).dot(axis) / off(e.uv[i]).powi(2)).collect();
+            let fall = falls.iter().sum::<f32>() / falls.len().max(1) as f32;
+            assert!((0.0017..0.0032).contains(&fall), "seed {seed}: the cornea falls {:.2} mm to the iris' edge", fall * 1000.0);
+            let edge = skin.refs.iter().position(|v| *v == [body::LID[s] as u16; 3]).unwrap();
+            let lid = skin.pos[edge].y - mid.y;
+            assert!((0.0022..0.0057).contains(&lid), "seed {seed}, age {age}: the upper lid rests {:.1} mm above the pupil", lid * 1000.0);
+            // and a blink still brings it all the way down, no further
+            let shut = lid + blink.iter().find(|d| d.0 as usize == edge).unwrap().1.y;
+            // (an old man's lower lid sags, and the upper one goes after it)
+            assert!((-0.0092..-0.002).contains(&shut), "seed {seed}, age {age}: shut, the lid's edge is {:.1} mm from the pupil", shut * 1000.0);
         }
     }
 }

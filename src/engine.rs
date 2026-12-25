@@ -230,6 +230,8 @@ pub struct Engine {
     pub studio: crate::studio::Studio,
     /// Animated glTF entities and their models.
     pub anims: crate::anim::Anims,
+    /// blinks, looks, breath and speech of people near the camera (charlife/)
+    pub charlife: crate::charlife::World,
     /// hierarchy, selection, prefabs and hot reload (sceneedit/)
     pub sceneedit: crate::sceneedit::SceneEdit,
     /// BeamNG vehicles: mods, the soft-body simulation, driving (vehicle/world.rs)
@@ -561,6 +563,7 @@ impl Engine {
             studio: Default::default(),
             cinematic: Default::default(),
             anims: Default::default(),
+            charlife: Default::default(),
             sceneedit: Default::default(),
             vehicles: Default::default(),
             character: Default::default(),
@@ -1206,8 +1209,11 @@ impl Engine {
             };
             c.home_body = fb == self.cosmos.home;
             // (ids stay unique with the highest ones unloaded: the world store remembers its highest)
-            let max_id = c.entities.iter().map(|e| e.id).max().unwrap_or(0).max(self.world.store.max_id);
-            c.next_id = c.next_id.max(max_id);
+            // (`agent::tick` has seen to it for the list as it was at the end of the last update)
+            if !self.agent.knows_list(c.entities.len(), c.entities.last().map(|e| e.id)) {
+                c.next_id = c.next_id.max(c.entities.iter().map(|e| e.id).max().unwrap_or(0));
+            }
+            c.next_id = c.next_id.max(self.world.store.max_id);
         }
         let t = crate::perf::Stopwatch::new();
         self.guarded("scripts", |e| e.scripts.update(dt as f64, &mut e.script_inited));
@@ -2215,7 +2221,7 @@ impl Engine {
         let seen = {
             let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
             let outside = 1.0 - (0.58 + 0.12 * (1.0 - moon.1.min(1.0))) * dark;
-            mix(outside, mix(1.65, 0.31 / mix(0.15, 0.24, city_light), dark), indoors)
+            mix(outside, mix(1.8, 0.33 / mix(0.15, 0.24, city_light), dark), indoors)
         };
         let (room_heads, room_data, plain) = crate::roomlight::pick(rooms);
         lights.extend(plain);

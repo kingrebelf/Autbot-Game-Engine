@@ -27,13 +27,14 @@ struct Surface {
     // skin: how far light scatters under the surface per channel (rgb, cm) and w the strength 0..1;
     // hair: x the primary highlight's shift along the normal, y the secondary's, z how strong the highlights are
     sss: vec4f,
-    tangent: vec3f,    // hair: the strand direction (unit, world)
+    tangent: vec3f,    // hair: the strand direction (unit, world); skin and eyes: the normal their shine sees
     coat: vec4f,       // x clear coat amount, y its roughness, z sheen roughness, w the surface's curvature (1/m, skin)
     sheen: vec3f,      // sheen colour (cloth)
 };
 
 const SHADE_SKIN: u32 = 1u;
 const SHADE_HAIR: u32 = 2u;
+const SHADE_EYE: u32 = 3u;
 const SHADE_COAT: u32 = 16u;
 const SHADE_SHEEN: u32 = 32u;
 
@@ -558,7 +559,8 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     }
     // most lamps shine down: the ceiling, and a little the walls, get their light first from the floor
     let below = 0.5 - 0.5 * ln.y;
-    let back = r0.dir_inner.rgb * (dot(r1.color.rgb, vec3f(0.33)) * burn * 0.55 * below * below / (4.0 * h.x * h.z));
+    let boards = mix(r0.dir_inner.rgb, vec3f(dot(r0.dir_inner.rgb, vec3f(0.27, 0.62, 0.11))), 0.6);
+    let back = boards * (dot(r1.color.rgb, vec3f(0.33)) * burn * 1.1 * below * below / (4.0 * h.x * h.z));
     return (r1.color.rgb * (burn * lamps) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn + r1.shadow.rgb + back + bounced * r0.color.rgb) * open;
 }
 
@@ -569,14 +571,28 @@ fn room_light(p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     return e;
 }
 
-// One lamp seen from `l` along `d`, blurred by `lobe`: how much of its light per square metre shows.
+// One lamp seen from `l` along `d`, blurred by `lobe`: how much of its light per square metre shows. A small lamp makes a
+// soft streak drawn out towards the eye (the lobe laid over the ceiling, with the long tail of a real varnish), a wide
+// one keeps its shape. `t`: how far off the room's nearest side is that way.
 fn room_glint(a: vec4f, l: vec3f, d: vec3f, t: f32, lobe: f32) -> f32 {
     let s = room_pack(a.z);
     let tl = (floor(a.w) / 64.0 - l.y) / select(d.y, 1e-5, abs(d.y) < 1e-5);
-    if (tl <= 0.0 || tl > t + 0.6) { return 0.0; }
+    if (tl <= 0.0 || tl > t * 1.7 + 0.6) { return 0.0; }
     let b = lobe * tl + 0.01;
-    let e = abs(l.xz + d.xz * tl - a.xy) - s;
-    return fract(a.w) * smoothstep(b, -min(b, s.x), e.x) * smoothstep(b, -min(b, s.y), e.y) / (4.0 * (s.x + b) * (s.y + b));
+    let q = l.xz + d.xz * tl - a.xy;
+    if (max(s.x, s.y) > 0.45) {
+        let e = abs(q) - s;
+        return fract(a.w) * smoothstep(b, -min(b, s.x), e.x) * smoothstep(b, -min(b, s.y), e.y) / (4.0 * (s.x + b) * (s.y + b));
+    }
+    let along = d.xz / max(length(d.xz), 1e-4);
+    let u = dot(q, along);
+    let v = q.x * along.y - q.y * along.x;
+    let r2 = s.x * s.y * 1.2;
+    let bu = b / max(d.y, 0.16);
+    let su = bu * bu + r2;
+    let sv = b * b * 0.7 + r2;
+    let k = 1.0 + u * u / su + v * v / sv;
+    return fract(a.w) * smoothstep(t * 1.7 + 0.6, t, tl) / (PI * sqrt(su * sv) * k * k);
 }
 
 // One window seen from `l` along `d`: how much of it shows.
@@ -616,7 +632,7 @@ fn room_mirror(p: vec3f, r: vec3f, rough: f32, up: vec3f) -> vec3f {
     let soft = clamp(1.6 * rough, 0.01, 0.6);
     paint = mix(paint, flat_paint, smoothstep(1.0 - soft, 1.0 + soft, min(abs(t3.x), abs(t3.z)) / max(abs(t3.y), 1e-4)));
     // (a matt surface or an eggshell wall shows neither lamps nor windows: the light it gets from them is in room_light)
-    let shows = smoothstep(0.66, 0.42, rough);
+    let shows = smoothstep(0.6, 0.42, rough);
     if (shows <= 0.0) { return paint; }
     let lobe = 1.5 * rough * rough + 0.004;
     var at = base + 2u;
@@ -885,6 +901,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let model = s.shade & 15u;
     let skin = model == SHADE_SKIN && G.shade.x > 0.5;
     let hair = model == SHADE_HAIR && G.shade.y > 0.5;
+    let eye = model == SHADE_EYE;
+    // the normal the shine sees: skin's pores and an eye's cornea, where n is the softer one of the light beneath
+    let ns = select(n, s.tangent, skin || eye);
+    let nov_s = select(nov, max(dot(ns, v), 1e-3), skin || eye);
+    // (a nostril or the corner of a mouth sees neither the sky nor much of the sun to mirror: Lagarde's rule)
+    let shine = select(1.0, clamp(pow(nov_s + s.ao, exp2(-16.0 * rough - 1.0)) - 1.0 + s.ao, 0.0, 1.0), skin || eye);
     // the occlusion of hair (cards carry it per vertex): light hair scatters light on into the strands beneath
     // (Marschner's multiple scattering), so the deeper strands of blond or grey hair stay lit, while dark hair
     // absorbs it and only its outer strands show. The surface's own occlusion, eased by the hair's brightness.
@@ -899,30 +921,36 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     var col = albedo * sun * ndl * sh;
     if (skin) {
         col = albedo * sun * skin_diffuse(ndl_raw, sh, s.sss, s.coat.w);
+        // peach fuzz: fine hairs stand out at the silhouette and catch the sun from behind
+        let fz = pow(1.0 - nov, 4.0) * smoothstep(-0.55, 0.3, ndl_raw) * s.sss.w * s.ao;
+        col += (albedo * 0.5 + 0.10) * sun * sh * fz * 0.55;
     } else if (hair) {
-        // strands lit from the side still glow: Kajiya-Kay's diffuse, wrapped a quarter round
+        // strands lit from the side still glow: Kajiya-Kay's diffuse, wrapped a quarter round, and least where the light
+        // comes along the strand
         // (the strands above shade those below: half the cards' occlusion, the shadow map has the rest)
-        col = albedo * sun * clamp(ndl_raw * 0.75 + 0.25, 0.0, 1.0) * sh * mix(1.0, s_ao, 0.5);
+        let tl = dot(s.tangent, L);
+        col = albedo * sun * clamp(ndl_raw * 0.75 + 0.25, 0.0, 1.0) * (0.5 + 0.5 * sqrt(max(1.0 - tl * tl, 0.0))) * sh * mix(1.0, s_ao, 0.5);
     }
 
     // direct specular (GGX)
-    let ndl_s = max(ndl_raw, 0.0);
+    let ndl_s = max(dot(ns, L), 0.0) * select(1.0, smoothstep(-0.05, 0.1, ndl_raw), skin || eye);
     if (ndl_s > 0.0 && !hair) {
         let h = normalize(v + L);
-        let a = max(rough * rough, 0.02);
+        // (the sun's disc is half a degree wide: a wet eye still shows it as a spot, not a point)
+        let a = max(rough * rough, select(0.02, 0.006, eye));
         // rough surfaces never reach a mirror-like grazing reflection: cap the Fresnel rise by smoothness
         let fr = s.f0 + (max(1.0 - rough, s.f0) - s.f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
-        let noh = max(dot(n, h), 0.0);
-        var spec = d_ggx(noh, a) * v_smith(nov, ndl_s, a) * fr;
+        let noh = max(dot(ns, h), 0.0);
+        var spec = d_ggx(noh, a) * v_smith(nov_s, ndl_s, a) * fr;
         if (skin) {
             // skin's two lobes: the oily film's sharp sheen over the broad one of the skin's own relief
-            let a2 = max(a * 0.35, 0.02);
-            spec = mix(spec, d_ggx(noh, a2) * v_smith(nov, ndl_s, a2) * fr, 0.2);
+            let a2 = max(a * 0.4, 0.02);
+            spec = mix(spec, d_ggx(noh, a2) * v_smith(nov_s, ndl_s, a2) * fr, 0.22);
         }
-        col += sun * PI * min(spec, 8.0) * ndl_s * sh * s.ao;
+        col += sun * PI * min(spec, select(8.0, 60.0, eye)) * ndl_s * sh * s.ao * shine;
     }
     if (hair) {
-        col += sun * PI * hair_spec(s.tangent, n, v, L, rough, s.sss, albedo) * clamp(ndl_raw + 0.3, 0.0, 1.0) * sh * s_ao;
+        col += sun * PI * hair_spec(s.tangent, n, v, L, rough, s.sss, albedo, s.coat.x) * clamp(ndl_raw + 0.3, 0.0, 1.0) * sh * s_ao;
     }
     // light through thin skin (ears, nostrils, fingers against the sun) and through hair: how much of the body
     // lies between the point and the sun is read from the shadow map (the depth of the first surface the sun
@@ -971,6 +999,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let outside = in_room < 1.0 || G.rt_off.w > 0.5;
     var amb = vec3f(0.0);
     var gi = vec4f(0.0);
+    // (what the ground outside sends back; smooth surfaces, skin and eyes mirror it below)
     var ground_irr = vec3f(0.0);
     let sd = sky_day(s.up);
     if (outside) {
@@ -995,6 +1024,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     amb = mix(amb, amb_l * vec3f(0.97, 1.0, 1.055), 0.78 * smoothstep(0.05, 0.45, blue) * (1.0 - G.style.y));
     // (and no green ceilings from the light of the lawn outside)
     amb = mix(amb, dot(amb, vec3f(0.27, 0.62, 0.11)) * vec3f(1.02, 1.0, 0.95), 0.7 * g_indoors);
+    if ((s.shade & SHADE_SHEEN) != 0u) {
+        // Light that has come through leaves or off a lawn is greener than daylight. A camera's white balance and the
+        // eye take most of that out of cloth; left in, a grey cardigan under a tree is a green cardigan.
+        let green = max(amb.g - (amb.r + amb.b) * 0.5, 0.0) * 0.8;
+        amb += vec3f(0.62, -0.38, 0.62) * green;
+    }
     // a moonlit and starlit sky: at night the dome itself still glows faintly blue, so what the moon
     // does not reach is dim but readable instead of black (and the exposure no longer has to blow the
     // moonlit patches out to find something to show)
@@ -1018,12 +1053,13 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     col += local_lights(albedo, n, v, rel, rough, s.f0, lwrap, frag, s.up, in_room) * s.ao;
 
     // sky reflection
-    let r = align_to_y(reflect(-v, n), s.up);
+    let r = align_to_y(reflect(-v, ns), s.up);
     // (in a room it is the ceiling and walls that shine back, not the clouds: what is left of the sky is what its windows let in)
     var env = vec3f(0.0);
     var env_coat = vec3f(0.0);
+    var env_sky = vec3f(0.0);
     if (in_room < 1.0) {
-        var env_sky = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
+        env_sky = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
         // (below the horizon a smooth surface mirrors the ground, not the sky: the dark line along a car's flank, the
         // street in a shop window's lower half. What stands along the horizon, houses and trees, is dark as well.
         // Rough ones keep the estimate they always had.)
@@ -1040,11 +1076,15 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         env_coat = mix(env_sky, env_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
     }
     var refl = env * occ * sky_vis * sd;
+    if (skin || eye) {
+        // (what looks down mirrors the ground, not the horizon: the underside of a nose, the lower half of an eye)
+        refl = mix(ground_alb * ground_irr * sd * occ, env_sky * occ * sky_vis * sd, smoothstep(-0.25, 0.2, r.y)) * shine;
+    }
     if (in_room > 0.0) {
         let rr = reflect(-v, n);
         // (what is matt mirrors the room as one blur, much like the light it gets: no need to look the room up again)
         var seen = room_e * 0.5;
-        if (rough < 0.66) { seen = room_mirror(rel, rr, rough, s.up); }
+        if (rough < 0.6) { seen = room_mirror(rel, rr, rough, s.up); }
         refl = mix(refl, seen * occ, in_room);
         if (coat > 0.0) { env_coat = mix(env_coat, room_mirror(rel, rr, s.coat.y, s.up), in_room); }
     }
@@ -1086,7 +1126,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     }
     if (G.rt_off.w > 2.5) { return vec3f(0.03, 0.03, 0.03 + mirror * 0.5); }
     // (a leaf seen edge-on is veined, cupped and downy, no mirror: rosettes lying in the grass showed the blue sky)
-    var refl_w = env_brdf(s.f0, rough, mix(nov, max(nov, 0.45), s.foliage)) * (1.0 - rough * 0.6);
+    var refl_w = env_brdf(s.f0, rough, mix(nov_s, max(nov_s, 0.45), s.foliage)) * (1.0 - rough * 0.6);
     if (hair) {
         // hair: the sky in the strands is the R lobe's (white, the same strength as the sun's highlight), seen
         // through the strands above (the occlusion once more: a strand deep in the hair sees little sky, and that
@@ -1096,6 +1136,18 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         refl_w = env_brdf(s.f0, rough, max(nov, 0.4)) * (1.0 - rough * 0.6) * s.sss.z * 0.6 * s_ao;
     }
     col += refl * refl_w;
+    if (eye) {
+        // the catchlight: whatever is bright in front of a face (the open sky past the brow, a window, a pale wall)
+        // stands in the cornea as a small sharp spot, up and to the light's side. Neither the brows' solid cards nor
+        // one ray of reflection a pixel would leave it steady, so it has a place of its own.
+        let lit_side = normalize(L - s.up * dot(L, s.up) + v * 0.01);
+        let toward = normalize(v * 0.8 + s.up * 0.62 + lit_side * 0.42);
+        let hc = normalize(v + toward);
+        let spot = smoothstep(0.9940, 0.9985, dot(ns, hc)) * smoothstep(0.1, 0.05, s.rough);
+        col += (amb * 0.9 + sun * sh * 0.35) * spot * s.ao;
+    }
+    // (the sky in the peach fuzz at the silhouette)
+    if (skin) { col += (albedo * 0.5 + 0.08) * amb * occ * (pow(1.0 - nov, 3.5) * 0.35 * s.sss.w); }
     if (coat > 0.0 || dot(sheen, sheen) > 0.0) {
         col = col * base_keep + lit_layers(coat, s.coat.y, sheen, s.coat.z, n, v, L, sun * sh * s.ao, env_coat, amb * occ, nov, occ);
     }
@@ -1190,34 +1242,45 @@ fn lit_layers(coat: f32, coat_rough: f32, sheen: vec3f, sheen_rough: f32, n: vec
 // parts (nose, ears, lips) and hardly at all on a broad cheek; the shadow's edge is reddened the same way.
 // `sss` rgb: scattering lengths (cm, relative), w strength; `curv`: 1/m.
 fn skin_diffuse(ndl: f32, sh: f32, sss: vec4f, curv: f32) -> vec3f {
-    let w = clamp(sss.rgb * sss.w * (0.08 + curv * 0.012), vec3f(0.0), vec3f(1.0));
+    // (Penner's table for skin: on a cheek's 10 cm the red hardly passes the terminator, on a nose's 1 cm it goes 30
+    // degrees round; more than that and the shaded half of every face glows)
+    let w = clamp(sss.rgb * sss.w * (0.03 + curv * 0.0045), vec3f(0.0), vec3f(0.4));
     let d = pow(clamp((vec3f(ndl) + w) / (1.0 + w), vec3f(0.0), vec3f(1.0)), 1.0 + w);
     // the shadow's edge reddened (light scattered a few millimetres into the shade), within the penumbra only: the
     // power lifts a visibility of 0.05 to 0.3 in red, and the long faint tail of a soft shadow (a collar's, the
     // chin's, hair cards' over the neck) then lit whole shaded areas orange, triangle by triangle where the
     // shadow map's own noise lies
     let shl = clamp(sh, 0.0, 1.0);
-    let shc = mix(vec3f(shl), pow(vec3f(shl), 1.0 / (1.0 + 3.0 * w)), smoothstep(0.1, 0.4, shl));
+    let shc = mix(vec3f(shl), pow(vec3f(shl), 1.0 / (1.0 + 0.5 * w)), smoothstep(0.1, 0.4, shl));
     return d * shc;
 }
 
 // Hair (Kajiya-Kay with Marschner's two shifted highlights): light reflects off a strand as a cone round its
 // direction `t`. The primary highlight (R, white) is shifted towards the tip by the cuticle's tilt, the secondary
-// (TRT, coloured by the hair, broader) towards the root. `sss` x and y: the shifts, z: the strength.
-fn hair_spec(t: vec3f, n: vec3f, v: vec3f, l: vec3f, rough: f32, sss: vec4f, albedo: vec3f) -> vec3f {
+// (TRT, coloured by the hair, broader) towards the root. `sss` x and y: the shifts, z: the strength. `own`: how light
+// this strand is beside its neighbours (strand atlas, about 1; 0 where the picture does not say): no two strands' scales
+// lie quite alike, so each has its highlight a little higher or lower and brighter or duller, which breaks the
+// band into strands.
+fn hair_spec(t: vec3f, n: vec3f, v: vec3f, l: vec3f, rough: f32, sss: vec4f, albedo: vec3f, own: f32) -> vec3f {
     let h = normalize(v + l);
     let r2 = rough * rough;
+    let known = own > 0.0;
+    let jit = select(0.0, clamp(own - 1.0, -0.8, 0.8), known);
     let e1 = clamp(2.0 / max(r2 * r2, 1e-3), 8.0, 1500.0);
     let e2 = e1 * 0.3;
-    let t1 = normalize(t + n * sss.x);
-    let t2 = normalize(t + n * sss.y);
+    let t1 = normalize(t + n * (sss.x + jit * 0.11));
+    let t2 = normalize(t + n * (sss.y + jit * 0.16));
     let th1 = dot(t1, h);
     let th2 = dot(t2, h);
     let s1 = pow(sqrt(max(1.0 - th1 * th1, 0.0)), e1) * (e1 + 2.0) / (8.0 * PI) * smoothstep(-1.0, 0.0, th1);
     let s2 = pow(sqrt(max(1.0 - th2 * th2, 0.0)), e2) * (e2 + 2.0) / (8.0 * PI) * smoothstep(-1.0, 0.0, th2);
     // (Fresnel kept below grazing values: against the light the transmitted lobe takes over)
     let f = min(fresnel(0.046, max(dot(v, h), 0.0)), 0.25);
-    return min(vec3f(s1 * f) + albedo * (s2 * 0.12), vec3f(8.0)) * (sss.z * 0.6);
+    // (Marschner's azimuth: a strand shows its R lobe over the half of it that light and eye share)
+    let av = normalize(v - t * dot(v, t) + n * 1e-4);
+    let al = normalize(l - t * dot(l, t) + n * 1e-4);
+    let k = select(1.0, clamp(own, 0.35, 1.7) * 0.32 * sqrt(max(0.5 + 0.5 * dot(av, al), 0.0)), known);
+    return min(vec3f(s1 * f * k) + albedo * (s2 * select(0.12, 0.30, known)), vec3f(8.0)) * (sss.z * 0.6);
 }
 
 // How far the sun's light has come through matter to reach a point (m): the depth past the first surface the
@@ -1321,7 +1384,8 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, dis
 fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
     if (G.light.w < 0.5) { return vec4f(0.0); }
     let dims = vec2f(textureDimensions(fb_depth));
-    let noise = fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y));
+    // (another pattern every frame: one that stood still showed as a grid of dots in bright mirror images)
+    let noise = ign(px);
     let dist = length(rel);
     var t = max(dist * 0.02, 0.3) * (0.6 + 0.8 * noise);
     var t_prev = 0.0;
@@ -1337,7 +1401,19 @@ fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
         // behind what was on screen there: a hit if the surface is not far in front of the ray
         if (d > 0.5 && d < my) {
             if (my - d > (t - t_prev) * 2.5 + my * 0.05) { return vec4f(0.0); }
-            let c = textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb;
+            // the steps are wide: halve the last one until the place where the ray goes behind is found
+            var lo = t_prev;
+            var hi = t;
+            var at = uv;
+            for (var j = 0; j < 5; j++) {
+                let mid = 0.5 * (lo + hi);
+                let q = rel + r * mid + G.cam_delta.xyz;
+                let qc = G.prev_view_proj * vec4f(q, 1.0);
+                let quv = qc.xy / max(qc.w, 0.01) * vec2f(0.5, -0.5) + 0.5;
+                let qd = textureLoad(fb_depth, clamp(vec2i(quv * dims), vec2i(0), vec2i(dims) - 1), 0).x;
+                if (qd > 0.5 && qd < length(q)) { hi = mid; at = quv; } else { lo = mid; }
+            }
+            let c = textureSampleLevel(fb_color, lin_sampler, at, 0.0).rgb;
             // The mirror image fades out where it ends, instead of stopping at a straight line: towards the sides of the
             // screen, and beside something near that hides what comes next (looked for to both sides of the hit).
             var open_side = 1.0;

@@ -1428,7 +1428,7 @@ impl Fleet {
 
     /// Advance every vehicle by `dt`: soft and rigid ones in islands that are sub-stepped together with
     /// collisions between them; light and abstract ones once. Returns the collisions that began.
-    pub fn step(&mut self, cars: &mut [CarMut], dt: f64, cfg: &PhysicsCfg, ground: &dyn Fn(f64, f64) -> f64, now: f64) -> Vec<CollisionEvent> {
+    pub fn step(&mut self, cars: &mut [CarMut], dt: f64, cfg: &PhysicsCfg, ground: &(dyn Fn(f64, f64) -> f64 + Sync), now: f64) -> Vec<CollisionEvent> {
         let t_frame = std::time::Instant::now();
         let lc = &cfg.levels;
         let h = 1.0 / cfg.rate.clamp(500.0, 8000.0);
@@ -1608,8 +1608,9 @@ impl Fleet {
         // pairs that were not candidates this frame are forgotten after a while
         self.pairs.retain(|_, st| now - st.last_contact < 2.0);
         self.pairs.extend(live);
-        // light and abstract cars
-        for c in rest.iter_mut() {
+        // light and abstract cars: each for itself, side by side when there are many (the ground under four wheels is
+        // the dear part, and a busy street has hundreds of them)
+        let one = |c: &mut &mut CarMut| {
             let t = std::time::Instant::now();
             match c.st.level {
                 Level::Light => super::decks::from_height(c.sim.com.y, || step_light(c.sim, c.st, c.id, dt, &nbs, ground)),
@@ -1617,6 +1618,11 @@ impl Fleet {
                 _ => {}
             }
             c.st.cost_ms = t.elapsed().as_secs_f64() * 1000.0;
+        };
+        if rest.len() >= 16 {
+            crate::engine::frame_pool().install(|| rest.par_iter_mut().with_min_len(4).for_each(one));
+        } else {
+            rest.iter_mut().for_each(one);
         }
         for c in buckets.iter_mut().flatten().chain(rest.iter_mut()) {
             if touched.contains(&c.id) {
