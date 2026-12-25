@@ -1844,6 +1844,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (rock_w > 0.0 || peb_w > 0.0) {
         let dp = wpos_add(wp, (up * rot) * (-h));
         rk_k = rock_kind(b, dp);
+        // (a lava field is basalt, whatever it ran over: rock_at in procgen.rs)
+        if (bio) { rk_k = mix(rk_k, vec4f(0.0, 0.0, 0.0, 1.0), smoothstep(0.30, 0.38, i.clim.z)); }
         // (canyon country is cut in bedded red sandstone, whatever the region's rock)
         rk_k = mix(rk_k, vec4f(0.0, 0.0, 1.0, 0.0), i.mesa.x);
         if (rk_k.z > 0.0) { rk_red = max(smoothstep(-0.30, 0.30, vnoise3(dp, 1, 12u, body_seed(b) ^ 0x55u).x), 0.6 * i.mesa.x); }

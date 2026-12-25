@@ -4060,7 +4060,7 @@ impl Engine {
         // (in karst: its share, how much is tower karst, the feature here and its height; see Shape::field_extra)
         let karst = d.karst_at(wp, up).map(|(k, t, f, dh)| json!({"share": k, "towers": t, "feature": f, "relief": dh}));
         json!({"x": l.x, "z": l.z, "lat": lat, "lon": lon, "height": h, "slope_deg": n.dot(up).clamp(-1.0, 1.0).acos().to_degrees(), "forest_density": dens,
-               "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "rock": d.rock_name(wp), "underwater": underwater, "body": d.name,
+               "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "rock": d.rock_name(wp, up), "underwater": underwater, "body": d.name,
                "volcano": volcano, "erg": erg, "karst": karst})
     }
 
@@ -5157,7 +5157,7 @@ pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest
     // the rock of the region (rock_kind, rock_tint and the red of sandstone as in terrain.wgsl): loose stones and
     // boulders are pieces of it. They are weathered and lichened, so they take its hue and most of its tone.
     let p0 = WPos::from_d(geo.origin.normalize() * body.radius);
-    let w = body.rock_kind(p0);
+    let w = body.rock_at(p0, geo.origin.normalize().as_vec3());
     let here = at(0.0, 0.0);
     // (under rain and plants red stone weathers to buff and grey, as in terrain.wgsl; it keeps its red in the dry)
     let dry = here.as_ref().map_or(1.0, |c| procgen::smoothstep(0.25, 0.65, c.arid));
@@ -5395,7 +5395,7 @@ mod rock_tests {
             let dir = sites[b].dir(x, z);
             let geo = crate::forest::TileGeo { origin: dir * d.radius, frame: glam::DMat3::IDENTITY, water: f64::NAN };
             let c = tile_climate(d, crate::procgen::Stamps::none(), &geo);
-            let w = d.rock_kind(WPos::from_d(dir * d.radius));
+            let w = d.rock_at(WPos::from_d(dir * d.radius), dir.as_vec3());
             // (the place's temperature for the plants' snow: a record, and colder up the mountain)
             assert!(c[12..] == [0.0; 4] && (d.climate.is_none() && c[8..12] == [0.0; 4] || c[10] >= 1.0 && c[9] < 0.0 && (c[11] - dir.y as f32).abs() < 1e-4), "{c:?}");
             let back = [c[3] % 256.0, (c[3] / 256.0).floor(), c[7] % 256.0, (c[7] / 256.0).floor()];
@@ -5419,7 +5419,7 @@ mod rock_tests {
                 let (x, z) = (ix as f64 * 500.0, iz as f64 * 500.0);
                 let dir = sites[b].dir(x, z);
                 let (h, wl) = d.height_water_dir(dir, crate::procgen::Stamps::none());
-                let rock = d.rock_name(WPos::from_d(dir * d.radius));
+                let rock = d.rock_name(WPos::from_d(dir * d.radius), dir.as_vec3());
                 *share.entry(rock).or_default() += 1;
                 if d.has_water && h < wl + 2.0 { continue; }
                 let n = d.normal_dir(dir, crate::procgen::Stamps::none(), 2.0);

@@ -64,13 +64,23 @@ pub struct GroundImage {
 }
 
 /// Raise it when what `layer_pixels` makes of the same scan changes.
-const GROUND_VERSION: u64 = 1;
+const GROUND_VERSION: u64 = 2;
+
+/// Bring the mean height to the middle of the range. Two grounds share a place by which of them stands higher (`hblend`
+/// in terrain.wgsl), so a scan whose heights lie low on the whole lost everywhere: soil came up through the turf.
+fn level_heights(px: &mut [[u8; 4]]) {
+    let mean = px.iter().map(|p| p[3] as f64).sum::<f64>() / (px.len() as f64 * 255.0);
+    let power = 0.5f64.ln() / mean.clamp(0.2, 0.8).ln();
+    let table: Vec<u8> = (0..256).map(|v| ((v as f64 / 255.0).powf(power) * 255.0 + 0.5) as u8).collect();
+    px.iter_mut().for_each(|p| p[3] = table[p[3] as usize]);
+}
 
 /// A layer's two pictures as RGBA8, `side` pixels square.
 fn layer_pixels(l: &GroundLayer, side: u32) -> [Vec<[u8; 4]>; 2] {
     if !l.scan.is_empty() {
         let mut s = crate::scans::load("ground", l.scan, Some(side)).unwrap_or_else(|| panic!("the scan ground/{} is missing", l.scan));
         s.recolour(l.tone);
+        level_heights(&mut s.color_height);
         // (scans are measured glossy for lack of a true reference: dry earth and stone have no sheen)
         if l.scan != "snow" {
             s.normal_rough_ao.iter_mut().for_each(|p| p[2] = 178 + (p[2] as u32 * 77 / 255) as u8);

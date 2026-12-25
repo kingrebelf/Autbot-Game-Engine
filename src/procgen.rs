@@ -2074,8 +2074,16 @@ impl BodyData {
         [(1.0 - gx) * (1.0 - gy), gx * (1.0 - gy), (1.0 - gx) * gy, gx * gy]
     }
 
-    pub fn rock_name(&self, p: WPos) -> &'static str {
+    /// The rock that lies at the surface: the region's, or the basalt of a lava field on top of it. (Lava in a sandstone
+    /// region was red.) `up`: the direction from the body's centre. As in terrain.wgsl.
+    pub fn rock_at(&self, p: WPos, up: Vec3) -> [f32; 4] {
         let w = self.rock_kind(p);
+        let k = self.climate.as_ref().map_or(0.0, |c| smoothstep(0.30, 0.38, c.point(self, p, up, self.zero_level()).lava));
+        [w[0] * (1.0 - k), w[1] * (1.0 - k), w[2] * (1.0 - k), w[3] + (1.0 - w[3]) * k]
+    }
+
+    pub fn rock_name(&self, p: WPos, up: Vec3) -> &'static str {
+        let w = self.rock_at(p, up);
         let mut k = 0;
         for i in 1..4 { if w[i] > w[k] { k = i; } }
         ["granite", "limestone", "sandstone", "basalt"][k]

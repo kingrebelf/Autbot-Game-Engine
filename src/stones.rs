@@ -249,7 +249,7 @@ impl Stones {
                 Some(Spot { at: geo.origin + geo.frame * Vec3::from(i.pos).as_dvec3(), reach, inst: *i, made: OnceLock::new() })
             })
             .collect();
-        let rock = body.rock_kind(crate::procgen::WPos::from_d(geo.origin.normalize() * body.radius));
+        let rock = body.rock_at(crate::procgen::WPos::from_d(geo.origin.normalize() * body.radius), geo.origin.normalize().as_vec3());
         let out = Arc::new(Tile { geo, rock, spots });
         let mut tiles = self.tiles.lock().unwrap_or_else(|p| p.into_inner());
         if tiles.len() >= KEEP {
