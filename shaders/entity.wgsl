@@ -1741,15 +1741,15 @@ fn mannequin(x: f32, y: f32, k: vec2f, soft: f32) -> vec4f {
     let off = select(a, abs(a - 0.085), y < hem);
     let cover = (1.0 - smoothstep(w - soft, w + soft, off)) * step(0.0, y) * step(y, 1.77);
     // arms hang a little away from the body
-    let arm_x = 0.215 + 0.03 * smoothstep(1.35, 0.95, 1.35 + 0.95 - y);
-    let arm = (1.0 - smoothstep(0.036 - soft, 0.036 + soft, abs(a - arm_x))) * step(0.82, y) * step(y, 1.38);
+    let arm_x = mix(0.222, 0.182, smoothstep(0.85, 1.36, y));
+    let arm = (1.0 - smoothstep(0.034 - soft, 0.034 + soft, abs(a - arm_x))) * step(0.80, y) * step(y, 1.40);
     let top = goods_colour(k + 3.0) * 0.8;
     let low = mix(vec3f(0.05, 0.055, 0.075), vec3f(0.24, 0.21, 0.17), h1(k, 262u));
     let garment = select(top, select(low, top, kind > 0.45), y < 0.98);
     var c = mix(vec3f(0.55, 0.52, 0.48), garment, max(cloth, step(cover, 0.5) * step(0.95, y)));
     // round, with folds
     c *= 0.50 + 0.55 * sqrt(max(1.0 - pow(min(off / max(w, 0.01), 1.0), 2.0), 0.0));
-    c *= 1.0 - 0.18 * cloth * smoothstep(0.55, 0.95, abs(sin(x * 34.0 + 2.0 * sin(y * 7.0 + kind * 20.0))));
+    c *= 1.0 - 0.10 * cloth * sin(x * 23.0 + 1.2 * sin(y * 3.1 + kind * 20.0) + kind * 9.0) * (1.0 - smoothstep(0.5, 1.3, y));
     return vec4f(c, max(cover, arm));
 }
 
@@ -1875,9 +1875,12 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
                 let hue = goods_colour(run + 9.0);
                 let u = b.x / bw;
                 let w = by / (bw * 1.25);
-                var c2 = mix(vec3f(0.66, 0.64, 0.59), hue * 1.2, step(w, 0.25));
-                c2 = mix(c2, vec3f(0.10, 0.09, 0.09), step(abs(w - 0.58), 0.10) * step(abs(u), 0.72) * step(0.32, h1(vec2f(floor(u * 9.0), id), 264u)));
-                c2 = mix(c2, vec3f(0.62, 0.60, 0.55), step(abs(w + 0.62), 0.05) * step(abs(u), 0.5) * step(0.3, h1(vec2f(floor(u * 16.0), id), 265u)));
+                // a picture on top (a pale shape on a coloured ground), print below
+                let ground_ = mix(hue, vec3f(0.62, 0.60, 0.55), 0.25);
+                let blob = length(vec2f(u * 0.9 + 0.2 * sin(w * 5.0 + r1 * 9.0), (w - 0.35) * 1.4));
+                var c2 = select(vec3f(0.60, 0.58, 0.53), mix(vec3f(0.66, 0.62, 0.55) * (0.5 + 0.5 * r0), ground_, smoothstep(0.42, 0.47, blob)), w > -0.28);
+                c2 = mix(c2, vec3f(0.09, 0.08, 0.08), step(abs(w + 0.48), 0.09) * step(abs(u), 0.72) * step(0.32, h1(vec2f(floor(u * 9.0), id), 264u)));
+                c2 = mix(c2, vec3f(0.30, 0.28, 0.26), step(abs(w + 0.75), 0.03) * step(abs(u), 0.5) * step(0.3, h1(vec2f(floor(u * 16.0), id), 265u)));
                 inner = c2 * shine;
                 got = true;
             } else if (show < 0.40) {

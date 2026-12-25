@@ -501,6 +501,10 @@ fn windows_of(k: &Value) -> Option<(f32, u32)> {
     use super::kit;
     let form = k["form"].as_str().unwrap_or("");
     let floors = k["floors"].as_u64().unwrap_or(1);
+    // decks and stands: long openings between solid bands
+    if matches!(form, "parking" | "arena" | "stadium" | "bowl" | "mall" | "airport" | "station") && floors > 1 {
+        return Some((k["floor_h"].as_f64().unwrap_or(3.5) as f32, kit::far_windows(kit::FAR_RIBBON, 3)));
+    }
     let ordinary = matches!(form, "" | "box" | "mansion" | "hotel" | "campus" | "palace" | "fire_station" | "harbour_office" | "museum" | "tower_block");
     if !ordinary || floors < 2 || !matches!(k["category"].as_str().unwrap_or(""), "residential" | "commercial" | "civic") {
         return None;
@@ -530,7 +534,8 @@ impl ProxyBox {
     fn of(x: &crate::scene::Entity) -> ProxyBox {
         let k = &x.data["kit"]["b"];
         let roof = k["roof_color"].as_array().and_then(|a| Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32, a.get(2)?.as_f64()? as f32]));
-        let pitched = !matches!(k["roof"].as_str().unwrap_or("flat"), "flat" | "none");
+        // (no ridge spans an arena or a hangar: what is that wide shows a low roof from far off)
+        let pitched = !matches!(k["roof"].as_str().unwrap_or("flat"), "flat" | "none") && x.scale[0].min(x.scale[2]) < 32.0;
         ProxyBox {
             centre: Vec3::from(x.position),
             size: Vec3::from(x.scale),
