@@ -6,6 +6,7 @@ use super::plan::{plan, Meets, Network, Options, Way};
 use super::{draw, interpret, Rules};
 use crate::architect::agent::{self as store, body_name, EngineGround};
 use crate::architect::grade::{Disc, Graded};
+use crate::architect::city;
 use crate::architect::settlement::SettlementPlan;
 use crate::architect::{epoch, geom, kit, merge, profile_from};
 use crate::engine::{Engine, StampDef};
@@ -20,6 +21,8 @@ use std::sync::Arc;
 const NAME: &str = "highways";
 /// Prefix of the plain roads `plan_freight` lays from a port or factory until there is a real network.
 const STOPGAP: &str = "freight:";
+/// A site no further than this from a city's districts is reached by the city's roads, not by a highway of its own.
+const SITE_GAP_M: f32 = 1200.0;
 
 fn text<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
     p.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty())
@@ -66,10 +69,27 @@ fn place_of(name: &str, plans: &[&SettlementPlan]) -> Place {
     let w = |p: &SettlementPlan| p.radius_m.max(10.0).powi(2);
     let all: f32 = plans.iter().map(|p| w(p)).sum();
     let c = plans.iter().map(|p| Vec2::from(p.centre) * w(p)).sum::<Vec2>() / all;
-    let radius = plans.iter().map(|p| c.distance(Vec2::from(p.centre)) + p.radius_m).fold(0.0, f32::max);
+    // (of a city that lies about in parts, as wide as if they stood together)
+    let many = plans.iter().filter(|p| !p.buildings.is_empty()).count() > 1;
+    let radius = if many { plans.iter().map(|p| p.radius_m.powi(2)).sum::<f32>().sqrt() * 1.2 } else { plans.iter().map(|p| c.distance(Vec2::from(p.centre)) + p.radius_m).fold(0.0, f32::max) };
+    let mut parts = vec![];
+    if many {
+        for p in plans {
+            if !p.buildings.is_empty() {
+                parts.push([p.centre[0], p.centre[1], p.radius_m]);
+            } else {
+                // the arterials: nothing runs in among them or over them without a junction
+                parts.extend(p.roads.iter().flat_map(|r| geom::resample(&r.xz(), 60.0)).map(|q| [q.x, q.y, 45.0]));
+            }
+        }
+    }
     let stat = |p: &SettlementPlan, k: &str| p.stats.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
     let mut exits = vec![];
     for p in plans {
+        // (a port that is part of a city has its own road into it)
+        if many && p.facility.is_some() {
+            continue;
+        }
         let ends: Vec<_> = p.roads.iter().filter(|r| r.role == "exit" && r.points.len() > 1).collect();
         for r in &ends {
             let at = |i: usize| Vec2::new(r.points[i][0], r.points[i][2]);
@@ -80,6 +100,10 @@ fn place_of(name: &str, plans: &[&SettlementPlan]) -> Place {
             let q = at(i);
             // a road between two districts of a city is not a way out of it
             if plans.iter().any(|o| !std::ptr::eq(*o, *p) && q.distance(Vec2::from(o.centre)) < o.radius_m) {
+                continue;
+            }
+            // nor one that the city's arterials have come to already
+            if plans.iter().filter(|o| !std::ptr::eq(**o, *p)).flat_map(|o| &o.roads).any(|r| r.points.len() > 1 && geom::dist_point_poly(q, &r.xz()).0 < 12.0) {
                 continue;
             }
             exits.push(Exit { p: q.into(), dir: (q - at(j)).normalize_or(Vec2::X).into(), y: Some(r.points[i][1]), width_m: r.width_m, freight: stat(p, "trucks_per_day") / ends.len() as f32 });
@@ -101,6 +125,8 @@ fn place_of(name: &str, plans: &[&SettlementPlan]) -> Place {
         exits,
         freight: plans.iter().map(|p| stat(p, "trucks_per_day")).sum(),
         keep_clear,
+        parts,
+        quarters: vec![],
     }
 }
 
@@ -109,19 +135,36 @@ pub(super) fn known_places() -> (Vec<Place>, Vec<Disc>) {
     store::with_plans(|plans, cities| {
         let mut groups: BTreeMap<String, Vec<&SettlementPlan>> = BTreeMap::new();
         let mut discs = vec![];
+        let mut alone: Vec<(String, &SettlementPlan)> = vec![];
         for (k, p, built) in plans {
             let site = p.stats.get("site").is_some();
-            if k.starts_with(STOPGAP) || !site && p.buildings.is_empty() {
+            let arterials = cities.iter().any(|(_, list)| list.contains(k));
+            if k.starts_with(STOPGAP) || !site && p.buildings.is_empty() && !arterials {
                 continue;
             }
             // (a port or airport is a place of its own, also where a city planned it: its lorries need a road to its gate)
             let g = cities.iter().find(|(_, list)| !site && list.contains(k)).map(|(c, _)| c.clone()).unwrap_or_else(|| k.to_string());
+            if g == **k {
+                alone.push((k.to_string(), p));
+            }
             groups.entry(g).or_default().push(p);
             if !built {
                 discs.extend(p.discs.iter().cloned());
             }
         }
-        (groups.iter().map(|(k, p)| place_of(k, p)).collect(), discs)
+        // a town that a city has grown round is a quarter of it, and so is a port or works at its edge: the city's own
+        // roads lead there
+        let mut quarters: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (k, p) in alone.iter().filter(|(k, _)| !cities.iter().any(|(c, _)| c == k)) {
+            let (at, r) = (Vec2::from(p.centre), city::whole_radius(p));
+            let host = cities.iter().find(|(c, _)| groups.get(c).is_some_and(|g| g.iter().any(|d| !d.buildings.is_empty() && at.distance(Vec2::from(d.centre)) - d.radius_m - r < if p.facility.is_some() { SITE_GAP_M } else { city::QUARTER_GAP_M })));
+            if let Some((c, _)) = host {
+                groups.remove(k);
+                groups.get_mut(c).unwrap().push(p);
+                quarters.entry(c.clone()).or_default().push(k.clone());
+            }
+        }
+        (groups.iter().map(|(k, p)| Place { quarters: quarters.remove(k).unwrap_or_default(), ..place_of(k, p) }).collect(), discs)
     })
 }
 
@@ -134,8 +177,10 @@ fn places(p: &Value) -> Result<(Vec<Place>, Vec<Disc>), String> {
     let mut out = vec![];
     for (i, v) in list.iter().enumerate() {
         if let Some(n) = v.as_str() {
-            let k = known.iter().find(|k| k.name == n).ok_or_else(|| format!("no plan named '{n}'{}; plans: {}", crate::architect::did_you_mean(n, known.iter().map(|k| k.name.as_str())), known.iter().map(|k| k.name.clone()).collect::<Vec<_>>().join(", ")))?;
-            out.push(k.clone());
+            let k = known.iter().find(|k| k.name == n || k.quarters.iter().any(|q| q == n)).ok_or_else(|| format!("no plan named '{n}'{}; plans: {}", crate::architect::did_you_mean(n, known.iter().map(|k| k.name.as_str())), known.iter().map(|k| k.name.clone()).collect::<Vec<_>>().join(", ")))?;
+            if !out.iter().any(|o: &Place| o.name == k.name) {
+                out.push(k.clone());
+            }
             continue;
         }
         let v = if v.is_array() { json!({"pos": v}) } else { v.clone() };
@@ -257,8 +302,13 @@ pub fn plan_highways(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let build = p.get("build").and_then(|v| v.as_bool()).unwrap_or(false);
     // sites whose own road to town makes way for the network
     let mut had_road: Vec<String> = vec![];
+    let in_city: Vec<String> = places.iter().flat_map(|p| p.quarters.iter().cloned()).filter(|q| crate::architect::site_tools::is_site(q)).collect();
     if build {
-        for k in store::plan_names().into_iter().filter(|k| k.starts_with(STOPGAP)) {
+        let has = store::plan_names();
+        for site in in_city.iter().filter(|s| !has.iter().any(|k| stopgap_site(k) == Some(s))) {
+            crate::architect::site_tools::join_town(e, site);
+        }
+        for k in has.into_iter().filter(|k| stopgap_site(k).is_some_and(|s| !in_city.iter().any(|q| q == s))) {
             store::forget(e, &k);
             had_road.extend(stopgap_site(&k).map(str::to_string));
         }
@@ -309,8 +359,11 @@ pub fn plan_highways(e: &mut Engine, p: &Value) -> Result<Value, String> {
             out["own_roads"] = json!(own);
         }
     }
-    let joined: Vec<String> = net.places.iter().map(|p| p.name.clone()).collect();
+    let joined: Vec<String> = net.places.iter().flat_map(|p| p.quarters.iter().chain([&p.name]).cloned()).collect();
     store::keep_network(&name, SettlementPlan { label: "Highways".into(), year: prof.year, seed: o.seed, stats: json!({"era": prof.era, "region": prof.region, "highways": joined}), ..store::empty_plan() }, p.clone(), made, Arc::new(net));
+    if build {
+        store::join_up(e);
+    }
     if build && p.get("traffic").and_then(|v| v.as_bool()).unwrap_or(true) {
         // lanes, junction rules and navigation over the towns and the roads between them
         match crate::tools::call(e, "road_network_build", &json!({"highways": name})) {
@@ -374,9 +427,9 @@ pub fn road_inputs(name: &str) -> Option<(Vec<RoadInput>, Vec<String>, String, S
     store::with_network(name, |n| {
         let inputs = n.ways.iter().map(|w| RoadInput { year: Some(year.min(epoch::year_in(n.period(w, &era)))), ..road_input(n, w, name) }).collect();
         // (each plan once: a city's port or airport is a place of its own and also one of the city's plans)
-        let mut plans: BTreeSet<String> = n.places.iter().flat_map(|p| store::plans_of(&p.name)).collect();
+        let mut plans: BTreeSet<String> = n.places.iter().flat_map(|p| p.quarters.iter().chain([&p.name]).flat_map(|q| store::plans_of(q))).collect();
         // and the road to town of a site that the network does not reach
-        plans.extend(store::plan_names().into_iter().filter(|k| stopgap_site(k).is_some_and(|site| n.places.iter().any(|p| p.name == site))));
+        plans.extend(store::plan_names().into_iter().filter(|k| stopgap_site(k).is_some_and(|site| n.places.iter().any(|p| p.name == site || p.quarters.iter().any(|q| q == site)))));
         (inputs, plans.into_iter().collect::<Vec<_>>())
     })
     .map(|(i, mut p)| {

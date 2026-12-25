@@ -76,6 +76,8 @@ pub struct Kb {
     pub treads: Vec<Tread>,
     /// Its blank sign boards (see `sign_spots`).
     pub signs: Vec<super::signs::SignSpot>,
+    /// the building's name is written on it already
+    pub named: bool,
     win: u32,
 }
 
@@ -108,7 +110,7 @@ pub fn srgb(c: [f32; 3]) -> Vec3 {
 
 impl Default for Kb {
     fn default() -> Self {
-        Kb { m: Mesh::default(), treads: vec![], signs: vec![], win: 1 }
+        Kb { m: Mesh::default(), treads: vec![], signs: vec![], named: false, win: 1 }
     }
 }
 

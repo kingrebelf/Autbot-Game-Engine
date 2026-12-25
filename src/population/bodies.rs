@@ -2,7 +2,7 @@
 //! (street.rs) and which clip that is.
 
 use super::street::{self, move_clip, shows, yaw_to, Seat, Stance, Stand};
-use super::town::{self, Town};
+use super::town;
 use super::{genesis, now_hours, player_xz, sim, PopState};
 use super::model::*;
 use crate::charstudio::{look_height, resident_look, Look};
@@ -15,6 +15,7 @@ use crate::traffic::bus::{self, Service};
 use genesis::d2;
 use glam::Vec3;
 use serde_json::json;
+use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -22,6 +23,16 @@ type P2 = [f32; 2];
 
 /// New routes planned per population tick (each a fraction of a millisecond at most).
 const ROUTES_PER_TICK: usize = 10;
+/// People looked at in a tick because they have no route yet, or to see whether what they do shows from the street.
+const ASKS_PER_TICK: usize = 400;
+/// How many of those far off change from a stand-in to the body that is theirs, in a tick.
+const CHANGES_PER_TICK: usize = 6;
+/// So many wear one model at most while others are still being made; whoever is left is a simple figure until then.
+const ALIKE: u32 = 9;
+/// How many get a place to stand or sit found for them in a tick, which takes longer the more there are already.
+const PLACES_PER_TICK: usize = 40;
+/// In how many ticks all those indoors with nothing to show are looked at.
+const QUIET_ROUNDS: usize = 6;
 /// Closer than this, people come out of a door rather than being there already.
 const SEEN_M: f32 = 70.0;
 
@@ -87,7 +98,7 @@ pub fn outside(r: &Resident, now: f64) -> bool {
 }
 
 /// The surface under someone: the ground, the road drawn on it, or the steps up to a door.
-fn surface(e: &Engine, p: P2) -> f32 {
+pub(super) fn surface(e: &Engine, p: P2) -> f32 {
     let g = e.ground(p[0], p[1]);
     let g = e.population.town.net.as_ref().and_then(|n| n.step_top(p)).map_or(g, |s| s.max(g));
     match e.vehicles.decks.height(p[0] as f64, p[1] as f64) {
@@ -406,7 +417,13 @@ fn seats(e: &mut Engine, me: P2) {
     if (e.time - e.population.seats_at).abs() < 3.0 {
         return;
     }
+    // (looking through all there is in a city takes a while)
+    let long = e.scripts.ctx.borrow().entities.len() > 20_000 && !e.population.street.seats.is_empty();
+    if long && e.time - e.population.seats_at < 30.0 && e.population.seats_from.is_some_and(|p| d2(p, me) < 60.0 * 60.0) {
+        return;
+    }
     e.population.seats_at = e.time;
+    e.population.seats_from = Some(me);
     let mut out = vec![];
     {
         let c = e.scripts.ctx.borrow();
@@ -464,10 +481,11 @@ pub fn choose(e: &mut Engine, now: f64) {
     seats(e, me);
     let hour = e.settings.time_of_day;
     let rain = sim::rain();
-    let cold = e.population.cold;
     let settle = e.time < e.population.settle_until;
     let st = &mut e.population;
     let near2 = st.settings.near_m * st.settings.near_m;
+    let far2 = near2.max(st.settings.far_m * st.settings.far_m);
+    let time = e.time;
     // stands: kept while their owner stands there or is on the way
     let (index, residents) = (&st.cache.index, &st.residents);
     st.street.prune(|id, s| {
@@ -477,34 +495,59 @@ pub fn choose(e: &mut Engine, now: f64) {
         })
     });
     get_on(st);
+    let part = std::time::Instant::now();
     let mut cands: Vec<(f32, u32, usize)> = std::mem::take(&mut st.cands);
     cands.clear();
     let mut fresh = 0;
-    for i in 0..st.residents.len() {
-        let r = &st.residents[i];
-        if !matches!(r.status, Status::Ok | Status::Injured) {
-            continue;
-        }
-        let d = d2(sim::position(r, &st.places, now), me);
-        if d > near2 {
-            continue;
-        }
-        let (Some(pi), None) = (r.at, &r.trip) else {
-            if outside(r, now) {
-                // nearly at the stop, and the bus is there: run for it
-                if let Some(door) = catches_bus(r, &st.places, now, sim::position(r, &st.places, now)).filter(|_| st.boarded.get(&r.id).is_none_or(|until| *until <= now)) {
-                    st.boarded.insert(r.id, now + 1.0);
-                    st.to_door.extend(r.at.map(|p| (r.id, st.places[p].front())));
-                    let r = &mut st.residents[i];
-                    sim::walk_to(r, &st.places, now, door, true);
-                    r.spot = None;
-                    cands.push((d, r.id, i));
+    let near = std::mem::take(&mut st.reach.near);
+    // Tens of thousands downtown, nearly all of them indoors with nothing to show: told apart on all cores. Those under
+    // way in the open are taken as they are, the others (`stay`) are looked at one by one.
+    let sorted: Vec<(Vec<(f32, u32, usize)>, Vec<(f32, usize)>)> = {
+        st.reach.round = (st.reach.round + 1) % QUIET_ROUNDS;
+        let (residents, places, quiet, round) = (&st.residents, &st.places, &st.reach.quiet, st.reach.round);
+        let sort = |list: &[u32]| {
+            let (mut out, mut stay) = (vec![], vec![]);
+            for i in list.iter().map(|i| *i as usize) {
+                // (`quiet` ends when they set off. Should anything else have moved them, it is seen within a second:
+                // looking at every one of them each time is what takes long)
+                if quiet[i] > time && i % QUIET_ROUNDS != round {
                     continue;
                 }
-                cands.push((d, r.id, i));
+                let r = &residents[i];
+                let indoors = r.trip.is_none() && r.spot.is_none();
+                if indoors && quiet[i] > time || !matches!(r.status, Status::Ok | Status::Injured) {
+                    continue;
+                }
+                let d = d2(sim::position(r, places, now), me);
+                if d > if indoors { near2 } else { far2 } {
+                    continue;
+                }
+                if r.at.is_some() && r.trip.is_none() {
+                    stay.push((d, i));
+                } else if outside(r, now) {
+                    out.push((d, r.id, i));
+                }
             }
-            continue;
+            (out, stay)
         };
+        if near.len() < 4096 { vec![sort(&near)] } else { crate::engine::frame_pool().install(|| near.par_chunks(1024).map(sort).collect()) }
+    };
+    for &(d, id, i) in sorted.iter().flat_map(|x| &x.0) {
+        // nearly at the stop, and the bus is there: run for it
+        let r = &st.residents[i];
+        if let Some(door) = catches_bus(r, &st.places, now, sim::position(r, &st.places, now)).filter(|_| st.boarded.get(&id).is_none_or(|until| *until <= now)) {
+            st.boarded.insert(id, now + 1.0);
+            st.to_door.extend(r.at.map(|p| (id, st.places[p].front())));
+            let r = &mut st.residents[i];
+            sim::walk_to(r, &st.places, now, door, true);
+            r.spot = None;
+        }
+        cands.push((d, id, i));
+    }
+    let (mut asked, mut found) = (0, 0);
+    for (d, i) in sorted.into_iter().flat_map(|x| x.1) {
+        let r = &st.residents[i];
+        let Some(pi) = r.at else { continue };
         let p = &st.places[pi];
         let stand = st.street.stands.get(&r.id);
         // at the bus stop: into the bus that stands there, and gone until the evening
@@ -525,9 +568,16 @@ pub fn choose(e: &mut Engine, now: f64) {
             }
         }
         if r.spot.is_none() {
-            // is there something of what they do here that shows from the street?
+            // (so many a tick, the others with the next: whoever has been asked is not asked again for a while)
+            asked += 1;
+            if asked > ASKS_PER_TICK || !settle && found > PLACES_PER_TICK {
+                continue;
+            }
+            // is there something of what they do here that shows from the street? (asked again now and then)
+            st.reach.quiet[i] = if p.kind == BUS_OUT { 0.0 } else { time + 15.0 + 15.0 * sim::quirk(r.id, 71) as f64 };
             let stay = (r.until * 8.0) as i64;
             if r.until > now + 0.01 && st.no_room.get(&r.id) != Some(&stay) && let Some(want) = shows(r, p, hour, rain) {
+                found += 1;
                 match st.street.take(r, pi, p, want, &net).map(|s| s.at) {
                     Some(at) => {
                         let r = &mut st.residents[i];
@@ -554,6 +604,8 @@ pub fn choose(e: &mut Engine, now: f64) {
             cands.push((d, st.residents[i].id, i));
         }
     }
+    st.reach.near = near;
+    let part = st.parts.note("choose: who", part);
     if st.boarded.len() > 512 {
         st.boarded.retain(|_, until| *until > now);
     }
@@ -562,16 +614,23 @@ pub fn choose(e: &mut Engine, now: f64) {
     }
     cands.sort_by(|a, b| a.0.total_cmp(&b.0));
     // routes for those on their way
-    for &(_, id, i) in &cands {
-        if fresh >= ROUTES_PER_TICK {
-            break;
-        }
+    st.town.collect();
+    let mut asks = 0;
+    for &(d, id, i) in &cands {
         let r = &st.residents[i];
         let Some(t) = r.trip.as_ref().filter(|t| t.start <= now && r.walk.is_none() && !t.by_car) else { continue };
+        // (the nearest first, the others with the next ticks)
+        asks += 1;
+        if asks > ASKS_PER_TICK {
+            break;
+        }
+        // close by and not far: at once, else on another thread while they are on their way
+        let at_once = fresh < ROUTES_PER_TICK && d < 120.0 * 120.0 && d2(t.from, t.to) < 700.0 * 700.0;
         // where they are going to be seen, if they are: straight there
         let mut to = t.to;
         let mut hold = None;
-        if let Some(pi) = r.at
+        if at_once
+            && let Some(pi) = r.at
             && r.spot.is_none()
             && r.with.is_none()
             && d2(to, st.places[pi].front()) < 0.04
@@ -590,7 +649,8 @@ pub fn choose(e: &mut Engine, now: f64) {
             None => t.from,
         };
         let from = if st.bodies.contains_key(&id) && d2(from, t.from) < 1.0 { t.from } else { from };
-        let Some(path) = st.town.route(&st.places, from, to, &mut fresh) else { continue };
+        let path = if at_once { st.town.route(&st.places, from, to, &mut fresh) } else { st.town.route_later(&st.places, from, to) };
+        let Some(path) = path else { continue };
         let r = &mut st.residents[i];
         let speed = sim::walk_speed(r, r.trip.as_ref().is_some_and(|t| t.hurry));
         let t = r.trip.as_mut().unwrap();
@@ -606,10 +666,27 @@ pub fn choose(e: &mut Engine, now: f64) {
         }
         r.walk = Some(path);
     }
-    // the bodies wanted
+    st.town.send();
+    st.parts.note("choose: routes", part);
+    st.cands = cands;
+    st.chosen = true;
+    st.chosen_at = me;
+}
+
+/// The other half, a frame later: who of those chosen has a body, and which.
+pub fn embody(e: &mut Engine, now: f64) {
+    let me = player_xz(e);
+    let part = std::time::Instant::now();
+    let st = &mut e.population;
+    let near2 = st.settings.near_m * st.settings.near_m;
+    let cold = st.cold;
+    let mut cands = std::mem::take(&mut st.cands);
+    // (someone may have cleared a town since)
+    cands.retain(|c| st.residents.get(c.2).is_some_and(|r| r.id == c.1));
     let (max_full, max_near, full2) = (st.settings.max_full, st.settings.max_near, st.settings.full_m.powi(2));
     let mut want: BTreeMap<u32, (Tier, usize)> = BTreeMap::new();
     let (mut nf, mut nn) = (0, 0);
+    st.figures.clear();
     for &(d, id, i) in &cands {
         let r = &st.residents[i];
         if r.trip.is_some() && r.walk.is_none() && !st.bodies.contains_key(&id) {
@@ -618,9 +695,11 @@ pub fn choose(e: &mut Engine, now: f64) {
         if d < full2 && nf < max_full {
             want.insert(id, (Tier::Full, i));
             nf += 1;
-        } else if nn < max_near {
+        } else if d < near2 && nn < max_near {
             want.insert(id, (Tier::Near, i));
             nn += 1;
+        } else if r.walk.is_some() || r.trip.is_none() {
+            st.figures.push(i as u32);
         }
     }
     // a little slack before removing, so people at the edge don't flicker
@@ -646,6 +725,9 @@ pub fn choose(e: &mut Engine, now: f64) {
         let Some(&(tier, _)) = want.get(&id) else { continue };
         if !e.population.bodies.contains_key(&id) {
             missing.push((id, tier));
+            if e.population.wardrobe.filling() {
+                e.population.figures.push(i as u32);
+            }
             continue;
         }
         let st = &mut e.population;
@@ -662,6 +744,7 @@ pub fn choose(e: &mut Engine, now: f64) {
     missing.reverse();
     e.population.to_spawn = missing;
     e.population.cands = cands;
+    e.population.parts.note("choose: bodies", part);
 }
 
 /// Give the next few who need one a body. A body costs the frame it appears in (its place in the vertex buffer, its
@@ -672,14 +755,15 @@ pub fn spawn_some(e: &mut Engine) {
     }
     let cold = e.population.cold;
     let now = now_hours(e);
-    let mut left = if e.time < e.population.settle_until { 4 } else { 2 };
+    let mut worn = worn(&e.population);
+    let mut left = if e.population.at_once { usize::MAX } else if e.time < e.population.settle_until { 4 } else { 2 };
     while left > 0
         && let Some((id, tier)) = e.population.to_spawn.pop()
     {
         // (things may have changed since they were chosen)
         let st = &e.population;
         let Some(i) = st.cache.index.get(&id).copied().filter(|i| outside(&st.residents[*i], now) && !st.bodies.contains_key(&id)) else { continue };
-        if spawn(e, id, i, tier, cold) {
+        if spawn(e, id, i, tier, cold, &mut worn) {
             left -= 1;
         }
     }
@@ -731,28 +815,29 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
     let mut w = std::mem::take(&mut e.population.wardrobe);
     let st = &e.population;
     let wanted: Vec<Look> = cands.iter().take(st.settings.max_full + st.settings.max_near).map(|(_, _, i)| look_of(&st.residents[*i], cold)).collect();
-    let worn = worn(st);
+    let mut worn = worn(st);
     if let Some(old) = w.make_room(&wanted, &worn) {
         e.drop_model(&old);
     }
     w.tick(wanted.into_iter(), &mut e.anims);
-    // one change of clothes a tick, a long way off
-    let mut change = None;
-    for (id, b) in e.population.bodies.iter() {
-        if b.exact || b.lent {
-            continue;
-        }
-        let far = cands.iter().find(|c| c.1 == *id).is_some_and(|c| c.0 > 55.0 * 55.0);
-        if let (true, Some(l)) = (far, b.look)
+    // a few changes of clothes a tick, a long way off (at once when a picture waits)
+    let (most, near) = if e.population.at_once { (usize::MAX, 0.0) } else { (CHANGES_PER_TICK, 55.0f32 * 55.0) };
+    let mut changes = vec![];
+    for (_, id, _) in cands.iter().filter(|c| c.0 >= near) {
+        let Some(b) = e.population.bodies.get(id).filter(|b| !b.exact && !b.lent) else { continue };
+        if let Some(l) = b.look
             && let Some((path, true)) = w.pick(&l, &worn)
         {
-            change = Some((*id, path.to_string()));
-            break;
+            let path = path.to_string();
+            *worn.entry(path.clone()).or_insert(0) += 1;
+            changes.push((*id, path));
+            if changes.len() >= most {
+                break;
+            }
         }
     }
-    if let Some((id, path)) = change
-        && let Some(b) = e.population.bodies.get_mut(&id)
-    {
+    for (id, path) in changes {
+        let Some(b) = e.population.bodies.get_mut(&id) else { continue };
         let mut c = e.scripts.ctx.borrow_mut();
         if find(&c.entities, &mut b.slot, b.entity) {
             c.entities[b.slot].mesh.clone_from(&path);
@@ -784,7 +869,7 @@ fn body_color(r: &Resident) -> [f32; 3] {
 }
 
 /// Give a resident an entity. False when their body is not made yet.
-fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool) -> bool {
+fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool, worn: &mut HashMap<String, u32>) -> bool {
     let now = now_hours(e);
     let st = &e.population;
     let r = &st.residents[i];
@@ -792,8 +877,13 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool) -> bool {
     let generated = st.settings.mesh == "generated";
     let look = look_of(r, cold);
     let (mesh, exact) = if generated {
-        match st.wardrobe.pick(&look, &worn(st)) {
-            Some((p, x)) => (p.to_string(), x),
+        match st.wardrobe.pick(&look, worn) {
+            Some((p, _)) if st.wardrobe.filling() && worn.get(p).is_some_and(|n| *n >= ALIKE) => return false,
+            Some((p, x)) => {
+                let p = p.to_string();
+                *worn.entry(p.clone()).or_insert(0) += 1;
+                (p, x)
+            }
             None => return false,
         }
     } else {
@@ -884,7 +974,16 @@ fn despawn_list(e: &mut Engine, ids: &[u32]) {
     for x in &gone {
         e.nav.agents.remove(x);
     }
-    e.scripts.ctx.borrow_mut().entities.retain(|x| !gone.contains(&x.id));
+    // (they came last, so they are looked for from the end: a city has a hundred thousand entities before them)
+    let mut c = e.scripts.ctx.borrow_mut();
+    let mut left = gone.len();
+    let first = c.entities.iter().rposition(|x| {
+        left -= gone.contains(&x.id) as usize;
+        left == 0
+    });
+    let from = first.unwrap_or(0);
+    let tail = c.entities.split_off(from);
+    c.entities.extend(tail.into_iter().filter(|x| !gone.contains(&x.id)));
 }
 
 pub fn despawn_all(e: &mut Engine) {
