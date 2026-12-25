@@ -793,7 +793,7 @@ pub fn pad_edits(plan: &SettlementPlan, body: &str) -> Vec<StampDef> {
     for b in &plan.buildings {
         let Some(level) = b.pad else { continue };
         let depth = (b.ground_max - level).abs().max((level - b.ground_min).abs());
-        edits.extend(footprint_edits(&b.obb, level, (1.5 + 1.6 * depth).clamp(2.0, 7.0), body));
+        edits.extend(footprint_edits(&b.obb, level, 0.0, (1.5 + 1.6 * depth).clamp(2.0, 7.0), body));
     }
     edits
 }
@@ -816,8 +816,8 @@ pub fn building_pad(g: &dyn Ground, o: &Obb) -> (super::sites::Pad, f32) {
     (super::sites::Pad { a: a.into(), b: b.into(), half, ya: level, yb: level, ease: (1.5 + 1.6 * depth).clamp(2.0, 14.0), bare: true }, hi)
 }
 
-/// The discs that cover a building's footprint: a level pad.
-fn footprint_edits(o: &Obb, level: f32, falloff: f32, body: &str) -> Vec<StampDef> {
+/// The discs that cover a building's footprint: a level pad (`kind` 0), or no more than cleared of plants (2).
+pub fn footprint_edits(o: &Obb, level: f32, kind: f32, falloff: f32, body: &str) -> Vec<StampDef> {
     let (hx, hz) = (o.half.x, o.half.y);
     let (long, short, axis) = if hx > hz { (hx, hz, Vec2::X) } else { (hz, hx, Vec2::Y) };
     let n = (long / short.max(1.0)).ceil().clamp(1.0, 12.0) as usize;
@@ -827,7 +827,7 @@ fn footprint_edits(o: &Obb, level: f32, falloff: f32, body: &str) -> Vec<StampDe
     (0..n)
         .map(|i| {
             let p = o.to_world(axis * (half * (2 * i + 1) as f32 - long));
-            StampDef { x: p.x, z: p.y, radius, height: level, kind: 0.0, falloff, body: body.into(), road_end: None }
+            StampDef { x: p.x, z: p.y, radius, height: level, kind, falloff, body: body.into(), road_end: None }
         })
         .collect()
 }

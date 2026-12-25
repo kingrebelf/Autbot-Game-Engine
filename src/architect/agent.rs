@@ -1200,13 +1200,16 @@ pub fn plan_building(e: &mut Engine, p: &Value) -> Result<Value, String> {
         // level ground under it, with nothing growing through its floor
         let (pad, top) = super::draw::building_pad(&EngineGround(e), &o);
         let mut floor = top + 0.15;
-        if p.get("clear").and_then(|v| v.as_bool()).unwrap_or(true) && e.stamps.len() < Engine::MAX_TERRAIN_EDITS {
+        if p.get("clear").and_then(|v| v.as_bool()).unwrap_or(true) && e.stamps.len() + 16 < Engine::MAX_TERRAIN_EDITS {
             floor = pad.ya + 0.15;
+            // no tree so near that its branches come through the walls
+            let lawn = super::draw::footprint_edits(&Obb { half: o.half + Vec2::splat(5.0), ..o }, 0.0, 2.0, 2.0, &body);
+            out["terrain_edits"] = json!(lawn.len() + 1);
+            e.stamps.extend(lawn);
             // (under the roads, as in a town)
             let at = e.stamps.iter().position(|s| s.road_end.is_some() && s.kind < 3.5).unwrap_or(e.stamps.len());
             e.stamps.insert(at, pad.stamp(&body));
             e.compile_stamps();
-            out["terrain_edits"] = json!(1);
         }
         // the rooms, inner walls, furniture and stairs are the interior: live only near the building
         let interior = if p.get("stream_interior").and_then(|v| v.as_bool()).unwrap_or(true) { name.clone() } else { String::new() };
