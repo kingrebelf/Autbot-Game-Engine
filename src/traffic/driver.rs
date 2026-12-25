@@ -605,7 +605,11 @@ fn obstacles(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSeg], v0
         // room to pass inside the lane?
         let need = c.width * 0.5 + wide + 0.4 - lat.abs();
         let room = lane_w * 0.5 - c.width * 0.5 + 0.3;
-        if ob.vel.length() < 1.0 && need <= room && need > -0.2 && gap > 2.0 {
+        if ob.vel.length() < 1.0 && need <= -0.2 {
+            // (it stands clear of the way)
+            continue;
+        }
+        if ob.vel.length() < 1.0 && need <= room && gap > 2.0 {
             let off = -lat.signum() * need.max(0.0);
             swerve = Some(off);
             let ap = idm::approach(c.v, 5.0f32.min(v0), gap);
