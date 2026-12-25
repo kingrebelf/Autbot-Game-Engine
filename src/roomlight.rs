@@ -19,8 +19,9 @@ pub const MAX_SLOTS: usize = 1200;
 pub const MAX_LAMPS: usize = 12;
 pub const MAX_WINDOWS: usize = 8;
 pub const MAX_BOXES: usize = 32;
-/// Numbers before the lamps in a room's description (vec4s).
-const HEAD: usize = 6;
+/// Numbers before the lamps in a room's description (vec4s): two whole slots. Lamps, windows and boxes each begin a slot
+/// of their own, so the shader reads slot by slot.
+const HEAD: usize = 8;
 
 /// Everything in metres, from the middle of the room: x and z along its walls, y up.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -163,12 +164,22 @@ pub fn gpu(r: &RoomLight, rel: DVec3, axes: DMat3, lamp: LightGpu, on: bool) -> 
     data.push(v(r.colors[1], if r.open { 1.0 } else { 0.0 }));
     data.push(v(r.colors[2], r.round));
     data.push(v(flux, 0.0));
+    // which way the windows look, on the whole
+    let mut out = Vec3::ZERO;
+    for w in &r.windows {
+        out += [Vec3::NEG_Z, Vec3::X, Vec3::Z, Vec3::NEG_X][w[0] as usize & 3] * (w[3] * w[4]);
+    }
+    data.push(v((axes * out.normalize_or_zero().as_dvec3()).as_vec3().to_array(), 0.0));
+    data.push([0.0; 4]);
     debug_assert_eq!(data.len(), HEAD);
     for l in &r.lamps {
         data.push([l[0], l[1], l[2], l[3]]);
         data.push([l[4], l[5], 0.0, 0.0]);
     }
+    let whole = |d: &mut Vec<[f32; 4]>| d.resize(d.len().next_multiple_of(4), [0.0; 4]);
+    whole(&mut data);
     data.extend(r.windows.iter().map(|w| [w[1], w[2], w[0], pack(w[3], w[4])]));
+    whole(&mut data);
     data.extend(r.boxes.iter().map(|b| [b[0], b[1], b[2], pack(b[3], b[4])]));
     RoomGpu { dist, header, data, lamp }
 }
