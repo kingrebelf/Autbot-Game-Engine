@@ -209,6 +209,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | turn a town's roads into lanes, junctions, signals, crossings, parking and ramps | [docs/ROADS.md](docs/ROADS.md) |
 | build a port, an airport or an industrial zone, and base a flying, sailing or hauling game on it | [docs/SITES.md](docs/SITES.md) |
 | join towns and cities by highways, winding roads, gravel tracks or Roman roads, on a map or a whole planet | [docs/HIGHWAYS.md](docs/HIGHWAYS.md) |
+| join towns by a railway with stations and trains that keep a timetable | [docs/RAILWAYS.md](docs/RAILWAYS.md) |
 | fill the roads with traffic that obeys the rules | [docs/TRAFFIC.md](docs/TRAFFIC.md) |
 | make your own planet or change the terrain | [docs/PROCGEN.md](docs/PROCGEN.md) |
 | make a planet by plates, rain and rivers, and find places on it | [docs/PLANETS.md](docs/PLANETS.md) |

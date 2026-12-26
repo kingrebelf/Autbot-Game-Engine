@@ -568,8 +568,15 @@ pub fn draw_network(e: &mut dyn Canvas, net: &Network, r: &Rules, era: &str, reg
     pt.finish()
 }
 
+/// Draw the ways and bridges of a network, with nothing beside them (a railway).
+pub fn draw_bare(e: &mut dyn Canvas, net: &Network, tags: Vec<String>, era: &str, region: &str, body: String, left: usize) -> (Vec<u32>, BTreeMap<String, u32>) {
+    let mut pt = Painter::new(e, tags, body, left, region.into(), era.into());
+    draw_ways(&mut pt, net, &net.rules);
+    pt.finish()
+}
+
 /// Draw the roads and their bridges. What stands beside them is `dress`'s.
-pub(in crate::architect) fn draw_ways(pt: &mut Painter, net: &Network, r: &Rules) {
+fn draw_ways(pt: &mut Painter, net: &Network, r: &Rules) {
     let region = pt.region.clone();
     let old = matches!(pt.era.as_str(), "prehistoric" | "ancient" | "medieval" | "early_modern" | "industrial");
     for w in &net.ways {

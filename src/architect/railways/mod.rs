@@ -6,9 +6,10 @@
 //! - `station`: the site of a station: platforms, building, footbridge, forecourt and the road to town.
 //! - `track`: ballast, sleepers and rails as a mesh.
 //! - `timetable`: where each train is at a time, worked out from the timetable alone: nothing drifts, nothing collides.
-//! - `trains`: the trains near the player as entities. `agent`: the tools.
+//! - `trains`: what a train is made up of. `running`: the trains near the player as entities. `agent`: the tools.
 
 pub mod agent;
+pub mod running;
 pub mod station;
 pub mod timetable;
 pub mod track;
@@ -91,8 +92,8 @@ pub fn kind(tech: f32) -> Kind {
         turn_cost: 60.0,
         wander: 0.05,
         wander_m: 3000.0,
-        water_cost: 8.0,
-        fill_m: 7.0,
+        water_cost: 20.0,
+        fill_m: 12.0,
         cut_m: 16.0,
         ..Default::default()
     }
@@ -260,7 +261,8 @@ pub struct Laid {
 }
 
 /// Lay a line through the towns. One that cannot be reached is left out, with a note why.
-pub fn lay(g: &dyn Ground, towns: &[Town], roads: &[Way], keep: &[(Vec2, f32)], k: &Kind, r: &Rules, seed: u64) -> Result<Laid, String> {
+#[allow(clippy::too_many_arguments)]
+pub fn lay(g: &dyn Ground, towns: &[Town], roads: &[Way], keep: &[(Vec2, f32)], tech: f32, k: &Kind, r: &Rules, seed: u64) -> Result<Laid, String> {
     let mut notes = vec![];
     let mut call = order(&towns.iter().map(|t| t.at).collect::<Vec<_>>());
     loop {
@@ -328,6 +330,8 @@ pub fn lay(g: &dyn Ground, towns: &[Town], roads: &[Way], keep: &[(Vec2, f32)], 
         }
         for (i, w) in ways.iter_mut().enumerate() {
             w.id = i;
+            // (a railway does not wear like a road: this says what its sleepers are of)
+            w.wear = f32::from(tech >= track::CONCRETE);
         }
         let halts = (0..n).map(|i| list[i][pick[i]].1).collect();
         return Ok(Laid { ways, halts, towns: call, notes });

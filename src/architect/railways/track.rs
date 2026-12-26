@@ -10,6 +10,8 @@ use glam::Vec3;
 /// Half the way between the rails' middles, and between sleepers.
 const GAUGE: f32 = 0.752;
 const SLEEPER: f32 = 0.62;
+/// From this technology on the sleepers are of concrete.
+pub const CONCRETE: f32 = 7.5;
 /// The ballast: how high, and how wide on top and at its foot (from the middle).
 const BALLAST: f32 = 0.25;
 const SHOULDER: f32 = 3.75;

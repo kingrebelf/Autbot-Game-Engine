@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Trains between towns
+- `plan_railways {build: true}` joins the towns by a railway: a double track with easy grades and wide bends that goes
+  over roads and rivers on bridges, and a station at the edge of every town with platforms, a building, a footbridge and a
+  road to town. Trains of the period run on it by timetable, stop at the platforms and go on: a steam engine with
+  wooden carriages, steel railcars, or electric units. `get_railways` says where each one is. Guide: docs/RAILWAYS.md.
+- Towns before the age of steam get no station. Boarding a train is not possible yet.
+
 ### Puddles in the rain and lived-in lawns
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
   A far puddle no longer looks like a clean pale patch of paint.

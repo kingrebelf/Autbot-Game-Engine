@@ -131,6 +131,13 @@ pub(super) fn coach(s: &mut Shop, b: Build, w: f64, h: f64, l: f64, cab: bool, c
         if b != Build::Unit {
             s.bx(d(hw + 0.004, (y0 + y1) * 0.5, waist), d(0.012, len, 0.022), 0.0, line);
         }
+        // posts at the corners, where the ends meet the sides
+        for y in [y0, y1] {
+            if b != Build::Unit || (y == y1) || !cab {
+                s.bx(d(hw - 0.035, y, (sole + waist) * 0.5), d(0.085, 0.09, waist - sole), 0.0, paint);
+                s.bx(d(hw - 0.035, y, (waist + eave) * 0.5), d(0.085, 0.09, eave - waist), 0.0, if b == Build::Unit { paint } else { cream });
+            }
+        }
         let door = |s: &mut Shop, a: f64, e: f64| {
             let (a, e) = (y0 + a, y0 + e);
             let dark = GAP;
@@ -140,6 +147,9 @@ pub(super) fn coach(s: &mut Shop, b: Build, w: f64, h: f64, l: f64, cab: bool, c
                     for (p, q) in [(a, (a + e) * 0.5 - 0.008), ((a + e) * 0.5 + 0.008, e)] {
                         s.bx(d(hw + 0.006, (p + q) * 0.5, (FLOOR + sill) * 0.5 - 0.02), d(0.02, q - p, sill - FLOOR - 0.03), 0.0, cream);
                         s.bx(d(hw + 0.006, (p + q) * 0.5, head + 0.12), d(0.02, q - p, 0.24), 0.0, cream);
+                        for (m, w) in [(p + 0.055, 0.11), (q - 0.055, 0.11)] {
+                            s.bx(d(hw + 0.006, m, (sill + head) * 0.5 - 0.02), d(0.02, w, head - sill + 0.06), 0.0, cream);
+                        }
                     }
                     s.bx(d(hw + 0.010, (a + e) * 0.5, (FLOOR + head) * 0.5 + 0.1), d(0.014, 0.03, head - FLOOR + 0.2), 0.0, SEAL);
                     s.bx(d(hw + 0.014, e + 0.13, 1.92), d(0.012, 0.09, 0.09), 0.0, glow([0.25, 1.0, 0.4], 22));

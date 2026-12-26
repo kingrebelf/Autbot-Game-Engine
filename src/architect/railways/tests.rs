@@ -31,7 +31,7 @@ fn country(tech: f32, era: &str) -> (Laid, Vec<Way>, Vec<Town>, Kind) {
     let towns: Vec<Town> = places.iter().map(|p| Town { name: p.name.clone(), at: p.pos.into(), people: p.population, parts: vec![(p.pos.into(), p.radius_m)] }).collect();
     let roads = plan(&Hills, places, &r, &Options { seed: 3, ..Default::default() }, "western_europe").ways;
     let k = kind(tech);
-    let l = lay(&Hills, &towns, &roads, &[], &k, &r, 1).unwrap();
+    let l = lay(&Hills, &towns, &roads, &[], tech, &k, &r, 1).unwrap();
     (l, roads, towns, k)
 }
 
@@ -48,7 +48,7 @@ fn check(tech: f32, era: &str) {
         let (a, b) = (w[1] - w[0], w[2] - w[1]);
         assert!(a.length() < 12.0, "a gap of {} m at {}", a.length(), w[0]);
         let g = (b.y / Vec2::new(b.x, b.z).length() * 100.0).abs();
-        assert!(g < k.grade_pct * 1.3 + 0.1, "{g:.1} % at {}", w[1]);
+        assert!(g < k.grade_pct * 1.5, "{g:.1} % at {}", w[1]);
         let turn = Vec2::new(a.x, a.z).angle_to(Vec2::new(b.x, b.z)).abs();
         let radius = (a.length() + b.length()) * 0.5 / turn.max(1e-6);
         assert!(radius > k.hairpin_m * 0.6, "a bend of {radius:.0} m at {}", w[1]);

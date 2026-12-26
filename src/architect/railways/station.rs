@@ -93,6 +93,9 @@ pub fn plan(land: &dyn Ground, rs: &RuleSet, opt: &SiteOptions, h: &Halt, side: 
     let b = y.building("country_station", (0.0, bt), town, w, d, floors);
     let name = Name { name: format!("{} Station", opt.town), ..y.fac.name.clone() };
     y.title(b, &name);
+    if let Some(b) = b && let Some(c) = rail.livery.iter().min_by(|a, b| a.iter().sum::<f32>().total_cmp(&b.iter().sum::<f32>())) {
+        y.plan.buildings[b].sign_rgb = *c;
+    }
     // forecourt and road
     let hard = if y.has("asphalt") { "asphalt" } else { "gravel" };
     let front = bt + d * 0.5;
@@ -117,7 +120,12 @@ pub fn plan(land: &dyn Ground, rs: &RuleSet, opt: &SiteOptions, h: &Halt, side: 
     y.gate("forecourt", (gate * 82.0, rt), along * gate, "passenger", 4.0, (opt.population as f32 * 0.02).clamp(40.0, 2500.0));
     for i in 0..5 {
         if lit {
-            y.put("lamp_mast", (-48.0 + i as f32 * 24.0, rt - 3.2), -town, [0.4, 7.0, 1.8]);
+            let at = (-48.0 + i as f32 * 24.0, rt - 3.2);
+            if modern {
+                y.put("lamp_mast", at, -town, [0.4, 7.0, 1.8]);
+            } else {
+                y.put("platform_lamp", at, -town, [0.6, 3.9, 1.4]).colors = rail.livery.clone();
+            }
         }
     }
     y.fac.passengers_per_day = (opt.population as f32 * 0.06).round();
@@ -307,7 +315,7 @@ pub fn item(k: &mut Kb, s: &SiteItem) -> bool {
             bx(k, v(0.0, h + 0.1, -0.6), v(0.2, 0.26, 0.16), &paint(DARK));
             bx(k, v(0.0, h + 0.1, -0.69), v(0.12, 0.12, 0.02), &Mat::new(M_GLOW, [1.0, 0.06, 0.03]).layer(64 + 40));
         }
-        "crossover" => super::track::crossover(k, l, if s.text == "left" { -1.0 } else { 1.0 }, modern),
+        "crossover" => super::track::crossover(k, l, if s.text == "left" { -1.0 } else { 1.0 }, s.tech >= super::track::CONCRETE),
         "footbridge" => footbridge(k, s, &iron, modern),
         _ => return false,
     }

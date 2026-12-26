@@ -2,7 +2,6 @@
 //! stations as a site, so scenes, undo and `clear_settlement` know them.
 
 use super::super::agent::{self as store, body_name, fnum, player_xz, EngineGround};
-use super::super::draw::Painter;
 use super::super::grade::Graded;
 use super::super::highways::{self, draw, graph::Place, plan::{Network, Way}, Rules};
 use super::super::roads::Road;
@@ -10,7 +9,7 @@ use super::super::Library;
 use super::super::settlement::SettlementPlan;
 use super::super::sites::{self, SiteOptions};
 use super::super::{epoch, geom, kit, names, profile_from, site_tools};
-use super::{station, trains, Laid, Path, Rail, Stop, Town, HEADWAY_KM, PLATFORM};
+use super::{running, station, Laid, Path, Rail, Stop, Town, HEADWAY_KM, PLATFORM};
 use crate::engine::{Engine, StampDef};
 use crate::procgen::Stamps;
 use glam::Vec2;
@@ -165,7 +164,7 @@ pub fn plan_railways(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let (roads, keep) = surroundings(&name);
     let Laid { ways, halts, towns: calls, notes } = {
         let land = EngineGround(e);
-        super::lay(&Graded::new(&land, &discs), &list, &roads, &keep, &kind, &r, seed)?
+        super::lay(&Graded::new(&land, &discs), &list, &roads, &keep, tech, &kind, &r, seed)?
     };
     let company = names::company("railway", seed, &names::Place::of(&rs, &title(&list[calls[0]].name)));
     let mut net = Network { ways, rules: r, ..Default::default() };
@@ -219,12 +218,8 @@ pub fn plan_railways(e: &mut Engine, p: &Value) -> Result<Value, String> {
     e.stamps.extend(edits.iter().cloned());
     e.compile_stamps();
     let left = store::budget(e, 60_000);
-    let (ids, skipped) = {
-        let tags = vec!["architect".into(), "railway".into(), format!("railway:{name}")];
-        let mut pt = Painter::new(e, tags, body, left, prof.region.clone(), prof.era.clone());
-        draw::draw_ways(&mut pt, &net, &net.rules);
-        pt.finish()
-    };
+    let tags = vec!["architect".into(), "railway".into(), format!("railway:{name}")];
+    let (ids, skipped) = draw::draw_bare(e, &net, tags, &prof.era, &prof.region, body, left);
     out["built"] = json!({"entities": ids.len(), "skipped": skipped, "terrain_edits": edits.len(), "tag": format!("railway:{name}")});
     store::keep_network(&name, plan, params, store::Made { entities: ids, stamps: edits }, Arc::new(net));
     // ---- its stations, each with a road to its town
@@ -281,5 +276,5 @@ pub fn get_railways(e: &mut Engine, p: &Value) -> Result<Value, String> {
     if let Some(w) = want && lines.is_empty() {
         return Err(format!("no railway named '{w}': plan_railways makes one"));
     }
-    Ok(json!({"railways": lines, "trains": trains::state(e, want)}))
+    Ok(json!({"railways": lines, "trains": running::state(e, want)}))
 }

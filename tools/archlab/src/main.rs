@@ -1,7 +1,7 @@
 #![allow(dead_code, unused)]
 mod stubs; pub use stubs::*;
 #[path = "noise.rs"] mod noise;
-mod architect; mod raster; mod vehicle { pub mod procedural; } mod roadnet; mod roads;
+mod architect; mod raster; mod vehicle { pub mod procedural; } mod roadnet; mod roads; mod rails;
 use architect::{*, terrain::{Coast, Ground, Valley, Flat}, settlement::*, draw::Canvas, floorplan::Input};
 use glam::{Quat, Vec2, Vec3, EulerRot};
 use raster::*; use serde_json::{json, Value}; use std::collections::HashMap;
@@ -121,6 +121,8 @@ fn main() {
         }
         // lab highways '{"era":..,"places":[{"name":"a","p":[x,z],"radius_m":300,"population":2000}],"km":8,"map":"a.png","out":"net.json"}': a road network and its map
         "highways" => roads::run(&a, &prof, t0),
+        // lab railway '{"era":..,"places":[..],"map":"a.png","shots":[{"stop":0,"eye":[60,8,-20],"look":[0,2,0],"out":"b.png"}]}': a line with stations and trains (rails.rs)
+        "railway" => rails::run(&a, &prof, &rs, t0),
         // lab rooms '{"era":..,"plans":"plan.json"}': plans the inside of every building of a saved town in its footprint
         "rooms" => {
             let v: Value = serde_json::from_str(&std::fs::read_to_string(a["plans"].as_str().unwrap()).unwrap()).unwrap();

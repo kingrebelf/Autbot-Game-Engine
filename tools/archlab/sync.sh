@@ -9,6 +9,8 @@ for b in coach fitout look piece rims sheet standing; do put $R/src/vehicle/proc
 for f in $R/src/architect/highways/*.rs; do b=$(basename $f); case $b in agent.rs|globe.rs|mod.rs|tests.rs) ;; *) put $f $L/src/architect/highways/$b;; esac; done
 sed -e '/pub mod agent;/d' -e '/pub mod globe;/d' -e '/^#\[cfg(test)\]/d' -e '/^mod tests;/d' $R/src/architect/highways/mod.rs > /tmp/h.$$; put /tmp/h.$$ $L/src/architect/highways/mod.rs; rm /tmp/h.$$
 sed -e '/pub mod agent;/d' -e '/pub mod lod;/d' -e '/mod site_t/d' -e '/^#\[cfg(test)\]/d' -e '/^mod tests;/d' -e 's/agent::plans_generation()/0/' $R/src/architect/mod.rs > /tmp/m.$$; put /tmp/m.$$ $L/src/architect/mod.rs; rm /tmp/m.$$
+mkdir -p $L/src/architect/railways; for f in $R/src/architect/railways/*.rs; do b=$(basename $f); case $b in agent.rs|running.rs|mod.rs|tests.rs) ;; *) put $f $L/src/architect/railways/$b;; esac; done
+sed -e '/^pub mod agent;/d' -e '/^pub mod running;/d' -e '/^#\[cfg(test)\]/d' -e '/^mod tests;/d' $R/src/architect/railways/mod.rs > /tmp/w.$$; put /tmp/w.$$ $L/src/architect/railways/mod.rs; rm /tmp/w.$$
 # (the pieces of broken things are the engine's business)
 sed -i 's/return crate::breakables::mesh_from_data(d);/let _ = d;/' $L/src/architect/kit.rs
 for f in $R/rules/architect/*.json; do put $f $L/rules/architect/$(basename $f); done
