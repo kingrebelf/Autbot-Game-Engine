@@ -559,8 +559,21 @@ impl Coach {
     #[allow(clippy::too_many_arguments)]
     fn skin(&self, p: &mut Piece, s: (f64, f64), w: (f64, f64), step: (f64, f64), edge: Edge, lift: f64, m: Mat, inside: impl Fn(At) -> f64) {
         let edge = self.edge(edge);
-        let us = grid(s.0, s.1, self.step(step.0));
+        let mut us = grid(s.0, s.1, self.step(step.0));
         let mut vs = grid(w.0, w.1, self.step(step.1));
+        if self.coarse < 1.5 && step.0 < 0.05 && !self.van {
+            // round a wheel arch the metal turns outwards within a few centimetres: cells as large as elsewhere
+            // mirrored the street there with a ragged edge
+            let r = self.arch_r() + 0.11;
+            let (a, b) = (self.s_at(self.l.axle_f - r), self.s_at(self.l.axle_f + r));
+            let (c, d) = (self.s_at(self.l.axle_r - r), self.s_at(self.l.axle_r + r));
+            halve(&mut us, &|s| (a..b).contains(&s) || (c..d).contains(&s));
+            if us.len() > grid(s.0, s.1, self.step(step.0)).len() {
+                let mid = self.s_at(if s.0 < b { self.l.axle_f } else { self.l.axle_r });
+                let (low, top) = (self.w_at(mid, self.r * 1.4), self.w_at(mid, self.r + r));
+                halve(&mut vs, &|w| (low..top).contains(&w));
+            }
+        }
         let lined = self.modern() && w.0 < 0.5 && w.1 > W0;
         if lined && self.coarse < 2.0 {
             // rows 4 and 12 mm either side of the line
@@ -917,7 +930,7 @@ impl Coach {
         if self.suv() {
             // black plastic round the arches and along the sill
             let (s0, s1) = (self.s_at(l.axle_f - self.arch_r() - 0.12), self.s_at(l.axle_r + self.arch_r() + 0.12));
-            self.skin(b, (s0, s1), (0.0, 0.62), (0.03, 0.025), Edge { gap: 0.0, roll: 0.004, depth: 0.012 }, 0.006, PLASTIC, |q| {
+            self.skin(b, (s0, s1), (0.0, 0.76), (0.03, 0.025), Edge { gap: 0.0, roll: 0.004, depth: 0.012 }, 0.006, PLASTIC, |q| {
                 let ring = (self.from_arch(q.p.y, q.p.z) - 0.055).max(-self.from_arch(q.p.y, q.p.z));
                 let low = (q.p.z - sill - 0.045).max(-self.from_arch(q.p.y, q.p.z)).max(l.axle_f - q.p.y).max(q.p.y - l.axle_r);
                 ring.min(low)
@@ -1028,6 +1041,51 @@ impl Coach {
         for (a, b) in [(DVec3::new(0.0, 0.0, h), DVec3::new(w, 0.0, h)), (DVec3::new(w, 0.0, h), DVec3::new(w, 0.0, -h)), (DVec3::new(w, 0.0, -h), DVec3::new(0.0, 0.0, -h))] {
             p.bar(&[c + a, c + b], 0.004, 4, SEAL);
         }
+    }
+
+    /// What a car has on one side only, or that must not be mirrored: the filler flap on the right, the maker's mark
+    /// and the model's name at the back.
+    pub fn marks(&self, shell: &'static str, name: &str) -> Piece {
+        let l = &self.l;
+        let mut b = Piece::new("marks", &[shell]);
+        if self.classic() || self.coarse > 1.5 {
+            return b;
+        }
+        // the gap round the flap: a ring 3 mm wide just off the metal
+        let (y, z) = (l.axle_r + 0.16, if self.van { l.belt - 0.24 } else { (self.r * 2.0 + 0.27).max(l.belt - 0.19) });
+        let s = self.s_at(y);
+        let r = if self.van { 0.085 } else { 0.074 };
+        let edge = traced(&|a, c| slab(a, c, (s, z), (r, r), 0.03), (s, z), (0.0, std::f64::consts::TAU), 48);
+        let n = edge.len() - 1;
+        let us: Vec<f64> = (0..=n).map(|i| i as f64).collect();
+        b.sheet(&us, &[0.0, 1.0], -DVec3::X, SHUT, |i, k| {
+            let (a, c) = edge[i.round() as usize];
+            let f = 1.0 - 0.0035 / r * k;
+            let (a, c) = (s + (a - s) * f, z + (c - z) * f);
+            let q = self.flank(a, self.w_at(a, c));
+            DVec3::new(-q.x - 0.0008, q.y, q.z)
+        });
+        let len = self.round.len;
+        let at = |x: f64, z: f64| {
+            let t = len - x.abs();
+            let q = self.flank(t, self.w_at(t, z));
+            DVec3::new(q.x.abs() * x.signum(), q.y + 0.0045, q.z)
+        };
+        // the mark in the middle over the grip, the name to the left
+        let top = self.plate_r() + if self.van { 0.16 } else { 0.095 };
+        let h = 0.031;
+        let c = at(1e-6, top + 0.058) + DVec3::Y * 0.004;
+        ring(&mut b, c, DVec3::Y, 0.036, 0.0045, 24, CHROME);
+        b.lump(c, DVec3::new(0.03, 0.005, 0.012), DMat3::IDENTITY, 0.8, 4, CHROME, |q| q);
+        let (mut x, z) = (if self.van { 0.66 } else { self.lid() - 0.045 }, top + 0.043);
+        for ch in name.chars() {
+            for line in letter(ch) {
+                let line: Vec<DVec3> = line.iter().map(|p| at(x - p.0 * h, z + p.1 * h)).collect();
+                b.bar(&line, 0.003, 4, CHROME);
+            }
+            x -= if ch == 'I' { 0.62 } else { 0.92 } * h;
+        }
+        b
     }
 
     fn lamps_and_plate(&self, b: &mut Piece) {
@@ -1396,6 +1454,31 @@ impl Coach {
 pub const BAND: Mat = Mat { col: [0.75, 0.74, 0.7, 0.0], id: M_CAR, layer: finish::BAND };
 
 /// The line where a distance is zero, seen from a point inside it: rays from straight up round to an angle.
+/// Another line in the middle of each cell of a grid that is `fine`.
+fn halve(g: &mut Vec<f64>, fine: &dyn Fn(f64) -> bool) {
+    let more: Vec<f64> = g.windows(2).map(|c| (c[0] + c[1]) * 0.5).filter(|m| fine(*m)).collect();
+    g.extend(more);
+    g.sort_by(f64::total_cmp);
+}
+
+/// Strokes of a badge's letters, in a field 0.6 wide and 1 high.
+fn letter(c: char) -> &'static [&'static [(f64, f64)]] {
+    match c {
+        'A' => &[&[(0.0, 0.0), (0.3, 1.0), (0.6, 0.0)], &[(0.11, 0.36), (0.49, 0.36)]],
+        'E' => &[&[(0.55, 0.0), (0.0, 0.0), (0.0, 1.0), (0.55, 1.0)], &[(0.0, 0.52), (0.45, 0.52)]],
+        'H' => &[&[(0.0, 0.0), (0.0, 1.0)], &[(0.6, 0.0), (0.6, 1.0)], &[(0.0, 0.52), (0.6, 0.52)]],
+        'I' => &[&[(0.3, 0.0), (0.3, 1.0)]],
+        'L' => &[&[(0.0, 1.0), (0.0, 0.0), (0.52, 0.0)]],
+        'N' => &[&[(0.0, 0.0), (0.0, 1.0), (0.6, 0.0), (0.6, 1.0)]],
+        'O' => &[&[(0.3, 0.0), (0.08, 0.14), (0.0, 0.5), (0.08, 0.86), (0.3, 1.0), (0.52, 0.86), (0.6, 0.5), (0.52, 0.14), (0.3, 0.0)]],
+        'R' => &[&[(0.0, 0.0), (0.0, 1.0), (0.42, 1.0), (0.56, 0.86), (0.56, 0.64), (0.42, 0.5), (0.0, 0.5)], &[(0.3, 0.5), (0.6, 0.0)]],
+        'T' => &[&[(0.3, 0.0), (0.3, 1.0)], &[(0.0, 1.0), (0.6, 1.0)]],
+        'U' => &[&[(0.0, 1.0), (0.0, 0.2), (0.14, 0.0), (0.46, 0.0), (0.6, 0.2), (0.6, 1.0)]],
+        'V' => &[&[(0.0, 1.0), (0.3, 0.0), (0.6, 1.0)]],
+        _ => &[],
+    }
+}
+
 fn traced(d: &dyn Fn(f64, f64) -> f64, c: (f64, f64), turn: (f64, f64), n: usize) -> Vec<(f64, f64)> {
     let mut out: Vec<(f64, f64)> = vec![];
     let hit = |t: f64| {
