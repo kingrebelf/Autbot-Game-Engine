@@ -165,7 +165,7 @@ crossings and the corners that join them form a walking graph, which goes to nav
 
 ## Parking
 
-- **Kerbside**: parallel bays 6 m long along streets and main roads with a parking strip, kept 8 m back from
+- **Kerbside**: parallel bays 7 m long along streets and main roads with a parking strip, kept 8 m back from
   junctions, clear of crossings, bridges and tunnels, and clear of every lane of every road.
 - **Lots**: `add_parking {x, z, width, depth, angle_deg, kind}` lays bays (perpendicular, or angled at 60 degrees)
   along aisles, clear of lanes and other bays, with an entry from the nearest lane. Architect car parks become lots.

@@ -1,5 +1,5 @@
 //! Everything on wheels that stands in a yard, at a quay or on an apron: carts and wagons, lorries of every period with
-//! their trailers, tugs, fork-lift trucks and the rest of the works' vehicles, railway wagons, the cars of police and fire.
+//! their trailers, tugs, fork-lift trucks and the rest of the works' vehicles, railway wagons and engines, the cars of police and fire.
 //!
 //! They are modelled with the tools of the built-in cars (src/vehicle/procedural) in the cars' frame, then turned into
 //! the frame of `sitekit`: feet on the ground at the origin, the front along -z. Each is one mesh, so there are no
@@ -7,6 +7,7 @@
 
 mod cabs;
 mod carts;
+mod engines;
 mod lorries;
 mod plant;
 mod rail;
@@ -190,6 +191,29 @@ pub(super) fn wagon(k: &mut Kb, s: &SiteItem) {
     deliver(k, &shop, c);
 }
 
+/// How big the railway's engines are: width, height, length over the buffers.
+pub(super) fn engine_size(diesel: bool) -> [f32; 3] {
+    if diesel { [2.9, 4.3, 13.6] } else { [2.9, 4.0, 9.4] }
+}
+
+/// A railway engine: steam, and diesel from the time of the motorway on. Its liveries follow its seed.
+pub(super) fn engine(k: &mut Kb, s: &SiteItem) {
+    let [w, h, l] = s.size.map(|v| v as f64);
+    let mut shop = Shop::new(s.seed.wrapping_add(31));
+    let i = (s.seed % 4) as usize;
+    let number = 11 + (s.seed as usize * 37) % 88;
+    let c = if s.has("motorway") {
+        let (c, band) = [([0.62, 0.09, 0.07], WHITE), ([0.10, 0.22, 0.40], [0.85, 0.70, 0.20]), ([0.88, 0.45, 0.05], [0.25, 0.26, 0.28]), ([0.10, 0.32, 0.22], WHITE)][i];
+        engines::diesel(&mut shop, w, h, l, s.col(0, c), s.col(1, band), number);
+        c
+    } else {
+        let c = s.col(0, [[0.05, 0.18, 0.09], [0.045, 0.045, 0.05], [0.28, 0.04, 0.035], [0.04, 0.10, 0.24]][i]);
+        engines::steam(&mut shop, w, h, l, c, number);
+        c
+    };
+    deliver(k, &shop, c);
+}
+
 /// Vehicles in the bays of police, fire and hospitals, in the frame of the furniture (the front along +z), `size` w, d, h; false if
 /// `kind` is none of them.
 pub fn service(k: &mut Kb, kind: &str, size: Vec3) -> bool {
@@ -245,6 +269,8 @@ mod tests {
         for seed in 0..4 {
             all.push((item("wagon", [2.9, 4.0, 8.0], 5.6, seed), 15_000));
             all.push((item("wagon", [2.9, 4.0, 13.5], 8.0, seed), 15_000));
+            all.push((item("engine", super::engine_size(false), 5.6, seed), 25_000));
+            all.push((item("engine", super::engine_size(true), 8.0, seed), 25_000));
         }
         for (kind, size) in [("tug", [2.4, 1.7, 5.2]), ("forklift", [1.2, 2.15, 2.5]), ("yard_tractor", [2.5, 3.0, 5.4]), ("baggage_train", [1.6, 1.7, 11.0]), ("belt_loader", [2.0, 2.6, 7.6]), ("air_stairs", [2.2, 3.6, 6.0])] {
             all.push((item(kind, size, 8.0, 0), 17_000));

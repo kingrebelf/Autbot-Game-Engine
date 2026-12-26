@@ -4,6 +4,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Railway engines
+- Goods wagons no longer stand about without an engine: in rail yards and beside quays a tank engine with coupled wheels,
+  rods, side tanks and a cab stands at their head, or, from the time of motorways on, a shunting diesel with railings,
+  louvred doors and a glazed cab. Four liveries each, every engine with its number. `engine` was a stack of boxes.
+
+### Cars and people keep clear of each other
+- Cars back into tight spaces along the kerb, drive into free ones, and come out on full lock with a look at who is
+  coming. Traffic waits behind them. Before, they turned about on the spot to leave, and others drove through them.
+- Kerb spaces are 7 m long instead of 6, so parked cars no longer stand bumper to bumper, and their lamps are off.
+- Cars wait for the tail of a car that is turning off in front of them.
+- A driver who cannot get into or out of a space goes back and tries again, so nobody waits for ever beside it.
+- People walk round a standing car. Whoever was held up for three seconds used to walk through it. They
+  also see every car of the traffic, not only the nearest 40, and do not step in front of one that is turning.
+- Small squares and pocket parks between towers have people in them at noon. They drew on one or two buildings only, and
+  half of them stood empty.
+- People in the street do not walk beside somebody in the same clothes when there is something else to wear.
+- `traffic_state {touching: true}` lists cars that touch a car or a person.
+
 ### Road repairs and paving joints
 - Each strip of a road cracks for itself: a crack steps aside from lane to lane and is missing in many, instead of one
   line from kerb to kerb.
@@ -22,6 +40,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
 - City pavements, kerbs and concrete gutters are the grey of trodden concrete, with more difference from slab to slab.
   In the noon sun they burned out to near white.
+
+### Things on cabinets
+- Cash boxes, briefcases and suitcases on top of a cabinet or wardrobe no longer stand in the plant, papers or boxes
+  that were already there.
 
 ### Faster ground
 - Lumps, tufts and frayed edges of the ground read their noise from a small volume made at start-up (16 MB on the graphics

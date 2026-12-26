@@ -121,6 +121,9 @@ pub struct FurnSpec {
     pub colors: Vec<[f32; 3]>,
     #[serde(skip_serializing_if = "is_zero")]
     pub year: i32,
+    /// Nothing of its own on top: something else is put there.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bare: bool,
     /// Height of the ceiling over it in centimetres, for what reaches up there (0: not said).
     #[serde(skip_serializing_if = "is_zero")]
     pub head: i32,
@@ -193,6 +196,7 @@ pub(super) struct F {
     /// The ceiling's height over it, metres (0: not known).
     pub head: f32,
     pub analog: bool,
+    pub bare: bool,
     /// The lamps that burn on it: where, and how much light beside a table lamp.
     pub lit: Vec<(Vec3, f32)>,
 }
@@ -216,7 +220,7 @@ fn build(s: &FurnSpec) -> F {
         r = Rng::new(s.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 77);
     }
     let [w, h, d] = s.size;
-    let mut f = F { k: Kb::default(), c, r, e, tier, w, h, d, head: s.head as f32 / 100.0, analog: s.analog, lit: vec![] };
+    let mut f = F { k: Kb::default(), c, r, e, tier, w, h, d, head: s.head as f32 / 100.0, analog: s.analog, bare: s.bare, lit: vec![] };
     match s.item.as_str() {
         "bed_single" | "bed_double" | "bed_king" => f.bed(),
         "crib" => f.crib(),
@@ -817,6 +821,9 @@ impl F {
             let y = 0.045 + (h - 0.065) * (j as f32 + 0.8) / 4.0 - 0.075;
             self.k.moulded(-0.045, 0.045, y - 0.016, y + 0.016, d - 0.002, &[(0.0, 0.0), (0.0, 0.003), (0.003, 0.003), (0.0035, 0.001)], &self.c.metal.clone(), &plain([0.87, 0.85, 0.79], 0.8));
         }
+        if self.bare {
+            return;
+        }
         match self.r.int(0, 3) {
             0 => self.little_plant(v3(-w * 0.4, h, 0.0)),
             1 => self.papers(v3(0.0, h, 0.02), 0.12, 0.05),
@@ -845,6 +852,9 @@ impl F {
             self.fronts(-w + 0.02, w - 0.02, 0.435, h - 0.085, d - 0.024, 2, 1, false, &m);
         }
         // what is kept on top
+        if self.bare {
+            return;
+        }
         match self.r.int(0, 3) {
             0 => {
                 let c = plain(self.any(&[[0.34, 0.25, 0.19], [0.22, 0.27, 0.31], [0.4, 0.36, 0.3]]), 0.6);

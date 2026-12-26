@@ -258,13 +258,13 @@ pub fn find_leader(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSe
             let (l0, l1) = if k == 0 { (me.lat.min(me.lat_target), me.lat.max(me.lat_target)) } else { (0.0, 0.0) };
             // (and one that is still coming over into this lane counts as being in it)
             let o_car = &sim.cars[o.idx];
-            let to = if o_car.seg == ps.seg && !o.reverse { o_car.lat_target } else { o.lat };
+            let to = if o_car.seg == ps.seg && !o.reverse && o_car.maneuver.is_none() { o_car.lat_target } else { o.lat };
             let apart = (o.lat.min(to) - l1).max(l0 - o.lat.max(to));
             if apart > (me.width + o_car.width) * 0.5 + 0.1 {
                 return;
             }
             let gap = ps.offset + (s_on - ps.from_s) - me.len * 0.5 - o_car.len * 0.5;
-            let v = if o.reverse { -o_car.v } else { o_car.v };
+            let v = if o_car.maneuver.is_some() { 0.0 } else if o.reverse { -o_car.v } else { o_car.v };
             if best.is_none_or(|b| gap < b.1) {
                 best = Some((o.idx, gap, v));
             }
@@ -277,6 +277,14 @@ pub fn find_leader(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSe
         // cars on connectors that merge into this one, past the merge point
         if let Seg::Conn(cid) = ps.seg {
             if let Some(con) = net.connector(cid) {
+                // who has turned off from the same lane, with the tail still in the way
+                for (k, clear, on) in &sim.rooms.of(net, con).beside {
+                    for o in sim.occ.get(&Seg::Conn(*k)).into_iter().flatten() {
+                        if o.s - sim.cars[o.idx].len * 0.5 < *clear {
+                            consider(o, o.s + on);
+                        }
+                    }
+                }
                 for cf in con.conflicts.iter().filter(|cf| cf.kind == ConflictKind::Merge) {
                     if let Some(list) = sim.occ.get(&Seg::Conn(cf.other)) {
                         for o in list {
@@ -496,8 +504,16 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
         if at_end {
             if let Some(lane) = lane {
                 let dist = c.dest_s().min(lane.length) - c.s;
-                if matches!(c.dest, Dest::Space { .. }) {
-                    note(stop_accel(&p, v, dist - 0.3), "stopping to park", &mut a, &mut d);
+                if let Dest::Space { space, .. } = c.dest {
+                    if bays::rolls_in(net, space, c.dest_s()) {
+                        // (nobody comes to a stand first where the way in is straight ahead)
+                        let slow = idm::approach(v, bays::SPEED, dist - 0.5);
+                        if slow < -1.2 || v < bays::SPEED {
+                            note(slow, "slowing to park", &mut a, &mut d);
+                        }
+                    } else {
+                        note(stop_accel(&p, v, dist - 0.3), "stopping to park", &mut a, &mut d);
+                    }
                 }
             }
         }
