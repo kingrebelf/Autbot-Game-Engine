@@ -394,11 +394,12 @@ fn crest_breakup3(p0: WPos, p1: WPos, p2: WPos, s: u32, mtn: vec3f, above: vec3f
         v -= f * c * c * (1.0 - 0.25 * f32(o));
         if (o == 1u) { let t = max(x, vec3f(0.0)); v += f * 0.8 * t * t; x1 += f * x; }
         if (o == 2u) { x1 += f * x; }
+        if (o == 3u) { x1 += f * 0.6 * x; }
     }
     let d = min(0.2 * mtn, vec3f(CREST_DEPTH)) * w * v;
     let e = max(above + d - 800.0, vec3f(0.0));
     let t = e / (e + 500.0);
-    return d + CREST_HORN * w * t * t * (smoothstep(vec3f(-0.2), vec3f(0.5), x1) - 0.2);
+    return d + CREST_HORN * w * t * t * (smoothstep(vec3f(-0.9), vec3f(0.8), x1) - 0.35);
 }
 
 fn and3(a: vec3<bool>, b: vec3<bool>) -> vec3<bool> { return vec3<bool>(a.x && b.x, a.y && b.y, a.z && b.z); }
@@ -2791,10 +2792,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // Where snow lies all over a hillside the wind and the sun bare it in places: ribs, sunny banks and steeper ground come
     // through in streaks, and the hollows and rills between them stay white.
-    let blown = snow_amt * smoothstep(0.02, 0.09, slope);
+    // (from 8 degrees up: a long snow field on a gentle flank is one white band from afar otherwise)
+    let blown = snow_amt * smoothstep(0.004, 0.03, slope);
     if (blown > 0.0) {
         let w1 = tnoise3(wp, 1, 7u, 0x521u).x + select(0.0, 0.7 * tnoise3(wp, 1, 5u, 0x522u).x, dist < 9000.0) + select(0.0, 0.5 * tnoise3(wp, 1, 3u, 0x523u).x, dist < 2500.0);
-        snow_amt *= 1.0 - 0.9 * smoothstep(0.0, 0.02, blown) * smoothstep(0.10, 0.40, w1 + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv - 0.20) * smoothstep(0.02, 0.09, slope);
+        snow_amt *= 1.0 - 0.9 * smoothstep(0.0, 0.02, blown) * smoothstep(0.10, 0.40, w1 + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv - 0.20) * smoothstep(0.004, 0.03, slope);
     }
     var snow_n = vec3f(0.0);
     var snow_c = vec3f(0.85, 0.87, 0.92);
@@ -2897,14 +2899,27 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // hollows are ranker and see less sky, crowns are drier and paler
         m.albedo *= 1.0 + meso_w * (0.15 * smoothstep(-0.1, 0.7, meso_v) - 0.22 * smoothstep(-0.1, 0.7, -meso_v));
     }
+    // Tussocks, stones and bare ground between them, 1 m and 3 m across: past the reach of the scans a slope is a cover of
+    // small dark and light things, not of soft colour.
+    let spk_w = smoothstep(70.0, 200.0, dist) * (1.0 - smoothstep(0.7, 2.0, dist * G.screen.w)) * smoothstep(0.01, 0.05, slope) * (1.0 - forest) * (1.0 - tended.y) * (1.0 - sand_w) * (1.0 - snow_amt);
+    if (spk_w > 0.0) {
+        let s3 = tnoise3(wp, 3, 3u, 0x729u);
+        let s1 = tnoise3(wp, 1, 0u, 0x72au);
+        let near1 = 1.0 - smoothstep(0.25, 0.6, dist * G.screen.w);
+        let sp = s3.x * 0.8 + s1.x * 0.7 * near1;
+        m.albedo *= 1.0 + spk_w * (0.22 * smoothstep(0.05, 0.45, sp) - 0.42 * smoothstep(0.05, 0.40, -sp));
+        n = normalize(n - (rot * (s3.yzw * 0.16 + s1.yzw * (0.10 * near1))) * spk_w);
+    }
     // Boulders and single shrubs on open slopes, past the reach of the real ones and for as long as a pixel can show one:
     // each stands up out of the ground, lit on its sunny side, with its shadow beside it.
     let dot_w = smoothstep(0.015, 0.05, slope) * (1.0 - smoothstep(0.30, 0.42, slope)) * (1.0 - forest) * (1.0 - tended.y) * (1.0 - sand_w) * (1.0 - bs.b.w) * (1.0 - 0.8 * snow_amt) * select(0.0, 1.0, dist > 260.0);
-    let thick = smoothstep(0.30, 0.62, patch_n * 0.7 + var1 * 0.5 + 0.35 * max(bed, 0.0));   // (dense in one place, none in the next)
+    // (thickets down the gullies, where the water is; few and small on the ribs)
+    let thick = smoothstep(0.38, 0.80, patch_n * 0.55 + var1 * 0.35 + 0.75 * bed);
     // (nothing to look for where none grow)
     if (dot_w * thick > 0.0) {
         // (what stands up is not drawn out as the ground is at a low angle: a pixel seen square on)
         let fpd = dist * G.screen.w;
+        let crumb = tnoise3(wp, 1, 1u, 0x726u).x + 0.6 * tnoise3(wp, 1, 0u, 0x727u).x * (1.0 - smoothstep(0.5, 1.0, fpd)) + 0.8 * tnoise3(wp, 1, 3u, 0x728u).x * smoothstep(0.8, 2.0, fpd);
         // (8 m apart, and from further off clumps and outcrops 32 m apart)
         for (var k = 0; k < 2; k++) {
             let w = dot_w * select(smoothstep(260.0, 480.0, dist) * (1.0 - smoothstep(1.6, 3.6, fpd)), smoothstep(400.0, 900.0, dist) * (1.0 - smoothstep(6.0, 14.0, fpd)), k == 1);
@@ -2913,15 +2928,17 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let v = rot * c.xyz;
             // (a third of the places stay empty, and few are large: even spacing and one size look like a print)
             let size = fract(c.w * 7.0);
-            let r = (0.06 + 0.18 * size * size) * thick * step(0.33, fract(c.w * 13.0)) + 0.001;
+            let r = (0.05 + 0.25 * size * size * size) * (0.4 + 0.6 * thick) * step(1.0 - 0.85 * thick, fract(c.w * 13.0)) + 0.001;
             // a ball resting on the ground, as the line of sight passes it: it stands up at a low angle too
             let q = v - geo_n * dot(v, geo_n) + geo_n * (r * 0.6);
             let ray = i.rel / dist;
             let miss = q - ray * dot(q, ray);
-            let on = w * (1.0 - smoothstep(r * 0.75, r * 1.1, length(miss))) * step(dot(q, ray), r);
+            // (a ragged crown, not a disc)
+            let ragged = length(miss) + r * 0.55 * crumb;
+            let on = w * (1.0 - smoothstep(r * 0.65, r * 1.15, ragged)) * step(dot(q, ray), r);
             // its shadow lies on the ground, longer when the sun is low
             let sq = q - G.sun_dir.xyz * dot(q, G.sun_dir.xyz);
-            let shade = w * (1.0 - on) * (1.0 - smoothstep(r * 0.7, r * 1.3, length(sq))) * step(0.0, dot(q, G.sun_dir.xyz)) * smoothstep(0.02, 0.15, dot(G.sun_dir.xyz, up));
+            let shade = w * (1.0 - on) * (1.0 - smoothstep(r * 0.6, r * 1.4, length(sq) + r * 0.4 * crumb)) * step(0.0, dot(q, G.sun_dir.xyz)) * smoothstep(0.02, 0.15, dot(G.sun_dir.xyz, up));
             let shrub = step(0.25 + 0.45 * rock_w, fract(c.w * 3.0));
             let tone = mix(ground_tone(rk_l) * rk_tint, mix(vec3f(0.030, 0.040, 0.018), bs.a.rgb * 0.2, 0.3), shrub) * (0.75 + 0.5 * c.w);
             let ball = normalize(-miss - ray * sqrt(max(r * r - dot(miss, miss), 0.0)) + geo_n * (0.2 * r));

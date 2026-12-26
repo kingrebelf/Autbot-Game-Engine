@@ -459,12 +459,13 @@ fn crest_breakup(p: WPos, s: u32, mtn: f32, above: f32) -> f32 {
         // (the teeth stand between the 1024 m cuts, where that octave is furthest above them)
         if (o == 1u) { let t = max(x, 0.0); v += f * 0.8 * t * t; x1 += f * x; }
         if (o == 2u) { x1 += f * x; }
+        if (o == 3u) { x1 += f * 0.6 * x; }
     }
     let d = min(0.2 * mtn, CREST_DEPTH) * w * v;
     // (horns: see procgen.rs)
     let e = max(above + d - 800.0, 0.0);
     let t = e / (e + 500.0);
-    return d + CREST_HORN * w * t * t * (smoothstep(-0.2, 0.5, x1) - 0.2);
+    return d + CREST_HORN * w * t * t * (smoothstep(-0.9, 0.8, x1) - 0.35);
 }
 // How much of the broken crests a body has (0: none): the relief and mountain_height knobs, in 256ths in bits 8..23 of
 // its flags; none under a slope cap or in the broad shape of the land. (d = k * crest_breakup(p, seed, mtn / k, (h - sea) / k))
