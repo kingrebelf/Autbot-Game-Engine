@@ -2869,6 +2869,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Nobody wears one and the same pale grey from neck to foot under a camouflage jacket.
 - A garment that a profile gives a colour but no pattern is plain ("a black jacket").
 - Jacket collars lie over the jacket's own folds; quilting and marled yarn look right at arm's length.
+- The engine can no longer stand still for good at the start while it makes the pictures of tree bark (rare, on busy
+  computers).
 
 ## 0.1.0
 
