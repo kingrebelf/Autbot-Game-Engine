@@ -293,7 +293,9 @@ pub fn cut(g: &GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> (f32, f32, f32) {
         let t = kv * (1.0 - smoothstep(fp, fp + wall, g.d)) * (1.0 - g.lake) * smoothstep(-3.0, 0.5, g.e[0]);
         let bed = 1.0 - smoothstep(0.1 * g.hw, g.hw, g.d);
         // (from the water's edge up to the floor of the valley: a steep cut in one place, a flat bar in the next)
-        let rise = smoothstep(0.85 * g.hw, mix(g.hw + 1.6, fp, g.bank), g.d);
+        // (steepest at the water, so that a flat bar is no puddle)
+        let dry = 1.0 - ((g.d - 0.85 * g.hw) / (mix(g.hw + 1.6, fp, g.bank) - 0.85 * g.hw)).clamp(0.0, 1.0);
+        let rise = 1.0 - dry * dry;
         out = (t, mix(h, lv + rise - depth * bed, t), sea + g.lv * ks * t);
     }
     if g.lake > 0.0 {
