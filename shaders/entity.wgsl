@@ -1406,9 +1406,9 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
 
     // Fresh binder gives way to the bare stone's grey.
     let tint = clamp(base / 0.034, vec3f(0.65), vec3f(1.35));
-    var b = mix(vec3f(0.0252, 0.0265, 0.0264), vec3f(0.1125, 0.1165, 0.1095), age) * tint;
+    var b = mix(vec3f(0.0252, 0.0265, 0.0264), vec3f(0.102, 0.1055, 0.0995), age) * tint;
     let stain = vn(wq * 0.21, 191u);
-    b *= 1.0 + 0.05 * drift + 0.05 * stain;
+    b *= 1.0 + 0.08 * drift + 0.10 * stain;
     if (fw < 0.45) {
         // the paver's pull and the tyres draw everything out along the road
         if (open) {
@@ -1450,14 +1450,16 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     let streak = vn(uv * vec2f(0.24, 2.1), 208u) * (1.0 - smoothstep(0.14, 0.55, fw));
     let drip = wear.z * smoothstep(-0.24, 0.72, streak + stain * 0.35);
     let polish = track * (0.55 + 0.43 * age + 0.19 * streak);
-    b *= 1.0 - 0.25 * polish - 0.36 * drip;
+    // (tyres blacken a new road; on an old one they rub the tar off the stones, and the lane shows as two pale paths with
+    // the oil between them)
+    b *= 1.0 + polish * mix(-0.25, 0.20, smoothstep(0.35, 0.7, age)) - 0.50 * drip;
     rough -= 0.15 * polish + 0.1 * drip;
     // where they stop, oil in round drips; on open ground here and there
     if (fw < 0.05) {
         let o = road_cells(uv * 1.7, 209u);
         let r = o.x - 0.05 - 0.13 * fract(o.y * 57.0);
-        let drop = (1.0 - smoothstep(-0.07, 0.07, r + 0.07 * vn(uv * 9.0, 210u) + 0.04 * vn(uv * 31.0, 209u))) * step(0.90 - 0.12 * wear.z, o.y) * (1.0 - smoothstep(0.02, 0.05, fw));
-        b *= 1.0 - 0.34 * drop;
+        let drop = (1.0 - smoothstep(-0.07, 0.07, r + 0.07 * vn(uv * 9.0, 210u) + 0.04 * vn(uv * 31.0, 209u))) * step(0.86 - 0.16 * wear.z, o.y) * (1.0 - smoothstep(0.02, 0.05, fw));
+        b *= 1.0 - 0.45 * drop;
         rough -= 0.12 * drop;
     }
     let grime = gutter * (0.68 + 0.23 * stain + 0.09 * streak);
@@ -2300,9 +2302,9 @@ fn paving(uv: vec2f, base: vec3f, px: vec2f, layer: u32, wq: vec2f) -> Mt {
     // years of rain, soles and dust, read in the world: it runs on over the joints
     let n = fbm_aa(uv * 5.0, 4u, 224u, 5.0, fw);
     let broad = fbm_aa(wq * 0.33, 4u, 233u, 0.33, fw);
-    b *= (1.0 + select(0.10, 0.17, poured) * n) * (0.93 + 0.28 * broad * (1.0 - anew));
+    b *= (1.0 + select(0.10, 0.17, poured) * n) * (0.91 + 0.36 * broad * (1.0 - anew));
     let blot = smoothstep(0.30, 0.75, broad + 0.35 * n) * (1.0 - anew);
-    b *= mix(vec3f(1.0), select(vec3f(0.74, 0.72, 0.68), vec3f(0.64, 0.62, 0.58), place), blot);
+    b *= mix(vec3f(1.0), select(vec3f(0.62, 0.60, 0.56), vec3f(0.64, 0.62, 0.58), place), blot);
     var h = m * 0.004 + n * 0.0012;
     var rough = mix(0.95, 0.84, m) - 0.05 * blot;
     // frost and roots leave no two slabs quite level
@@ -2310,7 +2312,8 @@ fn paving(uv: vec2f, base: vec3f, px: vec2f, layer: u32, wq: vec2f) -> Mt {
         h += slab * ((r - 0.5) * (f.x - size.x * 0.5) + (r2 - 0.5) * (f.y - size.y * 0.5)) * select(0.010, 0.05, block);
     }
     // dirt gathers along the joints and slab edges
-    b *= 1.0 - 0.22 * exp(-d * select(26.0, 70.0, block)) * mid * (1.0 - anew);
+    let along = exp(-dd * select(20.0, 70.0, block)) * (1.0 - smoothstep(vec2f(0.05), vec2f(0.25), pj));
+    b *= 1.0 - 0.34 * max(along.x, along.y) * (1.0 - anew);
     if (poured) {
         // the edger leaves a smooth border round each square, the broom fine lines across the walk
         let rim = 1.0 - smoothstep(0.045, 0.052, d);
