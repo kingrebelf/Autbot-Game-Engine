@@ -112,8 +112,10 @@ impl Outline {
 
 /// How far cloth reaches down to the leg under it: less than its skin by this much, plus the collision margin.
 const SKIN_IN: f32 = 0.003;
-/// How far a cloak stays off the legs: room for a tunic's skirt between (m).
-const OVER_SKIRTS: f32 = 0.06;
+/// How far a cloak stays off the legs: room for a tunic's skirt between (m). And a coat, a tunic or a dress: room for
+/// trousers or stockings.
+const OVER_SKIRTS: f32 = 0.085;
+const OVER_TROUSERS: f32 = 0.014;
 
 /// One simulated part of a model: its particles are `first..first + count` of the model's.
 #[derive(Clone, Debug)]
@@ -486,8 +488,13 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
     let tether: Vec<f32> = (0..n).map(|i| prm.max_dist * (1.0 - m.pin[i])).collect();
     let attach: Vec<f32> = (0..n).map(|i| if m.pin[i] > 0.05 { 1e-4 * ((1.0 - m.pin[i]) / m.pin[i]).powi(2) } else { -1.0 }).collect();
     // (a cloak hangs over the skirts of what is worn under it, not over the bare leg)
-    let cloak: Vec<bool> = m.parts.iter().map(|p| p.kind == "cloth:cloak").collect();
-    let over: Vec<f32> = (0..n).map(|i| if cloak[m.part_of[i] as usize] { OVER_SKIRTS * (1.0 - m.pin[i]) } else { 0.0 }).collect();
+    let room = |kind: &str| match kind {
+        "cloth:cloak" => OVER_SKIRTS,
+        "cloth:coat" | "cloth:dress" => OVER_TROUSERS,
+        _ => 0.0,
+    };
+    let room: Vec<f32> = m.parts.iter().map(|p| room(&p.kind)).collect();
+    let over: Vec<f32> = (0..n).map(|i| room[m.part_of[i] as usize] * (1.0 - m.pin[i])).collect();
     let soft = 1.0 - prm.stiffness.clamp(0.0, 1.0);
     let c_stretch = 1e-8 + soft * 2e-5;
     let damp = (-prm.damping.max(0.0) * h).exp();
