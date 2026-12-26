@@ -365,7 +365,9 @@ fn layout(text: &str, face: Face) -> (Vec<(char, f32)>, f32) {
     // (heavy letters cut from sheet stand further apart than printed ones, or a name runs together across the street)
     let apart = match face {
         Face::Fat => 0.08,
-        Face::Deco | Face::Condensed => 0.04,
+        Face::Deco => 0.04,
+        // (narrow capitals run together across the street)
+        Face::Condensed => 0.1,
         _ => 0.0,
     };
     for ch in text.chars() {
