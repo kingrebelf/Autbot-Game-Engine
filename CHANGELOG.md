@@ -2951,6 +2951,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   feel the legs under trousers and hose, which used to come through them.
 - Hairlines thin out over a centimetre or two, a parting starts at the hairline, and more women over 65 are grey.
 - Faces at rest differ enough to see from across a street, with open eyes and a straight mouth.
+- Brown hair is brown in the sun instead of ginger, no lock lies alone across the forehead of a bob, and the white lines
+  under the eyes and in the corners of the mouth are gone.
+- People have finger nails, and their thumbs rest beside their fingers.
+- Skin no longer shows through a T-shirt beside its neckline.
 
 ## 0.1.0
 

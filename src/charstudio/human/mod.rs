@@ -17,6 +17,7 @@ pub mod garments;
 pub mod glb;
 pub mod groom;
 pub mod hats;
+pub mod nails;
 pub mod outfit;
 pub mod pack;
 pub mod profile;
@@ -36,6 +37,8 @@ use rig::W;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mat {
     Skin,
+    /// a finger's nail
+    Nail,
     /// the eyeball, clear cornea included (the shader looks through it at the iris)
     Eye,
     Teeth,
@@ -231,7 +234,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-77";
+pub const GENERATOR_VERSION: &str = "charstudio-78";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -337,20 +340,23 @@ fn generate_here(r: &profile::Resolved) -> Character {
     mark("body");
     let w = rig::base_weights(&body, &body.v);
     mark("weights");
-    let (mut pieces, covered, nrm) = {
+    let (mut pieces, covered, under, nrm) = {
         let mut ward = wear::Wardrobe::new(&body, &w);
         let clothes = garments::dress(r, &mut ward);
         let mut all = wear::face_parts(r, &ward);
         all.extend(bristles::beard(r, &ward));
         all.extend(groom::hair(r, &ward, &clothes));
         all.extend(clothes);
-        (all, ward.covered, ward.nrm)
+        (all, ward.covered, ward.under, ward.nrm)
     };
     mark("clothes and hair");
     // --- the skin that shows
     let mut skin = Piece::new("skin", Mat::Skin);
     (skin.tex, skin.nor, skin.tint) = skin_look(r);
-    skin.pos = p.body_v.iter().map(|&v| body.v[v as usize]).collect();
+    // (the last strip of skin that goes in under a neckline or a hem lies a little deeper there: cloth is coarser than
+    // skin, and a collar bone or a shoulder came through beside the ribbing)
+    let sunk = 0.0035 * r.height / 1.75;
+    skin.pos = p.body_v.iter().map(|&v| v as usize).map(|v| if under[v] { body.v[v] - nrm[v] * sunk } else { body.v[v] }).collect();
     skin.nrm = p.body_v.iter().map(|&v| nrm[v as usize]).collect();
     skin.uv = p.body_uv.clone();
     skin.weights = p.body_v.iter().map(|&v| w[v as usize].limited()).collect();
@@ -359,7 +365,10 @@ fn generate_here(r: &profile::Resolved) -> Character {
     skin.bound = p.body_v.clone();
     // (nostrils, lids, the lips' line and behind the ears: what little sky they see)
     skin.occl = p.body_v.iter().map(|&v| pack::skin_ao()[v as usize]).collect();
-    skin.tris = p.body_tri.iter().copied().filter(|t| !t.iter().all(|&i| covered[p.body_v[i as usize] as usize])).collect();
+    let shows: Vec<u32> = (0..p.body_tri.len() as u32).filter(|&k| !p.body_tri[k as usize].iter().all(|&i| covered[p.body_v[i as usize] as usize])).collect();
+    skin.tris = shows.iter().map(|&k| p.body_tri[k as usize]).collect();
+    // (nobody sees them on people in a crowd)
+    let nails = if r.detail == "crowd" { None } else { nails::part(r, &mut skin, &shows) };
     skin.morph = true;
     skin.compact();
     // --- level of detail
@@ -406,6 +415,7 @@ fn generate_here(r: &profile::Resolved) -> Character {
     }
     pieces.retain(|x| !x.tris.is_empty());
     pieces.insert(0, skin);
+    pieces.extend(nails);
     mark("detail");
     // --- soles on the ground
     let low = pieces.iter().flat_map(|x| &x.pos).map(|q| q.y).fold(f32::MAX, f32::min);

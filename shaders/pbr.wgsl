@@ -65,7 +65,12 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrM
     let px = min(length(dux * vec2f(2048.0, 1024.0)), length(duy * vec2f(2048.0, 1024.0)));
     let one = smoothstep(0.01, 0.08, b.b) * (1.0 - smoothstep(0.7, 2.5, px));
     let grey = mix(share, smoothstep(b.g - 0.17, b.g + 0.17, share * 1.34 - 0.17), one);
-    let pig = pow(max(m.base.rgb, vec3f(1e-4)), vec3f(clamp(1.2 - 0.2 * own, 0.8, 1.3))) * (0.55 + 0.45 * own);
+    var pig = pow(max(m.base.rgb, vec3f(1e-4)), vec3f(clamp(1.2 - 0.2 * own, 0.8, 1.3))) * (0.55 + 0.45 * own);
+    // (the asked colour is what one sees of the hair, whose light has crossed many strands and is purer for it: strands of
+    // that colour, lit, come out ginger where it says brown. Dyes and black stay as they are)
+    let mean = dot(pig, vec3f(1.0 / 3.0));
+    let warm = step(pig.g, pig.r) * step(pig.b, pig.g);
+    pig = mix(vec3f(mean), pig, mix(1.0, mix(0.58, 0.85, smoothstep(0.08, 0.30, mean)), warm));
     o.albedo = mix(pig, m.sheen.rgb * (0.45 + 0.55 * min(own, 1.3)), grey);
     o.sheen = vec3f(0.0);
     // the hair beneath the locks is a shade on the scalp's skin: a mixture of
