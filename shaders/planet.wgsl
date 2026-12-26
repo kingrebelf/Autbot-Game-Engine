@@ -2873,11 +2873,11 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
 }
 
 // How far this place is lawn and garden instead of wild land: where the ground was cleared (see `drained`), but not
-// in deserts and on sand, where a town stands on the bare ground.
+// in deserts and on sand, where a town stands on the bare ground. (Water is drained from bare mud and sand as well.)
 fn lawn(b: u32, p: WPos, s: BiomeSample) -> vec2f {
     let green = (1.0 - smoothstep(0.3, 0.6, s.e.w)) * (1.0 - smoothstep(0.3, 0.6, s.b.w));
-    if (green <= 0.0) { return vec2f(0.0); }
-    return green * drained(b, p);
+    if (green <= 0.0 && s.e.z <= 0.0) { return vec2f(0.0); }
+    return vec2f(select(green, 1.0, s.e.z > 0.0), green) * drained(b, p);
 }
 // Wet ground that became lawn (k from `lawn`) grows an ordinary sward: the pools and the bare mud of a marsh, bog or
 // flood plain are gone, and so are the straw of its sedge and its heather.

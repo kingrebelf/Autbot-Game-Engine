@@ -18,7 +18,7 @@ const SHOULDER: f32 = 3.75;
 const FOOT: f32 = 4.35;
 
 fn stones() -> Mat {
-    Mat::new(M_DIRT, [0.40, 0.385, 0.365]).layer(1)
+    Mat::new(M_DIRT, [0.47, 0.455, 0.435]).layer(32)
 }
 
 pub fn mesh(s: &Ribbon) -> Mesh {
@@ -26,7 +26,7 @@ pub fn mesh(s: &Ribbon) -> Mesh {
     if s.rows.len() < 2 {
         return k.m;
     }
-    let cess = Mat::new(M_DIRT, [0.34, 0.315, 0.28]).layer(1);
+    let cess = Mat::new(M_DIRT, [0.34, 0.315, 0.28]).layer(1 | 4);
     let grass = Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(2 | 4);
     let wall = Mat::new(M_RUBBLE, [0.55, 0.52, 0.47]);
     let v = |r: &[f32; 18], i: usize| Vec3::new(r[i], r[i + 1], r[i + 2]);

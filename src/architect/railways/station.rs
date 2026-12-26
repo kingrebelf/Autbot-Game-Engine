@@ -158,6 +158,8 @@ pub fn item(k: &mut Kb, s: &SiteItem) -> bool {
                 // ramps at the ends
                 let p = |a: f32, y: f32, z: f32| v(x * (e + a * ramp), y, z);
                 k.quad_uv([p(0.0, h, -hl), p(1.0, 0.0, -hl), p(1.0, 0.0, hl), p(0.0, h, hl)], [[0.0, 0.0], [ramp, 0.0], [ramp, l], [0.0, l]], v(x * h, ramp, 0.0).normalize(), &top, [1.0; 4]);
+                // (its foot stands in the ground, whose level ends a hand below the bed)
+                bx(k, v(x * (e + ramp * 0.5), -0.4, 0.0), v(ramp, 0.8, l), &wall);
                 for z in [-1.0f32, 1.0] {
                     k.tri_uv([p(0.0, h, z * hl), p(1.0, 0.0, z * hl), p(0.0, 0.0, z * hl)], [[0.0, h], [ramp, 0.0], [0.0, 0.0]], v(0.0, 0.0, z), &wall);
                 }

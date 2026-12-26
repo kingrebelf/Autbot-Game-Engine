@@ -30,7 +30,7 @@ try:
     def heading(s):
         i = min(range(len(line)), key=lambda i: (line[i][0]-s[0])**2 + (line[i][2]-s[2])**2); a, b = line[max(i-3,0)], line[min(i+3,len(line)-1)]
         l = math.hypot(b[0]-a[0], b[2]-a[2]); return (b[0]-a[0])/l, (b[2]-a[2])/l
-    def wait_train(s, most=420):
+    def wait_train(s, most=130):
         t = time.time()
         while time.time() - t < most:
             for q in call("get_railways")["trains"]:
@@ -41,9 +41,9 @@ try:
         call("set_camera", x=q[0], y=q[1] + 20, z=q[2] + 1, mode="fly"); time.sleep(8)
         at = lambda u, y, v: [q[0] + dx*u + rx*v, q[1] + y, q[2] + dz*u + rz*v]
         tr = wait_train(s["name"]); print(n, s["name"], "train", tr, flush=True)
-        shot(f"s{n}_a", at(-62, 6, -17), at(-20, 2, 0)); shot(f"s{n}_b", at(-75, 3.2, -5.5), at(-30, 2.6, -1)); shot(f"s{n}_c", at(-70, 30, 70), at(0, 0, 0)); shot(f"s{n}_d", at(-70, 30, -70), at(0, 0, 0))
+        shot(f"s{n}_a", at(-62, 6, -17), at(-20, 2, 0)); shot(f"s{n}_b", at(-75, 3.2, -5.5), at(-30, 2.6, -1)); shot(f"s{n}_c", at(-70, 30, 70), at(0, 0, 0)); shot(f"s{n}_d", at(-70, 30, -70), at(0, 0, 0)); shot(f"s{n}_t", at(-40, 1.75, -3.2), at(-46, 0.2, 0.5))
     # on the open line: is it moving, and how smoothly
-    for k in range(60):
+    for k in range(90):
         q = [t for t in call("get_railways")["trains"] if t["standing_at"] is None and t["speed_kmh"] > 45]
         if q: break
         time.sleep(3)
@@ -52,9 +52,9 @@ try:
         q = [t for t in call("get_railways")["trains"] if t["train"] == q["train"]][0]; a = q["pos"]; dx, dz = heading(a)
         print("moving", q, flush=True)
         if j == 0: shot("m0", [a[0] + dx*30 - dz*25, a[1] + 7, a[2] + dz*30 + dx*25], [a[0], a[1] + 2, a[2]])
-        elif j == 1: shot("m1", [a[0] + dx*90 + dz*16, a[1] + 4, a[2] + dz*90 - dx*16], [a[0], a[1] + 2, a[2]])
+        elif j == 1: shot("m1", [a[0] + dx*70 + dz*7.5, a[1] + 2.6, a[2] + dz*70 - dx*7.5], [a[0], a[1] + 2, a[2]])
         elif j == 2: shot("m2", [a[0] - dz*160, a[1] + 45, a[2] + dx*160], [a[0], a[1], a[2]])
-        else: shot("m3", [a[0] + dz*60, a[1] + 5, a[2] - dx*60], [a[0], a[1] + 2, a[2]])
+        else: shot("m3", [a[0] + dx*45 - dz*8, a[1] + 5, a[2] + dz*45 + dx*8], [a[0], a[1] + 2, a[2]])
         time.sleep(4)
     e = call("query_entities", tags=["railway_train"], limit=30); print("bodies", json.dumps(e)[:700], flush=True)
     s = call("get_state"); print("cpu", json.dumps(s.get("perf", s.get("render")))[:1200], flush=True)

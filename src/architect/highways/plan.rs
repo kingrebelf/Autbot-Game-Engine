@@ -817,27 +817,39 @@ impl Planner<'_> {
             }
         }
         let first = align::profile(&ground, &water, ds, &rules, true, &holds, lead).0;
-        let mut crossings = vec![];
-        for (s, w, ws) in &apart {
-            let o = &self.net.ways[*w];
-            let (_, t, y, bank) = o.at(*ws);
-            let i = idx(*s);
-            let mine = (pts[(i + 1).min(pts.len() - 1)] - pts[i.saturating_sub(1)]).normalize_or(Vec2::X);
-            let sin = t.perp_dot(mine).abs().max(0.35);
-            let over = if self.rail {
-                // over the road, or under a bridge of its that leaves room
-                !(o.on_bridge(*ws) && y - ground[i] > CLEAR_M && first[i] < y - 2.0)
-            } else {
-                first[i] >= y - 1.5 || o.on_bridge(*ws)
-            };
-            let tilt = bank.abs() * o.half(*ws) + 0.2;
-            let (reach, h) = if over { ((o.half(*ws) + 3.0) / sin, Hold::Above(y + CLEAR_M + tilt)) } else { ((o.half(*ws) + 1.0) / sin, Hold::Below(y - CLEAR_M - tilt)) };
-            for k in idx(s - reach)..=idx(s + reach) {
-                holds.push((k, h));
+        // over or under what it crosses. A line that would have to dive under one road right beside another that it
+        // climbs over is laid over both
+        let cross = |climb: bool| {
+            let (mut holds, mut crossings) = (holds.clone(), vec![]);
+            for (s, w, ws) in &apart {
+                let o = &self.net.ways[*w];
+                let (_, t, y, bank) = o.at(*ws);
+                let i = idx(*s);
+                let mine = (pts[(i + 1).min(pts.len() - 1)] - pts[i.saturating_sub(1)]).normalize_or(Vec2::X);
+                let sin = t.perp_dot(mine).abs().max(0.35);
+                let over = if self.rail {
+                    // over the road, or under a bridge of its that leaves room
+                    climb || !(o.on_bridge(*ws) && y - ground[i] > CLEAR_M && first[i] < y - 2.0)
+                } else {
+                    first[i] >= y - 1.5 || o.on_bridge(*ws)
+                };
+                let tilt = bank.abs() * o.half(*ws) + 0.2;
+                let (reach, h) = if over { ((o.half(*ws) + 3.0) / sin, Hold::Above(y + CLEAR_M + tilt)) } else { ((o.half(*ws) + 1.0) / sin, Hold::Below(y - CLEAR_M - tilt)) };
+                for k in idx(s - reach)..=idx(s + reach) {
+                    holds.push((k, h));
+                }
+                crossings.push(Crossing { at_m: *s, other: *w, other_at_m: *ws, over });
             }
-            crossings.push(Crossing { at_m: *s, other: *w, other_at_m: *ws, over });
+            let (y, steep) = align::profile(&ground, &water, ds, &rules, true, &holds, lead);
+            (y, steep, crossings)
+        };
+        let (mut y, mut steep, mut crossings) = cross(false);
+        if self.rail && steep > rules.grade * 1.6 && crossings.iter().any(|c: &Crossing| !c.over) {
+            let up = cross(true);
+            if up.1 < steep {
+                (y, steep, crossings) = up;
+            }
         }
-        let (y, steep) = if apart.is_empty() { align::profile(&ground, &water, ds, &rules, true, &holds, lead) } else { align::profile(&ground, &water, ds, &rules, true, &holds, lead) };
         for c in &crossings {
             let (oy, m) = (self.net.ways[c.other].at(c.other_at_m).2, y[idx(c.at_m)]);
             if (m - oy).abs() < 5.0 {
@@ -855,7 +867,8 @@ impl Planner<'_> {
         }
         level.retain(|(_, w, ws)| !self.net.ways[*w].on_bridge(*ws));
         if steep > rules.grade * if slip { 1.9 } else { 1.6 } {
-            return Err(format!("too steep: {:.0} % where a {} takes {:.0} %", steep * 100.0, kind.label, kind.grade_pct));
+            let at = y.windows(2).enumerate().max_by(|a, b| (a.1[1] - a.1[0]).abs().total_cmp(&(b.1[1] - b.1[0]).abs())).map_or(0, |(i, _)| i);
+            return Err(format!("too steep: {:.0} % where a {} takes {:.0} %, {:.0} m along it of {len:.0}", steep * 100.0, kind.label, kind.grade_pct, at as f32 * ds));
         }
         let deepest = y.iter().zip(&ground).map(|(y, g)| g - y).fold(0.0, f32::max);
         if deepest > kind.cut_m * 2.2 {
