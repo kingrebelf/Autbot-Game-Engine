@@ -73,6 +73,9 @@ fn is_decal(m: u32) -> bool {
 // Clear glass (src/vehicle/materials.rs car glass, and kit glass with no room behind it: bus shelters, lantern glass,
 // a fountain's water): see-through, drawn in the glass pass (fs_glass) when it is on (G.wet.w). Building windows
 // keep their rooms (glass_room) and are drawn here.
+// (the shade cards of furniture, greenery.rs `floor_shade` and `wall_shade`, count as glass too, but are laid over the
+// floor with the dark under cars, vs_on_road: there they add up where they overlap)
+fn shade_card(m: u32, layer: u32) -> bool { return m == M_FLAME && layer == 2u; }
 fn clear_glass(m: u32, layer: u32) -> bool {
     return m == 60u || m == M_FLAME || (m == M_GLASS && layer == 255u);
 }
@@ -143,18 +146,22 @@ fn vs_glass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     var o = vs_ent(v, ii);
     let m = v.flags & 255u;
     let layer = (v.flags >> 20u) & 255u;
-    if ((!clear_glass(m, layer) && m != 63u) || (m == 60u && (layer | 1u) == (CAR_SHADE | 1u))) {
+    if ((!clear_glass(m, layer) && m != 63u) || shade_card(m, layer) || (m == 60u && (layer | 1u) == (CAR_SHADE | 1u))) {
         o.clip = CLIP_NOWHERE;
     }
     return o;
 }
 
-// The dark on the ground under a car, and what ran out of one: blended over the road before the glass, and without
+// The dark on the ground under a car, what ran out of one, and the shade cards of furniture: blended over the road before the glass, and without
 // depth of their own, or what is worked out from the depths later (the wet road's reflections, the dark in corners)
 // would find a slab standing on the road.
 @vertex
 fn vs_on_road(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
-    return vs_ent(v, ii);
+    var o = vs_ent(v, ii);
+    let m = v.flags & 255u;
+    let layer = (v.flags >> 20u) & 255u;
+    if (!shade_card(m, layer) && !(m == 60u && (layer | 1u) == (CAR_SHADE | 1u))) { o.clip = CLIP_NOWHERE; }
+    return o;
 }
 
 @fragment
@@ -162,6 +169,7 @@ fn fs_on_road(i: VOut) -> @location(0) vec4f {
     let e = ents[i.ent];
     let uv = i.uv;
     let sz = length(e.model[0].xyz);
+    if ((i.flags & 255u) == M_FLAME) { return flame_light(i); }
     if (((i.flags >> 20u) & 255u) == CAR_SHADE) {
         // under a car hardly any of the sky is seen: the darkest thing on the road. uv -1..1 over a card half a metre
         // larger than the car all round, whose half sizes are the instance's colour (src/vehicle/procedural/models.rs)
@@ -1205,7 +1213,22 @@ fn green_roof(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     return mt(b, n * 0.02, 0.95);
 }
 
-fn solar(uv: vec2f, fw: f32) -> Mt {
+// layer 0: the panels alone. 1: a whole roof slope of them in tables with walkways between. 2: a slope of glass on beams.
+fn solar(uv: vec2f, fw: f32, layer: u32) -> Mt {
+    if (layer == 2u) {
+        let pane = vec2f(1.5, 3.0);
+        let c = floor(uv / pane);
+        let each = 1.0 - smoothstep(0.4, 1.6, fw);
+        let bars = max(part_every(uv.x + 0.03, 0.0, 0.06, pane.x, fw), part_every(uv.y + 0.03, 0.0, 0.06, pane.y, fw));
+        let beams = max(part_every(uv.x + 0.2, 0.0, 0.4, 6.0, fw), part_every(uv.y + 0.15, 0.0, 0.3, 9.0, fw));
+        let metal_ = max(bars, beams);
+        // behind some panes a blind is drawn, and in every few fields: seen from afar too
+        let blind = 0.6 * step(0.8, h1(c, 281u)) * each + 0.5 * step(0.72, h1(floor(uv / vec2f(6.0, 9.0)), 282u));
+        var g = mt(mix(mix(vec3f(0.018, 0.03, 0.036), vec3f(0.17, 0.18, 0.175), min(blind, 1.0)), vec3f(0.42, 0.43, 0.44), metal_), 0.0, mix(mix(0.22, 0.07, each), 0.45, metal_));
+        g.f0 = mix(0.09, 0.05, metal_);
+        g.g = (vec2f(h1(c, 283u), h1(c, 284u)) - 0.5) * 0.03 * each * (1.0 - metal_);
+        return g;
+    }
     let cell = vec2f(fract(uv.x / 0.165), fract(uv.y / 0.165));
     let d = min(min(cell.x, 1.0 - cell.x), min(cell.y, 1.0 - cell.y)) * 0.165;
     let m = joint(d, 0.003, fw);
@@ -1216,6 +1239,19 @@ fn solar(uv: vec2f, fw: f32) -> Mt {
     b = mix(b, vec3f(0.65, 0.66, 0.68), frame);
     var o = mt(b, 0.0, mix(0.15, 0.4, frame));
     o.f0 = 0.08;
+    if (layer == 1u) {
+        // tables of four rows, a walkway after each and a gap every twelve panels; no two tables stand quite alike, and
+        // from afar they are as rough as their tilts together (or a whole roof would flash like one mirror)
+        let size = vec2f(12.6, 7.6);
+        let t = floor(uv / size);
+        let way = max(part_every(uv.x, 12.0, 12.6, size.x, fw), part_every(uv.y, 6.8, 7.6, size.y, fw));
+        let each = 1.0 - smoothstep(0.3, 1.2, fw);
+        let c = floor(uv / vec2f(1.0, 1.7));
+        o.alb = mix(o.alb * (0.75 + 0.5 * h1(t, 285u)), vec3f(0.3, 0.31, 0.32), way);
+        o.rough = mix(mix(0.34, o.rough, each), 0.6, way);
+        o.f0 = 0.045;
+        o.g += ((vec2f(h1(c, 286u), h1(c, 287u)) - 0.5) * 0.02 * each + (vec2f(h1(t, 288u), h1(t, 289u)) - 0.5) * 0.05) * (1.0 - way);
+    }
     return o;
 }
 
@@ -2814,7 +2850,14 @@ fn shelf_goods(x: f32, y: f32, key: f32, fw: f32, stock: i32) -> vec3f {
     // bottles draw in towards the neck
     var wide = 0.93;
     if (kind > 0.62) { wide = 0.80 * mix(1.0, 0.36, smoothstep(0.58, 0.74, v / high)); }
-    if (v < high && u < wide && h1(one, 274u) > 0.07) {
+    // (a shop in the middle of its day: a hole where the last ones went, some pushed back, a box turned or taken for a
+    // taller one)
+    let hole = h1(vec2f(floor(x / (per * 3.0)), one.y), 291u) < 0.13;
+    let own = h1(one, 292u);
+    let turned = kind <= 0.62 && own > 0.86;
+    if (turned) { wide = 0.62; }
+    let deep = select(1.0, 0.62, fract(own * 7.0) < 0.22);
+    if (v < high * (1.0 - 0.12 * fract(own * 13.0) * step(0.55, kind)) && u < wide && !hole && h1(one, 274u) > 0.07) {
         c = goods_colour(select(kin, one, h1(kin, 275u) > 0.82));
         let l = v / high;
         if (kind > 0.62) {
@@ -2826,7 +2869,10 @@ fn shelf_goods(x: f32, y: f32, key: f32, fw: f32, stock: i32) -> vec3f {
             c = mix(c, mix(band, vec3f(0.62, 0.60, 0.55), 0.5), step(abs(l - mix(0.35, 0.65, r)), 0.17));
             c = mix(c, vec3f(0.06), 0.7 * step(abs(l - mix(0.35, 0.65, r)), 0.045) * step(u, 0.62));
             c *= 1.0 - 0.35 * smoothstep(0.80, 0.93, u);
+            // (its plain side)
+            if (turned) { c = goods_colour(kin) * 0.6; }
         }
+        c *= deep * (0.88 + 0.24 * fract(own * 29.0));
         // what stands under the next board is in its shade
         c *= 1.0 - 0.45 * smoothstep(pitch * 0.5, pitch, v);
     }
@@ -4806,7 +4852,7 @@ fn shade(i: VOut) -> vec4f {
         case 40u: { m = metal(uv, base, fw, layer); }
         case 49u: { m = roofing(uv, base, fw); }
         case 50u: { m = green_roof(uv, base, fw); }
-        case 51u: { m = solar(uv, fw); }
+        case 51u: { m = solar(uv, fw, layer); }
         case 43u: { m = asphalt(uv, base, px, layer, u32(i.tint * 3.0 + 0.5), wq); }
         case 66u: { m = highway(uv, base, i.tint, px, layer, wq); }
         case 44u: { m = cobbles(uv, base, fw, layer, wq); }
@@ -5074,7 +5120,7 @@ fn shade(i: VOut) -> vec4f {
         }
         if (pw > 0.0) {
             s.up = local_up(i.rel);
-            puddle_surface(&s, pw, wpos_from_rel(0u, i.rel), body_rot(0u), dist);
+            puddle_surface(&s, pw, wpos_from_rel(0u, i.rel), body_rot(0u), i.rel, dist);
         }
     }
     // car paint (vehicles' material 59, glossy): a clear coat over it

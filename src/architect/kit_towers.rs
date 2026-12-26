@@ -964,9 +964,24 @@ pub(super) fn tower(k: &mut Kb, c: &Cx, r: &mut R, far: bool) {
             body(k, &mut t, &sk, &[(w.clone(), lo), (w, hi)], Lay::Bays);
             let nn = Vec3::new(0.0, h.y * 2.0, -sd * rise).normalize();
             let len = (rise * rise + 4.0 * h.y * h.y).sqrt();
-            let solar = built > 2000;
-            let top = if solar { Mat::new(M_SOLAR, [0.05, 0.07, 0.14]) } else { metal([0.4, 0.43, 0.46]) };
-            k.quad_uv([Vec3::new(-h.x, lo, lz), Vec3::new(h.x, lo, lz), Vec3::new(h.x, hi, hz), Vec3::new(-h.x, hi, hz)], [[0.0, 0.0], [h.x * 2.0, 0.0], [h.x * 2.0, len], [0.0, len]], nn, &top, [1.0; 4]);
+            // sheet metal with a raised edge all round, and in it solar panels or a glass roof on beams (M_SOLAR, layers 1 and 2)
+            let rim = metal([0.4, 0.43, 0.46]);
+            let edge = 1.4f32.min(h.x * 0.12);
+            let mut slope = |x: f32, d: [f32; 2], up: f32, m: &Mat| {
+                let at = |x: f32, d: f32| Vec3::new(x, lo + rise * d / len, lz + (hz - lz) * d / len) + nn * up;
+                k.quad_uv([at(-x, d[0]), at(x, d[0]), at(x, d[1]), at(-x, d[1])], [[0.0, 0.0], [x * 2.0, 0.0], [x * 2.0, d[1] - d[0]], [0.0, d[1] - d[0]]], nn, m, [1.0; 4]);
+            };
+            slope(h.x, [0.0, len], 0.0, &rim);
+            let fill = if built > 2000 && s.seed % 3 != 0 { 1 } else { 2 };
+            slope(h.x - edge, [edge, len - edge], 0.25, &Mat::new(M_SOLAR, [0.05, 0.07, 0.14]).layer(fill));
+            let (foot, head) = (Vec3::new(0.0, lo, lz), Vec3::new(0.0, hi, hz));
+            for e in [1.0f32, -1.0] {
+                let x = Vec3::X * e * (h.x - 0.25);
+                k.beam(foot + x, head + x, Vec3::X, 1.4, 0.5, &col);
+            }
+            for p in [foot, head] {
+                k.beam(p - Vec3::X * h.x, p + Vec3::X * h.x, Vec3::Z, 1.4, 0.5, &col);
+            }
             beacon(k, &t, Vec3::new(-h.x * 0.95, hi, hz * 0.97));
             beacon(k, &t, Vec3::new(h.x * 0.95, hi, hz * 0.97));
         }

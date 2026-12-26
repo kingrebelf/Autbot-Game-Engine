@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Puddles in the rain and lived-in lawns
+- Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
+  A far puddle no longer looks like a clean pale patch of paint.
+- Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
+
 ### Wet streets and worn roads
 - Puddles darken the road first and mirror only where they are deep, with a soft edge, and mirror the houses that reach
   above the picture. They were pale shapes like spilt paint. By day a wet road no longer looks like waves on a lake.
@@ -2906,6 +2911,14 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   faintly lit all day. One modern shop in four has coloured letters on a white box with lamps in it. Awnings are
   brighter.
 
+### Slanted tower tops with panes
+- The sloping roof of a wedge-shaped tower is a metal roof with a raised edge, and in it tables of solar panels with
+  walkways or a glass roof on beams, no longer one blank sheet that mirrors the whole sun or sky.
+
+### Shops between the columns
+- The shops under an office or tower fill the bays between its columns, and each name hangs where no column and no
+  canopy hides it. Heavy letters stand further apart. Shelves have holes, turned boxes and uneven rows.
+
 ### Real shops behind the shop windows
 - All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
   another little box: clothes on rails behind the figures, aisles and coolers, tables of goods, a counter with a till.
@@ -2973,6 +2986,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   the mouth come from about thirty on, hairlines lie lower, and eyes narrow in bright sun.
 - The edge of the lower eyelid no longer shines in the sun as a white line.
 - Sleeves of another colour are set in along an even line. Denim is streaked, and greyer where it is worn.
+- Hair is darker at its roots and lighter towards its ends, and locks grow from a point instead of a square end.
+- People's faces at rest are level and awake instead of sad. Knitwear is no longer drawn out over the shoulders.
 
 ## 0.1.0
 

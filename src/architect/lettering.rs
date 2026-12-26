@@ -362,9 +362,15 @@ fn layout(text: &str, face: Face) -> (Vec<(char, f32)>, f32) {
     let mut x = 0.0;
     let mut out = vec![];
     let mut last = None;
+    // (heavy letters cut from sheet stand further apart than printed ones, or a name runs together across the street)
+    let apart = match face {
+        Face::Fat => 0.08,
+        Face::Deco | Face::Condensed => 0.04,
+        _ => 0.0,
+    };
     for ch in text.chars() {
         if let Some(l) = last {
-            x += kern(t, l, ch) / cap;
+            x += kern(t, l, ch) / cap + apart;
         }
         out.push((ch, x));
         x += glyph(face, ch).advance;
@@ -401,7 +407,8 @@ pub fn write(k: &mut Kb, o: Vec3, right: Vec3, up: Vec3, t: &Text, m: &Mat) -> f
     let front = t.depth.max(0.004);
     let wind = if m.tint { 1.0 } else { 0.0 };
     let mesh = &mut k.m;
-    let mut vert = |mesh: &mut crate::treegen::Mesh, p: Vec3, n: Vec3, uv: Vec2| mesh.vert_ex(p, n, m.col, wind, uv.to_array(), m.id, 1.0, m.layer >> 8, m.layer);
+    // (the edges of raised letters are darker than their faces, which keeps neighbours apart seen from the side)
+    let mut vert = |mesh: &mut crate::treegen::Mesh, p: Vec3, nn: Vec3, uv: Vec2| mesh.vert_ex(p, nn, if nn == n { m.col } else { m.col * 0.25 }, wind, uv.to_array(), m.id, 1.0, m.layer >> 8, m.layer);
     for (ch, x) in chars {
         let g = glyph(t.face, ch);
         let base: Vec<u32> = g.pts.iter().map(|p| vert(mesh, at(*p, x, front), n, Vec2::new((x + p.x) * sx, p.y * sy))).collect();

@@ -382,6 +382,13 @@ impl F {
             self.k.bx([-w, h - 0.012, -d], [w, h - 0.004, d], &g);
         } else {
             self.k.bx([-w, h - 0.02, -d], [w, h, d - 0.1], &rim);
+            if modern && !self.analog {
+                // a strip light behind the front edge of the lid, burning over the goods
+                self.k.bx([-w + 0.04, h - 0.03, d - 0.135], [w - 0.04, h - 0.02, d - 0.115], &Mat::new(M_GLOW, [1.0, 0.92, 0.78]).layer(40));
+                for x in [-0.5f32, 0.5] {
+                    self.lit.push((v3(x * w, h - 0.04, d - 0.13), 0.25 * self.w.min(1.6)));
+                }
+            }
         }
         let mid = (base + h) * 0.5;
         if !jewel {
