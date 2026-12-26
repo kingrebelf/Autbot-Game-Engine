@@ -1869,7 +1869,7 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
             // ripe cereal (0) or stubble with windrows of straw (7): stalks along the rows, tramlines every 12 m
             let st = surf_at(S_THATCH, 1.1, vec2f(uv.y, uv.x), false);
             let st2 = surf_at(S_THATCH, 4.7, vec2f(uv.y + 0.6 * n2, uv.x), false);
-            var b = vec3f(0.27, 0.195, 0.085) * (0.85 + 0.25 * n);
+            var b = vec3f(0.225, 0.176, 0.100) * (0.82 + 0.36 * n + 0.16 * n2);
             var cover = 0.92;
             if (layer == 7u) {
                 b = vec3f(0.25, 0.205, 0.12) * (0.85 + 0.25 * n);

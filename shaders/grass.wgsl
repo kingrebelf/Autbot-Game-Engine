@@ -74,8 +74,10 @@ fn crop_stand(crop: i32, p: vec2f) -> vec2f {
     let a = vnoise_d(p * 0.085, 63u).x;
     let b = vnoise_d(p * 0.31 + 7.7, 64u).x;
     let laid = select(0.0, smoothstep(0.42, 0.72, vnoise_d(p * vec2f(0.055, 0.085) + 31.0, 65u).x + 0.22 * b), crop == 0);
-    return vec2f((1.0 + 0.24 * a + 0.17 * b) * (1.0 - 0.26 * laid), laid);
+    return vec2f((1.0 + 0.34 * a + 0.24 * b) * (1.0 - 0.26 * laid), laid);
 }
+// Wild oats and late shoots stand over the ripe grain here and there.
+fn oats(s: u32) -> bool { return rand_u(s + 61u) < 0.09; }
 // Its colour at height t: no two plants alike, and broad drifts over the field.
 fn crop_color(k: Crop, p: vec2f, s: u32, t: f32) -> vec3f {
     let drift = vnoise_d(p * 0.06, 61u).x;
@@ -492,7 +494,7 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
         let k = crop_look(crop);
         root = p + vec2f(cos(ang), sin(ang)) * k.spread * sqrt(rand_u(bseed + 1u));
         let st = crop_stand(crop, p);
-        height = (k.h + k.dh * (r2 - 0.35)) * st.x * mix(0.8, 1.0, keep);
+        height = (k.h + k.dh * (r2 - 0.35)) * st.x * mix(0.8, 1.0, keep) * select(1.0, 1.32, crop == 0 && blade < 3u && oats(h0));
         lean = k.lean * (0.5 + r3) + 0.42 * st.y;
         width = k.w * (0.8 + 0.5 * rand_u(bseed + 4u)) * (1.0 + (1.0 - keep) * 2.0);
         // (never thinner than about half a pixel)
@@ -570,7 +572,7 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     if (culm) { c = mix(c, mix(vec3f(0.112, 0.108, 0.056), vec3f(0.245, 0.205, 0.112), clamp(smoothstep(0.9, 1.9, sea.x) * 0.7 + 0.5 * bunch + 0.4 * (cb.tall - 0.5), 0.0, 1.0)), smoothstep(0.30, 0.72, t)); }
     if (cb.mown) { c = mown_tone(c); }
     if (wood) { c = wood_tone(c, bseed, t); }
-    if (crop >= 0) { c = crop_color(crop_look(crop), p, bseed, t); }
+    if (crop >= 0) { c = crop_color(crop_look(crop), p, bseed, t) * select(vec3f(1.0), vec3f(0.62, 0.86, 0.62), crop == 0 && blade < 3u && oats(h0)); }
     o.color = c * (1.0 + 0.22 * gust * t * min(G.fog.w, 1.5));
     if (crop == 2) { o.form = LEAF_FORM + r3; } else if (o.form == 0.0 && !culm) { o.form = 0.02 + 0.96 * rand_u(bseed + 15u); }
     o.t = select(t, th, o.form < 0.0);
@@ -620,7 +622,7 @@ fn vs_far(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> 
     let d = (vec2f(rand_u(cseed + 1u), rand_u(cseed + 2u)) - 0.5) * 0.9;
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
     var height = 0.60 * (0.45 + 0.75 * tb.amount) * (0.6 + 0.8 * patch_n) * tb.tall * PL.bodies[0u].tint_a.w * sea.w * (0.45 + 0.9 * rand_u(cseed + 3u)) * up;
-    if (crop >= 0) { let k = crop_look(crop); height = (k.h + k.dh * (rand_u(cseed + 3u) - 0.35)) * crop_stand(crop, p).x * up; }
+    if (crop >= 0) { let k = crop_look(crop); height = (k.h + k.dh * (rand_u(cseed + 3u) - 0.35)) * crop_stand(crop, p).x * up * select(1.0, 1.22, crop == 0 && oats(cseed)); }
     let time = G.cam_pos.w;
     let gust = wind_gust(p, time);
     let q = d + perp * s * (0.55 + 0.65 * rand_u(cseed + 6u)) + vec2f(1.0, 0.35) * (0.1 + gust) * G.fog.w * 0.2 * height * t;
