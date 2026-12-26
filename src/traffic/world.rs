@@ -67,8 +67,8 @@ pub struct Manager {
     /// the camera was put somewhere by a tool (screenshot, set_camera, teleport) and has not walked since
     cam_placed: bool,
     last_player: Option<DVec3>,
-    /// ground heights for the far cars, every 2 m, filled as they are needed (key: what the ground was built from)
-    far_heights: rustc_hash::FxHashMap<(i32, i32, i32), f32>,
+    /// the ground under the far cars, one spot per 2 m, filled as they are needed (key: what the ground was built from)
+    far_heights: rustc_hash::FxHashMap<(i32, i32, i32), Spot>,
     far_key: usize,
     pub far_ms: f32,
     /// the network the bus stops were looked up for
@@ -792,6 +792,35 @@ pub fn draw_far(e: &mut Engine, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<
 }
 
 const FAR_CELL: f32 = 2.0;
+/// Half the distance between the axles of most cars.
+const HALF_BASE: f32 = 1.35;
+
+/// The road as a far car found it at `p`: its height, and how it climbs along the way the car stood. Measured under
+/// the axles of the car itself, never at a point of a grid: beside a kerb that may lie on the pavement, and the car
+/// then hangs a hand above the road.
+#[derive(Clone, Copy, Debug)]
+struct Spot {
+    p: Vec2,
+    y: f32,
+    climb: Vec2,
+}
+
+impl Spot {
+    fn measure(p: Vec2, heading: Vec2, ground: impl Fn(Vec2) -> f32) -> Spot {
+        let h = heading.normalize_or(Vec2::new(0.0, -1.0));
+        let (front, rear) = (ground(p + h * HALF_BASE), ground(p - h * HALF_BASE));
+        let climb = (front - rear) / (2.0 * HALF_BASE);
+        // (steeper than any street: one axle over the edge of a wall or a slab)
+        if climb.abs() > 0.35 {
+            return Spot { p, y: ground(p), climb: Vec2::ZERO };
+        }
+        Spot { p, y: (front + rear) * 0.5, climb: h * climb }
+    }
+    /// The height at `p` close by, and the slope along `heading`.
+    fn at(&self, p: Vec2, heading: Vec2) -> (f32, f32) {
+        (self.y + self.climb.dot(p - self.p), self.climb.dot(heading.normalize_or_zero()))
+    }
+}
 /// Ground heights are looked up this many at a time, until they have taken `HEIGHTS_MS` in a frame: where the ground has
 /// many edits one can take half a millisecond, and a street's worth of cars comes at once.
 const FRESH_HEIGHTS: usize = 32;
@@ -832,14 +861,17 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
     let r2 = radius * radius;
     let c2 = Vec2::new(cam.x as f32, cam.z as f32);
     // (cars on a bridge and under it are at the same spot, one storey of 5 m or more apart)
-    let cell_of = |c: &Car, p: Vec2| ((p.x / FAR_CELL).round() as i32, (p.y / FAR_CELL).round() as i32, (c.y / 4.0).round() as i32);
-    let place = |c: &Car, p: Vec2, heading: Vec2, y: f32| -> FarCar {
+    // (and a parked car's spot is its own: it may stand by the kerb of a cambered road)
+    let cell_of = |c: &Car, p: Vec2| ((p.x / FAR_CELL).round() as i32, (p.y / FAR_CELL).round() as i32, (c.y / 4.0).round() as i32 * 2 + matches!(c.state, CarState::Parked { .. }) as i32);
+    let place = |c: &Car, p: Vec2, heading: Vec2, (y, climb): (f32, f32)| -> FarCar {
         let pos = DVec3::new(p.x as f64, y as f64, p.y as f64);
         let wp = site.to_body(pos);
         let rel = b2r * wp + center;
         let h = heading.normalize_or(Vec2::new(0.0, -1.0));
-        let fwd = DVec3::new(h.x as f64, 0.0, h.y as f64);
-        let frame = DMat3::from_cols(DVec3::new(-fwd.z, 0.0, fwd.x), DVec3::Y, -fwd);
+        let right = DVec3::new(-h.y as f64, 0.0, h.x as f64);
+        // (nose up on a street that climbs)
+        let fwd = DVec3::new(h.x as f64, climb as f64, h.y as f64).normalize();
+        let frame = DMat3::from_cols(right, right.cross(fwd), -fwd);
         let (ex, eu, ez) = site.axes_at(wp);
         let rot = (b2r * DMat3::from_cols(ex, eu, ez) * frame).as_mat3();
         let model = Mat4::from_translation(rel.as_vec3()) * Mat4::from_mat3(rot);
@@ -874,7 +906,7 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
                 continue;
             }
             match heights.get(&cell_of(c, p)) {
-                Some(y) => done.push(place(c, p, heading, *y)),
+                Some(s) => done.push(place(c, p, heading, s.at(p, heading))),
                 None => ask.push((first + k, p, heading)),
             }
         }
@@ -892,27 +924,28 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
         asks.extend(ask);
     }
     e.perf.cpu("far cars: places", t.ms());
+    // (the nearest first: a street's worth takes some frames)
+    asks.sort_unstable_by(|a, b| a.1.distance_squared(c2).total_cmp(&b.1.distance_squared(c2)));
     let t0 = std::time::Instant::now();
     for part in asks.chunks(FRESH_HEIGHTS) {
         // (on the lane as the network has it until its turn comes)
         let late = t0.elapsed().as_secs_f32() * 1000.0 > HEIGHTS_MS;
-        let ys: Vec<Option<f32>> = if late {
+        let spots: Vec<Option<Spot>> = if late {
             vec![None; part.len()]
         } else {
             use rayon::prelude::*;
-            let height = |&(ci, p, _): &(usize, Vec2, Vec2)| {
-                let c = &m.sim.cars[ci];
-                let cell = cell_of(c, p);
-                crate::vehicle::decks::from_height(c.y as f64 + 1.0, || ground(cell.0 as f64 * FAR_CELL as f64, cell.1 as f64 * FAR_CELL as f64) as f32)
+            let height = |&(ci, p, heading): &(usize, Vec2, Vec2)| {
+                let y = m.sim.cars[ci].y as f64 + 1.0;
+                crate::vehicle::decks::from_height(y, || Spot::measure(p, heading, |q| ground(q.x as f64, q.y as f64) as f32))
             };
             crate::engine::frame_pool().install(|| part.par_iter().map(|a| Some(height(a))).collect())
         };
-        for (&(ci, p, heading), y) in part.iter().zip(ys) {
+        for (&(ci, p, heading), spot) in part.iter().zip(spots) {
             let c = &m.sim.cars[ci];
-            if let Some(y) = y {
-                m.far_heights.insert(cell_of(c, p), y);
+            if let Some(s) = spot {
+                m.far_heights.insert(cell_of(c, p), s);
             }
-            cars.push(place(c, p, heading, y.unwrap_or(c.y)));
+            cars.push(place(c, p, heading, spot.map_or((c.y, 0.0), |s| s.at(p, heading))));
         }
     }
     e.perf.cpu("far cars: heights", t0.elapsed().as_secs_f32() * 1000.0);
@@ -940,4 +973,25 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
     }
     m.sim.stats.far_drawn = n;
     e.perf.cpu("far cars: list", t.ms());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_far_car_stands_on_the_road_under_its_own_wheels() {
+        // a street that climbs 8 % along x, its pavement a hand higher from z = 3.5 on
+        let ground = |q: Vec2| q.x * 0.08 + if q.y > 3.5 { 0.15 } else { 0.0 };
+        for x in 0..20 {
+            // parked at the kerb: the nearest point of a 2 m grid is on the pavement
+            let (p, h) = (Vec2::new(x as f32 * 0.37, 2.5), Vec2::new(1.0, 0.0));
+            let s = Spot::measure(p, h, ground);
+            let (y, climb) = s.at(p, h);
+            assert!((y - p.x * 0.08).abs() < 1e-3 && (climb - 0.08).abs() < 1e-3, "{y} {climb}");
+            // another car that comes by a metre on, the other way
+            let (y, climb) = s.at(p + h, -h);
+            assert!((y - (p.x + 1.0) * 0.08).abs() < 1e-3 && (climb + 0.08).abs() < 1e-3, "{y} {climb}");
+        }
+    }
 }
