@@ -101,6 +101,23 @@ pub fn mesh(female: bool, clothes: usize, pose: usize) -> Mesh {
 type Placed = (u32, [f32; 2], [f32; 2], bool, (i32, i32));
 type Drawn = (EntityDraw, Option<crate::movers::Seen>);
 
+/// What one piece of the list gives: draws, how they moved, and who is still in want of a height.
+#[derive(Default)]
+struct Part {
+    ents: Vec<EntityDraw>,
+    seen: Vec<crate::movers::Seen>,
+    want: Vec<Placed>,
+}
+
+impl Part {
+    fn put(&mut self, drawn: Option<Drawn>) {
+        if let Some((d, seen)) = drawn {
+            self.ents.push(d);
+            self.seen.extend(seen);
+        }
+    }
+}
+
 /// Draw them, where the simulation has them now.
 pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw>) {
     if e.population.figures.is_empty() || !e.population.settings.enabled {
@@ -177,38 +194,42 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         Some((d, seen))
     };
     let list = &st.figures[..st.figures.len().min(MOST)];
-    // (drawn, or still in want of a height)
+    const PART: usize = 128;
     let known = &heights.at;
-    let one = |i: &u32| {
-        let p = place(i)?;
-        match known.get(&p.4) {
-            Some(y) => figure(&p, *y).map(Ok),
-            None => Some(Err(p)),
-        }
-    };
-    let found: Vec<Result<Drawn, Placed>> = crate::engine::frame_pool().install(|| list.par_iter().with_min_len(128).filter_map(one).collect());
-    // (nobody gets a height looked up for the first time while others wait too long: the rest come with the next frame)
-    let mut fresh = 400;
-    let mut drawn: Vec<Drawn> = Vec::with_capacity(found.len());
-    for f in found {
-        match f {
-            Ok(d) => drawn.push(d),
-            Err(p) => {
-                let cell = p.4;
-                if fresh > 0 && !heights.at.contains_key(&cell) {
-                    fresh -= 1;
-                    heights.at.insert(cell, super::bodies::surface(e, [cell.0 as f32 * CELL, cell.1 as f32 * CELL]));
-                }
-                drawn.extend(heights.at.get(&cell).and_then(|y| figure(&p, *y)));
+    let some = |list: &[u32]| {
+        let mut out = Part { ents: Vec::with_capacity(list.len()), ..Default::default() };
+        for p in list.iter().filter_map(place) {
+            match known.get(&p.4) {
+                Some(y) => out.put(figure(&p, *y)),
+                None => out.want.push(p),
             }
         }
+        out
+    };
+    let mut parts = crate::engine::frame_pool().install(|| list.par_chunks(PART).map(some).collect::<Vec<Part>>());
+    // The heights nobody has looked up yet, each once. (Nobody waits too long for them: the rest come with the next frame.)
+    let mut cells: Vec<(i32, i32)> = parts.iter().flat_map(|p| &p.want).map(|p| p.4).collect();
+    if !cells.is_empty() {
+        cells.sort_unstable();
+        cells.dedup();
+        cells.truncate(400);
+        let surface = super::bodies::surface_fn(e);
+        let height = |c: &(i32, i32)| (*c, surface([c.0 as f32 * CELL, c.1 as f32 * CELL]));
+        // (a few are looked up sooner than other threads wake up)
+        let made: Vec<_> = if cells.len() > 32 { crate::engine::frame_pool().install(|| cells.par_iter().with_min_len(8).map(height).collect()) } else { cells.iter().map(height).collect() };
+        heights.at.extend(made);
+        let mut late = Part::default();
+        for p in parts.iter_mut().flat_map(|p| std::mem::take(&mut p.want)) {
+            late.put(heights.at.get(&p.4).and_then(|y| figure(&p, *y)));
+        }
+        parts.push(late);
     }
-    ents.reserve(drawn.len());
-    for (d, seen) in drawn {
-        if let Some(seen) = seen {
+    ents.reserve(parts.iter().map(|p| p.ents.len()).sum());
+    for mut p in parts {
+        ents.append(&mut p.ents);
+        for seen in p.seen {
             e.movers.keep(seen);
         }
-        ents.push(d);
     }
     e.population.heights = heights;
     e.population.parts.note("figures", t0);

@@ -403,12 +403,14 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
             for c in sim.cars.iter_mut().filter(|c| c.bus.is_some()) {
                 c.remove = true;
             }
+            sim.reindex_ids();
             m.stops_for = Some(sim.index.signature);
         }
         // read back the materialized cars
-        for i in 0..sim.cars.len() {
+        let mut read: Vec<(usize, _)> = poses.iter().filter_map(|(id, p)| Some((sim.index_of(*id)?, p))).collect();
+        read.sort_unstable_by_key(|r| r.0);
+        for (i, p) in read {
             let id = sim.cars[i].id;
-            let Some(p) = poses.get(&id) else { continue };
             sim.cars[i].level = level_name(p.level);
             sim.cars[i].pos = Some(Vec2::new(p.position.x as f32, p.position.z as f32));
             if !sim.cars[i].on_road() || sim.cars[i].maneuver.is_some() {

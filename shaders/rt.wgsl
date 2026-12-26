@@ -566,7 +566,7 @@ fn rt_local_visibility(rel: vec3f, n_in: vec3f, lp: vec3f, radius: f32, housing:
     let o = rel + n * bias;
     let stop = max(housing, radius * 1.5);
     // (a fire is wider than its flames: the embers, and the bricks it lights)
-    let disc = radius * select(1.0, 1.5, radius > 0.3);
+    let disc = radius * select(1.0, 1.1, radius > 0.3);
     let wide = disc / max(dist, 1e-4);
     let mask = select(RT_MASK_ALL, RT_MASK_TERRAIN | RT_MASK_ENTITY, rm_n > 0u);
     if (wide < 0.03 || eye > 20.0) {

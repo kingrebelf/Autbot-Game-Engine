@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Wet streets and worn roads
+- Puddles darken the road first and mirror only where they are deep, with a soft edge, and mirror the houses that reach
+  above the picture. They were pale shapes like spilt paint. By day a wet road no longer looks like waves on a lake.
+- On an old road the wheels leave two paler paths a lane with a dark line of oil between them, and more oil spots.
+- City pavements have darker stains and dirt along their joints.
+
 ### Railway engines
 - Goods wagons no longer stand about without an engine: in rail yards and beside quays a tank engine with coupled wheels,
   rods, side tanks and a cab stands at their head, or, from the time of motorways on, a shunting diesel with railings,
@@ -28,6 +34,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Patches in the asphalt have broken edges, uneven fill, and tar along the cut that has worn off in stretches.
 - The bank round a raised square, car park or yard is turf. It was a strip of bare brown earth.
 - The joints and slabs of pavements and squares show further off, also seen flat across the ground.
+
+### Mountain ranges with ridges and valleys
+- Mountains of simulated planets, such as the default start world, are ranges with spurs, side valleys and pointed summits
+  instead of one smooth cone with a horn on top. Land below 120 m above the sea, with all towns and roads, is unchanged.
+- Snow lies on the high ground, in gullies and on ledges, and thins out in patches downhill.
+- Rock faces seen from far away show large bands and patches, and distant shrubs come in more sizes.
 
 ### Light in streets
 - By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
@@ -2768,6 +2780,9 @@ in `Cargo.toml` is still 0.1.0.
   learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
   changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road. With ray tracing on, people
   further down the street take turns in having their shape renewed for the rays.
+- **Crowded streets cost the main thread less.** Far people's draws are put together on several threads; the list of things
+  to draw no longer grows step by step (each step copied megabytes); a map of where the movers were is made beside the
+  frame; drivers look only at the people near them, and the list of cars by number is made only when the cars change.
 - People in very big cities are animated by the graphics card again. Once the models of a city took more than 2 GB (one with
   300,000 people does), all characters fell back to the processor, which cost it about 10 ms a frame.
 - The same person comes out the same every time. The last digit of a few places on the cloth's picture could differ between two
