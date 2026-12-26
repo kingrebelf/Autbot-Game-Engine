@@ -56,7 +56,7 @@ pub fn lunch(r: &Resident) -> Option<f32> {
 
 /// Is it lunch to take away today, rather than at a table?
 fn takes_away(r: &Resident, day: i64) -> bool {
-    quirk(r.id, day as u64 + 700) < 0.4
+    quirk(r.id, day as u64 + 700) < 0.55
 }
 
 /// 0 = Monday .. 6 = Sunday
@@ -366,7 +366,7 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
                     options.push((9.5, Activity::Eat, place.unwrap_or(w), if place.is_some() && takes_away(r, day) { 0.1 } else { 0.45 + quirk(r.id, 3) * 0.3 }, "lunch".into()));
                 } else if (0.0..1.2).contains(&(hour - l)) && r.activity == Activity::Eat && r.at.is_some_and(|a| a != w && !places[a].outdoor()) {
                     // lunch in hand: to a square nearby if there is one
-                    if takes_away(r, day) && rng.chance(0.6 * (1.0 - rain() * 1.4).max(0.0)) && let Some(sq) = find_place(r, places, here, "park", hour, rng, 380.0) {
+                    if takes_away(r, day) && rng.chance(0.85 * (1.0 - rain() * 1.4).max(0.0)) && let Some(sq) = find_place(r, places, here, "park", hour, rng, 380.0) {
                         options.push((9.45, Activity::Eat, sq, rng.range(0.2, 0.4), "lunch in the open".into()));
                     }
                     // a turn round the block before going back in, above all with lunch in hand

@@ -827,3 +827,92 @@ fn street_furniture_follows_the_year_of_each_place() {
     let back: RoadNetwork = serde_json::from_str(&serde_json::to_string(&n).unwrap()).unwrap();
     assert!(back.roads_iter().zip(n.roads_iter()).all(|(a, b)| a.year == b.year));
 }
+
+/// How many ways through the junctions, and how many parking spaces, reach onto a pavement: (ways, of all, spaces, of all).
+fn over_the_kerb(net: &RoadNetwork, show: usize) -> (usize, usize, usize, usize) {
+    let car = Vec2::new(2.3, 0.95);
+    let (mut worst, mut all, mut table) = (vec![], 0, [[0; 2]; 4]);
+    for j in net.junctions_iter().filter(|j| !matches!(j.kind, Some(JunctionKind::Interchange | JunctionKind::Roundabout | JunctionKind::DeadEnd))) {
+        for c in j.connectors.iter().filter(|c| !c.grade_separated) {
+            all += 1;
+            let off = net.off_paving(j.id, &c.points, car);
+            let (a, b) = (net.lane(c.from).unwrap(), net.lane(c.to).unwrap());
+            let old = net.off_paving(j.id, &geom::turn_path(c.points[0], geom::at(&a.points, a.length).1, *c.points.last().unwrap(), geom::at(&b.points, 0.0).1), car);
+            for (k, m) in [0.5, 1.0, 2.0, 3.0].into_iter().enumerate() {
+                table[k][0] += (old > m) as usize;
+                table[k][1] += (off > m) as usize;
+            }
+            if off > 0.5 {
+                let legs: Vec<_> = j.legs.iter().map(|l| (l.road.0, l.heading.to_angle().to_degrees().round(), l.edge.round(), l.trim.round())).collect();
+                worst.push((off, old, c.movement, j.pos, c.length, legs, c.points.clone()));
+            }
+        }
+    }
+    worst.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let far = net.junctions_iter().flat_map(|j| j.legs.iter()).filter(|l| l.edge > 25.0).count();
+    println!("    {far} stop lines more than 25 m back");
+    println!("    ways over the kerb by 0.5, 1, 2, 3 m [smooth, now]: {table:?}");
+    for w in worst.iter().take(show) {
+        println!("    way {:.1} m over the kerb (smooth {:.1}) {:?} at {:.0} {:.0}, {:.0} m, legs (road, degrees, edge, stop line) {:?} {:?}", w.0, w.1, w.2, w.3.x, w.3.z, w.4, w.5, w.6.iter().map(|p| (p.x.round(), p.z.round())).collect::<Vec<_>>());
+    }
+    let (mut spaces, mut of) = (0, 0);
+    for r in net.roads_iter() {
+        let (l, rt) = r.profile.kerbs(net.config.left_hand);
+        for s in &r.parking {
+            of += 1;
+            let out = [(0.5, 0.5), (0.5, -0.5), (-0.5, 0.5), (-0.5, -0.5)].into_iter().any(|(x, y)| {
+                let p = geom::xz(s.pos) + s.heading * s.length * x + geom::right(s.heading) * s.width * y;
+                let (_, at, c) = geom::project(&r.centre, p);
+                let across = (p - geom::xz(c)).dot(geom::right(geom::at(&r.centre, at).1));
+                across < l - 0.3 || across > rt + 0.3
+            });
+            spaces += out as usize;
+        }
+    }
+    (worst.len(), all, spaces, of)
+}
+
+/// Streets that meet at a slant have their stop lines far back from the wide corner: a car that turns there follows
+/// the kerb and does not cut across the pavement.
+#[test]
+fn turns_stay_off_the_pavement_where_streets_meet_at_a_slant() {
+    for deg in [35.0f32, 50.0, 65.0, 90.0, 115.0, 140.0] {
+        let (s, c) = deg.to_radians().sin_cos();
+        for class in ["local", "main"] {
+            let net = build(&[road(&[(-150.0, 0.0), (150.0, 0.0)], class), road(&[(-150.0 * c, -150.0 * s), (150.0 * c, 150.0 * s)], class)]);
+            let (ways, all, spaces, of) = over_the_kerb(&net, 4);
+            println!("{class} {deg}: {ways} of {all} ways, {spaces} of {of} spaces");
+            assert!(all >= 12, "{class} {deg}: {all} ways");
+            // (round the sharpest corner a car takes a bit of the kerb: it cannot turn any tighter)
+            assert!(ways <= if deg == 35.0 || deg == 140.0 { 2 } else { 0 } && spaces == 0, "{class} {deg}: {ways} ways, {spaces} spaces");
+        }
+    }
+}
+
+/// Roads that end a few metres short of a crossroads move its middle off their lines. It is a crossroads all the same:
+/// the stop lines stand by the corner and the turns go round it (a car stood on the pavement of a downtown corner,
+/// 20 m before it, because the place passed for a slant).
+#[test]
+fn a_crossroads_whose_roads_end_short_is_no_slant() {
+    let net = build(&[road(&[(0.0, -120.0), (0.0, -3.0)], "main"), road(&[(0.0, 0.0), (0.0, 120.0)], "main"), road(&[(-120.0, 0.0), (-3.0, 0.0)], "main"), road(&[(0.0, 0.0), (120.0, 0.0)], "main")]);
+    let j = net.junctions_iter().find(|j| j.legs.len() == 4).expect("one crossroads");
+    println!("middle {:.1} {:.1}, stop lines {:?}", j.pos.x, j.pos.z, j.legs.iter().map(|l| l.trim).collect::<Vec<_>>());
+    assert!(j.pos.x < -0.5, "its middle lies off the line");
+    assert!(j.legs.iter().all(|l| l.heading.abs().max_element() > 0.999), "its roads leave it at right angles");
+    let far = j.legs.iter().map(|l| l.trim).fold(0.0, f32::max);
+    assert!(far < net.roads_iter().map(|r| r.profile.half_width(false)).fold(0.0, f32::max) + 5.0, "stop lines by the corner: {far}");
+    for l in &j.legs {
+        let ways: std::collections::BTreeSet<String> = j.connectors.iter().filter(|c| c.from.road == l.road.0).map(|c| format!("{:?}", c.movement)).collect();
+        assert_eq!(ways.len(), 3, "left, straight and right: {ways:?}");
+    }
+    assert_eq!(over_the_kerb(&net, 4).0, 0);
+}
+
+#[test]
+#[ignore]
+fn pavement_survey_of_a_saved_city() {
+    let v: std::collections::BTreeMap<String, RoadNetwork> = serde_json::from_slice(&std::fs::read(std::env::var("AUTBOT_ROADS").unwrap()).unwrap()).unwrap();
+    let mut net = v.into_values().next().unwrap();
+    net.rebuild_all();
+    println!("{:?}", over_the_kerb(&net, 40));
+}
