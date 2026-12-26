@@ -19,6 +19,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Lumps, tufts and frayed edges of the ground read their noise from a small volume made at start-up (16 MB on the graphics
   card) instead of working it out for every pixel. The ground looks the same and fast flight takes less time.
 
+### Summits, snow fields and mountain slopes
+- The mountain seen from the start meadow has a pointed summit, a lower second horn and a saddle between them. It was a
+  flat-topped block. Lower ranges get horns too, and horns have edges and steps in their flanks.
+- Snow fields break up from afar: ribs and banks the wind bares run through them, and their lower edge ends in patches.
+- Shrubs on far slopes gather in the gullies and stand thin on the ribs, in every size, with tussocks and stones between.
+- Broken stones and grit lie round the foot of big boulders.
+
 ### Shopping streets draw people
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
 - At lunch more office workers go out, some only to fetch something, and many take a turn round the block before they go back in.
