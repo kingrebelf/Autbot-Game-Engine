@@ -811,20 +811,36 @@ fn local_shadow_map(li: LocalLight, rel: vec3f, n_in: vec3f, frag: vec2f) -> f32
     let ang = ign(frag) * 6.2831853;
     let rad = (1.2 + li.shadow.y * 8.0) / LS_RES;
     if (li.shadow.y > 0.3) {
-        // a fire is as wide as what it stands behind: its shadows have no edge to speak of. Taps over a wide disc, each
-        // against the depth the lit surface itself has there, or a floor would shade itself.
+        // a fire is wide: what stands close to the lit surface shades it with an edge, what stands by the fire hardly at
+        // all. First the mean depth of what is in the way, then taps over as much of the map as the fire covers past it.
+        // Each tap goes against the depth the lit surface itself has there, or a floor would shade itself.
         let flat_ = dot(p, n);
+        var wide = 0.11;
+        var hit = 0.0;
+        var near = 0.0;
         var soft = 0.0;
-        for (var k = 0; k < 8; k++) {
+        for (var k = 0; k < 16; k++) {
+            if (k == 8) {
+                if (hit < 0.5) { return 1.0; }
+                wide = clamp(li.shadow.y * (hit / near - 1.0 / zv) / tanh, 0.004, 0.2);
+            }
             let a2 = ang + f32(k) * 2.3999632;
-            let r2 = sqrt((f32(k) + 0.5 + 0.5 * fract(ang * 7.31)) / 8.5) * li.shadow.y * 0.36;
+            let r2 = sqrt((f32(k % 8) + 0.5 + 0.5 * fract(ang * 7.31)) / 8.5) * wide;
             let q = clamp(uv0 + vec2f(cos(a2), sin(a2)) * r2, vec2f(-0.999), vec2f(0.999));
             let ray = dot(ax[0] + (ax[1] * q.x + ax[2] * q.y) * tanh, n);
             var z = zv;
             if (abs(ray) > 1e-3) { z = clamp(flat_ / ray, zv * 0.4, zv * 1.6); }
             z = max(z * 0.985 - 0.02, LS_NEAR);
             let uv = vec2f(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
-            soft += textureSampleCompareLevel(local_shadow_tex, shadow_sampler, uv, i32(layer), a * (z - LS_NEAR) / z);
+            if (k < 8) {
+                let there = a * LS_NEAR / max(a - textureLoad(local_shadow_tex, vec2i(uv * LS_RES), i32(layer), 0), 1e-4);
+                if (there < z) {
+                    hit += 1.0;
+                    near += there;
+                }
+            } else {
+                soft += textureSampleCompareLevel(local_shadow_tex, shadow_sampler, uv, i32(layer), a * (z - LS_NEAR) / z);
+            }
         }
         return soft * 0.125;
     }
