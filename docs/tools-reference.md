@@ -1124,6 +1124,7 @@ Join towns by a railway, and build it: a double track with easy grades and wide 
 | `max_km` | number | no | Without places: how far from the player a town may lie (default 40). Range 1 to 200. |
 | `lanes` | boolean | no | With build: make the lane network anew, for the stations' roads (default true). |
 | `seed` | integer | no | Variation seed (default 1). Minimum 0. |
+| `names` | object | no | What the stations are called, by town: {coal_town: "Millbrook"} (default: after the towns). |
 | `name` | string | no | Name to keep it under (default 'railways'). Planning again with the same name replaces it; clear_settlement removes it. |
 | `build` | boolean | no | Build it in the world. |
 
@@ -1139,6 +1140,18 @@ The railways of the world: company, length, stations, and every train with its p
 | `detail` | string | no | summary (default) or full (also the centreline). One of: summary, full. |
 
 Returns: `{railways: {name: {company, length_km, stations}}, trains: [{railway, train, pos, speed_kmh, standing_at, next, leaves_in_s | arrives_in_s, entities}]}`
+
+### `ride_train`
+
+Put the player on a train, or off it. board: into the nearest train (or the one named), whether it stands or runs; sit: on the nearest seat on the side the player looks to, for the view; stand; leave: onto the platform, while it stands at one; state: which train, its speed, the next stop and when. Aboard, set_input walks the player along the aisle through the carriages. A player boards by walking up to a train at a platform and pressing interact. Events train_boarded, train_left.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | string | no | What to do; state (default) only looks. One of: state, board, leave, sit, stand. |
+| `railway` | string | no | The railway (default: any). |
+| `train` | integer | no | The train's number in get_railways (default: the nearest). |
+
+Returns: `{aboard: null | {railway, train, sitting, along_train_m, speed_kmh, standing_at, next, leaves_in_s | arrives_in_s}}`
 
 ### `validate_plan`
 

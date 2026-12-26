@@ -7,6 +7,7 @@
 
 mod cabs;
 mod carts;
+mod cabin;
 pub mod coaches;
 mod engines;
 mod lorries;

@@ -32,7 +32,10 @@ pub(super) fn wall(s: &mut Shop, o: DVec3, u: DVec3, n: DVec3, len: f64, h: f64,
         let rim = if *glazed { rubber() } else { shade(m, 0.85) };
         for q in [-1.0, 1.0] {
             s.block(c + u * q * w * 0.5 + n * 0.004, [u, n, DVec3::Z], d(0.05, 0.026, tall + 0.05), 0.0, rim);
-            s.block(c + DVec3::Z * q * tall * 0.5 + n * 0.004, [u, n, DVec3::Z], d(w + 0.05, 0.026, 0.05), 0.0, rim);
+            // (a hole that goes on in the wall above or below has no edge there)
+            if if q < 0.0 { b[0] > 1e-3 } else { b[1] < h - 1e-3 } {
+                s.block(c + DVec3::Z * q * tall * 0.5 + n * 0.004, [u, n, DVec3::Z], d(w + 0.05, 0.026, 0.05), 0.0, rim);
+            }
         }
         if *glazed {
             for (e, side) in [(0.0, n), (-0.012, -n)] {

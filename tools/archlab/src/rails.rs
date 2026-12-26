@@ -2,7 +2,7 @@
 use crate::architect::{draw, geom, highways::{self, plan::{self, Options}, Rules}, kit, names, railways::{self, station, trains, timetable::Timetable, Path, Rail, Stop, Town, RAIL_TOP}, rules::RuleSet, sitedraw, sitekit, sites::{self, SiteOptions}, wheeled, Profile};
 use glam::{EulerRot, Quat, Vec2, Vec3};
 use serde_json::{json, Value};
-/// '{"era":..,"places":[..],"km":8,"map":"a.png","shots":[{"stop":0,"eye":[along,up,to town],"look":[..],"at_s":120,"out":"b.png"} | {"km":3.2,"eye":..,"look":..}]}'
+/// '{"era":..,"places":[..],"km":8,"map":"a.png","shots":[{"stop":0,"eye":[along,up,to town],"look":[..],"at_s":120,"out":"b.png"} | {"km":3.2,"eye":..,"look":..} | {"aboard":1,"eye":[along,over the rails,right],"look":[..]}]}'
 pub fn run(a: &Value, prof: &Profile, rs: &RuleSet, t0: std::time::Instant) {
     let g = crate::ground(a); let r = Rules::resolve(prof, a.get("rules").unwrap_or(&Value::Null)).unwrap(); let seed = a.get("seed").and_then(|v| v.as_u64()).unwrap_or(1);
     let places = crate::roads::places(a);
@@ -50,7 +50,8 @@ pub fn run(a: &Value, prof: &Profile, rs: &RuleSet, t0: std::time::Instant) {
             let turn = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0); lab.ents.push(crate::scene::Entity { mesh, position: ((p + q) * 0.5 + turn * foot).into(), rotation: [yaw.to_degrees(), pitch.to_degrees(), 0.0], scale: scale.into(), color: [1.0; 3], ..Default::default() });
         } }
         let v = |k: &str| { let p: Vec<f32> = s[k].as_array().unwrap().iter().map(|q| q.as_f64().unwrap() as f32).collect(); Vec3::new(p[0], p[1], p[2]) };
-        let place = |p: Vec3| if let Some(i) = s.get("stop").and_then(|v| v.as_u64()) { let h = &l.halts[i as usize]; let q = h.p + h.dir * p.x + Vec2::new(-h.dir.y, h.dir.x) * plans[i as usize].1 * p.z; Vec3::new(q.x, h.y + p.y, q.y) } else { let s = f("km", 1.0) as f32 * 1000.0 + p.x; path.point(s, p.z) + Vec3::Y * p.y };
+        // ("aboard": metres along the train, over the rails, to the right)
+        let place = |p: Vec3| if s.get("aboard").is_some() { let t = table.now(0, f("at_s", 100.0)); let q = |u: f64| { let s = t.s + u; path.point(s as f32, table.side(s, t.dir)) + Vec3::Y * RAIL_TOP }; let d = (q(3.0) - q(-3.0)).normalize_or(Vec3::X); q(p.x as f64) + Vec3::Y * p.y + d.cross(Vec3::Y).normalize_or(Vec3::Z) * p.z } else if let Some(i) = s.get("stop").and_then(|v| v.as_u64()) { let h = &l.halts[i as usize]; let q = h.p + h.dir * p.x + Vec2::new(-h.dir.y, h.dir.x) * plans[i as usize].1 * p.z; Vec3::new(q.x, h.y + p.y, q.y) } else { let s = f("km", 1.0) as f32 * 1000.0 + p.x; path.point(s, p.z) + Vec3::Y * p.y };
         let (eye, look) = (place(v("eye")), place(v("look"))); let reach = f("reach", 700.0) as f32; let mut sc = lab.scene(eye, reach); lab.land(&mut sc, eye, reach * 1.3);
         crate::raster::render(&sc, &crate::raster::Cam { eye, look, fov: f("fov", 60.0) as f32, w: 1280, h: 720 }, Vec3::new(0.55, 0.75, 0.45), false, s["out"].as_str().unwrap());
     }

@@ -50,7 +50,7 @@ try:
     snap("b_prompt"); print("prompt", json.dumps(call("ui_list"))[:500], flush=True); print("beside", ride(), feet()["position"] if "position" in feet() else feet(), flush=True)
     press(); call("step", seconds=0.3); snap("c_step"); call("step", seconds=1); w = ride(); check("boards with the button", bool(w), w); snap("d_inside")
     if not w: w = ride(action="board"); check("boards by the tool", bool(w), w); call("step", seconds=1)
-    call("set_input", forward=1); call("step", seconds=1); call("set_input"); print("walked", ride(), flush=True)
+    call("set_camera", yaw=look(at(0, 0, 0), at(5, 0, 0))); snap("d_along"); call("set_input", forward=1); call("step", seconds=2); call("set_input"); print("walked", ride(), flush=True)
     for k in range(80):
         call("step", seconds=2); w = ride()
         if w and w["speed_kmh"] > 45: break

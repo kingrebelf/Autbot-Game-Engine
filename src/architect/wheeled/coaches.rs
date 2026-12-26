@@ -419,29 +419,9 @@ pub(super) fn coach(s: &mut Shop, b: Build, w: f64, h: f64, l: f64, cab: bool, c
         }
     }
 
-    // ---- inside: seats, partitions, lamps
-    let cloth = dyed(FABRIC, match b { Build::Wood => [0.22, 0.05, 0.04], Build::Steel => [0.06, 0.13, 0.24], Build::Unit => [0.08, 0.10, 0.22] });
-    let from = from(b, y0, cab);
-    if cab && b != Build::Unit {
-        s.bx(d(0.0, from - 0.5, (FLOOR + eave) * 0.5), d(hw * 2.0 - 0.12, 0.05, eave - FLOOR), 0.0, wood([0.42, 0.28, 0.17]));
-    }
-    for (y, o) in room(b, l, cab).seats {
-        s.both(|s| {
-            s.bx(d(SEAT as f64, y, FLOOR + 0.42), d(0.92, 0.46, 0.14), 0.02, cloth);
-            s.bx(d(SEAT as f64, y - o * 0.24, FLOOR + 0.80), d(0.92, 0.10, 0.80), 0.02, cloth);
-            s.bx(d(SEAT as f64, y, FLOOR + 0.18), d(0.80, 0.34, 0.34), 0.0, shade(grey, 0.5));
-        });
-    }
-    let warm = if b == Build::Wood { [1.0, 0.78, 0.48] } else { [1.0, 0.95, 0.86] };
-    s.both(|s| match b {
-        Build::Wood => {
-            for i in 0..7 {
-                s.disc(d(0.35, mix(from, y1 - 1.0, i as f64 / 6.0), h - 0.2), -DVec3::Z, 0.09, 10, glow(warm, 40));
-            }
-        }
-        _ => s.bx(d(0.52, (from + y1) * 0.5, eave + rise * 0.62), d(0.12, y1 - from - 0.8, 0.02), 0.0, glow(warm, 30)),
-    });
-    let _ = CLEAR;
+    // ---- inside
+    let driver = cab.then(|| from(b, y0, cab) - 0.5);
+    super::cabin::fit_out(s, b, l, &super::cabin::Shell { hw, y: (y0, y1), glass: (sill, head), eave, top: h, bays: &bays, driver }, &glow);
 }
 
 /// The nose of a unit: from the body's section at `y1` to a rounded tip at `y0`, with a raked windscreen in a dark mask.
