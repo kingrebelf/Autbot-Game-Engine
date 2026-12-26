@@ -9,6 +9,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   window and get off at the next stop. A line on the screen names the stop and counts down to it. `ride_train` does the
   same for agents.
 - Modern trains open their sliding doors on the side of the platform.
+- Carriages have a proper inside for their time: panelling, brass racks and oil lamps in the age of steam; poles, screens,
+  tables and strips of light today.
 - The start world has a railway between its newer towns.
 
 ### Trains between towns

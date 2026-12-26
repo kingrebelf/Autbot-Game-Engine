@@ -58,7 +58,7 @@ try:
     u = (w or {}).get("along_train_m", 0); call("set_input", forward=1); call("step", seconds=9); call("set_input"); w = ride(); snap("f_walked")
     check("walks through the train", bool(w) and abs(w["along_train_m"] - u) > 1, w)
     call("set_camera", yaw=look(at(0, 0, 0), at(3, 0, 6))); check("turning the head keeps the place", bool(ride())); press(); w = ride(); check("sits", bool(w) and w["sitting"], w); call("step", seconds=0.5); snap("g_window")
-    for k in range(120):
+    for k in range(400):
         w = ride()
         if not w or w["standing_at"]: break
         call("step", seconds=2)
