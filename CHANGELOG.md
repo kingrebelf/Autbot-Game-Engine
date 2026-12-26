@@ -26,6 +26,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Small squares and pocket parks between towers have people in them at noon. They drew on one or two buildings only, and
   half of them stood empty.
 - People in the street do not walk beside somebody in the same clothes when there is something else to wear.
+- Turning cars no longer cut across the pavement where the stop line stands far back from the corner, and a crossroads
+  whose roads end a few metres short of its middle no longer passes for a slanted one, with stop lines 37 m back.
+- Nobody sits in a parked car any more, and more office people take their lunch to a square in fair weather.
 - `traffic_state {touching: true}` lists cars that touch a car or a person.
 
 ### Road repairs and paving joints
