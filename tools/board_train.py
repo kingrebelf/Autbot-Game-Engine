@@ -65,7 +65,7 @@ try:
         if train(s["name"]): break
         call("step", seconds=1)
     t = train(s["name"])["pos"]; v = -6.0 if math.hypot(t[0] - at(0, -2)[0], t[2] - at(0, -2)[1]) < math.hypot(t[0] - at(0, 2)[0], t[2] - at(0, 2)[1]) + 0.01 and (t[0] - q[0]) * -dz + (t[2] - q[2]) * dx < 0 else 6.0
-    call("set_settings", view="third"); x, z = at(-66, v); call("set_camera", x=x, z=z, mode="walk"); p = walk(at(0, v * 0.72), stop=prompt); check("the prompt", prompt(), p)
+    call("set_settings", view="third"); x, z = at(-74, v); call("set_camera", x=x, z=z, mode="walk"); p = walk(at(0, v * 0.72), stop=prompt); check("the prompt", prompt(), p)
     call("screenshot", width=1280, height=720, path=os.path.join(out, "prompt.jpg"))
     call("set_input", actions=["interact"]); call("step", seconds=0.2); call("set_input"); call("step", seconds=1.5); r = call("ride_train")["aboard"]; check("aboard", bool(r), r)
     print("DONE", bad, "bad", flush=True)
