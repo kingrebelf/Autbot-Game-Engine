@@ -215,6 +215,8 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   From 800 m above the sea the same function also raises the land (at most 0.8 of `CREST_HORN`, 900 m, in practice
   under 300 m): horns where its 1024 m and 512 m octaves are high, saddles between them.
   ![Horns and canyon walls](images/peaks_and_canyon_walls.jpg)
+- **Noise for the look alone** comes from a volume (`groundtex::noise_volume`, `tnoise3` in terrain.wgsl). What Rust or another
+  shader works out as well (heights, the mosaic grass and plants follow) must keep using `vnoise3` and `fbm3`.
 - **Far slopes** (look only, terrain.wgsl): beyond 260 m open slopes carry boulders and shrubs with shadows
   (`strewn`: one candidate per 8 m and per 32 m cell), drawn as balls along the line of sight until a pixel is wider
   than they are. Rock walls get dark clefts down the fall line (`cleft`), and snow is blown off in streaks.
