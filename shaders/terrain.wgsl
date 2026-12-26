@@ -2035,6 +2035,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // traced through whichever of them covers this spot.
     // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
     // Litter and turf creep off slopes steeper than about 26 degrees and are gone by 38 (a town's banks are sown).
+    var turf_n = vec2f(0.5);  // a lawn's own patches: some 5 m and 1 m across, 0..1
+    if (tended.y > 0.0) { turf_n = vec2f(fbm3(wp, 3, 4u, 2u, 24u), fbm3(wp, 3, 2u, 2u, 25u)) * 0.5 + 0.5; }
     var soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07 - 0.2 * bs.b.w) * 0.9 * (1.0 - 0.85 * tended.y), 0.0, 1.0);
     // (in sandy country the bare ground is the sand itself. Earth laid over it by height came up between the ripples of
     // a dune, dark specks far out into the desert)
@@ -2217,8 +2219,6 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (a far hillside too steep for the blades is still grass to the eye: the same sward, not the turf tile's green)
     g.a = vec4f(mix(g.a.rgb * mix(0.82, 1.0, smoothstep(2.0, 14.0, dist)), canopy_c, max(blade_w, far_w * 0.9) * 0.80), g.a.a);
     var bare_w = 0.0;
-    var turf_n = vec2f(0.5);  // a lawn's own patches: some 5 m and 1 m across, 0..1
-    if (tended.y > 0.0) { turf_n = vec2f(fbm3(wp, 3, 4u, 2u, 24u), fbm3(wp, 3, 2u, 2u, 25u)) * 0.5 + 0.5; }
     var scrub_w = 0.0;
     var crack = 0.0;      // sun cracks in dry mud and the seams of a salt crust
     if (bio) {
