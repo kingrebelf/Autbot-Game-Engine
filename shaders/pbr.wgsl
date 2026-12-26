@@ -71,6 +71,16 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrM
     let mean = dot(pig, vec3f(1.0 / 3.0));
     let warm = step(pig.g, pig.r) * step(pig.b, pig.g);
     pig = mix(vec3f(mean), pig, mix(1.0, mix(0.58, 0.85, smoothstep(0.08, 0.30, mean)), warm));
+    // (hair is darkest where it has just grown, and its ends have had a year or more of sun: how far along its lock a
+    // place is, from the atlas, whose columns are as long as a lock but for the few that hold several tiles. Black hair
+    // hardly bleaches, and neither do dyes)
+    let col = floor(fract(uv.x) * 16.0);
+    let tiles = select(select(1.0, 2.0, col == 7.0), 4.0, col == 12.0);
+    // (the shade under the locks is all roots; brows, stubble and coils have neither end)
+    var along = fract(fract(uv.y) * tiles);
+    if (col == 8.0 && fract(uv.y) < 0.5) { along = 0.12; } else if (col == 8.0 || col > 12.5) { along = 0.46; }
+    let bleach = warm * smoothstep(0.02, 0.10, mean);
+    pig *= mix(vec3f(1.0), mix(vec3f(0.74, 0.72, 0.70), vec3f(1.24, 1.20, 1.12), smoothstep(0.0, 0.9, along)), bleach);
     o.albedo = mix(pig, m.sheen.rgb * (0.45 + 0.55 * min(own, 1.3)), grey);
     o.sheen = vec3f(0.0);
     // the hair beneath the locks is a shade on the scalp's skin: a mixture of
