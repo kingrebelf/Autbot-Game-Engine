@@ -1178,24 +1178,35 @@ fn ribs(p: WPos, up: vec3f, g: vec3f, seed: u32) -> f32 {
 fn range_shape(p: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f32 {
     let m = max(mtn, 0.0);
     let q = m / (1.0 + m / 600.0);
-    let d = 285.0 * min(length(g), 0.35) + 0.5 * q;
+    let gl = length(g);
+    let d = 175.0 * sqrt(min(gl, 0.35)) + 0.5 * q;
     var cr = 0.0;
-    var x1 = 0.0;
-    if (m > 0.0) {
-        for (var o = 1u; o < 4u; o++) {
-            let f = crest_fade(800.0 * exp2(-f32(o)));
-            if (f <= 0.0) { break; }
-            let x = noise_octave(p, 1, 11u, o, s ^ CREST_SEED).x;
-            let a = 0.65 - 0.13 * f32(o);
-            cr += f * a * (0.58 - min(1.9 * abs(x), 1.0));
-            x1 += f * select(x, 0.6 * x, o == 3u);
-        }
+    var x = vec3f(0.0);
+    for (var o = 1u; o < 4u; o++) {
+        let f = crest_fade(800.0 * exp2(-f32(o)));
+        if (f <= 0.0) { break; }
+        let v = noise_octave(p, 1, 11u, o, s ^ CREST_SEED).x;
+        x = select(x, vec3f(f * v), vec3<bool>(o == 1u, o == 2u, o == 3u));
+        cr += f * (0.65 - 0.13 * f32(o)) * (0.58 - min(1.9 * abs(v), 1.0));
     }
-    let h = d * ribs(p, up, g, s ^ RIB_SEED) + q * cr - 0.6 * m;
+    var a = d * ribs(p, up, g, s ^ RIB_SEED) + q * cr;
+    let over = max(a - 0.55 * d - 0.3 * q, 0.0);
+    a -= 0.5 * over * over / (over + 50.0);
+    var h = a - 0.6 * m;
     let e = max(above + h - 600.0, 0.0);
     let t = e / (e + 500.0);
-    return h + smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x1) - 0.35);
+    h += smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x.x + x.y + 0.6 * x.z) - 0.35);
+    let w = smoothstep(0.06, 0.2, gl);
+    return h + w * (smoothstep(-0.7, 0.0, x.z) * bench(above + h, 46.0, 0.6 * x.y) + smoothstep(-0.6, 0.1, x.x - x.y) * bench(above + h, 15.0, 1.4 * x.z));
 }
+// Twin of procgen::bench.
+fn bench(y: f32, size: f32, dip: f32) -> f32 {
+    let v = y / size + dip;
+    let u = fract(v + 0.22 * sin(2.3 * v));
+    return bench_fade(size) * 0.9 * size * min(0.583 * u, 0.875 * (1.0 - u));
+}
+// (a bed is about as wide as it is thick; it goes before the grid gets too coarse for it)
+fn bench_fade(size: f32) -> f32 { return crest_fade(0.5 * size); }
 fn range_share(relief: f32, above: f32, open: f32) -> f32 {
     return smoothstep(0.04, 0.25, relief) * smoothstep(120.0, 450.0, above) * open;
 }
