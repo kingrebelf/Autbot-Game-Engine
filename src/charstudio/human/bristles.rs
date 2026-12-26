@@ -25,9 +25,10 @@ fn field(q: Vec3, style: &str, my: f32) -> (f32, f32) {
     let under = sstep(5.98, 6.20, q.y - 0.25 * (0.9 - q.z).clamp(0.0, 0.5));
     // (up along the jaw it stays before the ear)
     let beard = sstep(0.0, 0.14, cheek - q.y) * off * under * sstep(7.33, 7.20, q.y) * sstep(0.02, 0.22, q.z - 0.62 * sstep(6.60, 6.95, q.y));
-    let nose = my + 0.175;
+    // (it slopes from under the nose down to the mouth's corners: as high out there it is two patches on the cheeks)
+    let nose = my + 0.175 - 0.115 * sstep(0.10, 0.33, x);
     let lip = sstep(0.0, 0.04, q.y - (my + 0.03)) * sstep(0.0, 0.05, nose - q.y) * sstep(0.0, 0.08, 0.33 - x) * off * front * (0.45 + 0.55 * sstep(0.0, 0.035, x));
-    let corner = sstep(0.0, 0.05, 0.075 - (x - 0.31).abs()) * sstep(-0.12, -0.03, q.y - my) * sstep(0.0, 0.06, my + 0.08 - q.y) * front * 0.9;
+    let corner = sstep(0.0, 0.05, 0.075 - (x - 0.31).abs()) * sstep(-0.12, -0.03, q.y - my) * sstep(0.0, 0.06, my + 0.08 - q.y) * front * if style == "moustache" { 0.45 } else { 0.9 };
     let mou = lip.max(corner);
     let chin = sstep(0.0, 0.1, 0.27 - x) * sstep(0.0, 0.05, my - 0.075 - q.y) * sstep(6.06, 6.24, q.y) * off * front;
     let all = match style {

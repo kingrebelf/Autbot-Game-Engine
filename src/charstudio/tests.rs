@@ -929,6 +929,19 @@ fn bodies_have_the_proportions_of_people() {
     }
 }
 
+/// Skin goes with the descent that is asked for, a beard with the hair; what is given itself wins.
+#[test]
+fn skin_and_beards_go_with_what_is_asked_for() {
+    for seed in 0..40 {
+        let m = |a: serde_json::Value| resolve(json!({"seed": seed, "ancestry": a})).melanin;
+        let (e, f, a) = (m(json!("european")), m(json!("african")), m(json!("asian")));
+        assert!(e < 0.3 && f > 0.55 && a > 0.08 && a < 0.45, "{seed}: {e} {f} {a}");
+        assert!((resolve(json!({"seed": seed, "ancestry": "african", "skin": {"tone": "tan"}})).melanin - 0.5).abs() < 1e-3);
+        let b = resolve(json!({"seed": seed, "sex": 1, "age": 25, "hair": {"color": "black"}, "facial_hair": "beard"})).facial_hair_color;
+        assert!(b[0] < 0.1, "{seed}: a black-haired man's beard is {b:?}");
+    }
+}
+
 /// Where sleeves of another colour begin the edge is a clean line round the arm, not a saw.
 #[test]
 fn a_sleeve_is_set_in_along_a_clean_line() {

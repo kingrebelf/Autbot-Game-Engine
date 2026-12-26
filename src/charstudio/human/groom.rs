@@ -1028,11 +1028,15 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         // tips all reach, is the edge of a piece of felt)
         let begin = 0.50 + 0.30 * (h.me.back * 2.0).clamp(0.0, 1.0);
         // (nor do they all begin at one height: the edge is a scatter)
-        let dense = sstep(begin - 0.06, begin + 0.46, r.grow + 0.22 * (u2 - 0.5));
-        let sparse = dense < 0.05 + 0.90 * ((i as f32 * 0.618_034).fract());
+        // (by where a patch ends, not where it is rooted: combed forward, dense ones were a dark block with an edge of its own
+        // before the even shade had come to anything)
+        let lies = Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.18, high: c.high * 0.6, ..c };
+        let tip = h.grow(r, &lies, bend * 0.6).last().and_then(|p| h.around.at(*p)).map_or(r.grow, |x| scalp(x.q, h.me.back, h.me.line));
+        let dense = sstep(begin - 0.06, begin + 0.46, r.grow.min(tip) + 0.22 * (u2 - 0.5));
+        let sparse = dense < 0.42 + 0.56 * ((i as f32 * 0.618_034).fract());
         let small = if sparse { 1.0 } else { 0.35 + 0.65 * dense };
         // (flat: a patch whose tip stands off the head throws a shade on the next one, and its outline shows)
-        let line = h.grow(r, &Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k) * small, lift: c.lift * 0.18, high: c.high * 0.6, ..c }, bend * 0.6);
+        let line = h.grow(r, &Comb { len: lies.len * small, ..lies }, bend * 0.6);
         let line = even(&line, if d.n < 1.0 { 2 } else { 3 });
         let face: Vec<Vec3> = line.iter().map(|p| h.out_of(*p).0).collect();
         let lit = line.iter().zip(&face).map(|(p, n)| h.outward(*p, *n)).collect();
@@ -1048,7 +1052,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
             lit,
             shard: 0.08,
             wide: [w, w, w * 0.9],
-            tile: if sparse { strands::crop(if dense > 0.35 && u > 0.4 { 1 } else { 2 + (u2 * 2.0) as usize }) } else if dense < 0.55 + 0.35 * u && d.n > 0.5 { strands::crop((u2 * 2.0) as usize) } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
+            tile: if sparse { strands::crop(if dense > 0.35 && u > 0.4 { 1 } else { 2 + (u2 * 2.0) as usize }) } else if dense < 0.70 + 0.28 * u && d.n > 0.5 { strands::crop((u2 * 2.0) as usize) } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
             // (nor has it a colour of its own: neighbours that differ are scales)
             tag: tag(0.47, ink.share(r.q, 0.5), 0.5),
             occl: if fade { [0.78; 2] } else { [0.88; 2] },
