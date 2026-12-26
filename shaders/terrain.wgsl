@@ -2130,10 +2130,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (wet_world && dist < 160.0 && h > wl - 0.5 && h < wl + 5.0) {
         hs += max(0.25 + 1.5 * tnoise3(wp, 1, 1u, 0x531u).x + 0.9 * tnoise3(wp, 3, 0u, 0x532u).x * (1.0 - smoothstep(30.0, 70.0, dist)), -0.3) * rim * (1.0 - smoothstep(80.0, 160.0, dist));
     }
-    // (a coast of sand is sand down to the water, with shingle on a stretch here and there: laid between the dunes and the
-    // strand everywhere, the stones came up in the troughs of the ripples and mottled the whole beach)
-    let shingly = select(1.0, mix(1.0, 0.7 * smoothstep(0.62, 0.80, 0.5 + 0.5 * tnoise3(wp, 1, 8u, 0x747u).x), smoothstep(0.3, 0.6, bs.b.w)), bio);
-    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1 - 0.14 * bs.b.w) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 * (1.0 - tended.y) + select(0.0, (1.0 - smoothstep(wl + 0.8 * rim, wl + 2.6 * rim, hs + var2 * rim)) * strand * shingly, wet_world), 0.0, 1.0);
+    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1 - 0.14 * bs.b.w) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 * (1.0 - tended.y) + select(0.0, (1.0 - smoothstep(wl + 0.8 * rim, wl + 2.6 * rim, hs + var2 * rim)) * strand, wet_world), 0.0, 1.0);
     // scree chutes in the gullies of high ground, and scree fields above the trees
     let scree_far = smoothstep(0.42, 0.80, gul_w * (-gv) * 0.30 + alp * 0.85 + slope * 1.4 + (var2 - 0.5) * 0.3) * max(gul_w, alp) * 0.9;
     peb_w = max(peb_w, scree_far);
@@ -2150,6 +2147,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (bio) {
         let pf = smoothstep(25.0, 200.0, dist) * smoothstep(0.02, 0.35, bs.a.w);
         peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10 - 0.14 * pf, 0.10 + 0.14 * pf, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * mix(0.9, 0.5, pf) * (1.0 - tended.y));
+    }
+    // (a coast of sand is sand down to the water, with shingle on a stretch here and there: a few stones laid over all of it
+    // by their height came up in the troughs of the ripples, patches of black combs all over the beach)
+    if (bio && wet_world && bs.b.w > 0.3) {
+        let coast = smoothstep(0.3, 0.6, bs.b.w) * (1.0 - smoothstep(8.0, 16.0, h - wl));
+        peb_w *= 1.0 - coast * (1.0 - smoothstep(0.22, 0.34, tnoise3(wp, 1, 8u, 0x747u).x));
     }
     peb_w = frayed(peb_w, frayed_by, mid * (1.0 - 0.6 * smoothstep(0.3, 0.7, bs.b.w)));
     // The rock of the region (rock_kind): bedrock, and the scree and shingle it breaks into.
@@ -2722,7 +2725,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (sand fills the hollows of what it lies on: by the height of its ripples alone, the dark shingle under a thin
         // sheet of it came up in every trough, patches of black combs over the beach)
         sd.a = vec4f(sd.a.rgb * tone, mix(sd.a.a, 0.72, 0.8));
-        g = hblend(g, sd, smoothstep(0.10, 0.70, sand_w));
+        // (where the land is sand already it keeps its own: two sands side by side mottled the strand)
+        g = hblend(g, sd, smoothstep(0.10, 0.70, sand_w) * (1.0 - bare_w * smoothstep(0.4, 0.7, bs.b.w)));
     }
 
     m.albedo = g.a.rgb;
@@ -2801,7 +2805,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // within a metre of height above the water, in an edge that wanders with the grain of the ground.
     var wet_band = 0.0;
     if (wet_world) {
-        let wb = 1.0 - smoothstep(wl + 0.04, wl + 0.95, h + (var2 - 0.5) * mix(0.30, 0.12, sand_w) + (patch_n - 0.5) * mix(0.16, 0.05, sand_w));
+        let sandy_shore = max(sand_w, bare_w * bs.b.w);
+        let wb = 1.0 - smoothstep(wl + 0.04, wl + 0.95, h + (var2 - 0.5) * mix(0.30, 0.12, sandy_shore) + (patch_n - 0.5) * mix(0.16, 0.05, sandy_shore));
         wet_band = wb * sqrt(wb);
         // (turf and litter soak it up and show little of it; sand, shingle, soil and rock show it all)
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
