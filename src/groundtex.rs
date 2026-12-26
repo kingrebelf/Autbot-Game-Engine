@@ -279,7 +279,8 @@ mod tests {
         assert_eq!(v.len(), n * n * n * 4);
         let (mut sum, mut count) = (0.0, 0);
         for i in 0..4000usize {
-            let (x, y, z) = (i * 37 % n, i * 61 % n, i * 101 % n);
+            let h = crate::procgen::hash3(i as i32, 0, 0, 7) as usize;
+            let (x, y, z) = (h % n, h / n % n, h / (n * n) % n);
             let c = at(x, y, z, 0);
             assert!(c.abs() <= 1.0);
             sum += c * c;
@@ -292,7 +293,7 @@ mod tests {
             }
         }
         let rms = (sum / count as f32).sqrt();
-        assert!((0.2..0.45).contains(&rms), "rms {rms}");
+        assert!((0.36..0.44).contains(&rms), "rms {rms}");
     }
 
     /// The ground shaders must parse and validate (CPU only; the same front end the
