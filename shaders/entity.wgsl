@@ -1397,9 +1397,9 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             fresh = repairs * smoothstep(-aa, aa, pd);
             // raked and rolled by hand: open and pale in one place, fat with tar in another, dusty where it has sunk
             let lay = fbm_aa(uv * 1.6, 4u, 254u, 1.6, fw);
-            age = mix(age, clamp(age * (0.42 + 0.45 * h1(cell, 215u)) + 0.16 * lay, 0.0, 1.0), fresh);
+            age = mix(age, clamp(age * (0.22 + 0.42 * h1(cell, 215u)) + 0.12 * lay, 0.0, 1.0), fresh);
             // the tar along the cut wears off in stretches
-            let kept = smoothstep(-0.35, 0.15, vn(uv * 0.8 + cell, 255u));
+            let kept = smoothstep(-0.50, 0.0, vn(uv * 0.8 + cell, 255u));
             seam = line_aa(pd, 0.05 * (0.55 + 0.6 * kept), fw) * mid_fade * kept * step(0.35, h1(cell, 195u));
         }
     }
