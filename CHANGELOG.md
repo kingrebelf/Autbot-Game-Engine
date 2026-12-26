@@ -2939,8 +2939,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   the pattern stays readable.
 
 ### Shops between the columns
-- The shops under an office or tower fill the bays between its columns, and each name hangs where no column and no
-  canopy hides it. Heavy letters stand further apart. Shelves have holes, turned boxes and uneven rows.
+- The shops under an office or tower fill the bays between its columns. Each name hangs under the edge of the upper wall,
+  on the street side of the columns, where nothing cuts it from any angle; signs over the pavement hang above it and
+  apart from each other. Heavy letters stand further apart. Shelves have holes, turned boxes and uneven rows.
 
 ### Real shops behind the shop windows
 - All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
