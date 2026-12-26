@@ -3016,6 +3016,28 @@ fn terrain_material(i0: VOut) -> GroundMat {
         snow_c *= mix(1.0, clamp(dot(sn.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(G_SNOW), vec3f(0.3, 0.6, 0.1)), 0.7, 1.12), near_w);
         snow_n = sn.w * near_w * 0.7;
     }
+    // What the wind makes of a snow field: long low drifts, on them keen ridges a stride or two apart that all run its way
+    // (sastrugi), and in between hard crust with ripples like those of sand. Without it a slope close by was a sheet of paper.
+    if (snow_amt > 0.05 && dist < 700.0 && rock_w < 0.95) {
+        let upb = up * rot;
+        let wd = normalize(cross(upb, vec3f(0.31, 0.22, 0.92)));
+        let soft = snow_amt * (1.0 - rock_w) * (1.0 - smoothstep(0.10, 0.30, snow_slope));
+        // (one noise read at three places along the wind is a noise drawn out along it)
+        let dr = tnoise3(wpos_add(wp, wd * 7.0), 1, 4u, 0x771u) + tnoise3(wpos_add(wp, wd * -7.0), 1, 4u, 0x771u);
+        var gs = clamp(dr.yzw, vec3f(-2.0), vec3f(2.0)) * (0.085 * (1.0 - smoothstep(300.0, 700.0, dist)));
+        let keen = smoothstep(-0.25, 0.35, dr.x) * (1.0 - smoothstep(50.0, 140.0, dist));
+        if (keen > 0.0) {
+            let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
+            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * (0.10 * keen);
+            snow_c *= 1.0 + 0.05 * keen * clamp(sa.x, -1.0, 1.0);
+        }
+        gs -= upb * dot(gs, upb);
+        snow_n -= (rot * gs) * soft;
+        let crust = (1.0 - smoothstep(-0.30, 0.15, dr.x)) * near_w * (1.0 - smoothstep(15.0, 40.0, dist));
+        if (crust > 0.0) { snow_n += ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT).w * (0.40 * crust * soft); }
+        // (hollows are lit by the blue of the sky and by the snow around them)
+        snow_c *= mix(vec3f(1.0), vec3f(0.93, 0.965, 1.0), soft * (1.0 - smoothstep(-0.5, 0.3, dr.x)));
+    }
     m.albedo = mix(m.albedo, snow_c, snow_amt);
     m.roughness = mix(m.roughness, 0.6, snow_amt);
     // Glaciers (glacier_field): bluish-white ice, crevassed across its flow where it steepens and at its margins,
