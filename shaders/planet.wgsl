@@ -595,6 +595,7 @@ struct GeoAt {
     hw: f32,        // half its width
     lv: f32,        // its level above the sea
     fall: f32,      // metres it falls a metre
+    bank: f32,      // 0 where its banks are steep, 1 where they are flat
     lake: f32,      // how much of a lake is here
     lake_lv: f32,
 };
@@ -647,6 +648,9 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     var g = vnoise3(p, 1, u32(max(wn + 2, 1)), sd).yzw * 0.30;
     if (water) { g += vnoise3(p, 1, u32(max(wn, 1)), sd).yzw * 0.085 + vnoise3(p, 1, u32(max(wn - 2, 1)), sd).yzw * 0.020; }
     else { g += vnoise3(p, 1, u32(max(wn, 1)), sd).yzw * 0.085; }
+    // (and along the water a last, small one: no reach of a brook is straight, wide or steep for long)
+    var bend = vec4f(0.0);
+    if (water) { bend = vnoise3(p, 1, u32(max(wn - 4, 1)), sd); g += bend.yzw * 0.004; }
     let w = vec2f(dot(g, north), -dot(g, east)) * unit;
     f += vec2f(w.x / mx, -w.y / my);
     let fl = floor(f);
@@ -669,6 +673,7 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     o.hw = 0.0;
     o.lv = 0.0;
     o.fall = 0.0;
+    o.bank = 0.5;
     o.lake = 0.0;
     o.lake_lv = 0.0;
     g_geo_flow = vec3f(0.0);
@@ -714,7 +719,8 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     }
     if (s > 0.0) {
         o.lv /= s;
-        o.hw = o.hw / s;
+        o.hw = o.hw / s * (0.8 + 0.2 * bend.x);
+        o.bank = 0.5 + 0.5 * bend.y;
         o.d = sqrt(best);
         // (seen from afar: a river narrower than the grid is drawn as wide as the grid can hold, and one much narrower not at all)
         if (g_geo_wide > 0.0) {
@@ -745,8 +751,9 @@ fn geo_cut(g: GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> vec3f {
         let fp = 1.6 * g.hw + 4.0;
         let wall = min(30.0 + 2.2 * max(h - lv - 1.0, 0.0), g.reach - fp);
         let t = kv * (1.0 - smoothstep(fp, fp + wall, g.d)) * (1.0 - g.lake) * smoothstep(-3.0, 0.5, g.e.x);
-        let bed = 1.0 - smoothstep(0.35 * g.hw, g.hw, g.d);
-        o = vec3f(t, mix(h, lv + 1.0 - (1.0 + depth) * bed, t), sea + g.lv * ks * t);
+        let bed = 1.0 - smoothstep(0.1 * g.hw, g.hw, g.d);
+        let rise = smoothstep(0.85 * g.hw, mix(g.hw + 1.6, fp, g.bank), g.d);
+        o = vec3f(t, mix(h, lv + rise - depth * bed, t), sea + g.lv * ks * t);
     }
     if (g.lake > 0.0) {
         let lv = g.lake_lv * ks;

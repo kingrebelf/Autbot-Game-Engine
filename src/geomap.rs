@@ -12,7 +12,7 @@
 
 use crate::geology::{self, GeoMap, GeoRules, Overview, H, NB, OFFSET, W};
 use crate::procgen::{mix, smoothstep, vnoise3, WPos};
-use glam::{IVec2, Vec2, Vec3};
+use glam::{IVec2, Vec2, Vec3, Vec4};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -63,6 +63,8 @@ pub struct GeoAt {
     /// the river's level above the sea, how much it falls (metres a metre) and which way it runs
     pub lv: f32,
     pub fall: f32,
+    /// 0 where its banks are steep, 1 where they are flat
+    pub bank: f32,
     pub flow: Vec3,
     /// how much of a lake is here, 0..1, and its level above the sea
     pub lake: f32,
@@ -150,14 +152,17 @@ impl PlanetMap {
         let wn = my.log2().round() as i32;
         let unit = (wn as f32).exp2();
         let mut w = Vec2::ZERO;
-        for (n, a) in [(wn + 2, 0.30f32), (wn, 0.085), (wn - 2, 0.020)] {
-            // (the finest only where a river would show it)
+        // (and along the water a last, small one: no reach of a brook is straight, wide or steep for long)
+        let mut bend = Vec4::ZERO;
+        for (n, a) in [(wn + 2, 0.30f32), (wn, 0.085), (wn - 2, 0.020), (wn - 4, 0.004)] {
+            // (the finest two only where a river would show them)
             if n < wn && !water {
                 break;
             }
             let v = vnoise3(p, 1, n.max(1) as u32, self.seed ^ BEND_SEED);
             let g = Vec3::new(v.y, v.z, v.w);
             w += Vec2::new(g.dot(north), -g.dot(east)) * (a * unit);
+            bend = v;
         }
         f += Vec2::new(w.x / mx, -w.y / my);
         let fl = f.floor();
@@ -226,7 +231,8 @@ impl PlanetMap {
         }
         if s > 0.0 {
             out.lv /= s;
-            out.hw = (out.hw / s).min(0.25 * out.reach);
+            out.hw = (out.hw / s * (0.8 + 0.2 * bend.x)).min(0.25 * out.reach);
+            out.bank = 0.5 + 0.5 * bend.y;
             out.d = best.sqrt();
             out.open = smoothstep(1.6 * out.hw + 4.0, out.reach, out.d);
         }
@@ -285,8 +291,10 @@ pub fn cut(g: &GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> (f32, f32, f32) {
         let fp = 1.6 * g.hw + 4.0;
         let wall = (30.0 + 2.2 * (h - lv - 1.0).max(0.0)).min(g.reach - fp);
         let t = kv * (1.0 - smoothstep(fp, fp + wall, g.d)) * (1.0 - g.lake) * smoothstep(-3.0, 0.5, g.e[0]);
-        let bed = 1.0 - smoothstep(0.35 * g.hw, g.hw, g.d);
-        out = (t, mix(h, lv + 1.0 - (1.0 + depth) * bed, t), sea + g.lv * ks * t);
+        let bed = 1.0 - smoothstep(0.1 * g.hw, g.hw, g.d);
+        // (from the water's edge up to the floor of the valley: a steep cut in one place, a flat bar in the next)
+        let rise = smoothstep(0.85 * g.hw, mix(g.hw + 1.6, fp, g.bank), g.d);
+        out = (t, mix(h, lv + rise - depth * bed, t), sea + g.lv * ks * t);
     }
     if g.lake > 0.0 {
         let lv = g.lake_lv * ks;
