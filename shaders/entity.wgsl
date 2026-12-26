@@ -2525,10 +2525,12 @@ fn lawn_mat(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
 // The hollows of a road with lanes: wheels press them into the asphalt, so they lie along it, long and narrow, in the
 // tracks, and the crown in the middle stays clear. (Round dips alone gave puddles joined like cells.) The last noise
 // leaves the water's edge wide in one place and thin in the next. `wear`: road_wear.
-fn road_low(dip: f32, uv: vec2f, wear: vec3f, half: f32, wq: vec2f) -> f32 {
+fn road_low(dip: f32, uv: vec2f, wear: vec3f, half: f32, wq: vec2f, fw: f32) -> f32 {
     if (half < 0.8) { return dip * 0.8; }
     let long = vn(vec2f(uv.x * 0.13, uv.y * 0.75), 267u) * 0.5 + 0.5;
-    let ragged = vn(vec2f(uv.x * 1.1, uv.y * 2.9), 268u) * 0.045 + vn(wq * 8.3, 269u) * 0.02;
+    var ragged = 0.0;
+    if (fw < 0.18) { ragged = vn(vec2f(uv.x * 1.1, uv.y * 2.9), 268u) * 0.045 * (1.0 - smoothstep(0.09, 0.18, fw)); }
+    if (fw < 0.06) { ragged += vn(wq * 8.3, 269u) * 0.02 * (1.0 - smoothstep(0.03, 0.06, fw)); }
     let crown = 1.0 - smoothstep(0.0, 0.45, abs(uv.y) / half);
     return dip * 0.45 + long * 0.24 + wear.x * 0.16 + ragged - crown * 0.05;
 }
@@ -2538,19 +2540,24 @@ fn road_low(dip: f32, uv: vec2f, wear: vec3f, half: f32, wq: vec2f) -> f32 {
 // and the wheel ruts of a road, the joints between setts and slabs, the ruts of a dirt track. `h`: the material's
 // relief (Mt.h), `layer` its packed dimensions.
 // `wq`: the place in the world, so that a puddle runs on from one piece of a junction to the next.
-fn town_lowness(mid: u32, uv: vec2f, h: f32, layer: u32, across: f32, wq: vec2f) -> f32 {
-    let dip = (vn(wq * 0.31, 261u) * 0.60 + vn(wq * 0.93, 262u) * 0.30 + vn(wq * 3.7, 265u) * 0.10) * 0.5 + 0.5;
+fn town_lowness(mid: u32, uv: vec2f, h: f32, layer: u32, px: vec2f, wq: vec2f) -> f32 {
+    let across = px.y;
+    let fw = max(px.x, px.y);
+    // (the finest unevenness only where a pixel can show it)
+    var fine = 0.0;
+    if (fw < 0.14) { fine = vn(wq * 3.7, 265u) * 0.10 * (1.0 - smoothstep(0.07, 0.14, fw)); }
+    let dip = (vn(wq * 0.31, 261u) * 0.60 + vn(wq * 0.93, 262u) * 0.30 + fine) * 0.5 + 0.5;
     switch mid {
         case 43u: {
             let half = f32(layer >> 4u) * 0.125;
             let wear = road_wear(uv.y, half, f32(layer & 15u), across, lane_width(half, f32(layer & 15u)));
-            return road_low(dip, uv, wear, half, wq) + wear.y * 0.3 - h * 20.0;
+            return road_low(dip, uv, wear, half, wq, fw) + wear.y * 0.3 - h * 20.0;
         }
         case 66u: {
             let lanes = f32(layer & 15u);
             let lw = 2.7 + 0.15 * f32((layer >> 4u) & 7u);
             let wear = road_wear(uv.y, lanes * lw * 0.5, lanes, across, lw);
-            return road_low(dip, uv, wear, lanes * lw * 0.5, wq) - h * 20.0;
+            return road_low(dip, uv, wear, lanes * lw * 0.5, wq, fw) - h * 20.0;
         }
         case 44u: { return dip * 0.72 + (1.0 - clamp(h / 0.02, 0.0, 1.0)) * 0.3; }
         case 46u: { return dip * 0.8 + (1.0 - clamp(h / 0.004, 0.0, 1.0)) * 0.22; }
@@ -5009,7 +5016,10 @@ fn shade(i: VOut) -> vec4f {
     let dist = length(i.rel);
     if (G.wet.y > 0.01 && dist < 300.0 && (mid == M_ASPHALT || mid == M_COBBLE || mid == M_DIRT || mid == M_PAVING || mid == M_CURB || mid == M_HIGHWAY)) {
         let flat = smoothstep(0.990, 0.999, dot(n, local_up(i.rel)));
-        pw = puddle_cover(town_lowness(mid, uv, m.h + g_grain, layer, px.y, wq), flat) * (1.0 - smoothstep(150.0, 300.0, dist));
+        // (a slope holds none: six noises are saved)
+        if (flat > 0.0) {
+            pw = puddle_cover(town_lowness(mid, uv, m.h + g_grain, layer, px, wq), flat) * (1.0 - smoothstep(150.0, 300.0, dist));
+        }
     }
     var s = surface_default();
     var add = vec3f(0.0);
