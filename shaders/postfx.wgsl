@@ -130,6 +130,7 @@ fn hg(mu: f32, g: f32) -> f32 {
 
 // Shadow of a lamp at a place in the air: one look at its shadow map (none, or traced ones: unshadowed).
 fn lamp_shadow(li: LocalLight, to: vec3f, dist: f32) -> f32 {
+    if (li.shadow.z < 0.5 && li.dir_inner.w > 1.5) { return past_car(li, to); }
     if (li.shadow.x < 0.0 || G.lshadow.x < 1.5) { return 1.0; }
     let spot = li.shadow.w > 0.0;
     var ax: mat3x3f;

@@ -1834,6 +1834,11 @@ fn litter_carpet(mesh: &mut Mesh, sp: &Species, crown_r: f32, lod: u32) {
     }
 }
 
+/// How far a broadleaf spray is rolled about its own axis.
+fn card_roll(tint: f32) -> f32 {
+    ((tint * 5.37).fract() - 0.5) * 1.7
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
     let len = c.len * scale;
@@ -1845,7 +1850,7 @@ fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, 
     let dead = c.tint < 0.0;
     let stiff = needle || layer == LEAF_FAN || layer == LEAF_YUCCA;
     let c = &LeafCard { base: c.base, along: c.along, side: c.side, len: c.len, width: c.width, tint: if dead { (c.base.x * 3.7 + c.base.z * 5.1).fract().abs() } else { c.tint } };
-    let roll = if stiff { 0.0 } else { ((c.tint * 5.37).fract() - 0.5) * 1.7 };
+    let roll = if stiff { 0.0 } else { card_roll(c.tint) };
     let face0 = c.side.cross(c.along).normalize_or_zero();
     let side = (c.side * roll.cos() + face0 * roll.sin()).normalize_or_zero();
     let face = side.cross(c.along).normalize_or_zero();
@@ -1884,10 +1889,12 @@ fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, 
 }
 
 /// A broadleaf bough seen from ten to forty metres: two smaller sprays that leave the twig at different
-/// angles and with different rolls instead of one large card, so the crown reads as leaves, not as plates.
+/// angles instead of one large card, so the crown reads as leaves, not as plates. The second stands across the first:
+/// wherever one looks from, one of the two shows its face.
 #[allow(clippy::too_many_arguments)]
 fn emit_card_pair(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
     let face = c.side.cross(c.along).normalize_or_zero();
+    let tint = |kf: f32| (c.tint * (1.0 + 0.9 * kf) + 0.37 * kf + 0.11).fract();
     let h = |k: f32| ((c.tint * 57.3 + k * 12.9898).sin() * 43758.547).fract().abs();
     for k in 0..2 {
         let kf = k as f32;
@@ -1895,7 +1902,10 @@ fn emit_card_pair(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: 
         let yaw = sgn * (0.28 + 0.30 * h(kf + 1.0));
         let along = (c.along * yaw.cos() + c.side * yaw.sin() + face * (h(kf + 3.0) - 0.5) * 0.55).normalize_or_zero();
         let side = face.cross(along).normalize_or_zero();
-        let part = LeafCard { base: c.base + c.along * c.len * (0.02 + 0.30 * kf), along, side, len: c.len * (0.70 + 0.12 * h(kf + 5.0)), width: c.width * 0.76, tint: (c.tint * (1.0 + 0.9 * kf) + 0.37 * kf + 0.11).fract() };
+        // (emit_card adds each one's own roll)
+        let turn = if k == 0 { 0.0 } else { std::f32::consts::FRAC_PI_2 + card_roll(tint(0.0)) - card_roll(tint(1.0)) + 0.5 * (h(7.0) - 0.5) };
+        let side = side * turn.cos() + side.cross(along) * turn.sin();
+        let part = LeafCard { base: c.base + c.along * c.len * (0.02 + 0.30 * kf), along, side, len: c.len * (0.70 + 0.12 * h(kf + 5.0)), width: c.width * 0.76, tint: tint(kf) };
         emit_card(mesh, &part, scale, bent, layer, lod, nrm, ao, wind);
     }
 }

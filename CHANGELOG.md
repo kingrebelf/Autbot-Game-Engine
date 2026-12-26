@@ -11,6 +11,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   wooden carriages, steel railcars, or electric units. `get_railways` says where each one is. Guide: docs/RAILWAYS.md.
 - Towns before the age of steam get no station. Boarding a train is not possible yet.
 
+### Cars on the road
+- A car keeps the headlamps behind it off the road before it. Their light went through the car and lit the wet road
+  under its bumper, so that it seemed to float.
+- The dark under a car lies on the road also when the car brakes or sinks on its springs. Its
+  front slipped under the road.
+
 ### Puddles in the wheel tracks
 - On a road with lanes the rain stands long and narrow in the wheel tracks and along the kerb, with an uneven wet edge.
   It stood in round puddles joined like cells, some of them across the middle line.
@@ -3001,6 +3007,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - A T-shirt's sleeve no longer sinks into the arm beside the edge of the skin that shows.
 - The tests keep one instance of the graphics driver loaded instead of loading it for every test and measurement
   (a possible cause of an access violation at the end of the test run on Windows; the engine itself loads it once).
+
+### Woodland grass, whole leaves on near boughs, uneven grain
+
+- Grass under trees is thin and hangs over, dead blades stand among the green ones, and more of it grows in the gaps. Close to the eye the short grass between the long blades is single blades and small tufts: it no longer stands in rows like a comb, in woods and meadows alike. A blade that all but touches the camera thins away.
+- The two sprays of a broadleaf bough stand across each other, and near by the one seen aslant goes: its leaves were drawn out into smears.
+- Ripe grain varies more in height and colour over a field, wild oats stand over it, and the ground along its edge is no longer orange.
 
 ## 0.1.0
 
