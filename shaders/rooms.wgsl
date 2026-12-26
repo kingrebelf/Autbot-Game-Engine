@@ -133,136 +133,6 @@ fn room_wood(uv: vec2f, base: vec3f, px: vec2f, raw: bool, used: bool, old: bool
         let crack = select(0.0, (1.0 - smoothstep(cw, cw + 0.0005 + px.y, abs(cy))) * min(1.0, 1.5 * cw / max(px.y, 1e-5)), cw > 0.0 && rh(ci, 370u) > 0.72);
         let id = floor(uv / 0.19);
         let e = uv - (id + 0.2 + 0.6 * vec2f(rh(id, 364u), rh(id, 365u))) * 0.19;
-        let knock = (1.0 - smoothstep(0.3, 1.0, length(e * vec2f(0.6, 1.0)) / (0.003 + 0.006 * rh(id, 366u)))) * step(0.6, rh(id, 367u));
-        var b = wood_tone(base * mix(0.90, 1.10, rh(vec2f(k, 9.0), 368u)), g, 0.8);
-        b *= (1.0 - 0.30 * hands) * (1.0 + 0.16 * pale) * (1.0 - 0.65 * crack) * (1.0 - 0.45 * knock);
-        return mt(b, g.ring * 0.00004 - g.pore * 0.0001 - 0.0004 * crack - 0.0006 * knock, select(0.52, 0.74, raw) + 0.13 * sm + 0.10 * g.pore - 0.14 * hands + 0.2 * crack);
-    }
-    return mt(wood_tone(base, g, 0.65), (g.ring * 0.00003 - g.pore * 0.00006) * select(1.0, 3.0, raw), select(0.40, 0.72, raw) + 0.13 * sm + 0.10 * g.pore + 0.04 * g.fibre);
-}
-
-// A floor of boards along u, or herringbone blocks (kind 2). Layer: the board's width in cm, +128 = old wide boards,
-// nailed, with gaps.
-fn floor_boards(uv_in: vec2f, base: vec3f, px_in: vec2f, layer: u32, herring: bool) -> Mt {
-    let old = (layer & 128u) != 0u;
-    let bw = max(f32(layer & 127u), 5.0) * 0.01;
-    var uv = uv_in;
-    var px = px_in;
-    var p: vec2f;     // along and across, from the board's middle
-    var size: vec2f;  // its length and width
-    var id: vec2f;
-    if (herring) {
-        uv = vec2f(uv_in.x + uv_in.y, uv_in.y - uv_in.x) * 0.70711;
-        px = vec2f(max(px_in.x, px_in.y));
-        let c = floor(uv / bw);
-        let k = (i32(c.x) - i32(c.y)) & 7;
-        size = vec2f(bw * 4.0, bw);
-        if (k < 4) {
-            id = vec2f(c.x - f32(k), c.y);
-            p = uv - id * bw - size * 0.5;
-        } else {
-            id = vec2f(c.x, c.y - f32(7 - k));
-            p = (uv - id * bw).yx - size * 0.5;
-            id += vec2f(531.0, 0.0);
-        }
-    } else {
-        let row = floor(uv.y / bw);
-        let len = 1.5 + 1.1 * rh(vec2f(row, 1.0), 321u);
-        let u = uv.x + 40.0 + len * rh(vec2f(row, 2.0), 322u);
-        id = vec2f(row, floor(u / len));
-        size = vec2f(len, bw);
-        p = vec2f(u - (id.y + 0.5) * len, uv.y - (row + 0.5) * bw);
-    }
-    let r1 = rh(id, 323u);
-    let r2 = rh(id, 324u);
-    let seed = floor(rh(id, 325u) * 4096.0);
-    let e = size * 0.5 - abs(p);
-    let gap = select(0.0011, 0.0032, old);
-    let j = min(rj(e.y, gap, px.y), rj(e.x, gap * 0.8, px.x));
-    let g = wood_face(p, seed, bw, px, old);
-    var b = wood_tone(base * mix(vec3f(0.86, 0.85, 0.83), vec3f(1.13, 1.13, 1.12), r1) * mix(vec3f(1.03, 1.0, 0.95), vec3f(0.97, 1.0, 1.05), r2), g, 1.0);
-    // worn varnish: duller where feet go, with fine scratches every way
-    let wear = smoothstep(-0.35, 0.7, vn(uv_in * 0.7, 326u) + 0.35 * rn(uv_in, vec2f(4.0), 327u, px_in));
-    let scr = rn(vec2f(uv_in.x + 0.6 * uv_in.y, uv_in.y), vec2f(9.0, 420.0), 328u, px_in);
-    var rough = select(0.23, 0.44, old) + 0.13 * wear + 0.08 * scr + 0.05 * (r2 - 0.5) + 0.10 * g.pore;
-    b *= 1.0 - select(0.075, 0.13, old) * wear;
-    // what fell on it: dents and long scratches that lie across the boards, and spots where water stood
-    let track = rn(vec2f(uv_in.x * 0.9 - uv_in.y * 0.44, uv_in.x * 0.44 + uv_in.y * 0.9), vec2f(1.7, 150.0), 375u, px_in);
-    let cut = smoothstep(0.52, 0.72, track) * smoothstep(0.05, 0.45, vn(uv_in * 1.3, 376u));
-    let spot = smoothstep(0.50, 0.62, vn(uv_in * vec2f(1.9, 2.3), 377u) + 0.05 * vn(uv_in * 9.0, 378u));
-    b *= (1.0 + 0.16 * cut) * (1.0 - 0.07 * spot);
-    rough += 0.12 * cut + 0.10 * spot;
-    // each board a little cupped and tilted: the reflection breaks from one to the next
-    let ty = (r1 - 0.5) * 0.0045;
-    g_room_tilt = vec2f(0.0, ty);
-    if (herring) { g_room_tilt = select(vec2f(-ty, ty), vec2f(ty, ty), id.x > 400.0) * 0.70711; }
-    var h = -0.00022 * pow(2.0 * p.y / bw, 2.0) + g.ring * 0.00002 - g.pore * 0.00005 + 0.00012 * vn(uv_in * vec2f(2.3, 5.0), 329u);
-    h -= (1.0 - smoothstep(0.0, 0.0022, min(e.x, e.y))) * 0.0006 * (1.0 - smoothstep(0.001, 0.003, px.y));
-    if (old) {
-        // two nails at each joist
-        let n = vec2f(abs(fract(p.x / 0.42) - 0.5) * 0.42, abs(abs(p.y) - bw * 0.3));
-        b *= 1.0 - 0.65 * (1.0 - smoothstep(0.0022, 0.0034 + px.y, length(n))) * step(px.y, 0.004);
-    }
-    b *= mix(0.14, 1.0, j);
-    rough = mix(0.9, rough, j);
-    var o = mt(b, h, clamp(rough, 0.18, 0.95));
-    o.ao = mix(0.45, 1.0, j);
-    return o;
-}
-
-// ------------------------------------------------------------------ walls and ceilings
-
-// Two coats by roller: a fine stipple, a hand's breadth of unevenness, rubs over the skirting. kind 4: old plaster laid
-// on by hand and limewashed. layer 1: eggshell or gloss that wipes clean (dados).
-fn wall_paint(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32) -> Mt {
-    let y = uv.y + ROOM_WALL_V;
-    if (kind == 4u) {
-        let lay = vn(uv * vec2f(1.5, 2.1), 331u);
-        let tr = rn(uv + 0.05 * lay, vec2f(9.0, 14.0), 332u, px);
-        let grit = rn(uv, vec2f(190.0), 333u, px);
-        var o = mt(base * (1.0 + 0.045 * lay + 0.03 * tr + 0.03 * grit), 0.0028 * lay + 0.0007 * tr + 0.00012 * grit, 0.93);
-        o.alb *= mix(vec3f(0.84, 0.82, 0.78), vec3f(1.0), smoothstep(-0.05, 0.5, y));
-        if (y < 12.0) {
-            // years of fire and candle smoke hang under the ceiling, shoulders and benches rub the wall below, and patches
-            // laid later have dried another white
-            let drift = vn(uv * vec2f(0.45, 0.7), 344u);
-            let patch_ = smoothstep(0.24, 0.30, vn(uv * vec2f(0.8, 0.9) + 0.12 * lay, 345u) + 0.02 * tr);
-            let smoke = smoothstep(1.35, 2.7, y + 0.45 * drift);
-            o.alb *= mix(vec3f(1.0), vec3f(0.66, 0.57, 0.45), 0.75 * smoke);
-            let worn = smoothstep(0.30, 0.55, y) * (1.0 - smoothstep(0.95, 1.45, y + 0.2 * drift));
-            o.alb *= 1.0 - worn * (0.10 + 0.14 * smudge(uv, 346u, px));
-            o.alb *= mix(vec3f(1.0), vec3f(1.09, 1.08, 1.06), patch_ * (1.0 - 0.6 * smoke));
-            o.alb *= 1.0 + 0.07 * drift;
-        }
-        return o;
-    }
-    let glossy = layer == 1u;
-    let flat_ = vnoise_d(uv * vec2f(0.9, 0.7), 334u).x;
-    let peel = rn(uv, vec2f(150.0, 135.0), 335u, px);
-    let nap = rn(uv, vec2f(520.0), 336u, px);
-    var b = base * (1.0 + 0.008 * flat_ + 0.012 * peel + 0.01 * nap);
-    var rough = select(0.86, 0.36, glossy);
-    let h = 0.0004 * flat_ + select(0.00005, 0.00007, glossy) * peel + 0.000012 * nap;
-    if (y > 60.0) {
-        // a ceiling (interior.rs lays its v far above any wall's): coats rolled on in lanes that dried unevenly, boards
-        // whose filled joints stand out a hair, a little dust and smoke
-        let lane = vn(uv * vec2f(0.35, 3.3), 371u);
-        let cloud = vn(uv * vec2f(0.42, 0.37), 372u) + 0.5 * vn(uv * 1.3, 373u);
-        let e = abs(fract(uv / vec2f(2.4, 1.2)) - 0.5) * vec2f(2.4, 1.2);
-        let seam = 1.0 - smoothstep(0.03, 0.09, min(1.2 - e.x, 0.6 - e.y));
-        b *= (1.0 + 0.016 * lane + 0.030 * cloud) * mix(vec3f(1.0), vec3f(0.985, 0.975, 0.955), smoothstep(0.0, 0.9, cloud));
-        b *= 1.0 - 0.014 * seam;
-        return mt(b, h + 0.0009 * vn(uv * 1.7, 374u) + 0.0004 * seam, rough);
-    }
-    // hands and shoulders polish a wall, shoes and brooms mark its foot
-    if (y > -0.05 && y < 2.2) {
-        let sm = smudge(uv, 337u, px);
-        rough += (select(-0.05, 0.05, glossy)) * sm;
-        // (greyer where hands and chair backs reach)
-        let used = smoothstep(0.45, 0.8, y) * (1.0 - smoothstep(1.05, 1.5, y + 0.25 * flat_));
-        b *= mix(vec3f(1.0), vec3f(0.955, 0.945, 0.925), sm * (0.35 + 0.65 * used));
-        let knock = smoothstep(0.60, 0.74, rn(uv, vec2f(5.0, 9.0), 379u, px)) * used * smoothstep(0.0, 0.4, vn(uv * 0.8, 380u));
-        b *= 1.0 - 0.10 * knock;
         let low = 1.0 - smoothstep(0.12, 0.55, y);
         if (low > 0.0) {
             let s = scuffs(uv, 338u, px) * low;
@@ -694,16 +564,16 @@ fn room_concrete(uv: vec2f, base: vec3f, px: vec2f, kind: u32) -> Mt {
 
 // ------------------------------------------------------------------ cloth, leather, plastic, paper, metal
 
-// The creases of cloth that has been sat on: x their height in metres (soft folds a hand long with a sharp back, in some
+// The creases of cloth that has been sat on: x their height in metres (soft folds a hand long, in some
 // places and not in others), y how much darker the hollows beside them are.
 fn creases(uv: vec2f) -> vec2f {
     let bend = vec2f(vn(uv * 3.1, 521u), vn(uv * 3.1 + 7.0, 522u)) * 0.10;
     let p = uv + bend;
-    let a = 1.0 - smoothstep(0.0, 0.42, abs(vn(vec2f(p.x * 0.8 + p.y * 0.6, (p.y * 0.8 - p.x * 0.6) * 2.6) * 4.2, 523u)));
-    let b = 1.0 - smoothstep(0.0, 0.40, abs(vn(vec2f(p.x * 0.5 - p.y * 0.87, (p.y * 0.5 + p.x * 0.87) * 2.4) * 5.6, 524u)));
+    let a = 1.0 - smoothstep(0.0, 0.8, abs(vn(vec2f(p.x * 0.8 + p.y * 0.6, (p.y * 0.8 - p.x * 0.6) * 2.6) * 4.2, 523u)));
+    let b = 1.0 - smoothstep(0.0, 0.75, abs(vn(vec2f(p.x * 0.5 - p.y * 0.87, (p.y * 0.5 + p.x * 0.87) * 2.4) * 5.6, 524u)));
     let here = smoothstep(-0.15, 0.45, vn(uv * 2.6, 525u));
-    let c = (a * a + 0.6 * b * b) * here;
-    return vec2f(0.0016 * c, 0.10 * (here * 0.5 - c * 0.5));
+    let c = (a * a * (3.0 - 2.0 * a) + 0.6 * b * b * (3.0 - 2.0 * b)) * here;
+    return vec2f(0.0010 * c, 0.07 * (here * 0.5 - c * 0.5));
 }
 
 fn weave(uv: vec2f, base: vec3f, px: vec2f, rough: f32) -> Mt {

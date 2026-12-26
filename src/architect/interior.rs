@@ -1953,7 +1953,7 @@ fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f3
         let lux = if r.lux_target > 0.0 { r.lux_target } else { 150.0 }.clamp(30.0, 1000.0);
         let level = 0.7 * (lux / 500.0).powf(0.45) * if e < 4 { 0.4 } else if e == 4 { 0.75 } else { 1.0 };
         // (by a fire people burn fewer candles, and its light and shadows are what is seen)
-        q.flux = r3c(level * w * d * if fire.is_some() && e < 4 { 0.5 } else { 1.0 });
+        q.flux = r3c(level * w * d * if fire.is_some() && e < 4 { 0.4 } else { 1.0 });
         let flat = lamps.iter().filter(|l| l.0.item == "ceiling_panel").count() * 2 > lamps.len();
         let track = lamps.iter().all(|l| l.0.item == "track_spots");
         q.round = if flat { 0.0 } else if track { -1.0 } else if e < 4 { 0.9 } else { 0.6 };
@@ -2107,7 +2107,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
                 // (the whole mouth of a hearth glows, its sooty back and sides as well as the flames, so the light comes
                 // from just before the jambs: from deep inside they would cut it off in a line across the floor)
                 let out = if matches!(it.item.as_str(), "hearth" | "cauldron_hearth") { r3c(size[2] * 0.5 - 0.06 - z) } else { 0.0 };
-                pt.light = Some(EntityLight { color: "#ff9f52".into(), brightness: 0.42, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.08, out], size: 0.35, ..Default::default() });
+                pt.light = Some(EntityLight { color: "#ffab66".into(), brightness: 0.42, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.08, out], size: 0.35, ..Default::default() });
                 let fspec = FurnSpec { item: "flames".into(), size: fs.map(|v| (v * 20.0).round() / 20.0), seed: seed % 4, ..Default::default() };
                 let fsz = Vec3::from(fspec.size);
                 s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 0.0, false, json!({}));

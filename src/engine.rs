@@ -2226,7 +2226,9 @@ impl Engine {
         let seen = {
             let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
             let outside = 1.0 - (0.58 + 0.12 * (1.0 - moon.1.min(1.0))) * dark;
-            mix(outside, mix(1.8, 0.33 / mix(0.15, 0.24, city_light), dark), indoors)
+            // (a room lit by its hearth is a dim one: metered like any other, its far corner was as light as the fireside)
+            let hearth = rooms.iter().min_by(|a, b| a.dist.total_cmp(&b.dist)).is_some_and(|r| r.by_fire());
+            mix(outside, mix(1.8, 0.33 / mix(0.15, 0.24, city_light) * if hearth { 0.5 } else { 1.0 }, dark), indoors)
         };
         let (room_heads, room_data, plain) = crate::roomlight::pick(rooms);
         lights.extend(plain);

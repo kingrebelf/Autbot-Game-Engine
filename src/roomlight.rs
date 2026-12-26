@@ -158,6 +158,13 @@ pub struct RoomGpu {
     pub lamp: LightGpu,
 }
 
+impl RoomGpu {
+    /// Whether an open fire lights it.
+    pub fn by_fire(&self) -> bool {
+        self.data[HEAD - 1][3] > 0.0
+    }
+}
+
 fn pack(a: f32, b: f32) -> f32 {
     let q = |v: f32| (v * 64.0).round().clamp(0.0, 4095.0);
     q(a) + q(b) / 4096.0
