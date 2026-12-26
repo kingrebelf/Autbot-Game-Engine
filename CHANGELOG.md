@@ -2948,8 +2948,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   the pattern stays readable.
 
 ### Shops between the columns
-- The shops under an office or tower fill the bays between its columns, and each name hangs where no column and no
-  canopy hides it. Heavy letters stand further apart. Shelves have holes, turned boxes and uneven rows.
+- The shops under an office or tower fill the bays between its columns. Each name hangs under the edge of the upper wall,
+  on the street side of the columns, where nothing cuts it from any angle; signs over the pavement hang above it and
+  apart from each other. Heavy letters stand further apart. Shelves have holes, turned boxes and uneven rows.
 
 ### Real shops behind the shop windows
 - All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
@@ -3037,6 +3038,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Grass under trees is thin and hangs over, dead blades stand among the green ones, and more of it grows in the gaps. Close to the eye the short grass between the long blades is single blades and small tufts: it no longer stands in rows like a comb, in woods and meadows alike. A blade that all but touches the camera thins away.
 - The two sprays of a broadleaf bough stand across each other, and near by the one seen aslant goes: its leaves were drawn out into smears.
 - Ripe grain varies more in height and colour over a field, wild oats stand over it, and the ground along its edge is no longer orange.
+
+### Long hair in fine strands
+
+- **Long hair looks like hair, not like strips.** The strands of a lock used to pile up on its two rims and all begin in
+  one row, so that long hair and bobs showed hard edges and square ends; now they thin out towards the rims, begin at
+  different heights, and light and dark run in fine bundles instead of whole locks. Each layer lies at its own height, long
+  hair no longer meets across the throat inside a collar, and a fringe reaches the hair at the temples.
 
 ## 0.1.0
 
