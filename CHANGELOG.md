@@ -6,7 +6,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Wet streets mirror the houses
 - A road in the rain is dark and shows the houses, windows and sky beside it as a soft mirror image, also without ray tracing.
-  It used to reflect only the open sky and was as pale as the fog. Puddles show the same street more sharply, and a lamp's
+  It used to reflect only the open sky and was as pale as the fog. By night lit windows stand in it. Puddles show the same street more sharply, and a lamp's
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
@@ -37,6 +37,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - From afar a low sun no longer lights rows of equal small teeth along the ledges of a rock wall.
 - Ridges and valleys start lower down on the long foot of a mountain, stones lie below the walls of dry mountains, and
   salt pans stay in low basins: on high ledges they looked like white spikes and snow.
+- The thick beds of a sandstone wall overhang the soft ones below and throw a shade on them, as deep as the sun stands high.
+- Sandy coasts are sand down to the water, with shingle on a stretch here and there; waves leave their stones in lines, most
+  of them small. Dark shingle came up in every trough of the ripples. Pools of a marsh gather in its hollows.
 
 ### Trains between towns
 - `plan_railways {build: true}` joins the towns by a railway: a double track with easy grades and wide bends that goes
@@ -3115,6 +3118,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Who holds an elbow or clasps their hands does it in front of their belly, however round it is: the forearm used to run through it.
 - Closely cropped hair thins out over a longer way at the hairline.
 - Resting smiles are slighter, and fewer mouths stand open.
+
+### Hairlines, and full bodies close by
+
+- **People you walk up to are no longer the light bodies of a crowd.** The six residents nearest you within 8 m change to
+  their full body: rounded sleeves, whole hems, fingernails, all their hair. They go on with what they were doing.
+- Long hair is swept back from the forehead over its hairline, which was a blurred band of colour. A parting is a line of a
+  millimetre or two that is lost in the first hairs; locks no longer dip under the scalp's shade in torn patches.
+- Hair tied back begins with fine hairs instead of a blurred edge, and dark cropped hair darkens evenly from the brow up.
+- A goatee ends under the chin and a beard halfway under the jaw: both ran down the throat, a dark stripe on a raised head.
 
 ### Fallen leaves, hollows in crowns, ragged field margins
 

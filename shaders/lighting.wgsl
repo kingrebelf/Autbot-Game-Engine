@@ -1312,9 +1312,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         env_coat = mix(env_coat, sc.rgb, sc.a * w_coat);
         if (G.rt_off.w > 2.5) { return vec3f(w_base, select(0.0, 1.0, g_rtr_src == 1u), select(0.0, 1.0, g_rtr_src == 2u)); }
     } else {
-        // the wet road round the puddles mirrors the houses beside it as a blur, and a puddle does where the search for the
-        // very thing it shows finds nothing: left with the open sky it was a pale patch on the dark road
-        let film_k = select(film_w * smoothstep(0.1, 0.25, film_w), 0.0, s.foliage > 0.5 || s.wrap > 0.0);
+        // The wet road round the puddles mirrors the houses beside it as a blur, and a puddle does where the search for the
+        // very thing it shows finds nothing. (One way for both: a road that looked its street up differently left a pale
+        // ring round each puddle; left with the open sky, road and puddles were as pale as the fog.)
+        let film_k = select(film_w * smoothstep(0.05, 0.2, film_w), 0.0, s.foliage > 0.5 || s.wrap > 0.0 || g_outer);
         let cover = min(film_k + mirror, 1.0);
         if (cover > 0.03) {
             var sc = film_mirror(rel, s.up, frag, dist, mix(1.0, 0.15, min(mirror * 1.5, 1.0)));
@@ -1753,9 +1754,10 @@ fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
     return vec4f(0.0);
 }
 
-// What a wet road mirrors where no ray is traced: the street standing on its head in last frame's picture, blurred up and
-// down as wet asphalt blurs it. No march, three looks: what stands beside a road is some tens of metres off, and the blur
-// hides that the place is not quite right. Without it the whole road mirrored open sky and was as pale as the fog.
+// What a wet road mirrors where no ray is traced, and a puddle where reflect_scene finds nothing: the street standing on its
+// head in last frame's picture, blurred up and down as wet asphalt blurs it. No march, three looks: what stands beside a road
+// is some tens of metres off, and the blur hides that the place is not quite right. A car, a post or a kerb close behind the
+// spot is looked for first, each time at another distance.
 // `blur`: 1 wet asphalt .. 0 still water; a = how much of it to use instead of the sky.
 fn film_mirror(rel: vec3f, up: vec3f, px: vec2f, dist: f32, blur: f32) -> vec4f {
     if (G.light.w < 0.5) { return vec4f(0.0); }
@@ -1769,18 +1771,26 @@ fn film_mirror(rel: vec3f, up: vec3f, px: vec2f, dist: f32, blur: f32) -> vec4f 
         // (the lobe of a rough surface leans up from the mirror direction)
         let across = fract(turn + f32(k) * 0.382) + fract(turn * 7.0 + f32(k) * 0.618) - 1.0;
         let d = normalize(r + (up * (0.22 * (f32(k) + noise) / 3.0) + side_dir * (0.035 * across)) * blur);
+        let near = 0.6 + 9.0 * across * across;
+        let p = rel + d * near + G.cam_delta.xyz;
+        let qc = G.prev_view_proj * vec4f(p, 1.0);
+        let q = qc.xy / max(qc.w, 0.01);
+        if (qc.w > 0.01 && all(abs(q) < vec2f(1.0))) {
+            let at = q * vec2f(0.5, -0.5) + 0.5;
+            let z = textureLoad(fb_depth, vec2i(at * dims), 0).x;
+            if (z > dist && z < length(p)) { sum += vec4f(textureSampleLevel(fb_color, lin_sampler, at, 0.0).rgb, 1.0); continue; }
+        }
         let pc = G.prev_view_proj * vec4f(rel + d * 25.0 + G.cam_delta.xyz, 1.0);
         if (pc.w <= 0.01) { continue; }
         let ndc = pc.xy / pc.w;
-        let side = smoothstep(0.0, 0.2, 1.0 - abs(ndc.x));
-        if (side <= 0.0 || ndc.y < -1.0) { continue; }
-        // over the top of the picture a house goes on up; whether the sky does, the sky knows better
-        let uv = vec2f(ndc.x * 0.5 + 0.5, max(0.5 - 0.5 * ndc.y, 0.012));
+        if (ndc.y < -1.0) { continue; }
+        // over the top of the picture and beside it a house goes on; whether the sky does, the sky knows better
+        let uv = clamp(ndc * vec2f(0.5, -0.5) + 0.5, vec2f(0.012), vec2f(0.988));
         let z = textureLoad(fb_depth, vec2i(uv * dims), 0).x;
-        if (z < 0.5 && ndc.y > 1.0) { continue; }
+        if (z < 0.5 && any(abs(ndc) > vec2f(1.0))) { continue; }
         // (what stands before the spot is not mirrored in it)
         if (z > 0.5 && z < dist) { continue; }
-        sum += vec4f(textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb, 1.0) * side;
+        sum += vec4f(textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb, 1.0);
     }
     if (sum.a <= 0.001) { return vec4f(0.0); }
     return vec4f(sum.rgb / sum.a, sum.a / 3.0);
