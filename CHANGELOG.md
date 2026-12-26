@@ -35,6 +35,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The bank round a raised square, car park or yard is turf. It was a strip of bare brown earth.
 - The joints and slabs of pavements and squares show further off, also seen flat across the ground.
 
+### Mountain ranges with ridges and valleys
+- Mountains of simulated planets, such as the default start world, are ranges with spurs, side valleys and pointed summits
+  instead of one smooth cone with a horn on top. Land below 120 m above the sea, with all towns and roads, is unchanged.
+- Snow lies on the high ground, in gullies and on ledges, and thins out in patches downhill.
+- Rock faces seen from far away show large bands and patches, and distant shrubs come in more sizes.
+
 ### Light in streets
 - By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
 - Where most of the view lies in shade, such as an avenue between towers, sunlit concrete and the haze at the far end of
@@ -2945,6 +2951,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   feel the legs under trousers and hose, which used to come through them.
 - Hairlines thin out over a centimetre or two, a parting starts at the hairline, and more women over 65 are grey.
 - Faces at rest differ enough to see from across a street, with open eyes and a straight mouth.
+- Brown hair is brown in the sun instead of ginger, no lock lies alone across the forehead of a bob, and the white lines
+  under the eyes and in the corners of the mouth are gone.
+- People have finger nails, and their thumbs rest beside their fingers.
+- Skin no longer shows through a T-shirt beside its neckline.
 
 ## 0.1.0
 
