@@ -881,7 +881,7 @@ fn ring(sim: &TrafficSim, net: &RoadNetwork) -> String {
             Seg::Lane(l) => net.lane(l).map_or(0.0, |l| l.length),
             Seg::Conn(k) => net.connector(k).map_or(0.0, |k| k.length),
         };
-        format!("{} {} {:?} s {:.1}/{len:.1} lat {:.1}->{:.1} to {:?} plan {:?} stuck {:.0} grant {}", c.id, c.why, c.seg, c.s, c.lat, c.lat_target, c.conn.map(|k| (k.junction, k.idx)), c.plan.iter().take(3).map(|r| r.0).collect::<Vec<_>>(), c.stuck, c.committed.is_some()).replace("LaneId ", "").replace("ConnectorId ", "")
+        format!("{} {} {:?} s {:.1}/{len:.1} lat {:.1}->{:.1} to {:?} plan {:?} stuck {:.0} grant {} {:?} {:?} {:?}", c.id, c.why, c.seg, c.s, c.lat, c.lat_target, c.conn.map(|k| (k.junction, k.idx)), c.plan.iter().take(3).map(|r| r.0).collect::<Vec<_>>(), c.stuck, c.committed.is_some(), c.state, c.maneuver.as_ref().map(|m| (m.s, m.len, m.back)), c.pos).replace("LaneId ", "").replace("ConnectorId ", "")
     };
     seen.iter().take(1).chain(&seen[from..]).map(say).collect::<Vec<_>>().join("\n    ")
 }
@@ -961,10 +961,14 @@ fn town_run_at(era: &str, region: &str, kind: &str, pop: u32, seed: u64, density
     sim.stops = bus::round(&net, &places);
     spawn::fill(&mut sim, &mut net);
     let (mut dead, mut speed, mut n, mut text) = (0, 0.0, 0, String::new());
+    let mut why: HashMap<String, f32> = HashMap::new();
     for _ in 0..(secs * 10.0) as usize {
         sim.step(&mut net, 0.1);
         speed += sim.stats.mean_speed_ms;
         n += 1;
+        for c in sim.cars.iter().filter(|c| c.v < 0.5 && !matches!(c.state, CarState::Parked { .. })) {
+            *why.entry(format!("{:?} {}", c.state, c.why).replace(|x: char| x.is_ascii_digit(), "")).or_insert(0.0f32) += 0.1;
+        }
         if sim.stats.deadlocked > dead {
             dead = sim.stats.deadlocked;
             if text.is_empty() {
@@ -972,7 +976,26 @@ fn town_run_at(era: &str, region: &str, kind: &str, pop: u32, seed: u64, density
             }
         }
     }
+    let mut w: Vec<_> = why.into_iter().collect();
+    w.sort_by(|a, b| b.1.total_cmp(&a.1));
+    println!("{region} {seed}: {}", w.iter().take(8).map(|(k, v)| format!("{k} {v:.0}")).collect::<Vec<_>>().join("; "));
     (sim.cars.len(), st.junctions as usize, dead as u32, speed / n as f32, sim.stats.trips_done as u32, text)
+}
+
+#[test]
+#[ignore = "a survey: how modern towns flow in the morning"]
+fn morning_survey() {
+    use rayon::prelude::*;
+    let towns: Vec<(&str, u64)> = ["north_america", "western_europe", "mediterranean"].into_iter().flat_map(|r| (1..8).map(move |s| (r, s))).collect();
+    let runs: Vec<_> = towns.par_iter().map(|&(region, seed)| (region, seed, town_run_at("modern", region, "town", 2700, seed, 1.0, 600.0, 7.5))).collect();
+    let (mut v, mut d, mut t) = (0.0, 0, 0);
+    for (region, seed, (cars, _, dead, speed, trips, text)) in &runs {
+        println!("{region} {seed}: {cars} cars, dead {dead}, {:.1} km/h, {trips} trips {}", speed * 3.6, text.replace('\n', " | "));
+        v += speed * 3.6;
+        d += dead;
+        t += trips;
+    }
+    println!("SUM {:.2} km/h, {d} dead, {t} trips", v / runs.len() as f32);
 }
 
 /// Small old towns: slow narrow streets, junctions a few metres apart. Whole towns used to come to a stop here within a
@@ -1299,4 +1322,119 @@ fn the_quick_look_ahead_misses_nobody() {
         spared += !inside as u32;
     }
     assert!(found > 100 && spared > 10_000, "found {found}, spared {spared}");
+}
+
+/// Counts who touches whom over some minutes: each pair once, with the first look at it.
+fn touch_survey(sim: &mut TrafficSim, net: &mut RoadNetwork, secs: f32, show: usize) -> std::collections::BTreeMap<&'static str, usize> {
+    let mut seen: std::collections::HashSet<(CarId, u32)> = Default::default();
+    let mut n: std::collections::BTreeMap<&'static str, usize> = Default::default();
+    let mut frames = 0;
+    let steps = (secs / 0.1) as usize;
+    for k in 0..steps {
+        sim.step(net, 0.1);
+        if k % 5 != 0 {
+            continue;
+        }
+        let ts = sim.touching();
+        frames += ts.len();
+        for t in ts {
+            if !seen.insert((t.a, t.b)) {
+                continue;
+            }
+            let c = n.entry(t.kind).or_default();
+            *c += 1;
+            if *c <= show {
+                println!("{:6.1} s {} deep {:.2} at {:.0},{:.0}", sim.t, t.kind, t.depth, t.at.x, t.at.y);
+                for id in [t.a, t.b] {
+                    if let Some(c) = sim.car(id) {
+                        println!("      {} {:?} {} on {:?} s {:.1} lat {:.2}>{:.2} v {:.1} wait {:.0} ({}) {} conn {:?} got {:?}", id, c.body, state_name(&c.state), c.seg, c.s, c.lat, c.lat_target, c.v, c.wait, c.why, c.trace, c.conn, c.committed);
+                    }
+                }
+            }
+        }
+    }
+    println!("{} cars, {:.2} touching at a time, pairs in {secs} s: {n:?}", sim.cars.len(), frames as f32 / (steps as f32 / 5.0));
+    n
+}
+
+/// Cars in a dense town centre keep out of each other: in their lanes, at junctions, and in and out of parking spaces.
+#[test]
+fn cars_do_not_touch() {
+    let mut net = big_grid(3);
+    let mut sim = TrafficSim::new(TrafficConfig { hour: Some(12.5), seed: 8, parking_trips: 0.8, ..Default::default() });
+    spawn::fill(&mut sim, &mut net);
+    let n = touch_survey(&mut sim, &mut net, 400.0, 3);
+    let parked = sim.stats.parked_ok;
+    let moving = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving) && c.v > 1.0).count();
+    println!("{parked} parked, {moving} moving, {} trips", sim.stats.trips_done);
+    assert!(parked > 10 && moving > 40, "{parked} parked, {moving} moving");
+    assert!(n.values().sum::<usize>() <= 3, "{n:?}");
+}
+
+/// A parked car comes out forwards and into its lane; one that finds the space behind taken backs into its own.
+#[test]
+fn in_and_out_of_a_tight_space() {
+    let mut net = build(&[road(&[(-400.0, 0.0), (400.0, 0.0)], "street")]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let mut row: Vec<ParkingSpace> = net.spaces_iter().filter(|s| s.lane.is_some_and(|l| l.lane == 0)).cloned().collect();
+    row.sort_by(|a, b| a.lane_s.total_cmp(&b.lane_s));
+    let k = row.iter().position(|s| s.lane_s > 200.0).unwrap();
+    let (behind, mine, ahead) = (row[k - 1].id, row[k].clone(), row[k + 1].id);
+    for sp in [behind, ahead] {
+        let id = spawn::add_parked(&mut sim, &mut net, sp).unwrap();
+        let i = sim.index_of(id).unwrap_or(sim.cars.len() - 1);
+        sim.cars[i].state = CarState::Parked { until: 1e9 };
+    }
+    let s = bays::stop_for(&net, mine.id).unwrap();
+    assert!(s > mine.lane_s + 10.0, "past it");
+    let lane = mine.lane.unwrap();
+    let car = place(&mut sim, &net, (lane, 60.0), 10.0, (lane, s), Personality::Normal);
+    let i = sim.index_of(car).unwrap();
+    sim.cars[i].dest = Dest::Space { space: mine.id, lane, s };
+    sim.cars[i].space = Some(mine.id);
+    net.occupy(mine.id, car as u64 | TRAFFIC_TAG);
+    let mut last: Option<(Vec2, Vec2)> = None;
+    let (mut parked, mut out) = (false, false);
+    for _ in 0..1600 {
+        sim.step(&mut net, 0.1);
+        assert!(sim.touching().is_empty(), "{:?}", sim.touching());
+        let Some(c) = sim.car(car) else { break };
+        if let (Some((p, h)), Some(q)) = (last, c.pos) {
+            assert!(p.distance(q) < 2.0, "jumped {:.1} m, {}", p.distance(q), state_name(&c.state));
+            assert!(h.angle_to(c.heading).abs() < 0.25, "spun by {:.2}, {}", h.angle_to(c.heading), state_name(&c.state));
+        }
+        last = c.pos.map(|p| (p, c.heading));
+        if matches!(c.state, CarState::Parked { .. }) && !parked {
+            parked = true;
+            assert!(c.pos.unwrap().distance(geom::xz(mine.pos)) < 0.3 && c.heading.dot(mine.heading) > 0.99);
+            let i = sim.index_of(car).unwrap();
+            sim.cars[i].state = CarState::Parked { until: 0.0 };
+        } else if parked && c.state == CarState::Leaving {
+            // (its trip is over then, and nobody has a new one for it)
+            out |= c.maneuver.as_ref().is_some_and(|m| m.len - m.s < 1.0);
+        }
+    }
+    assert!(parked && out, "parked {parked}, out again {out}");
+}
+
+/// The road network of a whole city, saved from the engine (AUTBOT_ROADS), driven by itself.
+#[test]
+#[ignore]
+fn touch_survey_of_a_saved_city() {
+    let v: std::collections::BTreeMap<String, RoadNetwork> = serde_json::from_slice(&std::fs::read(std::env::var("AUTBOT_ROADS").unwrap()).unwrap()).unwrap();
+    let mut net = v.into_values().next().unwrap();
+    net.rebuild_all();
+    let lots: Vec<u32> = net.lots.iter().flatten().map(|l| l.id).collect();
+    for id in lots {
+        net.build_lot(id);
+    }
+    for hour in [8.4, 12.6] {
+        let mut sim = TrafficSim::new(TrafficConfig { hour: Some(hour), seed: 5, ..Default::default() });
+        sim.focus = Some(Vec2::new(480.0, 2400.0));
+        spawn::fill(&mut sim, &mut net);
+        println!("--- {hour} at the start: {}", sim.touching().len());
+        touch_survey(&mut sim, &mut net, 300.0, 8);
+        println!("    {} trips, {:.1} km/h, {} clamps", sim.stats.trips_done, sim.stats.mean_speed_ms * 3.6, sim.stats.hard_clamps);
+    }
 }

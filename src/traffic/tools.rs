@@ -160,7 +160,15 @@ fn state(e: &Engine, roads: usize, viol: usize) -> Value {
 fn t_state(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let roads = p.get("roads").and_then(Value::as_u64).unwrap_or(10) as usize;
     let viol = p.get("violations").and_then(Value::as_u64).unwrap_or(20) as usize;
-    Ok(state(e, roads, viol))
+    let mut v = state(e, roads, viol);
+    if p.get("touching").and_then(Value::as_bool).unwrap_or(false) {
+        let list = with_manager(e, |m| {
+            let who = |id: CarId| m.sim.car(id).map(|c| json!({"id": id, "body": c.body.name(), "state": state_name(&c.state), "speed_ms": r2(c.v), "why": c.why, "level": c.level}));
+            m.sim.touching().iter().map(|t| json!({"kind": t.kind, "depth_m": r2(t.depth), "at": [r2(t.at.x), r2(t.at.y)], "car": who(t.a), "other": if matches!(t.kind, "person" | "vehicle") { json!({"entity": t.b}) } else { json!(who(t.b)) }})).collect::<Vec<_>>()
+        });
+        v["touching"] = json!(list.unwrap_or_default());
+    }
+    Ok(v)
 }
 
 fn t_set(e: &mut Engine, p: &Value) -> Result<Value, String> {
@@ -254,7 +262,8 @@ pub fn tools() -> Vec<crate::tools::Tool> {
         Tool::new("traffic_state", "traffic", "How traffic is doing: cars per simulation level (full, rigid, light, abstract), driving, parked, crashed, pulled over, mean speed, trips done, junction entries, lane changes, overtakes, the most congested roads, violations (red lights, speeding, wrong way, collisions) and CPU ms per frame.")
             .param(int("roads", "How many of the most congested roads to list (default 10)."))
             .param(int("violations", "How many recent violations to list (default 20)."))
-            .returns("{running, settings, hour, counts, levels, mean_speed_kmh, trips_done, junction_entries, lane_changes, overtakes, parked_ok, spawned, despawned, deadlocked, max_stuck_s, recovered, violations: {total, by_kind_recent, recent}, congestion: [{road, cars, mean_speed_kmh, limit_kmh, speed_ratio, cars_per_lane_km}], ms}")
+            .param(boolean("touching", "Also list every traffic car whose outline reaches into another car, a person or a vehicle now (default false)."))
+            .returns("{running, settings, hour, counts, levels, mean_speed_kmh, trips_done, junction_entries, lane_changes, overtakes, parked_ok, spawned, despawned, deadlocked, max_stuck_s, recovered, violations: {total, by_kind_recent, recent}, congestion: [{road, cars, mean_speed_kmh, limit_kmh, speed_ratio, cars_per_lane_km}], ms, touching?: [{kind: \"same lane\" | \"neighbouring lanes\" | \"junction\" | \"bay\" | \"person\" | \"vehicle\", depth_m, at, car, other}]}")
             .run(t_state),
         settings(Tool::new("set_traffic", "traffic", "Change the running traffic's settings: density, car limits, personality mix, parking, hour, level radii. Cars come and go over the next seconds to meet a new density."))
             .returns("same as traffic_state")

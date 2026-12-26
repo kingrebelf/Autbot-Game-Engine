@@ -850,6 +850,9 @@ pub struct LevelState {
     pub rigid: Option<RigidBody>,
     pub light: LightState,
     pub path: Option<VehPath>,
+    /// led by hand at the light level: where its middle is to be (site frame), its heading and its speed (negative:
+    /// backwards). For ways no path tells of, such as backing into a parking space
+    pub led: Option<(DVec3, f64, f64)>,
     /// arc length along the path
     pub progress: f64,
     /// cruising speed wanted on the path (m/s)
@@ -887,6 +890,7 @@ impl LevelState {
             autopilot: true,
             cost_ms: 0.0,
             clearance: 0.0,
+            led: None,
             interact_only: false,
             rig: None,
             rig_key: super::rig::start(def),
@@ -1085,6 +1089,25 @@ pub fn resync(sim: &mut Sim, st: &mut LevelState, def: &VehicleDef, ground: &dyn
 }
 
 fn step_light(sim: &mut Sim, st: &mut LevelState, me: u32, dt: f64, nbs: &[Neighbour], ground: &dyn Fn(f64, f64) -> f64) {
+    if let Some((to, yaw, speed)) = st.led {
+        let l = &mut st.light;
+        let k = 1.0 - (-dt * 12.0).exp();
+        let d = to - l.pos;
+        l.pos += DVec3::new(d.x, 0.0, d.z) * k;
+        let turn = (yaw - l.yaw + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
+        l.yaw += turn * k;
+        l.yaw_rate = turn * k / dt.max(1e-4);
+        l.speed = speed;
+        l.rolled += speed * dt;
+        let wheels = if speed.abs() > 0.1 { (l.yaw_rate * st.shape.wheelbase / speed).atan().clamp(-0.6, 0.6) } else { l.steer };
+        l.steer += (wheels - l.steer).clamp(-3.0 * dt, 3.0 * dt);
+        l.stood = false;
+        l.y_off *= (-dt * 3.0).exp();
+        let (r, gh) = light_frame(l.pos, l.yaw, &st.shape, ground);
+        l.pos.y = gh + st.shape.com_height + l.y_off;
+        write_light(sim, st, r);
+        return;
+    }
     let hl = st.shape.half_len();
     let hw = st.shape.half_width();
     let l = &mut st.light;

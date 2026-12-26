@@ -985,6 +985,14 @@ pub fn movers(e: &mut Engine) -> Vec<(P2, P2, f32)> {
     e.nav.movers.clone()
 }
 
+/// The same without the cars: those who need their outlines have `traffic::world::cars_about`.
+pub fn movers_on_foot(e: &mut Engine) -> Vec<(P2, P2, f32)> {
+    movers(e).into_iter().filter(|m| m.2 != CAR_R).collect()
+}
+
+/// How far from the middle of a car people keep who know nothing of its shape, m.
+const CAR_R: f32 = 2.2;
+
 fn moving_obstacles(e: &mut Engine, agents: &BTreeMap<u32, Agent>) -> Vec<(P2, P2, f32)> {
     let mut out = vec![];
     let me = player_xyz(e);
@@ -1009,7 +1017,7 @@ fn moving_obstacles(e: &mut Engine, agents: &BTreeMap<u32, Agent>) -> Vec<(P2, P
         }
         let c = veh.sim.com;
         let w = veh.sim.com_v;
-        out.push(([c.x as f32, c.z as f32], [w.x as f32, w.z as f32], 2.2));
+        out.push(([c.x as f32, c.z as f32], [w.x as f32, w.z as f32], CAR_R));
     }
     let c = e.scripts.ctx.borrow();
     for x in c.entities.iter().filter(|x| x.dynamic && !agents.contains_key(&x.id)) {
