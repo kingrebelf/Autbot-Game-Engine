@@ -1877,8 +1877,9 @@ fn crop(uv_in: vec2f, fw: f32, layer: u32, info: vec3f) -> Mt {
     // the headland round the edge: trampled grass and bare soil where the machines turn
     if (layer != 5u) {
         let hn = vn(uv * 0.45, 268u) * 0.5 + 0.5;
-        let hl = smoothstep(0.5, 0.95, info.r + (hn - 0.5) * 0.35);
-        let head = mix(vec3f(0.065, 0.085, 0.03), vec3f(0.11, 0.085, 0.055), smoothstep(0.35, 0.75, hn));
+        let hl = smoothstep(0.22, 0.80, info.r + (hn - 0.5) * 0.55);
+        // (grown over from the margin, grass.wgsl; the bare places are few)
+        let head = mix(vec3f(0.072, 0.094, 0.032), vec3f(0.095, 0.082, 0.050), smoothstep(0.62, 0.95, hn));
         o.alb = mix(o.alb, head, hl);
         o.h *= 1.0 - hl;
     }

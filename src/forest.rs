@@ -1086,7 +1086,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 let table: [(u32, f32, f32, f32, f32); 10] = [
                     // (biomes: each lists its litter; cushions of moss and lichen cover open tundra and
                     // bog, stones lie thick on desert pavement, scree and shingle, nothing green in the dry)
-                    (ARCH_LEAFLITTER, fl * broad * 0.62 * cw("leaflitter").min(1.6), 0.8, 1.3, -0.1),
+                    // (the wind sweeps leaves into drifts a few strides across; between them they lie thinner)
+                    (ARCH_LEAFLITTER, fl * broad * (0.50 + 0.46 * procgen::smoothstep(0.38, 0.62, f2(20, 7, 2, 0xe5))) * cw("leaflitter").min(1.6), 0.8, 1.3, -0.1),
                     (ARCH_CONES, fl * conif * 0.16 * cw("cones"), 0.8, 1.2, 0.0),
                     (ARCH_TWIGS, fl * 0.05 * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 }, 0.3, 0.6, 0.1),
                     (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * (damp * 0.03 + conif * 0.02) + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) }, 0.7, 1.6, 0.05),

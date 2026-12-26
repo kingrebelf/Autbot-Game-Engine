@@ -1974,6 +1974,14 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
     }
 }
 
+/// Where a crown's boughs are thick with leaves (towards 1) and where they part (towards -1): lumps a metre or two across.
+fn bough_field(p: Vec3, seed: f32) -> f32 {
+    let q = p + Vec3::new(seed * 1.7, seed * 0.9, seed * 2.3) % 50.0;
+    let a = (q.x * 2.3 + 1.1 * (q.z * 1.3).sin()).sin() * (q.z * 2.1 + 0.9 * (q.y * 1.5).sin()).cos();
+    let b = (q.y * 2.9 + 1.3 * (q.x * 1.1).sin()).sin();
+    (0.62 * a + 0.55 * b).clamp(-1.0, 1.0)
+}
+
 fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
     let mut mesh = Mesh::default();
     let occ = Occ::build(&sk.cards);
@@ -2029,6 +2037,8 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         };
         // young wood is paler and smoother than the trunk
         let tint = if sp.leaf == LEAF_FERN { 0.5 } else if sp.bark == SURF_BAMBOO { 1.0 } else { [1.0, 1.0, 1.05, 1.2][lvl] };
+        // (a bough seen through a gap in its crown stands in the leaves' shade, not bright against them)
+        let tint = if lvl >= 1 && !small && single_leaf_of(sp.leaf).is_some() { tint * (0.55 + 0.45 * occ.ao(b.pts[b.pts.len() / 2].0, center)) } else { tint };
         let mossy = sp.moss * if sp.bark == SURF_BAMBOO || sp.bark == SURF_CACTUS { 0.0 } else if sp.bark == SURF_PALM { 0.4 } else { 1.0 };
         let st = TubeStyle { plank: if lvl == 0 { sp.plank } else { 0.0 }, layer: sp.bark, tile: sp.bark_tile, lod: d.lod, moss: mossy * if lvl == 0 { 1.0 } else { 0.45 }, flare: b.flare, flare_seed: sp.seed as f32 * 0.37, flute: if sp.bark == SURF_BEECH { 1.0 } else if sp.bark == SURF_BIRCH { 0.5 } else { 0.0 }, base_r: sp.trunk_radius, tint, collar: b.collar, ..TS };
         if lvl == 0 && b.flare > 0.0 && d.lod == 0 && b.pts.len() > 4 {
@@ -2167,7 +2177,13 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         let face = c.side.cross(c.along).normalize_or_zero();
         let out = (mid - center).normalize_or_zero();
         let nrm = (out + face * 0.45 + Vec3::Y * 0.35).normalize_or_zero();
-        let ao = airy(occ.ao(mid, center) * ground_shade(mid));
+        // A crown is boughs with dark hollows between them, not an even coat of leaves: where two boughs part, leaves are
+        // few and stand in the shade of both.
+        let hollow = if broad && sp.form != Form::Sapling { smooth01((bough_field(c.base, sp.seed as f32) + 0.65) / 0.85) } else { 1.0 };
+        if hollow < 0.12 {
+            continue;
+        }
+        let ao = airy(occ.ao(mid, center) * ground_shade(mid)) * (0.36 + 0.64 * hollow);
         let single = single_leaf_of(sp.leaf).filter(|_| d.lod == 0);
         match single {
             // trees: only the boughs that hang down to where one can stand under them
