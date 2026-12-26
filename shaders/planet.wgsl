@@ -2475,7 +2475,12 @@ fn crop_run(b: u32, p: WPos, run: vec2u, o0: CropAt) -> CropAt {
 // (The largest answer of any edit counts, whatever their order: the runs are read one after the other, the widest edits
 // first, as those most often settle it. Merging the runs read four of their heads for every edit, and a pixel of a city
 // has dozens.)
-fn drained(b: u32, p: WPos) -> vec2f {
+// The edits are kept at the datum's radius, and so are their cells: a place on the ground (a pixel's) is brought down to
+// it first. Measured from 98 m up, no edit narrower than that reached it.
+fn drained(b: u32, at: WPos) -> vec2f {
+    let c = vec3f(at.i) + at.f;
+    let far = length(c);
+    let p = wpos_add(at, c * ((PL.bodies[b].center.w - far) / far));
     let it = edit_iter(b, p);
     var w = drained_run(b, p, it.r3, vec2f(0.0));
     w = drained_run(b, p, it.r2, w);
