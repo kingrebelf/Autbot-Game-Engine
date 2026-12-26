@@ -2992,6 +2992,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - From afar such a roof no longer turns blank white when the sun stands just right: its fields shimmer unequally, and
   the pattern stays readable.
 
+### Flat roofs, concrete and corner shops
+- Offices with a set-back top floor have a roof of felt or membrane, no longer a bare white slab. All felt roofs show
+  rolls of different age, patches and dried puddles from the air, and modern ones carry ducts, rooflights and a walkway.
+- Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
+- The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
+
 ### Metal roofs on stone towers
 - The gables, vaults and pyramids on top of stone towers are weathered metal trays with battens, no longer one smooth
   sheet that turns blank white in the sun when seen from afar.
