@@ -2304,7 +2304,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // no two square metres of a wood's floor alike: dry pale leaves here, wet black ones there, trodden or mossy between
     var drift = 0.0;
-    if (forest > 0.0 && near_w > 0.0) { drift = fbm3(wp, 5, 5u, 3u, 37u) * 1.4 + 0.6 * (var2 - 0.5); }
+    let drift_w = 1.0 - smoothstep(35.0, 60.0, dist);
+    if (forest > 0.04 && drift_w > 0.0) { drift = drift_w * (1.6 * tnoise3(wp, 5, 5u, 37u).x + 0.8 * tnoise3(wp, 5, 4u, 38u).x + 0.6 * (var2 - 0.5)); }
     if (forest > 0.0) {
         var fl: GroundTex;
         if (conif < 0.98) { fl = ground_layer(G_LITTER, uvf, dxf, dyf, near_w, FAR_SOFT); }
@@ -2323,9 +2324,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let lie = mix(0.42, 1.0, smoothstep(0.18, 0.62, fl.a.a + 0.35 * (deep - 0.5)));
             var fine = brown * mix(0.81, 1.19, deep);
             fine = mix(fine, vec3f(fl_l) * vec3f(0.62, 0.72, 0.30), 0.45 * (1.0 - conif) * smoothstep(0.55, 0.85, patch_n + 0.35 * (moist - 0.5)));
-            fine *= mix(vec3f(0.46, 0.47, 0.50), vec3f(1.12, 1.04, 0.92), smoothstep(-0.42, 0.42, drift));
-            // (where the woodland grass stands, grass.wgsl's own field, seedlings and moss make a thin green mat under it)
-            let mat_w = smoothstep(0.36, 0.66, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5) * smoothstep(-0.25, 0.35, 0.5 * drift + 0.9 * (fl.a.a - 0.4)) * (1.0 - conif);
+            fine *= mix(vec3f(0.60, 0.58, 0.56), vec3f(1.12, 1.04, 0.92), smoothstep(-0.42, 0.42, drift));
+            // (seedlings and moss make a thin green mat under the woodland grass, in patches a few metres across)
+            let mat_w = smoothstep(0.36, 0.66, tnoise3(wp, 3, 4u, 6u).x * 0.75 + 0.5) * smoothstep(-0.25, 0.35, 0.5 * drift + 0.9 * (fl.a.a - 0.4)) * (1.0 - conif);
             fine = mix(fine, vec3f(fl_l) * vec3f(0.66, 0.78, 0.30), mix(0.14, 0.58, smoothstep(3.0, 14.0, dist)) * mat_w);
             brown = mix(brown, fine * lie, near_w);
         }

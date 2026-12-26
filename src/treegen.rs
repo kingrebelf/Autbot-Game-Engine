@@ -2037,6 +2037,8 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         };
         // young wood is paler and smoother than the trunk
         let tint = if sp.leaf == LEAF_FERN { 0.5 } else if sp.bark == SURF_BAMBOO { 1.0 } else { [1.0, 1.0, 1.05, 1.2][lvl] };
+        // (a bough seen through a gap in its crown stands in the leaves' shade, not bright against them)
+        let tint = if lvl >= 1 && !small && single_leaf_of(sp.leaf).is_some() { tint * (0.55 + 0.45 * occ.ao(b.pts[b.pts.len() / 2].0, center)) } else { tint };
         let mossy = sp.moss * if sp.bark == SURF_BAMBOO || sp.bark == SURF_CACTUS { 0.0 } else if sp.bark == SURF_PALM { 0.4 } else { 1.0 };
         let st = TubeStyle { plank: if lvl == 0 { sp.plank } else { 0.0 }, layer: sp.bark, tile: sp.bark_tile, lod: d.lod, moss: mossy * if lvl == 0 { 1.0 } else { 0.45 }, flare: b.flare, flare_seed: sp.seed as f32 * 0.37, flute: if sp.bark == SURF_BEECH { 1.0 } else if sp.bark == SURF_BIRCH { 0.5 } else { 0.0 }, base_r: sp.trunk_radius, tint, collar: b.collar, ..TS };
         if lvl == 0 && b.flare > 0.0 && d.lod == 0 && b.pts.len() > 4 {
@@ -2177,11 +2179,11 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         let nrm = (out + face * 0.45 + Vec3::Y * 0.35).normalize_or_zero();
         // A crown is boughs with dark hollows between them, not an even coat of leaves: where two boughs part, leaves are
         // few and stand in the shade of both.
-        let hollow = if broad && sp.form != Form::Sapling { smooth01((bough_field(c.base, sp.seed as f32) + 0.80) / 0.85) } else { 1.0 };
-        if hollow < 0.10 {
+        let hollow = if broad && sp.form != Form::Sapling { smooth01((bough_field(c.base, sp.seed as f32) + 0.65) / 0.85) } else { 1.0 };
+        if hollow < 0.12 {
             continue;
         }
-        let ao = airy(occ.ao(mid, center) * ground_shade(mid)) * (0.42 + 0.58 * hollow);
+        let ao = airy(occ.ao(mid, center) * ground_shade(mid)) * (0.36 + 0.64 * hollow);
         let single = single_leaf_of(sp.leaf).filter(|_| d.lod == 0);
         match single {
             // trees: only the boughs that hang down to where one can stand under them
