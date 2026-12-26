@@ -74,8 +74,9 @@ impl Line {
     }
 }
 
-/// The lines on a body as maps draw them: every fourth point will do.
-pub fn map_lines(body: &str) -> Vec<Vec<[f32; 2]>> {
+/// The lines on the player's body as maps draw them: every fourth point will do.
+pub fn map_lines(e: &Engine) -> Vec<Vec<[f32; 2]>> {
+    let body = body_name(e);
     with(|s| s.lines.iter().filter(|l| l.rail.body == body).map(|l| l.path.pts.iter().enumerate().filter(|(i, _)| i % 4 == 0 || i + 1 == l.path.pts.len()).map(|(_, p)| [p.x, p.z]).collect()).collect())
 }
 

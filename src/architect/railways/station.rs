@@ -36,7 +36,8 @@ pub fn plan(land: &dyn Ground, rs: &RuleSet, opt: &SiteOptions, h: &Halt, side: 
     // the tracks' bed, and the yard level with the platform behind it
     y.plan.pads.push(super::bed(h));
     let yard = h.y + TOP - 0.16;
-    y.pad([-64.0, 64.0], [EDGE + 2.6, 56.0], [yard, yard], 12.0, true);
+    // (it falls away before the ramps at the platforms' ends do, or the ground comes through them)
+    y.pad([-58.0, 58.0], [EDGE + 2.6, 56.0], [yard, yard], 10.0, true);
     // (the yard does not slope down over the tracks: the step is under the platform, well inside its back wall, as the
     // ground's mesh cannot follow it sharply)
     let back = BED;
