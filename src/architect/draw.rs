@@ -844,6 +844,8 @@ pub fn pad_edits(plan: &SettlementPlan, body: &str) -> Vec<StampDef> {
         let depth = (b.ground_max - level).abs().max((level - b.ground_min).abs());
         edits.extend(footprint_edits(&b.obb, level, 0.0, (1.5 + 1.6 * depth).clamp(2.0, 7.0), body));
     }
+    // (the discs reach under the walls next door: that ground is put back)
+    edits.extend(super::terraces::pads(plan).iter().map(|p| p.stamp(body)));
     edits
 }
 
@@ -1177,11 +1179,22 @@ pub(super) fn paving_level(ground: &dyn Fn(f32, f32) -> f32, q: Vec2, reach: f32
     round.iter().map(|d| q + *d * reach).fold(ground(q.x, q.y), |g, r| g.max(ground(r.x, r.y))) + 0.08
 }
 
+/// The ground of a paved place alone: beyond its edges the ground at the edge goes on, so that its paving is not lifted
+/// to the next lot where that lies higher (terraces.rs).
+fn own_ground<'a>(ground: &'a (dyn Fn(f32, f32) -> f32 + Sync), c: Vec2, [ax, az]: [Vec2; 2], size: Vec2) -> impl Fn(f32, f32) -> f32 + Sync + 'a {
+    move |x, z| {
+        let o = Vec2::new(x, z) - c;
+        let q = c + ax * o.dot(ax).clamp(-size.x * 0.5, size.x * 0.5) + az * o.dot(az).clamp(-size.y * 0.5, size.y * 0.5);
+        ground(q.x, q.y)
+    }
+}
+
 /// The points of a sheet that `draw_patch_ex` lays, without its rim.
 pub(super) fn sheet_rows(ground: &(dyn Fn(f32, f32) -> f32 + Sync), c: Vec2, size: Vec2, angle_deg: f32, reach: f32, cell: f32) -> Vec<Vec<Vec3>> {
     use rayon::prelude::*;
     let a = angle_deg.to_radians();
     let (ax, az) = (Vec2::new(a.cos(), -a.sin()), Vec2::new(a.sin(), a.cos()));
+    let ground = &own_ground(ground, c, [ax, az], size);
     let [nx, nz] = [size.x, size.y].map(|s| (s / cell).ceil().max(1.0) as usize);
     let at = |i: usize, j: usize| {
         let q = c + ax * (size.x * (i as f32 / nx as f32 - 0.5)) + az * (size.y * (j as f32 / nz as f32 - 0.5));
@@ -1211,6 +1224,7 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
     zs.extend((0..=nz).map(|j| -size.y * 0.5 + size.y * j as f32 / nz as f32));
     zs.push(size.y * 0.5 + skirt);
     let ground = pt.e.ground_fn();
+    let own = own_ground(&*ground, c, [ax, az], size);
     use rayon::prelude::*;
     let rows: Vec<Vec<[f32; 3]>> = zs.par_iter().enumerate().map(|(j, &lz)| {
         offs.iter().enumerate().map(|(i, &lx)| {
@@ -1218,10 +1232,11 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
             // a round patch (turning circle): grid points outside the circle go under the grass
             let out_of_round = round && (lx * lx + lz * lz).sqrt() > size.x.min(size.y) * 0.5;
             let rim = j == 0 || j + 1 == zs.len() || i == 0 || i + 1 == offs.len() || out_of_round;
-            let y = if rim { ground(q.x, q.y) - 0.3 } else { paving_level(&*ground, q, reach) };
+            let y = if rim { ground(q.x, q.y) - 0.3 } else { paving_level(&own, q, reach) };
             to_local(Vec3::new(q.x, y, q.y)).to_array()
         }).collect()
     }).collect();
+    drop(own);
     drop(ground);
     let dist = zs.iter().map(|lz| lz + size.y * 0.5).collect();
     // a patch is a "road" with no verges or markings: width covers every column

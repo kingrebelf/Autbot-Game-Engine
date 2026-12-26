@@ -825,6 +825,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
 ### Shops with a trade, a name and rooms to match
+- Towns on a slope are built in terraces: the ground of each building is level up to its walls and lots, and a retaining
+  wall with a railing stands where two lots of a dense street differ in height. The ground of one building used to run up
+  or down under the walls of the next.
 - Every shop has a trade that fits its time and street (39 of them) and is furnished for it with some 50 new modelled
   pieces: bread ovens, meat cases, looms of cloth, barber's chairs, dartboards. `plan_building {trade}` picks one.
 - Shops, inns, pubs, banks, offices and factories have names, on signs in the lettering of their time: Roman capitals
