@@ -499,7 +499,8 @@ fn room_burn(n_win: u32, round: f32) -> f32 {
 
 // Spots on a rail (a room with `round` below 0), each turned to one of its sides: the arcs of light they draw on the
 // walls. `d`: from the point to the rail's middle, `s` its half sizes. The heads are those of fittings.rs `track_spots`.
-fn room_spots(d: vec3f, s: vec2f, ln: vec3f) -> f32 {
+// `seed`: any number of the rail's own, from which each head gets its tilt, its beam and its strength.
+fn room_spots(d: vec3f, s: vec2f, ln: vec3f, seed: f32) -> f32 {
     let along_x = s.x > s.y;
     // (along the rail, down, and out to the side it looks to: the point from the rail)
     let q = select(vec3f(d.z, d.y, -d.x), vec3f(-d.x, d.y, -d.z), along_x);
@@ -512,8 +513,11 @@ fn room_spots(d: vec3f, s: vec2f, ln: vec3f) -> f32 {
         let r2 = max(dot(e, e), 0.02);
         let ir = inverseSqrt(r2);
         // (52 degrees out from straight down, a beam some 15 degrees wide to each side with a soft edge)
-        let c = dot(e, vec3f(0.0, 0.616, 0.788)) * ir;
-        sum += exp((c - 1.0) * 34.0) / (r2 + 0.10);
+        // (nobody aims them alike: up to 8 degrees up or down and to the side, some lamps newer than others)
+        let own = fract(sin((seed + f32(k) * 1.7 + side * 0.6) * vec4f(12.99, 78.23, 37.72, 53.11)) * 4375.5) - 0.5;
+        let aim = normalize(vec3f(own.x * 0.34, 0.616 + own.y * 0.26, 0.788 - own.y * 0.20));
+        let c = dot(e, aim) * ir;
+        sum += (1.0 + own.z * 0.7) * exp((c - 1.0) * (34.0 + 26.0 * own.w)) / (r2 + 0.10);
     }
     return sum * max(dot(ln, d) * inverseSqrt(max(dot(d, d), 1e-4)), 0.0);
 }
@@ -539,7 +543,7 @@ fn room_lamp(a: vec4f, l: vec3f, ln: vec3f, around: f32, top: f32) -> vec2f {
         return vec2f(0.0, facing * out / (PI * r2 + 0.16));
     }
     if (around < 0.0 && min(s.x, s.y) < 0.25 && max(s.x, s.y) > 0.5) {
-        let spots = room_spots(vec3f(a.x - l.x, d.y, a.y - l.z), s, ln);
+        let spots = room_spots(vec3f(a.x - l.x, d.y, a.y - l.z), s, ln, a.x + a.y * 1.3);
         return vec2f(facing * 0.35 * down / (PI * r2 + 0.2) + fract(a.w) * 1.25 * spots, 0.0);
     }
     // a small lamp let into the ceiling throws a cone: pools on the floor, arcs of light on a wall close by
@@ -619,7 +623,10 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     let bounced = (rm_sky * 0.6 + rm_ground * 0.2) * near.x + sun * near.y;
     // corners see less of the room, and what stands on the floor shades it
     let g = h - abs(l);
-    let c3 = 1.0 - 0.30 * exp(-g / 0.22) * (1.0 - abs(ln));
+    // (a narrow shade right in the angle and a wide one round it; by the light of a hearth, which comes from one side and
+    // low down, corners are darker yet)
+    let deep = select(0.17, 0.34, r1.shadow.w > 0.0);
+    let c3 = 1.0 - (0.30 * exp(-g / 0.22) + deep * exp(-g / 0.75)) * (1.0 - abs(ln));
     var open = c3.x * c3.y * c3.z;
     if (ln.y > 0.6 && l.y < 0.07 - h.y) {
         let n_box = min(u32(r0.dir_inner.w), 32u);
@@ -721,7 +728,7 @@ fn room_mirror(p: vec3f, r: vec3f, rough: f32, up: vec3f) -> vec3f {
             switch k & 3u { case 1u: { a = s.color; } case 2u: { a = s.dir_inner; } case 3u: { a = s.shadow; } default: {} }
             let b = room_pack(a.z);
             if (min(b.x, b.y) < 0.25 && max(b.x, b.y) > 0.5) {
-                arcs += fract(a.w) * room_spots(vec3f(a.x - q.x, floor(a.w) / 64.0 - q.y, a.y - q.z), b, ln);
+                arcs += fract(a.w) * room_spots(vec3f(a.x - q.x, floor(a.w) / 64.0 - q.y, a.y - q.z), b, ln, a.x + a.y * 1.3);
             }
         }
         paint += r0.shadow.rgb * flux * (1.25 * arcs);
