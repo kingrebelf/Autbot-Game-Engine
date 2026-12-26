@@ -2489,6 +2489,17 @@ fn lawn_mat(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
     return o;
 }
 
+// The hollows of a road with lanes: wheels press them into the asphalt, so they lie along it, long and narrow, in the
+// tracks, and the crown in the middle stays clear. (Round dips alone gave puddles joined like cells.) The last noise
+// leaves the water's edge wide in one place and thin in the next. `wear`: road_wear.
+fn road_low(dip: f32, uv: vec2f, wear: vec3f, half: f32, wq: vec2f) -> f32 {
+    if (half < 0.8) { return dip * 0.8; }
+    let long = vn(vec2f(uv.x * 0.13, uv.y * 0.75), 267u) * 0.5 + 0.5;
+    let ragged = vn(vec2f(uv.x * 1.1, uv.y * 2.9), 268u) * 0.045 + vn(wq * 8.3, 269u) * 0.02;
+    let crown = 1.0 - smoothstep(0.0, 0.45, abs(uv.y) / half);
+    return dip * 0.45 + long * 0.24 + wear.x * 0.16 + ragged - crown * 0.05;
+}
+
 // How low a spot of a town surface lies, 0 a crest .. 1 the deepest hollow (puddle_cover fills them in that order):
 // broad dips a few metres across that no road is laid without, then each surface's own: the gutters along the kerbs
 // and the wheel ruts of a road, the joints between setts and slabs, the ruts of a dirt track. `h`: the material's
@@ -2500,13 +2511,13 @@ fn town_lowness(mid: u32, uv: vec2f, h: f32, layer: u32, across: f32, wq: vec2f)
         case 43u: {
             let half = f32(layer >> 4u) * 0.125;
             let wear = road_wear(uv.y, half, f32(layer & 15u), across, lane_width(half, f32(layer & 15u)));
-            return dip * 0.8 + wear.y * 0.3 + wear.x * 0.09 - h * 20.0;
+            return road_low(dip, uv, wear, half, wq) + wear.y * 0.3 - h * 20.0;
         }
         case 66u: {
             let lanes = f32(layer & 15u);
             let lw = 2.7 + 0.15 * f32((layer >> 4u) & 7u);
             let wear = road_wear(uv.y, lanes * lw * 0.5, lanes, across, lw);
-            return dip * 0.8 + wear.x * 0.09 - h * 20.0;
+            return road_low(dip, uv, wear, lanes * lw * 0.5, wq) - h * 20.0;
         }
         case 44u: { return dip * 0.72 + (1.0 - clamp(h / 0.02, 0.0, 1.0)) * 0.3; }
         case 46u: { return dip * 0.8 + (1.0 - clamp(h / 0.004, 0.0, 1.0)) * 0.22; }
@@ -2850,7 +2861,14 @@ fn shelf_goods(x: f32, y: f32, key: f32, fw: f32, stock: i32) -> vec3f {
     // bottles draw in towards the neck
     var wide = 0.93;
     if (kind > 0.62) { wide = 0.80 * mix(1.0, 0.36, smoothstep(0.58, 0.74, v / high)); }
-    if (v < high && u < wide && h1(one, 274u) > 0.07) {
+    // (a shop in the middle of its day: a hole where the last ones went, some pushed back, a box turned or taken for a
+    // taller one)
+    let hole = h1(vec2f(floor(x / (per * 3.0)), one.y), 291u) < 0.13;
+    let own = h1(one, 292u);
+    let turned = kind <= 0.62 && own > 0.86;
+    if (turned) { wide = 0.62; }
+    let deep = select(1.0, 0.62, fract(own * 7.0) < 0.22);
+    if (v < high * (1.0 - 0.12 * fract(own * 13.0) * step(0.55, kind)) && u < wide && !hole && h1(one, 274u) > 0.07) {
         c = goods_colour(select(kin, one, h1(kin, 275u) > 0.82));
         let l = v / high;
         if (kind > 0.62) {
@@ -2862,7 +2880,10 @@ fn shelf_goods(x: f32, y: f32, key: f32, fw: f32, stock: i32) -> vec3f {
             c = mix(c, mix(band, vec3f(0.62, 0.60, 0.55), 0.5), step(abs(l - mix(0.35, 0.65, r)), 0.17));
             c = mix(c, vec3f(0.06), 0.7 * step(abs(l - mix(0.35, 0.65, r)), 0.045) * step(u, 0.62));
             c *= 1.0 - 0.35 * smoothstep(0.80, 0.93, u);
+            // (its plain side)
+            if (turned) { c = goods_colour(kin) * 0.6; }
         }
+        c *= deep * (0.88 + 0.24 * fract(own * 29.0));
         // what stands under the next board is in its shade
         c *= 1.0 - 0.45 * smoothstep(pitch * 0.5, pitch, v);
     }
@@ -5326,7 +5347,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), calm * mix(0.18, 0.12, mel));
     // lips: more blood through thinner skin; on dark skin browner towards the edge
     let lum = dot(a, vec3f(0.3, 0.6, 0.1));
-    a = mix(a, mix(a, vec3f(lum), 0.45) * mix(vec3f(0.86, 0.66, 0.66), vec3f(0.74, 0.60, 0.60), mel) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
+    a = mix(a, mix(a, vec3f(lum), 0.55) * mix(vec3f(0.85, 0.68, 0.67), vec3f(0.74, 0.60, 0.60), mel) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
     // the shadow of a shaved beard: dark hair seen through the skin looks blue-grey
     let stub = more.x * y.x * (0.75 + 0.5 * mid.w) * near;
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(0.62, 0.66, 0.72), stub * mix(0.42, 0.25, mel));
@@ -5341,12 +5362,15 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     a = mix(a, vec3f(1.16, 0.80, 0.72) * mix(0.27, 0.10, pow(mel, 0.7)), y.z * 0.62 * near);
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * mix(vec3f(1.22, 0.94, 0.84), vec3f(1.28, 0.93, 0.74), mel), fold);
 
+    // (and that shade in the photographs is there twice, for the light here casts its own: it was a brown ring round old eyes)
+    a *= 1.0 + 0.45 * fold;
+
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
     let oil = clamp(z.x * (0.35 + 0.9 * more.y), 0.0, 1.0);
     // (never evenly spread, or a brow in the sun shines like wax)
     let film = clamp(0.5 + 1.1 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.0, 1.0);
     var rough = (*s).rough + 0.08 - 0.13 * oil * film + 0.16 * (mid.w - 0.5) + 0.05 * who.y;
-    rough = mix(rough, 0.36 + 0.14 * (mid.w - 0.5), lips * 0.8);
+    rough = mix(rough, 0.45 + 0.14 * (mid.w - 0.5), lips * 0.8);
     rough = mix(rough, 0.42, rim);
     var cavity = 1.0;
     let bent = (*s).n;
@@ -5392,7 +5416,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     a *= mix(vec3f(1.0), vec3f(0.34, 0.17, 0.15), shut);
     // (the edges a millimetre wide that look up from the lower lid, under brow and lashes, and from the lower lip, under
     // the upper one)
-    let ledge = smoothstep(0.30, 0.70, ng.y) * near * max(smoothstep(0.5, 0.9, y.z), lips * (1.0 - smoothstep(0.55, 0.85, (*s).ao)));
+    let ledge = smoothstep(0.30, 0.70, ng.y) * near * max(smoothstep(0.5, 0.9, y.z), lips * (1.0 - smoothstep(0.70, 0.95, (*s).ao)));
     a *= mix(vec3f(1.0), vec3f(0.38, 0.27, 0.25), ledge);
     cavity *= (1.0 - 0.85 * shut) * (1.0 - 0.7 * ledge);
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));

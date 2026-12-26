@@ -485,6 +485,8 @@ fn choose(seed: u64, t: f64, s: &Style, a: &Around, d: &Doing, met: Option<f64>)
     }
 }
 
+/// How far outward of what it looks at an eye's pupil points (angle kappa: 3 to 5 degrees in most people).
+const KAPPA: f32 = 3.0 * DEG;
 /// Eyes turn this far in the head; the lids meet the iris beyond it.
 const EYE_YAW: f32 = 33.0 * DEG;
 const EYE_UP: f32 = 18.0 * DEG;
@@ -640,7 +642,10 @@ pub fn act(rig: &Rig, seed: u64, t: f64, a: &Around, d: &Doing, near: f32, life:
             let own = eye_at + dir * dist - (eye_at + head_now * (pose[e].t - (pose[rig.eyes[0]].t + pose[rig.eyes[1]].t) * 0.5));
             dir = own.normalize_or(dir);
         }
-        let h = heading(head_now.inverse() * dir);
+        let mut h = heading(head_now.inverse() * dir);
+        // (one sees with a spot off the middle of the eye's back: the pupils of two eyes that look at one point stand a
+        // few degrees outward of it. Aimed by the pupils' own line, everybody close by looked cross-eyed)
+        h.x += if k == 0 { KAPPA } else { -KAPPA };
         let h = Vec2::new(h.x.clamp(-EYE_YAW, EYE_YAW), h.y.clamp(-EYE_DOWN, EYE_UP));
         pose[e].r = turn(h);
         if k == 0 {
@@ -655,7 +660,7 @@ pub fn act(rig: &Rig, seed: u64, t: f64, a: &Around, d: &Doing, near: f32, life:
     face[WIDE] += 0.55 * up;
     face[BROW_UP] += 0.12 * up * near;
     // (in the sun nearly everybody narrows the eyes, some more than others)
-    face[NARROW] += a.glare * (0.16 + 0.22 * chance(seed, 103, -1)) * near;
+    face[NARROW] += a.glare * (0.06 + 0.15 * chance(seed, 103, -1)) * near;
     face[WIDE] *= 1.0 - 0.8 * a.glare;
     // (and the brows come down with the lids: narrow eyes under raised brows look about to cry)
     face[BROW_DOWN] += 0.10 * a.glare * near;

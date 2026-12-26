@@ -7,8 +7,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Cars on the road
 - A car keeps the headlamps behind it off the road before it. Their light went through the car and lit the wet road
   under its bumper, so that it seemed to float.
-- The dark under a car lies on the road also when the car brakes or sinks on its springs. It slipped under the road at
-  the front, and on a wet street at night the car seemed to float.
+- The dark under a car lies on the road also when the car brakes or sinks on its springs. Its
+  front slipped under the road.
+
+### Puddles in the wheel tracks
+- On a road with lanes the rain stands long and narrow in the wheel tracks and along the kerb, with an uneven wet edge.
+  It stood in round puddles joined like cells, some of them across the middle line.
 
 ### Puddles in the rain and lived-in lawns
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
@@ -2918,6 +2922,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The sloping roof of a wedge-shaped tower is a metal roof with a raised edge, and in it tables of solar panels with
   walkways or a glass roof on beams, no longer one blank sheet that mirrors the whole sun or sky.
 
+### Shops between the columns
+- The shops under an office or tower fill the bays between its columns, and each name hangs where no column and no
+  canopy hides it. Heavy letters stand further apart. Shelves have holes, turned boxes and uneven rows.
+
 ### Real shops behind the shop windows
 - All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
   another little box: clothes on rails behind the figures, aisles and coolers, tables of goods, a counter with a till.
@@ -2987,6 +2995,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Sleeves of another colour are set in along an even line. Denim is streaked, and greyer where it is worn.
 - Hair is darker at its roots and lighter towards its ends, and locks grow from a point instead of a square end.
 - People's faces at rest are level and awake instead of sad. Knitwear is no longer drawn out over the shoulders.
+- Both eyes of a person look at the same spot, lids are a little more open, and the brown ring round old eyes is gone.
+- Mouths are level with the eyes, men's lips are thinner, lips are duller, and foreheads are lower.
+- A T-shirt's sleeve no longer sinks into the arm beside the edge of the skin that shows.
+- The tests keep one instance of the graphics driver loaded instead of loading it for every test and measurement
+  (a possible cause of an access violation at the end of the test run on Windows; the engine itself loads it once).
 
 ## 0.1.0
 

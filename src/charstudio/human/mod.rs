@@ -234,7 +234,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-80";
+pub const GENERATOR_VERSION: &str = "charstudio-81";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -409,7 +409,7 @@ fn generate_here(r: &profile::Resolved) -> Character {
                 .collect();
             skin.refine(|t| t.iter().all(|&i| face[i as usize]));
             if let Some(t) = pieces.iter_mut().find(|x| x.mat == Mat::Teeth) {
-                t.simplify(2_300, 0.0008 * size);
+                t.simplify(1_900, 0.0008 * size);
             }
         }
     }
