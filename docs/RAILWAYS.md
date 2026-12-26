@@ -7,6 +7,9 @@ rivers on bridges. The trains keep a timetable: they draw out, run, brake, stop 
 The code is in `src/architect/railways/`. The line itself is laid by the planner of the highways
 ([HIGHWAYS.md](HIGHWAYS.md)), each station is a site like a port or an airport ([SITES.md](SITES.md)).
 
+![An electric train of 2010 at the platform](images/railways/electric.jpg)
+![A steam train of 1895 in a snowy wood](images/railways/steam.jpg)
+
 ## One call
 
     plan_settlement {name: "ashford", ...}; plan_settlement {name: "millbrook", ...}
@@ -34,6 +37,9 @@ Before technology 5 there are no railways, and towns of older eras get no statio
 - **Roads** are never crossed on the level: the line goes over them, or under a road bridge that leaves room.
 - **Maps and the minimap** show the line as a dark band with pale dashes, and the stations by name.
 - **Highways planned later** take the railway up and lay it again over the new roads, and so do new towns near it.
+
+![Rails and sleepers on broken stone between the platforms](images/railways/track.jpg)
+![Under the platform roof, the train at rest](images/railways/platform.jpg)
 
 ## The timetable
 

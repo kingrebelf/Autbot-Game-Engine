@@ -589,6 +589,11 @@ of a whole planet, and `build_world_area` builds the part round you. Guide: [doc
 | --- | --- |
 | ![A motorway between a wood and a marsh, planned by plan_highways](docs/images/highways/motorway_air.jpg) | ![Cities and main roads planned for a whole planet by plan_world](docs/images/highways/planet_map.jpg) |
 
+`plan_railways {build: true}` joins towns by a railway: trains of the period keep a timetable, stop at the platforms and go on ([docs/RAILWAYS.md](docs/RAILWAYS.md)).
+
+![An electric train of 2010 stands at the platform of a small town](docs/images/railways/electric.jpg)
+![A steam train of 1895 on its way through a snowy wood, smoke trailing over its carriages](docs/images/railways/steam.jpg)
+
 Every vehicle can be tuned live through the agent API (engine curve, gears, suspension on the mod's own beams,
 tyres, brakes, aero, ballast, damage zones, paint), has working lights and indicators, moving gauges, and reports
 its seats, doors and pedals for characters getting in.
