@@ -30,10 +30,14 @@ fn people() -> Vec<(&'static str, &'static Model)> {
     .collect()
 }
 
-/// People as they come, for looking at: `PEOPLE=s11,s12`.
+/// People as they come, for looking at: `PEOPLE=s11,s12` (`c11`: in the cold of 1250, in a cloak).
 fn as_they_come(names: &str) -> Vec<(&'static str, &'static Model)> {
-    let seed = |n: &str| n.strip_prefix('s').and_then(|x| x.parse::<u64>().ok());
-    names.split(',').filter_map(|n| seed(n).map(|s| (&*n.to_string().leak(), model_of(json!({"seed": s, "detail": "crowd"}))))).collect()
+    let one = |n: &str| match (n.get(..1)?, n.get(1..)?.parse::<u64>().ok()?) {
+        ("s", s) => Some(json!({"seed": s, "detail": "crowd"})),
+        ("c", s) => Some(json!({"seed": s, "detail": "crowd", "year": 1250, "cold": true})),
+        _ => None,
+    };
+    names.split(',').filter_map(|n| one(n).map(|v| (&*n.to_string().leak(), model_of(v)))).collect()
 }
 
 /// An ordinary generated adult, and what the locomotion graph is told of the clips (character/animation.rs tests).

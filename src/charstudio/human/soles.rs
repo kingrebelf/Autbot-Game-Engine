@@ -94,7 +94,7 @@ fn one(shoe: &Piece, side: f32, fine: bool, thick: f32, laces: bool, out: &mut B
     if low.len() < 8 {
         return;
     }
-    let n = if fine { 32 } else { 16 };
+    let n = if fine { 26 } else { 16 };
     let edge = even(&outline(low), n);
     // --- the sole: a band from under the shoe up its side, thicker under the heel, lifting at the toe
     let rows: &[(f32, f32, f32)] = if fine { &[(-0.012, 0.0, -0.006), (0.010, 0.0, 0.006), (0.013, 0.9, -0.004), (-0.012, 1.0, 0.0)] } else { &[(0.006, 0.0, -0.004), (0.012, 0.9, 0.0), (-0.012, 1.0, 0.0)] };
@@ -170,12 +170,12 @@ fn one(shoe: &Piece, side: f32, fine: bool, thick: f32, laces: bool, out: &mut B
         for s in [1.0f32, -1.0] {
             let base = out.pos.len() as u32;
             let mut rows = 0;
-            for k in 0..6 {
-                let z = k as f32 / 5.0 * 2.0 - 1.0;
+            for k in 0..5 {
+                let z = k as f32 / 4.0 * 2.0 - 1.0;
                 let q = Vec2::new(at + s * z * 0.022 * long, line + z * half);
                 let Some(y) = height(q) else { continue };
                 // (its ends go into the eyelets; one of the two lies over the other)
-                let up = if k == 0 || k == 5 { 0.0025 } else { 0.010 + if s > 0.0 { 0.005 * (1.0 - z * z) } else { 0.0 } };
+                let up = if k == 0 || k == 4 { 0.0025 } else { 0.010 + if s > 0.0 { 0.005 * (1.0 - z * z) } else { 0.0 } };
                 for (o, more) in [(-0.011, 0.0), (0.0, 0.006), (0.011, 0.0)] {
                     let p = back(q + Vec2::new(o * long, 0.0), y + (up + more) * long);
                     out.push(p, [z * 0.4, o * 10.0], &spot(p), 0.95);

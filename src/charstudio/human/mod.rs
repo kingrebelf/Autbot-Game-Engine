@@ -400,7 +400,7 @@ fn generate_here(r: &profile::Resolved) -> Character {
                 .collect();
             skin.refine(|t| t.iter().all(|&i| face[i as usize]));
             if let Some(t) = pieces.iter_mut().find(|x| x.mat == Mat::Teeth) {
-                t.simplify(2_600, 0.0008 * size);
+                t.simplify(2_300, 0.0008 * size);
             }
         }
     }

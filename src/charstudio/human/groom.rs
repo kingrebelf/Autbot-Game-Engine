@@ -208,7 +208,7 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it. It
     // recedes from the front, and thins out before it goes, over centimetres: a receding hairline is no line. Half of
     // that lies before where it would have ended. The sides stay)
-    let soft = 0.32 + 0.68 * b * (1.0 - sstep(0.50, 0.70, x));
+    let soft = 0.28 + 0.72 * b * (1.0 - sstep(0.50, 0.70, x));
     let past = q.y - front - back * (0.10 + bay(x)) + 0.30 * b;
     // (measured backwards on the crown, where up is no longer away from the hairline)
     let along = (1.30 - 0.75 * b - 0.06 * line[1] - q.z) * 0.9 - 0.9 * sstep(0.2, 0.5, x) * b;
@@ -937,7 +937,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
     let short = matches!(h.style, "buzz" | "fade") || h.faded;
     // (cropped hair stands on an even shade right to its edge: bare skin between the last hairs makes a fringe of them)
     // (thinning out over a centimetre or two)
-    let front: f32 = if parted || h.style == "curly" { 2.0 } else { 1.7 };
+    let front: f32 = if parted || h.style == "curly" { 2.0 } else { 1.35 };
     let grows = |i: usize| scalp(p.base[i], h.me.back, h.me.line);
     // (one number for all of it: whole numbers that differ from corner to corner would run through the atlas)
     // (grey hair is as light at its roots as anywhere)
@@ -1014,7 +1014,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
 fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: usize) {
     let fade = h.style != "buzz";
     let all = roots(h.ward, (n as f32 * if d.n < 0.5 { 0.15 } else { d.n.max(1.9) * (1.0 + 0.3 * h.me.back.clamp(0.0, 1.0)) }) as usize, rng, |q| q.y > 6.5, |q| h.near(scalp(q, h.me.back, h.me.line)));
-    for r in &all {
+    for (i, r) in all.iter().enumerate() {
         let (u, u2) = (rng.f(), rng.f());
         let c = h.comb(r.q, u2, u);
         let bend = Vec3::new(rng.normal(0.22), rng.normal(0.14), rng.normal(0.22));
@@ -1029,7 +1029,11 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         let coil = h.me.coil > 0.5;
         // (where it thins out over some way they are a few hairs each, over the cap's even shade: patches of nap apart
         // from one another are spots)
-        let sparse = r.grow < 0.80 + 0.17 * (h.me.back * 2.0).clamp(0.0, 1.0);
+        // (one by one, and small at first: a line where they all begin is the edge of a piece of felt)
+        let begin = 0.50 + 0.30 * (h.me.back * 2.0).clamp(0.0, 1.0);
+        let dense = sstep(begin, begin + 0.42, r.grow);
+        let sparse = dense < 0.05 + 0.90 * ((i as f32 * 0.618_034).fract());
+        let w = if sparse { w } else { w * (0.45 + 0.55 * dense) };
         let rib = Ribbon {
             line,
             face,
