@@ -2901,6 +2901,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   faintly lit all day. One modern shop in four has coloured letters on a white box with lamps in it. Awnings are
   brighter.
 
+### Slanted tower tops with panes
+- The sloping roof of a wedge-shaped tower is a metal roof with a raised edge, and in it tables of solar panels with
+  walkways or a glass roof on beams, no longer one blank sheet that mirrors the whole sun or sky.
+
 ### Real shops behind the shop windows
 - All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
   another little box: clothes on rails behind the figures, aisles and coolers, tables of goods, a counter with a till.
