@@ -374,6 +374,17 @@ pub fn mesh_has_glass(verts: &[Vertex], idx: &[u32], mats: &[crate::pbr::GpuMate
     (!open).then_some(false)
 }
 
+/// `mesh_has_glass` for the glass pass, and whether the mesh carries shade cards (entity.wgsl `shade_card`), which are
+/// blended over the floor before the glass and are no glass themselves.
+fn glass_and_shade(verts: &[Vertex], idx: &[u32], mats: &[crate::pbr::GpuMaterial]) -> Option<(bool, bool)> {
+    let card = |i: &u32| verts.get(*i as usize).is_some_and(|v| v.flags & 0x0ff0_00ff == 2 << 20 | crate::architect::kit::M_FLAME);
+    if !idx.iter().any(card) {
+        return mesh_has_glass(verts, idx, mats).map(|g| (g, false));
+    }
+    let rest: Vec<u32> = idx.iter().filter(|i| !card(i)).copied().collect();
+    mesh_has_glass(verts, &rest, mats).map(|g| (g, true))
+}
+
 /// The order the plants' lists are drawn in and where each pass's run of draw arguments lies (cull.wgsl `finalize` lays
 /// the arguments out in this order).
 #[derive(Default, Clone, PartialEq, Debug)]
@@ -807,10 +818,11 @@ pub struct Renderer {
     /// streaming priority). Worked out when first drawn; dropped when the mesh's arena range is freed (ranges are
     /// reused, so a stale key would describe another mesh).
     ent_pbr: HashMap<(u32, i32), (Vec<u32>, f32)>,
-    /// Whether each entity mesh (by first index and base vertex) holds see-through glass (`clear_glass_vertex`).
+    /// Whether each entity mesh (by first index and base vertex) holds see-through glass, and shade cards
+    /// (`glass_and_shade`).
     /// Dropped with `ent_pbr` when a range is freed, and cleared when the textured materials change.
     /// None: it names a textured material that is not registered yet.
-    ent_glass: HashMap<(u32, i32), Option<bool>>,
+    ent_glass: HashMap<(u32, i32), Option<(bool, bool)>>,
     /// how many textured materials there were when the open answers of `ent_glass` were worked out
     ent_glass_mats: usize,
     pub ent_meshes: rustc_hash::FxHashMap<String, MeshRange>,
@@ -3889,7 +3901,8 @@ impl Renderer {
         part = crate::perf::Stopwatch::new();
         // See-through glass in view (Settings::glass_refraction): drawn in the glass pass over a copy of the opaque
         // scene. Without any in view there is no pass, and the opaque pass draws nothing as glass either way.
-        let mut glass_seen: Vec<bool> = vec![];
+        // `on_road`: what is blended over the ground before it.
+        let (mut glass_seen, mut on_road): (Vec<bool>, Vec<bool>) = (vec![], vec![]);
         if f.globals.wet[3] > 0.5 && n_ents > 0 {
             // (A registered material never changes and a mesh comes after its own, so an answer holds as long as the
             // mesh does; only a mesh that names a material not known yet is looked at again when more are.)
@@ -3900,24 +3913,27 @@ impl Renderer {
             }
             let mut mats = vec![];
             let (arena, cache) = (&self.ent_arena, &mut self.ent_glass);
-            glass_seen = f.entities[..n_ents]
+            (glass_seen, on_road) = f.entities[..n_ents]
                 .iter()
                 .zip(&ents_seen[0])
                 .map(|(e, &seen)| {
                     let m = e.mesh;
-                    seen && cache.entry((m.first_index, m.base_vertex)).or_insert_with(|| {
+                    if !seen {
+                        return (false, false);
+                    }
+                    let known = cache.entry((m.first_index, m.base_vertex)).or_insert_with(|| {
                         if mats.is_empty() {
                             mats = crate::pbr::lib().materials().to_vec();
                         }
                         let (verts, idx) = arena.mesh(m).unwrap_or((&[], &[]));
-                        mesh_has_glass(verts, idx, &mats)
-                    }).unwrap_or(false)
+                        glass_and_shade(verts, idx, &mats)
+                    });
+                    known.unwrap_or((false, false))
                 })
-                .collect();
+                .unzip();
         }
-        let glass_on = glass_seen.iter().any(|b| *b);
-        // (of those, what lies on the road: drawn first, by itself)
-        let mut on_road = vec![false; glass_seen.len()];
+        let glass_on = glass_seen.iter().chain(&on_road).any(|b| *b);
+        // (and what lies on the road, which is drawn with the shade cards)
         if glass_on {
             let lying = crate::vehicle::procedural::ON_ROAD.map(|n| self.ent_meshes.get(n).map(|m| (m.first_index, m.base_vertex)));
             if lying.iter().any(|m| m.is_some()) {

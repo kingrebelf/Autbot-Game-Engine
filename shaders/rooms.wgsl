@@ -237,6 +237,17 @@ fn wall_paint(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32) -> Mt {
     var b = base * (1.0 + 0.008 * flat_ + 0.012 * peel + 0.01 * nap);
     var rough = select(0.86, 0.36, glossy);
     let h = 0.0004 * flat_ + select(0.00005, 0.00007, glossy) * peel + 0.000012 * nap;
+    if (y > 60.0) {
+        // a ceiling (interior.rs lays its v far above any wall's): coats rolled on in lanes that dried unevenly, boards
+        // whose filled joints stand out a hair, a little dust and smoke
+        let lane = vn(uv * vec2f(0.35, 3.3), 371u);
+        let cloud = vn(uv * vec2f(0.42, 0.37), 372u) + 0.5 * vn(uv * 1.3, 373u);
+        let e = abs(fract(uv / vec2f(2.4, 1.2)) - 0.5) * vec2f(2.4, 1.2);
+        let seam = 1.0 - smoothstep(0.03, 0.09, min(1.2 - e.x, 0.6 - e.y));
+        b *= (1.0 + 0.016 * lane + 0.030 * cloud) * mix(vec3f(1.0), vec3f(0.985, 0.975, 0.955), smoothstep(0.0, 0.9, cloud));
+        b *= 1.0 - 0.014 * seam;
+        return mt(b, h + 0.0009 * vn(uv * 1.7, 374u) + 0.0004 * seam, rough);
+    }
     // hands and shoulders polish a wall, shoes and brooms mark its foot
     if (y > -0.05 && y < 2.2) {
         let sm = smudge(uv, 337u, px);
