@@ -81,7 +81,7 @@ every entity:
 ```
 
 Allowed methods: `plan_settlement`, `plan_city`, `plan_site`, `plan_sites`, `plan_building`, `plan_road`,
-`plan_highways`, `plan_world`, `build_world_area`, `road_network_build`, `nav_add`, `spawn_npc`, `edit_terrain`. Other keys
+`plan_highways`, `plan_railways`, `plan_world`, `build_world_area`, `road_network_build`, `nav_add`, `spawn_npc`, `edit_terrain`. Other keys
 in an entry (such as `_what`) are ignored. `load_scene` runs the list before it answers; the game window starts in a
 scene first and runs the list one call per frame, so the world is on screen while its towns go up. A failing call
 is reported as a warning (`build[i] method: ...`) and the rest still run. Saving the world writes the built

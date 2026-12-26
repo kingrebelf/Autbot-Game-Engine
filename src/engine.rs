@@ -1238,7 +1238,9 @@ impl Engine {
         // NPCs walk their routes; the minimap follows the player
         let t = crate::perf::Stopwatch::new();
         self.guarded("site traffic", |e| crate::architect::site_traffic::tick(e, dt));
+        let trains = crate::perf::Stopwatch::new();
         self.guarded("trains", crate::architect::railways::running::tick);
+        self.perf.cpu("sim trains", trains.ms());
         self.guarded("population", |e| crate::population::tick(e, dt));
         self.guarded("npcs and maps", |e| crate::navmap_api::tick(e, dt));
         self.perf.cpu("sim npcs", t.ms());
@@ -3598,7 +3600,7 @@ impl Engine {
     }
 
     /// Tools a scene's `build` list may call when it loads.
-    pub const SCENE_BUILD_TOOLS: [&'static str; 13] = ["plan_settlement", "plan_city", "plan_site", "plan_sites", "plan_building", "plan_road", "plan_highways", "plan_world", "build_world_area", "nav_add", "spawn_npc", "edit_terrain", "road_network_build"];
+    pub const SCENE_BUILD_TOOLS: [&'static str; 14] = ["plan_settlement", "plan_city", "plan_site", "plan_sites", "plan_building", "plan_road", "plan_highways", "plan_railways", "plan_world", "build_world_area", "nav_add", "spawn_npc", "edit_terrain", "road_network_build"];
 
     /// Run up to `n` of the scene's pending `build` calls; returns their errors.
     pub fn run_pending_builds(&mut self, n: usize) -> Vec<String> {
