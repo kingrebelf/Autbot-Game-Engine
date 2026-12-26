@@ -3,6 +3,7 @@
 
 use super::furniture::*;
 use super::geom::Rng;
+use super::greenery::floor_shade;
 use super::kit::*;
 use glam::{Quat, Vec3};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
@@ -820,6 +821,9 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             self.k.quad_uv_cols([v3(x, 0.08, -d), v3(x, 0.08, d - 0.18), v3(x, top - 0.2, d - 0.18), v3(x, top - 0.2, -d)], [[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]], v3(-s, 0.0, 0.0), &brick, sooty);
         }
         self.logs(v3(0.0, 0.1, -d * 0.3), (w - jw) * 0.7);
+        // soot and ash trodden out over the floor in front
+        floor_shade(&mut self.k, v3(0.0, 0.0, d), w * 1.15, 0.75, 0.4);
+        floor_shade(&mut self.k, v3(w * 0.25, 0.0, d + 0.12), w * 0.5, 0.35, 0.35);
         if breast {
             self.k.soft([-w - 0.08, top, -d], [w + 0.08, top + 0.05, d - 0.05], 0.015, &stone);
             // a clock and candlesticks on the shelf
@@ -1001,7 +1005,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         // the pan at the back wall
         let wide = self.w > 1.3;
         let mut r = Rng::new(1);
-        let mut o = F { k: Kb::default(), c: colours(self.e, self.tier, &mut r), r, e: self.e, tier: self.tier, head: 0.0, analog: self.analog, lit: vec![], w: 0.4, h: 0.8, d: 0.7 };
+        let mut o = F { k: Kb::default(), c: colours(self.e, self.tier, &mut r), r, e: self.e, tier: self.tier, head: 0.0, bare: false, analog: self.analog, lit: vec![], w: 0.4, h: 0.8, d: 0.7 };
         o.wc(wide);
         self.k.place(&o.k, v3(if wide { -w + 0.5 } else { 0.0 }, 0.0, -d + 0.36), 0.0);
     }

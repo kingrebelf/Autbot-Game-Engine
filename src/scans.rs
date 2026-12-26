@@ -43,6 +43,9 @@ fn picture(name: &str, n: Option<u32>) -> Option<image::RgbImage> {
 }
 
 /// Decode a scan, at its own size or at `side` pixels. None: there is no such scan.
+///
+/// Not over rayon's threads: a bark is loaded by whichever row of its picture asks first while the other rows wait for
+/// it. A loader that hands out work picks up one of those rows meanwhile, waits for itself, and every thread stands still.
 pub fn load(area: &str, name: &str, side: Option<u32>) -> Option<Scan> {
     let c = picture(&format!("{area}/{name}_c.jpg"), side)?;
     let n = c.width();
@@ -51,9 +54,8 @@ pub fn load(area: &str, name: &str, side: Option<u32>) -> Option<Scan> {
     let mask = picture(&format!("{area}/{name}_m.jpg"), Some(n)).map(|m| m.pixels().map(|p| p.0).collect());
     let (c, s) = (c.as_raw(), s.as_raw());
     let count = (n * n) as usize;
-    let color_height = (0..count).into_par_iter().map(|i| [c[i * 3], c[i * 3 + 1], c[i * 3 + 2], s[i * 3 + 2]]).collect();
+    let color_height = (0..count).map(|i| [c[i * 3], c[i * 3 + 1], c[i * 3 + 2], s[i * 3 + 2]]).collect();
     let normal_rough_ao = (0..count)
-        .into_par_iter()
         .map(|i| {
             let (rough, ao) = r.as_ref().map_or((217, 255), |r| (r.as_raw()[i * 3], r.as_raw()[i * 3 + 1]));
             [s[i * 3], s[i * 3 + 1], rough, ao]

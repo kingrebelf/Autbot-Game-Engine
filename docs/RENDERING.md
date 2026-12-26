@@ -936,7 +936,8 @@ not expose. Not done.
    A scene brighter than ordinary ground can be (snow, white cloud) keeps part of that, so snow is white and not the
    middle grey a light meter would make of it.
    On top of that each part of the picture gets some exposure of its own, from the wide blur of the bloom
-   (`LOCAL_EXPOSURE` in `postfx.wgsl`): land under a bright sky opens up, as it does for the eye.
+   (`LOCAL_EXPOSURE` in `postfx.wgsl`): land under a bright sky opens up, as it does for the eye. By day, a picture that is
+   mostly in shade (`shady`) holds its sunlit parts and the haze low over the horizon back further.
    The white balance follows the sun part of the way, as a camera's does: a low sun paints warm what it reaches and the
    shade beside it stays cooler.
 3. **Tone mapping** (`tonemap`): `agx` (default) is a filmic curve that keeps colours from clipping to pure

@@ -1389,12 +1389,18 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             let long = h1(cell, 194u) > 0.45;
             let lo = vec2f(0.7 + select(16.0, 4.0, long) * h1(cell, 211u), 0.38 + 0.9 * h1(cell, 212u));
             let hi = min(lo + vec2f(select(1.2 + 3.0 * h1(cell, 213u), 9.0 + 12.0 * h1(cell, 213u), long), select(1.1, 0.65, long) + 0.8 * h1(cell, 214u)), size - vec2f(0.6, 0.38));
-            let edge = min(f - lo, hi - f);
-            let pd = min(edge.x, edge.y) + 0.009 * vn(uv * 6.8, 216u) * mid_fade;
+            // (sawn by eye: not quite square to the road; broken out here and there along the cut)
+            let g = f + vec2f(0.07 * (h1(cell, 251u) - 0.5) * (f.y - lo.y), 0.05 * (h1(cell, 252u) - 0.5) * (f.x - lo.x));
+            let edge = min(g - lo, hi - g);
+            let pd = min(edge.x, edge.y) + (0.014 * vn(uv * 5.3, 216u) - 0.07 * smoothstep(0.25, 0.7, vn(uv * 1.9, 253u))) * mid_fade;
             let aa = clamp(fw * 0.5, 0.003, 0.36);
             fresh = repairs * smoothstep(-aa, aa, pd);
-            age = mix(age, age * (0.25 + 0.5 * h1(cell, 215u)), fresh);
-            seam = line_aa(pd, 0.05, fw) * mid_fade * step(0.35, h1(cell, 195u));
+            // raked and rolled by hand: open and pale in one place, fat with tar in another, dusty where it has sunk
+            let lay = fbm_aa(uv * 1.6, 4u, 254u, 1.6, fw);
+            age = mix(age, clamp(age * (0.22 + 0.42 * h1(cell, 215u)) + 0.12 * lay, 0.0, 1.0), fresh);
+            // the tar along the cut wears off in stretches
+            let kept = smoothstep(-0.50, 0.0, vn(uv * 0.8 + cell, 255u));
+            seam = line_aa(pd, 0.05 * (0.55 + 0.6 * kept), fw) * mid_fade * kept * step(0.35, h1(cell, 195u));
         }
     }
 
@@ -1471,17 +1477,21 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             let run = 12.0;
             let ic = floor(x / run);
             let r = hash2(i32(ic), select(0, i32(floor(y / 19.0)), open), 221u);
-            let place = (ic + 0.2 + 0.6 * f32(r & 255u) / 255.0) * run;
-            let come = (old * 1.25 - f32((r >> 8u) & 255u) / 255.0) * 1.6 + 1.5 * vn(vec2f(y * 0.23, ic), 222u);
+            // Each strip the paver laid cracks for itself: the line steps aside where one meets the next, and is missing in
+            // many.
+            let lw = select(lane, 9.0, open);
+            let side = select(0.5 * lane * lanes, 0.0, open);
+            let strip = floor((y + side) / lw);
+            let own = hash2(i32(strip) + 31, i32(ic), 256u);
+            let place = (ic + 0.2 + 0.6 * f32(r & 255u) / 255.0) * run + 2.6 * (f32(own & 255u) / 255.0 - 0.5);
+            let come = (old * 1.25 - f32((r >> 8u) & 255u) / 255.0) * 1.6 + 1.5 * vn(vec2f(y * 0.23, ic), 222u) - 1.5 * step(0.5, f32((own >> 8u) & 255u) / 255.0);
             var c = vec2f(0.0);
             if (come > 0.0 && abs(x - place) < 1.3) {
-                let t = y + ic * 37.0;
+                let t = y + ic * 37.0 + strip * 11.0;
                 // (the crew with the tar kettle did some whole, some in part)
                 let tar = f32((r >> 16u) & 255u) / 255.0 + 0.35 * vn(vec2f(t * 0.21, 7.5), 223u) < 0.5;
                 c = crack_run(x - place - crack_wander(t, 223u, fw), t, min(come, 1.0), tar, 223u, fw);
             }
-            let lw = select(lane, 9.0, open);
-            let side = select(0.5 * lane * lanes, 0.0, open);
             let jl = round((y + side) / lw);
             let jy = y + side - jl * lw;
             let part = floor(x / 41.0);
@@ -2218,7 +2228,10 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
 
 // Layer: 1 a town's pavement of cast squares, 2 aprons and quays, 1 + 4 small blocks, 1 + 8 flags in broken courses, 16
 // more: those of a square, with bands of dark granite, 0 old flagstones.
-fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
+// `px`: a pixel's size along u and v. Seen flat over the ground it is long one way only: a joint that runs with the view shows
+// much further off than one across it.
+fn paving(uv: vec2f, base: vec3f, px: vec2f, layer: u32, wq: vec2f) -> Mt {
+    let fw = max(px.x, px.y);
     let walk = (layer & 1u) == 1u;
     let bay = (layer & 2u) == 2u;
     let block = walk && (layer & 4u) != 0u;
@@ -2264,12 +2277,15 @@ fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
         gap = 0.011;
     }
     let small = min(size.x, size.y);
-    let d = min(min(f.x, size.x - f.x), min(f.y, size.y - f.y)) + select(0.0, 0.004 * vn(uv * 17.0, 243u), !walk && !bay && fw < 0.03);
-    let m = joint(d, gap, fw);
+    let dd = min(f, size - f) + select(0.0, 0.004 * vn(uv * 17.0, 243u), !walk && !bay && fw < 0.03);
+    let d = min(dd.x, dd.y);
+    // (the pairs of blocks are turned: their sides are not u and v)
+    let pj = select(px, vec2f(fw), block);
+    let m = min(joint(dd.x, gap, pj.x), joint(dd.y, gap, pj.y));
     let near = 1.0 - smoothstep(0.002, 0.009, fw);
     let mid = 1.0 - smoothstep(0.03, 0.12, fw);
     // each slab its own pour or quarry bed: tone, a little hue, and its own age; the odd one was laid anew
-    let slab = 1.0 - smoothstep(small * 0.2, small * 0.78, fw);
+    let slab = select((1.0 - smoothstep(size.x * 0.2, size.x * 0.78, px.x)) * (1.0 - smoothstep(size.y * 0.2, size.y * 0.78, px.y)), 1.0 - smoothstep(small * 0.2, small * 0.78, fw), block);
     let r = mix(0.5, h1(cell, 223u), slab);
     let r2 = mix(0.5, h1(cell, 232u), slab);
     let anew = select(0.0, slab, poured && r2 > 0.93);
@@ -2278,7 +2294,7 @@ fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     if (place) {
         // stone from several beds, laid as it came, and a grid of darker bands, one slab wide
         b *= 0.80 + 0.40 * r;
-        let band = max(line_aa((fract(uv.x / 4.8) - 0.0625) * 4.8, 0.6, fw), line_aa((fract(uv.y / 6.0) - 0.0625) * 6.0, 0.75, fw));
+        let band = max(line_aa((fract(uv.x / 4.8) - 0.0625) * 4.8, 0.6, px.x), line_aa((fract(uv.y / 6.0) - 0.0625) * 6.0, 0.75, px.y));
         b *= mix(1.0, 0.56, band);
     }
     // years of rain, soles and dust, read in the world: it runs on over the joints
@@ -4155,6 +4171,8 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             m.alb = base * 0.5;
             m.f0 = clamp(lum(base) * 0.9, 0.05, 0.6);
             m.rough = 0.32;
+            // (dished, between the tyre and the arch: it sees less of the sky than its face would)
+            m.ao = 0.72;
             o.coat = vec2f(0.6, 0.06);
             film = clamp(0.06 + grime * 0.5 + n1 * 0.08, 0.0, 0.7);
         }
@@ -4209,6 +4227,8 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             // up into dashes)
             m.alb = base * mix(mix(0.05, 0.28, smoothstep(0.001, 0.005, fw)), 0.72, smoothstep(0.006, 0.025, fw));
             m.rough = 0.7;
+            // (what a pixel holds beside it is paint, and mirrors: without that a line on a dark car was black)
+            o.coat = vec2f(smoothstep(0.002, 0.012, fw) * 0.8, 0.06);
             film *= 0.5;
         }
         case 21u: { // crazed glass
@@ -4435,8 +4455,8 @@ fn cloth_pattern(kind: u32, q: vec2f, fw: f32) -> f32 {
             return mix(0.3, clamp(on, 0.0, 1.0), k);
         }
         case 17u: {                                                                   // marl: two dyes spun into one yarn
-            let far = smoothstep(0.35, 1.0, fw / 0.006);
-            return clamp(0.32 + (0.50 * vn(q * vec2f(190.0, 620.0), 971u) * (1.0 - far) + 0.13 * vn(q * vec2f(110.0, 260.0), 972u) * (1.0 - smoothstep(0.35, 1.0, fw / 0.016))), 0.0, 1.0);
+            let far = smoothstep(0.35, 1.0, fw / 0.0022);
+            return clamp(0.32 + (0.34 * vn(q * vec2f(260.0, 1300.0), 971u) * (1.0 - far) + 0.05 * vn(q * vec2f(110.0, 420.0), 972u) * (1.0 - smoothstep(0.35, 1.0, fw / 0.016))), 0.0, 1.0);
         }
         case 18u: {                                                                   // blotches of a hand's breadth
             let a = vn(q * vec2f(9.0, 13.0), 973u) + 0.45 * vn(q * 31.0, 974u);
@@ -4521,7 +4541,7 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         let pull = vn(q * vec2f(75.0, 9.0) + floor(row) * 3.3, 977u);
         let near = smoothstep(0.35, 1.0, abs(t + 0.10 * pull));
         let seen = 1.0 - smoothstep(0.2, 0.7, fw / 0.078);
-        quilt = seen * t * abs(t) * (1.15 + 0.5 * pull);
+        quilt = seen * t * abs(t) * (0.45 + 0.2 * pull);
         (*s).albedo *= 1.0 - 0.45 * near * near * near * near * seen;
         (*s).ao *= 1.0 - 0.5 * near * near * seen;
     } else if (pat != 0u) {
@@ -4758,7 +4778,7 @@ fn shade(i: VOut) -> vec4f {
         case 66u: { m = highway(uv, base, i.tint, px, layer, wq); }
         case 44u: { m = cobbles(uv, base, fw, layer, wq); }
         case 45u: { m = dirt(uv, base, fw, layer, wq, i.tint); }
-        case 46u: { m = paving(uv, base, fw, layer, wq); }
+        case 46u: { m = paving(uv, base, px, layer, wq); }
         case 55u: { m = curb(uv, base, fw); }
         case 56u: { m = lawn_mat(uv, base, fw, wq); }
         case 57u: { m = crop(uv, fw, layer, base); }
@@ -4781,6 +4801,10 @@ fn shade(i: VOut) -> vec4f {
             m.f0 = 0.55;
         }
         case M_CAR: {
+            // (at the outline of a rounded panel the normal between its corners can look away from the eye: it mirrored
+            // the bright sky there, a dotted white line along the bottom of a bumper)
+            let to_eye = -normalize(i.rel);
+            n = normalize(n + to_eye * max(0.07 - dot(n, to_eye), 0.0));
             let c = car_surface(uv, base, fw, layer, e, clamp(-dot(n, normalize(i.rel)), 0.0, 1.0), 1.0 - i.ao);
             m = c.m;
             sh_layer = vec4f(c.coat, 0.0, 0.0);
@@ -5199,8 +5223,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let blotch = (big.w - 0.5) * 1.2 + (mid.w - 0.5) * 0.8;
     let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
     // (what haemoglobin takes out: green and blue; and melanin: blue most)
-    let blood = (z.z * (0.12 + 0.24 * who.w) + blotch * (0.06 + 0.05 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
-    let brown = blotch * 0.05 * (0.5 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
+    let blood = (z.z * (0.12 + 0.24 * who.w) + blotch * (0.11 + 0.05 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    let brown = (mid.w - 0.5) * 0.10 * (0.6 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young
     let spots = pbr_extra(flags, 3u, uv * 6.1 + own.yx, dux * 6.1, duy * 6.1).w;
@@ -5209,7 +5233,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // (where there is little blood, over the bone of the brow, the chin and the bridge of the nose, skin is paler and
     // rather yellow; the photographs' own even orange goes with it)
     let calm = clamp(1.0 - z.z * 2.2, 0.0, 1.0) * (1.0 - lips) * near;
-    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), calm * mix(0.30, 0.16, mel));
+    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), calm * mix(0.18, 0.12, mel));
     // lips: more blood through thinner skin; on dark skin browner towards the edge
     let lum = dot(a, vec3f(0.3, 0.6, 0.1));
     a = mix(a, mix(a, vec3f(lum), 0.45) * mix(vec3f(0.86, 0.66, 0.66), vec3f(0.74, 0.60, 0.60), mel) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
@@ -5256,7 +5280,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let old = who.y;
         // (arms, neck and legs: finer and flatter than a face's skin, and dry)
         let limb = 1.0 - clamp(max(z.x * 12.0 - 0.4, max(hand, z.z * 3.0)), 0.0, 1.0);
-        let w1 = (0.14 + 0.75 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);
+        let w1 = (0.30 + 0.85 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);
         let w2 = (0.12 + 0.20 * y.w + 0.10 * worn) * (1.0 - 0.75 * limb) * skin;
         let wl = mix(0.16 + 0.30 * old + 0.55 * hand + 0.35 * y.y, 1.1, lips);
         let d = (p1.xy - 0.5) * 2.0 * w1 + (p2.yx - 0.5) * 2.0 * w2 + (l1.xy - 0.5) * 2.0 * wl;
@@ -5267,7 +5291,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         // pores and furrows are dark holes: no shine from their floors, a little more of the skin's own colour
         let hole = clamp(p1.z * w1 * 0.9 + l1.z * wl * 0.7, 0.0, 1.0) * fade;
         cavity = 1.0 - 0.75 * hole;
-        a *= exp(-hole * vec3f(0.16, 0.30, 0.34));
+        a *= exp(-hole * vec3f(0.30, 0.52, 0.60));
         rough += (0.05 * (p2.w - 0.5) + 0.07 * limb) * fade;
     }
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));

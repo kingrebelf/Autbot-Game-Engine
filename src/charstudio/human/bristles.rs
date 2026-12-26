@@ -213,7 +213,7 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
     let (thick, arch, start) = (if man { 0.034 + 0.016 * g.f() } else { 0.025 + 0.013 * g.f() }, if man { 0.0 } else { 0.007 } + 0.012 * g.f(), 0.085 + 0.03 * g.f());
     let thick = thick * if r.age < 12.0 { 0.75 } else { 1.0 };
     let bushy = 0.8 + 0.3 * g.f() + 0.3 * sstep(50.0, 75.0, r.age) * man as u32 as f32;
-    let n = if crowd { 26 } else if man { 125 } else { 150 };
+    let n = if crowd { 26 } else if man { 125 } else { 185 };
     // the brow's middle line and half its height, along it
     let mid = |s: f32| 7.400 + (0.036 + arch) * sstep(-0.05, 0.66, s) - (0.050 + arch) * sstep(0.55, 1.15, s);
     let half = |s: f32| thick * (0.55 + 0.45 * sstep(0.0, 0.22, s)) * (1.0 - 0.62 * sstep(0.45, 1.0, s));
@@ -236,7 +236,7 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
                     };
                     let cover = 0.55 * [0.0, 0.75, 1.0, 0.75, 0.0][j] * sstep(-0.03, 0.18, s) * sstep(1.03, 0.75, s);
                     let u = 0.5 + 0.4 * (i as f32 * 2.4 + j as f32).sin();
-                    sink.p.pos.push(root.p + root.n * (0.00035 * k));
+                    sink.p.pos.push(root.p + root.n * (0.0007 * k));
                     sink.p.nrm.push(root.n);
                     sink.p.uv.push([tl.u[0] + (tl.u[1] - tl.u[0]) * u + tg[0], tl.v[0] + (tl.v[1] - tl.v[0]) * (0.02 + 0.93 * cover) + tg[1]]);
                     sink.p.refs.push(root.refs);
@@ -265,7 +265,8 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
             let s = (i as f32 + u[0]) / n as f32;
             let across = (u[1] + u[2]) - 1.0;
             let x = start + (0.525 - start) * s;
-            let y = mid(s) + across * half(s);
+            // (they rise from their roots: rooted evenly their tips would gather in a line along the top)
+            let y = mid(s) + (across - if man { 0.0 } else { 0.22 }) * half(s);
             let Some(root) = front(ward, side * x, y) else { continue };
             // upright at the nose, along the brow further out
             let turn = sstep(-0.05, 0.42, s);
@@ -273,7 +274,7 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
             let along = Vec3::new(side * (0.30 + 0.9 * turn), rise, 0.0);
             let along = (along - root.n * along.dot(root.n)).normalize_or(Vec3::Y);
             let len = (0.0052 + 0.0030 * u[3]) * k * bushy * (1.0 - 0.25 * sstep(0.7, 1.0, s)) * if crowd { 1.25 } else { 1.0 };
-            let line: Vec<Vec3> = [0.0f32, 0.5, 1.0].iter().map(|&t| root.p + along * (len * t) + root.n * (0.0003 + 0.0009 * t * (1.3 - t)) * k).collect();
+            let line: Vec<Vec3> = [0.0f32, 0.5, 1.0].iter().map(|&t| root.p + along * (len * t) + root.n * (0.0008 + 0.0009 * t * (1.3 - t)) * k).collect();
             let w = if man || crowd { 0.0034 } else { 0.0028 } * k * if crowd { 2.2 } else { 1.0 } * (1.0 - 0.3 * sstep(0.7, 1.0, s));
             let rib = Ribbon { line, face: vec![root.n; 3], lit: vec![], shard: 1.0, wide: [w, w, w * 0.8], tile: strands::brow(), tag: tag(0.40 + 0.25 * u[3], grey + (u[1] - 0.5) * 0.4 * grey, u[0]), occl: [0.8, 1.0], round: 0.1 };
             let mut ws = W::default();

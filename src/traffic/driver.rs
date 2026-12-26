@@ -258,13 +258,13 @@ pub fn find_leader(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSe
             let (l0, l1) = if k == 0 { (me.lat.min(me.lat_target), me.lat.max(me.lat_target)) } else { (0.0, 0.0) };
             // (and one that is still coming over into this lane counts as being in it)
             let o_car = &sim.cars[o.idx];
-            let to = if o_car.seg == ps.seg && !o.reverse { o_car.lat_target } else { o.lat };
+            let to = if o_car.seg == ps.seg && !o.reverse && o_car.maneuver.is_none() { o_car.lat_target } else { o.lat };
             let apart = (o.lat.min(to) - l1).max(l0 - o.lat.max(to));
             if apart > (me.width + o_car.width) * 0.5 + 0.1 {
                 return;
             }
             let gap = ps.offset + (s_on - ps.from_s) - me.len * 0.5 - o_car.len * 0.5;
-            let v = if o.reverse { -o_car.v } else { o_car.v };
+            let v = if o_car.maneuver.is_some() { 0.0 } else if o.reverse { -o_car.v } else { o_car.v };
             if best.is_none_or(|b| gap < b.1) {
                 best = Some((o.idx, gap, v));
             }
@@ -277,6 +277,14 @@ pub fn find_leader(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSe
         // cars on connectors that merge into this one, past the merge point
         if let Seg::Conn(cid) = ps.seg {
             if let Some(con) = net.connector(cid) {
+                // who has turned off from the same lane, with the tail still in the way
+                for (k, clear, on) in &sim.rooms.of(net, con).beside {
+                    for o in sim.occ.get(&Seg::Conn(*k)).into_iter().flatten() {
+                        if o.s - sim.cars[o.idx].len * 0.5 < *clear {
+                            consider(o, o.s + on);
+                        }
+                    }
+                }
                 for cf in con.conflicts.iter().filter(|cf| cf.kind == ConflictKind::Merge) {
                     if let Some(list) = sim.occ.get(&Seg::Conn(cf.other)) {
                         for o in list {
@@ -334,11 +342,11 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
     // a bus draws in to the kerb at its stop, and out again
     if c.bus.is_some() {
         let near = matches!((c.seg, c.dest), (Seg::Lane(l), Dest::Lane { lane, s }) if l == lane && (-1.0..28.0).contains(&(s - c.s)));
-        d.lat_target = Some(if near { let k = kerb_offset(sim, net, i); k.signum() * (k.abs() - 1.15).max(0.0) } else { 0.0 });
+        d.lat_target = Some(if near { kerb_offset(sim, net, i, 0.05) } else { 0.0 });
     }
     // pull over for an emergency vehicle
     if c.yield_to.is_some() && !c.emergency {
-        let kerb = kerb_offset(sim, net, i);
+        let kerb = kerb_offset(sim, net, i, PULL_OVER);
         d.lat_target = Some(kerb);
         v0 = if (c.lat - kerb).abs() < 0.3 { 0.0 } else { 3.0 };
         d.why = "pulling over for an emergency vehicle";
@@ -431,11 +439,18 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
         if emergency_passing {
             note(idm::approach(v, 7.0, 6.0), "passing cars that pulled over", &mut a, &mut d);
         }
-        let room = match c.seg {
-            Seg::Lane(l) => net.lane(l).map(|x| (x.width - c.width) * 0.5 - 0.05).unwrap_or(0.0).max(0.0),
-            Seg::Conn(_) => 0.0,
+        // within its lane, or, past cars that could not get further over, across the centre line where it may
+        let (room, over) = match c.seg {
+            Seg::Lane(l) => net.lane(l).map_or((0.0, 0.0), |x| {
+                (((x.width - c.width) * 0.5 - 0.05).max(0.0), if emergency_passing && x.opposing.is_some() { 0.8 } else { 0.0 })
+            }),
+            Seg::Conn(_) => (0.0, 0.0),
         };
-        d.lat_target = Some(-(kerb_offset(sim, net, i) * 0.8).abs().min(room) * kerb_offset(sim, net, i).signum());
+        let kerb = kerb_offset(sim, net, i, PULL_OVER);
+        // so far that a car at the kerb (up to 1.95 m wide) has a hand's breadth beside it
+        let clear = 1.95 + 0.2 - kerb.abs();
+        let away = (kerb.abs() * 0.8).min(room).max(clear.min(room + over));
+        d.lat_target = Some(if net.config.left_hand { away } else { -away });
     }
     // the junction ahead
     if let Seg::Lane(l) = c.seg {
@@ -489,8 +504,16 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
         if at_end {
             if let Some(lane) = lane {
                 let dist = c.dest_s().min(lane.length) - c.s;
-                if matches!(c.dest, Dest::Space { .. }) {
-                    note(stop_accel(&p, v, dist - 0.3), "stopping to park", &mut a, &mut d);
+                if let Dest::Space { space, .. } = c.dest {
+                    if bays::rolls_in(net, space, c.dest_s()) {
+                        // (nobody comes to a stand first where the way in is straight ahead)
+                        let slow = idm::approach(v, bays::SPEED, dist - 0.5);
+                        if slow < -1.2 || v < bays::SPEED {
+                            note(slow, "slowing to park", &mut a, &mut d);
+                        }
+                    } else {
+                        note(stop_accel(&p, v, dist - 0.3), "stopping to park", &mut a, &mut d);
+                    }
                 }
             }
         }
@@ -566,18 +589,33 @@ pub fn stop_accel(p: &IdmParams, v: f32, gap: f32) -> f32 {
     idm::accel(&q, v, 30.0, gap, v)
 }
 
-/// Lateral offset (in the lane's frame, positive right) of the kerb side position for pulling over.
-pub fn kerb_offset(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> f32 {
+/// Lateral offset (in the lane's frame, positive right) that brings a car's side `past` metres over
+/// the edge of its lane at the kerb side, or as far as there is road: tyres stay a hand's breadth from the kerb.
+pub fn kerb_offset(sim: &TrafficSim, net: &RoadNetwork, i: usize, past: f32) -> f32 {
     let c = &sim.cars[i];
-    let w = match c.seg {
-        Seg::Lane(l) => net.lane(l).map(|x| x.width).unwrap_or(3.0),
-        Seg::Conn(_) => 0.0,
+    let Seg::Lane(l) = c.seg else { return 0.0 };
+    let left_hand = net.config.left_hand;
+    let (w, beside) = match (net.lane(l), net.road(RoadId(l.road))) {
+        (Some(lane), Some(road)) => (lane.width, room_beside(&road.profile, lane, left_hand)),
+        _ => (3.0, 0.0),
     };
-    if w == 0.0 {
-        return 0.0;
-    }
-    let off = (w * 0.5 - c.width * 0.5 + 1.2).max(0.0);
-    if net.config.left_hand { -off } else { off }
+    let off = (w * 0.5 - c.width * 0.5 + (beside - KERB_GAP).min(past)).max(0.0);
+    if left_hand { -off } else { off }
+}
+
+/// How far over the edge of its lane a car pulls when an emergency vehicle comes, metres.
+const PULL_OVER: f32 = 1.2;
+
+/// Between the tyres of a car that pulled over and the kerb, metres.
+const KERB_GAP: f32 = 0.15;
+
+/// Metres between a lane's outer edge and the kerb: other lanes of its direction, parking strip and shoulder.
+fn room_beside(p: &Profile, lane: &Lane, left_hand: bool) -> f32 {
+    let (left, right) = p.kerbs(left_hand);
+    // the side of the road the lane's outer edge looks to, as seen from a to b
+    let to_right = (lane.dir == Dir::Forward) != left_hand;
+    let edge = if to_right { right - lane.offset } else { lane.offset - left };
+    (edge - lane.width * 0.5).max(0.0)
 }
 
 /// Vehicles and people that are not traffic cars, in the way ahead: (accel, why, swerve offset).

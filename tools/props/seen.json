@@ -3,12 +3,15 @@
  "Prop Library/03.01 Containers & storage/Barrel - Explosive",
  "Prop Library/03.01 Containers & storage/Basket, Bucket, Pail",
  "Prop Library/03.01 Containers & storage/Cabinet, Wardrobe",
+ "Prop Library/03.01 Containers & storage/Cash Box, Lockbox",
  "Prop Library/03.01 Containers & storage/Chest, Loot Box",
  "Prop Library/03.01 Containers & storage/Cooler, Ice Chest",
  "Prop Library/03.01 Containers & storage/Crate - Breakable",
  "Prop Library/03.01 Containers & storage/Drawer Unit",
+ "Prop Library/03.01 Containers & storage/Duffel Bag, Gym Bag",
  "Prop Library/03.01 Containers & storage/Filing Cabinet",
  "Prop Library/03.01 Containers & storage/IBC Tote",
+ "Prop Library/03.01 Containers & storage/Lunchbox, Bento, Tiffin",
  "Prop Library/03.01 Containers & storage/Mailbag, Courier Pouch, Satchel",
  "Prop Library/03.01 Containers & storage/Jar, Pot, Urn",
  "Prop Library/03.01 Containers & storage/Jerrycan, Fuel Can",
@@ -175,5 +178,6 @@
  "Mining Drill",
  "T-Rex",
  "Zombie Weapons",
+ "_Prop Work Archive",
  "characters"
 ]

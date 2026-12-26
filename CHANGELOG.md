@@ -4,16 +4,49 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Cars and people keep clear of each other
+- Cars back into tight spaces along the kerb, drive into free ones, and come out on full lock with a look at who is
+  coming. Traffic waits behind them. Before, they turned about on the spot to leave, and others drove through them.
+- Kerb spaces are 7 m long instead of 6, so parked cars no longer stand bumper to bumper, and their lamps are off.
+- Cars wait for the tail of a car that is turning off in front of them.
+- A driver who cannot get into or out of a space goes back and tries again, so nobody waits for ever beside it.
+- People walk round a standing car. Whoever was held up for three seconds used to walk through it. They
+  also see every car of the traffic, not only the nearest 40, and do not step in front of one that is turning.
+- `traffic_state {touching: true}` lists cars that touch a car or a person.
+
+### Road repairs and paving joints
+- Each strip of a road cracks for itself: a crack steps aside from lane to lane and is missing in many, instead of one
+  line from kerb to kerb.
+- Patches in the asphalt have broken edges, uneven fill, and tar along the cut that has worn off in stretches.
+- The bank round a raised square, car park or yard is turf. It was a strip of bare brown earth.
+- The joints and slabs of pavements and squares show further off, also seen flat across the ground.
+
+### Light in streets
+- By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
+- Where most of the view lies in shade, such as an avenue between towers, sunlit concrete and the haze at the far end of
+  the street are held back further. Views that are mostly in the sun look as before.
+- By night, trees on a far shore stay dark instead of yellow-green, and the water near the viewer is less milky.
+
 ### Road cracks and city pavements
 - Cracks in asphalt open and close along their way, split and join again, send out short spurs and seldom run from kerb
   to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
 - City pavements, kerbs and concrete gutters are the grey of trodden concrete, with more difference from slab to slab.
   In the noon sun they burned out to near white.
-- The bank between a lawn in town and a raised square is turf. Bare rock showed there under the granite edging.
+
+### Things on cabinets
+- Cash boxes, briefcases and suitcases on top of a cabinet or wardrobe no longer stand in the plant, papers or boxes
+  that were already there.
 
 ### Faster ground
 - Lumps, tufts and frayed edges of the ground read their noise from a small volume made at start-up (16 MB on the graphics
   card) instead of working it out for every pixel. The ground looks the same and fast flight takes less time.
+
+### Summits, snow fields and mountain slopes
+- The mountain seen from the start meadow has a pointed summit, a lower second horn and a saddle between them. It was a
+  flat-topped block. Lower ranges get horns too, and horns have edges and steps in their flanks.
+- Snow fields break up from afar: ribs and banks the wind bares run through them, and their lower edge ends in patches.
+- Shrubs on far slopes gather in the gullies and stand thin on the ribs, in every size, with tussocks and stones between.
+- Broken stones and grit lie round the foot of big boulders.
 
 ### Shopping streets draw people
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
@@ -23,6 +56,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - After work more people walk past the shops before they go home, and fewer stand about in front of them.
 - The same person made twice at the same moment, such as two drivers, no longer fails with "cannot write characters/cache/...".
 - Groups stand in loose arcs instead of even rings, and people waiting on a pavement no longer all face the street.
+- People use both pavements of a street and the streets beside it, instead of all taking the same shortest way, and every
+  square and small park of a town is a place to go. Before, only the first 80 of a town's were; a big centre has hundreds.
+- People and cars stand on the paving before shops and houses instead of in it, and two people who talk leave room for
+  their hands. In a world with towns of several ages people keep to those of their own: no villagers in robes in the
+  modern suburb.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
@@ -61,6 +99,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
+
+### Worn tables, sooty hearths, chairs that stand
+- An open hearth lights the whole room before it. The light ended in a line across the floor.
+- Tables in old inns have rings, cuts and grease, the flagstones are dirty, and soot lies before the hearth.
+- Chairs and tables shade the floor they stand on. Ceiling lamps throw arcs of light on a wall close by.
+- Steel fridges and hoods are brushed in fine lines. They were blotchy like concrete.
 
 ### Old rooms with a past, kitchens in colour
 - Limewashed walls are darkened by smoke towards the ceiling, rubbed where people lean, and mended in patches.
@@ -134,8 +178,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Number plates and tyres are lettered in a real plate font.
 
 ### Cars sit in their street
+- **Cars along the street have real windows.** Up to 34 m away a car now has clear glass with seats, a wheel and its
+  driver behind it, where it had flat dark panes from 13 m on. Its door gaps are half as wide and no longer black on dark
+  paint, its wheels sit in the shade of their arches, and white paint keeps its shape in the noon sun.
 - Parked and distant cars no longer float: each measures the road under its own wheels and leans with a sloping street.
   They took the height of the nearest point of a grid, which beside a kerb was the pavement.
+- On wide streets, wheels and shoes near the middle no longer sink into the road.
+- Cars that pull over for an emergency vehicle stop beside the kerb, no longer with two wheels on the pavement. Where the
+  road is narrow, the emergency vehicle passes them over the centre line when that is free.
+- A kerb is a step for wheels and shoes: people on its first metre of pavement stand on it, and a car goes up it within a
+  hand's length. The ground under them was blended over a metre.
+- Cars have a filler flap, and the maker's mark and the model's name on the tail. Reflections run smoothly over the wheel
+  arches; they had a ragged edge there.
+- The dotted white line along the bottom of bumpers and sills is gone.
 - In a town, paint, glass and chrome mirror a ragged line of trees and houses against the sky. It slides over a car as
   it drives by. Traced reflections still show the real street.
 - What you see right through a car is darkened by both panes, and cabins are as dark as real
@@ -2856,6 +2911,20 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   shorts of the last decades come in them by themselves.
 - Seams, stitching and hems show from a few metres away.
 - The last of the fine checkered weave is gone from shaded car doors and the undersides of arcades.
+
+### People up close: skin, hairlines, arms
+
+- Skin has uneven colour and visible pores at arm's length, women's too. Eyelids are no longer muddy, and the orange rim
+  where hair meets the forehead is gone.
+- Hair has depth again: the locks beneath are darker than the ones on top.
+- Hairlines of short hair fade out in fine hairs. No loose marks on the forehead where long hair is drawn back.
+- People stand in more ways: a thumb in the belt, one hand holding the other arm, one arm half bent.
+- Faces at rest are friendlier and more unlike each other, and hands reach down into coat pockets.
+- Nobody wears one and the same pale grey from neck to foot under a camouflage jacket.
+- A garment that a profile gives a colour but no pattern is plain ("a black jacket").
+- Jacket collars lie over the jacket's own folds; quilting and marled yarn look right at arm's length.
+- The engine can no longer stand still for good at the start while it makes the pictures of tree bark (rare, on busy
+  computers).
 
 ## 0.1.0
 

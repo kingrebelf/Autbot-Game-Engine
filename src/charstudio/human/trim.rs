@@ -574,6 +574,9 @@ pub fn collar(ward: &Wardrobe, m: &Made, neck: [f32; 3], k: &Collar, cols: usize
             }
         }
     }
+    if rf > 0 && !k.hood && cols > 24 {
+        off_the_cloth(ward, m, &mut grid, rs + 2, closed, k.thick * 0.5 + 0.0022);
+    }
     // two faces a thickness apart, joined all round
     let (n, h) = (grid.len(), grid[0].len());
     let at = |c: usize, j: usize| grid[c][j];
@@ -617,6 +620,78 @@ pub fn collar(ward: &Wardrobe, m: &Made, neck: [f32; 3], k: &Collar, cols: usize
         }
     }
     out
+}
+
+/// What falls over (rows `from` on of the columns `grid`) lies on the garment it belongs to: where a fold of that comes
+/// through it the collar is lifted, and its neighbours with it, half as far.
+fn off_the_cloth(ward: &Wardrobe, m: &Made, grid: &mut [Vec<Vec3>], from: usize, closed: bool, room: f32) {
+    const NEAR: f32 = 0.025;
+    let v = &m.cloth.v;
+    let low = grid.iter().flat_map(|c| &c[from..]).map(|p| p.y).fold(f32::MAX, f32::min) - NEAR;
+    let mut nrm = vec![Vec3::ZERO; v.len()];
+    for t in m.cloth.tris.iter().filter(|t| t.iter().any(|&i| v[i as usize].p.y > low)) {
+        let [a, b, c] = t.map(|i| v[i as usize].p);
+        for &i in t {
+            nrm[i as usize] += (b - a).cross(c - a);
+        }
+    }
+    let by: Vec<(Vec3, Vec3)> = v.iter().zip(&nrm).filter(|(_, n)| **n != Vec3::ZERO).map(|(v, n)| {
+        // (out is the way the skin beneath looks)
+        let skin: Vec3 = (0..3).map(|j| ward.nrm[v.r[j] as usize] * v.w[j]).sum();
+        (v.p, n.normalize_or_zero() * if n.dot(skin) < 0.0 { -1.0 } else { 1.0 })
+    }).collect();
+    let (n, h) = (grid.len(), grid[0].len());
+    let mut lift = vec![Vec3::ZERO; n * h];
+    for c in 0..n {
+        for j in from..h {
+            let p = grid[c][j];
+            // (the deepest of the cloth's corners round about it: the nearest alone misses a fold between two columns)
+            for (q, u) in &by {
+                let d = p - *q;
+                if d.length_squared() > NEAR * NEAR {
+                    continue;
+                }
+                let (off, aside) = (d.dot(*u), d.reject_from(*u).length());
+                let miss = room - off;
+                if off > -0.012 && aside < 0.010 && miss * miss > lift[c * h + j].length_squared() && miss > 0.0 {
+                    lift[c * h + j] = *u * miss;
+                }
+            }
+        }
+    }
+    let mut wide = lift.clone();
+    // (no more than a fold's height, and evened out along the collar: lifted column by column it would have corners)
+    for l in &mut lift {
+        *l = l.clamp_length_max(0.007);
+    }
+    for c in 0..n {
+        for j in from..h {
+            let (a, b) = if closed { ((c + n - 2) % (n - 1), (c + 1) % (n - 1)) } else { (c.saturating_sub(1), (c + 1).min(n - 1)) };
+            let mut up = lift[c * h + j];
+            for (x, y) in [(a, j), (b, j), (c, (j + 1).min(h - 1)), (c, j.saturating_sub(1).max(from))] {
+                let o = lift[x * h + y] * 0.5;
+                if o.length_squared() > up.length_squared() {
+                    up = o;
+                }
+            }
+            wide[c * h + j] = up;
+        }
+    }
+    for _ in 0..6 {
+        let o = wide.clone();
+        for c in 0..n {
+            for j in from..h {
+                let (a, b) = if closed { ((c + n - 2) % (n - 1), (c + 1) % (n - 1)) } else { (c.saturating_sub(1), (c + 1).min(n - 1)) };
+                let even = (o[a * h + j] + o[b * h + j] + o[c * h + (j + 1).min(h - 1)] + o[c * h + (j - 1).max(from)]) * 0.25;
+                wide[c * h + j] = if even.length_squared() > o[c * h + j].length_squared() { even } else { o[c * h + j] * 0.75 + even * 0.25 };
+            }
+        }
+    }
+    for c in 0..n {
+        for j in from..h {
+            grid[c][j] += wide[c * h + j];
+        }
+    }
 }
 
 /// Move a small piece's uvs (decimetres) to the blank part of a garment's sheet.

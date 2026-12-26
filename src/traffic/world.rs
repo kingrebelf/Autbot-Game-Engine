@@ -105,6 +105,33 @@ pub fn waiting(e: &Engine) -> bool {
     with(|s| s.pending.contains_key(&b))
 }
 
+/// Every car within `r` of `at` with its outline, for people on foot: the traffic, with or without a body, parked cars
+/// and whatever else stands or drives there.
+pub fn cars_about(e: &Engine, at: [f32; 2], r: f32) -> Vec<crate::nav::crowd::Mover> {
+    use crate::nav::crowd::Mover;
+    let at = Vec2::from(at);
+    let mut own = HashSet::new();
+    let mut out: Vec<Mover> = with_manager(e, |m| {
+        own = m.fleet_of.keys().copied().collect();
+        let near = m.sim.cars.iter().filter(|c| !c.remove).filter_map(|c| Some((c, c.pos.filter(|p| p.distance_squared(at) < r * r)?)));
+        near.map(|(c, p)| {
+            let back = c.maneuver.as_ref().is_some_and(|m| m.backwards(m.s));
+            Mover { pos: p.into(), vel: (c.heading * if back { -c.v } else { c.v }).into(), radius: 0.0, dir: c.heading.into(), half: [c.len * 0.5, c.width * 0.5] }
+        })
+        .collect()
+    })
+    .unwrap_or_default();
+    for v in e.vehicles.list.iter().filter(|v| v.body == e.frame_body && !own.contains(&v.id)) {
+        let Some(p) = fleet::pose(e, v.id) else { continue };
+        let pos = Vec2::new(p.position.x as f32, p.position.z as f32);
+        if pos.distance_squared(at) < r * r {
+            let dir = Vec2::new(p.forward.x as f32, p.forward.z as f32).normalize_or(Vec2::Y);
+            out.push(Mover { pos: pos.into(), vel: (dir * p.speed as f32).into(), radius: 0.0, dir: dir.into(), half: [v.lv.shape.half_len() as f32, v.lv.shape.half_width() as f32] });
+        }
+    }
+    out
+}
+
 pub fn running(e: &Engine) -> bool {
     with_manager(e, |_| ()).is_some()
 }
@@ -357,7 +384,8 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
     m.sim.hour = m.sim.cfg.hour.unwrap_or(e.settings.time_of_day);
     let mut cmds: Vec<Cmd> = vec![];
     let mut speeds: Vec<(u32, f64)> = vec![];
-    let mut lights: Vec<(u32, i8, bool, bool)> = vec![];
+    let mut lights: Vec<(u32, i8, bool, bool, bool)> = vec![];
+    let mut led: Vec<(u32, Option<(DVec3, f64, f64)>)> = vec![];
     let player_car = e.vehicles.driving.filter(|d| !m.fleet_of.contains_key(d)).and_then(|d| fleet::pose(e, d));
     let mut player_viol = vec![];
     let sim_t0 = now - dt as f64;
@@ -450,12 +478,17 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
             }
             let rigid = matches!(c.level, "rigid" | "full");
             let target = match c.state {
-                CarState::Parking | CarState::Leaving => 2.0,
+                CarState::Parking | CarState::Leaving => c.v,
                 CarState::Driving => (c.v + c.a * if rigid { 0.8 } else { dt.max(0.02) }).max(0.0),
                 _ => 0.0,
             };
             speeds.push((fid, target as f64));
-            lights.push((fid, c.indicator, c.brake, c.hazards));
+            // (whoever drives in or out of a space, or stands in one, is where its driver has it: backwards too)
+            let by_hand = (c.maneuver.is_some() || matches!(c.state, CarState::Parked { .. })).then(|| sim.drawn_pose(net, c)).flatten();
+            let back = c.maneuver.as_ref().is_some_and(|m| m.backwards(m.s));
+            led.push((fid, by_hand.map(|(p, h)| (DVec3::new(p.x as f64, 0.0, p.z as f64), (h.x as f64).atan2(-(h.y as f64)), if back { -c.v } else { c.v } as f64))));
+            let parked = matches!(c.state, CarState::Parked { .. });
+            lights.push((fid, c.indicator, c.brake && !parked, c.hazards, !parked));
         }
         // the player's driving
         if let Some(p) = &player_car {
@@ -525,15 +558,20 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
         let _ = fleet::set_target_speed(e, fid, sp);
     }
     let lamps_on = headlights_wanted(e);
-    for (fid, ind, brake, haz) in lights {
+    for (fid, by_hand) in led {
+        if let Some(v) = e.vehicles.get_mut(fid) {
+            v.lv.led = by_hand;
+        }
+    }
+    for (fid, ind, brake, haz, driven) in lights {
         if let Some(v) = e.vehicles.get_mut(fid) {
             let l = &mut v.extra.lights;
-            l.headlights = if lamps_on { crate::vehicle::lights::Headlights::Low } else { crate::vehicle::lights::Headlights::Off };
+            l.headlights = if lamps_on && driven { crate::vehicle::lights::Headlights::Low } else { crate::vehicle::lights::Headlights::Off };
             if l.indicator != ind {
                 l.set_indicator(ind);
             }
             l.hazards = haz;
-            l.brake = l.brake || brake;
+            l.brake = (l.brake || brake) && driven;
         }
     }
     for (k, d) in std::mem::take(&mut m.sim.events) {
@@ -605,14 +643,6 @@ const RUN_OUT: f64 = 3.0;
 /// offset sideways while it changes lane, pulls over or swerves.
 fn build_path(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> (Option<VehPath>, Option<PathMap>) {
     let c = &sim.cars[i];
-    if let Some(mm) = &c.maneuver {
-        let pts = geom::slice(&mm.points, mm.s, mm.len);
-        if pts.len() < 2 {
-            return (None, None);
-        }
-        let pts: Vec<DVec3> = pts.iter().map(|p| DVec3::new(p.x as f64, 0.0, p.z as f64)).collect();
-        return (Some(VehPath::new(pts, vec![], false)), None);
-    }
     if !matches!(c.state, CarState::Driving) {
         return (None, None);
     }
@@ -958,8 +988,7 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
     e.perf.cpu("far cars: drivers", t.ms());
     let t = crate::perf::Stopwatch::new();
     for c in cars {
-        // (further off the glass is dark, and nobody is seen behind it)
-        if c.lod == 0 && !c.parked {
+        if models::seen_into(c.kind, c.lod) && !c.parked {
             ents.extend(people.draw(c.kind, c.id as u64, c.model));
         }
         ents.extend(under.draw(c.kind, c.model, c.distance));

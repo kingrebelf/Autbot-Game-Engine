@@ -31,14 +31,15 @@ pub fn cabin(c: &Coach, on: &[&'static str]) -> Piece {
     let l = &c.l;
     let r = room(c);
     let mut p = Piece::new("interior", on);
+    p.plain = c.coarse >= 1.5;
     let id = DMat3::IDENTITY;
     // floor and the sides' linings
     let (y0, y1) = (l.cowl - 0.05, l.tail + if c.van { 0.6f64.min(l.hl - l.tail - 0.08) } else { -0.05 });
     let u = grid(-1.0, 1.0, 0.25);
-    let vs = grid(0.0, 1.0, 0.1);
+    let vs = grid(0.0, 1.0, if p.plain { 0.25 } else { 0.1 });
     p.sheet(&u, &vs, DVec3::Z, CARPET, |u, v| DVec3::new(u * (l.half_width(mix(y0, y1, v)) - 0.12), mix(y0, y1, v), r.floor + 0.06 * (1.0 - (u.abs() * 5.0).min(1.0)) * f64::from(!c.van)));
     for s in [1.0, -1.0] {
-        p.sheet(&grid(0.0, 1.0, 0.06), &[0.0, 0.35, 0.5, 0.62, 0.7, 0.85, 1.0], DVec3::X * -s, LEATHER, |u, v| {
+        p.sheet(&grid(0.0, 1.0, if p.plain { 0.15 } else { 0.06 }), if p.plain { &[0.0, 0.5, 0.62, 1.0][..] } else { &[0.0, 0.35, 0.5, 0.62, 0.7, 0.85, 1.0] }, DVec3::X * -s, LEATHER, |u, v| {
             let y = mix(y0, y1.min(l.hl - 0.3), u);
             // (an armrest bulges at two thirds)
             let arm = 0.05 * (-((v - 0.6) / 0.09).powi(2)).exp() * f64::from(!c.van);
@@ -110,15 +111,16 @@ pub fn cabin(c: &Coach, on: &[&'static str]) -> Piece {
 
 /// The steering wheel of a car.
 pub fn car_wheel(c: &Coach, on: &[&'static str]) -> Piece {
-    steering_wheel(steering(c), if c.van { 0.75 } else { 0.42 }, on)
+    steering_wheel(steering(c), if c.van { 0.75 } else { 0.42 }, on, c.coarse >= 1.5)
 }
 
 /// A steering wheel about `w`, tipped back by `tip`: a piece of its own, since it turns.
-pub(crate) fn steering_wheel(w: DVec3, tip: f64, on: &[&'static str]) -> Piece {
+pub(crate) fn steering_wheel(w: DVec3, tip: f64, on: &[&'static str], plain: bool) -> Piece {
     let mut piece = Piece::new("steering wheel", on);
+    piece.plain = plain;
     let p = &mut piece;
     let axis = DVec3::new(0.0, tip.cos(), tip.sin());
-    ring(p, w, axis, 0.182, 0.0145, 28, LEATHER);
+    ring(p, w, axis, 0.182, 0.0145, if plain { 12 } else { 28 }, LEATHER);
     p.lump(w - axis * 0.02, DVec3::new(0.07, 0.03, 0.06), DMat3::from_rotation_x(-tip + 0.0), 0.7, 5, DASH, |q| q);
     let up = axis.cross(DVec3::X);
     for d in [DVec3::X, -DVec3::X, up * if up.z > 0.0 { -1.0 } else { 1.0 }] {

@@ -350,7 +350,7 @@ fn work_outside(places: &mut Vec<Place>) {
                 p.mask = p.offer_bits();
                 out.push(p);
             }
-            for q in s.squares.iter().filter(|q| q.size[0].min(q.size[1]) > 8.0).take(80) {
+            for q in s.squares.iter().filter(|q| q.size[0].min(q.size[1]) > 8.0).take(2000) {
                 let way = |p: [f32; 2]| s.roads.iter().map(|r| r.points.windows(2).map(|w| to_line(p, [w[0][0], w[0][2]], [w[1][0], w[1][2]])).fold(f32::MAX, f32::min) - r.width_m * 0.5).fold(f32::MAX, f32::min);
                 let mut p = new(&square_kind(&q.kind), if q.kind.contains("park") || q.kind == "green" { "Small park" } else { "Square" }, q.centre);
                 (p.centre, p.size, p.angle, p.door) = square_from(q.centre, q.size, q.angle_deg.to_radians(), way);

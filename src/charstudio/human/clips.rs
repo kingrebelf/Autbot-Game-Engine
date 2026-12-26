@@ -247,6 +247,12 @@ enum Hold {
     Pocket,
     /// both
     Pockets,
+    /// a thumb behind the belt, the fingers over it, the other arm hanging
+    Belt,
+    /// both
+    Belts,
+    /// one arm across the front, its hand round the other arm, which hangs
+    Grip,
 }
 
 impl Hold {
@@ -257,8 +263,8 @@ impl Hold {
     fn holds(self, st: &Style, side: usize) -> bool {
         match self {
             Hold::None => false,
-            Hold::Hip | Hold::Pocket => side == Hold::side(st),
-            Hold::Clasp | Hold::Back | Hold::Pockets => true,
+            Hold::Hip | Hold::Pocket | Hold::Belt | Hold::Grip => side == Hold::side(st),
+            Hold::Clasp | Hold::Back | Hold::Pockets | Hold::Belts => true,
         }
     }
     /// Which way the elbow points.
@@ -266,7 +272,9 @@ impl Hold {
         match self {
             Hold::Hip => Vec3::new(sg * 0.8, -0.35, -0.75),
             Hold::Back => Vec3::new(sg * 0.8, -0.2, -0.6),
-            Hold::Pocket | Hold::Pockets => Vec3::new(sg * 0.75, -0.2, -0.65),
+            Hold::Pocket | Hold::Pockets => Vec3::new(sg * 0.60, -0.3, -0.70),
+            Hold::Belt | Hold::Belts => Vec3::new(sg * 0.85, -0.25, -0.50),
+            Hold::Grip => Vec3::new(sg * 0.55, -0.80, -0.10),
             _ => Vec3::new(sg * 0.9, -0.4, -0.35),
         }
         .normalize()
@@ -445,16 +453,20 @@ fn wears(profile: &Value, list: &[&str]) -> bool {
 
 /// Where somebody keeps their hands who has nothing to do. Pockets need clothes that have some.
 fn habit(profile: &Value, elder: f32, female: f32, age: f32, u: f32) -> Hold {
-    let pockets = if !(wears(profile, &["trousers", "jeans", "shorts", "overalls"]) || wears(profile, COATS)) || elder > 0.8 {
+    let trousers = wears(profile, &["trousers", "jeans", "shorts", "overalls"]);
+    let pockets = if !(trousers || wears(profile, COATS)) || elder > 0.8 {
         [0.0; 2]
     } else if age < 13.0 {
         [0.12, 0.0]
     } else {
-        [0.24 - 0.06 * female, 0.20 - 0.08 * female]
+        [0.21 - 0.05 * female, 0.16 - 0.06 * female]
     };
-    let rest = if age < 13.0 { [0.0, 0.08, 0.0] } else { [0.03 + 0.06 * female, 0.07 + 0.05 * female + 0.10 * elder, 0.05 * (1.0 - female) + 0.10 * elder] };
+    let belt = if !trousers || wears(profile, COATS) || elder > 0.5 || age < 15.0 { [0.0; 2] } else { [0.09 - 0.05 * female, 0.03 * (1.0 - female)] };
+    // (who has no pockets does something else with them)
+    let free = if pockets[0] > 0.0 { 1.0 } else { 1.5 };
+    let rest = if age < 13.0 { [0.0, 0.08, 0.0, 0.10] } else { [0.03 + 0.05 * female, 0.06 + 0.04 * female + 0.10 * elder, 0.05 * (1.0 - female) + 0.10 * elder, 0.04 + 0.12 * female] }.map(|k| k * free);
     let mut u = u;
-    for (k, h) in [(pockets[0], Hold::Pocket), (pockets[1], Hold::Pockets), (rest[0], Hold::Hip), (rest[1], Hold::Clasp), (rest[2], Hold::Back)] {
+    for (k, h) in [(pockets[0], Hold::Pocket), (pockets[1], Hold::Pockets), (belt[0], Hold::Belt), (belt[1], Hold::Belts), (rest[0], Hold::Hip), (rest[1], Hold::Clasp), (rest[2], Hold::Back), (rest[3], Hold::Grip)] {
         if u < k {
             return h;
         }
@@ -954,7 +966,9 @@ impl Hang {
     /// The arm of a person who stands, left (0) or right.
     fn of(st: &Style, side: usize) -> Hang {
         let q = [st.quirk[0], -st.quirk[1]];
-        let elbow = |side: usize| 15.0 + 5.0 * st.quirk[2 + side] - 3.0 * st.female + 8.0 * st.elder + 3.0 * st.heavy - 3.0 * st.child;
+        // (every third keeps one arm half bent, as if something were in that hand a moment ago)
+        let bent = ((st.quirk[0] * 53.0).rem_euclid(1.0) < 0.34).then_some((st.quirk[1] > 0.0) as usize);
+        let elbow = |side: usize| 15.0 + if bent == Some(side) { 17.0 } else { 0.0 } + 5.0 * st.quirk[2 + side] - 3.0 * st.female + 8.0 * st.elder + 3.0 * st.heavy - 3.0 * st.child;
         // (no two arms hang alike: one hand at least some two centimetres ahead of the other, the one over the leg that
         // rests when neither is; a bent elbow brings the hand forward by about half as much as the whole arm would)
         let hand = |side: usize| 3.0 * q[side] + 0.45 * elbow(side);
@@ -1000,6 +1014,8 @@ fn hold(at: &mut [Quat], ix: &Ix, side: usize, h: Hold, coat: bool, body: Quat) 
         Hold::Hip => (Vec3::new(sg * 0.48, -0.74, -0.46), Vec3::new(-sg * 0.62, -0.60, 0.42), Vec3::new(-sg * 0.30, -0.55, 0.78), Vec3::new(-sg, -0.1, -0.2), 0.75),
         Hold::Pocket | Hold::Pockets if coat => (Vec3::new(sg * 0.34, -0.84, -0.42), Vec3::new(-sg * 0.30, -0.62, 0.72), Vec3::new(-sg * 0.70, -0.66, 0.10), Vec3::new(0.0, -0.2, -1.0), 0.8),
         Hold::Pocket | Hold::Pockets => (Vec3::new(sg * 0.34, -0.86, -0.38), Vec3::new(-sg * 0.10, -0.90, 0.42), Vec3::new(-sg * 0.12, -0.98, 0.12), Vec3::new(-sg, 0.0, -0.25), 0.45),
+        Hold::Belt | Hold::Belts => (Vec3::new(sg * 0.46, -0.82, -0.34), Vec3::new(-sg * 0.22, -0.55, 0.80), Vec3::new(-sg * 0.18, -0.96, 0.10), Vec3::new(-sg * 0.25, 0.0, -1.0), 1.0),
+        Hold::Grip => (Vec3::new(sg * 0.12, -0.96, 0.22), Vec3::new(-sg * 0.90, -0.05, 0.42), Vec3::new(-sg * 0.92, -0.10, -0.24), Vec3::new(-sg * 0.10, -0.15, -1.0), 1.25),
         Hold::Back => (Vec3::new(sg * 0.22, -0.92, -0.32), Vec3::new(-sg * 0.55, -0.76, -0.34), Vec3::new(-sg * 0.72, -0.68, 0.0), Vec3::new(0.0, 0.0, -1.0), 1.3),
         _ => (Vec3::new(sg * 0.16, -0.97, 0.10), Vec3::new(-sg * 0.50, -0.70, 0.50), Vec3::new(-sg * 0.74, -0.66, 0.08), Vec3::new(0.0, 0.0, -1.0), 1.3),
     };
@@ -1821,7 +1837,9 @@ fn bake(p: &Person, s: &Spec) -> Frames {
         let up = at[ix.spine[1]] * Vec3::Y;
         let upright = smooth01((up.y - 0.75) / 0.15) * smooth01((place[f].y / rest_y - 0.72) / 0.1);
         let pyaw = Quat::from_rotation_y(yaw_of(at[ix.pelvis]));
-        for side in 0..2 {
+        // (the arm that is held comes first: the hand that holds it goes where it hangs)
+        let first = (kept == Hold::Grip && Hold::side(st) == 0) as usize;
+        for side in [first, 1 - first] {
             let sg = if side == 0 { 1.0 } else { -1.0 };
             let shoulder = chain(at, chest, &[(ix.spine[2], ix.clavicle[side]), (ix.clavicle[side], ix.upper[side])]);
             let [below_u, below_l, below_h] = &ix.arm[side];
@@ -1850,7 +1868,7 @@ fn bake(p: &Person, s: &Spec) -> Frames {
             if kept.holds(st, side) {
                 // on this body: the wrist on the hip bone, or the hands before or behind the belt, one over the other
                 let outer = side == Hold::side(st);
-                let y = match kept { Hold::Hip => 0.125, Hold::Back => 0.02, Hold::Pocket | Hold::Pockets => if st.coat { 0.125 } else { 0.06 }, _ => -0.015 } * p.leg;
+                let y = match kept { Hold::Hip => 0.125, Hold::Back => 0.02, Hold::Pocket | Hold::Pockets => if st.coat { 0.085 } else { 0.06 }, Hold::Belt | Hold::Belts => 0.10, _ => -0.015 } * p.leg;
                 let sl = p.slice(rest_y + y);
                 let (z0, z1) = (sl.z0 - p.rest[ix.pelvis].z, sl.z1 - p.rest[ix.pelvis].z);
                 let off = (0.036 + if outer { 0.026 } else { 0.0 }) * p.k;
@@ -1858,6 +1876,16 @@ fn bake(p: &Person, s: &Spec) -> Frames {
                     // (the wrist in the cloth, and the hand down inside it)
                     Hold::Pocket | Hold::Pockets if st.coat => Vec3::new(sg * (sl.half_x * 0.84 - 0.006 * p.k), y, (z0 + z1) * 0.5 + (z1 - z0) * 0.25),
                     Hold::Pocket | Hold::Pockets => Vec3::new(sg * (sl.half_x * 0.93 - 0.010 * p.k), y, (z0 + z1) * 0.5 + (z1 - z0) * 0.12),
+                    Hold::Belt | Hold::Belts => Vec3::new(sg * sl.half_x * 0.84, y, (z0 + z1) * 0.5 + (z1 - z0) * 0.5 * 0.58 + 0.034 * p.k),
+                    Hold::Grip => {
+                        // just under the other elbow, the palm's length inside it, and before the belly
+                        let o = 1 - side;
+                        let elbow = chain(at, chest, &[(ix.spine[2], ix.clavicle[o]), (ix.clavicle[o], ix.upper[o]), (ix.upper[o], ix.lower[o])]);
+                        let fore = at[ix.lower[o]] * (p.rest[ix.hand[o]] - p.rest[ix.lower[o]]);
+                        let q = pyaw.inverse() * (elbow + fore * 0.16 - place[f]) + Vec3::new(sg * 0.085 * p.k, 0.0, p.arm_r[0] + 0.012 * p.k);
+                        let sl = p.slice(rest_y + q.y);
+                        q.with_z(q.z.max(sl.z1 - p.rest[ix.pelvis].z + 0.020 * p.k))
+                    }
                     Hold::Hip => Vec3::new(sg * (sl.half_x + 0.030 * p.k), y, z0 + (z1 - z0) * 0.40),
                     Hold::Back => Vec3::new(sg * 0.060 * p.k, y + if outer { 0.012 } else { 0.0 }, z0 - off + 0.012 * p.k),
                     _ => Vec3::new(sg * 0.060 * p.k, y + if outer { 0.012 } else { 0.0 }, z1 + off),

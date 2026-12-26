@@ -1925,6 +1925,25 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                                     }
                                 }
                             }
+                            // Frost and sun break it up: chips and lumps lie half buried against its foot, most of them on the
+                            // downhill side, few further out. In dry country this is all there is at its foot.
+                            if forest < 0.5 && sandy < 0.7 {
+                                let small = if dry_stones.0 { ARCH_DRYSTONE } else { ARCH_ROCK };
+                                let n = (5.0 * scale) as u32 + 5;
+                                for k in 0..n {
+                                    let ang = (k as f32 + 1.4 * rnd(0x1d0 + k)) / n as f32 * std::f32::consts::TAU;
+                                    let down = 0.5 + 0.5 * Vec2::new(ang.cos(), ang.sin()).dot(tilt_n.normalize_or_zero());
+                                    let far = rnd(0x1f0 + k);
+                                    if rnd(0x210 + k) > 0.45 + 0.5 * down {
+                                        continue;
+                                    }
+                                    let rr = (1.9 + 1.3 * far * far) * scale;
+                                    let g = ground(ang.cos() * rr, ang.sin() * rr);
+                                    let size = rnd(0x230 + k);
+                                    let fs = Instance::quantize_scale(0.35 + (0.5 + 0.7 * scale.min(1.5)) * size * size * (1.0 - 0.5 * far));
+                                    out.push(Instance::tilted(g - Vec3::Y * 0.22 * fs, small, rnd(0x250 + k), fs, tilt_n));
+                                }
+                            }
                             // What gathers at the foot of a stone: drifted leaves or cones under trees,
                             // ranker grass in the open where nothing grazes or mows right up to it.
                             if !barren && !dry_stones.0 {

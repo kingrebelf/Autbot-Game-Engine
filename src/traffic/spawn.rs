@@ -8,7 +8,7 @@ use super::*;
 /// Paints of a street and how many cars in a hundred wear them (linear RGB, deep enough to stay themselves in the
 /// sun): four in five are white, black, grey or silver.
 const PAINTS: [([f32; 3], f32); 12] = [
-    ([0.72, 0.72, 0.70], 29.0),
+    ([0.62, 0.62, 0.604], 29.0),
     ([0.012, 0.012, 0.014], 21.0),
     ([0.10, 0.10, 0.11], 13.0),
     ([0.035, 0.037, 0.042], 8.0),
@@ -245,7 +245,8 @@ pub fn new_trip(sim: &mut TrafficSim, net: &mut RoadNetwork, i: usize) -> bool {
             if geom::xz(space.pos).distance(origin) < 80.0 {
                 continue;
             }
-            (Dest::Space { space: sp, lane, s: space.lane_s }, Some(sp))
+            let Some(s) = super::bays::stop_for(net, sp) else { continue };
+            (Dest::Space { space: sp, lane, s }, Some(sp))
         } else {
             let Some((l, len)) = pick_lane(sim) else { return false };
             let s = len * (0.2 + 0.6 * sim.rand());
@@ -325,8 +326,10 @@ fn wander(sim: &mut TrafficSim, net: &mut RoadNetwork, i: usize, from: LaneId, s
         if looks_for_space && gone > 250.0 {
             let free = |x: &&(SpaceId, f32)| x.1 > s + 5.0 && !net.occupancy.contains_key(&x.0);
             if let Some(x) = sim.index.spaces_on.get(&at).and_then(|v| v.iter().find(free)) {
-                space = Some(*x);
-                break;
+                if let Some(s) = super::bays::stop_for(net, x.0) {
+                    space = Some((x.0, s));
+                    break;
+                }
             }
         }
     }
@@ -687,26 +690,26 @@ pub fn leave_space(sim: &mut TrafficSim, net: &mut RoadNetwork, i: usize) {
         sim.cars[i].remove = true;
         return;
     };
-    if !merge_free(sim, net, lane, space.lane_s, sim.cars[i].id) {
-        sim.cars[i].state = CarState::Parked { until: t + 3.0 };
+    // (a car boxed in, or with too much traffic coming, stays a little longer)
+    let on_lane = net.lane(lane).map_or(0.0, |l| geom::project(&l.points, geom::xz(space.pos)).1);
+    let half = sim.cars[i].len * 0.5;
+    let way = super::bays::way_out(sim, net, i, &space).filter(|(_, to)| super::bays::may_pull_out(sim, net, lane, on_lane.min(*to) - half, on_lane.max(*to) + half, sim.cars[i].id));
+    let Some((way, to_s)) = way else {
+        let c = &mut sim.cars[i];
+        c.state = CarState::Parked { until: t + 2.0 + (c.id % 7) as f64 * 0.5 };
         return;
-    }
-    let mut pts = space.entry.clone();
-    pts.reverse();
-    if pts.len() < 2 {
-        pts = vec![space.pos, net.lane_point(lane, space.lane_s).map(|p| p.0).unwrap_or(space.pos)];
-    }
-    let len = geom::length(&pts);
+    };
     let c = &mut sim.cars[i];
     c.seg = Seg::Lane(lane);
-    c.s = space.lane_s;
+    c.s = to_s;
+    c.v = 0.0;
     c.lat = 0.0;
     c.lat_target = 0.0;
     c.plan.clear();
     c.conn = None;
     c.committed = None;
     c.prev_conn = None;
-    c.maneuver = Some(Maneuver { points: pts, s: 0.0, len });
+    c.maneuver = Some(way);
     c.state = CarState::Leaving;
     c.path_rev += 1;
 }

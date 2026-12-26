@@ -90,10 +90,12 @@ pub fn index_around(places: &mut [Place]) {
         .map(|(b, _)| {
             let c = [(b.0 as f32 + 0.5) * BLOCK_M, (b.1 as f32 + 0.5) * BLOCK_M];
             let far = |i: u32| super::genesis::d2(places[i as usize].door, c);
+            // (a centre has hundreds of small squares, which only draw from next door: they must not fill the list)
+            let draws = |i: u32, d: f32| d.sqrt() < places[i as usize].draws_from().sqrt() + BLOCK_M * 0.71;
             let offers = by_offer
                 .iter()
                 .map(|l| {
-                    let mut v: Vec<(f32, u32)> = l.iter().map(|i| (far(*i), *i)).filter(|x| x.0 < 3200.0 * 3200.0).collect();
+                    let mut v: Vec<(f32, u32)> = l.iter().map(|i| (far(*i), *i)).filter(|x| x.0 < 3200.0 * 3200.0 && draws(x.1, x.0)).collect();
                     v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
                     v.truncate(40);
                     v.into_iter().map(|x| x.1).collect()
@@ -202,6 +204,13 @@ impl Place {
     /// round that grows with it: with one square in a whole centre everybody would go there, and most would find no room.
     pub fn draws_from(&self) -> f32 {
         if self.square() { 6.0 * self.size[0] * self.size[1] } else { f32::MAX }
+    }
+
+    /// Of about the same time as another place. Worlds may hold towns of different ages side by side: people keep to
+    /// those of their own (villagers in robes went shopping in the modern suburb next door).
+    pub fn same_time(&self, o: &Place) -> bool {
+        const TODAY: i32 = 2025;
+        (self.year.unwrap_or(TODAY) - o.year.unwrap_or(TODAY)).abs() <= 75
     }
 
     pub fn is_open(&self, hour: f32) -> bool {

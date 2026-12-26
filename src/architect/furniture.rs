@@ -8,7 +8,9 @@
 //!
 //! Beds, seats, tables and storage are here; kitchens, washrooms, work and public rooms are in fittings.rs.
 
+use super::fittings::CORNERS;
 use super::geom::{hash_str, Rng};
+use super::greenery::floor_shade;
 use super::kit::*;
 use crate::treegen::Mesh;
 use glam::{Quat, Vec3};
@@ -58,6 +60,10 @@ fn toned(m: Mat, k: f32) -> Mat {
 /// Wood never varnished: beams, boards overhead, scrubbed tables.
 pub fn bare(m: &Mat) -> Mat {
     Mat { layer: m.layer | 64, ..*m }
+}
+/// Wood people eat and drink at: rings of cups, cuts and dents (rooms.wgsl `room_wood`).
+pub fn used(m: &Mat) -> Mat {
+    Mat { layer: m.layer | 128, ..*m }
 }
 pub fn clear_glass() -> Mat {
     Mat::new(M_GLASS, [0.93, 0.97, 0.95]).layer(CLEAR)
@@ -115,6 +121,9 @@ pub struct FurnSpec {
     pub colors: Vec<[f32; 3]>,
     #[serde(skip_serializing_if = "is_zero")]
     pub year: i32,
+    /// Nothing of its own on top: something else is put there.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bare: bool,
     /// Height of the ceiling over it in centimetres, for what reaches up there (0: not said).
     #[serde(skip_serializing_if = "is_zero")]
     pub head: i32,
@@ -187,6 +196,7 @@ pub(super) struct F {
     /// The ceiling's height over it, metres (0: not known).
     pub head: f32,
     pub analog: bool,
+    pub bare: bool,
     /// The lamps that burn on it: where, and how much light beside a table lamp.
     pub lit: Vec<(Vec3, f32)>,
 }
@@ -210,7 +220,7 @@ fn build(s: &FurnSpec) -> F {
         r = Rng::new(s.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 77);
     }
     let [w, h, d] = s.size;
-    let mut f = F { k: Kb::default(), c, r, e, tier, w, h, d, head: s.head as f32 / 100.0, analog: s.analog, lit: vec![] };
+    let mut f = F { k: Kb::default(), c, r, e, tier, w, h, d, head: s.head as f32 / 100.0, analog: s.analog, bare: s.bare, lit: vec![] };
     match s.item.as_str() {
         "bed_single" | "bed_double" | "bed_king" => f.bed(),
         "crib" => f.crib(),
@@ -347,6 +357,13 @@ impl F {
 
     fn chair_here(&mut self, kind: u8) {
         let (wd, dark, cloth, metal) = (self.c.wood, self.c.dark, self.c.cloth, self.c.metal);
+        // (what stands on a floor darkens it: without this chairs float in an evenly lit room)
+        floor_shade(&mut self.k, Vec3::ZERO, 0.46, 0.46, 0.65);
+        if kind != 9 {
+            for (x, z) in CORNERS {
+                floor_shade(&mut self.k, v3(x * 0.19, 0.0, z * 0.19), 0.12, 0.12, 0.8);
+            }
+        }
         match kind {
             // office chair: star base on twin wheels, gas spring, upholstered seat and curved back
             9 => {
@@ -804,6 +821,9 @@ impl F {
             let y = 0.045 + (h - 0.065) * (j as f32 + 0.8) / 4.0 - 0.075;
             self.k.moulded(-0.045, 0.045, y - 0.016, y + 0.016, d - 0.002, &[(0.0, 0.0), (0.0, 0.003), (0.003, 0.003), (0.0035, 0.001)], &self.c.metal.clone(), &plain([0.87, 0.85, 0.79], 0.8));
         }
+        if self.bare {
+            return;
+        }
         match self.r.int(0, 3) {
             0 => self.little_plant(v3(-w * 0.4, h, 0.0)),
             1 => self.papers(v3(0.0, h, 0.02), 0.12, 0.05),
@@ -832,6 +852,9 @@ impl F {
             self.fronts(-w + 0.02, w - 0.02, 0.435, h - 0.085, d - 0.024, 2, 1, false, &m);
         }
         // what is kept on top
+        if self.bare {
+            return;
+        }
         match self.r.int(0, 3) {
             0 => {
                 let c = plain(self.any(&[[0.34, 0.25, 0.19], [0.22, 0.27, 0.31], [0.4, 0.36, 0.3]]), 0.6);
@@ -1201,7 +1224,11 @@ impl F {
                 self.k.bx([s * (w * 0.5 - 0.07) - 0.01, h - 0.115, -d * 0.5 + 0.08], [s * (w * 0.5 - 0.07) + 0.01, h - 0.033, d * 0.5 - 0.08], &wd);
             }
             self.legs(w - 0.05, d - 0.05, h - 0.033, 0.066, &wd);
+            for (x, z) in CORNERS {
+                floor_shade(&mut self.k, v3(x * (w * 0.5 - 0.058), 0.0, z * (d * 0.5 - 0.058)), 0.18, 0.18, 0.8);
+            }
         }
+        floor_shade(&mut self.k, Vec3::ZERO, w * 0.7, d * 0.75, 0.6);
         let side = match item {
             "dining_set_4" => 1,
             "dining_set_6" => 2,
@@ -1295,7 +1322,8 @@ impl F {
 
     fn trestle(&mut self) {
         let (w, d, h) = (self.w, self.d, self.h);
-        let (wd, dark, pale) = (self.c.wood, self.c.dark, self.c.pale);
+        let (wd, dark, pale) = (used(&self.c.wood), self.c.dark, used(&self.c.pale));
+        floor_shade(&mut self.k, Vec3::ZERO, w * 0.62, d * 0.8, 0.45);
         // three thick boards on crossed trestles
         for i in 0..3 {
             let z = -d * 0.5 + d * i as f32 / 3.0;
@@ -1310,7 +1338,8 @@ impl F {
         // benches both sides
         for s in [-1.0f32, 1.0] {
             let z = s * (d * 0.5 + 0.2);
-            self.k.bx([-w * 0.45, 0.4, z - 0.14], [w * 0.45, 0.45, z + 0.14], &wd);
+            floor_shade(&mut self.k, v3(0.0, 0.0, z), w * 0.55, 0.3, 0.45);
+            self.k.bx([-w * 0.45, 0.4, z - 0.14], [w * 0.45, 0.45, z + 0.14], &self.c.wood);
             for x in [-w * 0.34, w * 0.34] {
                 self.k.bx([x - 0.025, 0.0, z - 0.12], [x + 0.025, 0.4, z + 0.12], &dark);
             }
