@@ -224,6 +224,9 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   so side ridges branch off the large ones and the summit is where they meet. Land below 120 m keeps its height to the
   centimetre. The turn is a fixed share of the slope: were it the slope of the larger ribs itself, the small ones would
   spin round within a few metres on gentle land and tear the ground (test `ribs_do_not_tear`).
+  Where crests of several sizes and a rib peak at one point they would add up to a thorn, so the upper part of the sum is
+  pressed together. On slopes the rock lies in beds (`bench`): walls and benches in turn, about 46 m and 15 m thick, which
+  dip and come and go along a face.
   ![The start world's mountains before and after ridges and valleys](images/ranges_before_after.jpg)
 - **Noise for the look alone** comes from a volume (`groundtex::noise_volume`, `tnoise3` in terrain.wgsl). What Rust or another
   shader works out as well (heights, the mosaic grass and plants follow) must keep using `vnoise3` and `fbm3`.
