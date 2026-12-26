@@ -2934,6 +2934,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - From afar such a roof no longer turns blank white when the sun stands just right: its fields shimmer unequally, and
   the pattern stays readable.
 
+### Metal roofs on stone towers
+- The gables, vaults and pyramids on top of stone towers are weathered metal trays with battens, no longer one smooth
+  sheet that turns blank white in the sun when seen from afar.
+
 ### Shops between the columns
 - The shops under an office or tower fill the bays between its columns. Each name hangs under the edge of the upper wall,
   on the street side of the columns, where nothing cuts it from any angle; signs over the pavement hang above it and
