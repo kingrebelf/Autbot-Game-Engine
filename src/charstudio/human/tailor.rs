@@ -832,6 +832,23 @@ pub fn cloak(ward: &Wardrobe, hem: f32, gap: f32, wide: f32, hand: &Hand, count:
     let hold: Vec<f32> = c.v.iter().map(|v| 0.95 * (1.0 - sstep(0.0, 1.2, v.hang))).collect();
     let touch = drape::hang(&mut c, ward.form(), &ws, &hold, |_, _, _| 1.0, hand, seed);
     if hem < 0.0 {
+        // (it hung in between the legs behind, crumpled there: it spans from one to the other)
+        let row = cols + 1;
+        for _ in 0..24 {
+            let was: Vec<Vec3> = c.v.iter().map(|v| v.p).collect();
+            for j in 1..rows {
+                let k = 0.6 * sstep(0.40, 0.60, j as f32 / rows as f32);
+                for i in 1..cols {
+                    let at = j * row + i;
+                    c.v[at].p = was[at].lerp((was[at - 1] + was[at + 1] + was[at - row] + was[at + row]) * 0.25, k);
+                }
+            }
+            // (its hem, along itself)
+            for i in 1..cols {
+                let at = rows * row + i;
+                c.v[at].p = was[at].lerp((was[at - 1] + was[at + 1]) * 0.5, 0.5);
+            }
+        }
         // the deep folds a full round of cloth falls in, from the shoulders down, no two as wide as each other
         let folds = (cols as f32 / 5.0).min(11.0);
         let at = |k: f32| (seed % 97) as f32 * 0.37 + k;
@@ -842,7 +859,7 @@ pub fn cloak(ward: &Wardrobe, hem: f32, gap: f32, wide: f32, hand: &Hand, count:
             let deep = 0.55 + 0.45 * (t * 13.0 + at(4.0)).sin();
             let out = Vec3::new(v.p.x, 0.0, v.p.z - neck.z).normalize_or_zero();
             // (outwards only: its valleys stay where the cloth found the body)
-            v.p += out * u * (0.35 * sstep(0.35, 0.65, f) + 0.42 * deep * (0.5 + 0.5 * turn.cos()).powf(0.8) * sstep(0.22, 0.95, f));
+            v.p += out * u * (0.60 * sstep(0.35, 0.65, f) + 0.42 * deep * (0.5 + 0.5 * turn.cos()).powf(0.8) * sstep(0.22, 0.95, f));
         }
     }
     for (v, t) in c.v.iter_mut().zip(&touch) {
