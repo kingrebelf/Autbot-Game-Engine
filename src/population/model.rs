@@ -203,7 +203,9 @@ impl Place {
     /// From how far (squared) people come here on their own. A square holds as many as its size, so it draws from a
     /// round that grows with it: with one square in a whole centre everybody would go there, and most would find no room.
     pub fn draws_from(&self) -> f32 {
-        if self.square() { 6.0 * self.size[0] * self.size[1] } else { f32::MAX }
+        // (and the smallest still from the doors round it: from its own size alone it drew on one building or none, and
+        // stood empty at noon among towers)
+        if self.square() { 70.0 * 70.0 + 6.0 * self.size[0] * self.size[1] } else { f32::MAX }
     }
 
     /// Of about the same time as another place. Worlds may hold towns of different ages side by side: people keep to

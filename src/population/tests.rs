@@ -974,9 +974,9 @@ fn squares_are_places_entered_from_the_street() {
         let p = Place { kind: super::square_kind(k), ..Default::default() };
         assert!(p.outdoor() && !p.offers().is_empty(), "{k}");
     }
-    // a small one draws from next door, a big one from the blocks round it
+    // a small one draws from the doors round it, a big one from the blocks round it
     let far = |w: f32| Place { kind: "plaza".into(), category: "away".into(), size: [w, w], ..Default::default() }.draws_from().sqrt();
-    assert!((30.0..50.0).contains(&far(16.0)) && (150.0..200.0).contains(&far(70.0)));
+    assert!((70.0..95.0).contains(&far(16.0)) && (150.0..200.0).contains(&far(70.0)));
     assert_eq!(Place { kind: "city_park".into(), category: "leisure".into(), size: [9.0, 9.0], ..Default::default() }.draws_from(), f32::MAX);
     // a street along x = 30
     let street = |p: [f32; 2]| super::to_line(p, [30.0, -100.0], [30.0, 100.0]);

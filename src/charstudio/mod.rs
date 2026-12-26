@@ -281,6 +281,11 @@ pub fn body_of(l: &Look) -> Result<(String, crate::anim::Model), String> {
 }
 
 impl Look {
+    /// Dressed as they like, not for a job?
+    pub fn own_clothes(&self) -> bool {
+        own_clothes(self.outfit)
+    }
+
     /// What the same person wears in another year, in a region of the architect's rules ("" or unknown: anywhere).
     pub fn in_year(mut self, year: i32, region: &str, cold: bool) -> Look {
         let Some(era) = ERAS.iter().find(|e| year < e.0) else { return self };

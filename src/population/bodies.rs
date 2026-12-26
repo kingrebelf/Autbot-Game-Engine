@@ -867,7 +867,7 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
     for (_, id, _) in cands.iter().filter(|c| c.0 >= near) {
         let Some(b) = e.population.bodies.get(id).filter(|b| !b.exact && !b.lent) else { continue };
         if let Some(l) = b.look
-            && let Some((path, true)) = w.pick(&l, &worn)
+            && let Some((path, true)) = w.pick(&l, &worn_round(&e.population, &worn, &l, *id, e.population.crowd.get(b.w).map_or([0.0; 2], |q| q.pos)))
         {
             let path = path.to_string();
             *worn.entry(path.clone()).or_insert(0) += 1;
@@ -888,6 +888,21 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
         b.phase = true;
     }
     e.population.wardrobe = w;
+}
+
+/// Nobody walks beside their double, m.
+const DOUBLES_M: f32 = 45.0;
+
+/// `worn` as it looks to somebody at `at` who may wear what they like: a model that someone round them wears counts as
+/// worn by several more, so that they come in another one.
+fn worn_round(st: &PopState, worn: &HashMap<String, u32>, look: &Look, me: u32, at: P2) -> HashMap<String, u32> {
+    let mut m = worn.clone();
+    if look.own_clothes() {
+        for (_, b) in st.bodies.iter().filter(|(id, b)| **id != me && b.look.is_some() && st.crowd.get(b.w).is_some_and(|q| d2(q.pos, at) < DOUBLES_M * DOUBLES_M)) {
+            *m.entry(b.mesh.clone()).or_insert(0) += 4;
+        }
+    }
+    m
 }
 
 /// How many wear each model.
@@ -918,7 +933,7 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool, worn: &mut H
     let generated = st.settings.mesh == "generated";
     let look = look_of(r, &st.places, cold);
     let (mesh, exact) = if generated {
-        match st.wardrobe.pick(&look, worn) {
+        match st.wardrobe.pick(&look, &worn_round(st, worn, &look, id, sim::position(r, &st.places, now))) {
             Some((p, _)) if st.wardrobe.filling() && worn.get(p).is_some_and(|n| *n >= ALIKE) => return false,
             Some((p, x)) => {
                 let p = p.to_string();
