@@ -1130,7 +1130,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // (hair is a heap of cards a millimetre apart, and carries its own shade: the screen's drew a dark rim round every lock,
     // so that short hair looked like scales wherever the sun was not on it)
     let seen = mix(1.0, ss.a, select(select(1.0, 0.35, skin), 0.55, hair));
-    let occ = s_ao * mix(mix(seen, sqrt(seen), s.foliage), 0.3 + 0.7 * sqrt(seen), in_room);
+    var occ = s_ao * mix(mix(seen, sqrt(seen), s.foliage), 0.3 + 0.7 * sqrt(seen), in_room);
+    // (what looks down on a face, under the brow, the nose and the chin, does not see the open ground but the cheeks, the
+    // chest and the ground in the body's own shadow: lit like the rest, a face at noon was flat)
+    if (skin) { occ *= 1.0 - 0.42 * smoothstep(0.05, 0.85, -nu.y); }
     // sky light that reaches a shaded surface has been filtered by leaves on the way
     let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
     // A surface that does not face straight up sees ground instead of sky over part of

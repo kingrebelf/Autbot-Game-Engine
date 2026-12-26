@@ -62,7 +62,9 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrM
     let share = floor(uv.y) / 15.0;
     // (nor is it one strand any more where a pixel covers several: their numbers average to a half, and a threshold on
     // that would turn whole ribbons grey or dark)
-    let px = min(length(dux * vec2f(2048.0, 1024.0)), length(duy * vec2f(2048.0, 1024.0)));
+    // (measured across the strands, whichever way they run on the screen: by the smaller of the two screen directions, one
+    // stretch of a lock that lay level showed its strands, hard and dark, and the rest of it did not)
+    let px = length(vec2f(dux.x, duy.x)) * 2048.0;
     let one = smoothstep(0.01, 0.08, b.b) * (1.0 - smoothstep(0.7, 2.5, px));
     let grey = mix(share, smoothstep(b.g - 0.17, b.g + 0.17, share * 1.34 - 0.17), one);
     var pig = pow(max(m.base.rgb, vec3f(1e-4)), vec3f(clamp(1.2 - 0.2 * own, 0.8, 1.3))) * (0.55 + 0.45 * own);
@@ -146,6 +148,12 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     // a metal has no diffuse colour; its tint goes into the reflection, which lit() keeps grey, so it keeps a
     // little of the colour as diffuse
     o.f0 = mix(0.04, 0.7, metal);
+    // (what hair covers of the scalp has no oily film and no fuzz of its own to shine: black hair was grey felt)
+    if ((m.tex2.w & 15u) == SHADE_HAIR && m.layer.w > 0.5 && strand_shade(uv, m)) {
+        let hid = clamp(1.0 - o.ext.x * 2.0, 0.0, 1.0);
+        o.f0 *= 1.0 - 0.85 * hid;
+        o.ext.w *= 1.0 - 0.8 * hid;
+    }
     o.albedo = o.albedo * mix(1.0, 0.35, metal);
     o.ao = 1.0;
     if (maps && pbr_has(m.tex.w)) {
