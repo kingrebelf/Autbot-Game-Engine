@@ -18,6 +18,15 @@ const MAX_BYTES: u64 = 1 << 30;
 /// A file of another build that is bigger than this is not taken over (one build's pipelines are about 22 MB).
 const SEED_BYTES: u64 = 128 << 20;
 
+/// Make a pipeline and note how long that took (`RUST_LOG=autbot::pipecache=debug`): what the driver finds in its cache
+/// takes a few milliseconds, what it has to compile takes seconds.
+pub fn timed<P>(label: &str, make: impl FnOnce() -> P) -> P {
+    let t0 = std::time::Instant::now();
+    let p = make();
+    log::debug!("pipeline {label}: {:.2}s", t0.elapsed().as_secs_f32());
+    p
+}
+
 /// The feature a device needs for the cache, if the adapter has it and it is not turned off.
 pub fn features(adapter: &wgpu::Adapter) -> wgpu::Features {
     if dir().is_some() && adapter.features().contains(wgpu::Features::PIPELINE_CACHE) {

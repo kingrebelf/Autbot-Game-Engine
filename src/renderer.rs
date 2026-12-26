@@ -1965,7 +1965,7 @@ impl Renderer {
         // (what these two describe is made further down, all together: `make_together!`)
         let compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &'static str| {
             let (device, l, m, pc) = (device.clone(), l.clone(), m.clone(), pcache.clone());
-            Lazy::new(move || device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&l), module: &m, entry_point: Some(entry), compilation_options: Default::default(), cache: pc.as_ref() }))
+            Lazy::new(move || crate::pipecache::timed(entry, || device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&l), module: &m, entry_point: Some(entry), compilation_options: Default::default(), cache: pc.as_ref() })))
         };
         let hiz = crate::hiz::HiZ::new(&device, postfx.depth(), width, height, 1);
         let sky_clouds = crate::sky_clouds::SkyClouds::new(&device, &m_sky_lite, &bgl_globals_lite, &hiz.bgl_cull, width, height);
@@ -2025,7 +2025,7 @@ impl Renderer {
             let (device, l, m, buffers, targets, constants, pc) = (device.clone(), l.clone(), m.clone(), buffers.to_vec(), targets.to_vec(), constants.to_vec(), pcache.clone());
             Lazy::new(move || {
                 let co = || wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() };
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                crate::pipecache::timed(label, || device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(label),
                     layout: Some(&l),
                     vertex: wgpu::VertexState { module: &m, entry_point: Some(vs), compilation_options: co(), buffers: &buffers },
@@ -2035,7 +2035,7 @@ impl Renderer {
                     fragment: fs_entry.map(|e| wgpu::FragmentState { module: &m, entry_point: Some(e), compilation_options: co(), targets: &targets }),
                     multiview_mask: None,
                     cache: pc.as_ref(),
-                })
+                }))
             })
         };
         let ms1 = wgpu::MultisampleState::default();
@@ -2074,7 +2074,7 @@ impl Renderer {
             let (device, l, m, targets, constants, pc) = (device.clone(), l.clone(), m.clone(), targets.to_vec(), constants.to_vec(), pcache.clone());
             Lazy::new(move || {
                 let co = || wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() };
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                crate::pipecache::timed(label, || device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(label),
                     layout: Some(&l),
                     vertex: wgpu::VertexState { module: &m, entry_point: Some(vs), compilation_options: co(), buffers: &[] },
@@ -2084,12 +2084,12 @@ impl Renderer {
                     fragment: fs_entry.map(|e| wgpu::FragmentState { module: &m, entry_point: Some(e), compilation_options: co(), targets: &targets }),
                     multiview_mask: None,
                     cache: pc.as_ref(),
-                })
+                }))
             })
         };
         let lazy_compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &'static str, constants: &[(&'static str, f64)]| {
             let (device, l, m, constants, pc) = (device.clone(), l.clone(), m.clone(), constants.to_vec(), pcache.clone());
-            Lazy::new(move || device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&l), module: &m, entry_point: Some(entry), compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() }, cache: pc.as_ref() }))
+            Lazy::new(move || crate::pipecache::timed(entry, || device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&l), module: &m, entry_point: Some(entry), compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() }, cache: pc.as_ref() })))
         };
         let p_terrain = [&m_terrain, &m_terrain_s, &m_terrain_lp, &m_terrain_lp_s].map(|m| lazy("terrain", &l_terrain, m, "vs", Some("fs"), &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), &[]));
         let p_terrain_karst = [&m_terrain_k[0], &m_terrain_k[1]].map(|m| lazy("terrain karst", &l_terrain, m, "vs", Some("fs"), &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), &[]));
