@@ -69,7 +69,7 @@ fn crop_stand(crop: i32, p: vec2f) -> vec2f {
     let a = vnoise_d(p * 0.085, 63u).x;
     let b = vnoise_d(p * 0.31 + 7.7, 64u).x;
     let laid = select(0.0, smoothstep(0.42, 0.72, vnoise_d(p * vec2f(0.055, 0.085) + 31.0, 65u).x + 0.22 * b), crop == 0);
-    return vec2f((1.0 + 0.15 * a + 0.10 * b) * (1.0 - 0.42 * laid), laid);
+    return vec2f((1.0 + 0.15 * a + 0.10 * b) * (1.0 - 0.26 * laid), laid);
 }
 // Its colour at height t: no two plants alike, and broad drifts over the field.
 fn crop_color(k: Crop, p: vec2f, s: u32, t: f32) -> vec3f {
@@ -199,7 +199,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         let f = crop_ground(0u, wp);
         crop = f.crop;
         if (crop >= 0) {
-            if (rand_u(h0 + 31u) > smoothstep(0.0, 1.3, f.edge + 0.55 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.12, 66u).x) || (mul > 1 && (crop == 1 || crop == 2 || crop == 7))) { return out; }
+            if (rand_u(h0 + 31u) > smoothstep(0.0, 2.0, f.edge + 1.5 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.045, 67u).x + 0.7 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.12, 66u).x) || (mul > 1 && (crop == 1 || crop == 2 || crop == 7))) { return out; }
             // the sprayer's wheels keep two tracks open, every 12 m (as entity.wgsl crop_rows paints them)
             let tl = fract(f.across / 12.0) * 12.0;
             if (crop <= 1 && min(abs(tl - 5.0), abs(tl - 6.9)) < 0.24) { return out; }
@@ -246,9 +246,9 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         bs = biome_here(0u, wp, sp.dir, h, slope);
     }
     let dens_forest = select(forest_density_f(0u, wp, sp.dir, h, slope, bs.d.x), 0.0, mown);
-    // under trees grass keeps to the light gaps, in clumps, instead of a thin even sprinkle
-    let glade = smoothstep(0.56, 0.78, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5);
-    var amount = mix(1.0, glade * 0.6, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13, 0.23, slope)) * grows;
+    // under trees grass and herbs keep to the light gaps, in clumps, instead of a thin even sprinkle
+    let glade = smoothstep(0.46, 0.70, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5);
+    var amount = mix(1.0, glade * 0.9, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13, 0.23, slope)) * grows;
     let tl = PL.bodies[0].biome0.zw;
     // (g_wl: the sea, or the river that runs here)
     amount *= smoothstep(g_wl + 1.0, g_wl + 2.5, h) * (1.0 - smoothstep(tl.x + 50.0, tl.y, climate_height(0u, h, sp.dir)));
@@ -469,7 +469,7 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
         root = p + vec2f(cos(ang), sin(ang)) * k.spread * sqrt(rand_u(bseed + 1u));
         let st = crop_stand(crop, p);
         height = (k.h + k.dh * (r2 - 0.35)) * st.x * mix(0.8, 1.0, keep);
-        lean = k.lean * (0.5 + r3) + 0.9 * st.y;
+        lean = k.lean * (0.5 + r3) + 0.42 * st.y;
         width = k.w * (0.8 + 0.5 * rand_u(bseed + 4u)) * (1.0 + (1.0 - keep) * 2.0);
         // (never thinner than about half a pixel)
         width = max(width, length(vec3f(root.x, h, root.y) - G.cam_pos.xyz) * 0.00050);
