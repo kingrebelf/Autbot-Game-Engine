@@ -41,6 +41,9 @@ pub struct RoomLight {
     /// brightness of 1)
     #[serde(skip_serializing_if = "is_zero")]
     pub fire: f32,
+    /// where the fire is, x and z
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fire_at: Option<[f32; 2]>,
     /// x, y, z, share of the flux, half width, half depth
     pub lamps: Vec<[f32; 6]>,
     /// side (0 = -z, 1 = +x, 2 = +z, 3 = -x), middle along it, middle's height, half width, half height
@@ -65,7 +68,7 @@ impl RoomLight {
         if self.lamps.len() > MAX_LAMPS || self.windows.len() > MAX_WINDOWS || self.boxes.len() > MAX_BOXES {
             return Err(format!("room light: at most {MAX_LAMPS} lamps, {MAX_WINDOWS} windows and {MAX_BOXES} boxes"));
         }
-        let all = self.centre.iter().chain(&self.half).chain([&self.flux, &self.round, &self.fire]).chain(self.lamps.iter().flatten()).chain(self.windows.iter().flatten()).chain(self.boxes.iter().flatten()).chain(self.colors.iter().flatten());
+        let all = self.centre.iter().chain(&self.half).chain([&self.flux, &self.round, &self.fire]).chain(self.fire_at.iter().flatten()).chain(self.lamps.iter().flatten()).chain(self.windows.iter().flatten()).chain(self.boxes.iter().flatten()).chain(self.colors.iter().flatten());
         if all.into_iter().any(|v| !v.is_finite()) || self.half.iter().any(|h| *h <= 0.0) || self.flux < 0.0 || self.fire < 0.0 {
             return Err("room light: numbers must be finite, the room must have a size".into());
         }
@@ -155,6 +158,13 @@ pub struct RoomGpu {
     pub lamp: LightGpu,
 }
 
+impl RoomGpu {
+    /// Whether an open fire lights it.
+    pub fn by_fire(&self) -> bool {
+        self.data[HEAD - 1][3] > 0.0
+    }
+}
+
 fn pack(a: f32, b: f32) -> f32 {
     let q = |v: f32| (v * 64.0).round().clamp(0.0, 4095.0);
     q(a) + q(b) / 4096.0
@@ -190,7 +200,9 @@ pub fn gpu(r: &RoomLight, rel: DVec3, axes: DMat3, lamp: LightGpu, on: bool) -> 
         out += [Vec3::NEG_Z, Vec3::X, Vec3::Z, Vec3::NEG_X][w[0] as usize & 3] * (w[3] * w[4]);
     }
     data.push(v((axes * out.normalize_or_zero().as_dvec3()).as_vec3().to_array(), 0.0));
-    data.push(v(std::array::from_fn(|i| FIRE[i] * r.fire * gain[i]), 0.0));
+    // (counted from the room's corner, so that no place is 0: that is for none)
+    let fire_at = r.fire_at.map_or(0.0, |[x, z]| pack((x + r.half[0]).max(0.05), (z + r.half[2]).max(0.05)));
+    data.push(v(std::array::from_fn(|i| FIRE[i] * r.fire * gain[i]), fire_at));
     debug_assert_eq!(data.len(), HEAD);
     for l in &r.lamps {
         // (x, z, half sizes, and in one number the height and the share of the light: one read a lamp)

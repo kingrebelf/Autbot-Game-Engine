@@ -230,7 +230,7 @@ impl Pack {
         match self.head.images.get(name).map(|i| i.5.as_slice()) {
             Some([r, g, b, ..]) => [*r, *g, *b],
             Some([l]) => [*l; 3],
-            _ if name == "cut_jeans" => [0.60; 3],
+            _ if name == "cut_jeans" => [0.56; 3],
             _ if name.starts_with("cut_") => [0.92; 3],
             _ => [1.0; 3],
         }

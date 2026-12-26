@@ -4949,10 +4949,13 @@ fn shade(i: VOut) -> vec4f {
             if (layer == 62u) {
                 // (kit.rs LAMPSHADE: cloth with the bulb behind it, fading towards its outline)
                 let look = abs(dot(n, normalize(i.rel)));
-                shine = 0.22 + 0.62 * look * look;
+                // (`ao`: how near the bulb. What comes through cloth is warmer than the bulb, most where it comes a long way)
+                shine = 0.30 + 0.85 * look * look * i.ao;
+                m.alb = base * 0.35;
+                m.emit = base * mix(vec3f(1.16, 0.74, 0.40), vec3f(1.22, 0.96, 0.62), look * look * i.ao) * on * shine;
                 m.rough = 0.9;
             }
-            m.emit = base * on * shine;
+            if (layer != 62u) { m.emit = base * on * shine; }
         }
         default: {}
     }
@@ -5419,7 +5422,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     a *= mix(vec3f(1.0), vec3f(0.34, 0.17, 0.15), shut);
     // (the edges a millimetre wide that look up from the lower lid, under brow and lashes, and from the lower lip, under
     // the upper one)
-    let ledge = smoothstep(0.30, 0.70, ng.y) * near * max(smoothstep(0.5, 0.9, y.z), lips * (1.0 - smoothstep(0.70, 0.95, (*s).ao)));
+    let ledge = smoothstep(0.30, 0.70, ng.y) * near * max(smoothstep(0.5, 0.9, y.z), smoothstep(0.10, 0.50, lips) * (1.0 - smoothstep(0.70, 0.95, (*s).ao)));
     a *= mix(vec3f(1.0), vec3f(0.38, 0.27, 0.25), ledge);
     cavity *= (1.0 - 0.85 * shut) * (1.0 - 0.7 * ledge);
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
