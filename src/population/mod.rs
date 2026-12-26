@@ -1557,10 +1557,11 @@ pub fn arrive(e: &mut Engine) {
     e.population.at_once = true;
     let mut done = 0;
     // (their ways are found on another thread: a few rounds until all have one)
-    while done < 6 && t.elapsed().as_secs_f32() < 4.0 {
+    // (and a full body for each of those right in front of the camera, a second or so apiece the first time)
+    while done < 6 && t.elapsed().as_secs_f32() < if e.population.wardrobe.sewing_close() { 20.0 } else { 4.0 } {
         tick_all(e, TICK_S);
         std::thread::sleep(std::time::Duration::from_millis(5));
-        done = if e.population.behind.is_empty() && e.population.to_spawn.is_empty() && !e.population.wardrobe.filling() { done + 1 } else { 0 };
+        done = if e.population.behind.is_empty() && e.population.to_spawn.is_empty() && !e.population.wardrobe.filling() && !e.population.wardrobe.sewing_close() { done + 1 } else { 0 };
     }
     e.population.at_once = false;
     // (whoever is new stands with the arms out until the first pose)

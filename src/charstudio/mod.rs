@@ -291,7 +291,14 @@ pub fn look_height(l: &Look) -> f32 {
 
 /// The body of a look: its file, made now if need be (a second or so: not on the frame's thread), and its model.
 pub fn body_of(l: &Look) -> Result<(String, crate::anim::Model), String> {
-    let m = build(&l.profile(), None)?;
+    body_in(l, "crowd")
+}
+
+/// The same in a level of detail of its own.
+fn body_in(l: &Look, detail: &str) -> Result<(String, crate::anim::Model), String> {
+    let mut p = l.profile();
+    p["detail"] = json!(detail);
+    let m = build(&p, None)?;
     let model = crate::anim::load(&m.path).map_err(|e| e.to_string())?;
     Ok((m.path, model))
 }
@@ -378,12 +385,42 @@ pub struct Wardrobe {
     ready: Vec<(Look, String)>,
     failed: Vec<Look>,
     jobs: Vec<(Look, std::sync::mpsc::Receiver<Tailored>)>,
+    /// the full bodies of those right in front of the camera, by the file of the crowd's body they stand in for:
+    /// the file, and when somebody last wore it
+    close: std::collections::HashMap<String, (String, f64)>,
+    close_failed: std::collections::HashSet<String>,
+    close_job: Option<(String, std::sync::mpsc::Receiver<Tailored>)>,
     /// the last error, for population_info
     pub error: Option<String>,
 }
 
 /// How many bodies are made at a time, so a crowd is soon more than the same few people.
 const TAILORS: usize = 3;
+/// How many full bodies are kept (each about 10 MB on the graphics card and as much beside it).
+const CLOSE_MODELS: usize = 16;
+
+/// Make a body away from the frame, with all that the first frame to show it needs.
+fn sew(l: Look, detail: &'static str) -> std::sync::mpsc::Receiver<Tailored> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    human::pool().spawn(move || {
+        let r = std::panic::catch_unwind(|| {
+            let (path, model) = body_in(&l, detail)?;
+            let cloth = crate::cloth::build(&path, &model, &Value::Null, &mut vec![]);
+            Ok(Sewn { skin: model.gpu_source(), model: std::sync::Arc::new(model), cloth, path })
+        })
+        .unwrap_or_else(|_| Err("making a resident's body failed".into()));
+        let _ = tx.send((l, r));
+    });
+    rx
+}
+
+/// Hand a finished body to the frame.
+fn hang_up(m: Sewn, anims: &mut crate::anim::Anims) -> String {
+    anims.cloth.models.entry(m.path.clone()).or_insert(m.cloth);
+    anims.sources.insert(m.path.clone(), m.skin);
+    anims.models.entry(m.path.clone()).or_insert(Ok(m.model));
+    m.path
+}
 
 impl Wardrobe {
     pub fn len(&self) -> usize {
@@ -437,10 +474,8 @@ impl Wardrobe {
         for (look, rx) in std::mem::take(&mut self.jobs) {
             match rx.try_recv() {
                 Ok((l, Ok(m))) => {
-                    anims.cloth.models.entry(m.path.clone()).or_insert(m.cloth);
-                    anims.sources.insert(m.path.clone(), m.skin);
-                    anims.models.entry(m.path.clone()).or_insert(Ok(m.model));
-                    self.ready.push((l, m.path));
+                    let path = hang_up(m, anims);
+                    self.ready.push((l, path));
                 }
                 Ok((l, Err(e))) => {
                     self.error = Some(e);
@@ -466,18 +501,54 @@ impl Wardrobe {
             next = next.or(Some(l));
         }
         if let Some(l) = next {
-            let (tx, rx) = std::sync::mpsc::channel();
-            self.jobs.push((l, rx));
-            human::pool().spawn(move || {
-                let r = std::panic::catch_unwind(|| {
-                    let (path, model) = body_of(&l)?;
-                    let cloth = crate::cloth::build(&path, &model, &Value::Null, &mut vec![]);
-                    Ok(Sewn { skin: model.gpu_source(), model: std::sync::Arc::new(model), cloth, path })
-                })
-                .unwrap_or_else(|_| Err("making a resident's body failed".into()));
-                let _ = tx.send((l, r));
-            });
+            self.jobs.push((l, sew(l, "crowd")));
         }
+    }
+
+    /// The full body that stands in for the crowd's body `path` close by, if it is made (`now`: engine seconds).
+    pub fn close(&mut self, path: &str, now: f64) -> Option<&str> {
+        let c = self.close.get_mut(path)?;
+        c.1 = now;
+        Some(&c.0)
+    }
+
+    /// Whether a full body that somebody close by waits for is still being made.
+    pub fn sewing_close(&self) -> bool {
+        self.close_job.is_some()
+    }
+
+    /// Collect a finished full body, and start on the first of `wanted` (crowd bodies, the nearest wearer first) that has
+    /// none. Returns the file of one that nobody has worn for longest and that makes room.
+    pub fn tick_close<'a>(&mut self, mut wanted: impl Iterator<Item = &'a str>, anims: &mut crate::anim::Anims, now: f64) -> Option<String> {
+        if let Some((of, rx)) = self.close_job.take() {
+            match rx.try_recv() {
+                Ok((_, Ok(m))) => {
+                    self.close.insert(of, (hang_up(m, anims), now));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.close_job = Some((of, rx));
+                    return None;
+                }
+                Ok((_, Err(e))) => {
+                    self.error = Some(e);
+                    self.close_failed.insert(of);
+                }
+                Err(_) => {
+                    self.close_failed.insert(of);
+                }
+            }
+        }
+        // (the crowd itself comes first: nobody is a full body beside people who are none yet)
+        if !self.filling()
+            && let Some((l, p)) = wanted.find(|p| !self.close.contains_key(*p) && !self.close_failed.contains(*p)).and_then(|p| self.ready.iter().find(|r| r.1 == p))
+        {
+            self.close_job = Some((p.clone(), sew(*l, "standard")));
+        }
+        if self.close.len() <= CLOSE_MODELS {
+            return None;
+        }
+        let old = self.close.iter().filter(|(_, c)| c.1 < now - 5.0).min_by(|a, b| a.1.1.total_cmp(&b.1.1).then_with(|| a.0.cmp(b.0))).map(|(k, _)| k.clone())?;
+        self.close.remove(&old).map(|c| c.0)
     }
 }
 

@@ -3091,6 +3091,14 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Closely cropped hair thins out over a longer way at the hairline.
 - Resting smiles are slighter, and fewer mouths stand open.
 
+### Hairlines, and full bodies close by
+
+- **People you walk up to are no longer the light bodies of a crowd.** The six residents nearest you within 8 m change to
+  their full body: rounded sleeves, whole hems, fingernails, all their hair. They go on with what they were doing.
+- Long hair is swept back from the forehead over its hairline, which was a blurred band of colour. A parting is a line of a
+  millimetre or two that is lost in the first hairs; locks no longer dip under the scalp's shade in torn patches.
+- Hair tied back begins with fine hairs instead of a blurred edge, and dark cropped hair darkens evenly from the brow up.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.

@@ -167,6 +167,9 @@ for the people nearest the player first, and cached in `characters/cache/`. Unti
 the closest one there is (same sex, never a child's for a grown-up), or is not shown if there is none yet; they
 change clothes only when more than 55 m away. At most 48 different models are made: a crowd model is a few megabytes
 of vertices, clips and textures, so that is a bound on memory however many people live in the city.
+Those bodies are light ones, made to be seen in a crowd. The six residents nearest the player within 8 m wear the same
+person's `standard` body instead (also made in the background; at most 16 are kept) and go on with their step or gesture
+in it; from 11 m on they are light again. It is left out where `animated_vertex_budget` has no room for it.
 `set_population {mesh: "characters/person.glb", walk_clip, idle_clip}` uses one model for all, `mesh: "cylinder"`
 the old stand-ins.
 
