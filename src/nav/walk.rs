@@ -241,6 +241,13 @@ impl PartialOrd for Q {
     }
 }
 
+/// A number mixed from two (for `WalkNet::route`).
+fn liking(a: u64, b: u64) -> u64 {
+    let x = (a ^ b.wrapping_add(0x9e37_79b9_7f4a_7c15)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let x = (x ^ x >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ x >> 31
+}
+
 /// How far people stay from a wall while walking.
 const WALL: f32 = 0.35;
 
@@ -650,6 +657,10 @@ impl WalkNet {
 
     /// A walk between two places: along pavements and over crossings, round buildings. None when there is no way
     /// (it never fails for two points in the same town: without a pavement it goes over open ground).
+    ///
+    /// In a grid of streets many ways are as good as each other, and taking the very shortest sends everybody along the
+    /// same side of the same street. So each pair of ends likes some pavements up to a fifth less than others, which
+    /// spreads people over both sides and over the streets beside each other; the same two ends give the same walk.
     pub fn route(&self, from: P2, to: P2) -> Path {
         let (f, t) = (v(from), v(to));
         let direct = |me: &Self| {
@@ -665,6 +676,9 @@ impl WalkNet {
         if starts.is_empty() || goals.is_empty() {
             return direct(self);
         }
+        let taste = [from[0], from[1], to[0], to[1]].iter().fold(0u64, |h, x| liking(h, (x * 4.0).round() as i32 as u64));
+        // (never below the length, or the search would not find the best way)
+        let cost = |e: u32| self.edges[e as usize].cost * (1.0 + 0.2 * (liking(taste, e as u64) >> 40) as f32 / (1u64 << 24) as f32);
         // A* over the nodes; the ends join in through the edges they stand beside
         let n = self.nodes.len();
         let mut g = vec![f32::MAX; n + 1];
@@ -675,7 +689,7 @@ impl WalkNet {
         let mut last: usize = 0;
         for (k, (e, s, _, dd)) in starts.iter().enumerate() {
             let ed = &self.edges[*e as usize];
-            let per = ed.cost / ed.len.max(0.01);
+            let per = cost(*e) / ed.len.max(0.01);
             for (node, l) in [(ed.a, *s), (ed.b, ed.len - s)] {
                 let c = dd * 1.2 + l * per;
                 if c < g[node as usize] {
@@ -710,7 +724,8 @@ impl WalkNet {
             for &ei in &self.adj[u as usize] {
                 let ed = &self.edges[ei as usize];
                 let o = if ed.a == u { ed.b } else { ed.a };
-                let ng = gu + ed.cost;
+                let whole = cost(ei);
+                let ng = gu + whole;
                 if ng < g[o as usize] {
                     g[o as usize] = ng;
                     prev[o as usize] = (u, ei);
@@ -719,7 +734,7 @@ impl WalkNet {
                 for (m, (e2, s2, _, dd2)) in goals.iter().enumerate() {
                     if *e2 == ei {
                         let l = if ed.a == u { *s2 } else { ed.len - s2 };
-                        let ng = gu + dd2 * 1.2 + l * ed.cost / ed.len.max(0.01);
+                        let ng = gu + dd2 * 1.2 + l * whole / ed.len.max(0.01);
                         if ng < g[n] {
                             g[n] = ng;
                             prev[n] = (u, ei);
@@ -1058,6 +1073,35 @@ pub mod tests {
         // room for a crowd
         let c = w.open_area([180.0, 45.0], 6.0, 80.0);
         assert!(w.openness(c, 6.0) > 0.7, "{c:?} {}", w.openness(c, 6.0));
+    }
+
+    /// Of the people who walk along a street, a good part is on either side (once nearly all took the same one).
+    #[test]
+    fn walkers_use_both_sides_of_a_street() {
+        let (w, fronts) = town(8);
+        // walkers by street and side: which pavement each walk is on halfway along each block
+        let mut on: std::collections::BTreeMap<(bool, i32, i32), [u32; 2]> = Default::default();
+        for i in 0..1500usize {
+            let p = w.route(fronts[(i * 37) % fronts.len()], fronts[(i * 61 + 13) % fronts.len()]);
+            for x in p.pts.windows(2) {
+                for k in 0..2 {
+                    let (a, b, o) = (x[0][k], x[1][k], x[0][1 - k]);
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    let street = (o / 90.0).round();
+                    if (o - street * 90.0).abs() > 12.0 || (x[1][1 - k] - o).abs() > 3.0 {
+                        continue;
+                    }
+                    for block in (lo / 90.0 - 0.5).ceil() as i32..=(hi / 90.0 - 0.5).floor() as i32 {
+                        on.entry((k == 0, street as i32, block)).or_default()[(o > street * 90.0) as usize] += 1;
+                    }
+                }
+            }
+        }
+        let busy: Vec<_> = on.iter().filter(|(k, s)| s[0] + s[1] >= 20 && (1..8).contains(&k.1)).map(|(_, s)| s[0].min(s[1]) as f32 / (s[0] + s[1]) as f32).collect();
+        let one_sided = busy.iter().filter(|s| **s < 0.15).count();
+        let mean = busy.iter().sum::<f32>() / busy.len() as f32;
+        println!("{} busy blocks, {one_sided} one-sided, the emptier side has {mean:.2}", busy.len());
+        assert!(busy.len() > 40 && one_sided * 12 < busy.len() && mean > 0.3, "{} busy blocks, {one_sided} one-sided, the emptier side has {mean:.2}", busy.len());
     }
 
     #[test]
