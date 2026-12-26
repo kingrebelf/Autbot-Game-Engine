@@ -185,6 +185,20 @@ fn world_mut(e: &mut Engine) -> &mut NavWorld {
     Arc::make_mut(e.nav.worlds.entry(n).or_default())
 }
 
+/// The railways that maps show: (body, points) each. They replace the ones before.
+pub fn set_rails(e: &mut Engine, lines: Vec<(String, Vec<[f32; 2]>)>) {
+    let bodies: Vec<String> = e.nav.worlds.iter().filter(|(_, w)| !w.rails.is_empty()).map(|(n, _)| n.clone()).chain(lines.iter().map(|l| l.0.clone())).collect();
+    for n in bodies {
+        let new: Vec<_> = lines.iter().filter(|l| l.0 == n).map(|l| l.1.clone()).collect();
+        if e.nav.worlds.get(&n).is_some_and(|w| w.rails == new) {
+            continue;
+        }
+        let w = Arc::make_mut(e.nav.worlds.entry(n).or_default());
+        w.rails = new;
+        w.rev += 1;
+    }
+}
+
 fn probe(e: &Engine) -> BodyProbe {
     e.probe(e.frame_body)
 }

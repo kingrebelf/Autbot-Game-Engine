@@ -98,6 +98,9 @@ pub fn tick(e: &mut Engine) {
             }
         }
         lines = keep;
+        // (a point every 20 m will do for a map)
+        let drawn = lines.iter().map(|l| (l.rail.body.clone(), l.path.pts.iter().enumerate().filter(|(i, _)| i % 4 == 0 || i + 1 == l.path.pts.len()).map(|(_, p)| [p.x, p.z]).collect())).collect();
+        crate::navmap_api::set_rails(e, drawn);
     }
     let me = {
         let p = e.player_local();

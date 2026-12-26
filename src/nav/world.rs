@@ -525,6 +525,9 @@ pub struct NavWorld {
     pub places: Vec<Place>,
     /// placed by agents
     pub obstacles: Vec<Obstacle>,
+    /// railway lines, for the maps (architect/railways keeps them)
+    #[serde(skip)]
+    pub rails: Vec<Vec<P2>>,
     /// from entities with colliders, refreshed before each query
     #[serde(skip)]
     pub entity_obstacles: Vec<Obstacle>,
