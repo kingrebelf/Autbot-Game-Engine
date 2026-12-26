@@ -984,7 +984,7 @@ fn a_sleeve_is_set_in_along_a_clean_line() {
 /// go on with their step in it.
 #[test]
 fn a_resident_close_by_changes_into_the_same_person_in_full() {
-    let look = super::resident_look(true, 30.0, [0.8, 0.6, 0.5], 7, "clerk", "middle", false, false);
+    let look = super::resident_look(true, 30.0, 0.4, 7, "clerk", "middle", false, false);
     let (mut w, mut anims) = (super::Wardrobe::default(), crate::anim::Anims::default());
     let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
     let wait = || {
@@ -1008,7 +1008,7 @@ fn a_resident_close_by_changes_into_the_same_person_in_full() {
     assert_eq!(a.names, b.names);
     assert_eq!(a.clips.iter().map(|c| &c.name).collect::<Vec<_>>(), b.clips.iter().map(|c| &c.name).collect::<Vec<_>>());
     // in the middle of a step, they are in the middle of it after the change
-    let none = crate::renderer::MeshRange::default();
+    let none = crate::renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 1.0 };
     anims.add(1, &crowd, none);
     anims.advance(1, &a, "walk", 1.0, false, 0.0);
     anims.set_phase(1, 0.4);
