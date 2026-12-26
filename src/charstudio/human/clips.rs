@@ -1828,6 +1828,8 @@ fn bake(p: &Person, s: &Spec) -> Frames {
     }
 
     let kept = if matches!(made, Made::Stand { .. }) { s.kept(st) } else { s.hold };
+    // how an arm that goes round the belly does it on this body: where its elbow points, how much further ahead its hand is
+    let mut ways: [Option<(Vec3, f32, f32)>; 2] = [None; 2];
     // ---- hands: at the head where the clip holds something there, and never inside the body
     for f in 0..n {
         let at = &mut out[f * nb..(f + 1) * nb];
@@ -1839,7 +1841,7 @@ fn bake(p: &Person, s: &Spec) -> Frames {
         let pyaw = Quat::from_rotation_y(yaw_of(at[ix.pelvis]));
         // (the arm that is held comes first: the hand that holds it goes where it hangs)
         let first = (kept == Hold::Grip && Hold::side(st) == 0) as usize;
-        for side in [first, 1 - first] {
+        'arms: for side in [first, 1 - first] {
             let sg = if side == 0 { 1.0 } else { -1.0 };
             let shoulder = chain(at, chest, &[(ix.spine[2], ix.clavicle[side]), (ix.clavicle[side], ix.upper[side])]);
             let [below_u, below_l, below_h] = &ix.arm[side];
@@ -1865,7 +1867,10 @@ fn bake(p: &Person, s: &Spec) -> Frames {
                     turn_all(at, below_h, back);
                 }
             }
-            if kept.holds(st, side) {
+            'held: {
+                if !kept.holds(st, side) {
+                    break 'held;
+                }
                 // on this body: the wrist on the hip bone, or the hands before or behind the belt, one over the other
                 let outer = side == Hold::side(st);
                 let y = match kept { Hold::Hip => 0.125, Hold::Back => 0.02, Hold::Pocket | Hold::Pockets => if st.coat { 0.085 } else { 0.06 }, Hold::Belt | Hold::Belts => 0.10, _ => -0.015 } * p.leg;
@@ -1893,32 +1898,25 @@ fn bake(p: &Person, s: &Spec) -> Frames {
                 let goal = place[f] + pyaw * goal;
                 let elbow = shoulder + at[ix.upper[side]] * (p.rest[ix.lower[side]] - p.rest[ix.upper[side]]);
                 let hand = elbow + at[ix.lower[side]] * (p.rest[ix.hand[side]] - p.rest[ix.lower[side]]);
-                let mut goal = goal;
-                let mut way = kept.elbow(sg);
-                let (upper, fore) = (elbow - shoulder, hand - elbow);
-                let mut solve = (Quat::IDENTITY, Quat::IDENTITY);
-                for turn in 0..=12 {
-                    let pole = shoulder.lerp(goal, 0.5) + pyaw * way * p.leg;
-                    solve = ik::two_bone_points(shoulder, elbow, hand, goal, Some(pole), 0.0);
-                    if !matches!(kept, Hold::Grip | Hold::Clasp) || turn == 12 {
-                        break;
-                    }
-                    // (the wrist alone before the belly is not enough: a forearm runs straight, and a belly is round)
-                    let e = shoulder + solve.0 * upper;
-                    let short = (2..=8).map(|i| p.within(pyaw.inverse() * (e + solve.0 * solve.1 * fore * (i as f32 / 8.0) - place[f]), i as f32 / 8.0)).fold(0.0, f32::max);
-                    if short < 0.002 * p.k {
-                        break;
-                    }
-                    goal += pyaw * Vec3::Z * (short * 0.5);
-                    way = (way + Vec3::new(sg * 0.10, 0.0, 0.16)).normalize();
+                let round = matches!(kept, Hold::Grip | Hold::Clasp);
+                if round && ways[side].is_none() {
+                    // (once for the whole clip, or the elbow would jump from one frame to the next)
+                    ways[side] = Some(p.round_the_belly([shoulder, elbow, hand].map(|q| pyaw.inverse() * (q - place[f])), pyaw.inverse() * (goal - place[f]), kept.elbow(sg)));
                 }
-                let (root, mid) = solve;
+                let (way, ahead, deep) = ways[side].unwrap_or((kept.elbow(sg), 0.0, 0.0));
+                // (a body this arm does not reach round: it hangs)
+                if kept == Hold::Grip && deep > 0.022 * p.k {
+                    break 'held;
+                }
+                let goal = goal + pyaw * Vec3::Z * ahead;
+                let pole = shoulder.lerp(goal, 0.5) + pyaw * way * p.leg;
+                let (root, mid) = ik::two_bone_points(shoulder, elbow, hand, goal, Some(pole), 0.0);
                 let keep = at[ix.hand[side]];
                 turn_all(at, below_l, mid);
                 turn_all(at, below_u, root);
                 let back = keep * at[ix.hand[side]].inverse();
                 turn_all(at, below_h, back);
-                continue;
+                continue 'arms;
             }
             if upright <= 0.0 {
                 continue;
@@ -1983,18 +1981,47 @@ impl Person {
         let m = |p: f32, q: f32| p + (q - p) * t;
         Slice { half_x: m(a.half_x, b.half_x), z0: m(a.z0, b.z0), z1: m(a.z1, b.z1) }
     }
-    /// How much further forward a place `t` of the way down a forearm must be to lie before the body (0: it does, or it
-    /// is beside it). `q`: from the pelvis, the body facing +Z.
-    fn within(&self, q: Vec3, t: f32) -> f32 {
+    /// How deep something `r` thick at `q` (from the pelvis, the body facing +Z) lies in the trunk; 0 outside it.
+    fn buried(&self, q: Vec3, r: f32) -> f32 {
         let pelvis = self.rest[lib().ix.pelvis];
         let sl = self.slice(q.y + pelvis.y);
-        let x = q.x / sl.half_x.max(1e-3);
-        if x.abs() >= 1.0 {
-            return 0.0;
+        let (mid, half) = ((sl.z0 + sl.z1) * 0.5 - pelvis.z, ((sl.z1 - sl.z0) * 0.5).max(1e-3));
+        let e = ((q.x / sl.half_x.max(1e-3)).powi(2) + ((q.z - mid) / half).powi(2)).sqrt().max(0.05);
+        let out = Vec3::new(q.x, 0.0, q.z - mid).length() * (1.0 - 1.0 / e);
+        (r - out).max(0.0)
+    }
+
+    /// The deepest any of an arm lies in the trunk, but for what is next to the shoulder. (Sleeves and flesh give a little.)
+    fn arm_buried(&self, shoulder: Vec3, elbow: Vec3, hand: Vec3) -> f32 {
+        let [a, b] = self.arm_r;
+        let upper = [0.65, 0.85].map(|t| self.buried(shoulder.lerp(elbow, t), a * (1.6 * t - 0.9)));
+        let fore = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0].map(|t| self.buried(elbow.lerp(hand, t), 0.6 * (a + (b - a) * t)));
+        upper.into_iter().chain(fore).fold(0.0, f32::max)
+    }
+
+    /// Bring a hand to `goal` before the body with nothing of the arm inside it: which way the elbow points, how much
+    /// further ahead the hand must be, and how deep the arm lies in the body even so. `arm`: shoulder, elbow, hand.
+    fn round_the_belly(&self, arm: [Vec3; 3], goal: Vec3, usual: Vec3) -> (Vec3, f32, f32) {
+        let mut best = (f32::MAX, (usual, 0.0, 0.0));
+        for ahead in 0..=9 {
+            let ahead = ahead as f32 * 0.015 * self.k;
+            let to = goal + Vec3::Z * ahead;
+            let axis = (to - arm[0]).normalize_or(Vec3::NEG_Y);
+            for step in -12..=12 {
+                let turn = step as f32 * 10f32.to_radians();
+                let way = Quat::from_axis_angle(axis, turn) * usual;
+                let (root, mid) = ik::two_bone_points(arm[0], arm[1], arm[2], to, Some(arm[0].lerp(to, 0.5) + way * self.leg), 0.0);
+                let elbow = arm[0] + root * (arm[1] - arm[0]);
+                let hand = elbow + root * mid * (arm[2] - arm[1]);
+                let deep = self.arm_buried(arm[0], elbow, hand);
+                // (as near as may be to how one stands with room to spare)
+                let cost = 4.0 * deep + 0.03 * turn * turn + 0.4 * ahead;
+                if cost < best.0 {
+                    best = (cost, (way, ahead, deep));
+                }
+            }
         }
-        let (mid, half) = ((sl.z0 + sl.z1) * 0.5, (sl.z1 - sl.z0) * 0.5);
-        let r = self.arm_r[0] + (self.arm_r[1] - self.arm_r[0]) * t;
-        (mid + half * (1.0 - x * x).sqrt() + 0.6 * r - pelvis.z - q.z).max(0.0)
+        best.1
     }
     /// The head against the library's (a child's is large for its legs).
     fn head_scale(&self) -> f32 {
