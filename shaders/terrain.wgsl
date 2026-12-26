@@ -2493,7 +2493,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let wth = clamp(patch_n * 1.3 - var1 * 0.3, 0.0, 1.0);
         rk.a = vec4f(rk.a.rgb * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * (1.0 - 0.18 * smoothstep(0.55, 0.9, moist)) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)), rk.a.a);
         // far away the ruled beds of one 15 m tile would repeat like lined paper: keep the banding faint
-        if (dist > 1500.0) { rk.a = vec4f(mix(rk.a.rgb, ground_tone(rk_l) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), smoothstep(1500.0, 5000.0, dist) * 0.8), rk.a.a); }
+        // (and from a few hundred metres its blotches are one even pattern over a whole wall: half of it goes there)
+        let plain = max(0.5 * smoothstep(200.0, 900.0, dist), 0.8 * smoothstep(1500.0, 5000.0, dist));
+        if (plain > 0.0) { rk.a = vec4f(mix(rk.a.rgb, ground_tone(rk_l) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), plain), rk.a.a); }
         // beyond the reach of the outcrop meshes their ledges and shadowed undersides are painted in
         let blk_w = smoothstep(120.0, 260.0, dist) * (1.0 - smoothstep(2500.0, 5000.0, dist));
         if (blk_w > 0.0) {
@@ -2504,7 +2506,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         }
         // from a distance ledges carry grass and scrub: a face is never clean stone
         // (not in the dry: desert rock is bare from any distance)
-        let ledge = smoothstep(0.45, 0.75, wth * 0.5 + var1 * 0.6) * (1.0 - smoothstep(0.30, 0.50, slope)) * smoothstep(40.0, 200.0, dist) * (1.0 - smoothstep(0.3, 0.8, bs.e.w));
+        // (it stops where the ledge does and in clumps: with a soft edge it lay on the walls like mould)
+        var ledge = (1.0 - smoothstep(0.24, 0.36, slope)) * smoothstep(40.0, 200.0, dist) * (1.0 - smoothstep(0.3, 0.8, bs.e.w));
+        if (ledge > 0.0) { ledge *= smoothstep(0.54, 0.64, wth * 0.5 + var1 * 0.6 + 0.22 * tnoise3(wp, 1, 4u, 0x72du).x + 0.14 * tnoise3(wp, 1, 2u, 0x72eu).x); }
         // (in the colour of the ground around the rock: a fixed dark green turned whole river bluffs black from above)
         rk.a = vec4f(mix(rk.a.rgb, g.a.rgb * 0.85, ledge * 0.7), rk.a.a);
         // the staircase: shadowed tread backs, dark inner corners, soil and turf on wide treads
