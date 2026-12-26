@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Cars on the road
+- A car keeps the headlamps behind it off the road before it. Their light went through the car and lit the wet road
+  under its bumper, so that it seemed to float.
+- The dark under a car lies on the road also when the car brakes or sinks on its springs. Its
+  front slipped under the road.
+
 ### Puddles in the wheel tracks
 - On a road with lanes the rain stands long and narrow in the wheel tracks and along the kerb, with an uneven wet edge.
   It stood in round puddles joined like cells, some of them across the middle line.

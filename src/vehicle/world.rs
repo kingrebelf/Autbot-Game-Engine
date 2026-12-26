@@ -856,7 +856,8 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             own_mesh(&mut e.renderer, v, q.dent, rel.length(), &mut sent, now);
             own_ms += t.ms();
             if f.y_axis.y > 0.8 && v.sim.wheels.iter().any(|w| w.contacts > 0) {
-                ents.extend(under.draw(models::index(&v.config), place(q.m, q.p), rel.length()));
+                let (m, p) = models::standing(&v.sim, q);
+                ents.extend(under.draw(models::index(&v.config), place(m, p), rel.length()));
             }
         }
         // a traffic car's driver (a wreck stands empty, and so does a parked car)

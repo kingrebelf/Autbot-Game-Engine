@@ -277,6 +277,45 @@ pub fn pick(mut lights: Vec<LightGpu>, max: usize) -> Vec<LightGpu> {
     lights
 }
 
+/// The nearest car in each headlamp's beam, which keeps the light off what lies behind it (lighting.wgsl `past_car`).
+/// Headlamps throw no other shadows (there are hundreds in a street), and their light went right through the car ahead
+/// and lit the wet road before its bumper: it seemed to float. `cars`: the frame of each car's ground (render space, unit
+/// axes: right, up, back, and its middle) with its half width and half length. In the light: `shadow[3]` how far off the
+/// car begins (0: none), `shadow[1]` the sides of the beam it covers, -1 less the two slopes as whole thousandths.
+pub fn cars_in_beams(lights: &mut [LightGpu], cars: &[(Mat4, f32, f32)]) {
+    for l in lights.iter_mut().filter(|l| l.color[3] > -1.5 && l.dir_inner[3] > 1.5) {
+        let p = Vec3::new(l.pos_range[0], l.pos_range[1], l.pos_range[2]);
+        if p.length() > 150.0 {
+            continue;
+        }
+        let ahead = Vec3::new(l.dir_inner[0], l.dir_inner[1], l.dir_inner[2]);
+        let side = ahead.cross(Vec3::Y).normalize_or(Vec3::X);
+        let mut best: Option<(f32, f32, f32)> = None;
+        for &(m, hx, hz) in cars {
+            let (right, back, d) = (m.x_axis.truncate(), m.z_axis.truncate(), m.w_axis.truncate() - p);
+            // (within reach, and not the lamp's own car)
+            if d.length() > l.pos_range[3].min(45.0) || d.dot(ahead) < 0.0 || (d.dot(right).abs() < hx + 0.3 && d.dot(back).abs() < hz + 0.3) {
+                continue;
+            }
+            let at = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, z)| d + right * (hx * x) + back * (hz * z)).map(|c| (c.dot(ahead), c.dot(side)));
+            let near = at.iter().map(|c| c.0).fold(f32::MAX, f32::min);
+            // (beside the lamp: no car in front)
+            if near < 0.5 || best.is_some_and(|b| b.0 < near) {
+                continue;
+            }
+            let (lo, hi) = at.iter().fold((f32::MAX, f32::MIN), |(a, b), c| (a.min(c.1 / c.0), b.max(c.1 / c.0)));
+            if lo < 0.4 && hi > -0.4 {
+                best = Some((near, lo, hi));
+            }
+        }
+        if let Some((near, lo, hi)) = best {
+            let whole = |x: f32| ((x.clamp(-2.0, 2.0) + 2.0) * 1000.0).round();
+            l.shadow[3] = near;
+            l.shadow[1] = -1.0 - whole(lo) * 4096.0 - whole(hi);
+        }
+    }
+}
+
 /// The entity's frame (render space) times its rotation, for spot directions and offsets.
 pub fn entity_axes(frame: DMat3, rot: DQuat) -> DMat3 {
     frame * DMat3::from_quat(rot)
@@ -357,6 +396,24 @@ pub fn tools() -> Vec<crate::tools::Tool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_car_ahead_keeps_the_headlamps_off_the_road_before_it() {
+        // a lamp 0.65 m up that shines north, and the car it is on
+        let lamp = |x: f32| LightGpu { pos_range: [x, 0.65, -2.3, 40.0], color: [1.0, 1.0, 1.0, 0.8], dir_inner: [0.0, -0.06, -0.998, 2.0], shadow: [-1.0, 0.1, 0.0, 0.0] };
+        let car = |x: f32, z: f32| (Mat4::from_translation(Vec3::new(x, 0.0, z)), 0.9f32, 2.3f32);
+        let mut l = [lamp(0.6), LightGpu { color: [1.0, 1.0, 1.0, -2.0], ..lamp(0.6) }];
+        cars_in_beams(&mut l, &[car(0.0, 0.0)]);
+        assert_eq!(l[0].shadow, [-1.0, 0.1, 0.0, 0.0], "its own car");
+        // one behind, one on the other side of the road, one 12 m ahead and one beyond that
+        cars_in_beams(&mut l, &[car(0.0, 0.0), car(0.0, 9.0), car(-9.0, -12.0), car(0.0, -30.0), car(0.0, -14.6)]);
+        assert_eq!(l[1].shadow, [-1.0, 0.1, 0.0, 0.0], "a bulb");
+        assert!((l[0].shadow[3] - 10.0).abs() < 0.2, "{:?}", l[0].shadow);
+        // as lighting.wgsl reads them
+        let q = -1.0 - l[0].shadow[1];
+        let (lo, hi) = ((q / 4096.0).floor() / 1000.0 - 2.0, (q % 4096.0) / 1000.0 - 2.0);
+        assert!((lo + 0.15).abs() < 0.01 && (hi - 0.03).abs() < 0.01, "{lo} {hi}");
+    }
 
     #[test]
     fn presets_check_and_merge() {
