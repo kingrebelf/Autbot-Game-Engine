@@ -212,7 +212,9 @@ pub fn spots(g: &dyn Ground, t: &Town, towns: &[Town], toward: [Option<Vec2>; 2]
                                 let x = a.x + (b.x - a.x) * a.y / (a.y - b.y);
                                 let room = x.abs() - HALF;
                                 let last = x > 0.0 && toward[1].is_none() || x < 0.0 && toward[0].is_none();
-                                if room < 330.0 && !last {
+                                if (0.0..150.0).contains(&room) && !last {
+                                    blocked = true;
+                                } else if room < 330.0 && !last {
                                     cost += 500.0 * (1.0 - room.max(0.0) / 330.0);
                                 }
                             }
@@ -297,6 +299,7 @@ pub fn lay(g: &dyn Ground, towns: &[Town], roads: &[Way], keep: &[(Vec2, f32)], 
                     leg += 1;
                 }
                 Err((_, e)) => {
+                    log::debug!("railway {} at {:.0} to {} at {:.0}: {e}", towns[call[leg]].name, two[0].p, towns[call[leg + 1]].name, two[1].p);
                     why = e;
                     tries += 1;
                     let (a, b) = (pick[leg] + 1 < list[leg].len(), pick[leg + 1] + 1 < list[leg + 1].len());
