@@ -978,7 +978,7 @@ fn concrete(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     // rain leaves broad dark fields and thin runs, longest under a joint; no two pours have quite one tint
     let big = stains(uv * 0.12 + 3.0);
     let run = vn(vec2f(uv.x * 5.3, uv.y * 0.35), 297u);
-    let below = exp(-(s.y - f.y) * 2.2);
+    let below = exp((f.y - 1.2) * 2.2);
     var b = grey * t.c * (0.87 + 0.20 * r) * (1.0 - 0.12 * smoothstep(0.5, 0.9, k.g));
     b *= mix(vec3f(1.04, 1.0, 0.94), vec3f(0.96, 1.0, 1.04), h1(c, 298u));
     b *= (1.0 - (0.10 + 0.16 * g_age) * smoothstep(0.42, 0.75, big.g)) * (1.0 + 0.10 * vn(uv * vec2f(0.33, 0.21), 299u));
