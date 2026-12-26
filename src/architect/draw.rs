@@ -348,7 +348,26 @@ fn seated_on(b: &super::settlement::Site, ground: &dyn Fn(f32, f32) -> f32) -> s
     let mut spec = kit_spec(b);
     let out = b.obb.to_world(Vec2::new(0.0, -b.obb.half.y - 1.0));
     spec.door_drop = ((b.floor_y - ground(out.x, out.y)) * 10.0).round() / 10.0;
+    spec.plinth = footing(b, spec.plinth, ground);
     spec
+}
+
+/// How far the base wall goes down (m): the plan knows the plot, but the pavement beside it can lie lower, and one would
+/// look in under the house there. `planned` or deeper, in steps of 0.5 m so that similar houses share meshes.
+fn footing(b: &super::settlement::Site, planned: f32, ground: &dyn Fn(f32, f32) -> f32) -> f32 {
+    let h = b.obb.half + Vec2::splat(0.8);
+    let mut low = f32::MAX;
+    for x in [-1.0f32, 0.0, 1.0] {
+        for z in [-1.0f32, 0.0, 1.0] {
+            if x != 0.0 || z != 0.0 {
+                let p = b.obb.to_world(Vec2::new(x * h.x, z * h.y));
+                low = low.min(ground(p.x, p.y));
+            }
+        }
+    }
+    let need = b.floor_y - low + 0.3;
+    // (beside a quay the ground is the sea bed: there the plan's depth and a little more will do)
+    if need <= planned { planned } else { planned + (((need - planned) * 2.0).ceil() * 0.5).min(3.0) }
 }
 
 /// What leads up to a building's front door, for people on foot (the population's pavements).
@@ -1518,6 +1537,29 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
 #[cfg(test)]
 mod road_tests {
     use super::*;
+
+    /// The base wall reaches the ground all round the house, also where the pavement beside it was cut into a slope.
+    #[test]
+    fn base_walls_reach_the_ground_beside_them() {
+        let b = super::super::settlement::Site {
+            obb: Obb { c: Vec2::new(40.0, 10.0), half: Vec2::new(12.0, 8.0), angle: 0.3 },
+            size: [24.0, 16.0],
+            floors: 5,
+            floor_height_m: 3.5,
+            floor_y: 20.0,
+            pad: Some(19.6),
+            ground_min: 19.0,
+            ..Default::default()
+        };
+        let flat = super::seated_on(&b, &|_, _| 19.5);
+        assert_eq!(flat.plinth, super::kit_spec(&b).plinth, "level ground: as planned");
+        let slope = |x: f32, _: f32| 19.5 - (52.0 - x).max(0.0) * 0.08;
+        let s = super::seated_on(&b, &slope);
+        for p in b.obb.corners() {
+            assert!(b.floor_y - s.plinth < slope(p.x, p.y), "a gap under the corner {p}: {} deep", s.plinth);
+        }
+        assert!(super::seated_on(&b, &|_, _| -30.0).plinth <= flat.plinth + 3.0, "not down to the sea bed");
+    }
 
     #[test]
     fn town_walls_run_up_to_their_gates() {

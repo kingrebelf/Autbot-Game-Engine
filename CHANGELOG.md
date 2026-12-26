@@ -3005,6 +3005,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Houses on sloping streets
+- The base wall of a building reaches the ground all round it. Where a pavement falls away beside a house one no longer
+  looks in under it.
+- The canopy over the door of an office house hangs lower, and the shop names beside it keep further away: seen from the
+  side it no longer covers the end of a neighbour's name.
+
 ### Metal roofs on stone towers
 - The gables, vaults and pyramids on top of stone towers are weathered metal trays with battens, no longer one smooth
   sheet that turns blank white in the sun when seen from afar.
