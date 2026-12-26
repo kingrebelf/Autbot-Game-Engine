@@ -322,9 +322,9 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
     let start = min(roof_ends(dir), end);
     // (the way into a fog is short)
     let night = G.style.y > 0.5;
-    // (rain by day: no sun to throw shafts, and the light of lamps is worked out along each step, not sampled)
-    let grey = air_wet > 0.0 && !patchy && G.style.y < 0.5;
-    let steps = select(select(24, 12, grey), select(18, 14, night), air_bank > 0.0);
+    // (rain and snow: no sun to throw shafts, and the light of lamps is worked out along each step, not sampled)
+    let grey = air_wet > 0.0 && !patchy;
+    let steps = select(select(24, select(9, 14, night), grey), select(18, 14, night), air_bank > 0.0);
     let noise = ign(i.clip.xy);
     let L = G.sun_dir.xyz;
     let mu = dot(dir, L);
