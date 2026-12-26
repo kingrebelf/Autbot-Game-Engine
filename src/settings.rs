@@ -262,6 +262,8 @@ pub struct Settings {
     pub entity_shadow_pixels: f32,
     /// Depth pre-pass for this many of the nearest vegetation LODs (0 = off): each pixel is shaded once.
     pub depth_prepass_lods: u32,
+    /// Entities whose nearest point is within this many metres are drawn to depth first (0 = off).
+    pub entity_depth_first: f32,
     /// Internal resolution as a fraction of the window (0.5 = half, 2.0 = supersampling).
     pub render_scale: f32,
     // animation
@@ -463,6 +465,7 @@ impl Default for Settings {
             entity_budget: 131_072,
             entity_shadow_pixels: 3.0,
             depth_prepass_lods: 3,
+            entity_depth_first: 0.0,
             render_scale: 1.0,
             animated_vertex_budget: 4_000_000,
             cloth: true,
@@ -878,6 +881,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("entity_min_pixels", 0.0, 32.0, "px", Scope::Quality, "Entities smaller than this on screen are not drawn; just above it they dissolve out. 0 = draw all."),
     info("entity_budget", 1024.0, 1_048_576.0, "", Scope::Quality, "Most entity instances drawn per frame; past it the largest on screen are kept."),
     info("entity_shadow_pixels", 0.0, 64.0, "px", Scope::Quality, "Entities smaller than this on screen cast no shadow (casters must also cover shadow_min_texels in their cascade)."),
+    info("entity_depth_first", 0.0, 1000.0, "m", Scope::Quality, "Buildings, cars and people nearer than this are drawn to depth first, so each pixel of them is shaded once. The same picture. 0 = off."),
     info("depth_prepass_lods", 0.0, 4.0, "", Scope::Quality, "Depth pre-pass for this many of the nearest vegetation LODs. 0 = off."),
     info("render_scale", 0.25, 2.0, "x", Scope::Quality, "Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. Names work too: native 1, ultra_quality 0.77, quality 0.67, balanced 0.58, performance 0.5, ultra_performance 0.33. Below 1 the upscaler (taau by default) rebuilds the window's resolution over several frames."),
     info("cloth", 0.0, 1.0, "", Scope::Quality, "Simulate characters' cloth (skirts, coat tails, dresses, hems) and long hair near the camera: particles on a proxy of each garment, pinned where it is sewn or tied, with gravity, wind and the body's capsules (cloth_state, set_cloth). Off: clothes and hair follow the skin."),

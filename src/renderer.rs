@@ -466,9 +466,11 @@ impl EntRuns {
     }
 
     /// Put the draws of a run in order of their nearest instance (its bounding sphere), so that what stands in front is
-    /// there before what it hides: down a street most walls are behind others, and shading them was wasted.
-    fn near_first(&mut self, run: EntRun, ents: &[EntityDraw], bounds: &[crate::ent_draw::EntBound]) {
+    /// there before what it hides: down a street most walls are behind others, and shading them was wasted. Returns how
+    /// many of them are nearer than `within` metres.
+    fn near_first(&mut self, run: EntRun, ents: &[EntityDraw], bounds: &[crate::ent_draw::EntBound], within: f32) -> u32 {
         let draws = &mut self.args[run.first as usize..(run.first + run.draws) as usize];
+        let mut close = 0;
         draws.sort_by_cached_key(|a| {
             let near = (a[4]..a[4] + a[1])
                 .map(|i| {
@@ -476,9 +478,11 @@ impl EntRuns {
                     Vec3::new(m[0], m[1], m[2]).length() - bounds[i as usize].radius
                 })
                 .fold(f32::INFINITY, f32::min);
+            close += (within > 0.0 && near < within) as u32;
             // (centimetres; what the camera is inside of comes first, in the order of the meshes)
             (near.clamp(0.0, 1.0e7) * 100.0) as u32
         });
+        close
     }
 }
 
@@ -894,6 +898,7 @@ pub struct Renderer {
     p_water_lean: [Lazy<wgpu::RenderPipeline>; 2],
     p_ent: wgpu::RenderPipeline,
     /// see-through glass over a copy of the opaque scene (entity.wgsl vs_glass / fs_glass)
+    p_ent_first: wgpu::RenderPipeline,
     p_ent_glass: wgpu::RenderPipeline,
     /// the dark under cars and what ran out of them, before the glass (entity.wgsl fs_on_road)
     p_ent_on_road: wgpu::RenderPipeline,
@@ -2156,6 +2161,7 @@ impl Renderer {
             None => l_storage.clone(),
         };
         let p_ent = render("entity", &l_ent, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
+        let p_ent_first = render("entity depth first", &l_ent, &m_ent, "vs_depth_first", Some("fs_depth_first"), &vl, &hdr_nowrite, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
         let p_ent_fade = render("entity fade", &l_ent, &m_ent, "vs", Some("fs_fade"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
         // (both faces: a car's far windows are seen through its near ones; it writes depth so the nearest wins)
         let p_ent_glass = render("entity glass", &l_ent, &m_ent, "vs_glass", Some("fs_glass"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
@@ -2411,6 +2417,7 @@ impl Renderer {
             p_water_pre_lean,
             p_water_lean,
             p_ent,
+            p_ent_first,
             p_ent_glass,
             p_ent_on_road,
             pbr,
@@ -4147,6 +4154,7 @@ impl Renderer {
         let ents = &f.entities[..n_ents];
         let (mut run_shadow, mut run_main, mut run_fade, mut run_glass, mut run_road) = ([EntRun::default(); 4], EntRun::default(), EntRun::default(), EntRun::default(), EntRun::default());
         let mut run_local = vec![];
+        let mut close = 0; // the draws of run_main that go to depth first
         if n_ents > 0 {
             for c in 0..4 {
                 if f.cull.views[c + 1].active {
@@ -4154,7 +4162,7 @@ impl Renderer {
                 }
             }
             run_main = runs.add(ents, &ents_seen[0], 0..n_solid);
-            runs.near_first(run_main, &f.entities, &f.entity_bounds);
+            close = runs.near_first(run_main, &f.entities, &f.entity_bounds, f.cull.ent_depth_first);
             run_fade = runs.add(ents, &ents_seen[0], n_solid..n_ents);
             if glass_on {
                 run_glass = runs.add(ents, &glass_seen, 0..n_ents);
@@ -4574,15 +4582,20 @@ impl Renderer {
                 draw_args(&mut pass, &self.veg_draws_buf, first, n);
                 draws += n;
             }
-            self.perf.gpu_mark_rp(&mut pass, "entities");
+            self.perf.gpu_mark_rp(&mut pass, if n_ents > 0 && close > 0 { "entities depth" } else { "entities" });
             if n_ents > 0 {
-                pass.set_pipeline(&self.p_ent);
+                pass.set_pipeline(if close > 0 { &self.p_ent_first } else { &self.p_ent });
                 pass.set_bind_group(2, &self.bg_ent, &[]);
                 if let Some(p) = self.pbr.as_ref() {
                     pass.set_bind_group(3, &p.bg, &[]);
                 }
                 pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
                 pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                if close > 0 {
+                    draw_args(&mut pass, &self.ent_args_buf, run_main.first, close);
+                    self.perf.gpu_mark_rp(&mut pass, "entities");
+                    pass.set_pipeline(&self.p_ent);
+                }
                 draw_args(&mut pass, &self.ent_args_buf, run_main.first, run_main.draws);
                 let mut dc = 0;
                 if let Some(ml) = self.meshlet.as_ref().filter(|m| m.on[0]) {

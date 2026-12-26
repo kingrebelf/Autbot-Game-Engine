@@ -20,7 +20,7 @@ struct VIn {
     @location(4) flags: u32,
 };
 struct VOut {
-    @builtin(position) clip: vec4f,
+    @invariant @builtin(position) clip: vec4f,
     @location(0) rel: vec3f,
     @location(1) normal: vec3f,
     @location(2) color: vec3f,
@@ -86,6 +86,20 @@ const CLIP_NOWHERE: vec4f = vec4f(2.0, 2.0, 2.0, 1.0);
 @vertex
 fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     return vs_scene(v, ii);
+}
+
+// Depth first (setting entity_depth_first): what `vs` draws, but for the materials whose pixels may be left out while they
+// are shaded (cut-outs, hedges' ragged outlines): the pass after this one draws them as ever.
+@vertex
+fn vs_depth_first(v: VIn, @builtin(instance_index) ii: u32) -> @invariant @builtin(position) vec4f {
+    let m = v.flags & 255u;
+    let clip = vs_scene(v, ii).clip;
+    return select(clip, CLIP_NOWHERE, m == 63u || m == M_HEDGE || m == M_FLAME || clear_glass(m, (v.flags >> 20u) & 255u));
+}
+
+@fragment
+fn fs_depth_first() -> @location(0) vec4f {
+    return vec4f(0.0);
 }
 
 // The cluster path (src/meshlets.rs): the index is a visible cluster's slot << 6 | the vertex within the cluster; the
