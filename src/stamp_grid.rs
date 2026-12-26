@@ -682,12 +682,20 @@ pub(crate) mod tests {
         assert!(g.grid.levels == 7, "all three grids are used");
     }
 
-    /// Heights and vegetation masks worked out by planet.wgsl's stamp_height and vegetation_mask on a GPU, for
-    /// points (body, position, height before the edits). None without a GPU adapter.
-    fn gpu_eval(words: &[[u32; 4]], pts: &[(u32, WPos, f32)], repeat: u32) -> Option<(Vec<[f32; 2]>, f64)> {
-        use wgpu::util::DeviceExt;
-        let _gpu = crate::robust::gpu_test();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    /// planet.wgsl's stamp_height and vegetation_mask, ready to run on a GPU. One for a whole test: a device for each
+    /// measurement came to dozens.
+    struct GpuEval {
+        pipe: wgpu::ComputePipeline,
+        queue: wgpu::Queue,
+        device: wgpu::Device,
+        // (the last to go: the next test's turn comes when the device is gone)
+        _turn: std::sync::MutexGuard<'static, ()>,
+    }
+
+    /// None without a GPU adapter.
+    fn gpu_open() -> Option<GpuEval> {
+        let turn = crate::robust::gpu_test();
+        let instance = crate::robust::gpu_instance();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })).ok()?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: None, required_features: wgpu::Features::empty(), required_limits: wgpu::Limits::default(), experimental_features: wgpu::ExperimentalFeatures::disabled(), memory_hints: wgpu::MemoryHints::Performance, trace: wgpu::Trace::Off })).ok()?;
         let entry = r#"
@@ -713,6 +721,13 @@ struct ParRep { n: u32 };
         let src = format!("{}\n{}\n{}\n{entry}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"));
         let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("stamp parity"), source: wgpu::ShaderSource::Wgsl(src.into()) });
         let pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &m, entry_point: Some("parity"), compilation_options: Default::default(), cache: None });
+        Some(GpuEval { pipe, queue, device, _turn: turn })
+    }
+
+    /// Heights and vegetation masks for points (body, position, height before the edits), and the seconds it took.
+    fn gpu_eval(gpu: &GpuEval, words: &[[u32; 4]], pts: &[(u32, WPos, f32)], repeat: u32) -> (Vec<[f32; 2]>, f64) {
+        use wgpu::util::DeviceExt;
+        let GpuEval { pipe, queue, device, .. } = gpu;
         let input: Vec<[u32; 8]> = pts.iter().map(|(b, p, h)| [p.i.x as u32, p.i.y as u32, p.i.z as u32, *b, p.f.x.to_bits(), p.f.y.to_bits(), p.f.z.to_bits(), h.to_bits()]).collect();
         let sb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(words), usage: wgpu::BufferUsages::STORAGE });
         let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&input), usage: wgpu::BufferUsages::STORAGE });
@@ -726,7 +741,7 @@ struct ParRep { n: u32 };
             let mut enc = device.create_command_encoder(&Default::default());
             {
                 let mut pass = enc.begin_compute_pass(&Default::default());
-                pass.set_pipeline(&pipe);
+                pass.set_pipeline(pipe);
                 pass.set_bind_group(0, &g0, &[]);
                 pass.set_bind_group(1, &g1, &[]);
                 pass.dispatch_workgroups((pts.len() as u32).div_ceil(64), 1, 1);
@@ -743,7 +758,7 @@ struct ParRep { n: u32 };
         slice.map_async(wgpu::MapMode::Read, |_| {});
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         let out: Vec<[f32; 2]> = bytemuck::cast_slice(&slice.get_mapped_range().expect("map")).to_vec();
-        Some((out, secs))
+        (out, secs)
     }
 
     /// What vegetation_mask in planet.wgsl gives, over every edit (no grid).
@@ -784,8 +799,8 @@ struct ParRep { n: u32 };
         // The far bank must stop before the stream under a bridge.
         let beyond = start.add(Vec3::X * 22.0);
         assert_eq!(apply_stamps(beyond, 42.0, &st), 42.0);
-        let gpu = GpuEdits::build(&[(0, &st)]);
-        if let Some((out, _)) = gpu_eval(&gpu.words(), &pts, 1) {
+        if let Some(gpu) = gpu_open() {
+            let (out, _) = gpu_eval(&gpu, &GpuEdits::build(&[(0, &st)]).words(), &pts, 1);
             for ((_, p, h), v) in pts.into_iter().zip(out) {
                 assert!((apply_stamps(p, h, &st) - v[0]).abs() < 1e-4);
                 assert_eq!(cleared(p, &st), v[1] == 0.0);
@@ -799,6 +814,7 @@ struct ParRep { n: u32 };
         use crate::procgen::{apply_stamps, cleared};
         use glam::Vec3;
         let o = WPos::from_d(glam::DVec3::new(59.75, 6371000.0, 0.5));
+        let gpu = gpu_open();
         // (a field, CROP and up, is the same rectangle, but the ground in it stays as it is)
         for (kind, bare) in [(5.0, true), (6.0, false), (crate::procgen::CROP, true), (crate::procgen::CROP + 7.0, true)] {
             let st = Stamps::new(vec![Stamp { center: o, radius: 20.0, height: 60.0, kind, falloff: 4.0, road: Some([100.0, 0.0, 0.0, 1.0]) }]);
@@ -810,7 +826,8 @@ struct ParRep { n: u32 };
                 assert_eq!(cleared(p, &st), bare && (0.0..=100.0).contains(&x) && z.abs() < 20.0, "{x} {z}");
                 pts.push((0, p, 55.0));
             }
-            if let Some((out, _)) = gpu_eval(&GpuEdits::build(&[(0, &st)]).words(), &pts, 1) {
+            if let Some(gpu) = &gpu {
+                let (out, _) = gpu_eval(gpu, &GpuEdits::build(&[(0, &st)]).words(), &pts, 1);
                 for ((_, p, h), v) in pts.into_iter().zip(out) {
                     assert!((apply_stamps(p, h, &st) - v[0]).abs() < 1e-3);
                     assert_eq!(cleared(p, &st), v[1] == 0.0);
@@ -848,12 +865,13 @@ struct ParRep { n: u32 };
         let more = last.iter().fold(old.clone(), |a, s| a.pushed(*s));
         assert_eq!(more.added_since(old.root(), old.len()).map(|a| a.len()), Some(GPU_SPARE));
         assert!(more.popped().added_since(old.root(), old.len()).is_none());
-        let added = gpu_eval(&words, &pts, 1);
-        let Some((out, _)) = gpu_eval(&g.words(), &pts, 1) else {
+        let Some(gpu) = gpu_open() else {
             eprintln!("no GPU adapter: GPU parity not checked");
             return;
         };
-        assert_eq!(added.unwrap().0, out, "edits added to the buffer do what they do when it is made with them");
+        let (added, _) = gpu_eval(&gpu, &words, &pts, 1);
+        let (out, _) = gpu_eval(&gpu, &g.words(), &pts, 1);
+        assert_eq!(added, out, "edits added to the buffer do what they do when it is made with them");
         let (mut worst_h, mut worst_m, mut touched) = (0.0f32, 0.0f32, 0);
         for ((b, p, h0), o) in pts.iter().zip(&out) {
             let st = if *b == 0 { &sa } else { &sb };
@@ -868,7 +886,7 @@ struct ParRep { n: u32 };
         // The cost. A point's cost depends on the edits near it, not on how many there are: points round a group of
         // 10 edits cost about the same when 4,990 more lie elsewhere on the planet (another town). Each point is
         // evaluated 32 times.
-        let t = |st: &[&Stamps], pts: &[(u32, WPos, f32)]| gpu_eval(&GpuEdits::build(&st.iter().map(|s| (0, *s)).collect::<Vec<_>>()).words(), pts, 32).unwrap().1;
+        let t = |st: &[&Stamps], pts: &[(u32, WPos, f32)]| gpu_eval(&gpu, &GpuEdits::build(&st.iter().map(|s| (0, *s)).collect::<Vec<_>>()).words(), pts, 32).1;
         let near: Vec<(u32, WPos, f32)> = sample_points(65_536, 32, 600.0).into_iter().map(|p| (0, p, 50.0)).collect();
         let few = scattered(10, 5, 600.0);
         let mut more = few.clone();

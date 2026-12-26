@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Puddles in the wheel tracks
+- On a road with lanes the rain stands long and narrow in the wheel tracks and along the kerb, with an uneven wet edge.
+  It stood in round puddles joined like cells, some of them across the middle line.
+
 ### Puddles in the rain and lived-in lawns
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
   A far puddle no longer looks like a clean pale patch of paint.
@@ -2985,6 +2989,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   the mouth come from about thirty on, hairlines lie lower, and eyes narrow in bright sun.
 - The edge of the lower eyelid no longer shines in the sun as a white line.
 - Sleeves of another colour are set in along an even line. Denim is streaked, and greyer where it is worn.
+- Hair is darker at its roots and lighter towards its ends, and locks grow from a point instead of a square end.
+- People's faces at rest are level and awake instead of sad. Knitwear is no longer drawn out over the shoulders.
+- The tests keep one instance of the graphics driver loaded instead of loading it for every test and measurement
+  (the likely cause of an access violation at the end of the test run on Windows; the engine itself loads it once).
 
 ## 0.1.0
 

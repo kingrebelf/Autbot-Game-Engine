@@ -20,6 +20,15 @@ pub fn gpu_test() -> std::sync::MutexGuard<'static, ()> {
     TURN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The wgpu instance of all tests, never dropped. Each instance loads the graphics drivers and its end unloads them, up
+/// to fifty times over in one run of the tests. The likely cause of an access violation on Windows, which came twice
+/// with only such a test left to run. The engine makes one instance and keeps it.
+#[cfg(test)]
+pub fn gpu_instance() -> wgpu::Instance {
+    static ONE: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
+    ONE.get_or_init(|| wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())).clone()
+}
+
 /// True while a panic on this thread would be caught by `guard`.
 pub fn guarded() -> bool {
     GUARDED.with(|g| g.get() > 0)

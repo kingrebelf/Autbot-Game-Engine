@@ -248,7 +248,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             // (MakeHuman's resting face is stern: the brows ease and the mouth's corners lift a little)
             "x_brow_angle" => x += 0.85,
             // (a little: lifted in everybody, all of them wore the same smile)
-            "x_mouth_ang" => x = (x * 0.8 + 0.22).max(-0.05),
+            "x_mouth_ang" => x = (x * 0.8 + 0.32).max(0.08),
             "x_head_oval" => x += 0.22 * (1.0 - r.sex),
             "x_belly" => x = (fat * 0.8).max(0.0) * grown,
             _ => {}

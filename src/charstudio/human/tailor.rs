@@ -675,6 +675,24 @@ fn run_true(p: &mut Piece, size: [f32; 2]) {
                 *g = s.normalize_or_zero() * (x.t.iter().map(|&i| much[i]).sum::<f32>() / 3.0);
             }
         }
+        // (on top of a shoulder the pattern's height hardly changes, and a row of stitches there was drawn out over
+        // centimetres. Cloth is not stretched so: nowhere does the picture run at less than three quarters of its usual
+        // pace, and where it had to be quickened it keeps less to its old place)
+        let usual = {
+            let mut l: Vec<f32> = g.iter().map(|g| g.length()).collect();
+            l.sort_unstable_by(f32::total_cmp);
+            l.get(l.len() / 2).copied().unwrap_or(0.0)
+        };
+        let mut loose = vec![0.0f32; n];
+        if c == 1 {
+            for (x, g) in tris.iter().zip(&mut g) {
+                let l = g.length();
+                if l > 0.02 * usual && l < 0.75 * usual {
+                    x.t.iter().for_each(|&i| loose[i] += (1.0 - l / (0.75 * usual)) * (x.area / 3.0 / area[i]));
+                    *g *= 0.75 * usual / l;
+                }
+            }
+        }
         // laid along them, near where it was
         let mut near: Vec<Vec<(usize, f32, f32)>> = vec![vec![]; n];
         for (x, g) in tris.iter().zip(&g) {
@@ -688,7 +706,7 @@ fn run_true(p: &mut Piece, size: [f32; 2]) {
         let mut f = old.clone();
         for _ in 0..90 {
             for i in 0..n {
-                let stay = area[i] / (0.09 * 0.09) + held[i][c];
+                let stay = (area[i] / (0.09 * 0.09) + held[i][c]) * (1.0 - loose[i]).max(0.0).powi(2);
                 let (mut sum, mut all) = (old[i] * stay, stay);
                 for &(j, w, d) in &near[i] {
                     sum += w * (f[j] + d);
