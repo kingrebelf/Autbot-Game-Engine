@@ -4315,13 +4315,18 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
     // most houses of a business street let the ground floor to shops; the others show their hall
     let shops = s.category == "commercial" && matches!(st.age, Age::Modern | Age::Future) && s.seed % 10 < 8;
     let inner = walls_of(x[0] + 0.3, x[1] - 0.3, z[0] + set, z[1] - 0.3);
+    // the columns along the front: how many bays (an odd number: the door is in the middle one), where they stand
+    let n = ((w / 6.5).round() as usize).max(2) | 1;
+    let column = |i: usize| 0.45 + (w - 0.9) * i as f32 / n as f32;
+    let (cw, cy) = (3.0f32.min(w * 0.3), (h - 0.7).min(3.4));
     for (i, (f, len)) in inner.iter().enumerate() {
         let door_u = f.u_of(Vec3::ZERO);
         let dw = 3.6f32.min(len * 0.4);
         if i == 0 {
             let mut ops = vec![Op { show: 5, ..Op::new(K::GlassDoor, door_u, dw, 0.0, 2.9f32.min(h - 0.4)) }];
             let sides = [[0.3, door_u - dw * 0.5 - 0.3], [door_u + dw * 0.5 + 0.3, len - 0.3]];
-            let units = if shops { shop_units(s, sides) } else { vec![] };
+            let cols: Vec<f32> = (0..=n).map(|j| f.u_of(Vec3::new(x[0] + column(j), 0.0, z[0]))).collect();
+            let units = if shops { shop_units(s, sides, &cols) } else { vec![] };
             for [a, b] in sides.into_iter().filter(|_| units.is_empty()) {
                 ops.push(Op { hood: 9, show: 5, ..Op::new(K::Strip, (a + b) * 0.5, b - a, 0.15, h - 0.5) });
             }
@@ -4329,7 +4334,16 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
                 ops.push(Op { hood: 9, show: *show, ..Op::new(K::Strip, (a + b) * 0.5, b - a - 0.12, 0.15, h - 0.5) });
             }
             wall(k, st, f, *len, 0.0, h, &ops, col);
-            let_shops(k, s, f, &units, h, set);
+            // (what hides a name from the street: the columns, or the legs that spread up from them)
+            let legs = matches!(posts, Some((_, 3)));
+            let hides: Vec<[f32; 2]> = if legs {
+                let e = 1.5 * (h - 0.7) / h;
+                cols.iter().flat_map(|c| [[c - e - 0.3, c - e + 0.3], [c + e - 0.3, c + e + 0.3]]).collect()
+            } else {
+                let half = if matches!(posts, Some((_, 0))) { 0.66 } else { 0.4 };
+                cols.iter().map(|c| [c - half, c + half]).collect()
+            };
+            let_shops(k, s, f, &units, h, set, &hides, [door_u - cw, door_u + cw]);
         } else {
             let n = (len / 7.0).round().max(1.0) as usize;
             let bw = len / n as f32;
@@ -4340,10 +4354,8 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
     // soffit under the overhang, and columns along the front
     let f = Fr::new(Vec3::new(x[0], 0.0, z[0]), Vec3::X);
     k.quad_uv([f.at(0.0, h, 0.0), f.at(w, h, 0.0), f.at(w, h, -d), f.at(0.0, h, -d)], [[0.0, 0.0], [w, 0.0], [w, d], [0.0, d]], -Vec3::Y, &Mat::new(M_PAINT, [0.85, 0.85, 0.83]), [0.7; 4]);
-    let n = ((w / 6.5).round() as usize).max(2);
-    let n = if n % 2 == 0 { n + 1 } else { n };
     for i in 0..=n {
-        let u = 0.45 + (w - 0.9) * i as f32 / n as f32;
+        let u = column(i);
         let (m, kind) = posts.unwrap_or((Mat::new(M_CONCRETE, [0.78, 0.77, 0.74]), 1));
         match kind {
             // square piers of the wall's stone on a plinth, slim steel, splayed legs, or a round column
@@ -4360,7 +4372,6 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
             _ => lathe(k, f.at(u, 0.0, -0.45), &[(0.36, 0.0), (0.36, h)], 12, 0.0, true, false, &m),
         }
     }
-    let (cw, cy) = (3.0f32.min(w * 0.3), (h - 0.7).min(3.4));
     if st.sign.is_empty() && s.category == "commercial" {
         // the name of the house along the front edge of the canopy
         let (u, y) = ([w * 0.5 - cw, w * 0.5 + cw], [cy - 0.06, cy + 0.36]);
@@ -4374,13 +4385,22 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
 }
 
 /// The shops in the glazing either side of a lobby door: from where to where, and what each window shows (`Kb::show`).
-fn shop_units(s: &KitSpec, sides: [[f32; 2]; 2]) -> Vec<([f32; 2], u8)> {
+/// Each fills a bay between two of the columns `cols`; a strip too narrow for a shop goes to its neighbour.
+fn shop_units(s: &KitSpec, sides: [[f32; 2]; 2], cols: &[f32]) -> Vec<([f32; 2], u8)> {
     let r = &mut R(s.seed.wrapping_mul(0x94D0_49BB_1331_11EB) | 1);
     let mut out: Vec<([f32; 2], u8)> = vec![];
     for [a, b] in sides {
-        let n = ((b - a) / 6.5).round().max(1.0) as usize;
-        let w = (b - a) / n as f32;
-        for i in (0..n).filter(|_| b - a >= 3.2) {
+        if b - a < 3.2 {
+            continue;
+        }
+        let mut cuts = vec![a];
+        for c in cols.iter().copied().filter(|c| *c < b - 3.2) {
+            if c - cuts[cuts.len() - 1] >= 3.2 {
+                cuts.push(c);
+            }
+        }
+        cuts.push(b);
+        for c in cuts.windows(2) {
             // (neighbours do not sell the same)
             let mut show = 1 + (r.f() * 3.99) as u8;
             if out.last().is_some_and(|l| l.1 == show) {
@@ -4392,7 +4412,7 @@ fn shop_units(s: &KitSpec, sides: [[f32; 2]; 2]) -> Vec<([f32; 2], u8)> {
                 3 if r.chance(0.45) => 6,
                 s => s,
             };
-            out.push(([a + i as f32 * w, a + (i + 1) as f32 * w], sells));
+            out.push(([c[0], c[1]], sells));
         }
     }
     out
@@ -4400,8 +4420,10 @@ fn shop_units(s: &KitSpec, sides: [[f32; 2]; 2]) -> Vec<([f32; 2], u8)> {
 
 /// The fronts of the shops let on the ground floor of an office block or tower: piers, a riser and a board for the
 /// name of each, some with an awning, some with a sign over the pavement.
-/// `set` = how far the glazing stands behind the upper wall.
-fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, units: &[([f32; 2], u8)], h: f32, set: f32) {
+/// `set` = how far the glazing stands behind the upper wall; `hides` = the columns before it, `canopy` = from where to
+/// where the canopy over the house door reaches.
+#[allow(clippy::too_many_arguments)]
+fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, units: &[([f32; 2], u8)], h: f32, set: f32, hides: &[[f32; 2]], canopy: [f32; 2]) {
     // (a chance of its own: the storeys above must come out as they did)
     let r = &mut R(s.seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) | 1);
     for (i, ([p, q], show)) in units.iter().enumerate() {
@@ -4427,14 +4449,23 @@ fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, units: &[([f32; 2], u8)], h: f32, 
             frame(k, f, [d, d + 1.05], [0.02, 2.2f32.min(y[0])], 0.07, [0.06, 0.11], &fm);
             bar(k, f, [d + 0.12, d + 0.15], [0.85, 1.35], [0.11, 0.15], &Mat::new(M_METAL, [0.7, 0.71, 0.72]));
             let spot = |at: Vec3, w: f32, h: f32, blade: bool| crate::architect::signs::SignSpot { at, n: f.n, w, h, unit, blade, show };
-            k.signs.push(spot(f.at((p + q) * 0.5, (y[0] + y[1]) * 0.5, 0.12), q - p - 0.4, y[1] - y[0], false));
+            // the name goes where the street sees it whole: on the widest stretch clear of columns and canopy
+            let mut free = vec![[p + 0.2, q - 0.2]];
+            for h in hides.iter().chain([&canopy]) {
+                free = free.iter().flat_map(|a| [[a[0], a[1].min(h[0])], [a[0].max(h[1]), a[1]]]).filter(|a| a[1] - a[0] > 0.1).collect();
+            }
+            let [a, b] = free.into_iter().max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0]))).filter(|a| a[1] - a[0] > 1.6).unwrap_or([p + 0.2, q - 0.2]);
+            k.signs.push(spot(f.at((a + b) * 0.5, (y[0] + y[1]) * 0.5, 0.12), b - a, y[1] - y[0], false));
             if r.chance(0.3) {
                 let c = Mat::new(M_PAINT, r.pick(&[[0.62, 0.15, 0.13], [0.15, 0.4, 0.28], [0.18, 0.3, 0.52], [0.86, 0.82, 0.72], [0.76, 0.58, 0.3]]));
                 awning(k, f, [p + 0.2, q - 0.2], y[0], (y[0] - 2.1).clamp(0.4, 1.0) * 1.3, &c, &c);
             }
             if r.chance(0.55) {
                 let (w, h1) = r.pick(&[(0.8, 0.8), (0.65, 1.6), (0.75, 1.1), (0.9, 0.9)]);
-                k.signs.push(spot(f.at(if unit % 2 == 0 { p + 0.4 } else { q - 0.4 }, (h - 0.5 + h1 * 0.5).max(2.7 + h1 * 0.5), set), w, h1, true));
+                let ends = if unit % 2 == 0 { [p + 0.4, q - 0.4] } else { [q - 0.4, p + 0.4] };
+                // (not behind the canopy)
+                let u = if ends[0] > canopy[0] - 0.6 && ends[0] < canopy[1] + 0.6 { ends[1] } else { ends[0] };
+                k.signs.push(spot(f.at(u, (h - 0.5 + h1 * 0.5).max(2.7 + h1 * 0.5), set), w, h1, true));
             }
         }
     }

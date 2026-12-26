@@ -2842,7 +2842,14 @@ fn shelf_goods(x: f32, y: f32, key: f32, fw: f32, stock: i32) -> vec3f {
     // bottles draw in towards the neck
     var wide = 0.93;
     if (kind > 0.62) { wide = 0.80 * mix(1.0, 0.36, smoothstep(0.58, 0.74, v / high)); }
-    if (v < high && u < wide && h1(one, 274u) > 0.07) {
+    // (a shop in the middle of its day: a hole where the last ones went, some pushed back, a box turned or taken for a
+    // taller one)
+    let hole = h1(vec2f(floor(x / (per * 3.0)), one.y), 291u) < 0.13;
+    let own = h1(one, 292u);
+    let turned = kind <= 0.62 && own > 0.86;
+    if (turned) { wide = 0.62; }
+    let deep = select(1.0, 0.62, fract(own * 7.0) < 0.22);
+    if (v < high * (1.0 - 0.12 * fract(own * 13.0) * step(0.55, kind)) && u < wide && !hole && h1(one, 274u) > 0.07) {
         c = goods_colour(select(kin, one, h1(kin, 275u) > 0.82));
         let l = v / high;
         if (kind > 0.62) {
@@ -2854,7 +2861,10 @@ fn shelf_goods(x: f32, y: f32, key: f32, fw: f32, stock: i32) -> vec3f {
             c = mix(c, mix(band, vec3f(0.62, 0.60, 0.55), 0.5), step(abs(l - mix(0.35, 0.65, r)), 0.17));
             c = mix(c, vec3f(0.06), 0.7 * step(abs(l - mix(0.35, 0.65, r)), 0.045) * step(u, 0.62));
             c *= 1.0 - 0.35 * smoothstep(0.80, 0.93, u);
+            // (its plain side)
+            if (turned) { c = goods_colour(kin) * 0.6; }
         }
+        c *= deep * (0.88 + 0.24 * fract(own * 29.0));
         // what stands under the next board is in its shade
         c *= 1.0 - 0.45 * smoothstep(pitch * 0.5, pitch, v);
     }
