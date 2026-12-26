@@ -1182,9 +1182,9 @@ mod tests {
         let cosmos = Cosmos::build(u, 7, 40.0).unwrap();
         let site = cosmos.site(cosmos.home, -18.990075745458462, -105.73077439037408);
         let body = cosmos.bodies[cosmos.home].data.clone();
-        // (moved when the hot desert's dunes became ergs: the old arch's bench changed height; and
-        // when the walls of canyon country got buttresses)
-        let d0 = site.dir(5873.0, 3329.0);
+        // (an arch on low ground, where the shape of the high mountains, `crest_breakup`, does not reach; if the ground
+        // changes and it is gone, `arches_map` lists the others)
+        let d0 = site.dir(-11699.0, -626.0);
         let a = cell_rocks(cell_of(d0, depth_for(body.radius)), depth_for(body.radius), &body, crate::procgen::Stamps::none()).arches[0];
         let (hl, h, t) = a.dims();
         let (depth, cells) = lattice_of(body.radius, TREE_TILE, TREE_CELL);
