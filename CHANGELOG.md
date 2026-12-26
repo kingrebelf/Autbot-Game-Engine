@@ -3151,6 +3151,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 ### Cropped heads, bobs, trousers
 
 - A cropped head's hairline is dense within a centimetre and ragged, with single hairs before it, instead of thinning out over three centimetres into a black cap; close-cropped hair is drawn as hairs all over, no longer as patches.
+- Hair close to the scalp no longer shines like skin (black hair looked like grey felt, with a hard line where it became solid), and a lock of grey hair looks the same whichever way it lies on the screen.
 - A bob lies in smooth strands: its locks were tilted against each other and caught the light one by one, like dabs of paint. Partings show less skin.
 - Trousers fold where they are worn: behind and over the knee, fanning out from the crotch, stacked on the shoe. The large folds are in the mesh, the finer ones in the garment's relief.
 - The underside of brow, nose and chin lies in shade by day.

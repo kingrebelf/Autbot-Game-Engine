@@ -1001,7 +1001,9 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
     // a vertex of the cap, `u` across the tile
     let put = |sink: &mut Sink, x: Vec3, n: Vec3, q: Vec3, w: ([u16; 3], [f32; 3]), u: f32| {
         // (hair is fine and sparse for the first centimetre behind the hairline, and cropped hair shows skin everywhere)
-        let most = if h.style == "buzz" { 0.96 } else { 1.0 };
+        // (nowhere solid: solid cover is lit as hair (pbr.wgsl), the rest as skin with a shade on it, and the change from one
+        // to the other was a line across a head with no locks to hide it)
+        let most = if h.style == "buzz" { 0.88 } else { 1.0 };
         // (the hair that falls to both sides of a parting starts right at the hairline: no pale notch there)
         let front = if parted { front - 0.8 * sstep(0.16, 0.03, (q.x - h.me.part).abs()) } else { front };
         let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { front - (front - 1.2).max(0.0) * (h.me.back * 2.0).clamp(0.0, 1.0) } else { 1.4 }) * most;
