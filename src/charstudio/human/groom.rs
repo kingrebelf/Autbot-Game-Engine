@@ -935,6 +935,8 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
     let up = if coarse { 0.0005 } else if hero { 0.0011 } else { 0.0009 } * h.k;
     let parted = matches!(h.style, "long" | "bob");
     let short = matches!(h.style, "buzz" | "fade") || h.faded;
+    // (cropped hair stands on an even shade right to its edge: bare skin between the last hairs makes a fringe of them)
+    let front = if parted || h.style == "curly" { 2.0 } else { 1.35 };
     let grows = |i: usize| scalp(p.base[i], h.me.back, h.me.line);
     // (one number for all of it: whole numbers that differ from corner to corner would run through the atlas)
     // (grey hair is as light at its roots as anywhere)
@@ -943,7 +945,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
     let put = |sink: &mut Sink, x: Vec3, n: Vec3, q: Vec3, w: ([u16; 3], [f32; 3]), u: f32| {
         // (hair is fine and sparse for the first centimetre behind the hairline, and cropped hair shows skin everywhere)
         let most = if h.style == "buzz" { 0.90 } else { 1.0 };
-        let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { 2.4 - 1.2 * (h.me.back * 2.0).clamp(0.0, 1.0) } else { 1.4 }) * most;
+        let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { front - (front - 1.2).max(0.0) * (h.me.back * 2.0).clamp(0.0, 1.0) } else { 1.4 }) * most;
         if parted {
             // the scalp shows a little along the parting
             cover *= 1.0 - 0.22 * sstep(0.035, 0.008, (q.x - h.me.part).abs()) * sstep(0.0, 0.3, q.z);
