@@ -84,7 +84,7 @@ fn pieces(l: &Look, s: &Spec, kind: &str, coarse: f64) -> Vec<Piece> {
         }
     }
     // (as far as one can see into a car there is a cabin to see, plainer than close by; beyond, the panes are dark)
-    let seen = coarse < 3.0;
+    let seen = coarse < 1.5 || coarse < 3.0 && std::env::var_os("AUTBOT_DARK").is_none();
     let (m, lift) = if seen { (CLEAR, -0.006) } else { (TINTED, 0.0) };
     let [front, rear, side] = c.glass(&[SHELL, ROOF], m, lift);
     let mirrored = side.mirrored(&side.name, |m| m);

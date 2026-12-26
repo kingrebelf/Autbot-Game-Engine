@@ -36,7 +36,8 @@ pub fn level(distance: f32) -> usize {
 /// Whether a car of this kind has clear glass at this level of detail, and its driver is seen (further off the panes are
 /// dark). The buses and the old cars have a costlier cabin, and only close by.
 pub fn seen_into(kind: usize, lod: usize) -> bool {
-    lod == 0 || lod == 1 && !matches!(KINDS[kind], "bus" | "omnibus" | "vintage" | "delivery")
+    static FAR: OnceLock<bool> = OnceLock::new();
+    lod == 0 || lod == 1 && *FAR.get_or_init(|| std::env::var_os("AUTBOT_DARK").is_none()) && !matches!(KINDS[kind], "bus" | "omnibus" | "vintage" | "delivery")
 }
 
 /// A mesh in the car frame (right, up, back; the ground under its middle at the origin); a wheel is round its hub, the
