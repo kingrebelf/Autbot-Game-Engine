@@ -392,7 +392,16 @@ impl F {
         if jewel {
             self.k.bx([-w, h - 0.012, -d], [w, h - 0.004, d], &g);
         } else {
-            self.k.bx([-w, h - 0.02, -d], [w, h, if lean > 0.0 { top - 0.012 } else { d - 0.1 }], &rim);
+            if lean > 0.0 && w > 0.5 {
+                // the lid is glass as well, up to the sheet the till stands on: it mirrors the lamps and the wall beyond
+                let x = w * 0.72 - 0.24;
+                self.k.bx([x, h - 0.02, -d], [w, h, top - 0.012], &rim);
+                self.k.bx([-w, h - 0.02, -d], [x, h, -d + 0.03], &rim);
+                self.k.bx([-w, h - 0.02, -d + 0.03], [-w + 0.016, h, top - 0.012], &rim);
+                self.k.bx([-w + 0.016, h - 0.009, -d + 0.03], [x, h - 0.002, top - 0.012], &g);
+            } else {
+                self.k.bx([-w, h - 0.02, -d], [w, h, if lean > 0.0 { top - 0.012 } else { d - 0.1 }], &rim);
+            }
             if modern && !self.analog {
                 // a strip light behind the front edge of the lid, burning over the goods
                 self.k.bx([-w + 0.04, h - 0.03, top - 0.05], [w - 0.04, h - 0.02, top - 0.03], &Mat::new(M_GLOW, [1.0, 0.92, 0.78]).layer(40));

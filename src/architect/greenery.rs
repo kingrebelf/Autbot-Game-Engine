@@ -364,6 +364,9 @@ impl F {
             self.k.soft([p.x - s, 0.0, p.z - s * 0.7], [p.x + s, s, p.z + s * 0.7], s * 0.45, &m);
         }
         self.fire(Vec3::ZERO, w * 1.15, h);
+        // (a lower one before the logs)
+        let x = w * self.r.range([-0.2, 0.2]);
+        self.fire(v3(x, 0.0, d * 0.42), w * 0.62, h * 0.55);
     }
 }
 

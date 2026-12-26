@@ -30,14 +30,22 @@ fn people() -> Vec<(&'static str, &'static Model)> {
     .collect()
 }
 
-/// People as they come, for looking at: `PEOPLE=s11,s12` (`c11`: in the cold of 1250, in a cloak).
+/// People as they come, for looking at: `PEOPLE=s11,s12` (`c11`: in the cold of 1250, in a cloak; `g1080`: a man, `g80` a
+/// woman, of weight 0.80 who holds an elbow).
 fn as_they_come(names: &str) -> Vec<(&'static str, &'static Model)> {
     let one = |n: &str| match (n.get(..1)?, n.get(1..)?.parse::<u64>().ok()?) {
         ("s", s) => Some(json!({"seed": s, "detail": "crowd"})),
         ("c", s) => Some(json!({"seed": s, "detail": "crowd", "year": 1250, "cold": true})),
+        ("g", s) => Some(grips((s / 1000) as f32, (s % 1000) as f32 / 100.0)),
         _ => None,
     };
     names.split(',').filter_map(|n| one(n).map(|v| (&*n.to_string().leak(), model_of(v)))).collect()
+}
+
+/// Somebody who stands holding an elbow.
+fn grips(sex: f32, weight: f32) -> Value {
+    let of = |seed: u64| json!({"seed": seed, "sex": sex, "age": 35, "weight": weight, "detail": "crowd", "clothing": [{"garment": "hoodie"}, {"garment": "jeans"}]});
+    of((0..2000).find(|&s| Style::of(&of(s)).keeps == Hold::Grip).unwrap())
 }
 
 /// An ordinary generated adult, and what the locomotion graph is told of the clips (character/animation.rs tests).
@@ -62,7 +70,7 @@ impl Sheet {
         let s = size as f32 / tall;
         let at = |i: u32| {
             let p = r * Vec3::from(verts[i as usize].pos);
-            Vec3::new(cell.0 as f32 + size as f32 * 0.5 + p.x * s, cell.1 as f32 + size as f32 * 0.93 - p.y * s, p.z)
+            Vec3::new(cell.0 as f32 + size as f32 * 0.5 + p.x * s, cell.1 as f32 + size as f32 * 0.93 - p.y * s, p.z * s)
         };
         // the ground
         let gy = cell.1 + (size as f32 * 0.93) as usize;
@@ -325,6 +333,35 @@ fn hands_stay_out_of_the_body() {
             }
         }
     }
+}
+
+/// Who holds an elbow or clasps their hands does it before their belly, however round it is, the whole arm.
+#[test]
+fn arms_lie_before_the_belly() {
+    let ix = &lib().ix;
+    let mut worst = vec![];
+    for sex in [0, 1] {
+        for weight in [0.3, 0.6, 0.8, 1.0] {
+            let m = model_of(grips(sex as f32, weight));
+            let p = person(m);
+            for (c, hold) in [("idle", Hold::Grip), ("idle_clasp", Hold::Clasp)] {
+                let i = m.clip(c).unwrap();
+                let mut deep = 0.0f32;
+                for k in 0..8 {
+                    let w = m.skeleton().world(&m.pose(Some(i), m.clips[i].duration * k as f32 / 8.0));
+                    let pel = w[p.nodes[ix.pelvis]];
+                    let yaw = Quat::from_rotation_y(yaw_of(pel.r));
+                    for s in (0..2).filter(|&s| hold.holds(&p.style, s)) {
+                        let q = [ix.upper[s], ix.lower[s], ix.hand[s]].map(|b| yaw.inverse() * (w[p.nodes[b]].t - pel.t));
+                        deep = deep.max(p.arm_buried(q[0], q[1], q[2]));
+                    }
+                }
+                worst.push((sex, weight, c, (deep * 1000.0).round()));
+            }
+        }
+    }
+    println!("{worst:?}");
+    assert!(worst.iter().all(|x| x.3 <= 30.0), "an arm lies in the body (mm): {worst:?}");
 }
 
 /// Of many people some keep a hand in a pocket, some clasp their hands, most let them hang; nobody has pockets in a dress.

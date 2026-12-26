@@ -1165,6 +1165,20 @@ fn metal(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
         o.alb = mix(o.alb, mix(vec3f(0.17, 0.062, 0.022), vec3f(0.075, 0.032, 0.018), k.a) * t.c, rust * 0.9);
         o.rough = mix(o.rough, 0.92, rust);
         o.f0 = mix(o.f0, 0.04, rust);
+    } else if ((layer & 4u) == 4u) {
+        // the great roof on a tower: trays 0.6 m wide with a batten between them, in lengths of 4 m, dulled by the weather
+        // and streaked down the slope. From afar the trays blend into fields that differ, and hardly mirror the sun.
+        let size = vec2f(0.6, 4.0);
+        let c = floor(vec2f(uv.x / size.x, uv.y / size.y + 0.5 * floor(uv.x / size.x)));
+        let batten = part_every(uv.x + 0.035, 0.0, 0.07, size.x, fw);
+        let cross = part_every(uv.y + 2.0 * floor(uv.x / size.x), 0.0, 0.03, size.y, fw);
+        let each = 1.0 - smoothstep(0.2, 0.9, fw);
+        let field = h1(floor(uv / vec2f(3.0, 4.0)), 292u);
+        let streak = vn(vec2f(uv.x * 1.3, uv.y * 0.12), 293u);
+        o.alb *= (0.74 + 0.28 * field + 0.16 * (h1(c, 294u) - 0.5) * each) * (1.0 + 0.16 * streak) * (1.0 - 0.45 * batten) * (1.0 - 0.3 * cross) * (1.0 - 0.18 * k.r);
+        o.rough = mix(0.62, 0.45 + 0.12 * k.g, each) + 0.08 * field;
+        o.f0 = mix(0.03 + 0.03 * field, 0.07, each);
+        o.g += (vec2f(h1(c, 295u), h1(c, 296u)) - 0.5) * 0.012 * each;
     } else if (smooth_) {
         // sheets of 1.5 by 3 m, none quite like the next, with dark joints between them
         let c = uv / vec2f(1.5, 3.0);
@@ -5026,6 +5040,12 @@ fn shade(i: VOut) -> vec4f {
             // that faces one would look like a white sticker. Head and fog lamps glare most, the red ones a little)
             let glare = select(1.2, 7.0, layer == 2u || layer == 3u || layer == 9u);
             m.emit = base * lit * 6.0 * (1.0 + after_dark() * glare);
+            if (layer == 2u || layer == 3u || layer == 9u) {
+                // (the lens gathers its light in the middle and lets little out at its rim: evenly bright, a lit lamp was a
+                // flat white disc with a sharp edge)
+                let facing = clamp(-dot(n, normalize(i.rel)), 0.0, 1.0);
+                m.emit *= 0.04 + 1.1 * pow(facing, 5.0);
+            }
             if (layer >= 4u && layer <= 8u) {
                 // (tail lamps, indicators, reversing lamps: the lens over a faceted bowl, brightest before each bulb)
                 let k = lamp_inside(uv, fw);

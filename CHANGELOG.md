@@ -32,6 +32,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   under its bumper, so that it seemed to float.
 - The dark under a car lies on the road also when the car brakes or sinks on its springs. Its
   front slipped under the road.
+- A headlamp that faces the camera is a small bright core in a soft glow. It was a flat white disc with a sharp rim, and
+  an oval one when the view was zoomed in.
 
 ### Puddles with soft edges
 - A puddle passes slowly into the wet road round it. It had a crisp outline and a dark band like a stain.
@@ -45,6 +47,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
+
+### A hearth at night
+- By firelight the windows of a room are almost black, and by lamplight dark. The meadow outside stood in them as
+  bright as on a grey day.
+- The back of a fireplace is of bricks, black with soot but for the place the fire burns clean. Its logs have bark, ash and
+  embers in the cracks, and the glow on the bricks moves with the flames.
+- Mugs, glasses, bottles and stools are round. Their sides were flat. Old inns drink from clay, not from clear glass.
+- A baker's case has a lid of glass, and glass and polish mirror the spots on the walls.
 
 ### Wet streets and worn roads
 - Puddles darken the road first and mirror only where they are deep, with a soft edge, and mirror the houses that reach
@@ -2954,6 +2964,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - From afar such a roof no longer turns blank white when the sun stands just right: its fields shimmer unequally, and
   the pattern stays readable.
 
+### Metal roofs on stone towers
+- The gables, vaults and pyramids on top of stone towers are weathered metal trays with battens, no longer one smooth
+  sheet that turns blank white in the sun when seen from afar.
+
 ### Shops between the columns
 - The shops under an office or tower fill the bays between its columns. Each name hangs under the edge of the upper wall,
   on the street side of the columns, where nothing cuts it from any angle; signs over the pavement hang above it and
@@ -3052,6 +3066,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   one row, so that long hair and bobs showed hard edges and square ends; now they thin out towards the rims, begin at
   different heights, and light and dark run in fine bundles instead of whole locks. Each layer lies at its own height, long
   hair no longer meets across the throat inside a collar, and a fringe reaches the hair at the temples.
+
+### Partings, folded arms, calmer mouths
+
+- A parting is a thin, uneven line of skin with hairs lying across it. It was a stripe as wide as a finger.
+- Who holds an elbow or clasps their hands does it in front of their belly, however round it is: the forearm used to run through it.
+- Closely cropped hair thins out over a longer way at the hairline.
+- Resting smiles are slighter, and fewer mouths stand open.
 
 ## 0.1.0
 

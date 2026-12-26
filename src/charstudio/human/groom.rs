@@ -954,7 +954,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
     let short = matches!(h.style, "buzz" | "fade") || h.faded;
     // (cropped hair stands on an even shade right to its edge: bare skin between the last hairs makes a fringe of them)
     // (thinning out over a centimetre or two)
-    let front: f32 = if parted || h.style == "curly" { 2.0 } else { 1.35 };
+    let front: f32 = if parted || h.style == "curly" { 2.0 } else { 1.8 };
     let grows = |i: usize| scalp(p.base[i], h.me.back, h.me.line);
     // (one number for all of it: whole numbers that differ from corner to corner would run through the atlas)
     // (grey hair is as light at its roots as anywhere)
@@ -969,7 +969,8 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
         if parted {
             // the scalp shows a little along the parting
             let run = 0.010 * (q.z * 13.0 + h.me.line[2] * 9.0).sin() + 0.006 * (q.z * 31.0 + q.y * 17.0).sin();
-            cover *= 1.0 - 0.42 * sstep(0.042, 0.006, (q.x - h.me.part - run).abs()) * sstep(0.0, 0.3, q.z) * scalp(q, h.me.back, h.me.line);
+            let wide = 0.021 + 0.007 * (q.z * 21.0 + h.me.line[1] * 7.0).sin();
+            cover *= 1.0 - 0.66 * sstep(wide, 0.004, (q.x - h.me.part - run).abs()) * sstep(0.0, 0.3, q.z) * scalp(q, h.me.back, h.me.line);
         }
         // (as high at its thin edge: where it dips into the curve of the skin it ends in a line)
         sink.p.pos.push(x + n * (up * (0.92 + 0.08 * cover)));
@@ -1002,14 +1003,18 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
             continue;
         }
         // near its edge the hairline is finer than the scalp's mesh: each triangle in nine
-        const N: usize = 3;
+        const FINE: usize = 5;
+        // (and a parting is a line two or three millimetres wide: between corners further apart it is a smear)
+        let (lo, hi) = t.iter().fold((f32::MAX, f32::MIN), |a, &i| (a.0.min(p.base[i].x), a.1.max(p.base[i].x)));
+        let fine = parted && lo < h.me.part + 0.03 && hi > h.me.part - 0.03 && t.iter().any(|&i| p.base[i].z > 0.0) && t.iter().all(|&i| grows(i) > 0.01);
+        let cuts = if fine { FINE } else { 3 };
         let mid = (p.base[t[0]] + p.base[t[1]] + p.base[t[2]]) / 3.0;
         // (a few millimetres of the tile to each, wherever it falls)
         let u0 = (mid.x * 37.7 + mid.z * 23.3).sin() * 0.25 + 0.5;
-        let mut id = [[0u32; N + 1]; N + 1];
-        for i in 0..=N {
-            for j in 0..=N - i {
-                let w = [i as f32 / N as f32, j as f32 / N as f32, (N - i - j) as f32 / N as f32];
+        let mut id = [[0u32; FINE + 1]; FINE + 1];
+        for i in 0..=cuts {
+            for j in 0..=cuts - i {
+                let w = [i as f32 / cuts as f32, j as f32 / cuts as f32, (cuts - i - j) as f32 / cuts as f32];
                 let m = |f: &dyn Fn(usize) -> Vec3| (0..3).map(|k| f(t[k]) * w[k]).sum::<Vec3>();
                 let (x, n) = (m(&|i| b.v[i]), m(&|i| h.ward.nrm[i]).normalize_or(Vec3::Y));
                 let on = (0..3).map(|k| (x - h.ward.nrm[t[k]] * (x - b.v[t[k]]).dot(h.ward.nrm[t[k]])) * w[k]).sum::<Vec3>();
@@ -1018,10 +1023,10 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
                 id[i][j] = put(sink, x.lerp(on, 0.7), n, q, (t.map(|i| i as u16), w), u);
             }
         }
-        for i in 0..N {
-            for j in 0..N - i {
+        for i in 0..cuts {
+            for j in 0..cuts - i {
                 sink.p.tris.push([id[i][j], id[i + 1][j], id[i][j + 1]]);
-                if i + j + 1 < N {
+                if i + j + 1 < cuts {
                     sink.p.tris.push([id[i + 1][j], id[i + 1][j + 1], id[i][j + 1]]);
                 }
             }
@@ -1046,7 +1051,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         // before the even shade had come to anything)
         let lies = Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.18, high: c.high * 0.6, ..c };
         let tip = h.grow(r, &lies, bend * 0.6).last().and_then(|p| h.around.at(*p)).map_or(r.grow, |x| scalp(x.q, h.me.back, h.me.line));
-        let dense = sstep(begin - 0.06, begin + 0.46, r.grow.min(tip) + 0.22 * (u2 - 0.5));
+        let dense = sstep(begin - 0.06, begin + 0.56, r.grow.min(tip) + 0.22 * (u2 - 0.5));
         let sparse = dense < 0.42 + 0.56 * ((i as f32 * 0.618_034).fract());
         let small = if sparse { 1.0 } else { 0.35 + 0.65 * dense };
         // (flat: a patch whose tip stands off the head throws a shade on the next one, and its outline shows)
@@ -1066,7 +1071,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
             lit,
             shard: 0.08,
             wide: [w, w, w * 0.9],
-            tile: if sparse { strands::crop(if dense > 0.35 && u > 0.4 { 1 } else { 2 + (u2 * 2.0) as usize }) } else if dense < 0.70 + 0.28 * u && d.n > 0.5 { strands::crop((u2 * 2.0) as usize) } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
+            tile: if sparse { strands::crop(if dense > 0.35 && u > 0.4 { 1 } else { 2 + (u2 * 2.0) as usize }) } else if dense < 0.80 + 0.19 * u && d.n > 0.5 { strands::crop((u2 * 2.0) as usize) } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
             // (nor has it a colour of its own: neighbours that differ are scales)
             tag: tag(0.47, ink.share(r.q, 0.5), 0.5),
             occl: if fade { [0.78; 2] } else { [0.88; 2] },
@@ -1230,6 +1235,11 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                     }
                     let (n, _, _) = h.out_of(*p);
                     face.push(h.outward(*p, n));
+                }
+                // (hairs lie across a parting here and there, and none begin on a line beside it)
+                if long && j.r.q.z > 0.0 && (j.r.q.x - m.part).abs() < 0.22 {
+                    let back = (line[0] - line[1]).normalize_or_zero();
+                    line[0] += (back - j.r.n * back.dot(j.r.n)) * (0.014 * j.u[3] * h.k);
                 }
                 if long {
                     // (it leads up to a shoulder or a collar and off it again: one row lifted alone is a kink)

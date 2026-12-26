@@ -158,8 +158,8 @@ impl F {
                     let (j, q) = (self.r.range([-0.05, 0.05]), self.r.range([0.0, 0.5]));
                     let c = v3(-w + self.w * (i as f32 + 0.5) / k as f32 + j, 0.0, d + 0.35);
                     floor_shade(&mut self.k, c, 0.34, 0.34, 0.45);
-                    self.k.turned(c, &[(0.0, 0.69), (0.155, 0.69), (0.165, 0.7), (0.175, 0.725), (0.17, 0.75), (0.13, 0.768), (0.0, 0.774)], 20, [1.0; 2], &cloth);
-                    self.k.turned(c, &[(0.166, 0.694), (0.172, 0.7), (0.166, 0.706)], 20, [1.0; 2], &metal);
+                    self.k.turned(c, &[(0.0, 0.69), (0.155, 0.69), (0.165, 0.7), (0.175, 0.725), (0.17, 0.75), (0.13, 0.768), (0.0, 0.774)], 40, [1.0; 2], &cloth);
+                    self.k.turned(c, &[(0.166, 0.694), (0.172, 0.7), (0.166, 0.706)], 40, [1.0; 2], &metal);
                     let at = |t: f32, y: f32| c + v3(t.cos(), 0.0, t.sin()) * (0.115 + 0.075 * (1.0 - y / 0.7)) + Vec3::Y * y;
                     let ring: Vec<Vec3> = (0..=12).map(|i| at(q + if i == 12 { 0.0 } else { i as f32 / 12.0 * TAU }, 0.24)).collect();
                     self.k.tube(&ring, 0.008, 6, &metal);
@@ -791,7 +791,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         let first = self.k.m.vertices.len();
         let brick = Mat::new(M_BRICK, [0.42, 0.25, 0.19]);
         let (iron, dark, metal, linen, china, cloth) = (self.c.iron, self.c.dark, self.c.metal, self.c.linen, self.c.china, self.c.cloth);
-        self.k.bx([-w, 0.0, -d], [w, 0.08, d], &dressed_stone([0.5, 0.48, 0.45]));
+        self.k.bx([-w, 0.0, -d], [w, 0.08, d], &dressed_stone([0.24, 0.225, 0.205]));
         if item == "forge" {
             let y = h * 0.8;
             self.k.bx([-w, 0.08, -d], [w, y, d - 0.1], &brick);
@@ -816,13 +816,23 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             }
         }
         self.k.bx([-w, top - 0.2, -d], [w, top, d - 0.14], &if breast { stone } else { dark });
-        self.k.bx([-w + jw, 0.08, -d], [w - jw, top - 0.2, -d + 0.06], &plain([0.028, 0.024, 0.022], 1.0));
-        // (the bricks beside the fire are black with soot, most of all above it)
-        let sooty = [0.3, 0.42, 0.24, 0.12].map(|k| brick.col * k);
+        // Bricks at the back, black with soot but where the fire burns them clean, low in the middle: how much of the brick
+        // shows is in its colour, and uv is metres from the foot of the fire (rooms.wgsl `fire_brick`).
+        let brick = Mat { layer: 4 << 8, ..brick };
+        let (inner, rise) = (w - jw, top - 0.28);
+        let shows = |x: f32, y: f32| brick.col * (0.05 + 0.6 * (-(x / 0.42).powi(2) - ((y - 0.2) / 0.3).powi(2)).exp());
+        for (i, j) in (0..6).flat_map(|i| (0..6).map(move |j| (i, j))) {
+            let p = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(i, j)| [inner * (i as f32 / 3.0 - 1.0), rise * j as f32 / 6.0]);
+            self.k.quad_uv_cols(p.map(|[x, y]| v3(x, 0.08 + y, -d + 0.06)), p, Vec3::Z, &brick, p.map(|[x, y]| shows(x, y)));
+        }
+        let sooty = [0.34, 0.5, 0.2, 0.06].map(|k| brick.col * k);
         for s in [-1.0f32, 1.0] {
             let x = s * (w - jw - 0.002);
-            self.k.quad_uv_cols([v3(x, 0.08, -d), v3(x, 0.08, d - 0.18), v3(x, top - 0.2, d - 0.18), v3(x, top - 0.2, -d)], [[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]], v3(-s, 0.0, 0.0), &brick, sooty);
+            self.k.quad_uv_cols([v3(x, 0.08, -d), v3(x, 0.08, d - 0.18), v3(x, top - 0.2, d - 0.18), v3(x, top - 0.2, -d)], [[0.5, 0.0], [0.5 + self.d - 0.18, 0.0], [0.5 + self.d - 0.18, rise], [0.5, rise]], v3(-s, 0.0, 0.0), &brick, sooty);
         }
+        // the bed of ash, and the stone round it grey with it
+        self.k.turned(v3(0.0, 0.08, -d * 0.3), &[(inner * 0.86, 0.0), (inner * 0.6, 0.022), (0.0, 0.034)], 24, [1.0, (d * 0.6 / inner).min(1.0)], &plain([0.055, 0.05, 0.047], 1.0));
+        floor_shade(&mut self.k, v3(0.0, 0.08, -d * 0.15), inner * 1.25, d * 1.15, 1.3);
         self.logs(v3(0.0, 0.1, -d * 0.3), (w - jw) * 0.7);
         // soot and ash trodden out over the floor in front
         floor_shade(&mut self.k, v3(0.0, 0.0, d), w * 1.15, 0.75, 0.4);
@@ -896,10 +906,19 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
     }
 
     fn logs(&mut self, c: Vec3, r: f32) {
-        let bark = plain([0.16, 0.11, 0.08], 1.0);
+        // (bark, charred and glowing in its cracks: rooms.wgsl `fire_log`)
+        let bark = Mat::new(M_WOOD, [0.15, 0.105, 0.075]).layer(4 << 8);
         for (a, y) in [(0.2f32, 0.05), (-0.35, 0.05), (1.3, 0.13), (0.9, 0.05)] {
             let v = v3(a.cos(), 0.0, a.sin() * 0.6) * r;
-            self.k.tube(&[c + Vec3::Y * y - v, c + Vec3::Y * (y + 0.02) + v], 0.045, 6, &bark);
+            // no log is round or straight: it swells at knots and thins towards one end
+            let (t, thin) = (self.r.range([0.04, 0.056]), self.r.range([0.78, 0.95]));
+            let mut prof = vec![(0.0, 0.0), (t * 0.9, 0.0), (t, 0.02)];
+            for i in 1..7 {
+                let u = i as f32 / 7.0;
+                prof.push((t * (1.0 + (thin - 1.0) * u) * self.r.range([0.9, 1.08]), u));
+            }
+            prof.extend([(t * thin, 0.98), (t * thin * 0.88, 1.0), (0.0, 1.0)]);
+            self.k.turned_between(c + Vec3::Y * y - v, c + Vec3::Y * (y + 0.02) + v, &prof, 14, &bark);
         }
     }
 
