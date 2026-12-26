@@ -593,6 +593,7 @@ struct GeoAt {
     d: f32,         // metres to the nearest river's line
     reach: f32,     // how far its valley may reach
     hw: f32,        // half its width
+    vw: f32,        // and what its valley is made for
     lv: f32,        // its level above the sea
     fall: f32,      // metres it falls a metre
     bank: f32,      // 0 where its banks are steep, 1 where they are flat
@@ -648,9 +649,6 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     var g = vnoise3(p, 1, u32(max(wn + 2, 1)), sd).yzw * 0.30;
     if (water) { g += vnoise3(p, 1, u32(max(wn, 1)), sd).yzw * 0.085 + vnoise3(p, 1, u32(max(wn - 2, 1)), sd).yzw * 0.020; }
     else { g += vnoise3(p, 1, u32(max(wn, 1)), sd).yzw * 0.085; }
-    // (and along the water a last, small one: no reach of a brook is straight, wide or steep for long)
-    var bend = vec4f(0.0);
-    if (water) { bend = vnoise3(p, 1, u32(max(wn - 4, 1)), sd); g += bend.yzw * 0.004; }
     let w = vec2f(dot(g, north), -dot(g, east)) * unit;
     f += vec2f(w.x / mx, -w.y / my);
     let fl = floor(f);
@@ -671,6 +669,7 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     o.d = 1e30;
     o.reach = 0.0;
     o.hw = 0.0;
+    o.vw = 0.0;
     o.lv = 0.0;
     o.fall = 0.0;
     o.bank = 0.5;
@@ -679,6 +678,10 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     g_geo_flow = vec3f(0.0);
     if (!water) { return o; }
     o.reach = 0.75 * min(mx, my);
+    // (the water alone has a last, small bend: no reach of a brook is straight, wide or steep for long. The land keeps its place.)
+    let bend = vnoise3(p, 1, u32(max(wn - 4, 1)), sd);
+    let aside = vec2f(dot(bend.yzw, north), dot(bend.yzw, east)) * (0.004 * unit);
+    var near = 1e30;
     var lk = vec2f(0.0);
     var s = 0.0;
     var best = 1e30;
@@ -701,6 +704,9 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
             let u = clamp(-dot(a, ab) / l2, 0.0, 1.0);
             let e = a + ab * u;
             let d2 = dot(e, e);
+            let a2 = a - aside;
+            let e2 = a2 + ab * clamp(-dot(a2, ab) / l2, 0.0, 1.0);
+            near = min(near, dot(e2, e2));
             let l0 = f32(t.x) * 0.125;
             let l1 = f32(t2.x) * 0.125;
             let h0 = f32(t.z) * 0.03125;
@@ -719,16 +725,17 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     }
     if (s > 0.0) {
         o.lv /= s;
-        o.hw = o.hw / s * (0.8 + 0.2 * bend.x);
+        o.hw = o.hw / s;
         o.bank = clamp(0.5 + 0.5 * bend.y, 0.0, 1.0);
-        o.d = sqrt(best);
+        o.d = mix(sqrt(near), sqrt(best), smoothstep(20.0, 60.0, sqrt(best)));
         // (seen from afar: a river narrower than the grid is drawn as wide as the grid can hold, and one much narrower not at all)
         if (g_geo_wide > 0.0) {
             if (o.hw < 0.12 * g_geo_wide) { o.d = 1e30; }
             o.hw = max(o.hw, g_geo_wide * smoothstep(0.12, 0.3, o.hw / g_geo_wide));
         }
-        o.hw = min(o.hw, 0.25 * o.reach);
-        o.open = smoothstep(1.6 * o.hw + 4.0, o.reach, sqrt(best));
+        o.vw = min(o.hw, 0.25 * o.reach);
+        o.hw = o.vw * (0.8 + 0.2 * bend.x);
+        o.open = smoothstep(1.6 * o.vw + 4.0, o.reach, sqrt(best));
     }
     if (lk.x > 0.0) {
         o.lake = lk.x;
@@ -748,7 +755,7 @@ fn geo_cut(g: GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> vec3f {
     if (g.d < g.reach) {
         let lv = sea + g.lv * ks;
         let depth = min(0.2 * g.hw + 0.6, 6.0);
-        let fp = 1.6 * g.hw + 4.0;
+        let fp = 1.6 * g.vw + 4.0;
         let wall = min(30.0 + 2.2 * max(h - lv - 1.0, 0.0), g.reach - fp);
         let t = kv * (1.0 - smoothstep(fp, fp + wall, g.d)) * (1.0 - g.lake) * smoothstep(-3.0, 0.5, g.e.x);
         let bed = 1.0 - smoothstep(0.1 * g.hw, g.hw, g.d);
