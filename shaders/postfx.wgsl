@@ -939,7 +939,8 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // Where most of the picture lies in shade (an avenue between towers, a wood) the exposure stands so far open that this
     // is not enough: whatever is far brighter than the mean comes down further, and so does the haze low over the end of
     // the street, which was one white patch. A picture that is mostly in the sun is not touched, nor is a grey day.
-    let shady = day * (1.0 - G.space.w) * (1.0 - smoothstep(0.045, 0.085, avg)) * smoothstep(0.8, 2.0, G.sun_dir.w);
+    // (the mean as the engine reads it: 0.08 in an avenue half in shade, 0.02 on a forest floor, 0.17 and up on open roads)
+    let shady = day * (1.0 - G.space.w) * (1.0 - smoothstep(0.085, 0.15, avg)) * smoothstep(0.8, 2.0, G.sun_dir.w);
     let low_sky = 1.0 - smoothstep(0.06, 0.30, dot(normalize(rel), local_up(vec3f(0.0))));
     let least = mix(mix(0.90, 0.46, shady * low_sky), mix(0.58, 0.46, shady), noon);
     let ratio = avg / max(luma(bloom), 1e-5);

@@ -2167,7 +2167,9 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 // Each of these boughs exists twice: as single leaves on their twig for a tree one stands
                 // next to, and as the card for the same tree seen from further off.
                 let v0 = mesh.vertices.len();
-                emit_spray(&mut mesh, c, layer, c.len * frac * 1.05, 36, false, c.base.y >= fold_y, Some((&st, if c.base.y >= fold_y { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3));
+                // (a maple's is a hand wide, and on an old tree half as large again: smaller ones, and more of them)
+                let (size, leaves) = if sp.leaf == LEAF_MAPLE { (0.80, 46) } else { (1.05, 36) };
+                emit_spray(&mut mesh, c, layer, c.len * frac * size, leaves, false, c.base.y >= fold_y, Some((&st, if c.base.y >= fold_y { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3));
                 let v1 = mesh.vertices.len();
                 emit_card_pair(&mut mesh, c, d.card_scale, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 for v in &mut mesh.vertices[v0..v1] {

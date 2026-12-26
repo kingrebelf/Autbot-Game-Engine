@@ -31,6 +31,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Small squares and pocket parks between towers have people in them at noon. They drew on one or two buildings only, and
   half of them stood empty.
 - People in the street do not walk beside somebody in the same clothes when there is something else to wear.
+- Turning cars no longer cut across the pavement where the stop line stands far back from the corner, and a crossroads
+  whose roads end a few metres short of its middle no longer passes for a slanted one, with stop lines 37 m back.
+- Nobody sits in a parked car any more, and more office people take their lunch to a square in fair weather.
 - `traffic_state {touching: true}` lists cars that touch a car or a person.
 
 ### Road repairs and paving joints
@@ -2921,6 +2924,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 ### Stills without a weave
 - Screenshots no longer show a fine checkered weave on shaded walls, awnings and balcony undersides. Contact shade kept
   the dots of its first frame for dozens of frames; its first frames now count alike.
+### Hedges of leaves, fuller street trees, a richer forest floor
+- Clipped hedges were near-black smooth boxes: they are now
+  lit like the crowns of trees, made of sprigs with dark hollows between them, rounded at their ends and frayed by the
+  shoots grown since the last cut. Oak, beech and birch crowns hold more leaves. Wheat laid by the wind no longer looks
+  hatched, and a field thins out in a ragged edge. Leaf litter in the sun is brown instead of sandy, with mould and green
+  between the leaves. Maples seen from below have smaller leaves, and more of them.
 
 ### Moustaches, hairlines and short hair
 - Moustaches are full, with their own share of hairs over an even shade, in beards and goatees too.

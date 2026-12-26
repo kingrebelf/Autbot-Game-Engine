@@ -49,6 +49,8 @@ pub struct Vehicle {
     pub extra: Box<super::editor::Extra>,
     /// simulation level and what the levels keep (levels.rs)
     pub lv: super::levels::LevelState,
+    /// a traffic car that stands parked: nobody sits in it
+    pub empty: bool,
 }
 
 pub struct Vehicles {
@@ -477,7 +479,7 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "level": want_level.name(),
     });
     e.vehicles.list.push(Vehicle {
-        id, name, model, config: def.config.clone(), body: fb, def, sim, vis, mesh_name, range, fit, own: 0, fired: vec![], spawn_at, spawn_yaw: yaw_r,
+        id, name, model, config: def.config.clone(), body: fb, def, sim, vis, mesh_name, range, fit, own: 0, empty: false, fired: vec![], spawn_at, spawn_yaw: yaw_r,
         trees: vec![], tree_age: 1e9, ground_version: 0, last_energy: 0.0, drawn_damage: 0, log: vec![], paints, extra, lv,
     });
     out["tuning"] = super::editor::on_spawn(e, id, tuning, p);
@@ -857,9 +859,9 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
                 ents.extend(under.draw(models::index(&v.config), place(q.m, q.p), rel.length()));
             }
         }
-        // a traffic car's driver (a wreck stands empty)
+        // a traffic car's driver (a wreck stands empty, and so does a parked car)
         if let (Some(q), Some(id), true) = (&pose, v.name.strip_prefix("traffic:").and_then(|n| n.parse::<u64>().ok()), models::seen_into(models::index(&v.config), models::level(rel.length()))) {
-            if v.range.is_none() {
+            if v.range.is_none() && !v.empty {
                 if let Some(d) = people.draw(models::index(&v.config), id, place(q.m, q.p)) {
                     e.movers.track(Key::Part(v.id, u8::MAX), &d, b2r, center);
                     ents.push(d);

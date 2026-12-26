@@ -1009,13 +1009,13 @@ fn grow_twig(cv: &mut Canvas, rng: &Rng, cfg: &TwigCfg, start: Vec2, ang0: f32, 
 /// A bough in leaf is no closed fan: leaves keep out of each other's way and leave the twigs bare where the ones above
 /// take the light, so the sky shows through a hand's breadth from any leaf. Grown leaf on leaf, a spray is a solid disc, and
 /// a crown of discs has the outline of torn plates. (`leaves` in the order they are painted; `n`: edge of the image.)
-fn open_bough(leaves: &mut Vec<LeafSpec>, n: f32, seed: u32) {
+fn open_bough(leaves: &mut Vec<LeafSpec>, n: f32, seed: u32, gaps: f32, apart: f32) {
     let mut kept: Vec<Vec2> = vec![];
     leaves.retain(|l| {
         let mid = l.base + Vec2::new(l.ang.cos(), l.ang.sin()) * l.len * 0.45;
         let (u, v) = (mid.x / n, mid.y / n);
-        let bare = pvn(u * 7.0, v * 7.0, 64, 64, seed + 900) > 0.46;
-        let crowded = kept.iter().any(|q| q.distance(mid) < l.len * 0.47);
+        let bare = pvn(u * 7.0, v * 7.0, 64, 64, seed + 900) > gaps;
+        let crowded = kept.iter().any(|q| q.distance(mid) < l.len * apart);
         if bare || crowded {
             return false;
         }
@@ -1034,7 +1034,9 @@ fn twig_cluster(n: usize, cfg: TwigCfg, seed: u64) -> Layer {
     grow_twig(&mut cv, &rng, &cfg, Vec2::new(nf * 0.5, 0.0), std::f32::consts::FRAC_PI_2 + rng.range(-0.08, 0.08), nf * if k < 1.0 { 0.88 } else { 0.78 }, nf * 0.011, 0, &mut leaves);
     leaves.sort_by(|a, b| a.order.partial_cmp(&b.order).unwrap());
     if k < 1.0 {
-        open_bough(&mut leaves, nf, seed as u32);
+        // (the narrow leaves of oak, beech and birch cover less each than a maple's: more of them stay)
+        let (gaps, apart) = if cfg.style.kind == LeafKind::Maple { (0.46, 0.47) } else { (0.62, 0.36) };
+        open_bough(&mut leaves, nf, seed as u32, gaps, apart);
     }
     for l in &leaves {
         if let Some(p) = l.from {
