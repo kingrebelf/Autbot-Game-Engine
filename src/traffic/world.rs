@@ -599,7 +599,7 @@ fn player_on_foot(e: &Engine, m: &mut Manager) -> bool {
     if jumped {
         m.cam_placed = true;
     }
-    if e.vehicles.driving.is_some() || e.player.mode != crate::player::Mode::Walk {
+    if e.in_a_vehicle() || e.player.mode != crate::player::Mode::Walk {
         return false;
     }
     let feet = me.y - crate::vehicle::decks::from_height(me.y, || crate::vehicle::world::site_ground(e, e.frame_body)(me.x, me.z));

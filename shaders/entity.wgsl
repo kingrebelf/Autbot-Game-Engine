@@ -4291,9 +4291,16 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             o.coat = vec2f(0.6, 0.06);
             film = clamp(0.06 + grime * 0.5 + n1 * 0.08, 0.0, 0.7);
         }
-        case 5u, 18u: { // gloss black, varnished wood
+        case 5u: { // gloss black
             m.rough = 0.12;
             m.f0 = 0.05;
+        }
+        case 18u: { // varnished wood inside a carriage
+            m = room_wood(uv, base, vec2f(fw), false, false, false);
+            m.rough *= 0.72;
+            m.f0 = 0.045;
+            m.ao = CABIN_LIGHT;
+            film = 0.0;
         }
         case 6u, 15u: { m.rough = 0.92; m.f0 = 0.02; m.ao = select(1.0, CABIN_LIGHT, layer == 15u); }
         case 8u: { // woven cloth
