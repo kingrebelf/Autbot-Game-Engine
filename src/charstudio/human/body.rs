@@ -226,7 +226,8 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             "x_eye_bag" | "x_laugh" | "x_double_chin" | "x_head_round" | "x_head_oval" | "x_head_diamond" | "x_head_depth" | "x_chin_w" | "x_progn" | "x_brow_angle" => 0.15,
             "x_chin_cleft" => 0.2,
             "x_head_age" => 0.1,
-            n if n.starts_with("x_asym") => 0.5,
+            // (a crooked mouth is a smirk)
+            n if n.starts_with("x_asym") => if n.contains("mouth") || n.contains("jaw") || n.contains("cheek") { 0.2 } else { 0.4 },
             _ => 0.21,
         };
         let mut x = rng.normal(sd).clamp(-0.75, 0.75);

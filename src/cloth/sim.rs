@@ -112,6 +112,8 @@ impl Outline {
 
 /// How far cloth reaches down to the leg under it: less than its skin by this much, plus the collision margin.
 const SKIN_IN: f32 = 0.003;
+/// How far a cloak may fall in from where it was hung, towards the legs: a tunic's skirt is under it (m).
+const CLOAK_IN: f32 = 0.012;
 
 /// One simulated part of a model: its particles are `first..first + count` of the model's.
 #[derive(Clone, Debug)]
@@ -483,6 +485,13 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
     let inv: Vec<f32> = (0..n).map(|i| if m.pin[i] >= 0.999 || off(i) { 0.0 } else { 1.0 }).collect();
     let tether: Vec<f32> = (0..n).map(|i| prm.max_dist * (1.0 - m.pin[i])).collect();
     let attach: Vec<f32> = (0..n).map(|i| if m.pin[i] > 0.05 { 1e-4 * ((1.0 - m.pin[i]) / m.pin[i]).powi(2) } else { -1.0 }).collect();
+    // a cloak hangs over the skirts of what is worn under it, not over the bare legs, which the capsules stand for (wider
+    // ones would push it through between them): it stays outside of where it was hung, seen from between the legs
+    let cloak: Vec<bool> = m.parts.iter().map(|p| p.kind == "cloth:cloak").collect();
+    let between = {
+        let l: Vec<Vec3> = legs.iter().zip(&caps).filter(|(l, _)| l.is_some()).map(|(_, c)| (c.0 + c.1) * 0.5).collect();
+        (!l.is_empty()).then(|| l.iter().sum::<Vec3>() / l.len() as f32)
+    };
     let soft = 1.0 - prm.stiffness.clamp(0.0, 1.0);
     let c_stretch = 1e-8 + soft * 2e-5;
     let damp = (-prm.damping.max(0.0) * h).exp();
@@ -628,6 +637,13 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
                         let dir = if dist > 1e-7 { (st.x[i] - c) / dist } else { (tg - c).normalize_or(Vec3::Y) };
                         st.x[i] = c + dir * r;
                     }
+                }
+                if cloak[m.part_of[i] as usize]
+                    && let Some(b) = between
+                {
+                    let out = Vec3::new(tg.x - b.x, 0.0, tg.z - b.z).normalize_or_zero();
+                    let far = (tg - st.x[i]).dot(out) - CLOAK_IN;
+                    st.x[i] += out * far.max(0.0);
                 }
                 if let Some(f) = prm.floor
                     && st.x[i].y < f

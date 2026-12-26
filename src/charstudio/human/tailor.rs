@@ -457,6 +457,13 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
         v.p = now.m.inverse() * (m.m * v.p + m.t - now.t);
     }
     straighten(&mut c);
+    if pat.leg.is_some_and(|l| l < -7.35) && pat.leg_r[2] > 0.0 {
+        // (long trousers are cut lower behind: the hem breaks on the shoe in front and hangs over its heel)
+        for v in c.v.iter_mut().filter(|v| v.b.y < -6.0) {
+            let behind = 0.5 - 0.5 * cut::leg_turn(v.b).cos();
+            v.p.y -= (0.03 + 0.19 * behind) * u * sstep(-6.0, -7.4, v.b.y);
+        }
+    }
     // --- the skin it covers
     let cover = (0..p.base.len())
         .map(|i| {
@@ -779,6 +786,8 @@ pub fn cloak(ward: &Wardrobe, hem: f32, gap: f32, wide: f32, hand: &Hand, count:
     let mut ws = vec![];
     let (pelvis, s1, s3) = (b.bone("pelvis"), b.bone("spine_01"), b.bone("spine_03"));
     let clav = [b.bone("clavicle_l"), b.bone("clavicle_r")];
+    let legs = [[b.bone("thigh_l"), b.bone("calf_l")], [b.bone("thigh_r"), b.bone("calf_r")]];
+    let knee = b.at("calf_l").y;
     for j in 0..=rows {
         let f = j as f32 / rows as f32;
         for i in 0..=cols {
@@ -799,8 +808,17 @@ pub fn cloak(ward: &Wardrobe, hem: f32, gap: f32, wide: f32, hand: &Hand, count:
             let sh = (1.0 - low) * (a.sin().abs() * 0.45);
             w.add(s3, (1.0 - low) - sh);
             w.add(clav[if a.sin() > 0.0 { 0 } else { 1 }], sh);
-            w.add(s1, low * 0.4);
-            w.add(pelvis, low * 0.6);
+            // (a leg that swings carries the cloth before and behind it along)
+            let (thigh, calf) = (sstep(hip - 0.2 * u, hip - 2.2 * u, y), sstep(knee + 0.8 * u, knee - 1.2 * u, y));
+            let (thigh, calf) = (low * thigh * (0.45 - 0.20 * calf), low * thigh * 0.30 * calf);
+            let left = sstep(-0.5, 0.5, a.sin());
+            for (k, l) in [(left, 0), (1.0 - left, 1)] {
+                w.add(legs[l][0], thigh * k);
+                w.add(legs[l][1], calf * k);
+            }
+            let rest = low - thigh - calf;
+            w.add(s1, rest * 0.4);
+            w.add(pelvis, rest * 0.6);
             ws.push(w.limited());
         }
     }
@@ -813,6 +831,37 @@ pub fn cloak(ward: &Wardrobe, hem: f32, gap: f32, wide: f32, hand: &Hand, count:
     }
     let hold: Vec<f32> = c.v.iter().map(|v| 0.95 * (1.0 - sstep(0.0, 1.2, v.hang))).collect();
     let touch = drape::hang(&mut c, ward.form(), &ws, &hold, |_, _, _| 1.0, hand, seed);
+    if hem < 0.0 {
+        // (it hung in between the legs behind, crumpled there: it spans from one to the other)
+        let row = cols + 1;
+        for _ in 0..24 {
+            let was: Vec<Vec3> = c.v.iter().map(|v| v.p).collect();
+            for j in 1..rows {
+                let k = 0.6 * sstep(0.40, 0.60, j as f32 / rows as f32);
+                for i in 1..cols {
+                    let at = j * row + i;
+                    c.v[at].p = was[at].lerp((was[at - 1] + was[at + 1] + was[at - row] + was[at + row]) * 0.25, k);
+                }
+            }
+            // (its hem, along itself)
+            for i in 1..cols {
+                let at = rows * row + i;
+                c.v[at].p = was[at].lerp((was[at - 1] + was[at + 1]) * 0.5, 0.5);
+            }
+        }
+        // the deep folds a full round of cloth falls in, from the shoulders down, no two as wide as each other
+        let folds = (cols as f32 / 5.0).min(11.0);
+        let at = |k: f32| (seed % 97) as f32 * 0.37 + k;
+        for (i, v) in c.v.iter_mut().enumerate() {
+            let t = (i % (cols + 1)) as f32 / cols as f32;
+            let f = (i / (cols + 1)) as f32 / rows as f32;
+            let turn = std::f32::consts::TAU * (folds * t + 0.55 * (t * 9.0 + at(0.0)).sin() + 0.25 * (t * 21.0 + at(2.0)).sin());
+            let deep = 0.55 + 0.45 * (t * 13.0 + at(4.0)).sin();
+            let out = Vec3::new(v.p.x, 0.0, v.p.z - neck.z).normalize_or_zero();
+            // (outwards only: its valleys stay where the cloth found the body)
+            v.p += out * u * (0.60 * sstep(0.35, 0.65, f) + 0.42 * deep * (0.5 + 0.5 * turn.cos()).powf(0.8) * sstep(0.22, 0.95, f));
+        }
+    }
     for (v, t) in c.v.iter_mut().zip(&touch) {
         if let Some(t) = t {
             (v.r, v.w) = (t.r.map(|x| x as u16), t.w);

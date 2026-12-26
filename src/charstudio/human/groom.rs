@@ -208,7 +208,7 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it. It
     // recedes from the front, and thins out before it goes, over centimetres: a receding hairline is no line. Half of
     // that lies before where it would have ended. The sides stay)
-    let soft = 0.22 + 0.78 * b * (1.0 - sstep(0.50, 0.70, x));
+    let soft = 0.28 + 0.72 * b * (1.0 - sstep(0.50, 0.70, x));
     let past = q.y - front - back * (0.10 + bay(x)) + 0.30 * b;
     // (measured backwards on the crown, where up is no longer away from the hairline)
     let along = (1.30 - 0.75 * b - 0.06 * line[1] - q.z) * 0.9 - 0.9 * sstep(0.2, 0.5, x) * b;
@@ -932,10 +932,11 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
     let b = h.ward.body;
     let tl = strands::cap();
     // (over the skin's own finer mesh, under every ribbon)
-    let up = if coarse { 0.0005 } else if hero { 0.0011 } else { 0.0009 } * h.k;
+    let up = if coarse { 0.0005 } else if hero { 0.0013 } else { 0.0009 } * h.k;
     let parted = matches!(h.style, "long" | "bob");
     let short = matches!(h.style, "buzz" | "fade") || h.faded;
     // (cropped hair stands on an even shade right to its edge: bare skin between the last hairs makes a fringe of them)
+    // (thinning out over a centimetre or two)
     let front: f32 = if parted || h.style == "curly" { 2.0 } else { 1.35 };
     let grows = |i: usize| scalp(p.base[i], h.me.back, h.me.line);
     // (one number for all of it: whole numbers that differ from corner to corner would run through the atlas)
@@ -945,12 +946,15 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
     let put = |sink: &mut Sink, x: Vec3, n: Vec3, q: Vec3, w: ([u16; 3], [f32; 3]), u: f32| {
         // (hair is fine and sparse for the first centimetre behind the hairline, and cropped hair shows skin everywhere)
         let most = if h.style == "buzz" { 0.90 } else { 1.0 };
+        // (the hair that falls to both sides of a parting starts right at the hairline: no pale notch there)
+        let front = if parted { front - 0.8 * sstep(0.16, 0.03, (q.x - h.me.part).abs()) } else { front };
         let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { front - (front - 1.2).max(0.0) * (h.me.back * 2.0).clamp(0.0, 1.0) } else { 1.4 }) * most;
         if parted {
             // the scalp shows a little along the parting
-            cover *= 1.0 - 0.22 * sstep(0.035, 0.008, (q.x - h.me.part).abs()) * sstep(0.0, 0.3, q.z);
+            cover *= 1.0 - 0.22 * sstep(0.035, 0.008, (q.x - h.me.part).abs()) * sstep(0.0, 0.3, q.z) * scalp(q, h.me.back, h.me.line);
         }
-        sink.p.pos.push(x + n * (up * (0.35 + 0.65 * cover)));
+        // (as high at its thin edge: where it dips into the curve of the skin it ends in a line)
+        sink.p.pos.push(x + n * (up * (0.92 + 0.08 * cover)));
         sink.p.nrm.push(n);
         sink.p.uv.push([tl.u[0] + (tl.u[1] - tl.u[0]) * u + tg[0], tl.v[0] + (tl.v[1] - tl.v[0]) * (0.02 + 0.93 * cover) + tg[1]]);
         sink.p.refs.push(w.0);
@@ -1011,22 +1015,27 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
 fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: usize) {
     let fade = h.style != "buzz";
     let all = roots(h.ward, (n as f32 * if d.n < 0.5 { 0.15 } else { d.n.max(1.9) * (1.0 + 0.3 * h.me.back.clamp(0.0, 1.0)) }) as usize, rng, |q| q.y > 6.5, |q| h.near(scalp(q, h.me.back, h.me.line)));
-    for r in &all {
+    for (i, r) in all.iter().enumerate() {
         let (u, u2) = (rng.f(), rng.f());
         let c = h.comb(r.q, u2, u);
         let bend = Vec3::new(rng.normal(0.22), rng.normal(0.14), rng.normal(0.22));
         let len = c.len * (0.7 + 0.3 * r.grow);
+        // (one by one, and small at first: a line where they all begin, or that their
+        // tips all reach, is the edge of a piece of felt)
+        let begin = 0.50 + 0.30 * (h.me.back * 2.0).clamp(0.0, 1.0);
+        let dense = sstep(begin, begin + 0.42, r.grow);
+        let sparse = dense < 0.05 + 0.90 * ((i as f32 * 0.618_034).fract());
+        let small = if sparse { 1.0 } else { 0.35 + 0.65 * dense };
         // (flat: a patch whose tip stands off the head throws a shade on the next one, and its outline shows)
-        let line = h.grow(r, &Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.18, high: c.high * 0.6, ..c }, bend * 0.6);
+        let line = h.grow(r, &Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k) * small, lift: c.lift * 0.18, high: c.high * 0.6, ..c }, bend * 0.6);
         let line = even(&line, if d.n < 1.0 { 2 } else { 3 });
         let face: Vec<Vec3> = line.iter().map(|p| h.out_of(*p).0).collect();
         let lit = line.iter().zip(&face).map(|(p, n)| h.outward(*p, *n)).collect();
         // (a patch of nap is as long as it is wide, whatever its hairs: they are a third of it)
-        let w = 0.0155 * h.k * if d.n < 0.5 { 2.2 } else { 0.88 } * (0.8 + 0.5 * u);
+        let w = 0.0155 * h.k * if d.n < 0.5 { 2.2 } else { 0.88 } * (0.8 + 0.5 * u) * small;
         let coil = h.me.coil > 0.5;
         // (where it thins out over some way they are a few hairs each, over the cap's even shade: patches of nap apart
         // from one another are spots)
-        let sparse = r.grow < 0.62 + 0.35 * (h.me.back * 2.0).clamp(0.0, 1.0);
         let rib = Ribbon {
             line,
             face,
@@ -1034,7 +1043,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
             lit,
             shard: 0.08,
             wide: [w, w, w * 0.9],
-            tile: if sparse { strands::crop(2 + (u2 * 2.0) as usize) } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
+            tile: if sparse { strands::crop(if dense > 0.35 && u > 0.4 { 1 } else { 2 + (u2 * 2.0) as usize }) } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
             // (nor has it a colour of its own: neighbours that differ are scales)
             tag: tag(0.47, ink.share(r.q, 0.5), 0.5),
             occl: if fade { [0.78; 2] } else { [0.88; 2] },
