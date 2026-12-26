@@ -1680,7 +1680,7 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, rel
     // (stirred water draws a lamp out into a streak, as the wet road round it does: with a sharp mirror's highlight the
     // puddles stood as black holes in the light of a headlamp)
     (*s).rough = mix((*s).rough, mix(0.02, 0.18, hit), film);
-    (*s).f0 = mix((*s).f0, 0.02, edge);
+    (*s).f0 = mix((*s).f0, mix(0.02, 0.03, hit), edge);
     (*s).ao = mix((*s).ao, 1.0, film);
     var n = normalize(mix((*s).n, (*s).up, film));
     // (where the water is a film and no more, no ring stands on it)
@@ -1693,7 +1693,7 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, rel
     }
     // (Seen along the road the ripples show their near sides, tilted to the eye by about their own slope, and such a side
     // mirrors far less than level water does at that angle: a stirred puddle is a darker grey than a still one)
-    n = normalize(n - rel * (0.06 * hit * edge / max(dist, 0.1)));
+    n = normalize(n - rel * (0.025 * hit * edge / max(dist, 0.1)));
     (*s).n = n;
     g_puddle = max(g_puddle, edge);
 }
