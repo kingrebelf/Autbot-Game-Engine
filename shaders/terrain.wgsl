@@ -2804,7 +2804,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let w9 = tnoise3(wp, 1, 9u, 0x524u).x + 0.8 * tnoise3(wp, 1, 8u, 0x525u).x;
         let w1 = 0.9 * w9 + tnoise3(wp, 1, 7u, 0x521u).x + select(0.0, 0.7 * tnoise3(wp, 1, 5u, 0x522u).x, dist < 9000.0) + select(0.0, 0.5 * tnoise3(wp, 1, 3u, 0x523u).x, dist < 2500.0);
         let thin = 0.30 * (1.0 - smoothstep(150.0, 700.0, hc - sl.x));
-        snow_amt *= 1.0 - 0.92 * smoothstep(0.0, 0.02, blown) * smoothstep(0.05, 0.35, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv - 0.02) * smoothstep(0.002, 0.02, slope);
+        snow_amt *= 1.0 - 0.92 * smoothstep(0.0, 0.02, blown) * smoothstep(0.05, 0.35, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
     }
     var snow_n = vec3f(0.0);
     var snow_c = vec3f(0.85, 0.87, 0.92);
