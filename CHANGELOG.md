@@ -2809,6 +2809,7 @@ in `Cargo.toml` is still 0.1.0.
   RTX 4090).
 - After an update the engine starts from the pipelines of the build before, so only shaders that changed are compiled.
 - The pipelines of the first frame are made while the world loads, not once it is there.
+- The pipelines every frame needs are made side by side instead of one after the other.
 
 ### Known problems
 
