@@ -403,6 +403,7 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
             for c in sim.cars.iter_mut().filter(|c| c.bus.is_some()) {
                 c.remove = true;
             }
+            sim.reindex_ids();
             m.stops_for = Some(sim.index.signature);
         }
         // read back the materialized cars
