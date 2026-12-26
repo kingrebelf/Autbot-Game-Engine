@@ -194,10 +194,11 @@ pub fn live(r: &mut Resident, dh: f32, places: &[Place]) {
 
 /// Nearest few places offering `what` that are open at `hour` (and will be for `stay` hours), by door distance.
 /// (`r` is at or near `from`.)
-fn find_place(r: &Resident, places: &[Place], from: [f32; 2], what: &str, hour: f32, rng: &mut Rng, max_m: f32) -> Option<usize> {
+pub(super) fn find_place(r: &Resident, places: &[Place], from: [f32; 2], what: &str, hour: f32, rng: &mut Rng, max_m: f32) -> Option<usize> {
     let k = OFFERS.iter().position(|o| *o == what)?;
     let bit = 1u16 << k;
     let later = (hour + 0.75).rem_euclid(24.0);
+    let ours = |p: &Place| places.get(r.home).is_none_or(|h| h.same_time(p));
     // in a big city what is near is known, and people spread over more than the nearest three
     let known = places.get(r.at.unwrap_or(r.home)).filter(|p| d2(p.door, from) < 600.0 * 600.0).and_then(|p| p.around.as_ref());
     if let Some(a) = known {
@@ -205,7 +206,7 @@ fn find_place(r: &Resident, places: &[Place], from: [f32; 2], what: &str, hour: 
         for i in &a.offers[k] {
             let p = &places[*i as usize];
             let d = d2(p.door, from);
-            if d < max_m * max_m && d < best[7].0 && d < p.draws_from() && p.is_open(hour) && p.is_open(later) {
+            if d < max_m * max_m && d < best[7].0 && d < p.draws_from() && p.is_open(hour) && p.is_open(later) && ours(p) {
                 best[7] = (d, *i as usize);
                 best.sort_by(|a, b| a.0.total_cmp(&b.0));
             }
@@ -217,7 +218,7 @@ fn find_place(r: &Resident, places: &[Place], from: [f32; 2], what: &str, hour: 
     let mut best = [(f32::MAX, 0usize); 3];
     for (i, p) in places.iter().enumerate() {
         let d = d2(p.door, from);
-        if d < max_m * max_m && d < best[2].0 && d < p.draws_from() && p.is_open(hour) && p.is_open(later) && p.offer_bits() & bit != 0 {
+        if d < max_m * max_m && d < best[2].0 && d < p.draws_from() && p.is_open(hour) && p.is_open(later) && p.offer_bits() & bit != 0 && ours(p) {
             best[2] = (d, i);
             best.sort_by(|a, b| a.0.total_cmp(&b.0));
         }
@@ -301,7 +302,7 @@ fn stroll_to(r: &Resident, places: &[Place], from: [f32; 2], rng: &mut Rng) -> O
     let mut seen = 0;
     for _ in 0..40 {
         let p = &places[any(rng)];
-        if !(110.0 * 110.0..520.0 * 520.0).contains(&d2(p.front(), from)) {
+        if !(110.0 * 110.0..520.0 * 520.0).contains(&d2(p.front(), from)) || places.get(r.home).is_some_and(|h| !h.same_time(p)) {
             continue;
         }
         if lively(p) {

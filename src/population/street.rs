@@ -166,7 +166,7 @@ pub struct Circle {
 fn place_in_circle(id: u32, c: &Circle, turn: f32, k: usize) -> (P2, P2) {
     let own = |n: u64| quirk(id, 20 + n * 16 + k as u64) - 0.5;
     let n = c.seats.max(2) as f32;
-    let arc = if c.seats <= 2 { 2.2 + 0.9 * quirk(id, 6) } else { std::f32::consts::TAU * (1.0 - 1.0 / n) * (0.8 + 0.2 * quirk(id, 6)) };
+    let arc = if c.seats <= 2 { 2.5 + 0.6 * quirk(id, 6) } else { std::f32::consts::TAU * (1.0 - 1.0 / n) * (0.8 + 0.2 * quirk(id, 6)) };
     let step = arc / (n - 1.0);
     let a = turn + (k as f32 + own(0) * 0.25) * step;
     // (never further out than the ring that was found free)
@@ -351,7 +351,7 @@ impl Street {
                     Some((id, _)) => id,
                     None => {
                         let seats = if rng.chance(0.55) { 2 } else if rng.chance(0.75) { 3 } else { 4 };
-                        let radius = [0.0, 0.0, 0.48, 0.7, 0.92][seats];
+                        let radius = [0.0, 0.0, 0.6, 0.74, 0.94][seats];
                         let c = net.open_ring(about(&mut rng), 6.0, &taken, 1.9, radius)?;
                         self.next_circle += 1;
                         self.circles.insert(self.next_circle, Circle { at: c, seats, place: pi, members: vec![], radius });
@@ -526,14 +526,16 @@ mod tests {
     fn groups_stand_in_loose_arcs() {
         for id in 1..400u32 {
             let seats = 2 + id as usize % 3;
-            let c = Circle { at: [10.0, 20.0], seats, place: 0, members: vec![], radius: [0.48, 0.7, 0.92][seats - 2] };
+            let c = Circle { at: [10.0, 20.0], seats, place: 0, members: vec![], radius: [0.6, 0.74, 0.94][seats - 2] };
             let all: Vec<(P2, P2)> = (0..seats).map(|k| place_in_circle(id, &c, 1.0, k)).collect();
             for (i, (p, face)) in all.iter().enumerate() {
                 assert!(d2(*p, c.at).sqrt() <= c.radius + 1e-3);
                 let off = (yaw_to(*p, *face) - yaw_to(*p, c.at)).rem_euclid(std::f32::consts::TAU);
                 assert!(off.min(std::f32::consts::TAU - off) < 0.26, "{off}");
                 for (q, _) in &all[..i] {
-                    assert!(d2(*p, *q) > 0.6 * 0.6, "{seats} seats, circle {id}: {:.2} m apart", d2(*p, *q).sqrt());
+                    // (two who talk with their hands need more room)
+                    let least = if seats == 2 { 0.9 } else { 0.6 };
+                    assert!(d2(*p, *q) > least * least, "{seats} seats, circle {id}: {:.2} m apart", d2(*p, *q).sqrt());
                 }
             }
         }
