@@ -19,13 +19,16 @@
 // tools and tests use most of this; some of the public API is for game code that comes later
 #![allow(dead_code)]
 
+pub mod bays;
 pub mod bus;
 pub mod driver;
 pub mod idm;
 pub mod junction;
 pub mod lanechange;
+pub mod room;
 pub mod spawn;
 pub mod tools;
+pub mod touch;
 pub mod world;
 
 #[cfg(test)]
@@ -38,6 +41,7 @@ use crate::roadnet::*;
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use bays::Maneuver;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 pub type CarId = u32;
@@ -142,14 +146,6 @@ pub struct Overtake {
     pub passing: CarId,
     /// lateral offset of the opposing lane's centre
     pub shift: f32,
-}
-
-/// Driving along a path off the lanes (into or out of a parking bay).
-#[derive(Clone, Debug)]
-pub struct Maneuver {
-    pub points: Vec<Vec3>,
-    pub s: f32,
-    pub len: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -459,6 +455,8 @@ pub struct TrafficSim {
     pub cars: Vec<Car>,
     pub t: f64,
     pub index: NetIndex,
+    /// how much room the ways through each junction leave each other
+    pub rooms: room::Rooms,
     /// the network's revision `index` was made from, and whether every year counts
     index_of_net: (u64, bool),
     /// most time a step may take to fill new streets, ms (the engine's; none in a simulation of its own)
@@ -518,6 +516,7 @@ impl TrafficSim {
             cars: vec![],
             t: 0.0,
             index: NetIndex::default(),
+            rooms: Default::default(),
             index_of_net: (0, false),
             fill_ms: f32::MAX,
             stops: vec![],
@@ -573,6 +572,7 @@ impl TrafficSim {
             return;
         }
         self.index_of_net = (net.revision, self.cfg.any_year);
+        self.rooms.forget();
         let motor = net.roads_iter().filter(|r| self.cfg.any_year || r.motoring() > 0.0).count();
         let sig = (net.lanes_iter().count() + (motor << 32), net.connectors_iter().count(), net.spaces_iter().count(), net.lanes_iter().map(|l| l.length as f64).sum::<f64>().to_bits());
         if sig == self.index.signature {
@@ -659,6 +659,10 @@ impl TrafficSim {
         }
         for (i, c) in self.cars.iter().enumerate() {
             if !c.on_road() {
+                // (on its way in or out of a space it is in the others' way as far as it reaches into the lane)
+                if let Some((l, s, lat)) = bays::in_lane(net, c) {
+                    self.occ.entry(Seg::Lane(l)).or_default().push(Occ { s, idx: i, lat, reverse: false });
+                }
                 continue;
             }
             self.occ.entry(c.seg).or_default().push(Occ { s: c.s, idx: i, lat: c.lat, reverse: false });
@@ -698,7 +702,7 @@ impl TrafficSim {
     /// out to be (see [`TrafficSim::drawn_pose`]).
     fn pose_at(&self, net: &RoadNetwork, c: &Car, ahead: f32) -> Option<(Vec3, Vec2)> {
         match (&c.maneuver, c.state) {
-            (Some(m), _) => Some(geom::at(&m.points, m.s)),
+            (Some(m), _) => Some(m.at(m.s)),
             (None, CarState::Parked { .. }) => c.space.and_then(|s| net.space(s)).map(|s| (s.pos, s.heading)),
             _ => {
                 let (pts, len) = match c.seg {
@@ -1135,7 +1139,9 @@ impl TrafficSim {
                     }
                     let halts = c.bus.is_some() || matches!(c.dest, Dest::Space { .. });
                     if c.plan.is_empty() && dest_here(net, c, l) && bus::wrong_lane(net, c).is_none() && c.s >= c.dest_s() - if c.bus.is_some() { 1.0 } else if halts { 2.5 } else { 0.0 } {
-                        if !halts || c.v < 1.0 || c.bus.is_some() && c.s > c.dest_s() + 3.0 {
+                        // (into a space only from the lane beside it, not half way through a lane change)
+                        let beside = !matches!(c.dest, Dest::Space { .. }) || c.lat.abs() < 0.5;
+                        if !halts || c.v < 1.0 && beside || c.bus.is_some() && c.s > c.dest_s() + 3.0 {
                             self.arrive(net, i);
                         }
                         return;
@@ -1224,20 +1230,17 @@ impl TrafficSim {
             return;
         }
         if let Dest::Space { space: sp, .. } = c.dest {
-            if let Some(space) = net.space(sp) {
-                let mut pts = space.entry.clone();
-                if pts.len() < 2 {
-                    pts = vec![geom::at(&net.lane(space.lane.unwrap_or(c.seg_lane())).map(|l| l.points.clone()).unwrap_or_default(), space.lane_s).0, space.pos];
-                }
-                let len = geom::length(&pts);
-                c.maneuver = Some(Maneuver { points: pts, s: 0.0, len });
+            // (nobody squeezes into a space that somebody has made too tight in the meantime: on to another one)
+            if let Some(m) = bays::way_in(self, net, i, sp) {
+                let c = &mut self.cars[i];
+                c.maneuver = Some(m);
                 c.state = CarState::Parking;
                 c.space = Some(sp);
-                c.v = c.v.max(1.5);
                 c.path_rev += 1;
                 return;
             }
         }
+        let c = &mut self.cars[i];
         c.finished = true;
         self.stats.trips_done += 1;
     }
@@ -1328,31 +1331,20 @@ impl TrafficSim {
         let state = self.cars[i].state;
         match state {
             CarState::Parking | CarState::Leaving => {
-                let c = &mut self.cars[i];
-                let Some(m) = c.maneuver.as_mut() else { return };
-                c.v = 2.0;
-                m.s = (m.s + c.v * dt).min(m.len);
-                let leaving_blocked = state == CarState::Leaving && m.s >= m.len && {
-                    let (seg, s0, id) = (c.seg, c.s, c.id);
-                    let Seg::Lane(l) = seg else { return };
-                    !spawn::merge_free(self, net, l, s0, id)
-                };
-                let c = &mut self.cars[i];
-                if leaving_blocked {
-                    c.v = 0.0;
+                if state == CarState::Parking && bays::gives_up(self, net, i) {
                     return;
                 }
-                let Some(m) = c.maneuver.as_mut() else { return };
-                if m.s >= m.len {
+                if bays::roll(self, i, dt) {
+                    let c = &mut self.cars[i];
                     c.maneuver = None;
                     if state == CarState::Parking {
                         let r = (c.id.wrapping_mul(2654435761) % 1000) as f64 / 1000.0;
+                        c.prev_conn = None;
                         c.state = CarState::Parked { until: t + 120.0 + r * 900.0 };
                         c.v = 0.0;
                         c.finished = false;
                         self.stats.parked_ok += 1;
                     } else {
-                        let _ = ();
                         // back on the lane: a new trip from here
                         c.trace = "left a parking space";
                         let (seg, s0) = (c.seg, c.s);
@@ -1360,7 +1352,6 @@ impl TrafficSim {
                         let c = &mut self.cars[i];
                         c.state = CarState::Driving;
                         c.acc_dt = 0.0; // the time it stood here is not time it drove
-                        c.v = 1.0;
                         if let Some(sp) = c.space.take() {
                             net.vacate(sp);
                         }

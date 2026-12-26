@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Cars and people keep clear of each other
+- Cars back into tight spaces along the kerb, drive into free ones, and come out on full lock with a look at who is
+  coming. Traffic waits behind them. Before, they turned about on the spot to leave, and others drove through them.
+- Kerb spaces are 7 m long instead of 6, so parked cars no longer stand bumper to bumper, and their lamps are off.
+- Cars at junctions wait until there is room for both cars side by side, not only until the lines they follow are free, and
+  for the tail of a car that is turning off.
+- People walk round a standing car. Whoever was held up for three seconds used to walk through it. They
+  also see every car of the traffic, not only the nearest 40, and do not step in front of one that is turning.
+- `traffic_state {touching: true}` lists cars that touch a car or a person.
+
 ### Light in streets
 - By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
 - By night, trees on a far shore stay dark instead of yellow-green, and the water near the viewer is less milky.

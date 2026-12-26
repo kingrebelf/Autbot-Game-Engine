@@ -153,7 +153,64 @@ impl Walker {
 pub struct Mover {
     pub pos: P2,
     pub vel: P2,
+    /// round it, or round its outline when it has one
     pub radius: f32,
+    /// a car: where its nose points, and half its length and width (zero: it is round)
+    pub dir: P2,
+    pub half: P2,
+}
+
+impl Mover {
+    pub fn round(pos: P2, vel: P2, radius: f32) -> Mover {
+        Mover { pos, vel, radius, dir: [0.0, 1.0], half: [0.0; 2] }
+    }
+
+    /// From `p` to the nearest point of it (nothing: `p` is inside), when it has moved on for `t` seconds.
+    fn from(&self, p: Vec2, t: f32) -> Vec2 {
+        let (f, h) = (Vec2::from(self.dir), Vec2::from(self.half));
+        let c = Vec2::from(self.pos) + Vec2::from(self.vel) * t;
+        let q = p - c;
+        c + f * q.dot(f).clamp(-h.x, h.x) + f.perp() * q.dot(f.perp()).clamp(-h.y, h.y) - p
+    }
+
+    /// Does the line from `a` to `b` pass closer than `room` to its sides?
+    fn between(&self, a: Vec2, b: Vec2, room: f32) -> bool {
+        let (f, h) = (Vec2::from(self.dir), Vec2::from(self.half) + room);
+        let local = |p: Vec2| {
+            let q = p - Vec2::from(self.pos);
+            Vec2::new(q.dot(f), q.dot(f.perp()))
+        };
+        let (a, d) = (local(a), local(b) - local(a));
+        let (mut t0, mut t1) = (0.0f32, 1.0f32);
+        for (a, d, h) in [(a.x, d.x, h.x), (a.y, d.y, h.y)] {
+            if d.abs() < 1e-6 {
+                if a.abs() >= h {
+                    return false;
+                }
+                continue;
+            }
+            let (u, v) = ((-h - a) / d, (h - a) / d);
+            t0 = t0.max(u.min(v));
+            t1 = t1.min(u.max(v));
+        }
+        t0 < t1
+    }
+
+    /// The shortest way out for somebody inside it, or closer than `room`.
+    fn out(&self, p: Vec2, room: f32) -> Option<Vec2> {
+        let d = self.from(p, 0.0);
+        let l = d.length();
+        if l >= room {
+            return None;
+        }
+        if l > 1e-3 {
+            return Some(d / l * (l - room));
+        }
+        let (f, h) = (Vec2::from(self.dir), Vec2::from(self.half) + room);
+        let q = p - Vec2::from(self.pos);
+        let (x, y) = (q.dot(f), q.dot(f.perp()));
+        Some(if h.x - x.abs() < h.y - y.abs() { f * (h.x - x.abs()) * if x < 0.0 { -1.0 } else { 1.0 } } else { f.perp() * (h.y - y.abs()) * if y < 0.0 { -1.0 } else { 1.0 } })
+    }
 }
 
 /// Buckets of walkers by where they are; the buffers are kept between steps.
@@ -314,26 +371,35 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
             }
         }
         for m in st.movers {
-            let d = Vec2::from(m.pos) - p;
             let mv = Vec2::from(m.vel);
             let sp = mv.length();
-            let reach = m.radius + 3.0 + sp * 2.5;
-            if d.length_squared() > reach * reach {
+            let reach = m.radius + m.half[0] + 3.0 + sp * 2.5;
+            if (Vec2::from(m.pos) - p).length_squared() > reach * reach {
                 continue;
             }
-            let dv = mv - v;
-            let vv = dv.length_squared();
-            let t = if vv > 1e-4 { (-d.dot(dv) / vv).clamp(0.0, 2.5) } else { 0.0 };
-            let c = d + dv * t;
+            // (a standing car is walked round: `round_cars`)
+            if m.half[0] > 0.0 && sp < 1.0 {
+                continue;
+            }
+            // the closest it comes in the next seconds if both go on
             let want = me.radius + m.radius + 0.35 + (sp * 0.06).min(0.6);
+            let (t, c) = (0..=8).map(|k| k as f32 * 0.3).map(|t| (t, m.from(p + v * t, t))).min_by(|a, b| a.1.length_squared().total_cmp(&b.1.length_squared())).unwrap();
             let near = c.length();
-            if near < want {
-                let away = if near > 0.05 { -c.dot(r) / near } else { 1.0 };
-                let away = if away.abs() < 0.2 { 1.0 } else { away.signum() };
-                side += away * (1.0 - near / want).max(0.3) * (1.0 - t / 2.5).max(0.2) * (1.5 + sp * 0.2);
-                if d.dot(dir) > 0.0 && d.length() < want + 0.6 {
-                    cap = cap.min(0.5);
-                }
+            if near >= want {
+                continue;
+            }
+            let d = m.from(p, 0.0);
+            let mid = Vec2::from(m.pos) - p;
+            // round the end that is nearer (a car across the way), or away from it
+            let away = -mid.dot(r).signum();
+            side += away * (1.0 - near / want).max(0.3) * (1.0 - t / 2.5).max(0.2) * (1.5 + sp * 0.2);
+            if d.dot(dir) > 0.0 && d.length() < want + 0.6 {
+                cap = cap.min(0.5);
+            }
+            // a car on its way across is let past: nobody steps in front of it
+            let beside = mid.dot(Vec2::from(m.dir).perp()).abs() - m.half[1];
+            if sp > 0.5 && d.dot(dir) > 0.05 && t > 0.0 && beside > 0.1 {
+                cap = cap.min(((d.length() - want) * 0.8).max(0.0));
             }
         }
     }
@@ -359,7 +425,7 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
         if let Some(c) = path.crossings.iter().find(|c| c.s0 > q.s - 0.4 && c.s0 - q.s < 2.2 && q.go != c.s0) {
             let left = c.s0 - q.s;
             let state = c.id.map(st.signal).unwrap_or(WalkState::Uncontrolled);
-            let clear = || {
+            let clear = |most: f32| {
                 let (a, b) = (Vec2::from(path.at(c.s0).0), Vec2::from(path.at(c.s1).0));
                 let mid = (a + b) * 0.5;
                 let half = a.distance(b) * 0.5 + 0.5;
@@ -375,13 +441,14 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
                     let f = v / sp;
                     let along = d.dot(f);
                     let off = d.dot(right(f)).abs();
-                    along > -1.0 && along < sp * need.min(5.0) + 2.0 && off < half
+                    along > -1.0 && along < sp * need.min(most) + 2.0 && off < half
                 })
             };
             let ok = match state {
-                WalkState::Walk => true,
+                // (the green man is no shield: not in front of a car that is there in a moment)
+                WalkState::Walk => clear(1.5) || q.kerb_t > 14.0,
                 WalkState::FlashingDontWalk | WalkState::DontWalk => false,
-                WalkState::Uncontrolled => clear() || q.kerb_t > 14.0,
+                WalkState::Uncontrolled => clear(5.0) || q.kerb_t > 14.0,
             };
             if ok {
                 if left < 0.8 {
@@ -441,6 +508,26 @@ impl Walker {
     }
 }
 
+/// Where to walk instead of `to` when a car stands in between: the corner of it that makes the shorter way on to
+/// what lies past it.
+fn round_cars(cars: &[Mover], p: Vec2, to: Vec2, past: impl Fn() -> Vec2, radius: f32) -> Vec2 {
+    let slow = |m: &&Mover| m.half[0] > 0.0 && Vec2::from(m.vel).length_squared() < 1.0;
+    let Some(m) = cars.iter().filter(slow).find(|m| Vec2::from(m.pos).distance_squared(p) < 36.0 && m.between(p, to, radius + 0.1)) else { return to };
+    let past = past();
+    let (f, h) = (Vec2::from(m.dir), Vec2::from(m.half) + radius + 0.3);
+    let corners = [(1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0)].map(|(x, y)| Vec2::from(m.pos) + f * h.x * x + f.perp() * h.y * y);
+    // (on from a corner straight, or by the next one)
+    let on = |k: usize| {
+        let c = corners[k];
+        if !m.between(c, past, radius + 0.1) {
+            return c.distance(past);
+        }
+        [(k + 1) % 4, (k + 3) % 4].map(|n| c.distance(corners[n]) + corners[n].distance(past)).into_iter().fold(f32::MAX, f32::min)
+    };
+    let free = (0..4).filter(|k| corners[*k].distance_squared(p) > 0.04 && !m.between(p, corners[*k], radius + 0.1));
+    free.min_by(|a, b| (p.distance(corners[*a]) + on(*a)).total_cmp(&(p.distance(corners[*b]) + on(*b)))).map_or(to, |k| corners[k])
+}
+
 fn advance(q: &mut Walker, st: &Street, dt: f32) {
     let p = Vec2::from(q.pos);
     let v = Vec2::from(q.vel);
@@ -470,6 +557,8 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
         let (t, d) = path.at(q.s + ahead);
         let fade = (left / 2.5).min(1.0);
         let target = Vec2::from(t) + right(Vec2::from(d)) * q.lane_now * fade;
+        let past = || Vec2::from(path.at((q.s + 7.0).min(path.len())).0);
+        let target = round_cars(st.movers, p, target, past, q.radius);
         let to = target - p;
         let dir = to.normalize_or(Vec2::from(d));
         if v.length_squared() > 0.04 {
@@ -530,6 +619,16 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
     } else if st.net.solid(np.into(), 0.25) && !st.net.solid(q.pos, 0.25) || st.net.carriageway(np.into()) && !st.net.carriageway(q.pos) {
         np = p;
         nv = Vec2::ZERO;
+    }
+    // never into a car, pressed for time or not: along its side instead
+    if !q.told {
+        let at = np;
+        for m in st.movers.iter().filter(|m| m.half[0] > 0.0 && Vec2::from(m.pos).distance_squared(at) < 36.0) {
+            if let Some(out) = m.out(np, q.radius) {
+                np += out.clamp_length_max((1.5 + Vec2::from(m.vel).length()) * dt);
+                nv = (np - p) / dt;
+            }
+        }
     }
     q.vel = nv.into();
     q.pos = np.into();
@@ -667,13 +766,38 @@ mod tests {
         let mut z = -45.0;
         for _ in 0..90 {
             z += 12.0 / 30.0;
-            step(&mut w, &mut h, &Street { net: &net, movers: &[Mover { pos: [14.0, z], vel: [0.0, 12.0], radius: 1.2 }], signal: &free }, 1.0 / 30.0);
+            step(&mut w, &mut h, &Street { net: &net, movers: &[Mover::round([14.0, z], [0.0, 12.0], 1.2)], signal: &free }, 1.0 / 30.0);
         }
         assert!(w[0].pos[0] < 10.1, "stepped out in front of a car: {:?}", w[0].pos);
         for _ in 0..600 {
             step(&mut w, &mut h, &Street { net: &net, movers: &[], signal: &free }, 1.0 / 30.0);
         }
         assert!(w[0].arrived);
+    }
+
+    /// A car stands across the way: people go round it, and nobody ever through it, however long they are held up.
+    #[test]
+    fn nobody_walks_through_a_standing_car() {
+        let net = WalkNet::build(None, vec![], vec![]);
+        for (k, at) in [0.0f32, 0.6, -1.4].into_iter().enumerate() {
+            let car = Mover { pos: [10.0, at], vel: [0.0; 2], radius: 0.0, dir: [0.0, 1.0], half: [2.3, 0.9] };
+            let mut w: Vec<Walker> = (0..6u32)
+                .map(|i| {
+                    let mut q = Walker::new(i, [i as f32 * -1.2, (i % 3) as f32 * 0.6 - 0.6], 1.57, 1.3);
+                    q.follow(Arc::new(Path::new(vec![q.pos, [22.0, q.pos[1]]])), 0.0);
+                    q
+                })
+                .collect();
+            let mut h = Hash::default();
+            for _ in 0..(60 * 30) {
+                step(&mut w, &mut h, &Street { net: &net, movers: &[car], signal: &free }, 1.0 / 30.0);
+                for q in &w {
+                    let d = car.from(q.pos.into(), 0.0).length();
+                    assert!(d > 0.12, "{k}: {} is {d:.2} m from the car at {:?}", q.id, q.pos);
+                }
+            }
+            assert!(w.iter().all(|q| q.arrived), "{k}: {:?}", w.iter().map(|q| q.pos).collect::<Vec<_>>());
+        }
     }
 
     #[test]

@@ -82,6 +82,10 @@ impl Book {
         let mut b = Book::default();
         for (i, c) in sim.cars.iter().enumerate() {
             if !c.on_road() {
+                // (one that stops to park right behind a junction may still have its tail in it)
+                if let (CarState::Parking, Some((k, base)), Seg::Lane(_)) = (c.state, c.prev_conn, c.seg) {
+                    b.users.entry(k).or_default().push(User { car: i, rear: base + c.s - c.len * 0.5 });
+                }
                 continue;
             }
             match c.seg {
@@ -151,9 +155,16 @@ impl Book {
         b
     }
 
-    /// Is the conflict point `s` on connector `k` still taken by someone other than car `me`?
-    pub fn point_taken(&self, k: ConnectorId, s: f32, me: usize) -> bool {
-        self.users.get(&k).is_some_and(|v| v.iter().any(|u| u.car != me && u.rear < s + CLEAR))
+    /// Is somebody other than car `me` on connector `k` with the rear not yet at `s`?
+    fn taken(&self, k: ConnectorId, s: f32, me: usize) -> bool {
+        self.users.get(&k).is_some_and(|v| v.iter().any(|u| u.car != me && u.rear < s))
+    }
+
+    /// Is the way through `con` free: nobody short of a place where the two would meet, nor so near to it on a way of
+    /// their own that two cars do not fit side by side?
+    fn way_free(&self, sim: &TrafficSim, net: &RoadNetwork, con: &Connector, me: usize) -> bool {
+        let room = sim.rooms.of(net, con);
+        !con.conflicts.iter().any(|cf| self.taken(cf.other, (cf.s_other + CLEAR).max(room.clear(cf.other).unwrap_or(0.0)), me)) && !room.across.iter().any(|(k, s)| self.taken(*k, *s, me))
     }
 
     /// Is somebody other than car `me` on the way to something in the way of `con`?
@@ -331,7 +342,7 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
         }
     }
     // conflict points must be free
-    if con.conflicts.iter().any(|cf| book.point_taken(cf.other, cf.s_other, i)) {
+    if !book.way_free(sim, net, con, i) {
         return Approach { stop: true, why: "waiting for the junction to clear", at_line, ..Default::default() };
     }
     // Junctions a few metres apart are one to a driver: with no room to stop between them, the way through the next
@@ -347,7 +358,7 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
             if room < need {
                 return Approach { stop: true, why: FULL, at_line, ..Default::default() };
             }
-            if !first && book.wanted(next, i) || next.conflicts.iter().any(|cf| book.point_taken(cf.other, cf.s_other, i)) {
+            if !first && book.wanted(next, i) || !book.way_free(sim, net, next, i) {
                 return Approach { stop: true, why: "waiting for the junction to clear", at_line, ..Default::default() };
             }
         }
