@@ -5252,7 +5252,9 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // (between the lids the photographs hold the eye itself, a grey smear: the lids' wet edge and the red corner
     // get the flesh's own colour instead)
     // (the lower one looks up at the sun: as light as the skin it was a white line under every eye)
-    a = mix(a, vec3f(1.16, 0.80, 0.72) * mix(0.21, 0.08, pow(mel, 0.7)), y.z * 0.85 * near);
+    // (and it is a millimetre wide, a texel or two of the picture: all of it counts from a third on)
+    let rim = smoothstep(0.08, 0.40, y.z) * near;
+    a = mix(a, vec3f(1.20, 0.74, 0.66) * mix(0.125, 0.05, pow(mel, 0.7)), rim);
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * mix(vec3f(1.22, 0.94, 0.84), vec3f(1.28, 0.93, 0.74), mel), fold);
 
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
@@ -5261,8 +5263,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let film = clamp(0.5 + 1.1 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.0, 1.0);
     var rough = (*s).rough + 0.08 - 0.13 * oil * film + 0.16 * (mid.w - 0.5) + 0.05 * who.y;
     rough = mix(rough, 0.36 + 0.14 * (mid.w - 0.5), lips * 0.8);
-    rough = mix(rough, 0.38, y.z * smoothstep(0.75, 1.0, y.z));
-    var cavity = 1.0;
+    rough = mix(rough, 0.42, rim);
+    var cavity = 1.0 - 0.6 * rim;
     let bent = (*s).n;
     if (dist < PORES_FAR) {
         // the directions u and v grow in, scaled alike (a skewed map keeps its proportions)
@@ -5296,13 +5298,13 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         (*s).n = normalize(bent + tilt * 0.45);
         // pores and furrows are dark holes: no shine from their floors, a little more of the skin's own colour
         let hole = clamp(p1.z * w1 * 0.9 + l1.z * wl * 0.7, 0.0, 1.0) * fade;
-        cavity = 1.0 - 0.75 * hole;
+        cavity *= 1.0 - 0.75 * hole;
         a *= exp(-hole * vec3f(0.30, 0.52, 0.60));
         rough += (0.05 * (p2.w - 0.5) + 0.07 * limb) * fade;
     }
     // where skin meets skin, between the lips and in the nostrils, the sun does not reach either, and the shadow map is too
     // coarse to know: a bright line ran along the lower lip into the corners of the mouth
-    let shut = (1.0 - smoothstep(0.24, 0.55, (*s).ao)) * near * (1.0 - y.z);
+    let shut = (1.0 - smoothstep(0.24, mix(0.55, 0.74, lips), (*s).ao)) * near * (1.0 - y.z);
     a *= mix(vec3f(1.0), vec3f(0.34, 0.17, 0.15), shut);
     cavity *= 1.0 - 0.85 * shut;
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
