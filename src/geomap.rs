@@ -232,7 +232,7 @@ impl PlanetMap {
         if s > 0.0 {
             out.lv /= s;
             out.hw = (out.hw / s * (0.8 + 0.2 * bend.x)).min(0.25 * out.reach);
-            out.bank = 0.5 + 0.5 * bend.y;
+            out.bank = (0.5 + 0.5 * bend.y).clamp(0.0, 1.0);
             out.d = best.sqrt();
             out.open = smoothstep(1.6 * out.hw + 4.0, out.reach, out.d);
         }

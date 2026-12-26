@@ -720,7 +720,7 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     if (s > 0.0) {
         o.lv /= s;
         o.hw = o.hw / s * (0.8 + 0.2 * bend.x);
-        o.bank = 0.5 + 0.5 * bend.y;
+        o.bank = clamp(0.5 + 0.5 * bend.y, 0.0, 1.0);
         o.d = sqrt(best);
         // (seen from afar: a river narrower than the grid is drawn as wide as the grid can hold, and one much narrower not at all)
         if (g_geo_wide > 0.0) {
