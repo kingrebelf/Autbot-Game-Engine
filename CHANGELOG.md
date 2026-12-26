@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Puddles in the rain and lived-in lawns
+- Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
+  A far puddle no longer looks like a clean pale patch of paint.
+- Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
+
 ### Wet streets and worn roads
 - Puddles darken the road first and mirror only where they are deep, with a soft edge, and mirror the houses that reach
   above the picture. They were pale shapes like spilt paint. By day a wet road no longer looks like waves on a lake.
