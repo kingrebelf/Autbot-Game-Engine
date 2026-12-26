@@ -167,7 +167,7 @@ fn lock(s: &mut Sheet, x0: usize, wide: usize, y0: usize, tall: usize, seed: u64
         };
         // (and later towards the ribbon's edges: the roots of a lock end in a point, or one that starts by itself at a
         // temple shows a cut end with two hard corners. Cropped hair has a root for every hair already)
-        let point = if l.late < 0.5 { 0.055 * (2.0 * (u - 0.5).abs()).min(1.0).powf(1.5) } else { 0.0 };
+        let point = if l.late < 0.5 { 0.032 * (2.0 * (u - 0.5).abs()).min(1.0).powf(1.5) } else { 0.0 };
         let from = (l.late * r.f().powf(1.5) + point) * h;
         let to = h * (1.0 - l.short * r.f().powf(1.6) - 0.25 * (1.0 - edge) * r.f()).max(0.2);
         let tone = 0.5 * (0.62 + 0.42 * depth + r.normal(0.13) + (near.3 - 0.5) * 0.24);
