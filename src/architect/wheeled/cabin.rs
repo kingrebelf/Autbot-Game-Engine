@@ -32,7 +32,13 @@ pub(super) fn fit_out(s: &mut Shop, b: Build, l: f64, sh: &Shell, glow: &dyn Fn(
     let old = b == Build::Wood;
     let grey = |k: f32| dyed(PLASTIC, [k, k * 1.01, k * 1.02]);
     // (varnished: the wood of carts and barns is rough)
-    let fine = |c: [f32; 3]| Mat { layer: finish::WOOD, ..dyed(PLASTIC, c) };
+    let fine = |c: [f32; 3]| {
+        // (the film curve widens hues: what is measured goes in narrower, as the furniture of rooms does)
+        let c = lin(c);
+        let y = c[0] * 0.27 + c[1] * 0.62 + c[2] * 0.11;
+        let c = c.map(|v| (v / y).powf(0.7) * y);
+        Mat { col: [c[0], c[1], c[2], 0.0], layer: finish::WOOD, ..PLASTIC }
+    };
     let oak = fine([0.40, 0.22, 0.13]);
     // below the glass, about it, above it, the ceiling
     let (dado, upper, lining) = match b {
@@ -57,7 +63,20 @@ pub(super) fn fit_out(s: &mut Shop, b: Build, l: f64, sh: &Shell, glow: &dyn Fn(
         wall(s, d(inner, y0, FLOOR), u, n, len, sill - 0.02 - FLOOR, 0.03, &cut(0.0, sill - 0.02 - FLOOR, false), dado);
         wall(s, d(inner, y0, sill - 0.02), u, n, len, head + 0.05 - sill, 0.03, &cut(0.02, head + 0.02 - sill, true), upper);
         wall(s, d(inner, y0, head + 0.03), u, n, len, sh.eave - head, 0.03, &[], upper);
-        // the ledge under the windows, the heater along the floor
+        if old {
+            // the panels between the windows
+            for (_, e, _) in sh.bays {
+                let y = sh.y.0 + e + 0.075;
+                if y > y0 + 0.05 && y < y1 - 0.05 {
+                    s.bx(d(inner - 0.001, y, (FLOOR + sill) * 0.5 - 0.02), d(0.005, 0.007, sill - FLOOR - 0.1), 0.0, shade(oak, 0.3));
+                    s.bx(d(inner - 0.001, y, (head + sh.eave) * 0.5 + 0.03), d(0.005, 0.007, sh.eave - head - 0.08), 0.0, shade(oak, 0.3));
+                }
+            }
+            for z in [FLOOR + 0.14, sill - 0.10] {
+                s.bx(d(inner - 0.006, mid, z), d(0.02, len - 0.1, 0.05), 0.006, shade(oak, 0.85));
+            }
+        }
+        // the ledge under the windows
         for (a, e, is) in sh.bays {
             let (a, e) = (sh.y.0 + a, sh.y.0 + e);
             if within(a, e) && !slides(*is) {
@@ -117,7 +136,20 @@ pub(super) fn fit_out(s: &mut Shop, b: Build, l: f64, sh: &Shell, glow: &dyn Fn(
             // a mirror or a view of the seaside beside the door
             for x in [-0.78, 0.78] {
                 s.bx(d(x, y + o * 0.012, FLOOR + 1.35), d(0.52, 0.024, 0.36), 0.0, if old { shade(oak, 0.6) } else { metal });
-                s.bx(d(x, y + o * 0.026, FLOOR + 1.35), d(0.45, 0.004, 0.29), 0.0, dyed(PLASTIC, if x < 0.0 { [0.30, 0.42, 0.48] } else { [0.46, 0.43, 0.30] }));
+                let n = d(0.0, o, 0.0);
+                let mut lay = |k: f64, line: &[(f64, f64)], c: [f32; 3]| {
+                    let row: Vec<DVec3> = line.iter().map(|(u, v)| d(x + u * 0.225, y + o * (0.025 + k * 0.001), FLOOR + 1.35 + v * 0.145)).collect();
+                    s.lid(&row, n, dyed(PLASTIC, c));
+                };
+                lay(0.0, &[(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)], [0.66, 0.70, 0.68]);
+                lay(1.0, &[(-1.0, -1.0), (1.0, -1.0), (1.0, 0.05), (0.55, 0.45), (0.2, 0.15), (-0.2, 0.62), (-0.6, 0.2), (-1.0, 0.35)], [0.42, 0.49, 0.50]);
+                if x < 0.0 {
+                    lay(2.0, &[(-1.0, -1.0), (1.0, -1.0), (1.0, -0.15), (-1.0, -0.15)], [0.28, 0.42, 0.46]);
+                    lay(3.0, &[(-1.0, -1.0), (0.7, -1.0), (0.1, -0.55), (-1.0, -0.35)], [0.63, 0.56, 0.42]);
+                } else {
+                    lay(2.0, &[(-1.0, -1.0), (1.0, -1.0), (1.0, -0.2), (0.3, 0.0), (-0.4, -0.25), (-1.0, -0.1)], [0.35, 0.41, 0.25]);
+                    lay(3.0, &[(0.1, -1.0), (0.6, -1.0), (0.12, -0.3), (0.05, -0.3)], [0.58, 0.53, 0.43]);
+                }
             }
         }
     }
