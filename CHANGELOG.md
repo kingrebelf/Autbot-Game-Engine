@@ -2969,6 +2969,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The edge of the lower eyelid no longer shines in the sun as a white line.
 - Sleeves of another colour are set in along an even line. Denim is streaked, and greyer where it is worn.
 - Hair is darker at its roots and lighter towards its ends, and locks grow from a point instead of a square end.
+- People's faces at rest are level and awake instead of sad. Knitwear is no longer drawn out over the shoulders.
 
 ## 0.1.0
 
