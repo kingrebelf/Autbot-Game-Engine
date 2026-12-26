@@ -1416,6 +1416,12 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     let slow = vn(wq * 0.0071, 198u);
     var age = clamp(0.60 + 0.24 * slow + 0.12 * drift, 0.0, 1.0);
     if (!town) { age = clamp(0.04 + use_wear * 0.95 + 0.1 * slow + 0.09 * drift, 0.0, 1.0); }
+    if (town && !open) {
+        // a city lays its lanes anew one at a time, a block or two at once: each stretch of each lane has an age of its own
+        let strip = floor((y + 0.5 * lane * lanes) / lane);
+        let block = floor(x / 130.0 + 7.0 * h1(vec2f(strip, 3.0), 270u));
+        age = clamp(age + 0.75 * (h1(vec2f(block, strip), 271u) - 0.62), 0.08, 1.0);
+    }
     var seam = 0.0;
     var fresh = 0.0;
     let repairs = 1.0 - smoothstep(0.5, 1.8, fw);
@@ -1425,7 +1431,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
         let size = vec2f(27.0, 3.6);
         let q = uv / size + vec2f(0.0, 0.5);
         let cell = floor(q);
-        if (h1(cell, 193u) > select(1.0 - 0.24 * use_wear, 0.80, town)) {
+        if (h1(cell, 193u) > select(1.0 - 0.24 * use_wear, 0.70, town)) {
             let f = fract(q) * size;
             let long = h1(cell, 194u) > 0.45;
             let lo = vec2f(0.7 + select(16.0, 4.0, long) * h1(cell, 211u), 0.38 + 0.9 * h1(cell, 212u));
@@ -1447,7 +1453,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
 
     // Fresh binder gives way to the bare stone's grey.
     let tint = clamp(base / 0.034, vec3f(0.65), vec3f(1.35));
-    var b = mix(vec3f(0.0252, 0.0265, 0.0264), vec3f(0.102, 0.1055, 0.0995), age) * tint;
+    var b = mix(vec3f(0.0252, 0.0265, 0.0264), vec3f(0.094, 0.097, 0.0915), age) * tint;
     let stain = vn(wq * 0.21, 191u);
     b *= 1.0 + 0.08 * drift + 0.10 * stain;
     if (fw < 0.45) {
@@ -1489,11 +1495,13 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
 
     // Wheels polish two paths a lane, oil drips between them, dirt washes to the kerb.
     let streak = vn(uv * vec2f(0.24, 2.1), 208u) * (1.0 - smoothstep(0.14, 0.55, fw));
-    let drip = wear.z * smoothstep(-0.24, 0.72, streak + stain * 0.35);
+    // (never quite gone along a lane, and black where cars wait or the traffic is slow)
+    let slow_here = smoothstep(-0.35, 0.5, vn(vec2f(x * 0.037, floor(y / lane)), 272u));
+    let drip = wear.z * max(smoothstep(-0.24, 0.72, streak + stain * 0.35), 0.35) * mix(0.75, 1.25, slow_here);
     let polish = track * (0.55 + 0.43 * age + 0.19 * streak);
     // (tyres blacken a new road; on an old one they rub the tar off the stones, and the lane shows as two pale paths with
     // the oil between them)
-    b *= 1.0 + polish * mix(-0.25, 0.12, smoothstep(0.35, 0.7, age)) - 0.40 * drip;
+    b *= 1.0 + polish * mix(-0.25, 0.12, smoothstep(0.35, 0.7, age)) - 0.62 * drip;
     rough -= 0.15 * polish + 0.1 * drip;
     // where they stop, oil in round drips; on open ground here and there
     if (fw < 0.05) {
@@ -1532,7 +1540,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             if (come > 0.0 && abs(x - place) < 1.3) {
                 let t = y + ic * 37.0 + strip * 11.0;
                 // (the crew with the tar kettle did some whole, some in part)
-                let tar = f32((r >> 16u) & 255u) / 255.0 + 0.35 * vn(vec2f(t * 0.21, 7.5), 223u) < 0.5;
+                let tar = f32((r >> 16u) & 255u) / 255.0 + 0.35 * vn(vec2f(t * 0.21, 7.5), 223u) < 0.62;
                 c = crack_run(x - place - crack_wander(t, 223u, fw), t, min(come, 1.0), tar, 223u, fw);
             }
             let jl = round((y + side) / lw);
@@ -1542,7 +1550,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             if (f32(q & 255u) / 255.0 < 0.75 * old) {
                 let reach = clamp(1.4 * old + 1.1 * vn(vec2f(x * 0.09, jl), 226u) - 0.35, 0.0, 1.0);
                 let t = x + jl * 53.0;
-                if (reach > 0.0 && abs(jy + 0.22) < 1.1) { c = max(c, crack_run(jy + 0.22 + 0.5 * crack_wander(t, 227u, fw), t, reach, ((q >> 8u) & 255u) < 90u && !open, 227u, fw)); }
+                if (reach > 0.0 && abs(jy + 0.22) < 1.1) { c = max(c, crack_run(jy + 0.22 + 0.5 * crack_wander(t, 227u, fw), t, reach, ((q >> 8u) & 255u) < 150u && !open, 227u, fw)); }
             }
             let crazing = max(track, select(0.0, 0.6, open)) * smoothstep(0.06, 0.70, stain + 0.4 * drift) * (1.0 - smoothstep(0.018, 0.055, fw));
             if (crazing > 0.0) {
