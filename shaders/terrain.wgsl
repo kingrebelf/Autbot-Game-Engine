@@ -1745,7 +1745,7 @@ fn overhang(wp: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3f) -> vec3
     var res = vec3f(0.0);
     for (var k = 0; k < 2; k++) {
         let big = k == 0;
-        let t = select(y * (1.0 / 9.0) + 0.6 * sin(y * 0.11) + 0.8 * wander, y * (1.0 / 34.0) + 0.45 * sin(y * 0.031) + 0.25 * wander, big) - 0.5;
+        let t = select(y * (1.0 / 9.0) + 0.6 * sin(y * 0.11) + 0.4 * wander, y * (1.0 / 34.0) + 0.45 * sin(y * 0.031) + 0.25 * wander, big) - 0.5;
         let grow = select((1.0 / 9.0) + 0.066 * cos(y * 0.11), (1.0 / 34.0) + 0.01395 * cos(y * 0.031), big);
         let bed = floor(t) + 1.0;
         // metres below the lip
