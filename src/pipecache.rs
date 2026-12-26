@@ -10,8 +10,10 @@
 //! empty. The driver checks the data itself and ignores a cache from another driver.
 //! On DirectX 12 and other backends wgpu has no pipeline cache; nothing is kept there.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// Bigger files are not loaded (a cache that grew past any sense starts again).
 const MAX_BYTES: u64 = 1 << 30;
@@ -25,6 +27,97 @@ pub fn timed<P>(label: &str, make: impl FnOnce() -> P) -> P {
     let p = make();
     log::debug!("pipeline {label}: {:.2}s", t0.elapsed().as_secs_f32());
     p
+}
+
+/// Something that makes a pipeline and keeps it where the renderer looks for it (`renderer::Lazy`).
+pub type Job = Box<dyn Fn() + Send + Sync>;
+
+/// Pipelines in the making beside the start: a world takes longer to load than its shaders to compile, so nobody waits
+/// for them before the first picture ([`Makers::finish`]).
+#[derive(Default)]
+pub struct Makers {
+    shared: Arc<Shared>,
+    threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
+}
+
+#[derive(Default)]
+struct Shared {
+    jobs: Mutex<VecDeque<Job>>,
+    /// jobs not finished yet, also those in the making
+    left: Mutex<usize>,
+    done: Condvar,
+    stop: AtomicBool,
+}
+
+impl Shared {
+    /// Do the next job; false: there is none.
+    fn step(&self, cache: Option<&PipeCache>) -> bool {
+        /// (also when a pipeline panics: whoever waits for the rest must not wait for ever)
+        struct Finished<'a>(&'a Shared);
+        impl Drop for Finished<'_> {
+            fn drop(&mut self) {
+                *self.0.left.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+                self.0.done.notify_all();
+            }
+        }
+        let Some(job) = self.jobs.lock().unwrap_or_else(|e| e.into_inner()).pop_front() else { return false };
+        let end = Finished(self);
+        if !self.stop.load(Ordering::Relaxed) {
+            job();
+        }
+        drop(end);
+        // (a run that is stopped before its first picture keeps what it has made)
+        if let (0, Some(c)) = (self.left(), cache) {
+            c.save();
+        }
+        true
+    }
+
+    fn left(&self) -> usize {
+        *self.left.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Makers {
+    /// Make these on threads of their own, the first ones first. (Threads of ordinary priority: the start waits for them.)
+    pub fn add(&self, jobs: Vec<Job>, cache: Option<&Arc<PipeCache>>) {
+        if jobs.is_empty() {
+            return;
+        }
+        let n = jobs.len();
+        *self.shared.left.lock().unwrap_or_else(|e| e.into_inner()) += n;
+        self.shared.jobs.lock().unwrap_or_else(|e| e.into_inner()).extend(jobs);
+        let mut threads = self.threads.lock().unwrap_or_else(|e| e.into_inner());
+        threads.retain(|t| !t.is_finished());
+        // (two cores stay free for the world that is loading meanwhile)
+        let most = std::thread::available_parallelism().map_or(2, |n| n.get()).saturating_sub(2).clamp(1, 16);
+        for _ in threads.len()..most.min(threads.len() + n) {
+            let (shared, cache) = (self.shared.clone(), cache.cloned());
+            if let Ok(t) = std::thread::Builder::new().name("pipelines".into()).spawn(move || while shared.step(cache.as_deref()) {}) {
+                threads.push(t);
+            }
+        }
+    }
+
+    /// How many are not made yet.
+    pub fn left(&self) -> usize {
+        self.shared.left()
+    }
+
+    /// Wait until all are made, and help.
+    pub fn finish(&self, cache: Option<&PipeCache>) {
+        while self.shared.step(cache) {}
+        let left = self.shared.left.lock().unwrap_or_else(|e| e.into_inner());
+        drop(self.shared.done.wait_while(left, |n| *n > 0));
+    }
+
+    /// Make no more; returns when those in the making are done.
+    pub fn stop(&self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        for t in self.threads.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            let _ = t.join();
+        }
+    }
 }
 
 /// The feature a device needs for the cache, if the adapter has it and it is not turned off.
@@ -137,6 +230,35 @@ impl PipeCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn makers_do_every_job_once_and_never_hang() {
+        use std::sync::atomic::AtomicUsize;
+        let made = Arc::new(AtomicUsize::new(0));
+        let job = |ms: u64| {
+            let made = made.clone();
+            Box::new(move || {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                made.fetch_add(1, Ordering::SeqCst);
+            }) as Job
+        };
+        let m = Makers::default();
+        m.finish(None); // (nothing to wait for)
+        m.add((0..40).map(|i| job(i % 5)).collect(), None);
+        m.add(vec![job(30)], None);
+        assert!(m.left() > 0);
+        m.finish(None);
+        assert_eq!((m.left(), made.load(Ordering::SeqCst)), (0, 41));
+        // work that comes when the first threads have gone
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        m.add(vec![job(0)], None);
+        m.finish(None);
+        assert_eq!(made.load(Ordering::SeqCst), 42);
+        // stopped: those not begun are left out
+        m.add((0..400).map(|_| job(20)).collect(), None);
+        m.stop();
+        assert!(made.load(Ordering::SeqCst) < 200 && m.left() == 0);
+    }
 
     #[test]
     fn a_new_build_starts_from_the_newest_cache_of_the_others() {

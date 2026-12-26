@@ -295,6 +295,8 @@ pub struct LoadStatus {
     /// Vegetation tiles in view distance that are loaded, and those still being made.
     pub tiles_resident: usize,
     pub tiles_pending: usize,
+    /// Shaders still being compiled (after an update or on a new driver): nothing can be drawn before.
+    pub pipelines_left: usize,
 }
 
 /// Decides when the world under the splash is really ready, and how far along it is.
@@ -302,7 +304,8 @@ pub struct LoadStatus {
 /// Ready means: every start-scene build has run, no vegetation tile is still pending, and then
 /// [`SETTLE_FRAMES`] frames in a row have come out steady (none much slower than the typical frame,
 /// so no hitches from uploads or building). Steady is judged against the machine's own frame time, so a
-/// slow PC is not held forever. After [`MAX_LOAD_SECS`] the world is shown whatever its state.
+/// slow PC is not held forever. After [`MAX_LOAD_SECS`] the world is shown whatever its state, once
+/// its shaders are there.
 pub struct LoadProgress {
     total_builds: usize,
     /// Frame times since streaming finished (cleared by a hitch or by new work).
@@ -348,7 +351,7 @@ impl LoadProgress {
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
         self.elapsed += dt;
         self.frames += 1;
-        let streamed = s.builds_left == 0 && s.tiles_pending == 0 && self.frames > 3;
+        let streamed = s.builds_left == 0 && s.tiles_pending == 0 && s.pipelines_left == 0 && self.frames > 3;
         if streamed {
             self.steady.push(dt);
             if !self.is_steady() {
@@ -368,7 +371,7 @@ impl LoadProgress {
         self.shown = self.shown.max(next).min(0.98);
         if self.steady.len() >= SETTLE_FRAMES {
             self.done = true;
-        } else if self.elapsed >= MAX_LOAD_SECS {
+        } else if self.elapsed >= MAX_LOAD_SECS && s.pipelines_left == 0 {
             self.done = true;
             self.timed_out = true;
         }
@@ -398,7 +401,7 @@ mod tests {
     use super::*;
 
     fn status(builds_left: usize, resident: usize, pending: usize) -> LoadStatus {
-        LoadStatus { builds_left, tiles_resident: resident, tiles_pending: pending }
+        LoadStatus { builds_left, tiles_resident: resident, tiles_pending: pending, pipelines_left: 0 }
     }
 
     #[test]
@@ -452,6 +455,17 @@ mod tests {
             assert!(frames < 100);
         }
         assert!(!l.timed_out());
+    }
+
+    #[test]
+    fn waits_for_the_shaders_beyond_the_limit() {
+        let mut l = LoadProgress::new(0);
+        let compiling = LoadStatus { pipelines_left: 3, ..status(0, 100, 0) };
+        for _ in 0..(MAX_LOAD_SECS as usize + 60) {
+            assert!(!l.tick(compiling, 1.0));
+        }
+        assert!(l.shown() < 1.0);
+        assert!(l.tick(status(0, 100, 0), 0.016));
     }
 
     #[test]

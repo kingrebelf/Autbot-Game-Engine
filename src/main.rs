@@ -639,9 +639,8 @@ fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: 
             Err(err) => return Err(format!("scene '{path}' could not be loaded: {err}")),
         }
     }
-    // (the ground's shape is known now; the towns and the ground still load for a while)
-    let shaped = e.cosmos.bodies.iter().any(|b| b.data.shape.as_ref().is_some_and(|s| s.field) || b.data.geo.is_some());
-    e.renderer.start_pipelines(&gpu.adapter.get_info(), shaped, e.settings.ground_cache);
+    // (a scene has started them itself, before its towns were built)
+    e.start_ground_pipelines();
     // (later scenes, loaded by agents, build at once as before; the start scene's towns are already queued)
     e.defer_builds = false;
     for n in &b.notes {
@@ -1831,6 +1830,7 @@ impl App {
                 builds_left: st.engine.pending_builds.len(),
                 tiles_resident: st.engine.forest.resident_tiles(),
                 tiles_pending: st.engine.forest.pending_count(),
+                pipelines_left: st.engine.renderer.pipelines_left(),
             };
             let done = load.tick(status, dt);
             if let Some(s) = st.splash.as_mut() {
@@ -1878,7 +1878,13 @@ impl App {
         }
         // the world renders (and streams in) under the splash, which then fades off it
         let over = st.splash.is_some() || studio::active(&st.engine);
-        if over {
+        if let Some(s) = st.splash.as_ref().filter(|_| st.loading.is_some() && st.engine.renderer.pipelines_left() > 0) {
+            // the shaders are still being compiled (a new version or driver): the world loads on under a splash that
+            // moves, instead of a window that stands still until the first picture can be drawn
+            s.draw(&st.engine.renderer.device, &st.engine.renderer.queue, &view, w, h, false);
+            st.window.pre_present_notify();
+            st.engine.renderer.queue.present(frame);
+        } else if over {
             // the editor's panels or the splash come over the world before the picture is shown
             st.engine.render_window(view.clone(), w, h, Box::new(|_| {}));
             if studio::active(&st.engine)
