@@ -446,8 +446,11 @@ fn crest_fade(w: f32) -> f32 {
     return clamp(w / g_lmin - 1.0, 0.0, 1.0);
 }
 fn crest_breakup(p: WPos, s: u32, mtn: f32, above: f32) -> f32 {
-    let w = smoothstep(300.0, 1100.0, mtn) * smoothstep(100.0, 400.0, above);
-    if (w <= 0.0) { return 0.0; }
+    let high = smoothstep(100.0, 400.0, above);
+    let w = smoothstep(300.0, 1100.0, mtn) * high;
+    let wh = smoothstep(120.0, 450.0, mtn) * high;
+    if (wh <= 0.0) { return 0.0; }
+    var sharp = 0.0;
     var v = 0.0;
     var x1 = 0.0;
     for (var o = 0u; o < 4u; o++) {
@@ -459,12 +462,14 @@ fn crest_breakup(p: WPos, s: u32, mtn: f32, above: f32) -> f32 {
         // (the teeth stand between the 1024 m cuts, where that octave is furthest above them)
         if (o == 1u) { let t = max(x, 0.0); v += f * 0.8 * t * t; x1 += f * x; }
         if (o == 2u) { x1 += f * x; }
+        if (o == 3u) { x1 += f * 0.6 * x; }
+        if (o >= 2u) { let r = 1.0 - min(2.2 * abs(x), 1.0); sharp += f * (80.0 + 40.0 * f32(o)) * (r * r - 0.25); }
     }
     let d = min(0.2 * mtn, CREST_DEPTH) * w * v;
     // (horns: see procgen.rs)
-    let e = max(above + d - 800.0, 0.0);
+    let e = max(above + d - 600.0, 0.0);
     let t = e / (e + 500.0);
-    return d + CREST_HORN * w * t * t * (smoothstep(-0.2, 0.5, x1) - 0.2);
+    return d + wh * t * (CREST_HORN * t * (smoothstep(-0.9, 0.8, x1) - 0.35) + sharp);
 }
 // How much of the broken crests a body has (0: none): the relief and mountain_height knobs, in 256ths in bits 8..23 of
 // its flags; none under a slope cap or in the broad shape of the land. (d = k * crest_breakup(p, seed, mtn / k, (h - sea) / k))
@@ -1751,7 +1756,7 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
     }
     // (the broken crests: see crest_breakup)
     let ck = crest_k(b);
-    if (ck > 0.0 && s.mtn > 300.0 * ck && h > sea + 100.0 * ck) {
+    if (ck > 0.0 && s.mtn > 120.0 * ck && h > sea + 100.0 * ck) {
         let d = ck * crest_breakup(p, body_seed(b), s.mtn / ck, (h - sea) / ck);
         h += d;
         s.hr += d;

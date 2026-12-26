@@ -631,7 +631,7 @@ pub fn pieces(l: &Look, r: f64, old: bool, coarse: f64, other: fn(Mat) -> Mat) -
     out.extend([front, rear, side, kerb]);
     if b.near() {
         out.push(b.cabin());
-        out.push(fitout::steering_wheel(wheel(l), 0.75, &[SHELL]));
+        out.push(fitout::steering_wheel(wheel(l), 0.75, &[SHELL], false));
     }
     out
 }

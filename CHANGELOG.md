@@ -14,6 +14,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   also see every car of the traffic, not only the nearest 40, and do not step in front of one that is turning.
 - `traffic_state {touching: true}` lists cars that touch a car or a person.
 
+### Road repairs and paving joints
+- Each strip of a road cracks for itself: a crack steps aside from lane to lane and is missing in many, instead of one
+  line from kerb to kerb.
+- Patches in the asphalt have broken edges, uneven fill, and tar along the cut that has worn off in stretches.
+- The bank round a raised square, car park or yard is turf. It was a strip of bare brown earth.
+- The joints and slabs of pavements and squares show further off, also seen flat across the ground.
+
 ### Light in streets
 - By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
 - By night, trees on a far shore stay dark instead of yellow-green, and the water near the viewer is less milky.
@@ -23,11 +30,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
 - City pavements, kerbs and concrete gutters are the grey of trodden concrete, with more difference from slab to slab.
   In the noon sun they burned out to near white.
-- The bank between a lawn in town and a raised square is turf. Bare rock showed there under the granite edging.
 
 ### Faster ground
 - Lumps, tufts and frayed edges of the ground read their noise from a small volume made at start-up (16 MB on the graphics
   card) instead of working it out for every pixel. The ground looks the same and fast flight takes less time.
+
+### Summits, snow fields and mountain slopes
+- The mountain seen from the start meadow has a pointed summit, a lower second horn and a saddle between them. It was a
+  flat-topped block. Lower ranges get horns too, and horns have edges and steps in their flanks.
+- Snow fields break up from afar: ribs and banks the wind bares run through them, and their lower edge ends in patches.
+- Shrubs on far slopes gather in the gullies and stand thin on the ribs, in every size, with tussocks and stones between.
+- Broken stones and grit lie round the foot of big boulders.
 
 ### Shopping streets draw people
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
@@ -159,6 +172,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Number plates and tyres are lettered in a real plate font.
 
 ### Cars sit in their street
+- **Cars along the street have real windows.** Up to 34 m away a car now has clear glass with seats, a wheel and its
+  driver behind it, where it had flat dark panes from 13 m on. Its door gaps are half as wide and no longer black on dark
+  paint, its wheels sit in the shade of their arches, and white paint keeps its shape in the noon sun.
 - Parked and distant cars no longer float: each measures the road under its own wheels and leans with a sloping street.
   They took the height of the nearest point of a grid, which beside a kerb was the pavement.
 - On wide streets, wheels and shoes near the middle no longer sink into the road.

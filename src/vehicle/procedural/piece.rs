@@ -114,6 +114,8 @@ pub struct Piece {
     pub breaks: Vec<(String, std::ops::Range<usize>)>,
     /// a steering wheel: its middle, and its axis towards the driver
     pub turns: Option<(DVec3, DVec3)>,
+    /// seen from some way off: lumps and bars are made of fewer faces
+    pub plain: bool,
 }
 
 impl Piece {
@@ -171,6 +173,7 @@ impl Piece {
     /// A block with rounded corners: a cube pushed towards a ball (`k` 0: a box, 1: an ellipsoid), `n` faces along a side.
     #[allow(clippy::too_many_arguments)]
     pub fn lump(&mut self, c: DVec3, h: DVec3, turn: glam::DMat3, k: f64, n: usize, m: Mat, bend: impl Fn(DVec3) -> DVec3) {
+        let n = if self.plain { n.div_ceil(3).max(2) } else { n };
         // a superellipsoid, |x|^e + |y|^e + |z|^e = 1
         let e = 2.0 / k.clamp(0.08, 1.0);
         let at = |d: DVec3| {
@@ -207,6 +210,7 @@ impl Piece {
     }
     /// A round bar along a line of points.
     pub fn bar(&mut self, line: &[DVec3], r: f64, n: usize, m: Mat) {
+        let n = if self.plain { n.min(4) } else { n };
         let mut rings = vec![];
         for (i, &p) in line.iter().enumerate() {
             let d = (line[(i + 1).min(line.len() - 1)] - line[i.saturating_sub(1)]).normalize_or(DVec3::Y);
@@ -241,6 +245,7 @@ impl Piece {
             idx: self.idx.chunks_exact(3).flat_map(|t| [t[0], t[2], t[1]]).collect(),
             breaks: self.breaks.clone(),
             turns: self.turns.map(|(p, a)| (flip(&p), flip(&a))),
+            plain: self.plain,
         }
     }
     pub fn add(&mut self, o: &Piece) {

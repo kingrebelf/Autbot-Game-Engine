@@ -577,16 +577,16 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     let walk = pavement_material(region, s.seed);
     let curb = Mat::new(M_CURB, if walk.layer == 1 { [0.53, 0.525, 0.515] } else { [0.53, 0.525, 0.52] });
     let wall = Mat::new(M_CONCRETE, [0.5, 0.49, 0.46]);
+    // a square or a yard, not a road: its width reaches past its last column
+    let patch = s.offsets.last().is_some_and(|o| *o < hw);
     let verge = if s.surface == "earth" && region == "middle_east" {
         main // (sand to the foot of the walls, no grass)
     } else if main.id == M_DIRT {
         Mat { layer: main.layer | 2, ..main }
     } else {
-        Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(if s.sidewalk > 0.2 && main.id != M_COBBLE { 6 } else { 2 })
+        Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(if (s.sidewalk > 0.2 || patch) && main.id != M_COBBLE { 6 } else { 2 })
     };
     let origin = Vec3::from(s.origin);
-    // a square or a yard, not a road: its width reaches past its last column
-    let patch = s.offsets.last().is_some_and(|o| *o < hw);
     // Asphalt uses the layer byte plus the otherwise unused LOD nibble. Four bits for lanes,
     // eight for half-width in eighths of a metre. A byte alone wrapped on roads 16 m across.
     let mm = if main.id == M_ASPHALT {
