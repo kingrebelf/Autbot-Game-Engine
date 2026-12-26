@@ -4282,6 +4282,104 @@ fn cloth_band(x: f32, period: f32, duty: f32, fw: f32) -> f32 {
     return clamp((floor(b) * duty + min(fract(b), duty) - floor(a) * duty - min(fract(a), duty)) / w, 0.0, 1.0);
 }
 
+// Five letters a word, as CAR_FONT counts its signs (5 bits each): NORTH, COAST, DELTA, OCEAN, ATLAS, METRO, RANCH, CEDAR.
+const PRINT_WORDS: array<u32, 8> = array<u32, 8>(0x11d6016u, 0x1aca80cu, 0xad51cdu, 0x1653980u, 0x195534au, 0xc69d5u, 0x1165958u, 0x18535ccu);
+
+// What is printed on a chest: `p` = decimetres from the middle of the front (across, up), `fw` = a pixel in them.
+// `design`: 0 a word over a line, 1 a word knocked out of a box, 2 a number, 3 a small badge at the heart, 4 a sun set
+// in stripes, 5 hills in a ring, 6 three bars, 7 a word below a sun.
+fn chest_print(p: vec2f, design: u32, fw: f32) -> f32 {
+    let what = design & 7u;
+    let turn = design >> 3u;
+    if (abs(p.x) > 1.6 || abs(p.y) > 1.7) { return 0.0; }
+    let e = fw * 0.75 + 0.002;
+    var m = 0.0;
+    if (what == 0u || what == 1u || what == 2u || what == 7u) {
+        // (one place where letters are drawn: the font's code is laid out in full at every call)
+        let n = select(5.0, 2.0, what == 2u);
+        let size = select(vec2f(0.44, 0.60), vec2f(0.86, 1.75), what == 2u);
+        let at = p - vec2f(0.0, select(0.55, select(0.15, -0.95, what == 7u), what == 2u || what == 7u));
+        let x = at.x / size.x + n * 0.5;
+        if (x > 0.0 && x < n && abs(at.y) < size.y * 0.5) {
+            let k = u32(x);
+            var c = (PRINT_WORDS[turn & 7u] >> (5u * k)) & 31u;
+            if (what == 2u) { c = (turn * 7u + 3u + k * (turn + 4u)) % 10u; }
+            let d = car_sign(c, vec2f((fract(x) - 0.06) / 0.88, 0.5 - at.y / size.y));
+            // (its strokes are heavier than a plate's)
+            m = smoothstep(e, -e, d * size.y / 50.0 - 0.012);
+        }
+        if (what == 0u) {
+            m = max(m, smoothstep(e, -e, abs(p.y - 0.12) - 0.03) * smoothstep(e, -e, abs(p.x) - 1.08));
+        } else if (what == 1u) {
+            m = smoothstep(e, -e, max(abs(at.x) - 1.22, abs(at.y) - 0.40)) * (1.0 - m);
+        }
+    }
+    if (what == 4u || what == 7u) {
+        let c = p - vec2f(0.0, select(0.15, 0.35, what == 7u));
+        let r = select(1.05, 0.82, what == 7u);
+        // (gaps that widen downwards)
+        let low = clamp(0.25 - c.y / r, 0.0, 1.25);
+        let gap = cloth_band(c.y, 0.2 * r, 0.55 * low, fw) * step(0.02, low);
+        m = max(m, smoothstep(e, -e, length(c) - r) * (1.0 - gap));
+    } else if (what == 5u) {
+        let c = p - vec2f(0.0, 0.2);
+        let hill = max(0.30 - abs(c.x + 0.28) * 0.95, 0.05 - abs(c.x - 0.42) * 0.8) + 0.05 * sin(c.x * 17.0);
+        let inside = smoothstep(e, -e, length(c) - 0.92);
+        m = max(smoothstep(e, -e, abs(length(c) - 1.05) - 0.045), inside * smoothstep(e, -e, c.y - hill) * (1.0 - cloth_band(c.y + 0.62, 0.7, 0.05, fw)));
+        m = max(m, smoothstep(e, -e, length(c - vec2f(0.42, 0.48)) - 0.15));
+    } else if (what == 6u) {
+        // (leaning bars side by side, each shorter than the one before)
+        let q = vec2f(p.x - (p.y - 0.2) * 0.35, p.y - 0.2);
+        let bar = clamp(floor(q.x / 0.62 + 1.5), 0.0, 2.0);
+        m = smoothstep(e, -e, max(abs(q.x - (bar - 1.0) * 0.62) - 0.20, max(-0.8 - q.y, q.y - 0.8 + bar * 0.45)));
+    } else if (what == 3u) {
+        let c = p - vec2f(0.95, 0.72);
+        m = max(smoothstep(e, -e, abs(length(c) - 0.24) - 0.03), smoothstep(e, -e, max(abs(c.x) * 0.9 + abs(c.y), 0.0) - 0.13));
+    }
+    return m;
+}
+
+// Patterns that have their place on a garment: `u` = decimetres from the middle of the front (on a sleeve: from its
+// outside), `v` = up the neutral body, `along` = down the sleeve (below 0: not on one). The pattern pieces lie as
+// tailor.rs `on_sheet` puts them on a picture. Small parts (pockets, collars: `span` 0.1) have none.
+fn cloth_placed(kind: u32, design: u32, q: vec2f, span: vec2f, fw: f32) -> f32 {
+    if (span.x < 0.5) { return 0.0; }
+    let d = q * 10.0;
+    let w = fw * 10.0;
+    if (span.x < 1.0) {
+        // trousers: a stripe or two down the outside
+        let u = abs(d.x - 3.3);
+        return select(0.0, smoothstep(w, -w, abs(u - 0.16) - 0.07), kind == 15u);
+    }
+    let sleeve = d.x > 10.5;
+    // (the corner that collars and hoods are cut from)
+    if (sleeve && d.y < -5.35) { return 0.0; }
+    let along = -d.y - 0.4;
+    let u = select(d.x - 5.2, d.x - 13.3, sleeve);
+    let v = 6.3 + d.y;
+    switch kind {
+        case 11u: { return select(chest_print(vec2f(u, v - 3.45), design, w), 0.0, sleeve) * 0.94; }
+        case 12u: {                                                                   // bands round chest and sleeves
+            let y = select(v - 3.55, 1.30 - along, sleeve);
+            let two = select(abs(y), abs(abs(y) - 0.42), (design & 1u) == 1u);
+            return smoothstep(w, -w, two - select(0.42, 0.20, (design & 1u) == 1u));
+        }
+        case 13u: { return select(0.0, 1.0, sleeve); }                                // sleeves of another colour
+        case 14u: {                                                                   // the upper part of another colour
+            let y = select(v - 3.85 - 0.10 * abs(u) * f32(design & 1u), 0.95 - along, sleeve);
+            return smoothstep(-w, w, y);
+        }
+        case 15u: {                                                                   // stripes down the sleeves
+            return select(0.0, smoothstep(w, -w, abs(abs(u) - 0.20) - 0.09), sleeve);
+        }
+        case 16u: {                                                                   // tipped: a line or two round the ribs
+            let y = select(v - 0.0, 4.35 - along, sleeve);
+            return smoothstep(w, -w, abs(abs(y) - 0.085) - 0.04);
+        }
+        default: { return 0.0; }
+    }
+}
+
 // The share of the pattern's colour at `q` (metres across and along the stuff).
 fn cloth_pattern(kind: u32, q: vec2f, fw: f32) -> f32 {
     switch kind {
@@ -4336,6 +4434,17 @@ fn cloth_pattern(kind: u32, q: vec2f, fw: f32) -> f32 {
             let on = smoothstep(-fw, fw, 0.0034 - abs(y - 0.016 - zig * (1.0 - 2.0 * fract(row * 0.5)))) + cloth_band(q.y - 0.042, 0.055, 0.07, fw);
             return mix(0.3, clamp(on, 0.0, 1.0), k);
         }
+        case 17u: {                                                                   // marl: two dyes spun into one yarn
+            let far = smoothstep(0.35, 1.0, fw / 0.006);
+            return clamp(0.32 + (0.50 * vn(q * vec2f(190.0, 620.0), 971u) * (1.0 - far) + 0.13 * vn(q * vec2f(110.0, 260.0), 972u) * (1.0 - smoothstep(0.35, 1.0, fw / 0.016))), 0.0, 1.0);
+        }
+        case 18u: {                                                                   // blotches of a hand's breadth
+            let a = vn(q * vec2f(9.0, 13.0), 973u) + 0.45 * vn(q * 31.0, 974u);
+            let b = vn(q * vec2f(11.0, 15.0) + 7.7, 975u) + 0.45 * vn(q * 37.0, 976u);
+            let e = fw * 14.0 + 0.01;
+            return max(0.85 * smoothstep(-e, e, a - 0.18), 0.4 * smoothstep(-e, e, b - 0.10));
+        }
+        case 19u: { return 0.0; }                                                     // quilted: relief, no second colour (cloth_close)
         default: { return 0.0; }
     }
 }
@@ -4393,23 +4502,37 @@ fn cloth_height(kind: u32, q: vec2f) -> f32 {
     }
 }
 
+const PAT_QUILTED: u32 = 19u;
 // Beyond this pixel's width on the cloth (m) its wear and crumples are left out.
 const WORN_FAR: f32 = 0.012;
 fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, ext: vec4f, tint: vec3f) {
     let bits = u32(ext.x + 0.5);
     let kind = bits & 15u;
-    let pat = bits >> 4u;
+    let pat = (bits >> 4u) & 63u;
     let q = vec2f(uv.x * ext.y, -uv.y * ext.z);
     let gx = vec2f(dux.x * ext.y, -dux.y * ext.z);
     let gy = vec2f(duy.x * ext.y, -duy.y * ext.z);
     let fw = max(max(length(gx), length(gy)), 1e-6);
-    if (pat != 0u) {
+    var quilt = 0.0;
+    if (pat == PAT_QUILTED) {
+        // sewn through in rows a hand's breadth apart, full in between: dark in the furrows, puckered along the thread
+        let row = q.y / 0.078;
+        let t = fract(row) * 2.0 - 1.0;
+        let pull = vn(q * vec2f(75.0, 9.0) + floor(row) * 3.3, 977u);
+        let near = smoothstep(0.35, 1.0, abs(t + 0.10 * pull));
+        let seen = 1.0 - smoothstep(0.2, 0.7, fw / 0.078);
+        quilt = seen * t * abs(t) * (1.15 + 0.5 * pull);
+        (*s).albedo *= 1.0 - 0.45 * near * near * near * near * seen;
+        (*s).ao *= 1.0 - 0.5 * near * near * seen;
+    } else if (pat != 0u) {
         let c = u32(ext.w + 0.5);
         let two = vec3f(vec3u(c >> 16u, c >> 8u, c) & vec3u(255u)) / 255.0;
         // (what the garment's picture did to its first colour, it does to the second)
         let m = max(max(tint.r, tint.g), max(tint.b, 0.004));
         let shade = dot((*s).albedo, vec3f(1.0)) / max(dot(tint, vec3f(1.0)), 0.004);
-        (*s).albedo = mix((*s).albedo, two * two * min(shade, 1.6), cloth_pattern(pat, q, fw));
+        var share = 0.0;
+        if (pat >= 11u && pat <= 16u) { share = cloth_placed(pat, bits >> 10u, q, ext.yz, fw); } else { share = cloth_pattern(pat, q, fw); }
+        (*s).albedo = mix((*s).albedo, two * two * min(shade, 1.6), share);
     }
     // what a few metres still show: cloth that has been washed and worn. The dye is uneven over a hand's breadth, paler
     // where it is rubbed, and small crumples lie between the folds. (Hide is scuffed instead: duller.)
@@ -4456,6 +4579,7 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
     // --- unevenness between the folds and the threads: the hand of the cloth
     let soft = 1.0 - smoothstep(0.0009, 0.0028, fw);
     var g = worn;
+    g.y -= quilt;
     if (fw > 0.0028) {
         (*s).n = normalize((*s).n - T * g.x - B * g.y);
         return;
