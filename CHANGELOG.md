@@ -3060,6 +3060,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   different heights, and light and dark run in fine bundles instead of whole locks. Each layer lies at its own height, long
   hair no longer meets across the throat inside a collar, and a fringe reaches the hair at the temples.
 
+### Partings, folded arms, calmer mouths
+
+- A parting is a thin, uneven line of skin with hairs lying across it. It was a stripe as wide as a finger.
+- Who holds an elbow or clasps their hands does it in front of their belly, however round it is: the forearm used to run through it.
+- Closely cropped hair thins out over a longer way at the hairline.
+- Resting smiles are slighter, and fewer mouths stand open.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
