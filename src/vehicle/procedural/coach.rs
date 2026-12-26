@@ -1073,15 +1073,15 @@ impl Coach {
         };
         // the mark in the middle over the grip, the name to the left
         let top = self.plate_r() + if self.van { 0.16 } else { 0.095 };
-        let h = 0.026;
+        let h = 0.031;
         let c = at(1e-6, top + 0.058) + DVec3::Y * 0.004;
         ring(&mut b, c, DVec3::Y, 0.036, 0.0045, 24, CHROME);
         b.lump(c, DVec3::new(0.03, 0.005, 0.012), DMat3::IDENTITY, 0.8, 4, CHROME, |q| q);
-        let (mut x, z) = (if self.van { 0.66 } else { self.lid() - 0.045 }, top + 0.045);
+        let (mut x, z) = (if self.van { 0.66 } else { self.lid() - 0.045 }, top + 0.043);
         for ch in name.chars() {
             for line in letter(ch) {
                 let line: Vec<DVec3> = line.iter().map(|p| at(x - p.0 * h, z + p.1 * h)).collect();
-                b.bar(&line, 0.0021, 4, CHROME);
+                b.bar(&line, 0.003, 4, CHROME);
             }
             x -= if ch == 'I' { 0.62 } else { 0.92 } * h;
         }
