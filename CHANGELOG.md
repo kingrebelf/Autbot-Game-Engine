@@ -11,6 +11,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   door instead of ten, and nobody off duty is lent a uniform.
 - `data.dye` gives any copy of a generated person other colours without making a new model.
 
+### City asphalt that shows its age
+- Each lane of a town street was laid at a time of its own, a block or two at once: one is darker than the next, with a joint
+  where the paver stopped. More repairs and sealed cracks, darker oil lines, old asphalt a little less pale.
+
 ### Ride the trains
 - Walk up to a train at a platform and press the interact button to board it. Walk through the carriages, sit down by a
   window and get off at the next stop. A line on the screen names the stop and counts down to it. `ride_train` does the
