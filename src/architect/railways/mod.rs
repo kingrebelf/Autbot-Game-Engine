@@ -9,6 +9,7 @@
 //! - `trains`: what a train is made up of. `running`: the trains near the player as entities. `agent`: the tools.
 
 pub mod agent;
+pub mod riding;
 pub mod running;
 pub mod station;
 pub mod timetable;

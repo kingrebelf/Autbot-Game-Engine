@@ -51,7 +51,28 @@ never saved. `trains` sets their number, `speed_kmh` the line's top speed, `left
 it leaves or arrives. Events: `train_arrived {railway, train, station, leaves_in_s}` and
 `train_departed {railway, train, station}`, for trains that have bodies.
 
+## Riding
+
+Walk up to a train that stands at a platform: the prompt says where it goes and when it leaves, and the interact button
+(E, or west on a pad) takes the player aboard. Modern units open their doors on the side of the platform. Inside, the
+movement keys walk along the aisle and from carriage to carriage. The button sits the player down on the nearest seat by
+the window they look to, and up again; at a stop it leads out onto the platform. The view is the first person's while
+aboard. The line at the foot of the screen names the next stop and counts down to it.
+
+For agents: `ride_train {action: "board" | "sit" | "stand" | "leave"}`. `board` takes the nearest train, or the one named
+by `railway` and `train`, also while it runs. Events: `train_boarded {railway, train, station, bound_for}` and
+`train_left {railway, train, station}`. Whoever is moved elsewhere by a tool or flies off is no longer aboard.
+
+![Aboard a train of 1895](images/railways/inside_1895.jpg)
+
+## The start world
+
+The start scene joins its newer towns by a railway of its own: Meridian Central (the future city), Millbrook (the industrial
+town) and Maple Grove (the suburb). `names` in `plan_railways` gave them these names.
+
+![A train at Meridian Central](images/railways/start_world.jpg)
+
 ## Not there yet
 
-The player cannot board a train, and trains do not hurt anyone who stands on the line. There are no goods trains,
+Trains do not hurt anyone who stands on the line, and residents do not travel by train. There are no goods trains,
 signals, junctions between lines or wires over the track.

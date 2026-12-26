@@ -640,7 +640,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // (sunlight through the back of a wave between the eye and the sun)
     let thru = pow(max(dot(v, G.sun_dir.xyz), 0.0), 4.0) * clamp(0.5 + swh, 0.0, 1.5) * (1.0 - max(dot(-v, up), 0.0));
     // (by night the glow of the sky, a town's above all, still lights the water from within a little)
-    let glow = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * 0.12);
+    let glow = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * 0.12 * night_seen());
     let deep = scatter * (glow + sun * (1.5 * thru * sh) + sky_ambient(vec3f(0.0, 1.0, 0.0)) * sd + sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.8 * mix(0.35, 1.0, sh));
     var col = mix(deep, refl * mix(1.0, lit, smoothstep(30000.0, 300000.0, dist)), fres) + sun * spec;
     let alpha = clamp(1.0 - exp(-path * mix(mix(mix(0.42, 0.11, i.warm), 0.70, i.tarn), 1.2, silt)), 0.0, 1.0);

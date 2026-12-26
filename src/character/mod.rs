@@ -203,7 +203,7 @@ fn default_body(e: &mut Engine) {
 
 /// Is the third-person character in charge (view "third", walking, not driving)?
 pub fn active(e: &Engine) -> bool {
-    e.settings.view == "third" && e.vehicles.driving.is_none()
+    e.settings.view == "third" && !e.in_a_vehicle()
 }
 
 pub fn tuning(s: &crate::settings::Settings) -> Tuning {
@@ -281,7 +281,7 @@ pub fn pre_update(e: &mut Engine, input: &crate::player::Input) {
     } else if e.player.motor.take().is_some() {
         e.player.eye_height = 1.72;
     }
-    if e.settings.view == "third" && e.vehicles.driving.is_none() {
+    if e.settings.view == "third" && !e.in_a_vehicle() {
         let (lo, hi) = (e.settings.cam_pitch_min.min(e.settings.cam_pitch_max), e.settings.cam_pitch_max.max(e.settings.cam_pitch_min));
         e.player.pitch = e.player.pitch.clamp(lo.to_radians(), hi.to_radians());
     }
@@ -345,7 +345,7 @@ fn water_surface(e: &Engine, dir: DVec3) -> Option<f64> {
 
 /// After the player (and vehicles) moved: facing, state, camera, body and animation.
 pub fn tick(e: &mut Engine, dt: f32, input: &crate::player::Input) {
-    let driving = e.vehicles.driving.is_some();
+    let driving = e.in_a_vehicle();
     let third = e.settings.view == "third";
     let up = e.player.up;
     // leaving a car: the camera starts again behind the character, facing the way the camera looked
@@ -607,7 +607,7 @@ fn update_camera(e: &mut Engine, dt: f32, input: &crate::player::Input, speed: f
 
 /// The camera for `Engine::camera_rig` in third person: (eye, look, fov), or None when not in third person.
 pub fn camera(e: &Engine) -> Option<(DVec3, DVec3, Option<f32>)> {
-    if e.settings.view != "third" || e.vehicles.driving.is_some() || !e.character.cam.valid {
+    if e.settings.view != "third" || e.in_a_vehicle() || !e.character.cam.valid {
         return None;
     }
     let r = &e.character.cam;

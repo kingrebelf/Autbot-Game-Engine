@@ -126,6 +126,7 @@ fn trains_keep_their_timetable_and_apart() {
 fn a_train_is_as_long_as_its_carriages() {
     for tech in [5.6, 7.0, 8.5] {
         let u = trains::make_up(&Rail { technology: tech, ..Default::default() });
+        let u: Vec<_> = u.into_iter().filter(|x| x.leaf.is_none()).collect();
         for w in u.windows(2) {
             assert!((w[0].at - w[1].at - (w[0].size[2] + w[1].size[2]) * 0.5).abs() < 0.01);
         }
@@ -160,6 +161,55 @@ fn a_station_is_sound() {
                 }
             }
             assert_eq!(p.facility.as_ref().unwrap().gates.len(), 1);
+        }
+    }
+}
+
+#[test]
+fn people_can_walk_through_a_train_and_reach_its_doors() {
+    use riding::{inside, Spot};
+    for (tech, cars) in [(5.6, 4), (7.0, 4), (8.5, 5)] {
+        let units = trains::make_up(&Rail { technology: tech, ..Default::default() });
+        let room = inside(&units);
+        let long: f32 = units.iter().filter(|u| u.carriage()).map(|u| u.size[2]).sum();
+        assert!(room.walk.1 - room.walk.0 > long - 9.0 && room.walk.1 - room.walk.0 < long, "{tech}: {:?} of {long} m", room.walk);
+        assert!(room.doors.len() >= cars * 2 && room.seats.len() > cars * 5, "{tech}: {} doors, {} rows", room.doors.len(), room.seats.len());
+        for d in &room.doors {
+            assert!(*d > room.walk.0 && *d < room.walk.1, "{tech}: the door at {d} is out of reach");
+        }
+        // from one end to the other, pushing to the side all the time
+        let mut at = Spot { u: room.walk.0, x: 0.0, y: 1.0 };
+        for i in 0..200_000 {
+            if at.u >= room.walk.1 - 0.01 {
+                break;
+            }
+            let last = at;
+            at = room.step(at, 0.02, if i % 400 < 200 { 0.01 } else { -0.01 });
+            assert!((at.u - last.u).abs() < 0.021 && (at.x - last.x).abs() < 0.031, "a jump from {last:?} to {at:?}");
+            // never in a seat
+            let sat = room.seats.iter().any(|s| (s.0 - at.u).abs() < 0.23 && at.x.abs() > 0.38);
+            assert!(!sat, "{tech}: walks through the seat at {at:?}");
+        }
+        assert!(at.u >= room.walk.1 - 0.01, "{tech}: stuck at {at:?}");
+    }
+}
+
+#[test]
+fn a_units_doorways_are_closed_by_their_leaves() {
+    use crate::architect::sitekit::{self, SiteItem};
+    let units = trains::make_up(&Rail { technology: 8.5, ..Default::default() });
+    let item = |u: &trains::Unit| SiteItem { kind: u.kind.clone(), size: u.size, colors: vec![[0.8; 3], [0.1, 0.2, 0.5]], text: String::new(), year: 2010, tech: 8.5, region: "western_europe".into(), seed: 0 };
+    for car in units.iter().filter(|u| u.carriage()) {
+        let leaves: Vec<_> = units.iter().filter(|u| u.leaf.is_some() && u.at == car.at).collect();
+        assert_eq!(leaves.len(), 4);
+        assert!(leaves.iter().all(|u| u.back == car.back));
+        for u in leaves {
+            let (side, way) = u.leaf.unwrap();
+            let (lo, hi) = sitekit::build(&item(u)).bounds();
+            // (the model's x runs to the left)
+            assert!(lo.x * -side > 1.3 && hi.x * -side > 1.3 && hi.x.abs() < car.size[0] * 0.5 + 0.1, "{}: {lo} {hi}", u.kind);
+            assert!(lo.y > 1.1 && hi.y < 3.3, "{}: {lo} {hi}", u.kind);
+            let _ = way;
         }
     }
 }

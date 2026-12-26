@@ -327,6 +327,18 @@
     }
    },
    "_what": "Roads between the towns, for the few cars that places of so many ages have"
+  },
+  {
+   "method": "plan_railways",
+   "params": {
+    "build": true,
+    "names": {
+     "future_city": "Meridian Central",
+     "industrial_town": "Millbrook",
+     "american_suburb": "Maple Grove"
+    }
+   },
+   "_what": "A railway between the towns that are new enough for one"
   }
  ]
 }

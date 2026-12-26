@@ -617,7 +617,7 @@ fn player_prompt(e: &mut Engine, pressed: bool, input: &crate::player::Input) {
         }
         return;
     }
-    let can = e.settings.char_interactions && busy.is_none() && e.vehicles.driving.is_none() && e.interact.vault.is_none() && e.player.mode == crate::player::Mode::Walk && !crate::ragdoll::player_locked(e);
+    let can = e.settings.char_interactions && busy.is_none() && !e.in_a_vehicle() && !crate::architect::railways::riding::has_button() && e.interact.vault.is_none() && e.player.mode == crate::player::Mode::Walk && !crate::ragdoll::player_locked(e);
     let focus = if can { find_focus(e) } else { None };
     match &focus {
         Some((_, _, prompt)) => {
@@ -1138,7 +1138,7 @@ fn vault_tick(e: &mut Engine, dt: f32, input: &crate::player::Input) {
         }
         return;
     }
-    if !e.settings.char_interactions || e.settings.view != "third" || e.vehicles.driving.is_some() || !e.player.on_ground || e.player.swimming || e.player.mode != crate::player::Mode::Walk {
+    if !e.settings.char_interactions || e.settings.view != "third" || e.in_a_vehicle() || !e.player.on_ground || e.player.swimming || e.player.mode != crate::player::Mode::Walk {
         return;
     }
     if e.interact.sessions.iter().any(|s| s.actor == Actor::Player && s.phase != Phase::Hold) || crate::ragdoll::player_locked(e) || input.forward <= 0.2 {

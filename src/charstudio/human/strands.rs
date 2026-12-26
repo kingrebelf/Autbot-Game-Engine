@@ -272,10 +272,10 @@ pub fn atlas() -> image::RgbaImage {
     let q = H / 4;
     // (the hairs of a ribbon do not all start at once: a straight row of roots would show as the ribbon's cut end)
     for k in 0..4 {
-        lock(&mut s, k * COL, COL, 0, H, 11 + k as u64, &Lock { n: 240, half: [0.8, 1.5], bundles: 9, gather: 0.24, waves: 0.0, swing: 0.0, short: 0.52, late: 0.20, spread: 0.70, streak: 0.55 });
+        lock(&mut s, k * COL, COL, 0, H, 11 + k as u64, &Lock { n: 240, half: [0.8, 1.5], bundles: 9, gather: 0.24, waves: 0.0, swing: 0.0, short: 0.52, late: 0.11, spread: 0.70, streak: 0.55 });
     }
     for k in 0..3 {
-        lock(&mut s, (4 + k) * COL, COL, 0, H, 31 + k as u64, &Lock { n: 105, half: [0.7, 1.3], bundles: 8, gather: 0.35, waves: 0.0, swing: 0.0, short: 0.5, late: 0.22, spread: 0.70, streak: 0.50 });
+        lock(&mut s, (4 + k) * COL, COL, 0, H, 31 + k as u64, &Lock { n: 105, half: [0.7, 1.3], bundles: 8, gather: 0.35, waves: 0.0, swing: 0.0, short: 0.5, late: 0.13, spread: 0.70, streak: 0.50 });
     }
     for k in 0..2 {
         lock(&mut s, 7 * COL, COL, k * H / 2, H / 2, 41 + k as u64, &Lock { n: 11, half: [0.8, 1.2], bundles: 5, gather: 0.3, waves: 0.6, swing: 4.0, short: 0.7, late: 0.1, spread: 1.16, streak: 0.24 });

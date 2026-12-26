@@ -22,34 +22,36 @@ const NEAR: f32 = 2600.0;
 const FAR: f32 = 3000.0;
 
 /// A line and its trains.
-struct Line {
-    name: String,
-    rail: Rail,
-    path: Path,
-    table: Timetable,
-    units: Vec<Unit>,
+pub(super) struct Line {
+    pub name: String,
+    pub rail: Rail,
+    pub path: Path,
+    pub table: Timetable,
+    pub units: Vec<Unit>,
     /// per train: the entities of its vehicles, none while it is out of sight
-    bodies: Vec<Vec<Body>>,
+    pub bodies: Vec<Vec<Body>>,
     /// per train: the stop it stood at last
     stood: Vec<Option<usize>>,
     smoke: Vec<Option<[u32; 2]>>,
+    /// per train: how far its doors are open, 0..1
+    open: Vec<f32>,
 }
 
 #[derive(Clone, Debug)]
-struct Body {
+pub(super) struct Body {
     id: u32,
     /// where it was in the list of entities
     slot: usize,
     foot: Vec3,
 }
 
-struct State {
-    lines: Vec<Line>,
+pub(super) struct State {
+    pub lines: Vec<Line>,
     seen: u64,
 }
 static STATE: Mutex<State> = Mutex::new(State { lines: vec![], seen: u64::MAX });
 
-fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
+pub(super) fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     f(&mut STATE.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
@@ -57,12 +59,12 @@ impl Line {
     fn new(name: &str, rail: Rail, path: Path) -> Line {
         let table = Timetable::new(&rail, rail.technology < 6.2);
         let n = table.trains;
-        Line { name: name.into(), units: make_up(&rail), table, path, bodies: vec![vec![]; n], stood: vec![None; n], smoke: vec![None; n], rail }
+        Line { name: name.into(), units: make_up(&rail), table, path, bodies: vec![vec![]; n], stood: vec![None; n], smoke: vec![None; n], open: vec![0.0; n], rail }
     }
 
     /// Where vehicle `u` stands when the middle of its train is at `s`: the point on the rails under its middle, and how
     /// it is turned (yaw and pitch, degrees).
-    fn pose(&self, u: &Unit, s: f64, dir: f64) -> (Vec3, f32, f32) {
+    pub fn pose(&self, u: &Unit, s: f64, dir: f64) -> (Vec3, f32, f32) {
         let half = u.size[2] * 0.5 * wheeled::coaches::PIVOT as f32;
         let on = |o: f32| {
             let s = s + (u.at + o) as f64;
@@ -85,7 +87,7 @@ pub fn tick(e: &mut Engine) {
     let g = store::plans_generation();
     let idle = with(|s| s.seen == g && s.lines.is_empty());
     if idle {
-        return;
+        return super::riding::tick(e, &[]);
     }
     let mut lines = with(|s| std::mem::take(&mut s.lines));
     if with(|s| std::mem::replace(&mut s.seen, g)) != g {
@@ -114,6 +116,7 @@ pub fn tick(e: &mut Engine) {
     for l in &mut lines {
         run(e, l, me, &here, &mut events);
     }
+    super::riding::tick(e, &lines);
     for (k, v) in events {
         e.agent.emit(e.time, k, v);
     }
@@ -155,6 +158,11 @@ fn run(e: &mut Engine, l: &mut Line, me: Vec2, here: &str, events: &mut Vec<(&'s
             // (a model was made in this frame: the rest in the next ones)
             return;
         }
+        // ---- its doors: open while it stands, on the side of the platform
+        let want = if t.at.is_some() && t.left_s > 2.5 { 1.0 } else { 0.0 };
+        l.open[k] += (want - l.open[k]).clamp(-e.frame_dt / 1.6, e.frame_dt / 1.6);
+        let open = l.open[k];
+        let out = if l.table.side(t.s, t.dir) < 0.0 { -1.0 } else { 1.0 };
         // ---- move it
         {
             let mut c = e.scripts.ctx.borrow_mut();
@@ -171,7 +179,12 @@ fn run(e: &mut Engine, l: &mut Line, me: Vec2, here: &str, events: &mut Vec<(&'s
                 l.bodies[k][i].slot = slot;
                 let x = &mut list[slot];
                 let turn = Quat::from_euler(EulerRot::YXZ, yaw.to_radians(), pitch.to_radians(), 0.0);
-                x.position = (p + turn * b.foot).into();
+                let slid = match l.units[i].leaf {
+                    // (a model's x runs to the left of its front; the leaf comes out first, then slides along the side)
+                    Some((side, way)) if (side > 0.0) == ((out < 0.0) != l.units[i].back) => Vec3::new(-side * 0.055 * (open * 5.0).min(1.0), 0.0, way * 0.66 * ((open - 0.1) / 0.9).max(0.0)),
+                    _ => Vec3::ZERO,
+                };
+                x.position = (p + turn * (b.foot + slid)).into();
                 x.rotation = [yaw.rem_euclid(360.0), pitch, 0.0];
             }
             if lost {
@@ -225,7 +238,7 @@ fn couple(e: &mut Engine, l: &mut Line, k: usize) -> bool {
         let turn = Quat::from_euler(EulerRot::YXZ, yaw.to_radians(), pitch.to_radians(), 0.0);
         let data = json!({"object": item.kind, "foot": foot, "firm": r.company, "railway": l.name, "train": k, "mobile": true, "kit": {"o": item}});
         let tags = ["architect", TAG, "lod_transient", "train"].iter().map(|s| s.to_string()).collect();
-        let id = e.spawn_entity(Entity { mesh, position: (p + turn * foot).into(), rotation: [yaw, pitch, 0.0], scale: scale.into(), color: [1.0; 3], tags, data, collider: true, stream: Some(false), body: l.rail.body.clone(), ..Default::default() });
+        let id = e.spawn_entity(Entity { mesh, position: (p + turn * foot).into(), rotation: [yaw, pitch, 0.0], scale: scale.into(), color: [1.0; 3], tags, data, collider: u.leaf.is_none(), stream: Some(false), body: l.rail.body.clone(), ..Default::default() });
         l.bodies[k].push(Body { id, slot: usize::MAX, foot });
         if made {
             return false;

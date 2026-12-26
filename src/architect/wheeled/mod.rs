@@ -7,6 +7,7 @@
 
 mod cabs;
 mod carts;
+mod cabin;
 pub mod coaches;
 mod engines;
 mod lorries;
@@ -97,6 +98,12 @@ pub fn coach(k: &mut Kb, s: &SiteItem) {
         Build::Unit => ([0.86, 0.87, 0.88], [0.08, 0.22, 0.50]),
     };
     let c = s.col(0, c);
+    // `coach:unit:leaf:<side><way>`, with `:cab` at its end for a carriage that has one
+    if let Some(q) = s.kind.split(":leaf:").nth(1) {
+        let sign = |i: usize| if q.as_bytes().get(i) == Some(&b'-') { -1.0 } else { 1.0 };
+        coaches::leaves(&mut shop, l, w, s.kind.ends_with(":cab"), sign(0), sign(1), s.col(1, second));
+        return deliver(k, &shop, c);
+    }
     coaches::coach(&mut shop, b, w, h, l, s.kind.ends_with(":cab"), c, s.col(1, second), 21 + (s.seed as usize * 13) % 70);
     deliver(k, &shop, c);
 }

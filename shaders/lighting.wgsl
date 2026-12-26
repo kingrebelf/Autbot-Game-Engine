@@ -487,7 +487,7 @@ var<private> rm_sky: vec3f;
 var<private> rm_ground: vec3f;
 fn room_outside(o: vec3f, up: vec3f, sun: vec3f) {
     let sky = sky_ambient(align_to_y(normalize(o + up * 0.35), up)) / SKY_FILL * sky_day(up);
-    let night = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * (0.5 * G.style.y);
+    let night = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * (0.5 * G.style.y * night_seen());
     rm_ground = (sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.6 + sky) * vec3f(0.20, 0.19, 0.17) + night;
     rm_sky = sky * 1.2 + night;
 }
@@ -710,6 +710,22 @@ fn room_mirror(p: vec3f, r: vec3f, rough: f32, up: vec3f) -> vec3f {
     let flat_paint = select(r0.dir_inner.rgb * floor_e, r1.pos_range.rgb * even, d.y > 0.0);
     let soft = clamp(1.6 * rough, 0.01, 0.6);
     paint = mix(paint, flat_paint, smoothstep(1.0 - soft, 1.0 + soft, min(abs(t3.x), abs(t3.z)) / max(abs(t3.y), 1e-4)));
+    // The arcs that spots on a rail throw on the wall it sees: glass and polish show them, a satin wall does not.
+    if (r1.pos_range.w < 0.0 && rough < 0.12 && abs(t3.y) > t) {
+        let q = l + d * t;
+        let ln = select(vec3f(0.0, 0.0, -sign(d.z)), vec3f(-sign(d.x), 0.0, 0.0), abs(t3.x) < abs(t3.z));
+        var arcs = 0.0;
+        for (var k = 0u; k < n_lamp; k++) {
+            let s = LL.l[base + 2u + k / 4u];
+            var a = s.pos_range;
+            switch k & 3u { case 1u: { a = s.color; } case 2u: { a = s.dir_inner; } case 3u: { a = s.shadow; } default: {} }
+            let b = room_pack(a.z);
+            if (min(b.x, b.y) < 0.25 && max(b.x, b.y) > 0.5) {
+                arcs += fract(a.w) * room_spots(vec3f(a.x - q.x, floor(a.w) / 64.0 - q.y, a.y - q.z), b, ln);
+            }
+        }
+        paint += r0.shadow.rgb * flux * (1.25 * arcs);
+    }
     // (a matt surface or an eggshell wall shows neither lamps nor windows: the light it gets from them is in room_light)
     let shows = smoothstep(0.6, 0.42, rough);
     if (shows <= 0.0) { return paint; }
@@ -1133,7 +1149,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // (in a town it is the lamps' light come back from the haze and the walls, warm and grey, that fills the shade)
     // (it stays in the streets: high walls get little of it, and hills kilometres off next to none)
     let town = G.swell2.z * g_town * mix(1.0, 0.25, smoothstep(1000.0, 5000.0, dist));
-    let night = mix(NIGHT_SKY, NIGHT_TOWN, town) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y);
+    let night = mix(NIGHT_SKY, NIGHT_TOWN, town) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * night_seen());
     ground_irr += night * sky_vis;
     night_all = night;
     var down_irr = ground_irr;
