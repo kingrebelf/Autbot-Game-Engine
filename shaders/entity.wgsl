@@ -4909,7 +4909,9 @@ fn shade(i: VOut) -> vec4f {
         s.rough = 0.6;
         s.ao = i.ao;
         if (p.valid) {
-            if ((p.shade & 15u) == SHADE_HAIR && G.shade.y > 0.5 && p.cut != 0.0) {
+            // (the shade of hair on the scalp is lit as skin is, and fades out as hair does)
+            let grown = (p.shade & 15u) == SHADE_HAIR || ((p.shade & 15u) == SHADE_SKIN && p.cut < 0.0);
+            if (grown && G.shade.y > 0.5 && p.cut != 0.0) {
                 // hair cards: cut out by a dither of their alpha that changes every frame, which TAA averages into
                 // soft strands (a material that was see-through: by its alpha alone)
                 // (each ribbon of strands with its own turn of it: ribbons over one another then hide what lies beneath

@@ -842,7 +842,7 @@ pub fn cloak(ward: &Wardrobe, hem: f32, gap: f32, wide: f32, hand: &Hand, count:
             let deep = 0.55 + 0.45 * (t * 13.0 + at(4.0)).sin();
             let out = Vec3::new(v.p.x, 0.0, v.p.z - neck.z).normalize_or_zero();
             // (outwards only: its valleys stay where the cloth found the body)
-            v.p += out * 0.42 * u * deep * (0.5 + 0.5 * turn.cos()).powf(0.8) * sstep(0.22, 0.95, f);
+            v.p += out * u * (0.35 * sstep(0.35, 0.65, f) + 0.42 * deep * (0.5 + 0.5 * turn.cos()).powf(0.8) * sstep(0.22, 0.95, f));
         }
     }
     for (v, t) in c.v.iter_mut().zip(&touch) {

@@ -433,7 +433,8 @@ fn pin(p: &mut Piece, m: &Made, ward: &Wardrobe, hem: f32) {
     let _ = (m, hem);
     p.pin = p.pos.iter().map(|v| 1.0 - sstep(0.0, (top - low).max(0.05) * 0.55, top - 0.03 * b.marks.height - v.y)).collect();
     let kind = match p.name.as_str() {
-        "coat" | "frock_coat" | "robe" | "kimono" | "cloak" => "coat",
+        "coat" | "frock_coat" | "robe" | "kimono" => "coat",
+        "cloak" => "cloak",
         "skirt" => "skirt",
         "apron" => "apron",
         _ => "dress",

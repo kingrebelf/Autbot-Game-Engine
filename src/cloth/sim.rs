@@ -112,6 +112,8 @@ impl Outline {
 
 /// How far cloth reaches down to the leg under it: less than its skin by this much, plus the collision margin.
 const SKIN_IN: f32 = 0.003;
+/// How far a cloak stays off the legs: room for a tunic's skirt between (m).
+const OVER_SKIRTS: f32 = 0.06;
 
 /// One simulated part of a model: its particles are `first..first + count` of the model's.
 #[derive(Clone, Debug)]
@@ -483,6 +485,9 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
     let inv: Vec<f32> = (0..n).map(|i| if m.pin[i] >= 0.999 || off(i) { 0.0 } else { 1.0 }).collect();
     let tether: Vec<f32> = (0..n).map(|i| prm.max_dist * (1.0 - m.pin[i])).collect();
     let attach: Vec<f32> = (0..n).map(|i| if m.pin[i] > 0.05 { 1e-4 * ((1.0 - m.pin[i]) / m.pin[i]).powi(2) } else { -1.0 }).collect();
+    // (a cloak hangs over the skirts of what is worn under it, not over the bare leg)
+    let cloak: Vec<bool> = m.parts.iter().map(|p| p.kind == "cloth:cloak").collect();
+    let over: Vec<f32> = (0..n).map(|i| if cloak[m.part_of[i] as usize] { OVER_SKIRTS * (1.0 - m.pin[i]) } else { 0.0 }).collect();
     let soft = 1.0 - prm.stiffness.clamp(0.0, 1.0);
     let c_stretch = 1e-8 + soft * 2e-5;
     let damp = (-prm.damping.max(0.0) * h).exp();
@@ -623,7 +628,7 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
                 for &k in &near[i] {
                     let Some(&(ca, cb, r)) = caps.get(k as usize) else { break };
                     let (dist, c) = seg_dist(st.x[i], ca, cb);
-                    let r = if m.parts[m.part_of[i] as usize].hair { r } else { reach(k as usize, st.x[i], dist, c) };
+                    let r = if m.parts[m.part_of[i] as usize].hair { r } else { reach(k as usize, st.x[i], dist, c) + over[i] };
                     if dist < r {
                         let dir = if dist > 1e-7 { (st.x[i] - c) / dist } else { (tg - c).normalize_or(Vec3::Y) };
                         st.x[i] = c + dir * r;
@@ -647,7 +652,7 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
             let mid = (st.x[i] + st.x[j]) * 0.5;
             let (ca, cb, _) = caps[k as usize];
             let (dist, c) = seg_dist(mid, ca, cb);
-            let r = reach(k as usize, mid, dist, c);
+            let r = reach(k as usize, mid, dist, c) + over[i].min(over[j]);
             if dist < r && dist > 1e-7 {
                 // (one that is held fast leaves the way to the other)
                 let out = (mid - c) * ((r - dist) / dist * 2.0 / (inv[i] + inv[j]));
