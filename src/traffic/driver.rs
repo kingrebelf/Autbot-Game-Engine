@@ -431,12 +431,18 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
         if emergency_passing {
             note(idm::approach(v, 7.0, 6.0), "passing cars that pulled over", &mut a, &mut d);
         }
-        let room = match c.seg {
-            Seg::Lane(l) => net.lane(l).map(|x| (x.width - c.width) * 0.5 - 0.05).unwrap_or(0.0).max(0.0),
-            Seg::Conn(_) => 0.0,
+        // within its lane, or, past cars that could not get further over, across the centre line where it may
+        let (room, over) = match c.seg {
+            Seg::Lane(l) => net.lane(l).map_or((0.0, 0.0), |x| {
+                (((x.width - c.width) * 0.5 - 0.05).max(0.0), if emergency_passing && x.opposing.is_some() { 0.8 } else { 0.0 })
+            }),
+            Seg::Conn(_) => (0.0, 0.0),
         };
         let kerb = kerb_offset(sim, net, i, PULL_OVER);
-        d.lat_target = Some(-(kerb * 0.8).abs().min(room) * kerb.signum());
+        // so far that a car at the kerb (up to 1.95 m wide) has a hand's breadth beside it
+        let clear = 1.95 + 0.2 - kerb.abs();
+        let away = (kerb.abs() * 0.8).min(room).max(clear.min(room + over));
+        d.lat_target = Some(if net.config.left_hand { away } else { -away });
     }
     // the junction ahead
     if let Seg::Lane(l) = c.seg {
