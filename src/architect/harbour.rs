@@ -440,7 +440,7 @@ impl Port<'_> {
         }
     }
 
-    /// Rails along the quay with a few wagons on them.
+    /// Rails along the quay with a few wagons and their engine on them.
     fn siding(&mut self, a: f32, b: f32, t: f32, wagons: i32) {
         let along = self.y.f.dir(1.0, 0.0);
         let n = ((b - a) / 60.0).ceil() as i32;
@@ -457,6 +457,11 @@ impl Port<'_> {
             let o = self.y.put("wagon", (s + wl * 0.5, t), along, [2.9, 4.0, wl]);
             o.pos[1] += 0.34;
             s += wl + 0.6;
+        }
+        // the engine that brought them, if it finds room at their head
+        let size = super::wheeled::engine_size(self.has("motorway"));
+        if s + size[2] < b - 4.0 {
+            self.y.put("engine", (s + size[2] * 0.5, t), along, size).pos[1] += 0.34;
         }
     }
 

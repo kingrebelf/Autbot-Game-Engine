@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Railway engines
+- Goods wagons no longer stand about without an engine: in rail yards and beside quays a tank engine with coupled wheels,
+  rods, side tanks and a cab stands at their head, or, from the time of motorways on, a shunting diesel with railings,
+  louvred doors and a glazed cab. Four liveries each, every engine with its number. `engine` was a stack of boxes.
+
 ### Road repairs and paving joints
 - Each strip of a road cracks for itself: a crack steps aside from lane to lane and is missing in many, instead of one
   line from kerb to kerb.

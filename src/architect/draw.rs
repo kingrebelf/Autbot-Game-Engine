@@ -643,9 +643,18 @@ fn draw_open_site(pt: &mut Painter, b: &super::settlement::Site) {
                     lay(pt, "track", (i as f32 + 0.5 - pieces * 0.5) * piece, off, [3.2, 0.35, piece], 0, 0.0, false);
                 }
                 // wagons on some tracks, coupled together
-                let n = (rng.f() * (long / (car + 4.0)) * 0.7) as i32;
+                let mut n = (rng.f() * (long / (car + 4.0)) * 0.7) as i32;
+                let mut first = -long * 0.4;
+                // every other train has its engine (models look along -z: it stands at the low end)
+                if n >= 2 && (t as u64 ^ b.seed) & 1 == 0 {
+                    let size = super::wheeled::engine_size(tech >= 6.8);
+                    let head = -long * 0.47 + 1.0;
+                    first = head + size[2] + 0.6 + car * 0.5;
+                    n = n.min(((long * 0.47 - first) / (car + 0.6)) as i32);
+                    lay(pt, "engine", head + size[2] * 0.5, off, size, (b.seed >> 1) ^ t as u64, 0.34, true);
+                }
                 for k in 0..n {
-                    lay(pt, "wagon", -long * 0.4 + k as f32 * (car + 0.6), off, [2.9, 4.0, car], (rng.f() * 36.0) as u64, 0.34, true);
+                    lay(pt, "wagon", first + k as f32 * (car + 0.6), off, [2.9, 4.0, car], (rng.f() * 36.0) as u64, 0.34, true);
                 }
             }
             // a signal box beside them at one end
