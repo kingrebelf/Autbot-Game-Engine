@@ -101,7 +101,7 @@ pub(super) fn headstock(s: &mut Shop, y: f64, o: f64, z: f64, reach: f64, w: f64
         s.drum(c + out * 0.02, c + out * (reach - 0.12), &[(0.125, 0.0), (0.105, 0.25), (0.10, 1.0)], 14, frame());
         s.drum(c + out * (reach - 0.12), c + out * (reach - 0.03), &[(0.065, 0.0), (0.065, 1.0)], 10, bright([0.45, 0.44, 0.43], 0.3));
         s.turn(c + out * (reach - 0.035), out, 18, &[(0.06, 0.0), (0.20, 0.0)], iron(), (0.0, -1.0));
-        s.turn(c + out * (reach - 0.035), out, 18, &[(0.20, 0.0), (0.20, 0.016), (0.12, 0.030), (0.002, 0.035)], bright([0.25, 0.23, 0.21], 0.4), (0.4, 1.0));
+        s.turn(c + out * (reach - 0.035), out, 18, &[(0.20, 0.0), (0.20, 0.016), (0.12, 0.030), (0.002, 0.035)], plain([0.24, 0.22, 0.20], 0.38), (0.4, 1.0));
     }
     // the hook and its screw coupling, hanging
     let ir = iron();
