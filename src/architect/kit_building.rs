@@ -2950,6 +2950,24 @@ fn roof_plant(k: &mut Kb, st: &Style, x: [f32; 2], z: [f32; 2], y: f32, floors: 
             lathe(k, Vec3::new(ux + uw * j, 0.0, uz), &[(ud * 0.62, y + 0.25 + uh), (ud * 0.62, y + 0.4 + uh), (ud * 0.5, y + 0.4 + uh), (0.08, y + 0.3 + uh)], 10, 0.0, false, true, &dark);
         }
     }
+    if w > 11.0 && d > 11.0 {
+        // a duct on feet from the units to the middle, with a bend down into the roof
+        let zd = z[0] + d * r.range(0.2, 0.32);
+        let (xa, xb) = (x[0] + w * r.range(0.12, 0.25), x[0] + w * r.range(0.6, 0.85));
+        cuboid(k, [xa, xb], [y + 0.35, y + 0.95], [zd - 0.35, zd + 0.35], &mm);
+        cuboid(k, [xb - 0.7, xb], [y, y + 0.35], [zd - 0.35, zd + 0.35], &mm);
+        cuboid(k, [xa, xa + 0.2], [y, y + 0.35], [zd - 0.3, zd + 0.3], &dark);
+        // rooflights on kerbs, and a walkway of pads to them
+        let zl = z[0] + d * r.range(0.72, 0.82);
+        let n = (w / 7.0).clamp(1.0, 4.0) as usize;
+        let from = x[0] + w * 0.12;
+        for i in 0..n {
+            let cx = from + 1.0 + i as f32 * 3.2;
+            cuboid(k, [cx - 0.75, cx + 0.75], [y, y + 0.3], [zl - 0.6, zl + 0.6], &Mat::new(M_METAL, [0.5, 0.5, 0.5]));
+            cuboid(k, [cx - 0.65, cx + 0.65], [y + 0.3, y + 0.42], [zl - 0.5, zl + 0.5], &Mat::new(M_PAINT, [0.55, 0.6, 0.62]));
+        }
+        k.rect(Vec3::new(x[0] + w * 0.08, y + 0.03, zl - 0.95), Vec3::X, -Vec3::Z, 0.0, w * 0.8, 0.0, 0.7, Vec2::ZERO, &Mat::new(M_ROOFING, [0.3, 0.3, 0.3]), [1.0, 1.0]);
+    }
     for _ in 0..2 {
         let (vx, vz) = (x[0] + 1.0 + (w - 2.0) * r.f(), z[0] + 1.0 + (d - 2.0) * r.f());
         lathe(k, Vec3::new(vx, 0.0, vz), &[(0.1, y), (0.1, y + 0.5), (0.2, y + 0.55), (0.0, y + 0.72)], 8, 0.0, true, false, &mm);
@@ -4320,6 +4338,7 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
     let column = |i: usize| 0.45 + (w - 0.9) * i as f32 / n as f32;
     // the canopy and the name on its edge stay under the names of the shops, or they hide those next to the door
     let (cw, cy) = (3.0f32.min(w * 0.3), (h - 1.0).clamp(2.5, 3.4));
+    let mut fronts: Vec<u8> = vec![];
     for (i, (f, len)) in inner.iter().enumerate() {
         let door_u = f.u_of(Vec3::ZERO);
         let dw = 3.6f32.min(len * 0.4);
@@ -4335,11 +4354,19 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
                 ops.push(Op { hood: 9, show: *show, ..Op::new(K::Strip, (a + b) * 0.5, b - a - 0.12, 0.15, h - 0.5) });
             }
             wall(k, st, f, *len, 0.0, h, &ops, col);
+            fronts = units.iter().map(|u| u.1).collect();
             let_shops(k, s, f, &units, h, set, [door_u - cw, door_u + cw]);
         } else {
             let n = (len / 7.0).round().max(1.0) as usize;
             let bw = len / n as f32;
-            let ops: Vec<Op> = (0..n).map(|j| Op { hood: 9, ..Op::new(if i == 2 && j == n / 2 { K::Roller } else { K::Strip }, (j as f32 + 0.5) * bw, bw - 0.9, if i == 2 && j == n / 2 { 0.05 } else { 0.6 }, h - 1.1) }).collect();
+            // round the corner one looks into the shop there (the walls run round the house: right, back, left), then into
+            // others; a house without shops shows its hall
+            let show = |j: usize| {
+                let next = match i { 1 => j, 3 => n - 1 - j, _ => j + 5 };
+                let corner = if i == 3 { fronts.first() } else { fronts.last() };
+                if !shops { 5 } else if next < 2 && i != 2 { corner.copied().unwrap_or(2) } else { 1 + ((s.seed / 11 + (i * 5 + next / 2 * 3) as u64) % 4) as u8 }
+            };
+            let ops: Vec<Op> = (0..n).map(|j| Op { hood: 9, show: show(j), ..Op::new(if i == 2 && j == n / 2 { K::Roller } else { K::Strip }, (j as f32 + 0.5) * bw, bw - 0.9, if i == 2 && j == n / 2 { 0.05 } else { 0.6 }, h - 1.1) }).collect();
             wall(k, st, f, *len, 0.0, h, &ops, col);
         }
     }
@@ -4548,6 +4575,9 @@ fn offices(k: &mut Kb, c: &Cx, r: &mut R) {
         ry = top + fh - 0.2;
         cuboid(k, [rx[0] - 0.9, rx[1] + 0.9], [ry, ry + 0.35], [rz[0] - 0.9, rz[1] + 0.9], &Mat::new(M_METAL, [0.8, 0.81, 0.82]));
         ry += 0.35;
+        // the roof itself is felt or membrane; the metal is only its edge
+        let felt = [[0.5, 0.49, 0.46], [0.6, 0.59, 0.56], [0.36, 0.35, 0.34]][(s.seed / 7 % 3) as usize];
+        k.rect(Vec3::new(rx[0] - 0.65, ry + 0.012, rz[1] + 0.65), Vec3::X, -Vec3::Z, 0.0, rx[1] - rx[0] + 1.3, 0.0, rz[1] - rz[0] + 1.3, Vec2::ZERO, &Mat::new(M_ROOFING, felt), [0.95, 0.95]);
     }
     roof_plant(k, &rs, rx, rz, ry + 0.02, floors, r);
 }

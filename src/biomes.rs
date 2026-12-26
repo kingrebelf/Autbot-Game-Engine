@@ -1221,7 +1221,8 @@ impl Climate {
             (1.0 - smoothstep(1.6, 3.4, alt + cp.local * 1.2)) * (1.0 - smoothstep(0.06, 0.16, slope)) * (1.0 - dl),
             ((1.0 - smoothstep(1.8, 4.0, alt)) * (1.0 - smoothstep(0.04, 0.10, slope)) * smoothstep(0.74, 0.82, cp.temp) * smoothstep(0.35, 0.5, cp.moist)).max(dl * smoothstep(0.74, 0.82, cp.temp) * smoothstep(0.35, 0.5, cp.moist)),
             (1.0 - smoothstep(2.5, 6.0, alt)) * smoothstep(0.10, 0.30, cp.local + slope * 2.0) * (1.0 - dl),
-            (1.0 - smoothstep(0.14, 0.22, cp.moist)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.local) * smoothstep(3.0, 8.0, alt),
+            // (salt gathers in basins: on the ledges and tops of high rock it looked like snow)
+            (1.0 - smoothstep(0.14, 0.22, cp.moist)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.local) * smoothstep(3.0, 8.0, alt) * (1.0 - smoothstep(160.0, 320.0, alt)),
             smoothstep(0.26, 0.40, alt * self.lapse) * (1.0 - smoothstep(0.24, 0.34, cp.temp)),
             smoothstep(0.30, 0.38, cp.lava) * (1.0 - dl),
         ];

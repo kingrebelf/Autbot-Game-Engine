@@ -28,6 +28,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Thick sandstone beds stand as great smooth faces with a few straight joints; the thin beds between them crumble. A
   canyon wall was one even speckle. Dark dots meant for open slopes no longer lie on walls.
 - From afar a low sun no longer lights rows of equal small teeth along the ledges of a rock wall.
+- Ridges and valleys start lower down on the long foot of a mountain, stones lie below the walls of dry mountains, and
+  salt pans stay in low basins: on high ledges they looked like white spikes and snow.
 
 ### Trains between towns
 - `plan_railways {build: true}` joins the towns by a railway: a double track with easy grades and wide bends that goes
@@ -237,6 +239,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain reads as a veil: most drops are next to nothing, a few near lamps and against dark walls catch the light, and with
   distance they melt away. Drops on paint and glass show from further off.
 - Wet cars are covered in drops with water running down between them, and rain shows in the light of street lamps at night.
+- Rain no longer turns red in the light of brake lamps outside the picture.
 - Bright things mirrored in puddles no longer break up into a grid of dots.
 - Headlights light the fog and rain in their beam only; they glowed all round and bleached the street by day.
 
@@ -2857,6 +2860,15 @@ in `Cargo.toml` is still 0.1.0.
 - The same person comes out the same every time. The last digit of a few places on the cloth's picture could differ between two
   makings of one profile, because edges were added up in the order a hash map happened to give them.
 
+### A shorter first start
+
+- A saved pipeline cache that the graphics driver refuses is written anew. Until now the engine compared the new one with
+  the size of the refused file and kept that, so every start of such a build compiled its shaders again (8 to 34 s on an
+  RTX 4090).
+- After an update the engine starts from the pipelines of the build before, so only shaders that changed are compiled.
+- The pipelines of the first frame are made while the world loads, not once it is there.
+- The pipelines every frame needs are made side by side instead of one after the other.
+
 ### Cheaper rain
 - The light of lamps in wet air was worked out for every lamp near a line of sight, also for the many that nobody could
   see: too far aside, turned away, or drowned by daylight. These are now left out by a quick bound, and rain and snow, which
@@ -2980,6 +2992,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - From afar such a roof no longer turns blank white when the sun stands just right: its fields shimmer unequally, and
   the pattern stays readable.
 
+### Flat roofs, concrete and corner shops
+- Offices with a set-back top floor have a roof of felt or membrane, no longer a bare white slab. All felt roofs show
+  rolls of different age, patches and dried puddles from the air, and modern ones carry ducts, rooflights and a walkway.
+- Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
+- The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
+
 ### Metal roofs on stone towers
 - The gables, vaults and pyramids on top of stone towers are weathered metal trays with battens, no longer one smooth
   sheet that turns blank white in the sun when seen from afar.
@@ -3099,6 +3117,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   millimetre or two that is lost in the first hairs; locks no longer dip under the scalp's shade in torn patches.
 - Hair tied back begins with fine hairs instead of a blurred edge, and dark cropped hair darkens evenly from the brow up.
 - A goatee ends under the chin and a beard halfway under the jaw: both ran down the throat, a dark stripe on a raised head.
+
+### Fallen leaves, hollows in crowns, ragged field margins
+
+- Fallen leaves are brown and matt, many dark and blotched, few dry and pale. They gather in heaps that lie thicker in drifts a few strides across, and lie on the ground instead of just over it.
+- A broadleaf crown is boughs with dark hollows between them: where two boughs part, leaves are few and stand in shade.
+- The floor of a wood changes from step to step: dry leaves, wet black ones, and a thin green mat of moss and seedlings where its grass grows. More grass between the clumps.
+- The soil of a field sinks into the ground unevenly along its edge, and the wild grass of the margin runs in among the last plants.
 
 ## 0.1.0
 

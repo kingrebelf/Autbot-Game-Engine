@@ -561,7 +561,7 @@ fn bench(y: f32, size: f32, dip: f32) -> f32 {
 
 /// How much of `range_shape` a place has instead of `crest_breakup`. Twin of range_share in planet.wgsl.
 pub fn range_share(relief: f32, above: f32, open: f32) -> f32 {
-    smoothstep(0.04, 0.25, relief) * smoothstep(120.0, 450.0, above) * open
+    smoothstep(0.04, 0.25, relief) * smoothstep(60.0, 300.0, above) * open
 }
 
 /// Cirque lakes (tarns): small round lakes in bowls just below the crests of the alpine ranges. Each cell of a 2048 m
