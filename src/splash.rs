@@ -476,7 +476,7 @@ mod tests {
     #[test]
     fn render_frames() {
         let _gpu = crate::robust::gpu_test();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance = crate::robust::gpu_instance();
         let Ok(gpu) = pollster::block_on(crate::renderer::init_gpu(None, instance)) else {
             eprintln!("no GPU: splash frames not rendered");
             return;

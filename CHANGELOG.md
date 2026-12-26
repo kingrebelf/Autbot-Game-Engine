@@ -2919,6 +2919,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The sloping roof of a wedge-shaped tower is a metal roof with a raised edge, and in it tables of solar panels with
   walkways or a glass roof on beams, no longer one blank sheet that mirrors the whole sun or sky.
 
+### Shops between the columns
+- The shops under an office or tower fill the bays between its columns, and each name hangs where no column and no
+  canopy hides it. Heavy letters stand further apart. Shelves have holes, turned boxes and uneven rows.
+
 ### Real shops behind the shop windows
 - All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
   another little box: clothes on rails behind the figures, aisles and coolers, tables of goods, a counter with a till.
@@ -2988,6 +2992,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Sleeves of another colour are set in along an even line. Denim is streaked, and greyer where it is worn.
 - Hair is darker at its roots and lighter towards its ends, and locks grow from a point instead of a square end.
 - People's faces at rest are level and awake instead of sad. Knitwear is no longer drawn out over the shoulders.
+- The tests keep one instance of the graphics driver loaded instead of loading it for every test and measurement
+  (the likely cause of an access violation at the end of the test run on Windows; the engine itself loads it once).
 
 ## 0.1.0
 
