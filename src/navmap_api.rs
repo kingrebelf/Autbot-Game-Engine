@@ -185,20 +185,6 @@ fn world_mut(e: &mut Engine) -> &mut NavWorld {
     Arc::make_mut(e.nav.worlds.entry(n).or_default())
 }
 
-/// The railways that maps show: (body, points) each. They replace the ones before.
-pub fn set_rails(e: &mut Engine, lines: Vec<(String, Vec<[f32; 2]>)>) {
-    let bodies: Vec<String> = e.nav.worlds.iter().filter(|(_, w)| !w.rails.is_empty()).map(|(n, _)| n.clone()).chain(lines.iter().map(|l| l.0.clone())).collect();
-    for n in bodies {
-        let new: Vec<_> = lines.iter().filter(|l| l.0 == n).map(|l| l.1.clone()).collect();
-        if e.nav.worlds.get(&n).is_some_and(|w| w.rails == new) {
-            continue;
-        }
-        let w = Arc::make_mut(e.nav.worlds.entry(n).or_default());
-        w.rails = new;
-        w.rev += 1;
-    }
-}
-
 fn probe(e: &Engine) -> BodyProbe {
     e.probe(e.frame_body)
 }
@@ -699,7 +685,7 @@ pub fn make_map(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let yaw = e.yaw_deg();
     let show_npcs = p.get("npcs").and_then(|x| x.as_bool()).unwrap_or(true);
     let show_player = p.get("player").and_then(|x| x.as_bool()).unwrap_or(true);
-    let mut ov = Overlay { markers: markers(p)?, ..Default::default() };
+    let mut ov = Overlay { markers: markers(p)?, rails: crate::architect::railways::running::map_lines(&body_name(e)), ..Default::default() };
     // the major cities of an Earth body (earth.rs) on its world maps
     if kind == "world" && e.cosmos.bodies[e.frame_body].data.earth && p.get("cities").and_then(|x| x.as_bool()).unwrap_or(true) {
         for c in &crate::earth::CITIES {
@@ -1388,7 +1374,7 @@ fn refresh_minimap(e: &mut Engine) {
     let (tx, rx) = std::sync::mpsc::channel();
     e.nav.mini_job = Some(rx);
     let r = &e.nav.route;
-    let mut ov = Overlay::default();
+    let mut ov = Overlay { rails: crate::architect::railways::running::map_lines(&body_name(e)), ..Default::default() };
     if r.points.len() > 1 {
         // what lies behind the player is not shown
         let (_, at) = off_route(spec.center, &r.points);

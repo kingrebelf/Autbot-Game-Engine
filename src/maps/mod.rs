@@ -45,6 +45,8 @@ pub struct Overlay {
     /// position and yaw (degrees, 0 = north)
     pub player: Option<([f32; 2], f32)>,
     pub npcs: Vec<([f32; 2], String)>,
+    /// railway lines
+    pub rails: Vec<Vec<[f32; 2]>>,
     /// lat/lon of the player for world maps
     pub player_ll: Option<[f64; 2]>,
     /// roads on world maps, as directions from the planet's middle: 2 = main, 1 = lesser, 0 = by sea
@@ -699,7 +701,7 @@ pub fn render_area(ground: &dyn Ground, nav: &NavWorld, spec: &AreaSpec, st: &St
         }
     }
     // railways: a dark line with pale dashes in it
-    for (i, l) in nav.rails.iter().enumerate() {
+    for (i, l) in ov.rails.iter().enumerate() {
         let pts: Vec<[f32; 2]> = l.iter().map(|p| xf.pixel(*p)).collect();
         let wide = (5.0 / mpp).clamp(if spec.bare { 1.8 } else { 2.6 }, 9.0);
         cv.polyline(&pts, wide, st.ink.0, 1.0, None, st.wobble * 0.5, 90 + i as u32);

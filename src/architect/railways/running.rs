@@ -74,6 +74,11 @@ impl Line {
     }
 }
 
+/// The lines on a body as maps draw them: every fourth point will do.
+pub fn map_lines(body: &str) -> Vec<Vec<[f32; 2]>> {
+    with(|s| s.lines.iter().filter(|l| l.rail.body == body).map(|l| l.path.pts.iter().enumerate().filter(|(i, _)| i % 4 == 0 || i + 1 == l.path.pts.len()).map(|(_, p)| [p.x, p.z]).collect()).collect())
+}
+
 /// Every frame.
 pub fn tick(e: &mut Engine) {
     let g = store::plans_generation();
@@ -98,9 +103,6 @@ pub fn tick(e: &mut Engine) {
             }
         }
         lines = keep;
-        // (a point every 20 m will do for a map)
-        let drawn = lines.iter().map(|l| (l.rail.body.clone(), l.path.pts.iter().enumerate().filter(|(i, _)| i % 4 == 0 || i + 1 == l.path.pts.len()).map(|(_, p)| [p.x, p.z]).collect())).collect();
-        crate::navmap_api::set_rails(e, drawn);
     }
     let me = {
         let p = e.player_local();
