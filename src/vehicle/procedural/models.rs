@@ -224,6 +224,16 @@ impl Shade {
             r.add_entity_mesh("car:shade", &Mesh { vertices: vec![v(-1.0, -1.0), v(1.0, -1.0), v(1.0, 1.0), v(-1.0, 1.0)], indices: vec![0, 2, 1, 0, 3, 2] })
         }))
     }
+    /// Where the cars among `ents` stand, from the dark under them: for the headlamps behind them (lights.rs
+    /// `cars_in_beams`).
+    pub fn cars(r: &Renderer, ents: &[EntityDraw]) -> Vec<(Mat4, f32, f32)> {
+        let Some(own) = r.ent_meshes.get("car:shade").map(|m| (m.first_index, m.base_vertex)) else { return vec![] };
+        let of = |e: &EntityDraw| {
+            let (m, [x, z, ..]) = (Mat4::from_cols_array_2d(&e.gpu.model), e.gpu.color);
+            (m * Mat4::from_scale(Vec3::new(x + 0.5, 1.0, z + 0.5).recip()), x, z)
+        };
+        ents.iter().filter(|e| (e.mesh.first_index, e.mesh.base_vertex) == own).map(of).collect()
+    }
     /// Nothing far off, where it would be less than a pixel high.
     pub fn draw(&self, kind: usize, model: Mat4, distance: f32) -> Option<EntityDraw> {
         let k = 0.9 * (1.0 - ((distance - 90.0) / 50.0).clamp(0.0, 1.0));

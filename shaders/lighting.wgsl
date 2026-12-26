@@ -304,6 +304,25 @@ fn lamp_cone(li: LocalLight, d: vec3f) -> f32 {
     return smoothstep(li.color.w, li.dir_inner.w, dot(d, li.dir_inner.xyz));
 }
 
+// What a car in a headlamp's beam leaves of its light at `to` (from the lamp), 0..1. The car is a box: it begins shadow.w
+// metres off (0: there is none) and covers the beam between two slopes, packed in shadow.y (lights.rs `cars_in_beams`).
+fn past_car(li: LocalLight, to: vec3f) -> f32 {
+    if (li.shadow.w <= 0.0 || li.shadow.z > 0.5) { return 1.0; }
+    let ahead = li.dir_inner.xyz;
+    let z = dot(to, ahead);
+    // (its back is lit as before)
+    let behind = smoothstep(li.shadow.w + 0.4, li.shadow.w + 1.4, z);
+    if (behind <= 0.0) { return 1.0; }
+    let q = -1.0 - li.shadow.y;
+    let lo = floor(q / 4096.0);
+    let ends = vec2f(lo, q - lo * 4096.0) * 0.001 - 2.0;
+    let x = dot(to, normalize(cross(ahead, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-5, 0.0, 0.0))) / z;
+    let across = smoothstep(ends.x - 0.012, ends.x + 0.012, x) * (1.0 - smoothstep(ends.y - 0.012, ends.y + 0.012, x));
+    // (over its roof, which is some 0.8 m above the lamp, the light goes on)
+    let under = 1.0 - smoothstep(0.6, 0.9, to.y / z * li.shadow.w);
+    return 1.0 - behind * across * under;
+}
+
 fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32) -> vec3f {
     let d = li.pos_range.xyz - rel;
     let dist2 = dot(d, d);
@@ -317,7 +336,7 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     // (a hearth is a wide thing: close to it the light grows no further)
     var att = window * window / (dist2 + select(0.25, 1.1, li.shadow.y > 0.3));
     if (li.dir_inner.w > 1.5) {
-        att *= headlamp(-L, li.dir_inner);
+        att *= headlamp(-L, li.dir_inner) * past_car(li, -d);
     } else if (li.color.w > -1.5) {
         let c = dot(-L, li.dir_inner.xyz);
         att *= smoothstep(li.color.w, li.dir_inner.w, c);

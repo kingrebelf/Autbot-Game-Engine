@@ -2231,7 +2231,8 @@ impl Engine {
         let (room_heads, room_data, plain) = crate::roomlight::pick(rooms);
         lights.extend(plain);
         let most = (self.settings.max_lights as usize).min(renderer::MAX_LIGHTS - room_heads.len() - room_data.len());
-        let lights: Vec<_> = room_heads.iter().copied().chain(crate::lights::pick(lights, most)).collect();
+        let mut lights: Vec<_> = room_heads.iter().copied().chain(crate::lights::pick(lights, most)).collect();
+        crate::lights::cars_in_beams(&mut lights, &crate::vehicle::procedural::models::Shade::cars(&self.renderer, &ents));
         self.lights_drawn = lights.len() - room_heads.len();
         let rooms_lit = room_heads.len();
         // sandstone arches and sea stacks (AUDIT W11): placed rock, drawn with the entities, the near meshes within 700 m

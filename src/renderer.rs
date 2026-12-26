@@ -301,6 +301,7 @@ pub struct LightGpu {
     pub dir_inner: [f32; 4],
     /// shadows (lights.rs, local_shadows.rs): x the first layer of its shadow maps (-1 none), y the radius of its
     /// glowing part (m), z 1 = casts shadows, w 0 = six cube faces, else one map with this tan of half its field of view
+    /// (a headlamp: y and w tell of the car in its beam, lights.rs `cars_in_beams`)
     pub shadow: [f32; 4],
 }
 
