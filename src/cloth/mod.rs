@@ -186,6 +186,12 @@ fn model_for(w: &mut ClothWorld, path: &str, model: &crate::anim::Model, spec: &
     built
 }
 
+/// Whether a material is that of a Character Studio garment worn on the legs (hung for each person, not simulated).
+fn on_legs(material: &str) -> bool {
+    let kind = material.strip_prefix("cloth_").or_else(|| material.strip_prefix("leather_")).unwrap_or("");
+    ["trousers", "chinos", "jeans", "joggers", "leggings", "hose", "breeches", "shorts", "stockings", "overalls"].contains(&kind)
+}
+
 /// The proxy of a model (None: nothing of it is simulated). Reads the file again and takes a few milliseconds: for
 /// models that come while the game runs, away from the frame.
 pub fn build(path: &str, model: &crate::anim::Model, spec: &Value, console: &mut Vec<String>) -> Option<Arc<sim::ClothModel>> {
@@ -207,8 +213,9 @@ pub fn build(path: &str, model: &crate::anim::Model, spec: &Value, console: &mut
             }
         }
         // the body the capsules are fitted to: the primitives that are not simulated and are not hair or
-        // clothes laid over it (named skin, or anything when nothing is called skin)
-        let skin: Vec<u32> = model.prims.iter().filter(|p| p.material.to_lowercase().contains("skin")).flat_map(|p| p.start..p.start + p.count).collect();
+        // clothes laid over it (named skin, or anything when nothing is called skin), and what covers the legs: the skin
+        // under trousers is not in the model, and a coat over them would find no legs there
+        let skin: Vec<u32> = model.prims.iter().filter(|p| p.material.to_lowercase().contains("skin") || on_legs(&p.material)).flat_map(|p| p.start..p.start + p.count).collect();
         let body: Vec<u32> = if skin.is_empty() { (0..pos.len() as u32).filter(|v| !simulated[*v as usize]).collect() } else { skin };
         let inf = |v: usize| model.influence(v);
         let src = sim::ModelSrc { pos: &pos, tris: &tris, inf: &inf, parts, bones: bones_of(model), body, cell_cloth: 0.05, cell_hair: 0.032 };

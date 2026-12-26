@@ -190,7 +190,7 @@ fn as_model(c: &human::Character) -> Flat {
         if !p.sim.is_empty() {
             parts.push(PartSrc { name: p.name.clone(), kind: p.sim.clone(), start: base, count: p.pos.len() as u32, pin: p.pin.clone() });
         }
-        if p.mat == Mat::Skin {
+        if p.mat == Mat::Skin || matches!(&p.mat, Mat::Cloth(k) if super::on_legs(&format!("cloth_{k}"))) {
             body.extend(base..base + p.pos.len() as u32);
         }
     }
@@ -387,4 +387,30 @@ fn a_walking_leg_stays_inside_a_simulated_skirt() {
         }
     }
     assert!(worst < 0.012, "a leg is {:.0} mm out through the front of the skirt", worst * 1000.0);
+}
+
+#[test]
+fn a_cloak_does_not_fall_in_between_the_legs() {
+    // (it did: the legs pushed it through between them, and the back of the tunic stood out through the cloak)
+    let c = human::generate(&resolve(json!({"seed": 3, "year": 1250, "cold": true, "detail": "crowd"})));
+    let (pos, tris, inf, parts, body) = as_model(&c);
+    let infl = |v: usize| inf[v];
+    let m = sim::build(&ModelSrc { pos: &pos, tris: &tris, inf: &infl, parts, bones: bones(&c), body, cell_cloth: 0.05, cell_hair: 0.032 });
+    let part = m.parts.iter().position(|p| p.kind == "cloth:cloak").expect("a cloak in the cold of 1250");
+    assert!(m.capsules.iter().filter(|c| c.outline.is_some()).count() >= 4, "legs under hose are legs");
+    let (l, r) = (c.body.at("calf_l"), c.body.at("calf_r"));
+    let mut st = State::new(&m);
+    let mut worst = 0.0f32;
+    for k in 0..180 {
+        let a = (k as f32 / 60.0 * std::f32::consts::TAU).sin() * 0.3;
+        let aim = [("thigh_l", "calf_l", Vec3::new(0.0, -1.0, a)), ("thigh_r", "calf_r", Vec3::new(0.0, -1.0, -a))];
+        let pal: Vec<Mat4> = human::drape::stance(&c.body, &aim).into_iter().map(|(q, p)| Mat4::from_rotation_translation(q, p)).collect();
+        sim::step(&m, &mut st, &pal, &Params::default(), 1.0 / 60.0);
+        for i in (0..m.rest.len()).filter(|&i| m.part_of[i] as usize == part && m.pin[i] < 0.5) {
+            let t = st.target[i];
+            let out = Vec3::new(t.x - (l.x + r.x) * 0.5, 0.0, t.z - (l.z + r.z) * 0.5).normalize_or_zero();
+            worst = worst.max((t - st.x[i]).dot(out));
+        }
+    }
+    assert!(worst < 0.04, "the cloak falls {:.0} mm in towards the legs", worst * 1000.0);
 }

@@ -2908,7 +2908,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   computers).
 - Shoes of people have a sole of their own and laces; brown shoes are leather shoes. Long trousers fold at the knee and
   over the shoe, and hang lower over the heel.
-- Long cloaks fall in deep folds and move with the legs.
+- Long cloaks fall in deep folds, move with the legs and stay clear of the tunic under them. Coats, tunics and cloaks
+  feel the legs under trousers and hose, which used to come through them.
 - Hairlines thin out over a centimetre or two, a parting starts at the hairline, and more women over 65 are grey.
 - Faces at rest differ enough to see from across a street, with open eyes and a straight mouth.
 
