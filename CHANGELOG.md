@@ -10,6 +10,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The dark under a car lies on the road also when the car brakes or sinks on its springs. Its
   front slipped under the road.
 
+### Puddles with soft edges
+- A puddle passes slowly into the wet road round it. It had a crisp outline and a dark band like a stain.
+- At night a headlamp's streak runs on over the puddles in the rain. They stood in it as black holes.
+
 ### Puddles in the wheel tracks
 - On a road with lanes the rain stands long and narrow in the wheel tracks and along the kerb, with an uneven wet edge.
   It stood in round puddles joined like cells, some of them across the middle line.
