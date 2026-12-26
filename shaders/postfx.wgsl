@@ -928,7 +928,13 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // (with the sun low the sky round it is far brighter than the land: it is held back further, or its gold burns out white)
     let tint = G.sun_color.rgb / max(luma(G.sun_color.rgb), 1e-3);
     let gold = smoothstep(0.5, 1.6, tint.r - tint.b) * (1.0 - G.style.y) * G.space.y;
-    let le = clamp(pow(avg / max(luma(bloom), 1e-5), mix(mix(LOCAL_EXPOSURE, 0.42, gold), 0.10, G.style.y) * (1.0 - G.space.w)), mix(0.90, 0.45, gold), 2.2) * mix(1.0, 1.5, G.style.y * (1.0 - G.space.w));
+    // (by day a street in the shade opens the exposure, and the pavement in the sun beyond it lay so high on the curve that
+    // concrete, a white van and the sky were all the same pale tone: what lies in the sun is held back as far as it asks for)
+    // (not the sky and what fades into it: clouds are white)
+    let fd = depth_at(vec2i(i.uv * vec2f(ddims)));
+    let away = select(1e6, length(rel_at(i.uv, fd)), fd > 0.0);
+    let noon = (1.0 - smoothstep(0.3, 1.2, tint.r - tint.b)) * (1.0 - G.style.y) * G.space.y * (1.0 - smoothstep(300.0, 3000.0, away));
+    let le = clamp(pow(avg / max(luma(bloom), 1e-5), mix(mix(LOCAL_EXPOSURE, 0.42, gold), 0.10, G.style.y) * (1.0 - G.space.w)), mix(mix(0.90, 0.58, noon), 0.45, gold), 2.2) * mix(1.0, 1.5, G.style.y * (1.0 - G.space.w));
     let e = e0 * le;
     var c = display(centre, e);
     if (style == 5) { c = style_paint(uv, px * max(dims.y / 1080.0, 1.0), e); }
@@ -953,9 +959,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     let dk = G.style.y;
     // How far away this pixel is, for the night lift below: distant moonlit land is seen through
     // moonlit air and reads lighter, while the shade under a nearby canopy stays dark. Sky counts as far.
-    let fd = depth_at(vec2i(i.uv * vec2f(textureDimensions(t_depth))));
-    var far = 1.0;
-    if (fd > 0.0) { far = smoothstep(40.0, 400.0, length(rel_at(i.uv, fd))); }
+    let far = smoothstep(40.0, 400.0, away);
     // (in a lit town the glow over it and the glare of its lamps reach into the shade as well: a tree or a car away from
     // the lamps is a dim shape, not a hole in the picture)
     let town = sqrt(clamp(G.swell2.z, 0.0, 1.0));

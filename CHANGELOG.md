@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Light in streets
+- By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
+- By night, trees on a far shore stay dark instead of yellow-green, and the water near the viewer is less milky.
+
 ### Road cracks and city pavements
 - Cracks in asphalt open and close along their way, split and join again, send out short spurs and seldom run from kerb
   to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
