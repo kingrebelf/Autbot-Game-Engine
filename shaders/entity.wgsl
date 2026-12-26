@@ -1224,8 +1224,11 @@ fn solar(uv: vec2f, fw: f32, layer: u32) -> Mt {
         let metal_ = max(bars, beams);
         // behind some panes a blind is drawn, and in every few fields: seen from afar too
         let blind = 0.6 * step(0.8, h1(c, 281u)) * each + 0.5 * step(0.72, h1(floor(uv / vec2f(6.0, 9.0)), 282u));
-        var g = mt(mix(mix(vec3f(0.018, 0.03, 0.036), vec3f(0.17, 0.18, 0.175), min(blind, 1.0)), vec3f(0.42, 0.43, 0.44), metal_), 0.0, mix(mix(0.22, 0.07, each), 0.45, metal_));
-        g.f0 = mix(0.09, 0.05, metal_);
+        var g = mt(mix(mix(vec3f(0.018, 0.03, 0.036), vec3f(0.17, 0.18, 0.175), min(blind, 1.0)), vec3f(0.42, 0.43, 0.44), metal_), 0.0, mix(mix(0.55, 0.07, each), 0.5, metal_));
+        // (panes stand out of true and flash one by one near by; from afar, all together, they only shimmer, some fields
+        // more than others)
+        let field = h1(floor(uv / vec2f(6.0, 9.0)), 290u);
+        g.f0 = mix(mix(0.008 + 0.035 * field * field, 0.09, each), 0.05, metal_);
         g.g = (vec2f(h1(c, 283u), h1(c, 284u)) - 0.5) * 0.03 * each * (1.0 - metal_);
         return g;
     }
@@ -1248,8 +1251,8 @@ fn solar(uv: vec2f, fw: f32, layer: u32) -> Mt {
         let each = 1.0 - smoothstep(0.3, 1.2, fw);
         let c = floor(uv / vec2f(1.0, 1.7));
         o.alb = mix(o.alb * (0.75 + 0.5 * h1(t, 285u)), vec3f(0.3, 0.31, 0.32), way);
-        o.rough = mix(mix(0.34, o.rough, each), 0.6, way);
-        o.f0 = 0.045;
+        o.rough = mix(mix(0.5, o.rough, each), 0.6, way);
+        o.f0 = mix(mix(0.012 + 0.025 * h1(t, 291u), 0.045, each), 0.04, way);
         o.g += ((vec2f(h1(c, 286u), h1(c, 287u)) - 0.5) * 0.02 * each + (vec2f(h1(t, 288u), h1(t, 289u)) - 0.5) * 0.05) * (1.0 - way);
     }
     return o;
