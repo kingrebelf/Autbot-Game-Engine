@@ -3029,6 +3029,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The two sprays of a broadleaf bough stand across each other, and near by the one seen aslant goes: its leaves were drawn out into smears.
 - Ripe grain varies more in height and colour over a field, wild oats stand over it, and the ground along its edge is no longer orange.
 
+### Long hair in fine strands
+
+- **Long hair looks like hair, not like strips.** The strands of a lock used to pile up on its two rims and all begin in
+  one row, so that long hair and bobs showed hard edges and square ends; now they thin out towards the rims, begin at
+  different heights, and light and dark run in fine bundles instead of whole locks. Each layer lies at its own height, long
+  hair no longer meets across the throat inside a collar, and a fringe reaches the hair at the temples.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.

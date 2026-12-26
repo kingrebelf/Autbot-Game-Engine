@@ -451,6 +451,14 @@ struct Own {
     fringe: bool,
 }
 
+impl Own {
+    /// Does the hair that grows here (neutral head) hang over the forehead? Out to the temples, where it meets the
+    /// hair of the sides: a narrower one leaves a strip of bare skin between the two.
+    fn in_fringe(&self, q: Vec3) -> bool {
+        self.fringe && q.z > 0.86 && q.x.abs() < 0.50 + 0.18 * sstep(1.08, 0.90, q.z)
+    }
+}
+
 fn own(r: &Resolved) -> Own {
     let mut g = Rng::new(r.seed ^ 0x6a12_0f5e);
     let man = r.sex >= 0.5;
@@ -571,7 +579,7 @@ impl Head<'_> {
                 let s = if (q.x - m.part).abs() < 1e-3 { m.side } else { (q.x - m.part).signum() };
                 let front = sstep(0.2, 1.2, q.z);
                 let side = Vec3::new(s * (1.0 + 0.5 * front), -0.25 - 0.9 * sstep(0.2, 0.75, q.x.abs()), -0.55 * front - 0.10);
-                let swept = if m.fringe && q.z > 0.95 && q.x.abs() < 0.50 { Vec3::new(q.x * 0.8 - m.part * 0.3, -0.6, 1.0) } else { side };
+                let swept = if m.in_fringe(q) { Vec3::new(q.x * 1.05 - m.part * 0.3, -0.6, 1.0) } else { side };
                 swept.lerp(away.normalize_or(Vec3::NEG_Y) + Vec3::NEG_Y * 0.4, sstep(0.25, -0.1, q.z))
             }
             _ => {
@@ -646,8 +654,8 @@ impl Head<'_> {
             }
             _ => base,
         };
-        if matches!(self.style, "bob" | "long") && m.fringe && q.z > 0.95 && q.x.abs() < 0.50 {
-            c = Comb { cut: b.marks.eyes[0].y + (0.016 + 0.012 * u) * k, lift: 0.5, high: (3.0 + 6.0 * layer) * mm, hold: 0.02, clump: 0.65, ..c };
+        if matches!(self.style, "bob" | "long") && m.in_fringe(q) {
+            c = Comb { cut: b.marks.eyes[0].y + (0.016 + 0.012 * u - 0.035 * sstep(0.40, 0.66, q.x.abs())) * k, lift: 0.5, high: (3.0 + 6.0 * layer) * mm, hold: 0.02, clump: 0.65, ..c };
         }
         // waves loosen towards the tips of longer hair
         if matches!(self.style, "bob" | "long") {
@@ -700,7 +708,7 @@ impl Head<'_> {
             };
             dir = (dir * c.stiff + want * (1.0 - c.stiff)).normalize_or(want);
             // hair hangs down the sides of the face, not in front of it
-            if long && p.y < ward.body.marks.eyes[0].y + 0.055 * self.k && !(self.me.fringe && r.q.z > 0.95 && r.q.x.abs() < 0.5) {
+            if long && p.y < ward.body.marks.eyes[0].y + 0.055 * self.k && !self.me.in_fringe(r.q) {
                 let half = (if self.style == "curly" { 0.070 } else { 0.058 } - 0.012 * sstep(0.0, -0.10, p.y - ward.body.marks.mouth.y)) * self.k;
                 let front = ward.body.marks.eyes[0].z - 0.045 * self.k;
                 if p.z > front && p.x.abs() < half && p.y > chin - 0.03 {
@@ -708,6 +716,12 @@ impl Head<'_> {
                 }
             }
             let mut x = p + dir * ds;
+            // (nor does it slide down inside a collar and meet across the throat)
+            if long && x.y < chin + 0.02 * self.k && x.z > self.skull.z && !self.me.in_fringe(r.q) {
+                let s = if p.x < 0.0 { -1.0 } else { 1.0 };
+                let short = (0.052 * self.k - x.x * s) * sstep(0.02, -0.03, x.y - chin);
+                x.x += s * short.clamp(0.0, 0.7 * ds);
+            }
             for _ in 0..2 {
                 if let Some(h) = self.around.at(x) {
                     let up = c.high * sstep(0.0, if long { 0.07 } else { 0.02_f32.min(c.len * 0.5) }, s + ds);
@@ -1095,7 +1109,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     // --- how many, how wide, in what layers
     let lay = |n: usize, lo: f32, hi: f32, wide: f32, kind: u8, occl: [f32; 2], roll: f32| Layer { n, lo, hi, wide, kind, occl, roll };
     let layers: Vec<Layer> = match h.style {
-        "long" => vec![lay(170, 0.0, 0.25, 16.0, 0, [0.42, 0.60], 0.08), lay(262, 0.3, 0.75, 12.4, 0, [0.55, 0.85], 0.16), lay(226, 0.75, 1.0, 9.0, 1, [0.7, 1.0], 0.28), lay(85, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.9)],
+        "long" => vec![lay(170, 0.0, 0.25, 16.0, 0, [0.46, 0.66], 0.08), lay(262, 0.3, 0.75, 12.4, 0, [0.60, 0.88], 0.12), lay(226, 0.75, 1.0, 9.0, 1, [0.68, 0.96], 0.18), lay(85, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.9)],
         "bob" => vec![lay(190, 0.0, 0.25, 16.0, 0, [0.30, 0.55], 0.15), lay(335, 0.3, 0.75, 12.0, 0, [0.45, 0.85], 0.35), lay(280, 0.75, 1.0, 8.0, 1, [0.6, 1.0], 0.5), lay(90, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.9)],
         "curly" => vec![lay(172, 0.0, 0.3, 12.6, 3, [0.25, 0.5], 0.4), lay(292, 0.3, 1.0, 10.2, 3, [0.4, 0.95], 0.8), lay(110, 0.8, 1.25, 9.0, 4, [0.6, 1.0], 1.2)],
         "ponytail" | "bun" => vec![lay(330, 0.0, 0.5, 11.0, 0, [0.6, 0.6], 0.1), lay(330, 0.5, 1.0, 8.0, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
@@ -1204,7 +1218,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                         if let Some(hit) = h.around.at(*p) {
                             // (each layer of long hair keeps its own distance over the shoulders: all at one they cut through
                             // one another there, and every ribbon comes and goes in patches)
-                            let gap = if p.y < sink_chin(h) { 0.003 + if long { 0.014 } else { 0.004 } * j.layer } else { sag + 0.5 * c.high.min(0.004) };
+                            let gap = if p.y < sink_chin(h) { 0.003 + if long { 0.014 } else { 0.004 } * j.layer } else if long { sag + (0.0006 + 0.0052 * j.layer) * h.k } else { sag + 0.5 * c.high.min(0.004) };
                             if hit.d < gap {
                                 *p += hit.n * (gap - hit.d).min(if long { 0.020 } else { 0.012 });
                             }
@@ -1276,8 +1290,8 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                     _ => strands::stray(k),
                 };
                 let calm = if long || curly || up { 1.0 } else { 0.5 };
-                let tone = 0.5 + ((g.tone - 0.5) * 0.22 + (j.u[0] - 0.5) * 0.12) * calm + 0.06 * (j.layer - 0.5);
-                (Ribbon { line, face, lit, shard: if long { 0.18 } else { 0.25 }, wide: [w * if up { 1.0 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.5 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
+                let tone = 0.5 + ((g.tone - 0.5) * 0.22 + (j.u[0] - 0.5) * 0.12) * calm * if long || up { 0.45 } else { 1.0 } + 0.06 * (j.layer - 0.5);
+                (Ribbon { line, face, lit, shard: if long { 0.08 } else { 0.25 }, wide: [w * if up { 1.0 } else if long { 0.55 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.5 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
             })
             .collect()
     };
@@ -1289,7 +1303,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         x.line.windows(2).flat_map(|w| [w[0].lerp(w[1], 0.5), w[1]]).skip(1).any(|p| p.y > low && h.around.at(p).is_some_and(|q| q.q.z > 0.75 && q.d < 0.02 && scalp(q.q, m.back, m.line) < 0.08))
     };
     for (rib, r, l) in &ribbons {
-        if long && r.q.z > 0.5 && !(m.fringe && r.q.z > 0.95 && r.q.x.abs() < 0.5) && strays(rib) {
+        if long && r.q.z > 0.5 && !m.in_fringe(r.q) && strays(rib) {
             continue;
         }
         // (in a crowd the lowest layer alone has a back)
