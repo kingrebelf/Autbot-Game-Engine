@@ -787,7 +787,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             return self.fire_pit();
         }
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let stone = if self.e == 4 || self.e == 3 && self.r.chance(0.5) { dressed_stone([0.84, 0.82, 0.78]) } else { Mat::new(M_RUBBLE, [0.9, 0.86, 0.78]) };
+        let stone = if self.e == 4 || self.e == 3 && self.r.chance(0.5) { dressed_stone([0.84, 0.82, 0.78]) } else { Mat::new(M_RUBBLE, [0.72, 0.61, 0.48]) };
         let first = self.k.m.vertices.len();
         let brick = Mat::new(M_BRICK, [0.42, 0.25, 0.19]);
         let (iron, dark, metal, linen, china, cloth) = (self.c.iron, self.c.dark, self.c.metal, self.c.linen, self.c.china, self.c.cloth);
@@ -809,7 +809,13 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         let breast = item == "hearth" && self.e >= 3;
         let (jw, top) = if breast { (0.24, 1.2) } else { (0.28, 1.45) };
         for (a, b) in [(-w, -w + jw), (w - jw, w)] {
-            self.k.bx([a, 0.08, -d], [b, top - 0.2, d - 0.16], &stone);
+            if stone.id == M_RUBBLE {
+                // (its edges sharp: an eased one, turned to the fire, stood as a bright line round every jamb)
+                let (lo, hi) = (v3(a, 0.08, -d), v3(b, top - 0.2, d - 0.16));
+                self.k.eased((lo + hi) * 0.5, [Vec3::X, Vec3::Y, Vec3::Z], (hi - lo) * 0.5, 0.0, &stone);
+            } else {
+                self.k.bx([a, 0.08, -d], [b, top - 0.2, d - 0.16], &stone);
+            }
             if breast {
                 self.k.bx([a - 0.02, 0.08, d - 0.18], [b + 0.02, 0.22, d - 0.12], &stone);
                 self.k.bx([a - 0.02, top - 0.24, d - 0.18], [b + 0.02, top - 0.16, d - 0.11], &stone);
@@ -860,7 +866,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         // (a hearth is built of stones one man can lift, smaller than those of a house wall)
         for v in &mut self.k.m.vertices[first..] {
             if v.flags & 0xff == M_RUBBLE {
-                v.uv = v.uv.map(|c| c * 1.8);
+                v.uv = v.uv.map(|c| c * 2.4);
             }
         }
         if item == "cauldron_hearth" {
@@ -886,8 +892,8 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             };
             let soot = |c: usize, t: f32| {
                 let u = c as f32 / COLS as f32 * 2.0 - 1.0;
-                let reach = 0.42 * (1.0 - 0.5 * u * u) + 0.09 * (u * 4.0 + blot).sin();
-                let front = if out.z > 0.5 { 0.8 } else { 0.65 };
+                let reach = 0.6 * (1.0 - 0.5 * u * u) + 0.09 * (u * 4.0 + blot).sin();
+                let front = if out.z > 0.5 { 0.93 } else { 0.8 };
                 // (soot is a little warmer than plain grey, and the whole hood has yellowed)
                 m.col * v3(0.92, 0.88, 0.8) * (Vec3::ONE - v3(0.94, 0.97, 1.0) * (front * (-(t / reach.max(0.08)).powi(2)).exp()))
             };

@@ -40,6 +40,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The thick beds of a sandstone wall overhang the soft ones below and throw a shade on them, as deep as the sun stands high.
 - Sandy coasts are sand down to the water, with shingle on a stretch here and there; waves leave their stones in lines, most
   of them small. Dark shingle came up in every trough of the ripples. Pools of a marsh gather in its hollows.
+- Brooks and rivers of a simulated planet bend, widen and narrow, with a steep bank in one place and a flat bar of stones in
+  the next. They ran in straight ditches with walls. Snow no longer ends along the straight edges of triangles.
 
 ### Trains between towns
 - `plan_railways {build: true}` joins the towns by a railway: a double track with easy grades and wide bends that goes
@@ -48,9 +50,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   wooden carriages, steel railcars, or electric units. `get_railways` says where each one is. Guide: docs/RAILWAYS.md.
 - Towns before the age of steam get no station.
 
-### Wet roads without ray tracing
-- A wet road mirrors the houses and lit windows beside it as a soft image, also between the puddles. It mirrored only the
-  sky: pale as the sky by day, black beside lit windows by night. With ray tracing on it did so already.
+### Wet streets mirror the houses
+- A road in the rain is dark and shows the houses, windows and sky beside it as a soft mirror image, also without ray tracing.
+  It used to reflect only the open sky and was as pale as the fog. Puddles show the same street more sharply, and a lamp's
+  streak runs on across them.
+- City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
+  in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
 ### Cars on the road
 - A car keeps the headlamps behind it off the road before it. Their light went through the car and lit the wet road
@@ -72,6 +77,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
+
+### Dark corners, sooty hoods
+- The night outside a lit room is dark in every room. As soon as a lamp or a fire burned, the meadow stood bright again.
+- The hood over a hearth is black with soot above the fire, its stones are warmer and without a bright outline.
+- Corners of rooms lie in a soft shade, deeper by firelight. Spots on a rail throw pools of different size and strength.
 
 ### A hearth at night
 - By firelight the windows of a room are almost black, and by lamplight dark. The meadow outside stood in them as
