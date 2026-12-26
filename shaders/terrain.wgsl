@@ -2980,7 +2980,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (running water melts it off its bed and the edge of its banks)
     let thawed = select(1.0, smoothstep(wl + 0.05, wl + 0.45, h + 0.3 * (var2 - 0.5)), wet_world);
     // (close by, the slope of the ground itself: the drawn triangle's own cut the snow off along straight edges)
-    let snow_slope = mix(slope, lay_slope, 0.2 + 0.8 * smoothstep(40.0, 160.0, dist));
+    // (and that is still only known at the grid's corners: noise of a stride and a hand's width breaks the edge up, else it
+    // runs in saw teeth, one to a triangle)
+    let edge_near = 1.0 - smoothstep(60.0, 220.0, dist);
+    var edge_n = 0.0;
+    if (edge_near > 0.0 && slope > 0.02) { edge_n = edge_near * (0.6 * tnoise3(wp, 1, 2u, 0x781u).x + 0.4 * tnoise3(wp, 1, 0u, 0x782u).x + 0.6 * (0.5 - g.a.a)); }
+    let snow_slope = mix(slope, lay_slope, 0.2 + 0.8 * smoothstep(40.0, 160.0, dist)) + 0.14 * edge_n * smoothstep(0.02, 0.12, slope);
     // (a delta's wet mud flats and reed beds hold little snow, of either kind: tide and river water thaw them)
     let snow_raw = (1.0 - vsf.y) * max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(0.0, 0.04, bs.d.z) * smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.18, 0.50, snow_slope - snow_up * (0.10 + 0.14 * bed + 0.12 * gul_w * max(-gv, 0.0)) + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w) * (1.0 - 0.85 * i.de.x) * thawed;
     // On rough ground snow is not a coat of paint: it stays where the surface faces the sky and in the hollows of the
@@ -2994,7 +2999,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // as far as each size can still be seen. With the slow noise alone every field ended in one clean curve.)
         let fray = tnoise3(wp, 1, 5u, 0x51eu).x * (1.0 - smoothstep(4000.0, 9000.0, dist)) + 0.7 * tnoise3(wp, 1, 3u, 0x51fu).x * (1.0 - smoothstep(900.0, 2200.0, dist)) + 0.5 * tnoise3(wp, 1, 1u, 0x520u).x * (1.0 - smoothstep(180.0, 500.0, dist));
         let sm = snow_raw * 1.5 - 0.25 + 0.38 * fray + rough_g * (ledge * 1.5 * smoothstep(0.02, 0.25, slope) + (0.5 - g.a.a) * 0.8) - 0.25 * gul_w * gv + 0.45 * bed;
-        snow_amt = mix(snow_raw, smoothstep(0.30, 0.70, sm), 0.35 + 0.65 * rough_g) * smoothstep(0.0, 0.08, snow_raw);
+        snow_amt = mix(snow_raw, smoothstep(0.30 + 0.12 * edge_near, 0.70 - 0.12 * edge_near, sm), max(0.35 + 0.65 * rough_g, edge_near)) * smoothstep(0.0, 0.08, snow_raw);
     }
     // Where snow lies all over a hillside the wind and the sun bare it in places: ribs, sunny banks and steeper ground come
     // through in streaks, and the hollows and rills between them stay white.
@@ -3005,8 +3010,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // snow, and its lower edge is all patches. w9 is the size that is still seen from ten kilometres.)
         let w9 = tnoise3(wp, 1, 9u, 0x524u).x + 0.8 * tnoise3(wp, 1, 8u, 0x525u).x;
         let w1 = 0.9 * w9 + tnoise3(wp, 1, 7u, 0x521u).x + select(0.0, 0.7 * tnoise3(wp, 1, 5u, 0x522u).x, dist < 9000.0) + select(0.0, 0.5 * tnoise3(wp, 1, 3u, 0x523u).x, dist < 2500.0);
-        let thin = 0.45 - 0.75 * snow_up;
-        snow_amt *= 1.0 - 0.92 * smoothstep(0.0, 0.02, blown) * smoothstep(0.05, 0.35, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
+        let thin = 0.45 - 0.75 * snow_up + 0.6 * edge_n;
+        let hard = 0.10 * edge_near;   // (close by snow ends at an edge, it does not fade out)
+        snow_amt *= 1.0 - 0.92 * smoothstep(0.0, 0.02, blown) * smoothstep(0.05 + hard, 0.35 - hard, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
     }
     var snow_n = vec3f(0.0);
     var snow_c = vec3f(0.85, 0.87, 0.92);
