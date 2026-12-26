@@ -1562,7 +1562,7 @@ mod tests {
     #[ignore]
     fn ray_query_smoke() {
         let _gpu = crate::robust::gpu_test();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance = crate::robust::gpu_instance();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })).expect("adapter");
         assert!(adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY), "no ray query on {:?}", adapter.get_info());
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {

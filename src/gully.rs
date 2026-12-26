@@ -149,7 +149,7 @@ pub(crate) mod tests {
     fn gpu_ribs_match_the_cpu() {
         use wgpu::util::DeviceExt;
         let _gpu = crate::robust::gpu_test();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance = crate::robust::gpu_instance();
         let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })) else {
             eprintln!("no GPU adapter: GPU parity not checked");
             return;
