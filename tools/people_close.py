@@ -27,7 +27,7 @@ try:
     call("set_settings", {"time_scale": 1})
     call("wait", {"seconds": 60})
     def people():
-        r = call("query_entities", {"tag": "resident", "limit": 500, "near": [x, z], "radius": 600})
+        r = call("query_entities", {"tag": "resident", "limit": 500, "near": [x, h, z], "radius": 600})
         r = r.get("entities", r) if isinstance(r, dict) else r
         return [e for e in r if e.get("mesh", "").endswith(".glb")]
     for shot in range(3):
