@@ -291,7 +291,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
     }
     // --- the head's size, about the top of the neck
     // (and their heads a little small for them: 13.2 hundredths of the height, chin to crown)
-    let hs = r.b("head_size") * 0.05 + 0.036 * grown;
+    let hs = r.b("head_size") * 0.05 + 0.050 * grown;
     if hs != 0.0 {
         let c = p.joint("neck_01", &v);
         let top = p.joint("head", &v).y;

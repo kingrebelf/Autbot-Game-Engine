@@ -2988,6 +2988,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Both eyes of a person look at the same spot, lids are a little more open, and the brown ring round old eyes is gone.
 - Mouths are level with the eyes, men's lips are thinner, lips are duller, and foreheads are lower.
 - A T-shirt's sleeve no longer sinks into the arm beside the edge of the skin that shows.
+- The tests keep one instance of the graphics driver loaded instead of loading it for every test and measurement
+  (a possible cause of an access violation at the end of the test run on Windows; the engine itself loads it once).
 
 ## 0.1.0
 
