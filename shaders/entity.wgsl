@@ -5248,7 +5248,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let fold = (1.0 - y.z) * max(y.y * 0.55, (1.0 - (*s).ao) * 0.5) * (1.0 - lips) * near;
     // (between the lids the photographs hold the eye itself, a grey smear: the lids' wet edge and the red corner
     // get the flesh's own colour instead)
-    a = mix(a, vec3f(1.16, 0.88, 0.80) * mix(0.38, 0.10, pow(mel, 0.7)), y.z * 0.85 * near);
+    // (the lower one looks up at the sun: as light as the skin it was a white line under every eye)
+    a = mix(a, vec3f(1.16, 0.80, 0.72) * mix(0.21, 0.08, pow(mel, 0.7)), y.z * 0.85 * near);
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * mix(vec3f(1.22, 0.94, 0.84), vec3f(1.28, 0.93, 0.74), mel), fold);
 
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
@@ -5257,7 +5258,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let film = clamp(0.5 + 1.1 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.0, 1.0);
     var rough = (*s).rough + 0.08 - 0.13 * oil * film + 0.16 * (mid.w - 0.5) + 0.05 * who.y;
     rough = mix(rough, 0.36 + 0.14 * (mid.w - 0.5), lips * 0.8);
-    rough = mix(rough, 0.24, y.z * smoothstep(0.75, 1.0, y.z));
+    rough = mix(rough, 0.38, y.z * smoothstep(0.75, 1.0, y.z));
     var cavity = 1.0;
     let bent = (*s).n;
     if (dist < PORES_FAR) {
@@ -5296,6 +5297,11 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         a *= exp(-hole * vec3f(0.30, 0.52, 0.60));
         rough += (0.05 * (p2.w - 0.5) + 0.07 * limb) * fade;
     }
+    // where skin meets skin, between the lips and in the nostrils, the sun does not reach either, and the shadow map is too
+    // coarse to know: a bright line ran along the lower lip into the corners of the mouth
+    let shut = (1.0 - smoothstep(0.24, 0.55, (*s).ao)) * near * (1.0 - y.z);
+    a *= mix(vec3f(1.0), vec3f(0.34, 0.17, 0.15), shut);
+    cavity *= 1.0 - 0.85 * shut;
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
     (*s).rough = clamp(rough, 0.12, 0.85);
     (*s).f0 = 0.028 * cavity * mix(0.72 + 0.5 * film, 1.25, lips);

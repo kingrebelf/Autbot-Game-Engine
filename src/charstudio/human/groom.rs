@@ -898,7 +898,9 @@ pub fn pigment(c: [f32; 3], age: f32) -> ([f32; 3], f32) {
     let pale = 1.0 - (c[0] - c[2]) / c[0].max(1e-3);
     let grey = sstep(0.72, 0.93, pale) * sstep(0.02, 0.10, l) * sstep(18.0, 40.0, age);
     if grey <= 0.01 {
-        return (c, 0.0);
+        // (light that has crossed many strands is purer in colour than any of them: brown hair in the sun came out ginger)
+        let keep = if natural { 0.58 + 0.27 * sstep(0.08, 0.30, l) } else { 1.0 };
+        return (c.map(|x| l + (x - l) * keep), 0.0);
     }
     let dark = [0.060, 0.047, 0.037];
     let lg = (GREY[0] + GREY[1] + GREY[2]) / 3.0;
@@ -1270,7 +1272,16 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
             })
             .collect()
     };
+    // (hair that falls to both sides leaves the brow bare: a lock of its first row that crosses the forehead by itself has
+    // a strip of skin behind it)
+    let strays = |x: &Ribbon| {
+        let low = h.ward.body.marks.eyes[0].y + 0.045 * h.k;
+        x.line.iter().skip(1).any(|p| p.y > low && h.around.at(*p).is_some_and(|q| q.q.z > 0.75 && q.d < 0.02 && scalp(q.q, m.back, m.line) < 0.04))
+    };
     for (rib, r, l) in &ribbons {
+        if long && r.q.z > 0.5 && !(m.fringe && r.q.z > 0.95 && r.q.x.abs() < 0.5) && strays(rib) {
+            continue;
+        }
         // (in a crowd the lowest layer alone has a back)
         sink.both = !up && (d.n > 0.5 || *l == 0);
         let ward = h.ward;

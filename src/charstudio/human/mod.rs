@@ -17,6 +17,7 @@ pub mod garments;
 pub mod glb;
 pub mod groom;
 pub mod hats;
+pub mod nails;
 pub mod outfit;
 pub mod pack;
 pub mod profile;
@@ -36,6 +37,8 @@ use rig::W;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mat {
     Skin,
+    /// a finger's nail
+    Nail,
     /// the eyeball, clear cornea included (the shader looks through it at the iris)
     Eye,
     Teeth,
@@ -231,7 +234,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-77";
+pub const GENERATOR_VERSION: &str = "charstudio-78";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -359,7 +362,10 @@ fn generate_here(r: &profile::Resolved) -> Character {
     skin.bound = p.body_v.clone();
     // (nostrils, lids, the lips' line and behind the ears: what little sky they see)
     skin.occl = p.body_v.iter().map(|&v| pack::skin_ao()[v as usize]).collect();
-    skin.tris = p.body_tri.iter().copied().filter(|t| !t.iter().all(|&i| covered[p.body_v[i as usize] as usize])).collect();
+    let shows: Vec<u32> = (0..p.body_tri.len() as u32).filter(|&k| !p.body_tri[k as usize].iter().all(|&i| covered[p.body_v[i as usize] as usize])).collect();
+    skin.tris = shows.iter().map(|&k| p.body_tri[k as usize]).collect();
+    // (nobody sees them on people in a crowd)
+    let nails = if r.detail == "crowd" { None } else { nails::part(r, &mut skin, &shows) };
     skin.morph = true;
     skin.compact();
     // --- level of detail
@@ -406,6 +412,7 @@ fn generate_here(r: &profile::Resolved) -> Character {
     }
     pieces.retain(|x| !x.tris.is_empty());
     pieces.insert(0, skin);
+    pieces.extend(nails);
     mark("detail");
     // --- soles on the ground
     let low = pieces.iter().flat_map(|x| &x.pos).map(|q| q.y).fold(f32::MAX, f32::min);
