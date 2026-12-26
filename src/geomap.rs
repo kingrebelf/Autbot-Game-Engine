@@ -52,6 +52,8 @@ pub struct PlanetMap {
 pub struct GeoAt {
     /// height above the sea (m), temperature, moisture, relief: as `earth::sample`
     pub e: [f32; 4],
+    /// the slope of that height, metres a metre along the ground (body space)
+    pub g: Vec3,
     /// 0 on a valley's floor and in a lake, 1 away from them
     pub open: f32,
     /// metres to the nearest river's line (MAX: none near), how far its valley may reach, half its width
@@ -163,16 +165,21 @@ impl PlanetMap {
         f -= fl;
         let (wx, wy) = (weights(f.x), weights(f.y));
         let mut out = GeoAt { open: 1.0, d: f32::MAX, ..Default::default() };
+        // (the slopes of the three weights; the bends' own share in the slope is left out)
+        let (sx, sy) = ([f.x - 1.0, 1.0 - 2.0 * f.x, f.x], [f.y - 1.0, 1.0 - 2.0 * f.y, f.y]);
+        let mut g = Vec2::ZERO;
         for (j, y) in wy.iter().enumerate() {
             for (k, x) in wx.iter().enumerate() {
                 let t = self.land[Self::i(c + IVec2::new(k as i32 - 1, j as i32 - 1))];
                 let q = x * y;
                 out.e[0] += q * (t[0] as f32 - OFFSET);
+                g += Vec2::new(sx[k] * y, x * sy[j]) * (t[0] as f32 - OFFSET);
                 for n in 1..4 {
                     out.e[n] += q * (t[n] as f32 / 65535.0);
                 }
             }
         }
+        out.g = east * (g.x / mx) - north * (g.y / my);
         if !water {
             return out;
         }
