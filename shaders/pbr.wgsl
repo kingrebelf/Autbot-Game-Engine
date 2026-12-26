@@ -73,8 +73,10 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrM
     // (where it is solid it is hair, and lit as hair is: lit as skin it was near black away from the sun, and showed between
     // the patches of short hair on the back of a head as the rims of scales)
     if (strand_shade(uv, m) && b.a < 0.97) {
-        o.albedo = mix(m.layer.rgb, o.albedo, 1.0 - pow(1.0 - b.a, 1.9));
-        o.alpha = smoothstep(0.01, 0.20, b.a);
+        // (at its edge it gives way to the skin itself, over a centimetre: one colour of skin beside the real one is a
+        // line along the hairline)
+        o.alpha = smoothstep(0.0, 0.42, b.a);
+        o.albedo = mix(m.layer.rgb, o.albedo, min((1.0 - pow(1.0 - b.a, 1.9)) / max(o.alpha, 0.01), 1.0));
         o.shade = (o.shade & 0xfffffff0u) | SHADE_SKIN;
         o.ext = vec4f(0.5, 0.18, 0.09, 1.0) * vec4f(vec3f(1.0 - b.a), 1.0);
     }
