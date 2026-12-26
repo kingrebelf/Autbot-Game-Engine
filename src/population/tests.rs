@@ -966,3 +966,55 @@ fn lunch_leads_round_the_block_and_back_to_work() {
     }
     assert!(n > 80 && walks * 10 > n * 4 && walks * 10 < n * 9, "{walks} of {n} went for a walk after lunch");
 }
+
+/// A plan's squares are places in the open whose way in is on the street side.
+#[test]
+fn squares_are_places_entered_from_the_street() {
+    for k in ["plaza", "green", "forum", "market_square", "pocket_plaza", "pocket_park"] {
+        let p = Place { kind: super::square_kind(k), ..Default::default() };
+        assert!(p.outdoor() && !p.offers().is_empty(), "{k}");
+    }
+    // a small one draws from next door, a big one from the blocks round it
+    let far = |w: f32| Place { kind: "plaza".into(), category: "away".into(), size: [w, w], ..Default::default() }.draws_from().sqrt();
+    assert!((30.0..50.0).contains(&far(16.0)) && (150.0..200.0).contains(&far(70.0)));
+    assert_eq!(Place { kind: "city_park".into(), category: "leisure".into(), size: [9.0, 9.0], ..Default::default() }.draws_from(), f32::MAX);
+    // a street along x = 30
+    let street = |p: [f32; 2]| super::to_line(p, [30.0, -100.0], [30.0, 100.0]);
+    let (centre, size, angle, door) = super::square_from([0.0, 0.0], [40.0, 20.0], 0.0, street);
+    let p = Place { centre, size, angle, door, ..Default::default() };
+    assert!((door[0] - 19.0).abs() < 0.01 && door[1].abs() < 0.01, "{door:?}");
+    assert_eq!(size, [20.0, 40.0]);
+    assert!((p.outward()[0] - 1.0).abs() < 1e-4, "{:?}", p.outward());
+}
+
+/// When the camera jumps across a city, those near its new place are known with the next frame, not one share later.
+#[test]
+fn a_jump_of_the_camera_finds_who_is_near_at_once() {
+    let mut st = PopState::default();
+    add_population(&mut st, metropolis(400), 5, 6000, 0.0);
+    st.settings.near_m = 100.0;
+    st.settings.far_m = 200.0;
+    st.live_on(12.0, [0.0, 0.0], st.residents.len(), 1.0 / 3600.0);
+    for me in [[1500.0, 300.0], [200.0, 100.0]] {
+        st.live_on(12.0, me, 1, 1.0 / 3600.0);
+        let want: Vec<u32> = (0..st.residents.len()).filter(|i| st.in_reach(&st.residents[*i], 12.0, me)).map(|i| i as u32).collect();
+        let mut near = st.reach.near.clone();
+        near.sort_unstable();
+        assert!(!want.is_empty() && want.len() < st.residents.len() / 2, "{} of {}", want.len(), st.residents.len());
+        assert_eq!(near, want);
+    }
+}
+
+/// Someone asked what shows of them before their day was caught up is asked again afterwards.
+#[test]
+fn catching_up_after_a_jump_asks_everyone_again() {
+    let mut st = PopState::default();
+    add_population(&mut st, metropolis(40), 5, 2000, 0.0);
+    st.live_on(8.0, [0.0, 0.0], st.residents.len(), 1.0 / 3600.0);
+    st.move_in(12.8, [0.0, 0.0]);
+    st.reach.quiet.fill(1e9);
+    while !st.behind.is_empty() {
+        st.catch_up(12.8, 1.0 / 3600.0);
+    }
+    assert!(st.reach.quiet.iter().all(|q| *q == 0.0));
+}

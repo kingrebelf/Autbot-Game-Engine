@@ -3045,11 +3045,6 @@ impl Renderer {
         self.flush_gpu();
     }
 
-    /// Whether the entity vertex buffer can be skinned on the GPU (it is bound whole as a storage buffer).
-    pub fn gpu_skinning_ok(&self) -> bool {
-        self.ent_arena.vbuf.size() <= self.device.limits().max_storage_buffer_binding_size as u64
-    }
-
     fn note_mesh_add(&mut self, ms: f32) {
         self.stats.mesh_add_ms = ms;
         self.stats.mesh_add_max_ms = self.stats.mesh_add_max_ms.max(ms);
@@ -3067,9 +3062,8 @@ impl Renderer {
     /// (a buffer of hundreds of MB and its copy in memory) stops a frame for 30 to 40 ms.
     pub fn make_room_for_bodies(&mut self, vertices: usize) {
         let (nv, ni) = (vertices.min(1 << 23) as u32, vertices.min(1 << 23) as u32 * 4);
-        // (not past what may be bound for skinning on the GPU)
         let size = (self.ent_arena.vertices_in_use() + nv as u64) * std::mem::size_of::<crate::treegen::Vertex>() as u64;
-        if size + (160 << 20) > self.device.limits().max_storage_buffer_binding_size as u64 {
+        if size + (160 << 20) > self.device.limits().max_buffer_size {
             return;
         }
         let grows = self.ent_arena.grows;
@@ -4164,14 +4158,12 @@ impl Renderer {
         part = crate::perf::Stopwatch::new();
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         // animated entities: their new poses into the entity vertex buffer, before anything draws it
-        if self.gpu_skinning_ok() {
-            self.skin.dispatch(&self.device, &self.queue, &mut enc, &self.ent_arena.vbuf, self.ent_arena.grows as u64);
-            // skinned characters cast ray-traced shadows in their new pose: their BLASes are rebuilt below
-            // (Rt::prepare), after this dispatch and before the TLAS build, in this same encoder
-            if let Some(rt) = self.rt.as_mut() {
-                for &(fi, bv) in &self.skin.last_ranges {
-                    rt.entity_vertices_changed(fi, bv);
-                }
+        self.skin.dispatch(&self.device, &self.queue, &mut enc, &self.ent_arena.vbuf, self.ent_arena.grows as u64);
+        // skinned characters cast ray-traced shadows in their new pose: their BLASes are rebuilt below
+        // (Rt::prepare), after this dispatch and before the TLAS build, in this same encoder
+        if let Some(rt) = self.rt.as_mut() {
+            for &(fi, bv) in &self.skin.last_ranges {
+                rt.entity_vertices_changed(fi, bv);
             }
         }
         {

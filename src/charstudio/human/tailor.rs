@@ -617,7 +617,10 @@ fn run_true(p: &mut Piece, size: [f32; 2]) {
     let mut uses: HashMap<(u32, u32), u32> = HashMap::new();
     p.tris.iter().flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).for_each(|(a, b)| *uses.entry((a.min(b), a.max(b))).or_default() += 1);
     let mut held = vec![[0.0f32; 2]; n];
-    for (&(a, b), _) in uses.iter().filter(|x| *x.1 == 1) {
+    // (in order: where three edges meet, the sum would depend in its last digit on the order a hash map gives them in)
+    let mut rim: Vec<(u32, u32)> = uses.iter().filter(|x| *x.1 == 1).map(|x| *x.0).collect();
+    rim.sort_unstable();
+    for (a, b) in rim {
         let (q, r) = (p.uv[a as usize], p.uv[b as usize]);
         let (du, dv) = (((q[0] - r[0]) * size[0]).powi(2), ((q[1] - r[1]) * size[1]).powi(2));
         let all = (du + dv).max(1e-9);

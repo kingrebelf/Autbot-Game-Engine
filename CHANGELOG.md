@@ -4,12 +4,46 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Road cracks and city pavements
+- Cracks in asphalt open and close along their way, split and join again, send out short spurs and seldom run from kerb
+  to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
+- City pavements, kerbs and concrete gutters are the grey of trodden concrete, with more difference from slab to slab.
+  In the noon sun they burned out to near white.
+- The bank between a lawn in town and a raised square is turf. Bare rock showed there under the granite edging.
+
+### Faster ground
+- Lumps, tufts and frayed edges of the ground read their noise from a small volume made at start-up (16 MB on the graphics
+  card) instead of working it out for every pixel. The ground looks the same and fast flight takes less time.
+
 ### Shopping streets draw people
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
 - At lunch more office workers go out, some only to fetch something, and many take a turn round the block before they go back in.
+- People use the squares and small parks of a town: they eat lunch there, sit on the benches and meet. Until now they did not know of them.
+- After a jump of the camera or the clock the people near by are known at once. In a big city it took seconds, and the street stayed empty that long.
+- After work more people walk past the shops before they go home, and fewer stand about in front of them.
 - The same person made twice at the same moment, such as two drivers, no longer fails with "cannot write characters/cache/...".
+- Groups stand in loose arcs instead of even rings, and people waiting on a pavement no longer all face the street.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
+
+### Peaks with horns, canyon walls with buttresses
+- High ridges no longer end in one level line: horns stand up to 300 m over their shoulders, with saddles between them.
+- The walls round canyon country are broken into bays, buttresses and pinnacles that step up over ledges. They were smooth cones.
+- This changes the height of the land there (above 800 m, and at high edges of canyon country). Low land, where towns stand,
+  keeps its height.
+
+### Far slopes and rock walls
+- Open slopes past the reach of the real plants carry boulders and single shrubs with shadows, in loose patches. They
+  were blurred stripes of colour.
+- Rock walls far off have uneven beds, massive stretches and dark clefts instead of even stripes like brickwork.
+- Snow on high ridges is blown off in streaks, so a far snow field is no longer one smooth ramp.
+
+### Night light in towns
+- City lights on water reach most of the way to the viewer and break up on the near waves; the near water is no longer
+  black.
+- Lamps and headlamps lie sharp in puddles, and the dips of rough wet asphalt cut their gleam into short bars.
+- Trees and dark cars away from the lamps are dim shapes under a town's glow instead of black cut-outs.
+- Small towns and suburbs have more of that glow.
 
 ### Skylines by night from far off
 - Towers kilometres away keep lit and dark blocks of rooms. Past 1.5 km their windows ran together into one pale glow,
@@ -27,6 +61,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
+
+### Old rooms with a past, kitchens in colour
+- Limewashed walls are darkened by smoke towards the ceiling, rubbed where people lean, and mended in patches.
+- The light of a hearth ends softly at the edges of its opening and reaches further round the room; candles light the table around them.
+- Hearths are built of smaller, lighter stones.
+- Kitchens have slate, stone, wooden or chequered floors and often one coloured wall. Fridges are steel more often, some with a water dispenser.
+- Wall cupboards throw a soft shade on the wall behind them.
 
 ### Mountain walls, ledges and rills
 - Ice no longer lies as a smooth white sheet on mountain walls: rock comes through it, and snow stays on ledges and in clefts.
@@ -93,6 +134,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Number plates and tyres are lettered in a real plate font.
 
 ### Cars sit in their street
+- Parked and distant cars no longer float: each measures the road under its own wheels and leans with a sloping street.
+  They took the height of the nearest point of a grid, which beside a kerb was the pavement.
 - In a town, paint, glass and chrome mirror a ragged line of trees and houses against the sky. It slides over a car as
   it drives by. Traced reflections still show the real street.
 - What you see right through a car is darkened by both panes, and cabins are as dark as real
@@ -109,6 +152,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Tail lamps, indicators and bumper reflectors have depth: a faceted bowl and its bulbs seen through the lens.
 - In a city, paint and glass mirror houses as tall as the ones round them, with rows of windows, and at night their lit
   windows and the street lamps. Gaps between panels no longer break up into black dashes. Vans have rounder sides.
+- Doors mirror a real road (patched asphalt, a line, the kerb, paler pavement) and know whether it lies in the sun: in a
+  street shaded by its houses a grey car is no longer pale from the waist down.
+- Silver paint shows the dark line of trees and houses as metal does. Vans mirror the horizon once, not in several smears.
+  Bumper reflectors sit in a dark rim, and dirt runs down the doors unevenly.
 
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
@@ -2661,6 +2708,10 @@ in `Cargo.toml` is still 0.1.0.
 - **Crowded streets cost the main thread less.** Far people's draws are put together on several threads; the list of things
   to draw no longer grows step by step (each step copied megabytes); a map of where the movers were is made beside the
   frame; drivers look only at the people near them, and the list of cars by number is made only when the cars change.
+- People in very big cities are animated by the graphics card again. Once the models of a city took more than 2 GB (one with
+  300,000 people does), all characters fell back to the processor, which cost it about 10 ms a frame.
+- The same person comes out the same every time. The last digit of a few places on the cloth's picture could differ between two
+  makings of one profile, because edges were added up in the order a hash map happened to give them.
 
 ### Known problems
 
@@ -2767,11 +2818,44 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - No strip of soil sticks out like a shelf round the foot of towers any more.
 - Trees close by: a bough of oak, birch, beech or maple is painted as single leaves on twigs with the sky between them, not as a closed disc, and the shaded half of a crown passes on more light. Grain laid by the wind lies one way instead of crossing like hatching.
 
+### Shop signs that can be read in the shade
+- Letters that light up at night are white or coloured acrylic by day, not dark grey, and modern ones with LEDs stay
+  faintly lit all day. One modern shop in four has coloured letters on a white box with lamps in it. Awnings are
+  brighter.
+
 ### Real shops behind the shop windows
 - All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
   another little box: clothes on rails behind the figures, aisles and coolers, tables of goods, a counter with a till.
 - Bakeries show bread and bookshops books, with a name over the door to match. Cafés have a counter with a coffee
   machine, cakes under glass and price boards.
+
+### Truer mirror images in office glass
+- The houses that office glass mirrors have window frames, floor lines, balconies, roofs of different heights and trees
+  before them, and the image breaks and bends from pane to pane. Seen straight on, the glass hides less of the room.
+
+### Softer hair up close
+- A receding hairline thins out over centimetres, with skin between the last hairs, and no longer ends in hard-edged patches.
+- Full beards are dense to the skin, without bald spots, and stay in front of the earlobe.
+- Long hair leads over a collar or a shoulder in one bend and tapers to fine ends, where single ribbons used to kink.
+
+### Stills without a weave
+- Screenshots no longer show a fine checkered weave on shaded walls, awnings and balcony undersides. Contact shade kept
+  the dots of its first frame for dozens of frames; its first frames now count alike.
+
+### Moustaches, hairlines and short hair
+- Moustaches are full, with their own share of hairs over an even shade, in beards and goatees too.
+- Hairlines have soft edges, sideburns, a close line behind the ear and a tapered nape, without single dark locks on bare
+  temples. Brows are closer and more even.
+- Short hair away from the sun is one head of hair: the contact shade no longer draws a dark rim round every lock.
+
+### People who stand in their own ways, and clothes with something on them
+- Everybody stands differently: weight on one leg, turned a little, a hand or both in the pockets of a coat or trousers, on
+  the hip, clasped in front or behind the back. Who does what is drawn from their seed, age and clothes.
+- New patterns: `print` (words, numbers and pictures on a chest), `chest_band`, `contrast_sleeves`, `colour_block`,
+  `side_stripes`, `tipped`, `marl`, `camo` and `quilted` jackets. T-shirts, hoodies, jackets, sweaters, polos, joggers and
+  shorts of the last decades come in them by themselves.
+- Seams, stitching and hems show from a few metres away.
+- The last of the fine checkered weave is gone from shaded car doors and the undersides of arcades.
 
 ## 0.1.0
 

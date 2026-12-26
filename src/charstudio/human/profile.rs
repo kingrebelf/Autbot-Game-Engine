@@ -25,7 +25,7 @@ pub const GARMENTS: &[&str] = &[
 ];
 /// Whose faces a person takes after (shares that sum to one).
 pub const ANCESTRY: &[&str] = &["caucasian", "african", "asian"];
-pub const PATTERNS: &[&str] = &["plain", "stripes", "check", "denim", "knit", "pinstripe", "breton", "tartan", "herringbone", "dots", "floral", "windowpane", "fairisle"];
+pub const PATTERNS: &[&str] = &["plain", "stripes", "check", "denim", "knit", "pinstripe", "breton", "tartan", "herringbone", "dots", "floral", "windowpane", "fairisle", "print", "chest_band", "contrast_sleeves", "colour_block", "side_stripes", "tipped", "marl", "camo", "quilted"];
 /// What a garment is made of (fabric.rs `STUFFS`; each garment has its usual one).
 pub const FABRICS: &[&str] = &["cotton", "twill", "denim", "jersey", "knit", "wool", "leather", "satin", "corduroy", "linen", "suede"];
 pub const DETAILS: &[&str] = &["crowd", "standard", "hero"];
@@ -757,10 +757,12 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
                 let mut g = default_garment(&kind, year, &mut rng);
                 if let Some(v) = gm.get("color") {
                     g.color = color(v, &format!("{what}.color"))?;
-                    g.pattern_color = second_color(g.color);
                 }
                 if let Some(v) = gm.get("pattern") {
                     g.pattern = name_in(v, &format!("{what}.pattern"), PATTERNS)?;
+                }
+                if gm.contains_key("color") || gm.contains_key("pattern") {
+                    g.pattern_color = pattern_color(&g.pattern, g.color, 0.0);
                 }
                 if let Some(v) = gm.get("pattern_color") {
                     g.pattern_color = color(v, &format!("{what}.pattern_color"))?;
@@ -821,8 +823,31 @@ fn second_color(c: [f32; 3]) -> [f32; 3] {
     if l > 0.30 { [c[0] * 0.20 + 0.01, c[1] * 0.20 + 0.02, c[2] * 0.22 + 0.05] } else { [c[0] * 0.45 + 0.30, c[1] * 0.45 + 0.29, c[2] * 0.45 + 0.26] }
 }
 
+/// Patterns whose second colour is meant to be seen from across the street.
+const BOLD: &[&str] = &["print", "chest_band", "contrast_sleeves", "colour_block", "side_stripes", "tipped"];
+
+/// The second colour of a pattern on cloth of colour `c`; `roll` (0..1) draws among those that stand out from it.
+pub fn pattern_color(pattern: &str, c: [f32; 3], roll: f32) -> [f32; 3] {
+    let l = c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1;
+    if pattern == "camo" {
+        return c.map(|x| if l > 0.12 { x * 0.28 } else { x * 0.6 + 0.16 });
+    }
+    if pattern == "marl" {
+        return c.map(|x| if l > 0.12 { x * 0.45 } else { x * 0.7 + 0.12 });
+    }
+    if !BOLD.contains(&pattern) {
+        return second_color(c);
+    }
+    // (whole parts of a garment go with its colour; lines and prints may be brighter)
+    let large = matches!(pattern, "chest_band" | "contrast_sleeves" | "colour_block");
+    let among: &[&str] = if large && l > 0.18 { &["navy", "charcoal", "navy", "black", "forest", "burgundy", "slate"] } else if large { &["grey", "slate", "off_white", "grey", "oatmeal", "charcoal"] } else if l > 0.18 { &["black", "navy", "navy", "madder", "teal", "forest", "burgundy", "charcoal", "woad"] } else { &["white", "off_white", "white", "oatmeal", "grey", "mustard", "sky", "dusty_pink", "sage"] };
+    named(among[(roll.clamp(0.0, 0.999) * among.len() as f32) as usize])
+}
+
 /// A garment in one of its usual colours, drawn from the seed (dyes of its time).
 pub fn default_garment(kind: &str, year: f32, rng: &mut Rng) -> Garment {
+    // (how far into its share the draw fell chooses the second colour: no further number is drawn)
+    let mut roll = 0.0;
     let mut plain = |names: &[&str], patterns: &[(&'static str, f32)]| {
         let c = named(rng.pick(names));
         let mut x = rng.f();
@@ -830,27 +855,30 @@ pub fn default_garment(kind: &str, year: f32, rng: &mut Rng) -> Garment {
         for (n, share) in patterns {
             if x < *share {
                 p = n;
+                roll = x / share;
                 break;
             }
             x -= share;
         }
         (c, p)
     };
+    // printed, blocked and striped sportswear, and quilted jackets, are of their time
+    let since = |y: f32, share: f32| if year >= y && year < 2036.0 { share } else { 0.0 };
     let (color, pattern) = match kind {
         "jeans" => plain(&["denim", "denim", "denim", "navy", "charcoal", "black"], &[]),
         "trousers" => plain(&["charcoal", "khaki", "navy", "black", "slate", "brown", "grey"], &[("windowpane", if year < 1970.0 { 0.15 } else { 0.05 })]),
         "chinos" => plain(&["khaki", "khaki", "navy", "olive_drab", "oatmeal", "slate", "russet"], &[]),
-        "joggers" => plain(&["grey", "charcoal", "black", "navy"], &[]),
-        "shorts" => plain(&["khaki", "navy", "olive_drab", "slate", "oatmeal"], &[]),
-        "tshirt" => plain(&["white", "white", "off_white", "black", "black", "black", "grey", "grey", "navy", "navy", "charcoal", "slate", "oatmeal", "olive_drab", "burgundy", "sage"], &[("breton", 0.13)]),
-        "polo" => plain(&["navy", "navy", "white", "black", "burgundy", "forest", "slate", "sky", "grey"], &[("breton", 0.1)]),
+        "joggers" => plain(&["grey", "charcoal", "black", "navy"], &[("side_stripes", since(1960.0, 0.35)), ("marl", 0.25)]),
+        "shorts" => plain(&["khaki", "navy", "olive_drab", "slate", "oatmeal"], &[("side_stripes", since(1960.0, 0.12)), ("camo", since(1980.0, 0.05))]),
+        "tshirt" => plain(&["white", "white", "off_white", "black", "black", "black", "grey", "grey", "navy", "navy", "charcoal", "slate", "oatmeal", "olive_drab", "burgundy", "sage"], &[("breton", 0.13), ("print", since(1965.0, 0.30)), ("chest_band", since(1960.0, 0.07)), ("contrast_sleeves", since(1960.0, 0.06)), ("marl", since(1960.0, 0.12))]),
+        "polo" => plain(&["navy", "navy", "white", "black", "burgundy", "forest", "slate", "sky", "grey"], &[("breton", 0.1), ("tipped", 0.22), ("chest_band", since(1960.0, 0.12)), ("colour_block", since(1975.0, 0.08))]),
         "shirt" => plain(&["white", "white", "white", "sky", "sky", "off_white", "slate", "navy", "black", "grey", "sage"], &[("check", 0.18), ("stripes", 0.18), ("tartan", if year > 1950.0 { 0.10 } else { 0.0 })]),
         "blouse" => plain(&["white", "off_white", "off_white", "cream", "black", "navy", "slate", "dusty_pink", "sage", "burgundy"], &[("floral", 0.25), ("dots", 0.15)]),
-        "sweater" | "turtleneck" => plain(&["grey", "grey", "navy", "navy", "charcoal", "black", "oatmeal", "oatmeal", "cream", "slate", "burgundy", "forest", "olive_drab"], &[("breton", 0.08), ("fairisle", if kind == "sweater" { 0.10 } else { 0.0 })]),
-        "hoodie" => plain(&["grey", "grey", "charcoal", "black", "black", "navy", "navy", "oatmeal", "burgundy", "olive_drab"], &[]),
-        "cardigan" => plain(&["oatmeal", "grey", "navy", "burgundy", "sage", "charcoal", "dusty_pink"], &[]),
+        "sweater" | "turtleneck" => plain(&["grey", "grey", "navy", "navy", "charcoal", "black", "oatmeal", "oatmeal", "cream", "slate", "burgundy", "forest", "olive_drab"], &[("breton", 0.08), ("fairisle", if kind == "sweater" { 0.10 } else { 0.0 }), ("marl", 0.22), ("tipped", if kind == "sweater" { 0.07 } else { 0.0 }), ("chest_band", if kind == "sweater" { since(1960.0, 0.08) } else { 0.0 }), ("colour_block", if kind == "sweater" { since(1975.0, 0.08) } else { 0.0 })]),
+        "hoodie" => plain(&["grey", "grey", "charcoal", "black", "black", "navy", "navy", "oatmeal", "burgundy", "olive_drab"], &[("print", since(1965.0, 0.28)), ("marl", 0.22), ("contrast_sleeves", since(1970.0, 0.07)), ("colour_block", since(1975.0, 0.09)), ("side_stripes", since(1970.0, 0.05))]),
+        "cardigan" => plain(&["oatmeal", "grey", "navy", "burgundy", "sage", "charcoal", "dusty_pink"], &[("marl", 0.25), ("tipped", 0.12)]),
         "waistcoat" => plain(&["charcoal", "navy", "brown", "slate"], &[("windowpane", 0.1)]),
-        "jacket" => plain(&["black", "black", "black", "navy", "navy", "charcoal", "grey", "olive_drab", "khaki", "brown", "slate"], &[]),
+        "jacket" => plain(&["black", "black", "black", "navy", "navy", "charcoal", "grey", "olive_drab", "khaki", "brown", "slate"], &[("quilted", since(1975.0, 0.26)), ("colour_block", since(1975.0, 0.13)), ("side_stripes", since(1965.0, 0.09)), ("contrast_sleeves", since(1950.0, 0.06)), ("camo", since(1985.0, 0.02))]),
         "tech_jacket" => plain(&["slate", "charcoal", "off_white", "grey"], &[]),
         "dress" => plain(&["black", "black", "navy", "navy", "cream", "slate", "burgundy", "forest", "dusty_pink", "rust"], &[("floral", 0.3), ("dots", 0.12), ("stripes", 0.08)]),
         "gown" => plain(&["burgundy", "slate", "forest", "woad", "russet", "mauve"], &[]),
@@ -883,7 +911,7 @@ pub fn default_garment(kind: &str, year: f32, rng: &mut Rng) -> Garment {
         "apron" => plain(&["off_white", "undyed"], &[]),
         _ => ([0.5; 3], "plain"),
     };
-    Garment { kind: kind.into(), color, pattern: pattern.into(), pattern_color: second_color(color), fabric: String::new() }
+    Garment { kind: kind.into(), color, pattern: pattern.into(), pattern_color: pattern_color(pattern, color, roll), fabric: String::new() }
 }
 
 /// Deep-merge `over` into `base` (objects merge key by key; anything else replaces).

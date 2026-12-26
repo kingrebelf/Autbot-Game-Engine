@@ -686,8 +686,10 @@ fn fs_gi(i: VOut) -> GiOut {
         let my = length(p + G.cam_delta.xyz);
         if (abs(pdist - my) < 0.04 * my + 0.08) {
             let prev = textureLoad(t_b, ppx, 0);
-            ao = mix(prev.a, ao, 0.1);
-            gi = mix(prev.rgb, gi, 0.1);
+            // (a history that has just begun: evenly, or its first frame's dots would stay for dozens of frames)
+            let w = max(0.1, G.light.w - 1.0);
+            ao = mix(prev.a, ao, w);
+            gi = mix(prev.rgb, gi, w);
         }
     }
     o.gi = vec4f(finite3(gi), clamp(ao, 0.0, 1.0));
@@ -954,7 +956,10 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     let fd = depth_at(vec2i(i.uv * vec2f(textureDimensions(t_depth))));
     var far = 1.0;
     if (fd > 0.0) { far = smoothstep(40.0, 400.0, length(rel_at(i.uv, fd))); }
-    let lift = dk * mix(0.3, 1.0, far);
+    // (in a lit town the glow over it and the glare of its lamps reach into the shade as well: a tree or a car away from
+    // the lamps is a dim shape, not a hole in the picture)
+    let town = sqrt(clamp(G.swell2.z, 0.0, 1.0));
+    let lift = dk * mix(mix(0.3, 0.8, town), 1.0, far);
     if (ct > 1.0) {
         // more contrast as a smooth S-curve: shadows deepen and highlights roll off without
         // clipping either end (a straight line through mid grey crushes both)

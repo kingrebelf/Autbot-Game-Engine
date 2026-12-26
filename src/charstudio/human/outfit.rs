@@ -1,6 +1,6 @@
 //! What people wear when their profile does not say: drawn from the seed for their year, region, sex and age.
 
-use super::profile::{default_garment, named, Garment, Rng};
+use super::profile::{default_garment, named, pattern_color, Garment, Rng};
 
 /// Regions whose dress differs before western clothes went round the world.
 pub const REGIONS: &[&str] = &["europe", "east_asia", "middle_east", "africa", "americas"];
@@ -39,12 +39,18 @@ impl Draw<'_> {
         let mut g = default_garment(kind, self.year, self.rng);
         if !colors.is_empty() {
             g.color = named(self.rng.pick(colors));
+            g.pattern_color = pattern_color(&g.pattern, g.color, 0.0);
         }
         self.out.push(g);
         self.out.last_mut().expect("just pushed")
     }
     fn of(&mut self, kind: &str, colors: &[&str], fabric: &str) {
-        self.put(kind, colors).fabric = fabric.into();
+        let g = self.put(kind, colors);
+        g.fabric = fabric.into();
+        // (hide and cloth chosen for itself are neither printed nor quilted)
+        if fabric != "satin" {
+            g.pattern = "plain".into();
+        }
     }
 }
 

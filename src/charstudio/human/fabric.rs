@@ -15,6 +15,8 @@ pub const STUFFS: &[(&str, u32)] = &[
 /// Patterns, by theirs ("denim" and "knit" of older profiles are stuffs, not patterns).
 pub const WEAVES: &[(&str, u32)] = &[
     ("plain", 0), ("stripes", 1), ("check", 2), ("pinstripe", 3), ("breton", 4), ("tartan", 5), ("herringbone", 6), ("dots", 7), ("floral", 8), ("windowpane", 9), ("fairisle", 10),
+    // (11 to 16 have their place on the garment: a chest, a sleeve)
+    ("print", 11), ("chest_band", 12), ("contrast_sleeves", 13), ("colour_block", 14), ("side_stripes", 15), ("tipped", 16), ("marl", 17), ("camo", 18), ("quilted", 19),
 ];
 
 /// What a piece is made of.
@@ -22,6 +24,8 @@ pub const WEAVES: &[(&str, u32)] = &[
 pub struct Stuff {
     pub kind: u32,
     pub pattern: u32,
+    /// which of a pattern's designs (entity.wgsl `chest_print`: what is printed, and which word or number)
+    pub design: u32,
     pub second: [f32; 3],
     /// metres one picture (uv 0..1) spans
     pub span: [f32; 2],
@@ -30,7 +34,7 @@ pub struct Stuff {
 impl Stuff {
     pub fn new(kind: &str, pattern: &str, second: [f32; 3], span: [f32; 2]) -> Stuff {
         let f = |l: &[(&str, u32)], n: &str, d| l.iter().find(|x| x.0 == n).map_or(d, |x| x.1);
-        Stuff { kind: f(STUFFS, kind, 1), pattern: f(WEAVES, pattern, 0), second, span }
+        Stuff { kind: f(STUFFS, kind, 1), pattern: f(WEAVES, pattern, 0), design: 0, second, span }
     }
     pub fn name(&self) -> &'static str {
         STUFFS.iter().find(|x| x.1 == self.kind).map_or("cotton", |x| x.0)
@@ -38,7 +42,7 @@ impl Stuff {
     /// As the renderer takes it (entity.wgsl `cloth_close`): four numbers, the second colour as square roots in 24 bits.
     pub fn packed(&self) -> [f32; 4] {
         let c = self.second.map(|x| (x.clamp(0.0, 1.0).sqrt() * 255.0).round() as u32);
-        [(self.kind + 16 * self.pattern) as f32, self.span[0], self.span[1], ((c[0] << 16) + (c[1] << 8) + c[2]) as f32]
+        [(self.kind + 16 * self.pattern + 1024 * (self.design & 63)) as f32, self.span[0], self.span[1], ((c[0] << 16) + (c[1] << 8) + c[2]) as f32]
     }
     /// How rough it is, and how much light its fuzz catches at the rim (a share of its colour, and its roughness).
     pub fn surface(&self) -> (f32, f32, f32) {
@@ -143,7 +147,7 @@ impl Canvas {
     /// A seam: two edges sewn together, one side pressed over the other, puckered along the thread.
     fn seam(&mut self, p: &[[f32; 2]]) {
         self.line(p, 0.22, |c, t, g, h| {
-            *g *= 1.0 - 0.42 * (-(c / 0.008).powi(2)).exp() - 0.07 * (-(c / 0.05).powi(2)).exp();
+            *g *= 1.0 - 0.42 * (-(c / 0.008).powi(2)).exp() - 0.17 * (-(c / 0.06).powi(2)).exp();
             *h += 0.5 * sm(-0.012, 0.012, c) * (1.0 - sm(0.05, 0.10, c)) - 0.35 * (-(c / 0.010).powi(2)).exp();
             // (the thread draws the cloth together)
             *h += 0.16 * noise(t * 9.0, 3.0, 71) * (-(c / 0.10).powi(2)).exp();
@@ -155,7 +159,8 @@ impl Canvas {
             let s = (t / 0.032).fract();
             let on = sm(0.12, 0.22, s) * (1.0 - sm(0.80, 0.92, s));
             let k = (-(c / 0.0055).powi(2)).exp();
-            *g *= 1.0 - 0.20 * (-(c / 0.016).powi(2)).exp();
+            // (the dent it lies in, and the shade of the ridge it draws up: seen when the thread itself is not)
+            *g *= 1.0 - 0.20 * (-(c / 0.016).powi(2)).exp() - 0.07 * (-(c / 0.05).powi(2)).exp();
             *g = *g * (1.0 - k * on * 0.9) + tone * k * on * 0.9;
             *h += 0.32 * k * on - 0.28 * (-(c / 0.016).powi(2)).exp();
         });
@@ -168,7 +173,7 @@ impl Canvas {
                 *h += 0.55 * (1.0 - sm(width - 0.02, width + 0.01, c));
             }
             *h += 0.20 * noise(t * 6.0 + c * 5.0, 9.0, 72) * sm(0.0, width, c.max(0.0)) * (1.0 - sm(width, width + 0.05, c));
-            *g *= 1.0 - 0.10 * (-((c - width) / 0.02).powi(2)).exp();
+            *g *= 1.0 - 0.18 * (-((c - width) / 0.035).powi(2)).exp();
         });
     }
     /// Ribbing (welts, cuffs) in a box.
