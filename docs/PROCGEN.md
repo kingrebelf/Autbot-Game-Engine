@@ -217,6 +217,13 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   Lower ranges have them as well (whole from 450 m of mountains), with sharp edges along the finer octaves.
   ![Horns and canyon walls](images/peaks_and_canyon_walls.jpg)
   ![The start world's mountain before and after horns on lower ranges](images/summits_before_after.jpg)
+- **Ranges of simulated planets** (`range_shape` in `src/procgen.rs`, only on bodies with a planet map): the map lifts
+  a mountain as one broad, smooth cone. From 120 m above the sea, and fully from 450 m, `range_shape` takes the place of
+  the broken crests there. It lowers the smooth dome a little and lays `ribs` (`src/gully.rs`) on it: ridges and valleys
+  1024 to 128 m apart that run down the map's own slope (`GeoAt.g`), each size turned by the faces of the size above it,
+  so side ridges branch off the large ones and the summit is where they meet. Land below 120 m keeps its height to the
+  centimetre. The turn is a fixed share of the slope: were it the slope of the larger ribs itself, the small ones would
+  spin round within a few metres on gentle land and tear the ground (test `ribs_do_not_tear`).
 - **Noise for the look alone** comes from a volume (`groundtex::noise_volume`, `tnoise3` in terrain.wgsl). What Rust or another
   shader works out as well (heights, the mosaic grass and plants follow) must keep using `vnoise3` and `fbm3`.
 - **Far slopes** (look only, terrain.wgsl): beyond 260 m open slopes carry boulders and shrubs with shadows

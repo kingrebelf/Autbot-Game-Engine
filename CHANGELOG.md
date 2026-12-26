@@ -29,6 +29,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The bank round a raised square, car park or yard is turf. It was a strip of bare brown earth.
 - The joints and slabs of pavements and squares show further off, also seen flat across the ground.
 
+### Mountain ranges with ridges and valleys
+- Mountains of simulated planets, such as the default start world, are ranges with spurs, side valleys and pointed summits
+  instead of one smooth cone with a horn on top. Land below 120 m above the sea, with all towns and roads, is unchanged.
+- Snow lies on the high ground, in gullies and on ledges, and thins out in patches downhill.
+- Rock faces seen from far away show large bands and patches, and distant shrubs come in more sizes.
+
 ### Light in streets
 - By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
 - Where most of the view lies in shade, such as an avenue between towers, sunlit concrete and the haze at the far end of
