@@ -314,7 +314,8 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     // inverse square, eased to zero at the range so lights have an edge you cannot see
     let x = dist / range;
     let window = clamp(1.0 - x * x * x * x, 0.0, 1.0);
-    var att = window * window / (dist2 + 0.25);
+    // (a hearth is a wide thing: close to it the light grows no further)
+    var att = window * window / (dist2 + select(0.25, 0.6, li.shadow.y > 0.3));
     if (li.dir_inner.w > 1.5) {
         att *= headlamp(-L, li.dir_inner);
     } else if (li.color.w > -1.5) {
@@ -477,18 +478,53 @@ fn room_burn(n_win: u32, round: f32) -> f32 {
     return select(1.0, mix(0.55, 1.0, G.style.y), n_win > 0u && round > 0.1);
 }
 
-// One lamp's share of the light: `a` its x, z and half sizes, and in one number its height and share.
-fn room_lamp(a: vec4f, l: vec3f, ln: vec3f, round: f32) -> f32 {
+// Spots on a rail (a room with `round` below 0), each turned to one of its sides: the arcs of light they draw on the
+// walls. `d`: from the point to the rail's middle, `s` its half sizes. The heads are those of fittings.rs `track_spots`.
+fn room_spots(d: vec3f, s: vec2f, ln: vec3f) -> f32 {
+    let along_x = s.x > s.y;
+    // (along the rail, down, and out to the side it looks to: the point from the rail)
+    let q = select(vec3f(d.z, d.y, -d.x), vec3f(-d.x, d.y, -d.z), along_x);
+    let side = select(-1.0, 1.0, q.z > 0.0);
+    let w = max(s.x, s.y);
+    var sum = 0.0;
+    for (var k = 0u; k < 2u; k++) {
+        let head = select(vec2f(-0.28, 0.8), vec2f(-0.8, 0.28), side > 0.0)[k] * w;
+        let e = vec3f(q.x - head, q.y, q.z * side);
+        let r2 = max(dot(e, e), 0.02);
+        let ir = inverseSqrt(r2);
+        // (52 degrees out from straight down, a beam some 15 degrees wide to each side with a soft edge)
+        let c = dot(e, vec3f(0.0, 0.616, 0.788)) * ir;
+        sum += exp((c - 1.0) * 34.0) / (r2 + 0.10);
+    }
+    return sum * max(dot(ln, d) * inverseSqrt(max(dot(d, d), 1e-4)), 0.0);
+}
+
+// One lamp's share of the light: `a` its x, z and half sizes, and in one number its height and share. `top`: the
+// ceiling's height.
+fn room_lamp(a: vec4f, l: vec3f, ln: vec3f, around: f32, top: f32) -> f32 {
+    let round = max(around, 0.0);
     let s = room_pack(a.z);
     // (from the part of a large lamp that is nearer the point than its middle)
     let e = a.xy + clamp(l.xz - a.xy, -s, s) * 0.5 - l.xz;
-    let d = vec3f(e.x, floor(a.w) / 64.0 - l.y, e.y);
+    let y = floor(a.w) / 64.0;
+    let d = vec3f(e.x, y - l.y, e.y);
     let r2 = max(dot(d, d), 1e-4);
     let ir = inverseSqrt(r2);
     let down = max(d.y * ir, 0.0);
+    let facing = fract(a.w) * max(dot(ln, d) * ir, 0.0);
+    if (s.x > 0.0 && s.x < 0.04) {
+        // a bulb in a shade that stands on a table or the floor: little comes through the cloth, most out of the wide
+        // opening below and the narrow one above, which draw an arc each on a wall close by
+        let out = 0.20 + 1.25 * smoothstep(0.40, 0.62, down) + 1.05 * smoothstep(0.60, 0.80, -d.y * ir);
+        return facing * out / (PI * r2 + 0.16);
+    }
+    if (around < 0.0 && min(s.x, s.y) < 0.25) {
+        let spots = room_spots(vec3f(a.x - l.x, d.y, a.y - l.z), s, ln);
+        return facing * 0.35 * down / (PI * r2 + 0.2) + fract(a.w) * 1.25 * spots;
+    }
     // a small lamp let into the ceiling throws a cone: pools on the floor, arcs of light on a wall close by
-    let cone = select(down, down * (0.25 + 1.45 * smoothstep(0.52, 0.86, down)), s.x < 0.15);
-    return fract(a.w) * max(dot(ln, d) * ir, 0.0) * mix(cone, 0.25 + 0.25 * down, round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round));
+    let cone = select(down, down * (0.25 + 1.45 * smoothstep(0.52, 0.86, down)), s.x < 0.15 && y > top - 0.1);
+    return facing * mix(cone, 0.25 + 0.25 * down, round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round));
 }
 
 // One window: x the share of the hemisphere it fills, y how high it shows (sky or ground), z the light it lets in for
@@ -538,7 +574,7 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     var lamps = 0.0;
     for (var k = 0u; k < n_lamp; k += 4u) {
         let s = LL.l[at + k / 4u];
-        lamps += room_lamp(s.pos_range, l, ln, round) + room_lamp(s.color, l, ln, round) + room_lamp(s.dir_inner, l, ln, round) + room_lamp(s.shadow, l, ln, round);
+        lamps += room_lamp(s.pos_range, l, ln, round, h.y) + room_lamp(s.color, l, ln, round, h.y) + room_lamp(s.dir_inner, l, ln, round, h.y) + room_lamp(s.shadow, l, ln, round, h.y);
     }
     at += (n_lamp + 3u) / 4u;
     var direct = vec3f(0.0);
@@ -775,20 +811,36 @@ fn local_shadow_map(li: LocalLight, rel: vec3f, n_in: vec3f, frag: vec2f) -> f32
     let ang = ign(frag) * 6.2831853;
     let rad = (1.2 + li.shadow.y * 8.0) / LS_RES;
     if (li.shadow.y > 0.3) {
-        // a fire is as wide as what it stands behind: its shadows have no edge to speak of. Taps over a wide disc, each
-        // against the depth the lit surface itself has there, or a floor would shade itself.
+        // a fire is wide: what stands close to the lit surface shades it with an edge, what stands by the fire hardly at
+        // all. First the mean depth of what is in the way, then taps over as much of the map as the fire covers past it.
+        // Each tap goes against the depth the lit surface itself has there, or a floor would shade itself.
         let flat_ = dot(p, n);
+        var wide = 0.11;
+        var hit = 0.0;
+        var near = 0.0;
         var soft = 0.0;
-        for (var k = 0; k < 8; k++) {
+        for (var k = 0; k < 16; k++) {
+            if (k == 8) {
+                if (hit < 0.5) { return 1.0; }
+                wide = clamp(li.shadow.y * (hit / near - 1.0 / zv) / tanh, 0.004, 0.2);
+            }
             let a2 = ang + f32(k) * 2.3999632;
-            let r2 = sqrt((f32(k) + 0.5 + 0.5 * fract(ang * 7.31)) / 8.5) * li.shadow.y * 0.55;
+            let r2 = sqrt((f32(k % 8) + 0.5 + 0.5 * fract(ang * 7.31)) / 8.5) * wide;
             let q = clamp(uv0 + vec2f(cos(a2), sin(a2)) * r2, vec2f(-0.999), vec2f(0.999));
             let ray = dot(ax[0] + (ax[1] * q.x + ax[2] * q.y) * tanh, n);
             var z = zv;
             if (abs(ray) > 1e-3) { z = clamp(flat_ / ray, zv * 0.4, zv * 1.6); }
             z = max(z * 0.985 - 0.02, LS_NEAR);
             let uv = vec2f(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
-            soft += textureSampleCompareLevel(local_shadow_tex, shadow_sampler, uv, i32(layer), a * (z - LS_NEAR) / z);
+            if (k < 8) {
+                let there = a * LS_NEAR / max(a - textureLoad(local_shadow_tex, vec2i(uv * LS_RES), i32(layer), 0), 1e-4);
+                if (there < z) {
+                    hit += 1.0;
+                    near += there;
+                }
+            } else {
+                soft += textureSampleCompareLevel(local_shadow_tex, shadow_sampler, uv, i32(layer), a * (z - LS_NEAR) / z);
+            }
         }
         return soft * 0.125;
     }

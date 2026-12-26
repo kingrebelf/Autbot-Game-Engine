@@ -105,6 +105,7 @@ impl F {
         let top = if shop { plain([0.6, 0.6, 0.59], 0.35) } else if self.e >= 5 { dressed_stone([0.66, 0.65, 0.63]) } else { wood([0.42, 0.29, 0.19]) };
         let body = if shop { white } else { wd };
         // customers stand on the +z side, staff behind
+        floor_shade(&mut self.k, v3(0.0, 0.0, d - 0.08), w * 1.08, 0.32, 0.5);
         self.k.bx([-w + 0.02, 0.0, -d + 0.1], [w - 0.02, 0.09, d - 0.11], &plain([0.13, 0.13, 0.135], 0.6));
         self.k.bx([-w, 0.09, -d + 0.06], [w, h - 0.034, d - 0.08], &body);
         self.k.eased(v3(0.0, h - 0.017, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w + 0.012, 0.017, d), 0.005, &top);
@@ -156,6 +157,7 @@ impl F {
                 for i in 0..k {
                     let (j, q) = (self.r.range([-0.05, 0.05]), self.r.range([0.0, 0.5]));
                     let c = v3(-w + self.w * (i as f32 + 0.5) / k as f32 + j, 0.0, d + 0.35);
+                    floor_shade(&mut self.k, c, 0.34, 0.34, 0.45);
                     self.k.turned(c, &[(0.0, 0.69), (0.155, 0.69), (0.165, 0.7), (0.175, 0.725), (0.17, 0.75), (0.13, 0.768), (0.0, 0.774)], 20, [1.0; 2], &cloth);
                     self.k.turned(c, &[(0.166, 0.694), (0.172, 0.7), (0.166, 0.706)], 20, [1.0; 2], &metal);
                     let at = |t: f32, y: f32| c + v3(t.cos(), 0.0, t.sin()) * (0.115 + 0.075 * (1.0 - y / 0.7)) + Vec3::Y * y;
@@ -164,6 +166,7 @@ impl F {
                     for a in 0..4 {
                         let t = a as f32 * FRAC_PI_2 + q;
                         self.k.tube(&[at(t, 0.0), at(t, 0.7)], 0.013, 8, &dark);
+                        floor_shade(&mut self.k, at(t, 0.0), 0.055, 0.055, 0.75);
                     }
                 }
             }

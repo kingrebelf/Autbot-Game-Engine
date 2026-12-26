@@ -54,7 +54,7 @@ struct Grain { ring: f32, fibre: f32, pore: f32, knot: f32 };
 // The face of a board sawn out of a trunk: `p` along and across it from its middle, `seed` which board. The rings
 // are cylinders round a pith a little behind the face, tapering along it, so a board cut near the pith shows arches
 // (cathedrals) and one far from it straight lines.
-fn wood_face(p: vec2f, seed: f32, wide: f32, px: vec2f) -> Grain {
+fn wood_face(p: vec2f, seed: f32, wide: f32, px: vec2f, old: bool) -> Grain {
     let c = vec2f(seed, 3.0);
     let r1 = rh(c, 301u);
     let r2 = rh(c, 302u);
@@ -62,12 +62,12 @@ fn wood_face(p: vec2f, seed: f32, wide: f32, px: vec2f) -> Grain {
     var g: Grain;
     var d = 0.012 + 0.09 * r1 * r1 + p.x * (0.006 + 0.016 * r3) * select(-1.0, 1.0, r2 > 0.5) + 0.016 * vn(vec2f(p.x * 0.9 + seed * 7.3, 0.5), 304u);
     let y = p.y - (r2 - 0.5) * wide * 1.3;
-    // a knot here and there: the grain flows round it
+    // a knot here and there, many in the cheap pine and elm of old rooms: the grain flows round it
     let kc = floor(p.x / 0.8);
     let kh = rh(vec2f(kc, seed), 305u);
-    if (kh > 0.95) {
+    if (kh > select(0.95, 0.35, old)) {
         let at = vec2f((kc + 0.3 + 0.4 * rh(vec2f(kc, seed), 306u)) * 0.8, (rh(vec2f(kc, seed), 307u) - 0.5) * wide * 0.7);
-        let size = 0.004 + 0.009 * fract(kh * 57.0);
+        let size = (0.004 + 0.009 * fract(kh * 57.0)) * select(1.0, 1.8, old);
         let q = (p - at) * vec2f(0.55, 1.0);
         let l = length(q) / size;
         d += 0.022 * exp(-l * l * 0.16);
@@ -95,10 +95,10 @@ fn wood_tone(base: vec3f, g: Grain, k: f32) -> vec3f {
 }
 
 // furniture and joinery: grain along u, a new board every 4 m of v (interior.rs `grain_along`)
-fn room_wood(uv: vec2f, base: vec3f, px: vec2f, raw: bool, used: bool) -> Mt {
+fn room_wood(uv: vec2f, base: vec3f, px: vec2f, raw: bool, used: bool, old: bool) -> Mt {
     let k = floor(uv.y / 4.0 + 0.5);
     let p = vec2f(uv.x, uv.y - k * 4.0);
-    let g = wood_face(p, k + 11.0, 0.5, px);
+    let g = wood_face(p, k + 11.0, select(0.5, 0.24, old), px, old || raw);
     let sm = smudge(uv, 315u, px);
     if (used) {
         // where people eat and drink: rings cups have left, cuts and scratches, wax and grease rubbed in
@@ -118,6 +118,25 @@ fn room_wood(uv: vec2f, base: vec3f, px: vec2f, raw: bool, used: bool) -> Mt {
         b *= mix(1.0, select(0.45, 1.55, rh(id, 359u) > 0.6), ring) * (1.0 - 0.20 * grease);
         b = mix(b, base * 1.5 + 0.02, 0.35 * cut);
         return mt(b, g.ring * 0.00003 - g.pore * 0.00006 - 0.00015 * cut, 0.50 + 0.12 * sm + 0.16 * cut - 0.14 * grease + 0.05 * g.fibre);
+    }
+    if (old) {
+        // a hundred years of hands, boots and smoke: polished dark in places and rubbed pale in others, knocks, and
+        // cracks that run with the grain
+        let hands = smoothstep(-0.15, 0.6, vn(uv * vec2f(1.7, 3.1) + 5.3, 360u));
+        let pale = smoothstep(0.15, 0.7, vn(uv * vec2f(2.3, 7.0) + 1.7, 361u));
+// (a crack here and there, open in the middle and closing towards its ends)
+        let cs = vec2f(0.9, 0.11);
+        let ci = floor(uv / cs);
+        let cx = (uv.x / cs.x - ci.x - 0.5) * (2.0 + 2.0 * rh(ci, 369u));
+        let cy = uv.y - (ci.y + 0.3 + 0.4 * rh(ci, 362u)) * cs.y - 0.003 * vn(vec2f(uv.x * 5.0, ci.y * 3.7), 363u);
+        let cw = 0.0016 * (1.0 - cx * cx);
+        let crack = select(0.0, (1.0 - smoothstep(cw, cw + 0.0005 + px.y, abs(cy))) * min(1.0, 1.5 * cw / max(px.y, 1e-5)), cw > 0.0 && rh(ci, 370u) > 0.72);
+        let id = floor(uv / 0.19);
+        let e = uv - (id + 0.2 + 0.6 * vec2f(rh(id, 364u), rh(id, 365u))) * 0.19;
+        let knock = (1.0 - smoothstep(0.3, 1.0, length(e * vec2f(0.6, 1.0)) / (0.003 + 0.006 * rh(id, 366u)))) * step(0.6, rh(id, 367u));
+        var b = wood_tone(base * mix(0.90, 1.10, rh(vec2f(k, 9.0), 368u)), g, 0.8);
+        b *= (1.0 - 0.30 * hands) * (1.0 + 0.16 * pale) * (1.0 - 0.65 * crack) * (1.0 - 0.45 * knock);
+        return mt(b, g.ring * 0.00004 - g.pore * 0.0001 - 0.0004 * crack - 0.0006 * knock, select(0.52, 0.74, raw) + 0.13 * sm + 0.10 * g.pore - 0.14 * hands + 0.2 * crack);
     }
     return mt(wood_tone(base, g, 0.65), (g.ring * 0.00003 - g.pore * 0.00006) * select(1.0, 3.0, raw), select(0.40, 0.72, raw) + 0.13 * sm + 0.10 * g.pore + 0.04 * g.fibre);
 }
@@ -160,7 +179,7 @@ fn floor_boards(uv_in: vec2f, base: vec3f, px_in: vec2f, layer: u32, herring: bo
     let e = size * 0.5 - abs(p);
     let gap = select(0.0011, 0.0032, old);
     let j = min(rj(e.y, gap, px.y), rj(e.x, gap * 0.8, px.x));
-    let g = wood_face(p, seed, bw, px);
+    let g = wood_face(p, seed, bw, px, old);
     var b = wood_tone(base * mix(vec3f(0.86, 0.85, 0.83), vec3f(1.13, 1.13, 1.12), r1) * mix(vec3f(1.03, 1.0, 0.95), vec3f(0.97, 1.0, 1.05), r2), g, 1.0);
     // worn varnish: duller where feet go, with fine scratches every way
     let wear = smoothstep(-0.35, 0.7, vn(uv_in * 0.7, 326u) + 0.35 * rn(uv_in, vec2f(4.0), 327u, px_in));
@@ -803,7 +822,7 @@ fn room_material(m: ptr<function, Mt>, mid: u32, kind: u32, layer: u32, uv: vec2
             *m = room_stone(uv, base, px, f32(kind) * 0.1, (layer & 4u) != 0u, (layer & 8u) != 0u);
         }
         case 36u: {
-            if (kind == 0u || kind == 3u) { *m = room_wood(uv, base, px, (layer & 64u) != 0u, (layer & 128u) != 0u); } else { *m = floor_boards(uv, base, px, layer, kind == 2u); }
+            if (kind == 0u || kind == 3u) { *m = room_wood(uv, base, px, (layer & 64u) != 0u, (layer & 128u) != 0u, (layer & 32u) != 0u); } else { *m = floor_boards(uv, base, px, layer, kind == 2u); }
         }
         case 42u: {
             if ((layer & 1u) != 0u) { *m = painted_block(uv, base, px, false); } else { *m = room_concrete(uv, base, px, kind); }
