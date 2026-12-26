@@ -18,7 +18,7 @@ pub(super) enum Load {
 }
 
 /// Half the distance between the wheels' middles, and the wheels' size.
-const GAUGE: f64 = 0.75;
+pub(super) const GAUGE: f64 = 0.75;
 const R: f64 = 0.46;
 
 /// A pair of wheels on their axle: coned treads with a flange on the inner side.
@@ -66,7 +66,7 @@ fn plain_axle(s: &mut Shop, y: f64, z: f64) {
 }
 
 /// A cast bogie with two axles 1.8 m apart.
-fn bogie(s: &mut Shop, y: f64, z: f64) {
+pub(super) fn bogie(s: &mut Shop, y: f64, z: f64) {
     let m = frame();
     for q in [-0.9, 0.9] {
         wheelset(s, y + q);
@@ -92,7 +92,7 @@ fn bogie(s: &mut Shop, y: f64, z: f64) {
 }
 
 /// Buffers, coupling hook, hoses and lamp irons at one end (`o` -1 or 1).
-fn headstock(s: &mut Shop, y: f64, o: f64, z: f64, reach: f64, w: f64, paint: Mat) {
+pub(super) fn headstock(s: &mut Shop, y: f64, o: f64, z: f64, reach: f64, w: f64, paint: Mat) {
     let out = d(0.0, o, 0.0);
     s.bx(d(0.0, y - o * 0.05, z), d(w, 0.10, 0.30), 0.012, paint);
     for x in [-0.875, 0.875] {
@@ -101,7 +101,7 @@ fn headstock(s: &mut Shop, y: f64, o: f64, z: f64, reach: f64, w: f64, paint: Ma
         s.drum(c + out * 0.02, c + out * (reach - 0.12), &[(0.125, 0.0), (0.105, 0.25), (0.10, 1.0)], 14, frame());
         s.drum(c + out * (reach - 0.12), c + out * (reach - 0.03), &[(0.065, 0.0), (0.065, 1.0)], 10, bright([0.45, 0.44, 0.43], 0.3));
         s.turn(c + out * (reach - 0.035), out, 18, &[(0.06, 0.0), (0.20, 0.0)], iron(), (0.0, -1.0));
-        s.turn(c + out * (reach - 0.035), out, 18, &[(0.20, 0.0), (0.20, 0.016), (0.12, 0.030), (0.002, 0.035)], bright([0.25, 0.23, 0.21], 0.4), (0.4, 1.0));
+        s.turn(c + out * (reach - 0.035), out, 18, &[(0.20, 0.0), (0.20, 0.016), (0.12, 0.030), (0.002, 0.035)], plain([0.24, 0.22, 0.20], 0.38), (0.4, 1.0));
     }
     // the hook and its screw coupling, hanging
     let ir = iron();

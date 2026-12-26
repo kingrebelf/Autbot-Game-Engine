@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Railway engines
+- Goods wagons no longer stand about without an engine: in rail yards and beside quays a tank engine with coupled wheels,
+  rods, side tanks and a cab stands at their head, or, from the time of motorways on, a shunting diesel with railings,
+  louvred doors and a glazed cab. Four liveries each, every engine with its number. `engine` was a stack of boxes.
+
 ### Cars and people keep clear of each other
 - Cars back into tight spaces along the kerb, drive into free ones, and come out on full lock with a look at who is
   coming. Traffic waits behind them. Before, they turned about on the spot to leave, and others drove through them.
