@@ -4171,6 +4171,8 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             m.alb = base * 0.5;
             m.f0 = clamp(lum(base) * 0.9, 0.05, 0.6);
             m.rough = 0.32;
+            // (dished, between the tyre and the arch: it sees less of the sky than its face would)
+            m.ao = 0.72;
             o.coat = vec2f(0.6, 0.06);
             film = clamp(0.06 + grime * 0.5 + n1 * 0.08, 0.0, 0.7);
         }
@@ -4225,6 +4227,8 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             // up into dashes)
             m.alb = base * mix(mix(0.05, 0.28, smoothstep(0.001, 0.005, fw)), 0.72, smoothstep(0.006, 0.025, fw));
             m.rough = 0.7;
+            // (what a pixel holds beside it is paint, and mirrors: without that a line on a dark car was black)
+            o.coat = vec2f(smoothstep(0.002, 0.012, fw) * 0.8, 0.06);
             film *= 0.5;
         }
         case 21u: { // crazed glass

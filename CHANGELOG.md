@@ -159,6 +159,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Number plates and tyres are lettered in a real plate font.
 
 ### Cars sit in their street
+- **Cars along the street have real windows.** Up to 34 m away a car now has clear glass with seats, a wheel and its
+  driver behind it, where it had flat dark panes from 13 m on. Its door gaps are half as wide and no longer black on dark
+  paint, its wheels sit in the shade of their arches, and white paint keeps its shape in the noon sun.
 - Parked and distant cars no longer float: each measures the road under its own wheels and leans with a sloping street.
   They took the height of the nearest point of a grid, which beside a kerb was the pavement.
 - On wide streets, wheels and shoes near the middle no longer sink into the road.

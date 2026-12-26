@@ -858,7 +858,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             }
         }
         // a traffic car's driver (a wreck stands empty)
-        if let (Some(q), Some(id), 0) = (&pose, v.name.strip_prefix("traffic:").and_then(|n| n.parse::<u64>().ok()), models::level(rel.length())) {
+        if let (Some(q), Some(id), true) = (&pose, v.name.strip_prefix("traffic:").and_then(|n| n.parse::<u64>().ok()), models::seen_into(models::index(&v.config), models::level(rel.length()))) {
             if v.range.is_none() {
                 if let Some(d) = people.draw(models::index(&v.config), id, place(q.m, q.p)) {
                     e.movers.track(Key::Part(v.id, u8::MAX), &d, b2r, center);

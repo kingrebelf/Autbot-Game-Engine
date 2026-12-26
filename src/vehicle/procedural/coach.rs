@@ -194,7 +194,8 @@ impl Coach {
         if self.coarse < 2.0 {
             e
         } else if self.coarse < 4.5 {
-            Edge { gap: e.gap + e.roll, roll: 0.0, depth: e.depth.min(0.0) }
+            // (its rolled edge is still paint, only darker: the whole of it as gap made lines three times too thick)
+            Edge { gap: e.gap + e.roll * 0.35, roll: 0.0, depth: e.depth.min(0.0) }
         } else {
             Edge { gap: 0.0, roll: 0.0, depth: e.depth.min(0.0) }
         }

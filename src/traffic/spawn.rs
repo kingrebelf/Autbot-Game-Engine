@@ -8,7 +8,7 @@ use super::*;
 /// Paints of a street and how many cars in a hundred wear them (linear RGB, deep enough to stay themselves in the
 /// sun): four in five are white, black, grey or silver.
 const PAINTS: [([f32; 3], f32); 12] = [
-    ([0.72, 0.72, 0.70], 29.0),
+    ([0.62, 0.62, 0.604], 29.0),
     ([0.012, 0.012, 0.014], 21.0),
     ([0.10, 0.10, 0.11], 13.0),
     ([0.035, 0.037, 0.042], 8.0),

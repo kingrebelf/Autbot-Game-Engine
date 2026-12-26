@@ -57,7 +57,6 @@ fn pieces(l: &Look, s: &Spec, kind: &str, coarse: f64) -> Vec<Piece> {
         both(c.distant());
         return out;
     }
-    let near = coarse < 1.5;
     for p in c.body(SHELL, HOOD, BUMPER_F, BUMPER_R) {
         both(p);
     }
@@ -69,7 +68,9 @@ fn pieces(l: &Look, s: &Spec, kind: &str, coarse: f64) -> Vec<Piece> {
             out.push(q);
         }
     }
-    let (m, lift) = if near { (CLEAR, -0.006) } else { (TINTED, 0.0) };
+    // (as far as one can see into a car there is a cabin to see, plainer than close by; beyond, the panes are dark)
+    let seen = coarse < 3.0;
+    let (m, lift) = if seen { (CLEAR, -0.006) } else { (TINTED, 0.0) };
     let [front, rear, side] = c.glass(&[SHELL, ROOF], m, lift);
     let mirrored = side.mirrored(&side.name, |m| m);
     for (i, mut p) in [front, rear].into_iter().enumerate() {
@@ -82,7 +83,7 @@ fn pieces(l: &Look, s: &Spec, kind: &str, coarse: f64) -> Vec<Piece> {
         p.breaks(PANES[2 + i], 0);
         out.push(p);
     }
-    if near {
+    if seen {
         out.push(fitout::cabin(&c, &[SHELL]));
         out.push(fitout::car_wheel(&c, &[SHELL]));
     }
