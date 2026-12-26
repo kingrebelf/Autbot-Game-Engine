@@ -80,10 +80,163 @@ pub fn gully(p: WPos, up: Vec3, g: Vec3, seed: u32) -> [f32; 4] {
     dh.map(|h| h / sum)
 }
 
+/// Seed of the ribs' lattices (xor the body's seed).
+pub const RIB_SEED: u32 = 5;
+
+/// The spurs and valleys of a mountain the planet map lifts, as a sum of about -1.85 to 1.85: four orders of ribs from
+/// 1024 m apart down to 128 m, each running down the slope of the ground as it stands with the orders before it, so
+/// they branch as the gullies do (see `gully`). A rib has two straight faces that meet in a sharp crest and a sharp
+/// bed. `g`: the slope of the land the map gives. Twin of ribs in planet.wgsl.
+#[allow(clippy::unreadable_literal)]
+pub fn ribs(p: WPos, up: Vec3, g: Vec3, seed: u32) -> f32 {
+    // (on level land they have no way to run)
+    let run = smoothstep(0.02, 0.10, g.length());
+    if run <= 0.0 {
+        return 0.0;
+    }
+    let ax = up.abs();
+    let mx = ax.x.max(ax.y).max(ax.z);
+    let rr = p.i.as_vec3().length();
+    let (mut sum, mut h) = (0.0f32, 0.0f32);
+    for j in [0usize, 1, 2] {
+        let wj = smoothstep(-300.0, 0.0, (ax[j] - mx) * rr);
+        if wj <= 0.0 {
+            continue;
+        }
+        let (a, b) = ((j + 1) % 3, (j + 2) % 3);
+        let mut gg = Vec2::new(g[a], g[b]);
+        let mut q = 1.0;
+        for o in [0u32, 1, 2, 3] {
+            let n = 10 - o;
+            let cs = (1u32 << n) as f32;
+            let (c3, f3) = crate::procgen::lattice(p, 1, n, glam::IVec3::ZERO);
+            let c = glam::IVec2::new(c3[a], c3[b]);
+            let f = Vec2::new(f3[a], f3[b]);
+            let dir = Vec2::new(-gg.y, gg.x) / gg.length().max(1e-4);
+            let u = f * f * (3.0 - 2.0 * f);
+            let mut acc = Vec2::ZERO;
+            for k in [0i32, 1, 2, 3] {
+                let (ci, cj) = (k & 1, k >> 1);
+                let w = (if ci == 1 { u.x } else { 1.0 - u.x }) * (if cj == 1 { u.y } else { 1.0 - u.y });
+                let ph = (hash3(c.x.wrapping_add(ci), c.y.wrapping_add(cj), j as i32, seed.wrapping_add(o)) >> 8) as f32 * (1.0 / 16777216.0);
+                let t = 6.2831853 * ((f - Vec2::new(ci as f32, cj as f32)).dot(dir) + ph);
+                let am = 0.4 + 1.2 * (ph * 7.0).fract().min(0.5);
+                acc += (w * am) * Vec2::new(t.cos(), t.sin());
+            }
+            // (the phase: 0 on the crest, pi in the bed; the ribs die away where the corners' waves cancel)
+            let al = acc.length();
+            let ph = acc.y.atan2(acc.x);
+            let k = (al / 0.35).min(1.0);
+            h += wj * q * k * (1.0 - 0.63661977 * ph.abs());
+            // (the next order turns with this one's faces, by a fixed share and smoothly over its crest and bed: by the
+            // slope as it is they would spin round within a few metres where the land is gentle, and tear the ground)
+            gg -= dir * (0.45 * gg.length() * k * acc.y / al.max(1e-6));
+            q *= 0.55;
+        }
+        sum += wj;
+    }
+    run * h / sum
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     pub static OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// The ground the graphics card draws on a mapped mountain (range_shape in planet.wgsl) is the ground the walker
+    /// stands on (procgen::range_shape), point for point.
+    #[test]
+    fn gpu_ribs_match_the_cpu() {
+        use wgpu::util::DeviceExt;
+        let _gpu = crate::robust::gpu_test();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })) else {
+            eprintln!("no GPU adapter: GPU parity not checked");
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: None, required_features: wgpu::Features::empty(), required_limits: wgpu::Limits::default(), experimental_features: wgpu::ExperimentalFeatures::disabled(), memory_hints: wgpu::MemoryHints::Performance, trace: wgpu::Trace::Off })).unwrap();
+        let entry = r#"
+struct RibIn { i: vec4i, f: vec4f, g: vec4f };
+@group(1) @binding(0) var<storage, read> rib_in: array<RibIn>;
+@group(1) @binding(1) var<storage, read_write> rib_out: array<f32>;
+@compute @workgroup_size(64) fn rib_parity(@builtin(global_invocation_id) id: vec3u) {
+    if (id.x >= arrayLength(&rib_in)) { return; }
+    let q = rib_in[id.x];
+    g_lmin = 0.0;
+    rib_out[id.x] = range_shape(WPos(q.i.xyz, q.f.xyz), normalize(vec3f(q.i.xyz) + q.f.xyz), 3u, q.f.w, q.g.w, q.g.xyz);
+}
+"#;
+        let src = format!("{}\n{}\n{}\n{entry}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"));
+        let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("rib parity"), source: wgpu::ShaderSource::Wgsl(src.into()) });
+        let pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &m, entry_point: Some("rib_parity"), compilation_options: Default::default(), cache: None });
+        let rnd = |k: i32, j: i32| crate::procgen::hashf3(k, j, 0, 77);
+        let (mut input, mut want): (Vec<[u32; 12]>, Vec<f32>) = (vec![], vec![]);
+        for k in 0..4096 {
+            let d = glam::DVec3::new(rnd(k, 0) as f64 - 0.5, rnd(k, 1) as f64 - 0.5, rnd(k, 2) as f64 - 0.5).normalize();
+            let p = WPos::from_d(d * 320_000.0);
+            let up = (p.i.as_vec3() + p.f).normalize();
+            let (t1, t2) = crate::procgen::tangent_basis(up);
+            let g = (t1 * (rnd(k, 3) - 0.5) + t2 * (rnd(k, 4) - 0.5)) * 0.9;
+            let (mtn, above) = ((1400.0 * rnd(k, 5) - 300.0).max(-20.0), 120.0 + 1500.0 * rnd(k, 6));
+            want.push(crate::procgen::range_shape(p, up, 3, mtn, above, g));
+            input.push([p.i.x as u32, p.i.y as u32, p.i.z as u32, 0, p.f.x.to_bits(), p.f.y.to_bits(), p.f.z.to_bits(), mtn.to_bits(), g.x.to_bits(), g.y.to_bits(), g.z.to_bits(), above.to_bits()]);
+        }
+        let size = (want.len() * 4) as u64;
+        let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&input), usage: wgpu::BufferUsages::STORAGE });
+        let ob = device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
+        let read = device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let g1 = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipe.get_bind_group_layout(1), entries: &[wgpu::BindGroupEntry { binding: 0, resource: ib.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: ob.as_entire_binding() }] });
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipe);
+            pass.set_bind_group(1, &g1, &[]);
+            pass.dispatch_workgroups((want.len() as u32).div_ceil(64), 1, 1);
+        }
+        enc.copy_buffer_to_buffer(&ob, 0, &read, 0, size);
+        queue.submit(Some(enc.finish()));
+        let slice = read.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let got: Vec<f32> = bytemuck::cast_slice(&slice.get_mapped_range().expect("map")).to_vec();
+        let mut off: Vec<f32> = want.iter().zip(&got).map(|(a, b)| (a - b).abs()).collect();
+        off.sort_by(f32::total_cmp);
+        println!("ribs, GPU against CPU over {} places: half within {} m, all within {} m", off.len(), off[off.len() / 2], off[off.len() - 1]);
+        // (a place right on a bed's line may fall to either side of it: the two sides are level there, but a finer
+        // rib then starts from the other slope)
+        assert!(off[off.len() * 99 / 100] < 0.5, "GPU and CPU disagree: {} m", off[off.len() * 99 / 100]);
+        let (lo, hi) = want.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+        assert!(lo < -200.0 && hi > 100.0, "ribs from {lo} to {hi} m");
+    }
+
+    /// The ribs never tear the ground: a hand's breadth on, the height is the same but for a slope one can name.
+    #[test]
+    fn ribs_do_not_tear() {
+        let rnd = |k: i32, j: i32| crate::procgen::hashf3(k, j, 0, 78);
+        let mut worst = (0.0f32, 0);
+        for k in 0..400 {
+            let d = glam::DVec3::new(rnd(k, 0) as f64 - 0.5, rnd(k, 1) as f64 - 0.5, rnd(k, 2) as f64 - 0.5).normalize();
+            let up = d.as_vec3();
+            let (t1, t2) = crate::procgen::tangent_basis(up);
+            let g = (t1 * (rnd(k, 3) - 0.5) + t2 * (rnd(k, 4) - 0.5)) * 0.9;
+            // (a kilometre's walk across the slope, 0.25 m a step)
+            let way = t1 * rnd(k, 5) + t2 * (1.0 - rnd(k, 5));
+            let at = |i: i32| {
+                let p = WPos::from_d(d * 320_000.0 + (way * (0.25 * i as f32)).as_dvec3());
+                150.0 * ribs(p, up, g, 9)
+            };
+            let mut last = at(0);
+            for i in 1..4000 {
+                let h = at(i);
+                if (h - last).abs() > worst.0 {
+                    worst = ((h - last).abs(), k);
+                }
+                last = h;
+            }
+        }
+        println!("largest step in 0.25 m: {} m (walk {})", worst.0, worst.1);
+        assert!(worst.0 < 1.5, "the ground tears: {} m in 0.25 m on walk {}", worst.0, worst.1);
+    }
 
     /// A hillshade of the default planet round a place, with and without the gullies (CX, CZ in the site frame,
     /// SIZE metres across, PX pixels): out/gully_on.png, out/gully_off.png. `cargo test --release gully_map -- --ignored`

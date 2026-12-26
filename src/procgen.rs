@@ -513,6 +513,36 @@ pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
     d + wh * t * (CREST_HORN * t * (smoothstep(-0.9, 0.8, x1) - 0.35) + sharp)
 }
 
+/// The shape of the mountains the planet map lifts (a simulated planet's): `ribs` of up to 100 m run down their sides
+/// from 120 m above the sea, whole from 450 m. Without them a range is one smooth cone. The range's own mountains
+/// (`mtn`), which alone are a block with steep walls, are lowered there to 0.4 of their height, and the ribs grow
+/// with them instead, so the summit is the place where the ribs meet; creases along the zero lines of three octaves
+/// of the crests' noise break them into peaks and cols, and the highest stand higher still. `g`: the map's slope.
+/// Twin of range_shape in planet.wgsl.
+pub fn range_shape(p: WPos, up: Vec3, seed: u32, mtn: f32, above: f32, g: Vec3) -> f32 {
+    let m = mtn.max(0.0);
+    let q = m / (1.0 + m / 600.0);
+    let d = 285.0 * g.length().min(0.35) + 0.5 * q;
+    let mut cr = 0.0;
+    let mut x1 = 0.0;
+    if m > 0.0 {
+        for o in 1..4u32 {
+            let x = noise_octave(p, 1, 11, o, seed ^ CREST_SEED).x;
+            let a = 0.65 - 0.13 * o as f32;
+            cr += a * (0.58 - (1.9 * x.abs()).min(1.0));
+            x1 += if o == 3 { 0.6 * x } else { x };
+        }
+    }
+    let h = d * crate::gully::ribs(p, up, g, seed ^ crate::gully::RIB_SEED) + q * cr - 0.6 * m;
+    let e = (above + h - 600.0).max(0.0);
+    let t = e / (e + 500.0);
+    h + smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x1) - 0.35)
+}
+/// How much of `range_shape` a place has instead of `crest_breakup`. Twin of range_share in planet.wgsl.
+pub fn range_share(relief: f32, above: f32, open: f32) -> f32 {
+    smoothstep(0.04, 0.25, relief) * smoothstep(120.0, 450.0, above) * open
+}
+
 /// Cirque lakes (tarns): small round lakes in bowls just below the crests of the alpine ranges. Each cell of a 2048 m
 /// lattice holds one candidate place (jittered as the craters' are, its middle 512 to 1536 m into the cell); one
 /// within 400 m of the datum sphere is projected onto it (`tarn_cell`). There a tarn lies if the alpine range is
@@ -1289,7 +1319,7 @@ impl BodyData {
         // the broken crests (crest_breakup) cut up to 2.5 times their depth into the mountains and add teeth of 0.8 of it
         // (scaled as the mountains are by the relief and mountain_height knobs, in 256ths: the shaders get it in the body's flags)
         let crest = if recipe.layers.iter().any(|l| l.noise == NoiseKind::Alpine) { ((k_rel * k_mtn * 256.0).round() / 256.0).clamp(0.0, 255.0) } else { 0.0 };
-        lo -= 2.5 * CREST_DEPTH * crest;
+        lo -= (2.5 * CREST_DEPTH + if recipe.geology.is_some() { 700.0 } else { 0.0 }) * crest;
         hi += (0.8 * CREST_DEPTH + 0.95 * CREST_HORN) * crest;
         // per-biome overrides can make the land higher than the folded values, terraces shift it a little
         if let Some(s) = shape.as_ref().filter(|s| s.max_gain() > 1.0 || s.cliff > 1.0) {
@@ -1827,8 +1857,18 @@ impl BodyData {
             s.rug_r += d;
         }
         // (the broken crests: see crest_breakup)
-        if cap >= 3 && self.crest > 0.0 && s.mtn > 120.0 * self.crest && h > self.sea_level + 100.0 * self.crest && !self.shape.as_ref().is_some_and(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF) {
-            let d = self.crest * crest_breakup(p, self.seed, s.mtn / self.crest, (h - self.sea_level) / self.crest);
+        if cap >= 3 && self.crest > 0.0 && h > self.sea_level + 100.0 * self.crest && !self.shape.as_ref().is_some_and(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF) {
+            let (m, above) = (s.mtn / self.crest, (h - self.sea_level) / self.crest);
+            // (on a simulated planet: see range_shape; none where a river or a lake has cut the ground)
+            let share = geo.as_ref().map_or(0.0, |g| range_share(g.e[3], above, g.open * (1.0 - rcut)));
+            let mut d = 0.0;
+            if share < 1.0 && m > 120.0 {
+                d = (1.0 - share) * crest_breakup(p, self.seed, m, above);
+            }
+            if share > 0.0 {
+                d += share * range_shape(p, up, self.seed, m, above, geo.as_ref().unwrap().g);
+            }
+            d *= self.crest;
             h += d;
             s.hr += d;
             s.mtn += d;
@@ -2627,6 +2667,13 @@ mod tests {
         // and the gullies (gully.rs)
         let (a, b) = (numbers(include_str!("gully.rs"), "pub fn gully(", "\n}\n"), numbers(wgsl, "fn gully(", "\n}\n"));
         assert!(a.len() > 5 && a == b, "gully differs between gully.rs and planet.wgsl:\n{a:?}\n{b:?}");
+        // the ribs and the shape of mapped mountains (written in another order there, so as sets; 800 is the shaders' fade)
+        let set = |v: Vec<String>| v.into_iter().filter(|n| n != "800" && !n.contains("..")).collect::<std::collections::BTreeSet<_>>();
+        let whole = include_str!("procgen.rs");
+        for (rs, a, b) in [(include_str!("gully.rs"), "pub fn ribs(", "fn ribs("), (whole, "pub fn range_shape(", "fn range_shape("), (whole, "pub fn range_share(", "fn range_share(")] {
+            let (a, b) = (set(numbers(rs, a, "\n}\n")), set(numbers(wgsl, b, "\n}\n")));
+            assert!(a.len() > 3 && a == b, "mapped mountains differ between the engine and planet.wgsl:\n{a:?}\n{b:?}");
+        }
         // the three bend noises and the reach are the same in all three copies of the layer loop
         let squash = |s: &str| s.replace([' ', '\n'], "");
         for s in [cpu, wgsl, terrain] {

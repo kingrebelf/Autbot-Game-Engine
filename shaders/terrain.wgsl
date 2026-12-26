@@ -796,8 +796,33 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     }
     // (the broken crests: see crest_breakup in planet.wgsl)
     let ck = crest_k(b);
-    if (ck > 0.0 && any(s_mtn > vec3f(120.0 * ck)) && any(h > vec3f(sea + 100.0 * ck))) {
-        let d = ck * crest_breakup3(p0, p1, p2, body_seed(b), s_mtn / ck, (h - sea) / ck);
+    if (ck > 0.0 && any(h > vec3f(sea + 100.0 * ck))) {
+        let m = s_mtn / ck;
+        let above = (h - sea) / ck;
+        var share = vec3f(0.0);
+        var d = vec3f(0.0);
+        if (geo_on(b)) {
+            share.x = range_share(geo0.e.w, above.x, geo0.open * (1.0 - rcut.x));
+            share.y = range_share(geo1.e.w, above.y, geo1.open * (1.0 - rcut.y));
+            share.z = range_share(geo2.e.w, above.z, geo2.open * (1.0 - rcut.z));
+        }
+        if (any(share < vec3f(1.0)) && any(m > vec3f(120.0))) { d = (1.0 - share) * crest_breakup3(p0, p1, p2, body_seed(b), m, above); }
+        if (any(share > vec3f(0.0))) {
+            // (one body of code for the three points: three copies of the ribs would make the vertex shader slow to compile)
+            var r = vec3f(0.0);
+            for (var i = 0u; i < 3u; i++) {
+                let first = i == 0u;
+                let last = i == 2u;
+                var pi = p1;
+                if (first) { pi = p0; }
+                if (last) { pi = p2; }
+                let v = range_shape(pi, normalize(vec3f(pi.i) + pi.f), body_seed(b), select(select(m.y, m.z, last), m.x, first),
+                    select(select(above.y, above.z, last), above.x, first), select(select(geo1.g, geo2.g, last), geo0.g, first));
+                r = select(r, vec3f(v), vec3<bool>(first, i == 1u, last));
+            }
+            d += share * r;
+        }
+        d *= ck;
         h += d;
         s_hr += d;
         s_mtn += d;
@@ -2769,6 +2794,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // snow
     let sl = snow_l;
+    // (how high up the mountains this is: there the snow holds on steeper ground, in couloirs and on ledges, and the wind
+    // bares less of it; the lower slopes keep it in patches)
+    let snow_up = smoothstep(450.0, 1050.0, h - body_sea(b));
     // (from afar: it lies longer in gully beds and on the shaded side, and the line wanders)
     let snow_far = far_w * mac * 60.0 + gul_w * (-gv) * 70.0 + (shady - sunny) * 50.0 + bed * 60.0;
     // (biomes: lying snow in patches that close up as the biome gets colder; none where the biome has no snow: the
@@ -2780,7 +2808,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let w_temp = place_temp(bio, i.clim.x, sin_lat);
     g_place_snow = winter_snow(g_sea_winter, w_temp, select(1.0, i.clim.y, bio)) * (1.0 - pool_w) * select(0.0, 1.0, (flags & 2u) != 0u) * (1.0 - vsf.y) * (1.0 - 0.85 * i.de.x);
     // (a delta's wet mud flats and reed beds hold little snow, of either kind: tide and river water thaw them)
-    let snow_raw = (1.0 - vsf.y) * max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(0.0, 0.04, bs.d.z) * smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.18, 0.50, lay_slope + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w) * (1.0 - 0.85 * i.de.x);
+    let snow_raw = (1.0 - vsf.y) * max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(0.0, 0.04, bs.d.z) * smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.18, 0.50, lay_slope - snow_up * (0.10 + 0.14 * bed + 0.12 * gul_w * max(-gv, 0.0)) + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w) * (1.0 - 0.85 * i.de.x);
     // On rough ground snow is not a coat of paint: it stays where the surface faces the sky and in the hollows of the
     // rock and between the stones, at every scale the ground is drawn at, and slides off what juts out. Bare rock and
     // white meet along ledges and cracks, streaked on a steep face, closed on a gentle one.
@@ -2803,7 +2831,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // snow, and its lower edge is all patches. w9 is the size that is still seen from ten kilometres.)
         let w9 = tnoise3(wp, 1, 9u, 0x524u).x + 0.8 * tnoise3(wp, 1, 8u, 0x525u).x;
         let w1 = 0.9 * w9 + tnoise3(wp, 1, 7u, 0x521u).x + select(0.0, 0.7 * tnoise3(wp, 1, 5u, 0x522u).x, dist < 9000.0) + select(0.0, 0.5 * tnoise3(wp, 1, 3u, 0x523u).x, dist < 2500.0);
-        let thin = 0.30 * (1.0 - smoothstep(150.0, 700.0, hc - sl.x));
+        let thin = 0.45 - 0.75 * snow_up;
         snow_amt *= 1.0 - 0.92 * smoothstep(0.0, 0.02, blown) * smoothstep(0.05, 0.35, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
     }
     var snow_n = vec3f(0.0);
@@ -2936,7 +2964,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let v = rot * c.xyz;
             // (a third of the places stay empty, and few are large: even spacing and one size look like a print)
             let size = fract(c.w * 7.0);
-            let r = (0.07 + 0.22 * size * size) * (0.5 + 0.5 * thick) * step(1.0 - 0.85 * thick, fract(c.w * 13.0)) + 0.001;
+            let r = (0.05 + 0.29 * size * size * size) * (0.5 + 0.5 * thick) * step(1.0 - 0.85 * thick, fract(c.w * 13.0)) + 0.001;
             // a ball resting on the ground, as the line of sight passes it: it stands up at a low angle too
             let q = v - geo_n * dot(v, geo_n) + geo_n * (r * 0.6);
             let ray = i.rel / dist;
@@ -2958,6 +2986,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (gul_w > 0.0) {
         n = normalize(n - (rot * gul_g) * (0.50 * gul_w * (1.0 - 0.5 * snow_amt)));
         m.albedo *= 1.0 + gul_w * (0.12 * smoothstep(0.0, 0.8, gv) - 0.36 * smoothstep(0.1, 0.9, -gv)) * (1.0 - snow_amt);
+    }
+    // A mountain's rock from a few hundred metres on: thick beds and single dark or pale ones, tilted and wandering, and
+    // whole faces a shade apart. The grain of the rock is one even pattern from there.
+    let wall_far = smoothstep(250.0, 1200.0, dist) * rock_w * (1.0 - snow_amt) * (1.0 - i.mesa.w) * (1.0 - ice_w) * (1.0 - vsf.x);
+    if (wall_far > 0.0) {
+        let w8 = tnoise3(wp, 1, 8u, 0x72bu).x;
+        let w6 = tnoise3(wp, 1, 6u, 0x72cu).x;
+        let bt = h + 55.0 * w8 + 9.0 * w6;
+        let beds = 0.62 * (bed_tone(bt * (1.0 / 46.0), 67u) - 0.5) + 0.34 * (bed_tone(bt * (1.0 / 13.0), 68u) - 0.5);
+        m.albedo *= 1.0 + wall_far * (beds * (0.35 + 0.65 * rk_bed) + 0.20 * clamp(w8 + 0.7 * w6, -1.0, 1.0));
     }
     // canyon country from far off: the floors lie in the shade of their walls, the walls are darker than the
     // tableland and banded bed by bed

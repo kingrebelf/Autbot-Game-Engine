@@ -585,6 +585,7 @@ fn geo_on(b: u32) -> bool { return GEO_CODE && (body_flags(b) & 16u) != 0u; }
 // What the map says about a place (GeoAt in geomap.rs, without what only the CPU asks for).
 struct GeoAt {
     e: vec4f,       // height above the sea (m), temperature, moisture, relief
+    g: vec3f,       // the slope of that height, metres a metre along the ground
     open: f32,      // 0 on a valley's floor and in a lake, 1 away from them
     d: f32,         // metres to the nearest river's line
     reach: f32,     // how far its valley may reach
@@ -616,6 +617,8 @@ fn geo_w(f: f32, k: i32) -> f32 {
     let u = 0.5 + f32(k) * t;
     return 0.5 * u * u;
 }
+// (the slope of geo_w)
+fn geo_dw(f: f32, k: i32) -> f32 { return select(select(f, f - 1.0, k < 0), 1.0 - 2.0 * f, k == 0); }
 fn geo_cell(c: vec2i) -> vec2i { return vec2i(((c.x % 4096) + 4096) % 4096, clamp(c.y, 0, 2047)); }
 
 fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
@@ -648,11 +651,15 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     f -= fl;
     var o: GeoAt;
     o.e = vec4f(0.0);
+    var sl = vec2f(0.0);
     for (var j = -1; j <= 1; j++) {
         for (var k = -1; k <= 1; k++) {
-            o.e += geo_w(f.x, k) * geo_w(f.y, j) * earth_texel(geo_cell(c + vec2i(k, j)));
+            let t = earth_texel(geo_cell(c + vec2i(k, j)));
+            o.e += geo_w(f.x, k) * geo_w(f.y, j) * t;
+            sl += vec2f(geo_dw(f.x, k) * geo_w(f.y, j), geo_w(f.x, k) * geo_dw(f.y, j)) * t.x;
         }
     }
+    o.g = east * (sl.x / mx) - north * (sl.y / my);
     o.open = 1.0;
     o.d = 1e30;
     o.reach = 0.0;
@@ -1117,6 +1124,80 @@ fn gully(p: WPos, up: vec3f, g: vec3f, seed: u32) -> GullyOut {
         sum += wj;
     }
     return GullyOut(dh / sum, bd);
+}
+
+// The spurs and valleys of a mountain the planet map lifts: see src/gully.rs. Twin of gully::ribs.
+const RIB_SEED: u32 = 5u;
+fn ribs(p: WPos, up: vec3f, g: vec3f, seed: u32) -> f32 {
+    let run = smoothstep(0.02, 0.10, length(g));
+    if (run <= 0.0) { return 0.0; }
+    let ax = abs(up);
+    let mx = max(max(ax.x, ax.y), ax.z);
+    let rr = length(vec3f(p.i));
+    var sum = 0.0;
+    var h = 0.0;
+    for (var j = 0u; j < 3u; j++) {
+        let wj = smoothstep(-300.0, 0.0, (gully_ax(ax, j) - mx) * rr);
+        if (wj <= 0.0) { continue; }
+        var gg = gully_uv(g, j);
+        var q = 1.0;
+        for (var o = 0u; o < 4u; o++) {
+            let n = 10u - o;
+            let cs = f32(1u << n);
+            let fd = crest_fade(cs);
+            if (fd <= 0.0) { break; }
+            let lt = lattice(p, 1, n, vec3i(0));
+            let c = gully_uvi(lt.c, j);
+            let f = gully_uv(lt.f, j);
+            let dir = vec2f(-gg.y, gg.x) / max(length(gg), 1e-4);
+            let u = f * f * (3.0 - 2.0 * f);
+            var acc = vec2f(0.0);
+            for (var k = 0; k < 4; k++) {
+                let ci = k & 1;
+                let cj = k >> 1u;
+                let w = select(1.0 - u.x, u.x, ci == 1) * select(1.0 - u.y, u.y, cj == 1);
+                let ph = f32(hash3(vec3i(c.x + ci, c.y + cj, i32(j)), seed + o) >> 8u) * (1.0 / 16777216.0);
+                let t = 6.2831853 * (dot(f - vec2f(f32(ci), f32(cj)), dir) + ph);
+                let am = 0.4 + 1.2 * min(fract(ph * 7.0), 0.5);
+                acc += (w * am) * vec2f(cos(t), sin(t));
+            }
+            let al = length(acc);
+            let k = min(al / 0.35, 1.0);
+            // (atan2 of nothing is not defined)
+            let ph = select(0.0, atan2(acc.y, acc.x), al > 1e-6);
+            h += fd * wj * q * k * (1.0 - 0.63661977 * abs(ph));
+            gg -= dir * (0.45 * length(gg) * k * acc.y / max(al, 1e-6));
+            q *= 0.55;
+        }
+        sum += wj;
+    }
+    return run * h / sum;
+}
+// The shape of the mountains the planet map lifts, and how much of it a place has. Twins of procgen::range_shape and
+// procgen::range_share.
+fn range_shape(p: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f32 {
+    let m = max(mtn, 0.0);
+    let q = m / (1.0 + m / 600.0);
+    let d = 285.0 * min(length(g), 0.35) + 0.5 * q;
+    var cr = 0.0;
+    var x1 = 0.0;
+    if (m > 0.0) {
+        for (var o = 1u; o < 4u; o++) {
+            let f = crest_fade(800.0 * exp2(-f32(o)));
+            if (f <= 0.0) { break; }
+            let x = noise_octave(p, 1, 11u, o, s ^ CREST_SEED).x;
+            let a = 0.65 - 0.13 * f32(o);
+            cr += f * a * (0.58 - min(1.9 * abs(x), 1.0));
+            x1 += f * select(x, 0.6 * x, o == 3u);
+        }
+    }
+    let h = d * ribs(p, up, g, s ^ RIB_SEED) + q * cr - 0.6 * m;
+    let e = max(above + h - 600.0, 0.0);
+    let t = e / (e + 500.0);
+    return h + smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x1) - 0.35);
+}
+fn range_share(relief: f32, above: f32, open: f32) -> f32 {
+    return smoothstep(0.04, 0.25, relief) * smoothstep(120.0, 450.0, above) * open;
 }
 
 // The recipe's layers at p (a point on the datum sphere of body b, in body space) with
@@ -1756,8 +1837,15 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
     }
     // (the broken crests: see crest_breakup)
     let ck = crest_k(b);
-    if (ck > 0.0 && s.mtn > 120.0 * ck && h > sea + 100.0 * ck) {
-        let d = ck * crest_breakup(p, body_seed(b), s.mtn / ck, (h - sea) / ck);
+    if (ck > 0.0 && h > sea + 100.0 * ck) {
+        let m = s.mtn / ck;
+        let above = (h - sea) / ck;
+        var share = 0.0;
+        var d = 0.0;
+        if (geo_on(b)) { share = range_share(geo.e.w, above, geo.open * (1.0 - rcut)); }
+        if (share < 1.0 && m > 120.0) { d = (1.0 - share) * crest_breakup(p, body_seed(b), m, above); }
+        if (share > 0.0) { d += share * range_shape(p, up, body_seed(b), m, above, geo.g); }
+        d *= ck;
         h += d;
         s.hr += d;
         s.mtn += d;
