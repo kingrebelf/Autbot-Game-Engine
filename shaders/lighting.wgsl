@@ -315,7 +315,7 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     let x = dist / range;
     let window = clamp(1.0 - x * x * x * x, 0.0, 1.0);
     // (a hearth is a wide thing: close to it the light grows no further)
-    var att = window * window / (dist2 + select(0.25, 0.6, li.shadow.y > 0.3));
+    var att = window * window / (dist2 + select(0.25, 1.1, li.shadow.y > 0.3));
     if (li.dir_inner.w > 1.5) {
         att *= headlamp(-L, li.dir_inner);
     } else if (li.color.w > -1.5) {
@@ -500,8 +500,8 @@ fn room_spots(d: vec3f, s: vec2f, ln: vec3f) -> f32 {
 }
 
 // One lamp's share of the light: `a` its x, z and half sizes, and in one number its height and share. `top`: the
-// ceiling's height.
-fn room_lamp(a: vec4f, l: vec3f, ln: vec3f, around: f32, top: f32) -> f32 {
+// ceiling's height. x: the light of ordinary lamps, y: that of shaded ones, which is warmer.
+fn room_lamp(a: vec4f, l: vec3f, ln: vec3f, around: f32, top: f32) -> vec2f {
     let round = max(around, 0.0);
     let s = room_pack(a.z);
     // (from the part of a large lamp that is nearer the point than its middle)
@@ -515,16 +515,17 @@ fn room_lamp(a: vec4f, l: vec3f, ln: vec3f, around: f32, top: f32) -> f32 {
     if (s.x > 0.0 && s.x < 0.04) {
         // a bulb in a shade that stands on a table or the floor: little comes through the cloth, most out of the wide
         // opening below and the narrow one above, which draw an arc each on a wall close by
-        let out = 0.20 + 1.25 * smoothstep(0.40, 0.62, down) + 1.05 * smoothstep(0.60, 0.80, -d.y * ir);
-        return facing * out / (PI * r2 + 0.16);
+        // (soft at the edge: the bulb is as wide as a hand and the cloth glows)
+        let out = 0.24 + 1.15 * smoothstep(0.22, 0.78, down) + 0.95 * smoothstep(0.36, 0.95, -d.y * ir);
+        return vec2f(0.0, facing * out / (PI * r2 + 0.16));
     }
-    if (around < 0.0 && min(s.x, s.y) < 0.25) {
+    if (around < 0.0 && min(s.x, s.y) < 0.25 && max(s.x, s.y) > 0.5) {
         let spots = room_spots(vec3f(a.x - l.x, d.y, a.y - l.z), s, ln);
-        return facing * 0.35 * down / (PI * r2 + 0.2) + fract(a.w) * 1.25 * spots;
+        return vec2f(facing * 0.35 * down / (PI * r2 + 0.2) + fract(a.w) * 1.25 * spots, 0.0);
     }
     // a small lamp let into the ceiling throws a cone: pools on the floor, arcs of light on a wall close by
     let cone = select(down, down * (0.25 + 1.45 * smoothstep(0.52, 0.86, down)), s.x < 0.15 && y > top - 0.1);
-    return facing * mix(cone, 0.25 + 0.25 * down, round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round));
+    return vec2f(facing * mix(cone, 0.25 + 0.25 * down, round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round)), 0.0);
 }
 
 // One window: x the share of the hemisphere it fills, y how high it shows (sky or ground), z the light it lets in for
@@ -571,7 +572,7 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     let round = r1.pos_range.w;
     let burn = room_burn(n_win, round);
     var at = base + 2u;
-    var lamps = 0.0;
+    var lamps = vec2f(0.0);
     for (var k = 0u; k < n_lamp; k += 4u) {
         let s = LL.l[at + k / 4u];
         lamps += room_lamp(s.pos_range, l, ln, round, h.y) + room_lamp(s.color, l, ln, round, h.y) + room_lamp(s.dir_inner, l, ln, round, h.y) + room_lamp(s.shadow, l, ln, round, h.y);
@@ -612,7 +613,7 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     let below = 0.5 - 0.5 * ln.y;
     let boards = mix(r0.dir_inner.rgb, vec3f(dot(r0.dir_inner.rgb, vec3f(0.27, 0.62, 0.11))), 0.6);
     let back = boards * (dot(r1.color.rgb, vec3f(0.33)) * burn * 1.6 * below * below / (4.0 * h.x * h.z));
-    return (r1.color.rgb * (burn * lamps) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn + r1.shadow.rgb + back + bounced * r0.color.rgb) * open;
+    return (r1.color.rgb * burn * (lamps.x + lamps.y * vec3f(1.24, 0.96, 0.62)) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn + r1.shadow.rgb + back + bounced * r0.color.rgb) * open;
 }
 
 fn room_light(p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {

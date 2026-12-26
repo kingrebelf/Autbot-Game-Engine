@@ -213,7 +213,7 @@ pub fn furniture(s: &FurnSpec) -> Mesh {
 
 /// The lamps and candles burning on a piece, from the middle of its foot.
 pub(super) fn lamps_on(s: &FurnSpec) -> Vec<(Vec3, f32)> {
-    if s.item == "floor_lamp" || ["table", "nightstand", "console", "desk", "dresser", "trestle", "wall_cabinets"].iter().any(|k| s.item.contains(k)) { build(s).lit } else { vec![] }
+    if s.item == "floor_lamp" || ["table", "nightstand", "console", "desk", "dresser", "trestle", "wall_cabinets", "pastry_case", "cheese_case", "meat_case"].iter().any(|k| s.item.contains(k)) { build(s).lit } else { vec![] }
 }
 
 fn build(s: &FurnSpec) -> F {

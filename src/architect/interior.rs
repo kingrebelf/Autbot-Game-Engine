@@ -1178,7 +1178,7 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
             let (gx, gz) = (x0 + edge(x0, x1), z0 + edge(z0, z1));
             let m = if grid { ceiling_tile([0.9, 0.9, 0.88], GRID) } else { f.ceiling };
             for [a, c, b, d] in minus(room.rect, &room.ceil_voids) {
-                let q = |x: f32, z: f32| if grid { [x - gx, z - gz] } else { [x, z - 50.0] };
+                let q = |x: f32, z: f32| if grid { [x - gx, z - gz] } else { [x, z + 50.0] };
                 k.quad_uv([v3(a, y, c), v3(b, y, c), v3(b, y, d), v3(a, y, d)], [q(a, c), q(b, c), q(b, d), q(a, d)], -Vec3::Y, &m, [0.92; 4]);
             }
             if grid && x1 - x0 > GRID * 3.0 && z1 - z0 > GRID * 3.0 {
@@ -2074,8 +2074,8 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             }
             // (a library model on top takes the place of what the piece would carry itself)
             let spec = FurnSpec { bare: !mounted && models.carries(&it.item, &spot, n), ..spec };
-            // (what burns under the wall cupboards has no shade round it)
-            let shaded = era_index(&pt.era) >= 5 && !it.item.contains("cabinets");
+            // (what burns under the wall cupboards or in a shop's glass case has no shade round it)
+            let shaded = era_index(&pt.era) >= 5 && !it.item.contains("cabinets") && !it.item.ends_with("_case");
             lit.extend(lamps_on(&spec).into_iter().map(|(v, k)| (v3(q.x - c.x, foot, q.y - c.y) + Quat::from_rotation_y(yaw) * v, k, shaded)));
             if mounted || size[1] < 0.05 && it.kind == "decor" {
                 small.push((spec, local, r3c(yaw)));
@@ -2104,7 +2104,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
                 // (the whole mouth of a hearth glows, its sooty back and sides as well as the flames, so the light comes
                 // from just before the jambs: from deep inside they would cut it off in a line across the floor)
                 let out = if matches!(it.item.as_str(), "hearth" | "cauldron_hearth") { r3c(size[2] * 0.5 - 0.06 - z) } else { 0.0 };
-                pt.light = Some(EntityLight { color: "#ffbd80".into(), brightness: 0.55, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.08, out], size: 0.35, ..Default::default() });
+                pt.light = Some(EntityLight { color: "#ff9f52".into(), brightness: 0.6, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.08, out], size: 0.35, ..Default::default() });
                 let fspec = FurnSpec { item: "flames".into(), size: fs.map(|v| (v * 20.0).round() / 20.0), seed: seed % 4, ..Default::default() };
                 let fsz = Vec3::from(fspec.size);
                 s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 0.0, false, json!({}));

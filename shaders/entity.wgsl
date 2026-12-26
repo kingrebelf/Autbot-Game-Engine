@@ -73,6 +73,9 @@ fn is_decal(m: u32) -> bool {
 // Clear glass (src/vehicle/materials.rs car glass, and kit glass with no room behind it: bus shelters, lantern glass,
 // a fountain's water): see-through, drawn in the glass pass (fs_glass) when it is on (G.wet.w). Building windows
 // keep their rooms (glass_room) and are drawn here.
+// (the shade cards of furniture, greenery.rs `floor_shade` and `wall_shade`, count as glass too, but are laid over the
+// floor with the dark under cars, vs_on_road: there they add up where they overlap)
+fn shade_card(m: u32, layer: u32) -> bool { return m == M_FLAME && layer == 2u; }
 fn clear_glass(m: u32, layer: u32) -> bool {
     return m == 60u || m == M_FLAME || (m == M_GLASS && layer == 255u);
 }
@@ -143,18 +146,22 @@ fn vs_glass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     var o = vs_ent(v, ii);
     let m = v.flags & 255u;
     let layer = (v.flags >> 20u) & 255u;
-    if ((!clear_glass(m, layer) && m != 63u) || (m == 60u && (layer | 1u) == (CAR_SHADE | 1u))) {
+    if ((!clear_glass(m, layer) && m != 63u) || shade_card(m, layer) || (m == 60u && (layer | 1u) == (CAR_SHADE | 1u))) {
         o.clip = CLIP_NOWHERE;
     }
     return o;
 }
 
-// The dark on the ground under a car, and what ran out of one: blended over the road before the glass, and without
+// The dark on the ground under a car, what ran out of one, and the shade cards of furniture: blended over the road before the glass, and without
 // depth of their own, or what is worked out from the depths later (the wet road's reflections, the dark in corners)
 // would find a slab standing on the road.
 @vertex
 fn vs_on_road(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
-    return vs_ent(v, ii);
+    var o = vs_ent(v, ii);
+    let m = v.flags & 255u;
+    let layer = (v.flags >> 20u) & 255u;
+    if (!shade_card(m, layer) && !(m == 60u && (layer | 1u) == (CAR_SHADE | 1u))) { o.clip = CLIP_NOWHERE; }
+    return o;
 }
 
 @fragment
@@ -162,6 +169,7 @@ fn fs_on_road(i: VOut) -> @location(0) vec4f {
     let e = ents[i.ent];
     let uv = i.uv;
     let sz = length(e.model[0].xyz);
+    if ((i.flags & 255u) == M_FLAME) { return flame_light(i); }
     if (((i.flags >> 20u) & 255u) == CAR_SHADE) {
         // under a car hardly any of the sky is seen: the darkest thing on the road. uv -1..1 over a card half a metre
         // larger than the car all round, whose half sizes are the instance's colour (src/vehicle/procedural/models.rs)
