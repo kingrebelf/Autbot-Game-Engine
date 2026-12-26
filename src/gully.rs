@@ -86,9 +86,14 @@ pub const RIB_SEED: u32 = 5;
 /// The spurs and valleys of a mountain the planet map lifts, as a sum of about -1.85 to 1.85: four orders of ribs from
 /// 1024 m apart down to 128 m, each running down the slope of the ground as it stands with the orders before it, so
 /// they branch as the gullies do (see `gully`). A rib has two straight faces that meet in a sharp crest and a sharp
-/// bed. `g`: the slope of the land the map gives; `d`: how many metres the caller makes of 1. Twin of ribs in planet.wgsl.
+/// bed. `g`: the slope of the land the map gives. Twin of ribs in planet.wgsl.
 #[allow(clippy::unreadable_literal)]
-pub fn ribs(p: WPos, up: Vec3, g: Vec3, d: f32, seed: u32) -> f32 {
+pub fn ribs(p: WPos, up: Vec3, g: Vec3, seed: u32) -> f32 {
+    // (on level land they have no way to run)
+    let run = smoothstep(0.02, 0.10, g.length());
+    if run <= 0.0 {
+        return 0.0;
+    }
     let ax = up.abs();
     let mx = ax.x.max(ax.y).max(ax.z);
     let rr = p.i.as_vec3().length();
@@ -119,15 +124,18 @@ pub fn ribs(p: WPos, up: Vec3, g: Vec3, d: f32, seed: u32) -> f32 {
                 acc += (w * am) * Vec2::new(t.cos(), t.sin());
             }
             // (the phase: 0 on the crest, pi in the bed; the ribs die away where the corners' waves cancel)
+            let al = acc.length();
             let ph = acc.y.atan2(acc.x);
-            let k = (acc.length() / 0.35).min(1.0);
+            let k = (al / 0.35).min(1.0);
             h += wj * q * k * (1.0 - 0.63661977 * ph.abs());
-            gg += dir * (-4.0 * d * q * k / cs * if ph < 0.0 { -1.0 } else { 1.0 });
+            // (the next order turns with this one's faces, by a fixed share and smoothly over its crest and bed: by the
+            // slope as it is they would spin round within a few metres where the land is gentle, and tear the ground)
+            gg -= dir * (0.45 * gg.length() * k * acc.y / al.max(1e-6));
             q *= 0.55;
         }
         sum += wj;
     }
-    h / sum
+    run * h / sum
 }
 
 #[cfg(test)]
@@ -198,7 +206,36 @@ struct RibIn { i: vec4i, f: vec4f, g: vec4f };
         // rib then starts from the other slope)
         assert!(off[off.len() * 99 / 100] < 0.5, "GPU and CPU disagree: {} m", off[off.len() * 99 / 100]);
         let (lo, hi) = want.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
-        assert!(lo < -200.0 && hi > 200.0, "ribs from {lo} to {hi} m");
+        assert!(lo < -200.0 && hi > 100.0, "ribs from {lo} to {hi} m");
+    }
+
+    /// The ribs never tear the ground: a hand's breadth on, the height is the same but for a slope one can name.
+    #[test]
+    fn ribs_do_not_tear() {
+        let rnd = |k: i32, j: i32| crate::procgen::hashf3(k, j, 0, 78);
+        let mut worst = (0.0f32, 0);
+        for k in 0..400 {
+            let d = glam::DVec3::new(rnd(k, 0) as f64 - 0.5, rnd(k, 1) as f64 - 0.5, rnd(k, 2) as f64 - 0.5).normalize();
+            let up = d.as_vec3();
+            let (t1, t2) = crate::procgen::tangent_basis(up);
+            let g = (t1 * (rnd(k, 3) - 0.5) + t2 * (rnd(k, 4) - 0.5)) * 0.9;
+            // (a kilometre's walk across the slope, 0.25 m a step)
+            let way = t1 * rnd(k, 5) + t2 * (1.0 - rnd(k, 5));
+            let at = |i: i32| {
+                let p = WPos::from_d(d * 320_000.0 + (way * (0.25 * i as f32)).as_dvec3());
+                150.0 * ribs(p, up, g, 9)
+            };
+            let mut last = at(0);
+            for i in 1..4000 {
+                let h = at(i);
+                if (h - last).abs() > worst.0 {
+                    worst = ((h - last).abs(), k);
+                }
+                last = h;
+            }
+        }
+        println!("largest step in 0.25 m: {} m (walk {})", worst.0, worst.1);
+        assert!(worst.0 < 1.5, "the ground tears: {} m in 0.25 m on walk {}", worst.0, worst.1);
     }
 
     /// A hillshade of the default planet round a place, with and without the gullies (CX, CZ in the site frame,

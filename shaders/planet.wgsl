@@ -1128,7 +1128,9 @@ fn gully(p: WPos, up: vec3f, g: vec3f, seed: u32) -> GullyOut {
 
 // The spurs and valleys of a mountain the planet map lifts: see src/gully.rs. Twin of gully::ribs.
 const RIB_SEED: u32 = 5u;
-fn ribs(p: WPos, up: vec3f, g: vec3f, d: f32, seed: u32) -> f32 {
+fn ribs(p: WPos, up: vec3f, g: vec3f, seed: u32) -> f32 {
+    let run = smoothstep(0.02, 0.10, length(g));
+    if (run <= 0.0) { return 0.0; }
     let ax = abs(up);
     let mx = max(max(ax.x, ax.y), ax.z);
     let rr = length(vec3f(p.i));
@@ -1164,12 +1166,12 @@ fn ribs(p: WPos, up: vec3f, g: vec3f, d: f32, seed: u32) -> f32 {
             // (atan2 of nothing is not defined)
             let ph = select(0.0, atan2(acc.y, acc.x), al > 1e-6);
             h += fd * wj * q * k * (1.0 - 0.63661977 * abs(ph));
-            gg += dir * (-4.0 * d * q * k / cs * select(1.0, -1.0, ph < 0.0));
+            gg -= dir * (0.45 * length(gg) * k * acc.y / max(al, 1e-6));
             q *= 0.55;
         }
         sum += wj;
     }
-    return h / sum;
+    return run * h / sum;
 }
 // The shape of the mountains the planet map lifts, and how much of it a place has. Twins of procgen::range_shape and
 // procgen::range_share.
@@ -1189,7 +1191,7 @@ fn range_shape(p: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f3
             x1 += f * select(x, 0.6 * x, o == 3u);
         }
     }
-    let h = d * ribs(p, up, g, d, s ^ RIB_SEED) + q * cr - 0.6 * m;
+    let h = d * ribs(p, up, g, s ^ RIB_SEED) + q * cr - 0.6 * m;
     let e = max(above + h - 600.0, 0.0);
     let t = e / (e + 500.0);
     return h + smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x1) - 0.35);

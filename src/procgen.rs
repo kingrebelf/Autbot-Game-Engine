@@ -533,7 +533,7 @@ pub fn range_shape(p: WPos, up: Vec3, seed: u32, mtn: f32, above: f32, g: Vec3) 
             x1 += if o == 3 { 0.6 * x } else { x };
         }
     }
-    let h = d * crate::gully::ribs(p, up, g, d, seed ^ crate::gully::RIB_SEED) + q * cr - 0.6 * m;
+    let h = d * crate::gully::ribs(p, up, g, seed ^ crate::gully::RIB_SEED) + q * cr - 0.6 * m;
     let e = (above + h - 600.0).max(0.0);
     let t = e / (e + 500.0);
     h + smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x1) - 0.35)
