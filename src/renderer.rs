@@ -3240,6 +3240,51 @@ impl Renderer {
         if warming && (1..=6).contains(&k) && !list[k][sh].ready() && list[0][sh].ready() { 0 } else { k }
     }
 
+    /// Start making the pipelines the first frame on the ground will want, while the world is still being loaded: on a new
+    /// driver or after an update they take half a minute, and that frame waited for them. `warm_pipelines` makes what is
+    /// missing and waits for those in the making. (Not on a processor that plays the graphics card: there the loading needs
+    /// the cores.)
+    pub fn start_pipelines(&self, adapter: &wgpu::AdapterInfo, shaped: bool, ground_cache: bool) {
+        if self.lowpoly || !ground_cache || adapter.device_type == wgpu::DeviceType::Cpu {
+            return;
+        }
+        let sh = shaped as usize;
+        let mut jobs: Vec<Box<dyn Fn() + Send + Sync>> = vec![];
+        // (kinds of ground: the full one and karst, which every first frame makes, and the plain one most land is)
+        for k in [0, 2, 7] {
+            jobs.extend(self.p_vbake[k][sh].maker());
+            jobs.extend(self.p_terrain_vc[k][sh].maker());
+        }
+        for l in &self.p_water_vc {
+            jobs.extend(l[sh].maker());
+        }
+        jobs.extend(self.p_grass_prep[sh].maker());
+        jobs.extend(self.p_herd_ground[sh].maker());
+        jobs.extend(self.p_grass_prep_far[sh].maker());
+        jobs.extend(self.p_terrain_shadow_vc.maker());
+        let jobs = std::sync::Arc::new(jobs);
+        let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 6);
+        for _ in 0..threads {
+            let (jobs, next, stop, pc) = (jobs.clone(), next.clone(), self.warm_stop.clone(), self.pipe_cache.clone());
+            let made = std::thread::Builder::new().name("pipelines".into()).spawn(move || {
+                crate::robust::step_back();
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(job) = jobs.get(i) else { break };
+                    job();
+                    // (the last one of all: a first frame that finds everything made writes nothing)
+                    if let (true, Some(c)) = (i + 1 == jobs.len(), &pc) {
+                        c.save();
+                    }
+                }
+            });
+            if let Ok(h) = made {
+                self.warm_threads.borrow_mut().push(h);
+            }
+        }
+    }
+
     /// Make the lazy pipelines this frame draws with, together on all cores, and the first time a set is used
     /// (with or without the shape field, from the ground cache or not) start making the rest of that set on a
     /// thread of its own, so that a kind of ground met later (a delta, karst) does not stop a frame to compile.
