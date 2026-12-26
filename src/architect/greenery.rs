@@ -384,7 +384,9 @@ pub(super) fn wall_shade(k: &mut Kb, [x0, y0, x1, y1]: [f32; 4], z: f32, reach: 
 }
 
 /// The soft shade under something that stands on the floor: an oval round `at` that reaches `x` and `z` metres.
+/// Shades add up where they overlap (a table and its four chairs), so each is only part of the dark.
 pub(super) fn floor_shade(k: &mut Kb, at: Vec3, x: f32, z: f32, dark: f32) {
+    let dark = dark * 0.55;
     let v = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)].map(|(a, b): (f32, f32)| {
         let n = k.m.vert_ex(at + Vec3::new(a * x, 0.005, b * z), Vec3::Y, Vec3::splat(dark), 0.0, [a, b], M_FLAME, 1.0, 0, 2);
         k.m.vertices[n as usize].flags |= INDOORS;
