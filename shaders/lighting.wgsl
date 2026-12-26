@@ -1622,7 +1622,7 @@ fn puddle_cover(low: f32, flat: f32) -> f32 {
     let lv = G.wet.y;
     if (lv <= 0.01 || flat <= 0.0) { return 0.0; }
     let t = 1.0 - 0.5 * lv;
-    return smoothstep(t, t + 0.20, low) * flat * smoothstep(0.0, 0.2, lv);
+    return smoothstep(t - 0.03, t + 0.25, low) * flat * smoothstep(0.0, 0.2, lv);
 }
 
 // A puddle of cover `w` laid over a surface: the bed seen darker through clear water (and the dirt settled in
@@ -1630,17 +1630,18 @@ fn puddle_cover(low: f32, flat: f32) -> f32 {
 // `wp`, `rot`: the body place and the body's rotation, for the rings.
 fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, rel: vec3f, dist: f32) {
     if (w <= 0.0) { return; }
-    // The road round it is wet: dark and half smooth (lit, which leaves that out where g_puddle is set). The edge
-    // starts from there and turns to a mirror inwards; from the dry surface it would be a pale line round the puddle.
-    let edge = smoothstep(0.0, 0.10, w);
-    // (and slowly: where the water is a millimetre deep the stones still stand in it, and it hardly mirrors)
-    let film = smoothstep(0.28, 0.95, w);
+    // From the wet road to the water slowly: where the water is a millimetre deep the stones still stand in it. The road's
+    // own wet gloss goes a little before the mirror comes: at once, and a dark even band lay round the puddle like a
+    // stain; together with it, and both shone in a pale ring.
+    let edge = smoothstep(0.0, 0.62, w);
+    let film = smoothstep(0.03, 0.80, w);
     // (Rain keeps the water moving. Near by one sees the rings; further off they are smaller than a pixel, and what is left
     // of them is a mirror that is no longer sharp. Without it a far puddle was a clean pale shape like spilt paint.)
     let hit = clamp(G.wet.z * 1.5, 0.0, 1.0) * smoothstep(4.0, 16.0, dist);
     (*s).albedo *= mix(1.0, 0.5, edge * G.wet.x) * mix(1.0, 0.7, w);
-    (*s).rough = mix(mix((*s).rough, min((*s).rough, 0.4), edge * G.wet.x), mix(0.02, 0.14, hit), film);
-    // (water's reflectance is half the stone's: it comes first, or a pale ring stood round every puddle)
+    // (stirred water draws a lamp out into a streak, as the wet road round it does: with a sharp mirror's highlight the
+    // puddles stood as black holes in the light of a headlamp)
+    (*s).rough = mix((*s).rough, mix(0.02, 0.30, hit), film);
     (*s).f0 = mix((*s).f0, 0.02, edge);
     (*s).ao = mix((*s).ao, 1.0, film);
     var n = normalize(mix((*s).n, (*s).up, film));
@@ -1653,7 +1654,7 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, rel
     }
     // (Seen along the road the ripples show their near sides, tilted to the eye by about their own slope, and such a side
     // mirrors far less than level water does at that angle: a stirred puddle is a darker grey than a still one)
-    n = normalize(n - rel * (0.14 * hit * film / max(dist, 0.1)));
+    n = normalize(n - rel * (0.10 * hit * edge / max(dist, 0.1)));
     (*s).n = n;
     g_puddle = max(g_puddle, edge);
 }
