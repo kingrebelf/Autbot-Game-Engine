@@ -2985,6 +2985,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Sleeves of another colour are set in along an even line. Denim is streaked, and greyer where it is worn.
 - Hair is darker at its roots and lighter towards its ends, and locks grow from a point instead of a square end.
 - People's faces at rest are level and awake instead of sad. Knitwear is no longer drawn out over the shoulders.
+- Both eyes of a person look at the same spot, lids are a little more open, and the brown ring round old eyes is gone.
+- Mouths are level with the eyes, men's lips are thinner, lips are duller, and foreheads are lower.
+- A T-shirt's sleeve no longer sinks into the arm beside the edge of the skin that shows.
 
 ## 0.1.0
 

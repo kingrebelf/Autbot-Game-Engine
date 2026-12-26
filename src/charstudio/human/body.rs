@@ -130,9 +130,9 @@ fn rest_lids(p: &Pack, r: &Resolved, rng: &mut Rng, v: &mut [Vec3]) -> [f32; 2] 
         p.add(&format!("e/eye-{}-closure", if right { "right" } else { "left" }), 1.0, &mut d);
         let (eye, e) = (eye_middle(p, right, v), LID[usize::from(right)]);
         // (millimetres above the pupil's middle; a unit is 100 mm; one lid hangs a trace lower than the other)
-        let want = iris_radius(r.age) * 1000.0 - 2.1 - both - 0.6 * old - 0.2 * r.sex + rng.normal(0.18).clamp(-0.3, 0.3);
+        let want = iris_radius(r.age) * 1000.0 - 1.5 - both - 0.6 * old - 0.2 * r.sex + rng.normal(0.18).clamp(-0.3, 0.3);
         // (never down to the pupil)
-        let want = want.max(2.5);
+        let want = want.max(2.9);
         let close = ((v[e].y - eye.y) * 100.0 - want) / (-d[e].y * 100.0).max(1.0);
         let close = close.clamp(-0.2, 0.45);
         v.iter_mut().zip(&d).for_each(|(a, b)| *a += *b * close);
@@ -202,7 +202,13 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
     let grown = super::rig::sstep(3.0, 17.0, r.age);
     let soft = 0.55 + 0.45 * grown;
     for (n, x) in FACE.iter().zip(&r.face) {
-        p.axis(n, x * 0.85 * soft, &mut v);
+        // (a man's lips are the thinner, and MakeHuman's foreheads high ones)
+        let usual = match *n {
+            "lip_fullness" => -0.35 * r.sex * grown,
+            "forehead" => -0.30 * grown,
+            _ => 0.0,
+        };
+        p.axis(n, (x * 0.85 + usual).max(-1.0) * soft, &mut v);
     }
     for (n, x) in BODY.iter().zip(&r.body) {
         if *n == "head_size" {
@@ -230,7 +236,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             "x_chin_cleft" => 0.2,
             "x_head_age" => 0.1,
             // (a crooked mouth is a smirk)
-            n if n.starts_with("x_asym") => if n.contains("mouth") || n.contains("jaw") || n.contains("cheek") { 0.2 } else { 0.4 },
+            n if n.starts_with("x_asym") => if n.contains("mouth") || n.contains("jaw") || n.contains("cheek") { 0.1 } else { 0.4 },
             _ => 0.21,
         };
         let mut x = rng.normal(sd).clamp(-0.75, 0.75);
@@ -265,7 +271,9 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
     {
         let mut own = Rng::new(r.seed ^ 0x0a5c_e4ed);
         let mut at = |sd: f32| own.normal(sd).clamp(-2.0 * sd, 2.0 * sd) * grown.max(0.4);
-        let (eyes, lips, nose, chin, wide, deep) = (at(0.008), at(0.012), at(0.013), at(0.018), at(0.012), at(0.012));
+        let (eyes, lips, nose, chin, wide, deep) = (at(0.007), at(0.012), at(0.013), at(0.018), at(0.012), at(0.012));
+        // (the mouth's line goes with the eyes': one askew against the other is a mouth pulled up on one side)
+        let lips = 0.6 * eyes + 0.35 * lips;
         let (eye, mouth) = ((p.base[LID[0]] + p.base[LID[1]]) * 0.5, (p.base[LIPS[0]] + p.base[LIPS[1]]) * 0.5);
         let (half, tall) = ((p.base[LID[0]].x - p.base[LID[1]].x).abs() * 0.5, eye.y - mouth.y);
         let bump = |y: f32, at: f32, r: f32| (-((y - at) / r).powi(2)).exp();
@@ -283,7 +291,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
     }
     // --- the head's size, about the top of the neck
     // (and their heads a little small for them: 13.2 hundredths of the height, chin to crown)
-    let hs = r.b("head_size") * 0.05 + 0.022 * grown;
+    let hs = r.b("head_size") * 0.05 + 0.036 * grown;
     if hs != 0.0 {
         let c = p.joint("neck_01", &v);
         let top = p.joint("head", &v).y;
