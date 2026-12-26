@@ -972,7 +972,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // Further off than its stones can be seen, a wet road still has its dips and humps: they cut the light of a lamp
     // into short bars across the streak. So part of the film's roughness is given back as a normal that tilts from
     // spot to spot, in spots of about two pixels or more.
-    let bumps = film * porous * g_film * smoothstep(0.9, 0.98, face_up) * smoothstep(5.0, 14.0, dist) * (1.0 - smoothstep(90.0, 180.0, dist)) * (1.0 - snowy);
+    let bumps = film * porous * g_film * smoothstep(0.9, 0.98, face_up) * smoothstep(5.0, 14.0, dist) * (1.0 - smoothstep(90.0, 180.0, dist)) * (1.0 - snowy)
+        // (by day it is the whole sky that lies on the road, and the dips stood in it like waves on a lake)
+        * mix(0.15, 1.0, G.style.y);
     if (bumps > 0.02) {
         n = wet_bumps(n, rel, dist, max(dot(n, v), 0.04), bumps);
         rough = mix(rough, min(rough, 0.22), bumps);
@@ -1594,7 +1596,7 @@ fn puddle_cover(low: f32, flat: f32) -> f32 {
     let lv = G.wet.y;
     if (lv <= 0.01 || flat <= 0.0) { return 0.0; }
     let t = 1.0 - 0.5 * lv;
-    return smoothstep(t, t + 0.08, low) * flat * smoothstep(0.0, 0.2, lv);
+    return smoothstep(t, t + 0.15, low) * flat * smoothstep(0.0, 0.2, lv);
 }
 
 // A puddle of cover `w` laid over a surface: the bed seen darker through clear water (and the dirt settled in
@@ -1605,10 +1607,12 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, dis
     // The road round it is wet: dark and half smooth (lit, which leaves that out where g_puddle is set). The edge
     // starts from there and turns to a mirror inwards; from the dry surface it would be a pale line round the puddle.
     let edge = smoothstep(0.0, 0.12, w);
-    let film = smoothstep(0.03, 0.3, w);
+    // (and slowly: where the water is a millimetre deep the stones still stand in it, and it hardly mirrors)
+    let film = smoothstep(0.12, 0.85, w);
     (*s).albedo *= mix(1.0, 0.5, edge * G.wet.x) * mix(1.0, 0.7, w);
-    (*s).rough = mix(mix((*s).rough, min((*s).rough, 0.3), edge * G.wet.x), 0.02, film);
-    (*s).f0 = mix((*s).f0, 0.02, film);
+    (*s).rough = mix(mix((*s).rough, min((*s).rough, 0.4), edge * G.wet.x), 0.02, film);
+    // (water's reflectance is half the stone's: it comes first, or a pale ring stood round every puddle)
+    (*s).f0 = mix((*s).f0, 0.02, edge);
     (*s).ao = mix((*s).ao, 1.0, film);
     var n = normalize(mix((*s).n, (*s).up, film));
     if (G.wet.z > 0.005 && dist < 25.0) {
@@ -1621,7 +1625,10 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, dis
 // What the reflected ray hits, found in last frame's picture: shores, trees, hills and clouds
 // mirrored in the lake. rgb colour, a = how much to trust it (0 where the ray leaves the screen
 // or passes behind things).
+// What stood at the top of the screen where the last ray left it, and how sure it is that it goes on above: a house does.
+var<private> g_above: vec4f = vec4f(0.0);
 fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
+    g_above = vec4f(0.0);
     if (G.light.w < 0.5) { return vec4f(0.0); }
     let dims = vec2f(textureDimensions(fb_depth));
     // (another pattern every frame: one that stood still showed as a grid of dots in bright mirror images)
@@ -1634,7 +1641,14 @@ fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
         let pc = G.prev_view_proj * vec4f(p, 1.0);
         if (pc.w <= 0.01) { return vec4f(0.0); }
         let ndc = pc.xy / pc.w;
-        if (any(abs(ndc) > vec2f(1.0))) { return vec4f(0.0); }
+        if (any(abs(ndc) > vec2f(1.0))) {
+            if (g_puddle > 0.0 && ndc.y > 1.0 && abs(ndc.x) < 1.0) {
+                let top = vec2f(ndc.x * 0.5 + 0.5, 0.012);
+                let d = textureLoad(fb_depth, vec2i(top * dims), 0).x;
+                if (d > length(p) * 0.8) { g_above = vec4f(textureSampleLevel(fb_color, lin_sampler, top, 0.0).rgb, 0.85 * smoothstep(0.0, 0.25, 1.0 - abs(ndc.x))); }
+            }
+            return vec4f(0.0);
+        }
         let uv = ndc * vec2f(0.5, -0.5) + 0.5;
         let d = textureLoad(fb_depth, vec2i(uv * dims), 0).x;
         let my = length(p);
@@ -1676,10 +1690,15 @@ fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
 // (rt_reflect: GPUs that ray trace). a = how much of it to use instead of the sky.
 fn scene_reflection(rel: vec3f, r: vec3f, n: vec3f, frag: vec2f, dist: f32) -> vec4f {
     var o = reflect_scene(rel, r, frag);
+    let above = g_above;
     if (o.a < 0.99) {
         let t = rt_reflect(rel + n * (0.03 + dist * 0.001), r, 60.0);
         let a = o.a + t.a * (1.0 - o.a);
         if (a > 1e-4) { o = vec4f((o.rgb * o.a + t.rgb * t.a * (1.0 - o.a)) / a, a); }
+        // neither knows: the house at the top of the picture goes on up there. (Without it a puddle was a pale patch of sky
+        // in the middle of a street of towers)
+        let b = above.a * (1.0 - o.a);
+        if (b > 1e-4) { o = vec4f((o.rgb * o.a + above.rgb * b) / (o.a + b), o.a + b); }
     }
     return o;
 }

@@ -29,7 +29,7 @@ pub struct Wardrobe<'a> {
     /// skin under cloth (well inside its edges)
     pub covered: Vec<bool>,
     /// under any garment sewn so far, to its very edges
-    under: Vec<bool>,
+    pub under: Vec<bool>,
     unit: f32,
 }
 

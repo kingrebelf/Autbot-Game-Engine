@@ -1270,7 +1270,16 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
             })
             .collect()
     };
+    // (hair that falls to both sides leaves the brow bare: a lock of its first row that crosses the forehead by itself has
+    // a strip of skin behind it)
+    let strays = |x: &Ribbon| {
+        let low = h.ward.body.marks.eyes[0].y + 0.045 * h.k;
+        x.line.iter().skip(1).any(|p| p.y > low && h.around.at(*p).is_some_and(|q| q.q.z > 0.75 && q.d < 0.02 && scalp(q.q, m.back, m.line) < 0.04))
+    };
     for (rib, r, l) in &ribbons {
+        if long && r.q.z > 0.5 && !(m.fringe && r.q.z > 0.95 && r.q.x.abs() < 0.5) && strays(rib) {
+            continue;
+        }
         // (in a crowd the lowest layer alone has a back)
         sink.both = !up && (d.n > 0.5 || *l == 0);
         let ward = h.ward;

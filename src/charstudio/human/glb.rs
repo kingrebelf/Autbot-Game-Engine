@@ -96,6 +96,7 @@ fn material(p: &Piece, r: &super::profile::Resolved, tex: &mut dyn FnMut(&str) -
     let mut v = match &p.mat {
         // (what the skin shader needs to know of the person beside the picture, scene.rs `gltf_shading`)
         Mat::Skin => json!({"name": "skin", "pbrMetallicRoughness": pbr(rough), "extensions": {"AUTBOT_skin": super::skin_traits(r)}}),
+        Mat::Nail => json!({"name": "nail", "pbrMetallicRoughness": pbr(0.34)}),
         Mat::Eye => json!({"name": "eye", "pbrMetallicRoughness": pbr(0.3), "extensions": {"AUTBOT_eye": {"age": super::rig::sstep(40.0, 85.0, r.age)}}}),
         Mat::Teeth => json!({"name": "teeth", "pbrMetallicRoughness": pbr(0.3)}),
         Mat::Tongue => json!({"name": "tongue", "pbrMetallicRoughness": pbr(0.4)}),

@@ -1035,7 +1035,7 @@ fn curl(at: &mut [Quat], ix: &Ix, side: usize, k: f32) {
     for &(b, finger, joint) in &ix.fingers[side] {
         let a: f32 = REST[finger][..=joint].iter().sum::<f32>().to_radians() * k;
         // the thumb comes in beside the index finger
-        let thumb = if finger == 0 { Quat::from_rotation_y(sg * 0.22) * Quat::from_rotation_x(0.25) } else { Quat::IDENTITY };
+        let thumb = if finger == 0 { Quat::from_rotation_y(sg * 0.46) * Quat::from_rotation_x(0.25) } else { Quat::IDENTITY };
         at[b] = (hand * Quat::from_rotation_z(-sg * a) * thumb).normalize();
     }
 }
