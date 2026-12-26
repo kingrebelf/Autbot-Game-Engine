@@ -44,7 +44,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies on the high ground, in gullies and on ledges, and thins out in patches downhill.
 - Rock faces seen from far away show large bands and patches, and distant shrubs come in more sizes.
 - Rock faces of those mountains rise in walls and benches of uneven height, with plants on the benches. Where several
-  crests meet there is a peak, no longer a smooth thorn.
+  crests meet a broken peak stands, no longer a smooth thorn.
+- Red sandstone lies in a few thick bands of cream, brick red and dark stone, with smoother pale faces and dark streaks
+  where water runs down.
+- The shape of summits no longer has a say in which forest grows where on a planet.
 
 ### Light in streets
 - By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.

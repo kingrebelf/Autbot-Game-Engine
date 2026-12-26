@@ -1866,13 +1866,17 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // where a crag folds between two vertices the drawn triangle can stand upright while the normal still says gentle
     // slope, and a scan laid from above then ran down it in streaks.
     var lay_n = geo_n;
-    if (dist < 400.0) {
+    // (and farther off, how steep that triangle is: where a wall meets a bench its normal runs from one to the other, and
+    // turf climbed the wall in a row of pointed teeth)
+    var tri_slope = 0.0;
+    if (dist < 4000.0) {
         var tri = cross(d3x, d3y);
         tri /= max(length(tri), 1e-20);
         if (dot(tri, geo_n) < 0.0) { tri = -tri; }
         lay_n = normalize(mix(geo_n, tri, smoothstep(0.01, 0.06, 1.0 - dot(tri, geo_n)) * (1.0 - smoothstep(200.0, 400.0, dist))));
+        tri_slope = (1.0 - dot(tri, up)) * smoothstep(150.0, 300.0, dist) * (1.0 - smoothstep(2500.0, 4000.0, dist));
     }
-    let lay_slope = max(slope, 1.0 - dot(lay_n, up));
+    let lay_slope = max(slope, max(1.0 - dot(lay_n, up), tri_slope));
     let steep = smoothstep(0.22, 0.40, lay_slope);
 
     // Large-scale variation and biome masks.
@@ -2043,6 +2047,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (blown sand lies at its angle of repose: the slip face of a dune is sand, not bedrock)
     // (nor is there bedrock in the bank between a lawn and the terrace above it: that is turf, up to some 55 degrees)
     var rock_w = max(smoothstep(0.23, 0.34, slope + far_rk + (var1 - 0.5) * 0.10 - 0.12 * bs.b.w - 0.20 * tended.y), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
+    rock_w = max(rock_w, smoothstep(0.30, 0.40, tri_slope + 0.06 * (var2 - 0.5)) * (1.0 - tended.y) * (1.0 - bs.b.w));
     rock_w = frayed(rock_w, fray_r - 0.4 * bed, max(mid, rill_w));
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
     // (biomes: a shore of mud, peat or bedrock has no strand of sand and gravel)
@@ -2519,7 +2524,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // from a distance ledges carry grass and scrub: a face is never clean stone
         // (not in the dry: desert rock is bare from any distance)
         // (it stops where the ledge does and in clumps: with a soft edge it lay on the walls like mould)
-        var ledge = (1.0 - smoothstep(0.24, 0.36, slope)) * smoothstep(40.0, 200.0, dist) * (1.0 - smoothstep(0.3, 0.8, bs.e.w));
+        var ledge = (1.0 - smoothstep(0.24, 0.36, max(slope, tri_slope))) * smoothstep(40.0, 200.0, dist) * (1.0 - smoothstep(0.3, 0.8, bs.e.w));
         if (ledge > 0.0) { ledge *= smoothstep(0.54, 0.64, wth * 0.5 + var1 * 0.6 + 0.22 * tnoise3(wp, 1, 4u, 0x72du).x + 0.14 * tnoise3(wp, 1, 2u, 0x72eu).x); }
         // (in the colour of the ground around the rock: a fixed dark green turned whole river bluffs black from above)
         rk.a = vec4f(mix(rk.a.rgb, g.a.rgb * 0.85, ledge * 0.7), rk.a.a);
