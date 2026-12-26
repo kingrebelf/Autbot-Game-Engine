@@ -1452,7 +1452,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     let polish = track * (0.55 + 0.43 * age + 0.19 * streak);
     // (tyres blacken a new road; on an old one they rub the tar off the stones, and the lane shows as two pale paths with
     // the oil between them)
-    b *= 1.0 + polish * mix(-0.25, 0.20, smoothstep(0.35, 0.7, age)) - 0.50 * drip;
+    b *= 1.0 + polish * mix(-0.25, 0.12, smoothstep(0.35, 0.7, age)) - 0.40 * drip;
     rough -= 0.15 * polish + 0.1 * drip;
     // where they stop, oil in round drips; on open ground here and there
     if (fw < 0.05) {

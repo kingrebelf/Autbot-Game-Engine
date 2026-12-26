@@ -1558,8 +1558,9 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, dis
     // (and slowly: where the water is a millimetre deep the stones still stand in it, and it hardly mirrors)
     let film = smoothstep(0.12, 0.85, w);
     (*s).albedo *= mix(1.0, 0.5, edge * G.wet.x) * mix(1.0, 0.7, w);
-    (*s).rough = mix(mix((*s).rough, min((*s).rough, 0.3), edge * G.wet.x), 0.02, film);
-    (*s).f0 = mix((*s).f0, 0.02, film);
+    (*s).rough = mix(mix((*s).rough, min((*s).rough, 0.4), edge * G.wet.x), 0.02, film);
+    // (water's reflectance is half the stone's: it comes first, or a pale ring stood round every puddle)
+    (*s).f0 = mix((*s).f0, 0.02, edge);
     (*s).ao = mix((*s).ao, 1.0, film);
     var n = normalize(mix((*s).n, (*s).up, film));
     if (G.wet.z > 0.005 && dist < 25.0) {
