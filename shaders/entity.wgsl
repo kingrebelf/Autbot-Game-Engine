@@ -2519,6 +2519,17 @@ fn lawn_mat(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
     return o;
 }
 
+// The hollows of a road with lanes: wheels press them into the asphalt, so they lie along it, long and narrow, in the
+// tracks, and the crown in the middle stays clear. (Round dips alone gave puddles joined like cells.) The last noise
+// leaves the water's edge wide in one place and thin in the next. `wear`: road_wear.
+fn road_low(dip: f32, uv: vec2f, wear: vec3f, half: f32, wq: vec2f) -> f32 {
+    if (half < 0.8) { return dip * 0.8; }
+    let long = vn(vec2f(uv.x * 0.13, uv.y * 0.75), 267u) * 0.5 + 0.5;
+    let ragged = vn(vec2f(uv.x * 1.1, uv.y * 2.9), 268u) * 0.045 + vn(wq * 8.3, 269u) * 0.02;
+    let crown = 1.0 - smoothstep(0.0, 0.45, abs(uv.y) / half);
+    return dip * 0.45 + long * 0.24 + wear.x * 0.16 + ragged - crown * 0.05;
+}
+
 // How low a spot of a town surface lies, 0 a crest .. 1 the deepest hollow (puddle_cover fills them in that order):
 // broad dips a few metres across that no road is laid without, then each surface's own: the gutters along the kerbs
 // and the wheel ruts of a road, the joints between setts and slabs, the ruts of a dirt track. `h`: the material's
@@ -2530,13 +2541,13 @@ fn town_lowness(mid: u32, uv: vec2f, h: f32, layer: u32, across: f32, wq: vec2f)
         case 43u: {
             let half = f32(layer >> 4u) * 0.125;
             let wear = road_wear(uv.y, half, f32(layer & 15u), across, lane_width(half, f32(layer & 15u)));
-            return dip * 0.8 + wear.y * 0.3 + wear.x * 0.09 - h * 20.0;
+            return road_low(dip, uv, wear, half, wq) + wear.y * 0.3 - h * 20.0;
         }
         case 66u: {
             let lanes = f32(layer & 15u);
             let lw = 2.7 + 0.15 * f32((layer >> 4u) & 7u);
             let wear = road_wear(uv.y, lanes * lw * 0.5, lanes, across, lw);
-            return dip * 0.8 + wear.x * 0.09 - h * 20.0;
+            return road_low(dip, uv, wear, lanes * lw * 0.5, wq) - h * 20.0;
         }
         case 44u: { return dip * 0.72 + (1.0 - clamp(h / 0.02, 0.0, 1.0)) * 0.3; }
         case 46u: { return dip * 0.8 + (1.0 - clamp(h / 0.004, 0.0, 1.0)) * 0.22; }
