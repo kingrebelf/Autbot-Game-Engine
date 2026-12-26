@@ -388,7 +388,6 @@ pub(super) fn coach(s: &mut Shop, b: Build, w: f64, h: f64, l: f64, cab: bool, c
 /// The nose of a unit: from the body's section at `y1` to a rounded tip at `y0`, with a raked windscreen in a dark mask.
 #[allow(clippy::too_many_arguments)]
 fn front(s: &mut Shop, hw: f64, h: f64, eave: f64, sole: f64, y0: f64, y1: f64, paint: Mat, second: Mat, roofing: Mat) {
-    let rise = h - eave;
     let (nr, nc) = (22usize, 48usize);
     // u from the right skirt over the roof to the left one; t from the body to the tip
     let at = |t: f64, u: f64| -> DVec3 {

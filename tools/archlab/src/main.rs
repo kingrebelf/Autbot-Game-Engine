@@ -19,6 +19,7 @@ impl Ground for Hill {
                 if w > 0.0 { h = mix(h, bed, w); best = f32::MAX; w = 0.0; }
                 let a = Vec2::new(s.x, s.z); let d = Vec2::new(e[0], e[2]) - a; let u = (Vec2::new(x, z) - a).dot(d) / d.length_squared(); let t = u.clamp(0.0, 1.0);
                 let side = ((Vec2::new(x, z) - a - d * u).length() - s.radius).max(0.0); let k = (side.hypot((u - t) * d.length()) / s.falloff.max(0.01)).clamp(0.0, 1.0);
+                h = mix(h, s.height + (e[1] - s.height) * t, 1.0 - k * k * (3.0 - 2.0 * k));
             } else if s.kind > 3.5 { if w > 0.0 { h = mix(h, bed, w); best = f32::MAX; w = 0.0; } let a = Vec2::new(e[0] - s.x, e[2] - s.z); let o = Vec2::new(x - s.x, z - s.z); let k = ((o.length() - s.radius) / s.falloff).clamp(0.0, 1.0); h = mix(h, s.height + (e[1] - s.height) * o.dot(a) / a.length_squared(), 1.0 - k * k * (3.0 - 2.0 * k)); }
             else if s.road_end.is_some() { let sc = d / s.radius; if sc < best { best = sc; bed = s.height + (e[1] - s.height) * t - if s.kind > 3.0 { let a = Vec2::new(e[0] - s.x, e[2] - s.z).normalize_or(Vec2::X); let o = Vec2::new(x - s.x, z - s.z); (s.kind - 3.25) * o.dot(Vec2::new(-a.y, a.x)).clamp(-s.radius, s.radius) } else { 0.02 * d }; } w = w.max(k); }
             else { if s.kind < 1.5 && w > 0.0 { h = mix(h, bed, w); best = f32::MAX; w = 0.0; } if s.kind < 0.5 { h = mix(h, s.height, k); } else if s.kind < 1.5 { h += s.height * k; } } }
