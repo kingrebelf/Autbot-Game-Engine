@@ -166,7 +166,12 @@ pub fn plan_railways(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let land = EngineGround(e);
         super::lay(&Graded::new(&land, &discs), &list, &roads, &keep, tech, &kind, &r, seed)?
     };
-    let company = names::company("railway", seed, &names::Place::of(&rs, &title(&list[calls[0]].name)));
+    // (what the stations are called: as asked, or after their towns)
+    let called = |town: &str| {
+        let own = p.get("names").and_then(|v| v.get(town)).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+        own.map_or_else(|| title(town), |c| c.chars().take(24).collect())
+    };
+    let company = names::company("railway", seed, &names::Place::of(&rs, &called(&list[calls[0]].name)));
     let mut net = Network { ways, rules: r, ..Default::default() };
     net.rules.kinds.insert("railway".into(), kind.clone());
     let path = Path::of(&net);
@@ -176,7 +181,7 @@ pub fn plan_railways(e: &mut Engine, p: &Value) -> Result<Value, String> {
         .zip(&halts)
         .map(|(t, h)| {
             let town = list[*t].name.clone();
-            Stop { name: title(&town), site: format!("{name}/{town}"), s: path.nearest(h.p), town }
+            Stop { name: called(&town), site: format!("{name}/{town}"), s: path.nearest(h.p), town }
         })
         .collect();
     let left = p.get("left_hand").and_then(|v| v.as_bool()).unwrap_or_else(|| kit::drives_left(&prof.region));

@@ -211,7 +211,7 @@ fn pose(e: &mut Engine, bodies: &mut BTreeMap<u32, Body>, people: &[Walker], t: 
         let p = e.player_local();
         Vec3::new(p.x as f32, p.y as f32 + 1.62, p.z as f32)
     };
-    let on_foot = e.vehicles.driving.is_none();
+    let on_foot = !e.in_a_vehicle();
     let mut looks: Vec<(u32, Vec3, f32)> = vec![];
     let mut seated: Vec<u32> = vec![];
     let mut phases: Vec<(u32, f32)> = vec![];

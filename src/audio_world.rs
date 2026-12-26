@@ -183,7 +183,7 @@ pub fn surroundings(e: &mut Engine) {
             _ => {}
         }
     }
-    if e.vehicles.driving.is_some() {
+    if e.in_a_vehicle() {
         a.roof = a.roof.max(0.8);
         a.indoors = a.indoors.max(0.55);
         a.hard = 1.0;
@@ -231,7 +231,7 @@ pub fn ambience(e: &Engine, bus_gain: [f32; dsp::NBUS]) -> AmbParams {
     let forest = e.audio.forest * low;
     let life = life(sun, a.temp, s.rain, s.wind, forest, a.wetland);
     // moving through the air is wind too: a fast car's window, a fall
-    let rush = (e.audio.listener.vel.length() as f32 / 28.0).powi(2).min(1.6) * if e.vehicles.driving.is_some() { 0.5 } else { 1.0 };
+    let rush = (e.audio.listener.vel.length() as f32 / 28.0).powi(2).min(1.6) * if e.in_a_vehicle() { 0.5 } else { 1.0 };
     AmbParams {
         // the trees around take the wind off the listener; it is stronger on high ground and in the air
         wind: (s.wind * (0.75 + above / 400.0).min(2.0) * (1.0 - 0.35 * e.audio.forest) + rush).min(2.0),
