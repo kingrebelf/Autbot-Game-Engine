@@ -1294,9 +1294,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         refl = mix(refl, sc.rgb, sc.a * w_base);
         env_coat = mix(env_coat, sc.rgb, sc.a * w_coat);
         if (G.rt_off.w > 2.5) { return vec3f(w_base, select(0.0, 1.0, g_rtr_src == 1u), select(0.0, 1.0, g_rtr_src == 2u)); }
-    } else if (mirror > 0.0) {
+    } else if (mirror > 0.03) {
+        // (at the faint rim of a puddle nobody sees what it mirrors)
         let sc = scene_reflection(rel, reflect(-v, n), s.n, frag, dist);
-        refl = mix(refl, sc.rgb, sc.a * mirror);
+        refl = mix(refl, sc.rgb, sc.a * (mirror - 0.03) / 0.97);
     }
     if (G.rt_off.w > 2.5) { return vec3f(0.03, 0.03, 0.03 + mirror * 0.5); }
     // (a leaf seen edge-on is veined, cupped and downy, no mirror: rosettes lying in the grass showed the blue sky)

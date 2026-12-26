@@ -156,21 +156,30 @@ fn lamp_air(dir: vec3f, t0: f32, t1: f32, u: f32) -> vec3f {
     let g = LL.grid[cl];
     var acc = vec3f(0.0);
     // (by day it takes more to be seen)
-    let least = mix(6e-3, 1e-4, smoothstep(0.0, 0.3, G.style.y));
+    let least = mix(3e-2, 3e-4, smoothstep(0.0, 0.3, G.style.y));
+    let long = t1 - t0;
     for (var j = 0u; j < min(g.y, 24u); j++) {
         let li = LL.l[LL.idx[g.x + j]];
         let lp = li.pos_range.xyz;
         let b = dot(lp, dir);
-        let h = sqrt(max(dot(lp, lp) - b * b, 0.0) + 0.03);
+        let h2 = max(dot(lp, lp) - b * b, 0.0) + 0.03;
         let range = li.pos_range.w;
-        if (h > range) { continue; }
+        if (h2 > range * range) { continue; }
+        // The most it could be, straight before the lamp and in the middle of its beam: most lamps of a street are left out
+        // by that, before their beam is looked at. (1.27: the halo's own peak.) A piece that lies wholly behind a lamp with
+        // a beam sees only what strays off its lens.
+        let kh = 1.0 - h2 * h2 / (range * range * range * range);
+        var peak = max(li.color.r, max(li.color.g, li.color.b));
+        if (li.color.w > 0.0 && max(dot(dir * t0 - lp, li.dir_inner.xyz), dot(dir * t1 - lp, li.dir_inner.xyz)) < 0.0) {
+            peak *= select(0.06, 0.003, li.dir_inner.w > 1.5);
+        }
+        let most = 1.27 * kh * kh * peak;
+        // (an arc is never longer than the piece seen from the lamp's nearest point, nor than half a turn)
+        if (most * long < least * h2) { continue; }
+        let h = sqrt(h2);
         let a0 = atan((t0 - b) / h);
         let arc = atan((t1 - b) / h) - a0;
-        // (the most it could be, straight before the lamp and in the middle of its beam: most lamps of a street are left out
-        // by that, before their beam is looked at. 1.27: the halo's own peak)
-        let kh = 1.0 - h * h * h * h / (range * range * range * range);
-        let peak = max(li.color.r, max(li.color.g, li.color.b));
-        if (1.27 * kh * kh * arc / h * peak < least) { continue; }
+        if (most * arc < least * h) { continue; }
         // (passing close by the lamp the piece goes in and out of its beam and all round it: several looks, or the
         // halo would be all grain)
         let looks = clamp(i32(arc * 4.0) + 1, 1, 5);
@@ -190,7 +199,7 @@ fn lamp_air(dir: vec3f, t0: f32, t1: f32, u: f32) -> vec3f {
             sum += k * (0.55 * hg(-dot(L, dir), 0.75) + 0.45 / (4.0 * PI));
         }
         let c = sum / f32(looks) * arc / h;
-        if (c * peak < least) { continue; }
+        if (c * max(li.color.r, max(li.color.g, li.color.b)) < least) { continue; }
         let to = dir * clamp(b + h * tan(a0 + arc * u), t0, t1) - lp;
         var lit = lamp_shadow(li, to, length(to));
         if (looks > 1) {
