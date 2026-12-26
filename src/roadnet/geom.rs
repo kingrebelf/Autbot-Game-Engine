@@ -57,11 +57,14 @@ pub fn slice(p: &[Vec3], s0: f32, s1: f32) -> Vec<Vec3> {
     let total = length(p);
     let s0 = s0.clamp(0.0, total);
     let s1 = s1.clamp(s0, total);
+    // (a corner a millimetre from an end would leave a last piece that points anywhere, and lanes start and end by its
+    // direction)
+    let near = ((s1 - s0) * 0.25).clamp(1e-3, 0.25);
     let mut out = vec![at(p, s0).0];
     let mut acc = 0.0;
     for w in p.windows(2) {
         acc += w[0].distance(w[1]);
-        if acc > s0 + 1e-3 && acc < s1 - 1e-3 {
+        if acc > s0 + near && acc < s1 - near {
             out.push(w[1]);
         }
     }
@@ -263,6 +266,50 @@ pub fn turn_path(a: Vec3, ta: Vec2, b: Vec3, tb: Vec2) -> Vec<Vec3> {
     }
     *result.last_mut().unwrap() = b;
     result
+}
+
+/// A turn that keeps to its lane up to the corner and bends there on an arc of at most `radius`, so that it stays
+/// inside the paving where the stop line lies far back from the corner. None when the two lanes do not meet ahead.
+pub fn corner_path(a: Vec3, ta: Vec2, b: Vec3, tb: Vec2, radius: f32) -> Option<Vec<Vec3>> {
+    let v = xz(b - a);
+    let den = ta.perp_dot(tb);
+    let angle = turn(ta, tb);
+    if den.abs() < 0.17 {
+        return None;
+    }
+    // (how far ahead of a, and behind b, the two lines cross)
+    let (da, db) = (v.perp_dot(tb) / den, v.perp_dot(ta) / den);
+    let half = (angle.abs() * 0.5).tan();
+    let m = (radius * half).min(da).min(-db);
+    if da <= 0.5 || -db <= 0.5 || m <= 0.5 {
+        return None;
+    }
+    let r = m / half;
+    let start = ta * (da - m);
+    let centre = start + right(ta) * (angle.signum() * r);
+    let mut path = vec![Vec2::ZERO];
+    let straight = |path: &mut Vec<Vec2>, to: Vec2| {
+        let from = *path.last().unwrap();
+        let n = (from.distance(to) / 3.0).ceil() as usize;
+        path.extend((1..=n).map(|k| from.lerp(to, k as f32 / n as f32)));
+    };
+    straight(&mut path, start);
+    let n = (angle.abs() / 10f32.to_radians()).ceil().max(2.0) as usize;
+    path.extend((1..=n).map(|k| {
+        let dir = Vec2::from_angle(angle * k as f32 / n as f32).rotate(ta);
+        centre - right(dir) * (angle.signum() * r)
+    }));
+    straight(&mut path, v);
+    path.dedup_by(|q, p| q.distance(*p) < 0.05);
+    let whole: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let mut s = 0.0;
+    let mut out = vec![a];
+    for w in path.windows(2) {
+        s += w[0].distance(w[1]);
+        out.push(a + Vec3::new(w[1].x, (b.y - a.y) * s / whole, w[1].y));
+    }
+    *out.last_mut().unwrap() = b;
+    Some(out)
 }
 
 /// Signed plan angle from heading a to heading b, radians, positive turning right.

@@ -231,10 +231,11 @@ impl Kb {
             }
             let t = d / l;
             if at.is_empty() {
-                at.push((p[0] - t * w * 0.45, t, -w * 0.45, 0.62));
+                at.push((p[0] - t * w * 0.55, t, -w * 0.55, 0.48));
+                at.push((p[0] - t * w * 0.32, t, -w * 0.32, 0.82));
             }
             let n = (l / step).ceil() as usize;
-            for q in (at.len() > 1) as usize..=n {
+            for q in (x0 > 0.0) as usize..=n {
                 // (a corner is mitred: its row stands halfway between the two directions)
                 let next = line.get(k + 2).map(|z| flat(*z - p[1]).normalize_or(t)).unwrap_or(t);
                 let t = if q == n { (t + next).normalize_or(t) } else { t };
@@ -243,7 +244,8 @@ impl Kb {
             x0 += l;
         }
         let Some(&(last, t, x, _)) = at.last() else { return };
-        at.push((last + t * w * 0.45, t, x + w * 0.45, 0.62));
+        at.push((last + t * w * 0.32, t, x + w * 0.32, 0.82));
+        at.push((last + t * w * 0.55, t, x + w * 0.55, 0.48));
         let n = at.len() - 3;
         // (the lumps belong to the place, so two runs that meet have the same)
         let lump = |p: Vec3| ((p.x * 3.1 + p.y * 2.3).sin() * (p.z * 2.7 - p.y * 1.9).cos() + 0.6 * (p.x * 7.3 - p.z * 6.1 + p.y * 5.0).sin()) * 0.62;
@@ -255,7 +257,7 @@ impl Kb {
                 let h = h * (1.0 + 0.05 * (x * 0.55 + g.x * 0.3).sin() + 0.03 * (x * 1.7).sin());
                 std::array::from_fn(|k| {
                     let (u, v) = RING[k];
-                    let p = g + side * (u * w * pull) + Vec3::Y * (v * h * if v > 0.5 { 0.9 + 0.1 * pull } else { 1.0 });
+                    let p = g + side * (u * w * pull) + Vec3::Y * (v * h * if v > 0.5 { 1.0 - 0.6 * (1.0 - pull) * (1.0 - pull) } else { 1.0 });
                     p + (side * u + Vec3::Y * (v - 0.3).max(0.0)) * lump(p) * rough
                 })
             })
@@ -300,17 +302,25 @@ impl Kb {
             let p = rows[q][k].lerp(rows[q + 1][k], fu).lerp(rows[q][k + 1].lerp(rows[q + 1][k + 1], fu), fv);
             let nn = normal(q, k).lerp(normal(q, k + 1), fv).normalize_or(Vec3::Y);
             let dir = (nn * 0.9 + Vec3::new(r.range(-0.8, 0.8), r.range(-0.2, 0.9), r.range(-0.8, 0.8))).normalize_or(nn);
-            let l = r.range(0.026, 0.050);
-            let across = dir.cross(Vec3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(-1.0, 1.0))).normalize_or(t0) * l * 0.30;
-            let face = across.cross(dir).normalize_or(nn);
-            let face = if face.dot(nn) < 0.0 { -face } else { face };
-            let tone = r.range(0.0, 1.0);
-            let base = p - dir * 0.008;
-            // (one leaf seen from either side, lit as the hedge round it is)
-            let nn = (nn + face * 0.6).normalize_or(nn);
-            let id = [(base, 0.0, 0.6), (base + dir * l * 0.45 + across, 0.5, 1.0), (base + dir * l, 1.0, 1.0), (base + dir * l * 0.45 - across, 0.5, 1.0)].map(|(p, v, ao)| self.v(p, nn, [tone, v], &one, ao));
-            self.m.quad(id[0], id[1], id[2], id[3]);
-            self.m.quad(id[0], id[3], id[2], id[1]);
+            // (one in seven is a shoot grown since the last cut, a hand long, with leaves up its stem: those are what frays
+            // the outline of a hedge seen from across a street)
+            let shoot = r.range(0.0, 1.0) < 0.14;
+            let grown = if shoot { r.range(0.05, 0.10) } else { 0.0 };
+            for j in 0..if shoot { 5 } else { 1 } {
+                let (stem, p) = (dir, p + dir * grown * (j as f32 / 4.0));
+                let dir = if shoot { (stem + Vec3::new(r.range(-0.9, 0.9), r.range(-0.6, 0.9), r.range(-0.9, 0.9))).normalize_or(stem) } else { dir };
+                let l = r.range(0.028, 0.052);
+                let across = dir.cross(Vec3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(-1.0, 1.0))).normalize_or(t0) * l * 0.30;
+                let face = across.cross(dir).normalize_or(nn);
+                let face = if face.dot(nn) < 0.0 { -face } else { face };
+                let tone = r.range(0.0, 1.0);
+                let base = p - dir * 0.008;
+                // (one leaf seen from either side, lit as the hedge round it is)
+                let nn = (nn + face * 0.6).normalize_or(nn);
+                let id = [(base, 0.0, 0.6), (base + dir * l * 0.45 + across, 0.5, 1.0), (base + dir * l, 1.0, 1.0), (base + dir * l * 0.45 - across, 0.5, 1.0)].map(|(p, v, ao)| self.v(p, nn, [tone, v], &one, ao));
+                self.m.quad(id[0], id[1], id[2], id[3]);
+                self.m.quad(id[0], id[3], id[2], id[1]);
+            }
         }
     }
 
@@ -1008,7 +1018,7 @@ pub fn fence(s: &FenceSpec) -> Mesh {
     let pts: Vec<Vec3> = s.posts.iter().map(|p| Vec3::from(*p)).collect();
     let mut r = R(s.seed | 1);
     if matches!(s.kind.as_str(), "hedge" | "low_hedge") {
-        let (h, w, rough, col) = if s.kind == "hedge" { (1.5 + r.range(-0.15, 0.2), 0.5 + r.range(0.0, 0.15), 0.09, [0.165, 0.24, 0.11]) } else { (0.6 + r.range(-0.08, 0.1), 0.30 + r.range(0.0, 0.08), 0.04, [0.165, 0.24, 0.115]) };
+        let (h, w, rough, col) = if s.kind == "hedge" { (1.5 + r.range(-0.15, 0.2), 0.5 + r.range(0.0, 0.15), 0.11, [0.165, 0.24, 0.11]) } else { (0.6 + r.range(-0.08, 0.1), 0.30 + r.range(0.0, 0.08), 0.06, [0.165, 0.24, 0.115]) };
         k.hedge(&pts, h, w, rough, 1.0, &Mat::new(M_HEDGE, col), &mut r);
         return k.m;
     }

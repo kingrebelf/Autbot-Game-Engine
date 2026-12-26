@@ -94,7 +94,8 @@ speed limit, its stop line, the bridges and tunnels along it, and its successor 
 
 A junction has a polygon (where the carriageways overlap), a leg per road with the trim (how far the road is cut back
 so the turns fit), and a connector lane for every movement allowed from each approach lane: `Straight`, `Left`,
-`Right`, `UTurn`, plus `Merge` and `Diverge` on ramps. Most connectors are Bezier curves. Where a sharp turn would
+`Right`, `UTurn`, plus `Merge` and `Diverge` on ramps. Most connectors are Bezier curves. One that would leave the
+paving goes straight on to the corner first and turns there on an arc. Where a sharp turn would
 double back, two circular arcs meet a straight tangent. Speed comes from curvature
 (v = sqrt(a r) for the tightest radius r, a = 2.5 m/s², between 3 and 40 m/s).
 
