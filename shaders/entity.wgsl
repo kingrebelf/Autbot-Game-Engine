@@ -4589,7 +4589,7 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         let a = vn(q * 5.0, 951u) * k.x;
         // (denim is streaked down the leg, by warp threads thicker and thinner: what tells it from blue cotton)
         let jean = kind == STUFF_DENIM;
-        let fine = vn(q * select(vec2f(0.8, 1.2) * 52.0, vec2f(230.0, 7.0), jean), 955u) * select(k.z, 1.0 - smoothstep(0.0012, 0.0035, fw), jean);
+        let fine = vn(q * select(vec2f(0.8, 1.2) * 52.0, vec2f(520.0, 21.0), jean), 955u) * select(k.z, 1.0 - smoothstep(0.0006, 0.0018, fw), jean);
         var give = 1.0; // how much the stuff crumples
         switch kind {
             case 10u: { give = 1.7; }
@@ -4608,12 +4608,12 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         worn = (c.yz - c.x) * (0.0013 / e) * give;
         let fade = select(0.05, 0.20, jean);
         // (rubbed pale where it stands up, darker in between)
-        (*s).albedo *= 1.0 + a * 0.09 + c.x * fade * give + fine * select(0.05, 0.16, jean);
+        (*s).albedo *= 1.0 + a * 0.09 + c.x * fade * give + fine * select(0.05, 0.13, jean);
         if (jean) {
             // (indigo lies on the threads' outside: where it is rubbed off the cloth is not a lighter blue but greyer)
             let l = dot((*s).albedo, vec3f(0.2, 0.7, 0.1));
             let bare = clamp(l / max(dot(tint, vec3f(0.2, 0.7, 0.1)), 0.004) - 0.75, 0.0, 1.0);
-            (*s).albedo = mix((*s).albedo, vec3f(l) * vec3f(0.98, 1.0, 1.06), 0.25 + 0.45 * bare);
+            (*s).albedo = mix((*s).albedo, vec3f(l) * vec3f(0.98, 1.0, 1.06), 0.12 + 0.40 * bare);
         }
         (*s).rough = clamp((*s).rough + a * 0.05 + select(0.0, c.x * 0.08, kind == STUFF_LEATHER), 0.08, 1.0);
         (*s).ao *= 1.0 - 0.14 * give * clamp(0.1 - c.x, 0.0, 1.0);
@@ -5302,7 +5302,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // get the flesh's own colour instead)
     // (the lower one looks up at the sun: as light as the skin it was a white line under every eye)
     let rim = smoothstep(0.80, 1.0, y.z) * near;
-    a = mix(a, vec3f(1.16, 0.80, 0.72) * mix(0.21, 0.08, pow(mel, 0.7)), y.z * 0.85 * near);
+    a = mix(a, vec3f(1.16, 0.80, 0.72) * mix(0.27, 0.10, pow(mel, 0.7)), y.z * 0.62 * near);
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * mix(vec3f(1.22, 0.94, 0.84), vec3f(1.28, 0.93, 0.74), mel), fold);
 
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
