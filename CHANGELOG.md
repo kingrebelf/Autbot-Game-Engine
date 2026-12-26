@@ -2995,6 +2995,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - From afar such a roof no longer turns blank white when the sun stands just right: its fields shimmer unequally, and
   the pattern stays readable.
 
+### Flat roofs, concrete and corner shops
+- Offices with a set-back top floor have a roof of felt or membrane, no longer a bare white slab. All felt roofs show
+  rolls of different age, patches and dried puddles from the air, and modern ones carry ducts, rooflights and a walkway.
+- Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
+- The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
+
 ### Metal roofs on stone towers
 - The gables, vaults and pyramids on top of stone towers are weathered metal trays with battens, no longer one smooth
   sheet that turns blank white in the sun when seen from afar.
@@ -3105,6 +3111,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Who holds an elbow or clasps their hands does it in front of their belly, however round it is: the forearm used to run through it.
 - Closely cropped hair thins out over a longer way at the hairline.
 - Resting smiles are slighter, and fewer mouths stand open.
+
+### Fallen leaves, hollows in crowns, ragged field margins
+
+- Fallen leaves are brown and matt, many dark and blotched, few dry and pale. They gather in heaps that lie thicker in drifts a few strides across, and lie on the ground instead of just over it.
+- A broadleaf crown is boughs with dark hollows between them: where two boughs part, leaves are few and stand in shade.
+- The floor of a wood changes from step to step: dry leaves, wet black ones, and a thin green mat of moss and seedlings where its grass grows. More grass between the clumps.
+- The soil of a field sinks into the ground unevenly along its edge, and the wild grass of the margin runs in among the last plants.
 
 ## 0.1.0
 

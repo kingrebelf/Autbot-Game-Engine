@@ -2298,9 +2298,12 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         if (i.sea.w < -0.5) {
             // a shed leaf lies dry and matte on the ground: no waxy sheen (it showed the sky, a grey cast at a
             // grazing look), no sun through it, and it sits in the litter's own shade
-            m.roughness = 0.92;
+            // most of them are last week's or last year's: wet through and dark, gone in blotches; few are dry and pale
+            let own = 0.5 + 0.5 * sin(i.sea.x * 41.0);
+            let rot = smoothstep(-0.35, 0.45, vnoise_d(i.uv * 4.3 + i.sea.x * 97.0, 251u).x + 1.1 * (0.42 - own));
+            m.roughness = mix(0.92, 0.76, rot * (1.0 - own));
             m.translucency *= 0.2;
-            m.albedo *= 0.85;
+            m.albedo *= mix(0.72, 0.30, 1.0 - smoothstep(0.35, 0.97, own)) * mix(vec3f(1.0, 0.97, 0.95), vec3f(0.50, 0.46, 0.46), rot);
         }
         // the face turned towards the ground is the leaf's underside, whichever way the card was wound
         if (ng.y < -0.05 && !needle) {
