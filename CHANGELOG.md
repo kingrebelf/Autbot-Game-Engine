@@ -2990,6 +2990,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - A T-shirt's sleeve no longer sinks into the arm beside the edge of the skin that shows.
 - The tests keep one instance of the graphics driver loaded instead of loading it for every test and measurement
   (a possible cause of an access violation at the end of the test run on Windows; the engine itself loads it once).
+- Jeans are worn pale thread by thread where they are rubbed and on their folds, with puckered seams and hems and folds at
+  the knee, instead of soft light patches.
 
 ## 0.1.0
 
