@@ -57,6 +57,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
 
+### Dark corners, sooty hoods
+- The night outside a lit room is dark in every room. As soon as a lamp or a fire burned, the meadow stood bright again.
+- The hood over a hearth is black with soot above the fire, its stones are warmer and without a bright outline.
+- Corners of rooms lie in a soft shade, deeper by firelight. Spots on a rail throw pools of different size and strength.
+
 ### A hearth at night
 - By firelight the windows of a room are almost black, and by lamplight dark. The meadow outside stood in them as
   bright as on a grey day.
