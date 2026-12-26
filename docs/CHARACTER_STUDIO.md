@@ -231,7 +231,8 @@ memory, not a hundred. The packed people data (`assets/human/people.bin`) is 27.
 game made with `package_game` needs no extra files.
 
 Generation runs on its own thread pool (`charstudio`), never on rayon's global pool, which the frame uses.
-Population uses the crowd detail and a pre-made pool, so play does not stall on it.
+Population uses the crowd detail and a pre-made pool, so play does not stall on it; the few residents right in front of
+the player change to their `standard` body.
 
 ## Where it comes from
 

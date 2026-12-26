@@ -137,7 +137,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `animation_state {id}` (or the entity fields `animation`, `animation_speed`, `animation_once`). Changing clip blends;
   `once` raises `animation_finished`. Scripts: `play_anim`, `play_anim_once`, `stop_anim`, `set_anim_speed`, `get_anim`.
   Textured models keep their colours. Skinning runs on the GPU, so crowds of hundreds of characters are cheap
-  (`animated_vertex_budget`, default 4 million vertices; far and unseen ones are posed less often,
+  (`animated_vertex_budget`, default 4.5 million vertices; far and unseen ones are posed less often,
   `anim_lod_distance`). Blend shapes (morph targets, e.g. faces) play with clips or are set by hand with
   `set_morph_weights {id, weights: {"smile": 1}}`. See [docs/ANIMATION.md](docs/ANIMATION.md).
 - **Animation graphs:** JSON state machines (conditions on parameters, exit time, cross-fades, any-state, priority,

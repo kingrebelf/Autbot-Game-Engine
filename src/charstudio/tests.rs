@@ -979,3 +979,42 @@ fn a_sleeve_is_set_in_along_a_clean_line() {
     }
     assert!(all.iter().all(|x| x.2 * 12 <= x.3), "corners in the seam of all its places: {all:?}");
 }
+
+/// Whoever is right in front of the camera gets their full body, and it has the crowd body's skeleton and clips, so that they
+/// go on with their step in it.
+#[test]
+fn a_resident_close_by_changes_into_the_same_person_in_full() {
+    let look = super::resident_look(true, 30.0, 0.4, 7, "clerk", "middle", false, false);
+    let (mut w, mut anims) = (super::Wardrobe::default(), crate::anim::Anims::default());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let wait = || {
+        assert!(std::time::Instant::now() < until, "not made in time");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    while w.is_empty() {
+        w.tick(std::iter::once(look), &mut anims);
+        wait();
+    }
+    let crowd = w.fitting(&look).unwrap().0.to_string();
+    assert!(w.close(&crowd, 0.0).is_none());
+    while w.close(&crowd, 1.0).is_none() {
+        assert_eq!(w.tick_close(std::iter::once(crowd.as_str()), &mut anims, 1.0), None);
+        wait();
+    }
+    let full = w.close(&crowd, 1.0).unwrap().to_string();
+    assert!(!w.sewing_close() && full != crowd);
+    let (a, b) = (anims.model(&crowd).unwrap(), anims.model(&full).unwrap());
+    assert!(b.rest.vertices.len() > 3 * a.rest.vertices.len());
+    assert_eq!(a.names, b.names);
+    assert_eq!(a.clips.iter().map(|c| &c.name).collect::<Vec<_>>(), b.clips.iter().map(|c| &c.name).collect::<Vec<_>>());
+    // in the middle of a step, they are in the middle of it after the change
+    let none = crate::renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 1.0 };
+    anims.add(1, &crowd, none);
+    anims.advance(1, &a, "walk", 1.0, false, 0.0);
+    anims.set_phase(1, 0.4);
+    let was = anims.remove(1).unwrap();
+    anims.add(1, &full, none);
+    anims.carry_on(1, was);
+    let before = anims.phase(1);
+    assert!(before.is_some_and(|p| (p - 0.4).abs() < 1e-3), "{before:?}");
+}
