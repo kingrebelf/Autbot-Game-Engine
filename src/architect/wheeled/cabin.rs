@@ -31,14 +31,17 @@ pub(super) fn fit_out(s: &mut Shop, b: Build, l: f64, sh: &Shell, glow: &dyn Fn(
     let mid = (y0 + y1) * 0.5;
     let old = b == Build::Wood;
     let grey = |k: f32| dyed(PLASTIC, [k, k * 1.01, k * 1.02]);
-    let oak = wood([0.34, 0.20, 0.11]);
+    // (varnished: the wood of carts and barns is rough)
+    let fine = |c: [f32; 3]| Mat { layer: finish::WOOD, ..dyed(PLASTIC, c) };
+    let oak = fine([0.40, 0.22, 0.13]);
     // below the glass, about it, above it, the ceiling
     let (dado, upper, lining) = match b {
-        Build::Wood => (oak, wood([0.46, 0.30, 0.17]), dyed(PLASTIC, [0.70, 0.66, 0.55])),
-        Build::Steel => (dyed(PLASTIC, [0.20, 0.27, 0.24]), dyed(PLASTIC, [0.62, 0.60, 0.50]), dyed(PLASTIC, [0.72, 0.71, 0.66])),
+        Build::Wood => (oak, fine([0.55, 0.36, 0.21]), dyed(PLASTIC, [0.76, 0.74, 0.69])),
+        Build::Steel => (dyed(PLASTIC, [0.20, 0.27, 0.24]), dyed(PLASTIC, [0.66, 0.65, 0.60]), dyed(PLASTIC, [0.76, 0.755, 0.73])),
         Build::Unit => (grey(0.30), grey(0.66), grey(0.76)),
     };
-    let metal = if old { brass() } else { zinc() };
+    // (lacquered: bare metal mirrors a sky that is not in here)
+    let metal = if old { plain([0.62, 0.44, 0.16], 0.30) } else { plain([0.56, 0.57, 0.58], 0.32) };
     let ceiling = sh.eave + (sh.top - sh.eave) * if old { 0.62 } else { 0.42 };
     let inner = sh.hw - 0.085;
     let slides = |is: bool| is && b == Build::Unit;
@@ -86,9 +89,18 @@ pub(super) fn fit_out(s: &mut Shop, b: Build, l: f64, sh: &Shell, glow: &dyn Fn(
     for (y, o, shut) in [(y0, 1.0, sh.driver.is_some()), (y1, -1.0, false)] {
         let u = d(o, 0.0, 0.0);
         let w = inner * 2.0 + 0.04;
-        let gap: Vec<Hole> = if shut { vec![] } else { vec![([w * 0.5 - 0.36, w * 0.5 + 0.36], [0.0, 2.02], false)] };
+        let gap: Vec<Hole> = if shut { vec![] } else { vec![([w * 0.5 - 0.36, w * 0.5 + 0.36], [0.0, 1.89], false)] };
         let at = d(-o * w * 0.5, y, FLOOR);
         wall(s, at, u, d(0.0, o, 0.0), w, ceiling - FLOOR, 0.03, &gap, if old { oak } else { upper });
+        if !shut {
+            // the passage through the end of the body
+            let dark = dyed(PLASTIC, [0.13, 0.13, 0.135]);
+            let c = y - o * 0.09;
+            for x in [-0.352, 0.352] {
+                s.bx(d(x, c, FLOOR + 0.95), d(0.012, 0.17, 1.90), 0.0, dark);
+            }
+            s.bx(d(0.0, c, FLOOR + 1.885), d(0.70, 0.17, 0.012), 0.0, dark);
+        }
         if shut {
             s.bx(d(0.0, y + o * 0.008, FLOOR + 1.0), d(0.70, 0.02, 2.0), 0.0, if old { shade(oak, 0.8) } else { grey(0.45) });
             s.bx(d(0.0, y + o * 0.020, FLOOR + 1.45), d(0.36, 0.008, 0.46), 0.0, GLOSS);
@@ -110,7 +122,7 @@ pub(super) fn fit_out(s: &mut Shop, b: Build, l: f64, sh: &Shell, glow: &dyn Fn(
         }
     }
     // ---- the floor: the aisle, and where to mind the step
-    let mat = match b { Build::Wood => wood([0.26, 0.18, 0.11]), Build::Steel => dyed(PLASTIC, [0.17, 0.12, 0.09]), Build::Unit => dyed(FABRIC, [0.16, 0.17, 0.19]) };
+    let mat = match b { Build::Wood => fine([0.27, 0.19, 0.12]), Build::Steel => dyed(PLASTIC, [0.17, 0.12, 0.09]), Build::Unit => dyed(FABRIC, [0.16, 0.17, 0.19]) };
     s.bx(d(0.0, mid, FLOOR + 0.004), d(inner * 2.0, len, 0.012), 0.0, mat);
     s.bx(d(0.0, mid, FLOOR + 0.0115), d(0.62, len, 0.005), 0.0, shade(mat, 0.7));
 
