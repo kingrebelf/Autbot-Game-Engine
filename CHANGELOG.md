@@ -27,6 +27,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - After work more people walk past the shops before they go home, and fewer stand about in front of them.
 - The same person made twice at the same moment, such as two drivers, no longer fails with "cannot write characters/cache/...".
 - Groups stand in loose arcs instead of even rings, and people waiting on a pavement no longer all face the street.
+- People use both pavements of a street and the streets beside it, instead of all taking the same shortest way, and every
+  square and small park of a town is a place to go. Before, only the first 80 of a town's were; a big centre has hundreds.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
@@ -140,6 +142,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Cars sit in their street
 - Parked and distant cars no longer float: each measures the road under its own wheels and leans with a sloping street.
   They took the height of the nearest point of a grid, which beside a kerb was the pavement.
+- On wide streets, wheels and shoes near the middle no longer sink into the road.
 - In a town, paint, glass and chrome mirror a ragged line of trees and houses against the sky. It slides over a car as
   it drives by. Traced reflections still show the real street.
 - What you see right through a car is darkened by both panes, and cabins are as dark as real
