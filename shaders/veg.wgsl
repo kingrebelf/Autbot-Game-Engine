@@ -2747,7 +2747,10 @@ fn veg_alpha(i: VOut) -> f32 {
         let lod = log2(max(texel, 1e-3));
         // A spray seen edge-on is a flat card giving itself away as a streak: it goes, and those that face the eye stay.
         let edge = abs(dot(normalize(cross(dpdx(i.rel), dpdy(i.rel))), normalize(i.rel)));
-        let thin = select(vec2f(0.14, 0.40), vec2f(0.04, 0.16), is_needle(layer)); // (needles stand out of their card's plane)
+        // (needles stand out of their card's plane; a broadleaf's sprays cross in pairs, treegen.rs emit_card_pair, so near by the
+        // one of the two that is seen aslant can go early: its leaves are drawn out into smears)
+        let aslant = select(vec2f(0.14, 0.40), mix(vec2f(0.32, 0.62), vec2f(0.14, 0.40), smoothstep(30.0, 70.0, length(i.rel))), layer < 4);
+        let thin = select(aslant, vec2f(0.04, 0.16), is_needle(layer));
         let flat_on = mix(1.0, smoothstep(thin.x, thin.y, edge), smoothstep(4.0, 9.0, length(i.rel)));
         if (lod > 1.6) {
             var cover = flat_on * mix(smoothstep(0.26, 0.74, ta), min(ta * select(LEAF_FULL, NEEDLE_FULL, is_needle(layer)), 1.0), clamp(lod - 1.8, 0.0, 1.0));
