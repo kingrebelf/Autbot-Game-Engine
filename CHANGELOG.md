@@ -2802,6 +2802,14 @@ in `Cargo.toml` is still 0.1.0.
 - The same person comes out the same every time. The last digit of a few places on the cloth's picture could differ between two
   makings of one profile, because edges were added up in the order a hash map happened to give them.
 
+### A shorter first start
+
+- A saved pipeline cache that the graphics driver refuses is written anew. Until now the engine compared the new one with
+  the size of the refused file and kept that, so every start of such a build compiled its shaders again (8 to 34 s on an
+  RTX 4090).
+- After an update the engine starts from the pipelines of the build before, so only shaders that changed are compiled.
+- The pipelines of the first frame are made while the world loads, not once it is there.
+
 ### Known problems
 
 See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultra` or `extreme` tree distances;
