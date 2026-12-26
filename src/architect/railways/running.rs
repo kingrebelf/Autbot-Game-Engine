@@ -248,7 +248,7 @@ fn steam(e: &mut Engine, l: &mut Line, k: usize, t: &super::timetable::Now) {
     let low = p + ahead * u.size[2] * 0.36 + Vec3::Y * 0.5;
     let at = [top, low].map(|q| q.as_dvec3().to_array());
     if l.smoke[k].is_none_or(|ids| ids.iter().any(|id| !e.particles.emitters.contains_key(id))) {
-        let a = e.particles.add_one("smoke", &json!({"radius": 0.12, "size": [0.5, 4.5], "speed": [3.0, 4.5], "life": [3.0, 6.0], "spread": 8.0, "max": 260}), at[0]);
+        let a = e.particles.add_one("smoke", &json!({"radius": 0.12, "size": [0.6, 5.0], "speed": [3.5, 5.5], "life": [3.0, 6.5], "spread": 8.0, "max": 420}), at[0]);
         let b = e.particles.add_one("steam", &json!({"radius": 0.5, "size": [0.4, 2.0], "life": [0.8, 1.8], "rate": 0.0, "max": 90}), at[1]);
         l.smoke[k] = match (a, b) {
             (Ok(a), Ok(b)) => Some([a, b]),
@@ -256,9 +256,10 @@ fn steam(e: &mut Engine, l: &mut Line, k: usize, t: &super::timetable::Now) {
         };
     }
     let Some(ids) = l.smoke[k] else { return };
-    let grey = 0.30 + 0.45 * (1.0 - work);
+    // (steam and smoke together: nearly white when it only ticks over)
+    let grey = 0.36 + 0.46 * (1.0 - work.min(1.0));
     let shade = (grey * 255.0) as u8;
-    let style = [(5.0 + work * 26.0 + v * 0.5, format!("#{shade:02x}{shade:02x}{shade:02x}{:02x}", (70.0 + work * 120.0) as u8)), (if work > 0.0 && v < 6.0 { 26.0 } else { 0.0 }, "#eef2f440".to_string())];
+    let style = [(10.0 + work * 40.0 + v * 1.6, format!("#{shade:02x}{shade:02x}{shade:02x}{:02x}", (150.0 + work * 80.0) as u8)), (if work > 0.0 && v < 6.0 { 26.0 } else { 0.0 }, "#eef2f440".to_string())];
     for ((id, at), (rate, color)) in ids.into_iter().zip(at).zip(style) {
         if let Some(em) = e.particles.emitters.get_mut(&id) {
             em.carry(at);
