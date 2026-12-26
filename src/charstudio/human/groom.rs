@@ -1019,21 +1019,22 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         let c = h.comb(r.q, u2, u);
         let bend = Vec3::new(rng.normal(0.22), rng.normal(0.14), rng.normal(0.22));
         let len = c.len * (0.7 + 0.3 * r.grow);
+        // (one by one, and small at first: a line where they all begin, or that their
+        // tips all reach, is the edge of a piece of felt)
+        let begin = 0.50 + 0.30 * (h.me.back * 2.0).clamp(0.0, 1.0);
+        let dense = sstep(begin, begin + 0.42, r.grow);
+        let sparse = dense < 0.05 + 0.90 * ((i as f32 * 0.618_034).fract());
+        let small = if sparse { 1.0 } else { 0.35 + 0.65 * dense };
         // (flat: a patch whose tip stands off the head throws a shade on the next one, and its outline shows)
-        let line = h.grow(r, &Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.18, high: c.high * 0.6, ..c }, bend * 0.6);
+        let line = h.grow(r, &Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k) * small, lift: c.lift * 0.18, high: c.high * 0.6, ..c }, bend * 0.6);
         let line = even(&line, if d.n < 1.0 { 2 } else { 3 });
         let face: Vec<Vec3> = line.iter().map(|p| h.out_of(*p).0).collect();
         let lit = line.iter().zip(&face).map(|(p, n)| h.outward(*p, *n)).collect();
         // (a patch of nap is as long as it is wide, whatever its hairs: they are a third of it)
-        let w = 0.0155 * h.k * if d.n < 0.5 { 2.2 } else { 0.88 } * (0.8 + 0.5 * u);
+        let w = 0.0155 * h.k * if d.n < 0.5 { 2.2 } else { 0.88 } * (0.8 + 0.5 * u) * small;
         let coil = h.me.coil > 0.5;
         // (where it thins out over some way they are a few hairs each, over the cap's even shade: patches of nap apart
         // from one another are spots)
-        // (one by one, and small at first: a line where they all begin is the edge of a piece of felt)
-        let begin = 0.50 + 0.30 * (h.me.back * 2.0).clamp(0.0, 1.0);
-        let dense = sstep(begin, begin + 0.42, r.grow);
-        let sparse = dense < 0.05 + 0.90 * ((i as f32 * 0.618_034).fract());
-        let w = if sparse { w } else { w * (0.45 + 0.55 * dense) };
         let rib = Ribbon {
             line,
             face,
@@ -1041,7 +1042,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
             lit,
             shard: 0.08,
             wide: [w, w, w * 0.9],
-            tile: if sparse { strands::crop(2 + (u2 * 2.0) as usize) } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
+            tile: if sparse { strands::crop(if dense > 0.35 && u > 0.4 { 1 } else { 2 + (u2 * 2.0) as usize }) } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
             // (nor has it a colour of its own: neighbours that differ are scales)
             tag: tag(0.47, ink.share(r.q, 0.5), 0.5),
             occl: if fade { [0.78; 2] } else { [0.88; 2] },
