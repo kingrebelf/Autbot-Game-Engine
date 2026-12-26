@@ -43,6 +43,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   wooden carriages, steel railcars, or electric units. `get_railways` says where each one is. Guide: docs/RAILWAYS.md.
 - Towns before the age of steam get no station.
 
+### Wet roads without ray tracing
+- A wet road mirrors the houses and lit windows beside it as a soft image, also between the puddles. It mirrored only the
+  sky: pale as the sky by day, black beside lit windows by night. With ray tracing on it did so already.
+
 ### Cars on the road
 - A car keeps the headlamps behind it off the road before it. Their light went through the car and lit the wet road
   under its bumper, so that it seemed to float.
@@ -3003,6 +3007,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Houses on sloping streets
+- The base wall of a building reaches the ground all round it. Where a pavement falls away beside a house one no longer
+  looks in under it.
+- The canopy over the door of an office house hangs lower, and the shop names beside it keep further away: seen from the
+  side it no longer covers the end of a neighbour's name.
+
 ### Metal roofs on stone towers
 - The gables, vaults and pyramids on top of stone towers are weathered metal trays with battens, no longer one smooth
   sheet that turns blank white in the sun when seen from afar.
@@ -3113,6 +3123,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Who holds an elbow or clasps their hands does it in front of their belly, however round it is: the forearm used to run through it.
 - Closely cropped hair thins out over a longer way at the hairline.
 - Resting smiles are slighter, and fewer mouths stand open.
+
+### Hairlines, and full bodies close by
+
+- **People you walk up to are no longer the light bodies of a crowd.** The six residents nearest you within 8 m change to
+  their full body: rounded sleeves, whole hems, fingernails, all their hair. They go on with what they were doing.
+- Long hair is swept back from the forehead over its hairline, which was a blurred band of colour. A parting is a line of a
+  millimetre or two that is lost in the first hairs; locks no longer dip under the scalp's shade in torn patches.
+- Hair tied back begins with fine hairs instead of a blurred edge, and dark cropped hair darkens evenly from the brow up.
+- A goatee ends under the chin and a beard halfway under the jaw: both ran down the throat, a dark stripe on a raised head.
 
 ### Fallen leaves, hollows in crowns, ragged field margins
 

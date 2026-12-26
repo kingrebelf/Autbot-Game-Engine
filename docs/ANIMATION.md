@@ -150,7 +150,7 @@ The seam between making a pose and drawing it (`src/anim.rs`):
 ## Limits
 
 - Four bones per vertex. One model may have up to 1,000,000 vertices; all animated entities together up to
-  `animated_vertex_budget` (4 million by default).
+  `animated_vertex_budget` (4.5 million by default).
 - Cubic spline tangents are not used (cubic spline keys are played linearly). Morph target tangents are ignored.
 - Layered and additive clips, blend spaces and root motion need an animation graph
   ([ANIMATION_GRAPHS.md](ANIMATION_GRAPHS.md)); a plain clip moves the limbs and the entity stays where you put it.
