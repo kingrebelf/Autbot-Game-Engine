@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Road repairs and paving joints
+- Each strip of a road cracks for itself: a crack steps aside from lane to lane and is missing in many, instead of one
+  line from kerb to kerb.
+- Patches in the asphalt have broken edges, uneven fill, and tar along the cut that has worn off in stretches.
+- The joints and slabs of pavements and squares show further off, also seen flat across the ground.
+
 ### Road cracks and city pavements
 - Cracks in asphalt open and close along their way, split and join again, send out short spurs and seldom run from kerb
   to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
