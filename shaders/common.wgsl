@@ -11,7 +11,7 @@ struct Globals {
     sun_dir: vec4f,            // xyz towards sun, w = sun intensity
     sun_color: vec4f,          // rgb, w = ambient intensity
     fog: vec4f,                // x density, y height falloff, z exposure, w wind strength
-    screen: vec4f,             // w, h, 1/w, 1/h
+    screen: vec4f,             // w, h, 1/w, height of a pixel at 1 m (2 tan(fov / 2) / h)
     lod: vec4f,                // x lod0->1, y lod1->2, z lod2->3, w tree max distance
     world: vec4f,              // x planet radius, y water level, z seed (as float bits), w how built up the land round the camera is, 0 open country .. 1 inside a town (architect::agent::built_up)
     cascade_splits: vec4f,
