@@ -249,8 +249,12 @@ Three things keep the start short:
   Drivers keep caches of their own, but how much and when is up to them; the start-up log says
   `pipeline cache: ... (N KB from an earlier run, M KB taken by the driver)` and `made N pipeline(s) in Xs (pipeline
   cache on)`; M far below N means that the driver refused the file, which is then written anew. A new build starts
-  from the newest file of another build, up to 128 MB, and removes the old ones. While the world loads, a few
-  background threads already make the pipelines of the first frame (`Renderer::start_pipelines`). `AUTBOT_PIPELINE_CACHE=0` turns it off, `AUTBOT_CACHE_DIR` moves it.
+  from the newest file of another build, up to 128 MB, and removes the old ones. The pipelines
+  of the first frame are made on threads beside the loading of the world (`pipecache::Makers`): those of every frame from
+  the moment the renderer is there, the ground's as soon as a scene's bodies are known (`Renderer::start_pipelines`). The
+  first picture waits for what is missing (`the first picture waited Xs for N pipeline(s)` in the log); in the game window
+  the splash goes on moving until then. `RUST_LOG=autbot::pipecache=debug` logs how long each one took.
+  `AUTBOT_PIPELINE_CACHE=0` turns it off, `AUTBOT_CACHE_DIR` moves it.
   DirectX 12 has no such cache in wgpu: there only the driver's own applies. The shader texts themselves are the
   same from run to run (test `module_sources_are_the_same_every_time`); `AUTBOT_DUMP_SHADERS=<folder>` writes
   every scene module as `<label>-<fingerprint>.wgsl`, so two runs can be compared file by file.
