@@ -239,6 +239,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain reads as a veil: most drops are next to nothing, a few near lamps and against dark walls catch the light, and with
   distance they melt away. Drops on paint and glass show from further off.
 - Wet cars are covered in drops with water running down between them, and rain shows in the light of street lamps at night.
+- Rain no longer turns red in the light of brake lamps outside the picture.
 - Bright things mirrored in puddles no longer break up into a grid of dots.
 - Headlights light the fog and rain in their beam only; they glowed all round and bleached the street by day.
 
