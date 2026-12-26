@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Wet streets mirror the houses
+- A road in the rain is dark and shows the houses, windows and sky beside it as a soft mirror image, also without ray tracing.
+  It used to reflect only the open sky and was as pale as the fog. Puddles show the same street more sharply, and a lamp's
+  streak runs on across them.
+- City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
+  in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
   people share one of the 48 bodies. Two people in the same body who walk up to each other change into different ones out of sight.

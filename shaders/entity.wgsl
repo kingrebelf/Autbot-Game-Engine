@@ -1309,7 +1309,7 @@ fn line_aa(d: f32, width: f32, footprint: f32) -> f32 {
 // Used by both the kit's lane stripes and roadnet's separate arrows, crossings and lines.
 fn paint_coverage(uv: vec2f, fw: f32, age: f32) -> f32 {
     let worn = vn(uv * vec2f(0.83, 2.7), 196u) * (1.0 - smoothstep(0.12, 0.45, fw));
-    var keep = clamp(0.96 - age * (0.28 + 0.22 * worn), 0.4, 1.0);
+    var keep = clamp(0.96 - age * (0.28 + 0.22 * worn), 0.3, 1.0);
     if (fw < 0.08) {
         let scuff = smoothstep(0.38, 0.88, vn(uv * 14.0, 231u) + worn * 0.32);
         keep *= 1.0 - scuff * age * 0.63 * (1.0 - smoothstep(0.022, 0.08, fw));
@@ -1446,7 +1446,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
         let size = vec2f(27.0, 3.6);
         let q = uv / size + vec2f(0.0, 0.5);
         let cell = floor(q);
-        if (h1(cell, 193u) > select(1.0 - 0.24 * use_wear, 0.70, town)) {
+        if (h1(cell, 193u) > select(1.0 - 0.24 * use_wear, 0.58, town)) {
             let f = fract(q) * size;
             let long = h1(cell, 194u) > 0.45;
             let lo = vec2f(0.7 + select(16.0, 4.0, long) * h1(cell, 211u), 0.38 + 0.9 * h1(cell, 212u));
@@ -1459,10 +1459,10 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             fresh = repairs * smoothstep(-aa, aa, pd);
             // raked and rolled by hand: open and pale in one place, fat with tar in another, dusty where it has sunk
             let lay = fbm_aa(uv * 1.6, 4u, 254u, 1.6, fw);
-            age = mix(age, clamp(age * (0.22 + 0.42 * h1(cell, 215u)) + 0.12 * lay, 0.0, 1.0), fresh);
+            age = mix(age, clamp(age * (0.08 + 0.46 * h1(cell, 215u)) + 0.12 * lay, 0.0, 1.0), fresh);
             // the tar along the cut wears off in stretches
             let kept = smoothstep(-0.50, 0.0, vn(uv * 0.8 + cell, 255u));
-            seam = line_aa(pd, 0.05 * (0.55 + 0.6 * kept), fw) * mid_fade * kept * step(0.35, h1(cell, 195u));
+            seam = line_aa(pd, 0.05 * (0.55 + 0.6 * kept), fw) * mid_fade * kept * step(0.2, h1(cell, 195u));
         }
     }
 
@@ -1512,11 +1512,11 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     let streak = vn(uv * vec2f(0.24, 2.1), 208u) * (1.0 - smoothstep(0.14, 0.55, fw));
     // (never quite gone along a lane, and black where cars wait or the traffic is slow)
     let slow_here = smoothstep(-0.35, 0.5, vn(vec2f(x * 0.037, floor(y / lane)), 272u));
-    let drip = wear.z * max(smoothstep(-0.24, 0.72, streak + stain * 0.35), 0.35) * mix(0.75, 1.25, slow_here);
+    let drip = wear.z * max(smoothstep(-0.24, 0.72, streak + stain * 0.35), 0.5) * mix(0.75, 1.25, slow_here);
     let polish = track * (0.55 + 0.43 * age + 0.19 * streak);
     // (tyres blacken a new road; on an old one they rub the tar off the stones, and the lane shows as two pale paths with
     // the oil between them)
-    b *= 1.0 + polish * mix(-0.25, 0.12, smoothstep(0.35, 0.7, age)) - 0.62 * drip;
+    b *= 1.0 + polish * mix(-0.25, 0.12, smoothstep(0.35, 0.7, age)) - 0.72 * drip;
     rough -= 0.15 * polish + 0.1 * drip;
     // where they stop, oil in round drips; on open ground here and there
     if (fw < 0.05) {
@@ -1526,7 +1526,16 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
         b *= 1.0 - 0.45 * drop;
         rough -= 0.12 * drop;
     }
-    let grime = gutter * (0.68 + 0.23 * stain + 0.09 * streak);
+    // Beyond the lanes cars stand: nobody rubs the dust off, and each leaves its drips
+    let side_of = 0.5 * lane * lanes;
+    var parked = 0.0;
+    if (town && !open && half > side_of + 1.2) {
+        parked = smoothstep(side_of - 0.1, side_of + 0.5, abs(uv_in.y));
+        let spot = smoothstep(0.05, 0.6, vn(uv * vec2f(0.42, 0.9), 273u) + 0.3 * vn(uv * 3.1, 274u) * mid_fade);
+        b *= mix(vec3f(1.0), vec3f(0.86, 0.84, 0.81), parked) * (1.0 - 0.42 * parked * spot);
+        rough = mix(rough, 0.93, parked * (1.0 - spot));
+    }
+    let grime = max(gutter, 0.45 * parked * smoothstep(half - 1.7, half - 0.4, abs(uv_in.y) + 0.35 * stain)) * (0.68 + 0.23 * stain + 0.09 * streak);
     b *= mix(vec3f(1.0), vec3f(0.78, 0.68, 0.56), grime);
     rough = mix(rough, 0.96, grime);
     if (gutter * near > 0.0) {
@@ -1605,7 +1614,7 @@ fn iron_cover(d: vec2f, size: f32, fw: f32) -> vec3f {
     let r = select(max(abs(d.x), abs(d.y)), length(d), size > 0.0);
     if (r > s + 0.05) { return vec3f(0.0); }
     let lid = line_aa(r, 2.0 * s, fw);
-    let rim = line_aa(r - s + 0.012, 0.022, fw);
+    let rim = line_aa(r - s + 0.012, 0.03, fw);
     var g = 0.0;
     if (fw < 0.02) {
         let q = d / 0.035;
@@ -1621,12 +1630,12 @@ fn lay_iron(m: ptr<function, Mt>, c: vec3f, d: vec2f, fade: f32, fw: f32) {
     if (lid <= 0.0) { return; }
     let rust = 0.5 + 0.5 * vn(d * 9.0, 229u);
     // raised metal is kept bright by the tyres, the rest rusts and fills with dirt
-    let iron = mix(mix(vec3f(0.050, 0.040, 0.031), vec3f(0.038, 0.036, 0.035), rust), vec3f(0.105, 0.10, 0.094), c.z);
+    let iron = mix(mix(vec3f(0.034, 0.028, 0.023), vec3f(0.026, 0.025, 0.024), rust), vec3f(0.075, 0.071, 0.066), c.z);
     (*m).alb = mix((*m).alb, iron, lid);
     (*m).alb = mix((*m).alb, vec3f(0.012), c.y * fade);
-    (*m).rough = mix((*m).rough, 0.62 - 0.2 * c.z, lid);
+    (*m).rough = mix((*m).rough, 0.86 - 0.30 * c.z, lid);
     (*m).h += lid * c.z * 0.0022 - c.y * fade * 0.003;
-    (*m).f0 = mix((*m).f0, 0.21, lid * (0.4 + 0.6 * c.z));
+    (*m).f0 = mix((*m).f0, 0.13, lid * c.z);
 }
 
 // `kind`: bit 0 a yellow double centre line (the Americas), bit 1 a kerb at both edges.
@@ -1652,7 +1661,7 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32, wq: vec2f) 
         let n = fbm_aa(uv * 6.0, 4u, 307u, 6.0, fw);
         var c = mix(vec3f(0.215, 0.212, 0.202), vec3f(0.155, 0.152, 0.143), 0.6 * age + 0.4 * own) * (1.0 + 0.12 * n);
         // silt lies in the low line against the kerb
-        c = mix(c, vec3f(0.085, 0.072, 0.056), 0.65 * smoothstep(0.24, 0.02, from_kerb + 0.07 * vn(uv * vec2f(0.6, 2.0), 308u)));
+        c = mix(c, vec3f(0.085, 0.072, 0.056), 0.78 * smoothstep(0.36, 0.02, from_kerb + 0.07 * vn(uv * vec2f(0.6, 2.0), 308u)));
         let jd = (fract(x / 3.0 + 0.5) - 0.5) * 3.0;
         let j = max(line_aa(jd, 0.012, fw), line_aa(from_kerb - 0.42, 0.02, px.y));
         c *= 1.0 - 0.6 * j * (1.0 - smoothstep(0.08, 0.3, fw));
@@ -1669,10 +1678,10 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32, wq: vec2f) 
     // Covers of sewers (round, in the lanes), of valves (hand-sized), and gullies at the kerb.
     let lid_fade = 1.0 - smoothstep(0.14, 0.55, fw);
     if (lanes > 0.0 && half > 2.0 && lid_fade > 0.0) {
-        let cell = vec2f(floor(x / 43.0), 9.0);
-        if (h1(cell, 226u) > 0.35) {
+        let cell = vec2f(floor(x / 26.0), 9.0);
+        if (h1(cell, 226u) > 0.25) {
             let lane = floor(h1(cell, 227u) * lanes);
-            let d = uv - vec2f(cell.x * 43.0 + 8.0 + 27.0 * h1(cell, 228u), (lane + 0.5 - 0.5 * lanes) * lane_width(half, lanes) + 0.3);
+            let d = uv - vec2f(cell.x * 26.0 + 4.0 + 18.0 * h1(cell, 228u), (lane + 0.5 - 0.5 * lanes) * lane_width(half, lanes) + 0.3);
             if (max(abs(d.x), abs(d.y)) < 0.9) {
                 // set in a collar of newer mix
                 let collar = 1.0 - smoothstep(0.58 - fw, 0.60 + fw, length(d) + 0.03 * vn(uv * 5.0, 309u));
@@ -1723,7 +1732,11 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32, wq: vec2f) 
         }
         let mark = max(edge, stripe) * (1.0 - smoothstep(0.65, 2.4, px.y));
         if (mark > 0.0) {
-            let coverage = mark * paint_coverage(uv, fw, age) * (1.0 - 0.9 * cut);
+            // (some stretches were painted last year, others are nearly gone, most where tyres cross them)
+            let gone = smoothstep(-0.25, 0.55, vn(vec2f(x * 0.055, index), 275u) + 0.35 * vn(vec2f(x * 0.31, index), 276u));
+            let worn = max(age, 0.35) + 0.55 * gone;
+            col *= 1.0 - 0.22 * gone;
+            let coverage = mark * paint_coverage(uv, fw, worn) * (1.0 - 0.9 * cut);
             // (tyres and dirt grey it)
             col *= 0.86 + 0.14 * vn(uv * vec2f(0.7, 3.0), 236u);
             m.alb = mix(m.alb, col, coverage);
@@ -1732,7 +1745,7 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32, wq: vec2f) 
             m.g *= 1.0 - 0.35 * coverage;
         }
     }
-    street_litter(&m, uv, select(0.012, 0.012 + 0.42 * smoothstep(0.55, 0.05, from_kerb), kerbed) * max(0.45 + 0.9 * vn(wq * 0.17, 310u), 0.0), fw);
+    street_litter(&m, uv, select(0.012, 0.012 + 0.55 * smoothstep(0.9, 0.05, from_kerb), kerbed) * max(0.45 + 0.9 * vn(wq * 0.17, 310u), 0.0), fw);
     m.rough = clamp(m.rough, 0.3, 0.98);
     return m;
 }
