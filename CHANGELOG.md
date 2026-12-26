@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Full avenues downtown
+- People walk along the main streets, where the shops and stops are, unless the way round is a third longer, so the avenues of a
+  city are fuller than its side streets.
+- The avenues of a big city have as many cars as wait at their lights at that hour, not as many as would pass on a free road.
+
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
   people share one of the 48 bodies. Two people in the same body who walk up to each other change into different ones out of sight.

@@ -359,9 +359,21 @@ fn crowd(q: f32, v: f32) -> f32 {
 }
 const MOST_PER_M: f32 = 0.022;
 
+/// How fast cars get along a lane, red lights and all, m/s. An avenue has as many cars on it as pass it in an hour and
+/// wait at its lights, not as many as would pass at the speed limit.
+fn pace(sim: &TrafficSim, l: &crate::roadnet::Lane) -> f32 {
+    // (only in a big city: a small town's few lights jam with that many. Streets of one lane each way have no room beside
+    // the queue for whoever parks or turns)
+    let avenue = sim.windowed() && (l.left.is_some() || l.right.is_some());
+    let red = if avenue && l.stop_line.as_ref().is_some_and(|s| s.control == crate::roadnet::Control::Signal) { RED_S } else { 0.0 };
+    l.length / (l.length / l.speed_limit.max(3.0) + red).max(0.1)
+}
+/// What the lights cost a car on average, s.
+const RED_S: f32 = 8.0;
+
 /// Cars a lane asks for now (vehicles per hour per lane / speed = cars per metre).
 fn asked(sim: &TrafficSim, net: &RoadNetwork, l: LaneId) -> f32 {
-    net.lane(l).map_or(0.0, |x| crowd(net.density_on(RoadId(l.road), sim.hour), x.speed_limit) * x.length) * sim.motoring(net, l) * sim.cfg.density
+    net.lane(l).map_or(0.0, |x| crowd(net.density_on(RoadId(l.road), sim.hour), pace(sim, x)) * x.length) * sim.motoring(net, l) * sim.cfg.density
 }
 
 /// Cars the density profiles ask for in the area now.
