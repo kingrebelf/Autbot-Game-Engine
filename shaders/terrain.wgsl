@@ -1731,7 +1731,8 @@ fn strewn(p: WPos, n: u32, s: u32) -> vec4f {
 // The undersides of a wall's beds (see fs): x how deep a point lies in the shade of the bed above it, y how much sky that
 // bed takes from it, z the bright worn lip itself. The beds are those `bed_tone` paints: 34 m ones, their edges where the
 // colour changes, and between them thinner ones that come and go. `y` is the height in the rolling bedding.
-fn overhang(wp: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3f) -> vec3f {
+// `fl` is the place without its height: the same all the way up a wall, so that what is read there stands upright.
+fn overhang(wp: WPos, fl: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3f) -> vec3f {
     // how far the wall runs out for each metre it falls, and how flat the sun comes in across it
     let ca = clamp(dot(n, up), 0.0, 1.0);
     let sa = max(sqrt(1.0 - ca * ca), 0.2);
@@ -1742,6 +1743,10 @@ fn overhang(wp: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3f) -> vec3
     let a = tnoise3(wp, 1, 6u, 0x741u).x;
     let c = tnoise3(wp, 1, 4u, 0x742u).x;
     let d = tnoise3(wp, 1, 2u, 0x743u).x * (1.0 - smoothstep(1.0, 3.0, px));
+    // Upright joints part the wall in blocks some 16 m wide. At each the lip steps up or down, juts further out or less
+    // far, or is gone where the block has dropped: unbroken from end to end the shades looked like lines on a map.
+    let jc = cells3(fl, 1, 4u, 0x745u);
+    let own_far = 1.0 - smoothstep(3.0, 9.0, px);
     var res = vec3f(0.0);
     for (var k = 0; k < 2; k++) {
         let big = k == 0;
@@ -1750,9 +1755,11 @@ fn overhang(wp: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3f) -> vec3
         let bed = floor(t) + 1.0;
         // metres below the lip
         let ragged = select(0.5, 1.6, big) * (c + 0.6 * d);
-        let below = (bed - t) / grow + ragged;
         let own = hashf(i32(bed), k, 0x744u);
-        let deep = select(1.3, 4.5, big) * smoothstep(0.25, 0.9, own + 0.55 * a + 0.35 * c) * (1.0 - smoothstep(select(1.0, 3.0, big), select(3.0, 9.0, big), px));
+        let blk = fract(jc.y * 7.31 + own * 5.17);
+        let blk2 = fract(blk * 9.43 + 0.37);
+        let below = (bed - t) / grow + ragged + select(1.4, 4.0, big) * (blk2 - 0.5) * own_far;
+        let deep = select(1.3, 4.5, big) * smoothstep(0.25, 0.9, own + 0.55 * a + 0.35 * c - 0.7 * own_far * (1.0 - smoothstep(0.16, 0.34, blk))) * mix(1.0, 0.45 + 1.1 * blk, own_far) * (1.0 - smoothstep(select(1.0, 3.0, big), select(3.0, 9.0, big), px));
         if (deep < 0.02) { continue; }
         let soft = 0.15 + 0.7 * px;
         let len = deep * reach;
@@ -1763,6 +1770,9 @@ fn overhang(wp: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3f) -> vec3
         let above = 1.0 / grow - below;
         res.z = max(res.z, (1.0 - smoothstep(0.0, 0.6 + 2.0 * px, above)) * min(1.0, deep));
     }
+    // (and the joint itself is a dark slit, open here and shut there)
+    let slit = (1.0 - smoothstep(0.02, 0.05 + 0.06 * px, jc.x)) * (1.0 - smoothstep(0.8, 3.0, px)) * smoothstep(-0.05, 0.25, c + 0.5 * a);
+    res.y = max(res.y, 0.8 * slit);
     return res;
 }
 
@@ -2192,7 +2202,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let sandy_g = select(0.0, 1.0, bs.b.w > 0.5);
     let bare_l1 = select(select(G_SOIL, G_DESERT, arid > 0.5), G_SAND, sandy_g > 0.5);
     let bare_l2 = select(G_MUD, G_RIPPLES, sandy_g > 0.5);
-    let bare_m = select(arid * flat_g * smoothstep(0.50, 0.60, var2), (1.0 - smoothstep(0.08, 0.20, slope)) * smoothstep(0.34, 0.46, patch_n), sandy_g > 0.5);
+    let bare_m = select(arid * flat_g * smoothstep(0.50, 0.60, var2), (1.0 - smoothstep(0.08, 0.20, slope)) * smoothstep(0.42, 0.62, patch_n + 0.5 * (var2 - 0.5)) * 0.85, sandy_g > 0.5);
 
     var under = 0.0;      // how deep in the relief the view ray ended (0 top, 1 bottom)
     var relief_sun = 1.0; // sunlight left by the relief's own shadow
@@ -2203,6 +2213,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let rsn = dot(G.sun_dir.xyz, geo_n);
     let rst = G.sun_dir.xyz - geo_n * rsn;
     let relief_near = (1.0 - smoothstep(8.0, 15.0, dist)) * smoothstep(0.02, 0.12, rvn);
+    // Wind turns round every rise: its ripples swing and fork, they do not run straight over a whole beach.
+    if (sandy_g > 0.5 && dist < 200.0) {
+        uvf += clamp(tnoise3(wp, 1, 3u, 0x751u).yw, vec2f(-1.5), vec2f(1.5)) * (0.45 / tile_far) + clamp(tnoise3(wp, 1, 1u, 0x752u).yw, vec2f(-1.5), vec2f(1.5)) * (0.05 / tile_far);
+    }
     if (near_w > 0.0) {
         // Bend the tile lattice (4 m waves, about 10 cm) so the near tile does not repeat in straight rows.
         let wv = tnoise3(wp, 1, 2u, 19u).yw * (0.05 / tile_far) * near_w;
@@ -2303,6 +2317,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var crack = 0.0;      // sun cracks in dry mud and the seams of a salt crust
     if (bio) {
         g.a = vec4f(g.a.rgb * bs.a.rgb, g.a.a);
+        // (a ledge in a sandstone wall holds a handful of dust: what grows there is thin, grey-green and half dead)
+        let meagre = 0.75 * rk_k.z * smoothstep(80.0, 300.0, dist) * smoothstep(0.04, 0.12, max(slope, tri_slope));
+        if (meagre > 0.0) { g.a = vec4f(mix(g.a.rgb, dot(g.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(1.45, 1.12, 0.62), meagre), g.a.a); }
         if (tended.y > 0.0) {
             // mown turf is cut to its pale stems: duller than the meadow, straw in it, uneven from one yard to the next
             let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
@@ -3221,7 +3238,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // shade on it as deep as the sun stands high.
     let lip_w = rock_w * rk_k.z * smoothstep(0.24, 0.42, max(slope, tri_slope)) * smoothstep(60.0, 180.0, dist) * (1.0 - snow_amt) * (1.0 - ice_w) * (1.0 - vsf.x);
     if (lip_w > 0.01) {
-        let lip = overhang(wp, bed_y, var1, bed_px, geo_n, up);
+        let lip = overhang(wp, wpos_add(wp, (up * rot) * -h), bed_y, var1, bed_px, geo_n, up);
         m.sun *= 1.0 - 0.92 * lip.x * lip_w;
         m.ao *= 1.0 - 0.60 * lip.y * lip_w;
         m.albedo *= 1.0 + 0.16 * lip.z * lip_w;
