@@ -3036,7 +3036,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (keen > 0.0) {
             let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
             gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * (0.17 * keen);
-            snow_dip = 0.16 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x));
+            snow_dip = 0.36 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x));
         }
         gs -= upb * dot(gs, upb);
         snow_n -= (rot * gs) * soft;
@@ -3044,7 +3044,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (crust > 0.0) { snow_n += ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT).w * (0.9 * crust * soft); }
         // (hollows are lit by the blue of the sky and by the snow around them)
         let low = 1.0 - smoothstep(-0.6, 0.3, dr.x);
-        snow_dip = (snow_dip + 0.11 * low * (1.0 - smoothstep(300.0, 700.0, dist))) * soft;
+        snow_dip = (snow_dip + 0.26 * low * (1.0 - smoothstep(300.0, 700.0, dist))) * soft;
         snow_c *= mix(vec3f(1.0), vec3f(0.93, 0.965, 1.0), soft * low);
     }
     m.albedo = mix(m.albedo, snow_c, snow_amt);
