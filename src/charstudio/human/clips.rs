@@ -968,7 +968,7 @@ impl Hang {
         let q = [st.quirk[0], -st.quirk[1]];
         // (every third keeps one arm half bent, as if something were in that hand a moment ago)
         let bent = ((st.quirk[0] * 53.0).rem_euclid(1.0) < 0.34).then_some((st.quirk[1] > 0.0) as usize);
-        let elbow = |side: usize| 15.0 + if bent == Some(side) { 13.0 } else { 0.0 } + 5.0 * st.quirk[2 + side] - 3.0 * st.female + 8.0 * st.elder + 3.0 * st.heavy - 3.0 * st.child;
+        let elbow = |side: usize| 15.0 + if bent == Some(side) { 17.0 } else { 0.0 } + 5.0 * st.quirk[2 + side] - 3.0 * st.female + 8.0 * st.elder + 3.0 * st.heavy - 3.0 * st.child;
         // (no two arms hang alike: one hand at least some two centimetres ahead of the other, the one over the leg that
         // rests when neither is; a bent elbow brings the hand forward by about half as much as the whole arm would)
         let hand = |side: usize| 3.0 * q[side] + 0.45 * elbow(side);
@@ -1014,7 +1014,7 @@ fn hold(at: &mut [Quat], ix: &Ix, side: usize, h: Hold, coat: bool, body: Quat) 
         Hold::Hip => (Vec3::new(sg * 0.48, -0.74, -0.46), Vec3::new(-sg * 0.62, -0.60, 0.42), Vec3::new(-sg * 0.30, -0.55, 0.78), Vec3::new(-sg, -0.1, -0.2), 0.75),
         Hold::Pocket | Hold::Pockets if coat => (Vec3::new(sg * 0.34, -0.84, -0.42), Vec3::new(-sg * 0.30, -0.62, 0.72), Vec3::new(-sg * 0.70, -0.66, 0.10), Vec3::new(0.0, -0.2, -1.0), 0.8),
         Hold::Pocket | Hold::Pockets => (Vec3::new(sg * 0.34, -0.86, -0.38), Vec3::new(-sg * 0.10, -0.90, 0.42), Vec3::new(-sg * 0.12, -0.98, 0.12), Vec3::new(-sg, 0.0, -0.25), 0.45),
-        Hold::Belt | Hold::Belts => (Vec3::new(sg * 0.46, -0.82, -0.34), Vec3::new(-sg * 0.36, -0.42, 0.82), Vec3::new(-sg * 0.50, -0.85, 0.06), Vec3::new(-sg * 0.25, 0.0, -1.0), 1.0),
+        Hold::Belt | Hold::Belts => (Vec3::new(sg * 0.46, -0.82, -0.34), Vec3::new(-sg * 0.22, -0.55, 0.80), Vec3::new(-sg * 0.18, -0.96, 0.10), Vec3::new(-sg * 0.25, 0.0, -1.0), 1.0),
         Hold::Grip => (Vec3::new(sg * 0.12, -0.96, 0.22), Vec3::new(-sg * 0.90, -0.05, 0.42), Vec3::new(-sg * 0.92, -0.10, -0.24), Vec3::new(-sg * 0.10, -0.15, -1.0), 1.25),
         Hold::Back => (Vec3::new(sg * 0.22, -0.92, -0.32), Vec3::new(-sg * 0.55, -0.76, -0.34), Vec3::new(-sg * 0.72, -0.68, 0.0), Vec3::new(0.0, 0.0, -1.0), 1.3),
         _ => (Vec3::new(sg * 0.16, -0.97, 0.10), Vec3::new(-sg * 0.50, -0.70, 0.50), Vec3::new(-sg * 0.74, -0.66, 0.08), Vec3::new(0.0, 0.0, -1.0), 1.3),
@@ -1868,7 +1868,7 @@ fn bake(p: &Person, s: &Spec) -> Frames {
             if kept.holds(st, side) {
                 // on this body: the wrist on the hip bone, or the hands before or behind the belt, one over the other
                 let outer = side == Hold::side(st);
-                let y = match kept { Hold::Hip => 0.125, Hold::Back => 0.02, Hold::Pocket | Hold::Pockets => if st.coat { 0.125 } else { 0.06 }, Hold::Belt | Hold::Belts => 0.125, _ => -0.015 } * p.leg;
+                let y = match kept { Hold::Hip => 0.125, Hold::Back => 0.02, Hold::Pocket | Hold::Pockets => if st.coat { 0.125 } else { 0.06 }, Hold::Belt | Hold::Belts => 0.10, _ => -0.015 } * p.leg;
                 let sl = p.slice(rest_y + y);
                 let (z0, z1) = (sl.z0 - p.rest[ix.pelvis].z, sl.z1 - p.rest[ix.pelvis].z);
                 let off = (0.036 + if outer { 0.026 } else { 0.0 }) * p.k;
@@ -1876,7 +1876,7 @@ fn bake(p: &Person, s: &Spec) -> Frames {
                     // (the wrist in the cloth, and the hand down inside it)
                     Hold::Pocket | Hold::Pockets if st.coat => Vec3::new(sg * (sl.half_x * 0.84 - 0.006 * p.k), y, (z0 + z1) * 0.5 + (z1 - z0) * 0.25),
                     Hold::Pocket | Hold::Pockets => Vec3::new(sg * (sl.half_x * 0.93 - 0.010 * p.k), y, (z0 + z1) * 0.5 + (z1 - z0) * 0.12),
-                    Hold::Belt | Hold::Belts => Vec3::new(sg * sl.half_x * 0.74, y, (z0 + z1) * 0.5 + (z1 - z0) * 0.5 * 0.70 + 0.034 * p.k),
+                    Hold::Belt | Hold::Belts => Vec3::new(sg * sl.half_x * 0.84, y, (z0 + z1) * 0.5 + (z1 - z0) * 0.5 * 0.58 + 0.034 * p.k),
                     Hold::Grip => {
                         // just under the other elbow, the palm's length inside it, and before the belly
                         let o = 1 - side;
