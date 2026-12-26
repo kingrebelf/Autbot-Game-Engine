@@ -522,22 +522,37 @@ pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
 pub fn range_shape(p: WPos, up: Vec3, seed: u32, mtn: f32, above: f32, g: Vec3) -> f32 {
     let m = mtn.max(0.0);
     let q = m / (1.0 + m / 600.0);
-    let d = 285.0 * g.length().min(0.35) + 0.5 * q;
+    let gl = g.length();
+    let d = 175.0 * gl.min(0.35).sqrt() + 0.5 * q;
     let mut cr = 0.0;
-    let mut x1 = 0.0;
-    if m > 0.0 {
-        for o in 1..4u32 {
-            let x = noise_octave(p, 1, 11, o, seed ^ CREST_SEED).x;
-            let a = 0.65 - 0.13 * o as f32;
-            cr += a * (0.58 - (1.9 * x.abs()).min(1.0));
-            x1 += if o == 3 { 0.6 * x } else { x };
-        }
+    let mut x = Vec3::ZERO;
+    for o in 1..4u32 {
+        let v = noise_octave(p, 1, 11, o, seed ^ CREST_SEED).x;
+        x[o as usize - 1] = v;
+        cr += (0.65 - 0.13 * o as f32) * (0.58 - (1.9 * v.abs()).min(1.0));
     }
-    let h = d * crate::gully::ribs(p, up, g, seed ^ crate::gully::RIB_SEED) + q * cr - 0.6 * m;
+    let mut s = d * crate::gully::ribs(p, up, g, seed ^ crate::gully::RIB_SEED) + q * cr;
+    // (where crests of several sizes and a rib meet in one point they would add up to a thorn: the top is blunted)
+    let over = (s - 0.55 * d - 0.3 * q).max(0.0);
+    s -= 0.5 * over * over / (over + 50.0);
+    let h = s - 0.6 * m;
     let e = (above + h - 600.0).max(0.0);
     let t = e / (e + 500.0);
-    h + smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x1) - 0.35)
+    let h = h + smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x.x + x.y + 0.6 * x.z) - 0.35);
+    // Beds of hard and soft rock: walls and benches in turn, of two sizes, that dip and come and go along a face.
+    let w = smoothstep(0.06, 0.2, gl);
+    h + w * (smoothstep(-0.7, 0.0, x.z) * bench(above + h, 46.0, 0.6 * x.y) + smoothstep(-0.6, 0.1, x.x - x.y) * bench(above + h, 15.0, 1.4 * x.z))
 }
+
+/// Height added by beds of rock about `size` metres thick (0.7 to 2 times that) at a height `y`: six tenths of each a
+/// wall, the rest a bench. `dip` shifts them, in beds. Twin of bench in planet.wgsl.
+fn bench(y: f32, size: f32, dip: f32) -> f32 {
+    let v = y / size + dip;
+    let w = v + 0.22 * (2.3 * v).sin();
+    let u = w - w.floor();
+    0.9 * size * (0.583 * u).min(0.875 * (1.0 - u))
+}
+
 /// How much of `range_shape` a place has instead of `crest_breakup`. Twin of range_share in planet.wgsl.
 pub fn range_share(relief: f32, above: f32, open: f32) -> f32 {
     smoothstep(0.04, 0.25, relief) * smoothstep(120.0, 450.0, above) * open
@@ -2670,7 +2685,7 @@ mod tests {
         // the ribs and the shape of mapped mountains (written in another order there, so as sets; 800 is the shaders' fade)
         let set = |v: Vec<String>| v.into_iter().filter(|n| n != "800" && !n.contains("..")).collect::<std::collections::BTreeSet<_>>();
         let whole = include_str!("procgen.rs");
-        for (rs, a, b) in [(include_str!("gully.rs"), "pub fn ribs(", "fn ribs("), (whole, "pub fn range_shape(", "fn range_shape("), (whole, "pub fn range_share(", "fn range_share(")] {
+        for (rs, a, b) in [(include_str!("gully.rs"), "pub fn ribs(", "fn ribs("), (whole, "pub fn range_shape(", "fn range_shape("), (whole, "\nfn bench(", "fn bench("), (whole, "pub fn range_share(", "fn range_share(")] {
             let (a, b) = (set(numbers(rs, a, "\n}\n")), set(numbers(wgsl, b, "\n}\n")));
             assert!(a.len() > 3 && a == b, "mapped mountains differ between the engine and planet.wgsl:\n{a:?}\n{b:?}");
         }

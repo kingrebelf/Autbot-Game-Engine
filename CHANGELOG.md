@@ -43,6 +43,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   instead of one smooth cone with a horn on top. Land below 120 m above the sea, with all towns and roads, is unchanged.
 - Snow lies on the high ground, in gullies and on ledges, and thins out in patches downhill.
 - Rock faces seen from far away show large bands and patches, and distant shrubs come in more sizes.
+- Rock faces of those mountains rise in walls and benches of uneven height, with plants on the benches. Where several
+  crests meet there is a peak, no longer a smooth thorn.
 
 ### Light in streets
 - By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
