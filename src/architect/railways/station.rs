@@ -25,6 +25,9 @@ pub const BED: f32 = 5.2;
 /// How deep the one at the building is, and the one across.
 const DEEP: [f32; 2] = [5.4, 4.0];
 
+/// Length of the ramps at the ends of a platform.
+const RAMP: f32 = 9.0;
+
 /// Lay a station out. `gate`: which way along the line its road leaves.
 #[allow(clippy::too_many_arguments)]
 pub fn plan(land: &dyn Ground, rs: &RuleSet, opt: &SiteOptions, h: &Halt, side: f32, gate: f32, rail: &super::Rail, end: [bool; 2]) -> SettlementPlan {
@@ -154,7 +157,7 @@ pub fn item(k: &mut Kb, s: &SiteItem) -> bool {
             // the track is along -z
             let wall = if modern { Mat::new(M_CONCRETE, [0.56, 0.55, 0.53]) } else { Mat::new(M_BRICK, [0.45, 0.27, 0.21]) };
             let top = Mat::new(M_PAVING, if modern { [0.47, 0.465, 0.455] } else { [0.42, 0.41, 0.39] }).layer(1 | if modern { 4 } else { 8 });
-            let ramp = 9.0;
+            let ramp = RAMP;
             let e = hw - ramp;
             // the face under the edge stands back, for whoever fell
             bx(k, v(0.0, (h - 0.35) * 0.5 - 0.2, 0.12), v(e * 2.0, h + 0.05, l - 0.24), &wall);
@@ -333,11 +336,22 @@ pub fn item(k: &mut Kb, s: &SiteItem) -> bool {
     true
 }
 
+/// How wide a footbridge and its stairs are, and how many treads lead up.
+const BRIDGE: f32 = 2.0;
+const TREADS: i32 = 32;
+
+/// Where tread `i` of a footbridge `l` deep lies, from the top: its back edge's height and place along z. A landing half way.
+fn tread_at(i: i32, deck: f32, l: f32) -> (f32, f32) {
+    let run = l - BRIDGE - 1.4;
+    let k = i as f32 / TREADS as f32;
+    (deck * (1.0 - k), -l * 0.5 + BRIDGE + k * (run - 1.3) + if i > TREADS / 2 { 1.3 } else { 0.0 })
+}
+
 /// A bridge for passengers: across along x, `w` from landing to landing, stairs down along +z on both platforms.
 fn footbridge(k: &mut Kb, s: &SiteItem, iron: &Mat, modern: bool) {
     let [w, h, l] = s.size;
     let deck = h - 1.25;
-    let wide = 2.0;
+    let wide = BRIDGE;
     let x = w * 0.5 - wide * 0.5;
     let z0 = -l * 0.5 + wide * 0.5;
     let tread = if modern { Mat::new(M_CONCRETE, [0.55, 0.54, 0.52]) } else { Mat::new(M_WOOD, [0.36, 0.29, 0.21]) };
@@ -363,9 +377,9 @@ fn footbridge(k: &mut Kb, s: &SiteItem, iron: &Mat, modern: bool) {
     for q in [-1.0f32, 1.0] {
         side(k, v(q * hx, deck, z0 - e), v(q * hx, deck, z0 + e));
         // stairs, with a landing half way
-        let n = 32;
+        let n = TREADS;
         let run = l - wide - 1.4;
-        let at = |i: i32| { let i = i as f32; let rest = if i > n as f32 / 2.0 { 1.3 } else { 0.0 }; (deck - deck * i / n as f32, z0 + e + i / n as f32 * (run - 1.3) + rest) };
+        let at = |i: i32| tread_at(i, deck, l);
         for i in 0..n {
             let (y, z) = at(i);
             let step = (run - 1.3) / n as f32;
@@ -391,15 +405,44 @@ fn footbridge(k: &mut Kb, s: &SiteItem, iron: &Mat, modern: bool) {
 pub fn solids(s: &SiteItem) -> Option<Vec<(Vec3, Vec3)>> {
     let [w, h, l] = s.size;
     Some(match s.kind.as_str() {
-        "platform" => vec![(v(0.0, h * 0.5, 0.0), v(w * 0.5 - 9.0, h * 0.5, l * 0.5))],
+        "platform" => {
+            // (the ramps at its ends in steps nobody notices)
+            let (e, n) = (w * 0.5 - RAMP, 12);
+            let part = RAMP / n as f32;
+            let mut o = vec![(v(0.0, h * 0.5, 0.0), v(e, h * 0.5, l * 0.5))];
+            for i in 0..n {
+                let y = h * (1.0 - (i as f32 + 0.5) / n as f32);
+                o.extend([-1.0f32, 1.0].map(|x| (v(x * (e + part * (i as f32 + 0.5)), y - 0.5, 0.0), v(part * 0.5, 0.5, l * 0.5))));
+            }
+            o
+        }
         "platform_shelter" => vec![(v(0.0, h * 0.43, l * 0.5 - 0.05), v(w * 0.5, h * 0.43, 0.06))],
         "station_sign" => vec![(v(0.0, h * 0.5, 0.0), v(w * 0.5, h * 0.5, 0.08))],
         "platform_seat" => vec![(v(0.0, 0.22, 0.0), v(w * 0.5, 0.23, 0.25))],
         "buffer_stop" => vec![(v(0.0, 0.6, 0.0), v(1.2, 0.6, 1.0))],
         "platform_roof" | "platform_lamp" | "crossover" => vec![],
         "footbridge" => {
-            let (deck, wide) = (h - 1.25, 2.0);
-            vec![(v(0.0, deck - 0.05, -l * 0.5 + wide * 0.5), v(w * 0.5, 0.05, wide * 0.5))]
+            let (deck, wide) = (h - 1.25, BRIDGE);
+            let (e, hx, z0) = (wide * 0.5, w * 0.5, -l * 0.5 + wide * 0.5);
+            let x = hx - e;
+            let rail = 0.55;
+            let mut o = vec![(v(0.0, deck - 0.05, z0), v(hx, 0.05, e)), (v(0.0, deck + rail, z0 - e), v(hx, rail, 0.05)), (v(0.0, deck + rail, z0 + e), v(hx - wide, rail, 0.05))];
+            for q in [-1.0f32, 1.0] {
+                o.push((v(q * hx, deck + rail, z0), v(0.05, rail, e)));
+                // the treads, and the railings beside every four of them
+                for i in 0..TREADS {
+                    let (y, z) = tread_at(i, deck, l);
+                    let long = tread_at(i + 1, deck, l).1 - z;
+                    o.push((v(q * x, y - deck / TREADS as f32 - 0.15, z + long * 0.5), v(e, 0.15, long * 0.5)));
+                }
+                for i in (0..TREADS).step_by(4) {
+                    let ((y0, a), (y1, b)) = (tread_at(i, deck, l), tread_at(i + 4, deck, l));
+                    for f in [-1.0f32, 1.0] {
+                        o.push((v(q * x + f * e, (y0 + 1.0 + y1) * 0.5, (a + b) * 0.5), v(0.05, (y0 + 1.0 - y1) * 0.5, (b - a) * 0.5)));
+                    }
+                }
+            }
+            o
         }
         _ => return None,
     })

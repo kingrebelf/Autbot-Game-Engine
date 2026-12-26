@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Full avenues downtown
+- People walk along the main streets, where the shops and stops are, unless the way round is a third longer, so the avenues of a
+  city are fuller than its side streets.
+- The avenues of a big city have as many cars as wait at their lights at that hour, not as many as would pass on a free road.
+
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
   people share one of the 48 bodies. Two people in the same body who walk up to each other change into different ones out of sight.
@@ -23,6 +28,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Carriages have a proper inside for their time: panelling, brass racks and oil lamps in the age of steam; poles, screens,
   tables and strips of light today.
 - The start world has a railway between its newer towns.
+- The ramps and the footbridge of a station can be walked on, so both platforms can be reached, and a train is at its
+  platform as soon as the world is there.
 
 ### Smooth sandstone walls
 - Thick sandstone beds stand as great smooth faces with a few straight joints; the thin beds between them crumble. A
@@ -41,9 +48,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   wooden carriages, steel railcars, or electric units. `get_railways` says where each one is. Guide: docs/RAILWAYS.md.
 - Towns before the age of steam get no station.
 
-### Wet roads without ray tracing
-- A wet road mirrors the houses and lit windows beside it as a soft image, also between the puddles. It mirrored only the
-  sky: pale as the sky by day, black beside lit windows by night. With ray tracing on it did so already.
+### Wet streets mirror the houses
+- A road in the rain is dark and shows the houses, windows and sky beside it as a soft mirror image, also without ray tracing.
+  It used to reflect only the open sky and was as pale as the fog. Puddles show the same street more sharply, and a lamp's
+  streak runs on across them.
+- City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
+  in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
 ### Cars on the road
 - A car keeps the headlamps behind it off the road before it. Their light went through the car and lit the wet road

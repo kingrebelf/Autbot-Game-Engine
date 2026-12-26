@@ -12,8 +12,10 @@ use super::trains::{make_up, Unit};
 use super::{Path, Rail, RAIL_TOP};
 use crate::engine::Engine;
 use crate::scene::Entity;
+use crate::treegen::Mesh;
 use glam::{DVec3, EulerRot, Quat, Vec2, Vec3};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 pub const TAG: &str = "railway_train";
@@ -59,7 +61,12 @@ impl Line {
     fn new(name: &str, rail: Rail, path: Path) -> Line {
         let table = Timetable::new(&rail, rail.technology < 6.2);
         let n = table.trains;
-        Line { name: name.into(), units: make_up(&rail), table, path, bodies: vec![vec![]; n], stood: vec![None; n], smoke: vec![None; n], open: vec![0.0; n], rail }
+        let units = make_up(&rail);
+        // (made now, on other threads: the train is there when somebody comes to the station)
+        for i in 0..units.len() {
+            order(&item(&rail, &units, i));
+        }
+        Line { name: name.into(), units, table, path, bodies: vec![vec![]; n], stood: vec![None; n], smoke: vec![None; n], open: vec![0.0; n], rail }
     }
 
     /// Where vehicle `u` stands when the middle of its train is at `s`: the point on the rails under its middle, and how
@@ -220,19 +227,54 @@ fn run(e: &mut Engine, l: &mut Line, me: Vec2, here: &str, events: &mut Vec<(&'s
     }
 }
 
-/// Give a train its next vehicles; false while a model had to be made for it.
+/// The recipe of a train's vehicle `i`: each carriage has its own number, the same ones in every train share their model.
+fn item(r: &Rail, units: &[Unit], i: usize) -> SiteItem {
+    let u = &units[i];
+    let seed = if u.carriage() { i as u64 % 3 } else { 0 };
+    SiteItem { kind: u.kind.clone(), size: u.size, colors: r.livery.clone(), text: r.company.clone(), year: r.year, tech: r.technology, region: r.region.clone(), seed }
+}
+
+/// Models being made on other threads (none yet), and those nobody has fetched.
+static WORKSHOP: Mutex<Option<HashMap<String, Option<Mesh>>>> = Mutex::new(None);
+
+fn order(item: &SiteItem) {
+    let key = item.key();
+    let mut w = WORKSHOP.lock().unwrap_or_else(|e| e.into_inner());
+    if w.get_or_insert_default().contains_key(&key) {
+        return;
+    }
+    w.get_or_insert_default().insert(key.clone(), None);
+    let item = item.clone();
+    crate::engine::side_pool().spawn(move || {
+        let m = sitedraw::make(&item);
+        WORKSHOP.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(key, Some(m));
+    });
+}
+
+/// A model that was ordered, once it is finished.
+fn fetch(key: &str) -> Option<Mesh> {
+    let mut w = WORKSHOP.lock().unwrap_or_else(|e| e.into_inner());
+    let w = w.get_or_insert_default();
+    w.get(key)?.as_ref()?;
+    w.remove(key).flatten()
+}
+
+/// Give a train its next vehicles; false while a model of it is being made or was just handed over.
 fn couple(e: &mut Engine, l: &mut Line, k: usize) -> bool {
     while l.bodies[k].len() < l.units.len() {
         let u = l.units[l.bodies[k].len()].clone();
         let r = &l.rail;
-        // (each carriage of a train has its own number, the same ones in every train share their model)
-        let item = SiteItem { kind: u.kind, size: u.size, colors: r.livery.clone(), text: r.company.clone(), year: r.year, tech: r.technology, region: r.region.clone(), seed: (l.bodies[k].len() as u64) % 3 };
-        let mut new = None;
-        let (mesh, foot, scale) = sitedraw::ready(&item, |n| e.renderer.ent_meshes.contains_key(n), |n, m| new = Some((n, m)));
-        let made = new.is_some();
-        if let Some(m) = new {
-            e.add_generated_meshes(&[m]);
+        let item = item(r, &l.units, l.bodies[k].len());
+        let key = item.key();
+        let made = !e.renderer.ent_meshes.contains_key(&key);
+        if made {
+            let Some(m) = fetch(&key) else {
+                order(&item);
+                return false;
+            };
+            e.add_generated_meshes(&[(key.clone(), m)]);
         }
+        let (mesh, foot, scale) = sitedraw::ready(&item, |_| true, |_, _| {});
         let t = l.table.now(k, e.time);
         let (p, yaw, pitch) = l.pose(&l.units[l.bodies[k].len()], t.s, t.dir);
         let turn = Quat::from_euler(EulerRot::YXZ, yaw.to_radians(), pitch.to_radians(), 0.0);

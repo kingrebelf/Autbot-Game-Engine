@@ -883,7 +883,7 @@ fn ring(sim: &TrafficSim, net: &RoadNetwork) -> String {
         };
         format!("{} {} {:?} s {:.1}/{len:.1} lat {:.1}->{:.1} to {:?} plan {:?} stuck {:.0} grant {} {:?} {:?} {:?}", c.id, c.why, c.seg, c.s, c.lat, c.lat_target, c.conn.map(|k| (k.junction, k.idx)), c.plan.iter().take(3).map(|r| r.0).collect::<Vec<_>>(), c.stuck, c.committed.is_some(), c.state, c.maneuver.as_ref().map(|m| (m.s, m.len, m.back)), c.pos).replace("LaneId ", "").replace("ConnectorId ", "")
     };
-    seen.iter().take(1).chain(&seen[from..]).map(say).collect::<Vec<_>>().join("\n    ")
+    seen.iter().take(4).chain(&seen[from.max(4).min(seen.len())..]).map(say).collect::<Vec<_>>().join("\n    ")
 }
 
 /// What traffic does in a planned town: (cars, roads, junctions, most cars deadlocked at once, mean speed m/s, trips).
