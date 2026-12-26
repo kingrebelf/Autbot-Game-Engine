@@ -928,3 +928,34 @@ fn bodies_have_the_proportions_of_people() {
         assert!((0.127..0.137).contains(&head), "sex {sex}: a head is {head:.3} of the height");
     }
 }
+
+/// Where sleeves of another colour begin the edge is a clean line round the arm, not a saw.
+#[test]
+fn a_sleeve_is_set_in_along_a_clean_line() {
+    use std::collections::BTreeMap;
+    let mut all = vec![];
+    for (seed, sex, garment, detail) in [(44, "female", "jacket", "standard"), (7, "male", "jacket", "crowd"), (12, "male", "tshirt", "standard"), (5, "female", "hoodie", "crowd")] {
+        let c = human::generate(&resolve(json!({"seed": seed, "sex": sex, "age": 45, "detail": detail, "clothing": [{"garment": garment, "pattern": "contrast_sleeves"}, {"garment": "jeans"}, {"garment": "shoes"}]})));
+        let p = c.pieces.iter().find(|p| p.name.contains(garment)).unwrap_or_else(|| panic!("{garment}: {:?}", c.pieces.iter().map(|p| &p.name).collect::<Vec<_>>()));
+        // (pieces of the pattern share no vertices: places tell which edges meet)
+        let at = |i: u32| p.pos[i as usize].to_array().map(|x| (x * 1e5).round() as i32);
+        let mut sides: BTreeMap<([i32; 3], [i32; 3]), [u32; 2]> = BTreeMap::new();
+        for t in &p.tris {
+            let sleeve = t.iter().map(|&i| p.uv[i as usize][0]).sum::<f32>() / 3.0 * 16.0 > 10.5;
+            for k in 0..3 {
+                let (a, b) = (at(t[k]), at(t[(k + 1) % 3]));
+                sides.entry((a.min(b), a.max(b))).or_default()[sleeve as usize] += 1;
+            }
+        }
+        let mut near: BTreeMap<[i32; 3], Vec<[i32; 3]>> = BTreeMap::new();
+        for ((a, b), _) in sides.iter().filter(|x| x.1[0] > 0 && x.1[1] > 0) {
+            near.entry(*a).or_default().push(*b);
+            near.entry(*b).or_default().push(*a);
+        }
+        assert!(near.len() > 20, "{garment}: no seam found");
+        let v = |a: [i32; 3]| Vec3::from(a.map(|x| x as f32 * 1e-5));
+        let sharp = near.iter().filter(|(a, n)| n.len() != 2 || (v(**a) - v(n[0])).angle_between(v(n[1]) - v(**a)) > 1.0).count();
+        all.push((seed, garment, sharp, near.len()));
+    }
+    assert!(all.iter().all(|x| x.2 * 12 <= x.3), "corners in the seam of all its places: {all:?}");
+}
