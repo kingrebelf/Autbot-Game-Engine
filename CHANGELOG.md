@@ -4,12 +4,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Ride the trains
+- Walk up to a train at a platform and press the interact button to board it. Walk through the carriages, sit down by a
+  window and get off at the next stop. A line on the screen names the stop and counts down to it. `ride_train` does the
+  same for agents.
+- Modern trains open their sliding doors on the side of the platform.
+- The start world has a railway between its newer towns.
+
 ### Trains between towns
 - `plan_railways {build: true}` joins the towns by a railway: a double track with easy grades and wide bends that goes
   over roads and rivers on bridges, and a station at the edge of every town with platforms, a building, a footbridge and a
   road to town. Trains of the period run on it by timetable, stop at the platforms and go on: a steam engine with
   wooden carriages, steel railcars, or electric units. `get_railways` says where each one is. Guide: docs/RAILWAYS.md.
-- Towns before the age of steam get no station. Boarding a train is not possible yet.
+- Towns before the age of steam get no station.
 
 ### Cars on the road
 - A car keeps the headlamps behind it off the road before it. Their light went through the car and lit the wet road
