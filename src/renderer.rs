@@ -1962,8 +1962,10 @@ impl Renderer {
         let m_terrain_k = [next(), next()];
         let (m_terrain_lp, m_terrain_lp_s, m_grass_s, m_water_s, m_ent, m_particle, m_text, m_gully_bake, m_precip) = (next(), next(), next(), next(), next(), next(), next(), next(), next());
 
-        let compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &str| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(l), module: m, entry_point: Some(entry), compilation_options: Default::default(), cache: pcache.as_ref() })
+        // (what these two describe is made further down, all together: `make_together!`)
+        let compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &'static str| {
+            let (device, l, m, pc) = (device.clone(), l.clone(), m.clone(), pcache.clone());
+            Lazy::new(move || device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&l), module: &m, entry_point: Some(entry), compilation_options: Default::default(), cache: pc.as_ref() }))
         };
         let hiz = crate::hiz::HiZ::new(&device, postfx.depth(), width, height, 1);
         let sky_clouds = crate::sky_clouds::SkyClouds::new(&device, &m_sky_lite, &bgl_globals_lite, &hiz.bgl_cull, width, height);
@@ -2009,28 +2011,31 @@ impl Renderer {
         let hdr_blend = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
         let vl = [Some(vertex_layout())];
 
-        let render = |label: &str,
+        let render = |label: &'static str,
                       l: &wgpu::PipelineLayout,
                       m: &wgpu::ShaderModule,
-                      vs: &str,
-                      fs_entry: Option<&str>,
-                      buffers: &[Option<wgpu::VertexBufferLayout>],
+                      vs: &'static str,
+                      fs_entry: Option<&'static str>,
+                      buffers: &[Option<wgpu::VertexBufferLayout<'static>>],
                       targets: &[Option<wgpu::ColorTargetState>],
                       primitive: wgpu::PrimitiveState,
                       depth: Option<wgpu::DepthStencilState>,
                       ms: wgpu::MultisampleState,
-                      constants: &[(&str, f64)]| {
-            let co = || wgpu::PipelineCompilationOptions { constants, ..Default::default() };
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(l),
-                vertex: wgpu::VertexState { module: m, entry_point: Some(vs), compilation_options: co(), buffers },
-                primitive,
-                depth_stencil: depth,
-                multisample: ms,
-                fragment: fs_entry.map(|e| wgpu::FragmentState { module: m, entry_point: Some(e), compilation_options: co(), targets }),
-                multiview_mask: None,
-                cache: pcache.as_ref(),
+                      constants: &[(&'static str, f64)]| {
+            let (device, l, m, buffers, targets, constants, pc) = (device.clone(), l.clone(), m.clone(), buffers.to_vec(), targets.to_vec(), constants.to_vec(), pcache.clone());
+            Lazy::new(move || {
+                let co = || wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() };
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&l),
+                    vertex: wgpu::VertexState { module: &m, entry_point: Some(vs), compilation_options: co(), buffers: &buffers },
+                    primitive,
+                    depth_stencil: depth.clone(),
+                    multisample: ms,
+                    fragment: fs_entry.map(|e| wgpu::FragmentState { module: &m, entry_point: Some(e), compilation_options: co(), targets: &targets }),
+                    multiview_mask: None,
+                    cache: pc.as_ref(),
+                })
             })
         };
         let ms1 = wgpu::MultisampleState::default();
@@ -2183,6 +2188,19 @@ impl Renderer {
         let text_target = [Some(wgpu::ColorTargetState { format: out_format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
         let l_text = layout(&[Some(&bgl_text)]);
         let p_text = render("text", &l_text, &m_text, "vs", Some("fs"), &[], &text_target, prim(None), None, ms1, &[]);
+        // Every frame draws with these, so they are made here, but side by side: one after the other they took half a minute
+        // after an update that changed their shaders.
+        macro_rules! make_together {
+            ($($p:ident),* ; $($ps:ident),*) => {
+                let all: Vec<Box<dyn Fn() + Send + Sync>> = [$($p.maker(),)*].into_iter().chain([$($ps.iter().map(|p| p.maker()).collect::<Vec<_>>(),)*].into_iter().flatten()).flatten().collect();
+                rayon::iter::ParallelIterator::for_each(rayon::iter::IntoParallelRefIterator::par_iter(&all), |make| make());
+                $(let $p = $p.get().clone();)*
+                $(let $ps = $ps.map(|p| p.get().clone());)*
+            };
+        }
+        let t_made = std::time::Instant::now();
+        make_together!(p_cull, p_finalize, p_cull_tiles, p_finalize_tiles, p_skybake, p_shape_bake, p_gully_bake, p_veg, p_veg_shadow, p_veg_pre, p_veg_equal, p_veg_shadow_opaque, p_sky, p_ent, p_ent_fade, p_ent_glass, p_ent_on_road, p_particle, p_glare, p_ent_shadow, p_ent_local_shadow, p_text; p_gather, p_grass);
+        log::info!("the pipelines of every frame are ready after {:.2}s", t_made.elapsed().as_secs_f32());
 
         let perf = crate::perf::Perf::new(&device, &queue);
         let args_peek = crate::perf::BufferPeek::new(&device, (NUM_SLOTS * 20) as u64);
@@ -3239,6 +3257,51 @@ impl Renderer {
         let sh = shaped as usize;
         let warming = self.warmed.get() & (1u8 << (sh | 2)) != 0;
         if warming && (1..=6).contains(&k) && !list[k][sh].ready() && list[0][sh].ready() { 0 } else { k }
+    }
+
+    /// Start making the pipelines the first frame on the ground will want, while the world is still being loaded: on a new
+    /// driver or after an update they take half a minute, and that frame waited for them. `warm_pipelines` makes what is
+    /// missing and waits for those in the making. (Not on a processor that plays the graphics card: there the loading needs
+    /// the cores.)
+    pub fn start_pipelines(&self, adapter: &wgpu::AdapterInfo, shaped: bool, ground_cache: bool) {
+        if self.lowpoly || !ground_cache || adapter.device_type == wgpu::DeviceType::Cpu {
+            return;
+        }
+        let sh = shaped as usize;
+        let mut jobs: Vec<Box<dyn Fn() + Send + Sync>> = vec![];
+        // (kinds of ground: the full one and karst, which every first frame makes, and the plain one most land is)
+        for k in [0, 2, 7] {
+            jobs.extend(self.p_vbake[k][sh].maker());
+            jobs.extend(self.p_terrain_vc[k][sh].maker());
+        }
+        for l in &self.p_water_vc {
+            jobs.extend(l[sh].maker());
+        }
+        jobs.extend(self.p_grass_prep[sh].maker());
+        jobs.extend(self.p_herd_ground[sh].maker());
+        jobs.extend(self.p_grass_prep_far[sh].maker());
+        jobs.extend(self.p_terrain_shadow_vc.maker());
+        let jobs = std::sync::Arc::new(jobs);
+        let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 6);
+        for _ in 0..threads {
+            let (jobs, next, stop, pc) = (jobs.clone(), next.clone(), self.warm_stop.clone(), self.pipe_cache.clone());
+            let made = std::thread::Builder::new().name("pipelines".into()).spawn(move || {
+                crate::robust::step_back();
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(job) = jobs.get(i) else { break };
+                    job();
+                    // (the last one of all: a first frame that finds everything made writes nothing)
+                    if let (true, Some(c)) = (i + 1 == jobs.len(), &pc) {
+                        c.save();
+                    }
+                }
+            });
+            if let Ok(h) = made {
+                self.warm_threads.borrow_mut().push(h);
+            }
+        }
     }
 
     /// Make the lazy pipelines this frame draws with, together on all cores, and the first time a set is used

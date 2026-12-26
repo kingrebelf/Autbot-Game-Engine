@@ -639,6 +639,9 @@ fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: 
             Err(err) => return Err(format!("scene '{path}' could not be loaded: {err}")),
         }
     }
+    // (the ground's shape is known now; the towns and the ground still load for a while)
+    let shaped = e.cosmos.bodies.iter().any(|b| b.data.shape.as_ref().is_some_and(|s| s.field) || b.data.geo.is_some());
+    e.renderer.start_pipelines(&gpu.adapter.get_info(), shaped, e.settings.ground_cache);
     // (later scenes, loaded by agents, build at once as before; the start scene's towns are already queued)
     e.defer_builds = false;
     for n in &b.notes {
