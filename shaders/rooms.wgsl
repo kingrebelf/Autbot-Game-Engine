@@ -109,12 +109,13 @@ fn room_wood(uv: vec2f, base: vec3f, px: vec2f, raw: bool, used: bool) -> Mt {
         let e = uv - at;
         let far = abs(length(e) - 0.036 - 0.008 * rh(id, 353u));
         let whole = smoothstep(-0.5, 0.3, vn(e * 24.0 + cell * 5.0, 354u));
-        let ring = (1.0 - smoothstep(0.0012, 0.0032 + px.x + px.y, far)) * whole * step(0.35, rh(id, 355u)) * (1.0 - smoothstep(0.004, 0.012, max(px.x, px.y)));
+        let ring = (1.0 - smoothstep(0.0016, 0.0045 + 0.5 * (px.x + px.y), far)) * whole * step(0.3, rh(id, 355u)) * (1.0 - smoothstep(0.008, 0.028, max(px.x, px.y)));
         // (cuts run a little across the grain, few and fine)
         let t = vec2f(0.88 * uv.x + 0.47 * uv.y, 0.88 * uv.y - 0.47 * uv.x);
         let cut = smoothstep(0.50, 0.72, rn(t, vec2f(7.0, 330.0), 356u, px)) * smoothstep(0.0, 0.5, vn(uv * vec2f(2.1, 6.0), 357u));
         let grease = smoothstep(-0.1, 0.7, vn(uv * vec2f(2.6, 5.0) + 3.1, 358u));
-        b *= (1.0 - 0.42 * ring) * (1.0 - 0.20 * grease);
+        // (wine and ale stain dark, a hot mug leaves a pale ring in the wax)
+        b *= mix(1.0, select(0.45, 1.55, rh(id, 359u) > 0.6), ring) * (1.0 - 0.20 * grease);
         b = mix(b, base * 1.5 + 0.02, 0.35 * cut);
         return mt(b, g.ring * 0.00003 - g.pore * 0.00006 - 0.00015 * cut, 0.50 + 0.12 * sm + 0.16 * cut - 0.14 * grease + 0.05 * g.fibre);
     }
@@ -494,8 +495,8 @@ fn room_stone(uv: vec2f, base_in: vec3f, px: vec2f, side: f32, worn: bool, check
         let dip = rn(uv, vec2f(8.0, 9.0), 409u, px);
         // mud and spilt ale trodden in, less where most feet go
         let dirt = smoothstep(-0.35, 0.65, vn(uv * 0.75, 411u) + 0.45 * vn(uv * 2.7, 412u) + 0.2 * dip);
-        let spot = smoothstep(0.42, 0.6, rn(uv, vec2f(5.0, 5.5), 413u, px));
-        b *= mix(vec3f(1.0), vec3f(0.64, 0.58, 0.50), dirt) * (1.0 - 0.22 * spot);
+        let spot = smoothstep(0.15, 0.75, rn(uv, vec2f(5.0, 5.5), 413u, px) + 0.35 * rn(uv, vec2f(17.0, 19.0), 414u, px));
+        b *= mix(vec3f(1.0), vec3f(0.64, 0.58, 0.50), dirt) * (1.0 - 0.16 * spot);
         return mt(b * (1.0 + 0.05 * dip), 0.0011 * cloud + 0.0006 * dip + 0.0001 * cry, 0.60 - 0.14 * sm + 0.05 * cry);
     }
     return mt(b, 0.0, mix(0.8, polished + 0.13 * sm + 0.04 * cry, j));

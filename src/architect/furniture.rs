@@ -354,10 +354,10 @@ impl F {
     fn chair_here(&mut self, kind: u8) {
         let (wd, dark, cloth, metal) = (self.c.wood, self.c.dark, self.c.cloth, self.c.metal);
         // (what stands on a floor darkens it: without this chairs float in an evenly lit room)
-        floor_shade(&mut self.k, Vec3::ZERO, 0.4, 0.4, 0.5);
+        floor_shade(&mut self.k, Vec3::ZERO, 0.46, 0.46, 0.65);
         if kind != 9 {
             for (x, z) in CORNERS {
-                floor_shade(&mut self.k, v3(x * 0.19, 0.0, z * 0.19), 0.075, 0.075, 0.6);
+                floor_shade(&mut self.k, v3(x * 0.19, 0.0, z * 0.19), 0.12, 0.12, 0.8);
             }
         }
         match kind {
@@ -1215,10 +1215,10 @@ impl F {
             }
             self.legs(w - 0.05, d - 0.05, h - 0.033, 0.066, &wd);
             for (x, z) in CORNERS {
-                floor_shade(&mut self.k, v3(x * (w * 0.5 - 0.058), 0.0, z * (d * 0.5 - 0.058)), 0.13, 0.13, 0.65);
+                floor_shade(&mut self.k, v3(x * (w * 0.5 - 0.058), 0.0, z * (d * 0.5 - 0.058)), 0.18, 0.18, 0.8);
             }
         }
-        floor_shade(&mut self.k, Vec3::ZERO, w * 0.7, d * 0.75, 0.45);
+        floor_shade(&mut self.k, Vec3::ZERO, w * 0.7, d * 0.75, 0.6);
         let side = match item {
             "dining_set_4" => 1,
             "dining_set_6" => 2,
