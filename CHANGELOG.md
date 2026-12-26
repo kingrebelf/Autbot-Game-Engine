@@ -16,6 +16,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   under its bumper, so that it seemed to float.
 - The dark under a car lies on the road also when the car brakes or sinks on its springs. Its
   front slipped under the road.
+- A headlamp that faces the camera is a small bright core in a soft glow. It was a flat white disc with a sharp rim, and
+  an oval one when the view was zoomed in.
 
 ### Puddles with soft edges
 - A puddle passes slowly into the wet road round it. It had a crisp outline and a dark band like a stain.
