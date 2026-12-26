@@ -2,7 +2,7 @@
 //! two bind groups that expose them:
 //!
 //!   vegetation (veg.wgsl group 3): surface A/B, leaf A/B, impostor A/B, sampler
-//!   terrain (terrain.wgsl group 3): ground A/B, sampler
+//!   terrain (terrain.wgsl group 3): ground A/B, sampler, noise volume and its sampler
 //!
 //! and the surfaces of buildings (surftex.rs), which are bound with the globals (group 0, bindings 30 to 32).
 
@@ -58,6 +58,32 @@ fn upload_ground(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, layers
         }
     }
     tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
+}
+
+/// The noise volume of groundtex.rs (16 MB).
+fn upload_noise(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    let side = (crate::groundtex::NOISE_CELLS * crate::groundtex::NOISE_FINE) as u32;
+    let tex = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("ground noise"),
+            size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: side },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        bytemuck::cast_slice(&crate::groundtex::noise_volume()),
+    );
+    tex.create_view(&Default::default())
+}
+
+fn volume_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    let ty = wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D3, multisampled: false };
+    wgpu::BindGroupLayoutEntry { ty, ..tex_entry(binding) }
 }
 
 fn tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -263,7 +289,17 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
     entries.push(wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&imp_c) });
     let bg_veg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("veg textures bg"), layout: &bgl_veg, entries: &entries });
 
-    let bgl_ground = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("ground textures"), entries: &[tex_entry(0), tex_entry(1), samp_entry(2)] });
+    let bgl_ground = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("ground textures"), entries: &[tex_entry(0), tex_entry(1), samp_entry(2), volume_entry(3), samp_entry(4)] });
+    let noise = upload_noise(device, queue);
+    let noise_samp = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("ground noise"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        address_mode_w: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
     let t1 = std::time::Instant::now();
     let bc = device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
     let ground = crate::groundtex::build_ground(if bc { 2048 } else { 1024 }, bc);
@@ -276,6 +312,8 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
             wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&ga) },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&gb) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&noise) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&noise_samp) },
         ],
     });
     let leaf_a = views[2].clone();

@@ -11,6 +11,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   In the noon sun they burned out to near white.
 - The bank between a lawn in town and a raised square is turf. Bare rock showed there under the granite edging.
 
+### Faster ground
+- Lumps, tufts and frayed edges of the ground read their noise from a small volume made at start-up (16 MB on the graphics
+  card) instead of working it out for every pixel. The ground looks the same and fast flight takes less time.
+
 ### Shopping streets draw people
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
 - At lunch more office workers go out, some only to fetch something, and many take a turn round the block before they go back in.
@@ -2838,6 +2842,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Hairlines have soft edges, sideburns, a close line behind the ear and a tapered nape, without single dark locks on bare
   temples. Brows are closer and more even.
 - Short hair away from the sun is one head of hair: the contact shade no longer draws a dark rim round every lock.
+
+### People who stand in their own ways, and clothes with something on them
+- Everybody stands differently: weight on one leg, turned a little, a hand or both in the pockets of a coat or trousers, on
+  the hip, clasped in front or behind the back. Who does what is drawn from their seed, age and clothes.
+- New patterns: `print` (words, numbers and pictures on a chest), `chest_band`, `contrast_sleeves`, `colour_block`,
+  `side_stripes`, `tipped`, `marl`, `camo` and `quilted` jackets. T-shirts, hoodies, jackets, sweaters, polos, joggers and
+  shorts of the last decades come in them by themselves.
+- Seams, stitching and hems show from a few metres away.
+- The last of the fine checkered weave is gone from shaded car doors and the undersides of arcades.
 
 ## 0.1.0
 
