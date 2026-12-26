@@ -30,6 +30,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - From afar a low sun no longer lights rows of equal small teeth along the ledges of a rock wall.
 - Ridges and valleys start lower down on the long foot of a mountain, stones lie below the walls of dry mountains, and
   salt pans stay in low basins: on high ledges they looked like white spikes and snow.
+- The thick beds of a sandstone wall overhang the soft ones below and throw a shade on them, as deep as the sun stands high.
+- Sandy coasts are sand down to the water, with shingle on a stretch here and there; waves leave their stones in lines, most
+  of them small. Dark shingle came up in every trough of the ripples. Pools of a marsh gather in its hollows.
 
 ### Trains between towns
 - `plan_railways {build: true}` joins the towns by a railway: a double track with easy grades and wide bends that goes
