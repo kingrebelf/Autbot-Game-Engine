@@ -1758,7 +1758,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         g_eco_lava = 0.08 * smoothstep(10000.0, 60000.0, dist);
         g_delta = i.de.x;
         bs = biome_sample(b, i.clim, max(h - zero_level(b), 0.0), slope);
-        if (bs.e.z > 0.0 || bs.e.x > 0.0 || slope > 0.08) {
+        if (bs.e.z > 0.0 || bs.e.x > 0.0 || slope > 0.08 || (G.wet.y > 0.02 && dist < 300.0 && slope < 0.010)) {
             tended = lawn(b, wp, bs);
             bs = lawn_ground(bs, tended);
         }

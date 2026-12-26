@@ -685,7 +685,7 @@ pub fn make_map(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let yaw = e.yaw_deg();
     let show_npcs = p.get("npcs").and_then(|x| x.as_bool()).unwrap_or(true);
     let show_player = p.get("player").and_then(|x| x.as_bool()).unwrap_or(true);
-    let mut ov = Overlay { markers: markers(p)?, ..Default::default() };
+    let mut ov = Overlay { markers: markers(p)?, rails: crate::architect::railways::running::map_lines(e), ..Default::default() };
     // the major cities of an Earth body (earth.rs) on its world maps
     if kind == "world" && e.cosmos.bodies[e.frame_body].data.earth && p.get("cities").and_then(|x| x.as_bool()).unwrap_or(true) {
         for c in &crate::earth::CITIES {
@@ -1374,7 +1374,7 @@ fn refresh_minimap(e: &mut Engine) {
     let (tx, rx) = std::sync::mpsc::channel();
     e.nav.mini_job = Some(rx);
     let r = &e.nav.route;
-    let mut ov = Overlay::default();
+    let mut ov = Overlay { rails: crate::architect::railways::running::map_lines(e), ..Default::default() };
     if r.points.len() > 1 {
         // what lies behind the player is not shown
         let (_, at) = off_route(spec.center, &r.points);

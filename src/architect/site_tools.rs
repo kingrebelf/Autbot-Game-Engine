@@ -142,7 +142,7 @@ fn neighbours(except: &str) -> Vec<Neighbour> {
     let mut out: Vec<Neighbour> = agent::plans_where(|n, p| (p.facility.is_none() && !p.buildings.is_empty()).then(|| (n.to_string(), Neighbour { at: p.centre, radius: p.radius_m, people: p.population as f32, kind: siting::TOWN }))).into_iter().map(|x| x.1).collect();
     for (n, f) in facilities() {
         if n != except {
-            let kind = match f.kind.as_str() { "port" => siting::PORT, "airport" => siting::AIRPORT, _ => siting::INDUSTRY };
+            let kind = match f.kind.as_str() { "port" => siting::PORT, "airport" => siting::AIRPORT, "station" => siting::TOWN, _ => siting::INDUSTRY };
             // (the first circle is the site itself, the others its approaches)
             out.extend(f.keep_clear.iter().map(|c| Neighbour { at: [c[0], c[1]], radius: c[2], people: 0.0, kind }));
         }
@@ -472,6 +472,24 @@ fn gate_road(e: &Engine, name: &str, g: &super::sites::Gate, to: Vec2, there: &[
     for near in agent::plans_where(|_, p| {
         let of = |b: &super::settlement::Site| (b.obb.c, b.obb.half.length() + 9.0);
         Some(p.buildings.iter().map(of).filter(|(c, r)| c.distance(mid) < half + r && c.distance(from) > *r && c.distance(to) > *r).collect::<Vec<_>>())
+    }) {
+        field.avoid.extend(near);
+    }
+    // no road over the rails, but under their bridges
+    for near in agent::networks_where(|_, n| {
+        n.rail.as_ref()?;
+        let land = |w: &super::highways::plan::Way| {
+            let (mut s, mut last, mut out) = (0.0, None::<Vec2>, vec![]);
+            for q in w.xz() {
+                s += last.map_or(0.0, |l| l.distance(q));
+                last = Some(q);
+                if q.distance(mid) < half + 10.0 && !w.bridges.iter().any(|b| s > b[0] && s < b[1]) {
+                    out.push((q, w.width_m * 0.5 + 5.0));
+                }
+            }
+            out
+        };
+        Some(n.ways.iter().flat_map(land).collect::<Vec<_>>())
     }) {
         field.avoid.extend(near);
     }

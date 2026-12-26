@@ -82,6 +82,9 @@ pub struct Way {
     pub openings: Vec<[f32; 3]>,
     pub steepest_pct: f32,
     pub tightest_m: f32,
+    /// a railway's: stretches of its bridges where no pier may stand, for what passes below: [from_m, to_m]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub clear: Vec<[f32; 2]>,
 }
 
 impl Way {
@@ -210,6 +213,9 @@ pub struct Network {
     /// what it was planned by
     #[serde(skip_serializing_if = "crate::architect::brief")]
     pub rules: Rules,
+    /// this is a railway: its ways follow each other from end to end, station, line, station
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rail: Option<crate::architect::railways::Rail>,
 }
 
 impl Network {
@@ -260,10 +266,60 @@ pub struct Planner<'a> {
     /// exits in use, per place
     used: Vec<Vec<bool>>,
     region: String,
+    /// a railway is being laid: the roads are there already and stay as they are
+    rail: bool,
 }
 
 fn right(t: Vec2) -> Vec2 {
     Vec2::new(-t.y, t.x)
+}
+
+/// A level stretch of railway through a station: its middle, the way it runs, its rail level and half its length.
+#[derive(Clone, Copy, Debug)]
+pub struct Halt {
+    pub p: Vec2,
+    pub dir: Vec2,
+    pub y: f32,
+    pub half: f32,
+}
+
+/// A railway from station to station, laid over and under the roads there are. Returns its ways in order, station,
+/// line, station; or which leg could not be laid, and why.
+pub fn railway(g: &dyn Ground, roads: &[Way], kind: &Kind, r: &Rules, shut: &[(Vec2, f32)], halts: &[Halt], seed: u64) -> Result<Vec<Way>, (usize, String)> {
+    let span = halts.windows(2).map(|w| w[0].p.distance(w[1].p)).fold(0.0, f32::max);
+    let o = Options::default();
+    let mut net = Network { rules: r.clone(), ..Default::default() };
+    net.rules.kinds.insert("railway".into(), kind.clone());
+    let rules = net.rules.clone();
+    net.ways = roads.iter().enumerate().map(|(i, w)| Way { id: i, crossings: vec![], openings: vec![], ..w.clone() }).collect();
+    let apart = roads.iter().filter(|w| w.width_m > 6.5).map(|w| (w.xz(), 45.0, 0.8)).collect();
+    let mut pl = Planner { g, tiles: Tiles::new(g, if span > 40_000.0 { 24.0 } else { 14.0 }), r: &rules, o: &o, rng: Rng::new(seed), net, ob: Obstacles { shut: shut.to_vec(), apart, share: vec![], seed }, used: vec![], region: String::new(), rail: true };
+    let proto = Way { kind: "railway".into(), role: "rail".into(), surface: "railway".into(), width_m: kind.width(), ..Default::default() };
+    // (the search may not turn on the spot; the line itself has bends as wide as `hairpin_m`)
+    let search = Kind { hairpin_m: 0.0, ..kind.clone() };
+    let mut out: Vec<Way> = vec![];
+    for (i, h) in halts.iter().enumerate() {
+        if i > 0 {
+            let a = &halts[i - 1];
+            let end = |p: Vec2, dir: Vec2, y: f32| Term { dir: Some(dir), y: Some(y), slope: Some(0.0), straight: 20.0, ..Term::open(p) };
+            let (ta, tb) = (end(a.p + a.dir * a.half, a.dir, a.y), end(h.p - h.dir * h.half, -h.dir, h.y));
+            let (path, _) = route(g, &pl.tiles, &search, ta.p, tb.p, ta.dir, tb.dir, &pl.ob).ok_or((i - 1, "no way over the land".to_string()))?;
+            let id = pl.build(kind, &proto, &path, ta, tb).map_err(|e| (i - 1, e))?;
+            let mut w = pl.net.ways[id[0]].clone();
+            w.clear = w.crossings.iter().filter(|c| c.over).map(|c| w.span_over(c.at_m, &pl.net.ways[c.other], 1.6)).collect();
+            w.crossings.clear();
+            out.push(w);
+        }
+        let n = (h.half / 5.0).round().max(2.0) as usize * 2;
+        let pts: Vec<Vec2> = (0..=n).map(|k| h.p + h.dir * h.half * (k as f32 / n as f32 * 2.0 - 1.0)).collect();
+        let (ground, water) = pts.iter().map(|p| g.height_water(p.x, p.y)).unzip();
+        out.push(Way { length_m: h.half * 2.0, points: pts.iter().map(|p| [p.x, h.y, p.y]).collect(), bank: vec![0.0; n + 1], ground, water, tightest_m: 9999.0, role: "station".into(), ..proto.clone() });
+    }
+    for (i, w) in out.iter_mut().enumerate() {
+        w.id = i;
+        w.bank.fill(0.0);
+    }
+    Ok(out)
 }
 
 /// Lay out everything between these places.
@@ -285,7 +341,7 @@ pub fn plan(g: &dyn Ground, places: Vec<Place>, r: &Rules, o: &Options, region: 
         ob.shut.extend(p.keep_clear.iter().map(|c| (Vec2::new(c[0], c[1]), c[2] + 15.0)));
     }
     let used = places.iter().map(|p| vec![false; p.exits.len()]).collect();
-    let mut pl = Planner { g, tiles: Tiles::new(g, cell), r, o, rng: Rng::new(o.seed).derive(0x4149), net: Network { places, rules: r.clone(), ..Default::default() }, ob, used, region: region.to_string() };
+    let mut pl = Planner { g, tiles: Tiles::new(g, cell), r, o, rng: Rng::new(o.seed).derive(0x4149), net: Network { places, rules: r.clone(), ..Default::default() }, ob, used, region: region.to_string(), rail: false };
     pl.links();
     let links = pl.net.links.clone();
     // the busiest first: lesser roads fit round them. A place's own gates for trucks before that place's others
@@ -761,22 +817,39 @@ impl Planner<'_> {
             }
         }
         let first = align::profile(&ground, &water, ds, &rules, true, &holds, lead).0;
-        let mut crossings = vec![];
-        for (s, w, ws) in &apart {
-            let o = &self.net.ways[*w];
-            let (_, t, y, bank) = o.at(*ws);
-            let i = idx(*s);
-            let mine = (pts[(i + 1).min(pts.len() - 1)] - pts[i.saturating_sub(1)]).normalize_or(Vec2::X);
-            let sin = t.perp_dot(mine).abs().max(0.35);
-            let over = first[i] >= y - 1.5 || o.on_bridge(*ws);
-            let tilt = bank.abs() * o.half(*ws) + 0.2;
-            let (reach, h) = if over { ((o.half(*ws) + 3.0) / sin, Hold::Above(y + CLEAR_M + tilt)) } else { ((o.half(*ws) + 1.0) / sin, Hold::Below(y - CLEAR_M - tilt)) };
-            for k in idx(s - reach)..=idx(s + reach) {
-                holds.push((k, h));
+        // over or under what it crosses. A line that would have to dive under one road right beside another that it
+        // climbs over is laid over both
+        let cross = |climb: bool| {
+            let (mut holds, mut crossings) = (holds.clone(), vec![]);
+            for (s, w, ws) in &apart {
+                let o = &self.net.ways[*w];
+                let (_, t, y, bank) = o.at(*ws);
+                let i = idx(*s);
+                let mine = (pts[(i + 1).min(pts.len() - 1)] - pts[i.saturating_sub(1)]).normalize_or(Vec2::X);
+                let sin = t.perp_dot(mine).abs().max(0.35);
+                let over = if self.rail {
+                    // over the road, or under a bridge of its that leaves room
+                    climb || !(o.on_bridge(*ws) && y - ground[i] > CLEAR_M && first[i] < y - 2.0)
+                } else {
+                    first[i] >= y - 1.5 || o.on_bridge(*ws)
+                };
+                let tilt = bank.abs() * o.half(*ws) + 0.2;
+                let (reach, h) = if over { ((o.half(*ws) + 3.0) / sin, Hold::Above(y + CLEAR_M + tilt)) } else { ((o.half(*ws) + 1.0) / sin, Hold::Below(y - CLEAR_M - tilt)) };
+                for k in idx(s - reach)..=idx(s + reach) {
+                    holds.push((k, h));
+                }
+                crossings.push(Crossing { at_m: *s, other: *w, other_at_m: *ws, over });
             }
-            crossings.push(Crossing { at_m: *s, other: *w, other_at_m: *ws, over });
+            let (y, steep) = align::profile(&ground, &water, ds, &rules, true, &holds, lead);
+            (y, steep, crossings)
+        };
+        let (mut y, mut steep, mut crossings) = cross(false);
+        if self.rail && steep > rules.grade * 1.6 && crossings.iter().any(|c: &Crossing| !c.over) {
+            let up = cross(true);
+            if up.1 < steep {
+                (y, steep, crossings) = up;
+            }
         }
-        let (y, steep) = if apart.is_empty() { align::profile(&ground, &water, ds, &rules, true, &holds, lead) } else { align::profile(&ground, &water, ds, &rules, true, &holds, lead) };
         for c in &crossings {
             let (oy, m) = (self.net.ways[c.other].at(c.other_at_m).2, y[idx(c.at_m)]);
             if (m - oy).abs() < 5.0 {
@@ -794,7 +867,8 @@ impl Planner<'_> {
         }
         level.retain(|(_, w, ws)| !self.net.ways[*w].on_bridge(*ws));
         if steep > rules.grade * if slip { 1.9 } else { 1.6 } {
-            return Err(format!("too steep: {:.0} % where a {} takes {:.0} %", steep * 100.0, kind.label, kind.grade_pct));
+            let at = y.windows(2).enumerate().max_by(|a, b| (a.1[1] - a.1[0]).abs().total_cmp(&(b.1[1] - b.1[0]).abs())).map_or(0, |(i, _)| i);
+            return Err(format!("too steep: {:.0} % where a {} takes {:.0} %, {:.0} m along it of {len:.0}", steep * 100.0, kind.label, kind.grade_pct, at as f32 * ds));
         }
         let deepest = y.iter().zip(&ground).map(|(y, g)| g - y).fold(0.0, f32::max);
         if deepest > kind.cut_m * 2.2 {
@@ -827,7 +901,7 @@ impl Planner<'_> {
             add_span(&mut way.bridges, span);
         }
         // the roads it goes under get bridges
-        for c in crossings.iter().filter(|c| !c.over) {
+        for c in crossings.iter().filter(|c| !c.over && !self.rail) {
             let o = &mut self.net.ways[c.other];
             let span = o.span_over(c.other_at_m, &way, 8.5);
             add_span(&mut o.bridges, span);

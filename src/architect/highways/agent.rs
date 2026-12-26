@@ -7,6 +7,7 @@ use super::{draw, interpret, Rules};
 use crate::architect::agent::{self as store, body_name, EngineGround};
 use crate::architect::grade::{Disc, Graded};
 use crate::architect::city;
+use crate::architect::railways::agent as railways;
 use crate::architect::settlement::SettlementPlan;
 use crate::architect::{epoch, geom, kit, merge, profile_from};
 use crate::engine::{Engine, StampDef};
@@ -19,6 +20,8 @@ use std::sync::Arc;
 
 /// The name a network is kept under when none is given.
 const NAME: &str = "highways";
+/// The kind of site that a railway station is: its road to town is its own, highways do not lead to it.
+const STATION: &str = "station";
 /// Prefix of the plain roads `plan_freight` lays from a port or factory until there is a real network.
 const STOPGAP: &str = "freight:";
 /// A site no further than this from a city's districts is reached by the city's roads, not by a highway of its own.
@@ -131,7 +134,7 @@ fn place_of(name: &str, plans: &[&SettlementPlan]) -> Place {
 }
 
 /// Every settlement, city and site that is planned, as places. Also the shaping of the land under those not yet built.
-pub(super) fn known_places() -> (Vec<Place>, Vec<Disc>) {
+pub(in crate::architect) fn known_places() -> (Vec<Place>, Vec<Disc>) {
     store::with_plans(|plans, cities| {
         let mut groups: BTreeMap<String, Vec<&SettlementPlan>> = BTreeMap::new();
         let mut discs = vec![];
@@ -139,7 +142,7 @@ pub(super) fn known_places() -> (Vec<Place>, Vec<Disc>) {
         for (k, p, built) in plans {
             let site = p.stats.get("site").is_some();
             let arterials = cities.iter().any(|(_, list)| list.contains(k));
-            if k.starts_with(STOPGAP) || !site && p.buildings.is_empty() && !arterials {
+            if k.starts_with(STOPGAP) || p.facility.as_ref().is_some_and(|f| f.kind == STATION) || !site && p.buildings.is_empty() && !arterials {
                 continue;
             }
             // (a port or airport is a place of its own, also where a city planned it: its lorries need a road to its gate)
@@ -232,21 +235,14 @@ fn commonest(places: &[Place], f: fn(&Place) -> &str) -> Option<String> {
     n.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k.to_string())
 }
 
-pub fn plan_highways(e: &mut Engine, p: &Value) -> Result<Value, String> {
-    let t0 = std::time::Instant::now();
-    let name = text(p, "name").unwrap_or(NAME).to_string();
-    let (mut places, discs) = places(p)?;
-    if places.len() < 2 {
-        return Err("roads need at least two places to join: plan_settlement or plan_city first, or pass places: [{pos: [x, z], population}, ...]".into());
-    }
-    // era and region: as asked, else those of the places
-    let words = text(p, "describe").unwrap_or("");
+/// The caller's knobs with the era and region that most of the places are of where the caller names none.
+pub(in crate::architect) fn period(e: &Engine, p: &Value, places: &[Place]) -> Value {
     let world = crate::architect::agent::in_world(e, p);
     let mut q = p.clone();
     let (_, said) = profile_from(p);
     let knobs: [(&str, fn(&Place) -> &str); 2] = [("era", |p| &p.era), ("region", |p| &p.region)];
     for (k, f) in knobs {
-        if text(p, k).is_none() && said.get(k).is_none_or(|v| v.is_null()) && let Some(v) = commonest(&places, f) {
+        if text(p, k).is_none() && said.get(k).is_none_or(|v| v.is_null()) && let Some(v) = commonest(places, f) {
             q[k] = json!(v);
         }
     }
@@ -261,6 +257,31 @@ pub fn plan_highways(e: &mut Engine, p: &Value) -> Result<Value, String> {
             }
         }
     }
+    q
+}
+
+pub fn plan_highways(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    // railways go over the roads: they are taken up first and laid again over the new ones
+    let mut rails = if p.get("build").and_then(|v| v.as_bool()).unwrap_or(false) { railways::take_up_all(e) } else { vec![] };
+    let out = lay_highways(e, p, &mut rails);
+    if !rails.is_empty() {
+        railways::relay(e, &mut rails);
+    }
+    out
+}
+
+fn lay_highways(e: &mut Engine, p: &Value, rails: &mut Vec<(String, Value)>) -> Result<Value, String> {
+    let t0 = std::time::Instant::now();
+    let name = text(p, "name").unwrap_or(NAME).to_string();
+    let (mut places, discs) = places(p)?;
+    if places.len() < 2 {
+        return Err("roads need at least two places to join: plan_settlement or plan_city first, or pass places: [{pos: [x, z], population}, ...]".into());
+    }
+    // era and region: as asked, else those of the places
+    let words = text(p, "describe").unwrap_or("");
+    let q = period(e, p, &places);
+    let said = profile_from(p).1;
+    let set = |v: &Value, k: &str| v.get(k).is_some_and(|x| !x.is_null());
     let (prof, info) = profile_from(&q);
     // roads of a period asked for are of that period all the way; otherwise each suits the places it joins
     if ["era", "year"].iter().any(|k| set(p, k) || said.get(k).is_some_and(|v| !v.is_null())) {
@@ -363,6 +384,9 @@ pub fn plan_highways(e: &mut Engine, p: &Value) -> Result<Value, String> {
     store::keep_network(&name, SettlementPlan { label: "Highways".into(), year: prof.year, seed: o.seed, stats: json!({"era": prof.era, "region": prof.region, "highways": joined}), ..store::empty_plan() }, p.clone(), made, Arc::new(net));
     if build {
         store::join_up(e);
+        if !rails.is_empty() {
+            out["railways"] = railways::relay(e, rails);
+        }
     }
     if build && p.get("traffic").and_then(|v| v.as_bool()).unwrap_or(true) {
         // lanes, junction rules and navigation over the towns and the roads between them
@@ -424,12 +448,15 @@ pub fn get_highways(_e: &mut Engine, p: &Value) -> Result<Value, String> {
 pub fn road_inputs(name: &str) -> Option<(Vec<RoadInput>, Vec<String>, String, String)> {
     let (era, year) = store::with_plan(name, |p| (p.stats.get("era").and_then(|v| v.as_str()).unwrap_or("").to_string(), p.year))?;
     let year = if year != 0 { year } else { epoch::year_in(&era) };
+    if store::with_network(name, |n| n.rail.is_some())? {
+        return None;
+    }
     store::with_network(name, |n| {
         let inputs = n.ways.iter().map(|w| RoadInput { year: Some(year.min(epoch::year_in(n.period(w, &era)))), ..road_input(n, w, name) }).collect();
         // (each plan once: a city's port or airport is a place of its own and also one of the city's plans)
         let mut plans: BTreeSet<String> = n.places.iter().flat_map(|p| p.quarters.iter().chain([&p.name]).flat_map(|q| store::plans_of(q))).collect();
         // and the road to town of a site that the network does not reach
-        plans.extend(store::plan_names().into_iter().filter(|k| stopgap_site(k).is_some_and(|site| n.places.iter().any(|p| p.name == site || p.quarters.iter().any(|q| q == site)))));
+        plans.extend(store::plan_names().into_iter().filter(|k| stopgap_site(k).is_some_and(|site| n.places.iter().any(|p| p.name == site || p.quarters.iter().any(|q| q == site)) || crate::architect::railways::agent::is_station(site))));
         (inputs, plans.into_iter().collect::<Vec<_>>())
     })
     .map(|(i, mut p)| {

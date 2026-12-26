@@ -2485,7 +2485,12 @@ fn crop_run(b: u32, p: WPos, run: vec2u, o0: CropAt) -> CropAt {
 // (The largest answer of any edit counts, whatever their order: the runs are read one after the other, the widest edits
 // first, as those most often settle it. Merging the runs read four of their heads for every edit, and a pixel of a city
 // has dozens.)
-fn drained(b: u32, p: WPos) -> vec2f {
+// The edits are kept at the datum's radius, and so are their cells: a place on the ground (a pixel's) is brought down to
+// it first. Measured from 98 m up, no edit narrower than that reached it.
+fn drained(b: u32, at: WPos) -> vec2f {
+    let c = vec3f(at.i) + at.f;
+    let far = length(c);
+    let p = wpos_add(at, c * ((PL.bodies[b].center.w - far) / far));
     let it = edit_iter(b, p);
     var w = drained_run(b, p, it.r3, vec2f(0.0));
     w = drained_run(b, p, it.r2, w);
@@ -2883,11 +2888,11 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
 }
 
 // How far this place is lawn and garden instead of wild land: where the ground was cleared (see `drained`), but not
-// in deserts and on sand, where a town stands on the bare ground.
+// in deserts and on sand, where a town stands on the bare ground. (Water is drained from bare mud and sand as well.)
 fn lawn(b: u32, p: WPos, s: BiomeSample) -> vec2f {
     let green = (1.0 - smoothstep(0.3, 0.6, s.e.w)) * (1.0 - smoothstep(0.3, 0.6, s.b.w));
-    if (green <= 0.0) { return vec2f(0.0); }
-    return green * drained(b, p);
+    if (green <= 0.0 && s.e.z <= 0.0) { return vec2f(0.0); }
+    return vec2f(select(green, 1.0, s.e.z > 0.0), green) * drained(b, p);
 }
 // Wet ground that became lawn (k from `lawn`) grows an ordinary sward: the pools and the bare mud of a marsh, bog or
 // flood plain are gone, and so are the straw of its sedge and its heather.

@@ -112,7 +112,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
             s.seen = g;
             let all = facilities();
             s.sites.retain(|b| all.iter().any(|(n, _)| *n == b.name));
-            for (n, f) in all.into_iter().filter(|(_, f)| f.kind != "industrial") {
+            for (n, f) in all.into_iter().filter(|(_, f)| matches!(f.kind.as_str(), "airport" | "port")) {
                 match s.sites.iter_mut().find(|b| b.name == n) {
                     Some(b) => {
                         if b.f.centre != f.centre || b.f.stands.len() != f.stands.len() || b.f.berths.len() != f.berths.len() {
