@@ -50,7 +50,7 @@ try:
         time.sleep(0.2)
     check("the train is there", n >= 25, round(time.time() - t0, 1))
     # over the footbridge, from one platform to the other
-    e = [x for x in call("query_entities", tags=["architect"], near=[q[0], q[1], q[2]], radius=90, limit=5000)["entities"] if (x.get("data") or {}).get("object") == "footbridge" or "footbridge" in json.dumps(x)]
+    e = [x for x in call("query_entities", tag="architect", near=[q[0], q[1], q[2]], radius=90, limit=5000, full=True)["entities"] if (x.get("data") or {}).get("object") == "footbridge" or "footbridge" in json.dumps(x)]
     if not e: print("no bridge found", flush=True)
     else:
         e = call("get_entity", id=e[0]["id"]); c = e["position"]; y = math.radians(e["rotation"][0]); f = e["data"]["foot"]; w, h, d_ = e["data"]["kit"]["o"]["size"]
