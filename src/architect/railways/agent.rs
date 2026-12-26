@@ -176,7 +176,8 @@ pub fn plan_railways(e: &mut Engine, p: &Value) -> Result<Value, String> {
         .zip(&halts)
         .map(|(t, h)| {
             let town = list[*t].name.clone();
-            Stop { name: title(&town), site: format!("{name}/{town}"), s: path.nearest(h.p), town }
+            let called = p.get("names").and_then(|v| v.get(&town)).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+            Stop { name: called.map_or_else(|| title(&town), |c| c.chars().take(24).collect()), site: format!("{name}/{town}"), s: path.nearest(h.p), town }
         })
         .collect();
     let left = p.get("left_hand").and_then(|v| v.as_bool()).unwrap_or_else(|| kit::drives_left(&prof.region));

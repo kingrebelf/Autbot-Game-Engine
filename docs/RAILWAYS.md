@@ -65,7 +65,8 @@ by `railway` and `train`, also while it runs. Events: `train_boarded {railway, t
 
 ## The start world
 
-The start scene joins its newer towns by a railway of its own.
+The start scene joins its newer towns by a railway of its own: Meridian Central (the future city), Millbrook (the industrial
+town) and Maple Grove (the suburb). `names` in `plan_railways` gave them these names.
 
 ## Not there yet
 

@@ -1129,6 +1129,7 @@ fn build() -> Vec<Tool> {
             .param(num("max_km", "Without places: how far from the player a town may lie (default 40).").range(1.0, 200.0))
             .param(boolean("lanes", "With build: make the lane network anew, for the stations' roads (default true)."))
             .param(int("seed", "Variation seed (default 1).").min(0.0))
+            .param(obj("names", "What the stations are called, by town: {coal_town: \"Millbrook\"} (default: after the towns)."))
             .param(string("name", "Name to keep it under (default 'railways'). Planning again with the same name replaces it; clear_settlement removes it."))
             .param(boolean("build", "Build it in the world."))
             .returns("{name, company, length_km, speed_kmh, trains, round_trip_min, bridges, stations: [{town, name, site, pos, km}], notes, built?}")

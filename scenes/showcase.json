@@ -331,7 +331,12 @@
   {
    "method": "plan_railways",
    "params": {
-    "build": true
+    "build": true,
+    "names": {
+     "future_city": "Meridian Central",
+     "industrial_town": "Millbrook",
+     "american_suburb": "Maple Grove"
+    }
    },
    "_what": "A railway between the towns that are new enough for one"
   }
