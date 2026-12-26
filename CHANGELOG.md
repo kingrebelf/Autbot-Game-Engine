@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Cars on the road
+- The dark under a car lies on the road also when the car brakes or sinks on its springs. It slipped under the road at
+  the front, and on a wet street at night the car seemed to float.
+
 ### Puddles in the rain and lived-in lawns
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
   A far puddle no longer looks like a clean pale patch of paint.

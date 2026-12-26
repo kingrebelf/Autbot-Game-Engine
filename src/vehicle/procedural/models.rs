@@ -211,6 +211,9 @@ impl Shared {
     }
 }
 
+/// How far over the road the dark under a car lies, metres: a braking bus presses its front tyres in by two centimetres.
+pub const SHADE_LIFT: f32 = 0.03;
+
 /// The dark on the ground under a car (entity.wgsl CAR_SHADE): `m`, `p` its frame and the ground under its middle.
 pub struct Shade(MeshRange);
 
@@ -226,7 +229,7 @@ impl Shade {
         let k = 0.9 * (1.0 - ((distance - 90.0) / 50.0).clamp(0.0, 1.0));
         let s = super::spec(KINDS[kind])?;
         let (x, z) = (s.width as f32 * 0.5, s.length as f32 * 0.5);
-        let m = model * Mat4::from_translation(Vec3::Y * 0.02) * Mat4::from_scale(Vec3::new(x + 0.5, 1.0, z + 0.5));
+        let m = model * Mat4::from_translation(Vec3::Y * SHADE_LIFT) * Mat4::from_scale(Vec3::new(x + 0.5, 1.0, z + 0.5));
         (k > 0.0).then(|| EntityDraw { mesh: self.0, gpu: EntGpu { model: m.to_cols_array_2d(), color: [x, z, k, 1.0], params: [0.0; 4], shade: [0.0; 4] } })
     }
 }
@@ -304,6 +307,38 @@ impl Fit {
         let m = turn.as_dmat3();
         Pose { m, p: o + to.as_dvec3() - m * from.as_dvec3(), dent }
     }
+}
+
+/// The ground a car stands on, for the dark under it: `at` (the body's own frame) laid through the lowest points of its
+/// tyres. The body itself will not do: it sinks on its springs by some centimetres, dips its nose under the brakes, and
+/// the dark was then under the road and not seen.
+pub fn standing(s: &Sim, at: &Pose) -> (DMat3, DVec3) {
+    // (a loaded tyre's nodes stand this far in the ground)
+    const PRESSED_IN: f64 = 0.012;
+    // where the tyres meet the ground: how far right and back of its middle, and how high
+    let mut feet = vec![];
+    for w in &s.wheels {
+        let low = w.def.tire_nodes.iter().filter_map(|&i| s.x.get(i)).min_by(|a, b| a.y.total_cmp(&b.y));
+        if let Some(q) = low {
+            let d = *q - at.p;
+            feet.push((d.dot(at.m.x_axis), d.dot(at.m.z_axis), q.y + PRESSED_IN));
+        }
+    }
+    let mean = |on: &dyn Fn(&(f64, f64, f64)) -> bool| {
+        let (n, sum) = feet.iter().filter(|f| on(f)).fold((0.0, DVec3::ZERO), |(n, t), f| (n + 1.0, t + DVec3::new(f.0, f.1, f.2)));
+        (n > 0.0).then(|| sum / n)
+    };
+    let slope = |a: Option<DVec3>, b: Option<DVec3>, i: usize| match (a, b) {
+        (Some(a), Some(b)) if (b[i] - a[i]).abs() > 0.5 => (b.z - a.z) / (b[i] - a[i]),
+        _ => 0.0,
+    };
+    let Some(mid) = mean(&|_| true) else { return (at.m, at.p) };
+    let across = slope(mean(&|f| f.0 < 0.0), mean(&|f| f.0 >= 0.0), 0);
+    let along = slope(mean(&|f| f.1 < 0.0), mean(&|f| f.1 >= 0.0), 1);
+    let level = |v: DVec3, k: f64| (DVec3::new(v.x, 0.0, v.z).normalize_or(v) + DVec3::Y * k).normalize();
+    let (x, z) = (level(at.m.x_axis, across), level(at.m.z_axis, along));
+    let y = z.cross(x).normalize_or(DVec3::Y);
+    (DMat3::from_cols(x, y, z), DVec3::new(at.p.x, mid.z - mid.x * across - mid.y * along, at.p.z))
 }
 
 /// A wheel's placement from its nodes: columns out, back, up (turning with it), and its middle.
