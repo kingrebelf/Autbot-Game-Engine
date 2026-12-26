@@ -2831,6 +2831,13 @@ in `Cargo.toml` is still 0.1.0.
 - The same person comes out the same every time. The last digit of a few places on the cloth's picture could differ between two
   makings of one profile, because edges were added up in the order a hash map happened to give them.
 
+### Cheaper rain
+- The light of lamps in wet air was worked out for every lamp near a line of sight, also for the many that nobody could
+  see: too far aside, turned away, or drowned by daylight. These are now left out by a quick bound, and rain and snow, which
+  throw no shafts, are looked through in fewer steps.
+- Puddles: slopes, which hold none, and details finer than a pixel are no longer worked out; by day the dips of a wet road
+  far off, too faint to be seen, are skipped.
+
 ### Known problems
 
 See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultra` or `extreme` tree distances;
