@@ -46,7 +46,7 @@ pub fn run(a: &Value, prof: &Profile, rs: &RuleSet, t0: std::time::Instant) {
             let half = u.size[2] * 0.5 * wheeled::coaches::PIVOT as f32; let on = |o: f32| { let s = t.s + (u.at + o) as f64; path.point(s as f32, table.side(s, t.dir)) + Vec3::Y * RAIL_TOP };
             let (p, q) = (on(-half), on(half)); let d = (q - p).normalize_or(Vec3::X) * if u.back { -1.0 } else { 1.0 }; let (yaw, pitch) = ((-d.x).atan2(-d.z), d.y.asin());
             let item = sitekit::SiteItem { kind: u.kind.clone(), size: u.size, colors: rail.livery.clone(), text: rail.company.clone(), year: rail.year, tech, region: rail.region.clone(), seed: j as u64 % 3 };
-            let mut new = None; let (mesh, foot, scale) = sitedraw::ready(&item, |n| lab.meshes.contains_key(n), |n, m| new = Some((n, m))); if let Some((n, m)) = new { lab.meshes.insert(n, m); }
+            let mut new = None; let (mesh, foot, scale) = sitedraw::ready(&item, |n| lab.meshes.contains_key(n), |n, m| new = Some((n, m))); if let Some((n, m)) = new { println!("  {} {} triangles", u.kind, m.indices.len() / 3); lab.meshes.insert(n, m); }
             let turn = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0); lab.ents.push(crate::scene::Entity { mesh, position: ((p + q) * 0.5 + turn * foot).into(), rotation: [yaw.to_degrees(), pitch.to_degrees(), 0.0], scale: scale.into(), color: [1.0; 3], ..Default::default() });
         } }
         let v = |k: &str| { let p: Vec<f32> = s[k].as_array().unwrap().iter().map(|q| q.as_f64().unwrap() as f32).collect(); Vec3::new(p[0], p[1], p[2]) };
