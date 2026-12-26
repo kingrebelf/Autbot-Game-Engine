@@ -5377,7 +5377,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), calm * mix(0.18, 0.12, mel));
     // lips: more blood through thinner skin; on dark skin browner towards the edge
     let lum = dot(a, vec3f(0.3, 0.6, 0.1));
-    a = mix(a, mix(a, vec3f(lum), 0.45) * mix(vec3f(0.86, 0.66, 0.66), vec3f(0.74, 0.60, 0.60), mel) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
+    a = mix(a, mix(a, vec3f(lum), 0.55) * mix(vec3f(0.85, 0.68, 0.67), vec3f(0.74, 0.60, 0.60), mel) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
     // the shadow of a shaved beard: dark hair seen through the skin looks blue-grey
     let stub = more.x * y.x * (0.75 + 0.5 * mid.w) * near;
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(0.62, 0.66, 0.72), stub * mix(0.42, 0.25, mel));
@@ -5392,12 +5392,15 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     a = mix(a, vec3f(1.16, 0.80, 0.72) * mix(0.27, 0.10, pow(mel, 0.7)), y.z * 0.62 * near);
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * mix(vec3f(1.22, 0.94, 0.84), vec3f(1.28, 0.93, 0.74), mel), fold);
 
+    // (and that shade in the photographs is there twice, for the light here casts its own: it was a brown ring round old eyes)
+    a *= 1.0 + 0.45 * fold;
+
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
     let oil = clamp(z.x * (0.35 + 0.9 * more.y), 0.0, 1.0);
     // (never evenly spread, or a brow in the sun shines like wax)
     let film = clamp(0.5 + 1.1 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.0, 1.0);
     var rough = (*s).rough + 0.08 - 0.13 * oil * film + 0.16 * (mid.w - 0.5) + 0.05 * who.y;
-    rough = mix(rough, 0.36 + 0.14 * (mid.w - 0.5), lips * 0.8);
+    rough = mix(rough, 0.45 + 0.14 * (mid.w - 0.5), lips * 0.8);
     rough = mix(rough, 0.42, rim);
     var cavity = 1.0;
     let bent = (*s).n;
@@ -5443,7 +5446,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     a *= mix(vec3f(1.0), vec3f(0.34, 0.17, 0.15), shut);
     // (the edges a millimetre wide that look up from the lower lid, under brow and lashes, and from the lower lip, under
     // the upper one)
-    let ledge = smoothstep(0.30, 0.70, ng.y) * near * max(smoothstep(0.5, 0.9, y.z), lips * (1.0 - smoothstep(0.55, 0.85, (*s).ao)));
+    let ledge = smoothstep(0.30, 0.70, ng.y) * near * max(smoothstep(0.5, 0.9, y.z), lips * (1.0 - smoothstep(0.70, 0.95, (*s).ao)));
     a *= mix(vec3f(1.0), vec3f(0.38, 0.27, 0.25), ledge);
     cavity *= (1.0 - 0.85 * shut) * (1.0 - 0.7 * ledge);
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));

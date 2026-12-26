@@ -226,6 +226,11 @@ impl Form {
         for t in pack().skin_tri.iter().filter(|t| t.iter().any(|&i| !covered[i as usize])) {
             t.iter().for_each(|&i| drawn[i as usize] = true);
         }
+        // (and the skin taken out right beside it: cloth deep in that would show the edge of what is drawn)
+        let mut beside = drawn.clone();
+        for t in pack().skin_tri.iter().filter(|t| t.iter().any(|&i| drawn[i as usize])) {
+            t.iter().for_each(|&i| beside[i as usize] = true);
+        }
         // (first the skin's own corners, a collar bone say, that come through between the cloth's)
         let m: Vec<Move> = p.weights.iter().map(|w| blend(w, &self.bones)).collect();
         let mut q: Vec<Vec3> = p.pos.iter().zip(&m).map(|(q, m)| m.m * *q + m.t).collect();
@@ -261,7 +266,7 @@ impl Form {
             for _ in 0..3 {
                 let Some(t) = self.touch(m.m * p.pos[i] + m.t, on, 1) else { break };
                 // (where the skin is taken out, a garment may lie in it by a little: into the armpit)
-                let least = if (0..3).any(|j| t.w[j] > 0.0 && drawn[t.r[j] as usize]) { if face[i].dot(t.n) < 0.0 { 0.0010 } else { 0.0030 } } else { -0.018 };
+                let least = if (0..3).any(|j| t.w[j] > 0.0 && drawn[t.r[j] as usize]) { if face[i].dot(t.n) < 0.0 { 0.0010 } else { 0.0030 } } else if (0..3).any(|j| t.w[j] > 0.0 && beside[t.r[j] as usize]) { -0.0010 } else { -0.018 };
                 if t.d >= least || t.d < -0.05 || t.off > 0.02 {
                     break;
                 }
