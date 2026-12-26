@@ -943,7 +943,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // the occlusion of hair (cards carry it per vertex): light hair scatters light on into the strands beneath
     // (Marschner's multiple scattering), so the deeper strands of blond or grey hair stay lit, while dark hair
     // absorbs it and only its outer strands show. The surface's own occlusion, eased by the hair's brightness.
-    let s_ao = select(s.ao, mix(s.ao, 1.0, min(sqrt(max(dot(albedo, vec3f(0.2126, 0.7152, 0.0722)), 0.0)) * 1.3, 1.0)), hair);
+    let s_ao = select(s.ao, mix(s.ao, 1.0, min(sqrt(max(dot(albedo, vec3f(0.2126, 0.7152, 0.0722)), 0.0)) * 0.75, 1.0)), hair);
     let coat = select(0.0, clamp(s.coat.x, 0.0, 1.0), (s.shade & SHADE_COAT) != 0u && G.shade.z > 0.5);
     // (wet cloth loses its sheen: the water fills the pile)
     let sheen = select(vec3f(0.0), s.sheen, (s.shade & SHADE_SHEEN) != 0u && G.shade.z > 0.5) * (1.0 - 0.85 * wet);
@@ -1022,7 +1022,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // light of a room knows its corners and furniture already: what the screen adds there is the shade of small things)
     // (hair is a heap of cards a millimetre apart, and carries its own shade: the screen's drew a dark rim round every lock,
     // so that short hair looked like scales wherever the sun was not on it)
-    let seen = select(ss.a, mix(1.0, ss.a, 0.25), hair);
+    let seen = mix(1.0, ss.a, select(select(1.0, 0.35, skin), 0.55, hair));
     let occ = s_ao * mix(mix(seen, sqrt(seen), s.foliage), 0.3 + 0.7 * sqrt(seen), in_room);
     // sky light that reaches a shaded surface has been filtered by leaves on the way
     let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
