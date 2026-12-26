@@ -2231,6 +2231,9 @@ impl Engine {
             let hearth = rooms.iter().min_by(|a, b| a.dist.total_cmp(&b.dist)).is_some_and(|r| r.by_fire());
             mix(outside, mix(1.8, 0.33 / mix(0.15, 0.24, city_light) * if hearth { 0.5 } else { 1.0 }, dark), indoors)
         };
+        // (an eye used to lamps sees next to nothing of a moonlit field through the window: what the exposure of the room
+        // adds to the moon and the night sky is taken from them again, `night_seen` in common.wgsl. Street lamps stay.)
+        let night_lost = indoors * dark * if rooms.iter().min_by(|a, b| a.dist.total_cmp(&b.dist)).is_some_and(|r| r.by_fire()) { 0.92 } else { 0.8 };
         let (room_heads, room_data, plain) = crate::roomlight::pick(rooms);
         lights.extend(plain);
         let most = (self.settings.max_lights as usize).min(renderer::MAX_LIGHTS - room_heads.len() - room_data.len());
@@ -2391,7 +2394,7 @@ impl Engine {
             inv_view_proj: vp.inverse().to_cols_array_2d(),
             cascade_vp: [cascades[0].to_cols_array_2d(), cascades[1].to_cols_array_2d(), cascades[2].to_cols_array_2d(), cascades[3].to_cols_array_2d()],
             cam_pos: [cam_anchor.x, cam_anchor.y, cam_anchor.z, self.time as f32],
-            sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, sun_int],
+            sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, sun_int * (1.0 - night_lost)],
             sun_color: [sun_col.x, sun_col.y, sun_col.z, amb],
             fog: [fog.0, fog.1, exposure, s.wind],
             screen: [width as f32, height as f32, 1.0 / width as f32, (fov * 0.5).tan() * 2.0 / height as f32],
@@ -2442,7 +2445,7 @@ impl Engine {
             rtr: [if s.raytracing && s.rt_reflections { 1.0 } else { 0.0 }, s.rt_reflection_roughness.clamp(0.0, 1.0), s.rt_reflection_distance.clamp(0.0, 2000.0), if s.rt_reflection_plants { 1.0 } else { 0.0 }],
             shade: [if s.skin_sss { 1.0 } else { 0.0 }, if s.hair_shading { 1.0 } else { 0.0 }, if s.material_layers { 1.0 } else { 0.0 }, if strike.in_cloud { -strike.distance } else { strike.distance }],
             // (the renderer chooses rays or maps, see local_shadows.rs)
-            lshadow: [if s.local_shadows { 1.0 } else { 0.0 }, s.local_shadow_lights.clamp(0.0, 8.0).floor(), s.local_shadow_maps.clamp(0.0, 8.0).floor(), 0.0],
+            lshadow: [if s.local_shadows { 1.0 } else { 0.0 }, s.local_shadow_lights.clamp(0.0, 8.0).floor(), s.local_shadow_maps.clamp(0.0, 8.0).floor(), night_lost],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * seen, s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in

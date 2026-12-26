@@ -487,7 +487,7 @@ var<private> rm_sky: vec3f;
 var<private> rm_ground: vec3f;
 fn room_outside(o: vec3f, up: vec3f, sun: vec3f) {
     let sky = sky_ambient(align_to_y(normalize(o + up * 0.35), up)) / SKY_FILL * sky_day(up);
-    let night = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * (0.5 * G.style.y);
+    let night = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * (0.5 * G.style.y * night_seen());
     rm_ground = (sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.6 + sky) * vec3f(0.20, 0.19, 0.17) + night;
     rm_sky = sky * 1.2 + night;
 }
@@ -1133,7 +1133,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // (in a town it is the lamps' light come back from the haze and the walls, warm and grey, that fills the shade)
     // (it stays in the streets: high walls get little of it, and hills kilometres off next to none)
     let town = G.swell2.z * g_town * mix(1.0, 0.25, smoothstep(1000.0, 5000.0, dist));
-    let night = mix(NIGHT_SKY, NIGHT_TOWN, town) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y);
+    let night = mix(NIGHT_SKY, NIGHT_TOWN, town) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * night_seen());
     ground_irr += night * sky_vis;
     night_all = night;
     var down_irr = ground_irr;

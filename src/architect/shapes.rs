@@ -21,7 +21,7 @@ fn grain_at(p: Vec3) -> [f32; 2] {
 
 /// Fewest sides that still look round at arm's length, for a radius in metres.
 fn sides(r: f32, n: usize) -> usize {
-    let least = if r < 0.005 { 0 } else if r < 0.012 { 7 } else if r < 0.03 { 9 } else if r < 0.06 { 12 } else if r < 0.13 { 16 } else { 20 };
+    let least = if r < 0.005 { 0 } else if r < 0.012 { 7 } else if r < 0.03 { 10 } else if r < 0.06 { 16 } else if r < 0.13 { 20 } else { 28 };
     n.max(least)
 }
 

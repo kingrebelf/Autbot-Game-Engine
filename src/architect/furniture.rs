@@ -293,7 +293,7 @@ impl F {
                 self.k.leg(v3(x, h, z), v3(x + sx * o, 0.0, z + sz * o), t, t * 0.66, m);
             }
             if h > 0.3 {
-                floor_shade(&mut self.k, v3(x, 0.0, z), t * 0.5 + 0.095, t * 0.5 + 0.095, 1.5);
+                floor_shade(&mut self.k, v3(x, 0.0, z), t * 0.5 + 0.12, t * 0.5 + 0.12, 1.8);
             }
         }
     }
