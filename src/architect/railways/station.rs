@@ -60,7 +60,7 @@ pub fn plan(land: &dyn Ground, rs: &RuleSet, opt: &SiteOptions, h: &Halt, side: 
         let back = if q > 0.0 { 0.35 } else { -0.55 };
         base(&mut y, if q > 0.0 { "platform_roof" } else { "platform_shelter" }, (0.0, t + q * -back), face, roof, TOP);
         for s in [-52.0f32, 52.0] {
-            let i = base(&mut y, "station_sign", (s, t + q * (deep * 0.5 - 0.5)), face, [3.4, 2.5, 0.2], TOP);
+            let i = base(&mut y, "station_sign", (s, t + q * (deep * 0.5 - 0.5)), face, [3.8, 2.5, 0.2], TOP);
             y.plan.objects[i].text = opt.town.clone();
         }
         if lit {
@@ -268,7 +268,8 @@ pub fn item(k: &mut Kb, s: &SiteItem) -> bool {
         }
         "station_sign" => {
             for x in [-1.0f32, 1.0] {
-                bar(k, v(x * (hw - 0.25), 0.0, 0.0), v(x * (hw - 0.25), h, 0.0), 0.1, &iron);
+                // (at the ends, where they hide no letters)
+                bar(k, v(x * hw, 0.0, 0.0), v(x * hw, h, 0.0), 0.1, &iron);
             }
             let (ground, ink) = if modern { (s.col(0, [0.08, 0.16, 0.36]), WHITE) } else { (WHITE, DARK) };
             let y = h - 0.36;
