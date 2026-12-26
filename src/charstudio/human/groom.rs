@@ -208,7 +208,7 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it. It
     // recedes from the front, and thins out before it goes, over centimetres: a receding hairline is no line. Half of
     // that lies before where it would have ended. The sides stay)
-    let soft = 0.22 + 0.78 * b * (1.0 - sstep(0.50, 0.70, x));
+    let soft = 0.32 + 0.68 * b * (1.0 - sstep(0.50, 0.70, x));
     let past = q.y - front - back * (0.10 + bay(x)) + 0.30 * b;
     // (measured backwards on the crown, where up is no longer away from the hairline)
     let along = (1.30 - 0.75 * b - 0.06 * line[1] - q.z) * 0.9 - 0.9 * sstep(0.2, 0.5, x) * b;
@@ -936,7 +936,8 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
     let parted = matches!(h.style, "long" | "bob");
     let short = matches!(h.style, "buzz" | "fade") || h.faded;
     // (cropped hair stands on an even shade right to its edge: bare skin between the last hairs makes a fringe of them)
-    let front: f32 = if parted || h.style == "curly" { 2.0 } else { 1.35 };
+    // (thinning out over a centimetre or two)
+    let front: f32 = if parted || h.style == "curly" { 2.0 } else { 1.7 };
     let grows = |i: usize| scalp(p.base[i], h.me.back, h.me.line);
     // (one number for all of it: whole numbers that differ from corner to corner would run through the atlas)
     // (grey hair is as light at its roots as anywhere)
@@ -945,10 +946,12 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
     let put = |sink: &mut Sink, x: Vec3, n: Vec3, q: Vec3, w: ([u16; 3], [f32; 3]), u: f32| {
         // (hair is fine and sparse for the first centimetre behind the hairline, and cropped hair shows skin everywhere)
         let most = if h.style == "buzz" { 0.90 } else { 1.0 };
+        // (the hair that falls to both sides of a parting starts right at the hairline: no pale notch there)
+        let front = if parted { front - 0.8 * sstep(0.16, 0.03, (q.x - h.me.part).abs()) } else { front };
         let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { front - (front - 1.2).max(0.0) * (h.me.back * 2.0).clamp(0.0, 1.0) } else { 1.4 }) * most;
         if parted {
             // the scalp shows a little along the parting
-            cover *= 1.0 - 0.22 * sstep(0.035, 0.008, (q.x - h.me.part).abs()) * sstep(0.0, 0.3, q.z);
+            cover *= 1.0 - 0.22 * sstep(0.035, 0.008, (q.x - h.me.part).abs()) * sstep(0.0, 0.3, q.z) * scalp(q, h.me.back, h.me.line);
         }
         sink.p.pos.push(x + n * (up * (0.35 + 0.65 * cover)));
         sink.p.nrm.push(n);
@@ -1026,7 +1029,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         let coil = h.me.coil > 0.5;
         // (where it thins out over some way they are a few hairs each, over the cap's even shade: patches of nap apart
         // from one another are spots)
-        let sparse = r.grow < 0.62 + 0.35 * (h.me.back * 2.0).clamp(0.0, 1.0);
+        let sparse = r.grow < 0.80 + 0.17 * (h.me.back * 2.0).clamp(0.0, 1.0);
         let rib = Ribbon {
             line,
             face,

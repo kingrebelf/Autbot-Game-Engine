@@ -200,6 +200,11 @@ impl Canvas {
     /// Creases that cloth keeps where a joint bends it: `n` of them fanned round `at`, each `len` long, `turn` the angle
     /// they run at. Finer than the folds of the mesh.
     fn creases(&mut self, at: [f32; 2], n: usize, step: f32, len: f32, turn: f32, amp: f32, seed: u32) {
+        self.folds(at, n, step, len, turn, amp, 1.0, seed);
+    }
+    /// The same, `wide` times as wide: the folds that legs of cloth fall in, deep enough to lie in their own shade.
+    #[allow(clippy::too_many_arguments)]
+    fn folds(&mut self, at: [f32; 2], n: usize, step: f32, len: f32, turn: f32, amp: f32, wide: f32, seed: u32) {
         for i in 0..n {
             let r = |k: u32| rnd(i as i32, k as i32, seed) - 0.5;
             let o = (i as f32 - (n as f32 - 1.0) * 0.5) * step + r(1) * step * 0.9;
@@ -207,7 +212,7 @@ impl Canvas {
             let l = len * (0.7 + r(3));
             let c = [at[0] - turn.sin() * o + r(4) * len * 0.5, at[1] + turn.cos() * o];
             let bow = r(5) * 0.35 * l;
-            let w = 0.085 + 0.13 * (r(6) + 0.5);
+            let w = (0.085 + 0.13 * (r(6) + 0.5)) * wide;
             // (one side of a crease falls steeper than the other, and it is highest somewhere along the way)
             let (lean, peak) = (0.75 + 0.5 * (r(7) + 0.5), 0.35 + 0.3 * (r(8) + 0.5));
             let (ca, sa) = (a.cos(), a.sin());
@@ -227,7 +232,7 @@ impl Canvas {
                 let k = (-u * u).exp() * e;
                 let valley = (-((across - w * 1.9) / (w * 1.1)).powi(2)).exp() * e;
                 *h += amp * 4.6 * (k - 0.55 * valley);
-                *g *= 1.0 + 0.03 * k - 0.08 * valley;
+                *g *= 1.0 + 0.03 * wide * k - 0.08 * wide * valley;
             });
         }
     }
@@ -392,6 +397,12 @@ fn paint(kind: &str) -> Canvas {
             c.creases(l(1.5, -3.2), 5, 0.24, 1.2, -0.2, k * 0.6, 14);
             c.creases(l(1.2, -6.5), 7, 0.17, 1.6, 0.25, k, 15);
             c.creases(l(-1.4, -6.6), 7, 0.17, 1.6, -0.2, k, 16);
+            // the cloth that lies on the shoe and pushes up from there, what a bent knee leaves behind it and below it
+            c.folds(l(1.6, -6.75), 4, 0.33, 2.3, 0.10, k * 1.9, 1.9, 17);
+            c.folds(l(-1.6, -6.85), 4, 0.33, 2.2, -0.14, k * 1.6, 1.9, 18);
+            c.folds(l(-1.65, -3.6), 5, 0.36, 2.2, 0.10, k * 1.7, 1.9, 19);
+            c.folds(l(1.5, -4.35), 3, 0.48, 2.0, -0.38, k * 1.1, 2.0, 20);
+            c.folds(l(1.9, -1.0), 3, 0.42, 1.9, -0.45, k * 1.1, 2.0, 21);
         }
         c.finish(if jean { 0.10 } else { 0.035 }, match kind { "jeans" => 0.9, "trousers" => 0.45, _ => 0.9 });
         return c;

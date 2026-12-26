@@ -23,6 +23,7 @@ pub mod profile;
 pub mod rig;
 /// Distance shapes: people no longer use them, the large animals (beasts.rs) are modelled from them.
 pub mod sdf;
+pub mod soles;
 pub mod strands;
 pub mod tailor;
 pub mod trim;
@@ -230,7 +231,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-76";
+pub const GENERATOR_VERSION: &str = "charstudio-77";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {

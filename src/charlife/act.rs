@@ -188,17 +188,18 @@ pub fn mood(seed: u64, s: &Style, t: f64, out: &mut Face) {
     let cheer = (quirk(seed, 10) * 0.8 + 0.30 + 0.4 * s.child - 0.1 * s.elder).clamp(-1.0, 1.0);
     let q = |salt: u32| chance(seed, salt, -1);
     // (the photographed faces are stern ones: without a lift of brows and lids everybody glares)
-    out[SMILE] += 0.10 + 0.26 * cheer.max(0.0) * cheer.max(0.0).sqrt();
-    out[CHEEK] += 0.16 * (cheer - 0.35).max(0.0);
-    out[BROW_INNER] += 0.10 + 0.14 * q(23) * q(24);
-    out[WIDE] += 0.05 + 0.07 * q(25);
+    // (and one can tell them apart from across a street)
+    out[SMILE] += 0.07 + 0.46 * cheer.max(0.0) * cheer.max(0.0).sqrt();
+    out[CHEEK] += 0.40 * (cheer - 0.30).max(0.0);
+    out[BROW_INNER] += 0.10 + 0.24 * q(23) * q(24);
+    out[WIDE] += 0.13 + 0.09 * q(25);
     // (some keep their lips a little apart)
     out[FIRST_VOWEL] += 0.13 * (q(26) - 0.55).max(0.0) / 0.45;
-    out[SMILE_LEFT] += 0.12 * q(11) * q(12);
-    out[FROWN] += 0.08 * (-cheer).max(0.0);
-    out[BROW_DOWN] += 0.08 * (-cheer).max(0.0) * q(13);
-    out[BROW_UP] += 0.06 + 0.20 * q(14) * q(15);
-    out[NARROW] += 0.11 * q(16) * (1.0 - s.child) + 0.05 * s.elder;
+    out[SMILE_LEFT] += 0.04 * q(11) * q(12);
+    out[FROWN] += 0.35 * (-cheer).max(0.0);
+    out[BROW_DOWN] += 0.22 * (-cheer).max(0.0) * q(13);
+    out[BROW_UP] += 0.06 + 0.32 * q(14) * q(15);
+    out[NARROW] += 0.05 * q(16) * (1.0 - s.child) + 0.03 * s.elder;
     out[WIDE] += 0.12 * s.child;
     // now and then something crosses the face
     let b = beat(seed, 17, 9.0, t);

@@ -513,6 +513,16 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         hems.borrow_mut().push(-9.0);
         covers.push(m.cover);
     };
+    // (of the shoe that went on last)
+    let sole = |pieces: &mut Vec<(Piece, Vec<[u16; 3]>, usize)>, name: &str, thick: f32, laces: bool, color: [f32; 3]| {
+        let Some((shoe, _, layer)) = pieces.last() else { return };
+        let (b, layer) = (super::soles::under(shoe, fine.small, thick, laces && fine.small), *layer);
+        if !b.tris.is_empty() {
+            let p = part(name, solid("sole", 0.72), color, None, b);
+            let near = p.refs.clone();
+            pieces.push((p, near, layer));
+        }
+    };
     // --- feet
     let short_legs = matches!(legs.map(|g| g.kind.as_str()), Some("shorts" | "skirt" | "breeches") | None);
     let hide = |k: &str, second: [f32; 3]| Some(Stuff::new(k, "plain", second, [0.36, 0.36]));
@@ -532,20 +542,39 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     }
     if let Some(g) = feet {
         if g.kind == "boots" {
+            let lum = g.color.iter().sum::<f32>() / 3.0;
+            let g = &Garment { color: g.color.map(|x| (x * 0.65 + lum * 0.20).min(x.max(lum))), ..g.clone() };
             packed(ward, &mut pieces, &mut covers, "boot_shaft", "boots", Mat::Leather("boots".into()), dyed("leather", g), 0.05, hide("leather", [0.0; 3]));
             packed(ward, &mut pieces, &mut covers, "shoes_boot", "boots", Mat::Leather("boots".into()), dyed("shoes_boot", g), 0.02, hide("leather", [0.0; 3]));
+            if r.year > 1500.0 {
+                sole(&mut pieces, "boots", 0.95, r.year > 1850.0, [0.022, 0.018, 0.015]);
+            }
         } else {
             let smart = r.year < 1960.0 || g.kind == "loafers" || outer.is_some_and(|o| o.kind == "suit") || legs.is_some_and(|l| l.kind == "trousers") && r.age > 30.0;
             let lum = g.color.iter().sum::<f32>() / 3.0;
-            let kind = if g.kind != "sneakers" && (smart && lum < 0.4 || r.year < 1960.0) { "shoes_leather" } else if rng.f() < 0.5 { "shoes_trainer" } else { "shoes_runner" };
+            let mut kind = if g.kind != "sneakers" && (smart && lum < 0.4 || r.year < 1960.0) { "shoes_leather" } else if rng.f() < 0.5 { "shoes_trainer" } else { "shoes_runner" };
+            // (nobody makes running shoes all in brown)
+            if g.kind != "sneakers" && lum < 0.3 && g.color[0] > 1.6 * g.color[2] {
+                kind = "shoes_leather";
+            }
             let leather = kind == "shoes_leather";
             let mat = if leather { Mat::Leather("shoes".into()) } else { cloth("shoes") };
+            // (polished leather is never as bright as the dye it was asked for)
+            let c = g.color;
+            let g = &Garment { color: if leather { c.map(|x| (x * 0.65 + lum * 0.20).min(x.max(lum))) } else { c }, ..g.clone() };
             let mut look = dyed(kind, g);
             if leather && lum < 0.03 {
                 // (black shoes: the black pair's own polish)
                 look = Look { tex: "shoes_formal".into(), nor: "shoes_formal_n".into(), tint: tint_for("shoes_formal", [0.02, 0.02, 0.022]) };
             }
             packed(ward, &mut pieces, &mut covers, kind, "shoes", mat, look, 0.02, if leather { hide(if r.year < 1500.0 { "suede" } else { "leather" }, [0.0; 3]) } else { None });
+            if !leather {
+                // white rubber under most, black under some
+                let dark = r.seed % 4 == 0 && lum < 0.4;
+                sole(&mut pieces, "shoes", 1.0, true, if dark { [0.03, 0.03, 0.032] } else { [0.62, 0.60, 0.55] });
+            } else if r.year > 1500.0 {
+                sole(&mut pieces, "shoes", 0.55, false, [0.020, 0.015, 0.012]);
+            }
         }
     }
     // --- shirt and legs: a shirt that is tucked in goes on first
