@@ -174,7 +174,7 @@ def height(e, x, z):
 
 
 def camera(e, v, undo):
-    """Where the view is taken from: a fixed point, a road, the thick of a wood, or the corner of a room."""
+    """Where the view is taken from: a fixed point, a road, a row of shops, the thick of a wood, or the corner of a room."""
     yaw, pitch = v.get("yaw", 0), v.get("pitch", 0)
     if "inside" in v:
         return room(e, v, undo)
@@ -182,6 +182,8 @@ def camera(e, v, undo):
         at = min(e.call("get_highways", v["road"])["roads"], key=lambda r: r["distance_m"])["at"]
         (x, y, z), yaw = at["pos"], at["heading_deg"]
         return {"x": x, "y": y + v.get("up", 1.65), "z": z, "yaw": yaw, "pitch": pitch}
+    if "shops" in v:
+        return shops(e, v)
     if "woods" in v:
         cx, cz, r = v["woods"]
         pts = [[cx + r * i / 8, cz + r * j / 8] for i in range(-8, 9) for j in range(-8, 9)]
@@ -200,6 +202,29 @@ def camera(e, v, undo):
         ax, az, up = v["aim"]
         return {"x": x, "y": y, "z": z, "look_at": [ax, height(e, ax, az) + up, az]}
     return {"x": x, "y": y, "z": z, "yaw": yaw, "pitch": pitch}
+
+
+def shops(e, v):
+    """Across the street from the longest row of shop names near a point: a city's plan moves whenever its land or its rules do."""
+    cx, cz, reach = v["shops"]
+    small = {"x": cx, "z": cz, "y": height(e, cx, cz) + 1.65, "width": 320, "height": 180, "settle_seconds": 60}
+    e.call("screenshot", small)  # signs far from the camera are not loaded
+    signs = []
+    for q in e.call("query_entities", {"limit": 5000, "full": True, "name_contains": "arch:sign"})["entities"]:
+        s = q["data"]["kit"]["sign"]
+        x, _, z = q["position"]
+        # Signs that stand out from the wall and the building's own small name do not count.
+        if not s.get("blade") and s["h"] >= 0.5 and math.dist((x, z), (cx, cz)) < reach:
+            a = math.radians(q["rotation"][0])
+            signs.append((x, z, math.sin(a), math.cos(a)))
+    if not signs:
+        raise RuntimeError(f"no shop names within {reach} m of {cx}, {cz}")
+    rows = [[q for q in signs if q[2] * s[2] + q[3] * s[3] > 0.99 and math.dist(q[:2], s[:2]) < 18] for s in signs]
+    row = min(rows, key=lambda r: (-len(r), math.dist(r[0][:2], (cx, cz))))
+    x, z = (sum(q[i] for q in row) / len(row) for i in (0, 1))
+    _, _, dx, dz = row[0]
+    ex, ez = x + dx * 13 + dz * 4, z + dz * 13 - dx * 4  # a little to the side, as a passer-by sees it
+    return {"x": ex, "y": height(e, ex, ez) + 1.65, "z": ez, "yaw": math.degrees(math.atan2(x - ex, ez - z)) % 360, "pitch": v.get("pitch", 0)}
 
 
 def room(e, v, undo):
