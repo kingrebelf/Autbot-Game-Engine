@@ -2152,7 +2152,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // by their height came up in the troughs of the ripples, patches of black combs all over the beach)
     if (bio && wet_world && bs.b.w > 0.3) {
         let coast = smoothstep(0.3, 0.6, bs.b.w) * (1.0 - smoothstep(8.0, 16.0, h - wl));
-        peb_w *= 1.0 - coast * (1.0 - smoothstep(0.22, 0.34, tnoise3(wp, 1, 8u, 0x747u).x));
+        peb_w *= 1.0 - coast * (1.0 - smoothstep(0.42, 0.54, tnoise3(wp, 1, 9u, 0x748u).x));
     }
     peb_w = frayed(peb_w, frayed_by, mid * (1.0 - 0.6 * smoothstep(0.3, 0.7, bs.b.w)));
     // The rock of the region (rock_kind): bedrock, and the scree and shingle it breaks into.
