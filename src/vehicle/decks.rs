@@ -192,7 +192,10 @@ impl Decks {
             let (top, l, r) = (offsets[j].abs(), offsets[j - 1].abs(), offsets[j + 1].abs());
             let (foot, back) = if l < r { (j - 1, j + 1) } else { (j + 1, j - 1) };
             let up = rows.iter().filter(|w| w.len() == offsets.len()).any(|w| w[j].y - w[foot].y > 0.05);
-            if up && top - l.min(r) < 0.3 && l.max(r) - top > CLEAR && l.max(r) <= half_width + 0.3 {
+            // (a kerb's face is a hand wide at most, with its foot on the side of the road's middle: the crown of a wide
+            // road is higher than what lies beside it as well)
+            let face = top - l.min(r);
+            if up && face > 0.0 && face < 0.3 && l.max(r) - top > CLEAR && l.max(r) <= half_width + 0.3 {
                 kerbs.push((foot, j, back));
             }
         }
@@ -321,6 +324,27 @@ mod tests {
                 for (o, want) in [(0.0, 10.0), (2.4, 10.0), (3.0, 10.0), (3.4, 10.0), (5.6, 10.15)] {
                     let h = d.height(x0 + side * o, 9.3).expect("a road");
                     assert!((h - want).abs() < 0.01, "{o} m from the middle, kerb at {x0}: {h}, not {want}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_street_keeps_its_crown() {
+        // carriageways that rise 2 % to the middle (roadnet::draw), with pavements and without: the widest rise more
+        // than a kerb's foot to its top
+        for (width, walk) in [(6.0f32, 2.5f32), (12.0, 2.5), (18.0, 3.0), (24.0, 0.0)] {
+            let offsets = crate::architect::kit::road_offsets(width, walk);
+            let inner = width as f64 * 0.5 - walk as f64;
+            let street = |o: f64| if o.abs() > inner + 0.01 { 10.15 } else { 10.0 + (inner - o.abs()) * 0.02 };
+            let rows: Vec<Vec<DVec3>> = (0..=4).map(|k| offsets.iter().map(|&o| DVec3::new(o as f64, street(o as f64), k as f64 * 5.0)).collect()).collect();
+            let mut d = Decks::default();
+            d.add_rows(&rows, &offsets, width * 0.5, Under::Asphalt);
+            for o in 0..((inner - 0.2) * 10.0) as i32 {
+                for x in [o as f64 * 0.1, o as f64 * -0.1] {
+                    let h = d.height(x, 9.3).expect("a road");
+                    // (blended over a cell, the ridge itself is half a centimetre lower)
+                    assert!((h - street(x)).abs() < 0.012, "{width} m wide, {x} m from the middle: {h}, not {}", street(x));
                 }
             }
         }
