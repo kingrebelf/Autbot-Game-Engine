@@ -5025,7 +5025,7 @@ fn shade(i: VOut) -> vec4f {
         add = m.emit;
         if (pw > 0.0) {
             s.up = local_up(i.rel);
-            puddle_surface(&s, pw, wpos_from_rel(0u, i.rel), body_rot(0u), dist);
+            puddle_surface(&s, pw, wpos_from_rel(0u, i.rel), body_rot(0u), i.rel, dist);
         }
     }
     // car paint (vehicles' material 59, glossy): a clear coat over it
