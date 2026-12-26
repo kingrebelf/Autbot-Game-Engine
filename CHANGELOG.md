@@ -38,6 +38,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Ridges and valleys start lower down on the long foot of a mountain, stones lie below the walls of dry mountains, and
   salt pans stay in low basins: on high ledges they looked like white spikes and snow.
 - The thick beds of a sandstone wall overhang the soft ones below and throw a shade on them, as deep as the sun stands high.
+  At upright joints these ledges break off, step up or down or are gone, and what grows on them is dull and dry.
+- Snow has wind-packed drifts, ridges and crust close by and ends in a ragged edge; few small stones lie on it. The ripples
+  of a beach swing and leave loose sand between them, and loose stones have many greys.
 - Sandy coasts are sand down to the water, with shingle on a stretch here and there; waves leave their stones in lines, most
   of them small. Dark shingle came up in every trough of the ripples. Pools of a marsh gather in its hollows.
 - Brooks and rivers of a simulated planet bend, widen and narrow, with a steep bank in one place and a flat bar of stones in
