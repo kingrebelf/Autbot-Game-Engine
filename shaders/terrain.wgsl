@@ -3015,7 +3015,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         snow_amt *= 1.0 - 0.92 * smoothstep(0.0, 0.02, blown) * smoothstep(0.05 + hard, 0.35 - hard, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
     }
     var snow_n = vec3f(0.0);
-    var snow_c = vec3f(0.85, 0.87, 0.92);
+    var snow_c = vec3f(0.85, 0.87, 0.92) * mix(0.88, 1.0, smoothstep(100.0, 700.0, dist));   // (packed by the wind)
     if (snow_amt > 0.0 && near_w > 0.0) {
         let sn = ground_layer(G_SNOW, uvf, dxf, dyf, near_w, FAR_SOFT);
         // (its light and dark only: snow has no colours of its own, and the blurred scan had pink and yellow clouds in it)
@@ -3024,23 +3024,23 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // What the wind makes of a snow field: long low drifts, on them keen ridges a stride or two apart that all run its way
     // (sastrugi), and in between hard crust with ripples like those of sand. Without it a slope close by was a sheet of paper.
-    if (snow_amt > 0.05 && dist < 700.0 && rock_w < 0.95) {
+    if (snow_amt > 0.05 && dist < 700.0) {
         let upb = up * rot;
         let wd = normalize(cross(upb, vec3f(0.31, 0.22, 0.92)));
-        let soft = snow_amt * (1.0 - rock_w) * (1.0 - smoothstep(0.10, 0.30, snow_slope));
+        let soft = snow_amt * (1.0 - smoothstep(0.10, 0.30, snow_slope));
         // (one noise read at three places along the wind is a noise drawn out along it)
         let dr = tnoise3(wpos_add(wp, wd * 7.0), 1, 4u, 0x771u) + tnoise3(wpos_add(wp, wd * -7.0), 1, 4u, 0x771u);
-        var gs = clamp(dr.yzw, vec3f(-2.0), vec3f(2.0)) * (0.085 * (1.0 - smoothstep(300.0, 700.0, dist)));
+        var gs = clamp(dr.yzw, vec3f(-2.0), vec3f(2.0)) * (0.16 * (1.0 - smoothstep(300.0, 700.0, dist)));
         let keen = smoothstep(-0.25, 0.35, dr.x) * (1.0 - smoothstep(50.0, 140.0, dist));
         if (keen > 0.0) {
             let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
-            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * (0.10 * keen);
+            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * (0.17 * keen);
             snow_c *= 1.0 + 0.05 * keen * clamp(sa.x, -1.0, 1.0);
         }
         gs -= upb * dot(gs, upb);
         snow_n -= (rot * gs) * soft;
         let crust = (1.0 - smoothstep(-0.30, 0.15, dr.x)) * near_w * (1.0 - smoothstep(15.0, 40.0, dist));
-        if (crust > 0.0) { snow_n += ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT).w * (0.40 * crust * soft); }
+        if (crust > 0.0) { snow_n += ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT).w * (0.9 * crust * soft); }
         // (hollows are lit by the blue of the sky and by the snow around them)
         snow_c *= mix(vec3f(1.0), vec3f(0.93, 0.965, 1.0), soft * (1.0 - smoothstep(-0.5, 0.3, dr.x)));
     }
