@@ -2795,8 +2795,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (from 8 degrees up: a long snow field on a gentle flank is one white band from afar otherwise)
     let blown = snow_amt * smoothstep(0.004, 0.03, slope);
     if (blown > 0.0) {
-        let w1 = tnoise3(wp, 1, 7u, 0x521u).x + select(0.0, 0.7 * tnoise3(wp, 1, 5u, 0x522u).x, dist < 9000.0) + select(0.0, 0.5 * tnoise3(wp, 1, 3u, 0x523u).x, dist < 2500.0);
-        snow_amt *= 1.0 - 0.9 * smoothstep(0.0, 0.02, blown) * smoothstep(0.10, 0.40, w1 + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv - 0.20) * smoothstep(0.004, 0.03, slope);
+        let w1 = 0.6 * tnoise3(wp, 1, 9u, 0x524u).x + tnoise3(wp, 1, 7u, 0x521u).x + select(0.0, 0.7 * tnoise3(wp, 1, 5u, 0x522u).x, dist < 9000.0) + select(0.0, 0.5 * tnoise3(wp, 1, 3u, 0x523u).x, dist < 2500.0);
+        snow_amt *= 1.0 - 0.9 * smoothstep(0.0, 0.02, blown) * smoothstep(0.10, 0.40, w1 + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv - 0.08) * smoothstep(0.004, 0.03, slope);
     }
     var snow_n = vec3f(0.0);
     var snow_c = vec3f(0.85, 0.87, 0.92);
@@ -2914,7 +2914,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // each stands up out of the ground, lit on its sunny side, with its shadow beside it.
     let dot_w = smoothstep(0.015, 0.05, slope) * (1.0 - smoothstep(0.30, 0.42, slope)) * (1.0 - forest) * (1.0 - tended.y) * (1.0 - sand_w) * (1.0 - bs.b.w) * (1.0 - 0.8 * snow_amt) * select(0.0, 1.0, dist > 260.0);
     // (thickets down the gullies, where the water is; few and small on the ribs)
-    let thick = smoothstep(0.38, 0.80, patch_n * 0.55 + var1 * 0.35 + 0.75 * bed);
+    let thick = smoothstep(0.25, 0.75, patch_n * 0.55 + var1 * 0.35 + 0.6 * bed);
     // (nothing to look for where none grow)
     if (dot_w * thick > 0.0) {
         // (what stands up is not drawn out as the ground is at a low angle: a pixel seen square on)
@@ -2928,7 +2928,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let v = rot * c.xyz;
             // (a third of the places stay empty, and few are large: even spacing and one size look like a print)
             let size = fract(c.w * 7.0);
-            let r = (0.05 + 0.25 * size * size * size) * (0.4 + 0.6 * thick) * step(1.0 - 0.85 * thick, fract(c.w * 13.0)) + 0.001;
+            let r = (0.07 + 0.22 * size * size) * (0.5 + 0.5 * thick) * step(1.0 - 0.85 * thick, fract(c.w * 13.0)) + 0.001;
             // a ball resting on the ground, as the line of sight passes it: it stands up at a low angle too
             let q = v - geo_n * dot(v, geo_n) + geo_n * (r * 0.6);
             let ray = i.rel / dist;
