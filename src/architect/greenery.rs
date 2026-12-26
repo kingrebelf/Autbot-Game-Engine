@@ -365,7 +365,8 @@ impl F {
         }
         self.fire(Vec3::ZERO, w * 1.15, h);
         // (a lower one before the logs)
-        self.fire(v3(w * self.r.range([-0.2, 0.2]), 0.0, d * 0.42), w * 0.62, h * 0.55);
+        let x = w * self.r.range([-0.2, 0.2]);
+        self.fire(v3(x, 0.0, d * 0.42), w * 0.62, h * 0.55);
     }
 }
 
