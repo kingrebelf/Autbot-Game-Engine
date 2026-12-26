@@ -1045,19 +1045,21 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
 
 /// The short fine hairs of the hairline, where hair is drawn back from it.
 fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32) {
+    let drawn = matches!(h.style, "long" | "bob" | "curly" | "ponytail" | "bun");
     let edge = |q: Vec3| {
         let g = scalp(q, h.me.back, h.me.line);
         // (hardly any far out where a hairline has receded: they would stand on the forehead by themselves)
-        if g > 0.75 { 0.0 } else { h.near(g) }
+        // (nor any before drawn-back hair by themselves: those looked like scratches on the forehead)
+        if g > 0.75 || drawn && g < 0.16 { 0.0 } else { h.near(g) }
     };
     for r in roots(h.ward, (n * d.n) as usize, rng, |q| q.y > 6.5, edge) {
         let u = [rng.f(), rng.f(), rng.f()];
         let bend = Vec3::new(rng.normal(0.25), rng.normal(0.15), rng.normal(0.25));
-        let c = Comb { len: if matches!(h.style, "buzz" | "afro" | "fade") { 0.004 + 0.003 * u[0] } else { 0.008 + 0.016 * u[0] * u[0] } * h.k, cut: f32::MIN, lift: 0.06 + 0.12 * u[1], high: 0.0012, hold: 0.05, stiff: 0.6, hug: 0.6, curl: 0.0, pitch: 0.05, clump: 0.0 };
+        let c = Comb { len: if matches!(h.style, "buzz" | "afro" | "fade") { 0.004 + 0.003 * u[0] } else if drawn { 0.008 + 0.016 * u[0] * u[0] } else { 0.005 + 0.007 * u[0] * u[0] } * h.k, cut: f32::MIN, lift: 0.06 + 0.12 * u[1], high: 0.0012, hold: 0.05, stiff: 0.6, hug: 0.6, curl: 0.0, pitch: 0.05, clump: 0.0 };
         let line = even(&h.grow(&r, &c, bend), if matches!(h.style, "long" | "bob" | "curly") { 4 } else { 3 });
         let face = line.iter().map(|p| h.out_of(*p).0).collect();
         let w = 0.0065 * h.k * d.wide.sqrt();
-        let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w; 3], tile: if u[2] < 0.6 { strands::crop((u[2] * 5.0) as usize) } else { strands::stubble(0) }, tag: tag(0.5 + 0.2 * u[1], ink.share(r.q, u[0]), u[2]), occl: [0.8, 0.9], round: 0.1 };
+        let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w; 3], tile: if u[2] < 0.7 { strands::crop(2 + (u[2] < 0.35) as usize) } else { strands::stubble(0) }, tag: tag(0.5 + 0.2 * u[1], ink.share(r.q, u[0]), u[2]), occl: [0.8, 0.9], round: 0.1 };
         let (refs, w, head) = (r.refs, r.w, sink.head);
         sink.lay(&rib, |_, _| (refs, w, W::one(head)));
     }
