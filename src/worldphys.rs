@@ -109,7 +109,7 @@ pub fn step_entities(e: &mut Engine, dt: f64) {
             }
             sim.scenery(&index, b, &c.entities);
             if b == fb {
-                let walking = e.vehicles.driving.is_none() && matches!(e.player.mode, crate::player::Mode::Walk);
+                let walking = !e.in_a_vehicle() && matches!(e.player.mode, crate::player::Mode::Walk);
                 let feet = site.to_local(e.player.pos);
                 let on = e.player.standing_on;
                 sim.set_player(Some(feet), e.player.eye_height as f64 + 0.1, on.is_some());

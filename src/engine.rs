@@ -1176,7 +1176,7 @@ impl Engine {
         };
         self.player.gravity_mult = self.settings.player_gravity_scale;
         let t = crate::perf::Stopwatch::new();
-        if self.vehicles.driving.is_none() && !crate::ragdoll::player_locked(self) && !crate::interact::player_locked(self) {
+        if !self.in_a_vehicle() && !crate::ragdoll::player_locked(self) && !crate::interact::player_locked(self) {
             self.player.update(dt, input, &env);
         }
         self.perf.cpu("sim player", t.ms());
@@ -3599,6 +3599,11 @@ impl Engine {
         })
     }
 
+    /// Does something carry the player: a car being driven, or a train?
+    pub fn in_a_vehicle(&self) -> bool {
+        self.vehicles.driving.is_some() || crate::architect::railways::riding::aboard()
+    }
+
     /// Tools a scene's `build` list may call when it loads.
     pub const SCENE_BUILD_TOOLS: [&'static str; 14] = ["plan_settlement", "plan_city", "plan_site", "plan_sites", "plan_building", "plan_road", "plan_highways", "plan_railways", "plan_world", "build_world_area", "nav_add", "spawn_npc", "edit_terrain", "road_network_build"];
 
@@ -4378,7 +4383,7 @@ impl Engine {
             "screenshot" => {
                 // in third person a placed picture leaves the character where it is and shows it from there
                 let placed = ["x", "y", "z", "lat", "lon", "alt", "body", "look_at"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null()));
-                let third = self.settings.view == "third" && self.vehicles.driving.is_none();
+                let third = self.settings.view == "third" && !self.in_a_vehicle();
                 let same_body = p.get("body").and_then(|b| b.as_str()).is_none_or(|b| self.body_index(b).is_ok_and(|b| b == self.frame_body));
                 let back = (third && placed && same_body).then(|| crate::agent::cam_save(self));
                 self.api_camera(p, true)?;

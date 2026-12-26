@@ -255,7 +255,7 @@ pub fn meet(e: &mut Engine, dt: f64) {
 
 /// The trunk on the player: he is thrown aside by it, and it hardly notices.
 fn hit_player(e: &mut Engine, rod: &Rod1, omega: f64, _dt: f64) -> f64 {
-    if e.vehicles.driving.is_some() || e.player.mode != crate::player::Mode::Walk || omega < 0.15 {
+    if e.in_a_vehicle() || e.player.mode != crate::player::Mode::Walk || omega < 0.15 {
         return omega;
     }
     let site = e.sites[e.frame_body];

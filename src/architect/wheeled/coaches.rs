@@ -36,28 +36,17 @@ fn glow(c: [f32; 3], strength: u32) -> Mat {
     Mat { col: [c[0], c[1], c[2], 0.0], id: crate::architect::kit::M_GLOW, layer: 64 + strength.min(63) }
 }
 
-/// One carriage. `cab`: with a driver's place at its front.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn coach(s: &mut Shop, b: Build, w: f64, h: f64, l: f64, cab: bool, col: [f32; 3], second: [f32; 3], number: usize) {
-    let hw = w * 0.5;
-    let reach = if b == Build::Unit { 0.28 } else { 0.50 };
-    let hl = l * 0.5 - reach;
-    let paint = enamel(col);
-    let cream = enamel(second);
-    let black = dyed(PLASTIC, [0.05, 0.05, 0.052]);
-    let grey = dyed(PLASTIC, [0.30, 0.305, 0.31]);
-    let eave = h - if b == Build::Unit { 0.62 } else { 0.56 };
-    let sole = if b == Build::Unit { 0.92 } else { FLOOR - 0.12 };
-    // where the body begins behind a rounded nose
-    let nose = if cab && b == Build::Unit { 2.5 } else { 0.0 };
-    let (y0, y1) = (-hl + nose, hl);
-    let len = y1 - y0;
-
-    for o in [-1.0, 1.0] {
-        bogie(s, o * PIVOT * l * 0.5, FLOOR - 0.12);
-    }
-
-    // ---- windows and doors along a side: (from, to), and whether it is a door
+/// How far the body stays behind the couplings at each end.
+fn reach(b: Build) -> f64 {
+    if b == Build::Unit { 0.28 } else { 0.50 }
+}
+/// Where the body begins and ends, behind a rounded nose.
+fn ends(b: Build, l: f64, cab: bool) -> (f64, f64) {
+    let hl = l * 0.5 - reach(b);
+    (-hl + if cab && b == Build::Unit { 2.5 } else { 0.0 }, hl)
+}
+/// Windows and doors along a side of a body `len` long: from, to, and whether it is a door.
+fn bays(b: Build, len: f64, cab: bool) -> Vec<(f64, f64, bool)> {
     let mut bays: Vec<(f64, f64, bool)> = vec![];
     match b {
         Build::Wood => {
@@ -110,20 +99,104 @@ pub(super) fn coach(s: &mut Shop, b: Build, w: f64, h: f64, l: f64, cab: bool, c
             }
         }
     }
+    bays
+}
+/// Where the passengers' part begins behind the driver's.
+fn from(b: Build, y0: f64, cab: bool) -> f64 {
+    y0 + if cab && b != Build::Unit { 2.3 } else { 0.7 }
+}
+
+/// What people find in a carriage, in its own frame (its front along -y): the doorways for passengers, how wide they are,
+/// the rows of seats with the way each faces (1: to the back), and how far one can walk along the middle.
+pub struct Room {
+    pub doors: Vec<f64>,
+    pub wide: f64,
+    pub seats: Vec<(f64, f64)>,
+    pub walk: (f64, f64),
+}
+/// Height of the floor over the rails.
+pub const FLOOR_OVER_RAILS: f32 = FLOOR as f32;
+/// From the middle of a carriage to that of its seats.
+pub const SEAT: f32 = 0.84;
+
+pub fn room(b: Build, l: f64, cab: bool) -> Room {
+    let (y0, y1) = ends(b, l, cab);
+    let bays = bays(b, y1 - y0, cab);
+    let doors: Vec<(f64, f64)> = bays.iter().filter(|x| x.2).skip(usize::from(cab && b != Build::Unit)).map(|x| (y0 + x.0, y0 + x.1)).collect();
+    let start = from(b, y0, cab);
+    let n = ((y1 - 0.8 - start) / 0.95).floor() as usize;
+    let seats = (0..n)
+        .map(|i| (start + (i as f64 + 0.5) * (y1 - 0.8 - start) / n as f64, if i % 2 == 0 { 1.0 } else { -1.0 }))
+        .filter(|(y, _)| b == Build::Wood || !bays.iter().any(|(a, e, is)| *is && *y > y0 + a - 0.35 && *y < y0 + e + 0.35))
+        .collect();
+    // (from carriage to carriage through the bellows; not into the driver's place)
+    Room { wide: doors.first().map_or(0.0, |d| d.1 - d.0), doors: doors.iter().map(|d| (d.0 + d.1) * 0.5).collect(), seats, walk: (if cab { start - 0.2 } else { -l * 0.5 }, l * 0.5) }
+}
+
+/// The leaves of one side's doors that slide the same way: `side` 1 or -1 along x, `way` 1 or -1 along y.
+pub(super) fn leaves(s: &mut Shop, l: f64, w: f64, cab: bool, side: f64, way: f64, second: [f32; 3]) {
+    let (sill, head) = GLASS_UNIT;
+    let hw = w * 0.5;
+    let m = enamel(second);
+    let r = room(Build::Unit, l, cab);
+    for c in &r.doors {
+        let (p, q) = if way < 0.0 { (c - r.wide * 0.5, c - 0.008) } else { (c + 0.008, c + r.wide * 0.5) };
+        let x = side * (hw + 0.006);
+        let mid = (p + q) * 0.5;
+        s.bx(d(x, mid, (FLOOR + sill) * 0.5 - 0.02), d(0.02, q - p, sill - FLOOR - 0.03), 0.0, m);
+        s.bx(d(x, mid, head + 0.12), d(0.02, q - p, 0.24), 0.0, m);
+        for y in [p + 0.055, q - 0.055] {
+            s.bx(d(x, y, (sill + head) * 0.5 - 0.02), d(0.02, 0.11, head - sill + 0.06), 0.0, m);
+        }
+        for o in [-1.0, 1.0] {
+            let row = [(p + 0.1, sill - 0.05), (q - 0.1, sill - 0.05), (q - 0.1, head + 0.01), (p + 0.1, head + 0.01)].map(|(y, z)| d(x + o * 0.005, y, z)).to_vec();
+            s.lid(&row, d(o, 0.0, 0.0), CLEAR);
+        }
+        // the seal where the two meet
+        s.bx(d(x + side * 0.004, c + way * 0.012, (FLOOR + head) * 0.5 + 0.1), d(0.014, 0.018, head - FLOOR + 0.2), 0.0, SEAL);
+    }
+}
+/// Foot and top of the glass of a unit.
+const GLASS_UNIT: (f64, f64) = (1.98, 3.02);
+
+/// One carriage. `cab`: with a driver's place at its front.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn coach(s: &mut Shop, b: Build, w: f64, h: f64, l: f64, cab: bool, col: [f32; 3], second: [f32; 3], number: usize) {
+    let hw = w * 0.5;
+    let reach = reach(b);
+    let hl = l * 0.5 - reach;
+    let paint = enamel(col);
+    let cream = enamel(second);
+    let black = dyed(PLASTIC, [0.05, 0.05, 0.052]);
+    let grey = dyed(PLASTIC, [0.30, 0.305, 0.31]);
+    let eave = h - if b == Build::Unit { 0.62 } else { 0.56 };
+    let sole = if b == Build::Unit { 0.92 } else { FLOOR - 0.12 };
+    let (y0, y1) = ends(b, l, cab);
+    let nose = y0 + hl;
+    let len = y1 - y0;
+
+    for o in [-1.0, 1.0] {
+        bogie(s, o * PIVOT * l * 0.5, FLOOR - 0.12);
+    }
+
+    let bays = bays(b, len, cab);
     let (sill, head) = match b {
         Build::Wood => (2.02, 2.92),
         Build::Steel => (2.02, 2.92),
-        Build::Unit => (1.98, 3.02),
+        Build::Unit => GLASS_UNIT,
     };
     // ---- the sides
     let waist = sill - 0.13;
     s.both(|s| {
         let y = DVec3::Y;
         let x = DVec3::X;
-        let holes: Vec<Hole> = bays.iter().map(|(a, b_, _)| ([*a, *b_], [sill - waist, head - waist], true)).collect();
+        // (a unit's doorways are open: their leaves are models of their own, which slide, see `leaves`)
+        let slides = |is: bool| is && b == Build::Unit;
+        let holes: Vec<Hole> = bays.iter().map(|(a, b_, is)| ([*a, *b_], [if slides(*is) { 0.0 } else { sill - waist }, head - waist], !slides(*is))).collect();
+        let low: Vec<Hole> = bays.iter().filter(|x| slides(x.2)).map(|(a, b_, _)| ([*a, *b_], [FLOOR - sole - 0.02, waist - sole], false)).collect();
         // (below the waist the main colour, the second about the windows)
         let upper = if b == Build::Unit { black } else { cream };
-        wall(s, d(hw, y0, sole), y, x, len, waist - sole, 0.05, &[], paint);
+        wall(s, d(hw, y0, sole), y, x, len, waist - sole, 0.05, &low, paint);
         wall(s, d(hw, y0, waist), y, x, len, head + 0.1 - waist, 0.05, &holes, upper);
         wall(s, d(hw, y0, head + 0.1), y, x, len, eave - head - 0.1, 0.05, &[], if b == Build::Unit { paint } else { cream });
         // a line where the colours meet
@@ -143,15 +216,7 @@ pub(super) fn coach(s: &mut Shop, b: Build, w: f64, h: f64, l: f64, cab: bool, c
             let dark = GAP;
             match b {
                 Build::Unit => {
-                    // a pair of plug doors in the second colour, lit buttons between
-                    for (p, q) in [(a, (a + e) * 0.5 - 0.008), ((a + e) * 0.5 + 0.008, e)] {
-                        s.bx(d(hw + 0.006, (p + q) * 0.5, (FLOOR + sill) * 0.5 - 0.02), d(0.02, q - p, sill - FLOOR - 0.03), 0.0, cream);
-                        s.bx(d(hw + 0.006, (p + q) * 0.5, head + 0.12), d(0.02, q - p, 0.24), 0.0, cream);
-                        for (m, w) in [(p + 0.055, 0.11), (q - 0.055, 0.11)] {
-                            s.bx(d(hw + 0.006, m, (sill + head) * 0.5 - 0.02), d(0.02, w, head - sill + 0.06), 0.0, cream);
-                        }
-                    }
-                    s.bx(d(hw + 0.010, (a + e) * 0.5, (FLOOR + head) * 0.5 + 0.1), d(0.014, 0.03, head - FLOOR + 0.2), 0.0, SEAL);
+                    // lit buttons beside the doorway, and its step
                     s.bx(d(hw + 0.014, e + 0.13, 1.92), d(0.012, 0.09, 0.09), 0.0, glow([0.25, 1.0, 0.4], 22));
                     s.bx(d(hw + 0.02, (a + e) * 0.5, FLOOR - 0.05), d(0.12, e - a + 0.1, 0.03), 0.0, zinc());
                 }
@@ -356,21 +421,15 @@ pub(super) fn coach(s: &mut Shop, b: Build, w: f64, h: f64, l: f64, cab: bool, c
 
     // ---- inside: seats, partitions, lamps
     let cloth = dyed(FABRIC, match b { Build::Wood => [0.22, 0.05, 0.04], Build::Steel => [0.06, 0.13, 0.24], Build::Unit => [0.08, 0.10, 0.22] });
-    let from = y0 + if cab && b != Build::Unit { 2.3 } else { 0.7 };
+    let from = from(b, y0, cab);
     if cab && b != Build::Unit {
         s.bx(d(0.0, from - 0.5, (FLOOR + eave) * 0.5), d(hw * 2.0 - 0.12, 0.05, eave - FLOOR), 0.0, wood([0.42, 0.28, 0.17]));
     }
-    let n = ((y1 - 0.8 - from) / 0.95).floor() as usize;
-    for i in 0..n {
-        let y = from + (i as f64 + 0.5) * (y1 - 0.8 - from) / n as f64;
-        if bays.iter().any(|(a, e, is)| *is && b != Build::Wood && y > y0 + a - 0.35 && y < y0 + e + 0.35) {
-            continue;
-        }
-        let o = if i % 2 == 0 { 1.0 } else { -1.0 };
+    for (y, o) in room(b, l, cab).seats {
         s.both(|s| {
-            s.bx(d(0.84, y, FLOOR + 0.42), d(0.92, 0.46, 0.14), 0.02, cloth);
-            s.bx(d(0.84, y - o * 0.24, FLOOR + 0.80), d(0.92, 0.10, 0.80), 0.02, cloth);
-            s.bx(d(0.84, y, FLOOR + 0.18), d(0.80, 0.34, 0.34), 0.0, shade(grey, 0.5));
+            s.bx(d(SEAT as f64, y, FLOOR + 0.42), d(0.92, 0.46, 0.14), 0.02, cloth);
+            s.bx(d(SEAT as f64, y - o * 0.24, FLOOR + 0.80), d(0.92, 0.10, 0.80), 0.02, cloth);
+            s.bx(d(SEAT as f64, y, FLOOR + 0.18), d(0.80, 0.34, 0.34), 0.0, shade(grey, 0.5));
         });
     }
     let warm = if b == Build::Wood { [1.0, 0.78, 0.48] } else { [1.0, 0.95, 0.86] };

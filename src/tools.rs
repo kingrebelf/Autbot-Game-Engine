@@ -1138,6 +1138,12 @@ fn build() -> Vec<Tool> {
             .param(string("detail", "summary (default) or full (also the centreline).").choices(&["summary", "full"]))
             .returns("{railways: {name: {company, length_km, stations}}, trains: [{railway, train, pos, speed_kmh, standing_at, next, leaves_in_s | arrives_in_s, entities}]}")
             .run(crate::architect::railways::agent::get_railways),
+        Tool::new("ride_train", "architect", "Put the player on a train, or off it. board: into the nearest train (or the one named), whether it stands or runs; sit: on the nearest seat on the side the player looks to, for the view; stand; leave: onto the platform, while it stands at one; state: which train, its speed, the next stop and when. Aboard, set_input walks the player along the aisle through the carriages. A player boards by walking up to a train at a platform and pressing interact. Events train_boarded, train_left.")
+            .param(string("action", "What to do; state (default) only looks.").choices(&["state", "board", "leave", "sit", "stand"]))
+            .param(string("railway", "The railway (default: any)."))
+            .param(int("train", "The train's number in get_railways (default: the nearest)."))
+            .returns("{aboard: null | {railway, train, sitting, along_train_m, speed_kmh, standing_at, next, leaves_in_s | arrives_in_s}}")
+            .run(crate::architect::railways::riding::ride_train),
         Tool::new("validate_plan", "architect", "Check a stored settlement plan against its rules again: buildings clear of roads, walls and each other, on buildable ground above floods, near a road; road grades, water crossings and bend signs; water within walking distance. With interiors: N, also plans and checks the floor plans of its first N buildings.")
             .param(string("name", "Plan name (default 'settlement')."))
             .param(int("interiors", "Also check the floor plans of this many buildings.").range(0.0, 2000.0))
