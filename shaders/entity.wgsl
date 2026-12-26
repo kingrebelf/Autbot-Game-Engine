@@ -975,7 +975,14 @@ fn concrete(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     let hd = length(hp);
     let hole = (1.0 - smoothstep(0.011 - fw * 0.5, 0.013 + fw * 0.5, hd)) * min(0.02 / max(fw, 0.02), 1.0);
     let k = stains(uv * 0.8);
-    var b = grey * t.c * (0.93 + 0.12 * r) * (1.0 - 0.12 * smoothstep(0.5, 0.9, k.g));
+    // rain leaves broad dark fields and thin runs, longest under a joint; no two pours have quite one tint
+    let big = stains(uv * 0.12 + 3.0);
+    let run = vn(vec2f(uv.x * 5.3, uv.y * 0.35), 297u);
+    let below = exp(-(s.y - f.y) * 2.2);
+    var b = grey * t.c * (0.87 + 0.20 * r) * (1.0 - 0.12 * smoothstep(0.5, 0.9, k.g));
+    b *= mix(vec3f(1.04, 1.0, 0.94), vec3f(0.96, 1.0, 1.04), h1(c, 298u));
+    b *= (1.0 - (0.10 + 0.16 * g_age) * smoothstep(0.42, 0.75, big.g)) * (1.0 + 0.10 * vn(uv * vec2f(0.33, 0.21), 299u));
+    b *= 1.0 - (0.10 + 0.16 * g_age) * smoothstep(0.0, 0.7, run) * (0.35 + 0.65 * below);
     b *= (1.0 - 0.35 * seam) * (1.0 - 0.7 * hole);
     var o = mt(b, 0.0, t.rough);
     o.g = t.g * 0.9;
@@ -1217,6 +1224,16 @@ fn roofing(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     b *= 1.0 - 0.45 * lap;
     let pond = smoothstep(0.52, 0.60, k.g) * (1.0 - smoothstep(0.60, 0.95, k.g) * 0.4);
     b = mix(b, vec3f(0.17, 0.155, 0.125), pond * 0.35);
+    // what is seen from the air: rolls laid at different times, patches of newer felt, wide dried puddles with a dark rim
+    b *= 0.90 + 0.16 * h1(vec2f(floor(uv.x / 3.0), floor(uv.y / 8.0)), 286u);
+    let pc = floor(uv / vec2f(5.5, 4.2));
+    let pf = abs(fract(uv / vec2f(5.5, 4.2)) - vec2f(0.35, 0.4) - 0.25 * vec2f(h1(pc, 287u), h1(pc, 288u))) * vec2f(5.5, 4.2);
+    let patch_ = step(0.80, h1(pc, 289u)) * (1.0 - smoothstep(-fw, fw, max(pf.x - 0.9, pf.y - 0.6)));
+    b *= mix(1.0, 0.62 + 0.55 * h1(pc, 290u), patch_);
+    let wide = 0.5 + 0.5 * vn(uv * 0.17, 291u) + 0.07 * vn(uv * 0.9, 292u);
+    let rim = smoothstep(0.60, 0.64, wide) * (1.0 - smoothstep(0.65, 0.72, wide));
+    b *= 1.0 - 0.20 * smoothstep(0.61, 0.66, wide) - 0.16 * rim;
+    b *= 1.0 - 0.14 * smoothstep(0.45, 0.8, stains(uv * 0.09 + 5.0).g);
     var o = mt(b, 0.0, 0.95);
     o.g = t.g * 0.7;
     o.ao = t.ao;
