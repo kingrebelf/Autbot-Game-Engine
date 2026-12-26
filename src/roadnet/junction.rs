@@ -23,8 +23,11 @@ impl RoadNetwork {
                 if (if at_b { r.b } else { r.a }) != jid {
                     continue;
                 }
-                let look = (len * 0.5).min(10.0);
-                let (p0, p1) = if at_b { (geom::at(&r.centre, len).0, geom::at(&r.centre, len - look).0) } else { (r.centre[0], geom::at(&r.centre, look).0) };
+                // (measured past the last few metres: those run to the middle of the junction, which lies a little off a
+                // road's own line where several cross almost in one point, and a crossroads would pass for a slant)
+                let (near, far) = if len > 40.0 { (8.0, 18.0) } else { (0.0, (len * 0.5).min(10.0)) };
+                let from = |s: f32| geom::at(&r.centre, if at_b { len - s } else { s }).0;
+                let (p0, p1) = (from(near), from(far));
                 let heading = xz(p1 - p0).normalize_or(Vec2::X);
                 legs.push(Leg { road: rid, at_b, heading, trim: 0.0, edge: 0.0, rank: r.profile.rank, major: false, control: Control::None, crossing: None });
                 info.push((r.profile.half_width(lh), len, r.profile.vehicles && r.profile.sidewalk_w > 0.2, r.profile.vehicles, if at_b { r.profile.lanes_fwd } else { r.profile.lanes_back } as f32));
@@ -563,7 +566,7 @@ impl RoadNetwork {
                 })
                 .collect()
         } else {
-            geom::turn_path(p0, t0, p3, t3)
+            self.turn_on_paving(jid, (p0, t0), (p3, t3), la.width.min(lb.width))
         };
         if pts.len() < 2 {
             pts = vec![p0, p3];
@@ -591,6 +594,70 @@ impl RoadNetwork {
             grade_separated: false,
             ramp_point: None,
         }
+    }
+
+    /// The way from one lane to another inside the paving. A smooth curve from stop line to stop line cuts across the
+    /// pavement where those lie far back from the corner, as they do where streets meet at a slant.
+    fn turn_on_paving(&self, jid: JunctionId, a: (Vec3, Vec2), b: (Vec3, Vec2), lane_w: f32) -> Vec<Vec3> {
+        let smooth = geom::turn_path(a.0, a.1, b.0, b.1);
+        let half = Vec2::new(2.3, (lane_w * 0.5 - 0.3).clamp(0.6, 1.0));
+        let mut best = (self.off_paving(jid, &smooth, half), smooth);
+        for radius in [18.0, 14.0, 11.0, 8.5, 7.0, 5.5] {
+            if best.0 < 0.1 {
+                break;
+            }
+            if let Some(p) = geom::corner_path(a.0, a.1, b.0, b.1, radius) {
+                let off = self.off_paving(jid, &p, half);
+                if off < best.0 - 0.05 {
+                    best = (off, p);
+                }
+            }
+        }
+        best.1
+    }
+
+    /// How far a car of these half sizes reaches over the kerbs of the roads at a junction on its way along `path`, m.
+    pub fn off_paving(&self, jid: JunctionId, path: &[Vec3], half: Vec2) -> f32 {
+        let lh = self.config.left_hand;
+        let Some(j) = self.junction(jid) else { return 0.0 };
+        let roads: Vec<(&Road, f32, f32)> = j.legs.iter().filter_map(|l| self.road(l.road)).map(|r| (r, r.profile.kerbs(lh))).map(|(r, k)| (r, k.0, k.1)).collect();
+        let ret = crate::architect::junctions::RETURN_RADIUS;
+        // (how far a point lies outside the road that covers it best)
+        let out = |q: Vec2| {
+            let mut near = [f32::MAX; 2];
+            for (r, left, rt) in &roads {
+                let (d, s, p) = geom::project(&r.centre, q);
+                let across = (q - xz(p)).dot(right(geom::at(&r.centre, s).1));
+                let o = if s < 0.01 || s > r.length - 0.01 { d - (rt - left) * 0.5 } else { (left - across).max(across - rt) };
+                if o < near[0] {
+                    near = [o, near[0]];
+                } else {
+                    near[1] = near[1].min(o);
+                }
+            }
+            // the round corner between two kerbs is paved as well
+            if near[0] > 0.0 && near[1] < ret {
+                let c = Vec2::new(ret - near[0], ret - near[1]);
+                return near[0].min((ret - c.length()).max(0.0));
+            }
+            near[0]
+        };
+        let mut worst = 0.0f32;
+        for w in path.windows(2) {
+            let (a, b) = (xz(w[0]), xz(w[1]));
+            let len = a.distance(b);
+            if len < 0.01 {
+                continue;
+            }
+            let f = (b - a) / len;
+            for k in 0..(len / 1.5).ceil() as usize {
+                let p = a + f * (k as f32 * 1.5).min(len);
+                for (x, y) in [(0.6, 1.0), (0.6, -1.0), (-0.6, 1.0), (-0.6, -1.0)] {
+                    worst = worst.max(out(p + f * half.x * x + right(f) * half.y * y));
+                }
+            }
+        }
+        worst
     }
 
     /// Round a roundabout's island, keeping it on the driver's inside.

@@ -566,6 +566,7 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
     }
     for (fid, ind, brake, haz, driven) in lights {
         if let Some(v) = e.vehicles.get_mut(fid) {
+            v.empty = !driven;
             let l = &mut v.extra.lights;
             l.headlights = if lamps_on && driven { crate::vehicle::lights::Headlights::Low } else { crate::vehicle::lights::Headlights::Off };
             if l.indicator != ind {

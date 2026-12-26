@@ -1951,9 +1951,11 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
 
 // A clipped hedge: small leaves lying over each other in every direction, dark between them, the outer growth paler.
 // Layer 1: one leaf standing out of it (kit.rs Kb::hedge; uv.x is its tone, uv.y runs from stalk to tip).
+// (the kit's colour is the hedge's as a whole, hollows and all; a leaf in the light is as pale as a tree's)
+const HEDGE_LEAF: f32 = 1.35;
 fn hedge(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     if (layer == 1u) {
-        var one = mt(base * vec3f(1.15, 1.12, 0.9) * (0.65 + 0.7 * uv.x) * (0.8 + 0.3 * uv.y), 0.0, 0.55);
+        var one = mt(base * HEDGE_LEAF * vec3f(1.15, 1.12, 0.9) * (0.65 + 0.7 * uv.x) * (0.8 + 0.3 * uv.y), 0.0, 0.55);
         one.ao = 0.9;
         return one;
     }
@@ -1961,9 +1963,29 @@ fn hedge(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     let mid = fbm_aa(uv * 5.0, 3u, 271u, 5.0, fw);
     // how it looks from further off: clumps, their hollows in shade
     let clump = smoothstep(-0.45, 0.45, mid);
-    var tone = 0.52 + 0.62 * clump;
-    var ao = 0.5 + 0.5 * clump;
+    var tone = 0.72 + 0.32 * clump;
+    var ao = 0.72 + 0.28 * clump;
     var h = mid * 0.03 + big * 0.05;
+    // the sprigs it is grown of, a hand across: each its own way round and its own green, dark hollows between them. They are
+    // what one sees of a hedge from across a street
+    let sprig = 1.0 - smoothstep(0.022, 0.060, fw);
+    if (sprig > 0.0) {
+        let p = (uv + 0.02 * vec2f(vn(uv * 19.0, 281u), vn(uv * 19.0 + 7.3, 281u))) / 0.085;
+        let c0 = floor(p);
+        var d1 = 9.0;
+        var d2 = 9.0;
+        var id = 0.0;
+        for (var k = 0; k < 9; k++) {
+            let c = c0 + vec2f(f32(k % 3) - 1.0, f32(k / 3) - 1.0);
+            let q = p - c - 0.5 - (vec2f(h1(c, 282u), h1(c, 283u)) - 0.5) * 0.9;
+            let d = dot(q, q);
+            if (d < d1) { d2 = d1; d1 = d; id = h1(c, 284u); } else if (d < d2) { d2 = d; }
+        }
+        let gap = smoothstep(0.0, 0.30, sqrt(d2) - sqrt(d1));
+        tone *= mix(1.0, (0.42 + 0.66 * gap) * (0.72 + 0.62 * id), sprig);
+        ao *= mix(1.0, 0.45 + 0.55 * gap, sprig);
+        h += sprig * 0.022 * (1.0 - min(d1, 1.0)) * (0.5 + id);
+    }
     // (the single leaves, too small to tell apart, are still a grain)
     let grain = fbm_aa(uv * 23.0, 2u, 276u, 23.0, fw);
     tone *= 1.0 + 0.9 * grain + 0.7 * fbm_aa(uv * 11.0, 1u, 278u, 11.0, fw);
@@ -1995,11 +2017,11 @@ fn hedge(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
                 lh = order * 0.012 + abs(q.y) * 0.004 + q.x * (r1 - 0.5) * 0.012 + 0.002 * min(rim * 4.0, 1.0);
             }
         }
-        tone = mix(tone, lt * (0.72 + 0.4 * clump), near);
+        tone = mix(tone, lt * (0.45 + 0.65 * tone), near);
         ao = mix(ao, clamp(0.25 + 0.9 * top, 0.15, 1.0), near);
         h += lh * near;
     }
-    var b = base * tone * (0.9 + 0.25 * big);
+    var b = base * HEDGE_LEAF * tone * (0.9 + 0.25 * big);
     b = mix(b, b * vec3f(1.25, 1.12, 0.75), smoothstep(0.2, 0.7, big + 0.3 * mid) * 0.5);
     var o = mt(b, h, mix(0.85, 0.62, near));
     o.ao = ao;
@@ -4793,7 +4815,7 @@ fn shade(i: VOut) -> vec4f {
         case 55u: { m = curb(uv, base, fw); }
         case 56u: { m = lawn_mat(uv, base, fw, wq); }
         case 57u: { m = crop(uv, fw, layer, base); }
-        case 58u: { m = hedge(uv, base, fw, layer); }
+        case 58u: { m = hedge(uv, base, max(sqrt(length(dux) * length(duy)), fw * 0.3), layer); } // (a pixel's mean width: at a slant its leaves would blur into streaks)
         // vehicles (src/vehicle/materials.rs): the colour comes sampled from the mod's textures; the layer byte is roughness
         case 59u: {
             let r = f32(layer) / 255.0;
@@ -5031,6 +5053,25 @@ fn shade(i: VOut) -> vec4f {
         s.ao = m.ao * select(mix(1.0, select(i.ao, 1.0, ((i.flags >> 16u) & 15u) == 1u && wall), 0.85), 1.0, mid == M_CAR);
         s.sun_occ = m.sun;
         add = m.emit;
+        if (mid == M_HEDGE) {
+            // leaves, as those of a crown (veg.wgsl shade): the light goes on from one to the next, so its shaded side is a
+            // dim green, and what the sun sends through the outer ones glows
+            // (seen through air and as a mix of leaf, twig and shadow: never a pure green)
+            s.albedo = mix(dot(s.albedo, vec3f(0.25, 0.60, 0.15)) * vec3f(1.10, 1.04, 0.80), s.albedo, 0.62);
+            s.foliage = 1.0;
+            s.wrap = 0.25;
+            s.leak = 0.22;
+            s.trans = s.albedo * vec3f(0.85, 1.05, 0.45) * 0.30;
+            s.ao = mix(0.25, 1.0, s.ao);
+            s.f0 = 0.012;
+            // where it turns away from the eye its leaves stand apart against what is behind: no smooth outline
+            let turned = abs(dot(normalize(i.normal), normalize(i.rel)));
+            if (layer == 0u && turned < 0.42) {
+                let q = uv / 0.075;
+                let tuft = 0.6 * h1(floor(q + 0.35 * vec2f(vn(q * 0.9, 285u), vn(q * 0.9, 286u))), 287u) + 0.4 * (vn(q * 0.6, 288u) * 0.5 + 0.5);
+                if (turned < 0.42 * tuft) { discard; }
+            }
+        }
         if (pw > 0.0) {
             s.up = local_up(i.rel);
             puddle_surface(&s, pw, wpos_from_rel(0u, i.rel), body_rot(0u), dist);
