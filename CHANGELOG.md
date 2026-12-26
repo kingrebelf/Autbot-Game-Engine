@@ -149,6 +149,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Parked and distant cars no longer float: each measures the road under its own wheels and leans with a sloping street.
   They took the height of the nearest point of a grid, which beside a kerb was the pavement.
 - On wide streets, wheels and shoes near the middle no longer sink into the road.
+- A kerb is a step for wheels and shoes: people on its first metre of pavement stand on it, and a car goes up it within a
+  hand's length. The ground under them was blended over a metre.
 - In a town, paint, glass and chrome mirror a ragged line of trees and houses against the sky. It slides over a car as
   it drives by. Traced reflections still show the real street.
 - What you see right through a car is darkened by both panes, and cabins are as dark as real
