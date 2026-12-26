@@ -538,9 +538,8 @@ impl Wardrobe {
                 }
             }
         }
-        // (the crowd itself comes first: nobody is a full body beside people who are none yet)
-        if !self.filling()
-            && let Some((l, p)) = wanted.find(|p| !self.close.contains_key(*p) && !self.close_failed.contains(*p)).and_then(|p| self.ready.iter().find(|r| r.1 == p))
+        // (beside the crowd's own bodies, which take minutes in a new town: whoever is close by does not wait for all of them)
+        if let Some((l, p)) = wanted.find(|p| !self.close.contains_key(*p) && !self.close_failed.contains(*p)).and_then(|p| self.ready.iter().find(|r| r.1 == p))
         {
             self.close_job = Some((p.clone(), sew(*l, "standard")));
         }
