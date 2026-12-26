@@ -928,28 +928,7 @@ fn item(k: &mut Kb, s: &SiteItem) {
             }
         }
         "wagon" => super::wheeled::wagon(k, s),
-        "engine" => {
-            let c = s.col(0, [0.15, 0.3, 0.2]);
-            for i in 0..5 {
-                for x in [-0.75, 0.75] {
-                    let z = -hl + l * (0.16 + 0.17 * i as f32);
-                    tube(k, v(x - 0.08, 0.62, z), v(x + 0.08, 0.62, z), 0.62, 0.62, 16, &steel(if s.has("motorway") { DARK } else { [0.5, 0.1, 0.08] }));
-                }
-            }
-            bx(k, v(0.0, 1.15, 0.0), v(w * 0.86, 0.3, l * 0.98), &paint(DARK));
-            if s.has("motorway") {
-                bx(k, v(0.0, h * 0.55, 0.3), v(w * 0.62, h * 0.55, l * 0.86), &paint(c));
-                bx(k, v(0.0, h * 0.62, l * 0.1), v(w * 0.95, h * 0.72, l * 0.17), &paint(c));
-                bx(k, v(0.0, h * 0.8, l * 0.1), v(w * 0.97, h * 0.2, l * 0.13), &paint(DARK));
-                bx(k, v(0.0, h * 0.42, -hl * 0.86), v(w * 0.63, 0.35, 0.1), &paint(YELLOW));
-            } else {
-                tube(k, v(0.0, 2.2, -hl + 0.5), v(0.0, 2.2, l * 0.18), 0.82, 0.82, 20, &steel(c));
-                tube(k, v(0.0, 2.9, -hl + 1.2), v(0.0, h, -hl + 1.2), 0.24, 0.32, 12, &steel(DARK));
-                tube(k, v(0.0, 2.9, -hl * 0.1), v(0.0, 3.4, -hl * 0.1), 0.34, 0.26, 12, &steel([0.6, 0.45, 0.15]));
-                bx(k, v(0.0, 2.45, l * 0.33), v(w * 0.92, 2.4, l * 0.28), &paint(c));
-                bx(k, v(0.0, 3.75, l * 0.33), v(w, 0.14, l * 0.32), &paint(DARK));
-            }
-        }
+        "engine" => super::wheeled::engine(k, s),
         "track" => {
             // straight rails along z on sleepers and ballast
             k.rect_n(v(-hw, 0.1, -hl), Vec3::X, Vec3::Z, 0.0, w, 0.0, l, glam::Vec2::ZERO, &Mat::new(super::kit::M_DIRT, [0.42, 0.4, 0.38]), [1.0, 1.0], Vec3::Y);

@@ -206,6 +206,7 @@ pub fn item_of(o: &Object, year: i32, tech: f32, region: &str) -> SiteItem {
         "container_stack" | "crates" | "heap" | "sts_crane" | "portal_crane" | "rtg" => 5,
         k if k.starts_with("ship:") => 16,
         "wagon" => 36,
+        "engine" => 4,
         _ => 3,
     };
     SiteItem { kind: o.kind.clone(), size: o.size, colors: o.colors.clone(), text: o.text.clone(), year, tech, region: region.into(), seed: o.seed % variants }
