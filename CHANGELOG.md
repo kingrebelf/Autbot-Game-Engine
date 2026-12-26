@@ -2845,6 +2845,16 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Seams, stitching and hems show from a few metres away.
 - The last of the fine checkered weave is gone from shaded car doors and the undersides of arcades.
 
+### People up close: skin, hairlines, arms
+
+- Skin has uneven colour and visible pores at arm's length, women's too. Eyelids are no longer muddy, and the orange rim
+  where hair meets the forehead is gone.
+- Hair has depth again: the locks beneath are darker than the ones on top.
+- Hairlines of short hair fade out in fine hairs. No loose marks on the forehead where long hair is drawn back.
+- People stand in more ways: a thumb in the belt, one hand holding the other arm, one arm half bent.
+- A garment that a profile gives a colour but no pattern is plain ("a black jacket").
+- Jacket collars lie over the jacket's own folds; quilting and marled yarn look right at arm's length.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
