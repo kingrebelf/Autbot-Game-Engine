@@ -932,7 +932,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
     let b = h.ward.body;
     let tl = strands::cap();
     // (over the skin's own finer mesh, under every ribbon)
-    let up = if coarse { 0.0005 } else if hero { 0.0011 } else { 0.0009 } * h.k;
+    let up = if coarse { 0.0005 } else if hero { 0.0013 } else { 0.0009 } * h.k;
     let parted = matches!(h.style, "long" | "bob");
     let short = matches!(h.style, "buzz" | "fade") || h.faded;
     // (cropped hair stands on an even shade right to its edge: bare skin between the last hairs makes a fringe of them)
@@ -953,7 +953,8 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
             // the scalp shows a little along the parting
             cover *= 1.0 - 0.22 * sstep(0.035, 0.008, (q.x - h.me.part).abs()) * sstep(0.0, 0.3, q.z) * scalp(q, h.me.back, h.me.line);
         }
-        sink.p.pos.push(x + n * (up * (0.35 + 0.65 * cover)));
+        // (as high at its thin edge: where it dips into the curve of the skin it ends in a line)
+        sink.p.pos.push(x + n * (up * (0.92 + 0.08 * cover)));
         sink.p.nrm.push(n);
         sink.p.uv.push([tl.u[0] + (tl.u[1] - tl.u[0]) * u + tg[0], tl.v[0] + (tl.v[1] - tl.v[0]) * (0.02 + 0.93 * cover) + tg[1]]);
         sink.p.refs.push(w.0);
