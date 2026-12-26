@@ -486,7 +486,9 @@ fn room_lamp(a: vec4f, l: vec3f, ln: vec3f, round: f32) -> f32 {
     let r2 = max(dot(d, d), 1e-4);
     let ir = inverseSqrt(r2);
     let down = max(d.y * ir, 0.0);
-    return fract(a.w) * max(dot(ln, d) * ir, 0.0) * mix(down, 0.25 + 0.25 * down, round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round));
+    // a small lamp let into the ceiling throws a cone: pools on the floor, arcs of light on a wall close by
+    let cone = select(down, down * (0.25 + 1.45 * smoothstep(0.52, 0.86, down)), s.x < 0.15);
+    return fract(a.w) * max(dot(ln, d) * ir, 0.0) * mix(cone, 0.25 + 0.25 * down, round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round));
 }
 
 // One window: x the share of the hemisphere it fills, y how high it shows (sky or ground), z the light it lets in for

@@ -68,6 +68,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
 
+### Worn tables, sooty hearths, chairs that stand
+- An open hearth lights the whole room before it. The light ended in a line across the floor.
+- Tables in old inns have rings, cuts and grease, the flagstones are dirty, and soot lies before the hearth.
+- Chairs and tables shade the floor they stand on. Ceiling lamps throw arcs of light on a wall close by.
+- Steel fridges and hoods are brushed in fine lines. They were blotchy like concrete.
+
 ### Old rooms with a past, kitchens in colour
 - Limewashed walls are darkened by smoke towards the ceiling, rubbed where people lean, and mended in patches.
 - The light of a hearth ends softly at the edges of its opening and reaches further round the room; candles light the table around them.

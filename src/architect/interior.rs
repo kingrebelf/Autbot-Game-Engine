@@ -2065,7 +2065,10 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             if let Some((y, z, fs)) = flame {
                 fire = true;
                 *lamps_left -= 1;
-                pt.light = Some(EntityLight { color: "#ffbd80".into(), brightness: 1.4, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.25, 0.0], size: 0.35, ..Default::default() });
+                // (the whole mouth of a hearth glows, its sooty back and sides as well as the flames, so the light comes
+                // from just before the jambs: from deep inside they would cut it off in a line across the floor)
+                let out = if matches!(it.item.as_str(), "hearth" | "cauldron_hearth") { r3c(size[2] * 0.5 - 0.06 - z) } else { 0.0 };
+                pt.light = Some(EntityLight { color: "#ffbd80".into(), brightness: 1.4, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.25, out], size: 0.35, ..Default::default() });
                 let fspec = FurnSpec { item: "flames".into(), size: fs.map(|v| (v * 20.0).round() / 20.0), seed: seed % 4, ..Default::default() };
                 let fsz = Vec3::from(fspec.size);
                 s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 0.0, false, json!({}));
