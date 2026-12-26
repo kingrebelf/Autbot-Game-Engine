@@ -743,6 +743,17 @@ fn vary_wave(x: f32) -> f32 {
     -4.0 * u * (1.0 - u.abs())
 }
 
+/// The body whose heights are counted when the biomes are shared out. On a simulated planet that is the land as its map
+/// lifts it, without the crests: a new shape of a summit must not move a forest on the other side of the world.
+fn census_body(body: &BodyData) -> std::borrow::Cow<'_, BodyData> {
+    if body.geo.is_none() || body.crest == 0.0 {
+        return std::borrow::Cow::Borrowed(body);
+    }
+    let mut plain = body.clone();
+    plain.crest = 0.0;
+    std::borrow::Cow::Owned(plain)
+}
+
 impl Climate {
     /// Compile a selection for `body` (whose terrain must already be compiled: the placement is
     /// balanced against the land this planet really has).
@@ -807,6 +818,7 @@ impl Climate {
             zonal
         };
         // How much land each climate cell holds on this planet.
+        let census = census_body(body);
         let mut land = [0.0f32; GRID * GRID];
         let mut rng = procgen::Rng::new(body.seed as u64 ^ 0xb10e);
         let mut total = 0.0;
@@ -816,7 +828,7 @@ impl Climate {
             let s = (1.0 - z * z).sqrt();
             let dir = DVec3::new(s * a.cos(), z, s * a.sin());
             let p = WPos::from_d(dir * body.radius);
-            let h = body.height_base(p, dir.as_vec3());
+            let h = census.height_base(p, dir.as_vec3());
             if body.has_water && h < body.sea_level {
                 continue;
             }
@@ -886,6 +898,7 @@ impl Climate {
     pub fn plan_far_remap(&self, body: &BodyData) -> [(u8, u8); FAR_REMAP] {
         let mut out = [(0u8, 0u8); FAR_REMAP];
         let Ok(nat) = Climate::build(body, &self.sel, &ClimateRules { showcase_km: 0.0, ..self.rules }, self.tilt) else { return out };
+        let census = census_body(body);
         let mut land = [0.0f32; GRID * GRID];
         let mut rng = procgen::Rng::new(body.seed as u64 ^ 0xfa2);
         for _ in 0..4000 {
@@ -894,7 +907,7 @@ impl Climate {
             let s = (1.0 - z * z).sqrt();
             let dir = DVec3::new(s * a.cos(), z, s * a.sin());
             let p = WPos::from_d(dir * body.radius);
-            let h = body.height_base(p, dir.as_vec3());
+            let h = census.height_base(p, dir.as_vec3());
             if body.has_water && h < body.sea_level {
                 continue;
             }
@@ -1926,6 +1939,29 @@ mod tests {
             s[i..i + s[i..].find("\n}\n").unwrap()].to_string()
         };
         assert_eq!(nums(&cut(cpu, "pub fn showcase_tm")), nums(&cut(src, "fn showcase_tm")), "showcase climate differs between biomes.rs and planet.wgsl");
+    }
+
+    /// The biomes of a simulated planet are shared out by its map, not by the shape of its crests: with or without
+    /// them the table is the same, and the meadow the start world begins on lies in broadleaf woods.
+    #[test]
+    fn crests_do_not_move_the_biomes() {
+        use crate::universe::Cosmos;
+        let scene: serde_json::Value = serde_json::from_str(include_str!("../scenes/showcase.json")).unwrap();
+        let u: crate::universe::Universe = serde_json::from_value(scene["universe"].clone()).unwrap();
+        let cosmos = Cosmos::build(u, 3, 40.0).unwrap();
+        let home = &cosmos.bodies[cosmos.home];
+        let sp = home.def.spawn.unwrap();
+        let body = &home.data;
+        assert!(body.geo.is_some() && body.crest > 0.0);
+        let c = body.climate.as_ref().unwrap();
+        let mut flat = (**body).clone();
+        flat.crest = 0.0;
+        let without = Climate::build(&flat, &c.sel, &c.rules, c.tilt).unwrap();
+        let with = Climate::build(body, &c.sel, &c.rules, c.tilt).unwrap();
+        assert!(with.cell_biome == without.cell_biome, "the crests changed which biome a climate gets");
+        let d = cosmos.site(cosmos.home, sp[0], sp[1]).dir(0.0, 0.0);
+        let p = WPos::from_d(d * body.radius);
+        assert_eq!(body.biome_name(p, d.as_vec3(), body.height(p, d.as_vec3(), procgen::Stamps::none()), 0.0), "temperate_broadleaf_forest");
     }
 
     /// The start world (scenes/showcase.json) on simulated land: every biome close to the start, mountains, the sea
