@@ -243,6 +243,10 @@ enum Hold {
     Clasp,
     /// the same behind the back
     Back,
+    /// one hand in a pocket, the other arm hanging
+    Pocket,
+    /// both
+    Pockets,
 }
 
 impl Hold {
@@ -253,8 +257,8 @@ impl Hold {
     fn holds(self, st: &Style, side: usize) -> bool {
         match self {
             Hold::None => false,
-            Hold::Hip => side == Hold::side(st),
-            Hold::Clasp | Hold::Back => true,
+            Hold::Hip | Hold::Pocket => side == Hold::side(st),
+            Hold::Clasp | Hold::Back | Hold::Pockets => true,
         }
     }
     /// Which way the elbow points.
@@ -262,6 +266,7 @@ impl Hold {
         match self {
             Hold::Hip => Vec3::new(sg * 0.8, -0.35, -0.75),
             Hold::Back => Vec3::new(sg * 0.8, -0.2, -0.6),
+            Hold::Pocket | Hold::Pockets => Vec3::new(sg * 0.75, -0.2, -0.65),
             _ => Vec3::new(sg * 0.9, -0.4, -0.35),
         }
         .normalize()
@@ -295,6 +300,13 @@ const fn toward(name: &'static str, g: Spec, dir: f32, hips: f32, reverse: bool,
 const WALK: Spec = gait("walk", "walk", 1.1, 0.83, 1.0, 1.0, 1.0);
 const RUN: Spec = gait("run", "run", 0.62, 0.79, 0.68, 0.5, 0.8);
 const CROUCH: Spec = gait("crouch_walk", "crouch_walk", 1.0, 0.72, 0.9, 1.0, 1.0);
+
+impl Spec {
+    /// What the hands do in it: as the clip says, or as the person likes when it says nothing.
+    fn kept(&self, st: &Style) -> Hold {
+        if self.hold == Hold::None && self.src == "idle" { st.keeps } else { self.hold }
+    }
+}
 
 /// Every clip a generated person has. Names are what games, residents and the locomotion graph ask for.
 const SPECS: &[Spec] = &[
@@ -417,6 +429,38 @@ pub struct Style {
     pub stoop: f32,
     /// -1..1 each, from the seed: stride, cadence, arm swing, sway
     pub quirk: [f32; 4],
+    /// what this person does with their hands when standing about with nothing to do
+    keeps: Hold,
+    /// the pockets are those of a jacket or a hoodie, before the belly, not of trousers
+    coat: bool,
+    /// how far they stand turned away from what they face, and look back over the shoulder at it (radians to the left)
+    turn: f32,
+}
+
+const COATS: &[&str] = &["jacket", "hoodie", "coat"];
+
+fn wears(profile: &Value, list: &[&str]) -> bool {
+    profile["clothing"].as_array().is_some_and(|a| a.iter().any(|g| g["garment"].as_str().or(g.as_str()).is_some_and(|g| list.contains(&g))))
+}
+
+/// Where somebody keeps their hands who has nothing to do. Pockets need clothes that have some.
+fn habit(profile: &Value, elder: f32, female: f32, age: f32, u: f32) -> Hold {
+    let pockets = if !(wears(profile, &["trousers", "jeans", "shorts", "overalls"]) || wears(profile, COATS)) || elder > 0.8 {
+        [0.0; 2]
+    } else if age < 13.0 {
+        [0.12, 0.0]
+    } else {
+        [0.24 - 0.06 * female, 0.20 - 0.08 * female]
+    };
+    let rest = if age < 13.0 { [0.0, 0.08, 0.0] } else { [0.03 + 0.06 * female, 0.07 + 0.05 * female + 0.10 * elder, 0.05 * (1.0 - female) + 0.10 * elder] };
+    let mut u = u;
+    for (k, h) in [(pockets[0], Hold::Pocket), (pockets[1], Hold::Pockets), (rest[0], Hold::Hip), (rest[1], Hold::Clasp), (rest[2], Hold::Back)] {
+        if u < k {
+            return h;
+        }
+        u -= k;
+    }
+    Hold::None
 }
 
 impl Style {
@@ -426,13 +470,19 @@ impl Style {
         let elder = ((age - 60.0) / 28.0).clamp(0.0, 1.0);
         let mut r = super::profile::Rng::new(profile["seed"].as_u64().unwrap_or(0) ^ 0x6d6f_7469_6f6e);
         let mut q = || (r.u64() >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0;
+        let female = 1.0 - f("sex", 0.5).clamp(0.0, 1.0);
+        let quirk = [q(), q(), q(), q()];
+        let (hands, turn) = (q() * 0.5 + 0.5, q());
         Style {
+            keeps: habit(profile, elder, female, age, hands),
+            coat: wears(profile, COATS),
+            turn: (turn.signum() * (4.0 + 12.0 * turn.abs()) * (1.0 - 0.4 * elder)).to_radians(),
             elder,
             child: ((14.0 - age) / 8.0).clamp(0.0, 1.0),
             heavy: ((f("weight", 0.5) - 0.55) / 0.45).clamp(0.0, 1.0),
-            female: 1.0 - f("sex", 0.5).clamp(0.0, 1.0),
+            female,
             stoop: (elder * 0.55 + f("posture", 0.0).clamp(0.0, 1.0) * 0.6).min(1.0),
-            quirk: [q(), q(), q(), q()],
+            quirk,
         }
     }
 
@@ -458,9 +508,9 @@ impl Style {
     fn foot(&self, side: usize) -> (glam::Vec2, f32) {
         let sg = if side == 0 { 1.0 } else { -1.0 };
         let rests = sg != self.leg();
-        let wide = 1.0 - 0.12 * self.female + 0.28 * self.heavy + 0.16 * self.elder + 0.08 * self.quirk[0];
+        let wide = 0.88 - 0.10 * self.female + 0.28 * self.heavy + 0.16 * self.elder + 0.08 * self.quirk[0];
         let out = 7.0 + 3.0 * self.quirk[1] + 6.0 * self.heavy + 4.0 * self.elder - 3.0 * self.child;
-        if rests { (glam::Vec2::new(wide * 1.16, 0.045 + 0.03 * (1.0 - self.elder) * (1.0 + self.quirk[2]) * 0.5), sg * (out + 7.0).to_radians()) } else { (glam::Vec2::new(wide * 0.94, -0.02), sg * out.to_radians()) }
+        if rests { (glam::Vec2::new(wide * 1.2, 0.05 + 0.05 * (1.0 - self.elder) * (1.0 + self.quirk[2]) * 0.5), sg * (out + 11.0).to_radians()) } else { (glam::Vec2::new(wide * 0.94, -0.02), sg * out.to_radians()) }
     }
     fn sway(&self) -> f32 {
         1.0 + 0.45 * self.female + 0.5 * self.heavy + 0.2 * self.quirk[3]
@@ -916,7 +966,7 @@ impl Hang {
             elbow: elbow(side).to_radians(),
             out: (6.0 - 1.5 * st.female + 5.0 * st.heavy + 1.5 * r).to_radians(),
             turned: (17.0 + 8.0 * q + 9.0 * st.heavy).to_radians(),
-            curl: (1.05 + 0.22 * r + 0.15 * st.elder - 0.1 * st.female).max(0.6),
+            curl: (1.25 + 0.22 * r + 0.15 * st.elder - 0.1 * st.female).max(0.6),
         }
     }
 }
@@ -943,11 +993,13 @@ fn lay(sg: f32, to: Vec3, palm: Vec3) -> Quat {
 }
 
 /// An arm whose hand is kept somewhere (`Hold`), about right for anybody: it is put in its place on each body later.
-fn hold(at: &mut [Quat], ix: &Ix, side: usize, h: Hold, body: Quat) {
+fn hold(at: &mut [Quat], ix: &Ix, side: usize, h: Hold, coat: bool, body: Quat) {
     let sg = if side == 0 { 1.0 } else { -1.0 };
     // upper arm, forearm, fingers, and what the palm faces
     let (upper, lower, hand, palm, bent) = match h {
         Hold::Hip => (Vec3::new(sg * 0.48, -0.74, -0.46), Vec3::new(-sg * 0.62, -0.60, 0.42), Vec3::new(-sg * 0.30, -0.55, 0.78), Vec3::new(-sg, -0.1, -0.2), 0.75),
+        Hold::Pocket | Hold::Pockets if coat => (Vec3::new(sg * 0.34, -0.84, -0.42), Vec3::new(-sg * 0.30, -0.62, 0.72), Vec3::new(-sg * 0.70, -0.66, 0.10), Vec3::new(0.0, -0.2, -1.0), 0.8),
+        Hold::Pocket | Hold::Pockets => (Vec3::new(sg * 0.34, -0.86, -0.38), Vec3::new(-sg * 0.10, -0.90, 0.42), Vec3::new(-sg * 0.12, -0.98, 0.12), Vec3::new(-sg, 0.0, -0.25), 0.45),
         Hold::Back => (Vec3::new(sg * 0.22, -0.92, -0.32), Vec3::new(-sg * 0.55, -0.76, -0.34), Vec3::new(-sg * 0.72, -0.68, 0.0), Vec3::new(0.0, 0.0, -1.0), 1.3),
         _ => (Vec3::new(sg * 0.16, -0.97, 0.10), Vec3::new(-sg * 0.50, -0.70, 0.50), Vec3::new(-sg * 0.74, -0.66, 0.08), Vec3::new(0.0, 0.0, -1.0), 1.3),
     };
@@ -1000,6 +1052,9 @@ fn own_stand(w: &mut [Quat], pel: &mut [Vec3], n: usize, s: &Spec, st: &Style, a
     let old_head = mean((0..n).map(|f| w[f * nb + ix.head]));
     let old_chest = mean((0..n).map(|f| w[f * nb + ix.spine[2]]));
     let leg = st.leg();
+    // (the whole body stands turned a little, the face stays on what it looks at)
+    let whole = Quat::from_rotation_y(st.turn);
+    let kept = s.kept(st);
     // the hand at the ear (the recording holds nothing, a foot away from the head), the other arm hangs
     let phone = matches!(s.src, "idle_phone").then(|| (0..2).max_by(|&a, &b| {
         let y = |side: usize| (w[ix.lower[side]] * Vec3::X * if side == 0 { 1.0 } else { -1.0 }).y;
@@ -1022,9 +1077,9 @@ fn own_stand(w: &mut [Quat], pel: &mut [Vec3], n: usize, s: &Spec, st: &Style, a
         let at = &mut w[f * nb..(f + 1) * nb];
         let slump = 2.0 + 2.5 * st.quirk[2] - 2.0 * st.female;
         let hollow = 2.5 * st.female - 1.0 + 2.0 * st.heavy;
-        let pelvis = rad(-3.0 * on, hollow, 3.4 * on * (1.0 - 0.4 * st.elder));
+        let pelvis = whole * rad(-3.0 * on, hollow, 4.8 * on * (1.0 - 0.4 * st.elder) * (1.0 - 0.4 * st.heavy) * (1.0 - 0.3 * st.child));
         // (the shoulders lean the other way, and turn a little as the weight goes)
-        let mut chest = rad(1.0 * on + 0.8 * more * wave(1.0, 0.35), slump - 2.0 * st.heavy + 0.5 * more * wave(2.0, 0.2), -1.6 * on);
+        let mut chest = whole.slerp(Quat::IDENTITY, 0.12) * rad(2.0 * on + 0.8 * more * wave(1.0, 0.35), slump - 2.0 * st.heavy + 0.5 * more * wave(2.0, 0.2), -2.6 * on);
         let (o_head, o_chest) = (at[ix.head], at[ix.spine[2]]);
         if arms {
             chest *= old_chest.inverse() * o_chest;
@@ -1032,7 +1087,7 @@ fn own_stand(w: &mut [Quat], pel: &mut [Vec3], n: usize, s: &Spec, st: &Style, a
         // (what the recording's arms are carried by, before the chest is put upright)
         let carry = chest * o_chest.inverse();
         back(at, ix, pelvis, chest);
-        let head = rad(2.0 * st.quirk[0] - 0.5 * on, 1.0 + 1.5 * st.quirk[1] + 0.5 * more * wave(1.0, 0.8), 1.5 * st.quirk[3] + 0.6 * more * wave(1.0, 0.55));
+        let head = rad(3.0 * st.quirk[0] - 0.5 * on + 0.2 * st.turn.to_degrees(), 1.0 + 1.5 * st.quirk[1] + 0.5 * more * wave(1.0, 0.8), 2.2 * st.quirk[3] + 0.6 * more * wave(1.0, 0.55));
         at[ix.head] = if arms { head * old_head.inverse() * o_head } else { head }.normalize();
         at[ix.neck] = at[ix.spine[2]].slerp(at[ix.head], 0.55);
         for side in 0..2 {
@@ -1055,21 +1110,21 @@ fn own_stand(w: &mut [Quat], pel: &mut [Vec3], n: usize, s: &Spec, st: &Style, a
                     }
                 }
             }
-            if s.hold.holds(st, side) {
-                hold(at, ix, side, s.hold, Quat::from_rotation_y(yaw_of(chest)));
+            if kept.holds(st, side) {
+                hold(at, ix, side, kept, st.coat, Quat::from_rotation_y(yaw_of(chest)));
             }
             if phone == Some(side) {
                 at_the_ear(at, ix, side, chest, 0.02 * more * wave(2.0, 0.3));
             }
             // straight legs, the knees over the feet
-            let (_, points) = st.foot(side);
+            let points = st.foot(side).1 + st.turn;
             let knee = Quat::from_rotation_y(points * 0.75) * Quat::from_rotation_x(-0.06 * if sg == on.signum() { 0.2 } else { 1.0 });
             at[ix.thigh[side]] = knee;
             at[ix.calf[side]] = Quat::from_rotation_y(points * 0.9) * Quat::from_rotation_x(0.05);
             at[ix.foot[side]] = Quat::from_rotation_y(points);
             at[ix.ball[side]] = at[ix.foot[side]];
         }
-        pel[f] = Vec3::new(0.034 * on, 0.0, 0.0);
+        pel[f] = whole * Vec3::new(0.040 * on, 0.0, 0.0);
     }
 }
 
@@ -1558,8 +1613,9 @@ fn bake(p: &Person, s: &Spec) -> Frames {
                 across * Vec3::new(wide, 0.0, 0.0) + along * Vec3::new(0.0, 0.0, q.z * p.k * stride)
             } else if stand {
                 let (spot, yaw) = st.foot(side);
-                turn = Quat::from_rotation_y(yaw - points);
-                Vec3::new(hip_x(side) * spot.x, 0.0, spot.y * p.leg) + Vec3::new(q.x - usual.x, 0.0, q.z - usual.z) * p.k
+                let whole = if matches!(made, Made::Stand { .. }) { st.turn } else { 0.0 };
+                turn = Quat::from_rotation_y(yaw + whole - points);
+                Quat::from_rotation_y(whole) * Vec3::new(hip_x(side) * spot.x, 0.0, spot.y * p.leg) + Vec3::new(q.x - usual.x, 0.0, q.z - usual.z) * p.k
             } else {
                 Vec3::new(q.x, 0.0, q.z) * p.k + Vec3::X * sg * (hip_x(side).abs() - lib_hip.abs() * p.k)
             };
@@ -1755,6 +1811,7 @@ fn bake(p: &Person, s: &Spec) -> Frames {
         }
     }
 
+    let kept = if matches!(made, Made::Stand { .. }) { s.kept(st) } else { s.hold };
     // ---- hands: at the head where the clip holds something there, and never inside the body
     for f in 0..n {
         let at = &mut out[f * nb..(f + 1) * nb];
@@ -1790,14 +1847,17 @@ fn bake(p: &Person, s: &Spec) -> Frames {
                     turn_all(at, below_h, back);
                 }
             }
-            if s.hold.holds(st, side) {
+            if kept.holds(st, side) {
                 // on this body: the wrist on the hip bone, or the hands before or behind the belt, one over the other
                 let outer = side == Hold::side(st);
-                let y = match s.hold { Hold::Hip => 0.125, Hold::Back => 0.02, _ => -0.015 } * p.leg;
+                let y = match kept { Hold::Hip => 0.125, Hold::Back => 0.02, Hold::Pocket | Hold::Pockets => if st.coat { 0.125 } else { 0.06 }, _ => -0.015 } * p.leg;
                 let sl = p.slice(rest_y + y);
                 let (z0, z1) = (sl.z0 - p.rest[ix.pelvis].z, sl.z1 - p.rest[ix.pelvis].z);
                 let off = (0.036 + if outer { 0.026 } else { 0.0 }) * p.k;
-                let goal = match s.hold {
+                let goal = match kept {
+                    // (the wrist in the cloth, and the hand down inside it)
+                    Hold::Pocket | Hold::Pockets if st.coat => Vec3::new(sg * (sl.half_x * 0.84 - 0.006 * p.k), y, (z0 + z1) * 0.5 + (z1 - z0) * 0.25),
+                    Hold::Pocket | Hold::Pockets => Vec3::new(sg * (sl.half_x * 0.93 - 0.010 * p.k), y, (z0 + z1) * 0.5 + (z1 - z0) * 0.12),
                     Hold::Hip => Vec3::new(sg * (sl.half_x + 0.030 * p.k), y, z0 + (z1 - z0) * 0.40),
                     Hold::Back => Vec3::new(sg * 0.060 * p.k, y + if outer { 0.012 } else { 0.0 }, z0 - off + 0.012 * p.k),
                     _ => Vec3::new(sg * 0.060 * p.k, y + if outer { 0.012 } else { 0.0 }, z1 + off),
@@ -1805,7 +1865,7 @@ fn bake(p: &Person, s: &Spec) -> Frames {
                 let goal = place[f] + pyaw * goal;
                 let elbow = shoulder + at[ix.upper[side]] * (p.rest[ix.lower[side]] - p.rest[ix.upper[side]]);
                 let hand = elbow + at[ix.lower[side]] * (p.rest[ix.hand[side]] - p.rest[ix.lower[side]]);
-                let pole = shoulder.lerp(goal, 0.5) + pyaw * s.hold.elbow(sg) * p.leg;
+                let pole = shoulder.lerp(goal, 0.5) + pyaw * kept.elbow(sg) * p.leg;
                 let (root, mid) = ik::two_bone_points(shoulder, elbow, hand, goal, Some(pole), 0.0);
                 let keep = at[ix.hand[side]];
                 turn_all(at, below_l, mid);

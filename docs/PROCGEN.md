@@ -212,6 +212,15 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   width, as it does the noise octaves, so the line keeps the notches the grid can show and nothing pops between
   levels of detail; `query_terrain` and collisions have them in full. The relief and mountain_height knobs scale
   them with the mountains; a slope cap turns them off.
+  From 800 m above the sea the same function also raises the land (at most 0.8 of `CREST_HORN`, 900 m, in practice
+  under 300 m): horns where its 1024 m and 512 m octaves are high, saddles between them.
+  ![Horns and canyon walls](images/peaks_and_canyon_walls.jpg)
+- **Noise for the look alone** comes from a volume (`groundtex::noise_volume`, `tnoise3` in terrain.wgsl). What Rust or another
+  shader works out as well (heights, the mosaic grass and plants follow) must keep using `vnoise3` and `fbm3`.
+- **Far slopes** (look only, terrain.wgsl): beyond 260 m open slopes carry boulders and shrubs with shadows
+  (`strewn`: one candidate per 8 m and per 32 m cell), drawn as balls along the line of sight until a pixel is wider
+  than they are. Rock walls get dark clefts down the fall line (`cleft`), and snow is blown off in streaks.
+  ![Far slopes before and after](images/far_slopes.jpg)
 - **Cirque lakes** (no layer: `tarn_cell`, `tarn_level`, `tarn_shape` in procgen.rs, twins in planet.wgsl; after
   the layers and the broken crests, on the same planets): small round tarns, 55 to 110 m across the water, in bowls
   high in the alpine ranges. One candidate place per cell of a 2048 m lattice; a tarn lies there if the alpine range
@@ -416,6 +425,8 @@ the height came from each class, and a second step (`src/shape.rs` on the CPU, `
   plains by a low 18 m step, and its higher parts by cliff-ringed tables 80 m and 140 m more. They keep off the
   shore and out of river cuts. The CPU and the GPU run the same code (the twin test covers it), so collision,
   `query_terrain` and `walkability` include them.
+  The edge of canyon country goes up in four steps, moved in and out by bays and buttresses (64 m and 27 m). Only on
+  ground over 80 m above the sea (whole from 160 m): low land, where towns stand, keeps a gentle edge.
 - **Dunes and ergs.** A biome with `dunes` above 0 in `src/biomes.rs` (the hot desert: 1) gets dune seas (ergs)
   from the same step, weighted by how much of that biome's climate a place has, so they fade out across the biome
   border with no step. Ergs lie in regions of their own: a 65 km noise (`ergn`) picks them, so not every desert

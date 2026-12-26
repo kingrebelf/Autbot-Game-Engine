@@ -185,7 +185,7 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
     // model matrix translation is camera-relative (set on the CPU)
     var wp = (e.model * vec4f(v.pos, 1.0)).xyz;
     let m = v.flags & 255u;
-    if (m == M_FLAME) {
+    if (m == M_FLAME && ((v.flags >> 20u) & 255u) < 2u) {
         // a card that turns about its upright to face the eye
         let across = cross(wp, normalize(e.model[1].xyz));
         wp += across * (v.uv.x * 0.5 * v.color.x * v.color.x / max(length(across), 1e-5));
@@ -1292,12 +1292,32 @@ fn crack_wander(t: f32, s: u32, fw: f32) -> f32 {
     return w;
 }
 
-// x: an open crack's cover, y: that of a band of sealant poured over one. `d`: metres from the line, `there`: how far the
-// crack has come here (it tapers off at its ends).
-fn crack_or_seal(d: f32, there: f32, sealed: bool, fw: f32) -> vec2f {
-    if (there <= 0.0) { return vec2f(0.0); }
-    if (sealed) { return vec2f(0.0, line_aa(d, 0.075 * smoothstep(0.0, 0.25, there), fw)); }
-    return vec2f(line_aa(d, 0.013 * there, fw), 0.0);
+// A crack that runs along `t` (m); `d`: metres from its line, `there`: how far it has come here (it tapers off at its ends).
+// x: the open crack's cover, y: that of the tar poured over it. It gapes in one place and closes to a hair in another,
+// splits round an island and joins again, and sends short spurs out to either side.
+fn crack_run(d: f32, t: f32, there: f32, sealed: bool, s: u32, fw: f32) -> vec2f {
+    if (there <= 0.0 || abs(d) > 0.8) { return vec2f(0.0); }
+    let gape = 0.35 + 1.25 * smoothstep(-0.45, 0.7, vn(vec2f(t * 1.3, 4.5), s));
+    if (sealed) {
+        // poured by hand from a lance: the band swells and thins
+        return vec2f(0.0, line_aa(d, 0.075 * smoothstep(0.0, 0.25, there) * (0.62 + 0.45 * gape), fw));
+    }
+    var c = line_aa(d, 0.013 * there * gape, fw);
+    if (fw < 0.03) {
+        let part = vn(vec2f(t * 0.45, 5.5), s);
+        let off = sign(part) * 0.42 * max(abs(part) - 0.16, 0.0);
+        if (off != 0.0) { c = max(c, line_aa(d - off - 0.02 * vn(vec2f(t * 7.0, 6.5), s), 0.008 * there, fw)); }
+        let k = floor(t / 1.7);
+        let bits = hash2(i32(k), 7, s);
+        let out = d * select(-1.0, 1.0, (bits & 1u) == 0u);
+        let len = 0.15 + 0.6 * f32((bits >> 1u) & 63u) / 63.0;
+        if (out > 0.0 && out < len) {
+            let at = (k + 0.4 + 0.2 * f32((bits >> 7u) & 63u) / 63.0) * 1.7;
+            let lean = (f32((bits >> 13u) & 63u) / 63.0 - 0.5) * 1.1;
+            c = max(c, line_aa(t - at - lean * out - 0.05 * vn(vec2f(out * 6.0, k), s), 0.009 * there * (1.0 - out / len), fw));
+        }
+    }
+    return vec2f(c, 0.0);
 }
 
 // Fallen leaves, blown paper and grit lie where the wind and the sweeper leave them. `where_`: 0 none .. 1 a gutter in
@@ -1446,15 +1466,20 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     if (mid_fade > 0.0) {
         let old = smoothstep(0.32, 0.72, age) * (1.0 - fresh);
         if (old > 0.0) {
-            // Cold opens a crack right across every dozen metres or so; the joint between two strips laid side by side opens
+            // Cold opens a crack across every dozen metres or so, seldom from kerb to kerb; the joint between two strips laid side by side opens
             // along the road; sooner or later both are sealed. In a junction they run by the world's lattice.
             let run = 12.0;
             let ic = floor(x / run);
             let r = hash2(i32(ic), select(0, i32(floor(y / 19.0)), open), 221u);
             let place = (ic + 0.2 + 0.6 * f32(r & 255u) / 255.0) * run;
-            let come = (old * 1.25 - f32((r >> 8u) & 255u) / 255.0) * 2.0 + 0.5 * vn(vec2f(y * 0.33, ic), 222u);
-            let d1 = x - place - crack_wander(y + ic * 37.0, 223u, fw);
-            var c = crack_or_seal(d1, clamp(come, 0.0, 1.0), ((r >> 16u) & 255u) < 120u, fw);
+            let come = (old * 1.25 - f32((r >> 8u) & 255u) / 255.0) * 1.6 + 1.5 * vn(vec2f(y * 0.23, ic), 222u);
+            var c = vec2f(0.0);
+            if (come > 0.0 && abs(x - place) < 1.3) {
+                let t = y + ic * 37.0;
+                // (the crew with the tar kettle did some whole, some in part)
+                let tar = f32((r >> 16u) & 255u) / 255.0 + 0.35 * vn(vec2f(t * 0.21, 7.5), 223u) < 0.5;
+                c = crack_run(x - place - crack_wander(t, 223u, fw), t, min(come, 1.0), tar, 223u, fw);
+            }
             let lw = select(lane, 9.0, open);
             let side = select(0.5 * lane * lanes, 0.0, open);
             let jl = round((y + side) / lw);
@@ -1463,7 +1488,8 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             let q = hash2(i32(part), i32(jl), 225u);
             if (f32(q & 255u) / 255.0 < 0.75 * old) {
                 let reach = clamp(1.4 * old + 1.1 * vn(vec2f(x * 0.09, jl), 226u) - 0.35, 0.0, 1.0);
-                c = max(c, crack_or_seal(jy + 0.22 + 0.5 * crack_wander(x + jl * 53.0, 227u, fw), reach, ((q >> 8u) & 255u) < 90u && !open, fw));
+                let t = x + jl * 53.0;
+                if (reach > 0.0 && abs(jy + 0.22) < 1.1) { c = max(c, crack_run(jy + 0.22 + 0.5 * crack_wander(t, 227u, fw), t, reach, ((q >> 8u) & 255u) < 90u && !open, 227u, fw)); }
             }
             let crazing = max(track, select(0.0, 0.6, open)) * smoothstep(0.06, 0.70, stain + 0.4 * drift) * (1.0 - smoothstep(0.018, 0.055, fw));
             if (crazing > 0.0) {
@@ -1548,7 +1574,7 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32, wq: vec2f) 
         let part = floor(x / 3.0);
         let own = h1(vec2f(part, sign(y)), 306u);
         let n = fbm_aa(uv * 6.0, 4u, 307u, 6.0, fw);
-        var c = mix(vec3f(0.30, 0.295, 0.275), vec3f(0.20, 0.195, 0.18), 0.6 * age + 0.4 * own) * (1.0 + 0.12 * n);
+        var c = mix(vec3f(0.215, 0.212, 0.202), vec3f(0.155, 0.152, 0.143), 0.6 * age + 0.4 * own) * (1.0 + 0.12 * n);
         // silt lies in the low line against the kerb
         c = mix(c, vec3f(0.085, 0.072, 0.056), 0.65 * smoothstep(0.24, 0.02, from_kerb + 0.07 * vn(uv * vec2f(0.6, 2.0), 308u)));
         let jd = (fract(x / 3.0 + 0.5) - 0.5) * 3.0;
@@ -2269,7 +2295,7 @@ fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     let r = mix(0.5, h1(cell, 223u), slab);
     let r2 = mix(0.5, h1(cell, 232u), slab);
     let anew = select(0.0, slab, poured && r2 > 0.93);
-    var b = base * mix(1.0, 0.86 + 0.28 * r, select(select(0.75, 0.4, bay), 1.0, block)) * mix(vec3f(1.0), vec3f(1.05, 1.0, 0.93), r2);
+    var b = base * mix(1.0, 0.86 + 0.28 * r, select(select(1.15, 0.4, bay), 1.0, block)) * mix(vec3f(1.0), vec3f(1.05, 1.0, 0.93), r2);
     b *= 1.0 + 0.16 * anew;
     if (place) {
         // stone from several beds, laid as it came, and a grid of darker bands, one slab wide
@@ -2280,7 +2306,7 @@ fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     // years of rain, soles and dust, read in the world: it runs on over the joints
     let n = fbm_aa(uv * 5.0, 4u, 224u, 5.0, fw);
     let broad = fbm_aa(wq * 0.33, 4u, 233u, 0.33, fw);
-    b *= (1.0 + 0.10 * n) * (0.93 + 0.17 * broad * (1.0 - anew));
+    b *= (1.0 + select(0.10, 0.17, poured) * n) * (0.93 + 0.28 * broad * (1.0 - anew));
     let blot = smoothstep(0.30, 0.75, broad + 0.35 * n) * (1.0 - anew);
     b *= mix(vec3f(1.0), select(vec3f(0.74, 0.72, 0.68), vec3f(0.64, 0.62, 0.58), place), blot);
     var h = m * 0.004 + n * 0.0012;
@@ -4062,9 +4088,12 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
     let grime = e.shade.y;
     let side = uv.y < 1.3;
     let n1 = fbm_aa(uv * vec2f(2.3, 5.0), 4u, 701u, 5.0, fw);
-    let n2 = vn(vec2f(uv.x * 34.0, uv.y * 2.6), 702u) * (1.0 - smoothstep(0.012, 0.04, fw));
+    // (what ran down the doors: here a few broad runs, there many fine ones, elsewhere none)
+    let runs = smoothstep(-0.15, 0.45, vn(vec2f(uv.x * 2.1, uv.y * 0.7), 707u));
+    let n2 = (vn(vec2f(uv.x * 47.0 + uv.y * 1.5, uv.y * 2.2), 702u) * runs * 0.9 + vn(vec2f(uv.x * 9.0, uv.y * 1.6), 708u) * 0.8)
+        * (1.0 - smoothstep(0.012, 0.04, fw));
     let low = select(0.0, 1.0 - smoothstep(0.16, 0.30 + 0.34 * grime, uv.y + n1 * 0.09 + n2 * 0.035), side);
-    var film = clamp(low * (0.25 + grime * 0.75) + grime * 0.16 * (0.6 + n1 * 0.8), 0.0, 0.95);
+    var film = clamp(low * (0.25 + grime * 0.75) + grime * 0.16 * (0.6 + n1 * 0.45), 0.0, 0.95);
     let mud = vec3f(0.135, 0.115, 0.092);
     switch layer {
         case 0u, 23u: { // paint: colour and flakes under a clear coat (23: on a bumper's plastic)
@@ -4073,14 +4102,14 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             // (silver and grey are mostly aluminium flakes: they mirror the sky and the street as a blur, light above
             // and dark along the flanks, and have little colour of their own)
             let silver = flake * smoothstep(0.55, 0.9, min(base.r, min(base.g, base.b)) / max(max(base.r, max(base.g, base.b)), 1e-3));
-            m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake) * (1.0 - 0.45 * silver);
+            m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake) * (1.0 - 0.62 * silver);
             // (grains of 0.4 mm, there only while a pixel can hold one: any further off they were a coarse speckle)
             let grain = flake * (1.0 - smoothstep(0.0003, 0.0011, fw));
             if (grain > 0.0) {
                 m.alb *= 1.0 + (step(0.93, h1(uv * 2600.0, 703u)) * 0.8 - 0.056) * grain;
             }
             m.rough = mix(0.5, 0.33, flake);
-            m.f0 = mix(0.03, 0.03 + mix(0.4, 0.95, silver) * lum(base), flake);
+            m.f0 = mix(0.03, 0.03 + mix(0.4, 1.15, silver) * lum(base), flake);
             // orange peel: the coat is not quite flat, a few micrometres over some millimetres
             m.h = vn(uv * 210.0, 704u) * 0.0000045 * (1.0 - smoothstep(0.0012, 0.004, fw)) + vn(uv * 7.0, 705u) * 0.00003;
             o.coat = vec2f(1.0, 0.035);
@@ -4188,7 +4217,9 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             let c = uv * vec2f(250.0, 290.0) + vec2f(0.5 * floor(uv.y * 290.0), 0.0);
             let flash = hashf(i32(floor(c.x + g_vt.x * 7.0)), i32(floor(c.y + g_vt.y * 7.0)), 291u);
             let seen = 1.0 - smoothstep(0.0012, 0.003, fw);
-            m.alb = base * mix(0.42, 0.12 + 1.1 * flash * flash * flash, seen);
+            // (further off: patches of cubes that catch the light together, and its moulded rim)
+            let patchy = 0.30 + 0.30 * (1.0 - smoothstep(0.004, 0.012, fw)) * vn(uv * vec2f(60.0, 90.0) + g_vt.xy * 3.0, 292u);
+            m.alb = base * mix(patchy, 0.12 + 1.1 * flash * flash * flash, seen);
             m.rough = 0.06;
             m.f0 = 0.05;
             film *= 0.6;
@@ -4221,7 +4252,8 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
     // (on a tyre it is a grey dust more than mud)
     let soil = select(mud, vec3f(0.092, 0.087, 0.08), layer == 10u || layer == 11u);
     m.alb = mix(m.alb, soil * (0.8 + 0.3 * n1), film);
-    m.rough = mix(m.rough, 0.88, sqrt(film));
+    // (in step with the film: the thinnest haze must not dull the paint in blotches)
+    m.rough = mix(m.rough, 0.88, min(film * 1.3, 1.0));
     m.f0 = mix(m.f0, 0.03, film);
     m.h *= 1.0 - film;
     o.coat.x *= 1.0 - film;
@@ -4270,6 +4302,104 @@ fn cloth_band(x: f32, period: f32, duty: f32, fw: f32) -> f32 {
     let a = t - w * 0.5 + duty * 0.5;
     let b = t + w * 0.5 + duty * 0.5;
     return clamp((floor(b) * duty + min(fract(b), duty) - floor(a) * duty - min(fract(a), duty)) / w, 0.0, 1.0);
+}
+
+// Five letters a word, as CAR_FONT counts its signs (5 bits each): NORTH, COAST, DELTA, OCEAN, ATLAS, METRO, RANCH, CEDAR.
+const PRINT_WORDS: array<u32, 8> = array<u32, 8>(0x11d6016u, 0x1aca80cu, 0xad51cdu, 0x1653980u, 0x195534au, 0xc69d5u, 0x1165958u, 0x18535ccu);
+
+// What is printed on a chest: `p` = decimetres from the middle of the front (across, up), `fw` = a pixel in them.
+// `design`: 0 a word over a line, 1 a word knocked out of a box, 2 a number, 3 a small badge at the heart, 4 a sun set
+// in stripes, 5 hills in a ring, 6 three bars, 7 a word below a sun.
+fn chest_print(p: vec2f, design: u32, fw: f32) -> f32 {
+    let what = design & 7u;
+    let turn = design >> 3u;
+    if (abs(p.x) > 1.6 || abs(p.y) > 1.7) { return 0.0; }
+    let e = fw * 0.75 + 0.002;
+    var m = 0.0;
+    if (what == 0u || what == 1u || what == 2u || what == 7u) {
+        // (one place where letters are drawn: the font's code is laid out in full at every call)
+        let n = select(5.0, 2.0, what == 2u);
+        let size = select(vec2f(0.44, 0.60), vec2f(0.86, 1.75), what == 2u);
+        let at = p - vec2f(0.0, select(0.55, select(0.15, -0.95, what == 7u), what == 2u || what == 7u));
+        let x = at.x / size.x + n * 0.5;
+        if (x > 0.0 && x < n && abs(at.y) < size.y * 0.5) {
+            let k = u32(x);
+            var c = (PRINT_WORDS[turn & 7u] >> (5u * k)) & 31u;
+            if (what == 2u) { c = (turn * 7u + 3u + k * (turn + 4u)) % 10u; }
+            let d = car_sign(c, vec2f((fract(x) - 0.06) / 0.88, 0.5 - at.y / size.y));
+            // (its strokes are heavier than a plate's)
+            m = smoothstep(e, -e, d * size.y / 50.0 - 0.012);
+        }
+        if (what == 0u) {
+            m = max(m, smoothstep(e, -e, abs(p.y - 0.12) - 0.03) * smoothstep(e, -e, abs(p.x) - 1.08));
+        } else if (what == 1u) {
+            m = smoothstep(e, -e, max(abs(at.x) - 1.22, abs(at.y) - 0.40)) * (1.0 - m);
+        }
+    }
+    if (what == 4u || what == 7u) {
+        let c = p - vec2f(0.0, select(0.15, 0.35, what == 7u));
+        let r = select(1.05, 0.82, what == 7u);
+        // (gaps that widen downwards)
+        let low = clamp(0.25 - c.y / r, 0.0, 1.25);
+        let gap = cloth_band(c.y, 0.2 * r, 0.55 * low, fw) * step(0.02, low);
+        m = max(m, smoothstep(e, -e, length(c) - r) * (1.0 - gap));
+    } else if (what == 5u) {
+        let c = p - vec2f(0.0, 0.2);
+        let hill = max(0.30 - abs(c.x + 0.28) * 0.95, 0.05 - abs(c.x - 0.42) * 0.8) + 0.05 * sin(c.x * 17.0);
+        let inside = smoothstep(e, -e, length(c) - 0.92);
+        m = max(smoothstep(e, -e, abs(length(c) - 1.05) - 0.045), inside * smoothstep(e, -e, c.y - hill) * (1.0 - cloth_band(c.y + 0.62, 0.7, 0.05, fw)));
+        m = max(m, smoothstep(e, -e, length(c - vec2f(0.42, 0.48)) - 0.15));
+    } else if (what == 6u) {
+        // (leaning bars side by side, each shorter than the one before)
+        let q = vec2f(p.x - (p.y - 0.2) * 0.35, p.y - 0.2);
+        let bar = clamp(floor(q.x / 0.62 + 1.5), 0.0, 2.0);
+        m = smoothstep(e, -e, max(abs(q.x - (bar - 1.0) * 0.62) - 0.20, max(-0.8 - q.y, q.y - 0.8 + bar * 0.45)));
+    } else if (what == 3u) {
+        let c = p - vec2f(0.95, 0.72);
+        m = max(smoothstep(e, -e, abs(length(c) - 0.24) - 0.03), smoothstep(e, -e, max(abs(c.x) * 0.9 + abs(c.y), 0.0) - 0.13));
+    }
+    return m;
+}
+
+// Patterns that have their place on a garment: `u` = decimetres from the middle of the front (on a sleeve: from its
+// outside), `v` = up the neutral body, `along` = down the sleeve (below 0: not on one). The pattern pieces lie as
+// tailor.rs `on_sheet` puts them on a picture. Small parts (pockets, collars: `span` 0.1) have none.
+fn cloth_placed(kind: u32, design: u32, q: vec2f, span: vec2f, fw: f32) -> f32 {
+    if (span.x < 0.5) { return 0.0; }
+    let d = q * 10.0;
+    let w = fw * 10.0;
+    if (span.x < 1.0) {
+        // trousers: a stripe or two down the outside
+        let u = abs(d.x - 3.3);
+        return select(0.0, smoothstep(w, -w, abs(u - 0.16) - 0.07), kind == 15u);
+    }
+    let sleeve = d.x > 10.5;
+    // (the corner that collars and hoods are cut from)
+    if (sleeve && d.y < -5.35) { return 0.0; }
+    let along = -d.y - 0.4;
+    let u = select(d.x - 5.2, d.x - 13.3, sleeve);
+    let v = 6.3 + d.y;
+    switch kind {
+        case 11u: { return select(chest_print(vec2f(u, v - 3.45), design, w), 0.0, sleeve) * 0.94; }
+        case 12u: {                                                                   // bands round chest and sleeves
+            let y = select(v - 3.55, 1.30 - along, sleeve);
+            let two = select(abs(y), abs(abs(y) - 0.42), (design & 1u) == 1u);
+            return smoothstep(w, -w, two - select(0.42, 0.20, (design & 1u) == 1u));
+        }
+        case 13u: { return select(0.0, 1.0, sleeve); }                                // sleeves of another colour
+        case 14u: {                                                                   // the upper part of another colour
+            let y = select(v - 3.85 - 0.10 * abs(u) * f32(design & 1u), 0.95 - along, sleeve);
+            return smoothstep(-w, w, y);
+        }
+        case 15u: {                                                                   // stripes down the sleeves
+            return select(0.0, smoothstep(w, -w, abs(abs(u) - 0.20) - 0.09), sleeve);
+        }
+        case 16u: {                                                                   // tipped: a line or two round the ribs
+            let y = select(v - 0.0, 4.35 - along, sleeve);
+            return smoothstep(w, -w, abs(abs(y) - 0.085) - 0.04);
+        }
+        default: { return 0.0; }
+    }
 }
 
 // The share of the pattern's colour at `q` (metres across and along the stuff).
@@ -4326,6 +4456,17 @@ fn cloth_pattern(kind: u32, q: vec2f, fw: f32) -> f32 {
             let on = smoothstep(-fw, fw, 0.0034 - abs(y - 0.016 - zig * (1.0 - 2.0 * fract(row * 0.5)))) + cloth_band(q.y - 0.042, 0.055, 0.07, fw);
             return mix(0.3, clamp(on, 0.0, 1.0), k);
         }
+        case 17u: {                                                                   // marl: two dyes spun into one yarn
+            let far = smoothstep(0.35, 1.0, fw / 0.006);
+            return clamp(0.32 + (0.50 * vn(q * vec2f(190.0, 620.0), 971u) * (1.0 - far) + 0.13 * vn(q * vec2f(110.0, 260.0), 972u) * (1.0 - smoothstep(0.35, 1.0, fw / 0.016))), 0.0, 1.0);
+        }
+        case 18u: {                                                                   // blotches of a hand's breadth
+            let a = vn(q * vec2f(9.0, 13.0), 973u) + 0.45 * vn(q * 31.0, 974u);
+            let b = vn(q * vec2f(11.0, 15.0) + 7.7, 975u) + 0.45 * vn(q * 37.0, 976u);
+            let e = fw * 14.0 + 0.01;
+            return max(0.85 * smoothstep(-e, e, a - 0.18), 0.4 * smoothstep(-e, e, b - 0.10));
+        }
+        case 19u: { return 0.0; }                                                     // quilted: relief, no second colour (cloth_close)
         default: { return 0.0; }
     }
 }
@@ -4383,23 +4524,37 @@ fn cloth_height(kind: u32, q: vec2f) -> f32 {
     }
 }
 
+const PAT_QUILTED: u32 = 19u;
 // Beyond this pixel's width on the cloth (m) its wear and crumples are left out.
 const WORN_FAR: f32 = 0.012;
 fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, ext: vec4f, tint: vec3f) {
     let bits = u32(ext.x + 0.5);
     let kind = bits & 15u;
-    let pat = bits >> 4u;
+    let pat = (bits >> 4u) & 63u;
     let q = vec2f(uv.x * ext.y, -uv.y * ext.z);
     let gx = vec2f(dux.x * ext.y, -dux.y * ext.z);
     let gy = vec2f(duy.x * ext.y, -duy.y * ext.z);
     let fw = max(max(length(gx), length(gy)), 1e-6);
-    if (pat != 0u) {
+    var quilt = 0.0;
+    if (pat == PAT_QUILTED) {
+        // sewn through in rows a hand's breadth apart, full in between: dark in the furrows, puckered along the thread
+        let row = q.y / 0.078;
+        let t = fract(row) * 2.0 - 1.0;
+        let pull = vn(q * vec2f(75.0, 9.0) + floor(row) * 3.3, 977u);
+        let near = smoothstep(0.35, 1.0, abs(t + 0.10 * pull));
+        let seen = 1.0 - smoothstep(0.2, 0.7, fw / 0.078);
+        quilt = seen * t * abs(t) * (1.15 + 0.5 * pull);
+        (*s).albedo *= 1.0 - 0.45 * near * near * near * near * seen;
+        (*s).ao *= 1.0 - 0.5 * near * near * seen;
+    } else if (pat != 0u) {
         let c = u32(ext.w + 0.5);
         let two = vec3f(vec3u(c >> 16u, c >> 8u, c) & vec3u(255u)) / 255.0;
         // (what the garment's picture did to its first colour, it does to the second)
         let m = max(max(tint.r, tint.g), max(tint.b, 0.004));
         let shade = dot((*s).albedo, vec3f(1.0)) / max(dot(tint, vec3f(1.0)), 0.004);
-        (*s).albedo = mix((*s).albedo, two * two * min(shade, 1.6), cloth_pattern(pat, q, fw));
+        var share = 0.0;
+        if (pat >= 11u && pat <= 16u) { share = cloth_placed(pat, bits >> 10u, q, ext.yz, fw); } else { share = cloth_pattern(pat, q, fw); }
+        (*s).albedo = mix((*s).albedo, two * two * min(shade, 1.6), share);
     }
     // what a few metres still show: cloth that has been washed and worn. The dye is uneven over a hand's breadth, paler
     // where it is rubbed, and small crumples lie between the folds. (Hide is scuffed instead: duller.)
@@ -4446,6 +4601,7 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
     // --- unevenness between the folds and the threads: the hand of the cloth
     let soft = 1.0 - smoothstep(0.0009, 0.0028, fw);
     var g = worn;
+    g.y -= quilt;
     if (fw > 0.0028) {
         (*s).n = normalize((*s).n - T * g.x - B * g.y);
         return;
@@ -4689,9 +4845,11 @@ fn shade(i: VOut) -> vec4f {
         }
         case 65u: {
             // lit signs, screens and lamps (src/architect/kit.rs M_GLOW): layer 0..63 brightness, +64 after dark only
-            m = mt(base * 0.6, 0.0, 0.35);
+            // (signs.rs DAY_SIGN: letters with LEDs in them are on all day, enough to stand out in the shade)
+            let on = select(1.0, max(after_dark(), select(0.0, 0.16, (layer & 127u) == 79u)), (layer & 64u) != 0u);
+            // (what is off is white or coloured acrylic, no darker than paint)
+            m = mt(base * mix(0.9, 0.6, on), 0.0, 0.35);
             m.f0 = 0.04;
-            let on = select(1.0, after_dark(), (layer & 64u) != 0u);
             var shine = f32(layer & 63u) * 0.15;
             if (layer == 62u) {
                 // (kit.rs LAMPSHADE: cloth with the bulb behind it, fading towards its outline)
@@ -4983,6 +5141,11 @@ fn shade(i: VOut) -> vec4f {
 // An open flame on its card (M_FLAME): the light it gives, and how much of what lies behind it hides. Soot glows by its
 // heat: near white in the thick of it, orange where it thins out; low down gas burns blue and is nearly clear.
 fn flame_light(i: VOut) -> vec4f {
+    if (((i.flags >> 20u) & 255u) == 2u) {
+        // no flame but the shade in the angle between a cupboard and its wall: uv from its edge outwards
+        let s = max(1.0 - length(i.uv), 0.0);
+        return vec4f(0.0, 0.0, 0.0, i.color.x * s * s);
+    }
     let size = i.color.xy * i.color.xy; // metres
     let seed = i.color.z * 37.0;
     let t = fract(G.cam_pos.w / 900.0) * 900.0;
@@ -5311,7 +5474,7 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     if (mid == 60u && (layer | 1u) == (CAR_SHADE | 1u)) { discard; }
     if (mid == M_FLAME) {
         let fl = flame_light(i);
-        if (max(fl.r, fl.b) < 0.01) { discard; }
+        if (max(max(fl.r, fl.b), fl.a) < 0.01) { discard; }
         let back = textureSampleLevel(fb_color, lin_sampler, i.clip.xy / G.screen.xy, 0.0).rgb;
         return vec4f(back * (1.0 - fl.a) + fl.rgb, 1.0);
     }

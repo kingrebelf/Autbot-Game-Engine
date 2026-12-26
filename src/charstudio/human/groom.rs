@@ -198,33 +198,44 @@ impl Around {
 /// `line`: this person's own hairline.
 fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let x = q.x.abs();
-    // over the forehead, up into the temples and down the sideburn
+    let b = back.max(0.0);
+    // --- over the forehead and up into the temples
     let peak = 0.05 * line[0] * (1.0 - sstep(0.0, 0.16, x));
-    let ragged = 0.018 * (q.x * 23.0 + line[1] * 9.0).sin() + 0.012 * (q.x * 51.0 + line[2] * 20.0).sin();
-    let front = 7.87 - peak + ragged + 0.05 * line[1] + 0.045 * sstep(0.12, 0.42, x) - 0.62 * sstep(0.47, 0.72, x);
-    // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it)
-    let gone = back * (0.10 + 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x)));
-    let nape = 6.70 + 0.10 * (1.0 - sstep(0.0, 0.30, x)) * (0.4 + line[2]) + 0.012 * (q.x * 31.0).sin();
-    let t = 1.0 - sstep(0.02, 0.62, q.z);
-    let mut l = front * (1.0 - t) + nape * t;
-    // (it recedes from the front, and thins out before it goes)
-    let gone = gone * (1.0 - t);
-    // (over centimetres: a receding hairline is no line. Half of that lies before where it would have ended)
-    let soft = 0.15 + 0.85 * back.max(0.0) * (1.0 - t);
-    let gone = gone - 0.30 * back.max(0.0) * (1.0 - t);
-    let back = back.max(0.0);
-    // round behind the ear
-    if q.z < 0.62 {
-        l = l.max(7.46 - 0.95 * sstep(0.24, -0.04, q.z) - 1.2 * sstep(0.66, 0.36, x));
-    }
-    if x > 0.55 && q.z > 0.50 && q.z < 0.80 {
-        l = l.min(7.18 + 0.6 * sstep(0.70, 0.80, q.z));
-    }
+    let ragged = 0.012 * (q.x * 17.0 + line[1] * 9.0).sin() + 0.006 * (q.x * 47.0 + line[2] * 20.0).sin();
+    let edge = |x: f32| 0.045 * sstep(0.12, 0.42, x) - 0.62 * sstep(0.47, 0.72, x);
+    let bay = |x: f32| 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x));
+    let front = 7.87 - peak + ragged + 0.05 * line[1] + edge(x);
+    // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it. It
+    // recedes from the front, and thins out before it goes, over centimetres: a receding hairline is no line. Half of
+    // that lies before where it would have ended. The sides stay)
+    let soft = 0.22 + 0.78 * b * (1.0 - sstep(0.50, 0.70, x));
+    let past = q.y - front - back * (0.10 + bay(x)) + 0.30 * b;
     // (measured backwards on the crown, where up is no longer away from the hairline)
-    let past = if q.y > 7.75 && q.z > 0.3 { (q.y - l - gone).max((1.30 - 0.75 * back - 0.06 * line[1] - q.z) * 0.9 - 0.9 * sstep(0.2, 0.5, x) * back) } else { q.y - l - gone };
-    let ear = if q.y < 7.6 { sstep(0.79, 0.75, x) } else { 1.0 };
-    let crown = back * back * 1.1 * sstep(0.62, 0.25, ((q - Vec3::new(0.0, 8.42, 0.0)) * Vec3::new(1.0, 0.8, 1.0)).length());
-    sstep(0.0, soft, past) * ear * (1.0 - crown.min(0.93))
+    let along = (1.30 - 0.75 * b - 0.06 * line[1] - q.z) * 0.9 - 0.9 * sstep(0.2, 0.5, x) * b;
+    let past = past + (along - past).max(0.0) * sstep(7.70, 7.95, q.y);
+    // (upwards or backwards is two or three times the way across a hairline that runs steeply, as beside the temples and
+    // in their bays: what is soft over the forehead would be a hard edge there)
+    let steep = {
+        let step = |f: &dyn Fn(f32) -> f32| (f(x + 0.02) - f(x - 0.02)).abs() / 0.04;
+        let k = step(&|x| edge(x) + b * bay(x)).max(0.9 * b * step(&|x| sstep(0.2, 0.5, x)));
+        (1.0 + k * k).sqrt().min(3.0) - 1.0
+    };
+    let front = sstep(-0.052 * steep, soft + 0.098 * steep, past);
+    // --- down before the ear: to its middle on a man, short on women and children
+    let low = if back >= 0.0 { 7.06 } else { 7.20 } + 0.05 * line[1];
+    let burn = sstep(low - 0.02, low + 0.16, q.y) * sstep(0.86, 0.73, q.z - 0.14 * sstep(7.12, 7.42, q.y)) * sstep(0.58, 0.64, q.z + 0.3 * sstep(7.30, 7.50, q.y)) * sstep(0.60, 0.66, x);
+    // --- round over the ear, close behind it and across the nape, where it tapers
+    let wob = 0.012 * (q.x * 31.0).sin();
+    let nape = 6.66 + 0.10 * (1.0 - sstep(0.0, 0.30, x)) * (0.4 + line[2]) + wob;
+    let ear = 0.10 + 0.17 * sstep(6.85, 7.40, q.y) + wob + 0.005 * (q.y * 37.0 + line[0] * 9.0).sin();
+    let behind = sstep(ear + 0.09, ear - 0.10, q.z) * sstep(nape, nape + 0.36, q.y);
+    let over = sstep(7.38, 7.54, q.y + wob);
+    let w = sstep(0.35, 0.62, q.z);
+    let grow = behind.max(over) * (1.0 - w) + front.max(burn) * w;
+    // (none on the ears themselves)
+    let off = if q.y > 7.6 { 1.0 } else if q.z > 0.62 { sstep(0.82, 0.78, x) } else { sstep(0.79, 0.75, x) };
+    let crown = b * b * 1.1 * sstep(0.62, 0.25, ((q - Vec3::new(0.0, 8.42, 0.0)) * Vec3::new(1.0, 0.8, 1.0)).length());
+    grow * off * (1.0 - crown.min(0.93))
 }
 
 /// A place hair grows from.
@@ -926,7 +937,8 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
     let short = matches!(h.style, "buzz" | "fade") || h.faded;
     let grows = |i: usize| scalp(p.base[i], h.me.back, h.me.line);
     // (one number for all of it: whole numbers that differ from corner to corner would run through the atlas)
-    let tg = tag(if matches!(h.style, "long" | "bob" | "curly") { 0.36 } else { 0.5 }, ink.share(Vec3::new(0.0, 8.4, 0.0), 0.5), 0.5);
+    // (grey hair is as light at its roots as anywhere)
+    let tg = tag(if matches!(h.style, "long" | "bob" | "curly") { 0.36 + 0.16 * ink.grey } else { 0.5 }, ink.share(Vec3::new(0.0, 8.4, 0.0), 0.5), 0.5);
     // a vertex of the cap, `u` across the tile
     let put = |sink: &mut Sink, x: Vec3, n: Vec3, q: Vec3, w: ([u16; 3], [f32; 3]), u: f32| {
         // (hair is fine and sparse for the first centimetre behind the hairline, and cropped hair shows skin everywhere)
@@ -1062,14 +1074,15 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     let layers: Vec<Layer> = match h.style {
         "long" => vec![lay(170, 0.0, 0.25, 16.0, 0, [0.42, 0.60], 0.08), lay(285, 0.3, 0.75, 12.0, 0, [0.55, 0.85], 0.16), lay(240, 0.75, 1.0, 9.0, 1, [0.7, 1.0], 0.28), lay(85, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.9)],
         "bob" => vec![lay(190, 0.0, 0.25, 16.0, 0, [0.30, 0.55], 0.15), lay(335, 0.3, 0.75, 12.0, 0, [0.45, 0.85], 0.35), lay(280, 0.75, 1.0, 8.0, 1, [0.6, 1.0], 0.5), lay(90, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.9)],
-        "curly" => vec![lay(190, 0.0, 0.3, 12.0, 3, [0.25, 0.5], 0.4), lay(350, 0.3, 1.0, 9.5, 3, [0.4, 0.95], 0.8), lay(110, 0.8, 1.25, 9.0, 4, [0.6, 1.0], 1.2)],
+        "curly" => vec![lay(190, 0.0, 0.3, 12.0, 3, [0.25, 0.5], 0.4), lay(335, 0.3, 1.0, 9.5, 3, [0.4, 0.95], 0.8), lay(110, 0.8, 1.25, 9.0, 4, [0.6, 1.0], 1.2)],
         "ponytail" | "bun" => vec![lay(330, 0.0, 0.5, 11.0, 0, [0.6, 0.6], 0.1), lay(330, 0.5, 1.0, 8.0, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
         "fade" => vec![lay(390, 0.0, 0.5, 8.0, 0, [0.6, 0.8], 0.3), lay(390, 0.5, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
         _ => vec![lay(325, 0.0, 0.4, 10.5, 0, [0.70, 0.80], 0.2), lay(445, 0.4, 1.0, 9.0, 1, [0.80, 1.0], 0.35), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
     };
     let guides_n = ((if long { 130.0 } else if curly { 190.0 } else { 260.0 }) * d.n.powf(0.6)) as usize;
     let top_only = h.style == "fade";
-    let grow = |q: Vec3| scalp(q, m.back, m.line) * if top_only { sstep(7.72, 7.98, q.y) } else { 1.0 };
+    // (no locks in the thin of the hairline: one by itself there is a dash on bare skin. What grows there is wisps)
+    let grow = |q: Vec3| ((scalp(q, m.back, m.line) - 0.3) / 0.7).max(0.0) * if top_only { sstep(7.72, 7.98, q.y) } else { 1.0 };
     // --- the locks' own lines
     struct Guide {
         r: Root,
