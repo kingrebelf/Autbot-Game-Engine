@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Puddles in the wheel tracks
+- On a road with lanes the rain stands long and narrow in the wheel tracks and along the kerb, with an uneven wet edge.
+  It stood in round puddles joined like cells, some of them across the middle line.
+
 ### Puddles in the rain and lived-in lawns
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
   A far puddle no longer looks like a clean pale patch of paint.
