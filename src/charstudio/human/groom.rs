@@ -854,7 +854,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     }
     // (where the hairline shows, it is fine short hairs with the skin between them)
     if d.n > 0.5 && !matches!(style, "ponytail" | "bun") {
-        wisps(&h, &mut sink, &mut rng, &d, &ink, if h.man { 330.0 } else { 225.0 });
+        wisps(&h, &mut sink, &mut rng, &d, &ink, if h.man { 250.0 } else { 225.0 });
     }
     let mut p = sink.p;
     if let Some(rim) = &h.rim {
