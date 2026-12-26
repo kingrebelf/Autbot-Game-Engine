@@ -761,34 +761,24 @@ fn fs_bloom_up(i: VOut) -> @location(0) vec4f {
 
 // ---------------------------------------------------------- auto exposure
 // Centre-weighted log-average luminance of the smallest bloom mip, blended
-// into a 1x1 texture (alpha = adaptation rate). Green: how far the picture falls apart into shade and sun, as the
-// smaller of two shares of it: what is far darker than that mean, and what is far brighter.
+// into a 1x1 texture (alpha = adaptation rate).
 
 @fragment
 fn fs_exposure(i: VOut) -> @location(0) vec4f {
     var sum = 0.0;
     var wsum = 0.0;
-    var logs: array<vec2f, 64>;
     for (var y = 0; y < 8; y++) {
         for (var x = 0; x < 8; x++) {
             let uv = (vec2f(f32(x), f32(y)) + 0.5) / 8.0;
             let l = luma(textureSampleLevel(t_a, s_clamp, uv, 0.0).rgb);
             // seen from space, the black sky is not part of the subject: meter the lit surface only
             let w = (1.0 - 0.6 * length(uv - 0.5)) * mix(1.0, smoothstep(0.004, 0.02, l), G.space.w);
-            logs[y * 8 + x] = vec2f(log(max(l, 1e-5)), w);
             sum += log(max(l, 1e-5)) * w;
             wsum += w;
         }
     }
-    if (wsum < 0.05) { return vec4f(0.25, 0.0, 0.0, clamp(G.light2.w, 0.0, 1.0)); }
-    var dark = 0.0;
-    var bright = 0.0;
-    for (var k = 0; k < 64; k++) {
-        let r = exp(logs[k].x - sum / wsum);
-        dark += logs[k].y * (1.0 - smoothstep(0.45, 0.75, r));
-        bright += logs[k].y * smoothstep(1.6, 2.4, r);
-    }
-    return vec4f(exp(sum / wsum), min(dark, bright) / wsum, 0.0, clamp(G.light2.w, 0.0, 1.0));
+    if (wsum < 0.05) { return vec4f(vec3f(0.25), clamp(G.light2.w, 0.0, 1.0)); }
+    return vec4f(vec3f(exp(sum / wsum)), clamp(G.light2.w, 0.0, 1.0));
 }
 
 // ---------------------------------------------------- tonemap and grading
@@ -949,7 +939,8 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // Where most of the picture lies in shade (an avenue between towers, a wood) the exposure stands so far open that this
     // is not enough: whatever is far brighter than the mean comes down further, and so does the haze low over the end of
     // the street, which was one white patch. A picture that is mostly in the sun is not touched, nor is a grey day.
-    let shady = day * (1.0 - G.space.w) * (1.0 - smoothstep(0.045, 0.085, avg)) * smoothstep(0.8, 2.0, G.sun_dir.w);
+    // (the mean as the engine reads it: 0.08 in an avenue half in shade, 0.02 on a forest floor, 0.17 and up on open roads)
+    let shady = day * (1.0 - G.space.w) * (1.0 - smoothstep(0.085, 0.15, avg)) * smoothstep(0.8, 2.0, G.sun_dir.w);
     let low_sky = 1.0 - smoothstep(0.06, 0.30, dot(normalize(rel), local_up(vec3f(0.0))));
     let least = mix(mix(0.90, 0.46, shady * low_sky), mix(0.58, 0.46, shady), noon);
     let ratio = avg / max(luma(bloom), 1e-5);
