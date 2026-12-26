@@ -30,6 +30,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
 
+### A hearth at night
+- By firelight the windows of a room are almost black, and by lamplight dark. The meadow outside stood in them as
+  bright as on a grey day.
+- The back of a fireplace is of bricks, black with soot but for the place the fire burns clean. Its logs have bark, ash and
+  embers in the cracks, and the glow on the bricks moves with the flames.
+- Mugs, glasses, bottles and stools are round. Their sides were flat. Old inns drink from clay, not from clear glass.
+- A baker's case has a lid of glass, and glass and polish mirror the spots on the walls.
+
 ### Wet streets and worn roads
 - Puddles darken the road first and mirror only where they are deep, with a soft edge, and mirror the houses that reach
   above the picture. They were pale shapes like spilt paint. By day a wet road no longer looks like waves on a lake.
