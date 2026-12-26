@@ -2520,10 +2520,19 @@ fn terrain_material(i0: VOut) -> GroundMat {
         rk.a = vec4f(rk.a.rgb * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * (1.0 - 0.18 * smoothstep(0.55, 0.9, moist)) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)), rk.a.a);
         // far away the ruled beds of one 15 m tile would repeat like lined paper: keep the banding faint
         // (and from a few hundred metres its blotches are one even pattern over a whole wall: half of it goes there)
-        let plain = max(mix(0.5, 0.75, rk_k.z) * smoothstep(80.0, 700.0, dist), 0.8 * smoothstep(1500.0, 5000.0, dist));
+        var plain = max(mix(0.5, 0.75, rk_k.z) * smoothstep(80.0, 700.0, dist), 0.8 * smoothstep(1500.0, 5000.0, dist));
+        // Of a sandstone wall's thick bands some stand as great smooth faces with few cracks, the others are thin beds that
+        // crumble: which band this is, and how massive it is.
+        var sand_band = 0.5;
+        var massive = 0.0;
+        if (rk_k.z > 0.0) {
+            sand_band = bed_tone(bed_y * (1.0 / 34.0) + 0.45 * sin(bed_y * 0.031) + 0.25 * var1, 69u);
+            massive = rk_k.z * smoothstep(0.40, 0.58, sand_band + 0.10 * var1) * smoothstep(0.16, 0.34, max(slope, tri_slope)) * smoothstep(40.0, 200.0, dist);
+            plain = max(plain, 0.9 * massive);
+        }
         if (plain > 0.0) { rk.a = vec4f(mix(rk.a.rgb, ground_tone(rk_l) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), plain), rk.a.a); }
         // beyond the reach of the outcrop meshes their ledges and shadowed undersides are painted in
-        let blk_w = smoothstep(120.0, 260.0, dist) * (1.0 - smoothstep(2500.0, 5000.0, dist));
+        let blk_w = smoothstep(120.0, 260.0, dist) * (1.0 - smoothstep(2500.0, 5000.0, dist)) * (1.0 - 0.9 * massive);
         if (blk_w > 0.0) {
             let blk = cellular3(wpos_add(wp, (up * rot) * (h * 2.0)), 1, 3u, 44u); // flattened cells: ledges, not cobbles
             // (each ledge a shade of its own with a thin dark undercut; the cells used to be dark all
@@ -2567,8 +2576,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 let f2 = 1.0 - smoothstep(2.0, 8.0, bed_px);
                 ks = mix(ROCK_SAND_BUFF, ROCK_SAND_RED, clamp(rk_red + b2 * 0.45 * f2 + b1 * 0.25 * f1, 0.0, 1.0)) * (1.0 + 0.20 * b1 * f1);
                 // and the few thick ones a canyon wall is known by: smooth cream sandstone, brick red, dark mudstone
-                let tb = bed_y * (1.0 / 34.0) + 0.45 * sin(bed_y * 0.031) + 0.25 * var1;
-                let band = bed_tone(tb, 69u);
+                let band = sand_band;
                 let steep = smoothstep(0.16, 0.34, slope);
                 rk_pale = smoothstep(0.60, 0.72, band) * steep;
                 ks = mix(ks, vec3f(1.62, 1.26, 0.88), 0.75 * rk_pale);
@@ -2579,6 +2587,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
                     let run = tnoise3(fl, 1, 3u, 0x731u).x + 0.6 * tnoise3(fl, 1, 1u, 0x732u).x;
                     let where_ = smoothstep(-0.10, 0.35, tnoise3(wp, 1, 6u, 0x733u).x);
                     ks *= 1.0 - 0.62 * steep * where_ * smoothstep(0.10, 0.55, run);
+                    // and the few joints that part a massive face, straight up and tens of metres from one another
+                    if (massive > 0.0) {
+                        let jn = tnoise3(fl, 1, 5u, 0x734u).x;
+                        let jw = 0.022 + 0.05 * bed_px;
+                        ks *= 1.0 - 0.55 * massive * (1.0 - smoothstep(0.4 * jw, jw, abs(jn))) * smoothstep(-0.05, 0.15, tnoise3(wp, 1, 5u, 0x735u).x) * (1.0 - smoothstep(2.0, 6.0, bed_px));
+                    }
                 }
             }
             if (rk_k.w > 0.0) {
@@ -2985,7 +2999,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // Tussocks, stones and bare ground between them, 1 m and 3 m across: past the reach of the scans a slope is a cover of
     // small dark and light things, not of soft colour.
-    let spk_w = smoothstep(70.0, 200.0, dist) * (1.0 - smoothstep(0.7, 2.0, dist * G.screen.w)) * smoothstep(0.01, 0.05, slope) * (1.0 - forest) * (1.0 - tended.y) * (1.0 - sand_w) * (1.0 - snow_amt);
+    let spk_w = smoothstep(70.0, 200.0, dist) * (1.0 - smoothstep(0.7, 2.0, dist * G.screen.w)) * smoothstep(0.01, 0.05, slope) * (1.0 - forest) * (1.0 - tended.y) * (1.0 - sand_w) * (1.0 - snow_amt)
+        * (1.0 - 0.9 * rock_w * smoothstep(0.18, 0.34, max(slope, tri_slope)));   // (nothing of that stands on a wall)
     if (spk_w > 0.0) {
         let s3 = tnoise3(wp, 3, 3u, 0x729u);
         let s1 = tnoise3(wp, 1, 0u, 0x72au);
