@@ -28,6 +28,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Carriages have a proper inside for their time: panelling, brass racks and oil lamps in the age of steam; poles, screens,
   tables and strips of light today.
 - The start world has a railway between its newer towns.
+- The ramps and the footbridge of a station can be walked on, so both platforms can be reached, and a train is at its
+  platform as soon as the world is there.
 
 ### Smooth sandstone walls
 - Thick sandstone beds stand as great smooth faces with a few straight joints; the thin beds between them crumble. A
