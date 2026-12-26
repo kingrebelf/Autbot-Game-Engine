@@ -2995,6 +2995,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The tests keep one instance of the graphics driver loaded instead of loading it for every test and measurement
   (a possible cause of an access violation at the end of the test run on Windows; the engine itself loads it once).
 
+### Woodland grass, whole leaves on near boughs, uneven grain
+
+- Grass under trees is thin and hangs over, dead blades stand among the green ones, and more of it grows in the gaps. Close to the eye the short grass between the long blades is single blades and small tufts: it no longer stands in rows like a comb, in woods and meadows alike. A blade that all but touches the camera thins away.
+- The two sprays of a broadleaf bough stand across each other, and near by the one seen aslant goes: its leaves were drawn out into smears.
+- Ripe grain varies more in height and colour over a field, wild oats stand over it, and the ground along its edge is no longer orange.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.

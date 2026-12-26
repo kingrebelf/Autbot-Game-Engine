@@ -1072,9 +1072,9 @@ pub fn module_source(src: &str, with_common: bool, rt: crate::raytrace::Code) ->
 /// The entity module's own source: the materials, then the surfaces of rooms.
 pub const ENTITY_WGSL: &str = concat!(include_str!("../shaders/entity.wgsl"), "\n", include_str!("../shaders/rooms.wgsl"));
 
-/// The grass's draws (grass.wgsl): entry point and vertices of an instance: 7 blades of 33 vertices, 9 under-layer
-/// cards, 3 cards of the far sward, 7 blades of 9 vertices. Their runs in the list of what is in view are LIST_* there.
-const GRASS_DRAWS: [(&str, u32); 4] = [("vs", 231), ("vs_card", 54), ("vs_far", 18), ("vs_mid", 63)];
+/// The grass's draws (grass.wgsl): entry point and vertices of an instance: 7 blades of 33 vertices with 22 short
+/// ones of 15, 9 under-layer cards, 3 cards of the far sward, 7 blades of 9 vertices. Their runs in the list of what is in view are LIST_* there.
+const GRASS_DRAWS: [(&str, u32); 4] = [("vs", 561), ("vs_card", 54), ("vs_far", 18), ("vs_mid", 63)];
 const GRASS_LIST_MID: u64 = 8192 + 65536 + 65536;
 /// The far sward reaches this many times as far as the blades, up to a limit (m), on cells of FAR x 0.42 m, this many
 /// a side at most.
