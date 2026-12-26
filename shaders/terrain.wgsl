@@ -1728,6 +1728,44 @@ fn strewn(p: WPos, n: u32, s: u32) -> vec4f {
     return best;
 }
 
+// The undersides of a wall's beds (see fs): x how deep a point lies in the shade of the bed above it, y how much sky that
+// bed takes from it, z the bright worn lip itself. The beds are those `bed_tone` paints: 34 m ones, their edges where the
+// colour changes, and between them thinner ones that come and go. `y` is the height in the rolling bedding.
+fn overhang(wp: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3f) -> vec3f {
+    // how far the wall runs out for each metre it falls, and how flat the sun comes in across it
+    let ca = clamp(dot(n, up), 0.0, 1.0);
+    let sa = max(sqrt(1.0 - ca * ca), 0.2);
+    let out = (n - up * ca) / sa;
+    let sun = G.sun_dir.xyz;
+    let reach = 1.0 / max(ca / sa + dot(sun, out) / max(dot(sun, up), 0.03), 0.12);
+    // the lip is broken off in blocks, and whole lengths of it have fallen
+    let a = tnoise3(wp, 1, 6u, 0x741u).x;
+    let c = tnoise3(wp, 1, 4u, 0x742u).x;
+    let d = tnoise3(wp, 1, 2u, 0x743u).x * (1.0 - smoothstep(1.0, 3.0, px));
+    var res = vec3f(0.0);
+    for (var k = 0; k < 2; k++) {
+        let big = k == 0;
+        let t = select(y * (1.0 / 9.0) + 0.6 * sin(y * 0.11) + 0.8 * wander, y * (1.0 / 34.0) + 0.45 * sin(y * 0.031) + 0.25 * wander, big) - 0.5;
+        let grow = select((1.0 / 9.0) + 0.066 * cos(y * 0.11), (1.0 / 34.0) + 0.01395 * cos(y * 0.031), big);
+        let bed = floor(t) + 1.0;
+        // metres below the lip
+        let ragged = select(0.5, 1.6, big) * (c + 0.6 * d);
+        let below = (bed - t) / grow + ragged;
+        let own = hashf(i32(bed), k, 0x744u);
+        let deep = select(1.3, 4.5, big) * smoothstep(0.25, 0.9, own + 0.55 * a + 0.35 * c) * (1.0 - smoothstep(select(1.0, 3.0, big), select(3.0, 9.0, big), px));
+        if (deep < 0.02) { continue; }
+        let soft = 0.15 + 0.7 * px;
+        let len = deep * reach;
+        let under = smoothstep(-soft, soft, below);
+        res.x = max(res.x, under * (1.0 - smoothstep(len - soft, len + soft + 0.15 * len, below)) * min(1.0, len / soft));
+        res.y = max(res.y, under * exp(-max(below, 0.0) / (0.8 * deep)) * min(1.0, deep / soft));
+        // (just above the lip below: the edge of the bed this point belongs to)
+        let above = 1.0 / grow - below;
+        res.z = max(res.z, (1.0 - smoothstep(0.0, 0.6 + 2.0 * px, above)) * min(1.0, deep));
+    }
+    return res;
+}
+
 // Far off the climate and the woods are values at the vertices of a coarse grid, and borders drawn from them would
 // run along the grid's straight edges. Noise per pixel bends them into the ragged lines of real ones (see fs): four
 // fields from one fbm (the value and its slopes), 65 km down to 2 km; octaves finer than a few pixels fade, so it
@@ -2673,12 +2711,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Sand at the waterline (sand_w, above).
     if (sand_w > 0.0) {
         // (packed by the waves into ripples in places, loose above them)
-        let sm = (1.0 - smoothstep(0.05, 0.14, slope)) * smoothstep(-0.05, 0.10, patch_n - 0.5 + (wl - h) * 0.3);
+        let sm = (1.0 - smoothstep(0.05, 0.14, slope)) * smoothstep(-0.10, 0.30, patch_n - 0.5 + 0.5 * (var2 - 0.5) + (wl - h) * 0.3);
         var sd: GroundTex;
         if (sm < 1.0) { sd = ground_layer(G_SAND, uvf, dxf, dyf, near_w, FAR_SOFT); }
-        if (sm > 0.0) { let s2 = ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT); if (sm < 1.0) { sd = hblend(sd, s2, sm); } else { sd = s2; } }
+        if (sm > 0.0) { let s2 = ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT); sd = GroundTex(mix(sd.a, s2.a, sm), mix(sd.b, s2.b, sm), mix(sd.w, s2.w, sm)); }
         let tone = 0.6;
-        sd.a = vec4f(sd.a.rgb * tone, sd.a.a);
+        // (sand fills the hollows of what it lies on: by the height of its ripples alone, the dark shingle under a thin
+        // sheet of it came up in every trough, patches of black combs over the beach)
+        sd.a = vec4f(sd.a.rgb * tone, mix(sd.a.a, 0.72, 0.8));
         g = hblend(g, sd, smoothstep(0.10, 0.70, sand_w));
     }
 
@@ -2757,7 +2797,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // within a metre of height above the water, in an edge that wanders with the grain of the ground.
     var wet_band = 0.0;
     if (wet_world) {
-        let wb = 1.0 - smoothstep(wl + 0.04, wl + 0.95, h + (var2 - 0.5) * 0.30 + (patch_n - 0.5) * 0.16);
+        let wb = 1.0 - smoothstep(wl + 0.04, wl + 0.95, h + (var2 - 0.5) * mix(0.30, 0.12, sand_w) + (patch_n - 0.5) * mix(0.16, 0.05, sand_w));
         wet_band = wb * sqrt(wb);
         // (turf and litter soak it up and show little of it; sand, shingle, soil and rock show it all)
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
@@ -3153,6 +3193,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // snow and standing water fill the relief
     m.sun = mix(1.0, relief_sun, (1.0 - snow_amt) * (1.0 - pool_w));
     m.sun = mix(m.sun, 1.0, ice_w);
+    // Overhanging beds of a sandstone wall: the soft rock under a thick bed is eaten back, and the bed's lip throws a
+    // shade on it as deep as the sun stands high.
+    let lip_w = rock_w * rk_k.z * smoothstep(0.24, 0.42, max(slope, tri_slope)) * smoothstep(60.0, 180.0, dist) * (1.0 - snow_amt) * (1.0 - ice_w) * (1.0 - vsf.x);
+    if (lip_w > 0.01) {
+        let lip = overhang(wp, bed_y, var1, bed_px, geo_n, up);
+        m.sun *= 1.0 - 0.92 * lip.x * lip_w;
+        m.ao *= 1.0 - 0.60 * lip.y * lip_w;
+        m.albedo *= 1.0 + 0.16 * lip.z * lip_w;
+    }
 
     // Distant canopy: single crowns (6.4 m cells) in groups (25.6 m cells), each a dome lit on the sun's side with a
     // dark, shadowed gap round it, of mixed sizes and tones. Each level is drawn while its cells cover a few pixels and
