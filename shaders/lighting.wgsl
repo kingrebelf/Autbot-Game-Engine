@@ -314,7 +314,8 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     // inverse square, eased to zero at the range so lights have an edge you cannot see
     let x = dist / range;
     let window = clamp(1.0 - x * x * x * x, 0.0, 1.0);
-    var att = window * window / (dist2 + 0.25);
+    // (a hearth is a wide thing: close to it the light grows no further)
+    var att = window * window / (dist2 + select(0.25, 0.6, li.shadow.y > 0.3));
     if (li.dir_inner.w > 1.5) {
         att *= headlamp(-L, li.dir_inner);
     } else if (li.color.w > -1.5) {
@@ -491,9 +492,9 @@ fn room_spots(d: vec3f, s: vec2f, ln: vec3f) -> f32 {
         let e = vec3f(q.x - head, q.y, q.z * side);
         let r2 = max(dot(e, e), 0.02);
         let ir = inverseSqrt(r2);
-        // (52 degrees out from straight down, a beam some 25 degrees wide to each side with a soft edge)
+        // (52 degrees out from straight down, a beam some 15 degrees wide to each side with a soft edge)
         let c = dot(e, vec3f(0.0, 0.616, 0.788)) * ir;
-        sum += exp((c - 1.0) * 16.0) / (r2 + 0.10);
+        sum += exp((c - 1.0) * 34.0) / (r2 + 0.10);
     }
     return sum * max(dot(ln, d) * inverseSqrt(max(dot(d, d), 1e-4)), 0.0);
 }
@@ -519,7 +520,7 @@ fn room_lamp(a: vec4f, l: vec3f, ln: vec3f, around: f32, top: f32) -> f32 {
     }
     if (around < 0.0 && min(s.x, s.y) < 0.25) {
         let spots = room_spots(vec3f(a.x - l.x, d.y, a.y - l.z), s, ln);
-        return facing * 0.5 * down / (PI * r2 + 0.2) + fract(a.w) * 0.55 * spots;
+        return facing * 0.35 * down / (PI * r2 + 0.2) + fract(a.w) * 1.25 * spots;
     }
     // a small lamp let into the ceiling throws a cone: pools on the floor, arcs of light on a wall close by
     let cone = select(down, down * (0.25 + 1.45 * smoothstep(0.52, 0.86, down)), s.x < 0.15 && y > top - 0.1);

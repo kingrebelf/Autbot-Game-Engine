@@ -67,7 +67,7 @@ fn wood_face(p: vec2f, seed: f32, wide: f32, px: vec2f, old: bool) -> Grain {
     let kh = rh(vec2f(kc, seed), 305u);
     if (kh > select(0.95, 0.35, old)) {
         let at = vec2f((kc + 0.3 + 0.4 * rh(vec2f(kc, seed), 306u)) * 0.8, (rh(vec2f(kc, seed), 307u) - 0.5) * wide * 0.7);
-        let size = (0.004 + 0.009 * fract(kh * 57.0)) * select(1.0, 1.35, old);
+        let size = (0.004 + 0.009 * fract(kh * 57.0)) * select(1.0, 1.8, old);
         let q = (p - at) * vec2f(0.55, 1.0);
         let l = length(q) / size;
         d += 0.022 * exp(-l * l * 0.16);
@@ -124,7 +124,7 @@ fn room_wood(uv: vec2f, base: vec3f, px: vec2f, raw: bool, used: bool, old: bool
         // cracks that run with the grain
         let hands = smoothstep(-0.15, 0.6, vn(uv * vec2f(1.7, 3.1) + 5.3, 360u));
         let pale = smoothstep(0.15, 0.7, vn(uv * vec2f(2.3, 7.0) + 1.7, 361u));
-        let crack = smoothstep(0.60, 0.74, rn(uv, vec2f(1.3, 46.0), 362u, px)) * smoothstep(0.1, 0.5, vn(uv * vec2f(0.9, 4.0), 363u));
+        let crack = smoothstep(0.60, 0.74, rn(uv, vec2f(1.6, 95.0), 362u, px)) * smoothstep(0.1, 0.5, vn(uv * vec2f(0.9, 4.0), 363u));
         let id = floor(uv / 0.19);
         let e = uv - (id + 0.2 + 0.6 * vec2f(rh(id, 364u), rh(id, 365u))) * 0.19;
         let knock = (1.0 - smoothstep(0.3, 1.0, length(e * vec2f(0.6, 1.0)) / (0.003 + 0.006 * rh(id, 366u)))) * step(0.6, rh(id, 367u));
