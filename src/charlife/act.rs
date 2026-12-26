@@ -190,14 +190,15 @@ pub fn mood(seed: u64, s: &Style, t: f64, out: &mut Face) {
     // (the photographed faces are stern ones: without a lift of brows and lids everybody glares)
     // (and one can tell them apart from across a street)
     // (at rest most mouths are level: a smile is what some have)
-    out[SMILE] += 0.02 + 0.46 * cheer.max(0.0) * cheer.max(0.0).sqrt();
+    out[SMILE] += 0.06 + 0.46 * cheer.max(0.0) * cheer.max(0.0).sqrt();
     out[CHEEK] += 0.40 * (cheer - 0.30).max(0.0);
-    out[BROW_INNER] += 0.10 + 0.24 * q(23) * q(24);
+    // (inner brows alone, raised over a level mouth, are a sad face: hardly any of it at rest)
+    out[BROW_INNER] += 0.03 + 0.14 * q(23) * q(24);
     out[WIDE] += 0.13 + 0.09 * q(25);
     // (some keep their lips a little apart)
     out[FIRST_VOWEL] += 0.17 * (q(26) - 0.55).max(0.0) / 0.45;
     out[SMILE_LEFT] += 0.04 * q(11) * q(12);
-    out[FROWN] += 0.35 * (-cheer).max(0.0);
+    out[FROWN] += 0.22 * (-cheer).max(0.0);
     out[BROW_DOWN] += 0.22 * (-cheer).max(0.0) * q(13);
     out[BROW_UP] += 0.06 + 0.32 * q(14) * q(15);
     out[NARROW] += 0.05 * q(16) * (1.0 - s.child) + 0.03 * s.elder;
@@ -656,6 +657,9 @@ pub fn act(rig: &Rig, seed: u64, t: f64, a: &Around, d: &Doing, near: f32, life:
     // (in the sun nearly everybody narrows the eyes, some more than others)
     face[NARROW] += a.glare * (0.16 + 0.22 * chance(seed, 103, -1)) * near;
     face[WIDE] *= 1.0 - 0.8 * a.glare;
+    // (and the brows come down with the lids: narrow eyes under raised brows look about to cry)
+    face[BROW_DOWN] += 0.10 * a.glare * near;
+    face[BROW_INNER] *= 1.0 - 0.7 * a.glare;
     face[NARROW] *= 1.0 - 0.7 * down;
     let mut shut = blink(seed, t, 1.0 + 0.35 * life.talk);
     // a long leap of the eyes often takes a blink with it
