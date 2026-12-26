@@ -932,9 +932,19 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // concrete, a white van and the sky were all the same pale tone: what lies in the sun is held back as far as it asks for)
     // (not the sky and what fades into it: clouds are white)
     let fd = depth_at(vec2i(i.uv * vec2f(ddims)));
-    let away = select(1e6, length(rel_at(i.uv, fd)), fd > 0.0);
-    let noon = (1.0 - smoothstep(0.3, 1.2, tint.r - tint.b)) * (1.0 - G.style.y) * G.space.y * (1.0 - smoothstep(300.0, 3000.0, away));
-    let le = clamp(pow(avg / max(luma(bloom), 1e-5), mix(mix(LOCAL_EXPOSURE, 0.42, gold), 0.10, G.style.y) * (1.0 - G.space.w)), mix(mix(0.90, 0.58, noon), 0.45, gold), 2.2) * mix(1.0, 1.5, G.style.y * (1.0 - G.space.w));
+    let rel = rel_at(i.uv, fd);
+    let away = select(1e6, length(rel), fd > 0.0);
+    let day = (1.0 - smoothstep(0.3, 1.2, tint.r - tint.b)) * (1.0 - G.style.y) * G.space.y;
+    let noon = day * (1.0 - smoothstep(300.0, 3000.0, away));
+    // Where most of the picture lies in shade (an avenue between towers, a wood) the exposure stands so far open that this
+    // is not enough: whatever is far brighter than the mean comes down further, and so does the haze low over the end of
+    // the street, which was one white patch. A picture that is mostly in the sun is not touched, nor is a grey day.
+    let shady = day * (1.0 - G.space.w) * (1.0 - smoothstep(0.045, 0.085, avg)) * smoothstep(0.8, 2.0, G.sun_dir.w);
+    let low_sky = 1.0 - smoothstep(0.06, 0.30, dot(normalize(rel), local_up(vec3f(0.0))));
+    let least = mix(mix(0.90, 0.46, shady * low_sky), mix(0.58, 0.46, shady), noon);
+    let ratio = avg / max(luma(bloom), 1e-5);
+    let own = pow(ratio, mix(mix(LOCAL_EXPOSURE, 0.42, gold), 0.10, G.style.y) * (1.0 - G.space.w)) * pow(min(ratio * 2.0, 1.0), 0.45 * shady);
+    let le = clamp(own, mix(least, 0.45, gold), 2.2) * mix(1.0, 1.5, G.style.y * (1.0 - G.space.w));
     let e = e0 * le;
     var c = display(centre, e);
     if (style == 5) { c = style_paint(uv, px * max(dims.y / 1080.0, 1.0), e); }

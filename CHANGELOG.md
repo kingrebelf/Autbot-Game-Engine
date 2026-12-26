@@ -26,6 +26,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Light in streets
 - By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
+- Where most of the view lies in shade, such as an avenue between towers, sunlit concrete and the haze at the far end of
+  the street are held back further. Views that are mostly in the sun look as before.
 - By night, trees on a far shore stay dark instead of yellow-green, and the water near the viewer is less milky.
 
 ### Road cracks and city pavements
