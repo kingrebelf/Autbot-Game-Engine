@@ -761,24 +761,34 @@ fn fs_bloom_up(i: VOut) -> @location(0) vec4f {
 
 // ---------------------------------------------------------- auto exposure
 // Centre-weighted log-average luminance of the smallest bloom mip, blended
-// into a 1x1 texture (alpha = adaptation rate).
+// into a 1x1 texture (alpha = adaptation rate). Green: how far the picture falls apart into shade and sun, as the
+// smaller of two shares of it: what is far darker than that mean, and what is far brighter.
 
 @fragment
 fn fs_exposure(i: VOut) -> @location(0) vec4f {
     var sum = 0.0;
     var wsum = 0.0;
+    var logs: array<vec2f, 64>;
     for (var y = 0; y < 8; y++) {
         for (var x = 0; x < 8; x++) {
             let uv = (vec2f(f32(x), f32(y)) + 0.5) / 8.0;
             let l = luma(textureSampleLevel(t_a, s_clamp, uv, 0.0).rgb);
             // seen from space, the black sky is not part of the subject: meter the lit surface only
             let w = (1.0 - 0.6 * length(uv - 0.5)) * mix(1.0, smoothstep(0.004, 0.02, l), G.space.w);
+            logs[y * 8 + x] = vec2f(log(max(l, 1e-5)), w);
             sum += log(max(l, 1e-5)) * w;
             wsum += w;
         }
     }
-    if (wsum < 0.05) { return vec4f(vec3f(0.25), clamp(G.light2.w, 0.0, 1.0)); }
-    return vec4f(vec3f(exp(sum / wsum)), clamp(G.light2.w, 0.0, 1.0));
+    if (wsum < 0.05) { return vec4f(0.25, 0.0, 0.0, clamp(G.light2.w, 0.0, 1.0)); }
+    var dark = 0.0;
+    var bright = 0.0;
+    for (var k = 0; k < 64; k++) {
+        let r = exp(logs[k].x - sum / wsum);
+        dark += logs[k].y * (1.0 - smoothstep(0.45, 0.75, r));
+        bright += logs[k].y * smoothstep(1.6, 2.4, r);
+    }
+    return vec4f(exp(sum / wsum), min(dark, bright) / wsum, 0.0, clamp(G.light2.w, 0.0, 1.0));
 }
 
 // ---------------------------------------------------- tonemap and grading
