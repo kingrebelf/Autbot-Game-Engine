@@ -9,9 +9,6 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
 - City pavements, kerbs and concrete gutters are the grey of trodden concrete, with more difference from slab to slab.
   In the noon sun they burned out to near white.
-- **Cars along the street have real windows.** Up to 34 m away a car now has clear glass with seats, a wheel and its
-  driver behind it, where it had flat dark panes from 13 m on. Its door gaps are half as wide and no longer black on dark
-  paint, its wheels sit in the shade of their arches, and white paint keeps its shape in the noon sun.
 - The bank between a lawn in town and a raised square is turf. Bare rock showed there under the granite edging.
 
 ### Shopping streets draw people
@@ -132,6 +129,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Number plates and tyres are lettered in a real plate font.
 
 ### Cars sit in their street
+- **Cars along the street have real windows.** Up to 34 m away a car now has clear glass with seats, a wheel and its
+  driver behind it, where it had flat dark panes from 13 m on. Its door gaps are half as wide and no longer black on dark
+  paint, its wheels sit in the shade of their arches, and white paint keeps its shape in the noon sun.
 - Parked and distant cars no longer float: each measures the road under its own wheels and leans with a sloping street.
   They took the height of the nearest point of a grid, which beside a kerb was the pavement.
 - In a town, paint, glass and chrome mirror a ragged line of trees and houses against the sky. It slides over a car as
