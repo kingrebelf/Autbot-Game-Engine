@@ -3037,6 +3037,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   different heights, and light and dark run in fine bundles instead of whole locks. Each layer lies at its own height, long
   hair no longer meets across the throat inside a collar, and a fringe reaches the hair at the temples.
 
+### Fallen leaves, hollows in crowns, ragged field margins
+
+- Fallen leaves are brown and matt, many dark and blotched, few dry and pale. They gather in heaps that lie thicker in drifts a few strides across, and lie on the ground instead of just over it.
+- A broadleaf crown is boughs with dark hollows between them: where two boughs part, leaves are few and stand in shade.
+- The floor of a wood changes from step to step: dry leaves, wet black ones, and a thin green mat of moss and seedlings where its grass grows. More grass between the clumps.
+- The soil of a field sinks into the ground unevenly along its edge, and the wild grass of the margin runs in among the last plants.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.

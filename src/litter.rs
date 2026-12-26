@@ -127,10 +127,11 @@ fn leaves(sp: &Species, lod: u32) -> Mesh {
     let mut mesh = Mesh::default();
     let rng = Rng::new(seed_of(sp));
     // (up close a patch is a real pile: leaves on leaves, with twig ends and mast between them)
-    let n = if lod == 0 { 19 } else { 7 };
+    let n = if lod == 0 { 34 } else { 11 };
     for k in 0..n {
         let a = rng.range(0.0, std::f32::consts::TAU);
-        let rad = 0.36 * rng.next().sqrt();
+        // (they gather: thick in the middle, single leaves at the rim)
+        let rad = 0.44 * rng.next().powf(0.7);
         let yaw = rng.range(0.0, std::f32::consts::TAU);
         // most leaves lie within a few degrees of flat; a few lean on their neighbours
         let propped = rng.next() < 0.18;
@@ -138,8 +139,8 @@ fn leaves(sp: &Species, lod: u32) -> Mesh {
         let roll = if propped { rng.range(-0.5, 0.5) } else { rng.range(-0.12, 0.12) };
         let len = sp.height * rng.range(0.55, 1.1) * if lod == 0 { 1.0 } else { 1.35 };
         let frame = Mat3::from_rotation_y(yaw) * Mat3::from_rotation_z(pitch) * Mat3::from_rotation_x(roll);
-        // lift so the lowest edge of the leaf clears the ground
-        let lift = 0.012 + 0.5 * len * pitch.abs().sin() + 0.007 * (k % 5) as f32;
+        // on one another in the middle of the heap; at its rim flat on the mould
+        let lift = 0.003 + 0.42 * len * pitch.abs().sin() + 0.007 * (k % 5) as f32 * (1.0 - rad / 0.44);
         leaf(&mut mesh, &rng, Vec3::new(a.cos() * rad, lift, a.sin() * rad), frame, len, lod);
     }
     for _ in 0..if lod == 0 { 3 } else { 1 } {

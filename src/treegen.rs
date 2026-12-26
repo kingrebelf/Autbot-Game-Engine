@@ -1974,6 +1974,14 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
     }
 }
 
+/// Where a crown's boughs are thick with leaves (towards 1) and where they part (towards -1): lumps a metre or two across.
+fn bough_field(p: Vec3, seed: f32) -> f32 {
+    let q = p + Vec3::new(seed * 1.7, seed * 0.9, seed * 2.3) % 50.0;
+    let a = (q.x * 2.3 + 1.1 * (q.z * 1.3).sin()).sin() * (q.z * 2.1 + 0.9 * (q.y * 1.5).sin()).cos();
+    let b = (q.y * 2.9 + 1.3 * (q.x * 1.1).sin()).sin();
+    (0.62 * a + 0.55 * b).clamp(-1.0, 1.0)
+}
+
 fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
     let mut mesh = Mesh::default();
     let occ = Occ::build(&sk.cards);
@@ -2167,7 +2175,13 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         let face = c.side.cross(c.along).normalize_or_zero();
         let out = (mid - center).normalize_or_zero();
         let nrm = (out + face * 0.45 + Vec3::Y * 0.35).normalize_or_zero();
-        let ao = airy(occ.ao(mid, center) * ground_shade(mid));
+        // A crown is boughs with dark hollows between them, not an even coat of leaves: where two boughs part, leaves are
+        // few and stand in the shade of both.
+        let hollow = if broad && sp.form != Form::Sapling { smooth01((bough_field(c.base, sp.seed as f32) + 0.80) / 0.85) } else { 1.0 };
+        if hollow < 0.10 {
+            continue;
+        }
+        let ao = airy(occ.ao(mid, center) * ground_shade(mid)) * (0.42 + 0.58 * hollow);
         let single = single_leaf_of(sp.leaf).filter(|_| d.lod == 0);
         match single {
             // trees: only the boughs that hang down to where one can stand under them

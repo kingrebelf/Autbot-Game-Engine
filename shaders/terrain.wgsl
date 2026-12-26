@@ -2302,6 +2302,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
             lump_g *= 1.0 + 1.4 * scrub_w;
         }
     }
+    // no two square metres of a wood's floor alike: dry pale leaves here, wet black ones there, trodden or mossy between
+    var drift = 0.0;
+    if (forest > 0.0 && near_w > 0.0) { drift = fbm3(wp, 5, 5u, 3u, 37u) * 1.4 + 0.6 * (var2 - 0.5); }
     if (forest > 0.0) {
         var fl: GroundTex;
         if (conif < 0.98) { fl = ground_layer(G_LITTER, uvf, dxf, dyf, near_w, FAR_SOFT); }
@@ -2320,6 +2323,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let lie = mix(0.42, 1.0, smoothstep(0.18, 0.62, fl.a.a + 0.35 * (deep - 0.5)));
             var fine = brown * mix(0.81, 1.19, deep);
             fine = mix(fine, vec3f(fl_l) * vec3f(0.62, 0.72, 0.30), 0.45 * (1.0 - conif) * smoothstep(0.55, 0.85, patch_n + 0.35 * (moist - 0.5)));
+            fine *= mix(vec3f(0.46, 0.47, 0.50), vec3f(1.12, 1.04, 0.92), smoothstep(-0.42, 0.42, drift));
+            // (where the woodland grass stands, grass.wgsl's own field, seedlings and moss make a thin green mat under it)
+            let mat_w = smoothstep(0.36, 0.66, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5) * smoothstep(-0.25, 0.35, 0.5 * drift + 0.9 * (fl.a.a - 0.4)) * (1.0 - conif);
+            fine = mix(fine, vec3f(fl_l) * vec3f(0.66, 0.78, 0.30), mix(0.14, 0.58, smoothstep(3.0, 14.0, dist)) * mat_w);
             brown = mix(brown, fine * lie, near_w);
         }
         fl.a = vec4f(brown, fl.a.a);
@@ -2327,7 +2334,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // Bare soil (soil_w, above).
     soil_w *= 1.0 - 0.55 * forest;
-    if (soil_w > 0.0) { var so = ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT); so.a = vec4f(mix(mix(so.a.rgb, vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))), 0.35 * forest) * vec3f(0.74, 0.76, 0.80), mix(mix(vec3f(0.060, 0.070, 0.036) * (0.8 + 0.4 * var2), mix(g.a.rgb, canopy_c, 0.5) * 0.85, 0.5), vec3f(0.135, 0.115, 0.088) * (0.85 + 0.3 * var2), bare_far), smoothstep(35.0, 170.0, dist) * 0.88), so.a.a); g = hblend(g, so, soil_w); }
+    if (soil_w > 0.0) { var so = ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT); so.a = vec4f(mix(mix(so.a.rgb, vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))), 0.35 * forest) * vec3f(0.74, 0.76, 0.80), mix(mix(vec3f(0.060, 0.070, 0.036) * (0.8 + 0.4 * var2), mix(g.a.rgb, canopy_c, 0.5) * 0.85, 0.5), vec3f(0.135, 0.115, 0.088) * (0.85 + 0.3 * var2), bare_far), smoothstep(35.0, 170.0, dist) * 0.88), so.a.a);
+        // (under trees earth is mould: darker where it lies wet, a green film of moss and seedlings where it is trodden least)
+        let film = vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(0.86, 1.10, 0.50);
+        so.a = vec4f(mix(so.a.rgb, mix(so.a.rgb * mix(0.62, 1.15, smoothstep(-0.45, 0.40, drift)), film, 0.55 * smoothstep(0.10, 0.55, -drift + 0.5 * (patch_n - 0.5))), forest * near_w), so.a.a);
+        g = hblend(g, so, soil_w); }
     // Moss carpets where it is damp and shaded.
     // Moss carpets where it is damp and shaded: wet ground, hollows, the shaded side of slopes.
     // frayed edge: cushions break up into islands over the last half metre

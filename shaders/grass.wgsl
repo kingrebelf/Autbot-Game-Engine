@@ -201,11 +201,16 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
     var grows = grass_mask(0u, wp);
     var mown = false;
     var crop = -1;
+    var field = false;
     if (grows <= 0.0 && biome_mode(0u)) {
         // a field: its plants stand in the drill rows, thinly on the headland
         let f = crop_ground(0u, wp);
         crop = f.crop;
-        if (crop >= 0) {
+        field = crop >= 0;
+        // (the crop ends raggedly, and the wild grass of the margin runs in among its last plants)
+        let run = f.edge + 1.8 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.045, 67u).x + 1.1 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.16, 68u).x;
+        if (field && crop != 4 && rand_u(h0 + 33u) > smoothstep(-0.2, 2.6, run)) { crop = 4; }
+        if (crop >= 0 && crop != 4) {
             if (rand_u(h0 + 31u) > smoothstep(0.0, 2.0, f.edge + 1.5 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.045, 67u).x + 0.7 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.12, 66u).x) || (mul > 1 && (crop == 1 || crop == 2 || crop == 7))) { return out; }
             // the sprayer's wheels keep two tracks open, every 12 m (as entity.wgsl crop_rows paints them)
             let tl = fract(f.across / 12.0) * 12.0;
@@ -255,7 +260,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
     let dens_forest = select(forest_density_f(0u, wp, sp.dir, h, slope, bs.d.x), 0.0, mown);
     // under trees grass and herbs keep to the light gaps, in clumps, instead of a thin even sprinkle
     let glade = smoothstep(0.32, 0.58, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5);
-    var amount = mix(1.0, 0.24 + 0.66 * glade, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13, 0.23, slope)) * grows;
+    var amount = mix(1.0, 0.36 + 0.54 * glade, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13, 0.23, slope)) * grows;
     let tl = PL.bodies[0].biome0.zw;
     // (g_wl: the sea, or the river that runs here)
     amount *= smoothstep(g_wl + 1.0, g_wl + 2.5, h) * (1.0 - smoothstep(tl.x + 50.0, tl.y, climate_height(0u, h, sp.dir)));
@@ -293,7 +298,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         if (crop >= 0) { packed = f32(64u | (u32(crop) << 7u) | (3u << 22u)); }
     }
     // (a field is drawn as a sheet of soil that lies up to a hand over the ground, draw.rs draw_patch_ex)
-    out.a = vec4f(flat + rot * (sp.dir * (h + select(0.0, 0.12, crop >= 0))) + G.cam_pos.xyz, packed);
+    out.a = vec4f(flat + rot * (sp.dir * (h + select(select(0.0, 0.05, field), 0.12, crop >= 0))) + G.cam_pos.xyz, packed);
     // the season of this place, as terrain.wgsl works it out for the ground under it and veg.wgsl for the plants
     season_set(sp.dir.y, place_temp(biome_mode(0u), gcl.x, sp.dir.y));
     if (biome_mode(0u)) {
