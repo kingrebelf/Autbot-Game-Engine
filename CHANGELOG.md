@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Nobody meets their double
+- Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
+  people share one of the 48 bodies. Two people in the same body who walk up to each other change into different ones out of sight.
+- Guards, nurses, cooks and shop staff walk to work in their own clothes and change there, a big office has about one guard at its
+  door instead of ten, and nobody off duty is lent a uniform.
+- `data.dye` gives any copy of a generated person other colours without making a new model.
+
 ### Ride the trains
 - Walk up to a train at a platform and press the interact button to board it. Walk through the carriages, sit down by a
   window and get off at the next stop. A line on the screen names the stop and counts down to it. `ride_train` does the

@@ -191,6 +191,12 @@ impl Entity {
         let detail = d.get("character_detail").map_or(0.0, crate::charstudio::pack_detail);
         [model, num("dirt", 0.0, 1.0), num("shading_strength", 1.0, 4.0), detail]
     }
+
+    /// A generated person's own colours of clothes and hair on a body that others wear too (`data.dye`, made by
+    /// charstudio::dye; 0: the model's own). Read by entity.wgsl `redye`, exact in an f32.
+    pub fn dye(&self) -> f32 {
+        self.data.as_object().and_then(|d| d.get("dye")?.as_u64()).map_or(0.0, |x| x.min((1 << 20) - 1) as f32)
+    }
 }
 
 fn solid(mesh: &mut Mesh, p: Vec3, n: Vec3) -> u32 {
