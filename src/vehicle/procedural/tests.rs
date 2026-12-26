@@ -50,8 +50,8 @@ fn procedural_cars_build() {
             let most = [150_000, 34_000, 15_000, if matches!(*k, "bus" | "omnibus") { 3_600 } else { 2_600 }][lod];
             assert!(n < last / 2 && n < most, "{k}: level {lod} has {n} triangles");
             last = n;
-            // see-through panes only close by, where there is a cabin behind them
-            assert_eq!(m.vertices.iter().any(|v| crate::renderer::clear_glass_vertex(v.flags, &[])), lod == 0, "{k}: clear glass at level {lod}");
+            // see-through panes only where there is a cabin behind them
+            assert_eq!(m.vertices.iter().any(|v| crate::renderer::clear_glass_vertex(v.flags, &[])), models::seen_into(models::index(k), lod), "{k}: clear glass at level {lod}");
             // upright in the car frame: the roof is up (+y), the ground at y = 0
             let top = m.vertices.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max);
             let low = m.vertices.iter().map(|v| v.pos[1]).fold(f32::MAX, f32::min);

@@ -957,8 +957,7 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
     e.perf.cpu("far cars: drivers", t.ms());
     let t = crate::perf::Stopwatch::new();
     for c in cars {
-        // (further off the glass is dark, and nobody is seen behind it)
-        if c.lod == 0 && !c.parked {
+        if models::seen_into(c.kind, c.lod) && !c.parked {
             ents.extend(people.draw(c.kind, c.id as u64, c.model));
         }
         ents.extend(under.draw(c.kind, c.model, c.distance));
