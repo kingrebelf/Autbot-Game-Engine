@@ -1389,12 +1389,18 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             let long = h1(cell, 194u) > 0.45;
             let lo = vec2f(0.7 + select(16.0, 4.0, long) * h1(cell, 211u), 0.38 + 0.9 * h1(cell, 212u));
             let hi = min(lo + vec2f(select(1.2 + 3.0 * h1(cell, 213u), 9.0 + 12.0 * h1(cell, 213u), long), select(1.1, 0.65, long) + 0.8 * h1(cell, 214u)), size - vec2f(0.6, 0.38));
-            let edge = min(f - lo, hi - f);
-            let pd = min(edge.x, edge.y) + 0.009 * vn(uv * 6.8, 216u) * mid_fade;
+            // (sawn by eye: not quite square to the road; broken out here and there along the cut)
+            let g = f + vec2f(0.07 * (h1(cell, 251u) - 0.5) * (f.y - lo.y), 0.05 * (h1(cell, 252u) - 0.5) * (f.x - lo.x));
+            let edge = min(g - lo, hi - g);
+            let pd = min(edge.x, edge.y) + (0.014 * vn(uv * 5.3, 216u) - 0.07 * smoothstep(0.25, 0.7, vn(uv * 1.9, 253u))) * mid_fade;
             let aa = clamp(fw * 0.5, 0.003, 0.36);
             fresh = repairs * smoothstep(-aa, aa, pd);
-            age = mix(age, age * (0.25 + 0.5 * h1(cell, 215u)), fresh);
-            seam = line_aa(pd, 0.05, fw) * mid_fade * step(0.35, h1(cell, 195u));
+            // raked and rolled by hand: open and pale in one place, fat with tar in another, dusty where it has sunk
+            let lay = fbm_aa(uv * 1.6, 4u, 254u, 1.6, fw);
+            age = mix(age, clamp(age * (0.22 + 0.42 * h1(cell, 215u)) + 0.12 * lay, 0.0, 1.0), fresh);
+            // the tar along the cut wears off in stretches
+            let kept = smoothstep(-0.50, 0.0, vn(uv * 0.8 + cell, 255u));
+            seam = line_aa(pd, 0.05 * (0.55 + 0.6 * kept), fw) * mid_fade * kept * step(0.35, h1(cell, 195u));
         }
     }
 
@@ -1471,17 +1477,21 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             let run = 12.0;
             let ic = floor(x / run);
             let r = hash2(i32(ic), select(0, i32(floor(y / 19.0)), open), 221u);
-            let place = (ic + 0.2 + 0.6 * f32(r & 255u) / 255.0) * run;
-            let come = (old * 1.25 - f32((r >> 8u) & 255u) / 255.0) * 1.6 + 1.5 * vn(vec2f(y * 0.23, ic), 222u);
+            // Each strip the paver laid cracks for itself: the line steps aside where one meets the next, and is missing in
+            // many.
+            let lw = select(lane, 9.0, open);
+            let side = select(0.5 * lane * lanes, 0.0, open);
+            let strip = floor((y + side) / lw);
+            let own = hash2(i32(strip) + 31, i32(ic), 256u);
+            let place = (ic + 0.2 + 0.6 * f32(r & 255u) / 255.0) * run + 2.6 * (f32(own & 255u) / 255.0 - 0.5);
+            let come = (old * 1.25 - f32((r >> 8u) & 255u) / 255.0) * 1.6 + 1.5 * vn(vec2f(y * 0.23, ic), 222u) - 1.5 * step(0.5, f32((own >> 8u) & 255u) / 255.0);
             var c = vec2f(0.0);
             if (come > 0.0 && abs(x - place) < 1.3) {
-                let t = y + ic * 37.0;
+                let t = y + ic * 37.0 + strip * 11.0;
                 // (the crew with the tar kettle did some whole, some in part)
                 let tar = f32((r >> 16u) & 255u) / 255.0 + 0.35 * vn(vec2f(t * 0.21, 7.5), 223u) < 0.5;
                 c = crack_run(x - place - crack_wander(t, 223u, fw), t, min(come, 1.0), tar, 223u, fw);
             }
-            let lw = select(lane, 9.0, open);
-            let side = select(0.5 * lane * lanes, 0.0, open);
             let jl = round((y + side) / lw);
             let jy = y + side - jl * lw;
             let part = floor(x / 41.0);
@@ -2218,7 +2228,10 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
 
 // Layer: 1 a town's pavement of cast squares, 2 aprons and quays, 1 + 4 small blocks, 1 + 8 flags in broken courses, 16
 // more: those of a square, with bands of dark granite, 0 old flagstones.
-fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
+// `px`: a pixel's size along u and v. Seen flat over the ground it is long one way only: a joint that runs with the view shows
+// much further off than one across it.
+fn paving(uv: vec2f, base: vec3f, px: vec2f, layer: u32, wq: vec2f) -> Mt {
+    let fw = max(px.x, px.y);
     let walk = (layer & 1u) == 1u;
     let bay = (layer & 2u) == 2u;
     let block = walk && (layer & 4u) != 0u;
@@ -2264,12 +2277,15 @@ fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
         gap = 0.011;
     }
     let small = min(size.x, size.y);
-    let d = min(min(f.x, size.x - f.x), min(f.y, size.y - f.y)) + select(0.0, 0.004 * vn(uv * 17.0, 243u), !walk && !bay && fw < 0.03);
-    let m = joint(d, gap, fw);
+    let dd = min(f, size - f) + select(0.0, 0.004 * vn(uv * 17.0, 243u), !walk && !bay && fw < 0.03);
+    let d = min(dd.x, dd.y);
+    // (the pairs of blocks are turned: their sides are not u and v)
+    let pj = select(px, vec2f(fw), block);
+    let m = min(joint(dd.x, gap, pj.x), joint(dd.y, gap, pj.y));
     let near = 1.0 - smoothstep(0.002, 0.009, fw);
     let mid = 1.0 - smoothstep(0.03, 0.12, fw);
     // each slab its own pour or quarry bed: tone, a little hue, and its own age; the odd one was laid anew
-    let slab = 1.0 - smoothstep(small * 0.2, small * 0.78, fw);
+    let slab = select((1.0 - smoothstep(size.x * 0.2, size.x * 0.78, px.x)) * (1.0 - smoothstep(size.y * 0.2, size.y * 0.78, px.y)), 1.0 - smoothstep(small * 0.2, small * 0.78, fw), block);
     let r = mix(0.5, h1(cell, 223u), slab);
     let r2 = mix(0.5, h1(cell, 232u), slab);
     let anew = select(0.0, slab, poured && r2 > 0.93);
@@ -2278,7 +2294,7 @@ fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     if (place) {
         // stone from several beds, laid as it came, and a grid of darker bands, one slab wide
         b *= 0.80 + 0.40 * r;
-        let band = max(line_aa((fract(uv.x / 4.8) - 0.0625) * 4.8, 0.6, fw), line_aa((fract(uv.y / 6.0) - 0.0625) * 6.0, 0.75, fw));
+        let band = max(line_aa((fract(uv.x / 4.8) - 0.0625) * 4.8, 0.6, px.x), line_aa((fract(uv.y / 6.0) - 0.0625) * 6.0, 0.75, px.y));
         b *= mix(1.0, 0.56, band);
     }
     // years of rain, soles and dust, read in the world: it runs on over the joints
@@ -4758,7 +4774,7 @@ fn shade(i: VOut) -> vec4f {
         case 66u: { m = highway(uv, base, i.tint, px, layer, wq); }
         case 44u: { m = cobbles(uv, base, fw, layer, wq); }
         case 45u: { m = dirt(uv, base, fw, layer, wq, i.tint); }
-        case 46u: { m = paving(uv, base, fw, layer, wq); }
+        case 46u: { m = paving(uv, base, px, layer, wq); }
         case 55u: { m = curb(uv, base, fw); }
         case 56u: { m = lawn_mat(uv, base, fw, wq); }
         case 57u: { m = crop(uv, fw, layer, base); }

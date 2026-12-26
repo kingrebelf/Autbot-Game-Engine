@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Road repairs and paving joints
+- Each strip of a road cracks for itself: a crack steps aside from lane to lane and is missing in many, instead of one
+  line from kerb to kerb.
+- Patches in the asphalt have broken edges, uneven fill, and tar along the cut that has worn off in stretches.
+- The bank round a raised square, car park or yard is turf. It was a strip of bare brown earth.
+- The joints and slabs of pavements and squares show further off, also seen flat across the ground.
+
 ### Light in streets
 - By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
 - By night, trees on a far shore stay dark instead of yellow-green, and the water near the viewer is less milky.
@@ -13,7 +20,6 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
 - City pavements, kerbs and concrete gutters are the grey of trodden concrete, with more difference from slab to slab.
   In the noon sun they burned out to near white.
-- The bank between a lawn in town and a raised square is turf. Bare rock showed there under the granite edging.
 
 ### Faster ground
 - Lumps, tufts and frayed edges of the ground read their noise from a small volume made at start-up (16 MB on the graphics
