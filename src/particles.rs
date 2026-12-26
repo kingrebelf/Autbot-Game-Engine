@@ -547,6 +547,22 @@ impl Emitter {
         }
     }
 
+    /// Take the emitter to another place while what it has given off stays where it is (smoke of a train).
+    pub fn carry(&mut self, to: [f64; 3]) {
+        let d = Vec3::new((to[0] - self.position[0]) as f32, (to[1] - self.position[1]) as f32, (to[2] - self.position[2]) as f32);
+        for p in &mut self.parts {
+            p.pos -= d;
+        }
+        self.position = to;
+    }
+
+    /// The colour of what it gives off from now on; an unreadable one changes nothing.
+    pub fn recolour(&mut self, from: &str) {
+        if let Ok(c) = rgba(from) {
+            self.colors[0] = c;
+        }
+    }
+
     /// Advance by dt. `origin` is where it emits now; `g` the gravity in m/s^2; `air` the wind and its eddies.
     fn step(&mut self, origin: Vec3, g: f32, air: Air, dt: f32) {
         self.age += dt;

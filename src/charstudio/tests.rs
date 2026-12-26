@@ -785,6 +785,13 @@ fn residents_dress_for_who_they_are_and_what_they_do() {
     assert_ne!(on.outfit, off.outfit);
     assert_eq!(on.distance(&on), Some(0));
     assert!(on.distance(&off).unwrap() > 0);
+    // nobody off duty is put into a uniform while there is anything else to wear, however many wear it already
+    let suit = resident_look(false, 70.0, 0.9, 5, "manager", "elite", true, false);
+    assert!(off.distance(&on).unwrap() > 1000 && off.distance(&suit).unwrap() < 100);
+    // a person's dyes fit an f32, and tell the clothes that may change from a uniform
+    let dyes: std::collections::HashSet<u32> = (0..100).map(|id| super::dye(id, true, false)).collect();
+    assert!(dyes.len() > 95 && dyes.iter().all(|d| *d < 1 << 20 && d & 3 == 2));
+    assert_eq!((super::dye(7, false, false) & 3, super::dye(7, true, true) & 3), (1, 3));
     let child = resident_look(false, 8.0, 0.3, 5, "student", "middle", false, false);
     let woman = resident_look(true, 40.0, 0.3, 5, "police officer", "middle", true, false);
     assert!(on.distance(&child).is_none() && on.distance(&woman).is_none());
@@ -926,6 +933,19 @@ fn bodies_have_the_proportions_of_people() {
         }
         assert!(joints.contains(&wide), "sex {sex}: the shoulder joints are {wide:.3} of the height apart");
         assert!((0.127..0.137).contains(&head), "sex {sex}: a head is {head:.3} of the height");
+    }
+}
+
+/// Skin goes with the descent that is asked for, a beard with the hair; what is given itself wins.
+#[test]
+fn skin_and_beards_go_with_what_is_asked_for() {
+    for seed in 0..40 {
+        let m = |a: serde_json::Value| resolve(json!({"seed": seed, "ancestry": a})).melanin;
+        let (e, f, a) = (m(json!("european")), m(json!("african")), m(json!("asian")));
+        assert!(e < 0.3 && f > 0.55 && a > 0.08 && a < 0.45, "{seed}: {e} {f} {a}");
+        assert!((resolve(json!({"seed": seed, "ancestry": "african", "skin": {"tone": "tan"}})).melanin - 0.5).abs() < 1e-3);
+        let b = resolve(json!({"seed": seed, "sex": 1, "age": 25, "hair": {"color": "black"}, "facial_hair": "beard"})).facial_hair_color;
+        assert!(b[0] < 0.1, "{seed}: a black-haired man's beard is {b:?}");
     }
 }
 

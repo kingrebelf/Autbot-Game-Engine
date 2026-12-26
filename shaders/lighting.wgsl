@@ -304,6 +304,25 @@ fn lamp_cone(li: LocalLight, d: vec3f) -> f32 {
     return smoothstep(li.color.w, li.dir_inner.w, dot(d, li.dir_inner.xyz));
 }
 
+// What a car in a headlamp's beam leaves of its light at `to` (from the lamp), 0..1. The car is a box: it begins shadow.w
+// metres off (0: there is none) and covers the beam between two slopes, packed in shadow.y (lights.rs `cars_in_beams`).
+fn past_car(li: LocalLight, to: vec3f) -> f32 {
+    if (li.shadow.w <= 0.0 || li.shadow.z > 0.5) { return 1.0; }
+    let ahead = li.dir_inner.xyz;
+    let z = dot(to, ahead);
+    // (its back is lit as before)
+    let behind = smoothstep(li.shadow.w + 0.4, li.shadow.w + 1.4, z);
+    if (behind <= 0.0) { return 1.0; }
+    let q = -1.0 - li.shadow.y;
+    let lo = floor(q / 4096.0);
+    let ends = vec2f(lo, q - lo * 4096.0) * 0.001 - 2.0;
+    let x = dot(to, normalize(cross(ahead, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-5, 0.0, 0.0))) / z;
+    let across = smoothstep(ends.x - 0.012, ends.x + 0.012, x) * (1.0 - smoothstep(ends.y - 0.012, ends.y + 0.012, x));
+    // (over its roof, which is some 0.8 m above the lamp, the light goes on)
+    let under = 1.0 - smoothstep(0.6, 0.9, to.y / z * li.shadow.w);
+    return 1.0 - behind * across * under;
+}
+
 fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32) -> vec3f {
     let d = li.pos_range.xyz - rel;
     let dist2 = dot(d, d);
@@ -317,7 +336,7 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     // (a hearth is a wide thing: close to it the light grows no further)
     var att = window * window / (dist2 + select(0.25, 1.1, li.shadow.y > 0.3));
     if (li.dir_inner.w > 1.5) {
-        att *= headlamp(-L, li.dir_inner);
+        att *= headlamp(-L, li.dir_inner) * past_car(li, -d);
     } else if (li.color.w > -1.5) {
         let c = dot(-L, li.dir_inner.xyz);
         att *= smoothstep(li.color.w, li.dir_inner.w, c);
@@ -468,7 +487,7 @@ var<private> rm_sky: vec3f;
 var<private> rm_ground: vec3f;
 fn room_outside(o: vec3f, up: vec3f, sun: vec3f) {
     let sky = sky_ambient(align_to_y(normalize(o + up * 0.35), up)) / SKY_FILL * sky_day(up);
-    let night = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * (0.5 * G.style.y);
+    let night = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * (0.5 * G.style.y * night_seen());
     rm_ground = (sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.6 + sky) * vec3f(0.20, 0.19, 0.17) + night;
     rm_sky = sky * 1.2 + night;
 }
@@ -612,8 +631,14 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     // most lamps shine down: the ceiling, and a little the walls, get their light first from the floor
     let below = 0.5 - 0.5 * ln.y;
     let boards = mix(r0.dir_inner.rgb, vec3f(dot(r0.dir_inner.rgb, vec3f(0.27, 0.62, 0.11))), 0.6);
+    // (what the walls throw back of a fire is most beside it: the far corner of the room stays dark. roomlight.rs `fire_at`)
+    var hearth = 1.0;
+    if (r1.shadow.w > 0.0) {
+        let q = room_pack(r1.shadow.w) - h.xz - l.xz;
+        hearth = 0.10 + 1.7 / (1.0 + dot(q, q) * 0.22);
+    }
     let back = boards * (dot(r1.color.rgb, vec3f(0.33)) * burn * 1.6 * below * below / (4.0 * h.x * h.z));
-    return (r1.color.rgb * burn * (lamps.x + lamps.y * vec3f(1.24, 0.96, 0.62)) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn + r1.shadow.rgb + back + bounced * r0.color.rgb) * open;
+    return (r1.color.rgb * burn * (lamps.x + lamps.y * vec3f(1.24, 0.96, 0.62)) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn + r1.shadow.rgb * hearth + back + bounced * r0.color.rgb) * open;
 }
 
 fn room_light(p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
@@ -685,6 +710,22 @@ fn room_mirror(p: vec3f, r: vec3f, rough: f32, up: vec3f) -> vec3f {
     let flat_paint = select(r0.dir_inner.rgb * floor_e, r1.pos_range.rgb * even, d.y > 0.0);
     let soft = clamp(1.6 * rough, 0.01, 0.6);
     paint = mix(paint, flat_paint, smoothstep(1.0 - soft, 1.0 + soft, min(abs(t3.x), abs(t3.z)) / max(abs(t3.y), 1e-4)));
+    // The arcs that spots on a rail throw on the wall it sees: glass and polish show them, a satin wall does not.
+    if (r1.pos_range.w < 0.0 && rough < 0.12 && abs(t3.y) > t) {
+        let q = l + d * t;
+        let ln = select(vec3f(0.0, 0.0, -sign(d.z)), vec3f(-sign(d.x), 0.0, 0.0), abs(t3.x) < abs(t3.z));
+        var arcs = 0.0;
+        for (var k = 0u; k < n_lamp; k++) {
+            let s = LL.l[base + 2u + k / 4u];
+            var a = s.pos_range;
+            switch k & 3u { case 1u: { a = s.color; } case 2u: { a = s.dir_inner; } case 3u: { a = s.shadow; } default: {} }
+            let b = room_pack(a.z);
+            if (min(b.x, b.y) < 0.25 && max(b.x, b.y) > 0.5) {
+                arcs += fract(a.w) * room_spots(vec3f(a.x - q.x, floor(a.w) / 64.0 - q.y, a.y - q.z), b, ln);
+            }
+        }
+        paint += r0.shadow.rgb * flux * (1.25 * arcs);
+    }
     // (a matt surface or an eggshell wall shows neither lamps nor windows: the light it gets from them is in room_light)
     let shows = smoothstep(0.6, 0.42, rough);
     if (shows <= 0.0) { return paint; }
@@ -976,7 +1017,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let bumps = film * porous * g_film * smoothstep(0.9, 0.98, face_up) * smoothstep(5.0, 14.0, dist) * (1.0 - smoothstep(90.0, 180.0, dist)) * (1.0 - snowy)
         // (by day it is the whole sky that lies on the road, and the dips stood in it like waves on a lake)
         * mix(0.15, 1.0, G.style.y);
-    if (bumps > 0.02) {
+    // (so little of it by day that nobody sees it)
+    if (bumps > mix(0.151, 0.02, smoothstep(0.0, 0.15, G.style.y))) {
         n = wet_bumps(n, rel, dist, max(dot(n, v), 0.04), bumps);
         rough = mix(rough, min(rough, 0.22), bumps);
     }
@@ -1108,7 +1150,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // (in a town it is the lamps' light come back from the haze and the walls, warm and grey, that fills the shade)
     // (it stays in the streets: high walls get little of it, and hills kilometres off next to none)
     let town = G.swell2.z * g_town * mix(1.0, 0.25, smoothstep(1000.0, 5000.0, dist));
-    let night = mix(NIGHT_SKY, NIGHT_TOWN, town) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y);
+    let night = mix(NIGHT_SKY, NIGHT_TOWN, town) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * night_seen());
     ground_irr += night * sky_vis;
     night_all = night;
     var down_irr = ground_irr;
@@ -1268,9 +1310,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         refl = mix(refl, sc.rgb, sc.a * w_base);
         env_coat = mix(env_coat, sc.rgb, sc.a * w_coat);
         if (G.rt_off.w > 2.5) { return vec3f(w_base, select(0.0, 1.0, g_rtr_src == 1u), select(0.0, 1.0, g_rtr_src == 2u)); }
-    } else if (mirror > 0.0) {
+    } else if (mirror > 0.03) {
+        // (at the faint rim of a puddle nobody sees what it mirrors)
         let sc = scene_reflection(rel, reflect(-v, n), s.n, frag, dist);
-        refl = mix(refl, sc.rgb, sc.a * mirror);
+        refl = mix(refl, sc.rgb, sc.a * (mirror - 0.03) / 0.97);
     }
     if (G.rt_off.w > 2.5) { return vec3f(0.03, 0.03, 0.03 + mirror * 0.5); }
     // (a leaf seen edge-on is veined, cupped and downy, no mirror: rosettes lying in the grass showed the blue sky)
@@ -1597,7 +1640,7 @@ fn puddle_cover(low: f32, flat: f32) -> f32 {
     let lv = G.wet.y;
     if (lv <= 0.01 || flat <= 0.0) { return 0.0; }
     let t = 1.0 - 0.5 * lv;
-    return smoothstep(t, t + 0.20, low) * flat * smoothstep(0.0, 0.2, lv);
+    return smoothstep(t - 0.03, t + 0.25, low) * flat * smoothstep(0.0, 0.2, lv);
 }
 
 // A puddle of cover `w` laid over a surface: the bed seen darker through clear water (and the dirt settled in
@@ -1605,30 +1648,32 @@ fn puddle_cover(low: f32, flat: f32) -> f32 {
 // `wp`, `rot`: the body place and the body's rotation, for the rings.
 fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, rel: vec3f, dist: f32) {
     if (w <= 0.0) { return; }
-    // The road round it is wet: dark and half smooth (lit, which leaves that out where g_puddle is set). The edge
-    // starts from there and turns to a mirror inwards; from the dry surface it would be a pale line round the puddle.
-    let edge = smoothstep(0.0, 0.10, w);
-    // (and slowly: where the water is a millimetre deep the stones still stand in it, and it hardly mirrors)
-    let film = smoothstep(0.28, 0.95, w);
+    // From the wet road to the water slowly: where the water is a millimetre deep the stones still stand in it. The road's
+    // own wet gloss goes a little before the mirror comes: at once, and a dark even band lay round the puddle like a
+    // stain; together with it, and both shone in a pale ring.
+    let edge = smoothstep(0.0, 0.62, w);
+    let film = smoothstep(0.03, 0.80, w);
     // (Rain keeps the water moving. Near by one sees the rings; further off they are smaller than a pixel, and what is left
     // of them is a mirror that is no longer sharp. Without it a far puddle was a clean pale shape like spilt paint.)
     let hit = clamp(G.wet.z * 1.5, 0.0, 1.0) * smoothstep(4.0, 16.0, dist);
     (*s).albedo *= mix(1.0, 0.5, edge * G.wet.x) * mix(1.0, 0.7, w);
-    (*s).rough = mix(mix((*s).rough, min((*s).rough, 0.4), edge * G.wet.x), mix(0.02, 0.14, hit), film);
-    // (water's reflectance is half the stone's: it comes first, or a pale ring stood round every puddle)
+    // (stirred water draws a lamp out into a streak, as the wet road round it does: with a sharp mirror's highlight the
+    // puddles stood as black holes in the light of a headlamp)
+    (*s).rough = mix((*s).rough, mix(0.02, 0.30, hit), film);
     (*s).f0 = mix((*s).f0, 0.02, edge);
     (*s).ao = mix((*s).ao, 1.0, film);
     var n = normalize(mix((*s).n, (*s).up, film));
-    if (G.wet.z > 0.005 && dist < 25.0) {
+    // (where the water is a film and no more, no ring stands on it)
+    if (G.wet.z > 0.005 && dist < 25.0 && w > 0.03) {
         n = normalize(n + rain_rings_fine(wp, rot, (*s).up, G.wet.z) * (w * (1.0 - smoothstep(8.0, 25.0, dist))));
     }
     // (and the larger rings, which still show down the street)
-    if (G.wet.z > 0.005 && dist > 6.0 && dist < 70.0) {
+    if (G.wet.z > 0.005 && dist > 6.0 && dist < 70.0 && w > 0.03) {
         n = normalize(n + rain_rings(wp, rot, (*s).up, G.wet.z) * (0.5 * w * smoothstep(6.0, 16.0, dist) * (1.0 - smoothstep(40.0, 70.0, dist))));
     }
     // (Seen along the road the ripples show their near sides, tilted to the eye by about their own slope, and such a side
     // mirrors far less than level water does at that angle: a stirred puddle is a darker grey than a still one)
-    n = normalize(n - rel * (0.14 * hit * film / max(dist, 0.1)));
+    n = normalize(n - rel * (0.10 * hit * edge / max(dist, 0.1)));
     (*s).n = n;
     g_puddle = max(g_puddle, edge);
 }

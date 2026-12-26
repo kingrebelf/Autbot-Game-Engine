@@ -10,10 +10,10 @@ use glam::DVec3;
 use std::f64::consts::{PI, TAU};
 
 /// A window or doorway in a wall: from, to along it and up it; glazed or open.
-type Hole = ([f64; 2], [f64; 2], bool);
+pub(super) type Hole = ([f64; 2], [f64; 2], bool);
 
 /// A flat wall standing on `o`: `u` along it, `n` out of it, `len` by `h`, `t` thick, with openings (left to right, none above another).
-fn wall(s: &mut Shop, o: DVec3, u: DVec3, n: DVec3, len: f64, h: f64, t: f64, holes: &[Hole], m: Mat) {
+pub(super) fn wall(s: &mut Shop, o: DVec3, u: DVec3, n: DVec3, len: f64, h: f64, t: f64, holes: &[Hole], m: Mat) {
     let put = |s: &mut Shop, a: [f64; 2], b: [f64; 2]| {
         if a[1] - a[0] > 1e-3 && b[1] - b[0] > 1e-3 {
             let c = o + u * (a[0] + a[1]) * 0.5 + DVec3::Z * (b[0] + b[1]) * 0.5 - n * t * 0.5;
@@ -32,7 +32,10 @@ fn wall(s: &mut Shop, o: DVec3, u: DVec3, n: DVec3, len: f64, h: f64, t: f64, ho
         let rim = if *glazed { rubber() } else { shade(m, 0.85) };
         for q in [-1.0, 1.0] {
             s.block(c + u * q * w * 0.5 + n * 0.004, [u, n, DVec3::Z], d(0.05, 0.026, tall + 0.05), 0.0, rim);
-            s.block(c + DVec3::Z * q * tall * 0.5 + n * 0.004, [u, n, DVec3::Z], d(w + 0.05, 0.026, 0.05), 0.0, rim);
+            // (a hole that goes on in the wall above or below has no edge there)
+            if if q < 0.0 { b[0] > 1e-3 } else { b[1] < h - 1e-3 } {
+                s.block(c + DVec3::Z * q * tall * 0.5 + n * 0.004, [u, n, DVec3::Z], d(w + 0.05, 0.026, 0.05), 0.0, rim);
+            }
         }
         if *glazed {
             for (e, side) in [(0.0, n), (-0.012, -n)] {
@@ -45,7 +48,7 @@ fn wall(s: &mut Shop, o: DVec3, u: DVec3, n: DVec3, len: f64, h: f64, t: f64, ho
 }
 
 /// A hand rail along a line on short posts reaching back along `back`.
-fn hand_rail(s: &mut Shop, line: &[DVec3], back: DVec3, m: Mat) {
+pub(super) fn hand_rail(s: &mut Shop, line: &[DVec3], back: DVec3, m: Mat) {
     s.rod(line, 0.014, 6, m);
     for p in line {
         s.rod(&[*p, *p + back], 0.010, 5, m);
@@ -53,7 +56,7 @@ fn hand_rail(s: &mut Shop, line: &[DVec3], back: DVec3, m: Mat) {
 }
 
 /// An open step ladder of `n` treads under `top`, on the side `x`.
-fn steps(s: &mut Shop, x: f64, y: f64, top: f64, low: f64, n: usize, m: Mat) {
+pub(super) fn steps(s: &mut Shop, x: f64, y: f64, top: f64, low: f64, n: usize, m: Mat) {
     for q in [-0.22, 0.22] {
         s.bx(d(x, y + q, (top + low) * 0.5), d(0.10, 0.012, top - low), 0.0, m);
     }
@@ -341,7 +344,7 @@ fn plate_number(s: &mut Shop, c: DVec3, o: f64, number: usize) {
 }
 
 /// A number of two figures standing out of a wall facing `u` x up, `h` high.
-fn figures(s: &mut Shop, c: DVec3, u: DVec3, number: usize, h: f64, m: Mat) {
+pub(super) fn figures(s: &mut Shop, c: DVec3, u: DVec3, number: usize, h: f64, m: Mat) {
     let w = h * 0.5;
     let t = h * 0.15;
     let n = u.cross(DVec3::Z);

@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 423 tools. They are available three ways, with the same names and
+You control a running game engine through 429 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -320,6 +320,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   makes sense, or give `describe`, `kind`, `era`, `region`, `ways`, `lanes`, `surface`, `wear`, `rules`,
   `guardrails`. `get_highways {near: [x, z]}` finds a spot on a road and its heading. Whole planets: `plan_world {map:
   true}`, then `build_world_area`. Guide: [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
+- **Railways:** `plan_railways {build: true}` joins the towns by a double track with a station each and runs trains of the
+  period by timetable (`places`, `trains`, `speed_kmh`); `get_railways` says where every train is and when it leaves. Events
+  `train_arrived`, `train_departed`. `ride_train {action: "board"|"sit"|"stand"|"leave"}` puts the player on a train.
+  Guide: [docs/RAILWAYS.md](docs/RAILWAYS.md).
 - **Lane-level roads:** after `plan_settlement`, call `road_network_build {settlement: name}` (or pass
   `roads: [{points, class, lanes, oneway}]`) for lanes, junctions with a connector per allowed turn, signals, stop and
   yield signs, roundabouts, crossings, sidewalks, parking and motorway ramps. `road_network_info {junction | road | near}`

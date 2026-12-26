@@ -243,7 +243,9 @@ fn stance_at(r: &Resident, p: &Place, hour: f32, rain: f32) -> Option<Stance> {
     match r.activity {
         Activity::Work => match r.occupation.as_str() {
             "builder" | "foreman" | "farmer" | "farmhand" | "groundskeeper" => (roll < 0.75 * dry && light).then_some(if r.occupation == "foreman" { Stance::FoldArms } else { Stance::Work }),
-            "security guard" | "guard" => (roll < 0.5).then_some(Stance::FoldArms),
+            // (a big office has twenty guards: about one of them stands at the door)
+            "security guard" => (roll < (16.0 / p.jobs.max(1) as f32).min(0.5)).then_some(Stance::FoldArms),
+            "guard" => (roll < 0.5).then_some(Stance::FoldArms),
             "police officer" | "firefighter" | "nurse" | "orderly" => (roll < 0.12 * dry).then_some(if how < 0.6 { Stance::Talk } else { Stance::Phone }),
             // a breath of air, a smoke, a call
             _ => (roll < 0.05 * dry).then_some(if how < 0.45 { Stance::Phone } else if how < 0.8 { Stance::Talk } else { Stance::Lean }),

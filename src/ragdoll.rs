@@ -1184,7 +1184,7 @@ pub fn apply_player(e: &mut Engine, place: Xf, pose: &mut [Trs], dt: f32) {
 /// The player landed hard after a long fall: rag doll (third person, `ragdoll_fall_height` > 0).
 fn detect_player_fall(e: &mut Engine) {
     let h = e.settings.ragdoll_fall_height as f64;
-    let third = e.settings.view == "third" && e.vehicles.driving.is_none() && e.player.mode == crate::player::Mode::Walk;
+    let third = e.settings.view == "third" && !e.in_a_vehicle() && e.player.mode == crate::player::Mode::Walk;
     let vy = e.player.vel.dot(e.player.up);
     let rd = &mut e.anims.ragdolls;
     if !third || h <= 0.0 || e.player.swimming || e.player.in_water {
@@ -1226,7 +1226,7 @@ fn vehicle_hits(e: &mut Engine) {
     // characters: (key, feet in the site frame)
     let mut people: Vec<(u32, DVec3)> = vec![];
     let pk = player_key(e);
-    if e.settings.view == "third" && e.vehicles.driving.is_none() && !e.anims.ragdolls.ents.contains_key(&pk) {
+    if e.settings.view == "third" && !e.in_a_vehicle() && !e.anims.ragdolls.ents.contains_key(&pk) {
         people.push((pk, site.to_local(e.player.pos)));
     }
     {

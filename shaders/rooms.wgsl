@@ -185,7 +185,13 @@ fn floor_boards(uv_in: vec2f, base: vec3f, px_in: vec2f, layer: u32, herring: bo
     let wear = smoothstep(-0.35, 0.7, vn(uv_in * 0.7, 326u) + 0.35 * rn(uv_in, vec2f(4.0), 327u, px_in));
     let scr = rn(vec2f(uv_in.x + 0.6 * uv_in.y, uv_in.y), vec2f(9.0, 420.0), 328u, px_in);
     var rough = select(0.23, 0.44, old) + 0.13 * wear + 0.08 * scr + 0.05 * (r2 - 0.5) + 0.10 * g.pore;
-    b *= 1.0 - select(0.03, 0.10, old) * wear;
+    b *= 1.0 - select(0.075, 0.13, old) * wear;
+    // what fell on it: dents and long scratches that lie across the boards, and spots where water stood
+    let track = rn(vec2f(uv_in.x * 0.9 - uv_in.y * 0.44, uv_in.x * 0.44 + uv_in.y * 0.9), vec2f(1.7, 150.0), 375u, px_in);
+    let cut = smoothstep(0.52, 0.72, track) * smoothstep(0.05, 0.45, vn(uv_in * 1.3, 376u));
+    let spot = smoothstep(0.50, 0.62, vn(uv_in * vec2f(1.9, 2.3), 377u) + 0.05 * vn(uv_in * 9.0, 378u));
+    b *= (1.0 + 0.16 * cut) * (1.0 - 0.07 * spot);
+    rough += 0.12 * cut + 0.10 * spot;
     // each board a little cupped and tilted: the reflection breaks from one to the next
     let ty = (r1 - 0.5) * 0.0045;
     g_room_tilt = vec2f(0.0, ty);
@@ -252,11 +258,13 @@ fn wall_paint(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32) -> Mt {
     if (y > -0.05 && y < 2.2) {
         let sm = smudge(uv, 337u, px);
         rough += (select(-0.05, 0.05, glossy)) * sm;
-        b *= 1.0 - 0.012 * sm;
+        // (greyer where hands and chair backs reach)
+        let used = smoothstep(0.45, 0.8, y) * (1.0 - smoothstep(1.05, 1.5, y + 0.25 * flat_));
+        b *= mix(vec3f(1.0), vec3f(0.955, 0.945, 0.925), sm * (0.35 + 0.65 * used));
         let low = 1.0 - smoothstep(0.12, 0.55, y);
         if (low > 0.0) {
             let s = scuffs(uv, 338u, px) * low;
-            b = mix(b, b * vec3f(0.55, 0.53, 0.50), s * 0.22) * (1.0 - 0.04 * low * low);
+            b = mix(b, b * vec3f(0.55, 0.53, 0.50), s * 0.36) * (1.0 - 0.07 * low * low);
             rough += 0.1 * s;
         }
     }
@@ -684,6 +692,18 @@ fn room_concrete(uv: vec2f, base: vec3f, px: vec2f, kind: u32) -> Mt {
 
 // ------------------------------------------------------------------ cloth, leather, plastic, paper, metal
 
+// The creases of cloth that has been sat on: x their height in metres (soft folds a hand long, in some
+// places and not in others), y how much darker the hollows beside them are.
+fn creases(uv: vec2f) -> vec2f {
+    let bend = vec2f(vn(uv * 3.1, 521u), vn(uv * 3.1 + 7.0, 522u)) * 0.10;
+    let p = uv + bend;
+    let a = 1.0 - smoothstep(0.0, 0.8, abs(vn(vec2f(p.x * 0.8 + p.y * 0.6, (p.y * 0.8 - p.x * 0.6) * 2.6) * 4.2, 523u)));
+    let b = 1.0 - smoothstep(0.0, 0.75, abs(vn(vec2f(p.x * 0.5 - p.y * 0.87, (p.y * 0.5 + p.x * 0.87) * 2.4) * 5.6, 524u)));
+    let here = smoothstep(-0.15, 0.45, vn(uv * 2.6, 525u));
+    let c = (a * a * (3.0 - 2.0 * a) + 0.6 * b * b * (3.0 - 2.0 * b)) * here;
+    return vec2f(0.0010 * c, 0.07 * (here * 0.5 - c * 0.5));
+}
+
 fn weave(uv: vec2f, base: vec3f, px: vec2f, rough: f32) -> Mt {
     // plain weave, 2.2 mm to a pair of threads; slubs run along both ways
     let fw = max(px.x, px.y);
@@ -694,7 +714,8 @@ fn weave(uv: vec2f, base: vec3f, px: vec2f, rough: f32) -> Mt {
     let sl = rn(uv, vec2f(18.0, 440.0), 481u, px) + rn(uv, vec2f(440.0, 18.0), 482u, px);
     let mott = rn(uv, vec2f(75.0), 483u, px);
     let b = base * (1.0 + 0.12 * th + 0.10 * sl + 0.05 * mott + 0.03 * vn(uv * 3.0, 484u));
-    var o = mt(b, 0.00011 * th + 0.00005 * sl, rough);
+    let cr = creases(uv);
+    var o = mt(b * (1.0 - cr.y), 0.00011 * th + 0.00005 * sl + cr.x, rough);
     o.f0 = 0.03;
     g_room_sheen = 0.3;
     return o;
@@ -731,7 +752,8 @@ fn leather(uv: vec2f, base: vec3f, px: vec2f, rough: f32) -> Mt {
     let sag = vn(uv * vec2f(9.0, 7.0), 493u) + 0.4 * rn(uv, vec2f(31.0, 24.0), 494u, px);
     let worn = smoothstep(-0.2, 0.9, vn(uv * vec2f(4.0, 3.0), 495u));
     let b = base * (0.88 + 0.30 * peb) * (1.0 + 0.05 * sag) * (1.0 + 0.10 * worn);
-    return mt(b, 0.00016 * peb + 0.0006 * sag, clamp(rough + 0.12 * worn - 0.12 * peb, 0.2, 0.9));
+    let cr = creases(uv * 0.8);
+    return mt(b * (1.0 - cr.y), 0.00016 * peb + 0.0006 * sag + 0.7 * cr.x, clamp(rough + 0.12 * worn - 0.12 * peb, 0.2, 0.9));
 }
 
 fn laminate(uv: vec2f, base: vec3f, px: vec2f, rough: f32) -> Mt {
@@ -814,6 +836,51 @@ fn leaf_face(uv: vec2f, base: vec3f, px: vec2f, layer: u32) -> Mt {
     return o;
 }
 
+// How an open fire flares over its hearth, about 1.
+fn fire_beat(seed: f32) -> f32 {
+    let t = fract(G.cam_pos.w / 900.0) * 900.0;
+    return 1.0 + 0.30 * vn(vec2f(t * 1.7, seed), 895u) + 0.22 * vn(vec2f(t * 5.3, seed + 5.0), 896u);
+}
+
+// The bricks round a hearth fire. `uv`: metres from the foot of the fire; `base`: the brick, as much darker as it is
+// black with soot. The flames before them light them from close by, most low down, and that light dances.
+fn fire_brick(uv: vec2f, base: vec3f, px: vec2f) -> Mt {
+    let whole = vec3f(0.42, 0.25, 0.19);
+    let bare = clamp(base.r / whole.r, 0.0, 1.0);
+    let cloud = 0.6 * vn(uv * vec2f(4.0, 2.6), 897u) + 0.3 * vn(uv * vec2f(13.0, 9.0), 898u) + 0.12 * vn(uv * 47.0, 899u);
+    let clean = clamp(bare * (1.0 + 0.9 * cloud), 0.0, 1.0);
+    var o = brick(uv + vec2f(3.1, 0.0), whole, max(px.x, px.y), 0u);
+    // (soot fills the joints first)
+    // (darker than soot is: the light of the fire stands for the whole mouth of the hearth and is far too strong this near)
+    o.alb = mix(vec3f(0.0045, 0.0041, 0.0039) * (1.0 + 0.6 * cloud), o.alb * vec3f(0.52, 0.47, 0.44), clean * clean * 0.8 + 0.06 * clean);
+    o.rough = mix(0.96, o.rough, clean);
+    // (soot has no sheen: that of any other matt thing, 4 %, outshone its own colour by far)
+    o.f0 = mix(0.002, 0.02, clean);
+    let lean = uv.x + 0.05 * vn(vec2f(G.cam_pos.w * 1.3, uv.y * 3.0), 894u);
+    let near = exp(-lean * lean * 5.0 - max(uv.y, 0.0) * max(uv.y, 0.0) * 6.5);
+    o.emit = o.alb * vec3f(1.0, 0.40, 0.11) * (5.0 * near * fire_beat(uv.y * 1.5));
+    return o;
+}
+
+// A log in the fire: ridged bark, charred to black scales with grey ash on them, and embers in the cracks.
+fn fire_log(uv: vec2f, base: vec3f, px: vec2f) -> Mt {
+    let see = 1.0 - smoothstep(0.004, 0.012, max(px.x, px.y));
+    let warp = 0.012 * vn(uv * vec2f(9.0, 30.0), 881u);
+    let ridge = abs(vn(vec2f(uv.x * 9.0, (uv.y + warp) * 62.0), 882u));
+    let split = abs(vn(vec2f(uv.x * 34.0, uv.y * 21.0) + warp * 40.0, 883u));
+    // 0 deep in a crack .. 1 on a scale
+    let top = smoothstep(0.02, 0.30, min(ridge, split * 1.4));
+    let burnt = smoothstep(-0.35, 0.25, vn(uv * vec2f(5.0, 7.0), 884u));
+    let ash = smoothstep(0.15, 0.55, vn(uv * vec2f(17.0, 26.0), 885u)) * burnt * top;
+    var alb = mix(base * mix(0.45, 1.25, top), vec3f(0.017, 0.015, 0.014) * mix(0.6, 1.5, top), burnt);
+    alb = mix(alb, vec3f(0.24, 0.225, 0.21), ash * 0.55);
+    var o = mt(alb * 0.45, 0.0035 * top * see, 0.95);
+    o.f0 = mix(0.03, 0.004, burnt);
+    let glow = (1.0 - smoothstep(0.0, 0.42, top)) * burnt * smoothstep(-0.15, 0.45, vn(uv * vec2f(7.0, 9.0) + 3.7, 886u));
+    o.emit = vec3f(1.0, 0.25, 0.035) * (2.4 * glow * fire_beat(uv.x * 4.0));
+    return o;
+}
+
 fn room_material(m: ptr<function, Mt>, mid: u32, kind: u32, layer: u32, uv: vec2f, base: vec3f, px: vec2f) -> bool {
     let r = f32(layer) / 255.0;
     switch mid {
@@ -825,6 +892,7 @@ fn room_material(m: ptr<function, Mt>, mid: u32, kind: u32, layer: u32, uv: vec2
                 case 1u: { *m = wall_tile(uv, base, px, layer); }
                 case 2u: { *m = painted_block(uv, base, px, false); }
                 case 3u: { *m = painted_block(uv, base, px, true); }
+                case 4u: { *m = fire_brick(uv, base, px); }
                 default: { return false; }
             }
         }
@@ -833,7 +901,7 @@ fn room_material(m: ptr<function, Mt>, mid: u32, kind: u32, layer: u32, uv: vec2
             *m = room_stone(uv, base, px, f32(kind) * 0.1, (layer & 4u) != 0u, (layer & 8u) != 0u);
         }
         case 36u: {
-            if (kind == 0u || kind == 3u) { *m = room_wood(uv, base, px, (layer & 64u) != 0u, (layer & 128u) != 0u, (layer & 32u) != 0u); } else { *m = floor_boards(uv, base, px, layer, kind == 2u); }
+            if (kind == 4u) { *m = fire_log(uv, base, px); } else if (kind == 0u || kind == 3u) { *m = room_wood(uv, base, px, (layer & 64u) != 0u, (layer & 128u) != 0u, (layer & 32u) != 0u); } else { *m = floor_boards(uv, base, px, layer, kind == 2u); }
         }
         case 42u: {
             if ((layer & 1u) != 0u) { *m = painted_block(uv, base, px, false); } else { *m = room_concrete(uv, base, px, kind); }

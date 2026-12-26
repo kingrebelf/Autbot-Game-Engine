@@ -130,6 +130,7 @@ fn hg(mu: f32, g: f32) -> f32 {
 
 // Shadow of a lamp at a place in the air: one look at its shadow map (none, or traced ones: unshadowed).
 fn lamp_shadow(li: LocalLight, to: vec3f, dist: f32) -> f32 {
+    if (li.shadow.z < 0.5 && li.dir_inner.w > 1.5) { return past_car(li, to); }
     if (li.shadow.x < 0.0 || G.lshadow.x < 1.5) { return 1.0; }
     let spot = li.shadow.w > 0.0;
     var ax: mat3x3f;
@@ -154,15 +155,31 @@ fn lamp_air(dir: vec3f, t0: f32, t1: f32, u: f32) -> vec3f {
     if (cl < 0) { return vec3f(0.0); }
     let g = LL.grid[cl];
     var acc = vec3f(0.0);
+    // (by day it takes more to be seen)
+    let least = mix(3e-2, 3e-4, smoothstep(0.0, 0.3, G.style.y));
+    let long = t1 - t0;
     for (var j = 0u; j < min(g.y, 24u); j++) {
         let li = LL.l[LL.idx[g.x + j]];
         let lp = li.pos_range.xyz;
         let b = dot(lp, dir);
-        let h = sqrt(max(dot(lp, lp) - b * b, 0.0) + 0.03);
+        let h2 = max(dot(lp, lp) - b * b, 0.0) + 0.03;
         let range = li.pos_range.w;
-        if (h > range) { continue; }
+        if (h2 > range * range) { continue; }
+        // The most it could be, straight before the lamp and in the middle of its beam: most lamps of a street are left out
+        // by that, before their beam is looked at. (1.27: the halo's own peak.) A piece that lies wholly behind a lamp with
+        // a beam sees only what strays off its lens.
+        let kh = 1.0 - h2 * h2 / (range * range * range * range);
+        var peak = max(li.color.r, max(li.color.g, li.color.b));
+        if (li.color.w > 0.0 && max(dot(dir * t0 - lp, li.dir_inner.xyz), dot(dir * t1 - lp, li.dir_inner.xyz)) < 0.0) {
+            peak *= select(0.06, 0.003, li.dir_inner.w > 1.5);
+        }
+        let most = 1.27 * kh * kh * peak;
+        // (an arc is never longer than the piece seen from the lamp's nearest point, nor than half a turn)
+        if (most * long < least * h2) { continue; }
+        let h = sqrt(h2);
         let a0 = atan((t0 - b) / h);
         let arc = atan((t1 - b) / h) - a0;
+        if (most * arc < least * h) { continue; }
         // (passing close by the lamp the piece goes in and out of its beam and all round it: several looks, or the
         // halo would be all grain)
         let looks = clamp(i32(arc * 4.0) + 1, 1, 5);
@@ -182,8 +199,7 @@ fn lamp_air(dir: vec3f, t0: f32, t1: f32, u: f32) -> vec3f {
             sum += k * (0.55 * hg(-dot(L, dir), 0.75) + 0.45 / (4.0 * PI));
         }
         let c = sum / f32(looks) * arc / h;
-        // (by day it takes more to be seen)
-        if (c * max(li.color.r, max(li.color.g, li.color.b)) < mix(6e-3, 1e-4, smoothstep(0.0, 0.3, G.style.y))) { continue; }
+        if (c * max(li.color.r, max(li.color.g, li.color.b)) < least) { continue; }
         let to = dir * clamp(b + h * tan(a0 + arc * u), t0, t1) - lp;
         var lit = lamp_shadow(li, to, length(to));
         if (looks > 1) {
@@ -306,9 +322,9 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
     let start = min(roof_ends(dir), end);
     // (the way into a fog is short)
     let night = G.style.y > 0.5;
-    // (rain by day: no sun to throw shafts, and the light of lamps is worked out along each step, not sampled)
-    let grey = air_wet > 0.0 && !patchy && G.style.y < 0.5;
-    let steps = select(select(24, 12, grey), select(18, 14, night), air_bank > 0.0);
+    // (rain and snow: no sun to throw shafts, and the light of lamps is worked out along each step, not sampled)
+    let grey = air_wet > 0.0 && !patchy;
+    let steps = select(select(24, select(9, 14, night), grey), select(18, 14, night), air_bank > 0.0);
     let noise = ign(i.clip.xy);
     let L = G.sun_dir.xyz;
     let mu = dot(dir, L);

@@ -9,6 +9,7 @@ struct Ent { model: mat4x4f, color: vec4f, params: vec4f, shade: vec4f }; // par
 // shade (engine.rs entity_shade, from the entity's data): x the shading model of its plain materials (0 standard,
 // 1 skin, 2 hair, 3 cloth, 4 clear coat), y its dirt 0..1, z the model's strength (1 = as it comes),
 // w four 6-bit skin controls from charstudio::pack_detail
+// params.z of a textured PBR model (material 63): the person's own dyes (scene.rs Entity::dye, `redye`)
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> ents: array<Ent>;
 
@@ -219,6 +220,8 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
             // A road's verge runs down under the ground beside it. Close by, where the ground's mesh is exact, it must not
             // show through: the buried part lies in shadow and drew a black line along the road.
             if (m == M_DIRT && ((v.flags >> 20u) & 2u) != 0u) { bias *= mix(0.06, 1.0, smoothstep(30.0, 110.0, d)); }
+            // (nor a railway's ballast over the sleepers that show a hand of their height out of it, track.rs)
+            if (m == M_DIRT && ((v.flags >> 20u) & 32u) != 0u) { bias *= mix(0.06, 1.0, smoothstep(160.0, 420.0, d)); }
             // (nor may a field's soil come forward over the plants that stand in it, grass.wgsl)
             if (m == M_CROP) { bias *= mix(0.06, 1.0, smoothstep(60.0, 180.0, d)); }
             // A street lies a hand above the ground cut for it: close by, where the ground's mesh is exact, it needs hardly
@@ -1162,6 +1165,20 @@ fn metal(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
         o.alb = mix(o.alb, mix(vec3f(0.17, 0.062, 0.022), vec3f(0.075, 0.032, 0.018), k.a) * t.c, rust * 0.9);
         o.rough = mix(o.rough, 0.92, rust);
         o.f0 = mix(o.f0, 0.04, rust);
+    } else if ((layer & 4u) == 4u) {
+        // the great roof on a tower: trays 0.6 m wide with a batten between them, in lengths of 4 m, dulled by the weather
+        // and streaked down the slope. From afar the trays blend into fields that differ, and hardly mirror the sun.
+        let size = vec2f(0.6, 4.0);
+        let c = floor(vec2f(uv.x / size.x, uv.y / size.y + 0.5 * floor(uv.x / size.x)));
+        let batten = part_every(uv.x + 0.035, 0.0, 0.07, size.x, fw);
+        let cross = part_every(uv.y + 2.0 * floor(uv.x / size.x), 0.0, 0.03, size.y, fw);
+        let each = 1.0 - smoothstep(0.2, 0.9, fw);
+        let field = h1(floor(uv / vec2f(3.0, 4.0)), 292u);
+        let streak = vn(vec2f(uv.x * 1.3, uv.y * 0.12), 293u);
+        o.alb *= (0.74 + 0.28 * field + 0.16 * (h1(c, 294u) - 0.5) * each) * (1.0 + 0.16 * streak) * (1.0 - 0.45 * batten) * (1.0 - 0.3 * cross) * (1.0 - 0.18 * k.r);
+        o.rough = mix(0.62, 0.45 + 0.12 * k.g, each) + 0.08 * field;
+        o.f0 = mix(0.03 + 0.03 * field, 0.07, each);
+        o.g += (vec2f(h1(c, 295u), h1(c, 296u)) - 0.5) * 0.012 * each;
     } else if (smooth_) {
         // sheets of 1.5 by 3 m, none quite like the next, with dark joints between them
         let c = uv / vec2f(1.5, 3.0);
@@ -1224,8 +1241,11 @@ fn solar(uv: vec2f, fw: f32, layer: u32) -> Mt {
         let metal_ = max(bars, beams);
         // behind some panes a blind is drawn, and in every few fields: seen from afar too
         let blind = 0.6 * step(0.8, h1(c, 281u)) * each + 0.5 * step(0.72, h1(floor(uv / vec2f(6.0, 9.0)), 282u));
-        var g = mt(mix(mix(vec3f(0.018, 0.03, 0.036), vec3f(0.17, 0.18, 0.175), min(blind, 1.0)), vec3f(0.42, 0.43, 0.44), metal_), 0.0, mix(mix(0.22, 0.07, each), 0.45, metal_));
-        g.f0 = mix(0.09, 0.05, metal_);
+        var g = mt(mix(mix(vec3f(0.018, 0.03, 0.036), vec3f(0.17, 0.18, 0.175), min(blind, 1.0)), vec3f(0.42, 0.43, 0.44), metal_), 0.0, mix(mix(0.55, 0.07, each), 0.5, metal_));
+        // (panes stand out of true and flash one by one near by; from afar, all together, they only shimmer, some fields
+        // more than others)
+        let field = h1(floor(uv / vec2f(6.0, 9.0)), 290u);
+        g.f0 = mix(mix(0.008 + 0.035 * field * field, 0.09, each), 0.05, metal_);
         g.g = (vec2f(h1(c, 283u), h1(c, 284u)) - 0.5) * 0.03 * each * (1.0 - metal_);
         return g;
     }
@@ -1248,8 +1268,8 @@ fn solar(uv: vec2f, fw: f32, layer: u32) -> Mt {
         let each = 1.0 - smoothstep(0.3, 1.2, fw);
         let c = floor(uv / vec2f(1.0, 1.7));
         o.alb = mix(o.alb * (0.75 + 0.5 * h1(t, 285u)), vec3f(0.3, 0.31, 0.32), way);
-        o.rough = mix(mix(0.34, o.rough, each), 0.6, way);
-        o.f0 = 0.045;
+        o.rough = mix(mix(0.5, o.rough, each), 0.6, way);
+        o.f0 = mix(mix(0.012 + 0.025 * h1(t, 291u), 0.045, each), 0.04, way);
         o.g += ((vec2f(h1(c, 286u), h1(c, 287u)) - 0.5) * 0.02 * each + (vec2f(h1(t, 288u), h1(t, 289u)) - 0.5) * 0.05) * (1.0 - way);
     }
     return o;
@@ -1411,6 +1431,12 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     let slow = vn(wq * 0.0071, 198u);
     var age = clamp(0.60 + 0.24 * slow + 0.12 * drift, 0.0, 1.0);
     if (!town) { age = clamp(0.04 + use_wear * 0.95 + 0.1 * slow + 0.09 * drift, 0.0, 1.0); }
+    if (town && !open) {
+        // a city lays its lanes anew one at a time, a block or two at once: each stretch of each lane has an age of its own
+        let strip = floor((y + 0.5 * lane * lanes) / lane);
+        let block = floor(x / 130.0 + 7.0 * h1(vec2f(strip, 3.0), 270u));
+        age = clamp(age + 0.75 * (h1(vec2f(block, strip), 271u) - 0.62), 0.08, 1.0);
+    }
     var seam = 0.0;
     var fresh = 0.0;
     let repairs = 1.0 - smoothstep(0.5, 1.8, fw);
@@ -1420,7 +1446,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
         let size = vec2f(27.0, 3.6);
         let q = uv / size + vec2f(0.0, 0.5);
         let cell = floor(q);
-        if (h1(cell, 193u) > select(1.0 - 0.24 * use_wear, 0.80, town)) {
+        if (h1(cell, 193u) > select(1.0 - 0.24 * use_wear, 0.70, town)) {
             let f = fract(q) * size;
             let long = h1(cell, 194u) > 0.45;
             let lo = vec2f(0.7 + select(16.0, 4.0, long) * h1(cell, 211u), 0.38 + 0.9 * h1(cell, 212u));
@@ -1442,7 +1468,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
 
     // Fresh binder gives way to the bare stone's grey.
     let tint = clamp(base / 0.034, vec3f(0.65), vec3f(1.35));
-    var b = mix(vec3f(0.0252, 0.0265, 0.0264), vec3f(0.102, 0.1055, 0.0995), age) * tint;
+    var b = mix(vec3f(0.0252, 0.0265, 0.0264), vec3f(0.094, 0.097, 0.0915), age) * tint;
     let stain = vn(wq * 0.21, 191u);
     b *= 1.0 + 0.08 * drift + 0.10 * stain;
     if (fw < 0.45) {
@@ -1484,11 +1510,13 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
 
     // Wheels polish two paths a lane, oil drips between them, dirt washes to the kerb.
     let streak = vn(uv * vec2f(0.24, 2.1), 208u) * (1.0 - smoothstep(0.14, 0.55, fw));
-    let drip = wear.z * smoothstep(-0.24, 0.72, streak + stain * 0.35);
+    // (never quite gone along a lane, and black where cars wait or the traffic is slow)
+    let slow_here = smoothstep(-0.35, 0.5, vn(vec2f(x * 0.037, floor(y / lane)), 272u));
+    let drip = wear.z * max(smoothstep(-0.24, 0.72, streak + stain * 0.35), 0.35) * mix(0.75, 1.25, slow_here);
     let polish = track * (0.55 + 0.43 * age + 0.19 * streak);
     // (tyres blacken a new road; on an old one they rub the tar off the stones, and the lane shows as two pale paths with
     // the oil between them)
-    b *= 1.0 + polish * mix(-0.25, 0.12, smoothstep(0.35, 0.7, age)) - 0.40 * drip;
+    b *= 1.0 + polish * mix(-0.25, 0.12, smoothstep(0.35, 0.7, age)) - 0.62 * drip;
     rough -= 0.15 * polish + 0.1 * drip;
     // where they stop, oil in round drips; on open ground here and there
     if (fw < 0.05) {
@@ -1527,7 +1555,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             if (come > 0.0 && abs(x - place) < 1.3) {
                 let t = y + ic * 37.0 + strip * 11.0;
                 // (the crew with the tar kettle did some whole, some in part)
-                let tar = f32((r >> 16u) & 255u) / 255.0 + 0.35 * vn(vec2f(t * 0.21, 7.5), 223u) < 0.5;
+                let tar = f32((r >> 16u) & 255u) / 255.0 + 0.35 * vn(vec2f(t * 0.21, 7.5), 223u) < 0.62;
                 c = crack_run(x - place - crack_wander(t, 223u, fw), t, min(come, 1.0), tar, 223u, fw);
             }
             let jl = round((y + side) / lw);
@@ -1537,7 +1565,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             if (f32(q & 255u) / 255.0 < 0.75 * old) {
                 let reach = clamp(1.4 * old + 1.1 * vn(vec2f(x * 0.09, jl), 226u) - 0.35, 0.0, 1.0);
                 let t = x + jl * 53.0;
-                if (reach > 0.0 && abs(jy + 0.22) < 1.1) { c = max(c, crack_run(jy + 0.22 + 0.5 * crack_wander(t, 227u, fw), t, reach, ((q >> 8u) & 255u) < 90u && !open, 227u, fw)); }
+                if (reach > 0.0 && abs(jy + 0.22) < 1.1) { c = max(c, crack_run(jy + 0.22 + 0.5 * crack_wander(t, 227u, fw), t, reach, ((q >> 8u) & 255u) < 150u && !open, 227u, fw)); }
             }
             let crazing = max(track, select(0.0, 0.6, open)) * smoothstep(0.06, 0.70, stain + 0.4 * drift) * (1.0 - smoothstep(0.018, 0.055, fw));
             if (crazing > 0.0) {
@@ -1905,7 +1933,7 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
             // ripe cereal (0) or stubble with windrows of straw (7): stalks along the rows, tramlines every 12 m
             let st = surf_at(S_THATCH, 1.1, vec2f(uv.y, uv.x), false);
             let st2 = surf_at(S_THATCH, 4.7, vec2f(uv.y + 0.6 * n2, uv.x), false);
-            var b = vec3f(0.27, 0.195, 0.085) * (0.85 + 0.25 * n);
+            var b = vec3f(0.225, 0.176, 0.100) * (0.82 + 0.36 * n + 0.16 * n2);
             var cover = 0.92;
             if (layer == 7u) {
                 b = vec3f(0.25, 0.205, 0.12) * (0.85 + 0.25 * n);
@@ -2164,10 +2192,38 @@ fn loose_stones(uv: vec2f, n: f32, share: f32, s: u32, fw: f32) -> vec3f {
     return vec3f(cover, c.y, cover * clamp(1.0 - c.x / r, 0.0, 1.0));
 }
 
+// A railway's ballast: broken stone a hand's breadth across, pile on pile, dark between. Rust and oil off the wheels
+// colour it beside the rails. `uv.y`: metres from the middle of the line.
+fn ballast(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
+    let n = fbm_aa(wq * 0.5, 4u, 331u, 0.5, fw);
+    let off = abs(abs(abs(uv.y) - 2.0) - 0.752);
+    let rust = exp(-off * off * 9.0) * step(abs(uv.y), 3.7);
+    let four = 1.0 - smoothstep(0.5, 1.2, abs(abs(uv.y) - 2.0));
+    let tint = mix(vec3f(1.0), vec3f(0.92, 0.70, 0.54), clamp(0.55 * rust + 0.22 * four + 0.15 * n, 0.0, 0.8));
+    var o = mt(base * tint * (0.86 + 0.22 * n), 0.0, 0.92);
+    let see = 1.0 - smoothstep(0.012, 0.045, fw);
+    if (see > 0.0) {
+        // two sizes: what lies on top, and what shows in the gaps
+        let a = road_cells(rot2(uv) * 15.0, 332u);
+        let c = road_cells(uv * 24.0 + 3.7, 333u);
+        let up = smoothstep(0.02, 0.10, a.z) * step(0.25, a.y);
+        let low = smoothstep(0.02, 0.12, c.z);
+        let tone = mix(0.45 + 0.75 * c.y, 0.62 + 0.85 * fract(a.y * 37.0), up);
+        let gap = mix(low * 0.75 + 0.25, 1.0, up);
+        let warm = mix(vec3f(1.0), vec3f(1.10, 1.0, 0.87), fract(mix(c.y, a.y, up) * 91.0));
+        o.alb = mix(o.alb, base * tint * warm * tone * gap, see);
+        o.h = see * mix(low * 0.008, 0.012 + 0.018 * clamp(a.z * 1.6, 0.0, 1.0) + 0.006 * a.y, up);
+        o.ao = mix(1.0, mix(0.45 + 0.4 * low, 1.0, up), see);
+        o.rough = mix(0.92, 0.82, see * up);
+    }
+    return o;
+}
+
 // Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn, 8 bark mulch,
-// 16 a street of beaten earth in a town.
+// 16 a street of beaten earth in a town, 32 a railway's ballast.
 // `run`: 1 along a street of beaten earth, 0 where another joins it.
 fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt {
+    if ((layer & 32u) != 0u) { return ballast(uv, base, fw, wq); }
     if ((layer & 6u) == 6u) {
         // (a bank below a town pavement is kept grass, thin and trodden to the earth in places)
         var o = lawn_mat(uv, vec3f(0.072, 0.100, 0.044), fw, wq);
@@ -2492,10 +2548,12 @@ fn lawn_mat(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
 // The hollows of a road with lanes: wheels press them into the asphalt, so they lie along it, long and narrow, in the
 // tracks, and the crown in the middle stays clear. (Round dips alone gave puddles joined like cells.) The last noise
 // leaves the water's edge wide in one place and thin in the next. `wear`: road_wear.
-fn road_low(dip: f32, uv: vec2f, wear: vec3f, half: f32, wq: vec2f) -> f32 {
+fn road_low(dip: f32, uv: vec2f, wear: vec3f, half: f32, wq: vec2f, fw: f32) -> f32 {
     if (half < 0.8) { return dip * 0.8; }
     let long = vn(vec2f(uv.x * 0.13, uv.y * 0.75), 267u) * 0.5 + 0.5;
-    let ragged = vn(vec2f(uv.x * 1.1, uv.y * 2.9), 268u) * 0.045 + vn(wq * 8.3, 269u) * 0.02;
+    var ragged = 0.0;
+    if (fw < 0.18) { ragged = vn(vec2f(uv.x * 1.1, uv.y * 2.9), 268u) * 0.045 * (1.0 - smoothstep(0.09, 0.18, fw)); }
+    if (fw < 0.06) { ragged += vn(wq * 8.3, 269u) * 0.02 * (1.0 - smoothstep(0.03, 0.06, fw)); }
     let crown = 1.0 - smoothstep(0.0, 0.45, abs(uv.y) / half);
     return dip * 0.45 + long * 0.24 + wear.x * 0.16 + ragged - crown * 0.05;
 }
@@ -2505,19 +2563,24 @@ fn road_low(dip: f32, uv: vec2f, wear: vec3f, half: f32, wq: vec2f) -> f32 {
 // and the wheel ruts of a road, the joints between setts and slabs, the ruts of a dirt track. `h`: the material's
 // relief (Mt.h), `layer` its packed dimensions.
 // `wq`: the place in the world, so that a puddle runs on from one piece of a junction to the next.
-fn town_lowness(mid: u32, uv: vec2f, h: f32, layer: u32, across: f32, wq: vec2f) -> f32 {
-    let dip = (vn(wq * 0.31, 261u) * 0.60 + vn(wq * 0.93, 262u) * 0.30 + vn(wq * 3.7, 265u) * 0.10) * 0.5 + 0.5;
+fn town_lowness(mid: u32, uv: vec2f, h: f32, layer: u32, px: vec2f, wq: vec2f) -> f32 {
+    let across = px.y;
+    let fw = max(px.x, px.y);
+    // (the finest unevenness only where a pixel can show it)
+    var fine = 0.0;
+    if (fw < 0.14) { fine = vn(wq * 3.7, 265u) * 0.10 * (1.0 - smoothstep(0.07, 0.14, fw)); }
+    let dip = (vn(wq * 0.31, 261u) * 0.60 + vn(wq * 0.93, 262u) * 0.30 + fine) * 0.5 + 0.5;
     switch mid {
         case 43u: {
             let half = f32(layer >> 4u) * 0.125;
             let wear = road_wear(uv.y, half, f32(layer & 15u), across, lane_width(half, f32(layer & 15u)));
-            return road_low(dip, uv, wear, half, wq) + wear.y * 0.3 - h * 20.0;
+            return road_low(dip, uv, wear, half, wq, fw) + wear.y * 0.3 - h * 20.0;
         }
         case 66u: {
             let lanes = f32(layer & 15u);
             let lw = 2.7 + 0.15 * f32((layer >> 4u) & 7u);
             let wear = road_wear(uv.y, lanes * lw * 0.5, lanes, across, lw);
-            return road_low(dip, uv, wear, lanes * lw * 0.5, wq) - h * 20.0;
+            return road_low(dip, uv, wear, lanes * lw * 0.5, wq, fw) - h * 20.0;
         }
         case 44u: { return dip * 0.72 + (1.0 - clamp(h / 0.02, 0.0, 1.0)) * 0.3; }
         case 46u: { return dip * 0.8 + (1.0 - clamp(h / 0.004, 0.0, 1.0)) * 0.22; }
@@ -4258,9 +4321,16 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             o.coat = vec2f(0.6, 0.06);
             film = clamp(0.06 + grime * 0.5 + n1 * 0.08, 0.0, 0.7);
         }
-        case 5u, 18u: { // gloss black, varnished wood
+        case 5u: { // gloss black
             m.rough = 0.12;
             m.f0 = 0.05;
+        }
+        case 18u: { // varnished wood inside a carriage
+            m = room_wood(uv, base, vec2f(fw), false, false, false);
+            m.rough *= 0.72;
+            m.f0 = 0.045;
+            m.ao = CABIN_LIGHT;
+            film = 0.0;
         }
         case 6u, 15u: { m.rough = 0.92; m.f0 = 0.02; m.ao = select(1.0, CABIN_LIGHT, layer == 15u); }
         case 8u: { // woven cloth
@@ -4604,6 +4674,64 @@ fn cloth_height(kind: u32, q: vec2f) -> f32 {
     }
 }
 
+// What this person wears instead of the model's own colours, so one body serves many people. Linear colours a street
+// is full of: mostly dark and dull ones, few bright.
+const DYES_TOP: array<vec3f, 16> = array<vec3f, 16>(
+    vec3f(0.020, 0.021, 0.024), vec3f(0.055, 0.058, 0.064), vec3f(0.20, 0.205, 0.21), vec3f(0.62, 0.61, 0.58),
+    vec3f(0.022, 0.034, 0.080), vec3f(0.075, 0.125, 0.22), vec3f(0.30, 0.40, 0.52), vec3f(0.42, 0.35, 0.25),
+    vec3f(0.17, 0.024, 0.030), vec3f(0.060, 0.080, 0.042), vec3f(0.028, 0.070, 0.050), vec3f(0.16, 0.085, 0.040),
+    vec3f(0.40, 0.23, 0.035), vec3f(0.36, 0.20, 0.20), vec3f(0.10, 0.050, 0.095), vec3f(0.035, 0.125, 0.14));
+const DYES_LEGS: array<vec3f, 8> = array<vec3f, 8>(
+    vec3f(0.018, 0.018, 0.020), vec3f(0.050, 0.052, 0.058), vec3f(0.022, 0.030, 0.060), vec3f(0.30, 0.23, 0.145),
+    vec3f(0.085, 0.056, 0.036), vec3f(0.070, 0.074, 0.046), vec3f(0.15, 0.155, 0.16), vec3f(0.19, 0.15, 0.105));
+const DYES_DENIM: array<vec3f, 5> = array<vec3f, 5>(
+    vec3f(0.030, 0.045, 0.085), vec3f(0.060, 0.095, 0.17), vec3f(0.12, 0.17, 0.27), vec3f(0.020, 0.021, 0.025), vec3f(0.095, 0.10, 0.11));
+// before bought dyes: undyed wool, walnut, weld, madder, woad
+const DYES_OLD: array<vec3f, 8> = array<vec3f, 8>(
+    vec3f(0.33, 0.28, 0.20), vec3f(0.17, 0.13, 0.090), vec3f(0.080, 0.052, 0.032), vec3f(0.13, 0.12, 0.060),
+    vec3f(0.17, 0.060, 0.038), vec3f(0.065, 0.090, 0.13), vec3f(0.20, 0.145, 0.065), vec3f(0.11, 0.105, 0.095));
+
+const DYES_HAIR: array<f32, 4> = array<f32, 4>(0.40, 0.68, 1.0, 1.25);
+
+// `dye`: bits 0 and 1 what may change (1 hair alone, 2 clothes too, 3 clothes of the days before bought dyes),
+// the rest a number of the person's own.
+fn redye(o: PbrOut, dye: u32) -> PbrOut {
+    var p = o;
+    let what = dye & 3u;
+    let own = i32(dye >> 2u);
+    let model = p.shade & 15u;
+    if (model == SHADE_HAIR || (model == SHADE_SKIN && p.cut < 0.0)) {
+        // lighter or darker hair of the same kind (on the scalp the skin between it keeps its colour)
+        let light = DYES_HAIR[hash2(own, 7, 961u) & 3u];
+        p.albedo *= mix(1.0, light, select(1.0, clamp(1.0 - 2.0 * p.ext.x, 0.0, 1.0), model == SHADE_SKIN));
+        return p;
+    }
+    if (what < 2u || model != 0u || p.ext.y <= 0.0) { return p; }
+    let bits = u32(p.ext.x + 0.5);
+    let kind = bits & 15u;
+    if (kind == STUFF_LEATHER || kind == STUFF_SUEDE) { return p; }
+    // (what was of one colour stays of one colour: a suit, a shirt and its collar)
+    let c = vec3i(p.tint * 2047.0);
+    let h = hash2(own, c.x + c.y * 53 + c.z * 2809, 962u + kind) >> 3u;
+    var to = DYES_TOP[h & 15u];
+    if (what == 3u) {
+        to = DYES_OLD[h & 7u];
+    } else if (kind == STUFF_DENIM) {
+        to = DYES_DENIM[h % 5u];
+    } else if (kind == STUFF_TWILL || kind == STUFF_CORD) {
+        to = DYES_LEGS[h & 7u];
+    }
+    let k = to / max(p.tint, vec3f(0.004));
+    p.albedo *= k;
+    p.sheen *= k;
+    p.tint = to;
+    // (nor is the same word on every chest: another print, or none)
+    if (((bits >> 4u) & 63u) == 11u) {
+        p.ext.x = f32(kind + select(16u * 11u + 1024u * ((h >> 8u) & 63u), 0u, ((h >> 14u) & 3u) == 0u));
+    }
+    return p;
+}
+
 const PAT_QUILTED: u32 = 19u;
 // Beyond this pixel's width on the cloth (m) its wear and crumples are left out.
 const WORN_FAR: f32 = 0.012;
@@ -4927,6 +5055,12 @@ fn shade(i: VOut) -> vec4f {
             // that faces one would look like a white sticker. Head and fog lamps glare most, the red ones a little)
             let glare = select(1.2, 7.0, layer == 2u || layer == 3u || layer == 9u);
             m.emit = base * lit * 6.0 * (1.0 + after_dark() * glare);
+            if (layer == 2u || layer == 3u || layer == 9u) {
+                // (the lens gathers its light in the middle and lets little out at its rim: evenly bright, a lit lamp was a
+                // flat white disc with a sharp edge)
+                let facing = clamp(-dot(n, normalize(i.rel)), 0.0, 1.0);
+                m.emit *= 0.04 + 1.1 * pow(facing, 5.0);
+            }
             if (layer >= 4u && layer <= 8u) {
                 // (tail lamps, indicators, reversing lamps: the lens over a faceted bowl, brightest before each bulb)
                 let k = lamp_inside(uv, fw);
@@ -4946,10 +5080,13 @@ fn shade(i: VOut) -> vec4f {
             if (layer == 62u) {
                 // (kit.rs LAMPSHADE: cloth with the bulb behind it, fading towards its outline)
                 let look = abs(dot(n, normalize(i.rel)));
-                shine = 0.22 + 0.62 * look * look;
+                // (`ao`: how near the bulb. What comes through cloth is warmer than the bulb, most where it comes a long way)
+                shine = 0.30 + 0.85 * look * look * i.ao;
+                m.alb = base * 0.35;
+                m.emit = base * mix(vec3f(1.16, 0.74, 0.40), vec3f(1.22, 0.96, 0.62), look * look * i.ao) * on * shine;
                 m.rough = 0.9;
             }
-            m.emit = base * on * shine;
+            if (layer != 62u) { m.emit = base * on * shine; }
         }
         default: {}
     }
@@ -4973,7 +5110,10 @@ fn shade(i: VOut) -> vec4f {
     let dist = length(i.rel);
     if (G.wet.y > 0.01 && dist < 300.0 && (mid == M_ASPHALT || mid == M_COBBLE || mid == M_DIRT || mid == M_PAVING || mid == M_CURB || mid == M_HIGHWAY)) {
         let flat = smoothstep(0.990, 0.999, dot(n, local_up(i.rel)));
-        pw = puddle_cover(town_lowness(mid, uv, m.h + g_grain, layer, px.y, wq), flat) * (1.0 - smoothstep(150.0, 300.0, dist));
+        // (a slope holds none: six noises are saved)
+        if (flat > 0.0) {
+            pw = puddle_cover(town_lowness(mid, uv, m.h + g_grain, layer, px, wq), flat) * (1.0 - smoothstep(150.0, 300.0, dist));
+        }
     }
     var s = surface_default();
     var add = vec3f(0.0);
@@ -4997,7 +5137,8 @@ fn shade(i: VOut) -> vec4f {
         }
     } else if (mid == 63u) {
         // textured PBR (glTF models, BeamNG vehicles): see pbr.wgsl
-        let p = pbr_surface(i.flags, uv, dux, duy, dpx, dpy, n, i.color, e.color.rgb);
+        var p = pbr_surface(i.flags, uv, dux, duy, dpx, dpy, n, i.color, e.color.rgb);
+        if (e.params.z > 0.0 && p.valid) { p = redye(p, u32(e.params.z)); }
         s.n = n;
         s.albedo = i.color;
         s.rough = 0.6;
@@ -5416,7 +5557,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     a *= mix(vec3f(1.0), vec3f(0.34, 0.17, 0.15), shut);
     // (the edges a millimetre wide that look up from the lower lid, under brow and lashes, and from the lower lip, under
     // the upper one)
-    let ledge = smoothstep(0.30, 0.70, ng.y) * near * max(smoothstep(0.5, 0.9, y.z), lips * (1.0 - smoothstep(0.70, 0.95, (*s).ao)));
+    let ledge = smoothstep(0.30, 0.70, ng.y) * near * max(smoothstep(0.5, 0.9, y.z), smoothstep(0.10, 0.50, lips) * (1.0 - smoothstep(0.70, 0.95, (*s).ao)));
     a *= mix(vec3f(1.0), vec3f(0.38, 0.27, 0.25), ledge);
     cavity *= (1.0 - 0.85 * shut) * (1.0 - 0.7 * ledge);
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));

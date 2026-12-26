@@ -268,6 +268,14 @@ fn build(s: &FurnSpec) -> F {
 impl F {
     // -------------------------------------------------------------- shared parts
 
+    /// A shade made since vertex `from` is brightest at the height of its bulb, and dimmer `reach` above and below.
+    pub fn glow(&mut self, from: usize, bulb: f32, reach: f32) {
+        for v in &mut self.k.m.vertices[from..] {
+            let near = 1.0 - 0.85 * ((v.pos[1] - bulb) / reach).powi(2).min(1.0);
+            v.flags = v.flags & !0xff00 | ((near * 255.0) as u32) << 8;
+        }
+    }
+
     /// Four legs at the corners of a w x d rectangle: turned in the joiner's centuries, square before, tapered since.
     pub fn legs(&mut self, w: f32, d: f32, h: f32, t: f32, m: &Mat) {
         for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
@@ -285,7 +293,7 @@ impl F {
                 self.k.leg(v3(x, h, z), v3(x + sx * o, 0.0, z + sz * o), t, t * 0.66, m);
             }
             if h > 0.3 {
-                floor_shade(&mut self.k, v3(x, 0.0, z), t + 0.05, t + 0.05, 0.75);
+                floor_shade(&mut self.k, v3(x, 0.0, z), t * 0.5 + 0.12, t * 0.5 + 0.12, 1.8);
             }
         }
     }
@@ -522,7 +530,9 @@ impl F {
             self.lit.push((at + Vec3::Y * 0.3, 1.0));
             self.k.turned(at, &[(0.015, 0.235), (0.015, 0.265), (0.027, 0.3), (0.0, 0.335)], 9, [1.0; 2], &plain([0.95, 0.92, 0.84], 0.4));
             let lining = lampshade([0.93, 0.87, 0.76]);
-            self.k.turned(at, &[(0.128, 0.222), (0.13, 0.218), (0.132, 0.222), (0.096, 0.4), (0.094, 0.404), (0.092, 0.4), (0.128, 0.222)], 20, [1.0; 2], &lining);
+            let from = self.k.m.vertices.len();
+            self.k.turned(at, &[(0.128, 0.222), (0.13, 0.218), (0.132, 0.222), (0.118, 0.29), (0.107, 0.345), (0.096, 0.4), (0.094, 0.404), (0.092, 0.4), (0.128, 0.222)], 20, [1.0; 2], &lining);
+            self.glow(from, at.y + 0.3, 0.115);
         }
     }
 

@@ -141,6 +141,10 @@ struct Lock {
     short: f32,
     /// strands start within this share of the length
     late: f32,
+    /// how far the strands spread over the ribbon: over about 0.64 the outermost lie on its rim, one over another
+    spread: f32,
+    /// how much lighter or darker one bundle is than the next
+    streak: f32,
 }
 
 fn lock(s: &mut Sheet, x0: usize, wide: usize, y0: usize, tall: usize, seed: u64, l: &Lock) {
@@ -151,7 +155,7 @@ fn lock(s: &mut Sheet, x0: usize, wide: usize, y0: usize, tall: usize, seed: u64
     for i in 0..l.n {
         let depth = i as f32 / l.n.max(2) as f32;
         // (evenly over the width, thinning towards the ribbon's edges so that no straight edge shows)
-        let u = 0.5 + (r.f() + r.f() * 0.55 - 0.775) * 1.16;
+        let u = 0.5 + (r.f() + r.f() * 0.55 - 0.775) * l.spread;
         let near = b.iter().min_by(|p, q| (p.0 - u).abs().total_cmp(&(q.0 - u).abs())).copied().unwrap_or((0.5, 0.0, 0.0, 0.5));
         let edge = 1.0 - (2.0 * (u - 0.5).abs()).powi(4);
         let keep = l.gather * (0.6 + 0.8 * r.f());
@@ -167,10 +171,10 @@ fn lock(s: &mut Sheet, x0: usize, wide: usize, y0: usize, tall: usize, seed: u64
         };
         // (and later towards the ribbon's edges: the roots of a lock end in a point, or one that starts by itself at a
         // temple shows a cut end with two hard corners. Cropped hair has a root for every hair already)
-        let point = if l.late < 0.5 { 0.032 * (2.0 * (u - 0.5).abs()).min(1.0).powf(1.5) } else { 0.0 };
+        let point = if l.late < 0.5 { (0.032f32).max(l.late * 0.6) * (2.0 * (u - 0.5).abs()).min(1.0).powf(1.5) } else { 0.0 };
         let from = (l.late * r.f().powf(1.5) + point) * h;
         let to = h * (1.0 - l.short * r.f().powf(1.6) - 0.25 * (1.0 - edge) * r.f()).max(0.2);
-        let tone = 0.5 * (0.62 + 0.42 * depth + r.normal(0.13) + (near.3 - 0.5) * 0.24);
+        let tone = 0.5 * (0.62 + 0.42 * depth + r.normal(0.13) + (near.3 - 0.5) * l.streak);
         s.strand(
             x0,
             x0 + wide,
@@ -268,23 +272,23 @@ pub fn atlas() -> image::RgbaImage {
     let q = H / 4;
     // (the hairs of a ribbon do not all start at once: a straight row of roots would show as the ribbon's cut end)
     for k in 0..4 {
-        lock(&mut s, k * COL, COL, 0, H, 11 + k as u64, &Lock { n: 240, half: [0.8, 1.5], bundles: 9, gather: 0.24, waves: 0.0, swing: 0.0, short: 0.52, late: 0.07 });
+        lock(&mut s, k * COL, COL, 0, H, 11 + k as u64, &Lock { n: 240, half: [0.8, 1.5], bundles: 9, gather: 0.24, waves: 0.0, swing: 0.0, short: 0.52, late: 0.11, spread: 0.70, streak: 0.55 });
     }
     for k in 0..3 {
-        lock(&mut s, (4 + k) * COL, COL, 0, H, 31 + k as u64, &Lock { n: 105, half: [0.7, 1.3], bundles: 8, gather: 0.35, waves: 0.0, swing: 0.0, short: 0.5, late: 0.09 });
+        lock(&mut s, (4 + k) * COL, COL, 0, H, 31 + k as u64, &Lock { n: 105, half: [0.7, 1.3], bundles: 8, gather: 0.35, waves: 0.0, swing: 0.0, short: 0.5, late: 0.13, spread: 0.70, streak: 0.50 });
     }
     for k in 0..2 {
-        lock(&mut s, 7 * COL, COL, k * H / 2, H / 2, 41 + k as u64, &Lock { n: 11, half: [0.8, 1.2], bundles: 5, gather: 0.3, waves: 0.6, swing: 4.0, short: 0.7, late: 0.1 });
+        lock(&mut s, 7 * COL, COL, k * H / 2, H / 2, 41 + k as u64, &Lock { n: 11, half: [0.8, 1.2], bundles: 5, gather: 0.3, waves: 0.6, swing: 4.0, short: 0.7, late: 0.1, spread: 1.16, streak: 0.24 });
     }
     for k in 0..2 {
-        lock(&mut s, (9 + k) * COL, COL, 0, H, 51 + k as u64, &Lock { n: 170, half: [0.8, 1.5], bundles: 6, gather: 0.42, waves: 3.5, swing: 9.0, short: 0.4, late: 0.06 });
+        lock(&mut s, (9 + k) * COL, COL, 0, H, 51 + k as u64, &Lock { n: 170, half: [0.8, 1.5], bundles: 6, gather: 0.42, waves: 3.5, swing: 9.0, short: 0.4, late: 0.14, spread: 0.72, streak: 0.50 });
     }
-    lock(&mut s, 11 * COL, COL, 0, H, 61, &Lock { n: 14, half: [0.8, 1.2], bundles: 5, gather: 0.3, waves: 4.0, swing: 11.0, short: 0.6, late: 0.1 });
+    lock(&mut s, 11 * COL, COL, 0, H, 61, &Lock { n: 14, half: [0.8, 1.2], bundles: 5, gather: 0.3, waves: 4.0, swing: 11.0, short: 0.6, late: 0.1, spread: 1.16, streak: 0.24 });
     // cropped hair: each hair with its own root, so that a small card is a patch of them
     for k in 0..4 {
         // (the last two for the hairline, whose hairs are the finest: thick ones there are a row of spikes)
         let half = [[0.8, 1.3], [0.8, 1.3], [0.25, 0.48], [0.20, 0.42]][k];
-        lock(&mut s, 12 * COL, COL, k * q, q, 71 + k as u64, &Lock { n: [30, 25, 70, 45][k], half, bundles: 9, gather: if k < 2 { 0.10 } else { 0.03 }, waves: 0.0, swing: 0.0, short: 0.85, late: 0.75 });
+        lock(&mut s, 12 * COL, COL, k * q, q, 71 + k as u64, &Lock { n: [30, 25, 70, 45][k], half, bundles: 9, gather: if k < 2 { 0.10 } else { 0.03 }, waves: 0.0, swing: 0.0, short: 0.85, late: 0.75, spread: 1.16, streak: 0.24 });
     }
     for y in 0..2 * q {
         // (an even shade, no strands: the scalp's triangles spread a few texels over centimetres, and any strand here
@@ -302,9 +306,9 @@ pub fn atlas() -> image::RgbaImage {
         scatter(&mut s, 8 * COL, (2 + k) * q, q, 85 + k as u64, 30, 0.10, [0.55, 0.95], |_| 1.0);
     }
     nap_of(&mut s, 13 * COL, 0, q, 81, 900);
-    lock(&mut s, 13 * COL, COL, q, q, 82, &Lock { n: 24, half: [1.1, 1.9], bundles: 8, gather: 0.12, waves: 1.1, swing: 3.5, short: 0.6, late: 0.6 });
-    lock(&mut s, 13 * COL, COL, 2 * q, q, 83, &Lock { n: 7, half: [2.6, 3.6], bundles: 3, gather: 0.75, waves: 0.0, swing: 0.0, short: 0.3, late: 0.0 });
-    lock(&mut s, 13 * COL, COL, 3 * q, q, 84, &Lock { n: 9, half: [0.75, 1.35], bundles: 6, gather: 0.15, waves: 0.0, swing: 0.0, short: 0.45, late: 0.4 });
+    lock(&mut s, 13 * COL, COL, q, q, 82, &Lock { n: 24, half: [1.1, 1.9], bundles: 8, gather: 0.12, waves: 1.1, swing: 3.5, short: 0.6, late: 0.6, spread: 1.16, streak: 0.24 });
+    lock(&mut s, 13 * COL, COL, 2 * q, q, 83, &Lock { n: 7, half: [2.6, 3.6], bundles: 3, gather: 0.75, waves: 0.0, swing: 0.0, short: 0.3, late: 0.0, spread: 1.16, streak: 0.24 });
+    lock(&mut s, 13 * COL, COL, 3 * q, q, 84, &Lock { n: 9, half: [0.75, 1.35], bundles: 6, gather: 0.15, waves: 0.0, swing: 0.0, short: 0.45, late: 0.4, spread: 1.16, streak: 0.24 });
     for k in 0..4 {
         coils(&mut s, 14 * COL, k * q, q, 91 + k as u64, [290, 260, 160, 75][k]);
     }

@@ -2061,7 +2061,7 @@ impl ApplicationHandler for App {
                 if st.engine.ui.captures_input() || st.engine.console.open {
                     return;
                 }
-                if d.is_finite() && st.engine.settings.view == "third" && st.engine.player.mode == Mode::Walk && st.engine.vehicles.driving.is_none() {
+                if d.is_finite() && st.engine.settings.view == "third" && st.engine.player.mode == Mode::Walk && !st.engine.in_a_vehicle() {
                     // third person: the wheel zooms the camera in and out
                     st.engine.settings.cam_distance = (st.engine.settings.cam_distance * 0.9f32.powf(d.clamp(-10.0, 10.0))).clamp(0.8, 12.0);
                 } else if d.is_finite() {

@@ -65,6 +65,30 @@ fn procedural_cars_build() {
 }
 
 #[test]
+fn the_dark_under_a_car_lies_on_the_road() {
+    let cfg = PhysicsCfg::default();
+    for k in KINDS {
+        let d = def(k).unwrap();
+        let mut s = parked(&d, &cfg);
+        let fit = models::Fit::new(&d);
+        let (hx, hz) = (spec(k).unwrap().width * 0.5, spec(k).unwrap().length * 0.5);
+        for what in ["standing", "speeding up", "braking"] {
+            s.controls.throttle = if what == "speeding up" { 1.0 } else { 0.0 };
+            s.controls.brake = if what == "braking" { 1.0 } else { 0.0 };
+            for _ in 0..if what == "braking" { 25 } else { 150 } {
+                s.advance(1.0 / 60.0, &cfg);
+            }
+            let q = fit.pose(&s);
+            let corners = |m: glam::DMat3, p: DVec3| [(-hx, -hz), (hx, -hz), (hx, hz), (-hx, hz)].map(|(x, z)| (p + m * DVec3::new(x, 0.0, z)).y);
+            let (m, p) = models::standing(&s, &q);
+            println!("{k} {what}: by the body {:.3?}, by the tyres {:.3?}", corners(q.m, q.p), corners(m, p));
+            assert!(m.y_axis.y > 0.99 && (m.determinant() - 1.0).abs() < 1e-2, "{k} {what}: {m:?}");
+            assert!(corners(m, p).iter().all(|y| (0.005..0.05).contains(&(y + models::SHADE_LIFT as f64))), "{k} {what}: the dark is off the road");
+        }
+    }
+}
+
+#[test]
 fn they_stand_drive_steer_and_brake() {
     let cfg = PhysicsCfg::default();
     for k in KINDS {

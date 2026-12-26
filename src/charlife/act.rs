@@ -189,14 +189,15 @@ pub fn mood(seed: u64, s: &Style, t: f64, out: &mut Face) {
     let q = |salt: u32| chance(seed, salt, -1);
     // (the photographed faces are stern ones: without a lift of brows and lids everybody glares)
     // (and one can tell them apart from across a street)
-    // (at rest most mouths are level: a smile is what some have)
-    out[SMILE] += 0.06 + 0.46 * cheer.max(0.0) * cheer.max(0.0).sqrt();
+    // (at rest most mouths are level: a smile is what some have, and a slight one: a wide one held for minutes draws the
+    // corners out into two dark lines)
+    out[SMILE] += 0.05 + 0.32 * cheer.max(0.0) * cheer.max(0.0).sqrt();
     out[CHEEK] += 0.40 * (cheer - 0.30).max(0.0);
     // (inner brows alone, raised over a level mouth, are a sad face: hardly any of it at rest)
     out[BROW_INNER] += 0.03 + 0.14 * q(23) * q(24);
     out[WIDE] += 0.13 + 0.09 * q(25);
     // (some keep their lips a little apart)
-    out[FIRST_VOWEL] += 0.17 * (q(26) - 0.55).max(0.0) / 0.45;
+    out[FIRST_VOWEL] += 0.11 * (q(26) - 0.55).max(0.0) / 0.45;
     out[SMILE_LEFT] += 0.04 * q(11) * q(12);
     out[FROWN] += 0.22 * (-cheer).max(0.0);
     out[BROW_DOWN] += 0.22 * (-cheer).max(0.0) * q(13);

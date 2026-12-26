@@ -190,13 +190,6 @@ impl Canvas {
             });
         }
     }
-    /// Worn paler (or, below zero, darker) round a place.
-    fn worn(&mut self, at: [f32; 2], r: [f32; 2], k: f32, seed: u32) {
-        self.over([at[0] - r[0] * 2.0, at[1] - r[1] * 2.0], [at[0] + r[0] * 2.0, at[1] + r[1] * 2.0], |x, y, g, _| {
-            let d = ((x - at[0]) / r[0]).powi(2) + ((y - at[1]) / r[1]).powi(2);
-            *g += k * (-d).exp() * (0.8 + 0.35 * noise(x * 5.0, y * 1.5, seed));
-        });
-    }
     /// Creases that cloth keeps where a joint bends it: `n` of them fanned round `at`, each `len` long, `turn` the angle
     /// they run at. Finer than the folds of the mesh.
     fn creases(&mut self, at: [f32; 2], n: usize, step: f32, len: f32, turn: f32, amp: f32, seed: u32) {
@@ -253,6 +246,60 @@ impl Canvas {
                 self.high[i] += rumple * ridge.max(0.0).powi(2) * (0.5 + 0.5 * noise(fx * 0.7, fy * 0.7, 88));
             }
         }
+    }
+    /// Denim loses its blue where it is rubbed: on what stands up, thread by thread, most of all where the wearer sits,
+    /// kneels and reaches (`places`: middle, reach, how much), and along the `seams`, whose thread has shrunk and draws
+    /// them into a rope of pale humps and dark hollows.
+    fn rubbed(&mut self, places: &[([f32; 2], [f32; 2], f32)], seams: &[&[[f32; 2]]]) {
+        let mut wear = vec![0.0f32; self.w * self.h];
+        std::mem::swap(&mut wear, &mut self.high);
+        // (`high` is lent to the wear while it is laid on)
+        for (k, &(at, r, much)) in places.iter().enumerate() {
+            self.over([at[0] - r[0] * 2.2, at[1] - r[1] * 2.2], [at[0] + r[0] * 2.2, at[1] + r[1] * 2.2], |x, y, _, w| {
+                let (wx, wy) = (noise(x * 1.7, y * 1.1, 91 + k as u32) * 0.35, noise(x * 1.1, y * 1.3, 101 + k as u32) * 0.35);
+                let d = ((x - at[0]) / r[0] + wx).powi(2) + ((y - at[1]) / r[1] + wy).powi(2);
+                *w = 1.0 - (1.0 - *w) * (1.0 - much * (-d).exp());
+            });
+        }
+        for p in seams {
+            self.line(p, 0.24, |c, t, g, _| {
+                // (slanting humps, no two alike)
+                let hump = noise(t * 5.5 + c * 9.0, 2.0, 73) * 0.7 + noise(t * 13.0 + c * 14.0, 5.0, 74) * 0.4;
+                let k = (-((c - 0.035) / 0.075).powi(2)).exp();
+                *g *= 1.0 + k * (0.06 + 0.42 * hump);
+            });
+        }
+        std::mem::swap(&mut wear, &mut self.high);
+        // what stands up out of its surroundings, a centimetre and a half about
+        let mean = self.blurred((0.16 * self.per()) as usize);
+        let k = 1.0 / self.per();
+        for y in 0..self.h {
+            for x in 0..self.w {
+                let i = y * self.w + x;
+                let (fx, fy) = (x as f32 * k, y as f32 * k);
+                let up = ((self.high[i] - mean[i]) * 0.9).clamp(-0.8, 0.8);
+                // (warp threads thick and thin, a hand long)
+                let warp = noise(fx * 46.0, fy * 1.6, 97) * 0.6 + noise(fx * 21.0, fy * 0.8, 98) * 0.4;
+                let w = wear[i];
+                self.grey[i] += w * (0.27 + 0.13 * warp) + (0.07 + 0.12 * w) * up + 0.028 * warp;
+            }
+        }
+    }
+    /// The relief, evened out over `r` texels either way.
+    fn blurred(&self, r: usize) -> Vec<f32> {
+        let run = |src: &[f32], n: usize, step: usize, at: usize, out: &mut [f32]| {
+            let v = |i: isize| src[at + i.clamp(0, n as isize - 1) as usize * step];
+            let r = r as isize;
+            let mut sum: f32 = (-r..=r).map(v).sum();
+            for i in 0..n as isize {
+                out[at + i as usize * step] = sum / (2 * r + 1) as f32;
+                sum += v(i + r + 1) - v(i - r);
+            }
+        };
+        let (mut a, mut b) = (vec![0.0; self.high.len()], vec![0.0; self.high.len()]);
+        (0..self.h).for_each(|y| run(&self.high, self.w, 1, y * self.w, &mut a));
+        (0..self.w).for_each(|x| run(&a, self.h, self.w, x, &mut b));
+        b
     }
     fn grey_picture(&self) -> image::RgbaImage {
         image::RgbaImage::from_fn(self.w as u32, self.h as u32, |x, y| {
@@ -343,21 +390,8 @@ fn paint(kind: &str) -> Canvas {
                 *g *= 1.0 - 0.35 * (-(d / 0.012).powi(2)).exp();
                 *h += 0.8 * sm(-0.012, 0.012, -d) * (1.0 - sm(0.05, 0.09, -d));
             });
-            // where the wearer wears them pale
-            c.worn(l(1.55, -1.5), [0.95, 1.7], 0.42, 91);
-            c.worn(l(1.6, -3.6), [0.8, 0.85], 0.55, 92);
-            c.worn(l(-1.6, -0.5), [0.95, 0.8], 0.42, 93);
-            c.worn(l(-1.6, -5.0), [0.8, 1.6], 0.20, 94);
-            c.worn(l(0.0, -4.0), [0.06, 5.0], 0.22, 95);
-            c.over([0.0, s.top + 7.18], [6.6, s.top + 7.4], |x, _, g, _| *g += 0.22 * (0.5 + noise(x * 14.0, 1.0, 96)));
-            c.grey.iter_mut().for_each(|g| *g *= 0.62);
-            // whiskers across the lap, honeycombs behind the knee
-            for side in [1.0f32] {
-                for i in 0..7 {
-                    let y = 0.15 - i as f32 * 0.20;
-                    c.line(&[l(2.7, y - 0.25), l(1.7, y - 0.02 + 0.1 * side), l(0.7, y + 0.16)], 0.12, |d, t, g, _| *g += 0.16 * (-(d / 0.035).powi(2)).exp() * sm(0.0, 0.4, t) * (1.0 - sm(1.2, 2.0, t)));
-                }
-            }
+            // (paler all of it than its darkest dye; where it is worn paler still is up to `rubbed`)
+            c.grey.iter_mut().for_each(|g| *g *= 0.57);
         } else if kind != "joggers" {
             // slanted pockets, a buttoned one behind
             c.seam(&[l(0.78, 1.38), l(0.12, 0.05)]);
@@ -404,7 +438,20 @@ fn paint(kind: &str) -> Canvas {
             c.folds(l(1.5, -4.35), 3, 0.48, 2.0, -0.38, k * 1.1, 2.0, 20);
             c.folds(l(1.9, -1.0), 3, 0.42, 1.9, -0.45, k * 1.1, 2.0, 21);
         }
-        c.finish(if jean { 0.10 } else { 0.035 }, match kind { "jeans" => 0.9, "trousers" => 0.45, _ => 0.9 });
+        if jean {
+            // whiskers across the lap, the knee's own folds in front, honeycombs behind it
+            c.folds(l(1.55, -0.35), 6, 0.21, 2.0, -0.20, 0.22, 0.7, 22);
+            c.folds(l(1.6, -3.75), 6, 0.25, 1.9, 0.06, 0.28, 0.9, 23);
+            c.folds(l(-1.65, -3.7), 7, 0.24, 1.9, -0.05, 0.30, 0.8, 24);
+            c.folds(l(1.5, -5.6), 4, 0.40, 1.7, 0.30, 0.40, 1.4, 25);
+        }
+        c.finish(if jean { 0.07 } else { 0.035 }, match kind { "jeans" => 0.9, "trousers" => 0.45, _ => 0.9 });
+        if jean {
+            c.rubbed(
+                &[(l(1.55, -1.7), [0.75, 1.7], 1.0), (l(1.6, -3.7), [0.62, 0.62], 1.0), (l(-1.45, -0.3), [0.8, 0.7], 0.9), (l(-1.6, -4.6), [0.7, 1.7], 0.45), (l(1.6, -5.4), [0.55, 1.4], 0.45)],
+                &[&[l(0.0, 1.4), l(0.0, hem)], &[l(3.27, -0.3), l(3.27, hem)], &[l(-3.27, -0.3), l(-3.27, hem)], &[l(-2.5, 0.90), l(-0.02, 1.18)], &[l(0.12, 0.76), l(0.42, 0.66), l(0.86, 0.83), l(1.15, 1.20)], &[l(-3.3, hem + 0.10), l(3.3, hem + 0.10)], &[l(-3.3, 1.42), l(3.3, 1.42)]],
+            );
+        }
         return c;
     }
     // --- the upper body: sides, shoulders, sleeves

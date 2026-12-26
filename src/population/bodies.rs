@@ -5,7 +5,7 @@ use super::street::{self, move_clip, shows, yaw_to, Seat, Stance, Stand};
 use super::town;
 use super::{genesis, now_hours, player_xz, sim, PopState};
 use super::model::*;
-use crate::charstudio::{look_height, resident_look, Look};
+use crate::charstudio::{commutes_in, dye, look_height, resident_look, Look};
 use crate::engine::Engine;
 use crate::nav::agents::{Agent, Behaviour, State};
 use crate::nav::crowd::{self, Gait, Hold, Mover, Walker};
@@ -211,7 +211,7 @@ fn pose(e: &mut Engine, bodies: &mut BTreeMap<u32, Body>, people: &[Walker], t: 
         let p = e.player_local();
         Vec3::new(p.x as f32, p.y as f32 + 1.62, p.z as f32)
     };
-    let on_foot = e.vehicles.driving.is_none();
+    let on_foot = !e.in_a_vehicle();
     let mut looks: Vec<(u32, Vec3, f32)> = vec![];
     let mut seated: Vec<u32> = vec![];
     let mut phases: Vec<(u32, f32)> = vec![];
@@ -850,7 +850,8 @@ fn settle_walker(q: &mut Walker, r: &Resident, leaders: &std::collections::HashS
 }
 
 fn look_of(r: &Resident, places: &[Place], cold: bool) -> Look {
-    let job = r.workplace.is_some() && r.occupation != "student" && (r.activity == Activity::Work || r.activity == Activity::Eat && r.at == r.workplace);
+    let there = r.trip.is_none() || commutes_in(&r.occupation);
+    let job = there && r.workplace.is_some() && r.occupation != "student" && (r.activity == Activity::Work || r.activity == Activity::Eat && r.at == r.workplace);
     let look = resident_look(r.female, r.age, r.looks.skin, r.id, &r.occupation, &r.wealth, job, cold);
     places.get(r.home).and_then(|p| Some((p.year?, &p.region))).map_or(look, |(y, region)| look.in_year(y, region, cold))
 }
@@ -869,14 +870,37 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
         e.drop_model(&old);
     }
     w.tick(wanted.into_iter(), &mut e.anims);
+    // someone who has got to work, or left it, is dressed for something else now
+    let most = e.population.settings.max_full + e.population.settings.max_near;
+    for (_, id, i) in cands.iter().take(most) {
+        let l = look_of(&e.population.residents[*i], &e.population.places, cold);
+        if let Some(b) = e.population.bodies.get_mut(id).filter(|b| b.look.is_some_and(|o| o != l)) {
+            b.look = Some(l);
+            b.exact = false;
+        }
+    }
+    let twins = twins(&e.population);
     // a few changes of clothes a tick, a long way off (at once when a picture waits)
     let (most, near) = if e.population.at_once { (usize::MAX, 0.0) } else { (CHANGES_PER_TICK, 55.0f32 * 55.0) };
-    let mut changes = vec![];
+    let (mut changes, mut same) = (vec![], vec![]);
+    let mut tries = most;
     for (_, id, _) in cands.iter().filter(|c| c.0 >= near) {
-        let Some(b) = e.population.bodies.get(id).filter(|b| !b.exact && !b.lent) else { continue };
+        let Some(b) = e.population.bodies.get(id).filter(|b| !b.lent) else { continue };
+        let twin = twins.contains(id);
+        if b.exact {
+            if !twin || tries == 0 {
+                continue;
+            }
+            tries -= 1;
+        }
         if let Some(l) = b.look
-            && let Some((path, true)) = w.pick(&l, &worn_round(&e.population, &worn, &l, *id, e.population.crowd.get(b.w).map_or([0.0; 2], |q| q.pos)))
+            && let Some((path, true)) = w.pick(&l, &worn_round(&e.population, &worn, *id, e.population.crowd.get(b.w).map_or([0.0; 2], |q| q.pos)))
         {
+            // (a double who finds nothing better stays as they are)
+            if b.mesh == path || twin && b.exact && near_in(&e.population, path, *id) >= near_in(&e.population, &b.mesh, *id) {
+                same.push(*id);
+                continue;
+            }
             let path = path.to_string();
             *worn.entry(path.clone()).or_insert(0) += 1;
             changes.push((*id, path));
@@ -885,11 +909,18 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
             }
         }
     }
+    for id in same {
+        if let Some(b) = e.population.bodies.get_mut(&id) {
+            b.exact = true;
+        }
+    }
     for (id, path) in changes {
+        let dye = dye(id, w.own_clothes(&path), e.population.bodies.get(&id).and_then(|b| b.look).is_some_and(|l| l.era != 0));
         let Some(b) = e.population.bodies.get_mut(&id) else { continue };
         let mut c = e.scripts.ctx.borrow_mut();
         if find(&c.entities, &mut b.slot, b.entity) {
             c.entities[b.slot].mesh.clone_from(&path);
+            c.entities[b.slot].data["dye"] = json!(dye);
         }
         b.mesh = path;
         b.exact = true;
@@ -898,19 +929,44 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
     e.population.wardrobe = w;
 }
 
-/// Nobody walks beside their double, m.
+/// Nobody walks beside their double, m: and least of all this close to them.
 const DOUBLES_M: f32 = 45.0;
+const TWINS_M: f32 = 18.0;
 
-/// `worn` as it looks to somebody at `at` who may wear what they like: a model that someone round them wears counts as
-/// worn by several more, so that they come in another one.
-fn worn_round(st: &PopState, worn: &HashMap<String, u32>, look: &Look, me: u32, at: P2) -> HashMap<String, u32> {
+/// `worn` as it looks to somebody at `at`: a model that someone round them wears counts as worn by several more, so
+/// that they come in another one.
+fn worn_round(st: &PopState, worn: &HashMap<String, u32>, me: u32, at: P2) -> HashMap<String, u32> {
     let mut m = worn.clone();
-    if look.own_clothes() {
-        for (_, b) in st.bodies.iter().filter(|(id, b)| **id != me && b.look.is_some() && st.crowd.get(b.w).is_some_and(|q| d2(q.pos, at) < DOUBLES_M * DOUBLES_M)) {
-            *m.entry(b.mesh.clone()).or_insert(0) += 4;
-        }
+    for (id, b) in st.bodies.iter().filter(|(_, b)| b.look.is_some()) {
+        let Some(d) = st.crowd.get(b.w).map(|q| d2(q.pos, at)).filter(|d| *id != me && *d < DOUBLES_M * DOUBLES_M) else { continue };
+        *m.entry(b.mesh.clone()).or_insert(0) += if d < TWINS_M * TWINS_M { 12 } else { 4 };
     }
     m
+}
+
+/// How many people close to `me` wear the model `path`.
+fn near_in(st: &PopState, path: &str, me: u32) -> usize {
+    let Some(at) = st.bodies.get(&me).and_then(|b| st.crowd.get(b.w)).map(|q| q.pos) else { return 0 };
+    st.bodies.iter().filter(|(id, b)| **id != me && b.mesh == path && st.crowd.get(b.w).is_some_and(|q| d2(q.pos, at) < TWINS_M * TWINS_M)).count()
+}
+
+/// Those who have walked up to somebody in the same model.
+fn twins(st: &PopState) -> std::collections::HashSet<u32> {
+    let mut by: HashMap<&str, Vec<(u32, P2)>> = HashMap::new();
+    for (id, b) in st.bodies.iter().filter(|(_, b)| b.look.is_some()) {
+        if let Some(q) = st.crowd.get(b.w) {
+            by.entry(&b.mesh).or_default().push((*id, q.pos));
+        }
+    }
+    let mut out = std::collections::HashSet::new();
+    for l in by.values() {
+        for (k, a) in l.iter().enumerate() {
+            for b in l[k + 1..].iter().filter(|b| d2(a.1, b.1) < TWINS_M * TWINS_M) {
+                out.insert(a.0.max(b.0));
+            }
+        }
+    }
+    out
 }
 
 /// How many wear each model.
@@ -941,7 +997,7 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool, worn: &mut H
     let generated = st.settings.mesh == "generated";
     let look = look_of(r, &st.places, cold);
     let (mesh, exact) = if generated {
-        match st.wardrobe.pick(&look, &worn_round(st, worn, &look, id, sim::position(r, &st.places, now))) {
+        match st.wardrobe.pick(&look, &worn_round(st, worn, id, sim::position(r, &st.places, now))) {
             Some((p, _)) if st.wardrobe.filling() && worn.get(p).is_some_and(|n| *n >= ALIKE) => return false,
             Some((p, x)) => {
                 let p = p.to_string();
@@ -988,7 +1044,7 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool, worn: &mut H
         scale,
         color: if generated { [1.0; 3] } else { body_color(r) },
         tags: vec!["npc".into(), "resident".into(), "lod_transient".into(), format!("resident:{id}")],
-        data: json!({"resident": id, "occupation": r.occupation, "activity": r.activity.name()}),
+        data: json!({"resident": id, "occupation": r.occupation, "activity": r.activity.name(), "dye": if generated { dye(id, st.wardrobe.own_clothes(&mesh), look.era != 0) } else { 0 }}),
         animation: if glb { clip.clone() } else { String::new() },
         ..Default::default()
     };

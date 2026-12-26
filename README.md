@@ -209,6 +209,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | turn a town's roads into lanes, junctions, signals, crossings, parking and ramps | [docs/ROADS.md](docs/ROADS.md) |
 | build a port, an airport or an industrial zone, and base a flying, sailing or hauling game on it | [docs/SITES.md](docs/SITES.md) |
 | join towns and cities by highways, winding roads, gravel tracks or Roman roads, on a map or a whole planet | [docs/HIGHWAYS.md](docs/HIGHWAYS.md) |
+| join towns by a railway with stations and trains that keep a timetable | [docs/RAILWAYS.md](docs/RAILWAYS.md) |
 | fill the roads with traffic that obeys the rules | [docs/TRAFFIC.md](docs/TRAFFIC.md) |
 | make your own planet or change the terrain | [docs/PROCGEN.md](docs/PROCGEN.md) |
 | make a planet by plates, rain and rivers, and find places on it | [docs/PLANETS.md](docs/PLANETS.md) |
@@ -259,7 +260,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 423 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 429 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
 - **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,
@@ -587,6 +588,13 @@ of a whole planet, and `build_world_area` builds the part round you. Guide: [doc
 | | |
 | --- | --- |
 | ![A motorway between a wood and a marsh, planned by plan_highways](docs/images/highways/motorway_air.jpg) | ![Cities and main roads planned for a whole planet by plan_world](docs/images/highways/planet_map.jpg) |
+
+`plan_railways {build: true}` joins towns by a railway: trains of the period keep a timetable, stop at the platforms and go on. Walk up to one, board it, sit down by a window and get off at the next town; the start world has a line between its newer towns ([docs/RAILWAYS.md](docs/RAILWAYS.md)).
+
+![An electric train of 2010 stands at the platform of a small town](docs/images/railways/electric.jpg)
+![A steam train of 1895 on its way through a snowy wood, smoke trailing over its carriages](docs/images/railways/steam.jpg)
+![Aboard a train of 1895: varnished panels, brass racks and red seats, the station outside the windows](docs/images/railways/inside_1895.jpg)
+![Aboard a train of 2010: yellow poles at the doors, strips of light, blue seats](docs/images/railways/inside_2010.jpg)
 
 Every vehicle can be tuned live through the agent API (engine curve, gears, suspension on the mod's own beams,
 tyres, brakes, aero, ballast, damage zones, paint), has working lights and indicators, moving gauges, and reports

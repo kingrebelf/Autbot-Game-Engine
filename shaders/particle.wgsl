@@ -333,7 +333,12 @@ struct GOut {
     @builtin(position) clip: vec4f,
     @location(0) uv: vec2f,
     @location(1) @interpolate(flat) col: vec3f,
+    // a car's lamp: how sharp its core is; 0 for every other lamp
+    @location(2) @interpolate(flat) core: f32,
 };
+
+// How far the glare of a car's lamp reaches, in radii of the lens.
+const GLARE_REACH: f32 = 9.0;
 
 @vertex
 fn vs_glare(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> GOut {
@@ -361,8 +366,10 @@ fn vs_glare(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     let lum = min(face * near / (3.14159 * r * r), 6.0);
     // (nudged towards the eye, out of the lamp's own housing)
     let clip = P.view_proj * vec4f(li.pos_range.xyz * (1.0 - min(0.8 / dist, 0.02)), 1.0);
-    // the disc is drawn twice as wide as the lens, for its soft edge
-    let half = 2.0 * r / px * G.screen.zw * clip.w;
+    // the disc is drawn twice as wide as the lens, for its soft edge; a car's lamp has its glare round it
+    // (its core no narrower than a pixel, or it would twinkle)
+    o.core = select(0.0, mix(1.2, 5.0, smoothstep(1.0, 4.0, r / px)), car);
+    let half = select(2.0, GLARE_REACH, car) * r / px * vec2f(G.screen.z, 1.0 / G.screen.y) * clip.w;
     o.clip = vec4f(clip.xy + c * half * 2.0, clip.zw);
     o.col = apply_fog(li.color.rgb * lum, li.pos_range.xyz) - apply_fog(vec3f(0.0), li.pos_range.xyz);
     return o;
@@ -372,5 +379,13 @@ fn vs_glare(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
 fn fs_glare(i: GOut) -> @location(0) vec4f {
     let d2 = dot(i.uv, i.uv);
     if (d2 >= 1.0) { discard; }
+    if (i.core > 0.0) {
+        // A headlamp is a thousand times brighter than the street: any soft edge that ends at the lens was still white
+        // there, a flat disc with a sharp rim. Light scattered in air, lens and eye falls off with the square of the
+        // distance, so a small core stands in a glow that has no end one can see.
+        let q = d2 * GLARE_REACH * GLARE_REACH;
+        let fade = (1.0 - d2) * (1.0 - d2);
+        return vec4f(i.col * (exp(-q * i.core) + 0.007 / (1.0 + 4.0 * q)) * fade, 0.0);
+    }
     return vec4f(i.col * (exp(-d2 * 4.0) - 0.0183), 0.0);
 }

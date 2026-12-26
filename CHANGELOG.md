@@ -4,6 +4,50 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Nobody meets their double
+- Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
+  people share one of the 48 bodies. Two people in the same body who walk up to each other change into different ones out of sight.
+- Guards, nurses, cooks and shop staff walk to work in their own clothes and change there, a big office has about one guard at its
+  door instead of ten, and nobody off duty is lent a uniform.
+- `data.dye` gives any copy of a generated person other colours without making a new model.
+
+### City asphalt that shows its age
+- Each lane of a town street was laid at a time of its own, a block or two at once: one is darker than the next, with a joint
+  where the paver stopped. More repairs and sealed cracks, darker oil lines, old asphalt a little less pale.
+
+### Ride the trains
+- Walk up to a train at a platform and press the interact button to board it. Walk through the carriages, sit down by a
+  window and get off at the next stop. A line on the screen names the stop and counts down to it. `ride_train` does the
+  same for agents.
+- Modern trains open their sliding doors on the side of the platform.
+- Carriages have a proper inside for their time: panelling, brass racks and oil lamps in the age of steam; poles, screens,
+  tables and strips of light today.
+- The start world has a railway between its newer towns.
+
+### Smooth sandstone walls
+- Thick sandstone beds stand as great smooth faces with a few straight joints; the thin beds between them crumble. A
+  canyon wall was one even speckle. Dark dots meant for open slopes no longer lie on walls.
+- From afar a low sun no longer lights rows of equal small teeth along the ledges of a rock wall.
+
+### Trains between towns
+- `plan_railways {build: true}` joins the towns by a railway: a double track with easy grades and wide bends that goes
+  over roads and rivers on bridges, and a station at the edge of every town with platforms, a building, a footbridge and a
+  road to town. Trains of the period run on it by timetable, stop at the platforms and go on: a steam engine with
+  wooden carriages, steel railcars, or electric units. `get_railways` says where each one is. Guide: docs/RAILWAYS.md.
+- Towns before the age of steam get no station.
+
+### Cars on the road
+- A car keeps the headlamps behind it off the road before it. Their light went through the car and lit the wet road
+  under its bumper, so that it seemed to float.
+- The dark under a car lies on the road also when the car brakes or sinks on its springs. Its
+  front slipped under the road.
+- A headlamp that faces the camera is a small bright core in a soft glow. It was a flat white disc with a sharp rim, and
+  an oval one when the view was zoomed in.
+
+### Puddles with soft edges
+- A puddle passes slowly into the wet road round it. It had a crisp outline and a dark band like a stain.
+- At night a headlamp's streak runs on over the puddles in the rain. They stood in it as black holes.
+
 ### Puddles in the wheel tracks
 - On a road with lanes the rain stands long and narrow in the wheel tracks and along the kerb, with an uneven wet edge.
   It stood in round puddles joined like cells, some of them across the middle line.
@@ -12,6 +56,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
+
+### A hearth at night
+- By firelight the windows of a room are almost black, and by lamplight dark. The meadow outside stood in them as
+  bright as on a grey day.
+- The back of a fireplace is of bricks, black with soot but for the place the fire burns clean. Its logs have bark, ash and
+  embers in the cracks, and the glow on the bricks moves with the flames.
+- Mugs, glasses, bottles and stools are round. Their sides were flat. Old inns drink from clay, not from clear glass.
+- A baker's case has a lid of glass, and glass and polish mirror the spots on the walls.
 
 ### Wet streets and worn roads
 - Puddles darken the road first and mirror only where they are deep, with a soft edge, and mirror the houses that reach
@@ -53,7 +105,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies on the high ground, in gullies and on ledges, and thins out in patches downhill.
 - Rock faces seen from far away show large bands and patches, and distant shrubs come in more sizes.
 - Rock faces of those mountains rise in walls and benches of uneven height, with plants on the benches. Where several
-  crests meet there is a peak, no longer a smooth thorn.
+  crests meet a broken peak stands, no longer a smooth thorn.
+- Red sandstone lies in a few thick bands of cream, brick red and dark stone, with smoother pale faces and dark streaks
+  where water runs down.
+- The shape of summits no longer has a say in which forest grows where on a planet.
 
 ### Light in streets
 - By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
@@ -2811,6 +2866,13 @@ in `Cargo.toml` is still 0.1.0.
 - The pipelines of the first frame are made while the world loads, not once it is there.
 - The pipelines every frame needs are made side by side instead of one after the other.
 
+### Cheaper rain
+- The light of lamps in wet air was worked out for every lamp near a line of sight, also for the many that nobody could
+  see: too far aside, turned away, or drowned by daylight. These are now left out by a quick bound, and rain and snow, which
+  throw no shafts, are looked through in fewer steps.
+- Puddles: slopes, which hold none, and details finer than a pixel are no longer worked out; by day the dips of a wet road
+  far off, too faint to be seen, are skipped.
+
 ### Known problems
 
 See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultra` or `extreme` tree distances;
@@ -2924,10 +2986,18 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 ### Slanted tower tops with panes
 - The sloping roof of a wedge-shaped tower is a metal roof with a raised edge, and in it tables of solar panels with
   walkways or a glass roof on beams, no longer one blank sheet that mirrors the whole sun or sky.
+- From afar such a roof no longer turns blank white when the sun stands just right: its fields shimmer unequally, and
+  the pattern stays readable.
+
+### Metal roofs on stone towers
+- The gables, vaults and pyramids on top of stone towers are weathered metal trays with battens, no longer one smooth
+  sheet that turns blank white in the sun when seen from afar.
 
 ### Shops between the columns
-- The shops under an office or tower fill the bays between its columns, and each name hangs where no column and no
-  canopy hides it. Heavy letters stand further apart. Shelves have holes, turned boxes and uneven rows.
+- The shops under an office or tower fill the bays between its columns. Each name hangs under the edge of the upper wall,
+  on the street side of the columns, where nothing cuts it from any angle; signs over the pavement hang above it and
+  apart from each other. The canopy over the house door hangs below the names. Heavy and narrow letters stand further
+  apart. Shelves have holes, turned boxes and uneven rows.
 
 ### Real shops behind the shop windows
 - All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
@@ -3003,6 +3073,32 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - A T-shirt's sleeve no longer sinks into the arm beside the edge of the skin that shows.
 - The tests keep one instance of the graphics driver loaded instead of loading it for every test and measurement
   (a possible cause of an access violation at the end of the test run on Windows; the engine itself loads it once).
+- Jeans are worn pale thread by thread where they are rubbed and on their folds, with puckered seams and hems and folds at
+  the knee, instead of soft light patches.
+- Men's short hair stands higher on top; a parting shows some skin.
+- Shirt and jacket collars lie lower and flatter, and no lock of long hair crosses the forehead by itself.
+- Men's cropped hair fades in at the forehead instead of starting as a dark block; moustaches slope to the corners of the
+  mouth. Beards have the hair's colour, and skin goes with the `ancestry` asked for where no skin tone is given.
+
+### Woodland grass, whole leaves on near boughs, uneven grain
+
+- Grass under trees is thin and hangs over, dead blades stand among the green ones, and more of it grows in the gaps. Close to the eye the short grass between the long blades is single blades and small tufts: it no longer stands in rows like a comb, in woods and meadows alike. A blade that all but touches the camera thins away.
+- The two sprays of a broadleaf bough stand across each other, and near by the one seen aslant goes: its leaves were drawn out into smears.
+- Ripe grain varies more in height and colour over a field, wild oats stand over it, and the ground along its edge is no longer orange.
+
+### Long hair in fine strands
+
+- **Long hair looks like hair, not like strips.** The strands of a lock used to pile up on its two rims and all begin in
+  one row, so that long hair and bobs showed hard edges and square ends; now they thin out towards the rims, begin at
+  different heights, and light and dark run in fine bundles instead of whole locks. Each layer lies at its own height, long
+  hair no longer meets across the throat inside a collar, and a fringe reaches the hair at the temples.
+
+### Partings, folded arms, calmer mouths
+
+- A parting is a thin, uneven line of skin with hairs lying across it. It was a stripe as wide as a finger.
+- Who holds an elbow or clasps their hands does it in front of their belly, however round it is: the forearm used to run through it.
+- Closely cropped hair thins out over a longer way at the hairline.
+- Resting smiles are slighter, and fewer mouths stand open.
 
 ## 0.1.0
 

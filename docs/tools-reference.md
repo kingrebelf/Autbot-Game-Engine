@@ -1106,6 +1106,53 @@ The roads of a highway network: name, kind, surface, wear, traffic, length, stee
 
 Returns: `{places, length_km, interchanges, notes, roads: [...]} | road`
 
+### `plan_railways`
+
+Join towns by a railway, and build it: a double track with easy grades and wide bends that goes over the roads and rivers on bridges, a station at the edge of every town with platforms, building, footbridge, forecourt and a road to town, and trains of the period (steam engine and wooden carriages, steel railcars, or modern electric units) that run between them by timetable, stop at the platforms and go on. Trains near the player are entities tagged 'railway_train'; the rest exist in the timetable alone. Highways planned later take the railway up and lay it again over them. Needs towns of the age of steam or later. See docs/RAILWAYS.md.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `places` | array | no | Names of the towns and cities to call at (default: the biggest within max_km that are of the age of steam or later, up to 10). The order is worked out. |
+| `describe` | string | no | Era and region in words, as for plan_settlement. |
+| `era` | string | no | industrial, modern, near_future, far_future (default: the towns' own). |
+| `year` | number | no | Calendar year (default: the setting world_year where it fits). Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 to 10 (default: usual for the year). Railways come at 5. Range 0 to 10. |
+| `region` | string | no | As for plan_settlement (default: the towns' own). |
+| `speed_kmh` | number | no | Top speed of the trains (default by technology: 70 to 160). Range 20 to 400. |
+| `trains` | integer | no | How many trains run (default: by the length of the line and its people; never closer than the timetable allows). Range 1 to 40. |
+| `left_hand` | boolean | no | Trains keep to the left-hand track (default: as the region drives). |
+| `max_km` | number | no | Without places: how far from the player a town may lie (default 40). Range 1 to 200. |
+| `lanes` | boolean | no | With build: make the lane network anew, for the stations' roads (default true). |
+| `seed` | integer | no | Variation seed (default 1). Minimum 0. |
+| `names` | object | no | What the stations are called, by town: {coal_town: "Millbrook"} (default: after the towns). |
+| `name` | string | no | Name to keep it under (default 'railways'). Planning again with the same name replaces it; clear_settlement removes it. |
+| `build` | boolean | no | Build it in the world. |
+
+Returns: `{name, company, length_km, speed_kmh, trains, round_trip_min, bridges, stations: [{town, name, site, pos, km}], notes, built?}`
+
+### `get_railways`
+
+The railways of the world: company, length, stations, and every train with its place, speed, the station it stands at or goes to next and the seconds until it leaves or arrives.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Only this railway. |
+| `detail` | string | no | summary (default) or full (also the centreline). One of: summary, full. |
+
+Returns: `{railways: {name: {company, length_km, stations}}, trains: [{railway, train, pos, speed_kmh, standing_at, next, leaves_in_s | arrives_in_s, entities}]}`
+
+### `ride_train`
+
+Put the player on a train, or off it. board: into the nearest train (or the one named), whether it stands or runs; sit: on the nearest seat on the side the player looks to, for the view; stand; leave: onto the platform, while it stands at one; state: which train, its speed, the next stop and when. Aboard, set_input walks the player along the aisle through the carriages. A player boards by walking up to a train at a platform and pressing interact. Events train_boarded, train_left.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | string | no | What to do; state (default) only looks. One of: state, board, leave, sit, stand. |
+| `railway` | string | no | The railway (default: any). |
+| `train` | integer | no | The train's number in get_railways (default: the nearest). |
+
+Returns: `{aboard: null | {railway, train, sitting, along_train_m, speed_kmh, standing_at, next, leaves_in_s | arrives_in_s}}`
+
 ### `validate_plan`
 
 Check a stored settlement plan against its rules again: buildings clear of roads, walls and each other, on buildable ground above floods, near a road; road grades, water crossings and bend signs; water within walking distance. With interiors: N, also plans and checks the floor plans of its first N buildings.

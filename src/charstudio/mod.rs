@@ -182,6 +182,9 @@ const OUTFITS: &[Outfit] = &[
 const READY_MADE: i32 = 1900;
 const DRESS_AS_TODAY: i32 = 1960;
 
+/// How bad a stand-in somebody else's uniform is: worse than any number of doubles.
+const UNIFORM: u32 = 10_000;
+
 fn outfit(occupation: &str, wealth: &str, age: f32, working: bool, cold: bool, roll: f32) -> usize {
     let by = |n: &str| OUTFITS.iter().position(|o| o.0 == n).unwrap_or(0);
     if working {
@@ -244,6 +247,19 @@ fn own_colour(garment: &str, n: usize) -> Option<([f32; 3], &'static str)> {
     }
 }
 
+/// A person's own dyes for `data.dye` (entity.wgsl `redye`): other colours of clothes and hair on a body that several
+/// wear. `own`: their clothes are their own, not a uniform. `old`: from before bought dyes.
+pub fn dye(id: u32, own: bool, old: bool) -> u32 {
+    let h = id.wrapping_mul(0x85eb_ca6b) >> 14;
+    (h << 2) | if !own { 1 } else if old { 3 } else { 2 }
+}
+
+/// Whether someone puts these work clothes on at home. The rest change at work: a street at half past eight is
+/// not full of guards and cooks.
+pub fn commutes_in(occupation: &str) -> bool {
+    !matches!(occupation, "security guard" | "dispatcher" | "nurse" | "doctor" | "orderly" | "cook" | "waiter" | "bartender" | "baker" | "shop assistant" | "cashier" | "attendant")
+}
+
 /// The look of a resident. `working`: dressed for their job (on shift or on the way there or back).
 #[allow(clippy::too_many_arguments)]
 pub fn resident_look(female: bool, age: f32, skin: f32, id: u32, occupation: &str, wealth: &str, working: bool, cold: bool) -> Look {
@@ -298,12 +314,12 @@ impl Look {
         Look { outfit: 0, era: era.1, region: human::outfit::REGIONS.iter().position(|r| *r == key).unwrap_or(0) as u8, wrapped: cold, ..self }
     }
 
-    /// How badly `o` stands in for this look (None: not at all; a child is no stand-in for a grown-up).
+    /// How badly `o` stands in for this look: a uniform only where there is nothing else (None: not at all; a child is no stand-in for a grown-up).
     pub fn distance(&self, o: &Look) -> Option<u32> {
         if (self.band == 0) != (o.band == 0) || self.female != o.female || (self.era, self.region) != (o.era, o.region) {
             return None;
         }
-        Some(self.band.abs_diff(o.band) as u32 * 4 + self.tone.abs_diff(o.tone) as u32 * 3 + if self.outfit != o.outfit { 8 + if o.outfit != 0 && o.outfit != 10 { 6 } else { 0 } } else { 0 } + (self.wrapped != o.wrapped) as u32 * 6 + (self.variant != o.variant) as u32)
+        Some(self.band.abs_diff(o.band) as u32 * 4 + self.tone.abs_diff(o.tone) as u32 * 3 + if self.outfit != o.outfit { 8 + if !own_clothes(o.outfit) { UNIFORM } else if o.outfit != 0 && o.outfit != 10 { 6 } else { 0 } } else { 0 } + (self.wrapped != o.wrapped) as u32 * 6 + (self.variant != o.variant) as u32)
     }
 
     pub fn profile(&self) -> Value {
@@ -380,6 +396,11 @@ impl Wardrobe {
 
     pub fn busy(&self) -> bool {
         !self.jobs.is_empty()
+    }
+
+    /// Whether a model wears its own choice of clothes (so its colours may be changed).
+    pub fn own_clothes(&self, path: &str) -> bool {
+        self.ready.iter().any(|(l, p)| p == path && l.own_clothes())
     }
 
     /// Whether there are models still to come before the first few are worn by everybody.
