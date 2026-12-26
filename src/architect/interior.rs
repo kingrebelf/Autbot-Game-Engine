@@ -1764,6 +1764,8 @@ fn walls_and_floors(pt: &mut Painter, s: &Site, st: &StoreySpec, y: f32, t_int: 
         hi: f32,
         cut: Vec<(f32, f32, bool)>,
     }
+    // (a core stays this far behind the paint, at its ends too: level with the wall it meets, it shone through there)
+    let skin = 0.02;
     let mut runs: Vec<Run> = vec![];
     for r in &st.rooms {
         for (i, (mid, _, t, len)) in sides(r.rect).into_iter().enumerate() {
@@ -1773,7 +1775,7 @@ fn walls_and_floors(pt: &mut Painter, s: &Site, st: &StoreySpec, y: f32, t_int: 
             let c = if i % 2 == 0 { mid.x } else { mid.y };
             let sg = if i % 2 == 0 { t.x } else { t.y };
             let cut = r.holes[i].iter().map(|h| { let (a, b) = (c + h.a * sg, c + h.b * sg); (a.min(b), a.max(b), h.kind == "window") }).collect();
-            runs.push(Run { axis: i % 2, at, t: if ext { t_ext } else { t_int }, lo: c - len * 0.5 - t_int, hi: c + len * 0.5 + t_int, cut });
+            runs.push(Run { axis: i % 2, at, t: if ext { t_ext } else { t_int }, lo: c - len * 0.5 - t_int + skin, hi: c + len * 0.5 + t_int - skin, cut });
         }
     }
     runs.sort_by(|a, b| a.axis.cmp(&b.axis).then(((a.at * 25.0).round() as i32).cmp(&((b.at * 25.0).round() as i32))).then(a.lo.total_cmp(&b.lo)));
@@ -1787,7 +1789,6 @@ fn walls_and_floors(pt: &mut Painter, s: &Site, st: &StoreySpec, y: f32, t_int: 
             _ => lines.push(r),
         }
     }
-    let skin = 0.02;
     for mut l in lines {
         l.cut.sort_by(|a, b| a.0.total_cmp(&b.0));
         let half = (l.t * 0.5 - skin).max(0.012);
