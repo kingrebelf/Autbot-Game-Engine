@@ -174,7 +174,7 @@ def height(e, x, z):
 
 
 def camera(e, v, undo):
-    """Where the view is taken from: a fixed point, a road, a row of shops, the thick of a wood, or the corner of a room."""
+    """Where the view is taken from: a fixed point, a road, an avenue, a row of shops, the thick of a wood, or the corner of a room."""
     yaw, pitch = v.get("yaw", 0), v.get("pitch", 0)
     if "inside" in v:
         return room(e, v, undo)
@@ -184,6 +184,8 @@ def camera(e, v, undo):
         return {"x": x, "y": y + v.get("up", 1.65), "z": z, "yaw": yaw, "pitch": pitch}
     if "shops" in v:
         return shops(e, v)
+    if "avenue" in v:
+        return avenue(e, v)
     if "woods" in v:
         cx, cz, r = v["woods"]
         pts = [[cx + r * i / 8, cz + r * j / 8] for i in range(-8, 9) for j in range(-8, 9)]
@@ -202,6 +204,47 @@ def camera(e, v, undo):
         ax, az, up = v["aim"]
         return {"x": x, "y": y, "z": z, "look_at": [ax, height(e, ax, az) + up, az]}
     return {"x": x, "y": y, "z": z, "yaw": yaw, "pitch": pitch}
+
+
+def avenue(e, v):
+    """In the middle of the wide street with the longest straight view near a point, looking along it."""
+    cx, cz, reach = v["avenue"]
+    small = {"x": cx, "z": cz, "y": height(e, cx, cz) + 1.65, "width": 320, "height": 180, "settle_seconds": 60}
+    for _ in range(20):  # the lanes are made a moment after the last building stands
+        net = e.call("road_network_info", {"list": True})
+        if net.get("roads"):
+            break
+        e.call("screenshot", small)
+        e.call("step", {"seconds": 1})
+    at = {j["id"]: j["pos"] for j in net["junctions"]}
+    ways = {}
+    for r in net["roads"]:
+        if min(r["lanes"]) < 2 or r["a"] not in at or r["b"] not in at:
+            continue
+        for a, b in ((r["a"], r["b"]), (r["b"], r["a"])):
+            dx, dz = at[b][0] - at[a][0], at[b][1] - at[a][1]
+            d = math.hypot(dx, dz)
+            if d > 60 and r["length"] < d * 1.02:
+                ways.setdefault(a, []).append((b, dx / d, dz / d, d))
+
+    def ahead(w):  # metres until the street bends or ends, a kilometre at most
+        b, dx, dz, far = w
+        while far < 1000:
+            on = [q for q in ways.get(b, []) if q[1] * dx + q[2] * dz > 0.998]
+            if not on:
+                break
+            b, far = on[0][0], far + on[0][3]
+        return min(far, 1000)
+
+    near = [(a, w) for a, ws in ways.items() for w in ws if math.dist(at[a], (cx, cz)) < reach]
+    if not near:
+        raise RuntimeError(f"no avenue within {reach} m of {cx}, {cz}")
+    # Of equally long views the one looking south, as the light is set for it, then the nearest.
+    a, (_, dx, dz, _) = max(near, key=lambda n: ahead(n[1]) + 200 * n[1][2] - 0.5 * math.dist(at[n[0]], (cx, cz)))
+    x, z = at[a][0] + dx * 35, at[a][1] + dz * 35
+    lane = e.call("road_network_info", {"near": [x, z]})  # a bridge stands above the ground
+    y = lane["start"][1] + (lane["end"][1] - lane["start"][1]) * lane["s"] / lane["length"]
+    return {"x": x, "y": max(y, height(e, x, z)) + 1.65, "z": z, "yaw": math.degrees(math.atan2(dx, -dz)) % 360, "pitch": v.get("pitch", 0)}
 
 
 def shops(e, v):
