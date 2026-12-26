@@ -13,6 +13,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   tables and strips of light today.
 - The start world has a railway between its newer towns.
 
+### Smooth sandstone walls
+- Thick sandstone beds stand as great smooth faces with a few straight joints; the thin beds between them crumble. A
+  canyon wall was one even speckle. Dark dots meant for open slopes no longer lie on walls.
+- From afar a low sun no longer lights rows of equal small teeth along the ledges of a rock wall.
+
 ### Trains between towns
 - `plan_railways {build: true}` joins the towns by a railway: a double track with easy grades and wide bends that goes
   over roads and rivers on bridges, and a station at the edge of every town with platforms, a building, a footbridge and a

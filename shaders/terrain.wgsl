@@ -2612,7 +2612,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                     let fl = wpos_add(wp, (up * rot) * (-0.96 * h));
                     let run = tnoise3(fl, 1, 3u, 0x731u).x + 0.6 * tnoise3(fl, 1, 1u, 0x732u).x;
                     let where_ = smoothstep(-0.10, 0.35, tnoise3(wp, 1, 6u, 0x733u).x);
-                    ks *= 1.0 - 0.62 * steep * where_ * smoothstep(0.10, 0.55, run);
+                    ks *= 1.0 - 0.52 * steep * where_ * smoothstep(0.10, 0.55, run);
                     // and the few joints that part a massive face, straight up and tens of metres from one another
                     if (massive > 0.0) {
                         let jn = tnoise3(fl, 1, 5u, 0x734u).x;
