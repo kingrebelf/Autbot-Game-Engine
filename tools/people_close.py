@@ -20,7 +20,7 @@ try:
     call("set_settings", {"time_scale": 0, "time_of_day": 12.4, "weather": "fair", "cloud_cover": 0.1, "wetness": 0.0, "fov": 50})
     s = call("find_sites", {"radius": 900, "count": 1, "clear_radius": 60, "max_forest": 0.4})["sites"][0]
     x, z = s["x"], s["z"]
-    r = call("plan_settlement", {"settlement": "town", "era": "modern", "region": "north_america", "population": 2500, "seed": 5, "center": [x, z], "build": True, "name": "t"})
+    r = call("plan_settlement", {"settlement": "town", "era": "modern", "region": "north_america", "population": 2500, "seed": 5, "x": x, "z": z, "build": True, "name": "t"})
     print("town", str(r)[:200], flush=True)
     h = call("query_terrain", {"x": x, "z": z})[0]["height"]
     call("set_camera", {"x": x, "y": h + 1.7, "z": z, "mode": "fly"})
