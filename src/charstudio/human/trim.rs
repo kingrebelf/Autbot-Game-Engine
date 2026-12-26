@@ -659,6 +659,11 @@ fn off_the_cloth(ward: &Wardrobe, m: &Made, grid: &mut [Vec<Vec3>], from: usize,
             }
         }
     }
+    let mut wide = lift.clone();
+    // (no more than a fold's height, and evened out along the collar: lifted column by column it would have corners)
+    for l in &mut lift {
+        *l = l.clamp_length_max(0.007);
+    }
     for c in 0..n {
         for j in from..h {
             let (a, b) = if closed { ((c + n - 2) % (n - 1), (c + 1) % (n - 1)) } else { (c.saturating_sub(1), (c + 1).min(n - 1)) };
@@ -669,7 +674,22 @@ fn off_the_cloth(ward: &Wardrobe, m: &Made, grid: &mut [Vec<Vec3>], from: usize,
                     up = o;
                 }
             }
-            grid[c][j] += up;
+            wide[c * h + j] = up;
+        }
+    }
+    for _ in 0..6 {
+        let o = wide.clone();
+        for c in 0..n {
+            for j in from..h {
+                let (a, b) = if closed { ((c + n - 2) % (n - 1), (c + 1) % (n - 1)) } else { (c.saturating_sub(1), (c + 1).min(n - 1)) };
+                let even = (o[a * h + j] + o[b * h + j] + o[c * h + (j + 1).min(h - 1)] + o[c * h + (j - 1).max(from)]) * 0.25;
+                wide[c * h + j] = if even.length_squared() > o[c * h + j].length_squared() { even } else { o[c * h + j] * 0.75 + even * 0.25 };
+            }
+        }
+    }
+    for c in 0..n {
+        for j in from..h {
+            grid[c][j] += wide[c * h + j];
         }
     }
 }

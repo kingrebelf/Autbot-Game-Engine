@@ -280,8 +280,8 @@ pub fn atlas() -> image::RgbaImage {
     // cropped hair: each hair with its own root, so that a small card is a patch of them
     for k in 0..4 {
         // (the last two for the hairline, whose hairs are the finest: thick ones there are a row of spikes)
-        let half = [[0.8, 1.3], [0.8, 1.3], [0.45, 0.8], [0.35, 0.65]][k];
-        lock(&mut s, 12 * COL, COL, k * q, q, 71 + k as u64, &Lock { n: [30, 25, 24, 18][k], half, bundles: 9, gather: 0.10, waves: 0.0, swing: 0.0, short: 0.85, late: 0.75 });
+        let half = [[0.8, 1.3], [0.8, 1.3], [0.25, 0.48], [0.20, 0.42]][k];
+        lock(&mut s, 12 * COL, COL, k * q, q, 71 + k as u64, &Lock { n: [30, 25, 70, 45][k], half, bundles: 9, gather: if k < 2 { 0.10 } else { 0.03 }, waves: 0.0, swing: 0.0, short: 0.85, late: 0.75 });
     }
     for y in 0..2 * q {
         // (an even shade, no strands: the scalp's triangles spread a few texels over centimetres, and any strand here

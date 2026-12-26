@@ -854,7 +854,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     }
     // (where the hairline shows, it is fine short hairs with the skin between them)
     if d.n > 0.5 && !matches!(style, "ponytail" | "bun") {
-        wisps(&h, &mut sink, &mut rng, &d, &ink, 225.0);
+        wisps(&h, &mut sink, &mut rng, &d, &ink, if h.man { 330.0 } else { 225.0 });
     }
     let mut p = sink.p;
     if let Some(rim) = &h.rim {
@@ -1061,7 +1061,7 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32
         let line = even(&h.grow(&r, &c, bend), if matches!(h.style, "long" | "bob" | "curly") { 4 } else { 3 });
         let face = line.iter().map(|p| h.out_of(*p).0).collect();
         let w = 0.0065 * h.k * d.wide.sqrt();
-        let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w; 3], tile: if u[2] < 0.7 { strands::crop(2 + (u[2] < 0.35) as usize) } else { strands::stubble(0) }, tag: tag(0.5 + 0.2 * u[1], ink.share(r.q, u[0]), u[2]), occl: [0.8, 0.9], round: 0.1 };
+        let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w; 3], tile: strands::crop(2 + (u[2] < 0.4) as usize), tag: tag(0.5 + 0.2 * u[1], ink.share(r.q, u[0]), u[2]), occl: [0.8, 0.9], round: 0.1 };
         let (refs, w, head) = (r.refs, r.w, sink.head);
         sink.lay(&rib, |_, _| (refs, w, W::one(head)));
     }
