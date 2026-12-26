@@ -1207,8 +1207,11 @@ fn range_shape(p: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f3
     let t = e / (e + 500.0);
     h += smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x.x + x.y + 0.6 * x.z) - 0.35);
     let w = smoothstep(0.06, 0.2, gl);
-    return h + w * (smoothstep(-0.7, 0.0, x.z) * bench(above + h, 46.0, 0.6 * x.y) + smoothstep(-0.6, 0.1, x.x - x.y) * bench(above + h, 15.0, 1.4 * x.z));
+    g_bench = w * vec2f(smoothstep(-0.7, 0.0, x.z) * bench(above + h, 46.0, 0.6 * x.y), smoothstep(-0.6, 0.1, x.x - x.y) * bench(above + h, 15.0, 1.4 * x.z));
+    return h + g_bench.x + g_bench.y;
 }
+// (what the thick and the thin beds added at the place range_shape saw last)
+var<private> g_bench: vec2f = vec2f(0.0);
 // Twin of procgen::bench.
 fn bench(y: f32, size: f32, dip: f32) -> f32 {
     let v = y / size + dip;
