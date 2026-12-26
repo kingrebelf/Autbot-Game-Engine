@@ -6,6 +6,9 @@
 //! under the deck until they stuck). Here the road meshes are rasterised once into a sparse height grid, and the
 //! ground the vehicles see (`world::site_ground`) is the higher of the terrain and the drawn road.
 //!
+//! What is paved between the streets and the houses (forecourts, drives, car parks: `data.kit.y`) lies a few centimetres
+//! above the ground too, and up to a hand's breadth on a slope: without it people stood in it to the ankles.
+//!
 //! The grid is rebuilt when the architect's plans change (a settlement built or cleared) or a scene is loaded.
 //! The bridges of highways (`data.kit.h`) are a layer of their own, so that a car goes under an overpass as well as
 //! over it: who asks says from what height (`from_height`), and a deck well over that is not ground.
@@ -13,7 +16,6 @@
 use super::grip::Under;
 use glam::{DVec3, Vec2};
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Grid cell, metres.
@@ -45,7 +47,7 @@ pub fn asked_from() -> f64 {
     FROM.with(|c| c.get())
 }
 
-type Tiles<T> = HashMap<(i32, i32), Box<[T]>>;
+type Tiles<T> = rustc_hash::FxHashMap<(i32, i32), Box<[T]>>;
 
 /// Road surfaces, none over another.
 #[derive(Default)]
@@ -75,6 +77,8 @@ pub struct Decks {
     /// what it was built from: (body, architect plans generation, scene epoch)
     pub key: (usize, u64, u64),
     pub roads: usize,
+    /// pieces of paving round the houses
+    pub yards: usize,
     pub cells: usize,
     pub build_ms: f64,
 }
@@ -226,6 +230,30 @@ impl Decks {
     }
 }
 
+/// A piece of paving: what it is made of, and rows of points across it.
+type Paving = (Under, Vec<Vec<DVec3>>);
+
+/// What is paved round the houses (`data.kit.y`), not the lines painted on it or what grows there.
+fn paving(y: &serde_json::Value, to_site: &dyn Fn(DVec3) -> DVec3) -> Vec<Paving> {
+    use crate::architect::yards::Strip;
+    let hard = |v: &&serde_json::Value| v.get("s").and_then(|s| s.as_str()).is_some_and(|s| s != "paint" && s != "grass" && !s.starts_with("crop:"));
+    let strips = y.get("strips").and_then(|v| v.as_array()).into_iter().flatten().filter(hard);
+    strips
+        .filter_map(|v| <Strip as serde::Deserialize>::deserialize(v).ok())
+        .map(|t| (Under::of_road(&t.s), t.rows.iter().map(|r| r.iter().map(|p| to_site(DVec3::from(p.map(f64::from)))).collect()).collect()))
+        .collect()
+}
+
+fn add_paving(d: &mut Decks, (made, rows): &Paving) {
+    for w in rows.windows(2) {
+        for j in 1..w[0].len().min(w[1].len()) {
+            d.add_triangle(w[0][j - 1], w[0][j], w[1][j], *made);
+            d.add_triangle(w[0][j - 1], w[1][j], w[1][j - 1], *made);
+        }
+    }
+    d.yards += 1;
+}
+
 /// Every cell whose centre lies in a triangle (site frame), and the triangle's height there.
 fn cells_in(a: DVec3, b: DVec3, c: DVec3, mut put: impl FnMut(i64, i64, f32)) {
     let (lo_x, hi_x) = (a.x.min(b.x).min(c.x), a.x.max(b.x).max(c.x));
@@ -313,15 +341,24 @@ pub fn build(e: &crate::engine::Engine) -> Decks {
     let site = e.sites[fb];
     let home = fb == e.cosmos.home;
     let bname = e.cosmos.bodies[fb].def.name.clone();
-    for en in crate::world::all_entities(e) {
+    let all = crate::world::all_entities(e);
+    let axes = |en: &crate::scene::Entity| {
+        let ob = site.to_body(DVec3::from(en.position.map(f64::from)));
+        (ob, site.axes_at(ob))
+    };
+    let t_read = t0.elapsed();
+    let mut yards = vec![];
+    for en in &all {
         let on_body = if en.body.is_empty() { home } else { en.body == bname };
-        let Some(kit) = en.data.get("kit").filter(|k| k.get("r").is_some() || k.get("h").is_some()) else { continue };
+        let Some(kit) = en.data.get("kit").filter(|k| ["r", "h", "y"].iter().any(|r| k.get(r).is_some())) else { continue };
         if !on_body {
             continue;
         }
-        let o = DVec3::new(en.position[0] as f64, en.position[1] as f64, en.position[2] as f64);
-        let ob = site.to_body(o);
-        let (ex, eu, ez) = site.axes_at(ob);
+        if kit.get("r").is_none() && kit.get("h").is_none() {
+            yards.push(en);
+            continue;
+        }
+        let (ob, (ex, eu, ez)) = axes(en);
         let to_site = |v: DVec3| site.to_local(ob + ex * v.x + eu * v.y + ez * v.z);
         if let Some(h) = kit.get("h") {
             if let Ok(r) = <crate::architect::highways::draw::Ribbon as serde::Deserialize>::deserialize(h) {
@@ -332,9 +369,18 @@ pub fn build(e: &crate::engine::Engine) -> Decks {
             d.add_rows(&rows, &offsets, hw, Under::of_road(made));
         }
     }
+    let t_roads = t0.elapsed();
+    // (a big city has tens of thousands of pieces: read on all cores)
+    let read = |en: &&crate::scene::Entity| {
+        let (ob, (ex, eu, ez)) = axes(en);
+        paving(&en.data["kit"]["y"], &|v| site.to_local(ob + ex * v.x + eu * v.y + ez * v.z))
+    };
+    use rayon::prelude::*;
+    let pieces: Vec<Paving> = crate::engine::frame_pool().install(|| yards.par_iter().flat_map_iter(read).collect());
+    pieces.iter().for_each(|p| add_paving(&mut d, p));
     d.build_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    if d.roads > 0 {
-        log::info!("road decks: {} roads, {} cells in {:.0} ms", d.roads, d.cells, d.build_ms);
+    if d.roads + d.yards > 0 {
+        log::info!("road decks: {} roads, {} pieces of paving, {} cells in {:.0} ms (reading {:.0}, roads {:.0})", d.roads, d.yards, d.cells, d.build_ms, t_read.as_secs_f64() * 1e3, (t_roads - t_read).as_secs_f64() * 1e3);
     }
     d
 }
@@ -360,6 +406,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn people_stand_on_the_paving_before_a_shop() {
+        let rows = |y: f32| (0..=5).map(|i| (0..=4).map(|j| [j as f32 * 2.0, y, i as f32 * 2.0]).collect::<Vec<_>>()).collect::<Vec<_>>();
+        let y = serde_json::json!({"strips": [{"s": "stone_paving", "rows": rows(10.1)}, {"s": "paint", "rows": rows(10.3)}, {"s": "crop:2", "rows": rows(10.4)}]});
+        let mut d = Decks::default();
+        paving(&y, &|p| p).iter().for_each(|p| add_paving(&mut d, p));
+        assert_eq!((d.yards, d.under(4.0, 5.0)), (1, Under::Concrete));
+        assert!((d.height(4.3, 5.2).unwrap() - 10.1).abs() < 0.001);
+        assert_eq!(d.height(4.0, 11.0), None, "off the paving");
     }
 
     #[test]

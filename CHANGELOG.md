@@ -42,6 +42,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Groups stand in loose arcs instead of even rings, and people waiting on a pavement no longer all face the street.
 - People use both pavements of a street and the streets beside it, instead of all taking the same shortest way, and every
   square and small park of a town is a place to go. Before, only the first 80 of a town's were; a big centre has hundreds.
+- People and cars stand on the paving before shops and houses instead of in it, and two people who talk leave room for
+  their hands. In a world with towns of several ages people keep to those of their own: no villagers in robes in the
+  modern suburb.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
@@ -165,6 +168,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Parked and distant cars no longer float: each measures the road under its own wheels and leans with a sloping street.
   They took the height of the nearest point of a grid, which beside a kerb was the pavement.
 - On wide streets, wheels and shoes near the middle no longer sink into the road.
+- Cars that pull over for an emergency vehicle stop beside the kerb, no longer with two wheels on the pavement. Where the
+  road is narrow, the emergency vehicle passes them over the centre line when that is free.
 - A kerb is a step for wheels and shoes: people on its first metre of pavement stand on it, and a car goes up it within a
   hand's length. The ground under them was blended over a metre.
 - Cars have a filler flap, and the maker's mark and the model's name on the tail. Reflections run smoothly over the wheel

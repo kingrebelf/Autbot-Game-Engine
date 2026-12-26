@@ -206,6 +206,13 @@ impl Place {
         if self.square() { 6.0 * self.size[0] * self.size[1] } else { f32::MAX }
     }
 
+    /// Of about the same time as another place. Worlds may hold towns of different ages side by side: people keep to
+    /// those of their own (villagers in robes went shopping in the modern suburb next door).
+    pub fn same_time(&self, o: &Place) -> bool {
+        const TODAY: i32 = 2025;
+        (self.year.unwrap_or(TODAY) - o.year.unwrap_or(TODAY)).abs() <= 75
+    }
+
     pub fn is_open(&self, hour: f32) -> bool {
         let [a, b] = self.open;
         if a == b {
