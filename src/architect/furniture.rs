@@ -65,6 +65,10 @@ pub fn bare(m: &Mat) -> Mat {
 pub fn used(m: &Mat) -> Mat {
     Mat { layer: m.layer | 128, ..*m }
 }
+/// Wood of an old house, knotty and worn (rooms.wgsl `room_wood`).
+pub fn aged(m: &Mat) -> Mat {
+    Mat { layer: m.layer | 32, ..*m }
+}
 pub fn clear_glass() -> Mat {
     Mat::new(M_GLASS, [0.93, 0.97, 0.95]).layer(CLEAR)
 }
@@ -153,6 +157,7 @@ pub(super) struct Colours {
 }
 
 pub(super) fn colours(e: u8, tier: u8, r: &mut Rng) -> Colours {
+    let timber = |m: Mat| if e < 4 { aged(&m) } else { m };
     let pick = |r: &mut Rng, v: &[[f32; 3]]| v[r.int(0, v.len() as i64 - 1) as usize];
     let w = match e {
         0..=2 => pick(r, &[[0.5, 0.39, 0.28], [0.43, 0.34, 0.25], [0.56, 0.46, 0.34]]),
@@ -167,9 +172,9 @@ pub(super) fn colours(e: u8, tier: u8, r: &mut Rng) -> Colours {
     };
     let c2 = if e < 5 { pick(r, &[[0.66, 0.57, 0.4], [0.57, 0.49, 0.4], [0.36, 0.22, 0.19]]) } else { pick(r, &[[0.69, 0.57, 0.37], [0.6, 0.41, 0.33], [0.39, 0.47, 0.49], [0.79, 0.76, 0.7]]) };
     Colours {
-        wood: wood(w),
-        dark: wood(shade(w, 0.7)),
-        pale: wood(shade(w, 1.18)),
+        wood: timber(wood(w)),
+        dark: timber(wood(shade(w, 0.7))),
+        pale: timber(wood(shade(w, 1.18))),
         cloth: fabric(c),
         cloth2: fabric(c2),
         linen: fabric(if e < 3 && tier < 3 { [0.72, 0.66, 0.55] } else { [0.87, 0.86, 0.83] }),
@@ -274,6 +279,9 @@ impl F {
             } else {
                 let o = if h < 0.3 { t * 0.3 } else { 0.0 };
                 self.k.leg(v3(x, h, z), v3(x + sx * o, 0.0, z + sz * o), t, t * 0.66, m);
+            }
+            if h > 0.3 {
+                floor_shade(&mut self.k, v3(x, 0.0, z), t + 0.05, t + 0.05, 0.75);
             }
         }
     }
@@ -1577,6 +1585,7 @@ impl F {
             self.k.block(v3(-0.04, h + 0.0012 + 0.0022 * i as f32, 0.02), [v3(a.cos(), 0.0, a.sin()), Vec3::Y, v3(-a.sin(), 0.0, a.cos())], v3(0.11, 0.001, 0.055), &m);
         }
         self.vase(v3(w * 0.78, h, -0.03), 0.2);
+        floor_shade(&mut self.k, Vec3::ZERO, w * 1.25, d * 1.6, 0.42);
         self.shoes(v3(w * 0.3, 0.0, 0.0), 0.1);
         if self.r.chance(0.5) {
             self.shoes(v3(-w * 0.35, 0.0, -0.01), -0.08);

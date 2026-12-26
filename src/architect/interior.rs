@@ -1459,10 +1459,10 @@ fn leaf_mesh(s: &LeafSpec) -> Mesh {
         for i in 0..n {
             let x = -hw + w * i as f32 / n as f32;
             let c = shade([0.4, 0.28, 0.18], 0.88 + 0.08 * ((i * 7 + 3) % 4) as f32);
-            k.bx([x + 0.002, 0.01, -t], [x + w / n as f32 - 0.002, h - 0.01, t * 0.4], &wood(c));
+            k.bx([x + 0.002, 0.01, -t], [x + w / n as f32 - 0.002, h - 0.01, t * 0.4], &aged(&wood(c)));
         }
         for y in [h * 0.15, h * 0.8] {
-            k.bx([-hw + 0.03, y, t * 0.4], [hw - 0.03, y + 0.12, t + 0.012], &wood([0.33, 0.23, 0.15]));
+            k.bx([-hw + 0.03, y, t * 0.4], [hw - 0.03, y + 0.12, t + 0.012], &aged(&wood([0.33, 0.23, 0.15])));
             k.bx([-hw, y + 0.04, -t - 0.006], [hw * 0.6, y + 0.08, -t], &iron);
         }
         for z in [-t - 0.05, t + 0.02] {
@@ -1936,7 +1936,7 @@ const OFTEN: [&str; 12] = ["workstation", "desk", "computer_desk", "classroom_de
 
 /// What lights the room and what its light falls on (roomlight.rs): lamps, windows, furniture and colours, from the
 /// middle of the room's floor plan at half the storey's height.
-fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f32, top: f32, lamps: &[(FurnSpec, [f32; 3], f32)], small: &[(Vec3, f32)], fire: bool) -> RoomLight {
+fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f32, top: f32, lamps: &[(FurnSpec, [f32; 3], f32)], small: &[(Vec3, f32, bool)], fire: bool) -> RoomLight {
     let e = era_index(&st.era);
     let c = Vec2::new((r.rect[0] + r.rect[2]) * 0.5, (r.rect[1] + r.rect[3]) * 0.5);
     let (w, d) = (r.rect[2] - r.rect[0], r.rect[3] - r.rect[1]);
@@ -1953,23 +1953,31 @@ fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f3
         let level = 0.7 * (lux / 500.0).powf(0.45) * if e < 4 { 0.4 } else if e == 4 { 0.75 } else { 1.0 };
         q.flux = r3c(level * w * d);
         let flat = lamps.iter().filter(|l| l.0.item == "ceiling_panel").count() * 2 > lamps.len();
-        q.round = if flat { 0.0 } else if e < 4 { 0.9 } else { 0.6 };
+        let track = lamps.iter().all(|l| l.0.item == "track_spots");
+        q.round = if flat { 0.0 } else if track { -1.0 } else if e < 4 { 0.9 } else { 0.6 };
         // (what is let into the ceiling or close under it throws no light on it)
-        q.set_lamps(&lamps.iter().map(|(s, at, _)| [at[0], r3c(if flat || lamps.len() > crate::roomlight::MAX_LAMPS || s.size[1] < 0.15 && at[1] - up > mid - 0.25 { mid - 0.004 } else { (at[1] + s.size[1] * 0.4 - up).min(mid - 0.03) }), at[2], s.size[0] * 0.5, s.size[2] * 0.5]).collect::<Vec<_>>());
+        q.set_lamps(&lamps.iter().map(|(s, at, yaw)| {
+            let (a, b) = if yaw.sin().abs() > 0.7 { (s.size[2], s.size[0]) } else { (s.size[0], s.size[2]) };
+            [at[0], r3c(if flat || lamps.len() > crate::roomlight::MAX_LAMPS || s.size[1] < 0.15 && at[1] - up > mid - 0.25 { mid - 0.004 } else { (at[1] + s.size[1] * 0.4 - up).min(mid - 0.03) }), at[2], a * 0.5, b * 0.5]
+        }).collect::<Vec<_>>());
     }
     // lamps and candles on the furniture, as far as there is room for them
     let own = q.lamps.len();
     if own > 0 && own < crate::roomlight::MAX_LAMPS {
-        let mut small: Vec<_> = small.iter().filter(|(v, _)| v.x.abs() < w * 0.5 && v.z.abs() < d * 0.5).collect();
+        let mut small: Vec<_> = small.iter().filter(|(v, ..)| v.x.abs() < w * 0.5 && v.z.abs() < d * 0.5).collect();
         small.sort_by(|a, b| b.1.total_cmp(&a.1));
         small.truncate(crate::roomlight::MAX_LAMPS - own);
         let more: f32 = small.iter().map(|s| s.1).sum();
         let sum = q.flux + more;
         q.lamps.iter_mut().for_each(|l| l[3] = r3c(l[3] * q.flux / sum));
-        q.lamps.extend(small.iter().map(|(v, k)| [r3c(v.x), r3c(v.y - mid), r3c(v.z), r3c(k / sum), 0.05, 0.05]));
+        q.lamps.extend(small.iter().map(|(v, k, shaded)| {
+            // (roomlight.rs: smaller than 4 cm is a bulb in a shade)
+            let half = if *shaded { 0.03 } else { 0.05 };
+            [r3c(v.x), r3c(v.y - mid), r3c(v.z), r3c(k / sum), half, half]
+        }));
         q.flux = r3c(sum);
     }
-    q.fire = if fire { 5.0 } else { 0.0 };
+    q.fire = if fire { 3.0 } else { 0.0 };
     let windows = l.windows.iter().filter(|v| v.room == r.id).map(|v| {
         let x = v.axis == Axis::X;
         let side = if x { if v.at < c.y { 0.0 } else { 2.0 } } else if v.at > c.x { 1.0 } else { 3.0 };
@@ -2000,7 +2008,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
         // flat panels where the ceiling is a grid of tiles
         let panels = matches!(era_index(&pt.era), 5 | 6) && super::civic::look_of(&p.building, &r.kind).is_some_and(|k| matches!(k, "" | "carpet" | "library" | "lab" | "kids" | "theatre" | "wet"));
         let mut fire = false;
-        let mut lit: Vec<(Vec3, f32)> = vec![];
+        let mut lit: Vec<(Vec3, f32, bool)> = vec![];
         let models = Dresser::new(pt, p, l, r, top);
         for (n, it) in l.items.iter().filter(|i| i.room == r.id).enumerate() {
             let [x0, z0, x1, z1] = it.rect;
@@ -2040,7 +2048,9 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             if models.stand_in(pt, s, it, &spot, n, &spec) {
                 continue;
             }
-            lit.extend(lamps_on(&spec).into_iter().map(|(v, k)| (v3(q.x - c.x, foot, q.y - c.y) + Quat::from_rotation_y(yaw) * v, k)));
+            // (what burns under the wall cupboards has no shade round it)
+            let shaded = era_index(&pt.era) >= 5 && !it.item.contains("cabinets");
+            lit.extend(lamps_on(&spec).into_iter().map(|(v, k)| (v3(q.x - c.x, foot, q.y - c.y) + Quat::from_rotation_y(yaw) * v, k, shaded)));
             if mounted || size[1] < 0.05 && it.kind == "decor" {
                 small.push((spec, local, r3c(yaw)));
                 continue;
@@ -2068,7 +2078,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
                 // (the whole mouth of a hearth glows, its sooty back and sides as well as the flames, so the light comes
                 // from just before the jambs: from deep inside they would cut it off in a line across the floor)
                 let out = if matches!(it.item.as_str(), "hearth" | "cauldron_hearth") { r3c(size[2] * 0.5 - 0.06 - z) } else { 0.0 };
-                pt.light = Some(EntityLight { color: "#ffbd80".into(), brightness: 1.4, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.25, out], size: 0.35, ..Default::default() });
+                pt.light = Some(EntityLight { color: "#ffbd80".into(), brightness: 0.95, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.08, out], size: 0.35, ..Default::default() });
                 let fspec = FurnSpec { item: "flames".into(), size: fs.map(|v| (v * 20.0).round() / 20.0), seed: seed % 4, ..Default::default() };
                 let fsz = Vec3::from(fspec.size);
                 s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 0.0, false, json!({}));

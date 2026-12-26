@@ -34,7 +34,8 @@ pub struct RoomLight {
     /// what the lamps give off together for each 1 of the light's `brightness`: light times square metres (a floor in
     /// noon sun gets 3 per square metre)
     pub flux: f32,
-    /// how much of that goes every way, not just down (0 a flat panel .. 1 a bare bulb)
+    /// how much of that goes every way, not just down (0 a flat panel .. 1 a bare bulb); -1: spots on rails, turned to
+    /// the walls. A lamp whose half size is under 4 cm is a bulb in a shade.
     pub round: f32,
     /// light of open fires, which shine by themselves: here only what the walls throw back of it (as `flux`, for a
     /// brightness of 1)

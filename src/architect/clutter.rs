@@ -4,6 +4,7 @@
 //! surface a thing stands on, and it faces +z before its `yaw`.
 
 use super::furniture::*;
+use super::greenery::floor_shade;
 use super::kit::*;
 use super::shapes::ripple;
 use glam::{Quat, Vec3};
@@ -699,9 +700,11 @@ impl F {
         let c = self.any(&[[0.2, 0.15, 0.12], [0.1, 0.1, 0.1], [0.42, 0.3, 0.2], [0.62, 0.61, 0.58], [0.25, 0.29, 0.36]]);
         let (m, sole, dark) = (plain(c, 0.55), plain(if c[0] > 0.5 || c[2] > 0.3 { [0.78, 0.77, 0.73] } else { [0.09, 0.08, 0.075] }, 0.8), plain([0.07, 0.06, 0.055], 1.0));
         self.stand_at(at, yaw, |f| {
+            floor_shade(&mut f.k, v3(0.0, 0.0, 0.0), 0.19, 0.22, 0.6);
             for s in [-1.0f32, 1.0] {
                 let (turn, back) = (f.r.range([-0.16, 0.16]), f.r.range([-0.03, 0.03]));
                 f.stand_at(v3(s * 0.065, 0.0, back), turn, |f| {
+                    floor_shade(&mut f.k, Vec3::ZERO, 0.075, 0.18, 0.85);
                     // the outline of a foot, wider at the ball
                     let ring = |z: f32| 0.027 + 0.017 * (1.0 - ((z - 0.055) / 0.09).powi(2)).max(0.0) + 0.006 * (1.0 - ((z + 0.09) / 0.05).powi(2)).max(0.0);
                     let zs = [-0.14f32, -0.133, -0.09, -0.03, 0.02, 0.065, 0.105, 0.132, 0.141, 0.144];

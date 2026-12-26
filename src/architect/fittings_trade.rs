@@ -4,6 +4,7 @@
 
 use super::fittings::CORNERS;
 use super::furniture::*;
+use super::greenery::floor_shade;
 use super::kit::*;
 use super::shapes::ripple;
 use glam::{Quat, Vec3};
@@ -1321,8 +1322,10 @@ impl F {
             for i in 0..3 {
                 let a = i as f32 / 3.0 * TAU;
                 self.k.tube(&[v3(a.cos() * 0.2, 0.0, a.sin() * 0.2), v3(0.0, h - 0.32, 0.0)], 0.012, 6, &self.c.wood.clone());
+                floor_shade(&mut self.k, v3(a.cos() * 0.2, 0.0, a.sin() * 0.2), 0.06, 0.06, 0.75);
             }
         } else {
+            floor_shade(&mut self.k, Vec3::ZERO, 0.21, 0.21, 0.7);
             self.k.turned(Vec3::ZERO, &[(0.14, 0.0), (0.13, 0.02), (0.014, 0.035), (0.012, h - 0.25)], 14, [1.0; 2], &m);
         }
         self.k.turned(Vec3::ZERO, &[(0.2, h - 0.3), (0.15, h), (0.147, h), (0.196, h - 0.3)], 18, [1.0; 2], &shade_c);
@@ -1332,7 +1335,9 @@ impl F {
     fn side_table(&mut self) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
         let wd = self.c.wood;
+        floor_shade(&mut self.k, Vec3::ZERO, w * 1.4, d * 1.4, 0.4);
         if self.r.chance(0.5) {
+            floor_shade(&mut self.k, Vec3::ZERO, w * 0.85, w * 0.85, 0.7);
             self.k.turned(Vec3::ZERO, &[(w * 0.6, 0.0), (w * 0.55, 0.02), (0.025, 0.05), (0.03, h - 0.05), (w * 0.96, h - 0.024), (w, h - 0.016), (w, h - 0.005), (w * 0.992, h), (0.0, h)], 28, [1.0; 2], &wd);
         } else {
             self.k.bx([-w, h - 0.03, -d], [w, h, d], &wd);
