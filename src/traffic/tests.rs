@@ -494,8 +494,9 @@ fn modern_towns_keep_moving_in_the_morning() {
 }
 
 /// A congested two-lane street: slow cars spaced 22 m. Returns seconds for the test car to cover 900 m, and the most cars pulled over at once.
-fn congested_run(emergency: bool) -> (f32, usize) {
-    let mut net = build(&[road(&[(-1200.0, 0.0), (1200.0, 0.0)], "street")]);
+fn congested_run(emergency: bool, class: &str) -> (f32, usize) {
+    let mut net = build(&[road(&[(-1200.0, 0.0), (1200.0, 0.0)], class)]);
+    let (left, right) = net.roads[0].as_ref().unwrap().profile.kerbs(false);
     let mut sim = TrafficSim::new(quiet());
     sim.ensure_index(&net);
     let (l, _) = lane_at(&net, (-1100.0, 1.0), (1.0, 0.0));
@@ -526,6 +527,12 @@ fn congested_run(emergency: bool) -> (f32, usize) {
         sim.step(&mut net, 0.1);
         assert!(overlaps(&sim).is_empty(), "step {step}: {:?}", overlaps(&sim));
         pulled = pulled.max(sim.stats.pulled_over);
+        for c in sim.cars.iter().filter(|c| c.yield_to.is_some()) {
+            let (Seg::Lane(at), Some(p)) = (c.seg, c.pos) else { continue };
+            let side = net.lane(at).map_or(0.0, |x| x.offset).signum();
+            let tyres = p.y * side + c.width * 0.5;
+            assert!(tyres < if side > 0.0 { right } else { -left } + 0.02, "step {step}: a car pulled over onto the pavement on a {class}: {tyres:.2}");
+        }
         let Some(c) = sim.car(id) else { return (sim.t as f32, pulled) };
         if c.seg == Seg::Lane(l) && c.s >= start + 900.0 {
             return (sim.t as f32, pulled);
@@ -536,11 +543,13 @@ fn congested_run(emergency: bool) -> (f32, usize) {
 
 #[test]
 fn emergency_vehicle_gets_through_congestion_and_others_pull_over() {
-    let (t_normal, _) = congested_run(false);
-    let (t_em, pulled) = congested_run(true);
-    println!("900 m on a congested street: normal car {t_normal:.0} s, emergency vehicle {t_em:.0} s; up to {pulled} cars pulled over at once");
-    assert!(t_em < t_normal * 0.6, "the emergency vehicle is much faster");
-    assert!(pulled >= 3, "cars pull over");
+    for class in ["street", "main"] {
+        let (t_normal, _) = congested_run(false, class);
+        let (t_em, pulled) = congested_run(true, class);
+        println!("900 m on a congested {class}: normal car {t_normal:.0} s, emergency vehicle {t_em:.0} s; up to {pulled} cars pulled over at once");
+        assert!(t_em < t_normal * 0.6, "the emergency vehicle is much faster on a {class}");
+        assert!(pulled >= 3, "cars pull over on a {class}");
+    }
 }
 
 #[test]

@@ -178,6 +178,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Parked and distant cars no longer float: each measures the road under its own wheels and leans with a sloping street.
   They took the height of the nearest point of a grid, which beside a kerb was the pavement.
 - On wide streets, wheels and shoes near the middle no longer sink into the road.
+- Cars that pull over for an emergency vehicle stop beside the kerb, no longer with two wheels on the pavement. Where the
+  road is narrow, the emergency vehicle passes them over the centre line when that is free.
 - A kerb is a step for wheels and shoes: people on its first metre of pavement stand on it, and a car goes up it within a
   hand's length. The ground under them was blended over a metre.
 - In a town, paint, glass and chrome mirror a ragged line of trees and houses against the sky. It slides over a car as
