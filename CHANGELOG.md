@@ -33,6 +33,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The thick beds of a sandstone wall overhang the soft ones below and throw a shade on them, as deep as the sun stands high.
 - Sandy coasts are sand down to the water, with shingle on a stretch here and there; waves leave their stones in lines, most
   of them small. Dark shingle came up in every trough of the ripples. Pools of a marsh gather in its hollows.
+- Brooks and rivers of a simulated planet bend, widen and narrow, with a steep bank in one place and a flat bar of stones in
+  the next. They ran in straight ditches with walls. Snow no longer ends along the straight edges of triangles.
 
 ### Trains between towns
 - `plan_railways {build: true}` joins the towns by a railway: a double track with easy grades and wide bends that goes
