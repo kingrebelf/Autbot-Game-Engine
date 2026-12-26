@@ -38,7 +38,7 @@ try:
         q.sort(key=lambda e: -n(e)); t = q[[0, 7, 15][shot] % len(q)]
         e = call("get_entity", {"id": t["id"]}); e = e.get("entity", e); a = math.radians(e["rotation"][0]); X, Y, Z = e["position"]
         cam = {"x": X + 1.7 * math.sin(a) + .3 * math.cos(a), "y": Y + 1.55, "z": Z + 1.7 * math.cos(a) - .3 * math.sin(a), "look_at": [X, Y + 1.3, Z]}
-        call("set_camera", dict(cam, mode="fly")); call("wait", {"seconds": 12 if shot else 25})
+        call("set_camera", dict(cam, y=cam["y"] - 1.72, mode="fly")); call("wait", {"seconds": 25})
         e = call("get_entity", {"id": t["id"]}); e = e.get("entity", e); a = math.radians(e["rotation"][0]); X, Y, Z = e["position"]
         cam = {"x": X + 1.7 * math.sin(a) + .3 * math.cos(a), "y": Y + 1.55, "z": Z + 1.7 * math.cos(a) - .3 * math.sin(a), "look_at": [X, Y + 1.3, Z]}
         call("screenshot", dict(cam, width=1920, height=1080, path=f"{out}_{shot}.jpg")); 

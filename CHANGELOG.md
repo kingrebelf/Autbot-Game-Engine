@@ -3098,6 +3098,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Long hair is swept back from the forehead over its hairline, which was a blurred band of colour. A parting is a line of a
   millimetre or two that is lost in the first hairs; locks no longer dip under the scalp's shade in torn patches.
 - Hair tied back begins with fine hairs instead of a blurred edge, and dark cropped hair darkens evenly from the brow up.
+- A goatee ends under the chin and a beard halfway under the jaw: both ran down the throat, a dark stripe on a raised head.
 
 ## 0.1.0
 

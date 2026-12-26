@@ -22,7 +22,8 @@ fn field(q: Vec3, style: &str, my: f32) -> (f32, f32) {
     let off = sstep(1.0, 1.35, (x / 0.27).hypot((q.y - my) / 0.085));
     let front = sstep(0.35, 0.7, q.z);
     let cheek = my + 0.07 + 1.15 * (x - 0.30).max(0.0).powf(1.3) + 0.012 * (q.z * 37.0).sin();
-    let under = sstep(5.98, 6.20, q.y - 0.25 * (0.9 - q.z).clamp(0.0, 0.5));
+    // (shaved from halfway back under the jaw: not down the throat into the collar)
+    let under = sstep(5.98, 6.20, q.y - 0.25 * (0.9 - q.z).clamp(0.0, 0.5)) * sstep(0.78, 1.02, q.z + 2.5 * (q.y - 6.17).max(0.0));
     // (up along the jaw it stays before the ear)
     let beard = sstep(0.0, 0.14, cheek - q.y) * off * under * sstep(7.33, 7.20, q.y) * sstep(0.02, 0.22, q.z - 0.62 * sstep(6.60, 6.95, q.y));
     // (it slopes from under the nose down to the mouth's corners: as high out there it is two patches on the cheeks)
@@ -30,7 +31,8 @@ fn field(q: Vec3, style: &str, my: f32) -> (f32, f32) {
     let lip = sstep(0.0, 0.04, q.y - (my + 0.03)) * sstep(0.0, 0.05, nose - q.y) * sstep(0.0, 0.08, 0.33 - x) * off * front * (0.45 + 0.55 * sstep(0.0, 0.035, x));
     let corner = sstep(0.0, 0.05, 0.075 - (x - 0.31).abs()) * sstep(-0.12, -0.03, q.y - my) * sstep(0.0, 0.06, my + 0.08 - q.y) * front * if style == "moustache" { 0.45 } else { 0.9 };
     let mou = lip.max(corner);
-    let chin = sstep(0.0, 0.1, 0.27 - x) * sstep(0.0, 0.05, my - 0.075 - q.y) * sstep(6.06, 6.24, q.y) * off * front;
+    // (and it ends under the chin: further back it is a stripe down the throat as soon as the head is raised. Narrower downwards)
+    let chin = sstep(0.0, 0.1, 0.27 - 0.10 * sstep(6.45, 6.15, q.y) - x) * sstep(0.0, 0.05, my - 0.075 - q.y) * sstep(6.06, 6.24, q.y) * off * front * sstep(1.20, 1.38, q.z);
     let all = match style {
         "moustache" => mou,
         "goatee" => chin.max(mou * 0.95),
