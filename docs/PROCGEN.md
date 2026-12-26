@@ -218,10 +218,10 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   ![Horns and canyon walls](images/peaks_and_canyon_walls.jpg)
   ![The start world's mountain before and after horns on lower ranges](images/summits_before_after.jpg)
 - **Ranges of simulated planets** (`range_shape` in `src/procgen.rs`, only on bodies with a planet map): the map lifts
-  a mountain as one broad, smooth cone. From 120 m above the sea, and fully from 450 m, `range_shape` takes the place of
+  a mountain as one broad, smooth cone. From 60 m above the sea, and fully from 300 m, `range_shape` takes the place of
   the broken crests there. It lowers the smooth dome a little and lays `ribs` (`src/gully.rs`) on it: ridges and valleys
   1024 to 128 m apart that run down the map's own slope (`GeoAt.g`), each size turned by the faces of the size above it,
-  so side ridges branch off the large ones and the summit is where they meet. Land below 120 m keeps its height to the
+  so side ridges branch off the large ones and the summit is where they meet. Land below 60 m keeps its height to the
   centimetre. The turn is a fixed share of the slope: were it the slope of the larger ribs itself, the small ones would
   spin round within a few metres on gentle land and tear the ground (test `ribs_do_not_tear`).
   Where crests of several sizes and a rib peak at one point they would add up to a thorn, so the upper part of the sum is
