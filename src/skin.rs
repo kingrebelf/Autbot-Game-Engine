@@ -123,8 +123,8 @@ pub struct Desk {
     pub ids: std::collections::HashSet<u32>,
     /// `Skinner::seen`
     pub seen: Arc<HashMap<i32, (bool, f32)>>,
-    /// `Renderer::gpu_skinning_ok`; None before the first look
-    pub ok: Option<bool>,
+    /// it has looked at the skinner once
+    pub looked: bool,
 }
 
 impl Desk {
@@ -154,7 +154,7 @@ impl Desk {
     /// Look at the skinner again.
     pub fn look(&mut self, r: &crate::renderer::Renderer) {
         self.seen = Arc::new(r.skin.seen.clone());
-        self.ok = Some(r.gpu_skinning_ok());
+        self.looked = true;
     }
 }
 
@@ -193,7 +193,8 @@ pub struct Skinner {
     cloth_grown: bool,
     slots: HashMap<u32, Slot>,
     pending: Vec<u32>,
-    bind: Option<(wgpu::BindGroup, u64)>,
+    /// a bind group for each window of the vertex buffer, and the buffer's generation
+    bind: Option<(Vec<wgpu::BindGroup>, u64)>,
     vbuf_gen: u64,
     /// animated ranges to watch (base vertex -> reach in model units), set by the animation tick
     pub watch: HashMap<i32, f32>,
@@ -206,7 +207,7 @@ pub struct Skinner {
     /// after it, in the same encoder (Renderer::render, Rt::entity_vertices_changed)
     pub last_ranges: Vec<(u32, i32)>,
     /// the largest storage buffer one binding may cover (buffers grow to at most this)
-    max_bytes: u64,
+    pub(crate) max_bytes: u64,
 }
 
 /// A buffer size for `len` bytes with room to grow, within the binding limit.
@@ -218,11 +219,52 @@ fn storage(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: bytes.max(256).next_multiple_of(256), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
 }
 
+fn params(device: &wgpu::Device, windows: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor { label: Some("skin params"), size: windows as u64 * PARAMS, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
+}
+
+/// One binding covers 2 GB at the most, and the entity meshes of a big city are more than that. So the shader sees the
+/// vertex buffer through windows that overlap by half: a range starting in the first half of one lies wholly in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Windows {
+    /// bytes of the vertex buffer
+    size: u64,
+    /// from one window to the next
+    step: u64,
+}
+
+/// The parameters of each window's dispatch lie this far apart (the largest offset alignment a device may ask for).
+const PARAMS: u64 = 256;
+
+impl Windows {
+    fn new(size: u64, max: u64) -> Windows {
+        Windows { size, step: if size <= max { size.max(1) } else { max / 2 / PARAMS * PARAMS } }
+    }
+
+    fn count(&self) -> usize {
+        self.size.div_ceil(self.step) as usize
+    }
+
+    /// Offset and length of a window.
+    fn at(&self, k: usize) -> (u64, u64) {
+        let o = k as u64 * self.step;
+        (o, (self.step * 2).min(self.size - o))
+    }
+
+    /// The window that holds these vertices, and the first of them counted from its start. None: past the end of the
+    /// buffer, or more than half a window.
+    fn holding(&self, first: u32, count: u32) -> Option<(usize, u32)> {
+        let (a, n) = (first as u64 * 32, count as u64 * 32);
+        let k = a / self.step;
+        (a + n <= self.size && n <= self.step).then(|| (k as usize, ((a - k * self.step) / 32) as u32))
+    }
+}
+
 impl Skinner {
     pub fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("skin"), source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/skin.wgsl").into()) });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("skin"), layout: None, module: &module, entry_point: Some("skin"), compilation_options: Default::default(), cache: None });
-        let params = device.create_buffer(&wgpu::BufferDescriptor { label: Some("skin params"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let params = params(device, 1);
         Skinner {
             pipeline,
             params,
@@ -534,24 +576,26 @@ impl Skinner {
                 queue.write_buffer(&self.cloth_buf, (lo * 4) as u64, bytemuck::cast_slice(&self.cloth_cpu[lo..hi]));
             }
         }
-        // jobs, each with its first workgroup; ranges past the end of the vertex buffer are skipped
-        let vcount = (vbuf.size() / 32) as u32;
+        // jobs, window by window, each with its first workgroup; ranges past the end of the vertex buffer are skipped
+        let windows = Windows::new(vbuf.size(), self.max_bytes);
         let mut ids = std::mem::take(&mut self.pending);
         ids.sort_unstable();
         ids.dedup();
-        let mut jobs = Vec::with_capacity(ids.len());
-        let mut total = 0u32;
+        let mut of: Vec<Vec<Job>> = vec![vec![]; windows.count()];
+        let mut totals = vec![0u32; of.len()];
         for id in ids {
             let Some(s) = self.slots.get(&id) else { continue };
-            if s.count == 0 || s.dst + s.count > vcount {
+            if s.count == 0 {
                 continue;
             }
+            let Some((k, dst)) = windows.holding(s.dst, s.count) else { continue };
             let (cmap, cofs) = if s.cofs != NONE && s.cmap != NONE { (s.cmap, s.cofs) } else { (NONE, NONE) };
-            jobs.push(Job { dst: s.dst, src: s.src, count: s.count, pal: s.pal, wg0: total, mofs: s.mofs, mw: s.mw, cmap, cofs, pad: [0; 3] });
-            total += s.count.div_ceil(WG);
+            of[k].push(Job { dst, src: s.src, count: s.count, pal: s.pal, wg0: totals[k], mofs: s.mofs, mw: s.mw, cmap, cofs, pad: [0; 3] });
+            totals[k] += s.count.div_ceil(WG);
             self.last_vertices += s.count as usize;
             self.last_ranges.push((s.first_index, s.dst as i32));
         }
+        let jobs = of.concat();
         if jobs.is_empty() {
             return;
         }
@@ -562,31 +606,45 @@ impl Skinner {
             rebind = true;
         }
         queue.write_buffer(&self.job_buf, 0, bytemuck::cast_slice(&jobs));
-        let wg_x = total.min(WG_X);
-        queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&[jobs.len() as u32, wg_x, total, 0]));
+        if self.params.size() < of.len() as u64 * PARAMS {
+            self.params = params(device, of.len());
+            rebind = true;
+        }
+        let mut first = 0;
+        for (k, (l, total)) in of.iter().zip(&totals).enumerate().filter(|x| !x.1.0.is_empty()) {
+            queue.write_buffer(&self.params, k as u64 * PARAMS, bytemuck::cast_slice(&[l.len() as u32, WG_X.min(*total), *total, first]));
+            first += l.len() as u32;
+        }
         let vb_key = self.vbuf_gen;
         if rebind || self.bind.as_ref().is_none_or(|(_, k)| *k != vb_key) {
-            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("skin"),
-                layout: &self.pipeline.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: self.src_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: self.pal_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: self.job_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: vbuf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 4, resource: self.params.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 5, resource: self.mofs_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 6, resource: self.morph_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 7, resource: self.mw_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 8, resource: self.cloth_buf.as_entire_binding() },
-                ],
-            });
-            self.bind = Some((bg, vb_key));
+            let part = |buffer, (offset, size)| wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer, offset, size: std::num::NonZeroU64::new(size) });
+            let group = |k: usize| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("skin"),
+                    layout: &self.pipeline.get_bind_group_layout(0),
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: self.src_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 1, resource: self.pal_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 2, resource: self.job_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 3, resource: part(vbuf, windows.at(k)) },
+                        wgpu::BindGroupEntry { binding: 4, resource: part(&self.params, (k as u64 * PARAMS, 16)) },
+                        wgpu::BindGroupEntry { binding: 5, resource: self.mofs_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 6, resource: self.morph_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 7, resource: self.mw_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 8, resource: self.cloth_buf.as_entire_binding() },
+                    ],
+                })
+            };
+            let groups = (0..windows.count()).map(group).collect();
+            self.bind = Some((groups, vb_key));
         }
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("skin"), timestamp_writes: None });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.bind.as_ref().unwrap().0, &[]);
-        pass.dispatch_workgroups(wg_x, total.div_ceil(wg_x), 1);
+        for (group, total) in self.bind.as_ref().unwrap().0.iter().zip(&totals).filter(|x| *x.1 > 0) {
+            let wg_x = WG_X.min(*total);
+            pass.set_bind_group(0, group, &[]);
+            pass.dispatch_workgroups(wg_x, total.div_ceil(wg_x), 1);
+        }
     }
 
     /// Record what the main view saw of the watched animated ranges this frame (for animation level of detail).
@@ -614,6 +672,29 @@ impl Skinner {
 
 #[cfg(test)]
 mod tests {
+    use super::Windows;
+
+    /// Whatever the size of the vertex buffer, every range of it lies wholly in the window it is given.
+    #[test]
+    fn every_range_lies_in_one_window() {
+        let max = (1u64 << 31) - 4;
+        for size in [32u64, 1 << 20, 1 << 30, 1 << 31, (5 << 30) + 32 * 7] {
+            let w = Windows::new(size, max);
+            assert_eq!(w.count() == 1, size <= max, "{size}: {w:?}");
+            let all = (size / 32) as u32;
+            for count in [1u32, 75_000, 1 << 20] {
+                for first in (0..40).map(|k| (all as u64 * k / 40) as u32).chain([all.saturating_sub(count)]).filter(|f| f + count <= all) {
+                    let (k, dst) = w.holding(first, count).unwrap();
+                    let (offset, len) = w.at(k);
+                    assert!(k < w.count() && len <= max && offset % 256 == 0 && offset + len <= size);
+                    assert_eq!(offset + dst as u64 * 32, first as u64 * 32);
+                    assert!((dst + count) as u64 * 32 <= len, "{count} at {first} of {all}");
+                }
+            }
+            assert_eq!(w.holding(all, 1), None);
+        }
+    }
+
     /// Buffers grow with room to spare, but never past what one binding may cover (a crowd of people with
     /// blend shapes once asked lavapipe for a 164 MB binding over its 128 MB limit).
     #[test]

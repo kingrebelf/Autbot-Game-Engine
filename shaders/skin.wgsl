@@ -1,4 +1,4 @@
-// GPU skinning (src/skin.rs). One dispatch a frame skins every animated entity that needs a new pose:
+// GPU skinning (src/skin.rs). One dispatch a frame (one per 1 GB of entity vertices) skins every animated entity that needs a new pose:
 // each job reads a model's bind-space vertices and the instance's bone palette (world * inverse bind) and
 // writes position and normal into the instance's own range of the entity vertex buffer. Colour, uv and
 // flags of the destination vertex are left as they are (they were copied there with the rest pose).
@@ -13,11 +13,11 @@ struct Src {
 }
 
 struct Job {
-    dst: u32,   // first vertex of the instance in the entity vertex buffer
+    dst: u32,   // first vertex of the instance in the part of the entity vertex buffer that is bound
     src: u32,   // first bind-space vertex of the model
     count: u32, // vertices
     pal: u32,   // first palette matrix of the instance
-    wg0: u32,   // first workgroup of this job (jobs are sorted by it)
+    wg0: u32,   // first workgroup of this job in its dispatch (its jobs are sorted by it)
     mofs: u32,  // first of the model's morph offsets (one per vertex and one more), or 0xffffffff: no morphs
     mw: u32,    // first of the instance's morph weights
     cmap: u32,  // first word of the model's cloth map (2 a vertex), or 0xffffffff
@@ -42,13 +42,13 @@ struct Params {
     njobs: u32,
     wg_x: u32,  // workgroups per row of the dispatch
     total: u32, // workgroups in all
-    p0: u32,
+    first: u32, // this dispatch's first job
 }
 
 @group(0) @binding(0) var<storage, read> src: array<Src>;
 @group(0) @binding(1) var<storage, read> pal: array<mat4x4<f32>>;
 @group(0) @binding(2) var<storage, read> jobs: array<Job>;
-// the entity vertex buffer as words: 8 per vertex (pos.xyz, normal, colour, uv.xy, flags)
+// a window of the entity vertex buffer (skin.rs `Windows`) as words: 8 per vertex (pos.xyz, normal, colour, uv.xy, flags)
 @group(0) @binding(3) var<storage, read_write> dst: array<u32>;
 @group(0) @binding(4) var<uniform> prm: Params;
 @group(0) @binding(5) var<storage, read> mofs: array<u32>;
@@ -81,8 +81,8 @@ fn skin(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
         return;
     }
     // the last job that starts at or before this workgroup
-    var lo = 0u;
-    var hi = prm.njobs;
+    var lo = prm.first;
+    var hi = prm.first + prm.njobs;
     while (hi - lo > 1u) {
         let mid = (lo + hi) / 2u;
         if (jobs[mid].wg0 <= w) {
