@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Wet streets and worn roads
+- Puddles darken the road first and mirror only where they are deep, with a soft edge, and mirror the houses that reach
+  above the picture. They were pale shapes like spilt paint. By day a wet road no longer looks like waves on a lake.
+- On an old road the wheels leave two paler paths a lane with a dark line of oil between them, and more oil spots.
+- City pavements have darker stains and dirt along their joints.
+
 ### Railway engines
 - Goods wagons no longer stand about without an engine: in rail yards and beside quays a tank engine with coupled wheels,
   rods, side tanks and a cab stands at their head, or, from the time of motorways on, a shunting diesel with railings,
