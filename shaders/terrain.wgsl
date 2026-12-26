@@ -2780,7 +2780,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var mud_rim = 0.0;
     if (bio && bs.e.z > 0.0) {
         // (they gather: chains of them in one hollow of the marsh, and hundreds of metres of firm ground beside it)
-        let pf = patch_n * 0.55 + var2 * 0.45 + 0.34 * tnoise3(wp, 1, 9u, 0x745u).x + 0.12 * tnoise3(wp, 1, 7u, 0x746u).x - 0.05;
+        let pf = patch_n * 0.55 + var2 * 0.45 + 0.30 * tnoise3(wp, 1, 9u, 0x745u).x + 0.12 * tnoise3(wp, 1, 7u, 0x746u).x - 0.13;
         let pt = 0.80 - 0.5 * bs.e.z;
         // (far off the slope is a coarse triangle's: a flat one would be one pool from edge to edge, so there the
         // pools are read as small and scattered, a fraction of each pixel, whatever the slope)
