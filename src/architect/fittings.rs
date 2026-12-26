@@ -1008,7 +1008,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         // the pan at the back wall
         let wide = self.w > 1.3;
         let mut r = Rng::new(1);
-        let mut o = F { k: Kb::default(), c: colours(self.e, self.tier, &mut r), r, e: self.e, tier: self.tier, head: 0.0, analog: self.analog, lit: vec![], w: 0.4, h: 0.8, d: 0.7 };
+        let mut o = F { k: Kb::default(), c: colours(self.e, self.tier, &mut r), r, e: self.e, tier: self.tier, head: 0.0, bare: false, analog: self.analog, lit: vec![], w: 0.4, h: 0.8, d: 0.7 };
         o.wc(wide);
         self.k.place(&o.k, v3(if wide { -w + 0.5 } else { 0.0 }, 0.0, -d + 0.36), 0.0);
     }

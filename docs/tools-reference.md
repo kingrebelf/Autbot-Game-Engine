@@ -2413,8 +2413,9 @@ How traffic is doing: cars per simulation level (full, rigid, light, abstract), 
 | --- | --- | --- | --- |
 | `roads` | integer | no | How many of the most congested roads to list (default 10). |
 | `violations` | integer | no | How many recent violations to list (default 20). |
+| `touching` | boolean | no | Also list every traffic car whose outline reaches into another car, a person or a vehicle now (default false). |
 
-Returns: `{running, settings, hour, counts, levels, mean_speed_kmh, trips_done, junction_entries, lane_changes, overtakes, parked_ok, spawned, despawned, deadlocked, max_stuck_s, recovered, violations: {total, by_kind_recent, recent}, congestion: [{road, cars, mean_speed_kmh, limit_kmh, speed_ratio, cars_per_lane_km}], ms}`
+Returns: `{running, settings, hour, counts, levels, mean_speed_kmh, trips_done, junction_entries, lane_changes, overtakes, parked_ok, spawned, despawned, deadlocked, max_stuck_s, recovered, violations: {total, by_kind_recent, recent}, congestion: [{road, cars, mean_speed_kmh, limit_kmh, speed_ratio, cars_per_lane_km}], ms, touching?: [{kind: "same lane" | "neighbouring lanes" | "junction" | "bay" | "person" | "vehicle", depth_m, at, car, other}]}`
 
 ### `set_traffic`
 
