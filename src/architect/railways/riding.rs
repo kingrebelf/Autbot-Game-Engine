@@ -231,7 +231,7 @@ fn offer(e: &mut Engine, lines: &[Line], press: bool) {
         let p = e.player_local().as_vec3();
         for l in lines.iter().filter(|l| l.rail.body == here) {
             for k in 0..l.table.trains {
-                if l.bodies[k].is_empty() {
+                if l.bodies[k].len() < l.units.iter().filter(|u| u.leaf.is_none()).count() {
                     continue;
                 }
                 let t = l.table.now(k, e.time);
@@ -241,7 +241,7 @@ fn offer(e: &mut Engine, lines: &[Line], press: bool) {
                 let s = spot_of(l, &t, p);
                 let room = inside(&l.units);
                 let out = s.x * platform_side(l, &t);
-                if (1.2..4.2).contains(&out) && (s.y - PLATFORM_TOP).abs() < 0.8 && s.u > room.walk.0 - 1.0 && s.u < room.walk.1 + 1.0 && (s.u - room.door(s.u)).abs() < 6.0 {
+                if (1.2..5.6).contains(&out) && (-1.5..0.9).contains(&(s.y - PLATFORM_TOP)) && s.u > room.walk.0 - 1.0 && s.u < room.walk.1 + 1.0 && (s.u - room.door(s.u)).abs() < 7.0 {
                     found = Some((l, k, t, s, room));
                 }
             }

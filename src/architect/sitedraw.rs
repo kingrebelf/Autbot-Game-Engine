@@ -227,6 +227,13 @@ pub fn ready(s: &SiteItem, has: impl Fn(&str) -> bool, add: impl FnOnce(String, 
     (name, c, size)
 }
 
+/// Make the model of an item and remember its box, so that `ready` need not: for another thread than the frame's.
+pub fn make(s: &SiteItem) -> Mesh {
+    let (m, c, size) = object_unit(s);
+    BOXES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(s.key(), (c, size));
+    m
+}
+
 pub(super) fn draw(pt: &mut Painter, plan: &SettlementPlan) {
     let (year, tech, region) = plan.facility.as_ref().map_or((0, 8.0, pt.region.clone()), |f| (f.year, f.technology, f.region.clone()));
     surfaces(pt, plan);
