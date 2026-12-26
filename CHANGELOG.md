@@ -182,6 +182,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   road is narrow, the emergency vehicle passes them over the centre line when that is free.
 - A kerb is a step for wheels and shoes: people on its first metre of pavement stand on it, and a car goes up it within a
   hand's length. The ground under them was blended over a metre.
+- Cars have a filler flap, and the maker's mark and the model's name on the tail. Reflections run smoothly over the wheel
+  arches; they had a ragged edge there.
+- The dotted white line along the bottom of bumpers and sills is gone.
 - In a town, paint, glass and chrome mirror a ragged line of trees and houses against the sky. It slides over a car as
   it drives by. Traced reflections still show the real street.
 - What you see right through a car is darkened by both panes, and cabins are as dark as real
