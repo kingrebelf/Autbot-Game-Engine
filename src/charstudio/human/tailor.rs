@@ -729,13 +729,13 @@ fn spread(pos: &[Vec3], tris: &[[u32; 3]]) -> (Vec<Vec<(u32, f32)>>, Vec<bool>) 
 fn even_seam(c: &mut Cloth) {
     let on: Vec<bool> = c.v.iter().map(|v| cut::arm(v.b).abs() < 2e-3).collect();
     let line: Vec<Vec<u32>> = c.near().iter().enumerate().map(|(i, n)| if on[i] { n.iter().copied().filter(|&j| on[j as usize]).collect() } else { vec![] }).collect();
-    for round in 0..10 {
+    for round in 0..28 {
         // (one step in, one nearly as far out: the armhole does not shrink)
         let k = if round % 2 == 0 { 0.55 } else { -0.50 };
         let old: Vec<Vec3> = c.v.iter().map(|v| v.p).collect();
         for (i, n) in line.iter().enumerate() {
-            if let [a, b] = n[..] {
-                let m = (old[a as usize] + old[b as usize]) * 0.5;
+            if n.len() > 1 {
+                let m = n.iter().map(|&j| old[j as usize]).sum::<Vec3>() / n.len() as f32;
                 c.v[i].p = old[i] + (m - old[i]) * k;
             }
         }
