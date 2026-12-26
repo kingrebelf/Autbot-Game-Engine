@@ -17,7 +17,9 @@ pub struct Maneuver {
 }
 
 /// Top speed in and out of spaces, m/s.
-const SPEED: f32 = 2.2;
+pub const SPEED: f32 = 2.2;
+/// ... and along the lanes of a car park.
+const LOT_SPEED: f32 = 4.0;
 /// How far past a kerb space, along the lane, a car stands before it backs in, and comes back to the lane.
 pub const PAST: f32 = 8.0;
 /// How far one may reach into the outline of a neighbour in the next bay (outlines are boxes, cars are not), m.
@@ -54,6 +56,13 @@ impl Maneuver {
         self
     }
 
+    /// Back the way it came.
+    fn turn_round(&mut self) {
+        self.poses.reverse();
+        self.s = self.len - self.s;
+        self.back = !self.back;
+    }
+
     /// The speed for the place it is at: slow to start, to change direction and to stop.
     fn speed(&self) -> f32 {
         let mut to_turn = self.len - self.s;
@@ -65,7 +74,10 @@ impl Maneuver {
                 break;
             }
         }
-        (2.0 * 1.2 * to_turn).sqrt().clamp(0.35, SPEED)
+        // (through a car park it rolls on, as long as the way is straight)
+        let ahead = self.len - self.s;
+        let top = if !now && ahead > 12.0 && self.at(self.s).1.dot(self.at(self.s + 5.0).1) > 0.95 { LOT_SPEED } else { SPEED };
+        (2.0 * 1.2 * to_turn).sqrt().clamp(0.35, top)
     }
 }
 
@@ -178,6 +190,11 @@ pub fn stop_for(net: &RoadNetwork, sp: SpaceId) -> Option<f32> {
     (s < lane.length - 4.0).then_some(s)
 }
 
+/// Does a car that comes along the lane to `s` go on nose first into the space, without a stop?
+pub fn rolls_in(net: &RoadNetwork, sp: SpaceId, s: f32) -> bool {
+    net.space(sp).is_some_and(|x| s <= x.lane_s + 0.1)
+}
+
 /// Does the way run clear of the cars that stand about it?
 fn clear_of_parked(sim: &TrafficSim, me: CarId, m: &Maneuver, half: Vec2) -> bool {
     let (a, b) = (geom::xz(m.poses[0].0), geom::xz(m.poses[m.poses.len() - 1].0));
@@ -286,7 +303,7 @@ pub fn roll(sim: &mut TrafficSim, i: usize, dt: f32) -> bool {
     let Some(mut m) = sim.cars[i].maneuver.take() else { return true };
     let wait = somebody_there(sim, i, &m);
     let c = &mut sim.cars[i];
-    let v = if wait { 0.0 } else { m.speed().min(c.v + 1.5 * dt) };
+    let v = if wait { 0.0 } else { m.speed().clamp(c.v - 2.5 * dt, c.v + 1.5 * dt) };
     c.wait = if wait { c.wait + dt } else { 0.0 };
     c.why = if wait { "waiting for room to park" } else { "" };
     c.v = v;
@@ -300,6 +317,34 @@ pub fn roll(sim: &mut TrafficSim, i: usize, dt: f32) -> bool {
 /// How long a driver waits for somebody in the way of parking before driving on, s.
 const PATIENCE: f32 = 8.0;
 
+/// A car on its way out of its space and somebody beside it wait for each other: it goes back in and tries again later.
+/// True when it stands in its space again.
+pub fn stays(sim: &mut TrafficSim, i: usize) -> bool {
+    let t = sim.t;
+    let c = &mut sim.cars[i];
+    let Some(m) = c.maneuver.as_mut() else { return false };
+    if m.back {
+        if m.s < m.len - 0.02 {
+            if c.wait > PATIENCE {
+                m.turn_round();
+                c.wait = 0.0;
+            }
+            return false;
+        }
+        c.maneuver = None;
+        c.v = 0.0;
+        c.wait = 0.0;
+        c.state = CarState::Parked { until: t + 5.0 + (c.id % 7) as f64 };
+        c.path_rev += 1;
+        return true;
+    }
+    if c.wait > PATIENCE * 0.5 {
+        m.turn_round();
+        c.wait = 0.0;
+    }
+    false
+}
+
 /// Somebody has closed up on a car that wants to park, and both wait for each other: still in its lane it drives on.
 pub fn gives_up(sim: &mut TrafficSim, net: &RoadNetwork, i: usize) -> bool {
     let c = &sim.cars[i];
@@ -312,12 +357,10 @@ pub fn gives_up(sim: &mut TrafficSim, net: &RoadNetwork, i: usize) -> bool {
     let (off, s, q) = geom::project(&lane.points, p);
     let (_, dir) = geom::at(&lane.points, s);
     if off > 1.0 || dir.dot(c.heading) < 0.97 {
-        // half way in: back the way it came, there is room where it was
+        // half way in: back the way it came, there was room where it was; and in again when that has been taken
         let c = &mut sim.cars[i];
-        if let Some(m) = c.maneuver.as_mut().filter(|m| c.wait > PATIENCE * 1.5 && !m.back) {
-            m.poses.reverse();
-            m.s = m.len - m.s;
-            m.back = true;
+        if let Some(m) = c.maneuver.as_mut().filter(|m| c.wait > if m.back { PATIENCE * 0.5 } else { PATIENCE * 1.5 }) {
+            m.turn_round();
             c.wait = 0.0;
         }
         return false;
@@ -343,8 +386,10 @@ pub fn in_lane(net: &RoadNetwork, c: &Car) -> Option<(LaneId, f32, f32)> {
     let lat = (c.pos? - geom::xz(q)).dot(geom::right(dir));
     // (turned, it is wider)
     let wide = c.len * 0.5 * c.heading.perp_dot(dir).abs() + c.width * 0.5 * c.heading.dot(dir).abs();
-    let lat = lat.signum() * (lat.abs() - (wide - c.width * 0.5)).max(0.0);
-    let s = if c.state == CarState::Parking && m.poses.first().zip(m.poses.last()).is_some_and(|(a, b)| geom::xz(a.0 - b.0).dot(dir) > 1.0) {
+    // (one that comes out from the kerb has the lane from the start: whoever is behind would be beside it before it is out)
+    let comes_out = c.state == CarState::Leaving && !m.back && c.space.is_some_and(|sp| !sp.lot) && c.wait < 2.0;
+    let lat = if comes_out { 0.0 } else { lat.signum() * (lat.abs() - (wide - c.width * 0.5)).max(0.0) };
+    let s = if c.state == CarState::Parking && !m.back && c.space.is_some_and(|sp| !sp.lot) && m.poses.first().zip(m.poses.last()).is_some_and(|(a, b)| geom::xz(a.0 - b.0).dot(dir) > 1.0) {
         geom::project(&lane.points, geom::xz(m.poses.last()?.0)).1.min(s)
     } else {
         s

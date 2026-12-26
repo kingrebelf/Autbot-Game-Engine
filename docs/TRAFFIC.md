@@ -121,11 +121,9 @@ line can ask for one. The grant needs every one of these to hold:
 - **Another way round**: after 25 s before a full road a driver looks for another exit with room and drives on from there.
 - **Box clear**: room for the whole car on the lane after the junction, so a queue never spills into the box.
 - **Conflict points**: every crossing or merging point of the connector (from the network's conflict list) must be
-  free. A point is booked by the car inside the junction until its rear is 2 m past it, or further where the two ways
-  cross at a flat angle.
-- **Side by side**: two ways whose lines never cross may still be too narrow for two cars. `room.rs` measures it with
-  the outlines of two ordinary cars, once per connector when first asked for. Who turns off from the same lane counts
-  as the car ahead for as long as its tail is still in the way.
+  free. A point is booked by the car inside the junction until its rear is 2 m past it.
+- **Turning off**: who turns off from the same lane counts as the car ahead for as long as its tail is still in the
+  way. `room.rs` measures that with the outlines of two ordinary cars, once per connector when first asked for.
 - **People**: no one on a crossing the connector goes over, and no pedestrian in its way.
 - **Emergency**: no emergency vehicle about to use a conflicting connector.
 
@@ -200,12 +198,14 @@ between two calls, so use this and not the time between them). `traffic_start {b
 Trips that end in parking reserve a space (`occupy`) when the trip starts. Spaces along the kerb are 7 m long. The ways
 in and out are made for a car's own length and lock (`bays.rs`):
 
-- **In**: from the lane beside the space. When the space behind is free the car drives in nose first. When it is taken
+- **In**: from the lane beside the space. When the space behind is free the car rolls in nose first without a stop. When it is taken
   the car stops 8 to 9 m past the space and backs in, if nobody has closed up behind it. Bays in car parks are entered nose first.
 - **Out**: up to 1.2 m back, then into the lane on full lock; out of a car park bay backwards. The driver waits until
   there is nobody beside the space and whoever comes can brake for the car with ease (`may_pull_out`).
 - **On the way** the car stops for anybody it would touch within the next metre, on foot or not, and counts for the
-  others as a car standing in the lane as far as it reaches into it.
+  others as a car standing in the lane as far as it reaches into it. One that comes out from the kerb has the lane from
+  the moment it starts.
+- One that has to wait half way in for 12 s, or half way out for 4 s, goes back the way it came and tries again.
 - A car that finds its way into the space blocked, or gets no gap into the lane beside it for 8 s, drives on.
 
 Cars stay parked for 2 to 17 minutes, lamps off, and start a new trip. Parked cars at the start are placed in their
@@ -216,6 +216,8 @@ spaces. Traffic marks the spaces it uses with ids that have bit 40 set, so they 
 `TrafficSim::touching` (`touch.rs`) compares the outlines of all cars, people and other vehicles, and knows nothing of
 the rules above. `traffic_state {touching: true}` lists what it finds now. The test `touch_survey_of_a_saved_city` runs
 it over a saved road network (`AUTBOT_ROADS=<file>`, the scene's `roads`), and `cars_do_not_touch` over a small grid.
+Two cars that both wait for each other are the other side of it: `morning_survey` counts cars that stand for good in 21
+towns, and what the drivers say they wait for.
 
 ## Simulation levels
 

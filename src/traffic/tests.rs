@@ -881,7 +881,7 @@ fn ring(sim: &TrafficSim, net: &RoadNetwork) -> String {
             Seg::Lane(l) => net.lane(l).map_or(0.0, |l| l.length),
             Seg::Conn(k) => net.connector(k).map_or(0.0, |k| k.length),
         };
-        format!("{} {} {:?} s {:.1}/{len:.1} lat {:.1}->{:.1} to {:?} plan {:?} stuck {:.0} grant {}", c.id, c.why, c.seg, c.s, c.lat, c.lat_target, c.conn.map(|k| (k.junction, k.idx)), c.plan.iter().take(3).map(|r| r.0).collect::<Vec<_>>(), c.stuck, c.committed.is_some()).replace("LaneId ", "").replace("ConnectorId ", "")
+        format!("{} {} {:?} s {:.1}/{len:.1} lat {:.1}->{:.1} to {:?} plan {:?} stuck {:.0} grant {} {:?} {:?} {:?}", c.id, c.why, c.seg, c.s, c.lat, c.lat_target, c.conn.map(|k| (k.junction, k.idx)), c.plan.iter().take(3).map(|r| r.0).collect::<Vec<_>>(), c.stuck, c.committed.is_some(), c.state, c.maneuver.as_ref().map(|m| (m.s, m.len, m.back)), c.pos).replace("LaneId ", "").replace("ConnectorId ", "")
     };
     seen.iter().take(1).chain(&seen[from..]).map(say).collect::<Vec<_>>().join("\n    ")
 }
@@ -961,10 +961,14 @@ fn town_run_at(era: &str, region: &str, kind: &str, pop: u32, seed: u64, density
     sim.stops = bus::round(&net, &places);
     spawn::fill(&mut sim, &mut net);
     let (mut dead, mut speed, mut n, mut text) = (0, 0.0, 0, String::new());
+    let mut why: HashMap<String, f32> = HashMap::new();
     for _ in 0..(secs * 10.0) as usize {
         sim.step(&mut net, 0.1);
         speed += sim.stats.mean_speed_ms;
         n += 1;
+        for c in sim.cars.iter().filter(|c| c.v < 0.5 && !matches!(c.state, CarState::Parked { .. })) {
+            *why.entry(format!("{:?} {}", c.state, c.why).replace(|x: char| x.is_ascii_digit(), "")).or_insert(0.0f32) += 0.1;
+        }
         if sim.stats.deadlocked > dead {
             dead = sim.stats.deadlocked;
             if text.is_empty() {
@@ -972,7 +976,26 @@ fn town_run_at(era: &str, region: &str, kind: &str, pop: u32, seed: u64, density
             }
         }
     }
+    let mut w: Vec<_> = why.into_iter().collect();
+    w.sort_by(|a, b| b.1.total_cmp(&a.1));
+    println!("{region} {seed}: {}", w.iter().take(8).map(|(k, v)| format!("{k} {v:.0}")).collect::<Vec<_>>().join("; "));
     (sim.cars.len(), st.junctions as usize, dead as u32, speed / n as f32, sim.stats.trips_done as u32, text)
+}
+
+#[test]
+#[ignore = "a survey: how modern towns flow in the morning"]
+fn morning_survey() {
+    use rayon::prelude::*;
+    let towns: Vec<(&str, u64)> = ["north_america", "western_europe", "mediterranean"].into_iter().flat_map(|r| (1..8).map(move |s| (r, s))).collect();
+    let runs: Vec<_> = towns.par_iter().map(|&(region, seed)| (region, seed, town_run_at("modern", region, "town", 2700, seed, 1.0, 600.0, 7.5))).collect();
+    let (mut v, mut d, mut t) = (0.0, 0, 0);
+    for (region, seed, (cars, _, dead, speed, trips, text)) in &runs {
+        println!("{region} {seed}: {cars} cars, dead {dead}, {:.1} km/h, {trips} trips {}", speed * 3.6, text.replace('\n', " | "));
+        v += speed * 3.6;
+        d += dead;
+        t += trips;
+    }
+    println!("SUM {:.2} km/h, {d} dead, {t} trips", v / runs.len() as f32);
 }
 
 /// Small old towns: slow narrow streets, junctions a few metres apart. Whole towns used to come to a stop here within a

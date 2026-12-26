@@ -1141,7 +1141,8 @@ impl TrafficSim {
                     if c.plan.is_empty() && dest_here(net, c, l) && bus::wrong_lane(net, c).is_none() && c.s >= c.dest_s() - if c.bus.is_some() { 1.0 } else if halts { 2.5 } else { 0.0 } {
                         // (into a space only from the lane beside it, not half way through a lane change)
                         let beside = !matches!(c.dest, Dest::Space { .. }) || c.lat.abs() < 0.5;
-                        if !halts || c.v < 1.0 && beside || c.bus.is_some() && c.s > c.dest_s() + 3.0 {
+                        let slow = if matches!(c.dest, Dest::Space { space, .. } if bays::rolls_in(net, space, c.dest_s())) { bays::SPEED + 0.8 } else { 1.0 };
+                        if !halts || c.v < slow && beside || c.bus.is_some() && c.s > c.dest_s() + 3.0 {
                             self.arrive(net, i);
                         }
                         return;
@@ -1331,7 +1332,7 @@ impl TrafficSim {
         let state = self.cars[i].state;
         match state {
             CarState::Parking | CarState::Leaving => {
-                if state == CarState::Parking && bays::gives_up(self, net, i) {
+                if state == CarState::Parking && bays::gives_up(self, net, i) || state == CarState::Leaving && bays::stays(self, i) {
                     return;
                 }
                 if bays::roll(self, i, dt) {

@@ -504,8 +504,16 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
         if at_end {
             if let Some(lane) = lane {
                 let dist = c.dest_s().min(lane.length) - c.s;
-                if matches!(c.dest, Dest::Space { .. }) {
-                    note(stop_accel(&p, v, dist - 0.3), "stopping to park", &mut a, &mut d);
+                if let Dest::Space { space, .. } = c.dest {
+                    if bays::rolls_in(net, space, c.dest_s()) {
+                        // (nobody comes to a stand first where the way in is straight ahead)
+                        let slow = idm::approach(v, bays::SPEED, dist - 0.5);
+                        if slow < -1.2 || v < bays::SPEED {
+                            note(slow, "slowing to park", &mut a, &mut d);
+                        }
+                    } else {
+                        note(stop_accel(&p, v, dist - 0.3), "stopping to park", &mut a, &mut d);
+                    }
                 }
             }
         }
