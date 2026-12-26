@@ -2130,7 +2130,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (wet_world && dist < 160.0 && h > wl - 0.5 && h < wl + 5.0) {
         hs += max(0.25 + 1.5 * tnoise3(wp, 1, 1u, 0x531u).x + 0.9 * tnoise3(wp, 3, 0u, 0x532u).x * (1.0 - smoothstep(30.0, 70.0, dist)), -0.3) * rim * (1.0 - smoothstep(80.0, 160.0, dist));
     }
-    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1 - 0.14 * bs.b.w) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 * (1.0 - tended.y) + select(0.0, (1.0 - smoothstep(wl + 0.8 * rim, wl + 2.6 * rim, hs + var2 * rim)) * strand, wet_world), 0.0, 1.0);
+    // (a coast of sand is sand down to the water, with shingle on a stretch here and there: laid between the dunes and the
+    // strand everywhere, the stones came up in the troughs of the ripples and mottled the whole beach)
+    let shingly = select(1.0, mix(1.0, 0.7 * smoothstep(0.62, 0.80, 0.5 + 0.5 * tnoise3(wp, 1, 8u, 0x747u).x), smoothstep(0.3, 0.6, bs.b.w)), bio);
+    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1 - 0.14 * bs.b.w) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 * (1.0 - tended.y) + select(0.0, (1.0 - smoothstep(wl + 0.8 * rim, wl + 2.6 * rim, hs + var2 * rim)) * strand * shingly, wet_world), 0.0, 1.0);
     // scree chutes in the gullies of high ground, and scree fields above the trees
     let scree_far = smoothstep(0.42, 0.80, gul_w * (-gv) * 0.30 + alp * 0.85 + slope * 1.4 + (var2 - 0.5) * 0.3) * max(gul_w, alp) * 0.9;
     peb_w = max(peb_w, scree_far);
@@ -2776,7 +2779,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var pool_w = 0.0;
     var mud_rim = 0.0;
     if (bio && bs.e.z > 0.0) {
-        let pf = patch_n * 0.55 + var2 * 0.45;
+        // (they gather: chains of them in one hollow of the marsh, and hundreds of metres of firm ground beside it)
+        let pf = patch_n * 0.55 + var2 * 0.45 + 0.34 * tnoise3(wp, 1, 9u, 0x745u).x + 0.12 * tnoise3(wp, 1, 7u, 0x746u).x - 0.05;
         let pt = 0.80 - 0.5 * bs.e.z;
         // (far off the slope is a coarse triangle's: a flat one would be one pool from edge to edge, so there the
         // pools are read as small and scattered, a fraction of each pixel, whatever the slope)

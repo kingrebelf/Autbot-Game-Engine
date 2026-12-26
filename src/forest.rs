@@ -1069,6 +1069,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 let rim = if barren { 0.0 } else { rim0 * (0.35 + 0.65 * forest) * cover };
                 let riparian = if body.has_water { 1.0 - procgen::smoothstep(wlv + 1.5, wlv + 7.0, h) } else { 0.0 };
                 let rocky = procgen::smoothstep(0.55, 0.8, f2(17, 10, 3, 0xd4));
+                // Waves leave stones in lines, one for every height the water stood at, with clean sand between them.
+                let wrack = if riparian > 0.0 { 0.15 + 2.6 * procgen::smoothstep(0.55, 0.95, (((h - wlv) * 1.3 + 0.8 * f2(16, 8, 2, 0xd5)) * std::f32::consts::TAU).sin() * 0.5 + 0.5) } else { 0.0 };
                 let talus = procgen::smoothstep(0.04, 0.12, slope) * (1.0 - procgen::smoothstep(0.17, 0.24, slope));
                 // nothing loose stays beyond about 40 degrees; leaves and needles creep off from 26
                 // degrees and are gone by 37 (the same band where terrain.wgsl bares the soil)
@@ -1090,7 +1092,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     (ARCH_CONES, fl * conif * 0.16 * cw("cones"), 0.8, 1.2, 0.0),
                     (ARCH_TWIGS, fl * 0.05 * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 }, 0.3, 0.6, 0.1),
                     (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * (damp * 0.03 + conif * 0.02) + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) }, 0.7, 1.6, 0.05),
-                    (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks, 0.6, 1.8, 0.0),
+                    (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 * wrack + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks, 0.6, 1.8, 0.0),
                     (ARCH_MUSHROOM, fl * moist * 0.012 * cw("mushroom"), 0.7, 1.4, 0.15),
                     (ARCH_TURF, (fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + rim * 0.22) * green, 0.7, 1.4, 0.15),
                     (ARCH_HERB, (fo * 0.06 + fl * broad * 0.03 + rim * 0.06) * green * cw("herb").min(2.0) * va.under, 0.7, 1.3, 0.15),
@@ -1100,7 +1102,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 let mut pick = r1;
                 for (arch, prob, s0, s1, pad) in table {
                     if pick < prob {
-                        let t = r2 * r2 * 0.6 + r2 * 0.4;
+                        // (what the waves throw up is mostly small, with a large one here and there)
+                        let (s0, s1, t) = if arch == ARCH_PEBBLES && riparian > 0.5 { (0.3, 2.4, r2.powi(4)) } else { (s0, s1, r2 * r2 * 0.6 + r2 * 0.4) };
                         let scale = Instance::quantize_scale(s0 + (s1 - s0) * t);
                         if clear_gap(dir * (radius + h as f64), &keep_clear) >= pad {
                             out.push(Instance::tilted(local(0.0), arch, rot, scale, tilt_n));
