@@ -5378,7 +5378,7 @@ fn eye_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: 
     // (sss carries the eye's age this far; lit() reads nothing of it)
     (*s).rough = mix(0.045, 0.13, rim);
     // (the lids' and the lashes' shade: a soft dark band under the upper lid, and towards the corners)
-    (*s).albedo *= mix(vec3f(0.42, 0.36, 0.34), vec3f(1.0), smoothstep(0.06, 0.55, (*s).ao));
+    (*s).albedo *= mix(vec3f(0.42, 0.36, 0.34), vec3f(1.0), smoothstep(0.10, 0.82, (*s).ao));
 }
 
 // Anchor the marks in the skin atlas so they follow both skinning and facial expressions.

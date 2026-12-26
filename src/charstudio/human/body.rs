@@ -223,7 +223,10 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
     for n in p.hidden_axes() {
         let sd = match n {
             "x_belly" => 0.0,
-            "x_eye_bag" | "x_laugh" | "x_double_chin" | "x_head_round" | "x_head_oval" | "x_head_diamond" | "x_head_depth" | "x_chin_w" | "x_progn" | "x_brow_angle" => 0.15,
+            "x_eye_bag" | "x_laugh" | "x_double_chin" | "x_head_depth" | "x_chin_w" | "x_progn" | "x_brow_angle" => 0.15,
+            // (what tells people apart from across a street is the head's outline, and close by the lips)
+            "x_head_round" | "x_head_oval" | "x_head_diamond" => 0.27,
+            "x_cupid" | "x_nose_vol" | "x_nose_w2" | "x_mouth_y" => 0.27,
             "x_chin_cleft" => 0.2,
             "x_head_age" => 0.1,
             // (a crooked mouth is a smirk)
@@ -239,12 +242,13 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
         match n {
             "x_head_fat" => x = x * 0.6 + fat * 0.9,
             "x_double_chin" => x = x.max(0.0) * 0.5 + (fat * 1.3).max(0.0) + old * 0.2,
-            "x_cheek_vol" => x += fat * 0.5 - old * 0.25,
+            "x_cheek_vol" => x += fat * 0.5 - old * 0.25 - super::rig::sstep(28.0, 50.0, r.age) * 0.12,
             "x_eye_bag" => x = x.abs() * 0.6 + old * 0.5,
-            "x_laugh" => x = x.abs() * 0.6 + old * 0.6,
+            "x_laugh" => x = x.abs() * 0.6 + old * 0.55 + super::rig::sstep(28.0, 50.0, r.age) * 0.22,
             // (MakeHuman's resting face is stern: the brows ease and the mouth's corners lift a little)
             "x_brow_angle" => x += 0.85,
-            "x_mouth_ang" => x = (x + 0.4).max(0.0),
+            // (a little: lifted in everybody, all of them wore the same smile)
+            "x_mouth_ang" => x = (x * 0.8 + 0.22).max(-0.05),
             "x_head_oval" => x += 0.22 * (1.0 - r.sex),
             "x_belly" => x = (fat * 0.8).max(0.0) * grown,
             _ => {}
@@ -254,8 +258,8 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
     // the lips meet (as they come, a slit of teeth shows along the mouth's whole width)
     p.add("e/mouth-open", -0.06, &mut v);
     p.add("e/mouth-part-later", -0.08, &mut v);
-    // the trace of a smile
-    p.add("e/mouth-corner-puller", 0.10 + 0.10 * rng.f(), &mut v);
+    // the trace of a smile, in some
+    p.add("e/mouth-corner-puller", 0.11 * rng.f(), &mut v);
     // --- no two halves of a face are alike: the line of the eyes and the mouth's a little askew, one half the wider,
     // the nose and the chin off the middle by a millimetre or two (all smooth, so that eyes and teeth go along)
     {

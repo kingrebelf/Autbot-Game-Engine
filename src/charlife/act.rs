@@ -185,16 +185,17 @@ pub fn blink(seed: u64, t: f64, rate: f32) -> f32 {
 /// A resting expression that is this person's own, and the small things that pass over a face now and then.
 pub fn mood(seed: u64, s: &Style, t: f64, out: &mut Face) {
     // -1 grim .. 1 cheerful
-    let cheer = (quirk(seed, 10) * 0.8 + 0.30 + 0.4 * s.child - 0.1 * s.elder).clamp(-1.0, 1.0);
+    let cheer = (quirk(seed, 10) * 0.9 + 0.10 + 0.4 * s.child - 0.1 * s.elder).clamp(-1.0, 1.0);
     let q = |salt: u32| chance(seed, salt, -1);
     // (the photographed faces are stern ones: without a lift of brows and lids everybody glares)
     // (and one can tell them apart from across a street)
-    out[SMILE] += 0.07 + 0.46 * cheer.max(0.0) * cheer.max(0.0).sqrt();
+    // (at rest most mouths are level: a smile is what some have)
+    out[SMILE] += 0.02 + 0.46 * cheer.max(0.0) * cheer.max(0.0).sqrt();
     out[CHEEK] += 0.40 * (cheer - 0.30).max(0.0);
     out[BROW_INNER] += 0.10 + 0.24 * q(23) * q(24);
     out[WIDE] += 0.13 + 0.09 * q(25);
     // (some keep their lips a little apart)
-    out[FIRST_VOWEL] += 0.13 * (q(26) - 0.55).max(0.0) / 0.45;
+    out[FIRST_VOWEL] += 0.17 * (q(26) - 0.55).max(0.0) / 0.45;
     out[SMILE_LEFT] += 0.04 * q(11) * q(12);
     out[FROWN] += 0.35 * (-cheer).max(0.0);
     out[BROW_DOWN] += 0.22 * (-cheer).max(0.0) * q(13);
@@ -355,6 +356,8 @@ pub struct Around {
     pub other: Option<(Vec3, u32)>,
     /// something the game makes them look at, whatever else there is
     pub must: Option<Vec3>,
+    /// how much the sun dazzles them (0 in shade of clouds and at night, 1 looking into it)
+    pub glare: f32,
 }
 
 /// What somebody is doing, as far as it matters to the face.
@@ -650,6 +653,9 @@ pub fn act(rig: &Rig, seed: u64, t: f64, a: &Around, d: &Doing, near: f32, life:
     let up = (look.y / EYE_UP).max(0.0);
     face[WIDE] += 0.55 * up;
     face[BROW_UP] += 0.12 * up * near;
+    // (in the sun nearly everybody narrows the eyes, some more than others)
+    face[NARROW] += a.glare * (0.16 + 0.22 * chance(seed, 103, -1)) * near;
+    face[WIDE] *= 1.0 - 0.8 * a.glare;
     face[NARROW] *= 1.0 - 0.7 * down;
     let mut shut = blink(seed, t, 1.0 + 0.35 * life.talk);
     // a long leap of the eyes often takes a blink with it

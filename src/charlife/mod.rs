@@ -242,6 +242,14 @@ pub fn frame<'a>(e: &mut Engine, list: impl Iterator<Item = (u32, &'a str, &'a s
             site.to_local(e.player.eye()).as_vec3()
         }
     };
+    // --- where the sun stands, in the world's frame, and how bright it is under these clouds
+    let (sun, bright) = {
+        let (site, at) = (e.site(), e.player.eye());
+        let way = e.cosmos.sky(e.utime(), fb, at).sun_dir;
+        let high = way.dot(at.normalize_or(glam::DVec3::Y)) as f32;
+        let sun = (site.to_local(at + way) - site.to_local(at)).as_vec3().normalize_or(Vec3::Y);
+        (sun, act::smooth((high - 0.05) / 0.25) * (1.0 - act::smooth((e.settings.cloud_cover - 0.45) / 0.4)))
+    };
     // --- what each of them sees
     for i in 0..all.len() {
         let me = &all[i];
@@ -272,6 +280,8 @@ pub fn frame<'a>(e: &mut Engine, list: impl Iterator<Item = (u32, &'a str, &'a s
         }
         let heard = me.partner.is_some_and(|j| all[j].talk > 0.0);
         (s.doing.talk, s.doing.listen) = (me.talk, if heard && me.talk <= 0.0 { 1.0 } else { 0.0 });
+        // (from behind it does not reach the eyes, the light ground still does)
+        around.glare = bright * (0.35 + 0.65 * act::smooth((me.ahead.dot(sun) + 0.35) / 0.8));
         s.around = around;
     }
     w.ms = t0.ms();

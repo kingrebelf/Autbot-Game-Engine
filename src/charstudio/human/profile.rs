@@ -542,10 +542,10 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
     };
     check_keys(&fo, FACE, "face")?;
     for (i, k) in FACE.iter().enumerate() {
-        let r = rng.normal(0.3);
+        let r = rng.normal(0.3) * if matches!(*k, "jaw_width" | "chin" | "nose_width" | "nose_length" | "lip_fullness" | "lip_width") { 1.35 } else { 1.0 };
         face[i] = match fo.get(*k) {
             Some(v) => num(v, &format!("face.{k}"), -1.0, 1.0)?,
-            None => r.clamp(-0.8, 0.8),
+            None => r.clamp(-0.85, 0.85),
         };
     }
 
