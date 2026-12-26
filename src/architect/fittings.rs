@@ -791,7 +791,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         let first = self.k.m.vertices.len();
         let brick = Mat::new(M_BRICK, [0.42, 0.25, 0.19]);
         let (iron, dark, metal, linen, china, cloth) = (self.c.iron, self.c.dark, self.c.metal, self.c.linen, self.c.china, self.c.cloth);
-        self.k.bx([-w, 0.0, -d], [w, 0.08, d], &dressed_stone([0.5, 0.48, 0.45]));
+        self.k.bx([-w, 0.0, -d], [w, 0.08, d], &dressed_stone([0.24, 0.225, 0.205]));
         if item == "forge" {
             let y = h * 0.8;
             self.k.bx([-w, 0.08, -d], [w, y, d - 0.1], &brick);
@@ -831,7 +831,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             self.k.quad_uv_cols([v3(x, 0.08, -d), v3(x, 0.08, d - 0.18), v3(x, top - 0.2, d - 0.18), v3(x, top - 0.2, -d)], [[0.5, 0.0], [0.5 + self.d - 0.18, 0.0], [0.5 + self.d - 0.18, rise], [0.5, rise]], v3(-s, 0.0, 0.0), &brick, sooty);
         }
         // the bed of ash, and the stone round it grey with it
-        self.k.turned(v3(0.0, 0.08, -d * 0.3), &[(inner * 0.86, 0.0), (inner * 0.6, 0.022), (0.0, 0.034)], 24, [1.0, (d * 0.6 / inner).min(1.0)], &plain([0.13, 0.12, 0.115], 1.0));
+        self.k.turned(v3(0.0, 0.08, -d * 0.3), &[(inner * 0.86, 0.0), (inner * 0.6, 0.022), (0.0, 0.034)], 24, [1.0, (d * 0.6 / inner).min(1.0)], &plain([0.055, 0.05, 0.047], 1.0));
         floor_shade(&mut self.k, v3(0.0, 0.08, -d * 0.15), inner * 1.25, d * 1.15, 1.3);
         self.logs(v3(0.0, 0.1, -d * 0.3), (w - jw) * 0.7);
         // soot and ash trodden out over the floor in front

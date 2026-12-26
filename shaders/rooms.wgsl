@@ -851,11 +851,12 @@ fn fire_brick(uv: vec2f, base: vec3f, px: vec2f) -> Mt {
     let clean = clamp(bare * (1.0 + 0.9 * cloud), 0.0, 1.0);
     var o = brick(uv + vec2f(3.1, 0.0), whole, max(px.x, px.y), 0u);
     // (soot fills the joints first)
-    o.alb = mix(vec3f(0.0115, 0.0105, 0.010) * (1.0 + 0.5 * cloud), o.alb * vec3f(0.80, 0.76, 0.74), clean * clean * 0.75 + 0.12 * clean);
+    // (darker than soot is: the light of the fire stands for the whole mouth of the hearth and is far too strong this near)
+    o.alb = mix(vec3f(0.0026, 0.0024, 0.0023) * (1.0 + 0.6 * cloud), o.alb * vec3f(0.36, 0.33, 0.31), clean * clean * 0.8 + 0.06 * clean);
     o.rough = mix(0.96, o.rough, clean);
     let lean = uv.x + 0.05 * vn(vec2f(G.cam_pos.w * 1.3, uv.y * 3.0), 894u);
     let near = exp(-lean * lean * 5.0 - max(uv.y, 0.0) * max(uv.y, 0.0) * 6.5);
-    o.emit = o.alb * vec3f(1.0, 0.40, 0.11) * (2.6 * near * fire_beat(uv.y * 1.5));
+    o.emit = o.alb * vec3f(1.0, 0.40, 0.11) * (5.0 * near * fire_beat(uv.y * 1.5));
     return o;
 }
 
@@ -871,7 +872,7 @@ fn fire_log(uv: vec2f, base: vec3f, px: vec2f) -> Mt {
     let ash = smoothstep(0.15, 0.55, vn(uv * vec2f(17.0, 26.0), 885u)) * burnt * top;
     var alb = mix(base * mix(0.45, 1.25, top), vec3f(0.017, 0.015, 0.014) * mix(0.6, 1.5, top), burnt);
     alb = mix(alb, vec3f(0.24, 0.225, 0.21), ash * 0.55);
-    var o = mt(alb, 0.0035 * top * see, 0.95);
+    var o = mt(alb * 0.45, 0.0035 * top * see, 0.95);
     let glow = (1.0 - smoothstep(0.0, 0.42, top)) * burnt * smoothstep(-0.15, 0.45, vn(uv * vec2f(7.0, 9.0) + 3.7, 886u));
     o.emit = vec3f(1.0, 0.25, 0.035) * (2.4 * glow * fire_beat(uv.x * 4.0));
     return o;

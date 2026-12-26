@@ -710,6 +710,22 @@ fn room_mirror(p: vec3f, r: vec3f, rough: f32, up: vec3f) -> vec3f {
     let flat_paint = select(r0.dir_inner.rgb * floor_e, r1.pos_range.rgb * even, d.y > 0.0);
     let soft = clamp(1.6 * rough, 0.01, 0.6);
     paint = mix(paint, flat_paint, smoothstep(1.0 - soft, 1.0 + soft, min(abs(t3.x), abs(t3.z)) / max(abs(t3.y), 1e-4)));
+    // The arcs that spots on a rail throw on the wall it sees: glass and polish show them, a satin wall does not.
+    if (r1.pos_range.w < 0.0 && rough < 0.12 && abs(t3.y) > t) {
+        let q = l + d * t;
+        let ln = select(vec3f(0.0, 0.0, -sign(d.z)), vec3f(-sign(d.x), 0.0, 0.0), abs(t3.x) < abs(t3.z));
+        var arcs = 0.0;
+        for (var k = 0u; k < n_lamp; k++) {
+            let s = LL.l[base + 2u + k / 4u];
+            var a = s.pos_range;
+            switch k & 3u { case 1u: { a = s.color; } case 2u: { a = s.dir_inner; } case 3u: { a = s.shadow; } default: {} }
+            let b = room_pack(a.z);
+            if (min(b.x, b.y) < 0.25 && max(b.x, b.y) > 0.5) {
+                arcs += fract(a.w) * room_spots(vec3f(a.x - q.x, floor(a.w) / 64.0 - q.y, a.y - q.z), b, ln);
+            }
+        }
+        paint += r0.shadow.rgb * flux * (1.25 * arcs);
+    }
     // (a matt surface or an eggshell wall shows neither lamps nor windows: the light it gets from them is in room_light)
     let shows = smoothstep(0.6, 0.42, rough);
     if (shows <= 0.0) { return paint; }

@@ -2233,7 +2233,7 @@ impl Engine {
         };
         // (an eye used to lamps sees next to nothing of a moonlit field through the window: what the exposure of the room
         // adds to the moon and the night sky is taken from them again, `night_seen` in common.wgsl. Street lamps stay.)
-        let night_lost = indoors * dark * if rooms.iter().min_by(|a, b| a.dist.total_cmp(&b.dist)).is_some_and(|r| r.by_fire()) { 0.92 } else { 0.8 };
+        let night_lost = indoors * dark * if rooms.iter().min_by(|a, b| a.dist.total_cmp(&b.dist)).is_some_and(|r| r.by_fire()) { 0.97 } else { 0.8 };
         let (room_heads, room_data, plain) = crate::roomlight::pick(rooms);
         lights.extend(plain);
         let most = (self.settings.max_lights as usize).min(renderer::MAX_LIGHTS - room_heads.len() - room_data.len());
