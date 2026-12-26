@@ -2020,7 +2020,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             let decor = it.kind == "decor" || mounted;
             // (what a terminal holds is bigger and varies by place, not by room)
             let transport = super::terminal::plans(&p.building);
-            let spec = FurnSpec { analog: era_index(&pt.era) == 5 && p.technology > 0.0 && p.technology < 7.9, item: it.item.clone(), size, era: pt.era.clone(), tier: p.tier.clone(), seed: seed + if decor { 11 * (n as u64 % 4) } else if OFTEN.contains(&it.item.as_str()) { 11 * (n as u64 % 3) } else { 0 }, text: it.text.clone(), colors: it.colors.clone(), year: if transport { p.year } else { 0 }, head: if it.item == "stove" { (top * 100.0).round() as i32 } else { 0 } };
+            let spec = FurnSpec { analog: era_index(&pt.era) == 5 && p.technology > 0.0 && p.technology < 7.9, item: it.item.clone(), size, era: pt.era.clone(), tier: p.tier.clone(), seed: seed + if decor { 11 * (n as u64 % 4) } else if OFTEN.contains(&it.item.as_str()) { 11 * (n as u64 % 3) } else { 0 }, text: it.text.clone(), colors: it.colors.clone(), year: if transport { p.year } else { 0 }, head: if it.item == "stove" { (top * 100.0).round() as i32 } else { 0 }, bare: false };
             let yaw = if facing == Vec2::ZERO { 0.0 } else { facing.x.atan2(facing.y) };
             let foot = if light && !on_wall { top - size[1] - 0.012 } else if light { it.mount_height } else if mounted { it.mount_height - size[1] * 0.5 } else { 0.0 };
             // hung things keep their back on the wall face
@@ -2040,6 +2040,8 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             if models.stand_in(pt, s, it, &spot, n, &spec) {
                 continue;
             }
+            // (a library model on top takes the place of what the piece would carry itself)
+            let spec = FurnSpec { bare: !mounted && models.carries(&it.item, &spot, n), ..spec };
             lit.extend(lamps_on(&spec).into_iter().map(|(v, k)| (v3(q.x - c.x, foot, q.y - c.y) + Quat::from_rotation_y(yaw) * v, k)));
             if mounted || size[1] < 0.05 && it.kind == "decor" {
                 small.push((spec, local, r3c(yaw)));
