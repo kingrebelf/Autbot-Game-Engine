@@ -32,6 +32,7 @@ Before technology 5 there are no railways, and towns of older eras get no statio
   with its forecourt; and a road to the town. At both ends of the line are buffers and a crossover.
 - **A town that cannot be reached** is left out and `notes` says why.
 - **Roads** are never crossed on the level: the line goes over them, or under a road bridge that leaves room.
+- **Maps and the minimap** show the line as a dark band with pale dashes, and the stations by name.
 - **Highways planned later** take the railway up and lay it again over the new roads, and so do new towns near it.
 
 ## The timetable
