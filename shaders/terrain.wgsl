@@ -2227,11 +2227,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let fl_l = dot(fl.a.rgb, vec3f(0.3, 0.6, 0.1));
         // (last year's leaves lie flattened and damp on black mould: brown, not sand. Where the wind has piled them they are
         // deep and pale, where it has swept them off the mould shows; and in a gap the sun finds green between them)
-        let deep = clamp(0.5 + (var1 - 0.5) * 1.3 + (var2 - 0.5) * 0.9 + 0.25 * hollow - 0.3 * crown_w, 0.0, 1.0);
-        let lie = mix(0.42, 1.0, smoothstep(0.18, 0.62, fl.a.a + 0.35 * (deep - 0.5)));
-        var brown = mix(vec3f(fl_l) * vec3f(1.26, 0.98, 0.64), fl.a.rgb, 0.45) * mix(0.48, 0.70, deep);
-        brown = mix(brown, vec3f(fl_l) * vec3f(0.62, 0.72, 0.30), 0.45 * (1.0 - conif) * smoothstep(0.55, 0.85, patch_n + 0.35 * (moist - 0.5)));
-        fl.a = vec4f(brown * mix(1.0, lie, near_w), fl.a.a);
+        var brown = mix(vec3f(fl_l) * vec3f(1.26, 0.98, 0.64), fl.a.rgb, 0.45) * 0.59;
+        // (only as far as the scans reach: from the air a wood is all there is to see, and its crowns lie over this)
+        if (near_w > 0.0) {
+            let deep = clamp(0.5 + (var1 - 0.5) * 1.3 + (var2 - 0.5) * 0.9 + 0.25 * hollow - 0.3 * crown_w, 0.0, 1.0);
+            let lie = mix(0.42, 1.0, smoothstep(0.18, 0.62, fl.a.a + 0.35 * (deep - 0.5)));
+            var fine = brown * mix(0.81, 1.19, deep);
+            fine = mix(fine, vec3f(fl_l) * vec3f(0.62, 0.72, 0.30), 0.45 * (1.0 - conif) * smoothstep(0.55, 0.85, patch_n + 0.35 * (moist - 0.5)));
+            brown = mix(brown, fine * lie, near_w);
+        }
+        fl.a = vec4f(brown, fl.a.a);
         if (forest < 1.0) { g = hblend(g, fl, forest); } else { g = fl; }
     }
     // Bare soil (soil_w, above).
