@@ -241,7 +241,7 @@ fn offer(e: &mut Engine, lines: &[Line], press: bool) {
                 let s = spot_of(l, &t, p);
                 let room = inside(&l.units);
                 let out = s.x * platform_side(l, &t);
-                if (1.2..5.6).contains(&out) && (-1.5..0.9).contains(&(s.y - PLATFORM_TOP)) && s.u > room.walk.0 - 1.0 && s.u < room.walk.1 + 1.0 && (s.u - room.door(s.u)).abs() < 7.0 {
+                if (1.2..5.6).contains(&out) && (-1.9..0.9).contains(&(s.y - PLATFORM_TOP)) && s.u > room.walk.0 - 1.0 && s.u < room.walk.1 + 1.0 && (s.u - room.door(s.u)).abs() < 7.0 {
                     found = Some((l, k, t, s, room));
                 }
             }
