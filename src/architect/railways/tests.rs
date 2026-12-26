@@ -150,6 +150,15 @@ fn a_station_is_sound() {
             let bad = sites::check(&p, &Hills);
             assert!(bad.is_empty(), "{era} {}: {bad:?}", t.name);
             assert_eq!(p.buildings.len(), 1);
+            // nothing of the ground lies over the ballast
+            let g = p.ground(&Hills);
+            for i in -28..=28 {
+                for off in [-3.4, 0.0, 3.4] {
+                    let q = h.p + h.dir * (i as f32 * 5.0) + across * off;
+                    let y = g.height(q.x, q.y);
+                    assert!(y < h.y + 0.1, "the ground is {:.2} m over the bed at {q}", y - h.y);
+                }
+            }
             assert_eq!(p.facility.as_ref().unwrap().gates.len(), 1);
         }
     }

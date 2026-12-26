@@ -35,6 +35,9 @@ pub fn plan(land: &dyn Ground, rs: &RuleSet, opt: &SiteOptions, h: &Halt, side: 
     y.plan.pads.push(super::bed(h));
     let yard = h.y + TOP - 0.16;
     y.pad([-64.0, 64.0], [EDGE + DEEP[0] - 0.3, 56.0], [yard, yard], 12.0, true);
+    // (the yard does not slope down over the tracks: its edge is under the platform)
+    let back = EDGE + DEEP[0] - 0.4;
+    y.pad([-84.0, 84.0], [-back, back], [h.y - 0.15, h.y - 0.15], 0.25, true);
     let (along, town) = (y.f.dir(1.0, 0.0), y.f.dir(0.0, 1.0));
     let modern = tech >= 6.8;
     let lit = y.has("electricity");
