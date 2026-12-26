@@ -4318,7 +4318,8 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
     // the columns along the front: how many bays (an odd number: the door is in the middle one), where they stand
     let n = ((w / 6.5).round() as usize).max(2) | 1;
     let column = |i: usize| 0.45 + (w - 0.9) * i as f32 / n as f32;
-    let (cw, cy) = (3.0f32.min(w * 0.3), (h - 0.7).min(3.4));
+    // the canopy and the name on its edge stay under the names of the shops, or they hide those next to the door
+    let (cw, cy) = (3.0f32.min(w * 0.3), (h - 1.0).clamp(2.5, 3.4));
     for (i, (f, len)) in inner.iter().enumerate() {
         let door_u = f.u_of(Vec3::ZERO);
         let dw = 3.6f32.min(len * 0.4);
@@ -4365,7 +4366,7 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
     }
     if st.sign.is_empty() && s.category == "commercial" {
         // the name of the house along the front edge of the canopy
-        let (u, y) = ([w * 0.5 - cw, w * 0.5 + cw], [cy - 0.06, cy + 0.36]);
+        let (u, y) = ([w * 0.5 - cw, w * 0.5 + cw], [cy - 0.18, cy + 0.24]);
         slab(k, &f, u, y, [1.45, 1.5], &Mat::new(M_METAL, [0.3, 0.31, 0.33]));
         k.signs.push(crate::architect::signs::SignSpot::flat(f.at(w * 0.5, (y[0] + y[1]) * 0.5, 1.5), f.n, u[1] - u[0], y[1] - y[0]));
     }
