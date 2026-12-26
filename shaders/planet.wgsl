@@ -463,7 +463,7 @@ fn crest_breakup(p: WPos, s: u32, mtn: f32, above: f32) -> f32 {
     }
     let d = min(0.2 * mtn, CREST_DEPTH) * w * v;
     // (horns: see procgen.rs)
-    let e = max(above + d - 800.0, 0.0);
+    let e = max(above + d - 600.0, 0.0);
     let t = e / (e + 500.0);
     return d + CREST_HORN * w * t * t * (smoothstep(-0.9, 0.8, x1) - 0.35);
 }

@@ -497,9 +497,9 @@ pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
     }
     let d = (0.2 * mtn).min(CREST_DEPTH) * w * v;
     // (what stands high stands higher still, and most where the teeth are: horns over their shoulders, with
-    // saddles between. Summits of one height side by side read as one flat top from afar. From 800 m above the sea.
+    // saddles between. Summits of one height side by side read as one flat top from afar. From 600 m above the sea.
     // The curve is wide, so the noise hardly ever runs into its ends: a clipped saddle is a level top again.)
-    let e = (above + d - 800.0).max(0.0);
+    let e = (above + d - 600.0).max(0.0);
     let t = e / (e + 500.0);
     d + CREST_HORN * w * t * t * (smoothstep(-0.9, 0.8, x1) - 0.35)
 }
