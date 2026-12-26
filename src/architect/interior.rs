@@ -1958,7 +1958,9 @@ fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f3
         q.round = if flat { 0.0 } else if track { -1.0 } else if e < 4 { 0.9 } else { 0.6 };
         // (what is let into the ceiling or close under it throws no light on it)
         q.set_lamps(&lamps.iter().map(|(s, at, yaw)| {
-            let (a, b) = if yaw.sin().abs() > 0.7 { (s.size[2], s.size[0]) } else { (s.size[0], s.size[2]) };
+            // (the plan keeps a square free for a rail, whichever way it runs)
+            let deep = if s.item == "track_spots" { 0.12 } else { s.size[2] };
+            let (a, b) = if yaw.sin().abs() > 0.7 { (deep, s.size[0]) } else { (s.size[0], deep) };
             [at[0], r3c(if flat || lamps.len() > crate::roomlight::MAX_LAMPS || s.size[1] < 0.15 && at[1] - up > mid - 0.25 { mid - 0.004 } else { (at[1] + s.size[1] * 0.4 - up).min(mid - 0.03) }), at[2], a * 0.5, b * 0.5]
         }).collect::<Vec<_>>());
     }
@@ -1996,11 +1998,11 @@ fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f3
     q
 }
 
-/// A rail of spots at `q`, `size` along x and z, hangs an arm's length off the wall it runs along, where its beams draw
+/// A rail of spots at `q`, along x (or z, if turned `sideways`), hangs an arm's length off the wall it runs along, where its beams draw
 /// their arcs, if no other rail of the room is nearer to that wall.
-fn by_the_wall(q: Vec2, size: [f32; 2], r: &Room, l: &Level) -> Vec2 {
+fn by_the_wall(q: Vec2, sideways: bool, r: &Room, l: &Level) -> Vec2 {
     const OFF: f32 = 0.85;
-    let k = if size[0] > size[1] { 1 } else { 0 };
+    let k = if sideways { 0 } else { 1 };
     let across = |i: &Item| (i.rect[k] + i.rect[k + 2]) * 0.5;
     let rails = || l.items.iter().filter(|i| i.room == r.id && i.item == "track_spots").map(across);
     let (lo, hi) = (r.rect[k], r.rect[k + 2]);
@@ -2052,7 +2054,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             let spec = FurnSpec { analog: era_index(&pt.era) == 5 && p.technology > 0.0 && p.technology < 7.9, item: it.item.clone(), size, era: pt.era.clone(), tier: p.tier.clone(), seed: seed + if decor { 11 * (n as u64 % 4) } else if OFTEN.contains(&it.item.as_str()) { 11 * (n as u64 % 3) } else { 0 }, text: it.text.clone(), colors: it.colors.clone(), year: if transport { p.year } else { 0 }, head: if it.item == "stove" { (top * 100.0).round() as i32 } else { 0 }, bare: false };
             let yaw = if facing == Vec2::ZERO { 0.0 } else { facing.x.atan2(facing.y) };
             let foot = if light && !on_wall { top - size[1] - 0.012 } else if light { it.mount_height } else if mounted { it.mount_height - size[1] * 0.5 } else { 0.0 };
-            let q = if light && it.item == "track_spots" { by_the_wall(q, [w, d], r, l) } else { q };
+            let q = if light && it.item == "track_spots" { by_the_wall(q, sideways, r, l) } else { q };
             // hung things keep their back on the wall face
             let q = if on_wall { q + facing * 0.0 } else { q };
             let local = [r3c(q.x - c.x), r3c(foot - s.wall_h * 0.5), r3c(q.y - c.y)];
