@@ -28,6 +28,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Thick sandstone beds stand as great smooth faces with a few straight joints; the thin beds between them crumble. A
   canyon wall was one even speckle. Dark dots meant for open slopes no longer lie on walls.
 - From afar a low sun no longer lights rows of equal small teeth along the ledges of a rock wall.
+- Ridges and valleys start lower down on the long foot of a mountain, stones lie below the walls of dry mountains, and
+  salt pans stay in low basins: on high ledges they looked like white spikes and snow.
 
 ### Trains between towns
 - `plan_railways {build: true}` joins the towns by a railway: a double track with easy grades and wide bends that goes
@@ -2856,6 +2858,15 @@ in `Cargo.toml` is still 0.1.0.
   300,000 people does), all characters fell back to the processor, which cost it about 10 ms a frame.
 - The same person comes out the same every time. The last digit of a few places on the cloth's picture could differ between two
   makings of one profile, because edges were added up in the order a hash map happened to give them.
+
+### A shorter first start
+
+- A saved pipeline cache that the graphics driver refuses is written anew. Until now the engine compared the new one with
+  the size of the refused file and kept that, so every start of such a build compiled its shaders again (8 to 34 s on an
+  RTX 4090).
+- After an update the engine starts from the pipelines of the build before, so only shaders that changed are compiled.
+- The pipelines of the first frame are made while the world loads, not once it is there.
+- The pipelines every frame needs are made side by side instead of one after the other.
 
 ### Cheaper rain
 - The light of lamps in wet air was worked out for every lamp near a line of sight, also for the many that nobody could

@@ -2099,6 +2099,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
     peb_w = max(peb_w, 0.6 * smoothstep(0.15, 0.65, bed) * smoothstep(0.10, 0.20, slope));
     // a canyon's walls are rock, with talus at the foot and debris on the ledges: no turf on every bed
     peb_w = max(peb_w, i.mesa.z * 0.55 * smoothstep(0.10, 0.22, slope) * (1.0 - smoothstep(0.34, 0.52, slope)));
+    // (and so are the feet and ledges of a dry mountain's walls: what falls off them lies there, coming and going along the
+    // foot)
+    if (bio && bs.e.w > 0.3) {
+        peb_w = max(peb_w, 0.85 * smoothstep(0.3, 0.8, bs.e.w) * smoothstep(250.0, 450.0, h - body_sea(b)) * smoothstep(0.05, 0.13, slope) * (1.0 - smoothstep(0.26, 0.38, max(slope, tri_slope))) * smoothstep(0.30, 0.55, var2 * 0.6 + patch_n * 0.4) * (1.0 - tended.y));
+    }
     // (a stony patch of a biome: from further off it is stones with grass and soil between them, so its edge
     // widens and it covers less, where the biome has grass to show between them; nobody leaves stones in a lawn)
     if (bio) {
