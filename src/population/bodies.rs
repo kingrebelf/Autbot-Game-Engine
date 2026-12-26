@@ -52,6 +52,8 @@ pub struct Body {
     /// the model they wear, and whether their own look was there when they got it
     mesh: String,
     exact: bool,
+    /// in the full body of that model: they are right in front of the camera
+    close: bool,
     /// ground height under them, where it was measured, and the smoothed height they stand at
     ground: (P2, f32),
     y: f32,
@@ -766,6 +768,7 @@ pub fn embody(e: &mut Engine, now: f64) {
         .collect();
     despawn_list(e, &gone);
     wardrobe(e, &cands, cold);
+    close_up(e);
     let mut missing = std::mem::take(&mut e.population.to_spawn);
     missing.clear();
     for &(d, id, i) in &cands {
@@ -924,9 +927,66 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
         }
         b.mesh = path;
         b.exact = true;
+        b.close = false;
         b.phase = true;
     }
     e.population.wardrobe = w;
+}
+
+/// Those nearer than this get their full body (fingers with nails, cloth in fine folds, all their hair), and give it back
+/// beyond the second distance, m.
+const CLOSE_M: [f32; 2] = [8.0, 11.0];
+/// So many at a time: each is as many vertices as six of the crowd.
+const CLOSE_MOST: usize = 6;
+/// Vertices kept free for them.
+pub const CLOSE_VERTICES: usize = CLOSE_MOST * 75_000;
+
+/// The crowd is made of light bodies. Whoever stands right in front of the camera wears the same person's full one.
+fn close_up(e: &mut Engine) {
+    if e.population.settings.mesh != "generated" {
+        return;
+    }
+    let now = e.time;
+    let me = player_xz(e);
+    let room = (e.settings.animated_vertex_budget as usize).saturating_sub(e.anims.vertices()) / 75_000;
+    let mut w = std::mem::take(&mut e.population.wardrobe);
+    let st = &e.population;
+    let mut near: Vec<(f32, u32)> = st
+        .bodies
+        .iter()
+        .filter(|(_, b)| b.look.is_some())
+        .filter_map(|(id, b)| {
+            let d = d2(st.crowd.get(b.w)?.pos, me);
+            let most = CLOSE_M[b.close as usize];
+            // (those who have it keep it before somebody as near who has not: nobody changes to and fro)
+            (d < most * most).then_some((if b.close { d * 0.7 } else { d }, *id))
+        })
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    near.truncate(CLOSE_MOST);
+    let old = w.tick_close(near.iter().filter_map(|(_, id)| st.bodies.get(id)).map(|b| b.mesh.as_str()), &mut e.anims, now);
+    let (mut new, at_once) = (0, e.population.at_once);
+    for (id, b) in e.population.bodies.iter_mut() {
+        let on = near.iter().any(|n| n.1 == *id);
+        if !on && !b.close {
+            continue;
+        }
+        let full = if on { w.close(&b.mesh, now) } else { None };
+        // (one a tick: the first frame that shows a body uploads it)
+        if full.is_some() == b.close || !b.close && (new > 0 && !at_once || new >= room) {
+            continue;
+        }
+        let mut c = e.scripts.ctx.borrow_mut();
+        if find(&c.entities, &mut b.slot, b.entity) {
+            new += !b.close as usize;
+            c.entities[b.slot].mesh = full.unwrap_or(&b.mesh).to_string();
+            b.close = !b.close;
+        }
+    }
+    e.population.wardrobe = w;
+    if let Some(old) = old {
+        e.drop_model(&old);
+    }
 }
 
 /// Nobody walks beside their double, m: and least of all this close to them.
@@ -1058,7 +1118,7 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool, worn: &mut H
     let w = st.crowd.len();
     st.crowd.push(q);
     st.where_w.insert(id, w);
-    st.bodies.insert(id, Body { entity, tier, w, slot: usize::MAX, foot, height: h, glb, look: generated.then_some(look), mesh, exact, ground: (p, y), y, clip: "", stride: 0.0, next_clip: 0.0, phase: true, startle: None, once: None, lent: false, head: None, sits: false });
+    st.bodies.insert(id, Body { entity, tier, w, slot: usize::MAX, foot, height: h, glb, look: generated.then_some(look), mesh, exact, close: false, ground: (p, y), y, clip: "", stride: 0.0, next_clip: 0.0, phase: true, startle: None, once: None, lent: false, head: None, sits: false });
     true
 }
 

@@ -835,6 +835,14 @@ impl Anims {
         }
     }
 
+    /// Where an entity's clip is in its cycle, 0..1.
+    #[cfg(test)]
+    pub fn phase(&self, id: u32) -> Option<f32> {
+        let i = self.inst.get(&id)?;
+        let m = self.models.get(&i.mesh)?.as_ref().ok()?;
+        Some(i.time / m.clips.get(i.clip?)?.duration)
+    }
+
     pub fn vertices(&self) -> usize {
         self.inst.values().filter_map(|i| self.models.get(&i.mesh).and_then(|m| m.as_ref().ok())).map(|m| m.rest.vertices.len()).sum()
     }
@@ -875,9 +883,23 @@ impl Anims {
         self.free.remove(mesh);
     }
 
-    pub fn remove(&mut self, id: u32) {
-        if let Some(i) = self.inst.remove(&id) {
-            self.free.entry(i.mesh).or_default().push(i.range);
+    /// Take an entity out; its vertices are kept for the next one of the model.
+    pub fn remove(&mut self, id: u32) -> Option<Inst> {
+        let i = self.inst.remove(&id)?;
+        self.free.entry(i.mesh.clone()).or_default().push(i.range);
+        Some(i)
+    }
+
+    /// Let an entity that has changed to a model with the same skeleton and clips go on where it was.
+    pub(crate) fn carry_on(&mut self, id: u32, was: Inst) {
+        let of = |m: &str| self.models.get(m).and_then(|m| m.as_ref().ok());
+        let (Some(a), Some(i)) = (of(&was.mesh), self.inst.get(&id)) else { return };
+        let Some(b) = of(&i.mesh) else { return };
+        if a.names != b.names || a.clips.len() != b.clips.len() || a.clips.iter().zip(&b.clips).any(|(a, b)| a.name != b.name) {
+            return;
+        }
+        if let Some(i) = self.inst.get_mut(&id) {
+            (i.clip, i.time, i.from, i.finished, i.pose) = (was.clip, was.time, was.from, was.finished, was.pose);
         }
     }
 
@@ -1129,9 +1151,14 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     };
     // entities that went away, or changed model, give their vertices back
     let ids: std::collections::HashMap<u32, &str> = list.iter().map(|l| (l.0, l.1.as_str())).collect();
+    // (the same person in another level of detail goes on with what they were doing)
+    let mut carried: rustc_hash::FxHashMap<u32, Inst> = Default::default();
     let gone: Vec<u32> = e.anims.inst.iter().filter(|(id, i)| ids.get(*id) != Some(&i.mesh.as_str())).map(|(id, _)| *id).collect();
     for id in gone {
-        e.anims.remove(id);
+        let was = e.anims.remove(id);
+        if ids.contains_key(&id) && let Some(was) = was {
+            carried.insert(id, was);
+        }
         e.anims.wanted.remove(&id);
         e.skin.unregister(id);
         crate::ik::forget(&mut e.anims.ik, id);
@@ -1181,6 +1208,9 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
                 None => e.renderer.add_entity_mesh(&format!("{mesh}#anim{id}"), &model.rest),
             };
             e.anims.add(id, &mesh, range);
+            if let Some(was) = carried.remove(&id) {
+                e.anims.carry_on(id, was);
+            }
         }
         if gpu && !e.skin.ids.contains(&id) {
             let range = e.anims.inst[&id].range;
