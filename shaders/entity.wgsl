@@ -4801,6 +4801,10 @@ fn shade(i: VOut) -> vec4f {
             m.f0 = 0.55;
         }
         case M_CAR: {
+            // (at the outline of a rounded panel the normal between its corners can look away from the eye: it mirrored
+            // the bright sky there, a dotted white line along the bottom of a bumper)
+            let to_eye = -normalize(i.rel);
+            n = normalize(n + to_eye * max(0.07 - dot(n, to_eye), 0.0));
             let c = car_surface(uv, base, fw, layer, e, clamp(-dot(n, normalize(i.rel)), 0.0, 1.0), 1.0 - i.ao);
             m = c.m;
             sh_layer = vec4f(c.coat, 0.0, 0.0);

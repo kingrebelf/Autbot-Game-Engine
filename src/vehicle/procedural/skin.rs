@@ -36,6 +36,17 @@ fn other_side(m: Mat) -> Mat {
     if m.id == 62 && m.layer == F_SIGNAL_L { Mat { layer: F_SIGNAL_R, ..m } } else { m }
 }
 
+/// The model's name on its tail (made up, like the makes of these cars).
+fn badge(kind: &str) -> &'static str {
+    match kind {
+        "hatch" => "NIVO",
+        "suv" => "TALUNO",
+        "pickup" => "HAULER",
+        "van" => "NOVAR",
+        _ => "LERANO",
+    }
+}
+
 /// The body without its wheels, in pieces.
 fn pieces(l: &Look, s: &Spec, kind: &str, coarse: f64) -> Vec<Piece> {
     // (the bus is large, and seen from further off)
@@ -61,6 +72,10 @@ fn pieces(l: &Look, s: &Spec, kind: &str, coarse: f64) -> Vec<Piece> {
         both(p);
     }
     both(c.cabin(&[SHELL, ROOF]));
+    let marks = c.marks(SHELL, badge(kind));
+    if !marks.pos.is_empty() {
+        out.push(marks);
+    }
     // lamps go one corner at a time, panes one side at a time
     for (i, p) in c.lamps(SHELL).into_iter().enumerate() {
         for (k, mut q) in [(0, p.clone()), (1, p.mirrored(&p.name, other_side))] {
