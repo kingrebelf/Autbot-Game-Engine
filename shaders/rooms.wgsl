@@ -223,12 +223,11 @@ fn wall_paint(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32) -> Mt {
         var o = mt(base * (1.0 + 0.045 * lay + 0.03 * tr + 0.03 * grit), 0.0028 * lay + 0.0007 * tr + 0.00012 * grit, 0.93);
         // (matt as chalk: with the usual 4 % of sheen soot on it stayed brown by the fire)
         o.f0 = 0.012;
-        // strokes of the trowel: long flat sweeps one over the other, each with a ridge at its edge
+        // strokes of the trowel: long flat sweeps one over the other (ridges at their edges looked like lines on a map)
         let sw = vec2f(uv.x * 0.94 + uv.y * 0.34, uv.y * 0.94 - uv.x * 0.34) + 0.10 * vn(uv * 1.3, 347u);
         let stroke = vn(sw * vec2f(1.7, 7.5), 348u);
-        let ridge = 1.0 - smoothstep(0.0, 0.10, abs(stroke));
-        o.alb *= 1.0 + 0.055 * stroke - 0.05 * ridge;
-        o.h += 0.0016 * stroke + 0.0010 * ridge;
+        o.alb *= 1.0 + 0.05 * stroke;
+        o.h += 0.0013 * stroke;
         o.alb *= mix(vec3f(0.84, 0.82, 0.78), vec3f(1.0), smoothstep(-0.05, 0.5, y));
         if (y < 12.0) {
             // years of fire and candle smoke hang under the ceiling, shoulders and benches rub the wall below, and patches
