@@ -35,6 +35,7 @@ mod greenery;
 pub mod grade;
 mod grading;
 pub mod highways;
+pub mod railways;
 pub mod interior;
 mod grounds;
 mod hydrant;
@@ -68,7 +69,7 @@ pub mod trades;
 pub mod yards;
 pub mod terrain;
 pub mod validate;
-mod wheeled;
+pub(crate) mod wheeled;
 #[cfg(test)]
 mod tests;
 

@@ -7,6 +7,7 @@
 
 mod cabs;
 mod carts;
+pub mod coaches;
 mod engines;
 mod lorries;
 mod plant;
@@ -82,6 +83,23 @@ fn place(k: &mut Kb, s: &Shop, paint: [f32; 3], r: Mat3) {
 
 /// Shipping line colours.
 const BOXES: [[f32; 3]; 7] = [[0.50, 0.15, 0.09], [0.09, 0.21, 0.40], [0.15, 0.34, 0.24], [0.70, 0.70, 0.67], [0.70, 0.33, 0.07], [0.33, 0.37, 0.41], [0.07, 0.35, 0.47]];
+
+/// A carriage: `coach:wood`, `coach:steel` or `coach:unit`, with `:cab` where a driver sits at its front. Its colours are the
+/// company's.
+pub fn coach(k: &mut Kb, s: &SiteItem) {
+    use coaches::Build;
+    let [w, h, l] = s.size.map(|v| v as f64);
+    let mut shop = Shop::new(s.seed.wrapping_add(43));
+    let b = if s.kind.contains("wood") { Build::Wood } else if s.kind.contains("steel") { Build::Steel } else { Build::Unit };
+    let (c, second) = match b {
+        Build::Wood => ([0.30, 0.035, 0.03], [0.80, 0.72, 0.55]),
+        Build::Steel => ([0.05, 0.20, 0.13], [0.80, 0.77, 0.66]),
+        Build::Unit => ([0.86, 0.87, 0.88], [0.08, 0.22, 0.50]),
+    };
+    let c = s.col(0, c);
+    coaches::coach(&mut shop, b, w, h, l, s.kind.ends_with(":cab"), c, s.col(1, second), 21 + (s.seed as usize * 13) % 70);
+    deliver(k, &shop, c);
+}
 
 /// Lorries, tank lorries and, before there were any, wagons and carts.
 pub(super) fn lorry(k: &mut Kb, s: &SiteItem) {

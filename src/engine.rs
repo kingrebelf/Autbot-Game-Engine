@@ -1238,6 +1238,7 @@ impl Engine {
         // NPCs walk their routes; the minimap follows the player
         let t = crate::perf::Stopwatch::new();
         self.guarded("site traffic", |e| crate::architect::site_traffic::tick(e, dt));
+        self.guarded("trains", crate::architect::railways::trains::tick);
         self.guarded("population", |e| crate::population::tick(e, dt));
         self.guarded("npcs and maps", |e| crate::navmap_api::tick(e, dt));
         self.perf.cpu("sim npcs", t.ms());
