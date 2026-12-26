@@ -272,7 +272,7 @@ impl Hold {
         match self {
             Hold::Hip => Vec3::new(sg * 0.8, -0.35, -0.75),
             Hold::Back => Vec3::new(sg * 0.8, -0.2, -0.6),
-            Hold::Pocket | Hold::Pockets => Vec3::new(sg * 0.75, -0.2, -0.65),
+            Hold::Pocket | Hold::Pockets => Vec3::new(sg * 0.60, -0.3, -0.70),
             Hold::Belt | Hold::Belts => Vec3::new(sg * 0.85, -0.25, -0.50),
             Hold::Grip => Vec3::new(sg * 0.55, -0.80, -0.10),
             _ => Vec3::new(sg * 0.9, -0.4, -0.35),
@@ -1868,7 +1868,7 @@ fn bake(p: &Person, s: &Spec) -> Frames {
             if kept.holds(st, side) {
                 // on this body: the wrist on the hip bone, or the hands before or behind the belt, one over the other
                 let outer = side == Hold::side(st);
-                let y = match kept { Hold::Hip => 0.125, Hold::Back => 0.02, Hold::Pocket | Hold::Pockets => if st.coat { 0.125 } else { 0.06 }, Hold::Belt | Hold::Belts => 0.10, _ => -0.015 } * p.leg;
+                let y = match kept { Hold::Hip => 0.125, Hold::Back => 0.02, Hold::Pocket | Hold::Pockets => if st.coat { 0.085 } else { 0.06 }, Hold::Belt | Hold::Belts => 0.10, _ => -0.015 } * p.leg;
                 let sl = p.slice(rest_y + y);
                 let (z0, z1) = (sl.z0 - p.rest[ix.pelvis].z, sl.z1 - p.rest[ix.pelvis].z);
                 let off = (0.036 + if outer { 0.026 } else { 0.0 }) * p.k;
