@@ -77,7 +77,8 @@ struct Globals {
     // far off lightning strikes (m, negative: inside the cloud, Engine::strike)
     shade: vec4f,
     // shadows of local lights (lighting.wgsl local_lights, src/local_shadows.rs): x 0 off, 1 ray traced, 2 shadow
-    // maps; y how many shadow-casting lights a pixel shadows (the brightest there); z lights with maps; w unused
+    // maps; y how many shadow-casting lights a pixel shadows (the brightest there); z lights with maps; w how much of the
+    // night's own light an eye in a lit room misses (night_seen)
     lshadow: vec4f,
     // ray-traced reflections (rt.wgsl rt_reflection, lit, water.wgsl): x 1 = on (rt_reflections), y the roughness
     // above which surfaces keep the sky alone (rt_reflection_roughness), z how far from the camera surfaces trace
@@ -407,6 +408,9 @@ fn fog_glow(dir: vec3f) -> vec3f {
     let up = smoothstep(0.12, 0.5, dir.y);
     return mix(c, vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(1.0, 1.0, 1.02), 0.75 * up) * (1.0 + 0.35 * up);
 }
+
+// How much of moonlight and the night sky the eye sees: all of it under them, little from a lit room at night.
+fn night_seen() -> f32 { return 1.0 - G.lshadow.w; }
 
 fn apply_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
     if (G.misc.w > 0.0) { return water_fog(col, rel_pos); }

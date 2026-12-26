@@ -256,14 +256,19 @@ impl F {
         let old = self.e < 3;
         self.stand_at(at, yaw, |f| {
             let (r, h) = if old { (0.042, 0.11) } else { (0.04, 0.09) };
-            f.k.turned(Vec3::ZERO, &[(r * 0.8, 0.0), (r * 0.97, 0.008), (r, h), (r - 0.0035, h), (r - 0.0045, h * 0.8)], 14, [1.0; 2], &m);
-            f.k.turned(Vec3::ZERO, &[(r - 0.004, h * 0.8), (0.0, h * 0.8)], 14, [1.0; 2], &plain([0.16, 0.1, 0.07], 0.25));
+            f.k.turned(Vec3::ZERO, &[(r * 0.8, 0.0), (r * 0.97, 0.008), (r, h), (r - 0.0035, h), (r - 0.0045, h * 0.8)], 24, [1.0; 2], &m);
+            f.k.turned(Vec3::ZERO, &[(r - 0.004, h * 0.8), (0.0, h * 0.8)], 24, [1.0; 2], &plain([0.16, 0.1, 0.07], 0.25));
             f.k.tube(&[v3(r - 0.002, h * 0.8, 0.0), v3(r + 0.02, h * 0.76, 0.0), v3(r + 0.026, h * 0.5, 0.0), v3(r + 0.016, h * 0.27, 0.0), v3(r - 0.002, h * 0.22, 0.0)], 0.0048, 6, &m);
         });
     }
 
     pub(super) fn tumbler(&mut self, at: Vec3) {
-        self.k.turned(at, &[(0.0, 0.001), (0.028, 0.001), (0.035, 0.11), (0.033, 0.11), (0.027, 0.01), (0.0, 0.01)], 12, [1.0; 2], &clear_glass());
+        if self.e < 3 {
+            // (clear glass was not for alehouses yet: beakers of clay)
+            let yaw = self.r.range([0.0, TAU]);
+            return self.mug(at, yaw);
+        }
+        self.k.turned(at, &[(0.0, 0.001), (0.028, 0.001), (0.035, 0.11), (0.033, 0.11), (0.027, 0.01), (0.0, 0.01)], 24, [1.0; 2], &clear_glass());
     }
 
     /// A bottle of radius `r` and height `h` with a label and a cap.
