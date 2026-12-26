@@ -2992,6 +2992,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   (a possible cause of an access violation at the end of the test run on Windows; the engine itself loads it once).
 - Jeans are worn pale thread by thread where they are rubbed and on their folds, with puckered seams and hems and folds at
   the knee, instead of soft light patches.
+- Men's cropped hair begins hair by hair instead of as a dark block and stands higher on top; a parting shows some skin.
 
 ## 0.1.0
 

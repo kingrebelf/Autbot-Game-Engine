@@ -617,13 +617,13 @@ impl Head<'_> {
             "fade" => {
                 let sides = 3.0 + 9.0 * sstep(7.2, 7.8, q.y);
                 let up = if m.way == 2 { 0.75 } else { 0.5 };
-                Comb { len: (sides + (26.0 + 16.0 * m.long * (0.8 + 0.4 * u)) * top * old) * mm, lift: 0.35 + (up - 0.35) * top, high: (0.5 + 9.0 * layer * top * m.full) * mm, hug: 0.35 * top, stiff: 0.8, clump: 0.25 * top, ..base }
+                Comb { len: (sides + (26.0 + 16.0 * m.long * (0.8 + 0.4 * u)) * top * old) * mm, lift: 0.35 + (up - 0.35) * top, high: (0.5 + 12.0 * layer * top * m.full) * mm, hug: 0.35 * top, stiff: 0.8, clump: 0.25 * top, ..base }
             }
             "short" if self.man => {
                 // (tapered: a few millimetres at the nape and round the ears, longer upwards)
                 let low = sstep(6.9, 7.7, q.y);
                 let sides = 9.0 + 18.0 * low - 3.0 * nape;
-                Comb { len: (sides + (22.0 + 15.0 * m.long * (0.7 + 0.6 * u)) * top * old) * m.long * mm, lift: 0.16 + 0.36 * top, high: (0.6 + (0.6 + 2.6 * low + 8.0 * top) * layer * m.full) * mm, hug: 0.6 - 0.15 * top, stiff: 0.72, clump: 0.10 + 0.12 * top, ..base }
+                Comb { len: (sides + (22.0 + 15.0 * m.long * (0.7 + 0.6 * u)) * top * old) * m.long * mm, lift: 0.16 + 0.36 * top, high: (0.6 + (0.6 + 2.6 * low + 11.0 * top) * layer * m.full) * mm, hug: 0.6 - 0.15 * top, stiff: 0.72, clump: 0.10 + 0.12 * top, ..base }
             }
             "short" => {
                 let sides = 30.0 + 22.0 * sstep(7.0, 7.8, q.y) - 6.0 * nape;
@@ -954,7 +954,8 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
         let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { front - (front - 1.2).max(0.0) * (h.me.back * 2.0).clamp(0.0, 1.0) } else { 1.4 }) * most;
         if parted {
             // the scalp shows a little along the parting
-            cover *= 1.0 - 0.22 * sstep(0.035, 0.008, (q.x - h.me.part).abs()) * sstep(0.0, 0.3, q.z) * scalp(q, h.me.back, h.me.line);
+            let run = 0.010 * (q.z * 13.0 + h.me.line[2] * 9.0).sin() + 0.006 * (q.z * 31.0 + q.y * 17.0).sin();
+            cover *= 1.0 - 0.42 * sstep(0.042, 0.006, (q.x - h.me.part - run).abs()) * sstep(0.0, 0.3, q.z) * scalp(q, h.me.back, h.me.line);
         }
         // (as high at its thin edge: where it dips into the curve of the skin it ends in a line)
         sink.p.pos.push(x + n * (up * (0.92 + 0.08 * cover)));
@@ -1026,7 +1027,8 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         // (one by one, and small at first: a line where they all begin, or that their
         // tips all reach, is the edge of a piece of felt)
         let begin = 0.50 + 0.30 * (h.me.back * 2.0).clamp(0.0, 1.0);
-        let dense = sstep(begin, begin + 0.42, r.grow);
+        // (nor do they all begin at one height: the edge is a scatter)
+        let dense = sstep(begin - 0.06, begin + 0.46, r.grow + 0.22 * (u2 - 0.5));
         let sparse = dense < 0.05 + 0.90 * ((i as f32 * 0.618_034).fract());
         let small = if sparse { 1.0 } else { 0.35 + 0.65 * dense };
         // (flat: a patch whose tip stands off the head throws a shade on the next one, and its outline shows)
@@ -1046,7 +1048,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
             lit,
             shard: 0.08,
             wide: [w, w, w * 0.9],
-            tile: if sparse { strands::crop(if dense > 0.35 && u > 0.4 { 1 } else { 2 + (u2 * 2.0) as usize }) } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
+            tile: if sparse { strands::crop(if dense > 0.35 && u > 0.4 { 1 } else { 2 + (u2 * 2.0) as usize }) } else if dense < 0.55 + 0.35 * u && d.n > 0.5 { strands::crop((u2 * 2.0) as usize) } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
             // (nor has it a colour of its own: neighbours that differ are scales)
             tag: tag(0.47, ink.share(r.q, 0.5), 0.5),
             occl: if fade { [0.78; 2] } else { [0.88; 2] },
@@ -1258,6 +1260,8 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let k = (j.u[1] * 97.0) as usize;
                 let wavy = (long && m.wave > 0.55) || curly;
                 let tile = match x.kind {
+                    // (cropped hair begins with a few hairs at a time: a full lock's root is a block at the hairline)
+                    0 | 1 if matches!(h.style, "short" | "fade") && h.man && j.r.grow < 0.30 + 0.4 * j.u[0] => strands::crop(if j.r.grow < 0.25 { 2 } else { 0 } + k % 2),
                     0 | 3 if j.r.grow < 0.6 => strands::thin(k),
                     0 | 1 if matches!(h.style, "short" | "fade") && h.man && k % 3 == 0 => strands::crop(k % 2),
                     0 | 3 if wavy => strands::wavy(k),
