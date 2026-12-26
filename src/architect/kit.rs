@@ -30,7 +30,7 @@ pub const M_WOOD: u32 = 36; // beams, frames, planks (grain along u)
 pub const M_TILE: u32 = 37; // clay roof tiles
 pub const M_SLATE: u32 = 38; // slate / asphalt shingles (layer 1 = shingles)
 pub const M_THATCH: u32 = 39;
-pub const M_METAL: u32 = 40; // standing seam / corrugated (layer 1 = corrugated)
+pub const M_METAL: u32 = 40; // standing seam / corrugated (layer 1 = corrugated, 2 = smooth panels, 4 = trays with battens on big tower roofs)
 pub const M_GLASS: u32 = 41; // window: reflection and a room behind it
 pub const M_CONCRETE: u32 = 42;
 pub const M_ASPHALT: u32 = 43; // road surface; layer = markings

@@ -805,7 +805,9 @@ pub(super) fn tower(k: &mut Kb, c: &Cx, r: &mut R, far: bool) {
                 y = to;
             }
             let h = t.h * (1.0 - 0.14 * (tiers - 1) as f32) * 0.78;
-            let roof = r.pick(&[metal([0.38, 0.55, 0.49]), metal([0.33, 0.35, 0.38]), metal([0.62, 0.46, 0.3]), metal([0.24, 0.3, 0.36])]);
+            let roof = r.pick(&[[0.38, 0.55, 0.49], [0.33, 0.35, 0.38], [0.46, 0.36, 0.28], [0.28, 0.31, 0.35]]);
+            // (metal layer 4: trays with battens; one smooth sheet would flash white in the sun)
+            let roof = Mat::new(M_METAL, roof).layer(4);
             let box_ = rect(h);
             let ch = c.fh * 1.6;
             upright(k, &mut t, &sk, &box_, [y, y + ch]);
@@ -1372,7 +1374,7 @@ fn deco(k: &mut Kb, c: &Cx, st: &Style, t: &mut T, stone: [f32; 3], brick: [f32;
     let steps = (s.p("setbacks", 3.0) as u32 + 2).clamp(3, 6).min(t.n / 4 + 1).max(2);
     let cross = r.chance(0.45);
     let (mut f, mut h) = (0u32, t.h);
-    let gold = r.pick(&[metal([0.42, 0.6, 0.53]), metal([0.78, 0.62, 0.3]), metal([0.72, 0.74, 0.76]), trim]);
+    let gold = r.pick(&[metal([0.42, 0.6, 0.53]).layer(4), metal([0.78, 0.62, 0.3]).layer(4), metal([0.72, 0.74, 0.76]).layer(4), trim]);
     for i in 0..steps {
         let last = i + 1 == steps;
         // the foot is low and broad, the shaft long
