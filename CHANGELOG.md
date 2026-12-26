@@ -133,6 +133,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Number plates and tyres are lettered in a real plate font.
 
 ### Cars sit in their street
+- Parked and distant cars no longer float: each measures the road under its own wheels and leans with a sloping street.
+  They took the height of the nearest point of a grid, which beside a kerb was the pavement.
 - In a town, paint, glass and chrome mirror a ragged line of trees and houses against the sky. It slides over a car as
   it drives by. Traced reflections still show the real street.
 - What you see right through a car is darkened by both panes, and cabins are as dark as real
