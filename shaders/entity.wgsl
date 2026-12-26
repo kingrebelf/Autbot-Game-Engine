@@ -5252,9 +5252,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // (between the lids the photographs hold the eye itself, a grey smear: the lids' wet edge and the red corner
     // get the flesh's own colour instead)
     // (the lower one looks up at the sun: as light as the skin it was a white line under every eye)
-    // (and it is a millimetre wide, a texel or two of the picture: all of it counts from a third on)
-    let rim = smoothstep(0.08, 0.40, y.z) * near;
-    a = mix(a, vec3f(1.20, 0.74, 0.66) * mix(0.125, 0.05, pow(mel, 0.7)), rim);
+    let rim = smoothstep(0.80, 1.0, y.z) * near;
+    a = mix(a, vec3f(1.16, 0.80, 0.72) * mix(0.17, 0.07, pow(mel, 0.7)), y.z * 0.85 * near);
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * mix(vec3f(1.22, 0.94, 0.84), vec3f(1.28, 0.93, 0.74), mel), fold);
 
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
