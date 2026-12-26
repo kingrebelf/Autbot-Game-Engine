@@ -1281,7 +1281,8 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     // a strip of skin behind it)
     let strays = |x: &Ribbon| {
         let low = h.ward.body.marks.eyes[0].y + 0.045 * h.k;
-        x.line.iter().skip(1).any(|p| p.y > low && h.around.at(*p).is_some_and(|q| q.q.z > 0.75 && q.d < 0.02 && scalp(q.q, m.back, m.line) < 0.04))
+        // (between its rows too: they are three centimetres apart)
+        x.line.windows(2).flat_map(|w| [w[0].lerp(w[1], 0.5), w[1]]).skip(1).any(|p| p.y > low && h.around.at(p).is_some_and(|q| q.q.z > 0.75 && q.d < 0.02 && scalp(q.q, m.back, m.line) < 0.08))
     };
     for (rib, r, l) in &ribbons {
         if long && r.q.z > 0.5 && !(m.fringe && r.q.z > 0.95 && r.q.x.abs() < 0.5) && strays(rib) {

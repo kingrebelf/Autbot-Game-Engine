@@ -2993,6 +2993,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Jeans are worn pale thread by thread where they are rubbed and on their folds, with puckered seams and hems and folds at
   the knee, instead of soft light patches.
 - Men's cropped hair begins hair by hair instead of as a dark block and stands higher on top; a parting shows some skin.
+- Shirt and jacket collars lie lower and flatter, and no lock of long hair crosses the forehead by itself.
 
 ## 0.1.0
 
