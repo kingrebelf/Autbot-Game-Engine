@@ -12,6 +12,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - A driver who cannot get into or out of a space goes back and tries again, so nobody waits for ever beside it.
 - People walk round a standing car. Whoever was held up for three seconds used to walk through it. They
   also see every car of the traffic, not only the nearest 40, and do not step in front of one that is turning.
+- Small squares and pocket parks between towers have people in them at noon. They drew on one or two buildings only, and
+  half of them stood empty.
+- People in the street do not walk beside somebody in the same clothes when there is something else to wear.
 - `traffic_state {touching: true}` lists cars that touch a car or a person.
 
 ### Road repairs and paving joints
