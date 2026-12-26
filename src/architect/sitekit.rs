@@ -44,7 +44,7 @@ pub fn build(s: &SiteItem) -> Mesh {
         super::craft::aircraft(&mut k, m, s);
     } else if let Some(m) = s.kind.strip_prefix("ship:") {
         super::craft::ship(&mut k, m, s);
-    } else {
+    } else if !super::railways::station::item(&mut k, s) && !super::railways::trains::item(&mut k, s) {
         item(&mut k, s);
     }
     k.m
@@ -52,6 +52,9 @@ pub fn build(s: &SiteItem) -> Mesh {
 
 /// Boxes a walker or a car bumps into, as (centre, half size), for models that are not one solid block.
 pub fn solids(s: &SiteItem) -> Vec<(Vec3, Vec3)> {
+    if let Some(l) = super::railways::station::solids(s) {
+        return l;
+    }
     let [w, h, l] = s.size;
     let b = |x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32| (Vec3::new(x, y, z), Vec3::new(hx, hy, hz));
     let legs = |x: f32, z: f32, t: f32| [(-x, -z), (x, -z), (x, z), (-x, z)].map(|(x, z)| b(x, 2.5, z, t, 2.5, t)).to_vec();

@@ -370,31 +370,42 @@ impl F {
         let bed = if jewel { plain(self.pick(&[[0.12, 0.13, 0.25], [0.3, 0.06, 0.09], [0.85, 0.83, 0.78]]), 1.0) } else { dressed_stone([0.88, 0.88, 0.86]) };
         self.k.bx([-w + 0.02, base, -d + 0.02], [w - 0.02, base + 0.012, d - 0.02], &bed);
         // glass: front, ends and lid on a thin frame
+        // (since the war the front leans back: whoever stands before it sees the lamps of the room in it, not the floor)
         let g = clear_glass();
-        self.k.bx([-w + 0.012, base, d - 0.012], [w - 0.012, h - 0.02, d - 0.006], &g);
+        let lean = if modern && !jewel { (d * 0.75).min(0.3) } else { 0.0 };
+        let top = d - lean;
+        let (foot, head) = (v3(0.0, base, d - 0.009), v3(0.0, h - 0.018, top - 0.009));
+        let rise = (head - foot).normalize();
+        self.k.block((foot + head) * 0.5, [Vec3::X, rise, Vec3::X.cross(rise)], v3(w - 0.012, foot.distance(head) * 0.5, 0.003), &g);
         for s in [-1.0f32, 1.0] {
-            self.k.bx([s * (w - 0.006), base, -d + 0.02], [s * (w - 0.012), h - 0.02, d - 0.01], &g);
-            self.k.bx([s * w, base, d - 0.016], [s * (w - 0.016), h, d], &rim);
+            if lean > 0.0 {
+                let p = [[-d + 0.02, base], [d - 0.01, base], [top - 0.01, h - 0.02], [-d + 0.02, h - 0.02]];
+                self.k.quad_uv(p.map(|[z, y]| v3(s * (w - 0.009), y, z)), p, Vec3::X * s, &g, [1.0; 4]);
+                self.k.lath(v3(s * (w - 0.008), base, d - 0.008), v3(s * (w - 0.008), h - 0.008, top - 0.008), Vec3::X, 0.016, 0.016, &rim);
+            } else {
+                self.k.bx([s * (w - 0.006), base, -d + 0.02], [s * (w - 0.012), h - 0.02, d - 0.01], &g);
+                self.k.bx([s * w, base, d - 0.016], [s * (w - 0.016), h, d], &rim);
+            }
             self.k.bx([s * w, base, -d], [s * (w - 0.016), h, -d + 0.016], &rim);
         }
-        self.k.bx([-w, h - 0.016, d - 0.016], [w, h, d], &rim);
+        self.k.bx([-w, h - 0.016, top - 0.016], [w, h, top], &rim);
         if jewel {
             self.k.bx([-w, h - 0.012, -d], [w, h - 0.004, d], &g);
         } else {
-            self.k.bx([-w, h - 0.02, -d], [w, h, d - 0.1], &rim);
+            self.k.bx([-w, h - 0.02, -d], [w, h, if lean > 0.0 { top - 0.012 } else { d - 0.1 }], &rim);
             if modern && !self.analog {
                 // a strip light behind the front edge of the lid, burning over the goods
-                self.k.bx([-w + 0.04, h - 0.03, d - 0.135], [w - 0.04, h - 0.02, d - 0.115], &Mat::new(M_GLOW, [1.0, 0.92, 0.78]).layer(40));
+                self.k.bx([-w + 0.04, h - 0.03, top - 0.05], [w - 0.04, h - 0.02, top - 0.03], &Mat::new(M_GLOW, [1.0, 0.92, 0.78]).layer(40));
                 for x in [-0.5f32, 0.5] {
-                    self.lit.push((v3(x * w, h - 0.04, d - 0.13), 0.25 * self.w.min(1.6)));
+                    self.lit.push((v3(x * w, h - 0.04, top - 0.04), 0.25 * self.w.min(1.6)));
                 }
             }
         }
         let mid = (base + h) * 0.5;
         if !jewel {
-            self.k.bx([-w + 0.02, mid, -d + 0.03], [w - 0.02, mid + 0.006, d - 0.16], &g);
+            self.k.bx([-w + 0.02, mid, -d + 0.03], [w - 0.02, mid + 0.006, d - 0.16_f32.max(lean * 0.5 + 0.03)], &g);
         }
-        let decks = if jewel { vec![(base + 0.012, -d + 0.05, d - 0.05)] } else { vec![(base + 0.012, -d + 0.06, d - 0.06), (mid + 0.006, -d + 0.05, d - 0.2)] };
+        let decks = if jewel { vec![(base + 0.012, -d + 0.05, d - 0.05)] } else { vec![(base + 0.012, -d + 0.06, d - 0.06), (mid + 0.006, -d + 0.05, d - 0.2_f32.max(lean * 0.75 + 0.03))] };
         for (y, z0, z1) in decks {
             let n = ((self.w - 0.08) / if jewel { 0.16 } else { 0.32 }).floor().max(1.0) as usize;
             let cw = (self.w - 0.08) / n as f32;
@@ -422,6 +433,10 @@ impl F {
             let (icing, sponge) = (plain(self.pick(&[[0.9, 0.82, 0.78], [0.28, 0.15, 0.09], [0.88, 0.7, 0.72], [0.94, 0.9, 0.8]]), 0.5), plain([0.82, 0.66, 0.4], 0.9));
             let r = (cw * 0.4).min((z1 - z0) * 0.42).min(0.12);
             let c = v3(x, y, (z0 + z1) * 0.5);
+            let sort = self.r.int(0, 3);
+            if sort > 0 {
+                return self.fancy_cake(c, r, sort);
+            }
             self.k.turned(c, &[(r * 0.5, 0.0), (0.02, 0.02), (r * 1.1, 0.05), (0.0, 0.052)], 12, [1.0; 2], &self.c.china.clone());
             self.k.post(c, r * 0.985, 0.052, 0.08, 28, &sponge, true);
             // icing smoothed on with a knife, its rim rolled over, a wave where it ran down
@@ -440,6 +455,7 @@ impl F {
             return;
         }
         let kind = self.r.int(0, 2);
+        let sort = self.r.int(0, 2);
         let mut z = z0 + 0.05;
         while z < z1 - 0.03 {
             for i in 0..3 {
@@ -456,10 +472,99 @@ impl F {
                         let c = plain(self.pick(&[[0.6, 0.06, 0.1], [0.85, 0.6, 0.15], [0.2, 0.08, 0.2]]), 0.3);
                         self.k.post(v3(a, y, z), 0.028, 0.012, 0.02, 9, &c, true);
                     }
-                    _ => self.k.soft([a - 0.032, y, z - 0.022], [a + 0.032, y + 0.034, z + 0.022], 0.01, &plain([0.36, 0.2, 0.1], 0.6)),
+                    _ => {
+                        // brownies, blondies or iced slices, cut by hand, a nut or a crack on some
+                        let h = self.r.range([0.026, 0.036]);
+                        let (l, b, yaw, seed) = (self.r.range([0.028, 0.034]), self.r.range([0.019, 0.024]), self.r.range([-0.22, 0.22]), self.r.range([0.0, 50.0]));
+                        let mut k = Kb::default();
+                        k.soft([-l, 0.0, -b], [l, h, b], 0.012, &plain([[0.17, 0.085, 0.045], [0.55, 0.36, 0.17], [0.27, 0.13, 0.07]][sort as usize], 0.9));
+                        k.warp(0, |p| p * (1.0 + 0.07 * ripple(p.x * 60.0, p.z * 60.0 + p.y * 40.0, seed)));
+                        brown(&mut k, |p| (0.95 + 0.3 * ripple(p.x * 80.0, p.z * 80.0 + p.y * 60.0, seed)) * if p.y > h * 0.8 { 1.25 } else { 1.0 });
+                        self.k.place(&k, v3(a, y, z), yaw);
+                        if sort == 2 {
+                            self.k.soft([a - l * 0.86, y + h * 0.94, z - b * 0.8], [a + l * 0.86, y + h + 0.004, z + b * 0.8], 0.003, &plain([0.9, 0.84, 0.76], 0.4));
+                        }
+                        if self.r.chance(0.6) {
+                            let at = v3(a + self.r.range([-0.012, 0.012]), y + h + 0.004, z + self.r.range([-0.008, 0.008]));
+                            self.ball(at, 0.007, 0.7, &plain([0.5, 0.31, 0.15], 0.8));
+                        }
+                    }
                 }
             }
             z += 0.085;
+        }
+    }
+
+    /// A cake on a stand that shows how it is made: 1 bare layers with a slice gone, 2 heaped with fruit, 3 baked in a ring
+    /// mould and sugared.
+    fn fancy_cake(&mut self, c: Vec3, r: f32, sort: i64) {
+        self.k.turned(c, &[(r * 0.5, 0.0), (0.02, 0.02), (r * 1.1, 0.05), (0.0, 0.052)], 12, [1.0; 2], &self.c.china.clone());
+        let c = c + Vec3::Y * 0.052;
+        let seed = self.r.range([0.0, 50.0]);
+        let crumb = plain(self.pick(&[[0.8, 0.6, 0.33], [0.24, 0.12, 0.07], [0.55, 0.14, 0.1], [0.68, 0.45, 0.22]]), 0.95);
+        let mut k = Kb::default();
+        if sort == 3 {
+            // a ring with flutes, browner where it stood out in the mould, sugar on its top
+            k.spun(Vec3::ZERO, &[(r * 0.28, 0.0), (r * 0.98, 0.0), (r, 0.03), (r * 0.9, 0.062), (r * 0.66, 0.08), (r * 0.42, 0.066), (r * 0.27, 0.04), (r * 0.28, 0.0)], 40, [1.0; 2], &crumb);
+            k.warp(0, |p| {
+                let a = p.z.atan2(p.x);
+                let f = 1.0 + 0.055 * (a * 10.0 + p.y * 14.0).sin() * (p.y * 18.0).min(1.0);
+                v3(p.x * f, p.y, p.z * f)
+            });
+            brown(&mut k, |p| {
+                let sugar = ((p.y - 0.045) * 30.0 + ripple(p.x * 55.0, p.z * 55.0, seed)).clamp(0.0, 1.0);
+                (0.85 + 0.25 * ripple(p.x * 40.0, p.z * 40.0 + p.y * 30.0, seed)) * (1.0 + 1.3 * sugar)
+            });
+            return self.k.place(&k, c, seed);
+        }
+        let cream = plain([0.93, 0.89, 0.8], 0.6);
+        // three layers with cream between them, no two quite as wide; of the bare one a slice is gone
+        const N: usize = 30;
+        let open = if sort == 1 { N - 4 } else { N };
+        let mut y = 0.0;
+        for i in 0..5 {
+            let filling = i % 2 == 1;
+            let t = if filling { 0.007 } else { 0.024 };
+            let m = if filling { &cream } else { &crumb };
+            let wide = r * if filling { 0.97 } else { 0.95 };
+            let rim = |j: usize, y: f32| {
+                let a = j as f32 / N as f32 * TAU;
+                let q = wide * (1.0 + 0.018 * ripple(a.cos() * 3.0 + i as f32, a.sin() * 3.0, seed));
+                v3(a.cos() * q, y, a.sin() * q)
+            };
+            for j in 0..open {
+                let (a, b) = (rim(j, y), rim(j + 1, y));
+                let n = v3(a.x + b.x, 0.0, a.z + b.z).normalize();
+                let u = j as f32 * 0.02;
+                k.quad_uv([a, b, b + Vec3::Y * t, a + Vec3::Y * t], [[u, y], [u + 0.02, y], [u + 0.02, y + t], [u, y + t]], n, m, [1.0; 4]);
+                if i == 4 {
+                    let (a, b) = (a + Vec3::Y * t, b + Vec3::Y * t);
+                    k.tri_uv([v3(0.0, y + t, 0.0), a, b], [[0.0; 2], [a.x, a.z], [b.x, b.z]], Vec3::Y, &cream);
+                }
+            }
+            if open < N {
+                for (j, s) in [(0, -1.0f32), (open, 1.0)] {
+                    let e = rim(j, y);
+                    let n = v3(-e.z, 0.0, e.x).normalize() * s;
+                    k.quad_uv([v3(0.0, y, 0.0), e, e + Vec3::Y * t, v3(0.0, y + t, 0.0)], [[0.0, y], [wide, y], [wide, y + t], [0.0, y + t]], n, m, [1.0; 4]);
+                }
+            }
+            y += t;
+        }
+        brown(&mut k, |p| 0.92 + 0.14 * ripple(p.x * 90.0 + p.y * 200.0, p.z * 90.0, seed));
+        self.k.place(&k, c, 0.0);
+        let fruit = [[0.6, 0.07, 0.09], [0.13, 0.1, 0.25], [0.5, 0.05, 0.12], [0.72, 0.42, 0.1]];
+        for i in 0..if sort == 2 { 34 } else { 9 } {
+            // (a spiral from the middle: even, but in no rows)
+            let f = (i as f32 + 0.5) / if sort == 2 { 34.0 } else { 9.0 };
+            let (a, q) = (i as f32 * 2.4, f.sqrt() * r * if sort == 2 { 0.84 } else { 0.6 });
+            if open < N && a.rem_euclid(TAU) > open as f32 / N as f32 * TAU - 0.15 {
+                continue;
+            }
+            let b = self.r.range([0.0075, 0.0125]);
+            let m = plain(self.pick(&fruit), 0.3);
+            let tall = self.r.range([0.8, 1.2]);
+            self.ball(c + v3(a.cos() * q, y + b * 0.7, a.sin() * q), b, tall, &m);
         }
     }
 
@@ -1326,25 +1431,28 @@ impl F {
         let shade_c = lampshade(self.pick(&[[0.95, 0.9, 0.78], [0.85, 0.82, 0.76], [0.35, 0.42, 0.4], [0.8, 0.55, 0.35]]));
         self.lit.push((v3(0.0, h - 0.18, 0.0), 1.6));
         if self.r.chance(0.4) {
+            floor_shade(&mut self.k, Vec3::ZERO, 0.36, 0.36, 0.45);
             for i in 0..3 {
                 let a = i as f32 / 3.0 * TAU;
                 self.k.tube(&[v3(a.cos() * 0.2, 0.0, a.sin() * 0.2), v3(0.0, h - 0.32, 0.0)], 0.012, 6, &self.c.wood.clone());
-                floor_shade(&mut self.k, v3(a.cos() * 0.2, 0.0, a.sin() * 0.2), 0.06, 0.06, 0.75);
+                floor_shade(&mut self.k, v3(a.cos() * 0.2, 0.0, a.sin() * 0.2), 0.085, 0.085, 1.4);
             }
         } else {
-            floor_shade(&mut self.k, Vec3::ZERO, 0.21, 0.21, 0.7);
+            floor_shade(&mut self.k, Vec3::ZERO, 0.23, 0.23, 1.3);
             self.k.turned(Vec3::ZERO, &[(0.14, 0.0), (0.13, 0.02), (0.014, 0.035), (0.012, h - 0.25)], 14, [1.0; 2], &m);
         }
-        self.k.turned(Vec3::ZERO, &[(0.2, h - 0.3), (0.15, h), (0.147, h), (0.196, h - 0.3)], 18, [1.0; 2], &shade_c);
+        let from = self.k.m.vertices.len();
+        self.k.turned(Vec3::ZERO, &[(0.2, h - 0.3), (0.185, h - 0.21), (0.17, h - 0.12), (0.15, h), (0.147, h), (0.196, h - 0.3)], 18, [1.0; 2], &shade_c);
+        self.glow(from, h - 0.18, 0.2);
         self.ball(v3(0.0, h - 0.2, 0.0), 0.035, 1.2, &plain([1.0, 0.95, 0.85], 0.3));
     }
 
     fn side_table(&mut self) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
         let wd = self.c.wood;
-        floor_shade(&mut self.k, Vec3::ZERO, w * 1.4, d * 1.4, 0.4);
+        floor_shade(&mut self.k, Vec3::ZERO, w * 1.5, d * 1.5, 0.65);
         if self.r.chance(0.5) {
-            floor_shade(&mut self.k, Vec3::ZERO, w * 0.85, w * 0.85, 0.7);
+            floor_shade(&mut self.k, Vec3::ZERO, w * 0.85, w * 0.85, 1.2);
             self.k.turned(Vec3::ZERO, &[(w * 0.6, 0.0), (w * 0.55, 0.02), (0.025, 0.05), (0.03, h - 0.05), (w * 0.96, h - 0.024), (w, h - 0.016), (w, h - 0.005), (w * 0.992, h), (0.0, h)], 28, [1.0; 2], &wd);
         } else {
             self.k.bx([-w, h - 0.03, -d], [w, h, d], &wd);

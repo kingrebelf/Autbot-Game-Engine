@@ -755,6 +755,9 @@ pub fn clear_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let st = PLANS.lock().unwrap_or_else(|e| e.into_inner()).remove(name).ok_or_else(|| format!("no plan named '{name}'"))?;
     bump();
     let (n, c, t) = unbuild(e, &st);
+    if st.network.as_ref().is_some_and(|n| n.rail.is_some()) {
+        super::railways::agent::clear_stations(e, name);
+    }
     let own = format!("{name}/airport");
     if super::site_tools::is_site(&own) {
         super::site_tools::clear_site(e, &json!({"site": own}))?;
@@ -1021,6 +1024,16 @@ pub(super) fn keep_network(name: &str, plan: SettlementPlan, params: Value, made
 pub(super) fn with_network<R>(name: &str, f: impl FnOnce(&super::highways::plan::Network) -> R) -> Option<R> {
     let net = PLANS.lock().unwrap_or_else(|e| e.into_inner()).get(name).and_then(|s| s.network.clone())?;
     Some(f(&net))
+}
+
+/// What `f` makes of every network of rails and roads that is kept.
+pub(super) fn networks_where<R>(f: impl Fn(&str, &super::highways::plan::Network) -> Option<R>) -> Vec<R> {
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(|(n, s)| f(n, s.network.as_ref()?)).collect()
+}
+
+/// The names of the railways that stand in the world, and what they were planned with.
+pub(super) fn built_railways() -> Vec<(String, Value)> {
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, s)| !s.stamps.is_empty() && s.network.as_ref().is_some_and(|n| n.rail.is_some())).map(|(k, s)| (k.clone(), s.params.clone())).collect()
 }
 
 /// Take a plan out of the list and the world, if there is one of this name.
@@ -1779,7 +1792,7 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
     let (mut ways, mut own) = (vec![], vec![]);
     let (mut plan, mut index) = (vec![], vec![]);
     for (k, (_, s)) in all.iter().enumerate() {
-        if let Some(n) = &s.network {
+        if let Some(n) = s.network.as_ref().filter(|n| n.rail.is_none()) {
             ways.extend(n.ways.iter().map(|w| w.as_road()));
         }
         for (i, r) in s.plan.roads.iter().enumerate().filter(|(_, r)| r.points.len() > 1 && r.class != "path") {
@@ -1976,8 +1989,14 @@ fn take_up_highways(e: &mut Engine, c: Vec2, near: f32) -> Vec<(String, Value)> 
         .filter(|(_, s)| !s.stamps.is_empty() && s.network.as_ref().is_some_and(|n| n.ways.iter().flat_map(|w| &w.points).any(|p| Vec2::new(p[0], p[2]).distance(c) < near)))
         .map(|(k, s)| (k.clone(), s.params.clone()))
         .collect();
+    let (rails, mut nets): (Vec<_>, Vec<_>) = nets.into_iter().partition(|(k, _)| with_network(k, |n| n.rail.is_some()) == Some(true));
     for (k, _) in &nets {
         forget(e, k);
+    }
+    // (the railways last: they are laid over the roads)
+    for (k, params) in rails {
+        super::railways::agent::take_up(e, &k);
+        nets.push((k, params));
     }
     nets
 }
@@ -1995,6 +2014,13 @@ fn relay_highways(e: &mut Engine, nets: &[(String, Value)], gone: &[String], cit
                 a.push(json!(city));
             }
         }
+        if super::railways::agent::is_railway(&q) {
+            out.push(match super::railways::agent::plan_railways(e, &q) {
+                Ok(v) => json!({"name": k, "railway": v["length_km"], "stations": v["stations"]}),
+                Err(x) => json!({"name": k, "error": x}),
+            });
+            continue;
+        }
         out.push(match super::highways::agent::plan_highways(e, &q) {
             Ok(v) => json!({"name": k, "network": v["network"], "lanes": v["lanes"]}),
             Err(x) => json!({"name": k, "error": x}),
@@ -2010,6 +2036,8 @@ fn clashes(of: impl Fn(&str) -> bool, built: bool) -> Vec<super::clash::Clash> {
     for (k, s) in plans.iter().filter(|(_, s)| !built || !s.entities.is_empty()) {
         match &s.network {
             // (highways as plain roads, ends and all)
+            // (what runs on rails goes over or under the roads)
+            Some(n) if n.rail.is_some() => {}
             Some(n) => list.push((k, SettlementPlan { roads: n.ways.iter().map(|w| w.as_road()).collect(), ..SettlementPlan::empty() })),
             None => list.push((k, s.plan.clone())),
         }

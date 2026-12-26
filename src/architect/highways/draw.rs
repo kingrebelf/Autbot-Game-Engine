@@ -327,6 +327,9 @@ pub fn ribbons(net: &Network, w: &Way, r: &Rules, region: &str, ground: &(dyn Fn
 
 /// The ribbon as a mesh.
 pub fn mesh(s: &Ribbon) -> Mesh {
+    if s.surface == "railway" {
+        return crate::architect::railways::track::mesh(s);
+    }
     let mut k = Kb::default();
     let main = kit::road_material(if s.surface == "concrete" { "asphalt" } else { &s.surface }, &s.region);
     let paved = main.id == kit::M_ASPHALT;
@@ -425,6 +428,10 @@ pub fn mesh(s: &Ribbon) -> Mesh {
 
 /// Earthworks: the beds roads are laid on. Bridges leave the ground as it is.
 pub fn edits(net: &Network, w: &Way, body: &str) -> Vec<StampDef> {
+    // (a railway station shapes its own land, which this lies on top of: only what the tracks need, under the platforms)
+    if net.rail.is_some() && w.role == "station" && let [a, .., b] = &w.points[..] {
+        return vec![StampDef { x: a[0], z: a[2], height: a[1] - PAVEMENT, kind: 5.0, body: body.into(), radius: crate::architect::railways::station::BED, falloff: 0.9, road_end: Some([b[0], b[1] - PAVEMENT, b[2]]) }];
+    }
     let ds = w.ds();
     // beds follow the road's height closely, its line less so: they are wider than it is
     let mut st: Vec<f32> = joints(w, 0.35, 0.035, 60.0).into_iter().map(|j| j as f32 * ds).collect();
@@ -565,6 +572,13 @@ pub fn draw_network(e: &mut dyn Canvas, net: &Network, r: &Rules, era: &str, reg
     pt.finish()
 }
 
+/// Draw the ways and bridges of a network, with nothing beside them (a railway).
+pub fn draw_bare(e: &mut dyn Canvas, net: &Network, tags: Vec<String>, era: &str, region: &str, body: String, left: usize) -> (Vec<u32>, BTreeMap<String, u32>) {
+    let mut pt = Painter::new(e, tags, body, left, region.into(), era.into());
+    draw_ways(&mut pt, net, &net.rules);
+    pt.finish()
+}
+
 /// Draw the roads and their bridges. What stands beside them is `dress`'s.
 fn draw_ways(pt: &mut Painter, net: &Network, r: &Rules) {
     let region = pt.region.clone();
@@ -616,6 +630,7 @@ fn bridge_specs(net: &Network, w: &Way, r: &Rules, s: &Ribbon, old: bool, ground
                 let m = (o.half(c.other_at_m) + 1.6) / sin + w.half(c.at_m) * (1.0 - sin * sin).sqrt() / sin;
                 [c.at_m - first - m, c.at_m - first + m]
             })
+            .chain(w.clear.iter().filter(|c| c[1] > b[0] && c[0] < b[1]).map(|c| [c[0] - first, c[1] - first]))
             .collect();
         let edge = |r: &[f32; ROW], i: usize| [r[i], r[i + 1] - 0.02, r[i + 2]];
         out.push(kit::BridgeSpec { kind: if old { "stone".into() } else { "concrete".into() }, edges: rows.iter().map(|r| [edge(r, 1), edge(r, 7)]).collect(), ground: g, seed: w.id as u64, span: if old { 0.0 } else if k.rank >= 5 { 30.0 } else if k.rank >= 3 { 22.0 } else { 15.0 }, keep });

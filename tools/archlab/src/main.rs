@@ -1,7 +1,7 @@
 #![allow(dead_code, unused)]
 mod stubs; pub use stubs::*;
 #[path = "noise.rs"] mod noise;
-mod architect; mod raster; mod vehicle { pub mod procedural; } mod roadnet; mod roads;
+mod architect; mod raster; mod vehicle { pub mod procedural; } mod roadnet; mod roads; mod rails;
 use architect::{*, terrain::{Coast, Ground, Valley, Flat}, settlement::*, draw::Canvas, floorplan::Input};
 use glam::{Quat, Vec2, Vec3, EulerRot};
 use raster::*; use serde_json::{json, Value}; use std::collections::HashMap;
@@ -19,6 +19,7 @@ impl Ground for Hill {
                 if w > 0.0 { h = mix(h, bed, w); best = f32::MAX; w = 0.0; }
                 let a = Vec2::new(s.x, s.z); let d = Vec2::new(e[0], e[2]) - a; let u = (Vec2::new(x, z) - a).dot(d) / d.length_squared(); let t = u.clamp(0.0, 1.0);
                 let side = ((Vec2::new(x, z) - a - d * u).length() - s.radius).max(0.0); let k = (side.hypot((u - t) * d.length()) / s.falloff.max(0.01)).clamp(0.0, 1.0);
+                h = mix(h, s.height + (e[1] - s.height) * t, 1.0 - k * k * (3.0 - 2.0 * k));
             } else if s.kind > 3.5 { if w > 0.0 { h = mix(h, bed, w); best = f32::MAX; w = 0.0; } let a = Vec2::new(e[0] - s.x, e[2] - s.z); let o = Vec2::new(x - s.x, z - s.z); let k = ((o.length() - s.radius) / s.falloff).clamp(0.0, 1.0); h = mix(h, s.height + (e[1] - s.height) * o.dot(a) / a.length_squared(), 1.0 - k * k * (3.0 - 2.0 * k)); }
             else if s.road_end.is_some() { let sc = d / s.radius; if sc < best { best = sc; bed = s.height + (e[1] - s.height) * t - if s.kind > 3.0 { let a = Vec2::new(e[0] - s.x, e[2] - s.z).normalize_or(Vec2::X); let o = Vec2::new(x - s.x, z - s.z); (s.kind - 3.25) * o.dot(Vec2::new(-a.y, a.x)).clamp(-s.radius, s.radius) } else { 0.02 * d }; } w = w.max(k); }
             else { if s.kind < 1.5 && w > 0.0 { h = mix(h, bed, w); best = f32::MAX; w = 0.0; } if s.kind < 0.5 { h = mix(h, s.height, k); } else if s.kind < 1.5 { h += s.height * k; } } }
@@ -121,6 +122,8 @@ fn main() {
         }
         // lab highways '{"era":..,"places":[{"name":"a","p":[x,z],"radius_m":300,"population":2000}],"km":8,"map":"a.png","out":"net.json"}': a road network and its map
         "highways" => roads::run(&a, &prof, t0),
+        // lab railway '{"era":..,"places":[..],"map":"a.png","shots":[{"stop":0,"eye":[60,8,-20],"look":[0,2,0],"out":"b.png"}]}': a line with stations and trains (rails.rs)
+        "railway" => rails::run(&a, &prof, &rs, t0),
         // lab rooms '{"era":..,"plans":"plan.json"}': plans the inside of every building of a saved town in its footprint
         "rooms" => {
             let v: Value = serde_json::from_str(&std::fs::read_to_string(a["plans"].as_str().unwrap()).unwrap()).unwrap();

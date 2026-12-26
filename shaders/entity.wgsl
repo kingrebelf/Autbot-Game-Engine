@@ -219,6 +219,8 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
             // A road's verge runs down under the ground beside it. Close by, where the ground's mesh is exact, it must not
             // show through: the buried part lies in shadow and drew a black line along the road.
             if (m == M_DIRT && ((v.flags >> 20u) & 2u) != 0u) { bias *= mix(0.06, 1.0, smoothstep(30.0, 110.0, d)); }
+            // (nor a railway's ballast over the sleepers that show a hand of their height out of it, track.rs)
+            if (m == M_DIRT && ((v.flags >> 20u) & 32u) != 0u) { bias *= mix(0.06, 1.0, smoothstep(160.0, 420.0, d)); }
             // (nor may a field's soil come forward over the plants that stand in it, grass.wgsl)
             if (m == M_CROP) { bias *= mix(0.06, 1.0, smoothstep(60.0, 180.0, d)); }
             // A street lies a hand above the ground cut for it: close by, where the ground's mesh is exact, it needs hardly
@@ -2167,10 +2169,38 @@ fn loose_stones(uv: vec2f, n: f32, share: f32, s: u32, fw: f32) -> vec3f {
     return vec3f(cover, c.y, cover * clamp(1.0 - c.x / r, 0.0, 1.0));
 }
 
+// A railway's ballast: broken stone a hand's breadth across, pile on pile, dark between. Rust and oil off the wheels
+// colour it beside the rails. `uv.y`: metres from the middle of the line.
+fn ballast(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
+    let n = fbm_aa(wq * 0.5, 4u, 331u, 0.5, fw);
+    let off = abs(abs(abs(uv.y) - 2.0) - 0.752);
+    let rust = exp(-off * off * 9.0) * step(abs(uv.y), 3.7);
+    let four = 1.0 - smoothstep(0.5, 1.2, abs(abs(uv.y) - 2.0));
+    let tint = mix(vec3f(1.0), vec3f(0.92, 0.70, 0.54), clamp(0.55 * rust + 0.22 * four + 0.15 * n, 0.0, 0.8));
+    var o = mt(base * tint * (0.86 + 0.22 * n), 0.0, 0.92);
+    let see = 1.0 - smoothstep(0.012, 0.045, fw);
+    if (see > 0.0) {
+        // two sizes: what lies on top, and what shows in the gaps
+        let a = road_cells(rot2(uv) * 15.0, 332u);
+        let c = road_cells(uv * 24.0 + 3.7, 333u);
+        let up = smoothstep(0.02, 0.10, a.z) * step(0.25, a.y);
+        let low = smoothstep(0.02, 0.12, c.z);
+        let tone = mix(0.45 + 0.75 * c.y, 0.62 + 0.85 * fract(a.y * 37.0), up);
+        let gap = mix(low * 0.75 + 0.25, 1.0, up);
+        let warm = mix(vec3f(1.0), vec3f(1.10, 1.0, 0.87), fract(mix(c.y, a.y, up) * 91.0));
+        o.alb = mix(o.alb, base * tint * warm * tone * gap, see);
+        o.h = see * mix(low * 0.008, 0.012 + 0.018 * clamp(a.z * 1.6, 0.0, 1.0) + 0.006 * a.y, up);
+        o.ao = mix(1.0, mix(0.45 + 0.4 * low, 1.0, up), see);
+        o.rough = mix(0.92, 0.82, see * up);
+    }
+    return o;
+}
+
 // Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn, 8 bark mulch,
-// 16 a street of beaten earth in a town.
+// 16 a street of beaten earth in a town, 32 a railway's ballast.
 // `run`: 1 along a street of beaten earth, 0 where another joins it.
 fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt {
+    if ((layer & 32u) != 0u) { return ballast(uv, base, fw, wq); }
     if ((layer & 6u) == 6u) {
         // (a bank below a town pavement is kept grass, thin and trodden to the earth in places)
         var o = lawn_mat(uv, vec3f(0.072, 0.100, 0.044), fw, wq);
@@ -4949,10 +4979,13 @@ fn shade(i: VOut) -> vec4f {
             if (layer == 62u) {
                 // (kit.rs LAMPSHADE: cloth with the bulb behind it, fading towards its outline)
                 let look = abs(dot(n, normalize(i.rel)));
-                shine = 0.22 + 0.62 * look * look;
+                // (`ao`: how near the bulb. What comes through cloth is warmer than the bulb, most where it comes a long way)
+                shine = 0.30 + 0.85 * look * look * i.ao;
+                m.alb = base * 0.35;
+                m.emit = base * mix(vec3f(1.16, 0.74, 0.40), vec3f(1.22, 0.96, 0.62), look * look * i.ao) * on * shine;
                 m.rough = 0.9;
             }
-            m.emit = base * on * shine;
+            if (layer != 62u) { m.emit = base * on * shine; }
         }
         default: {}
     }
@@ -5419,7 +5452,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     a *= mix(vec3f(1.0), vec3f(0.34, 0.17, 0.15), shut);
     // (the edges a millimetre wide that look up from the lower lid, under brow and lashes, and from the lower lip, under
     // the upper one)
-    let ledge = smoothstep(0.30, 0.70, ng.y) * near * max(smoothstep(0.5, 0.9, y.z), lips * (1.0 - smoothstep(0.70, 0.95, (*s).ao)));
+    let ledge = smoothstep(0.30, 0.70, ng.y) * near * max(smoothstep(0.5, 0.9, y.z), smoothstep(0.10, 0.50, lips) * (1.0 - smoothstep(0.70, 0.95, (*s).ao)));
     a *= mix(vec3f(1.0), vec3f(0.38, 0.27, 0.25), ledge);
     cavity *= (1.0 - 0.85 * shut) * (1.0 - 0.7 * ledge);
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));

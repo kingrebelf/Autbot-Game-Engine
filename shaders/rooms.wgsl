@@ -185,7 +185,13 @@ fn floor_boards(uv_in: vec2f, base: vec3f, px_in: vec2f, layer: u32, herring: bo
     let wear = smoothstep(-0.35, 0.7, vn(uv_in * 0.7, 326u) + 0.35 * rn(uv_in, vec2f(4.0), 327u, px_in));
     let scr = rn(vec2f(uv_in.x + 0.6 * uv_in.y, uv_in.y), vec2f(9.0, 420.0), 328u, px_in);
     var rough = select(0.23, 0.44, old) + 0.13 * wear + 0.08 * scr + 0.05 * (r2 - 0.5) + 0.10 * g.pore;
-    b *= 1.0 - select(0.03, 0.10, old) * wear;
+    b *= 1.0 - select(0.075, 0.13, old) * wear;
+    // what fell on it: dents and long scratches that lie across the boards, and spots where water stood
+    let track = rn(vec2f(uv_in.x * 0.9 - uv_in.y * 0.44, uv_in.x * 0.44 + uv_in.y * 0.9), vec2f(1.7, 150.0), 375u, px_in);
+    let cut = smoothstep(0.52, 0.72, track) * smoothstep(0.05, 0.45, vn(uv_in * 1.3, 376u));
+    let spot = smoothstep(0.50, 0.62, vn(uv_in * vec2f(1.9, 2.3), 377u) + 0.05 * vn(uv_in * 9.0, 378u));
+    b *= (1.0 + 0.16 * cut) * (1.0 - 0.07 * spot);
+    rough += 0.12 * cut + 0.10 * spot;
     // each board a little cupped and tilted: the reflection breaks from one to the next
     let ty = (r1 - 0.5) * 0.0045;
     g_room_tilt = vec2f(0.0, ty);
@@ -252,11 +258,13 @@ fn wall_paint(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32) -> Mt {
     if (y > -0.05 && y < 2.2) {
         let sm = smudge(uv, 337u, px);
         rough += (select(-0.05, 0.05, glossy)) * sm;
-        b *= 1.0 - 0.012 * sm;
+        // (greyer where hands and chair backs reach)
+        let used = smoothstep(0.45, 0.8, y) * (1.0 - smoothstep(1.05, 1.5, y + 0.25 * flat_));
+        b *= mix(vec3f(1.0), vec3f(0.955, 0.945, 0.925), sm * (0.35 + 0.65 * used));
         let low = 1.0 - smoothstep(0.12, 0.55, y);
         if (low > 0.0) {
             let s = scuffs(uv, 338u, px) * low;
-            b = mix(b, b * vec3f(0.55, 0.53, 0.50), s * 0.22) * (1.0 - 0.04 * low * low);
+            b = mix(b, b * vec3f(0.55, 0.53, 0.50), s * 0.36) * (1.0 - 0.07 * low * low);
             rough += 0.1 * s;
         }
     }
@@ -684,6 +692,18 @@ fn room_concrete(uv: vec2f, base: vec3f, px: vec2f, kind: u32) -> Mt {
 
 // ------------------------------------------------------------------ cloth, leather, plastic, paper, metal
 
+// The creases of cloth that has been sat on: x their height in metres (soft folds a hand long, in some
+// places and not in others), y how much darker the hollows beside them are.
+fn creases(uv: vec2f) -> vec2f {
+    let bend = vec2f(vn(uv * 3.1, 521u), vn(uv * 3.1 + 7.0, 522u)) * 0.10;
+    let p = uv + bend;
+    let a = 1.0 - smoothstep(0.0, 0.8, abs(vn(vec2f(p.x * 0.8 + p.y * 0.6, (p.y * 0.8 - p.x * 0.6) * 2.6) * 4.2, 523u)));
+    let b = 1.0 - smoothstep(0.0, 0.75, abs(vn(vec2f(p.x * 0.5 - p.y * 0.87, (p.y * 0.5 + p.x * 0.87) * 2.4) * 5.6, 524u)));
+    let here = smoothstep(-0.15, 0.45, vn(uv * 2.6, 525u));
+    let c = (a * a * (3.0 - 2.0 * a) + 0.6 * b * b * (3.0 - 2.0 * b)) * here;
+    return vec2f(0.0010 * c, 0.07 * (here * 0.5 - c * 0.5));
+}
+
 fn weave(uv: vec2f, base: vec3f, px: vec2f, rough: f32) -> Mt {
     // plain weave, 2.2 mm to a pair of threads; slubs run along both ways
     let fw = max(px.x, px.y);
@@ -694,7 +714,8 @@ fn weave(uv: vec2f, base: vec3f, px: vec2f, rough: f32) -> Mt {
     let sl = rn(uv, vec2f(18.0, 440.0), 481u, px) + rn(uv, vec2f(440.0, 18.0), 482u, px);
     let mott = rn(uv, vec2f(75.0), 483u, px);
     let b = base * (1.0 + 0.12 * th + 0.10 * sl + 0.05 * mott + 0.03 * vn(uv * 3.0, 484u));
-    var o = mt(b, 0.00011 * th + 0.00005 * sl, rough);
+    let cr = creases(uv);
+    var o = mt(b * (1.0 - cr.y), 0.00011 * th + 0.00005 * sl + cr.x, rough);
     o.f0 = 0.03;
     g_room_sheen = 0.3;
     return o;
@@ -731,7 +752,8 @@ fn leather(uv: vec2f, base: vec3f, px: vec2f, rough: f32) -> Mt {
     let sag = vn(uv * vec2f(9.0, 7.0), 493u) + 0.4 * rn(uv, vec2f(31.0, 24.0), 494u, px);
     let worn = smoothstep(-0.2, 0.9, vn(uv * vec2f(4.0, 3.0), 495u));
     let b = base * (0.88 + 0.30 * peb) * (1.0 + 0.05 * sag) * (1.0 + 0.10 * worn);
-    return mt(b, 0.00016 * peb + 0.0006 * sag, clamp(rough + 0.12 * worn - 0.12 * peb, 0.2, 0.9));
+    let cr = creases(uv * 0.8);
+    return mt(b * (1.0 - cr.y), 0.00016 * peb + 0.0006 * sag + 0.7 * cr.x, clamp(rough + 0.12 * worn - 0.12 * peb, 0.2, 0.9));
 }
 
 fn laminate(uv: vec2f, base: vec3f, px: vec2f, rough: f32) -> Mt {

@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Trains between towns
+- `plan_railways {build: true}` joins the towns by a railway: a double track with easy grades and wide bends that goes
+  over roads and rivers on bridges, and a station at the edge of every town with platforms, a building, a footbridge and a
+  road to town. Trains of the period run on it by timetable, stop at the platforms and go on: a steam engine with
+  wooden carriages, steel railcars, or electric units. `get_railways` says where each one is. Guide: docs/RAILWAYS.md.
+- Towns before the age of steam get no station. Boarding a train is not possible yet.
+
 ### Cars on the road
 - A car keeps the headlamps behind it off the road before it. Their light went through the car and lit the wet road
   under its bumper, so that it seemed to float.
@@ -59,7 +66,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies on the high ground, in gullies and on ledges, and thins out in patches downhill.
 - Rock faces seen from far away show large bands and patches, and distant shrubs come in more sizes.
 - Rock faces of those mountains rise in walls and benches of uneven height, with plants on the benches. Where several
-  crests meet there is a peak, no longer a smooth thorn.
+  crests meet a broken peak stands, no longer a smooth thorn.
+- Red sandstone lies in a few thick bands of cream, brick red and dark stone, with smoother pale faces and dark streaks
+  where water runs down.
+- The shape of summits no longer has a say in which forest grows where on a planet.
 
 ### Light in streets
 - By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
@@ -3003,6 +3013,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - A T-shirt's sleeve no longer sinks into the arm beside the edge of the skin that shows.
 - The tests keep one instance of the graphics driver loaded instead of loading it for every test and measurement
   (a possible cause of an access violation at the end of the test run on Windows; the engine itself loads it once).
+- Jeans are worn pale thread by thread where they are rubbed and on their folds, with puckered seams and hems and folds at
+  the knee, instead of soft light patches.
+- Men's short hair stands higher on top; a parting shows some skin.
+- Shirt and jacket collars lie lower and flatter, and no lock of long hair crosses the forehead by itself.
+- Men's cropped hair fades in at the forehead instead of starting as a dark block; moustaches slope to the corners of the
+  mouth. Beards have the hair's colour, and skin goes with the `ancestry` asked for where no skin tone is given.
 
 ### Woodland grass, whole leaves on near boughs, uneven grain
 

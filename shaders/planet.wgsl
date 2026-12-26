@@ -440,6 +440,9 @@ fn crag3(p: WPos, k: i32, n: u32, s: u32) -> f32 {
 // scaled by crest_k. Twin of crest_breakup in procgen.rs.
 const CREST_SEED: u32 = 0x5c3e7u;
 const CREST_DEPTH: f32 = 450.0;
+// (800 m halved per octave, as in crest_breakup)
+const CREST_W4: f32 = 50.0;
+const CREST_W5: f32 = 25.0;
 const CREST_HORN: f32 = 900.0;
 fn crest_fade(w: f32) -> f32 {
     if (g_lmin <= 0.0) { return 1.0; }
@@ -1179,7 +1182,7 @@ fn range_shape(p: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f3
     let m = max(mtn, 0.0);
     let q = m / (1.0 + m / 600.0);
     let gl = length(g);
-    let d = 175.0 * sqrt(min(gl, 0.35)) + 0.5 * q;
+    let d = 175.0 * sqrt(min(gl, 0.35)) * (1.7 - 0.7 * smoothstep(400.0, 900.0, above)) + 0.5 * q;
     var cr = 0.0;
     var x = vec3f(0.0);
     for (var o = 1u; o < 4u; o++) {
@@ -1192,6 +1195,13 @@ fn range_shape(p: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f3
     var a = d * ribs(p, up, g, s ^ RIB_SEED) + q * cr;
     let over = max(a - 0.55 * d - 0.3 * q, 0.0);
     a -= 0.5 * over * over / (over + 50.0);
+    if (over > 0.0) {
+        let k = smoothstep(0.0, 90.0, over);
+        let f4 = crest_fade(CREST_W4);
+        let f5 = crest_fade(CREST_W5);
+        if (f4 > 0.0) { a -= k * f4 * 48.0 * (1.0 - min(2.4 * abs(noise_octave(p, 1, 11u, 4u, s ^ CREST_SEED).x), 1.0)); }
+        if (f5 > 0.0) { a -= k * f5 * 26.0 * (1.0 - min(2.4 * abs(noise_octave(p, 1, 11u, 5u, s ^ CREST_SEED).x), 1.0)); }
+    }
     var h = a - 0.6 * m;
     let e = max(above + h - 600.0, 0.0);
     let t = e / (e + 500.0);
@@ -2475,7 +2485,12 @@ fn crop_run(b: u32, p: WPos, run: vec2u, o0: CropAt) -> CropAt {
 // (The largest answer of any edit counts, whatever their order: the runs are read one after the other, the widest edits
 // first, as those most often settle it. Merging the runs read four of their heads for every edit, and a pixel of a city
 // has dozens.)
-fn drained(b: u32, p: WPos) -> vec2f {
+// The edits are kept at the datum's radius, and so are their cells: a place on the ground (a pixel's) is brought down to
+// it first. Measured from 98 m up, no edit narrower than that reached it.
+fn drained(b: u32, at: WPos) -> vec2f {
+    let c = vec3f(at.i) + at.f;
+    let far = length(c);
+    let p = wpos_add(at, c * ((PL.bodies[b].center.w - far) / far));
     let it = edit_iter(b, p);
     var w = drained_run(b, p, it.r3, vec2f(0.0));
     w = drained_run(b, p, it.r2, w);
@@ -2873,11 +2888,11 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
 }
 
 // How far this place is lawn and garden instead of wild land: where the ground was cleared (see `drained`), but not
-// in deserts and on sand, where a town stands on the bare ground.
+// in deserts and on sand, where a town stands on the bare ground. (Water is drained from bare mud and sand as well.)
 fn lawn(b: u32, p: WPos, s: BiomeSample) -> vec2f {
     let green = (1.0 - smoothstep(0.3, 0.6, s.e.w)) * (1.0 - smoothstep(0.3, 0.6, s.b.w));
-    if (green <= 0.0) { return vec2f(0.0); }
-    return green * drained(b, p);
+    if (green <= 0.0 && s.e.z <= 0.0) { return vec2f(0.0); }
+    return vec2f(select(green, 1.0, s.e.z > 0.0), green) * drained(b, p);
 }
 // Wet ground that became lawn (k from `lawn`) grows an ordinary sward: the pools and the bare mud of a marsh, bog or
 // flood plain are gone, and so are the straw of its sedge and its heather.

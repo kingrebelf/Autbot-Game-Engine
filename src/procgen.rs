@@ -523,7 +523,8 @@ pub fn range_shape(p: WPos, up: Vec3, seed: u32, mtn: f32, above: f32, g: Vec3) 
     let m = mtn.max(0.0);
     let q = m / (1.0 + m / 600.0);
     let gl = g.length();
-    let d = 175.0 * gl.min(0.35).sqrt() + 0.5 * q;
+    // (the long foot of a mountain is gentle on the map: its spurs and valleys are cut deeper)
+    let d = 175.0 * gl.min(0.35).sqrt() * (1.7 - 0.7 * smoothstep(400.0, 900.0, above)) + 0.5 * q;
     let mut cr = 0.0;
     let mut x = Vec3::ZERO;
     for o in 1..4u32 {
@@ -535,6 +536,11 @@ pub fn range_shape(p: WPos, up: Vec3, seed: u32, mtn: f32, above: f32, g: Vec3) 
     // (where crests of several sizes and a rib meet in one point they would add up to a thorn: the top is blunted)
     let over = (s - 0.55 * d - 0.3 * q).max(0.0);
     s -= 0.5 * over * over / (over + 50.0);
+    // (and broken: grooves of 128 m and 64 m cut what stands up there into towers and steps)
+    if over > 0.0 {
+        let k = smoothstep(0.0, 90.0, over);
+        s -= k * (48.0 * (1.0 - (2.4 * noise_octave(p, 1, 11, 4, seed ^ CREST_SEED).x.abs()).min(1.0)) + 26.0 * (1.0 - (2.4 * noise_octave(p, 1, 11, 5, seed ^ CREST_SEED).x.abs()).min(1.0)));
+    }
     let h = s - 0.6 * m;
     let e = (above + h - 600.0).max(0.0);
     let t = e / (e + 500.0);

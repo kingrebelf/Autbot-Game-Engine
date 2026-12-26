@@ -561,6 +561,18 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
         let t = TONES[((tone_r * TONES.len() as f32) as usize).min(TONES.len() - 1)];
         (t.1 + rng.normal(0.03), t.2 + rng.normal(0.05))
     };
+    // (who is said to be of African, Asian or European descent and nothing of their skin has one that goes with it)
+    let share = match get(&o, "ancestry") {
+        Some(Value::String(s)) => ["european", "african", "asian"].map(|n| (n == s) as u8 as f32),
+        Some(Value::Object(m)) => ["european", "african", "asian"].map(|n| m.get(n).and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as f32),
+        _ => [0.0; 3],
+    };
+    let all: f32 = share.iter().sum();
+    if all > 1e-3 {
+        let of = |a: [f32; 2]| a[0] + (a[1] - a[0]) * tone_r;
+        melanin = (share[0] * of([0.03, 0.24]) + share[1] * of([0.62, 0.95]) + share[2] * of([0.12, 0.40])) / all;
+        redness += (0.40 - redness) * 0.7;
+    }
     if let Some(t) = so.get("tone") {
         let n = name_in(t, "skin.tone", &TONES.iter().map(|t| t.0).collect::<Vec<_>>())?;
         let t = TONES.iter().find(|x| x.0 == n).unwrap();
@@ -710,7 +722,9 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
     let facial_hair_color = match fo2.get("color") {
         Some(v) => color(v, "facial_hair.color")?,
         None => {
-            let g = (grey * 1.15).min(1.0);
+            // (a beard is of the hair's own colour, unless that is no colour hair grows in)
+            let given = ho.contains_key("color") && hair_color[0] >= hair_color[1] * 0.98 && hair_color[1] >= hair_color[2] * 0.98;
+            let (natural, g) = if given { (hair_color, grey * 0.4) } else { (natural, (grey * 1.15).min(1.0)) };
             [natural[0] + (0.45 - natural[0]) * g, natural[1] + (0.44 - natural[1]) * g, natural[2] + (0.43 - natural[2]) * g]
         }
     };
