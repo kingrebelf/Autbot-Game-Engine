@@ -60,6 +60,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### Puddles that stay where they are
+- Puddles, stains, moss and the wear of roads now belong to their place on the planet. Before, all of them jumped to other
+  places every 1.6 km or so that you travelled.
+- Some stretches of road are worn hollow and hold much water, others next to none, so puddles are no longer long strips of
+  one width. Far puddles are softer in the rain.
+
 ### Cars on the road
 - A car keeps the headlamps behind it off the road before it. Their light went through the car and lit the wet road
   under its bumper, so that it seemed to float.

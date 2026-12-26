@@ -2546,6 +2546,10 @@ fn curb(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     return o;
 }
 
+// Where single blades of a lawn are read (m). A place on the planet is a large number, too coarse for blades 2 mm wide, so
+// this counts from the origin near the camera: that steps now and then, which nobody can see in blades.
+var<private> g_blade_at: vec2f;
+
 // Mown turf seen as a surface: the sward's tone wanders, paths are trodden thin, clover and seed heads fleck it, and close by
 // it breaks up into blades.
 fn lawn_mat(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
@@ -2565,8 +2569,8 @@ fn lawn_mat(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
     if (near > 0.0) {
         // blades lie every way: two sets of short strokes, each bent by a noise
         let bend = vec2f(vn(wq * 13.0, 316u), vn(wq * 13.0, 317u)) * 0.05;
-        let s1 = vn((wq + bend) * vec2f(420.0, 48.0), 318u);
-        let s2 = vn((wq.yx + bend) * vec2f(390.0, 44.0), 319u);
+        let s1 = vn((g_blade_at + bend) * vec2f(420.0, 48.0), 318u);
+        let s2 = vn((g_blade_at.yx + bend) * vec2f(390.0, 44.0), 319u);
         let s = max(s1, s2);
         b *= 1.0 + near * (0.75 * s - 0.12);
         h += near * s * 0.006;
@@ -2578,15 +2582,17 @@ fn lawn_mat(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
 
 // The hollows of a road with lanes: wheels press them into the asphalt, so they lie along it, long and narrow, in the
 // tracks, and the crown in the middle stays clear. (Round dips alone gave puddles joined like cells.) The last noise
-// leaves the water's edge wide in one place and thin in the next. `wear`: road_wear.
+// leaves the water's edge wide in one place and thin in the next. Some stretches are worn hollow and hold much water, others
+// were laid well and hold next to none: with the same share everywhere all puddles were strips of one width. `wear`: road_wear.
 fn road_low(dip: f32, uv: vec2f, wear: vec3f, half: f32, wq: vec2f, fw: f32) -> f32 {
     if (half < 0.8) { return dip * 0.8; }
-    let long = vn(vec2f(uv.x * 0.13, uv.y * 0.75), 267u) * 0.5 + 0.5;
+    let long = vn(vec2f(uv.x * 0.24, uv.y * 0.62), 267u) * 0.5 + 0.5;
+    let sunk = vn(wq * 0.083 + vec2f(3.7, 1.9), 277u);
     var ragged = 0.0;
     if (fw < 0.18) { ragged = vn(vec2f(uv.x * 1.1, uv.y * 2.9), 268u) * 0.045 * (1.0 - smoothstep(0.09, 0.18, fw)); }
     if (fw < 0.06) { ragged += vn(wq * 8.3, 269u) * 0.02 * (1.0 - smoothstep(0.03, 0.06, fw)); }
     let crown = 1.0 - smoothstep(0.0, 0.45, abs(uv.y) / half);
-    return dip * 0.45 + long * 0.24 + wear.x * 0.16 + ragged - crown * 0.05;
+    return dip * 0.52 + long * 0.20 + wear.x * (0.11 + 0.13 * sunk) + 0.13 * sunk + 0.012 + ragged - crown * 0.05;
 }
 
 // How low a spot of a town surface lies, 0 a crest .. 1 the deepest hollow (puddle_cover fills them in that order):
@@ -4938,7 +4944,8 @@ fn shade(i: VOut) -> vec4f {
     let dux = dpdx(uv);
     let duy = dpdy(uv);
     // the place on the ground (site metres), for what must run on from one piece of road to the next
-    let wq = G.cam_pos.xz + i.rel.xz;
+    let wq = vec2f(dot(G.place[0], vec4f(i.rel, 1.0)), dot(G.place[1], vec4f(i.rel, 1.0)));
+    g_blade_at = G.cam_pos.xz + i.rel.xz;
     let mid = i.flags & 255u;
     var layer = (i.flags >> 20u) & 255u;
     if (mid == M_ASPHALT || mid == M_HIGHWAY || mid == M_FACADE) { layer |= ((i.flags >> 16u) & 15u) << 8u; }
