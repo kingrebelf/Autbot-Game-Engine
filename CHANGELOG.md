@@ -22,7 +22,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   In the noon sun they burned out to near white.
 
 ### Things on cabinets
-- Cash boxes, briefcases and suitcases no longer stand in the plant, papers or boxes already on top of a cabinet or wardrobe.
+- Cash boxes, briefcases and suitcases on top of a cabinet or wardrobe no longer stand in the plant, papers or boxes
+  that were already there.
 
 ### Faster ground
 - Lumps, tufts and frayed edges of the ground read their noise from a small volume made at start-up (16 MB on the graphics

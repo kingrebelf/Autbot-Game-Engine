@@ -248,6 +248,19 @@ impl<'a> Dresser<'a> {
 
     /// Perhaps put something small on top of a piece.
     pub(in super::super) fn on_top(&self, pt: &mut Painter, s: &Site, under: &str, at: &Spot, n: usize) {
+        if let Some((p, q, turn)) = self.top(under, at, n) {
+            let y = at.foot + at.size.y + p.size.y * 0.5;
+            put(pt, s, p, p.size, s.world(q.x, self.l.y + y, q.y), at.yaw + turn, false, json!({"item": p.id, "kit": {"p": p.id, "in": true}}));
+        }
+    }
+
+    /// Will `on_top` put something there?
+    pub(in super::super) fn carries(&self, under: &str, at: &Spot, n: usize) -> bool {
+        self.top(under, at, n).is_some()
+    }
+
+    /// What `on_top` puts there: the model, its place, and how far it is turned.
+    fn top(&self, under: &str, at: &Spot, n: usize) -> Option<(&'a Prop, Vec2, f32)> {
         for (k, t) in self.pack.indoors.tops.iter().enumerate().filter(|(_, t)| has(&t.on, under) && any_or(&t.rooms, &self.r.kind) && any_or(&t.tiers, self.tier())) {
             let mut d = Rng::new(self.seed ^ mix(5000 + k as u64 + 64 * n as u64));
             let l: Vec<_> = self.of(&t.r#use).into_iter().filter(|p| p.size.x < at.size.x && p.size.z < at.size.z + 0.02 && at.size.y + p.size.y < self.ceiling - 0.03).collect();
@@ -256,11 +269,9 @@ impl<'a> Dresser<'a> {
             }
             let p = l[(d.next_u64() % l.len() as u64) as usize];
             let side = Vec2::new(at.facing.y, -at.facing.x);
-            let q = at.q + side * (d.f() - 0.5) * (at.size.x - p.size.x) * 0.8;
-            let y = at.foot + at.size.y + p.size.y * 0.5;
-            put(pt, s, p, p.size, s.world(q.x, self.l.y + y, q.y), at.yaw + (d.f() - 0.5) * 0.3, false, json!({"item": p.id, "kit": {"p": p.id, "in": true}}));
-            return;
+            return Some((p, at.q + side * (d.f() - 0.5) * (at.size.x - p.size.x) * 0.8, (d.f() - 0.5) * 0.3));
         }
+        None
     }
 
     /// Put what the rules say along the walls, where nothing planned is in the way. Returns the floor it takes.
@@ -470,11 +481,7 @@ mod tests {
             known(&x.rooms, "room");
             known(&x.not, "room");
         }
-        for x in &r.tops {
-            known(&x.rooms, "room");
-            // (furniture.rs lays plants, papers and boxes on these itself: two things would stand in each other)
-            assert!(!["filing_cabinet", "wardrobe"].iter().any(|i| has(&x.on, i)), "something is on top already: {:?}", x.on);
-        }
+        r.tops.iter().for_each(|x| known(&x.rooms, "room"));
         for x in &r.extras {
             known(&x.rooms, "room");
             x.buildings.iter().for_each(|b| assert!(buildings.get(b).is_some() || buildings.as_object().unwrap().values().any(|v| v.get(b).is_some()), "no building '{b}'"));
@@ -548,6 +555,24 @@ mod tests {
             }
         });
         assert!(n > 100, "{n} things");
+    }
+
+    /// What a model is put on carries nothing else: a cash box stood in the pot plant of a filing cabinet.
+    #[test]
+    fn a_piece_with_a_model_on_top_is_bare() {
+        let p = pack(plain);
+        let mut cluttered = 0;
+        for item in p.indoors.tops.iter().flat_map(|t| &t.on).filter(|i| p.find(i).is_none()) {
+            for seed in 0..40 {
+                let top = |bare: bool| {
+                    let spec = FurnSpec { item: item.clone(), size: [0.9, 1.3, 0.6], era: "modern".into(), tier: "middle".into(), seed, bare, ..Default::default() };
+                    super::super::super::furniture::furniture(&spec).vertices.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max)
+                };
+                assert!(top(true) < 1.33, "{item} {seed}: {} m", top(true));
+                cluttered += (top(false) > 1.33) as usize;
+            }
+        }
+        assert!(cluttered > 20, "{cluttered}");
     }
 
     /// cargo test --release -- --ignored --nocapture how_often: what each model of this machine's pack is used for.

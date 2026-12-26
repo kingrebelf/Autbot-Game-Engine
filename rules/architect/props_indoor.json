@@ -140,10 +140,10 @@
     {"items": ["beam_seats"], "use": ["station_bench_in"], "chance": 0.9}
   ],
   "tops": [
-    {"on": ["wardrobe_oak"], "use": ["suitcase_lying", "box_medium"], "chance": 0.35, "tiers": ["poor", "working", "middle"]},
-    {"on": ["filing_cabinet_steel"], "use": ["cash_box", "lockbox"], "rooms": ["office", "chief_office", "head_office", "reception_office", "evidence_intake", "court_registry", "study"], "chance": 0.3},
-    {"on": ["filing_cabinet_steel", "locker_row"], "use": ["steel_lunchbox"], "rooms": ["maintenance", "workshop", "works_lobby", "security_office", "locker_room"], "chance": 0.5},
-    {"on": ["filing_cabinet_steel"], "use": ["briefcase", "box_medium", "satchel", "glazed_pot"], "chance": 0.25},
+    {"on": ["wardrobe", "wardrobe_oak"], "use": ["suitcase_lying", "box_medium"], "chance": 0.35, "tiers": ["poor", "working", "middle"]},
+    {"on": ["filing_cabinet", "filing_cabinet_steel"], "use": ["cash_box", "lockbox"], "rooms": ["office", "chief_office", "head_office", "reception_office", "evidence_intake", "court_registry", "study"], "chance": 0.3},
+    {"on": ["filing_cabinet", "filing_cabinet_steel", "locker_row"], "use": ["steel_lunchbox"], "rooms": ["maintenance", "workshop", "works_lobby", "security_office", "locker_room"], "chance": 0.5},
+    {"on": ["filing_cabinet", "filing_cabinet_steel"], "use": ["briefcase", "box_medium", "satchel", "glazed_pot"], "chance": 0.25},
     {"on": ["filing_cabinet_steel"], "use": ["first_aid_box"], "rooms": ["medical_room", "nurse_room", "exam_room", "head_office"], "chance": 0.6},
     {"on": ["dining_pine"], "use": ["glazed_pot"], "chance": 0.55}
   ],
