@@ -4,12 +4,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Light in streets
+- By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
+- By night, trees on a far shore stay dark instead of yellow-green, and the water near the viewer is less milky.
+
 ### Road cracks and city pavements
 - Cracks in asphalt open and close along their way, split and join again, send out short spurs and seldom run from kerb
   to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
 - City pavements, kerbs and concrete gutters are the grey of trodden concrete, with more difference from slab to slab.
   In the noon sun they burned out to near white.
 - The bank between a lawn in town and a raised square is turf. Bare rock showed there under the granite edging.
+
+### Faster ground
+- Lumps, tufts and frayed edges of the ground read their noise from a small volume made at start-up (16 MB on the graphics
+  card) instead of working it out for every pixel. The ground looks the same and fast flight takes less time.
 
 ### Shopping streets draw people
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
@@ -18,6 +26,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - After a jump of the camera or the clock the people near by are known at once. In a big city it took seconds, and the street stayed empty that long.
 - After work more people walk past the shops before they go home, and fewer stand about in front of them.
 - The same person made twice at the same moment, such as two drivers, no longer fails with "cannot write characters/cache/...".
+- Groups stand in loose arcs instead of even rings, and people waiting on a pavement no longer all face the street.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
@@ -2706,6 +2715,10 @@ in `Cargo.toml` is still 0.1.0.
   learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
   changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road. With ray tracing on, people
   further down the street take turns in having their shape renewed for the rays.
+- People in very big cities are animated by the graphics card again. Once the models of a city took more than 2 GB (one with
+  300,000 people does), all characters fell back to the processor, which cost it about 10 ms a frame.
+- The same person comes out the same every time. The last digit of a few places on the cloth's picture could differ between two
+  makings of one profile, because edges were added up in the order a hash map happened to give them.
 
 ### Known problems
 
