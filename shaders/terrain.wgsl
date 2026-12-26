@@ -2506,7 +2506,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         rk.a = vec4f(rk.a.rgb * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * (1.0 - 0.18 * smoothstep(0.55, 0.9, moist)) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)), rk.a.a);
         // far away the ruled beds of one 15 m tile would repeat like lined paper: keep the banding faint
         // (and from a few hundred metres its blotches are one even pattern over a whole wall: half of it goes there)
-        let plain = max(0.5 * smoothstep(200.0, 900.0, dist), 0.8 * smoothstep(1500.0, 5000.0, dist));
+        let plain = max(mix(0.5, 0.75, rk_k.z) * smoothstep(80.0, 700.0, dist), 0.8 * smoothstep(1500.0, 5000.0, dist));
         if (plain > 0.0) { rk.a = vec4f(mix(rk.a.rgb, ground_tone(rk_l) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), plain), rk.a.a); }
         // beyond the reach of the outcrop meshes their ledges and shadowed undersides are painted in
         let blk_w = smoothstep(120.0, 260.0, dist) * (1.0 - smoothstep(2500.0, 5000.0, dist));
@@ -2535,6 +2535,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             var kl = ROCK_LIME;
             var ks = mix(ROCK_SAND_BUFF, ROCK_SAND_RED, rk_red);
             var kb = ROCK_BASALT;
+            var rk_pale = 0.0;
             let b1 = bed_tone(bed_y * (1.0 / 0.9) + 0.3, 62u) - 0.5;
             let f1 = 1.0 - smoothstep(0.3, 1.2, bed_px);
             if (rk_k.x > 0.0) {
@@ -2550,7 +2551,21 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 // across a valley
                 let b2 = bed_tone(bed_y * (1.0 / 6.0) + 0.25 * sin(bed_y * 0.21), 64u) - 0.5;
                 let f2 = 1.0 - smoothstep(2.0, 8.0, bed_px);
-                ks = mix(ROCK_SAND_BUFF, ROCK_SAND_RED, clamp(rk_red + b2 * 0.9 * f2 + b1 * 0.35 * f1, 0.0, 1.0)) * (1.0 + 0.20 * b1 * f1);
+                ks = mix(ROCK_SAND_BUFF, ROCK_SAND_RED, clamp(rk_red + b2 * 0.45 * f2 + b1 * 0.25 * f1, 0.0, 1.0)) * (1.0 + 0.20 * b1 * f1);
+                // and the few thick ones a canyon wall is known by: smooth cream sandstone, brick red, dark mudstone
+                let tb = bed_y * (1.0 / 34.0) + 0.45 * sin(bed_y * 0.031) + 0.25 * var1;
+                let band = bed_tone(tb, 69u);
+                let steep = smoothstep(0.16, 0.34, slope);
+                rk_pale = smoothstep(0.60, 0.72, band) * steep;
+                ks = mix(ks, vec3f(1.62, 1.26, 0.88), 0.75 * rk_pale);
+                ks = mix(ks, vec3f(0.62, 0.27, 0.19), 0.65 * (1.0 - smoothstep(0.20, 0.32, band)) * steep);
+                // Dark varnish where water runs down a wall: noise that does not change with the height hangs in stripes.
+                if (steep > 0.0) {
+                    let fl = wpos_add(wp, (up * rot) * (-0.96 * h));
+                    let run = tnoise3(fl, 1, 3u, 0x731u).x + 0.6 * tnoise3(fl, 1, 1u, 0x732u).x;
+                    let where_ = smoothstep(-0.10, 0.35, tnoise3(wp, 1, 6u, 0x733u).x);
+                    ks *= 1.0 - 0.62 * steep * where_ * smoothstep(0.10, 0.55, run);
+                }
             }
             if (rk_k.w > 0.0) {
                 // basalt: columns, polygons of about 0.7 m that stand through the whole flow
@@ -2580,6 +2595,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 // weathered brown rinds here and there
                 kb *= mix(vec3f(1.0), vec3f(1.25, 1.08, 0.90), smoothstep(0.65, 0.90, var1));
             }
+            // (the cream bands are smooth faces: the speckle of the scan goes there)
+            rk_pale *= 0.5 * rk_k.z * smoothstep(30.0, 200.0, dist);
+            if (rk_pale > 0.0) { rk.a = vec4f(mix(rk.a.rgb, ground_tone(rk_l), rk_pale), rk.a.a); }
             rk.a = vec4f(rk.a.rgb * (kg * rk_k.x + kl * rk_k.y + ks * rk_k.z + kb * rk_k.w), rk.a.a);
             rk.b = vec4f(rk.b.xy, clamp(rk.b.z + dot(rk_k, vec4f(-0.03, 0.0, 0.05, 0.25)), 0.05, 1.0), rk.b.w);
         }

@@ -440,6 +440,9 @@ fn crag3(p: WPos, k: i32, n: u32, s: u32) -> f32 {
 // scaled by crest_k. Twin of crest_breakup in procgen.rs.
 const CREST_SEED: u32 = 0x5c3e7u;
 const CREST_DEPTH: f32 = 450.0;
+// (800 m halved per octave, as in crest_breakup)
+const CREST_W4: f32 = 50.0;
+const CREST_W5: f32 = 25.0;
 const CREST_HORN: f32 = 900.0;
 fn crest_fade(w: f32) -> f32 {
     if (g_lmin <= 0.0) { return 1.0; }
@@ -1179,7 +1182,7 @@ fn range_shape(p: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f3
     let m = max(mtn, 0.0);
     let q = m / (1.0 + m / 600.0);
     let gl = length(g);
-    let d = 175.0 * sqrt(min(gl, 0.35)) + 0.5 * q;
+    let d = 175.0 * sqrt(min(gl, 0.35)) * (1.7 - 0.7 * smoothstep(400.0, 900.0, above)) + 0.5 * q;
     var cr = 0.0;
     var x = vec3f(0.0);
     for (var o = 1u; o < 4u; o++) {
@@ -1192,6 +1195,13 @@ fn range_shape(p: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f3
     var a = d * ribs(p, up, g, s ^ RIB_SEED) + q * cr;
     let over = max(a - 0.55 * d - 0.3 * q, 0.0);
     a -= 0.5 * over * over / (over + 50.0);
+    if (over > 0.0) {
+        let k = smoothstep(0.0, 90.0, over);
+        let f4 = crest_fade(CREST_W4);
+        let f5 = crest_fade(CREST_W5);
+        if (f4 > 0.0) { a -= k * f4 * 48.0 * (1.0 - min(2.4 * abs(noise_octave(p, 1, 11u, 4u, s ^ CREST_SEED).x), 1.0)); }
+        if (f5 > 0.0) { a -= k * f5 * 26.0 * (1.0 - min(2.4 * abs(noise_octave(p, 1, 11u, 5u, s ^ CREST_SEED).x), 1.0)); }
+    }
     var h = a - 0.6 * m;
     let e = max(above + h - 600.0, 0.0);
     let t = e / (e + 500.0);
