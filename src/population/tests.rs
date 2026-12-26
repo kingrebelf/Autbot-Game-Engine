@@ -1018,3 +1018,20 @@ fn catching_up_after_a_jump_asks_everyone_again() {
     }
     assert!(st.reach.quiet.iter().all(|q| *q == 0.0));
 }
+
+/// Two towns of different ages side by side: nobody goes to the shops of the other.
+#[test]
+fn people_keep_to_towns_of_their_own_time() {
+    let at = |kind: &str, category: &str, x: f32, year: Option<i32>| Place { kind: kind.into(), category: category.into(), door: [x, 0.0], households: 1, open: [6.0, 23.0], year, ..Default::default() };
+    let mut places = vec![at("house", "residential", 0.0, Some(1650)), at("shop", "commercial", 60.0, None), at("shop", "commercial", 300.0, Some(1680))];
+    super::model::index_around(&mut places);
+    let mut r = genesis::populate(&places[..1], &genesis::GenOptions { seed: 3, max: 1, first_id: 1, incomers: 0 }).remove(0);
+    let mut rng = genesis::Rng::new(5);
+    let shop = |r: &Resident, rng: &mut genesis::Rng| sim::find_place(r, &places, [0.0, 0.0], "shopping", 12.0, rng, 2000.0);
+    for _ in 0..20 {
+        assert_eq!(shop(&r, &mut rng), Some(2));
+    }
+    // (someone from today)
+    r.home = 1;
+    assert_eq!(shop(&r, &mut rng), Some(1));
+}

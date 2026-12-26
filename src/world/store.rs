@@ -795,8 +795,11 @@ impl Store {
         keys.sort_unstable();
         let mut out = Vec::with_capacity(self.ids.len());
         let mut failed = vec![];
-        for k in keys {
-            match self.read(k) {
+        // (a big city is read from its text here: on all cores)
+        use rayon::prelude::*;
+        let read: Vec<_> = crate::engine::frame_pool().install(|| keys.par_iter().map(|k| (*k, self.read(*k))).collect());
+        for (k, r) in read {
+            match r {
                 Ok(v) => out.extend(v),
                 Err(e) => failed.push((k, e)),
             }
