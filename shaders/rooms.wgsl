@@ -103,13 +103,13 @@ fn room_wood(uv: vec2f, base: vec3f, px: vec2f, raw: bool, used: bool) -> Mt {
     if (used) {
         // where people eat and drink: rings cups have left, cuts and scratches, wax and grease rubbed in
         var b = wood_tone(base, g, 0.65);
-        let cell = floor(uv.x / 0.34);
-        let id = vec2f(cell, k);
-        let at = vec2f((cell + 0.35 + 0.3 * rh(id, 351u)) * 0.34, k * 4.0 + (rh(id, 352u) - 0.5) * 0.14);
+        // (a place every 24 cm both ways: where a board's v begins depends on its shape)
+        let id = floor(uv / 0.24);
+        let at = (id + 0.3 + 0.4 * vec2f(rh(id, 351u), rh(id, 352u))) * 0.24;
         let e = uv - at;
         let far = abs(length(e) - 0.036 - 0.008 * rh(id, 353u));
-        let whole = smoothstep(-0.5, 0.3, vn(e * 24.0 + cell * 5.0, 354u));
-        let ring = (1.0 - smoothstep(0.0016, 0.0045 + 0.5 * (px.x + px.y), far)) * whole * step(0.3, rh(id, 355u)) * (1.0 - smoothstep(0.008, 0.028, max(px.x, px.y)));
+        let whole = smoothstep(-0.5, 0.3, vn(e * 24.0 + id * 5.0, 354u));
+        let ring = (1.0 - smoothstep(0.0016, 0.0045 + 0.5 * (px.x + px.y), far)) * whole * step(0.5, rh(id, 355u)) * (1.0 - smoothstep(0.008, 0.028, max(px.x, px.y)));
         // (cuts run a little across the grain, few and fine)
         let t = vec2f(0.88 * uv.x + 0.47 * uv.y, 0.88 * uv.y - 0.47 * uv.x);
         let cut = smoothstep(0.50, 0.72, rn(t, vec2f(7.0, 330.0), 356u, px)) * smoothstep(0.0, 0.5, vn(uv * vec2f(2.1, 6.0), 357u));
