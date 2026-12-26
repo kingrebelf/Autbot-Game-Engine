@@ -462,7 +462,7 @@ pub const ALPINE_JOIN: f32 = 2.6;
 
 /// Broken crests: notches, cols and gully cuts in the upper part of the mountains, with a tooth here and there between
 /// them, so that a range seen from far off stands against the sky with a ragged line, not a smooth one. Grows with the
-/// height the mountains have here (`mtn`): none below 300 m of it, whole from 1100 m; and only on land
+/// height the mountains have here (`mtn`): none below 300 m of it, whole from 1100 m (the horns: 120 m and 450 m); and only on land
 /// (`above`, the height above the sea): none below 100 m, whole from 400 m (the sea bed's mountains stay as they were). The cuts are V-shaped grooves
 /// along the zero lines of four octaves (2048 m down to 256 m), as deep as 0.2 of the mountains' height (at most
 /// `CREST_DEPTH`); the shaders fade each part out with distance by its
@@ -471,14 +471,18 @@ pub const ALPINE_JOIN: f32 = 2.6;
 /// k * crest_breakup(p, seed, mtn / k, (h - sea) / k). Twin of crest_breakup in planet.wgsl.
 pub const CREST_SEED: u32 = 0x5c3e7;
 pub const CREST_DEPTH: f32 = 450.0;
-/// How much higher the highest horns can stand (the last line of `crest_breakup` adds at most 0.8 of it).
+/// How much higher the highest horns can stand (the last line of `crest_breakup` adds at most 0.95 of it).
 pub const CREST_HORN: f32 = 900.0;
 pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
-    let w = smoothstep(300.0, 1100.0, mtn) * smoothstep(100.0, 400.0, above);
-    if w <= 0.0 {
+    let high = smoothstep(100.0, 400.0, above);
+    let w = smoothstep(300.0, 1100.0, mtn) * high;
+    // (the horns belong to lower ranges as well: a ridge the planet map lifts has few metres of mountains of its own)
+    let wh = smoothstep(120.0, 450.0, mtn) * high;
+    if wh <= 0.0 {
         return 0.0;
     }
     let mut v = 0.0;
+    let mut sharp = 0.0;
     let mut x1 = 0.0;
     for o in 0..4u32 {
         let x = noise_octave(p, 1, 11, o, seed ^ CREST_SEED).x;
@@ -494,6 +498,11 @@ pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
         } else if o == 3 {
             x1 += 0.6 * x;
         }
+        // (sharp ridges along the zero lines of the two finer octaves, so a horn has an edge and steps in its flanks)
+        if o >= 2 {
+            let r = 1.0 - (2.2 * x.abs()).min(1.0);
+            sharp += (80.0 + 40.0 * o as f32) * (r * r - 0.25);
+        }
     }
     let d = (0.2 * mtn).min(CREST_DEPTH) * w * v;
     // (what stands high stands higher still, and most where the teeth are: horns over their shoulders, with
@@ -501,7 +510,7 @@ pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
     // The curve is wide, so the noise hardly ever runs into its ends: a clipped saddle is a level top again.)
     let e = (above + d - 600.0).max(0.0);
     let t = e / (e + 500.0);
-    d + CREST_HORN * w * t * t * (smoothstep(-0.9, 0.8, x1) - 0.35)
+    d + wh * t * (CREST_HORN * t * (smoothstep(-0.9, 0.8, x1) - 0.35) + sharp)
 }
 
 /// Cirque lakes (tarns): small round lakes in bowls just below the crests of the alpine ranges. Each cell of a 2048 m
@@ -1281,7 +1290,7 @@ impl BodyData {
         // (scaled as the mountains are by the relief and mountain_height knobs, in 256ths: the shaders get it in the body's flags)
         let crest = if recipe.layers.iter().any(|l| l.noise == NoiseKind::Alpine) { ((k_rel * k_mtn * 256.0).round() / 256.0).clamp(0.0, 255.0) } else { 0.0 };
         lo -= 2.5 * CREST_DEPTH * crest;
-        hi += (0.8 * CREST_DEPTH + 0.8 * CREST_HORN) * crest;
+        hi += (0.8 * CREST_DEPTH + 0.95 * CREST_HORN) * crest;
         // per-biome overrides can make the land higher than the folded values, terraces shift it a little
         if let Some(s) = shape.as_ref().filter(|s| s.max_gain() > 1.0 || s.cliff > 1.0) {
             let (zl, g) = (if recipe.sea_level.is_some() { sea } else { base }, s.max_gain());
@@ -1818,7 +1827,7 @@ impl BodyData {
             s.rug_r += d;
         }
         // (the broken crests: see crest_breakup)
-        if cap >= 3 && self.crest > 0.0 && s.mtn > 300.0 * self.crest && h > self.sea_level + 100.0 * self.crest && !self.shape.as_ref().is_some_and(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF) {
+        if cap >= 3 && self.crest > 0.0 && s.mtn > 120.0 * self.crest && h > self.sea_level + 100.0 * self.crest && !self.shape.as_ref().is_some_and(|sh| sh.field && sh.tcap < crate::shape::TCAP_OFF) {
             let d = self.crest * crest_breakup(p, self.seed, s.mtn / self.crest, (h - self.sea_level) / self.crest);
             h += d;
             s.hr += d;

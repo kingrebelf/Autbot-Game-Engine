@@ -212,7 +212,7 @@ and the hills have crags; outside, the mountains are the old rounded ones and th
   width, as it does the noise octaves, so the line keeps the notches the grid can show and nothing pops between
   levels of detail; `query_terrain` and collisions have them in full. The relief and mountain_height knobs scale
   them with the mountains; a slope cap turns them off.
-  From 600 m above the sea the same function also raises the land (at most 0.8 of `CREST_HORN`, 900 m, in practice
+  From 600 m above the sea the same function also raises the land (at most 0.95 of `CREST_HORN`, 900 m, in practice
   under 300 m): horns where its 1024 m and 512 m octaves are high, saddles between them.
   ![Horns and canyon walls](images/peaks_and_canyon_walls.jpg)
 - **Noise for the look alone** comes from a volume (`groundtex::noise_volume`, `tnoise3` in terrain.wgsl). What Rust or another

@@ -382,8 +382,11 @@ fn crag3_3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, s: u32) -> vec3f {
 
 // crest_breakup (planet.wgsl) at three points.
 fn crest_breakup3(p0: WPos, p1: WPos, p2: WPos, s: u32, mtn: vec3f, above: vec3f) -> vec3f {
-    let w = smoothstep(vec3f(300.0), vec3f(1100.0), mtn) * smoothstep(vec3f(100.0), vec3f(400.0), above);
+    let high = smoothstep(vec3f(100.0), vec3f(400.0), above);
+    let w = smoothstep(vec3f(300.0), vec3f(1100.0), mtn) * high;
+    let wh = smoothstep(vec3f(120.0), vec3f(450.0), mtn) * high;
     var v = vec3f(0.0);
+    var sharp = vec3f(0.0);
     var x1 = vec3f(0.0);
     for (var o = 0u; o < 4u; o++) {
         let f = crest_fade(800.0 * exp2(-f32(o)));
@@ -395,11 +398,12 @@ fn crest_breakup3(p0: WPos, p1: WPos, p2: WPos, s: u32, mtn: vec3f, above: vec3f
         if (o == 1u) { let t = max(x, vec3f(0.0)); v += f * 0.8 * t * t; x1 += f * x; }
         if (o == 2u) { x1 += f * x; }
         if (o == 3u) { x1 += f * 0.6 * x; }
+        if (o >= 2u) { let r = 1.0 - min(2.2 * abs(x), vec3f(1.0)); sharp += f * (80.0 + 40.0 * f32(o)) * (r * r - 0.25); }
     }
     let d = min(0.2 * mtn, vec3f(CREST_DEPTH)) * w * v;
     let e = max(above + d - 600.0, vec3f(0.0));
     let t = e / (e + 500.0);
-    return d + CREST_HORN * w * t * t * (smoothstep(vec3f(-0.9), vec3f(0.8), x1) - 0.35);
+    return d + wh * t * (CREST_HORN * t * (smoothstep(vec3f(-0.9), vec3f(0.8), x1) - 0.35) + sharp);
 }
 
 fn and3(a: vec3<bool>, b: vec3<bool>) -> vec3<bool> { return vec3<bool>(a.x && b.x, a.y && b.y, a.z && b.z); }
@@ -792,7 +796,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     }
     // (the broken crests: see crest_breakup in planet.wgsl)
     let ck = crest_k(b);
-    if (ck > 0.0 && any(s_mtn > vec3f(300.0 * ck)) && any(h > vec3f(sea + 100.0 * ck))) {
+    if (ck > 0.0 && any(s_mtn > vec3f(120.0 * ck)) && any(h > vec3f(sea + 100.0 * ck))) {
         let d = ck * crest_breakup3(p0, p1, p2, body_seed(b), s_mtn / ck, (h - sea) / ck);
         h += d;
         s_hr += d;
