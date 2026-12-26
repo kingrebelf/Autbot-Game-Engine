@@ -3015,6 +3015,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         snow_amt *= 1.0 - 0.92 * smoothstep(0.0, 0.02, blown) * smoothstep(0.05 + hard, 0.35 - hard, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
     }
     var snow_n = vec3f(0.0);
+    var snow_dip = 0.0;   // how much a hollow or the lee of a ridge is shut in
     var snow_c = vec3f(0.85, 0.87, 0.92) * mix(0.88, 1.0, smoothstep(100.0, 700.0, dist));   // (packed by the wind)
     if (snow_amt > 0.0 && near_w > 0.0) {
         let sn = ground_layer(G_SNOW, uvf, dxf, dyf, near_w, FAR_SOFT);
@@ -3035,14 +3036,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (keen > 0.0) {
             let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
             gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * (0.17 * keen);
-            snow_c *= 1.0 + 0.05 * keen * clamp(sa.x, -1.0, 1.0);
+            snow_dip = 0.16 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x));
         }
         gs -= upb * dot(gs, upb);
         snow_n -= (rot * gs) * soft;
         let crust = (1.0 - smoothstep(-0.30, 0.15, dr.x)) * near_w * (1.0 - smoothstep(15.0, 40.0, dist));
         if (crust > 0.0) { snow_n += ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT).w * (0.9 * crust * soft); }
         // (hollows are lit by the blue of the sky and by the snow around them)
-        snow_c *= mix(vec3f(1.0), vec3f(0.93, 0.965, 1.0), soft * (1.0 - smoothstep(-0.5, 0.3, dr.x)));
+        let low = 1.0 - smoothstep(-0.6, 0.3, dr.x);
+        snow_dip = (snow_dip + 0.11 * low * (1.0 - smoothstep(300.0, 700.0, dist))) * soft;
+        snow_c *= mix(vec3f(1.0), vec3f(0.93, 0.965, 1.0), soft * low);
     }
     m.albedo = mix(m.albedo, snow_c, snow_amt);
     m.roughness = mix(m.roughness, 0.6, snow_amt);
@@ -3262,6 +3265,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // snow and standing water fill the relief
     m.sun = mix(1.0, relief_sun, (1.0 - snow_amt) * (1.0 - pool_w));
     m.sun = mix(m.sun, 1.0, ice_w);
+    // (at noon the slopes of drifts are all lit alike: what shows them is that their hollows see less light)
+    m.sun *= 1.0 - snow_dip;
+    m.ao *= 1.0 - snow_dip;
     // Overhanging beds of a sandstone wall: the soft rock under a thick bed is eaten back, and the bed's lip throws a
     // shade on it as deep as the sun stands high.
     let lip_w = rock_w * rk_k.z * smoothstep(0.24, 0.42, max(slope, tri_slope)) * smoothstep(60.0, 180.0, dist) * (1.0 - snow_amt) * (1.0 - ice_w) * (1.0 - vsf.x);
