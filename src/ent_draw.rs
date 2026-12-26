@@ -525,7 +525,7 @@ mod tests {
     #[test]
     fn a_mesh_arrives_in_pieces() {
         let _gpu = crate::robust::gpu_test();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance = crate::robust::gpu_instance();
         let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
             eprintln!("a_mesh_arrives_in_pieces: no GPU adapter here, skipped");
             return;
