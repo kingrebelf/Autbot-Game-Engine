@@ -4946,10 +4946,13 @@ fn shade(i: VOut) -> vec4f {
             if (layer == 62u) {
                 // (kit.rs LAMPSHADE: cloth with the bulb behind it, fading towards its outline)
                 let look = abs(dot(n, normalize(i.rel)));
-                shine = 0.22 + 0.62 * look * look;
+                // (`ao`: how near the bulb. What comes through cloth is warmer than the bulb, most where it comes a long way)
+                shine = 0.30 + 0.85 * look * look * i.ao;
+                m.alb = base * 0.35;
+                m.emit = base * mix(vec3f(1.16, 0.74, 0.40), vec3f(1.22, 0.96, 0.62), look * look * i.ao) * on * shine;
                 m.rough = 0.9;
             }
-            m.emit = base * on * shine;
+            if (layer != 62u) { m.emit = base * on * shine; }
         }
         default: {}
     }

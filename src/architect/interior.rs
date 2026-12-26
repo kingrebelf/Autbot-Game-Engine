@@ -1937,7 +1937,7 @@ const OFTEN: [&str; 12] = ["workstation", "desk", "computer_desk", "classroom_de
 
 /// What lights the room and what its light falls on (roomlight.rs): lamps, windows, furniture and colours, from the
 /// middle of the room's floor plan at half the storey's height.
-fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f32, top: f32, lamps: &[(FurnSpec, [f32; 3], f32)], small: &[(Vec3, f32, bool)], fire: bool) -> RoomLight {
+fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f32, top: f32, lamps: &[(FurnSpec, [f32; 3], f32)], small: &[(Vec3, f32, bool)], fire: Option<Vec2>) -> RoomLight {
     let e = era_index(&st.era);
     let c = Vec2::new((r.rect[0] + r.rect[2]) * 0.5, (r.rect[1] + r.rect[3]) * 0.5);
     let (w, d) = (r.rect[2] - r.rect[0], r.rect[3] - r.rect[1]);
@@ -1953,7 +1953,7 @@ fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f3
         let lux = if r.lux_target > 0.0 { r.lux_target } else { 150.0 }.clamp(30.0, 1000.0);
         let level = 0.7 * (lux / 500.0).powf(0.45) * if e < 4 { 0.4 } else if e == 4 { 0.75 } else { 1.0 };
         // (by a fire people burn fewer candles, and its light and shadows are what is seen)
-        q.flux = r3c(level * w * d * if fire && e < 4 { 0.65 } else { 1.0 });
+        q.flux = r3c(level * w * d * if fire.is_some() && e < 4 { 0.5 } else { 1.0 });
         let flat = lamps.iter().filter(|l| l.0.item == "ceiling_panel").count() * 2 > lamps.len();
         let track = lamps.iter().all(|l| l.0.item == "track_spots");
         q.round = if flat { 0.0 } else if track { -1.0 } else if e < 4 { 0.9 } else { 0.6 };
@@ -1981,7 +1981,8 @@ fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f3
         }));
         q.flux = r3c(sum);
     }
-    q.fire = if fire { 1.7 } else { 0.0 };
+    q.fire = if fire.is_some() { 1.7 } else { 0.0 };
+    q.fire_at = fire.map(|v| [r3c(v.x), r3c(v.y)]);
     let windows = l.windows.iter().filter(|v| v.room == r.id).map(|v| {
         let x = v.axis == Axis::X;
         let side = if x { if v.at < c.y { 0.0 } else { 2.0 } } else if v.at > c.x { 1.0 } else { 3.0 };
@@ -2031,7 +2032,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
         let mut lamps: Vec<(FurnSpec, [f32; 3], f32)> = vec![];
         // flat panels where the ceiling is a grid of tiles
         let panels = matches!(era_index(&pt.era), 5 | 6) && super::civic::look_of(&p.building, &r.kind).is_some_and(|k| matches!(k, "" | "carpet" | "library" | "lab" | "kids" | "theatre" | "wet"));
-        let mut fire = false;
+        let mut fire: Option<Vec2> = None;
         let mut lit: Vec<(Vec3, f32, bool)> = vec![];
         let models = Dresser::new(pt, p, l, r, top);
         for (n, it) in l.items.iter().filter(|i| i.room == r.id).enumerate() {
@@ -2100,7 +2101,8 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             s.put(pt, "furniture", Recipe::Furn(spec), centre, yaw, Vec3::from(size), 0.0, boxes.is_none_or(|b| !b.is_empty()), extra);
             models.on_top(pt, s, &it.item, &spot, n);
             if let Some((y, z, fs)) = flame {
-                fire = true;
+                let v = q + facing * z;
+                fire = Some(Vec2::new(v.x - c.x, v.y - c.y));
                 *lamps_left -= 1;
                 // (the whole mouth of a hearth glows, its sooty back and sides as well as the flames, so the light comes
                 // from just before the jambs: from deep inside they would cut it off in a line across the floor)
@@ -2112,7 +2114,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             }
         }
         let taken = models.along_walls(pt, s);
-        if !r.outdoor && !fire {
+        if !r.outdoor && fire.is_none() {
             under_windows(pt, s, l, r, seed, &taken, &mut small);
         }
         let mut whole = (!r.outdoor).then(|| Box::new(room_light(p, l, r, st, s.wall_h, top, &lamps, &lit, fire)));
@@ -2138,7 +2140,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
                 }
                 let dim = Vec3::new(bay.x, dim.y, bay.y);
                 let room = whole.take();
-                if room.is_some() || *lamps_left > 0 && !(fire && dim.x * dim.z < 25.0) {
+                if room.is_some() || *lamps_left > 0 && !(fire.is_some() && dim.x * dim.z < 25.0) {
                     *lamps_left -= 1;
                     let reach = Vec2::new(dim.x, dim.z).length();
                     let brightness = (0.35 + dim.x * dim.z * 0.045).min(if nx * nz > 1.5 { 9.0 } else { 4.0 }) * if old { 0.5 } else { 1.0 };

@@ -612,8 +612,14 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     // most lamps shine down: the ceiling, and a little the walls, get their light first from the floor
     let below = 0.5 - 0.5 * ln.y;
     let boards = mix(r0.dir_inner.rgb, vec3f(dot(r0.dir_inner.rgb, vec3f(0.27, 0.62, 0.11))), 0.6);
+    // (what the walls throw back of a fire is most beside it: the far corner of the room stays dark. roomlight.rs `fire_at`)
+    var hearth = 1.0;
+    if (r1.shadow.w > 0.0) {
+        let q = room_pack(r1.shadow.w) - h.xz - l.xz;
+        hearth = 0.10 + 1.7 / (1.0 + dot(q, q) * 0.22);
+    }
     let back = boards * (dot(r1.color.rgb, vec3f(0.33)) * burn * 1.6 * below * below / (4.0 * h.x * h.z));
-    return (r1.color.rgb * burn * (lamps.x + lamps.y * vec3f(1.24, 0.96, 0.62)) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn + r1.shadow.rgb + back + bounced * r0.color.rgb) * open;
+    return (r1.color.rgb * burn * (lamps.x + lamps.y * vec3f(1.24, 0.96, 0.62)) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn + r1.shadow.rgb * hearth + back + bounced * r0.color.rgb) * open;
 }
 
 fn room_light(p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
