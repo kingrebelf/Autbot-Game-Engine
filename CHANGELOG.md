@@ -4,12 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
-### Wet streets mirror the houses
-- A road in the rain is dark and shows the houses, windows and sky beside it as a soft mirror image, also without ray tracing.
-  It used to reflect only the open sky and was as pale as the fog. By night lit windows stand in it. Puddles show the same street more sharply, and a lamp's
-  streak runs on across them.
-- City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
-  in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+### Full avenues downtown
+- People walk along the main streets, where the shops and stops are, unless the way round is a third longer, so the avenues of a
+  city are fuller than its side streets.
+- The avenues of a big city have as many cars as wait at their lights at that hour, not as many as would pass on a free road.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
@@ -47,6 +45,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   road to town. Trains of the period run on it by timetable, stop at the platforms and go on: a steam engine with
   wooden carriages, steel railcars, or electric units. `get_railways` says where each one is. Guide: docs/RAILWAYS.md.
 - Towns before the age of steam get no station.
+
+### Wet streets mirror the houses
+- A road in the rain is dark and shows the houses, windows and sky beside it as a soft mirror image, also without ray tracing.
+  It used to reflect only the open sky and was as pale as the fog. Puddles show the same street more sharply, and a lamp's
+  streak runs on across them.
+- City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
+  in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
 ### Cars on the road
 - A car keeps the headlamps behind it off the road before it. Their light went through the car and lit the wet road
@@ -838,6 +843,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
 ### Shops with a trade, a name and rooms to match
+- Towns on a slope are built in terraces: the ground of each building is level up to its walls and lots, and a retaining
+  wall with a railing stands where two lots of a dense street differ in height. The ground of one building used to run up
+  or down under the walls of the next.
 - Every shop has a trade that fits its time and street (39 of them) and is furnished for it with some 50 new modelled
   pieces: bread ovens, meat cases, looms of cloth, barber's chairs, dartboards. `plan_building {trade}` picks one.
 - Shops, inns, pubs, banks, offices and factories have names, on signs in the lettering of their time: Roman capitals
@@ -3007,6 +3015,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   rolls of different age, patches and dried puddles from the air, and modern ones carry ducts, rooflights and a walkway.
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
+
+### Houses on sloping streets
+- The base wall of a building reaches the ground all round it. Where a pavement falls away beside a house one no longer
+  looks in under it.
+- The canopy over the door of an office house hangs lower, and the shop names beside it keep further away: seen from the
+  side it no longer covers the end of a neighbour's name.
 
 ### Metal roofs on stone towers
 - The gables, vaults and pyramids on top of stone towers are weathered metal trays with battens, no longer one smooth

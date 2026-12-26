@@ -6,6 +6,7 @@
 //! handful of draws; trees and benches are entities of their own.
 
 use super::draw::Painter;
+use super::terraces::turned;
 use super::geom::{self, Obb};
 use super::kit::{self, FenceSpec, Kb, Mat};
 use super::settlement::{SettlementPlan, Site, Square};
@@ -396,7 +397,15 @@ impl Yards<'_, '_> {
                 let p = a + d * (l * i as f32 / n as f32) + s * (w * (j as f32 / m as f32 - 0.5));
                 // over the bumps between the points
                 let e = step * 0.35;
-                let g = [Vec2::ZERO, d * e, -d * e, s * e, -s * e].iter().map(|o| ground(p.x + o.x, p.y + o.y)).fold(f32::MIN, f32::max);
+                // (but not over its edge, where the next lot may lie higher)
+                let g = [Vec2::ZERO, d * e, -d * e, s * e, -s * e].iter().map(|o| {
+                    let q = p + *o - a;
+                    let q = a + d * q.dot(d).clamp(0.0, l) + s * q.dot(s).clamp(-w * 0.5, w * 0.5);
+                    ground(q.x, q.y)
+                }).fold(f32::MIN, f32::max);
+                // (at the top of a retaining wall the ground falls away under the edge of the paving, terraces.rs)
+                let back = [d, -d, s, -s].iter().map(|o| p + *o).filter(|q| (0.0..=l).contains(&(*q - a).dot(d)) && (*q - a).dot(s).abs() <= w * 0.5).map(|q| ground(q.x, q.y)).fold(f32::MIN, f32::max);
+                let g = if back - g > 0.35 { back } else { g };
                 Vec3::new(p.x, g + lift, p.y)
             };
             (0..=n).into_par_iter().map(|i| (0..=m).map(|j| at(i, j)).collect()).collect()
@@ -604,6 +613,42 @@ impl Yards<'_, '_> {
         }
     }
 
+    /// Walls along the edges of a lot that lies higher than the next one (terraces.rs), with a railing where one could
+    /// fall.
+    fn retain(&mut self, lot: &Obb, lots: &Lots, seed: u64) {
+        for k in 0..4 {
+            let side = turned(lot, k);
+            if self.pavement_at(&side) {
+                continue;
+            }
+            let n = (side.half.x * 2.0 / 1.2).ceil().max(1.0) as usize;
+            // the middle of the wall, the height of the ground behind it, and the drop
+            let line: Vec<Option<(Vec3, f32)>> = (0..=n)
+                .map(|i| {
+                    let x = side.half.x * (2.0 * i as f32 / n as f32 - 1.0);
+                    let at = |z: f32| side.to_world(Vec2::new(x.clamp(0.1 - side.half.x, side.half.x - 0.1), z - side.half.y));
+                    let (p, inside, outside) = (at(0.2), at(0.9), at(-0.3));
+                    let (hi, lo) = (self.y(inside), self.y(outside));
+                    (hi - lo > if lots.at(outside) { 0.3 } else { 0.5 }).then(|| (Vec3::new(p.x, hi + 0.14, p.y), hi - lo))
+                })
+                .collect();
+            for run in line.split(|p| p.is_none()).filter(|r| r.len() > 1) {
+                let run: Vec<(Vec3, f32)> = run.iter().copied().flatten().collect();
+                let (a, b) = (run[0].0, run[run.len() - 1].0);
+                let posts: Vec<Vec3> = run.iter().map(|p| p.0).collect();
+                self.fences.push((a.xz(), b.xz()));
+                let high = run.iter().any(|p| p.1 > 0.7);
+                let patch = self.patch((a.xz() + b.xz()) * 0.5);
+                if high {
+                    // (a post every other piece)
+                    let last = posts.len() - 1;
+                    patch.1.push(("railing".into(), posts.iter().enumerate().filter(|(i, _)| i % 2 == 0 || *i == last).map(|(_, p)| *p).collect(), seed));
+                }
+                patch.1.push(("retaining".into(), posts, seed));
+            }
+        }
+    }
+
     fn fence(&mut self, kind: &str, a: Vec2, b: Vec2, seed: u64) {
         let l = a.distance(b);
         if kind.is_empty() || l < 0.8 {
@@ -734,7 +779,10 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
             Some(lot) => {
                 // (no second car park of its own on top of the one laid out for it: the lines of both would show)
                 let served = lots_of_cars.iter().any(|(o, _)| o.overlaps(&lot.grow(-1.0)));
-                works(&mut ys, &h, b, lot, drives.0.get(&b.id), served, &mut dice)
+                works(&mut ys, &h, b, lot, drives.0.get(&b.id), served, &mut dice);
+                if super::terraces::dense(b) {
+                    ys.retain(&lot, &lots, b.seed);
+                }
             },
             None => match forecourt(&h, b, plan, &roads).filter(|lot| ys.pavement_at(lot)) {
                 // (its car park, if it has one, is laid out by itself)
@@ -881,11 +929,6 @@ fn home(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, way: Option<&Drive>, lots
             ys.area("crop:2", &lot, [x, x + 3.5], [hz - 4.0, hz - 0.8], 0.07);
         }
     }
-}
-
-/// The same rectangle seen from another of its sides: `k` quarter turns on, so that that side is the front.
-fn turned(o: &Obb, k: usize) -> Obb {
-    Obb { c: o.c, half: if k % 2 == 1 { Vec2::new(o.half.y, o.half.x) } else { o.half }, angle: o.angle + k as f32 * std::f32::consts::FRAC_PI_2 }
 }
 
 /// The ground that goes with a tall building or a shop that has no plot of its own: from its walls to the pavements of

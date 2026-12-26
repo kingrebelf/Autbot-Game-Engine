@@ -348,7 +348,26 @@ fn seated_on(b: &super::settlement::Site, ground: &dyn Fn(f32, f32) -> f32) -> s
     let mut spec = kit_spec(b);
     let out = b.obb.to_world(Vec2::new(0.0, -b.obb.half.y - 1.0));
     spec.door_drop = ((b.floor_y - ground(out.x, out.y)) * 10.0).round() / 10.0;
+    spec.plinth = footing(b, spec.plinth, ground);
     spec
+}
+
+/// How far the base wall goes down (m): the plan knows the plot, but the pavement beside it can lie lower, and one would
+/// look in under the house there. `planned` or deeper, in steps of 0.5 m so that similar houses share meshes.
+fn footing(b: &super::settlement::Site, planned: f32, ground: &dyn Fn(f32, f32) -> f32) -> f32 {
+    let h = b.obb.half + Vec2::splat(0.8);
+    let mut low = f32::MAX;
+    for x in [-1.0f32, 0.0, 1.0] {
+        for z in [-1.0f32, 0.0, 1.0] {
+            if x != 0.0 || z != 0.0 {
+                let p = b.obb.to_world(Vec2::new(x * h.x, z * h.y));
+                low = low.min(ground(p.x, p.y));
+            }
+        }
+    }
+    let need = b.floor_y - low + 0.3;
+    // (beside a quay the ground is the sea bed: there the plan's depth and a little more will do)
+    if need <= planned { planned } else { planned + (((need - planned) * 2.0).ceil() * 0.5).min(3.0) }
 }
 
 /// What leads up to a building's front door, for people on foot (the population's pavements).
@@ -844,6 +863,8 @@ pub fn pad_edits(plan: &SettlementPlan, body: &str) -> Vec<StampDef> {
         let depth = (b.ground_max - level).abs().max((level - b.ground_min).abs());
         edits.extend(footprint_edits(&b.obb, level, 0.0, (1.5 + 1.6 * depth).clamp(2.0, 7.0), body));
     }
+    // (the discs reach under the walls next door: that ground is put back)
+    edits.extend(super::terraces::pads(plan).iter().map(|p| p.stamp(body)));
     edits
 }
 
@@ -1177,11 +1198,22 @@ pub(super) fn paving_level(ground: &dyn Fn(f32, f32) -> f32, q: Vec2, reach: f32
     round.iter().map(|d| q + *d * reach).fold(ground(q.x, q.y), |g, r| g.max(ground(r.x, r.y))) + 0.08
 }
 
+/// The ground of a paved place alone: beyond its edges the ground at the edge goes on, so that its paving is not lifted
+/// to the next lot where that lies higher (terraces.rs).
+fn own_ground<'a>(ground: &'a (dyn Fn(f32, f32) -> f32 + Sync), c: Vec2, [ax, az]: [Vec2; 2], size: Vec2) -> impl Fn(f32, f32) -> f32 + Sync + 'a {
+    move |x, z| {
+        let o = Vec2::new(x, z) - c;
+        let q = c + ax * o.dot(ax).clamp(-size.x * 0.5, size.x * 0.5) + az * o.dot(az).clamp(-size.y * 0.5, size.y * 0.5);
+        ground(q.x, q.y)
+    }
+}
+
 /// The points of a sheet that `draw_patch_ex` lays, without its rim.
 pub(super) fn sheet_rows(ground: &(dyn Fn(f32, f32) -> f32 + Sync), c: Vec2, size: Vec2, angle_deg: f32, reach: f32, cell: f32) -> Vec<Vec<Vec3>> {
     use rayon::prelude::*;
     let a = angle_deg.to_radians();
     let (ax, az) = (Vec2::new(a.cos(), -a.sin()), Vec2::new(a.sin(), a.cos()));
+    let ground = &own_ground(ground, c, [ax, az], size);
     let [nx, nz] = [size.x, size.y].map(|s| (s / cell).ceil().max(1.0) as usize);
     let at = |i: usize, j: usize| {
         let q = c + ax * (size.x * (i as f32 / nx as f32 - 0.5)) + az * (size.y * (j as f32 / nz as f32 - 0.5));
@@ -1211,6 +1243,7 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
     zs.extend((0..=nz).map(|j| -size.y * 0.5 + size.y * j as f32 / nz as f32));
     zs.push(size.y * 0.5 + skirt);
     let ground = pt.e.ground_fn();
+    let own = own_ground(&*ground, c, [ax, az], size);
     // The soil of a field sinks into the ground over its last few metres, here sooner and there later: it ends in bays and
     // tongues where the wild margin grows in, not along a ruler. (A paddy has its bund.)
     let ragged = surface.starts_with("crop:") && surface != "crop:5" && size.min_element() > 12.0;
@@ -1229,10 +1262,11 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
             // a round patch (turning circle): grid points outside the circle go under the grass
             let out_of_round = round && (lx * lx + lz * lz).sqrt() > size.x.min(size.y) * 0.5;
             let rim = j == 0 || j + 1 == zs.len() || i == 0 || i + 1 == offs.len() || out_of_round;
-            let y = if rim { ground(q.x, q.y) - 0.3 } else { paving_level(&*ground, q, reach) - if ragged { sink(i, j) } else { 0.0 } };
+            let y = if rim { ground(q.x, q.y) - 0.3 } else { paving_level(&own, q, reach) - if ragged { sink(i, j) } else { 0.0 } };
             to_local(Vec3::new(q.x, y, q.y)).to_array()
         }).collect()
     }).collect();
+    drop(own);
     drop(ground);
     let dist = zs.iter().map(|lz| lz + size.y * 0.5).collect();
     // a patch is a "road" with no verges or markings: width covers every column
@@ -1518,6 +1552,29 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
 #[cfg(test)]
 mod road_tests {
     use super::*;
+
+    /// The base wall reaches the ground all round the house, also where the pavement beside it was cut into a slope.
+    #[test]
+    fn base_walls_reach_the_ground_beside_them() {
+        let b = super::super::settlement::Site {
+            obb: Obb { c: Vec2::new(40.0, 10.0), half: Vec2::new(12.0, 8.0), angle: 0.3 },
+            size: [24.0, 16.0],
+            floors: 5,
+            floor_height_m: 3.5,
+            floor_y: 20.0,
+            pad: Some(19.6),
+            ground_min: 19.0,
+            ..Default::default()
+        };
+        let flat = super::seated_on(&b, &|_, _| 19.5);
+        assert_eq!(flat.plinth, super::kit_spec(&b).plinth, "level ground: as planned");
+        let slope = |x: f32, _: f32| 19.5 - (52.0 - x).max(0.0) * 0.08;
+        let s = super::seated_on(&b, &slope);
+        for p in b.obb.corners() {
+            assert!(b.floor_y - s.plinth < slope(p.x, p.y), "a gap under the corner {p}: {} deep", s.plinth);
+        }
+        assert!(super::seated_on(&b, &|_, _| -30.0).plinth <= flat.plinth + 3.0, "not down to the sea bed");
+    }
 
     #[test]
     fn town_walls_run_up_to_their_gates() {
