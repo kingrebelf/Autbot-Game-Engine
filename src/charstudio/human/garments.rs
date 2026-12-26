@@ -237,7 +237,8 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
     let k = g.kind.as_str();
     let mut pat = st.pat.clone();
     let sheet = if st.cut.is_empty() { tailor::LONG } else { fabric::sheet(st.cut) };
-    let stuff = stuff_of(g, st.stuff, &sheet);
+    let mut stuff = stuff_of(g, st.stuff, &sheet);
+    stuff.design = ((r.seed ^ (r.seed >> 7)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 41) as u32 & 63;
     pat.hand.stiff = stuff.stiff();
     // (a child's arms are thinner for their length)
     let slim = (0.68 + 0.021 * r.age).min(1.0);

@@ -91,6 +91,8 @@ fn read() -> (u64, u64, u64, u64) {
         unsafe { clock_gettime(id, &mut t) };
         t[0] as u64 * 1_000_000_000 + t[1] as u64
     };
+    // (the file first, so that the clocks are read right before the wall clock of `Meter::now`: a thread taken off its core
+    // in between would seem to have run longer than it did)
     // (the numbers after the name in brackets: small and large page faults are the 8th and 10th, the pages held the 22nd)
     let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
     let n: Vec<u64> = stat.rsplit(')').next().unwrap_or("").split_whitespace().map(|x| x.parse().unwrap_or(0)).collect();
@@ -114,14 +116,17 @@ mod tests {
         let h = m.since();
         assert!(h.wall_ms > 55.0 && h.ran_ms < 0.3 * h.wall_ms, "asleep: {h:?}");
         // (work until the thread has run for 60 ms: a busy machine may take it off its core meanwhile)
+        // (one reading ends the loop and is the one judged: a second could come out a little lower, since it is a share of
+        // the wall clock, and the thread may lose its core between the two clocks)
         let (m, mut x) = (Meter::now(), 1u64);
-        let began = std::time::Instant::now();
-        while m.since().ran_ms < 60.0 && began.elapsed().as_secs() < 20 {
+        let mut h = m.since();
+        while h.ran_ms < 60.0 && h.wall_ms < 20_000.0 {
             for i in 0..100_000u64 {
                 x = std::hint::black_box(x.wrapping_mul(31).wrapping_add(i));
             }
+            h = m.since();
         }
-        assert!(m.since().ran_ms >= 60.0, "at work: {:?}", m.since());
+        assert!(h.ran_ms >= 60.0, "at work: {h:?}");
         // 64 MB touched for the first time. The readings are of the whole program: the tests that run beside this one may
         // give memory back at the same moment, and the allocator may hand out memory the program holds already for a part
         // of it (half of every piece, in one run on Windows). So look several times, keeping the memory, and add up what came.

@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Light in streets
+- By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
+- By night, trees on a far shore stay dark instead of yellow-green, and the water near the viewer is less milky.
+
 ### Road cracks and city pavements
 - Cracks in asphalt open and close along their way, split and join again, send out short spurs and seldom run from kerb
   to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
@@ -22,6 +26,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - After a jump of the camera or the clock the people near by are known at once. In a big city it took seconds, and the street stayed empty that long.
 - After work more people walk past the shops before they go home, and fewer stand about in front of them.
 - The same person made twice at the same moment, such as two drivers, no longer fails with "cannot write characters/cache/...".
+- Groups stand in loose arcs instead of even rings, and people waiting on a pavement no longer all face the street.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
@@ -133,6 +138,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Number plates and tyres are lettered in a real plate font.
 
 ### Cars sit in their street
+- Parked and distant cars no longer float: each measures the road under its own wheels and leans with a sloping street.
+  They took the height of the nearest point of a grid, which beside a kerb was the pavement.
 - In a town, paint, glass and chrome mirror a ragged line of trees and houses against the sky. It slides over a car as
   it drives by. Traced reflections still show the real street.
 - What you see right through a car is darkened by both panes, and cabins are as dark as real
@@ -2702,6 +2709,10 @@ in `Cargo.toml` is still 0.1.0.
   learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
   changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road. With ray tracing on, people
   further down the street take turns in having their shape renewed for the rays.
+- People in very big cities are animated by the graphics card again. Once the models of a city took more than 2 GB (one with
+  300,000 people does), all characters fell back to the processor, which cost it about 10 ms a frame.
+- The same person comes out the same every time. The last digit of a few places on the cloth's picture could differ between two
+  makings of one profile, because edges were added up in the order a hash map happened to give them.
 
 ### Known problems
 
@@ -2837,6 +2848,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Hairlines have soft edges, sideburns, a close line behind the ear and a tapered nape, without single dark locks on bare
   temples. Brows are closer and more even.
 - Short hair away from the sun is one head of hair: the contact shade no longer draws a dark rim round every lock.
+
+### People who stand in their own ways, and clothes with something on them
+- Everybody stands differently: weight on one leg, turned a little, a hand or both in the pockets of a coat or trousers, on
+  the hip, clasped in front or behind the back. Who does what is drawn from their seed, age and clothes.
+- New patterns: `print` (words, numbers and pictures on a chest), `chest_band`, `contrast_sleeves`, `colour_block`,
+  `side_stripes`, `tipped`, `marl`, `camo` and `quilted` jackets. T-shirts, hoodies, jackets, sweaters, polos, joggers and
+  shorts of the last decades come in them by themselves.
+- Seams, stitching and hems show from a few metres away.
+- The last of the fine checkered weave is gone from shaded car doors and the undersides of arcades.
 
 ## 0.1.0
 

@@ -1113,7 +1113,7 @@ fn pose_plain(e: &mut crate::engine::Engine, list: Vec<(u32, String, Arc<Model>)
 /// Every frame: advance the clips of animated entities and give the ones that need it a new pose.
 pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     let t = crate::perf::Stopwatch::new();
-    if e.skin.waiting() || e.skin.ok.is_none() {
+    if e.skin.waiting() || !e.skin.looked {
         e.skin.catch_up(&mut e.renderer.skin);
         e.skin.look(&e.renderer);
     }
@@ -1136,8 +1136,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         e.skin.unregister(id);
         crate::ik::forget(&mut e.anims.ik, id);
     }
-    // GPU skinning, unless it is turned off or the entity vertex buffer is too big to bind
-    let gpu = e.settings.gpu_skinning && e.skin.ok == Some(true);
+    let gpu = e.settings.gpu_skinning && e.skin.looked;
     if !gpu && !e.skin.ids.is_empty() {
         e.skin.ids.clear();
         e.skin.later(|s| s.clear());
@@ -1834,6 +1833,15 @@ pub mod tests {
         queue.submit(Some(enc.finish()));
         assert_eq!(skinner.last_jobs, models.len() * 3);
         check(&read(&vbuf2));
+        // a vertex buffer larger than one binding may be: the same through several windows
+        skinner.max_bytes = 400 << 10;
+        assert!(vbuf.size() > skinner.max_bytes);
+        let vbuf3 = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&expect_all), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC });
+        let mut enc = device.create_command_encoder(&Default::default());
+        skinner.dispatch(&device, &queue, &mut enc, &vbuf3, 3);
+        queue.submit(Some(enc.finish()));
+        assert_eq!(skinner.last_jobs, models.len() * 3);
+        check(&read(&vbuf3));
     }
 
     /// CPU time of one animation frame for 200 characters: CPU skinning (the old path and today's fallback)

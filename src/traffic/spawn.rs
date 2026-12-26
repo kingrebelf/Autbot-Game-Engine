@@ -413,6 +413,7 @@ pub fn add_parked(sim: &mut TrafficSim, net: &mut RoadNetwork, sp: SpaceId) -> O
     c.space = Some(sp);
     c.dest = Dest::Space { space: sp, lane, s: space.lane_s };
     c.pos = Some(geom::xz(space.pos));
+    c.y = space.pos.y;
     c.heading = space.heading;
     let id = c.id;
     net.occupy(sp, id as u64 | TRAFFIC_TAG);
