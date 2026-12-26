@@ -216,7 +216,7 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
     let n = if crowd { 26 } else if man { 125 } else { 185 };
     // the brow's middle line and half its height, along it
     let mid = |s: f32| 7.400 + (0.036 + arch) * sstep(-0.05, 0.66, s) - (0.050 + arch) * sstep(0.55, 1.15, s);
-    let half = |s: f32| thick * (0.55 + 0.45 * sstep(0.0, 0.22, s)) * (1.0 - 0.62 * sstep(0.45, 1.0, s));
+    let half = |s: f32| thick * (0.34 + 0.66 * sstep(-0.04, 0.32, s)) * (1.0 - 0.62 * sstep(0.45, 1.0, s));
     for side in [1.0f32, -1.0] {
         if !crowd && man {
             // (an even shade under the hairs, as of a beard: between them one sees more of them, and without it they gather in blots.
@@ -234,7 +234,7 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
                         whole = false;
                         break;
                     };
-                    let cover = 0.55 * [0.0, 0.75, 1.0, 0.75, 0.0][j] * sstep(-0.03, 0.18, s) * sstep(1.03, 0.75, s);
+                    let cover = 0.55 * [0.0, 0.75, 1.0, 0.75, 0.0][j] * sstep(-0.03, 0.30, s) * sstep(1.03, 0.75, s);
                     let u = 0.5 + 0.4 * (i as f32 * 2.4 + j as f32).sin();
                     sink.p.pos.push(root.p + root.n * (0.0007 * k));
                     sink.p.nrm.push(root.n);

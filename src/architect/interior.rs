@@ -1178,7 +1178,7 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
             let (gx, gz) = (x0 + edge(x0, x1), z0 + edge(z0, z1));
             let m = if grid { ceiling_tile([0.9, 0.9, 0.88], GRID) } else { f.ceiling };
             for [a, c, b, d] in minus(room.rect, &room.ceil_voids) {
-                let q = |x: f32, z: f32| if grid { [x - gx, z - gz] } else { [x, z - 50.0] };
+                let q = |x: f32, z: f32| if grid { [x - gx, z - gz] } else { [x, z + 50.0] };
                 k.quad_uv([v3(a, y, c), v3(b, y, c), v3(b, y, d), v3(a, y, d)], [q(a, c), q(b, c), q(b, d), q(a, d)], -Vec3::Y, &m, [0.92; 4]);
             }
             if grid && x1 - x0 > GRID * 3.0 && z1 - z0 > GRID * 3.0 {
@@ -1764,6 +1764,8 @@ fn walls_and_floors(pt: &mut Painter, s: &Site, st: &StoreySpec, y: f32, t_int: 
         hi: f32,
         cut: Vec<(f32, f32, bool)>,
     }
+    // (a core stays this far behind the paint, at its ends too: level with the wall it meets, it shone through there)
+    let skin = 0.02;
     let mut runs: Vec<Run> = vec![];
     for r in &st.rooms {
         for (i, (mid, _, t, len)) in sides(r.rect).into_iter().enumerate() {
@@ -1773,7 +1775,7 @@ fn walls_and_floors(pt: &mut Painter, s: &Site, st: &StoreySpec, y: f32, t_int: 
             let c = if i % 2 == 0 { mid.x } else { mid.y };
             let sg = if i % 2 == 0 { t.x } else { t.y };
             let cut = r.holes[i].iter().map(|h| { let (a, b) = (c + h.a * sg, c + h.b * sg); (a.min(b), a.max(b), h.kind == "window") }).collect();
-            runs.push(Run { axis: i % 2, at, t: if ext { t_ext } else { t_int }, lo: c - len * 0.5 - t_int, hi: c + len * 0.5 + t_int, cut });
+            runs.push(Run { axis: i % 2, at, t: if ext { t_ext } else { t_int }, lo: c - len * 0.5 - t_int + skin, hi: c + len * 0.5 + t_int - skin, cut });
         }
     }
     runs.sort_by(|a, b| a.axis.cmp(&b.axis).then(((a.at * 25.0).round() as i32).cmp(&((b.at * 25.0).round() as i32))).then(a.lo.total_cmp(&b.lo)));
@@ -1787,7 +1789,6 @@ fn walls_and_floors(pt: &mut Painter, s: &Site, st: &StoreySpec, y: f32, t_int: 
             _ => lines.push(r),
         }
     }
-    let skin = 0.02;
     for mut l in lines {
         l.cut.sort_by(|a, b| a.0.total_cmp(&b.0));
         let half = (l.t * 0.5 - skin).max(0.012);
@@ -2074,8 +2075,8 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             }
             // (a library model on top takes the place of what the piece would carry itself)
             let spec = FurnSpec { bare: !mounted && models.carries(&it.item, &spot, n), ..spec };
-            // (what burns under the wall cupboards has no shade round it)
-            let shaded = era_index(&pt.era) >= 5 && !it.item.contains("cabinets");
+            // (what burns under the wall cupboards or in a shop's glass case has no shade round it)
+            let shaded = era_index(&pt.era) >= 5 && !it.item.contains("cabinets") && !it.item.ends_with("_case");
             lit.extend(lamps_on(&spec).into_iter().map(|(v, k)| (v3(q.x - c.x, foot, q.y - c.y) + Quat::from_rotation_y(yaw) * v, k, shaded)));
             if mounted || size[1] < 0.05 && it.kind == "decor" {
                 small.push((spec, local, r3c(yaw)));
@@ -2104,7 +2105,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
                 // (the whole mouth of a hearth glows, its sooty back and sides as well as the flames, so the light comes
                 // from just before the jambs: from deep inside they would cut it off in a line across the floor)
                 let out = if matches!(it.item.as_str(), "hearth" | "cauldron_hearth") { r3c(size[2] * 0.5 - 0.06 - z) } else { 0.0 };
-                pt.light = Some(EntityLight { color: "#ffbd80".into(), brightness: 0.55, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.08, out], size: 0.35, ..Default::default() });
+                pt.light = Some(EntityLight { color: "#ff9f52".into(), brightness: 0.42, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.08, out], size: 0.35, ..Default::default() });
                 let fspec = FurnSpec { item: "flames".into(), size: fs.map(|v| (v * 20.0).round() / 20.0), seed: seed % 4, ..Default::default() };
                 let fsz = Vec3::from(fspec.size);
                 s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 0.0, false, json!({}));

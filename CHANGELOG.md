@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Puddles in the rain and lived-in lawns
+- Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
+  A far puddle no longer looks like a clean pale patch of paint.
+- Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
+
 ### Wet streets and worn roads
 - Puddles darken the road first and mirror only where they are deep, with a soft edge, and mirror the houses that reach
   above the picture. They were pale shapes like spilt paint. By day a wet road no longer looks like waves on a lake.
@@ -43,6 +48,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   instead of one smooth cone with a horn on top. Land below 120 m above the sea, with all towns and roads, is unchanged.
 - Snow lies on the high ground, in gullies and on ledges, and thins out in patches downhill.
 - Rock faces seen from far away show large bands and patches, and distant shrubs come in more sizes.
+- Rock faces of those mountains rise in walls and benches of uneven height, with plants on the benches. Where several
+  crests meet there is a peak, no longer a smooth thorn.
 
 ### Light in streets
 - By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
@@ -2972,6 +2979,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   under the eyes and in the corners of the mouth are gone.
 - People have finger nails, and their thumbs rest beside their fingers.
 - Skin no longer shows through a T-shirt beside its neckline.
+- People no longer share one smile: most mouths rest level, lips, noses, jaws and head shapes differ more, folds beside
+  the mouth come from about thirty on, hairlines lie lower, and eyes narrow in bright sun.
+- The edge of the lower eyelid no longer shines in the sun as a white line.
+- Sleeves of another colour are set in along an even line. Denim is streaked, and greyer where it is worn.
 
 ## 0.1.0
 

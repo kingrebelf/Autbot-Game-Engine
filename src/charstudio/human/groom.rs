@@ -204,7 +204,10 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let ragged = 0.012 * (q.x * 17.0 + line[1] * 9.0).sin() + 0.006 * (q.x * 47.0 + line[2] * 20.0).sin();
     let edge = |x: f32| 0.045 * sstep(0.12, 0.42, x) - 0.62 * sstep(0.47, 0.72, x);
     let bay = |x: f32| 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x));
-    let front = 7.87 - peak + ragged + 0.05 * line[1] + edge(x);
+    // (as much brow over the eyes as nose below them; the first hairs are thin, so one sees it begin a finger higher.
+    // A hairline that goes back started where a young one is)
+    let young = 0.04 * (1.0 - b) + 0.07 * sstep(0.0, -0.12, back);
+    let front = 7.87 - young - peak + ragged + 0.05 * line[1] + edge(x);
     // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it. It
     // recedes from the front, and thins out before it goes, over centimetres: a receding hairline is no line. Half of
     // that lies before where it would have ended. The sides stay)
@@ -1086,12 +1089,12 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     // --- how many, how wide, in what layers
     let lay = |n: usize, lo: f32, hi: f32, wide: f32, kind: u8, occl: [f32; 2], roll: f32| Layer { n, lo, hi, wide, kind, occl, roll };
     let layers: Vec<Layer> = match h.style {
-        "long" => vec![lay(170, 0.0, 0.25, 16.0, 0, [0.42, 0.60], 0.08), lay(285, 0.3, 0.75, 12.0, 0, [0.55, 0.85], 0.16), lay(240, 0.75, 1.0, 9.0, 1, [0.7, 1.0], 0.28), lay(85, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.9)],
+        "long" => vec![lay(170, 0.0, 0.25, 16.0, 0, [0.42, 0.60], 0.08), lay(268, 0.3, 0.75, 12.4, 0, [0.55, 0.85], 0.16), lay(226, 0.75, 1.0, 9.0, 1, [0.7, 1.0], 0.28), lay(85, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.9)],
         "bob" => vec![lay(190, 0.0, 0.25, 16.0, 0, [0.30, 0.55], 0.15), lay(335, 0.3, 0.75, 12.0, 0, [0.45, 0.85], 0.35), lay(280, 0.75, 1.0, 8.0, 1, [0.6, 1.0], 0.5), lay(90, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.9)],
-        "curly" => vec![lay(190, 0.0, 0.3, 12.0, 3, [0.25, 0.5], 0.4), lay(335, 0.3, 1.0, 9.5, 3, [0.4, 0.95], 0.8), lay(110, 0.8, 1.25, 9.0, 4, [0.6, 1.0], 1.2)],
+        "curly" => vec![lay(172, 0.0, 0.3, 12.6, 3, [0.25, 0.5], 0.4), lay(292, 0.3, 1.0, 10.2, 3, [0.4, 0.95], 0.8), lay(110, 0.8, 1.25, 9.0, 4, [0.6, 1.0], 1.2)],
         "ponytail" | "bun" => vec![lay(330, 0.0, 0.5, 11.0, 0, [0.6, 0.6], 0.1), lay(330, 0.5, 1.0, 8.0, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
         "fade" => vec![lay(390, 0.0, 0.5, 8.0, 0, [0.6, 0.8], 0.3), lay(390, 0.5, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
-        _ => vec![lay(325, 0.0, 0.4, 10.5, 0, [0.70, 0.80], 0.2), lay(445, 0.4, 1.0, 9.0, 1, [0.80, 1.0], 0.35), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
+        _ => vec![lay(316, 0.0, 0.4, 10.7, 0, [0.70, 0.80], 0.2), lay(430, 0.4, 1.0, 9.0, 1, [0.80, 1.0], 0.35), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
     };
     let guides_n = ((if long { 130.0 } else if curly { 190.0 } else { 260.0 }) * d.n.powf(0.6)) as usize;
     let top_only = h.style == "fade";

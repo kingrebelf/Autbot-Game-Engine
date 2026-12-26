@@ -73,6 +73,9 @@ fn is_decal(m: u32) -> bool {
 // Clear glass (src/vehicle/materials.rs car glass, and kit glass with no room behind it: bus shelters, lantern glass,
 // a fountain's water): see-through, drawn in the glass pass (fs_glass) when it is on (G.wet.w). Building windows
 // keep their rooms (glass_room) and are drawn here.
+// (the shade cards of furniture, greenery.rs `floor_shade` and `wall_shade`, count as glass too, but are laid over the
+// floor with the dark under cars, vs_on_road: there they add up where they overlap)
+fn shade_card(m: u32, layer: u32) -> bool { return m == M_FLAME && layer == 2u; }
 fn clear_glass(m: u32, layer: u32) -> bool {
     return m == 60u || m == M_FLAME || (m == M_GLASS && layer == 255u);
 }
@@ -143,18 +146,22 @@ fn vs_glass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     var o = vs_ent(v, ii);
     let m = v.flags & 255u;
     let layer = (v.flags >> 20u) & 255u;
-    if ((!clear_glass(m, layer) && m != 63u) || (m == 60u && (layer | 1u) == (CAR_SHADE | 1u))) {
+    if ((!clear_glass(m, layer) && m != 63u) || shade_card(m, layer) || (m == 60u && (layer | 1u) == (CAR_SHADE | 1u))) {
         o.clip = CLIP_NOWHERE;
     }
     return o;
 }
 
-// The dark on the ground under a car, and what ran out of one: blended over the road before the glass, and without
+// The dark on the ground under a car, what ran out of one, and the shade cards of furniture: blended over the road before the glass, and without
 // depth of their own, or what is worked out from the depths later (the wet road's reflections, the dark in corners)
 // would find a slab standing on the road.
 @vertex
 fn vs_on_road(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
-    return vs_ent(v, ii);
+    var o = vs_ent(v, ii);
+    let m = v.flags & 255u;
+    let layer = (v.flags >> 20u) & 255u;
+    if (!shade_card(m, layer) && !(m == 60u && (layer | 1u) == (CAR_SHADE | 1u))) { o.clip = CLIP_NOWHERE; }
+    return o;
 }
 
 @fragment
@@ -162,6 +169,7 @@ fn fs_on_road(i: VOut) -> @location(0) vec4f {
     let e = ents[i.ent];
     let uv = i.uv;
     let sz = length(e.model[0].xyz);
+    if ((i.flags & 255u) == M_FLAME) { return flame_light(i); }
     if (((i.flags >> 20u) & 255u) == CAR_SHADE) {
         // under a car hardly any of the sky is seen: the darkest thing on the road. uv -1..1 over a card half a metre
         // larger than the car all round, whose half sizes are the instance's colour (src/vehicle/procedural/models.rs)
@@ -4625,7 +4633,9 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
     if (fw < WORN_FAR) {
         let k = (1.0 - smoothstep(vec3f(0.2), vec3f(0.5), fw * vec3f(5.0, 17.0, 52.0))) * (1.0 - smoothstep(WORN_FAR * 0.5, WORN_FAR, fw));
         let a = vn(q * 5.0, 951u) * k.x;
-        let fine = vn(q * vec2f(0.8, 1.2) * 52.0, 955u) * k.z;
+        // (denim is streaked down the leg, by warp threads thicker and thinner: what tells it from blue cotton)
+        let jean = kind == STUFF_DENIM;
+        let fine = vn(q * select(vec2f(0.8, 1.2) * 52.0, vec2f(520.0, 21.0), jean), 955u) * select(k.z, 1.0 - smoothstep(0.0006, 0.0018, fw), jean);
         var give = 1.0; // how much the stuff crumples
         switch kind {
             case 10u: { give = 1.7; }
@@ -4642,9 +4652,15 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
             c[j] = vn(o * vec2f(0.6, 1.3) * 17.0, 953u) * k.y;
         }
         worn = (c.yz - c.x) * (0.0013 / e) * give;
-        let fade = select(0.05, 0.10, kind == STUFF_DENIM);
+        let fade = select(0.05, 0.20, jean);
         // (rubbed pale where it stands up, darker in between)
-        (*s).albedo *= 1.0 + a * 0.09 + c.x * fade * give + fine * 0.05;
+        (*s).albedo *= 1.0 + a * 0.09 + c.x * fade * give + fine * select(0.05, 0.13, jean);
+        if (jean) {
+            // (indigo lies on the threads' outside: where it is rubbed off the cloth is not a lighter blue but greyer)
+            let l = dot((*s).albedo, vec3f(0.2, 0.7, 0.1));
+            let bare = clamp(l / max(dot(tint, vec3f(0.2, 0.7, 0.1)), 0.004) - 0.75, 0.0, 1.0);
+            (*s).albedo = mix((*s).albedo, vec3f(l) * vec3f(0.98, 1.0, 1.06), 0.12 + 0.40 * bare);
+        }
         (*s).rough = clamp((*s).rough + a * 0.05 + select(0.0, c.x * 0.08, kind == STUFF_LEATHER), 0.08, 1.0);
         (*s).ao *= 1.0 - 0.14 * give * clamp(0.1 - c.x, 0.0, 1.0);
     }
@@ -5104,7 +5120,7 @@ fn shade(i: VOut) -> vec4f {
         }
         if (pw > 0.0) {
             s.up = local_up(i.rel);
-            puddle_surface(&s, pw, wpos_from_rel(0u, i.rel), body_rot(0u), dist);
+            puddle_surface(&s, pw, wpos_from_rel(0u, i.rel), body_rot(0u), i.rel, dist);
         }
     }
     // car paint (vehicles' material 59, glossy): a clear coat over it
@@ -5331,7 +5347,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // (between the lids the photographs hold the eye itself, a grey smear: the lids' wet edge and the red corner
     // get the flesh's own colour instead)
     // (the lower one looks up at the sun: as light as the skin it was a white line under every eye)
-    a = mix(a, vec3f(1.16, 0.80, 0.72) * mix(0.21, 0.08, pow(mel, 0.7)), y.z * 0.85 * near);
+    let rim = smoothstep(0.80, 1.0, y.z) * near;
+    a = mix(a, vec3f(1.16, 0.80, 0.72) * mix(0.27, 0.10, pow(mel, 0.7)), y.z * 0.62 * near);
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * mix(vec3f(1.22, 0.94, 0.84), vec3f(1.28, 0.93, 0.74), mel), fold);
 
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
@@ -5340,7 +5357,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let film = clamp(0.5 + 1.1 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.0, 1.0);
     var rough = (*s).rough + 0.08 - 0.13 * oil * film + 0.16 * (mid.w - 0.5) + 0.05 * who.y;
     rough = mix(rough, 0.36 + 0.14 * (mid.w - 0.5), lips * 0.8);
-    rough = mix(rough, 0.38, y.z * smoothstep(0.75, 1.0, y.z));
+    rough = mix(rough, 0.42, rim);
     var cavity = 1.0;
     let bent = (*s).n;
     if (dist < PORES_FAR) {
@@ -5375,7 +5392,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         (*s).n = normalize(bent + tilt * 0.45);
         // pores and furrows are dark holes: no shine from their floors, a little more of the skin's own colour
         let hole = clamp(p1.z * w1 * 0.9 + l1.z * wl * 0.7, 0.0, 1.0) * fade;
-        cavity = 1.0 - 0.75 * hole;
+        cavity *= 1.0 - 0.75 * hole;
         a *= exp(-hole * vec3f(0.30, 0.52, 0.60));
         rough += (0.05 * (p2.w - 0.5) + 0.07 * limb) * fade;
     }
@@ -5383,7 +5400,11 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // coarse to know: a bright line ran along the lower lip into the corners of the mouth
     let shut = (1.0 - smoothstep(0.24, 0.55, (*s).ao)) * near * (1.0 - y.z);
     a *= mix(vec3f(1.0), vec3f(0.34, 0.17, 0.15), shut);
-    cavity *= 1.0 - 0.85 * shut;
+    // (the edges a millimetre wide that look up from the lower lid, under brow and lashes, and from the lower lip, under
+    // the upper one)
+    let ledge = smoothstep(0.30, 0.70, ng.y) * near * max(smoothstep(0.5, 0.9, y.z), lips * (1.0 - smoothstep(0.55, 0.85, (*s).ao)));
+    a *= mix(vec3f(1.0), vec3f(0.38, 0.27, 0.25), ledge);
+    cavity *= (1.0 - 0.85 * shut) * (1.0 - 0.7 * ledge);
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
     (*s).rough = clamp(rough, 0.12, 0.85);
     (*s).f0 = 0.028 * cavity * mix(0.72 + 0.5 * film, 1.25, lips);
@@ -5455,7 +5476,7 @@ fn eye_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: 
     // (sss carries the eye's age this far; lit() reads nothing of it)
     (*s).rough = mix(0.045, 0.13, rim);
     // (the lids' and the lashes' shade: a soft dark band under the upper lid, and towards the corners)
-    (*s).albedo *= mix(vec3f(0.42, 0.36, 0.34), vec3f(1.0), smoothstep(0.06, 0.55, (*s).ao));
+    (*s).albedo *= mix(vec3f(0.42, 0.36, 0.34), vec3f(1.0), smoothstep(0.10, 0.82, (*s).ao));
 }
 
 // Anchor the marks in the skin atlas so they follow both skinning and facial expressions.

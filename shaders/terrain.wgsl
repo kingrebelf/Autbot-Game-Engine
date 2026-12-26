@@ -2035,9 +2035,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // traced through whichever of them covers this spot.
     // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
     // Litter and turf creep off slopes steeper than about 26 degrees and are gone by 38 (a town's banks are sown).
+    var turf_n = vec2f(0.5);  // a lawn's own patches: some 5 m and 1 m across, 0..1
+    if (tended.y > 0.0) { turf_n = vec2f(fbm3(wp, 3, 4u, 2u, 24u), fbm3(wp, 3, 2u, 2u, 25u)) * 0.5 + 0.5; }
     var soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07 - 0.2 * bs.b.w) * 0.9 * (1.0 - 0.85 * tended.y), 0.0, 1.0);
     // (in sandy country the bare ground is the sand itself. Earth laid over it by height came up between the ripples of
     // a dune, dark specks far out into the desert)
+    // (feet wear a lawn thin in small spots)
+    soil_w = max(soil_w, 0.55 * tended.y * smoothstep(0.66, 0.84, 0.6 * turf_n.y + 0.5 * (1.0 - turf_n.x)));
     if (bio) { soil_w *= 1.0 - smoothstep(0.35, 0.65, bs.b.w) * (1.0 - smoothstep(0.2, 0.6, forest)); }
     // (biomes with rock pavement show bedrock on level ground too: lava, summits, desert floors)
     // (blown sand lies at its angle of repose: the slip face of a dune is sand, not bedrock)
@@ -2223,7 +2227,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // mown turf is cut to its pale stems: duller than the meadow, straw in it, uneven from one yard to the next
             let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
             let dull = mix(vec3f(k * 0.98, k * 1.06, k * 0.56), vec3f(k * 1.35, k * 1.12, k * 0.62), smoothstep(0.35, 0.75, var2 * 0.6 + patch_n * 0.4));
-            g.a = vec4f(mix(g.a.rgb, dull, 0.88 * tended.y), g.a.a);
+            // patches a stride or two across: clover, darker and bluer, dry spots, and here and there grass worn thin
+            let clover = smoothstep(0.52, 0.66, turf_n.x + 0.15 * turf_n.y);
+            let dry = smoothstep(0.52, 0.72, 1.0 - turf_n.x + 0.25 * (turf_n.y - 0.5));
+            var sward = dull * mix(vec3f(1.0), vec3f(0.66, 0.80, 0.82), 0.8 * clover);
+            sward = mix(sward, vec3f(k * 1.55, k * 1.24, k * 0.66), 0.6 * dry) * (0.84 + 0.32 * turf_n.y);
+            g.a = vec4f(mix(g.a.rgb, sward, 0.88 * tended.y), g.a.a);
         }
         // the turf of dry grassland is cured straw and grey thatch with a little green at its roots, not a lawn
         let cured = smoothstep(1.06, 1.18, bs.a.r / max(bs.a.g, 0.05)) * smoothstep(0.2, 0.55, bs.e.w);
@@ -2505,7 +2514,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let wth = clamp(patch_n * 1.3 - var1 * 0.3, 0.0, 1.0);
         rk.a = vec4f(rk.a.rgb * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * (1.0 - 0.18 * smoothstep(0.55, 0.9, moist)) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)), rk.a.a);
         // far away the ruled beds of one 15 m tile would repeat like lined paper: keep the banding faint
-        if (dist > 1500.0) { rk.a = vec4f(mix(rk.a.rgb, ground_tone(rk_l) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), smoothstep(1500.0, 5000.0, dist) * 0.8), rk.a.a); }
+        // (and from a few hundred metres its blotches are one even pattern over a whole wall: half of it goes there)
+        let plain = max(0.5 * smoothstep(200.0, 900.0, dist), 0.8 * smoothstep(1500.0, 5000.0, dist));
+        if (plain > 0.0) { rk.a = vec4f(mix(rk.a.rgb, ground_tone(rk_l) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), plain), rk.a.a); }
         // beyond the reach of the outcrop meshes their ledges and shadowed undersides are painted in
         let blk_w = smoothstep(120.0, 260.0, dist) * (1.0 - smoothstep(2500.0, 5000.0, dist));
         if (blk_w > 0.0) {
@@ -2516,7 +2527,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         }
         // from a distance ledges carry grass and scrub: a face is never clean stone
         // (not in the dry: desert rock is bare from any distance)
-        let ledge = smoothstep(0.45, 0.75, wth * 0.5 + var1 * 0.6) * (1.0 - smoothstep(0.30, 0.50, slope)) * smoothstep(40.0, 200.0, dist) * (1.0 - smoothstep(0.3, 0.8, bs.e.w));
+        // (it stops where the ledge does and in clumps: with a soft edge it lay on the walls like mould)
+        var ledge = (1.0 - smoothstep(0.24, 0.36, slope)) * smoothstep(40.0, 200.0, dist) * (1.0 - smoothstep(0.3, 0.8, bs.e.w));
+        if (ledge > 0.0) { ledge *= smoothstep(0.54, 0.64, wth * 0.5 + var1 * 0.6 + 0.22 * tnoise3(wp, 1, 4u, 0x72du).x + 0.14 * tnoise3(wp, 1, 2u, 0x72eu).x); }
         // (in the colour of the ground around the rock: a fixed dark green turned whole river bluffs black from above)
         rk.a = vec4f(mix(rk.a.rgb, g.a.rgb * 0.85, ledge * 0.7), rk.a.a);
         // the staircase: shadowed tread backs, dark inner corners, soil and turf on wide treads
