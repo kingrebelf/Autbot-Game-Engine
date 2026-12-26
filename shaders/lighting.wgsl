@@ -486,7 +486,9 @@ fn room_lamp(a: vec4f, l: vec3f, ln: vec3f, round: f32) -> f32 {
     let r2 = max(dot(d, d), 1e-4);
     let ir = inverseSqrt(r2);
     let down = max(d.y * ir, 0.0);
-    return fract(a.w) * max(dot(ln, d) * ir, 0.0) * mix(down, 0.25 + 0.25 * down, round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round));
+    // a small lamp let into the ceiling throws a cone: pools on the floor, arcs of light on a wall close by
+    let cone = select(down, down * (0.25 + 1.45 * smoothstep(0.52, 0.86, down)), s.x < 0.15);
+    return fract(a.w) * max(dot(ln, d) * ir, 0.0) * mix(cone, 0.25 + 0.25 * down, round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round));
 }
 
 // One window: x the share of the hemisphere it fills, y how high it shows (sky or ground), z the light it lets in for
@@ -943,7 +945,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // the occlusion of hair (cards carry it per vertex): light hair scatters light on into the strands beneath
     // (Marschner's multiple scattering), so the deeper strands of blond or grey hair stay lit, while dark hair
     // absorbs it and only its outer strands show. The surface's own occlusion, eased by the hair's brightness.
-    let s_ao = select(s.ao, mix(s.ao, 1.0, min(sqrt(max(dot(albedo, vec3f(0.2126, 0.7152, 0.0722)), 0.0)) * 1.3, 1.0)), hair);
+    let s_ao = select(s.ao, mix(s.ao, 1.0, min(sqrt(max(dot(albedo, vec3f(0.2126, 0.7152, 0.0722)), 0.0)) * 0.75, 1.0)), hair);
     let coat = select(0.0, clamp(s.coat.x, 0.0, 1.0), (s.shade & SHADE_COAT) != 0u && G.shade.z > 0.5);
     // (wet cloth loses its sheen: the water fills the pile)
     let sheen = select(vec3f(0.0), s.sheen, (s.shade & SHADE_SHEEN) != 0u && G.shade.z > 0.5) * (1.0 - 0.85 * wet);
@@ -1022,7 +1024,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // light of a room knows its corners and furniture already: what the screen adds there is the shade of small things)
     // (hair is a heap of cards a millimetre apart, and carries its own shade: the screen's drew a dark rim round every lock,
     // so that short hair looked like scales wherever the sun was not on it)
-    let seen = select(ss.a, mix(1.0, ss.a, 0.25), hair);
+    let seen = mix(1.0, ss.a, select(select(1.0, 0.35, skin), 0.55, hair));
     let occ = s_ao * mix(mix(seen, sqrt(seen), s.foliage), 0.3 + 0.7 * sqrt(seen), in_room);
     // sky light that reaches a shaded surface has been filtered by leaves on the way
     let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
@@ -1090,8 +1092,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // sides and undersides; and what leaves hide from the sky still gets the part that comes through and past them
     // (canopy_light by day): without it street trees were black cut-outs. (Light goes on from leaf to leaf: the gaps
     // between them darken a crown less than `occ`, made for walls and furniture, says.)
-    let through = mix(1.0, 1.0 / sqrt(max(occ, 0.1)), s.foliage);
-    amb += night * through * (sky_vis * sky_tint * mix(0.55 + 0.45 * nu.y, 0.75 + 0.25 * nu.y, town) + (1.0 - sky_vis) * 0.32 * (1.0 - g_indoors));
+    // (close by only: from some way off a crown is one soft shape whose shade is part of its colour, and a far shore of
+    // trees lit through and through stood there yellow-green as if by day)
+    let close = 1.0 - smoothstep(40.0, 160.0, dist);
+    let through = mix(1.0, 1.0 / sqrt(max(occ, 0.1)), s.foliage * close);
+    night_all *= 0.6 * close;
+    amb += night * through * (sky_vis * sky_tint * mix(0.55 + 0.45 * nu.y, 0.75 + 0.25 * nu.y, town * mix(1.0, close, s.foliage)) + (1.0 - sky_vis) * 0.32 * (1.0 - g_indoors) * mix(1.0, close, s.foliage));
     // lightning: for a moment the whole cloud base is a cold white lamp
     amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
     }

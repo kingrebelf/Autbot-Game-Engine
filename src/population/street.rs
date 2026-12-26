@@ -160,6 +160,22 @@ pub struct Circle {
     pub radius: f32,
 }
 
+/// Where the `k`th of a circle stands and what they face: a loose arc with an open side, nobody at quite the same
+/// distance, each turned roughly to the middle (heads turn to whoever speaks). Two stand at an angle to each other
+/// more often than face to face.
+fn place_in_circle(id: u32, c: &Circle, turn: f32, k: usize) -> (P2, P2) {
+    let own = |n: u64| quirk(id, 20 + n * 16 + k as u64) - 0.5;
+    let n = c.seats.max(2) as f32;
+    let arc = if c.seats <= 2 { 2.2 + 0.9 * quirk(id, 6) } else { std::f32::consts::TAU * (1.0 - 1.0 / n) * (0.8 + 0.2 * quirk(id, 6)) };
+    let step = arc / (n - 1.0);
+    let a = turn + (k as f32 + own(0) * 0.25) * step;
+    // (never further out than the ring that was found free)
+    let r = c.radius * (0.94 + 0.12 * own(1));
+    let at = [c.at[0] + a.sin() * r, c.at[1] + a.cos() * r];
+    let to = a + std::f32::consts::PI + own(2) * 0.5;
+    (at, [at[0] + to.sin() * r, at[1] + to.cos() * r])
+}
+
 /// A seat on a bench near the player.
 #[derive(Clone, Copy, Debug)]
 pub struct Seat {
@@ -335,7 +351,7 @@ impl Street {
                     Some((id, _)) => id,
                     None => {
                         let seats = if rng.chance(0.55) { 2 } else if rng.chance(0.75) { 3 } else { 4 };
-                        let radius = [0.0, 0.0, 0.48, 0.62, 0.78][seats];
+                        let radius = [0.0, 0.0, 0.48, 0.7, 0.92][seats];
                         let c = net.open_ring(about(&mut rng), 6.0, &taken, 1.9, radius)?;
                         self.next_circle += 1;
                         self.circles.insert(self.next_circle, Circle { at: c, seats, place: pi, members: vec![], radius });
@@ -347,11 +363,10 @@ impl Street {
                 // the first free side of the ring
                 let used: Vec<P2> = c.members.iter().filter_map(|m| self.stands.get(m)).map(|s| s.at).collect();
                 for k in 0..c.seats {
-                    let a = turn + (k as f32 + (quirk(id, 20 + k as u64) - 0.5) * 0.3) * std::f32::consts::TAU / c.seats as f32;
-                    let at = [c.at[0] + a.sin() * c.radius, c.at[1] + a.cos() * c.radius];
+                    let (at, face) = place_in_circle(id, c, turn, k);
                     if used.iter().all(|u| d2(*u, at) > 0.09) {
                         c.members.push(r.id);
-                        let mut s = Stand::new(want, at, c.at);
+                        let mut s = Stand::new(want, at, face);
                         s.circle = id;
                         stand = Some(s);
                         break;
@@ -402,7 +417,11 @@ impl Street {
             _ => {
                 let at = net.open_spot(about(&mut rng), 6.0, &taken, if want == Stance::Play { 1.4 } else { 0.9 }, quirk(r.id, 8) * 6.0)?;
                 // out over the street, or round about in the open
-                let look = if out { about(&mut rng) } else { [at[0] + o[0] * 5.0 + side[0] * rng.range(-4.0, 4.0), at[1] + o[1] * 5.0 + side[1] * rng.range(-4.0, 4.0)] };
+                let look = if out { about(&mut rng) } else {
+                    // (most out over the street, some up or down it: a row all facing one way looks like a parade)
+                    let (ahead, along) = if rng.chance(0.4) { (1.5, rng.range(3.5, 6.0) * if rng.chance(0.5) { 1.0 } else { -1.0 }) } else { (5.0, rng.range(-4.0, 4.0)) };
+                    [at[0] + o[0] * ahead + side[0] * along, at[1] + o[1] * ahead + side[1] * along]
+                };
                 stand = Some(Stand::new(want, at, look));
             }
         }
@@ -502,6 +521,24 @@ mod tests {
         assert!(d2(at, c) > 0.65 * 0.65);
     }
 
+    /// Groups stand in loose arcs: in the ring that was found free, not on each other's toes, turned to one another.
+    #[test]
+    fn groups_stand_in_loose_arcs() {
+        for id in 1..400u32 {
+            let seats = 2 + id as usize % 3;
+            let c = Circle { at: [10.0, 20.0], seats, place: 0, members: vec![], radius: [0.48, 0.7, 0.92][seats - 2] };
+            let all: Vec<(P2, P2)> = (0..seats).map(|k| place_in_circle(id, &c, 1.0, k)).collect();
+            for (i, (p, face)) in all.iter().enumerate() {
+                assert!(d2(*p, c.at).sqrt() <= c.radius + 1e-3);
+                let off = (yaw_to(*p, *face) - yaw_to(*p, c.at)).rem_euclid(std::f32::consts::TAU);
+                assert!(off.min(std::f32::consts::TAU - off) < 0.26, "{off}");
+                for (q, _) in &all[..i] {
+                    assert!(d2(*p, *q) > 0.6 * 0.6, "{seats} seats, circle {id}: {:.2} m apart", d2(*p, *q).sqrt());
+                }
+            }
+        }
+    }
+
     /// Whoever comes to a square on a dry day is seen there: nobody goes "indoors" in the open.
     #[test]
     fn a_square_shows_everyone_who_comes() {
@@ -560,7 +597,7 @@ mod tests {
         let (id, c) = st.circles.iter().find(|(_, c)| c.members.len() >= 2).expect("a conversation");
         for m in &c.members {
             let s = &st.stands[m];
-            assert!((s.yaw - yaw_to(s.at, c.at)).abs() < 1e-3);
+            assert!((s.yaw - yaw_to(s.at, c.at) + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI < 0.26 && (yaw_to(s.at, c.at) - s.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI < 0.26);
         }
         let said: std::collections::HashSet<u32> = (0..60).filter_map(|t| st.speaker(*id, t as f64, |_| true)).collect();
         assert!(said.len() >= 2);

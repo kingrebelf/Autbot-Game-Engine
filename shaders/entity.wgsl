@@ -4439,8 +4439,8 @@ fn cloth_pattern(kind: u32, q: vec2f, fw: f32) -> f32 {
             return mix(0.3, clamp(on, 0.0, 1.0), k);
         }
         case 17u: {                                                                   // marl: two dyes spun into one yarn
-            let far = smoothstep(0.35, 1.0, fw / 0.006);
-            return clamp(0.32 + (0.50 * vn(q * vec2f(190.0, 620.0), 971u) * (1.0 - far) + 0.13 * vn(q * vec2f(110.0, 260.0), 972u) * (1.0 - smoothstep(0.35, 1.0, fw / 0.016))), 0.0, 1.0);
+            let far = smoothstep(0.35, 1.0, fw / 0.0022);
+            return clamp(0.32 + (0.34 * vn(q * vec2f(260.0, 1300.0), 971u) * (1.0 - far) + 0.05 * vn(q * vec2f(110.0, 420.0), 972u) * (1.0 - smoothstep(0.35, 1.0, fw / 0.016))), 0.0, 1.0);
         }
         case 18u: {                                                                   // blotches of a hand's breadth
             let a = vn(q * vec2f(9.0, 13.0), 973u) + 0.45 * vn(q * 31.0, 974u);
@@ -4525,7 +4525,7 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         let pull = vn(q * vec2f(75.0, 9.0) + floor(row) * 3.3, 977u);
         let near = smoothstep(0.35, 1.0, abs(t + 0.10 * pull));
         let seen = 1.0 - smoothstep(0.2, 0.7, fw / 0.078);
-        quilt = seen * t * abs(t) * (1.15 + 0.5 * pull);
+        quilt = seen * t * abs(t) * (0.45 + 0.2 * pull);
         (*s).albedo *= 1.0 - 0.45 * near * near * near * near * seen;
         (*s).ao *= 1.0 - 0.5 * near * near * seen;
     } else if (pat != 0u) {
@@ -5203,8 +5203,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let blotch = (big.w - 0.5) * 1.2 + (mid.w - 0.5) * 0.8;
     let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
     // (what haemoglobin takes out: green and blue; and melanin: blue most)
-    let blood = (z.z * (0.12 + 0.24 * who.w) + blotch * (0.06 + 0.05 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
-    let brown = blotch * 0.05 * (0.5 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
+    let blood = (z.z * (0.12 + 0.24 * who.w) + blotch * (0.11 + 0.05 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    let brown = (mid.w - 0.5) * 0.10 * (0.6 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young
     let spots = pbr_extra(flags, 3u, uv * 6.1 + own.yx, dux * 6.1, duy * 6.1).w;
@@ -5213,7 +5213,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // (where there is little blood, over the bone of the brow, the chin and the bridge of the nose, skin is paler and
     // rather yellow; the photographs' own even orange goes with it)
     let calm = clamp(1.0 - z.z * 2.2, 0.0, 1.0) * (1.0 - lips) * near;
-    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), calm * mix(0.30, 0.16, mel));
+    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), calm * mix(0.18, 0.12, mel));
     // lips: more blood through thinner skin; on dark skin browner towards the edge
     let lum = dot(a, vec3f(0.3, 0.6, 0.1));
     a = mix(a, mix(a, vec3f(lum), 0.45) * mix(vec3f(0.86, 0.66, 0.66), vec3f(0.74, 0.60, 0.60), mel) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
@@ -5260,7 +5260,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let old = who.y;
         // (arms, neck and legs: finer and flatter than a face's skin, and dry)
         let limb = 1.0 - clamp(max(z.x * 12.0 - 0.4, max(hand, z.z * 3.0)), 0.0, 1.0);
-        let w1 = (0.14 + 0.75 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);
+        let w1 = (0.30 + 0.85 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);
         let w2 = (0.12 + 0.20 * y.w + 0.10 * worn) * (1.0 - 0.75 * limb) * skin;
         let wl = mix(0.16 + 0.30 * old + 0.55 * hand + 0.35 * y.y, 1.1, lips);
         let d = (p1.xy - 0.5) * 2.0 * w1 + (p2.yx - 0.5) * 2.0 * w2 + (l1.xy - 0.5) * 2.0 * wl;
@@ -5271,7 +5271,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         // pores and furrows are dark holes: no shine from their floors, a little more of the skin's own colour
         let hole = clamp(p1.z * w1 * 0.9 + l1.z * wl * 0.7, 0.0, 1.0) * fade;
         cavity = 1.0 - 0.75 * hole;
-        a *= exp(-hole * vec3f(0.16, 0.30, 0.34));
+        a *= exp(-hole * vec3f(0.30, 0.52, 0.60));
         rough += (0.05 * (p2.w - 0.5) + 0.07 * limb) * fade;
     }
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));

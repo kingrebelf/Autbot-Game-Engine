@@ -1189,6 +1189,15 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
 @group(3) @binding(0) var ground_a: texture_2d_array<f32>;  // albedo rgb + height
 @group(3) @binding(1) var ground_b: texture_2d_array<f32>;  // normal.xy + roughness + AO
 @group(3) @binding(2) var ground_samp: sampler;
+@group(3) @binding(3) var noise_vol: texture_3d<f32>;       // groundtex::noise_volume
+@group(3) @binding(4) var noise_samp: sampler;
+
+// vnoise3 read from a volume that holds it ready (value and slopes, 32 cells each way and over again): another noise of the
+// same kind at a fraction of the price. For the look alone: anything Rust or another shader works out too needs vnoise3.
+fn tnoise3(p: WPos, k: i32, n: u32, s: u32) -> vec4f {
+    let l = lattice(p, k, n, vec3i(0));
+    return textureSampleLevel(noise_vol, noise_samp, (vec3f(l.c & vec3i(31)) + l.f) * (1.0 / 32.0) + fract(f32(s) * vec3f(0.7549, 0.5698, 0.4302)), 0.0);
+}
 
 const G_LITTER: i32 = 0;
 const G_NEEDLES: i32 = 1;
@@ -1865,12 +1874,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var bush = 0.5;
     if (mid > 0.0 && fpx < 5.0) {
         let wa = mid * (1.0 - smoothstep(2.0, 5.0, fpx));
-        let l8 = vnoise3(wp, 1, 3u, 0x541u);
+        let l8 = tnoise3(wp, 1, 3u, 0x541u);
         frayed_by = 0.55 * wa * l8.x;
         fray_g = l8.yzw * (0.22 * wa);
         let wc = mid * (1.0 - smoothstep(0.5, 1.3, fpx));
         if (wc > 0.0) {
-            let l2 = vnoise3(wp, 1, 1u, 0x542u);
+            let l2 = tnoise3(wp, 1, 1u, 0x542u);
             frayed_by += 0.6 * wc * l2.x;
             fray_g += l2.yzw * (0.20 * wc);
             bush = mix(0.5, smoothstep(-0.05, 0.25, l2.x + 0.35 * l8.x), wc);
@@ -1923,10 +1932,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var tuss = 0.0;
     var sward_g = vec3f(0.0);
     if (lump_fade > 0.0) {
-        let l1 = vnoise3(wp, 7, 4u, 17u);
+        let l1 = tnoise3(wp, 7, 4u, 17u);
         lump_g = l1.yzw * 0.18;
         // the half-metre lumps are below a pixel's reach long before the big ones
-        if (dist < 40.0) { lump_g += vnoise3(wp, 2, 0u, 18u).yzw * (0.05 * (1.0 - smoothstep(25.0, 40.0, dist))); }
+        if (dist < 40.0) { lump_g += tnoise3(wp, 2, 0u, 18u).yzw * (0.05 * (1.0 - smoothstep(25.0, 40.0, dist))); }
         hollow = smoothstep(0.05, 0.6, -l1.x) * lump_fade;
         crown_w = smoothstep(0.25, 0.75, l1.x) * lump_fade;
         tuss = l1.x * lump_fade;
@@ -1936,7 +1945,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let sward_w = (1.0 - smoothstep(0.16, 0.42, fpx)) * smoothstep(10.0, 28.0, dist);
     var sward = 0.0;
     if (sward_w > 0.0) {
-        let t = vnoise3(wp, 21, 4u, 53u);
+        let t = tnoise3(wp, 21, 4u, 53u);
         sward = t.x * sward_w;
         sward_g = t.yzw * (0.16 * sward_w);
     }
@@ -1950,12 +1959,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let w9 = 1.0 - smoothstep(1.6, 4.2, fpx);
         let w26 = 1.0 - smoothstep(4.5, 12.0, fpx);
         if (w26 > 0.0) {
-            let m2 = vnoise3(wp, 5, 7u, 52u);
+            let m2 = tnoise3(wp, 5, 7u, 52u);
             meso_g = m2.yzw * (0.22 * w26);
             meso_v = m2.x * 0.6 * w26;
         }
         if (w9 > 0.0) {
-            let m1 = vnoise3(wp, 7, 6u, 51u);
+            let m1 = tnoise3(wp, 7, 6u, 51u);
             meso_g += m1.yzw * (0.28 * w9);
             meso_v += m1.x * 0.5 * w9;
         }
@@ -2016,7 +2025,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // among it. (The land's own height drew it as one cut line. Little downwards, or the meadow behind gets sand.)
     var hs = h;
     if (wet_world && dist < 160.0 && h > wl - 0.5 && h < wl + 5.0) {
-        hs += max(0.25 + 1.5 * vnoise3(wp, 1, 1u, 0x531u).x + 0.9 * vnoise3(wp, 3, 0u, 0x532u).x * (1.0 - smoothstep(30.0, 70.0, dist)), -0.3) * rim * (1.0 - smoothstep(80.0, 160.0, dist));
+        hs += max(0.25 + 1.5 * tnoise3(wp, 1, 1u, 0x531u).x + 0.9 * tnoise3(wp, 3, 0u, 0x532u).x * (1.0 - smoothstep(30.0, 70.0, dist)), -0.3) * rim * (1.0 - smoothstep(80.0, 160.0, dist));
     }
     var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1 - 0.14 * bs.b.w) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 * (1.0 - tended.y) + select(0.0, (1.0 - smoothstep(wl + 0.8 * rim, wl + 2.6 * rim, hs + var2 * rim)) * strand, wet_world), 0.0, 1.0);
     // scree chutes in the gullies of high ground, and scree fields above the trees
@@ -2082,7 +2091,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let relief_near = (1.0 - smoothstep(8.0, 15.0, dist)) * smoothstep(0.02, 0.12, rvn);
     if (near_w > 0.0) {
         // Bend the tile lattice (4 m waves, about 10 cm) so the near tile does not repeat in straight rows.
-        let wv = vnoise3(wp, 1, 2u, 19u).yw * (0.05 / tile_far) * near_w;
+        let wv = tnoise3(wp, 1, 2u, 19u).yw * (0.05 / tile_far) * near_w;
         uvf += wv;
         p3 += vec3f(wv.x, 0.0, wv.y);
         // Relief of what lies on level ground (rock traces its own, below): the layer that covers this
@@ -2333,7 +2342,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // Beds are never ruled lines: they dip, roll and pinch over a few metres.
         // (at every distance: a cut-off made the beds jump where the camera crossed it)
         {
-            let rw = vnoise3(wp, 1, 4u, 41u).yzw * 0.55;
+            let rw = tnoise3(wp, 1, 4u, 41u).yzw * 0.55;
             p3 += vec3f(rw.x * 0.3, rw.y + rw.z * 0.5, rw.z * 0.3) / tile_far;
         }
         // (p3 wraps by whole tiles as the camera moves; the dip has to count those tiles, or every
@@ -2776,7 +2785,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let ledge = dot(normalize(geo_n + g.w * 1.4) - geo_n, up);
         // (the wind strips it and heaps it: its edge frays into tongues and islands from tens of metres down to a stride,
         // as far as each size can still be seen. With the slow noise alone every field ended in one clean curve.)
-        let fray = vnoise3(wp, 1, 5u, 0x51eu).x * (1.0 - smoothstep(4000.0, 9000.0, dist)) + 0.7 * vnoise3(wp, 1, 3u, 0x51fu).x * (1.0 - smoothstep(900.0, 2200.0, dist)) + 0.5 * vnoise3(wp, 1, 1u, 0x520u).x * (1.0 - smoothstep(180.0, 500.0, dist));
+        let fray = tnoise3(wp, 1, 5u, 0x51eu).x * (1.0 - smoothstep(4000.0, 9000.0, dist)) + 0.7 * tnoise3(wp, 1, 3u, 0x51fu).x * (1.0 - smoothstep(900.0, 2200.0, dist)) + 0.5 * tnoise3(wp, 1, 1u, 0x520u).x * (1.0 - smoothstep(180.0, 500.0, dist));
         let sm = snow_raw * 1.5 - 0.25 + 0.38 * fray + rough_g * (ledge * 1.5 * smoothstep(0.02, 0.25, slope) + (0.5 - g.a.a) * 0.8) - 0.25 * gul_w * gv + 0.45 * bed;
         snow_amt = mix(snow_raw, smoothstep(0.30, 0.70, sm), 0.35 + 0.65 * rough_g) * smoothstep(0.0, 0.08, snow_raw);
     }
@@ -2784,7 +2793,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // through in streaks, and the hollows and rills between them stay white.
     let blown = snow_amt * smoothstep(0.02, 0.09, slope);
     if (blown > 0.0) {
-        let w1 = vnoise3(wp, 1, 7u, 0x521u).x + select(0.0, 0.7 * vnoise3(wp, 1, 5u, 0x522u).x, dist < 9000.0) + select(0.0, 0.5 * vnoise3(wp, 1, 3u, 0x523u).x, dist < 2500.0);
+        let w1 = tnoise3(wp, 1, 7u, 0x521u).x + select(0.0, 0.7 * tnoise3(wp, 1, 5u, 0x522u).x, dist < 9000.0) + select(0.0, 0.5 * tnoise3(wp, 1, 3u, 0x523u).x, dist < 2500.0);
         snow_amt *= 1.0 - 0.9 * smoothstep(0.0, 0.02, blown) * smoothstep(0.10, 0.40, w1 + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv - 0.20) * smoothstep(0.02, 0.09, slope);
     }
     var snow_n = vec3f(0.0);

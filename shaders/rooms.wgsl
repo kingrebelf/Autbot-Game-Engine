@@ -95,11 +95,30 @@ fn wood_tone(base: vec3f, g: Grain, k: f32) -> vec3f {
 }
 
 // furniture and joinery: grain along u, a new board every 4 m of v (interior.rs `grain_along`)
-fn room_wood(uv: vec2f, base: vec3f, px: vec2f, raw: bool) -> Mt {
+fn room_wood(uv: vec2f, base: vec3f, px: vec2f, raw: bool, used: bool) -> Mt {
     let k = floor(uv.y / 4.0 + 0.5);
     let p = vec2f(uv.x, uv.y - k * 4.0);
     let g = wood_face(p, k + 11.0, 0.5, px);
     let sm = smudge(uv, 315u, px);
+    if (used) {
+        // where people eat and drink: rings cups have left, cuts and scratches, wax and grease rubbed in
+        var b = wood_tone(base, g, 0.65);
+        let cell = floor(uv.x / 0.34);
+        let id = vec2f(cell, k);
+        let at = vec2f((cell + 0.35 + 0.3 * rh(id, 351u)) * 0.34, k * 4.0 + (rh(id, 352u) - 0.5) * 0.14);
+        let e = uv - at;
+        let far = abs(length(e) - 0.036 - 0.008 * rh(id, 353u));
+        let whole = smoothstep(-0.5, 0.3, vn(e * 24.0 + cell * 5.0, 354u));
+        let ring = (1.0 - smoothstep(0.0016, 0.0045 + 0.5 * (px.x + px.y), far)) * whole * step(0.3, rh(id, 355u)) * (1.0 - smoothstep(0.008, 0.028, max(px.x, px.y)));
+        // (cuts run a little across the grain, few and fine)
+        let t = vec2f(0.88 * uv.x + 0.47 * uv.y, 0.88 * uv.y - 0.47 * uv.x);
+        let cut = smoothstep(0.50, 0.72, rn(t, vec2f(7.0, 330.0), 356u, px)) * smoothstep(0.0, 0.5, vn(uv * vec2f(2.1, 6.0), 357u));
+        let grease = smoothstep(-0.1, 0.7, vn(uv * vec2f(2.6, 5.0) + 3.1, 358u));
+        // (wine and ale stain dark, a hot mug leaves a pale ring in the wax)
+        b *= mix(1.0, select(0.45, 1.55, rh(id, 359u) > 0.6), ring) * (1.0 - 0.20 * grease);
+        b = mix(b, base * 1.5 + 0.02, 0.35 * cut);
+        return mt(b, g.ring * 0.00003 - g.pore * 0.00006 - 0.00015 * cut, 0.50 + 0.12 * sm + 0.16 * cut - 0.14 * grease + 0.05 * g.fibre);
+    }
     return mt(wood_tone(base, g, 0.65), (g.ring * 0.00003 - g.pore * 0.00006) * select(1.0, 3.0, raw), select(0.40, 0.72, raw) + 0.13 * sm + 0.10 * g.pore + 0.04 * g.fibre);
 }
 
@@ -474,6 +493,10 @@ fn room_stone(uv: vec2f, base_in: vec3f, px: vec2f, side: f32, worn: bool, check
     let polished = select(0.34, 0.15, side > 0.0);
     if (worn) {
         let dip = rn(uv, vec2f(8.0, 9.0), 409u, px);
+        // mud and spilt ale trodden in, less where most feet go
+        let dirt = smoothstep(-0.35, 0.65, vn(uv * 0.75, 411u) + 0.45 * vn(uv * 2.7, 412u) + 0.2 * dip);
+        let spot = smoothstep(0.15, 0.75, rn(uv, vec2f(5.0, 5.5), 413u, px) + 0.35 * rn(uv, vec2f(17.0, 19.0), 414u, px));
+        b *= mix(vec3f(1.0), vec3f(0.64, 0.58, 0.50), dirt) * (1.0 - 0.16 * spot);
         return mt(b * (1.0 + 0.05 * dip), 0.0011 * cloud + 0.0006 * dip + 0.0001 * cry, 0.60 - 0.14 * sm + 0.05 * cry);
     }
     return mt(b, 0.0, mix(0.8, polished + 0.13 * sm + 0.04 * cry, j));
@@ -710,8 +733,12 @@ fn room_plain(uv: vec2f, base: vec3f, px: vec2f, r: f32) -> Mt {
 
 fn room_metal(uv: vec2f, base: vec3f, px: vec2f, r: f32) -> Mt {
     let line = rn(uv, vec2f(5.0, 800.0), 515u, px) + 0.5 * rn(uv, vec2f(3.0, 190.0), 516u, px);
-    let sm = smudge(uv, 517u, px);
-    var o = mt(base * 0.35 * (1.0 + 0.05 * line - 0.08 * sm), 0.000006 * line * smoothstep(0.15, 0.3, r), clamp(r + 0.05 * line * smoothstep(0.1, 0.3, r) + 0.14 * sm, 0.07, 1.0));
+    // (brushed steel hides fingers: only polished metal shows them as patches)
+    let brushed = smoothstep(0.2, 0.32, r);
+    let sm = smudge(uv, 517u, px) * (1.0 - 0.8 * brushed);
+    // sheet is never quite flat across its rolling: what it mirrors is drawn out into soft bands along the lines
+    g_room_tilt = vec2f(0.0, 0.03 * brushed * vn(vec2f(uv.x * 0.15, uv.y * 3.3), 518u));
+    var o = mt(base * 0.35 * (1.0 + (0.05 + 0.05 * brushed) * line - 0.08 * sm), 0.000006 * line * smoothstep(0.15, 0.3, r), clamp(r + 0.05 * line * smoothstep(0.1, 0.3, r) + 0.14 * sm, 0.07, 1.0));
     o.f0 = 0.55;
     return o;
 }
@@ -776,7 +803,7 @@ fn room_material(m: ptr<function, Mt>, mid: u32, kind: u32, layer: u32, uv: vec2
             *m = room_stone(uv, base, px, f32(kind) * 0.1, (layer & 4u) != 0u, (layer & 8u) != 0u);
         }
         case 36u: {
-            if (kind == 0u || kind == 3u) { *m = room_wood(uv, base, px, (layer & 64u) != 0u); } else { *m = floor_boards(uv, base, px, layer, kind == 2u); }
+            if (kind == 0u || kind == 3u) { *m = room_wood(uv, base, px, (layer & 64u) != 0u, (layer & 128u) != 0u); } else { *m = floor_boards(uv, base, px, layer, kind == 2u); }
         }
         case 42u: {
             if ((layer & 1u) != 0u) { *m = painted_block(uv, base, px, false); } else { *m = room_concrete(uv, base, px, kind); }

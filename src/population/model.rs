@@ -90,10 +90,12 @@ pub fn index_around(places: &mut [Place]) {
         .map(|(b, _)| {
             let c = [(b.0 as f32 + 0.5) * BLOCK_M, (b.1 as f32 + 0.5) * BLOCK_M];
             let far = |i: u32| super::genesis::d2(places[i as usize].door, c);
+            // (a centre has hundreds of small squares, which only draw from next door: they must not fill the list)
+            let draws = |i: u32, d: f32| d.sqrt() < places[i as usize].draws_from().sqrt() + BLOCK_M * 0.71;
             let offers = by_offer
                 .iter()
                 .map(|l| {
-                    let mut v: Vec<(f32, u32)> = l.iter().map(|i| (far(*i), *i)).filter(|x| x.0 < 3200.0 * 3200.0).collect();
+                    let mut v: Vec<(f32, u32)> = l.iter().map(|i| (far(*i), *i)).filter(|x| x.0 < 3200.0 * 3200.0 && draws(x.1, x.0)).collect();
                     v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
                     v.truncate(40);
                     v.into_iter().map(|x| x.1).collect()

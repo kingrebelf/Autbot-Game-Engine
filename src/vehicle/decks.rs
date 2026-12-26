@@ -68,6 +68,10 @@ pub struct Decks {
     /// roads on the ground, and the decks of highway bridges
     tiles: Layer,
     over: Layer,
+    /// the pavements, carried on over the road beside them, and how far behind the foot of its kerb a place is: a cell
+    /// is far wider than a kerb, so the road (carried on under the pavement) and the pavement are kept apart
+    walk: Tiles<f32>,
+    behind: Tiles<f32>,
     /// what it was built from: (body, architect plans generation, scene epoch)
     pub key: (usize, u64, u64),
     pub roads: usize,
@@ -90,6 +94,14 @@ impl Decks {
         l.made.entry((ti, tj)).or_insert_with(|| vec![0; TILE * TILE].into_boxed_slice())[k] = under as u8;
     }
 
+    /// Keep the highest at a cell of one of the kerb's two grids.
+    fn raise(tiles: &mut Tiles<f32>, i: i64, j: i64, h: f32) {
+        let n = TILE as i64;
+        let t = tiles.entry((i.div_euclid(n) as i32, j.div_euclid(n) as i32)).or_insert_with(|| vec![f32::NAN; TILE * TILE].into_boxed_slice());
+        let v = &mut t[(j.rem_euclid(n) * n + i.rem_euclid(n)) as usize];
+        *v = v.max(h);
+    }
+
     /// What the drawn road at (x, z) is made of (where `height` finds one).
     pub fn under(&self, x: f64, z: f64) -> Under {
         let low = Self::sample(&self.tiles.h, x, z);
@@ -109,7 +121,13 @@ impl Decks {
     /// Height of the drawn road at (x, z) in the site frame, if a road is drawn there: bilinear between the cell
     /// centres that hold one.
     pub fn height(&self, x: f64, z: f64) -> Option<f64> {
-        let low = Self::sample(&self.tiles.h, x, z);
+        // over a kerb a wheel comes up within the length its radius takes
+        const CLIMB: f64 = 0.27;
+        let mut low = Self::sample(&self.tiles.h, x, z);
+        if let (Some(road), Some(d)) = (low, Self::sample(&self.behind, x, z).filter(|d| *d > 0.0)) {
+            let walk = Self::sample(&self.walk, x, z).unwrap_or(road);
+            low = Some(road + (walk - road) * (d / CLIMB).min(1.0));
+        }
         match (low, self.bridge(x, z)) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
@@ -149,50 +167,25 @@ impl Decks {
     }
 
     fn triangle(&mut self, over: bool, a: DVec3, b: DVec3, c: DVec3, under: Under) {
-        let (lo_x, hi_x) = (a.x.min(b.x).min(c.x), a.x.max(b.x).max(c.x));
-        let (lo_z, hi_z) = (a.z.min(b.z).min(c.z), a.z.max(b.z).max(c.z));
-        if hi_x - lo_x > 400.0 || hi_z - lo_z > 400.0 {
-            return;
-        }
-        let p = |v: DVec3| Vec2::new(v.x as f32, v.z as f32);
-        let (pa, pb, pc) = (p(a), p(b), p(c));
-        let area = (pb - pa).perp_dot(pc - pa);
-        if area.abs() < 1e-6 {
-            return;
-        }
-        let i0 = (lo_x / CELL - 0.5).ceil() as i64;
-        let i1 = (hi_x / CELL - 0.5).floor() as i64;
-        let j0 = (lo_z / CELL - 0.5).ceil() as i64;
-        let j1 = (hi_z / CELL - 0.5).floor() as i64;
-        for j in j0..=j1 {
-            for i in i0..=i1 {
-                let q = Vec2::new(((i as f64 + 0.5) * CELL) as f32, ((j as f64 + 0.5) * CELL) as f32);
-                let w0 = (pb - q).perp_dot(pc - q) / area;
-                let w1 = (pc - q).perp_dot(pa - q) / area;
-                let w2 = 1.0 - w0 - w1;
-                if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
-                    continue;
-                }
-                let h = a.y as f32 * w0 + b.y as f32 * w1 + c.y as f32 * w2;
-                self.put(over, i, j, h, under);
-            }
-        }
+        cells_in(a, b, c, |i, j, h| self.put(over, i, j, h, under));
     }
 
     /// Rasterise a road kit's rows (`rows[i][j]`, the points across the road at offset `offsets[j]`, already in the
     /// site frame). Only the carriageway and sidewalks are taken (|offset| up to the half width + 0.3 m): the verges
     /// and banks beyond are not driven on.
     pub fn add_rows(&mut self, rows: &[Vec<DVec3>], offsets: &[f32], half_width: f32, under: Under) {
-        // Where a kerb stands: (its foot, its top, the back of the pavement). A cell is a metre wide, and heights are
-        // blended between cells: the pavement is taken from `CLEAR` behind the kerb on and the road carried on up to
-        // there, or a wheel beside the kerb would stand halfway up it, on the road.
-        const CLEAR: f32 = 0.9;
+        // Where a kerb stands: (its foot, its top, the back of the pavement). The road is carried on under the pavement
+        // and the pavement `REACH` out over the road, so that each is whole in every cell that is blended at the kerb.
+        const REACH: f32 = 1.5;
         let mut kerbs = vec![];
         for j in 1..offsets.len().saturating_sub(1) {
             let (top, l, r) = (offsets[j].abs(), offsets[j - 1].abs(), offsets[j + 1].abs());
             let (foot, back) = if l < r { (j - 1, j + 1) } else { (j + 1, j - 1) };
             let up = rows.iter().filter(|w| w.len() == offsets.len()).any(|w| w[j].y - w[foot].y > 0.05);
-            if up && top - l.min(r) < 0.3 && l.max(r) - top > CLEAR && l.max(r) <= half_width + 0.3 {
+            // (a kerb's face is a hand wide at most, with its foot on the side of the road's middle: the crown of a wide
+            // road is higher than what lies beside it as well)
+            let face = top - l.min(r);
+            if up && face > 0.0 && face < 0.3 && l.max(r) - top > 0.6 && l.max(r) <= half_width + 0.3 {
                 kerbs.push((foot, j, back));
             }
         }
@@ -207,18 +200,61 @@ impl Decks {
                 self.add_triangle(ra[j], rb[j + 1], rb[j], under);
             }
             for &(foot, top, back) in kerbs.iter().filter(|k| ra.len().min(rb.len()) > k.0.max(k.1).max(k.2)) {
-                let t = (CLEAR / (offsets[back] - offsets[top]).abs()) as f64;
-                let [a, b] = [ra, rb].map(|w| {
-                    let edge = w[top].lerp(w[back], t);
-                    (w[foot], DVec3::new(edge.x, w[foot].y, edge.z), edge, w[back])
-                });
-                for (p, q, r, s) in [(a.0, a.1, b.1, b.0), (a.2, a.3, b.3, b.2)] {
+                let (f, t, b) = (offsets[foot].abs(), offsets[top].abs(), offsets[back].abs());
+                // the place `o` from the middle of the road, at height `y`
+                let at = |w: &[DVec3], o: f32, y: f64| {
+                    let p = w[foot].lerp(w[back], ((o - f) / (b - f)) as f64);
+                    DVec3::new(p.x, y, p.z)
+                };
+                let quad = |lo: f32, hi: f32, y: &dyn Fn(&[DVec3]) -> (f64, f64)| {
+                    let ((a0, a1), (b0, b1)) = (y(ra), y(rb));
+                    let (p, q, r, s) = (at(ra, lo, a0), at(ra, hi, a1), at(rb, hi, b1), at(rb, lo, b0));
+                    [(p, q, r), (p, r, s)]
+                };
+                for (p, q, r) in quad(f, b, &|w| (w[foot].y, w[foot].y)) {
                     self.add_triangle(p, q, r, under);
-                    self.add_triangle(p, r, s, under);
+                }
+                for (p, q, r) in quad(f - REACH, t, &|w| (w[top].y, w[top].y)).into_iter().chain(quad(t, b, &|w| (w[top].y, w[back].y))) {
+                    cells_in(p, q, r, |i, j, h| Self::raise(&mut self.walk, i, j, h));
+                }
+                for (p, q, r) in quad(f - REACH, b, &|_| (-REACH as f64, (b - f) as f64)) {
+                    cells_in(p, q, r, |i, j, h| Self::raise(&mut self.behind, i, j, h));
                 }
             }
         }
         self.roads += 1;
+    }
+}
+
+/// Every cell whose centre lies in a triangle (site frame), and the triangle's height there.
+fn cells_in(a: DVec3, b: DVec3, c: DVec3, mut put: impl FnMut(i64, i64, f32)) {
+    let (lo_x, hi_x) = (a.x.min(b.x).min(c.x), a.x.max(b.x).max(c.x));
+    let (lo_z, hi_z) = (a.z.min(b.z).min(c.z), a.z.max(b.z).max(c.z));
+    if hi_x - lo_x > 400.0 || hi_z - lo_z > 400.0 {
+        return;
+    }
+    let p = |v: DVec3| Vec2::new(v.x as f32, v.z as f32);
+    let (pa, pb, pc) = (p(a), p(b), p(c));
+    let area = (pb - pa).perp_dot(pc - pa);
+    if area.abs() < 1e-6 {
+        return;
+    }
+    let i0 = (lo_x / CELL - 0.5).ceil() as i64;
+    let i1 = (hi_x / CELL - 0.5).floor() as i64;
+    let j0 = (lo_z / CELL - 0.5).ceil() as i64;
+    let j1 = (hi_z / CELL - 0.5).floor() as i64;
+    for j in j0..=j1 {
+        for i in i0..=i1 {
+            let q = Vec2::new(((i as f64 + 0.5) * CELL) as f32, ((j as f64 + 0.5) * CELL) as f32);
+            let w0 = (pb - q).perp_dot(pc - q) / area;
+            let w1 = (pc - q).perp_dot(pa - q) / area;
+            let w2 = 1.0 - w0 - w1;
+            if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
+                continue;
+            }
+            let h = a.y as f32 * w0 + b.y as f32 * w1 + c.y as f32 * w2;
+            put(i, j, h);
+        }
     }
 }
 
@@ -308,7 +344,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_wheel_beside_the_kerb_stands_on_the_road() {
+    fn a_kerb_is_a_kerb_for_wheels_and_shoes() {
         // a street of 12 m with pavements of 2.5 m, at every place a kerb can have between the cells of the grid
         for shift in 0..10 {
             let x0 = shift as f64 * 0.1;
@@ -318,9 +354,30 @@ mod tests {
             let mut d = Decks::default();
             d.add_rows(&rows, &offsets, 6.0, Under::Asphalt);
             for side in [-1.0, 1.0] {
-                for (o, want) in [(0.0, 10.0), (2.4, 10.0), (3.0, 10.0), (3.4, 10.0), (5.6, 10.15)] {
+                for (o, want) in [(0.0, 10.0), (2.4, 10.0), (3.0, 10.0), (3.45, 10.0), (3.8, 10.15), (4.3, 10.15), (5.6, 10.15)] {
                     let h = d.height(x0 + side * o, 9.3).expect("a road");
                     assert!((h - want).abs() < 0.01, "{o} m from the middle, kerb at {x0}: {h}, not {want}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_street_keeps_its_crown() {
+        // carriageways that rise 2 % to the middle (roadnet::draw), with pavements and without: the widest rise more
+        // than a kerb's foot to its top
+        for (width, walk) in [(6.0f32, 2.5f32), (12.0, 2.5), (18.0, 3.0), (24.0, 0.0)] {
+            let offsets = crate::architect::kit::road_offsets(width, walk);
+            let inner = width as f64 * 0.5 - walk as f64;
+            let street = |o: f64| if o.abs() > inner + 0.01 { 10.15 } else { 10.0 + (inner - o.abs()) * 0.02 };
+            let rows: Vec<Vec<DVec3>> = (0..=4).map(|k| offsets.iter().map(|&o| DVec3::new(o as f64, street(o as f64), k as f64 * 5.0)).collect()).collect();
+            let mut d = Decks::default();
+            d.add_rows(&rows, &offsets, width * 0.5, Under::Asphalt);
+            for o in 0..((inner - 0.2) * 10.0) as i32 {
+                for x in [o as f64 * 0.1, o as f64 * -0.1] {
+                    let h = d.height(x, 9.3).expect("a road");
+                    // (blended over a cell, the ridge itself is half a centimetre lower)
+                    assert!((h - street(x)).abs() < 0.012, "{width} m wide, {x} m from the middle: {h}, not {}", street(x));
                 }
             }
         }

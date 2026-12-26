@@ -279,7 +279,9 @@ pub fn atlas() -> image::RgbaImage {
     lock(&mut s, 11 * COL, COL, 0, H, 61, &Lock { n: 14, half: [0.8, 1.2], bundles: 5, gather: 0.3, waves: 4.0, swing: 11.0, short: 0.6, late: 0.1 });
     // cropped hair: each hair with its own root, so that a small card is a patch of them
     for k in 0..4 {
-        lock(&mut s, 12 * COL, COL, k * q, q, 71 + k as u64, &Lock { n: 30 - 5 * k, half: [0.8, 1.3], bundles: 9, gather: 0.10, waves: 0.0, swing: 0.0, short: 0.85, late: 0.75 });
+        // (the last two for the hairline, whose hairs are the finest: thick ones there are a row of spikes)
+        let half = [[0.8, 1.3], [0.8, 1.3], [0.25, 0.48], [0.20, 0.42]][k];
+        lock(&mut s, 12 * COL, COL, k * q, q, 71 + k as u64, &Lock { n: [30, 25, 70, 45][k], half, bundles: 9, gather: if k < 2 { 0.10 } else { 0.03 }, waves: 0.0, swing: 0.0, short: 0.85, late: 0.75 });
     }
     for y in 0..2 * q {
         // (an even shade, no strands: the scalp's triangles spread a few texels over centimetres, and any strand here
@@ -299,7 +301,7 @@ pub fn atlas() -> image::RgbaImage {
     nap_of(&mut s, 13 * COL, 0, q, 81, 900);
     lock(&mut s, 13 * COL, COL, q, q, 82, &Lock { n: 24, half: [1.1, 1.9], bundles: 8, gather: 0.12, waves: 1.1, swing: 3.5, short: 0.6, late: 0.6 });
     lock(&mut s, 13 * COL, COL, 2 * q, q, 83, &Lock { n: 7, half: [2.6, 3.6], bundles: 3, gather: 0.75, waves: 0.0, swing: 0.0, short: 0.3, late: 0.0 });
-    lock(&mut s, 13 * COL, COL, 3 * q, q, 84, &Lock { n: 7, half: [0.9, 1.7], bundles: 6, gather: 0.15, waves: 0.0, swing: 0.0, short: 0.45, late: 0.4 });
+    lock(&mut s, 13 * COL, COL, 3 * q, q, 84, &Lock { n: 9, half: [0.75, 1.35], bundles: 6, gather: 0.15, waves: 0.0, swing: 0.0, short: 0.45, late: 0.4 });
     for k in 0..4 {
         coils(&mut s, 14 * COL, k * q, q, 91 + k as u64, [290, 260, 160, 75][k]);
     }

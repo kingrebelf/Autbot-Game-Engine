@@ -4,12 +4,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Light in streets
+- By day, pavements and walls in the sun beyond a shaded street are no longer all the same pale tone.
+- By night, trees on a far shore stay dark instead of yellow-green, and the water near the viewer is less milky.
+
 ### Road cracks and city pavements
 - Cracks in asphalt open and close along their way, split and join again, send out short spurs and seldom run from kerb
   to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
 - City pavements, kerbs and concrete gutters are the grey of trodden concrete, with more difference from slab to slab.
   In the noon sun they burned out to near white.
 - The bank between a lawn in town and a raised square is turf. Bare rock showed there under the granite edging.
+
+### Faster ground
+- Lumps, tufts and frayed edges of the ground read their noise from a small volume made at start-up (16 MB on the graphics
+  card) instead of working it out for every pixel. The ground looks the same and fast flight takes less time.
 
 ### Shopping streets draw people
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
@@ -18,6 +26,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - After a jump of the camera or the clock the people near by are known at once. In a big city it took seconds, and the street stayed empty that long.
 - After work more people walk past the shops before they go home, and fewer stand about in front of them.
 - The same person made twice at the same moment, such as two drivers, no longer fails with "cannot write characters/cache/...".
+- Groups stand in loose arcs instead of even rings, and people waiting on a pavement no longer all face the street.
+- People use both pavements of a street and the streets beside it, instead of all taking the same shortest way, and every
+  square and small park of a town is a place to go. Before, only the first 80 of a town's were; a big centre has hundreds.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
@@ -56,6 +67,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
+
+### Worn tables, sooty hearths, chairs that stand
+- An open hearth lights the whole room before it. The light ended in a line across the floor.
+- Tables in old inns have rings, cuts and grease, the flagstones are dirty, and soot lies before the hearth.
+- Chairs and tables shade the floor they stand on. Ceiling lamps throw arcs of light on a wall close by.
+- Steel fridges and hoods are brushed in fine lines. They were blotchy like concrete.
 
 ### Old rooms with a past, kitchens in colour
 - Limewashed walls are darkened by smoke towards the ceiling, rubbed where people lean, and mended in patches.
@@ -134,6 +151,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   paint, its wheels sit in the shade of their arches, and white paint keeps its shape in the noon sun.
 - Parked and distant cars no longer float: each measures the road under its own wheels and leans with a sloping street.
   They took the height of the nearest point of a grid, which beside a kerb was the pavement.
+- On wide streets, wheels and shoes near the middle no longer sink into the road.
+- A kerb is a step for wheels and shoes: people on its first metre of pavement stand on it, and a car goes up it within a
+  hand's length. The ground under them was blended over a metre.
 - In a town, paint, glass and chrome mirror a ragged line of trees and houses against the sky. It slides over a car as
   it drives by. Traced reflections still show the real street.
 - What you see right through a car is darkened by both panes, and cabins are as dark as real
@@ -2703,6 +2723,10 @@ in `Cargo.toml` is still 0.1.0.
   learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
   changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road. With ray tracing on, people
   further down the street take turns in having their shape renewed for the rays.
+- People in very big cities are animated by the graphics card again. Once the models of a city took more than 2 GB (one with
+  300,000 people does), all characters fell back to the processor, which cost it about 10 ms a frame.
+- The same person comes out the same every time. The last digit of a few places on the cloth's picture could differ between two
+  makings of one profile, because edges were added up in the order a hash map happened to give them.
 
 ### Known problems
 
@@ -2847,6 +2871,20 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   shorts of the last decades come in them by themselves.
 - Seams, stitching and hems show from a few metres away.
 - The last of the fine checkered weave is gone from shaded car doors and the undersides of arcades.
+
+### People up close: skin, hairlines, arms
+
+- Skin has uneven colour and visible pores at arm's length, women's too. Eyelids are no longer muddy, and the orange rim
+  where hair meets the forehead is gone.
+- Hair has depth again: the locks beneath are darker than the ones on top.
+- Hairlines of short hair fade out in fine hairs. No loose marks on the forehead where long hair is drawn back.
+- People stand in more ways: a thumb in the belt, one hand holding the other arm, one arm half bent.
+- Faces at rest are friendlier and more unlike each other, and hands reach down into coat pockets.
+- Nobody wears one and the same pale grey from neck to foot under a camouflage jacket.
+- A garment that a profile gives a colour but no pattern is plain ("a black jacket").
+- Jacket collars lie over the jacket's own folds; quilting and marled yarn look right at arm's length.
+- The engine can no longer stand still for good at the start while it makes the pictures of tree bark (rare, on busy
+  computers).
 
 ## 0.1.0
 
