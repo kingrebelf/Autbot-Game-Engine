@@ -430,7 +430,7 @@ pub fn mesh(s: &Ribbon) -> Mesh {
 pub fn edits(net: &Network, w: &Way, body: &str) -> Vec<StampDef> {
     // (a railway station shapes its own land, which this lies on top of: only what the tracks need, under the platforms)
     if net.rail.is_some() && w.role == "station" && let [a, .., b] = &w.points[..] {
-        return vec![StampDef { x: a[0], z: a[2], height: a[1] - PAVEMENT, kind: 5.0, body: body.into(), radius: 8.1, falloff: 0.4, road_end: Some([b[0], b[1] - PAVEMENT, b[2]]) }];
+        return vec![StampDef { x: a[0], z: a[2], height: a[1] - PAVEMENT, kind: 5.0, body: body.into(), radius: crate::architect::railways::station::BED, falloff: 0.9, road_end: Some([b[0], b[1] - PAVEMENT, b[2]]) }];
     }
     let ds = w.ds();
     // beds follow the road's height closely, its line less so: they are wider than it is

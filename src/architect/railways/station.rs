@@ -20,6 +20,8 @@ use glam::{Vec2, Vec3};
 pub const TOP: f32 = RAIL_TOP + 0.92;
 /// Their edge, from the middle of the line.
 const EDGE: f32 = TRACK + 1.56;
+/// Half the width of the level ground under the tracks (highways/draw.rs `edits` lays the same).
+pub const BED: f32 = 5.2;
 /// How deep the one at the building is, and the one across.
 const DEEP: [f32; 2] = [5.4, 4.0];
 
@@ -34,10 +36,11 @@ pub fn plan(land: &dyn Ground, rs: &RuleSet, opt: &SiteOptions, h: &Halt, side: 
     // the tracks' bed, and the yard level with the platform behind it
     y.plan.pads.push(super::bed(h));
     let yard = h.y + TOP - 0.16;
-    y.pad([-64.0, 64.0], [EDGE + DEEP[0] - 0.3, 56.0], [yard, yard], 12.0, true);
-    // (the yard does not slope down over the tracks: its edge is under the platform)
-    let back = EDGE + DEEP[0] - 0.4;
-    y.pad([-84.0, 84.0], [-back, back], [h.y - 0.15, h.y - 0.15], 0.25, true);
+    y.pad([-64.0, 64.0], [EDGE + 2.6, 56.0], [yard, yard], 12.0, true);
+    // (the yard does not slope down over the tracks: the step is under the platform, well inside its back wall, as the
+    // ground's mesh cannot follow it sharply)
+    let back = BED;
+    y.pad([-84.0, 84.0], [-back, back], [h.y - 0.15, h.y - 0.15], 0.9, true);
     let (along, town) = (y.f.dir(1.0, 0.0), y.f.dir(0.0, 1.0));
     let modern = tech >= 6.8;
     let lit = y.has("electricity");
