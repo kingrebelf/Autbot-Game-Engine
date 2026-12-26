@@ -2082,7 +2082,7 @@ impl Engine {
                     let old = Mat4::from_translation((b2r * k.wp + center).as_vec3()) * Mat4::from_mat3((b2r * k.axes).as_mat3()) * k.local;
                     out.movers.extend(crate::movers::Mover::new(mesh, model, old));
                 }
-                out.ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
+                out.ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, e.dye(), 0.0], shade: e.shade() } })
             };
             // Waking the other threads takes longer than a few hundred entities do, except when many of them need the
             // ground's height under them (they just streamed in, all together at the end of the list: hence pieces
@@ -2167,7 +2167,7 @@ impl Engine {
                 let (ex, eu, ez) = self.sites[bi].axes_at(wp);
                 let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
-                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } });
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, e.dye(), 0.0], shade: e.shade() } });
             }
         }
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {

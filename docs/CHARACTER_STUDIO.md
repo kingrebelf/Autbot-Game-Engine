@@ -36,6 +36,12 @@ set_population {mesh: "generated"}
 | `set_player_character {model: "character:<name>"}` | Uses a generated person (or a preset, e.g. `character:marcus`) as the player's body. |
 | `set_population {mesh: "generated"}` | Residents wear generated people. They come from a pool of 48 chosen by sex, age band and skin band, all made at once on the first call and cached. |
 
+**Many people from one body.** An entity's `data.dye` gives a copy of a generated person other colours of clothes and hair, and
+another print on the shirt, for no memory at all: a number below 2^20 whose lowest two bits say what may change (1 hair only, 2 clothes
+too, 3 clothes in the colours of the time before bought dyes) and whose other bits pick the colours. `{"dye": 402}` and `{"dye": 806}`
+are two differently dressed copies; 0 or nothing leaves the model's own colours. Leather keeps its colour. Residents get
+theirs by themselves, and uniforms keep their colours.
+
 Generated files are kept in `characters/cache/<hash>.glb`, where the hash is taken from the resolved profile and
 the generator version. Asking again for the same profile costs only a file check. `out` also copies the file to a
 path of your choice. The cache can be deleted at any time, because every file is made again from its profile.

@@ -1017,7 +1017,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let bumps = film * porous * g_film * smoothstep(0.9, 0.98, face_up) * smoothstep(5.0, 14.0, dist) * (1.0 - smoothstep(90.0, 180.0, dist)) * (1.0 - snowy)
         // (by day it is the whole sky that lies on the road, and the dips stood in it like waves on a lake)
         * mix(0.15, 1.0, G.style.y);
-    if (bumps > 0.02) {
+    // (so little of it by day that nobody sees it)
+    if (bumps > mix(0.151, 0.02, smoothstep(0.0, 0.15, G.style.y))) {
         n = wet_bumps(n, rel, dist, max(dot(n, v), 0.04), bumps);
         rough = mix(rough, min(rough, 0.22), bumps);
     }
@@ -1309,9 +1310,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         refl = mix(refl, sc.rgb, sc.a * w_base);
         env_coat = mix(env_coat, sc.rgb, sc.a * w_coat);
         if (G.rt_off.w > 2.5) { return vec3f(w_base, select(0.0, 1.0, g_rtr_src == 1u), select(0.0, 1.0, g_rtr_src == 2u)); }
-    } else if (mirror > 0.0) {
+    } else if (mirror > 0.03) {
+        // (at the faint rim of a puddle nobody sees what it mirrors)
         let sc = scene_reflection(rel, reflect(-v, n), s.n, frag, dist);
-        refl = mix(refl, sc.rgb, sc.a * mirror);
+        refl = mix(refl, sc.rgb, sc.a * (mirror - 0.03) / 0.97);
     }
     if (G.rt_off.w > 2.5) { return vec3f(0.03, 0.03, 0.03 + mirror * 0.5); }
     // (a leaf seen edge-on is veined, cupped and downy, no mirror: rosettes lying in the grass showed the blue sky)
@@ -1661,11 +1663,12 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, rel
     (*s).f0 = mix((*s).f0, 0.02, edge);
     (*s).ao = mix((*s).ao, 1.0, film);
     var n = normalize(mix((*s).n, (*s).up, film));
-    if (G.wet.z > 0.005 && dist < 25.0) {
+    // (where the water is a film and no more, no ring stands on it)
+    if (G.wet.z > 0.005 && dist < 25.0 && w > 0.03) {
         n = normalize(n + rain_rings_fine(wp, rot, (*s).up, G.wet.z) * (w * (1.0 - smoothstep(8.0, 25.0, dist))));
     }
     // (and the larger rings, which still show down the street)
-    if (G.wet.z > 0.005 && dist > 6.0 && dist < 70.0) {
+    if (G.wet.z > 0.005 && dist > 6.0 && dist < 70.0 && w > 0.03) {
         n = normalize(n + rain_rings(wp, rot, (*s).up, G.wet.z) * (0.5 * w * smoothstep(6.0, 16.0, dist) * (1.0 - smoothstep(40.0, 70.0, dist))));
     }
     // (Seen along the road the ripples show their near sides, tilted to the eye by about their own slope, and such a side

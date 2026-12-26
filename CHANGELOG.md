@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Nobody meets their double
+- Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
+  people share one of the 48 bodies. Two people in the same body who walk up to each other change into different ones out of sight.
+- Guards, nurses, cooks and shop staff walk to work in their own clothes and change there, a big office has about one guard at its
+  door instead of ten, and nobody off duty is lent a uniform.
+- `data.dye` gives any copy of a generated person other colours without making a new model.
+
 ### City asphalt that shows its age
 - Each lane of a town street was laid at a time of its own, a block or two at once: one is darker than the next, with a joint
   where the paver stopped. More repairs and sealed cracks, darker oil lines, old asphalt a little less pale.
@@ -2851,6 +2858,13 @@ in `Cargo.toml` is still 0.1.0.
   300,000 people does), all characters fell back to the processor, which cost it about 10 ms a frame.
 - The same person comes out the same every time. The last digit of a few places on the cloth's picture could differ between two
   makings of one profile, because edges were added up in the order a hash map happened to give them.
+
+### Cheaper rain
+- The light of lamps in wet air was worked out for every lamp near a line of sight, also for the many that nobody could
+  see: too far aside, turned away, or drowned by daylight. These are now left out by a quick bound, and rain and snow, which
+  throw no shafts, are looked through in fewer steps.
+- Puddles: slopes, which hold none, and details finer than a pixel are no longer worked out; by day the dips of a wet road
+  far off, too faint to be seen, are skipped.
 
 ### Known problems
 
