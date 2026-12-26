@@ -213,3 +213,42 @@ fn a_units_doorways_are_closed_by_their_leaves() {
         }
     }
 }
+
+#[test]
+fn people_can_walk_up_to_both_platforms() {
+    use crate::architect::sitekit::SiteItem;
+    let item = |kind: &str, size: [f32; 3]| SiteItem { kind: kind.into(), size, colors: vec![[0.8; 3]], text: String::new(), year: 2010, tech: 8.0, region: "western_europe".into(), seed: 0 };
+    // the highest top under a point that a walker with feet at `y` gets onto (a step of 0.45 m)
+    let climb = |boxes: &[(Vec3, Vec3)], x: f32, z: f32, y: f32| {
+        let top = boxes.iter().filter(|(c, h)| (c.x - x).abs() <= h.x && (c.z - z).abs() <= h.z).map(|(c, h)| c.y + h.y).filter(|t| *t < y + 1.9 && *t > y - 1.0).fold(f32::MIN, f32::max);
+        assert!(top < y + 0.30, "a wall at {x} {z}: {top} from {y}");
+        top.max(0.0)
+    };
+    // up the ramp at either end of a platform
+    let (w, top) = (super::PLATFORM * 2.0, station::TOP);
+    let ramp = station::solids(&item("platform", [w, top, 4.0])).unwrap();
+    for q in [-1.0f32, 1.0] {
+        let mut y = 0.0;
+        for i in 0..=120 {
+            y = climb(&ramp, q * (w * 0.5 + 0.5 - i as f32 * 0.1), 0.0, y);
+        }
+        assert!((y - top).abs() < 0.01, "ends at {y}, not {top}");
+    }
+    // up the stairs of the bridge, across, and down again
+    let s = [16.0, 6.9, 13.0];
+    let bridge = station::solids(&item("footbridge", s)).unwrap();
+    let deck = s[1] - 1.25;
+    let x = s[0] * 0.5 - 1.0;
+    let mut y = 0.0;
+    for i in 0..=230 {
+        y = climb(&bridge, x, s[2] * 0.5 - i as f32 * 0.05, y);
+    }
+    assert!((y - deck).abs() < 0.01, "ends at {y}, not {deck}");
+    for i in 0..=140 {
+        y = climb(&bridge, x - i as f32 * 0.1, -s[2] * 0.5 + 1.0, y);
+    }
+    for i in 0..=230 {
+        y = climb(&bridge, -x, -s[2] * 0.5 + 1.0 + i as f32 * 0.05, y);
+    }
+    assert!(y < 0.2, "ends at {y}");
+}

@@ -1092,6 +1092,13 @@ pub fn fence(s: &FenceSpec) -> Mesh {
                 let m = Mat::new(M_CONCRETE, [0.47 + r.range(-0.03, 0.03); 3]);
                 k.beam(a - Vec3::Y * 0.2, b - Vec3::Y * 0.2, Vec3::Y, 0.18, 0.6, &m);
             }
+            // holds up the higher of two lots: cast concrete with a coping a hand above the ground behind it (at the
+            // height of the posts), its foot far down in the ground of the lower one
+            "retaining" => {
+                let m = Mat::new(M_CONCRETE, [0.56, 0.55, 0.52]);
+                k.beam(a - Vec3::Y * 2.75, b - Vec3::Y * 2.75, Vec3::Y, 0.36, 5.5, &m);
+                k.beam(a, b, Vec3::Y, 0.46, 0.09, &Mat::new(M_CONCRETE, [0.64, 0.63, 0.6]));
+            }
             // garden walls and board fences: a flat-sided run with a cap
             "brick_wall" | "block_wall" | "mud_wall" | "board" => {
                 let (m, h, t, cap) = match s.kind.as_str() {

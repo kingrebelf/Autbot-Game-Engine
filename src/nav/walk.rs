@@ -248,6 +248,10 @@ fn liking(a: u64, b: u64) -> u64 {
     x ^ x >> 31
 }
 
+/// What a metre of a side street's pavement costs beside one of a main street, where the shops, the stops and the other
+/// people are: most take the avenue unless the way round is a third longer.
+const SIDE_STREET: f32 = 1.35;
+
 /// How far people stay from a wall while walking.
 const WALL: f32 = 0.35;
 
@@ -339,6 +343,7 @@ impl WalkNet {
             let hw = r.profile.half_width(lh);
             let walk = r.profile.vehicles && r.profile.sidewalk_w > 0.2;
             let fast = r.profile.vehicles && r.profile.speed > 15.0;
+            let busy = r.profile.rank >= 3;
             // people share narrow and old streets with what drives there; everything else is carriageway
             if r.profile.vehicles && (walk || fast) {
                 let (kl, kr) = r.profile.kerbs(lh);
@@ -386,7 +391,13 @@ impl WalkNet {
                         self.out_of_walls(&mut part);
                         part[0] = v(self.nodes[from as usize]);
                         let to = self.node(*part.last().unwrap());
+                        let many = self.edges.len();
                         self.edge(from, to, part, kind, None);
+                        if kind == Kind::Sidewalk && !busy {
+                            for e in &mut self.edges[many..] {
+                                e.cost *= SIDE_STREET;
+                            }
+                        }
                         if let Some(k) = k {
                             mids.entry(k).or_default().push((side as u32, to));
                         }
