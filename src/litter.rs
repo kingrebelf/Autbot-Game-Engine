@@ -62,8 +62,8 @@ fn grid(mesh: &mut Mesh, pts: &[Vec3], cols: usize, col: &dyn Fn(usize) -> Vec3,
 
 /// One fallen leaf as real geometry (no alpha): a midrib with two edges, cupped
 /// and twisted, 5 to 11 cm long. `frame` maps leaf space (x along the midrib,
-/// y up, z across) to the patch.
-fn leaf(mesh: &mut Mesh, rng: &Rng, at: Vec3, frame: Mat3, len: f32, lod: u32) {
+/// y up, z across) to the patch, `rows` the steps along the midrib.
+fn leaf(mesh: &mut Mesh, rng: &Rng, at: Vec3, frame: Mat3, len: f32, lod: u32, rows: usize) {
     // a photographed leaf of the woods' trees (its cell is square: one leaf length across), brown by age (veg.wgsl)
     let r = rng.next();
     let layer = if r < 0.40 { LEAF_OAK1 } else if r < 0.72 { LEAF_BEECH1 } else if r < 0.90 { LEAF_MAPLE1 } else { LEAF_BIRCH1 };
@@ -77,7 +77,7 @@ fn leaf(mesh: &mut Mesh, rng: &Rng, at: Vec3, frame: Mat3, len: f32, lod: u32) {
     let roll_edge = if rng.next() < 0.25 { rng.range(0.25, 0.6) } else { 0.0 };
     let twist = rng.range(-0.25, 0.25);
     let sag = rng.range(-0.06, 0.10);
-    let (rows, cols) = if lod == 0 { (4usize, 3usize) } else { (1, 2) };
+    let cols = if lod == 0 { 3usize } else { 2 };
     let (mut pts, mut uvs) = (vec![], vec![]);
     for row in 0..=rows {
         let t = row as f32 / rows as f32;
@@ -122,7 +122,7 @@ fn stick(mesh: &mut Mesh, rng: &Rng, a: Vec3, dir: Vec3, len: f32, r: f32, lod: 
     }
 }
 
-/// Leaf litter patch: a dozen fallen leaves (most flat, a few propped up) and two twigs.
+/// Leaf litter patch: a small heap of fallen leaves (most flat, a few propped up) and two twigs.
 fn leaves(sp: &Species, lod: u32) -> Mesh {
     let mut mesh = Mesh::default();
     let rng = Rng::new(seed_of(sp));
@@ -141,7 +141,9 @@ fn leaves(sp: &Species, lod: u32) -> Mesh {
         let frame = Mat3::from_rotation_y(yaw) * Mat3::from_rotation_z(pitch) * Mat3::from_rotation_x(roll);
         // on one another in the middle of the heap; at its rim flat on the mould
         let lift = 0.003 + 0.42 * len * pitch.abs().sin() + 0.007 * (k % 5) as f32 * (1.0 - rad / 0.44);
-        leaf(&mut mesh, &rng, Vec3::new(a.cos() * rad, lift, a.sin() * rad), frame, len, lod);
+        // (only the leaves on top show their whole curl; those under them make do with half the triangles)
+        let rows = if lod > 0 { 1 } else if k % 5 == 4 { 4 } else { 2 };
+        leaf(&mut mesh, &rng, Vec3::new(a.cos() * rad, lift, a.sin() * rad), frame, len, lod, rows);
     }
     for _ in 0..if lod == 0 { 3 } else { 1 } {
         let a = rng.range(0.0, std::f32::consts::TAU);
@@ -287,7 +289,7 @@ fn drift(sp: &Species, lod: u32) -> Mesh {
         let x = a.cos() * rx * f * w;
         let z = a.sin() * rz * f * w + crest(x) * (1.0 - f.min(1.0) * 0.5);
         let frame = Mat3::from_rotation_y(rng.range(0.0, 6.28)) * Mat3::from_rotation_z(rng.range(-0.25, 0.35)) * Mat3::from_rotation_x(rng.range(-0.25, 0.25));
-        leaf(&mut mesh, &rng, Vec3::new(x, body(x, z, f.min(1.0)) + rng.range(0.012, 0.03), z), frame, rng.range(0.06, 0.10) * if lod == 0 { 1.0 } else { 1.5 }, lod);
+        leaf(&mut mesh, &rng, Vec3::new(x, body(x, z, f.min(1.0)) + rng.range(0.012, 0.03), z), frame, rng.range(0.06, 0.10) * if lod == 0 { 1.0 } else { 1.5 }, lod, if lod == 0 { 4 } else { 1 });
     }
     mesh
 }
@@ -333,7 +335,7 @@ fn moss(sp: &Species, lod: u32) -> Mesh {
         let a = rng.range(0.0, std::f32::consts::TAU);
         let d = sp.height * rng.range(0.7, 1.5);
         let frame = Mat3::from_rotation_y(rng.range(0.0, 6.28)) * Mat3::from_rotation_z(rng.range(-0.3, 0.5)) * Mat3::from_rotation_x(rng.range(-0.3, 0.3));
-        leaf(&mut mesh, &rng, Vec3::new(a.cos() * d, sp.height * rng.range(0.06, 0.16), a.sin() * d), frame, rng.range(0.05, 0.09), lod);
+        leaf(&mut mesh, &rng, Vec3::new(a.cos() * d, sp.height * rng.range(0.06, 0.16), a.sin() * d), frame, rng.range(0.05, 0.09), lod, if lod == 0 { 4 } else { 1 });
     }
     mesh
 }
