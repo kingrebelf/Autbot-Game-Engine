@@ -2861,6 +2861,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Hair has depth again: the locks beneath are darker than the ones on top.
 - Hairlines of short hair fade out in fine hairs. No loose marks on the forehead where long hair is drawn back.
 - People stand in more ways: a thumb in the belt, one hand holding the other arm, one arm half bent.
+- Faces at rest are friendlier and more unlike each other, and hands reach down into coat pockets.
+- Nobody wears one and the same pale grey from neck to foot under a camouflage jacket.
 - A garment that a profile gives a colour but no pattern is plain ("a black jacket").
 - Jacket collars lie over the jacket's own folds; quilting and marled yarn look right at arm's length.
 
