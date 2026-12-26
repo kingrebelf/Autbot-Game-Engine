@@ -70,6 +70,9 @@ var<private> g_gully_at: vec4f = vec4f(0.0);
 // (what terrain_height3 added for the gullies at the vertex and its two neighbours, and how much steeper they made
 // the ground there: the ground's material does not see that, see VOut::slow)
 var<private> g_gully_d3: vec3f = vec3f(0.0);
+// (and for the rock benches of mapped mountains, thick beds and thin ones, see bench in planet.wgsl)
+var<private> g_bench_a: vec3f = vec3f(0.0);
+var<private> g_bench_b: vec3f = vec3f(0.0);
 var<private> g_gully_ds: f32 = 0.0;
 fn gully_slot(ni: u32, shadow: bool) -> u32 {
     let i = ni + select(0u, 8192u, shadow);
@@ -782,6 +785,8 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     // see gully_at); the neighbours take them along their slope
     let gbed = g_gbed;
     g_gbed = 0.0;
+    g_bench_a = vec3f(0.0);
+    g_bench_b = vec3f(0.0);
     if (gks > 0.0 && gully_on(b)) {
         let gu = g_gully_at;
         let o1 = vec3f(p1.i - p0.i) + (p1.f - p0.f);
@@ -819,8 +824,12 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
                 let v = range_shape(pi, normalize(vec3f(pi.i) + pi.f), body_seed(b), select(select(m.y, m.z, last), m.x, first),
                     select(select(above.y, above.z, last), above.x, first), select(select(geo1.g, geo2.g, last), geo0.g, first));
                 r = select(r, vec3f(v), vec3<bool>(first, i == 1u, last));
+                g_bench_a = select(g_bench_a, vec3f(g_bench.x), vec3<bool>(first, i == 1u, last));
+                g_bench_b = select(g_bench_b, vec3f(g_bench.y), vec3<bool>(first, i == 1u, last));
             }
             d += share * r;
+            g_bench_a *= share * ck;
+            g_bench_b *= share * ck;
         }
         d *= ck;
         h += d;
@@ -911,7 +920,13 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             h = vec3f(shape_extra(b, p0, q, cut.x, h.x), e1, e2);
         }
     }
-    return vec3f(stamp_height(b, p0, h.x), stamp_height(b, p1, h.y), stamp_height(b, p2, h.z));
+    let hs = vec3f(stamp_height(b, p0, h.x), stamp_height(b, p1, h.y), stamp_height(b, p2, h.z));
+    // (graded ground has no benches left)
+    if (any(abs(hs - h) > vec3f(0.01))) {
+        g_bench_a = vec3f(0.0);
+        g_bench_b = vec3f(0.0);
+    }
+    return hs;
 }
 
 // ------------------------------------------------------------------ the ground cache
@@ -1133,11 +1148,22 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
         }
         let hx1 = h3.y;
         let hz1 = h3.z;
-        n = normalize(gp.dir * eps + t1 * (h - hx1) + t2 * (h - hz1));
+        // (the heights the light sees)
+        var hn = h3;
+        // Rock benches narrower than the grid's cells: one vertex lands on a bench and the next beside it, and a low sun
+        // lit a row of equal teeth along each. There the face is lit as if they were not there; the ground shader paints
+        // its ledges on. A bench runs four tenths of its bed's thickness, over the tangent of the slope.
+        if (any(g_bench_a != vec3f(0.0)) || any(g_bench_b != vec3f(0.0))) {
+            let hb = h3 - g_bench_a - g_bench_b;
+            let runs = vec2f(18.0, 6.0) * eps / max(length(hb.xx - hb.yz), 0.05 * eps);
+            let gone = 1.0 - smoothstep(vec2f(1.5 * eps), vec2f(4.0 * eps), runs);
+            hn = h3 - g_bench_a * gone.x - g_bench_b * gone.y;
+        }
+        n = normalize(gp.dir * eps + t1 * (hn.x - hn.y) + t2 * (hn.x - hn.z));
         // (the normal without the gullies, for the ground's material: a gully wall steep enough for soil, scree or
         // rock made the ground shader lay all of them close up, which cost 1.8 ms on the walk; the light keeps them)
         let gd3 = g_gully_d3;
-        let n0 = normalize(gp.dir * eps + t1 * ((h - gd3.x) - (hx1 - gd3.y)) + t2 * ((h - gd3.x) - (hz1 - gd3.z)));
+        let n0 = normalize(gp.dir * eps + t1 * ((hn.x - gd3.x) - (hn.y - gd3.y)) + t2 * ((hn.x - gd3.x) - (hn.z - gd3.z)));
         g_gully_ds = dot(n0, gp.dir) - dot(n, gp.dir);
         if (is_edge) {
             // The overlap strip is 4% of a cell wide: follow the slope just measured for the
