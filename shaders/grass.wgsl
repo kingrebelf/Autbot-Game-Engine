@@ -232,17 +232,21 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         grows = 1.0;
         mown = true;
     }
-    // (the four heights for the slope, 0.6 m away, use this spot's shape multipliers: finding them is the dear part)
-    let hq = terrain_height_hq(0u, wp, sp.dir);
-    let h = hq.h;
+    // The height here, then four for the slope, 0.6 m away, with this spot's shape multipliers: finding them is the dear
+    // part. In a loop, not written out: the driver puts the whole of the terrain in at every call, and with five of them
+    // this small shader was the one that took longest to compile.
     let t1 = tangent_x(sp.dir);
     let t2 = cross(sp.dir, t1);
-    // (in a loop, not written out: the driver puts the whole of the terrain in at every call, and four more of them made
-    // this small shader the one that takes longest to compile)
-    var side = array<vec3f, 4>(-t1, t1, -t2, t2);
-    var hs = vec4f(0.0);
-    for (var i = 0; i < 4; i++) { hs[i] = terrain_height_q(0u, wpos_add(wp, side[i] * 0.6), sp.dir, hq.q); }
-    let nb = normalize(sp.dir * 1.2 + t1 * (hs.x - hs.y) + t2 * (hs.z - hs.w));
+    var side = array<vec3f, 5>(vec3f(0.0), -t1, t1, -t2, t2);
+    var hs = array<f32, 5>();
+    var sq: ShapeQ;
+    for (var i = 0; i < 5; i++) {
+        var at = wp;
+        if (i > 0) { at = wpos_add(wp, side[i] * 0.6); }
+        hs[i] = terrain_height_share(0u, at, sp.dir, i == 0, &sq);
+    }
+    let h = hs[0];
+    let nb = normalize(sp.dir * 1.2 + t1 * (hs[1] - hs[2]) + t2 * (hs[3] - hs[4]));
     let slope = 1.0 - dot(nb, sp.dir);
     // the biome of this spot: how much grass there is, its colour and its height
     // (biome_here, with the climate kept for the season)
@@ -258,7 +262,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
             if (mown) { grows = k.y; }
         }
     } else {
-        bs = biome_here(0u, wp, sp.dir, h, slope);
+        bs = biome_none();
     }
     let dens_forest = select(forest_density_f(0u, wp, sp.dir, h, slope, bs.d.x), 0.0, mown);
     // under trees grass and herbs keep to the light gaps, in clumps, instead of a thin even sprinkle

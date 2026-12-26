@@ -2365,24 +2365,20 @@ fn node_slot(node: Node) -> u32 { return (node.info >> 17u) & 0x1fffu; }
 // terrain_height with the multipliers handed in (those of a place a step away will do: they change over
 // hundreds of metres).
 fn terrain_height_q(b: u32, p: WPos, up: vec3f, q: ShapeQ) -> f32 {
-    let s = terrain_layers(b, p, up);
-    var h = s.h;
-    if (shape_on(b)) { shape_wl(b, q); h = shape_extra(b, p, q, s.hr - s.h, shape_apply(b, s, q)); }
-    return stamp_height(b, p, h);
+    var own = q;
+    return terrain_height_share(b, p, up, false, &own);
 }
 
-// terrain_height, and the multipliers it found on the way.
-struct HeightQ { h: f32, q: ShapeQ };
-fn terrain_height_hq(b: u32, p: WPos, up: vec3f) -> HeightQ {
+// terrain_height that finds the shape multipliers of its place (`find`), or takes those found close by.
+fn terrain_height_share(b: u32, p: WPos, up: vec3f, find: bool, q: ptr<function, ShapeQ>) -> f32 {
     let s = terrain_layers(b, p, up);
-    var o = HeightQ(s.h, ShapeQ(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.5, 0.0));
+    var h = s.h;
     if (shape_on(b)) {
-        o.q = shape_q(b, shape_cf(b, p, up, shape_land(s)));
-        shape_wl(b, o.q);
-        o.h = shape_extra(b, p, o.q, s.hr - s.h, shape_apply(b, s, o.q));
+        if (find) { *q = shape_q(b, shape_cf(b, p, up, shape_land(s))); }
+        shape_wl(b, *q);
+        h = shape_extra(b, p, *q, s.hr - s.h, shape_apply(b, s, *q));
     }
-    o.h = stamp_height(b, p, o.h);
-    return o;
+    return stamp_height(b, p, h);
 }
 
 // 1 where trees and bushes may grow, 0 inside flatten/clear edits and glades.
@@ -2911,8 +2907,9 @@ fn lawn_ground(s: BiomeSample, k: vec2f) -> BiomeSample {
 }
 
 // The biome at a point, or a neutral sample (a.w < 0 marks "no biomes on this body").
+fn biome_none() -> BiomeSample { return BiomeSample(vec4f(1.0, 1.0, 1.0, -1.0), vec4f(0.0), vec4f(1.0), vec4f(-1.0, -1.0, 0.0, 0.0), vec4f(0.0), vec4f(0.0)); }
 fn biome_here(b: u32, p: WPos, up: vec3f, h: f32, slope: f32) -> BiomeSample {
-    if (!biome_mode(b)) { return BiomeSample(vec4f(1.0, 1.0, 1.0, -1.0), vec4f(0.0), vec4f(1.0), vec4f(-1.0, -1.0, 0.0, 0.0), vec4f(0.0), vec4f(0.0)); }
+    if (!biome_mode(b)) { return biome_none(); }
     return biome_sample(b, climate_at(b, p, up, h), max(h - zero_level(b), 0.0), slope);
 }
 

@@ -883,6 +883,7 @@ fn fire_log(uv: vec2f, base: vec3f, px: vec2f) -> Mt {
 
 fn room_material(m: ptr<function, Mt>, mid: u32, kind: u32, layer: u32, uv: vec2f, base: vec3f, px: vec2f) -> bool {
     let r = f32(layer) / 255.0;
+    // (each of these stands here once: the driver writes a function out at every call)
     switch mid {
         case 32u: {
             if (kind == 1u) { *m = wallpaper(uv, base, px, layer); } else { *m = wall_paint(uv, base, px, layer, kind); }
@@ -890,8 +891,7 @@ fn room_material(m: ptr<function, Mt>, mid: u32, kind: u32, layer: u32, uv: vec2
         case 33u: {
             switch kind {
                 case 1u: { *m = wall_tile(uv, base, px, layer); }
-                case 2u: { *m = painted_block(uv, base, px, false); }
-                case 3u: { *m = painted_block(uv, base, px, true); }
+                case 2u, 3u: { *m = painted_block(uv, base, px, kind == 3u); }
                 case 4u: { *m = fire_brick(uv, base, px); }
                 default: { return false; }
             }
@@ -916,17 +916,13 @@ fn room_material(m: ptr<function, Mt>, mid: u32, kind: u32, layer: u32, uv: vec2
                 case 2u: { *m = knit(uv, base, px); }
                 case 3u: { *m = velvet(uv, base, px); }
                 case 4u: { *m = leather(uv, base, px, r); }
-                case 5u: { *m = carpet(uv, base, px, layer, false); }
-                case 6u: { *m = carpet(uv, base, px, layer, true); }
-                case 7u: { *m = floor_sheet(uv, base, px, false); }
-                case 8u: { *m = floor_sheet(uv, base, px, true); }
+                case 5u, 6u: { *m = carpet(uv, base, px, layer, kind == 6u); }
+                case 7u, 8u: { *m = floor_sheet(uv, base, px, kind == 8u); }
                 case 9u: { *m = terrazzo(uv, base, px, layer); }
-                case 10u: { *m = floor_tile(uv, base, px, layer, false, false); }
-                case 11u: { *m = floor_tile(uv, base, px, layer, true, false); }
+                case 10u, 11u, 15u: { *m = floor_tile(uv, base, px, layer, kind == 11u, kind == 15u); }
                 case 12u: { *m = ceiling_tile(uv, base, px, layer); }
                 case 13u: { *m = laminate(uv, base, px, r); }
                 case 14u: { *m = paper(uv, base, px); }
-                case 15u: { *m = floor_tile(uv, base, px, layer, false, true); }
                 default: { *m = room_plain(uv, base, px, r); }
             }
         }
