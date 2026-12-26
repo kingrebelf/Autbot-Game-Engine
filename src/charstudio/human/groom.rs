@@ -1001,7 +1001,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
     // a vertex of the cap, `u` across the tile
     let put = |sink: &mut Sink, x: Vec3, n: Vec3, q: Vec3, w: ([u16; 3], [f32; 3]), u: f32| {
         // (hair is fine and sparse for the first centimetre behind the hairline, and cropped hair shows skin everywhere)
-        let most = if h.style == "buzz" { 0.92 } else { 1.0 };
+        let most = if h.style == "buzz" { 0.96 } else { 1.0 };
         // (the hair that falls to both sides of a parting starts right at the hairline: no pale notch there)
         let front = if parted { front - 0.8 * sstep(0.16, 0.03, (q.x - h.me.part).abs()) } else { front };
         let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { front - (front - 1.2).max(0.0) * (h.me.back * 2.0).clamp(0.0, 1.0) } else { 1.4 }) * most;
@@ -1011,7 +1011,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
             let g = scalp(q, h.me.back, h.me.line);
             // (a hairline that has not gone back is dense within a centimetre: thinning over three is a smear of soot)
             let soon = sstep(0.0, 0.34 + 0.30 * (h.me.back * 2.0).clamp(0.0, 1.0), g);
-            cover = cover.max((1.0 - (1.0 - g).powf(1.9)).max(soon * 0.86) * sstep(0.0, 0.26, g) * 0.92 * most * sstep(0.2, 0.5, q.z));
+            cover = cover.max((1.0 - (1.0 - g).powf(1.9)).max(soon * 0.94) * sstep(0.0, 0.26, g) * 0.96 * most * sstep(0.2, 0.5, q.z));
         }
         if parted {
             // the scalp shows a little along the parting
@@ -1045,7 +1045,9 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
         let whole = t.iter().all(|&i| grows(i) > 0.97) && !(parted && t.iter().any(|&i| (p.base[i].x - h.me.part).abs() < 0.2 && p.base[i].z > 0.0));
         // (the skin of a hero is divided and curved: a flat triangle over it would let it through)
         if whole && !hero || coarse {
-            let v = t.map(|i| *deep.entry(i).or_insert_with(|| put(sink, b.v[i], h.ward.nrm[i], p.base[i], ([i as u16; 3], [1.0, 0.0, 0.0]), 0.5 + 0.4 * (i as f32 * 2.4).sin())));
+            // (as slowly across the tile as the finer mesh beside it: drawn from anywhere in the tile to anywhere, the
+            // hairs were too fine for a pixel and the crown was one black sheet, with the edge of these triangles)
+            let v = t.map(|i| *deep.entry(i).or_insert_with(|| put(sink, b.v[i], h.ward.nrm[i], p.base[i], ([i as u16; 3], [1.0, 0.0, 0.0]), 0.5 + 0.44 * ((p.base[i].x + p.base[i].z * 0.6) * 1.8).sin())));
             sink.p.tris.push(v);
             continue;
         }
@@ -1185,8 +1187,8 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     // --- how many, how wide, in what layers
     let lay = |n: usize, lo: f32, hi: f32, wide: f32, kind: u8, occl: [f32; 2], roll: f32| Layer { n, lo, hi, wide, kind, occl, roll };
     let layers: Vec<Layer> = match h.style {
-        "long" => vec![lay(170, 0.0, 0.25, 16.0, 0, [0.46, 0.66], 0.08), lay(262, 0.3, 0.75, 12.4, 0, [0.60, 0.88], 0.12), lay(220, 0.75, 1.0, 9.0, 1, [0.68, 0.96], 0.18), lay(85, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.9)],
-        "bob" => vec![lay(190, 0.0, 0.25, 16.0, 0, [0.42, 0.62], 0.08), lay(335, 0.3, 0.75, 12.0, 0, [0.56, 0.87], 0.12), lay(280, 0.75, 1.0, 8.0, 1, [0.66, 0.96], 0.18), lay(90, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.9)],
+        "long" => vec![lay(170, 0.0, 0.25, 16.0, 0, [0.46, 0.66], 0.08), lay(262, 0.3, 0.75, 12.4, 0, [0.60, 0.88], 0.12), lay(220, 0.75, 1.0, 9.0, 1, [0.68, 0.96], 0.18), lay(85, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.35)],
+        "bob" => vec![lay(190, 0.0, 0.25, 16.0, 0, [0.42, 0.62], 0.08), lay(335, 0.3, 0.75, 12.0, 0, [0.56, 0.87], 0.12), lay(280, 0.75, 1.0, 8.0, 1, [0.66, 0.96], 0.18), lay(90, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.22)],
         "curly" => vec![lay(172, 0.0, 0.3, 12.6, 3, [0.25, 0.5], 0.4), lay(292, 0.3, 1.0, 10.2, 3, [0.4, 0.95], 0.8), lay(110, 0.8, 1.25, 9.0, 4, [0.6, 1.0], 1.2)],
         "ponytail" | "bun" => vec![lay(330, 0.0, 0.5, 11.0, 0, [0.6, 0.6], 0.1), lay(330, 0.5, 1.0, 8.0, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
         "fade" => vec![lay(390, 0.0, 0.5, 8.0, 0, [0.6, 0.8], 0.3), lay(390, 0.5, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
