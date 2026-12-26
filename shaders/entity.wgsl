@@ -4587,7 +4587,9 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
     if (fw < WORN_FAR) {
         let k = (1.0 - smoothstep(vec3f(0.2), vec3f(0.5), fw * vec3f(5.0, 17.0, 52.0))) * (1.0 - smoothstep(WORN_FAR * 0.5, WORN_FAR, fw));
         let a = vn(q * 5.0, 951u) * k.x;
-        let fine = vn(q * vec2f(0.8, 1.2) * 52.0, 955u) * k.z;
+        // (denim is streaked down the leg, by warp threads thicker and thinner: what tells it from blue cotton)
+        let jean = kind == STUFF_DENIM;
+        let fine = vn(q * select(vec2f(0.8, 1.2) * 52.0, vec2f(520.0, 21.0), jean), 955u) * select(k.z, 1.0 - smoothstep(0.0006, 0.0018, fw), jean);
         var give = 1.0; // how much the stuff crumples
         switch kind {
             case 10u: { give = 1.7; }
@@ -4604,9 +4606,15 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
             c[j] = vn(o * vec2f(0.6, 1.3) * 17.0, 953u) * k.y;
         }
         worn = (c.yz - c.x) * (0.0013 / e) * give;
-        let fade = select(0.05, 0.10, kind == STUFF_DENIM);
+        let fade = select(0.05, 0.20, jean);
         // (rubbed pale where it stands up, darker in between)
-        (*s).albedo *= 1.0 + a * 0.09 + c.x * fade * give + fine * 0.05;
+        (*s).albedo *= 1.0 + a * 0.09 + c.x * fade * give + fine * select(0.05, 0.13, jean);
+        if (jean) {
+            // (indigo lies on the threads' outside: where it is rubbed off the cloth is not a lighter blue but greyer)
+            let l = dot((*s).albedo, vec3f(0.2, 0.7, 0.1));
+            let bare = clamp(l / max(dot(tint, vec3f(0.2, 0.7, 0.1)), 0.004) - 0.75, 0.0, 1.0);
+            (*s).albedo = mix((*s).albedo, vec3f(l) * vec3f(0.98, 1.0, 1.06), 0.12 + 0.40 * bare);
+        }
         (*s).rough = clamp((*s).rough + a * 0.05 + select(0.0, c.x * 0.08, kind == STUFF_LEATHER), 0.08, 1.0);
         (*s).ao *= 1.0 - 0.14 * give * clamp(0.1 - c.x, 0.0, 1.0);
     }
@@ -5293,7 +5301,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // (between the lids the photographs hold the eye itself, a grey smear: the lids' wet edge and the red corner
     // get the flesh's own colour instead)
     // (the lower one looks up at the sun: as light as the skin it was a white line under every eye)
-    a = mix(a, vec3f(1.16, 0.80, 0.72) * mix(0.21, 0.08, pow(mel, 0.7)), y.z * 0.85 * near);
+    let rim = smoothstep(0.80, 1.0, y.z) * near;
+    a = mix(a, vec3f(1.16, 0.80, 0.72) * mix(0.27, 0.10, pow(mel, 0.7)), y.z * 0.62 * near);
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * mix(vec3f(1.22, 0.94, 0.84), vec3f(1.28, 0.93, 0.74), mel), fold);
 
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
@@ -5302,7 +5311,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let film = clamp(0.5 + 1.1 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.0, 1.0);
     var rough = (*s).rough + 0.08 - 0.13 * oil * film + 0.16 * (mid.w - 0.5) + 0.05 * who.y;
     rough = mix(rough, 0.36 + 0.14 * (mid.w - 0.5), lips * 0.8);
-    rough = mix(rough, 0.38, y.z * smoothstep(0.75, 1.0, y.z));
+    rough = mix(rough, 0.42, rim);
     var cavity = 1.0;
     let bent = (*s).n;
     if (dist < PORES_FAR) {
@@ -5337,7 +5346,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         (*s).n = normalize(bent + tilt * 0.45);
         // pores and furrows are dark holes: no shine from their floors, a little more of the skin's own colour
         let hole = clamp(p1.z * w1 * 0.9 + l1.z * wl * 0.7, 0.0, 1.0) * fade;
-        cavity = 1.0 - 0.75 * hole;
+        cavity *= 1.0 - 0.75 * hole;
         a *= exp(-hole * vec3f(0.30, 0.52, 0.60));
         rough += (0.05 * (p2.w - 0.5) + 0.07 * limb) * fade;
     }
@@ -5345,7 +5354,11 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // coarse to know: a bright line ran along the lower lip into the corners of the mouth
     let shut = (1.0 - smoothstep(0.24, 0.55, (*s).ao)) * near * (1.0 - y.z);
     a *= mix(vec3f(1.0), vec3f(0.34, 0.17, 0.15), shut);
-    cavity *= 1.0 - 0.85 * shut;
+    // (the edges a millimetre wide that look up from the lower lid, under brow and lashes, and from the lower lip, under
+    // the upper one)
+    let ledge = smoothstep(0.30, 0.70, ng.y) * near * max(smoothstep(0.5, 0.9, y.z), lips * (1.0 - smoothstep(0.55, 0.85, (*s).ao)));
+    a *= mix(vec3f(1.0), vec3f(0.38, 0.27, 0.25), ledge);
+    cavity *= (1.0 - 0.85 * shut) * (1.0 - 0.7 * ledge);
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
     (*s).rough = clamp(rough, 0.12, 0.85);
     (*s).f0 = 0.028 * cavity * mix(0.72 + 0.5 * film, 1.25, lips);
@@ -5417,7 +5430,7 @@ fn eye_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: 
     // (sss carries the eye's age this far; lit() reads nothing of it)
     (*s).rough = mix(0.045, 0.13, rim);
     // (the lids' and the lashes' shade: a soft dark band under the upper lid, and towards the corners)
-    (*s).albedo *= mix(vec3f(0.42, 0.36, 0.34), vec3f(1.0), smoothstep(0.06, 0.55, (*s).ao));
+    (*s).albedo *= mix(vec3f(0.42, 0.36, 0.34), vec3f(1.0), smoothstep(0.10, 0.82, (*s).ao));
 }
 
 // Anchor the marks in the skin atlas so they follow both skinning and facial expressions.

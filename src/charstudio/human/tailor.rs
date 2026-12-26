@@ -456,6 +456,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
         let now = drape::blend(w, &ward.form().bones);
         v.p = now.m.inverse() * (m.m * v.p + m.t - now.t);
     }
+    if trunk && pat.sleeve > 0.0 {
+        even_seam(&mut c);
+    }
     straighten(&mut c);
     if pat.leg.is_some_and(|l| l < -7.35) && pat.leg_r[2] > 0.0 {
         // (long trousers are cut lower behind: the hem breaks on the shoe in front and hangs over its heel)
@@ -718,6 +721,25 @@ fn spread(pos: &[Vec3], tris: &[[u32; 3]]) -> (Vec<Vec<(u32, f32)>>, Vec<bool>) 
     let mut free = vec![true; pos.len()];
     uses.iter().filter(|(_, n)| **n == 1).for_each(|(e, _)| (free[e.0 as usize], free[e.1 as usize]) = (false, false));
     (near, free)
+}
+
+/// The seam a sleeve is set in along runs in an even line. Its places lie closer together than the cloth's either side
+/// (thinned out for a crowd, all the more so), and each was pulled to the side its few neighbours lie on: a saw, plain
+/// to see where the sleeve has another colour.
+fn even_seam(c: &mut Cloth) {
+    let on: Vec<bool> = c.v.iter().map(|v| cut::arm(v.b).abs() < 2e-3).collect();
+    let line: Vec<Vec<u32>> = c.near().iter().enumerate().map(|(i, n)| if on[i] { n.iter().copied().filter(|&j| on[j as usize]).collect() } else { vec![] }).collect();
+    for round in 0..28 {
+        // (one step in, one nearly as far out: the armhole does not shrink)
+        let k = if round % 2 == 0 { 0.55 } else { -0.50 };
+        let old: Vec<Vec3> = c.v.iter().map(|v| v.p).collect();
+        for (i, n) in line.iter().enumerate() {
+            if n.len() > 1 {
+                let m = n.iter().map(|&j| old[j as usize]).sum::<Vec3>() / n.len() as f32;
+                c.v[i].p = old[i] + (m - old[i]) * k;
+            }
+        }
+    }
 }
 
 /// The pattern lies on the cloth without kinks. A place on it is known by the place on the base body, whose coarse net

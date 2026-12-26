@@ -2964,6 +2964,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   under the eyes and in the corners of the mouth are gone.
 - People have finger nails, and their thumbs rest beside their fingers.
 - Skin no longer shows through a T-shirt beside its neckline.
+- People no longer share one smile: most mouths rest level, lips, noses, jaws and head shapes differ more, folds beside
+  the mouth come from about thirty on, hairlines lie lower, and eyes narrow in bright sun.
+- The edge of the lower eyelid no longer shines in the sun as a white line.
+- Sleeves of another colour are set in along an even line. Denim is streaked, and greyer where it is worn.
 
 ## 0.1.0
 

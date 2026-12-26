@@ -281,7 +281,8 @@ fn people_stand_and_walk_upright() {
             let out = a.x * if s == 0 { 1.0 } else { -1.0 };
             assert!(a.y < -0.9 && out.abs() < 0.3 && a.z.abs() < 0.35, "{who}: arm {s} hangs {a}");
         }
-        assert!((arms[0].z - arms[1].z).abs() > 1e-3, "{who}: both arms alike");
+        // (one mirrored onto the other: how far forward they hang may well be the same)
+        assert!((arms[0] - arms[1] * Vec3::new(-1.0, 1.0, 1.0)).length() > 2e-3, "{who}: both arms alike");
         // the fingers are neither flat nor a fist
         let curl = |s: usize| {
             let last = ix.fingers[s].iter().find(|f| f.1 == 2 && f.2 == 2).unwrap().0;
