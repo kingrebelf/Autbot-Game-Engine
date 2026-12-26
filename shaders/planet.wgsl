@@ -1221,7 +1221,7 @@ fn bench(y: f32, size: f32, dip: f32) -> f32 {
 // (a bed is about as wide as it is thick; it goes before the grid gets too coarse for it)
 fn bench_fade(size: f32) -> f32 { return crest_fade(0.5 * size); }
 fn range_share(relief: f32, above: f32, open: f32) -> f32 {
-    return smoothstep(0.04, 0.25, relief) * smoothstep(120.0, 450.0, above) * open;
+    return smoothstep(0.04, 0.25, relief) * smoothstep(60.0, 300.0, above) * open;
 }
 
 // The recipe's layers at p (a point on the datum sphere of body b, in body space) with
@@ -2753,7 +2753,7 @@ fn azonal_weights(b: u32, cp: vec4f, alt: f32, slope: f32) -> Azonal {
     let rb = vec4f(
         max((1.0 - smoothstep(1.8, 4.0, alt)) * (1.0 - smoothstep(0.04, 0.10, slope)) * smoothstep(0.74, 0.82, cp.x) * smoothstep(0.35, 0.5, cp.y), dl * smoothstep(0.74, 0.82, cp.x) * smoothstep(0.35, 0.5, cp.y)),
         (1.0 - smoothstep(2.5, 6.0, alt)) * smoothstep(0.10, 0.30, cp.w + slope * 2.0) * (1.0 - dl),
-        (1.0 - smoothstep(0.14, 0.22, cp.y)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.w) * smoothstep(3.0, 8.0, alt),
+        (1.0 - smoothstep(0.14, 0.22, cp.y)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.w) * smoothstep(3.0, 8.0, alt) * (1.0 - smoothstep(160.0, 320.0, alt)),
         smoothstep(0.26, 0.40, alt * PL.bodies[b].clim.y) * (1.0 - smoothstep(0.24, 0.34, cp.x)));
     let rc = smoothstep(0.30 - g_eco_lava, 0.38 + g_eco_lava, cp.z) * (1.0 - dl);
     // (a place whose setting is above this is there everywhere)
