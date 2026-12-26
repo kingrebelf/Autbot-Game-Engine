@@ -327,6 +327,40 @@ fn hands_stay_out_of_the_body() {
     }
 }
 
+/// Who holds an elbow or clasps their hands does it before their belly, however round it is: the forearm too.
+#[test]
+fn forearms_lie_before_the_belly() {
+    let ix = &lib().ix;
+    let mut worst = vec![];
+    for sex in [0, 1] {
+        for weight in [0.3, 0.6, 0.8, 1.0] {
+            let of = |seed: u64| json!({"seed": seed, "sex": sex, "age": 35, "weight": weight, "detail": "crowd", "clothing": [{"garment": "hoodie"}, {"garment": "jeans"}]});
+            let grip = (0..2000).find(|&s| Style::of(&of(s)).keeps == Hold::Grip).unwrap();
+            let m = model_of(of(grip));
+            let p = person(m);
+            for (c, hold) in [("idle", Hold::Grip), ("idle_clasp", Hold::Clasp)] {
+                let i = m.clip(c).unwrap();
+                let mut deep = 0.0f32;
+                for k in 0..8 {
+                    let w = m.skeleton().world(&m.pose(Some(i), m.clips[i].duration * k as f32 / 8.0));
+                    let pel = w[p.nodes[ix.pelvis]];
+                    let yaw = Quat::from_rotation_y(yaw_of(pel.r));
+                    for s in (0..2).filter(|&s| hold.holds(&p.style, s)) {
+                        let (a, b) = (w[p.nodes[ix.lower[s]]].t, w[p.nodes[ix.hand[s]]].t);
+                        for j in 2..=8 {
+                            let t = j as f32 / 8.0;
+                            deep = deep.max(p.within(yaw.inverse() * (a.lerp(b, t) - pel.t), t));
+                        }
+                    }
+                }
+                worst.push((sex, weight, c, (deep * 1000.0).round()));
+            }
+        }
+    }
+    println!("{worst:?}");
+    assert!(worst.iter().all(|x| x.3 <= 12.0), "a forearm lies in the body (mm): {worst:?}");
+}
+
 /// Of many people some keep a hand in a pocket, some clasp their hands, most let them hang; nobody has pockets in a dress.
 #[test]
 fn people_stand_about_in_their_own_ways() {

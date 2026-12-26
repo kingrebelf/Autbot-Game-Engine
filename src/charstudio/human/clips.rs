@@ -1893,8 +1893,26 @@ fn bake(p: &Person, s: &Spec) -> Frames {
                 let goal = place[f] + pyaw * goal;
                 let elbow = shoulder + at[ix.upper[side]] * (p.rest[ix.lower[side]] - p.rest[ix.upper[side]]);
                 let hand = elbow + at[ix.lower[side]] * (p.rest[ix.hand[side]] - p.rest[ix.lower[side]]);
-                let pole = shoulder.lerp(goal, 0.5) + pyaw * kept.elbow(sg) * p.leg;
-                let (root, mid) = ik::two_bone_points(shoulder, elbow, hand, goal, Some(pole), 0.0);
+                let mut goal = goal;
+                let mut way = kept.elbow(sg);
+                let (upper, fore) = (elbow - shoulder, hand - elbow);
+                let mut solve = (Quat::IDENTITY, Quat::IDENTITY);
+                for turn in 0..=12 {
+                    let pole = shoulder.lerp(goal, 0.5) + pyaw * way * p.leg;
+                    solve = ik::two_bone_points(shoulder, elbow, hand, goal, Some(pole), 0.0);
+                    if !matches!(kept, Hold::Grip | Hold::Clasp) || turn == 12 {
+                        break;
+                    }
+                    // (the wrist alone before the belly is not enough: a forearm runs straight, and a belly is round)
+                    let e = shoulder + solve.0 * upper;
+                    let short = (2..=8).map(|i| p.within(pyaw.inverse() * (e + solve.0 * solve.1 * fore * (i as f32 / 8.0) - place[f]), i as f32 / 8.0)).fold(0.0, f32::max);
+                    if short < 0.002 * p.k {
+                        break;
+                    }
+                    goal += pyaw * Vec3::Z * (short * 0.5);
+                    way = (way + Vec3::new(sg * 0.10, 0.0, 0.16)).normalize();
+                }
+                let (root, mid) = solve;
                 let keep = at[ix.hand[side]];
                 turn_all(at, below_l, mid);
                 turn_all(at, below_u, root);
@@ -1964,6 +1982,19 @@ impl Person {
         let (a, b, t) = (self.slices[i], self.slices[i + 1], x - i as f32);
         let m = |p: f32, q: f32| p + (q - p) * t;
         Slice { half_x: m(a.half_x, b.half_x), z0: m(a.z0, b.z0), z1: m(a.z1, b.z1) }
+    }
+    /// How much further forward a place `t` of the way down a forearm must be to lie before the body (0: it does, or it
+    /// is beside it). `q`: from the pelvis, the body facing +Z.
+    fn within(&self, q: Vec3, t: f32) -> f32 {
+        let pelvis = self.rest[lib().ix.pelvis];
+        let sl = self.slice(q.y + pelvis.y);
+        let x = q.x / sl.half_x.max(1e-3);
+        if x.abs() >= 1.0 {
+            return 0.0;
+        }
+        let (mid, half) = ((sl.z0 + sl.z1) * 0.5, (sl.z1 - sl.z0) * 0.5);
+        let r = self.arm_r[0] + (self.arm_r[1] - self.arm_r[0]) * t;
+        (mid + half * (1.0 - x * x).sqrt() + 0.6 * r - pelvis.z - q.z).max(0.0)
     }
     /// The head against the library's (a child's is large for its legs).
     fn head_scale(&self) -> f32 {
