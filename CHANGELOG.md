@@ -31,7 +31,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   square and small park of a town is a place to go. Before, only the first 80 of a town's were; a big centre has hundreds.
 - People and cars stand on the paving before shops and houses instead of in it, and two people who talk leave room for
   their hands. In a world with towns of several ages people keep to those of their own: no villagers in robes in the
-  modern suburb. A big city works out where its roads and paving lie in two thirds of the time.
+  modern suburb.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
@@ -70,6 +70,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
+
+### Worn tables, sooty hearths, chairs that stand
+- An open hearth lights the whole room before it. The light ended in a line across the floor.
+- Tables in old inns have rings, cuts and grease, the flagstones are dirty, and soot lies before the hearth.
+- Chairs and tables shade the floor they stand on. Ceiling lamps throw arcs of light on a wall close by.
+- Steel fridges and hoods are brushed in fine lines. They were blotchy like concrete.
 
 ### Old rooms with a past, kitchens in colour
 - Limewashed walls are darkened by smoke towards the ceiling, rubbed where people lean, and mended in patches.
@@ -145,6 +151,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Cars sit in their street
 - Parked and distant cars no longer float: each measures the road under its own wheels and leans with a sloping street.
   They took the height of the nearest point of a grid, which beside a kerb was the pavement.
+- On wide streets, wheels and shoes near the middle no longer sink into the road.
 - In a town, paint, glass and chrome mirror a ragged line of trees and houses against the sky. It slides over a car as
   it drives by. Traced reflections still show the real street.
 - What you see right through a car is darkened by both panes, and cabins are as dark as real
@@ -2862,6 +2869,20 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   shorts of the last decades come in them by themselves.
 - Seams, stitching and hems show from a few metres away.
 - The last of the fine checkered weave is gone from shaded car doors and the undersides of arcades.
+
+### People up close: skin, hairlines, arms
+
+- Skin has uneven colour and visible pores at arm's length, women's too. Eyelids are no longer muddy, and the orange rim
+  where hair meets the forehead is gone.
+- Hair has depth again: the locks beneath are darker than the ones on top.
+- Hairlines of short hair fade out in fine hairs. No loose marks on the forehead where long hair is drawn back.
+- People stand in more ways: a thumb in the belt, one hand holding the other arm, one arm half bent.
+- Faces at rest are friendlier and more unlike each other, and hands reach down into coat pockets.
+- Nobody wears one and the same pale grey from neck to foot under a camouflage jacket.
+- A garment that a profile gives a colour but no pattern is plain ("a black jacket").
+- Jacket collars lie over the jacket's own folds; quilting and marled yarn look right at arm's length.
+- The engine can no longer stand still for good at the start while it makes the pictures of tree bark (rare, on busy
+  computers).
 
 ## 0.1.0
 

@@ -100,7 +100,12 @@
     {"id": "box_medium", "years": [1970, 2080], "texture": 256, "file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/taped/CardboardBox_modern_taped_medium_clean_LOD2.glb", "turn": 180},
     {"id": "first_aid_box", "years": [1975, 2080], "texture": 256, "file": "Prop Library/06.01 By function (build per era)/Medkit/modern/glb/clean/first_aid_box_closed_clean_LOD1.glb", "turn": 180},
     {"id": "glazed_pot", "years": [1960, 2080], "file": "Prop Library/03.01 Containers & storage/Jar, Pot, Urn/modern/Pot_modern_clean_LOD2.glb", "turn": 180},
-    {"id": "satchel", "years": [1900, 2060], "texture": 256, "file": "Prop Library/03.01 Containers & storage/Mailbag, Courier Pouch, Satchel/modern/satchel/clean/Satchel_modern_clean_LOD2.glb", "turn": 180}
+    {"id": "satchel", "years": [1900, 2060], "texture": 256, "file": "Prop Library/03.01 Containers & storage/Mailbag, Courier Pouch, Satchel/modern/satchel/clean/Satchel_modern_clean_LOD2.glb", "turn": 180},
+    {"id": "cash_box", "years": [1970, 2070], "texture": 256, "file": "Prop Library/03.01 Containers & storage/Cash Box, Lockbox/modern/cash_box/CashBox_worn_LOD2.glb", "turn": 180},
+    {"id": "lockbox", "years": [1985, 2080], "texture": 256, "file": "Prop Library/03.01 Containers & storage/Cash Box, Lockbox/modern/lockbox/Lockbox_worn_LOD2.glb", "turn": 180},
+    {"id": "duffel_bag", "years": [1985, 2080], "texture": 512, "file": "Prop Library/03.01 Containers & storage/Duffel Bag, Gym Bag/modern/duffel_bag/worn/DuffelBag_modern_worn_LOD2.glb", "turn": 180},
+    {"id": "gym_bag", "years": [1985, 2080], "texture": 512, "file": "Prop Library/03.01 Containers & storage/Duffel Bag, Gym Bag/modern/gym_bag/clean/GymBag_modern_clean_LOD2.glb", "turn": 180},
+    {"id": "steel_lunchbox", "years": [1920, 2030], "texture": 256, "file": "Prop Library/03.01 Containers & storage/Lunchbox, Bento, Tiffin/modern/steel_lunchbox/SteelLunchbox_worn_LOD2.glb", "turn": 180}
   ],
   "swaps": [
     {"items": ["bed_king", "bed_double"], "use": ["bed_pine"], "chance": 0.6, "tall": 2.2},
@@ -136,6 +141,8 @@
   ],
   "tops": [
     {"on": ["wardrobe", "wardrobe_oak"], "use": ["suitcase_lying", "box_medium"], "chance": 0.35, "tiers": ["poor", "working", "middle"]},
+    {"on": ["filing_cabinet", "filing_cabinet_steel"], "use": ["cash_box", "lockbox"], "rooms": ["office", "chief_office", "head_office", "reception_office", "evidence_intake", "court_registry", "study"], "chance": 0.3},
+    {"on": ["filing_cabinet", "filing_cabinet_steel", "locker_row"], "use": ["steel_lunchbox"], "rooms": ["maintenance", "workshop", "works_lobby", "security_office", "locker_room"], "chance": 0.5},
     {"on": ["filing_cabinet", "filing_cabinet_steel"], "use": ["briefcase", "box_medium", "satchel", "glazed_pot"], "chance": 0.25},
     {"on": ["filing_cabinet_steel"], "use": ["first_aid_box"], "rooms": ["medical_room", "nurse_room", "exam_room", "head_office"], "chance": 0.6},
     {"on": ["dining_pine"], "use": ["glazed_pot"], "chance": 0.55}
@@ -164,6 +171,8 @@
     {"use": ["robot_vacuum"], "rooms": ["living", "kitchen_diner", "entry"], "tiers": ["middle", "affluent", "elite"], "chance": 0.3},
     {"use": ["floor_scrubber"], "rooms": ["sales_floor", "concourse", "cleaners"], "chance": 0.5},
     {"use": ["mailbag"], "rooms": ["mail_room", "sorting_office"], "chance": 0.9, "count": 3},
+    {"use": ["gym_bag", "duffel_bag"], "rooms": ["locker_room", "changing_room", "gym", "bunk_room", "dormitory", "sports_hall", "referee_room"], "chance": 0.7, "count": 2},
+    {"use": ["gym_bag", "duffel_bag"], "rooms": ["bedroom", "entry"], "chance": 0.12},
     {"use": ["hand_loom"], "rooms": ["workshop", "hall_living", "shop_draper"], "tiers": ["poor", "working", "middle"], "chance": 0.2}
   ]
 }

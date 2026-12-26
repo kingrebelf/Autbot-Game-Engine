@@ -760,6 +760,9 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
                 }
                 if let Some(v) = gm.get("pattern") {
                     g.pattern = name_in(v, &format!("{what}.pattern"), PATTERNS)?;
+                } else if gm.contains_key("color") {
+                    // (who asks for a black jacket gets a black jacket)
+                    g.pattern = "plain".into();
                 }
                 if gm.contains_key("color") || gm.contains_key("pattern") {
                     g.pattern_color = pattern_color(&g.pattern, g.color, 0.0);

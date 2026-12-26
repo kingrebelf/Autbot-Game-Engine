@@ -464,13 +464,18 @@ fn set_apart(d: &mut Draw) {
     for k in 1..order.len() {
         let worn: Vec<[f32; 3]> = order[..k].iter().map(|&i| d.out[i].color).collect();
         let i = order[k];
-        if d.out[i].pattern != "plain" || !worn.iter().any(|&c| same(d.out[i].color, c)) {
+        // (checks and stripes are two shades already)
+        let one = matches!(d.out[i].pattern.as_str(), "plain" | "camo" | "marl" | "quilted" | "print" | "side_stripes" | "tipped");
+        if !one || !worn.iter().any(|&c| same(d.out[i].color, c)) {
             continue;
         }
         const OTHER: [&str; 8] = ["navy", "white", "charcoal", "burgundy", "forest", "sky", "black", "oatmeal"];
         let from = d.rng.f() * 8.0;
         if let Some(c) = (0..8).map(|n| named(OTHER[(from as usize + n) % 8])).find(|&c| !worn.iter().any(|&w| same(c, w))) {
             d.out[i].color = c;
+            if d.out[i].pattern != "plain" {
+                d.out[i].pattern_color = pattern_color(&d.out[i].pattern, c, d.rng.f());
+            }
         }
     }
 }
