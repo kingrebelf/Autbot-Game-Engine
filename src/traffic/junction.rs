@@ -82,6 +82,10 @@ impl Book {
         let mut b = Book::default();
         for (i, c) in sim.cars.iter().enumerate() {
             if !c.on_road() {
+                // (one that stops to park right behind a junction may still have its tail in it)
+                if let (CarState::Parking, Some((k, base)), Seg::Lane(_)) = (c.state, c.prev_conn, c.seg) {
+                    b.users.entry(k).or_default().push(User { car: i, rear: base + c.s - c.len * 0.5 });
+                }
                 continue;
             }
             match c.seg {

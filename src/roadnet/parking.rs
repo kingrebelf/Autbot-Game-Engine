@@ -18,7 +18,8 @@ pub fn axis(angle_deg: f32) -> Vec2 {
     Vec2::new(c, -s)
 }
 
-pub const BAY_PARALLEL: f32 = 6.0;
+/// A space along the kerb: room for the longest pickup, and for its neighbours to get out (22 to 24 ft in practice).
+pub const BAY_PARALLEL: f32 = 7.0;
 pub const BAY_W: f32 = 2.5;
 pub const BAY_D: f32 = 5.0;
 

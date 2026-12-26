@@ -135,10 +135,17 @@ pub fn maintain(sim: &mut TrafficSim, net: &RoadNetwork) {
 const MERGE_M: f32 = 14.0;
 const GIVE_UP_S: f32 = 30.0;
 
-/// A bus on the road of its stop, but not in the lane beside it: that lane, and the distance to go in this one before
+/// ... and one who wants to park.
+const GIVE_UP_PARKING_S: f32 = 8.0;
+
+/// A bus on the road of its stop (or a car on that of its parking space), but not in the lane beside it: that lane, and the distance to go in this one before
 /// it has to wait for a gap.
 pub fn wrong_lane(net: &RoadNetwork, c: &Car) -> Option<(LaneId, f32)> {
-    let (Some(_), Seg::Lane(l), Dest::Lane { lane, s }) = (c.bus, c.seg, c.dest) else { return None };
+    let Seg::Lane(l) = c.seg else { return None };
+    let (lane, s) = match (c.bus, c.dest) {
+        (Some(_), Dest::Lane { lane, s }) | (None, Dest::Space { lane, s, .. }) => (lane, s),
+        _ => return None,
+    };
     if l == lane || !c.plan.is_empty() || !matches!(c.state, CarState::Driving) || !dest_here(net, c, l) {
         return None;
     }
@@ -147,7 +154,7 @@ pub fn wrong_lane(net: &RoadNetwork, c: &Car) -> Option<(LaneId, f32)> {
 
 /// Nobody let it into the kerb lane, or there was no room: on to the next stop, the doors stay shut.
 pub fn passes_by(net: &RoadNetwork, c: &Car) -> bool {
-    wrong_lane(net, c).is_some() && (c.wait > GIVE_UP_S || c.s > c.dest_s() + 3.0)
+    wrong_lane(net, c).is_some() && (c.wait > if c.bus.is_some() { GIVE_UP_S } else { GIVE_UP_PARKING_S } || c.s > c.dest_s() + 3.0)
 }
 
 /// The bus stands at its stop.

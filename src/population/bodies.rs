@@ -125,7 +125,7 @@ pub fn frame(e: &mut Engine, dt: f32) {
             lent.push(*id);
         }
     }
-    let movers: Vec<Mover> = crate::navmap_api::movers(e).into_iter().map(|(pos, vel, radius)| Mover { pos, vel, radius }).collect();
+    let movers: Vec<Mover> = crate::navmap_api::movers_on_foot(e).into_iter().map(|(pos, vel, radius)| Mover::round(pos, vel, radius)).chain(crate::traffic::world::cars_about(e, me, 160.0)).collect();
     let st = &mut e.population;
     {
         let c = e.scripts.ctx.borrow();
