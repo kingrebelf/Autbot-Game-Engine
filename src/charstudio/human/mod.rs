@@ -340,20 +340,23 @@ fn generate_here(r: &profile::Resolved) -> Character {
     mark("body");
     let w = rig::base_weights(&body, &body.v);
     mark("weights");
-    let (mut pieces, covered, nrm) = {
+    let (mut pieces, covered, under, nrm) = {
         let mut ward = wear::Wardrobe::new(&body, &w);
         let clothes = garments::dress(r, &mut ward);
         let mut all = wear::face_parts(r, &ward);
         all.extend(bristles::beard(r, &ward));
         all.extend(groom::hair(r, &ward, &clothes));
         all.extend(clothes);
-        (all, ward.covered, ward.nrm)
+        (all, ward.covered, ward.under, ward.nrm)
     };
     mark("clothes and hair");
     // --- the skin that shows
     let mut skin = Piece::new("skin", Mat::Skin);
     (skin.tex, skin.nor, skin.tint) = skin_look(r);
-    skin.pos = p.body_v.iter().map(|&v| body.v[v as usize]).collect();
+    // (the last strip of skin that goes in under a neckline or a hem lies a little deeper there: cloth is coarser than
+    // skin, and a collar bone or a shoulder came through beside the ribbing)
+    let sunk = 0.0035 * r.height / 1.75;
+    skin.pos = p.body_v.iter().map(|&v| v as usize).map(|v| if under[v] { body.v[v] - nrm[v] * sunk } else { body.v[v] }).collect();
     skin.nrm = p.body_v.iter().map(|&v| nrm[v as usize]).collect();
     skin.uv = p.body_uv.clone();
     skin.weights = p.body_v.iter().map(|&v| w[v as usize].limited()).collect();
