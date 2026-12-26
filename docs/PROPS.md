@@ -40,7 +40,7 @@ where there is space to spare. `rules/architect/props_indoor.json` has four list
   of the planned size, and the greatest height. A piece keeps its place with its back on the same wall (`middle`: in the
   middle of its place), and its solid box never leaves the planned footprint. One that is higher than planned is not used
   before a window. A room gets one model for all pieces of a kind, or a new choice for each with `mixed`.
-- `tops`: small things `on` a planned item or a model.
+- `tops`: small things `on` a planned item or a model. Not for the plain `filing_cabinet` and `wardrobe`: these are drawn with something on top.
 - `extras`: things along the walls; `at: "window"` puts them under one. They keep clear of furniture and the space before
   it, of doors and of windows that they would hide, and are left out where there is no such place.
 

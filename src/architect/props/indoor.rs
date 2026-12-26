@@ -470,7 +470,11 @@ mod tests {
             known(&x.rooms, "room");
             known(&x.not, "room");
         }
-        r.tops.iter().for_each(|x| known(&x.rooms, "room"));
+        for x in &r.tops {
+            known(&x.rooms, "room");
+            // (furniture.rs lays plants, papers and boxes on these itself: two things would stand in each other)
+            assert!(!["filing_cabinet", "wardrobe"].iter().any(|i| has(&x.on, i)), "something is on top already: {:?}", x.on);
+        }
         for x in &r.extras {
             known(&x.rooms, "room");
             x.buildings.iter().for_each(|b| assert!(buildings.get(b).is_some() || buildings.as_object().unwrap().values().any(|v| v.get(b).is_some()), "no building '{b}'"));

@@ -21,6 +21,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City pavements, kerbs and concrete gutters are the grey of trodden concrete, with more difference from slab to slab.
   In the noon sun they burned out to near white.
 
+### Things on cabinets
+- Cash boxes, briefcases and suitcases no longer stand in the plant, papers or boxes already on top of a cabinet or wardrobe.
+
 ### Faster ground
 - Lumps, tufts and frayed edges of the ground read their noise from a small volume made at start-up (16 MB on the graphics
   card) instead of working it out for every pixel. The ground looks the same and fast flight takes less time.
