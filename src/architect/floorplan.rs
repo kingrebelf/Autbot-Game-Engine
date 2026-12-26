@@ -2756,6 +2756,10 @@ impl<'a> Ctx<'a> {
                 if placed.iter().any(|p| p.mount_height == 0.0 && p.kind != "decor" && p.height > bottom && (key == "chalkboard" && clear.iter().any(|c| c.overlaps(&p.body)) || p.body.shrink(-0.05).overlaps(&body))) {
                     continue;
                 }
+                // (a screen hides the foot of what hangs over it)
+                if key == "picture" && placed.iter().any(|p| p.item == "tv_unit" && p.body.shrink(-0.1).overlaps(&body)) {
+                    continue;
+                }
                 if placed.iter().any(|p| p.mount_height > 0.0 && p.body.overlaps(&body.shrink(-0.1))) {
                     continue;
                 }
