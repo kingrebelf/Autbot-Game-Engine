@@ -124,7 +124,13 @@ fn room_wood(uv: vec2f, base: vec3f, px: vec2f, raw: bool, used: bool, old: bool
         // cracks that run with the grain
         let hands = smoothstep(-0.15, 0.6, vn(uv * vec2f(1.7, 3.1) + 5.3, 360u));
         let pale = smoothstep(0.15, 0.7, vn(uv * vec2f(2.3, 7.0) + 1.7, 361u));
-        let crack = smoothstep(0.60, 0.74, rn(uv, vec2f(1.6, 95.0), 362u, px)) * smoothstep(0.1, 0.5, vn(uv * vec2f(0.9, 4.0), 363u));
+// (a crack here and there, open in the middle and closing towards its ends)
+        let cs = vec2f(0.9, 0.11);
+        let ci = floor(uv / cs);
+        let cx = (uv.x / cs.x - ci.x - 0.5) * (2.0 + 2.0 * rh(ci, 369u));
+        let cy = uv.y - (ci.y + 0.3 + 0.4 * rh(ci, 362u)) * cs.y - 0.003 * vn(vec2f(uv.x * 5.0, ci.y * 3.7), 363u);
+        let cw = 0.0016 * (1.0 - cx * cx);
+        let crack = select(0.0, (1.0 - smoothstep(cw, cw + 0.0005 + px.y, abs(cy))) * min(1.0, 1.5 * cw / max(px.y, 1e-5)), cw > 0.0 && rh(ci, 370u) > 0.72);
         let id = floor(uv / 0.19);
         let e = uv - (id + 0.2 + 0.6 * vec2f(rh(id, 364u), rh(id, 365u))) * 0.19;
         let knock = (1.0 - smoothstep(0.3, 1.0, length(e * vec2f(0.6, 1.0)) / (0.003 + 0.006 * rh(id, 366u)))) * step(0.6, rh(id, 367u));
