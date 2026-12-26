@@ -1211,6 +1211,17 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
     zs.extend((0..=nz).map(|j| -size.y * 0.5 + size.y * j as f32 / nz as f32));
     zs.push(size.y * 0.5 + skirt);
     let ground = pt.e.ground_fn();
+    // The soil of a field sinks into the ground over its last few metres, here sooner and there later: it ends in bays and
+    // tongues where the wild margin grows in, not along a ruler. (A paddy has its bund.)
+    let ragged = surface.starts_with("crop:") && surface != "crop:5" && size.min_element() > 12.0;
+    let sink = |i: usize, j: usize| {
+        let h = (fxhash(&format!("{:.1}{:.1}/{i}/{j}", c.x, c.y)) % 1000) as f32 / 1000.0;
+        match i.min(offs.len() - 1 - i).min(j).min(zs.len() - 1 - j) {
+            1 => 0.16 + 0.22 * h,
+            2 => 0.17 * h * h,
+            _ => 0.0,
+        }
+    };
     use rayon::prelude::*;
     let rows: Vec<Vec<[f32; 3]>> = zs.par_iter().enumerate().map(|(j, &lz)| {
         offs.iter().enumerate().map(|(i, &lx)| {
@@ -1218,7 +1229,7 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
             // a round patch (turning circle): grid points outside the circle go under the grass
             let out_of_round = round && (lx * lx + lz * lz).sqrt() > size.x.min(size.y) * 0.5;
             let rim = j == 0 || j + 1 == zs.len() || i == 0 || i + 1 == offs.len() || out_of_round;
-            let y = if rim { ground(q.x, q.y) - 0.3 } else { paving_level(&*ground, q, reach) };
+            let y = if rim { ground(q.x, q.y) - 0.3 } else { paving_level(&*ground, q, reach) - if ragged { sink(i, j) } else { 0.0 } };
             to_local(Vec3::new(q.x, y, q.y)).to_array()
         }).collect()
     }).collect();
