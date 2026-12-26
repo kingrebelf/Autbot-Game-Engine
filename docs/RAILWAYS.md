@@ -63,10 +63,14 @@ For agents: `ride_train {action: "board" | "sit" | "stand" | "leave"}`. `board` 
 by `railway` and `train`, also while it runs. Events: `train_boarded {railway, train, station, bound_for}` and
 `train_left {railway, train, station}`. Whoever is moved elsewhere by a tool or flies off is no longer aboard.
 
+![Aboard a train of 1895](images/railways/inside_1895.jpg)
+
 ## The start world
 
 The start scene joins its newer towns by a railway of its own: Meridian Central (the future city), Millbrook (the industrial
 town) and Maple Grove (the suburb). `names` in `plan_railways` gave them these names.
+
+![A train at Meridian Central](images/railways/start_world.jpg)
 
 ## Not there yet
 

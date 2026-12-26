@@ -593,6 +593,8 @@ of a whole planet, and `build_world_area` builds the part round you. Guide: [doc
 
 ![An electric train of 2010 stands at the platform of a small town](docs/images/railways/electric.jpg)
 ![A steam train of 1895 on its way through a snowy wood, smoke trailing over its carriages](docs/images/railways/steam.jpg)
+![Aboard a train of 1895: varnished panels, brass racks and red seats, the station outside the windows](docs/images/railways/inside_1895.jpg)
+![Aboard a train of 2010: yellow poles at the doors, strips of light, blue seats](docs/images/railways/inside_2010.jpg)
 
 Every vehicle can be tuned live through the agent API (engine curve, gears, suspension on the mod's own beams,
 tyres, brakes, aero, ballast, damage zones, paint), has working lights and indicators, moving gauges, and reports
