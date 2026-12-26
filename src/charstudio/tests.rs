@@ -785,6 +785,13 @@ fn residents_dress_for_who_they_are_and_what_they_do() {
     assert_ne!(on.outfit, off.outfit);
     assert_eq!(on.distance(&on), Some(0));
     assert!(on.distance(&off).unwrap() > 0);
+    // nobody off duty is put into a uniform while there is anything else to wear, however many wear it already
+    let suit = resident_look(false, 70.0, 0.9, 5, "manager", "elite", true, false);
+    assert!(off.distance(&on).unwrap() > 1000 && off.distance(&suit).unwrap() < 100);
+    // a person's dyes fit an f32, and tell the clothes that may change from a uniform
+    let dyes: std::collections::HashSet<u32> = (0..100).map(|id| super::dye(id, true, false)).collect();
+    assert!(dyes.len() > 95 && dyes.iter().all(|d| *d < 1 << 20 && d & 3 == 2));
+    assert_eq!((super::dye(7, false, false) & 3, super::dye(7, true, true) & 3), (1, 3));
     let child = resident_look(false, 8.0, 0.3, 5, "student", "middle", false, false);
     let woman = resident_look(true, 40.0, 0.3, 5, "police officer", "middle", true, false);
     assert!(on.distance(&child).is_none() && on.distance(&woman).is_none());

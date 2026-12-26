@@ -9,6 +9,7 @@ struct Ent { model: mat4x4f, color: vec4f, params: vec4f, shade: vec4f }; // par
 // shade (engine.rs entity_shade, from the entity's data): x the shading model of its plain materials (0 standard,
 // 1 skin, 2 hair, 3 cloth, 4 clear coat), y its dirt 0..1, z the model's strength (1 = as it comes),
 // w four 6-bit skin controls from charstudio::pack_detail
+// params.z of a textured PBR model (material 63): the person's own dyes (scene.rs Entity::dye, `redye`)
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> ents: array<Ent>;
 
@@ -4666,6 +4667,64 @@ fn cloth_height(kind: u32, q: vec2f) -> f32 {
     }
 }
 
+// What this person wears instead of the model's own colours, so one body serves many people. Linear colours a street
+// is full of: mostly dark and dull ones, few bright.
+const DYES_TOP: array<vec3f, 16> = array<vec3f, 16>(
+    vec3f(0.020, 0.021, 0.024), vec3f(0.055, 0.058, 0.064), vec3f(0.20, 0.205, 0.21), vec3f(0.62, 0.61, 0.58),
+    vec3f(0.022, 0.034, 0.080), vec3f(0.075, 0.125, 0.22), vec3f(0.30, 0.40, 0.52), vec3f(0.42, 0.35, 0.25),
+    vec3f(0.17, 0.024, 0.030), vec3f(0.060, 0.080, 0.042), vec3f(0.028, 0.070, 0.050), vec3f(0.16, 0.085, 0.040),
+    vec3f(0.40, 0.23, 0.035), vec3f(0.36, 0.20, 0.20), vec3f(0.10, 0.050, 0.095), vec3f(0.035, 0.125, 0.14));
+const DYES_LEGS: array<vec3f, 8> = array<vec3f, 8>(
+    vec3f(0.018, 0.018, 0.020), vec3f(0.050, 0.052, 0.058), vec3f(0.022, 0.030, 0.060), vec3f(0.30, 0.23, 0.145),
+    vec3f(0.085, 0.056, 0.036), vec3f(0.070, 0.074, 0.046), vec3f(0.15, 0.155, 0.16), vec3f(0.19, 0.15, 0.105));
+const DYES_DENIM: array<vec3f, 5> = array<vec3f, 5>(
+    vec3f(0.030, 0.045, 0.085), vec3f(0.060, 0.095, 0.17), vec3f(0.12, 0.17, 0.27), vec3f(0.020, 0.021, 0.025), vec3f(0.095, 0.10, 0.11));
+// before bought dyes: undyed wool, walnut, weld, madder, woad
+const DYES_OLD: array<vec3f, 8> = array<vec3f, 8>(
+    vec3f(0.33, 0.28, 0.20), vec3f(0.17, 0.13, 0.090), vec3f(0.080, 0.052, 0.032), vec3f(0.13, 0.12, 0.060),
+    vec3f(0.17, 0.060, 0.038), vec3f(0.065, 0.090, 0.13), vec3f(0.20, 0.145, 0.065), vec3f(0.11, 0.105, 0.095));
+
+const DYES_HAIR: array<f32, 4> = array<f32, 4>(0.40, 0.68, 1.0, 1.25);
+
+// `dye`: bits 0 and 1 what may change (1 hair alone, 2 clothes too, 3 clothes of the days before bought dyes),
+// the rest a number of the person's own.
+fn redye(o: PbrOut, dye: u32) -> PbrOut {
+    var p = o;
+    let what = dye & 3u;
+    let own = i32(dye >> 2u);
+    let model = p.shade & 15u;
+    if (model == SHADE_HAIR || (model == SHADE_SKIN && p.cut < 0.0)) {
+        // lighter or darker hair of the same kind (on the scalp the skin between it keeps its colour)
+        let light = DYES_HAIR[hash2(own, 7, 961u) & 3u];
+        p.albedo *= mix(1.0, light, select(1.0, clamp(1.0 - 2.0 * p.ext.x, 0.0, 1.0), model == SHADE_SKIN));
+        return p;
+    }
+    if (what < 2u || model != 0u || p.ext.y <= 0.0) { return p; }
+    let bits = u32(p.ext.x + 0.5);
+    let kind = bits & 15u;
+    if (kind == STUFF_LEATHER || kind == STUFF_SUEDE) { return p; }
+    // (what was of one colour stays of one colour: a suit, a shirt and its collar)
+    let c = vec3i(p.tint * 2047.0);
+    let h = hash2(own, c.x + c.y * 53 + c.z * 2809, 962u + kind) >> 3u;
+    var to = DYES_TOP[h & 15u];
+    if (what == 3u) {
+        to = DYES_OLD[h & 7u];
+    } else if (kind == STUFF_DENIM) {
+        to = DYES_DENIM[h % 5u];
+    } else if (kind == STUFF_TWILL || kind == STUFF_CORD) {
+        to = DYES_LEGS[h & 7u];
+    }
+    let k = to / max(p.tint, vec3f(0.004));
+    p.albedo *= k;
+    p.sheen *= k;
+    p.tint = to;
+    // (nor is the same word on every chest: another print, or none)
+    if (((bits >> 4u) & 63u) == 11u) {
+        p.ext.x = f32(kind + select(16u * 11u + 1024u * ((h >> 8u) & 63u), 0u, ((h >> 14u) & 3u) == 0u));
+    }
+    return p;
+}
+
 const PAT_QUILTED: u32 = 19u;
 // Beyond this pixel's width on the cloth (m) its wear and crumples are left out.
 const WORN_FAR: f32 = 0.012;
@@ -5068,7 +5127,8 @@ fn shade(i: VOut) -> vec4f {
         }
     } else if (mid == 63u) {
         // textured PBR (glTF models, BeamNG vehicles): see pbr.wgsl
-        let p = pbr_surface(i.flags, uv, dux, duy, dpx, dpy, n, i.color, e.color.rgb);
+        var p = pbr_surface(i.flags, uv, dux, duy, dpx, dpy, n, i.color, e.color.rgb);
+        if (e.params.z > 0.0 && p.valid) { p = redye(p, u32(e.params.z)); }
         s.n = n;
         s.albedo = i.color;
         s.rough = 0.6;
