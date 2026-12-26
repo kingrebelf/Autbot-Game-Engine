@@ -11,6 +11,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   In the noon sun they burned out to near white.
 - The bank between a lawn in town and a raised square is turf. Bare rock showed there under the granite edging.
 
+### Faster ground
+- Lumps, tufts and frayed edges of the ground read their noise from a small volume made at start-up (16 MB on the graphics
+  card) instead of working it out for every pixel. The ground looks the same and fast flight takes less time.
+
 ### Shopping streets draw people
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
 - At lunch more office workers go out, some only to fetch something, and many take a turn round the block before they go back in.
