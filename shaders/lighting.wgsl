@@ -1314,6 +1314,14 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         // (at the faint rim of a puddle nobody sees what it mirrors)
         let sc = scene_reflection(rel, reflect(-v, n), s.n, frag, dist);
         refl = mix(refl, sc.rgb, sc.a * (mirror - 0.03) / 0.97);
+    } else if (film_w > 0.05 && dist < 80.0 && nov < 0.6 && !g_outer) {
+        // Without ray tracing the wet road between the puddles mirrored the open sky and nothing else: by day it was as
+        // pale as the sky between dark houses, by night black beside lit windows. The film takes from last frame's
+        // picture what stands there, drawn out up and down by the road's own small bumps.
+        g_tall = true;
+        let sc = scene_reflection(rel, film_dir(v, n, s.up, frag), s.n, frag, dist);
+        g_tall = false;
+        refl = mix(refl, sc.rgb, sc.a * film_w * smoothstep(0.05, 0.2, film_w) * (1.0 - smoothstep(50.0, 80.0, dist)) * (1.0 - smoothstep(0.45, 0.6, nov)));
     }
     if (G.rt_off.w > 2.5) { return vec3f(0.03, 0.03, 0.03 + mirror * 0.5); }
     // (a leaf seen edge-on is veined, cupped and downy, no mirror: rosettes lying in the grass showed the blue sky)
@@ -1683,6 +1691,8 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, rel
 // or passes behind things).
 // What stood at the top of the screen where the last ray left it, and how sure it is that it goes on above: a house does.
 var<private> g_above: vec4f = vec4f(0.0);
+// Set while a wet road asks for it, as a puddle does (g_puddle).
+var<private> g_tall: bool = false;
 fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
     g_above = vec4f(0.0);
     if (G.light.w < 0.5) { return vec4f(0.0); }
@@ -1698,10 +1708,15 @@ fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
         if (pc.w <= 0.01) { return vec4f(0.0); }
         let ndc = pc.xy / pc.w;
         if (any(abs(ndc) > vec2f(1.0))) {
-            if (g_puddle > 0.0 && ndc.y > 1.0 && abs(ndc.x) < 1.0) {
+            if ((g_puddle > 0.0 || g_tall) && ndc.y > 1.0 && abs(ndc.x) < 1.0) {
                 let top = vec2f(ndc.x * 0.5 + 0.5, 0.012);
                 let d = textureLoad(fb_depth, vec2i(top * dims), 0).x;
                 if (d > length(p) * 0.8) { g_above = vec4f(textureSampleLevel(fb_color, lin_sampler, top, 0.0).rgb, 0.85 * smoothstep(0.0, 0.25, 1.0 - abs(ndc.x))); }
+            }
+            if (g_tall && abs(ndc.x) >= 1.0) {
+                // (a street's houses go on beside the picture: without them the road paled towards both its sides)
+                let side = clamp(ndc * vec2f(0.5, -0.5) + 0.5, vec2f(0.012), vec2f(0.988));
+                if (textureLoad(fb_depth, vec2i(side * dims), 0).x > 0.5) { g_above = vec4f(textureSampleLevel(fb_color, lin_sampler, side, 0.0).rgb, 1.0); }
             }
             return vec4f(0.0);
         }
@@ -1723,7 +1738,19 @@ fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
                 let qd = textureLoad(fb_depth, clamp(vec2i(quv * dims), vec2i(0), vec2i(dims) - 1), 0).x;
                 if (qd > 0.5 && qd < length(q)) { hi = mid; at = quv; } else { lo = mid; }
             }
-            let c = textureSampleLevel(fb_color, lin_sampler, at, 0.0).rgb;
+            var c = textureSampleLevel(fb_color, lin_sampler, at, 0.0).rgb;
+            if (g_tall) {
+                // (the road's bumps blur what it mirrors, the more the further off it stands, and up and down most. Spread
+                // over the picture and not by chance alone: that left a weave)
+                let wide = 0.16 * hi / max(length(rel + r * hi), 0.1);
+                var sum = c;
+                for (var j = 0; j < 8; j++) {
+                    let o = (f32(j) + noise) * 0.25 - 1.0;
+                    let q = at + vec2f((f32((j * 3) % 8) - 3.5) * 0.03 * dims.y / dims.x, o) * wide;
+                    sum += textureSampleLevel(fb_color, lin_sampler, clamp(q, vec2f(0.004), vec2f(0.996)), 0.0).rgb;
+                }
+                c = sum / 9.0;
+            }
             // The mirror image fades out where it ends, instead of stopping at a straight line: towards the sides of the
             // screen, and beside something near that hides what comes next (looked for to both sides of the hit).
             var open_side = 1.0;
@@ -1733,12 +1760,24 @@ fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
                 let b = textureLoad(fb_depth, clamp(vec2i((uv - vec2f(o, 0.0)) * dims), vec2i(0), vec2i(dims) - 1), 0).x;
                 if (min(select(1e9, a, a > 0.5), select(1e9, b, b > 0.5)) < my * 0.6) { open_side = f32(j) * 0.25; break; }
             }
-            return vec4f(c, smoothstep(0.0, 0.35, 1.0 - abs(ndc.x)) * smoothstep(0.0, 0.12, 1.0 - abs(ndc.y)) * smoothstep(0.0, 1.0, open_side));
+            return vec4f(c, select(smoothstep(0.0, 0.35, 1.0 - abs(ndc.x)), 1.0, g_tall) * smoothstep(0.0, 0.12, 1.0 - abs(ndc.y)) * smoothstep(0.0, 1.0, open_side));
         }
         t_prev = t;
         t *= 1.45;
     }
     return vec4f(0.0);
+}
+
+// The way a wet road seen along `v` (towards the eye) mirrors: its bumps tilt it to the eye and away from it, a new tilt
+// for every pixel and frame (temporal anti-aliasing blends them). reflect_scene blurs what it finds further.
+fn film_dir(v: vec3f, n: vec3f, up: vec3f, frag: vec2f) -> vec3f {
+    let level = v - up * dot(v, up);
+    let u = 2.0 * ign(frag + vec2f(23.0, 7.0)) - 1.0;
+    let w = 2.0 * ign(frag + vec2f(61.0, 37.0)) - 1.0;
+    let along = level / max(length(level), 1e-3);
+    let h = normalize(mix(up, n, 0.3) + along * (0.05 * u) + cross(up, along) * (0.015 * w));
+    let d = reflect(-v, h);
+    return select(reflect(-v, up), d, dot(d, up) > 0.01);
 }
 
 // What a mirror (a puddle) at `rel` with normal `n` reflects along `r`: last frame's picture where it shows the
