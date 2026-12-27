@@ -952,8 +952,8 @@ fn clearings(e: &Engine, plan: &SettlementPlan, stamps: &mut Vec<crate::engine::
     }
     // what each field bears: its plants grow out of the ground (grass.wgsl)
     let (region, era) = super::draw::place_of(plan);
-    for (i, f) in plan.fields.iter().enumerate().filter(|(_, f)| f.kind != "cemetery").take(room.min(CROP_STAMPS)) {
-        let (crop, _) = super::draw::field_crop(f, i, &region, &era);
+    for f in plan.fields.iter().filter(|f| f.kind != "cemetery").take(room.min(CROP_STAMPS)) {
+        let (crop, _) = super::draw::field_crop(f, &region, &era);
         // (bare furrows, 3, and vines, 6, are laid out too: nothing grows from those edits, but nothing wild does either)
         let (c, a) = (Vec2::from(f.centre), f.angle_deg.to_radians());
         let half = Vec2::new(a.sin(), a.cos()) * f.size[1] * 0.5;

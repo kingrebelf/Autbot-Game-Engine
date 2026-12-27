@@ -278,8 +278,8 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
     super::sitedraw::draw(&mut pt, plan);
     pt.upload();
     if !field_planes {
-        for (i, f) in plan.fields.iter().enumerate() {
-            draw_field(&mut pt, f, i);
+        for f in &plan.fields {
+            draw_field(&mut pt, f);
         }
     }
     for f in plan.fields.iter().filter(|_| field_planes) {
@@ -1336,8 +1336,8 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
 
 /// What a field bears (the `crop` layer of entity.wgsl: 0 ripe grain, 1 young grain, 2 vegetables, 3 ploughed, 4 pasture,
 /// 5 rice, 6 vines, 7 stubble) and what stands round it.
-pub(super) fn field_crop(f: &super::settlement::Field, i: usize, region: &str, era: &str) -> (u32, &'static str) {
-    let h = field_hash(f, i);
+pub(super) fn field_crop(f: &super::settlement::Field, region: &str, era: &str) -> (u32, &'static str) {
+    let h = field_hash(f);
     let pick = |n: u64| (h >> 8) % n;
     let (crop, boundary) = match f.kind.as_str() {
         "cemetery" => (4, "stone"),
@@ -1352,15 +1352,18 @@ pub(super) fn field_crop(f: &super::settlement::Field, i: usize, region: &str, e
     if matches!(region, "east_asia" | "south_east_asia") && matches!(crop, 0 | 7) { (5, "bund") } else { (crop, boundary) }
 }
 
-fn field_hash(f: &super::settlement::Field, i: usize) -> u64 {
-    fxhash(&format!("{:?}{}", f.centre, i))
+/// What tells one field from another: its place, to a few metres, and nothing else. (By its number too, every field of a
+/// village changed its crop when one far away was left out.)
+fn field_hash(f: &super::settlement::Field) -> u64 {
+    let [x, z] = f.centre.map(|c| (c / 4.0).round() as i32);
+    fxhash(&format!("{x}/{z}/{}", f.kind))
 }
 
 /// A field: crops in rows draped on the ground (the plants in them are grown by grass.wgsl), and a boundary that suits the place (hedges, dry stone
 /// walls, post and rail, paddy bunds; open-field strips have none).
-fn draw_field(pt: &mut Painter, f: &super::settlement::Field, i: usize) {
-    let h = field_hash(f, i);
-    let (crop, boundary) = field_crop(f, i, &pt.region, &pt.era);
+fn draw_field(pt: &mut Painter, f: &super::settlement::Field) {
+    let h = field_hash(f);
+    let (crop, boundary) = field_crop(f, &pt.region, &pt.era);
     let c = Vec2::from(f.centre);
     let size = Vec2::from(f.size);
     // (a pasture is the land's own grass, with its blades: a painted sheet over it had none)

@@ -3664,6 +3664,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Briefcases and handbags have the grain of leather, backpacks that of canvas; a backpack has corded seams, a zip with a
   pull on its pocket, straps across its sides and a patch.
 
+### Stubble in rows, fields that keep their crop
+- What a village field grows depends on its place alone. It also depended on its number in the list, so many fields of a
+  village changed their crop when one far away was left out.
+- A cut grain field shows stiff stalks cut off square in their drill rows, with fallen straw between, instead of combs.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
