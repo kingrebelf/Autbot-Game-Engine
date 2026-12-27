@@ -990,10 +990,18 @@ impl Coach {
         let turn = DMat3::from_rotation_z(-0.12);
         b.lump(c, h, turn, 0.6, if fine { 8 } else { 3 }, if self.van { PLASTIC } else { PAINT }, |q| DVec3::new(q.x, if q.y > 0.0 { q.y * 0.35 } else { q.y * (1.0 - 0.25 * (q.x / h.x).max(0.0).powi(2)) }, q.z * if q.x < 0.0 { 1.0 + 0.12 * q.x / h.x } else { 1.0 }));
         let glass = h * DVec3::new(0.86, 0.0, 0.8);
-        b.sheet(&grid(-1.0, 1.0, 0.25), &grid(-1.0, 1.0, 0.25), DVec3::Y, CHROME, |u, v| {
+        let first = b.nor.len();
+        let side = grid(-1.0, 1.0, 0.25);
+        b.sheet(&side, &side, DVec3::Y, MIRROR, |u, v| {
             let (a, e) = (u * (1.0 - v * v * 0.12).sqrt(), v * (1.0 - u * u * 0.12).sqrt());
             c + turn * DVec3::new(a * glass.x, h.y * 0.352 + 0.002, e * glass.z)
         });
+        // (what it mirrors by night or without a traced ray is drawn as if it stood 20 m off all round: a glass as flat
+        // as a real one held a single window of a house, an even plate. Bent more it shows road, houses and sky)
+        for (i, n) in b.nor[first..].iter_mut().enumerate() {
+            let (u, v) = (side[i % side.len()], side[i / side.len()]);
+            *n = (turn * DVec3::new(0.30 * u, 1.0, 0.22 * v - 0.03)).normalize();
+        }
         b.lump(c + DVec3::new(-0.09, 0.015, -h.z * 0.8), DVec3::new(0.07, 0.022, 0.02), DMat3::from_rotation_y(-0.5), 0.6, 3, PLASTIC, |q| q);
         // rubber along the sill, into the arches (cut short of them it left a step of paint at each wheel)
         let (a, z) = (self.s_at(l.axle_f), self.s_at(l.axle_r));
