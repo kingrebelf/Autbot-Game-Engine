@@ -508,14 +508,13 @@ impl<'a> Dresser<'a, '_, '_> {
             }
             "site" => {
                 let mut left = n;
-                for _ in 0..n * 8 {
-                    // round the frame that goes up in the middle and its crane (draw_open_site)
-                    let q = Vec2::new((d.f() * 2.0 - 1.0) * (hx - 1.8), (d.f() * 2.0 - 1.0) * (hz - 1.8));
-                    let frame = q.x.abs() < hx * 0.6 + 1.2 && (q.y - hz * 0.1).abs() < hz * 0.55 + 2.4;
-                    let crane = q.distance(Vec2::new(hx * 0.8, -hz * 0.22)) < 3.6;
-                    let gate = q.x.abs() < 4.0 && q.y < 0.0;
+                for _ in 0..n * 8 + 60 {
+                    let q = Vec2::new((d.f() * 2.0 - 1.0) * (hx - 1.0), (d.f() * 2.0 - 1.0) * (hz - 1.0));
                     let p = self.pick(&r.kind, d.next_u64()).unwrap_or(first);
-                    if !frame && !crane && !gate && self.put(p, o.to_world(q), yaw + d.f() * 360.0, own, 0.03) {
+                    // (a lorry sets a container down along the fence: at any other angle few sites have the room)
+                    let turn = d.f() * 360.0;
+                    let turn = if p.size.x > 2.5 { (turn / 90.0).floor() * 90.0 + (turn % 90.0 - 45.0) * 0.08 } else { turn };
+                    if on_open_site(o.half, q, Vec2::new(p.size.x, p.size.z), turn) && self.put(p, o.to_world(q), yaw + turn, own, 0.03) {
                         left -= 1;
                         if left == 0 {
                             break;
@@ -719,6 +718,19 @@ fn dress_with(pt: &mut Painter, plan: &SettlementPlan, trees: &[Vec2], fences: &
     }
 }
 
+/// Whether a thing of this size (width, depth), turned so far, stands inside the fence of a building site of this half
+/// size, clear of the frame that goes up in the middle, its crane, its cabins and the way in from the gate (draw_open_site).
+fn on_open_site(site: Vec2, at: Vec2, size: Vec2, turn_deg: f32) -> bool {
+    let b = Obb { c: at, half: size * 0.5, angle: turn_deg.to_radians() };
+    let near = |c: Vec2, h: Vec2| b.overlaps(&Obb { c, half: h, angle: 0.0 });
+    b.corners().iter().all(|q| q.x.abs() < site.x - 0.75 && q.y.abs() < site.y - 0.75)
+        && !near(Vec2::new(0.0, site.y * 0.1), Vec2::new(site.x * 0.6 + 0.6, site.y * 0.55 + 1.6))
+        && !near(Vec2::new(site.x * 0.8, -site.y * 0.22), Vec2::splat(2.2))
+        && !near(Vec2::new(0.0, -site.y * 0.5), Vec2::new(3.4, site.y * 0.5))
+        // the two cabins by the gate
+        && !near(Vec2::new(5.0 - site.x, 5.5 - site.y), Vec2::new(1.6, 4.8))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -755,6 +767,18 @@ mod tests {
             assert!(r.trades.iter().all(|t| known(&trades, t)), "{}: trade {:?}", r.kind, r.trades);
             assert!(r.squares.iter().all(|s| ["plaza", "green", "market_square", "forum"].contains(&s.as_str())), "{}: squares {:?}", r.kind, r.squares);
         }
+    }
+
+    #[test]
+    fn a_container_stays_inside_the_fence_of_a_site() {
+        let (site, size) = (Vec2::new(20.0, 16.0), Vec2::new(7.0, 2.35));
+        // (seven metres long: along the fence there is room, square to it the end would stand in the street)
+        assert!(on_open_site(site, Vec2::new(12.0, -13.5), size, 0.0));
+        assert!(!on_open_site(site, Vec2::new(12.0, -13.5), size, 90.0));
+        assert!(!on_open_site(site, Vec2::new(0.0, -13.5), size, 0.0), "in the gate");
+        assert!(!on_open_site(site, Vec2::new(-12.0, -13.5), size, 0.0), "in the cabins");
+        assert!(!on_open_site(site, Vec2::new(0.0, 2.0), Vec2::ONE, 0.0), "in the frame");
+        assert!(on_open_site(site, Vec2::new(-17.0, 3.0), Vec2::ONE, 30.0));
     }
 
     #[test]

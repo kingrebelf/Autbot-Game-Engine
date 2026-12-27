@@ -11,6 +11,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Stations of a city lie near its heart, not where its suburbs end, and planning a long railway takes far less time.
 - Saved cities take about half the space, so they are read faster (save a city again to gain from it).
 
+### White water on the beach
+- Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
+
 ### Full avenues downtown
 - People walk along the main streets, where the shops and stops are, unless the way round is a third longer, so the avenues of a
   city are fuller than its side streets.
@@ -175,6 +178,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
 - City pavements, kerbs and concrete gutters are the grey of trodden concrete, with more difference from slab to slab.
   In the noon sun they burned out to near white.
+
+### More props from the library
+- Building sites have skips and roll-off containers, and so do some factory, warehouse and supermarket yards. Barns have
+  galvanised feed bins.
+- Backpacks stand in bedrooms, classrooms and bunk rooms, biohazard bins and hazmat drums in hospitals and labs.
 
 ### Things on cabinets
 - Cash boxes, briefcases and suitcases on top of a cabinet or wardrobe no longer stand in the plant, papers or boxes
