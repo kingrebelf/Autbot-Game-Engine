@@ -171,7 +171,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
                 let f = ((now - t.start) / (t.arrive - t.start).max(1e-9)).clamp(0.0, 1.0) as f32;
                 let (p, d) = w.at(f * w.len());
                 // (each on their own line of the pavement)
-                let side = (quirk(r.id, 31) - 0.5) * 1.1;
+                let side = super::bodies::own_line(r.id) * 0.6;
                 ([p[0] - d[1] * side, p[1] + d[0] * side], d, f < 1.0)
             }
             (Some(_), None) => return None,

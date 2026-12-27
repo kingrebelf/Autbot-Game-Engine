@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### People use the whole pavement
+- People walked in the same half metre of a pavement, however wide it was, and crossed the street in one tight bunch. They now use
+  most of the width of pavements and crossings, keep a foot's width from the kerb and go round lamp posts.
+
 ### Brooks that run
 - A brook on a hillside is one run of water from pool to pool. Its pools ended in hard, straight lines with dry stones between them, like
   sheets of glass laid one behind the other.
