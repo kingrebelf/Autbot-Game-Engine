@@ -361,11 +361,20 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
                     on_break = true;
                     let out = r.occupation != "student" && r.money > 40.0 && quirk(r.id, day as u64 + 300) < 0.88;
                     // (not next door every day: from the place they like some streets off)
-                    let (turn, off) = (quirk(r.id, day as u64 + 500) * std::f32::consts::TAU, 120.0 + 230.0 * quirk(r.id, day as u64 + 600));
+                    let (turn, off) = (quirk(r.id, day as u64 + 500) * std::f32::consts::TAU, 180.0 + 320.0 * quirk(r.id, day as u64 + 600));
                     let around = [here[0] + turn.cos() * off, here[1] + turn.sin() * off];
                     let place = if out { find_place(r, places, around, "eat", hour, rng, 500.0).or_else(|| find_place(r, places, here, "eat", hour, rng, 700.0)) } else { None };
                     options.push((9.5, Activity::Eat, place.unwrap_or(w), if place.is_some() && takes_away(r, day) { 0.1 } else { 0.45 + quirk(r.id, 3) * 0.3 }, "lunch".into()));
+                } else if (0.0..1.1).contains(&(hour - l)) && (strolling(r) || r.activity == Activity::Shopping && r.trip.is_none()) {
+                    // on round another corner, or past one more shop, while the hour lasts
+                    if rng.chance(0.55 * (1.0 - rain() * 1.2).max(0.05)) {
+                        options.push((9.4, Activity::Leisure, w, 0.1, STROLL.into()));
+                    }
                 } else if (0.0..1.2).contains(&(hour - l)) && r.activity == Activity::Eat && r.at.is_some_and(|a| a != w && !places[a].outdoor()) {
+                    // something to buy before going back in
+                    if r.money > 30.0 && rng.chance(0.25) && let Some(shop) = find_place(r, places, here, "shopping", hour, rng, 450.0) {
+                        options.push((9.42, Activity::Shopping, shop, rng.range(0.08, 0.25), "errands at lunch".into()));
+                    }
                     // lunch in hand: to a square nearby if there is one
                     if takes_away(r, day) && rng.chance(0.85 * (1.0 - rain() * 1.4).max(0.0)) && let Some(sq) = find_place(r, places, here, "park", hour, rng, 380.0) {
                         options.push((9.45, Activity::Eat, sq, rng.range(0.2, 0.4), "lunch in the open".into()));

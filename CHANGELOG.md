@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Lunch in town
+- At lunch people go further from the office, look into a shop and walk on round another corner while the hour lasts: at one o'clock
+  about a third more people are on foot in a big city, nearly as many as at a quarter to six.
+
 ### A crowd of all builds
 - Residents are built from slight to stout instead of nearly all slim, and one grown-up in ten wears shorts, not four in ten middle-aged
   men. Fewer women go to the office in a skirt. Friends walk a little further apart.
