@@ -2793,6 +2793,9 @@ fn veg_alpha(i: VOut) -> f32 {
         if (lod <= 1.6 && a > -0.5 * w) {
             a = select(-1.0, 1.0, clamp(a / max(w, 1e-4) + 0.5, 0.0, 1.0) > ign(i.clip.xy + vec2f(71.0, 29.0)));
         }
+        // a leaf right before the eye would fill half the view with one flat colour: one pushes it aside
+        let near = dot(i.rel, i.rel);
+        if (near < 0.4225 && smoothstep(0.28, 0.65, sqrt(near)) <= ign(i.clip.xy + vec2f(31.0, 7.0))) { a = -1.0; }
     } else if (mat == MAT_CAP && layer == 3) {
         // low-poly crowns: a lump the camera is about to enter thins out instead of filling the screen
         let r = length(i.rel);
