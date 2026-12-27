@@ -3596,6 +3596,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Weight shows: heavy people are heavy, thin ones thin (`weight` in a profile, residents too).
 - With ray tracing on, stubble, brows and lashes no longer cast solid shadows: they left dark patches on cheeks and jaws.
 
+### Faces, bags, shoes and collars from one metre (people version 94)
+- Hairlines of parted hair run out in fine hairs, brows thin out at their ends, and cheeks have a softer red.
+- Whoever has a shoulder bag carries a second bag on the other side, with its handle in the hand.
+- Backpacks have padded, rounded straps with webbing and a buckle, and a zip.
+- Coats, suits and jackets have collars with a round fold and lapels that begin under them. Pocket flaps have round corners.
+- Buttons of a shirt no longer come through a sweater, nor heels through a trouser leg. Soles close up to the shoe.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
