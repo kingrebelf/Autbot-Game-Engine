@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Edges of brooks
+- Brooks are at least two and a half metres wide, and their banks less steep: a narrow one was cut by dams of dry stones, and its bank
+  had torn edges.
+- On a wet bank only the stones glint. Earth and sand shone like silver.
+- Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
+
 ### People use the whole pavement
 - People walked in the same half metre of a pavement, however wide it was, and crossed the street in one tight bunch. They now use
   most of the width of pavements and crossings, keep a foot's width from the kerb and go round lamp posts.
