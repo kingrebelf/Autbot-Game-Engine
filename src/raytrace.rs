@@ -211,45 +211,12 @@ const NEW_BLAS_MS: f32 = 3.0;
 /// mesh is solid.
 type KnownEnt = ((u32, i32, u32), Option<MeshLook>);
 
-/// Goes along last frame's meshes (each run of one mesh once) beside this frame's. Both are in the order of
-/// `ent_draw::select`: by mesh, the solid ones and then those that dissolve, so the order starts again once.
-struct Along<'a> {
-    known: &'a [KnownEnt],
-    at: usize,
-    /// where the order starts again
-    again: usize,
-    last: (u32, i32, u32),
-}
-
-impl<'a> Along<'a> {
-    fn new(known: &'a [KnownEnt]) -> Self {
-        let again = known.windows(2).position(|w| w[1].0 < w[0].0).map_or(known.len(), |i| i + 1);
-        Along { known, at: 0, again, last: (0, i32::MIN, 0) }
-    }
-
-    /// The entry of mesh `k`, which is then passed. Mostly it is the next one or a few on; where a crowd comes or goes
-    /// it may be hundreds on, and nothing after it may be lost for that.
-    fn find(&mut self, k: (u32, i32, u32)) -> Option<KnownEnt> {
-        if k < self.last && self.at < self.again {
-            self.at = self.again;
-        }
-        self.last = k;
-        let end = if self.at < self.again { self.again } else { self.known.len() };
-        let near = (self.at + 8).min(end);
-        let j = match self.known[self.at..near].iter().position(|x| x.0 == k) {
-            Some(j) => self.at + j,
-            None => {
-                let j = self.at + self.known[self.at..end].partition_point(|x| x.0 < k);
-                // (what is past the end of this part is not for this mesh)
-                if self.known[..end].get(j)?.0 != k {
-                    return None;
-                }
-                j
-            }
-        };
-        self.at = j + 1;
-        Some(self.known[j])
-    }
+/// The entry of mesh `k` in last frame's list, looked for from `at` on (a few places: some entities left the list),
+/// which then goes past it.
+fn find_along(known: &[KnownEnt], at: &mut usize, k: (u32, i32, u32)) -> Option<KnownEnt> {
+    let j = (*at..known.len().min(*at + 8)).find(|&j| known[j].0 == k)?;
+    *at = j + 1;
+    Some(known[j])
 }
 
 /// Whether index `i` lies in one of these (start, length) ranges, which are sorted and apart from each other.
@@ -616,99 +583,33 @@ impl MainInst {
     }
 }
 
-/// Where an instance comes in the main TLAS's list: the ground in the order given, then the entities by mesh, as often
-/// as their order starts again (see `Along`).
-type Rank = (u32, u32, i32, u32);
-
-/// The main TLAS's instances as they were last built. Each keeps its place in the TLAS for as long as it is there: people,
-/// umbrellas and cars come and go in the middle of the list all the time, and to move up everything after them meant
-/// writing thousands of places in a frame. Only the places that differ are written, and the TLAS is built again only
-/// when there are any, or when a BLAS it uses was built this frame.
+/// The main TLAS's instance list as it was last built: only the places that differ from it are written, and the TLAS
+/// is built again only when there are any, or when a BLAS it uses was built this frame.
 #[derive(Default)]
 struct MainList {
-    /// by place in the TLAS
-    built: Vec<Option<MainInst>>,
-    /// last frame's list: each one's rank and place
-    order: Vec<(Rank, u32)>,
-    /// the next list, kept for its room
-    next: Vec<(Rank, u32)>,
-    /// places with nothing in them
-    holes: Vec<u32>,
+    built: Vec<MainInst>,
     valid: bool,
 }
 
 impl MainList {
-    /// How many places of the TLAS are in use, with the holes among them.
-    fn places(&self) -> usize {
-        self.built.len()
-    }
-
-    /// Whether the TLAS must be built from `new`. `put` gets each place whose instance is another one now (None: it is
-    /// empty), or uses a BLAS made this frame (`fresh`); `new` is empty afterwards.
-    fn update(&mut self, new: &mut Vec<MainInst>, fresh: &FxHashSet<MainBlas>, blas_built: bool, mut put: impl FnMut(usize, Option<&MainInst>)) -> bool {
-        const NONE: u32 = u32::MAX;
-        // (every place is walked whenever the TLAS is built: closed up when too many are empty)
-        if !self.valid || self.holes.len() > 256 + new.len() / 8 {
+    /// Whether the TLAS must be built from `new`. `put` gets each place whose instance is another one now, or uses a
+    /// BLAS made this frame (`fresh`); `new` is empty afterwards.
+    fn update(&mut self, new: &mut Vec<MainInst>, fresh: &FxHashSet<MainBlas>, blas_built: bool, mut put: impl FnMut(usize, &MainInst)) -> bool {
+        if !self.valid {
             self.built.clear();
-            self.order.clear();
-            self.holes.clear();
-            self.valid = false;
         }
-        let mut build = blas_built || !self.valid;
-        // 1. who was there last frame stays where they were
-        self.next.clear();
-        self.next.reserve(new.len());
-        let (mut part, mut last) = (1, (0, i32::MIN, 0));
-        let mut old = 0;
-        let had = self.holes.len();
+        let mut build = blas_built || !self.valid || self.built.len() != new.len();
+        self.built.reserve(new.len().saturating_sub(self.built.len()));
         for (i, m) in new.iter().enumerate() {
-            let rank = match m.blas {
-                MainBlas::Entity(k) => {
-                    part += (k < last) as u32;
-                    last = k;
-                    (part, k.0, k.1, k.2)
-                }
-                _ => (0, i as u32, 0, 0),
-            };
-            while let Some(o) = self.order.get(old).filter(|o| o.0 < rank) {
-                self.holes.push(o.1);
-                old += 1;
+            match self.built.get_mut(i) {
+                Some(b) if b.is_still(m) && (fresh.is_empty() || !fresh.contains(&m.blas)) => continue,
+                Some(b) => *b = *m,
+                None => self.built.push(*m),
             }
-            let place = match self.order.get(old) {
-                Some(o) if o.0 == rank => {
-                    old += 1;
-                    o.1
-                }
-                _ => NONE,
-            };
-            self.next.push((rank, place));
-        }
-        self.holes.extend(self.order[old..].iter().map(|o| o.1));
-        let left: Vec<u32> = self.holes[had..].to_vec();
-        // 2. the others take what is free
-        for (m, n) in new.iter().zip(&mut self.next) {
-            if n.1 == NONE {
-                n.1 = self.holes.pop().unwrap_or_else(|| {
-                    self.built.push(None);
-                    self.built.len() as u32 - 1
-                });
-                self.built[n.1 as usize] = None;
-            }
-            let b = &mut self.built[n.1 as usize];
-            if b.as_ref().is_some_and(|b| b.is_still(m)) && (fresh.is_empty() || !fresh.contains(&m.blas)) {
-                continue;
-            }
-            *b = Some(*m);
-            put(n.1 as usize, Some(m));
+            put(i, m);
             build = true;
         }
-        // 3. what nobody took is empty now (`holes` was taken from its end: what is left of it is its beginning)
-        for p in left.iter().take(self.holes.len().saturating_sub(had)) {
-            self.built[*p as usize] = None;
-            put(*p as usize, None);
-            build = true;
-        }
-        std::mem::swap(&mut self.order, &mut self.next);
+        self.built.truncate(new.len());
         new.clear();
         self.valid = true;
         build
@@ -1112,7 +1013,7 @@ impl Rt {
         let mut looked: FxHashSet<(u32, i32, u32)> = Default::default();
         let known = std::mem::take(&mut self.known_ents);
         let mut now_known: Vec<KnownEnt> = Vec::with_capacity(ents.len());
-        let mut along = Along::new(&known);
+        let mut at = 0;
         // New meshes come by the hundred when a town streams in, and one BLAS takes some 50 us to prepare: past
         // `NEW_BLAS_MS` the others wait for the next frames (`later`). The largest on screen come first in `ents`.
         let whole = self.whole || !self.laid;
@@ -1120,12 +1021,7 @@ impl Rt {
         let mut later: FxHashSet<(u32, i32, u32)> = Default::default();
         for e in ents {
             let k = (e.first_index, e.base_vertex, e.index_count);
-            // (one more of the mesh before it: an umbrella, a bag, a lamp post)
-            if let Some(same) = now_known.last().filter(|x: &&KnownEnt| x.0 == k).copied() {
-                now_known.push(same);
-                continue;
-            }
-            if let Some(old) = along.find(k)
+            if let Some(old) = find_along(&known, &mut at, k)
                 && (old.1.is_none() || self.ent_dirty.is_empty() || !self.ent_dirty.contains(&(k.0, k.1)))
             {
                 now_known.push(old);
@@ -1222,7 +1118,6 @@ impl Rt {
         if !later.is_empty() {
             now_known.retain(|e| !later.contains(&e.0));
         }
-        now_known.dedup_by_key(|e| e.0);
         self.known_ents = now_known;
         list.truncate(self.max_main);
         if let Some(c) = tlas_cap(list.len(), self.tlas.get().len(), MIN_MAIN, self.max_main) {
@@ -1231,12 +1126,9 @@ impl Rt {
             self.main_list.valid = false;
             self.regroup = true;
         }
+        let n = list.len();
         let (dummy, ground, meshes, tlas) = (&self.dummy, &self.terrain, &self.ents, &mut self.tlas);
         let build_main = self.main_list.update(&mut list, &fresh, main_blas_built, |i, m| {
-            let Some(m) = m else {
-                tlas[i] = None;
-                return;
-            };
             let blas = match m.blas {
                 MainBlas::Dummy => Some(dummy),
                 MainBlas::Terrain(s) => ground.get(s as usize).and_then(|b| b.as_ref()),
@@ -1245,7 +1137,6 @@ impl Rt {
             tlas[i] = blas.map(|b| wgpu::TlasInstance::new(b, m.xf, m.data, m.mask));
         });
         self.main_scratch = list;
-        let n = self.main_list.places();
         for i in n..self.n_total {
             self.tlas[i] = None;
         }
@@ -1436,25 +1327,12 @@ mod tests {
     fn last_frames_list_is_followed_past_changes() {
         use super::*;
         let known: Vec<KnownEnt> = (0..10u32).map(|i| ((i, 0, 3), Some(MeshLook { mean: [i as f32; 4], windows: false }))).collect();
-        let mut along = Along::new(&known);
-        // two that left (3 and 4), and then 7 and 8
-        let found: Vec<Option<f32>> = [0, 1, 2, 5, 6, 9].iter().map(|&i| along.find((i, 0, 3)).map(|f| f.1.unwrap().mean[0])).collect();
-        assert_eq!(found, [Some(0.0), Some(1.0), Some(2.0), Some(5.0), Some(6.0), Some(9.0)]);
+        let mut at = 0;
+        // one new at the front, two that left (3 and 4), one new in between
+        let found: Vec<Option<f32>> = [99, 0, 1, 2, 5, 98, 6, 9].iter().map(|&i| find_along(&known, &mut at, (i, 0, 3)).map(|f| f.1.unwrap().mean[0])).collect();
+        assert_eq!(found, [None, Some(0.0), Some(1.0), Some(2.0), Some(5.0), None, Some(6.0), Some(9.0)]);
         // the same mesh with another number of indices is another one
-        assert!(Along::new(&known).find((0, 0, 6)).is_none());
-        // hundreds that left at once, new ones between, and the dissolving ones, whose order starts again
-        let all = |l: &[u32]| -> Vec<KnownEnt> { l.iter().map(|&i| ((i, 0, 3), None)).collect() };
-        let known = all(&(0..500).chain(100..300).collect::<Vec<u32>>());
-        let mut along = Along::new(&known);
-        for (i, there) in [(3, true), (400, true), (499, true), (900, false), (50, false), (101, true), (290, true), (299, true), (300, false)] {
-            assert_eq!(along.find((i, 0, 3)).is_some(), there, "{i}");
-        }
-        // one that is new among the solid ones and dissolved last frame does not lead astray
-        let known = all(&[1, 2, 5, 6, 3, 4]);
-        let mut along = Along::new(&known);
-        for (i, there) in [(1, true), (3, false), (5, true), (6, true), (3, true), (4, true)] {
-            assert_eq!(along.find((i, 0, 3)).is_some(), there, "{i}");
-        }
+        assert!(find_along(&known, &mut 0, (0, 0, 6)).is_none());
     }
 
     /// How long the list of a big city takes when nothing moves: `cargo test --release main_list_speed -- --ignored --nocapture`
@@ -1483,7 +1361,7 @@ mod tests {
         // the places written for a list, None when nothing has to be built
         let mut run = |m: &mut MainList, l: &[MainInst], fresh: &rustc_hash::FxHashSet<MainBlas>, built: bool| {
             let (mut l, mut put) = (l.to_vec(), vec![]);
-            let build = m.update(&mut l, fresh, built, |i, m| put.push(if m.is_some() { i as i32 } else { -(i as i32) }));
+            let build = m.update(&mut l, fresh, built, |i, _| put.push(i));
             assert!(l.is_empty());
             build.then_some(put)
         };
@@ -1503,58 +1381,15 @@ mod tests {
         for (new, put) in [
             (vec![inst(0, 1.0), inst(1, 2.5)], vec![1]),
             (vec![inst(0, 1.0), inst(1, 2.5), inst(2, 0.0)], vec![2]),
-            (vec![inst(0, 1.0)], vec![-1, -2]),
+            (vec![inst(0, 1.0)], vec![]),
             (vec![MainInst { blas: MainBlas::Dummy, ..inst(0, 1.0) }], vec![0]),
         ] {
             assert_eq!(run(&mut m, &new, &none, false), Some(put));
-            assert_eq!(m.built.iter().flatten().copied().collect::<Vec<_>>(), new);
+            assert_eq!(m.built, new);
         }
         // a TLAS made again: everything
         m.valid = false;
         assert_eq!(run(&mut m, &two, &none, false), Some(vec![0, 1]));
-    }
-
-    /// Entities in the order of `ent_draw::select`; the same ones wherever they stand in the TLAS.
-    #[test]
-    fn a_crowd_that_comes_and_goes_moves_nobody_else() {
-        use super::*;
-        let inst = |mesh: u32, x: f32| MainInst { blas: MainBlas::Entity((mesh, 0, 3)), xf: [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], data: mesh, mask: 1 };
-        let (mut m, none) = (MainList::default(), FxHashSet::default());
-        let mut tlas: Vec<Option<MainInst>> = vec![None; 4096];
-        let mut seed = 7u32;
-        let mut roll = |n: u32| {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            (seed >> 8) % n
-        };
-        for frame in 0..400 {
-            let mut list = vec![MainInst { blas: MainBlas::Dummy, ..inst(0, 0.0) }];
-            list.extend((0..5 + roll(3)).map(|i| MainInst { blas: MainBlas::Terrain(roll(40)), ..inst(i, 1.0) }));
-            // houses, umbrellas (one mesh, more or fewer in every frame), houses again, and some that dissolve
-            let crowd = if frame % 50 == 49 { 0 } else { 100 + roll(60) };
-            list.extend((0..500).map(|i| inst(i, i as f32)));
-            list.extend((0..crowd).map(|i| inst(500, i as f32)));
-            list.extend((501..1000).map(|i| inst(i, i as f32)));
-            list.extend((0..roll(30)).map(|i| inst(i * 7, 0.5)));
-            let (mut l, mut writes) = (list.clone(), 0);
-            m.update(&mut l, &none, false, |i, x| {
-                tlas[i] = x.copied();
-                writes += 1;
-            });
-            assert!(frame == 0 || writes < 240, "frame {frame}: {writes} places written");
-            let there = |l: &mut dyn Iterator<Item = MainInst>| {
-                let mut v: Vec<String> = l.map(|x| format!("{x:?}")).collect();
-                v.sort();
-                v
-            };
-            assert_eq!(there(&mut tlas.iter().flatten().copied()), there(&mut list.into_iter()), "frame {frame}");
-            assert!(tlas[m.places()..].iter().all(|x| x.is_none()));
-            assert_eq!(m.built.iter().filter(|x| x.is_none()).count(), m.holes.len());
-        }
-        // closed up when most of it has gone: what is past its end is the caller's to clear
-        let mut few = vec![inst(1, 0.0), inst(2, 0.0)];
-        m.update(&mut few.clone(), &none, false, |_, _| {});
-        assert!(m.update(&mut few, &none, false, |i, x| assert!(i < 2 && x.is_some())));
-        assert_eq!(m.places(), 2);
     }
 
     #[test]
