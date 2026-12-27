@@ -1017,8 +1017,8 @@ fn a_road_that_goes_on_as_another_leaves_no_gap() {
             let line = if back { [turn * 80.0, Vec2::ZERO] } else { [Vec2::ZERO, turn * 80.0] };
             let mut b = router.build_line(1, "street", &line, "test").unwrap();
             if two_plans {
-                assert_eq!(grading::seams(&mut [&mut a, &mut b], &[0, 1]), [true, true]);
-                assert_eq!(grading::seams(&mut [&mut a, &mut b], &[0, 1]), [false, false], "once is enough");
+                assert_eq!(grading::seams(&mut [&mut a, &mut b], &[0, 1], |_| false), [true, true]);
+                assert_eq!(grading::seams(&mut [&mut a, &mut b], &[0, 1], |_| false), [false, false], "once is enough");
             } else {
                 grading::join(&mut [&mut a, &mut b]);
             }

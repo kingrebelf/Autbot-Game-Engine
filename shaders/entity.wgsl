@@ -1513,15 +1513,24 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             // (sawn by eye: not quite square to the road; broken out here and there along the cut)
             let g = f + vec2f(0.07 * (h1(cell, 251u) - 0.5) * (f.y - lo.y), 0.05 * (h1(cell, 252u) - 0.5) * (f.x - lo.x));
             let edge = min(g - lo, hi - g);
-            let pd = min(edge.x, edge.y) + (0.014 * vn(uv * 5.3, 216u) - 0.07 * smoothstep(0.25, 0.7, vn(uv * 1.9, 253u))) * mid_fade;
-            let aa = clamp(fw * 0.5, 0.003, 0.36);
+            var pd = min(edge.x, edge.y) + (0.014 * vn(uv * 5.3, 216u) - 0.07 * smoothstep(0.25, 0.7, vn(uv * 1.9, 253u))) * mid_fade;
+            var aa = clamp(fw * 0.5, 0.003, 0.36);
+            if (!town) {
+                // On a country road nobody saws: the mix is tipped into the hole, spread with a rake and driven flat. Its
+                // corners are round, its side wanders, and it thins out over the old surface and crumbles there.
+                let round_ = min(0.35 + 0.35 * h1(cell, 256u), 0.45 * min(hi.x - lo.x, hi.y - lo.y));
+                let in_corner = round_ - length(max(vec2f(round_) - edge, vec2f(0.0)));
+                let wander = 0.15 * vn(uv * 0.83, 257u) + 0.075 * vn(uv * 2.3, 258u) * (1.0 - smoothstep(0.15, 0.4, fw)) + 0.03 * vn(uv * 8.1, 259u) * mid_fade;
+                pd = min(in_corner, min(edge.x, edge.y)) - 0.10 + wander;
+                aa = max(aa, 0.025 + 0.05 * h1(cell, 260u));
+            }
             fresh = repairs * smoothstep(-aa, aa, pd);
             // raked and rolled by hand: open and pale in one place, fat with tar in another, dusty where it has sunk
             let lay = fbm_aa(uv * 1.6, 4u, 254u, 1.6, fw);
             age = mix(age, clamp(age * (0.08 + 0.46 * h1(cell, 215u)) + 0.12 * lay, 0.0, 1.0), fresh);
             // the tar along the cut wears off in stretches
             let kept = smoothstep(-0.50, 0.0, vn(uv * 0.8 + cell, 255u));
-            seam = line_aa(pd, 0.05 * (0.55 + 0.6 * kept), fw) * mid_fade * kept * step(0.2, h1(cell, 195u));
+            seam = line_aa(pd, 0.05 * (0.55 + 0.6 * kept), fw) * mid_fade * kept * step(0.2, h1(cell, 195u)) * select(0.45, 1.0, town);
         }
     }
 
@@ -5869,7 +5878,9 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
     // (what haemoglobin takes out: green and blue; and melanin: blue most)
     // (old skin is thinner but has fewer vessels: its cheeks are no longer rosy all over)
-    let blood = (z.z * (0.17 + 0.29 * who.w) * (1.0 - 0.40 * who.y) + blotch * (0.17 + 0.06 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    // (never an even patch, which is rouge: it breaks up into spots and clouds)
+    let flush = clamp(0.52 + 0.8 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.2, 0.85);
+    let blood = (z.z * flush * (0.17 + 0.24 * who.w) * (1.0 - 0.40 * who.y) + blotch * (0.17 + 0.06 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
     let brown = (mid.w - 0.5) * 0.16 * (0.6 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young

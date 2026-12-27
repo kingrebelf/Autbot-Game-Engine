@@ -1339,7 +1339,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 // Size: the age of the patch, and within it a few giants and many that lag behind.
                 let ind = rnd(0x56);
                 let size_of = |ind: f32| {
-                    let s = 0.40 + 0.56 * age + (0.16 + 0.18 * age) * (ind - 0.5) + if ind > 0.94 { 0.30 * age } else { 0.0 };
+                    let s = 0.40 + 0.56 * age + (0.20 + 0.34 * age) * (ind - 0.5) + if ind > 0.94 { 0.30 * age } else { 0.0 };
                     (s * (1.0 - 0.55 * krumm)).clamp(0.30, 1.5)
                 };
                 let mut scale = size_of(ind);

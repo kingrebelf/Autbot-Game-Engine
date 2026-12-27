@@ -64,6 +64,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   place and narrow in the next.
 - The short run from one pool to the next lies slantwise over the bed, not as a straight bar across it.
 - The bank a brook has cut is bare earth in layers with stones at its foot, and sand thins out over pebbles without an outline.
+- Stones and sand on a bank lie flat on it and keep their shape. They used to be drawn from straight above, long and thin like needles.
+- A brook drops its sand in bars, with stones and cut earth between them, and the steep sides of its bed are earth under the water.
+- Old crust, greyer and glazed, shows in torn rags through the fresh snow close by.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
@@ -117,6 +120,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
+### People on wet roads, and mended country roads
+- No dark box lies on the wet road behind somebody any more: the road mirrors the street beside them, with a little shade
+  at their shoes. The road under a car stays dark.
+- Repairs on country roads have round corners and a wandering, crumbling edge instead of straight saw cuts, and less tar
+  along it.
+- The slope from a pavement down to the stone paving of a modern building is cast concrete. The courses of the stone
+  bent there and ran in waves.
 
 ### Lamp streaks without ripples
 - The light of headlamps and street lamps lies on a wet road as a soft unbroken streak with a little grain. It was cut
@@ -973,6 +984,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   shops stop at its edge.
 - Highways keep out of ports, airports and works: a motorway begins past them, and a slower road goes round. Streets that
   end a few metres apart meet at one junction, and a street goes on to a road just ahead of its end.
+- When highways are laid anew, the kerbs of town streets close where the old ones came in and open where the new ones do, a
+  street whose turning place a highway runs through ends on that highway, and no cemetery hangs down a cliff.
 - Roads join and end as real ones do. A wide road narrows over some 40 m to the street it goes on as, with kerbs,
   pavements and the centre line running through and its lanes merging; streets that stopped short of each other are joined;
   and a street that leads nowhere closes in a round turning place with a kerb and a pavement, which cars and walkers go
@@ -3390,6 +3403,23 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The whites of the eyes redden towards the corners and carry fine veins, tears shine along the lower lid, and the line
   between the lips is dark flesh, not a black stroke. Old cheeks are less red.
 - Every other person who stands with hanging arms keeps one half bent before the thigh.
+- People up close: foreheads are lower and rounder, hairlines wander instead of running in one clean bow and no longer
+  step at men's temples, women's cheeks flush in uneven clouds instead of an even patch, a jacket's collar closes over
+  the cut edge of its front (a dark torn-looking tab showed there), and a few more men clasp their hands or hold an arm
+  (people version `charstudio-90`).
+
+### Willows, meadows and shrubs up close
+
+- Willow leaves are slender and limp, differ in size, bow over towards the tip of their twig and are silvery underneath.
+- Grass of a wild meadow stands longer and thicker, over last year's dead grass instead of a smooth green ground.
+- A few leaves of every shrub are brown, curled or eaten through.
+
+### Crowns of boughs, knee-deep meadows
+
+- A broadleaved crown is made of separate boughs with sky between them; each has a lit top and a shaded underside.
+- Rich meadows stand knee-deep, with more flowering stalks at hip height.
+- Trees of one wood differ more in height, and the temperate kinds have their own green: light birch and maple, dark oak
+  and spruce.
 
 ## 0.1.0
 
