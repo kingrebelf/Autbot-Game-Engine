@@ -17,6 +17,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - People walk along the main streets, where the shops and stops are, unless the way round is a third longer, so the avenues of a
   city are fuller than its side streets.
 - The avenues of a big city have as many cars as wait at their lights at that hour, not as many as would pass on a free road.
+- They stay full: drivers follow the wide streets rather than turning off into side streets, and when the clock is set to another time
+  of day, that hour's cars are on the streets at once. Fewer black cars, more silver, blue and red ones.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
@@ -50,6 +52,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   At upright joints these ledges break off, step up or down or are gone, and what grows on them is dull and dry.
 - Snow has wind-packed drifts, ridges and crust close by and ends in a ragged edge; few small stones lie on it. The ripples
   of a beach swing and leave loose sand between them, and loose stones have many greys.
+- Brooks have banks of earth and gravel, with bare rock only here and there. Stones in lying snow stand sunk in it and carry
+  a cap of it, and the hollows between drifts show under a high sun too.
 - Sandy coasts are sand down to the water, with shingle on a stretch here and there; waves leave their stones in lines, most
   of them small. Dark shingle came up in every trough of the ripples. Pools of a marsh gather in its hollows.
 - Brooks and rivers of a simulated planet bend, widen and narrow, with a steep bank in one place and a flat bar of stones in

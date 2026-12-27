@@ -469,6 +469,8 @@ pub struct TrafficSim {
     /// the camera, for coarse updates and bodies (None: everything fine, nothing materialized)
     pub focus: Option<Vec2>,
     pub hour: f32,
+    /// the hour `spawn::maintain` last kept the density for
+    kept_hour: Option<f32>,
     pub stats: Stats,
     pub violations: VecDeque<Violation>,
     /// (kind, data) for the engine to emit
@@ -529,6 +531,7 @@ impl TrafficSim {
             busy_crossings: HashSet::new(),
             focus: None,
             hour: 9.0,
+            kept_hour: None,
             stats: Stats::default(),
             violations: VecDeque::new(),
             events: vec![],
