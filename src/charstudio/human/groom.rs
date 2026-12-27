@@ -1295,7 +1295,8 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let bend = g.bend + j.side * if loose { 0.10 } else if matches!(h.style, "short" | "fade") { 0.07 } else { 0.02 } * if up { 0.4 } else { 1.0 };
                 let raw = if up { h.gathered(&j.r, (0.0018 + 0.0045 * j.layer) * h.k) } else { h.grow(&j.r, &c, bend) };
                 let run: f32 = raw.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-                let seg = if curly { 0.0088 } else if h.style == "bob" { 0.021 } else if long { 0.030 - 0.004 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
+                // (a fringe goes round the bend of the brow: in long pieces its locks cut through one another there)
+                let seg = if long && m.in_fringe(j.r.q) { 0.014 } else if curly { 0.0088 } else if h.style == "bob" { 0.021 } else if long { 0.030 - 0.004 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
                 let rows = ((run / seg * d.rows * if j.l == 0 { 0.7 } else { 1.0 }) as usize).clamp(3, if curly { 18 } else { 14 }) + 1;
                 // (the skull is roundest at the hairline, where the hair lies closest to it)
                 let pow = if long || up { 1.35 } else { 1.1 };
@@ -1336,7 +1337,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 // would show through the middle of every one)
                 let chord = run / (rows - 1) as f32;
                 let sag = 0.0010 * h.k + chord * chord / (8.0 * 0.085 * h.k);
-                let roll = (j.u[2] - 0.5) * 2.0 * x.roll;
+                let roll = (j.u[2] - 0.5) * 2.0 * x.roll * if long && m.in_fringe(j.r.q) { 0.3 } else { 1.0 };
                 let free = line.clone();
                 for (i, p) in line.iter_mut().enumerate() {
                     if i > 0 {
@@ -1408,6 +1409,16 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                             if i > 0 {
                                 line[i] += n * (s * 0.7).min(0.003);
                             }
+                        }
+                    }
+                }
+                // (the locks of a fringe lie on one another, each at its own height all the way: crossing, they show in patches)
+                if long && m.in_fringe(j.r.q) {
+                    let own = sag + (0.0012 + 0.0075 * j.layer / 1.2 + 0.0010 * j.u[2]) * h.k;
+                    for (i, p) in line.iter_mut().enumerate().skip(1) {
+                        if let Some(hit) = h.around.at(*p) {
+                            *p += hit.n * (own - hit.d) * if i == 1 { 0.7 } else { 1.0 };
+                            face[i] = face[i].lerp(hit.n, 0.7).normalize_or(hit.n);
                         }
                     }
                 }
