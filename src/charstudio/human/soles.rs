@@ -126,6 +126,31 @@ fn one(shoe: &Piece, side: f32, fine: bool, thick: f32, laces: bool, out: &mut B
             e.y = y;
         }
     }
+    // (nor may one see through under a shoe that stands higher than its sole: how high its underside is a little way in)
+    let faces: Vec<([Vec2; 3], [f32; 3])> = shoe
+        .tris
+        .iter()
+        .map(|t| t.map(|i| shoe.pos[i as usize]))
+        .filter(|t| t[0].x * side > 0.0)
+        .map(|t| (t.map(own), t.map(|p| p.y - ground)))
+        .collect();
+    let heights = |q: Vec2| {
+        faces.iter().filter_map(move |(t, y)| {
+            let d = (t[1] - t[0]).perp_dot(t[2] - t[0]);
+            if d.abs() < 1e-10 {
+                return None;
+            }
+            let (u, v) = ((q - t[0]).perp_dot(t[2] - t[0]) / d, (t[1] - t[0]).perp_dot(q - t[0]) / d);
+            (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then(|| y[0] + (y[1] - y[0]) * u + (y[2] - y[0]) * v)
+        })
+    };
+    for (e, arch) in edge.iter().zip(&mut arch) {
+        let to = Vec2::new(e.x.clamp(0.2 * long, 0.8 * long), 0.0) - *e;
+        let under = heights(*e + to.normalize_or_zero() * 0.03 * long).fold(f32::MAX, f32::min) / long;
+        if under < 0.13 {
+            *arch = arch.max(under);
+        }
+    }
     let edge: Vec<Vec2> = (0..n).map(|i| (edge[(i + n - 1) % n] + edge[i] * 2.0 + edge[(i + 1) % n]) / 4.0).collect();
     let arch: Vec<f32> = (0..n).map(|i| arch[i].max((arch[(i + n - 1) % n] + arch[(i + 1) % n]) / 2.0)).collect();
     // --- the sole: a band from under the shoe up its side, thicker under the heel, lifting at the toe
@@ -152,7 +177,7 @@ fn one(shoe: &Piece, side: f32, fine: bool, thick: f32, laces: bool, out: &mut B
         }
     }
     // (facing out, whichever way the outline ran)
-    let faces: f32 = out.tris[out.tris.len() - 2 * n as usize * (rows.len() - 1)..]
+    let outward: f32 = out.tris[out.tris.len() - 2 * n as usize * (rows.len() - 1)..]
         .iter()
         .map(|t| {
             let p = t.map(|i| out.pos[i as usize]);
@@ -161,7 +186,7 @@ fn one(shoe: &Piece, side: f32, fine: bool, thick: f32, laces: bool, out: &mut B
             (p[1] - p[0]).cross(p[2] - p[0]).dot(Vec3::new(m.x, 0.0, m.z))
         })
         .sum();
-    if faces < 0.0 {
+    if outward < 0.0 {
         let from = out.tris.len() - 2 * (n as usize) * (rows.len() - 1);
         out.tris[from..].iter_mut().for_each(|t| t.swap(1, 2));
     }
@@ -169,26 +194,7 @@ fn one(shoe: &Piece, side: f32, fine: bool, thick: f32, laces: bool, out: &mut B
         return;
     }
     // --- laces: crossed from the tongue down over the instep
-    let flats: Vec<([Vec2; 3], [f32; 3])> = shoe
-        .tris
-        .iter()
-        .map(|t| t.map(|i| shoe.pos[i as usize]))
-        .filter(|t| t[0].x * side > 0.0)
-        .map(|t| (t.map(own), t.map(|p| p.y - ground)))
-        .collect();
-    let height = |q: Vec2| {
-        flats
-            .iter()
-            .filter_map(|(t, y)| {
-                let d = (t[1] - t[0]).perp_dot(t[2] - t[0]);
-                if d.abs() < 1e-10 {
-                    return None;
-                }
-                let (u, v) = ((q - t[0]).perp_dot(t[2] - t[0]) / d, (t[1] - t[0]).perp_dot(q - t[0]) / d);
-                (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then(|| y[0] + (y[1] - y[0]) * u + (y[2] - y[0]) * v)
-            })
-            .fold(None, |a: Option<f32>, y| Some(a.map_or(y, |a| a.max(y))))
-    };
+    let height = |q: Vec2| heights(q).fold(None, |a: Option<f32>, y| Some(a.map_or(y, |a| a.max(y))));
     let mut over: Vec<f32> = mine.iter().map(|&i| own(shoe.pos[i]).y).collect();
     over.sort_by(f32::total_cmp);
     let line = over[over.len() / 2];

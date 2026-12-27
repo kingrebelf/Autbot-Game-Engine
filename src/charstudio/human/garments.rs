@@ -807,7 +807,59 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     for (p, room) in out.iter_mut().zip(&room).filter(|(p, _)| !["shoes", "boots", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat")) {
         bare.clear(p, &ward.covered, room);
     }
+    heels_in(&mut out);
     out
+}
+
+/// Where a line from `o` along `d` goes through a triangle, in lengths of `d`.
+fn meets(o: Vec3, d: Vec3, t: &[Vec3; 3]) -> Option<f32> {
+    let (a, b) = (t[1] - t[0], t[2] - t[0]);
+    let p = d.cross(b);
+    let det = a.dot(p);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let s = o - t[0];
+    let u = s.dot(p) / det;
+    let q = s.cross(a);
+    let v = d.dot(q) / det;
+    (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then(|| b.dot(q) / det).filter(|x| *x > 0.0)
+}
+
+/// The heel of a shoe and the tab on it stay inside the trouser leg that hangs over them.
+fn heels_in(out: &mut [Piece]) {
+    let legs: Vec<[Vec3; 3]> = out.iter().filter(|p| ["trousers", "chinos", "jeans", "joggers", "overalls"].contains(&p.name.as_str())).flat_map(|p| p.tris.iter().map(|t| t.map(|i| p.pos[i as usize]))).collect();
+    if legs.is_empty() {
+        return;
+    }
+    for p in out.iter_mut().filter(|p| ["shoes", "boots"].contains(&p.name.as_str())) {
+        let ground = p.pos.iter().map(|v| v.y).fold(f32::MAX, f32::min);
+        for side in [1.0f32, -1.0] {
+            let long = {
+                let z = p.pos.iter().filter(|v| v.x * side > 0.0).fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.z), a.1.max(v.z)));
+                z.1 - z.0
+            };
+            let near: Vec<[Vec3; 3]> = legs.iter().filter(|t| t[0].x * side > 0.0 && t.iter().any(|v| v.y < ground + 1.2 * long)).copied().collect();
+            let ring: Vec<Vec3> = near.iter().flatten().filter(|v| v.y < ground + 0.6 * long).copied().collect();
+            if ring.is_empty() {
+                continue;
+            }
+            let mid = ring.iter().sum::<Vec3>() / ring.len() as f32;
+            for v in p.pos.iter_mut().filter(|v| v.x * side > 0.0) {
+                let c = mid.with_y(v.y);
+                let d = *v - c;
+                if d.z > -0.5 * d.x.abs() {
+                    continue;
+                }
+                // (how far out the cloth is that way, in parts of the way to the shoe)
+                let cloth = near.iter().filter_map(|t| meets(c, d, t)).fold(0.0, f32::max);
+                let room = 0.012 * long / d.length().max(1e-6);
+                if cloth > 0.7 && cloth < 1.0 + room {
+                    *v = c + d * (cloth - room).min(1.0);
+                }
+            }
+        }
+    }
 }
 /// What a set of flat pieces is laid on: the skin with everything worn so far, seen flat.
 fn worn_flat(ward: &mut Wardrobe, low: f32) -> Made {
