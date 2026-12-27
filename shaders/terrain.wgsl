@@ -2835,6 +2835,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
 
     m.albedo = g.a.rgb;
+    // (and silt lies over the slopes of the bed)
+    m.albedo = mix(m.albedo, vec3f(0.130, 0.115, 0.085), 0.45 * drowned * smoothstep(0.03, 0.16, lay_slope));
     if ((flags & 2u) == 0u) {
         // bodies without vegetation: two-tone regolith with the rock texture's relief, darker on slopes
         let rk = ground_layer(G_ROCK, uvf, dxf, dyf, near_w, 1.0);
