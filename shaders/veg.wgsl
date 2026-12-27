@@ -2805,15 +2805,15 @@ fn veg_alpha(i: VOut) -> f32 {
         if (lod <= 1.6 && a > -0.5 * w) {
             a = select(-1.0, 1.0, clamp(a / max(w, 1e-4) + 0.5, 0.0, 1.0) > ign(i.clip.xy + vec2f(71.0, 29.0)));
         }
-        if (layer == 17 && lod <= 1.6 && i.sea.w > -0.5) {
+        if (layer == 17 && lod <= 0.8 && a > 0.0 && i.sea.w > -0.5) {
             // insects have been at some of a shrub's leaves: a hole or two, each leaf its own (it has one colour throughout)
             let own = dot(round(i.color * 255.0), vec3f(1.0, 17.0, 59.0));
             let r = fract(own * vec4f(0.6180340, 0.7548777, 0.5698403, 0.3247180));
             if (r.x < 0.24) {
                 let q = i.uv - vec2f(0.32 + 0.36 * r.y, 0.30 + 0.42 * r.z);
-                let ragged = 0.020 * sin(atan2(q.y, q.x) * 5.0 + 20.0 * r.w);
                 let hole = min(length(q * vec2f(1.0, 0.8)) - 0.050 - 0.050 * r.w, length(q + vec2f(0.13 - 0.26 * r.w, 0.17)) - 0.045);
-                if (hole + ragged < 0.0) { a = -1.0; }
+                // (the ragged edge only where it can matter)
+                if (hole < 0.020 && (hole < -0.020 || hole + 0.020 * sin(atan2(q.y, q.x) * 5.0 + 20.0 * r.w) < 0.0)) { a = -1.0; }
             }
         }
         // a leaf right before the eye would fill half the view with one flat colour: one pushes it aside

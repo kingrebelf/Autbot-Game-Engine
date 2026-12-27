@@ -629,6 +629,8 @@ pub enum LeafKind {
     Maple,
     Ovate,
     Lance,
+    /// as slender, and limp: it bows over towards the tip of its twig (willow)
+    Limp,
     Pinna,
 }
 
@@ -653,11 +655,13 @@ pub struct Canvas {
     pub nrm: Vec<Vec2>,
     pub tr: Vec<f32>,
     pub hgt: Vec<f32>,
+    /// photographed leaves are drawn slimmer and bowed (`LeafKind::Limp`)
+    limp: bool,
 }
 
 impl Canvas {
     pub fn new(n: usize, wrap: bool) -> Self {
-        Canvas { n, wrap, col: vec![Vec3::ZERO; n * n], sd: vec![-1e3; n * n], nrm: vec![Vec2::ZERO; n * n], tr: vec![0.0; n * n], hgt: vec![0.0; n * n] }
+        Canvas { n, wrap, col: vec![Vec3::ZERO; n * n], sd: vec![-1e3; n * n], nrm: vec![Vec2::ZERO; n * n], tr: vec![0.0; n * n], hgt: vec![0.0; n * n], limp: false }
     }
 
     #[inline]
@@ -732,9 +736,9 @@ impl Canvas {
         let tilt = if len <= self.n as f32 * 0.45 { Vec2::new(hashf(seed as i32, 11, 77) - 0.5, hashf(seed as i32, 13, 77) - 0.5) * 1.1 } else { Vec2::ZERO };
         let e = (1.0 / len).max(0.004);
         // (the scanned willow is a broad-leaved one: a weeping willow's leaf is ten times as long as it is wide)
-        let slim = if set == LeafSet::Willow { 0.62 } else { 1.0 };
+        let slim = if self.limp { 0.68 } else { 1.0 };
         // (and it is limp: it bows over towards the tip of its twig, which hangs, each leaf by its own amount)
-        let bow = if set == LeafSet::Willow { ay.y * (0.12 + 0.42 * hashf(seed as i32, 25, 77)) } else { 0.0 };
+        let bow = if self.limp { ay.y * (0.12 + 0.42 * hashf(seed as i32, 25, 77)) } else { 0.0 };
         let (ex, ey) = (ex + bow.abs() * len, ey + bow.abs() * len);
         for py in (base.y + mid.y - ey).floor() as i32..=(base.y + mid.y + ey).ceil() as i32 {
             for px in (base.x + (mid.x - ex) * wide).floor() as i32..=(base.x + (mid.x + ex) * wide).ceil() as i32 {
@@ -775,6 +779,7 @@ impl Canvas {
     /// One leaf: `base` at the petiole end, pointing along `ang`, `len` pixels long.
     pub fn leaf(&mut self, base: Vec2, ang: f32, len: f32, st: &LeafStyle, tint: Vec3, h0: f32, seed: u32) {
         if let Some(set) = st.photo {
+            self.limp = st.kind == LeafKind::Limp;
             // (`len` is the blade; the photograph has its stalk as well. A drawn leaf's mean is a little darker than `col`)
             let whole = len / (1.0 - plantscan::leaves(set).stalk);
             let foot = base - Vec2::from_angle(ang) * (whole - len);
@@ -915,7 +920,7 @@ fn leaf_eval(st: &LeafStyle, x: f32, y: f32, phase: f32) -> (f32, f32, f32, f32)
             let lobe = (0.5 + 0.5 * (std::f32::consts::TAU * (xs * 3.4 + phase * 0.3 + if y < 0.0 { 0.38 } else { 0.0 })).cos()).powf(1.3);
             shape(1.15, 0.50, 0.34) * (0.50 + 0.50 * lobe * smoothstep(0.0, 0.2, x) + 0.3 * (1.0 - smoothstep(0.0, 0.2, x)))
         }
-        LeafKind::Lance => shape(0.6, 0.9, 0.13),
+        LeafKind::Lance | LeafKind::Limp => shape(0.6, 0.9, 0.13),
         LeafKind::Pinna => shape(0.25, 0.9, 0.062) * (0.35 + 0.65 * (std::f32::consts::PI * x * 11.0).sin().abs().powf(0.7)),
         LeafKind::Maple => 0.0,
     };
@@ -1663,15 +1668,15 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
             twig_cluster(n, TwigCfg {
                 fine: 1.0,
                 style: LeafStyle { kind: LeafKind::Lance, col: Vec3::new(0.066, 0.150, 0.030), vein: Vec3::new(0.14, 0.20, 0.06), fold: 0.28, veins: 0.0, photo: Some(LeafSet::Willow) },
-                leaf_len: (0.10, 0.20), spacing: 0.040, spread: (0.22, 0.62), petiole: 0.008, opposite: false, side_twigs: 0.65, twig_col: Vec3::new(0.11, 0.15, 0.04), hue_var: 0.10,
+                leaf_len: (0.20, 0.29), spacing: 0.075, spread: (0.35, 0.75), petiole: 0.008, opposite: false, side_twigs: 0.65, twig_col: Vec3::new(0.11, 0.15, 0.04), hue_var: 0.10,
             }, 46)
         }),
         Box::new(move || heather_sprig(n, 47)),
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 fine: 1.0,
-                style: LeafStyle { kind: LeafKind::Lance, col: Vec3::new(0.072, 0.142, 0.042), vein: Vec3::new(0.15, 0.21, 0.08), fold: 0.2, veins: 0.0, photo: Some(LeafSet::Willow) },
-                leaf_len: (0.13, 0.18), spacing: 0.034, spread: (0.3, 0.6), petiole: 0.008, opposite: false, side_twigs: 0.35, twig_col: Vec3::new(0.15, 0.13, 0.05), hue_var: 0.10,
+                style: LeafStyle { kind: LeafKind::Limp, col: Vec3::new(0.072, 0.142, 0.042), vein: Vec3::new(0.15, 0.21, 0.08), fold: 0.2, veins: 0.0, photo: Some(LeafSet::Willow) },
+                leaf_len: (0.11, 0.20), spacing: 0.026, spread: (0.3, 0.6), petiole: 0.008, opposite: false, side_twigs: 0.55, twig_col: Vec3::new(0.15, 0.13, 0.05), hue_var: 0.10,
             }, 48)
         }),
         Box::new(move || sword_rosette(n, 49)),
