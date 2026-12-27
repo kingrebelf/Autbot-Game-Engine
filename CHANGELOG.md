@@ -3436,6 +3436,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Nobody close by is drawn as the simple figure meant for people far away: right after an update, while bodies were made
   anew, the first people on the pavement were dolls of a few boxes. The first dozen bodies are now made while the world
   loads.
+- Eyes have an iris from the first moment, also while their picture still loads.
 
 ## 0.1.0
 
