@@ -473,15 +473,18 @@ pub fn arms(rig: &Rig, h: &Held, pose: &mut [Trs]) {
         pose[rig.head].r = (n.inverse() * d).normalize();
     }
     let mut busy = [false; 2];
-    for t in Thing::ALL {
+    // (the arm over a shoulder bag first: what the hand holds goes before that, or a second bag would hang beside the hand)
+    let rest = Thing::ALL.into_iter().filter(|t| *t != Thing::ShoulderBag);
+    for t in std::iter::once(Thing::ShoulderBag).chain(rest) {
         let w = h.w(t);
         if w <= 0.0 || t == Thing::Backpack {
             continue;
         }
         for (side, arm) in rig.arms.iter().enumerate() {
-            if t != Thing::Parcel && h.hand[t as usize] as usize != side || std::mem::replace(&mut busy[side], true) {
+            if t != Thing::Parcel && h.hand[t as usize] as usize != side || busy[side] {
                 continue;
             }
+            busy[side] = t != Thing::ShoulderBag;
             if t == Thing::Call {
                 let neck = trunk.chest.mul(&Xf::of(&pose[rig.neck]));
                 let head = neck.mul(&Xf::of(&pose[rig.head]));
@@ -608,7 +611,9 @@ impl Held {
             let mut want = set & t.bit() != 0;
             if want && was <= 0.0 {
                 // a free hand for it, or it stays where it is
-                let first = if t.off_hand() { 1 - good } else { good };
+                // (a bag at arm's length not on the side where one hangs from the shoulder)
+                let hangs = matches!(t, Thing::ShoppingBag | Thing::Briefcase | Thing::Basket) && set & Thing::ShoulderBag.bit() != 0;
+                let first = if hangs { 1 } else if t.off_hand() { 1 - good } else { good };
                 if t == Thing::ShoulderBag {
                     // (the mesh is made for the left)
                     self.hand[i] = 0;
