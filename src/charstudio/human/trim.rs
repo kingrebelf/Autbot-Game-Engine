@@ -350,6 +350,7 @@ pub fn hem(m: &mut Made, thick: f32, deep: f32) {
     for l in loops {
         let n = l.len();
         let mut rows: Vec<Vec<u32>> = vec![vec![]; turns.len()];
+        let middle = l.iter().map(|&i| c.v[i as usize].p).sum::<Vec3>() / n.max(1) as f32;
         for &i in &l {
             let i = i as usize;
             let v = c.v[i];
@@ -371,7 +372,11 @@ pub fn hem(m: &mut Made, thick: f32, deep: f32) {
             let len = (d / f32::max(k, 1.0)).length().max(1e-5);
             // (a metre of cloth is about ten of the base's: where the ways in cancel out, `len` says nothing)
             let (d, db) = (d / f32::max(k, 1.0) / len, (db / f32::max(k, 1.0) / len).clamp_length_max(16.0));
+            // (where the edge has rolled under by itself, or is crumpled, it is turned already: a strip laid in from there
+            // faces the wrong way and stood through the sleeve in splinters)
+            let rolled = nrm[i].dot((v.p - middle).normalize_or_zero()) < -0.3 || len < 0.0025 || near[i].iter().any(|&j| nrm[j as usize].dot(nrm[i]) < 0.0);
             for (r, &(down, into)) in turns.iter().enumerate() {
+                let (down, into) = if rolled { (0.0, 0.0) } else { (down, into) };
                 let mut q = Cv { p: v.p - nrm[i] * (thick * down) + d * into, b: v.b + db * into.max(0.0), ..v };
                 if into > 0.002 {
                     // (what is turned in stays under the cloth where that bends away: in the hollow at a collar bone)

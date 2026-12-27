@@ -3669,6 +3669,18 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Briefcases and handbags have the grain of leather, backpacks that of canvas; a backpack has corded seams, a zip with a
   pull on its pocket, straps across its sides and a patch.
 
+### People: hems, trousers, ways to stand (people version 96)
+- Hems lie where their stitches and ribs are: T-shirts, shirts and jackets end in a sewn border, jumpers and hoodies in a
+  ribbed one, instead of a bare cut.
+- Trousers fall in creases with an edge from the crotch, behind the knee and over the shoe instead of soft dents; shoes no
+  longer prick through the hem that lies on them.
+- People hang over one leg by more or less, each their own way, and stand turned a little further from what they look at.
+- Shirt collars meet at the throat; the head shades the throat under a grey sky; stubble thins out up the cheek.
+- The shoulder straps of a backpack are sewn to it.
+- Short sleeves no longer look torn at the hem: the strip turned in came out through them where they lie close to the arm
+  or have rolled under.
+- Old skin is paler and shows its lines, without red-brown patches all over.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
