@@ -105,7 +105,7 @@ fn surroundings(own: &str) -> (Vec<Way>, Vec<(Vec2, f32)>) {
 
 fn town_of(p: &Place) -> Town {
     let parts = if p.parts.is_empty() { vec![(Vec2::from(p.pos), p.radius_m)] } else { p.parts.iter().map(|c| (Vec2::new(c[0], c[1]), c[2])).collect() };
-    Town { name: p.name.clone(), at: p.pos.into(), people: p.population, parts }
+    Town { name: p.name.clone(), at: p.heart.unwrap_or(p.pos).into(), people: p.population, parts }
 }
 
 /// The towns a line calls at: those asked for, else the bigger ones within reach of the player.
