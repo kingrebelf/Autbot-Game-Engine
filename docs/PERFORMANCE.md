@@ -265,6 +265,10 @@ Three things keep the start short:
   What counts is how often the big functions are called in a shader, not how often they run: the driver writes a function
   out at every call. Five calls of `terrain_height` made the small shader that places the grass take 86 s on a V100; one call
   in a loop takes 35 s, with the same picture and frame time.
+  Time the frame after such a change all the same: the same trick in `room_light` (lighting.wgsl), a loop round one call for
+  a pixel's two rooms, cost every pixel of the entities, 0.7 ms of a street on a V100, and was taken back. To compare two
+  states of a shader use one binary, one saved city and `AUTBOT_SHADER_DIR`: a city that is planned at load differs
+  from build to build.
   `AUTBOT_PIPELINE_CACHE=0` turns it off, `AUTBOT_CACHE_DIR` moves it.
   DirectX 12 has no such cache in wgpu: there only the driver's own applies. The shader texts themselves are the
   same from run to run (test `module_sources_are_the_same_every_time`); `AUTBOT_DUMP_SHADERS=<folder>` writes
