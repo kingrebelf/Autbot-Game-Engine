@@ -1396,8 +1396,8 @@ fn crack_run(d: f32, t: f32, there: f32, sealed: bool, s: u32, fw: f32) -> vec2f
 // Fallen leaves, blown paper and grit lie where the wind and the sweeper leave them. `where_`: 0 none .. 1 a gutter in
 // autumn. Changes the surface under them.
 fn street_litter(m: ptr<function, Mt>, uv: vec2f, where_: f32, fw: f32) {
-    if (where_ <= 0.01 || fw > 0.02) { return; }
-    let see = 1.0 - smoothstep(0.008, 0.02, fw);
+    if (where_ <= 0.01 || fw > 0.045) { return; }
+    let see = 1.0 - smoothstep(0.015, 0.045, fw);
     for (var k = 0u; k < 2u; k++) {
         let q = rot2(uv + vec2f(3.7, 9.1) * f32(k)) * 2.9;
         let c = floor(q);
@@ -1467,7 +1467,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
         // views of an avenue had none)
         let rows = max(floor(lane * lanes / size.y), 1.0);
         let sure = town && cell.y == floor(h1(vec2f(cell.x, 5.0), 278u) * rows) - floor(0.5 * rows);
-        if (sure || h1(cell, 193u) > select(1.0 - 0.24 * use_wear, 0.70, town)) {
+        if (sure || h1(cell, 193u) > select(1.0 - 0.45 * use_wear, 0.70, town)) {
             let f = fract(q) * size;
             let long = h1(cell, 194u) > 0.45;
             let lo = vec2f(0.7 + select(16.0, 4.0, long) * h1(cell, 211u), 0.38 + 0.9 * h1(cell, 212u));
@@ -1539,13 +1539,19 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     // the oil between them)
     b *= 1.0 + polish * mix(-0.25, 0.12, smoothstep(0.35, 0.7, age)) - 0.72 * drip;
     rough -= 0.15 * polish + 0.1 * drip;
-    g_sheen = clamp(0.74 + 0.40 * streak + 0.30 * stain + 0.12 * track, 0.42, 1.0);
+    // (water stands in the wheel paths, with ragged edges, and drains off between them; long smooth strokes looked like
+    // brushed metal)
+    let pooled = track * smoothstep(-0.55, 0.25, vn(uv * vec2f(0.55, 1.7), 321u) + 0.4 * vn(uv * vec2f(2.3, 5.1), 322u) * mid_fade);
+    g_sheen = clamp(0.62 + 0.08 * streak + 0.26 * stain + 0.42 * pooled, 0.40, 1.0);
     // where they stop, oil in round drips; on open ground here and there
     if (fw < 0.05) {
         let o = road_cells(uv * 1.7, 209u);
-        let r = o.x - 0.05 - 0.13 * fract(o.y * 57.0);
-        let drop = (1.0 - smoothstep(-0.07, 0.07, r + 0.07 * vn(uv * 9.0, 210u) + 0.04 * vn(uv * 31.0, 209u))) * step(0.86 - 0.16 * wear.z, o.y) * (1.0 - smoothstep(0.02, 0.05, fw));
-        b *= 1.0 - 0.45 * drop;
+        let big = fract(o.y * 57.0);
+        // (many small, few large, in groups where cars stopped, some fresh and some nearly gone)
+        let r = o.x - 0.03 - 0.24 * big * big * big;
+        let often = 0.95 - (0.16 + 0.16 * wear.z) * smoothstep(-0.1, 0.5, vn(uv * vec2f(0.13, 0.4), 323u));
+        let drop = (1.0 - smoothstep(-0.07, 0.07, r + 0.07 * vn(uv * 9.0, 210u) + 0.04 * vn(uv * 31.0, 209u))) * step(often, o.y) * (1.0 - smoothstep(0.02, 0.05, fw));
+        b *= 1.0 - (0.14 + 0.46 * fract(o.y * 131.0)) * drop;
         rough -= 0.12 * drop;
     }
     // Beyond the lanes cars stand: nobody rubs the dust off, and each leaves its drips
@@ -1701,13 +1707,13 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32, wq: vec2f) 
 
     if (kerbed && from_kerb < 0.9 && px.y < 0.5) {
         // What the street sheds ends up here: silt in long tongues, leaves and paper swept into heaps, bare in between
-        let swept = smoothstep(-0.25, 0.45, vn(vec2f(x * 0.19, 3.5 * sign(y)), 312u) + 0.3 * vn(vec2f(x * 0.9, 1.5 * sign(y)), 313u));
-        let reach = 0.10 + 0.50 * swept + 0.16 * vn(uv * vec2f(1.3, 3.0), 314u);
+        let swept = smoothstep(-0.55, 0.35, vn(vec2f(x * 0.19, 3.5 * sign(y)), 312u) + 0.3 * vn(vec2f(x * 0.9, 1.5 * sign(y)), 313u));
+        let reach = 0.16 + 0.55 * swept + 0.16 * vn(uv * vec2f(1.3, 3.0), 314u);
         let lies = smoothstep(reach + 0.06 + px.y, reach - 0.12, from_kerb) * (0.35 + 0.65 * swept);
         let bits = fbm_aa(uv * vec2f(11.0, 17.0), 4u, 315u, 17.0, fw);
         let heap = smoothstep(-0.15, 0.55, bits + 0.45 * swept - 0.3);
         let silt = mix(vec3f(0.084, 0.076, 0.065), vec3f(0.047, 0.038, 0.029), heap) * (1.0 + 0.5 * bits);
-        m.alb = mix(m.alb, silt, 0.74 * lies * smoothstep(-0.75, 0.1, bits + 0.5 * swept));
+        m.alb = mix(m.alb, silt, 0.84 * lies * smoothstep(-0.75, 0.1, bits + 0.5 * swept));
         m.rough = mix(m.rough, 0.95, lies);
         m.h += 0.004 * lies * heap;
         cut = max(cut, lies * 0.8);
@@ -1785,7 +1791,7 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32, wq: vec2f) 
             m.g *= 1.0 - 0.35 * coverage;
         }
     }
-    street_litter(&m, uv, select(0.012, 0.012 + 0.55 * smoothstep(0.9, 0.05, from_kerb), kerbed) * max(0.45 + 0.9 * vn(wq * 0.17, 310u), 0.0), fw);
+    street_litter(&m, uv, select(0.012, 0.012 + 0.85 * smoothstep(0.8, 0.05, from_kerb), kerbed) * max(0.45 + 0.9 * vn(wq * 0.17, 310u), 0.0), fw);
     m.rough = clamp(m.rough, 0.3, 0.98);
     return m;
 }
@@ -1840,7 +1846,10 @@ fn highway(uv: vec2f, info: vec3f, lines: f32, px: vec2f, layer: u32, wq: vec2f)
     let lw = 2.7 + 0.15 * f32((layer >> 4u) & 7u);
     let rim = info.r * 16.0;
     let half = select(lanes * lw * 0.5, abs(y) + rim, lanes < 0.5);
-    let wear = info.g;
+    // The planner gives a road one age from end to end; the ground under it, frost and the money for repairs change on the
+    // way. Only a road just opened (0) is new all along.
+    let stretch = smoothstep(-0.35, 0.5, vn(vec2f(uv.x * 0.0061, 2.5), 316u) + 0.4 * vn(vec2f(uv.x * 0.027, 4.5), 317u));
+    let wear = info.g + (1.0 - info.g) * smoothstep(0.0, 0.06, info.g) * (0.14 + 0.30 * stretch);
     let bad = smoothstep(0.45, 1.0, wear);
     var age = wear;
     var cut = 0.0;
@@ -1875,8 +1884,10 @@ fn highway(uv: vec2f, info: vec3f, lines: f32, px: vec2f, layer: u32, wq: vec2f)
         let gold = yellow && ((center && stripe > edge) || (style == 3u && y < 0.0 && edge > stripe));
         let mark = max(edge, stripe) * (1.0 - smoothstep(0.9, 3.0, px.y));
         if (mark > 0.0) {
-            let coverage = mark * paint_coverage(uv, fw, clamp(age * 1.1, 0.0, 1.0)) * (1.0 - 0.9 * cut) * (1.0 - bad * (0.45 + 0.4 * vn(uv * vec2f(0.4, 1.7), 291u)));
-            m.alb = mix(m.alb, select(vec3f(0.62, 0.62, 0.59), vec3f(0.60, 0.37, 0.045), gold), coverage);
+            // (tyres cut the inside of a bend and grind some stretches away; dust greys the rest)
+            let gone = smoothstep(-0.15, 0.55, vn(vec2f(uv.x * 0.047, 6.5 + index), 275u) + 0.4 * vn(vec2f(uv.x * 0.29, 8.5 + index), 276u));
+            let coverage = mark * paint_coverage(uv, fw, clamp(age * 1.1 + 0.5 * gone * wear, 0.0, 1.0)) * (1.0 - 0.9 * cut) * (1.0 - bad * (0.45 + 0.4 * vn(uv * vec2f(0.4, 1.7), 291u)));
+            m.alb = mix(m.alb, select(vec3f(0.62, 0.62, 0.59), vec3f(0.56, 0.35, 0.05), gold) * (1.0 - (0.18 + 0.30 * gone) * wear), coverage);
             m.rough = mix(m.rough, 0.59, coverage);
             m.h += 0.00055 * coverage;
         }
@@ -1901,6 +1912,14 @@ fn highway(uv: vec2f, info: vec3f, lines: f32, px: vec2f, layer: u32, wq: vec2f)
         let weed = smoothstep(0.5, 0.75, vn(uv * vec2f(1.1, 1.6), 299u) + 0.35 * vn(uv * 7.0, 300u) + 0.25 * bad - 0.12) * smoothstep(0.6, 1.0, wear) * quiet;
         m.alb = mix(m.alb, vec3f(0.075, 0.1, 0.035) * (0.8 + 0.4 * vn(uv * 21.0, 301u)), weed * see * 0.8);
         m.rough = mix(m.rough, 0.92, weed);
+    }
+    // Wind and wheels carry soil and grit onto the edge, in tongues that reach the line and past it in places
+    if (rim < 2.2) {
+        let blown = smoothstep(-0.3, 0.5, vn(vec2f(uv.x * 0.071, sign(y) * 3.5), 318u) + 0.45 * vn(vec2f(uv.x * 0.41, sign(y) * 5.5), 319u));
+        let grains = fbm_aa(uv * vec2f(3.0, 7.0), 4u, 320u, 7.0, fw);
+        let dust = smoothstep(0.35 + 1.5 * blown, 0.0, rim + 0.35 * grains) * (0.25 + 0.75 * blown) * smoothstep(0.0, 0.25, wear);
+        m.alb = mix(m.alb, vec3f(0.150, 0.128, 0.098) * (1.0 + 0.35 * grains), 0.72 * dust);
+        m.rough = mix(m.rough, 0.95, dust);
     }
     // the edge crumbles into the verge, more on old roads
     let ragged = rim + 0.14 * vn(uv * 1.3, 302u) + 0.08 * vn(uv * 5.7, 303u) * see;

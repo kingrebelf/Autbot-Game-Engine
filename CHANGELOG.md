@@ -67,6 +67,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### Country roads that age
+- Roads between towns are older in one stretch and newer in the next, with patches, cracks and worn lines, and wind carries
+  soil onto their edges. A road planned with `wear: 0` stays new.
+- In the rain tyre paths are the wettest part of a road, with ragged edges. Oil spots come in many sizes and in groups,
+  and more silt and leaves lie along kerbs.
+
 ### Grit on the streets
 - Lamps draw smooth streaks on a wet road at night, broken by its grain. They used to lie in ripples as on a lake.
 - The water lies unevenly on a wet road by day instead of as an even pale film, and there are more puddles.
