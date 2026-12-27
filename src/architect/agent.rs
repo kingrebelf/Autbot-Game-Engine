@@ -1773,8 +1773,8 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
         // a car park goes whole, with the drive to it
         let ground = |f: &super::settlement::Feature| super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians());
         let lots: Vec<Obb> = s.plan.features.iter().filter(|f| f.kind == "parking").map(ground).filter(|o| hit(o)).collect();
-        // so does a cemetery at the edge of the town: its lawn lay over the road
-        let graves: Vec<Vec2> = s.plan.fields.iter().filter(|f| f.kind == "cemetery" && hit(&f.obb)).map(|f| f.obb.c).collect();
+        // so does a cemetery at the edge of the town: its lawn lay over the road, or hung down a cliff
+        let graves: Vec<Vec2> = s.plan.fields.iter().filter(|f| f.kind == "cemetery" && (hit(&f.obb) || super::settlement::over_a_cliff(|q| e.ground(q.x, q.y), &f.obb))).map(|f| f.obb.c).collect();
         if gone.is_empty() && lots.is_empty() && graves.is_empty() {
             continue;
         }
@@ -1928,7 +1928,11 @@ fn join_roads(all: &[(String, Arc<Stored>)], ground: &dyn Ground) -> Joined {
     sift(&mut changed, &stays);
     let mut roads: Vec<&mut super::roads::Road> = own.iter_mut().chain(&mut ways).collect();
     plan.resize(roads.len(), usize::MAX);
-    changed.iter_mut().zip(super::grading::seams(&mut roads, &plan)).for_each(|(c, now)| *c |= now);
+    // (footpaths open kerbs too, and are not among these)
+    let paths: Vec<Vec<Vec2>> = all.iter().flat_map(|(_, s)| &s.plan.roads).filter(|r| r.class == "path" && r.points.len() > 1).map(|r| r.xz()).collect();
+    let boxes: Vec<(Vec2, Vec2)> = paths.iter().map(|l| super::junctions::bounds(l)).collect();
+    let by_path = |p: Vec2| paths.iter().zip(&boxes).any(|(l, (lo, hi))| p.cmpgt(*lo - 9.0).all() && p.cmplt(*hi + 9.0).all() && geom::dist_point_poly(p, l).0 < 9.0);
+    changed.iter_mut().zip(super::grading::seams(&mut roads, &plan, by_path)).for_each(|(c, now)| *c |= now);
     Joined { own, ways, plan, index, changed, gone }
 }
 
@@ -2231,8 +2235,8 @@ mod tests {
         for ((r, (k, i)), c) in j.own.into_iter().zip(j.index).zip(j.changed) {
             let old = std::mem::replace(&mut Arc::make_mut(&mut all[k].1).plan.roads[i], r);
             let new = &all[k].1.plan.roads[i];
-            if c && (old.length_m - new.length_m).abs() > 1.0 {
-                println!("changed: {} {} of {}: {:.0} m, was {:.0} m", new.label, new.id, all[k].0, new.length_m, old.length_m);
+            if c && ((old.length_m - new.length_m).abs() > 1.0 || old.mouths.len() != new.mouths.len()) {
+                println!("changed: {} {} of {}: {:.0} m, was {:.0} m; {} kerb openings, was {}", new.label, new.id, all[k].0, new.length_m, old.length_m, new.mouths.len(), old.mouths.len());
             }
         }
         for (k, i) in j.gone.into_iter().rev() {
