@@ -2959,6 +2959,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
         m.roughness = mix(m.roughness, mix(mix(0.10, 0.34, brook), 0.28, smoothstep(40.0, 500.0, dist)), wet_band * (0.35 + 0.6 * bare_g));
         m.roughness = mix(m.roughness, mix(0.07, 0.30, brook), 0.8 * soaked);
+        // (what lies under the water has no shine of its own, or the sun lay on a brook's bed like molten metal)
+        m.roughness = mix(m.roughness, mix(max(m.roughness, 0.42), 0.95, smoothstep(-0.02, 0.05, wl - h)), brook);
         // (silt lies over all of a brook's bed: bare wet earth between its stones and sand was a black hole in the water)
         if (drowned > 0.0) {
             let dk = 1.0 - smoothstep(0.006, 0.026, dot(m.albedo, vec3f(0.3, 0.6, 0.1)));
