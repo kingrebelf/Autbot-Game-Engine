@@ -1609,7 +1609,8 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
         let mix_noise = fbm_aa(rot2(uv) * 7.3, 5u, 212u, 14.6, fw);
         b *= 1.0 + 0.15 * mix_noise;
         rough += 0.042 * mix_noise;
-        h += 0.0007 * mix_noise;
+        // (barely a relief: a low lamp makes crumpled foil of lumps the size of a hand)
+        h += 0.0002 * mix_noise;
     }
     // The stones of the mix. (By the piece's own uv, not the world's: the slopes are along u and v. Where two pieces of a
     // junction meet, stones the size of a pea do not show it.)
@@ -1625,7 +1626,17 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
         let bare = mix(0.55, 1.0, close) * (0.45 + 0.65 * age) * (1.0 - far) * mix(1.15, 0.6, track);
         b *= mix(vec3f(1.0), t.c, bare);
         rough += (t.rough - 0.85) * 0.7 * bare;
-        slope = mix(0.6, 1.0, close) * t.g * (0.55 + 0.45 * age) * mix(1.2, 0.4, track) * (1.0 - far);
+        // How far they stand out changes from hand to hand: rolled flat here, washed bare there. The same all over, a low lamp
+        // makes hammered metal of them.
+        let worn = clamp(0.5 + 0.55 * vn(uv * 2.7, 331u) + 0.45 * vn(uv * 9.1, 332u) * (1.0 - smoothstep(0.03, 0.08, fw)), 0.12, 1.0);
+        slope = mix(0.4, 0.8, close) * worn * t.g * (0.55 + 0.45 * age) * mix(1.2, 0.4, track) * (1.0 - far);
+        // the sand between the stones, finer than the picture of them holds: grains lighter and darker, some of them bright
+        let fine = 1.0 - smoothstep(0.003, 0.008, sqrt(px.x * px.y));
+        if (fine > 0.0) {
+            let sand = vn(rot2(uv_in) * 190.0, 333u) + 0.6 * vn(uv_in * 410.0, 334u);
+            b *= 1.0 + fine * (0.20 * sand + 0.35 * smoothstep(0.75, 1.2, sand));
+            rough += 0.05 * fine * sand;
+        }
         ao = mix(1.0, t.ao, bare);
         g_grain = (t.h - 0.55) * 0.004 * near;
     }
@@ -5997,6 +6008,10 @@ fn shade(i: VOut) -> vec4f {
         g_bend = curv;
         // (the uv of a car's sides holds the height over the road)
         if (mid == M_CAR && uv.y > 0.0 && uv.y < 1.3) { g_high = uv.y; }
+    }
+    // (bags: what they are made of stands in shade.w, below 0; their uv are metres. src/carry/mod.rs `stuff`)
+    if (mid == 59u && e.shade.w < 0.0) {
+        cloth_close(&s, uv, dux, duy, dpx, dpy, vec4f(-e.shade.w, 1.0, 1.0, 0.0), i.color);
     }
     if (plain || mid == 59u || mid == M_CAR) {
         s.shade = shade;

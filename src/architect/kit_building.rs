@@ -2541,7 +2541,8 @@ fn steps(k: &mut Kb, st: &Style, f: &Fr, u: f32, w: f32, y0: f32, drop: f32) {
             slab(k, f, [u - hw, u + hw], [foot, top], [a, b], &sm);
         }
     }
-    if n > 4 {
+    // (the steps of a row of timber shops stand open to the street)
+    if n > 4 && !(st.asian && st.party) {
         let old = st.age == Age::Old;
         // (iron rails are later than the middle ages: before them oak)
         let rm = if old { Mat::new(M_WOOD, [0.35, 0.3, 0.24]) } else { Mat::new(M_METAL, [0.13, 0.13, 0.14]) };

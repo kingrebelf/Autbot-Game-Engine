@@ -227,7 +227,8 @@ fn in_ranges(ranges: &[(u32, u32)], i: u32) -> bool {
 
 struct EntAs {
     blas: wgpu::Blas,
-    size: wgpu::BlasTriangleGeometrySizeDescriptor,
+    /// one per geometry (`Panes`), their triangles one after the other in `index`
+    sizes: Vec<wgpu::BlasTriangleGeometrySizeDescriptor>,
     index: wgpu::Buffer,
     first_vertex: u32,
     built: bool,
@@ -375,15 +376,15 @@ pub struct MeshLook {
     /// rgb, and in w how much of it the entity's own colour tints (1 for plain materials, the vertex alpha for the
     /// building kit's, see entity.wgsl vs_ent)
     pub mean: [f32; 4],
-    /// a building with rows of windows: `mean` is then that of its solid parts, and the shader draws the panes
+    /// a tower or a block of far houses, whose walls are one big quad with rows of windows (`M_FACADE`): `mean` is then
+    /// that of their solid parts, and the shader draws the panes. Panes that are triangles of their own: `Panes`.
     pub windows: bool,
 }
 
 /// The look of a mesh's triangles `idx` (into `verts`): their mean colour, weighted by their area.
 pub fn mesh_look(verts: &[Vertex], idx: &[u32]) -> MeshLook {
-    // (the area of all, of tower wall, and of windows; how high it stands)
+    // (the area of all, of tower wall, and of windows)
     let (mut area, mut wall, mut glass) = (0.0f64, 0.0f64, 0.0f64);
-    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     for t in idx.chunks_exact(3) {
         let (Some(a), Some(b), Some(c)) = (verts.get(t[0] as usize), verts.get(t[1] as usize), verts.get(t[2] as usize)) else { continue };
         let k = (Vec3::from(b.pos) - Vec3::from(a.pos)).cross(Vec3::from(c.pos) - Vec3::from(a.pos)).length() as f64;
@@ -393,13 +394,42 @@ pub fn mesh_look(verts: &[Vertex], idx: &[u32]) -> MeshLook {
             MAT_GLASS => glass += k,
             _ => {}
         }
-        for v in [a, b, c] {
-            lo = lo.min(v.pos[1]);
-            hi = hi.max(v.pos[1]);
+    }
+    let windows = wall > 0.25 * area;
+    MeshLook { mean: mean_color(verts, idx, windows || glass > 0.0 && glass < 0.999 * area), windows }
+}
+
+/// What a mesh's triangles go into its BLAS as: three geometries, so that a ray knows a window when it meets one
+/// (`geometry_index`, rt.wgsl `RtFace.pane`): 0 the solid parts, 1 windows, 2 windows of shops.
+struct Panes {
+    /// all triangles, those of a geometry together
+    idx: Vec<u32>,
+    /// how many indices each geometry has; empty ones at the end are left out
+    counts: Vec<u32>,
+}
+
+fn sort_panes(verts: &[Vertex], idx: Vec<u32>) -> Panes {
+    let of = |t: &[u32]| match verts.get(t[0] as usize) {
+        // (a shop's glass has what it sells, 0 to 7, for blue: kit_building.rs `Kb::show`)
+        Some(v) if v.flags & 0xff == MAT_GLASS => 1 + (v.color.to_le_bytes()[2] < 8) as usize,
+        _ => 0,
+    };
+    if !idx.chunks_exact(3).any(|t| of(t) > 0) {
+        return Panes { counts: vec![idx.len() as u32], idx };
+    }
+    let mut parts: [Vec<u32>; 3] = Default::default();
+    for t in idx.chunks_exact(3) {
+        parts[of(t)].extend_from_slice(t);
+    }
+    let most = if parts[2].is_empty() { 2 } else { 3 };
+    // (a geometry keeps its number only if those before it are there: a triangle of no size stands in)
+    let first = idx[0];
+    for p in &mut parts[..most] {
+        if p.is_empty() {
+            p.extend([first; 3]);
         }
     }
-    let windows = hi - lo > 5.0 && (wall > 0.25 * area || glass > 0.15 * area);
-    MeshLook { mean: mean_color(verts, idx, windows), windows }
+    Panes { counts: parts[..most].iter().map(|p| p.len() as u32).collect(), idx: parts[..most].concat() }
 }
 
 /// The mean colour of `mesh_look`; `solid`: leaving windows out.
@@ -1046,12 +1076,14 @@ impl Rt {
                         break 'mesh;
                     }
                     let vmax = idx.iter().copied().max().unwrap_or(0) + 1;
-                    let size = wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: vmax, index_format: Some(wgpu::IndexFormat::Uint32), index_count: Some(idx.len() as u32), flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE };
-                    let blas = new_blas_flags(device, "rt entity", vec![size.clone()], main_flags(device, wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE));
+                    let verts = &bufs.ent_vertices[base.min(bufs.ent_vertices.len())..];
+                    let look = mesh_look(verts, &idx);
+                    let Panes { idx, counts } = sort_panes(verts, idx);
+                    let sizes: Vec<_> = counts.iter().map(|&n| wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: vmax, index_format: Some(wgpu::IndexFormat::Uint32), index_count: Some(n), flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE }).collect();
+                    let blas = new_blas_flags(device, "rt entity", sizes.clone(), main_flags(device, wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE));
                     let index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt entity indices"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::BLAS_INPUT });
-                    let look = mesh_look(&bufs.ent_vertices[base.min(bufs.ent_vertices.len())..], &idx);
                     fresh.insert(MainBlas::Entity(k));
-                    self.ents.insert(k, EntAs { blas, size, index, first_vertex: base as u32, built: false, dynamic: false, look });
+                    self.ents.insert(k, EntAs { blas, sizes, index, first_vertex: base as u32, built: false, dynamic: false, look });
                 }
                 let dirty = self.ent_dirty.contains(&(e.first_index, e.base_vertex));
                 if let Some(a) = self.ents.get_mut(&k) {
@@ -1063,15 +1095,15 @@ impl Rt {
                             break 'mesh;
                         }
                         // moved vertices (a new skinned pose): rebuild within the frame's budget, the rest next frame
-                        if dyn_verts > 0 && dyn_verts + a.size.vertex_count > DYNAMIC_BLAS_VERTICES {
+                        if dyn_verts > 0 && dyn_verts + a.sizes[0].vertex_count > DYNAMIC_BLAS_VERTICES {
                             st.dynamic_deferred += 1;
                             break 'mesh;
                         }
-                        dyn_verts += a.size.vertex_count;
+                        dyn_verts += a.sizes[0].vertex_count;
                         if !a.dynamic {
                             a.dynamic = true;
                             fresh.insert(MainBlas::Entity(k));
-                            a.blas = new_blas_flags(device, "rt entity (moving)", vec![a.size.clone()], main_flags(device, wgpu::AccelerationStructureFlags::PREFER_FAST_BUILD));
+                            a.blas = new_blas_flags(device, "rt entity (moving)", a.sizes.clone(), main_flags(device, wgpu::AccelerationStructureFlags::PREFER_FAST_BUILD));
                         }
                         builds.push(Which::Entity(k));
                         st.dynamic_builds += 1;
@@ -1216,7 +1248,13 @@ impl Rt {
                 }
                 Which::Entity(k) => {
                     let Some(a) = self.ents.get(&k) else { continue };
-                    (&a.blas, vec![geo(&a.size, bufs.ent_vb, a.first_vertex, vstride, Some((&a.index, 0)))])
+                    let mut at = 0;
+                    let geos = a.sizes.iter().map(|s| {
+                        let from = at;
+                        at += s.index_count.unwrap_or(0);
+                        geo(s, bufs.ent_vb, a.first_vertex, vstride, Some((&a.index, from)))
+                    });
+                    (&a.blas, geos.collect())
                 }
             };
             entries.push(wgpu::BlasBuildEntry { blas, geometry: wgpu::BlasGeometries::TriangleGeometries(tri) });
@@ -1476,6 +1514,15 @@ mod tests {
         let glass = [v([0.0, 0.0, 0.0], [140, 158, 168, 0], 41), v([1.0, 0.0, 0.0], [140, 158, 168, 0], 41), v([0.0, 1.0, 0.0], [140, 158, 168, 0], 41)];
         let m = super::mesh_look(&glass, &[0, 1, 2]).mean;
         assert!(m[0] < 0.1 && m[1] < 0.1 && m[2] < 0.12, "{m:?}");
+        // a house near the camera is a unit mesh: its panes are geometries of their own, whatever its height
+        let house = [kit[0], kit[1], kit[2], v([0.0, 0.0, 0.0], [217, 230, 230, 0], 41), v([0.1, 0.0, 0.0], [217, 230, 230, 0], 41), v([0.0, 0.1, 0.0], [217, 230, 230, 0], 41), v([0.0, 0.0, 0.0], [217, 230, 1, 0], 41), v([0.1, 0.0, 0.0], [217, 230, 1, 0], 41), v([0.0, 0.1, 0.0], [217, 230, 1, 0], 41)];
+        let p = super::sort_panes(&house, vec![6, 7, 8, 0, 1, 2, 3, 4, 5]);
+        assert_eq!((p.idx, p.counts), (vec![0, 1, 2, 3, 4, 5, 6, 7, 8], vec![3, 3, 3]));
+        let p = super::sort_panes(&house, vec![6, 7, 8, 0, 1, 2]);
+        assert_eq!((p.idx, p.counts), (vec![0, 1, 2, 6, 6, 6, 6, 7, 8], vec![3, 3, 3]), "a shop's glass stays geometry 2");
+        assert_eq!(super::sort_panes(&house, vec![0, 1, 2]).counts, [3]);
+        let look = super::mesh_look(&house, &[0, 1, 2, 3, 4, 5]);
+        assert!(!look.windows && look.mean[0] > 0.7, "the walls' own colour, without the glass: {look:?}");
         // a tower's wall 20 m high: rows of windows, and the colour is that of the wall between them
         let f = crate::architect::kit::M_FACADE;
         let tower = [v([0.0, 0.0, 0.0], [180, 160, 140, 0], f), v([9.0, 0.0, 0.0], [180, 160, 140, 0], f), v([0.0, 20.0, 0.0], [180, 160, 140, 0], f)];

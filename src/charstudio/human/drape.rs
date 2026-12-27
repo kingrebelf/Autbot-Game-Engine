@@ -374,9 +374,9 @@ pub fn drop_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3]) {
 pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fine: bool) -> Vec<f32> {
     let base = &pack().base;
     let mut out: Vec<Vec3> = p.refs.iter().zip(&p.ref_w).map(|(r, w)| (0..3).map(|j| skin[r[j] as usize] * w[j]).sum::<Vec3>().normalize_or(Vec3::Y)).collect();
-    // (collars stand up beside each other: they are not pressed)
+    // (collars stand up beside each other: they are not pressed. Behind, the necklines are higher)
     let flat = ["dress", "gown", "tunic", "vest", "chemise"].contains(&p.name.as_str());
-    let neck: Vec<bool> = p.refs.iter().map(|r| base[r[0] as usize]).map(|b| !flat && b.y > 5.1 && b.x.abs() < 0.8).collect();
+    let neck: Vec<bool> = p.refs.iter().map(|r| base[r[0] as usize]).map(|b| !flat && b.y > if b.z < 0.1 { 5.45 } else { 5.1 } && b.x.abs() < 0.8).collect();
     let above: Vec<([Vec3; 3], Vec3, Vec3, Vec3)> = above
         .iter()
         .map(|&t| (t, (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero(), t[0].min(t[1]).min(t[2]) - 0.03, t[0].max(t[1]).max(t[2]) + 0.03))

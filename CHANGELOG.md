@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Waiting at the lights
+- People at red lights stand in a loose row along the kerb, with a second row behind it when that is full, and look across the road.
+  They used to stop one behind the other in a knot, a metre short of the kerb.
+
 ### Friends and suits
 - People who walk together go two by two with elbow room between them, and one behind the other where the pavement is narrow. Two of a
   group of three could be given the same place, and near a kerb friends walked into each other.
@@ -55,6 +59,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Pickups from behind
 - The tailgate has a pressed panel, a handle, its name and gaps up over the rim; the number plate and a ribbed step sit in the bumper below it.
 - The load bed is painted steel with ribs along the floor, pressed sides, boxes over the wheels and rings to lash a load to. It was a black hole.
+
+### Windows and shops in traced reflections
+- With ray tracing on, paint, puddles and glass mirror the real windows and lit shop fronts of the houses nearby. Those were blank walls to a traced ray, by day and by night.
 
 ### Cars in rain
 - Rain on the varnish blurs what it mirrors. A dark car in a city street had a pale patch of sky on its back with a hard, ragged outline.
@@ -213,6 +220,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
+### Asphalt in headlamp light
+- Dry asphalt near the camera no longer looks like crumpled foil when a car's lamps shine along it: lower, uneven relief, and
+  sand-fine grains between the stones.
 
 ### Calm puddles down the street
 - In rain a puddle some way off mirrors shop windows softly. The image used to break up into small square flakes; rings of drops
@@ -1103,6 +1114,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
 ### Shops with a trade, a name and rooms to match
+- Old towns: the streets of Japanese and Chinese towns before 1850 are 5 to 7 m wide instead of 8 to 14, with trodden earth up to the
+  walls, stone gutters with slabs over them at the doors, and barrels, benches, baskets, firewood and pots along the shops. Streets of
+  cobbles and earth without kerbs have a worn, winding edge instead of a ruled one.
 - Downtown corners: the ground between a paved lot and the pavements round it is paved too. A patch of lawn used to lie at the
   corner of a crossing, and a thin line of grass between the paving and the pavement where a street runs a little further off. All
   the ground from the walls of a block to the pavements round it is one even sheet (`src/architect/apron.rs`), cast in squares whose joints
@@ -3191,6 +3205,10 @@ in `Cargo.toml` is still 0.1.0.
 - While loading, the engine takes its share of a busy PC. Its helpers stepped aside for any other program, also when nobody
   was playing yet, and a build running beside it made the start look as if it hung.
 
+### Streets draw faster again
+- The lamp light of rooms no longer slows down everything that stands outdoors: 0.7 ms less in a rainy city street and 0.8 ms
+  less on an avenue (graphics time, Tesla V100, 1080p, ray tracing off), with the same picture.
+
 ### Cheaper rain
 - The light of lamps in wet air was worked out for every lamp near a line of sight, also for the many that nobody could
   see: too far aside, turned away, or drowned by daylight. These are now left out by a quick bound, and rain and snow, which
@@ -3636,6 +3654,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Backpacks have padded, rounded straps with webbing and a buckle, and a zip.
 - Coats, suits and jackets have collars with a round fold and lapels that begin under them. Pocket flaps have round corners.
 - Buttons of a shirt no longer come through a sweater, nor heels through a trouser leg. Soles close up to the shoe.
+
+### People: fringes, coily hair, necklines and bags from one metre (people version 95)
+- The locks of a fringe lie on one another, each at its own height: they no longer cut through each other in square patches.
+- Short coily hair ends in small tufts close together: no lone blots on the forehead, before the ears and in the nape.
+- Necklines lie high and round on the back of the neck instead of dipping there in a V; folds die away at the back seam of
+  jackets and coats; the collar of a shirt no longer pricks through the jacket over it.
+- Nose bridges stay within what is natural, brows are more level.
+- Briefcases and handbags have the grain of leather, backpacks that of canvas; a backpack has corded seams, a zip with a
+  pull on its pocket, straps across its sides and a patch.
 
 ## 0.1.0
 

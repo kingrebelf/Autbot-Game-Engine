@@ -69,6 +69,15 @@ impl Thing {
         matches!(self, Thing::ShoulderBag | Thing::Backpack)
     }
 
+    /// What it is made of, by its number in `charstudio::human::fabric::STUFFS`: its grain close by. 0: smooth.
+    fn stuff(self) -> f32 {
+        match self {
+            Thing::Briefcase | Thing::Handbag | Thing::ShoulderBag => 7.0,
+            Thing::Backpack => 2.0,
+            _ => 0.0,
+        }
+    }
+
     /// Better in the hand that is not the good one.
     fn off_hand(self) -> bool {
         matches!(self, Thing::ShoppingBag | Thing::Briefcase | Thing::Basket | Thing::Handbag)
@@ -824,7 +833,7 @@ pub fn draw(e: &mut Engine, list: &[crate::scene::Entity], b2r: DMat3, center: D
             });
             let Some(mesh) = range else { continue };
             let c = h.tint.filter(|c| c.0 == *t).map_or_else(|| tint(*t, h.seed), |c| c.1);
-            let d = EntityDraw { mesh, gpu: EntGpu { model: (model * *at).to_cols_array_2d(), color: [c[0], c[1], c[2], 1.0], params: [0.0; 4], shade: [0.0; 4] } };
+            let d = EntityDraw { mesh, gpu: EntGpu { model: (model * *at).to_cols_array_2d(), color: [c[0], c[1], c[2], 1.0], params: [0.0; 4], shade: [0.0, 0.0, 0.0, -t.stuff()] } };
             e.movers.track(crate::movers::Key::Carried(id, *t as u8), &d, b2r, center);
             ents.push(d);
         }

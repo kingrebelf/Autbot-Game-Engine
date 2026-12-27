@@ -1295,7 +1295,8 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let bend = g.bend + j.side * if loose { 0.10 } else if matches!(h.style, "short" | "fade") { 0.07 } else { 0.02 } * if up { 0.4 } else { 1.0 };
                 let raw = if up { h.gathered(&j.r, (0.0018 + 0.0045 * j.layer) * h.k) } else { h.grow(&j.r, &c, bend) };
                 let run: f32 = raw.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-                let seg = if curly { 0.0088 } else if h.style == "bob" { 0.021 } else if long { 0.030 - 0.004 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
+                // (a fringe goes round the bend of the brow: in long pieces its locks cut through one another there)
+                let seg = if long && m.in_fringe(j.r.q) { 0.0175 } else if curly { 0.0088 } else if h.style == "bob" { 0.021 } else if long { 0.030 - 0.004 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
                 let rows = ((run / seg * d.rows * if j.l == 0 { 0.7 } else { 1.0 }) as usize).clamp(3, if curly { 18 } else { 14 }) + 1;
                 // (the skull is roundest at the hairline, where the hair lies closest to it)
                 let pow = if long || up { 1.35 } else { 1.1 };
@@ -1336,7 +1337,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 // would show through the middle of every one)
                 let chord = run / (rows - 1) as f32;
                 let sag = 0.0010 * h.k + chord * chord / (8.0 * 0.085 * h.k);
-                let roll = (j.u[2] - 0.5) * 2.0 * x.roll;
+                let roll = (j.u[2] - 0.5) * 2.0 * x.roll * if long && m.in_fringe(j.r.q) { 0.3 } else { 1.0 };
                 let free = line.clone();
                 for (i, p) in line.iter_mut().enumerate() {
                     if i > 0 {
@@ -1408,6 +1409,16 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                             if i > 0 {
                                 line[i] += n * (s * 0.7).min(0.003);
                             }
+                        }
+                    }
+                }
+                // (the locks of a fringe lie on one another, each at its own height all the way: crossing, they show in patches)
+                if long && m.in_fringe(j.r.q) {
+                    let own = sag + (0.0012 + 0.0075 * j.layer / 1.2 + 0.0010 * j.u[2]) * h.k;
+                    for (i, p) in line.iter_mut().enumerate().skip(1) {
+                        if let Some(hit) = h.around.at(*p) {
+                            *p += hit.n * (own - hit.d) * if i == 1 { 0.7 } else { 1.0 };
+                            face[i] = face[i].lerp(hit.n, 0.7).normalize_or(hit.n);
                         }
                     }
                 }
@@ -1670,8 +1681,18 @@ fn afro(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, short: 
     };
     let faded = h.faded;
     let grow = |q: Vec3| scalp(q, m.back, m.line) * if faded { sstep(7.72, 7.98, q.y) } else { 1.0 };
-    let n = if short { [520, 900, 420] } else { [560, 1100, 700] };
-    for (l, (n, lo, hi)) in [(n[0], 0.15, 0.55), (n[1], 0.60, 0.95), (n[2], 0.92, 1.16)].into_iter().enumerate() {
+    // (a tuft is a whole curl, a finger wide: where the hair begins, a few thin ones alone on the skin are blots. There
+    // it is small tufts close together, the last row)
+    let full = |q: Vec3| sstep(0.30, 0.75, grow(q));
+    let rim = |q: Vec3| {
+        let g = grow(q);
+        sstep(0.10, 0.35, g) * (1.0 - sstep(0.70, 0.95, g))
+    };
+    let n = if short { [520, 900, 420, 620] } else { [540, 980, 620, 480] };
+    for (l, (n, lo, hi)) in [(n[0], 0.15, 0.55), (n[1], 0.60, 0.95), (n[2], 0.92, 1.16), (n[3], 0.2, 0.9)].into_iter().enumerate() {
+        let edge = l == 3;
+        let l = if edge { 1 } else { l };
+        let grow: &dyn Fn(Vec3) -> f32 = if edge { &rim } else { &full };
         sink.both = l == 2; // (the frizz at the outline is seen from every side)
         for r in roots(h.ward, (n as f32 * d.n.max(0.22)) as usize, rng, |q| q.y > 6.5, grow) {
             let u = [rng.f(), rng.f(), rng.f(), rng.f(), rng.f()];
@@ -1686,7 +1707,7 @@ fn afro(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, short: 
             let face = (away + lean * [0.5, 1.0, 1.6][l]).normalize_or(away);
             let a = face.any_orthonormal_vector();
             let along = glam::Quat::from_axis_angle(face, u[1] * 6.283) * a;
-            let s = (if short { 0.012 } else { 0.019 } + 0.008 * u[2]) * k * d.wide.powf(0.8);
+            let s = (if short { 0.012 } else { 0.019 } + 0.008 * u[2]) * k * d.wide.powf(0.8) * if edge { 0.42 } else { 0.55 + 0.45 * r.grow };
             let line = vec![p - along * (s * 0.5), p + along * (s * 0.5)];
             let lit = away.lerp(face, 0.18).normalize_or(away);
             let rib = Ribbon {

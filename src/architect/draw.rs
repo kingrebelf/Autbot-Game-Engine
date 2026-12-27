@@ -734,6 +734,8 @@ struct Bed<'a> {
     bridges: Vec<(f32, f32)>,
     /// where the kerb is low for a drive (yards.rs)
     drops: Vec<super::yards::Crossing>,
+    /// a street of an old town without kerbs, whose edges are worn
+    worn: bool,
 }
 
 impl<'a> Bed<'a> {
@@ -748,7 +750,8 @@ impl<'a> Bed<'a> {
             crown[i - 1] = crown[i - 1].min(crown[i] + (dist[i] - dist[i - 1]) / 12.0);
         }
         let bridges = r.structures.iter().filter(|st| st.kind == "bridge").map(|st| (st.from_m - 2.0, st.to_m + 2.0)).collect();
-        Self { road: r, xz, dist, crown, bridges, drops: vec![] }
+        let worn = r.lanes == 0 && r.drawn_sidewalk() == 0.0 && matches!(r.surface.as_str(), "cobbles" | "setts" | "earth" | "dirt" | "gravel");
+        Self { road: r, xz, dist, crown, bridges, drops: vec![], worn }
     }
 
     /// Low kerbs at these drives: not in the returns of a corner, and not on a bridge.
@@ -809,10 +812,30 @@ impl<'a> Bed<'a> {
             rows.extend([c.half, c.half + KERB_RAMP].iter().flat_map(|r| [c.s - r, c.s + r]));
         }
         self.road.shape_samples(*self.dist.last().unwrap(), &mut rows);
+        if self.worn {
+            // (as close as its edge winds)
+            let n = (self.dist.last().unwrap() / 1.6) as usize;
+            rows.extend((1..n).map(|i| i as f32 * 1.6));
+        }
         rows.retain(|s| *s >= 0.0 && *s <= *self.dist.last().unwrap());
         rows.sort_unstable_by(f32::total_cmp);
         rows.dedup_by(|a, b| (*a - *b).abs() < 0.001);
         rows
+    }
+
+    /// How far the edge of a street without kerbs lies out of line: feet and wheels wear it away here, grass and earth
+    /// creep over it there.
+    fn ragged(&self, s: f32, side: f32) -> f32 {
+        if !self.worn {
+            return 0.0;
+        }
+        let ends = (s.min(self.dist.last().unwrap() - s) / 4.0 - 0.5).clamp(0.0, 1.0);
+        let n = |l: f32, k: u32| {
+            let (i, f) = ((s / l).floor(), (s / l).fract());
+            let h = |i: f32| crate::noise::hashf(i as i32 + if side > 0.0 { 4096 } else { 0 }, self.road.id as i32, k) * 2.0 - 1.0;
+            h(i) + (h(i + 1.0) - h(i)) * f * f * (3.0 - 2.0 * f)
+        };
+        ends * (0.22 * n(6.5, 71) + 0.14 * n(1.9, 72))
     }
 
     fn edge(&self, s: f32, side: f32) -> Edge {
@@ -1106,7 +1129,8 @@ fn road_row(bd: &Bed, s: f32, offs: &[f32], ground: &dyn Fn(f32, f32) -> f32) ->
         // (the kerb's own bend, or that of a corner)
         let (turn, bent) = if e.turn != 0.0 { (e.turn, e.radius) } else { (shape.turn, shape.radius) };
         let kerb = if outside {
-            p + normal * (inner + e.out) + tan * e.along
+            let rag = if e.open || e.out != 0.0 || e.turn != 0.0 || deck { 0.0 } else { bd.ragged(s, sign) };
+            p + normal * (inner + e.out + rag) + tan * e.along
         } else {
             p + side * (o * inner / plain)
         };
