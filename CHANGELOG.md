@@ -103,6 +103,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   waves come in only where the sea is deep within 60 m, and a sheltered edge just laps. Boats, swimmers and floating
   things follow the same rule (`swell::lift`).
 - Wet shingle a dozen metres off and more no longer shows a fine bluish grain.
+- Wet sand and other half-glossy surfaces mirror the clouds softly, by how rough they are: the sharp bright edges of sunset
+  clouds ran as outlines round every gentle swell of a wet shore.
 
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
