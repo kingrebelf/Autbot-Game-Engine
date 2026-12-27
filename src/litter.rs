@@ -488,6 +488,27 @@ fn laden(mesh: &mut Mesh, v0: usize, i0: usize, seed: u32) {
         v.pos = (mid + (p * Vec3::new(side, 1.0, side)).lerp(ball, 0.92 * w)).into();
         soft.push(w);
     }
+    // Snow settles: where the block's corners crowd its vertices together the cushion had horns and folds a finger wide.
+    let tris: Vec<[usize; 3]> = mesh.indices[i0..].chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| i as usize - v0)).collect();
+    for _ in 0..match soft.len() {
+        n if n > 2000 => 7,
+        n if n > 600 => 3,
+        n if n > 100 => 1,
+        _ => 0,
+    } {
+        let mut near = vec![(Vec3::ZERO, 0.0f32); soft.len()];
+        for t in &tris {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                near[a].0 += Vec3::from(mesh.vertices[v0 + b].pos);
+                near[a].1 += 1.0;
+            }
+        }
+        for (k, (sum, n)) in near.into_iter().enumerate() {
+            let p = Vec3::from(mesh.vertices[v0 + k].pos);
+            mesh.vertices[v0 + k].pos = p.lerp(sum / n.max(1.0), if n > 0.0 { 0.12 + 0.5 * soft[k] } else { 0.0 }).into();
+        }
+    }
     let mut sum = vec![Vec3::ZERO; soft.len()];
     for t in mesh.indices[i0..].chunks_exact(3) {
         let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(mesh.vertices[i as usize].pos));
