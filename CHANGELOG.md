@@ -13,6 +13,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The avenues of a big city have as many cars as wait at their lights at that hour, not as many as would pass on a free road.
 - They stay full: drivers follow the wide streets rather than turning off into side streets, and when the clock is set to another time
   of day, that hour's cars are on the streets at once. Fewer black cars, more silver, blue and red ones.
+- The kerbs of a big city are full of parked cars, those near the camera first (about three of four spaces, was less than one), the
+  avenues carry more traffic at rush hour, and people who wait for a bus stand along the pavement instead of in a knot round the pole.
 
 ### Brooks that lie level
 - A brook runs from pool to pool: each pool is as level as a table, with a short run over stones down to the next. Its bed is flat
@@ -70,6 +72,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
+### Country roads that age
+- Roads between towns are older in one stretch and newer in the next, with patches, cracks and worn lines, and wind carries
+  soil onto their edges. A road planned with `wear: 0` stays new.
+- In the rain tyre paths are the wettest part of a road, with ragged edges. Oil spots come in many sizes and in groups,
+  and more silt and leaves lie along kerbs.
 
 ### Grit on the streets
 - Lamps draw smooth streaks on a wet road at night, broken by its grain. They used to lie in ripples as on a lake.
@@ -901,7 +909,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Shops with a trade, a name and rooms to match
 - Squares and small parks between big buildings are one even plane that follows the streets along them. The level ground
   of the building next door used to reach into them, so that their paths climbed over a hump and ended in its foot. The
-  walk round a park goes on to the pavement, without a strip of grass between the two.
+  walk round a park goes on to the pavement, without a strip of grass between the two; it is laid with grey flags where
+  the pavement is cast concrete, and its slabs lie close to the ground.
 - Roads join and end as real ones do. A wide road narrows over some 40 m to the street it goes on as, with kerbs,
   pavements and the centre line running through and its lanes merging; streets that stopped short of each other are joined;
   and a street that leads nowhere closes in a round turning place with a kerb and a pavement, which cars and walkers go
@@ -3079,6 +3088,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   rolls of different age, patches and dried puddles from the air, and modern ones carry ducts, rooflights and a walkway.
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
+
+### Bakery windows, office lights and bronze glass
+- A bakery's window is full: four steps of bread under a row of lamps.
+- The ceiling lights behind office glass differ from firm to firm (panels, strips along or across, spots), some tubes are
+  out, and by day they are faint.
+- Bronze glass is brown, no longer lilac under a blue sky, and mirrors houses whose storeys differ from its own.
 
 ### Bakeries, and names beside a canopy
 - Bakeries are small shops with trays of round loaves, rolls, tin loaves and sticks, some half sold, price cards, a

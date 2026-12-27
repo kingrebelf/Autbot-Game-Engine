@@ -1485,3 +1485,48 @@ fn cars_on_the_avenues_of_a_saved_city() {
         }
     }
 }
+
+/// How often are the four lanes ahead of somebody who stands in an avenue empty, and how many kerb spaces are taken?
+#[test]
+#[ignore = "a survey: needs AUTBOT_ROADS, the `roads` of a saved city's scene"]
+fn view_along_the_avenues_of_a_saved_city() {
+    let v: std::collections::BTreeMap<String, RoadNetwork> = serde_json::from_slice(&std::fs::read(std::env::var("AUTBOT_ROADS").unwrap()).unwrap()).unwrap();
+    let mut net = v.into_values().next().unwrap();
+    net.rebuild_all();
+    let mut sim = TrafficSim::new(TrafficConfig { seed: 5, ..Default::default() });
+    sim.hour = 17.4;
+    let mid = Vec2::new(300.0, 2350.0);
+    sim.focus = Some(mid);
+    spawn::fill(&mut sim, &mut net);
+    // where the picture judge stands: 35 m from a junction, in the middle of a street with two lanes each way
+    let at = |net: &RoadNetwork, j: JunctionId| geom::xz(net.junction(j).unwrap().pos);
+    let mut eyes: Vec<(Vec2, Vec2)> = vec![];
+    for r in net.roads_iter().filter(|r| r.profile.lanes_fwd.min(r.profile.lanes_back) >= 2) {
+        let (a, b) = (r.a, r.b);
+        for (p, q) in [(at(&net, a), at(&net, b)), (at(&net, b), at(&net, a))] {
+            if p.distance(mid) < 400.0 && p.distance(q) > 60.0 {
+                let d = (q - p).normalize();
+                eyes.push((p + d * 35.0, d));
+            }
+        }
+    }
+    let spaces: Vec<_> = net.spaces_iter().filter(|s| geom::xz(s.pos).distance(mid) < 400.0).map(|s| s.id).collect();
+    let (mut looks, mut empty, mut seen) = (0, 0, 0);
+    for k in 0..12000 {
+        sim.step(&mut net, 0.05);
+        if k > 2400 && k % 200 == 0 {
+            for (p, d) in &eyes {
+                let n = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).filter_map(|c| c.pos).filter(|q| { let v = *q - *p; (3.0..55.0).contains(&v.dot(*d)) && v.perp_dot(*d).abs() < 9.0 }).count();
+                looks += 1;
+                empty += (n == 0) as usize;
+                seen += n;
+            }
+        }
+        if k == 2400 || k == 11999 {
+            let on: Vec<&Car> = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).collect();
+            println!("{:.1} km/h, {} of {} held up for over a minute, {} for over three", on.iter().map(|c| c.v).sum::<f32>() * 3.6 / on.len() as f32, on.iter().filter(|c| c.stuck > 60.0).count(), on.len(), on.iter().filter(|c| c.stuck > 180.0).count());
+            println!("{} of {} kerb spaces within 400 m taken; {} cars, {} driving, all spaces {}", spaces.iter().filter(|s| net.occupancy.contains_key(s)).count(), spaces.len(), sim.cars.len(), sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).count(), sim.index.spaces.len());
+        }
+    }
+    println!("{} views of 52 m of avenue: {:.0} % without a car, {:.1} cars in the mean", eyes.len(), 100.0 * empty as f32 / looks as f32, seen as f32 / looks as f32);
+}
