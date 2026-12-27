@@ -615,7 +615,7 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     } else if main.id == M_DIRT {
         Mat { layer: main.layer | 2, ..main }
     } else {
-        Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(if (s.sidewalk > 0.2 || patch) && main.id != M_COBBLE { 6 } else { 2 })
+        Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(if s.sidewalk > 0.2 || patch { 6 } else { 2 })
     };
     let origin = Vec3::from(s.origin);
     // Asphalt uses the layer byte plus the otherwise unused LOD nibble. Four bits for lanes,
@@ -1128,6 +1128,29 @@ pub fn fence(s: &FenceSpec) -> Mesh {
             "edging" => {
                 let m = Mat::new(M_CONCRETE, [0.47 + r.range(-0.03, 0.03); 3]);
                 k.beam(a - Vec3::Y * 0.2, b - Vec3::Y * 0.2, Vec3::Y, 0.18, 0.6, &m);
+            }
+            // a drain of an old street: a bed that is seldom dry between two rows of rough stone
+            "gutter" => {
+                for (o, h) in [(-0.21f32, 0.10f32), (0.21, 0.115)] {
+                    let n = (len / 0.7).round().max(1.0) as usize;
+                    for j in 0..n {
+                        let at = |f: f32| a + d * f + side * o;
+                        let (p, q) = (at((j as f32 + 0.012) / n as f32), at((j as f32 + 0.988) / n as f32));
+                        let y = Vec3::Y * (h - 0.15 + r.range(-0.012, 0.012));
+                        k.beam(p + y, q + y, Vec3::Y, 0.13 + r.range(-0.015, 0.02), 0.3, &Mat::new(M_RUBBLE, [0.42 + r.range(-0.04, 0.05); 3]));
+                    }
+                }
+                let bed = Mat { layer: 16, ..Mat::new(M_DIRT, [0.17, 0.15, 0.125]) };
+                let q = [a - side * 0.17, b - side * 0.17, b + side * 0.17, a + side * 0.17].map(|p| p + Vec3::Y * 0.03);
+                k.quad_uv(q, q.map(|p| [p.x, p.z]), Vec3::Y, &bed, [0.55; 4]);
+            }
+            // long slabs over it, before a door
+            "gutter_slab" => {
+                let n = (len / 0.42).round().max(1.0) as usize;
+                for j in 0..n {
+                    let c = a + d * ((j as f32 + 0.5) / n as f32) + Vec3::Y * (0.12 + r.range(-0.008, 0.008));
+                    k.obox(c, [t, Vec3::Y, side], Vec3::new(len / n as f32 * 0.485, 0.045, 0.36 + r.range(-0.02, 0.03)), &Mat::new(M_RUBBLE, [0.5 + r.range(-0.04, 0.04); 3]));
+                }
             }
             // holds up the higher of two lots: cast concrete with a coping a hand above the ground behind it (at the
             // height of the posts), its foot far down in the ground of the lower one

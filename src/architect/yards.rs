@@ -180,6 +180,8 @@ struct Habit {
     fruit: &'static str,
     /// share of the plots with a tree in front
     leafy: f32,
+    /// open drains along the rows of shops
+    gutters: bool,
 }
 
 fn habit(era: &str, region: &str) -> Habit {
@@ -225,6 +227,7 @@ fn habit(era: &str, region: &str) -> Habit {
         kitchen: matches!(era, "medieval" | "early_modern") || era == "ancient" && !walled,
         trees,
         fruit: if walled || matches!(region, "sub_saharan_africa" | "south_east_asia") { "tree:fig" } else { "tree:dwarf_birch" },
+        gutters: old && region == "east_asia" && era != "prehistoric",
         leafy: if old { 0.1 } else if dry { 0.3 } else { 0.55 },
     }
 }
@@ -1253,9 +1256,21 @@ fn home(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, way: Option<&Drive>, lots
     }
     let drive = way.map(|d| d.x);
     let near_drive = |x: f32, m: f32| drive.is_some_and(|d| x > d[0] - m && x < d[1] + m);
-    if gap > trodden(h.path) && !near_drive(bc.x, 0.3) {
+    if gap > trodden(h.path) && !near_drive(bc.x, 0.3) && !(h.gutters && b.party_wall) {
         ys.area(h.path, &lot, [bc.x - 0.65, bc.x + 0.65], [street, front - 0.05], 0.06);
         ys.lip(h.path, &lot, [bc.x - 0.65, bc.x + 0.65], front, 0.06);
+    }
+    if h.gutters && b.party_wall && gap > 1.2 {
+        // the shops of a row: trodden earth up to the walls, and a drain along the street with slabs over it at the door
+        let sheet = ys.area("earth", &lot, [-hx, hx], [street, front - 0.05], 0.03);
+        let at = |x: f32| lot.to_world(Vec2::new(x, -hz - 0.2));
+        for (kind, x0, x1) in [("gutter", -hx, bc.x - 0.85), ("gutter_slab", bc.x - 0.85, bc.x + 0.85), ("gutter", bc.x + 0.85, hx)] {
+            if x1 - x0 > 0.3 {
+                let (a, b) = (at(x0), at(x1));
+                let posts = posts(a, b, &|p| sheet.as_ref().map_or_else(|| ys.y(p), |s| s.at(p)));
+                ys.patch((a + b) * 0.5).1.push((kind.into(), posts, seed ^ x0.to_bits() as u64));
+            }
+        }
     }
     // the street side: a low wall or hedge with openings for the gate and the drive
     let kind = r.pick(h.front);
