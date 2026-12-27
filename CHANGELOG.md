@@ -60,6 +60,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### Cars stand on the wet road
+- Without ray tracing the road under a car mirrored the open sky in the rain, so cars seemed to float. It is dark there
+  again, and the car stands on its head in the wet road before it.
+- A wet road mirrors trees and house fronts lower down, so it is darker than the sky. Rain fills the grain of asphalt, and
+  headlamps are a warmer white.
+
 ### Puddles that stay where they are
 - Puddles, stains, moss and the wear of roads now belong to their place on the planet. Before, all of them jumped to other
   places every 1.6 km or so that you travelled.
