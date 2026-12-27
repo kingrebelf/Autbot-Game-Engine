@@ -79,6 +79,23 @@ fn check(tech: f32, era: &str) {
     }
 }
 
+/// The station of a city of many parts lies near its heart, not at the far end of its suburbs.
+#[test]
+fn a_city_has_its_station_near_its_heart() {
+    let mut parts = vec![(Vec2::new(0.0, 0.0), 700.0)];
+    // suburbs in a tail to the east
+    parts.extend((1..8).map(|i| (Vec2::new(i as f32 * 1300.0, 200.0), 600.0)));
+    let towns = [
+        Town { name: "city".into(), at: Vec2::ZERO, people: 200_000.0, parts },
+        Town { name: "east".into(), at: Vec2::new(14_000.0, 600.0), people: 5000.0, parts: vec![(Vec2::new(14_000.0, 600.0), 300.0)] },
+    ];
+    let r = Rules::resolve(&Profile { era: "modern".into(), region: "western_europe".into(), ..Default::default() }, &json!({})).unwrap();
+    let l = lay(&Hills, &towns, &[], &[], 8.0, &kind(8.0), &r, 1).unwrap();
+    let city = l.towns.iter().position(|t| *t == 0).unwrap();
+    let d = l.halts[city].p.length();
+    assert!(d < 3500.0, "the city's station is {d:.0} m from its heart");
+}
+
 #[test]
 fn a_steam_railway_joins_the_towns() {
     check(5.6, "industrial");

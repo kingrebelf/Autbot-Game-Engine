@@ -12,6 +12,7 @@ use crate::architect::terrain::Ground;
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::rc::Rc;
 
 /// The kind that takes streams of trucks to and from ports, airports and works.
 const TRUCKS: &str = "truck_road";
@@ -257,7 +258,7 @@ impl Term {
 
 pub struct Planner<'a> {
     g: &'a dyn Ground,
-    tiles: Tiles<'a>,
+    tiles: Rc<Tiles<'a>>,
     r: &'a Rules,
     o: &'a Options,
     rng: Rng,
@@ -284,8 +285,8 @@ pub struct Halt {
 }
 
 /// A railway from station to station, laid over and under the roads there are. Returns its ways in order, station,
-/// line, station; or which leg could not be laid, and why.
-pub fn railway(g: &dyn Ground, roads: &[Way], kind: &Kind, r: &Rules, shut: &[(Vec2, f32)], halts: &[Halt], seed: u64) -> Result<Vec<Way>, (usize, String)> {
+/// line, station; or which leg could not be laid, and why. `tiles`: the land at 14 m, kept from one try to the next.
+pub fn railway<'a>(g: &'a dyn Ground, tiles: &Rc<Tiles<'a>>, roads: &[Way], kind: &Kind, r: &Rules, shut: &[(Vec2, f32)], halts: &[Halt], seed: u64) -> Result<Vec<Way>, (usize, String)> {
     let span = halts.windows(2).map(|w| w[0].p.distance(w[1].p)).fold(0.0, f32::max);
     let o = Options::default();
     let mut net = Network { rules: r.clone(), ..Default::default() };
@@ -293,7 +294,7 @@ pub fn railway(g: &dyn Ground, roads: &[Way], kind: &Kind, r: &Rules, shut: &[(V
     let rules = net.rules.clone();
     net.ways = roads.iter().enumerate().map(|(i, w)| Way { id: i, crossings: vec![], openings: vec![], ..w.clone() }).collect();
     let apart = roads.iter().filter(|w| w.width_m > 6.5).map(|w| (w.xz(), 45.0, 0.8)).collect();
-    let mut pl = Planner { g, tiles: Tiles::new(g, if span > 40_000.0 { 24.0 } else { 14.0 }), r: &rules, o: &o, rng: Rng::new(seed), net, ob: Obstacles { shut: shut.to_vec(), apart, share: vec![], seed }, used: vec![], region: String::new(), rail: true };
+    let mut pl = Planner { g, tiles: if span > 40_000.0 { Rc::new(Tiles::new(g, 24.0)) } else { tiles.clone() }, r: &rules, o: &o, rng: Rng::new(seed), net, ob: Obstacles { shut: shut.to_vec(), apart, share: vec![], seed }, used: vec![], region: String::new(), rail: true };
     let proto = Way { kind: "railway".into(), role: "rail".into(), surface: "railway".into(), width_m: kind.width(), ..Default::default() };
     // (the search may not turn on the spot; the line itself has bends as wide as `hairpin_m`)
     let search = Kind { hairpin_m: 0.0, ..kind.clone() };
@@ -341,7 +342,7 @@ pub fn plan(g: &dyn Ground, places: Vec<Place>, r: &Rules, o: &Options, region: 
         ob.shut.extend(p.keep_clear.iter().map(|c| (Vec2::new(c[0], c[1]), c[2] + 15.0)));
     }
     let used = places.iter().map(|p| vec![false; p.exits.len()]).collect();
-    let mut pl = Planner { g, tiles: Tiles::new(g, cell), r, o, rng: Rng::new(o.seed).derive(0x4149), net: Network { places, rules: r.clone(), ..Default::default() }, ob, used, region: region.to_string(), rail: false };
+    let mut pl = Planner { g, tiles: Rc::new(Tiles::new(g, cell)), r, o, rng: Rng::new(o.seed).derive(0x4149), net: Network { places, rules: r.clone(), ..Default::default() }, ob, used, region: region.to_string(), rail: false };
     pl.links();
     let links = pl.net.links.clone();
     // the busiest first: lesser roads fit round them. A place's own gates for trucks before that place's others

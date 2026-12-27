@@ -65,6 +65,12 @@ fn street_ends(plans: &[&SettlementPlan], c: Vec2) -> Vec<Exit> {
 }
 
 /// What a settlement or site is to the roads: where it is, how big, and where roads leave it.
+/// Where a city stands highest: the middle of the part with the most floors to a building.
+fn heart(plans: &[&SettlementPlan]) -> Option<[f32; 2]> {
+    let floors = |p: &SettlementPlan| p.buildings.iter().map(|b| b.floors as f32).sum::<f32>() / p.buildings.len() as f32;
+    plans.iter().filter(|p| p.facility.is_none() && p.buildings.len() > 9).max_by(|a, b| floors(a).total_cmp(&floors(b))).map(|p| p.centre)
+}
+
 fn place_of(name: &str, plans: &[&SettlementPlan]) -> Place {
     let main = plans.iter().max_by_key(|p| p.population).unwrap();
     let people: f32 = plans.iter().map(|p| p.population as f32).sum();
@@ -129,6 +135,7 @@ fn place_of(name: &str, plans: &[&SettlementPlan]) -> Place {
         freight: plans.iter().map(|p| stat(p, "trucks_per_day")).sum(),
         keep_clear,
         parts,
+        heart: many.then(|| heart(plans)).flatten(),
         quarters: vec![],
     }
 }
