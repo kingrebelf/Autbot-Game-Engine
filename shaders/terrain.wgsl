@@ -2232,7 +2232,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         sand_w *= 1.0 - 0.9 * washed;
         // (no loose stone holds on the steep sides of the bed: they are the earth it is cut into, dark and silted. Seen
         // along such a side its stones were a comb of needles.)
-        let side = 0.95 * smoothstep(0.10, 0.19, lay_slope) * smoothstep(0.5, 3.0, wl - body_sea(b)) * strand;
+        let side = 0.95 * smoothstep(0.15, 0.25, lay_slope) * smoothstep(0.5, 3.0, wl - body_sea(b)) * strand;
         peb_w *= 1.0 - side;
         soil_w = max(soil_w, side);
     }
@@ -3129,10 +3129,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (sheet_w > 0.0) {
             let sh = tnoise3(wp, 1, 0u, 0x773u) + tnoise3(wpos_add(wp, wd * 0.6), 1, 0u, 0x773u);
             let rag = tnoise3(wp, 4, 0u, 0x774u);
-            let on = smoothstep(-0.22, 0.10, sh.x + 0.55 * rag.x + 0.5 * dr.x + 0.15);
+            let on = smoothstep(-0.18, 0.12, sh.x + 0.8 * rag.x + 0.4 * dr.x - 0.10);
             let sg = clamp(sh.yzw + 0.55 * rag.yzw, vec3f(-3.0), vec3f(3.0));
-            snow_n -= (rot * (sg - upb * dot(sg, upb))) * (0.45 * on * (1.0 - on) * sheet_w);
-            snow_c *= mix(vec3f(1.0), vec3f(0.84, 0.86, 0.89), (1.0 - on) * sheet_w);
+            snow_n -= (rot * (sg - upb * dot(sg, upb))) * (1.3 * on * (1.0 - on) * sheet_w);
+            snow_c *= mix(vec3f(1.0), vec3f(0.70, 0.74, 0.79), (1.0 - on) * sheet_w);
             snow_glaze = (1.0 - on) * sheet_w;
         }
     }
