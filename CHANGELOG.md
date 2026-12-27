@@ -4,6 +4,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### White water on the beach
+- Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
+
 ### Full avenues downtown
 - People walk along the main streets, where the shops and stops are, unless the way round is a third longer, so the avenues of a
   city are fuller than its side streets.
