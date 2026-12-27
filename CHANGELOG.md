@@ -3040,6 +3040,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Bakeries, and names beside a canopy
+- Bakeries are small shops with trays of round loaves, rolls, tin loaves and sticks, some half sold, price cards, a
+  counter and menu boards, no longer halls with walls of equal loaves.
+- The canopy over the door of an office house is narrower, and the shop names beside it stay as far from it as it stands
+  out from the wall, so they can be read from the side.
+
 ### Panels, blinds and mirrored houses
 - The closed panels between the windows of towers are ribbed sheet on some houses and flat sheets with joints on others,
   with dust washed down them, no longer blank fields.

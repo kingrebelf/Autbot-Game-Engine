@@ -2943,16 +2943,56 @@ fn shelf_goods(x: f32, y: f32, key: f32, fw: f32, stock: i32) -> vec3f {
             }
         } else {
             mean = vec3f(0.27, 0.16, 0.075);
-            let kin3 = vec2f(floor(x / 0.6), sh + key * 11.0);
-            let long = mix(0.13, 0.30, h1(kin3, 316u));
-            let row = step(0.075, v);
-            let lx = x / long + 0.5 * row;
-            let one3 = vec2f(floor(lx), kin3.y + row * 3.0);
-            let e = length(vec2f((fract(lx) - 0.5) * 2.05, (v - 0.045 - 0.075 * row) / 0.048));
-            if (e < 1.0) {
-                let bake = mix(vec3f(0.50, 0.28, 0.10), vec3f(0.24, 0.11, 0.045), h1(one3, 317u));
-                b = bake * (0.50 + 0.65 * sqrt(1.0 - e * e)) * (1.0 + 0.45 * step(0.80, fract(lx * 4.0 + 0.6 * (v / 0.05))) * step(e, 0.8));
-            } else if (v < 0.03) { b = vec3f(0.32, 0.21, 0.11); }
+            // a tray or basket to every 0.6 m, each with one sort: big round loaves, rolls in a heap, tin loaves, sticks
+            // stood on end (4: in the window they lie), or what the morning has left of them
+            let bin = floor(x / 0.6);
+            let kin3 = vec2f(bin, sh + key * 11.0);
+            let bx = x - (bin + 0.5) * 0.6;
+            let sort = h1(kin3, 316u);
+            let few = h1(kin3, 318u);
+            let sticks = sort > 0.68 && sort < 0.88;
+            var long = 0.10;
+            var tall = 0.042;
+            var rows = 3.0;
+            if (sort < 0.30) { long = 0.27; tall = 0.115; rows = 1.0; }
+            else if (sort > 0.88) { long = 0.17; tall = 0.075; rows = 1.0; }
+            else if (sort > 0.52 && !sticks) { long = 0.145; tall = 0.13; rows = 1.0; }
+            else if (sticks && stock == 4) { long = 0.52; tall = 0.055; rows = 2.0; }
+            let tint_ = h1(kin3, 319u);
+            if (sticks && stock != 4) {
+                // sticks lean in a basket
+                let lean = bx + 0.10 * (v - 0.1) * (tint_ - 0.5) * 3.0;
+                let n = floor(lean / 0.062);
+                let one3 = vec2f(n + 9.0 * bin, kin3.y);
+                let e = abs(fract(lean / 0.062) - 0.5) * 2.1;
+                if (abs(bx) < 0.24 && v < 0.27 + 0.07 * h1(one3, 317u) && e < 1.0 && h1(one3, 320u) > 0.2) {
+                    b = mix(vec3f(0.50, 0.29, 0.11), vec3f(0.30, 0.14, 0.05), h1(one3, 317u)) * (0.45 + 0.70 * sqrt(1.0 - e * e)) * (1.0 + 0.30 * step(0.7, fract((v + bx * 0.5) / 0.055)));
+                }
+            } else {
+                let row = clamp(floor(v / (tall * 1.55)), 0.0, rows - 1.0);
+                let lx = (bx + 0.29) / long + 0.5 * row;
+                let one3 = vec2f(floor(lx) + 9.0 * bin, kin3.y + row * 3.0);
+                let own = h1(one3, 317u);
+                let size = 0.84 + 0.22 * h1(one3, 321u);
+                let q = vec2f((fract(lx) - 0.5) * 2.05 + 0.16 * (own - 0.5), (v - tall * (0.62 + 1.45 * row)) / (tall * size));
+                // (tin loaves are square below and round on top)
+                let e = select(length(q), max(abs(q.x) * 1.08, length(vec2f(q.x * 0.72, max(q.y, 0.0) + 0.25 * step(q.y, 0.0)))), tall > 0.12);
+                // a heap is higher in its middle, and some are sold
+                let there = abs(bx) < 0.27 - 0.075 * row && h1(one3, 320u) > select(0.06 + 0.25 * few, 0.55, sort > 0.88);
+                if (e < 1.0 && there) {
+                    let bake = mix(mix(vec3f(0.52, 0.31, 0.12), vec3f(0.40, 0.25, 0.13), tint_), vec3f(0.21, 0.095, 0.04), own * 0.8);
+                    b = bake * (0.42 + 0.72 * sqrt(max(1.0 - e * e, 0.0))) * (0.85 + 0.3 * smoothstep(-0.8, 0.8, q.y));
+                    // cuts in the crust, flour on some sorts
+                    b *= 1.0 + 0.55 * step(0.78, fract(q.x * 1.3 + q.y * 0.5 + own)) * step(e, 0.72);
+                    b = mix(b, vec3f(0.60, 0.55, 0.47), 0.45 * step(0.6, tint_) * smoothstep(0.9, 0.2, e) * smoothstep(-0.2, 0.6, q.y));
+                }
+            }
+            // the rim of the basket or tray, and its price on a card
+            if (v < 0.045 && abs(bx) < 0.285) {
+                b = mix(vec3f(0.30, 0.20, 0.10), vec3f(0.16, 0.10, 0.05), step(0.5, fract(x / 0.03 + 0.5 * floor(v / 0.012))));
+                if (few > 0.5 && tint_ > 0.3) { b = vec3f(0.34, 0.34, 0.33); }
+            }
+            if (abs(bx - 0.10) < 0.042 && v > 0.008 && v < 0.066) { b = mix(vec3f(0.60, 0.58, 0.53), vec3f(0.07), step(abs(v - 0.036), 0.012) * step(abs(bx - 0.10), 0.026)); }
         }
         b *= 1.0 - 0.35 * smoothstep(pitch * 0.5, pitch, v);
         return mix(b, mean, smoothstep(0.04, 0.12, fw));
@@ -3105,7 +3145,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                 let q = o + d * s;
                 let y = q.y - sill - 0.04 - 0.20 * f32(row);
                 if (s > t) { break; }
-                if (y < 0.17) { return shelf_goods(q.x, max(y, 0.0), key + 3.0 * f32(row), fw0, 3) * front * step(0.0, y) + timber * front * 0.7 * step(y, 0.0); }
+                if (y < 0.19) { return shelf_goods(q.x, max(y, 0.0), key + 3.0 * f32(row), fw0, 4) * front * step(0.0, y) + timber * front * 0.7 * step(y, 0.0); }
             }
         } else {
             // goods set out on two steps
@@ -3141,7 +3181,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
     // ---- the floor of the shop: two rows of furniture that the way between them splits
     var got = vec3f(0.0);
     var hit = false;
-    for (var row = 0; row < 2 && kind != 4; row++) {
+    for (var row = 0; row < 2 && kind != 4 && !bread; row++) {
         let z = 2.5 + 1.9 * f32(row);
         let s = z / d.z;
         if (s > t) { break; }
@@ -3197,7 +3237,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             } else if ((kind == 4 || bread) && x > 1.7 && x < 3.3 && q.y < 1.36) {
                 // cakes under glass, lit from above
                 let tray = fract((q.y - 1.06) / 0.15);
-                got = select(vec3f(0.55, 0.52, 0.46), goods_colour(vec2f(floor(x / 0.13), floor(q.y / 0.15))) * vec3f(1.1, 0.8, 0.5), tray < 0.5) * (light + lamp * 0.6);
+                got = select(vec3f(0.55, 0.52, 0.46), mix(goods_colour(vec2f(floor(x / 0.13), floor(q.y / 0.15))), vec3f(0.42, 0.24, 0.11), 0.78) * (0.7 + 0.6 * h1(vec2f(floor(x / 0.13), floor(q.y / 0.15)), 322u)), tray < 0.5) * (light + lamp * 0.6);
                 hit = true;
             } else if (kind != 4 && abs(x - 1.3) < 0.17 && q.y < 1.36) {
                 got = vec3f(0.04) * light;
@@ -3254,7 +3294,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                 c = mix(c, g.rgb * 1.1, g.a * room * step(fract(w / 2.6), 0.78));
                 // folded things on two boards over the rail
                 if (p.y > 1.68 && p.y < 2.35 && room > 0.5) { c = mix(c, shelf_goods(w, p.y - 1.69, key + 9.0, f, 1), step(fract(w / 2.6), 0.78)); }
-            } else if (kind == 4) {
+            } else if (kind == 4 || bread) {
                 if (!side) {
                     // tiles behind the counter, boards with the prices, a shelf of cups and bottles
                     c = mix(vec3f(0.62, 0.61, 0.57), vec3f(0.12, 0.13, 0.13), step(0.55, r2));
@@ -3266,7 +3306,10 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                             let line = fract(p.y / 0.085);
                             c += vec3f(0.45) * step(0.55, line) * step(abs(b - 0.42), 0.30) * step(0.35, h1(vec2f(floor(w / 0.035), floor(p.y / 0.085)), 308u)) * (1.0 - smoothstep(0.012, 0.03, f));
                         }
-                    } else if (p.y > 1.44 && p.y < 1.82) {
+                    } else if (bread && p.y > 1.05 && p.y < 1.81) {
+                        // the day's bread behind the counter
+                        c = shelf_goods(w, p.y - 1.05, key + 2.0, f, 3);
+                    } else if (!bread && p.y > 1.44 && p.y < 1.82) {
                         c = shelf_goods(w, p.y - 1.44, key + 2.0, f, 0);
                     }
                 } else {
@@ -3345,7 +3388,7 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
         let at_glass = shadow_factor(i.rel, n, dist) * G.sun_dir.w;
         let lamp = mix(vec3f(1.0, 0.93, 0.82), vec3f(1.0, 0.82, 0.60), step(0.5, f32(what & 1))) * (0.52 + 2.1 * after_dark());
         let turn = vec3f(way, 1.0, 1.0);
-        return shop_room(what, f32(code >> 8u), vec3f(along, fy * wh + 0.15, 0.0), vec3f(d.x * way, d.y, d.z), vec3f(wide, wh + 0.2, 7.0), wh + 0.15, indoors(sky_ambient(n)), G.sun_color.rgb * (0.8 * at_glass), sun_in * turn, lamp, fw * ww) * i.color.rgg * (1.0 - F);
+        return shop_room(what, f32(code >> 8u), vec3f(along, fy * wh + 0.15, 0.0), vec3f(d.x * way, d.y, d.z), vec3f(wide, wh + 0.2, select(7.0, 4.6, what == 6)), wh + 0.15, indoors(sky_ambient(n)), G.sun_color.rgb * (0.8 * at_glass), sun_in * turn, lamp, fw * ww) * i.color.rgg * (1.0 - F);
     }
     if (what == 5) {
         // (the panes of one hall look into one room; the glazing starts a step over its floor)
