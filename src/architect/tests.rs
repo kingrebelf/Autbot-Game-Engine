@@ -677,11 +677,17 @@ fn roads_go_on_into_each_other_or_close() {
     let mut past = vec![road(0, "street", Vec2::ZERO, Vec2::X * 109.0), road(1, "street", Vec2::new(100.0, -80.0), Vec2::new(100.0, 80.0)), road(2, "street", Vec2::X * 100.0, Vec2::X * 220.0)];
     ends::close(&mut past, &[], &[], &ground);
     assert_eq!(past[0].points.last().unwrap()[0], 100.0);
-    assert!(past[2].points[0][0] == 100.0 && past[2].finish[0].is_none());
+    assert!(past[2].points[0][0] == 100.0 && past[2].finish[0].is_none(), "{:?} {:?}", past[2].points[0], past[2].finish);
     // two pieces of a street that meet just past a crossing meet at it instead
     let mut late = vec![road(0, "street", Vec2::ZERO, Vec2::X * 109.0), road(1, "street", Vec2::new(100.0, -80.0), Vec2::new(100.0, 80.0)), road(2, "street", Vec2::X * 109.0, Vec2::X * 220.0)];
     ends::close(&mut late, &[], &[], &ground);
     assert_eq!((late[0].points.last().unwrap()[0], late[2].points[0][0]), (100.0, 100.0));
+    // and two that lap over each other, one wider than the other, meet at one place, where the wide one has narrowed
+    let mut lap = vec![wide(road(0, "main", Vec2::ZERO, Vec2::X * 208.6)), road(1, "street", Vec2::X * 200.0, Vec2::X * 400.0)];
+    ends::close(&mut lap, &[], &[], &ground);
+    grading::join(&mut lap.iter_mut().collect::<Vec<_>>());
+    assert_eq!(lap[0].points.last().unwrap()[0], lap[1].points[0][0]);
+    assert!(matches!(lap[0].finish[1], Some(ends::Finish::Taper { len, .. }) if len > 7.0) && faults(&lap).is_empty(), "{:?}", faults(&lap));
     // what a road opens its kerbs for stays where it is when the road grows at its start
     let mut long = vec![road(0, "street", Vec2::ZERO, Vec2::X * 200.0), road(1, "street", Vec2::X * 120.0, Vec2::new(120.0, 90.0))];
     grading::join(&mut long.iter_mut().collect::<Vec<_>>());
