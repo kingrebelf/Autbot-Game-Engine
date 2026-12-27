@@ -6091,7 +6091,9 @@ fn eye_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: 
         // (past the iris' root the ray ends in the dark under the limbus)
         let root = smoothstep(0.96, 1.16, ql);
         q *= min(1.0, 1.0 / max(ql, 1e-4));
-        let col = pbr_base(flags, c + q * EYE_IRIS_R, dux, duy, (*s).albedo) * (1.0 - 0.8 * root);
+        // (until the picture is there, a plain brown iris: a white ball with no iris looks at one like a statue)
+        let plain = mix(vec3f(0.004), vec3f(0.11, 0.065, 0.035), smoothstep(0.34, 0.40, ql));
+        let col = pbr_base(flags, c + q * EYE_IRIS_R, dux, duy, plain) * (1.0 - 0.8 * root);
         // the iris is a shallow bowl, and the cornea throws the light on its far side
         let n_iris = normalize(axis - lat * 0.45 * r);
         (*s).albedo = mix((*s).albedo, col * 0.72, behind);
