@@ -29,6 +29,8 @@ pub const NOISE_N: u32 = 128;
 pub const DETAIL_N: u32 = 64;
 pub const ENV_W: u32 = 256;
 pub const ENV_H: u32 = 128;
+/// Half, quarter and eighth size maps of the clouds alone, for rough mirrors (water): the env map's mips 1 to 3.
+pub const ENV_BLURS: u32 = 3;
 pub const IRR_W: u32 = 32;
 pub const IRR_H: u32 = 16;
 /// The sky map with clouds is refreshed in this many shares, one a frame.
@@ -335,8 +337,11 @@ pub struct SkyAtmo {
     pub trans: wgpu::TextureView,
     pub multi: wgpu::TextureView,
     p_env: wgpu::ComputePipeline,
+    /// (the first takes the clear sky away, the second only halves the size)
+    p_blur: [wgpu::ComputePipeline; 2],
     p_irr: wgpu::ComputePipeline,
     bg_env: wgpu::BindGroup,
+    bg_blur: Vec<wgpu::BindGroup>,
     bg_irr: wgpu::BindGroup,
 }
 
@@ -444,6 +449,17 @@ impl SkyAtmo {
     /// `module`: sky.wgsl with the shared prefix; group 0 is the globals.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, module: &wgpu::ShaderModule, bgl_globals: &wgpu::BindGroupLayout) -> Self {
         let ((noise, detail), (trans, multi)) = crate::engine::frame_pool().install(|| rayon::join(|| (cloud_noise(), cloud_detail()), || (transmittance_table(), multi_table())));
+        let env = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sky with clouds"),
+            size: wgpu::Extent3d { width: ENV_W, height: ENV_H, depth_or_array_layers: 1 },
+            mip_level_count: 1 + ENV_BLURS,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let env_mips: Vec<_> = (0..=ENV_BLURS).map(|m| env.create_view(&wgpu::TextureViewDescriptor { base_mip_level: m, mip_level_count: Some(1), ..Default::default() })).collect();
         let views = SkyViews {
             noise: volume(device, queue, "cloud noise", NOISE_N, &noise),
             detail: volume(device, queue, "cloud detail", DETAIL_N, &detail),
@@ -457,7 +473,7 @@ impl SkyAtmo {
                 mipmap_filter: wgpu::MipmapFilterMode::Linear,
                 ..Default::default()
             }),
-            env: target(device, "sky with clouds", ENV_W, ENV_H),
+            env: env.create_view(&Default::default()),
             irr: target(device, "sky light", IRR_W, IRR_H),
             waves: crate::waves::texture(device, queue),
             dummy: target(device, "sky dummy", 1, 1),
@@ -475,8 +491,10 @@ impl SkyAtmo {
             multi: table(device, queue, "air multiple scattering", MULTI_N, MULTI_N, &multi),
             p_env: pipe("sky env", &bgl_env, "bake_env"),
             p_irr: pipe("sky light", &bgl_irr, "bake_irr"),
-            bg_env: device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("sky env out"), layout: &bgl_env, entries: &[v(0, &views.env)] }),
-            bg_irr: device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("sky light out"), layout: &bgl_irr, entries: &[v(0, &views.irr), v(3, &views.env)] }),
+            bg_env: device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("sky env out"), layout: &bgl_env, entries: &[v(0, &env_mips[0])] }),
+            p_blur: [pipe("sky env clouds", &bgl_irr, "bake_env_clouds"), pipe("sky env blur", &bgl_irr, "bake_env_blur")],
+            bg_blur: env_mips.windows(2).map(|m| device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("sky env blur"), layout: &bgl_irr, entries: &[v(0, &m[1]), v(3, &m[0])] })).collect(),
+            bg_irr: device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("sky light out"), layout: &bgl_irr, entries: &[v(0, &views.irr), v(3, &env_mips[0])] }),
             views,
         }
     }
@@ -489,6 +507,11 @@ impl SkyAtmo {
         pass.set_bind_group(1, &self.bg_env, &[]);
         // (each invocation is one of every ENV_SLICES rows, see bake_env)
         pass.dispatch_workgroups(ENV_W / 8, ENV_H / ENV_SLICES / 8, 1);
+        for (m, bg) in self.bg_blur.iter().enumerate() {
+            pass.set_pipeline(&self.p_blur[m.min(1)]);
+            pass.set_bind_group(1, bg, &[]);
+            pass.dispatch_workgroups((ENV_W >> (m + 1)).div_ceil(8), (ENV_H >> (m + 1)).div_ceil(8), 1);
+        }
         pass.set_pipeline(&self.p_irr);
         pass.set_bind_group(1, &self.bg_irr, &[]);
         pass.dispatch_workgroups(IRR_W / 8, IRR_H / 8, 1);

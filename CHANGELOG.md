@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Sharp ripples on near water
+- Water in front of the camera has fine, sharp ripples 5 cm to half a metre long. It was a smooth surface with long streaks.
+- Clouds mirror in the sea as soft patches. Their edges lay on near water as thin pale outlines, like contour lines on a map.
+
 ### One modern world
 - **Play Modern World** opens a world of present-day places alone: a capital of 300,000 people with its port, airport and
   industry, two smaller cities and five towns between the sea, the savanna and the mountains, all joined by
