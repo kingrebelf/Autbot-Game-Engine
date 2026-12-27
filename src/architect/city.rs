@@ -599,6 +599,7 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     districts.iter_mut().for_each(|d| all.append(&mut d.plan.roads));
     super::junctions::reach_roads(&mut all, &houses, g);
     let solid = super::ends::solids(districts.iter().map(|d| &d.plan).chain(near.iter().map(|o| &*o.plan)));
+    super::ends::gather(&mut all, g);
     super::ends::untangle(&mut all, &[], &solid, g);
     // streets that stop short of each other are joined, across the districts too; what still leads nowhere closes in a
     // turning place, and those that an arterial has come to open again

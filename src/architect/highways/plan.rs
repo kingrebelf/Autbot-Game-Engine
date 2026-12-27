@@ -298,7 +298,7 @@ pub fn railway<'a>(g: &'a dyn Ground, tiles: &Rc<Tiles<'a>>, roads: &[Way], kind
     let rules = net.rules.clone();
     net.ways = roads.iter().enumerate().map(|(i, w)| Way { id: i, crossings: vec![], openings: vec![], ..w.clone() }).collect();
     let apart = roads.iter().filter(|w| w.width_m > 6.5).map(|w| (w.xz(), 45.0, 0.8)).collect();
-    let mut pl = Planner { g, tiles: if span > 40_000.0 { Rc::new(Tiles::new(g, 24.0)) } else { tiles.clone() }, r: &rules, o: &o, rng: Rng::new(seed), net, ob: Obstacles { shut: shut.to_vec(), apart, share: vec![], seed }, used: vec![], region: String::new(), rail: true };
+    let mut pl = Planner { g, tiles: if span > 40_000.0 { Rc::new(Tiles::new(g, 24.0)) } else { tiles.clone() }, r: &rules, o: &o, rng: Rng::new(seed), net, ob: Obstacles { shut: shut.to_vec(), apart, seed, ..Default::default() }, used: vec![], region: String::new(), rail: true };
     let proto = Way { kind: "railway".into(), role: "rail".into(), surface: "railway".into(), width_m: kind.width(), ..Default::default() };
     // (the search may not turn on the spot; the line itself has bends as wide as `hairpin_m`)
     let search = Kind { hairpin_m: 0.0, ..kind.clone() };
@@ -343,7 +343,7 @@ pub fn plan(g: &dyn Ground, places: Vec<Place>, r: &Rules, o: &Options, region: 
         } else if p.radius_m > 0.0 {
             ob.shut.push((p.p(), p.radius_m * 1.02));
         }
-        ob.shut.extend(p.keep_clear.iter().map(|c| (Vec2::new(c[0], c[1]), c[2] + 15.0)));
+        ob.barred.extend(p.keep_clear.iter().map(|c| (Vec2::new(c[0], c[1]), c[2] + 15.0)));
     }
     let used = places.iter().map(|p| vec![false; p.exits.len()]).collect();
     let mut pl = Planner { g, tiles: Rc::new(Tiles::new(g, cell)), r, o, rng: Rng::new(o.seed).derive(0x4149), net: Network { places, rules: r.clone(), ..Default::default() }, ob, used, region: region.to_string(), rail: false };
@@ -377,7 +377,7 @@ impl Planner<'_> {
         let pos: Vec<Vec2> = self.net.places.iter().map(|p| p.p()).collect();
         let cand = graph::proximity(&pos, self.r.network.beta, self.r.network.nearest);
         let k = self.r.kind(self.r.built_as(2000.0));
-        let ob = Obstacles { shut: vec![], ..self.ob.clone() };
+        let ob = Obstacles { shut: vec![], barred: vec![], ..self.ob.clone() };
         let mut links = vec![];
         let mut cost = vec![];
         for (a, b) in cand {

@@ -1752,9 +1752,21 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
     };
     let late: Vec<(String, Vec<Obb>)> = all.iter().filter(|(k, s)| s.plan.facility.is_some() || s.network.is_some() || k.starts_with("freight:")).map(|(k, s)| (k.clone(), strips(s))).collect();
     let bounds = |v: &[Obb]| v.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), o| (a.min(o.c - o.half.length()), b.max(o.c + o.half.length())));
+    // (a site's hotel or office block makes way for a road, its works and terminals do not)
+    let roads: Vec<(Vec2, Vec2, Vec<Obb>)> = late.iter().filter(|(k, v)| !v.is_empty() && all.iter().any(|(n, s)| n == k && s.plan.facility.is_none())).map(|(_, v)| { let (a, b) = bounds(v); (a, b, v.clone()) }).collect();
     let late: Vec<(Vec2, Vec2, Vec<Obb>)> = late.into_iter().filter(|l| !l.1.is_empty()).map(|(_, v)| { let (a, b) = bounds(&v); (a, b, v) }).collect();
     let mut jobs: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut down = 0;
+    for (k, (_, s)) in all.iter_mut().enumerate().filter(|(_, (_, s))| s.plan.facility.is_some()) {
+        let hit = |o: &Obb| roads.iter().any(|(a, b, v)| o.c.cmpgt(*a - 40.0).all() && o.c.cmplt(*b + 40.0).all() && v.iter().any(|q| q.overlaps(o)));
+        let gone: Vec<usize> = s.plan.buildings.iter().filter(|b| matches!(b.label.as_str(), "Hotel" | "Office building") && hit(&b.obb)).map(|b| b.id).collect();
+        if !gone.is_empty() {
+            Arc::make_mut(s).plan.buildings.retain(|b| !gone.contains(&b.id));
+            remove_ids_if(e, &s.entities, |x| x.data.get("site").and_then(|v| v.as_u64()).is_some_and(|id| gone.contains(&(id as usize))));
+            down += gone.len();
+            jobs.entry(k).or_default();
+        }
+    }
     for (k, (name, s)) in all.iter_mut().enumerate().filter(|(_, (n, s))| s.plan.facility.is_none() && s.network.is_none() && !n.starts_with("freight:") && !s.plan.buildings.is_empty()) {
         let hit = |o: &Obb| late.iter().any(|(a, b, v)| o.c.cmpgt(*a - 40.0).all() && o.c.cmplt(*b + 40.0).all() && v.iter().any(|q| q.overlaps(o)));
         let gone: Vec<usize> = s.plan.buildings.iter().filter(|b| hit(&b.obb)).map(|b| b.id).collect();
@@ -1887,6 +1899,7 @@ fn join_roads(all: &[(String, Arc<Stored>)], ground: &dyn Ground) -> Joined {
     let solid = super::ends::solids(all.iter().map(|(_, s)| &s.plan));
     let old: Vec<Vec<Vec2>> = own.iter().map(|r: &super::roads::Road| r.xz()).collect();
     let mut new = super::ends::make_way(&mut own, &ways);
+    super::ends::gather(&mut own, ground).into_iter().zip(&mut new).for_each(|(c, n)| *n |= c);
     super::ends::untangle(&mut own, &ways, &solid, ground).into_iter().zip(&mut new).for_each(|(c, n)| *n |= c);
     // (the kerbs that were open for them are made anew)
     let ends: Vec<Vec2> = (0..own.len()).filter(|&i| new[i]).flat_map(|i| [old[i][0], old[i][old[i].len() - 1]]).collect();

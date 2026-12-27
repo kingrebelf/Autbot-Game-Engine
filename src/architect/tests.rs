@@ -565,6 +565,19 @@ fn streets_make_way_for_highways() {
     assert!(p.y.abs() < 0.1 && out.y.abs() > 0.8, "it comes to the highway from the side: {out}");
 }
 
+/// A tangle of ends some metres apart was three junctions in one, with kerbs across each other's lanes.
+#[test]
+fn ends_a_few_metres_apart_become_one_joint() {
+    let ground = Flat { h: 60.0, water: 40.0 };
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let router = roads::Router { g: &ground, rs: &rs, seed: 1 };
+    let road = |id: usize, a: Vec2, b: Vec2| router.build_line(id, "street", &[a, b], "test").unwrap();
+    let mut own = vec![road(0, Vec2::ZERO, Vec2::X * 90.0), road(1, Vec2::new(-1.5, 0.0), Vec2::X * -90.0), road(2, Vec2::new(-1.0, 90.0), Vec2::new(-2.0, 2.0)), road(3, Vec2::new(0.0, -30.0), Vec2::new(0.0, -90.0))];
+    assert_eq!(ends::gather(&mut own, &ground), [false, true, true, false]);
+    assert!([own[1].points[0], *own[2].points.last().unwrap()].iter().all(|p| p[0].hypot(p[2]) < 0.01));
+    assert_eq!(ends::gather(&mut own, &ground), [false; 4]);
+}
+
 /// A shopping street ran on over a cliff on a wall of concrete, to a piece of itself on the marsh below.
 #[test]
 fn a_street_ends_at_the_cliff() {

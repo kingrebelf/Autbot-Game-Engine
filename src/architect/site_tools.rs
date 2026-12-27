@@ -507,7 +507,7 @@ fn gate_road(e: &Engine, name: &str, g: &super::sites::Gate, to: Vec2, there: &[
     // round houses, not over them
     let mid = (from + to) * 0.5;
     for near in agent::plans_where(|_, p| {
-        let of = |b: &super::settlement::Site| (b.obb.c, b.obb.half.length() + 9.0);
+        let of = |b: &super::settlement::Site| (b.obb.c, b.obb.half.length() + 16.0);
         Some(p.buildings.iter().map(of).filter(|(c, r)| c.distance(mid) < half + r && c.distance(from) > *r && c.distance(to) > *r).collect::<Vec<_>>())
     }) {
         field.avoid.extend(near);

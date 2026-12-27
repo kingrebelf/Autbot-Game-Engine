@@ -417,6 +417,47 @@ pub(super) fn untangle(roads: &mut [Road], others: &[Road], solid: &[Obb], groun
     changed
 }
 
+/// Ends of streets a few metres apart become one joint: each of them had been brought to the middle of another road.
+/// True for the streets that have changed.
+pub(super) fn gather(roads: &mut [Road], ground: &dyn Ground) -> Vec<bool> {
+    const NEAR_M: f32 = 4.0;
+    let mut changed = vec![false; roads.len()];
+    // (road, which end, place, height)
+    let mut tips: Vec<(usize, bool, Vec2, f32)> = vec![];
+    for (k, r) in roads.iter().enumerate().filter(|(_, r)| r.points.len() > 2 && r.lanes > 0 && r.class != "path" && r.length_m > 24.0) {
+        for last in [false, true] {
+            let p = r.points[if last { r.points.len() - 1 } else { 0 }];
+            if !separated(r, if last { r.length_m } else { 0.0 }) {
+                tips.push((k, last, Vec2::new(p[0], p[2]), p[1]));
+            }
+        }
+    }
+    let mut done = vec![false; tips.len()];
+    for i in 0..tips.len() {
+        if done[i] {
+            continue;
+        }
+        let here: Vec<usize> = (i..tips.len()).filter(|&j| !done[j] && tips[j].2.distance(tips[i].2) < NEAR_M && (tips[j].3 - tips[i].3).abs() < 3.0).collect();
+        // where most of them are already, else at the widest
+        let at = |a: usize| here.iter().filter(|&&b| tips[b].2.distance(tips[a].2) < 0.1).count();
+        let Some(&to) = here.iter().max_by(|&&a, &&b| at(a).cmp(&at(b)).then(roads[tips[a].0].width_m.total_cmp(&roads[tips[b].0].width_m)).then(b.cmp(&a))) else { continue };
+        let (q, y) = (tips[to].2, tips[to].3);
+        for &j in &here {
+            done[j] = true;
+            let (k, last, p, _) = tips[j];
+            if p.distance(q) >= 0.1 && k != tips[to].0 {
+                let l = roads[k].xz();
+                let stub = NEAR_M + 1.0;
+                let at = geom::poly_at(&l, if last { geom::poly_len(&l) - stub } else { stub }).0;
+                roads[k].cut(last, at, stub);
+                roads[k].extend(last, q, y, ground);
+                changed[k] = true;
+            }
+        }
+    }
+    changed
+}
+
 /// Streets of a finished town where highways have been laid since: one that a highway lies on over most of its length goes
 /// (its points are taken away), and one that a highway crosses at a flat angle ends there if what is left past the
 /// crossing leads nowhere. `untangle` bends the new end round. True for the streets that have changed.
@@ -508,6 +549,21 @@ pub(super) fn close(roads: &mut [Road], others: &[Road], solid: &[Obb], ground: 
     // a bridge that leads nowhere is not built: its street ends on the bank
     for k in 0..roads.len() {
         for last in [false, true] {
+            // (and one does not end beneath the bridge of another road, but before it)
+            let p = lines.0[k].0.first().map(|_| tip(&lines.0[k].0, last).0);
+            let under = p.filter(|_| lines.0[k].0.len() > 1 && !separated(&roads[k], if last { roads[k].length_m } else { 0.0 })).and_then(|p| {
+                let y = roads[k].points[if last { roads[k].points.len() - 1 } else { 0 }][1];
+                let on: Vec<_> = lines.near(p, 0.0).filter(|n| n.0 != k).collect();
+                let over = |&(j, _, s): &(usize, f32, f32)| separated(if j < roads.len() { &roads[j] } else { &others[j - roads.len()] }, s) && (lines.height(j, s) - y).abs() > 1.5;
+                let stub = on.first().filter(|_| on.iter().all(over)).map(|n| lines.0[n.0].1 + roads[k].inner() + 12.0)?;
+                let len = geom::poly_len(&lines.0[k].0);
+                (stub < len * 0.5).then(|| (geom::poly_at(&lines.0[k].0, if last { len - stub } else { stub }).0, stub))
+            });
+            if let Some((at, stub)) = under {
+                roads[k].cut(last, at, stub);
+                lines.0[k] = Lines::new(std::iter::once(&roads[k])).0.remove(0);
+                changed[k] = true;
+            }
             if let Some((at, stub)) = lines.pier(k, last, &roads[k]) {
                 let was = tip(&lines.0[k].0, last).0;
                 roads[k].cut(last, at, stub);
@@ -568,12 +624,51 @@ pub(super) fn close(roads: &mut [Road], others: &[Road], solid: &[Obb], ground: 
                 }
                 continue;
             }
-            if head {
-                continue;
-            }
             let (p, out) = tip(&lines.0[k].0, last);
             let (inner, walk, len) = (r.inner(), r.drawn_sidewalk(), r.length_m);
             let y = r.points[if last { r.points.len() - 1 } else { 0 }][1];
+            // (another road right ahead, closer than its own kerb led round would reach: it goes on to that)
+            let ahead = lines.near(p, r.width_m * 0.5 + 2.0).filter(|&(j, d, s)| {
+                let o = if j < roads.len() { &roads[j] } else { &others[j - roads.len()] };
+                j != k && o.class != "path" && !separated(o, s) && (lines.height(j, s) - y).abs() < 3.5 && (geom::poly_at(&lines.0[j].0, s).0 - p).dot(out) > d * 0.7
+            });
+            // (or one that runs past its corner at a slant and across its way a little further on)
+            let slant = || {
+                let beside = lines.near(p, r.width_m * 0.5).filter(|&(j, _, s)| j != k && (lines.height(j, s) - y).abs() < 3.5);
+                let on = beside.filter_map(|(j, ..)| {
+                    let to = p + out * 60.0;
+                    let q = lines.0[j].0.windows(2).filter_map(|w| geom::seg_intersect(p, to, w[0], w[1])).map(|h| h.0).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))?;
+                    let s = geom::dist_point_poly(q, &lines.0[j].0).1;
+                    let o = if j < roads.len() { &roads[j] } else { &others[j - roads.len()] };
+                    let free = o.class != "path" && !separated(o, s) && (lines.height(j, s) - y).abs() < 3.5 && !solid.iter().any(|b| b.hits_segment(p, q, r.width_m * 0.5 - 0.3));
+                    free.then(|| (j, p.distance(q), s))
+                });
+                on.min_by(|a, b| a.1.total_cmp(&b.1))
+            };
+            if let Some((j, _, s)) = ahead.min_by(|a, b| a.1.total_cmp(&b.1)).or_else(slant) {
+                let (q, y) = (geom::poly_at(&lines.0[j].0, s).0, lines.height(j, s));
+                roads[k].finish[end] = None;
+                roads[k].extend(last, q, y, ground);
+                changed[k] = true;
+                continue;
+            }
+            // (its corner lies on the lanes of a road that it cannot go on to: it ends where it is clear of that)
+            let line = &lines.0[k].0;
+            let run = geom::poly_len(line);
+            let back = |d: f32| geom::poly_at(line, if last { run - d } else { d }).0;
+            let on_lanes = |q: Vec2| lines.near(q, r.width_m * 0.5 - 1.5).any(|(j, _, s)| j != k && (lines.height(j, s) - y).abs() < 3.5);
+            // (none that others end on)
+            let led_to = |q: Vec2| lines.0.iter().enumerate().any(|(j, l)| j != k && l.0.len() > 1 && [false, true].iter().any(|e| geom::dist_point_seg(tip(&l.0, *e).0, p, q).0 < r.width_m * 0.5 + 1.0));
+            if on_lanes(p) && let Some(stub) = (1..10).map(|i| i as f32 * 4.0).take_while(|d| *d < run * 0.4).find(|d| !on_lanes(back(*d))).filter(|d| !led_to(back(*d))) {
+                let at = back(stub);
+                roads[k].cut(last, at, stub);
+                roads[k].finish[end] = Some(Finish::Head { radius: inner });
+                changed[k] = true;
+                continue;
+            }
+            if head {
+                continue;
+            }
             let clear = |c: Vec2, reach: f32| {
                 solid.iter().all(|o| o.c.distance_squared(c) > (o.half.length() + reach).powi(2) || o.distance(c) > reach)
                     // (its far side well short of the next street, or it reads as one that missed)

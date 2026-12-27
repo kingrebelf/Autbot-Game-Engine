@@ -71,7 +71,8 @@ fn heart(plans: &[&SettlementPlan]) -> Option<[f32; 2]> {
     plans.iter().filter(|p| p.facility.is_none() && p.buildings.len() > 9).max_by(|a, b| floors(a).total_cmp(&floors(b))).map(|p| p.centre)
 }
 
-fn place_of(name: &str, plans: &[&SettlementPlan]) -> Place {
+/// `own_roads`: the roads to town of the sites in a city, which are there already.
+fn place_of(name: &str, plans: &[&SettlementPlan], own_roads: &[&SettlementPlan]) -> Place {
     let main = plans.iter().max_by_key(|p| p.population).unwrap();
     let people: f32 = plans.iter().map(|p| p.population as f32).sum();
     // the middle of the whole, by floor space
@@ -92,6 +93,8 @@ fn place_of(name: &str, plans: &[&SettlementPlan]) -> Place {
             }
         }
     }
+    let ways: Vec<Vec<Vec2>> = own_roads.iter().flat_map(|p| &p.roads).map(|r| r.xz()).filter(|l| l.len() > 1).collect();
+    parts.extend(ways.iter().flat_map(|l| geom::resample(l, 60.0)).map(|q| [q.x, q.y, 45.0]));
     let stat = |p: &SettlementPlan, k: &str| p.stats.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
     let mut exits = vec![];
     for p in plans {
@@ -121,6 +124,11 @@ fn place_of(name: &str, plans: &[&SettlementPlan]) -> Place {
     if exits.is_empty() {
         exits = street_ends(plans, c);
     }
+    // (where the road of a port or works comes in, no other goes out over it)
+    let free = |e: &Exit| ways.iter().all(|l| geom::dist_point_poly(Vec2::from(e.p), l).0 > 12.0);
+    if exits.iter().any(free) {
+        exits.retain(free);
+    }
     let of = |f: &dyn Fn(&crate::architect::settlement::Site) -> String, k: &str| main.buildings.first().map(f).filter(|s| !s.is_empty()).or_else(|| main.stats.get(k).and_then(|v| v.as_str()).map(String::from)).unwrap_or_default();
     let keep_clear = plans.iter().flat_map(|p| p.stats.get("keep_clear").and_then(|v| serde_json::from_value::<Vec<[f32; 3]>>(v.clone()).ok()).unwrap_or_default()).collect();
     Place {
@@ -146,7 +154,11 @@ pub(in crate::architect) fn known_places() -> (Vec<Place>, Vec<Disc>) {
         let mut groups: BTreeMap<String, Vec<&SettlementPlan>> = BTreeMap::new();
         let mut discs = vec![];
         let mut alone: Vec<(String, &SettlementPlan)> = vec![];
+        let mut own_roads: Vec<(&str, &SettlementPlan)> = vec![];
         for (k, p, built) in plans {
+            if let Some(site) = stopgap_site(k).filter(|_| *built) {
+                own_roads.push((site, p));
+            }
             let site = p.stats.get("site").is_some();
             let arterials = cities.iter().any(|(_, list)| list.contains(k));
             if k.starts_with(STOPGAP) || p.facility.as_ref().is_some_and(|f| f.kind == STATION) || !site && p.buildings.is_empty() && !arterials {
@@ -174,7 +186,12 @@ pub(in crate::architect) fn known_places() -> (Vec<Place>, Vec<Disc>) {
                 quarters.entry(c.clone()).or_default().push(k.clone());
             }
         }
-        (groups.iter().map(|(k, p)| Place { quarters: quarters.remove(k).unwrap_or_default(), ..place_of(k, p) }).collect(), discs)
+        let place = |(k, p): (&String, &Vec<&SettlementPlan>)| {
+            let quarters = quarters.remove(k).unwrap_or_default();
+            let ways: Vec<_> = own_roads.iter().filter(|(site, _)| quarters.iter().any(|q| q == site)).map(|w| w.1).collect();
+            Place { quarters, ..place_of(k, p, &ways) }
+        };
+        (groups.iter().map(place).collect(), discs)
     })
 }
 
