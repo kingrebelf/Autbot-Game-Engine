@@ -2541,7 +2541,8 @@ fn steps(k: &mut Kb, st: &Style, f: &Fr, u: f32, w: f32, y0: f32, drop: f32) {
             slab(k, f, [u - hw, u + hw], [foot, top], [a, b], &sm);
         }
     }
-    if n > 4 {
+    // (the steps of a row of timber shops stand open to the street)
+    if n > 4 && !(st.asian && st.party) {
         let old = st.age == Age::Old;
         // (iron rails are later than the middle ages: before them oak)
         let rm = if old { Mat::new(M_WOOD, [0.35, 0.3, 0.24]) } else { Mat::new(M_METAL, [0.13, 0.13, 0.14]) };
@@ -4330,6 +4331,9 @@ fn curtain(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, floors: u32, fh: f
 fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, col: &Mat, posts: Option<(Mat, u32)>) {
     let set = 1.6f32;
     let (w, d) = (x[1] - x[0], z[1] - z[0]);
+    // (field stones are for the foot of a house in the country; in strips beside glass doors they look absurd)
+    let render = Mat::new(M_CONCRETE, if s.seed % 3 == 0 { [0.34, 0.34, 0.35] } else { [0.62, 0.6, 0.56] });
+    let col = if col.id == M_RUBBLE && matches!(st.age, Age::Modern | Age::Future) { &render } else { col };
     // most houses of a business street let the ground floor to shops; the others show their hall
     let shops = s.category == "commercial" && matches!(st.age, Age::Modern | Age::Future) && s.seed % 10 < 8;
     let inner = walls_of(x[0] + 0.3, x[1] - 0.3, z[0] + set, z[1] - 0.3);

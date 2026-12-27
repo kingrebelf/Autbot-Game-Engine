@@ -766,7 +766,8 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
                     side += q * (a.x * ab.y - a.y * ab.x) / sqrt(l2 * (d2 + 1.0));
                 }
             }
-            o.hw *= 0.78 + 0.32 * bend.x;
+            // (never narrower than the ground's mesh can hold)
+            o.hw = max(o.hw * (0.78 + 0.32 * bend.x), 1.3);
             // (the water cuts into one bank and lays a bar of gravel on the other)
             o.bank = clamp(0.5 + 0.8 * bend.y * (side / max(sum, 1e-30)), 0.0, 1.0);
             o.d = mix(sqrt(near), o.d, smoothstep(20.0, 60.0, o.d));
@@ -783,7 +784,7 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
                 o.rapid = on * smoothstep(max(lip, 0.45), max(lip, 0.45) + 0.10, run) * (1.0 - smoothstep(0.94, 1.0, run));
                 o.lv = mix(o.lv, lv, on);
                 o.steps = on;
-                o.d = max(o.d + small * rag * min(0.6 * o.hw, 1.2) * smoothstep(0.0, 0.8 * o.hw, o.d), 0.0);
+                o.d = max(o.d + small * rag * min(min(0.6 * o.hw, 1.2), o.hw - 1.05) * smoothstep(0.0, 0.8 * o.hw, o.d), 0.0);
             }
         }
         o.open = smoothstep(1.6 * o.vw + 4.0, o.reach, sqrt(best));
@@ -810,7 +811,7 @@ fn geo_cut(g: GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> vec3f {
         let wall = min(30.0 + 2.2 * max(h - lv - 1.0, 0.0), g.reach - fp);
         let t = kv * (1.0 - smoothstep(fp, fp + wall, g.d)) * (1.0 - g.lake) * smoothstep(-3.0, 0.5, g.e.x);
         let bed = 1.0 - smoothstep(0.4 * g.hw, g.hw, g.d);
-        let dry = 1.0 - clamp((g.d - 0.85 * g.hw) / (mix(g.hw + 1.1, fp, g.bank) - 0.85 * g.hw), 0.0, 1.0);
+        let dry = 1.0 - clamp((g.d - 0.85 * g.hw) / (mix(g.hw + 1.9, fp, g.bank) - 0.85 * g.hw), 0.0, 1.0);
         let rise = 1.0 - dry * dry;
         o = vec3f(t, mix(h, lv + rise - depth * bed, t), sea + g.lv * ks * t);
     }

@@ -1431,39 +1431,53 @@ fn ground_read(layer: i32, uv: vec2f, dx: vec2f, dy: vec2f) -> GroundRead {
 // out all that the short one still shows). Patches 11 m across go when a pixel covers 6 m, shrubs 5 m apart at 3 m, tussocks
 // 2.7 m apart at 1.6 m.
 struct Mosaic { tint: vec3f, slope: vec3f };
-fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32) -> Mosaic {
+// `kept`: 1 on a town's green. It is grazed and walked on: no shrubs, no tracks of its own (trails.rs lays those from the
+// streets), but tufts the beasts leave standing, and dark rank grass where the water stays.
+fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32) -> Mosaic {
     let pw = w * (1.0 - smoothstep(2.6, 6.0, px));
     if (pw <= 0.0) { return Mosaic(vec3f(1.0), vec3f(0.0)); }
     let p = vnoise3(wp, 3, 5u, 61u);
     let edge = 0.06 + 0.04 * px;
-    let q = p.x * 0.85 - drift * 0.5;
-    let tall = smoothstep(-edge, edge, q - 0.10);
-    let grazed = smoothstep(-edge, edge, -q - 0.26);
-    var c = mix(vec3f(1.0), vec3f(0.64, 0.70, 0.60), tall) * mix(vec3f(1.0), vec3f(1.30, 1.16, 0.96), grazed);
-    // (the tall patch stands knee-high: its near rim is lit or shaded)
-    var g = p.yzw * (0.16 * tall * (1.0 - tall) * 4.0 * pw);
     let tw = 1.0 - smoothstep(0.6, 1.6, px);
     var t = vec4f(0.0);
     if (tw > 0.0) { t = vnoise3(wp, 3, 3u, 71u); }
-    let sw = 1.0 - smoothstep(1.4, 3.2, px);
+    // (single tufts, a stride across and less)
+    let fw = 1.0 - smoothstep(0.25, 0.7, px);
+    var u = vec4f(0.0);
+    if (fw > 0.0) { u = tnoise3(wp, 3, 1u, 73u) * fw; }
+    // (the tufts fray every outline: a smooth one is a blot)
+    let fray = 0.22 * tw * t.x + 0.26 * u.x;
+    let q = p.x * 0.85 - drift * 0.5 + fray;
+    let soft_edge = edge + 0.16 * kept;
+    let tall = smoothstep(-soft_edge, soft_edge, q - 0.10);
+    let grazed = smoothstep(-soft_edge, soft_edge, -q - 0.26);
+    var c = mix(vec3f(1.0), vec3f(0.64, 0.70, 0.60), tall) * mix(vec3f(1.0), vec3f(1.30, 1.16, 0.96), grazed);
+    // (the tall patch stands knee-high: its near rim is lit or shaded)
+    var g = p.yzw * (0.16 * tall * (1.0 - tall) * 4.0 * pw);
+    let sw = (1.0 - smoothstep(1.4, 3.2, px)) * (1.0 - kept);
     if (sw > 0.0) {
-        // (the tussocks break up their outline: a smooth one is a blot)
         // low shrubs, in company: more of them in the tall grass, few on the grazed turf
         let d = vnoise3(wp, 3, 4u, 67u);
         let soft = 0.03 + 0.05 * px;
-        let shrub = smoothstep(-soft, soft, d.x - 0.44 + 0.14 * tall * p.x - 0.16 * grazed + 0.45 * tw * t.x) * sw;
+        let shrub = smoothstep(-soft, soft, d.x - 0.44 + 0.14 * tall * p.x - 0.16 * grazed + 0.45 * tw * t.x + 0.45 * u.x) * sw;
         c *= mix(vec3f(1.0), vec3f(0.42, 0.50, 0.38), shrub);
         g += d.yzw * (0.22 * shrub * w);
     }
     if (tw > 0.0) {
         c *= 1.0 + 0.50 * tw * smoothstep(-0.25, 0.25, t.x) - 0.28 * tw;
         g += t.yzw * (0.14 * tw * w);
+        c *= 1.0 + (0.42 + 0.25 * kept) * u.x;
+        g += u.yzw * (0.05 * w);
+    }
+    // damp hollows of a green: rushes and rank grass, dark, with the yellow of the short turf round them
+    if (kept > 0.0) {
+        let damp = smoothstep(0.10, 0.55, -drift + 0.5 * p.x + fray);
+        c *= mix(vec3f(1.0), vec3f(0.60, 0.70, 0.62), damp * kept);
     }
     // Tracks of beasts and people: they keep to one line along the edge of the taller grass and wear it down to pale
     // earth, a stride wide, plain in some places and lost in others. (The line is a contour of the field of patches.)
     let line = 10.7 * abs(p.x + 0.10) / max(length(p.yzw), 0.2);
-    let worn = (1.0 - smoothstep(0.25 + 0.30 * px, 0.60 + 0.75 * px, line)) * (1.0 - smoothstep(0.5, 2.4, px)) * smoothstep(-0.35, 0.05, drift);
-    // (as plain on a town's green, whose patches are faint, as out on the hills)
+    let worn = (1.0 - smoothstep(0.25 + 0.30 * px, 0.60 + 0.75 * px, line)) * (1.0 - smoothstep(0.5, 2.4, px)) * smoothstep(-0.35, 0.05, drift) * (1.0 - kept);
     return Mosaic(mix(mix(vec3f(1.0), c, pw), vec3f(1.52, 1.27, 1.10), 0.70 * worn * smoothstep(0.02, 0.22, w)), g);
 }
 
@@ -2302,7 +2316,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
             if (peb_w > 0.5) { pl = peb_l; sure = smoothstep(0.5, 0.85, peb_w); } else { sure *= 1.0 - smoothstep(0.15, 0.5, peb_w); }
             sure *= 1.0 - smoothstep(0.15, 0.5, rock_w);
             if (sand_w > 0.5) { pl = G_SAND; sure = smoothstep(0.5, 0.85, sand_w); } else { sure *= 1.0 - smoothstep(0.15, 0.5, sand_w); }
-            let depth = ground_relief(pl) * relief_near * (1.0 - steep) * sure * (1.0 - 0.85 * drowned);
+            // (and less on a bank seen along its side: there the search for the relief drew stones and clods out lengthwise)
+            let along = smoothstep(0.08, 0.25, lay_slope) * (1.0 - smoothstep(0.25, 0.6, rvn));
+            let depth = ground_relief(pl) * relief_near * (1.0 - steep) * sure * (1.0 - 0.85 * drowned) * (1.0 - 0.8 * along);
             if (depth > 0.001) {
                 let on = clamp(depth / 0.002, 0.0, 1.0);
                 let gn = ground_tiles(pl);
@@ -2964,8 +2980,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
         m.roughness = mix(m.roughness, mix(mix(0.10, 0.34, brook), 0.28, smoothstep(40.0, 500.0, dist)), wet_band * (0.35 + 0.6 * bare_g));
         m.roughness = mix(m.roughness, mix(0.07, 0.30, brook), 0.8 * soaked);
+        // (beside it only the stones glint, by their tops: earth and sand drink the water)
+        let wet_stone = smoothstep(0.45, 0.70, g.a.a) * peb_w * (1.0 - sand_w) * (1.0 - cut_bank);
         // (what lies under the water has no shine of its own, or the sun lay on a brook's bed like molten metal)
-        m.roughness = mix(m.roughness, mix(max(m.roughness, 0.42), 0.95, smoothstep(-0.02, 0.05, wl - h)), brook);
+        m.roughness = mix(m.roughness, mix(max(m.roughness, mix(0.78, 0.40, wet_stone)), 0.95, smoothstep(-0.02, 0.05, wl - h)), brook);
         // (silt lies over all of a brook's bed: bare wet earth between its stones and sand was a black hole in the water)
         if (drowned > 0.0) {
             let dk = 1.0 - smoothstep(0.006, 0.026, dot(m.albedo, vec3f(0.3, 0.6, 0.1)));
@@ -3109,7 +3127,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let edge_near = 1.0 - smoothstep(60.0, 220.0, dist);
     var edge_n = 0.0;
     if (edge_near > 0.0 && slope > 0.02) { edge_n = edge_near * (0.6 * tnoise3(wp, 1, 2u, 0x781u).x + 0.4 * tnoise3(wp, 1, 0u, 0x782u).x + 0.6 * (0.5 - g.a.a)); }
-    let snow_slope = mix(slope, lay_slope, 0.2 + 0.8 * smoothstep(40.0, 160.0, dist)) + 0.14 * edge_n * smoothstep(0.02, 0.12, slope);
+    // (over the bank of a brook it lies as a thick soft quilt right down to where the water thaws it: by the slope of the
+    // drawn triangles it ended there in flaps, like torn paper)
+    let quilt = brook * (1.0 - smoothstep(wl + 1.3, wl + 2.6, h)) * edge_near;
+    let snow_slope = mix(slope, lay_slope, 0.2 + 0.8 * smoothstep(40.0, 160.0, dist)) * (1.0 - 0.75 * quilt) + 0.14 * edge_n * smoothstep(0.02, 0.12, slope);
     // (a delta's wet mud flats and reed beds hold little snow, of either kind: tide and river water thaw them)
     let snow_raw = (1.0 - vsf.y) * max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(0.0, 0.04, bs.d.z) * smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.18, 0.50, snow_slope - snow_up * (0.10 + 0.14 * bed + 0.12 * gul_w * max(-gv, 0.0)) + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w) * (1.0 - 0.85 * i.de.x) * thawed;
     // On rough ground snow is not a coat of paint: it stays where the surface faces the sky and in the hollows of the
@@ -3117,7 +3138,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // white meet along ledges and cracks, streaked on a steep face, closed on a gentle one.
     var snow_amt = snow_raw;
     if (snow_raw > 0.0 && snow_raw < 1.0) {
-        let rough_g = max(rock_w, peb_w);
+        let rough_g = max(rock_w, peb_w) * (1.0 - 0.7 * quilt);
         let ledge = dot(normalize(geo_n + g.w * 1.4) - geo_n, up);
         // (the wind strips it and heaps it: its edge frays into tongues and islands from tens of metres down to a stride,
         // as far as each size can still be seen. With the slow noise alone every field ended in one clean curve.)
@@ -3136,7 +3157,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let w1 = 0.9 * w9 + tnoise3(wp, 1, 7u, 0x521u).x + select(0.0, 0.7 * tnoise3(wp, 1, 5u, 0x522u).x, dist < 9000.0) + select(0.0, 0.5 * tnoise3(wp, 1, 3u, 0x523u).x, dist < 2500.0);
         let thin = 0.45 - 0.75 * snow_up + 0.6 * edge_n;
         let hard = 0.10 * edge_near;   // (close by snow ends at an edge, it does not fade out)
-        snow_amt *= 1.0 - 0.92 * smoothstep(0.0, 0.02, blown) * smoothstep(0.05 + hard, 0.35 - hard, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
+        snow_amt *= 1.0 - 0.92 * (1.0 - quilt) * smoothstep(0.0, 0.02, blown) * smoothstep(0.05 + hard, 0.35 - hard, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
     }
     var snow_n = vec3f(0.0);
     var snow_glaze = 0.0;
@@ -3362,10 +3383,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.albedo = mix(m.albedo, dot(m.albedo, vec3f(0.3, 0.6, 0.1)) * vec3f(1.10, 1.03, 0.58), rank_g);
         // From the air: a mosaic of tall and short grass with clear edges, and tussocks, rushes and knee-high shrubs dotted
         // over it. A meadow with nothing between the tufts and the hummocks is green paint from 100 m up. (At most
-        // three noise lookups; a town's lawns stay nearly even.)
-        let aw = sward_far * (1.0 - 0.7 * tended.y) * smoothstep(45.0, 140.0, dist);
+        // three noise lookups and one of the texture.)
+        let aw = sward_far * (1.0 - 0.35 * tended.y) * smoothstep(45.0, 140.0, dist);
         if (aw > 0.01) {
-            let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5);
+            let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5, tended.y);
             m.albedo *= mo.tint;
             let mg = rot * mo.slope;
             n = normalize(n - (mg - up * dot(mg, up)));
