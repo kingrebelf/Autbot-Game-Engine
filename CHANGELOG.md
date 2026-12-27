@@ -104,6 +104,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### Lamp streaks without ripples
+- The light of headlamps and street lamps lies on a wet road as a soft unbroken streak with a little grain. It was cut
+  into level waves from side to side, like a lamp's light on a lake in a breeze.
+
 ### Old country roads
 - Roads with two lanes are patched, cracked and worn pale along their whole length. Their edges crumble, with gravel lying
   over them and tufts of grass rooting in them. A road planned with `wear: 0` stays new; motorways keep better.
