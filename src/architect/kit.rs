@@ -1062,6 +1062,8 @@ pub fn fence(s: &FenceSpec) -> Mesh {
         k.hedge(&pts, h, w, rough, 1.0, &Mat::new(M_HEDGE, col), &mut r);
         return k.m;
     }
+    // how far along the pieces of a wall are: its stains and bare patches run on, or every piece would show the same
+    let mut run = (s.seed % 89) as f32 * 1.37;
     for (i, w) in pts.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
         let d = b - a;
@@ -1069,6 +1071,7 @@ pub fn fence(s: &FenceSpec) -> Mesh {
         if len < 0.05 {
             continue;
         }
+        let from = k.m.vertices.len();
         let t = Vec3::new(d.x, 0.0, d.z) / len;
         let side = Vec3::Y.cross(t);
         match s.kind.as_str() {
@@ -1254,6 +1257,12 @@ pub fn fence(s: &FenceSpec) -> Mesh {
                 }
             }
         }
+        if matches!(s.kind.as_str(), "stone" | "brick_wall" | "block_wall" | "mud_wall" | "board") {
+            for v in &mut k.m.vertices[from..] {
+                v.uv[0] += run;
+            }
+        }
+        run += len;
     }
     k.m
 }

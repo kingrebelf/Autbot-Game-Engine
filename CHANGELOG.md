@@ -3341,6 +3341,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 ### Shops that sell what their sign says, Japanese streets with a face for each house
 - Shoe shops show shoes and boots, florists buckets of cut flowers and plants, and no two shops under one office block sell the same while there are other trades.
 - Japanese town houses differ in their lattices, upper windows, door curtains and lamps; only houses that sell something have curtains and lamps.
+- Garden walls of mud, brick, block and stone no longer show the same stains on every piece.
 - The grain of timber posts and beams runs along them, and the boards and posts of East Asian houses are planed.
 
 ### Softer mirror images in office glass
