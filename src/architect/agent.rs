@@ -1901,6 +1901,7 @@ fn join_roads(all: &[(String, Arc<Stored>)], ground: &dyn Ground) -> Joined {
     let mut new = super::ends::make_way(&mut own, &ways);
     super::ends::gather(&mut own, ground).into_iter().zip(&mut new).for_each(|(c, n)| *n |= c);
     super::ends::untangle(&mut own, &ways, &solid, ground).into_iter().zip(&mut new).for_each(|(c, n)| *n |= c);
+    super::ends::ease_jogs(&mut own, &ways, &solid, ground).into_iter().zip(&mut new).for_each(|(c, n)| *n |= c);
     // (the kerbs that were open for them are made anew)
     let ends: Vec<Vec2> = (0..own.len()).filter(|&i| new[i]).flat_map(|i| [old[i][0], old[i][old[i].len() - 1]]).collect();
     for (i, r) in own.iter_mut().enumerate() {
@@ -2223,6 +2224,7 @@ mod tests {
             let c = net.check();
             println!("lanes {} largest {} errors {} open ends {} width steps {} bad connectors {}", c.lanes, c.largest_component, c.errors.len(), c.open_ends, c.width_steps, c.bad_connectors);
             c.errors.iter().chain(&c.warnings).for_each(|w| println!("  {w}"));
+            println!("pavements in one piece: {:?}", net.walk_graph().pieces().iter().map(|(n, p)| (*n, p.x as i32, p.z as i32)).collect::<Vec<_>>());
         };
         // (AUTBOT_FITTED: write the plans fitted anew to this file, and leave out the report on the old ones)
         let to = std::env::var("AUTBOT_FITTED").ok();
@@ -2235,7 +2237,7 @@ mod tests {
         for ((r, (k, i)), c) in j.own.into_iter().zip(j.index).zip(j.changed) {
             let old = std::mem::replace(&mut Arc::make_mut(&mut all[k].1).plan.roads[i], r);
             let new = &all[k].1.plan.roads[i];
-            if c && ((old.length_m - new.length_m).abs() > 1.0 || old.mouths.len() != new.mouths.len()) {
+            if c && (old.points.len() != new.points.len() || (old.length_m - new.length_m).abs() > 1.0 || old.mouths.len() != new.mouths.len()) {
                 println!("changed: {} {} of {}: {:.0} m, was {:.0} m; {} kerb openings, was {}", new.label, new.id, all[k].0, new.length_m, old.length_m, new.mouths.len(), old.mouths.len());
             }
         }
