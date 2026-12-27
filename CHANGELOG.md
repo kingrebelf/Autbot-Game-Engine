@@ -17,6 +17,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
 - The waves that feed it now fall as whole white breakers with a sheet of torn foam behind them, where there were a few thin streaks. The
   water on the sand is milky with air instead of clear as a pool, and the sand it has just left is darker and shines.
+- Breakers stand half a metre tall in a breeze, with a green face, a grey foot and torn edges; boats and swimmers ride them. As far up as the
+  waves run the sand is dark and mirrors the sky. The pale sea floor no longer shows through the far sea as a second horizon.
 
 ### Full avenues downtown
 - People walk along the main streets, where the shops and stops are, unless the way round is a third longer, so the avenues of a
@@ -3139,6 +3141,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Goods with labels, dirt at the foot of walls
+- Bottles in shop windows have caps, labels with marks and print; boxes have pictures, names and bands. A second row
+  stands in the shade behind the first, with gaps where a sort is nearly sold out, and every sort has its price card.
+- Shop glass has smears where hands and cloths went over it, and in some panes the opening hours and a few stickers.
+- Walls are splashed and dusty where they meet the ground, also on a slope (`data.foot` of a building).
+- From far off, the houses that a glass tower mirrors no longer end in one hard line across it.
+
 ### No black patches on shop fronts
 - Shop fronts and windows that stand back under the floors above keep their daylight when the building's rooms load. They
   took the light of the room behind them, which is dark while its lamps are off.
@@ -3344,6 +3353,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 
 - The leaves of a crown some way off hang in clumps of two sizes, and every tree has its own size of both.
 - Kinds of tree differ more in their green, so a wood seen from the road is less of one colour.
+
+### Heads that are not blocks (people version 89)
+
+- Heads narrow at the jaw and the temples and are domed on top, and the hairline turns down to the ears in a bow instead of
+  a corner. Eyes, nose and mouth stay where they were.
+- A few strands of long hair fall loose over the temple and the cheek.
+- The whites of the eyes redden towards the corners and carry fine veins, tears shine along the lower lid, and the line
+  between the lips is dark flesh, not a black stroke. Old cheeks are less red.
+- Every other person who stands with hanging arms keeps one half bent before the thigh.
 
 ### Willows, meadows and shrubs up close
 

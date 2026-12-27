@@ -75,7 +75,7 @@ pub fn surf(depth: f32, tc: f32, along: f32, wind: f32) -> f32 {
     let w = wind.clamp(0.0, 3.0);
     let u = (depth / SURF_SPACING + tc + along).rem_euclid(1.0);
     let crest = (0.5 + 0.5 * (TAU * u).cos()).powi(6);
-    let breaker = 0.22 * w * crest * ss(0.15, 0.9, depth) * (1.0 - ss(2.0, 4.0, depth));
+    let breaker = 0.48 * w.min(1.0 + 0.5 * (w - 1.0).max(0.0)) * crest * ss(0.15, 0.9, depth) * (1.0 - ss(2.0, 4.0, depth));
     let v = (tc + along + 0.05).rem_euclid(1.0);
     let sw = ss(0.0, 0.15, v) * (1.0 - ss(0.15, 0.95, v));
     // (up the beach as far as the wave can lift the water: no further than half a metre above the still level)
