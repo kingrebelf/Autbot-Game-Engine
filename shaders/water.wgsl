@@ -127,6 +127,7 @@ struct WBed {
     k: f32,         // the morph
     bed: f32,
     wl: f32,
+    bar: f32,       // how high the lowest ridge stands that a wave must cross to come here (the bed itself on an open beach)
     flow: vec3f,
     fall: vec2f,
     silt: vec4f,
@@ -166,29 +167,49 @@ fn water_bed(node: Node, vid: u32, with_bed: bool) -> WBed {
     w.g = g;
     w.k = k;
     w.bed = 0.0;
+    w.bar = -1e6;
     w.wl = sea;
     w.flow = vec3f(0.0);
     // (the colour pass wants a delta's plume, which reaches further out than its fan)
     g_plume_on = with_bed;
     w.fall = vec2f(0.0);
-    if ((node.info & 0x8000u) != 0u) {
-        g_flow_on = true;
-        if (shape_on(b)) {
-            w.bed = terrain_height_q(b, gp.wp, gp.dir, shape_q_node(b, node_slot(node), g, k));
-        } else {
-            w.bed = terrain_height(b, gp.wp, gp.dir);
-        }
-        w.wl = g_wl;
-        w.flow = g_rflow;
-        w.fall = vec2f(g_rfall, g_rpool);
-    } else if (with_bed || dist0 < SWELL_FAR) {
-        if (shape_on(b)) {
-            w.bed = terrain_height_q(b, gp.wp, gp.dir, shape_q_node(b, node_slot(node), g, k));
-        } else {
-            w.bed = terrain_height(b, gp.wp, gp.dir);
+    w.silt = vec4f(g_plume, g_plume_c, g_delta);
+    let river = (node.info & 0x8000u) != 0u;
+    if (river || with_bed || dist0 < SWELL_FAR) {
+        g_flow_on = river;
+        // The first look is the vertex's own. On the strip of sand that the waves run up, 24 more: out to 9 m in eight
+        // directions, the highest ground on each way, and of those the lowest. A hollow behind a ridge has one all round it,
+        // and filled as a round disc of water lying by itself on the sand.
+        let shaped = shape_on(b);
+        var q: ShapeQ;
+        if (shaped) { q = shape_q_node(b, node_slot(node), g, k); }
+        var way = 0.0;
+        for (var j = 0; j < 25; j++) {
+            var p = gp;
+            if (j > 0) {
+                let a = f32((j - 1) / 3) * 0.7853982;
+                p = node_grid(node, g + vec2f(cos(a), sin(a)) * (3.0 * f32((j - 1) % 3 + 1) / node.cell));
+            }
+            var h: f32;
+            if (shaped) { h = terrain_height_q(b, p.wp, p.dir, q); } else { h = terrain_height(b, p.wp, p.dir); }
+            if (j == 0) {
+                w.bed = h;
+                w.bar = h;
+                if (river) {
+                    w.wl = g_wl;
+                    w.flow = g_rflow;
+                    w.fall = vec2f(g_rfall, g_rpool);
+                }
+                w.silt = vec4f(g_plume, g_plume_c, g_delta);
+                if (h < sea || h > sea + 0.6 || node.cell > 3.0 || w.wl - sea >= 0.01) { break; }
+                w.bar = 1e6;
+                continue;
+            }
+            if ((j - 1) % 3 == 0) { way = w.bed; }
+            way = max(way, h);
+            if ((j - 1) % 3 == 2) { w.bar = min(w.bar, way); }
         }
     }
-    w.silt = vec4f(g_plume, g_plume_c, g_delta);
     return w;
 }
 
@@ -207,6 +228,11 @@ fn water_out(node: Node, vid: u32, w: WBed) -> VOut {
     if (dist0 < SWELL_FAR && wl - sea < 0.01) {
         let fade = 1.0 - smoothstep(0.6 * SWELL_FAR, SWELL_FAR, dist0);
         lift = (swell_at(gp.wp, gp.dir, wl - bed, node.cell * (1.0 + w.k)).x + surf_lift(wl - bed, surf_along(gp.wp), node.cell * (1.0 + w.k))) * fade;
+    }
+    // (over a ridge the wave comes only when it stands higher than the ridge; else the hollow behind it stays dry)
+    if (w.bar > bed) {
+        let over = surf_lift(wl - w.bar, surf_along(gp.wp), node.cell * (1.0 + w.k));
+        lift = min(lift, over) - 6.0 * max(w.bar - wl - over, 0.0);
     }
     let rel = node.center_rel + rot * (gp.off + gp.dir * (wl + lift));
     var o: VOut;
@@ -259,7 +285,7 @@ fn wc_bake(@builtin(global_invocation_id) gid: vec3u) {
     let a = (job.x * WC_VERTS + vid) * WC_STRIDE;
     wc_out[a] = vec4f(w.g, w.bed, w.wl);
     wc_out[a + 1u] = vec4f(w.flow, w.k);
-    wc_out[a + 2u] = vec4f(w.fall, 0.0, 0.0);
+    wc_out[a + 2u] = vec4f(w.fall, w.bar, 0.0);
     wc_out[a + 3u] = w.silt;
 }
 
@@ -274,6 +300,7 @@ fn water_cached(vid: u32, ni: u32) -> VOut {
     w.flow = v1.xyz;
     w.k = v1.w;
     w.fall = wc_in[a + 2u].xy;
+    w.bar = wc_in[a + 2u].z;
     w.silt = wc_in[a + 3u];
     return water_out(nodes[ni], vid, w);
 }
@@ -301,7 +328,7 @@ fn foam_lace(wp: WPos, drift: vec3f) -> f32 {
 fn foam_break(f: f32, lace: f32, wp: WPos, drift: vec3f, dist: f32) -> f32 {
     if (f <= 0.01) { return 0.0; }
     var l = lace;
-    let near = 1.0 - smoothstep(12.0, 45.0, dist);
+    let near = 1.0 - smoothstep(25.0, 90.0, dist);
     if (near > 0.0) {
         let q = wpos_add(wp, drift * 0.95);
         let net = abs(vnoise3(q, 5, 1u, 95u).x + 0.5 * vnoise3(q, 11, 1u, 96u).x);
@@ -310,6 +337,13 @@ fn foam_break(f: f32, lace: f32, wp: WPos, drift: vec3f, dist: f32) -> f32 {
     }
     let soft = mix(0.45, 0.16, near);
     return smoothstep(0.0, soft, f - (1.0 - l) * 0.85) * min(f * 2.5, 1.0);
+}
+
+// How squarely the sun meets foam: its heaps of bubbles catch a low sun that only grazes the water, or foam at sunset had no
+// light but the mauve of the sky.
+fn foam_sun(up: vec3f) -> f32 {
+    let c = dot(up, G.sun_dir.xyz);
+    return max(c, 0.0) + 0.22 * smoothstep(0.0, 0.10, c) * (1.0 - smoothstep(0.1, 0.7, c));
 }
 
 // The white water round the sea stacks near the camera at `rel` (G.stacks, filled by the engine), 0..1.
@@ -357,7 +391,7 @@ fn stack_surf(rel: vec3f, up: vec3f, wp: WPos) -> f32 {
     return clamp(f, 0.0, 1.0);
 }
 
-// The small waves (src/waves.rs): one moment of a tiling, looping square of wind sea, read at three sizes.
+// The small waves (src/waves.rs): one moment of a tiling, looping square of wind sea, read at three sizes (four near the eye).
 const WAVE_TILE: f32 = 24.0;
 const WAVE_LOOP: f32 = 12.0;
 const WAVE_T: f32 = 48.0;
@@ -377,13 +411,23 @@ fn wave_tap(q: vec2f, size: f32, foot: f32) -> vec4f {
 
 // On one of the body's axis planes: three sizes whose tiles never line up, the smaller two turned a little so
 // that no pattern repeats. `s`: how steep each is.
-fn wave_plane(q: vec2f, foot: f32, s: vec3f) -> vec4f {
+// `s4`: the ripples, 5 cm to half a metre long, on a fourth tile where a pixel is small enough to hold them (0 elsewhere).
+fn wave_plane(q: vec2f, foot: f32, s: vec3f, s4: f32) -> vec4f {
     let a = wave_tap(q, 4.0, foot) * vec4f(s.xxx, s.x * s.x);
     let b0 = wave_tap(vec2f(q.x * 0.8 - q.y * 0.6, q.x * 0.6 + q.y * 0.8), 1.0, foot) * vec4f(s.yyy, s.y * s.y);
     let c0 = wave_tap(vec2f(q.x * 0.6 + q.y * 0.8, -q.x * 0.8 + q.y * 0.6), 0.1875, foot) * vec4f(s.zzz, s.z * s.z);
     let b = vec2f(b0.x * 0.8 + b0.y * 0.6, -b0.x * 0.6 + b0.y * 0.8);
     let c = vec2f(c0.x * 0.6 - c0.y * 0.8, c0.x * 0.8 + c0.y * 0.6);
-    return vec4f(a.xy + b + c, a.z * 4.0 + b0.z, a.w + b0.w + c0.w);
+    var d = vec2f(0.0);
+    var dw = 0.0;
+    if (s4 > 0.0) {
+        // (they gather on the backs of the waves that carry them, which also hides that their tile is small)
+        let k = s4 * clamp(1.0 + 0.45 * (c0.x + b0.x) / max(s.z, 1e-4), 0.35, 1.7);
+        let d0 = wave_tap(vec2f(q.x * 0.8 + q.y * 0.6, -q.x * 0.6 + q.y * 0.8), 0.0625, foot) * vec4f(k, k, k, k * k);
+        d = vec2f(d0.x * 0.8 - d0.y * 0.6, d0.x * 0.6 + d0.y * 0.8);
+        dw = d0.w;
+    }
+    return vec4f(a.xy + b + c + d, a.z * 4.0 + b0.z, a.w + b0.w + c0.w + dw);
 }
 
 // The slope of the small waves (body space, along the surface) and w: the mean square slope of those too small to
@@ -396,22 +440,28 @@ fn sea_slopes(wp: WPos, ub: vec3f, dist: f32, cosv: f32, open: f32) -> vec4f {
     // cat's paws: gusts roughen the water in moving patches, with smoother lanes between them
     let tg = G.cam_pos.w;
     let gust = vnoise3(wpos_add(wp, vec3f(-tg * 3.0, 0.0, -tg * 1.1)), 8, 3u, 0x3c1u).x + 0.5 * vnoise3(wpos_add(wp, vec3f(-tg * 2.0, 0.0, -tg * 0.8)), 6, 3u, 0x3c2u).x;
-    let s = sqrt(mss * vec3f(0.36 * open, 0.36, 0.28) * clamp(1.0 + 0.9 * gust, 0.25, 2.0));
+    let gu = clamp(1.0 + 0.9 * gust, 0.35, 2.0);
+    var s = sqrt(mss * vec3f(0.36 * open, 0.36, 0.28) * gu);
+    // the ripples: drawn near the eye, and only how rough they make the water from where a pixel is wider than they are
+    let rip = 1.0 - smoothstep(0.05, 0.10, foot);
+    s.z *= 1.0 + 0.3 * rip;
+    // (steeper than their share of the open sea's slope: close by the eye sees every one of them)
+    let s4 = sqrt(mss * 0.70 * gu * rip);
     var w = pow(abs(ub), vec3f(6.0));
     w /= w.x + w.y + w.z;
-    // (1440 m holds whole tiles of all three, turned as they are by a 3-4-5 triangle: no seam where it wraps)
+    // (1440 m holds whole tiles of all four, turned as they are by a 3-4-5 triangle: no seam where it wraps)
     let q = vec3f(wp.i % vec3i(1440)) + wp.f;
     var sl = vec3f(0.0);
     var sq = 0.0;
-    if (w.y > 0.02) { let t = wave_plane(q.xz, foot, s); sl += vec3f(t.x, 0.0, t.y) * w.y; sq += t.w * w.y; }
-    if (w.x > 0.02) { let t = wave_plane(q.zy, foot, s); sl += vec3f(0.0, t.y, t.x) * w.x; sq += t.w * w.x; }
-    if (w.z > 0.02) { let t = wave_plane(q.xy, foot, s); sl += vec3f(t.x, t.y, 0.0) * w.z; sq += t.w * w.z; }
+    if (w.y > 0.02) { let t = wave_plane(q.xz, foot, s, s4); sl += vec3f(t.x, 0.0, t.y) * w.y; sq += t.w * w.y; }
+    if (w.x > 0.02) { let t = wave_plane(q.zy, foot, s, s4); sl += vec3f(0.0, t.y, t.x) * w.x; sq += t.w * w.x; }
+    if (w.z > 0.02) { let t = wave_plane(q.xy, foot, s, s4); sl += vec3f(t.x, t.y, 0.0) * w.z; sq += t.w * w.z; }
     sl -= ub * dot(sl, ub);
     // (far off the tiles would show their repeats: their slope joins the waves too small to see)
     sl *= 1.0 - 0.8 * smoothstep(500.0, 3000.0, dist);
-    // (and the ripples of a few centimetres, finer than the tiles hold, are always too small to see: without them the
-    // water near the eye mirrored the clouds in clean contour lines, like oil)
-    return vec4f(sl, max(sq - dot(sl, sl), 0.0) + 0.34 * mss * clamp(1.0 + 0.9 * gust, 0.25, 2.0));
+    // (and some of the ripples, the finest above all, are always too small to see: without them the water near the eye
+    // mirrored the clouds in clean contour lines, like oil)
+    return vec4f(sl, max(sq - dot(sl, sl), 0.0) + mss * (0.34 - 0.20 * rip) * gu);
 }
 
 // Ripples of running water: the same small waves as a lake's, carried downstream. `flow` is the
@@ -566,10 +616,15 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let sj = 1.2 * sig;
     let ra = vec3f(rl.x + sj, max(rl.y + sj * 0.4, 0.01), rl.z - sj * 0.7);
     let rb = vec3f(rl.x - sj, max(rl.y - sj * 0.2, 0.01), rl.z + sj * 0.7);
-    var refl = (0.2 * sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z)))
-        + 0.2 * (sky_env_at(normalize(ra)) + sky_env_at(normalize(rb)))
-        + 0.2 * sky_env_at(normalize(vec3f(rl.x, max(rl.y - sm * 0.6, 0.01), rl.z)))
-        + 0.2 * sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01) + sm, rl.z)))) * sd;
+    let rm = vec3f(rl.x, max(rl.y, 0.01), rl.z);
+    let rd = vec3f(rl.x, max(rl.y - sm * 0.6, 0.01), rl.z);
+    let ru = vec3f(rl.x, max(rl.y, 0.01) + sm, rl.z);
+    // (the clouds from their blurred maps: read sharp, five times over, their edges lay on near water as thin pale outlines,
+    // one inside the other like the contour lines of a map)
+    let blur = log2(max(sig, 1e-3) / 0.05) + 1.5;
+    let refl_air = 0.36 * sky_radiance(rm) + 0.16 * (sky_radiance(ra) + sky_radiance(rb) + sky_radiance(rd) + sky_radiance(ru));
+    let refl_cl = 0.2 * (sky_clouds_soft(rm, blur) + sky_clouds_soft(ra, blur) + sky_clouds_soft(rb, blur) + sky_clouds_soft(rd, blur) + sky_clouds_soft(ru, blur));
+    var refl = max(refl_air + refl_cl, vec3f(0.0)) * sd;
     // (at night the lit windows and lamps on the far bank are all there is to mirror: the ray keeps low, as the mirror
     // ray of the swell itself, instead of the lifted mean, and every wave draws the lights out towards the eye)
     let nt = G.style.y;
@@ -650,6 +705,18 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // pale bed hundreds of metres further on, which drew a second edge under the horizon. There only the water shows)
     alpha = max(alpha, smoothstep(0.5, 2.5, i.depth) * (1.0 - smoothstep(0.015, 0.06, cos_i)));
     var a = max(alpha, fres);
+    // Where a wave runs up the sand its edge is a row of tongues and bays, not the smooth line in which a level plane meets
+    // the slope: the last centimetres of it are missing here and there. `film`: how deep it is counted from that edge.
+    var film = i.depth;
+    if (i.wave.x < 0.25 && i.depth < 0.12 && dist < 160.0 && i.tarn <= 0.0 && dot(i.flow, i.flow) <= 0.0004 && G.swell2.y > 0.05) {
+        let ewp = wpos_from_rel(i.body, i.rel);
+        let e1 = vnoise3(ewp, 3, 1u, 92u);
+        let e2 = vnoise3(wpos_add(ewp, e1.yzw * 0.15), 5, 1u, 93u).x;
+        let e3 = vnoise3(ewp, 7, 0u, 94u).x;
+        film -= 0.030 * clamp(0.5 + 0.7 * e1.x + 0.5 * e2 + 0.25 * e3, 0.0, 1.3) * (1.0 - smoothstep(0.05, 0.25, i.wave.x)) * (1.0 - smoothstep(0.05, 0.12, i.depth));
+        if (film <= 0.0) { return vec4f(0.0); }
+        a = max(alpha, fres * smoothstep(0.0, 0.006, film));
+    }
     // Shore: a broken line of foam where water meets land, and thin lines of it that small waves
     // carry in over the shallows and leave behind as they run out.
     if (min(i.depth, i.wave.x) < select(1.3, 3.2, G.swell2.y > 0.3 && i.wave.x - i.depth < 2.0) && dist < 1500.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
@@ -683,10 +750,10 @@ fn fs(i: VOut) -> @location(0) vec4f {
                 // (the lip of the water that runs up the sand is white all along it, and behind it lies a net of foam that
                 // thins out: a beach shows that line on the calmest day. Not round a pond, which has no surf)
                 let surf = smoothstep(0.10, 0.35, G.swell2.y) * (1.0 - i.tarn);
-                let lip = (1.0 - smoothstep(0.0, 0.014 + 0.03 * gap, i.depth)) * mix(0.15 + 0.60 * gap, 0.95, surf);
-                let edge = max(lip * (0.35 + 0.65 * lace), (1.0 - smoothstep(0.0, 0.015 + 0.11 * gap * pulse, i.depth)) * (0.15 + 0.60 * gap) * (0.35 + 0.65 * lace));
-                let net = foam_break((1.0 - smoothstep(0.02, 0.22, i.depth)) * (0.35 + 0.40 * gap), lace, wp, vec3f(t * 0.12, 0.0, t * 0.08), dist);
-                let wash = max((1.0 - smoothstep(0.0, 0.22, i.depth)) * 0.22 * lace * gap, 0.75 * net * surf);
+                let lip = (1.0 - smoothstep(0.0, 0.014 + 0.03 * gap, film)) * mix(0.15 + 0.60 * gap, 0.95, surf);
+                let edge = max(lip * (0.35 + 0.65 * lace), (1.0 - smoothstep(0.0, 0.015 + 0.11 * gap * pulse, film)) * (0.15 + 0.60 * gap) * (0.35 + 0.65 * lace));
+                let net = foam_break((1.0 - smoothstep(0.02, 0.22, film)) * (0.35 + 0.40 * gap), lace, wp, vec3f(t * 0.12, 0.0, t * 0.08), dist);
+                let wash = max((1.0 - smoothstep(0.0, 0.22, film)) * 0.22 * lace * gap, 0.75 * net * surf);
                 // (a breaker falls as one white wall and leaves a sheet of foam shorewards, torn into a net as it ages: in
                 // gaps and half clear, the waves that feed the wash were not to be seen)
                 let fall = smoothstep(-0.75, -0.15, lump) * brk;
@@ -703,11 +770,16 @@ fn fs(i: VOut) -> @location(0) vec4f {
                 // the falling water shades itself: grey along its foot, white on top, dull again where the foam lies thin
                 let foot = smoothstep(0.80, 0.93, uf) * (1.0 - smoothstep(0.965, 1.0, uf)) * white;
                 // (and the water that runs up the sand is full of air: milky, not a clear pool)
-                let milk = surf * 0.30 * (1.0 - smoothstep(0.05, 0.30, i.depth)) * smoothstep(0.0, 0.03, i.depth) * (0.4 + 0.6 * lace);
+                let milk = surf * 0.30 * (1.0 - smoothstep(0.05, 0.30, film)) * smoothstep(0.0, 0.03, film) * (0.4 + 0.6 * lace);
                 let foam = max(max(max(edge, wash), milk), max(band * 0.8 * (0.3 + 0.7 * lace), white * mix(0.45 + 0.40 * lace, 0.95, crestf * crestf))) * still;
                 if (foam > 0.0) {
+                    // (froth is lumpy: the light and dark of its heaps, a hand to a forearm across)
+                    let still_near = 1.0 - smoothstep(25.0, 70.0, dist);
+                    var bub = 0.5;
+                    if (still_near > 0.0) { bub = clamp(0.5 + 0.7 * vnoise3(wpos_add(wp, vec3f(t * 0.11, 0.0, t * 0.07)), 7, 0u, 98u).x + 0.5 * vnoise3(wpos_add(wp, vec3f(t * 0.12, 0.0, t * 0.08)), 17, 0u, 99u).x, 0.0, 1.0); }
                     // (heaped bubbles shade one another: thin foam and the hollows of thick foam are greyer than its crown)
-                    let foam_col = (0.62 + 0.18 * smoothstep(0.2, 0.9, lace) + (0.10 + 0.12 * white) * clamp(fine, -0.9, 0.5)) * (1.0 - 0.50 * foot) * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
+                    let foam_col = (0.62 + 0.18 * smoothstep(0.2, 0.9, lace) + (0.10 + 0.12 * white) * clamp(fine, -0.9, 0.5)) * (1.0 - 0.50 * foot) * mix(1.0, 0.72 + 0.5 * bub, still_near)
+                        * (sun * foam_sun(up) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
                     col = mix(col, foam_col, foam);
                     a = max(a, foam);
                 }

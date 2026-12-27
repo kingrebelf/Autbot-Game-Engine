@@ -2707,6 +2707,19 @@ fn terrain_material(i0: VOut) -> GroundMat {
             sand_band = bed_tone(bed_y * (1.0 / 34.0) + 0.45 * sin(bed_y * 0.031) + 0.25 * var1, 69u);
             massive = rk_k.z * smoothstep(0.40, 0.58, sand_band + 0.10 * var1) * smoothstep(0.16, 0.34, max(slope, tri_slope)) * smoothstep(40.0, 200.0, dist);
             plain = max(plain, 0.9 * massive);
+            // Close by, thick beds of smooth stone lie between those that crumble into slabs. (The one scan from foot to
+            // brim was a wall of shingles.)
+            let close = rk_k.z * smoothstep(0.16, 0.34, slope) * (1.0 - smoothstep(60.0, 200.0, dist));
+            if (close > 0.0) {
+                let thick = bed_tone(bed_y * (1.0 / 3.7) + 0.35 * sin(bed_y * 0.23) + 0.5 * var1, 0x73au);
+                let bed_w = smoothstep(0.38, 0.52, thick + 0.16 * (var2 - 0.5));
+                let sound = close * bed_w;
+                plain = max(plain, 0.55 * sound);
+                rk.w *= 1.0 - 0.45 * sound;
+                // (the thick bed stands out over the thin ones, which lie in its shade)
+                rk.a = vec4f(rk.a.rgb * (1.0 - close * (0.16 * (1.0 - bed_w) + 0.9 * bed_w * (1.0 - bed_w))), rk.a.a);
+                rk.b = vec4f(rk.b.xyz, mix(rk.b.w, 1.0, 0.5 * sound));
+            }
         }
         if (plain > 0.0) { rk.a = vec4f(mix(rk.a.rgb, ground_tone(rk_l) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), plain), rk.a.a); }
         // beyond the reach of the outcrop meshes their ledges and shadowed undersides are painted in
@@ -2933,7 +2946,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (light agent) as far up as the waves run, the last one has only just left: the sand there is full to the brim,
         // darker again than the damp sand above it, and lies under a film that shines. (On a flat beach that is several
         // metres; a strip of a hand's height could not be seen from the dunes)
-        soaked = (1.0 - smoothstep(wl + 0.36, wl + 0.62, h + (var2 - 0.5) * 0.14)) * bare_g * (1.0 - smoothstep(300.0, 900.0, dist));
+        // (beside a brook that is a hand's width, with a ragged edge)
+        soaked = (1.0 - smoothstep(wl + mix(0.36, 0.05, brook), wl + mix(0.62, 0.17, brook), h + (var2 - 0.5) * 0.14)) * bare_g * (1.0 - smoothstep(300.0, 900.0, dist));
         m.albedo *= 1.0 - 0.38 * soaked;
     }
     // the litter of a wet forest is dark rotting leaves: sun flecks on it must not read as snow or sand
@@ -2945,7 +2959,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.roughness = mix(m.roughness, 0.07, 0.8 * soaked);
         // the film of water on it mirrors the sky at a low angle
         let fres = pow(1.0 - clamp(dot(-i.rel / max(dist, 1e-3), up), 0.0, 1.0), 4.0);
-        m.albedo = mix(m.albedo, mix(vec3f(0.15, 0.20, 0.26), m.albedo, 0.35), min(wet_band * wet_band * bare_g * (0.05 + 0.45 * fres) + soaked * 0.50 * fres, 0.85));
+        m.albedo = mix(m.albedo, mix(vec3f(0.15, 0.20, 0.26), m.albedo, 0.35), min(wet_band * wet_band * bare_g * (0.05 + 0.45 * fres) + soaked * 0.50 * fres, 0.85) * (1.0 - 0.85 * brook));
+        // (a brook's stones are wet and dark, each with a glint of its own: under the sheen of a beach the bed and the banks
+        // were one milky blue, in the water and beside it)
     }
     if (pool_w > 0.0) {
         // shallow at the rim (the bed shows), dark with peat further in; at a low angle the water mirrors the sky

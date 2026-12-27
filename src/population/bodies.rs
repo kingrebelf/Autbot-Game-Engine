@@ -873,9 +873,9 @@ fn settle_walker(q: &mut Walker, r: &Resident, leaders: &std::collections::HashS
     let own = 0.15 + 0.5 * sim::quirk(r.id, 31);
     q.lane = if r.with.is_some() {
         // beside the first, the third half a step behind
-        if sim::quirk(r.id, 32) < 0.5 { 0.42 } else { 0.95 }
+        if sim::quirk(r.id, 32) < 0.5 { 0.45 } else { 1.05 }
     } else if leaders.contains(&r.id) {
-        -0.3
+        -0.35
     } else {
         own
     };

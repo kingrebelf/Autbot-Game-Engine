@@ -1432,6 +1432,20 @@ fn leaf_mesh(s: &LeafSpec) -> Mesh {
     let iron = plain([0.08, 0.08, 0.085], 0.55);
     let metal = if e >= 5 { bright([0.82, 0.83, 0.85], 0.22) } else { bright([0.8, 0.6, 0.3], 0.3) };
     let mut handle = true;
+    if s.kind == "lift" {
+        // two leaves that meet in the middle, shut, between jambs; on the landing's side (+z) the call button
+        let m = bright(if e >= 5 { [0.70, 0.71, 0.73] } else { [0.66, 0.52, 0.32] }, 0.34);
+        k.bx([-hw, 0.0, -0.016], [-0.002, h, 0.016], &m);
+        k.bx([0.002, 0.0, -0.016], [hw, h, 0.016], &m);
+        k.bx([-0.004, 0.0, -0.012], [0.004, h, 0.012], &iron);
+        k.bx([-hw, 0.0, -0.05], [hw, 0.008, 0.06], &metal);
+        k.bx([hw + 0.15, 0.98, 0.05], [hw + 0.24, 1.2, 0.068], &metal);
+        for (i, y) in [1.055f32, 1.125].into_iter().enumerate() {
+            let c = if i == 1 { plain([0.95, 0.82, 0.55], 0.4) } else { iron };
+            k.bx([hw + 0.178, y - 0.017, 0.068], [hw + 0.212, y + 0.017, 0.073], &c);
+        }
+        return k.m;
+    }
     if s.kind == "garage" {
         // sections of an overhead door
         let m = Mat::new(M_PAINT, [0.88, 0.87, 0.84]);
@@ -1878,6 +1892,17 @@ fn draw_leaf(pt: &mut Painter, s: &Site, l: &Level, d: &Door, public: bool) {
     let (face, n) = if outwards { ((face - (n.x + n.y) * s.p.exterior_wall_m), -n) } else { (face, n) };
     let point = |c: f32| if d.axis == Axis::X { Vec2::new(c, face) } else { Vec2::new(face, c) };
     let h = d.height.clamp(1.8, s.wall_h - 0.03) - 0.02;
+    let of = |id: &str| l.rooms.iter().find(|r| r.id == id);
+    if let Some(cab) = [&d.a, &d.b].into_iter().filter_map(|i| of(i)).find(|r| r.kind == "lift") {
+        // a lift's doors stay shut while its cab is elsewhere: the open shaft behind them was a black hole in the wall
+        let mid = if d.axis == Axis::X { Vec2::new(d.centre, d.at) } else { Vec2::new(d.at, d.centre) };
+        let c = Vec2::new(cab.rect[0] + cab.rect[2], cab.rect[1] + cab.rect[3]) * 0.5;
+        let to = if d.axis == Axis::X { Vec2::new(0.0, (mid.y - c.y).signum()) } else { Vec2::new((mid.x - c.x).signum(), 0.0) };
+        let size = [r3c(d.width - 0.004), r3c(h)];
+        let spec = LeafSpec { kind: "lift".into(), era: pt.era.clone(), tier: s.p.tier.clone(), size, public, seed: 0 };
+        s.put(pt, "door", Recipe::Leaf(spec), s.world(mid.x, l.y + 0.004 + h * 0.5, mid.y), to.x.atan2(to.y), Vec3::new(size[0], size[1], 0.05), 0.0, true, json!({"door": false, "lift": true}));
+        return;
+    }
     let garage = d.kind == "garage";
     let double = d.width > 1.25 && !garage;
     let w = r3c(if double { d.width * 0.5 - 0.008 } else { d.width - 0.012 });

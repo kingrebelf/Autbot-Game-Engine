@@ -1029,3 +1029,32 @@ fn a_resident_close_by_changes_into_the_same_person_in_full() {
     let before = anims.phase(1);
     assert!(before.is_some_and(|p| (p - 0.4).abs() < 1e-3), "{before:?}");
 }
+
+/// Residents in clothes of their own: mostly long trousers on grown-ups, and builds from slight to stout.
+#[test]
+fn a_crowd_is_not_all_slim_and_bare_legged() {
+    let mut men = [0; 2];
+    let mut women = [0; 2];
+    let mut weights = vec![];
+    for band in 1..4u8 {
+        for tone in 0..6u8 {
+            for variant in 0..4u8 {
+                for female in [false, true] {
+                    let l = super::Look { female, band, tone, outfit: 0, variant, era: 0, region: 0, wrapped: false };
+                    let r = resolve(l.profile());
+                    let bare = r.clothing.iter().any(|g| matches!(g.kind.as_str(), "shorts" | "skirt" | "dress"));
+                    let n = if female { &mut women } else { &mut men };
+                    n[0] += 1;
+                    n[1] += bare as usize;
+                    weights.push(r.weight);
+                }
+            }
+        }
+    }
+    weights.sort_by(f32::total_cmp);
+    let (low, high) = (weights[weights.len() / 10], weights[weights.len() * 9 / 10]);
+    println!("bare legs: men {men:?}, women {women:?}; weight {low:.2} to {high:.2}");
+    assert!(men[1] * 100 <= men[0] * 16, "men in shorts: {men:?}");
+    assert!((15..=45).contains(&(women[1] * 100 / women[0])), "women in skirts, dresses and shorts: {women:?}");
+    assert!(low < 0.42 && high > 0.68, "{low} to {high}");
+}

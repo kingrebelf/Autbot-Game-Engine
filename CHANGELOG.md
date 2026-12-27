@@ -4,11 +4,27 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Lunch in town
+- At lunch people go further from the office, look into a shop and walk on round another corner while the hour lasts: at one o'clock
+  about a third more people are on foot in a big city, nearly as many as at a quarter to six.
+
+### A crowd of all builds
+- Residents are built from slight to stout instead of nearly all slim, and one grown-up in ten wears shorts, not four in ten middle-aged
+  men. Fewer women go to the office in a skirt. Friends walk a little further apart.
+- People's bodies are made anew once after this update.
+
 ### Room at the street corner
 - People who wait at a red light no longer stand in one another. Those behind used to push through after three seconds; now they wait
   too, and everyone at the kerb makes room.
 - Someone who walks on the inside of a tight corner no longer circles on the spot.
 - Lunch in a city runs from half past eleven until past one, so its avenues are nearly as full at one o'clock as at rush hour.
+
+### Cars by night
+- Street lamps and headlamps show as small bright images and streaks in the varnish of a car, and lit shop fronts along its sides.
+- Without ray tracing, the varnish shows houses, windows and clouds with clear edges and no longer as a blur.
+- The colours of cars follow what is sold today: fewer white and silver ones, more black and grey.
+- The black edge baked round a windscreen goes all the way along the pillars. Patches of it were missing, and what was left looked like a dark flap in front of the driver.
+- Drivers of pickups sit 4 cm lower.
 
 ### Cars seen from two metres
 - Shadows on the road are soft in the paint of a car where no ray is traced for it: a door showed them with the steps of the shadow map.
@@ -44,12 +60,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - A crowd in the rain costs less with ray tracing on: distant people and their umbrellas are drawn as one, and the graphics memory
   used to build ray tracing structures is kept for the next frame instead of being taken from the driver and given back.
 
+### Sharp ripples on near water
+- Water in front of the camera has fine, sharp ripples 5 cm to half a metre long. It was a smooth surface with long streaks.
+- Clouds mirror in the sea as soft patches. Their edges lay on near water as thin pale outlines, like contour lines on a map.
+
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
 - The waves that feed it now fall as whole white breakers with a sheet of torn foam behind them, where there were a few thin streaks. The
   water on the sand is milky with air instead of clear as a pool, and the sand it has just left is darker and shines.
 - Breakers stand half a metre tall in a breeze, with a green face, a grey foot and torn edges; boats and swimmers ride them. As far up as the
   waves run the sand is dark and mirrors the sky. The pale sea floor no longer shows through the far sea as a second horizon.
+- A wave leaves hollows in the sand dry when a ridge lies between them and the sea. They filled as round discs of water lying by themselves.
+- The edge of the water on the sand is torn into tongues and bays, and foam is lumpy, full of holes and warm in the light of a low sun.
 
 ### Full avenues downtown
 - People walk along the main streets, where the shops and stops are, unless the way round is a third longer, so the avenues of a
@@ -85,6 +107,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - A brook drops its sand in bars, with stones and cut earth between them, and the steep sides of its bed are earth under the water.
 - Old crust, greyer and glazed, shows in torn rags through the fresh snow close by. It thins out at its edges.
 - The bed of a brook is silted smooth, without lines of light and shade along its slopes.
+- Stones beside and under a brook are wet and dark instead of one milky blue, and dry a hand's width above the water.
+- Sandstone walls close by have thick beds of smooth stone between those that crumble, no longer one pattern of slabs from foot to brim.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
@@ -138,6 +162,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
+### No glitter on wet roads at night
+- Patches of single bright dots on dark wet asphalt are gone: one look in three that met a far lamp counted in full.
+- Wet kerbs keep a smooth edge under a street lamp from a few metres on.
 
 ### Rear lamps and kerbs in the rain at night
 - Brake and tail lamps draw a streak on a wet road from behind the car towards the eye, one under each lamp. Their light
@@ -206,6 +234,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
+
+### Lift doors, light in the shadows
+
+- **Lifts** have steel doors and a call button; the opening used to show a black shaft. The doors stay shut
+  (`data.door: false` marks a door that the player cannot open).
+- **Waiting seats, benches and potted plants** stand in soft shade instead of seeming to float.
+- **Through glass** (doors, shop fronts, car windows) the soft shade under furniture, plants and cars is seen as well; the
+  glass used to show a copy of the scene from before it was drawn.
+- **By an open fire** the shadows are filled by what the walls throw back, so stools leave no black marks on a bar.
+- **Notice boards** since 1965 are the engine's own again: the library model's papers were a blur up close.
+- **By day** the sides and sill of a window are the lightest places of a room.
 
 ### Lived-in inns, daylight that falls off
 

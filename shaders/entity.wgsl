@@ -2696,7 +2696,7 @@ fn curb(uv: vec2f, base: vec3f, fw: f32, up_px: f32) -> Mt {
     let m = joint(min(f, len - f), 0.006, fw);
     // (and only while the arris is some pixels high, `up_px` metres each: thinner than that, it was a bright line in steps
     // under every street lamp in the rain)
-    let fade = (1.0 - smoothstep(0.02, 0.08, fw)) * (1.0 - smoothstep(0.006, 0.018, up_px));
+    let fade = (1.0 - smoothstep(0.02, 0.08, fw)) * (1.0 - smoothstep(0.0025, 0.006, up_px));
     // the face stands steep, then turns over a worn arris to the level top: the bump makes both of the one sloping strip
     let v = uv.y;
     var h = fade * (0.020 * smoothstep(0.0, 0.10, v) - 0.030 * smoothstep(0.085, 0.15, v) * 0.6);
