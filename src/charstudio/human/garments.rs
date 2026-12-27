@@ -15,7 +15,7 @@ use super::tailor::{self, Made, Pattern, Sheet};
 use super::trim::{self, Bit, Collar, Flat};
 use super::wear::{dyed, tint_for, Look, Wardrobe};
 use super::{Mat, Piece};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 /// How finely a detail level is made: the vertices of a garment, whether small things (buttons, pockets) are there.
 #[derive(Clone, Copy)]
@@ -147,7 +147,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
         "jacket" => Style {
             pat: Pattern { neck: [0.76, 0.06, 0.0], sleeve: 4.62, hem: 0.40, ease: 0.17, fall: 0.18, arm_r: [0.0, 0.66, 0.57], slack: [0.05, 0.0, 0.05], open: Some([5.7, -9.0, 0.25, 0.75 + j(0.2)]), ..top },
             cut: "jacket", stuff: "twill", thick: 0.0032, share: 1.1, collar: Some(Collar { stand: [0.32, 0.14], fall: [0.52, 0.62], open: 0.14, spread: 0.22, thick: 0.0030, puff: 0.001, steep: 0.62, hood: false }), edging: 0.26,
-            pockets: vec![([1.75, 3.9], [1.15, 0.42], true), ([1.95, 1.05], [1.05, 0.28], true)], ..Default::default()
+            pockets: vec![([1.75, 3.9], [1.15, 0.42], true)], ..Default::default()
         },
         "suit" => Style {
             pat: Pattern { neck: [0.71, 0.02, 0.0], sleeve: 4.42, hem: -0.50, ease: 0.10, fall: wide(0.62, 0.72), hug: wide(0.40, 0.5), arm_r: [0.0, 0.62, 0.56], slack: [0.035, 0.0, 0.02], open: Some([5.7, 2.15, 0.78, 0.02]), flare: 0.05, ..top },
@@ -272,7 +272,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
     // --- flat pieces are laid on before the edges are turned in
     let color = g.color;
     let trim_color = if st.edging > 0.0 && !matches!(k, "cardigan" | "jacket" | "dress" | "blouse" | "gown" | "vest" | "tech_jacket") { g.pattern_color } else { color };
-    let mut own = Bit::default();
+    let (mut own, mut matched) = (Bit::default(), Bit::default());
     let mut other: Vec<Piece> = vec![];
     if fine.cols > 12 || matches!(k, "suit" | "coat" | "overalls" | "vest") {
         let flat = Flat::new(&m, trunk);
@@ -318,9 +318,16 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
             let low = if let Some(w) = tucked { w + 0.06 } else if k == "gown" { z - 0.1 } else if pat.hem > z { pat.hem + 0.02 } else if k == "polo" { z - 0.15 } else { pat.hem.max(-6.0) + 0.01 };
             if pat.open.is_none() || st.lapel {
                 let w = if plain { 0.17 } else { 0.02 };
-                let from = if st.lapel { a + 0.12 } else { a + 0.22 };
+                let mut from = if st.lapel { a + 0.12 } else { a + 0.22 };
+                if k == "shirt" {
+                    // (right up to the neckline, under the collar: a strip that ends below it is a torn tab)
+                    let on = |v: f32| [-w, 0.0, w].iter().all(|&u| flat.at(Vec2::from(cut::front(u, v))).is_some_and(|p| flat.at(Vec2::from(cut::front(u, v - 0.06))).is_some_and(|q| (p.p - q.p).length() > 0.003)));
+                    while from < a + 0.7 && on(from + 0.03) {
+                        from += 0.03;
+                    }
+                }
                 // the front edge that lies on top, and its strip
-                own.add(flat.patch(if plain { 4 } else { 3 }, nv * 2, |s, t| cut::front(if plain { (s - 0.5) * 2.0 * w } else { -0.10 + s * 0.35 }, from + (low - from) * t), |s, _| if plain { 0.0011 } else { 0.0026 * (1.0 - s) }));
+                (if k == "shirt" { &mut matched } else { &mut own }).add(flat.patch(if plain { 4 } else { 3 }, nv * 2, |s, t| cut::front(if plain { (s - 0.5) * 2.0 * w } else { -0.10 + s * 0.35 }, from + (low - from) * t), |s, _| if plain { 0.0011 } else { 0.0026 * (1.0 - s) }));
             }
             let (size, c) = match k {
                 "coat" | "frock_coat" => (0.0105, if year_brass(r) { [0.75, 0.55, 0.25] } else { [0.03, 0.028, 0.026] }),
@@ -355,7 +362,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                     continue;
                 }
                 let th = if flap { 0.0012 + st.thick * 0.7 } else { st.thick * 0.8 + 0.0006 };
-                own.add(flat.patch(
+                (if k == "shirt" { &mut matched } else { &mut own }).add(flat.patch(
                     6, if flap { 3 } else { 6 },
                     |s, t| {
                         let x = (s - 0.5) * size[0];
@@ -364,7 +371,18 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                         let round = if flap { -0.10 * (2.0 * s - 1.0).abs().powi(6) } else { 0.0 };
                         [side * (at[0] + x * narrow), at[1] + (0.5 - t) * size[1] - round * t]
                     },
-                    |_, t| th * if flap { 1.0 + 0.5 * t } else { 1.0 },
+                    // (the edges a hand goes in by are double and stand off)
+                    |s, t| if pouch { th + 0.0030 * (((s - 0.5).abs() - 0.36) / 0.10).clamp(0.0, 1.0) } else { th * if flap { 1.0 + 0.5 * t } else { 1.0 } },
+                ));
+            }
+        }
+        if k == "jacket" && fine.small {
+            // the slanted pockets hands go into: a welt each, its open edge standing off
+            for side in [1.0f32, -1.0] {
+                own.add(flat.patch(
+                    3, 8,
+                    |s, t| [side * (1.72 + 0.50 * t + (s - 0.5) * 0.24), 1.55 - 1.45 * t + 0.07 * (s - 0.5)],
+                    |s, _| 0.0016 + st.thick * 0.7 + 0.0022 * s,
                 ));
             }
         }
@@ -406,6 +424,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
     let mut piece = tailor::piece(&m, k, mat.clone(), &look, &sheet, legs, upper, None);
     piece.stuff = Some(stuff);
     tailor::sew(&mut piece, own, Some(&sheet));
+    tailor::sew_matched(&mut piece, matched, &sheet);
     if let Some(w) = skirt {
         let mut s = tailor::piece(&m, k, mat, &Look { tint: color, ..Default::default() }, &sheet, false, |c, t| !upper(c, t), Some(w));
         s.stuff = Some(Stuff { span: [0.1, 0.1], ..stuff });
