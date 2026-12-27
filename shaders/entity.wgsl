@@ -4204,17 +4204,22 @@ fn facing_houses(n: vec3f, nn: vec3f, T: vec3f, at: vec3f, rel: vec3f, fw: f32) 
     let dark = after_dark();
     // the row it looks at: which wall it is, so that the sides of a building do not mirror the same houses
     let side = i32(floor(atan2(n.x, n.z) * 2.546 + 0.5));
+    // toughened glass is never flat: soft waves from the rollers of its oven bend straight lines, and no image in it is
+    // as sharp as the thing itself
+    let on_glass = vec2f(dot(at, T), at.y);
+    let wave = vec2f(vn(on_glass * vec2f(0.9, 2.1), 380u), vn(on_glass * vec2f(1.3, 0.8) + 9.0, 381u)) * (1.0 - smoothstep(0.1, 0.5, fw));
+    let veil = 0.004 + 0.003 * vn(on_glass * 0.23, 382u);
     for (var row = 0; row < 2; row++) {
         let far = f32(row);
         let t = STREET_W * (1.0 + 2.2 * far) / away;
-        let y = at.y + r.y * t;
+        let y = at.y + r.y * t + wave.y * 0.005 * t;
         if (y < 0.0) {
             // the street: a pavement on the far side, asphalt before it
             let across = STREET_W * at.y / max(at.y - y, 1e-3);
             let lit_ = max(L.y, 0.0) * sun * 0.45 + sky * 0.6;
             return vec4f(mix(vec3f(0.085), vec3f(0.24, 0.23, 0.21), smoothstep(STREET_W - 5.2, STREET_W - 4.8, across)) * lit_, 1.0);
         }
-        let u = dot(at, T) + along * t;
+        let u = dot(at, T) + along * t + wave.x * 0.0055 * t;
         if (row == 0) {
             // trees along the far pavement, in the shade of this side or in the sun
             let tt = (STREET_W - 3.5) / away;
@@ -4263,7 +4268,7 @@ fn facing_houses(n: vec3f, nn: vec3f, T: vec3f, at: vec3f, rel: vec3f, fw: f32) 
         let top = eaves + high;
         if (y > top || h2_ < 0.08) { continue; }
         // a pixel on that wall
-        let f = fw * (1.0 + t / dist) / max(away, 0.15);
+        let f = fw * (1.0 + t / dist) / max(away, 0.15) + veil * t;
         // (neighbours are never of one family: brick, pale stone, grey)
         var walls = array<vec3f, 6>(vec3f(0.31, 0.19, 0.14), vec3f(0.36, 0.28, 0.21), vec3f(0.52, 0.47, 0.39), vec3f(0.60, 0.56, 0.49), vec3f(0.40, 0.39, 0.37), vec3f(0.27, 0.28, 0.29));
         let family = ((i32(c) + row + side) % 3 + 3) % 3;
@@ -4285,7 +4290,9 @@ fn facing_houses(n: vec3f, nn: vec3f, T: vec3f, at: vec3f, rel: vec3f, fw: f32) 
         wall *= 1.0 + 0.22 * part_every(fy, foot - 0.14, foot, storey, f) * part_every(x, wide.x - 0.08, wide.y + 0.08, bay, f) * body;
         wall *= 1.0 - 0.28 * part_every(fy, storey - 0.22, storey - 0.10, storey, f) * body;
         wall *= 1.0 - 0.35 * part_in(y, eaves - 0.9, eaves - 0.6, max(f, 0.01)) - 0.25 * part_in(y, 3.6, 3.8, max(f, 0.01));
-        wall *= 0.90 + 0.20 * vn(vec2f(u * 0.5, y * 0.16), 298u);
+        wall *= 0.88 + 0.24 * vn(vec2f(u * 0.5, y * 0.16), 298u) + 0.16 * vn(vec2f(u * 0.13, y * 0.09), 299u);
+        // (what is grimy, and the shade one house throws on the next)
+        wall *= 0.72 + 0.28 * smoothstep(0.0, 1.6, min(x, width - x));
         let rail = step(0.45, h2_) * step(h2_, 0.75) * part_every(fy, 0.0, 1.0, storey, f) * part_every(x, 0.3, bay * 2.0 - 1.2, bay * 2.0, f) * body;
         // the sun comes over the roofs of this side: a line of shade across the houses, sharp enough to see
         let line = 21.0 - STREET_W * (1.0 + 2.2 * far) * max(L.y, 0.0) / max(face, 0.05);
@@ -4304,7 +4311,9 @@ fn facing_houses(n: vec3f, nn: vec3f, T: vec3f, at: vec3f, rel: vec3f, fw: f32) 
         // pane is a little out of true, and what they show runs into one soft tone, thinner towards its top)
         let soft = smoothstep(50.0, 200.0, dist);
         col = mix(col, wall * 0.45 * (sun * face * lit_ + sky), 0.45 * soft);
-        return vec4f(col, exp(-t / 420.0) * (1.0 - 0.35 * soft) * (1.0 - soft * smoothstep(top * 0.35, top, y)));
+        // (glass keeps a little of every colour back, and the image thins out over its roofline)
+        col = mix(col, vec3f(lum(col)) * vec3f(0.94, 1.0, 1.05), 0.30);
+        return vec4f(col, 0.86 * (1.0 - smoothstep(top - 0.4 - 2.5 * f, top, y)) * exp(-t / 420.0) * (1.0 - 0.35 * soft) * (1.0 - soft * smoothstep(top * 0.35, top, y)));
     }
     return vec4f(0.0);
 }
