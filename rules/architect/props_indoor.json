@@ -105,7 +105,11 @@
     {"id": "lockbox", "years": [1985, 2080], "texture": 256, "file": "Prop Library/03.01 Containers & storage/Cash Box, Lockbox/modern/lockbox/Lockbox_worn_LOD2.glb", "turn": 180},
     {"id": "duffel_bag", "years": [1985, 2080], "texture": 512, "file": "Prop Library/03.01 Containers & storage/Duffel Bag, Gym Bag/modern/duffel_bag/worn/DuffelBag_modern_worn_LOD2.glb", "turn": 180},
     {"id": "gym_bag", "years": [1985, 2080], "texture": 512, "file": "Prop Library/03.01 Containers & storage/Duffel Bag, Gym Bag/modern/gym_bag/clean/GymBag_modern_clean_LOD2.glb", "turn": 180},
-    {"id": "steel_lunchbox", "years": [1920, 2030], "texture": 256, "file": "Prop Library/03.01 Containers & storage/Lunchbox, Bento, Tiffin/modern/steel_lunchbox/SteelLunchbox_worn_LOD2.glb", "turn": 180}
+    {"id": "steel_lunchbox", "years": [1920, 2030], "texture": 256, "file": "Prop Library/03.01 Containers & storage/Lunchbox, Bento, Tiffin/modern/steel_lunchbox/SteelLunchbox_worn_LOD2.glb", "turn": 180},
+    {"id": "backpack", "years": [1995, 2080], "texture": 512, "file": "Prop Library/03.01 Containers & storage/Backpack, Rucksack/modern/backpack/clean/Backpack_modern_full_clean_LOD2.glb", "turn": 180},
+    {"id": "rucksack", "years": [1950, 2080], "texture": 512, "file": "Prop Library/03.01 Containers & storage/Backpack, Rucksack/modern/rucksack/worn/Rucksack_modern_full_worn_LOD2.glb", "turn": 180},
+    {"id": "biohazard_bin", "years": [1985, 2080], "texture": 512, "file": "Prop Library/03.01 Containers & storage/Hazmat, Biohazard Waste Container/modern/hazmat_step_bin/hazmat_step_bin_clean_LOD2.glb", "turn": 180},
+    {"id": "hazmat_drum", "years": [1985, 2080], "texture": 512, "file": "Prop Library/03.01 Containers & storage/Hazmat, Biohazard Waste Container/modern/hazmat_drum/hazmat_drum_clean_LOD2.glb", "turn": 180}
   ],
   "swaps": [
     {"items": ["bed_king", "bed_double"], "use": ["bed_pine"], "chance": 0.6, "tall": 2.2},
@@ -173,6 +177,10 @@
     {"use": ["mailbag"], "rooms": ["mail_room", "sorting_office"], "chance": 0.9, "count": 3},
     {"use": ["gym_bag", "duffel_bag"], "rooms": ["locker_room", "changing_room", "gym", "bunk_room", "dormitory", "sports_hall", "referee_room"], "chance": 0.7, "count": 2},
     {"use": ["gym_bag", "duffel_bag"], "rooms": ["bedroom", "entry"], "chance": 0.12},
+    {"use": ["backpack", "rucksack"], "rooms": ["bedroom", "entry", "dormitory", "bunk_room"], "chance": 0.2},
+    {"use": ["backpack"], "rooms": ["classroom", "library_room"], "chance": 0.6, "count": 2},
+    {"use": ["biohazard_bin"], "rooms": ["exam_room", "ward", "ward_open", "resus", "operating_theatre", "nurse_room", "medical_room", "clinical_lab"], "chance": 0.8},
+    {"use": ["hazmat_drum"], "rooms": ["utility_dirty", "clinical_lab", "mortuary"], "chance": 0.7, "count": 2},
     {"use": ["hand_loom"], "rooms": ["workshop", "hall_living", "shop_draper"], "tiers": ["poor", "working", "middle"], "chance": 0.2}
   ]
 }

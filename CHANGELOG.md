@@ -4,6 +4,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### White water on the beach
+- Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
+
 ### Full avenues downtown
 - People walk along the main streets, where the shops and stops are, unless the way round is a third longer, so the avenues of a
   city are fuller than its side streets.
@@ -67,6 +70,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
+### Grit on the streets
+- Lamps draw smooth streaks on a wet road at night, broken by its grain. They used to lie in ripples as on a lake.
+- The water lies unevenly on a wet road by day instead of as an even pale film, and there are more puddles.
+- Silt and leaves gather along kerbs, manhole covers are as dark and dirty as the road, and centre lines are scrubbed
+  where tyres cross them.
 
 ### Cars stand on the wet road
 - Without ray tracing the road under a car mirrored the open sky in the rain, so cars seemed to float. It is dark there
@@ -172,6 +181,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
 - City pavements, kerbs and concrete gutters are the grey of trodden concrete, with more difference from slab to slab.
   In the noon sun they burned out to near white.
+
+### More props from the library
+- Building sites have skips and roll-off containers, and so do some factory, warehouse and supermarket yards. Barns have
+  galvanised feed bins.
+- Backpacks stand in bedrooms, classrooms and bunk rooms, biohazard bins and hazmat drums in hospitals and labs.
 
 ### Things on cabinets
 - Cash boxes, briefcases and suitcases on top of a cabinet or wardrobe no longer stand in the plant, papers or boxes
@@ -877,6 +891,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
 ### Shops with a trade, a name and rooms to match
+- Squares and small parks between big buildings are one even plane that follows the streets along them. The level ground
+  of the building next door used to reach into them, so that their paths climbed over a hump and ended in its foot. The
+  walk round a park goes on to the pavement, without a strip of grass between the two.
+- Roads join and end as real ones do. A wide road narrows over some 40 m to the street it goes on as, with kerbs,
+  pavements and the centre line running through and its lanes merging; streets that stopped short of each other are joined;
+  and a street that leads nowhere closes in a round turning place with a kerb and a pavement, which cars and walkers go
+  round. Every street end used to be a square of bare asphalt, even in the middle of a road. `plan_city` reports what is
+  left as `loose_end` and `width_step`, `road_network_check` as `open_ends` and `width_steps`.
 - Towns on a slope are built in terraces: the ground of each building is level up to its walls and lots, and a retaining
   wall with a railing stands where two lots of a dense street differ in height. The ground of one building used to run up
   or down under the walls of the next.
@@ -3204,6 +3226,17 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - A bob lies in smooth strands: its locks were tilted against each other and caught the light one by one, like dabs of paint. Partings show less skin.
 - Trousers fold where they are worn: behind and over the knee, fanning out from the crotch, stacked on the shoe. The large folds are in the mesh, the finer ones in the garment's relief.
 - The underside of brow, nose and chin lies in shade by day.
+
+### Undergrowth where the light falls, closed crowns, grain that rises from its edge
+
+- Undergrowth follows the light: wherever no tree stands within a few strides, shrubs come up in islands, with young trees,
+  ferns, herbs, tall grass and fallen wood between them, as in the gaps a fallen giant leaves. An old wood's bare floor
+  no longer reaches into its clearings.
+- Tropical dry forests grow straw tussocks and thorn scrub in the sun (`bunchgrass` in the biome's list).
+- Crowns of broadleaf trees keep their rim closed and are cut into finer tufts from afar; the woodland oak has more limbs.
+  Leaves differ in size from shoot to shoot. Long boles carry a few shoots and are no longer ruler-straight.
+- Saplings have more branches and leaves, and like young beeches keep part of them through autumn and winter.
+- Crops stand lower and thinner towards the edge of their field.
 
 ## 0.1.0
 
