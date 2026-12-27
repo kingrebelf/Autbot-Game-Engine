@@ -14,6 +14,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - They stay full: drivers follow the wide streets rather than turning off into side streets, and when the clock is set to another time
   of day, that hour's cars are on the streets at once. Fewer black cars, more silver, blue and red ones.
 
+### Broken rock and soft snow
+- High mountains are no longer folded like paper: ridge lines wind, ledges have humps and notches, and walls have rough edges,
+  under snow as well as bare. Ground below 260 m above the sea keeps its shape.
+- Snow lies on a stone as a rounded cushion with the rock showing at its sides, not as a flat white slab.
+- Sand on a brook's bank covers the stones under it, and more of the bed is washed clean.
+
 ### Brooks that lie level
 - A brook runs from pool to pool: each pool is as level as a table, with a short run over stones down to the next. Its bed is flat
   and of washed stones, its edge is ragged, and its banks are dry a hand's breadth above the water.
