@@ -841,7 +841,8 @@ impl Coach {
                 DVec3::new(mix(xi, out - 0.032 - 0.06 * (1.0 - smooth(-0.1, 0.3, t.sin())), v), a - (y - a).signum() * -(ra + 0.026) * t.cos().abs(), self.r + (ra + 0.026) * t.sin())
             });
             b.sheet(&us, &[0.0, 1.0], DVec3::X, UNDER, |u, v| {
-                let t = PI * u;
+                // (a little past the lining's edge: a gap between them let daylight in through the other side's wheel)
+                let (t, ra) = (PI * mix(-0.06, 1.06, u), ra + 0.036);
                 DVec3::new(xi, a - ra * t.cos() * (0.02 + 0.98 * v), self.r - 0.08 + (ra * t.sin() + 0.08) * v)
             });
         }

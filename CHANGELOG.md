@@ -6,6 +6,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Cars seen from two metres
 - Shadows on the road are soft in the paint of a car where no ray is traced for it: a door showed them with the steps of the shadow map.
+- Daylight no longer comes through a wheel arch along a gap between its lining and its inner wall.
 - Drivers sit lower and lean back into their seats, so their faces are in the side window and not above it.
 
 ### One modern world
