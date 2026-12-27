@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### People use the whole pavement
+- People walked in the same half metre of a pavement, however wide it was, and crossed the street in one tight bunch. They now use
+  most of the width of pavements and crossings, keep a foot's width from the kerb and go round lamp posts.
+
 ### Brooks that run
 - A brook on a hillside is one run of water from pool to pool. Its pools ended in hard, straight lines with dry stones between them, like
   sheets of glass laid one behind the other.
@@ -30,6 +34,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Someone who walks on the inside of a tight corner no longer circles on the spot.
 - Lunch in a city runs from half past eleven until past one, so its avenues are nearly as full at one o'clock as at rush hour.
 
+### Mirrors and lamps on cars by night
+- An outer mirror shows road, houses and lit windows also where no ray is traced. It was an even pale plate.
+- Trees mirrored in paint and panes thin out towards the sky: under cloud they ended in a hard line, as if half a dark car were painted grey.
+- The image of a lamp in car paint has a smooth edge: the fine waves of the varnish broke it into grains from two metres.
+
 ### Pickups from behind
 - The tailgate has a pressed panel, a handle, its name and gaps up over the rim; the number plate and a ribbed step sit in the bumper below it.
 - The load bed is painted steel with ribs along the floor, pressed sides, boxes over the wheels and rings to lash a load to. It was a black hole.
@@ -40,6 +49,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The colours of cars follow what is sold today: fewer white and silver ones, more black and grey.
 - The black edge baked round a windscreen goes all the way along the pillars. Patches of it were missing, and what was left looked like a dark flap in front of the driver.
 - Drivers of pickups sit 4 cm lower.
+- With ray tracing on, the paint, puddles and windows also show the lit street behind the camera: lamplight on houses, road and cars, and lit shops. It was dark there.
 
 ### Cars seen from two metres
 - Shadows on the road are soft in the paint of a car where no ray is traced for it: a door showed them with the steps of the shadow map.
@@ -183,6 +193,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
+### Calm puddles down the street
+- In rain a puddle some way off mirrors shop windows softly. The image used to break up into small square flakes; rings of drops
+  now show only where they are larger than a pixel.
 
 ### No glitter on wet roads at night
 - Patches of single bright dots on dark wet asphalt are gone: one look in three that met a far lamp counted in full.
@@ -1803,6 +1817,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   near the camera, `traffic_violation` events. Tools `traffic_start`, `traffic_stop`, `traffic_state`,
   `set_traffic`, `dispatch_emergency`, `traffic_car`, `traffic_incident`. See docs/TRAFFIC.md.
 
+### No more slow frames at the edge of a town
+- While you walked or drove within 250 m of the edge of a town, all of the ground, the beds of the water and the grass were
+  worked out again in every frame. Now they are kept, as everywhere else.
+
 ### Living population: residents, daily life, reactions and city events
 - `populate_district` gives a town, city or district its people: names by region, ages, homes from the buildings'
   households, jobs from their workplace capacity (every workplace staffed), shift hours, families, friends,
@@ -3281,6 +3299,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Masonry towers with real windows
+- Single windows in the masonry of offices and towers have frames, sills with dirt running off them, lintels or architraves; each house divides its windows its own way.
+- Their cut stone: blocks of different tones with worn edges.
+- Shop windows round the corner sit in metal frames as well.
+
 ### Framed shop windows, cafes and offices lived in
 - Shop windows under offices sit in a metal frame with a sill; pale fronts no longer vanish in pale stone walls.
 - Cafes: counters with stools along the glass, plants, bare brick, prints on the walls.
@@ -3575,6 +3598,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Ripe grain: more uneven height and colour, green where the soil is rich, thin and late along the margin, so grass and
   grain run into each other.
 - Trees on crests and steep faces stay up to 42% smaller (thin soil, wind), so a wooded hill keeps its size.
+
+### Coats, waistbands and builds (people version 93)
+- Coats fall straight when people walk: no crumpled hem, no fold standing at the back seam, no flap below the buttons.
+- Shirts and blouses that are tucked in hang a little over the waistband; belts lie on it with a whole buckle.
+- Weight shows: heavy people are heavy, thin ones thin (`weight` in a profile, residents too).
+- With ray tracing on, stubble, brows and lashes no longer cast solid shadows: they left dark patches on cheeks and jaws.
 
 ## 0.1.0
 

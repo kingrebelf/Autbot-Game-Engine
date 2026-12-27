@@ -487,7 +487,8 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
     let attach: Vec<f32> = (0..n).map(|i| if m.pin[i] > 0.05 { 1e-4 * ((1.0 - m.pin[i]) / m.pin[i]).powi(2) } else { -1.0 }).collect();
     // a cloak hangs over the skirts of what is worn under it, not over the bare legs, which the capsules stand for (wider
     // ones would push it through between them): it stays outside of where it was hung, seen from between the legs
-    let cloak: Vec<bool> = m.parts.iter().map(|p| p.kind == "cloth:cloak").collect();
+    // (a coat too: its lining does not fall in through the trousers)
+    let cloak: Vec<bool> = m.parts.iter().map(|p| matches!(p.kind.as_str(), "cloth:cloak" | "cloth:coat")).collect();
     let between = {
         let l: Vec<Vec3> = legs.iter().zip(&caps).filter(|(l, _)| l.is_some()).map(|(_, c)| (c.0 + c.1) * 0.5).collect();
         (!l.is_empty()).then(|| l.iter().sum::<Vec3>() / l.len() as f32)
@@ -693,11 +694,31 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
         out.resize(n, [0.0; 8]);
         return;
     }
+    // heavy cloth has no creases as small as the proxy's cells: each particle of a coat takes part of the way its
+    // neighbours went (the pinned ones stay)
+    let mut x = st.x.clone();
+    let thick: Vec<bool> = m.parts.iter().map(|p| matches!(p.kind.as_str(), "cloth:coat" | "cloth:cloak")).collect();
+    if thick.contains(&true) {
+        for _ in 0..3 {
+            let mut sum = vec![(Vec3::ZERO, 0.0f32); n];
+            for &(i, j, _) in &m.edges {
+                let (i, j) = (i as usize, j as usize);
+                if thick[m.part_of[i] as usize] {
+                    sum[i] = (sum[i].0 + x[j] - st.target[j], sum[i].1 + 1.0);
+                    sum[j] = (sum[j].0 + x[i] - st.target[i], sum[j].1 + 1.0);
+                }
+            }
+            for i in (0..n).filter(|&i| sum[i].1 > 1.0 && m.pin[i] < 0.999) {
+                let own = x[i] - st.target[i];
+                x[i] = st.target[i] + own.lerp(sum[i].0 / sum[i].1, 0.6);
+            }
+        }
+    }
     let mut ns = vec![Vec3::ZERO; n];
     let mut nt = vec![Vec3::ZERO; n];
     for t in &m.tris {
         let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
-        let fs = (st.x[b] - st.x[a]).cross(st.x[c] - st.x[a]);
+        let fs = (x[b] - x[a]).cross(x[c] - x[a]);
         let ft = (st.target[b] - st.target[a]).cross(st.target[c] - st.target[a]);
         for k in [a, b, c] {
             ns[k] += fs;
@@ -705,7 +726,7 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
         }
     }
     for i in 0..n {
-        let d = (st.x[i] - st.target[i]) * fade;
+        let d = (x[i] - st.target[i]) * fade;
         // (hair is lit by the outline of the whole head of it: ribbons lying every way have no common normal to turn)
         let hair = m.parts.get(m.part_of[i] as usize).is_some_and(|p| p.hair);
         let dn = if !hair && ns[i] != Vec3::ZERO && nt[i] != Vec3::ZERO { (ns[i].normalize() - nt[i].normalize()) * fade } else { Vec3::ZERO };
