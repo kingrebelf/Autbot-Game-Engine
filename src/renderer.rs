@@ -1092,6 +1092,8 @@ pub const ENTITY_WGSL: &str = concat!(include_str!("../shaders/entity.wgsl"), "\
 /// The grass's draws (grass.wgsl): entry point and vertices of an instance: 7 blades of 33 vertices with 22 short
 /// ones of 15, 9 under-layer cards, 3 cards of the far sward, 7 blades of 9 vertices. Their runs in the list of what is in view are LIST_* there.
 const GRASS_DRAWS: [(&str, u32); 4] = [("vs", 561), ("vs_card", 54), ("vs_far", 18), ("vs_mid", 63)];
+/// The far sward's place among them.
+const GRASS_FAR: usize = 2;
 const GRASS_LIST_MID: u64 = 8192 + 65536 + 65536;
 /// The far sward reaches this many times as far as the blades, up to a limit (m), on cells of FAR x 0.42 m, this many
 /// a side at most.
@@ -4685,6 +4687,16 @@ impl Renderer {
                 draws += d;
                 (ent_stats.draws, ent_stats.drawn, ent_stats.triangles) = (d, run_main.drawn + run_fade.drawn, run_main.tris + run_fade.tris);
             }
+            // Near grass before the ground it stands on: a pixel of ground is the dearest there is, and in a meadow most of
+            // them lie behind blades. The far sward comes after it, as hills hide much of that.
+            self.perf.gpu_mark_rp(&mut pass, "grass");
+            if n_tufts > 0 {
+                pass.set_bind_group(2, &self.bg_grass_r, &[]);
+                for (k, p) in self.p_grass.iter().enumerate().filter(|(k, _)| *k != GRASS_FAR) {
+                    pass.set_pipeline(p);
+                    pass.draw_indirect(&self.grass_args, k as u64 * 16);
+                }
+            }
             self.perf.gpu_mark_rp(&mut pass, "terrain");
             if n_nodes > 0 {
                 pass.set_bind_group(2, if vc_on { &self.bg_terrain_vc } else { &self.bg_terrain }, &[]);
@@ -4701,13 +4713,11 @@ impl Renderer {
                     draws += 1;
                 }
             }
-            self.perf.gpu_mark_rp(&mut pass, "grass");
+            self.perf.gpu_mark_rp(&mut pass, "far grass");
             if n_tufts > 0 {
                 pass.set_bind_group(2, &self.bg_grass_r, &[]);
-                for (k, p) in self.p_grass.iter().enumerate() {
-                    pass.set_pipeline(p);
-                    pass.draw_indirect(&self.grass_args, k as u64 * 16);
-                }
+                pass.set_pipeline(&self.p_grass[GRASS_FAR]);
+                pass.draw_indirect(&self.grass_args, GRASS_FAR as u64 * 16);
             }
             self.perf.gpu_mark_rp(&mut pass, "sky");
             pass.set_pipeline(&self.p_sky);
