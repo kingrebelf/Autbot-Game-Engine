@@ -15,6 +15,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Someone who walks on the inside of a tight corner no longer circles on the spot.
 - Lunch in a city runs from half past eleven until past one, so its avenues are nearly as full at one o'clock as at rush hour.
 
+### Cars by night
+- Street lamps and headlamps show as small bright images and streaks in the varnish of a car, and lit shop fronts along its sides.
+- Without ray tracing, the varnish shows houses, windows and clouds with clear edges and no longer as a blur.
+- The colours of cars follow what is sold today: fewer white and silver ones, more black and grey.
+- The black edge baked round a windscreen goes all the way along the pillars. Patches of it were missing, and what was left looked like a dark flap in front of the driver.
+- Drivers of pickups sit 4 cm lower.
+
 ### Cars seen from two metres
 - Shadows on the road are soft in the paint of a car where no ray is traced for it: a door showed them with the steps of the shadow map.
 - Daylight no longer comes through a wheel arch along a gap between its lining and its inner wall.

@@ -20,7 +20,7 @@ pub fn room(c: &Coach) -> Room {
     match c.kind {
         "van" => Room { front: -0.72, hip: floor + 0.62, rows: vec![-0.72], floor: floor + 0.22 },
         "hatch" => Room { front: 0.18, hip: floor + 0.225, rows: vec![0.18, 0.98], floor },
-        "pickup" => Room { front: -0.08, hip: floor + 0.36, rows: vec![-0.08, 0.66], floor: floor + 0.1 },
+        "pickup" => Room { front: -0.08, hip: floor + 0.32, rows: vec![-0.08, 0.66], floor: floor + 0.1 },
         "classic" => Room { front: 0.12, hip: floor + 0.30, rows: vec![0.12, 0.90], floor },
         "suv" => Room { front: 0.18, hip: floor + 0.31, rows: vec![0.18, 1.02], floor },
         _ => Room { front: 0.22, hip: floor + 0.20, rows: vec![0.22, 1.08], floor },

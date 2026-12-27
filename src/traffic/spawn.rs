@@ -6,19 +6,21 @@ use super::driver;
 use super::*;
 
 /// Paints of a street and how many cars in a hundred wear them (linear RGB, deep enough to stay themselves in the
-/// sun): four in five are white, black, grey or silver.
-const PAINTS: [([f32; 3], f32); 12] = [
-    ([0.62, 0.62, 0.604], 30.0),
-    ([0.012, 0.012, 0.014], 16.0),
+/// sun): four in five are white, black, grey or silver. (Shares: what was sold in the United States in 2025, after
+/// iSeeCars, with a little more silver for the older cars among them.)
+const PAINTS: [([f32; 3], f32); 13] = [
+    ([0.62, 0.62, 0.604], 25.5),
+    ([0.012, 0.012, 0.014], 22.5),
     ([0.10, 0.10, 0.11], 12.0),
-    ([0.035, 0.037, 0.042], 6.0),
-    ([0.38, 0.39, 0.41], 15.0),
-    ([0.012, 0.035, 0.13], 6.0),
-    ([0.03, 0.09, 0.24], 4.5),
-    ([0.20, 0.008, 0.008], 5.5),
-    ([0.07, 0.006, 0.010], 1.5),
-    ([0.012, 0.045, 0.025], 1.5),
-    ([0.20, 0.17, 0.12], 1.5),
+    ([0.035, 0.037, 0.042], 10.0),
+    ([0.38, 0.39, 0.41], 10.0),
+    ([0.012, 0.035, 0.13], 5.0),
+    ([0.03, 0.09, 0.24], 3.0),
+    ([0.055, 0.085, 0.12], 1.5),
+    ([0.20, 0.008, 0.008], 5.0),
+    ([0.07, 0.006, 0.010], 2.0),
+    ([0.012, 0.045, 0.025], 2.0),
+    ([0.20, 0.17, 0.12], 1.0),
     ([0.08, 0.05, 0.03], 0.5),
 ];
 
