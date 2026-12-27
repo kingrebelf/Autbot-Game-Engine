@@ -2584,6 +2584,8 @@ fn drained_run(b: u32, p: WPos, run: vec2u, w0: vec2f) -> vec2f {
         let r = st.cf.w;
         let in_x = 1.0 - smoothstep(r, r + max(st.p.z, 1.0), d);
         if (in_x <= w.y) { continue; }
+        // (a field is no lawn: between its plants, along its edge and all over a pasture the ground is the meadow's)
+        if (st.p.y > 6.5) { w.x = max(w.x, in_x); continue; }
         var in_y = in_x;
         if (st.p.y > 1.5 && st.p.y < 2.5 && r > 40.0 && d > 0.55 * r) {
             in_y *= 1.0 - smoothstep(0.68, 0.92, d / r + 0.55 * fbm3(p, 1, 7u, 4u, 0x71u));

@@ -1963,11 +1963,13 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
         }
         let lface = lside.cross(dir).normalize_or_zero();
         // leaves on one shoot differ a good deal in size; the ones nearest the base are the smallest
-        let len = leaf_len * (0.48 + 0.62 * h(jf + 13.0)) * (0.8 + 0.2 * t) * if last { 1.1 } else { 1.0 };
+        let len = leaf_len * (0.38 + 0.82 * h(jf + 13.0)) * (0.8 + 0.2 * t) * if last { 1.1 } else { 1.0 };
         let w = len * 0.5;
         // no two leaves the same green: young ones paler and yellower, old ones dark and dull
-        let shade = 0.62 + 0.38 * h(jf + 15.0);
-        let tint = Vec3::new(shade * (0.82 + 0.30 * h(jf + 17.0)), shade, shade * (0.72 + 0.28 * h(jf + 19.0)));
+        // (and those by the bough hang in the shade of those at the shoot's tip)
+        let shade = 0.50 + 0.30 * t + 0.28 * h(jf + 15.0);
+        let ao = ao * (0.55 + 0.45 * t);
+        let tint = Vec3::new(shade * (0.84 + 0.24 * h(jf + 17.0)), shade, shade * (0.72 + 0.28 * h(jf + 19.0)));
         // a shrub always carries a few leaves that are done: browned, curled up and hanging
         let spent = layer == LEAF_SHRUB1 && h(jf + 31.0) < 0.09;
         let tint = if spent { Vec3::new(1.0, 0.44 + 0.16 * h(jf + 33.0), 0.40) * (0.55 + 0.40 * h(jf + 35.0)) } else { tint };

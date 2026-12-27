@@ -2256,7 +2256,10 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let a = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1 * lg, duv2 * lg);
         let b = textureSampleGrad(leaf_b, veg_samp, i.uv, layer, duv1 * lg, duv2 * lg);
         let plate = smoothstep(14.0, 45.0, dist);
-        m.albedo = a.rgb * i.color;
+        var leaf = a.rgb;
+        // (the scans' leaf stalks are red: strewn over a whole crown they read as orange scratches)
+        if (layer >= 13 && layer <= 16) { leaf = mix(leaf, leaf.g * vec3f(1.05, 1.0, 0.52), smoothstep(0.95, 1.20, leaf.r / max(leaf.g, 0.01))); }
+        m.albedo = leaf * i.color;
         // One crown is many greens: a bough in full light is yellower, one grown in the shade bluer and darker, an
         // old spray olive (patches of a metre or two, which the baked far view averages out)
         let patchy = fbm(vec2f(i.opos.x * 0.55 + i.opos.y * 0.41 + f32(i.seed % 61u), i.opos.z * 0.55 - i.opos.y * 0.37), 2u, 83u) * (1.0 - smoothstep(60.0, 160.0, dist));
@@ -2272,7 +2275,8 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             m.albedo = mix(m.albedo, vec3f(sl), 0.70) * vec3f(1.62, 1.70, 1.52);
         }
         // the inside of a crown is dark: leaves there see little sky and less sun
-        m.albedo *= mix(select(0.55, 0.70, layer < 4), 1.0, smoothstep(0.20, 0.80, i.ao));
+        // (deeper still for a broadleaf one stands before: between its lit boughs one looks into its shade)
+        m.albedo *= mix(select(0.55, 0.70, layer < 4) * select(1.0, mix(0.62, 1.0, smoothstep(25.0, 70.0, dist)), layer < 4 || (layer >= 13 && layer <= 16)), 1.0, smoothstep(0.20, 0.80, i.ao));
         // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.
         // (needle sprays keep a firmer threshold or they fatten into solid blobs)
         let needle = is_needle(layer);

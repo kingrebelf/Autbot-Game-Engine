@@ -3457,6 +3457,17 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Trees of one wood differ more in height, and the temperate kinds have their own green: light birch and maple, dark oak
   and spruce.
 
+### Meadows by fields, and leaves in the shade of leaves
+- Between the blades of a meadow lie last year's dead stalks, and the ground under them is straw in light and shade. Prairies
+  are closed sod: they were thinned like the tussocks of dry steppe.
+- Pastures and the margins of fields are meadow, not mown lawn. The grass there stands clear of the ground's mesh, which had
+  covered its feet.
+- Ripe grain varies more in tone and lies less all one way.
+- Leaves on a near bough differ more in size, those by the wood hang in the shade of those at the tip, and the inside of a near
+  crown is darker. Leaf stalks are no longer orange.
+- Rank grass seen from the air is olive, not bright green, and its low shrubs have ragged outlines.
+- Near grass is drawn before the ground, so that ground hidden behind it is not shaded.
+
 ### Chins, shoulders and shoulder seams (people version 91)
 
 - A face runs down to its chin in one line; it stepped in at the mouth and ended in a square jaw.
