@@ -719,7 +719,7 @@ fn dress_with(pt: &mut Painter, plan: &SettlementPlan, trees: &[Vec2], fences: &
 }
 
 /// Whether a thing of this size (width, depth), turned so far, stands inside the fence of a building site of this half
-/// size, clear of the frame that goes up in the middle, its crane and the way in from the gate (draw_open_site).
+/// size, clear of the frame that goes up in the middle, its crane, its cabins and the way in from the gate (draw_open_site).
 fn on_open_site(site: Vec2, at: Vec2, size: Vec2, turn_deg: f32) -> bool {
     let b = Obb { c: at, half: size * 0.5, angle: turn_deg.to_radians() };
     let near = |c: Vec2, h: Vec2| b.overlaps(&Obb { c, half: h, angle: 0.0 });
@@ -727,6 +727,8 @@ fn on_open_site(site: Vec2, at: Vec2, size: Vec2, turn_deg: f32) -> bool {
         && !near(Vec2::new(0.0, site.y * 0.1), Vec2::new(site.x * 0.6 + 0.6, site.y * 0.55 + 1.6))
         && !near(Vec2::new(site.x * 0.8, -site.y * 0.22), Vec2::splat(2.2))
         && !near(Vec2::new(0.0, -site.y * 0.5), Vec2::new(3.4, site.y * 0.5))
+        // the two cabins by the gate
+        && !near(Vec2::new(5.0 - site.x, 5.5 - site.y), Vec2::new(1.6, 4.8))
 }
 
 #[cfg(test)]
@@ -771,9 +773,10 @@ mod tests {
     fn a_container_stays_inside_the_fence_of_a_site() {
         let (site, size) = (Vec2::new(20.0, 16.0), Vec2::new(7.0, 2.35));
         // (seven metres long: along the fence there is room, square to it the end would stand in the street)
-        assert!(on_open_site(site, Vec2::new(-12.0, -13.5), size, 0.0));
-        assert!(!on_open_site(site, Vec2::new(-12.0, -13.5), size, 90.0));
+        assert!(on_open_site(site, Vec2::new(12.0, -13.5), size, 0.0));
+        assert!(!on_open_site(site, Vec2::new(12.0, -13.5), size, 90.0));
         assert!(!on_open_site(site, Vec2::new(0.0, -13.5), size, 0.0), "in the gate");
+        assert!(!on_open_site(site, Vec2::new(-12.0, -13.5), size, 0.0), "in the cabins");
         assert!(!on_open_site(site, Vec2::new(0.0, 2.0), Vec2::ONE, 0.0), "in the frame");
         assert!(on_open_site(site, Vec2::new(-17.0, 3.0), Vec2::ONE, 30.0));
     }
