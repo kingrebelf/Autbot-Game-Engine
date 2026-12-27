@@ -573,7 +573,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         let flash = smoothstep(0.0, 0.05, x) * (1.0 - smoothstep(0.18, 0.42, x));
         if (part == 1u) {
             // (no two shine alike: some are fainter kinds, some half hidden in the grass)
-            glow = (12.0 + 22.0 * r3) * flash + 0.2;
+            glow = (3.0 + 6.0 * r3) * flash + 0.1;
             // (the lantern swells with the flash, as a light seen at night does, and is never drawn smaller than
             // about a pixel across, or a distant one would flicker in and out between the pixels)
             let piv = vec3f(0.0, -0.002, -0.006) * scale;

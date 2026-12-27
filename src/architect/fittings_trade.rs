@@ -83,6 +83,7 @@ impl F {
             "record_player" => self.record_player(),
             "fish_tank" => self.fish_tank(),
             "log_basket" => self.log_basket(),
+            "coat_pegs" => self.coat_pegs(),
             "laundry_basket" => self.laundry_basket(),
             "guitar" => self.guitar(),
             "wall_cabinets" => self.wall_cabinets(),
@@ -320,8 +321,13 @@ impl F {
                         let mut a = x + 0.09;
                         while a < x + run - 0.07 {
                             for z in [-d * 0.4, d * 0.4] {
-                                let h = self.r.range([0.075, 0.1]);
-                                self.bun(v3(a, y, z), 0.085, h, true);
+                                let (h, r, off) = (self.r.range([0.066, 0.108]), self.r.range([0.074, 0.093]), self.r.range([-0.012, 0.012]));
+                                // (one here and there is sold already)
+                                if self.r.chance(0.12) {
+                                    continue;
+                                }
+                                let floured = self.r.chance(0.6);
+                                self.bun(v3(a + off, y, z - off), r, h, floured);
                             }
                             a += 0.19;
                         }
@@ -343,11 +349,25 @@ impl F {
                             let y = y + 0.018 * i as f32;
                             self.k.bx([x + 0.01 + e, y, -d + 0.03 + e], [x + run - 0.01 - e, y + 0.018, d - 0.03 - e], &plain(c, 0.95));
                         }
+                        // (each basket its own sort: round, long, or dark with rye; tipped in by hand, not set out)
+                        let sort = self.r.int(0, 2);
                         let mut a = x + 0.06;
                         while a < x + run - 0.05 {
                             for z in [-d * 0.55, 0.0, d * 0.55] {
-                                let (q, up) = (self.r.range([-0.008, 0.008]), self.r.range([0.076, 0.092]));
-                                self.bun(v3(a + q, y + up, z - q), 0.043, 0.05, false);
+                                let (q, up) = (self.r.range([-0.016, 0.016]), self.r.range([0.066, 0.1]));
+                                let at = v3(a + q, y + up, (z - q).clamp(-d + 0.07, d - 0.07));
+                                match sort {
+                                    0 => {
+                                        let (r, h) = (self.r.range([0.036, 0.049]), self.r.range([0.042, 0.058]));
+                                        let floured = self.r.chance(0.3);
+                                        self.bun(at, r, h, floured);
+                                    }
+                                    _ => {
+                                        let (yaw, r) = (self.r.range([-1.1, 1.1]), self.r.range([0.028, 0.035]));
+                                        let crust = if sort == 2 { [0.27, 0.18, 0.115] } else { self.pick(&CRUST) };
+                                        self.baked(at, 0.105, r, yaw, 1, 0.0, crust);
+                                    }
+                                }
                             }
                             a += 0.088;
                         }
@@ -950,7 +970,7 @@ impl F {
         let top = if self.r.chance(0.5) { dressed_stone([0.87, 0.86, 0.83]) } else { self.c.wood };
         self.k.turned(Vec3::ZERO, &[(0.2, 0.0), (0.19, 0.02), (0.03, 0.05), (0.028, h - 0.04), (0.12, h - 0.03)], 12, [1.0; 2], &iron);
         self.k.turned(Vec3::ZERO, &[(0.0, h - 0.03), (r, h - 0.03), (r, h), (0.0, h)], 20, [1.0; 2], &top);
-        box_shade(&mut self.k, Vec3::ZERO, r * 0.6, r * 0.6, 0.42);
+        box_shade(&mut self.k, Vec3::ZERO, r * 0.85, r * 0.85, 0.7);
         floor_shade(&mut self.k, Vec3::ZERO, 0.34, 0.34, 1.5);
         let kind = if self.e < 3 { 1 } else { [0u8, 8][self.r.int(0, 1) as usize] };
         for s in [-1.0f32, 1.0] {
@@ -1634,6 +1654,39 @@ impl F {
             let at = v3(self.r.range([-w * 0.8, w * 0.8]), y + self.r.range([0.12, 0.3]), self.r.range([-d * 0.2, d * 0.6]));
             self.k.soft([at.x - 0.025, at.y - 0.012, at.z - 0.005], [at.x + 0.025, at.y + 0.012, at.z + 0.005], 0.0045, &c);
             self.k.bx([at.x + 0.024, at.y - 0.01, at.z - 0.001], [at.x + 0.038, at.y + 0.01, at.z + 0.001], &c);
+        }
+    }
+
+    /// A board of turned pegs with what guests hung on it: cloaks, a hat, a satchel.
+    fn coat_pegs(&mut self) {
+        let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
+        let (wd, dark) = (self.c.wood, self.c.dark);
+        self.k.bx([-w, h - 0.1, -d], [w, h, -d + 0.022], &wd);
+        let y = h - 0.05;
+        for i in 0..4 {
+            let x = -w + self.w * (i as f32 + 0.5) / 4.0;
+            let tip = v3(x, y + 0.022, -d + 0.105);
+            self.k.turned_between(v3(x, y, -d + 0.02), tip, &[(0.011, 0.0), (0.008, 0.5), (0.014, 0.9), (0.009, 1.0), (0.0, 1.0)], 9, &dark);
+            let what = if i == 1 { 0 } else { self.r.int(0, 4) };
+            if what < 2 {
+                // a cloak hung by its collar: gathered on the peg, falling open in folds
+                let cloth = fabric(self.pick(&[[0.36, 0.31, 0.25], [0.26, 0.31, 0.25], [0.42, 0.27, 0.2], [0.47, 0.43, 0.35]]));
+                let (len, wide, seed) = ((h - 0.05) * self.r.range([0.86, 0.98]), self.w / 4.0 * self.r.range([0.40, 0.48]), self.r.range([0.0, 30.0]));
+                let mut k = Kb::default();
+                let prof: Vec<(f32, f32)> = (0..=9).map(|j| { let t = j as f32 / 9.0; (wide * (0.18 + 0.82 * t.powf(0.55)), -len * t) }).chain([(wide * 0.5, -len * 0.985)]).collect();
+                k.turned(Vec3::ZERO, &prof, 40, [1.0, 1.0], &cloth);
+                k.warp(0, |p| {
+                    let (a, t) = (p.z.atan2(p.x), -p.y / len);
+                    let fold = 1.0 + (0.10 + 0.16 * t) * (a * 7.0 + seed + 0.8 * (t * 3.0 + seed).sin()).sin() + 0.05 * (a * 13.0 - seed).sin();
+                    v3(p.x * fold, p.y + 0.02 * t * (a * 3.0 + seed).sin(), (p.z * 0.42 * fold).max(-0.05))
+                });
+                self.k.place(&k, v3(x, y + 0.025, -d + 0.075), 0.0);
+            } else if what == 2 {
+                // a felt hat
+                let felt = fabric(self.pick(&[[0.16, 0.13, 0.1], [0.24, 0.2, 0.15]]));
+                let c = v3(x, y - 0.02, -d + 0.085);
+                self.k.turned_between(c - Vec3::Z * 0.045 + Vec3::Y * 0.02, c + Vec3::Z * 0.075, &[(0.0, 0.0), (0.13, 0.0), (0.135, 0.05), (0.08, 0.1), (0.078, 0.55), (0.06, 0.92), (0.0, 1.0)], 20, &felt);
+            }
         }
     }
 

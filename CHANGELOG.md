@@ -203,6 +203,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
 
+### Lived-in inns, daylight that falls off
+
+- **Inns** have ash, charcoal, logs and a poker by the hearth, crumbs and spilt ale on the long table, cloaks and hats on
+  pegs, and plain wooden three-legged stools.
+- **Rooms by day** are lighter towards their windows and darker at the far end; walls and ceilings no longer show one
+  even colour.
+- **Bakeries** sell loaves and rolls of several sorts and sizes, with gaps where some were sold. Shade under chairs and
+  small tables is clearer.
+- **Fireflies** seen from a window are smaller, dimmer and yellower: they no longer read as green error lights.
+
 ### Old plaster, mixed slabs, tiled bakeries
 - Old limewashed walls have hair cracks, chips down to the clay and patches laid later.
 - Stone floors of old rooms are laid from slabs of many sizes and shades. They were almost all alike.
