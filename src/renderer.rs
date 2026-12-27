@@ -3789,6 +3789,20 @@ impl Renderer {
             }
             std::hash::Hash::hash(&f.shaped, &mut hs);
             self.vc_slots.begin_frame(std::hash::Hasher::finish(&hs) | 1);
+            {
+                let globals = [f.globals.world[0], f.globals.world[1], f.globals.world[2], f.globals.world[3], f.globals.lod[3], f.globals.misc[0], f.globals.style[0]];
+                let p: &[u8] = f.planets;
+                static LAST: std::sync::Mutex<(String, Vec<u8>)> = std::sync::Mutex::new((String::new(), Vec::new()));
+                let now = format!("gen {} stamps {} ver {} head {:?} globals {:?} shaped {}", self.vc_gen.get(), self.vc_stamps.get(), self.stamp_edits_ver, self.stamp_head.get(), globals, f.shaped);
+                let mut l = LAST.lock().unwrap();
+                if l.0 != now { eprintln!("WHY {now}"); l.0 = now; }
+                if l.1.len() == p.len() {
+                    let d: Vec<usize> = (0..p.len()).filter(|&i| p[i] != l.1[i]).collect();
+                    let kept: Vec<usize> = d.iter().map(|i| i / 4 * 4).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+                    if !kept.is_empty() { eprintln!("WHY planets words {:?}", kept.iter().map(|&i| (i, f32::from_le_bytes([l.1[i], l.1[i + 1], l.1[i + 2], l.1[i + 3]]), f32::from_le_bytes([p[i], p[i + 1], p[i + 2], p[i + 3]]))).take(12).collect::<Vec<_>>()); }
+                }
+                l.1 = p.to_vec();
+            }
             self.vc_frame += 1;
             let frame = self.vc_frame;
             let bake_kind: [usize; 8] = std::array::from_fn(|k| self.ground_kind(&self.p_vbake, k, f.shaped));
