@@ -509,11 +509,6 @@ impl Coach {
                 }
             }
         }
-        if near {
-            // the towing hook's square socket under the bumper
-            let c = DVec3::new(0.0, l.hl - 0.03, l.floor + 0.05);
-            r.bar(&[c - DVec3::Y * 0.2, c], 0.034, 4, UNDER);
-        }
     }
     /// A car of the 1950s and 60s: round lamps, chromed bumpers, a bonnet between its wings.
     pub(super) fn classic(&self) -> bool {
@@ -636,7 +631,7 @@ impl Coach {
     }
     fn plate_r(&self) -> f64 {
         // (a pickup's is in the bumper, since its gate folds down)
-        self.l.deck - if self.pickup() { 0.52 } else if self.square() { 0.30 } else { 0.215 }
+        self.l.deck - if self.pickup() { 0.545 } else if self.square() { 0.30 } else { 0.215 }
     }
 
     // ------------------------------------------------------------ the body
