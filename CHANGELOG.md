@@ -3327,6 +3327,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The leaves of a crown some way off hang in clumps of two sizes, and every tree has its own size of both.
 - Kinds of tree differ more in their green, so a wood seen from the road is less of one colour.
 
+### Heads that are not blocks (people version 89)
+
+- Heads narrow at the jaw and the temples and are domed on top, and the hairline turns down to the ears in a bow instead of
+  a corner. Eyes, nose and mouth stay where they were.
+- A few strands of long hair fall loose over the temple and the cheek.
+- The whites of the eyes redden towards the corners and carry fine veins, tears shine along the lower lid, and the line
+  between the lips is dark flesh, not a black stroke. Old cheeks are less red.
+- Every other person who stands with hanging arms keeps one half bent before the thigh.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.

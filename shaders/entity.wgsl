@@ -5690,7 +5690,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let blotch = (big.w - 0.5) * 1.2 + (mid.w - 0.5) * 0.8;
     let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
     // (what haemoglobin takes out: green and blue; and melanin: blue most)
-    let blood = (z.z * (0.17 + 0.29 * who.w) + blotch * (0.17 + 0.06 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    // (old skin is thinner but has fewer vessels: its cheeks are no longer rosy all over)
+    let blood = (z.z * (0.17 + 0.29 * who.w) * (1.0 - 0.40 * who.y) + blotch * (0.17 + 0.06 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
     let brown = (mid.w - 0.5) * 0.16 * (0.6 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young
@@ -5771,12 +5772,17 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // where skin meets skin, between the lips and in the nostrils, the sun does not reach either, and the shadow map is too
     // coarse to know: a bright line ran along the lower lip into the corners of the mouth
     let shut = (1.0 - smoothstep(0.24, 0.55, (*s).ao)) * near * (1.0 - y.z);
-    a *= mix(vec3f(1.0), vec3f(0.34, 0.17, 0.15), shut);
+    // (dark flesh, not a stroke of ink: deepest in the corners, and nowhere quite the same)
+    a *= mix(vec3f(1.0), mix(vec3f(0.46, 0.25, 0.22), vec3f(0.30, 0.15, 0.13), clamp(0.5 + 1.6 * (mid.w - 0.5), 0.0, 1.0)), shut);
     // (the edges a millimetre wide that look up from the lower lid, under brow and lashes, and from the lower lip, under
     // the upper one)
     let ledge = smoothstep(0.30, 0.70, ng.y) * near * max(smoothstep(0.5, 0.9, y.z), smoothstep(0.10, 0.50, lips) * (1.0 - smoothstep(0.70, 0.95, (*s).ao)));
     a *= mix(vec3f(1.0), vec3f(0.38, 0.27, 0.25), ledge);
     cavity *= (1.0 - 0.85 * shut) * (1.0 - 0.7 * ledge);
+    // tears stand along the edge of the lower lid: a thin wet line, seen by its shine alone
+    let tears = smoothstep(0.75, 0.98, y.z) * smoothstep(0.15, 0.55, ng.y) * near;
+    rough = mix(rough, 0.14, tears);
+    cavity = mix(cavity, 1.0, 0.8 * tears);
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
     (*s).rough = clamp(rough, 0.12, 0.85);
     (*s).f0 = 0.028 * cavity * mix((0.62 + 0.45 * film) * (0.8 + 0.55 * oil), 1.25, lips);
@@ -5803,6 +5809,14 @@ fn eye_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: 
     (*s).rough = 0.10;
     // (the white is no whiter than skin: pinkish grey, yellower on the old)
     (*s).albedo *= mix(vec3f(0.80, 0.76, 0.73), vec3f(0.76, 0.68, 0.58), (*s).sss.x);
+    // (and nowhere even: redder towards the corners and under the lids, with fine veins that run in from there and fade
+    // before the iris)
+    let far = smoothstep(1.15, 2.7, r);
+    let px = max(length(dux), length(duy)) / EYE_IRIS_R;
+    let wander = vn(p * 1.7, 971u);
+    let vein = vn(p / max(r, 0.5) * 6.5 + wander * 0.9, 972u);
+    let thread = (1.0 - smoothstep(0.0, 0.07 + px, abs(vein))) * smoothstep(-0.15, 0.25, wander) / (1.0 + 12.0 * px);
+    (*s).albedo *= mix(vec3f(1.0), vec3f(0.97, 0.80, 0.76), 0.75 * far + 0.25 * clamp(wander, 0.0, 1.0)) * mix(vec3f(1.0), vec3f(0.92, 0.50, 0.46), 0.75 * thread * far);
     (*s).tangent = ng;
     let r1 = cross(dpy, ng);
     let r2 = cross(ng, dpx);

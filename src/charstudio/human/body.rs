@@ -292,6 +292,27 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             q.z += k * deep * x * 0.5 * front;
         }
     }
+    // --- the head's outline from the front: MakeHuman's is a block, as wide at the jaw and the temples as at the
+    // cheekbones, and flat on top. People's jaws are four fifths as wide as their cheekbones, the forehead narrows
+    // towards the hair, and the crown is a dome. (Eyes, nose and mouth stay where they are)
+    {
+        let sm = super::rig::sstep;
+        let girl = 1.0 - r.sex;
+        for (q, b0) in v.iter_mut().zip(&p.base) {
+            let (x, y) = (b0.x.abs(), b0.y);
+            if !(5.9..9.5).contains(&y) || x > 1.2 {
+                continue;
+            }
+            let side = sm(0.36, 0.74, x) * grown;
+            let front = sm(0.30, 0.95, b0.z);
+            let jaw = (0.115 + 0.01 * girl) * sm(5.95, 6.45, y) * (1.0 - sm(6.70, 7.20, y));
+            let cheek = 0.045 * sm(6.70, 7.20, y);
+            let temple = 0.065 * front * sm(7.40, 7.80, y);
+            let crown = 0.05 * sm(7.85, 8.25, y);
+            q.x *= 1.0 - (jaw + cheek + temple + crown) * side;
+            q.y += 0.055 * grown * sm(8.10, 8.50, y) * (1.0 - sm(0.0, 0.55, x));
+        }
+    }
     // --- the head's size, about the top of the neck
     // (and their heads a little small for them: 13.2 hundredths of the height, chin to crown)
     let hs = r.b("head_size") * 0.05 + 0.050 * grown;
