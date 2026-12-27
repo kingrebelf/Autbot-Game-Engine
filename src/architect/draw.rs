@@ -109,13 +109,15 @@ impl<'a> Painter<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn put(&mut self, what: &str, mesh: &str, pos: Vec3, rot: [f32; 3], scale: Vec3, color: [f32; 3], emissive: f32, collider: bool, data: Value) -> bool {
+    pub(super) fn put(&mut self, what: &str, mesh: &str, pos: Vec3, rot: [f32; 3], scale: Vec3, color: [f32; 3], emissive: f32, collider: bool, mut data: Value) -> bool {
         let light = self.light.take();
         if self.left == 0 {
             *self.skipped.entry(what.into()).or_default() += 1;
             return false;
         }
         self.left -= 1;
+        // (the recipes of its meshes are most of what a saved city takes)
+        crate::world::snapshot::short(&mut data);
         // rule colours are written as people pick them (sRGB); entity colours are linear
         let color = color.map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) });
         let mut tags = self.tags.clone();
@@ -1015,8 +1017,8 @@ fn a_road_that_goes_on_as_another_leaves_no_gap() {
             let line = if back { [turn * 80.0, Vec2::ZERO] } else { [Vec2::ZERO, turn * 80.0] };
             let mut b = router.build_line(1, "street", &line, "test").unwrap();
             if two_plans {
-                assert_eq!(grading::seams(&mut [&mut a, &mut b], &[0, 1]), [true, true]);
-                assert_eq!(grading::seams(&mut [&mut a, &mut b], &[0, 1]), [false, false], "once is enough");
+                assert_eq!(grading::seams(&mut [&mut a, &mut b], &[0, 1], |_| false), [true, true]);
+                assert_eq!(grading::seams(&mut [&mut a, &mut b], &[0, 1], |_| false), [false, false], "once is enough");
             } else {
                 grading::join(&mut [&mut a, &mut b]);
             }

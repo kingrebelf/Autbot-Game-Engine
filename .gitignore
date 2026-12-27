@@ -43,5 +43,8 @@ characters/cache/
 assets/props/
 __pycache__/
 
+# The ready-built copy of the modern world (hundreds of megabytes)
+scenes/modern_world_built.json
+
 # What the engine keeps to start faster (shaders, textures, planets).
 /cache/

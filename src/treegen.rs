@@ -1968,6 +1968,9 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
         // no two leaves the same green: young ones paler and yellower, old ones dark and dull
         let shade = 0.62 + 0.38 * h(jf + 15.0);
         let tint = Vec3::new(shade * (0.82 + 0.30 * h(jf + 17.0)), shade, shade * (0.72 + 0.28 * h(jf + 19.0)));
+        // a shrub always carries a few leaves that are done: browned, curled up and hanging
+        let spent = layer == LEAF_SHRUB1 && h(jf + 31.0) < 0.09;
+        let tint = if spent { Vec3::new(1.0, 0.44 + 0.16 * h(jf + 33.0), 0.40) * (0.55 + 0.40 * h(jf + 35.0)) } else { tint };
         let ln = (nrm + lface * if lface.dot(nrm) < 0.0 { -1.1 } else { 1.1 }).normalize_or_zero();
         let base = mesh.vertices.len() as u32;
         // A leaf is not a flat card: it is folded along the midrib, arches along its length, twists a
@@ -1975,8 +1978,8 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
         // (`flat`: boughs above head height get one bent quad per leaf; the fold is left to the normal map)
         let rows: &[f32] = if curl { &[0.0, 0.5, 1.0] } else { &[0.0, 1.0] };
         let cols: &[f32] = if flat { &[-1.0, 1.0] } else { &[-1.0, 0.0, 1.0] };
-        let droop = 0.10 + 0.30 * h(jf + 21.0);
-        let fold = 0.10 + 0.24 * h(jf + 23.0);
+        let droop = if spent { 0.75 } else { 0.10 + 0.30 * h(jf + 21.0) };
+        let fold = if spent { 0.75 } else { 0.10 + 0.24 * h(jf + 23.0) };
         let twist = (h(jf + 25.0) - 0.5) * 0.9;
         let cup = (h(jf + 27.0) - 0.35) * 0.35;
         for &v in rows {
@@ -2000,9 +2003,10 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
     }
 }
 
-/// Where a crown's boughs are thick with leaves (towards 1) and where they part (towards -1): lumps a metre or two across.
-fn bough_field(p: Vec3, seed: f32) -> f32 {
-    let q = p + Vec3::new(seed * 1.7, seed * 0.9, seed * 2.3) % 50.0;
+/// Where a crown's boughs are thick with leaves (towards 1) and where they part (towards -1): lumps a metre or two
+/// across, larger in a larger crown (`crown_r`).
+fn bough_field(p: Vec3, seed: f32, crown_r: f32) -> f32 {
+    let q = p * (4.2 / crown_r.max(0.5)).clamp(0.55, 1.15) + Vec3::new(seed * 1.7, seed * 0.9, seed * 2.3) % 50.0;
     let a = (q.x * 2.3 + 1.1 * (q.z * 1.3).sin()).sin() * (q.z * 2.1 + 0.9 * (q.y * 1.5).sin()).cos();
     let b = (q.y * 2.9 + 1.3 * (q.x * 1.1).sin()).sin();
     (0.62 * a + 0.55 * b).clamp(-1.0, 1.0)
@@ -2207,11 +2211,22 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         // few and stand in the shade of both.
         // (inside: at the rim a gap would be sky, and what is left beyond it a tuft in the air)
         let rim = smooth01(((mid - center).length() / crown_r - 0.60) / 0.30);
-        let hollow = if broad && sp.form != Form::Sapling { smooth01((bough_field(c.base, sp.seed as f32) + 0.65) / 0.85).max(0.7 * rim) } else { 1.0 };
+        let sculpt = broad && sp.form != Form::Sapling;
+        let field = |p: Vec3| bough_field(p, sp.seed as f32, crown_r);
+        let hollow = if sculpt { smooth01((field(c.base) + 0.42) / 0.62).max(0.30 * rim) } else { 1.0 };
         if hollow < 0.12 {
             continue;
         }
-        let ao = airy(occ.ao(mid, center) * ground_shade(mid)) * (0.36 + 0.64 * hollow);
+        // Each bough is a mass of its own: its leaves face out from it, and its underside lies in the shade of its top.
+        let (nrm, under) = if sculpt {
+            let e = 0.12 * crown_r.clamp(2.0, 6.0);
+            let g = |a: Vec3| field(mid - a * e) - field(mid + a * e);
+            let from = Vec3::new(g(Vec3::X), g(Vec3::Y), g(Vec3::Z));
+            ((nrm + from * 0.9).normalize_or_zero(), (-from.y * 0.9).clamp(0.0, 1.0))
+        } else {
+            (nrm, 0.0)
+        };
+        let ao = airy(occ.ao(mid, center) * ground_shade(mid)) * (0.32 + 0.68 * hollow) * (1.0 - 0.38 * under);
         let single = single_leaf_of(sp.leaf).filter(|_| d.lod == 0);
         match single {
             // trees: only the boughs that hang down to where one can stand under them

@@ -229,6 +229,22 @@ fn trucks_get_a_corridor_to_the_port() {
     }
 }
 
+/// The wide bend of a motorway cut across the works beside the last exit of a city.
+#[test]
+fn a_motorway_begins_past_the_works_at_the_city_gate() {
+    let works = Vec2::new(1100.0, 0.0);
+    let exit = |x: f32| Exit { p: [x, 0.0], dir: [x.signum(), 0.0], y: None, width_m: 9.0, freight: 0.0 };
+    let city = Place { parts: vec![[0.0, 0.0, 330.0]], keep_clear: vec![[works.x, works.y, 523.0]], exits: vec![exit(340.0)], ..town("a", 0.0, 0.0, 90000.0) };
+    let o = Options { kind: Some("motorway".into()), ways: Some(1), web: false, ..Default::default() };
+    let n = plan(&Hills, vec![city, town("b", 9000.0, 2500.0, 90000.0)], &rules("modern", "north_america"), &o, "north_america");
+    assert!(n.ways.iter().any(|w| w.kind == "motorway"), "{:?}", n.notes);
+    for w in &n.ways {
+        let near = geom::resample(&w.xz(), 10.0).iter().map(|p| p.distance(works)).fold(f32::MAX, f32::min);
+        // (the ring round a square of 330 m each way; its bend may touch that)
+        assert!(near > 470.0, "{} {} comes to {near} m from the middle of the works", w.kind, w.role);
+    }
+}
+
 #[test]
 fn a_ribbon_is_one_mesh_and_a_deck() {
     let (net, r) = network("modern", "north_america", &Flat { h: 50.0, water: 40.0 }, &Options::default());

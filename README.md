@@ -23,6 +23,14 @@ near future.
 | ![Just above the start: the wetland valley, terraced fields, the Roman town and the snow peak](docs/images/start/valley.jpg) | ![The Roman town among its fields, below the mountain](docs/images/start/roman_town.jpg) |
 | ![The walled desert town in its sand basin, ringed by red cliffs](docs/images/start/desert_town.jpg) | ![The medieval village at the foot of the wooded slopes](docs/images/start/medieval_village.jpg) |
 
+**Play Modern World** opens a present-day world: three cities and five towns, joined by highways and by trains you can ride
+([docs/SCENES.md](docs/SCENES.md#the-modern-world)).
+
+| | |
+| --- | --- |
+| ![The main avenue of Port Meridian](docs/images/modern/downtown.jpg) | ![Port Meridian between the plain and the snow mountain, with the railway and the road to its station](docs/images/modern/capital.jpg) |
+| ![The station of Cedar Bay between the forest and the beach](docs/images/modern/coast_station.jpg) | ![Red Mesa at the edge of the desert](docs/images/modern/red_mesa.jpg) |
+
 Every picture in this repository was rendered by the engine itself and can be regenerated with one command
 (`docs\capture_screenshots.ps1`). The engine is written from scratch in Rust on [wgpu](https://wgpu.rs); it is
 version 0.1.0 and runs on Windows, Linux and macOS (DirectX 12 or Vulkan on Windows, Vulkan on Linux, Metal on macOS).
@@ -734,6 +742,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 ## Project layout
 
     Play Autbot.bat     start the game (builds it first if needed)
+    Play Modern World.bat  three modern cities and five towns joined by highways and a railway (docs/SCENES.md)
     Play Earth.bat      the real Earth with ten major cities (docs/EARTH.md)
     Play Genesis.bat    a planet made from its seed by plates, rain and rivers (docs/PLANETS.md)
     setup.bat           check your PC for the build tools (install.ps1 does the work)

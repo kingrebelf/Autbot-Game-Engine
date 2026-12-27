@@ -42,6 +42,8 @@ pub struct Place {
     /// the ground of a place of several parts (a city's districts and the roads between them): [x, z, radius]; without
     /// any it is the circle round `pos`
     pub parts: Vec<[f32; 3]>,
+    /// the heart of a place of several parts: the middle of its highest-built quarter
+    pub heart: Option<[f32; 2]>,
     /// older towns that have become quarters of this one
     pub quarters: Vec<String>,
 }
