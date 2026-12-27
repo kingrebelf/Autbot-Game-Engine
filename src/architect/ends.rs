@@ -577,34 +577,6 @@ fn late_joint(lines: &Lines, k: usize, last: bool) -> Option<(Vec2, usize, bool)
     (q.distance(p) > 1.0 || q.distance(tip(&lines.0[o].0, end).0) > 1.0).then_some((q, o, end))
 }
 
-/// Where an end that lies on another road has first come onto it, if it has run along on it since: the place on the
-/// other's line to end at instead, and how far back it is.
-fn along(lines: &Lines, k: usize, last: bool) -> Option<(Vec2, f32)> {
-    const STEP: f32 = 2.0;
-    let l = &lines.0[k].0;
-    let p = tip(l, last).0;
-    let len = geom::poly_len(l);
-    let back = |d: f32| geom::poly_at(l, if last { len - d } else { d });
-    let ends_on = lines.near(p, 0.0).filter(|n| n.0 != k && n.1 < 0.6).filter_map(|(j, ..)| {
-        // (their edges overlap)
-        let (other, half) = (&lines.0[j].0, lines.0[j].1 + lines.0[k].1 * 0.5);
-        let steps = (len * 0.5).min(400.0) / STEP;
-        let on = (1..steps as usize).take_while(|&i| geom::dist_point_poly(back(i as f32 * STEP).0, other).0 < half + 1.0).count() as f32 * STEP;
-        // (one that is on it all the way back is that road over again)
-        if on < half * 1.3 || on + 2.0 * STEP > steps * STEP {
-            return None;
-        }
-        // straight on to the other's middle, or by the shortest way
-        let (from, way) = back(on);
-        let dir = if last { way } else { -way };
-        let ahead = other.windows(2).filter_map(|w| geom::seg_intersect(from, from + dir * (half * 2.4 + 8.0), w[0], w[1])).map(|h| h.0).min_by(|a, b| a.distance(from).total_cmp(&b.distance(from)));
-        let q = ahead.unwrap_or_else(|| geom::poly_at(other, geom::dist_point_poly(from, other).1).0);
-        // (one that comes in at a slant ends there anyway)
-        (q.distance(p) > 3.0).then_some((q, on))
-    });
-    ends_on.min_by(|a, b| a.1.total_cmp(&b.1))
-}
-
 /// Open the ends that other roads have come to, and close those that lead nowhere: with a turning place where there is
 /// room for one between the `solid` things, else with the kerb led round. `others` are roads that are not to be changed.
 /// True for the roads that have changed; one that has lost all its points is to be dropped.
@@ -679,7 +651,7 @@ pub(super) fn close(roads: &mut [Road], others: &[Road], solid: &[Obb], ground: 
                 continue;
             }
             // an end that has crossed a street and lies on a road that goes on from there stops at the crossing
-            if lines.0[k].0.len() > 1 && !separated(r, s) && let Some((q, stub)) = overshoot(&lines, k, last).or_else(|| along(&lines, k, last)) {
+            if lines.0[k].0.len() > 1 && !separated(r, s) && let Some((q, stub)) = overshoot(&lines, k, last) {
                 if head {
                     roads[k].finish[end] = None;
                 }
