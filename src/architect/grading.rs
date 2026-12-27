@@ -283,7 +283,7 @@ fn crossings(roads: &[&mut Road], lines: &mut [Line], pairs: &HashMap<End, End>)
                         {
                             continue;
                         }
-                        if a.lerp(b, t).distance(c.lerp(d, u)) <= 0.1
+                        if a.lerp(b, t).distance(c.lerp(d, u)) <= 0.3
                             && !contacts.iter().any(|&(id, x, y)| id == o && (x - s).abs() < 0.2 && (y - os).abs() < 0.2)
                         {
                             contacts.push((o, s, os));

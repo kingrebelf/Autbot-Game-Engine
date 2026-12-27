@@ -306,7 +306,13 @@ fn crossed(l: &[Vec2], last: bool, other: &[Vec2], half: f32) -> Option<(Vec2, f
             break;
         }
     }
-    None
+    // (or passed the end of one that only comes up to its line)
+    let len = geom::poly_len(l);
+    [false, true].into_iter().filter(|_| other.len() > 1).map(|e| tip(other, e).0).filter_map(|q| {
+        let (d, s) = geom::dist_point_poly(q, l);
+        let back = if last { len - s } else { s };
+        (d < 0.6 && back < half * 2.0).then_some((q, back))
+    }).min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
 /// Streets that run along on another over their last metres, instead of coming to it at an angle: one that another street
@@ -551,17 +557,24 @@ fn overshoot(lines: &Lines, k: usize, last: bool) -> Option<(Vec2, f32)> {
     })
 }
 
-/// Where a street that goes on as another has crossed a third just before their joint: the crossing, how far back it is,
-/// and the end of the one it goes on as.
-fn late_joint(lines: &Lines, k: usize, last: bool) -> Option<(Vec2, f32, usize, bool)> {
+/// Where a street should go on as the one that faces it: two pieces of one line that meet, or lap over each other, by a few
+/// metres past a crossing meet at the crossing, and elsewhere at the end of the other. The place, and that other's end.
+fn late_joint(lines: &Lines, k: usize, last: bool) -> Option<(Vec2, usize, bool)> {
+    const LAP_M: f32 = 14.0;
     let l = &lines.0[k].0;
     let (p, out) = tip(l, last);
-    let ends: Vec<(usize, bool)> = lines.near(p, 0.0).filter(|n| n.0 != k).flat_map(|n| [(n.0, false), (n.0, true)]).filter(|&(o, e)| tip(&lines.0[o].0, e).0.distance(p) < 0.1).collect();
+    let faces = |o: usize, e: bool| {
+        let (q, back) = tip(&lines.0[o].0, e);
+        back.dot(out) < -0.99 && (p - q).perp_dot(out).abs() < 0.6 && (-0.1..LAP_M).contains(&(p - q).dot(out))
+    };
+    let ends: Vec<(usize, bool)> = lines.near(p, 0.0).filter(|n| n.0 != k).flat_map(|n| [(n.0, false), (n.0, true)]).filter(|&(o, e)| faces(o, e)).collect();
     let [(o, end)] = ends[..] else { return None };
-    if tip(&lines.0[o].0, end).1.dot(out) > -0.99 {
-        return None;
-    }
-    lines.near(p, 12.0).filter(|n| n.0 != k && n.0 != o).find_map(|(j, ..)| crossed(l, last, &lines.0[j].0, lines.0[j].1)).filter(|c| c.1 > 1.0).map(|(q, stub)| (q, stub, o, end))
+    let at = [(k, last), (o, end)].into_iter().find_map(|(r, e)| {
+        let own = &lines.0[r].0;
+        lines.near(tip(own, e).0, 12.0).filter(|n| n.0 != k && n.0 != o).filter_map(|(j, ..)| crossed(own, e, &lines.0[j].0, lines.0[j].1)).min_by(|a, b| a.1.total_cmp(&b.1))
+    });
+    let q = at.map_or(tip(&lines.0[o].0, end).0, |c| c.0);
+    (q.distance(p) > 1.0 || q.distance(tip(&lines.0[o].0, end).0) > 1.0).then_some((q, o, end))
 }
 
 /// Open the ends that other roads have come to, and close those that lead nowhere: with a turning place where there is
@@ -615,14 +628,23 @@ pub(super) fn close(roads: &mut [Road], others: &[Road], solid: &[Obb], ground: 
             let r = &roads[k];
             let head = matches!(r.finish[end], Some(Finish::Head { .. }));
             let s = if last { r.length_m } else { 0.0 };
-            // two pieces of a street are joined at a crossing, not a few metres past it
-            if lines.0[k].0.len() > 1 && !separated(r, s) && let Some((q, stub, o, on)) = late_joint(&lines, k, last)
-                && o < roads.len() && !moved[o] && !moved[k] && stub < r.length_m * 0.5 && !separated(&roads[o], if on { roads[o].length_m } else { 0.0 })
+            // two pieces of a street are joined at a crossing, not a few metres past it, and do not lap over each other
+            if lines.0[k].0.len() > 1 && !separated(r, s) && let Some((q, o, on)) = late_joint(&lines, k, last)
+                && o < roads.len() && !moved[o] && !moved[k] && !separated(&roads[o], if on { roads[o].length_m } else { 0.0 })
+                && [k, o].iter().all(|&i| roads[i].length_m > 40.0)
             {
-                roads[k].cut(last, q, stub);
-                let y = roads[k].points[if last { roads[k].points.len() - 1 } else { 0 }][1];
-                roads[o].extend(on, q, y, ground);
-                for i in [k, o] {
+                for (i, e) in [(k, last), (o, on)] {
+                    let (p, out) = tip(&lines.0[i].0, e);
+                    let by = (q - p).dot(out);
+                    if by < -0.05 {
+                        roads[i].cut(e, q, -by);
+                    } else if by > 0.05 {
+                        let y = roads[i].points[if e { roads[i].points.len() - 1 } else { 0 }][1];
+                        roads[i].extend(e, q, y, ground);
+                    }
+                    if matches!(roads[i].finish[usize::from(e)], Some(Finish::Head { .. })) {
+                        roads[i].finish[usize::from(e)] = None;
+                    }
                     moved[i] = true;
                     changed[i] = true;
                 }
