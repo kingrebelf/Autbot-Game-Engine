@@ -231,6 +231,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
 
+### Pools of light in halls
+
+- **Ceiling discs** in modern halls and corridors throw a pool of light on the floor that fades towards the walls.
+- **Lifts** have a steel surround, brushed and scuffed doors and a lit floor sign.
+
 ### Lift doors, light in the shadows
 
 - **Lifts** have steel doors and a call button; the opening used to show a black shaft. The doors stay shut
