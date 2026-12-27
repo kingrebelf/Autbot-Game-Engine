@@ -250,6 +250,7 @@ Checklist for hand-written scenes:
 | File | Content |
 | --- | --- |
 | `scenes/showcase.json` | The start world (`Play Autbot.bat`, `play.sh`): Terra simulated from its seed (preset `simulated`, seed 3, [PLANETS.md](PLANETS.md)) with every Earth biome in flowing regions of mixed sizes round the start (`climate.showcase_km` 2.5): a wood by a river 4 km from the coast, all 27 biomes within about 7 km, peaks of 1,775 m to the north-west, and a `build` list that raises seven towns of different eras and regions when it loads, each on ground that suits it (the Roman town in open dry woods, the desert town by the river in the sand basin, the Edo town in the rainforest...), and about 40 km of road between them ([HIGHWAYS.md](HIGHWAYS.md)); the player starts in a glade facing the peaks. |
+| `scenes/modern_world.json` | One present-day world (`Play Modern World.bat`, `Play Modern World.command`) on the land of the start world: the capital Port Meridian (300,000 people, with its port, airport and industry), the cities Eastbrook and Northgate, five towns from the sea to the desert, the highways between all of them and a railway through seven of them (Cedar Bay, between the mountains and the sea, has the coast road). See [The modern world](#the-modern-world). |
 | `scenes/vertical_slice.json` | A cabin, a watchtower, a bobbing lantern and a planted oak in a flattened forest clearing. A legacy scene with a full `settings` block. The launchers used to start in it. |
 | `scenes/species_lineup.json` | One of each of the 24 vegetation archetypes in a row. |
 | `examples/village_meadow.json` | Six cottages, a well and flickering lanterns on a flattened meadow; 40 entities, built by `examples/build_village.ps1`. |
@@ -258,3 +259,13 @@ Checklist for hand-written scenes:
 | `examples/day_night_timelapse.json` | Only a global script; load it on top of another scene. |
 
 ![scenes/vertical_slice.json](images/camp.jpg)
+
+## The modern world
+
+`scenes/modern_world.json` is a list of 10 planning calls, not thousands of entities, so building it takes many minutes.
+Do that once and keep the result: start the engine with the scene, wait until the last place stands, then save it with
+`save scenes/modern_world_built.json` on the console. The launchers open that file when it is there and the list when it is
+not. Make the file again after a change to the scene or to how towns and roads are planned.
+
+To add a place, put a `plan_city` or `plan_settlement` call before `plan_highways`: highways join whatever
+stands when they are planned; name the place in `plan_railways` to give it a station. The test `modern_world_has_room_for_its_towns` checks that every place has dry, level ground and lies more than 3 km from the next.

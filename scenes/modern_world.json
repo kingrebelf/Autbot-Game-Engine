@@ -1,0 +1,362 @@
+{
+ "_about": "One present-day world on the land of the start world (Terra, preset simulated, seed 3): the capital Port Meridian, the cities Eastbrook and Northgate and five towns, joined by highways and a railway. Building it takes many minutes: keep the result as scenes/modern_world_built.json, which the launchers open when it is there (docs/SCENES.md).",
+ "engine": "autbot",
+ "version": "0.1.0",
+ "settings": {
+  "seed": 3,
+  "time_of_day": 10.0,
+  "cloud_cover": 0.25
+ },
+ "universe": {
+  "active": [
+   0,
+   0
+  ],
+  "galaxies": [
+   {
+    "name": "Home Galaxy",
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "systems": [
+     {
+      "bodies": [
+       {
+        "atmosphere": 0.0,
+        "axial_tilt": 0.0,
+        "biome": null,
+        "kind": "star",
+        "mass": 2.68e+28,
+        "name": "Helion",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 0.0,
+         "mean_anomaly": 0.0,
+         "period": 0.0,
+         "semi_major_axis": 0.0
+        },
+        "parent": "",
+        "preset": "",
+        "radius": 70000000.0,
+        "rotation_period": 0.0,
+        "seed": 1,
+        "spawn": [
+         0.0,
+         0.0
+        ],
+        "spin_phase": 0.0,
+        "surface_gravity": 365.02693877551013,
+        "terrain": null,
+        "tilt_azimuth": 0.0
+       },
+       {
+        "atmosphere": 1.0,
+        "axial_tilt": 20.8,
+        "biome": null,
+        "biomes": "all",
+        "climate": {
+         "contrast": 1.0,
+         "showcase_km": 2.5,
+         "temperature": 1.0,
+         "wetness": 1.0
+        },
+        "kind": "planet",
+        "mass": 1.5051603236439917e+22,
+        "name": "Terra",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 0.0,
+         "mean_anomaly": 40.0,
+         "period": 0.0,
+         "semi_major_axis": 15000000000.0
+        },
+        "parent": "Helion",
+        "preset": "simulated",
+        "radius": 320000.0,
+        "rotation_period": 85543.66179447024,
+        "seed": 3,
+        "spawn": [
+         4.1194,
+         -35.1747
+        ],
+        "spin_phase": 302.6658008469576,
+        "surface_gravity": 9.81,
+        "terrain": null,
+        "tilt_azimuth": 41.80189711033999
+       },
+       {
+        "atmosphere": 0.0,
+        "axial_tilt": 0.0,
+        "biome": null,
+        "kind": "moon",
+        "mass": 8.738387773449206e+19,
+        "name": "Selene",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 18.0,
+         "mean_anomaly": 205.0,
+         "period": 0.0,
+         "semi_major_axis": 4800000.0
+        },
+        "parent": "Terra",
+        "preset": "moon",
+        "radius": 60000.0,
+        "rotation_period": 0.0,
+        "seed": 23335,
+        "spawn": [
+         0.0,
+         0.0
+        ],
+        "spin_phase": 0.0,
+        "surface_gravity": 1.62,
+        "terrain": null,
+        "tilt_azimuth": 0.0
+       },
+       {
+        "atmosphere": 0.25,
+        "axial_tilt": 25.0,
+        "biome": null,
+        "kind": "planet",
+        "mass": 2.0437039256817503e+21,
+        "name": "Rust",
+        "orbit": {
+         "arg_periapsis": 0.0,
+         "ascending_node": 0.0,
+         "eccentricity": 0.0,
+         "inclination": 2.0,
+         "mean_anomaly": 130.0,
+         "period": 0.0,
+         "semi_major_axis": 26000000000.0
+        },
+        "parent": "Helion",
+        "preset": "desert",
+        "radius": 192000.0,
+        "rotation_period": 90000.0,
+        "seed": 56167,
+        "spawn": [
+         0.0,
+         0.0
+        ],
+        "spin_phase": 0.0,
+        "surface_gravity": 3.7,
+        "terrain": null,
+        "tilt_azimuth": 0.0
+       }
+      ],
+      "name": "Helion System",
+      "position": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     }
+    ]
+   }
+  ],
+  "home": "Terra",
+  "name": "Autbot Universe"
+ },
+ "player": {
+  "position": [
+   0.0,
+   55.1,
+   0.0
+  ],
+  "yaw": 315.0,
+  "pitch": 2.0,
+  "mode": "walk"
+ },
+ "build": [
+  {
+   "method": "plan_city",
+   "params": {
+    "name": "port_meridian",
+    "town": "Port Meridian",
+    "x": 300,
+    "z": 2600,
+    "seed": 5,
+    "population": 300000,
+    "era": "modern",
+    "region": "north_america",
+    "build": true,
+    "lanes": false
+   }
+  },
+  {
+   "method": "plan_city",
+   "params": {
+    "name": "eastbrook",
+    "town": "Eastbrook",
+    "x": 11800,
+    "z": 1200,
+    "seed": 11,
+    "population": 90000,
+    "era": "modern",
+    "region": "north_america",
+    "build": true,
+    "lanes": false,
+    "districts": [
+     "downtown",
+     {
+      "kind": "residential",
+      "wealth": "middle"
+     },
+     {
+      "kind": "residential",
+      "wealth": "working"
+     },
+     "shopping",
+     "parks",
+     "industrial"
+    ]
+   }
+  },
+  {
+   "method": "plan_city",
+   "params": {
+    "name": "northgate",
+    "town": "Northgate",
+    "x": 10500,
+    "z": -8200,
+    "seed": 3,
+    "population": 40000,
+    "era": "modern",
+    "region": "north_america",
+    "build": true,
+    "lanes": false,
+    "districts": [
+     "downtown",
+     {
+      "kind": "residential",
+      "wealth": "affluent"
+     },
+     {
+      "kind": "residential",
+      "wealth": "middle"
+     },
+     "shopping",
+     "parks"
+    ]
+   }
+  },
+  {
+   "method": "plan_settlement",
+   "params": {
+    "name": "maple_grove",
+    "town": "Maple Grove",
+    "x": 4300,
+    "z": -3600,
+    "find_site": false,
+    "seed": 7,
+    "era": "modern",
+    "region": "north_america",
+    "settlement": "suburb",
+    "wealth": "affluent",
+    "population": 4000,
+    "build": true,
+    "nav": true
+   }
+  },
+  {
+   "method": "plan_settlement",
+   "params": {
+    "name": "red_mesa",
+    "town": "Red Mesa",
+    "x": -1800,
+    "z": -6900,
+    "find_site": false,
+    "seed": 7,
+    "era": "modern",
+    "region": "north_america",
+    "settlement": "town",
+    "wealth": "working",
+    "population": 3500,
+    "build": true,
+    "nav": true
+   }
+  },
+  {
+   "method": "plan_settlement",
+   "params": {
+    "name": "cedar_bay",
+    "town": "Cedar Bay",
+    "x": -7600,
+    "z": -250,
+    "find_site": false,
+    "seed": 7,
+    "era": "modern",
+    "region": "north_america",
+    "settlement": "town",
+    "wealth": "middle",
+    "population": 2500,
+    "build": true,
+    "nav": true
+   }
+  },
+  {
+   "method": "plan_settlement",
+   "params": {
+    "name": "heron_landing",
+    "town": "Heron Landing",
+    "x": 12600,
+    "z": 7600,
+    "find_site": false,
+    "seed": 7,
+    "era": "modern",
+    "region": "north_america",
+    "settlement": "town",
+    "wealth": "middle",
+    "population": 2500,
+    "build": true,
+    "nav": true
+   }
+  },
+  {
+   "method": "plan_settlement",
+   "params": {
+    "name": "salt_creek",
+    "town": "Salt Creek",
+    "x": 3500,
+    "z": -10800,
+    "find_site": false,
+    "seed": 7,
+    "era": "modern",
+    "region": "north_america",
+    "settlement": "town",
+    "wealth": "middle",
+    "population": 3000,
+    "build": true,
+    "nav": true
+   }
+  },
+  {
+   "method": "plan_highways",
+   "params": {
+    "build": true
+   }
+  },
+  {
+   "method": "plan_railways",
+   "params": {
+    "build": true,
+    "places": [
+     "salt_creek",
+     "northgate",
+     "eastbrook",
+     "heron_landing",
+     "port_meridian",
+     "maple_grove",
+     "red_mesa"
+    ]
+   }
+  }
+ ]
+}

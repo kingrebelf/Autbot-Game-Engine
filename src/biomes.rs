@@ -1965,6 +1965,49 @@ mod tests {
         assert_eq!(body.biome_name(p, d.as_vec3(), body.height(p, d.as_vec3(), procgen::Stamps::none()), 0.0), "temperate_broadleaf_forest");
     }
 
+    /// The modern world (scenes/modern_world.json): present-day places alone, on dry and level ground, far enough apart
+    /// that each is a place of its own, and joined by highways and a railway that are planned after all of them.
+    #[test]
+    fn modern_world_has_room_for_its_towns() {
+        let scene: serde_json::Value = serde_json::from_str(include_str!("../scenes/modern_world.json")).unwrap();
+        let terra = scene["universe"]["galaxies"][0]["systems"][0]["bodies"].as_array().unwrap().iter().find(|b| b["name"] == "Terra").unwrap();
+        let (seed, radius) = (terra["seed"].as_u64().unwrap() as u32, terra["radius"].as_f64().unwrap());
+        let [lat, lon] = [0, 1].map(|i| terra["spawn"][i].as_f64().unwrap());
+        let rules: ClimateRules = serde_json::from_value(terra["climate"].clone()).unwrap();
+        let (t, bi) = procgen::preset(terra["preset"].as_str().unwrap(), radius).unwrap();
+        let body = BodyData::compile("t", radius, seed, &t, &bi).unwrap().with_biomes(&BiomeSel::Name("all".into()), &rules, 20.8).unwrap().with_climate_home(lat, lon);
+        let site = crate::universe::Site::new(0, radius, lat, lon);
+        let h = |x: f64, z: f64| body.height_dir(site.dir(x, z), crate::procgen::Stamps::none()) - body.sea_level;
+        let build = scene["build"].as_array().unwrap();
+        let mut places: Vec<(&str, f64, f64)> = vec![];
+        let mut links = vec![];
+        for call in build {
+            let (method, p) = (call["method"].as_str().unwrap(), &call["params"]);
+            assert!(crate::engine::Engine::SCENE_BUILD_TOOLS.contains(&method), "{method}");
+            assert!(p["build"].as_bool().unwrap(), "{method} only plans");
+            match method {
+                "plan_city" | "plan_settlement" => {
+                    let name = p["name"].as_str().unwrap();
+                    assert!(links.is_empty(), "{name} comes after the roads");
+                    assert_eq!(p["era"], "modern", "{name}");
+                    let (x, z) = (p["x"].as_f64().unwrap(), p["z"].as_f64().unwrap());
+                    let hs: Vec<f64> = (0..200).map(|i| (i as f64 * 2.399, 200.0 * ((i as f64 + 0.5) / 200.0).sqrt())).map(|(a, r)| h(x + r * a.cos(), z + r * a.sin()) as f64).collect();
+                    let (lo, hi) = hs.iter().fold((f64::MAX, f64::MIN), |(l, u), h| (l.min(*h), u.max(*h)));
+                    assert!(lo > 1.0 && hi - lo < 40.0, "{name} stands on ground from {lo:.0} to {hi:.0} m");
+                    for (other, a, b) in &places {
+                        assert!((x - a).hypot(z - b) > 3000.0, "{name} and {other} are too close");
+                    }
+                    places.push((name, x, z));
+                }
+                "plan_highways" | "plan_railways" => links.push(method),
+                _ => {}
+            }
+        }
+        assert_eq!(build.iter().filter(|c| c["method"] == "plan_city").count(), 3);
+        assert_eq!(places.len(), 8);
+        assert_eq!(links, ["plan_highways", "plan_railways"]);
+    }
+
     /// The start world (scenes/showcase.json) on simulated land: every biome close to the start, mountains, the sea
     /// and a river near it, and each of its towns on dry, level ground clear of the others.
     #[test]

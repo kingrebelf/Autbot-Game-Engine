@@ -734,6 +734,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 ## Project layout
 
     Play Autbot.bat     start the game (builds it first if needed)
+    Play Modern World.bat  three modern cities and five towns joined by highways and a railway (docs/SCENES.md)
     Play Earth.bat      the real Earth with ten major cities (docs/EARTH.md)
     Play Genesis.bat    a planet made from its seed by plates, rain and rivers (docs/PLANETS.md)
     setup.bat           check your PC for the build tools (install.ps1 does the work)
