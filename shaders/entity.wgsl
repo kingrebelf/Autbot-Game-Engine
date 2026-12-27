@@ -1463,7 +1463,11 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
         let size = vec2f(27.0, 3.6);
         let q = uv / size + vec2f(0.0, 0.5);
         let cell = floor(q);
-        if (h1(cell, 193u) > select(1.0 - 0.24 * use_wear, 0.58, town)) {
+        // (a city street has one in every such length, in a row picked by lot, and more by chance: by chance alone whole
+        // views of an avenue had none)
+        let rows = max(floor(lane * lanes / size.y), 1.0);
+        let sure = town && cell.y == floor(h1(vec2f(cell.x, 5.0), 278u) * rows) - floor(0.5 * rows);
+        if (sure || h1(cell, 193u) > select(1.0 - 0.24 * use_wear, 0.70, town)) {
             let f = fract(q) * size;
             let long = h1(cell, 194u) > 0.45;
             let lo = vec2f(0.7 + select(16.0, 4.0, long) * h1(cell, 211u), 0.38 + 0.9 * h1(cell, 212u));
@@ -1696,7 +1700,7 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32, wq: vec2f) 
     let lid_fade = 1.0 - smoothstep(0.14, 0.55, fw);
     if (lanes > 0.0 && half > 2.0 && lid_fade > 0.0) {
         let cell = vec2f(floor(x / 26.0), 9.0);
-        if (h1(cell, 226u) > 0.25) {
+        if (h1(cell, 226u) > 0.08) {
             let lane = floor(h1(cell, 227u) * lanes);
             let d = uv - vec2f(cell.x * 26.0 + 4.0 + 18.0 * h1(cell, 228u), (lane + 0.5 - 0.5 * lanes) * lane_width(half, lanes) + 0.3);
             if (max(abs(d.x), abs(d.y)) < 0.9) {

@@ -65,6 +65,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   again, and the car stands on its head in the wet road before it.
 - A wet road mirrors trees and house fronts lower down, so it is darker than the sky. Rain fills the grain of asphalt, and
   headlamps are a warmer white.
+- Every stretch of a city street has a repair in its asphalt and nearly every one a manhole cover. Left to chance, whole
+  views of an avenue had none.
 
 ### Puddles that stay where they are
 - Puddles, stains, moss and the wear of roads now belong to their place on the planet. Before, all of them jumped to other
