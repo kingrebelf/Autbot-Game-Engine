@@ -508,10 +508,12 @@ impl<'a> Dresser<'a, '_, '_> {
             }
             "site" => {
                 let mut left = n;
-                for _ in 0..n * 8 + 24 {
+                for _ in 0..n * 8 + 60 {
                     let q = Vec2::new((d.f() * 2.0 - 1.0) * (hx - 1.0), (d.f() * 2.0 - 1.0) * (hz - 1.0));
                     let p = self.pick(&r.kind, d.next_u64()).unwrap_or(first);
+                    // (a lorry sets a container down along the fence: at any other angle few sites have the room)
                     let turn = d.f() * 360.0;
+                    let turn = if p.size.x > 2.5 { (turn / 90.0).floor() * 90.0 + (turn % 90.0 - 45.0) * 0.08 } else { turn };
                     if on_open_site(o.half, q, Vec2::new(p.size.x, p.size.z), turn) && self.put(p, o.to_world(q), yaw + turn, own, 0.03) {
                         left -= 1;
                         if left == 0 {
