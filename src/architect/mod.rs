@@ -20,6 +20,7 @@ mod clutter;
 pub mod craft;
 pub mod doorplates;
 pub mod draw;
+pub(crate) mod ends;
 pub mod epoch;
 mod fittings;
 mod fittings_civic;

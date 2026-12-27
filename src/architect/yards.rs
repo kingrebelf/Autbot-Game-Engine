@@ -187,6 +187,8 @@ struct Yards<'p, 'e> {
     /// only the ground of these patches, no trees or benches (None: everything)
     only: Option<&'p HashSet<(i32, i32)>>,
     fences: Vec<(Vec2, Vec2)>,
+    /// the ground is a plane here (terraces.rs `even`): paving lies right on it
+    even: bool,
 }
 
 /// Plots begin this far behind the back edge of the pavement (settlement.rs, the plots along a street).
@@ -396,7 +398,7 @@ impl Yards<'_, '_> {
             let at = |i: usize, j: usize| {
                 let p = a + d * (l * i as f32 / n as f32) + s * (w * (j as f32 / m as f32 - 0.5));
                 // over the bumps between the points
-                let e = step * 0.35;
+                let e = if self.even { 0.0 } else { step * 0.35 };
                 // (but not over its edge, where the next lot may lie higher)
                 let g = [Vec2::ZERO, d * e, -d * e, s * e, -s * e].iter().map(|o| {
                     let q = p + *o - a;
@@ -752,7 +754,7 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
     let lots = Lots::new(plan);
     let roads: Vec<(Vec<Vec2>, f32)> = plan.roads.iter().map(|r| (r.xz(), r.width_m * 0.5)).collect();
     // no tree stands in a street, a building or a square
-    let clear = |p: Vec2, r: f32| roads.iter().all(|(l, w)| geom::dist_point_poly(p, l).0 > w + r) && plan.squares.iter().all(|s| !s.obb.contains(p));
+    let clear = |p: Vec2, r: f32| roads.iter().all(|(l, w)| geom::dist_point_poly(p, l).0 > w + r) && !super::ends::on_head(&plan.roads, p, r) && plan.squares.iter().all(|s| !s.obb.contains(p));
     let walks = plan
         .roads
         .iter()
@@ -765,7 +767,7 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
         .collect();
     // the car parks of big buildings
     let lots_of_cars: Vec<_> = plan.features.iter().filter(|f| paints_lot(&pt.era, f)).map(|f| (super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians()), f.yaw_deg)).collect();
-    let mut ys = Yards { pt, walks, patches: BTreeMap::new(), plants: vec![], only, fences: vec![] };
+    let mut ys = Yards { pt, walks, patches: BTreeMap::new(), plants: vec![], only, fences: vec![], even: false };
     for b in &plan.buildings {
         if !has_yard(b) {
             continue;
@@ -1109,21 +1111,34 @@ fn square(ys: &mut Yards, h: &Habit, s: &Square, surface: &str, r: &mut Dice) {
             return;
         }
         let spec = kit::PropSpec { kind: "bench".into(), era: ys.pt.era.clone(), seed: 0 };
-        let y = ys.y(p) + 0.07;
+        let y = ys.y(p) + if is_even(&|p| ys.y(p), &o) { 0.055 } else { 0.07 };
         ys.pt.put_furniture(spec, Vec3::new(p.x, y, p.y), geom::seg_angle(-face).to_degrees(), true);
     };
     if lawn {
+        // flags beside pavements of cast concrete, or the walk and the pavement would be one wide sheet
+        let walk = if matches!(ys.pt.region.as_str(), "western_europe" | "mediterranean" | "middle_east" | "east_asia" | "south_asia") { "concrete" } else { "flags" };
+        // on even ground the slabs stand no higher over the grass than they must
+        ys.even = is_even(&|p| ys.y(p), &o);
+        let lift = if ys.even { 0.045 } else { 0.07 };
         let m = 2.5;
         let core = (hx.min(hz) * 0.3).clamp(5.0, 11.0);
         // a walk round the edge, two across, and a paved middle round the fountain
         for (x, z) in [([-hx, hx], [-hz, -hz + m]), ([-hx, hx], [hz - m, hz]), ([-hx, -hx + m], [-hz + m, hz - m]), ([hx - m, hx], [-hz + m, hz - m])] {
-            ys.area("concrete", &o, x, z, 0.07);
+            ys.area(walk, &o, x, z, lift);
         }
         let v = 1.7;
         for (x, z) in [([-v, v], [-hz + m, -core]), ([-v, v], [core, hz - m]), ([-hx + m, -core], [-v, v]), ([core, hx - m], [-v, v])] {
-            ys.area("concrete", &o, x, z, 0.07);
+            ys.area(walk, &o, x, z, lift);
         }
-        ys.area("stone_paving", &o, [-core, core], [-core, core], 0.08);
+        ys.area("stone_paving", &o, [-core, core], [-core, core], lift + 0.01);
+        // (the walk goes on to the pavement, without a strip of grass between the two)
+        let mut rows = super::draw::sheet_rows(&*ys.pt.e.ground_fn(), Vec2::from(s.centre), Vec2::from(s.size), s.angle_deg, 1.5, 2.0);
+        if ys.even {
+            // (`border` lays its edge 12 mm over the sheet)
+            rows.iter_mut().flatten().for_each(|p| p.y = ys.y(p.xz()) + lift - 0.012);
+        }
+        ys.border(walk, &o, &Sheet::new(&rows));
+        ys.even = false;
         for (sx, sz) in [(1.0f32, 1.0f32), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
             // clipped hedges at the corners of the middle, benches with their backs to them
             let c = core + 0.6;
@@ -1176,6 +1191,15 @@ fn square(ys: &mut Yards, h: &Habit, s: &Square, surface: &str, r: &mut Dice) {
     }
 }
 
+/// Whether the ground of a square is a plane.
+fn is_even(y: &dyn Fn(Vec2) -> f32, o: &Obb) -> bool {
+    const N: i32 = 8;
+    let at = |i: i32, j: i32| y(o.to_world(o.half * Vec2::new(i as f32, j as f32) * (0.98 / N as f32)));
+    let mid = at(0, 0);
+    let (gx, gz) = ((at(N, 0) - at(-N, 0)) / (2 * N) as f32, (at(0, N) - at(0, -N)) / (2 * N) as f32);
+    (-N..=N).all(|i| (-N..=N).all(|j| (at(i, j) - (mid + gx * i as f32 + gz * j as f32)).abs() < 0.04))
+}
+
 /// Squares laid out as a small park rather than paved over.
 pub(super) fn is_lawn(era: &str, region: &str, kind: &str) -> bool {
     matches!(kind, "green" | "pocket_park") || kind == "plaza" && matches!(era, "modern" | "industrial" | "near_future") && matches!(region, "north_america" | "oceania" | "" | "western_europe")
@@ -1185,6 +1209,15 @@ pub(super) fn is_lawn(era: &str, region: &str, kind: &str) -> bool {
 mod tests {
     use super::*;
     use crate::architect::{draw, settlement, terrain::Flat};
+
+    /// The slabs of a park's paths stood out of the ground on slopes, raised over bumps that an even square has not.
+    #[test]
+    fn a_plane_is_even_and_a_hump_is_not() {
+        let o = Obb { c: Vec2::new(300.0, 2350.0), half: Vec2::new(20.0, 12.0), angle: 0.4 };
+        let plane = |p: Vec2| 170.0 + p.x * 0.06 - p.y * 0.03;
+        assert!(is_even(&plane, &o));
+        assert!(!is_even(&|p| plane(p) + 0.5 * (-(p - o.to_world(Vec2::new(16.0, 8.0))).length_squared() / 20.0).exp(), &o));
+    }
 
     /// Lines on car parks vanished into the asphalt wherever the ground was not level.
     #[test]

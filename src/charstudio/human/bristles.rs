@@ -79,6 +79,9 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     let whole = !stubble && count > 0.5;
     if whole {
         shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| grow(q).0);
+    } else if stubble && count > 0.5 {
+        // (what one sees of stubble from a step away is an even shadow, with hairs in it: hairs alone were blots of dots on bare skin)
+        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| 0.30 * grow(q).0);
     }
     let mut all = roots(ward, (n as f32 * count) as usize, &mut g, reach, |q| grow(q).0 * if stubble || q.z < 1.0 { 1.0 } else { 1.0 - grow(q).1 });
     if !stubble {
@@ -161,6 +164,12 @@ fn shade(sink: &mut Sink, ward: &Wardrobe, k: f32, my: f32, tg: [f32; 2], grow: 
             })
         });
         sink.p.tris.push(v);
+    }
+    // (as fine as the skin of a face close by: flat over its curve, the shade let the skin through in patches)
+    // (a full beard's hairs lie over it)
+    if sink.p.name == "stubble" {
+        let base: Vec<u16> = sink.p.refs.iter().map(|r| r[0]).collect();
+        sink.p.refine(|t| t.iter().all(|&i| super::fine_face(p.base[base[i as usize] as usize])));
     }
 }
 

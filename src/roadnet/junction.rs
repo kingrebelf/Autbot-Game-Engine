@@ -144,8 +144,11 @@ impl RoadNetwork {
             if kind == JunctionKind::Roundabout {
                 d = d.max(info.iter().map(|x| x.0).fold(0.0, f32::max) * 2.0 + 6.0);
             }
+            let ease = self.road(legs[i].road).map_or(0.0, |r| r.ease[usize::from(legs[i].at_b)]);
+            // (where it narrows or widens at its end, its lanes and pavements stop before that)
+            let d = if n <= 2 { d.max(ease) } else { d };
             let cap = leni * 0.45;
-            let edge = d.min(35.0).min(cap);
+            let edge = d.min(if n <= 2 { 60.0 } else { 35.0 }).min(cap);
             let crossing = kind != JunctionKind::Continuation && kind != JunctionKind::DeadEnd && kind != JunctionKind::Interchange && walk_i && info.iter().enumerate().filter(|(k, _)| *k != i).any(|(_, x)| x.2) && signs;
             let lane_change = n == 2 && (info[0].4 != info[1 - i.min(1)].4);
             let extra = if crossing { 4.0 } else if n == 2 { if lane_change { 3.0 } else { 1.0 } } else if n == 1 { 0.0 } else { 0.5 };
@@ -419,7 +422,16 @@ impl RoadNetwork {
         let mut used: std::collections::HashSet<(usize, usize)> = Default::default();
         let with: Vec<usize> = (0..n).filter(|&k| !ends[k].is_empty()).collect();
         if with.len() == 1 && ends[with[0]].len() == 2 && n == 1 {
-            corners.push([ends[with[0]][0], ends[with[0]][1]]);
+            // round the turning place, where there is one
+            let (a, b) = (ends[with[0]][0], ends[with[0]][1]);
+            let mut way = vec![a];
+            if let Some((c, out, radius)) = self.turning_place(jid) {
+                let side = (xz(a) - xz(b)).normalize_or_zero();
+                let walk = self.road(legs[0].road).map_or(1.5, |r| r.profile.sidewalk_w);
+                way.extend((0..=8).map(|i| 115f32.to_radians() * (1.0 - i as f32 / 4.0)).map(|t| c + (out * t.cos() + side * t.sin()) * (radius + walk * 0.5)).map(|q| Vec3::new(q.x, (a.y + b.y) * 0.5, q.y)));
+            }
+            way.push(b);
+            corners.extend(way.windows(2).map(|w| [w[0], w[1]]));
         }
         if with.len() >= 2 {
             let pairs = if with.len() == 2 { 2 } else { with.len() };
@@ -553,6 +565,8 @@ impl RoadNetwork {
         let (p3, t3) = geom::at(&lb.points, 0.0);
         let mut pts = if kind == JunctionKind::Roundabout && mv != Movement::Straight || kind == JunctionKind::Roundabout && xz(p3 - p0).length() > ring_r * 1.2 {
             self.ring_path(p0, p3, centre, ring_r)
+        } else if let Some(round) = (mv == Movement::UTurn && kind == JunctionKind::DeadEnd).then(|| self.round_the_end(jid, (p0, t0), p3)).flatten() {
+            round
         } else if mv == Movement::UTurn {
             let sep = xz(p3 - p0).length();
             let k = sep * 0.9 + 3.0;
@@ -594,6 +608,34 @@ impl RoadNetwork {
             grade_separated: false,
             ramp_point: None,
         }
+    }
+
+    /// The turning place at a dead end: its middle, the way out to it and its radius.
+    fn turning_place(&self, jid: JunctionId) -> Option<(Vec2, Vec2, f32)> {
+        let j = self.junction(jid)?;
+        let leg = j.legs.first()?;
+        let r = self.road(leg.road)?;
+        let (left, right) = r.profile.kerbs(self.config.left_hand);
+        // the flare and the circle make up what the lanes stop short of
+        let radius = crate::architect::ends::head_radius(r.ease[usize::from(leg.at_b)], (right - left) * 0.5)?;
+        let len = geom::length(&r.centre);
+        let (c, t) = geom::at(&r.centre, if leg.at_b { len - radius } else { radius });
+        Some((xz(c), if leg.at_b { t } else { -t }, radius))
+    }
+
+    /// Round a turning place: out to its kerb on the near side, along it, and back into the lane out.
+    fn round_the_end(&self, jid: JunctionId, (p0, t0): (Vec3, Vec2), p3: Vec3) -> Option<Vec<Vec3>> {
+        let (c, _, radius) = self.turning_place(jid)?;
+        let side = right(t0) * right(t0).dot(xz(p0) - c).signum();
+        let r = radius - 2.4;
+        let y = |k: f32| p0.y + (p3.y - p0.y) * k;
+        let at = |a: f32| c + t0 * (r * a.cos()) + side * (r * a.sin());
+        let first = 115f32.to_radians();
+        let round = (0..=14).map(|i| { let k = i as f32 / 14.0; let q = at(first * (1.0 - 2.0 * k)); Vec3::new(q.x, y(k), q.y) });
+        let (a, b) = (round.clone().next()?, round.clone().last()?);
+        let tan = |s: f32| t0 * (first.sin() * s) + side * (-first.cos());
+        let (into, back) = (geom::bezier(p0, t0, a, tan(1.0).normalize_or(t0), 6), geom::bezier(b, (t0 * -first.sin() + side * -first.cos()).normalize_or(-t0), p3, -t0, 6));
+        Some(into.into_iter().chain(round.skip(1)).chain(back.into_iter().skip(1)).collect())
     }
 
     /// The way from one lane to another inside the paving. A smooth curve from stop line to stop line cuts across the

@@ -13,6 +13,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The avenues of a big city have as many cars as wait at their lights at that hour, not as many as would pass on a free road.
 - They stay full: drivers follow the wide streets rather than turning off into side streets, and when the clock is set to another time
   of day, that hour's cars are on the streets at once. Fewer black cars, more silver, blue and red ones.
+- The kerbs of a big city are full of parked cars, those near the camera first (about three of four spaces, was less than one), the
+  avenues carry more traffic at rush hour, and people who wait for a bus stand along the pavement instead of in a knot round the pole.
+
+### Brooks that lie level
+- A brook runs from pool to pool: each pool is as level as a table, with a short run over stones down to the next. Its bed is flat
+  and of washed stones, its edge is ragged, and its banks are dry a hand's breadth above the water.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
@@ -67,6 +73,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### Country roads that age
+- Roads between towns are older in one stretch and newer in the next, with patches, cracks and worn lines, and wind carries
+  soil onto their edges. A road planned with `wear: 0` stays new.
+- In the rain tyre paths are the wettest part of a road, with ragged edges. Oil spots come in many sizes and in groups,
+  and more silt and leaves lie along kerbs.
+
+### Grit on the streets
+- Lamps draw smooth streaks on a wet road at night, broken by its grain. They used to lie in ripples as on a lake.
+- The water lies unevenly on a wet road by day instead of as an even pale film, and there are more puddles.
+- Silt and leaves gather along kerbs, manhole covers are as dark and dirty as the road, and centre lines are scrubbed
+  where tyres cross them.
+
 ### Cars stand on the wet road
 - Without ray tracing the road under a car mirrored the open sky in the rain, so cars seemed to float. It is dark there
   again, and the car stands on its head in the wet road before it.
@@ -101,6 +119,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
+
+### Old plaster, mixed slabs, tiled bakeries
+- Old limewashed walls have hair cracks, chips down to the clay and patches laid later.
+- Stone floors of old rooms are laid from slabs of many sizes and shades. They were almost all alike.
+- Wood, clay, plaster and stone keep their own colours by firelight, and old wood is greyer.
+- Shops that sell food have glazed tiles up to the height of a hand, and air vents, a smoke detector and a hatch in the ceiling.
+- Cases, counters, shelves, tables and chairs shade the floor round them.
+- Fireflies are smaller and dimmer, and no two shine alike.
 
 ### Dark corners, sooty hoods
 - The night outside a lit room is dark in every room. As soon as a lamp or a fire burned, the meadow stood bright again.
@@ -287,7 +313,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Rain on cars, glass and walls
 - Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
-- Cars on wet roads throw up a wisp at the tyres in town and a plume at motorway speed.
+- Tyres on wet roads throw up a low, fine mist in town that thins out within a few metres, and a plume at motorway speed.
 - Drops close to the eye are pale smears out of focus, not white sticks. Splashes are small and uneven, few with a crown.
 - Rain reads as a veil: most drops are next to nothing, a few near lamps and against dark walls catch the light, and with
   distance they melt away. Drops on paint and glass show from further off.
@@ -881,6 +907,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
 ### Shops with a trade, a name and rooms to match
+- Squares and small parks between big buildings are one even plane that follows the streets along them. The level ground
+  of the building next door used to reach into them, so that their paths climbed over a hump and ended in its foot. The
+  walk round a park goes on to the pavement, without a strip of grass between the two; it is laid with grey flags where
+  the pavement is cast concrete, and its slabs lie close to the ground.
+- Roads join and end as real ones do. A wide road narrows over some 40 m to the street it goes on as, with kerbs,
+  pavements and the centre line running through and its lanes merging; streets that stopped short of each other are joined;
+  and a street that leads nowhere closes in a round turning place with a kerb and a pavement, which cars and walkers go
+  round. Every street end used to be a square of bare asphalt, even in the middle of a road. `plan_city` reports what is
+  left as `loose_end` and `width_step`, `road_network_check` as `open_ends` and `width_steps`.
 - Towns on a slope are built in terraces: the ground of each building is level up to its walls and lots, and a retaining
   wall with a railing stands where two lots of a dense street differ in height. The ground of one building used to run up
   or down under the walls of the next.
@@ -3066,6 +3101,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Bakery windows, office lights and bronze glass
+- A bakery's window is full: four steps of bread under a row of lamps.
+- The ceiling lights behind office glass differ from firm to firm (panels, strips along or across, spots), some tubes are
+  out, and by day they are faint.
+- Bronze glass is brown, no longer lilac under a blue sky, and mirrors houses whose storeys differ from its own.
+
 ### Bakeries, and names beside a canopy
 - Bakeries are small shops with trays of round loaves, rolls, tin loaves and sticks, some half sold, price cards, a
   counter and menu boards, no longer halls with walls of equal loaves.
@@ -3221,6 +3262,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Trousers fold where they are worn: behind and over the knee, fanning out from the crotch, stacked on the shoe. The large folds are in the mesh, the finer ones in the garment's relief.
 - The underside of brow, nose and chin lies in shade by day.
 
+### Buzz cuts that fade out, even stubble, hands at rest (people version 87)
+- Close-cropped hair thins out to the skin over the last two or three centimetres at the temples and before the ears, and no longer drops single hairs on the forehead.
+- Stubble is an even shadow with hairs in it, not patches of dots.
+- Trousers fall in fewer, longer folds; pale ones no longer look like crumpled paper.
+- Hands hang from nearly open to loosely closed, no two fingers bent alike.
+
 ### Undergrowth where the light falls, closed crowns, grain that rises from its edge
 
 - Undergrowth follows the light: wherever no tree stands within a few strides, shrubs come up in islands, with young trees,
@@ -3231,6 +3278,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   Leaves differ in size from shoot to shoot. Long boles carry a few shoots and are no longer ruler-straight.
 - Saplings have more branches and leaves, and like young beeches keep part of them through autumn and winter.
 - Crops stand lower and thinner towards the edge of their field.
+
+### Willows that end above the ground, ferns with leaflets
+
+- Willow twigs that hung to the ground were taken for fallen leaves by the shader and drawn out into planks several metres
+  long, out over roads. Weeping boughs now end a hand or two above the ground, and a test guards every deciduous tree.
+- Fern fronds are rows of slender leaflets with light between them, not broad paddles; tree ferns too.
+- A leaf right before the lens thins out instead of filling the view.
 
 ## 0.1.0
 

@@ -61,7 +61,7 @@ fn is_zero(v: &f32) -> bool {
 }
 
 /// The light of a wood fire, as far as the eye does not take its warmth for white.
-const FIRE: [f32; 3] = [1.3, 0.95, 0.68];
+const FIRE: [f32; 3] = [1.24, 0.96, 0.74];
 
 impl RoomLight {
     pub fn check(&self) -> Result<(), String> {

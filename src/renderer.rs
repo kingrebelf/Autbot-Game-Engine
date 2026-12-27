@@ -380,7 +380,7 @@ pub fn mesh_has_glass(verts: &[Vertex], idx: &[u32], mats: &[crate::pbr::GpuMate
 /// `mesh_has_glass` for the glass pass, and whether the mesh carries shade cards (entity.wgsl `shade_card`), which are
 /// blended over the floor before the glass and are no glass themselves.
 fn glass_and_shade(verts: &[Vertex], idx: &[u32], mats: &[crate::pbr::GpuMaterial]) -> Option<(bool, bool)> {
-    let card = |i: &u32| verts.get(*i as usize).is_some_and(|v| v.flags & 0x0ff0_00ff == 2 << 20 | crate::architect::kit::M_FLAME);
+    let card = |i: &u32| verts.get(*i as usize).is_some_and(|v| v.flags & 0x0fe0_00ff == 2 << 20 | crate::architect::kit::M_FLAME);
     if !idx.iter().any(card) {
         return mesh_has_glass(verts, idx, mats).map(|g| (g, false));
     }

@@ -95,7 +95,9 @@ fn wood_tone(base: vec3f, g: Grain, k: f32) -> vec3f {
 }
 
 // furniture and joinery: grain along u, a new board every 4 m of v (interior.rs `grain_along`)
-fn room_wood(uv: vec2f, base: vec3f, px: vec2f, raw: bool, used: bool, old: bool) -> Mt {
+fn room_wood(uv: vec2f, base_in: vec3f, px: vec2f, raw: bool, used: bool, old: bool) -> Mt {
+    // (oak that was never varnished goes grey: left as new it took all of a fire's orange and looked painted)
+    let base = mix(base_in, lum(base_in) * vec3f(1.10, 1.0, 0.86), select(0.0, 0.42, old || raw));
     let k = floor(uv.y / 4.0 + 0.5);
     let p = vec2f(uv.x, uv.y - k * 4.0);
     let g = wood_face(p, k + 11.0, select(0.5, 0.24, old), px, old || raw);
@@ -212,6 +214,61 @@ fn floor_boards(uv_in: vec2f, base: vec3f, px_in: vec2f, layer: u32, herring: bo
 
 // ------------------------------------------------------------------ walls and ceilings
 
+// What the years do to lime plaster: a square made good with a whiter coat, hair cracks where the frame behind it
+// worked, and chips down to the brown clay under it. One of each at most in a cell, drawn clear of the cell's edges.
+fn old_plaster(uv: vec2f, px: vec2f, o: ptr<function, Mt>) {
+    let fw = max(px.x, px.y);
+    let q0 = uv / vec2f(1.9, 1.5) + 0.37;
+    let c0 = floor(q0);
+    if (rh(c0, 421u) < 0.42) {
+        let half = vec2f(0.24 + 0.30 * rh(c0, 422u), 0.16 + 0.24 * rh(c0, 423u));
+        let e = abs((q0 - c0 - 0.5) * vec2f(1.9, 1.5) - vec2f(rh(c0, 424u) - 0.5, rh(c0, 425u) - 0.5) * 0.4) - half;
+        let d = length(max(e + 0.08, vec2f(0.0))) + min(max(e.x, e.y) + 0.08, 0.0) - 0.08 + 0.085 * vn(uv * 3.1, 426u) + 0.022 * vn(uv * 13.0, 427u) + 0.006 * vn(uv * 41.0, 428u);
+        let k = 1.0 - smoothstep(-0.022 - fw, 0.012 + fw, d);
+        // (its edge feathered out with the float: a faint darker rim that caught the dirt)
+        let rim = 1.0 - smoothstep(0.0, 0.012 + fw, abs(d));
+        (*o).alb *= mix(vec3f(1.0), vec3f(1.15, 1.17, 1.19), k) * (1.0 - 0.07 * rim);
+        (*o).h += 0.0005 * k;
+    }
+    // cracks: from a corner of the cell across it, jagged, thick at the start and closing
+    let q1 = uv / vec2f(1.25, 1.15) + vec2f(0.13, 0.61);
+    let c1 = floor(q1);
+    if (rh(c1, 431u) < 0.40) {
+        let p = (q1 - c1 - 0.5) * vec2f(1.25, 1.15);
+        let a = 0.5 + 0.95 * rh(c1, 432u) + select(0.0, 1.6, rh(c1, 433u) > 0.5);
+        let t = vec2f(cos(a), sin(a));
+        let len = 0.30 + 0.22 * rh(c1, 434u);
+        let s = dot(p, t);
+        let id = c1.x * 7.3 + c1.y * 3.1;
+        let jag = 0.055 * vn(vec2f(s * 3.1, id), 435u) + 0.018 * vn(vec2f(s * 13.0, id), 436u) + 0.006 * vn(vec2f(s * 47.0, id), 437u);
+        let d = abs(p.x * t.y - p.y * t.x + jag);
+        let open = 0.0011 * (1.0 - smoothstep(-len, len, s)) * (0.6 + 0.6 * vn(vec2f(s * 21.0, id), 438u)) + 0.0002;
+        let on = step(-len, s) * step(s, len);
+        var crack = on * (1.0 - smoothstep(open, open + 0.0006 + fw, d)) * min(1.0, 1.6 * open / fw);
+        // one branch off it
+        let s2 = s + 0.35 * len;
+        let b = abs(p.x * t.y - p.y * t.x + jag - 0.62 * s2 - 0.012 * vn(vec2f(s2 * 17.0, id), 439u));
+        let o2 = 0.0006 * (1.0 - s2 / (0.7 * len));
+        crack = max(crack, step(0.0, s2) * step(s2, 0.7 * len) * (1.0 - smoothstep(o2, o2 + 0.0006 + fw, b)) * min(1.0, 1.6 * o2 / fw));
+        (*o).alb *= 1.0 - 0.72 * crack;
+        (*o).h -= 0.0012 * crack;
+    }
+    // chips
+    let q2 = uv / vec2f(0.62, 0.55);
+    let c2 = floor(q2);
+    if (rh(c2, 441u) < 0.17) {
+        let p = (q2 - c2 - 0.3 - 0.4 * vec2f(rh(c2, 442u), rh(c2, 443u))) * vec2f(0.62, 0.55);
+        let big = rh(c2, 444u);
+        let r = 0.007 + 0.036 * big * big * big;
+        let d = length(p * vec2f(1.0, 0.75 + 0.6 * rh(c2, 445u))) - r + r * 0.55 * vn(p / r * 0.9 + c2 * 3.3, 446u) + 0.003 * vn(p * 160.0, 447u);
+        let k = 1.0 - smoothstep(-0.0008 - 0.5 * fw, 0.0008 + 0.5 * fw, d);
+        // the broken edge shows the coat's clean white
+        let edge = (1.0 - smoothstep(0.0, 0.003 + fw, abs(d - 0.001))) * (1.0 - k);
+        (*o).alb = mix((*o).alb * (1.0 + 0.22 * edge), vec3f(0.205, 0.150, 0.100) * (1.0 + 0.3 * vn(uv * 90.0, 448u)), k);
+        (*o).h -= 0.004 * k;
+    }
+}
+
 // Two coats by roller: a fine stipple, a hand's breadth of unevenness, rubs over the skirting. kind 4: old plaster laid
 // on by hand and limewashed. layer 1: eggshell or gloss that wipes clean (dados).
 fn wall_paint(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32) -> Mt {
@@ -240,6 +297,7 @@ fn wall_paint(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32) -> Mt {
             o.alb *= 1.0 - worn * (0.10 + 0.14 * smudge(uv, 346u, px));
             o.alb *= mix(vec3f(1.0), vec3f(1.09, 1.08, 1.06), patch_ * (1.0 - 0.6 * smoke));
             o.alb *= 1.0 + 0.07 * drift;
+            old_plaster(uv, px, &o);
         }
         return o;
     }

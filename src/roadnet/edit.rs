@@ -154,12 +154,14 @@ impl RoadNetwork {
         nr.id = nid;
         nr.a = jid;
         nr.centre = second;
+        nr.ease[0] = 0.0;
         nr.structures = split_spans(s, len);
         nr.lanes = vec![];
         {
             let old = self.roads[rid.0 as usize].as_mut().unwrap();
             old.b = jid;
             old.centre = first;
+            old.ease[1] = 0.0;
             old.structures = split_spans(0.0, s);
         }
         self.roads.push(Some(nr));
@@ -307,6 +309,7 @@ impl RoadNetwork {
             source: if input.source.is_empty() { "tool".into() } else { input.source.clone() },
             surface: input.surface.clone().unwrap_or_else(|| "asphalt".into()),
             year: input.year,
+            ease: input.ease,
             length: 0.0,
             trim: [0.0; 2],
             lanes: vec![],

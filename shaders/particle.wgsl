@@ -23,6 +23,7 @@ const K_DROP: u32 = 3u;
 const K_DISC: u32 = 4u;
 const K_CHIP: u32 = 5u;
 const K_LEAF: u32 = 6u;
+const K_MIST: u32 = 7u;
 
 struct VOut {
     @builtin(position) clip: vec4f,
@@ -116,6 +117,9 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
             right = cross(dir, up);
         }
         half = vec2f(p.size * 0.5, p.size * 0.85);
+    } else if (kind == K_MIST) {
+        // fine water in the air has no shape of its own to turn: it lies wide and low
+        half *= vec2f(1.25, 0.75);
     } else {
         let s = sin(p.params.y);
         let co = cos(p.params.y);
@@ -130,7 +134,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
         }
     }
     let wp = p.pos + right * (scr.x * half.x) + up * (scr.y * half.y);
-    if (kind == K_PUFF || kind == K_FLAME) {
+    if (kind == K_PUFF || kind == K_FLAME || kind == K_MIST) {
         // a cloud the camera is about to enter thins out before its flat picture is cut
         o.fade = smoothstep(0.10, 0.10 + 0.45 * p.size, dist - 0.05);
     }
@@ -312,6 +316,13 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let face = 0.55 + 0.45 * sin(p.params.y * 1.7 + seed * 40.0);
         let rib = select(1.0, 1.0 - 0.3 * smoothstep(0.08, 0.0, abs(i.uv.x)), kind == K_LEAF);
         col = (i.sun * (0.15 + 0.75 * face) + mix(i.amb_dn, i.amb_up, face) + i.lamp * 0.6) * p.color.rgb * rib + p.color.rgb * glow;
+    } else if (kind == K_MIST) {
+        // droplets too fine to see one by one: no edge and no billows, only a little unevenness, so that many run
+        // together into one veil. Light goes through it, and against the sun or a lamp it shines
+        let n = textureSampleLevel(cloud_noise, noise_sampler, vec3f(seed * 7.31 + i.uv.x * 0.06, seed * 3.17 + i.uv.y * 0.04, seed + p.vel.w * 0.03), 2.0);
+        a *= (exp(-3.2 * r2) - 0.0408) * (0.55 + 0.75 * n.g) * meets(i.rel, clamp(p.size * 0.5, 0.05, 1.0));
+        let fwd = pow(max(dot(dir, G.sun_dir.xyz), 0.0), 6.0);
+        col = (i.sun * (0.42 + 1.6 * fwd) + mix(i.amb_dn, i.amb_up, 0.65) + i.lamp * 0.6) * p.color.rgb + p.color.rgb * glow;
     } else {
         // a soft ball of light, or a flake: bright in the middle where it glows
         let shape = select(1.0 - smoothstep(0.35, 1.0, sqrt(r2)), (1.0 - r2) * (1.0 - r2) * exp(-2.5 * r2), add > 0.5);

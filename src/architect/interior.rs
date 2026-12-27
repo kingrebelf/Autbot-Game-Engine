@@ -674,6 +674,11 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
         if e >= 4 {
             f.wall = plaster(pick(&mut r, &[[0.9, 0.88, 0.83], [0.78, 0.81, 0.77], [0.84, 0.78, 0.68], [0.68, 0.72, 0.73], [0.82, 0.8, 0.78]]));
         }
+        if matches!(e, 4 | 5) && matches!(&t[5..], "bakery" | "butcher" | "fishmonger" | "takeaway" | "cafe" | "greengrocer") {
+            // where food is sold the walls are glazed as high as hands and trolleys reach
+            f.dado = Some((1.38, wall_tile(pick(&mut r, &[[0.88, 0.88, 0.85], [0.6, 0.7, 0.66], [0.84, 0.81, 0.73], [0.55, 0.63, 0.69]]), 1), true));
+            f.skirt = None;
+        }
     }
     if kind == "taproom" && (4..=5).contains(&e) {
         // dark panelling to the shoulder under a deep colour
@@ -876,17 +881,27 @@ fn lay_floor(k: &mut Kb, r: [f32; 4], room: [f32; 4], f: &(Floor, Mat, Mat), rng
         Floor::Laid => flat(k, x0, x1, z0, z1, 0.0, &f.1),
         Floor::Flags => {
             flat(k, x0, x1, z0, z1, -0.006, &f.2);
-            // courses of different depth, stones of different length
+            // courses of different depth, stones of different length and out of different beds of the quarry: grey, buff
+            // and brown, one now and then laid later
+            let beds = [[1.0, 1.0, 1.0], [1.05, 1.0, 0.92], [0.93, 1.0, 1.08], [1.08, 0.98, 0.86]];
             let k0 = ((w * d) / 250.0).sqrt().max(1.0);
             let mut z = z0;
             while z < z1 - 0.02 {
-                let dz = (rng.range([0.45, 0.75]) * k0).min(z1 - z);
+                let dz = (rng.range([0.32, 0.82]) * k0).min(z1 - z);
                 let dz = if z1 - z - dz < 0.25 { z1 - z } else { dz };
                 let mut x = x0;
                 while x < x1 - 0.02 {
-                    let dx = rng.range([0.5, 1.05]) * k0;
+                    let dx = rng.range([0.34, 1.2]) * k0;
                     let dx = if x1 - x - dx < 0.3 { x1 - x } else { dx };
-                    flat(k, x + 0.006, x + dx - 0.006, z + 0.006, z + dz - 0.006, 0.0, &tone(&f.1, rng.range([0.82, 1.1])));
+                    let bed = Vec3::from(beds[rng.int(0, 3) as usize]);
+                    let deep = if rng.chance(0.14) { rng.range([0.5, 0.64]) } else { rng.range([0.7, 1.12]) };
+                    let m = Mat { col: f.1.col * bed * deep, ..f.1 };
+                    // a deep course is often made up of two shallow stones
+                    let cut = if dz > 0.55 && dx < 0.62 && rng.chance(0.7) { z + dz * rng.range([0.38, 0.62]) } else { z + dz };
+                    flat(k, x + 0.006, x + dx - 0.006, z + 0.006, cut - 0.006, 0.0, &m);
+                    if cut < z + dz {
+                        flat(k, x + 0.006, x + dx - 0.006, cut + 0.006, z + dz - 0.006, 0.0, &tone(&m, rng.range([0.72, 1.25])));
+                    }
                     x += dx;
                 }
                 z += dz;
@@ -1181,11 +1196,8 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
                 let q = |x: f32, z: f32| if grid { [x - gx, z - gz] } else { [x, z + 50.0] };
                 k.quad_uv([v3(a, y, c), v3(b, y, c), v3(b, y, d), v3(a, y, d)], [q(a, c), q(b, c), q(b, d), q(a, d)], -Vec3::Y, &m, [0.92; 4]);
             }
-            if grid && x1 - x0 > GRID * 3.0 && z1 - z0 > GRID * 3.0 {
-                // an air diffuser in a corner of the grid, clear of the lamps: rings of blades
-                let (nx, nz) = ((x1 - gx) / GRID, (z1 - gz) / GRID);
-                let far = rng.chance(0.5);
-                let (cx, cz) = (gx + GRID * (if far { nx.floor() - 0.5 } else { 0.5 }), gz + GRID * (if rng.chance(0.5) { nz.floor() - 0.5 } else { 0.5 }));
+            let mut diffuser = |cx: f32, cz: f32| {
+                // rings of blades round a dark throat
                 let (white, dark) = (plain([0.86, 0.86, 0.85], 0.45), plain([0.06, 0.06, 0.065], 0.9));
                 let s = GRID * 0.5 - 0.013;
                 k.quad_uv([v3(cx - s, y - 0.001, cz - s), v3(cx + s, y - 0.001, cz - s), v3(cx + s, y - 0.001, cz + s), v3(cx - s, y - 0.001, cz + s)], [[0.0; 2]; 4], -Vec3::Y, &dark, [1.0; 4]);
@@ -1196,6 +1208,35 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
                         let c = v3(cx, 0.0, cz);
                         k.quad_uv([c + n * a - t * a + Vec3::Y * lo, c + n * a + t * a + Vec3::Y * lo, c + n * b + t * b + Vec3::Y * hi, c + n * b - t * b + Vec3::Y * hi], [[-a, a], [a, a], [b, b], [-b, b]], (-Vec3::Y + n * -0.23).normalize(), &white, [1.0; 4]);
                     }
+                }
+            };
+            if grid && x1 - x0 > GRID * 3.0 && z1 - z0 > GRID * 3.0 {
+                // an air diffuser in a corner of the grid, clear of the lamps
+                let (nx, nz) = ((x1 - gx) / GRID, (z1 - gz) / GRID);
+                let far = rng.chance(0.5);
+                diffuser(gx + GRID * (if far { nx.floor() - 0.5 } else { 0.5 }), gz + GRID * (if rng.chance(0.5) { nz.floor() - 0.5 } else { 0.5 }));
+            } else if e == 5 && room.kind.starts_with("shop_") && room.ceil_voids.is_empty() && x1 - x0 > 3.2 && z1 - z0 > 3.2 {
+                // a shop's plain ceiling: one or two diffusers off its middle line, a smoke detector, a hatch to the pipes
+                let (cx, cz, wx, wz) = ((x0 + x1) * 0.5, (z0 + z1) * 0.5, x1 - x0, z1 - z0);
+                let (dx, dz) = if wx > wz { (wx * 0.22, 0.0) } else { (0.0, wz * 0.22) };
+                diffuser(cx + dx, cz + dz);
+                if wx.max(wz) > 5.0 {
+                    diffuser(cx - dx, cz - dz);
+                }
+                let white = plain([0.88, 0.88, 0.86], 0.45);
+                for (r0, r1, a, b) in [(0.052, 0.05, 0.0, 0.018), (0.036, 0.03, 0.018, 0.034)] {
+                    let n = 20;
+                    for i in 0..n {
+                        let p = |i: usize, r: f32, d: f32| { let t = i as f32 / n as f32 * std::f32::consts::TAU; v3(cx + 0.3 + r * t.cos(), y - d, cz - 0.2 + r * t.sin()) };
+                        let out = ((p(i, 1.0, 0.0) + p(i + 1, 1.0, 0.0)) * 0.5 - v3(cx + 0.3, y, cz - 0.2)).normalize();
+                        k.quad_uv([p(i, r0, a), p(i + 1, r0, a), p(i + 1, r1, b), p(i, r1, b)], [[0.0; 2]; 4], out, &white, [1.0; 4]);
+                        k.quad_uv([p(i, r1, b), p(i + 1, r1, b), v3(cx + 0.3, y - b, cz - 0.2), v3(cx + 0.3, y - b, cz - 0.2)], [[0.0; 2]; 4], -Vec3::Y, &white, [1.0; 4]);
+                    }
+                }
+                let (hx, hz) = (cx - dz * 0.9 - 0.2, cz + dx * 0.9 + 0.25);
+                let frame = plain([0.8, 0.8, 0.78], 0.5);
+                for (a, b, c, d) in [(-0.23, 0.23, -0.23, -0.205), (-0.23, 0.23, 0.205, 0.23), (-0.23, -0.205, -0.205, 0.205), (0.205, 0.23, -0.205, 0.205)] {
+                    k.bx([hx + a, y - 0.006, hz + c], [hx + b, y, hz + d], &frame);
                 }
             }
             if f.beams && room.ceil_voids.is_empty() && x1 - x0 > 1.2 && z1 - z0 > 1.2 {
@@ -1458,11 +1499,12 @@ fn leaf_mesh(s: &LeafSpec) -> Mesh {
         let n = (w / 0.17).round().max(2.0) as usize;
         for i in 0..n {
             let x = -hw + w * i as f32 / n as f32;
-            let c = shade([0.4, 0.28, 0.18], 0.88 + 0.08 * ((i * 7 + 3) % 4) as f32);
+            // (old oak and elm go grey and brown with handling, not orange)
+            let c = shade([[0.35, 0.29, 0.225], [0.31, 0.265, 0.215], [0.37, 0.295, 0.215]][i * 5 % 3], 0.88 + 0.08 * ((i * 7 + 3) % 4) as f32);
             k.bx([x + 0.002, 0.01, -t], [x + w / n as f32 - 0.002, h - 0.01, t * 0.4], &aged(&wood(c)));
         }
         for y in [h * 0.15, h * 0.8] {
-            k.bx([-hw + 0.03, y, t * 0.4], [hw - 0.03, y + 0.12, t + 0.012], &aged(&wood([0.33, 0.23, 0.15])));
+            k.bx([-hw + 0.03, y, t * 0.4], [hw - 0.03, y + 0.12, t + 0.012], &aged(&wood([0.28, 0.23, 0.175])));
             k.bx([-hw, y + 0.04, -t - 0.006], [hw * 0.6, y + 0.08, -t], &iron);
         }
         for z in [-t - 0.05, t + 0.02] {
@@ -2107,7 +2149,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
                 // (the whole mouth of a hearth glows, its sooty back and sides as well as the flames, so the light comes
                 // from just before the jambs: from deep inside they would cut it off in a line across the floor)
                 let out = if matches!(it.item.as_str(), "hearth" | "cauldron_hearth") { r3c(size[2] * 0.5 - 0.06 - z) } else { 0.0 };
-                pt.light = Some(EntityLight { color: "#ffab66".into(), brightness: 0.42, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.08, out], size: 0.35, ..Default::default() });
+                pt.light = Some(EntityLight { color: "#ffb981".into(), brightness: 0.42, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.08, out], size: 0.35, ..Default::default() });
                 let fspec = FurnSpec { item: "flames".into(), size: fs.map(|v| (v * 20.0).round() / 20.0), seed: seed % 4, ..Default::default() };
                 let fsz = Vec3::from(fspec.size);
                 s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 0.0, false, json!({}));

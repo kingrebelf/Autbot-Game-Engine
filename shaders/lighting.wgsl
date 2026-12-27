@@ -1024,7 +1024,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     var rough = mix(mix(s.rough, min(s.rough, mix(0.07, 0.3, porous)), film * 0.85), 0.8, snowy);
     // Further off than its stones can be seen, a wet road still has its dips and humps: they cut the light of a lamp
     // into short bars across the streak. So part of the film's roughness is given back as a normal that tilts from
-    // spot to spot, in spots of about two pixels or more.
+    // spot to spot, in spots of about a pixel or more.
     let bumps = film * porous * g_film * smoothstep(0.9, 0.98, face_up) * smoothstep(5.0, 14.0, dist) * (1.0 - smoothstep(90.0, 180.0, dist)) * (1.0 - snowy)
         // (by day it is the whole sky that lies on the road, and the dips stood in it like waves on a lake)
         * mix(0.15, 1.0, G.style.y);
@@ -1339,6 +1339,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
                 sc = vec4f(mix(sc.rgb, own.rgb, k / max(k + sc.a * (1.0 - k), 1e-3)), k + sc.a * (1.0 - k));
             }
             refl = mix(refl, sc.rgb, sc.a * cover);
+            refl *= mix(1.0, g_sheen, film_k * (1.0 - mirror));
         }
     }
     if (G.rt_off.w > 2.5) { return vec3f(0.03, 0.03, 0.03 + mirror * 0.5); }
@@ -1393,12 +1394,13 @@ fn ground_mirror(r: vec3f, irr: vec3f) -> vec3f {
 // The normal of a wet road that keeps its dips and humps at a distance (lit): `cosv` how squarely it is seen. Two sizes
 // of the same noise are blended, so nothing jumps as the camera comes nearer.
 fn wet_bumps(n: vec3f, rel: vec3f, dist: f32, cosv: f32, k: f32) -> vec3f {
-    let lv = clamp(log2(max(2.0 * dist * G.screen.w / cosv, 0.125)) + 3.0, 0.0, 6.0);
+    let lv = clamp(log2(max(2.0 * dist * G.screen.w / cosv, 0.125)) + 2.0, 0.0, 6.0);
     let lo = floor(lv);
     let wp = wpos_from_rel(0u, rel);
     let g = mix(vnoise3(wp, 8, u32(lo), 0x5e1u).yzw, vnoise3(wp, 8, u32(lo) + 1u, 0x5e1u).yzw, lv - lo);
     let t = body_rot(0u) * g;
-    return normalize(n - (t - n * dot(t, n)) * (0.06 * k));
+    // (more than this, or in larger spots, and the streaks lie in ripples as on a lake)
+    return normalize(n - (t - n * dot(t, n)) * (0.028 * k));
 }
 
 // How much of a street's trees and houses the surface being lit mirrors where no ray is traced for it, 0..1: the
@@ -1640,6 +1642,9 @@ var<private> g_puddle: f32 = 0.0;
 // roofs, metal and glass; turf, crops and thatch hardly: the water beads on the blades and soaks into the straw). Only
 // ray-traced reflections use it (rt_refl_film).
 var<private> g_film: f32 = 1.0;
+// How much of the sky and the street a wet road shows at a spot, against an even film: the water lies thicker in one place
+// than in the next, and the stones stand out of it (entity.wgsl road_mix).
+var<private> g_sheen: f32 = 1.0;
 // How much of the rain's water this spot of a wall holds, 1 the even share (entity.wgsl wall_runs).
 var<private> g_soak: f32 = 1.0;
 // 1 = under a roof: rain does not wet it and snow does not lie on it (the rooms of buildings, entity.wgsl)
