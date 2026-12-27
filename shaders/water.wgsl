@@ -863,7 +863,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let lace = (foam_lace(wp, dr) + foam_lace(wpos_add(wp, fl * 1.6), dr) + foam_lace(wpos_add(wp, fl * -1.6), dr)) * (1.0 / 3.0);
         // (a brook runs over its stones in broken white, not in one sheet)
         let shoal = 1.0 - smoothstep(0.6, 1.2, i.wave.x);
-        if (shoal > 0.0) { sheet = mix(sheet, 0.85 * foam_break(clamp(i.wave.z * 0.9, 0.0, 1.0), lace, wp, dr, dist), shoal); }
+        if (shoal > 0.0) { sheet = mix(sheet, 0.85 * foam_break(clamp(i.wave.z * 1.2, 0.0, 1.0), lace, wp, dr, dist), shoal); }
         let streak = 0.5 + 0.5 * sin(dot(q, across) * 3.2 + lump * 2.5 + fine * 1.2);
         let boil = i.wave.w * smoothstep(0.15, 0.85, 0.7 * lace + 0.3 * streak) * 0.8;
         let wf = clamp(max(sheet, boil), 0.0, 1.0) * (1.0 - smoothstep(1500.0, 3000.0, dist));

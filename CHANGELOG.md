@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Brooks that run
+- A brook on a hillside is one run of water from pool to pool. Its pools ended in hard, straight lines with dry stones between them, like
+  sheets of glass laid one behind the other.
+- The water thins out between the stones in an uneven line and breaks white where it drops.
+- The bed under it no longer glints like metal and has no black holes; stones on steep banks are round.
+
 ### Lunch in town
 - At lunch people go further from the office, look into a shop and walk on round another corner while the hour lasts: at one o'clock
   about a third more people are on foot in a big city, nearly as many as at a quarter to six.
