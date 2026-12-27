@@ -666,6 +666,12 @@ impl WalkNet {
         self.nearest(p, reach, 1).first().map(|x| a(x.2))
     }
 
+    /// The nearest point of the pavement within `reach` metres, and which way the pavement runs there.
+    pub fn along(&self, p: P2, reach: f32) -> Option<(P2, P2)> {
+        let (e, s, at, _) = *self.nearest(p, reach, 1).first()?;
+        Some((a(at), Path::new(self.edges[e as usize].pts.clone()).at(s).1))
+    }
+
     /// A walk between two places: along pavements and over crossings, round buildings. None when there is no way
     /// (it never fails for two points in the same town: without a pavement it goes over open ground).
     ///
