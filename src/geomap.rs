@@ -246,20 +246,31 @@ impl PlanetMap {
                 let bend = vnoise3(p, 1, (wn - 4).max(1) as u32, self.seed ^ BEND_SEED);
                 let g = Vec3::new(bend.y, bend.z, bend.w);
                 let aside = Vec2::new(g.dot(north), g.dot(east)) * (0.004 * unit);
-                let to = |(a, ab): &(Vec2, Vec2)| {
+                // (which side of the water this is, from -1 to 1: a smooth mean over the lines near, or two that meet would
+                // leave a wall where the nearer one changes)
+                let (mut near, mut side, mut sum) = (f32::MAX, 0.0f32, 0.0f32);
+                for (a, ab) in &lines[..n] {
                     let a = *a - aside;
-                    (a + *ab * (-a.dot(*ab) / ab.dot(*ab).max(1.0)).clamp(0.0, 1.0)).length()
-                };
-                out.hw *= 0.8 + 0.2 * bend.x;
-                out.bank = (0.5 + 0.5 * bend.y).clamp(0.0, 1.0);
-                out.d = mix(lines[..n].iter().map(to).fold(f32::MAX, f32::min), out.d, smoothstep(20.0, 60.0, out.d));
+                    let l2 = ab.dot(*ab).max(1.0);
+                    let e = a + *ab * (-a.dot(*ab) / l2).clamp(0.0, 1.0);
+                    let d2 = e.dot(e);
+                    near = near.min(d2);
+                    let q = 1.0 / ((d2 + 16.0) * (d2 + 16.0));
+                    sum += q;
+                    side += q * (a.x * ab.y - a.y * ab.x) / (l2 * (d2 + 1.0)).sqrt();
+                }
+                out.hw *= 0.78 + 0.32 * bend.x;
+                // (the water cuts into one bank and lays a bar of gravel on the other, now left, now right)
+                out.bank = (0.5 + 0.8 * bend.y * (side / sum.max(1e-30))).clamp(0.0, 1.0);
+                out.d = mix(near.sqrt(), out.d, smoothstep(20.0, 60.0, out.d));
                 // a brook runs in steps: a pool as level as a table, then a short run over stones down to the next one. On flat
                 // land the pools are long, on a hillside it is a stair. The lip of a step and the water's edge are ragged.
                 // (its banks keep their even slope, or every step would stand on them as a rib)
                 let small = (1.0 - smoothstep(4.0, 9.0, out.vw)) * (1.0 - smoothstep(out.hw + 0.3, out.hw + 2.0, out.d));
                 if small > 0.0 {
                     let rag = vnoise3(p, 1, 2, self.seed ^ BEND_SEED).x;
-                    let u = out.lv / STEP + 0.4 * rag;
+                    // (and the run lies slantwise over the bed, from the gravel bar down to the cut bank)
+                    let u = out.lv / STEP + 0.4 * rag + 1.2 * (out.bank - 0.5);
                     let run = u - u.floor();
                     let lv = STEP * (u.floor() + 0.36 + smoothstep(0.72, 1.0, run));
                     let on = small * smoothstep(1.0, 3.0, out.lv);
@@ -328,7 +339,7 @@ pub fn cut(g: &GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> (f32, f32, f32) {
         let bed = 1.0 - smoothstep(0.4 * g.hw, g.hw, g.d);
         // (from the water's edge up to the floor of the valley: a steep cut in one place, a flat bar in the next)
         // (steepest at the water, so that a flat bar is no puddle)
-        let dry = 1.0 - ((g.d - 0.85 * g.hw) / (mix(g.hw + 1.6, fp, g.bank) - 0.85 * g.hw)).clamp(0.0, 1.0);
+        let dry = 1.0 - ((g.d - 0.85 * g.hw) / (mix(g.hw + 1.1, fp, g.bank) - 0.85 * g.hw)).clamp(0.0, 1.0);
         let rise = 1.0 - dry * dry;
         out = (t, mix(h, lv + rise - depth * bed, t), sea + g.lv * ks * t);
     }

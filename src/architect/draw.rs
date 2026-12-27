@@ -109,13 +109,15 @@ impl<'a> Painter<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn put(&mut self, what: &str, mesh: &str, pos: Vec3, rot: [f32; 3], scale: Vec3, color: [f32; 3], emissive: f32, collider: bool, data: Value) -> bool {
+    pub(super) fn put(&mut self, what: &str, mesh: &str, pos: Vec3, rot: [f32; 3], scale: Vec3, color: [f32; 3], emissive: f32, collider: bool, mut data: Value) -> bool {
         let light = self.light.take();
         if self.left == 0 {
             *self.skipped.entry(what.into()).or_default() += 1;
             return false;
         }
         self.left -= 1;
+        // (the recipes of its meshes are most of what a saved city takes)
+        crate::world::snapshot::short(&mut data);
         // rule colours are written as people pick them (sRGB); entity colours are linear
         let color = color.map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) });
         let mut tags = self.tags.clone();
@@ -367,7 +369,20 @@ fn footing(b: &super::settlement::Site, planned: f32, ground: &dyn Fn(f32, f32) 
     }
     let need = b.floor_y - low + 0.3;
     // (beside a quay the ground is the sea bed: there the plan's depth and a little more will do)
-    if need <= planned { planned } else { planned + (((need - planned) * 2.0).ceil() * 0.5).min(3.0) }
+    let most = b.pad.map_or(0.0, |p| p - b.ground_min).max(0.0) + 3.0;
+    if need <= planned { planned } else { planned + (((need - planned) * 2.0).ceil() * 0.5).min(most) }
+}
+
+/// The ground beside a house as a plane, for the dirt at the foot of its walls (entity.wgsl `over_ground`): its height
+/// over `low`, the foot of the entity's box, at the left and the right end of the front and in the middle of the back, in
+/// steps of 5 cm, a byte each. Never 0, which stands for not known.
+fn foot_line(b: &super::settlement::Site, low: f32, ground: &dyn Fn(f32, f32) -> f32) -> u32 {
+    let h = b.obb.half;
+    let at = |x: f32, z: f32| {
+        let p = b.obb.to_world(Vec2::new(x, z));
+        ((ground(p.x, p.y) - low) * 20.0).round().clamp(0.0, 255.0) as u32
+    };
+    (at(-h.x, -h.y - 0.5) | at(h.x, -h.y - 0.5) << 8 | at(0.0, h.y + 0.5) << 16).max(1)
 }
 
 /// What leads up to a building's front door, for people on foot (the population's pavements).
@@ -448,7 +463,8 @@ fn draw_site(pt: &mut Painter, b: &super::settlement::Site) {
     let spec = seated_spec(pt.e, b);
     let (size, cy) = super::kit::building_box(&spec);
     let what = if b.landmark { "landmark" } else { "building" };
-    let data = json!({"building": b.building, "label": b.label, "name": b.name, "site": b.id, "tier": b.tier, "floors": b.floors, "kit": {"b": spec}});
+    let foot = foot_line(b, b.floor_y + cy - size.y * 0.5, &|x, z| pt.e.ground(x, z));
+    let data = json!({"building": b.building, "label": b.label, "name": b.name, "site": b.id, "tier": b.tier, "floors": b.floors, "foot": foot, "kit": {"b": spec}});
     let pos = Vec3::new(b.obb.c.x, b.floor_y + cy, b.obb.c.y);
     let name = spec.key();
     let sp = spec.clone();
@@ -860,7 +876,8 @@ fn bank_reach(ground: &dyn Fn(f32, f32) -> f32, e: Vec2, dir: Vec2, top: f32, mi
 pub fn pad_edits(plan: &SettlementPlan, body: &str) -> Vec<StampDef> {
     let mut edits = vec![];
     for b in &plan.buildings {
-        let Some(level) = b.pad else { continue };
+        // (blocks and shops stand in the slope: terraces.rs `held`)
+        let Some(level) = b.pad.filter(|_| b.land[0].is_empty()) else { continue };
         let depth = (b.ground_max - level).abs().max((level - b.ground_min).abs());
         edits.extend(footprint_edits(&b.obb, level, 0.0, (1.5 + 1.6 * depth).clamp(2.0, 7.0), body));
     }
@@ -1000,8 +1017,8 @@ fn a_road_that_goes_on_as_another_leaves_no_gap() {
             let line = if back { [turn * 80.0, Vec2::ZERO] } else { [Vec2::ZERO, turn * 80.0] };
             let mut b = router.build_line(1, "street", &line, "test").unwrap();
             if two_plans {
-                assert_eq!(grading::seams(&mut [&mut a, &mut b], &[0, 1]), [true, true]);
-                assert_eq!(grading::seams(&mut [&mut a, &mut b], &[0, 1]), [false, false], "once is enough");
+                assert_eq!(grading::seams(&mut [&mut a, &mut b], &[0, 1], |_| false), [true, true]);
+                assert_eq!(grading::seams(&mut [&mut a, &mut b], &[0, 1], |_| false), [false, false], "once is enough");
             } else {
                 grading::join(&mut [&mut a, &mut b]);
             }
@@ -1574,6 +1591,7 @@ mod road_tests {
             floor_height_m: 3.5,
             floor_y: 20.0,
             pad: Some(19.6),
+            land: Default::default(),
             ground_min: 19.0,
             ..Default::default()
         };
@@ -1584,7 +1602,15 @@ mod road_tests {
         for p in b.obb.corners() {
             assert!(b.floor_y - s.plinth < slope(p.x, p.y), "a gap under the corner {p}: {} deep", s.plinth);
         }
-        assert!(super::seated_on(&b, &|_, _| -30.0).plinth <= flat.plinth + 3.0, "not down to the sea bed");
+        assert!(super::seated_on(&b, &|_, _| -30.0).plinth <= flat.plinth + 4.0, "not down to the sea bed");
+        // the ground beside it, for the dirt on its walls: each end of the front, and the back
+        let f = super::foot_line(&b, b.floor_y - s.plinth, &slope);
+        let ends = [-1.0, 1.0].map(|x: f32| b.obb.to_world(Vec2::new(x * b.obb.half.x, -b.obb.half.y - 0.5)));
+        for (i, p) in ends.into_iter().enumerate() {
+            let y = b.floor_y - s.plinth + ((f >> (8 * i)) & 255) as f32 * 0.05;
+            assert!((y - slope(p.x, p.y)).abs() < 0.03, "{y} for {}", slope(p.x, p.y));
+        }
+        assert_eq!(super::foot_line(&b, 90.0, &slope), 1, "never 0");
     }
 
     #[test]

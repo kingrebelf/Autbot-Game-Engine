@@ -187,7 +187,7 @@ fn pairs(lines: &[Line]) -> HashMap<End, End> {
 }
 
 /// How straight a road goes on as another for its kerbs to run on without a corner.
-const STRAIGHT_ON: f32 = -0.9;
+pub(super) const STRAIGHT_ON: f32 = -0.8;
 
 /// Where a road goes on as one with a narrower carriageway or pavement it narrows to that before their joint: over the
 /// distance traffic needs to merge, or as a bend in the kerb where other streets come to the joint as well. A road
@@ -278,15 +278,16 @@ fn crossings(roads: &[&mut Road], lines: &mut [Line], pairs: &HashMap<End, End>)
                         // a road that ends on another meets it, however far apart the two were first drawn
                         let ends = |s: f32, all: &[f32]| s < 1.0 || s > all[all.len() - 1] - 1.0;
                         let apart = (y(roads[k], i, t) - y(roads[o], j, u)).abs() > 3.5 && !ends(s, &l.s) && !ends(os, &other.s);
-                        if separated(roads[k], s) || separated(roads[o], os) || apart
+                        // (a bridge may reach up to the end of a road: it joins there all the same)
+                        if separated(roads[k], s) && !ends(s, &l.s) || separated(roads[o], os) && !ends(os, &other.s) || apart
                         {
                             continue;
                         }
-                        if a.lerp(b, t).distance(c.lerp(d, u)) <= 0.1
+                        if a.lerp(b, t).distance(c.lerp(d, u)) <= 0.3
                             && !contacts.iter().any(|&(id, x, y)| id == o && (x - s).abs() < 0.2 && (y - os).abs() < 0.2)
                         {
                             contacts.push((o, s, os));
-                            // (a road that goes on as another, bending by 25 degrees at most, has no corner there: its kerbs run on,
+                            // (a road that goes on as another, bending by 37 degrees at most, has no corner there: its kerbs run on,
                             // `tapers`)
                             let end = |s: f32, all: &[f32]| if s < 0.2 { Some(false) } else { (s > all[all.len() - 1] - 0.2).then_some(true) };
                             let on = end(s, &l.s).zip(end(os, &other.s)).is_some_and(|(a, b)| {
@@ -412,6 +413,7 @@ fn end_level(r: &mut Road, last: bool, y: f32, room: f32) -> bool {
 fn level_ends(roads: &mut [&mut Road], plan: &[usize], links: &[(usize, usize)]) -> Vec<bool> {
     let lines: Vec<(Vec<Vec2>, Vec<f32>)> = roads.iter().map(|r| r.xz()).map(|p| { let s = stations(&p); (p, s) }).collect();
     let mut changed = vec![false; roads.len()];
+    let roads_y: Vec<Vec<f32>> = roads.iter().map(|r| r.points.iter().map(|p| p[1]).collect()).collect();
     // what each road touches, and where along it
     let mut touch: Vec<Vec<(usize, f32)>> = vec![vec![]; roads.len()];
     let mut offsets = vec![0];
@@ -424,9 +426,15 @@ fn level_ends(roads: &mut [&mut Road], plan: &[usize], links: &[(usize, usize)])
     }
     let tip = |k: usize, last: bool| if last { lines[k].0[lines[k].0.len() - 1] } else { lines[k].0[0] };
     let len = |k: usize| lines[k].1[lines[k].1.len() - 1];
+    // (roads of one plan lie level with each other, unless the land under a joint has been measured anew since)
+    let step = |k: usize, last: bool, o: usize| {
+        let y = roads_y[k][if last { roads_y[k].len() - 1 } else { 0 }];
+        let i = lines[o].0.iter().enumerate().min_by(|a, b| a.1.distance_squared(tip(k, last)).total_cmp(&b.1.distance_squared(tip(k, last)))).map_or(0, |n| n.0);
+        (roads_y[o][i] - y).abs() > 1.0
+    };
     // a road that may move this end: long enough, and alone in its plan there
     let free = |k: usize, last: bool| {
-        plan[k] != usize::MAX && len(k) >= 30.0 && !touch[k].iter().any(|&(o, _)| plan[o] == plan[k] && geom::dist_point_poly(tip(k, last), &lines[o].0).0 < 0.6)
+        plan[k] != usize::MAX && len(k) >= 30.0 && !touch[k].iter().any(|&(o, _)| plan[o] == plan[k] && geom::dist_point_poly(tip(k, last), &lines[o].0).0 < 0.6 && !step(k, last, o))
     };
     for k in 0..roads.len() {
         for last in [false, true] {
@@ -436,7 +444,7 @@ fn level_ends(roads: &mut [&mut Road], plan: &[usize], links: &[(usize, usize)])
             let p = tip(k, last);
             let from_end = |s: f32| if last { len(k) - s } else { s };
             // the road it ends on: the one through this very point, else one whose lanes it reaches
-            let mut near: Vec<(f32, f32, usize)> = touch[k].iter().filter(|t| plan[t.0] != plan[k] && from_end(t.1) < roads[t.0].width_m + 8.0).map(|&(o, _)| {
+            let mut near: Vec<(f32, f32, usize)> = touch[k].iter().filter(|t| (plan[t.0] != plan[k] || step(k, last, t.0)) && from_end(t.1) < roads[t.0].width_m + 8.0).map(|&(o, _)| {
                 let (d, s) = geom::dist_point_poly(p, &lines[o].0);
                 (d, s, o)
             }).collect();
@@ -465,7 +473,7 @@ fn level_ends(roads: &mut [&mut Road], plan: &[usize], links: &[(usize, usize)])
 
 /// Open the kerbs where roads of finished plans meet each other. The plans keep their heights, but for the end
 /// of a road that comes to another plan's (`level_ends`). `plan` says whose road each is; true for the roads that have changed.
-pub(super) fn seams(roads: &mut [&mut Road], plan: &[usize]) -> Vec<bool> {
+pub(super) fn seams(roads: &mut [&mut Road], plan: &[usize], keep: impl Fn(Vec2) -> bool) -> Vec<bool> {
     let mut at = 0;
     let mut lines: Vec<_> = roads
         .iter()
@@ -495,8 +503,17 @@ pub(super) fn seams(roads: &mut [&mut Road], plan: &[usize]) -> Vec<bool> {
         changed[k] |= std::mem::replace(&mut roads[k].junction[i], flat) != flat;
     }
     for (k, (r, l)) in roads.iter_mut().zip(lines).enumerate() {
-        if l.mouths.len() > r.mouths.len() {
-            r.mouths = l.mouths;
+        // (kerbs open where roads meet now, and close where one has met this before: a highway laid anew comes elsewhere)
+        let same = |a: &Mouth, b: &Mouth| a.side == b.side && (a.lo - b.lo).abs() < 1.5 && (a.hi - b.hi).abs() < 1.5;
+        let mut mouths = l.mouths;
+        let known = mouths.len();
+        for m in &r.mouths {
+            if !mouths[..known].iter().any(|n| same(m, n)) && keep(geom::poly_at(&l.pts, (m.lo + m.hi) * 0.5).0) {
+                mouths.push(*m);
+            }
+        }
+        if mouths.iter().any(|m| !r.mouths.iter().any(|n| same(m, n))) || r.mouths.iter().any(|m| !mouths.iter().any(|n| same(m, n))) {
+            r.mouths = mouths;
             r.junction.resize(l.distance.len(), false);
             r.junction.iter_mut().zip(&l.distance).for_each(|(j, d)| *j |= *d == 0.0);
             changed[k] = true;

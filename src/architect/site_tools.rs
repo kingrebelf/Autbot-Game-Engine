@@ -382,6 +382,24 @@ fn stop_at_first(way: &mut Vec<Vec2>, there: &[(Vec<Vec2>, f32)]) {
     }
 }
 
+/// A way that crosses itself goes on straight from where it comes back to. (Where the land falls away before a gate the
+/// cheapest climb back to its level can be right round and past the gate again.) The way out of the gate stays.
+fn cut_loops(way: &mut Vec<Vec2>) {
+    let mut i = 0;
+    while i + 3 < way.len() {
+        match (i + 2..way.len() - 1).rev().find(|&j| geom::seg_intersect(way[i], way[i + 1], way[j], way[j + 1]).is_some()) {
+            Some(mut j) => {
+                let from = way[i + 1];
+                while j + 2 < way.len() && way[j + 1].distance(from) < 130.0 {
+                    j += 1;
+                }
+                way.drain(i + 2..=j);
+            }
+            None => i += 1,
+        }
+    }
+}
+
 /// The roads from a site's gates: from the busiest to the nearest road of a town, or to a nearer site's gate unless only
 /// a town will do, and from the others to that road.
 fn connect(e: &mut Engine, name: &str, f: &Facility, rs: &RuleSet, seed: u64, town: bool) -> Value {
@@ -436,6 +454,38 @@ fn connect(e: &mut Engine, name: &str, f: &Facility, rs: &RuleSet, seed: u64, to
     out
 }
 
+/// A short straight road from the middle of the site's own road that leads to this gate, for a site whose gate looks away
+/// from the nearest road of the town: that one, beside the site's own, with no house between them.
+fn side_way(e: &Engine, name: &str, g: &super::sites::Gate, there: &[(Vec<Vec2>, f32)], rs: &RuleSet, seed: u64) -> Option<super::roads::Road> {
+    let (gate, out) = (Vec2::new(g.pos[0], g.pos[2]), Vec2::from(g.out).normalize_or(Vec2::X));
+    let (own, houses) = agent::plans_where(|n, p| {
+        let r = (n == name).then(|| p.roads.iter().find(|r| [r.xz().first(), r.xz().last()].into_iter().flatten().any(|q| q.distance(gate) < 6.0)).cloned())??;
+        Some((r, p.buildings.iter().map(|b| b.obb.c).collect::<Vec<_>>()))
+    })
+    .pop()?;
+    let line = own.xz();
+    let len = geom::poly_len(&line);
+    let ahead = gate + out * 45.0;
+    // (no nearer to a road straight on)
+    let least = there.iter().flat_map(|(l, _)| l).map(|q| q.distance(ahead)).fold(120.0f32, f32::min) + 45.0;
+    let spots = there.iter().flat_map(|(l, _)| l).filter_map(|&to| {
+        let (d, s) = geom::dist_point_poly(to, &line);
+        let from = geom::poly_at(&line, s).0;
+        // on the side away from the site's houses, and well inside both ends
+        let free = houses.iter().all(|h| (*h - from).dot(to - from) < 0.0);
+        (free && d > own.width_m && d < least && s > own.width_m && s < len - own.width_m && (to - gate).dot(out) < -20.0).then_some((d, from, to))
+    });
+    let (_, from, to) = spots.min_by(|a, b| a.0.total_cmp(&b.0))?;
+    if !agent::plans_where(|_, p| p.buildings.iter().any(|b| b.obb.hits_segment(from, to, own.width_m * 0.5)).then_some(())).is_empty() {
+        return None;
+    }
+    let ground = EngineGround(e);
+    let mut r = (super::roads::Router { g: &ground, rs, seed }).build_line(0, &g.road_class, &[from, to], "exit").ok()?;
+    let y = own.points.iter().min_by(|a, b| Vec2::new(a[0], a[2]).distance(from).total_cmp(&Vec2::new(b[0], b[2]).distance(from)))?[1];
+    super::grading::start_level(&mut r, y);
+    Some(r)
+}
+
 /// A road from a gate of the site `name` towards `to`, as far as the first of the roads `there`.
 fn gate_road(e: &Engine, name: &str, g: &super::sites::Gate, to: Vec2, there: &[(Vec<Vec2>, f32)], rs: &RuleSet, seed: u64) -> Result<super::roads::Road, String> {
     let gate = Vec2::new(g.pos[0], g.pos[2]);
@@ -459,6 +509,11 @@ fn gate_road(e: &Engine, name: &str, g: &super::sites::Gate, to: Vec2, there: &[
             return Ok(done(r));
         }
     }
+    // a road that lies behind the gate, beside the site's own: from the middle of that one, or it would turn back on
+    // itself just outside
+    if let Some(r) = side_way(e, name, g, there, rs, seed) {
+        return Ok(r);
+    }
     let from = gate + Vec2::from(g.out) * 45.0;
     let half = from.distance(to) * 0.75 + 400.0;
     let g0 = EngineGround(e);
@@ -470,7 +525,7 @@ fn gate_road(e: &Engine, name: &str, g: &super::sites::Gate, to: Vec2, there: &[
     // round houses, not over them
     let mid = (from + to) * 0.5;
     for near in agent::plans_where(|_, p| {
-        let of = |b: &super::settlement::Site| (b.obb.c, b.obb.half.length() + 9.0);
+        let of = |b: &super::settlement::Site| (b.obb.c, b.obb.half.length() + 16.0);
         Some(p.buildings.iter().map(of).filter(|(c, r)| c.distance(mid) < half + r && c.distance(from) > *r && c.distance(to) > *r).collect::<Vec<_>>())
     }) {
         field.avoid.extend(near);
@@ -520,6 +575,7 @@ fn gate_road(e: &Engine, name: &str, g: &super::sites::Gate, to: Vec2, there: &[
                 i == 1 || i > last || p.distance(from) > 55.0
             });
             way.insert(0, gate);
+            cut_loops(&mut way);
             stop_at_first(&mut way, there);
             router.build(0, &g.road_class, &way, "exit")
         });
@@ -893,4 +949,22 @@ pub fn tools(place: Vec<Param>) -> Vec<Tool> {
             .returns("{on, rate, wind_from, moving: [{site, id, what, phase, speed_ms, height_m, operator}], waiting}")
             .run(site_traffic::site_traffic),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The way out of an airport's gate went right round and past the gate again, across its own lanes.
+    #[test]
+    fn a_way_from_a_gate_does_not_cross_itself() {
+        let at = |l: &[[f32; 2]]| l.iter().map(|p| Vec2::from(*p)).collect::<Vec<_>>();
+        let mut way = at(&[[0.0, 0.0], [0.0, -45.0], [57.0, -145.0], [149.0, -98.0], [149.0, -52.0], [57.0, -6.0], [-82.0, -6.0], [-128.0, -6.0], [-174.0, -6.0], [-900.0, -60.0]]);
+        cut_loops(&mut way);
+        assert_eq!(way, at(&[[0.0, 0.0], [0.0, -45.0], [-128.0, -6.0], [-174.0, -6.0], [-900.0, -60.0]]));
+        let plain = at(&[[0.0, 0.0], [0.0, -45.0], [80.0, -90.0], [160.0, -90.0], [300.0, 40.0]]);
+        let mut same = plain.clone();
+        cut_loops(&mut same);
+        assert_eq!(same, plain);
+    }
 }

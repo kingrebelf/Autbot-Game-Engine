@@ -1106,16 +1106,19 @@ pub fn upload_pose(e: &mut crate::engine::Engine, id: u32, model: &Model, pose: 
 /// Pose entities that only play a clip, on all the frame's threads, and hand their palettes to the GPU skinner.
 fn pose_plain(e: &mut crate::engine::Engine, list: Vec<(u32, String, Arc<Model>)>) {
     use rayon::prelude::*;
-    let anims = &e.anims;
-    let one = |(id, _, model): &(u32, String, Arc<Model>)| -> Option<(Vec<Trs>, Vec<f32>, Vec<Mat4>)> {
-        let pose = anims.pose(*id, model)?;
+    let (anims, carry) = (&e.anims, &e.carry);
+    let one = |(id, mesh, model): &(u32, String, Arc<Model>)| {
+        let mut pose = anims.pose(*id, model)?;
+        carry.arms(*id, mesh, &mut pose);
         let mut palette = vec![];
         model.palette(&pose, &mut palette);
-        Some((pose, anims.morph(*id, model), palette))
+        let things = carry.places(*id, mesh, &pose);
+        Some((pose, anims.morph(*id, model), palette, things))
     };
     let out: Vec<_> = if list.len() < 8 { list.iter().map(one).collect() } else { crate::engine::frame_pool().install(|| list.par_iter().with_min_len(4).map(one).collect()) };
     for ((id, mesh, model), done) in list.into_iter().zip(out) {
-        let Some((pose, morph, palette)) = done else { continue };
+        let Some((pose, morph, palette, things)) = done else { continue };
+        e.carry.keep(id, &mesh, things);
         let mats = palette.clone();
         e.skin.later(move |s| {
             s.set_palette(id, &mats);
@@ -1140,14 +1143,16 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         e.skin.look(&e.renderer);
     }
     let (inst, wanted) = (&e.anims.inst, &e.anims.wanted);
-    let list: Vec<(u32, String, String, f32, bool, crate::animgraph::Fields, String, bool, Option<crate::charlife::Near>)> = {
+    let list: Vec<(u32, String, String, f32, bool, crate::animgraph::Fields, String, bool, Option<crate::charlife::Near>, (usize, Option<crate::carry::Wanted>))> = {
         use rayon::prelude::*;
         let ctx = e.scripts.ctx.borrow();
         let all: &[crate::scene::Entity] = &ctx.entities;
         let animated = |x: &&crate::scene::Entity| is_model(&x.mesh) && (!x.animation.is_empty() || !x.anim_graph.is_null() || inst.contains_key(&x.id) || wanted.contains(&x.id));
         // (looking through a city takes a millisecond on one core)
-        let found: Vec<&crate::scene::Entity> = if all.len() > 2048 { crate::engine::frame_pool().install(|| all.par_iter().with_min_len(512).filter(animated).collect()) } else { all.iter().filter(animated).collect() };
-        found.into_iter().map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, crate::animgraph::Fields::of(x, inst.get(&x.id)), x.animation_source.clone(), x.foot_ik, crate::charlife::near(e, x))).collect()
+        // (and what they carry is read from their data there)
+        let look = |(at, x)| animated(&x).then(|| (at, x, crate::carry::wanted(x)));
+        let found: Vec<(usize, &crate::scene::Entity, Option<crate::carry::Wanted>)> = if all.len() > 2048 { crate::engine::frame_pool().install(|| all.par_iter().enumerate().with_min_len(512).filter_map(look).collect()) } else { all.iter().enumerate().filter_map(look).collect() };
+        found.into_iter().map(|(at, x, things)| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, crate::animgraph::Fields::of(x, inst.get(&x.id)), x.animation_source.clone(), x.foot_ik, crate::charlife::near(e, x), (at, things))).collect()
     };
     // entities that went away, or changed model, give their vertices back
     let ids: std::collections::HashMap<u32, &str> = list.iter().map(|l| (l.0, l.1.as_str())).collect();
@@ -1181,7 +1186,8 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     // who near the camera lives, and what goes on between them (charlife/)
     crate::charlife::frame(e, list.iter().map(|l| (l.0, l.1.as_str(), l.2.as_str(), &l.8)), dt);
     let mut plain: Vec<(u32, String, Arc<Model>)> = vec![];
-    for (id, mesh, clip, speed, once, fields, source, feet, _) in list {
+    e.carry.begin();
+    for (id, mesh, clip, speed, once, fields, source, feet, _, (at, things)) in list {
         if !e.anims.models.contains_key(&mesh)
             && let Err(err) = crate::agent::check_path(&mesh, None) {
                 e.anims.models.insert(mesh.clone(), Err(err));
@@ -1237,6 +1243,10 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
                 }
             }
         };
+        // what they carry comes out, or goes away (carry/)
+        if (things.is_some() || e.carry.has(id)) && e.carry.meet(id, at, things.unwrap_or_default(), &mesh, &model, dt) && let Some(i) = e.anims.inst.get_mut(&id) {
+            i.rested = false;
+        }
         // 1. the pose: the entity's animation graph (which runs every frame: its states, events and root
         // motion stay exact), or else its plain clip, whose clock advances every frame
         if !crate::animgraph::drive(e, id, &model_key, &model, fields, dt, &mut graphs) {
@@ -1261,6 +1271,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
             continue;
         }
         let Some(mut pose) = e.anims.pose(id, &model) else { continue };
+        e.carry.arms(id, &mesh, &mut pose);
         // 3. post-processing: inverse kinematics (ik.rs) on the decided pose
         let ik_dt = e.anims.inst.get_mut(&id).map(|i| std::mem::take(&mut i.ik_dt)).unwrap_or(dt);
         // the player's own body: leaning, landing, aiming, looking (character/body.rs)
@@ -1273,6 +1284,8 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         crate::interact::pose_post(e, id, &model, &mut pose);
         // 3b. the rag doll (ragdoll.rs): the physics pose wins by weight
         crate::ragdoll::apply_entity(e, id, &model, &mut pose, ik_dt);
+        let things = e.carry.places(id, &mesh, &pose);
+        e.carry.keep(id, &mesh, things);
         // 4. skinning: GPU palette, or CPU fallback
         let morph = e.anims.morph_with(id, &model, &face);
         upload_pose(e, id, &model, &pose, &morph);

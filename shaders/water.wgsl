@@ -105,10 +105,12 @@ fn surf_crest(depth: f32, along: f32) -> f32 {
     return pow(0.5 + 0.5 * cos(6.2831853 * u), 6.0);
 }
 
+// (`cell`: the mesh's spacing here; where it is too coarse for a crest the breakers stay low, or they came out as tents.)
 // How far the surf lifts the water: breakers in the last few metres of depth, then the swash up the beach.
-fn surf_lift(depth: f32, along: f32) -> f32 {
+fn surf_lift(depth: f32, along: f32, cell: f32) -> f32 {
     let w = clamp(G.swell2.y, 0.0, 3.0);
-    let breaker = 0.22 * w * surf_crest(depth, along) * smoothstep(0.15, 0.9, depth) * (1.0 - smoothstep(2.0, 4.0, depth));
+    // (half a metre by an ordinary breeze: lower, a breaker showed the beach no face and lay on the water like paper)
+    let breaker = mix(0.48, 0.18, smoothstep(0.9, 2.2, cell)) * min(w, 1.0 + 0.5 * max(w - 1.0, 0.0)) * surf_crest(depth, along) * smoothstep(0.15, 0.9, depth) * (1.0 - smoothstep(2.0, 4.0, depth));
     let v = fract(G.swell2.x + along + 0.05);
     let sw = smoothstep(0.0, 0.15, v) * (1.0 - smoothstep(0.15, 0.95, v));
     return breaker + 0.30 * w * sw * (1.0 - smoothstep(0.0, 1.0, depth)) * smoothstep(-0.5, -0.05, depth);
@@ -204,7 +206,7 @@ fn water_out(node: Node, vid: u32, w: WBed) -> VOut {
     var lift = 0.0;
     if (dist0 < SWELL_FAR && wl - sea < 0.01) {
         let fade = 1.0 - smoothstep(0.6 * SWELL_FAR, SWELL_FAR, dist0);
-        lift = (swell_at(gp.wp, gp.dir, wl - bed, node.cell * (1.0 + w.k)).x + surf_lift(wl - bed, surf_along(gp.wp))) * fade;
+        lift = (swell_at(gp.wp, gp.dir, wl - bed, node.cell * (1.0 + w.k)).x + surf_lift(wl - bed, surf_along(gp.wp), node.cell * (1.0 + w.k))) * fade;
     }
     let rel = node.center_rel + rot * (gp.off + gp.dir * (wl + lift));
     var o: VOut;
@@ -643,7 +645,10 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let glow = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * 0.12 * night_seen());
     let deep = scatter * (glow + sun * (1.5 * thru * sh) + sky_ambient(vec3f(0.0, 1.0, 0.0)) * sd + sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.8 * mix(0.35, 1.0, sh));
     var col = mix(deep, refl * mix(1.0, lit, smoothstep(30000.0, 300000.0, dist)), fres) + sun * spec;
-    let alpha = clamp(1.0 - exp(-path * mix(mix(mix(0.42, 0.11, i.warm), 0.70, i.tarn), 1.2, silt)), 0.0, 1.0);
+    var alpha = clamp(1.0 - exp(-path * mix(mix(mix(0.42, 0.11, i.warm), 0.70, i.tarn), 1.2, silt)), 0.0, 1.0);
+    // (what shows through is where the straight ray meets the bed, not the bent one: seen low over deeper water that is a
+    // pale bed hundreds of metres further on, which drew a second edge under the horizon. There only the water shows)
+    alpha = max(alpha, smoothstep(0.5, 2.5, i.depth) * (1.0 - smoothstep(0.015, 0.06, cos_i)));
     var a = max(alpha, fres);
     // Shore: a broken line of foam where water meets land, and thin lines of it that small waves
     // carry in over the shallows and leave behind as they run out.
@@ -668,7 +673,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let band = max(crest, trail * 0.75) * brk * smoothstep(-0.4, 0.2, lump);
             // (the lace below is the costly part: between the breakers, out past the waterline, there is no
             // foam for it to break up)
-            if (band > 0.004 || i.depth < 0.22) {
+            if (band > 0.004 || crest * brk > 0.02 || i.depth < 0.30) {
                 let fine = vnoise3(wpos_add(wp, vec3f(t * 0.12, 0.0, t * 0.08)), 3, 1u, 71u).x;
                 // lace: foam is a net of bubbles with holes; along the waterline it comes and goes and
                 // swells and thins with each small wave, with a faint wash of it reaching further out
@@ -678,13 +683,31 @@ fn fs(i: VOut) -> @location(0) vec4f {
                 // (the lip of the water that runs up the sand is white all along it, and behind it lies a net of foam that
                 // thins out: a beach shows that line on the calmest day. Not round a pond, which has no surf)
                 let surf = smoothstep(0.10, 0.35, G.swell2.y) * (1.0 - i.tarn);
-                let lip = (1.0 - smoothstep(0.0, 0.035 + 0.03 * gap, i.depth)) * mix(0.15 + 0.60 * gap, 0.95, surf);
+                let lip = (1.0 - smoothstep(0.0, 0.014 + 0.03 * gap, i.depth)) * mix(0.15 + 0.60 * gap, 0.95, surf);
                 let edge = max(lip * (0.35 + 0.65 * lace), (1.0 - smoothstep(0.0, 0.015 + 0.11 * gap * pulse, i.depth)) * (0.15 + 0.60 * gap) * (0.35 + 0.65 * lace));
                 let net = foam_break((1.0 - smoothstep(0.02, 0.22, i.depth)) * (0.35 + 0.40 * gap), lace, wp, vec3f(t * 0.12, 0.0, t * 0.08), dist);
                 let wash = max((1.0 - smoothstep(0.0, 0.22, i.depth)) * 0.22 * lace * gap, 0.75 * net * surf);
-                let foam = max(max(edge, wash), band * 0.8 * (0.3 + 0.7 * lace)) * still;
+                // (a breaker falls as one white wall and leaves a sheet of foam shorewards, torn into a net as it ages: in
+                // gaps and half clear, the waves that feed the wash were not to be seen)
+                let fall = smoothstep(-0.75, -0.15, lump) * brk;
+                // (its edges are torn: the line it falls along wanders by a metre with the finer noises)
+                let uf = fract(u + 0.045 * fine + 0.07 * (lace - 0.5));
+                let crestf = pow(0.5 + 0.5 * cos(6.2831853 * uf), 10.0);
+                let trailf = (1.0 - smoothstep(0.0, 0.24, uf)) * smoothstep(-0.3, 0.3, lump + 0.25);
+                let white = foam_break(clamp(max(crestf * 1.2, trailf * (0.95 - uf * 3.2)) * fall, 0.0, 1.0), lace, wp, vec3f(t * 0.12, 0.0, t * 0.08), dist);
+                // the front of the wave under its crest, on the side of the shore: a steep wall that mirrors no sky, green
+                // with the light that comes through it, and darkest where it bends up out of the flat
+                let front = smoothstep(0.66, 0.90, uf) * (1.0 - smoothstep(0.985, 1.0, uf)) * fall * still * smoothstep(0.02, 0.2, i.wave.x);
+                col = mix(col, deep * mix(0.50, 1.0, smoothstep(0.80, 0.97, uf)), 0.85 * front);
+                a = max(a, 0.8 * front);
+                // the falling water shades itself: grey along its foot, white on top, dull again where the foam lies thin
+                let foot = smoothstep(0.80, 0.93, uf) * (1.0 - smoothstep(0.965, 1.0, uf)) * white;
+                // (and the water that runs up the sand is full of air: milky, not a clear pool)
+                let milk = surf * 0.30 * (1.0 - smoothstep(0.05, 0.30, i.depth)) * smoothstep(0.0, 0.03, i.depth) * (0.4 + 0.6 * lace);
+                let foam = max(max(max(edge, wash), milk), max(band * 0.8 * (0.3 + 0.7 * lace), white * mix(0.45 + 0.40 * lace, 0.95, crestf * crestf))) * still;
                 if (foam > 0.0) {
-                    let foam_col = 0.80 * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
+                    // (heaped bubbles shade one another: thin foam and the hollows of thick foam are greyer than its crown)
+                    let foam_col = (0.62 + 0.18 * smoothstep(0.2, 0.9, lace) + (0.10 + 0.12 * white) * clamp(fine, -0.9, 0.5)) * (1.0 - 0.50 * foot) * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
                     col = mix(col, foam_col, foam);
                     a = max(a, foam);
                 }

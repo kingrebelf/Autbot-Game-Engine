@@ -234,6 +234,8 @@ pub struct Engine {
     pub anims: crate::anim::Anims,
     /// blinks, looks, breath and speech of people near the camera (charlife/)
     pub charlife: crate::charlife::World,
+    /// umbrellas, bags and phones people have with them (carry/)
+    pub carry: crate::carry::World,
     /// hierarchy, selection, prefabs and hot reload (sceneedit/)
     pub sceneedit: crate::sceneedit::SceneEdit,
     /// BeamNG vehicles: mods, the soft-body simulation, driving (vehicle/world.rs)
@@ -567,6 +569,7 @@ impl Engine {
             cinematic: Default::default(),
             anims: Default::default(),
             charlife: Default::default(),
+            carry: Default::default(),
             sceneedit: Default::default(),
             vehicles: Default::default(),
             character: Default::default(),
@@ -2082,7 +2085,7 @@ impl Engine {
                     let old = Mat4::from_translation((b2r * k.wp + center).as_vec3()) * Mat4::from_mat3((b2r * k.axes).as_mat3()) * k.local;
                     out.movers.extend(crate::movers::Mover::new(mesh, model, old));
                 }
-                out.ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, e.dye(), 0.0], shade: e.shade() } })
+                out.ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, e.dye(), e.foot()], shade: e.shade() } })
             };
             // Waking the other threads takes longer than a few hundred entities do, except when many of them need the
             // ground's height under them (they just streamed in, all together at the end of the list: hence pieces
@@ -2167,7 +2170,7 @@ impl Engine {
                 let (ex, eu, ez) = self.sites[bi].axes_at(wp);
                 let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
-                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, e.dye(), 0.0], shade: e.shade() } });
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, e.dye(), e.foot()], shade: e.shade() } });
             }
         }
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
@@ -2175,6 +2178,7 @@ impl Engine {
             crate::vehicle::editor::lights(self, b2r, center, &mut lights);
             crate::traffic::world::draw_far(self, b2r, center, &mut ents);
             crate::population::figures::draw(self, b2r, center, &mut ents);
+            crate::carry::draw(self, &list, b2r, center, &mut ents);
         }
         self.ents_drawn = ents.len();
         self.perf.cpu("bf ent list", slow.ms());
@@ -5357,8 +5361,12 @@ pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest
     let w = body.rock_at(p0, geo.origin.normalize().as_vec3());
     let here = at(0.0, 0.0);
     // (under rain and plants red stone weathers to buff and grey, as in terrain.wgsl; it keeps its red in the dry)
-    let dry = here.as_ref().map_or(1.0, |c| procgen::smoothstep(0.25, 0.65, c.arid));
-    let red = procgen::smoothstep(-0.30, 0.30, procgen::vnoise3(p0, 1, 12, body.seed ^ 0x55).x) * (0.15 + 0.85 * dry);
+    let mesa = body.mesa_at(p0, geo.origin.normalize().as_vec3());
+    // (a wall's own dry air counts at its foot too: grey blocks lay in the meadow under a red wall they had fallen from)
+    let round = [at(STEP, 0.0), at(-STEP, 0.0), at(0.0, STEP), at(0.0, -STEP)];
+    let arid = round.iter().flatten().fold(here.as_ref().map_or(1.0, |c| c.arid), |m, c| m.max(c.arid));
+    let dry = procgen::smoothstep(0.25, 0.65, arid).max(mesa);
+    let red = procgen::smoothstep(-0.30, 0.30, procgen::vnoise3(p0, 1, 12, body.seed ^ 0x55).x).max(0.6 * mesa) * (0.15 + 0.85 * dry);
     let rk = ROCK_GRANITE * w[0] + ROCK_LIME * w[1] + ROCK_SAND_BUFF.lerp(ROCK_SAND_RED, red) * w[2] + ROCK_BASALT * w[3];
     let lum = rk.dot(Vec3::new(0.3, 0.6, 0.1)).max(0.05);
     let rk = rk.lerp(Vec3::new(1.04, 1.0, 0.93) * lum, 0.45 * w[2] * (1.0 - dry));
@@ -5386,8 +5394,8 @@ pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest
     // (the water in the tile, as high as it comes: no shed leaf lies below it; y 0 marks none)
     let wat = if geo.water.is_finite() { [geo.water as f32, 1.0] } else { [0.0, 0.0] };
     let Some(c) = here else { let t = rk - Vec3::ONE; return [0.0, 0.0, 0.0, wa, t.x, t.y, t.z, wb, snow[0], snow[1], snow[2], snow[3], wat[0], wat[1], 0.0, 0.0] };
-    let ax = at(STEP, 0.0).map_or(c.arid, |b| b.arid);
-    let az = at(0.0, STEP).map_or(c.arid, |b| b.arid);
+    let ax = round[0].as_ref().map_or(c.arid, |b| b.arid);
+    let az = round[2].as_ref().map_or(c.arid, |b| b.arid);
     let k = procgen::smoothstep(0.3, 0.7, c.arid);
     let hue = c.rock_tint.lerp(c.bare / c.bare.max_element().max(0.05) * 1.25, 0.5);
     // (the stone texture is a cool grey: warmed past the plain hue, or it turns mustard)

@@ -124,6 +124,9 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `character_presets` (ruth, marcus, lena... and every slider), `edit_character {id | name, changes}`, `character_profile`;
   `set_player_character {model: "character:<name>"}`; `set_population {mesh: "generated"}` for residents.
   See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md).
+- **Things in hands:** `data: {carry: ["umbrella", "backpack"]}` on a generated person: `umbrella`, `shopping_bag`, `briefcase`,
+  `basket`, `handbag`, `parcel`, `cup`, `phone` (looked at), `call` (at the ear), `shoulder_bag`, `backpack`; `"umbrella#b02020"`
+  sets a colour. The arm holds it whatever clip plays. Residents get theirs by themselves (src/population/things.rs).
 - **Cloth and hair:** clothes and long hair of characters are simulated (XPBD on a coarse proxy, collisions with
   capsules fitted to the skeleton, wind, inertia, teleport resets; offsets added in GPU skinning). Character Studio
   marks skirts, coats, hems and long hair itself; any glTF names its parts in `data.cloth {materials, pin}`.
@@ -350,7 +353,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Builds:** `capture_build {label}` saves views and frame times in `builds/<label>/`; capture the next one with
   `views_from` and run `compare_builds {a, b}` for SSIM, RMSE, heatmaps and slowdowns; `list_builds`.
   See [docs/PLACEMENT.md](docs/PLACEMENT.md) and [docs/BUILDS.md](docs/BUILDS.md).
-- **Realism:** `python3 tools/realism/judge.py shoot <autbot> <folder>` takes 54 fixed views to hold against photographs
+- **Realism:** `python3 tools/realism/judge.py shoot <autbot> <folder>` takes 56 fixed views to hold against photographs
   after a visual change. See [docs/REALISM.md](docs/REALISM.md).
 
 ## Maps and NPCs

@@ -88,6 +88,10 @@ pub struct Site {
     /// Level the ground is cut and filled to under and round the building (None: it stands on the land as it is).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pad: Option<f32>,
+    /// Heights of the land just outside the walls of a block or shop, side by side (0 = the front, as in `turned`), one
+    /// for every few metres: it is only cut where it lies higher than the pad, and else runs on up to the walls.
+    #[serde(default, skip_serializing_if = "crate::architect::brief")]
+    pub land: [Vec<f32>; 4],
     pub door: [f32; 2],
     pub households: u32,
     pub occupants: u32,
@@ -268,6 +272,18 @@ pub fn footprint_ground(g: &dyn Ground, o: &Obb) -> (f32, f32, bool) {
         }
     }
     (lo, hi, wet)
+}
+
+/// Whether the ground falls off steeply somewhere under a lawn that is to lie on it as it is.
+pub(super) fn over_a_cliff(height: impl Fn(Vec2) -> f32, o: &Obb) -> bool {
+    const STEP_M: f32 = 6.0;
+    let n = (o.half * 2.0 / STEP_M).ceil().max(Vec2::ONE);
+    let at = |i: f32, j: f32| height(o.to_world((Vec2::new(i, j) / n * 2.0 - 1.0) * o.half));
+    let steep = |i: f32, j: f32| {
+        let h = at(i, j);
+        i < n.x && (at(i + 1.0, j) - h).abs() > STEP_M || j < n.y && (at(i, j + 1.0) - h).abs() > STEP_M
+    };
+    (0..=n.x as i32).any(|i| (0..=n.y as i32).any(|j| steep(i as f32, j as f32)))
 }
 
 /// How much the ground may vary under a footprint before it is unbuildable.
@@ -553,8 +569,11 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
     let id = gn.plan.roads.iter().map(|r| r.id + 1).max().unwrap_or(0);
     let more = super::ends::link(&gn.plan.roads, &|_| rs, &solid, ground, opt.seed, id);
     gn.plan.roads.extend(more);
-    let was: Vec<_> = gn.plan.roads.iter().map(|r| r.finish).collect();
+    let mut was: Vec<_> = gn.plan.roads.iter().map(|r| r.finish).collect();
     super::ends::close(&mut gn.plan.roads, &[], &solid, ground);
+    let mut roads = gn.plan.roads.iter();
+    was.retain(|_| roads.next().is_some_and(|r| r.points.len() > 1));
+    gn.plan.roads.retain(|r| r.points.len() > 1);
     super::grading::join(&mut gn.plan.roads.iter_mut().collect::<Vec<_>>());
     super::ends::follow_kerb(&mut gn.plan.features, &gn.plan.roads, &was);
     if !discs.is_empty() {
@@ -628,6 +647,7 @@ fn trim_lots(plan: &mut SettlementPlan, g: &dyn Ground) {
 
 /// Builders cut into the bank and fill below it until the floor meets the street: every pad goes to the level
 /// of the street at its door, as far as a cut of 3.4 m and a fill of 2 m allow.
+/// Blocks and shops rise to a street on an embankment on a taller foot, or their ground floor would lie buried behind it.
 pub(super) fn seat(plan: &mut SettlementPlan, g: &dyn Ground) {
     let roads: Vec<(Vec<Vec2>, f32)> = plan.roads.iter().map(|r| (r.xz(), r.width_m * 0.5)).collect();
     for b in plan.buildings.iter_mut().filter(|b| !b.stilts) {
@@ -653,10 +673,14 @@ pub(super) fn seat(plan: &mut SettlementPlan, g: &dyn Ground) {
             }
             None => g.height(d.x, d.y),
         };
-        let pad = want.min(lo + 2.0).max(hi - 3.4);
+        let rise = if super::terraces::dense(b) { 10.0 } else { 2.0 };
+        let pad = want.min(lo + rise).max(hi - 3.4);
         b.pad = Some(r2(pad));
         b.floor_y = r2(pad + 0.3);
         (b.ground_min, b.ground_max) = (r2(lo), r2(hi));
+        if super::terraces::dense(b) {
+            b.land = super::terraces::land_beside(g, &b.obb);
+        }
     }
 }
 
@@ -1298,6 +1322,7 @@ impl Gen<'_> {
             floor_y: r2(floor_y),
             ground_min: r2(lo),
             ground_max: r2(hi),
+            land: Default::default(),
             pad,
             door: [r2(door.x), r2(door.y)],
             households,
@@ -2477,7 +2502,7 @@ impl Gen<'_> {
                 let o = obb_from(p, size, size, ang);
                 if self.free(&o, 3.0, None) {
                     let (lo, hi, wet) = footprint_ground(self.g, &o);
-                    if !wet && hi - lo < size * 0.15 {
+                    if !wet && hi - lo < size * 0.15 && !over_a_cliff(|q| self.g.height(q.x, q.y), &o) {
                         self.plan.features.push(Feature { kind: "cemetery".into(), pos: [p.x, lo, p.y], yaw_deg: deg(ang), size: [size, 0.1, size] });
                         self.plan.fields.push(Field { kind: "cemetery".into(), centre: [r2(p.x), r2(p.y)], size: [r2(size), r2(size)], angle_deg: deg(ang), obb: o });
                         break;

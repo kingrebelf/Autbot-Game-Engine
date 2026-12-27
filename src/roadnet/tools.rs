@@ -139,6 +139,7 @@ pub struct LotDef {
 /// surround) and the rules for its era.
 pub fn from_settlement(plan: &crate::architect::settlement::SettlementPlan, name: &str) -> (Vec<RoadInput>, Vec<LotDef>, Config) {
     let mut roads: Vec<RoadInput> = plan.roads.iter().map(|r| class::from_architect(r, name)).collect();
+    let lines: Vec<(Vec<Vec2>, f32)> = plan.roads.iter().map(|r| (r.points.iter().map(|p| Vec2::new(p[0], p[2])).collect(), r.width_m * 0.5)).collect();
     // streets that stop at the edge of a square (a market place) run on across it: they meet in its middle
     for sq in &plan.squares {
         // (round a green or a square with streets on its sides they go round)
@@ -147,21 +148,24 @@ pub fn from_settlement(plan: &crate::architect::settlement::SettlementPlan, name
         }
         let c = Vec2::from(sq.centre);
         let reach = Vec2::from(sq.size).length() * 0.5 + 15.0;
-        let ends: Vec<(usize, bool)> = roads
+        // (only what stops there in the open: a street that has met another, or turns round, does not cross the square)
+        let open = |k: usize, last: bool, p: Vec2| plan.roads[k].ease()[usize::from(last)] < 0.1 && !lines.iter().enumerate().any(|(j, (l, half))| j != k && plan.roads[j].class != "path" && l.len() > 1 && crate::architect::geom::dist_point_poly(p, l).0 < *half);
+        let ends: Vec<(usize, bool)> = lines
             .iter()
             .enumerate()
-            .flat_map(|(k, r)| {
-                let first = r.points.first().map(|p| Vec2::new(p[0], p[p.len() - 1])).filter(|p| p.distance(c) < reach).map(|_| (k, false));
-                let last = r.points.last().map(|p| Vec2::new(p[0], p[p.len() - 1])).filter(|p| p.distance(c) < reach).map(|_| (k, true));
-                first.into_iter().chain(last)
+            .flat_map(|(k, (l, _))| {
+                let first = l.first().map(|p| (k, false, *p));
+                first.into_iter().chain(l.last().map(|p| (k, true, *p)))
             })
+            .filter(|&(k, last, p)| p.distance(c) < reach && open(k, last, p))
+            .map(|(k, last, _)| (k, last))
             .collect();
         if ends.len() < 2 {
             continue;
         }
         for (k, at_end) in ends {
             let r = &mut roads[k];
-            let y = r.points.first().map(|p| if p.len() >= 3 { p[1] } else { 0.0 }).unwrap_or(0.0);
+            let y = if at_end { r.points.last() } else { r.points.first() }.map_or(0.0, |p| p[1]);
             let cp = vec![c.x, y, c.y];
             if at_end {
                 r.points.push(cp);

@@ -201,13 +201,16 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let b = back.max(0.0);
     // --- over the forehead and up into the temples
     let peak = 0.05 * line[0] * (1.0 - sstep(0.0, 0.16, x));
-    let ragged = 0.012 * (q.x * 17.0 + line[1] * 9.0).sin() + 0.006 * (q.x * 47.0 + line[2] * 20.0).sin();
-    let edge = |x: f32| 0.045 * sstep(0.12, 0.42, x) - 0.62 * sstep(0.47, 0.72, x);
+    // (it wanders by some millimetres, slowly and quickly: one even bow is a wig's)
+    let ragged = 0.022 * (q.x * 9.0 + line[2] * 13.0).sin() + 0.014 * (q.x * 23.0 + line[1] * 9.0).sin() + 0.009 * (q.x * 61.0 + line[2] * 20.0).sin();
+    // (a man's turns a corner at the temple, though a round one; a woman's runs down in one bow)
+    let turn = if back < 0.0 { 0.27 } else { 0.25 + 0.11 * b };
+    let edge = |x: f32| 0.045 * sstep(0.12, 0.42, x) - 0.66 * sstep(turn, 0.79 - 0.04 * b, x);
     let bay = |x: f32| 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x));
     // (as much brow over the eyes as nose below them; the first hairs are thin, so one sees it begin a finger higher.
     // A hairline that goes back started where a young one is)
     let young = 0.04 * (1.0 - b) + 0.07 * sstep(0.0, -0.12, back);
-    let front = 7.87 - young - peak + ragged + 0.05 * line[1] + edge(x);
+    let front = 7.82 + 0.05 * b - young - peak + ragged + 0.05 * line[1] + edge(x);
     // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it. It
     // recedes from the front, and thins out before it goes, over centimetres: a receding hairline is no line. Half of
     // that lies before where it would have ended. The sides stay)
@@ -874,7 +877,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     match style {
         "buzz" => cropped(&h, &mut sink, &mut rng, &d, &ink, 1480),
         "fade" => {
-            cropped(&h, &mut sink, &mut rng, &d, &ink, 1300);
+            cropped(&h, &mut sink, &mut rng, &d, &ink, 1130);
             locks(&h, &mut sink, &mut rng, &d, &ink);
         }
         "afro" if r.hair_style == "fade" => {
@@ -897,7 +900,10 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     }
     // (where the hairline shows, it is fine short hairs with the skin between them)
     if d.n > 0.5 && !matches!(style, "ponytail" | "bun") {
-        wisps(&h, &mut sink, &mut rng, &d, &ink, if h.man { 250.0 } else { 225.0 });
+        wisps(&h, &mut sink, &mut rng, &d, &ink, if h.man { 250.0 } else if matches!(style, "long" | "bob") { 265.0 } else { 225.0 });
+    }
+    if d.n > 0.5 && !hat && matches!(style, "long" | "bob") {
+        loose(&h, &mut sink, &mut Rng::new(r.seed ^ 0x100_5e5), &d, &ink);
     }
     let mut p = sink.p;
     if let Some(rim) = &h.rim {
@@ -1192,7 +1198,7 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32
         let bend = Vec3::new(rng.normal(0.25), rng.normal(0.15), rng.normal(0.25));
         let c = Comb { len: if h.style == "buzz" { 0.002 + 0.0015 * u[0] } else if matches!(h.style, "afro" | "fade") { 0.004 + 0.003 * u[0] } else if drawn { 0.008 + 0.016 * u[0] * u[0] } else { 0.005 + 0.007 * u[0] * u[0] } * h.k, cut: f32::MIN, lift: 0.06 + 0.12 * u[1], high: 0.0012, hold: 0.05, stiff: 0.6, hug: 0.6, curl: 0.0, pitch: 0.05, clump: 0.0 };
         // (a centimetre of hair before a cropped head needs no bend)
-        let line = even(&h.grow(&r, &c, bend), if matches!(h.style, "long" | "bob" | "curly") { 4 } else if drawn { 3 } else { 2 });
+        let line = even(&h.grow(&r, &c, bend), if h.style == "curly" { 4 } else if drawn { 3 } else { 2 });
         let face = line.iter().map(|p| h.out_of(*p).0).collect();
         let w = 0.0065 * h.k * d.wide.sqrt();
         let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w; 3], tile: strands::crop(2 + (u[2] < 0.4) as usize), tag: tag(0.5 + 0.2 * u[1], ink.share(r.q, u[0]), u[2]), occl: [0.8, 0.9], round: 0.1 };
@@ -1210,11 +1216,11 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     // --- how many, how wide, in what layers
     let lay = |n: usize, lo: f32, hi: f32, wide: f32, kind: u8, occl: [f32; 2], roll: f32| Layer { n, lo, hi, wide, kind, occl, roll };
     let layers: Vec<Layer> = match h.style {
-        "long" => vec![lay(170, 0.0, 0.25, 16.0, 0, [0.46, 0.66], 0.08), lay(262, 0.3, 0.75, 12.4, 0, [0.60, 0.88], 0.12), lay(220, 0.75, 1.0, 9.0, 1, [0.68, 0.96], 0.18), lay(85, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.35)],
-        "bob" => vec![lay(190, 0.0, 0.25, 16.0, 0, [0.42, 0.62], 0.08), lay(335, 0.3, 0.75, 12.0, 0, [0.56, 0.87], 0.12), lay(280, 0.75, 1.0, 8.0, 1, [0.66, 0.96], 0.18), lay(90, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.22)],
-        "curly" => vec![lay(172, 0.0, 0.3, 12.6, 3, [0.25, 0.5], 0.4), lay(292, 0.3, 1.0, 10.2, 3, [0.4, 0.95], 0.8), lay(110, 0.8, 1.25, 9.0, 4, [0.6, 1.0], 1.2)],
-        "ponytail" | "bun" => vec![lay(330, 0.0, 0.5, 11.0, 0, [0.6, 0.6], 0.1), lay(330, 0.5, 1.0, 8.0, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
-        "fade" => vec![lay(390, 0.0, 0.5, 8.0, 0, [0.6, 0.8], 0.3), lay(390, 0.5, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
+        "long" => vec![lay(162, 0.0, 0.25, 16.4, 0, [0.46, 0.66], 0.08), lay(214, 0.3, 0.75, 13.6, 0, [0.60, 0.88], 0.12), lay(204, 0.75, 1.0, 9.3, 1, [0.68, 0.96], 0.18), lay(62, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.35)],
+        "bob" => vec![lay(190, 0.0, 0.25, 16.0, 0, [0.42, 0.62], 0.08), lay(335, 0.3, 0.75, 12.0, 0, [0.56, 0.87], 0.12), lay(280, 0.75, 1.0, 8.0, 1, [0.66, 0.96], 0.18), lay(70, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.22)],
+        "curly" => vec![lay(150, 0.0, 0.3, 13.4, 3, [0.25, 0.5], 0.4), lay(250, 0.3, 1.0, 11.0, 3, [0.4, 0.95], 0.8), lay(101, 0.8, 1.25, 9.3, 4, [0.6, 1.0], 1.2)],
+        "ponytail" | "bun" => vec![lay(254, 0.0, 0.5, 11.8, 0, [0.6, 0.6], 0.1), lay(252, 0.5, 1.0, 8.6, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
+        "fade" => vec![lay(348, 0.0, 0.5, 8.0, 0, [0.6, 0.8], 0.3), lay(348, 0.5, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
         _ => vec![lay(316, 0.0, 0.4, 10.7, 0, [0.70, 0.80], 0.2), lay(430, 0.4, 1.0, 9.0, 1, [0.80, 1.0], 0.35), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
     };
     let guides_n = ((if long { 130.0 } else if curly { 190.0 } else { 260.0 }) * d.n.powf(0.6)) as usize;
@@ -1441,6 +1447,53 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         sink.lay(rib, |i, _| (r.refs, r.w, ws[i]));
     }
     sink.both = false;
+}
+
+/// A few strands of long hair that got away: from the hairline at the temples they fall before the rest of it, over the
+/// tail of the brow and the cheek. Without them the hair left the face at one clean edge, like a wig's.
+fn loose(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
+    let m = &h.me;
+    let eyes = h.ward.body.marks.eyes[0];
+    let from = |q: Vec3| {
+        let g = scalp(q, m.back, m.line);
+        if q.x.abs() > 0.43 && q.z > 0.45 && g > 0.25 && g < 0.95 && !m.in_fringe(q) { 1.0 } else { 0.0 }
+    };
+    for r in roots(h.ward, 10, rng, |q| q.y > 7.45, from) {
+        let u: [f32; 5] = std::array::from_fn(|_| rng.f());
+        let s = r.p.x.signum();
+        let len = (0.06 + 0.11 * u[0]) * h.k;
+        // (how far it stands off the face, and which way it blows)
+        let gap = (0.0014 + 0.0022 * u[1]) * h.k;
+        let drift = Vec3::new(s * (0.05 - 0.30 * u[2]), -1.0, -0.05 - 0.25 * u[3]);
+        let mut dir = (r.n * 0.15 + Vec3::new(0.0, -0.45, 0.55)).normalize_or(r.n);
+        let mut p = r.p + r.n * h.above_cap(&r);
+        let mut line = vec![p];
+        for i in 0..(len / DS) as usize {
+            let t = i as f32 * DS / len;
+            // (a slow bend out and in again: hair is never quite straight)
+            let sway = Vec3::X * (s * 0.22 * (t * 5.0 + 6.0 * u[4]).sin());
+            dir = (dir * 0.80 + (drift + sway).normalize_or(Vec3::NEG_Y) * 0.20).normalize_or(dir);
+            let mut x = p + dir * DS;
+            // (beside the eye, not before it)
+            let level = sstep(0.034, 0.018, (x.y - eyes.y).abs() / h.k);
+            x.x += s * ((0.045 * h.k - x.x * s).clamp(0.0, 0.5 * DS)) * level;
+            for _ in 0..2 {
+                if let Some(q) = h.around.at(x) {
+                    if q.d < gap {
+                        x += q.n * (gap - q.d).min(1.2 * DS);
+                    }
+                }
+            }
+            p = h.around.off_ears(x, 0.002);
+            line.push(p);
+        }
+        let line = even(&line, 7);
+        let face: Vec<Vec3> = line.iter().map(|p| h.out_of(*p).0).collect();
+        let ws: Vec<W> = line.iter().map(|p| sink.weights(h.ward, *p, h.out_of(*p).1)).collect();
+        let w = 0.0042 * h.k * d.wide.sqrt();
+        let rib = Ribbon { line, face, lit: vec![], shard: 0.3, wide: [w * 0.6, w, w * 0.5], tile: strands::stray((u[3] * 8.0) as usize), tag: tag(0.5 + 0.2 * (u[1] - 0.5), ink.share(r.q, u[2]), u[4]), occl: [0.85, 1.0], round: 0.2 };
+        sink.lay(&rib, |i, _| (r.refs, r.w, ws[i]));
+    }
 }
 
 fn sink_chin(h: &Head) -> f32 {

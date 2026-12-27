@@ -1752,19 +1752,36 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
     };
     let late: Vec<(String, Vec<Obb>)> = all.iter().filter(|(k, s)| s.plan.facility.is_some() || s.network.is_some() || k.starts_with("freight:")).map(|(k, s)| (k.clone(), strips(s))).collect();
     let bounds = |v: &[Obb]| v.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), o| (a.min(o.c - o.half.length()), b.max(o.c + o.half.length())));
+    // (a site's hotel or office block makes way for a road, its works and terminals do not)
+    let roads: Vec<(Vec2, Vec2, Vec<Obb>)> = late.iter().filter(|(k, v)| !v.is_empty() && all.iter().any(|(n, s)| n == k && s.plan.facility.is_none())).map(|(_, v)| { let (a, b) = bounds(v); (a, b, v.clone()) }).collect();
     let late: Vec<(Vec2, Vec2, Vec<Obb>)> = late.into_iter().filter(|l| !l.1.is_empty()).map(|(_, v)| { let (a, b) = bounds(&v); (a, b, v) }).collect();
     let mut jobs: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut down = 0;
+    for (k, (_, s)) in all.iter_mut().enumerate().filter(|(_, (_, s))| s.plan.facility.is_some()) {
+        let hit = |o: &Obb| roads.iter().any(|(a, b, v)| o.c.cmpgt(*a - 40.0).all() && o.c.cmplt(*b + 40.0).all() && v.iter().any(|q| q.overlaps(o)));
+        let gone: Vec<usize> = s.plan.buildings.iter().filter(|b| matches!(b.label.as_str(), "Hotel" | "Office building") && hit(&b.obb)).map(|b| b.id).collect();
+        if !gone.is_empty() {
+            Arc::make_mut(s).plan.buildings.retain(|b| !gone.contains(&b.id));
+            remove_ids_if(e, &s.entities, |x| x.data.get("site").and_then(|v| v.as_u64()).is_some_and(|id| gone.contains(&(id as usize))));
+            down += gone.len();
+            jobs.entry(k).or_default();
+        }
+    }
     for (k, (name, s)) in all.iter_mut().enumerate().filter(|(_, (n, s))| s.plan.facility.is_none() && s.network.is_none() && !n.starts_with("freight:") && !s.plan.buildings.is_empty()) {
         let hit = |o: &Obb| late.iter().any(|(a, b, v)| o.c.cmpgt(*a - 40.0).all() && o.c.cmplt(*b + 40.0).all() && v.iter().any(|q| q.overlaps(o)));
         let gone: Vec<usize> = s.plan.buildings.iter().filter(|b| hit(&b.obb)).map(|b| b.id).collect();
         // a car park goes whole, with the drive to it
         let ground = |f: &super::settlement::Feature| super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians());
         let lots: Vec<Obb> = s.plan.features.iter().filter(|f| f.kind == "parking").map(ground).filter(|o| hit(o)).collect();
-        if gone.is_empty() && lots.is_empty() {
+        // so does a cemetery at the edge of the town: its lawn lay over the road, or hung down a cliff
+        let graves: Vec<Vec2> = s.plan.fields.iter().filter(|f| f.kind == "cemetery" && (hit(&f.obb) || super::settlement::over_a_cliff(|q| e.ground(q.x, q.y), &f.obb))).map(|f| f.obb.c).collect();
+        if gone.is_empty() && lots.is_empty() && graves.is_empty() {
             continue;
         }
         let st = Arc::make_mut(s);
+        let grave = |at: Vec2| graves.iter().any(|c| c.distance(at) < 2.0);
+        st.plan.fields.retain(|f| !(f.kind == "cemetery" && grave(f.obb.c)));
+        st.plan.features.retain(|f| !(f.kind == "cemetery" && grave(Vec2::new(f.pos[0], f.pos[2]))));
         st.plan.features.retain(|f| !matches!(f.kind.as_str(), "parking" | "drive") || !lots.iter().any(|o| o.overlaps(&ground(f))));
         let mut patches = std::collections::HashSet::new();
         // (what stood against their walls and before their doors goes with them)
@@ -1786,6 +1803,7 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
             match of("site").and_then(|v| v.as_u64()) {
                 Some(id) => gone.contains(&(id as usize)),
                 None if of("kind").is_some_and(|v| v == "yards") => patches.contains(&super::yards::patch_at(at)),
+                None if of("kind").is_some_and(|v| v == "cemetery" || v == "field_boundary") => grave(at),
                 // lamps, trees and benches along what is now a road
                 None if of("road").is_some() || of("feature").is_none() => false,
                 None if of("feature").is_some_and(|v| v == "parking" || v == "drive") => lots.iter().any(|o| o.overlaps(&foot_of(x))),
@@ -1798,32 +1816,12 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
         jobs.entry(k).or_default();
     }
     // ---- kerbs
-    let (mut ways, mut own) = (vec![], vec![]);
-    let (mut plan, mut index) = (vec![], vec![]);
-    for (k, (_, s)) in all.iter().enumerate() {
-        if let Some(n) = s.network.as_ref().filter(|n| n.rail.is_none()) {
-            ways.extend(n.ways.iter().map(|w| w.as_road()));
-        }
-        for (i, r) in s.plan.roads.iter().enumerate().filter(|(_, r)| r.points.len() > 1 && r.class != "path") {
-            own.push(r.clone());
-            plan.push(k);
-            index.push((k, i));
-        }
-    }
-    let n = own.len();
-    // (an end that lies on the other road, but short of its middle, goes on to it)
-    let before: Vec<f32> = own.iter().map(|r: &super::roads::Road| r.length_m).collect();
-    let houses: Vec<super::settlement::Site> = all.iter().flat_map(|(_, s)| s.plan.buildings.iter().cloned()).collect();
-    super::junctions::reach_roads(&mut own, &houses, &EngineGround(e));
-    let solid = super::ends::solids(all.iter().map(|(_, s)| &s.plan));
-    let ended = super::ends::close(&mut own, &ways, &solid, &EngineGround(e));
-    let longer: Vec<bool> = own.iter().zip(before).zip(ended).map(|((r, l), c)| c || r.length_m > l).collect();
-    let mut roads: Vec<&mut super::roads::Road> = own.iter_mut().collect();
-    roads.extend(ways.iter_mut().filter(|r| r.points.len() > 1));
-    plan.resize(roads.len(), usize::MAX);
-    let changed = super::grading::seams(&mut roads, &plan);
-    for i in (0..n).filter(|&i| changed[i] || longer[i]) {
+    let Joined { mut own, ways, plan, index, changed, gone } = join_roads(&all, &EngineGround(e));
+    for i in (0..own.len()).filter(|&i| changed[i]) {
         jobs.entry(index[i].0).or_default().push(i);
+    }
+    for &(k, _) in &gone {
+        jobs.entry(k).or_default();
     }
     // ---- lamps, benches and trees of one plan that stand in the street of another
     let mut lanes = Lanes::default();
@@ -1834,14 +1832,18 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
     for (k, list) in jobs {
         let (name, s) = &mut all[k];
         let st = Arc::make_mut(s);
-        if !list.is_empty() {
-            let again: Vec<usize> = list.iter().map(|&i| index[i].1).collect();
-            let ids: Vec<u64> = again.iter().map(|i| st.plan.roads[*i].id as u64).collect();
-            let mut moved: Vec<(super::roads::Road, super::roads::Road)> = vec![];
+        // (streets that a highway has taken the place of are no longer in the plan)
+        let without: Vec<usize> = gone.iter().filter(|g| g.0 == k).map(|g| g.1).collect();
+        if !list.is_empty() || !without.is_empty() {
+            let mut moved: Vec<(super::roads::Road, super::roads::Road)> = without.iter().rev().map(|&i| (st.plan.roads.remove(i), Default::default())).collect();
+            let place = |i: usize| index[i].1 - without.partition_point(|w| *w < index[i].1);
+            let again: Vec<usize> = list.iter().map(|&i| place(i)).collect();
+            let ids: Vec<u64> = again.iter().map(|i| st.plan.roads[*i].id as u64).chain(moved.iter().map(|m| m.0.id as u64)).collect();
             for i in list {
                 let new = std::mem::take(&mut own[i]);
-                let old = std::mem::replace(&mut st.plan.roads[index[i].1], new.clone());
-                if old.points.len() != new.points.len() || old.points.iter().zip(&new.points).any(|(a, b)| (a[1] - b[1]).abs() > 0.02) {
+                let old = std::mem::replace(&mut st.plan.roads[place(i)], new.clone());
+                let banks = |r: &super::roads::Road| r.structures.iter().filter(|s| s.kind == "bridge").count();
+                if banks(&old) != banks(&new) || old.points.len() != new.points.len() || old.points.iter().zip(&new.points).any(|(a, b)| (a[1] - b[1]).abs() > 0.02) {
                     moved.push((old, new));
                 }
             }
@@ -1864,6 +1866,77 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
     down
 }
 
+/// The roads of finished plans, fitted to each other.
+struct Joined {
+    /// the streets of the plans, and the highways
+    own: Vec<super::roads::Road>,
+    ways: Vec<super::roads::Road>,
+    /// whose each street and way is (`usize::MAX`: a highway's)
+    plan: Vec<usize>,
+    /// plan and number in it of each street
+    index: Vec<(usize, usize)>,
+    /// the streets that are not as they were
+    changed: Vec<bool>,
+    /// plan and number in it of each street that a highway has taken the place of, in order
+    gone: Vec<(usize, usize)>,
+}
+
+fn join_roads(all: &[(String, Arc<Stored>)], ground: &dyn Ground) -> Joined {
+    let (mut ways, mut own) = (vec![], vec![]);
+    let (mut plan, mut index) = (vec![], vec![]);
+    for (k, (_, s)) in all.iter().enumerate() {
+        if let Some(n) = s.network.as_ref().filter(|n| n.rail.is_none()) {
+            ways.extend(n.ways.iter().map(|w| w.as_road()));
+        }
+        for (i, r) in s.plan.roads.iter().enumerate().filter(|(_, r)| r.points.len() > 1 && r.class != "path") {
+            own.push(r.clone());
+            plan.push(k);
+            index.push((k, i));
+        }
+    }
+    ways.retain(|r| r.points.len() > 1);
+    // ---- streets make way for highways that have come since
+    let solid = super::ends::solids(all.iter().map(|(_, s)| &s.plan));
+    let old: Vec<Vec<Vec2>> = own.iter().map(|r: &super::roads::Road| r.xz()).collect();
+    let mut new = super::ends::make_way(&mut own, &ways);
+    super::ends::gather(&mut own, ground).into_iter().zip(&mut new).for_each(|(c, n)| *n |= c);
+    super::ends::untangle(&mut own, &ways, &solid, ground).into_iter().zip(&mut new).for_each(|(c, n)| *n |= c);
+    super::ends::ease_jogs(&mut own, &ways, &solid, ground).into_iter().zip(&mut new).for_each(|(c, n)| *n |= c);
+    // (the kerbs that were open for them are made anew)
+    let ends: Vec<Vec2> = (0..own.len()).filter(|&i| new[i]).flat_map(|i| [old[i][0], old[i][old[i].len() - 1]]).collect();
+    for (i, r) in own.iter_mut().enumerate() {
+        if new[i] || ends.iter().any(|p| old[i].iter().any(|q| q.distance_squared(*p) < 100.0) && geom::dist_point_poly(*p, &old[i]).0 < 1.0) {
+            r.mouths.clear();
+            new[i] = true;
+        }
+    }
+    // (an end that lies on the other road, but short of its middle, goes on to it)
+    let before: Vec<f32> = own.iter().map(|r: &super::roads::Road| r.length_m).collect();
+    let houses: Vec<super::settlement::Site> = all.iter().flat_map(|(_, s)| s.plan.buildings.iter().cloned()).collect();
+    super::junctions::reach_roads(&mut own, &houses, ground);
+    let ended = super::ends::close(&mut own, &ways, &solid, ground);
+    let banks = super::ends::bank_joints(&mut own);
+    let mut changed: Vec<bool> = own.iter().zip(before).zip(ended).zip(banks).zip(new).map(|((((r, l), c), b), n)| c || b || n || r.length_m > l).collect();
+    let gone: Vec<(usize, usize)> = (0..own.len()).filter(|&i| own[i].points.len() < 2).map(|i| index[i]).collect();
+    let stays: Vec<bool> = own.iter().map(|r| r.points.len() > 1).collect();
+    fn sift<T>(v: &mut Vec<T>, stays: &[bool]) {
+        let mut s = stays.iter();
+        v.retain(|_| *s.next().unwrap());
+    }
+    sift(&mut own, &stays);
+    sift(&mut plan, &stays);
+    sift(&mut index, &stays);
+    sift(&mut changed, &stays);
+    let mut roads: Vec<&mut super::roads::Road> = own.iter_mut().chain(&mut ways).collect();
+    plan.resize(roads.len(), usize::MAX);
+    // (footpaths open kerbs too, and are not among these)
+    let paths: Vec<Vec<Vec2>> = all.iter().flat_map(|(_, s)| &s.plan.roads).filter(|r| r.class == "path" && r.points.len() > 1).map(|r| r.xz()).collect();
+    let boxes: Vec<(Vec2, Vec2)> = paths.iter().map(|l| super::junctions::bounds(l)).collect();
+    let by_path = |p: Vec2| paths.iter().zip(&boxes).any(|(l, (lo, hi))| p.cmpgt(*lo - 9.0).all() && p.cmplt(*hi + 9.0).all() && geom::dist_point_poly(p, l).0 < 9.0);
+    changed.iter_mut().zip(super::grading::seams(&mut roads, &plan, by_path)).for_each(|(c, now)| *c |= now);
+    Joined { own, ways, plan, index, changed, gone }
+}
+
 /// The beds of roads that have got another height: the old ones out of the ground, the new ones in.
 fn regrade(e: &mut Engine, st: &mut Stored, moved: Vec<(super::roads::Road, super::roads::Road)>) {
     if moved.is_empty() {
@@ -1879,7 +1952,7 @@ fn regrade(e: &mut Engine, st: &mut Stored, moved: Vec<(super::roads::Road, supe
     st.stamps.retain(|s| !old(s));
     e.stamps.retain(|s| !(old(s) && gone.contains(&key(s))));
     e.compile_stamps();
-    let new: Vec<super::roads::Road> = moved.into_iter().map(|m| m.1).collect();
+    let new: Vec<super::roads::Road> = moved.into_iter().map(|m| m.1).filter(|r| r.points.len() > 1).collect();
     let edits = road_edits(&new, &body_name(e), &EngineGround(e));
     let room = Engine::MAX_TERRAIN_EDITS.saturating_sub(e.stamps.len());
     let edits = &edits[..edits.len().min(room)];
@@ -2042,7 +2115,10 @@ fn relay_highways(e: &mut Engine, nets: &[(String, Value)], gone: &[String], cit
 
 /// What stands or runs where it must not (`clash`) among the plans that `of` picks.
 fn clashes(of: impl Fn(&str) -> bool, built: bool) -> Vec<super::clash::Clash> {
-    let plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
+    clashes_among(&PLANS.lock().unwrap_or_else(|e| e.into_inner()), of, built)
+}
+
+fn clashes_among(plans: &BTreeMap<String, Arc<Stored>>, of: impl Fn(&str) -> bool, built: bool) -> Vec<super::clash::Clash> {
     let mut list: Vec<(&str, SettlementPlan)> = vec![];
     for (k, s) in plans.iter().filter(|(_, s)| !built || !s.entities.is_empty()) {
         match &s.network {
@@ -2086,3 +2162,94 @@ pub fn clear_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     Ok(json!({"name": name, "removed_plans": rec.plans.len(), "removed_entities": n, "removed_clearings": c, "restored_trees": t}))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The land as the roads of finished plans know it.
+    struct AlongRoads(HashMap<(i32, i32), Vec<(Vec2, f32, f32)>>);
+
+    impl AlongRoads {
+        fn cell(p: Vec2) -> (i32, i32) {
+            ((p.x / 32.0).floor() as i32, (p.y / 32.0).floor() as i32)
+        }
+    }
+
+    impl Ground for AlongRoads {
+        fn height(&self, x: f32, z: f32) -> f32 {
+            self.height_water(x, z).0
+        }
+        fn water_level(&self) -> f32 {
+            40.0
+        }
+        fn height_water(&self, x: f32, z: f32) -> (f32, f32) {
+            let p = Vec2::new(x, z);
+            let (i, j) = Self::cell(p);
+            let near = (i - 1..=i + 1).flat_map(|i| (j - 1..=j + 1).map(move |j| (i, j))).filter_map(|c| self.0.get(&c)).flatten();
+            near.min_by(|a, b| a.0.distance_squared(p).total_cmp(&b.0.distance_squared(p))).map_or((50.0, 40.0), |q| (q.1, q.2))
+        }
+    }
+
+    /// The road faults of a world that has been built, and those left once its plans are fitted to each other anew.
+    /// AUTBOT_PLANS: a file with the `plans.plans` of a saved scene.
+    #[test]
+    #[ignore = "needs a saved world"]
+    fn road_faults_of_a_saved_world() {
+        let text = std::fs::read(std::env::var("AUTBOT_PLANS").expect("AUTBOT_PLANS")).unwrap();
+        let mut plans: BTreeMap<String, Arc<Stored>> = serde_json::from_slice(&text).unwrap();
+        let mut ground = AlongRoads(HashMap::new());
+        for r in plans.values().flat_map(|s| &s.plan.roads) {
+            for ((p, h), w) in r.xz().into_iter().zip(&r.ground).zip(&r.water) {
+                ground.0.entry(AlongRoads::cell(p)).or_default().push((p, *h, *w));
+            }
+        }
+        let report = |plans: &BTreeMap<String, Arc<Stored>>| {
+            for c in clashes_among(plans, |_| true, false) {
+                println!("{} {:.0} m at {:?}: {}", c.kind, c.length_m, c.pos.map(|v| v.round()), c.what);
+            }
+            let mut inputs = vec![];
+            let mut cfg = crate::roadnet::tools::config_for_era("modern");
+            for (name, s) in plans {
+                match &s.network {
+                    Some(n) if n.rail.is_some() => {}
+                    Some(n) => inputs.extend(super::super::highways::agent::inputs_of(n, name, "modern", 2020)),
+                    None => {
+                        let (r, _, c) = crate::roadnet::tools::from_settlement(&s.plan, name);
+                        cfg.allow(&c);
+                        inputs.extend(r);
+                    }
+                }
+            }
+            let net = crate::roadnet::RoadNetwork::from_inputs(&inputs, cfg, &|x, z| ground.height(x, z)).0;
+            let c = net.check();
+            println!("lanes {} largest {} errors {} open ends {} width steps {} bad connectors {}", c.lanes, c.largest_component, c.errors.len(), c.open_ends, c.width_steps, c.bad_connectors);
+            c.errors.iter().chain(&c.warnings).for_each(|w| println!("  {w}"));
+            println!("pavements in one piece: {:?}", net.walk_graph().pieces().iter().map(|(n, p)| (*n, p.x as i32, p.z as i32)).collect::<Vec<_>>());
+        };
+        // (AUTBOT_FITTED: write the plans fitted anew to this file, and leave out the report on the old ones)
+        let to = std::env::var("AUTBOT_FITTED").ok();
+        if to.is_none() {
+            println!("---- as built");
+            report(&plans);
+        }
+        let mut all: Vec<(String, Arc<Stored>)> = std::mem::take(&mut plans).into_iter().collect();
+        let j = join_roads(&all, &ground);
+        for ((r, (k, i)), c) in j.own.into_iter().zip(j.index).zip(j.changed) {
+            let old = std::mem::replace(&mut Arc::make_mut(&mut all[k].1).plan.roads[i], r);
+            let new = &all[k].1.plan.roads[i];
+            if c && (old.points.len() != new.points.len() || (old.length_m - new.length_m).abs() > 1.0 || old.mouths.len() != new.mouths.len()) {
+                println!("changed: {} {} of {}: {:.0} m, was {:.0} m; {} kerb openings, was {}", new.label, new.id, all[k].0, new.length_m, old.length_m, new.mouths.len(), old.mouths.len());
+            }
+        }
+        for (k, i) in j.gone.into_iter().rev() {
+            let r = Arc::make_mut(&mut all[k].1).plan.roads.remove(i);
+            println!("gone: {} {} of {}: {:.0} m", r.label, r.id, all[k].0, r.length_m);
+        }
+        println!("---- fitted anew");
+        let plans = all.into_iter().collect();
+        if let Some(to) = to {
+            std::fs::write(to, serde_json::to_vec(&plans).unwrap()).unwrap();
+        }
+        report(&plans);
+    }
+}

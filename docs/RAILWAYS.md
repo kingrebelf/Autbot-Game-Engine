@@ -30,7 +30,7 @@ Before technology 5 there are no railways, and towns of older eras get no statio
 ## What it does
 
 - **Order.** The line calls at the towns in the order that makes it shortest and ends at the first and last.
-- **Stations** lie at the edge of the town, on level ground, away from water and roads: two platforms 140 m long with
+- **Stations** lie at the edge of the town (of a city, as near its highest quarter as its streets allow), on level ground, away from water and roads: two platforms 140 m long with
   ramps, edge lines, lamps, seats, name boards, a roof on iron columns and a shelter; a footbridge; the station building
   with its forecourt; and a road to the town. At both ends of the line are buffers and a crossover.
 - **A town that cannot be reached** is left out and `notes` says why.

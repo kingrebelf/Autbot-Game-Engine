@@ -1511,12 +1511,13 @@ fn view_along_the_avenues_of_a_saved_city() {
         }
     }
     let spaces: Vec<_> = net.spaces_iter().filter(|s| geom::xz(s.pos).distance(mid) < 400.0).map(|s| s.id).collect();
-    let (mut looks, mut empty, mut seen) = (0, 0, 0);
+    let (mut looks, mut empty, mut seen, mut coming) = (0, 0, 0, 0);
     for k in 0..12000 {
         sim.step(&mut net, 0.05);
         if k > 2400 && k % 200 == 0 {
             for (p, d) in &eyes {
                 let n = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).filter_map(|c| c.pos).filter(|q| { let v = *q - *p; (3.0..55.0).contains(&v.dot(*d)) && v.perp_dot(*d).abs() < 9.0 }).count();
+                coming += sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving) && c.heading.dot(*d) < -0.7).filter_map(|c| c.pos).filter(|q| { let v = *q - *p; (3.0..55.0).contains(&v.dot(*d)) && v.perp_dot(*d).abs() < 9.0 }).count();
                 looks += 1;
                 empty += (n == 0) as usize;
                 seen += n;
@@ -1528,5 +1529,65 @@ fn view_along_the_avenues_of_a_saved_city() {
             println!("{} of {} kerb spaces within 400 m taken; {} cars, {} driving, all spaces {}", spaces.iter().filter(|s| net.occupancy.contains_key(s)).count(), spaces.len(), sim.cars.len(), sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).count(), sim.index.spaces.len());
         }
     }
-    println!("{} views of 52 m of avenue: {:.0} % without a car, {:.1} cars in the mean", eyes.len(), 100.0 * empty as f32 / looks as f32, seen as f32 / looks as f32);
+    println!("{} views of 52 m of avenue: {:.0} % without a car, {:.1} cars in the mean, {:.1} of them coming", eyes.len(), 100.0 * empty as f32 / looks as f32, seen as f32 / looks as f32, coming as f32 / looks as f32);
+}
+
+/// Cars side by side at the kerb are never of the same body and colour, and the row is mixed like the traffic is.
+#[test]
+fn parked_neighbours_differ() {
+    let (mut white, mut estates, mut all) = (0, 0, 0);
+    for owner in 0..200 {
+        let row: Vec<_> = (0..40).map(|idx| spawn::looks_of_space(SpaceId { owner, idx, lot: false })).collect();
+        for w in row.windows(2) {
+            assert!(w[0].0 != w[1].0, "two of the same make in a row: {:?}", w[0].0);
+            assert!(w[0].1 != w[1].1 || [w[0].0, w[1].0].contains(&BodyKind::Van), "two of the same colour in a row");
+        }
+        white += row.iter().filter(|c| c.1[0] > 0.6 && c.0 != BodyKind::Van).count();
+        estates += row.iter().filter(|c| c.0 == BodyKind::Estate).count();
+        all += row.iter().filter(|c| c.0 != BodyKind::Van).count();
+    }
+    let (white, estates) = (white as f32 / all as f32, estates as f32 / 8000.0);
+    println!("white {white:.2}, estates {estates:.2}");
+    assert!((white - 0.30).abs() < 0.04 && (estates - 0.11).abs() < 0.03);
+}
+
+/// How far off is the place beside a car in the next lane, against the nearest point of that lane? (worst, share over 0.5 m)
+fn off_beside(net: &RoadNetwork, beside: impl Fn(&Lane, f32, &Lane) -> f32) -> (f32, f32) {
+    let (mut worst, mut far, mut all) = (0.0f32, 0, 0);
+    for a in net.lanes_iter() {
+        for b in [a.left, a.right, a.opposing].into_iter().flatten().filter_map(|b| net.lane(b)) {
+            for k in 1..20 {
+                let s = a.length * k as f32 / 20.0;
+                let (p, _) = geom::at(&a.points, s);
+                let (q, _) = geom::at(&b.points, beside(a, s, b));
+                let off = (geom::xz(p).distance(geom::xz(q)).powi(2) - (a.offset - b.offset).powi(2)).max(0.0).sqrt();
+                worst = worst.max(off);
+                far += (off > 0.5) as usize;
+                all += 1;
+            }
+        }
+    }
+    (worst, far as f32 / all as f32)
+}
+
+/// A car that changes lane on a winding road stays level with where it was.
+#[test]
+fn next_lane_is_level_on_a_winding_road() {
+    let pts: Vec<(f32, f32)> = (0..60).map(|k| k as f32).map(|t| (t * 12.0, (t / 60.0).powi(2) * (t * 0.35).sin() * 60.0)).collect();
+    let net = build(&[road(&pts, "main")]);
+    let share = off_beside(&net, |a, s, b| if a.dir == b.dir { s * b.length / a.length } else { b.length - s * b.length / a.length });
+    let now = off_beside(&net, |a, s, b| a.beside(s, b));
+    println!("by the share of the length {share:?}, now {now:?}");
+    assert!(now.0 < 1.0 && now.0 < share.0);
+}
+
+/// The same in a saved city.
+#[test]
+#[ignore = "a survey: needs AUTBOT_ROADS, the `roads` of a saved city's scene"]
+fn next_lane_is_level_in_a_saved_city() {
+    let v: std::collections::BTreeMap<String, RoadNetwork> = serde_json::from_slice(&std::fs::read(std::env::var("AUTBOT_ROADS").unwrap()).unwrap()).unwrap();
+    let mut net = v.into_values().next().unwrap();
+    net.rebuild_all();
+    let unlike = net.lanes_iter().filter(|a| a.left.and_then(|b| net.lane(b)).is_some_and(|b| b.points.len() != a.points.len())).count();
+    println!("by the share of the length {:?}, now {:?}; {unlike} pairs of lanes with other corners", off_beside(&net, |a, s, b| if a.dir == b.dir { s * b.length / a.length } else { b.length - s * b.length / a.length }), off_beside(&net, |a, s, b| a.beside(s, b)));
 }

@@ -77,6 +77,8 @@ impl<'a> Tiles<'a> {
 pub struct Obstacles {
     /// circles no road runs through (a town, a runway), except within `free` of its own ends
     pub shut: Vec<(Vec2, f32)>,
+    /// grounds that nothing crosses but a road that ends on them (ports, airports, works)
+    pub barred: Vec<(Vec2, f32)>,
     /// roads to stay apart from: line, how far, how strongly
     pub apart: Vec<(Vec<Vec2>, f32, f32)>,
     /// roads to join and share
@@ -193,6 +195,12 @@ impl Pass<'_> {
                     // its own town: only the way straight out
                     let own = ends.iter().any(|e| e.distance(*q) < r * 1.15);
                     m += if own { 3.0 + 14.0 * (1.0 - d / r) } else { 200.0 };
+                }
+            }
+            for (q, r) in &self.ob.barred {
+                let d = p.distance(*q);
+                if d < *r {
+                    m += if ends.iter().any(|e| e.distance(*q) < *r) { 3.0 + 14.0 * (1.0 - d / r) } else { 2000.0 };
                 }
             }
             idx[at] = cells.len() as u32;

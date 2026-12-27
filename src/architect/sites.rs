@@ -552,6 +552,7 @@ impl<'a> Yard<'a> {
             ground_min: r2(g.0),
             ground_max: r2(g.1),
             pad: None,
+            land: Default::default(),
             door: [r2(door.x), r2(door.y)],
             households: 0,
             occupants: if bt.m2_per_occupant > 0.0 { (w * d * floors as f32 / bt.m2_per_occupant) as u32 } else { 0 },

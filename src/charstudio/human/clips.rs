@@ -464,7 +464,7 @@ fn habit(profile: &Value, elder: f32, female: f32, age: f32, u: f32) -> Hold {
     let belt = if !trousers || wears(profile, COATS) || elder > 0.5 || age < 15.0 { [0.0; 2] } else { [0.09 - 0.05 * female, 0.03 * (1.0 - female)] };
     // (who has no pockets does something else with them)
     let free = if pockets[0] > 0.0 { 1.0 } else { 1.5 };
-    let rest = if age < 13.0 { [0.0, 0.08, 0.0, 0.10] } else { [0.03 + 0.05 * female, 0.06 + 0.04 * female + 0.10 * elder, 0.05 * (1.0 - female) + 0.10 * elder, 0.04 + 0.12 * female] }.map(|k| k * free);
+    let rest = if age < 13.0 { [0.0, 0.08, 0.0, 0.10] } else { [0.04 + 0.04 * female, 0.07 + 0.03 * female + 0.10 * elder, 0.05 * (1.0 - female) + 0.10 * elder, 0.05 + 0.11 * female] }.map(|k| k * free);
     let mut u = u;
     for (k, h) in [(pockets[0], Hold::Pocket), (pockets[1], Hold::Pockets), (belt[0], Hold::Belt), (belt[1], Hold::Belts), (rest[0], Hold::Hip), (rest[1], Hold::Clasp), (rest[2], Hold::Back), (rest[3], Hold::Grip)] {
         if u < k {
@@ -966,9 +966,10 @@ impl Hang {
     /// The arm of a person who stands, left (0) or right.
     fn of(st: &Style, side: usize) -> Hang {
         let q = [st.quirk[0], -st.quirk[1]];
-        // (every third keeps one arm half bent, as if something were in that hand a moment ago)
-        let bent = ((st.quirk[0] * 53.0).rem_euclid(1.0) < 0.34).then_some((st.quirk[1] > 0.0) as usize);
-        let elbow = |side: usize| 15.0 + if bent == Some(side) { 17.0 } else { 0.0 } + 9.0 * st.quirk[2 + side] - 3.0 * st.female + 8.0 * st.elder + 3.0 * st.heavy - 3.0 * st.child;
+        // (every other keeps one arm half bent, the hand turned in before the thigh, as if something were in it a moment ago:
+        // from the front an arm that is only a little further ahead looks like its neighbour)
+        let bent = ((st.quirk[0] * 53.0).rem_euclid(1.0) < 0.5).then_some((st.quirk[1] > 0.0) as usize);
+        let elbow = |side: usize| 15.0 + if bent == Some(side) { 21.0 } else { 0.0 } + 9.0 * st.quirk[2 + side] - 3.0 * st.female + 8.0 * st.elder + 3.0 * st.heavy - 3.0 * st.child;
         // (no two arms hang alike: one hand at least some two centimetres ahead of the other, the one over the leg that
         // rests when neither is; a bent elbow brings the hand forward by about half as much as the whole arm would)
         let hand = |side: usize| 6.0 * q[side] + 0.45 * elbow(side);
@@ -979,7 +980,7 @@ impl Hang {
             ahead: (-3.0 + 6.0 * q + if side == 0 { more } else { -more } + 2.5 * st.elder - 2.0 * st.heavy).to_radians(),
             elbow: elbow(side).to_radians(),
             out: (6.0 - 1.5 * st.female + 5.0 * st.heavy + 3.5 * r).to_radians(),
-            turned: (14.0 + 14.0 * q + 9.0 * st.heavy).to_radians(),
+            turned: (14.0 + 14.0 * q + 9.0 * st.heavy + if bent == Some(side) { 22.0 } else { 0.0 }).to_radians(),
             // (from nearly open to loosely closed; everybody half clenched is a row of mittens)
             curl: (1.08 + 0.32 * r + 0.18 * st.elder - 0.1 * st.female).max(0.8),
         }

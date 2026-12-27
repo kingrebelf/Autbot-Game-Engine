@@ -1339,7 +1339,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 // Size: the age of the patch, and within it a few giants and many that lag behind.
                 let ind = rnd(0x56);
                 let size_of = |ind: f32| {
-                    let s = 0.40 + 0.56 * age + (0.16 + 0.18 * age) * (ind - 0.5) + if ind > 0.94 { 0.30 * age } else { 0.0 };
+                    let s = 0.40 + 0.56 * age + (0.20 + 0.34 * age) * (ind - 0.5) + if ind > 0.94 { 0.30 * age } else { 0.0 };
                     (s * (1.0 - 0.55 * krumm)).clamp(0.30, 1.5)
                 };
                 let mut scale = size_of(ind);
@@ -1565,7 +1565,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
 /// Fraction of the ground-cover lattice cells reserved for large props (boulders, deadwood, stumps).
 const BIG_SLICE: f32 = 0.035;
 /// Share of the ground-cover cells under a cliff that hold a fallen block (a block field; forest.rs under_cliff).
-const BLOCK_FIELD: f32 = 0.025;
+const BLOCK_FIELD: f32 = 0.040;
 const OUTCROP_SLICE: f32 = 0.24;
 
 /// Lattices of the streaming layers (must match `Forest::configure`).
@@ -1904,20 +1904,25 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                         c.vary_at(zw.0, &zw.1, crate::biomes::Climate::variant(cp), k).rocks
                     }).unwrap_or(1.0);
                     // (a block field: below a cliff the blocks that fell from it lie scattered over the ground, single
-                    // boulders often bigger than any the weather leaves; a cliff is ground 10 to 16 m higher 18 m off)
+                    // boulders often bigger than any the weather leaves; a cliff is ground 10 to 16 m higher 18 m off. Below a
+                    // high wall, 30 to 45 m higher 50 m off, single blocks have rolled further out)
                     let under_cliff = if rests > 0.0 {
-                        let mut rise = 0.0f32;
-                        for k in 0..4 {
-                            let a = (k as f32 + r3) * std::f32::consts::FRAC_PI_2;
-                            let d = (dir * radius + geo.frame.x_axis * (a.cos() * 18.0) as f64 + geo.frame.z_axis * (a.sin() * 18.0) as f64).normalize();
-                            rise = rise.max(body.height_dir(d, stamps) - h);
-                        }
-                        procgen::smoothstep(10.0, 16.0, rise)
+                        let rise = |r: f32| {
+                            (0..4).fold(0.0f32, |top, k| {
+                                let a = (k as f32 + r3) * std::f32::consts::FRAC_PI_2;
+                                let d = (dir * radius + geo.frame.x_axis * (a.cos() * r) as f64 + geo.frame.z_axis * (a.sin() * r) as f64).normalize();
+                                top.max(body.height_dir(d, stamps) - h)
+                            })
+                        };
+                        let near = procgen::smoothstep(10.0, 16.0, rise(18.0));
+                        let far = if near < 0.4 { 0.4 * procgen::smoothstep(30.0, 45.0, rise(50.0)) } else { 0.0 };
+                        // (they come down in the same gullies again and again: heaps some 20 m wide, with bare ground between)
+                        near.max(far) * (0.25 + 0.75 * procgen::smoothstep(0.38, 0.62, f2(3, 7, 2, 0xb10c)))
                     } else {
                         0.0
                     };
                     let big: [(u32, f32); 5] = [
-                        (ARCH_BOULDER, ((0.002 + 0.03 * talus * (1.0 - procgen::smoothstep(0.6, 0.9, sandy)) + 0.012 * rocky + 0.006 * dry_stones.1 + BLOCK_FIELD * under_cliff) * rests * rocks_k.max(under_cliff) / BIG_SLICE).min(0.6)),
+                        (ARCH_BOULDER, ((0.002 + 0.03 * talus * (1.0 - procgen::smoothstep(0.6, 0.9, sandy)) + 0.012 * rocky + 0.006 * dry_stones.1 + BLOCK_FIELD * under_cliff) * rests * rocks_k.max(under_cliff) / BIG_SLICE).min(0.6 + 0.35 * under_cliff)),
                         (ARCH_LOG, 0.0045 * dead / BIG_SLICE),
                         (ARCH_FALLEN, 0.0030 * dead / BIG_SLICE),
                         (ARCH_WINDTHROW, 0.0022 * dead * (0.4 + conif) / BIG_SLICE),
@@ -1949,7 +1954,7 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                             let at = Vec2::new(here.x, here.z);
                             // (a fallen block is bigger than the weather's boulders, unless a tree stands too close for it:
                             // then it is an ordinary boulder, not none)
-                            let mut scale = Instance::quantize_scale((0.5 + 1.0 * t + 0.6 * under_cliff * r2) * rs);
+                            let mut scale = Instance::quantize_scale((0.5 + 1.0 * t + under_cliff * (0.6 * r2 + 0.9 * r2.powi(6))) * rs);
                             if under_cliff > 0.0 && hits_tree(at, at, 2.3 * scale) {
                                 scale = Instance::quantize_scale((0.5 + 1.0 * t) * rs);
                             }
@@ -1969,12 +1974,12 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                             out.push(Instance::tilted(here - Vec3::Y * sink * scale, stone, rot, scale, tilt_n));
                             keep_clear.push((to_body(here), to_body(here), 2.0 * scale));
                             // (in a block field, smaller blocks lie round it where they broke off on landing)
-                            if under_cliff > 0.5 {
-                                for k in 0..(1 + (r3 * 3.0) as u32) {
+                            if under_cliff > 0.35 {
+                                for k in 0..(5 + (r3 * 12.0) as u32) {
                                     let ang = rnd(0x1b0 + k) * std::f32::consts::TAU;
-                                    let rr = (2.2 + 1.0 * rnd(0x1b8 + k)) * scale + 1.0;
+                                    let rr = (2.2 + 1.0 * rnd(0x1b8 + k)) * scale + 1.0 + 0.45 * k as f32;
                                     let g = ground(ang.cos() * rr, ang.sin() * rr);
-                                    let fs = Instance::quantize_scale(scale * (0.3 + 0.35 * rnd(0x1c0 + k)));
+                                    let fs = Instance::quantize_scale(scale * (0.25 + 0.6 * rnd(0x1c0 + k).powi(2)));
                                     if !hits_tree(Vec2::new(g.x, g.z), Vec2::new(g.x, g.z), 2.3 * fs) {
                                         out.push(Instance::tilted(g - Vec3::Y * 0.15 * fs, stone, rnd(0x1c8 + k), fs, tilt_n));
                                         keep_clear.push((to_body(g), to_body(g), 2.0 * fs));

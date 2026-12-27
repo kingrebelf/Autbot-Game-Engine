@@ -45,7 +45,8 @@ impl Snapshot {
     }
 
     /// The file's text: indented for people while it is small, compact when it lists many entities.
-    pub fn text(self) -> Result<String, String> {
+    pub fn text(mut self) -> Result<String, String> {
+        short(&mut self.doc);
         let pretty = self.entities <= PRETTY_ENTITIES;
         let lines = sorted_lines(&self.live, &self.stored);
         let doc = if pretty { serde_json::to_string_pretty(&self.doc) } else { serde_json::to_string(&self.doc) }.map_err(|e| e.to_string())?;
@@ -81,6 +82,23 @@ impl Snapshot {
         out.push(']');
         out.push_str(&doc[at + mark.len()..]);
         Ok(out)
+    }
+}
+
+/// Write numbers the way they were meant. A single-precision 8.69 becomes 8.6899995803833 on its way into a JSON
+/// value; as 8.69 it reads back as the very same single, and big worlds take half the space on disk.
+pub fn short(v: &mut Value) {
+    match v {
+        Value::Number(n) => {
+            let Some(x) = n.as_f64().filter(|x| n.is_f64() && x.fract() != 0.0) else { return };
+            let s = x as f32;
+            if s as f64 == x && let Some(m) = s.to_string().parse().ok().and_then(serde_json::Number::from_f64) {
+                *n = m;
+            }
+        }
+        Value::Array(l) => l.iter_mut().for_each(short),
+        Value::Object(m) => m.values_mut().for_each(short),
+        _ => {}
     }
 }
 
@@ -125,6 +143,24 @@ struct Id {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn numbers_are_written_short_and_read_back_the_same() {
+        let singles: Vec<f32> = (0..2000).map(|i| (i as f32 * 0.7310521 - 311.0) * 10f32.powi(i % 13 - 6)).collect();
+        let mut v = json!({"a": [8.69f32, 0.62f32, 3], "singles": singles, "double": 0.123456789012345, "id": 7u64});
+        let long = v.to_string().len();
+        short(&mut v);
+        assert_eq!(v["a"].to_string(), "[8.69,0.62,3]");
+        assert_eq!((v["double"].as_f64(), v["id"].as_u64()), (Some(0.123456789012345), Some(7)));
+        let text = v.to_string();
+        assert!(text.len() * 10 < long * 7, "{} of {long} bytes", text.len());
+        let back: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(serde_json::from_value::<Vec<f32>>(back["singles"].clone()).unwrap(), singles);
+        // once short it stays as it is
+        let once = v.clone();
+        short(&mut v);
+        assert_eq!(v, once);
+    }
 
     fn ent(id: u32) -> Entity {
         Entity { id, name: format!("e\"{id}\n"), ..Default::default() }

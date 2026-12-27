@@ -192,6 +192,12 @@ impl Entity {
         [model, num("dirt", 0.0, 1.0), num("shading_strength", 1.0, 4.0), detail]
     }
 
+    /// The ground beside a building (`data.foot`, made by architect::draw `foot_line`; 0: not known). Read by
+    /// entity.wgsl `over_ground`, exact in an f32.
+    pub fn foot(&self) -> f32 {
+        self.data.as_object().and_then(|d| d.get("foot")?.as_u64()).map_or(0.0, |x| x.min((1 << 24) - 1) as f32)
+    }
+
     /// A generated person's own colours of clothes and hair on a body that others wear too (`data.dye`, made by
     /// charstudio::dye; 0: the model's own). Read by entity.wgsl `redye`, exact in an f32.
     pub fn dye(&self) -> f32 {

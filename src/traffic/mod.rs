@@ -693,7 +693,7 @@ impl TrafficSim {
                         let shift = (nl.offset - lane.offset) * if lane.dir == Dir::Forward { 1.0 } else { -1.0 };
                         let lat_n = c.lat - shift;
                         if lat_n.abs() < (nl.width + c.width) * 0.5 - 0.3 {
-                            let s2 = c.s * nl.length / lane.length.max(0.1);
+                            let s2 = lane.beside(c.s, nl);
                             self.occ.entry(Seg::Lane(nb)).or_default().push(Occ { s: s2, idx: i, lat: lat_n, reverse: false });
                         }
                     }
@@ -702,7 +702,7 @@ impl TrafficSim {
                         let shift = (ol.offset - lane.offset) * if lane.dir == Dir::Forward { 1.0 } else { -1.0 };
                         let rel = c.lat - shift;
                         if rel.abs() < (ol.width + c.width) * 0.5 - 0.3 {
-                            let s2 = ol.length - c.s * ol.length / lane.length.max(0.1);
+                            let s2 = lane.beside(c.s, ol);
                             self.occ.entry(Seg::Lane(opp)).or_default().push(Occ { s: s2, idx: i, lat: -rel, reverse: true });
                         }
                     }
@@ -1279,7 +1279,7 @@ impl TrafficSim {
                 let Seg::Lane(l) = c.seg else { return };
                 let (Some(lane), Some(bl)) = (net.lane(l), net.lane(b)) else { return };
                 let shift = (bl.offset - lane.offset) * if lane.dir == Dir::Forward { 1.0 } else { -1.0 };
-                let s2 = c.s * bl.length / lane.length.max(0.1);
+                let s2 = lane.beside(c.s, bl);
                 let c = &mut self.cars[i];
                 c.seg = Seg::Lane(b);
                 c.s = s2;

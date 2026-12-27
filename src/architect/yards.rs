@@ -380,6 +380,24 @@ impl Yards<'_, '_> {
         self.pt.e.ground(p.x, p.y)
     }
 
+    /// How far out from a wall, from `from` to at most `to`, a plot is level enough to pave: `row` gives the two ends of
+    /// a line across it in the frame of the lot.
+    fn level(&self, lot: &Obb, row: impl Fn(f32) -> [Vec2; 2], from: f32, to: f32) -> f32 {
+        const STEP_M: f32 = 1.5;
+        let heights = |t: f32| { let [a, b] = row(t); [0.02, 0.25, 0.5, 0.75, 0.98].map(|f| self.y(lot.to_world(a.lerp(b, f)))) };
+        let mut last = heights(from);
+        let mut t = from;
+        while t + STEP_M < to {
+            let next = heights(t + STEP_M);
+            // (steeper than one in three no car or person stands)
+            if last.iter().zip(&next).any(|(a, b)| (a - b).abs() > STEP_M / 3.0) {
+                return (t - 1.0).max(from);
+            }
+            (t, last) = (t + STEP_M, next);
+        }
+        to
+    }
+
     /// Ground covered from `a` to `b`, `w` wide.
     fn strip(&mut self, surface: &str, a: Vec2, b: Vec2, w: f32, lift: f32) -> Option<Sheet> {
         let l = a.distance(b);
@@ -532,7 +550,7 @@ impl Yards<'_, '_> {
         let mut rows = vec![row(z0 - 0.04, true), row(z0 + 0.05, true)];
         // Down to the ground within `run`, but always over the grass bank, which falls from the slabs to 30 cm under the
         // ground over 2.5 m or less where it is a low one (draw.rs `road_row`).
-        const BANK: f32 = 2.5;
+        const BANK: f32 = LIP_REACH;
         let top = rows[1].clone();
         let reach = (end - 0.05 - z0).min(BANK);
         let steps = (reach / 0.4).ceil() as usize;
@@ -933,6 +951,9 @@ fn home(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, way: Option<&Drive>, lots
     }
 }
 
+/// How far the slope from a pavement down to the paving beside it runs (`Yards::lip`), metres.
+const LIP_REACH: f32 = 2.5;
+
 /// The ground that goes with a tall building or a shop that has no plot of its own: from its walls to the pavements of
 /// the streets along them, and a step round the rest.
 fn forecourt(h: &Habit, b: &Site, plan: &SettlementPlan, roads: &[(Vec<Vec2>, f32)]) -> Option<Obb> {
@@ -976,6 +997,10 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
     let bh = b.obb.half;
     let (front, back) = (bc.y - bh.y, bc.y + bh.y);
     let street = -hz - 0.6;
+    // (a plot at the edge of a cliff is used as far as it is level)
+    let zb = ys.level(&lot, |t| [Vec2::new(-hx, t), Vec2::new(hx, t)], back, hz);
+    let xl = -ys.level(&lot, |t| [Vec2::new(-t, front), Vec2::new(-t, zb)], bh.x - bc.x, hx);
+    let xr = ys.level(&lot, |t| [Vec2::new(t, front), Vec2::new(t, zb)], bc.x + bh.x, hx);
     let shop = b.category == "commercial";
     let w = if shop { bh.x } else { (bh.x * 0.35).clamp(1.2, 3.5) };
     // round the bigger blocks of a city, and shops on a street with pavements, the ground is paved from wall to street
@@ -984,14 +1009,14 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
     let paved = !h.old && (garage || b.floors >= 4 && matches!(b.category.as_str(), "commercial" | "residential") || shop && h.cars && walk);
     if paved {
         let (x0, x1) = (bc.x - bh.x, bc.x + bh.x);
-        for (x, z) in [([-hx, hx], [street, front - 0.05]), ([-hx, hx], [back + 0.05, hz]), ([-hx, x0 - 0.05], [front - 0.05, back + 0.05]), ([x1 + 0.05, hx], [front - 0.05, back + 0.05])] {
+        for (x, z) in [([xl, xr], [street, front - 0.05]), ([xl, xr], [back + 0.05, zb]), ([xl, x0 - 0.05], [front - 0.05, back + 0.05]), ([x1 + 0.05, xr], [front - 0.05, back + 0.05])] {
             ys.area("concrete", &lot, x, z, 0.04);
         }
-        for x in [[-hx, bc.x - w], [bc.x + w, hx]] {
+        for x in [[xl, bc.x - w], [bc.x + w, xr]] {
             ys.lip("concrete", &lot, x, front, 0.04);
         }
         // and up to the pavements of the other streets it stands on
-        for k in 1..4 {
+        for k in (1..4).filter(|_| (xl, xr, zb) == (-hx, hx, hz)) {
             let (side, wall) = (turned(&lot, k), turned(&b.obb, k));
             let end = side.to_local(wall.to_world(Vec2::new(0.0, -wall.half.y))).y;
             ys.lip("concrete", &side, [-side.half.x, side.half.x], end, 0.04);
@@ -1004,8 +1029,14 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
     }
     let way = if h.old { h.path } else { "stone_paving" };
     if front - street > trodden(way) {
-        ys.area(way, &lot, [bc.x - w, bc.x + w], [street, front - 0.05], 0.07);
-        ys.lip(way, &lot, [bc.x - w, bc.x + w], front, 0.07);
+        let x = [bc.x - w, bc.x + w];
+        // (Stone is laid level: the slope up to the pavement is cast, and the stone begins at its foot. Its courses bent
+        // where the slope began, and all their joints ran in waves.)
+        let from = if !h.old && walk { (LIP_REACH - hz - PLOT_GAP - 0.03).min(front - 0.05) } else { street };
+        if front - from > 0.5 {
+            ys.area(way, &lot, x, [from, front - 0.05], 0.07);
+        }
+        ys.lip(if h.old { way } else { "concrete" }, &lot, x, front, 0.07);
     }
     // cars drive in over the pavement
     if let Some(d) = drive {
@@ -1023,8 +1054,8 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
         }
     }
     if !h.cars {
-        if h.old && hz - back > 3.0 {
-            ys.area("dirt", &lot, [-hx + 0.3, hx - 0.3], [back + 0.1, hz - 0.3], 0.04);
+        if h.old && zb - back > 3.0 {
+            ys.area("dirt", &lot, [xl + 0.3, xr - 0.3], [back + 0.1, zb - 0.3], 0.04);
         }
         return;
     }
@@ -1032,12 +1063,12 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
         return;
     }
     // the biggest piece of plot left over holds the car park
-    let (left, right, rear) = (bc.x - bh.x + hx, hx - bc.x - bh.x, hz - back);
+    let (left, right, rear) = (bc.x - bh.x - xl, xr - bc.x - bh.x, zb - back);
     if rear >= 11.0 {
-        parking(ys, &lot, [-hx + 0.6, hx - 0.6], [back + 1.2, hz - 0.6]);
+        parking(ys, &lot, [xl + 0.6, xr - 0.6], [back + 1.2, zb - 0.6]);
     } else if left.max(right) >= 11.0 {
-        let x = if left > right { [-hx + 0.6, bc.x - bh.x - 1.2] } else { [bc.x + bh.x + 1.2, hx - 0.6] };
-        parking(ys, &lot, x, [street, hz - 0.6]);
+        let x = if left > right { [xl + 0.6, bc.x - bh.x - 1.2] } else { [bc.x + bh.x + 1.2, xr - 0.6] };
+        parking(ys, &lot, x, [street, zb - 0.6]);
     }
 }
 

@@ -461,7 +461,7 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     let bseed = h0 + blade * 7919u;
     if (rand_u(bseed + 20u) < bunch * smoothstep(0.35, 0.9, cb.d)) { return o; }
     // a plant's flowering stems stand over its leaves from early summer until winter breaks them
-    var culm = !cb.mown && blade == 0u && rand_u(bseed + 14u) < (0.16 + 0.75 * cb.hue * cb.tall) * smoothstep(0.6, 1.1, sea.x) * (1.0 - smoothstep(2.9, 3.6, sea.x)) * smoothstep(0.35, 0.8, amount);
+    var culm = !cb.mown && blade == 0u && rand_u(bseed + 14u) < (0.16 + 0.75 * cb.hue * cb.tall + 0.30 * smoothstep(0.35, 0.95, amount) * (1.0 - bunch) * select(1.0, 0.0, cb.wood)) * smoothstep(0.6, 1.1, sea.x) * (1.0 - smoothstep(2.9, 3.6, sea.x)) * smoothstep(0.35, 0.8, amount);
     if (crop >= 0) { culm = crop == 0; }
     // blades of one tuft share a root and splay outwards, and lean with their clump
     // (the leaves of a planted row's plants stand round in a ring)
@@ -486,7 +486,13 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     var width = (0.0045 + 0.0060 * rand_u(bseed + 4u)) * (0.75 + 0.5 * cb.hue) * (1.0 + (1.0 - keep) * 2.5);
     // (a real blade is four to eight millimetres wide; further off fewer and wider ones stand for many)
     width *= mix(0.48, 1.0, smoothstep(2.0, 13.0, length(vec3f(p.x, h, p.y) - G.cam_pos.xyz)));
+    // A meadow in good heart closes over its soil: no short blades among the long ones.
+    let lush = select(smoothstep(0.35, 0.95, amount) * (1.0 - bunch), 0.0, cb.wood || cb.mown || crop >= 0);
+    height *= 1.0 + lush * (1.05 - 0.60 * r2);
     if (culm) { height = height * 1.25 + 0.16 * tb.tall * sea.w; lean *= 0.35; width *= 0.42; }
+    // (however rich the meadow, its grasses flower at about a man's hip, not over his head)
+    let most = 0.95 * tb.tall * PL.bodies[0u].tint_a.w * sea.w;
+    if (crop < 0 && !cb.mown && bunch < 0.5 && height > 0.6 * most) { height = most * (0.6 + 0.4 * (1.0 - exp(-(height / most - 0.6) * 2.5))); }
     let wood = cb.wood && !cb.mown && crop < 0;
     if (wood && !culm) {
         // under trees grass is soft and thin and hangs over: it reaches for light, not for height
@@ -497,8 +503,10 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     if (under) {
         root = p + (vec2f(rand_u(bseed + 1u), rand_u(bseed + 5u)) - 0.5) * SPACING * 1.15;
         height = (0.07 + 0.17 * r2 * r2 + 0.06 * r3) * (0.55 + 0.6 * amount) * (0.7 + 0.6 * patch_n) * mix(1.0, tb.tall, 0.6) * mix(1.0, sea.w, 0.6) * (1.0 - smoothstep(UNDER_FROM, UNDER_TO, away));
+        height *= 1.0 + 0.85 * lush;
         lean = 0.35 + 0.95 * r3;
-        width = 0.0010 + 0.0013 * rand_u(bseed + 4u);
+        width = (0.0010 + 0.0013 * rand_u(bseed + 4u)) * (1.0 + 0.55 * lush);
+        width = max(width, away * 0.00050 * lush);
     }
     if (cb.mown) {
         // all cut to one height, evenly spread, sinking into the turf where the blades end
@@ -692,6 +700,8 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     let d = (vec2f(rand_u(cseed + 1u), rand_u(cseed + 2u)) - 0.5) * (SPACING * 1.15);
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
     var ch = (0.05 + 0.12 * rand_u(cseed + 3u) * rand_u(cseed + 6u)) * (0.55 + 0.6 * amount) * (0.7 + 0.6 * patch_n) * mix(0.35, 1.0, fade) * mix(1.0, tb.tall, 0.6) * mix(1.0, sea.w, 0.6);
+    let lush = select(smoothstep(0.35, 0.95, amount) * (1.0 - smoothstep(1.0, 1.3, tb.tint.r / max(tb.tint.g, 0.01))), 0.0, cb.wood || cb.mown || crop >= 0);
+    ch = mix(ch, ch * 1.25 + 0.075 * tb.tall * sea.w * (0.7 + 0.6 * patch_n) * mix(0.35, 1.0, fade), lush);
     let time = G.cam_pos.w;
     var wind = (sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.3 + 0.1 + 1.0 * wind_gust(p, time)) * G.fog.w;
     if (cb.mown) {
@@ -707,7 +717,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
     // Where grass is thin (under trees, on stony ground) nothing hides a card's row of blades: it reads as a comb.
     // There a card is a small tuft of a few blades that open out from one foot.
-    let sward = select(smoothstep(0.30, 0.75, amount) * select(1.0, 0.35, cb.wood) * step(rand_u(cseed + 8u), smoothstep(UNDER_FROM, UNDER_TO, length(relc)) + select(0.0, 1.0, crop >= 0)), 1.0, cb.mown);
+    let sward = select(smoothstep(0.30, 0.75, amount) * select(1.0, 0.35, cb.wood) * step(rand_u(cseed + 8u), 0.40 * lush + smoothstep(UNDER_FROM, UNDER_TO, length(relc)) + select(0.0, 1.0, crop >= 0)), 1.0, cb.mown);
     let teeth = select(floor(mix(4.0, CARD_TEETH, sward) + 0.5), MOWN_TEETH, cb.mown);
     let half_w = select(0.085 * teeth / CARD_TEETH * mix(mix(0.55, 1.5, t), 1.0, sward), 0.055, cb.mown);
     let q = d + perp * s * half_w + top * t;
