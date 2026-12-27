@@ -233,6 +233,11 @@ pub struct Stats {
     pub stages: Vec<(&'static str, f32)>,
 }
 
+/// Where the skin of the head (neutral head) is divided once more on bodies that are seen up close.
+pub(crate) fn fine_face(q: Vec3) -> bool {
+    q.y > 6.15 && q.y < 7.75 && q.z > 0.3
+}
+
 /// Bumped whenever the output for a given profile changes (cache keys include it).
 pub const GENERATOR_VERSION: &str = "charstudio-87";
 
@@ -404,7 +409,7 @@ fn generate_here(r: &profile::Resolved) -> Character {
                 .map(|(i, &v)| {
                     let (q, uv) = (p.base[v as usize], skin.uv[i]);
                     // (not the inside of the mouth and the sockets: islands of their own in the picture)
-                    q.y > 6.15 && q.y < 7.75 && q.z > 0.3 && uv[0] > 0.6 && uv[1] < 0.86
+                    fine_face(q) && uv[0] > 0.6 && uv[1] < 0.86
                 })
                 .collect();
             skin.refine(|t| t.iter().all(|&i| face[i as usize]));

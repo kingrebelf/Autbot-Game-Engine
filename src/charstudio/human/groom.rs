@@ -1140,7 +1140,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         let lies = Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.18, high: c.high * 0.6, ..c };
         let tip = h.grow(r, &lies, bend * 0.6).last().and_then(|p| h.around.at(*p)).map_or(r.grow, |x| scalp(x.q, h.me.back, h.me.line));
         // (none that reaches past the even shade: it lay on the forehead by itself)
-        if !fade && r.grow.min(tip) < 0.10 + 0.14 * u2 {
+        if !fade && r.grow.min(tip) < 0.05 + 0.12 * u2 {
             continue;
         }
         let dense = sstep(begin - 0.06, begin + 0.56, r.grow.min(tip) + 0.22 * (u2 - 0.5)) * thin * thin;
