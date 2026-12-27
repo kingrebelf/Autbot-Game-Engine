@@ -1347,7 +1347,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
             if (coat > 0.0) {
                 // (the varnish over the flakes is a mirror: it shows houses, lamps and clouds with their edges, and with the
                 // flakes' blur alone a car had no shine but the sun's)
-                let sharp = street_mirror(rel, w, r.y, clamp(s.coat.y, 0.03, 0.5), ground_irr, dot(L, w));
+                // (rain on the varnish breaks the picture up: no hard outline of a house between the drops)
+                let sharp = street_mirror(rel, w, r.y, clamp(s.coat.y + 0.17 * G.wet.x, 0.03, 0.5), ground_irr, dot(L, w));
                 let over = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), s.coat.y) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
                 env_sky = mix(over, sharp.rgb, sharp.a);
             }
@@ -1586,7 +1587,7 @@ fn street_mirror(rel: vec3f, d: vec3f, y: f32, rough: f32, irr: vec3f, to_sun: f
     let top = mix(4.6 + lot * 2.0 + tall * (8.0 + 42.0 * storeys * storeys), 7.5 + lot * 5.0 + crown * 3.0 + leaf * 0.9, tree) * there;
     // (a crown thins out towards its top and lets the sky through between its twigs: cut off like a roof, the line of
     // the trees ran over a dark car as if half of it were painted grey)
-    let thin = tree * (1.0 - min(tall, 1.0) * 0.5);
+    let thin = tree * (1.0 - min(tall, 1.0) * 0.2);
     var hides = 1.0 - smoothstep(top - blur - 3.4 * thin, top + blur + 0.9 * thin, high + leaf * 1.5 * thin);
     // (seen towards the sun they turn their shade to the mirror)
     let lit_side = mix(0.85, 0.30, smoothstep(-0.6, 0.6, to_sun));
