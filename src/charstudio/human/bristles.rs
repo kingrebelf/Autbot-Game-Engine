@@ -79,6 +79,9 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     let whole = !stubble && count > 0.5;
     if whole {
         shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| grow(q).0);
+    } else if stubble && count > 0.5 {
+        // (what one sees of stubble from a step away is an even shadow, with hairs in it: hairs alone were blots of dots on bare skin)
+        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| 0.46 * grow(q).0);
     }
     let mut all = roots(ward, (n as f32 * count) as usize, &mut g, reach, |q| grow(q).0 * if stubble || q.z < 1.0 { 1.0 } else { 1.0 - grow(q).1 });
     if !stubble {
