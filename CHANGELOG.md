@@ -67,6 +67,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### Cars stand on the wet road
+- Without ray tracing the road under a car mirrored the open sky in the rain, so cars seemed to float. It is dark there
+  again, and the car stands on its head in the wet road before it.
+- A wet road mirrors trees and house fronts lower down, so it is darker than the sky. Rain fills the grain of asphalt, and
+  headlamps are a warmer white.
+
 ### Puddles that stay where they are
 - Puddles, stains, moss and the wear of roads now belong to their place on the planet. Before, all of them jumped to other
   places every 1.6 km or so that you travelled.
@@ -3040,6 +3046,20 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   rolls of different age, patches and dried puddles from the air, and modern ones carry ducts, rooflights and a walkway.
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
+
+### Bakeries, and names beside a canopy
+- Bakeries are small shops with trays of round loaves, rolls, tin loaves and sticks, some half sold, price cards, a
+  counter and menu boards, no longer halls with walls of equal loaves.
+- The canopy over the door of an office house is narrower, and the shop names beside it stay as far from it as it stands
+  out from the wall, so they can be read from the side.
+
+### Panels, blinds and mirrored houses
+- The closed panels between the windows of towers are ribbed sheet on some houses and flat sheets with joints on others,
+  with dust washed down them, no longer blank fields.
+- Office blinds hang at different heights, each of its own tone, with waves, shade under the head and a hem.
+- The houses that office glass mirrors differ from their neighbours in colour and width, so a row of windows no longer
+  shows one red house after another.
+- Rain streaks on concrete are stronger.
 
 ### Houses on sloping streets
 - The base wall of a building reaches the ground all round it. Where a pavement falls away beside a house one no longer

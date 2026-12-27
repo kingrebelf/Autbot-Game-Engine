@@ -401,7 +401,8 @@ fn default_colour(f: u32) -> [f32; 3] {
         F_BRAKE | F_TAIL => [1.0, 0.05, 0.03],
         F_SIGNAL_L | F_SIGNAL_R => [1.0, 0.55, 0.05],
         F_REVERSE => [1.0, 1.0, 1.0],
-        _ => [0.92, 0.94, 1.0],
+        // (a camera set for a street at night sees them white, a little warm; bluish they dyed the whole wet road)
+        _ => [1.0, 0.97, 0.92],
     }
 }
 
