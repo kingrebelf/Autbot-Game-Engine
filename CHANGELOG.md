@@ -163,6 +163,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### No glitter on wet roads at night
+- Patches of single bright dots on dark wet asphalt are gone: one look in three that met a far lamp counted in full.
+- Wet kerbs keep a smooth edge under a street lamp from a few metres on.
+
 ### Rear lamps and kerbs in the rain at night
 - Brake and tail lamps draw a streak on a wet road from behind the car towards the eye, one under each lamp. Their light
   ended 4 to 7 m behind the car, which left round red blots.
@@ -3522,6 +3526,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   anew, the first people on the pavement were dolls of a few boxes. The first dozen bodies are now made while the world
   loads.
 - Eyes have an iris from the first moment, also while their picture still loads.
+
+### Hairlines, moist skin and pockets (people version 92)
+- Long hair and bobs start with single strands and fine short hairs that skin shows between, and end unevenly instead of at one cut.
+- Lips, the edges of the lids and the nose have a moist shine.
+- Checks and stripes of a shirt go on across its button strip and chest pocket, and the strip reaches the neckline.
+- Jackets and coats fall in long folds. Jackets have slanted pockets with a raised edge, and the pouch of a hoodie has raised sides.
 
 ## 0.1.0
 
