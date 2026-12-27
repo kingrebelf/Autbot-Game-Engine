@@ -50,6 +50,8 @@ pub struct Pattern {
     pub full: f32,
     /// where a belt draws it in (base height; 0: nowhere)
     pub cinch: f32,
+    /// how much lower its upper edge is over the hips
+    pub dip: f32,
 }
 
 impl Default for Pattern {
@@ -75,15 +77,16 @@ impl Default for Pattern {
             band: [0.0; 2],
             full: 0.9,
             cinch: 0.0,
+            dip: 0.0,
         }
     }
 }
 
 
-/// The upper edge of what hangs from the waist: with legs, a little lower over the hips, where the body lifts it.
+/// The upper edge of what hangs from the waist: a waistband is a little lower over the hips, where the body lifts it.
 fn waist_at(pat: &Pattern, b: Vec3) -> f32 {
     let side = b.x.abs() / (b.x * b.x + b.z * b.z).sqrt().max(1e-3);
-    pat.waist - if pat.leg.is_some() && pat.waist < 6.0 { 0.10 * sstep(0.55, 0.95, side) } else { 0.0 }
+    pat.waist - pat.dip * sstep(0.55, 0.95, side)
 }
 
 /// How far a place lies outside the neck opening.

@@ -273,6 +273,8 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
     if pat.leg.is_some() && pat.waist < 6.0 && pat.cinch == 0.0 {
         // (a waistband is as wide as the waist, whatever the legs are cut to)
         pat.cinch = pat.waist;
+        // (a bib goes on straight from the edge)
+        pat.dip = if k == "overalls" { 0.0 } else { 0.10 };
         if alone {
             // (its edge lies under the shirt that hangs over it)
             pat.waist -= 0.05;
