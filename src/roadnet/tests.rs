@@ -927,6 +927,7 @@ fn lanes_keep_to_turning_places_and_tapers() {
     (street.lanes, street.width, street.sidewalk_m, street.ease) = (Some(2), Some(10.0), Some(1.5), [0.0, 21.7]);
     let n = build(&[wide, street]);
     let joint = n.junctions_iter().find(|j| j.kind == Some(JunctionKind::Continuation)).unwrap();
+    assert!((joint.pos.x - 200.0).abs() < 0.1 && n.roads_iter().count() == 2, "they meet where they end: {}", joint.pos);
     for c in joint.connectors.iter().filter(|c| c.from.road != c.to.road) {
         assert!((c.points[0].x - c.points.last().unwrap().x).abs() > 39.0, "{:?}", c.points);
     }
@@ -936,6 +937,13 @@ fn lanes_keep_to_turning_places_and_tapers() {
     let far = turn.points.iter().map(|p| xz(*p)).filter(|p| p.x > 385.0).map(|p| p.distance(middle)).fold(0.0, f32::max);
     assert!(far > 5.5 && far < 7.9, "{far} m from the middle of the turning place");
     assert!(geom::max_kink(&turn.points) < 0.8, "{}", geom::max_kink(&turn.points));
+    // both lanes of the wide road go round its other end, side by side
+    let mut four = road(&[(0.0, 0.0), (200.0, 0.0)], "main");
+    (four.lanes, four.width, four.sidewalk_m, four.ease) = (Some(4), Some(18.0), Some(2.0), [0.0, 17.1]);
+    let round = build(&[four]);
+    let round = round.junctions_iter().find(|j| j.pos.x > 100.0).unwrap();
+    assert_eq!(round.connectors.len(), 2);
+    assert!(round.connectors.iter().all(|c| c.conflicts.iter().all(|x| x.kind != ConflictKind::Cross)));
     // people walk round it, not across
     assert!(end.corners.len() > 6 && end.corners.iter().flatten().filter(|p| p.x > 385.0).all(|p| xz(*p).distance(middle) > 9.0));
 }
