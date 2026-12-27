@@ -5954,6 +5954,10 @@ fn shade(i: VOut) -> vec4f {
         // (the uv of a car's sides holds the height over the road)
         if (mid == M_CAR && uv.y > 0.0 && uv.y < 1.3) { g_high = uv.y; }
     }
+    // (bags: what they are made of stands in shade.w, below 0; their uv are metres. src/carry/mod.rs `stuff`)
+    if (mid == 59u && e.shade.w < 0.0) {
+        cloth_close(&s, uv, dux, duy, dpx, dpy, vec4f(-e.shade.w, 1.0, 1.0, 0.0), i.color);
+    }
     if (plain || mid == 59u || mid == M_CAR) {
         s.shade = shade;
         s.sss = sh_ext;
