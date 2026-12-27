@@ -247,6 +247,34 @@ impl Canvas {
             }
         }
     }
+    /// The picture of a top ends at the middle of the back, where its two edges meet: broad folds and shades die away
+    /// towards it, or each half of the back is lit as if it were another cloth. What is finer than a finger stays.
+    fn meet(&mut self) {
+        const REACH: f32 = 1.1;
+        let per = self.per();
+        let wide = ((5.2 * 2.0 * per) as usize).min(self.w) - 1;
+        let reach = (REACH * per) as usize;
+        for tone in [false, true] {
+            if tone {
+                std::mem::swap(&mut self.grey, &mut self.high);
+            }
+            let broad = self.blurred((0.12 * per) as usize);
+            for y in 0..self.h {
+                let row = y * self.w;
+                let edge = (0.3 * per) as usize;
+                let both = (broad[row + edge] + broad[row + wide - edge]) * 0.5;
+                for d in 0..reach {
+                    let k = 1.0 - sm(0.0, 1.0, (d as f32 / reach as f32 - 0.15) / 0.85);
+                    for i in [row + d, row + wide - d] {
+                        self.high[i] += (both - broad[i]) * k;
+                    }
+                }
+            }
+            if tone {
+                std::mem::swap(&mut self.grey, &mut self.high);
+            }
+        }
+    }
     /// Denim loses its blue where it is rubbed: on what stands up, thread by thread, most of all where the wearer sits,
     /// kneels and reaches (`places`: middle, reach, how much), and along the `seams`, whose thread has shrunk and draws
     /// them into a rope of pale humps and dark hollows.
@@ -558,5 +586,27 @@ fn paint(kind: &str) -> Canvas {
         c.folds(a(0.9, 0.9), 3, 0.52, 2.2, 0.55, k * 2.0, 1.8, 73);
     }
     c.finish(if knit { 0.03 } else { 0.035 }, match kind { "suit" | "coat" => 0.5, "knitwear" => 0.3, "hoodie" => 0.8, "tee" => 0.8, _ => 1.0 });
+    c.meet();
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The two edges of a top's picture meet at the middle of the back: no change of shade there.
+    #[test]
+    fn the_back_is_one_cloth() {
+        for kind in ["jacket", "coat", "shirt", "knitwear"] {
+            let c = paint(kind);
+            let wide = (10.4 * c.per()) as usize - 1;
+            let broad = c.blurred((0.12 * c.per()) as usize);
+            let at = |x: usize, y: usize| broad[y * c.w + x];
+            let far = (0.35 * c.per()) as usize;
+            for y in (c.h / 5..c.h * 3 / 4).step_by(7) {
+                let (l, r) = (at(far, y), at(wide - far, y));
+                assert!((l - r).abs() < 0.12, "{kind}: {l} and {r} mm on the two sides of the back seam, row {y}");
+            }
+        }
+    }
 }
