@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Waiting at the lights
+- People at red lights stand in a loose row along the kerb, with a second row behind it when that is full, and look across the road.
+  They used to stop one behind the other in a knot, a metre short of the kerb.
+
 ### Friends and suits
 - People who walk together go two by two with elbow room between them, and one behind the other where the pavement is narrow. Two of a
   group of three could be given the same place, and near a kerb friends walked into each other.
