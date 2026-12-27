@@ -367,8 +367,9 @@ impl Rig {
         Vec3::new(sg * 0.055 * self.k, self.top + 0.25 * self.k, 0.115 * self.k)
     }
 
-    /// Where `t` is held, on the body at rest. `swing`: how far the clip has the hand before the shoulder.
-    fn goal(&self, t: Thing, arm: &Arm, swing: f32) -> Option<Goal> {
+    /// Where `t` is held, on the body at rest. `swing`: how far the clip has the hand before the shoulder. `strap`: of those who
+    /// hold on to the strap of their bag.
+    fn goal(&self, t: Thing, arm: &Arm, swing: f32, strap: bool) -> Option<Goal> {
         let (k, sg, s) = (self.k, arm.sg, arm.shoulder);
         let v = |x: f32, y: f32, z: f32| Vec3::new(sg * x, y, z);
         let reach = arm.long[0] + arm.long[1];
@@ -398,7 +399,13 @@ impl Rig {
             }
             // (its own way: it goes with the head)
             Thing::Call => return None,
-            // the hand on the strap
+            // the hand on the strap, or the arm hangs over the bag
+            Thing::ShoulderBag if !strap => {
+                let out = self.hip + 0.155 * k;
+                let down = (reach * 0.97).powi(2) - (out - s.x.abs()).powi(2);
+                let z = s.z + 0.03 * k + swing * 0.55;
+                Goal { wrist: v(out, s.y - (down - (z - s.z).powi(2)).max(0.01).sqrt(), z), dir: v(-0.22, -1.0, 0.10), palm: v(-1.0, 0.15, -0.15), elbow: v(0.35, 0.0, -1.0), curl: 0.75 }
+            }
             Thing::ShoulderBag => self.grip_at(v(s.x.abs() * STRAP_X, s.y - 0.10 * k, self.front + 0.012 * k), v(-0.42, 0.88, 0.05), v(-0.1, 0.1, -1.0), v(0.75, -1.0, -0.45), 1.5),
             Thing::Backpack => return None,
         })
@@ -494,7 +501,7 @@ pub fn arms(rig: &Rig, h: &Held, pose: &mut [Trs]) {
                 let hand = up.mul(&Xf::of(&pose[arm.lower])).mul(&Xf::of(&pose[arm.hand]));
                 (trunk.body.inverse() * (hand.t - up.t)).z.clamp(-0.4, 0.4)
             };
-            let Some(mut g) = rig.goal(t, arm, swing) else { continue };
+            let Some(mut g) = rig.goal(t, arm, swing, chance(h.seed, 41) < 0.35) else { continue };
             g.wrist = trunk.at(g.wrist);
             (g.dir, g.palm, g.elbow) = (trunk.body * g.dir, trunk.body * g.palm, trunk.body * g.elbow);
             reach(arm, &trunk.chest, pose, &g, w);
