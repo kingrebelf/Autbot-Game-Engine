@@ -26,7 +26,7 @@ fn place(i: usize, kind: &str, category: &str, door: [f32; 2], households: u32, 
     p
 }
 
-fn town() -> Vec<Place> {
+pub(super) fn town() -> Vec<Place> {
     let mut v = vec![];
     for i in 0..60 {
         let x = (i % 10) as f32 * 30.0 - 150.0;

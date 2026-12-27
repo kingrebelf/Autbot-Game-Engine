@@ -320,7 +320,7 @@ pub struct TrafficConfig {
     pub seed: u64,
     /// where traffic lives: centre [x, z] and radius (the whole network when absent)
     pub area: Option<([f32; 2], f32)>,
-    /// share of the parking spaces in the area with a car in them at the start
+    /// share of the parking spaces in the area with a car in them at the start (in a city too big to fill 2.7 times as many)
     pub parked_share: f32,
     /// share of trips that end in a parking space
     pub parking_trips: f32,
@@ -653,14 +653,17 @@ impl TrafficSim {
         ix.lanes = lanes.iter().map(|(_, l, len, _)| (*l, *len)).collect();
         ix.lane_weight_total = ix.lanes.iter().map(|x| x.1).sum();
         ix.near = lanes.iter().filter(|x| x.0 < NEAR_M).map(|x| x.1).collect();
-        ix.spaces = ix.all_spaces.iter().filter(|(_, p)| p.distance(f) <= r).map(|x| x.0).collect();
+        // (nearest first: there are more spaces than cars to park, and it is the kerbs in view that should be full)
+        let mut spaces: Vec<(f32, SpaceId, bool)> = ix.all_spaces.iter().filter(|(_, p)| p.distance(f) <= r).map(|(s, p)| (p.distance(f), *s, new(p))).collect();
+        spaces.sort_by(|a, b| a.0.total_cmp(&b.0));
+        ix.spaces = spaces.iter().map(|x| x.1).collect();
         // what was waiting and is still inside, then the new
         let inside: HashSet<LaneId> = ix.lanes.iter().map(|x| x.0).collect();
         self.to_fill.retain(|l| inside.contains(l));
         self.to_fill.extend(lanes.iter().filter(|x| x.3).map(|x| x.1));
         let inside: HashSet<SpaceId> = ix.spaces.iter().copied().collect();
         self.to_park.retain(|s| inside.contains(s));
-        self.to_park.extend(ix.all_spaces.iter().filter(|(_, p)| p.distance(f) <= r && new(p)).map(|x| x.0));
+        self.to_park.extend(spaces.iter().rev().filter(|x| x.2).map(|x| x.1));
         for c in self.cars.iter_mut().filter(|c| c.fleet.is_none() && c.bus.is_none() && !c.emergency) {
             c.remove |= c.pos.is_some_and(|p| p.distance(f) > r + 150.0);
         }
