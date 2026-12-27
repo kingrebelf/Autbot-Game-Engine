@@ -108,6 +108,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
 
+### Old plaster, mixed slabs, tiled bakeries
+- Old limewashed walls have hair cracks, chips down to the clay and patches laid later.
+- Stone floors of old rooms are laid from slabs of many sizes and shades. They were almost all alike.
+- Wood, clay, plaster and stone keep their own colours by firelight, and old wood is greyer.
+- Shops that sell food have glazed tiles up to the height of a hand, and air vents, a smoke detector and a hatch in the ceiling.
+- Cases, counters, shelves, tables and chairs shade the floor round them.
+- Fireflies are smaller and dimmer, and no two shine alike.
+
 ### Dark corners, sooty hoods
 - The night outside a lit room is dark in every room. As soon as a lamp or a fire burned, the meadow stood bright again.
 - The hood over a hearth is black with soot above the fire, its stones are warmer and without a bright outline.

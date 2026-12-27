@@ -10,7 +10,7 @@
 
 use super::fittings::CORNERS;
 use super::geom::{hash_str, Rng};
-use super::greenery::floor_shade;
+use super::greenery::{box_shade, floor_shade};
 use super::kit::*;
 use crate::treegen::Mesh;
 use glam::{Quat, Vec3};
@@ -374,7 +374,7 @@ impl F {
     fn chair_here(&mut self, kind: u8) {
         let (wd, dark, cloth, metal) = (self.c.wood, self.c.dark, self.c.cloth, self.c.metal);
         // (what stands on a floor darkens it: without this chairs float in an evenly lit room)
-        floor_shade(&mut self.k, Vec3::ZERO, 0.46, 0.46, 0.65);
+        box_shade(&mut self.k, Vec3::ZERO, 0.18, 0.18, 0.5);
         if kind != 9 {
             for (x, z) in CORNERS {
                 floor_shade(&mut self.k, v3(x * 0.19, 0.0, z * 0.19), 0.12, 0.12, 0.8);
@@ -1246,7 +1246,7 @@ impl F {
                 floor_shade(&mut self.k, v3(x * (w * 0.5 - 0.058), 0.0, z * (d * 0.5 - 0.058)), 0.18, 0.18, 0.8);
             }
         }
-        floor_shade(&mut self.k, Vec3::ZERO, w * 0.7, d * 0.75, 0.6);
+        box_shade(&mut self.k, Vec3::ZERO, w * 0.5 - 0.1, d * 0.5 - 0.1, 0.24);
         let side = match item {
             "dining_set_4" => 1,
             "dining_set_6" => 2,
@@ -1341,7 +1341,7 @@ impl F {
     fn trestle(&mut self) {
         let (w, d, h) = (self.w, self.d, self.h);
         let (wd, dark, pale) = (used(&self.c.wood), self.c.dark, used(&self.c.pale));
-        floor_shade(&mut self.k, Vec3::ZERO, w * 0.62, d * 0.8, 0.45);
+        box_shade(&mut self.k, Vec3::ZERO, w * 0.5 - 0.1, d * 0.5 - 0.1, 0.34);
         // three thick boards on crossed trestles
         for i in 0..3 {
             let z = -d * 0.5 + d * i as f32 / 3.0;

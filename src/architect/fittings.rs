@@ -3,7 +3,7 @@
 
 use super::furniture::*;
 use super::geom::Rng;
-use super::greenery::floor_shade;
+use super::greenery::{box_shade, floor_shade};
 use super::kit::*;
 use glam::{Quat, Vec3};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
@@ -105,7 +105,7 @@ impl F {
         let top = if shop { plain([0.6, 0.6, 0.59], 0.35) } else if self.e >= 5 { dressed_stone([0.66, 0.65, 0.63]) } else { wood([0.42, 0.29, 0.19]) };
         let body = if shop { white } else { wd };
         // customers stand on the +z side, staff behind
-        floor_shade(&mut self.k, v3(0.0, 0.0, d - 0.08), w * 1.08, 0.32, 0.5);
+        box_shade(&mut self.k, v3(0.0, 0.0, -0.02), w - 0.02, d - 0.08, 0.8);
         self.k.bx([-w + 0.02, 0.0, -d + 0.1], [w - 0.02, 0.09, d - 0.11], &plain([0.13, 0.13, 0.135], 0.6));
         self.k.bx([-w, 0.09, -d + 0.06], [w, h - 0.034, d - 0.08], &body);
         self.k.eased(v3(0.0, h - 0.017, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w + 0.012, 0.017, d), 0.005, &top);

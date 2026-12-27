@@ -76,7 +76,7 @@ fn is_decal(m: u32) -> bool {
 // keep their rooms (glass_room) and are drawn here.
 // (the shade cards of furniture, greenery.rs `floor_shade` and `wall_shade`, count as glass too, but are laid over the
 // floor with the dark under cars, vs_on_road: there they add up where they overlap)
-fn shade_card(m: u32, layer: u32) -> bool { return m == M_FLAME && layer == 2u; }
+fn shade_card(m: u32, layer: u32) -> bool { return m == M_FLAME && (layer | 1u) == 3u; }
 fn clear_glass(m: u32, layer: u32) -> bool {
     return m == 60u || m == M_FLAME || (m == M_GLASS && layer == 255u);
 }
@@ -5534,6 +5534,14 @@ fn flame_light(i: VOut) -> vec4f {
         // no flame but the shade in the angle between a cupboard and its wall: uv from its edge outwards
         let s = max(1.0 - length(i.uv), 0.0);
         return vec4f(0.0, 0.0, 0.0, i.color.x * s * s);
+    }
+    if (((i.flags >> 20u) & 255u) == 3u) {
+        // the same on the floor round something square (greenery.rs `box_shade`): full under it, gone 0.6 m from its sides
+        let half = i.color.yz * 4.0;
+        let q = abs(i.uv) * (half + 0.6) - half;
+        let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0);
+        let s = 1.0 - smoothstep(-0.10, 0.6, d);
+        return vec4f(0.0, 0.0, 0.0, i.color.x * s * sqrt(s));
     }
     let size = i.color.xy * i.color.xy; // metres
     let seed = i.color.z * 37.0;
