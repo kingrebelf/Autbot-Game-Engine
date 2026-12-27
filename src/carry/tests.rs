@@ -81,6 +81,31 @@ fn an_umbrella_is_over_the_head_and_a_bag_off_the_ground() {
 }
 
 #[test]
+fn a_bag_is_in_the_hand_beside_a_shoulder_bag_too() {
+    for seed in 1..10 {
+        let m = somebody(seed);
+        let rig = Rig::new(m).unwrap();
+        for with in [0, Thing::Phone.bit(), Thing::Cup.bit(), Thing::Umbrella.bit()] {
+            for bag in [Thing::ShoppingBag, Thing::Briefcase] {
+                let mut p = pose(m, "walk", 0.2);
+                let h = Held::with(Thing::ShoulderBag.bit() | bag.bit() | with, seed as u32);
+                arms(&rig, &h, &mut p);
+                let side = h.hand[bag as usize] as usize;
+                assert!(with != 0 || side == 1, "{seed}: both bags on one side");
+                let arm = &rig.arms[side];
+                let trunk = Trunk::of(&rig, &p);
+                let hand = trunk.chest.mul(&Xf::of(&p[arm.clavicle])).mul(&Xf::of(&p[arm.upper])).mul(&Xf::of(&p[arm.lower])).mul(&Xf::of(&p[arm.hand]));
+                let r = hand.r * arm.own[1].inverse();
+                // the fingers point down and close toward the body, so the handle hangs in them
+                assert!((r * Vec3::X).y < -0.85, "{seed} {bag:?}: the hand points {}", r * Vec3::X);
+                let inward = trunk.body.inverse() * (r * Vec3::Y);
+                assert!(inward.x * arm.sg < -0.8, "{seed} {bag:?}: the palm looks {inward}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_phone_is_looked_at_and_a_call_is_at_the_ear() {
     for seed in 1..12 {
         let m = somebody(seed);
