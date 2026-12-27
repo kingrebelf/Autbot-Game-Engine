@@ -2239,6 +2239,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         soil_w = max(soil_w, side);
     }
 
+    // Under running water the bed is silted smooth and the light on it comes from all sides: its ripples and stones hardly
+    // shade themselves. (With the light and shade of dry ground the slopes of the bed were combs of long lines.)
+    let drowned = select(0.0, smoothstep(0.02, 0.18, wl - h) * smoothstep(0.5, 3.0, wl - body_sea(b)), wet_world);
+
     // Which rock, which stones, which bare ground lies here.
     var rk_l = G_ROCK;
     {
@@ -2291,7 +2295,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             if (peb_w > 0.5) { pl = peb_l; sure = smoothstep(0.5, 0.85, peb_w); } else { sure *= 1.0 - smoothstep(0.15, 0.5, peb_w); }
             sure *= 1.0 - smoothstep(0.15, 0.5, rock_w);
             if (sand_w > 0.5) { pl = G_SAND; sure = smoothstep(0.5, 0.85, sand_w); } else { sure *= 1.0 - smoothstep(0.15, 0.5, sand_w); }
-            let depth = ground_relief(pl) * relief_near * (1.0 - steep) * sure;
+            let depth = ground_relief(pl) * relief_near * (1.0 - steep) * sure * (1.0 - 0.85 * drowned);
             if (depth > 0.001) {
                 let on = clamp(depth / 0.002, 0.0, 1.0);
                 let gn = ground_tiles(pl);
@@ -2837,6 +2841,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
 
     m.albedo = g.a.rgb;
+    // (and silt lies over the slopes of the bed)
+    m.albedo = mix(m.albedo, vec3f(0.130, 0.115, 0.085), 0.45 * drowned * smoothstep(0.03, 0.16, lay_slope));
     if ((flags & 2u) == 0u) {
         // bodies without vegetation: two-tone regolith with the rock texture's relief, darker on slopes
         let rk = ground_layer(G_ROCK, uvf, dxf, dyf, near_w, 1.0);
@@ -3141,9 +3147,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (sheet_w > 0.0) {
             let sh = tnoise3(wp, 1, 0u, 0x773u) + tnoise3(wpos_add(wp, wd * 0.6), 1, 0u, 0x773u);
             let rag = tnoise3(wp, 4, 0u, 0x774u);
-            let on = smoothstep(-0.18, 0.12, sh.x + 0.8 * rag.x + 0.4 * dr.x - 0.10);
+            let fine = tnoise3(wp, 13, 0u, 0x775u).x;
+            // (it thins out over a hand's breadth or two and is ragged there: a keen edge all round looked like a sheet of paper)
+            let on = smoothstep(-0.70, 0.55, sh.x + 1.1 * rag.x + 0.9 * fine + 0.4 * dr.x - 0.10);
             let sg = clamp(sh.yzw + 0.55 * rag.yzw, vec3f(-3.0), vec3f(3.0));
-            snow_n -= (rot * (sg - upb * dot(sg, upb))) * (1.3 * on * (1.0 - on) * sheet_w);
+            snow_n -= (rot * (sg - upb * dot(sg, upb))) * (0.40 * on * (1.0 - on) * smoothstep(-0.2, 0.5, rag.x) * sheet_w);
             snow_c *= mix(vec3f(1.0), vec3f(0.77, 0.80, 0.835), (1.0 - on) * sheet_w);
             snow_glaze = (1.0 - on) * sheet_w;
         }
@@ -3220,7 +3228,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.albedo *= 1.0 + shelf_w * (0.30 * s0.x + few * (0.20 * s1.x + 0.16 * s2.x));
         m.ao *= 1.0 - 0.30 * clamp(out, 0.0, 1.0);
     }
-    n = normalize(n + g.w * (1.15 * (1.0 - snow_amt)) + snow_n * snow_amt);
+    n = normalize(n + g.w * (1.15 * (1.0 - snow_amt) * (1.0 - 0.7 * drowned)) + snow_n * snow_amt);
     n = normalize(n + rot * joint_g * (1.0 - snow_amt));
     m.ao *= 1.0 - 0.2 * max(bed, 0.0);
     if (lump_fade > 0.0) {

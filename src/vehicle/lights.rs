@@ -361,7 +361,7 @@ pub fn lamps(d: &VehicleDef) -> Vec<Lamp> {
         want.extend([(F_BRAKE, 0.75, 0.97, zr), (F_BRAKE, -0.75, 0.97, zr)]);
     }
     if !have(F_TAIL, &out) {
-        want.extend([(F_TAIL, 0.75, 0.97, zr)]);
+        want.extend([(F_TAIL, 0.75, 0.97, zr), (F_TAIL, -0.75, 0.97, zr)]);
     }
     if !have(F_REVERSE, &out) {
         want.push((F_REVERSE, 0.0, 0.97, zr));
@@ -423,8 +423,10 @@ fn scale_light(f: u32, bng: f32, range: f32) -> (f32, f32) {
         F_LOWBEAM => (65.0 * bng / 0.7, range.clamp(20.0, 60.0)),
         F_HIGHBEAM => (120.0 * bng / 0.8, range.clamp(40.0, 100.0)),
         F_FOG => (10.0, range.clamp(10.0, 30.0)),
-        F_BRAKE => (0.35, 7.0),
-        F_TAIL => (0.05, 4.0),
+        // (a wet road shows a lamp a third of the way from the car to the eye: a reach of 4 m cut that streak down to a round
+        // blot behind every car)
+        F_BRAKE => (0.35, 13.0),
+        F_TAIL => (0.05, 10.0),
         F_REVERSE => (1.0, 10.0),
         F_SIGNAL_L | F_SIGNAL_R => (0.4, 5.0),
         _ => (0.4, 4.0),

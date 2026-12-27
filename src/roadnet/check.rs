@@ -178,7 +178,7 @@ impl RoadNetwork {
                     let Some(b) = j.connectors.get(cf.other.idx as usize) else { continue };
                     if a.id < b.id && a.from.road == b.from.road && self.lane(a.from).map(|l| l.dir) == self.lane(b.from).map(|l| l.dir) && cf.s_self > 1.5 && cf.s_other > 1.5 {
                         rep.bad_connectors += 1;
-                        rep.warnings.push(format!("junction {}: connectors {} and {} from the same approach cross", j.id.0, a.id.idx, b.id.idx));
+                        rep.warnings.push(format!("junction {}: connectors {} and {} from the same approach cross at [{:.0}, {:.0}]", j.id.0, a.id.idx, b.id.idx, j.pos.x, j.pos.z));
                     }
                 }
             }

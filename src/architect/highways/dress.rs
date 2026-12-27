@@ -247,7 +247,7 @@ impl Dresser<'_> {
                     let (p, _, y, _) = me.at(s);
                     Vec3::new(p.x, y + 0.08, p.y)
                 };
-                self.run("rail", Piece { kind: k.median_barrier.clone(), wear: worn, ..Default::default() }, a, b, false, 0, &at);
+                self.run("rail", Piece { kind: if k.median_barrier == "w_beam" { "w_beam_2".into() } else { k.median_barrier.clone() }, wear: worn, ..Default::default() }, a, b, false, 0, &at);
             }
         }
         out

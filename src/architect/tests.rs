@@ -598,6 +598,33 @@ fn no_lawn_over_a_cliff() {
     assert!(settlement::over_a_cliff(|p| if p.x > 20.0 { 9.0 } else { 0.0 }, &lawn));
 }
 
+/// A main road swerved by forty degrees over its last metres to meet the one it goes on as.
+#[test]
+fn a_swerve_before_a_joint_becomes_an_easy_bend() {
+    let ground = Flat { h: 60.0, water: 40.0 };
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let router = roads::Router { g: &ground, rs: &rs, seed: 1 };
+    let road = |id: usize, l: &[Vec2]| router.build_line(id, "street", l, "test").unwrap();
+    let joint = Vec2::new(220.0, 14.0);
+    let mut own = vec![road(0, &[Vec2::ZERO, Vec2::X * 202.0, joint]), road(1, &[joint, Vec2::new(400.0, 14.0)])];
+    assert_eq!(ends::ease_jogs(&mut own, &[], &[], &ground), [true, false]);
+    let l = own[0].xz();
+    assert!(l[l.len() - 1].distance(joint) < 0.01);
+    let sharpest = l.windows(3).map(|w| (w[1] - w[0]).normalize().dot((w[2] - w[1]).normalize())).fold(1.0, f32::min);
+    assert!(sharpest > 0.95, "{sharpest}");
+    assert_eq!(ends::ease_jogs(&mut own, &[], &[], &ground), [false, false]);
+    // a road too short for a bend ends before the swerve, and the long one comes to it
+    let joint = Vec2::new(24.0, 3.4);
+    let mut own = vec![road(0, &[Vec2::ZERO, Vec2::X * 24.0]), road(1, &[joint, Vec2::new(300.0, -60.0)])];
+    own[0].points.last_mut().unwrap()[2] = joint.y;
+    assert_eq!(ends::ease_jogs(&mut own, &[], &[], &ground), [true, true]);
+    let (a, b) = (own[0].xz(), own[1].xz());
+    assert!(a[a.len() - 1].distance(b[0]) < 0.01);
+    let l: Vec<Vec2> = a.iter().chain(&b[1..]).copied().collect();
+    let sharpest = l.windows(3).map(|w| (w[1] - w[0]).normalize().dot((w[2] - w[1]).normalize())).fold(1.0, f32::min);
+    assert!(sharpest > 0.95, "{sharpest}");
+}
+
 /// A tangle of ends some metres apart was three junctions in one, with kerbs across each other's lanes.
 #[test]
 fn ends_a_few_metres_apart_become_one_joint() {
@@ -677,11 +704,17 @@ fn roads_go_on_into_each_other_or_close() {
     let mut past = vec![road(0, "street", Vec2::ZERO, Vec2::X * 109.0), road(1, "street", Vec2::new(100.0, -80.0), Vec2::new(100.0, 80.0)), road(2, "street", Vec2::X * 100.0, Vec2::X * 220.0)];
     ends::close(&mut past, &[], &[], &ground);
     assert_eq!(past[0].points.last().unwrap()[0], 100.0);
-    assert!(past[2].points[0][0] == 100.0 && past[2].finish[0].is_none());
+    assert!(past[2].points[0][0] == 100.0 && past[2].finish[0].is_none(), "{:?} {:?}", past[2].points[0], past[2].finish);
     // two pieces of a street that meet just past a crossing meet at it instead
     let mut late = vec![road(0, "street", Vec2::ZERO, Vec2::X * 109.0), road(1, "street", Vec2::new(100.0, -80.0), Vec2::new(100.0, 80.0)), road(2, "street", Vec2::X * 109.0, Vec2::X * 220.0)];
     ends::close(&mut late, &[], &[], &ground);
     assert_eq!((late[0].points.last().unwrap()[0], late[2].points[0][0]), (100.0, 100.0));
+    // and two that lap over each other, one wider than the other, meet at one place, where the wide one has narrowed
+    let mut lap = vec![wide(road(0, "main", Vec2::ZERO, Vec2::X * 208.6)), road(1, "street", Vec2::X * 200.0, Vec2::X * 400.0)];
+    ends::close(&mut lap, &[], &[], &ground);
+    grading::join(&mut lap.iter_mut().collect::<Vec<_>>());
+    assert_eq!(lap[0].points.last().unwrap()[0], lap[1].points[0][0]);
+    assert!(matches!(lap[0].finish[1], Some(ends::Finish::Taper { len, .. }) if len > 7.0) && faults(&lap).is_empty(), "{:?}", faults(&lap));
     // what a road opens its kerbs for stays where it is when the road grows at its start
     let mut long = vec![road(0, "street", Vec2::ZERO, Vec2::X * 200.0), road(1, "street", Vec2::X * 120.0, Vec2::new(120.0, 90.0))];
     grading::join(&mut long.iter_mut().collect::<Vec<_>>());

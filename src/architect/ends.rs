@@ -306,7 +306,13 @@ fn crossed(l: &[Vec2], last: bool, other: &[Vec2], half: f32) -> Option<(Vec2, f
             break;
         }
     }
-    None
+    // (or passed the end of one that only comes up to its line)
+    let len = geom::poly_len(l);
+    [false, true].into_iter().filter(|_| other.len() > 1).map(|e| tip(other, e).0).filter_map(|q| {
+        let (d, s) = geom::dist_point_poly(q, l);
+        let back = if last { len - s } else { s };
+        (d < 0.6 && back < half * 2.0).then_some((q, back))
+    }).min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
 /// Streets that run along on another over their last metres, instead of coming to it at an angle: one that another street
@@ -408,6 +414,116 @@ pub(super) fn untangle(roads: &mut [Road], others: &[Road], solid: &[Obb], groun
             }
             lines.0[k] = Lines::new(std::iter::once(&roads[k])).0.remove(0);
             changed[k] = true;
+        }
+    }
+    changed
+}
+
+/// An easy bend that brings the end of road `k` to `p`, arriving along `way`: over how many metres, and its line. None if
+/// others come to the road there or something stands in the way.
+fn ease(lines: &Lines, solid: &[Obb], k: usize, last: bool, p: Vec2, way: Vec2) -> Option<(f32, Vec<Vec2>)> {
+    let (l, hw) = (&lines.0[k].0, lines.0[k].1);
+    let len = geom::poly_len(l);
+    let old = tip(l, last).0;
+    [12.0f32, 16.0, 22.0, 30.0, 40.0, 52.0, 66.0].into_iter().take_while(|s| *s < len * 0.7).find_map(|s| {
+        let (a, t) = geom::poly_at(l, if last { len - s } else { s });
+        let c = curve(a, if last { t } else { -t }, p, way, hw * 2.5)?;
+        let met = lines.0.iter().enumerate().any(|(j, o)| j != k && o.0.len() > 1 && [false, true].iter().any(|e| {
+            let q = tip(&o.0, *e).0;
+            q.distance(old) > 0.1 && geom::dist_point_poly(q, l).0 < hw + 1.0 && q.distance(old) < s + hw + 4.0
+        }));
+        let free = c.windows(2).all(|w| !solid.iter().any(|o| o.distance(a) > hw && o.hits_segment(w[0], w[1], hw - 0.3)));
+        (!met && free).then_some((s, c))
+    })
+}
+
+/// The last `s` metres of a road make way for the line `c`, which ends at the height `y1`.
+fn lead(road: &mut Road, last: bool, s: f32, c: &[Vec2], y1: f32, ground: &dyn Ground) {
+    let finish = road.finish[usize::from(last)];
+    road.cut(last, c[0], s);
+    let y0 = road.points[if last { road.points.len() - 1 } else { 0 }][1];
+    let n = c.len() - 1;
+    for (i, q) in c.iter().enumerate().skip(1) {
+        road.extend(last, *q, y0 + (y1 - y0) * i as f32 / n as f32, ground);
+    }
+    road.finish[usize::from(last)] = finish;
+}
+
+/// A road that swerves just before it goes on as another comes to their joint in one easy bend instead. Lanes crossed each
+/// other there, and cars braked to a walk. `others` are roads that are not to be changed. True for the roads that have changed.
+pub(super) fn ease_jogs(roads: &mut [Road], others: &[Road], solid: &[Obb], ground: &dyn Ground) -> Vec<bool> {
+    const SWERVE_COS: f32 = 0.88;
+    let own = roads.len();
+    let mut lines = Lines::new(roads.iter().chain(others));
+    let mut changed = vec![false; own];
+    // the sharpest bend over the last `run` metres, as a cosine
+    let bend = |l: &[Vec2], last: bool, run: f32| {
+        let n = l.len();
+        let at = |i: usize| if last { l[n - 1 - i] } else { l[i] };
+        let mut gone = 0.0;
+        (1..n - 1).take_while(|&i| { gone += at(i - 1).distance(at(i)); gone < run }).map(|i| (at(i) - at(i - 1)).normalize_or_zero().dot((at(i + 1) - at(i)).normalize_or_zero())).fold(1.0, f32::min)
+    };
+    for k in 0..own {
+        for last in [false, true] {
+            let r = &roads[k];
+            let l = lines.0[k].0.clone();
+            let len = geom::poly_len(&l);
+            if l.len() < 4 || r.lanes == 0 || r.class == "path" || separated(r, if last { len } else { 0.0 }) || bend(&l, last, 30.0) > SWERVE_COS {
+                continue;
+            }
+            let (p, out) = tip(&l, last);
+            // the road it goes on as: which way that leads
+            let on = (0..lines.0.len()).filter(|&j| j != k && lines.0[j].0.len() > 1).flat_map(|j| [(j, false), (j, true)]).filter(|&(j, e)| {
+                let o = if j < own { &roads[j] } else { &others[j - own] };
+                tip(&lines.0[j].0, e).0.distance(p) < 0.1 && o.lanes == roads[k].lanes
+            });
+            let Some((j, e, way)) = on.map(|(j, e)| (j, e, -tip(&lines.0[j].0, e).1)).filter(|w| w.2.dot(out) > 0.2).max_by(|a, b| a.2.dot(out).total_cmp(&b.2.dot(out))) else { continue };
+            let y = |r: &Road, last: bool| r.points[if last { r.points.len() - 1 } else { 0 }][1];
+            if let Some((s, c)) = ease(&lines, solid, k, last, p, way) {
+                let y1 = y(r, last);
+                lead(&mut roads[k], last, s, &c, y1, ground);
+                lines.0[k] = Lines::new(std::iter::once(&roads[k])).0.remove(0);
+                changed[k] = true;
+                continue;
+            }
+            // too short for a bend: it ends before the swerve, and the other road comes to it there
+            let at = |i: usize| if last { l[l.len() - 1 - i] } else { l[i] };
+            let mut gone = 0.0;
+            let kink = (1..l.len() - 1).map_while(|i| { gone += at(i - 1).distance(at(i)); (gone < 12.0).then_some((i, gone)) }).filter(|&(i, _)| (at(i) - at(i - 1)).normalize_or_zero().dot((at(i + 1) - at(i)).normalize_or_zero()) < SWERVE_COS).last();
+            let two = lines.0.iter().filter(|o| o.0.len() > 1).flat_map(|o| [false, true].map(|e| tip(&o.0, e).0)).filter(|q| q.distance(p) < 0.1).count() == 2;
+            let Some((_, d)) = kink.filter(|k| two && j < own && k.1 + 9.0 < len) else { continue };
+            let s = d + 1.0;
+            let (q, t) = geom::poly_at(&l, if last { len - s } else { s });
+            let Some((s2, c)) = ease(&lines, solid, j, e, q, if last { -t } else { t }) else {
+                // nor is there room for that: it runs straight to the joint, and the other road bends to go on from there
+                let far = tip(&l, !last);
+                let to = (p - far.0).normalize_or_zero();
+                if len < 40.0 && to.dot(-far.1) > 0.97 && let Some((s2, c)) = ease(&lines, solid, j, e, p, -to) {
+                    let n = l.len() - 1;
+                    for i in 0..=n {
+                        let v = l[0].lerp(l[n], i as f32 / n as f32);
+                        [roads[k].points[i][0], roads[k].points[i][2]] = v.into();
+                        (roads[k].ground[i], roads[k].water[i]) = ground.height_water(v.x, v.y);
+                    }
+                    roads[k].length_m = l[0].distance(l[n]);
+                    let y1 = y(&roads[k], last);
+                    lead(&mut roads[j], e, s2, &c, y1, ground);
+                    for i in [k, j] {
+                        lines.0[i] = Lines::new(std::iter::once(&roads[i])).0.remove(0);
+                        changed[i] = true;
+                    }
+                }
+                continue;
+            };
+            let finish = roads[k].finish[usize::from(last)];
+            roads[k].cut(last, q, s);
+            roads[k].finish[usize::from(last)] = finish;
+            let y1 = y(&roads[k], last);
+            lead(&mut roads[j], e, s2, &c, y1, ground);
+            for i in [k, j] {
+                lines.0[i] = Lines::new(std::iter::once(&roads[i])).0.remove(0);
+                changed[i] = true;
+            }
         }
     }
     changed
@@ -551,17 +667,24 @@ fn overshoot(lines: &Lines, k: usize, last: bool) -> Option<(Vec2, f32)> {
     })
 }
 
-/// Where a street that goes on as another has crossed a third just before their joint: the crossing, how far back it is,
-/// and the end of the one it goes on as.
-fn late_joint(lines: &Lines, k: usize, last: bool) -> Option<(Vec2, f32, usize, bool)> {
+/// Where a street should go on as the one that faces it: two pieces of one line that meet, or lap over each other, by a few
+/// metres past a crossing meet at the crossing, and elsewhere at the end of the other. The place, and that other's end.
+fn late_joint(lines: &Lines, k: usize, last: bool) -> Option<(Vec2, usize, bool)> {
+    const LAP_M: f32 = 14.0;
     let l = &lines.0[k].0;
     let (p, out) = tip(l, last);
-    let ends: Vec<(usize, bool)> = lines.near(p, 0.0).filter(|n| n.0 != k).flat_map(|n| [(n.0, false), (n.0, true)]).filter(|&(o, e)| tip(&lines.0[o].0, e).0.distance(p) < 0.1).collect();
+    let faces = |o: usize, e: bool| {
+        let (q, back) = tip(&lines.0[o].0, e);
+        back.dot(out) < -0.99 && (p - q).perp_dot(out).abs() < 0.6 && (-0.1..LAP_M).contains(&(p - q).dot(out))
+    };
+    let ends: Vec<(usize, bool)> = lines.near(p, 0.0).filter(|n| n.0 != k).flat_map(|n| [(n.0, false), (n.0, true)]).filter(|&(o, e)| faces(o, e)).collect();
     let [(o, end)] = ends[..] else { return None };
-    if tip(&lines.0[o].0, end).1.dot(out) > -0.99 {
-        return None;
-    }
-    lines.near(p, 12.0).filter(|n| n.0 != k && n.0 != o).find_map(|(j, ..)| crossed(l, last, &lines.0[j].0, lines.0[j].1)).filter(|c| c.1 > 1.0).map(|(q, stub)| (q, stub, o, end))
+    let at = [(k, last), (o, end)].into_iter().find_map(|(r, e)| {
+        let own = &lines.0[r].0;
+        lines.near(tip(own, e).0, 12.0).filter(|n| n.0 != k && n.0 != o).filter_map(|(j, ..)| crossed(own, e, &lines.0[j].0, lines.0[j].1)).min_by(|a, b| a.1.total_cmp(&b.1))
+    });
+    let q = at.map_or(tip(&lines.0[o].0, end).0, |c| c.0);
+    (q.distance(p) > 1.0 || q.distance(tip(&lines.0[o].0, end).0) > 1.0).then_some((q, o, end))
 }
 
 /// Open the ends that other roads have come to, and close those that lead nowhere: with a turning place where there is
@@ -615,14 +738,23 @@ pub(super) fn close(roads: &mut [Road], others: &[Road], solid: &[Obb], ground: 
             let r = &roads[k];
             let head = matches!(r.finish[end], Some(Finish::Head { .. }));
             let s = if last { r.length_m } else { 0.0 };
-            // two pieces of a street are joined at a crossing, not a few metres past it
-            if lines.0[k].0.len() > 1 && !separated(r, s) && let Some((q, stub, o, on)) = late_joint(&lines, k, last)
-                && o < roads.len() && !moved[o] && !moved[k] && stub < r.length_m * 0.5 && !separated(&roads[o], if on { roads[o].length_m } else { 0.0 })
+            // two pieces of a street are joined at a crossing, not a few metres past it, and do not lap over each other
+            if lines.0[k].0.len() > 1 && !separated(r, s) && let Some((q, o, on)) = late_joint(&lines, k, last)
+                && o < roads.len() && !moved[o] && !moved[k] && !separated(&roads[o], if on { roads[o].length_m } else { 0.0 })
+                && [k, o].iter().all(|&i| roads[i].length_m > 40.0)
             {
-                roads[k].cut(last, q, stub);
-                let y = roads[k].points[if last { roads[k].points.len() - 1 } else { 0 }][1];
-                roads[o].extend(on, q, y, ground);
-                for i in [k, o] {
+                for (i, e) in [(k, last), (o, on)] {
+                    let (p, out) = tip(&lines.0[i].0, e);
+                    let by = (q - p).dot(out);
+                    if by < -0.05 {
+                        roads[i].cut(e, q, -by);
+                    } else if by > 0.05 {
+                        let y = roads[i].points[if e { roads[i].points.len() - 1 } else { 0 }][1];
+                        roads[i].extend(e, q, y, ground);
+                    }
+                    if matches!(roads[i].finish[usize::from(e)], Some(Finish::Head { .. })) {
+                        roads[i].finish[usize::from(e)] = None;
+                    }
                     moved[i] = true;
                     changed[i] = true;
                 }

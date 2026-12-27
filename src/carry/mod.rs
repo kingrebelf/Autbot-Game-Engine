@@ -86,9 +86,9 @@ impl Thing {
     /// Not drawn beyond this, m.
     fn reach(self) -> f32 {
         match self {
-            Thing::Phone | Thing::Call | Thing::Cup => 70.0,
+            Thing::Phone | Thing::Call | Thing::Cup => 45.0,
             Thing::Umbrella => 2000.0,
-            _ => 260.0,
+            _ => 150.0,
         }
     }
 }
@@ -750,12 +750,20 @@ pub fn wanted(x: &crate::scene::Entity) -> Option<Wanted> {
     (set != 0).then(|| (set, d.get("resident").and_then(|r| r.as_u64()).map_or(x.id, |r| r as u32), tint))
 }
 
-/// The mesh of a thing: some come in kinds, and what is worn is made on the body that wears it.
-fn mesh_name(t: Thing, seed: u32, model: &str) -> String {
+/// Which kind of a thing its owner has.
+fn kind_of(t: Thing, seed: u32) -> usize {
     let n = models::kinds(t);
-    let kind = (chance(seed, 20 + t as u32) * n as f32) as usize % n;
+    (chance(seed, 20 + t as u32) * n as f32) as usize % n
+}
+
+/// The mesh of a thing: some come in kinds, and what is worn is made on the body that wears it.
+fn mesh_name(t: Thing, kind: usize, model: &str) -> String {
     if t.worn() { format!("carry:{}:{model}", t.name()) } else { format!("carry:{}:{kind}", t.name()) }
 }
+
+/// An umbrella further off than this has no ribs, m. All of them are one mesh.
+const PLAIN: f32 = 45.0;
+const PLAIN_UMBRELLA: &str = "carry:umbrella:far";
 
 /// Draw them where the bodies are in this frame. `list`: the scene's entities.
 pub fn draw(e: &mut Engine, list: &[crate::scene::Entity], b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw>) {
@@ -765,10 +773,12 @@ pub fn draw(e: &mut Engine, list: &[crate::scene::Entity], b2r: DMat3, center: D
     let t0 = crate::perf::Stopwatch::new();
     let mut world = std::mem::take(&mut e.carry);
     world.find(list);
-    let mut ranges: FxHashMap<String, Option<MeshRange>> = Default::default();
+    // (by thing, kind and the body of what is worn: names are put together once a frame, not once for everybody)
+    let held = std::mem::take(&mut world.held);
+    let mut ranges: FxHashMap<(u8, usize, &str), Option<MeshRange>> = Default::default();
     let fb = e.frame_body;
     let mut spent = 0.0;
-    for (&id, h) in &world.held {
+    for (&id, h) in &held {
         if h.at.is_empty() {
             continue;
         }
@@ -779,6 +789,9 @@ pub fn draw(e: &mut Engine, list: &[crate::scene::Entity], b2r: DMat3, center: D
         let wp = e.entity_body_pos(x, fb);
         let rel = (b2r * wp + center).as_vec3();
         let far = rel.length();
+        if !h.at.iter().any(|(t, _)| far <= t.reach()) {
+            continue;
+        }
         let (ex, eu, ez) = e.sites[fb].axes_at(wp);
         let turn = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
         let model = Mat4::from_translation(rel) * Mat4::from_mat3(turn) * Mat4::from_scale_rotation_translation(Vec3::from(x.scale), x.rotation_quat(), Vec3::ZERO);
@@ -786,8 +799,10 @@ pub fn draw(e: &mut Engine, list: &[crate::scene::Entity], b2r: DMat3, center: D
             if far > t.reach() {
                 continue;
             }
-            let name = mesh_name(*t, h.seed, &h.model);
-            let range = *ranges.entry(name).or_insert_with_key(|name| {
+            let plain = *t == Thing::Umbrella && far > PLAIN;
+            let kind = if plain { usize::MAX } else if t.worn() { 0 } else { kind_of(*t, h.seed) };
+            let range = *ranges.entry((*t as u8, kind, if t.worn() { &h.model } else { "" })).or_insert_with(|| {
+                let name = &if plain { PLAIN_UMBRELLA.to_string() } else { mesh_name(*t, kind, &h.model) };
                 if let Some(r) = e.renderer.ent_meshes.get(name) {
                     return Some(*r);
                 }
@@ -797,7 +812,7 @@ pub fn draw(e: &mut Engine, list: &[crate::scene::Entity], b2r: DMat3, center: D
                 }
                 let t1 = crate::perf::Stopwatch::new();
                 let rig = world.rigs.get(&h.model).and_then(|r| r.1.as_deref());
-                let mesh = models::make(*t, name.rsplit(':').next().and_then(|k| k.parse().ok()).unwrap_or(0), rig);
+                let mesh = if plain { models::umbrella(0, false) } else { models::make(*t, kind, rig) };
                 let range = e.renderer.add_entity_mesh(name, &mesh);
                 spent += t1.ms();
                 Some(range)
@@ -809,6 +824,8 @@ pub fn draw(e: &mut Engine, list: &[crate::scene::Entity], b2r: DMat3, center: D
             ents.push(d);
         }
     }
+    drop(ranges);
+    world.held = held;
     // what was made on bodies that are gone
     e.carry = world;
     if e.carry.tick.is_multiple_of(600) {

@@ -988,6 +988,19 @@ fn bench_path(e: &mut Engine, o: &Opts) -> Result<(), String> {
         times[times.len() - 1],
         e.forest.instance_count()
     );
+    // (what an average hides: a card that waits for memory, a program that takes the cores)
+    if !held.is_empty() && !o.live {
+        let n = held.len() as f32;
+        let (wall, ran) = held.iter().fold((0.0, 0.0), |(w, r), h| (w + h.wall_ms, r + h.ran_ms));
+        println!(
+            "  frame thread: {:.2} ms a frame, off its core {:.2} of them, then {:.2} ms waiting for the card; {} frames took more than 100 MB, {} were off the core for over 15 ms",
+            wall / n,
+            (wall - ran) / n,
+            avg - wall / n,
+            held.iter().filter(|h| h.memory_mb > 100.0).count(),
+            held.iter().filter(|h| h.wall_ms - h.ran_ms > 15.0).count()
+        );
+    }
     println!(
         "  settings: preset {} trees {:.0} m, ground {:.0} m, grass {:.0} m, shadows {} to {:.0} m, msaa {}",
         o.preset.as_deref().unwrap_or("-"),

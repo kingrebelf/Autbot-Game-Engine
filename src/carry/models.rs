@@ -188,6 +188,22 @@ const RIBS: usize = 8;
 /// straight one. Not `fine`: for afar, without ribs.
 pub fn umbrella(kind: usize, fine: bool) -> Mesh {
     let mut m = Mesh::default();
+    open_umbrella(&mut m, kind, fine, Vec3::ONE);
+    m
+}
+
+/// An umbrella for afar in the hand of a figure 1.75 m tall who faces +z (population/figures.rs), in the mesh of the
+/// figure: one thing to draw instead of two.
+pub fn umbrella_over(m: &mut Mesh, cloth: [f32; 3]) {
+    let first = m.vertices.len();
+    open_umbrella(m, 0, false, Vec3::from(cloth));
+    for v in &mut m.vertices[first..] {
+        v.pos = (Vec3::from(v.pos) + Vec3::new(-0.10, 1.22, 0.14)).to_array();
+    }
+}
+
+/// `cloth`: its colour, over which that of its owner goes.
+fn open_umbrella(m: &mut Mesh, kind: usize, fine: bool, cloth: Vec3) {
     let top = super::SHAFT;
     // cloth pulled tight over the ribs: down along a rib like a bow, flat between two of them, the edge drawn in
     let (rows, cols) = if fine { (7, 4) } else { (3, 1) };
@@ -207,7 +223,7 @@ pub fn umbrella(kind: usize, fine: bool) -> Mesh {
         for under in [false, true] {
             let sink = if under { 0.0025 } else { 0.0 };
             // (light comes through thin cloth: the inside is not black)
-            let l = Look(Vec3::splat(shade * if under { 0.8 } else { 1.0 }), M_VEH, if under { 200 } else { 105 }, 1.0);
+            let l = Look(cloth * shade * if under { 0.8 } else { 1.0 }, M_VEH, if under { 200 } else { 105 }, 1.0);
             let first = m.vertices.len() as u32;
             for i in 0..=rows {
                 for j in 0..=cols {
@@ -220,7 +236,7 @@ pub fn umbrella(kind: usize, fine: bool) -> Mesh {
                     let round = point(inside + 0.01, t.max(0.02), sink) - point(inside - 0.01, t.max(0.02), sink);
                     let n = round.cross(along).normalize_or(Vec3::Y);
                     let n = if n.y < 0.0 { -n } else { n };
-                    vert(&mut m, q, if under { -n } else { n }, l, if under { 0.75 } else { 1.0 });
+                    vert(m, q, if under { -n } else { n }, l, if under { 0.75 } else { 1.0 });
                 }
             }
             let w = cols as u32 + 1;
@@ -237,19 +253,19 @@ pub fn umbrella(kind: usize, fine: bool) -> Mesh {
     let grip = matt([0.10, 0.09, 0.085], 0.5);
     let v = Vec3::new;
     if !fine {
-        bar(&mut m, &[v(0.0, -0.12, 0.0), v(0.0, top + 0.03, 0.0)], 0.008, 3, grip);
-        return m;
+        bar(m, &[v(0.0, -0.12, 0.0), v(0.0, top + 0.03, 0.0)], 0.008, 3, grip);
+        return;
     }
-    bar(&mut m, &[v(0.0, 0.04, 0.0), v(0.0, top, 0.0)], 0.0055, 6, shaft);
-    bar(&mut m, &[v(0.0, top - 0.004, 0.0), v(0.0, top + 0.012, 0.0), v(0.0, top + 0.055, 0.0)], 0.0045, 5, shaft);
+    bar(m, &[v(0.0, 0.04, 0.0), v(0.0, top, 0.0)], 0.0055, 6, shaft);
+    bar(m, &[v(0.0, top - 0.004, 0.0), v(0.0, top + 0.012, 0.0), v(0.0, top + 0.055, 0.0)], 0.0045, 5, shaft);
     let runner = top - 0.27;
-    bar(&mut m, &[v(0.0, runner - 0.03, 0.0), v(0.0, runner + 0.02, 0.0)], 0.011, 6, grip);
+    bar(m, &[v(0.0, runner - 0.03, 0.0), v(0.0, runner + 0.02, 0.0)], 0.011, 6, grip);
     for p in 0..RIBS {
         let rib: Vec<Vec3> = [0.02, 0.35, 0.7, 1.0].iter().map(|t| point(p as f32, *t, 0.006)).collect();
-        bar(&mut m, &rib, 0.0017, 3, shaft);
-        bar(&mut m, &[v(0.0, runner, 0.0), rib[1].lerp(rib[2], 0.3)], 0.0017, 3, shaft);
+        bar(m, &rib, 0.0017, 3, shaft);
+        bar(m, &[v(0.0, runner, 0.0), rib[1].lerp(rib[2], 0.3)], 0.0017, 3, shaft);
         let tip = point(p as f32, 1.0, 0.004);
-        bar(&mut m, &[tip, tip + (tip - rib[2]).normalize() * 0.013], 0.0028, 4, grip);
+        bar(m, &[tip, tip + (tip - rib[2]).normalize() * 0.013], 0.0028, 4, grip);
     }
     if kind == 3 || kind == 4 {
         // a crook of wood or horn
@@ -259,13 +275,12 @@ pub fn umbrella(kind: usize, fine: bool) -> Mesh {
             let a = i as f32 / 7.0 * 3.4;
             v(0.0, -0.085 - r * a.sin(), r * (1.0 - a.cos()))
         }));
-        bar(&mut m, &path, 0.0105, 7, if kind == 3 { grip } else { matt([0.8, 0.42, 0.2], 0.35) });
+        bar(m, &path, 0.0105, 7, if kind == 3 { grip } else { matt([0.8, 0.42, 0.2], 0.35) });
     } else {
         for (a, b, r) in [(-0.075, 0.055, 0.0135), (-0.088, -0.074, 0.0155)] {
-            bar(&mut m, &[v(0.0, a, 0.0), v(0.0, (a + b) * 0.5, 0.0), v(0.0, b, 0.0)], r, 8, grip);
+            bar(m, &[v(0.0, a, 0.0), v(0.0, (a + b) * 0.5, 0.0), v(0.0, b, 0.0)], r, 8, grip);
         }
     }
-    m
 }
 
 /// A phone lying in the hand: +z its screen, +y its top.

@@ -240,3 +240,60 @@ fn carry_sheet() {
     let raw: Vec<u8> = sh.px.iter().flatten().copied().collect();
     image::save_buffer(env("SHEET", "/tmp/carry.png"), &raw, w as u32, h as u32, image::ExtendedColorType::Rgb8).unwrap();
 }
+
+/// The figures of the far crowd hold their umbrella over their own head. `SHEET=/tmp/far.png` draws them.
+#[test]
+fn far_figures_stand_under_their_umbrellas() {
+    let (w, h, size) = (6 * 300, 2 * 300, 300);
+    let mut sh = Sheet { w, h, px: vec![[205, 210, 215]; w * h], z: vec![f32::MIN; w * h] };
+    for k in 0..12 {
+        let bare = crate::population::figures::mesh(k % 2 == 1, k / 2, 0);
+        let mut m = crate::population::figures::mesh(k % 2 == 1, k / 2, 0);
+        models::umbrella_over(&mut m, [0.33, 0.022, 0.028]);
+        let head = bare.vertices.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max);
+        let cloth: Vec<_> = m.vertices[bare.vertices.len()..].iter().map(|v| Vec3::from(v.pos)).filter(|p| p.y > head).collect();
+        let (lo, hi) = cloth.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+        assert!(lo.x < -0.2 && hi.x > 0.2 && lo.z < -0.2 && hi.z > 0.2, "figure {k}: {lo} to {hi}, head at {head}");
+        assert!(hi.y < head + 0.6, "figure {k}: {hi} is far above the head at {head}");
+        assert!(m.indices.len() / 3 < bare.indices.len() / 3 + 200, "figure {k}: {} triangles, {} without", m.indices.len() / 3, bare.indices.len() / 3);
+        sh.draw(&m.indices, &m.vertices, (k % 6 * size, k / 6 * size), size, [30f32, 120.0][k / 6].to_radians(), 2.35);
+    }
+    if let Ok(path) = std::env::var("SHEET") {
+        let raw: Vec<u8> = sh.px.iter().flatten().copied().collect();
+        image::save_buffer(path, &raw, w as u32, h as u32, image::ExtendedColorType::Rgb8).unwrap();
+    }
+}
+
+/// What the things cost to make and to place, printed (a measurement).
+#[test]
+#[ignore]
+fn carry_cost() {
+    let ms = |f: &mut dyn FnMut()| {
+        let t = std::time::Instant::now();
+        f();
+        t.elapsed().as_secs_f64() * 1e3
+    };
+    for detail in ["crowd", "standard"] {
+        let m = model_of(json!({"seed": 5, "detail": detail}));
+        println!("{detail}: {} vertices, rig {:.2} ms", m.rest.vertices.len(), ms(&mut || _ = Rig::new(m)));
+        let rig = Rig::new(m).unwrap();
+        println!("  trunk {} triangles", rig.trunk.len());
+        for t in Thing::ALL {
+            let mut tris = 0;
+            let took = ms(&mut || tris = models::make(t, 0, Some(&rig)).indices.len() / 3);
+            println!("  {:14} {took:7.3} ms {tris} triangles", t.name());
+        }
+        let p = pose(m, "walk", 0.3);
+        let set = Thing::Umbrella.bit() | Thing::Phone.bit() | Thing::Backpack.bit();
+        let h = Held::with(set, 5);
+        let n = 4000;
+        let mut q = p.clone();
+        println!("  arms {:.2} us", ms(&mut || for _ in 0..n { q.copy_from_slice(&p); arms(&rig, &h, &mut q) }) * 1e3 / n as f64);
+        println!("  places {:.2} us", ms(&mut || for _ in 0..n { std::hint::black_box(places(&rig, &h, &q)); }) * 1e3 / n as f64);
+    }
+    let n = 100_000;
+    let v = json!(["umbrella", "backpack"]);
+    println!("parse {:.3} us", ms(&mut || for _ in 0..n { std::hint::black_box(parse(std::hint::black_box(&v))); }) * 1e3 / n as f64);
+    println!("name {:.3} us", ms(&mut || for i in 0..n { std::hint::black_box(mesh_name(Thing::Backpack, i, "characters/cache/0123456789abcdef.glb")); }) * 1e3 / n as f64);
+    println!("tint {:.3} us", ms(&mut || for i in 0..n { std::hint::black_box(tint(Thing::Backpack, i as u32)); }) * 1e3 / n as f64);
+}

@@ -566,8 +566,16 @@ fn room_window(a: vec4f, h: vec3f, l: vec3f, ln: vec3f, Ls: vec3f, spread: f32) 
     let r2 = max(dot(d, d), 1e-4);
     let ir = inverseSqrt(r2);
     let f = area * max(dot(ln, d) * ir, 0.0) * max(dot(o, d) * ir, 0.0) / (PI * r2 + area);
-    let near = area * 1.9 / (1.0 + spread * r2 * ir);
+    // (the wall the window is in gets least of it back, the one it looks at most)
+    let near = area * 3.0 / (1.0 + spread * r2) * (0.75 + 0.55 * dot(ln, d) * ir);
     return vec4f(f, smoothstep(-0.12, 0.18, d.y * ir), near, near * max(dot(o, Ls), 0.0) * 0.45);
+}
+
+// What room_window's z is in the middle of the room, whichever way a surface there faces.
+fn room_middle(a: vec4f, h: vec3f, spread: f32) -> f32 {
+    let s = room_pack(a.w);
+    let far = dot(abs(room_side(a.z)), h);
+    return s.x * s.y * 9.0 / (1.0 + spread * (far * far + 0.25 * a.x * a.x));
 }
 
 // The share of the hemisphere over a floor point `l` that a box on the floor leaves open.
@@ -604,9 +612,10 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     at += (n_lamp + 3u) / 4u;
     var direct = vec3f(0.0);
     var near = vec2f(0.0);
+    var middle = 0.0;
     if (n_win > 0u) {
         let Ls = room_dir(i, G.sun_dir.xyz, up);
-        let spread = 1.8 / max(h.x, h.z);
+        let spread = 2.6 / (max(h.x, h.z) + 0.5);
         for (var k = 0u; k < n_win; k += 4u) {
             let s = LL.l[at + k / 4u];
             let a = room_window(s.pos_range, h, l, ln, Ls, spread);
@@ -617,11 +626,17 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
             let y = vec4f(a.y, b.y, c.y, d.y);
             direct += rm_sky * dot(f, y) + rm_ground * dot(f, 1.0 - y);
             near += a.zw + b.zw + c.zw + d.zw;
+            middle += room_middle(s.pos_range, h, spread) + room_middle(s.color, h, spread) + room_middle(s.dir_inner, h, spread) + room_middle(s.shadow, h, spread);
         }
         at += (n_win + 3u) / 4u;
     }
     // the light that comes in lights the room again from its walls, most near the window; and the sun's patch does
     let bounced = (rm_sky * 0.6 + rm_ground * 0.2) * near.x + sun * near.y;
+    // By day the lamps' own even share is spread the same way: a room is lighter towards its windows, its far end and its
+    // ceiling there darker, or every wall would show one flat colour.
+    let day = select(0.0, smoothstep(0.03, 0.30, rm_sky.g), n_win > 0u);
+    // (against what the middle of the room gets, so that many windows do not even it out. The floor less than the walls)
+    let lean = mix(1.0, clamp(0.85 * pow(near.x / max(middle, 1e-3), 0.9), 0.4, 1.6), day * (1.0 - 0.6 * max(ln.y, 0.0)));
     // corners see less of the room, and what stands on the floor shades it
     let g = h - abs(l);
     // (a narrow shade right in the angle and a wide one round it; by the light of a hearth, which comes from one side and
@@ -646,7 +661,7 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
         hearth = 0.10 + 1.7 / (1.0 + dot(q, q) * 0.22);
     }
     let back = boards * (dot(r1.color.rgb, vec3f(0.33)) * burn * 1.6 * below * below / (4.0 * h.x * h.z));
-    return (r1.color.rgb * burn * (lamps.x + lamps.y * vec3f(1.24, 0.96, 0.62)) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn + r1.shadow.rgb * hearth + back + bounced * r0.color.rgb) * open;
+    return (r1.color.rgb * burn * (lamps.x + lamps.y * vec3f(1.24, 0.96, 0.62)) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn * lean + r1.shadow.rgb * hearth + back + bounced * r0.color.rgb) * open;
 }
 
 fn room_light(p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
@@ -1154,6 +1169,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // (what the ground outside sends back; smooth surfaces, skin and eyes mirror it below)
     var ground_irr = vec3f(0.0);
     var road_sun = 1.0;
+    var road_rot = mat2x2f(1.0, 0.0, 0.0, 1.0);
     var night_all = vec3f(0.0);
     let sd = sky_day(s.up);
     if (outside) {
@@ -1175,7 +1191,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         // (the road beside a car lies in the car's own shadow on one side, in that of the houses in many a street)
         let nf = n - s.up * dot(n, s.up);
         let foot = rel - s.up * (g_high - 0.05);
-        road_sun = 0.5 * (road_lit(foot + nf * 1.3, s.up) + road_lit(foot + nf * 3.6, s.up));
+        // (light from the road is a blur of metres: no edge of a shadow shows in it)
+        let turn = 6.2831853 * ign(frag);
+        road_rot = mat2x2f(cos(turn), sin(turn), -sin(turn), cos(turn));
+        road_sun = 0.5 * (road_lit(foot + nf * 1.3, s.up, 0.8, 2, road_rot) + road_lit(foot + nf * 3.6, s.up, 1.2, 2, road_rot));
         road_sun = min(road_sun, 1.0 - 0.6 * own_shade(n, L, s.up, 1.0));
         down_irr -= sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis) * (1.0 - road_sun);
     }
@@ -1250,7 +1269,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
             let level = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis);
             // (the clear coat shows where the shadow ends, the flakes under it a blur)
             let spot = rel + w * min(g_high / fall, 25.0);
-            let there = min(road_lit(spot, s.up), 1.0 - own_shade(n, L, s.up, far));
+            let there = min(road_lit(spot, s.up, 0.04 + 0.05 * min(far, 8.0), 4, road_rot), 1.0 - own_shade(n, L, s.up, far));
             coat_irr -= level * (1.0 - there);
             road_irr -= level * (1.0 - 0.5 * (there + road_sun));
             // (and the fronts over there stand in the same shade, but for their upper floors)
@@ -1415,18 +1434,29 @@ var<private> g_street: f32 = 0.0;
 var<private> g_bend: f32 = 0.0;
 // How high over the road that surface is, metres.
 var<private> g_high: f32 = 0.9;
-// Whether the sun reaches a point of the road near a car, 0..1: one look at the shadow map.
-fn road_lit(p: vec3f, up: vec3f) -> f32 {
+// How much of the sun reaches the road round a point near a car, 0..1: `taps` looks at the shadow map over a disc of
+// `soft` metres, turned from pixel to pixel by `rot`. (One look gave the shadow the map's own steps, and a door that is
+// nearly flat shows them as large as they are.)
+fn road_lit(p: vec3f, up: vec3f, soft: f32, taps: i32, rot: mat2x2f) -> f32 {
     let d = length(p);
     if (d > G.cascade_splits.w * 0.85) { return 1.0; }
     var c = 0u;
     if (d > G.cascade_splits.x) { c = 1u; }
     if (d > G.cascade_splits.y) { c = 2u; }
     if (d > G.cascade_splits.z) { c = 3u; }
-    let lp = G.cascade_vp[c] * vec4f(p + up * (0.12 + 0.06 * f32(c * c + c)), 1.0);
+    let m = G.cascade_vp[c];
+    let lp = m * vec4f(p + up * (0.12 + 0.06 * f32(c * c + c)), 1.0);
     let uv = lp.xy * vec2f(0.5, -0.5) + 0.5;
     if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return 1.0; }
-    return mix(1.0, textureSampleCompareLevel(shadow_map, shadow_sampler, uv, c, lp.z), G.misc.z);
+    let radius = max(soft * length(vec3f(m[0].x, m[1].x, m[2].x)) * 0.5, 1.5 / f32(textureDimensions(shadow_map).x));
+    var pd = POISSON;
+    var lit = 0.0;
+    // (opposite pairs, so few of them lie evenly round the middle)
+    for (var i = 0; i < taps; i++) {
+        let o = rot * pd[(i * 3) & 7] * radius;
+        lit += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + o, c, lp.z) + textureSampleCompareLevel(shadow_map, shadow_sampler, uv - o, c, lp.z);
+    }
+    return mix(1.0, lit / f32(2 * taps), G.misc.z);
 }
 // How much of the road `far` metres out from a car's side `n` lies in the car's own shadow. The shadow of a body 1.5 m
 // high reaches as far as the sun is low, on the side that looks away from it.
