@@ -8,6 +8,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Water in front of the camera has fine, sharp ripples 5 cm to half a metre long. It was a smooth surface with long streaks.
 - Clouds mirror in the sea as soft patches. Their edges lay on near water as thin pale outlines, like contour lines on a map.
 
+### Cars seen from two metres
+- Shadows on the road are soft in the paint of a car where no ray is traced for it: a door showed them with the steps of the shadow map.
+- Daylight no longer comes through a wheel arch along a gap between its lining and its inner wall.
+- Drivers sit lower and lean back into their seats, so their faces are in the side window and not above it.
+
 ### One modern world
 - **Play Modern World** opens a world of present-day places alone: a capital of 300,000 people with its port, airport and
   industry, two smaller cities and five towns between the sea, the savanna and the mountains, all joined by
@@ -30,6 +35,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Many look at a lit phone or make a call while they stand, sit or walk. Phones, cups and backpacks follow the year of the town:
   people of 1250 carry baskets.
 - `data.carry` puts any of these things in the hands of any generated person.
+- A crowd in the rain costs less with ray tracing on: distant people and their umbrellas are drawn as one, and the graphics memory
+  used to build ray tracing structures is kept for the next frame instead of being taken from the driver and given back.
 
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
@@ -68,6 +75,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   place and narrow in the next.
 - The short run from one pool to the next lies slantwise over the bed, not as a straight bar across it.
 - The bank a brook has cut is bare earth in layers with stones at its foot, and sand thins out over pebbles without an outline.
+- Stones and sand on a bank lie flat on it and keep their shape. They used to be drawn from straight above, long and thin like needles.
+- A brook drops its sand in bars, with stones and cut earth between them, and the steep sides of its bed are earth under the water.
+- Old crust, greyer and glazed, shows in torn rags through the fresh snow close by.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
@@ -121,6 +131,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
+### People on wet roads, and mended country roads
+- No dark box lies on the wet road behind somebody any more: the road mirrors the street beside them, with a little shade
+  at their shoes. The road under a car stays dark.
+- Repairs on country roads have round corners and a wandering, crumbling edge instead of straight saw cuts, and less tar
+  along it.
+- The slope from a pavement down to the stone paving of a modern building is cast concrete. The courses of the stone
+  bent there and ran in waves.
 
 ### Lamp streaks without ripples
 - The light of headlamps and street lamps lies on a wet road as a soft unbroken streak with a little grain. It was cut
@@ -964,6 +982,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
 ### Shops with a trade, a name and rooms to match
+- Roads: two pieces of a street that lap over each other or meet a few metres past a crossing now meet at one place, so a wide
+  one narrows to the other instead of its kerb jumping.
 - Cities: the last faults the road check found in a city of 300,000 people are gone (0 clashes, open ends, jumps in width and bad connectors). Lanes run to where two roads meet end to end instead of stopping 4 m short; both lanes of a wide road go round a turning place side by side; streets that have met another are no longer led across a square; pieces of a street are joined at a crossing, not 9 m past it; kerbs keep their gaps in place when a road grows at its start; a road from an airport gate no longer goes round and crosses itself.
 - Blocks and shops on a slope stand in it: the land runs on up to their walls, which go down to it, and is cut only where
   it lies higher than the floor. Beside a street on an embankment they rise to it. It used to be heaped up round them to the level of the floor, with paths climbing along
@@ -977,6 +997,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   shops stop at its edge.
 - Highways keep out of ports, airports and works: a motorway begins past them, and a slower road goes round. Streets that
   end a few metres apart meet at one junction, and a street goes on to a road just ahead of its end.
+- When highways are laid anew, the kerbs of town streets close where the old ones came in and open where the new ones do, a
+  street whose turning place a highway runs through ends on that highway, and no cemetery hangs down a cliff.
 - Roads join and end as real ones do. A wide road narrows over some 40 m to the street it goes on as, with kerbs,
   pavements and the centre line running through and its lanes merging; streets that stopped short of each other are joined;
   and a street that leads nowhere closes in a round turning place with a kerb and a pavement, which cars and walkers go
@@ -3389,6 +3411,23 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The whites of the eyes redden towards the corners and carry fine veins, tears shine along the lower lid, and the line
   between the lips is dark flesh, not a black stroke. Old cheeks are less red.
 - Every other person who stands with hanging arms keeps one half bent before the thigh.
+- People up close: foreheads are lower and rounder, hairlines wander instead of running in one clean bow and no longer
+  step at men's temples, women's cheeks flush in uneven clouds instead of an even patch, a jacket's collar closes over
+  the cut edge of its front (a dark torn-looking tab showed there), and a few more men clasp their hands or hold an arm
+  (people version `charstudio-90`).
+
+### Willows, meadows and shrubs up close
+
+- Willow leaves are slender and limp, differ in size, bow over towards the tip of their twig and are silvery underneath.
+- Grass of a wild meadow stands longer and thicker, over last year's dead grass instead of a smooth green ground.
+- A few leaves of every shrub are brown, curled or eaten through.
+
+### Crowns of boughs, knee-deep meadows
+
+- A broadleaved crown is made of separate boughs with sky between them; each has a lit top and a shaded underside.
+- Rich meadows stand knee-deep, with more flowering stalks at hip height.
+- Trees of one wood differ more in height, and the temperate kinds have their own green: light birch and maple, dark oak
+  and spruce.
 
 ## 0.1.0
 

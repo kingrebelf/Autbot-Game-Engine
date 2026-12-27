@@ -283,7 +283,7 @@ fn crossings(roads: &[&mut Road], lines: &mut [Line], pairs: &HashMap<End, End>)
                         {
                             continue;
                         }
-                        if a.lerp(b, t).distance(c.lerp(d, u)) <= 0.1
+                        if a.lerp(b, t).distance(c.lerp(d, u)) <= 0.3
                             && !contacts.iter().any(|&(id, x, y)| id == o && (x - s).abs() < 0.2 && (y - os).abs() < 0.2)
                         {
                             contacts.push((o, s, os));
@@ -473,7 +473,7 @@ fn level_ends(roads: &mut [&mut Road], plan: &[usize], links: &[(usize, usize)])
 
 /// Open the kerbs where roads of finished plans meet each other. The plans keep their heights, but for the end
 /// of a road that comes to another plan's (`level_ends`). `plan` says whose road each is; true for the roads that have changed.
-pub(super) fn seams(roads: &mut [&mut Road], plan: &[usize]) -> Vec<bool> {
+pub(super) fn seams(roads: &mut [&mut Road], plan: &[usize], keep: impl Fn(Vec2) -> bool) -> Vec<bool> {
     let mut at = 0;
     let mut lines: Vec<_> = roads
         .iter()
@@ -503,8 +503,17 @@ pub(super) fn seams(roads: &mut [&mut Road], plan: &[usize]) -> Vec<bool> {
         changed[k] |= std::mem::replace(&mut roads[k].junction[i], flat) != flat;
     }
     for (k, (r, l)) in roads.iter_mut().zip(lines).enumerate() {
-        if l.mouths.len() > r.mouths.len() {
-            r.mouths = l.mouths;
+        // (kerbs open where roads meet now, and close where one has met this before: a highway laid anew comes elsewhere)
+        let same = |a: &Mouth, b: &Mouth| a.side == b.side && (a.lo - b.lo).abs() < 1.5 && (a.hi - b.hi).abs() < 1.5;
+        let mut mouths = l.mouths;
+        let known = mouths.len();
+        for m in &r.mouths {
+            if !mouths[..known].iter().any(|n| same(m, n)) && keep(geom::poly_at(&l.pts, (m.lo + m.hi) * 0.5).0) {
+                mouths.push(*m);
+            }
+        }
+        if mouths.iter().any(|m| !r.mouths.iter().any(|n| same(m, n))) || r.mouths.iter().any(|m| !mouths.iter().any(|n| same(m, n))) {
+            r.mouths = mouths;
             r.junction.resize(l.distance.len(), false);
             r.junction.iter_mut().zip(&l.distance).for_each(|(j, d)| *j |= *d == 0.0);
             changed[k] = true;

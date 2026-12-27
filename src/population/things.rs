@@ -69,12 +69,15 @@ pub fn from_shops(r: &Resident, from: Option<usize>, places: &[Place]) -> bool {
     p.offer_bits() & 1 << 4 != 0 && quirk(r.id, 64 ^ (r.at.unwrap_or(0) as u64) << 8) < 0.78
 }
 
+/// Whether they walk under an umbrella of their own: two who walk close together share one.
+pub fn under_own(r: &Resident, lead: Option<&Resident>, year: i32, falling: f32) -> bool {
+    umbrella(r, year, falling) && !lead.is_some_and(|l| quirk(r.id, 32) < 0.5 && umbrella(l, year, falling))
+}
+
 /// What they have with them, but for the phone. `lead`: whoever they walk beside. `shopped`: see `from_shops`.
 pub fn has(r: &Resident, lead: Option<&Resident>, year: i32, n: &Now, shopped: bool) -> u16 {
     let mut set = 0;
-    // (two who walk close together share one)
-    let shares = lead.is_some_and(|l| quirk(r.id, 32) < 0.5 && umbrella(l, year, n.falling));
-    let up = umbrella(r, year, n.falling) && !shares;
+    let up = under_own(r, lead, year, n.falling);
     if up {
         set |= Thing::Umbrella.bit();
     }

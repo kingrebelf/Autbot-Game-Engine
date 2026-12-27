@@ -1154,6 +1154,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // (what the ground outside sends back; smooth surfaces, skin and eyes mirror it below)
     var ground_irr = vec3f(0.0);
     var road_sun = 1.0;
+    var road_rot = mat2x2f(1.0, 0.0, 0.0, 1.0);
     var night_all = vec3f(0.0);
     let sd = sky_day(s.up);
     if (outside) {
@@ -1175,7 +1176,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         // (the road beside a car lies in the car's own shadow on one side, in that of the houses in many a street)
         let nf = n - s.up * dot(n, s.up);
         let foot = rel - s.up * (g_high - 0.05);
-        road_sun = 0.5 * (road_lit(foot + nf * 1.3, s.up) + road_lit(foot + nf * 3.6, s.up));
+        // (light from the road is a blur of metres: no edge of a shadow shows in it)
+        let turn = 6.2831853 * ign(frag);
+        road_rot = mat2x2f(cos(turn), sin(turn), -sin(turn), cos(turn));
+        road_sun = 0.5 * (road_lit(foot + nf * 1.3, s.up, 0.8, 2, road_rot) + road_lit(foot + nf * 3.6, s.up, 1.2, 2, road_rot));
         road_sun = min(road_sun, 1.0 - 0.6 * own_shade(n, L, s.up, 1.0));
         down_irr -= sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis) * (1.0 - road_sun);
     }
@@ -1250,7 +1254,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
             let level = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis);
             // (the clear coat shows where the shadow ends, the flakes under it a blur)
             let spot = rel + w * min(g_high / fall, 25.0);
-            let there = min(road_lit(spot, s.up), 1.0 - own_shade(n, L, s.up, far));
+            let there = min(road_lit(spot, s.up, 0.04 + 0.05 * min(far, 8.0), 4, road_rot), 1.0 - own_shade(n, L, s.up, far));
             coat_irr -= level * (1.0 - there);
             road_irr -= level * (1.0 - 0.5 * (there + road_sun));
             // (and the fronts over there stand in the same shade, but for their upper floors)
@@ -1415,18 +1419,29 @@ var<private> g_street: f32 = 0.0;
 var<private> g_bend: f32 = 0.0;
 // How high over the road that surface is, metres.
 var<private> g_high: f32 = 0.9;
-// Whether the sun reaches a point of the road near a car, 0..1: one look at the shadow map.
-fn road_lit(p: vec3f, up: vec3f) -> f32 {
+// How much of the sun reaches the road round a point near a car, 0..1: `taps` looks at the shadow map over a disc of
+// `soft` metres, turned from pixel to pixel by `rot`. (One look gave the shadow the map's own steps, and a door that is
+// nearly flat shows them as large as they are.)
+fn road_lit(p: vec3f, up: vec3f, soft: f32, taps: i32, rot: mat2x2f) -> f32 {
     let d = length(p);
     if (d > G.cascade_splits.w * 0.85) { return 1.0; }
     var c = 0u;
     if (d > G.cascade_splits.x) { c = 1u; }
     if (d > G.cascade_splits.y) { c = 2u; }
     if (d > G.cascade_splits.z) { c = 3u; }
-    let lp = G.cascade_vp[c] * vec4f(p + up * (0.12 + 0.06 * f32(c * c + c)), 1.0);
+    let m = G.cascade_vp[c];
+    let lp = m * vec4f(p + up * (0.12 + 0.06 * f32(c * c + c)), 1.0);
     let uv = lp.xy * vec2f(0.5, -0.5) + 0.5;
     if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return 1.0; }
-    return mix(1.0, textureSampleCompareLevel(shadow_map, shadow_sampler, uv, c, lp.z), G.misc.z);
+    let radius = max(soft * length(vec3f(m[0].x, m[1].x, m[2].x)) * 0.5, 1.5 / f32(textureDimensions(shadow_map).x));
+    var pd = POISSON;
+    var lit = 0.0;
+    // (opposite pairs, so few of them lie evenly round the middle)
+    for (var i = 0; i < taps; i++) {
+        let o = rot * pd[(i * 3) & 7] * radius;
+        lit += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + o, c, lp.z) + textureSampleCompareLevel(shadow_map, shadow_sampler, uv - o, c, lp.z);
+    }
+    return mix(1.0, lit / f32(2 * taps), G.misc.z);
 }
 // How much of the road `far` metres out from a car's side `n` lies in the car's own shadow. The shadow of a body 1.5 m
 // high reaches as far as the sun is low, on the side that looks away from it.
@@ -1807,8 +1822,16 @@ fn film_mirror(rel: vec3f, up: vec3f, px: vec2f, dist: f32, blur: f32) -> vec4f 
             if (z > 0.5 && z < length(p) && z > dist - 6.0) {
                 // What hangs over the spot from this side of it is a car's floor or its sill: the spot sees the dark
                 // underside, not the paint. (Left to the sky, the road under a car was as pale as in the open: it floated.)
+                // Somebody who stands before the spot hides it from the eye and shades nothing: a floor hangs low, and goes
+                // on to both sides. (Counted as one, people stood before black boxes as wide as they are.)
+                // (Measured along the ground: a hip is nearer to the eye than the shoe under it. What stands within a foot of
+                // the spot does shade it, or the shoes stood in a pale ring.)
+                let q3 = p * (z / length(p));
+                let before = length(rel - up * dot(rel, up)) - length(q3 - up * dot(q3, up));
+                let over = before > 0.0;
+                if (before > 0.15 + 0.35 * noise && !floor_over(rel, q3, side_dir, up, dist, dims)) { continue; }
                 let c = textureSampleLevel(fb_color, lin_sampler, at, 0.0).rgb;
-                sum += vec4f(c * select(1.0, 0.10, z < dist), 1.0);
+                sum += vec4f(c * select(1.0, 0.10, over), 1.0);
                 found = true;
                 break;
             }
@@ -1819,15 +1842,36 @@ fn film_mirror(rel: vec3f, up: vec3f, px: vec2f, dist: f32, blur: f32) -> vec4f 
         let ndc = pc.xy / pc.w;
         if (ndc.y < -1.0) { continue; }
         // over the top of the picture and beside it a house goes on; whether the sky does, the sky knows better
-        let uv = clamp(ndc * vec2f(0.5, -0.5) + 0.5, vec2f(0.012), vec2f(0.988));
-        let z = textureLoad(fb_depth, vec2i(uv * dims), 0).x;
+        var uv = clamp(ndc * vec2f(0.5, -0.5) + 0.5, vec2f(0.012), vec2f(0.988));
+        var z = textureLoad(fb_depth, vec2i(uv * dims), 0).x;
         if (z < 0.5 && any(abs(ndc) > vec2f(1.0))) { continue; }
+        // (somebody in the way: the street is looked up beside them, or a pale patch of sky lay behind everyone)
+        for (var j = 0; j < 2 && z > 0.5 && z < dist; j++) {
+            let aside = side_dir * (select(-0.7, 0.7, (j == 0) == (turn > 0.5)) / z * length(rel + d * 25.0));
+            let sc = G.prev_view_proj * vec4f(rel + d * 25.0 + aside + G.cam_delta.xyz, 1.0);
+            uv = clamp(sc.xy / max(sc.w, 0.01) * vec2f(0.5, -0.5) + 0.5, vec2f(0.012), vec2f(0.988));
+            z = textureLoad(fb_depth, vec2i(uv * dims), 0).x;
+        }
         // (what stands before the spot is not mirrored in it)
         if (z > 0.5 && z < dist) { continue; }
         sum += vec4f(textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb, 1.0);
     }
     if (sum.a <= 0.001) { return vec4f(0.0); }
     return vec4f(sum.rgb / sum.a, sum.a / 3.0);
+}
+
+// Whether what is seen at `q`, nearer than the road at `rel`, is the floor of something that hangs over that road: it is
+// low, and a third of a metre to either side of it there is still something. Legs and posts are neither. (`q` counts from
+// last frame's eye, as film_mirror's looks do.)
+fn floor_over(rel: vec3f, q: vec3f, side: vec3f, up: vec3f, dist: f32, dims: vec2f) -> bool {
+    if (dot(q - G.cam_delta.xyz - rel, up) > 0.9) { return false; }
+    for (var j = 0; j < 2; j++) {
+        let c = G.prev_view_proj * vec4f(q + side * select(-0.35, 0.35, j == 1), 1.0);
+        let at = clamp(c.xy / max(c.w, 0.01) * vec2f(0.5, -0.5) + 0.5, vec2f(0.0), vec2f(0.9999));
+        let z = textureLoad(fb_depth, vec2i(at * dims), 0).x;
+        if (z < 0.5 || z > dist) { return false; }
+    }
+    return true;
 }
 
 // What a mirror (a puddle) at `rel` with normal `n` reflects along `r`: last frame's picture where it shows the

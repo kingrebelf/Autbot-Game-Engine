@@ -529,10 +529,10 @@ fn clashes_are_found() {
     let mut b = plan(vec![road(0, Vec2::new(150.0, -100.0), Vec2::new(150.0, 100.0))]);
     let mut a = a;
     assert_eq!(kinds(&a, &b), ["kerb_across_lanes"]);
-    let changed = grading::seams(&mut [&mut a.roads[0], &mut b.roads[0]], &[0, 1]);
+    let changed = grading::seams(&mut [&mut a.roads[0], &mut b.roads[0]], &[0, 1], |_| false);
     assert_eq!(changed, [true, true]);
     assert!(kinds(&a, &b).is_empty());
-    assert_eq!(grading::seams(&mut [&mut a.roads[0], &mut b.roads[0]], &[0, 1]), [false, false], "once is enough");
+    assert_eq!(grading::seams(&mut [&mut a.roads[0], &mut b.roads[0]], &[0, 1], |_| false), [false, false], "once is enough");
     // a house on the road
     let town = generate(&ground, &rs, &Options { population: Some(300), seed: 2, ..Default::default() });
     let mut house = town.buildings[0].clone();
@@ -563,6 +563,39 @@ fn streets_make_way_for_highways() {
     let l = own[3].xz();
     let (p, out) = (l[l.len() - 1], (l[l.len() - 1] - l[l.len() - 2]).normalize());
     assert!(p.y.abs() < 0.1 && out.y.abs() > 0.8, "it comes to the highway from the side: {out}");
+}
+
+/// A country lane laid later ran through the turning place of a street, and a kerb stayed open where a highway had been.
+#[test]
+fn streets_fit_a_highway_that_is_laid_anew() {
+    let ground = Flat { h: 60.0, water: 40.0 };
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let router = roads::Router { g: &ground, rs: &rs, seed: 1 };
+    let road = |id: usize, a: Vec2, b: Vec2| router.build_line(id, "street", &[a, b], "test").unwrap();
+    let mut own = vec![road(0, Vec2::ZERO, Vec2::X * 200.0)];
+    ends::close(&mut own, &[], &[], &ground);
+    assert!(own[0].finish[1].is_some());
+    let lane = |x: f32| road(1, Vec2::new(x, -80.0), Vec2::new(x, 80.0));
+    let to = own[0].points.last().unwrap()[0] - 14.0;
+    ends::close(&mut own, &[lane(to)], &[], &ground);
+    assert!(own[0].finish[1].is_none() && (own[0].points.last().unwrap()[0] - to).abs() < 0.1);
+    let mut at = |x: f32| {
+        let mut way = lane(x);
+        grading::seams(&mut [&mut own[0], &mut way], &[0, usize::MAX], |_| false);
+        own[0].mouths.iter().map(|m| (m.lo + m.hi) * 0.5 + own[0].points[0][0]).collect::<Vec<_>>()
+    };
+    for x in [60.0, 110.0] {
+        let open = at(x);
+        assert!(open.len() == 2 && open.iter().all(|m| (m - x).abs() < 1.0), "{x}: {open:?}");
+    }
+}
+
+/// The lawn of a cemetery hung down a cliff.
+#[test]
+fn no_lawn_over_a_cliff() {
+    let lawn = geom::Obb { c: Vec2::ZERO, half: Vec2::splat(42.0), angle: 0.4 };
+    assert!(!settlement::over_a_cliff(|p| p.x * 0.14, &lawn));
+    assert!(settlement::over_a_cliff(|p| if p.x > 20.0 { 9.0 } else { 0.0 }, &lawn));
 }
 
 /// A tangle of ends some metres apart was three junctions in one, with kerbs across each other's lanes.
@@ -644,17 +677,23 @@ fn roads_go_on_into_each_other_or_close() {
     let mut past = vec![road(0, "street", Vec2::ZERO, Vec2::X * 109.0), road(1, "street", Vec2::new(100.0, -80.0), Vec2::new(100.0, 80.0)), road(2, "street", Vec2::X * 100.0, Vec2::X * 220.0)];
     ends::close(&mut past, &[], &[], &ground);
     assert_eq!(past[0].points.last().unwrap()[0], 100.0);
-    assert!(past[2].points[0][0] == 100.0 && past[2].finish[0].is_none());
+    assert!(past[2].points[0][0] == 100.0 && past[2].finish[0].is_none(), "{:?} {:?}", past[2].points[0], past[2].finish);
     // two pieces of a street that meet just past a crossing meet at it instead
     let mut late = vec![road(0, "street", Vec2::ZERO, Vec2::X * 109.0), road(1, "street", Vec2::new(100.0, -80.0), Vec2::new(100.0, 80.0)), road(2, "street", Vec2::X * 109.0, Vec2::X * 220.0)];
     ends::close(&mut late, &[], &[], &ground);
     assert_eq!((late[0].points.last().unwrap()[0], late[2].points[0][0]), (100.0, 100.0));
+    // and two that lap over each other, one wider than the other, meet at one place, where the wide one has narrowed
+    let mut lap = vec![wide(road(0, "main", Vec2::ZERO, Vec2::X * 208.6)), road(1, "street", Vec2::X * 200.0, Vec2::X * 400.0)];
+    ends::close(&mut lap, &[], &[], &ground);
+    grading::join(&mut lap.iter_mut().collect::<Vec<_>>());
+    assert_eq!(lap[0].points.last().unwrap()[0], lap[1].points[0][0]);
+    assert!(matches!(lap[0].finish[1], Some(ends::Finish::Taper { len, .. }) if len > 7.0) && faults(&lap).is_empty(), "{:?}", faults(&lap));
     // what a road opens its kerbs for stays where it is when the road grows at its start
     let mut long = vec![road(0, "street", Vec2::ZERO, Vec2::X * 200.0), road(1, "street", Vec2::X * 120.0, Vec2::new(120.0, 90.0))];
     grading::join(&mut long.iter_mut().collect::<Vec<_>>());
     ends::close(&mut long, &[], &[], &ground);
     assert!(long[0].points[0][0] < -5.0 && long[0].mouths.len() == 1);
-    grading::seams(&mut long.iter_mut().collect::<Vec<_>>(), &[0, 0]);
+    grading::seams(&mut long.iter_mut().collect::<Vec<_>>(), &[0, 0], |_| false);
     assert!(faults(&long).is_empty(), "{:?}", faults(&long));
     // a house too near for a turning place: the kerb is led round the end
     let mut one = vec![road(0, "street", Vec2::ZERO, Vec2::X * 100.0)];
@@ -739,7 +778,7 @@ fn ends_of_two_plans_come_level() {
         stub.points.iter_mut().for_each(|p| p[1] += step - p[0] * 0.02);
         let mut way = road(0, Vec2::ZERO, Vec2::X * 700.0);
         let mut side = road(1, Vec2::new(at, 0.0), Vec2::new(at, 200.0));
-        let changed = grading::seams(&mut [&mut stub, &mut way, &mut side], &[0, 1, 1]);
+        let changed = grading::seams(&mut [&mut stub, &mut way, &mut side], &[0, 1, 1], |_| false);
         assert!(changed[1], "{changed:?}");
         assert!((way.points[0][1] - stub.points.last().unwrap()[1]).abs() < 0.03, "{} on {}", way.points[0][1], stub.points.last().unwrap()[1]);
         assert!((stub.points.last().unwrap()[1] - 60.0 - step).abs() < 0.5, "the stub stays");
@@ -749,7 +788,7 @@ fn ends_of_two_plans_come_level() {
         let mut stub = road(0, Vec2::new(-160.0, 0.0), Vec2::ZERO);
         stub.points.iter_mut().for_each(|p| p[1] += step);
         let was = fixed.points.clone();
-        grading::seams(&mut [&mut fixed, &mut stub], &[usize::MAX, 0]);
+        grading::seams(&mut [&mut fixed, &mut stub], &[usize::MAX, 0], |_| false);
         assert_eq!(fixed.points, was);
         assert!((stub.points.last().unwrap()[1] - was[0][1]).abs() < 0.03);
     }
