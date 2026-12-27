@@ -968,17 +968,17 @@ impl Hang {
         let q = [st.quirk[0], -st.quirk[1]];
         // (every third keeps one arm half bent, as if something were in that hand a moment ago)
         let bent = ((st.quirk[0] * 53.0).rem_euclid(1.0) < 0.34).then_some((st.quirk[1] > 0.0) as usize);
-        let elbow = |side: usize| 15.0 + if bent == Some(side) { 17.0 } else { 0.0 } + 5.0 * st.quirk[2 + side] - 3.0 * st.female + 8.0 * st.elder + 3.0 * st.heavy - 3.0 * st.child;
+        let elbow = |side: usize| 15.0 + if bent == Some(side) { 17.0 } else { 0.0 } + 9.0 * st.quirk[2 + side] - 3.0 * st.female + 8.0 * st.elder + 3.0 * st.heavy - 3.0 * st.child;
         // (no two arms hang alike: one hand at least some two centimetres ahead of the other, the one over the leg that
         // rests when neither is; a bent elbow brings the hand forward by about half as much as the whole arm would)
-        let hand = |side: usize| 3.0 * q[side] + 0.45 * elbow(side);
+        let hand = |side: usize| 6.0 * q[side] + 0.45 * elbow(side);
         let gap = hand(0) - hand(1);
         let more = if gap.abs() < 2.0 { (if gap.abs() < 0.2 { -st.leg() } else { gap.signum() }) * (2.0 - gap.abs()) * 0.5 } else { 0.0 };
         let (q, r) = (q[side], st.quirk[2 + side]);
         Hang {
-            ahead: (-3.0 + 3.0 * q + if side == 0 { more } else { -more } + 2.5 * st.elder - 2.0 * st.heavy).to_radians(),
+            ahead: (-3.0 + 6.0 * q + if side == 0 { more } else { -more } + 2.5 * st.elder - 2.0 * st.heavy).to_radians(),
             elbow: elbow(side).to_radians(),
-            out: (6.0 - 1.5 * st.female + 5.0 * st.heavy + 1.5 * r).to_radians(),
+            out: (6.0 - 1.5 * st.female + 5.0 * st.heavy + 3.5 * r).to_radians(),
             turned: (14.0 + 14.0 * q + 9.0 * st.heavy).to_radians(),
             // (from nearly open to loosely closed; everybody half clenched is a row of mittens)
             curl: (1.08 + 0.32 * r + 0.18 * st.elder - 0.1 * st.female).max(0.8),

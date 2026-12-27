@@ -20,6 +20,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
+- The waves that feed it now fall as whole white breakers with a sheet of torn foam behind them, where there were a few thin streaks. The
+  water on the sand is milky with air instead of clear as a pool, and the sand it has just left is darker and shines.
 
 ### Full avenues downtown
 - People walk along the main streets, where the shops and stops are, unless the way round is a third longer, so the avenues of a
@@ -29,6 +31,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   of day, that hour's cars are on the streets at once. Fewer black cars, more silver, blue and red ones.
 - The kerbs of a big city are full of parked cars, those near the camera first (about three of four spaces, was less than one), the
   avenues carry more traffic at rush hour, and people who wait for a bus stand along the pavement instead of in a knot round the pole.
+
+### Broken rock and soft snow
+- High mountains are no longer folded like paper: ridge lines wind, ledges have humps and notches, and walls have rough edges,
+  under snow as well as bare. Ground below 260 m above the sea keeps its shape.
+- Snow lies on a stone as a rounded cushion with the rock showing at its sides, not as a flat white slab.
+- Sand on a brook's bank covers the stones under it, and more of the bed is washed clean.
 
 ### Brooks that lie level
 - A brook runs from pool to pool: each pool is as level as a table, with a short run over stones down to the next. Its bed is flat
@@ -3119,6 +3127,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### No black patches on shop fronts
+- Shop fronts and windows that stand back under the floors above keep their daylight when the building's rooms load. They
+  took the light of the room behind them, which is dark while its lamps are off.
+
 ### Bakery windows, office lights and bronze glass
 - A bakery's window is full: four steps of bread under a row of lamps.
 - The ceiling lights behind office glass differ from firm to firm (panels, strips along or across, spots), some tubes are
@@ -3303,6 +3315,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   long, out over roads. Weeping boughs now end a hand or two above the ground, and a test guards every deciduous tree.
 - Fern fronds are rows of slender leaflets with light between them, not broad paddles; tree ferns too.
 - A leaf right before the lens thins out instead of filling the view.
+
+### Skin with zones, uneven hairlines, arms of their own (people version 88)
+- Skin up close is redder on nose, ears and cheeks, oilier on brow and nose, dull on the jaw, and shows its pores at arm's length.
+- Hairlines thin out over a centimetre, unevenly, with fine short hairs in them.
+- Women's heads are narrower at the jaw, with slightly larger eyes. The ends of long hair taper.
+- Arms at rest differ more from person to person.
 
 ## 0.1.0
 
