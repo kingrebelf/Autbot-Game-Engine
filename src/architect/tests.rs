@@ -571,10 +571,22 @@ fn roads_go_on_into_each_other_or_close() {
     ends::close(&mut past, &[], &[], &ground);
     assert_eq!(past[0].points.last().unwrap()[0], 100.0);
     assert!(past[2].points[0][0] == 100.0 && past[2].finish[0].is_none());
+    // a street that runs along on another before it ends there stops where it comes onto it
+    let bent = [Vec2::new(100.0, -120.0), Vec2::new(100.0, -4.0), Vec2::new(106.0, 0.0), Vec2::new(170.0, 0.0)];
+    let mut on = vec![road(0, "street", Vec2::ZERO, Vec2::X * 300.0), router.build_line(1, "street", &bent, "test").unwrap()];
+    ends::close(&mut on, &[], &[], &ground);
+    let stop = on[1].points.last().unwrap();
+    assert!((stop[0] - 100.0).abs() < 3.0 && stop[2].abs() < 0.1, "{stop:?}");
     // two pieces of a street that meet just past a crossing meet at it instead
     let mut late = vec![road(0, "street", Vec2::ZERO, Vec2::X * 109.0), road(1, "street", Vec2::new(100.0, -80.0), Vec2::new(100.0, 80.0)), road(2, "street", Vec2::X * 109.0, Vec2::X * 220.0)];
     ends::close(&mut late, &[], &[], &ground);
     assert_eq!((late[0].points.last().unwrap()[0], late[2].points[0][0]), (100.0, 100.0));
+    // and two that lap over each other, one wider than the other, meet at one place, where the wide one has narrowed
+    let mut lap = vec![wide(road(0, "main", Vec2::ZERO, Vec2::X * 208.6)), road(1, "street", Vec2::X * 200.0, Vec2::X * 400.0)];
+    ends::close(&mut lap, &[], &[], &ground);
+    grading::join(&mut lap.iter_mut().collect::<Vec<_>>());
+    assert_eq!(lap[0].points.last().unwrap()[0], lap[1].points[0][0]);
+    assert!(matches!(lap[0].finish[1], Some(ends::Finish::Taper { len, .. }) if len > 7.0) && faults(&lap).is_empty(), "{:?}", faults(&lap));
     // what a road opens its kerbs for stays where it is when the road grows at its start
     let mut long = vec![road(0, "street", Vec2::ZERO, Vec2::X * 200.0), road(1, "street", Vec2::X * 120.0, Vec2::new(120.0, 90.0))];
     grading::join(&mut long.iter_mut().collect::<Vec<_>>());

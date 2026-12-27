@@ -940,6 +940,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
 ### Shops with a trade, a name and rooms to match
+- Roads: two pieces of a street that lap over each other or meet a few metres past a crossing now meet at one place, so a wide
+  one narrows to the other instead of its kerb jumping. A street that runs along on another before it ends there stops where it
+  comes onto it.
 - Cities: the last faults the road check found in a city of 300,000 people are gone (0 clashes, open ends, jumps in width and bad connectors). Lanes run to where two roads meet end to end instead of stopping 4 m short; both lanes of a wide road go round a turning place side by side; streets that have met another are no longer led across a square; pieces of a street are joined at a crossing, not 9 m past it; kerbs keep their gaps in place when a road grows at its start; a road from an airport gate no longer goes round and crosses itself.
 - Blocks and shops on a slope stand in it: the land runs on up to their walls, which go down to it, and is cut only where
   it lies higher than the floor. Beside a street on an embankment they rise to it. It used to be heaped up round them to the level of the floor, with paths climbing along
