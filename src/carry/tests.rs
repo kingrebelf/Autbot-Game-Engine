@@ -133,6 +133,24 @@ fn normal(n: u32) -> Vec3 {
     Vec3::from([0, 8, 16].map(|k| (n >> k & 255) as u8 as i8 as f32 / 127.0))
 }
 
+#[test]
+fn people_are_found_wherever_the_list_moves_them() {
+    let mut list: Vec<crate::scene::Entity> = (0..1000).map(|id| crate::scene::Entity { id, ..Default::default() }).collect();
+    let mut w = World::default();
+    for id in [5, 400, 999] {
+        w.held.insert(id, Held { slot: id as usize, ..Held::with(1, id) });
+    }
+    list.drain(100..350);
+    list.remove(3);
+    w.find(&list);
+    for id in [5, 400, 999] {
+        assert_eq!(list[w.held[&id].slot].id, id);
+    }
+    list.pop();
+    w.find(&list);
+    assert!(list.get(w.held[&999].slot).is_none());
+}
+
 /// Triangles look the way their normals do, and nothing is out of size.
 #[test]
 fn the_models_are_sound() {

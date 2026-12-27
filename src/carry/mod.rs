@@ -670,6 +670,33 @@ impl World {
         }
     }
 
+    /// Where they are in the list now: a few places off when somebody left since the poses, anywhere when a part of the
+    /// world was loaded or let go.
+    fn find(&mut self, list: &[crate::scene::Entity]) {
+        let mut lost: FxHashMap<u32, usize> = Default::default();
+        for (&id, h) in self.held.iter_mut() {
+            if list.get(h.slot).is_some_and(|x| x.id == id) {
+                continue;
+            }
+            let from = h.slot.saturating_sub(64).min(list.len());
+            match list[from..(h.slot + 8).min(list.len()).max(from)].iter().position(|x| x.id == id) {
+                Some(i) => h.slot = from + i,
+                None => _ = lost.insert(id, usize::MAX),
+            }
+        }
+        if lost.is_empty() {
+            return;
+        }
+        for (i, x) in list.iter().enumerate() {
+            if let Some(at) = lost.get_mut(&x.id) {
+                *at = i;
+            }
+        }
+        for (id, at) in lost {
+            self.held.get_mut(&id).unwrap().slot = at;
+        }
+    }
+
     /// Once a frame, before the poses.
     pub fn begin(&mut self) {
         let t = self.tick;
@@ -722,17 +749,16 @@ pub fn draw(e: &mut Engine, list: &[crate::scene::Entity], b2r: DMat3, center: D
         return;
     }
     let t0 = crate::perf::Stopwatch::new();
-    let world = std::mem::take(&mut e.carry);
+    let mut world = std::mem::take(&mut e.carry);
+    world.find(list);
     let mut ranges: FxHashMap<String, Option<MeshRange>> = Default::default();
     let fb = e.frame_body;
-    let mut made = 0;
+    let mut spent = 0.0;
     for (&id, h) in &world.held {
         if h.at.is_empty() {
             continue;
         }
-        // (they were in the list a moment ago: a few places off at most)
-        let near = h.slot.saturating_sub(64)..(h.slot + 8).min(list.len());
-        let Some(x) = list.get(h.slot).filter(|x| x.id == id).or_else(|| list.get(near)?.iter().find(|x| x.id == id)) else { continue };
+        let Some(x) = list.get(h.slot).filter(|x| x.id == id) else { continue };
         if x.unseen || e.anims.ragdolls.active(id) || e.body_or_home(&x.body) != fb {
             continue;
         }
@@ -751,14 +777,16 @@ pub fn draw(e: &mut Engine, list: &[crate::scene::Entity], b2r: DMat3, center: D
                 if let Some(r) = e.renderer.ent_meshes.get(name) {
                     return Some(*r);
                 }
-                // (a few a frame)
-                if made >= 3 {
+                // (what is made to measure takes a while: the rest of it in the next frames)
+                if t.worn() && spent > 3.0 {
                     return None;
                 }
-                made += 1;
+                let t1 = crate::perf::Stopwatch::new();
                 let rig = world.rigs.get(&h.model).and_then(|r| r.1.as_deref());
                 let mesh = models::make(*t, name.rsplit(':').next().and_then(|k| k.parse().ok()).unwrap_or(0), rig);
-                Some(e.renderer.add_entity_mesh(name, &mesh))
+                let range = e.renderer.add_entity_mesh(name, &mesh);
+                spent += t1.ms();
+                Some(range)
             });
             let Some(mesh) = range else { continue };
             let c = h.tint.filter(|c| c.0 == *t).map_or_else(|| tint(*t, h.seed), |c| c.1);
