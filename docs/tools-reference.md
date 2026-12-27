@@ -2392,11 +2392,11 @@ Traffic density in vehicles per hour per lane: a class's 24 hourly values or its
 
 ### `road_network_check`
 
-Validate the road network: lanes with no way on or that cannot be entered, one-way dead ends, the strongly connected part of the lane graph, connectors that cross badly or kink, conflicting signal greens, overlapping parking, walking graph pieces.
+Validate the road network: lanes with no way on or that cannot be entered, one-way dead ends, the strongly connected part of the lane graph, connectors that cross badly or kink, conflicting signal greens, streets that end in the open, roads that change their width in one step, overlapping parking, walking graph pieces. `clashes` lists what is wrong with the streets and highways of everything that is built, in and between towns (buildings on roads, kerbs across lanes, doubled roads, steps, loose ends, jumps in width); a clean world has a count of 0.
 
 No parameters.
 
-Returns: `{ok, errors, warnings, lanes, largest_component, components, dead_end_lanes, unreachable_lanes, bad_connectors, signal_violations, parking_overlaps, walk_components, stats}`
+Returns: `{ok, errors, warnings, lanes, largest_component, components, dead_end_lanes, unreachable_lanes, bad_connectors, signal_violations, parking_overlaps, walk_components, open_ends, width_steps, stats, clashes: {count, kinds, first: [{kind, pos, length_m, what}]}}`
 
 ### `set_turn_rule`
 

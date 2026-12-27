@@ -1539,6 +1539,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     // the oil between them)
     b *= 1.0 + polish * mix(-0.25, 0.12, smoothstep(0.35, 0.7, age)) - 0.72 * drip;
     rough -= 0.15 * polish + 0.1 * drip;
+    g_sheen = clamp(0.74 + 0.40 * streak + 0.30 * stain + 0.12 * track, 0.42, 1.0);
     // where they stop, oil in round drips; on open ground here and there
     if (fw < 0.05) {
         let o = road_cells(uv * 1.7, 209u);
@@ -1638,10 +1639,12 @@ fn iron_cover(d: vec2f, size: f32, fw: f32) -> vec3f {
     let rim = line_aa(r - s + 0.012, 0.03, fw);
     var g = 0.0;
     if (fw < 0.02) {
-        let q = d / 0.035;
+        let q = d / 0.052;
         // studs in a lattice, inside a plain ring
         let stud = smoothstep(0.28, 0.38, abs(fract(q.x + q.y) - 0.5)) * smoothstep(0.28, 0.38, abs(fract(q.x - q.y) - 0.5));
         g = (1.0 - stud) * step(r, s - 0.06) * (1.0 - smoothstep(0.006, 0.02, fw));
+        // (dirt fills the pattern in part)
+        g *= 0.35 + 0.65 * smoothstep(-0.25, 0.3, vn(d * 5.0, 240u));
         g *= step(0.018, r) * (1.0 - step(length(vec2f(abs(d.x) - s * 0.62, d.y)), 0.02));
     }
     return vec3f(lid, rim, g);
@@ -1651,12 +1654,12 @@ fn lay_iron(m: ptr<function, Mt>, c: vec3f, d: vec2f, fade: f32, fw: f32) {
     if (lid <= 0.0) { return; }
     let rust = 0.5 + 0.5 * vn(d * 9.0, 229u);
     // raised metal is kept bright by the tyres, the rest rusts and fills with dirt
-    let iron = mix(mix(vec3f(0.034, 0.028, 0.023), vec3f(0.026, 0.025, 0.024), rust), vec3f(0.075, 0.071, 0.066), c.z);
+    let iron = mix(mix(vec3f(0.034, 0.028, 0.023), vec3f(0.026, 0.025, 0.024), rust), vec3f(0.046, 0.042, 0.037), c.z);
     (*m).alb = mix((*m).alb, iron, lid);
     (*m).alb = mix((*m).alb, vec3f(0.012), c.y * fade);
-    (*m).rough = mix((*m).rough, 0.86 - 0.30 * c.z, lid);
+    (*m).rough = mix((*m).rough, 0.86 - 0.12 * c.z, lid);
     (*m).h += lid * c.z * 0.0022 - c.y * fade * 0.003;
-    (*m).f0 = mix((*m).f0, 0.13, lid * c.z);
+    (*m).f0 = mix((*m).f0, 0.06, lid * c.z);
 }
 
 // `kind`: bit 0 a yellow double centre line (the Americas), bit 1 a kerb at both edges.
@@ -1694,6 +1697,20 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32, wq: vec2f) 
         m.g = mix(m.g, t.g * 0.8, pan);
         m.ao = mix(m.ao, t.ao, pan);
         cut = max(cut * (1.0 - pan), j * pan);
+    }
+
+    if (kerbed && from_kerb < 0.9 && px.y < 0.5) {
+        // What the street sheds ends up here: silt in long tongues, leaves and paper swept into heaps, bare in between
+        let swept = smoothstep(-0.25, 0.45, vn(vec2f(x * 0.19, 3.5 * sign(y)), 312u) + 0.3 * vn(vec2f(x * 0.9, 1.5 * sign(y)), 313u));
+        let reach = 0.10 + 0.50 * swept + 0.16 * vn(uv * vec2f(1.3, 3.0), 314u);
+        let lies = smoothstep(reach + 0.06 + px.y, reach - 0.12, from_kerb) * (0.35 + 0.65 * swept);
+        let bits = fbm_aa(uv * vec2f(11.0, 17.0), 4u, 315u, 17.0, fw);
+        let heap = smoothstep(-0.15, 0.55, bits + 0.45 * swept - 0.3);
+        let silt = mix(vec3f(0.084, 0.076, 0.065), vec3f(0.047, 0.038, 0.029), heap) * (1.0 + 0.5 * bits);
+        m.alb = mix(m.alb, silt, 0.74 * lies * smoothstep(-0.75, 0.1, bits + 0.5 * swept));
+        m.rough = mix(m.rough, 0.95, lies);
+        m.h += 0.004 * lies * heap;
+        cut = max(cut, lies * 0.8);
     }
 
     // Covers of sewers (round, in the lanes), of valves (hand-sized), and gullies at the kerb.
@@ -1749,7 +1766,9 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32, wq: vec2f) 
         var col = vec3f(0.62, 0.62, 0.59);
         if (yellow && center) {
             stripe = line_aa(offset - 0.1, 0.1, px.y) + line_aa(offset + 0.1, 0.1, px.y);
-            if (stripe > edge) { col = vec3f(0.60, 0.37, 0.045); }
+            // (turning cars and those that cut the corner scrub it, and leave their rubber on it)
+            let scrub = smoothstep(-0.1, 0.45, vn(vec2f(x * 0.13, 5.5), 277u) + 0.4 * vn(uv * vec2f(0.9, 2.0), 278u));
+            if (stripe > edge) { col = vec3f(0.52, 0.325, 0.05) * (1.0 - 0.38 * scrub); }
         }
         let mark = max(edge, stripe) * (1.0 - smoothstep(0.65, 2.4, px.y));
         if (mark > 0.0) {
@@ -2596,7 +2615,7 @@ fn road_low(dip: f32, uv: vec2f, wear: vec3f, half: f32, wq: vec2f, fw: f32) -> 
     if (fw < 0.18) { ragged = vn(vec2f(uv.x * 1.1, uv.y * 2.9), 268u) * 0.045 * (1.0 - smoothstep(0.09, 0.18, fw)); }
     if (fw < 0.06) { ragged += vn(wq * 8.3, 269u) * 0.02 * (1.0 - smoothstep(0.03, 0.06, fw)); }
     let crown = 1.0 - smoothstep(0.0, 0.45, abs(uv.y) / half);
-    return dip * 0.52 + long * 0.20 + wear.x * (0.11 + 0.13 * sunk) + 0.13 * sunk + 0.012 + ragged - crown * 0.05;
+    return dip * 0.52 + long * 0.20 + wear.x * (0.11 + 0.13 * sunk) + 0.13 * sunk + 0.035 + ragged - crown * 0.05;
 }
 
 // How low a spot of a town surface lies, 0 a crest .. 1 the deepest hollow (puddle_cover fills them in that order):

@@ -1011,6 +1011,7 @@ fn t_check(e: &mut Engine, _p: &Value) -> Result<Value, String> {
         a.truncate(40);
     }
     v["stats"] = summary(&net);
+    v["clashes"] = crate::architect::agent::world_clashes();
     Ok(v)
 }
 
@@ -1172,8 +1173,8 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(obj("area", "{center: [x, z], radius, scale, class?}: a multiplier inside a circle."))
             .param(boolean("reset", "Back to the defaults."))
             .run(t_density),
-        Tool::new("road_network_check", "roads", "Validate the road network: lanes with no way on or that cannot be entered, one-way dead ends, the strongly connected part of the lane graph, connectors that cross badly or kink, conflicting signal greens, overlapping parking, walking graph pieces.")
-            .returns("{ok, errors, warnings, lanes, largest_component, components, dead_end_lanes, unreachable_lanes, bad_connectors, signal_violations, parking_overlaps, walk_components, stats}")
+        Tool::new("road_network_check", "roads", "Validate the road network: lanes with no way on or that cannot be entered, one-way dead ends, the strongly connected part of the lane graph, connectors that cross badly or kink, conflicting signal greens, streets that end in the open, roads that change their width in one step, overlapping parking, walking graph pieces. `clashes` lists what is wrong with the streets and highways of everything that is built, in and between towns (buildings on roads, kerbs across lanes, doubled roads, steps, loose ends, jumps in width); a clean world has a count of 0.")
+            .returns("{ok, errors, warnings, lanes, largest_component, components, dead_end_lanes, unreachable_lanes, bad_connectors, signal_violations, parking_overlaps, walk_components, open_ends, width_steps, stats, clashes: {count, kinds, first: [{kind, pos, length_m, what}]}}")
             .run(t_check),
         Tool::new("set_turn_rule", "roads", "Allow or ban every movement from one road to another at a junction (a turn restriction, or allowing a U-turn the defaults ban).")
             .param(int("junction", "Junction id.").req().min(0.0))

@@ -528,9 +528,8 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     let mut nodes: Vec<(Vec2, f32, &SettlementPlan, &str)> = districts.iter().map(|d| (Vec2::from(d.centre), d.radius_m, &d.plan, d.name.as_str())).collect();
     let near: Vec<&Older> = opt.older.iter().filter(|o| nodes.iter().any(|n| n.0.distance(o.centre) - n.1 - o.radius < QUARTER_GAP_M)).collect();
     nodes.extend(near.iter().map(|o| (o.centre, o.radius, &*o.plan, o.name.as_str())));
+    let rs = Library::get().resolve(&Profile { settlement: "city".into(), overrides: base.overrides.clone(), ..base.clone() })?;
     if nodes.len() > 1 {
-        let city_prof = Profile { settlement: "city".into(), overrides: base.overrides.clone(), ..base.clone() };
-        let rs = Library::get().resolve(&city_prof)?;
         let c = opt.centre;
         let half = nodes.iter().map(|d| d.0.distance(c) + d.1).fold(0.0f32, f32::max) + 300.0;
         let cache = HeightCache::new(g, c, half, (half / 600.0).clamp(2.0, 20.0));
@@ -594,8 +593,20 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     let mut all = arterials;
     districts.iter_mut().for_each(|d| all.append(&mut d.plan.roads));
     super::junctions::reach_roads(&mut all, &houses, g);
+    // streets that stop short of each other are joined, across the districts too; what still leads nowhere closes in a
+    // turning place, and those that an arterial has come to open again
+    let solid = super::ends::solids(districts.iter().map(|d| &d.plan).chain(near.iter().map(|o| &*o.plan)));
+    let whose: Vec<Option<usize>> = std::iter::repeat_n(None, own).chain(counts.iter().enumerate().flat_map(|(i, n)| std::iter::repeat_n(Some(i), *n))).collect();
+    let more = super::ends::link(&all, &|k| whose[k].map_or(&rs, |i| &prepared[i].1), &solid, g, opt.seed, own);
+    if !more.is_empty() {
+        notes.push(format!("{} street(s) were carried on to others near their ends.", more.len()));
+    }
+    let was: Vec<_> = all.iter().map(|r| r.finish).collect();
+    let others: Vec<Road> = more.iter().chain(near.iter().flat_map(|o| &o.plan.roads)).cloned().collect();
+    super::ends::close(&mut all, &others, &solid, g);
     let mut rest = all.split_off(own);
     let mut arterials = all;
+    arterials.extend(more);
     for (d, n) in districts.iter_mut().zip(counts) {
         let next = rest.split_off(n);
         d.plan.roads = std::mem::replace(&mut rest, next);
@@ -608,6 +619,12 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
         let g = Graded::new(land, &discs);
         roads.iter_mut().for_each(|r| r.reground(&g));
         districts.iter_mut().for_each(|d| super::settlement::seat(&mut d.plan, &g));
+    }
+    let mut at = own;
+    for d in &mut districts {
+        let n = d.plan.roads.len();
+        super::ends::follow_kerb(&mut d.plan.features, &d.plan.roads, &was[at..at + n]);
+        at += n;
     }
     resolve_conflicts(&mut districts, &arterials, &mut notes);
     let label = format!("{}-district {} city", districts.len(), base.era.replace('_', " "));
