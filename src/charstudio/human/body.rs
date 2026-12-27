@@ -312,6 +312,8 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             let temple = 0.065 * front * sm(7.40, 7.80, y);
             let crown = 0.05 * sm(7.85, 8.25, y);
             q.x *= 1.0 - (jaw + cheek + temple + crown) * side;
+            // (a brow is round from side to side too, not a wall)
+            q.z -= 0.075 * grown * sm(7.50, 7.80, y) * front * sm(0.12, 0.60, x);
             q.y -= 0.038 * grown * sm(8.10, 8.50, y) * sm(0.0, 0.55, x);
         }
     }
