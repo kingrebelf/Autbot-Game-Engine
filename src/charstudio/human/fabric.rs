@@ -254,7 +254,8 @@ impl Canvas {
         let per = self.per();
         let wide = ((5.2 * 2.0 * per) as usize).min(self.w) - 1;
         let reach = (REACH * per) as usize;
-        for tone in [false, true] {
+        // (twice: what is evened out leaves a little of its own behind)
+        for tone in [false, false, true] {
             if tone {
                 std::mem::swap(&mut self.grey, &mut self.high);
             }
@@ -602,7 +603,8 @@ mod tests {
             let wide = (10.4 * c.per()) as usize - 1;
             let broad = c.blurred((0.12 * c.per()) as usize);
             let at = |x: usize, y: usize| broad[y * c.w + x];
-            let far = (0.35 * c.per()) as usize;
+            // (a centimetre and a half from the seam: as near as the evening out leaves clean)
+            let far = (0.15 * c.per()) as usize;
             for y in (c.h / 5..c.h * 3 / 4).step_by(7) {
                 let (l, r) = (at(far, y), at(wide - far, y));
                 assert!((l - r).abs() < 0.12, "{kind}: {l} and {r} mm on the two sides of the back seam, row {y}");
