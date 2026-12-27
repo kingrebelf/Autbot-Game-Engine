@@ -64,6 +64,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Water in front of the camera has fine, sharp ripples 5 cm to half a metre long. It was a smooth surface with long streaks.
 - Clouds mirror in the sea as soft patches. Their edges lay on near water as thin pale outlines, like contour lines on a map.
 
+### Calm bays
+- A wide bay only a metre or two deep has no breakers any more, whose foam lay on it in flat patches far from the shore:
+  waves come in only where the sea is deep within 60 m, and a sheltered edge just laps. Boats, swimmers and floating
+  things follow the same rule (`swell::lift`).
+- Wet shingle a dozen metres off and more no longer shows a fine bluish grain.
+
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
 - The waves that feed it now fall as whole white breakers with a sheet of torn foam behind them, where there were a few thin streaks. The

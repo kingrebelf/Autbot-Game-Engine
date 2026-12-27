@@ -290,7 +290,7 @@ impl Player {
             return (0.0, -1.0e9);
         }
         // (the surface moves with the swell and the surf: a swimmer rides them)
-        let sea = wl as f64 + crate::swell::offset(dir * body.radius, wl - ground, wl - body.sea_level, env.time, env.wind) as f64;
+        let sea = wl as f64 + crate::swell::lift(body, env.stamps, dir, wl - ground, wl, env.time, env.wind) as f64;
         let alt = self.pos.length() - body.radius;
         ((sea - alt).max(0.0), sea - alt - self.eye_height as f64)
     }
@@ -662,7 +662,7 @@ impl Player {
                         let (gr, wl) = body.height_water_dir(dir, env.stamps);
                         let eye = p.length() - r0 + self.eye_height as f64;
                         if gr < wl && eye > wl as f64 - 0.05 {
-                            let lift = crate::swell::offset(dir * body.radius, wl - gr, wl - body.sea_level, env.time, env.wind) as f64;
+                            let lift = crate::swell::lift(body, env.stamps, dir, wl - gr, wl, env.time, env.wind) as f64;
                             let min = wl as f64 + lift.max(0.0) + 0.4;
                             if eye < min {
                                 p = dir * (r0 + min - self.eye_height as f64);

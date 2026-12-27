@@ -37,6 +37,7 @@ struct VOut {
     @location(3) @interpolate(flat) body: u32,
     @location(5) warm: f32,     // 0 cool seas .. 1 tropical seas (by latitude on planets with climates): clear and turquoise over shallows
     @location(4) flow: vec3f,   // rivers: which way the water runs (body space), length 0..1; zero on lakes and seas
+    @location(9) reach: f32,    // 1 on a shore that lies open to deep water, 0 on a wide shelf where no wave has the depth to break
     @location(7) tarn: f32,     // 1 on a cirque lake (water far above the sea): dark, teal-blue glacial water
     @location(8) silt: vec4f,   // a river's silt off its delta: how much (g_plume in planet.wgsl), where along the coast (m) and how far out (g_plume_c), and how much of a fan this is (g_delta)
     @location(6) wave: vec4f,   // x the depth of the still water, y how far the swell and the surf lift it here (m),
@@ -107,13 +108,14 @@ fn surf_crest(depth: f32, along: f32) -> f32 {
 
 // (`cell`: the mesh's spacing here; where it is too coarse for a crest the breakers stay low, or they came out as tents.)
 // How far the surf lifts the water: breakers in the last few metres of depth, then the swash up the beach.
-fn surf_lift(depth: f32, along: f32, cell: f32) -> f32 {
+fn surf_lift(depth: f32, along: f32, cell: f32, reach: f32) -> f32 {
     let w = clamp(G.swell2.y, 0.0, 3.0);
     // (half a metre by an ordinary breeze: lower, a breaker showed the beach no face and lay on the water like paper)
     let breaker = mix(0.48, 0.18, smoothstep(0.9, 2.2, cell)) * min(w, 1.0 + 0.5 * max(w - 1.0, 0.0)) * surf_crest(depth, along) * smoothstep(0.15, 0.9, depth) * (1.0 - smoothstep(2.0, 4.0, depth));
     let v = fract(G.swell2.x + along + 0.05);
     let sw = smoothstep(0.0, 0.15, v) * (1.0 - smoothstep(0.15, 0.95, v));
-    return breaker + 0.30 * w * sw * (1.0 - smoothstep(0.0, 1.0, depth)) * smoothstep(-0.5, -0.05, depth);
+    // (`reach`, WBed: a sheltered shallow bay has no breakers and only laps at its edge)
+    return breaker * reach + mix(0.35, 1.0, reach) * 0.30 * w * sw * (1.0 - smoothstep(0.0, 1.0, depth)) * smoothstep(-0.5, -0.05, depth);
 }
 
 // with_bed: the colour pass wants the depth of the water everywhere. The depth pre-pass (vs_depth) does
@@ -128,6 +130,7 @@ struct WBed {
     bed: f32,
     wl: f32,
     bar: f32,       // how high the lowest ridge stands that a wave must cross to come here (the bed itself on an open beach)
+    reach: f32,     // whether deep water lies near: only there do waves come in to break
     flow: vec3f,
     fall: vec2f,
     silt: vec4f,
@@ -168,6 +171,7 @@ fn water_bed(node: Node, vid: u32, with_bed: bool) -> WBed {
     w.k = k;
     w.bed = 0.0;
     w.bar = -1e6;
+    w.reach = 1.0;
     w.wl = sea;
     w.flow = vec3f(0.0);
     // (the colour pass wants a delta's plume, which reaches further out than its fan)
@@ -177,18 +181,20 @@ fn water_bed(node: Node, vid: u32, with_bed: bool) -> WBed {
     let river = (node.info & 0x8000u) != 0u;
     if (river || with_bed || dist0 < SWELL_FAR) {
         g_flow_on = river;
-        // The first look is the vertex's own. On the strip of sand that the waves run up, 24 more: out to 9 m in eight
-        // directions, the highest ground on each way, and of those the lowest. A hollow behind a ridge has one all round it,
-        // and filled as a round disc of water lying by itself on the sand.
+        // The first look is the vertex's own. In the shallows eight more, 60 m out all round, find the deepest water near: a
+        // bay a metre or two deep all over has no breakers, whose foam lay on it in flat patches. On the strip of sand that
+        // the waves run up, 24 more: out to 9 m in eight directions, the highest ground on each way, and of those the
+        // lowest. A hollow behind a ridge has one all round it, and filled as a round disc of water lying by itself.
         let shaped = shape_on(b);
         var q: ShapeQ;
         if (shaped) { q = shape_q_node(b, node_slot(node), g, k); }
         var way = 0.0;
-        for (var j = 0; j < 25; j++) {
+        var low = 0.0;
+        for (var j = 0; j < 33; j++) {
             var p = gp;
             if (j > 0) {
-                let a = f32((j - 1) / 3) * 0.7853982;
-                p = node_grid(node, g + vec2f(cos(a), sin(a)) * (3.0 * f32((j - 1) % 3 + 1) / node.cell));
+                let a = f32(select((j - 9) / 3, j, j < 9)) * 0.7853982;
+                p = node_grid(node, g + vec2f(cos(a), sin(a)) * (select(3.0 * f32((j - 9) % 3 + 1), 60.0, j < 9) / node.cell));
             }
             var h: f32;
             if (shaped) { h = terrain_height_q(b, p.wp, p.dir, q); } else { h = terrain_height(b, p.wp, p.dir); }
@@ -201,13 +207,19 @@ fn water_bed(node: Node, vid: u32, with_bed: bool) -> WBed {
                     w.fall = vec2f(g_rfall, g_rpool);
                 }
                 w.silt = vec4f(g_plume, g_plume_c, g_delta);
-                if (h < sea || h > sea + 0.6 || node.cell > 3.0 || w.wl - sea >= 0.01) { break; }
+                if (h < sea - 3.5 || h > sea + 0.6 || node.cell > 12.0 || w.wl - sea >= 0.01) { break; }
+                low = h;
+            } else if (j < 9) {
+                low = min(low, h);
+                if (j < 8) { continue; }
+                w.reach = smoothstep(2.4, 3.6, sea - low);
+                if (w.bed < sea || node.cell > 3.0) { break; }
                 w.bar = 1e6;
-                continue;
+            } else {
+                if ((j - 9) % 3 == 0) { way = w.bed; }
+                way = max(way, h);
+                if ((j - 9) % 3 == 2) { w.bar = min(w.bar, way); }
             }
-            if ((j - 1) % 3 == 0) { way = w.bed; }
-            way = max(way, h);
-            if ((j - 1) % 3 == 2) { w.bar = min(w.bar, way); }
         }
     }
     return w;
@@ -227,11 +239,11 @@ fn water_out(node: Node, vid: u32, w: WBed) -> VOut {
     var lift = 0.0;
     if (dist0 < SWELL_FAR && wl - sea < 0.01) {
         let fade = 1.0 - smoothstep(0.6 * SWELL_FAR, SWELL_FAR, dist0);
-        lift = (swell_at(gp.wp, gp.dir, wl - bed, node.cell * (1.0 + w.k)).x + surf_lift(wl - bed, surf_along(gp.wp), node.cell * (1.0 + w.k))) * fade;
+        lift = (swell_at(gp.wp, gp.dir, wl - bed, node.cell * (1.0 + w.k)).x + surf_lift(wl - bed, surf_along(gp.wp), node.cell * (1.0 + w.k), w.reach)) * fade;
     }
     // (over a ridge the wave comes only when it stands higher than the ridge; else the hollow behind it stays dry)
     if (w.bar > bed) {
-        let over = surf_lift(wl - w.bar, surf_along(gp.wp), node.cell * (1.0 + w.k));
+        let over = surf_lift(wl - w.bar, surf_along(gp.wp), node.cell * (1.0 + w.k), w.reach);
         lift = min(lift, over) - 6.0 * max(w.bar - wl - over, 0.0);
     }
     let rel = node.center_rel + rot * (gp.off + gp.dir * (wl + lift));
@@ -242,6 +254,7 @@ fn water_out(node: Node, vid: u32, w: WBed) -> VOut {
     o.up = rot * gp.dir;
     o.depth = wl - bed + lift;
     o.flow = w.flow;
+    o.reach = w.reach;
     o.warm = 0.0;
     o.tarn = smoothstep(400.0, 800.0, wl - sea);
     o.silt = w.silt;
@@ -285,7 +298,7 @@ fn wc_bake(@builtin(global_invocation_id) gid: vec3u) {
     let a = (job.x * WC_VERTS + vid) * WC_STRIDE;
     wc_out[a] = vec4f(w.g, w.bed, w.wl);
     wc_out[a + 1u] = vec4f(w.flow, w.k);
-    wc_out[a + 2u] = vec4f(w.fall, w.bar, 0.0);
+    wc_out[a + 2u] = vec4f(w.fall, w.bar, w.reach);
     wc_out[a + 3u] = w.silt;
 }
 
@@ -301,6 +314,7 @@ fn water_cached(vid: u32, ni: u32) -> VOut {
     w.k = v1.w;
     w.fall = wc_in[a + 2u].xy;
     w.bar = wc_in[a + 2u].z;
+    w.reach = wc_in[a + 2u].w;
     w.silt = wc_in[a + 3u];
     return water_out(nodes[ni], vid, w);
 }
@@ -736,7 +750,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let crest = pow(0.5 + 0.5 * cos(6.2831853 * u), 10.0);
             let trail = (1.0 - smoothstep(0.0, 0.22, u)) * smoothstep(-0.3, 0.3, lump + 0.25);
             // (from afar and above they close up into a pale seam at the shore, not white scribble out in the bay)
-            let brk = smoothstep(0.1, 0.5, i.wave.x) * (1.0 - smoothstep(1.6, 3.0, i.wave.x)) * smoothstep(0.15, 1.2, G.swell2.y) * (1.0 - smoothstep(120.0, 420.0, dist) * smoothstep(0.5, 1.1, i.wave.x)) * mix(1.0, 0.35, smoothstep(150.0, 600.0, dist));
+            let brk = i.reach * smoothstep(0.1, 0.5, i.wave.x) * (1.0 - smoothstep(1.6, 3.0, i.wave.x)) * smoothstep(0.15, 1.2, G.swell2.y) * (1.0 - smoothstep(120.0, 420.0, dist) * smoothstep(0.5, 1.1, i.wave.x)) * mix(1.0, 0.35, smoothstep(150.0, 600.0, dist));
             let band = max(crest, trail * 0.75) * brk * smoothstep(-0.4, 0.2, lump);
             // (the lace below is the costly part: between the breakers, out past the waterline, there is no
             // foam for it to break up)
@@ -749,7 +763,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
                 let lace = foam_lace(wp, vec3f(t * 0.12, 0.0, t * 0.08)) * 0.8 + 0.2 * smoothstep(-0.3, 0.4, fine);
                 // (the lip of the water that runs up the sand is white all along it, and behind it lies a net of foam that
                 // thins out: a beach shows that line on the calmest day. Not round a pond, which has no surf)
-                let surf = smoothstep(0.10, 0.35, G.swell2.y) * (1.0 - i.tarn);
+                let surf = smoothstep(0.10, 0.35, G.swell2.y) * (1.0 - i.tarn) * mix(0.45, 1.0, i.reach);
                 let lip = (1.0 - smoothstep(0.0, 0.014 + 0.03 * gap, film)) * mix(0.15 + 0.60 * gap, 0.95, surf);
                 let edge = max(lip * (0.35 + 0.65 * lace), (1.0 - smoothstep(0.0, 0.015 + 0.11 * gap * pulse, film)) * (0.15 + 0.60 * gap) * (0.35 + 0.65 * lace));
                 let net = foam_break((1.0 - smoothstep(0.02, 0.22, film)) * (0.35 + 0.40 * gap), lace, wp, vec3f(t * 0.12, 0.0, t * 0.08), dist);
