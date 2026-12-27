@@ -4200,14 +4200,14 @@ fn facing_houses(n: vec3f, nn: vec3f, T: vec3f, at: vec3f, rel: vec3f, fw: f32) 
     for (var row = 0; row < 2; row++) {
         let far = f32(row);
         let t = STREET_W * (1.0 + 2.2 * far) / away;
-        let y = at.y + r.y * t + wave.y * 0.010 * t;
+        let y = at.y + r.y * t + wave.y * 0.005 * t;
         if (y < 0.0) {
             // the street: a pavement on the far side, asphalt before it
             let across = STREET_W * at.y / max(at.y - y, 1e-3);
             let lit_ = max(L.y, 0.0) * sun * 0.45 + sky * 0.6;
             return vec4f(mix(vec3f(0.085), vec3f(0.24, 0.23, 0.21), smoothstep(STREET_W - 5.2, STREET_W - 4.8, across)) * lit_, 1.0);
         }
-        let u = dot(at, T) + along * t + wave.x * 0.012 * t;
+        let u = dot(at, T) + along * t + wave.x * 0.0055 * t;
         if (row == 0) {
             // trees along the far pavement, in the shade of this side or in the sun
             let tt = (STREET_W - 3.5) / away;
