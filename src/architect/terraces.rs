@@ -5,6 +5,7 @@
 use super::geom::{self, Obb};
 use super::settlement::{SettlementPlan, Site};
 use super::sites::Pad;
+use super::terrain::Ground;
 use glam::Vec2;
 use std::collections::HashMap;
 
@@ -45,6 +46,40 @@ pub(super) fn dense(b: &Site) -> bool {
     !matches!(b.era.as_str(), "prehistoric" | "ancient" | "medieval" | "early_modern") && !b.stilts && (b.category == "commercial" || b.category == "residential" && b.floors >= 4)
 }
 
+/// Length of wall that shares one height of `Site::land`.
+const STEP: f32 = 3.0;
+/// Land this far below the level of a building's pad is left as it is: the wall goes down to it.
+const DEEP: f32 = 0.4;
+/// How far inside the walls the level ground of a building ends where the land outside is lower.
+const INSIDE: f32 = 1.0;
+
+/// The land along the four walls of a building.
+pub(super) fn land_beside(g: &dyn Ground, o: &Obb) -> [Vec<f32>; 4] {
+    if o.half.min_element() < 2.0 * INSIDE {
+        return Default::default();
+    }
+    std::array::from_fn(|k| {
+        let wall = turned(o, k);
+        let n = (wall.half.x * 2.0 / STEP).ceil().max(1.0);
+        (0..n as usize).map(|i| wall.to_world(Vec2::new(wall.half.x * ((2 * i + 1) as f32 / n - 1.0), -wall.half.y - 1.5))).map(|p| (g.height(p.x, p.y) * 100.0).round() / 100.0).collect()
+    })
+}
+
+/// The stretches of the wall on side `k` along which the ground is level: where the land would come over the floor, or
+/// near it anyhow. From, to (along the wall, from its middle) and how high the land lies over the level.
+fn held(b: &Site, k: usize, level: f32) -> Vec<(f32, f32, f32)> {
+    let (n, half) = (b.land[k].len() as f32, turned(&b.obb, k).half.x);
+    let at = |i: usize| half * (2.0 * i as f32 / n - 1.0);
+    let mut out: Vec<(f32, f32, f32)> = vec![];
+    for (i, h) in b.land[k].iter().map(|h| h - level).enumerate().filter(|(_, h)| *h > -DEEP) {
+        match out.last_mut().filter(|r| (r.1 - at(i)).abs() < 0.01) {
+            Some(r) => (r.1, r.2) = (at(i + 1), r.2.max(h)),
+            None => out.push((at(i), at(i + 1), h)),
+        }
+    }
+    out
+}
+
 fn pad(o: &Obb, level: f32, ease: f32) -> Pad {
     let (a, b) = (o.to_world(Vec2::new(0.0, -o.half.y)), o.to_world(Vec2::new(0.0, o.half.y)));
     Pad { a: a.into(), b: b.into(), half: o.half.x, ya: level, yb: level, ease, bare: false }
@@ -76,6 +111,8 @@ pub(super) fn pads(plan: &SettlementPlan) -> Vec<Pad> {
         near.dedup_by_key(|o| o.id);
         let (mut path, mut reach, mut lower) = ([PATH; 4], [0.0f32; 4], [false; 4]);
         let mut ease = 3.0f32;
+        // (a neighbour close by, or a house in its garden: level on that side whatever the land does)
+        let mut whole = [b.land[0].is_empty(); 4];
         for k in 0..4 {
             let wall = turned(&b.obb, k);
             let strip = |d: f32| Obb { c: wall.to_world(Vec2::new(0.0, -wall.half.y - d * 0.5)), half: Vec2::new(wall.half.x, d * 0.5), angle: wall.angle };
@@ -84,6 +121,7 @@ pub(super) fn pads(plan: &SettlementPlan) -> Vec<Pad> {
             let next = near.iter().filter(|o| o.obb.overlaps(&all)).map(|o| ((1..=36).map(|i| i as f32 * 0.25).find(|d| o.obb.overlaps(&strip(*d))).unwrap_or(LOOK) - 0.25, *o)).min_by(|a, b| a.0.total_cmp(&b.0));
             let Some((free, o)) = next else { continue };
             path[k] = PATH.min(free * 0.5 - 0.3).max(0.0);
+            whole[k] = true;
             ease = ease.min(free - 2.0 * path[k]);
             lower[k] = o.pad.is_some_and(|p| p > level);
             let step = o.pad.map_or(0.0, |p| (p - level).abs());
@@ -92,7 +130,28 @@ pub(super) fn pads(plan: &SettlementPlan) -> Vec<Pad> {
                 reach[k] = room(&lot, &b.obb, k).clamp(0.0, REACH.min((free - EDGE).max(0.0)));
             }
         }
-        close.push(pad(&wider(&b.obb, path), level, ease.clamp(EDGE, 3.0)));
+        let ease = ease.clamp(EDGE, 3.0);
+        if whole == [true; 4] {
+            close.push(pad(&wider(&b.obb, path), level, ease));
+        } else {
+            // (no higher than the land round it: under a floor well above the slope nothing needs filling, and a tall
+            // block of earth would show through the walls)
+            let top = b.land.iter().flatten().fold(f32::MIN, |a, h| a.max(*h)).min(level);
+            close.push(Pad { bare: true, ..pad(&wider(&b.obb, [-INSIDE; 4]), top, INSIDE * 0.9) });
+            for k in 0..4 {
+                let wall = turned(&b.obb, k);
+                let runs = if whole[k] { vec![(-wall.half.x, wall.half.x, 0.0)] } else { held(b, k, level) };
+                for (from, to, high) in runs {
+                    let o = Obb { c: wall.to_world(Vec2::new((from + to) * 0.5, -wall.half.y + (INSIDE * 1.5 - path[k]) * 0.5)), half: Vec2::new((to - from) * 0.5, (INSIDE * 1.5 + path[k]) * 0.5), angle: wall.angle };
+                    // (a bank up to land that lies higher)
+                    let bank = if whole[k] { ease } else { (1.5 + 1.6 * high.max(0.0)).clamp(EDGE, 7.0).min(if ease < 3.0 { ease } else { 7.0 }) };
+                    close.push(pad(&o, level, bank));
+                }
+                if !whole[k] {
+                    path[k] = -INSIDE;
+                }
+            }
+        }
         if let (Some(lot), true) = (b.lot, reach.iter().any(|r| *r > 0.0)) {
             // along a wall the whole width of the lot is level
             let mut m = std::array::from_fn(|k| reach[k].max(path[k]));
@@ -190,7 +249,42 @@ fn height(line: &[Vec2], r: &super::roads::Road, s: f32) -> f32 {
 mod tests {
     use super::super::{settlement, sites::Shaped};
     use super::*;
-    use crate::architect::terrain::{Flat, Ground};
+    use crate::architect::terrain::Flat;
+
+    /// A shop on a slope: the ground used to be heaped up round it to the level of its floor.
+    #[test]
+    fn land_runs_on_to_the_walls_of_a_shop_on_a_slope() {
+        struct Slope;
+        impl Ground for Slope {
+            fn height(&self, x: f32, _: f32) -> f32 {
+                60.0 + (x - 5000.0) * 0.1
+            }
+            fn water_level(&self) -> f32 {
+                0.0
+            }
+        }
+        let rs = crate::architect::tests::lib().resolve(&crate::architect::tests::profile("modern", "north_america", "middle", "town")).unwrap();
+        let mut plan = settlement::generate(&Flat { h: 60.0, water: 40.0 }, &rs, &settlement::Options { population: Some(300), seed: 4, ..Default::default() });
+        let mut b = plan.buildings[0].clone();
+        (b.floors, b.category, b.era, b.stilts, b.angle_deg, b.lot, b.pad) = (1, "commercial".into(), "modern".into(), false, 0.0, None, Some(60.0));
+        b.obb = Obb { c: Vec2::splat(5000.0), half: Vec2::new(14.0, 9.0), angle: 0.0 };
+        b.land = land_beside(&Slope, &b.obb);
+        (plan.buildings, plan.squares) = (vec![b], vec![]);
+        let p = pads(&plan);
+        let land = Shaped::new(&Slope, &[], &p);
+        let off = |x: f32, z: f32| land.height(5000.0 + x, 5000.0 + z) - Slope.height(5000.0 + x, 0.0);
+        // below: as it was, from the wall on and along both sides
+        for (x, z) in [(-14.2, 0.0), (-16.0, 5.0), (-14.0, 9.2), (-10.0, 9.5), (-10.0, -10.0), (-9.0, 12.0)] {
+            assert!(off(x, z).abs() < 0.05, "heaped up by {} at {x}, {z}", off(x, z));
+        }
+        // above: cut down to the level, and nowhere over it inside the walls
+        assert!((land.height(5014.5, 5000.0) - 60.0).abs() < 0.02);
+        for i in -14..=14 {
+            for j in -9..=9 {
+                assert!(land.height(5000.0 + i as f32, 5000.0 + j as f32) < 60.05, "over the floor at {i}, {j}");
+            }
+        }
+    }
 
     /// A pocket park on a corner between two sloping streets, with a tower on higher ground right behind it: its paths
     /// used to climb over the tower's level ground.
