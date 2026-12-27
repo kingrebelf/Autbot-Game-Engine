@@ -2131,7 +2131,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // bank is a wall, and along a stretch here and there.
     var alluv = 0.0;
     if (wet_world && h < wl + 3.5 && dist < 1500.0) {
-        alluv = (1.0 - smoothstep(wl + 1.3, wl + 2.7, h + 1.2 * (var2 - 0.5))) * (1.0 - smoothstep(0.32, 0.46, slope)) * smoothstep(-0.32, -0.05, tnoise3(wp, 1, 6u, 0x791u).x) * (1.0 - tended.y) * (1.0 - bs.b.w);
+        // (none on a beach: earth under the sand came up through every dent of it as a dark pock)
+        alluv = (1.0 - smoothstep(wl + 1.3, wl + 2.7, h + 1.2 * (var2 - 0.5))) * (1.0 - smoothstep(0.32, 0.46, slope)) * smoothstep(-0.32, -0.05, tnoise3(wp, 1, 6u, 0x791u).x) * (1.0 - tended.y) * (1.0 - smoothstep(0.03, 0.25, bs.b.w));
         rock_w *= 1.0 - 0.95 * alluv;
     }
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
