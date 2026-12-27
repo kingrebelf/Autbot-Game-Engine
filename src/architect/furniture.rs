@@ -374,7 +374,7 @@ impl F {
     fn chair_here(&mut self, kind: u8) {
         let (wd, dark, cloth, metal) = (self.c.wood, self.c.dark, self.c.cloth, self.c.metal);
         // (what stands on a floor darkens it: without this chairs float in an evenly lit room)
-        box_shade(&mut self.k, Vec3::ZERO, 0.18, 0.18, 0.5);
+        box_shade(&mut self.k, Vec3::ZERO, 0.18, 0.18, 0.52);
         if kind != 9 {
             for (x, z) in CORNERS {
                 floor_shade(&mut self.k, v3(x * 0.19, 0.0, z * 0.19), 0.12, 0.12, 0.8);
@@ -1246,7 +1246,7 @@ impl F {
                 floor_shade(&mut self.k, v3(x * (w * 0.5 - 0.058), 0.0, z * (d * 0.5 - 0.058)), 0.18, 0.18, 0.8);
             }
         }
-        box_shade(&mut self.k, Vec3::ZERO, w * 0.5 - 0.1, d * 0.5 - 0.1, 0.24);
+        box_shade(&mut self.k, Vec3::ZERO, w * 0.5 - 0.1, d * 0.5 - 0.1, 0.2);
         let side = match item {
             "dining_set_4" => 1,
             "dining_set_6" => 2,
@@ -1375,6 +1375,18 @@ impl F {
         self.k.eased(v3(-w * 0.1, h + 0.01, -0.1), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.17, 0.01, 0.1), 0.006, &dark);
         self.half_loaf(v3(-w * 0.1, h + 0.02, -0.1), 0.3);
         self.candle(v3(w * 0.02, h, -0.02));
+        // crumbs round the bread, and ale that ran out over the boards and was not wiped up
+        let crumb = [plain([0.78, 0.66, 0.46], 0.95), plain([0.5, 0.33, 0.18], 0.95)];
+        for i in 0..34 {
+            let (a, far) = (self.r.range([0.0, TAU]), self.r.range([0.05, 0.32]));
+            let s = self.r.range([0.0012, 0.0038]);
+            let p = v3(-w * 0.1 + 0.1 + a.cos() * far, h + s * 0.7, -0.06 + a.sin() * far * 0.6);
+            self.k.block(p, [v3(a.cos(), 0.0, a.sin()), Vec3::Y, v3(-a.sin(), 0.0, a.cos())], v3(s, s * 0.7, s * 0.8), &crumb[i % 2]);
+        }
+        let (x, z) = (self.r.range([0.2, 0.36]) * w, self.r.range([-0.2, -0.08]) * d);
+        for (a, b, r, k) in [(0.0, 0.0, 0.1, 1.5), (0.07, 0.03, 0.075, 1.3), (-0.08, 0.02, 0.05, 1.2), (0.13, 0.05, 0.035, 1.1)] {
+            floor_shade(&mut self.k, v3(x + a, h - 0.0035, z + b), r, r * 0.7, k);
+        }
     }
 
     fn bench(&mut self) {

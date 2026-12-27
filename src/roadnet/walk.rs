@@ -40,6 +40,11 @@ impl WalkGraph {
 
     /// Number of connected pieces.
     pub fn components(&self) -> usize {
+        self.pieces().len()
+    }
+
+    /// The connected pieces: how many places each has, and one of them. The largest first.
+    pub fn pieces(&self) -> Vec<(usize, Vec3)> {
         let mut parent: Vec<usize> = (0..self.nodes.len()).collect();
         fn f(p: &mut [usize], i: usize) -> usize {
             let mut r = i;
@@ -53,7 +58,11 @@ impl WalkGraph {
             let (a, b) = (f(&mut parent, e.a), f(&mut parent, e.b));
             parent[a] = b;
         }
-        (0..self.nodes.len()).filter(|&i| f(&mut parent, i) == i).count()
+        let mut size = vec![0; self.nodes.len()];
+        (0..self.nodes.len()).for_each(|i| size[f(&mut parent, i)] += 1);
+        let mut out: Vec<(usize, Vec3)> = size.into_iter().zip(&self.nodes).filter(|(n, _)| *n > 0).map(|(n, p)| (n, *p)).collect();
+        out.sort_by_key(|p| std::cmp::Reverse(p.0));
+        out
     }
 }
 

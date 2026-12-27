@@ -2634,13 +2634,15 @@ fn paving(uv: vec2f, base: vec3f, px: vec2f, layer: u32, wq: vec2f) -> Mt {
 }
 
 // Kerb stones: v runs up the face and over the top (0 at the gutter, 0.15 at the back).
-fn curb(uv: vec2f, base: vec3f, fw: f32) -> Mt {
+fn curb(uv: vec2f, base: vec3f, fw: f32, up_px: f32) -> Mt {
     let n = fbm_aa(uv * vec2f(9.0, 30.0), 3u, 231u, 30.0, fw);
     let len = 1.83;
     let k = floor(uv.x / len);
     let f = fract(uv.x / len) * len;
     let m = joint(min(f, len - f), 0.006, fw);
-    let fade = 1.0 - smoothstep(0.02, 0.08, fw);
+    // (and only while the arris is some pixels high, `up_px` metres each: thinner than that, it was a bright line in steps
+    // under every street lamp in the rain)
+    let fade = (1.0 - smoothstep(0.02, 0.08, fw)) * (1.0 - smoothstep(0.006, 0.018, up_px));
     // the face stands steep, then turns over a worn arris to the level top: the bump makes both of the one sloping strip
     let v = uv.y;
     var h = fade * (0.020 * smoothstep(0.0, 0.10, v) - 0.030 * smoothstep(0.085, 0.15, v) * 0.6);
@@ -5359,7 +5361,7 @@ fn shade(i: VOut) -> vec4f {
         case 44u: { m = cobbles(uv, base, fw, layer, wq); }
         case 45u: { m = dirt(uv, base, fw, layer, wq, i.tint); }
         case 46u: { m = paving(uv, base, px, layer, wq); }
-        case 55u: { m = curb(uv, base, fw); }
+        case 55u: { m = curb(uv, base, fw, px.y); }
         case 56u: { m = lawn_mat(uv, base, fw, wq); }
         case 57u: { m = crop(uv, fw, layer, base); }
         case 58u: { m = hedge(uv, base, max(sqrt(length(dux) * length(duy)), fw * 0.3), layer); } // (a pixel's mean width: at a slant its leaves would blur into streaks)

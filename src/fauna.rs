@@ -452,7 +452,7 @@ fn firefly(m: &mut Mesh, lod: u32) {
     b.ellipsoid(Vec3::new(0.0, 0.0, 0.004), Vec3::new(0.0035, 0.003, 0.008), 0.0, 4, 3, &|_| Vec3::new(0.12, 0.10, 0.06));
     // (the lantern is drawn larger than the insect's own: a lit point blooms past its edge in the eye too)
     b.layer = code(FIREFLY, false, 1);
-    b.ellipsoid(Vec3::new(0.0, -0.002, -0.006), Vec3::new(0.007, 0.006, 0.009), 0.0, 5, 3, &|_| Vec3::new(0.80, 1.0, 0.35));
+    b.ellipsoid(Vec3::new(0.0, -0.002, -0.006), Vec3::new(0.007, 0.006, 0.009), 0.0, 5, 3, &|_| Vec3::new(0.92, 1.0, 0.42));
 }
 
 /// A small fish of a shoal (roach, minnow): dark back, silver flank, the tail (part 1) beats.

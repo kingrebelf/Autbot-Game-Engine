@@ -4,9 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
-### Sharp ripples on near water
-- Water in front of the camera has fine, sharp ripples 5 cm to half a metre long. It was a smooth surface with long streaks.
-- Clouds mirror in the sea as soft patches. Their edges lay on near water as thin pale outlines, like contour lines on a map.
+### Room at the street corner
+- People who wait at a red light no longer stand in one another. Those behind used to push through after three seconds; now they wait
+  too, and everyone at the kerb makes room.
+- Someone who walks on the inside of a tight corner no longer circles on the spot.
+- Lunch in a city runs from half past eleven until past one, so its avenues are nearly as full at one o'clock as at rush hour.
 
 ### Cars seen from two metres
 - Shadows on the road are soft in the paint of a car where no ray is traced for it: a door showed them with the steps of the shadow map.
@@ -37,6 +39,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `data.carry` puts any of these things in the hands of any generated person.
 - A crowd in the rain costs less with ray tracing on: distant people and their umbrellas are drawn as one, and the graphics memory
   used to build ray tracing structures is kept for the next frame instead of being taken from the driver and given back.
+
+### Sharp ripples on near water
+- Water in front of the camera has fine, sharp ripples 5 cm to half a metre long. It was a smooth surface with long streaks.
+- Clouds mirror in the sea as soft patches. Their edges lay on near water as thin pale outlines, like contour lines on a map.
 
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
@@ -77,7 +83,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The bank a brook has cut is bare earth in layers with stones at its foot, and sand thins out over pebbles without an outline.
 - Stones and sand on a bank lie flat on it and keep their shape. They used to be drawn from straight above, long and thin like needles.
 - A brook drops its sand in bars, with stones and cut earth between them, and the steep sides of its bed are earth under the water.
-- Old crust, greyer and glazed, shows in torn rags through the fresh snow close by.
+- Old crust, greyer and glazed, shows in torn rags through the fresh snow close by. It thins out at its edges.
+- The bed of a brook is silted smooth, without lines of light and shade along its slopes.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
@@ -131,6 +138,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
+### Rear lamps and kerbs in the rain at night
+- Brake and tail lamps draw a streak on a wet road from behind the car towards the eye, one under each lamp. Their light
+  ended 4 to 7 m behind the car, which left round red blots.
+- The edge of a wet kerb under a street lamp is no longer a bright line in steps.
 
 ### People on wet roads, and mended country roads
 - No dark box lies on the wet road behind somebody any more: the road mirrors the street beside them, with a little shade
@@ -194,6 +206,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
+
+### Lived-in inns, daylight that falls off
+
+- **Inns** have ash, charcoal, logs and a poker by the hearth, crumbs and spilt ale on the long table, cloaks and hats on
+  pegs, and plain wooden three-legged stools.
+- **Rooms by day** are lighter towards their windows and darker at the far end; walls and ceilings no longer show one
+  even colour.
+- **Bakeries** sell loaves and rolls of several sorts and sizes, with gaps where some were sold. Shade under chairs and
+  small tables is clearer.
+- **Fireflies** seen from a window are smaller, dimmer and yellower: they no longer read as green error lights.
 
 ### Old plaster, mixed slabs, tiled bakeries
 - Old limewashed walls have hair cracks, chips down to the clay and patches laid later.
@@ -999,6 +1021,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   end a few metres apart meet at one junction, and a street goes on to a road just ahead of its end.
 - When highways are laid anew, the kerbs of town streets close where the old ones came in and open where the new ones do, a
   street whose turning place a highway runs through ends on that highway, and no cemetery hangs down a cliff.
+- Main roads that swerved just before they go on as another one meet it in one easy bend, so cars no longer brake to a walk there.
 - Roads join and end as real ones do. A wide road narrows over some 40 m to the street it goes on as, with kerbs,
   pavements and the centre line running through and its lanes merging; streets that stopped short of each other are joined;
   and a street that leads nowhere closes in a round turning place with a kerb and a pavement, which cars and walkers go
