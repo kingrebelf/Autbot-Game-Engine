@@ -384,12 +384,12 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                 }
                 let th = if flap { 0.0012 + st.thick * 0.7 } else { st.thick * 0.8 + 0.0006 };
                 (if k == "shirt" { &mut matched } else { &mut own }).add(flat.patch(
-                    6, if flap { 3 } else { 6 },
+                    if flap { 12 } else { 6 }, if flap { 3 } else { 6 },
                     |s, t| {
                         let x = (s - 0.5) * size[0];
                         // (a pouch narrows upwards; a flap's corners are rounded, a pocket's point is low)
                         let narrow = if pouch { 1.0 - 0.38 * (1.0 - t) } else { 1.0 };
-                        let round = if flap { -0.10 * (2.0 * s - 1.0).abs().powi(6) } else { 0.0 };
+                        let round = if flap { -0.13 * (2.0 * s - 1.0).abs().powi(5) } else { 0.0 };
                         [side * (at[0] + x * narrow), at[1] + (0.5 - t) * size[1] - round * t]
                     },
                     // (the edges a hand goes in by are double and stand off)
@@ -640,6 +640,10 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         if (outer.is_some() || mid.is_some()) && slot("top").is_some_and(|t| t.kind == g.kind) {
             // (a pocket nobody sees only shows at its edge)
             st.pockets.clear();
+            if mid.is_some_and(|m| matches!(m.kind.as_str(), "sweater" | "turtleneck")) {
+                // (nor its buttons and their strip under a sweater: they came through the knit)
+                st.buttons = None;
+            }
             if let Some(c) = st.collar.as_mut().filter(|c| c.fall[1] > 0.0) {
                 // (its collar goes in under the other's lapels)
                 (c.fall, c.spread) = ([c.fall[0] * 0.85, c.fall[1] * 0.80], c.spread * 0.3);
@@ -744,6 +748,8 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     let mut over = vec![vec![false; ward.body.v.len()]; n];
     // (for what is stiff and stands off the body, a belt: hidden nearer to the edge, or it comes through)
     let mut tight = over.clone();
+    // (a button under cloth is gone up to its edge: it stands out further than the cloth it is sewn to)
+    let mut any = over.clone();
     // (how far down cloth above hangs over each layer)
     let mut low = vec![9.0f32; n];
     let mut acc = vec![false; ward.body.v.len()];
@@ -752,6 +758,7 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         // in than an opening shows, for two layers over a bent shoulder come through one another)
         over[k] = ward.inside(&acc, if fine.cols > 40 { 2 } else { fine.small as usize });
         tight[k] = ward.inside(&acc, fine.small as usize);
+        any[k].clone_from(&acc);
         low[k] = (k + 1..n).filter(|&j| !covers[j].is_empty()).map(|j| hems[j]).fold(9.0, f32::min);
         if !covers[k].is_empty() {
             for (a, c) in acc.iter_mut().zip(&covers[k]) {
@@ -765,6 +772,10 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         if !near.is_empty() {
             if p.high.is_empty() {
                 let stiff = matches!(p.name.as_str(), "belt" | "buckle");
+                if p.name.starts_with("button") {
+                    let hid: Vec<bool> = p.bound.iter().map(|&v| near[v as usize].iter().any(|&s| any[layer][s as usize])).collect();
+                    p.tris.retain(|t| !t.iter().any(|&i| hid[i as usize]));
+                }
                 ward.hide_under(&mut p, &near, if stiff { &tight[layer] } else { &over[layer] }, |_| true);
             } else {
                 let high = std::mem::take(&mut p.high);
