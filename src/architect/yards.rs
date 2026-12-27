@@ -1124,6 +1124,9 @@ fn square(ys: &mut Yards, h: &Habit, s: &Square, surface: &str, r: &mut Dice) {
             ys.area("concrete", &o, x, z, 0.07);
         }
         ys.area("stone_paving", &o, [-core, core], [-core, core], 0.08);
+        // (the walk goes on to the pavement, without a strip of grass between the two)
+        let edge = Sheet::new(&super::draw::sheet_rows(&*ys.pt.e.ground_fn(), Vec2::from(s.centre), Vec2::from(s.size), s.angle_deg, 1.5, 2.0));
+        ys.border("concrete", &o, &edge);
         for (sx, sz) in [(1.0f32, 1.0f32), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
             // clipped hedges at the corners of the middle, benches with their backs to them
             let c = core + 0.6;

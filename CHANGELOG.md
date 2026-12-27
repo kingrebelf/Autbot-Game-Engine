@@ -74,6 +74,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### Grit on the streets
+- Lamps draw smooth streaks on a wet road at night, broken by its grain. They used to lie in ripples as on a lake.
+- The water lies unevenly on a wet road by day instead of as an even pale film, and there are more puddles.
+- Silt and leaves gather along kerbs, manhole covers are as dark and dirty as the road, and centre lines are scrubbed
+  where tyres cross them.
+
 ### Cars stand on the wet road
 - Without ray tracing the road under a car mirrored the open sky in the rain, so cars seemed to float. It is dark there
   again, and the car stands on its head in the wet road before it.
@@ -888,6 +894,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
 ### Shops with a trade, a name and rooms to match
+- Squares and small parks between big buildings are one even plane that follows the streets along them. The level ground
+  of the building next door used to reach into them, so that their paths climbed over a hump and ended in its foot. The
+  walk round a park goes on to the pavement, without a strip of grass between the two.
 - Roads join and end as real ones do. A wide road narrows over some 40 m to the street it goes on as, with kerbs,
   pavements and the centre line running through and its lanes merging; streets that stopped short of each other are joined;
   and a street that leads nowhere closes in a round turning place with a kerb and a pavement, which cars and walkers go
