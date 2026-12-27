@@ -247,7 +247,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             "x_chin_cleft" => 0.2,
             "x_head_age" => 0.1,
             // (a crooked mouth is a smirk)
-            n if n.starts_with("x_asym") => if n.contains("mouth") || n.contains("jaw") || n.contains("cheek") { 0.1 } else { 0.4 },
+            n if n.starts_with("x_asym") => if n.contains("mouth") || n.contains("jaw") || n.contains("cheek") { 0.1 } else if n.contains("brow") { 0.2 } else { 0.4 },
             _ => 0.21,
         };
         let mut x = rng.normal(sd).clamp(-0.75, 0.75);
@@ -267,6 +267,8 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             // (a little: lifted in everybody, all of them wore the same smile)
             "x_mouth_ang" => x = (x * 0.8 + 0.32).max(0.08),
             "x_head_oval" => x += 0.40 * (1.0 - r.sex),
+            // (wider than this, the bridge is a slab between the eyes)
+            "x_nose_w1" | "x_nose_w2" => x = x.min(0.25),
             "x_belly" => x = (fat * 1.5).max(0.0) * grown,
             _ => {}
         }

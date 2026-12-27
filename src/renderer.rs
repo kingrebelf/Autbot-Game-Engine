@@ -267,7 +267,8 @@ pub struct EntGpu {
     pub color: [f32; 4],
     pub params: [f32; 4],
     /// x the shading model of the entity's plain materials (0 standard, 1 skin, 2 hair, 3 cloth, 4 clear coat), y its
-    /// dirt 0..1, z the model's strength, w 0 (`Entity::shade`; entity.wgsl Ent.shade)
+    /// dirt 0..1, z the model's strength, w 0 (`Entity::shade`; entity.wgsl Ent.shade);
+    /// w below 0: a carried thing's stuff (`carry::Thing::stuff`)
     pub shade: [f32; 4],
 }
 

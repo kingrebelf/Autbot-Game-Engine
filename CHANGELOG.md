@@ -3648,6 +3648,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Coats, suits and jackets have collars with a round fold and lapels that begin under them. Pocket flaps have round corners.
 - Buttons of a shirt no longer come through a sweater, nor heels through a trouser leg. Soles close up to the shoe.
 
+### People: fringes, coily hair, necklines and bags from one metre (people version 95)
+- The locks of a fringe lie on one another, each at its own height: they no longer cut through each other in square patches.
+- Short coily hair ends in small tufts close together: no lone blots on the forehead, before the ears and in the nape.
+- Necklines lie high and round on the back of the neck instead of dipping there in a V; folds die away at the back seam of
+  jackets and coats; the collar of a shirt no longer pricks through the jacket over it.
+- Nose bridges stay within what is natural, brows are more level.
+- Briefcases and handbags have the grain of leather, backpacks that of canvas; a backpack has corded seams, a zip with a
+  pull on its pocket, straps across its sides and a patch.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
