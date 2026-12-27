@@ -760,8 +760,7 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
             o.bank = clamp(0.5 + 0.5 * bend.y, 0.0, 1.0);
             o.d = mix(sqrt(near), o.d, smoothstep(20.0, 60.0, o.d));
             // a brook runs in steps, pool by pool (see PlanetMap::at); from afar its slope is even
-            let fp = 1.6 * o.vw + 4.0;
-            let small = (1.0 - smoothstep(4.0, 9.0, o.vw)) * (1.0 - smoothstep(0.6 * fp, fp, o.d)) * (1.0 - smoothstep(0.5, 2.0, g_geo_wide));
+            let small = (1.0 - smoothstep(4.0, 9.0, o.vw)) * (1.0 - smoothstep(o.hw + 0.3, o.hw + 2.0, o.d)) * (1.0 - smoothstep(0.5, 2.0, g_geo_wide));
             if (small > 0.0) {
                 let rag = vnoise3(p, 1, 2u, sd).x;
                 let u = o.lv / 0.45 + 0.4 * rag;
@@ -771,7 +770,7 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
                 o.rapid = on * smoothstep(0.72, 0.82, run) * (1.0 - smoothstep(0.94, 1.0, run));
                 o.lv = mix(o.lv, lv, on);
                 o.steps = on;
-                o.d = max(o.d + small * rag * min(0.4 * o.hw, 1.2), 0.0);
+                o.d = max(o.d + small * rag * min(0.6 * o.hw, 1.2), 0.0);
             }
         }
         o.open = smoothstep(1.6 * o.vw + 4.0, o.reach, sqrt(best));

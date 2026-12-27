@@ -255,8 +255,8 @@ impl PlanetMap {
                 out.d = mix(lines[..n].iter().map(to).fold(f32::MAX, f32::min), out.d, smoothstep(20.0, 60.0, out.d));
                 // a brook runs in steps: a pool as level as a table, then a short run over stones down to the next one. On flat
                 // land the pools are long, on a hillside it is a stair. The lip of a step and the water's edge are ragged.
-                let fp = 1.6 * out.vw + 4.0;
-                let small = (1.0 - smoothstep(4.0, 9.0, out.vw)) * (1.0 - smoothstep(0.6 * fp, fp, out.d));
+                // (its banks keep their even slope, or every step would stand on them as a rib)
+                let small = (1.0 - smoothstep(4.0, 9.0, out.vw)) * (1.0 - smoothstep(out.hw + 0.3, out.hw + 2.0, out.d));
                 if small > 0.0 {
                     let rag = vnoise3(p, 1, 2, self.seed ^ BEND_SEED).x;
                     let u = out.lv / STEP + 0.4 * rag;
@@ -265,7 +265,7 @@ impl PlanetMap {
                     let on = small * smoothstep(1.0, 3.0, out.lv);
                     out.rapid = on * smoothstep(0.72, 0.82, run) * (1.0 - smoothstep(0.94, 1.0, run));
                     out.lv = mix(out.lv, lv, on);
-                    out.d = (out.d + small * rag * (0.4 * out.hw).min(1.2)).max(0.0);
+                    out.d = (out.d + small * rag * (0.6 * out.hw).min(1.2)).max(0.0);
                 }
             }
         }
