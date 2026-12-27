@@ -4389,7 +4389,8 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
                     k.beam(f.at(u, 0.0, -0.45), f.at((u + e * 1.5).clamp(0.3, w - 0.3), h, -0.45), f.n, 0.42, 0.42, &m);
                 }
             }
-            _ => lathe(k, f.at(u, 0.0, -0.45), &[(0.36, 0.0), (0.36, h)], 12, 0.0, true, false, &m),
+            // (the tallest towers have no triangles to spare)
+            _ => lathe(k, f.at(u, 0.0, -0.45), &[(0.36, 0.0), (0.36, h)], if s.floors > 60 { 12 } else { 24 }, 0.0, true, false, &m),
         }
     }
     if st.sign.is_empty() && s.category == "commercial" {
@@ -4450,14 +4451,15 @@ fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, units: &[([f32; 2], u8)], h: f32, 
     for (i, ([p, q], show)) in units.iter().enumerate() {
         let (p, q, show, unit) = (*p, *q, *show, i as u8 + 1);
         {
+            // (sheet metal, sprayed: layer 2 of M_METAL is smooth as well)
             let fm = r.pick(&[
-                Mat::new(M_METAL, [0.16, 0.17, 0.18]),
-                Mat::new(M_METAL, [0.62, 0.63, 0.64]),
-                Mat::new(M_PAINT, [0.12, 0.2, 0.17]),
-                Mat::new(M_PAINT, [0.14, 0.17, 0.26]),
-                Mat::new(M_PAINT, [0.33, 0.12, 0.11]),
-                Mat::new(M_PAINT, [0.82, 0.8, 0.75]),
-                Mat::new(M_WOOD, [0.45, 0.31, 0.2]),
+                Mat::new(M_METAL, [0.16, 0.17, 0.18]).layer(COAT),
+                Mat::new(M_METAL, [0.62, 0.63, 0.64]).layer(COAT),
+                Mat::new(M_PAINT, [0.12, 0.2, 0.17]).layer(COAT),
+                Mat::new(M_PAINT, [0.14, 0.17, 0.26]).layer(COAT),
+                Mat::new(M_PAINT, [0.33, 0.12, 0.11]).layer(COAT),
+                Mat::new(M_PAINT, [0.82, 0.8, 0.75]).layer(COAT),
+                Mat::new(M_PAINT, [0.36, 0.26, 0.18]).layer(COAT),
             ]);
             for (x0, x1) in [(p, p + 0.16), (q - 0.16, q)] {
                 slab(k, f, [x0, x1], [0.0, h - 0.32], [0.0, 0.1], &fm);

@@ -3164,6 +3164,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Smooth paint on shop fronts, cafes with depth
+- The frames, boards and signs of modern shops are smooth sprayed metal, no longer cracked paint or seamed sheets.
+- Round columns under offices and towers have twice as many sides, so that their feet look round.
+- Cafes behind the glass: chairs of wood, black or painted, shade under tables and chairs, panelling in its own colour.
+
 ### Goods with labels, dirt at the foot of walls
 - Bottles in shop windows have caps, labels with marks and print; boxes have pictures, names and bands. A second row
   stands in the shade behind the first, with gaps where a sort is nearly sold out, and every sort has its price card.

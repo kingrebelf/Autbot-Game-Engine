@@ -37,7 +37,9 @@ pub const M_ASPHALT: u32 = 43; // road surface; layer = markings
 pub const M_COBBLE: u32 = 44; // setts / cobbles
 pub const M_DIRT: u32 = 45; // dirt / gravel track
 pub const M_PAVING: u32 = 46; // stone flags, sidewalks
-pub const M_PAINT: u32 = 47; // painted trim, frames, shutters
+pub const M_PAINT: u32 = 47; // painted trim, frames, shutters (layer 1 = louvres, COAT = sprayed on metal, 8 = the glass of a lamp)
+/// Layer of M_PAINT: a smooth coat on sheet metal, no brush marks and no cracks (entity.wgsl `paint`).
+pub const COAT: u32 = 2;
 pub const M_MUD: u32 = 48; // mud brick / adobe / cob
 pub const M_ROOFING: u32 = 49; // flat roof membrane with gravel
 pub const M_GREEN: u32 = 50; // planted roof
