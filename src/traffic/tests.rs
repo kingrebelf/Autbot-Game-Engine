@@ -986,11 +986,12 @@ fn town_run_at(era: &str, region: &str, kind: &str, pop: u32, seed: u64, density
 #[ignore = "a survey: how modern towns flow in the morning"]
 fn morning_survey() {
     use rayon::prelude::*;
-    let towns: Vec<(&str, u64)> = ["north_america", "western_europe", "mediterranean"].into_iter().flat_map(|r| (1..8).map(move |s| (r, s))).collect();
-    let runs: Vec<_> = towns.par_iter().map(|&(region, seed)| (region, seed, town_run_at("modern", region, "town", 2700, seed, 1.0, 600.0, 7.5))).collect();
+    // (each town at six moments: which car gets stuck behind which is chance)
+    let towns: Vec<(&str, u64, u32)> = ["north_america", "western_europe", "mediterranean"].into_iter().flat_map(|r| (1..8).flat_map(move |s| (0..6).map(move |k| (r, s, k)))).collect();
+    let runs: Vec<_> = towns.par_iter().map(|&(region, seed, k)| (region, seed, k, town_run_at("modern", region, "town", 2700, seed, 1.0, 600.0, 7.5 + k as f32 * 5e-4))).collect();
     let (mut v, mut d, mut t) = (0.0, 0, 0);
-    for (region, seed, (cars, _, dead, speed, trips, text)) in &runs {
-        println!("{region} {seed}: {cars} cars, dead {dead}, {:.1} km/h, {trips} trips {}", speed * 3.6, text.replace('\n', " | "));
+    for (region, seed, k, (cars, _, dead, speed, trips, text)) in &runs {
+        println!("{region} {seed}.{k}: {cars} cars, dead {dead}, {:.1} km/h, {trips} trips {}", speed * 3.6, text.replace('\n', " | "));
         v += speed * 3.6;
         d += dead;
         t += trips;

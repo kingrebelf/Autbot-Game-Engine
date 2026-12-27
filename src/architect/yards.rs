@@ -752,7 +752,7 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
     let lots = Lots::new(plan);
     let roads: Vec<(Vec<Vec2>, f32)> = plan.roads.iter().map(|r| (r.xz(), r.width_m * 0.5)).collect();
     // no tree stands in a street, a building or a square
-    let clear = |p: Vec2, r: f32| roads.iter().all(|(l, w)| geom::dist_point_poly(p, l).0 > w + r) && plan.squares.iter().all(|s| !s.obb.contains(p));
+    let clear = |p: Vec2, r: f32| roads.iter().all(|(l, w)| geom::dist_point_poly(p, l).0 > w + r) && !super::ends::on_head(&plan.roads, p, r) && plan.squares.iter().all(|s| !s.obb.contains(p));
     let walks = plan
         .roads
         .iter()

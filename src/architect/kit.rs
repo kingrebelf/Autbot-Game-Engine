@@ -508,6 +508,9 @@ pub struct RoadSpec {
     pub offsets: Vec<f32>,
     /// distance along the road of each row
     pub dist: Vec<f32>,
+    /// half the carriageway and the lanes painted at each row, where the road narrows or widens to a turning place
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shape: Vec<(f32, u32)>,
     pub seed: u64,
 }
 
@@ -610,6 +613,8 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     // Every piece of a road shares the same seed and cumulative distances. Offset the texture
     // along the ribbon so neighbouring roads don't all start with the same patches and cracks.
     let phase = crate::noise::hashf(s.seed as i32, (s.seed >> 32) as i32, 190) * 2048.0;
+    // paint, wheel tracks and gutters follow the kerbs
+    let shape = |i: usize| s.shape.get(i).copied().unwrap_or((inner, s.lanes));
     let nrow = s.rows.len();
     if nrow < 2 {
         return k.m;
@@ -627,6 +632,18 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
         // Stop the strip at the last intact row, without a diagonal wedge
         // of pavement or grass. Interrupt the procedural lane paint here too.
         let junction = open(ra) || open(rb);
+        let ((ha, la), (hb, lb)) = (shape(i), shape(i + 1));
+        let mut told = 0.0;
+        let mm = if mm.id == M_ASPHALT && (la, ha, lb, hb) != (s.lanes, inner, s.lanes, inner) {
+            // (the gutter is painted at the one half width a piece can tell the shader: its kerbs lie there at both
+            // rows, or the gutter of a bend would run in steps)
+            let eighths = ((ha + hb) * 4.0).round().clamp(0.0, 255.0);
+            told = eighths / 8.0;
+            Mat { layer: la.min(lb).min(15) | ((eighths as u32) << 4), ..mm }
+        } else {
+            mm
+        };
+        let scale = |h: f32, o: f32| if told > 0.0 && o.abs() > inner - 0.01 { told * o.signum() } else { o * h / inner };
         for j in 0..cols - 1 {
             let (oa, ob) = (s.offsets[j], s.offsets[j + 1]);
             let mid = (oa + ob) * 0.5;
@@ -672,8 +689,10 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
                 let wa = Vec2::new(p[1].x - p[0].x, p[1].z - p[0].z).length();
                 let wb = Vec2::new(p[2].x - p[3].x, p[2].z - p[3].z).length();
                 if inner_is_a { ((oa, oa + sg * wa), (oa, oa + sg * wb)) } else { ((ob - sg * wa, ob), (ob - sg * wb, ob)) }
-            } else {
+            } else if mid.abs() > inner {
                 ((oa, ob), (oa, ob))
+            } else {
+                ((scale(ha, oa), scale(ha, ob)), (scale(hb, oa), scale(hb, ob)))
             };
             let mut uv = [[da, va0.0], [da, va0.1], [db, vb0.1], [db, vb0.0]];
             if matches!(m.id, M_ASPHALT | M_CURB | M_PAVING) {

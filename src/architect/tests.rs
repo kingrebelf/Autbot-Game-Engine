@@ -518,7 +518,7 @@ fn clashes_are_found() {
     let road = |id: usize, a: Vec2, b: Vec2| router.build_line(id, "main", &[a, b], "test").unwrap();
     let plan = |roads: Vec<roads::Road>| settlement::SettlementPlan { roads, ..settlement::SettlementPlan::empty() };
     let kinds = |a: &settlement::SettlementPlan, b: &settlement::SettlementPlan| {
-        let mut k: Vec<&str> = clash::find(&[("a", a), ("b", b)]).iter().map(|c| c.kind).collect();
+        let mut k: Vec<&str> = clash::find(&[("a", a), ("b", b)]).iter().map(|c| c.kind).filter(|k| *k != "loose_end").collect();
         k.dedup();
         k
     };
@@ -541,6 +541,46 @@ fn clashes_are_found() {
     assert_eq!(kinds(&a, &b), ["building_on_road"]);
 }
 
+/// Streets ended in a square of bare asphalt, also where another went on from there, and a wide road met a narrow one
+/// with a step in its kerbs.
+#[test]
+fn roads_go_on_into_each_other_or_close() {
+    let ground = Flat { h: 60.0, water: 40.0 };
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let router = roads::Router { g: &ground, rs: &rs, seed: 1 };
+    let road = |id: usize, class: &str, a: Vec2, b: Vec2| router.build_line(id, class, &[a, b], "test").unwrap();
+    let faults = |roads: &[roads::Road]| clash::find(&[("a", &settlement::SettlementPlan { roads: roads.to_vec(), ..settlement::SettlementPlan::empty() })]).iter().map(|c| c.kind).collect::<Vec<_>>();
+    let wide = |mut r: roads::Road| { r.width_m += 7.0; r.lanes = 4; r };
+    let mut two = vec![wide(road(0, "main", Vec2::ZERO, Vec2::X * 200.0)), road(1, "street", Vec2::X * 200.0, Vec2::X * 400.0)];
+    assert_eq!(faults(&two), ["loose_end", "loose_end", "width_step"]);
+    ends::close(&mut two, &[], &[], &ground);
+    grading::join(&mut two.iter_mut().collect::<Vec<_>>());
+    assert!(faults(&two).is_empty(), "{:?}", faults(&two));
+    let len = |r: &roads::Road| geom::poly_len(&r.xz());
+    let (a, b) = (two[0].shape(len(&two[0]), len(&two[0])), two[1].shape(0.0, len(&two[1])));
+    assert_eq!((a.inner, a.walk), (b.inner, b.walk));
+    // the turning places lie past the ends, and go when a street comes to them
+    assert_eq!(two.iter().flat_map(|r| r.heads()).count(), 2);
+    assert!(two[1].points.last().unwrap()[0] > 405.0);
+    let end = Vec2::new(two[1].points.last().unwrap()[0], 0.0);
+    two.push(road(2, "street", end, end + Vec2::X * 100.0));
+    ends::close(&mut two, &[], &[], &ground);
+    assert!(two[1].finish[1].is_none() && two[2].finish[1].is_some());
+    // a house too near for a turning place: the kerb is led round the end
+    let mut one = vec![road(0, "street", Vec2::ZERO, Vec2::X * 100.0)];
+    let house = |x: f32| geom::Obb { c: Vec2::new(x, 0.0), half: Vec2::splat(5.0), angle: 0.0 };
+    ends::close(&mut one, &[], &[house(-6.0), house(106.0), house(94.0), house(6.0)], &ground);
+    assert!(faults(&one).is_empty() && one[0].heads().all(|h| h.1 == one[0].inner()));
+    // two streets that end facing each other are joined, a close is left alone
+    for (role, n) in [("grid", 1), ("cul_de_sac", 0)] {
+        let mut apart = vec![road(0, "street", Vec2::ZERO, Vec2::X * 100.0), road(1, "street", Vec2::new(180.0, 25.0), Vec2::new(300.0, 25.0))];
+        apart.iter_mut().for_each(|r| r.role = role.into());
+        assert_eq!(ends::link(&apart, &|_| &rs, &[], &ground, 1, 2).len(), n, "{role}");
+        let wall = geom::Obb { c: Vec2::new(140.0, 10.0), half: Vec2::new(4.0, 60.0), angle: 0.0 };
+        assert!(ends::link(&apart, &|_| &rs, &[wall], &ground, 1, 2).is_empty());
+    }
+}
+
 /// Lamps, hydrants and bus stops stand beside every street, also where theirs meets another.
 #[test]
 fn nothing_stands_in_a_street() {
@@ -552,14 +592,18 @@ fn nothing_stands_in_a_street() {
         for f in kerb {
             let p = Vec2::new(f.pos[0], f.pos[2]);
             for r in &plan.roads {
-                let d = geom::dist_point_poly(p, &r.xz()).0;
-                if f.kind == "hydrant" && r.drawn_sidewalk() > 0.0 && d < r.width_m * 0.5 {
+                let line = r.xz();
+                let (d, s) = geom::dist_point_poly(p, &line);
+                // (less where the street narrows, more round a turning place)
+                let shape = r.shape(s, geom::poly_len(&line));
+                let half = shape.inner + shape.walk;
+                if f.kind == "hydrant" && r.drawn_sidewalk() > 0.0 && d < half {
                     // on its own street's pavement, not over the kerb
-                    assert!(d > r.width_m * 0.5 - r.drawn_sidewalk() + 0.2, "hydrant at {p}: {d} m from the middle of road {}", r.id);
+                    assert!(d > shape.inner + 0.2, "hydrant at {p}: {d} m from the middle of road {}", r.id);
                     on_pavement += 1;
                     continue;
                 }
-                assert!(d > r.width_m * 0.5, "{} at {p} stands in road {} ({}), {d} m from its middle", f.kind, r.id, r.role);
+                assert!(d > half, "{} at {p} stands in road {} ({}), {d} m from its middle", f.kind, r.id, r.role);
             }
         }
         let hydrants = plan.features.iter().filter(|f| f.kind == "hydrant").count();
@@ -580,7 +624,7 @@ fn a_road_starts_level_with_the_gate_it_leaves() {
             p[1] -= rise;
         }
         let before = way.points.clone();
-        let faults = |r: &roads::Road| clash::find(&[("site", &site), ("way", &settlement::SettlementPlan { roads: vec![r.clone()], ..settlement::SettlementPlan::empty() })]).iter().map(|c| c.kind).collect::<Vec<_>>();
+        let faults = |r: &roads::Road| clash::find(&[("site", &site), ("way", &settlement::SettlementPlan { roads: vec![r.clone()], ..settlement::SettlementPlan::empty() })]).iter().map(|c| c.kind).filter(|k| *k != "loose_end").collect::<Vec<_>>();
         assert_eq!(faults(&way), ["step_between_roads"]);
         grading::start_level(&mut way, site.roads[0].points.last().unwrap()[1]);
         assert!(faults(&way).is_empty(), "{:?}", faults(&way));

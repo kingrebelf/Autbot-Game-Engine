@@ -473,7 +473,7 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
         let (_, r, g) = best.unwrap();
         gn = g;
         radius = r;
-        gn.trim_streets(centre);
+        gn.trim_streets();
     }
     if !opt.essentials_only {
         gn.services(centre, radius, pop);
@@ -548,7 +548,15 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
     }
     gn.plan.notes = seen.into_iter().map(|(n, c)| if c > 1 { format!("{n} (x{c})") } else { n }).collect();
     super::junctions::reach_roads(&mut gn.plan.roads, &gn.plan.buildings, ground);
+    // streets go on to others near their ends, and those that lead nowhere close in a turning place
+    let solid = super::ends::solids(std::iter::once(&gn.plan));
+    let id = gn.plan.roads.iter().map(|r| r.id + 1).max().unwrap_or(0);
+    let more = super::ends::link(&gn.plan.roads, &|_| rs, &solid, ground, opt.seed, id);
+    gn.plan.roads.extend(more);
+    let was: Vec<_> = gn.plan.roads.iter().map(|r| r.finish).collect();
+    super::ends::close(&mut gn.plan.roads, &[], &solid, ground);
     super::grading::join(&mut gn.plan.roads.iter_mut().collect::<Vec<_>>());
+    super::ends::follow_kerb(&mut gn.plan.features, &gn.plan.roads, &was);
     if !discs.is_empty() {
         gn.plan.discs = grade::follow(land, &discs, &gn.plan.roads.iter().collect::<Vec<_>>());
     }
@@ -960,7 +968,6 @@ impl Gen<'_> {
                             if let Some(slot) = self.plan.roads.iter_mut().find(|r| r.id == id) {
                                 *slot = nr;
                             }
-                            self.plan.features.retain(|f| !(f.kind == "turning_circle" && Vec2::new(f.pos[0], f.pos[2]).distance(e) < 3.0));
                         }
                     }
                 }
@@ -983,8 +990,6 @@ impl Gen<'_> {
                 if let Some(slot) = self.plan.roads.iter_mut().find(|r| r.id == id) {
                     *slot = nr;
                 }
-                // a dead end that now runs through needs no turning circle
-                self.plan.features.retain(|f| !(f.kind == "turning_circle" && Vec2::new(f.pos[0], f.pos[2]).distance(e) < 3.0));
             } else if std::env::var("ARCH_DEBUG").is_ok() {
                 eprintln!("join_ends: road {id} ({role}) could not be carried {:.1} m to the road ahead", e.distance(q));
             }

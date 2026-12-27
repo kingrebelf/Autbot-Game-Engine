@@ -7,7 +7,7 @@
 //! of plots back to back, and only a cul-de-sac or the edge of the land leaves an end open.
 
 use super::geom;
-use super::settlement::{obb_from, Feature, Gen, Square};
+use super::settlement::{obb_from, Gen, Square};
 use glam::Vec2;
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -467,7 +467,6 @@ impl Gen<'_> {
         }
         self.one_network(centre);
         self.near_misses();
-        self.dead_ends(&net, &art);
     }
 
     /// The two axes of a survey, and a main street every quarter mile or so in a big one. Country roads carry
@@ -806,27 +805,6 @@ impl Gen<'_> {
         }
     }
 
-    /// A turning circle at the end of every close that cars use.
-    fn dead_ends(&mut self, net: &Net, art: &str) {
-        let mut heads = vec![];
-        for r in &self.plan.roads {
-            let cars = r.lanes > 0 && matches!(r.surface.as_str(), "asphalt" | "concrete" | "composite" | "permeable");
-            if !cars || r.class == art || r.role == "exit" || r.length_m < 40.0 {
-                continue;
-            }
-            for i in [0, r.points.len() - 1] {
-                let p = Vec2::new(r.points[i][0], r.points[i][2]);
-                if !net.near(p, 16.0).any(|s| s.road != r.id && geom::dist_point_seg(p, s.a, s.b).0 < 14.0) {
-                    heads.push((r.points[i], r.width_m));
-                }
-            }
-        }
-        for (pos, w) in heads {
-            let d = (w * 2.0).clamp(18.0, 24.0);
-            self.plan.features.push(Feature { kind: "turning_circle".into(), pos, yaw_deg: 0.0, size: [d, 0.1, d] });
-        }
-    }
-
     /// Where the central open space goes: in the middle of the old roads, or filling one block of a survey.
     pub(super) fn central_square(&mut self, centre: Vec2, radius: f32) {
         let l = self.rs.layout.clone();
@@ -927,7 +905,7 @@ impl Gen<'_> {
 
     /// Streets nobody ended up living on are given back to the fields: each side street is cut back to the
     /// last junction that its buildings need.
-    pub(super) fn trim_streets(&mut self, centre: Vec2) {
+    pub(super) fn trim_streets(&mut self) {
         let art = self.rs.roads.arterial_class.clone();
         for _ in 0..6 {
             let mut changed = false;
@@ -1014,11 +992,5 @@ impl Gen<'_> {
                 break;
             }
         }
-        self.plan.features.retain(|f| f.kind != "turning_circle");
-        let mut net = Net::default();
-        for r in &self.plan.roads {
-            net.add(r.id, &r.xz());
-        }
-        self.dead_ends(&net, &art);
     }
 }
