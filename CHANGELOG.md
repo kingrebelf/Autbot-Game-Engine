@@ -2920,6 +2920,8 @@ in `Cargo.toml` is still 0.1.0.
   empty window. Windows no longer calls the window "not responding".
 - Play begins when the land within 2.5 km of you stands. The start used to wait for every tree out to the horizon, which was
   most of the wait for a big city; those now grow while you play, the nearest first.
+- One cache folder per game (`cache/` beside `scenes/`), whichever executable starts it. The one in `target/release` and its
+  copy in the game's folder had one each, so the first start after an update could be slow twice.
 - While loading, the engine takes its share of a busy PC. Its helpers stepped aside for any other program, also when nobody
   was playing yet, and a build running beside it made the start look as if it hung.
 

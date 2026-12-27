@@ -3,7 +3,7 @@
 //! Turning the terrain's and the water's shaders into GPU code is most of the start on a fresh machine (20 pipelines
 //! took 26-36 s on an RTX 4090). Drivers keep their own cache of that work, but how much they keep, and when, is up
 //! to them; with a cache of its own the engine hands the driver last run's results itself. The file lives in
-//! `cache/` beside the executable (`AUTBOT_CACHE_DIR` moves it, `AUTBOT_PIPELINE_CACHE=0` turns it off), named after
+//! `cache/` in the folder of the game (`AUTBOT_CACHE_DIR` moves it, `AUTBOT_PIPELINE_CACHE=0` turns it off), named after
 //! the GPU and the engine's source fingerprint. A new build starts from the newest file of the builds before it, because
 //! the driver finds a pipeline again by its code and most shaders are the same from one build to the next; the old files
 //! are removed. What no build uses any more goes when the file has grown past `SEED_BYTES`: then the next build starts
@@ -133,10 +133,7 @@ fn dir() -> Option<PathBuf> {
     if std::env::var("AUTBOT_PIPELINE_CACHE").is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("off")) || cfg!(test) {
         return None;
     }
-    if let Ok(d) = std::env::var("AUTBOT_CACHE_DIR") {
-        return Some(PathBuf::from(d));
-    }
-    Some(std::env::current_exe().ok()?.parent()?.join("cache"))
+    crate::robust::cache_dir()
 }
 
 /// `pipelines-<gpu>-<source fingerprint>.bin`; the prefix is what the files of other builds share.

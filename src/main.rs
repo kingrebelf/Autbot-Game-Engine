@@ -156,7 +156,7 @@ use renderer::Renderer;
 use settings::{Scope, Settings, UserConfig};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -1102,7 +1102,7 @@ struct WinState {
     /// The splash while the world loads: drawn by its own thread, until it is handed over to `splash`.
     curtain: Option<splash::Curtain>,
     /// What the world is drawn to behind the curtain, and when that was last done.
-    behind: Option<(wgpu::Texture, Instant)>,
+    behind: Option<(wgpu::Texture, Instant, Duration)>,
     /// Autbot Studio's egui layer, made when the editor first opens.
     studio: Option<studio::host::Host>,
     /// (open, playing in the editor) last frame, to grab or free the cursor when it changes.
@@ -1558,9 +1558,10 @@ impl WinState {
     /// Draw the world where nobody sees it, so that its meshes, textures and shadows are there when the curtain lifts.
     /// `all`: every frame, to see whether frames come steadily; else now and then, for loading is what counts.
     fn draw_unseen(&mut self, all: bool) {
-        const NOW_AND_THEN: std::time::Duration = std::time::Duration::from_millis(250);
+        const NOW_AND_THEN: Duration = Duration::from_millis(250);
         let e = &mut self.engine;
-        if e.renderer.pipelines_left() > 0 || !all && self.behind.as_ref().is_some_and(|b| b.1.elapsed() < NOW_AND_THEN) {
+        // (three quarters of the time go to loading, however slowly this machine draws)
+        if e.renderer.pipelines_left() > 0 || !all && self.behind.as_ref().is_some_and(|b| b.1.elapsed() < NOW_AND_THEN.max(b.2 * 3)) {
             std::thread::sleep(std::time::Duration::from_millis(2));
             return;
         }
@@ -1576,14 +1577,25 @@ impl WinState {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
             });
-            self.behind = Some((tex, Instant::now()));
+            self.behind = Some((tex, Instant::now(), Duration::ZERO));
         }
-        let Some((tex, last)) = self.behind.as_mut() else { return };
+        let Some((tex, last, took)) = self.behind.as_mut() else { return };
+        let t = Instant::now();
         e.render_window(tex.create_view(&Default::default()), w, h, Box::new(|r| {
-            // (no screen holds this picture back: wait for the card, or frames pile up)
-            let _ = r.device.poll(wgpu::PollType::wait_indefinitely());
+            // No screen holds this picture back: wait for the card, or frames pile up. By asking now and then, for a wait
+            // inside wgpu holds locks that the splash needs for its next picture: it stood still.
+            let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let tell = done.clone();
+            r.queue.on_submitted_work_done(move || tell.store(true, std::sync::atomic::Ordering::Release));
+            let since = Instant::now();
+            while !done.load(std::sync::atomic::Ordering::Acquire) && since.elapsed() < Duration::from_secs(20) {
+                let _ = r.device.poll(wgpu::PollType::Poll);
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }));
-        *last = Instant::now();
+        e.renderer.wait();
+        (*last, *took) = (Instant::now(), t.elapsed());
+        log::debug!("a frame behind the splash: {:.0} ms", took.as_secs_f32() * 1000.0);
     }
 
     fn close_overlays_and_play(&mut self) {

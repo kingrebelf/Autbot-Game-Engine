@@ -237,7 +237,7 @@ the driver compiles shaders.
 Three things keep the start short:
 
 - **The generated textures are kept on disk.** They depend on the engine's build alone, so they are written to
-  `cache/textures-<build>.bin` beside the executable (about 1.3 GB) and read back on the next start. A new build
+  `cache/textures-<build>.bin` in the game's folder (about 1.3 GB) and read back on the next start. A new build
   makes new ones and removes the old file. `AUTBOT_TEXTURE_CACHE=0` in the environment turns this off;
   `AUTBOT_CACHE_DIR` moves the folder. Deleting the folder is always safe.
 - **Shader pipelines are made when first used.** A world draws with under half of the terrain and water
@@ -249,8 +249,8 @@ Three things keep the start short:
   The splash is drawn by a thread of its own (`splash::Curtain`), which holds the window's surface until then; the world
   is drawn to a texture nobody sees. Code that takes seconds during loading says so with `splash::step(name, to, secs)`.
   Until play begins, the threads that otherwise step back for the frame run at normal priority (`robust::hurry`).
-- **Compiled pipelines are kept on disk** where wgpu can (Vulkan): `cache/pipelines-<gpu>-<build>.bin` beside the
-  executable, read back into a wgpu `PipelineCache` that every renderer pipeline is made through, and written
+- **Compiled pipelines are kept on disk** where wgpu can (Vulkan): `cache/pipelines-<gpu>-<build>.bin` in the
+  game's folder, read back into a wgpu `PipelineCache` that every renderer pipeline is made through, and written
   again when new pipelines were made (after the first frame's set, when the background set is done, at exit).
   Drivers keep caches of their own, but how much and when is up to them; the start-up log says
   `pipeline cache: ... (N KB from an earlier run, M KB taken by the driver)` and `made N pipeline(s) in Xs (pipeline

@@ -394,6 +394,9 @@ fn creep(from: f32, to: f32, t: f32) -> f32 {
     from + (to - from) * (1.0 - 1.0 / (1.0 + 3.0 * t.max(0.0)))
 }
 
+/// Time from one picture of the curtain to the next.
+const PACE: std::time::Duration = std::time::Duration::from_millis(33);
+
 /// The splash while the world loads, drawn by a thread of its own. The main thread builds towns, reads scenes and makes
 /// meshes for seconds at a time; a splash that it drew itself stood still meanwhile and looked like a game that hangs.
 /// The surface belongs to this thread until [`Curtain::take`].
@@ -413,6 +416,7 @@ impl Curtain {
             let mut splash = Splash::new(&device, &queue, config.format);
             let mut shown = 0.0f32;
             while !end.load(Ordering::Acquire) {
+                let began = Instant::now();
                 let want = wanted.lock().map_or((config.width, config.height), |s| *s);
                 if want != (config.width, config.height) {
                     (config.width, config.height) = want;
@@ -432,7 +436,9 @@ impl Curtain {
                     wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => surface.configure(&device, &config),
                     _ => {}
                 }
-                std::thread::sleep(std::time::Duration::from_millis(8));
+                // At an easy pace, and never for more than a third of the time: asking for the next picture waits for the
+                // screen and holds locks of the graphics device meanwhile, and the loading world needs those too.
+                std::thread::sleep(PACE.saturating_sub(began.elapsed()).max(began.elapsed() * 2));
             }
             splash
         })?;
@@ -523,10 +529,11 @@ impl LoadProgress {
         } else {
             "Almost there".to_string()
         };
-        // (a town takes seconds in one go: the bar creeps towards the next one meanwhile)
-        let next = if s.builds_left > 0 { 0.4 / self.total_builds.max(1) as f32 } else { 0.0 };
+        // (a town takes seconds in one go, and so can the first picture of the world, whose last shaders the card's driver
+        // makes only then: the bar creeps on meanwhile)
+        let (next, secs) = if s.builds_left > 0 { (0.4 / self.total_builds.max(1) as f32, 10.0) } else { (0.3 * (1.0 - self.shown), 30.0) };
         let bar = |p: f32| from + (1.0 - from) * p;
-        reached(name, bar(self.shown), bar(self.shown + next), 10.0);
+        reached(name, bar(self.shown), bar(self.shown + next), secs);
     }
 
     /// Loading gave up waiting after [`MAX_LOAD_SECS`].

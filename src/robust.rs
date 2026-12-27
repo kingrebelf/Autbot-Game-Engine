@@ -96,6 +96,22 @@ fn set_priority(priority: i32) {
     unsafe { SetThreadPriority(GetCurrentThread(), priority) };
 }
 
+/// Where the engine keeps what takes long to make (compiled shaders, textures, planets): `cache/` in the folder of the
+/// game, or where `AUTBOT_CACHE_DIR` says.
+pub fn cache_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("AUTBOT_CACHE_DIR") {
+        return Some(PathBuf::from(d));
+    }
+    Some(game_folder(&std::env::current_exe().ok()?)?.join("cache"))
+}
+
+/// The folder of the game that this executable belongs to: the nearest one above it with `scenes/` in it (as `main.rs`
+/// finds it), else its own. An engine built in `target/release` and its copy in the game's folder so share one cache: with
+/// one each, warming one up after an update left the other cold, and that was the one the launcher starts.
+fn game_folder(exe: &Path) -> Option<PathBuf> {
+    exe.ancestors().skip(1).take(4).find(|d| d.join("scenes").is_dir()).or(exe.parent()).map(Path::to_path_buf)
+}
+
 static HURRY: AtomicBool = AtomicBool::new(false);
 
 /// Is the world being loaded behind the splash (see [`hurry`])?
@@ -367,6 +383,16 @@ pub fn import_gltf(path: impl AsRef<Path>) -> Result<GltfImport, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_has_one_cache_folder() {
+        let game = std::env::temp_dir().join(format!("autbot_cache_{}", std::process::id()));
+        std::fs::create_dir_all(game.join("scenes")).unwrap();
+        assert_eq!(game_folder(&game.join("target/release/autbot")), Some(game.clone()));
+        assert_eq!(game_folder(&game.join("autbot")), Some(game.clone()));
+        std::fs::remove_dir_all(&game).unwrap();
+        assert_eq!(game_folder(&game.join("bin/autbot")), Some(game.join("bin")));
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
