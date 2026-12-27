@@ -2005,7 +2005,7 @@ mod tests {
         }
         assert_eq!(build.iter().filter(|c| c["method"] == "plan_city").count(), 3);
         assert_eq!(places.len(), 8);
-        assert_eq!(links, ["plan_highways", "plan_railways", "plan_railways", "plan_railways"]);
+        assert_eq!(links, ["plan_highways", "plan_railways", "plan_railways", "plan_railways", "plan_railways"]);
     }
 
     /// The start world (scenes/showcase.json) on simulated land: every biome close to the start, mountains, the sea
