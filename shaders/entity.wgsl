@@ -5,7 +5,7 @@
 struct PassU { view_proj: mat4x4f, params: vec4u };
 // model[0].w: how far into its dissolve band the instance is (src/ent_draw.rs: 0 solid, towards 1 gone; an affine
 // transform never uses the matrix's w row)
-struct Ent { model: mat4x4f, color: vec4f, params: vec4f, shade: vec4f }; // params.x emissive; y, z, w: sea rock's splash height, sea-bird lime and place temperature (sea_rock); for sea rock color.a - 1 is how far the origin stands over the water; y below 0: cave rock, z its wetness (cave_rock)
+struct Ent { model: mat4x4f, color: vec4f, params: vec4f, shade: vec4f }; // params.x emissive; w of a building: the ground beside it (over_ground); y, z, w: sea rock's splash height, sea-bird lime and place temperature (sea_rock); for sea rock color.a - 1 is how far the origin stands over the water; y below 0: cave rock, z its wetness (cave_rock)
 // shade (engine.rs entity_shade, from the entity's data): x the shading model of its plain materials (0 standard,
 // 1 skin, 2 hair, 3 cloth, 4 clear coat), y its dirt 0..1, z the model's strength (1 = as it comes),
 // w four 6-bit skin controls from charstudio::pack_detail
@@ -499,6 +499,38 @@ fn weather(m_in: Mt, uv: vec2f, mid: u32, sill: f32) -> Mt {
     m.alb = mix(m.alb, sat(m.alb, 0.75) * vec3f(0.60, 0.58, 0.53), damp * (0.35 + 0.35 * age));
     let moss = damp * a.b * smoothstep(0.45, 0.9, age) * porous;
     m.alb = mix(m.alb, vec3f(0.075, 0.085, 0.035), moss * 0.7);
+    return m;
+}
+
+// How far a point of a building stands over the ground beside it. The ground is a plane under the whole house: its height
+// over the foot of the entity's box at the left and right end of the front and in the middle of the back (Entity::foot,
+// 5 cm steps). 99 where the entity does not say.
+fn over_ground(rel: vec3f, ent: u32) -> f32 {
+    let w = u32(max(ents[ent].params.w, 0.0));
+    if (w == 0u) { return 99.0; }
+    let g = vec3f(f32(w & 255u), f32((w >> 8u) & 255u), f32((w >> 16u) & 255u)) * 0.05;
+    let q = rel - ents[ent].model[3].xyz;
+    let ax = ents[ent].model[0].xyz;
+    let ay = ents[ent].model[1].xyz;
+    let az = ents[ent].model[2].xyz;
+    let l = vec3f(dot(q, ax) / dot(ax, ax), dot(q, ay) / dot(ay, ay), dot(q, az) / dot(az, az)) + 0.5;
+    return l.y * length(ay) - mix(g.x, g.y, l.x) - (g.z - 0.5 * (g.x + g.y)) * l.z;
+}
+
+// What the street throws at the foot of a wall: drops of dirty water knee high, a line of dust where it meets the
+// pavement. `y` = metres over the ground.
+fn splashed(m_in: Mt, uv: vec2f, y: f32) -> Mt {
+    var m = m_in;
+    if (y > 1.1) { return m; }
+    let a = stains(uv);
+    let b = stains(uv * 0.31 + vec2f(3.1, 1.7));
+    let reach = 0.30 + 0.45 * b.g + 0.20 * (a.g - 0.5);
+    let wet = (1.0 - smoothstep(reach * 0.35, reach * 1.35, y)) * (0.55 + 0.45 * a.a);
+    m.alb = mix(m.alb, sat(m.alb, 0.6) * vec3f(0.50, 0.47, 0.42), wet * 0.85);
+    let dust = 1.0 - smoothstep(0.02, 0.10 + 0.16 * a.g, y);
+    m.alb = mix(m.alb, vec3f(0.17, 0.15, 0.125), dust * 0.55);
+    m.alb *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.05, y));
+    m.rough = mix(m.rough, 0.92, max(wet * 0.5, dust));
     return m;
 }
 
@@ -2941,6 +2973,43 @@ fn hall_room(o: vec3f, d: vec3f, high: f32, glass_top: f32, sky: vec3f, sun: vec
     return got;
 }
 
+// What is on the glass of a shop window: the haze of hands and of a wet cloth, and in some panes a sheet with the hours
+// and a few stickers beside it. True where paper covers the glass.
+fn shop_glass(s: ptr<function, Surface>, uv: vec2f, layer: u32, fw: f32) -> bool {
+    let size = vec2f(max(f32(layer) * 0.1, 0.4), max(floor(uv.y) * 0.1, 0.4));
+    let p = fract(uv) / 0.98 * size;
+    let who = vec2f(floor(uv.x), floor(g_house.x * 97.0));
+    // the cloth went round in arcs; hands and noses touch the glass at one height
+    let c = p - vec2f(size.x * h1(who, 327u), -0.4);
+    let arc = vn(vec2f(length(c) * 16.0, atan2(c.x, c.y) * 1.6 + who.x), 328u) * (1.0 - smoothstep(0.02, 0.05, fw));
+    let touch = smoothstep(0.35, 0.75, vn(p * 5.0 + who * 3.0, 329u)) * smoothstep(0.35, 0.75, p.y) * smoothstep(1.35, 0.95, p.y);
+    (*s).albedo += vec3f(0.30, 0.29, 0.27) * (0.035 * smoothstep(0.1, 0.8, arc) + 0.05 * touch);
+    (*s).rough += 0.05 * touch;
+    if (size.y < 1.5 || h1(who, 330u) < 0.55) { return false; }
+    let side = select(0.14, size.x - 0.14, h1(who, 331u) > 0.5);
+    let q = p - vec2f(side, 1.02);
+    let ink = goods_colour(who + 5.0);
+    if (abs(q.x) < 0.075 && abs(q.y) < 0.105) {
+        // seven lines of hours under a coloured head
+        let line = (q.y + 0.09) / 0.02;
+        var a = vec3f(0.62, 0.61, 0.57);
+        if (q.y > 0.06) { a = mix(ink, vec3f(0.05), 0.35); }
+        else if (line > 0.0) { a = mix(a, vec3f(0.10), (1.0 - smoothstep(0.004, 0.012, fw)) * step(abs(fract(line) - 0.5), 0.2) * (step(abs(q.x + 0.042), 0.018) + step(abs(q.x - 0.032), 0.028))); }
+        (*s).albedo = a;
+        (*s).rough = 0.45;
+        return true;
+    }
+    let k = floor((q.x + 0.09) / 0.06);
+    let e = vec2f(q.x + 0.09 - (k + 0.5) * 0.06, q.y + 0.15);
+    if (k >= 0.0 && k < 3.0 && abs(e.x) < 0.025 && abs(e.y) < 0.017 && h1(who + vec2f(k, 0.0), 332u) > 0.3) {
+        let d = goods_colour(who + vec2f(k * 7.0, 3.0));
+        (*s).albedo = mix(mix(d, vec3f(0.60), 0.35), vec3f(0.62, 0.61, 0.58), step(length(e / vec2f(0.015, 0.009)), 1.0));
+        (*s).rough = 0.3;
+        return true;
+    }
+    return false;
+}
+
 // Goods on shelves: `x` along them, `y` over the lowest board, `fw` = metres to a pixel. Stretches of one product side
 // by side, boxes and jars and bottles, a price strip along each board. `stock`: 0 all sorts, 1 folded clothes, 2 books,
 // 3 bread.
@@ -3053,14 +3122,47 @@ fn shelf_goods(x: f32, y: f32, key: f32, fw: f32, stock: i32) -> vec3f {
     if (v < high * (1.0 - 0.12 * fract(own * 13.0) * step(0.55, kind)) && u < wide && !hole && h1(one, 274u) > 0.07) {
         c = goods_colour(select(kin, one, h1(kin, 275u) > 0.82));
         let l = v / high;
+        let across = (fract(x / per) - 0.5) * 2.0;
+        let ink = goods_colour(kin + 31.0);
+        // (small print: gone before it is finer than a pixel)
+        let fine = 1.0 - smoothstep(0.004, 0.012, fw);
+        let style = h1(kin, 323u);
         if (kind > 0.62) {
-            c *= 0.42 + 0.68 * sqrt(max(1.0 - u * u / (wide * wide), 0.0));
-            c = mix(c, vec3f(0.60, 0.58, 0.53), 0.8 * step(abs(l - 0.34), 0.16));
+            let bend = sqrt(max(1.0 - u * u / (wide * wide), 0.0));
+            c *= 0.42 + 0.68 * bend;
+            // a cap, a label with a mark and lines of print, light down one side of the glass
+            if (l > 0.90) { c = mix(ink, vec3f(0.05), step(0.5, style)) * (0.5 + 0.6 * bend); }
+            let ly = (l - 0.13) / 0.40;
+            if (ly > 0.0 && ly < 1.0) {
+                var p = mix(vec3f(0.62, 0.60, 0.54), mix(ink, vec3f(0.08, 0.07, 0.06), 0.4), step(0.72, style));
+                // (the mark: a band, a tall shape, a crest or none)
+                let w = vec2f(across, ly - 0.68);
+                let sort = floor(h1(kin, 333u) * 4.0);
+                let mark = select(select(select(0.0, step(abs(w.x) + 2.6 * abs(w.y), 0.42), sort == 2.0), step(max(abs(w.x) * 2.2, abs(w.y) * 2.6), 0.42), sort == 1.0), step(abs(w.y), 0.13), sort == 0.0);
+                p = mix(p, ink * 0.8, min(mark + step(0.93, ly), 1.0));
+                p = mix(p, vec3f(0.12), 0.65 * fine * step(ly, 0.40) * step(0.5, fract(ly * 8.0)) * step(abs(across), 0.35 + 0.25 * fract(floor(ly * 8.0) * 0.618)));
+                c = p * (0.45 + 0.6 * bend);
+            } else {
+                c += vec3f(0.16) * fine * step(abs(across + 0.5 * wide), 0.07);
+            }
         } else {
-            // the face of a box: a band of another colour, a name on it
-            let band = goods_colour(kin + 31.0);
-            c = mix(c, mix(band, vec3f(0.62, 0.60, 0.55), 0.5), step(abs(l - mix(0.35, 0.65, r)), 0.17));
-            c = mix(c, vec3f(0.06), 0.7 * step(abs(l - mix(0.35, 0.65, r)), 0.045) * step(u, 0.62));
+            // the face of a box: a band of another colour, or a picture under a name, or two halves
+            let at = mix(0.35, 0.65, r);
+            let pale = mix(ink, vec3f(0.62, 0.60, 0.55), 0.5);
+            var name_at = at;
+            if (style < 0.4) {
+                c = mix(c, pale, step(abs(l - at), 0.17));
+            } else if (style < 0.75) {
+                name_at = 0.80;
+                c = mix(c, pale, step(l, 0.66));
+                c = mix(c, mix(goods_colour(kin + 47.0), ink, 0.4), step(length(vec2f(across * 0.9 + 0.15 * sin(l * 11.0), (l - 0.34) * 2.6)), 0.55));
+            } else {
+                name_at = 0.60;
+                c = mix(c, ink, step(l + 0.25 * across, 0.45));
+            }
+            let word = step(0.22, h1(vec2f(floor(across * 5.0), kin.x + kin.y), 324u));
+            c = mix(c, select(vec3f(0.06), vec3f(0.66, 0.64, 0.58), lum(c) < 0.16), 0.8 * step(abs(l - name_at), 0.045) * step(u, 0.62) * mix(0.7, word, fine));
+            c = mix(c, vec3f(0.15), 0.45 * fine * step(abs(l - name_at + 0.11), 0.025) * step(u, 0.45));
             c *= 1.0 - 0.35 * smoothstep(0.80, 0.93, u);
             // (its plain side)
             if (turned) { c = goods_colour(kin) * 0.6; }
@@ -3068,11 +3170,20 @@ fn shelf_goods(x: f32, y: f32, key: f32, fw: f32, stock: i32) -> vec3f {
         c *= deep * (0.88 + 0.24 * fract(own * 29.0));
         // what stands under the next board is in its shade
         c *= 1.0 - 0.45 * smoothstep(pitch * 0.5, pitch, v);
+    } else {
+        // the row behind it, in the shade; where a sort has nearly gone one sees the back of the shelf
+        let g2 = x / per + 0.43;
+        let two = vec2f(floor(g2), one.y);
+        let u2 = abs(fract(g2) - 0.5) * 2.0;
+        if (v < high * 0.94 && u2 < wide * 0.94 && h1(vec2f(floor(x / (per * 5.0)), one.y), 325u) > 0.38 && h1(two, 326u) > 0.12) {
+            c = goods_colour(select(kin, two, h1(kin, 275u) > 0.82)) * 0.36 * (1.0 - 0.5 * u2 * u2) * (1.0 - 0.5 * smoothstep(pitch * 0.4, pitch, v));
+        }
     }
-    // the board, with its strip of prices
+    // the board, with its strip of prices: a card to every sort, a few of them yellow
     let edge = step(pitch - 0.035, v);
-    c = mix(c, vec3f(0.52, 0.51, 0.48), edge);
-    c = mix(c, vec3f(0.62, 0.50, 0.12), edge * step(0.93, h1(vec2f(floor(x / 0.11), sh + key), 276u)));
+    c = mix(c, vec3f(0.40, 0.395, 0.38), edge);
+    let card = step(abs(fract(x / 0.55) * 0.55 - 0.12 - 0.2 * r), 0.026) * step(pitch - 0.031, v) * step(v, pitch - 0.004);
+    c = mix(c, select(vec3f(0.66, 0.65, 0.62), vec3f(0.62, 0.50, 0.12), h1(kin, 276u) > 0.82), card);
     // (rows melt into one tone before they are finer than a pixel)
     return mix(c, vec3f(0.20, 0.175, 0.15), smoothstep(0.05, 0.15, fw));
 }
@@ -3931,8 +4042,11 @@ fn facing_houses(n: vec3f, nn: vec3f, T: vec3f, at: vec3f, rel: vec3f, fw: f32) 
         let pane = sky * (mix(0.05, 0.13, up_) + 0.22 * step(0.72, own) + 0.05 * own) * deep + vec3f(1.0, 0.74, 0.45) * (0.45 * dark * max(on * step(0.0, fy), shop));
         col = mix(col, pane, open);
         col = mix(col, wall * 0.5 * sky + vec3f(0.55, 0.60, 0.62) * (sky * 0.30 + sun * face * lit_ * 0.35), rail * 0.6);
-        // (far down the street the air takes it)
-        return vec4f(col, exp(-t / 420.0));
+        // (far down the street the air takes it; and from a long way off no roofline is one sharp edge across a tower: every
+        // pane is a little out of true, and what they show runs into one soft tone, thinner towards its top)
+        let soft = smoothstep(50.0, 200.0, dist);
+        col = mix(col, wall * 0.45 * (sun * face * lit_ + sky), 0.45 * soft);
+        return vec4f(col, exp(-t / 420.0) * (1.0 - 0.35 * soft) * (1.0 - soft * smoothstep(top * 0.35, top, y)));
     }
     return vec4f(0.0);
 }
@@ -5289,6 +5403,7 @@ fn shade(i: VOut) -> vec4f {
         let sill = select(0.0, i.ao, ((i.flags >> 16u) & 15u) == 1u);
         m = weather(m, uv, mid, sill);
     }
+    if (mid >= 32u && mid < 63u && !indoors && abs(n.y) < 0.5 && ents[i.ent].params.w > 0.0) { m = splashed(m, uv, over_ground(i.rel, i.ent)); }
     // how well it holds a film of water when wet (lighting.wgsl g_film, ray-traced reflections): turf, crops, hedges
     // and thatch hardly (the water beads on the blades, soaks into the straw), porous walling and timber a little
     switch mid {
@@ -5373,6 +5488,7 @@ fn shade(i: VOut) -> vec4f {
         s.f0 = 0.05;
         s.n = n;
         var coated = 0.0;
+        var paper = false;
         // the window's u direction on the surface: the gradient of u
         let r1 = cross(dpy, n);
         let r2 = cross(n, dpx);
@@ -5396,6 +5512,8 @@ fn shade(i: VOut) -> vec4f {
             let rim = 1.0 - smoothstep(0.0, 0.12, min(min(fract(uv.x), 0.98 - fract(uv.x)), min(fract(uv.y), 0.98 - fract(uv.y))));
             s.albedo = vec3f(0.30, 0.29, 0.27) * (0.012 + 0.035 * film.g + 0.05 * rim * film.g + 0.03 * film.r);
             s.rough = 0.04 + 0.05 * film.g;
+            let what = i32(round(i.color.b * 255.0));
+            if (coated == 0.0 && (what > 0 && what < 5 || what == 6 || what == 7)) { paper = shop_glass(&s, uv, layer, fwm); }
         }
         if (coated > 0.0) {
             s.f0 = mix(0.05, 0.14, coated);
@@ -5406,7 +5524,7 @@ fn shade(i: VOut) -> vec4f {
             g_outer = true;
             add = office_room(i, n, layer, Tl, at.y, fwm) * (1.0 - s.f0) * i.color;
         } else {
-            add = glass_room(i, n, fw, layer, Tn);
+            if (!paper) { add = glass_room(i, n, fw, layer, Tn); }
         }
     } else if (mid == M_FACADE) {
         // which ways u and v run on the wall
