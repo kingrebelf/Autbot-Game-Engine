@@ -1325,12 +1325,12 @@ impl Coach {
         for s in [RAW, inner] {
             let lift = if s.depth < 0.0 { 0.008 } else { -0.005 };
             // (the cells are narrower than the band, or stretches of it along the pillars go missing)
-            self.house_skin(&mut c, (0.0, self.qa + 0.1), (0.0, V0), (0.018, 0.03), s, lift, GAP, |a| {
+            self.house_skin(&mut c, (0.0, self.qa + 0.1), (0.0, V0), (0.024, 0.03), s, lift, GAP, |a| {
                 let w = self.windscreen(&a);
                 let wide = if self.classic() { 0.016 } else { 0.055 - 0.025 * smooth(0.08, 0.3, a.v) };
                 w.max(-(w + wide))
             });
-            self.house_skin(&mut c, (self.qc - 0.2, self.base.len), (0.0, V0), (0.02, 0.03), s, lift, GAP, |a| {
+            self.house_skin(&mut c, (self.qc - 0.2, self.base.len), (0.0, V0), (0.028, 0.03), s, lift, GAP, |a| {
                 let w = self.rear_window(&a);
                 w.max(-(w + if self.classic() { 0.016 } else { 0.035 }))
             });
