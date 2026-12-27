@@ -564,7 +564,7 @@ fn room_lamp(a: vec4f, l: vec3f, ln: vec3f, around: f32, top: f32) -> vec2f {
     let cone = select(down, down * (0.25 + 1.45 * smoothstep(0.52, 0.86, down)), s.x < 0.15 && y > top - 0.1);
     if (around > 0.1 && around < 0.2) {
         // a wide disc under the ceiling (interior.rs `disc`): most of it straight down, a pool that fades towards the walls
-        return vec2f(facing * down * (0.22 + 1.6 * down * down) / (PI * r2 + 4.0 * s.x * s.y), 0.0);
+        return vec2f(facing * down * (0.05 + 4.2 * down * down * down * down) / (PI * r2 + 4.0 * s.x * s.y), 0.0);
     }
     return vec2f(facing * mix(cone, 0.25 + 0.25 * down, round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round)), 0.0);
 }
@@ -899,10 +899,15 @@ fn local_shadow_map(li: LocalLight, rel: vec3f, n_in: vec3f, frag: vec2f) -> f32
     let range = li.pos_range.w;
     let spot = li.shadow.w > 0.0;
     var tanh = select(1.0, li.shadow.w, spot);
-    // off the surface towards the light by about two texels at this distance
+    // off the surface towards the light: by about two texels at this distance for a fire, whose taps lie far apart. Others
+    // go against the depth the surface itself has at each tap and need less, the less the steeper the light falls. (Two
+    // texels are 8 cm under a street lamp: its shadow of a car began that high, and the tyres stood in light, as if the
+    // car hung over the road.)
     let n = select(n_in, -n_in, dot(n_in, to) > 0.0);
     let texel = 2.0 * tanh * dist / LS_RES;
-    let p = to + n * (texel * 2.0 + 0.01);
+    let steep = dot(n, to) / max(dist, 1e-3);
+    let off = select(texel * (0.35 + 0.8 * sqrt(max(1.0 - steep * steep, 0.0))) + 0.006, texel * 2.0 + 0.01, li.shadow.y > 0.3);
+    let p = to + n * off;
     var layer = u32(li.shadow.x);
     var ax: mat3x3f;
     if (spot) {
@@ -954,14 +959,17 @@ fn local_shadow_map(li: LocalLight, rel: vec3f, n_in: vec3f, frag: vec2f) -> f32
         }
         return soft * 0.125;
     }
-    let zb = zv * 0.995 - 0.01;
-    let refz = a * (zb - LS_NEAR) / max(zb, LS_NEAR);
+    let flat_ = dot(p, n);
     var vis = 0.0;
     for (var k = 0; k < 4; k++) {
         let a2 = ang + f32(k) * 1.5707963;
         let q = clamp(uv0 + vec2f(cos(a2), sin(a2)) * rad, vec2f(-0.999), vec2f(0.999));
+        let ray = dot(ax[0] + (ax[1] * q.x + ax[2] * q.y) * tanh, n);
+        var z = zv;
+        if (abs(ray) > 1e-3) { z = clamp(flat_ / ray, zv * 0.9, zv * 1.1); }
+        z = max(z * 0.998 - 0.005, LS_NEAR);
         let uv = vec2f(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
-        vis += textureSampleCompareLevel(local_shadow_tex, shadow_sampler, uv, i32(layer), refz);
+        vis += textureSampleCompareLevel(local_shadow_tex, shadow_sampler, uv, i32(layer), a * (z - LS_NEAR) / z);
     }
     return vis * 0.25;
 }

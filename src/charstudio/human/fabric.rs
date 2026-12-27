@@ -24,11 +24,24 @@ pub const WEAVES: &[(&str, u32)] = &[
 pub struct Stuff {
     pub kind: u32,
     pub pattern: u32,
-    /// which of a pattern's designs (entity.wgsl `chest_print`: what is printed, and which word or number)
+    /// which of a pattern's designs (entity.wgsl `chest_print`: what is printed, and which word or number); without
+    /// a print, what it is worn as (`worn_as`)
     pub design: u32,
     pub second: [f32; 3],
     /// metres one picture (uv 0..1) spans
     pub span: [f32; 2],
+}
+
+/// What a garment is worn as, for the dyes of people who share a body (entity.wgsl `redye`): 1 a jacket or coat over
+/// something else, 2 a part of a suit, jacket and trousers of one cloth.
+pub fn worn_as(g: &super::profile::Garment, all: &[super::profile::Garment]) -> u32 {
+    let slot = |g: &super::profile::Garment| super::profile::slot(&g.kind);
+    let suit = all.iter().find(|x| x.kind == "suit").filter(|s| all.iter().any(|x| slot(x) == "legs" && x.color == s.color));
+    match slot(g) {
+        "outer" | "legs" if suit.is_some_and(|s| s.color == g.color) => 2,
+        "outer" => 1,
+        _ => 0,
+    }
 }
 
 impl Stuff {

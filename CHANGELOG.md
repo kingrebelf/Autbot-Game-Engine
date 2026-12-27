@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Friends and suits
+- People who walk together go two by two with elbow room between them, and one behind the other where the pavement is narrow. Two of a
+  group of three could be given the same place, and near a kerb friends walked into each other.
+- Suits have lapels and come in navy, grey, black and dark brown, jacket and trousers of one cloth; every other jacket goes with
+  trousers of another colour. Whole crowds in olive and tan from neck to shoe looked like overalls.
+- People's bodies are made anew once after this update.
+
 ### People use the whole pavement
 - People walked in the same half metre of a pavement, however wide it was, and crossed the street in one tight bunch. They now use
   most of the width of pavements and crossings, keep a foot's width from the kerb and go round lamp posts.
@@ -49,6 +56,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The colours of cars follow what is sold today: fewer white and silver ones, more black and grey.
 - The black edge baked round a windscreen goes all the way along the pillars. Patches of it were missing, and what was left looked like a dark flap in front of the driver.
 - Drivers of pickups sit 4 cm lower.
+- The shadow that a street lamp gives a car begins at its tyres. It began a hand higher, and cars seemed to hang above the road (without ray tracing).
+- Twenty-four different people sit at the wheel of cars. There were twelve, some of them the same, so that two neighbours in traffic were often twins.
 - With ray tracing on, the paint, puddles and windows also show the lit street behind the camera: lamplight on houses, road and cars, and lit shops. It was dark there.
 
 ### Cars seen from two metres
@@ -94,6 +103,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   waves come in only where the sea is deep within 60 m, and a sheltered edge just laps. Boats, swimmers and floating
   things follow the same rule (`swell::lift`).
 - Wet shingle a dozen metres off and more no longer shows a fine bluish grain.
+- Wet sand and other half-glossy surfaces mirror the clouds softly, by how rough they are: the sharp bright edges of sunset
+  clouds ran as outlines round every gentle swell of a wet shore.
 
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
