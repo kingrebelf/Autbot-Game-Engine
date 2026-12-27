@@ -1296,7 +1296,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let raw = if up { h.gathered(&j.r, (0.0018 + 0.0045 * j.layer) * h.k) } else { h.grow(&j.r, &c, bend) };
                 let run: f32 = raw.windows(2).map(|w| (w[1] - w[0]).length()).sum();
                 // (a fringe goes round the bend of the brow: in long pieces its locks cut through one another there)
-                let seg = if long && m.in_fringe(j.r.q) { 0.014 } else if curly { 0.0088 } else if h.style == "bob" { 0.021 } else if long { 0.030 - 0.004 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
+                let seg = if long && m.in_fringe(j.r.q) { 0.0175 } else if curly { 0.0088 } else if h.style == "bob" { 0.021 } else if long { 0.030 - 0.004 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
                 let rows = ((run / seg * d.rows * if j.l == 0 { 0.7 } else { 1.0 }) as usize).clamp(3, if curly { 18 } else { 14 }) + 1;
                 // (the skull is roundest at the hairline, where the hair lies closest to it)
                 let pow = if long || up { 1.35 } else { 1.1 };
