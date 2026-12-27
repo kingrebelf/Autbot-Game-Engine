@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Lunch in town
+- At lunch people go further from the office, look into a shop and walk on round another corner while the hour lasts: at one o'clock
+  about a third more people are on foot in a big city, nearly as many as at a quarter to six.
+
 ### A crowd of all builds
 - Residents are built from slight to stout instead of nearly all slim, and one grown-up in ten wears shorts, not four in ten middle-aged
   men. Fewer women go to the office in a skirt. Friends walk a little further apart.
@@ -159,6 +163,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### No glitter on wet roads at night
+- Patches of single bright dots on dark wet asphalt are gone: one look in three that met a far lamp counted in full.
+- Wet kerbs keep a smooth edge under a street lamp from a few metres on.
+
 ### Rear lamps and kerbs in the rain at night
 - Brake and tail lamps draw a streak on a wet road from behind the car towards the eye, one under each lamp. Their light
   ended 4 to 7 m behind the car, which left round red blots.
@@ -232,6 +240,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - **Lifts** have steel doors and a call button; the opening used to show a black shaft. The doors stay shut
   (`data.door: false` marks a door that the player cannot open).
 - **Waiting seats, benches and potted plants** stand in soft shade instead of seeming to float.
+- **Through glass** (doors, shop fronts, car windows) the soft shade under furniture, plants and cars is seen as well; the
+  glass used to show a copy of the scene from before it was drawn.
 - **By an open fire** the shadows are filled by what the walls throw back, so stools leave no black marks on a bar.
 - **Notice boards** since 1965 are the engine's own again: the library model's papers were a blur up close.
 - **By day** the sides and sill of a window are the lightest places of a room.
@@ -3517,6 +3527,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Long blades wither from the tip, more stalks bear seed heads, and here and there one has snapped.
 - Ripe grain is more uneven in height, and wild grass runs further in along its edge.
 - Trodden tracks cross grassland seen from the air, and its shrubs no longer look like dents.
+
+### Hairlines, moist skin and pockets (people version 92)
+- Long hair and bobs start with single strands and fine short hairs that skin shows between, and end unevenly instead of at one cut.
+- Lips, the edges of the lids and the nose have a moist shine.
+- Checks and stripes of a shirt go on across its button strip and chest pocket, and the strip reaches the neckline.
+- Jackets and coats fall in long folds. Jackets have slanted pockets with a raised edge, and the pouch of a hoodie has raised sides.
 
 ## 0.1.0
 

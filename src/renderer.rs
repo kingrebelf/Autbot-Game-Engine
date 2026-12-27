@@ -4776,36 +4776,43 @@ impl Renderer {
         // the glass pass: see-through glass over a copy of the opaque scene
         if glass_on {
             self.perf.gpu_mark(&mut enc, "glass");
-            self.postfx.copy_scene(&mut enc);
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("glass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: self.postfx.hdr(),
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: self.postfx.depth(),
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_bind_group(0, &self.bg_glass[1 - self.postfx.parity()], &[]);
-            pass.set_bind_group(1, &self.bg_pass, &[0]);
-            pass.set_pipeline(&self.p_ent_on_road);
-            pass.set_bind_group(2, &self.bg_ent, &[]);
-            if let Some(p) = self.pbr.as_ref() {
-                pass.set_bind_group(3, &p.bg, &[]);
+            // First the shade cards and what lies on the road, then the copy the glass is drawn over: a pane shows the copy,
+            // and what is missing in it is missing behind the pane.
+            for (road, run) in [(true, &run_road), (false, &run_glass)] {
+                if !road {
+                    self.postfx.copy_scene(&mut enc);
+                }
+                if run.draws == 0 {
+                    continue;
+                }
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some(if road { "on the road" } else { "glass" }),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: self.postfx.hdr(),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: self.postfx.depth(),
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_bind_group(0, &self.bg_glass[1 - self.postfx.parity()], &[]);
+                pass.set_bind_group(1, &self.bg_pass, &[0]);
+                pass.set_pipeline(if road { &self.p_ent_on_road } else { &self.p_ent_glass });
+                pass.set_bind_group(2, &self.bg_ent, &[]);
+                if let Some(p) = self.pbr.as_ref() {
+                    pass.set_bind_group(3, &p.bg, &[]);
+                }
+                pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
+                pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                draw_args(&mut pass, &self.ent_args_buf, run.first, run.draws);
             }
-            pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
-            pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            draw_args(&mut pass, &self.ent_args_buf, run_road.first, run_road.draws);
-            pass.set_pipeline(&self.p_ent_glass);
-            draw_args(&mut pass, &self.ent_args_buf, run_glass.first, run_glass.draws);
             draws += run_glass.draws + run_road.draws;
         }
         // post

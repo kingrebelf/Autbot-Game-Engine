@@ -953,16 +953,18 @@ fn lunch_leads_round_the_block_and_back_to_work() {
         let now = 24.0 + l as f64 + 0.5;
         (r.until, r.trip, r.spot) = (now, None, None);
         n += 1;
-        step(&mut r, &places, &Default::default(), now, 0.0, false, 5);
-        if r.activity != Activity::Leisure {
-            assert_eq!((r.activity, r.at), (Activity::Work, Some(work)));
-            continue;
+        // round one corner or two, or into a shop, and to work again before the afternoon has gone
+        let (mut t, mut walked) = (now, false);
+        while r.activity != Activity::Work {
+            step(&mut r, &places, &Default::default(), t, 0.0, false, 5);
+            let known = matches!(r.activity, Activity::Leisure | Activity::Shopping | Activity::Work);
+            assert!(known, "{:?} after lunch", r.activity);
+            walked |= r.activity == Activity::Leisure;
+            t += 1.0 / 60.0;
+            assert!(t < 24.0 + l as f64 + 1.8, "still out {:.1} h after lunch began", t - 24.0 - l as f64);
         }
-        walks += 1;
-        let back = r.trip.as_ref().expect("a walk is a way").arrive;
-        assert!(back - now < 0.25, "a walk of {:.2} h", back - now);
-        step(&mut r, &places, &Default::default(), back + 0.001, 0.0, false, 5);
-        assert_eq!((r.activity, r.at), (Activity::Work, Some(work)), "after the walk");
+        assert_eq!(r.at, Some(work));
+        walks += walked as i32;
     }
     assert!(n > 80 && walks * 10 > n * 4 && walks * 10 < n * 9, "{walks} of {n} went for a walk after lunch");
 }
@@ -1034,4 +1036,39 @@ fn people_keep_to_towns_of_their_own_time() {
     // (someone from today)
     r.home = 1;
     assert_eq!(shop(&r, &mut rng), Some(1));
+}
+
+/// How many of a big city's people are on foot through midday: lived minute by minute, and after a jump of the clock.
+#[test]
+#[ignore]
+fn midday_survey() {
+    use rayon::prelude::*;
+    let places = metropolis(1200);
+    let day = 24.0 * 3.0;
+    let base = populate(&places, &GenOptions { seed: 5, max: 0, first_id: 1, incomers: 4000 });
+    let homes: Lookup<u32, usize> = base.iter().map(|r| (r.id, r.home)).collect();
+    let mut people = base.clone();
+    for r in people.iter_mut() {
+        r.until = 0.0;
+    }
+    let n = |l: &[Resident], t: f64| l.iter().filter(|r| bodies::outside(r, t)).count();
+    let mut t = day + 3.0;
+    let mut k = 0;
+    while t < day + 18.1 {
+        t += 1.0 / 60.0;
+        k += 1;
+        people.par_iter_mut().with_min_len(256).for_each(|r| {
+            step(r, &places, &homes, t, 1.0 / 60.0, false, 9);
+        });
+        if (t > day + 11.0 && t < day + 14.6 || t > day + 16.4) && k % 15 == 0 {
+            let mut st = PopState::default();
+            add_people(&mut st, metropolis(1200), None, 5, 0, 4000, day + 3.0);
+            st.move_in(t, [600.0, 400.0]);
+            st.put_in_line([600.0, 400.0]);
+            while !st.behind.is_empty() {
+                st.catch_up(t, 1.0 / 3600.0);
+            }
+            println!("{:.2} h: {} on foot of {}, after a jump {}", t - day, n(&people, t), people.len(), n(&st.residents, t));
+        }
+    }
 }

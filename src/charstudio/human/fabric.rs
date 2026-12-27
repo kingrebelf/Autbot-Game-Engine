@@ -546,6 +546,17 @@ fn paint(kind: &str) -> Canvas {
     c.creases(a(-1.6, 2.5), 6, 0.19, 1.3, -0.35, k * 0.8, 42);
     c.creases(a(-2.0, 0.7), 5, 0.2, 1.2, 0.9 - Q, k, 43);
     c.creases(a(0.6, 3.55), 6, 0.16, 1.7, -0.12, k, 44);
+    if matches!(kind, "jacket" | "suit" | "coat") {
+        // thick cloth falls in few folds, long and deep: from the armpits, over the belly, across the back, round the elbow
+        for (m, seed) in [(1.0f32, 51u32), (-1.0, 61)] {
+            c.folds(t(1.75 * m, 3.5), 3, 0.55, 2.6, 0.95 * m, k * 2.3, 1.8, seed);
+            c.folds(t(1.7 * m, 1.5), 3, 0.60, 2.4, 0.30 * m, k * 2.0, 1.9, seed + 1);
+            c.folds(t(3.9 * m, 2.6), 3, 0.70, 2.9, -0.35 * m, k * 2.0, 2.0, seed + 2);
+        }
+        c.folds(a(0.7, 2.2), 4, 0.46, 2.4, 0.16, k * 2.6, 1.8, 71);
+        c.folds(a(-1.5, 2.6), 3, 0.50, 2.0, -0.30, k * 2.2, 1.8, 72);
+        c.folds(a(0.9, 0.9), 3, 0.52, 2.2, 0.55, k * 2.0, 1.8, 73);
+    }
     c.finish(if knit { 0.03 } else { 0.035 }, match kind { "suit" | "coat" => 0.5, "knitwear" => 0.3, "hoodie" => 0.8, "tee" => 0.8, _ => 1.0 });
     c
 }
