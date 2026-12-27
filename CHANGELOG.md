@@ -157,6 +157,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City pavements, kerbs and concrete gutters are the grey of trodden concrete, with more difference from slab to slab.
   In the noon sun they burned out to near white.
 
+### More props from the library
+- Building sites have skips and roll-off containers, and so do some factory, warehouse and supermarket yards. Barns have
+  galvanised feed bins.
+- Backpacks stand in bedrooms, classrooms and bunk rooms, biohazard bins and hazmat drums in hospitals and labs.
+
 ### Things on cabinets
 - Cash boxes, briefcases and suitcases on top of a cabinet or wardrobe no longer stand in the plant, papers or boxes
   that were already there.
