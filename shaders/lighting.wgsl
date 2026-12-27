@@ -1598,7 +1598,7 @@ fn street_mirror(rel: vec3f, d: vec3f, y: f32, rough: f32, irr: vec3f, to_sun: f
         let on = step(0.68, hashf(i32(floor(bay.x)), i32(floor(bay.y)), 745u));
         seen += vec3f(1.0, 0.72, 0.42) * (0.35 * G.style.y * hides * (1.0 - tree) * mix(0.08, pane * on, sharp));
         // shop windows at the foot of a town's houses, lit all along but for the piers between them
-        let shop = smoothstep(0.5 - e, 0.7 + e, high) * (1.0 - smoothstep(3.4 - blur * 0.5, 3.6 + blur * 0.5, high)) * (1.0 - tree) * min(tall * 3.0, 1.0);
+        let shop = smoothstep(0.5 - e, 0.7 + e, high) * (1.0 - smoothstep(3.4 - blur * 0.5, 3.6 + blur * 0.5, high)) * (1.0 - tree) * min(tall * 8.0, 1.0);
         let open = step(0.3, hashf(i32(floor(along * 17.0 / 6.2)), 3, 748u));
         let pier = smoothstep(0.02, 0.05 + px * 0.1, 0.5 - abs(fract(along * 17.0 / 6.2) - 0.5));
         seen += vec3f(1.0, 0.86, 0.66) * (2.6 * G.style.y * shop * mix(0.6, open * pier, sharp));

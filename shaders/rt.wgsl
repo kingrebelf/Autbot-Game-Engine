@@ -335,7 +335,7 @@ fn rt_town_night(kind: u32, custom: u32, f: RtFace, px: f32) -> RtLook {
     o.alb = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z * g_town) * (0.7 * G.style.y * G.space.y * foot);
     // shop windows along the foot of a town's houses, but for the piers between them and those that are shut
     if (!wall || ((custom >> 17u) & 1u) == 0u || abs(f.on.y) > 0.5) { return o; }
-    let tall = min(max(G.world.w - 1.0, 0.0) * 3.0, 1.0);
+    let tall = min(max(G.world.w - 1.0, 0.0) * 8.0, 1.0);
     let e = 0.03 + px;
     let shop = smoothstep(0.6 - e, 0.6 + e, f.op.y) * smoothstep(3.4 + e, 3.4 - e, f.op.y) * tall;
     if (shop <= 0.0) { return o; }
