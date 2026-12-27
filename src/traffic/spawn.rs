@@ -8,14 +8,14 @@ use super::*;
 /// Paints of a street and how many cars in a hundred wear them (linear RGB, deep enough to stay themselves in the
 /// sun): four in five are white, black, grey or silver.
 const PAINTS: [([f32; 3], f32); 12] = [
-    ([0.62, 0.62, 0.604], 29.0),
-    ([0.012, 0.012, 0.014], 21.0),
-    ([0.10, 0.10, 0.11], 13.0),
-    ([0.035, 0.037, 0.042], 8.0),
-    ([0.38, 0.39, 0.41], 11.0),
+    ([0.62, 0.62, 0.604], 30.0),
+    ([0.012, 0.012, 0.014], 16.0),
+    ([0.10, 0.10, 0.11], 12.0),
+    ([0.035, 0.037, 0.042], 6.0),
+    ([0.38, 0.39, 0.41], 15.0),
     ([0.012, 0.035, 0.13], 6.0),
-    ([0.03, 0.09, 0.24], 3.0),
-    ([0.20, 0.008, 0.008], 4.0),
+    ([0.03, 0.09, 0.24], 4.5),
+    ([0.20, 0.008, 0.008], 5.5),
     ([0.07, 0.006, 0.010], 1.5),
     ([0.012, 0.045, 0.025], 1.5),
     ([0.20, 0.17, 0.12], 1.5),
@@ -310,7 +310,9 @@ fn wander(sim: &mut TrafficSim, net: &mut RoadNetwork, i: usize, from: LaneId, s
                 continue;
             }
             let Some(to) = net.lane(c.to).filter(|l| !l.successors.is_empty()) else { continue };
-            let busy = net.density_on(RoadId(c.to.road), sim.hour).max(1.0) * to.length.clamp(20.0, 60.0).sqrt();
+            // (an avenue takes in as many more as it has lanes, or it runs empty into the side streets)
+            let lanes = net.road(RoadId(c.to.road)).map_or(1, |r| if to.dir == Dir::Forward { r.profile.lanes_fwd } else { r.profile.lanes_back }).max(1);
+            let busy = net.density_on(RoadId(c.to.road), sim.hour).max(1.0) * lanes as f32 * to.length.clamp(20.0, 60.0).sqrt();
             ways.push((busy * if c.movement == Movement::Straight { 2.5 } else { 1.0 }, k));
         }
         let mut x = sim.rand() * ways.iter().map(|w| w.0).sum::<f32>();
@@ -372,7 +374,7 @@ fn pace(sim: &TrafficSim, l: &crate::roadnet::Lane) -> f32 {
 const RED_S: f32 = 8.0;
 
 /// Cars a lane asks for now (vehicles per hour per lane / speed = cars per metre).
-fn asked(sim: &TrafficSim, net: &RoadNetwork, l: LaneId) -> f32 {
+pub(super) fn asked(sim: &TrafficSim, net: &RoadNetwork, l: LaneId) -> f32 {
     net.lane(l).map_or(0.0, |x| crowd(net.density_on(RoadId(l.road), sim.hour), pace(sim, x)) * x.length) * sim.motoring(net, l) * sim.cfg.density
 }
 
@@ -476,6 +478,9 @@ fn fill_lane(sim: &mut TrafficSim, net: &mut RoadNetwork, l: LaneId, want: f32) 
         for k in 0..n {
             let s = 3.0 + slot * (k as f32 + 0.5) + (sim.rand() - 0.5) * (slot - 12.0).max(0.0);
             let v = lim * (0.4 + 0.3 * sim.rand());
+            if !lane_free(sim, l, s - 12.0, s + 12.0) {
+                continue;
+            }
             if let Some(id) = add_car(sim, net, l, s, v, None) {
                 placed += 1;
                 if sim.windowed() {
@@ -505,10 +510,11 @@ pub fn fill_new(sim: &mut TrafficSim, net: &mut RoadNetwork) {
             break;
         }
         let Some(l) = sim.to_fill.pop() else { break };
-        if sim.cars.len() >= sim.cfg.max_cars * 2 || sim.occ.get(&Seg::Lane(l)).is_some_and(|v| !v.is_empty()) {
+        if sim.cars.len() >= sim.cfg.max_cars * 2 {
             continue;
         }
-        let want = asked(sim, net, l) * if sim.index.near.contains(&l) { 1.0 } else { sim.share };
+        let there = sim.occ.get(&Seg::Lane(l)).map_or(0, |v| v.len());
+        let want = asked(sim, net, l) * if sim.index.near.contains(&l) { 1.0 } else { sim.share } - there as f32;
         fill_lane(sim, net, l, want);
     }
     for _ in 0..FILL_LANES * 2 {
@@ -558,12 +564,21 @@ pub fn fill(sim: &mut TrafficSim, net: &mut RoadNetwork) {
     }
 }
 
+/// A clock that moves by more than this in a second has been set, h.
+const SET_H: f32 = 0.3;
+
 /// Once a second: spawn to keep the density, remove cars that wandered off.
 pub fn maintain(sim: &mut TrafficSim, net: &mut RoadNetwork) {
     // (fewer drive into a town that is jammed)
     let (all, held) = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).fold((0, 0), |(a, h), c| (a + 1, h + (c.stuck > 20.0) as u32));
     let jam = held as f32 / all.max(1) as f32;
     let target = wanted(sim, net) * (1.0 - (jam - 0.1) * 2.0).clamp(0.3, 1.0);
+    // the clock was set to another time of day: that hour's cars are on the streets at once, near the camera too
+    let set = sim.kept_hour.is_some_and(|h| (h - sim.hour + 12.0).rem_euclid(24.0) - 12.0 < -SET_H || (h - sim.hour + 12.0).rem_euclid(24.0) - 12.0 > SET_H);
+    sim.kept_hour = Some(sim.hour);
+    if set && sim.windowed() {
+        sim.to_fill = sim.index.lanes.iter().map(|x| x.0).collect();
+    }
     sim.stats.target = target;
     if let Some((c, r)) = sim.cfg.area {
         let c = Vec2::from(c);
