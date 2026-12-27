@@ -871,6 +871,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
 ### Shops with a trade, a name and rooms to match
+- Squares and small parks between big buildings are one even plane that follows the streets along them. The level ground
+  of the building next door used to reach into them, so that their paths climbed over a hump and ended in its foot. The
+  walk round a park goes on to the pavement, without a strip of grass between the two.
 - Roads join and end as real ones do. A wide road narrows over some 40 m to the street it goes on as, with kerbs,
   pavements and the centre line running through and its lanes merging; streets that stopped short of each other are joined;
   and a street that leads nowhere closes in a round turning place with a kerb and a pavement, which cars and walkers go
