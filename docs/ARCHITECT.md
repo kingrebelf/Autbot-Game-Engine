@@ -282,6 +282,9 @@ plan, with procedural materials in the entity shader, no texture files.
 - **Fields** are crops that stand in rows on tilled ground (ripe and young cereal, stubble, ploughed furrows, vegetables, vineyard and
   orchard rows, paddies, pasture), with a boundary that suits the place: hedges, dry stone walls, post and rail,
   wattle, paddy bunds; medieval open-field strips have none.
+- **Footpaths** (`src/architect/trails.rs`): in a walled town, paths worn into the open grass from the streets to the wall
+  towers. The cheapest way over the land wins (slopes cost, plots and fields are shut), and a path that is there already is
+  joined. Entities tagged `footpath`.
 - **Yards** (`src/architect/yards.rs`) belong to the region, era and wealth: front walks and drives to the garage,
   lawns, vegetable beds, picket and board fences, hedges, brick, block and mud walls, trees; loading yards behind
   works, laid-out car parks; and squares as they are used: lawns and paths for parks and greens, paving, trees, benches

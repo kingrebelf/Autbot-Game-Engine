@@ -172,6 +172,15 @@ pub struct Globals {
     pub place: [[f32; 4]; 2],
 }
 
+impl Globals {
+    /// What the kept ground, water bed and grass depend on in `world`: radius, water level and seed. Not how built up the
+    /// place is (`world[3]`), which changes with every step in a town: with it in the key all of the ground was worked
+    /// out again in each of those frames.
+    fn world_key(&self) -> [u32; 3] {
+        [self.world[0].to_bits(), self.world[1].to_bits(), self.world[2].to_bits()]
+    }
+}
+
 /// How many sea stacks the water knows about at once.
 pub const STACK_SLOTS: usize = 12;
 
@@ -356,6 +365,11 @@ pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool 
         }
         _ => false,
     }
+}
+
+/// Whether a vertex belongs to a person's stubble, brows or lashes (scene.rs `gltf_shading`): cards of single hairs.
+pub fn bristle_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool {
+    flags & 255 == crate::pbr::M_PBR && mats.get(pbr_index(flags)).is_some_and(|g| g.tex2[3] & 15 == crate::pbr::SHADE_HAIR && g.sheen[3] > 0.5)
 }
 
 /// Whether a mesh holds see-through glass; None when it names a textured material that is not in `mats` yet.
@@ -1089,9 +1103,9 @@ pub fn module_source(src: &str, with_common: bool, rt: crate::raytrace::Code) ->
 /// The entity module's own source: the materials, then the surfaces of rooms.
 pub const ENTITY_WGSL: &str = concat!(include_str!("../shaders/entity.wgsl"), "\n", include_str!("../shaders/rooms.wgsl"));
 
-/// The grass's draws (grass.wgsl): entry point and vertices of an instance: 7 blades of 33 vertices with 22 short
+/// The grass's draws (grass.wgsl): entry point and vertices of an instance: 7 blades of 33 vertices with 30 short
 /// ones of 15, 9 under-layer cards, 3 cards of the far sward, 7 blades of 9 vertices. Their runs in the list of what is in view are LIST_* there.
-const GRASS_DRAWS: [(&str, u32); 4] = [("vs", 561), ("vs_card", 54), ("vs_far", 18), ("vs_mid", 63)];
+const GRASS_DRAWS: [(&str, u32); 4] = [("vs", 681), ("vs_card", 54), ("vs_far", 18), ("vs_mid", 63)];
 /// The far sward's place among them.
 const GRASS_FAR: usize = 2;
 const GRASS_LIST_MID: u64 = 8192 + 65536 + 65536;
@@ -3783,8 +3797,9 @@ impl Renderer {
             std::hash::Hash::hash(&Self::bake_state(f.planets), &mut hs);
             std::hash::Hash::hash(&self.vc_gen.get(), &mut hs);
             std::hash::Hash::hash(&self.vc_stamps.get(), &mut hs);
-            // (what the vertex reads of the globals: radius, water level, seed and stamp count; tree distance; canopy height; art style)
-            for v in [f.globals.world[0], f.globals.world[1], f.globals.world[2], f.globals.world[3], f.globals.lod[3], f.globals.misc[0], f.globals.style[0]] {
+            // (what else the vertex reads of the globals: tree distance, canopy height, art style)
+            std::hash::Hash::hash(&f.globals.world_key(), &mut hs);
+            for v in [f.globals.lod[3], f.globals.misc[0], f.globals.style[0]] {
                 std::hash::Hash::hash(&v.to_bits(), &mut hs);
             }
             std::hash::Hash::hash(&f.shaped, &mut hs);
@@ -3861,9 +3876,7 @@ impl Renderer {
         if wc_on {
             let mut hs = std::collections::hash_map::DefaultHasher::new();
             std::hash::Hash::hash(&(Self::bake_state(f.planets), self.vc_gen.get(), self.vc_stamps.get(), f.shaped), &mut hs);
-            for v in f.globals.world {
-                std::hash::Hash::hash(&v.to_bits(), &mut hs);
-            }
+            std::hash::Hash::hash(&f.globals.world_key(), &mut hs);
             self.wc_slots.begin_frame(std::hash::Hasher::finish(&hs) | 1);
             self.wc_frame += 1;
             let frame = self.wc_frame;
@@ -4188,7 +4201,8 @@ impl Renderer {
             let mut hs = std::collections::hash_map::DefaultHasher::new();
             std::hash::Hash::hash(&(Self::bake_state(f.planets), self.vc_gen.get(), self.vc_stamps.get(), f.shaped, n_tufts), &mut hs);
             let g = &f.globals;
-            for v in g.world.iter().chain(&[g.misc[1], g.style[0]]) {
+            std::hash::Hash::hash(&g.world_key(), &mut hs);
+            for v in [g.misc[1], g.style[0]] {
                 std::hash::Hash::hash(&v.to_bits(), &mut hs);
             }
             // the lattice's node (its `info` and the cell the camera is in) and origin cell, see Engine::build_frame
@@ -4776,36 +4790,43 @@ impl Renderer {
         // the glass pass: see-through glass over a copy of the opaque scene
         if glass_on {
             self.perf.gpu_mark(&mut enc, "glass");
-            self.postfx.copy_scene(&mut enc);
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("glass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: self.postfx.hdr(),
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: self.postfx.depth(),
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_bind_group(0, &self.bg_glass[1 - self.postfx.parity()], &[]);
-            pass.set_bind_group(1, &self.bg_pass, &[0]);
-            pass.set_pipeline(&self.p_ent_on_road);
-            pass.set_bind_group(2, &self.bg_ent, &[]);
-            if let Some(p) = self.pbr.as_ref() {
-                pass.set_bind_group(3, &p.bg, &[]);
+            // First the shade cards and what lies on the road, then the copy the glass is drawn over: a pane shows the copy,
+            // and what is missing in it is missing behind the pane.
+            for (road, run) in [(true, &run_road), (false, &run_glass)] {
+                if !road {
+                    self.postfx.copy_scene(&mut enc);
+                }
+                if run.draws == 0 {
+                    continue;
+                }
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some(if road { "on the road" } else { "glass" }),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: self.postfx.hdr(),
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: self.postfx.depth(),
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_bind_group(0, &self.bg_glass[1 - self.postfx.parity()], &[]);
+                pass.set_bind_group(1, &self.bg_pass, &[0]);
+                pass.set_pipeline(if road { &self.p_ent_on_road } else { &self.p_ent_glass });
+                pass.set_bind_group(2, &self.bg_ent, &[]);
+                if let Some(p) = self.pbr.as_ref() {
+                    pass.set_bind_group(3, &p.bg, &[]);
+                }
+                pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
+                pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                draw_args(&mut pass, &self.ent_args_buf, run.first, run.draws);
             }
-            pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
-            pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            draw_args(&mut pass, &self.ent_args_buf, run_road.first, run_road.draws);
-            pass.set_pipeline(&self.p_ent_glass);
-            draw_args(&mut pass, &self.ent_args_buf, run_glass.first, run_glass.draws);
             draws += run_glass.draws + run_road.draws;
         }
         // post
@@ -5066,6 +5087,26 @@ pub fn frustum_planes(m: &Mat4, skip_near: bool, skip_far: bool) -> [Vec4; 6] {
 
 /// Draws HUD glyphs (and a minimap image) with the real HUD shader on a headless GPU, over a
 /// background picture, into an sRGB target like the game window. For previews in tests.
+#[cfg(test)]
+mod kept_ground_tests {
+    use super::*;
+
+    /// Walking at the edge of a town changes how built up the place is in every frame: the ground must stay kept.
+    #[test]
+    fn a_walk_out_of_town_keeps_the_ground() {
+        let mut g: Globals = Zeroable::zeroed();
+        g.world = [320000.0, 40.0, 3.0, 1.0];
+        let key = g.world_key();
+        g.world[3] = 0.9974;
+        assert_eq!(g.world_key(), key);
+        for i in 0..3 {
+            let mut h = g;
+            h.world[i] += 1.0;
+            assert_ne!(h.world_key(), key);
+        }
+    }
+}
+
 #[cfg(test)]
 pub fn hud_preview(bg: &image::RgbaImage, glyphs: &[Glyph], minimap: Option<(u32, &[u32])>, view: [f32; 4]) -> image::RgbaImage {
     let _gpu = crate::robust::gpu_test();

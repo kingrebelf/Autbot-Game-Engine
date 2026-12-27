@@ -24,11 +24,24 @@ pub const WEAVES: &[(&str, u32)] = &[
 pub struct Stuff {
     pub kind: u32,
     pub pattern: u32,
-    /// which of a pattern's designs (entity.wgsl `chest_print`: what is printed, and which word or number)
+    /// which of a pattern's designs (entity.wgsl `chest_print`: what is printed, and which word or number); without
+    /// a print, what it is worn as (`worn_as`)
     pub design: u32,
     pub second: [f32; 3],
     /// metres one picture (uv 0..1) spans
     pub span: [f32; 2],
+}
+
+/// What a garment is worn as, for the dyes of people who share a body (entity.wgsl `redye`): 1 a jacket or coat over
+/// something else, 2 a part of a suit, jacket and trousers of one cloth.
+pub fn worn_as(g: &super::profile::Garment, all: &[super::profile::Garment]) -> u32 {
+    let slot = |g: &super::profile::Garment| super::profile::slot(&g.kind);
+    let suit = all.iter().find(|x| x.kind == "suit").filter(|s| all.iter().any(|x| slot(x) == "legs" && x.color == s.color));
+    match slot(g) {
+        "outer" | "legs" if suit.is_some_and(|s| s.color == g.color) => 2,
+        "outer" => 1,
+        _ => 0,
+    }
 }
 
 impl Stuff {
@@ -546,6 +559,17 @@ fn paint(kind: &str) -> Canvas {
     c.creases(a(-1.6, 2.5), 6, 0.19, 1.3, -0.35, k * 0.8, 42);
     c.creases(a(-2.0, 0.7), 5, 0.2, 1.2, 0.9 - Q, k, 43);
     c.creases(a(0.6, 3.55), 6, 0.16, 1.7, -0.12, k, 44);
+    if matches!(kind, "jacket" | "suit" | "coat") {
+        // thick cloth falls in few folds, long and deep: from the armpits, over the belly, across the back, round the elbow
+        for (m, seed) in [(1.0f32, 51u32), (-1.0, 61)] {
+            c.folds(t(1.75 * m, 3.5), 3, 0.55, 2.6, 0.95 * m, k * 2.3, 1.8, seed);
+            c.folds(t(1.7 * m, 1.5), 3, 0.60, 2.4, 0.30 * m, k * 2.0, 1.9, seed + 1);
+            c.folds(t(3.9 * m, 2.6), 3, 0.70, 2.9, -0.35 * m, k * 2.0, 2.0, seed + 2);
+        }
+        c.folds(a(0.7, 2.2), 4, 0.46, 2.4, 0.16, k * 2.6, 1.8, 71);
+        c.folds(a(-1.5, 2.6), 3, 0.50, 2.0, -0.30, k * 2.2, 1.8, 72);
+        c.folds(a(0.9, 0.9), 3, 0.52, 2.2, 0.55, k * 2.0, 1.8, 73);
+    }
     c.finish(if knit { 0.03 } else { 0.035 }, match kind { "suit" | "coat" => 0.5, "knitwear" => 0.3, "hoodie" => 0.8, "tee" => 0.8, _ => 1.0 });
     c
 }

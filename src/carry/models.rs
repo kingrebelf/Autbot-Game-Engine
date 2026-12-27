@@ -86,6 +86,41 @@ fn band(m: &mut Mesh, path: &[(Vec3, Vec3)], w: f32, t: f32, l: Look) {
     }
 }
 
+/// A padded strap along a path: round across, its bound edges drawn down onto the cloth. `w`: how wide it is at each point.
+fn pad(m: &mut Mesh, path: &[(Vec3, Vec3)], w: &dyn Fn(f32) -> f32, t: f32, l: Look, edge: Look) {
+    // (how far out, how high, and whether it is the binding)
+    const CUT: [(f32, f32, bool); 10] = [(-0.96, -0.9, true), (-1.0, 0.10, true), (-0.86, 0.42, true), (-0.84, 0.40, false), (-0.55, 0.86, false), (0.0, 1.0, false), (0.55, 0.86, false), (0.84, 0.40, false), (0.86, 0.42, true), (1.0, 0.10, true)];
+    let row = CUT.len() as u32 + 1;
+    let first = m.vertices.len() as u32;
+    let last = path.len() - 1;
+    for (i, (p, n)) in path.iter().enumerate() {
+        let along = (path[(i + 1).min(last)].0 - path[i.saturating_sub(1)].0).normalize_or(Vec3::Y);
+        let side = along.cross(*n).normalize_or(Vec3::X);
+        let half = w(i as f32 / last as f32) * 0.5;
+        for (x, y, bound) in CUT.into_iter().chain([(0.96, -0.9, true)]) {
+            let out = if y < 0.2 { side * x.signum() } else { (*n * (0.35 + y) + side * x * 0.9).normalize() };
+            vert(m, *p + side * (x * half) + *n * (y * t), out, if bound { edge } else { l }, if y < 0.0 { 0.45 } else if y < 0.2 { 0.75 } else { 1.0 });
+        }
+    }
+    for i in 0..last as u32 {
+        for k in 0..row - 1 {
+            let (a, b) = (first + i * row + k, first + i * row + k + 1);
+            m.indices.extend([a, b, b + row, a, b + row, a + row]);
+        }
+    }
+}
+
+/// A path without its corners: `rounds` of evening out, its ends where they are.
+fn eased(mut path: Vec<(Vec3, Vec3)>, rounds: usize) -> Vec<(Vec3, Vec3)> {
+    for _ in 0..rounds {
+        let q = path.clone();
+        for i in 1..path.len() - 1 {
+            path[i] = ((q[i - 1].0 + q[i].0 * 2.0 + q[i + 1].0) / 4.0, (q[i - 1].1 + q[i].1 * 2.0 + q[i + 1].1).normalize_or(q[i].1));
+        }
+    }
+    path
+}
+
 /// One level of a soft body: height, half its size in x and z, how square it is (0 round .. 1), how it is moved in x and z.
 #[derive(Clone, Copy)]
 struct Ring {
@@ -536,21 +571,25 @@ fn backpack(r: &Rig) -> Mesh {
     let (h, w, d) = (0.45 * k, 0.148 * k, 0.078 * k);
     let top = s.y + 0.015 * k;
     let mid_z = r.back - d - 0.002;
-    let mut rs: Vec<Ring> = [(0.0, 0.80, 0.72), (0.03, 0.97, 0.95), (0.2, 1.0, 1.06), (0.5, 1.0, 1.0), (0.78, 0.97, 0.86), (0.92, 0.84, 0.66), (0.985, 0.60, 0.42), (1.0, 0.40, 0.25)]
+    let rs: Vec<Ring> = [(0.0, 0.80, 0.72), (0.03, 0.97, 0.95), (0.2, 1.0, 1.06), (0.5, 1.0, 1.0), (0.78, 0.97, 0.86), (0.92, 0.84, 0.66), (0.985, 0.60, 0.42), (1.0, 0.40, 0.25)]
         .iter()
         .map(|(y, x, z)| Ring { y: top - h + h * y, half: Vec2::new(w * x, d * z), square: 0.45, off: Vec2::new(0.0, mid_z + (1.0 - z) * d * 0.9) })
         .collect();
     loft(&mut m, &rs, 22, [true, true], &|i, _| if i == 0 { trim } else { cloth });
     // the pocket on it
-    rs = [(0.05, 0.60, 0.5), (0.08, 0.76, 0.95), (0.25, 0.78, 1.0), (0.42, 0.74, 0.9), (0.47, 0.60, 0.5)]
+    let sack = rs;
+    let rs: Vec<Ring> = [(0.05, 0.60, 0.5), (0.08, 0.76, 0.95), (0.25, 0.78, 1.0), (0.42, 0.74, 0.9), (0.47, 0.60, 0.5)]
         .iter()
         .map(|(y, x, z)| Ring { y: top - h + h * y, half: Vec2::new(w * x, 0.030 * k * z), square: 0.4, off: Vec2::new(0.0, mid_z - d * 1.0) })
         .collect();
     loft(&mut m, &rs, 16, [true, true], &|i, _| if i >= 3 { trim } else { cloth });
     // zips: over the top and along the pocket
     let zip = matt([0.25; 3], 0.4);
-    let z0 = mid_z - d * 0.52;
-    let arc: Vec<Vec3> = (0..=10).map(|i| i as f32 / 10.0 * PI).map(|a| Vec3::new(-a.cos() * w * 0.99, top - h * 0.34 + a.sin() * h * 0.325, z0 - a.sin() * d * 0.05)).collect();
+    // (on the sack itself: up one side, over its top and down the other)
+    let shell: Vec<Vec3> = sack.iter().filter(|r| r.y > top - h * 0.52).map(|r| Vec3::new(r.half.x, r.y, r.off.y - r.half.y * 0.35)).collect();
+    let mut arc = shell.clone();
+    arc.extend(shell.iter().rev().map(|p| Vec3::new(-p.x, p.y, p.z)));
+    let arc: Vec<Vec3> = eased(arc.windows(2).flat_map(|w| [0.0, 0.33, 0.67].map(|t| (w[0].lerp(w[1], t), Vec3::Y))).collect(), 1).into_iter().map(|p| p.0).collect();
     bar(&mut m, &arc, 0.0045 * k, 4, zip);
     bar(&mut m, &arch(0.0, top - 0.012 * k, 0.03 * k, 0.045 * k, 6).iter().map(|p| Vec3::new(p.z, p.y, r.back - 0.03 * k)).collect::<Vec<_>>(), 0.006 * k, 5, trim);
     let mid = Vec3::new(0.0, s.y - 0.12 * k, (r.back + r.front) * 0.5);
@@ -570,8 +609,35 @@ fn backpack(r: &Rig) -> Mesh {
             path.push((from + out * (if *f < 0.05 { most } else { *f } + 0.005) - Vec3::Y * drop, out));
         }
         // (padded on the shoulder, a web below)
-        band(&mut m, &path[..20], 0.056 * k, 0.010 * k, cloth);
-        band(&mut m, &path[18..], 0.022 * k, 0.003, trim);
+        let path = eased(path, 3);
+        let web = matt([0.045; 3], 0.8);
+        let wide = |t: f32| (0.062 - 0.020 * t * t) * k;
+        let thick = 0.010 * k;
+        pad(&mut m, &path[..20], &wide, thick, cloth, trim);
+        // a web sewn onto the pad, a bar of thread across it here and there
+        let on = |i: usize, up: f32| (path[i].0 + path[i].1 * (thick * up), path[i].1);
+        band(&mut m, &(8..20).map(|i| on(i, 0.98)).collect::<Vec<_>>(), 0.021 * k, 0.0014, web);
+        for i in [8, 11, 14] {
+            let (p, n) = on(i, 1.0);
+            let along = (path[i + 1].0 - path[i].0).normalize_or(Vec3::Y);
+            band(&mut m, &[(p + along * 0.004 * k, n), (p + along * 0.010 * k, n)], 0.024 * k, 0.0026, trim);
+        }
+        // the buckle the web runs through, and its loose end
+        let (p, n) = path[19];
+        let along = (path[20].0 - path[18].0).normalize_or(-Vec3::Y);
+        let side = along.cross(n).normalize_or(Vec3::X);
+        let hard = matt([0.02; 3], 0.35);
+        for d in [-0.012f32, 0.002, 0.016] {
+            let c = p + along * d * k + n * 0.006 * k;
+            bar(&mut m, &[c - side * 0.018 * k, c + side * 0.018 * k], 0.0030 * k, 6, hard);
+        }
+        for e in [-0.018f32, 0.018] {
+            let c = p + side * e * k + n * 0.006 * k;
+            bar(&mut m, &[c - along * 0.013 * k, c + along * 0.017 * k], 0.0030 * k, 6, hard);
+        }
+        let hang = |t: f32| (p + along * 0.012 * k + n * (0.009 + 0.006 * t) * k - Vec3::Y * (0.085 * t * k), n);
+        band(&mut m, &[hang(0.0), hang(0.35), hang(0.7), hang(1.0)], 0.020 * k, 0.0014, web);
+        band(&mut m, &path[19..], 0.021 * k, 0.003, web);
     }
     m
 }

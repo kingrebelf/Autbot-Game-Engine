@@ -340,7 +340,13 @@ fn sky_clouds_soft(d: vec3f, lod: f32) -> vec3f {
 // What a surface of this roughness mirrors of the sky: from the sky itself to the blur of a matt surface.
 fn sky_env_rough(d: vec3f, rough: f32) -> vec3f {
     let k = smoothstep(0.15, 0.75, rough);
-    return mix(sky_env_at(d), textureSampleLevel(sky_irr, lin_sampler, irr_uv(d), 0.0).rgb, k);
+    // (between the two the clouds are already soft. Mirrored sharp, their bright edges ran as outlines round every gentle
+    // swell of a wet shore, like contours on a map)
+    let soft = smoothstep(0.10, 0.22, rough);
+    var env = vec3f(0.0);
+    if (soft < 1.0) { env = sky_env_at(d) * (1.0 - soft); }
+    if (soft > 0.0) { env += max(sky_radiance(d) + sky_clouds_soft(d, log2(rough * rough * 19.0) + 2.0), vec3f(0.0)) * soft; }
+    return mix(env, textureSampleLevel(sky_irr, lin_sampler, irr_uv(d), 0.0).rgb, k);
 }
 
 // Exposed so open shade reads as the eye sees it (1 = the sky's light as it is).

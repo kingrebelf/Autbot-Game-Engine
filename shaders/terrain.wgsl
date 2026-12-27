@@ -1431,35 +1431,54 @@ fn ground_read(layer: i32, uv: vec2f, dx: vec2f, dy: vec2f) -> GroundRead {
 // out all that the short one still shows). Patches 11 m across go when a pixel covers 6 m, shrubs 5 m apart at 3 m, tussocks
 // 2.7 m apart at 1.6 m.
 struct Mosaic { tint: vec3f, slope: vec3f };
-fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32) -> Mosaic {
+// `kept`: 1 on a town's green. It is grazed and walked on: no shrubs, no tracks of its own (trails.rs lays those from the
+// streets), but tufts the beasts leave standing, and dark rank grass where the water stays.
+fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32) -> Mosaic {
     let pw = w * (1.0 - smoothstep(2.6, 6.0, px));
     if (pw <= 0.0) { return Mosaic(vec3f(1.0), vec3f(0.0)); }
     let p = vnoise3(wp, 3, 5u, 61u);
     let edge = 0.06 + 0.04 * px;
-    let q = p.x * 0.85 - drift * 0.5;
-    let tall = smoothstep(-edge, edge, q - 0.10);
-    let grazed = smoothstep(-edge, edge, -q - 0.26);
-    var c = mix(vec3f(1.0), vec3f(0.64, 0.70, 0.60), tall) * mix(vec3f(1.0), vec3f(1.30, 1.16, 0.96), grazed);
-    // (the tall patch stands knee-high: its near rim is lit or shaded)
-    var g = p.yzw * (0.16 * tall * (1.0 - tall) * 4.0 * pw);
     let tw = 1.0 - smoothstep(0.6, 1.6, px);
     var t = vec4f(0.0);
     if (tw > 0.0) { t = vnoise3(wp, 3, 3u, 71u); }
-    let sw = 1.0 - smoothstep(1.4, 3.2, px);
+    // (single tufts, a stride across and less)
+    let fw = 1.0 - smoothstep(0.25, 0.7, px);
+    var u = vec4f(0.0);
+    if (fw > 0.0) { u = tnoise3(wp, 3, 1u, 73u) * fw; }
+    // (the tufts fray every outline: a smooth one is a blot)
+    let fray = 0.22 * tw * t.x + 0.26 * u.x;
+    let q = p.x * 0.85 - drift * 0.5 + fray;
+    let soft_edge = edge + 0.16 * kept;
+    let tall = smoothstep(-soft_edge, soft_edge, q - 0.10);
+    let grazed = smoothstep(-soft_edge, soft_edge, -q - 0.26);
+    var c = mix(vec3f(1.0), vec3f(0.64, 0.70, 0.60), tall) * mix(vec3f(1.0), vec3f(1.30, 1.16, 0.96), grazed);
+    // (the tall patch stands knee-high: its near rim is lit or shaded)
+    var g = p.yzw * (0.16 * tall * (1.0 - tall) * 4.0 * pw);
+    let sw = (1.0 - smoothstep(1.4, 3.2, px)) * (1.0 - kept);
     if (sw > 0.0) {
-        // (the tussocks break up their outline: a smooth one is a blot)
         // low shrubs, in company: more of them in the tall grass, few on the grazed turf
         let d = vnoise3(wp, 3, 4u, 67u);
         let soft = 0.03 + 0.05 * px;
-        let shrub = smoothstep(-soft, soft, d.x - 0.44 + 0.14 * tall * p.x - 0.16 * grazed + 0.45 * tw * t.x) * sw;
+        let shrub = smoothstep(-soft, soft, d.x - 0.44 + 0.14 * tall * p.x - 0.16 * grazed + 0.45 * tw * t.x + 0.45 * u.x) * sw;
         c *= mix(vec3f(1.0), vec3f(0.42, 0.50, 0.38), shrub);
-        g += d.yzw * (0.45 * shrub * w);
+        g += d.yzw * (0.22 * shrub * w);
     }
     if (tw > 0.0) {
         c *= 1.0 + 0.50 * tw * smoothstep(-0.25, 0.25, t.x) - 0.28 * tw;
         g += t.yzw * (0.14 * tw * w);
+        c *= 1.0 + (0.42 + 0.25 * kept) * u.x;
+        g += u.yzw * (0.05 * w);
     }
-    return Mosaic(mix(vec3f(1.0), c, pw), g);
+    // damp hollows of a green: rushes and rank grass, dark, with the yellow of the short turf round them
+    if (kept > 0.0) {
+        let damp = smoothstep(0.10, 0.55, -drift + 0.5 * p.x + fray);
+        c *= mix(vec3f(1.0), vec3f(0.60, 0.70, 0.62), damp * kept);
+    }
+    // Tracks of beasts and people: they keep to one line along the edge of the taller grass and wear it down to pale
+    // earth, a stride wide, plain in some places and lost in others. (The line is a contour of the field of patches.)
+    let line = 10.7 * abs(p.x + 0.10) / max(length(p.yzw), 0.2);
+    let worn = (1.0 - smoothstep(0.25 + 0.30 * px, 0.60 + 0.75 * px, line)) * (1.0 - smoothstep(0.5, 2.4, px)) * smoothstep(-0.35, 0.05, drift) * (1.0 - kept);
+    return Mosaic(mix(mix(vec3f(1.0), c, pw), vec3f(1.52, 1.27, 1.10), 0.70 * worn * smoothstep(0.02, 0.22, w)), g);
 }
 
 // One ground layer. `uvf` is in far-tile units (15.3 m). Loose ground (`soft` > 1: litter, turf, moss, soil, sand,
@@ -1961,7 +1980,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let turn = round(atan2(lay_n.z, lay_n.x) * (4.0 / PI) + 0.5 * (var2 - 0.5)) * (PI / 4.0);
         let hd = vec2f(cos(turn), sin(turn));
         g_lu = vec3f(hd.y, 0.0, -hd.x);
-        g_lv = vec3f(hd.x * 0.8, -0.6, hd.y * 0.8);
+        // (and tilted as the bank is: 37 degrees, or 58 on a steep one)
+        let tl = select(vec2f(0.8, 0.6), vec2f(0.53, 0.848), lay_slope + 0.06 * (var2 - 0.5) > 0.31);
+        g_lv = vec3f(hd.x * tl.x, -tl.y, hd.y * tl.x);
         uvf = vec2f(dot(p3, g_lu), dot(p3, g_lv));
         dxf = vec2f(dot(d3x, g_lu), dot(d3x, g_lv));
         dyf = vec2f(dot(d3y, g_lu), dot(d3y, g_lv));
@@ -2955,8 +2976,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
     m.roughness = mix(m.roughness, 0.35, wet_all * 0.7);
     if (wet_band > 0.0) {
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
-        m.roughness = mix(m.roughness, mix(0.10, 0.28, smoothstep(40.0, 500.0, dist)), wet_band * (0.35 + 0.6 * bare_g));
-        m.roughness = mix(m.roughness, 0.07, 0.8 * soaked);
+        m.roughness = mix(m.roughness, mix(mix(0.10, 0.34, brook), 0.28, smoothstep(40.0, 500.0, dist)), wet_band * (0.35 + 0.6 * bare_g));
+        m.roughness = mix(m.roughness, mix(0.07, 0.30, brook), 0.8 * soaked);
+        // (what lies under the water has no shine of its own, or the sun lay on a brook's bed like molten metal)
+        m.roughness = mix(m.roughness, mix(max(m.roughness, 0.42), 0.95, smoothstep(-0.02, 0.05, wl - h)), brook);
+        // (silt lies over all of a brook's bed: bare wet earth between its stones and sand was a black hole in the water)
+        if (drowned > 0.0) {
+            let dk = 1.0 - smoothstep(0.006, 0.026, dot(m.albedo, vec3f(0.3, 0.6, 0.1)));
+            m.albedo = mix(m.albedo, vec3f(0.036, 0.034, 0.026), 0.8 * dk * drowned);
+        }
         // the film of water on it mirrors the sky at a low angle
         let fres = pow(1.0 - clamp(dot(-i.rel / max(dist, 1e-3), up), 0.0, 1.0), 4.0);
         m.albedo = mix(m.albedo, mix(vec3f(0.15, 0.20, 0.26), m.albedo, 0.35), min(wet_band * wet_band * bare_g * (0.05 + 0.45 * fres) + soaked * 0.50 * fres, 0.85) * (1.0 - 0.85 * brook));
@@ -3348,10 +3376,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.albedo = mix(m.albedo, dot(m.albedo, vec3f(0.3, 0.6, 0.1)) * vec3f(1.10, 1.03, 0.58), rank_g);
         // From the air: a mosaic of tall and short grass with clear edges, and tussocks, rushes and knee-high shrubs dotted
         // over it. A meadow with nothing between the tufts and the hummocks is green paint from 100 m up. (At most
-        // three noise lookups; a town's lawns stay nearly even.)
-        let aw = sward_far * (1.0 - 0.7 * tended.y) * smoothstep(45.0, 140.0, dist);
+        // three noise lookups and one of the texture.)
+        let aw = sward_far * (1.0 - 0.35 * tended.y) * smoothstep(45.0, 140.0, dist);
         if (aw > 0.01) {
-            let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5);
+            let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5, tended.y);
             m.albedo *= mo.tint;
             let mg = rot * mo.slope;
             n = normalize(n - (mg - up * dot(mg, up)));
@@ -3387,6 +3415,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let fd = i.de.x * smoothstep(60.0, 400.0, dist);
         n = normalize(mix(n, geo_n, 0.7 * fd));
         m.roughness = mix(m.roughness, max(m.roughness, 0.6), fd);
+    }
+    // (light agent) Wet shingle from a dozen metres off is the same case: every stone is smaller than a pixel and mirrored
+    // another piece of the sky, a fine bluish grain like that of a dark photograph.
+    if (soaked > 0.0 || wet_band > 0.0) {
+        let fs = max(soaked, wet_band) * smoothstep(8.0, 35.0, dist);
+        n = normalize(mix(n, geo_n, 0.80 * fs));
+        m.roughness = mix(m.roughness, max(m.roughness, 0.24), fs);
     }
     // ice is smooth but for its crevasses (no rock or soil texture under it)
     if (ice_w > 0.0) { n = normalize(mix(n, geo_n, ice_w * 0.85)); }

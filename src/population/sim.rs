@@ -118,16 +118,38 @@ pub fn sleep_window(r: &Resident) -> [f32; 2] {
     [bed.rem_euclid(24.0), wake.rem_euclid(24.0)]
 }
 
+/// An evening in town, to eat, drink and walk about: from and until when (hours of `day`, past 24 after midnight). One
+/// grown-up in six on a working day, one in four on Fridays and Saturdays; the outgoing rather than the
+/// shy, the young rather than the old.
+pub fn evening_out(r: &Resident, day: i64) -> Option<[f32; 2]> {
+    let free = |d: i64| !works_today(r, d) || r.shift[0] >= 7.0 && r.shift[1] <= 19.0 && r.shift[0] < r.shift[1];
+    if r.age < 18.0 || r.status != Status::Ok || r.money < 40.0 || !free(day) || works_today(r, day + 1) && r.shift[0] < 7.0 {
+        return None;
+    }
+    let late = matches!(weekday(day), 4 | 5);
+    let share = if late { 0.26 } else { 0.17 } * (0.5 + r.personality.extraversion) * if r.age > 65.0 { 0.4 } else if r.age < 35.0 { 1.3 } else { 1.0 };
+    if quirk(r.id, day as u64 + 1100) >= share {
+        return None;
+    }
+    let from = 18.2 + 2.6 * quirk(r.id, day as u64 + 1200);
+    Some([from, (from + 1.8 + 2.4 * quirk(r.id, day as u64 + 1300) + if late { 0.8 } else { 0.0 }).min(25.6)])
+}
+
 /// `sleep_window` on a given day: people without work the next morning stay up later and sleep in.
 pub fn sleep_window_on(r: &Resident, day: i64, hour: f32) -> [f32; 2] {
     let [bed, wake] = sleep_window(r);
     // the morning that ends this night
     let morning = if hour >= 12.0 { day + 1 } else { day };
+    // nobody goes to bed from the middle of an evening out
+    let up_late = |bed: f32| {
+        let b = if bed < 12.0 { bed + 24.0 } else { bed };
+        evening_out(r, morning - 1).map_or(bed, |e| b.max(e[1] + 0.4).rem_euclid(24.0))
+    };
     if r.age < 13.0 || works_today(r, morning) || weekday(morning) < 5 || r.occupation == "retired" {
-        return [bed, wake];
+        return [up_late(bed), wake];
     }
-    let up = 0.6 + r.personality.extraversion * 1.8;
-    [(bed + up).rem_euclid(24.0), (wake + up * 0.8).rem_euclid(24.0)]
+    let up = 0.2 + r.personality.extraversion * 0.8;
+    [up_late((bed + up).rem_euclid(24.0)), (wake + up * 1.8).rem_euclid(24.0)]
 }
 
 /// Change needs, money and mood over `dh` game hours of the current activity.
@@ -144,7 +166,7 @@ pub fn live(r: &mut Resident, dh: f32, places: &[Place]) {
             n.hunger += 0.025 * dh;
         }
         _ => {
-            n.energy -= if matches!(a, Activity::Work | Activity::School) { 0.07 } else { 0.055 } * dh;
+            n.energy -= if matches!(a, Activity::Work | Activity::School) { 0.045 } else { 0.033 } * dh;
             n.hunger += 0.065 * dh;
         }
     }
@@ -338,7 +360,9 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
     // sleep
     {
         // at night: to bed until morning; in the day only the exhausted nap, for an hour or so
-        let s = if night { 6.0 } else { 0.0 } + (0.4 - n.energy).max(0.0) * 10.0;
+        // (but nobody naps with the evening still to come: that would be a quarter of the city at half past six)
+        let tired = if night || hours_until(hour, bed) > 7.0 { (0.4 - n.energy).max(0.0) } else { 0.0 };
+        let s = if night { 6.0 } else { 0.0 } + tired * 10.0;
         let how_long = if night { hours_until(hour, wake).max(0.5) } else { 1.0 + (0.4 - n.energy).max(0.0) * 3.0 };
         options.push((s, Activity::Sleep, home, how_long, if night { "bedtime".into() } else { "exhausted, a nap".into() }));
     }
@@ -361,11 +385,20 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
                     on_break = true;
                     let out = r.occupation != "student" && r.money > 40.0 && quirk(r.id, day as u64 + 300) < 0.88;
                     // (not next door every day: from the place they like some streets off)
-                    let (turn, off) = (quirk(r.id, day as u64 + 500) * std::f32::consts::TAU, 120.0 + 230.0 * quirk(r.id, day as u64 + 600));
+                    let (turn, off) = (quirk(r.id, day as u64 + 500) * std::f32::consts::TAU, 180.0 + 320.0 * quirk(r.id, day as u64 + 600));
                     let around = [here[0] + turn.cos() * off, here[1] + turn.sin() * off];
                     let place = if out { find_place(r, places, around, "eat", hour, rng, 500.0).or_else(|| find_place(r, places, here, "eat", hour, rng, 700.0)) } else { None };
                     options.push((9.5, Activity::Eat, place.unwrap_or(w), if place.is_some() && takes_away(r, day) { 0.1 } else { 0.45 + quirk(r.id, 3) * 0.3 }, "lunch".into()));
+                } else if (0.0..1.1).contains(&(hour - l)) && (strolling(r) || r.activity == Activity::Shopping && r.trip.is_none()) {
+                    // on round another corner, or past one more shop, while the hour lasts
+                    if rng.chance(0.55 * (1.0 - rain() * 1.2).max(0.05)) {
+                        options.push((9.4, Activity::Leisure, w, 0.1, STROLL.into()));
+                    }
                 } else if (0.0..1.2).contains(&(hour - l)) && r.activity == Activity::Eat && r.at.is_some_and(|a| a != w && !places[a].outdoor()) {
+                    // something to buy before going back in
+                    if r.money > 30.0 && rng.chance(0.25) && let Some(shop) = find_place(r, places, here, "shopping", hour, rng, 450.0) {
+                        options.push((9.42, Activity::Shopping, shop, rng.range(0.08, 0.25), "errands at lunch".into()));
+                    }
                     // lunch in hand: to a square nearby if there is one
                     if takes_away(r, day) && rng.chance(0.85 * (1.0 - rain() * 1.4).max(0.0)) && let Some(sq) = find_place(r, places, here, "park", hour, rng, 380.0) {
                         options.push((9.45, Activity::Eat, sq, rng.range(0.2, 0.4), "lunch in the open".into()));
@@ -377,6 +410,22 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
                 }
             }
             options.push((if on_break { 0.0 } else { 7.0 } + p.conscientiousness * 2.0 - (1.0 - n.energy) * 2.0, act, w, left, format!("shift {:.0}-{:.0}", s, e)));
+        }
+    }
+    // an evening in town: dinner, a bar, a walk between them
+    let evening = [(day, hour), (day - 1, hour + 24.0)].into_iter().find_map(|(d, h)| evening_out(r, d).filter(|e| h >= e[0] && h < e[1] - 0.15).map(|e| e[1] - h));
+    if let Some(left) = evening {
+        let out = matches!(r.activity, Activity::Eat | Activity::Socialise | Activity::Leisure) && (r.at != Some(home) || r.spot.is_some());
+        if out && rng.chance(0.35 * (1.0 - rain() * 1.2).max(0.05)) {
+            options.push((5.1, Activity::Leisure, home, 0.1, STROLL.into()));
+        }
+        let bar = r.activity == Activity::Eat || hour < 6.0 || hour > 20.0 && rng.chance(0.6);
+        let order = if bar { ["bar", "eat", "culture"] } else { ["eat", "bar", "culture"] };
+        let to = order.iter().find_map(|w| find_place(r, places, here, w, hour, rng, 1200.0).filter(|p| Some(*p) != r.at).map(|p| (*w, p)));
+        if let Some((w, pl)) = to {
+            options.push((5.0, if w == "eat" { Activity::Eat } else { Activity::Socialise }, pl, rng.range(0.6, 1.5).min(left), "an evening out".into()));
+        } else {
+            options.push((5.0, Activity::Leisure, home, 0.1, STROLL.into()));
         }
     }
     // eating

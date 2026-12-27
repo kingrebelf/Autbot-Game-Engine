@@ -151,6 +151,20 @@ impl Kb {
         }
     }
 
+    /// `quad_uv` with a normal per corner.
+    pub fn quad_soft(&mut self, p: [Vec3; 4], uv: [[f32; 2]; 4], n: [Vec3; 4], m: &Mat) {
+        let face = (p[1] - p[0]).cross(p[2] - p[0]) + (p[2] - p[0]).cross(p[3] - p[0]);
+        if face.length_squared() < 1e-10 {
+            return;
+        }
+        let i: Vec<u32> = (0..4).map(|k| self.v(p[k], n[k], uv[k], m, 1.0)).collect();
+        if face.dot(n[0]) >= 0.0 {
+            self.m.quad(i[0], i[1], i[2], i[3]);
+        } else {
+            self.m.quad(i[0], i[3], i[2], i[1]);
+        }
+    }
+
     /// `quad_uv` with a colour per corner (raw, not converted from sRGB).
     pub fn quad_uv_cols(&mut self, p: [Vec3; 4], uv: [[f32; 2]; 4], n: Vec3, m: &Mat, cols: [Vec3; 4]) {
         let face = (p[1] - p[0]).cross(p[2] - p[0]) + (p[2] - p[0]).cross(p[3] - p[0]);
@@ -535,6 +549,8 @@ pub fn road_material(surface: &str, region: &str) -> Mat {
         "stone_paving" | "paving" => Mat::new(M_PAVING, [0.55, 0.52, 0.47]),
         // sawn grey flags of a modern square
         "flags" => Mat::new(M_PAVING, [0.41, 0.405, 0.395]).layer(1 | 8 | 16),
+        // cast in squares like a pavement, beside one
+        "squares" => Mat::new(M_PAVING, [0.475, 0.47, 0.455]).layer(1),
         "composite" => Mat::new(M_CONCRETE, [0.56, 0.56, 0.57]),
         // cast in six-metre bays
         "concrete" => Mat::new(M_PAVING, [0.50, 0.495, 0.48]).layer(2),
@@ -546,6 +562,8 @@ pub fn road_material(surface: &str, region: &str) -> Mat {
             "south_asia" | "latin_america" => [0.58, 0.46, 0.34],
             _ => [0.50, 0.44, 0.36],
         }).layer(16),
+        // a footpath worn into the grass, with ragged edges (trails.rs)
+        "trail" => Mat::new(M_DIRT, [0.47, 0.40, 0.31]).layer(64 | 4),
         "grass" => Mat::new(M_GRASS, [0.3, 0.42, 0.2]),
         c if c.starts_with("crop:") => Mat::new(M_CROP, [1.0; 3]).layer(c[5..].parse().unwrap_or(0)),
         _ => Mat::new(M_DIRT, if region == "middle_east" || region == "sub_saharan_africa" { [0.62, 0.5, 0.36] } else { [0.47, 0.4, 0.31] }),

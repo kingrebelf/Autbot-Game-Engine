@@ -89,11 +89,13 @@ pub struct Piece {
     pub occl: Vec<f32>,
     /// while clothes are put on: the pattern height of each vertex of hung cloth (garments.rs)
     pub high: Vec<f32>,
+    /// while a garment is sewn: where each vertex lay in the picture before its threads were made to run true (tailor.rs)
+    pub drawn: Vec<[f32; 2]>,
 }
 
 impl Piece {
     pub fn new(name: &str, mat: Mat) -> Piece {
-        Piece { name: name.into(), mat, tex: String::new(), nor: String::new(), tint: [1.0; 3], pos: vec![], nrm: vec![], uv: vec![], tris: vec![], weights: vec![], refs: vec![], ref_w: vec![], bound: vec![], morph: false, pin: vec![], sim: String::new(), stuff: None, occl: vec![], high: vec![] }
+        Piece { name: name.into(), mat, tex: String::new(), nor: String::new(), tint: [1.0; 3], pos: vec![], nrm: vec![], uv: vec![], tris: vec![], weights: vec![], refs: vec![], ref_w: vec![], bound: vec![], morph: false, pin: vec![], sim: String::new(), stuff: None, occl: vec![], high: vec![], drawn: vec![] }
     }
 
     /// Drop the vertices no triangle uses.
@@ -239,7 +241,7 @@ pub(crate) fn fine_face(q: Vec3) -> bool {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-91";
+pub const GENERATOR_VERSION: &str = "charstudio-94";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {

@@ -850,6 +850,17 @@ pub fn spawn_some(e: &mut Engine) {
     }
 }
 
+/// How far to the right of the middle of the pavement someone walks by themselves: people use most of its width,
+/// where one line for everybody made a file of them and left a wide pavement empty.
+pub fn own_line(id: u32) -> f32 {
+    1.7 * sim::quirk(id, 31) - 0.4
+}
+
+/// The same for the one who leads a pair or a family: the second goes to the right of them.
+fn company_line(first: u32) -> f32 {
+    0.4 * sim::quirk(first, 31) - 0.5
+}
+
 /// Give a walker the walk and the pace their resident has now.
 fn settle_walker(q: &mut Walker, r: &Resident, leaders: &std::collections::HashSet<u32>) {
     let hurry = r.trip.as_ref().is_some_and(|t| t.hurry);
@@ -870,14 +881,11 @@ fn settle_walker(q: &mut Walker, r: &Resident, leaders: &std::collections::HashS
         }
     }
     q.with = r.with;
-    let own = 0.15 + 0.5 * sim::quirk(r.id, 31);
-    q.lane = if r.with.is_some() {
-        // beside the first, the third half a step behind
-        if sim::quirk(r.id, 32) < 0.5 { 0.45 } else { 1.05 }
-    } else if leaders.contains(&r.id) {
-        -0.35
-    } else {
-        own
+    q.lane = match r.with {
+        // (beside the first or behind: nav::crowd decides when it sees them)
+        Some(first) => company_line(first) + 0.82,
+        None if leaders.contains(&r.id) => company_line(r.id),
+        None => own_line(r.id),
     };
     q.radius = if r.age < 13.0 { 0.2 } else { 0.27 };
 }

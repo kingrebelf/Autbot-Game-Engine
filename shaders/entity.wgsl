@@ -915,7 +915,8 @@ fn paint(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     if ((layer & 2u) == 2u) {
         // sprayed on in a workshop (kit.rs COAT): shop fronts and signs of our time, sheet metal without cracks or brush marks
         o.alb = paint_colour(base) * 0.95 * mix(vec3f(1.0), p.c, 0.18);
-        o.rough = 0.34 + 0.16 * g_age;
+        // (satin: smoother than this it mirrors single clouds, which look like smears on a dark front)
+        o.rough = 0.66 + 0.08 * g_age;
         o.g = p.g * 0.02 + vec2f(vn(uv * 0.9, 334u), vn(uv * 0.9 + 7.0, 335u)) * 0.004;
     }
     if ((layer & 8u) == 0u) {
@@ -1240,7 +1241,7 @@ fn metal(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     let smooth_ = (layer & 2u) != 0u; // cladding panels and trim of tall buildings: no seams
     let t = surf(S_METAL, uv);
     let k = stains(uv);
-    var o = mt(base * t.c, 0.0, select(t.rough + 0.03, t.rough + 0.16, smooth_));
+    var o = mt(base * t.c, 0.0, select(t.rough + 0.03, max(t.rough + 0.16, 0.62), smooth_));
     o.f0 = select(0.35, 0.16, smooth_);
     o.g = t.g * 0.6;
     if ((layer & 1u) == 1u) {
@@ -2413,15 +2414,27 @@ fn ballast(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
     return o;
 }
 
+// How far a footpath is worn to the earth at a point across it (m from its middle), 1 to 0 at its ragged edge: a stride wide,
+// wider where people step round a wet place, grown over for a few paces here and there.
+fn trail_worn(uv: vec2f, fw: f32, wq: vec2f) -> f32 {
+    let bend = 0.14 * vn(vec2f(uv.x * 0.35, 3.5), 335u);
+    let half = 0.42 + 0.20 * vn(vec2f(uv.x * 0.16, 8.5), 336u) - 0.16 * smoothstep(0.25, 0.7, vn(vec2f(uv.x * 0.09, 1.5), 337u));
+    let frayed = 0.13 * vn(wq * 3.1, 338u) + 0.09 * vn(wq * 9.0, 339u) * (1.0 - smoothstep(0.05, 0.15, fw));
+    return 1.0 - smoothstep(half - 0.10 - 0.5 * min(fw, 0.4), half + 0.10 + 0.5 * min(fw, 0.4), abs(uv.y + bend) + frayed);
+}
+
 // Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn, 8 bark mulch,
 // 16 a street of beaten earth in a town, 32 a railway's ballast.
+// 64 a footpath worn into the grass (trails.rs).
 // `run`: 1 along a street of beaten earth, 0 where another joins it.
 fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt {
     if ((layer & 32u) != 0u) { return ballast(uv, base, fw, wq); }
     if ((layer & 6u) == 6u) {
         // (a bank below a town pavement is kept grass, thin and trodden to the earth in places)
-        var o = lawn_mat(uv, vec3f(0.072, 0.100, 0.044), fw, wq);
-        let worn = 0.75 * smoothstep(0.05, 0.6, fbm_aa(wq * 1.7, 4u, 320u, 1.7, fw) + 0.35 * vn(wq * 0.4, 321u));
+        // (beside a mown lawn, dry and full of thatch, it was a stripe of green paint)
+        var o = lawn_mat(uv, vec3f(0.090, 0.096, 0.052), fw, wq);
+        o.alb = mix(o.alb, vec3f(0.118, 0.108, 0.062), 0.35);
+        let worn = 0.80 * smoothstep(-0.15, 0.5, fbm_aa(wq * 1.7, 4u, 320u, 1.7, fw) + 0.35 * vn(wq * 0.4, 321u));
         o.alb = mix(o.alb, vec3f(0.092, 0.078, 0.056) * (1.0 + 0.35 * fbm_aa(wq * 14.0, 3u, 322u, 14.0, fw)), worn);
         return o;
     }
@@ -2696,7 +2709,7 @@ fn curb(uv: vec2f, base: vec3f, fw: f32, up_px: f32) -> Mt {
     let m = joint(min(f, len - f), 0.006, fw);
     // (and only while the arris is some pixels high, `up_px` metres each: thinner than that, it was a bright line in steps
     // under every street lamp in the rain)
-    let fade = (1.0 - smoothstep(0.02, 0.08, fw)) * (1.0 - smoothstep(0.006, 0.018, up_px));
+    let fade = (1.0 - smoothstep(0.02, 0.08, fw)) * (1.0 - smoothstep(0.0025, 0.006, up_px));
     // the face stands steep, then turns over a worn arris to the level top: the bump makes both of the one sloping strip
     let v = uv.y;
     var h = fade * (0.020 * smoothstep(0.0, 0.10, v) - 0.030 * smoothstep(0.085, 0.15, v) * 0.6);
@@ -3307,6 +3320,32 @@ fn clothes_rail(x: f32, y: f32, key: f32, fw: f32) -> vec4f {
     return vec4f(c * (0.80 + 0.25 * smoothstep(foot, 1.42, y)), 1.0);
 }
 
+// The leaves of a plant in a pot, seen from the side: `p` from the middle of the pot's rim, `high` metres tall. Long
+// arching blades, or stalks with a broad leaf at the end of each. a = 1 where there is one.
+fn pot_plant(p: vec2f, high: f32, k: vec2f) -> vec4f {
+    if (abs(p.x) > 0.30 || p.y < -0.06 || p.y > high * 1.15) { return vec4f(0.0); }
+    let broad = h1(k, 344u) > 0.45;
+    let hue = mix(vec3f(0.045, 0.085, 0.022), vec3f(0.085, 0.13, 0.05), h1(k, 345u));
+    var got = vec4f(0.0);
+    for (var i = 0; i < 13; i++) {
+        let e = k + vec2f(f32(i) * 17.0, 3.0);
+        let a = (f32(i) + h1(e, 354u)) / 13.0 * 2.0 - 1.0;
+        let len = high * (0.60 + 0.45 * h1(e, 355u)) * (1.0 - 0.25 * abs(a));
+        // the blade rises and bends outwards: how far out it is at this height
+        let v = p.y / len;
+        if (v < 0.0 || v > 1.0) { continue; }
+        let out = 0.21 * a * (0.35 * v + 0.65 * v * v);
+        let x = p.x - out;
+        var w = 0.013 * sqrt(max(1.0 - v, 0.0)) + 0.002;
+        if (broad) { w = 0.0025 + 0.042 * sqrt(max(1.0 - pow((v - 0.80) / 0.20, 2.0), 0.0)) * step(0.60, v); }
+        if (abs(x) < w) {
+            let lit_ = (0.55 + 0.75 * v) * (0.70 + 0.6 * h1(e, 360u)) * select(0.80, 1.15, x * a > 0.0) * (1.0 - 0.25 * smoothstep(0.75, 1.0, abs(x) / w));
+            got = vec4f(hue * lit_, 1.0);
+        }
+    }
+    return got;
+}
+
 // A shop, one room behind all its panes (`Kb::shop_pane`): what stands in the window, aisles or tables behind it, a
 // counter, and the walls. `o` = where the ray enters (x along the front from the end of the shop, y over the floor),
 // `d` its way, `size` = width, height, depth; `kind_in` as `Kb::show` 1 to 4, 6, 7; `key` = the shop. The rest as `hall_room`.
@@ -3346,6 +3385,38 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             }
         }
     } else if (kind == 4) {
+        // many have a counter along the glass with stools before it, others plants on the inner sill
+        let plan = h1(look, 350u);
+        let bar_ = o + d * (0.32 / d.z);
+        if (0.32 / d.z < t && bar_.x > 0.25 && bar_.x < size.x - 0.25) {
+            let g = floor(bar_.x / 0.62);
+            let k = vec2f(g, key + look.y);
+            let x = (bar_.x / 0.62 - g - 0.5) * 0.62 + 0.12 * (h1(k, 351u) - 0.5);
+            let foot_ = select(sill + 0.02, 1.13, plan < 0.55);
+            let y = bar_.y - foot_;
+            if (plan < 0.55 && abs(y + 0.025) < 0.025) { return timber * select(0.7, 1.25, y > -0.012) * front; }
+            let what_ = h1(k, 352u);
+            if (y > 0.0 && what_ < 0.20) {
+                // a plant in a pot
+                let high = 0.26 + 0.26 * h1(k, 353u);
+                if (y < 0.14) {
+                    if (abs(x) < 0.06 + 0.15 * y) { return mix(vec3f(0.46, 0.44, 0.40), vec3f(0.32, 0.14, 0.085), step(0.5, r1)) * (1.1 - 5.0 * abs(x)) * front; }
+                } else {
+                    let leaf = pot_plant(vec2f(x, y - 0.13), high, k);
+                    if (leaf.a > 0.5) { return leaf.rgb * front; }
+                }
+            } else if (plan < 0.55 && y > 0.0 && what_ < 0.5 && y < 0.10 && abs(x) < 0.036 + 0.1 * y) {
+                return vec3f(0.62, 0.60, 0.56) * (1.1 - 9.0 * abs(x)) * front; // a cup
+            }
+            if (plan < 0.55) {
+                let st = o + d * (0.62 / d.z);
+                let sg = (fract(st.x / 0.72 + r2) - 0.5) * 0.72;
+                if (0.62 / d.z < t && st.x > 0.3 && st.x < size.x - 0.3) {
+                    if (abs(st.y - 0.80) < 0.03 && abs(sg) < 0.17) { return timber * select(0.5, 1.1, st.y > 0.80) * front; }
+                    if (st.y < 0.78 && (abs(abs(sg) - 0.10 - 0.07 * (0.78 - st.y)) < 0.012 || (abs(st.y - 0.30) < 0.012 && abs(sg) < 0.14))) { return vec3f(0.045) * front; }
+                }
+            }
+        }
         // tables and chairs in two rows, a lamp over each
         for (var row = 0; row < 2; row++) {
             let z = 0.80 + 1.5 * f32(row);
@@ -3598,10 +3669,27 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                     let board = select(timber * 0.62, mix(goods_colour(look + 8.0), vec3f(0.22, 0.24, 0.23), 0.78), r0 > 0.45) * (0.88 + 0.24 * h1(vec2f(floor(p.z / 0.12), key), 337u));
                     c = mix(c, board * (1.0 - 0.45 * part_every(p.z, 0.0, 0.01, 0.12, f)) * (0.55 + 0.45 * smoothstep(0.0, 0.7, p.y)), step(p.y, 1.1));
                     c = mix(c, board * 1.35, step(abs(p.y - 1.1), 0.022));
+                    if (r1 > 0.62 && p.y > 1.12) {
+                        // bare brick above it
+                        let rowb = floor(p.y / 0.075);
+                        let bx = p.z / 0.225 + 0.5 * fract(rowb * 0.5) * 2.0;
+                        let brick = vec3f(0.36, 0.17, 0.11) * (0.65 + 0.7 * h1(vec2f(floor(bx), rowb), 356u));
+                        let joint = max(part_every(p.y, 0.0, 0.011, 0.075, f), part_every(bx * 0.225, 0.0, 0.011, 0.225, f));
+                        c = mix(brick, vec3f(0.42, 0.39, 0.35), joint * 0.8);
+                    } else if (p.y > 1.12) {
+                        c *= 0.94 + 0.12 * vn(p.zy * vec2f(1.1, 0.8) + key, 357u);
+                    }
                     let pic = abs(vec2f(fract(p.z / 1.7) - 0.5, (p.y - 1.75) / 1.7)) - vec2f(0.20, 0.17);
                     c = mix(c, vec3f(0.05), step(max(pic.x, pic.y), 0.0));
                     let ink = goods_colour(vec2f(floor(p.z / 1.7), key + 6.0));
-                    c = mix(c, mix(ink, vec3f(lum(ink)), 0.6), step(max(pic.x, pic.y), -0.012));
+                    // a print in a pale mount: hills under a sky, or shapes on paper
+                    let at_ = vec2f(fract(p.z / 1.7) - 0.5, (p.y - 1.75) / 1.7);
+                    let pk = vec2f(floor(p.z / 1.7), key + 8.0);
+                    let hill = 0.05 * (vn(vec2f(at_.x * 9.0 + pk.x * 3.0, 0.5), 358u) - 0.5);
+                    let land = mix(mix(ink, vec3f(0.5), 0.7), mix(ink, vec3f(lum(ink)), 0.5) * 0.5, smoothstep(-0.01, 0.01, hill - 0.01 - at_.y));
+                    let shape = mix(vec3f(0.52, 0.49, 0.43), mix(ink, vec3f(lum(ink)), 0.3), smoothstep(0.01, -0.01, length(at_ - vec2f(0.03, 0.02)) - 0.075));
+                    c = mix(c, vec3f(0.62, 0.61, 0.58), step(max(pic.x, pic.y), -0.012));
+                    c = mix(c, select(shape, land, h1(pk, 359u) > 0.45), step(max(pic.x + 0.045, pic.y + 0.045), 0.0));
                 }
             } else if (p.y < 2.25 && room > 0.5) {
                 c = shelf_goods(w, p.y - 0.10, key + 7.0 + select(0.0, 4.0, side), f, stock);
@@ -3958,7 +4046,8 @@ fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, a
     let r1 = f32((r >> 8u) & 255u) / 255.0;
     let r2 = f32((r >> 16u) & 255u) / 255.0;
     // offices: whole stretches of a floor share their lights; homes: each its own
-    let zone = select(vec2f(floor(cell.x / 6.0), cell.y), cell, homes);
+    // (but for the rooms with walls of their own, `walled`)
+    let zone = select(vec2f(floor(cell.x / 6.0), cell.y), cell + vec2f(select(500.0, 0.0, homes), 0.0), homes || r1 > 0.72);
     let on = step(select(0.5, 0.52, homes), hashf(i32(zone.x), i32(zone.y), 272u)) * select(step(0.12, r2), 1.0, homes);
     let warm = select(mix(vec3f(1.0, 0.86, 0.66), vec3f(0.86, 0.94, 1.0), step(0.6, hashf(i32(zone.x), i32(zone.y), 273u))), mix(vec3f(1.0, 0.68, 0.38), vec3f(1.0, 0.82, 0.58), r1), homes);
     let lamp = warm * on * mix(select(0.22, 0.0, homes), select(1.5, 1.2, homes), night);
@@ -4004,7 +4093,7 @@ fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, a
     let zone_ = hashf(i32(zone.x), i32(zone.y), 279u);
     let level = select(r0 * r0, mix(zone_, r0, step(0.6, r1)), !homes);
     // (nobody pulls two blinds to quite one height, and few go down all the way)
-    let drop = select(0.0, h * clamp(0.10 + 0.72 * level + 0.16 * (r1 - 0.5), 0.06, 0.86), r2 > select(select(0.75, 0.25, zone_ > 0.55), 0.5, homes));
+    let drop = select(0.0, h * clamp(select(0.18, 0.10, homes) + select(0.52, 0.72, homes) * level + 0.16 * (r1 - 0.5), 0.06, 0.86), r2 > select(select(0.66, 0.42, zone_ > 0.55), 0.5, homes));
     var cover = part_in(o.y, h - drop, h, max(fw, 0.01));
     if (homes && r1 > 0.45) {
         cover = max(cover, 1.0 - part_in(o.x, w * (0.1 + 0.16 * r0), w * (0.92 - 0.14 * r2), max(fw, 0.01)));
@@ -4015,7 +4104,51 @@ fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, a
         * (1.0 - 0.38 * smoothstep(0.75, 0.0, h - o.y))
         * (1.0 - select(0.45 * part_in(o.y, h - drop, h - drop + 0.05, max(fw, 0.01)), 0.0, homes));
     // (cloth hangs right behind the glass, in nearly full daylight)
-    return mix(o_c, cloth * (amb * select(1.35, 1.9, homes) + sun * select(0.7, 1.0, homes) + lamp * 0.35), cover);
+    return mix(o_c, cloth * (amb * select(2.5, 1.9, homes) + sun * select(0.7, 1.0, homes) + lamp * 0.35), cover);
+}
+
+// What stands on an office's window sill and on the desk behind it: plants, files, a box; the back of a screen.
+fn on_sill(cell: vec2f, o: vec3f, d: vec3f, sill_: f32, w: f32, fw: f32) -> vec4f {
+    let q = o + d * (0.14 / max(d.z, 0.05));
+    // (glass down to the floor: low cupboards along it carry them)
+    let sill = select(sill_, sill_ + 0.45, sill_ < 0.3);
+    if (sill > sill_ && q.y < sill && h1(vec2f(floor(q.x / 0.9) + cell.x * 3.0, cell.y), 361u) < 0.6) {
+        return vec4f(vec3f(0.34, 0.34, 0.33) * (1.0 - 0.5 * step(0.485, abs(fract(q.x / 0.45) - 0.5))) * select(1.0, 1.3, q.y > sill - 0.025), 1.0);
+    }
+    let y = q.y - sill;
+    if (y > 0.0 && y < 0.62 && q.x > 0.04 && q.x < w - 0.04) {
+        let g = floor(q.x / 0.42);
+        let k = vec2f(g + cell.x * 11.0, cell.y);
+        let what = h1(k, 340u);
+        let x = (q.x / 0.42 - g - 0.5) * 0.42 + 0.10 * (h1(k, 341u) - 0.5);
+        if (what < 0.16) {
+            // a plant in its pot
+            let high = 0.22 + 0.30 * h1(k, 342u);
+            if (y < 0.12) {
+                if (abs(x) < 0.055 + 0.15 * y) { return vec4f(mix(vec3f(0.42, 0.40, 0.37), vec3f(0.30, 0.13, 0.08), step(0.5, h1(k, 343u))) * (1.0 - 5.0 * abs(x)), 1.0); }
+            } else {
+                let leaf = pot_plant(vec2f(x, y - 0.11), high, k);
+                if (leaf.a > 0.5) { return leaf; }
+            }
+        } else if (what < 0.30) {
+            // files and books, one leaning on the next
+            let b = floor((x + 0.21) / 0.055);
+            if (abs(x) < 0.165 && y < 0.24 + 0.07 * h1(k + vec2f(b, 7.0), 346u)) {
+                return vec4f(mix(goods_colour(k + vec2f(floor(b / 2.0), 3.0)), vec3f(0.35), 0.5) * (1.0 - 0.5 * step(0.42, abs(fract((x + 0.21) / 0.055) - 0.5))), 1.0);
+            }
+        } else if (what < 0.36 && abs(x) < 0.15 && y < 0.2) {
+            return vec4f(vec3f(0.36, 0.26, 0.16) * (1.0 - 0.3 * step(abs(x), 0.02)), 1.0);
+        }
+    }
+    let m = o + d * (0.85 / max(d.z, 0.05));
+    let g = floor(m.x / 1.5);
+    let k = vec2f(g + cell.x * 5.0, cell.y + 0.5);
+    let x = (m.x / 1.5 - g - 0.5) * 1.5 + 0.4 * (h1(k, 347u) - 0.5);
+    if (h1(k, 348u) < 0.6 && m.x > 0.1 && m.x < w - 0.1) {
+        if (abs(x) < 0.29 && m.y > 0.90 && m.y < 1.27) { return vec4f(vec3f(0.035, 0.036, 0.04) * (1.0 + 1.5 * step(abs(m.y - 1.08), 0.02) * step(abs(x), 0.03)), 1.0); }
+        if (abs(x) < 0.03 && m.y > 0.74 && m.y <= 0.90) { return vec4f(vec3f(0.12), 1.0); }
+    }
+    return vec4f(0.0);
 }
 
 // The room behind an office's modelled pane: the same desks, ceiling lights and blinds as behind a tower's drawn ones.
@@ -4039,7 +4172,13 @@ fn office_room(i: VOut, n: vec3f, layer: u32, T: vec3f, up: f32, fw: f32) -> vec
     let mean = vec3f(0.5) * amb * 0.42 + vec3f(0.42, 0.40, 0.34) * mix(0.05, 0.42, night);
     if (far >= 1.0) { return mean; }
     let o = vec2f(fract(i.uv.x) / 0.98 * ww, fract(i.uv.y) / 0.98 * wh + sill);
-    return mix(tower_room(cell, o, d, ww, h, false, amb, sun, fw, night), mean, far);
+    var c = tower_room(cell, o, d, ww, h, false, amb, sun, fw, night);
+    let near_ = 1.0 - smoothstep(0.05, 0.12, fw);
+    if (near_ > 0.0) {
+        let t = on_sill(cell, vec3f(o, 0.0), d, sill, ww, fw);
+        c = mix(c, t.rgb * (amb * 1.9 + sun * 0.6), t.a * near_);
+    }
+    return mix(c, mean, far);
 }
 
 // What coated office glass mirrors besides the sky: the other side of the street. It is made up, not looked up: a row of
@@ -4300,9 +4439,17 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
 
     // mullions between the panes, a transom in tall ones
     var bars = 0.0;
-    let bar_w = select(0.05, 0.022, pat == 6u);
+    // (single windows in masonry have a frame all round, and each house its own way to divide them)
+    let punched = pat == 3u || pat == 8u;
+    let bar_w = select(select(0.05, 0.022, pat == 6u), 0.07, punched);
     if (subs > 1.0 || pat == 1u || pat == 7u) { bars = part_every(g.x + bar_w * 0.5, 0.0, bar_w, pane_w, f.x); }
-    if (pat == 3u || pat == 11u || pat == 8u) { bars = max(bars, part_every(g.y - 0.62 * fh, 0.0, 0.05, fh, f.y)); }
+    if (pat == 11u) { bars = max(bars, part_every(g.y - 0.62 * fh, 0.0, 0.05, fh, f.y)); }
+    if (punched) {
+        let way = fract(g_house.x * 7.0 + g_house.y * 3.0);
+        if (way < 0.75) { bars = max(bars, part_every(g.y - select(select(0.62, 0.52, way < 0.5), 0.40, way < 0.25) * fh, 0.0, 0.06, fh, f.y)); }
+        let rim = 1.0 - part_in(l.x, ax + 0.085, bx_ - 0.085, f.x) * part_in(l.y, ay + 0.085, by - 0.085, f.y);
+        bars = max(bars, rim);
+    }
     if (homes || pat == 5u) { bars = max(bars, part_every(g.y - 1.05, 0.0, 0.04, fh, f.y)); }
     if (pat == 7u) { bars = max(bars, part_every(g.x, 0.0, 0.04, 1.5, f.x)); }
 
@@ -4338,7 +4485,13 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let rfade = 1.0 - smoothstep(0.3, 0.8, max(f.x / room_w, f.y / fh));
     if (rfade > 0.0 && i.ao >= 0.5) {
         let rc = vec2f(floor(g.x / room_w), floor_n);
-        let r = tower_room(rc, vec2f(g.x - rc.x * room_w, fy), vd, room_w, fh, homes, amb, G.sun_color.rgb * (G.sun_dir.w * max(sd.z, 0.0) * sunlit * 0.5), fm, night);
+        let in_sun = G.sun_color.rgb * (G.sun_dir.w * max(sd.z, 0.0) * sunlit * 0.5);
+        var r = tower_room(rc, vec2f(g.x - rc.x * room_w, fy), vd, room_w, fh, homes, amb, in_sun, fm, night);
+        let near_ = 1.0 - smoothstep(0.05, 0.12, fm);
+        if (!homes && near_ > 0.0) {
+            let t = on_sill(rc, vec3f(g.x - rc.x * room_w, fy, 0.0), vd, sp, room_w, fm);
+            r = mix(r, t.rgb * (amb * 1.9 + in_sun), t.a * near_);
+        }
         inner = mix(inner, r, rfade);
     }
     var glass = 1.0 - max(panel, bars * (1.0 - panel));
@@ -4378,7 +4531,45 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     solid *= 1.0 + (h1(vec2f(floor(q.x / cw + 0.5), floor(q.y / fh)), 277u) - 0.5) * 0.06 * each;
     let jt = part_every(q.y, 0.0, 0.015, select(fh, 0.6, rough_stone > 0.5), f.y);
     let ju = select(part_every(q.x - ax * 0.5, 0.0, 0.015, cw, f.x), part_every(q.x + 0.45 * floor(q.y / 0.6 + 0.01), 0.0, 0.015, 0.9, f.x), rough_stone > 0.5 && pat != 11u && pat != 2u);
-    solid *= 1.0 - 0.4 * max(jt, ju) * select(1.0, 0.7, rough_stone > 0.5);
+    // cut stone: no two blocks of one tone, their edges worn round towards the joints
+    var bevel = vec2f(0.0);
+    let ashlar = rough_stone > 0.5 && pat != 11u && pat != 2u;
+    let blocks = 1.0 - smoothstep(0.15, 0.5, fm);
+    if (ashlar && blocks > 0.0) {
+        let row = floor(q.y / 0.6 + 0.01);
+        let at = vec2f((q.x + 0.45 * row) / 0.9, q.y / 0.6 + 0.01);
+        let id = vec2f(floor(at.x), row);
+        let tone = h1(id, 370u) - 0.5;
+        let hue = h1(id, 371u) - 0.5;
+        solid *= 1.0 + blocks * (0.34 * tone + 0.12 * vn(q * 2.3 + id * 5.0, 372u));
+        solid *= mix(vec3f(1.0), vec3f(1.0 + 0.16 * hue, 1.0, 1.0 - 0.26 * hue), blocks);
+        let c = fract(at) - 0.5;
+        let edge = smoothstep(vec2f(0.5) - vec2f(0.035) / vec2f(0.9, 0.6), vec2f(0.5), abs(c));
+        bevel = sign(c) * edge * 0.45 * (1.0 - smoothstep(0.01, 0.05, fm));
+    }
+    // round single windows: a sill with its shade and the dirt that runs off it, and a lintel or an architrave
+    var dressed = 0.0;
+    if (punched && i.ao >= 0.5) {
+        let c = q - cell0 * vec2f(cw, ch);
+        let ledge = part_in(c.y, ay - 0.16, ay, f.y) * part_in(c.x, ax - 0.13, bx_ + 0.13, f.x);
+        if (g_house.y < 0.55) { dressed = part_in(c.y, by, by + 0.32, f.y) * part_in(c.x, ax - 0.20, bx_ + 0.20, f.x); }
+        else { dressed = part_in(c.y, ay, by + 0.17, f.y) * part_in(c.x, ax - 0.17, bx_ + 0.17, f.x); }
+        let trim = max(dressed, ledge);
+        let pale = mix(vec3f(lum(solid)) * vec3f(1.05, 1.0, 0.91), solid, 0.35) * 1.25;
+        solid = mix(solid, pale, trim * 0.85);
+        // (its upper edge in the light, the shade below it and below the lintel's foot)
+        solid *= 1.0 + 0.22 * part_in(c.y, ay - 0.035, ay, f.y) * ledge;
+        solid *= 1.0 - 0.50 * part_in(c.y, ay - 0.27, ay - 0.16, f.y) * part_in(c.x, ax - 0.10, bx_ + 0.10, f.x);
+        let down = ay - 0.16 - c.y;
+        if (down > 0.0) {
+            let runs = smoothstep(-0.15, 0.75, vn(vec2f(q.x * 6.0, q.y * 0.35), 373u) + 0.5 * vn(vec2f(q.x * 17.0, q.y * 0.5), 374u));
+            let ends = exp(-min(abs(c.x - ax + 0.05), abs(c.x - bx_ - 0.05)) * 7.0);
+            solid *= 1.0 - (0.22 + 0.30 * g_age) * exp(-down * 1.5) * part_in(c.x, ax - 0.15, bx_ + 0.15, max(f.x, 0.08)) * clamp(runs + 0.7 * ends, 0.0, 1.2);
+        }
+        dressed = trim;
+        bevel *= 1.0 - trim;
+    }
+    solid *= 1.0 - 0.4 * max(jt, ju) * select(1.0, 0.7, rough_stone > 0.5) * (1.0 - 0.9 * dressed);
 
     // whole panels between the panes: sheets with an open joint round them and one across, plain on some houses, ribbed on
     // others, dust washed down from the joints and splashed up from the sill
@@ -4409,8 +4600,10 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
 
     // ---- put together: solid front | reveal | panel, bars or glass at the back
     let back_glass = glass * seen;
-    let bars_c = select(wall * 0.55, vec3f(0.05, 0.05, 0.055), pat == 3u || pat == 11u || pat == 2u || pat == 8u || homes);
-    var back = mix(mix(bars_c, pcol, clamp(panel, 0.0, 1.0)), galb, glass);
+    var frames = array<vec3f, 4>(vec3f(0.045, 0.045, 0.05), vec3f(0.12, 0.085, 0.055), vec3f(0.52, 0.51, 0.48), vec3f(0.07, 0.10, 0.09));
+    let bars_c = select(wall * 0.55, vec3f(0.05, 0.05, 0.055), pat == 11u || pat == 2u || homes);
+    let bars_k = select(bars_c, frames[u32(fract(g_house.x * 5.0 + g_house.y * 11.0) * 3.99)], punched);
+    var back = mix(mix(bars_k, pcol, clamp(panel, 0.0, 1.0)), galb, glass);
     if (pat == 9u) { back = pcol; }
     // the reveal: the side of the solid parts, darker under the head than on the sill
     let side = mix(0.5, 0.95, clamp(0.5 - slip.y / max(deep, 0.01) * 0.5, 0.0, 1.0));
@@ -4422,7 +4615,7 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     o.f0 = mix(mix(select(0.045, 0.2, stone < 0.45), pf0, panel * open), gf0, gl);
     o.ao = mix(1.0, mix(0.55, 0.85, clamp(0.1 / max(deep, 0.02), 0.0, 1.0)), open * (1.0 - gl * 0.6));
     o.sun = mix(1.0, sunlit, open);
-    o.n = normalize(nn - (T * skin.g.x + B * skin.g.y) * (1.0 - open) * mix(0.3, 0.8, rough_stone) - T * rib * panel * open);
+    o.n = normalize(nn - (T * skin.g.x + B * skin.g.y) * (1.0 - open) * mix(0.3, 0.8, rough_stone) + (T * bevel.x + B * bevel.y) * (1.0 - open) - T * rib * panel * open);
     o.emit = inner * tr * (1.0 - F) * gl;
     return o;
 }
@@ -4683,8 +4876,9 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             }
             m.rough = mix(0.5, 0.33, flake);
             m.f0 = mix(0.03, 0.03 + mix(0.4, 1.15, silver) * lum(base), flake);
-            // orange peel: the coat is not quite flat, a few micrometres over some millimetres
-            m.h = vn(uv * 210.0, 704u) * 0.0000045 * (1.0 - smoothstep(0.0012, 0.004, fw)) + vn(uv * 7.0, 705u) * 0.00003;
+            // orange peel: the coat is not quite flat, a few micrometres over some millimetres (gone where a
+            // pixel is as large as a third of a bump: there it broke the edge of a lamp's image into grains)
+            m.h = vn(uv * 210.0, 704u) * 0.0000025 * (1.0 - smoothstep(0.0004, 0.0014, fw)) + vn(uv * 7.0, 705u) * 0.00003;
             o.coat = vec2f(1.0, 0.035);
             if (worn > 0.02) {
                 // crushed: the coat crazes and flakes off along the creases, down to grey primer, then to bright
@@ -4808,6 +5002,15 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
         }
         case 19u: { m.rough = 0.4; }
         case 20u: { m.rough = 0.35; o.coat = vec2f(1.0, 0.04); }
+        case 26u: { // the inside of a load bed: paint gone dull, scored lengthwise by what was pushed in
+            let score = smoothstep(0.35, 0.75, vn(vec2f(uv.x * 90.0, uv.y * 3.0), 747u)) * (1.0 - smoothstep(0.004, 0.015, fw));
+            m.alb = base * (0.80 + 0.12 * n1) * (1.0 - 0.35 * score);
+            m.alb = mix(m.alb, vec3f(0.16, 0.155, 0.15), 0.35 * smoothstep(0.1, 0.6, n1));
+            m.rough = 0.5;
+            // (its walls keep half of the sky from it)
+            m.ao = 0.62;
+            film = clamp(0.08 + grime * 0.35, 0.0, 0.6);
+        }
         case 24u: { // a gap between panels, from some way off
             // (narrower than a pixel there, it shows in some pixels and not in others: the darker, the more it breaks
             // up into dashes)
@@ -5118,6 +5321,10 @@ const DYES_TOP: array<vec3f, 16> = array<vec3f, 16>(
 const DYES_LEGS: array<vec3f, 8> = array<vec3f, 8>(
     vec3f(0.018, 0.018, 0.020), vec3f(0.050, 0.052, 0.058), vec3f(0.022, 0.030, 0.060), vec3f(0.30, 0.23, 0.145),
     vec3f(0.085, 0.056, 0.036), vec3f(0.070, 0.074, 0.046), vec3f(0.15, 0.155, 0.16), vec3f(0.19, 0.15, 0.105));
+// suits: jacket and trousers of one cloth
+const DYES_SUIT: array<vec3f, 8> = array<vec3f, 8>(
+    vec3f(0.020, 0.027, 0.055), vec3f(0.045, 0.047, 0.053), vec3f(0.018, 0.018, 0.020), vec3f(0.12, 0.125, 0.135),
+    vec3f(0.030, 0.042, 0.080), vec3f(0.070, 0.073, 0.080), vec3f(0.050, 0.038, 0.030), vec3f(0.026, 0.028, 0.034));
 const DYES_DENIM: array<vec3f, 5> = array<vec3f, 5>(
     vec3f(0.030, 0.045, 0.085), vec3f(0.060, 0.095, 0.17), vec3f(0.12, 0.17, 0.27), vec3f(0.020, 0.021, 0.025), vec3f(0.095, 0.10, 0.11));
 // before bought dyes: undyed wool, walnut, weld, madder, woad
@@ -5152,8 +5359,20 @@ fn redye(o: PbrOut, dye: u32) -> PbrOut {
         to = DYES_OLD[h & 7u];
     } else if (kind == STUFF_DENIM) {
         to = DYES_DENIM[h % 5u];
-    } else if (kind == STUFF_TWILL || kind == STUFF_CORD) {
-        to = DYES_LEGS[h & 7u];
+    } else {
+        // (fabric.rs `worn_as`: trousers, a jacket over them, or both of one cloth)
+        let pat = (bits >> 4u) & 63u;
+        let worn = select(bits >> 10u, 0u, pat >= 11u && pat <= 16u);
+        let legs = DYES_LEGS[hash2(own, 11, 963u) >> 5u & 7u];
+        if (worn == 2u) {
+            to = DYES_SUIT[hash2(own, 13, 963u) >> 5u & 7u];
+        } else if (worn == 0u && (kind == STUFF_TWILL || kind == STUFF_CORD)) {
+            to = legs;
+        } else {
+            // nobody goes in one brown or green from the neck to the shoes
+            let d = abs(sqrt(to) - sqrt(legs));
+            if (d.x + d.y + d.z < 0.24 && legs.x > 0.03) { to = DYES_TOP[(h + 6u) & 15u]; }
+        }
     }
     let k = to / max(p.tint, vec3f(0.004));
     p.albedo *= k;
@@ -5431,7 +5650,14 @@ fn shade(i: VOut) -> vec4f {
         case 43u: { m = asphalt(uv, base, px, layer, u32(i.tint * 3.0 + 0.5), wq); }
         case 66u: { m = highway(uv, base, i.tint, px, layer, wq); }
         case 44u: { m = cobbles(uv, base, fw, layer, wq); }
-        case 45u: { m = dirt(uv, base, fw, layer, wq, i.tint); }
+        case 45u: {
+            if ((layer & 64u) != 0u) {
+                // (its edge is cut out of the sheet blade by blade, so the grass it runs through is the ground's own)
+                let blades = clamp(h1(floor(wq * 45.0), 341u) * 0.7 + 0.15, mix(0.0, 0.5, smoothstep(0.02, 0.08, fw)), mix(1.0, 0.5, smoothstep(0.02, 0.08, fw)));
+                if (trail_worn(uv, fw, wq) < blades) { discard; }
+            }
+            m = dirt(uv, base, fw, layer & ~64u, wq, i.tint);
+        }
         case 46u: { m = paving(uv, base, px, layer, wq); }
         case 55u: { m = curb(uv, base, fw, px.y); }
         case 56u: { m = lawn_mat(uv, base, fw, wq); }
@@ -5930,7 +6156,9 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // (old skin is thinner but has fewer vessels: its cheeks are no longer rosy all over)
     // (never an even patch, which is rouge: it breaks up into spots and clouds)
     let flush = clamp(0.52 + 0.8 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.2, 0.85);
-    let blood = (z.z * flush * (0.17 + 0.24 * who.w) * (1.0 - 0.40 * who.y) + blotch * (0.17 + 0.06 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    // (nor strongest in the middle of the cheek: two round patches are a doll's)
+    let rosy = z.z * (1.0 - 0.42 * z.z);
+    let blood = (rosy * flush * (0.20 + 0.21 * who.w) * (1.0 - 0.40 * who.y) + blotch * (0.17 + 0.06 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
     let brown = (mid.w - 0.5) * 0.16 * (0.6 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young
@@ -5966,9 +6194,9 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // (never evenly spread, or a brow in the sun shines like wax)
     let film = clamp(0.5 + 1.1 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.0, 1.0);
     // (one shine from brow to chin is rubber: the cheeks' sides and the jaw are dull, brow and nose carry a film)
-    var rough = (*s).rough + 0.12 - 0.24 * oil * film + 0.18 * (mid.w - 0.5) + 0.05 * who.y;
-    rough = mix(rough, 0.45 + 0.14 * (mid.w - 0.5), lips * 0.8);
-    rough = mix(rough, 0.42, rim);
+    var rough = (*s).rough + 0.12 - 0.32 * oil * film + 0.18 * (mid.w - 0.5) + 0.05 * who.y;
+    rough = mix(rough, 0.31 + 0.16 * (mid.w - 0.5), lips * 0.9);
+    rough = mix(rough, 0.24, rim);
     var cavity = 1.0;
     let bent = (*s).n;
     if (dist < PORES_FAR) {
@@ -6024,7 +6252,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     cavity = mix(cavity, 1.0, 0.8 * tears);
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
     (*s).rough = clamp(rough, 0.12, 0.85);
-    (*s).f0 = 0.028 * cavity * mix((0.62 + 0.45 * film) * (0.8 + 0.55 * oil), 1.25, lips);
+    (*s).f0 = 0.028 * cavity * mix((0.62 + 0.45 * film) * (0.8 + 0.70 * oil), 1.45, lips);
     // how curved the part is: a head's 8/m, a nose's or an ear's 60
     (*s).coat.w = mix((*s).coat.w, 52.0 * z.w, near);
     // light goes further in fair skin; melanin stops it near the surface

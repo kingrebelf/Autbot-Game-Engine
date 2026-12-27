@@ -694,6 +694,7 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     o.reach = 0.75 * min(mx, my);
     var lk = vec2f(0.0);
     var s = 0.0;
+    var slope = 0.0;
     var best = 1e30;
     for (var j = -1; j <= 1; j++) {
         for (var k = -1; k <= 1; k++) {
@@ -719,6 +720,7 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
             s += gw;
             o.lv += gw * mix(l0, l1, u);
             o.hw += gw * mix(h0, h1, u);
+            slope += gw * max(l0 - l1, 0.0) / sqrt(l2);
             if (d2 < best) {
                 best = d2;
                 let l = sqrt(l2);
@@ -729,6 +731,7 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     }
     if (s > 0.0) {
         o.lv /= s;
+        slope /= s;
         o.hw = o.hw / s;
         o.d = sqrt(best);
         // (seen from afar: a river narrower than the grid is drawn as wide as the grid can hold, and one much narrower not at all)
@@ -771,14 +774,16 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
             let small = (1.0 - smoothstep(4.0, 9.0, o.vw)) * (1.0 - smoothstep(o.hw + 0.3, o.hw + 2.0, o.d)) * (1.0 - smoothstep(0.5, 2.0, g_geo_wide));
             if (small > 0.0) {
                 let rag = vnoise3(p, 1, 2u, sd).x;
-                let u = o.lv / 0.45 + 0.4 * rag + 1.2 * (o.bank - 0.5);
+                let hill = smoothstep(0.04, 0.14, slope);
+                let u = o.lv / 0.45 + (0.4 * rag + 1.2 * (o.bank - 0.5)) * (1.0 - 0.85 * hill);
                 let run = u - floor(u);
-                let lv = 0.45 * (floor(u) + 0.36 + smoothstep(0.72, 1.0, run));
+                let lip = mix(0.72, 0.10, hill);
+                let lv = 0.45 * (floor(u) + 0.36 + smoothstep(lip, 1.0, run));
                 let on = small * smoothstep(1.0, 3.0, o.lv);
-                o.rapid = on * smoothstep(0.72, 0.82, run) * (1.0 - smoothstep(0.94, 1.0, run));
+                o.rapid = on * smoothstep(max(lip, 0.45), max(lip, 0.45) + 0.10, run) * (1.0 - smoothstep(0.94, 1.0, run));
                 o.lv = mix(o.lv, lv, on);
                 o.steps = on;
-                o.d = max(o.d + small * rag * min(0.6 * o.hw, 1.2), 0.0);
+                o.d = max(o.d + small * rag * min(0.6 * o.hw, 1.2) * smoothstep(0.0, 0.8 * o.hw, o.d), 0.0);
             }
         }
         o.open = smoothstep(1.6 * o.vw + 4.0, o.reach, sqrt(best));
@@ -800,7 +805,7 @@ fn geo_cut(g: GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> vec3f {
     var o = vec3f(0.0, h, sea);
     if (g.d < g.reach) {
         let lv = sea + g.lv * ks;
-        let depth = min(0.2 * g.hw + mix(0.25, 0.6, smoothstep(1.0, 8.0, g.hw)), 6.0) * (1.0 - 0.45 * g.rapid);
+        let depth = min(0.2 * g.hw + mix(0.25, 0.6, smoothstep(1.0, 8.0, g.hw)), 6.0) * (1.0 - 0.25 * g.rapid);
         let fp = 1.6 * g.vw + 4.0;
         let wall = min(30.0 + 2.2 * max(h - lv - 1.0, 0.0), g.reach - fp);
         let t = kv * (1.0 - smoothstep(fp, fp + wall, g.d)) * (1.0 - g.lake) * smoothstep(-3.0, 0.5, g.e.x);

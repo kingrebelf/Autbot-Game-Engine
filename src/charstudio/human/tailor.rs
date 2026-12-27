@@ -46,8 +46,12 @@ pub struct Pattern {
     pub tuck: bool,
     /// drawn in to the body from the lower edge up to so far above it, and how much (a waistband, ribbing)
     pub band: [f32; 2],
+    /// over what height above that it comes out to its full width again
+    pub full: f32,
     /// where a belt draws it in (base height; 0: nowhere)
     pub cinch: f32,
+    /// how much lower its upper edge is over the hips
+    pub dip: f32,
 }
 
 impl Default for Pattern {
@@ -71,11 +75,19 @@ impl Default for Pattern {
             gather: 0.0,
             tuck: false,
             band: [0.0; 2],
+            full: 0.9,
             cinch: 0.0,
+            dip: 0.0,
         }
     }
 }
 
+
+/// The upper edge of what hangs from the waist: a waistband is a little lower over the hips, where the body lifts it.
+fn waist_at(pat: &Pattern, b: Vec3) -> f32 {
+    let side = b.x.abs() / (b.x * b.x + b.z * b.z).sqrt().max(1e-3);
+    pat.waist - pat.dip * sstep(0.55, 0.95, side)
+}
 
 /// How far a place lies outside the neck opening.
 pub fn neck_field(b: Vec3, [r, scoop, vee]: [f32; 3]) -> f32 {
@@ -194,7 +206,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
                 f = f.min(-past + 0.02 - pit(q.y));
             }
         } else {
-            f = f.min(pat.waist - q.y).min(-past);
+            f = f.min(waist_at(pat, q) - q.y).min(-past);
         }
         f = f.min(match pat.leg {
             Some(l) => q.y - l,
@@ -228,7 +240,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
             c.trim(|v| -cut::arm(v.b) - pit(v.b.y));
         }
     } else {
-        c.trim(|v| pat.waist - v.b.y);
+        c.trim(|v| waist_at(pat, v.b) - v.b.y);
     }
     match pat.leg {
         Some(l) => c.trim(|v| v.b.y - l),
@@ -285,7 +297,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
         let out = so(v);
         let past = cut::arm(v.b);
         let j = if v.b.x > 0.0 { &jl } else { &jr };
-        let drawn = if past < 0.0 && trunk { pat.band[1] * (1.0 - sstep(0.0, 0.9, v.b.y - pat.hem - pat.band[0])) } else { 0.0 };
+        let drawn = if past < 0.0 && trunk { pat.band[1] * (1.0 - sstep(0.0, pat.full, v.b.y - pat.hem - pat.band[0])) } else { 0.0 };
+        // (a waistband, or a belt round what is loose)
+        let drawn = if pat.leg.is_some() && pat.cinch > 0.0 { drawn.max((-((v.b.y - pat.cinch) / 0.30).powi(2)).exp()) } else { drawn };
         let mut q = skin + n * (out + 0.4 * pat.ease * u * (1.0 - 0.9 * drawn));
         if past > -0.3 && v.b.y > 1.0 {
             // the sleeve
@@ -305,7 +319,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
             let (r, a) = radial(q);
             let want = Sections::at(&reach, y0, dy, q.y, a);
             let k = (1.0 - sstep(4.0, 5.0, v.b.y)) * (1.0 - sstep(-0.1, 0.3, past)) * if pat.leg.is_some() { sstep(-0.4, 0.5, v.b.y) } else { 1.0 };
-            let drawn = pat.band[1] * (1.0 - sstep(0.0, 0.9, v.b.y - pat.hem - pat.band[0]));
+            let drawn = pat.band[1] * (1.0 - sstep(0.0, pat.full, v.b.y - pat.hem - pat.band[0]));
             let belt = if pat.cinch > 0.0 { (-((v.b.y - pat.cinch) / 0.30).powi(2)).exp() } else { 0.0 };
             // (close up under the arm: what is crammed in there comes out as a flap when the arm swings)
             let pit = sstep(2.2, 3.5, v.b.y) * a.sin().powi(4);
@@ -400,8 +414,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     }
     // --- hang it
     let mut ws: Vec<W> = c.v.iter().map(|v| cut::weights(v, ward.w, b, pat.swing)).collect();
+    let heavy = pat.gather == 0.0 && pat.sleeve > 0.0 && pat.hem < -1.0 && pat.hand.stiff >= 0.45;
     if hangs {
-        lean_on_legs(&c, ward, &mut ws, false);
+        lean_on_legs(&c, ward, &mut ws, false, heavy);
     }
     if trunk && pat.sleeve > 0.0 {
         // (under the arm cloth passes from the trunk to the sleeve by degrees: a swinging arm would tear a flap out of it)
@@ -451,7 +466,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     // (hanging it slid it over the body: at the hips, where a step folds everything, each layer moves as the body does
     // right where it came to lie, so that one does not fold through the other)
     let was: Vec<drape::Move> = ws.iter().map(|w| drape::blend(w, &ward.form().bones)).collect();
-    lean_on_legs(&c, ward, &mut ws, true);
+    lean_on_legs(&c, ward, &mut ws, true, heavy);
     for ((v, w), m) in c.v.iter_mut().zip(&ws).zip(&was) {
         let now = drape::blend(w, &ward.form().bones);
         v.p = now.m.inverse() * (m.m * v.p + m.t - now.t);
@@ -487,8 +502,8 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
 /// What hangs over the hips and the thighs goes where they go: it takes the weights of the body right under it, so that
 /// a leg put forward or out carries the hem before it instead of coming through. Between the legs it passes from one
 /// to the other; from the knees down it hangs by itself (cut.rs `weights`). `all`: the cloth over the hips too, not only
-/// what is cut to hang below them.
-fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool) {
+/// what is cut to hang below them. `heavy`: a coat, which spans a stride in one wide bow.
+fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: bool) {
     let form = ward.form();
     let u = ward.body.unit;
     let hips = ward.body.bone("pelvis");
@@ -511,7 +526,8 @@ fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool) {
         let m = drape::blend(w, &form.bones);
         let x = m.m * v.p + m.t;
         // (a skirt is one cloth across both legs, a jacket's hem lies on each, a trouser leg is on its own)
-        let half = 0.60 + 0.20 * sstep(0.4, 1.6, v.hang);
+        // (passing from leg to leg within a hand's width, the back of a coat folded over itself at every step)
+        let half = if heavy { 1.30 } else { 0.60 + 0.20 * sstep(0.4, 1.6, v.hang) };
         let left = if v.hang == 0.0 && v.b.y < 0.0 { (v.b.x > 0.0) as u8 as f32 } else { sstep(-half, half, x.x / u) };
         let mut lies = W::default();
         let (mut sum, mut off) = (0.0, f32::MAX);
@@ -531,6 +547,19 @@ fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool) {
             n.mix(&lies, k * (1.0 - free) / sum);
             n.add(hips, k * free);
             *w = n.limited();
+        }
+    }
+    if heavy {
+        // (what lies nearest under the seat, a leg or the trunk, changes from one place to the next: thick cloth does not)
+        let near = c.near();
+        let zone: Vec<(usize, f32)> = c.v.iter().enumerate().map(|(i, v)| (i, if cut::arm(v.b) < -0.3 { sstep(2.2, 1.4, v.b.y) } else { 0.0 })).filter(|x| x.1 > 0.0 && !near[x.0].is_empty()).collect();
+        for _ in 0..(30.0 * (c.v.len() as f32 / 4000.0).sqrt().clamp(0.3, 2.0)) as usize {
+            let old = ws.to_vec();
+            for &(i, k) in &zone {
+                let mut w = old[i].scaled(1.0 - 0.7 * k);
+                near[i].iter().for_each(|&j| w.mix(&old[j as usize], 0.7 * k / near[i].len() as f32));
+                ws[i] = w.limited();
+            }
         }
     }
 }
@@ -613,6 +642,7 @@ pub fn piece(m: &Made, label: &str, mat: Mat, look: &Look, sheet: &Sheet, legs: 
         p.tris.push(tri);
     }
     let size = if skirt.is_some() { [1.0, 1.0] } else { [sheet.w, sheet.h] };
+    p.drawn = p.uv.clone();
     run_true(&mut p, size);
     p
 }
@@ -807,6 +837,32 @@ pub fn sew(p: &mut Piece, mut b: super::trim::Bit, sheet: Option<&Sheet>) {
     p.ref_w.extend(b.rw);
     p.occl.extend(b.occl);
     p.tris.extend(b.tris.iter().map(|t| t.map(|i| i + n)));
+}
+
+/// The same for what is cut to match: its checks and stripes go on across it, in the picture where the cloth under it
+/// has them. `b`'s uvs are places on the front of the pattern.
+pub fn sew_matched(p: &mut Piece, mut b: super::trim::Bit, sheet: &Sheet) {
+    for q in &mut b.uv {
+        *q = on_sheet(sheet, Zone::Torso, *q);
+        let mut near = [(f32::MAX, [0.0f32; 2]); 4];
+        for (d, u) in p.drawn.iter().zip(&p.uv) {
+            let far = ((d[0] - q[0]) * sheet.w).powi(2) + ((d[1] - q[1]) * sheet.h).powi(2);
+            if far < near[3].0 {
+                near[3] = (far, [u[0] - d[0], u[1] - d[1]]);
+                near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            }
+        }
+        let (mut by, mut all) = ([0.0f32; 2], 0.0);
+        for (far, o) in near.iter().filter(|x| x.0 < 0.25) {
+            let w = 1.0 / (far + 1e-4);
+            by = [by[0] + o[0] * w, by[1] + o[1] * w];
+            all += w;
+        }
+        if all > 0.0 {
+            *q = [q[0] + by[0] / all, q[1] + by[1] / all];
+        }
+    }
+    sew(p, b, None);
 }
 
 /// A cloak or a shawl: a round of cloth laid on the shoulders and let fall. `hem`: base height of its edge, `gap`: how

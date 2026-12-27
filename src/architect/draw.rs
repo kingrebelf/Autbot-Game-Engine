@@ -212,6 +212,7 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
         }
         draw_patch(&mut pt, "square", Vec2::from(s.centre), Vec2::from(s.size), s.angle_deg, square_surface(plan));
     }
+    super::trails::draw_trails(&mut pt, plan);
     // walls and towers
     for w in &plan.walls {
         let wall_stuff = match w.kind.as_str() {
@@ -1112,8 +1113,9 @@ fn road_row(bd: &Bed, s: f32, offs: &[f32], ground: &dyn Fn(f32, f32) -> f32) ->
         let dir = normal * turn.cos() + tan * turn.sin();
         // Keep the back of a tight return and its bank inside the arc.
         // Beyond the centre of the circle consecutive rows would fold over.
+        // (up to it, or a hole is left in the pavement round it)
         let limit = if bent > 0.0 { bent } else { f32::INFINITY };
-        let walk = if outside && !e.open { ((o.abs() - plain) * wide).clamp(0.0, sidewalk.min(limit * 0.9)) } else { 0.0 };
+        let walk = if outside && !e.open { ((o.abs() - plain) * wide).clamp(0.0, sidewalk.min(limit * 0.995)) } else { 0.0 };
         let mut q = kerb + dir * walk;
         let offset = if outside { (inner + walk) * sign } else { o * inner / plain };
         let mut y = section.top(offset) + if walk > 0.01 {

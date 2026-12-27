@@ -562,6 +562,10 @@ fn room_lamp(a: vec4f, l: vec3f, ln: vec3f, around: f32, top: f32) -> vec2f {
     }
     // a small lamp let into the ceiling throws a cone: pools on the floor, arcs of light on a wall close by
     let cone = select(down, down * (0.25 + 1.45 * smoothstep(0.52, 0.86, down)), s.x < 0.15 && y > top - 0.1);
+    if (around > 0.1 && around < 0.2) {
+        // a wide disc under the ceiling (interior.rs `disc`): most of it straight down, a pool that fades towards the walls
+        return vec2f(facing * down * (0.05 + 4.2 * down * down * down * down) / (PI * r2 + 4.0 * s.x * s.y), 0.0);
+    }
     return vec2f(facing * mix(cone, 0.25 + 0.25 * down, round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round)), 0.0);
 }
 
@@ -894,10 +898,15 @@ fn local_shadow_map(li: LocalLight, rel: vec3f, n_in: vec3f, frag: vec2f) -> f32
     let range = li.pos_range.w;
     let spot = li.shadow.w > 0.0;
     var tanh = select(1.0, li.shadow.w, spot);
-    // off the surface towards the light by about two texels at this distance
+    // off the surface towards the light: by about two texels at this distance for a fire, whose taps lie far apart. Others
+    // go against the depth the surface itself has at each tap and need less, the less the steeper the light falls. (Two
+    // texels are 8 cm under a street lamp: its shadow of a car began that high, and the tyres stood in light, as if the
+    // car hung over the road.)
     let n = select(n_in, -n_in, dot(n_in, to) > 0.0);
     let texel = 2.0 * tanh * dist / LS_RES;
-    let p = to + n * (texel * 2.0 + 0.01);
+    let steep = dot(n, to) / max(dist, 1e-3);
+    let off = select(texel * (0.35 + 0.8 * sqrt(max(1.0 - steep * steep, 0.0))) + 0.006, texel * 2.0 + 0.01, li.shadow.y > 0.3);
+    let p = to + n * off;
     var layer = u32(li.shadow.x);
     var ax: mat3x3f;
     if (spot) {
@@ -949,14 +958,17 @@ fn local_shadow_map(li: LocalLight, rel: vec3f, n_in: vec3f, frag: vec2f) -> f32
         }
         return soft * 0.125;
     }
-    let zb = zv * 0.995 - 0.01;
-    let refz = a * (zb - LS_NEAR) / max(zb, LS_NEAR);
+    let flat_ = dot(p, n);
     var vis = 0.0;
     for (var k = 0; k < 4; k++) {
         let a2 = ang + f32(k) * 1.5707963;
         let q = clamp(uv0 + vec2f(cos(a2), sin(a2)) * rad, vec2f(-0.999), vec2f(0.999));
+        let ray = dot(ax[0] + (ax[1] * q.x + ax[2] * q.y) * tanh, n);
+        var z = zv;
+        if (abs(ray) > 1e-3) { z = clamp(flat_ / ray, zv * 0.9, zv * 1.1); }
+        z = max(z * 0.998 - 0.005, LS_NEAR);
         let uv = vec2f(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
-        vis += textureSampleCompareLevel(local_shadow_tex, shadow_sampler, uv, i32(layer), refz);
+        vis += textureSampleCompareLevel(local_shadow_tex, shadow_sampler, uv, i32(layer), a * (z - LS_NEAR) / z);
     }
     return vis * 0.25;
 }
@@ -1334,7 +1346,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
             if (coat > 0.0) {
                 // (the varnish over the flakes is a mirror: it shows houses, lamps and clouds with their edges, and with the
                 // flakes' blur alone a car had no shine but the sun's)
-                let sharp = street_mirror(rel, w, r.y, clamp(s.coat.y, 0.03, 0.5), ground_irr, dot(L, w));
+                // (rain on the varnish breaks the picture up: no hard outline of a house between the drops)
+                let sharp = street_mirror(rel, w, r.y, clamp(s.coat.y + 0.17 * G.wet.x, 0.03, 0.5), ground_irr, dot(L, w));
                 let over = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), s.coat.y) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
                 env_sky = mix(over, sharp.rgb, sharp.a);
             }
@@ -1398,11 +1411,11 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         let film_k = select(film_w * smoothstep(0.05, 0.2, film_w), 0.0, s.foliage > 0.5 || s.wrap > 0.0 || g_outer);
         let cover = min(film_k + mirror, 1.0);
         if (cover > 0.03) {
-            var sc = film_mirror(rel, s.up, frag, dist, mix(1.0, 0.15, min(mirror * 1.5, 1.0)));
+            var sc = film_mirror(rel, s.up, frag, dist, mix(1.0, mix(0.15, 0.55, g_stir), min(mirror * 1.5, 1.0)));
             // (at the faint rim of a puddle nobody sees what it mirrors)
             if (mirror > 0.03) {
                 let own = scene_reflection(rel, reflect(-v, n), s.n, frag, dist);
-                let k = own.a * (mirror - 0.03) / 0.97 / cover;
+                let k = own.a * (mirror - 0.03) / 0.97 / cover * (1.0 - 0.85 * g_stir);
                 sc = vec4f(mix(sc.rgb, own.rgb, k / max(k + sc.a * (1.0 - k), 1e-3)), k + sc.a * (1.0 - k));
             }
             refl = mix(refl, sc.rgb, sc.a * cover);
@@ -1571,7 +1584,10 @@ fn street_mirror(rel: vec3f, d: vec3f, y: f32, rough: f32, irr: vec3f, to_sun: f
     let plot = hash2(i32(floor(along)), i32(floor(select(q.x, q.y, abs(d_flat.y) > abs(d_flat.x)) / 60.0)), 744u);
     let storeys = f32(plot & 255u) / 255.0;
     let top = mix(4.6 + lot * 2.0 + tall * (8.0 + 42.0 * storeys * storeys), 7.5 + lot * 5.0 + crown * 3.0 + leaf * 0.9, tree) * there;
-    var hides = 1.0 - smoothstep(top - blur, top + blur, high);
+    // (a crown thins out towards its top and lets the sky through between its twigs: cut off like a roof, the line of
+    // the trees ran over a dark car as if half of it were painted grey)
+    let thin = tree * (1.0 - min(tall, 1.0) * 0.2);
+    var hides = 1.0 - smoothstep(top - blur - 3.4 * thin, top + blur + 0.9 * thin, high + leaf * 1.5 * thin);
     // (seen towards the sun they turn their shade to the mirror)
     let lit_side = mix(0.85, 0.30, smoothstep(-0.6, 0.6, to_sun));
     let green = vec3f(0.050, 0.066, 0.027) * (1.0 + 0.55 * leaf);
@@ -1590,7 +1606,7 @@ fn street_mirror(rel: vec3f, d: vec3f, y: f32, rough: f32, irr: vec3f, to_sun: f
         let on = step(0.68, hashf(i32(floor(bay.x)), i32(floor(bay.y)), 745u));
         seen += vec3f(1.0, 0.72, 0.42) * (0.35 * G.style.y * hides * (1.0 - tree) * mix(0.08, pane * on, sharp));
         // shop windows at the foot of a town's houses, lit all along but for the piers between them
-        let shop = smoothstep(0.5 - e, 0.7 + e, high) * (1.0 - smoothstep(3.4 - blur * 0.5, 3.6 + blur * 0.5, high)) * (1.0 - tree) * min(tall * 3.0, 1.0);
+        let shop = smoothstep(0.5 - e, 0.7 + e, high) * (1.0 - smoothstep(3.4 - blur * 0.5, 3.6 + blur * 0.5, high)) * (1.0 - tree) * min(tall * 8.0, 1.0);
         let open = step(0.3, hashf(i32(floor(along * 17.0 / 6.2)), 3, 748u));
         let pier = smoothstep(0.02, 0.05 + px * 0.1, 0.5 - abs(fract(along * 17.0 / 6.2) - 0.5));
         seen += vec3f(1.0, 0.86, 0.66) * (2.6 * G.style.y * shop * mix(0.6, open * pier, sharp));
@@ -1761,6 +1777,9 @@ fn puddle_cover(low: f32, flat: f32) -> f32 {
     return smoothstep(t - 0.03, t + 0.25, low) * flat * smoothstep(0.0, 0.2, lv);
 }
 
+// How far the rain blurs what a puddle mirrors, 0 near by (one sees the rings) .. 1 further off.
+var<private> g_stir: f32 = 0.0;
+
 // A puddle of cover `w` laid over a surface: the bed seen darker through clear water (and the dirt settled in
 // it), smooth (roughness 0.02), water's reflectance (f0 0.02), level, and while it rains ringed by the drops.
 // `wp`, `rot`: the body place and the body's rotation, for the rings.
@@ -1781,13 +1800,17 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, rel
     (*s).f0 = mix((*s).f0, mix(0.02, 0.03, hit), edge);
     (*s).ao = mix((*s).ao, 1.0, film);
     var n = normalize(mix((*s).n, (*s).up, film));
+    // How long a pixel is along the road, metres. A ring is some centimetres wide: where a pixel holds a whole one, its
+    // tilt would be a random one and the mirror image falls into flakes. There the rings only blur it (`g_stir`).
+    let along = dist * G.screen.w / max(-dot(rel, (*s).up) / max(dist, 0.01), 0.02);
+    g_stir = clamp(G.wet.z * 1.5, 0.0, 1.0) * smoothstep(0.02, 0.09, along);
     // (where the water is a film and no more, no ring stands on it)
     if (G.wet.z > 0.005 && dist < 25.0 && w > 0.03) {
-        n = normalize(n + rain_rings_fine(wp, rot, (*s).up, G.wet.z) * (w * (1.0 - smoothstep(8.0, 25.0, dist))));
+        n = normalize(n + rain_rings_fine(wp, rot, (*s).up, G.wet.z) * (w * (1.0 - smoothstep(8.0, 25.0, dist)) * (1.0 - smoothstep(0.015, 0.05, along))));
     }
     // (and the larger rings, which still show down the street)
     if (G.wet.z > 0.005 && dist > 6.0 && dist < 70.0 && w > 0.03) {
-        n = normalize(n + rain_rings(wp, rot, (*s).up, G.wet.z) * (0.5 * w * smoothstep(6.0, 16.0, dist) * (1.0 - smoothstep(40.0, 70.0, dist))));
+        n = normalize(n + rain_rings(wp, rot, (*s).up, G.wet.z) * (0.5 * w * smoothstep(6.0, 16.0, dist) * (1.0 - smoothstep(40.0, 70.0, dist)) * (1.0 - smoothstep(0.04, 0.12, along))));
     }
     // (Seen along the road the ripples show their near sides, tilted to the eye by about their own slope, and such a side
     // mirrors far less than level water does at that angle: a stirred puddle is a darker grey than a still one)
@@ -1872,6 +1895,7 @@ fn film_mirror(rel: vec3f, up: vec3f, px: vec2f, dist: f32, blur: f32) -> vec4f 
     let r = reflect(rel / max(dist, 0.01), up);
     let side_dir = normalize(cross(r, up) + vec3f(1e-5));
     var sum = vec4f(0.0);
+    var top = vec3f(0.0);
     for (var k = 0; k < 3; k++) {
         // (the lobe of a rough surface leans up from the mirror direction)
         let across = fract(turn + f32(k) * 0.382) + fract(turn * 7.0 + f32(k) * 0.618) - 1.0;
@@ -1898,7 +1922,9 @@ fn film_mirror(rel: vec3f, up: vec3f, px: vec2f, dist: f32, blur: f32) -> vec4f 
                 let over = before > 0.0;
                 if (before > 0.15 + 0.35 * noise && !floor_over(rel, q3, side_dir, up, dist, dims)) { continue; }
                 let c = textureSampleLevel(fb_color, lin_sampler, at, 0.0).rgb;
-                sum += vec4f(c * select(1.0, 0.10, over), 1.0);
+                let seen = c * select(1.0, 0.10, over);
+                sum += vec4f(seen, 1.0);
+                if (dot(seen, vec3f(1.0)) > dot(top, vec3f(1.0))) { top = seen; }
                 found = true;
                 break;
             }
@@ -1921,9 +1947,18 @@ fn film_mirror(rel: vec3f, up: vec3f, px: vec2f, dist: f32, blur: f32) -> vec4f 
         }
         // (what stands before the spot is not mirrored in it)
         if (z > 0.5 && z < dist) { continue; }
-        sum += vec4f(textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb, 1.0);
+        let seen = textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb;
+        sum += vec4f(seen, 1.0);
+        if (dot(seen, vec3f(1.0)) > dot(top, vec3f(1.0))) { top = seen; }
     }
     if (sum.a <= 0.001) { return vec4f(0.0); }
+    // (One look in three that meets a far lamp made a bright dot, and a patch of them glittered like sand. The lamp's own
+    // streak is drawn by local_lights: here no look counts for more than twice what the others saw.)
+    if (sum.a > 1.5) {
+        let rest = dot(sum.rgb - top, vec3f(1.0)) / (sum.a - 1.0);
+        let much = dot(top, vec3f(1.0));
+        sum -= vec4f(top * (1.0 - min(2.0 * rest / max(much, 1e-6), 1.0)), 0.0);
+    }
     return vec4f(sum.rgb / sum.a, sum.a / 3.0);
 }
 

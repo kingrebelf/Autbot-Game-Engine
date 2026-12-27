@@ -39,6 +39,8 @@ pub mod finish {
     pub const SHUT: u32 = 24;
     /// a reflex reflector: rows of tiny corner cubes behind red plastic
     pub const REFLEX: u32 = 25;
+    /// The inside of a load bed: the body's colour without its varnish, scuffed.
+    pub const BED: u32 = 26;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,12 +65,15 @@ pub const PLASTIC: Mat = car([0.022, 0.022, 0.023], finish::PLASTIC);
 pub const GLOSS: Mat = car([0.008, 0.008, 0.009], finish::GLOSS);
 pub const SEAL: Mat = car([0.012, 0.012, 0.012], finish::RUBBER);
 pub const CHROME: Mat = car([0.72, 0.73, 0.75], finish::CHROME);
+/// A driver's mirror: bright by what it shows, black in itself.
+pub const MIRROR: Mat = car([0.06, 0.06, 0.065], finish::CHROME);
 pub const ALLOY: Mat = car([0.50, 0.51, 0.53], finish::ALLOY);
 pub const DARK_ALLOY: Mat = car([0.09, 0.09, 0.095], finish::ALLOY);
 pub const CAST: Mat = car([0.2, 0.2, 0.21], finish::DISC);
 pub const DISC: Mat = car([0.34, 0.33, 0.32], finish::DISC);
 pub const UNDER: Mat = car([0.014, 0.014, 0.014], finish::UNDER);
 pub const GAP: Mat = car([0.004, 0.004, 0.004], finish::GAP);
+pub const BED: Mat = Mat { layer: finish::BED, ..PAINT };
 pub const SHUT: Mat = Mat { layer: finish::SHUT, ..PAINT };
 pub const REFLECTOR: Mat = car([0.75, 0.76, 0.78], finish::REFLECTOR);
 pub const BOWL: Mat = car([0.03, 0.031, 0.034], finish::GLOSS);

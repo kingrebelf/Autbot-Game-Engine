@@ -671,7 +671,7 @@ impl PopState {
                 let (day, hour) = ((from / 24.0).floor() as i64, from.rem_euclid(24.0) as f32);
                 let [bed, wake] = sim::sleep_window_on(r, day, hour);
                 let since = |h: f32| (hour - h).rem_euclid(24.0);
-                let e = if sim::in_window(hour, [bed, wake]) { 0.2 + 0.135 * since(bed) } else { 1.0 - 0.055 * since(wake) };
+                let e = if sim::in_window(hour, [bed, wake]) { 0.4 + 0.135 * since(bed) } else { 1.0 - 0.037 * since(wake) };
                 r.needs.energy = e.clamp(0.1, 1.0);
                 r.needs.hunger = r.needs.hunger.min(0.2 + 0.4 * sim::quirk(r.id, 62));
             }
