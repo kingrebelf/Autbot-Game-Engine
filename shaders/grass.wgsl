@@ -714,7 +714,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
     // Where grass is thin (under trees, on stony ground) nothing hides a card's row of blades: it reads as a comb.
     // There a card is a small tuft of a few blades that open out from one foot.
-    let sward = select(smoothstep(0.30, 0.75, amount) * select(1.0, 0.35, cb.wood) * step(rand_u(cseed + 8u), 0.85 * lush + smoothstep(UNDER_FROM, UNDER_TO, length(relc)) + select(0.0, 1.0, crop >= 0)), 1.0, cb.mown);
+    let sward = select(smoothstep(0.30, 0.75, amount) * select(1.0, 0.35, cb.wood) * step(rand_u(cseed + 8u), 0.40 * lush + smoothstep(UNDER_FROM, UNDER_TO, length(relc)) + select(0.0, 1.0, crop >= 0)), 1.0, cb.mown);
     let teeth = select(floor(mix(4.0, CARD_TEETH, sward) + 0.5), MOWN_TEETH, cb.mown);
     let half_w = select(0.085 * teeth / CARD_TEETH * mix(mix(0.55, 1.5, t), 1.0, sward), 0.055, cb.mown);
     let q = d + perp * s * half_w + top * t;

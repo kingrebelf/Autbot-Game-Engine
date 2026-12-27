@@ -3326,7 +3326,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 
 ### Willows, meadows and shrubs up close
 
-- Willow leaves are slender and limp, differ in size, bow over towards the tip of their twig and are silvery underneath; the lowest ones hang one by one along the whips.
+- Willow leaves are slender and limp, differ in size, bow over towards the tip of their twig and are silvery underneath.
 - Grass of a wild meadow stands longer and thicker, over last year's dead grass instead of a smooth green ground.
 - A few leaves of every shrub are brown, curled or eaten through.
 

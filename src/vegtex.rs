@@ -99,9 +99,7 @@ pub const LEAF_WILLOW: u32 = 26;
 pub const LEAF_YUCCA: u32 = 27;
 /// a banana blade for a strip `BANANA_ASPECT` times as wide as long
 pub const LEAF_BANANA: u32 = 28;
-/// a single willow leaf
-pub const LEAF_WILLOW1: u32 = 29;
-pub const LEAF_COUNT: u32 = 30;
+pub const LEAF_COUNT: u32 = 29;
 pub const BANANA_ASPECT: f32 = 0.30;
 pub const PALM_FROND_ASPECT: f32 = 0.36;
 /// Needle foliage: no roll on the cards, a firmer cut-out and little light through (the same list is in veg.wgsl).
@@ -118,7 +116,6 @@ pub fn single_leaf_of(cluster: u32) -> Option<(u32, f32)> {
         LEAF_BEECH => Some((LEAF_BEECH1, 0.155 * BOUGH)),
         LEAF_MAPLE => Some((LEAF_MAPLE1, 0.21 * BOUGH)),
         LEAF_SHRUB => Some((LEAF_SHRUB1, 0.30)),
-        LEAF_WILLOW => Some((LEAF_WILLOW1, 0.145)),
         _ => None,
     }
 }
@@ -1679,7 +1676,6 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
         }),
         Box::new(move || sword_rosette(n, 49)),
         Box::new(move || banana_blade(n, 50)),
-        Box::new(move || single_leaf(n, LeafStyle { kind: LeafKind::Lance, col: Vec3::new(0.066, 0.150, 0.030), vein: Vec3::new(0.14, 0.20, 0.06), fold: 0.28, veins: 0.0, photo: Some(LeafSet::Willow) }, 0.92, 0.05, 51)),
     ];
     jobs.par_iter().map(|j| j()).collect()
 }

@@ -141,7 +141,6 @@ fn imp_half(r: f32) -> f32 { return r - 4096.0 * floor(r / 4096.0); }
 const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for trees close to the camera
 const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it further off
 const NEAR_TIER: vec2f = vec2f(10.0, 22.0); // metres from the trunk over which the two cross-fade
-const NEAR_CURTAIN: f32 = 9.0; // and how much further a willow's hanging curtain takes both
 const TREE_LOD0: f32 = 0.84; // must match cull.wgsl
 const LEAF_FULL: f32 = 1.15; // sprays far off: a little fuller than their texture, for the leaves behind the first ones
 const NEEDLE_FULL: f32 = 1.45; // (needles stand all round their shoot; the card has only those in its plane)
@@ -1837,14 +1836,14 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
                 // a few held patches are brown plates in an empty crown)
                 // (and the last sprays go early: a few big cards left in a crown are plates too)
                 if (mat == MAT_LEAF) {
-                    if (single_leaf(layer)) { shed = min(shed, 1.0 - arch.season.w); } else { shed = min(shed * (1.0 + 0.7 * shed), 1.0); }
+                    if (layer >= 13u && layer <= 17u) { shed = min(shed, 1.0 - arch.season.w); } else { shed = min(shed * (1.0 + 0.7 * shed), 1.0); }
                 }
             }
             o.sea.y = clamp(arch.season.y + (rand_u(sid * 43u + 11u) - 0.5) * 2.0 * arch.season.z, 0.0, 1.0);
             o.sea.w = select(shed, 0.0, mat == MAT_LEAF); // (impostors; on a spray card w marks a bare one, below)
             if (mat == MAT_LEAF && ch < shed) {
                 // single leaves (the near tier, bushes) are gone and leave their twig; a spray card shows its bare twigs
-                if (single_leaf(layer) || ch < shed * SHED_GONE) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
+                if ((layer >= 13u && layer <= 17u) || ch < shed * SHED_GONE) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
                 bare = true;
             }
             // low-poly art style: a crown is a few solid lumps whose vertices differ in colour, so the whole
@@ -1956,9 +1955,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     // Near tier: single leaves for the tree one stands next to, cards beyond; the same noise decides
     // for both, so every pixel shows exactly one of them while they change over.
     if ((v.flags & (FLAG_NEAR | FLAG_FAR)) != 0u) {
-        // (bit 31: a willow's curtain hangs many metres out from its trunk, where one walks into it)
-        let reach = select(0.0, NEAR_CURTAIN * base_scale, (v.flags >> 31u) != 0u);
-        var f = smoothstep(NEAR_TIER.x, NEAR_TIER.y, length((inst.pos - cam_l).xz) - reach);
+        var f = smoothstep(NEAR_TIER.x, NEAR_TIER.y, length((inst.pos - cam_l).xz));
         if (is_shadow) { f = 1.0; }
         if ((v.flags & FLAG_NEAR) != 0u) {
             if (f >= 1.0) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); } // nothing to draw: collapse the triangle
@@ -2116,8 +2113,6 @@ fn imp_uv(frame: f32, uv: vec2f) -> vec2f {
 // How much sun a stem gets inside its own crown, by how little sky it sees: past the reach of fine shadows a trunk
 // shone through the boughs from top to foot.
 fn crown_gloom(ao: f32) -> f32 { return mix(0.12, 1.0, smoothstep(0.40, 0.85, ao)); }
-// the layers of one leaf each (vegtex.rs single_leaf_of)
-fn single_leaf(layer: u32) -> bool { return (layer >= 13u && layer <= 17u) || layer == 29u; }
 fn is_needle(layer: i32) -> bool {
     return layer == 4 || layer == 5 || (layer >= 18 && layer <= 20);
 }
@@ -2323,7 +2318,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             // paler, matte underside
             let l = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
             // (a willow's is silvery with fine hair)
-            let silver = layer == 26 || layer == 29;
+            let silver = layer == 26;
             m.albedo = mix(m.albedo, vec3f(l * 1.1, l * 1.2, l * 0.85) * select(vec3f(1.0), vec3f(1.45, 1.38, 1.62), silver), select(0.28, 0.72, silver) * (1.0 - plate)) * mix(0.85, 1.0, plate);
             m.roughness = 0.85;
         }
