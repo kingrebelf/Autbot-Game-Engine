@@ -75,6 +75,9 @@ pub struct Walker {
     lane_now: f32,
     leader_s: Option<f32>,
     behind: f32,
+    /// how far behind the one they walk with (metres, 0 beside them), and how fast that one goes
+    back: f32,
+    leader_v: f32,
     // getting nowhere: for how long, and how far along they last made headway
     stuck: f32,
     mark: f32,
@@ -112,6 +115,8 @@ impl Walker {
             lane_now: 0.0,
             leader_s: None,
             behind: 0.0,
+            back: 0.0,
+            leader_v: 0.0,
             stuck: 0.0,
             mark: 0.0,
             ghost: 0.0,
@@ -274,6 +279,10 @@ pub struct Street<'a> {
     pub signal: &'a dyn Fn(CrossingId) -> WalkState,
 }
 
+/// Between the lines of two friends side by side, and from one to the next who goes behind, metres.
+const ABREAST: f32 = 0.82;
+const IN_FILE: f32 = 1.05;
+
 fn wrap(a: f32) -> f32 {
     (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
@@ -342,7 +351,14 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
                 let away = if dist > 0.02 { -d / dist } else { Vec2::from_angle(me.id as f32 * 2.4) };
                 apart += away * ((touch - dist) / touch * 1.5);
             }
-            if going.is_none() || company {
+            if going.is_none() {
+                return;
+            }
+            if company {
+                // (whoever goes behind a friend stays off their heels, also where the way is short round a corner)
+                if me.with.is_some() && ahead > 0.25 && lat.abs() < 0.45 && dist < 1.2 {
+                    cap = cap.min((ov.dot(dir).max(0.0) + (dist - 0.85) * 1.5).max(0.0));
+                }
                 return;
             }
             if ahead > 0.0 && ahead < 1.6 && lat.abs() < touch + 0.5 && lat.abs() > touch * 0.5 {
@@ -418,6 +434,8 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
     }
     // the friend they keep level with, and whether anyone lags behind them
     let mut leader_s = None;
+    let mut leader = None;
+    let mut rank = 0usize;
     let mut behind = 0.0f32;
     if let Some(path) = &w[i].path {
         hash.near(me.pos, |j| {
@@ -425,9 +443,14 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
             let same = o.path.as_ref().is_some_and(|q| Arc::ptr_eq(q, path));
             if same && me.with == Some(o.id) {
                 leader_s = Some(o.s);
+                leader = Some((o.lane_now, o.speed_now()));
+            }
+            // (places in a group go by number: no two get the same)
+            if same && me.with.is_some() && o.with == me.with && o.id < me.id {
+                rank += 1;
             }
             if same && o.with == Some(me.id) {
-                behind = behind.max(me.s - o.s);
+                behind = behind.max(me.s - o.s - o.back);
             }
         });
     }
@@ -478,6 +501,7 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
     }
     // how far to the side the pavement lets them walk
     let mut lane = 0.0;
+    let mut back = 0.0;
     if let Some(path) = &q.path {
         let (c, d) = path.at(q.s + 0.8);
         let (c, d) = (Vec2::from(c), Vec2::from(d));
@@ -491,11 +515,24 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
                 let kerb = t + right(d) * 0.25f32.copysign(l);
                 !st.net.solid(t.into(), 0.3) && (on_road || !st.net.carriageway(kerb.into()) && !st.net.at_post(t.into()))
             };
-            // (a share of their own line, so that a narrow pavement does not put them all in one file along its edge)
-            lane = [1.0f32, 0.75, 0.5, 0.25, 0.0, -0.5].iter().map(|k| (q.lane * k).clamp(-most, most)).find(|l| free(*l)).unwrap_or(0.0);
+            if let Some((first, v)) = leader {
+                // Friends go two by two, elbow room between them: the second beside the first, the next two behind. Where
+                // there is no room beside someone they go in file.
+                let beside = first + ABREAST;
+                (lane, back) = match rank {
+                    _ if beside.abs() > most.min(1.4) || !free(beside) => (first, IN_FILE * (rank + 1) as f32),
+                    0 => (beside, 0.0),
+                    _ => (if rank % 2 == 1 { first } else { beside }, IN_FILE * rank.div_ceil(2) as f32),
+                };
+                q.leader_v = v;
+            } else {
+                // (a share of their own line, so that a narrow pavement does not put them all in one file along its edge)
+                lane = [1.0f32, 0.75, 0.5, 0.25, 0.0, -0.5].iter().map(|k| (q.lane * k).clamp(-most, most)).find(|l| free(*l)).unwrap_or(0.0);
+            }
         }
     }
     q.lane_now = lane;
+    q.back = back;
     q.cap = cap;
     q.side = side.clamp(-1.0, 1.0);
     q.apart = apart.clamp_length_max(0.8).into();
@@ -562,7 +599,7 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
         let mut speed = q.speed;
         // company: catch up, or wait a little
         if let Some(l) = q.leader_s {
-            speed *= (1.0 + (l - q.s) * 0.5).clamp(0.6, 1.35);
+            speed = if q.back > 0.0 { (q.leader_v + (l - q.s - q.back) * 1.2).clamp(0.0, speed * 1.35) } else { speed * (1.0 + (l - q.s) * 0.5).clamp(0.6, 1.35) };
         } else if q.behind > 0.25 {
             speed *= (1.0 - (q.behind - 0.25) * 0.9).max(0.5);
         }
@@ -769,6 +806,40 @@ mod tests {
             }
         });
         assert!(apart / (n as f32) < 0.5, "{}", apart / n as f32);
+    }
+
+    /// Groups of two to five: nobody's shoulder in somebody else's, whether there is room to go side by side or not.
+    #[test]
+    fn friends_have_elbow_room() {
+        let net = WalkNet::default();
+        let mut bad = vec![];
+        for (n, lane) in [(2, -0.4), (3, -0.4), (5, -0.4), (3, 1.0)] {
+            let p = Arc::new(Path::new(vec![[0.0, 0.0], [60.0, 0.0], [60.0, 40.0]]));
+            let mut w: Vec<Walker> = (0..n).map(|i| Walker::new(10 + i, [-0.5 * i as f32, 0.3 * i as f32], 1.57, 1.2 + 0.05 * i as f32)).collect();
+            for (i, q) in w.iter_mut().enumerate() {
+                q.lane = lane;
+                q.with = (i > 0).then_some(10);
+                q.follow(p.clone(), 0.0);
+            }
+            let (mut near, mut spread, mut inside) = (f32::MAX, 0.0f32, 0.0f32);
+            run(&mut w, &net, 130.0, |w, t| {
+                if t > 10.0 && w.iter().all(|q| q.s < 90.0) {
+                    for i in 0..w.len() {
+                        for j in 0..i {
+                            let d = Vec2::from(w[i].pos).distance(w[j].pos.into());
+                            near = near.min(d);
+                            inside += if d < 0.54 { 1.0 / 30.0 } else { 0.0 };
+                        }
+                        spread = spread.max(w[0].s - w[i].s);
+                    }
+                }
+            });
+            println!("{n} friends: nearest {near:.2} m, {inside:.1} s closer than their shoulders, the last {spread:.2} m behind");
+            if near < 0.4 || inside > 5.0 || spread > 5.0 || !w.iter().all(|q| q.arrived) {
+                bad.push(n);
+            }
+        }
+        assert!(bad.is_empty(), "groups of {bad:?}");
     }
 
     #[test]
