@@ -672,6 +672,20 @@ pub(super) fn close(roads: &mut [Road], others: &[Road], solid: &[Obb], ground: 
                 }
                 continue;
             }
+            // (a highway that runs through where its turning place would lie: it ends on that)
+            let place = if let Some(Finish::Head { radius }) = r.finish[end] { radius.max(r.inner()) } else { r.inner() };
+            let through = lines.near(tip(&lines.0[k].0, last).0, place * 2.0 + 12.0).filter(|&(j, _, s)| j >= roads.len() && others[j - roads.len()].class != "path" && !separated(&others[j - roads.len()], s));
+            let through = through.filter_map(|(j, ..)| {
+                let (q, stub) = crossed(&lines.0[k].0, last, &lines.0[j].0, place + 6.0)?;
+                let y = lines.height(j, geom::dist_point_poly(q, &lines.0[j].0).1);
+                let own = lines.height(k, if last { r.length_m - stub } else { stub });
+                (stub < r.length_m * 0.5 && (y - own).abs() < 3.5).then_some((q, stub))
+            });
+            if let Some((q, stub)) = through.max_by(|a, b| a.1.total_cmp(&b.1)) {
+                roads[k].cut(last, q, stub);
+                changed[k] = true;
+                continue;
+            }
             let (p, out) = tip(&lines.0[k].0, last);
             let (inner, walk, len) = (r.inner(), r.drawn_sidewalk(), r.length_m);
             let y = r.points[if last { r.points.len() - 1 } else { 0 }][1];
