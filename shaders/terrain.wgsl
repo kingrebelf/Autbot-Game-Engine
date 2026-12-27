@@ -2302,7 +2302,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
             if (peb_w > 0.5) { pl = peb_l; sure = smoothstep(0.5, 0.85, peb_w); } else { sure *= 1.0 - smoothstep(0.15, 0.5, peb_w); }
             sure *= 1.0 - smoothstep(0.15, 0.5, rock_w);
             if (sand_w > 0.5) { pl = G_SAND; sure = smoothstep(0.5, 0.85, sand_w); } else { sure *= 1.0 - smoothstep(0.15, 0.5, sand_w); }
-            let depth = ground_relief(pl) * relief_near * (1.0 - steep) * sure * (1.0 - 0.85 * drowned);
+            // (and less on a bank seen along its side: there the search for the relief drew stones and clods out lengthwise)
+            let along = smoothstep(0.08, 0.25, lay_slope) * (1.0 - smoothstep(0.25, 0.6, rvn));
+            let depth = ground_relief(pl) * relief_near * (1.0 - steep) * sure * (1.0 - 0.85 * drowned) * (1.0 - 0.8 * along);
             if (depth > 0.001) {
                 let on = clamp(depth / 0.002, 0.0, 1.0);
                 let gn = ground_tiles(pl);
@@ -2964,8 +2966,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
         m.roughness = mix(m.roughness, mix(mix(0.10, 0.34, brook), 0.28, smoothstep(40.0, 500.0, dist)), wet_band * (0.35 + 0.6 * bare_g));
         m.roughness = mix(m.roughness, mix(0.07, 0.30, brook), 0.8 * soaked);
+        // (beside it only the stones glint, by their tops: earth and sand drink the water)
+        let wet_stone = smoothstep(0.45, 0.70, g.a.a) * peb_w * (1.0 - sand_w) * (1.0 - cut_bank);
         // (what lies under the water has no shine of its own, or the sun lay on a brook's bed like molten metal)
-        m.roughness = mix(m.roughness, mix(max(m.roughness, 0.42), 0.95, smoothstep(-0.02, 0.05, wl - h)), brook);
+        m.roughness = mix(m.roughness, mix(max(m.roughness, mix(0.78, 0.40, wet_stone)), 0.95, smoothstep(-0.02, 0.05, wl - h)), brook);
         // (silt lies over all of a brook's bed: bare wet earth between its stones and sand was a black hole in the water)
         if (drowned > 0.0) {
             let dk = 1.0 - smoothstep(0.006, 0.026, dot(m.albedo, vec3f(0.3, 0.6, 0.1)));
@@ -3109,7 +3113,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let edge_near = 1.0 - smoothstep(60.0, 220.0, dist);
     var edge_n = 0.0;
     if (edge_near > 0.0 && slope > 0.02) { edge_n = edge_near * (0.6 * tnoise3(wp, 1, 2u, 0x781u).x + 0.4 * tnoise3(wp, 1, 0u, 0x782u).x + 0.6 * (0.5 - g.a.a)); }
-    let snow_slope = mix(slope, lay_slope, 0.2 + 0.8 * smoothstep(40.0, 160.0, dist)) + 0.14 * edge_n * smoothstep(0.02, 0.12, slope);
+    // (over the bank of a brook it lies as a thick soft quilt right down to where the water thaws it: by the slope of the
+    // drawn triangles it ended there in flaps, like torn paper)
+    let quilt = brook * (1.0 - smoothstep(wl + 1.3, wl + 2.6, h)) * edge_near;
+    let snow_slope = mix(slope, lay_slope, 0.2 + 0.8 * smoothstep(40.0, 160.0, dist)) * (1.0 - 0.75 * quilt) + 0.14 * edge_n * smoothstep(0.02, 0.12, slope);
     // (a delta's wet mud flats and reed beds hold little snow, of either kind: tide and river water thaw them)
     let snow_raw = (1.0 - vsf.y) * max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(0.0, 0.04, bs.d.z) * smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.18, 0.50, snow_slope - snow_up * (0.10 + 0.14 * bed + 0.12 * gul_w * max(-gv, 0.0)) + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w) * (1.0 - 0.85 * i.de.x) * thawed;
     // On rough ground snow is not a coat of paint: it stays where the surface faces the sky and in the hollows of the
@@ -3117,7 +3124,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // white meet along ledges and cracks, streaked on a steep face, closed on a gentle one.
     var snow_amt = snow_raw;
     if (snow_raw > 0.0 && snow_raw < 1.0) {
-        let rough_g = max(rock_w, peb_w);
+        let rough_g = max(rock_w, peb_w) * (1.0 - 0.7 * quilt);
         let ledge = dot(normalize(geo_n + g.w * 1.4) - geo_n, up);
         // (the wind strips it and heaps it: its edge frays into tongues and islands from tens of metres down to a stride,
         // as far as each size can still be seen. With the slow noise alone every field ended in one clean curve.)
@@ -3128,7 +3135,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Where snow lies all over a hillside the wind and the sun bare it in places: ribs, sunny banks and steeper ground come
     // through in streaks, and the hollows and rills between them stay white.
     // (from 8 degrees up: a long snow field on a gentle flank is one white band from afar otherwise)
-    let blown = snow_amt * smoothstep(0.002, 0.02, slope);
+    let blown = snow_amt * smoothstep(0.002, 0.02, slope) * (1.0 - quilt);
     if (blown > 0.0) {
         // (from afar a snow field is broken along the fall line: ribs and moraines the wind bares run down between tongues of
         // snow, and its lower edge is all patches. w9 is the size that is still seen from ten kilometres.)
