@@ -4338,7 +4338,7 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
     let column = |i: usize| 0.45 + (w - 0.9) * i as f32 / n as f32;
     // the canopy and the name on its edge stay under the names of the shops, or they hide those next to the door. It
     // stands 1.5 m before them, so from the pavement across it looks a good deal higher than it hangs.
-    let (cw, cy) = (3.0f32.min(w * 0.3), (h - 1.3).clamp(2.5, 3.2));
+    let (cw, cy) = (2.3f32.min(w * 0.23), (h - 1.3).clamp(2.5, 3.2));
     let mut fronts: Vec<u8> = vec![];
     for (i, (f, len)) in inner.iter().enumerate() {
         let door_u = f.u_of(Vec3::ZERO);
@@ -4475,8 +4475,8 @@ fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, units: &[([f32; 2], u8)], h: f32, 
             let spot = |at: Vec3, w: f32, h: f32, blade: bool| crate::architect::signs::SignSpot { at, n: f.n, w, h, unit, blade, show };
             // the name hangs under the edge of the upper wall, on the street side of the columns: behind them it would be
             // cut from every slanting view. It keeps clear of the canopy, which hides what is right beside it as well.
-            let free = [[p + 0.15, (q - 0.15).min(canopy[0] - 0.9)], [(p + 0.15).max(canopy[1] + 0.9), q - 0.15]];
-            let [a, b] = free.into_iter().max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0]))).filter(|a| a[1] - a[0] > 1.6).unwrap_or([p + 0.15, q - 0.15]);
+            let free = [[p + 0.15, (q - 0.15).min(canopy[0] - 1.6)], [(p + 0.15).max(canopy[1] + 1.6), q - 0.15]];
+            let [a, b] = free.into_iter().max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0]))).filter(|a| a[1] - a[0] > 1.1).unwrap_or([p + 0.15, q - 0.15]);
             let board = [h - 0.68, h - 0.05];
             let g = Fr::new(f.at(b, 0.0, set - 0.06), -f.t);
             slab(k, f, [a, b], board, [set - 0.06, set + 0.12], &fm);

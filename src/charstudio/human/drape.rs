@@ -866,10 +866,17 @@ fn wrinkle(c: &Cloth, x: &mut [Vec3], up: &[Vec3], hold: &[f32], h: &Hand, seed:
         } else if b.y < -0.3 && low < -5.0 {
             let a = leg_turn(b);
             let edge = sstep(0.05, 0.4, b.y - low);
+            // (0 in front, 1 behind; `a` counts from the outer side)
             let back = 0.5 - 0.5 * a.sin();
-            let mut d = 1.0 * bell(b.y + 3.6, 0.9) * (0.25 + 0.75 * back) * fold(b.y / 0.55, a, side);
-            d += 1.5 * bell(b.y - low - 0.75, 0.75) * fold(b.y / 0.50, a, side + 1.0);
-            d += 0.8 * bell(b.y + 0.75, 0.6) * fold((b.y + 0.35 * a) / 0.55, a, side + 2.0);
+            // behind the knee they are pressed together, over it the cloth sags in one or two
+            let mut d = 1.9 * bell(b.y + 3.6, 0.95) * (0.42 + 0.58 * back) * fold(b.y / 0.62, a, side);
+            // it stacks on the shoe
+            d += 2.3 * bell(b.y - low - 0.75, 0.95) * fold(b.y / 0.58, a, side + 1.0);
+            // from the crotch they fan out over the thigh, deepest where they start
+            let inside = 0.5 - 0.5 * a.cos();
+            d += 1.7 * bell(b.y + 0.95, 0.85) * (0.35 + 0.65 * inside) * fold((b.y + 0.62 * a) / 0.62, a * 0.5, side + 2.0);
+            // and down the leg run a few long shallow ones, askew
+            d += 0.75 * bell(b.y + 3.9, 2.6) * fold((b.y * 0.30 + 1.1 * a) / 1.15, b.y * 0.8, side + 3.0);
             d * edge
         } else if past < -0.05 && b.y > 0.2 {
             // round the waist, and up towards the armpits

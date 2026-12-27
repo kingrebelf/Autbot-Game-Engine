@@ -1383,12 +1383,14 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 // nothing but stones on ground steeper than about 45 degrees, on barren worlds or far above the tree line
                 let steep = slope > 0.30 || barren || rnd(0x5b) > cover.max(dens);
                 // (archetype, probability, sink into the ground, min scale, max scale)
-                let frost = bsamp.as_ref().map(|b| b.snow).unwrap_or(0.0) > 0.2 && rnd(0x5c) < 0.6;
+                let lying = bsamp.as_ref().map(|b| b.snow).unwrap_or(0.0);
+                // (in lying snow every stone is a frost block: those carry a cap of snow and stand sunk in it)
+                let frost = lying > 0.35 || (lying > 0.2 && rnd(0x5c) < 0.6);
                 let dry_open = slope <= 0.30 && !barren && body.climate.is_some();
                 let mut table: [(u32, f32, f32, f32, f32); 15] = [
                     // (biomes: stones lie thicker where the biome is stony, and in the dry they carry no moss;
                     // every biome lists its undergrowth, see `vegetation` in biomes.rs)
-                    (if arid > 0.4 { ARCH_DRYSTONE } else if frost { ARCH_FROSTBLOCK } else { ARCH_ROCK }, (0.010 + 0.07 * talus * no_sand + 0.05 * rocky + 0.03 * stones) * rests, 0.26, 0.5, 2.2),
+                    (if frost && (arid <= 0.4 || lying > 0.35) { ARCH_FROSTBLOCK } else if arid > 0.4 { ARCH_DRYSTONE } else { ARCH_ROCK }, (0.010 + 0.07 * talus * no_sand + 0.05 * rocky + 0.03 * stones) * rests, 0.26, 0.5, 2.2),
                     (ARCH_FERN, if steep { 0.0 } else { (forest * (0.06 + 0.46 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 + forest * rim0 * 0.22) * cw("fern").min(2.2) }, 0.03, 0.7, 1.5),
                     (ARCH_BUSH, if steep { 0.0 } else { (forest * (0.035 + 0.07 * (1.0 - thick)) + edge * 0.24 + gap_light * 0.10 + (1.0 - forest) * (0.006 + 0.05 * scrub)) * thicket * cw("bush") }, 0.05, 0.6, 1.4),
                     (ARCH_SAPLING, if steep { 0.0 } else { (forest * (0.055 + 0.06 * thick) + edge * 0.06 + gap_light * 0.18) * cw("sapling") }, 0.0, 0.5, 1.4),
@@ -1843,7 +1845,7 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
         {
                     let pick = if extra { 0.0 } else { r1 / BIG_SLICE };
                     // (biomes) dry air: boulders without moss, nothing rank growing at their foot; stony biomes have more of them
-                    let (dry_stones, frost, sandy) = body.biome_at(p, up, h, slope).map(|b| ((b.arid > 0.4, b.stones), b.snow > 0.2 && b.arid <= 0.4, b.sand)).unwrap_or(((false, 0.0), false, 0.0));
+                    let (dry_stones, frost, snowy, sandy) = body.biome_at(p, up, h, slope).map(|b| ((b.arid > 0.4, b.stones), (b.snow > 0.2 && b.arid <= 0.4) || b.snow > 0.35, b.snow > 0.35, b.sand)).unwrap_or(((false, 0.0), false, false, 0.0));
                     let old = f2(7, 10, 2, 0xc3); // same stand-age field the trees use
                     let dead = if barren { 0.0 } else { forest * rests * (0.35 + 1.1 * old + 0.5 * moist + 0.4 * thick) };
                     // (variants inside a biome: no boulder stands in a dune sea, many lie on stone pavement)
@@ -1908,9 +1910,9 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                             }
                             // (frost ground: about two boulders in three are angular blocks split off by frost; in a sand
                             // sea a boulder stands half drowned in the sand)
-                            if frost && r3 < 0.65 {
+                            if frost && (snowy || r3 < 0.65) {
                                 let fs = Instance::quantize_scale(0.9 + 1.3 * t);
-                                out.push(Instance::tilted(here - Vec3::Y * 0.08 * fs, ARCH_FROSTBLOCK, rot, fs, tilt_n));
+                                out.push(Instance::tilted(here - Vec3::Y * if snowy { 0.22 } else { 0.08 } * fs, ARCH_FROSTBLOCK, rot, fs, tilt_n));
                                 keep_clear.push((to_body(here), to_body(here), 0.9 * fs));
                                 break 'prop;
                             }

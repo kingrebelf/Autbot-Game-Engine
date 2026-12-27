@@ -982,7 +982,7 @@ fn concrete(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     var b = grey * t.c * (0.87 + 0.20 * r) * (1.0 - 0.12 * smoothstep(0.5, 0.9, k.g));
     b *= mix(vec3f(1.04, 1.0, 0.94), vec3f(0.96, 1.0, 1.04), h1(c, 298u));
     b *= (1.0 - (0.10 + 0.16 * g_age) * smoothstep(0.42, 0.75, big.g)) * (1.0 + 0.10 * vn(uv * vec2f(0.33, 0.21), 299u));
-    b *= 1.0 - (0.10 + 0.16 * g_age) * smoothstep(0.0, 0.7, run) * (0.35 + 0.65 * below);
+    b *= 1.0 - (0.15 + 0.22 * g_age) * smoothstep(0.0, 0.7, run) * (0.35 + 0.65 * below);
     b *= (1.0 - 0.35 * seam) * (1.0 - 0.7 * hole);
     var o = mt(b, 0.0, t.rough);
     o.g = t.g * 0.9;
@@ -1463,7 +1463,11 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
         let size = vec2f(27.0, 3.6);
         let q = uv / size + vec2f(0.0, 0.5);
         let cell = floor(q);
-        if (h1(cell, 193u) > select(1.0 - 0.24 * use_wear, 0.58, town)) {
+        // (a city street has one in every such length, in a row picked by lot, and more by chance: by chance alone whole
+        // views of an avenue had none)
+        let rows = max(floor(lane * lanes / size.y), 1.0);
+        let sure = town && cell.y == floor(h1(vec2f(cell.x, 5.0), 278u) * rows) - floor(0.5 * rows);
+        if (sure || h1(cell, 193u) > select(1.0 - 0.24 * use_wear, 0.70, town)) {
             let f = fract(q) * size;
             let long = h1(cell, 194u) > 0.45;
             let lo = vec2f(0.7 + select(16.0, 4.0, long) * h1(cell, 211u), 0.38 + 0.9 * h1(cell, 212u));
@@ -1696,7 +1700,7 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32, wq: vec2f) 
     let lid_fade = 1.0 - smoothstep(0.14, 0.55, fw);
     if (lanes > 0.0 && half > 2.0 && lid_fade > 0.0) {
         let cell = vec2f(floor(x / 26.0), 9.0);
-        if (h1(cell, 226u) > 0.25) {
+        if (h1(cell, 226u) > 0.08) {
             let lane = floor(h1(cell, 227u) * lanes);
             let d = uv - vec2f(cell.x * 26.0 + 4.0 + 18.0 * h1(cell, 228u), (lane + 0.5 - 0.5 * lanes) * lane_width(half, lanes) + 0.3);
             if (max(abs(d.x), abs(d.y)) < 0.9) {
@@ -2546,6 +2550,10 @@ fn curb(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     return o;
 }
 
+// Where single blades of a lawn are read (m). A place on the planet is a large number, too coarse for blades 2 mm wide, so
+// this counts from the origin near the camera: that steps now and then, which nobody can see in blades.
+var<private> g_blade_at: vec2f;
+
 // Mown turf seen as a surface: the sward's tone wanders, paths are trodden thin, clover and seed heads fleck it, and close by
 // it breaks up into blades.
 fn lawn_mat(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
@@ -2565,8 +2573,8 @@ fn lawn_mat(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
     if (near > 0.0) {
         // blades lie every way: two sets of short strokes, each bent by a noise
         let bend = vec2f(vn(wq * 13.0, 316u), vn(wq * 13.0, 317u)) * 0.05;
-        let s1 = vn((wq + bend) * vec2f(420.0, 48.0), 318u);
-        let s2 = vn((wq.yx + bend) * vec2f(390.0, 44.0), 319u);
+        let s1 = vn((g_blade_at + bend) * vec2f(420.0, 48.0), 318u);
+        let s2 = vn((g_blade_at.yx + bend) * vec2f(390.0, 44.0), 319u);
         let s = max(s1, s2);
         b *= 1.0 + near * (0.75 * s - 0.12);
         h += near * s * 0.006;
@@ -2578,15 +2586,17 @@ fn lawn_mat(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
 
 // The hollows of a road with lanes: wheels press them into the asphalt, so they lie along it, long and narrow, in the
 // tracks, and the crown in the middle stays clear. (Round dips alone gave puddles joined like cells.) The last noise
-// leaves the water's edge wide in one place and thin in the next. `wear`: road_wear.
+// leaves the water's edge wide in one place and thin in the next. Some stretches are worn hollow and hold much water, others
+// were laid well and hold next to none: with the same share everywhere all puddles were strips of one width. `wear`: road_wear.
 fn road_low(dip: f32, uv: vec2f, wear: vec3f, half: f32, wq: vec2f, fw: f32) -> f32 {
     if (half < 0.8) { return dip * 0.8; }
-    let long = vn(vec2f(uv.x * 0.13, uv.y * 0.75), 267u) * 0.5 + 0.5;
+    let long = vn(vec2f(uv.x * 0.24, uv.y * 0.62), 267u) * 0.5 + 0.5;
+    let sunk = vn(wq * 0.083 + vec2f(3.7, 1.9), 277u);
     var ragged = 0.0;
     if (fw < 0.18) { ragged = vn(vec2f(uv.x * 1.1, uv.y * 2.9), 268u) * 0.045 * (1.0 - smoothstep(0.09, 0.18, fw)); }
     if (fw < 0.06) { ragged += vn(wq * 8.3, 269u) * 0.02 * (1.0 - smoothstep(0.03, 0.06, fw)); }
     let crown = 1.0 - smoothstep(0.0, 0.45, abs(uv.y) / half);
-    return dip * 0.45 + long * 0.24 + wear.x * 0.16 + ragged - crown * 0.05;
+    return dip * 0.52 + long * 0.20 + wear.x * (0.11 + 0.13 * sunk) + 0.13 * sunk + 0.012 + ragged - crown * 0.05;
 }
 
 // How low a spot of a town surface lies, 0 a crest .. 1 the deepest hollow (puddle_cover fills them in that order):
@@ -2937,16 +2947,56 @@ fn shelf_goods(x: f32, y: f32, key: f32, fw: f32, stock: i32) -> vec3f {
             }
         } else {
             mean = vec3f(0.27, 0.16, 0.075);
-            let kin3 = vec2f(floor(x / 0.6), sh + key * 11.0);
-            let long = mix(0.13, 0.30, h1(kin3, 316u));
-            let row = step(0.075, v);
-            let lx = x / long + 0.5 * row;
-            let one3 = vec2f(floor(lx), kin3.y + row * 3.0);
-            let e = length(vec2f((fract(lx) - 0.5) * 2.05, (v - 0.045 - 0.075 * row) / 0.048));
-            if (e < 1.0) {
-                let bake = mix(vec3f(0.50, 0.28, 0.10), vec3f(0.24, 0.11, 0.045), h1(one3, 317u));
-                b = bake * (0.50 + 0.65 * sqrt(1.0 - e * e)) * (1.0 + 0.45 * step(0.80, fract(lx * 4.0 + 0.6 * (v / 0.05))) * step(e, 0.8));
-            } else if (v < 0.03) { b = vec3f(0.32, 0.21, 0.11); }
+            // a tray or basket to every 0.6 m, each with one sort: big round loaves, rolls in a heap, tin loaves, sticks
+            // stood on end (4: in the window they lie), or what the morning has left of them
+            let bin = floor(x / 0.6);
+            let kin3 = vec2f(bin, sh + key * 11.0);
+            let bx = x - (bin + 0.5) * 0.6;
+            let sort = h1(kin3, 316u);
+            let few = h1(kin3, 318u);
+            let sticks = sort > 0.68 && sort < 0.88;
+            var long = 0.10;
+            var tall = 0.042;
+            var rows = 3.0;
+            if (sort < 0.30) { long = 0.27; tall = 0.115; rows = 1.0; }
+            else if (sort > 0.88) { long = 0.17; tall = 0.075; rows = 1.0; }
+            else if (sort > 0.52 && !sticks) { long = 0.145; tall = 0.13; rows = 1.0; }
+            else if (sticks && stock == 4) { long = 0.52; tall = 0.055; rows = 2.0; }
+            let tint_ = h1(kin3, 319u);
+            if (sticks && stock != 4) {
+                // sticks lean in a basket
+                let lean = bx + 0.10 * (v - 0.1) * (tint_ - 0.5) * 3.0;
+                let n = floor(lean / 0.062);
+                let one3 = vec2f(n + 9.0 * bin, kin3.y);
+                let e = abs(fract(lean / 0.062) - 0.5) * 2.1;
+                if (abs(bx) < 0.24 && v < 0.27 + 0.07 * h1(one3, 317u) && e < 1.0 && h1(one3, 320u) > 0.2) {
+                    b = mix(vec3f(0.50, 0.29, 0.11), vec3f(0.30, 0.14, 0.05), h1(one3, 317u)) * (0.45 + 0.70 * sqrt(1.0 - e * e)) * (1.0 + 0.30 * step(0.7, fract((v + bx * 0.5) / 0.055)));
+                }
+            } else {
+                let row = clamp(floor(v / (tall * 1.55)), 0.0, rows - 1.0);
+                let lx = (bx + 0.29) / long + 0.5 * row;
+                let one3 = vec2f(floor(lx) + 9.0 * bin, kin3.y + row * 3.0);
+                let own = h1(one3, 317u);
+                let size = 0.84 + 0.22 * h1(one3, 321u);
+                let q = vec2f((fract(lx) - 0.5) * 2.05 + 0.16 * (own - 0.5), (v - tall * (0.62 + 1.45 * row)) / (tall * size));
+                // (tin loaves are square below and round on top)
+                let e = select(length(q), max(abs(q.x) * 1.08, length(vec2f(q.x * 0.72, max(q.y, 0.0) + 0.25 * step(q.y, 0.0)))), tall > 0.12);
+                // a heap is higher in its middle, and some are sold
+                let there = abs(bx) < 0.27 - 0.075 * row && h1(one3, 320u) > select(0.06 + 0.25 * few, 0.55, sort > 0.88);
+                if (e < 1.0 && there) {
+                    let bake = mix(mix(vec3f(0.52, 0.31, 0.12), vec3f(0.40, 0.25, 0.13), tint_), vec3f(0.21, 0.095, 0.04), own * 0.8);
+                    b = bake * (0.42 + 0.72 * sqrt(max(1.0 - e * e, 0.0))) * (0.85 + 0.3 * smoothstep(-0.8, 0.8, q.y));
+                    // cuts in the crust, flour on some sorts
+                    b *= 1.0 + 0.55 * step(0.78, fract(q.x * 1.3 + q.y * 0.5 + own)) * step(e, 0.72);
+                    b = mix(b, vec3f(0.60, 0.55, 0.47), 0.45 * step(0.6, tint_) * smoothstep(0.9, 0.2, e) * smoothstep(-0.2, 0.6, q.y));
+                }
+            }
+            // the rim of the basket or tray, and its price on a card
+            if (v < 0.045 && abs(bx) < 0.285) {
+                b = mix(vec3f(0.30, 0.20, 0.10), vec3f(0.16, 0.10, 0.05), step(0.5, fract(x / 0.03 + 0.5 * floor(v / 0.012))));
+                if (few > 0.5 && tint_ > 0.3) { b = vec3f(0.34, 0.34, 0.33); }
+            }
+            if (abs(bx - 0.10) < 0.042 && v > 0.008 && v < 0.066) { b = mix(vec3f(0.60, 0.58, 0.53), vec3f(0.07), step(abs(v - 0.036), 0.012) * step(abs(bx - 0.10), 0.026)); }
         }
         b *= 1.0 - 0.35 * smoothstep(pitch * 0.5, pitch, v);
         return mix(b, mean, smoothstep(0.04, 0.12, fw));
@@ -3099,7 +3149,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                 let q = o + d * s;
                 let y = q.y - sill - 0.04 - 0.20 * f32(row);
                 if (s > t) { break; }
-                if (y < 0.17) { return shelf_goods(q.x, max(y, 0.0), key + 3.0 * f32(row), fw0, 3) * front * step(0.0, y) + timber * front * 0.7 * step(y, 0.0); }
+                if (y < 0.19) { return shelf_goods(q.x, max(y, 0.0), key + 3.0 * f32(row), fw0, 4) * front * step(0.0, y) + timber * front * 0.7 * step(y, 0.0); }
             }
         } else {
             // goods set out on two steps
@@ -3135,7 +3185,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
     // ---- the floor of the shop: two rows of furniture that the way between them splits
     var got = vec3f(0.0);
     var hit = false;
-    for (var row = 0; row < 2 && kind != 4; row++) {
+    for (var row = 0; row < 2 && kind != 4 && !bread; row++) {
         let z = 2.5 + 1.9 * f32(row);
         let s = z / d.z;
         if (s > t) { break; }
@@ -3191,7 +3241,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             } else if ((kind == 4 || bread) && x > 1.7 && x < 3.3 && q.y < 1.36) {
                 // cakes under glass, lit from above
                 let tray = fract((q.y - 1.06) / 0.15);
-                got = select(vec3f(0.55, 0.52, 0.46), goods_colour(vec2f(floor(x / 0.13), floor(q.y / 0.15))) * vec3f(1.1, 0.8, 0.5), tray < 0.5) * (light + lamp * 0.6);
+                got = select(vec3f(0.55, 0.52, 0.46), mix(goods_colour(vec2f(floor(x / 0.13), floor(q.y / 0.15))), vec3f(0.42, 0.24, 0.11), 0.78) * (0.7 + 0.6 * h1(vec2f(floor(x / 0.13), floor(q.y / 0.15)), 322u)), tray < 0.5) * (light + lamp * 0.6);
                 hit = true;
             } else if (kind != 4 && abs(x - 1.3) < 0.17 && q.y < 1.36) {
                 got = vec3f(0.04) * light;
@@ -3248,7 +3298,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                 c = mix(c, g.rgb * 1.1, g.a * room * step(fract(w / 2.6), 0.78));
                 // folded things on two boards over the rail
                 if (p.y > 1.68 && p.y < 2.35 && room > 0.5) { c = mix(c, shelf_goods(w, p.y - 1.69, key + 9.0, f, 1), step(fract(w / 2.6), 0.78)); }
-            } else if (kind == 4) {
+            } else if (kind == 4 || bread) {
                 if (!side) {
                     // tiles behind the counter, boards with the prices, a shelf of cups and bottles
                     c = mix(vec3f(0.62, 0.61, 0.57), vec3f(0.12, 0.13, 0.13), step(0.55, r2));
@@ -3260,7 +3310,10 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                             let line = fract(p.y / 0.085);
                             c += vec3f(0.45) * step(0.55, line) * step(abs(b - 0.42), 0.30) * step(0.35, h1(vec2f(floor(w / 0.035), floor(p.y / 0.085)), 308u)) * (1.0 - smoothstep(0.012, 0.03, f));
                         }
-                    } else if (p.y > 1.44 && p.y < 1.82) {
+                    } else if (bread && p.y > 1.05 && p.y < 1.81) {
+                        // the day's bread behind the counter
+                        c = shelf_goods(w, p.y - 1.05, key + 2.0, f, 3);
+                    } else if (!bread && p.y > 1.44 && p.y < 1.82) {
                         c = shelf_goods(w, p.y - 1.44, key + 2.0, f, 0);
                     }
                 } else {
@@ -3339,7 +3392,7 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
         let at_glass = shadow_factor(i.rel, n, dist) * G.sun_dir.w;
         let lamp = mix(vec3f(1.0, 0.93, 0.82), vec3f(1.0, 0.82, 0.60), step(0.5, f32(what & 1))) * (0.52 + 2.1 * after_dark());
         let turn = vec3f(way, 1.0, 1.0);
-        return shop_room(what, f32(code >> 8u), vec3f(along, fy * wh + 0.15, 0.0), vec3f(d.x * way, d.y, d.z), vec3f(wide, wh + 0.2, 7.0), wh + 0.15, indoors(sky_ambient(n)), G.sun_color.rgb * (0.8 * at_glass), sun_in * turn, lamp, fw * ww) * i.color.rgg * (1.0 - F);
+        return shop_room(what, f32(code >> 8u), vec3f(along, fy * wh + 0.15, 0.0), vec3f(d.x * way, d.y, d.z), vec3f(wide, wh + 0.2, select(7.0, 4.6, what == 6)), wh + 0.15, indoors(sky_ambient(n)), G.sun_color.rgb * (0.8 * at_glass), sun_in * turn, lamp, fw * ww) * i.color.rgg * (1.0 - F);
     }
     if (what == 5) {
         // (the panes of one hall look into one room; the glazing starts a step over its floor)
@@ -3659,12 +3712,17 @@ fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, a
     // (offices: a whole stretch often has them at one height, some hang half down on their own)
     let zone_ = hashf(i32(zone.x), i32(zone.y), 279u);
     let level = select(r0 * r0, mix(zone_, r0, step(0.6, r1)), !homes);
-    let drop = select(0.0, h * (0.10 + 0.8 * level), r2 > select(select(0.75, 0.25, zone_ > 0.55), 0.5, homes));
+    // (nobody pulls two blinds to quite one height, and few go down all the way)
+    let drop = select(0.0, h * clamp(0.10 + 0.72 * level + 0.16 * (r1 - 0.5), 0.06, 0.86), r2 > select(select(0.75, 0.25, zone_ > 0.55), 0.5, homes));
     var cover = part_in(o.y, h - drop, h, max(fw, 0.01));
     if (homes && r1 > 0.45) {
         cover = max(cover, 1.0 - part_in(o.x, w * (0.1 + 0.16 * r0), w * (0.92 - 0.14 * r2), max(fw, 0.01)));
     }
-    let cloth = select(vec3f(0.72, 0.71, 0.68), mix(vec3f(0.8, 0.77, 0.7), vec3f(0.42, 0.4, 0.44), step(0.7, r0)), homes) * (0.93 + 0.07 * part_every(select(o.y, o.x, homes), 0.0, 0.03, 0.06, fw));
+    let cloth = select(vec3f(0.72, 0.71, 0.68), mix(vec3f(0.8, 0.77, 0.7), vec3f(0.42, 0.4, 0.44), step(0.7, r0)), homes) * (0.93 + 0.07 * part_every(select(o.y, o.x, homes), 0.0, 0.03, 0.06, fw))
+        // each its own age, in soft waves, in the shade of the head, with a bar in the hem
+        * (0.80 + 0.32 * fract(r0 * 11.0 + r1 * 3.0)) * (1.0 + 0.09 * vn(vec2f(o.x * 2.6 + r0 * 40.0, o.y * 0.35), 285u))
+        * (1.0 - 0.38 * smoothstep(0.75, 0.0, h - o.y))
+        * (1.0 - select(0.45 * part_in(o.y, h - drop, h - drop + 0.05, max(fw, 0.01)), 0.0, homes));
     // (cloth hangs right behind the glass, in nearly full daylight)
     return mix(o_c, cloth * (amb * select(1.35, 1.9, homes) + sun * select(0.7, 1.0, homes) + lamp * 0.35), cover);
 }
@@ -3747,28 +3805,43 @@ fn facing_houses(n: vec3f, nn: vec3f, T: vec3f, at: vec3f, rel: vec3f, fw: f32) 
             }
         }
         let plot = 21.0 + 13.0 * far;
-        let c = floor(u / plot);
+        // (no two plots of one width: a row as regular as the windows would show the same picture in each of them)
+        var c = floor(u / plot);
+        var from_ = (c + 0.36 * (hashf(i32(c), side * 7 + row, 290u) - 0.5)) * plot;
+        var to_ = (c + 1.0 + 0.36 * (hashf(i32(c) + 1, side * 7 + row, 290u) - 0.5)) * plot;
+        if (u < from_) {
+            c -= 1.0;
+            to_ = from_;
+            from_ = (c + 0.36 * (hashf(i32(c), side * 7 + row, 290u) - 0.5)) * plot;
+        } else if (u >= to_) {
+            c += 1.0;
+            from_ = to_;
+            to_ = (c + 1.0 + 0.36 * (hashf(i32(c) + 1, side * 7 + row, 290u) - 0.5)) * plot;
+        }
+        let width = to_ - from_;
         let h = hash2(i32(c), side * 7 + row, 291u);
         let h0 = f32(h & 255u) / 255.0;
         let h1_ = f32((h >> 8u) & 255u) / 255.0;
         let h2_ = f32((h >> 16u) & 255u) / 255.0;
-        let x = u - c * plot;
+        let x = u - from_;
         // storeys set back at one end or the other, a stair head and tanks on the roof: no roofline runs straight for long
         let storey = mix(3.1, 3.7, h2_);
-        let back = step(0.35, h2_) * select(step(plot * 0.62, x), step(x, plot * 0.4), h1_ > 0.5);
+        let back = step(0.35, h2_) * select(step(width * 0.62, x), step(x, width * 0.4), h1_ > 0.5);
         let eaves = 4.4 + storey * floor((mix(5.0, 25.0, h0) + far * mix(4.0, 45.0, h1_ * h1_)) / storey - 2.0 * back) + 1.0;
-        let hut = plot * mix(0.2, 0.7, fract(h0 * 17.0));
-        let high = select(0.0, 2.6, abs(x - hut) < 2.2) + select(0.0, 1.7, abs(x - fract(h1_ * 31.0) * plot) < 0.8);
+        let hut = width * mix(0.2, 0.7, fract(h0 * 17.0));
+        let high = select(0.0, 2.6, abs(x - hut) < 2.2) + select(0.0, 1.7, abs(x - fract(h1_ * 31.0) * width) < 0.8);
         let top = eaves + high;
         if (y > top || h2_ < 0.08) { continue; }
         // a pixel on that wall
         let f = fw * (1.0 + t / dist) / max(away, 0.15);
-        var walls = array<vec3f, 6>(vec3f(0.33, 0.17, 0.12), vec3f(0.52, 0.47, 0.39), vec3f(0.40, 0.39, 0.37), vec3f(0.60, 0.56, 0.49), vec3f(0.24, 0.15, 0.11), vec3f(0.46, 0.38, 0.29));
-        var wall = walls[(h >> 24u) % 6u] * (0.85 + 0.3 * h1_);
+        // (neighbours are never of one family: brick, pale stone, grey)
+        var walls = array<vec3f, 6>(vec3f(0.31, 0.19, 0.14), vec3f(0.36, 0.28, 0.21), vec3f(0.52, 0.47, 0.39), vec3f(0.60, 0.56, 0.49), vec3f(0.40, 0.39, 0.37), vec3f(0.27, 0.28, 0.29));
+        let family = ((i32(c) + row + side) % 3 + 3) % 3;
+        var wall = walls[family * 2 + i32((h >> 24u) & 1u)] * (0.85 + 0.3 * h1_);
         // its windows with their frames, the shade under each head, sills, a course at every floor or balconies, a cornice
         let bay = mix(2.6, 4.2, h1_);
         let fy = y - 4.4;
-        let body = step(0.0, fy) * step(y, eaves - 1.0) * part_in(x, 0.8, plot - 0.8, max(f, 0.01));
+        let body = step(0.0, fy) * step(y, eaves - 1.0) * part_in(x, 0.8, width - 0.8, max(f, 0.01));
         let wide = select(vec2f(0.24, 0.76), vec2f(0.06, 0.94), h0 > 0.6) * bay;
         let foot = select(0.9, 0.35, h0 > 0.6);
         let head = storey - 0.75;
@@ -4013,6 +4086,33 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let ju = select(part_every(q.x - ax * 0.5, 0.0, 0.015, cw, f.x), part_every(q.x + 0.45 * floor(q.y / 0.6 + 0.01), 0.0, 0.015, 0.9, f.x), rough_stone > 0.5 && pat != 11u && pat != 2u);
     solid *= 1.0 - 0.4 * max(jt, ju) * select(1.0, 0.7, rough_stone > 0.5);
 
+    // whole panels between the panes: sheets with an open joint round them and one across, plain on some houses, ribbed on
+    // others, dust washed down from the joints and splashed up from the sill
+    var rib = 0.0;
+    if ((pat == 4u || pat == 10u) && panel > 0.0 && open > 0.0) {
+        let e = g.x - pane.x * pane_w;
+        let edge = part_every(e + 0.045, 0.0, 0.09, pane_w, f.x);
+        let across = part_every(g.y - 1.05, 0.0, 0.03, fh, f.y);
+        if (g_house.x > 0.5) {
+            let fine = 1.0 - smoothstep(0.15, 0.5, f.x / 0.15);
+            let w = fract(g.x / 0.15);
+            rib = (smoothstep(0.0, 0.14, w) - smoothstep(0.5, 0.64, w) - 0.5) * fine;
+            pcol *= 1.0 + 0.10 * rib;
+            rib = (part_in(w, 0.0, 0.14, 0.05) - part_in(w, 0.5, 0.64, 0.05)) * 0.5 * fine;
+        } else {
+            // (flat sheets, three to a storey, none quite of one tone with the next)
+            let sheet_n = select(select(2.0, 1.0, fy < 2.1), 0.0, fy < 1.05);
+            pcol *= 1.0 + 0.20 * (h1(vec2f(pane.x, floor_n * 3.0 + sheet_n), 284u) - 0.5) * each;
+            pcol *= 1.0 - 0.6 * part_every(g.y - 2.1, 0.0, 0.03, fh, f.y);
+        }
+        let run = smoothstep(-0.1, 0.8, vn(vec2f(q.x * 4.3, q.y * 0.21), 283u));
+        let under_ = exp(-fract((g.y - 1.05) / fh * -1.0) * fh * 0.9);
+        pcol *= 1.0 - (0.18 + 0.24 * g_age) * run * (0.35 + 0.65 * under_);
+        pcol *= 1.0 - (0.08 + 0.14 * g_age) * smoothstep(0.3, 0.9, st1.g * 0.5 + st2.g * 0.5);
+        pcol *= mix(vec3f(1.0), vec3f(0.80, 0.77, 0.72), (1.0 - smoothstep(0.0, 0.45, fy)) * 0.7);
+        pcol *= (1.0 - 0.55 * edge) * (1.0 - 0.55 * across);
+    }
+
     // ---- put together: solid front | reveal | panel, bars or glass at the back
     let back_glass = glass * seen;
     let bars_c = select(wall * 0.55, vec3f(0.05, 0.05, 0.055), pat == 3u || pat == 11u || pat == 2u || pat == 8u || homes);
@@ -4028,7 +4128,7 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     o.f0 = mix(mix(select(0.045, 0.2, stone < 0.45), pf0, panel * open), gf0, gl);
     o.ao = mix(1.0, mix(0.55, 0.85, clamp(0.1 / max(deep, 0.02), 0.0, 1.0)), open * (1.0 - gl * 0.6));
     o.sun = mix(1.0, sunlit, open);
-    o.n = normalize(nn - (T * skin.g.x + B * skin.g.y) * (1.0 - open) * mix(0.3, 0.8, rough_stone));
+    o.n = normalize(nn - (T * skin.g.x + B * skin.g.y) * (1.0 - open) * mix(0.3, 0.8, rough_stone) - T * rib * panel * open);
     o.emit = inner * tr * (1.0 - F) * gl;
     return o;
 }
@@ -4938,7 +5038,8 @@ fn shade(i: VOut) -> vec4f {
     let dux = dpdx(uv);
     let duy = dpdy(uv);
     // the place on the ground (site metres), for what must run on from one piece of road to the next
-    let wq = G.cam_pos.xz + i.rel.xz;
+    let wq = vec2f(dot(G.place[0], vec4f(i.rel, 1.0)), dot(G.place[1], vec4f(i.rel, 1.0)));
+    g_blade_at = G.cam_pos.xz + i.rel.xz;
     let mid = i.flags & 255u;
     var layer = (i.flags >> 20u) & 255u;
     if (mid == M_ASPHALT || mid == M_HIGHWAY || mid == M_FACADE) { layer |= ((i.flags >> 16u) & 15u) << 8u; }
@@ -5273,7 +5374,10 @@ fn shade(i: VOut) -> vec4f {
         if (abs(det) > 1e-14) {
             let grad = (r1 * dhx + r2 * dhy) / det;
             let k = 1.0 - smoothstep(30.0, 120.0, length(i.rel));
-            n = normalize(n - grad * k * 1.5 - (Tw * m.g.x + Bw * m.g.y));
+            var filled = 1.0;
+            // (rain fills the grain of asphalt: with the relief of the dry road under a lamp it looked like leather)
+            if (mid == M_ASPHALT || mid == M_HIGHWAY) { filled = 1.0 - 0.6 * smoothstep(0.3, 0.9, G.wet.x * i.ao); }
+            n = normalize(n - (grad * k * 1.5 + Tw * m.g.x + Bw * m.g.y) * filled);
         }
         s.albedo = clamp(m.alb, vec3f(0.0), vec3f(1.0));
         s.n = n;

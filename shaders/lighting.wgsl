@@ -1130,7 +1130,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // (hair is a heap of cards a millimetre apart, and carries its own shade: the screen's drew a dark rim round every lock,
     // so that short hair looked like scales wherever the sun was not on it)
     let seen = mix(1.0, ss.a, select(select(1.0, 0.35, skin), 0.55, hair));
-    let occ = s_ao * mix(mix(seen, sqrt(seen), s.foliage), 0.3 + 0.7 * sqrt(seen), in_room);
+    var occ = s_ao * mix(mix(seen, sqrt(seen), s.foliage), 0.3 + 0.7 * sqrt(seen), in_room);
+    // (what looks down on a face, under the brow, the nose and the chin, does not see the open ground but the cheeks, the
+    // chest and the ground in the body's own shadow: lit like the rest, a face at noon was flat)
+    if (skin) { occ *= 1.0 - 0.42 * smoothstep(0.05, 0.85, -nu.y); }
     // sky light that reaches a shaded surface has been filtered by leaves on the way
     let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
     // A surface that does not face straight up sees ground instead of sky over part of
@@ -1680,7 +1683,7 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, rel
     // (stirred water draws a lamp out into a streak, as the wet road round it does: with a sharp mirror's highlight the
     // puddles stood as black holes in the light of a headlamp)
     (*s).rough = mix((*s).rough, mix(0.02, 0.18, hit), film);
-    (*s).f0 = mix((*s).f0, 0.02, edge);
+    (*s).f0 = mix((*s).f0, mix(0.02, 0.03, hit), edge);
     (*s).ao = mix((*s).ao, 1.0, film);
     var n = normalize(mix((*s).n, (*s).up, film));
     // (where the water is a film and no more, no ring stands on it)
@@ -1693,7 +1696,7 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, rel
     }
     // (Seen along the road the ripples show their near sides, tilted to the eye by about their own slope, and such a side
     // mirrors far less than level water does at that angle: a stirred puddle is a darker grey than a still one)
-    n = normalize(n - rel * (0.06 * hit * edge / max(dist, 0.1)));
+    n = normalize(n - rel * (0.025 * hit * edge / max(dist, 0.1)));
     (*s).n = n;
     g_puddle = max(g_puddle, edge);
 }
@@ -1777,16 +1780,27 @@ fn film_mirror(rel: vec3f, up: vec3f, px: vec2f, dist: f32, blur: f32) -> vec4f 
     for (var k = 0; k < 3; k++) {
         // (the lobe of a rough surface leans up from the mirror direction)
         let across = fract(turn + f32(k) * 0.382) + fract(turn * 7.0 + f32(k) * 0.618) - 1.0;
-        let d = normalize(r + (up * (0.22 * (f32(k) + noise) / 3.0) + side_dir * (0.035 * across)) * blur);
-        let near = 0.6 + 9.0 * across * across;
-        let p = rel + d * near + G.cam_delta.xyz;
-        let qc = G.prev_view_proj * vec4f(p, 1.0);
-        let q = qc.xy / max(qc.w, 0.01);
-        if (qc.w > 0.01 && all(abs(q) < vec2f(1.0))) {
+        let d = normalize(r + (up * (0.13 * (f32(k) + noise) / 3.0) + side_dir * (0.035 * across)) * blur);
+        // (close by first: a bumper stands half a metre behind the spot, a house front ten)
+        let first = 0.35 + 1.6 * across * across;
+        var found = false;
+        for (var j = 0; j < 2; j++) {
+            let p = rel + d * select(first, first * 4.0, j == 1) + G.cam_delta.xyz;
+            let qc = G.prev_view_proj * vec4f(p, 1.0);
+            let q = qc.xy / max(qc.w, 0.01);
+            if (qc.w <= 0.01 || any(abs(q) >= vec2f(1.0))) { break; }
             let at = q * vec2f(0.5, -0.5) + 0.5;
             let z = textureLoad(fb_depth, vec2i(at * dims), 0).x;
-            if (z > dist && z < length(p)) { sum += vec4f(textureSampleLevel(fb_color, lin_sampler, at, 0.0).rgb, 1.0); continue; }
+            if (z > 0.5 && z < length(p) && z > dist - 6.0) {
+                // What hangs over the spot from this side of it is a car's floor or its sill: the spot sees the dark
+                // underside, not the paint. (Left to the sky, the road under a car was as pale as in the open: it floated.)
+                let c = textureSampleLevel(fb_color, lin_sampler, at, 0.0).rgb;
+                sum += vec4f(c * select(1.0, 0.10, z < dist), 1.0);
+                found = true;
+                break;
+            }
         }
+        if (found) { continue; }
         let pc = G.prev_view_proj * vec4f(rel + d * 25.0 + G.cam_delta.xyz, 1.0);
         if (pc.w <= 0.01) { continue; }
         let ndc = pc.xy / pc.w;

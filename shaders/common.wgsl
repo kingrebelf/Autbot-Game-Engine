@@ -91,6 +91,10 @@ struct Globals {
     // the roofed space round the camera (src/shelter.rs), where no rain or snow is drawn (postfx.wgsl): rows that take a
     // place relative to the camera into it, inside from -1 to 1; the camera is outside (w 2) with nothing overhead
     dry: array<vec4f, 3>,
+    // rows that take a place relative to the camera to its place on the ground, x east and z south of the body's site
+    // (Site::place_rows). cam_pos counts from an origin that steps along with a traveller; this does not, so what is
+    // laid down by it (puddles, stains, worn stretches of a road) stays where it is
+    place: array<vec4f, 2>,
 };
 
 // (renderer.rs SCARE_POINTS)
