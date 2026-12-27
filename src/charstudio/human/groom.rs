@@ -1189,10 +1189,11 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32
     let parted = matches!(h.style, "long" | "bob");
     let edge = |q: Vec3| {
         let g = scalp(q, h.me.back, h.me.line);
+        // (at the temples skin shows between hair and brow: a few by themselves there are flecks of paint)
         // (hardly any far out where a hairline has receded: they would stand on the forehead by themselves)
         // (nor any before drawn-back hair by themselves: those looked like scratches on the forehead)
         // (and hairs a few millimetres long before a cropped head are specks of dirt)
-        if g > 0.75 || g < if parted { 0.16 } else if drawn { 0.12 } else if matches!(h.style, "buzz" | "fade") { 0.42 } else { 0.07 } { 0.0 } else { h.near(g) }
+        if g > 0.75 || g < if parted { 0.16 + 0.34 * sstep(0.36, 0.50, q.x.abs()) } else if drawn { 0.12 } else if matches!(h.style, "buzz" | "fade") { 0.42 } else { 0.07 } { 0.0 } else { h.near(g) }
     };
     for r in roots(h.ward, (n * d.n) as usize, rng, |q| q.y > 6.5, edge) {
         let u = [rng.f(), rng.f(), rng.f()];
