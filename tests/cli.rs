@@ -87,6 +87,31 @@ fn wait_for_port(port: u16) {
 
 // ---------------------------------------------------------------- no GPU needed
 
+/// A lost graphics card ends the engine with its reason, also when the engine itself no longer moves.
+#[test]
+fn a_lost_card_ends_the_engine_with_its_reason() {
+    let ends = |how: &str| {
+        let dir = tmp(&format!("card_{how}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = Instant::now();
+        let mut c = Kill(Command::new(exe()).arg("version").env("AUTBOT_TEST_CARD_LOST", how).current_dir(&dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("run autbot"));
+        let code = loop {
+            if let Some(s) = c.0.try_wait().unwrap() {
+                break s.code();
+            }
+            assert!(t.elapsed() < Duration::from_secs(60), "{how}: still running");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(code, Some(1), "{how}");
+        let said = std::fs::read_to_string(dir.join("autbot_crash.log")).unwrap();
+        assert!(said.contains("The graphics card was lost"), "{how}: {said}");
+    };
+    std::thread::scope(|s| {
+        s.spawn(|| ends("panic"));
+        s.spawn(|| ends("hang"));
+    });
+}
+
 #[test]
 fn help_lists_commands_and_controls() {
     let (code, out, _) = run(&["--help"]);

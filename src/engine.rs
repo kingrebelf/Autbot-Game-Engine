@@ -1543,6 +1543,7 @@ impl Engine {
     fn frame_parts(&mut self, width: u32, height: u32, with_hud: bool) -> FrameOwned {
         // (the first thing in a frame that needs the renderer: from here on it has to be done with the last one)
         self.renderer.wait();
+        crate::gpulost::drawing(crate::gpulost::Scene { eye: self.player_local().as_vec3().to_array(), yaw: self.yaw_deg(), hour: self.settings.time_of_day });
         self.skin.catch_up(&mut self.renderer.skin);
         self.skin.look(&self.renderer);
         let fb = self.frame_body;
