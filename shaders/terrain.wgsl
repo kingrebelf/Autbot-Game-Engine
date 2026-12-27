@@ -2816,7 +2816,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.roughness = mix(m.roughness, 0.14, rw);
     }
     // wet darkening near water
-    let wet = max(select(0.0, 1.0 - smoothstep(wl, wl + 1.5, h), wet_world), bs.d.w * (0.45 + 0.55 * smoothstep(0.35, 0.7, 1.0 - var2 + hollow * 0.3)));
+    // (a brook has no waves to throw water up its banks: they are dry a hand's breadth or two above it)
+    let brook = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(0.0, 0.5, bs.e.z));
+    let wet = max(select(0.0, 1.0 - smoothstep(wl, wl + mix(1.5, 0.45, brook), h), wet_world), bs.d.w * (0.45 + 0.55 * smoothstep(0.35, 0.7, 1.0 - var2 + hollow * 0.3)));
     // Standing water (marsh, bog, tidal mud, thaw ponds): pools lie where the mud is barest, with a
     // rim of wet mud; the water is shallow and dark with peat and silt.
     var pool_w = 0.0;
@@ -2845,7 +2847,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var wet_band = 0.0;
     if (wet_world) {
         let sandy_shore = max(sand_w, bare_w * bs.b.w);
-        let wb = 1.0 - smoothstep(wl + 0.04, wl + 0.95, h + (var2 - 0.5) * mix(0.30, 0.12, sandy_shore) + (patch_n - 0.5) * mix(0.16, 0.05, sandy_shore));
+        let wb = 1.0 - smoothstep(wl + 0.04, wl + mix(0.95, 0.30, brook), h + (1.0 - 0.6 * brook) * ((var2 - 0.5) * mix(0.30, 0.12, sandy_shore) + (patch_n - 0.5) * mix(0.16, 0.05, sandy_shore)));
         wet_band = wb * sqrt(wb);
         // (turf and litter soak it up and show little of it; sand, shingle, soil and rock show it all)
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
