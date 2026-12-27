@@ -225,7 +225,7 @@ impl Canvas {
                 let k = (-u * u).exp() * e;
                 let valley = (-((across - w * 1.9) / (w * 1.1)).powi(2)).exp() * e;
                 *h += amp * 4.6 * (k - 0.55 * valley);
-                *g *= 1.0 + 0.03 * wide * k - 0.08 * wide * valley;
+                *g *= 1.0 + 0.03 * wide * k - 0.085 * wide * valley;
             });
         }
     }
@@ -432,11 +432,14 @@ fn paint(kind: &str) -> Canvas {
             c.creases(l(1.2, -6.5), 7, 0.17, 1.6, 0.25, k, 15);
             c.creases(l(-1.4, -6.6), 7, 0.17, 1.6, -0.2, k, 16);
             // the cloth that lies on the shoe and pushes up from there, what a bent knee leaves behind it and below it
-            c.folds(l(1.6, -6.75), 4, 0.33, 2.3, 0.10, k * 1.9, 1.9, 17);
-            c.folds(l(-1.6, -6.85), 4, 0.33, 2.2, -0.14, k * 1.6, 1.9, 18);
-            c.folds(l(-1.65, -3.6), 5, 0.36, 2.2, 0.10, k * 1.7, 1.9, 19);
-            c.folds(l(1.5, -4.35), 3, 0.48, 2.0, -0.38, k * 1.1, 2.0, 20);
-            c.folds(l(1.9, -1.0), 3, 0.42, 1.9, -0.45, k * 1.1, 2.0, 21);
+            c.folds(l(1.6, -6.75), 4, 0.33, 2.3, 0.10, k * 3.4, 1.9, 17);
+            c.folds(l(-1.6, -6.85), 4, 0.33, 2.2, -0.14, k * 3.0, 1.9, 18);
+            c.folds(l(-1.65, -3.6), 5, 0.36, 2.4, 0.16, k * 3.3, 1.9, 19);
+            c.folds(l(1.5, -4.35), 4, 0.46, 2.2, -0.38, k * 2.4, 2.0, 20);
+            c.folds(l(1.9, -1.0), 4, 0.40, 2.3, -0.45, k * 2.6, 2.0, 21);
+            // over the knee, and from the crotch down the back of the thigh
+            c.folds(l(1.6, -3.0), 3, 0.44, 2.0, 0.30, k * 2.2, 1.9, 26);
+            c.folds(l(-2.1, -1.5), 4, 0.42, 2.2, 0.50, k * 2.4, 2.0, 27);
         }
         if jean {
             // whiskers across the lap, the knee's own folds in front, honeycombs behind it

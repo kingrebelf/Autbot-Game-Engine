@@ -62,6 +62,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### Puddles that stay where they are
+- Puddles, stains, moss and the wear of roads now belong to their place on the planet. Before, all of them jumped to other
+  places every 1.6 km or so that you travelled.
+- Some stretches of road are worn hollow and hold much water, others next to none, so puddles are no longer long strips of
+  one width. Far puddles are softer in the rain.
+
 ### Cars on the road
 - A car keeps the headlamps behind it off the road before it. Their light went through the car and lit the wet road
   under its bumper, so that it seemed to float.
@@ -3030,6 +3036,14 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Panels, blinds and mirrored houses
+- The closed panels between the windows of towers are ribbed sheet on some houses and flat sheets with joints on others,
+  with dust washed down them, no longer blank fields.
+- Office blinds hang at different heights, each of its own tone, with waves, shade under the head and a hem.
+- The houses that office glass mirrors differ from their neighbours in colour and width, so a row of windows no longer
+  shows one red house after another.
+- Rain streaks on concrete are stronger.
+
 ### Houses on sloping streets
 - The base wall of a building reaches the ground all round it. Where a pavement falls away beside a house one no longer
   looks in under it.
@@ -3162,6 +3176,14 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - A broadleaf crown is boughs with dark hollows between them: where two boughs part, leaves are few and stand in shade.
 - The floor of a wood changes from step to step: dry leaves, wet black ones, and a thin green mat of moss and seedlings where its grass grows. More grass between the clumps.
 - The soil of a field sinks into the ground unevenly along its edge, and the wild grass of the margin runs in among the last plants.
+
+### Cropped heads, bobs, trousers
+
+- A cropped head's hairline is dense within a centimetre and ragged, with single hairs before it, instead of thinning out over three centimetres into a black cap; close-cropped hair is drawn as hairs all over, no longer as patches.
+- Hair close to the scalp no longer shines like skin (black hair looked like grey felt, with a hard line where it became solid), and a lock of grey hair looks the same whichever way it lies on the screen.
+- A bob lies in smooth strands: its locks were tilted against each other and caught the light one by one, like dabs of paint. Partings show less skin.
+- Trousers fold where they are worn: behind and over the knee, fanning out from the crotch, stacked on the shoe. The large folds are in the mesh, the finer ones in the garment's relief.
+- The underside of brow, nose and chin lies in shade by day.
 
 ## 0.1.0
 
