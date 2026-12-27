@@ -1750,7 +1750,7 @@ fn overhang(wp: WPos, fl: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3
     let jc = cells3(wpos_add(fl, side * (2.4 * c + 0.9 * d)), 1, 4u, 0x745u);
     // (and what fell out of the wall left a vault: the hollow is deepest in its middle and runs out towards both joints.
     // As deep all the way across, the shades were rows of dark rectangles, like windows)
-    let vault = smoothstep(0.0, 0.30, jc.x + 0.10 * d + 0.06 * c);
+    let vault = smoothstep(0.0, 0.16, jc.x + 0.07 * d + 0.05 * c);
     let own_far = 1.0 - smoothstep(3.0, 9.0, px);
     var res = vec3f(0.0);
     for (var k = 0; k < 2; k++) {
@@ -1764,11 +1764,11 @@ fn overhang(wp: WPos, fl: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3
         let blk = fract(jc.y * 7.31 + own * 5.17);
         let blk2 = fract(blk * 9.43 + 0.37);
         let below = (bed - t) / grow + ragged + select(1.4, 4.0, big) * (blk2 - 0.5) * own_far;
-        let deep = select(1.3, 4.5, big) * smoothstep(0.25, 0.9, own + 0.55 * a + 0.35 * c - 0.7 * own_far * (1.0 - smoothstep(0.16, 0.34, blk))) * mix(1.0, (0.45 + 1.1 * blk) * (0.12 + 0.88 * vault), own_far) * (1.0 - smoothstep(select(1.0, 3.0, big), select(3.0, 9.0, big), px));
+        let deep = select(1.3, 4.5, big) * smoothstep(0.25, 0.9, own + 0.55 * a + 0.35 * c - 0.7 * own_far * (1.0 - smoothstep(0.16, 0.34, blk))) * mix(1.0, (0.45 + 1.1 * blk) * (0.35 + 0.65 * vault), own_far) * (1.0 - smoothstep(select(1.0, 3.0, big), select(3.0, 9.0, big), px));
         if (deep < 0.02) { continue; }
         let soft = 0.15 + 0.7 * px;
         // (the shade ends on broken rock, ragged as the lip itself)
-        let len = deep * reach * max(1.0 + 0.45 * c + 0.5 * d, 0.3);
+        let len = deep * reach * max(1.0 + 0.35 * c + 0.3 * d, 0.4);
         let under = smoothstep(-soft, soft, below);
         res.x = max(res.x, under * (1.0 - smoothstep(len - soft, len + soft + 0.35 * len, below)) * min(1.0, len / soft) * mix(1.0, 0.78, clamp(below / max(len, 0.1), 0.0, 1.0)));
         res.y = max(res.y, under * exp(-max(below, 0.0) / (0.8 * deep)) * min(1.0, deep / soft));
