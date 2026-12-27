@@ -15,6 +15,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - People walked in the same half metre of a pavement, however wide it was, and crossed the street in one tight bunch. They now use
   most of the width of pavements and crossings, keep a foot's width from the kerb and go round lamp posts.
 
+### Edges of brooks
+- Brooks are at least two and a half metres wide, and their banks less steep: a narrow one was cut by dams of dry stones, and its bank
+  had torn edges.
+- On a wet bank only the stones glint. Earth and sand shone like silver.
+- Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
+
 ### Brooks that run
 - A brook on a hillside is one run of water from pool to pool. Its pools ended in hard, straight lines with dry stones between them, like
   sheets of glass laid one behind the other.

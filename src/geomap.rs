@@ -264,6 +264,9 @@ impl PlanetMap {
                     side += q * (a.x * ab.y - a.y * ab.x) / (l2 * (d2 + 1.0)).sqrt();
                 }
                 out.hw *= 0.78 + 0.32 * bend.x;
+                // (never narrower than the ground's mesh can hold, a metre from corner to corner: where a narrow brook passed
+                // between two corners the bed stood up as a dam straight across it)
+                out.hw = out.hw.max(1.3);
                 // (the water cuts into one bank and lays a bar of gravel on the other, now left, now right)
                 out.bank = (0.5 + 0.8 * bend.y * (side / sum.max(1e-30))).clamp(0.0, 1.0);
                 out.d = mix(near.sqrt(), out.d, smoothstep(20.0, 60.0, out.d));
@@ -285,7 +288,7 @@ impl PlanetMap {
                     out.rapid = on * smoothstep(lip.max(0.45), lip.max(0.45) + 0.10, run) * (1.0 - smoothstep(0.94, 1.0, run));
                     out.lv = mix(out.lv, lv, on);
                     // (the edge is ragged, the middle always deep: or stones lay dry from bank to bank)
-                    out.d = (out.d + small * rag * (0.6 * out.hw).min(1.2) * smoothstep(0.0, 0.8 * out.hw, out.d)).max(0.0);
+                    out.d = (out.d + small * rag * (0.6 * out.hw).min(1.2).min(out.hw - 1.05) * smoothstep(0.0, 0.8 * out.hw, out.d)).max(0.0);
                 }
             }
         }
@@ -348,7 +351,7 @@ pub fn cut(g: &GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> (f32, f32, f32) {
         let bed = 1.0 - smoothstep(0.4 * g.hw, g.hw, g.d);
         // (from the water's edge up to the floor of the valley: a steep cut in one place, a flat bar in the next)
         // (steepest at the water, so that a flat bar is no puddle)
-        let dry = 1.0 - ((g.d - 0.85 * g.hw) / (mix(g.hw + 1.1, fp, g.bank) - 0.85 * g.hw)).clamp(0.0, 1.0);
+        let dry = 1.0 - ((g.d - 0.85 * g.hw) / (mix(g.hw + 1.9, fp, g.bank) - 0.85 * g.hw)).clamp(0.0, 1.0);
         let rise = 1.0 - dry * dry;
         out = (t, mix(h, lv + rise - depth * bed, t), sea + g.lv * ks * t);
     }
