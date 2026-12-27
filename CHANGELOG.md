@@ -67,6 +67,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### Grit on the streets
+- Lamps draw smooth streaks on a wet road at night, broken by its grain. They used to lie in ripples as on a lake.
+- The water lies unevenly on a wet road by day instead of as an even pale film, and there are more puddles.
+- Silt and leaves gather along kerbs, manhole covers are as dark and dirty as the road, and centre lines are scrubbed
+  where tyres cross them.
+
 ### Cars stand on the wet road
 - Without ray tracing the road under a car mirrored the open sky in the rain, so cars seemed to float. It is dark there
   again, and the car stands on its head in the wet road before it.
