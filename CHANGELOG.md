@@ -3398,6 +3398,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The whites of the eyes redden towards the corners and carry fine veins, tears shine along the lower lid, and the line
   between the lips is dark flesh, not a black stroke. Old cheeks are less red.
 - Every other person who stands with hanging arms keeps one half bent before the thigh.
+- People up close: foreheads are lower and rounder, hairlines wander instead of running in one clean bow and no longer
+  step at men's temples, women's cheeks flush in uneven clouds instead of an even patch, a jacket's collar closes over
+  the cut edge of its front (a dark torn-looking tab showed there), and a few more men clasp their hands or hold an arm
+  (people version `charstudio-90`).
 
 ### Willows, meadows and shrubs up close
 

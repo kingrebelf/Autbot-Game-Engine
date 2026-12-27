@@ -201,15 +201,16 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let b = back.max(0.0);
     // --- over the forehead and up into the temples
     let peak = 0.05 * line[0] * (1.0 - sstep(0.0, 0.16, x));
-    let ragged = 0.012 * (q.x * 17.0 + line[1] * 9.0).sin() + 0.006 * (q.x * 47.0 + line[2] * 20.0).sin();
+    // (it wanders by some millimetres, slowly and quickly: one even bow is a wig's)
+    let ragged = 0.022 * (q.x * 9.0 + line[2] * 13.0).sin() + 0.014 * (q.x * 23.0 + line[1] * 9.0).sin() + 0.009 * (q.x * 61.0 + line[2] * 20.0).sin();
     // (a man's turns a corner at the temple, though a round one; a woman's runs down in one bow)
-    let turn = if back < 0.0 { 0.29 } else { 0.36 };
-    let edge = |x: f32| 0.045 * sstep(0.12, 0.42, x) - 0.66 * sstep(turn, 0.75, x);
+    let turn = if back < 0.0 { 0.27 } else { 0.25 + 0.11 * b };
+    let edge = |x: f32| 0.045 * sstep(0.12, 0.42, x) - 0.66 * sstep(turn, 0.79 - 0.04 * b, x);
     let bay = |x: f32| 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x));
     // (as much brow over the eyes as nose below them; the first hairs are thin, so one sees it begin a finger higher.
     // A hairline that goes back started where a young one is)
     let young = 0.04 * (1.0 - b) + 0.07 * sstep(0.0, -0.12, back);
-    let front = 7.87 - young - peak + ragged + 0.05 * line[1] + edge(x);
+    let front = 7.82 + 0.05 * b - young - peak + ragged + 0.05 * line[1] + edge(x);
     // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it. It
     // recedes from the front, and thins out before it goes, over centimetres: a receding hairline is no line. Half of
     // that lies before where it would have ended. The sides stay)
@@ -876,7 +877,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     match style {
         "buzz" => cropped(&h, &mut sink, &mut rng, &d, &ink, 1480),
         "fade" => {
-            cropped(&h, &mut sink, &mut rng, &d, &ink, 1300);
+            cropped(&h, &mut sink, &mut rng, &d, &ink, 1130);
             locks(&h, &mut sink, &mut rng, &d, &ink);
         }
         "afro" if r.hair_style == "fade" => {
@@ -899,7 +900,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     }
     // (where the hairline shows, it is fine short hairs with the skin between them)
     if d.n > 0.5 && !matches!(style, "ponytail" | "bun") {
-        wisps(&h, &mut sink, &mut rng, &d, &ink, if h.man { 250.0 } else { 225.0 });
+        wisps(&h, &mut sink, &mut rng, &d, &ink, if h.man { 250.0 } else if matches!(style, "long" | "bob") { 265.0 } else { 225.0 });
     }
     if d.n > 0.5 && !hat && matches!(style, "long" | "bob") {
         loose(&h, &mut sink, &mut Rng::new(r.seed ^ 0x100_5e5), &d, &ink);
@@ -1197,7 +1198,7 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32
         let bend = Vec3::new(rng.normal(0.25), rng.normal(0.15), rng.normal(0.25));
         let c = Comb { len: if h.style == "buzz" { 0.002 + 0.0015 * u[0] } else if matches!(h.style, "afro" | "fade") { 0.004 + 0.003 * u[0] } else if drawn { 0.008 + 0.016 * u[0] * u[0] } else { 0.005 + 0.007 * u[0] * u[0] } * h.k, cut: f32::MIN, lift: 0.06 + 0.12 * u[1], high: 0.0012, hold: 0.05, stiff: 0.6, hug: 0.6, curl: 0.0, pitch: 0.05, clump: 0.0 };
         // (a centimetre of hair before a cropped head needs no bend)
-        let line = even(&h.grow(&r, &c, bend), if matches!(h.style, "long" | "bob" | "curly") { 4 } else if drawn { 3 } else { 2 });
+        let line = even(&h.grow(&r, &c, bend), if h.style == "curly" { 4 } else if drawn { 3 } else { 2 });
         let face = line.iter().map(|p| h.out_of(*p).0).collect();
         let w = 0.0065 * h.k * d.wide.sqrt();
         let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w; 3], tile: strands::crop(2 + (u[2] < 0.4) as usize), tag: tag(0.5 + 0.2 * u[1], ink.share(r.q, u[0]), u[2]), occl: [0.8, 0.9], round: 0.1 };
@@ -1217,9 +1218,9 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     let layers: Vec<Layer> = match h.style {
         "long" => vec![lay(162, 0.0, 0.25, 16.4, 0, [0.46, 0.66], 0.08), lay(214, 0.3, 0.75, 13.6, 0, [0.60, 0.88], 0.12), lay(204, 0.75, 1.0, 9.3, 1, [0.68, 0.96], 0.18), lay(62, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.35)],
         "bob" => vec![lay(190, 0.0, 0.25, 16.0, 0, [0.42, 0.62], 0.08), lay(335, 0.3, 0.75, 12.0, 0, [0.56, 0.87], 0.12), lay(280, 0.75, 1.0, 8.0, 1, [0.66, 0.96], 0.18), lay(70, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.22)],
-        "curly" => vec![lay(158, 0.0, 0.3, 13.1, 3, [0.25, 0.5], 0.4), lay(268, 0.3, 1.0, 10.6, 3, [0.4, 0.95], 0.8), lay(101, 0.8, 1.25, 9.3, 4, [0.6, 1.0], 1.2)],
-        "ponytail" | "bun" => vec![lay(286, 0.0, 0.5, 11.8, 0, [0.6, 0.6], 0.1), lay(284, 0.5, 1.0, 8.6, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
-        "fade" => vec![lay(390, 0.0, 0.5, 8.0, 0, [0.6, 0.8], 0.3), lay(390, 0.5, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
+        "curly" => vec![lay(150, 0.0, 0.3, 13.4, 3, [0.25, 0.5], 0.4), lay(250, 0.3, 1.0, 11.0, 3, [0.4, 0.95], 0.8), lay(101, 0.8, 1.25, 9.3, 4, [0.6, 1.0], 1.2)],
+        "ponytail" | "bun" => vec![lay(254, 0.0, 0.5, 11.8, 0, [0.6, 0.6], 0.1), lay(252, 0.5, 1.0, 8.6, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
+        "fade" => vec![lay(348, 0.0, 0.5, 8.0, 0, [0.6, 0.8], 0.3), lay(348, 0.5, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
         _ => vec![lay(316, 0.0, 0.4, 10.7, 0, [0.70, 0.80], 0.2), lay(430, 0.4, 1.0, 9.0, 1, [0.80, 1.0], 0.35), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
     };
     let guides_n = ((if long { 130.0 } else if curly { 190.0 } else { 260.0 }) * d.n.powf(0.6)) as usize;
@@ -1475,7 +1476,7 @@ fn loose(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
             let mut x = p + dir * DS;
             // (beside the eye, not before it)
             let level = sstep(0.034, 0.018, (x.y - eyes.y).abs() / h.k);
-            x.x += s * ((0.050 * h.k - x.x * s).clamp(0.0, 0.5 * DS)) * level;
+            x.x += s * ((0.045 * h.k - x.x * s).clamp(0.0, 0.5 * DS)) * level;
             for _ in 0..2 {
                 if let Some(q) = h.around.at(x) {
                     if q.d < gap {
