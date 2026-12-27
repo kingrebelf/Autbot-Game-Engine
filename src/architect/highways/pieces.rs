@@ -98,7 +98,7 @@ fn build(p: &Piece) -> (Mesh, Vec3, f32) {
     let fade = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t);
     let w = p.wear.min(2) as f32 * 0.5;
     // (galvanised; how far the rust has got is told to the shader)
-    let steel = Mat::new(kit::M_METAL, fade([0.6, 0.61, 0.615], [0.5, 0.5, 0.49], w)).layer(16 + p.wear.min(2));
+    let steel = Mat::new(kit::M_METAL, fade([0.5, 0.51, 0.515], [0.44, 0.44, 0.43], w)).layer(16 + p.wear.min(2));
     let post = Mat { col: steel.col * 0.85, ..steel }.layer(20 + p.wear.min(2));
     let grey = Mat::new(kit::M_METAL, [0.55, 0.56, 0.57]);
     let concrete = Mat::new(kit::M_CONCRETE, fade([0.68, 0.67, 0.64], [0.46, 0.44, 0.39], w));
@@ -152,7 +152,7 @@ fn build(p: &Piece) -> (Mesh, Vec3, f32) {
                             let along = at((z + 0.05).min(hl), i) - at((z - 0.05).max(-hl), i);
                             let nn = along.cross(up).normalize_or(Vec3::X);
                             let nn = nn * (nn.x * side).signum() * inside;
-                            k.m.vert_ex(v + Vec3::X * dx, nn, steel.col, 0.0, uv(z, y0 + (y1 - y0) * i as f32 / STRIPS as f32), steel.id, if inside > 0.0 { 1.0 } else { 0.7 }, 0, steel.layer)
+                            k.m.vert_ex(v + Vec3::X * dx, nn, steel.col, 0.0, uv(z, y0 + (y1 - y0) * i as f32 / STRIPS as f32), steel.id, if inside > 0.0 { 1.0 } else { 0.7 }, 0, steel.layer + if inside > 0.0 { 0 } else { 8 })
                         }).collect();
                         if c > 0 {
                             for i in 0..STRIPS {

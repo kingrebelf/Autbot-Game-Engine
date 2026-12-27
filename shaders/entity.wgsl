@@ -1183,8 +1183,10 @@ fn thatch(uv: vec2f, base: vec3f, fw: f32) -> Mt {
 }
 
 // The galvanised steel of crash barriers: `uv` is metres along the rail and above the ground. A bolt holds the band at each
-// post (every 2 m), and at every second one two lengths of it overlap with eight more. `post_`: the posts themselves. `wear` 0 to 2: how far the rust has got.
-fn barrier_steel(uv: vec2f, base: vec3f, fw: f32, wear: f32, post_: bool) -> Mt {
+// post (every 2 m), and at every second one two lengths of it overlap with eight more. 4: the posts themselves, 8: the back of the band. The two low bits of `layer`: how far the rust has got.
+fn barrier_steel(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    let wear = f32(layer & 3u);
+    let post_ = (layer & 4u) != 0u;
     let t = surf(S_METAL, uv);
     let k = stains(uv * vec2f(0.7, 1.6));
     var o = mt(base * mix(vec3f(1.0), t.c, 0.5) * (0.93 + 0.14 * h1(vec2f(floor(uv.x / 4.0 + 0.5), 1.0), 301u)), 0.0, 0.52 + 0.1 * k.g);
@@ -1209,7 +1211,9 @@ fn barrier_steel(uv: vec2f, base: vec3f, fw: f32, wear: f32, post_: bool) -> Mt 
     let d = length(b);
     let head = band * near * (1.0 - smoothstep(0.013, 0.016, d));
     o.g += b / 0.015 * 0.9 * head * smoothstep(0.004, 0.012, d);
-    o.ao *= 1.0 - 0.5 * band * near * smoothstep(0.013, 0.015, d) * (1.0 - smoothstep(0.016, 0.024, d));
+    o.ao *= 1.0 - 0.5 * band * near * smoothstep(0.013, 0.015, d) * (1.0 - smoothstep(0.016, 0.020, d));
+    // (the band is thinner than the shadow map can tell: its back would be dotted with light)
+    if ((layer & 8u) != 0u) { o.sun = 0.3; }
     // rust: a halo and a run below each bolt, along the overlap and the lower edge, and in patches on old ones
     let run = (1.0 - smoothstep(0.004, 0.018, abs(b.x))) * step(b.y, 0.0) * (1.0 - smoothstep(0.0, 0.10, -b.y));
     let halo = max(1.0 - smoothstep(0.010, 0.030, d), run);
@@ -1226,7 +1230,7 @@ fn barrier_steel(uv: vec2f, base: vec3f, fw: f32, wear: f32, post_: bool) -> Mt 
 }
 
 fn metal(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
-    if ((layer & 16u) != 0u) { return barrier_steel(uv, base, fw, f32(layer & 3u), (layer & 4u) != 0u); }
+    if ((layer & 16u) != 0u) { return barrier_steel(uv, base, fw, layer); }
     let smooth_ = (layer & 2u) != 0u; // cladding panels and trim of tall buildings: no seams
     let t = surf(S_METAL, uv);
     let k = stains(uv);
