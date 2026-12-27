@@ -118,6 +118,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### People on wet roads, and mended country roads
+- No dark box lies on the wet road behind somebody any more: the road mirrors the street beside them, with a little shade
+  at their shoes. The road under a car stays dark.
+- Repairs on country roads have round corners and a wandering, crumbling edge instead of straight saw cuts, and less tar
+  along it.
+- The slope from a pavement down to the stone paving of a modern building is cast concrete. The courses of the stone
+  bent there and ran in waves.
+
 ### Lamp streaks without ripples
 - The light of headlamps and street lamps lies on a wet road as a soft unbroken streak with a little grain. It was cut
   into level waves from side to side, like a lamp's light on a lake in a breeze.

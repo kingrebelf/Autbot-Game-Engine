@@ -1807,8 +1807,16 @@ fn film_mirror(rel: vec3f, up: vec3f, px: vec2f, dist: f32, blur: f32) -> vec4f 
             if (z > 0.5 && z < length(p) && z > dist - 6.0) {
                 // What hangs over the spot from this side of it is a car's floor or its sill: the spot sees the dark
                 // underside, not the paint. (Left to the sky, the road under a car was as pale as in the open: it floated.)
+                // Somebody who stands before the spot hides it from the eye and shades nothing: a floor hangs low, and goes
+                // on to both sides. (Counted as one, people stood before black boxes as wide as they are.)
+                // (Measured along the ground: a hip is nearer to the eye than the shoe under it. What stands within a foot of
+                // the spot does shade it, or the shoes stood in a pale ring.)
+                let q3 = p * (z / length(p));
+                let before = length(rel - up * dot(rel, up)) - length(q3 - up * dot(q3, up));
+                let over = before > 0.0;
+                if (before > 0.15 + 0.35 * noise && !floor_over(rel, q3, side_dir, up, dist, dims)) { continue; }
                 let c = textureSampleLevel(fb_color, lin_sampler, at, 0.0).rgb;
-                sum += vec4f(c * select(1.0, 0.10, z < dist), 1.0);
+                sum += vec4f(c * select(1.0, 0.10, over), 1.0);
                 found = true;
                 break;
             }
@@ -1819,15 +1827,36 @@ fn film_mirror(rel: vec3f, up: vec3f, px: vec2f, dist: f32, blur: f32) -> vec4f 
         let ndc = pc.xy / pc.w;
         if (ndc.y < -1.0) { continue; }
         // over the top of the picture and beside it a house goes on; whether the sky does, the sky knows better
-        let uv = clamp(ndc * vec2f(0.5, -0.5) + 0.5, vec2f(0.012), vec2f(0.988));
-        let z = textureLoad(fb_depth, vec2i(uv * dims), 0).x;
+        var uv = clamp(ndc * vec2f(0.5, -0.5) + 0.5, vec2f(0.012), vec2f(0.988));
+        var z = textureLoad(fb_depth, vec2i(uv * dims), 0).x;
         if (z < 0.5 && any(abs(ndc) > vec2f(1.0))) { continue; }
+        // (somebody in the way: the street is looked up beside them, or a pale patch of sky lay behind everyone)
+        for (var j = 0; j < 2 && z > 0.5 && z < dist; j++) {
+            let aside = side_dir * (select(-0.7, 0.7, (j == 0) == (turn > 0.5)) / z * length(rel + d * 25.0));
+            let sc = G.prev_view_proj * vec4f(rel + d * 25.0 + aside + G.cam_delta.xyz, 1.0);
+            uv = clamp(sc.xy / max(sc.w, 0.01) * vec2f(0.5, -0.5) + 0.5, vec2f(0.012), vec2f(0.988));
+            z = textureLoad(fb_depth, vec2i(uv * dims), 0).x;
+        }
         // (what stands before the spot is not mirrored in it)
         if (z > 0.5 && z < dist) { continue; }
         sum += vec4f(textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb, 1.0);
     }
     if (sum.a <= 0.001) { return vec4f(0.0); }
     return vec4f(sum.rgb / sum.a, sum.a / 3.0);
+}
+
+// Whether what is seen at `q`, nearer than the road at `rel`, is the floor of something that hangs over that road: it is
+// low, and a third of a metre to either side of it there is still something. Legs and posts are neither. (`q` counts from
+// last frame's eye, as film_mirror's looks do.)
+fn floor_over(rel: vec3f, q: vec3f, side: vec3f, up: vec3f, dist: f32, dims: vec2f) -> bool {
+    if (dot(q - G.cam_delta.xyz - rel, up) > 0.9) { return false; }
+    for (var j = 0; j < 2; j++) {
+        let c = G.prev_view_proj * vec4f(q + side * select(-0.35, 0.35, j == 1), 1.0);
+        let at = clamp(c.xy / max(c.w, 0.01) * vec2f(0.5, -0.5) + 0.5, vec2f(0.0), vec2f(0.9999));
+        let z = textureLoad(fb_depth, vec2i(at * dims), 0).x;
+        if (z < 0.5 || z > dist) { return false; }
+    }
+    return true;
 }
 
 // What a mirror (a puddle) at `rel` with normal `n` reflects along `r`: last frame's picture where it shows the
