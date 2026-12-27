@@ -40,7 +40,11 @@ pub fn sitting(who: usize) -> Result<Mesh, String> {
         let p = Vec3::from(v.pos) - hips;
         // (the clip sits on a chair; a car's floor is higher, and the shins hide behind the doors: drawn up)
         let y = if p.y < -0.12 { -0.12 + (p.y + 0.12) * 0.45 } else { p.y };
-        v.pos = [-p.x, y, -p.z];
+        // (and they sit up straight on that chair: a car's backrest leans, so the shoulders go back and down with it, the
+        // head stays upright, and the hands stay at the wheel)
+        let (up, held) = (y.clamp(0.0, 0.52), ((0.42 - p.z) / 0.30).clamp(0.0, 1.0));
+        let back = 0.16 * up * held * held * (3.0 - 2.0 * held);
+        v.pos = [-p.x, y - 0.35 * back, back - p.z];
         let n = crate::anim::unpack_snorm(v.normal);
         v.normal = crate::treegen::pack_snorm(Vec3::new(-n.x, n.y, -n.z));
     }
