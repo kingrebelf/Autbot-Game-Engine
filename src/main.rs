@@ -16,6 +16,7 @@ mod pbr;
 mod texcodec;
 mod agent;
 mod camera3p;
+mod carry;
 mod character;
 mod charstudio;
 mod cloth;

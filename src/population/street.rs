@@ -491,9 +491,7 @@ pub fn move_clip(v: f32, running: bool, now: &str, scale: f32, r: Option<&Reside
     let rate = |c: &(&'static str, f32)| v / c.1.max(0.05);
     if !running && let Some(r) = r {
         let formal = matches!(r.occupation.as_str(), "manager" | "accountant" | "doctor" | "priest" | "pilot") || r.wealth == "elite";
-        // home from the shops with something under the arm
-        let carries = r.activity == Activity::Home && quirk(r.id, (r.until * 8.0) as i64 as u64) < 0.12;
-        let special = if r.mood.fear > 0.75 { None } else if carries { own("walk_carry") } else if formal { own("walk_formal") } else { None };
+        let special = if r.mood.fear > 0.75 { None } else if formal { own("walk_formal") } else { None };
         if let Some(c) = special.filter(|c| (0.7..1.35).contains(&rate(c))) {
             return c;
         }

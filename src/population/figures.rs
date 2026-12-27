@@ -140,6 +140,13 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         }
         *slot = e.renderer.ent_meshes.get(&name).copied();
     }
+    // umbrellas over them when it rains
+    const UMBRELLA: &str = "carry:umbrella:far";
+    let falling = e.settings.rain;
+    if falling > 0.0 && !e.renderer.ent_meshes.contains_key(UMBRELLA) {
+        e.renderer.add_entity_mesh(UMBRELLA, &crate::carry::models::umbrella(0, false));
+    }
+    let canopy = e.renderer.ent_meshes.get(UMBRELLA).copied().filter(|_| falling > 0.0);
     // Thousands of them, on all the frame's threads. Who comes to ground whose height is not known yet follows after it.
     use rayon::prelude::*;
     let time = e.time;
@@ -193,6 +200,30 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let seen = moving.then(|| movers.see(crate::movers::Key::Resident(r.id), &d, b2r, center)).flatten();
         Some((d, seen))
     };
+    let index = &st.cache.index;
+    let shelter = |(i, _, _, _, _): &Placed, under: &EntityDraw| -> Option<EntityDraw> {
+        use super::things;
+        let r = &residents[*i as usize];
+        let year = things::year_of(r, places);
+        let lead = r.with.and_then(|l| residents.get(*index.get(&l)?));
+        let now = things::Now { hour: 12.0, t: time, falling };
+        if things::has(r, lead, year, &now, false) & crate::carry::Thing::Umbrella.bit() == 0 {
+            return None;
+        }
+        // (in the hand of a figure 1.75 m tall)
+        let model = Mat4::from_cols_array_2d(&under.gpu.model) * Mat4::from_translation(Vec3::new(-0.10, 1.22, 0.14));
+        let c = crate::carry::tint(crate::carry::Thing::Umbrella, r.id);
+        Some(EntityDraw { mesh: canopy?, gpu: EntGpu { model: model.to_cols_array_2d(), color: [c[0], c[1], c[2], 1.0], params: [0.0; 4], shade: [0.0; 4] } })
+    };
+    // (a figure, and what it holds)
+    let show = |out: &mut Part, p: &Placed, y: f32| {
+        let drawn = figure(p, y);
+        if canopy.is_some() {
+            let over = drawn.as_ref().and_then(|d| shelter(p, &d.0));
+            out.ents.extend(over);
+        }
+        out.put(drawn);
+    };
     let list = &st.figures[..st.figures.len().min(MOST)];
     const PART: usize = 128;
     let known = &heights.at;
@@ -200,7 +231,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let mut out = Part { ents: Vec::with_capacity(list.len()), ..Default::default() };
         for p in list.iter().filter_map(place) {
             match known.get(&p.4) {
-                Some(y) => out.put(figure(&p, *y)),
+                Some(y) => show(&mut out, &p, *y),
                 None => out.want.push(p),
             }
         }
@@ -220,7 +251,9 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         heights.at.extend(made);
         let mut late = Part::default();
         for p in parts.iter_mut().flat_map(|p| std::mem::take(&mut p.want)) {
-            late.put(heights.at.get(&p.4).and_then(|y| figure(&p, *y)));
+            if let Some(y) = heights.at.get(&p.4) {
+                show(&mut late, &p, *y);
+            }
         }
         parts.push(late);
     }
