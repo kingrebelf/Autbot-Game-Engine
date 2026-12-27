@@ -359,7 +359,7 @@ impl Rig {
 
     /// The top of an umbrella held on side `sg`, on the body at rest: over the head, a little to the front.
     fn apex(&self, sg: f32) -> Vec3 {
-        Vec3::new(sg * 0.055 * self.k, self.top + 0.26 * self.k, 0.075 * self.k)
+        Vec3::new(sg * 0.055 * self.k, self.top + 0.25 * self.k, 0.115 * self.k)
     }
 
     /// Where `t` is held, on the body at rest. `swing`: how far the clip has the hand before the shoulder.
@@ -370,7 +370,7 @@ impl Rig {
         Some(match t {
             Thing::Umbrella => {
                 let a = self.apex(sg);
-                let (x, z) = (s.x.abs() * 0.80, self.front + 0.15 * k);
+                let (x, z) = (s.x.abs() * 0.84, self.front + 0.115 * k);
                 let flat = glam::Vec2::new(x - a.x.abs(), z - a.z).length();
                 let y = a.y - ((SHAFT * k).powi(2) - flat * flat).max(0.0).sqrt();
                 self.grip_at(v(x, y, z), v(-0.35, 0.22, 0.91), v(-0.93, 0.0, -0.36), v(0.30, -1.0, -0.15), 1.75)

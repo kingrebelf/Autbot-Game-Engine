@@ -199,7 +199,7 @@ fn carry_sheet() {
                 let first = verts.len() as u32;
                 verts.extend(mesh.vertices.iter().map(|v| {
                     let own = [v.color & 255, v.color >> 8 & 255, v.color >> 16 & 255].map(|c| c as f32 / 255.0);
-                    let c = (Vec3::from(own) * c).to_array().map(|c| (c * 255.0) as u32);
+                    let c = (Vec3::from(own) * Vec3::ONE.lerp(c, (v.color >> 24) as f32 / 255.0)).to_array().map(|c| (c * 255.0) as u32);
                     crate::treegen::Vertex { pos: x.transform_point3(Vec3::from(v.pos)).to_array(), color: c[0] | c[1] << 8 | c[2] << 16, ..*v }
                 }));
                 tris.extend(mesh.indices.iter().map(|i| i + first));

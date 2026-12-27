@@ -1,6 +1,6 @@
 //! The meshes of the things people carry, made in code. Metres; +y up, +z the way the carrier walks. The origin is where
-//! the hand holds it (what is worn is made in the frame of the body at rest). Colours are multiplied by the owner's
-//! (`super::tint`), so what stays the same for all is nearly black or on things that have no colour of their own.
+//! the hand holds it (what is worn is made in the frame of the body at rest). What is `dyed` takes on the colour of its
+//! owner's (`super::tint`).
 
 use super::{Rig, Thing, STRAP_X};
 use crate::architect::kit::M_GLOW;
@@ -9,23 +9,27 @@ use crate::vehicle::materials::{M_VEH, M_VEH_METAL};
 use glam::{Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
-/// A plain surface: colour, material, and its layer (how rough it is).
+/// A plain surface: colour, material, its layer (how rough it is), and how far it takes on the owner's colour.
 #[derive(Clone, Copy)]
-struct Look(Vec3, u32, u32);
+struct Look(Vec3, u32, u32, f32);
 
 const fn matt(c: [f32; 3], rough: f32) -> Look {
-    Look(Vec3::from_array(c), M_VEH, (rough * 255.0) as u32)
+    Look(Vec3::from_array(c), M_VEH, (rough * 255.0) as u32, 0.0)
+}
+/// The owner's colour, times `k`.
+const fn dyed(k: f32, rough: f32) -> Look {
+    Look(Vec3::splat(k), M_VEH, (rough * 255.0) as u32, 1.0)
 }
 const fn metal(c: [f32; 3], rough: f32) -> Look {
-    Look(Vec3::from_array(c), M_VEH_METAL, (rough * 255.0) as u32)
+    Look(Vec3::from_array(c), M_VEH_METAL, (rough * 255.0) as u32, 0.0)
 }
 
-const WHITE: [f32; 3] = [0.95, 0.95, 0.95];
-const DARK: [f32; 3] = [0.55, 0.55, 0.55];
+const FULL: f32 = 0.95;
+const DARK: f32 = 0.55;
 const STEEL: Look = metal([0.8, 0.8, 0.8], 0.3);
 
 fn vert(m: &mut Mesh, p: Vec3, n: Vec3, l: Look, ao: f32) -> u32 {
-    m.vert_ex(p, n, l.0, 0.0, [p.x + p.z, p.y], l.1, ao, 0, l.2)
+    m.vert_ex(p, n, l.0, l.3, [p.x + p.z, p.y], l.1, ao, 0, l.2)
 }
 
 /// A flat quad, corners against the clock seen from the front.
@@ -145,7 +149,7 @@ fn arch(x: f32, y: f32, half: f32, top: f32, n: usize) -> Vec<Vec3> {
     (0..=n)
         .map(|i| {
             let a = i as f32 / n as f32 * PI;
-            Vec3::new(x * (1.0 - 0.75 * a.sin()), y + top * a.sin().powf(0.75), -half * a.cos())
+            Vec3::new(x * (1.0 - 0.75 * a.sin()), y + top * a.sin().max(0.0).powf(0.75), -half * a.cos())
         })
         .collect()
 }
@@ -203,7 +207,7 @@ pub fn umbrella(kind: usize, fine: bool) -> Mesh {
         for under in [false, true] {
             let sink = if under { 0.0025 } else { 0.0 };
             // (light comes through thin cloth: the inside is not black)
-            let l = Look(Vec3::splat(shade * if under { 0.8 } else { 1.0 }), M_VEH, if under { 200 } else { 105 });
+            let l = Look(Vec3::splat(shade * if under { 0.8 } else { 1.0 }), M_VEH, if under { 200 } else { 105 }, 1.0);
             let first = m.vertices.len() as u32;
             for i in 0..=rows {
                 for j in 0..=cols {
@@ -295,7 +299,7 @@ fn phone(kind: usize) -> Mesh {
     face(-t, false, l, &o);
     face(t, true, matt([0.012, 0.012, 0.014], 0.08), &o);
     // what is on: a page with a heading, a picture and lines, or messages
-    let lit = |c: [f32; 3]| Look(Vec3::from(c), M_GLOW, 3);
+    let lit = |c: [f32; 3]| Look(Vec3::from(c), M_GLOW, 3, 0.0);
     let (x, y, z) = (w - 0.003, h - 0.004, t + 0.0004);
     let mut row = |a: f32, b: f32, x0: f32, x1: f32, c: [f32; 3]| {
         let (a, b) = (y - a * 2.0 * y, y - b * 2.0 * y);
@@ -343,20 +347,20 @@ fn shopping_bag(kind: usize) -> Mesh {
     let mut m = Mesh::default();
     if kind == 2 {
         // (thin plastic: white whatever the tint is, so a pale one with creases)
-        let l = |i: usize, p: Vec3| matt([[0.98; 3], [0.86; 3]][(i + (p.z * 60.0).abs() as usize) % 2], 0.4);
+        let l = |i: usize, p: Vec3| dyed([0.98, 0.86][(i + (p.z * 60.0).abs() as usize) % 2], 0.4);
         let h = -0.185;
         let rs = [ring(h - 0.27, 0.035, 0.07, 0.3), ring(h - 0.255, 0.065, 0.115, 0.35), ring(h - 0.17, 0.082, 0.140, 0.3), ring(h - 0.08, 0.070, 0.135, 0.3), ring(h, 0.030, 0.115, 0.2)];
         loft(&mut m, &rs, 14, [true, true], &l);
         for z in [-1.0f32, 1.0] {
             let path: Vec<(Vec3, Vec3)> = (0..=5).map(|i| i as f32 / 5.0).map(|t| (Vec3::new(0.0, h * (1.0 - t) - 0.004, z * (0.085 * (1.0 - t).powf(0.7) + 0.012)), Vec3::new(0.0, 0.35, z).normalize())).collect();
-            band(&mut m, &path, 0.045, 0.004, matt([0.92; 3], 0.4));
+            band(&mut m, &path, 0.045, 0.004, dyed(0.92, 0.4));
         }
         return m;
     }
     let (w, d, h) = if kind == 0 { (0.165, 0.058, 0.38) } else { (0.125, 0.05, 0.30) };
     let top = -0.115;
-    let paper = matt(WHITE, 0.75);
-    let mark = matt([0.35, 0.35, 0.35], 0.6);
+    let paper = dyed(FULL, 0.75);
+    let mark = dyed(0.35, 0.6);
     let v = Vec3::new;
     // the two broad sides, with a mark in the middle; the narrow ones are folded in
     for s in [-1.0f32, 1.0] {
@@ -378,9 +382,9 @@ fn shopping_bag(kind: usize) -> Mesh {
         let zf = s * fold;
         for (x0, x1, zz0, zz1) in [(-d, 0.0, z, zf), (0.0, d, zf, z)] {
             let c = [v(x0, top - h, z), v(x1, top - h, z), v(x1, top, zz1), v(x0, top, zz0)];
-            quad(&mut m, if s > 0.0 { c } else { [c[1], c[0], c[3], c[2]] }, matt([0.86; 3], 0.75), 0.9);
+            quad(&mut m, if s > 0.0 { c } else { [c[1], c[0], c[3], c[2]] }, dyed(0.86, 0.75), 0.9);
         }
-        bar(&mut m, &arch(s * d, top, 0.055, 0.118, 8), 0.0028, 4, matt([0.6; 3], 0.8));
+        bar(&mut m, &arch(s * d, top, 0.055, 0.118, 8), 0.0028, 4, dyed(0.6, 0.8));
     }
     // tissue on top of what is in it, and the bottom
     quad(&mut m, [v(-d, top - 0.05, -w), v(-d, top - 0.05, w), v(d, top - 0.035, w), v(d, top - 0.035, -w)], matt([0.7; 3], 0.9), 0.5);
@@ -390,7 +394,7 @@ fn shopping_bag(kind: usize) -> Mesh {
 
 fn briefcase() -> Mesh {
     let mut m = Mesh::default();
-    let hide = matt(WHITE, 0.42);
+    let hide = dyed(FULL, 0.42);
     let (w, d, top, h) = (0.205, 0.045, -0.045, 0.285);
     let l = |_: usize, _: Vec3| hide;
     loft(&mut m, &[ring(top - h, d - 0.01, w - 0.01, 0.9), ring(top - h + 0.012, d, w, 0.9), ring(top - 0.012, d, w, 0.9), ring(top, d - 0.01, w - 0.01, 0.9)], 24, [true, true], &l);
@@ -398,7 +402,7 @@ fn briefcase() -> Mesh {
     for s in [-1.0f32, 1.0] {
         let y = top - 0.10;
         let c = [Vec3::new(s * (d + 0.003), y, -s * -(w - 0.012)), Vec3::new(s * (d + 0.003), y, -s * (w - 0.012)), Vec3::new(s * (d + 0.003), top - 0.006, -s * (w - 0.012)), Vec3::new(s * (d + 0.003), top - 0.006, -s * -(w - 0.012))];
-        quad(&mut m, c, matt([0.82; 3], 0.42), 1.0);
+        quad(&mut m, c, dyed(0.82, 0.42), 1.0);
         for z in [-0.12, 0.12] {
             bar(&mut m, &[Vec3::new(s * (d + 0.004), y + 0.004, z), Vec3::new(s * (d + 0.004), y - 0.03, z)], 0.007, 4, STEEL);
         }
@@ -412,21 +416,21 @@ fn basket() -> Mesh {
     // (withies go round in turns, light and dark)
     let l = |i: usize, p: Vec3| {
         let k = ((p.z.atan2(p.x) * 7.0).floor() as i32 + i as i32).rem_euclid(2);
-        matt([[1.0; 3], [0.62; 3]][k as usize], 0.85)
+        dyed([1.0, 0.62][k as usize], 0.85)
     };
     let top = -0.20;
     let rs: Vec<Ring> = (0..=9).map(|i| i as f32 / 9.0).map(|t| ring(top - 0.17 * (1.0 - t), 0.085 + 0.030 * t.sqrt() + if (t * 9.0) as i32 % 2 == 0 { 0.003 } else { 0.0 }, 0.12 + 0.045 * t.sqrt() + if (t * 9.0) as i32 % 2 == 0 { 0.003 } else { 0.0 }, 0.05)).collect();
     loft(&mut m, &rs, 28, [true, false], &l);
     // a cloth over what is in it
     loft(&mut m, &[ring(top - 0.02, 0.112, 0.160, 0.05), ring(top + 0.012, 0.085, 0.12, 0.05), ring(top + 0.026, 0.03, 0.05, 0.0)], 14, [false, true], &|_, _| matt([1.0, 1.0, 1.0], 0.95));
-    bar(&mut m, &arch(0.0, top - 0.02, 0.163, 0.225, 12), 0.0075, 6, matt([0.8; 3], 0.8));
+    bar(&mut m, &arch(0.0, top - 0.02, 0.163, 0.225, 12), 0.0075, 6, dyed(0.8, 0.8));
     m
 }
 
 /// A bag of leather, narrower at the top: half its sizes at the bottom, its height, below `top`.
 fn hide_bag(m: &mut Mesh, w: f32, d: f32, h: f32, top: f32, at: Vec3) {
-    let hide = matt(WHITE, 0.45);
-    let seam = matt(DARK, 0.5);
+    let hide = dyed(FULL, 0.45);
+    let seam = dyed(DARK, 0.5);
     let mut rs = vec![
         ring(top - h, d * 0.75, w * 0.92, 0.6),
         ring(top - h + 0.014, d, w, 0.6),
@@ -451,7 +455,7 @@ fn handbag() -> Mesh {
         let mut a = arch(s * 0.030, -0.165, 0.070, 0.172, 10);
         // (round the forearm, not together over it)
         a.iter_mut().for_each(|p| p.x = s * 0.020);
-        bar(&mut m, &a, 0.0055, 5, matt(DARK, 0.45));
+        bar(&mut m, &a, 0.0055, 5, dyed(DARK, 0.45));
         for z in [-0.070, 0.070] {
             bar(&mut m, &[Vec3::new(s * 0.026, -0.185, z), Vec3::new(s * 0.022, -0.155, z)], 0.0075, 5, STEEL);
         }
@@ -512,8 +516,8 @@ fn backpack(r: &Rig) -> Mesh {
     let mut m = Mesh::default();
     let k = r.k;
     let s = r.shoulder();
-    let cloth = matt(WHITE, 0.72);
-    let trim = matt(DARK, 0.65);
+    let cloth = dyed(FULL, 0.72);
+    let trim = dyed(DARK, 0.65);
     let (h, w, d) = (0.45 * k, 0.148 * k, 0.078 * k);
     let top = s.y + 0.015 * k;
     let mid_z = r.back - d - 0.002;
@@ -568,7 +572,7 @@ fn shoulder_bag(r: &Rig) -> Mesh {
     let bag = Vec3::new((r.hip() + d + 0.004).max(s.x.abs() * 0.92), 0.0, mid.z - 0.02 * k);
     let top = s.y - 0.40 * k;
     hide_bag(&mut m, w, d, h, top, bag);
-    let strap = matt(DARK, 0.5);
+    let strap = dyed(DARK, 0.5);
     let over = over_shoulder(r, x, mid, -0.05, PI + 0.05, 18);
     let end = |z: f32| (Vec3::new(bag.x, top - 0.03 * k, bag.z + z), Vec3::X);
     let mut path = vec![end(w * 0.62)];

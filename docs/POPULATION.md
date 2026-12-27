@@ -141,6 +141,23 @@ whoever is speaking, to the show, or to the player passing by. Every stance name
 (`idle_talk`, `idle_phone`, `sit_idle`, `consume`, `fix_kneel`, `crouch_idle`...) and falls back to `idle` or `walk`
 when the model does not have them; sitting without a clip uses the seated pose layer.
 
+### What they have with them
+
+Umbrellas, bags, cups and phones follow from who somebody is, where they come from, the weather and the year of their town
+(`src/population/things.rs`); nothing of it is saved.
+
+| Thing | Who |
+| --- | --- |
+| umbrella | about 70% of adults in heavy rain, fewer in a drizzle or in the 19th century, nobody before 1780; whoever walks close beside its owner shares it. Distant figures have them too |
+| backpack, shoulder bag, handbag, briefcase | about half of the adults and most pupils and students, always the same one; none on duty |
+| shopping bag (a basket before 1900) | most who come from a shop, some who stroll |
+| parcel | a few on their way home |
+| coffee | from 1990: most in the morning, some at lunch, many who eat outside |
+| phone | from 1995 to call, from 2008 to look at: about one in six who walk, most who wait. The young more, the old less |
+
+They are drawn and held by `src/carry/`, for any person with the generated skeleton: `data.carry` of an entity lists the
+things, see [CHARACTER_STUDIO.md](CHARACTER_STUDIO.md#things-in-their-hands).
+
 ## Four levels of detail
 
 Everyone is simulated all the time, at the detail their distance from the player needs:
