@@ -196,6 +196,8 @@ impl PlanetMap {
         let mut lk = Vec2::ZERO;
         // (the rivers near: shares by closeness, so that where two meet the width and the level go over from one to the other)
         let mut s = 0.0f32;
+        // (how steep it runs, going over from one line to the next: `fall` is the nearest line's alone)
+        let mut slope = 0.0f32;
         let mut best = f32::MAX;
         for j in 0..3 {
             for k in 0..3 {
@@ -227,6 +229,7 @@ impl PlanetMap {
                 s += g;
                 out.lv += g * mix(l0, l1, u);
                 out.hw += g * mix(h0, h1, u);
+                slope += g * (l0 - l1).max(0.0) / l2.sqrt();
                 if d2 < best {
                     best = d2;
                     let l = l2.sqrt();
@@ -237,6 +240,7 @@ impl PlanetMap {
         }
         if s > 0.0 {
             out.lv /= s;
+            slope /= s;
             out.vw = (out.hw / s).min(0.25 * out.reach);
             out.hw = out.vw;
             out.d = best.sqrt();
@@ -270,13 +274,18 @@ impl PlanetMap {
                 if small > 0.0 {
                     let rag = vnoise3(p, 1, 2, self.seed ^ BEND_SEED).x;
                     // (and the run lies slantwise over the bed, from the gravel bar down to the cut bank)
-                    let u = out.lv / STEP + 0.4 * rag + 1.2 * (out.bank - 0.5);
+                    let hill = smoothstep(0.04, 0.14, slope);
+                    let u = out.lv / STEP + (0.4 * rag + 1.2 * (out.bank - 0.5)) * (1.0 - 0.85 * hill);
                     let run = u - u.floor();
-                    let lv = STEP * (u.floor() + 0.36 + smoothstep(0.72, 1.0, run));
+                    // (on a steep hillside the pools are a stride long: a drop on the last quarter of each stood there as a
+                    // stack of separate sheets, so there the water runs on from one to the next)
+                    let lip = mix(0.72, 0.10, hill);
+                    let lv = STEP * (u.floor() + 0.36 + smoothstep(lip, 1.0, run));
                     let on = small * smoothstep(1.0, 3.0, out.lv);
-                    out.rapid = on * smoothstep(0.72, 0.82, run) * (1.0 - smoothstep(0.94, 1.0, run));
+                    out.rapid = on * smoothstep(lip.max(0.45), lip.max(0.45) + 0.10, run) * (1.0 - smoothstep(0.94, 1.0, run));
                     out.lv = mix(out.lv, lv, on);
-                    out.d = (out.d + small * rag * (0.6 * out.hw).min(1.2)).max(0.0);
+                    // (the edge is ragged, the middle always deep: or stones lay dry from bank to bank)
+                    out.d = (out.d + small * rag * (0.6 * out.hw).min(1.2) * smoothstep(0.0, 0.8 * out.hw, out.d)).max(0.0);
                 }
             }
         }
@@ -331,7 +340,7 @@ pub fn cut(g: &GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> (f32, f32, f32) {
     if g.d < g.reach {
         let lv = sea + g.lv * ks;
         // (a brook is shallow, and shallower still where it runs over stones)
-        let depth = (0.2 * g.hw + mix(0.25, 0.6, smoothstep(1.0, 8.0, g.hw))).min(6.0) * (1.0 - 0.45 * g.rapid);
+        let depth = (0.2 * g.hw + mix(0.25, 0.6, smoothstep(1.0, 8.0, g.hw))).min(6.0) * (1.0 - 0.25 * g.rapid);
         // (the floor of the valley, and its sides: 24 degrees, or as wide as there is room)
         let fp = 1.6 * g.vw + 4.0;
         let wall = (30.0 + 2.2 * (h - lv - 1.0).max(0.0)).min(g.reach - fp);

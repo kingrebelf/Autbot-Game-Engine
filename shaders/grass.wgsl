@@ -10,7 +10,7 @@ const SPACING: f32 = 0.42;
 const BLADES: u32 = 7u;
 // Close to the eye the under-layer is blades too, UNDER more a tuft, short and thin, each with its own foot, and its cards
 // are small tufts opening from one foot: a broad card's row of blades is a comb once one looks down at it.
-const UNDER: u32 = 22u;
+const UNDER: u32 = 30u;
 const UNDER_FROM: f32 = 6.0;
 const UNDER_TO: f32 = 8.9;
 // Under-layer: short cards, each cut into a row of fine blades in the fragment shader (thatch,
@@ -76,7 +76,7 @@ fn crop_stand(crop: i32, p: vec2f) -> vec2f {
     let a = vnoise_d(p * 0.085, 63u).x;
     let b = vnoise_d(p * 0.31 + 7.7, 64u).x;
     let laid = select(0.0, smoothstep(0.42, 0.72, vnoise_d(p * vec2f(0.055, 0.085) + 31.0, 65u).x + 0.22 * b), crop == 0);
-    return vec2f((1.0 + 0.34 * a + 0.24 * b) * (1.0 - 0.26 * laid), laid);
+    return vec2f((1.0 + 0.40 * a + 0.34 * b) * (1.0 - 0.26 * laid), laid);
 }
 // How tall the plants stand for being near the field's edge, 0.40 to 1: poor and trodden, so the crop rises from its margin
 // instead of standing there like a wall (tuft_make puts it in the free bits beside the crop's number).
@@ -215,7 +215,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         crop = f.crop;
         field = crop >= 0;
         // (the crop ends raggedly, and the wild grass of the margin runs in among its last plants)
-        let run = f.edge + 2.6 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.045, 67u).x + 1.1 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.16, 68u).x;
+        let run = f.edge + 3.6 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.045, 67u).x + 2.0 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.16, 68u).x;
         rim = smoothstep(-0.5, 5.5, run) * (0.85 + 0.15 * rand_u(h0 + 34u));
         if (field && crop != 4 && rand_u(h0 + 33u) > smoothstep(-0.2, 2.6, run)) { crop = 4; margin = true; }
         if (crop >= 0 && crop != 4) {
@@ -231,7 +231,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
     }
     if (crop == 4) {
         crop = -1; // a pasture: the meadow grass, grazed short of its best
-        grows = select(0.85, 1.0, margin); // (no beast grazes the strip along a field: it stands as high as the meadow outside)
+        grows = select(1.0, 1.15, margin); // (no beast grazes the strip along a field: it stands as high as the meadow outside)
     } else if (grows <= 0.0) {
         // (some way further than they are drawn, as above)
         if (mul > 1 || dist > MOWN_FAR + 6.0) { return out; }
@@ -291,7 +291,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         var tussock = 0.34 * dry_turf;
         if (mul == 1 && dry_turf > 0.0) { tussock = 0.85 * dry_turf * (1.0 - smoothstep(0.8, 1.3, distance(clump_of(ci, jitter).at, vec2f(ci) + jitter))); }
         // (where grass covers most of the ground its thin places are short turf, not bare soil)
-        let sod = 0.55 * smoothstep(0.50, 0.70, bs.a.w) * (1.0 - dry_turf);
+        let sod = 0.80 * smoothstep(0.50, 0.70, bs.a.w) * (1.0 - dry_turf);
         amount *= max(max(1.0 - smoothstep(tb - 0.2, tb + 0.2, pn), tussock), sod) * (1.0 - smoothstep(0.3, 0.7, bs.d.z)) * (1.0 - smoothstep(0.4, 0.8, bs.e.y));
         // open water of the pools carries no grass (reeds stand in the shallow rim), and where heather
         // or sage covers the ground the grass is thin (the same fields terrain.wgsl paints them with)
@@ -467,7 +467,7 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     let bseed = h0 + blade * 7919u;
     if (rand_u(bseed + 20u) < bunch * smoothstep(0.35, 0.9, cb.d)) { return o; }
     // a plant's flowering stems stand over its leaves from early summer until winter breaks them
-    var culm = !cb.mown && blade == 0u && rand_u(bseed + 14u) < (0.16 + 0.75 * cb.hue * cb.tall + 0.30 * smoothstep(0.35, 0.95, amount) * (1.0 - bunch) * select(1.0, 0.0, cb.wood)) * smoothstep(0.6, 1.1, sea.x) * (1.0 - smoothstep(2.9, 3.6, sea.x)) * smoothstep(0.35, 0.8, amount);
+    var culm = !cb.mown && blade == 0u && rand_u(bseed + 14u) < (0.20 + 0.75 * cb.hue * cb.tall + 0.42 * smoothstep(0.35, 0.95, amount) * (1.0 - bunch) * select(1.0, 0.0, cb.wood)) * smoothstep(0.6, 1.1, sea.x) * (1.0 - smoothstep(2.9, 3.6, sea.x)) * smoothstep(0.35, 0.8, amount);
     if (crop >= 0) { culm = crop == 0; }
     // blades of one tuft share a root and splay outwards, and lean with their clump
     // (the leaves of a planted row's plants stand round in a ring)
@@ -510,12 +510,12 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     if (under) {
         root = p + (vec2f(rand_u(bseed + 1u), rand_u(bseed + 5u)) - 0.5) * SPACING * 1.15;
         height = (0.07 + 0.17 * r2 * r2 + 0.06 * r3) * (0.55 + 0.6 * amount) * (0.7 + 0.6 * patch_n) * mix(1.0, tb.tall, 0.6) * mix(1.0, sea.w, 0.6) * (1.0 - smoothstep(UNDER_FROM, UNDER_TO, away));
-        height *= 1.0 + 0.85 * lush;
+        height *= 1.0 + 1.30 * lush;
         lean = 0.35 + 0.95 * r3;
         width = (0.0010 + 0.0013 * rand_u(bseed + 4u)) * (1.0 + 0.55 * lush);
         width = max(width, away * 0.00085 * lush);
         // Last year's grass lies between the living: a mat of pale straw every way across, a finger deep.
-        lying = !cb.wood && rand_u(bseed + 40u) < 0.45;
+        lying = !cb.wood && rand_u(bseed + 40u) < 0.36;
         if (lying) {
             height = (0.12 + 0.24 * r2) * (0.6 + 0.5 * amount) * mix(1.0, tb.tall, 0.5) * (1.0 - smoothstep(UNDER_FROM, UNDER_TO, away));
             width = max(0.0013 + 0.0015 * r3, away * 0.0011);
@@ -597,6 +597,14 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     let across = select(perp, vec2f(-to.y, to.x) / max(length(to), 0.01), culm);
     var off = across * s * w + bend * height;
     var rise = height * (t - 0.38 * lean * t * t * t);
+    // here and there a long blade or a stalk has snapped: from the break on it hangs
+    let snapped = !under && crop < 0 && !cb.mown && nv == 33u && rand_u(bseed + 43u) < 0.10;
+    if (snapped) {
+        let at = 0.45 + 0.30 * rand_u(bseed + 44u);
+        let past = max(t - at, 0.0);
+        off += dir * height * past * 0.75;
+        rise -= height * past * 1.45;
+    }
     if (lying) {
         off = across * s * w + dir * height * t;
         rise = 0.008 + 0.045 * rand_u(bseed + 41u) * (1.0 - 0.6 * t) + height * 0.22 * r3 * t * (1.0 - t);
@@ -610,6 +618,12 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * (0.25 + lean * t) + vec3f(across.x, 0.0, across.y) * s * 0.55);
     // blades pressed over by a gust turn their paler, shinier face to the sky: the silver wave that crosses a meadow
     var c = grass_tinted(grass_albedo(p, bseed, t, sea, 1.0), tb.tint) * clump_tone(cb);
+    // many a long blade is withering from its tip down, some have died where they stand
+    if (!under && !culm && crop < 0 && !cb.mown) {
+        let old = rand_u(bseed + 45u);
+        let wilt = mix(1.05, 0.10, smoothstep(0.45, 1.0, old));
+        c = mix(c, vec3f(0.235, 0.172, 0.092) * (0.75 + 0.5 * r3), 0.85 * smoothstep(wilt, wilt + 0.30, t));
+    }
     // the seeds ripen from green to straw
     if (culm) { c = mix(c, mix(vec3f(0.112, 0.108, 0.056), vec3f(0.245, 0.205, 0.112), clamp(smoothstep(0.9, 1.9, sea.x) * 0.7 + 0.5 * bunch + 0.4 * (cb.tall - 0.5), 0.0, 1.0)), smoothstep(0.30, 0.72, t)); }
     if (lying) { c = mix(vec3f(0.128, 0.100, 0.058), vec3f(0.262, 0.216, 0.134), rand_u(bseed + 42u)) * (0.62 + 0.30 * r3); }

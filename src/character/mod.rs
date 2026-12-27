@@ -340,7 +340,7 @@ fn water_surface(e: &Engine, dir: DVec3) -> Option<f64> {
     if ground >= wl {
         return None;
     }
-    Some(wl as f64 + crate::swell::offset(dir * body.radius, wl - ground, wl - body.sea_level, e.time, e.settings.wind) as f64)
+    Some(wl as f64 + crate::swell::lift(body, &e.body_stamps[fb], dir, wl - ground, wl, e.time, e.settings.wind) as f64)
 }
 
 /// After the player (and vehicles) moved: facing, state, camera, body and animation.

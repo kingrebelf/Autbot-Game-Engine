@@ -8,6 +8,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - People walked in the same half metre of a pavement, however wide it was, and crossed the street in one tight bunch. They now use
   most of the width of pavements and crossings, keep a foot's width from the kerb and go round lamp posts.
 
+### Brooks that run
+- A brook on a hillside is one run of water from pool to pool. Its pools ended in hard, straight lines with dry stones between them, like
+  sheets of glass laid one behind the other.
+- The water thins out between the stones in an uneven line and breaks white where it drops.
+- The bed under it no longer glints like metal and has no black holes; stones on steep banks are round.
+
 ### Evenings out
 - People of a town have evenings out: dinner, a bar, a walk between them, one grown-up in six on a working day and one in four on
   Fridays and Saturdays. At half past ten at night downtown had nobody on foot.
@@ -76,6 +82,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Sharp ripples on near water
 - Water in front of the camera has fine, sharp ripples 5 cm to half a metre long. It was a smooth surface with long streaks.
 - Clouds mirror in the sea as soft patches. Their edges lay on near water as thin pale outlines, like contour lines on a map.
+
+### Calm bays
+- A wide bay only a metre or two deep has no breakers any more, whose foam lay on it in flat patches far from the shore:
+  waves come in only where the sea is deep within 60 m, and a sheltered edge just laps. Boats, swimmers and floating
+  things follow the same rule (`swell::lift`).
+- Wet shingle a dozen metres off and more no longer shows a fine bluish grain.
 
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
@@ -247,6 +259,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
+
+### Pools of light in halls
+
+- **Ceiling discs** in modern halls and corridors throw a pool of light on the floor that fades towards the walls.
+- **Lifts** have a steel surround, brushed and scuffed doors and a lit floor sign.
 
 ### Lift doors, light in the shadows
 
@@ -1057,7 +1074,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Shops with a trade, a name and rooms to match
 - Downtown corners: the ground between a paved lot and the pavements round it is paved too. A patch of lawn used to lie at the
-  corner of a crossing, and a thin line of grass between the paving and the pavement where a street runs a little further off.
+  corner of a crossing, and a thin line of grass between the paving and the pavement where a street runs a little further off. The slope from
+  the pavement down to a shop is even, cast in squares like the pavement, instead of lying in folds along every hollow.
 - Roads: two pieces of a street that lap over each other or meet a few metres past a crossing now meet at one place, so a wide
   one narrows to the other instead of its kerb jumping.
 - Cities: the last faults the road check found in a city of 300,000 people are gone (0 clashes, open ends, jumps in width and bad connectors). Lanes run to where two roads meet end to end instead of stopping 4 m short; both lanes of a wide road go round a turning place side by side; streets that have met another are no longer led across a square; pieces of a street are joined at a crossing, not 9 m past it; kerbs keep their gaps in place when a road grows at its start; a road from an airport gate no longer goes round and crosses itself.
@@ -3540,6 +3558,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   anew, the first people on the pavement were dolls of a few boxes. The first dozen bodies are now made while the world
   loads.
 - Eyes have an iris from the first moment, also while their picture still loads.
+
+### Meadows down to one's feet
+- The first metres of a meadow are closed: more and longer short blades, and pastures as full as wild grass.
+- Long blades wither from the tip, more stalks bear seed heads, and here and there one has snapped.
+- Ripe grain is more uneven in height, and wild grass runs further in along its edge.
+- Trodden tracks cross grassland seen from the air, and its shrubs no longer look like dents.
 
 ### Hairlines, moist skin and pockets (people version 92)
 - Long hair and bobs start with single strands and fine short hairs that skin shows between, and end unevenly instead of at one cut.
