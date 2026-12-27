@@ -17,6 +17,7 @@ pub mod mind;
 pub mod model;
 pub mod sim;
 pub mod street;
+pub mod things;
 #[cfg(test)]
 mod tests;
 pub mod figures;

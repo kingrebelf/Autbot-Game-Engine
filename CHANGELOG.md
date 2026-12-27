@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Umbrellas, bags and phones
+- When it rains people put up umbrellas: a few at the first drops, most when it pours. Two who walk close together share one, and
+  distant crowds have them too. They are closed again when the rain stops.
+- People carry bags of their own (backpacks, shoulder bags, handbags, briefcases), come out of shops with shopping bags, and have a
+  coffee in their hand in the morning. Pupils and students have backpacks.
+- Many look at a lit phone or make a call while they stand, sit or walk. Phones, cups and backpacks follow the year of the town:
+  people of 1250 carry baskets.
+- `data.carry` puts any of these things in the hands of any generated person.
+
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
 - The waves that feed it now fall as whole white breakers with a sheet of torn foam behind them, where there were a few thin streaks. The

@@ -234,6 +234,8 @@ pub struct Engine {
     pub anims: crate::anim::Anims,
     /// blinks, looks, breath and speech of people near the camera (charlife/)
     pub charlife: crate::charlife::World,
+    /// umbrellas, bags and phones people have with them (carry/)
+    pub carry: crate::carry::World,
     /// hierarchy, selection, prefabs and hot reload (sceneedit/)
     pub sceneedit: crate::sceneedit::SceneEdit,
     /// BeamNG vehicles: mods, the soft-body simulation, driving (vehicle/world.rs)
@@ -567,6 +569,7 @@ impl Engine {
             cinematic: Default::default(),
             anims: Default::default(),
             charlife: Default::default(),
+            carry: Default::default(),
             sceneedit: Default::default(),
             vehicles: Default::default(),
             character: Default::default(),
@@ -2175,6 +2178,7 @@ impl Engine {
             crate::vehicle::editor::lights(self, b2r, center, &mut lights);
             crate::traffic::world::draw_far(self, b2r, center, &mut ents);
             crate::population::figures::draw(self, b2r, center, &mut ents);
+            crate::carry::draw(self, &list, b2r, center, &mut ents);
         }
         self.ents_drawn = ents.len();
         self.perf.cpu("bf ent list", slow.ms());
