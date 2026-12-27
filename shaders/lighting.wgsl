@@ -1576,7 +1576,10 @@ fn street_mirror(rel: vec3f, d: vec3f, y: f32, rough: f32, irr: vec3f, to_sun: f
     let plot = hash2(i32(floor(along)), i32(floor(select(q.x, q.y, abs(d_flat.y) > abs(d_flat.x)) / 60.0)), 744u);
     let storeys = f32(plot & 255u) / 255.0;
     let top = mix(4.6 + lot * 2.0 + tall * (8.0 + 42.0 * storeys * storeys), 7.5 + lot * 5.0 + crown * 3.0 + leaf * 0.9, tree) * there;
-    var hides = 1.0 - smoothstep(top - blur, top + blur, high);
+    // (a crown thins out towards its top and lets the sky through between its twigs: cut off like a roof, the line of
+    // the trees ran over a dark car as if half of it were painted grey)
+    let thin = tree * (1.0 - min(tall, 1.0) * 0.5);
+    var hides = 1.0 - smoothstep(top - blur - 3.4 * thin, top + blur + 0.9 * thin, high + leaf * 1.5 * thin);
     // (seen towards the sun they turn their shade to the mirror)
     let lit_side = mix(0.85, 0.30, smoothstep(-0.6, 0.6, to_sun));
     let green = vec3f(0.050, 0.066, 0.027) * (1.0 + 0.55 * leaf);
