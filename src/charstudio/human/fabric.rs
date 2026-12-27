@@ -235,7 +235,9 @@ impl Canvas {
                 // (it narrows towards its ends)
                 let w = w * (0.55 + 0.45 * e);
                 let u = across / if across > 0.0 { w } else { w * lean };
-                let k = (-u * u).exp() * e;
+                // (a deep fold comes to an edge, from which the cloth falls away straight, then slower: evenly round it
+                // would be a dent in foam)
+                let k = if wide > 1.2 { (0.35 - (u * u * 2.2 + 0.1225).sqrt()).exp() } else { (-u * u).exp() } * e;
                 let valley = (-((across - w * 1.9) / (w * 1.1)).powi(2)).exp() * e;
                 *h += amp * 4.6 * (k - 0.55 * valley);
                 *g *= 1.0 + 0.03 * wide * k - 0.085 * wide * valley;
@@ -363,6 +365,13 @@ impl Canvas {
     }
 }
 
+/// Where the hems of tops lie on the base body (dm): the pictures have their stitches and ribs there, the patterns are cut
+/// there (garments.rs). Were one moved without the other, the cloth would end in a bare cut.
+pub const HEM_TEE: f32 = 0.16;
+pub const HEM_KNIT: f32 = 0.18;
+pub const HEM_HOODIE: f32 = 0.15;
+pub const HEM_JACKET: f32 = 0.40;
+
 /// The kinds of garment with a picture of their own.
 pub const CUTS: &[&str] = &["tee", "shirt", "knitwear", "hoodie", "jacket", "suit", "coat", "tunic", "gown", "jeans", "trousers", "chinos", "joggers", "breeches"];
 
@@ -473,15 +482,20 @@ fn paint(kind: &str) -> Canvas {
             c.creases(l(1.5, -3.2), 5, 0.24, 1.2, -0.2, k * 0.6, 14);
             c.creases(l(1.2, -6.5), 7, 0.17, 1.6, 0.25, k, 15);
             c.creases(l(-1.4, -6.6), 7, 0.17, 1.6, -0.2, k, 16);
-            // the cloth that lies on the shoe and pushes up from there, what a bent knee leaves behind it and below it
-            // (few and long: many short ones that cross are paper that was crumpled, plain to see in pale cloth)
-            c.folds(l(1.6, -6.75), 3, 0.42, 2.9, 0.10, k * 3.2, 1.9, 17);
-            c.folds(l(-1.6, -6.85), 3, 0.42, 2.8, -0.14, k * 3.0, 1.9, 18);
-            c.folds(l(-1.65, -3.6), 4, 0.46, 2.9, 0.16, k * 3.1, 1.9, 19);
-            c.folds(l(1.9, -1.1), 3, 0.62, 3.4, -0.62, k * 2.7, 2.1, 21);
-            // over the knee, and from the crotch down the back of the thigh
-            c.folds(l(1.6, -3.3), 2, 0.60, 2.6, 0.26, k * 2.1, 2.0, 26);
-            c.folds(l(-2.1, -1.5), 3, 0.62, 3.2, 0.62, k * 2.5, 2.1, 27);
+            // Long folds from where the cloth is held to where it is free, few and with an edge. (Many short ones that cross
+            // are crumpled paper, evenly round ones dents in foam.)
+            // from the crotch out over the thigh, in front and down the back of it
+            c.folds(l(2.0, -0.75), 4, 0.40, 2.6, -0.50, k * 2.6, 1.5, 21);
+            c.folds(l(-2.2, -1.1), 4, 0.46, 3.0, 0.55, k * 2.6, 1.6, 27);
+            // from the hip bone down the outside
+            c.folds(l(0.55, -1.0), 2, 0.55, 3.0, -1.15, k * 1.7, 1.6, 28);
+            // behind the knee, and what runs round from there to over it
+            c.folds(l(-1.65, -3.55), 5, 0.34, 2.9, 0.14, k * 3.0, 1.5, 19);
+            c.folds(l(2.3, -3.5), 3, 0.40, 2.2, 0.38, k * 2.2, 1.5, 26);
+            c.folds(l(0.8, -3.7), 3, 0.42, 2.0, -0.34, k * 2.0, 1.5, 29);
+            // a break over the shoe, and the cloth pushed up from there
+            c.folds(l(1.6, -6.65), 4, 0.30, 3.0, 0.10, k * 3.2, 1.5, 17);
+            c.folds(l(-1.6, -6.75), 4, 0.32, 2.9, -0.14, k * 3.0, 1.5, 18);
         }
         if jean {
             // whiskers across the lap, the knee's own folds in front, honeycombs behind it
@@ -513,8 +527,10 @@ fn paint(kind: &str) -> Canvas {
         "tee" => {
             for o in [0.18, 0.23] {
                 c.stitch(&[a(-2.5, 1.5 - o), a(2.5, 1.5 - o)], 0.85);
-                c.stitch(&[t(-5.2, -0.35 + o), t(5.2, -0.35 + o)], 0.85);
+                c.stitch(&[t(-5.2, HEM_TEE + o), t(5.2, HEM_TEE + o)], 0.85);
             }
+            c.fold(&[a(-2.5, 1.5), a(2.5, 1.5)], 0.18, -1.0);
+            c.fold(&[t(-5.2, HEM_TEE), t(5.2, HEM_TEE)], 0.18, -1.0);
         }
         "shirt" => {
             // a yoke across the shoulder blades with two pleats, darts, cuffs
@@ -529,24 +545,26 @@ fn paint(kind: &str) -> Canvas {
                 c.line(&[a(u, 3.92), a(u + 0.05, 3.2)], 0.14, |d, t, _, h| *h += 0.8 * (-(d / 0.03).powi(2)).exp() * (1.0 - sm(0.1, 0.75, t)));
             }
             for o in [0.09] {
-                c.stitch(&[t(-5.2, -0.35 + o), t(5.2, -0.35 + o)], 0.88);
+                c.stitch(&[t(-5.2, o), t(5.2, o)], 0.88);
             }
+            c.fold(&[t(-5.2, 0.0), t(5.2, 0.0)], 0.09, -1.0);
         }
         "knitwear" => {
             c.ribs(a(-2.5, 4.0), a(2.5, 4.7), 0.045);
-            c.ribs(t(-5.2, 0.22), t(5.2, -0.42), 0.05);
+            c.ribs(t(-5.2, HEM_KNIT + 0.52), t(5.2, -0.42), 0.05);
         }
         "hoodie" => {
             c.ribs(a(-2.5, 4.0), a(2.5, 4.7), 0.05);
-            c.ribs(t(-5.2, 0.12), t(5.2, -0.5), 0.055);
+            c.ribs(t(-5.2, HEM_HOODIE + 0.50), t(5.2, -0.5), 0.055);
             for u in [2.55, -2.55] {
-                c.stitch(&[t(u, 4.0), t(u, 0.2)], 0.85);
+                c.stitch(&[t(u, 4.0), t(u, HEM_HOODIE + 0.5)], 0.85);
             }
         }
         "jacket" => {
             for o in [0.0, 0.06] {
                 c.stitch(&[a(-2.5, 4.30 + o), a(2.5, 4.30 + o)], 0.7);
                 c.stitch(&[t(-5.2, -0.05 + o), t(5.2, -0.05 + o)], 0.7);
+                c.stitch(&[t(-5.2, HEM_JACKET + 0.26 + o), t(5.2, HEM_JACKET + 0.26 + o)], 0.7);
             }
             c.seam(&[t(-2.6, 4.6), t(-5.2, 4.55)]);
             c.seam(&[t(2.6, 4.6), t(5.2, 4.55)]);

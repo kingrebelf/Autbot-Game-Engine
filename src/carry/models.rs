@@ -631,7 +631,7 @@ fn backpack(r: &Rig) -> Mesh {
         for (i, (a, f)) in turn.iter().zip(&far).enumerate() {
             let out = Vec3::new(a.sin(), 0.0, a.cos());
             let drop = i as f32 / 8.0 * 0.12 * k;
-            path.push((from + out * (if *f < 0.05 { most } else { *f } + 0.005) - Vec3::Y * drop, out));
+            path.push((from + out * (if *f < 0.05 { most } else { *f } + 0.010) - Vec3::Y * drop, out));
         }
         // (padded on the shoulder, a web below)
         let path = eased(path, 3);
@@ -639,6 +639,10 @@ fn backpack(r: &Rig) -> Mesh {
         let wide = |t: f32| (0.062 - 0.020 * t * t) * k;
         let thick = 0.010 * k;
         pad(&mut m, &path[..20], &wide, thick, cloth, trim);
+        // (it is sewn to the sack below its top edge: from where the pad leaves the back, straight down into the sack)
+        let (from, n) = path[0];
+        let sewn = Vec3::new(from.x * 0.86, (from.y - 0.05 * k).min(top - 0.045 * k), r.back - 0.022 * k);
+        band(&mut m, &[(sewn, n), (sewn.lerp(from, 0.5) - Vec3::Z * 0.004 * k, n), (from + n * thick * 0.5, n), (path[1].0 + path[1].1 * thick * 0.5, path[1].1)], 0.056 * k, thick * 0.8, cloth);
         // a web sewn onto the pad, a bar of thread across it here and there
         let on = |i: usize, up: f32| (path[i].0 + path[i].1 * (thick * up), path[i].1);
         band(&mut m, &(8..20).map(|i| on(i, 0.98)).collect::<Vec<_>>(), 0.021 * k, 0.0014, web);

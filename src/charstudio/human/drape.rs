@@ -292,13 +292,16 @@ impl Form {
         // the cloth beside what was lifted comes up with it, less and less: skin that is drawn ends along a line of its
         // triangles, and where cloth had been pressed in under a cardigan that line stood across the chest as teeth
         let mut up: Vec<Vec3> = p.pos.iter().zip(&was).map(|(a, b)| *a - *b).collect();
+        // (the strip turned in at a hem may come up a long way under its cloth, and takes nothing along: its neighbours stood
+        // through a sleeve as torn corners)
+        let strip: Vec<bool> = up.iter().zip(&m).zip(&face).map(|((u, m), f)| (m.m * *u).dot(*f) < 0.0).collect();
         for _ in 0..24 {
             let mut more = false;
             for t in &p.tris {
                 for k in 0..3 {
                     let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
                     let fall = (was[a] - was[b]).length() * 0.3;
-                    for (a, b) in [(a, b), (b, a)] {
+                    for (a, b) in [(a, b), (b, a)].into_iter().filter(|(_, b)| !strip[*b]) {
                         let want = (up[b].length() - fall).min(room[a]);
                         if want > up[a].length() + 1e-5 {
                             up[a] = up[b].normalize_or_zero() * want;
