@@ -2175,6 +2175,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (alluv > 0.0) {
         soil_w = max(soil_w, 0.95 * alluv);
         peb_w = max(peb_w, alluv * (0.25 + 0.6 * smoothstep(0.35, 0.60, patch_n + 0.4 * (var2 - 0.5))));
+        // (running water carries the mud off: the bed itself is washed stones, up to a ragged line at the water's edge)
+        let washed = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl - 0.12, wl + 0.10, h + 0.25 * (var2 - 0.5)));
+        peb_w = max(peb_w, alluv * 0.95 * washed);
+        soil_w *= 1.0 - 0.6 * washed;
     }
     // The rock of the region (rock_kind): bedrock, and the scree and shingle it breaks into.
     var rk_k = vec4f(0.0, 1.0, 0.0, 0.0);
