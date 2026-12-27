@@ -85,6 +85,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - A brook drops its sand in bars, with stones and cut earth between them, and the steep sides of its bed are earth under the water.
 - Old crust, greyer and glazed, shows in torn rags through the fresh snow close by. It thins out at its edges.
 - The bed of a brook is silted smooth, without lines of light and shade along its slopes.
+- Stones beside and under a brook are wet and dark instead of one milky blue, and dry a hand's width above the water.
+- Sandstone walls close by have thick beds of smooth stone between those that crumble, no longer one pattern of slabs from foot to brim.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
