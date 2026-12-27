@@ -1893,6 +1893,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             o.basis = mix(o.basis, grey * vec3f(0.62, 0.64, 0.68), 0.85 * (1.0 - smoothstep(0.12, 0.30, q)));
         }
     }
+    // (frost blocks lie where snow does: less than no moss tells veg_material to lay a cap of it on them)
+    if (mat == MAT_TRIPLANAR && (inst.packed & 0x3fu) == 61u) { o.color.g = -1.0; }
     // (layer 4 of the plain-colour material: the stones of the low-poly art style)
     if (mat == MAT_CAP && layer == 4u) { o.color *= max(vec3f(1.0) + AX.b.rgb * 1.3, vec3f(0.10)); }
     o.uv = v.uv;
@@ -2516,6 +2518,14 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let patch_n = fbm(i.opos.xz * 1.9 + vec2f(f32(i.seed % 17u)), 3u, 78u) * 0.5 + 0.5;
         var moss = i.color.g * smoothstep(0.35, 0.8, geo.y + 0.25 * geo.z) ;
         if (layer == SURF_LITTER) { moss = 0.0; } // (ground agent)
+        // Snow on a stone that stands in it: a cap on the top, thin and torn at its edge, and a bank blown against the foot.
+        if (layer == SURF_ROCK && i.color.g < -0.5) {
+            let rag = 0.5 * (patch_n - 0.5) + 0.35 * (0.5 - a.a);
+            let cap = max(smoothstep(0.62, 0.78, geo.y + rag), 1.0 - smoothstep(0.10, 0.20, i.opos.y - 0.5 * rag));
+            m.albedo = mix(m.albedo, vec3f(0.75, 0.77, 0.81), cap);
+            m.roughness = mix(m.roughness, 0.6, cap);
+            m.normal = normalize(mix(m.normal, geo, 0.7 * cap));
+        }
         moss = smoothstep(0.62, 0.86, moss * 0.42 + patch_n * 0.62 + (0.5 - a.a) * 0.5); // (ground agent) patchy, in the hollows of the grain
         if (moss > 0.01) {
             let ma = textureSampleGrad(surf_a, veg_samp, py * 2.0, SURF_MOSS, gy1 * 2.0, gy2 * 2.0);
@@ -2719,13 +2729,13 @@ fn imp_boughs(i: VOut, depth: vec3f, n: vec3f, pix: f32) -> vec4f {
 // sprays are alike.
 fn leaf_tuft(i: VOut) -> f32 {
     let o = f32(i.seed % 61u);
-    return 0.75 * (vnoise_d(vec2f(i.opos.x * 5.6 + o, i.opos.y * 5.1), 211u).x + vnoise_d(vec2f(i.opos.z * 6.3 - o, i.opos.y * 6.0 + 17.3), 223u).x);
+    return 0.75 * (vnoise_d(vec2f(i.opos.x * 8.9 + o, i.opos.y * 8.1), 211u).x + vnoise_d(vec2f(i.opos.z * 9.7 - o, i.opos.y * 9.2 + 17.3), 223u).x);
 }
 // How much of a broadleaf spray is there, some way off, 0 to 1: sky shows between its tufts and its rim is frayed. The card's
 // own image has shrunk to an even oval by then, and a crown of even ovals is a stack of plates.
 fn spray_lace(i: VOut) -> f32 {
     let rim = length(vec2f((i.uv.x - 0.5) * 2.0, (i.uv.y - 0.5) * 1.8));
-    return smoothstep(-0.10, 0.12, leaf_tuft(i) + 0.50 - 0.68 * rim);
+    return smoothstep(-0.10, 0.12, leaf_tuft(i) + 0.50 - 0.60 * rim);
 }
 
 // Coverage of a fragment (1 or 0). The one place that decides which pixels

@@ -1057,6 +1057,11 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             let cover = bsamp.as_ref().map(|b| b.grass_cover * (1.0 - b.snow).max(0.0) * (1.0 - b.bare_rock).max(0.0)).unwrap_or(1.0);
             let thick = procgen::smoothstep(0.38, 0.68, f2(11, 10, 2, 0xb2));
             let edge = procgen::smoothstep(0.02, 0.2, dens) * (1.0 - procgen::smoothstep(0.3, 0.75, dens));
+            // the chance that a cell of the tree lattice holds a tree here
+            let stand = {
+                let sown = dens * (0.30 + 0.55 * thick) * (1.0 - 0.25 * edge) * stand_k * fl.map(|f| f.tree_density).unwrap_or(1.0);
+                (sown * (1.0 + 1.6 * procgen::smoothstep(0.08, 0.40, sown))).min(0.96)
+            };
             let ch = body.climate_height(h, up);
             // the rim of a moss carpet (same fields as moss_raw in terrain.wgsl, without the
             // metre-scale hollows): cushions, grass, herbs and ferns grow out over the edge there
@@ -1084,6 +1089,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 let grass_patch = procgen::smoothstep(0.4, 0.65, f2(17, 9, 2, 0xe3));
                 let flower_patch = procgen::smoothstep(0.56, 0.7, f2(15, 8, 2, 0xe2));
                 let damp = procgen::smoothstep(0.55, 0.85, moist);
+                // (where a giant fell, and wherever the trees stand far apart, the floor has light: its broken twigs lie there, and moss, herbs and grass come up)
+                let lit = if forest > 0.0 && !barren { gap_at(body, p).max(1.0 - procgen::smoothstep(0.16, 0.46, stand)) * forest } else { 0.0 };
                 let (fl, fo) = if barren { (0.0, 0.0) } else { (forest * lit_slope, open * grass_ok * cover) };
                 let bio_on = clim.is_some();
                 // (archetype, probability, min scale, max scale, clearance from large props in metres)
@@ -1093,12 +1100,12 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     // (the wind sweeps leaves into drifts a few strides across; between them they lie thinner)
                     (ARCH_LEAFLITTER, fl * broad * (0.50 + 0.46 * procgen::smoothstep(0.38, 0.62, f2(20, 7, 2, 0xe5))) * cw("leaflitter").min(1.6), 0.8, 1.3, -0.1),
                     (ARCH_CONES, fl * conif * 0.16 * cw("cones"), 0.8, 1.2, 0.0),
-                    (ARCH_TWIGS, fl * 0.05 * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 }, 0.3, 0.6, 0.1),
-                    (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * (damp * 0.03 + conif * 0.02) + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) }, 0.7, 1.6, 0.05),
+                    (ARCH_TWIGS, (fl * 0.05 + lit * 0.05) * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 }, 0.3, 0.6, 0.1),
+                    (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * (damp * 0.03 + conif * 0.02) + lit * 0.02 + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) }, 0.7, 1.6, 0.05),
                     (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 * wrack + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks * under_snow, 0.6, 1.8, 0.0),
                     (ARCH_MUSHROOM, fl * moist * 0.012 * cw("mushroom"), 0.7, 1.4, 0.15),
-                    (ARCH_TURF, (fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + rim * 0.22) * green, 0.7, 1.4, 0.15),
-                    (ARCH_HERB, (fo * 0.06 + fl * broad * 0.03 + rim * 0.06) * green * cw("herb").min(2.0) * va.under, 0.7, 1.3, 0.15),
+                    (ARCH_TURF, (fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + lit * lit_slope * (0.10 + 0.45 * grass_patch) + rim * 0.22) * green, 0.7, 1.4, 0.15),
+                    (ARCH_HERB, (fo * 0.06 + fl * broad * 0.03 + lit * 0.07 + rim * 0.06) * green * cw("herb").min(2.0) * va.under, 0.7, 1.3, 0.15),
                     (ARCH_FLOWER, fo * flower_patch * 0.025 * cw("flower") * va.under * va.sp("flower"), 0.8, 1.2, 0.15),
                     (ARCH_FLOWER2, fo * flower_patch * 0.025 * cw("flower2") * va.under * va.sp("flower2"), 0.8, 1.2, 0.15),
                 ];
@@ -1137,8 +1144,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 let age = (stand_age * (1.0 - 0.25 * thick) * (1.0 - 0.35 * edge) * (1.0 - 0.9 * gap)).clamp(0.0, 1.0);
                 // Seeds land nearly everywhere the woods are closed; room and light decide who stays (`Rivals`).
                 let tree_density = fl.map(|f| f.tree_density).unwrap_or(1.0);
-                let sown = dens * (0.30 + 0.55 * thick) * (1.0 - 0.25 * edge) * stand_k * tree_density;
-                let mut stand = (sown * (1.0 + 1.6 * procgen::smoothstep(0.08, 0.40, sown))).min(0.96);
+                let mut stand = stand;
                 if krumm > 0.0 {
                     stand *= 1.0 + krumm * (2.4 * procgen::smoothstep(0.50, 0.66, f2(3, 5, 1, 0xc9)) - 0.6);
                 }
@@ -1377,26 +1383,30 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 // light reaches the floor in the gaps of the canopy (`gap_at`): seedlings, brambles and herbs crowd in;
                 // shrubs spread from the root, so they stand in clumps of a few metres
                 let gap_light = if forest > 0.0 { gap_at(body, p) * forest } else { 0.0 };
+                // (and so it does wherever no tree stands within a few strides)
+                let sun = if forest > 0.0 && gap_light < 0.99 { gap_light.max(procgen::smoothstep(4.5, 8.0, nearest_tree_spot(face, dir, radius, body.seed, stand)) * forest) } else { gap_light };
                 // conifer woods of the north and the mountains stand in a knee-high carpet of bilberry (the mat of a dwarf shrub)
                 let bilberry = if slope > 0.30 || barren { 0.0 } else { forest * conif * procgen::smoothstep(0.6, 1.8, cw("mosspad")) * (0.05 + 0.42 * clump(5, 6, 0xe5, 0.44, 0.60)) };
                 let thicket = 0.15 + 2.6 * clump(3, 5, 0xe4, 0.50, 0.68);
                 // nothing but stones on ground steeper than about 45 degrees, on barren worlds or far above the tree line
                 let steep = slope > 0.30 || barren || rnd(0x5b) > cover.max(dens);
                 // (archetype, probability, sink into the ground, min scale, max scale)
-                let frost = bsamp.as_ref().map(|b| b.snow).unwrap_or(0.0) > 0.2 && rnd(0x5c) < 0.6;
+                let lying = bsamp.as_ref().map(|b| b.snow).unwrap_or(0.0);
+                // (in lying snow every stone is a frost block: those carry a cap of snow and stand sunk in it)
+                let frost = lying > 0.35 || (lying > 0.2 && rnd(0x5c) < 0.6);
                 let dry_open = slope <= 0.30 && !barren && body.climate.is_some();
                 let mut table: [(u32, f32, f32, f32, f32); 15] = [
                     // (biomes: stones lie thicker where the biome is stony, and in the dry they carry no moss;
                     // every biome lists its undergrowth, see `vegetation` in biomes.rs)
-                    (if arid > 0.4 { ARCH_DRYSTONE } else if frost { ARCH_FROSTBLOCK } else { ARCH_ROCK }, (0.010 + 0.07 * talus * no_sand + 0.05 * rocky + 0.03 * stones) * rests, 0.26, 0.5, 2.2),
-                    (ARCH_FERN, if steep { 0.0 } else { (forest * (0.06 + 0.46 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 + forest * rim0 * 0.22) * cw("fern").min(2.2) }, 0.03, 0.7, 1.5),
-                    (ARCH_BUSH, if steep { 0.0 } else { (forest * (0.035 + 0.07 * (1.0 - thick)) + edge * 0.24 + gap_light * 0.10 + (1.0 - forest) * (0.006 + 0.05 * scrub)) * thicket * cw("bush") }, 0.05, 0.6, 1.4),
+                    (if frost && (arid <= 0.4 || lying > 0.35) { ARCH_FROSTBLOCK } else if arid > 0.4 { ARCH_DRYSTONE } else { ARCH_ROCK }, (0.010 + 0.07 * talus * no_sand + 0.05 * rocky + 0.03 * stones) * rests, 0.26, 0.5, 2.2),
+                    (ARCH_FERN, if steep { 0.0 } else { ((forest * (0.06 + 0.46 * fern_patch) + sun * 0.24 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 + forest * rim0 * 0.22) * cw("fern").min(2.2) }, 0.03, 0.7, 1.5),
+                    (ARCH_BUSH, if steep { 0.0 } else { ((forest * (0.035 + 0.07 * (1.0 - thick)) + edge * 0.24 + sun * 0.10 + (1.0 - forest) * (0.006 + 0.05 * scrub)) * thicket + sun * (0.015 + 0.14 * clump(3, 4, 0xe7, 0.58, 0.70))) * cw("bush") }, 0.05, 0.6, 1.4),
                     (ARCH_SAPLING, if steep { 0.0 } else { (forest * (0.055 + 0.06 * thick) + edge * 0.06 + gap_light * 0.18) * cw("sapling") }, 0.0, 0.5, 1.4),
-                    (ARCH_TWIGS, if steep { 0.0 } else { forest * 0.07 * cw("twigs") }, 0.0, 0.7, 1.6),
-                    (ARCH_HERB, if steep { 0.0 } else { (forest * broad * 0.17 + gap_light * 0.14 + (1.0 - forest) * 0.05 + forest * rim0 * 0.12) * green * cw("herb").min(2.0) }, 0.0, 0.7, 1.5),
+                    (ARCH_TWIGS, if steep { 0.0 } else { (forest * 0.07 + sun * 0.10) * cw("twigs") }, 0.0, 0.7, 1.6),
+                    (ARCH_HERB, if steep { 0.0 } else { (forest * broad * 0.17 + sun * 0.14 + (1.0 - forest) * 0.05 + forest * rim0 * 0.12) * green * cw("herb").min(2.0) }, 0.0, 0.7, 1.5),
                     (ARCH_FLOWER, if steep { 0.0 } else { (forest * broad * flower_patch * 0.30 + (1.0 - forest) * flower_patch * 0.06) * cw("flower") }, 0.0, 0.8, 1.3),
                     (ARCH_MUSHROOM, if steep { 0.0 } else { forest * moist * 0.03 * cw("mushroom") }, 0.0, 0.7, 1.6),
-                    (ARCH_TALLGRASS, if steep { 0.0 } else { ((1.0 - forest) * (0.08 + 0.34 * grass_patch) + riparian * 0.25 + edge * 0.2 + gap_light * 0.12) * green * cw("tallgrass").min(2.5) * (1.0 - 0.7 * pools) + reed * (0.35 + 0.5 * grass_patch) }, 0.0, 0.7, 1.5),
+                    (ARCH_TALLGRASS, if steep { 0.0 } else { ((1.0 - forest) * (0.08 + 0.34 * grass_patch) + riparian * 0.25 + edge * 0.2 + sun * (0.10 + 0.35 * grass_patch)) * green * cw("tallgrass").min(2.5) * (1.0 - 0.7 * pools) + reed * (0.35 + 0.5 * grass_patch) }, 0.0, 0.7, 1.5),
                     (ARCH_FLOWER2, if steep { 0.0 } else { (1.0 - forest) * flower_patch * 0.22 * cw("flower2") }, 0.0, 0.8, 1.4),
                     // (biomes) the low shrubs of heath, bog and tundra grow as ground cover, in drifts
                     (ARCH_HEATHER, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.10 + 0.32 * grass_patch) * cw("heather").min(2.0) * (1.0 - pools) }, 0.0, 0.8, 1.6),
@@ -1405,7 +1415,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     // (biomes) dry shrubland and stony desert: sagebrush in loose drifts, bunch grass between; they do not
                     // need turf under them, so the grass cover of the place does not thin them
                     (ARCH_SAGEBRUSH, if dry_open { (1.0 - forest) * (0.012 + 0.07 * fern_patch) * cw("sagebrush").min(3.0) } else { 0.0 }, 0.02, 0.7, 1.4),
-                    (ARCH_BUNCHGRASS, if dry_open { (1.0 - forest) * (0.03 + 0.10 * grass_patch) * cw("bunchgrass").min(3.0) } else { 0.0 }, 0.0, 0.7, 1.5),
+                    // (and in a dry wood the straw tussocks stand where the sun comes through)
+                    (ARCH_BUNCHGRASS, if dry_open { ((1.0 - forest) * (0.03 + 0.10 * grass_patch) + sun * (0.13 + 0.34 * clump(5, 5, 0xe6, 0.42, 0.62))) * cw("bunchgrass").min(3.0) } else { 0.0 }, 0.0, 0.7, 1.5),
                 ];
                 // a glade: open meadow in the middle, tall grass and flowers towards the edge, then bramble, bushes and
                 // young trees in front of the first trunks
@@ -1449,7 +1460,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                                 ARCH_BUNCHGRASS => "bunchgrass",
                                 a => tree_name(a),
                             };
-                            e.1 *= va.under * va.sp(kind);
+                            // (an old wood keeps its floor bare by its shade: not where the sun comes in)
+                            e.1 *= (va.under + (1.0 - va.under).max(0.0) * sun) * va.sp(kind);
                         }
                     }
                 }
@@ -1609,7 +1621,7 @@ fn trunk_radius(arch: u32) -> f32 {
 
 /// (measured on the models)
 const CROWN_RADII: &[(u32, f32)] = &[
-    (ARCH_OAK, 8.0), (ARCH_OAK2, 6.1), (ARCH_BIRCH, 5.0), (ARCH_BIRCH2, 3.4), (ARCH_BEECH, 7.0),
+    (ARCH_OAK, 8.0), (ARCH_OAK2, 5.7), (ARCH_BIRCH, 5.0), (ARCH_BIRCH2, 3.4), (ARCH_BEECH, 7.0),
     (ARCH_MAPLE, 6.2), (ARCH_PINE, 4.6), (ARCH_PINE2, 6.2), (ARCH_SPRUCE, 4.0), (ARCH_SPRUCE2, 2.4),
     (ARCH_SNAG, 3.4), (ARCH_FIR, 3.7), (ARCH_LARCH, 4.3), (ARCH_SCOTS_PINE, 4.8), (ARCH_COCONUT_PALM, 5.4),
     (ARCH_DATE_PALM, 2.5), (ARCH_FAN_PALM, 2.2), (ARCH_TREE_FERN, 2.0), (ARCH_SAGUARO, 1.0), (ARCH_PRICKLY_PEAR, 1.0),
@@ -1843,9 +1855,9 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
         {
                     let pick = if extra { 0.0 } else { r1 / BIG_SLICE };
                     // (biomes) dry air: boulders without moss, nothing rank growing at their foot; stony biomes have more of them
-                    let (dry_stones, frost, sandy) = body.biome_at(p, up, h, slope).map(|b| ((b.arid > 0.4, b.stones), b.snow > 0.2 && b.arid <= 0.4, b.sand)).unwrap_or(((false, 0.0), false, 0.0));
+                    let (dry_stones, frost, snowy, sandy) = body.biome_at(p, up, h, slope).map(|b| ((b.arid > 0.4, b.stones), (b.snow > 0.2 && b.arid <= 0.4) || b.snow > 0.35, b.snow > 0.35, b.sand)).unwrap_or(((false, 0.0), false, false, 0.0));
                     let old = f2(7, 10, 2, 0xc3); // same stand-age field the trees use
-                    let dead = if barren { 0.0 } else { forest * rests * (0.35 + 1.1 * old + 0.5 * moist + 0.4 * thick) };
+                    let dead = if barren { 0.0 } else { forest * rests * (0.35 + 1.1 * old + 0.5 * moist + 0.4 * thick) * (1.0 + 1.2 * gap_at(body, p).max(0.7 * (1.0 - thick))) }; // (what made the gap still lies in it)
                     // (variants inside a biome: no boulder stands in a dune sea, many lie on stone pavement)
                     let rocks_k = body.climate.as_ref().map(|c| {
                         let cp = c.point(body, p, up, h);
@@ -1908,9 +1920,9 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                             }
                             // (frost ground: about two boulders in three are angular blocks split off by frost; in a sand
                             // sea a boulder stands half drowned in the sand)
-                            if frost && r3 < 0.65 {
+                            if frost && (snowy || r3 < 0.65) {
                                 let fs = Instance::quantize_scale(0.9 + 1.3 * t);
-                                out.push(Instance::tilted(here - Vec3::Y * 0.08 * fs, ARCH_FROSTBLOCK, rot, fs, tilt_n));
+                                out.push(Instance::tilted(here - Vec3::Y * if snowy { 0.22 } else { 0.08 } * fs, ARCH_FROSTBLOCK, rot, fs, tilt_n));
                                 keep_clear.push((to_body(here), to_body(here), 0.9 * fs));
                                 break 'prop;
                             }
