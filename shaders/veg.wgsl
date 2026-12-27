@@ -142,6 +142,9 @@ const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for tr
 const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it further off
 const NEAR_TIER: vec2f = vec2f(10.0, 22.0); // metres from the trunk over which the two cross-fade
 const TREE_LOD0: f32 = 0.84; // must match cull.wgsl
+// How light and yellow (+) or dark and bluish (-) the green of arch 0-9 is: oak, oak2, birch, birch2, beech, maple, pine, pine2,
+// spruce, spruce2.
+const KIND_GREEN = array<f32, 10>(-0.36, -0.14, 0.44, 0.30, 0.02, 0.36, -0.12, 0.04, -0.42, -0.30);
 const LEAF_FULL: f32 = 1.15; // sprays far off: a little fuller than their texture, for the leaves behind the first ones
 const NEEDLE_FULL: f32 = 1.45; // (needles stand all round their shoot; the card has only those in its plane)
 const BARE_HAZE: vec3f = vec3f(0.05, 0.32, 0.78); // bare sprays far off: alpha range of the twigs, densest coverage
@@ -1742,7 +1745,11 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         // whole hillsides differ (soil, water, exposure), and each kind of tree has its own green
         let block = sin(inst.pos.x * 0.0043 + 1.3) * sin(inst.pos.z * 0.0052 + 0.7) * 0.7 + sin((inst.pos.x - inst.pos.z) * 0.0021 + 2.1) * 0.4; // (cheap: this runs for every leaf vertex)
         // (the plants of the forest floor less so: the draw made the herbs a blue-green no leaf has)
-        let kind = (rand_u((inst.packed & 0x3fu) * 29u + 7u) - 0.5) * select(1.0, 0.3, arch.bound.z < 3.0);
+        // (the trees of temperate woods by what they are: a birch is light and yellowish, an oak dark olive, a spruce darker)
+        let ka = inst.packed & 0x3fu;
+        var kind = rand_u(ka * 29u + 7u) - 0.5;
+        if (ka < 10u) { var greens = KIND_GREEN; kind = greens[ka]; }
+        kind *= select(1.0, 0.3, arch.bound.z < 3.0);
         let turn = smoothstep(0.90, 1.0, rand_u(sid * 11u + 3u)) * 0.5;
         let warm = (r2 - 0.5) * 0.34 + stand * 0.20 + block * 0.34 + kind * 0.46 + turn;
         tint = vec3f(0.64 + 0.62 * r1);

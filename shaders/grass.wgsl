@@ -461,7 +461,7 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     let bseed = h0 + blade * 7919u;
     if (rand_u(bseed + 20u) < bunch * smoothstep(0.35, 0.9, cb.d)) { return o; }
     // a plant's flowering stems stand over its leaves from early summer until winter breaks them
-    var culm = !cb.mown && blade == 0u && rand_u(bseed + 14u) < (0.16 + 0.75 * cb.hue * cb.tall) * smoothstep(0.6, 1.1, sea.x) * (1.0 - smoothstep(2.9, 3.6, sea.x)) * smoothstep(0.35, 0.8, amount);
+    var culm = !cb.mown && blade == 0u && rand_u(bseed + 14u) < (0.16 + 0.75 * cb.hue * cb.tall + 0.30 * smoothstep(0.35, 0.95, amount) * (1.0 - bunch) * select(1.0, 0.0, cb.wood)) * smoothstep(0.6, 1.1, sea.x) * (1.0 - smoothstep(2.9, 3.6, sea.x)) * smoothstep(0.35, 0.8, amount);
     if (crop >= 0) { culm = crop == 0; }
     // blades of one tuft share a root and splay outwards, and lean with their clump
     // (the leaves of a planted row's plants stand round in a ring)
@@ -488,8 +488,11 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     width *= mix(0.48, 1.0, smoothstep(2.0, 13.0, length(vec3f(p.x, h, p.y) - G.cam_pos.xyz)));
     // A meadow in good heart closes over its soil: no short blades among the long ones.
     let lush = select(smoothstep(0.35, 0.95, amount) * (1.0 - bunch), 0.0, cb.wood || cb.mown || crop >= 0);
-    height *= 1.0 + lush * (0.75 - 0.60 * r2);
+    height *= 1.0 + lush * (1.05 - 0.60 * r2);
     if (culm) { height = height * 1.25 + 0.16 * tb.tall * sea.w; lean *= 0.35; width *= 0.42; }
+    // (however rich the meadow, its grasses flower at about a man's hip, not over his head)
+    let most = 0.95 * tb.tall * PL.bodies[0u].tint_a.w * sea.w;
+    if (crop < 0 && !cb.mown && bunch < 0.5 && height > 0.6 * most) { height = most * (0.6 + 0.4 * (1.0 - exp(-(height / most - 0.6) * 2.5))); }
     let wood = cb.wood && !cb.mown && crop < 0;
     if (wood && !culm) {
         // under trees grass is soft and thin and hangs over: it reaches for light, not for height
