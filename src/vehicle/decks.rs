@@ -230,8 +230,8 @@ impl Decks {
     }
 }
 
-/// A piece of paving: what it is made of, and rows of points across it.
-type Paving = (Under, Vec<Vec<DVec3>>);
+/// A piece of paving: what it is made of, rows of points across it, and the squares between them that are paved.
+type Paving = (Under, Vec<Vec<DVec3>>, Vec<(usize, usize)>);
 
 /// What is paved round the houses (`data.kit.y`), not the lines painted on it or what grows there.
 fn paving(y: &serde_json::Value, to_site: &dyn Fn(DVec3) -> DVec3) -> Vec<Paving> {
@@ -240,16 +240,20 @@ fn paving(y: &serde_json::Value, to_site: &dyn Fn(DVec3) -> DVec3) -> Vec<Paving
     let strips = y.get("strips").and_then(|v| v.as_array()).into_iter().flatten().filter(hard);
     strips
         .filter_map(|v| <Strip as serde::Deserialize>::deserialize(v).ok())
-        .map(|t| (Under::of_road(&t.s), t.rows.iter().map(|r| r.iter().map(|p| to_site(DVec3::from(p.map(f64::from)))).collect()).collect()))
+        .map(|t| {
+            let rows: Vec<Vec<DVec3>> = t.rows.iter().map(|r| r.iter().map(|p| to_site(DVec3::from(p.map(f64::from)))).collect()).collect();
+            let all = |rows: &[Vec<DVec3>]| rows.windows(2).enumerate().flat_map(|(i, w)| (1..w[0].len().min(w[1].len())).map(move |j| (i, j - 1))).collect();
+            let squares = if t.runs.is_empty() { all(&rows) } else { t.squares().collect() };
+            (Under::of_road(&t.s), rows, squares)
+        })
         .collect()
 }
 
-fn add_paving(d: &mut Decks, (made, rows): &Paving) {
-    for w in rows.windows(2) {
-        for j in 1..w[0].len().min(w[1].len()) {
-            d.add_triangle(w[0][j - 1], w[0][j], w[1][j], *made);
-            d.add_triangle(w[0][j - 1], w[1][j], w[1][j - 1], *made);
-        }
+fn add_paving(d: &mut Decks, (made, rows, squares): &Paving) {
+    for &(i, j) in squares {
+        let (a, b) = (&rows[i], &rows[i + 1]);
+        d.add_triangle(a[j], a[j + 1], b[j + 1], *made);
+        d.add_triangle(a[j], b[j + 1], b[j], *made);
     }
     d.yards += 1;
 }

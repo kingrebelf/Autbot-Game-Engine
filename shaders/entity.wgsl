@@ -2431,8 +2431,10 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
     if ((layer & 32u) != 0u) { return ballast(uv, base, fw, wq); }
     if ((layer & 6u) == 6u) {
         // (a bank below a town pavement is kept grass, thin and trodden to the earth in places)
-        var o = lawn_mat(uv, vec3f(0.072, 0.100, 0.044), fw, wq);
-        let worn = 0.75 * smoothstep(0.05, 0.6, fbm_aa(wq * 1.7, 4u, 320u, 1.7, fw) + 0.35 * vn(wq * 0.4, 321u));
+        // (beside a mown lawn, dry and full of thatch, it was a stripe of green paint)
+        var o = lawn_mat(uv, vec3f(0.090, 0.096, 0.052), fw, wq);
+        o.alb = mix(o.alb, vec3f(0.118, 0.108, 0.062), 0.35);
+        let worn = 0.80 * smoothstep(-0.15, 0.5, fbm_aa(wq * 1.7, 4u, 320u, 1.7, fw) + 0.35 * vn(wq * 0.4, 321u));
         o.alb = mix(o.alb, vec3f(0.092, 0.078, 0.056) * (1.0 + 0.35 * fbm_aa(wq * 14.0, 3u, 322u, 14.0, fw)), worn);
         return o;
     }
