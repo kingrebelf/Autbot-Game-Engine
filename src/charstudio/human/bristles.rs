@@ -25,7 +25,9 @@ fn field(q: Vec3, style: &str, my: f32) -> (f32, f32) {
     // (shaved from halfway back under the jaw: not down the throat into the collar)
     let under = sstep(5.98, 6.20, q.y - 0.25 * (0.9 - q.z).clamp(0.0, 0.5)) * sstep(0.78, 1.02, q.z + 2.5 * (q.y - 6.17).max(0.0));
     // (up along the jaw it stays before the ear)
-    let beard = sstep(0.0, 0.14, cheek - q.y) * off * under * sstep(7.33, 7.20, q.y) * sstep(0.02, 0.22, q.z - 0.62 * sstep(6.60, 6.95, q.y));
+    // (what is only some days old thins out up the cheek over three fingers' width; a grown beard is trimmed to a line)
+    let edge = if style == "stubble" { sstep(-0.10, 0.42, cheek - q.y + 0.05 * (q.x * 23.0 + q.y * 31.0).sin()).powf(1.4) } else { sstep(0.0, 0.14, cheek - q.y) };
+    let beard = edge * off * under * sstep(7.33, 7.20, q.y) * sstep(0.02, 0.22, q.z - 0.62 * sstep(6.60, 6.95, q.y));
     // (it slopes from under the nose down to the mouth's corners: as high out there it is two patches on the cheeks)
     let nose = my + 0.175 - 0.115 * sstep(0.10, 0.33, x);
     let lip = sstep(0.0, 0.04, q.y - (my + 0.03)) * sstep(0.0, 0.05, nose - q.y) * sstep(0.0, 0.08, 0.33 - x) * off * front * (0.45 + 0.55 * sstep(0.0, 0.035, x));

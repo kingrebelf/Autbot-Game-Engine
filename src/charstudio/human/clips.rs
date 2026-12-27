@@ -488,7 +488,7 @@ impl Style {
         Style {
             keeps: habit(profile, elder, female, age, hands),
             coat: wears(profile, COATS),
-            turn: (turn.signum() * (4.0 + 12.0 * turn.abs()) * (1.0 - 0.4 * elder)).to_radians(),
+            turn: (turn.signum() * (5.0 + 19.0 * turn.abs()) * (1.0 - 0.4 * elder)).to_radians(),
             elder,
             child: ((14.0 - age) / 8.0).clamp(0.0, 1.0),
             heavy: ((f("weight", 0.5) - 0.55) / 0.45).clamp(0.0, 1.0),
@@ -515,6 +515,10 @@ impl Style {
     fn leg(&self) -> f32 {
         if self.quirk[3] < 0.0 { -1.0 } else { 1.0 }
     }
+    /// How far somebody lets go when they stand: 0.7 stands to attention, 1.35 hangs over one leg.
+    fn loose(&self) -> f32 {
+        0.7 + 0.65 * (self.quirk[2] * 37.0).rem_euclid(1.0) * (1.0 - 0.5 * self.elder) * (1.0 - 0.8 * self.child)
+    }
     /// Where a standing person's foot is, and where it points: out in half hip widths, ahead in leg lengths; radians
     /// to the left. The leg that rests is a little ahead and to the side, turned out more.
     fn foot(&self, side: usize) -> (glam::Vec2, f32) {
@@ -522,7 +526,7 @@ impl Style {
         let rests = sg != self.leg();
         let wide = 0.88 - 0.10 * self.female + 0.28 * self.heavy + 0.16 * self.elder + 0.08 * self.quirk[0];
         let out = 7.0 + 3.0 * self.quirk[1] + 6.0 * self.heavy + 4.0 * self.elder - 3.0 * self.child;
-        if rests { (glam::Vec2::new(wide * 1.2, 0.05 + 0.05 * (1.0 - self.elder) * (1.0 + self.quirk[2]) * 0.5), sg * (out + 11.0).to_radians()) } else { (glam::Vec2::new(wide * 0.94, -0.02), sg * out.to_radians()) }
+        if rests { (glam::Vec2::new(wide * 1.2, 0.04 + 0.03 * (1.0 - 0.7 * self.elder) * self.loose()), sg * (out + 6.0 + 9.0 * self.loose()).to_radians()) } else { (glam::Vec2::new(wide * 0.94, -0.02), sg * out.to_radians()) }
     }
     fn sway(&self) -> f32 {
         1.0 + 0.45 * self.female + 0.5 * self.heavy + 0.2 * self.quirk[3]
@@ -1093,7 +1097,8 @@ fn own_stand(w: &mut [Quat], pel: &mut [Vec3], n: usize, s: &Spec, st: &Style, a
         if s.extra == Extra::Shift {
             // over to the other leg, a while there, and back
             let k = smooth01((u - 0.12) / 0.14) - smooth01((u - 0.78) / 0.14);
-            on *= 1.0 - 1.95 * k;
+            // (who hangs far over one leg does not go as far over the other, whose foot stands ahead: its knee would buckle)
+            on *= 1.0 - (1.0 + 0.75 / st.loose().max(1.0).powi(2)) * k;
         }
         if matches!(s.extra, Extra::Turn(_)) {
             on *= 0.2;
@@ -1101,9 +1106,9 @@ fn own_stand(w: &mut [Quat], pel: &mut [Vec3], n: usize, s: &Spec, st: &Style, a
         let at = &mut w[f * nb..(f + 1) * nb];
         let slump = 2.0 + 2.5 * st.quirk[2] - 2.0 * st.female;
         let hollow = 2.5 * st.female - 1.0 + 2.0 * st.heavy;
-        let pelvis = whole * rad(-3.0 * on, hollow, 4.8 * on * (1.0 - 0.4 * st.elder) * (1.0 - 0.4 * st.heavy) * (1.0 - 0.3 * st.child));
+        let pelvis = whole * rad(-3.0 * on, hollow, 5.6 * st.loose() * on * (1.0 - 0.4 * st.elder) * (1.0 - 0.4 * st.heavy) * (1.0 - 0.3 * st.child));
         // (the shoulders lean the other way, and turn a little as the weight goes)
-        let mut chest = whole.slerp(Quat::IDENTITY, 0.12) * rad(2.0 * on + 0.8 * more * wave(1.0, 0.35), slump - 2.0 * st.heavy + 0.5 * more * wave(2.0, 0.2), -2.6 * on);
+        let mut chest = whole.slerp(Quat::IDENTITY, 0.12) * rad(2.0 * on + 0.8 * more * wave(1.0, 0.35), slump - 2.0 * st.heavy + 0.5 * more * wave(2.0, 0.2), -3.2 * st.loose() * on);
         let (o_head, o_chest) = (at[ix.head], at[ix.spine[2]]);
         if arms {
             chest *= old_chest.inverse() * o_chest;
@@ -1148,7 +1153,7 @@ fn own_stand(w: &mut [Quat], pel: &mut [Vec3], n: usize, s: &Spec, st: &Style, a
             at[ix.foot[side]] = Quat::from_rotation_y(points);
             at[ix.ball[side]] = at[ix.foot[side]];
         }
-        pel[f] = whole * Vec3::new(0.040 * on, 0.0, 0.0);
+        pel[f] = whole * Vec3::new(0.043 * st.loose() * on, 0.0, 0.0);
     }
 }
 

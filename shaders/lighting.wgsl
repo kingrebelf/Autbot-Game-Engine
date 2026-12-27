@@ -291,8 +291,9 @@ fn headlamp(d: vec3f, axis: vec4f) -> f32 {
     let below = max(edge - y, 0.0);
     let on = smoothstep(-0.018, 0.012, edge - y);
     if (axis.w > 3.5) { return on * exp(-(x * x) / 0.8 - below / 0.12 - (below * below) / 0.09) + stray; }
-    // (some spills on the road from the bumper on: a hundredth of the peak ten degrees down)
-    let near = 0.034 * exp(-(x * x) / 0.55 - below / 0.14);
+    // (some spills on the road from the bumper on: a twentieth of the peak ten degrees down. With less the road between
+    // two cars in a queue was black under a bumper in full light)
+    let near = 0.13 * exp(-(x * x) / 0.55 - below / 0.2);
     return on * near + on * exp(-(below * below) / 0.012) * (0.75 * exp(-(x * x) / 0.023 - below / 0.045) + 0.3 * exp(-(x * x) / 0.25 - below / 0.09)) + stray;
 }
 
@@ -341,6 +342,11 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     var att = window * window / (dist2 + select(0.25, 1.1, li.shadow.y > 0.3));
     if (li.dir_inner.w > 1.5) {
         att *= headlamp(-L, li.dir_inner) * past_car(li, -d);
+        // (held back softly close by: the bumper of the next car in a queue stands in ten times a street lamp's light, and
+        // a camera set for the street drew it as one white bar. What gets less than a lamp gives at 10 m stays as it was.)
+        let much = att * max(li.color.r, max(li.color.g, li.color.b));
+        let over = max(much - 0.8, 0.0);
+        att *= (min(much, 0.8) + over / (1.0 + over / 0.8)) / max(much, 1e-6);
     } else if (li.color.w > -1.5) {
         let c = dot(-L, li.dir_inner.xyz);
         att *= smoothstep(li.color.w, li.dir_inner.w, c);
