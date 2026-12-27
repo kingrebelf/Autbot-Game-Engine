@@ -193,7 +193,8 @@ def camera(e, v, undo):
 
         def thick(k):  # wooded all round, level and dry
             near = [land[n]["forest_density"] for n in ((k[0] + a, k[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)) if n in land]
-            return sum(near) / 9 - 0.01 * land[k]["slope_deg"] - (9 if land[k]["underwater"] else 0)
+            wrong = land[k]["underwater"] or land[k]["biome"] != v.get("biome", land[k]["biome"])
+            return sum(near) / 9 - 0.01 * land[k]["slope_deg"] - (9 if wrong else 0)
 
         k = max(land, key=thick)
         x, z = pts[k[0] * 17 + k[1]]
