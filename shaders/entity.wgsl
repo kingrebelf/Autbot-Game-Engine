@@ -3143,13 +3143,25 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             let q = o + d * s;
             if (s < t && q.y < 1.42) { return shelf_goods(q.x, q.y - 0.28, key + 3.0, fw0, stock) * front; }
         } else if (bread) {
-            // loaves in baskets on two steps
-            for (var row = 0; row < 2; row++) {
-                let s = (0.36 + 0.34 * f32(row)) / d.z;
+            // the baker fills the window: four steps of bread, and lamps hung over them
+            let hang = o + d * (0.62 / d.z);
+            let hx = (fract(hang.x / 0.95 + r1) - 0.5) * 0.95;
+            if (hang.y > 2.02 && 0.62 / d.z < t) {
+                if (hang.y < 2.05 && abs(hx) < 0.10) { return lamp * vec3f(1.0, 0.80, 0.52) * 2.4; }
+                if (hang.y < 2.22 && abs(hx) < 0.05 + 0.10 * (2.22 - hang.y) / 0.2) { return mix(vec3f(0.05, 0.05, 0.055), vec3f(0.36, 0.22, 0.09), step(0.5, r2)) * front; }
+                if (hang.y >= 2.22 && abs(hx) < 0.007) { return vec3f(0.03); }
+            }
+            for (var row = 0; row < 4; row++) {
+                let s = (0.28 + 0.23 * f32(row)) / d.z;
                 let q = o + d * s;
-                let y = q.y - sill - 0.04 - 0.20 * f32(row);
+                let y = q.y - sill - 0.04 - 0.255 * f32(row);
                 if (s > t) { break; }
-                if (y < 0.19) { return shelf_goods(q.x, max(y, 0.0), key + 3.0 * f32(row), fw0, 4) * front * step(0.0, y) + timber * front * 0.7 * step(y, 0.0); }
+                if (y < 0.255) {
+                    let near_ = front * (1.0 - 0.10 * f32(row));
+                    if (y <= 0.0) { return timber * near_ * 0.7; }
+                    // (loaves a third larger than on the shelves behind)
+                    return shelf_goods(q.x * 0.75, y * 0.75, key + 3.0 * f32(row), fw0, 4) * near_ * (1.0 + 0.25 * lamp);
+                }
             }
         } else {
             // goods set out on two steps
@@ -3697,8 +3709,19 @@ fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, a
         if (d.y > 0.0) {
             c = vec3f(0.78);
             // rows of light panels in the ceiling
-            let g = part_every(p.x, 0.9, 1.5, 3.0, fw * 3.0) * part_every(p.z, 0.8, 2.0, 2.6, fw * 3.0);
-            glow = select(g * 5.0, 0.0, homes);
+            // (each firm has its own: square panels, strips along or across, spots; some tubes are out, and by day they hardly
+            // show against the light from the windows)
+            let firm = hashf(i32(zone.x), i32(zone.y), 287u);
+            let wide = fw * 3.0;
+            var g = 0.0;
+            var cell_ = vec2f(2.4, 2.4);
+            if (firm < 0.34) { g = part_every(p.x, 0.9, 1.5, 2.4, wide) * part_every(p.z, 0.8, 1.4, 2.4, wide); }
+            else if (firm < 0.56) { cell_ = vec2f(3.0, 1.8); g = part_every(p.x, 0.6, 1.9, 3.0, wide) * part_every(p.z, 0.7, 0.83, 1.8, wide) * 1.5; }
+            else if (firm < 0.78) { cell_ = vec2f(2.1, 3.0); g = part_every(p.x, 0.9, 1.03, 2.1, wide) * part_every(p.z, 0.4, 2.4, 3.0, wide) * 1.5; }
+            else { cell_ = vec2f(1.3, 1.3); g = part_every(p.x, 0.5, 0.68, 1.3, wide) * part_every(p.z, 0.5, 0.68, 1.3, wide) * 1.8; }
+            let tube = vec2f(floor(p.x / cell_.x) + 13.0 * cell.x, floor(p.z / cell_.y) + 7.0 * cell.y);
+            g *= mix(1.0, 0.55 + 0.45 * h1(tube, 288u), 1.0 - smoothstep(0.1, 0.4, fw)) * step(0.10, h1(tube, 289u));
+            glow = select(g * mix(2.2, 5.0, night), 0.0, homes);
         } else {
             c = select(vec3f(0.2, 0.21, 0.23), vec3f(0.32, 0.22, 0.14), homes);
             // desks and beds as dark blocks near the glass
@@ -3825,7 +3848,7 @@ fn facing_houses(n: vec3f, nn: vec3f, T: vec3f, at: vec3f, rel: vec3f, fw: f32) 
         let h2_ = f32((h >> 16u) & 255u) / 255.0;
         let x = u - from_;
         // storeys set back at one end or the other, a stair head and tanks on the roof: no roofline runs straight for long
-        let storey = mix(3.1, 3.7, h2_);
+        let storey = mix(2.8, 4.6, h2_);
         let back = step(0.35, h2_) * select(step(width * 0.62, x), step(x, width * 0.4), h1_ > 0.5);
         let eaves = 4.4 + storey * floor((mix(5.0, 25.0, h0) + far * mix(4.0, 45.0, h1_ * h1_)) / storey - 2.0 * back) + 1.0;
         let hut = width * mix(0.2, 0.7, fract(h0 * 17.0));
@@ -4019,7 +4042,7 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     switch kind {
         case 1u: { tr = vec3f(0.22, 0.30, 0.37); gf0 = 0.21; galb = vec3f(0.004, 0.012, 0.024); }
         case 2u: { tr = vec3f(0.22, 0.31, 0.28); gf0 = 0.20; galb = vec3f(0.004, 0.018, 0.013); }
-        case 3u: { tr = vec3f(0.32, 0.23, 0.15); gf0 = 0.18; galb = vec3f(0.026, 0.014, 0.006); }
+        case 3u: { tr = vec3f(0.30, 0.24, 0.165); gf0 = 0.18; galb = vec3f(0.012, 0.0095, 0.005); }
         case 4u: { tr = vec3f(0.2, 0.22, 0.24); gf0 = 0.4; galb = vec3f(0.012); }
         case 5u: { tr = vec3f(0.09, 0.095, 0.1); gf0 = 0.07; galb = vec3f(0.002); }
         case 6u: { tr = vec3f(0.3, 0.2, 0.07); gf0 = 0.26; galb = vec3f(0.14, 0.085, 0.022); }
@@ -4053,7 +4076,7 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     // each pane sits a hair out of true, so what it mirrors breaks at its edges; old ones bulge a little too
     var nn = n;
     let still = each * (1.0 - smoothstep(500.0, 1500.0, dist) * 0.5);
-    let tilt = select(0.022, 0.009, pat == 6u);
+    let tilt = select(0.030, 0.009, pat == 6u);
     let bulge = (vec2f(fract(g.x / pane_w), fract(g.y / fh)) - 0.5) * 0.013;
     // in homes a few stand open, tilted in at the head: they mirror another piece of sky
     let ajar = select(0.0, 0.16, homes && fract(h0 * 13.0 + h1_ * 7.0) > 0.92);
