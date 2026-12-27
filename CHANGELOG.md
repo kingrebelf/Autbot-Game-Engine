@@ -45,6 +45,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The colours of cars follow what is sold today: fewer white and silver ones, more black and grey.
 - The black edge baked round a windscreen goes all the way along the pillars. Patches of it were missing, and what was left looked like a dark flap in front of the driver.
 - Drivers of pickups sit 4 cm lower.
+- With ray tracing on, the paint, puddles and windows also show the lit street behind the camera: lamplight on houses, road and cars, and lit shops. It was dark there.
 
 ### Cars seen from two metres
 - Shadows on the road are soft in the paint of a car where no ray is traced for it: a door showed them with the steps of the shadow map.
