@@ -1992,15 +1992,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let bank_s = 1.0 - dot(lay_b, up);
     if (dist < 70.0 && bank_s > 0.02) {
         let lean = bank_s + 0.06 * (var2 - 0.5);
-        let from = 0.065 + 0.5 * smoothstep(45.0, 70.0, dist);   // below this it is laid from the sky
+        let sky_to = 0.065 + 0.5 * smoothstep(45.0, 70.0, dist);   // below this it is laid from the sky
         let ask = atan2(lay_b.z, lay_b.x) * (4.0 / PI) + 0.5 * (var2 - 0.5);
         let turn = round(ask);
         // (tilted as the bank is: 37 degrees, or 58 on a steep one)
-        let tl = select(1, 2, lean > 0.31) * select(0, 1, lean > from);
+        let tl = select(1, 2, lean > 0.31) * select(0, 1, lean > sky_to);
         let own = bank_axes(turn, tl);
         // Where two ways of laying meet, the stone that stands higher wins, whichever of the two it belongs to: the line runs
         // round stones instead of through them. (Two readings more, in that seam only.) How near the seam is, 0..1:
-        let s_flat = 1.0 - abs(lean - from) / 0.022;
+        let s_flat = 1.0 - abs(lean - sky_to) / 0.022;
         let s_tilt = select(0.0, 1.0 - abs(lean - 0.31) / 0.05, tl > 0);
         let s_turn = select(0.0, 1.0 - (0.5 - abs(ask - turn)) / 0.16, tl > 0);
         let seam = max(s_flat, max(s_tilt, s_turn));
