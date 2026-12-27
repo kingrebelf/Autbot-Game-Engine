@@ -168,6 +168,8 @@ pub struct Globals {
     pub cirrus_sun: [f32; 4],
     /// The roofed space round the camera (shelter.rs): no rain or snow is drawn inside it.
     pub dry: [[f32; 4]; 3],
+    /// Rows that take a place relative to the camera to its x and z in the body's site frame (`Site::place_rows`).
+    pub place: [[f32; 4]; 2],
 }
 
 /// How many sea stacks the water knows about at once.
@@ -4121,7 +4123,8 @@ impl Renderer {
                 self.lshadow.reset();
             }
             self.stats.local_shadows = crate::local_shadows::Stats { mode: ["off", "rays", "maps"][mode], maps: lights.iter().filter(|l| l.shadow[0] >= 0.0).count() as u32, faces: ls_faces.len() as u32 };
-            let ls = [mode as f32, f.globals.lshadow[1], f.globals.lshadow[2], 0.0];
+            // (its fourth number is the engine's: how much of the night's light the eye misses)
+            let ls = [mode as f32, f.globals.lshadow[1], f.globals.lshadow[2]];
             q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, lshadow) as u64, bytemuck::cast_slice(&ls));
             let h = crate::lights::LIGHTS_HEADER;
             // (what the rooms' headers point at follows the lights, out of reach of every loop over them)
