@@ -1106,46 +1106,31 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
         n = gp.dir;
     } else {
         // The height and its two neighbours for the normal are evaluated together (see
-        // terrain_height3). Which grid point a vertex sits on depends on the CDLOD morph, and
-        // the morph on the height, so: where the vertex cannot be morphing yet (judged from its
-        // horizontal distance alone, which is never more than the real one) the three heights
-        // are taken at once and are final if the morph factor comes out as zero.
+        // terrain_height3). Which grid point a vertex sits on depends on the CDLOD morph, and the morph on the height.
         var t1 = tangent_x(gp.dir);
         var t2 = cross(gp.dir, t1);
         var eps = max(node.cell, 0.5);
-        var h3 = vec3f(0.0);
-        let x0 = node.center_rel + rot * gp.off;
-        let upr = rot * gp.dir;
-        let hd = x0 - upr * dot(x0, upr);
-        if (dot(hd, hd) < node.morph_start * node.morph_start * 0.98) {
-            g_gully_at = gully_at(node, gp, g);
-            g_beside = grid_beside(node, g, gp, t1, t2, eps);
-            h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir, slot, g, 0.0);
-            h = h3.x;
-        } else {
-            h = node_height(b, slot, terrain_layers(b, gp.wp, gp.dir), g, 0.0, gp.wp);
-            k = -1.0;
-        }
+        // (the height first, alone, tells how far the vertex morphs; then the three heights once, where it ends up. A second
+        // place for them, for the vertices that turn out to morph, doubled the time this shader takes to compile: the
+        // driver writes the whole terrain out at every call. As a loop it crashed Mesa's software driver.)
+        h = node_height(b, slot, terrain_layers(b, gp.wp, gp.dir), g, 0.0, gp.wp);
         let dist0 = length(node.center_rel + rot * (gp.off + gp.dir * h));
-        let k0 = clamp((dist0 - node.morph_start) / (node.morph_end - node.morph_start), 0.0, 1.0);
-        if (k0 > 0.0 || k < 0.0) {
-            k = k0;
-            let gm = g - fract(g * 0.5) * 2.0 * k;
-            if (any(gm != g)) {
-                g = gm;
-                gp = node_grid(node, g);
-                g_lmin = datum_dist(node.center_rel + rot * gp.off, rot * gp.dir) * (1.0 / 128.0);
-                g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
-                g_tribd = g_lmin * 128.0;
-                t1 = tangent_x(gp.dir);
-                t2 = cross(gp.dir, t1);
-            }
-            eps = max(node.cell * (1.0 + k), 0.5);
-            g_gully_at = gully_at(node, gp, g);
-            g_beside = grid_beside(node, g, gp, t1, t2, eps);
-            h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir, slot, g, k);
-            h = h3.x;
+        k = clamp((dist0 - node.morph_start) / (node.morph_end - node.morph_start), 0.0, 1.0);
+        let gm = g - fract(g * 0.5) * 2.0 * k;
+        if (any(gm != g)) {
+            g = gm;
+            gp = node_grid(node, g);
+            g_lmin = datum_dist(node.center_rel + rot * gp.off, rot * gp.dir) * (1.0 / 128.0);
+            g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
+            g_tribd = g_lmin * 128.0;
+            t1 = tangent_x(gp.dir);
+            t2 = cross(gp.dir, t1);
         }
+        eps = max(node.cell * (1.0 + k), 0.5);
+        g_gully_at = gully_at(node, gp, g);
+        g_beside = grid_beside(node, g, gp, t1, t2, eps);
+        let h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir, slot, g, k);
+        h = h3.x;
         let hx1 = h3.y;
         let hz1 = h3.z;
         // (the heights the light sees)

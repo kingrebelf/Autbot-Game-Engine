@@ -27,6 +27,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The avenues of a big city have as many cars as wait at their lights at that hour, not as many as would pass on a free road.
 - They stay full: drivers follow the wide streets rather than turning off into side streets, and when the clock is set to another time
   of day, that hour's cars are on the streets at once. Fewer black cars, more silver, blue and red ones.
+- The kerbs of a big city are full of parked cars, those near the camera first (about three of four spaces, was less than one), the
+  avenues carry more traffic at rush hour, and people who wait for a bus stand along the pavement instead of in a knot round the pole.
 
 ### Brooks that lie level
 - A brook runs from pool to pool: each pool is as level as a table, with a short run over stones down to the next. Its bed is flat
@@ -84,6 +86,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
+### Country roads that age
+- Roads between towns are older in one stretch and newer in the next, with patches, cracks and worn lines, and wind carries
+  soil onto their edges. A road planned with `wear: 0` stays new.
+- In the rain tyre paths are the wettest part of a road, with ragged edges. Oil spots come in many sizes and in groups,
+  and more silt and leaves lie along kerbs.
 
 ### Grit on the streets
 - Lamps draw smooth streaks on a wet road at night, broken by its grain. They used to lie in ripples as on a lake.
@@ -915,7 +923,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Shops with a trade, a name and rooms to match
 - Squares and small parks between big buildings are one even plane that follows the streets along them. The level ground
   of the building next door used to reach into them, so that their paths climbed over a hump and ended in its foot. The
-  walk round a park goes on to the pavement, without a strip of grass between the two.
+  walk round a park goes on to the pavement, without a strip of grass between the two; it is laid with grey flags where
+  the pavement is cast concrete, and its slabs lie close to the ground.
 - Roads join and end as real ones do. A wide road narrows over some 40 m to the street it goes on as, with kerbs,
   pavements and the centre line running through and its lanes merging; streets that stopped short of each other are joined;
   and a street that leads nowhere closes in a round turning place with a kerb and a pavement, which cars and walkers go
@@ -2963,7 +2972,20 @@ in `Cargo.toml` is still 0.1.0.
   RTX 4090).
 - After an update the engine starts from the pipelines of the build before, so only shaders that changed are compiled.
 - The pipelines of the first frame are made while the world loads, not once it is there.
-- The pipelines every frame needs are made side by side instead of one after the other.
+- The pipelines every frame needs are made side by side, also while the world loads: the start no longer waits for them
+  before it begins. The splash keeps moving meanwhile, and lifts when both the world and its shaders are there.
+- The grass's and the ground's largest shaders compile about twice as fast: the driver writes a function out at every
+  call, so the terrain's height, called up to five times in one shader, now stands there once, in a loop.
+- The loading screen keeps moving to the end and says what is being done and how far it is, also while the engine reads a
+  big city and while other programs use every core. It appears at once: a saved city used to be read before it, behind an
+  empty window. Windows no longer calls the window "not responding".
+- Play begins when the land within 2.5 km of you stands. The start used to wait for every tree out to the horizon, which was
+  most of the wait for a big city; those now grow while you play, the nearest first. Coastal City on
+  an RTX 4090: 14 s from launch to play instead of 76 s.
+- One cache folder per game (`cache/` beside `scenes/`), whichever executable starts it. The one in `target/release` and its
+  copy in the game's folder had one each, so the first start after an update could be slow twice.
+- While loading, the engine takes its share of a busy PC. Its helpers stepped aside for any other program, also when nobody
+  was playing yet, and a build running beside it made the start look as if it hung.
 
 ### Cheaper rain
 - The light of lamps in wet air was worked out for every lamp near a line of sight, also for the many that nobody could
@@ -3093,6 +3115,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   rolls of different age, patches and dried puddles from the air, and modern ones carry ducts, rooflights and a walkway.
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
+
+### Bakery windows, office lights and bronze glass
+- A bakery's window is full: four steps of bread under a row of lamps.
+- The ceiling lights behind office glass differ from firm to firm (panels, strips along or across, spots), some tubes are
+  out, and by day they are faint.
+- Bronze glass is brown, no longer lilac under a blue sky, and mirrors houses whose storeys differ from its own.
 
 ### Bakeries, and names beside a canopy
 - Bakeries are small shops with trays of round loaves, rolls, tin loaves and sticks, some half sold, price cards, a
@@ -3265,6 +3293,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   Leaves differ in size from shoot to shoot. Long boles carry a few shoots and are no longer ruler-straight.
 - Saplings have more branches and leaves, and like young beeches keep part of them through autumn and winter.
 - Crops stand lower and thinner towards the edge of their field.
+
+### Willows that end above the ground, ferns with leaflets
+
+- Willow twigs that hung to the ground were taken for fallen leaves by the shader and drawn out into planks several metres
+  long, out over roads. Weeping boughs now end a hand or two above the ground, and a test guards every deciduous tree.
+- Fern fronds are rows of slender leaflets with light between them, not broad paddles; tree ferns too.
+- A leaf right before the lens thins out instead of filling the view.
 
 ## 0.1.0
 

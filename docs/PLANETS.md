@@ -17,7 +17,7 @@ On the console: `planet simulate 42`, then `planet report` and `planet find harb
 
 The result is a map of 4096 x 2048 cells. The terrain reads the land through it as a smooth surface, adds what is smaller than a cell with ordinary layers (mountains where the map is rugged, hills, crags), and carves the rivers through as shapes of their own, so a river 5 m wide runs through cells of half a kilometre. Along the water a small noise bends its line by a metre or two, narrows it and makes its banks steep in one place and flat in the next. Climate and biomes take temperature and moisture from the same map, and ground beside a river is wetter than the land around it.
 
-Making a planet takes 20 to 40 seconds and uses every core. The map is kept in `cache/planets/` beside the executable (about 75 MB each, the twelve newest stay), so the next start takes about two seconds. `AUTBOT_CACHE_DIR` moves the folder and `AUTBOT_TEXTURE_CACHE=0` turns it off.
+Making a planet takes 20 to 40 seconds and uses every core. The map is kept in `cache/planets/` in the game's folder (about 75 MB each, the twelve newest stay), so the next start takes about two seconds. `AUTBOT_CACHE_DIR` moves the folder and `AUTBOT_TEXTURE_CACHE=0` turns it off.
 
 ## Rules
 
