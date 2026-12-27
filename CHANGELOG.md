@@ -35,6 +35,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - More and bigger blocks lie at the foot of a cliff, in heaps with bare ground between, and below a high wall single ones have
   rolled further out.
 - Snow lies on a stone as a rounded cushion with the rock showing at its sides, not as a flat white slab.
+- Snow on a slope has drifts and wind ridges as on the flat.
 - Sand on a brook's bank covers the stones under it, and more of the bed is washed clean.
 
 ### Brooks that lie level
@@ -43,6 +44,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The water cuts into one bank and lays a flat bar of gravel and sand on the other, now left, now right, and a brook is wide in one
   place and narrow in the next.
 - The short run from one pool to the next lies slantwise over the bed, not as a straight bar across it.
+- The bank a brook has cut is bare earth in layers with stones at its foot, and sand thins out over pebbles without an outline.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
