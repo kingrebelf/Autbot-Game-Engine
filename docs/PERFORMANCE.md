@@ -254,6 +254,9 @@ Three things keep the start short:
   the moment the renderer is there, the ground's as soon as a scene's bodies are known (`Renderer::start_pipelines`). The
   first picture waits for what is missing (`the first picture waited Xs for N pipeline(s)` in the log); in the game window
   the splash goes on moving until then. `RUST_LOG=autbot::pipecache=debug` logs how long each one took.
+  What counts is how often the big functions are called in a shader, not how often they run: the driver writes a function
+  out at every call. Five calls of `terrain_height` made the small shader that places the grass take 86 s on a V100; one call
+  in a loop takes 35 s, with the same picture and frame time.
   `AUTBOT_PIPELINE_CACHE=0` turns it off, `AUTBOT_CACHE_DIR` moves it.
   DirectX 12 has no such cache in wgpu: there only the driver's own applies. The shader texts themselves are the
   same from run to run (test `module_sources_are_the_same_every_time`); `AUTBOT_DUMP_SHADERS=<folder>` writes

@@ -2889,6 +2889,8 @@ in `Cargo.toml` is still 0.1.0.
 - The pipelines of the first frame are made while the world loads, not once it is there.
 - The pipelines every frame needs are made side by side, also while the world loads: the start no longer waits for them
   before it begins. The splash keeps moving meanwhile, and lifts when both the world and its shaders are there.
+- The grass's and the ground's largest shaders compile about twice as fast: the driver writes a function out at every
+  call, so the terrain's height, called up to five times in one shader, now stands there once, in a loop.
 
 ### Cheaper rain
 - The light of lamps in wet air was worked out for every lamp near a line of sight, also for the many that nobody could
