@@ -1744,9 +1744,9 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         // (the plants of the forest floor less so: the draw made the herbs a blue-green no leaf has)
         let kind = (rand_u((inst.packed & 0x3fu) * 29u + 7u) - 0.5) * select(1.0, 0.3, arch.bound.z < 3.0);
         let turn = smoothstep(0.90, 1.0, rand_u(sid * 11u + 3u)) * 0.5;
-        let warm = (r2 - 0.5) * 0.34 + stand * 0.20 + block * 0.34 + kind * 0.30 + turn;
-        tint = vec3f(0.68 + 0.54 * r1);
-        tint *= vec3f(1.0 + 0.62 * warm, 1.0 + 0.16 * warm, 1.0 - 0.50 * warm) * (0.92 + 0.14 * stand) * (0.90 + 0.26 * block) * (1.0 + 0.24 * kind);
+        let warm = (r2 - 0.5) * 0.34 + stand * 0.20 + block * 0.34 + kind * 0.46 + turn;
+        tint = vec3f(0.64 + 0.62 * r1);
+        tint *= vec3f(1.0 + 0.62 * warm, 1.0 + 0.16 * warm, 1.0 - 0.50 * warm) * (0.92 + 0.14 * stand) * (0.90 + 0.26 * block) * (1.0 + 0.40 * kind);
         // now and then a crown is dead or dying: grey-brown among the green, seen from afar
         // (the same at every distance and in every LOD: a tree must not change as one flies past it)
         if (arch.bound.z >= 3.0 && rand_u(sid * 19u + 2u) > 0.988) {
@@ -2726,11 +2726,14 @@ fn imp_boughs(i: VOut, depth: vec3f, n: vec3f, pix: f32) -> vec4f {
     return vec4f(normalize(at + n * 0.35 + vec3f(tf.y, 0.4 * tf.x, tf.z) * 0.45), on);
 }
 
-// The tufts a crown's leaves hang in, a hand or two across, about -1 to 1: laid out in the tree, not on the card, so no two
-// sprays are alike.
+// The tufts a crown's leaves hang in, a hand to an arm across, about -1 to 1: laid out in the tree, not on the card, so no two
+// sprays are alike. Large tufts carry small ones, and every tree has its own size of both: one grain over a whole wood is
+// the stamp of a machine.
 fn leaf_tuft(i: VOut) -> f32 {
     let o = f32(i.seed % 61u);
-    return 0.75 * (vnoise_d(vec2f(i.opos.x * 8.9 + o, i.opos.y * 8.1), 211u).x + vnoise_d(vec2f(i.opos.z * 9.7 - o, i.opos.y * 9.2 + 17.3), 223u).x);
+    let k = 0.72 + 0.62 * f32((i.seed * 2654435761u) >> 24u) / 255.0;
+    let q = i.opos * k;
+    return 0.82 * vnoise_d(vec2f((q.x + q.z * 0.62) * 5.6 + o, q.y * 5.2 - q.z * 1.7), 211u).x + 0.68 * vnoise_d(vec2f((q.z - q.x * 0.58) * 13.5 - o, q.y * 12.6 + q.x * 3.1 + 17.3), 223u).x;
 }
 // How much of a broadleaf spray is there, some way off, 0 to 1: sky shows between its tufts and its rim is frayed. The card's
 // own image has shrunk to an even oval by then, and a crown of even ovals is a stack of plates.

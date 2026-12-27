@@ -3320,6 +3320,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Women's heads are narrower at the jaw, with slightly larger eyes. The ends of long hair taper.
 - Arms at rest differ more from person to person.
 
+### Far trees that differ
+
+- The leaves of a crown some way off hang in clumps of two sizes, and every tree has its own size of both.
+- Kinds of tree differ more in their green, so a wood seen from the road is less of one colour.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
