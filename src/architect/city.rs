@@ -601,6 +601,7 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     let solid = super::ends::solids(districts.iter().map(|d| &d.plan).chain(near.iter().map(|o| &*o.plan)));
     super::ends::gather(&mut all, g);
     super::ends::untangle(&mut all, &[], &solid, g);
+    super::ends::ease_jogs(&mut all, &[], &solid, g);
     // streets that stop short of each other are joined, across the districts too; what still leads nowhere closes in a
     // turning place, and those that an arterial has come to open again
     let whose: Vec<Option<usize>> = std::iter::repeat_n(None, own).chain(counts.iter().enumerate().flat_map(|(i, n)| std::iter::repeat_n(Some(i), *n))).collect();

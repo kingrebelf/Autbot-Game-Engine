@@ -1002,6 +1002,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   end a few metres apart meet at one junction, and a street goes on to a road just ahead of its end.
 - When highways are laid anew, the kerbs of town streets close where the old ones came in and open where the new ones do, a
   street whose turning place a highway runs through ends on that highway, and no cemetery hangs down a cliff.
+- Main roads that swerved just before they go on as another one meet it in one easy bend, so cars no longer brake to a walk there.
 - Roads join and end as real ones do. A wide road narrows over some 40 m to the street it goes on as, with kerbs,
   pavements and the centre line running through and its lanes merging; streets that stopped short of each other are joined;
   and a street that leads nowhere closes in a round turning place with a kerb and a pavement, which cars and walkers go
