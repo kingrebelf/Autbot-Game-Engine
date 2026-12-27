@@ -335,6 +335,16 @@ impl Look {
         Some(self.band.abs_diff(o.band) as u32 * 4 + self.tone.abs_diff(o.tone) as u32 * 3 + if self.outfit != o.outfit { 8 + if !own_clothes(o.outfit) { UNIFORM } else if o.outfit != 0 && o.outfit != 10 { 6 } else { 0 } } else { 0 } + (self.wrapped != o.wrapped) as u32 * 6 + (self.variant != o.variant) as u32)
     }
 
+    /// 0 thin, 0.5 average, 1 obese: next to nobody who shares a street with them is built the same.
+    fn weight(&self) -> f32 {
+        const BUILDS: [f32; 8] = [0.34, 0.62, 0.46, 0.82, 0.38, 0.56, 0.72, 0.50];
+        if self.band == 0 {
+            return [0.32, 0.44, 0.38, 0.58][self.variant as usize % 4];
+        }
+        let w = BUILDS[(self.variant as usize * 3 + self.tone as usize * 5 + self.band as usize + self.female as usize * 2 + self.outfit as usize) % 8];
+        w - if self.band == 1 { 0.06 } else { 0.0 }
+    }
+
     pub fn profile(&self) -> Value {
         let seed = 7000 + self.female as u64 * 10000 + self.band as u64 * 1000 + self.tone as u64 * 100 + self.outfit as u64 * 10 + self.variant as u64 * 7;
         let ages = [[8.0, 11.0], [21.0, 28.0], [38.0, 52.0], [67.0, 77.0]][self.band as usize];
@@ -344,6 +354,7 @@ impl Look {
             "sex": if self.female { "female" } else { "male" },
             "age": ages[(self.variant % 2) as usize],
             "height": look_height(self),
+            "weight": self.weight(),
             "skin": {"tone": TONES[self.tone.min(5) as usize]},
             "detail": "crowd",
         });
@@ -364,7 +375,7 @@ impl Look {
                     // (a suit's trousers match its jacket)
                     let by = if suit && *g == "trousers" { "jacket" } else { g };
                     let (c, pat) = if own { own_colour(by, n).unwrap_or((*c, *pat)) } else { (*c, *pat) };
-                    let g = if self.female && self.variant == 1 && *g == "trousers" && own { "skirt" } else { g };
+                    let g = if self.female && self.variant == 1 && (self.tone + self.band) % 2 == 0 && *g == "trousers" && own { "skirt" } else { g };
                     json!({"garment": g, "color": c, "pattern": pat})
                 })
                 .collect::<Vec<_>>());

@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### A crowd of all builds
+- Residents are built from slight to stout instead of nearly all slim, and one grown-up in ten wears shorts, not four in ten middle-aged
+  men. Fewer women go to the office in a skirt. Friends walk a little further apart.
+- People's bodies are made anew once after this update.
+
 ### Room at the street corner
 - People who wait at a red light no longer stand in one another. Those behind used to push through after three seconds; now they wait
   too, and everyone at the kerb makes room.
