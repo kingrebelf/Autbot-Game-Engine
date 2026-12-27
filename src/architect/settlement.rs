@@ -557,8 +557,11 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
     let id = gn.plan.roads.iter().map(|r| r.id + 1).max().unwrap_or(0);
     let more = super::ends::link(&gn.plan.roads, &|_| rs, &solid, ground, opt.seed, id);
     gn.plan.roads.extend(more);
-    let was: Vec<_> = gn.plan.roads.iter().map(|r| r.finish).collect();
+    let mut was: Vec<_> = gn.plan.roads.iter().map(|r| r.finish).collect();
     super::ends::close(&mut gn.plan.roads, &[], &solid, ground);
+    let mut roads = gn.plan.roads.iter();
+    was.retain(|_| roads.next().is_some_and(|r| r.points.len() > 1));
+    gn.plan.roads.retain(|r| r.points.len() > 1);
     super::grading::join(&mut gn.plan.roads.iter_mut().collect::<Vec<_>>());
     super::ends::follow_kerb(&mut gn.plan.features, &gn.plan.roads, &was);
     if !discs.is_empty() {

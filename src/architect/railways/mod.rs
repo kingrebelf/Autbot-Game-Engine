@@ -18,11 +18,13 @@ pub mod trains;
 
 use super::geom;
 use super::highways::plan::{self, Halt, Network, Way};
-use super::highways::{Kind, Rules};
+use super::highways::{route::Tiles, Kind, Rules};
 use super::sites::Pad;
 use super::terrain::Ground;
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 /// From the middle of the line to the middle of each track, metres.
 pub const TRACK: f32 = 2.0;
@@ -104,6 +106,7 @@ pub fn kind(tech: f32) -> Kind {
 #[derive(Clone, Debug)]
 pub struct Town {
     pub name: String,
+    /// its middle; of a city its heart, which its station is to be near
     pub at: Vec2,
     pub people: f32,
     /// its ground: circles the line keeps out of
@@ -163,6 +166,9 @@ pub fn spots(g: &dyn Ground, t: &Town, towns: &[Town], toward: [Option<Vec2>; 2]
         })
         .collect();
     let round = t.parts.iter().map(|(c, r)| c.distance(t.at) + r).fold(50.0, f32::max);
+    // (a city of many parts reaches far: there are many places along it, and those near its heart are the best)
+    let shifts = (round / 500.0).ceil().clamp(2.0, 12.0) as i32;
+    let far = |p: Vec2| if t.parts.len() > 1 { p.distance(t.at) * 0.15 } else { 0.0 };
     for i in 0..36 {
         let dir = Vec2::from_angle(i as f32 / 36.0 * std::f32::consts::TAU);
         // it must run on from where it came
@@ -172,7 +178,7 @@ pub fn spots(g: &dyn Ground, t: &Town, towns: &[Town], toward: [Option<Vec2>; 2]
         }
         let across = Vec2::new(-dir.y, dir.x);
         for side in [-1.0f32, 1.0] {
-            for shift in [-0.7f32, -0.35, 0.0, 0.35, 0.7] {
+            for shift in (-shifts..=shifts).map(|k| k as f32 * 0.7 / shifts as f32) {
                 // in from outside until it is as near the town as its forecourt allows
                 let foot = t.at + dir * shift * round;
                 let (near, mut d) = (75.0, round + 90.0);
@@ -189,7 +195,7 @@ pub fn spots(g: &dyn Ground, t: &Town, towns: &[Town], toward: [Option<Vec2>; 2]
                     if towns.iter().any(|o| box_.iter().any(|q| o.gap(*q) < 4.0)) || keep.iter().any(|(c, r)| geom::dist_point_seg(*c, ends[0], ends[1]).0 < r + 30.0) {
                         continue;
                     }
-                    let mut cost = own * 0.35 + turn * 260.0;
+                    let mut cost = own * 0.35 + turn * 260.0 + far(p);
                     // no road through it, and none so near its ends that the line could not climb over
                     let mut blocked = false;
                     for (xz, half, lo, hi) in &lines {
@@ -245,9 +251,10 @@ pub fn spots(g: &dyn Ground, t: &Town, towns: &[Town], toward: [Option<Vec2>; 2]
     }
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
     // the next ones are to be other places, not the same a step further
+    let apart = if t.parts.len() > 1 { 400.0 } else { 120.0 };
     let mut kept: Vec<(f32, Halt)> = vec![];
     for (c, h) in out {
-        if kept.len() < 8 && kept.iter().all(|(_, k)| k.p.distance(h.p) > 120.0 || k.dir.dot(h.dir) < 0.9) {
+        if kept.len() < 8 && kept.iter().all(|(_, k)| k.p.distance(h.p) > apart || k.dir.dot(h.dir) < 0.9) {
             kept.push((c, h));
         }
     }
@@ -268,6 +275,9 @@ pub struct Laid {
 pub fn lay(g: &dyn Ground, towns: &[Town], roads: &[Way], keep: &[(Vec2, f32)], tech: f32, k: &Kind, r: &Rules, seed: u64) -> Result<Laid, String> {
     let mut notes = vec![];
     let mut call = order(&towns.iter().map(|t| t.at).collect::<Vec<_>>());
+    // what one try found out holds for the next
+    let tiles = Rc::new(Tiles::new(g, 14.0));
+    let mut tried: HashMap<[u32; 8], Result<Vec<Way>, String>> = HashMap::new();
     loop {
         if call.len() < 2 {
             return Err(format!("no two towns could be joined by rail: {}", notes.join("; ")));
@@ -294,12 +304,14 @@ pub fn lay(g: &dyn Ground, towns: &[Town], roads: &[Way], keep: &[(Vec2, f32)], 
         let mut leg = 0;
         while leg < n - 1 {
             let two = [list[leg][pick[leg]].1, list[leg + 1][pick[leg + 1]].1];
-            match plan::railway(g, roads, k, r, &shut, &two, seed + tries) {
+            let key: [u32; 8] = std::array::from_fn(|i| { let h = &two[i / 4]; [h.p.x, h.p.y, h.dir.x, h.dir.y][i % 4].to_bits() });
+            let way = tried.entry(key).or_insert_with(|| plan::railway(g, &tiles, roads, k, r, &shut, &two, seed + tries).map_err(|e| e.1)).clone();
+            match way {
                 Ok(w) => {
                     done[leg] = Some(w);
                     leg += 1;
                 }
-                Err((_, e)) => {
+                Err(e) => {
                     log::debug!("railway {} at {:.0} to {} at {:.0}: {e}", towns[call[leg]].name, two[0].p, towns[call[leg + 1]].name, two[1].p);
                     why = e;
                     tries += 1;

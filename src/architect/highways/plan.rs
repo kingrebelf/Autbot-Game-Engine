@@ -12,6 +12,7 @@ use crate::architect::terrain::Ground;
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::rc::Rc;
 
 /// The kind that takes streams of trucks to and from ports, airports and works.
 const TRUCKS: &str = "truck_road";
@@ -157,6 +158,10 @@ impl Way {
             (s + dir * d).clamp(0.0, self.length_m)
         })
     }
+    /// Over how much of each end it narrows or widens.
+    pub fn ease(&self) -> [f32; 2] {
+        self.taper.map(|t| if t > 0.0 && (t - self.width_m).abs() > 0.1 { 70.0f32.min(self.length_m * 0.4) } else { 0.0 })
+    }
     /// Half its width at a distance along it.
     pub fn half(&self, s: f32) -> f32 {
         let mut w = self.width_m;
@@ -257,7 +262,7 @@ impl Term {
 
 pub struct Planner<'a> {
     g: &'a dyn Ground,
-    tiles: Tiles<'a>,
+    tiles: Rc<Tiles<'a>>,
     r: &'a Rules,
     o: &'a Options,
     rng: Rng,
@@ -284,8 +289,8 @@ pub struct Halt {
 }
 
 /// A railway from station to station, laid over and under the roads there are. Returns its ways in order, station,
-/// line, station; or which leg could not be laid, and why.
-pub fn railway(g: &dyn Ground, roads: &[Way], kind: &Kind, r: &Rules, shut: &[(Vec2, f32)], halts: &[Halt], seed: u64) -> Result<Vec<Way>, (usize, String)> {
+/// line, station; or which leg could not be laid, and why. `tiles`: the land at 14 m, kept from one try to the next.
+pub fn railway<'a>(g: &'a dyn Ground, tiles: &Rc<Tiles<'a>>, roads: &[Way], kind: &Kind, r: &Rules, shut: &[(Vec2, f32)], halts: &[Halt], seed: u64) -> Result<Vec<Way>, (usize, String)> {
     let span = halts.windows(2).map(|w| w[0].p.distance(w[1].p)).fold(0.0, f32::max);
     let o = Options::default();
     let mut net = Network { rules: r.clone(), ..Default::default() };
@@ -293,7 +298,7 @@ pub fn railway(g: &dyn Ground, roads: &[Way], kind: &Kind, r: &Rules, shut: &[(V
     let rules = net.rules.clone();
     net.ways = roads.iter().enumerate().map(|(i, w)| Way { id: i, crossings: vec![], openings: vec![], ..w.clone() }).collect();
     let apart = roads.iter().filter(|w| w.width_m > 6.5).map(|w| (w.xz(), 45.0, 0.8)).collect();
-    let mut pl = Planner { g, tiles: Tiles::new(g, if span > 40_000.0 { 24.0 } else { 14.0 }), r: &rules, o: &o, rng: Rng::new(seed), net, ob: Obstacles { shut: shut.to_vec(), apart, share: vec![], seed }, used: vec![], region: String::new(), rail: true };
+    let mut pl = Planner { g, tiles: if span > 40_000.0 { Rc::new(Tiles::new(g, 24.0)) } else { tiles.clone() }, r: &rules, o: &o, rng: Rng::new(seed), net, ob: Obstacles { shut: shut.to_vec(), apart, seed, ..Default::default() }, used: vec![], region: String::new(), rail: true };
     let proto = Way { kind: "railway".into(), role: "rail".into(), surface: "railway".into(), width_m: kind.width(), ..Default::default() };
     // (the search may not turn on the spot; the line itself has bends as wide as `hairpin_m`)
     let search = Kind { hairpin_m: 0.0, ..kind.clone() };
@@ -338,10 +343,10 @@ pub fn plan(g: &dyn Ground, places: Vec<Place>, r: &Rules, o: &Options, region: 
         } else if p.radius_m > 0.0 {
             ob.shut.push((p.p(), p.radius_m * 1.02));
         }
-        ob.shut.extend(p.keep_clear.iter().map(|c| (Vec2::new(c[0], c[1]), c[2] + 15.0)));
+        ob.barred.extend(p.keep_clear.iter().map(|c| (Vec2::new(c[0], c[1]), c[2] + 15.0)));
     }
     let used = places.iter().map(|p| vec![false; p.exits.len()]).collect();
-    let mut pl = Planner { g, tiles: Tiles::new(g, cell), r, o, rng: Rng::new(o.seed).derive(0x4149), net: Network { places, rules: r.clone(), ..Default::default() }, ob, used, region: region.to_string(), rail: false };
+    let mut pl = Planner { g, tiles: Rc::new(Tiles::new(g, cell)), r, o, rng: Rng::new(o.seed).derive(0x4149), net: Network { places, rules: r.clone(), ..Default::default() }, ob, used, region: region.to_string(), rail: false };
     pl.links();
     let links = pl.net.links.clone();
     // the busiest first: lesser roads fit round them. A place's own gates for trucks before that place's others
@@ -372,7 +377,7 @@ impl Planner<'_> {
         let pos: Vec<Vec2> = self.net.places.iter().map(|p| p.p()).collect();
         let cand = graph::proximity(&pos, self.r.network.beta, self.r.network.nearest);
         let k = self.r.kind(self.r.built_as(2000.0));
-        let ob = Obstacles { shut: vec![], ..self.ob.clone() };
+        let ob = Obstacles { shut: vec![], barred: vec![], ..self.ob.clone() };
         let mut links = vec![];
         let mut cost = vec![];
         for (a, b) in cand {
@@ -1045,19 +1050,56 @@ impl Planner<'_> {
 
     /// A road without crossings: ordinary roads out of the towns, the motorway between their ends.
     fn motorway(&mut self, kind: &str, a: &Term, b: &Term, ob: &Obstacles, l: &Link) -> Result<(), String> {
+        let start = self.net.ways.len();
+        let mut feeder = self.unseparated(l);
+        self.motorway_from(kind, &feeder, a, b, ob, l)?;
+        // (a port or works right before the exit is gone round by a slower road, with tighter bends)
+        let across = |ways: &[Way]| {
+            let own = |c: Vec2, r: f32| a.p.distance(c) < r || b.p.distance(c) < r;
+            ways.iter().flat_map(|w| geom::resample(&w.xz(), 20.0)).filter(|p| ob.barred.iter().any(|(c, r)| !own(*c, *r) && p.distance(*c) < r - 15.0)).count()
+        };
+        let mut best = across(&self.net.ways[start..]);
+        while best > 0 && let Some(next) = self.lesser(&feeder).filter(|n| self.r.kind(n).lanes > 0 && self.r.kind(n).hairpin_m == 0.0) {
+            feeder = next;
+            let was = self.net.ways.split_off(start);
+            let n = match self.motorway_from(kind, &feeder, a, b, ob, l) {
+                Ok(()) => across(&self.net.ways[start..]),
+                Err(_) => usize::MAX,
+            };
+            if n < best {
+                best = n;
+            } else {
+                self.net.ways.truncate(start);
+                self.net.ways.extend(was);
+            }
+        }
+        Ok(())
+    }
+
+    fn motorway_from(&mut self, kind: &str, feeder: &str, a: &Term, b: &Term, ob: &Obstacles, l: &Link) -> Result<(), String> {
         let k = self.kind_for(kind, Some(l));
-        let feeder = self.unseparated(l);
         let (path, _) = route(self.g, &self.tiles, &k, a.p, b.p, a.dir, b.dir, ob).ok_or("no way over the land")?;
         let len = geom::poly_len(&path);
         let run = (len * 0.16).clamp(260.0, 520.0);
-        let fw = self.r.kind(&feeder).width();
+        let fw = self.r.kind(feeder).width();
         // the motorway's line first, so that the feeders can start in its direction
         let smooth = align::plan_line(&path, End { p: a.p, dir: a.dir, straight: 0.0, near: 0.0 }, End { p: b.p, dir: b.dir, straight: 0.0, near: 0.0 }, k.min_radius(), false, 20.0).0;
         let slen = geom::poly_len(&smooth);
-        let ((p0, t0), (p1, t1)) = (geom::poly_at(&smooth, run), geom::poly_at(&smooth, slen - run));
+        // (its wide bends do not follow the way round a port or works near an end: there the ordinary road goes on past that)
+        let past = |from: f32, own: Vec2| {
+            let across = |p: Vec2| ob.barred.iter().any(|(c, r)| p.distance(*c) < *r && own.distance(*c) > *r);
+            let last = (0..=(slen * 0.4 / 20.0) as usize).map(|i| i as f32 * 20.0).filter(|d| across(geom::poly_at(&smooth, (from - d).abs()).0)).last();
+            last.map_or(run, |d| run.max(d + 60.0))
+        };
+        let (run, run1) = (past(0.0, a.p), past(slen, b.p));
+        if slen - run - run1 < 700.0 {
+            return Err("no room for it beside a port or works".into());
+        }
+        let ((p0, t0), (p1, t1)) = (geom::poly_at(&smooth, run), geom::poly_at(&smooth, slen - run1));
         let mut mid = vec![p0];
-        let m = ((slen - 2.0 * run) / 40.0) as usize;
-        mid.extend((1..m).map(|i| geom::poly_at(&smooth, run + (slen - 2.0 * run) * i as f32 / m as f32).0));
+        let own = slen - run - run1;
+        let m = (own / 40.0) as usize;
+        mid.extend((1..m).map(|i| geom::poly_at(&smooth, run + own * i as f32 / m as f32).0));
         mid.push(p1);
         let end = |p: Vec2, d: Vec2| Term { dir: Some(d), taper: fw, straight: 20.0, ..Term::open(p) };
         let start = self.net.ways.len();
@@ -1073,7 +1115,7 @@ impl Planner<'_> {
             let grade = if at_end { (way.points[e][1] - way.points[e - 1][1]) / step } else { (way.points[0][1] - way.points[1][1]) / step };
             let d = if at_end { d } else { -d };
             let far = Term { p, dir: Some(d), y: Some(y), slope: Some(grade), meets: Meets::On(w), taper: 0.0, straight: 15.0 };
-            match self.lay(&feeder, "approach", *t, far, &Obstacles { share: vec![], ..ob.clone() }, Some(l), None) {
+            match self.lay(feeder, "approach", *t, far, &Obstacles { share: vec![], ..ob.clone() }, Some(l), None) {
                 Ok(ids) => {
                     let id = *ids.last().unwrap();
                     self.net.ways[w].meets[usize::from(at_end)] = Meets::On(id);

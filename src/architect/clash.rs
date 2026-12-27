@@ -251,7 +251,7 @@ pub fn find(plans: &[(&str, &SettlementPlan)]) -> Vec<Clash> {
                 let at = |l: &Line, last: bool| { let len = l.s[l.s.len() - 1]; l.road.shape(if last { len } else { 0.0 }, len) };
                 let (a, b) = (at(l, last), at(o, end));
                 let dw = (a.inner - b.inner).abs().max((a.walk - b.walk).abs());
-                if (k < j || o.road.role == NETWORK) && out_of(l, last).dot(out_of(o, end)) < -0.9 && dw > 0.3 {
+                if (k < j || o.road.role == NETWORK) && out_of(l, last).dot(out_of(o, end)) < super::grading::STRAIGHT_ON && dw > 0.3 {
                     out.push(Clash { kind: "width_step", pos: p.into(), length_m: dw, what: format!("the kerbs of {} and {}, which go on from each other, are {dw:.1} m out of line", name(l), name(o)), plans: [l.plan.into(), o.plan.into()] });
                 }
             }

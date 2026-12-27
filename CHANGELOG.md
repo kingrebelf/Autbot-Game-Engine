@@ -4,6 +4,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### One modern world
+- **Play Modern World** opens a world of present-day places alone: a capital of 300,000 people with its port, airport and
+  industry, two smaller cities and five towns between the sea, the savanna and the mountains, all joined by
+  highways and by four railway lines (`scenes/modern_world.json`).
+- Stations of a city lie near its heart, not where its suburbs end, and planning a long railway takes far less time.
+- Saved cities take about half the space, so they are read faster (save a city again to gain from it).
+
+### Kerbs that open where the side roads are
+- Kerbs ran across the side roads of ports, airports and other streets that had got a turning place at their start. They open where
+  the side road is.
+- Streets no longer end on a bridge that leads nowhere, run along inside another road before they meet it, or make a hairpin out of a
+  station's forecourt, and cars no longer cut across a town square. Roads of different width also narrow where they meet at a slant.
+- Only towns planned anew get this; saved cities keep their roads.
+
 ### Umbrellas, bags and phones
 - When it rains people put up umbrellas: a few at the first drops, most when it pours. Two who walk close together share one, and
   distant crowds have them too. They are closed again when the rain stops.
@@ -105,6 +119,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
+### Lamp streaks without ripples
+- The light of headlamps and street lamps lies on a wet road as a soft unbroken streak with a little grain. It was cut
+  into level waves from side to side, like a lamp's light on a lake in a breeze.
 
 ### Old country roads
 - Roads with two lanes are patched, cracked and worn pale along their whole length. Their edges crumble, with gravel lying
@@ -952,6 +970,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   of the building next door used to reach into them, so that their paths climbed over a hump and ended in its foot. The
   walk round a park goes on to the pavement, without a strip of grass between the two; it is laid with grey flags where
   the pavement is cast concrete, and its slabs lie close to the ground.
+- Town streets make way for highways that are laid later: one that a highway lies on goes, one that it crosses at a flat angle
+  bends round to meet it squarely. Streets end at the top of a cliff instead of running out over it, and the car parks of
+  shops stop at its edge.
+- Highways keep out of ports, airports and works: a motorway begins past them, and a slower road goes round. Streets that
+  end a few metres apart meet at one junction, and a street goes on to a road just ahead of its end.
 - Roads join and end as real ones do. A wide road narrows over some 40 m to the street it goes on as, with kerbs,
   pavements and the centre line running through and its lanes merging; streets that stopped short of each other are joined;
   and a street that leads nowhere closes in a round turning place with a kerb and a pavement, which cars and walkers go

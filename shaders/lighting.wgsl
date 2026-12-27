@@ -1397,13 +1397,15 @@ fn ground_mirror(r: vec3f, irr: vec3f) -> vec3f {
 // The normal of a wet road that keeps its dips and humps at a distance (lit): `cosv` how squarely it is seen. Two sizes
 // of the same noise are blended, so nothing jumps as the camera comes nearer.
 fn wet_bumps(n: vec3f, rel: vec3f, dist: f32, cosv: f32, k: f32) -> vec3f {
-    let lv = clamp(log2(max(2.0 * dist * G.screen.w / cosv, 0.125)) + 2.0, 0.0, 6.0);
+    // (Spots as long as a pixel is along the road are many pixels wide: they drew bars across every streak, the waves of
+    // a lake in a breeze. So their size lies between a pixel's width and its length: a grain, as the stones give.)
+    let lv = clamp(log2(max(2.0 * dist * G.screen.w / sqrt(cosv), 0.125)) + 2.0, 0.0, 6.0);
     let lo = floor(lv);
     let wp = wpos_from_rel(0u, rel);
     let g = mix(vnoise3(wp, 8, u32(lo), 0x5e1u).yzw, vnoise3(wp, 8, u32(lo) + 1u, 0x5e1u).yzw, lv - lo);
     let t = body_rot(0u) * g;
-    // (more than this, or in larger spots, and the streaks lie in ripples as on a lake)
-    return normalize(n - (t - n * dot(t, n)) * (0.028 * k));
+    // (the tilt stays far under the width of the film's highlight, 0.05: at half of it the light broke up into waves)
+    return normalize(n - (t - n * dot(t, n)) * (0.008 * k));
 }
 
 // How much of a street's trees and houses the surface being lit mirrors where no ray is traced for it, 0..1: the
