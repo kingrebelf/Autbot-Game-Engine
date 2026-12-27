@@ -151,6 +151,20 @@ impl Kb {
         }
     }
 
+    /// `quad_uv` with a normal per corner.
+    pub fn quad_soft(&mut self, p: [Vec3; 4], uv: [[f32; 2]; 4], n: [Vec3; 4], m: &Mat) {
+        let face = (p[1] - p[0]).cross(p[2] - p[0]) + (p[2] - p[0]).cross(p[3] - p[0]);
+        if face.length_squared() < 1e-10 {
+            return;
+        }
+        let i: Vec<u32> = (0..4).map(|k| self.v(p[k], n[k], uv[k], m, 1.0)).collect();
+        if face.dot(n[0]) >= 0.0 {
+            self.m.quad(i[0], i[1], i[2], i[3]);
+        } else {
+            self.m.quad(i[0], i[3], i[2], i[1]);
+        }
+    }
+
     /// `quad_uv` with a colour per corner (raw, not converted from sRGB).
     pub fn quad_uv_cols(&mut self, p: [Vec3; 4], uv: [[f32; 2]; 4], n: Vec3, m: &Mat, cols: [Vec3; 4]) {
         let face = (p[1] - p[0]).cross(p[2] - p[0]) + (p[2] - p[0]).cross(p[3] - p[0]);
