@@ -374,10 +374,12 @@ pub fn step(name: &str, to: f32, secs: f32) {
     }
 }
 
-/// Loading has got to `at` (0..1) and does `name`.
-fn reached(name: String, at: f32) {
+/// Loading has got to `at` (0..1) and does `name`, which takes it to `to` in about `secs` seconds (told again and again:
+/// the same step goes on).
+fn reached(name: String, at: f32, to: f32, secs: f32) {
     if let Ok(mut s) = STEP.lock() {
-        *s = Some(Step { name, from: at, to: at, secs: 1.0, since: Instant::now() });
+        let since = s.as_ref().filter(|s| s.name == name).map_or_else(Instant::now, |s| s.since);
+        *s = Some(Step { name, from: at, to: to.max(at), secs, since });
     }
 }
 
@@ -387,9 +389,9 @@ fn now() -> (String, f32) {
     s.as_ref().map_or_else(Default::default, |s| (s.name.clone(), creep(s.from, s.to, s.since.elapsed().as_secs_f32() / s.secs.max(0.1))))
 }
 
-/// Where the bar stands after `t` of the time a step usually takes: 78% of the way at 1, and always a little further.
+/// Where the bar stands after `t` of the time a step usually takes: 75% of the way at 1, and always a little further.
 fn creep(from: f32, to: f32, t: f32) -> f32 {
-    from + (to - from) * (1.0 - (-1.5 * t.max(0.0)).exp())
+    from + (to - from) * (1.0 - 1.0 / (1.0 + 3.0 * t.max(0.0)))
 }
 
 /// The splash while the world loads, drawn by a thread of its own. The main thread builds towns, reads scenes and makes
@@ -479,7 +481,7 @@ pub struct LoadStatus {
 /// [`SETTLE_FRAMES`] frames in a row have come out steady (none much slower than the typical frame,
 /// so no hitches from uploads or building). Steady is judged against the machine's own frame time, so a
 /// slow PC is not held forever. After [`MAX_LOAD_SECS`] the world is shown whatever its state, once
-/// its shaders are there.
+/// its towns stand and its shaders are there.
 pub struct LoadProgress {
     total_builds: usize,
     /// The most shaders that were seen waiting.
@@ -521,7 +523,10 @@ impl LoadProgress {
         } else {
             "Almost there".to_string()
         };
-        reached(name, from + (1.0 - from) * self.shown);
+        // (a town takes seconds in one go: the bar creeps towards the next one meanwhile)
+        let next = if s.builds_left > 0 { 0.4 / self.total_builds.max(1) as f32 } else { 0.0 };
+        let bar = |p: f32| from + (1.0 - from) * p;
+        reached(name, bar(self.shown), bar(self.shown + next), 10.0);
     }
 
     /// Loading gave up waiting after [`MAX_LOAD_SECS`].
@@ -564,7 +569,7 @@ impl LoadProgress {
         self.shown = self.shown.max(next).min(0.98);
         if self.steady.len() >= SETTLE_FRAMES {
             self.done = true;
-        } else if self.elapsed >= MAX_LOAD_SECS && s.pipelines_left == 0 {
+        } else if self.elapsed >= MAX_LOAD_SECS && s.pipelines_left == 0 && s.builds_left == 0 {
             self.done = true;
             self.timed_out = true;
         }
@@ -676,7 +681,7 @@ mod tests {
     fn gives_up_after_the_limit() {
         let mut l = LoadProgress::new(1);
         let mut t = 0.0;
-        while !l.tick(status(1, 0, 10), 0.5) {
+        while !l.tick(status(0, 0, 10), 0.5) {
             t += 0.5;
         }
         assert!(t >= MAX_LOAD_SECS - 1.0 && l.timed_out() && l.shown() == 1.0);

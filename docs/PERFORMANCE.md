@@ -243,6 +243,12 @@ Three things keep the start short:
 - **Shader pipelines are made when first used.** A world draws with under half of the terrain and water
   pipelines (with or without the shape field, from the ground cache or without it). The ones a frame needs are
   made together on all cores, the rest of the set in use on a background thread.
+- **What a start waits for.** The game window opens when the start scene's `build` list has run, the plants within
+  `forest::NEAR` (2.5 km) stand, the shaders are there and 30 frames have come steadily (`splash::LoadProgress`; the log
+  says `world loaded and steady ...`). Woods farther out grow on during play, the nearest first and on half the threads.
+  The splash is drawn by a thread of its own (`splash::Curtain`), which holds the window's surface until then; the world
+  is drawn to a texture nobody sees. Code that takes seconds during loading says so with `splash::step(name, to, secs)`.
+  Until play begins, the threads that otherwise step back for the frame run at normal priority (`robust::hurry`).
 - **Compiled pipelines are kept on disk** where wgpu can (Vulkan): `cache/pipelines-<gpu>-<build>.bin` beside the
   executable, read back into a wgpu `PipelineCache` that every renderer pipeline is made through, and written
   again when new pipelines were made (after the first frame's set, when the background set is done, at exit).

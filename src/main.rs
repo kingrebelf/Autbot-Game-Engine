@@ -1533,7 +1533,9 @@ impl WinState {
         let done = load.tick(status, dt);
         load.tell(status, LOAD_FROM);
         if !done {
-            self.draw_unseen(status.builds_left == 0 && status.tiles_pending == 0);
+            if status.builds_left == 0 {
+                self.draw_unseen(status.tiles_pending == 0);
+            }
             return;
         }
         let secs = load.elapsed();
