@@ -242,7 +242,8 @@ def avenue(e, v):
         raise RuntimeError(f"no avenue within {reach} m of {cx}, {cz}")
     # Of equally long views the one looking south, as the light is set for it, then the nearest.
     a, (_, dx, dz, _) = max(near, key=lambda n: ahead(n[1]) + 200 * n[1][2] - 0.5 * math.dist(at[n[0]], (cx, cz)))
-    x, z = at[a][0] + dx * 35, at[a][1] + dz * 35
+    far = v.get("from", 35)  # metres from the junction
+    x, z = at[a][0] + dx * far, at[a][1] + dz * far
     lane = e.call("road_network_info", {"near": [x, z]})  # a bridge stands above the ground
     y = lane["start"][1] + (lane["end"][1] - lane["start"][1]) * lane["s"] / lane["length"]
     yaw = (math.degrees(math.atan2(dx, -dz)) + v.get("turn", 0)) % 360
