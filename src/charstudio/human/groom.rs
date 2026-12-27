@@ -1139,6 +1139,10 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         // before the even shade had come to anything)
         let lies = Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.18, high: c.high * 0.6, ..c };
         let tip = h.grow(r, &lies, bend * 0.6).last().and_then(|p| h.around.at(*p)).map_or(r.grow, |x| scalp(x.q, h.me.back, h.me.line));
+        // (none that reaches past the even shade: it lay on the forehead by itself)
+        if !fade && r.grow.min(tip) < 0.10 + 0.14 * u2 {
+            continue;
+        }
         let dense = sstep(begin - 0.06, begin + 0.56, r.grow.min(tip) + 0.22 * (u2 - 0.5)) * thin * thin;
         let sparse = dense < 0.42 + 0.56 * ((i as f32 * 0.618_034).fract());
         let small = if sparse { 1.0 } else { 0.35 + 0.65 * dense };
@@ -1178,12 +1182,12 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32
         // (hardly any far out where a hairline has receded: they would stand on the forehead by themselves)
         // (nor any before drawn-back hair by themselves: those looked like scratches on the forehead)
         // (and hairs a few millimetres long before a cropped head are specks of dirt)
-        if g > 0.75 || g < if drawn { 0.16 } else if matches!(h.style, "buzz" | "fade") { 0.30 } else { 0.07 } { 0.0 } else { h.near(g) }
+        if g > 0.75 || g < if drawn { 0.16 } else if matches!(h.style, "buzz" | "fade") { 0.42 } else { 0.07 } { 0.0 } else { h.near(g) }
     };
     for r in roots(h.ward, (n * d.n) as usize, rng, |q| q.y > 6.5, edge) {
         let u = [rng.f(), rng.f(), rng.f()];
         let bend = Vec3::new(rng.normal(0.25), rng.normal(0.15), rng.normal(0.25));
-        let c = Comb { len: if matches!(h.style, "buzz" | "afro" | "fade") { 0.004 + 0.003 * u[0] } else if drawn { 0.008 + 0.016 * u[0] * u[0] } else { 0.005 + 0.007 * u[0] * u[0] } * h.k, cut: f32::MIN, lift: 0.06 + 0.12 * u[1], high: 0.0012, hold: 0.05, stiff: 0.6, hug: 0.6, curl: 0.0, pitch: 0.05, clump: 0.0 };
+        let c = Comb { len: if h.style == "buzz" { 0.002 + 0.0015 * u[0] } else if matches!(h.style, "afro" | "fade") { 0.004 + 0.003 * u[0] } else if drawn { 0.008 + 0.016 * u[0] * u[0] } else { 0.005 + 0.007 * u[0] * u[0] } * h.k, cut: f32::MIN, lift: 0.06 + 0.12 * u[1], high: 0.0012, hold: 0.05, stiff: 0.6, hug: 0.6, curl: 0.0, pitch: 0.05, clump: 0.0 };
         // (a centimetre of hair before a cropped head needs no bend)
         let line = even(&h.grow(&r, &c, bend), if matches!(h.style, "long" | "bob" | "curly") { 4 } else if drawn { 3 } else { 2 });
         let face = line.iter().map(|p| h.out_of(*p).0).collect();
