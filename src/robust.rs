@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 thread_local! {
     /// How many `guard`s are open on this thread: the panic hook then reports a recovered fault, not the end.
@@ -94,6 +94,43 @@ fn set_priority(priority: i32) {
     }
     // SAFETY: the pseudo handle of the calling thread is always valid
     unsafe { SetThreadPriority(GetCurrentThread(), priority) };
+}
+
+static HURRY: AtomicBool = AtomicBool::new(false);
+
+/// Is the world being loaded behind the splash (see [`hurry`])?
+pub fn hurried() -> bool {
+    HURRY.load(Ordering::Relaxed)
+}
+
+/// The world is being loaded and nobody plays yet (`on`), or play begins. The threads that step back for the frame have
+/// no frame to step back for while loading, and with another program busy on every core (a build, a video export) they
+/// hardly got a turn: loading seemed to hang. Until play begins they take their equal share. (Windows only: elsewhere
+/// a program may not raise itself.)
+pub fn hurry(on: bool) {
+    if HURRY.swap(on, Ordering::Relaxed) == on {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let pace = move |_: rayon::BroadcastContext| set_priority(if on { 0 } else { -1 });
+        rayon::spawn_broadcast(pace);
+        crate::engine::side_pool().spawn_broadcast(pace);
+    }
+}
+
+/// Windows shows a window that has not answered for five seconds as a white copy marked "not responding", also when
+/// its picture goes on moving: loading is such a case (see `splash::Curtain`). Off for this process.
+pub fn no_ghost_window() {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn DisableProcessWindowsGhosting();
+        }
+        // SAFETY: takes nothing, returns nothing, may be called at any time
+        unsafe { DisableProcessWindowsGhosting() };
+    }
 }
 
 /// Rayon's shared pool, made before the engine first uses it so that its threads step back for the frame.

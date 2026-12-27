@@ -17,6 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 pub const TILE_CAP: usize = 1024;
+/// The plants within this many metres are what a start waits for; those beyond grow on while one plays.
+pub const NEAR: f64 = 2500.0;
 /// Slots for the trees that stand as entities (planted by towns, agents and people): 32,768 of them. (With one slot, a
 /// city's streets and parks showed 1,024 trees, whichever came first in the list.)
 pub const EXTRA_SLOTS: u32 = 32;
@@ -416,6 +418,14 @@ impl Forest {
         self.stale.contains_key(&key)
     }
 
+    /// Tiles missing within `dist` metres of the camera.
+    pub fn pending_near(&self, cam: DVec3, dist: f64) -> usize {
+        // (the list runs from far to near)
+        let wanted = self.wanted.len() - self.wanted.partition_point(|w| w.0 as f64 > dist);
+        let cam = if cam.length_squared() > 1.0 { cam.normalize() * self.radius } else { cam };
+        wanted + self.pending.iter().filter(|k| self.geo_of(**k).origin.distance(cam) < dist).count()
+    }
+
     pub fn pending_count(&self) -> usize {
         self.pending.len() + self.wanted.len() + self.stale.keys().filter(|k| !self.pending.contains(k)).count()
     }
@@ -532,7 +542,11 @@ impl Forest {
             self.wanted.sort_by(|a, b| b.0.total_cmp(&a.0));
         }
         // 3. request the tiles an edit changed, then the missing ones, nearest first
-        let max_pending: usize = 96;
+        let mut max_pending: usize = 96;
+        if !crate::robust::hurried() && self.wanted.last().is_some_and(|w| w.0 as f64 > NEAR) {
+            // (only woods far off are missing: they come at half the machine's power, nobody waits for them)
+            max_pending = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, max_pending);
+        }
         let mut again: Vec<(f64, TileKey)> = vec![];
         // (those a few at a time: they are drawn as they were meanwhile, and a hundred at once crowd out the frame)
         if !self.stale.is_empty() && self.pending.len() < STALE_PENDING {

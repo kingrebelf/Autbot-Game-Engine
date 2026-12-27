@@ -5,9 +5,15 @@
 //! licence asks that games keep it (see BRANDING.md). It plays like `assets/branding/autbot_splash_animated.mp4`:
 //! the planet rises out of black, the logo fades in, holds, then everything fades to black and the
 //! game fades in. The world loads while the logo is held, and the logo stays up (with a progress bar under
-//! it) until the world has really finished loading: every start-scene town is built, every vegetation tile
-//! in view distance has streamed in and frame times have settled. See [`LoadProgress`].
+//! it, and a line that says what is being done) until the world around the player has finished loading: every
+//! start-scene town is built, the plants within [`crate::forest::NEAR`] metres stand and frame times have settled. See
+//! [`LoadProgress`]. The woods farther out grow on during play.
+//!
+//! While the world loads the splash is drawn by a thread of its own (see [`Curtain`]), so it keeps moving whatever
+//! the main thread is in the middle of.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 const BACKGROUND: &[u8] = include_bytes!("../assets/branding/splash_background.jpg");
@@ -38,6 +44,10 @@ const RISE_PX: f32 = 140.0;
 const BAR: [f32; 4] = [942.0, 612.0, 320.0, 4.0];
 /// The bar fades in once the logo is up.
 const BAR_IN: (f32, f32) = (1.1, 1.6);
+/// The line under the bar: its middle and its letters' size on the 1920x1080 image.
+const LINE: [f32; 3] = [942.0, 642.0, 19.0];
+/// The texture the line is written to, in pixels of the screen.
+const LINE_TEX: [u32; 2] = [1536, 96];
 
 const SHADER: &str = r#"
 struct U {
@@ -50,11 +60,14 @@ struct U {
     bar: vec4<f32>,
     // x: progress 0..1, y: bar opacity, z: seconds (for the moving sheen)
     q: vec4<f32>,
+    // left, top, width, height of the line of text (screen px)
+    line: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var bg: texture_2d<f32>;
 @group(0) @binding(2) var logo: texture_2d<f32>;
 @group(0) @binding(3) var smp: sampler;
+@group(0) @binding(4) var words: texture_2d<f32>;
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -91,9 +104,14 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         let sheen = exp(-pow((x - sheen_x) * 9.0, 2.0)) * 0.55;
         let fill = mix(green, vec3<f32>(1.0), sheen);
         let glow = exp(-max(sd, 0.0) * 0.35 * s) * filled * 0.25;
-        c = mix(c, vec3<f32>(1.0), track * (1.0 - filled) * 0.14 * u.q.y);
+        // (the sheen crosses the empty part as well: at the start there is nothing else to see move)
+        c = mix(c, vec3<f32>(1.0), track * (1.0 - filled) * (0.14 + 0.3 * sheen) * u.q.y);
         c = mix(c, fill, track * filled * u.q.y);
         c = c + green * glow * (1.0 - track) * u.q.y;
+        let at = pos.xy - u.line.xy;
+        if (all(at >= vec2<f32>(0.0)) && all(at < u.line.zw)) {
+            c = mix(c, vec3<f32>(0.80, 0.86, 0.92), textureLoad(words, vec2<i32>(at), 0).r * 0.85 * u.q.y);
+        }
     }
     return vec4<f32>(c * u.p.x, u.p.w);
 }
@@ -120,6 +138,9 @@ pub struct Splash {
     loaded: bool,
     /// How far loading has got, 0..1, shown by the bar.
     progress: f32,
+    /// The line under the bar as it stands in its texture, and the size of its letters there.
+    line: (String, f32),
+    line_tex: wgpu::Texture,
 }
 
 impl Splash {
@@ -156,9 +177,19 @@ impl Splash {
         });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("splash uniforms"),
-            size: 80,
+            size: 96,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
+        });
+        let line_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("splash line"),
+            size: wgpu::Extent3d { width: LINE_TEX[0], height: LINE_TEX[1], depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
         });
         let tex_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -178,6 +209,7 @@ impl Splash {
                 tex_entry(1),
                 tex_entry(2),
                 wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                tex_entry(4),
             ],
         });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -188,6 +220,7 @@ impl Splash {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&bg) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&logo) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&sampler) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&line_tex.create_view(&Default::default())) },
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("splash"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
@@ -208,7 +241,7 @@ impl Splash {
             multiview_mask: None,
             cache: None,
         });
-        Splash { pipeline, group, uniforms, start: Instant::now(), loaded: false, progress: 0.0 }
+        Splash { pipeline, group, uniforms, start: Instant::now(), loaded: false, progress: 0.0, line: (String::new(), 0.0), line_tex }
     }
 
     /// Seconds into the splash timeline. Until the world has loaded the timeline stops while the logo
@@ -221,6 +254,33 @@ impl Splash {
     /// How far loading has got (0..1), for the progress bar.
     pub fn set_progress(&mut self, p: f32) {
         self.progress = p.clamp(0.0, 1.0);
+    }
+
+    /// Write `text` under the bar, for a window of `w` by `h` pixels.
+    pub fn say(&mut self, queue: &wgpu::Queue, text: &str, w: u32, h: u32) {
+        use crate::uikit;
+        let k = (w as f32 / IMAGE_SIZE[0]).max(h as f32 / IMAGE_SIZE[1]);
+        let size = (LINE[2] * k).clamp(11.0, LINE_TEX[1] as f32 * 0.6).round();
+        if self.line.0 == text && self.line.1 == size {
+            return;
+        }
+        let [tw, th] = LINE_TEX;
+        let mut px = vec![0u8; (tw * th) as usize];
+        let text_fit = uikit::fit(text, uikit::Font::Sans, size, tw as f32 - 8.0);
+        let x = (tw as f32 - uikit::width(&text_fit, uikit::Font::Sans, size)) * 0.5;
+        uikit::raster(x, th as f32 * 0.5, &text_fit, uikit::Font::Sans, size, 0.0, 0.0, &mut |x, y, fill, _| {
+            if (0..tw as i32).contains(&x) && (0..th as i32).contains(&y) {
+                let p = &mut px[(y as u32 * tw + x as u32) as usize];
+                *p = (*p).max((fill * 255.0) as u8);
+            }
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &self.line_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            &px,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(tw), rows_per_image: Some(th) },
+            wgpu::Extent3d { width: tw, height: th, depth_or_array_layers: 1 },
+        );
+        self.line = (text.to_string(), size);
     }
 
     /// The world has loaded: hold the logo a little longer if loading ran past the hold, then fade out.
@@ -260,12 +320,17 @@ impl Splash {
         let rise = RISE_PX * (1.0 - smooth(0.0, RISE_END, t));
         let opacity = 1.0 - smooth(FADE_OUT.1, REVEAL_END, t);
         let bar = smooth(BAR_IN.0, BAR_IN.1, t);
-        let data: [f32; 20] = [
+        // (as the shader lays the image over the screen; on whole pixels, one of the texture to one of the screen)
+        let s = (w as f32 / IMAGE_SIZE[0]).max(h as f32 / IMAGE_SIZE[1]);
+        let mid = [(LINE[0] - IMAGE_SIZE[0] * 0.5) * s + w as f32 * 0.5, (LINE[1] - IMAGE_SIZE[1] * 0.5) * s + h as f32 * 0.5];
+        let [tw, th] = LINE_TEX.map(|v| v as f32);
+        let data: [f32; 24] = [
             w as f32, h as f32, IMAGE_SIZE[0], IMAGE_SIZE[1],
             LOGO_RECT[0], LOGO_RECT[1], LOGO_RECT[2], LOGO_RECT[3],
             brightness, logo, rise, opacity,
             BAR[0], BAR[1], BAR[2], BAR[3],
             progress, bar, wall, 0.0,
+            (mid[0] - tw * 0.5).round(), (mid[1] - th * 0.5).round(), tw, th,
         ];
         queue.write_buffer(&self.uniforms, 0, bytemuck::cast_slice(&data));
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("splash") });
@@ -287,12 +352,121 @@ impl Splash {
     }
 }
 
+/// A step of loading: what the line under the bar says, and how far the bar goes meanwhile.
+struct Step {
+    name: String,
+    /// where the bar stood when it began, and where it stands when it is done
+    from: f32,
+    to: f32,
+    /// about how long it takes, for steps that cannot say how far they are
+    secs: f32,
+    since: Instant,
+}
+
+static STEP: Mutex<Option<Step>> = Mutex::new(None);
+
+/// Loading begins a new step, which takes the bar to `to` (0..1) in about `secs` seconds: the bar creeps towards it, fast
+/// at first, and never quite arrives before the next step begins.
+pub fn step(name: &str, to: f32, secs: f32) {
+    if let Ok(mut s) = STEP.lock() {
+        let from = s.as_ref().map_or(0.0, |s| s.to);
+        *s = Some(Step { name: name.to_string(), from, to: to.max(from), secs, since: Instant::now() });
+    }
+}
+
+/// Loading has got to `at` (0..1) and does `name`.
+fn reached(name: String, at: f32) {
+    if let Ok(mut s) = STEP.lock() {
+        *s = Some(Step { name, from: at, to: at, secs: 1.0, since: Instant::now() });
+    }
+}
+
+/// What the step that runs is called and where the bar stands.
+fn now() -> (String, f32) {
+    let Ok(s) = STEP.lock() else { return Default::default() };
+    s.as_ref().map_or_else(Default::default, |s| (s.name.clone(), creep(s.from, s.to, s.since.elapsed().as_secs_f32() / s.secs.max(0.1))))
+}
+
+/// Where the bar stands after `t` of the time a step usually takes: 78% of the way at 1, and always a little further.
+fn creep(from: f32, to: f32, t: f32) -> f32 {
+    from + (to - from) * (1.0 - (-1.5 * t.max(0.0)).exp())
+}
+
+/// The splash while the world loads, drawn by a thread of its own. The main thread builds towns, reads scenes and makes
+/// meshes for seconds at a time; a splash that it drew itself stood still meanwhile and looked like a game that hangs.
+/// The surface belongs to this thread until [`Curtain::take`].
+pub struct Curtain {
+    stop: Arc<AtomicBool>,
+    size: Arc<Mutex<(u32, u32)>>,
+    thread: Option<std::thread::JoinHandle<Splash>>,
+}
+
+impl Curtain {
+    pub fn new(surface: Arc<wgpu::Surface<'static>>, device: wgpu::Device, queue: wgpu::Queue, mut config: wgpu::SurfaceConfiguration) -> std::io::Result<Curtain> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let size = Arc::new(Mutex::new((config.width, config.height)));
+        let (end, wanted) = (stop.clone(), size.clone());
+        let thread = std::thread::Builder::new().name("splash".into()).spawn(move || {
+            crate::robust::step_forward();
+            let mut splash = Splash::new(&device, &queue, config.format);
+            let mut shown = 0.0f32;
+            while !end.load(Ordering::Acquire) {
+                let want = wanted.lock().map_or((config.width, config.height), |s| *s);
+                if want != (config.width, config.height) {
+                    (config.width, config.height) = want;
+                    surface.configure(&device, &config);
+                }
+                let (name, at) = now();
+                shown = shown.max(at);
+                splash.set_progress(shown);
+                let line = if name.is_empty() { name } else { format!("{name}   {:.0}%", (shown * 100.0).floor()) };
+                splash.say(&queue, &line, config.width, config.height);
+                match surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => {
+                        let view = f.texture.create_view(&Default::default());
+                        splash.draw(&device, &queue, &view, config.width, config.height, false);
+                        queue.present(f);
+                    }
+                    wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => surface.configure(&device, &config),
+                    _ => {}
+                }
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+            splash
+        })?;
+        Ok(Curtain { stop, size, thread: Some(thread) })
+    }
+
+    /// The window has a new size.
+    pub fn resize(&self, w: u32, h: u32) {
+        if let Ok(mut s) = self.size.lock() {
+            *s = (w, h);
+        }
+    }
+
+    /// Stop drawing and hand the splash over. The surface is free again (and has the size last asked for, or the one
+    /// before). None if the thread ended on its own.
+    pub fn take(mut self) -> Option<Splash> {
+        self.stop.store(true, Ordering::Release);
+        self.thread.take().and_then(|t| t.join().ok())
+    }
+}
+
+impl Drop for Curtain {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
 /// What is still loading, read from the engine each frame.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LoadStatus {
     /// Start-scene `build` calls (towns, roads, buildings) not run yet.
     pub builds_left: usize,
-    /// Vegetation tiles in view distance that are loaded, and those still being made.
+    /// Vegetation tiles that are loaded, and those near the player still being made.
     pub tiles_resident: usize,
     pub tiles_pending: usize,
     /// Shaders still being compiled (after an update or on a new driver): nothing can be drawn before.
@@ -301,13 +475,15 @@ pub struct LoadStatus {
 
 /// Decides when the world under the splash is really ready, and how far along it is.
 ///
-/// Ready means: every start-scene build has run, no vegetation tile is still pending, and then
+/// Ready means: every start-scene build has run, no vegetation tile near the player is still pending, and then
 /// [`SETTLE_FRAMES`] frames in a row have come out steady (none much slower than the typical frame,
 /// so no hitches from uploads or building). Steady is judged against the machine's own frame time, so a
 /// slow PC is not held forever. After [`MAX_LOAD_SECS`] the world is shown whatever its state, once
 /// its shaders are there.
 pub struct LoadProgress {
     total_builds: usize,
+    /// The most shaders that were seen waiting.
+    total_pipelines: usize,
     /// Frame times since streaming finished (cleared by a hitch or by new work).
     steady: Vec<f32>,
     elapsed: f32,
@@ -326,12 +502,26 @@ pub const MAX_LOAD_SECS: f32 = 120.0;
 
 impl LoadProgress {
     pub fn new(total_builds: usize) -> Self {
-        LoadProgress { total_builds, steady: vec![], elapsed: 0.0, frames: 0, shown: 0.0, done: false, timed_out: false }
+        LoadProgress { total_builds, total_pipelines: 0, steady: vec![], elapsed: 0.0, frames: 0, shown: 0.0, done: false, timed_out: false }
     }
 
     /// The progress to show, 0..1. It never goes backwards.
     pub fn shown(&self) -> f32 {
         self.shown
+    }
+
+    /// Tell the splash how far it is (`from`: where the bar stood when the engine was ready) and what is being done.
+    pub fn tell(&self, s: LoadStatus, from: f32) {
+        let name = if s.builds_left > 0 {
+            format!("Building towns and roads, {} of {}", (self.total_builds.max(s.builds_left) - s.builds_left) + 1, self.total_builds.max(s.builds_left))
+        } else if s.tiles_pending > 0 {
+            "Planting woods and meadows".to_string()
+        } else if s.pipelines_left > 0 {
+            format!("Preparing shaders for this graphics card (only after an update), {} left", s.pipelines_left)
+        } else {
+            "Almost there".to_string()
+        };
+        reached(name, from + (1.0 - from) * self.shown);
     }
 
     /// Loading gave up waiting after [`MAX_LOAD_SECS`].
@@ -366,6 +556,9 @@ impl LoadProgress {
         let tiles = if all == 0 { if streamed { 1.0 } else { 0.0 } } else { s.tiles_resident as f32 / all as f32 };
         let settle = self.steady.len() as f32 / SETTLE_FRAMES as f32;
         let target = if self.total_builds > 0 { 0.4 * builds + 0.45 * tiles + 0.15 * settle } else { 0.8 * tiles + 0.2 * settle };
+        // (shaders to compile, after an update, take far longer than the rest)
+        self.total_pipelines = self.total_pipelines.max(s.pipelines_left);
+        let target = if self.total_pipelines > 8 { target * (0.3 + 0.7 * (1.0 - s.pipelines_left as f32 / self.total_pipelines as f32)) } else { target };
         // ease towards the target, never back, and leave the last bit for the finish
         let next = self.shown + (target - self.shown) * (dt * 5.0).min(1.0);
         self.shown = self.shown.max(next).min(0.98);
@@ -447,6 +640,17 @@ mod tests {
     }
 
     #[test]
+    fn a_step_always_creeps_on_and_stays_below_its_end() {
+        let mut last = 0.1;
+        for i in 1..60 {
+            let at = creep(0.1, 0.4, i as f32 * 0.1);
+            assert!(at > last && at < 0.4, "{i}: {at}");
+            last = at;
+        }
+        assert!(creep(0.1, 0.4, 1.0) > 0.3);
+    }
+
+    #[test]
     fn slow_but_steady_machines_finish() {
         let mut l = LoadProgress::new(0);
         let mut frames = 0;
@@ -497,7 +701,7 @@ mod tests {
         };
         let (w, h) = (960u32, 540u32);
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-        let splash = Splash::new(&gpu.device, &gpu.queue, format);
+        let mut splash = Splash::new(&gpu.device, &gpu.queue, format);
         let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -512,6 +716,7 @@ mod tests {
         let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/splash_frames");
         std::fs::create_dir_all(&out).unwrap();
         for (t, p) in [(0.0f32, 0.0f32), (0.3, 0.0), (0.6, 0.0), (1.0, 0.0), (2.0, 0.35), (2.7, 0.8), (3.8, 1.0), (4.2, 1.0), (4.5, 1.0)] {
+            splash.say(&gpu.queue, &format!("Planting woods and meadows   {:.0}%", p * 100.0), w, h);
             splash.draw_at(t, t + 0.6, p, &gpu.device, &gpu.queue, &view, w, h, false);
             let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (w * h * 4) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
             let mut enc = gpu.device.create_command_encoder(&Default::default());
