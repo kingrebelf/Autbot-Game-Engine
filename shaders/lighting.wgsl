@@ -571,6 +571,13 @@ fn room_window(a: vec4f, h: vec3f, l: vec3f, ln: vec3f, Ls: vec3f, spread: f32) 
     return vec4f(f, smoothstep(-0.12, 0.18, d.y * ir), near, near * max(dot(o, Ls), 0.0) * 0.45);
 }
 
+// What room_window's z is in the middle of the room, whichever way a surface there faces.
+fn room_middle(a: vec4f, h: vec3f, spread: f32) -> f32 {
+    let s = room_pack(a.w);
+    let far = dot(abs(room_side(a.z)), h);
+    return s.x * s.y * 9.0 / (1.0 + spread * (far * far + 0.25 * a.x * a.x));
+}
+
 // The share of the hemisphere over a floor point `l` that a box on the floor leaves open.
 fn room_box(b: vec4f, l: vec3f) -> f32 {
     let s = room_pack(b.w);
@@ -605,6 +612,7 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     at += (n_lamp + 3u) / 4u;
     var direct = vec3f(0.0);
     var near = vec2f(0.0);
+    var middle = 0.0;
     if (n_win > 0u) {
         let Ls = room_dir(i, G.sun_dir.xyz, up);
         let spread = 2.6 / (max(h.x, h.z) + 0.5);
@@ -618,6 +626,7 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
             let y = vec4f(a.y, b.y, c.y, d.y);
             direct += rm_sky * dot(f, y) + rm_ground * dot(f, 1.0 - y);
             near += a.zw + b.zw + c.zw + d.zw;
+            middle += room_middle(s.pos_range, h, spread) + room_middle(s.color, h, spread) + room_middle(s.dir_inner, h, spread) + room_middle(s.shadow, h, spread);
         }
         at += (n_win + 3u) / 4u;
     }
@@ -626,7 +635,8 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     // By day the lamps' own even share is spread the same way: a room is lighter towards its windows, its far end and its
     // ceiling there darker, or every wall would show one flat colour.
     let day = select(0.0, smoothstep(0.03, 0.30, rm_sky.g), n_win > 0u);
-    let lean = mix(1.0, 0.48 + 1.15 * near.x / (near.x + 1.1), day);
+    // (against what the middle of the room gets, so that many windows do not even it out)
+    let lean = mix(1.0, clamp(0.85 * pow(near.x / max(middle, 1e-3), 0.9), 0.4, 1.6), day);
     // corners see less of the room, and what stands on the floor shades it
     let g = h - abs(l);
     // (a narrow shade right in the angle and a wide one round it; by the light of a hearth, which comes from one side and
