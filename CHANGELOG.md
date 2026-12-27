@@ -3512,6 +3512,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   loads.
 - Eyes have an iris from the first moment, also while their picture still loads.
 
+### Meadows down to one's feet
+- The first metres of a meadow are closed: more and longer short blades, and pastures as full as wild grass.
+- Long blades wither from the tip, more stalks bear seed heads, and here and there one has snapped.
+- Ripe grain is more uneven in height, and wild grass runs further in along its edge.
+- Trodden tracks cross grassland seen from the air, and its shrubs no longer look like dents.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
