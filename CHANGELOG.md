@@ -3034,6 +3034,14 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Panels, blinds and mirrored houses
+- The closed panels between the windows of towers are ribbed sheet on some houses and flat sheets with joints on others,
+  with dust washed down them, no longer blank fields.
+- Office blinds hang at different heights, each of its own tone, with waves, shade under the head and a hem.
+- The houses that office glass mirrors differ from their neighbours in colour and width, so a row of windows no longer
+  shows one red house after another.
+- Rain streaks on concrete are stronger.
+
 ### Houses on sloping streets
 - The base wall of a building reaches the ground all round it. Where a pavement falls away beside a house one no longer
   looks in under it.
