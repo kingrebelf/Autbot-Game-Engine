@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Room at the street corner
+- People who wait at a red light no longer stand in one another. Those behind used to push through after three seconds; now they wait
+  too, and everyone at the kerb makes room.
+- Someone who walks on the inside of a tight corner no longer circles on the spot.
+
 ### Umbrellas, bags and phones
 - When it rains people put up umbrellas: a few at the first drops, most when it pours. Two who walk close together share one, and
   distant crowds have them too. They are closed again when the rain stops.
