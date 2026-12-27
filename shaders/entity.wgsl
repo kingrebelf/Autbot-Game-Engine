@@ -4683,8 +4683,9 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             }
             m.rough = mix(0.5, 0.33, flake);
             m.f0 = mix(0.03, 0.03 + mix(0.4, 1.15, silver) * lum(base), flake);
-            // orange peel: the coat is not quite flat, a few micrometres over some millimetres
-            m.h = vn(uv * 210.0, 704u) * 0.0000045 * (1.0 - smoothstep(0.0012, 0.004, fw)) + vn(uv * 7.0, 705u) * 0.00003;
+            // orange peel: the coat is not quite flat, a few micrometres over some millimetres (gone where a
+            // pixel is as large as a third of a bump: there it broke the edge of a lamp's image into grains)
+            m.h = vn(uv * 210.0, 704u) * 0.0000025 * (1.0 - smoothstep(0.0004, 0.0014, fw)) + vn(uv * 7.0, 705u) * 0.00003;
             o.coat = vec2f(1.0, 0.035);
             if (worn > 0.02) {
                 // crushed: the coat crazes and flakes off along the creases, down to grey primer, then to bright

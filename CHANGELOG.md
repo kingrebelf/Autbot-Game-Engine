@@ -19,6 +19,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Someone who walks on the inside of a tight corner no longer circles on the spot.
 - Lunch in a city runs from half past eleven until past one, so its avenues are nearly as full at one o'clock as at rush hour.
 
+### Mirrors and lamps on cars by night
+- An outer mirror shows road, houses and lit windows also where no ray is traced. It was an even pale plate.
+- The image of a lamp in car paint has a smooth edge: the fine waves of the varnish broke it into grains from two metres.
+
 ### Pickups from behind
 - The tailgate has a pressed panel, a handle, its name and gaps up over the rim; the number plate and a ribbed step sit in the bumper below it.
 - The load bed is painted steel with ribs along the floor, pressed sides, boxes over the wheels and rings to lash a load to. It was a black hole.
