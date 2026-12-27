@@ -27,6 +27,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The kerbs of a big city are full of parked cars, those near the camera first (about three of four spaces, was less than one), the
   avenues carry more traffic at rush hour, and people who wait for a bus stand along the pavement instead of in a knot round the pole.
 - Cars parked next to each other differ in body and colour.
+- A car that changes lane on a winding road stays level with where it was. It jumped along the road, by up to 19 m on a long street,
+  sometimes into the car beside it.
 
 ### Broken rock and soft snow
 - High mountains are no longer folded like paper: ridge lines wind, ledges have humps and notches, and walls have rough edges,

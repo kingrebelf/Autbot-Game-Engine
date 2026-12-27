@@ -88,7 +88,7 @@ pub fn consider(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> Option<Action>
         if net.lane_closed(b, sim.t, c.emergency) {
             continue;
         }
-        let s2 = c.s * bl.length / lane.length.max(0.1);
+        let s2 = lane.beside(c.s, bl);
         let (lead_b, mut fol_b) = around(sim, b, s2, i);
         if fol_b.is_none() && s2 < 40.0 {
             fol_b = turning_in(sim, net, bl, s2, c.len);
@@ -204,7 +204,7 @@ fn overtake(sim: &TrafficSim, net: &RoadNetwork, i: usize, lane: &Lane, opp: Lan
 /// Nearest car coming the other way in the opposing lane ahead of car `c`: (distance, its speed).
 pub fn oncoming(sim: &TrafficSim, net: &RoadNetwork, c: &Car, lane: &Lane, opp: LaneId) -> (f32, f32) {
     let Some(ol) = net.lane(opp) else { return (f32::INFINITY, 0.0) };
-    let s_o = ol.length - c.s * ol.length / lane.length.max(0.1);
+    let s_o = lane.beside(c.s, ol);
     let mut best = (f32::INFINITY, 0.0);
     if let Some(list) = sim.occ.get(&Seg::Lane(opp)) {
         for o in list {

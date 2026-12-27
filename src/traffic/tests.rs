@@ -1550,3 +1550,44 @@ fn parked_neighbours_differ() {
     println!("white {white:.2}, estates {estates:.2}");
     assert!((white - 0.30).abs() < 0.04 && (estates - 0.11).abs() < 0.03);
 }
+
+/// How far off is the place beside a car in the next lane, against the nearest point of that lane? (worst, share over 0.5 m)
+fn off_beside(net: &RoadNetwork, beside: impl Fn(&Lane, f32, &Lane) -> f32) -> (f32, f32) {
+    let (mut worst, mut far, mut all) = (0.0f32, 0, 0);
+    for a in net.lanes_iter() {
+        for b in [a.left, a.right, a.opposing].into_iter().flatten().filter_map(|b| net.lane(b)) {
+            for k in 1..20 {
+                let s = a.length * k as f32 / 20.0;
+                let (p, _) = geom::at(&a.points, s);
+                let (q, _) = geom::at(&b.points, beside(a, s, b));
+                let off = (geom::xz(p).distance(geom::xz(q)).powi(2) - (a.offset - b.offset).powi(2)).max(0.0).sqrt();
+                worst = worst.max(off);
+                far += (off > 0.5) as usize;
+                all += 1;
+            }
+        }
+    }
+    (worst, far as f32 / all as f32)
+}
+
+/// A car that changes lane on a winding road stays level with where it was.
+#[test]
+fn next_lane_is_level_on_a_winding_road() {
+    let pts: Vec<(f32, f32)> = (0..60).map(|k| k as f32).map(|t| (t * 12.0, (t / 60.0).powi(2) * (t * 0.35).sin() * 60.0)).collect();
+    let net = build(&[road(&pts, "main")]);
+    let share = off_beside(&net, |a, s, b| if a.dir == b.dir { s * b.length / a.length } else { b.length - s * b.length / a.length });
+    let now = off_beside(&net, |a, s, b| a.beside(s, b));
+    println!("by the share of the length {share:?}, now {now:?}");
+    assert!(now.0 < 1.0 && now.0 < share.0);
+}
+
+/// The same in a saved city.
+#[test]
+#[ignore = "a survey: needs AUTBOT_ROADS, the `roads` of a saved city's scene"]
+fn next_lane_is_level_in_a_saved_city() {
+    let v: std::collections::BTreeMap<String, RoadNetwork> = serde_json::from_slice(&std::fs::read(std::env::var("AUTBOT_ROADS").unwrap()).unwrap()).unwrap();
+    let mut net = v.into_values().next().unwrap();
+    net.rebuild_all();
+    let unlike = net.lanes_iter().filter(|a| a.left.and_then(|b| net.lane(b)).is_some_and(|b| b.points.len() != a.points.len())).count();
+    println!("by the share of the length {:?}, now {:?}; {unlike} pairs of lanes with other corners", off_beside(&net, |a, s, b| if a.dir == b.dir { s * b.length / a.length } else { b.length - s * b.length / a.length }), off_beside(&net, |a, s, b| a.beside(s, b)));
+}
