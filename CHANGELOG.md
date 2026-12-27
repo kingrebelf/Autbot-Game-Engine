@@ -3306,6 +3306,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Softer mirror images in office glass
+- The houses that office windows mirror are no longer cut out with sharp edges: the glass bends them in soft waves, and their outlines and colours are softer.
+- No field stones beside the glass doors of modern offices: smooth concrete instead.
+
 ### Masonry towers with real windows
 - Single windows in the masonry of offices and towers have frames, sills with dirt running off them, lintels or architraves; each house divides its windows its own way.
 - Their cut stone: blocks of different tones with worn edges.
