@@ -200,6 +200,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### Calm puddles down the street
+- In rain a puddle some way off mirrors shop windows softly. The image used to break up into small square flakes; rings of drops
+  now show only where they are larger than a pixel.
+
 ### No glitter on wet roads at night
 - Patches of single bright dots on dark wet asphalt are gone: one look in three that met a far lamp counted in full.
 - Wet kerbs keep a smooth edge under a street lamp from a few metres on.
@@ -3296,6 +3300,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   rolls of different age, patches and dried puddles from the air, and modern ones carry ducts, rooflights and a walkway.
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
+
+### Masonry towers with real windows
+- Single windows in the masonry of offices and towers have frames, sills with dirt running off them, lintels or architraves; each house divides its windows its own way.
+- Their cut stone: blocks of different tones with worn edges.
+- Shop windows round the corner sit in metal frames as well.
 
 ### Framed shop windows, cafes and offices lived in
 - Shop windows under offices sit in a metal frame with a sill; pale fronts no longer vanish in pale stone walls.
