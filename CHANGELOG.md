@@ -209,6 +209,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   (`data.door: false` marks a door that the player cannot open).
 - **Waiting seats, benches and potted plants** stand in soft shade instead of seeming to float.
 - **By an open fire** the shadows are filled by what the walls throw back, so stools leave no black marks on a bar.
+- **Notice boards** since 1965 are the engine's own again: the library model's papers were a blur up close.
 - **By day** the sides and sill of a window are the lightest places of a room.
 
 ### Lived-in inns, daylight that falls off

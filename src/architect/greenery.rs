@@ -216,8 +216,7 @@ impl F {
         let clay = plain([0.58, 0.39, 0.29], 0.85);
         let pot = if self.e < 5 { clay } else { [self.c.china, self.c.iron, clay, plain([0.56, 0.55, 0.52], 0.8)][self.r.int(0, 3) as usize] };
         let r = self.w.min(self.d) * 0.36;
-        floor_shade(&mut self.k, Vec3::ZERO, r * 2.6, r * 2.6, 0.8);
-        floor_shade(&mut self.k, Vec3::ZERO, r * 1.35, r * 1.35, 1.3);
+        box_shade(&mut self.k, Vec3::ZERO, r * 0.6, r * 0.6, 0.62);
         self.k.turned(Vec3::ZERO, &[(r * 0.68, 0.0), (r * 0.72, 0.01), (r * 0.92, h * 0.21), (r, h * 0.215), (r, h * 0.255), (r * 0.98, h * 0.26), (r * 0.9, h * 0.258), (r * 0.86, h * 0.235)], 28, [1.0; 2], &pot);
         self.k.turned(Vec3::ZERO, &[(r * 0.88, h * 0.236), (r * 0.5, h * 0.243), (0.0, h * 0.24)], 14, [1.0; 2], &plain([0.16, 0.12, 0.09], 1.0));
         self.k.turned(Vec3::ZERO, &[(r * 0.72, 0.001), (r * 0.95, 0.012), (r * 0.93, 0.013), (r * 0.7, 0.005)], 20, [1.0; 2], &pot);
