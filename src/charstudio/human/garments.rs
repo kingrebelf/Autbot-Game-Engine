@@ -321,7 +321,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
             let low = open[1].max(1.0) + 0.04;
             own.add(trim::facing(
                 &m,
-                |v| v.b.z > 0.35 && v.b.y > low && v.b.y < 5.42 && v.b.x.abs() < open[2] + 0.1 && v.hang == 0.0 && tailor::neck_field(v.b, pat.neck) > 0.02,
+                |v| v.b.z > 0.35 && v.b.y > low && v.b.y < 5.66 && v.b.x.abs() < open[2] + 0.1 && v.hang == 0.0 && tailor::neck_field(v.b, pat.neck) > 0.02,
                 move |v| {
                     // from the notch, where it is widest, a long curve down to the button
                     let t = ((5.05 - v.b.y) / (5.05 - low)).clamp(0.0, 1.0);

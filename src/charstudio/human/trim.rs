@@ -578,6 +578,31 @@ pub fn collar(ward: &Wardrobe, m: &Made, neck: [f32; 3], k: &Collar, cols: usize
     if rf > 0 && !k.hood && cols > 24 {
         off_the_cloth(ward, m, &mut grid, rs + 2, closed, k.thick * 0.5 + 0.0022);
     }
+    // (heavy cloth folds round, and its outline has no corners: places between the others, on a curve through them)
+    let mut rs = rs;
+    if rf > 0 && !closed && !k.hood && k.thick >= 0.0025 && cols > 24 {
+        let last = grid.len() - 1;
+        let between = |a: Vec3, b: Vec3, c: Vec3, d: Vec3| (b + c) * 0.5625 - (a + d) * 0.0625;
+        for c in (0..last).rev() {
+            let col = (0..grid[0].len()).map(|j| between(grid[c.saturating_sub(1)][j], grid[c][j], grid[c + 1][j], grid[(c + 2).min(last)][j])).collect();
+            let (x, y) = (&ring[c].1, &ring[c + 1].1);
+            let mut w = W::default();
+            w.mix(&x.w, 0.5);
+            w.mix(&y.w, 0.5);
+            let s = Spot { p: x.p.lerp(y.p, 0.5), n: (x.n + y.n).normalize_or(x.n), w: w.limited(), ..*x };
+            let a = ring[c].0;
+            grid.insert(c + 1, col);
+            ring.insert(c + 1, (a, s));
+            along.insert(c + 1, (along[c] + along[c + 1]) * 0.5);
+        }
+        for col in &mut grid {
+            for j in (rs - 1..=rs + 1).rev() {
+                let p = between(col[j - 1], col[j], col[j + 1], col[j + 2]);
+                col.insert(j + 1, p);
+            }
+        }
+        rs += 1;
+    }
     // two faces a thickness apart, joined all round
     let (n, h) = (grid.len(), grid[0].len());
     let at = |c: usize, j: usize| grid[c][j];
