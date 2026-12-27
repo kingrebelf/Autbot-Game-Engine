@@ -63,7 +63,7 @@ struct Crop { h: f32, dh: f32, w: f32, lean: f32, spread: f32, low: vec3f, top: 
 fn bunch_of(tint: vec3f) -> f32 { return smoothstep(1.12, 1.24, tint.r / max(tint.g, 0.01)); }
 fn crop_look(c: i32) -> Crop {
     switch c {
-        case 0: { return Crop(0.72, 0.36, 0.0017, 0.16, 0.23, vec3f(0.105, 0.080, 0.040), vec3f(0.355, 0.262, 0.128)); }
+        case 0: { return Crop(0.72, 0.48, 0.0017, 0.16, 0.23, vec3f(0.105, 0.080, 0.040), vec3f(0.355, 0.262, 0.128)); }
         case 1: { return Crop(0.20, 0.13, 0.0036, 0.55, 0.10, vec3f(0.050, 0.085, 0.024), vec3f(0.092, 0.150, 0.040)); }
         case 2: { return Crop(0.26, 0.13, 0.0560, 0.95, 0.03, vec3f(0.046, 0.078, 0.032), vec3f(0.066, 0.112, 0.046)); }
         case 5: { return Crop(0.46, 0.20, 0.0042, 0.50, 0.05, vec3f(0.050, 0.082, 0.022), vec3f(0.115, 0.165, 0.042)); }
@@ -75,18 +75,28 @@ fn crop_look(c: i32) -> Crop {
 fn crop_stand(crop: i32, p: vec2f) -> vec2f {
     let a = vnoise_d(p * 0.085, 63u).x;
     let b = vnoise_d(p * 0.31 + 7.7, 64u).x;
-    let laid = select(0.0, smoothstep(0.42, 0.72, vnoise_d(p * vec2f(0.055, 0.085) + 31.0, 65u).x + 0.22 * b), crop == 0);
-    return vec2f((1.0 + 0.40 * a + 0.34 * b) * (1.0 - 0.26 * laid), laid);
+    let laid = select(0.0, smoothstep(0.36, 0.68, vnoise_d(p * vec2f(0.055, 0.085) + 31.0, 65u).x + 0.22 * b), crop == 0);
+    return vec2f((1.0 + 0.50 * a + 0.42 * b) * (1.0 - 0.26 * laid), laid);
 }
 // How tall the plants stand for being near the field's edge, 0.40 to 1: poor and trodden, so the crop rises from its margin
 // instead of standing there like a wall (tuft_make puts it in the free bits beside the crop's number).
 fn crop_rim(t: Tuft) -> f32 { return 0.40 + 0.60 * f32((u32(t.a.w) >> 12u) & 31u) / 31.0; }
 // Wild oats and late shoots stand over the ripe grain here and there.
-fn oats(s: u32) -> bool { return rand_u(s + 61u) < 0.09; }
-// Its colour at height t: no two plants alike, and broad drifts over the field.
-fn crop_color(k: Crop, p: vec2f, s: u32, t: f32) -> vec3f {
+fn oats(s: u32) -> bool { return rand_u(s + 61u) < 0.13; }
+// Its colour at height t: no two plants alike, and broad drifts over the field: richer soil keeps the grain green longer,
+// poor and dry places are bleached. `rim` (crop_rim): along the margin the plants stand thin, late and mixed with the grass
+// that grows in from outside, so the field has no line where its colour begins.
+fn crop_color(k: Crop, p: vec2f, s: u32, t: f32, rim: f32) -> vec3f {
     let drift = vnoise_d(p * 0.06, 61u).x;
-    return mix(k.low, k.top, smoothstep(0.05, 0.85, t)) * (0.70 + 0.52 * rand_u(s + 41u) + 0.46 * drift + 0.26 * vnoise_d(p * 0.23, 62u).x) * mix(vec3f(1.0), vec3f(0.78, 1.00, 0.72), smoothstep(0.0, 0.7, -drift)) * mix(vec3f(1.05, 0.99, 0.90), vec3f(0.93, 1.02, 1.02), rand_u(s + 43u));
+    let small = vnoise_d(p * 0.23, 62u).x;
+    let ripe = k.top.r > k.top.g;
+    var c = mix(k.low, k.top, smoothstep(0.05, 0.85, t)) * (0.68 + 0.54 * rand_u(s + 41u) + 0.50 * drift + 0.32 * small);
+    c *= mix(vec3f(1.0), vec3f(0.72, 1.00, 0.68), smoothstep(-0.05, 0.6, -drift)) * mix(vec3f(1.07, 0.98, 0.86), vec3f(0.90, 1.02, 1.04), rand_u(s + 43u));
+    if (ripe) {
+        let late = clamp(0.80 * (1.0 - smoothstep(0.42, 0.98, rim)) + 0.40 * smoothstep(0.25, 0.75, -small - 0.4 * drift), 0.0, 1.0);
+        c = mix(c, mix(vec3f(0.060, 0.074, 0.026), vec3f(0.172, 0.166, 0.070), t) * (0.75 + 0.5 * rand_u(s + 44u)), step(rand_u(s + 47u), late) * 0.8 + 0.2 * late);
+    }
+    return c;
 }
 
 @group(2) @binding(0) var<storage, read> tufts: array<Tuft>;
@@ -629,7 +639,7 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     if (lying) { c = mix(vec3f(0.128, 0.100, 0.058), vec3f(0.262, 0.216, 0.134), rand_u(bseed + 42u)) * (0.62 + 0.30 * r3); }
     if (cb.mown) { c = mown_tone(c); }
     if (wood) { c = wood_tone(c, bseed, t); }
-    if (crop >= 0) { c = crop_color(crop_look(crop), p, bseed, t) * select(vec3f(1.0), vec3f(0.62, 0.86, 0.62), crop == 0 && blade < 3u && oats(h0)); }
+    if (crop >= 0) { c = crop_color(crop_look(crop), p, bseed, t, crop_rim(tuft)) * select(vec3f(1.0), vec3f(0.62, 0.86, 0.62), crop == 0 && blade < 3u && oats(h0)); }
     o.color = c * (1.0 + 0.22 * gust * t * min(G.fog.w, 1.5));
     if (crop == 2) { o.form = LEAF_FORM + r3; } else if (o.form == 0.0 && !culm) { o.form = 0.02 + 0.96 * rand_u(bseed + 15u); }
     o.t = select(t, th, o.form < 0.0);
@@ -691,7 +701,7 @@ fn vs_far(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> 
     let gk = gust * min(G.fog.w, 1.5) * (0.12 * t + 0.30 * (0.4 + 0.6 * t));
     let hue = rand_u(h0 + 5u);
     o.color = grass_tinted(grass_albedo(p, h0, 0.55, sea, 0.35), tb.tint) * mix(vec3f(0.95, 0.99, 1.08), vec3f(1.08, 1.01, 0.90), hue) * (0.86 + 0.28 * rand_u(cseed + 7u)) * (1.0 + gk * vec3f(1.0, 0.96, 0.72));
-    if (crop >= 0) { o.color = crop_color(crop_look(crop), p, h0, 0.55) * (1.0 + 0.5 * gk); }
+    if (crop >= 0) { o.color = crop_color(crop_look(crop), p, h0, 0.55, crop_rim(tuft)) * (1.0 + 0.5 * gk); }
     o.t = t;
     o.side = s;
     o.card = cseed | 1u;
@@ -768,7 +778,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     o.card = cseed | 1u;
     o.form = teeth;
     if (cb.mown) { o.color = mown_tone(o.color); } else if (cb.wood && crop < 0) { o.color = wood_tone(o.color, cseed, 0.6); }
-    if (crop >= 0) { o.color = crop_color(crop_look(crop), p, cseed, 0.45) * (1.0 + 0.5 * gk); }
+    if (crop >= 0) { o.color = crop_color(crop_look(crop), p, cseed, 0.45, crop_rim(tuft)) * (1.0 + 0.5 * gk); }
     return o;
 }
 

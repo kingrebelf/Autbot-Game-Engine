@@ -5,6 +5,7 @@
 //! low is drawn into one mesh per patch of town (`YardSpec`, recipe letter `y`), so a street of gardens costs a
 //! handful of draws; trees and benches are entities of their own.
 
+use super::apron::{self, Apron, Edge};
 use super::draw::Painter;
 use super::terraces::turned;
 use super::geom::{self, Obb};
@@ -48,6 +49,21 @@ pub struct Strip {
     /// a road surface ("gravel", "stone_paving", "crop:2"...), or "paint"
     pub s: String,
     pub rows: Vec<Vec<[f32; 3]>>,
+    /// the squares between the points that are paved, by row, first and last point (none given: all of them)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<[u16; 3]>,
+    /// where the joints start and which way they run, for pieces that share them
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joints: Option<[[f32; 3]; 2]>,
+}
+
+impl Strip {
+    /// The squares of `runs`: row and point.
+    pub fn squares(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let (nr, nc) = (self.rows.len(), self.rows.first().map_or(0, |r| r.len()));
+        let ok = move |r: &[usize; 3]| r[0] + 1 < nr && r[2] < nc;
+        self.runs.iter().map(|r| r.map(usize::from)).filter(ok).flat_map(|[i, a, b]| (a..b).map(move |j| (i, j)))
+    }
 }
 
 pub fn yard(s: &YardSpec) -> Mesh {
@@ -78,6 +94,10 @@ fn strip_mesh(k: &mut Kb, t: &Strip, region: &str) {
         return;
     }
     let p = |i: usize, j: usize| Vec3::from(t.rows[i][j]);
+    if let Some([o, d]) = t.joints.map(|j| j.map(Vec3::from)) {
+        let d = (d - o).xz().normalize_or(Vec2::X);
+        return sheet_mesh(k, t, &m, &edge, skirt, &|q: Vec3| [(q - o).xz().dot(d), (q - o).xz().dot(d.perp())]);
+    }
     let o = p(0, 0);
     let across = (p(0, nc - 1) - o).normalize_or(Vec3::X);
     let along = (p(nr - 1, 0) - o).normalize_or(Vec3::Z);
@@ -108,6 +128,40 @@ fn strip_mesh(k: &mut Kb, t: &Strip, region: &str) {
         }
         let l = d.length();
         k.quad_uv([a, b, b - Vec3::Y * skirt, a - Vec3::Y * skirt], [[0.0, 0.0], [l, 0.0], [l, skirt], [0.0, skirt]], n, &edge, [1.0, 1.0, 0.7, 0.7]);
+    }
+}
+
+/// A sheet with holes and a ragged outline, its slopes shaded as one surface.
+fn sheet_mesh(k: &mut Kb, t: &Strip, m: &Mat, edge: &Mat, skirt: f32, uv: &dyn Fn(Vec3) -> [f32; 2]) {
+    let (nr, nc) = (t.rows.len(), t.rows[0].len());
+    let all: HashSet<(usize, usize)> = if t.runs.is_empty() { (0..nr - 1).flat_map(|i| (0..nc - 1).map(move |j| (i, j))).collect() } else { t.squares().collect() };
+    let p = |(i, j): (usize, usize)| Vec3::from(t.rows[i][j]);
+    let corners = |(i, j): (usize, usize)| [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)];
+    let mut up = vec![Vec3::ZERO; nr * nc];
+    for c in &all {
+        let q = corners(*c).map(p);
+        let n = (q[2] - q[0]).cross(q[1] - q[3]);
+        let n = if n.y < 0.0 { -n } else { n };
+        corners(*c).iter().for_each(|(i, j)| up[i * nc + j] += n);
+    }
+    let mut order: Vec<(usize, usize)> = all.iter().copied().collect();
+    order.sort_unstable();
+    for (i, j) in order {
+        let c = corners((i, j));
+        let q = c.map(p);
+        k.quad_soft(q, q.map(uv), c.map(|(i, j)| up[i * nc + j].normalize_or(Vec3::Y)), m);
+        if t.runs.is_empty() {
+            continue;
+        }
+        // its edge goes down into the ground
+        let mid = q.iter().sum::<Vec3>() * 0.25;
+        let beside = [i.checked_sub(1).map(|i| (i, j)), Some((i, j + 1)), Some((i + 1, j)), j.checked_sub(1).map(|j| (i, j))];
+        for (s, _) in beside.iter().enumerate().filter(|(_, b)| b.is_none_or(|b| !all.contains(&b))) {
+            let (a, b) = (q[s], q[(s + 1) % 4]);
+            let n = (b - a).cross(Vec3::Y).normalize_or(Vec3::X);
+            let (n, l) = (if n.dot(a - mid) < 0.0 { -n } else { n }, a.distance(b));
+            k.quad_uv([a, b, b - Vec3::Y * skirt, a - Vec3::Y * skirt], [[0.0, 0.0], [l, 0.0], [l, skirt], [0.0, skirt]], n, edge, [1.0, 1.0, 0.7, 0.7]);
+        }
     }
 }
 
@@ -178,11 +232,28 @@ fn habit(era: &str, region: &str) -> Habit {
 /// A tree to be planted: where, which, how big.
 struct Plant(Vec2, &'static str, f32);
 
+/// What lies in one patch: strips by surface, fences and the like by their posts, and pieces that share their joints.
+type Patch = (Vec<(String, Vec<Vec<Vec3>>)>, Vec<(String, Vec<Vec3>, u64)>, Vec<Joined>);
+
+/// Paving in squares: rows of points, the squares that are there (`Strip::runs`), and where the joints start and run to.
+struct Joined {
+    rows: Vec<Vec<Vec3>>,
+    runs: Vec<[u16; 3]>,
+    joints: [Vec3; 2],
+}
+
+/// The least height of what lies on the paving round a building (none there: no matter how low).
+fn over(apron: Option<&Apron>, p: Vec2) -> f32 {
+    let Some(a) = apron else { return f32::MIN };
+    // (its bends lie between the points of what is laid on it)
+    [Vec2::ZERO, Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].iter().filter_map(|o| a.at(p + *o * 0.4)).fold(f32::MIN, f32::max) + 0.02
+}
+
 struct Yards<'p, 'e> {
     pt: &'p mut Painter<'e>,
     /// the streets with pavements: middle line at the height of the slabs, half the width, and the corners of the box round the line
     walks: Vec<(Vec<Vec3>, f32, [Vec2; 2])>,
-    patches: BTreeMap<(i32, i32), (Vec<(String, Vec<Vec<Vec3>>)>, Vec<(String, Vec<Vec3>, u64)>)>,
+    patches: BTreeMap<(i32, i32), Patch>,
     plants: Vec<Plant>,
     /// only the ground of these patches, no trees or benches (None: everything)
     only: Option<&'p HashSet<(i32, i32)>>,
@@ -193,6 +264,8 @@ struct Yards<'p, 'e> {
     under: f32,
     /// what `surround` has paved: middle, reach and outline
     filled: Vec<(Vec2, f32, Vec<[f32; 2]>)>,
+    /// the paving round the building at hand: drives and ways lie on it
+    apron: Option<Apron>,
 }
 
 /// Plots begin this far behind the back edge of the pavement (settlement.rs, the plots along a street).
@@ -375,7 +448,7 @@ fn works_drive(h: &Habit, b: &Site, lot: &Obb) -> Option<Drive> {
 }
 
 impl Yards<'_, '_> {
-    fn patch(&mut self, p: Vec2) -> &mut (Vec<(String, Vec<Vec<Vec3>>)>, Vec<(String, Vec<Vec3>, u64)>) {
+    fn patch(&mut self, p: Vec2) -> &mut Patch {
         let c = (p / PATCH).floor().as_ivec2();
         self.patches.entry((c.x, c.y)).or_default()
     }
@@ -416,11 +489,11 @@ impl Yards<'_, '_> {
         // (a big town's yards are millions of heights: on all cores)
         let rows: Vec<Vec<Vec3>> = {
             use rayon::prelude::*;
-            let ground = self.pt.e.ground_fn();
+            let (ground, apron, even) = (self.pt.e.ground_fn(), self.apron.as_ref(), self.even);
             let at = |i: usize, j: usize| {
                 let p = a + d * (l * i as f32 / n as f32) + s * (w * (j as f32 / m as f32 - 0.5));
                 // over the bumps between the points
-                let e = if self.even { 0.0 } else { step * 0.35 };
+                let e = if even { 0.0 } else { step * 0.35 };
                 // (but not over its edge, where the next lot may lie higher)
                 let g = [Vec2::ZERO, d * e, -d * e, s * e, -s * e].iter().map(|o| {
                     let q = p + *o - a;
@@ -430,7 +503,7 @@ impl Yards<'_, '_> {
                 // (at the top of a retaining wall the ground falls away under the edge of the paving, terraces.rs)
                 let back = [d, -d, s, -s].iter().map(|o| p + *o).filter(|q| (0.0..=l).contains(&(*q - a).dot(d)) && (*q - a).dot(s).abs() <= w * 0.5).map(|q| ground(q.x, q.y)).fold(f32::MIN, f32::max);
                 let g = if back - g > 0.35 { back } else { g };
-                Vec3::new(p.x, g + lift, p.y)
+                Vec3::new(p.x, (g + lift).max(over(apron, p)), p.y)
             };
             (0..=n).into_par_iter().map(|i| (0..=m).map(|j| at(i, j)).collect()).collect()
         };
@@ -574,7 +647,7 @@ impl Yards<'_, '_> {
             let d = reach * i as f32 / steps as f32;
             let mut r = row(z0 + d, false);
             for (p, t) in r.iter_mut().zip(&top) {
-                p.y = p.y.max(t.y - (t.y - p.y + 0.3) * d / BANK + 0.02);
+                p.y = p.y.max(t.y - (t.y - p.y + 0.3) * d / BANK + 0.02).max(over(self.apron.as_ref(), p.xz()));
             }
             rows.push(r);
         }
@@ -655,103 +728,140 @@ impl Yards<'_, '_> {
         }
     }
 
-    /// What lies between a paved lot and the pavements round it, and is nobody's plot, is paved as well: the corner of a
-    /// crossing, the gap beside a slanting street.
-    fn surround(&mut self, lot: &Obb, house: &Obb, lots: &Lots, open: &[Obb]) {
+    /// Paves the ground round a building as one sheet: its plot as far as it is `used`, and what lies between the plot
+    /// and the pavements and is nobody's (the corner of a crossing, the gap beside a slanting street).
+    fn pave(&mut self, lot: &Obb, house: &Obb, used: [f32; 3], lots: &Lots, open: &[Obb]) {
         const FAR: f32 = 9.0;
+        // how far on to the slabs the sheet reaches: along a street, and at a corner, where they end in a point
+        const ON: [f32; 2] = [0.04, 0.25];
         let reach = lot.half.length() + FAR;
-        let open: Vec<&Obb> = open.iter().filter(|o| o.c.distance(lot.c) < reach + o.half.length()).collect();
+        let open: Vec<Obb> = open.iter().filter(|o| o.c.distance(lot.c) < reach + o.half.length()).copied().collect();
         let filled: Vec<_> = self.filled.iter().filter(|f| f.0.distance(lot.c) < reach + f.1).collect();
-        // (a ring of ways out: along each side, and fanned out round each corner)
-        let mut ways: Vec<Option<(Vec2, Vec2, Vec2)>> = vec![];
-        let mut fans = vec![];
-        for k in [0, 3, 2, 1] {
-            let side = turned(lot, k);
-            let to = |x: f32, z: f32| side.to_world(Vec2::new(x, z - side.half.y));
-            let (hx, out) = (side.half.x, to(0.0, -1.0) - to(0.0, 0.0));
-            // (where `lip` has not joined them already)
-            let (n, joined) = ((hx * 2.0 / 1.5).ceil().max(1.0) as usize, self.pavement_at(&side));
-            let edge: Vec<Vec2> = (0..=n).map(|i| to(hx * (2.0 * i as f32 / n as f32 - 1.0), 0.0)).collect();
-            let apart: Vec<bool> = edge.iter().map(|p| !joined || self.slab_at(*p + out * PLOT_GAP).is_none()).collect();
-            // (and one place on, or a sliver is left between the two)
-            ways.extend((0..=n).map(|i| apart[i.saturating_sub(1)..=(i + 1).min(n)].contains(&true).then_some((edge[i], out, out))));
-            let along = to(1.0, 0.0) - to(0.0, 0.0);
-            fans.push(ways.len()..ways.len() + 13);
-            ways.extend((0..=12).map(|i| {
-                let (s, c) = (i as f32 / 12.0 * std::f32::consts::FRAC_PI_2).sin_cos();
-                Some((to(hx, 0.0), out * c + along * s, (out + along) * std::f32::consts::FRAC_1_SQRT_2))
-            }));
-        }
-        // from the slabs to the lot, where nothing stands between
-        let mut rays: Vec<Option<(Vec3, Vec3)>> = ways.into_iter().map(|w| {
-            // (`o`: straight out of the lot)
-            let (e, d, o) = w?;
-            let mut hit = None;
-            for t in (2..(FAR * 5.0) as i32).map(|i| i as f32 * 0.2) {
+        let walks: Vec<_> = self.walks.iter().filter(|(_, hw, [lo, hi])| lot.c.distance(lot.c.clamp(*lo, *hi)) < reach + hw + 1.0).collect();
+        let whole = used == [-lot.half.x, lot.half.x, lot.half.y];
+        let ground = self.pt.e.ground_fn();
+        // from the edge of the plot to the slabs, where nothing stands between
+        let ray = |e: Vec2, d: Vec2, on: f32| -> Option<f32> {
+            let mut t = 0.0;
+            loop {
                 let q = e + d * t;
-                if self.slab_at(q).is_some() {
-                    hit = Some((q, t));
+                let near = slab_near(&walks, q);
+                if near.is_some_and(|s| s.0 < 0.35) {
                     break;
                 }
-                if lots.at(q) || open.iter().any(|o| o.contains(q)) || filled.iter().any(|(c, r, l)| c.distance_squared(q) < r * r && crate::nav::world::point_in_poly(q.into(), l)) {
+                if t > FAR || t > 0.3 && (lots.at(q) || open.iter().any(|o| o.contains(q)) || filled.iter().any(|(c, r, l)| c.distance_squared(q) < r * r && crate::nav::world::point_in_poly(q.into(), l))) {
                     return None;
                 }
+                t += 0.2;
             }
-            let (q, t) = hit?;
-            // (well onto them)
-            let q = (0..5).map(|i| q + d * (i as f32 * 0.12)).take_while(|q| self.slab_at(*q).is_some()).last()?;
-            let y = self.slab_at(q)?;
-            // (at the foot of a retaining wall it begins below, else at the paving of the lot)
-            let (inside, outside) = (self.y(e - o * 0.4), self.y(e + o * 0.3));
-            let foot = if inside - outside > 0.3 {
-                Vec3::new(e.x, outside + 0.05, e.y)
-            } else {
-                // (as far in as the grass bank beside the slabs reaches, or it would lie on the paving of the lot)
-                let p = (1..=6).map(|i| e - o * (i as f32 * 0.4)).take_while(|p| house.distance(*p) > 0.1).last().unwrap_or(e);
-                Vec3::new(p.x, self.y(p) + 0.05, p.y)
+            let mut last = slab_near(&walks, e + d * t)?;
+            while last.0 > -on {
+                let next = slab_near(&walks, e + d * (t + 0.02))?;
+                if next.0 >= last.0 {
+                    break;
+                }
+                (t, last) = (t + 0.02, next);
+            }
+            let y = |q: Vec2| ground(q.x, q.y);
+            let foot = y(e + d * 0.3).max(y(e - d * 0.4));
+            ((last.1 - foot).abs() < 0.8 + 0.3 * t || (last.1 - y(e + d * 0.3)).abs() < 0.8 + 0.3 * t).then_some(t)
+        };
+        let mut round = Round { y: &*ground, lot: *lot, house: house.grow(0.04), used, open: open.iter().map(|o| o.grow(-0.15)).collect(), sides: Default::default(), corners: Default::default(), walks: walks.clone(), along: Default::default() };
+        let mut far = [0f32; 4];
+        let mut filled = vec![];
+        for k in 0..4 {
+            let side = turned(lot, k);
+            let to = |x: f32, out: f32| side.to_world(Vec2::new(x, -out - side.half.y));
+            let (hx, out, along) = (side.half.x, to(0.0, 1.0) - to(0.0, 0.0), to(1.0, 0.0) - to(0.0, 0.0));
+            round.along[k] = self.pavement_at(&side);
+            let n = (hx * 2.0 / 0.75).ceil().max(1.0) as usize;
+            let at = |i: usize| to(hx * (2.0 * i as f32 / n as f32 - 1.0), 0.0);
+            round.sides[k] = (0..=n).map(|i| if k == 0 || whole { ray(at(i), out, ON[0]) } else { None }).collect();
+            const M: usize = 24;
+            let way = |i: usize| {
+                let (s, c) = (i as f32 / M as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
+                out * c + along * s
             };
-            ((y - foot.y).abs() < 0.8 + 0.3 * t).then(|| (Vec3::new(q.x, y + 0.006, q.y), foot))
-        }).collect();
-        // (a corner only where streets run along both its sides: beside a neighbour's gap the fan would be a splinter)
-        for f in fans {
-            if rays[f.clone()].iter().any(|r| r.is_none()) {
-                rays[f].fill(None);
+            // (a corner only where streets run along both its sides: beside a neighbour's gap it would be a splinter)
+            round.corners[k] = if whole { (0..=M).map(|i| ray(to(hx, 0.0), way(i), ON[1])).collect() } else { None };
+            let most = |v: &mut dyn Iterator<Item = f32>| v.fold(0.0, f32::max);
+            far[k] = far[k].max(most(&mut round.sides[k].iter().flatten().copied()));
+            if let Some(c) = &round.corners[k] {
+                far[k] = far[k].max(most(&mut c.iter().enumerate().map(|(i, t)| way(i).dot(out) * t)));
+                let next = (0..4).find(|j| turned(lot, *j).to_world(-Vec2::Y).distance(lot.c + along) < 0.1).unwrap_or(k);
+                far[next] = far[next].max(most(&mut c.iter().enumerate().map(|(i, t)| way(i).dot(along) * t)));
+                filled.push([to(hx, 0.0)].into_iter().chain(c.iter().enumerate().map(|(i, t)| to(hx, 0.0) + way(i) * *t)).collect::<Vec<Vec2>>());
+            }
+            let mut i = 0;
+            for run in round.sides[k].split(|r| r.is_none()) {
+                if run.len() > 1 {
+                    let slabs = run.iter().enumerate().map(|(j, t)| at(i + j) + out * t.unwrap());
+                    filled.push(slabs.chain([at(i + run.len() - 1), at(i)]).collect());
+                }
+                i += run.len() + 1;
             }
         }
-        for run in rays.split(|r| r.is_none()) {
-            let mut run: Vec<(Vec3, Vec3)> = run.iter().copied().flatten().collect();
-            if run.len() < 2 {
-                continue;
+        // the lines of the grid: along the walls and the edges of the plot, and out to the slabs
+        let (hx, hz, w) = (lot.half.x, lot.half.y, Round::WALL);
+        let out = |d: Vec2| (0..4).find(|k| turned(lot, *k).to_world(-Vec2::Y).distance(lot.to_world(d)) < 0.1).map_or(0.0, |k| if far[k] > 0.0 { far[k] + 0.4 } else { 0.0 });
+        let mut xs = vec![-hx, -hx + w, hx - w, hx, used[0], used[1], -hx - out(-Vec2::X), hx + out(Vec2::X)];
+        let mut zs = vec![-hz, -hz + w, hz - w, hz, used[2], -hz - out(-Vec2::Y), hz + out(Vec2::Y)];
+        // (walls that stand square to the plot)
+        let turn = (house.angle - lot.angle).rem_euclid(std::f32::consts::FRAC_PI_2);
+        if turn.min(std::f32::consts::FRAC_PI_2 - turn) < 0.01 {
+            let c = house.grow(0.05).corners().map(|p| lot.to_local(p));
+            for (v, h, of) in [(&mut xs, hx, c.map(|c| c.x)), (&mut zs, hz, c.map(|c| c.y))] {
+                v.extend([of.iter().copied().fold(f32::MAX, f32::min), of.iter().copied().fold(f32::MIN, f32::max)].iter().filter(|x| x.abs() < h));
             }
-            let far = run.iter().map(|(a, b)| a.xz().distance(b.xz())).fold(0.0, f32::max);
-            let m = (far / 0.6).ceil() as usize;
-            // (the ground at the lot is not even: a slope that followed it would lie in folds)
-            let feet: Vec<f32> = run.iter().map(|r| r.1.y).collect();
-            for (i, r) in run.iter_mut().enumerate() {
-                let near = &feet[i.saturating_sub(2)..(i + 3).min(feet.len())];
-                r.1.y = r.1.y.max(near.iter().sum::<f32>() / near.len() as f32);
-            }
-            let row = |&(from, to): &(Vec3, Vec3)| -> Vec<Vec3> {
-                let mut line: Vec<Vec3> = (0..=m)
-                    .map(|t| {
-                        let p = from.lerp(to, t as f32 / m as f32);
-                        // over the grass bank that falls from the slabs (as in `lip`)
-                        let (g, d) = (self.y(p.xz()) + 0.05, (from.xz().distance(p.xz()) - 0.35).max(0.0));
-                        let bank = if d < 2.5 { from.y - (from.y - g + 0.3) * d / 2.5 + 0.02 } else { g };
-                        Vec3::new(p.x, if t == 0 { p.y } else if t == m { p.y.max(bank) } else { g.max(bank) }, p.z)
-                    })
-                    .collect();
-                taut(&mut line);
-                line.insert(0, self.under_slabs(from, (from - to).xz().normalize_or_zero()));
-                line
-            };
-            let rows: Vec<Vec<Vec3>> = run.iter().map(row).collect();
-            let edge: Vec<Vec2> = run.iter().map(|r| r.0.xz()).chain(run.iter().rev().map(|r| r.1.xz())).collect();
+        }
+        let made = Apron::new(*lot, xs, zs, &round);
+        drop(round);
+        drop(ground);
+        for edge in filled {
             let c = edge.iter().sum::<Vec2>() / edge.len() as f32;
             let reach = edge.iter().map(|p| p.distance(c)).fold(0.0, f32::max);
-            self.patch(c).0.push(("squares".into(), rows));
             self.filled.push((c, reach, edge.into_iter().map(Into::into).collect()));
         }
+        let Some(a) = made else { return };
+        let runs = a.runs();
+        // (the joints start at a corner of the building)
+        let start = lot.to_local(house.corners()[0]);
+        let joints = [start, start + Vec2::X * 10.0].map(|p| lot.to_world(p)).map(|p| Vec3::new(p.x, self.y(p), p.y));
+        let nx = a.rows().next().map_or(0, |r| r.len());
+        let mut on = vec![false; a.p.len()];
+        for [j, i0, i1] in &runs {
+            for i in *i0..=*i1 {
+                let k = *j as usize * nx + i as usize;
+                (on[k], on[k + nx]) = (true, true);
+            }
+        }
+        let point = |k: usize| {
+            let p = lot.to_world(a.p[k]);
+            Vec3::new(p.x, a.y[k], p.y)
+        };
+        let rows: Vec<Vec<Vec3>> = (0..a.p.len()).map(|k| if on[k] { point(k) } else { Vec3::ZERO }).collect::<Vec<_>>().chunks(nx).map(|r| r.to_vec()).collect();
+        let mut pieces = vec![Joined { rows, runs, joints }];
+        // and on under the slabs: at a corner, and where a pavement grows narrower, they end sooner than elsewhere
+        let slab = |k: usize| on[k] && a.p[k].abs().cmpgt(lot.half + 0.02).any() && slab_near(&walks, lot.to_world(a.p[k])).is_some_and(|s| s.0 < 0.03);
+        for rim in a.rims(slab) {
+            let line: Vec<Vec3> = rim.iter().map(|k| point(*k)).collect();
+            let n = line.len() - 1;
+            let under = (0..=n)
+                .map(|i| {
+                    // (`rims` goes round the paving with it on one hand)
+                    let along = (line[(i + 1).min(n)] - line[i.saturating_sub(1)]).xz().normalize_or_zero();
+                    let q = line[i].xz();
+                    let out = [along.perp(), -along.perp()].into_iter().min_by(|a, b| {
+                        let d = |o: &Vec2| slab_near(&walks, q + *o * 0.2).map_or(9.0, |s| s.0);
+                        d(a).total_cmp(&d(b))
+                    });
+                    self.under_slabs(line[i], out.unwrap_or_default())
+                })
+                .collect();
+            pieces.push(Joined { rows: vec![under, line], runs: vec![], joints });
+        }
+        self.patch(lot.c).2.extend(pieces);
+        self.apron = Some(a);
     }
 
     /// Walls along the edges of a lot that lies higher than the next one (terraces.rs), with a railing where one could
@@ -810,7 +920,7 @@ impl Yards<'_, '_> {
 
     fn finish(self) {
         let Yards { pt, patches, plants, only, .. } = self;
-        for ((cx, cz), (strips, fences)) in patches {
+        for ((cx, cz), (strips, fences, joined)) in patches {
             if only.is_some_and(|o| !o.contains(&(cx, cz))) {
                 continue;
             }
@@ -820,9 +930,11 @@ impl Yards<'_, '_> {
                 let f = pt.e.local_frame(origin);
                 // centimetres are enough, and keep the recipe short
                 let q = |p: Vec3| f(p).to_array().map(|v| (v * 100.0).round() / 100.0);
+                let all = |rows: Vec<Vec<Vec3>>| rows.into_iter().map(|r| r.into_iter().map(|p| if p == Vec3::ZERO { [0.0; 3] } else { q(p) }).collect()).collect();
+                let squares = joined.into_iter().map(|j| Strip { s: "squares".into(), rows: all(j.rows), runs: j.runs, joints: Some(j.joints.map(q)) });
                 YardSpec {
                     region: pt.region.clone(),
-                    strips: strips.into_iter().map(|(s, rows)| Strip { s, rows: rows.into_iter().map(|r| r.into_iter().map(q).collect()).collect() }).collect(),
+                    strips: strips.into_iter().map(|(s, rows)| Strip { s, rows: all(rows), ..Default::default() }).chain(squares).collect(),
                     fences: fences.into_iter().map(|(kind, posts, seed)| FenceSpec { kind, posts: posts.into_iter().map(q).collect(), seed }).collect(),
                 }
             };
@@ -883,6 +995,152 @@ fn taut(line: &mut [Vec3]) {
     }
 }
 
+/// The ground round a building, for `Apron`.
+struct Round<'a> {
+    y: &'a (dyn Fn(f32, f32) -> f32 + Sync),
+    lot: Obb,
+    house: Obb,
+    /// how far left, right and back the plot is used
+    used: [f32; 3],
+    /// car parks and squares
+    open: Vec<Obb>,
+    /// how far out the slabs begin: along each side at even distances, and round each corner by the angle (`pave`)
+    sides: [Vec<Option<f32>>; 4],
+    corners: [Option<Vec<f32>>; 4],
+    /// the streets near by, as in `Yards::walks`
+    walks: Vec<&'a (Vec<Vec3>, f32, [Vec2; 2])>,
+    /// sides that have a pavement right along them
+    along: [bool; 4],
+}
+
+impl Round<'_> {
+    const WALL: f32 = 0.25;
+
+    /// A place in the frame of side `k` (turned so that it looks to -y), metres along it and out from it.
+    fn from_side(&self, l: Vec2, k: usize) -> (f32, f32) {
+        let s = turned(&self.lot, k).to_local(self.lot.to_world(l));
+        (s.x, -s.y - turned(&self.lot, k).half.y)
+    }
+
+    fn half(&self, k: usize) -> f32 {
+        if k % 2 == 0 { self.lot.half.x } else { self.lot.half.y }
+    }
+
+    /// The nearest edge of a pavement's slabs: how far off (less than nothing: on them) and how high.
+    fn slab(&self, p: Vec2) -> Option<(f32, f32)> {
+        slab_near(&self.walks, p)
+    }
+
+    /// Whether the ground drops so far at the edge of the plot that a wall holds it (as `Yards::retain`), and the levels
+    /// behind and before it.
+    fn drop(&self, k: usize, x: f32) -> Option<(f32, f32)> {
+        if self.along[k] {
+            return None;
+        }
+        let side = turned(&self.lot, k);
+        let at = |out: f32| {
+            let p = side.to_world(Vec2::new(x.clamp(0.1 - side.half.x, side.half.x - 0.1), -side.half.y - out));
+            (self.y)(p.x, p.y)
+        };
+        let (hi, lo) = (at(-0.9), at(0.3));
+        (hi - lo > 0.5).then_some((hi, lo))
+    }
+}
+
+/// How far `p` is from the back edge of the nearest slabs, and their height.
+fn slab_near(walks: &[&(Vec<Vec3>, f32, [Vec2; 2])], p: Vec2) -> Option<(f32, f32)> {
+    walks
+        .iter()
+        .filter(|(_, hw, [lo, hi])| p.distance(p.clamp(*lo, *hi)) < hw + 3.0)
+        .flat_map(|(l, hw, _)| {
+            l.windows(2).map(move |w| {
+                let (a, b) = (w[0].xz(), w[1].xz());
+                let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+                (a.lerp(b, t).distance(p) - hw, w[0].y + (w[1].y - w[0].y) * t)
+            })
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .filter(|s| s.0 < 3.0)
+}
+
+impl apron::Ground for Round<'_> {
+    fn inside(&self, l: Vec2) -> bool {
+        let p = self.lot.to_world(l);
+        if self.house.contains(p) || self.open.iter().any(|o| o.contains(p)) {
+            return false;
+        }
+        let (h, [xl, xr, zb]) = (self.lot.half, self.used);
+        const E: f32 = 1e-3;
+        let out: Vec<(usize, f32, f32)> = (0..4).map(|k| (k, self.from_side(l, k))).filter(|s| s.1.1 > E).map(|(k, (x, t))| (k, x, t)).collect();
+        match out[..] {
+            [] => {
+                // (nothing over a retaining wall: the two sides of it are sheets apart)
+                l.x >= xl - E && l.x <= xr + E && l.y <= zb + E && (0..4).all(|k| {
+                    let (x, t) = self.from_side(l, k);
+                    t <= E - Self::WALL || t >= -E || self.drop(k, x).is_none()
+                })
+            }
+            [(k, x, t)] => {
+                let s = &self.sides[k];
+                let at = ((x / self.half(k) + 1.0) * 0.5).clamp(0.0, 1.0) * (s.len() - 1) as f32;
+                let i = (at as usize).min(s.len() - 2);
+                matches!((s[i], s[i + 1]), (Some(a), Some(b)) if t <= a + (b - a) * (at - i as f32) + E)
+            }
+            _ => {
+                let c = l - l.clamp(-h, h);
+                // (corner k: right of side k, as seen from the building)
+                let Some(k) = (0..4).find(|k| self.from_side(l, *k).0 > self.half(*k) && self.from_side(l, *k).1 > 0.0) else { return false };
+                let (x, t) = self.from_side(l, k);
+                let Some(r) = &self.corners[k] else { return false };
+                let at = ((x - self.half(k)).atan2(t) / std::f32::consts::FRAC_PI_2).clamp(0.0, 1.0) * (r.len() - 1) as f32;
+                let i = (at as usize).min(r.len() - 2);
+                c.length() <= r[i] + (r[i + 1] - r[i]) * (at - i as f32) + E
+            }
+        }
+    }
+
+    fn floor(&self, l: Vec2) -> f32 {
+        const OVER: f32 = 0.04;
+        // over the bumps between the points, but not those beyond an edge
+        let y = |l: Vec2| {
+            let p = self.lot.to_world(l);
+            (self.y)(p.x, p.y)
+        };
+        let mut g = y(l);
+        for o in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
+            let q = l + o * (Apron::STEP * 0.35);
+            if self.inside(q) {
+                g = g.max(y(q));
+            }
+        }
+        // the grass bank that falls from the slabs to 30 cm under the ground (draw.rs `road_row`)
+        if (0..4).any(|k| self.from_side(l, k).1 > -2.5) && let Some((d, top)) = self.slab(self.lot.to_world(l)).filter(|s| s.0 > 0.3) {
+            let fall = top - g + 0.3;
+            g = g.max(top - fall * (d - 0.2) / (fall * 2.0).max(2.5) - OVER + 0.01);
+        }
+        g + OVER
+    }
+
+    fn edge(&self, l: Vec2) -> Edge {
+        const OVER: f32 = 0.04;
+        let p = self.lot.to_world(l);
+        let near = (0..4).map(|k| (k, self.from_side(l, k))).max_by(|a, b| a.1.1.total_cmp(&b.1.1)).unwrap();
+        let (k, (x, t)) = near;
+        if t > 0.02 {
+            // (just over the edge of the slabs: under it the grass bank, which begins at their top, would show in the joint)
+            return self.slab(p).filter(|s| s.0 < 0.03).map_or(Edge::Free, |s| Edge::At(s.1 + 0.008));
+        }
+        if t > -Self::WALL - 0.02 {
+            return match self.drop(k, x) {
+                Some((hi, lo)) => Edge::At(if t < -0.1 { hi } else { lo } + OVER),
+                None if self.along[k] => Edge::Free,
+                None => Edge::At((self.y)(p.x, p.y) + OVER),
+            };
+        }
+        Edge::Near((self.y)(p.x, p.y) + OVER)
+    }
+}
+
 struct Lots(HashMap<(i32, i32), Vec<Obb>>);
 impl Lots {
     const CELL: f32 = 40.0;
@@ -926,7 +1184,7 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
     // the car parks of big buildings
     let lots_of_cars: Vec<_> = plan.features.iter().filter(|f| paints_lot(&pt.era, f)).map(|f| (super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians()), f.yaw_deg)).collect();
     let under = plan.roads.iter().map(|r| r.drawn_sidewalk()).filter(|w| *w > 0.0).fold(2.3, f32::min) - 0.5;
-    let mut ys = Yards { pt, walks, under: under.max(0.4), patches: BTreeMap::new(), plants: vec![], only, fences: vec![], even: false, filled: vec![] };
+    let mut ys = Yards { pt, walks, under: under.max(0.4), patches: BTreeMap::new(), plants: vec![], only, fences: vec![], even: false, filled: vec![], apron: None };
     let open: Vec<Obb> = plan.squares.iter().map(|s| s.obb).chain(lots_of_cars.iter().map(|l| l.0)).collect();
     for b in &plan.buildings {
         if !has_yard(b) {
@@ -941,18 +1199,14 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
             Some(lot) => {
                 // (no second car park of its own on top of the one laid out for it: the lines of both would show)
                 let served = lots_of_cars.iter().any(|(o, _)| o.overlaps(&lot.grow(-1.0)));
-                if works(&mut ys, &h, b, lot, drives.0.get(&b.id), served, &mut dice) {
-                    ys.surround(&lot, &b.obb, &lots, &open);
-                }
+                works(&mut ys, &h, b, lot, drives.0.get(&b.id), served, &lots, &open, &mut dice);
                 if super::terraces::dense(b) {
                     ys.retain(&lot, &lots, b.seed);
                 }
             },
             None => match forecourt(&h, b, plan, &roads).filter(|lot| ys.pavement_at(lot)) {
                 // (its car park, if it has one, is laid out by itself)
-                Some(lot) => if works(&mut ys, &h, b, lot, None, true, &mut dice) {
-                    ys.surround(&lot, &b.obb, &lots, &open);
-                },
+                Some(lot) => works(&mut ys, &h, b, lot, None, true, &lots, &open, &mut dice),
                 None => approach(&mut ys, &h, b, &roads, &mut dice),
             },
         }
@@ -1137,7 +1391,8 @@ fn forecourt(h: &Habit, b: &Site, plan: &SettlementPlan, roads: &[(Vec<Vec2>, f3
 }
 
 /// Shops, offices, schools and blocks of flats on a plot: paving to the street, and cars at the side or behind.
-fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, served: bool, r: &mut Dice) -> bool {
+#[allow(clippy::too_many_arguments)]
+fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, served: bool, lots: &Lots, open: &[Obb], r: &mut Dice) {
     let (hx, hz) = (lot.half.x, lot.half.y);
     let bc = lot.to_local(b.obb.c);
     let bh = b.obb.half;
@@ -1154,19 +1409,7 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
     let garage = b.form == "parking";
     let paved = !h.old && (garage || b.floors >= 4 && matches!(b.category.as_str(), "commercial" | "residential") || shop && h.cars && walk);
     if paved {
-        let (x0, x1) = (bc.x - bh.x, bc.x + bh.x);
-        for (x, z) in [([xl, xr], [street, front - 0.05]), ([xl, xr], [back + 0.05, zb]), ([xl, x0 - 0.05], [front - 0.05, back + 0.05]), ([x1 + 0.05, xr], [front - 0.05, back + 0.05])] {
-            ys.area("concrete", &lot, x, z, 0.04);
-        }
-        for x in [[xl, bc.x - w], [bc.x + w, xr]] {
-            ys.lip("squares", &lot, x, front, 0.04);
-        }
-        // and up to the pavements of the other streets it stands on
-        for k in (1..4).filter(|_| (xl, xr, zb) == (-hx, hx, hz)) {
-            let (side, wall) = (turned(&lot, k), turned(&b.obb, k));
-            let end = side.to_local(wall.to_world(Vec2::new(0.0, -wall.half.y))).y;
-            ys.lip("squares", &side, [-side.half.x, side.half.x], end, 0.04);
-        }
+        ys.pave(&lot, &b.obb, [xl, xr, zb], lots, open);
         for side in [-1.0f32, 1.0] {
             if front - street > 4.0 && hx > 9.0 && !garage {
                 ys.plants.push(Plant(lot.to_world(Vec2::new(side * (hx - 3.0), street + 1.8)), h.trees[0], 0.45));
@@ -1182,14 +1425,17 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
         if front - from > 0.5 {
             ys.area(way, &lot, x, [from, front - 0.05], 0.07);
         }
-        ys.lip(if h.old { way } else { "squares" }, &lot, x, front, 0.07);
+        if ys.apron.is_none() {
+            ys.lip(if h.old { way } else { "squares" }, &lot, x, front, 0.07);
+        }
     }
     // cars drive in over the pavement
     if let Some(d) = drive {
         ys.drive(&lot, d);
     }
+    ys.apron = None;
     if garage {
-        return paved;
+        return;
     }
     if !paved && !shop && front - street > 3.0 {
         for (x0, x1) in [(bc.x - bh.x + 0.3, bc.x - w - 0.5), (bc.x + w + 0.5, bc.x + bh.x - 0.3)] {
@@ -1203,10 +1449,10 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
         if h.old && zb - back > 3.0 {
             ys.area("dirt", &lot, [xl + 0.3, xr - 0.3], [back + 0.1, zb - 0.3], 0.04);
         }
-        return paved;
+        return;
     }
     if served {
-        return paved;
+        return;
     }
     // the biggest piece of plot left over holds the car park
     let (left, right, rear) = (bc.x - bh.x - xl, xr - bc.x - bh.x, zb - back);
@@ -1216,7 +1462,6 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
         let x = if left > right { [xl + 0.6, bc.x - bh.x - 1.2] } else { [bc.x + bh.x + 1.2, xr - 0.6] };
         parking(ys, &lot, x, [street, zb - 0.6]);
     }
-    paved
 }
 
 /// Asphalt with stalls of 2.5 by 5 m either side of a 6 m aisle, as many rows as fit.

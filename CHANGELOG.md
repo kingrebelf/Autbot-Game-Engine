@@ -50,6 +50,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The tailgate has a pressed panel, a handle, its name and gaps up over the rim; the number plate and a ribbed step sit in the bumper below it.
 - The load bed is painted steel with ribs along the floor, pressed sides, boxes over the wheels and rings to lash a load to. It was a black hole.
 
+### Cars in rain
+- Rain on the varnish blurs what it mirrors. A dark car in a city street had a pale patch of sky on its back with a hard, ragged outline.
+
 ### Cars by night
 - Street lamps and headlamps show as small bright images and streaks in the varnish of a car, and lit shop fronts along its sides.
 - Without ray tracing, the varnish shows houses, windows and clouds with clear edges and no longer as a blur.
@@ -1099,8 +1102,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Shops with a trade, a name and rooms to match
 - Downtown corners: the ground between a paved lot and the pavements round it is paved too. A patch of lawn used to lie at the
-  corner of a crossing, and a thin line of grass between the paving and the pavement where a street runs a little further off. The slope from
-  the pavement down to a shop is even, cast in squares like the pavement, instead of lying in folds along every hollow.
+  corner of a crossing, and a thin line of grass between the paving and the pavement where a street runs a little further off. All
+  the ground from the walls of a block to the pavements round it is one even sheet (`src/architect/apron.rs`), cast in squares whose joints
+  run through from side to side. It was laid in pieces that lapped, each with joints and a slope of its own.
 - Roads: two pieces of a street that lap over each other or meet a few metres past a crossing now meet at one place, so a wide
   one narrows to the other instead of its kerb jumping.
 - Cities: the last faults the road check found in a city of 300,000 people are gone (0 clashes, open ends, jumps in width and bad connectors). Lanes run to where two roads meet end to end instead of stopping 4 m short; both lanes of a wide road go round a turning place side by side; streets that have met another are no longer led across a square; pieces of a street are joined at a crossing, not 9 m past it; kerbs keep their gaps in place when a road grows at its start; a road from an airport gate no longer goes round and crosses itself.
@@ -3604,6 +3608,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Lips, the edges of the lids and the nose have a moist shine.
 - Checks and stripes of a shirt go on across its button strip and chest pocket, and the strip reaches the neckline.
 - Jackets and coats fall in long folds. Jackets have slanted pockets with a raised edge, and the pouch of a hoodie has raised sides.
+
+### Worn paths, ragged wheat, low trees on the crests
+- **Footpaths in walled towns** (`src/architect/trails.rs`): from the streets and squares to the towers of the town wall
+  people have worn paths into the grass. They follow the lie of the land, keep off plots, houses and fields, and join one
+  another. Tagged `footpath`; the ragged edge is cut out in `shaders/entity.wgsl`.
+- A town's green seen from the air has tufts and damp hollows instead of round dark dents, and no painted tracks of its own.
+- Ripe grain: more uneven height and colour, green where the soil is rich, thin and late along the margin, so grass and
+  grain run into each other.
+- Trees on crests and steep faces stay up to 42% smaller (thin soil, wind), so a wooded hill keeps its size.
 
 ### Coats, waistbands and builds (people version 93)
 - Coats fall straight when people walk: no crumpled hem, no fold standing at the back seam, no flap below the buttons.
