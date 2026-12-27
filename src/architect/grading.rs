@@ -187,7 +187,7 @@ fn pairs(lines: &[Line]) -> HashMap<End, End> {
 }
 
 /// How straight a road goes on as another for its kerbs to run on without a corner.
-const STRAIGHT_ON: f32 = -0.9;
+pub(super) const STRAIGHT_ON: f32 = -0.8;
 
 /// Where a road goes on as one with a narrower carriageway or pavement it narrows to that before their joint: over the
 /// distance traffic needs to merge, or as a bend in the kerb where other streets come to the joint as well. A road
@@ -286,7 +286,7 @@ fn crossings(roads: &[&mut Road], lines: &mut [Line], pairs: &HashMap<End, End>)
                             && !contacts.iter().any(|&(id, x, y)| id == o && (x - s).abs() < 0.2 && (y - os).abs() < 0.2)
                         {
                             contacts.push((o, s, os));
-                            // (a road that goes on as another, bending by 25 degrees at most, has no corner there: its kerbs run on,
+                            // (a road that goes on as another, bending by 37 degrees at most, has no corner there: its kerbs run on,
                             // `tapers`)
                             let end = |s: f32, all: &[f32]| if s < 0.2 { Some(false) } else { (s > all[all.len() - 1] - 0.2).then_some(true) };
                             let on = end(s, &l.s).zip(end(os, &other.s)).is_some_and(|(a, b)| {

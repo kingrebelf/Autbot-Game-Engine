@@ -145,6 +145,11 @@ impl Road {
         self.finish.map(|f| f.map_or(0.0, |f| if matches!(f, Finish::Taper { len, .. } if len < 7.0) { 0.0 } else { f.reach(self.inner()) }))
     }
 
+    /// Whether something was made of this end: a taper, a turning place, a kerb led round it.
+    pub(crate) fn finished(&self, last: bool) -> bool {
+        self.finish[usize::from(last)].is_some()
+    }
+
     /// Whether cars use it on a surface that is laid with an edge.
     pub(super) fn has_heads(&self) -> bool {
         self.lanes > 0 && self.class != "path" && matches!(self.surface.as_str(), "asphalt" | "concrete" | "composite" | "permeable")
@@ -176,6 +181,9 @@ impl Road {
             for bend in &mut self.bends {
                 bend.at_m += extra;
             }
+            for m in &mut self.mouths {
+                *m = m.moved(extra);
+            }
         }
     }
 }
@@ -201,6 +209,7 @@ impl Road {
         let _ = self.measure(false);
         if !last {
             self.bends.iter_mut().for_each(|b| b.at_m -= stub);
+            self.mouths.iter_mut().for_each(|m| *m = m.moved(-stub));
         }
         let to = self.length_m;
         self.bends.retain(|b| (0.0..=to).contains(&b.at_m));
@@ -239,6 +248,19 @@ impl Lines {
         let p = tip(&self.0[k].0, last).0;
         !self.near(p, 0.0).any(|(j, ..)| j != k)
     }
+
+    /// Where the bridge begins on which a road ends in the open, and how much of the road lies past that; None where
+    /// another road comes to it on the way or too little of the road would be left.
+    fn pier(&self, k: usize, last: bool, r: &Road) -> Option<(Vec2, f32)> {
+        let l = &self.0[k].0;
+        if l.len() < 2 || !r.has_heads() || !separated(r, if last { r.length_m } else { 0.0 }) || !self.free(k, last) {
+            return None;
+        }
+        let bank = |s: f32| if last { r.length_m - s } else { s };
+        let stub = (1..).map(|i| i as f32 * 2.0).take_while(|d| *d < r.length_m).find(|d| !separated(r, bank(*d)))? + 2.0;
+        let clear = (0..=(stub / 4.0) as usize + 1).all(|i| !self.near(geom::poly_at(l, bank(i as f32 * 4.0)).0, 0.0).any(|n| n.0 != k));
+        (clear && r.length_m - stub > r.width_m * 2.0).then(|| (geom::poly_at(l, bank(stub)).0, stub))
+    }
 }
 
 /// Whether a road that ends within the lanes of another reaches its middle, or crosses it just before the end.
@@ -263,12 +285,112 @@ fn crossed(l: &[Vec2], last: bool, other: &[Vec2], half: f32) -> Option<(Vec2, f
     None
 }
 
+/// Streets that run along on another over their last metres, instead of coming to it at an angle: one that another street
+/// begins on stops there; any other leaves the road it lies on by a bend of its own.
+pub(super) fn untangle(roads: &mut [Road], solid: &[Obb], ground: &dyn Ground) {
+    const LEAST_M: f32 = 14.0;
+    let mut lines = Lines::new(roads.iter());
+    for k in 0..roads.len() {
+        for last in [false, true] {
+            let r = &roads[k];
+            let l = lines.0[k].0.clone();
+            let len = geom::poly_len(&l);
+            if l.len() < 3 || r.lanes == 0 || r.class == "path" || len < 60.0 {
+                continue;
+            }
+            // (measured from this end)
+            let at = |d: f32| geom::poly_at(&l, if last { len - d } else { d });
+            // the road it lies on, and how far
+            let beside = |j: usize, d: f32| {
+                let (p, t) = at(d);
+                let o = &lines.0[j];
+                let (off, s) = geom::dist_point_poly(p, &o.0);
+                let along = s > 0.1 && s < geom::poly_len(&o.0) - 0.1;
+                along && off < o.1 + r.width_m * 0.5 - 1.0 && geom::poly_at(&o.0, s).1.dot(t).abs() > 0.94
+            };
+            let found = (0..lines.0.len()).filter(|&j| j != k && lines.0[j].0.len() > 1 && roads[j].class != "path").filter_map(|j| {
+                let o = &lines.0[j];
+                let p = at(0.0).0;
+                if p.cmplt(o.2 - 60.0).any() || p.cmpgt(o.3 + 60.0).any() {
+                    return None;
+                }
+                let run = (0..60).map(|i| i as f32 * 2.0).take_while(|d| *d < len * 0.6).skip_while(|d| *d < 12.0 && !beside(j, *d)).take_while(|d| beside(j, *d)).last()?;
+                (run >= LEAST_M).then_some((run, j))
+            });
+            let Some((run, j)) = found.max_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
+            // the other begins on this one: this one ends there
+            let begins = [false, true].into_iter().find_map(|e| {
+                let q = tip(&lines.0[j].0, e).0;
+                let (d, s) = geom::dist_point_poly(q, &l);
+                let left = if last { len - s } else { s };
+                (d < lines.0[k].1 && left > 1.0 && left < run + 12.0).then_some((q, left))
+            });
+            // or one crosses it there
+            let crossed = || {
+                let spots = (0..lines.0.len()).filter(|&o| o != k && roads[o].class != "path").flat_map(|o| lines.0[o].0.windows(2)).filter_map(|w| {
+                    let mut s = 0.0;
+                    l.windows(2).find_map(|v| {
+                        let (q, t, _) = geom::seg_intersect(v[0], v[1], w[0], w[1]).unwrap_or((v[0], -1.0, 0.0));
+                        s += v[0].distance(v[1]);
+                        (t >= 0.0).then(|| (q, s - v[1].distance(q)))
+                    })
+                });
+                spots.map(|(q, s)| (q, if last { len - s } else { s })).filter(|(_, left)| (run - 12.0..run + 30.0).contains(left)).min_by(|a, b| a.1.total_cmp(&b.1))
+            };
+            if let Some((q, stub)) = begins.or_else(crossed) {
+                roads[k].cut(last, q, stub);
+            } else {
+                // from where it is clear of the other, round to a place on that a little way on
+                let half = lines.0[j].1;
+                let Some(clear) = (0..60).map(|i| run + i as f32 * 2.0).take_while(|d| *d < len - 20.0).find(|d| geom::dist_point_poly(at(*d).0, &lines.0[j].0).0 > half + r.width_m * 0.5 + 5.0) else { continue };
+                let (a, t) = at(clear);
+                let da = if last { t } else { -t };
+                let s = geom::dist_point_poly(a, &lines.0[j].0).1;
+                let hw = r.width_m * 0.5;
+                let way = (-8..=8).map(|i| i as f32 * 4.0).filter_map(|i| {
+                    let (b, t) = geom::poly_at(&lines.0[j].0, s + i);
+                    let n = t.perp() * t.perp().dot(b - a).signum();
+                    let c = curve(a, da, b, n, 9.0)?;
+                    let own = geom::poly_len(&c);
+                    let mut gone = 0.0;
+                    let free = c.windows(2).all(|w| {
+                        gone += w[0].distance(w[1]);
+                        !solid.iter().any(|o| o.distance(a) > hw && o.hits_segment(w[0], w[1], hw - 0.3)) && lines.near(w[1], hw).all(|(o, ..)| o == k || o == j && own - gone < half + hw + 6.0 || o == j && gone < 6.0)
+                    });
+                    free.then_some((own, c))
+                });
+                let Some((_, way)) = way.min_by(|x, y| x.0.total_cmp(&y.0)) else { continue };
+                let on = &lines.0[j].0;
+                let b = way[way.len() - 1];
+                let y1 = roads[j].points[on.iter().enumerate().min_by(|p, q| p.1.distance_squared(b).total_cmp(&q.1.distance_squared(b))).map_or(0, |n| n.0)][1];
+                roads[k].cut(last, a, clear);
+                let y0 = roads[k].points[if last { roads[k].points.len() - 1 } else { 0 }][1];
+                let n = way.len() - 1;
+                for (i, q) in way.iter().enumerate().skip(1) {
+                    roads[k].extend(last, *q, y0 + (y1 - y0) * i as f32 / n as f32, ground);
+                }
+            }
+            lines.0[k] = Lines::new(std::iter::once(&roads[k])).0.remove(0);
+        }
+    }
+}
+
 /// Open the ends that other roads have come to, and close those that lead nowhere: with a turning place where there is
 /// room for one between the `solid` things, else with the kerb led round. `others` are roads that are not to be changed.
 /// True for the roads that have changed.
 pub(super) fn close(roads: &mut [Road], others: &[Road], solid: &[Obb], ground: &dyn Ground) -> Vec<bool> {
-    let lines = Lines::new(roads.iter().chain(others));
+    let mut lines = Lines::new(roads.iter().chain(others));
     let mut changed = vec![false; roads.len()];
+    // a bridge that leads nowhere is not built: its street ends on the bank
+    for k in 0..roads.len() {
+        for last in [false, true] {
+            if let Some((at, stub)) = lines.pier(k, last, &roads[k]) {
+                roads[k].cut(last, at, stub);
+                lines.0[k] = Lines::new(std::iter::once(&roads[k])).0.remove(0);
+                changed[k] = true;
+            }
+        }
+    }
     let mut taken: Vec<(Vec2, f32)> = vec![];
     for k in 0..roads.len() {
         for last in [false, true] {
@@ -276,7 +398,7 @@ pub(super) fn close(roads: &mut [Road], others: &[Road], solid: &[Obb], ground: 
             let r = &roads[k];
             let head = matches!(r.finish[end], Some(Finish::Head { .. }));
             let s = if last { r.length_m } else { 0.0 };
-            if lines.0[k].0.len() < 2 || !r.has_heads() || r.length_m < r.width_m || separated(r, s) || !lines.free(k, last) {
+            if lines.0[k].0.len() < 2 || !r.has_heads() || r.length_m < r.inner() * 2.0 + 2.0 || separated(r, s) || !lines.free(k, last) {
                 if head {
                     roads[k].finish[end] = None;
                     changed[k] = true;

@@ -11,6 +11,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Stations of a city lie near its heart, not where its suburbs end, and planning a long railway takes far less time.
 - Saved cities take about half the space, so they are read faster (save a city again to gain from it).
 
+### Kerbs that open where the side roads are
+- Kerbs ran across the side roads of ports, airports and other streets that had got a turning place at their start. They open where
+  the side road is.
+- Streets no longer end on a bridge that leads nowhere, run along inside another road before they meet it, or make a hairpin out of a
+  station's forecourt, and cars no longer cut across a town square. Roads of different width also narrow where they meet at a slant.
+- Only towns planned anew get this; saved cities keep their roads.
+
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
 

@@ -158,6 +158,10 @@ impl Way {
             (s + dir * d).clamp(0.0, self.length_m)
         })
     }
+    /// Over how much of each end it narrows or widens.
+    pub fn ease(&self) -> [f32; 2] {
+        self.taper.map(|t| if t > 0.0 && (t - self.width_m).abs() > 0.1 { 70.0f32.min(self.length_m * 0.4) } else { 0.0 })
+    }
     /// Half its width at a distance along it.
     pub fn half(&self, s: f32) -> f32 {
         let mut w = self.width_m;

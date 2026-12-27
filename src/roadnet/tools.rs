@@ -147,14 +147,19 @@ pub fn from_settlement(plan: &crate::architect::settlement::SettlementPlan, name
         }
         let c = Vec2::from(sq.centre);
         let reach = Vec2::from(sq.size).length() * 0.5 + 15.0;
+        let xz = |p: &Vec<f32>| Vec2::new(p[0], p[p.len() - 1]);
+        // (one that has come to another street, or closes in a turning place, leads no further)
+        let done = |k: usize, at_end: bool, p: Vec2| {
+            let meets = |o: &RoadInput| o.points.windows(2).any(|w| crate::architect::geom::dist_point_seg(p, xz(&w[0]), xz(&w[1])).0 < 0.6);
+            plan.roads[k].finished(at_end) || roads.iter().enumerate().any(|(j, o)| j != k && meets(o))
+        };
         let ends: Vec<(usize, bool)> = roads
             .iter()
             .enumerate()
-            .flat_map(|(k, r)| {
-                let first = r.points.first().map(|p| Vec2::new(p[0], p[p.len() - 1])).filter(|p| p.distance(c) < reach).map(|_| (k, false));
-                let last = r.points.last().map(|p| Vec2::new(p[0], p[p.len() - 1])).filter(|p| p.distance(c) < reach).map(|_| (k, true));
-                first.into_iter().chain(last)
-            })
+            .flat_map(|(k, r)| [r.points.first().map(|p| (k, false, xz(p))), r.points.last().map(|p| (k, true, xz(p)))])
+            .flatten()
+            .filter(|&(k, at_end, p)| p.distance(c) < reach && !done(k, at_end, p))
+            .map(|(k, at_end, _)| (k, at_end))
             .collect();
         if ends.len() < 2 {
             continue;

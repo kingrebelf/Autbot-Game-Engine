@@ -436,6 +436,31 @@ fn connect(e: &mut Engine, name: &str, f: &Facility, rs: &RuleSet, seed: u64, to
     out
 }
 
+/// A short straight road to `to` from the site's own road that leads to this gate, where that passes it at a right angle
+/// and no house stands between them.
+fn side_way(e: &Engine, name: &str, g: &super::sites::Gate, to: Vec2, rs: &RuleSet, seed: u64) -> Option<super::roads::Road> {
+    let (gate, out) = (Vec2::new(g.pos[0], g.pos[2]), Vec2::from(g.out).normalize_or(Vec2::X));
+    if (to - gate).dot(out) > -20.0 || to.distance(gate) > 160.0 {
+        return None;
+    }
+    let own = agent::plans_where(|n, p| (n == name).then(|| p.roads.iter().find(|r| [r.xz().first(), r.xz().last()].into_iter().flatten().any(|q| q.distance(gate) < 6.0)).cloned())?).pop()?;
+    let line = own.xz();
+    let (d, s) = geom::dist_point_poly(to, &line);
+    if d < own.width_m || s < own.width_m || s > geom::poly_len(&line) - own.width_m {
+        return None;
+    }
+    let from = geom::poly_at(&line, s).0;
+    let in_way = agent::plans_where(|_, p| p.buildings.iter().any(|b| b.obb.hits_segment(from, to, own.width_m * 0.5)).then_some(()));
+    if !in_way.is_empty() {
+        return None;
+    }
+    let ground = EngineGround(e);
+    let mut r = (super::roads::Router { g: &ground, rs, seed }).build_line(0, &g.road_class, &[from, to], "exit").ok()?;
+    let y = own.points.iter().min_by(|a, b| Vec2::new(a[0], a[2]).distance(from).total_cmp(&Vec2::new(b[0], b[2]).distance(from)))?[1];
+    super::grading::start_level(&mut r, y);
+    Some(r)
+}
+
 /// A road from a gate of the site `name` towards `to`, as far as the first of the roads `there`.
 fn gate_road(e: &Engine, name: &str, g: &super::sites::Gate, to: Vec2, there: &[(Vec<Vec2>, f32)], rs: &RuleSet, seed: u64) -> Result<super::roads::Road, String> {
     let gate = Vec2::new(g.pos[0], g.pos[2]);
@@ -458,6 +483,11 @@ fn gate_road(e: &Engine, name: &str, g: &super::sites::Gate, to: Vec2, there: &[
         if let Ok(r) = (super::roads::Router { g: &ground, rs, seed }).build_line(0, &g.road_class, &[gate, p], "exit") {
             return Ok(done(r));
         }
+    }
+    // a road that lies behind the gate, beside the site's own: from the middle of that one, or it would turn back on
+    // itself just outside
+    if let Some(r) = side_way(e, name, g, to, rs, seed) {
+        return Ok(r);
     }
     let from = gate + Vec2::from(g.out) * 45.0;
     let half = from.distance(to) * 0.75 + 400.0;

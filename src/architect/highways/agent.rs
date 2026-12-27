@@ -451,6 +451,10 @@ pub fn get_highways(_e: &mut Engine, p: &Value) -> Result<Value, String> {
     .ok_or_else(|| format!("no highways named '{name}': plan_highways makes them"))?
 }
 
+pub(crate) fn inputs_of(n: &Network, name: &str, era: &str, year: i32) -> Vec<RoadInput> {
+    n.ways.iter().map(|w| RoadInput { year: Some(year.min(epoch::year_in(n.period(w, era)))), ..road_input(n, w, name) }).collect()
+}
+
 /// The network's roads for the lane network, and the plans of the places it joins.
 pub fn road_inputs(name: &str) -> Option<(Vec<RoadInput>, Vec<String>, String, String)> {
     let (era, year) = store::with_plan(name, |p| (p.stats.get("era").and_then(|v| v.as_str()).unwrap_or("").to_string(), p.year))?;
@@ -459,7 +463,7 @@ pub fn road_inputs(name: &str) -> Option<(Vec<RoadInput>, Vec<String>, String, S
         return None;
     }
     store::with_network(name, |n| {
-        let inputs = n.ways.iter().map(|w| RoadInput { year: Some(year.min(epoch::year_in(n.period(w, &era)))), ..road_input(n, w, name) }).collect();
+        let inputs = inputs_of(n, name, &era, year);
         // (each plan once: a city's port or airport is a place of its own and also one of the city's plans)
         let mut plans: BTreeSet<String> = n.places.iter().flat_map(|p| p.quarters.iter().chain([&p.name]).flat_map(|q| store::plans_of(q))).collect();
         // and the road to town of a site that the network does not reach
@@ -509,6 +513,7 @@ fn road_input(n: &Network, w: &Way, name: &str) -> RoadInput {
         surface: Some(w.surface.clone()),
         bridges,
         source: format!("architect:{name}#{}", w.id),
+        ease: w.ease(),
         ..Default::default()
     }
 }
