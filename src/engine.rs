@@ -735,7 +735,7 @@ impl Engine {
             return None;
         }
         // (the swell and the surf move the surface: the camera dips in and out of them)
-        let lift = crate::swell::offset(dir * d.radius, wl - ground, wl - d.sea_level, self.time, self.settings.wind);
+        let lift = crate::swell::lift(d, &self.body_stamps[self.frame_body], dir, wl - ground, wl, self.time, self.settings.wind);
         Some((wl + lift) as f64 - (eye.length() - d.radius))
     }
 

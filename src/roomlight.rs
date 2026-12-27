@@ -143,7 +143,7 @@ impl RoomLight {
         };
         std::array::from_fn(|c| {
             let floor = grey(0, c) * (1.0 - 0.4 * filled.min(1.0));
-            let r = ((floor * flat + grey(1, c) * wall + grey(2, c) * flat) / s).clamp(0.02, 0.75);
+            let r = ((floor * flat + grey(1, c) * wall + grey(2, c) * flat) / s).clamp(0.02, 0.68);
             r / (s * (1.0 - r))
         })
     }
@@ -186,6 +186,8 @@ pub fn gpu(r: &RoomLight, rel: DVec3, axes: DMat3, lamp: LightGpu, on: bool) -> 
     let luma = hue[0] * 0.2126 + hue[1] * 0.7152 + hue[2] * 0.0722;
     let flux = hue.map(|h| (luma + (h - luma) * 0.25) * r.flux);
     let gain = r.gain();
+    // (discs that throw a pool, interior.rs `disc`: less of their light goes round the walls)
+    let gain = if (0.1..0.2).contains(&r.round) { gain.map(|g| g * 0.72) } else { gain };
     let mut data = Vec::with_capacity(HEAD + r.lamps.len() + r.windows.len() + r.boxes.len());
     let v = |c: [f32; 3], w: f32| [c[0], c[1], c[2], w];
     data.push(v(std::array::from_fn(|i| if r.lamps.is_empty() { 0.0 } else { flux[i] * gain[i] }), r.lamps.len() as f32));

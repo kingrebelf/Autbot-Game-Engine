@@ -72,7 +72,7 @@ fn strip_mesh(k: &mut Kb, t: &Strip, region: &str) {
     // (nobody drives over a yard in one line: no ruts)
     let m = if m.id == kit::M_DIRT { Mat { layer: m.layer | 4, ..m } } else { m };
     let skirt = if t.s.starts_with("crop:") || t.s == "grass" { 0.25 } else { 0.18 };
-    let edge = if matches!(t.s.as_str(), "asphalt" | "concrete" | "stone_paving" | "flags" | "composite") { Mat::new(kit::M_CURB, [0.55, 0.54, 0.52]) } else { m };
+    let edge = if matches!(t.s.as_str(), "asphalt" | "concrete" | "stone_paving" | "flags" | "squares" | "composite") { Mat::new(kit::M_CURB, [0.55, 0.54, 0.52]) } else { m };
     let (nr, nc) = (t.rows.len(), t.rows.first().map_or(0, |r| r.len()));
     if nr < 2 || nc < 2 || t.rows.iter().any(|r| r.len() != nc) {
         return;
@@ -189,6 +189,8 @@ struct Yards<'p, 'e> {
     fences: Vec<(Vec2, Vec2)>,
     /// the ground is a plane here (terraces.rs `even`): paving lies right on it
     even: bool,
+    /// how far paving may go on under the slabs without coming out at the kerb
+    under: f32,
     /// what `surround` has paved: middle, reach and outline
     filled: Vec<(Vec2, f32, Vec<[f32; 2]>)>,
 }
@@ -508,6 +510,17 @@ impl Yards<'_, '_> {
 
     /// The height of the slabs where the back edge of a street's pavement runs past `p`.
     fn slab_at(&self, p: Vec2) -> Option<f32> {
+        self.slab_within(p, 0.35)
+    }
+
+    /// (`out` is a unit long.) A point of the paving that goes on just under the slabs from `p`, their edge, towards `out`: at a corner, and where
+    /// a pavement grows narrower, they end sooner than elsewhere.
+    fn under_slabs(&self, p: Vec3, out: Vec2) -> Vec3 {
+        let q = p.xz() + out * self.under;
+        Vec3::new(q.x, self.slab_within(q, 1.5).filter(|y| (y - p.y).abs() < 0.3).unwrap_or(p.y) - 0.015, q.y)
+    }
+
+    fn slab_within(&self, p: Vec2, reach: f32) -> Option<f32> {
         self.walks.iter().find_map(|(l, hw, [lo, hi])| {
             if p.distance(p.clamp(*lo, *hi)) > hw + 1.0 {
                 return None;
@@ -520,7 +533,7 @@ impl Yards<'_, '_> {
                     (a.lerp(b, t).distance(p), w[0].y + (w[1].y - w[0].y) * t)
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))?;
-            ((d - hw).abs() < 0.35).then_some(y)
+            ((d - hw).abs() < reach).then_some(y)
         })
     }
 
@@ -533,8 +546,7 @@ impl Yards<'_, '_> {
     /// with a grass bank down to it: the paving rises over the bank to meet them. `end` is where the paving ends.
     fn lip(&mut self, surface: &str, lot: &Obb, x: [f32; 2], end: f32, lift: f32) {
         let z0 = -lot.half.y - PLOT_GAP;
-        let run = (end - 0.05 - z0).min(0.9);
-        if x[1] - x[0] < 0.3 || run < 0.3 || !self.pavement_at(lot) {
+        if x[1] - x[0] < 0.3 || end - 0.05 - z0 < 0.3 || !self.pavement_at(lot) {
             return;
         }
         let n = ((x[1] - x[0]) / 1.5).ceil() as usize;
@@ -552,8 +564,8 @@ impl Yards<'_, '_> {
         };
         // (30 cm over the edge of the slabs, which is not everywhere as far from the plot)
         let mut rows = vec![row(z0 - 0.3, true), row(z0 + 0.05, true)];
-        // Down to the ground within `run`, but always over the grass bank, which falls from the slabs to 30 cm under the
-        // ground over 2.5 m or less where it is a low one (draw.rs `road_row`).
+        // Down to the ground in one even slope, and always over the grass bank, which falls from the slabs to 30 cm under
+        // the ground over 2.5 m or less where it is a low one (draw.rs `road_row`).
         const BANK: f32 = LIP_REACH;
         let top = rows[1].clone();
         let reach = (end - 0.05 - z0).min(BANK);
@@ -562,12 +574,18 @@ impl Yards<'_, '_> {
             let d = reach * i as f32 / steps as f32;
             let mut r = row(z0 + d, false);
             for (p, t) in r.iter_mut().zip(&top) {
-                let line = t.y + (p.y - t.y) * (d / run).min(1.0);
-                let bank = t.y - (t.y - p.y + 0.3) * d / BANK + 0.02;
-                p.y = p.y.max(line).max(bank);
+                p.y = p.y.max(t.y - (t.y - p.y + 0.3) * d / BANK + 0.02);
             }
             rows.push(r);
         }
+        for j in 0..=n {
+            let mut line: Vec<Vec3> = rows[1..].iter().map(|r| r[j]).collect();
+            taut(&mut line);
+            rows[1..].iter_mut().zip(line).for_each(|(r, p)| r[j] = p);
+        }
+        let out = lot.to_world(Vec2::new(0.0, -1.0)) - lot.c;
+        let under = rows[0].iter().map(|p| self.under_slabs(*p, out)).collect();
+        rows.insert(0, under);
         self.patch(lot.to_world(Vec2::new((x[0] + x[1]) * 0.5, z0))).0.push((surface.into(), rows));
     }
 
@@ -653,7 +671,10 @@ impl Yards<'_, '_> {
             let (hx, out) = (side.half.x, to(0.0, -1.0) - to(0.0, 0.0));
             // (where `lip` has not joined them already)
             let (n, joined) = ((hx * 2.0 / 1.5).ceil().max(1.0) as usize, self.pavement_at(&side));
-            ways.extend((0..=n).map(|i| to(hx * (2.0 * i as f32 / n as f32 - 1.0), 0.0)).map(|p| (!joined || self.slab_at(p + out * PLOT_GAP).is_none()).then_some((p, out, out))));
+            let edge: Vec<Vec2> = (0..=n).map(|i| to(hx * (2.0 * i as f32 / n as f32 - 1.0), 0.0)).collect();
+            let apart: Vec<bool> = edge.iter().map(|p| !joined || self.slab_at(*p + out * PLOT_GAP).is_none()).collect();
+            // (and one place on, or a sliver is left between the two)
+            ways.extend((0..=n).map(|i| apart[i.saturating_sub(1)..=(i + 1).min(n)].contains(&true).then_some((edge[i], out, out))));
             let along = to(1.0, 0.0) - to(0.0, 0.0);
             fans.push(ways.len()..ways.len() + 13);
             ways.extend((0..=12).map(|i| {
@@ -698,14 +719,20 @@ impl Yards<'_, '_> {
             }
         }
         for run in rays.split(|r| r.is_none()) {
-            let run: Vec<(Vec3, Vec3)> = run.iter().copied().flatten().collect();
+            let mut run: Vec<(Vec3, Vec3)> = run.iter().copied().flatten().collect();
             if run.len() < 2 {
                 continue;
             }
             let far = run.iter().map(|(a, b)| a.xz().distance(b.xz())).fold(0.0, f32::max);
             let m = (far / 0.6).ceil() as usize;
+            // (the ground at the lot is not even: a slope that followed it would lie in folds)
+            let feet: Vec<f32> = run.iter().map(|r| r.1.y).collect();
+            for (i, r) in run.iter_mut().enumerate() {
+                let near = &feet[i.saturating_sub(2)..(i + 3).min(feet.len())];
+                r.1.y = r.1.y.max(near.iter().sum::<f32>() / near.len() as f32);
+            }
             let row = |&(from, to): &(Vec3, Vec3)| -> Vec<Vec3> {
-                (0..=m)
+                let mut line: Vec<Vec3> = (0..=m)
                     .map(|t| {
                         let p = from.lerp(to, t as f32 / m as f32);
                         // over the grass bank that falls from the slabs (as in `lip`)
@@ -713,13 +740,16 @@ impl Yards<'_, '_> {
                         let bank = if d < 2.5 { from.y - (from.y - g + 0.3) * d / 2.5 + 0.02 } else { g };
                         Vec3::new(p.x, if t == 0 { p.y } else if t == m { p.y.max(bank) } else { g.max(bank) }, p.z)
                     })
-                    .collect()
+                    .collect();
+                taut(&mut line);
+                line.insert(0, self.under_slabs(from, (from - to).xz().normalize_or_zero()));
+                line
             };
             let rows: Vec<Vec<Vec3>> = run.iter().map(row).collect();
             let edge: Vec<Vec2> = run.iter().map(|r| r.0.xz()).chain(run.iter().rev().map(|r| r.1.xz())).collect();
             let c = edge.iter().sum::<Vec2>() / edge.len() as f32;
             let reach = edge.iter().map(|p| p.distance(c)).fold(0.0, f32::max);
-            self.patch(c).0.push(("concrete".into(), rows));
+            self.patch(c).0.push(("squares".into(), rows));
             self.filled.push((c, reach, edge.into_iter().map(Into::into).collect()));
         }
     }
@@ -834,6 +864,25 @@ impl Dice {
 }
 
 /// Lots by place, to see who is next door.
+/// A line of paving drawn tight over the heights it has to clear: no hollows between them.
+fn taut(line: &mut [Vec3]) {
+    let Some(o) = line.first().map(|p| p.xz()) else { return };
+    let at = |p: &Vec3| Vec2::new(p.xz().distance(o), p.y);
+    let mut top: Vec<Vec2> = vec![];
+    for p in line.iter().map(at) {
+        while let [.., a, b] = top[..] && (b - a).perp_dot(p - a) >= 0.0 {
+            top.pop();
+        }
+        top.push(p);
+    }
+    for p in line {
+        let d = at(p).x;
+        if let Some(w) = top.windows(2).find(|w| d <= w[1].x) {
+            p.y = p.y.max(w[0].y + (w[1].y - w[0].y) * ((d - w[0].x) / (w[1].x - w[0].x).max(1e-4)).clamp(0.0, 1.0));
+        }
+    }
+}
+
 struct Lots(HashMap<(i32, i32), Vec<Obb>>);
 impl Lots {
     const CELL: f32 = 40.0;
@@ -876,7 +925,8 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
         .collect();
     // the car parks of big buildings
     let lots_of_cars: Vec<_> = plan.features.iter().filter(|f| paints_lot(&pt.era, f)).map(|f| (super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians()), f.yaw_deg)).collect();
-    let mut ys = Yards { pt, walks, patches: BTreeMap::new(), plants: vec![], only, fences: vec![], even: false, filled: vec![] };
+    let under = plan.roads.iter().map(|r| r.drawn_sidewalk()).filter(|w| *w > 0.0).fold(2.3, f32::min) - 0.5;
+    let mut ys = Yards { pt, walks, under: under.max(0.4), patches: BTreeMap::new(), plants: vec![], only, fences: vec![], even: false, filled: vec![] };
     let open: Vec<Obb> = plan.squares.iter().map(|s| s.obb).chain(lots_of_cars.iter().map(|l| l.0)).collect();
     for b in &plan.buildings {
         if !has_yard(b) {
@@ -1109,13 +1159,13 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
             ys.area("concrete", &lot, x, z, 0.04);
         }
         for x in [[xl, bc.x - w], [bc.x + w, xr]] {
-            ys.lip("concrete", &lot, x, front, 0.04);
+            ys.lip("squares", &lot, x, front, 0.04);
         }
         // and up to the pavements of the other streets it stands on
         for k in (1..4).filter(|_| (xl, xr, zb) == (-hx, hx, hz)) {
             let (side, wall) = (turned(&lot, k), turned(&b.obb, k));
             let end = side.to_local(wall.to_world(Vec2::new(0.0, -wall.half.y))).y;
-            ys.lip("concrete", &side, [-side.half.x, side.half.x], end, 0.04);
+            ys.lip("squares", &side, [-side.half.x, side.half.x], end, 0.04);
         }
         for side in [-1.0f32, 1.0] {
             if front - street > 4.0 && hx > 9.0 && !garage {
@@ -1132,7 +1182,7 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
         if front - from > 0.5 {
             ys.area(way, &lot, x, [from, front - 0.05], 0.07);
         }
-        ys.lip(if h.old { way } else { "concrete" }, &lot, x, front, 0.07);
+        ys.lip(if h.old { way } else { "squares" }, &lot, x, front, 0.07);
     }
     // cars drive in over the pavement
     if let Some(d) = drive {
@@ -1399,6 +1449,18 @@ mod tests {
         }).sum();
         eprintln!("{} drives, {n} cross a pavement", drives.0.len());
         assert!(n > 5 && n <= drives.0.len() + plan.features.len(), "{n} of {}", drives.0.len());
+    }
+
+    /// The slope from a pavement down to a shop lay in folds, along every hollow of the ground.
+    #[test]
+    fn paving_is_drawn_tight_over_hollows() {
+        let line = |y: &[f32]| y.iter().enumerate().map(|(i, y)| Vec3::new(3.0, *y, i as f32)).collect::<Vec<_>>();
+        let mut l = line(&[1.0, 0.2, 0.1, 0.4, 0.0]);
+        taut(&mut l);
+        assert!(l.iter().zip([1.0, 0.8, 0.6, 0.4, 0.0]).all(|(p, y)| (p.y - y).abs() < 1e-4), "{l:?}");
+        let mut hump = line(&[0.0, 0.5, 0.0]);
+        taut(&mut hump);
+        assert_eq!(hump, line(&[0.0, 0.5, 0.0]));
     }
 
     /// A tower without a plot has paving from its walls to the streets along them, and none over its neighbour.
