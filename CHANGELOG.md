@@ -4,15 +4,22 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Friends and suits
+- People who walk together go two by two with elbow room between them, and one behind the other where the pavement is narrow. Two of a
+  group of three could be given the same place, and near a kerb friends walked into each other.
+- Suits have lapels and come in navy, grey, black and dark brown, jacket and trousers of one cloth; every other jacket goes with
+  trousers of another colour. Whole crowds in olive and tan from neck to shoe looked like overalls.
+- People's bodies are made anew once after this update.
+
+### People use the whole pavement
+- People walked in the same half metre of a pavement, however wide it was, and crossed the street in one tight bunch. They now use
+  most of the width of pavements and crossings, keep a foot's width from the kerb and go round lamp posts.
+
 ### Edges of brooks
 - Brooks are at least two and a half metres wide, and their banks less steep: a narrow one was cut by dams of dry stones, and its bank
   had torn edges.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
-
-### People use the whole pavement
-- People walked in the same half metre of a pavement, however wide it was, and crossed the street in one tight bunch. They now use
-  most of the width of pavements and crossings, keep a foot's width from the kerb and go round lamp posts.
 
 ### Brooks that run
 - A brook on a hillside is one run of water from pool to pool. Its pools ended in hard, straight lines with dry stones between them, like
@@ -55,6 +62,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The colours of cars follow what is sold today: fewer white and silver ones, more black and grey.
 - The black edge baked round a windscreen goes all the way along the pillars. Patches of it were missing, and what was left looked like a dark flap in front of the driver.
 - Drivers of pickups sit 4 cm lower.
+- The shadow that a street lamp gives a car begins at its tyres. It began a hand higher, and cars seemed to hang above the road (without ray tracing).
+- Twenty-four different people sit at the wheel of cars. There were twelve, some of them the same, so that two neighbours in traffic were often twins.
+- With ray tracing on, the paint, puddles and windows also show the lit street behind the camera: lamplight on houses, road and cars, and lit shops. It was dark there.
 
 ### Cars seen from two metres
 - Shadows on the road are soft in the paint of a car where no ray is traced for it: a door showed them with the steps of the shadow map.
@@ -99,6 +109,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   waves come in only where the sea is deep within 60 m, and a sheltered edge just laps. Boats, swimmers and floating
   things follow the same rule (`swell::lift`).
 - Wet shingle a dozen metres off and more no longer shows a fine bluish grain.
+- Wet sand and other half-glossy surfaces mirror the clouds softly, by how rough they are: the sharp bright edges of sunset
+  clouds ran as outlines round every gentle swell of a wet shore.
 
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
@@ -1821,6 +1833,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   queues round them, emergency vehicles that others pull over for, parking, abstract far traffic and real cars
   near the camera, `traffic_violation` events. Tools `traffic_start`, `traffic_stop`, `traffic_state`,
   `set_traffic`, `dispatch_emergency`, `traffic_car`, `traffic_incident`. See docs/TRAFFIC.md.
+
+### No more slow frames at the edge of a town
+- While you walked or drove within 250 m of the edge of a town, all of the ground, the beds of the water and the grass were
+  worked out again in every frame. Now they are kept, as everywhere else.
 
 ### Living population: residents, daily life, reactions and city events
 - `populate_district` gives a town, city or district its people: names by region, ages, homes from the buildings'
@@ -3590,6 +3606,19 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Lips, the edges of the lids and the nose have a moist shine.
 - Checks and stripes of a shirt go on across its button strip and chest pocket, and the strip reaches the neckline.
 - Jackets and coats fall in long folds. Jackets have slanted pockets with a raised edge, and the pouch of a hoodie has raised sides.
+
+### Coats, waistbands and builds (people version 93)
+- Coats fall straight when people walk: no crumpled hem, no fold standing at the back seam, no flap below the buttons.
+- Shirts and blouses that are tucked in hang a little over the waistband; belts lie on it with a whole buckle.
+- Weight shows: heavy people are heavy, thin ones thin (`weight` in a profile, residents too).
+- With ray tracing on, stubble, brows and lashes no longer cast solid shadows: they left dark patches on cheeks and jaws.
+
+### Faces, bags, shoes and collars from one metre (people version 94)
+- Hairlines of parted hair run out in fine hairs, brows thin out at their ends, and cheeks have a softer red.
+- Whoever has a shoulder bag carries a second bag on the other side, with its handle in the hand.
+- Backpacks have padded, rounded straps with webbing and a buckle, and a zip.
+- Coats, suits and jackets have collars with a round fold and lapels that begin under them. Pocket flaps have round corners.
+- Buttons of a shirt no longer come through a sweater, nor heels through a trouser leg. Soles close up to the shoe.
 
 ## 0.1.0
 

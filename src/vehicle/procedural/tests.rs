@@ -340,7 +340,7 @@ fn the_steering_wheel_turns() {
 /// A driver sits in the car they are in: head under the roof, hands at the wheel, feet over the floor.
 #[test]
 fn drivers_fit_their_cars() {
-    for who in 0..2 {
+    for who in 0..drivers::PEOPLE {
         let m = drivers::sitting(who).unwrap();
         let (lo, hi) = m.vertices.iter().fold((Vec3::splat(9.0), Vec3::splat(-9.0)), |(a, b), v| (a.min(v.pos.into()), b.max(v.pos.into())));
         println!("driver {who}: {lo:.2} to {hi:.2}, {} triangles", m.indices.len() / 3);

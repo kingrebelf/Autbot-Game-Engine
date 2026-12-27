@@ -455,11 +455,13 @@ fn a_jacket_lies_over_a_shirt() {
         let p = c.pieces.iter().find(|p| p.name == name).unwrap();
         let mut out = std::collections::HashMap::<u16, f32>::new();
         for (i, v) in p.pos.iter().enumerate() {
-            let j = (0..3).max_by(|a, b| p.ref_w[i][*a].total_cmp(&p.ref_w[i][*b])).unwrap();
-            let s = p.refs[i][j];
-            let d = (*v - c.body.v[s as usize]).dot(n[s as usize]);
-            let e = out.entry(s).or_insert(d);
-            *e = e.max(d);
+            // (every skin vertex that carries a good part of it: the strongest alone left hardly thirty places to compare)
+            for j in (0..3).filter(|&j| p.ref_w[i][j] > 0.25) {
+                let s = p.refs[i][j];
+                let d = (*v - c.body.v[s as usize]).dot(n[s as usize]);
+                let e = out.entry(s).or_insert(d);
+                *e = e.max(d);
+            }
         }
         out
     };
@@ -472,6 +474,7 @@ fn a_jacket_lies_over_a_shirt() {
             under += (d < x) as i32;
         }
     }
+    println!("the shirt is over the jacket at {under} of {both} places");
     assert!(both > 30, "jacket and shirt share only {both} places");
     assert!(under * 20 <= both, "the shirt is over the jacket at {under} of {both} places");
 }

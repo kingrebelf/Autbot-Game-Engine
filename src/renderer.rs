@@ -172,6 +172,15 @@ pub struct Globals {
     pub place: [[f32; 4]; 2],
 }
 
+impl Globals {
+    /// What the kept ground, water bed and grass depend on in `world`: radius, water level and seed. Not how built up the
+    /// place is (`world[3]`), which changes with every step in a town: with it in the key all of the ground was worked
+    /// out again in each of those frames.
+    fn world_key(&self) -> [u32; 3] {
+        [self.world[0].to_bits(), self.world[1].to_bits(), self.world[2].to_bits()]
+    }
+}
+
 /// How many sea stacks the water knows about at once.
 pub const STACK_SLOTS: usize = 12;
 
@@ -356,6 +365,11 @@ pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool 
         }
         _ => false,
     }
+}
+
+/// Whether a vertex belongs to a person's stubble, brows or lashes (scene.rs `gltf_shading`): cards of single hairs.
+pub fn bristle_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool {
+    flags & 255 == crate::pbr::M_PBR && mats.get(pbr_index(flags)).is_some_and(|g| g.tex2[3] & 15 == crate::pbr::SHADE_HAIR && g.sheen[3] > 0.5)
 }
 
 /// Whether a mesh holds see-through glass; None when it names a textured material that is not in `mats` yet.
@@ -3783,8 +3797,9 @@ impl Renderer {
             std::hash::Hash::hash(&Self::bake_state(f.planets), &mut hs);
             std::hash::Hash::hash(&self.vc_gen.get(), &mut hs);
             std::hash::Hash::hash(&self.vc_stamps.get(), &mut hs);
-            // (what the vertex reads of the globals: radius, water level, seed and stamp count; tree distance; canopy height; art style)
-            for v in [f.globals.world[0], f.globals.world[1], f.globals.world[2], f.globals.world[3], f.globals.lod[3], f.globals.misc[0], f.globals.style[0]] {
+            // (what else the vertex reads of the globals: tree distance, canopy height, art style)
+            std::hash::Hash::hash(&f.globals.world_key(), &mut hs);
+            for v in [f.globals.lod[3], f.globals.misc[0], f.globals.style[0]] {
                 std::hash::Hash::hash(&v.to_bits(), &mut hs);
             }
             std::hash::Hash::hash(&f.shaped, &mut hs);
@@ -3861,9 +3876,7 @@ impl Renderer {
         if wc_on {
             let mut hs = std::collections::hash_map::DefaultHasher::new();
             std::hash::Hash::hash(&(Self::bake_state(f.planets), self.vc_gen.get(), self.vc_stamps.get(), f.shaped), &mut hs);
-            for v in f.globals.world {
-                std::hash::Hash::hash(&v.to_bits(), &mut hs);
-            }
+            std::hash::Hash::hash(&f.globals.world_key(), &mut hs);
             self.wc_slots.begin_frame(std::hash::Hasher::finish(&hs) | 1);
             self.wc_frame += 1;
             let frame = self.wc_frame;
@@ -4188,7 +4201,8 @@ impl Renderer {
             let mut hs = std::collections::hash_map::DefaultHasher::new();
             std::hash::Hash::hash(&(Self::bake_state(f.planets), self.vc_gen.get(), self.vc_stamps.get(), f.shaped, n_tufts), &mut hs);
             let g = &f.globals;
-            for v in g.world.iter().chain(&[g.misc[1], g.style[0]]) {
+            std::hash::Hash::hash(&g.world_key(), &mut hs);
+            for v in [g.misc[1], g.style[0]] {
                 std::hash::Hash::hash(&v.to_bits(), &mut hs);
             }
             // the lattice's node (its `info` and the cell the camera is in) and origin cell, see Engine::build_frame
@@ -5073,6 +5087,26 @@ pub fn frustum_planes(m: &Mat4, skip_near: bool, skip_far: bool) -> [Vec4; 6] {
 
 /// Draws HUD glyphs (and a minimap image) with the real HUD shader on a headless GPU, over a
 /// background picture, into an sRGB target like the game window. For previews in tests.
+#[cfg(test)]
+mod kept_ground_tests {
+    use super::*;
+
+    /// Walking at the edge of a town changes how built up the place is in every frame: the ground must stay kept.
+    #[test]
+    fn a_walk_out_of_town_keeps_the_ground() {
+        let mut g: Globals = Zeroable::zeroed();
+        g.world = [320000.0, 40.0, 3.0, 1.0];
+        let key = g.world_key();
+        g.world[3] = 0.9974;
+        assert_eq!(g.world_key(), key);
+        for i in 0..3 {
+            let mut h = g;
+            h.world[i] += 1.0;
+            assert_ne!(h.world_key(), key);
+        }
+    }
+}
+
 #[cfg(test)]
 pub fn hud_preview(bg: &image::RgbaImage, glyphs: &[Glyph], minimap: Option<(u32, &[u32])>, view: [f32; 4]) -> image::RgbaImage {
     let _gpu = crate::robust::gpu_test();

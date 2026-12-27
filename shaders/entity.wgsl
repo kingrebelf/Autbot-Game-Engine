@@ -5309,6 +5309,10 @@ const DYES_TOP: array<vec3f, 16> = array<vec3f, 16>(
 const DYES_LEGS: array<vec3f, 8> = array<vec3f, 8>(
     vec3f(0.018, 0.018, 0.020), vec3f(0.050, 0.052, 0.058), vec3f(0.022, 0.030, 0.060), vec3f(0.30, 0.23, 0.145),
     vec3f(0.085, 0.056, 0.036), vec3f(0.070, 0.074, 0.046), vec3f(0.15, 0.155, 0.16), vec3f(0.19, 0.15, 0.105));
+// suits: jacket and trousers of one cloth
+const DYES_SUIT: array<vec3f, 8> = array<vec3f, 8>(
+    vec3f(0.020, 0.027, 0.055), vec3f(0.045, 0.047, 0.053), vec3f(0.018, 0.018, 0.020), vec3f(0.12, 0.125, 0.135),
+    vec3f(0.030, 0.042, 0.080), vec3f(0.070, 0.073, 0.080), vec3f(0.050, 0.038, 0.030), vec3f(0.026, 0.028, 0.034));
 const DYES_DENIM: array<vec3f, 5> = array<vec3f, 5>(
     vec3f(0.030, 0.045, 0.085), vec3f(0.060, 0.095, 0.17), vec3f(0.12, 0.17, 0.27), vec3f(0.020, 0.021, 0.025), vec3f(0.095, 0.10, 0.11));
 // before bought dyes: undyed wool, walnut, weld, madder, woad
@@ -5343,8 +5347,20 @@ fn redye(o: PbrOut, dye: u32) -> PbrOut {
         to = DYES_OLD[h & 7u];
     } else if (kind == STUFF_DENIM) {
         to = DYES_DENIM[h % 5u];
-    } else if (kind == STUFF_TWILL || kind == STUFF_CORD) {
-        to = DYES_LEGS[h & 7u];
+    } else {
+        // (fabric.rs `worn_as`: trousers, a jacket over them, or both of one cloth)
+        let pat = (bits >> 4u) & 63u;
+        let worn = select(bits >> 10u, 0u, pat >= 11u && pat <= 16u);
+        let legs = DYES_LEGS[hash2(own, 11, 963u) >> 5u & 7u];
+        if (worn == 2u) {
+            to = DYES_SUIT[hash2(own, 13, 963u) >> 5u & 7u];
+        } else if (worn == 0u && (kind == STUFF_TWILL || kind == STUFF_CORD)) {
+            to = legs;
+        } else {
+            // nobody goes in one brown or green from the neck to the shoes
+            let d = abs(sqrt(to) - sqrt(legs));
+            if (d.x + d.y + d.z < 0.24 && legs.x > 0.03) { to = DYES_TOP[(h + 6u) & 15u]; }
+        }
     }
     let k = to / max(p.tint, vec3f(0.004));
     p.albedo *= k;
@@ -6121,7 +6137,9 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // (old skin is thinner but has fewer vessels: its cheeks are no longer rosy all over)
     // (never an even patch, which is rouge: it breaks up into spots and clouds)
     let flush = clamp(0.52 + 0.8 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.2, 0.85);
-    let blood = (z.z * flush * (0.17 + 0.24 * who.w) * (1.0 - 0.40 * who.y) + blotch * (0.17 + 0.06 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    // (nor strongest in the middle of the cheek: two round patches are a doll's)
+    let rosy = z.z * (1.0 - 0.42 * z.z);
+    let blood = (rosy * flush * (0.20 + 0.21 * who.w) * (1.0 - 0.40 * who.y) + blotch * (0.17 + 0.06 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
     let brown = (mid.w - 0.5) * 0.16 * (0.6 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young

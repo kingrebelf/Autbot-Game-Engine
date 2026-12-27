@@ -323,6 +323,29 @@ fn rt_entity_look(c: u32, f: RtFace, d: vec3f, px: f32, up: vec3f) -> RtLook {
     return o;
 }
 
+// By night, what the lamps of a town add to a thing that a ray met off the screen: `light` on it, `emit` by itself.
+// (The probes know neither lamps nor shops. Without this all that stood behind the camera was black, and a car's paint
+// showed less of a lit street with ray tracing than without: these are the values of lighting.wgsl `street_mirror`.)
+fn rt_town_night(kind: u32, custom: u32, f: RtFace, px: f32) -> RtLook {
+    var o = RtLook(vec3f(0.0), vec3f(0.0));
+    if (G.style.y <= 0.0 || kind == 0u) { return o; }
+    // (the lamps hang at 8 m: they light the street and the foot of its houses, not the towers)
+    let wall = kind == 2u && f.known;
+    let foot = select(1.0, mix(1.0, 0.15, smoothstep(7.0, 22.0, f.op.y)), wall);
+    o.alb = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z * g_town) * (0.7 * G.style.y * G.space.y * foot);
+    // shop windows along the foot of a town's houses, but for the piers between them and those that are shut
+    if (!wall || ((custom >> 17u) & 1u) == 0u || abs(f.on.y) > 0.5) { return o; }
+    let tall = min(max(G.world.w - 1.0, 0.0) * 8.0, 1.0);
+    let e = 0.03 + px;
+    let shop = smoothstep(0.6 - e, 0.6 + e, f.op.y) * smoothstep(3.4 + e, 3.4 - e, f.op.y) * tall;
+    if (shop <= 0.0) { return o; }
+    let q = dot(f.op, normalize(vec3f(f.on.z, 0.0, -f.on.x))) / 6.2;
+    let open = step(0.3, hashf(i32(floor(q)), i32(f.on.x * 7.0), 748u));
+    let pier = smoothstep(0.03, 0.05 + px * 0.2, 0.5 - abs(fract(q) - 0.5));
+    o.emit = vec3f(1.0, 0.86, 0.66) * (2.6 * G.style.y * shop * mix(open * pier, 0.6, smoothstep(0.5, 2.0, px)));
+    return o;
+}
+
 // The point `p_rel` (camera-relative, this frame) in last frame's picture, if that shows it: rgb, a = 1; else a = 0.
 fn rt_refl_screen(p_rel: vec3f) -> vec4f {
     if (G.light.w < 0.5) { return vec4f(0.0); }
@@ -447,6 +470,9 @@ fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f {
     // (in a furnished room: by its lamps and windows)
     let in_room = room_find(p + n * 0.06, up);
     if (in_room > 0.0) { light = mix(light, room_light(p, n, up, G.sun_color.rgb * G.sun_dir.w), in_room); }
+    let town = rt_town_night(kind, custom, face, t * 0.0015);
+    light += town.alb * (1.0 - in_room);
+    emit += town.emit * (1.0 - in_room);
     let L = G.sun_dir.xyz;
     let lu = dot(up, L);
     let ndl = select(0.45 * lu, max(dot(n, L), 0.0), solid);

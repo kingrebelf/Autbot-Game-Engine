@@ -1036,12 +1036,12 @@ impl Rt {
                         later.insert(k);
                         break 'mesh;
                     }
-                    // (leaf cards and impostors of entity meshes are left out: they would cast solid shadows)
+                    // (leaf cards and impostors of entity meshes are left out, and stubble, brows and lashes: they would cast solid shadows)
                     let end = ((e.first_index + e.index_count) as usize).min(bufs.ent_indices.len());
                     let src = &bufs.ent_indices[(e.first_index as usize).min(end)..end];
                     let base = e.base_vertex.max(0) as usize;
                     let mats = mats.get_or_insert_with(|| crate::pbr::lib().materials().to_vec());
-                    let idx: Vec<u32> = src.chunks_exact(3).filter(|t| t.iter().all(|&i| bufs.ent_vertices.get(base + i as usize).is_some_and(|v| !matches!(v.flags & 0xff, 1..=3) && !crate::renderer::clear_glass_vertex(v.flags, mats)))).flatten().copied().collect();
+                    let idx: Vec<u32> = src.chunks_exact(3).filter(|t| t.iter().all(|&i| bufs.ent_vertices.get(base + i as usize).is_some_and(|v| !matches!(v.flags & 0xff, 1..=3) && !crate::renderer::clear_glass_vertex(v.flags, mats) && !crate::renderer::bristle_vertex(v.flags, mats)))).flatten().copied().collect();
                     if idx.is_empty() {
                         break 'mesh;
                     }
