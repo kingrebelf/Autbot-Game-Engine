@@ -675,8 +675,13 @@ fn fs(i: VOut) -> @location(0) vec4f {
                 let gap = smoothstep(-0.35, 0.30, vnoise3(wp, 5, 3u, 73u).x);
                 let pulse = 0.5 + 0.5 * sin(t * 0.8 + lump * 3.0);
                 let lace = foam_lace(wp, vec3f(t * 0.12, 0.0, t * 0.08)) * 0.8 + 0.2 * smoothstep(-0.3, 0.4, fine);
-                let edge = (1.0 - smoothstep(0.0, 0.015 + 0.11 * gap * pulse, i.depth)) * (0.15 + 0.60 * gap) * (0.35 + 0.65 * lace);
-                let wash = (1.0 - smoothstep(0.0, 0.22, i.depth)) * 0.22 * lace * gap;
+                // (the lip of the water that runs up the sand is white all along it, and behind it lies a net of foam that
+                // thins out: a beach shows that line on the calmest day. Not round a pond, which has no surf)
+                let surf = smoothstep(0.10, 0.35, G.swell2.y) * (1.0 - i.tarn);
+                let lip = (1.0 - smoothstep(0.0, 0.035 + 0.03 * gap, i.depth)) * mix(0.15 + 0.60 * gap, 0.95, surf);
+                let edge = max(lip * (0.35 + 0.65 * lace), (1.0 - smoothstep(0.0, 0.015 + 0.11 * gap * pulse, i.depth)) * (0.15 + 0.60 * gap) * (0.35 + 0.65 * lace));
+                let net = foam_break((1.0 - smoothstep(0.02, 0.22, i.depth)) * (0.35 + 0.40 * gap), lace, wp, vec3f(t * 0.12, 0.0, t * 0.08), dist);
+                let wash = max((1.0 - smoothstep(0.0, 0.22, i.depth)) * 0.22 * lace * gap, 0.75 * net * surf);
                 let foam = max(max(edge, wash), band * 0.8 * (0.3 + 0.7 * lace)) * still;
                 if (foam > 0.0) {
                     let foam_col = 0.80 * (sun * max(dot(up, G.sun_dir.xyz), 0.0) * mix(0.3, 1.0, sh) + sky_ambient(up) * sd);
