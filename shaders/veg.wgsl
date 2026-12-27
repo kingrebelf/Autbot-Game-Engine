@@ -2714,13 +2714,13 @@ fn imp_boughs(i: VOut, depth: vec3f, n: vec3f, pix: f32) -> vec4f {
 // sprays are alike.
 fn leaf_tuft(i: VOut) -> f32 {
     let o = f32(i.seed % 61u);
-    return 0.75 * (vnoise_d(vec2f(i.opos.x * 5.6 + o, i.opos.y * 5.1), 211u).x + vnoise_d(vec2f(i.opos.z * 6.3 - o, i.opos.y * 6.0 + 17.3), 223u).x);
+    return 0.75 * (vnoise_d(vec2f(i.opos.x * 8.9 + o, i.opos.y * 8.1), 211u).x + vnoise_d(vec2f(i.opos.z * 9.7 - o, i.opos.y * 9.2 + 17.3), 223u).x);
 }
 // How much of a broadleaf spray is there, some way off, 0 to 1: sky shows between its tufts and its rim is frayed. The card's
 // own image has shrunk to an even oval by then, and a crown of even ovals is a stack of plates.
 fn spray_lace(i: VOut) -> f32 {
     let rim = length(vec2f((i.uv.x - 0.5) * 2.0, (i.uv.y - 0.5) * 1.8));
-    return smoothstep(-0.10, 0.12, leaf_tuft(i) + 0.50 - 0.68 * rim);
+    return smoothstep(-0.10, 0.12, leaf_tuft(i) + 0.50 - 0.60 * rim);
 }
 
 // Coverage of a fragment (1 or 0). The one place that decides which pixels
