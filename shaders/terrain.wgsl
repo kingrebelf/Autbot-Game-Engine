@@ -2230,6 +2230,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
         peb_w = max(peb_w, 0.95 * washed);
         soil_w *= 1.0 - 0.9 * washed;
         sand_w *= 1.0 - 0.9 * washed;
+        // (no loose stone holds on the steep sides of the bed: they are the earth it is cut into, dark and silted. Seen
+        // along such a side its stones were a comb of needles.)
+        let side = 0.95 * smoothstep(0.10, 0.19, lay_slope) * smoothstep(0.5, 3.0, wl - body_sea(b)) * strand;
+        peb_w *= 1.0 - side;
+        soil_w = max(soil_w, side);
     }
 
     // Which rock, which stones, which bare ground lies here.
@@ -3119,15 +3124,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let low = 1.0 - smoothstep(-0.6, 0.3, dr.x);
         snow_dip = (snow_dip + 0.36 * low * (1.0 - smoothstep(300.0, 700.0, dist))) * soft;
         snow_c *= mix(vec3f(1.0), vec3f(0.93, 0.965, 1.0), soft * low);
-        // Close by, sheets of old crust, glazed and grey, and the fresh snow blown over them, which ends at a small step.
+        // Close by, old crust shows in torn rags, greyer and glazed, between the fresh snow that lies a finger deep over it.
         let sheet_w = near_w * soft;
         if (sheet_w > 0.0) {
-            let sh = tnoise3(wp, 1, 2u, 0x773u) + tnoise3(wpos_add(wp, wd * 2.2), 1, 2u, 0x773u) + 0.45 * tnoise3(wp, 1, 0u, 0x774u);
-            let on = smoothstep(-0.06, 0.06, sh.x);
-            let edge = 4.0 * on * (1.0 - on);
-            let sg = clamp(sh.yzw, vec3f(-2.0), vec3f(2.0));
-            snow_n -= (rot * (sg - upb * dot(sg, upb))) * (0.55 * edge * sheet_w);
-            snow_c *= mix(vec3f(1.0), vec3f(0.80, 0.85, 0.91), (1.0 - on) * sheet_w);
+            let sh = tnoise3(wp, 1, 0u, 0x773u) + tnoise3(wpos_add(wp, wd * 0.6), 1, 0u, 0x773u);
+            let rag = tnoise3(wp, 4, 0u, 0x774u);
+            let on = smoothstep(-0.22, 0.10, sh.x + 0.55 * rag.x + 0.5 * dr.x + 0.15);
+            let sg = clamp(sh.yzw + 0.55 * rag.yzw, vec3f(-3.0), vec3f(3.0));
+            snow_n -= (rot * (sg - upb * dot(sg, upb))) * (0.45 * on * (1.0 - on) * sheet_w);
+            snow_c *= mix(vec3f(1.0), vec3f(0.84, 0.86, 0.89), (1.0 - on) * sheet_w);
             snow_glaze = (1.0 - on) * sheet_w;
         }
     }
