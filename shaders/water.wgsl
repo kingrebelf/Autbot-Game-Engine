@@ -717,6 +717,16 @@ fn fs(i: VOut) -> @location(0) vec4f {
         if (film <= 0.0) { return vec4f(0.0); }
         a = max(alpha, fres * smoothstep(0.0, 0.006, film));
     }
+    // Running water thins out between the stones of its bank: an uneven line, with no sheen on the last of it. (The sheen
+    // went on to where the two meshes cross, a straight, hard edge like that of a sheet of glass.)
+    if (dot(i.flow, i.flow) > 0.0004 && i.depth < 0.30 && dist < 160.0) {
+        let ewp = wpos_from_rel(i.body, i.rel);
+        let e1 = vnoise3(ewp, 3, 0u, 95u);
+        let e2 = vnoise3(wpos_add(ewp, e1.yzw * 0.08), 7, 0u, 96u).x;
+        film -= 0.11 * clamp(0.5 + 0.7 * e1.x + 0.6 * e2, 0.0, 1.3) * (1.0 - smoothstep(0.08, 0.25, i.depth));
+        if (film <= 0.0) { return vec4f(0.0); }
+        a = mix(a, max(alpha, a * smoothstep(0.0, 0.10, film)), 1.0 - smoothstep(110.0, 160.0, dist));
+    }
     // Shore: a broken line of foam where water meets land, and thin lines of it that small waves
     // carry in over the shallows and leave behind as they run out.
     if (min(i.depth, i.wave.x) < select(1.3, 3.2, G.swell2.y > 0.3 && i.wave.x - i.depth < 2.0) && dist < 1500.0 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
@@ -845,12 +855,15 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let fine = vnoise3(wpos_add(wp, fl * (-t * 7.0)), 3, 1u, 82u).x;
         // (streaks down the face: across the flow they are thin, along it they run long)
         let stripes = 0.5 + 0.5 * sin(dot(q, across) * 3.0 + lump * 3.0 + fine * 1.5);
-        let sheet = i.wave.z * (0.70 + 0.30 * smoothstep(0.2, 0.9, stripes));
+        var sheet = i.wave.z * (0.70 + 0.30 * smoothstep(0.2, 0.9, stripes));
         // the pool's foam runs off downstream in soft streaks along the flow (a churn noise alone
         // came out as a checkerboard of its cells)
         // (three taps along the flow draw each fleck of foam out into a streak)
         let dr = fl * (-t * 3.0);
         let lace = (foam_lace(wp, dr) + foam_lace(wpos_add(wp, fl * 1.6), dr) + foam_lace(wpos_add(wp, fl * -1.6), dr)) * (1.0 / 3.0);
+        // (a brook runs over its stones in broken white, not in one sheet)
+        let shoal = 1.0 - smoothstep(0.6, 1.2, i.wave.x);
+        if (shoal > 0.0) { sheet = mix(sheet, 0.85 * foam_break(clamp(i.wave.z * 0.9, 0.0, 1.0), lace, wp, dr, dist), shoal); }
         let streak = 0.5 + 0.5 * sin(dot(q, across) * 3.2 + lump * 2.5 + fine * 1.2);
         let boil = i.wave.w * smoothstep(0.15, 0.85, 0.7 * lace + 0.3 * streak) * 0.8;
         let wf = clamp(max(sheet, boil), 0.0, 1.0) * (1.0 - smoothstep(1500.0, 3000.0, dist));
