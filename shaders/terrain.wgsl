@@ -2100,7 +2100,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Litter and turf creep off slopes steeper than about 26 degrees and are gone by 38 (a town's banks are sown).
     var turf_n = vec2f(0.5);  // a lawn's own patches: some 5 m and 1 m across, 0..1
     if (tended.y > 0.0) { turf_n = vec2f(fbm3(wp, 3, 4u, 2u, 24u), fbm3(wp, 3, 2u, 2u, 25u)) * 0.5 + 0.5; }
-    var soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07 - 0.2 * bs.b.w) * 0.9 * (1.0 - 0.85 * tended.y), 0.0, 1.0);
+    var soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.03 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.66, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07 - 0.2 * bs.b.w) * 0.9 * (1.0 - 0.85 * tended.y), 0.0, 1.0);
     // (in sandy country the bare ground is the sand itself. Earth laid over it by height came up between the ripples of
     // a dune, dark specks far out into the desert)
     // (feet wear a lawn thin in small spots)

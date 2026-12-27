@@ -3213,6 +3213,17 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Trousers fold where they are worn: behind and over the knee, fanning out from the crotch, stacked on the shoe. The large folds are in the mesh, the finer ones in the garment's relief.
 - The underside of brow, nose and chin lies in shade by day.
 
+### Undergrowth where the light falls, closed crowns, grain that rises from its edge
+
+- Undergrowth follows the light: wherever no tree stands within a few strides, shrubs come up in islands, with young trees,
+  ferns, herbs, tall grass and fallen wood between them, as in the gaps a fallen giant leaves. An old wood's bare floor
+  no longer reaches into its clearings.
+- Tropical dry forests grow straw tussocks and thorn scrub in the sun (`bunchgrass` in the biome's list).
+- Crowns of broadleaf trees keep their rim closed and are cut into finer tufts from afar; the woodland oak has more limbs.
+  Leaves differ in size from shoot to shoot. Long boles carry a few shoots and are no longer ruler-straight.
+- Saplings have more branches and leaves, and like young beeches keep part of them through autumn and winter.
+- Crops stand lower and thinner towards the edge of their field.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.

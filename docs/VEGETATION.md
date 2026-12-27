@@ -98,6 +98,8 @@ the canopy seedlings, bushes, herbs and tall grass crowd in. Seedlings come up w
 shed the seed, and neither they nor bushes grow through a trunk. Conifer woods of the north and the mountains
 have a knee-high carpet of bilberry. Around these the finest layer (0.5 m cells) lays leaf litter, cones, twigs,
 moss, pebbles and turf. The litter's leaves are the photographed ones, each bent on a small grid and browned as they dry.
+The same holds wherever no tree stands within about 6 m (`sun` in `forest.rs`): islands of shrubs, tussocks and herbs of the
+biome, and open ground between them. The bare floor of an old wood (a variant's `under` below 1) counts only in the shade.
 
 `query_terrain` reports a biome label per point: `water`, `alpine` (above the snow line), `conifer forest` or
 `broadleaf forest` (density above 0.4), `meadow`, and on bodies without vegetation `rock` or `barren`.

@@ -76,6 +76,9 @@ fn crop_stand(crop: i32, p: vec2f) -> vec2f {
     let laid = select(0.0, smoothstep(0.42, 0.72, vnoise_d(p * vec2f(0.055, 0.085) + 31.0, 65u).x + 0.22 * b), crop == 0);
     return vec2f((1.0 + 0.34 * a + 0.24 * b) * (1.0 - 0.26 * laid), laid);
 }
+// How tall the plants stand for being near the field's edge, 0.40 to 1: poor and trodden, so the crop rises from its margin
+// instead of standing there like a wall (tuft_make puts it in the free bits beside the crop's number).
+fn crop_rim(t: Tuft) -> f32 { return 0.40 + 0.60 * f32((u32(t.a.w) >> 12u) & 31u) / 31.0; }
 // Wild oats and late shoots stand over the ripe grain here and there.
 fn oats(s: u32) -> bool { return rand_u(s + 61u) < 0.09; }
 // Its colour at height t: no two plants alike, and broad drifts over the field.
@@ -202,13 +205,15 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
     var mown = false;
     var crop = -1;
     var field = false;
+    var rim = 1.0;
     if (grows <= 0.0 && biome_mode(0u)) {
         // a field: its plants stand in the drill rows, thinly on the headland
         let f = crop_ground(0u, wp);
         crop = f.crop;
         field = crop >= 0;
         // (the crop ends raggedly, and the wild grass of the margin runs in among its last plants)
-        let run = f.edge + 1.8 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.045, 67u).x + 1.1 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.16, 68u).x;
+        let run = f.edge + 2.6 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.045, 67u).x + 1.1 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.16, 68u).x;
+        rim = smoothstep(-0.5, 5.5, run) * (0.85 + 0.15 * rand_u(h0 + 34u));
         if (field && crop != 4 && rand_u(h0 + 33u) > smoothstep(-0.2, 2.6, run)) { crop = 4; }
         if (crop >= 0 && crop != 4) {
             if (rand_u(h0 + 31u) > smoothstep(0.0, 2.0, f.edge + 1.5 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.045, 67u).x + 0.7 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.12, 66u).x) || (mul > 1 && (crop == 1 || crop == 2 || crop == 7))) { return out; }
@@ -302,7 +307,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         let qc = vec3u(clamp(bs.a.rgb * (31.0 / 1.5) + dz.xyz, vec3f(0.0), vec3f(31.0)));
         let qh = u32(clamp((bs.c.w - 0.3) * (3.0 / 1.4) + dz.w, 0.0, 3.0));
         packed = f32(u32(clamp(amount, 0.0, 1.98) * 64.0) | (qc.x << 7u) | (qc.y << 12u) | (qc.z << 17u) | (select(qh, 0u, mown) << 22u));
-        if (crop >= 0) { packed = f32(64u | (u32(crop) << 7u) | (3u << 22u)); }
+        if (crop >= 0) { packed = f32(64u | (u32(crop) << 7u) | (u32(rim * 31.0) << 12u) | (3u << 22u)); }
     }
     // (a field is drawn as a sheet of soil that lies up to a hand over the ground, draw.rs draw_patch_ex)
     out.a = vec4f(flat + rot * (sp.dir * (h + select(select(0.0, 0.05, field), 0.12, crop >= 0))) + G.cam_pos.xyz, packed);
@@ -506,7 +511,7 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
         let k = crop_look(crop);
         root = p + vec2f(cos(ang), sin(ang)) * k.spread * sqrt(rand_u(bseed + 1u));
         let st = crop_stand(crop, p);
-        height = (k.h + k.dh * (r2 - 0.35)) * st.x * mix(0.8, 1.0, keep) * select(1.0, 1.32, crop == 0 && blade < 3u && oats(h0));
+        height = (k.h + k.dh * (r2 - 0.35)) * st.x * crop_rim(tuft) * mix(0.8, 1.0, keep) * select(1.0, 1.32, crop == 0 && blade < 3u && oats(h0));
         lean = k.lean * (0.5 + r3) + 0.42 * st.y;
         width = k.w * (0.8 + 0.5 * rand_u(bseed + 4u)) * (1.0 + (1.0 - keep) * 2.0);
         // (never thinner than about half a pixel)
@@ -634,7 +639,7 @@ fn vs_far(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> 
     let d = (vec2f(rand_u(cseed + 1u), rand_u(cseed + 2u)) - 0.5) * 0.9;
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
     var height = 0.60 * (0.45 + 0.75 * tb.amount) * (0.6 + 0.8 * patch_n) * tb.tall * PL.bodies[0u].tint_a.w * sea.w * (0.45 + 0.9 * rand_u(cseed + 3u)) * up;
-    if (crop >= 0) { let k = crop_look(crop); height = (k.h + k.dh * (rand_u(cseed + 3u) - 0.35)) * crop_stand(crop, p).x * up * select(1.0, 1.22, crop == 0 && oats(cseed)); }
+    if (crop >= 0) { let k = crop_look(crop); height = (k.h + k.dh * (rand_u(cseed + 3u) - 0.35)) * crop_stand(crop, p).x * crop_rim(tuft) * up * select(1.0, 1.22, crop == 0 && oats(cseed)); }
     let time = G.cam_pos.w;
     let gust = wind_gust(p, time);
     let q = d + perp * s * (0.55 + 0.65 * rand_u(cseed + 6u)) + vec2f(1.0, 0.35) * (0.1 + gust) * G.fog.w * 0.2 * height * t;
@@ -697,7 +702,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     if (crop >= 0) {
         if (crop == 2) { return o; }
         let k = crop_look(crop);
-        ch = k.h * select(0.55 + 0.35 * rand_u(cseed + 3u), 1.0 + 0.5 * rand_u(cseed + 3u), crop == 7) * crop_stand(crop, p).x * fade;
+        ch = k.h * select(0.55 + 0.35 * rand_u(cseed + 3u), 1.0 + 0.5 * rand_u(cseed + 3u), crop == 7) * crop_stand(crop, p).x * crop_rim(tuft) * fade;
     }
     let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
     // Where grass is thin (under trees, on stony ground) nothing hides a card's row of blades: it reads as a comb.
