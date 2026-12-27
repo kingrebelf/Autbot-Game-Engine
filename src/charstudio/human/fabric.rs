@@ -432,14 +432,14 @@ fn paint(kind: &str) -> Canvas {
             c.creases(l(1.2, -6.5), 7, 0.17, 1.6, 0.25, k, 15);
             c.creases(l(-1.4, -6.6), 7, 0.17, 1.6, -0.2, k, 16);
             // the cloth that lies on the shoe and pushes up from there, what a bent knee leaves behind it and below it
-            c.folds(l(1.6, -6.75), 4, 0.33, 2.3, 0.10, k * 3.4, 1.9, 17);
-            c.folds(l(-1.6, -6.85), 4, 0.33, 2.2, -0.14, k * 3.0, 1.9, 18);
-            c.folds(l(-1.65, -3.6), 5, 0.36, 2.4, 0.16, k * 3.3, 1.9, 19);
-            c.folds(l(1.5, -4.35), 4, 0.46, 2.2, -0.38, k * 2.4, 2.0, 20);
-            c.folds(l(1.9, -1.0), 4, 0.40, 2.3, -0.45, k * 2.6, 2.0, 21);
+            // (few and long: many short ones that cross are paper that was crumpled, plain to see in pale cloth)
+            c.folds(l(1.6, -6.75), 3, 0.42, 2.9, 0.10, k * 3.2, 1.9, 17);
+            c.folds(l(-1.6, -6.85), 3, 0.42, 2.8, -0.14, k * 3.0, 1.9, 18);
+            c.folds(l(-1.65, -3.6), 4, 0.46, 2.9, 0.16, k * 3.1, 1.9, 19);
+            c.folds(l(1.9, -1.1), 3, 0.62, 3.4, -0.62, k * 2.7, 2.1, 21);
             // over the knee, and from the crotch down the back of the thigh
-            c.folds(l(1.6, -3.0), 3, 0.44, 2.0, 0.30, k * 2.2, 1.9, 26);
-            c.folds(l(-2.1, -1.5), 4, 0.42, 2.2, 0.50, k * 2.4, 2.0, 27);
+            c.folds(l(1.6, -3.3), 2, 0.60, 2.6, 0.26, k * 2.1, 2.0, 26);
+            c.folds(l(-2.1, -1.5), 3, 0.62, 3.2, 0.62, k * 2.5, 2.1, 27);
         }
         if jean {
             // whiskers across the lap, the knee's own folds in front, honeycombs behind it
@@ -448,7 +448,7 @@ fn paint(kind: &str) -> Canvas {
             c.folds(l(-1.65, -3.7), 7, 0.24, 1.9, -0.05, 0.30, 0.8, 24);
             c.folds(l(1.5, -5.6), 4, 0.40, 1.7, 0.30, 0.40, 1.4, 25);
         }
-        c.finish(if jean { 0.07 } else { 0.035 }, match kind { "jeans" => 0.9, "trousers" => 0.45, _ => 0.9 });
+        c.finish(if jean { 0.07 } else { 0.035 }, match kind { "jeans" => 0.9, "trousers" => 0.3, _ => 0.45 });
         if jean {
             c.rubbed(
                 &[(l(1.55, -1.7), [0.75, 1.7], 1.0), (l(1.6, -3.7), [0.62, 0.62], 1.0), (l(-1.45, -0.3), [0.8, 0.7], 0.9), (l(-1.6, -4.6), [0.7, 1.7], 0.45), (l(1.6, -5.4), [0.55, 1.4], 0.45)],

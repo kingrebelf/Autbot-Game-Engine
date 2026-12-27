@@ -54,7 +54,7 @@ the body's; negative rises), `drag` (per second), `wind` (share of the wind that
 (speed of the eddies that stir it, m/s), `drift` [x, y, z] m/s (on top of the wind), `size` [birth, death] m,
 `color` [birth, death] as `#rrggbbaa` (alpha is opacity), `glow` (light given off), `additive` (0 covers, 1 adds
 light), `spin` (degrees per second), `bounce` (off the ground under the emitter; -1 passes through), `duration`
-(0 = until stopped), `max` (particles alive), `kind` (`puff`, `flame`, `spark`, `drop`, `disc`, `chip`, `leaf`),
+(0 = until stopped), `max` (particles alive), `kind` (`puff`, `flame`, `spark`, `drop`, `disc`, `chip`, `leaf`, `mist`),
 `heat` (the share of its life a puff glows as a fireball before it is smoke), `flatten` (0 to 1: 1 sends particles out
 along the ground, and only where the ground is near). One colour or one number stands for both ends.
 

@@ -775,6 +775,17 @@ impl Head<'_> {
     fn near(&self, g: f32) -> f32 {
         g * (1.0 - self.me.back.clamp(0.0, 0.5) * 2.0 * sstep(0.5, 0.15, g))
     }
+    /// How much of its full cover cropped hair has here: at the sides it thins out forwards, over two or three centimetres to the
+    /// temple, and down before the ear, as a barber's fade does. Ending as dense as it is on the crown it was a helmet's edge.
+    fn taper(&self, q: Vec3) -> f32 {
+        if !matches!(self.style, "buzz" | "fade") {
+            return 1.0;
+        }
+        let side = sstep(0.44, 0.68, q.x.abs()) * sstep(8.05, 7.75, q.y);
+        let ahead = sstep(1.04, 0.62, q.z + 0.06 * (q.y * 19.0 + self.me.line[1] * 9.0).sin());
+        let low = sstep(6.95, 7.85, q.y);
+        1.0 - side * (1.0 - (0.22 + 0.78 * ahead) * (0.42 + 0.58 * low))
+    }
     fn above_cap(&self, r: &Root) -> f32 {
         (0.0007 + 0.0008 * sstep(0.1, 0.6, r.grow)) * self.k
     }
@@ -1014,6 +1025,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
             // (a hairline that has not gone back is dense within a centimetre: thinning over three is a smear of soot)
             let soon = sstep(0.0, 0.34 + 0.30 * (h.me.back * 2.0).clamp(0.0, 1.0), g);
             cover = cover.max((1.0 - (1.0 - g).powf(1.9)).max(soon * 0.94) * sstep(0.0, 0.26, g) * 0.96 * most * sstep(0.2, 0.5, q.z));
+            cover *= h.taper(q);
         }
         if parted {
             // the scalp shows a little along the parting
@@ -1117,16 +1129,21 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         let (u, u2) = (rng.f(), rng.f());
         let c = h.comb(r.q, u2, u);
         let bend = Vec3::new(rng.normal(0.22), rng.normal(0.14), rng.normal(0.22));
-        let len = c.len * (0.7 + 0.3 * r.grow);
+        let thin = h.taper(r.q);
+        let len = c.len * (0.7 + 0.3 * r.grow) * (0.45 + 0.55 * thin);
         // (one by one, and small at first: a line where they all begin, or that their
         // tips all reach, is the edge of a piece of felt)
-        let begin = 0.20 + 0.60 * (h.me.back * 2.0).clamp(0.0, 1.0);
+        let begin = if fade { 0.20 } else { 0.34 } + 0.46 * (h.me.back * 2.0).clamp(0.0, 1.0);
         // (nor do they all begin at one height: the edge is a scatter)
         // (by where a patch ends, not where it is rooted: combed forward, dense ones were a dark block with an edge of its own
         // before the even shade had come to anything)
         let lies = Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.18, high: c.high * 0.6, ..c };
         let tip = h.grow(r, &lies, bend * 0.6).last().and_then(|p| h.around.at(*p)).map_or(r.grow, |x| scalp(x.q, h.me.back, h.me.line));
-        let dense = sstep(begin - 0.06, begin + 0.56, r.grow.min(tip) + 0.22 * (u2 - 0.5));
+        // (none that reaches past the even shade: it lay on the forehead by itself)
+        if !fade && r.grow.min(tip) < 0.05 + 0.12 * u2 {
+            continue;
+        }
+        let dense = sstep(begin - 0.06, begin + 0.56, r.grow.min(tip) + 0.22 * (u2 - 0.5)) * thin * thin;
         let sparse = dense < 0.42 + 0.56 * ((i as f32 * 0.618_034).fract());
         let small = if sparse { 1.0 } else { 0.35 + 0.65 * dense };
         // (flat: a patch whose tip stands off the head throws a shade on the next one, and its outline shows)
@@ -1164,12 +1181,13 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32
         let g = scalp(q, h.me.back, h.me.line);
         // (hardly any far out where a hairline has receded: they would stand on the forehead by themselves)
         // (nor any before drawn-back hair by themselves: those looked like scratches on the forehead)
-        if g > 0.75 || g < if drawn { 0.16 } else { 0.07 } { 0.0 } else { h.near(g) }
+        // (and hairs a few millimetres long before a cropped head are specks of dirt)
+        if g > 0.75 || g < if drawn { 0.16 } else if matches!(h.style, "buzz" | "fade") { 0.42 } else { 0.07 } { 0.0 } else { h.near(g) }
     };
     for r in roots(h.ward, (n * d.n) as usize, rng, |q| q.y > 6.5, edge) {
         let u = [rng.f(), rng.f(), rng.f()];
         let bend = Vec3::new(rng.normal(0.25), rng.normal(0.15), rng.normal(0.25));
-        let c = Comb { len: if matches!(h.style, "buzz" | "afro" | "fade") { 0.004 + 0.003 * u[0] } else if drawn { 0.008 + 0.016 * u[0] * u[0] } else { 0.005 + 0.007 * u[0] * u[0] } * h.k, cut: f32::MIN, lift: 0.06 + 0.12 * u[1], high: 0.0012, hold: 0.05, stiff: 0.6, hug: 0.6, curl: 0.0, pitch: 0.05, clump: 0.0 };
+        let c = Comb { len: if h.style == "buzz" { 0.002 + 0.0015 * u[0] } else if matches!(h.style, "afro" | "fade") { 0.004 + 0.003 * u[0] } else if drawn { 0.008 + 0.016 * u[0] * u[0] } else { 0.005 + 0.007 * u[0] * u[0] } * h.k, cut: f32::MIN, lift: 0.06 + 0.12 * u[1], high: 0.0012, hold: 0.05, stiff: 0.6, hug: 0.6, curl: 0.0, pitch: 0.05, clump: 0.0 };
         // (a centimetre of hair before a cropped head needs no bend)
         let line = even(&h.grow(&r, &c, bend), if matches!(h.style, "long" | "bob" | "curly") { 4 } else if drawn { 3 } else { 2 });
         let face = line.iter().map(|p| h.out_of(*p).0).collect();
