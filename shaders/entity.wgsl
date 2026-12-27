@@ -5280,7 +5280,10 @@ fn shade(i: VOut) -> vec4f {
         if (abs(det) > 1e-14) {
             let grad = (r1 * dhx + r2 * dhy) / det;
             let k = 1.0 - smoothstep(30.0, 120.0, length(i.rel));
-            n = normalize(n - grad * k * 1.5 - (Tw * m.g.x + Bw * m.g.y));
+            var filled = 1.0;
+            // (rain fills the grain of asphalt: with the relief of the dry road under a lamp it looked like leather)
+            if (mid == M_ASPHALT || mid == M_HIGHWAY) { filled = 1.0 - 0.6 * smoothstep(0.3, 0.9, G.wet.x * i.ao); }
+            n = normalize(n - (grad * k * 1.5 + Tw * m.g.x + Bw * m.g.y) * filled);
         }
         s.albedo = clamp(m.alb, vec3f(0.0), vec3f(1.0));
         s.n = n;
