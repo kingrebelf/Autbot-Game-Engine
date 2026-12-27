@@ -965,6 +965,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Town streets make way for highways that are laid later: one that a highway lies on goes, one that it crosses at a flat angle
   bends round to meet it squarely. Streets end at the top of a cliff instead of running out over it, and the car parks of
   shops stop at its edge.
+- Highways keep out of ports, airports and works: a motorway begins past them, and a slower road goes round. Streets that
+  end a few metres apart meet at one junction, and a street goes on to a road just ahead of its end.
 - Roads join and end as real ones do. A wide road narrows over some 40 m to the street it goes on as, with kerbs,
   pavements and the centre line running through and its lanes merging; streets that stopped short of each other are joined;
   and a street that leads nowhere closes in a round turning place with a kerb and a pavement, which cars and walkers go
