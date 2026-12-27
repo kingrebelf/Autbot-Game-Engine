@@ -541,6 +541,80 @@ fn clashes_are_found() {
     assert_eq!(kinds(&a, &b), ["building_on_road"]);
 }
 
+/// Highways are laid after the towns: they lay on streets along their whole length, or crossed them at a flat angle.
+#[test]
+fn streets_make_way_for_highways() {
+    let ground = Flat { h: 60.0, water: 40.0 };
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let router = roads::Router { g: &ground, rs: &rs, seed: 1 };
+    let road = |id: usize, a: Vec2, b: Vec2| router.build_line(id, "street", &[a, b], "test").unwrap();
+    let way = [road(9, Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0))];
+    let mut own = vec![
+        road(0, Vec2::new(-100.0, -80.0), Vec2::new(-100.0, 4.0)),
+        road(1, Vec2::new(-100.0, 4.0), Vec2::new(-20.0, 4.0)),
+        road(2, Vec2::new(-20.0, 4.0), Vec2::new(-20.0, 90.0)),
+        // (crosses at 14 degrees, and ends 40 m on)
+        road(3, Vec2::new(40.0, 40.0), Vec2::new(240.0, -10.0)),
+    ];
+    assert_eq!(ends::make_way(&mut own, &way), [false, true, false, true]);
+    assert!(own[1].points.is_empty());
+    assert!((own[3].points.last().unwrap()[2]).abs() < 0.1, "it ends where the highway crosses");
+    assert_eq!(ends::untangle(&mut own, &way, &[], &ground), [false, false, false, true]);
+    let l = own[3].xz();
+    let (p, out) = (l[l.len() - 1], (l[l.len() - 1] - l[l.len() - 2]).normalize());
+    assert!(p.y.abs() < 0.1 && out.y.abs() > 0.8, "it comes to the highway from the side: {out}");
+}
+
+/// A tangle of ends some metres apart was three junctions in one, with kerbs across each other's lanes.
+#[test]
+fn ends_a_few_metres_apart_become_one_joint() {
+    let ground = Flat { h: 60.0, water: 40.0 };
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let router = roads::Router { g: &ground, rs: &rs, seed: 1 };
+    let road = |id: usize, a: Vec2, b: Vec2| router.build_line(id, "street", &[a, b], "test").unwrap();
+    let mut own = vec![road(0, Vec2::ZERO, Vec2::X * 90.0), road(1, Vec2::new(-1.5, 0.0), Vec2::X * -90.0), road(2, Vec2::new(-1.0, 90.0), Vec2::new(-2.0, 2.0)), road(3, Vec2::new(0.0, -30.0), Vec2::new(0.0, -90.0))];
+    assert_eq!(ends::gather(&mut own, &ground), [false, true, true, false]);
+    assert!([own[1].points[0], *own[2].points.last().unwrap()].iter().all(|p| p[0].hypot(p[2]) < 0.01));
+    assert_eq!(ends::gather(&mut own, &ground), [false; 4]);
+}
+
+/// A shopping street ran on over a cliff on a wall of concrete, to a piece of itself on the marsh below.
+#[test]
+fn a_street_ends_at_the_cliff() {
+    struct Cliff;
+    impl Ground for Cliff {
+        fn height(&self, x: f32, _: f32) -> f32 {
+            if x < 300.0 { 90.0 } else { 45.0 }
+        }
+        fn water_level(&self) -> f32 {
+            0.0
+        }
+    }
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let flat = Flat { h: 90.0, water: 0.0 };
+    let low = Flat { h: 45.0, water: 0.0 };
+    let line = |g: &dyn Ground, a: f32, b: f32| roads::Router { g, rs: &rs, seed: 1 }.build_line(0, "street", &[Vec2::X * a, Vec2::X * b], "test").unwrap();
+    let mut two = vec![line(&flat, 0.0, 370.0), line(&low, 370.0, 460.0)];
+    two[0].reground(&Cliff);
+    ends::close(&mut two, &[], &[], &Cliff);
+    assert!(two[0].points.last().unwrap()[0] < 302.0 && two[0].length_m > 250.0);
+    assert!(two[1].points.is_empty(), "nothing leads there");
+}
+
+/// Two roads to town met on the ramp of a low bridge, where kerbs do not open.
+#[test]
+fn a_joint_on_a_low_bridge_stands_on_a_bank() {
+    let ground = Flat { h: 60.0, water: 40.0 };
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let router = roads::Router { g: &ground, rs: &rs, seed: 1 };
+    let road = |a: Vec2, b: Vec2| router.build_line(0, "street", &[a, b], "test").unwrap();
+    let mut two = vec![road(Vec2::ZERO, Vec2::X * 200.0), road(Vec2::new(100.0, 90.0), Vec2::new(100.0, 0.0))];
+    two[0].structures = vec![roads::Structure { kind: "bridge".into(), from_m: 95.0, to_m: 150.0, max_m: 4.0 }];
+    assert_eq!(ends::bank_joints(&mut two), [true, false]);
+    let kinds: Vec<_> = two[0].structures.iter().map(|s| (s.kind.as_str(), s.from_m, s.to_m)).collect();
+    assert_eq!(kinds, [("fill", 95.0, 115.0), ("bridge", 115.0, 150.0)]);
+}
+
 /// Streets ended in a square of bare asphalt, also where another went on from there, and a wide road met a narrow one
 /// with a step in its kerbs.
 #[test]

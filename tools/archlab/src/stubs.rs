@@ -68,3 +68,4 @@ pub mod breakables {
         None
     }
 }
+pub mod world { pub mod snapshot { pub fn short(_: &mut serde_json::Value) {} } }
