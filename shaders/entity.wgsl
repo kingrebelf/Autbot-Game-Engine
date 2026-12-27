@@ -4808,6 +4808,15 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
         }
         case 19u: { m.rough = 0.4; }
         case 20u: { m.rough = 0.35; o.coat = vec2f(1.0, 0.04); }
+        case 26u: { // the inside of a load bed: paint gone dull, scored lengthwise by what was pushed in
+            let score = smoothstep(0.35, 0.75, vn(vec2f(uv.x * 90.0, uv.y * 3.0), 747u)) * (1.0 - smoothstep(0.004, 0.015, fw));
+            m.alb = base * (0.80 + 0.12 * n1) * (1.0 - 0.35 * score);
+            m.alb = mix(m.alb, vec3f(0.16, 0.155, 0.15), 0.35 * smoothstep(0.1, 0.6, n1));
+            m.rough = 0.5;
+            // (its walls keep half of the sky from it)
+            m.ao = 0.62;
+            film = clamp(0.08 + grime * 0.35, 0.0, 0.6);
+        }
         case 24u: { // a gap between panels, from some way off
             // (narrower than a pixel there, it shows in some pixels and not in others: the darker, the more it breaks
             // up into dashes)
