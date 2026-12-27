@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Cars seen from two metres
+- Shadows on the road are soft in the paint of a car where no ray is traced for it: a door showed them with the steps of the shadow map.
+- Drivers sit lower and lean back into their seats, so their faces are in the side window and not above it.
+
 ### One modern world
 - **Play Modern World** opens a world of present-day places alone: a capital of 300,000 people with its port, airport and
   industry, two smaller cities and five towns between the sea, the savanna and the mountains, all joined by
