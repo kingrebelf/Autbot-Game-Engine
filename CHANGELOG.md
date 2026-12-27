@@ -60,6 +60,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The tailgate has a pressed panel, a handle, its name and gaps up over the rim; the number plate and a ribbed step sit in the bumper below it.
 - The load bed is painted steel with ribs along the floor, pressed sides, boxes over the wheels and rings to lash a load to. It was a black hole.
 
+### Windows and shops in traced reflections
+- With ray tracing on, paint, puddles and glass mirror the real windows and lit shop fronts of the houses nearby. Those were blank walls to a traced ray, by day and by night.
+
 ### Cars in rain
 - Rain on the varnish blurs what it mirrors. A dark car in a city street had a pale patch of sky on its back with a hard, ragged outline.
 
