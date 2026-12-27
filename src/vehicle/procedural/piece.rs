@@ -39,6 +39,8 @@ pub mod finish {
     pub const SHUT: u32 = 24;
     /// a reflex reflector: rows of tiny corner cubes behind red plastic
     pub const REFLEX: u32 = 25;
+    /// The inside of a load bed: the body's colour without its varnish, scuffed.
+    pub const BED: u32 = 26;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,6 +71,7 @@ pub const CAST: Mat = car([0.2, 0.2, 0.21], finish::DISC);
 pub const DISC: Mat = car([0.34, 0.33, 0.32], finish::DISC);
 pub const UNDER: Mat = car([0.014, 0.014, 0.014], finish::UNDER);
 pub const GAP: Mat = car([0.004, 0.004, 0.004], finish::GAP);
+pub const BED: Mat = Mat { layer: finish::BED, ..PAINT };
 pub const SHUT: Mat = Mat { layer: finish::SHUT, ..PAINT };
 pub const REFLECTOR: Mat = car([0.75, 0.76, 0.78], finish::REFLECTOR);
 pub const BOWL: Mat = car([0.03, 0.031, 0.034], finish::GLOSS);

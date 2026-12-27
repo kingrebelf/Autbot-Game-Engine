@@ -4356,7 +4356,7 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
             }
             wall(k, st, f, *len, 0.0, h, &ops, col);
             fronts = units.iter().map(|u| u.1).collect();
-            let_shops(k, s, f, &units, h, set, [door_u - cw, door_u + cw]);
+            let_shops(k, s, f, &units, h, set, [door_u - cw, door_u + cw], col.col);
         } else {
             let n = (len / 7.0).round().max(1.0) as usize;
             let bw = len / n as f32;
@@ -4442,9 +4442,9 @@ fn shop_units(s: &KitSpec, sides: [[f32; 2]; 2], cols: &[f32]) -> Vec<([f32; 2],
 /// The fronts of the shops let on the ground floor of an office block or tower: piers, a riser and a board for the
 /// name of each, some with an awning, some with a sign over the pavement.
 /// `set` = how far the glazing stands behind the upper wall, `canopy` = from where to
-/// where the canopy over the house door reaches.
+/// where the canopy over the house door reaches. `wall` = the colour of the wall round them.
 #[allow(clippy::too_many_arguments)]
-fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, units: &[([f32; 2], u8)], h: f32, set: f32, canopy: [f32; 2]) {
+fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, units: &[([f32; 2], u8)], h: f32, set: f32, canopy: [f32; 2], wall: Vec3) {
     // (a chance of its own: the storeys above must come out as they did)
     let r = &mut R(s.seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) | 1);
     let mut last = f32::MIN;
@@ -4461,6 +4461,9 @@ fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, units: &[([f32; 2], u8)], h: f32, 
                 Mat::new(M_PAINT, [0.82, 0.8, 0.75]).layer(COAT),
                 Mat::new(M_PAINT, [0.36, 0.26, 0.18]).layer(COAT),
             ]);
+            // (a pale front in a pale stone wall cannot be told from it, and the window looks like a picture on the wall)
+            let pale = |c: Vec3| c.dot(Vec3::new(0.3, 0.59, 0.11)) > 0.5;
+            let fm = if pale(fm.col) && pale(wall) { Mat::new(M_PAINT, [0.17, 0.24, 0.27]).layer(COAT) } else { fm };
             for (x0, x1) in [(p, p + 0.16), (q - 0.16, q)] {
                 slab(k, f, [x0, x1], [0.0, h - 0.32], [0.0, 0.1], &fm);
             }
@@ -4470,6 +4473,13 @@ fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, units: &[([f32; 2], u8)], h: f32, 
             let (a, b) = (p + 0.16, q - 0.16);
             panel(k, f, [a, b], y, 0.1, &fm);
             k.quad_uv([f.at(a, y[0], 0.0), f.at(b, y[0], 0.0), f.at(b, y[0], 0.1), f.at(a, y[0], 0.1)], [[a, 0.0], [b, 0.0], [b, 0.1], [a, 0.1]], -Vec3::Y, &fm, [0.6; 4]);
+            // the metal frame that holds the glass, proud of the front, and a sill that throws the rain off
+            let trim = Mat::new(M_METAL, if pale(fm.col) { [0.2, 0.19, 0.18] } else { [0.42, 0.43, 0.44] }).layer(COAT);
+            if s.floors <= 60 {
+                // (the tallest towers have no triangles to spare)
+                frame(k, f, [a, b], [0.42, y[0]], 0.05, [0.03, 0.14], &trim);
+                slab(k, f, [p + 0.1, q - 0.1], [0.37, 0.42], [0.0, 0.2], &trim);
+            }
             // the shop's own door, at one end
             let d = if r.chance(0.5) { p + 0.3 } else { q - 1.35 };
             frame(k, f, [d, d + 1.05], [0.02, 2.2f32.min(y[0])], 0.07, [0.06, 0.11], &fm);

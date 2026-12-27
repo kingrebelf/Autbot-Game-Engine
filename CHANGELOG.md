@@ -28,6 +28,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Someone who walks on the inside of a tight corner no longer circles on the spot.
 - Lunch in a city runs from half past eleven until past one, so its avenues are nearly as full at one o'clock as at rush hour.
 
+### Pickups from behind
+- The tailgate has a pressed panel, a handle, its name and gaps up over the rim; the number plate and a ribbed step sit in the bumper below it.
+- The load bed is painted steel with ribs along the floor, pressed sides, boxes over the wheels and rings to lash a load to. It was a black hole.
+
 ### Cars by night
 - Street lamps and headlamps show as small bright images and streaks in the varnish of a car, and lit shop fronts along its sides.
 - Without ray tracing, the varnish shows houses, windows and clouds with clear edges and no longer as a blur.
@@ -3262,6 +3266,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   rolls of different age, patches and dried puddles from the air, and modern ones carry ducts, rooflights and a walkway.
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
+
+### Framed shop windows, cafes and offices lived in
+- Shop windows under offices sit in a metal frame with a sill; pale fronts no longer vanish in pale stone walls.
+- Cafes: counters with stools along the glass, plants, bare brick, prints on the walls.
+- Offices behind modelled windows: plants, files and screens at the sill, blinds that show, rooms with lights of their own.
+- Smooth paint and cladding no longer mirror single clouds.
 
 ### Smooth paint on shop fronts, cafes with depth
 - The frames, boards and signs of modern shops are smooth sprayed metal, no longer cracked paint or seamed sheets.
