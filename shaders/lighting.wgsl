@@ -1506,7 +1506,9 @@ const STREET_RING: f32 = 20.0;
 fn street_mirror(rel: vec3f, d: vec3f, y: f32, rough: f32, irr: vec3f, to_sun: f32) -> vec4f {
     let flat_len = sqrt(max(1.0 - y * y, 1e-4));
     let high = max(y, 0.0) / flat_len * STREET_RING + 1.0;
-    let blur = 0.35 + rough * 14.0;
+    // (metres on the ring: a lobe is as wide as the square of its roughness, so varnish shows edges)
+    let foot = length(rel) * 0.0008 * (1.0 + 2.0 * g_bend * STREET_RING);
+    let blur = 0.12 + rough * rough * 42.0 + foot;
     // (G.world.w: up to 1 how built up the place is, above that by how much its houses are taller than a suburb's)
     let there = min(g_street, 1.0);
     let tall = max(g_street - 1.0, 0.0);
@@ -1537,7 +1539,7 @@ fn street_mirror(rel: vec3f, d: vec3f, y: f32, rough: f32, irr: vec3f, to_sun: f
     var wall = mix(vec3f(0.30, 0.27, 0.235), vec3f(0.17, 0.10, 0.075), smoothstep(-0.2, 0.2, crown)) * (0.8 + 0.2 * leaf);
     if (tall > 0.0) { wall = mix(wall, vec3f(0.12) + vec3f(0.36, 0.34, 0.31) * f32((plot >> 8u) & 255u) / 255.0, min(tall * 2.0, 1.0)); }
     // windows, storey by storey, while a pixel of the mirror can hold them; by night some are lit
-    let px = blur * 0.6 + length(rel) * 0.0008 * (1.0 + 2.0 * g_bend * STREET_RING);
+    let px = blur * 0.6 + foot;
     let sharp = 1.0 - smoothstep(0.7, 2.0, px);
     let bay = vec2f(along * 17.0 / 3.1, (high - 0.9) / 3.3);
     let w = abs(fract(bay) - 0.5);
@@ -1552,11 +1554,11 @@ fn street_mirror(rel: vec3f, d: vec3f, y: f32, rough: f32, irr: vec3f, to_sun: f
         let shop = smoothstep(0.5 - e, 0.7 + e, high) * (1.0 - smoothstep(3.4 - blur * 0.5, 3.6 + blur * 0.5, high)) * (1.0 - tree) * min(tall * 3.0, 1.0);
         let open = step(0.3, hashf(i32(floor(along * 17.0 / 6.2)), 3, 748u));
         let pier = smoothstep(0.02, 0.05 + px * 0.1, 0.5 - abs(fract(along * 17.0 / 6.2) - 0.5));
-        seen += vec3f(1.0, 0.86, 0.66) * (0.9 * G.style.y * shop * mix(0.6, open * pier, sharp));
+        seen += vec3f(1.0, 0.86, 0.66) * (2.6 * G.style.y * shop * mix(0.6, open * pier, sharp));
         // the street lamps, some 28 m apart and 8 m up
         let post = vec2f((fract(along * 17.0 / 28.0) - 0.5) * 28.0, high - 8.0);
         let size = 0.12 + px * px;
-        let lamp = min(exp(-dot(post, post) / (2.0 * size)) * 7.0 / (1.0 + 4.0 * size), 5.0) * G.style.y * there * g_town;
+        let lamp = min(exp(-dot(post, post) / (2.0 * size)) * 16.0 / (1.0 + 4.0 * size), 12.0) * G.style.y * there * g_town;
         seen = seen * hides + vec3f(1.0, 0.78, 0.50) * lamp;
         let cover = max(hides, min(lamp, 1.0));
         seen /= max(cover, 1e-3);
