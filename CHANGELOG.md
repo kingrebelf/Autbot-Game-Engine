@@ -3264,6 +3264,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Masonry towers with real windows
+- Single windows in the masonry of offices and towers have frames, sills with dirt running off them, lintels or architraves; each house divides its windows its own way.
+- Their cut stone: blocks of different tones with worn edges.
+- Shop windows round the corner sit in metal frames as well.
+
 ### Framed shop windows, cafes and offices lived in
 - Shop windows under offices sit in a metal frame with a sill; pale fronts no longer vanish in pale stone walls.
 - Cafes: counters with stools along the glass, plants, bare brick, prints on the walls.
