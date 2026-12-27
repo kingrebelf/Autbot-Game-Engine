@@ -1732,7 +1732,8 @@ fn strewn(p: WPos, n: u32, s: u32) -> vec4f {
 // bed takes from it, z the bright worn lip itself. The beds are those `bed_tone` paints: 34 m ones, their edges where the
 // colour changes, and between them thinner ones that come and go. `y` is the height in the rolling bedding.
 // `fl` is the place without its height: the same all the way up a wall, so that what is read there stands upright.
-fn overhang(wp: WPos, fl: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3f) -> vec3f {
+// `side`: level along the wall, in the body's space.
+fn overhang(wp: WPos, fl: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3f, side: vec3f) -> vec3f {
     // how far the wall runs out for each metre it falls, and how flat the sun comes in across it
     let ca = clamp(dot(n, up), 0.0, 1.0);
     let sa = max(sqrt(1.0 - ca * ca), 0.2);
@@ -1745,7 +1746,11 @@ fn overhang(wp: WPos, fl: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3
     let d = tnoise3(wp, 1, 2u, 0x743u).x * (1.0 - smoothstep(1.0, 3.0, px));
     // Upright joints part the wall in blocks some 16 m wide. At each the lip steps up or down, juts further out or less
     // far, or is gone where the block has dropped: unbroken from end to end the shades looked like lines on a map.
-    let jc = cells3(fl, 1, 4u, 0x745u);
+    // (a joint is a crack, not a ruled line: it swings by a metre or two on its way up)
+    let jc = cells3(wpos_add(fl, side * (2.4 * c + 0.9 * d)), 1, 4u, 0x745u);
+    // (and what fell out of the wall left a vault: the hollow is deepest in its middle and runs out towards both joints.
+    // As deep all the way across, the shades were rows of dark rectangles, like windows)
+    let vault = smoothstep(0.0, 0.30, jc.x + 0.10 * d + 0.06 * c);
     let own_far = 1.0 - smoothstep(3.0, 9.0, px);
     var res = vec3f(0.0);
     for (var k = 0; k < 2; k++) {
@@ -1759,12 +1764,13 @@ fn overhang(wp: WPos, fl: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3
         let blk = fract(jc.y * 7.31 + own * 5.17);
         let blk2 = fract(blk * 9.43 + 0.37);
         let below = (bed - t) / grow + ragged + select(1.4, 4.0, big) * (blk2 - 0.5) * own_far;
-        let deep = select(1.3, 4.5, big) * smoothstep(0.25, 0.9, own + 0.55 * a + 0.35 * c - 0.7 * own_far * (1.0 - smoothstep(0.16, 0.34, blk))) * mix(1.0, 0.45 + 1.1 * blk, own_far) * (1.0 - smoothstep(select(1.0, 3.0, big), select(3.0, 9.0, big), px));
+        let deep = select(1.3, 4.5, big) * smoothstep(0.25, 0.9, own + 0.55 * a + 0.35 * c - 0.7 * own_far * (1.0 - smoothstep(0.16, 0.34, blk))) * mix(1.0, (0.45 + 1.1 * blk) * (0.12 + 0.88 * vault), own_far) * (1.0 - smoothstep(select(1.0, 3.0, big), select(3.0, 9.0, big), px));
         if (deep < 0.02) { continue; }
         let soft = 0.15 + 0.7 * px;
-        let len = deep * reach;
+        // (the shade ends on broken rock, ragged as the lip itself)
+        let len = deep * reach * max(1.0 + 0.45 * c + 0.5 * d, 0.3);
         let under = smoothstep(-soft, soft, below);
-        res.x = max(res.x, under * (1.0 - smoothstep(len - soft, len + soft + 0.15 * len, below)) * min(1.0, len / soft));
+        res.x = max(res.x, under * (1.0 - smoothstep(len - soft, len + soft + 0.35 * len, below)) * min(1.0, len / soft) * mix(1.0, 0.78, clamp(below / max(len, 0.1), 0.0, 1.0)));
         res.y = max(res.y, under * exp(-max(below, 0.0) / (0.8 * deep)) * min(1.0, deep / soft));
         // (just above the lip below: the edge of the bed this point belongs to)
         let above = 1.0 / grow - below;
@@ -3299,7 +3305,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // shade on it as deep as the sun stands high.
     let lip_w = rock_w * rk_k.z * smoothstep(0.24, 0.42, max(slope, tri_slope)) * smoothstep(60.0, 180.0, dist) * (1.0 - snow_amt) * (1.0 - ice_w) * (1.0 - vsf.x);
     if (lip_w > 0.01) {
-        let lip = overhang(wp, wpos_add(wp, (up * rot) * -h), bed_y, var1, bed_px, geo_n, up);
+        let lip = overhang(wp, wpos_add(wp, (up * rot) * -h), bed_y, var1, bed_px, geo_n, up, cross(geo_n, up) * rot);
         m.sun *= 1.0 - 0.92 * lip.x * lip_w;
         m.ao *= 1.0 - 0.60 * lip.y * lip_w;
         m.albedo *= 1.0 + 0.16 * lip.z * lip_w;
