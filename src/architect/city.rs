@@ -599,7 +599,7 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     districts.iter_mut().for_each(|d| all.append(&mut d.plan.roads));
     super::junctions::reach_roads(&mut all, &houses, g);
     let solid = super::ends::solids(districts.iter().map(|d| &d.plan).chain(near.iter().map(|o| &*o.plan)));
-    super::ends::untangle(&mut all, &solid, g);
+    super::ends::untangle(&mut all, &[], &solid, g);
     // streets that stop short of each other are joined, across the districts too; what still leads nowhere closes in a
     // turning place, and those that an arterial has come to open again
     let whose: Vec<Option<usize>> = std::iter::repeat_n(None, own).chain(counts.iter().enumerate().flat_map(|(i, n)| std::iter::repeat_n(Some(i), *n))).collect();
@@ -607,9 +607,18 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     if !more.is_empty() {
         notes.push(format!("{} street(s) were carried on to others near their ends.", more.len()));
     }
-    let was: Vec<_> = all.iter().map(|r| r.finish).collect();
     let others: Vec<Road> = more.iter().chain(near.iter().flat_map(|o| &o.plan.roads)).cloned().collect();
+    let mut was: Vec<_> = all.iter().map(|r| r.finish).collect();
     super::ends::close(&mut all, &others, &solid, g);
+    // (what only a street over a cliff led to is not built)
+    let stays: Vec<bool> = all.iter().map(|r| r.points.len() > 1).collect();
+    let gone = |of: std::ops::Range<usize>| stays[of].iter().filter(|s| !**s).count();
+    let mut from = own;
+    let counts: Vec<usize> = counts.into_iter().map(|n| { from += n; n - gone(from - n..from) }).collect();
+    let own = own - gone(0..own);
+    let mut keep = stays.iter();
+    was.retain(|_| *keep.next().unwrap());
+    all.retain(|r| r.points.len() > 1);
     let mut rest = all.split_off(own);
     let mut arterials = all;
     arterials.extend(more);

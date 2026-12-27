@@ -1804,9 +1804,12 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
         jobs.entry(k).or_default();
     }
     // ---- kerbs
-    let Joined { mut own, ways, plan, index, changed } = join_roads(&all, &EngineGround(e));
+    let Joined { mut own, ways, plan, index, changed, gone } = join_roads(&all, &EngineGround(e));
     for i in (0..own.len()).filter(|&i| changed[i]) {
         jobs.entry(index[i].0).or_default().push(i);
+    }
+    for &(k, _) in &gone {
+        jobs.entry(k).or_default();
     }
     // ---- lamps, benches and trees of one plan that stand in the street of another
     let mut lanes = Lanes::default();
@@ -1817,14 +1820,18 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
     for (k, list) in jobs {
         let (name, s) = &mut all[k];
         let st = Arc::make_mut(s);
-        if !list.is_empty() {
-            let again: Vec<usize> = list.iter().map(|&i| index[i].1).collect();
-            let ids: Vec<u64> = again.iter().map(|i| st.plan.roads[*i].id as u64).collect();
-            let mut moved: Vec<(super::roads::Road, super::roads::Road)> = vec![];
+        // (streets that a highway has taken the place of are no longer in the plan)
+        let without: Vec<usize> = gone.iter().filter(|g| g.0 == k).map(|g| g.1).collect();
+        if !list.is_empty() || !without.is_empty() {
+            let mut moved: Vec<(super::roads::Road, super::roads::Road)> = without.iter().rev().map(|&i| (st.plan.roads.remove(i), Default::default())).collect();
+            let place = |i: usize| index[i].1 - without.partition_point(|w| *w < index[i].1);
+            let again: Vec<usize> = list.iter().map(|&i| place(i)).collect();
+            let ids: Vec<u64> = again.iter().map(|i| st.plan.roads[*i].id as u64).chain(moved.iter().map(|m| m.0.id as u64)).collect();
             for i in list {
                 let new = std::mem::take(&mut own[i]);
-                let old = std::mem::replace(&mut st.plan.roads[index[i].1], new.clone());
-                if old.points.len() != new.points.len() || old.points.iter().zip(&new.points).any(|(a, b)| (a[1] - b[1]).abs() > 0.02) {
+                let old = std::mem::replace(&mut st.plan.roads[place(i)], new.clone());
+                let banks = |r: &super::roads::Road| r.structures.iter().filter(|s| s.kind == "bridge").count();
+                if banks(&old) != banks(&new) || old.points.len() != new.points.len() || old.points.iter().zip(&new.points).any(|(a, b)| (a[1] - b[1]).abs() > 0.02) {
                     moved.push((old, new));
                 }
             }
@@ -1858,6 +1865,8 @@ struct Joined {
     index: Vec<(usize, usize)>,
     /// the streets that are not as they were
     changed: Vec<bool>,
+    /// plan and number in it of each street that a highway has taken the place of, in order
+    gone: Vec<(usize, usize)>,
 }
 
 fn join_roads(all: &[(String, Arc<Stored>)], ground: &dyn Ground) -> Joined {
@@ -1874,17 +1883,40 @@ fn join_roads(all: &[(String, Arc<Stored>)], ground: &dyn Ground) -> Joined {
         }
     }
     ways.retain(|r| r.points.len() > 1);
+    // ---- streets make way for highways that have come since
+    let solid = super::ends::solids(all.iter().map(|(_, s)| &s.plan));
+    let old: Vec<Vec<Vec2>> = own.iter().map(|r: &super::roads::Road| r.xz()).collect();
+    let mut new = super::ends::make_way(&mut own, &ways);
+    super::ends::untangle(&mut own, &ways, &solid, ground).into_iter().zip(&mut new).for_each(|(c, n)| *n |= c);
+    // (the kerbs that were open for them are made anew)
+    let ends: Vec<Vec2> = (0..own.len()).filter(|&i| new[i]).flat_map(|i| [old[i][0], old[i][old[i].len() - 1]]).collect();
+    for (i, r) in own.iter_mut().enumerate() {
+        if new[i] || ends.iter().any(|p| old[i].iter().any(|q| q.distance_squared(*p) < 100.0) && geom::dist_point_poly(*p, &old[i]).0 < 1.0) {
+            r.mouths.clear();
+            new[i] = true;
+        }
+    }
     // (an end that lies on the other road, but short of its middle, goes on to it)
     let before: Vec<f32> = own.iter().map(|r: &super::roads::Road| r.length_m).collect();
     let houses: Vec<super::settlement::Site> = all.iter().flat_map(|(_, s)| s.plan.buildings.iter().cloned()).collect();
     super::junctions::reach_roads(&mut own, &houses, ground);
-    let solid = super::ends::solids(all.iter().map(|(_, s)| &s.plan));
     let ended = super::ends::close(&mut own, &ways, &solid, ground);
-    let mut changed: Vec<bool> = own.iter().zip(before).zip(ended).map(|((r, l), c)| c || r.length_m > l).collect();
+    let banks = super::ends::bank_joints(&mut own);
+    let mut changed: Vec<bool> = own.iter().zip(before).zip(ended).zip(banks).zip(new).map(|((((r, l), c), b), n)| c || b || n || r.length_m > l).collect();
+    let gone: Vec<(usize, usize)> = (0..own.len()).filter(|&i| own[i].points.len() < 2).map(|i| index[i]).collect();
+    let stays: Vec<bool> = own.iter().map(|r| r.points.len() > 1).collect();
+    fn sift<T>(v: &mut Vec<T>, stays: &[bool]) {
+        let mut s = stays.iter();
+        v.retain(|_| *s.next().unwrap());
+    }
+    sift(&mut own, &stays);
+    sift(&mut plan, &stays);
+    sift(&mut index, &stays);
+    sift(&mut changed, &stays);
     let mut roads: Vec<&mut super::roads::Road> = own.iter_mut().chain(&mut ways).collect();
     plan.resize(roads.len(), usize::MAX);
     changed.iter_mut().zip(super::grading::seams(&mut roads, &plan)).for_each(|(c, now)| *c |= now);
-    Joined { own, ways, plan, index, changed }
+    Joined { own, ways, plan, index, changed, gone }
 }
 
 /// The beds of roads that have got another height: the old ones out of the ground, the new ones in.
@@ -1902,7 +1934,7 @@ fn regrade(e: &mut Engine, st: &mut Stored, moved: Vec<(super::roads::Road, supe
     st.stamps.retain(|s| !old(s));
     e.stamps.retain(|s| !(old(s) && gone.contains(&key(s))));
     e.compile_stamps();
-    let new: Vec<super::roads::Road> = moved.into_iter().map(|m| m.1).collect();
+    let new: Vec<super::roads::Road> = moved.into_iter().map(|m| m.1).filter(|r| r.points.len() > 1).collect();
     let edits = road_edits(&new, &body_name(e), &EngineGround(e));
     let room = Engine::MAX_TERRAIN_EDITS.saturating_sub(e.stamps.len());
     let edits = &edits[..edits.len().min(room)];
@@ -2175,27 +2207,30 @@ mod tests {
             println!("lanes {} largest {} errors {} open ends {} width steps {} bad connectors {}", c.lanes, c.largest_component, c.errors.len(), c.open_ends, c.width_steps, c.bad_connectors);
             c.errors.iter().chain(&c.warnings).for_each(|w| println!("  {w}"));
         };
-        println!("---- as built");
-        report(&plans);
-        let mut all: Vec<(String, Arc<Stored>)> = std::mem::take(&mut plans).into_iter().collect();
-        // what the city planner does before it closes its streets
-        let at: Vec<(usize, usize)> = all.iter().enumerate().flat_map(|(k, (_, s))| (0..s.plan.roads.len()).map(move |i| (k, i))).collect();
-        let mut roads: Vec<super::super::roads::Road> = at.iter().map(|&(k, i)| all[k].1.plan.roads[i].clone()).collect();
-        let solid = super::super::ends::solids(all.iter().map(|(_, s)| &s.plan));
-        super::super::ends::untangle(&mut roads, &solid, &ground);
-        for (mut r, (k, i)) in roads.into_iter().zip(at) {
-            let old = &all[k].1.plan.roads[i];
-            r.mouths.clear();
-            if old.points.len() != r.points.len() {
-                println!("untangled: {} {} of {}: {:.0} m, was {:.0} m", r.label, r.id, all[k].0, r.length_m, old.length_m);
-            }
-            Arc::make_mut(&mut all[k].1).plan.roads[i] = r;
+        // (AUTBOT_FITTED: write the plans fitted anew to this file, and leave out the report on the old ones)
+        let to = std::env::var("AUTBOT_FITTED").ok();
+        if to.is_none() {
+            println!("---- as built");
+            report(&plans);
         }
+        let mut all: Vec<(String, Arc<Stored>)> = std::mem::take(&mut plans).into_iter().collect();
         let j = join_roads(&all, &ground);
-        for (r, (k, i)) in j.own.into_iter().zip(j.index) {
-            Arc::make_mut(&mut all[k].1).plan.roads[i] = r;
+        for ((r, (k, i)), c) in j.own.into_iter().zip(j.index).zip(j.changed) {
+            let old = std::mem::replace(&mut Arc::make_mut(&mut all[k].1).plan.roads[i], r);
+            let new = &all[k].1.plan.roads[i];
+            if c && (old.length_m - new.length_m).abs() > 1.0 {
+                println!("changed: {} {} of {}: {:.0} m, was {:.0} m", new.label, new.id, all[k].0, new.length_m, old.length_m);
+            }
+        }
+        for (k, i) in j.gone.into_iter().rev() {
+            let r = Arc::make_mut(&mut all[k].1).plan.roads.remove(i);
+            println!("gone: {} {} of {}: {:.0} m", r.label, r.id, all[k].0, r.length_m);
         }
         println!("---- fitted anew");
-        report(&all.into_iter().collect());
+        let plans = all.into_iter().collect();
+        if let Some(to) = to {
+            std::fs::write(to, serde_json::to_vec(&plans).unwrap()).unwrap();
+        }
+        report(&plans);
     }
 }

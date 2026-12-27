@@ -925,6 +925,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   of the building next door used to reach into them, so that their paths climbed over a hump and ended in its foot. The
   walk round a park goes on to the pavement, without a strip of grass between the two; it is laid with grey flags where
   the pavement is cast concrete, and its slabs lie close to the ground.
+- Town streets make way for highways that are laid later: one that a highway lies on goes, one that it crosses at a flat angle
+  bends round to meet it squarely. Streets end at the top of a cliff instead of running out over it, and the car parks of
+  shops stop at its edge.
 - Roads join and end as real ones do. A wide road narrows over some 40 m to the street it goes on as, with kerbs,
   pavements and the centre line running through and its lanes merging; streets that stopped short of each other are joined;
   and a street that leads nowhere closes in a round turning place with a kerb and a pavement, which cars and walkers go
