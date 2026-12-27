@@ -4475,8 +4475,11 @@ fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, units: &[([f32; 2], u8)], h: f32, 
             k.quad_uv([f.at(a, y[0], 0.0), f.at(b, y[0], 0.0), f.at(b, y[0], 0.1), f.at(a, y[0], 0.1)], [[a, 0.0], [b, 0.0], [b, 0.1], [a, 0.1]], -Vec3::Y, &fm, [0.6; 4]);
             // the metal frame that holds the glass, proud of the front, and a sill that throws the rain off
             let trim = Mat::new(M_METAL, if pale(fm.col) { [0.2, 0.19, 0.18] } else { [0.42, 0.43, 0.44] }).layer(COAT);
-            frame(k, f, [a, b], [0.42, y[0]], 0.05, [0.03, 0.14], &trim);
-            slab(k, f, [p + 0.1, q - 0.1], [0.37, 0.42], [0.0, 0.2], &trim);
+            if s.floors <= 60 {
+                // (the tallest towers have no triangles to spare)
+                frame(k, f, [a, b], [0.42, y[0]], 0.05, [0.03, 0.14], &trim);
+                slab(k, f, [p + 0.1, q - 0.1], [0.37, 0.42], [0.0, 0.2], &trim);
+            }
             // the shop's own door, at one end
             let d = if r.chance(0.5) { p + 0.3 } else { q - 1.35 };
             frame(k, f, [d, d + 1.05], [0.02, 2.2f32.min(y[0])], 0.07, [0.06, 0.11], &fm);
