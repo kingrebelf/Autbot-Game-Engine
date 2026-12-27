@@ -744,6 +744,8 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
             let bend = vnoise3(p, 1, u32(max(wn - 4, 1)), sd);
             let aside = vec2f(dot(bend.yzw, north), dot(bend.yzw, east)) * (0.004 * unit);
             var near = 1e30;
+            var side = 0.0;
+            var sum = 0.0;
             for (var j = -1; j <= 1; j++) {
                 for (var k = -1; k <= 1; k++) {
                     let t = textureLoad(earth_map, geo_cell(c + vec2i(k, j)) + vec2i(0, 2048), 0);
@@ -752,12 +754,18 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
                     let t2 = textureLoad(earth_map, geo_cell(c + vec2i(k, j) + nb) + vec2i(0, 2048), 0);
                     let a = geo_node(vec2i(k, j), t.y, f) * vec2f(mx, my) - aside;
                     let ab = geo_node(vec2i(k, j) + nb, t2.y, f) * vec2f(mx, my) - aside - a;
-                    let e = a + ab * clamp(-dot(a, ab) / max(dot(ab, ab), 1.0), 0.0, 1.0);
-                    near = min(near, dot(e, e));
+                    let l2 = max(dot(ab, ab), 1.0);
+                    let e = a + ab * clamp(-dot(a, ab) / l2, 0.0, 1.0);
+                    let d2 = dot(e, e);
+                    near = min(near, d2);
+                    let q = 1.0 / ((d2 + 16.0) * (d2 + 16.0));
+                    sum += q;
+                    side += q * (a.x * ab.y - a.y * ab.x) / sqrt(l2 * (d2 + 1.0));
                 }
             }
-            o.hw *= 0.8 + 0.2 * bend.x;
-            o.bank = clamp(0.5 + 0.5 * bend.y, 0.0, 1.0);
+            o.hw *= 0.78 + 0.32 * bend.x;
+            // (the water cuts into one bank and lays a bar of gravel on the other)
+            o.bank = clamp(0.5 + 0.8 * bend.y * (side / max(sum, 1e-30)), 0.0, 1.0);
             o.d = mix(sqrt(near), o.d, smoothstep(20.0, 60.0, o.d));
             // a brook runs in steps, pool by pool (see PlanetMap::at); from afar its slope is even
             let small = (1.0 - smoothstep(4.0, 9.0, o.vw)) * (1.0 - smoothstep(o.hw + 0.3, o.hw + 2.0, o.d)) * (1.0 - smoothstep(0.5, 2.0, g_geo_wide));
@@ -797,7 +805,7 @@ fn geo_cut(g: GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> vec3f {
         let wall = min(30.0 + 2.2 * max(h - lv - 1.0, 0.0), g.reach - fp);
         let t = kv * (1.0 - smoothstep(fp, fp + wall, g.d)) * (1.0 - g.lake) * smoothstep(-3.0, 0.5, g.e.x);
         let bed = 1.0 - smoothstep(0.4 * g.hw, g.hw, g.d);
-        let dry = 1.0 - clamp((g.d - 0.85 * g.hw) / (mix(g.hw + 1.6, fp, g.bank) - 0.85 * g.hw), 0.0, 1.0);
+        let dry = 1.0 - clamp((g.d - 0.85 * g.hw) / (mix(g.hw + 1.1, fp, g.bank) - 0.85 * g.hw), 0.0, 1.0);
         let rise = 1.0 - dry * dry;
         o = vec3f(t, mix(h, lv + rise - depth * bed, t), sea + g.lv * ks * t);
     }
