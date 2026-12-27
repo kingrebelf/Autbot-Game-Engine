@@ -266,7 +266,7 @@ Three things keep the start short:
   out at every call. Five calls of `terrain_height` made the small shader that places the grass take 86 s on a V100; one call
   in a loop takes 35 s, with the same picture and frame time.
   Time the frame after such a change all the same: the same trick in `room_light` (lighting.wgsl), a loop round one call for
-  a pixel's two rooms, cost every pixel of the entities, 0.7 ms of a street on a V100, and was taken back. To compare two
+  a pixel's two rooms, cost every pixel of the entities, 0.7 ms of a street on a V100, saved no compile time, and was taken back. To compare two
   states of a shader use one binary, one saved city and `AUTBOT_SHADER_DIR`: a city that is planned at load differs
   from build to build.
   `AUTBOT_PIPELINE_CACHE=0` turns it off, `AUTBOT_CACHE_DIR` moves it.
