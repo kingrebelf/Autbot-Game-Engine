@@ -1937,11 +1937,11 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
                             keep_clear.push((to_body(here), to_body(here), 2.0 * scale));
                             // (in a block field, smaller blocks lie round it where they broke off on landing)
                             if under_cliff > 0.5 {
-                                for k in 0..(1 + (r3 * 3.0) as u32) {
+                                for k in 0..(3 + (r3 * 7.0) as u32) {
                                     let ang = rnd(0x1b0 + k) * std::f32::consts::TAU;
-                                    let rr = (2.2 + 1.0 * rnd(0x1b8 + k)) * scale + 1.0;
+                                    let rr = (2.2 + 1.0 * rnd(0x1b8 + k)) * scale + 1.0 + 0.6 * k as f32;
                                     let g = ground(ang.cos() * rr, ang.sin() * rr);
-                                    let fs = Instance::quantize_scale(scale * (0.3 + 0.35 * rnd(0x1c0 + k)));
+                                    let fs = Instance::quantize_scale(scale * (0.25 + 0.6 * rnd(0x1c0 + k).powi(2)));
                                     if !hits_tree(Vec2::new(g.x, g.z), Vec2::new(g.x, g.z), 2.3 * fs) {
                                         out.push(Instance::tilted(g - Vec3::Y * 0.15 * fs, stone, rnd(0x1c8 + k), fs, tilt_n));
                                         keep_clear.push((to_body(g), to_body(g), 2.0 * fs));

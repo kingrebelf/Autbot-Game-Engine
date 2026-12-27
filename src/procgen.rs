@@ -2163,12 +2163,23 @@ impl BodyData {
         [(1.0 - gx) * (1.0 - gy), gx * (1.0 - gy), (1.0 - gx) * gy, gx * gy]
     }
 
-    /// The rock that lies at the surface: the region's, or the basalt of a lava field on top of it. (Lava in a sandstone
-    /// region was red.) `up`: the direction from the body's centre. As in terrain.wgsl.
+    /// Canyon country, 0..1, at `p` on the datum sphere: its rock is red sandstone. As g_mesa in planet.wgsl.
+    pub fn mesa_at(&self, p: WPos, up: Vec3) -> f32 {
+        match &self.shape {
+            Some(sh) if sh.field => (sh.field_q(sh.field_cf(self, p, up, self.height_layers(p, up, 2).land())).cliff - 2.0).clamp(0.0, 1.0),
+            _ => 0.0,
+        }
+    }
+
+    /// The rock that lies at the surface: the region's, the basalt of a lava field on top of it, or the bedded sandstone
+    /// of canyon country. (Lava in a sandstone region was red, and grey blocks lay under red walls.) `up`: the direction
+    /// from the body's centre. As in terrain.wgsl.
     pub fn rock_at(&self, p: WPos, up: Vec3) -> [f32; 4] {
         let w = self.rock_kind(p);
         let k = self.climate.as_ref().map_or(0.0, |c| smoothstep(0.30, 0.38, c.point(self, p, up, self.zero_level()).lava));
-        [w[0] * (1.0 - k), w[1] * (1.0 - k), w[2] * (1.0 - k), w[3] + (1.0 - w[3]) * k]
+        let m = self.mesa_at(p, up);
+        let a = (1.0 - k) * (1.0 - m);
+        [w[0] * a, w[1] * a, w[2] * a + m, (w[3] + (1.0 - w[3]) * k) * (1.0 - m)]
     }
 
     pub fn rock_name(&self, p: WPos, up: Vec3) -> &'static str {
