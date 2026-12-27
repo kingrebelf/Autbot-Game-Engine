@@ -2392,11 +2392,11 @@ Traffic density in vehicles per hour per lane: a class's 24 hourly values or its
 
 ### `road_network_check`
 
-Validate the road network: lanes with no way on or that cannot be entered, one-way dead ends, the strongly connected part of the lane graph, connectors that cross badly or kink, conflicting signal greens, overlapping parking, walking graph pieces.
+Validate the road network: lanes with no way on or that cannot be entered, one-way dead ends, the strongly connected part of the lane graph, connectors that cross badly or kink, conflicting signal greens, streets that end in the open, roads that change their width in one step, overlapping parking, walking graph pieces. `clashes` lists what is wrong with the streets and highways of everything that is built, in and between towns (buildings on roads, kerbs across lanes, doubled roads, steps, loose ends, jumps in width); a clean world has a count of 0.
 
 No parameters.
 
-Returns: `{ok, errors, warnings, lanes, largest_component, components, dead_end_lanes, unreachable_lanes, bad_connectors, signal_violations, parking_overlaps, walk_components, stats}`
+Returns: `{ok, errors, warnings, lanes, largest_component, components, dead_end_lanes, unreachable_lanes, bad_connectors, signal_violations, parking_overlaps, walk_components, open_ends, width_steps, stats, clashes: {count, kinds, first: [{kind, pos, length_m, what}]}}`
 
 ### `set_turn_rule`
 
@@ -2430,7 +2430,7 @@ Start traffic on this body's road network: procedural cars (sedans, estates, hat
 | `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
 | `max_cars` | integer | no | Most cars on the road at once (default 2000); parked cars are extra, up to the same number. |
 | `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
-| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
+| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3; in a city too big to fill, where hardly a kerb is free, 2.7 times as many). Range 0 to 1. |
 | `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
 | `hour` | any | no | Hour of the day for the density profiles, 0-24 (default: follow the clock; null to follow it again). |
 | `materialize_radius` | number | no | Cars within this distance of the camera get a body (default 220 m); the rest are abstract. Range 0 to 2000. |
@@ -2473,7 +2473,7 @@ Change the running traffic's settings: density, car limits, personality mix, par
 | `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
 | `max_cars` | integer | no | Most cars on the road at once (default 2000); parked cars are extra, up to the same number. |
 | `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
-| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
+| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3; in a city too big to fill, where hardly a kerb is free, 2.7 times as many). Range 0 to 1. |
 | `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
 | `hour` | any | no | Hour of the day for the density profiles, 0-24 (default: follow the clock; null to follow it again). |
 | `materialize_radius` | number | no | Cars within this distance of the camera get a body (default 220 m); the rest are abstract. Range 0 to 2000. |
@@ -3381,7 +3381,7 @@ Start a particle effect (smoke, fire, campfire, sparks, dust, steam, splash, exp
 | `preset` | string | yes | Effect name (particle_presets). |
 | `position` | any | no | [x, y, z] in the site frame, or [x, z] on the ground. Default: where the player stands. |
 | `entity` | integer | no | Follow this entity (its position plus nothing else); stops when it is deleted. |
-| `style` | object | no | Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, wind (share of the wind setting that carries it, 0 none 1 all), turbulence (eddies, m/s), kind (puff, flame, spark, drop, disc, chip, leaf), heat (share of its life a puff glows as a fireball), flatten (0..1, 1 = out along the ground), size [birth,death] m, color ["#rrggbbaa" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. For presets of several emitters size, speed, life, radius, light, rate and burst scale all parts alike, drift, wind and turbulence go to all, the rest to the main one. |
+| `style` | object | no | Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, wind (share of the wind setting that carries it, 0 none 1 all), turbulence (eddies, m/s), kind (puff, flame, spark, drop, disc, chip, leaf, mist), heat (share of its life a puff glows as a fireball), flatten (0..1, 1 = out along the ground), size [birth,death] m, color ["#rrggbbaa" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. For presets of several emitters size, speed, life, radius, light, rate and burst scale all parts alike, drift, wind and turbulence go to all, the rest to the main one. |
 
 Returns: `{ids: [id...]} (compound presets such as campfire, blaze, splash and explosion make several emitters, the main one first)`
 
@@ -3392,7 +3392,7 @@ Change a running emitter: its style fields, position, or whether it runs.
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | integer | yes | Emitter id. |
-| `style` | object | no | Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, wind (share of the wind setting that carries it, 0 none 1 all), turbulence (eddies, m/s), kind (puff, flame, spark, drop, disc, chip, leaf), heat (share of its life a puff glows as a fireball), flatten (0..1, 1 = out along the ground), size [birth,death] m, color ["#rrggbbaa" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. For presets of several emitters size, speed, life, radius, light, rate and burst scale all parts alike, drift, wind and turbulence go to all, the rest to the main one. |
+| `style` | object | no | Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, wind (share of the wind setting that carries it, 0 none 1 all), turbulence (eddies, m/s), kind (puff, flame, spark, drop, disc, chip, leaf, mist), heat (share of its life a puff glows as a fireball), flatten (0..1, 1 = out along the ground), size [birth,death] m, color ["#rrggbbaa" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. For presets of several emitters size, speed, life, radius, light, rate and burst scale all parts alike, drift, wind and turbulence go to all, the rest to the main one. |
 | `position` | any | no | [x, y, z] in the site frame. |
 | `running` | boolean | no | false stops making new particles (the ones alive fade out); true starts again. |
 

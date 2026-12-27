@@ -13,7 +13,8 @@ use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Clash {
-    /// `building_on_road`, `parking_on_road`, `kerb_across_lanes`, `doubled_road`, `step_between_roads` or `buildings_overlap`
+    /// `building_on_road`, `parking_on_road`, `kerb_across_lanes`, `doubled_road`, `step_between_roads`, `loose_end`, `width_step` or
+    /// `buildings_overlap`
     pub kind: &'static str,
     pub pos: [f32; 2],
     /// metres of kerb or road concerned (0 for buildings)
@@ -224,6 +225,34 @@ pub fn find(plans: &[(&str, &SettlementPlan)]) -> Vec<Clash> {
                 let both = [0, lines[j].pts.len() - 1].iter().any(|&e| lines[j].pts[e].distance(p) < 0.5);
                 if !both || k < j {
                     out.push(Clash { kind: "step_between_roads", pos: p.into(), length_m: dy.abs(), what: format!("{} and {} meet {:.1} m apart in height", name(l), name(&lines[j]), dy.abs()), plans: [l.plan.into(), lines[j].plan.into()] });
+                }
+            }
+        }
+    }
+    // ---- ends of streets that lead nowhere, and roads that go on into each other with a step in their kerbs
+    for (k, l) in lines.iter().enumerate().filter(|(_, l)| l.road.role != NETWORK) {
+        for last in [false, true] {
+            let i = if last { l.pts.len() - 1 } else { 0 };
+            if separated(l.road, l.s[i]) {
+                continue;
+            }
+            let p = l.pts[i];
+            let met: Vec<usize> = nearest(&lines, &index, p).into_iter().filter(|&(j, (d, ..))| j != k && d < lines[j].road.width_m * 0.5 && super::ends::meets(&l.pts, last, &lines[j].pts, lines[j].road.width_m * 0.5)).map(|(j, _)| j).collect();
+            // (a turning place, or a kerb led round the end, is an end; tracks and lanes of earth just stop)
+            let closed = l.road.finish[usize::from(last)].is_some() || !l.road.has_heads();
+            if met.is_empty() && !closed {
+                out.push(Clash { kind: "loose_end", pos: p.into(), length_m: 0.0, what: format!("{} ({}) ends in the open ({:.0} m long, {:.1} m from the next road)", name(l), l.road.role, l.s[l.s.len() - 1], nearest(&lines, &index, p).iter().filter(|n| *n.0 != k).map(|n| n.1.0).fold(99.0, f32::min)), plans: [l.plan.into(), l.plan.into()] });
+            }
+            // (more than two make a junction, whose corners take up the difference)
+            for j in met.iter().copied().filter(|_| met.len() == 1) {
+                let o = &lines[j];
+                let Some(end) = [false, true].into_iter().find(|&e| o.pts[if e { o.pts.len() - 1 } else { 0 }].distance(p) < 0.6) else { continue };
+                let out_of = |l: &Line, last: bool| if last { l.pts[l.pts.len() - 1] - l.pts[l.pts.len() - 2] } else { l.pts[0] - l.pts[1] }.normalize_or_zero();
+                let at = |l: &Line, last: bool| { let len = l.s[l.s.len() - 1]; l.road.shape(if last { len } else { 0.0 }, len) };
+                let (a, b) = (at(l, last), at(o, end));
+                let dw = (a.inner - b.inner).abs().max((a.walk - b.walk).abs());
+                if (k < j || o.road.role == NETWORK) && out_of(l, last).dot(out_of(o, end)) < -0.9 && dw > 0.3 {
+                    out.push(Clash { kind: "width_step", pos: p.into(), length_m: dw, what: format!("the kerbs of {} and {}, which go on from each other, are {dw:.1} m out of line", name(l), name(o)), plans: [l.plan.into(), o.plan.into()] });
                 }
             }
         }

@@ -1,5 +1,6 @@
 //! Fit heights in metres along the centreline. Crossing streets share the
 //! same constraints, including the run needed to round off each approach.
+use super::ends::Finish;
 use super::geom;
 use super::junctions::{Mouth, separated};
 use super::roads::{DECK_CLEARANCE_M, Road};
@@ -102,8 +103,7 @@ impl Line {
     fn meet(&mut self, s: f32, road: &Road, other: &Line, t: f32, arm: &Road) {
         let tangent = geom::poly_at(&self.pts, s).1;
         let dir = geom::poly_at(&other.pts, t).1;
-        let inner = road.width_m * 0.5 - road.drawn_sidewalk();
-        let half = arm.width_m * 0.5 - arm.drawn_sidewalk();
+        let (inner, half) = (road.inner(), arm.inner());
         let len = *self.s.last().unwrap();
         for (room, heading) in [(t, -dir), (other.s.last().unwrap() - t, dir)] {
             if room < 0.2 {
@@ -186,6 +186,37 @@ fn pairs(lines: &[Line]) -> HashMap<End, End> {
     out
 }
 
+/// How straight a road goes on as another for its kerbs to run on without a corner.
+const STRAIGHT_ON: f32 = -0.9;
+
+/// Where a road goes on as one with a narrower carriageway or pavement it narrows to that before their joint: over the
+/// distance traffic needs to merge, or as a bend in the kerb where other streets come to the joint as well. A road
+/// that `fixed` holds keeps its shape and the other takes it. True for the roads that have changed.
+fn tapers(roads: &mut [&mut Road], lines: &[Line], pairs: &HashMap<End, End>, fixed: impl Fn(usize) -> bool) -> Vec<bool> {
+    let was: Vec<_> = roads.iter().map(|r| r.finish).collect();
+    for r in roads.iter_mut() {
+        r.finish.iter_mut().filter(|f| matches!(f, Some(Finish::Taper { .. }))).for_each(|f| *f = None);
+    }
+    // the roads at each joint: more than two make it a junction
+    let near = |p: Vec2| lines.iter().filter(|l| { let (lo, hi) = super::junctions::bounds(&l.pts); p.cmpge(lo - 1.0).all() && p.cmple(hi + 1.0).all() && geom::dist_point_poly(p, &l.pts).0 < 1.0 }).count();
+    for (&(k, last), &(o, end)) in pairs {
+        let (p, out) = tip(&lines[k], last);
+        if fixed(k) || out.dot(tip(&lines[o], end).1) > STRAIGHT_ON {
+            continue;
+        }
+        let ((own, walk), (inner, side)) = ((roads[k].inner(), roads[k].drawn_sidewalk()), (roads[o].inner(), roads[o].drawn_sidewalk()));
+        let to = if fixed(o) { (inner, side) } else { (own.min(inner), walk.min(side)) };
+        let off = (own - to.0).abs().max((walk - to.1).abs());
+        if off < 0.05 {
+            continue;
+        }
+        let run = lines[k].s[lines[k].s.len() - 1];
+        let len = if near(p) > 2 { 1.2 * off + 1.0 } else { (12.0 * off).clamp(8.0, 60.0) };
+        roads[k].finish[usize::from(last)] = Some(Finish::Taper { len: len.min(run * 0.45), inner: to.0, walk: to.1, lanes: roads[k].lanes.min(roads[o].lanes) });
+    }
+    roads.iter().zip(was).map(|(r, w)| r.finish != w).collect()
+}
+
 /// Let the ends that go on from each other end square to one direction, halfway between theirs; one that `fixed` holds
 /// keeps its own and the other follows it. True for the roads that have changed.
 fn run_through(roads: &mut [&mut Road], lines: &[Line], pairs: &HashMap<End, End>, fixed: impl Fn(usize) -> bool) -> Vec<bool> {
@@ -255,11 +286,11 @@ fn crossings(roads: &[&mut Road], lines: &mut [Line], pairs: &HashMap<End, End>)
                             && !contacts.iter().any(|&(id, x, y)| id == o && (x - s).abs() < 0.2 && (y - os).abs() < 0.2)
                         {
                             contacts.push((o, s, os));
-                            // (a road that goes on as another of its width, bending by 25 degrees at most, has no corner there: its
-                            // kerbs run on)
+                            // (a road that goes on as another, bending by 25 degrees at most, has no corner there: its kerbs run on,
+                            // `tapers`)
                             let end = |s: f32, all: &[f32]| if s < 0.2 { Some(false) } else { (s > all[all.len() - 1] - 0.2).then_some(true) };
                             let on = end(s, &l.s).zip(end(os, &other.s)).is_some_and(|(a, b)| {
-                                pairs.get(&(k, a)) == Some(&(o, b)) && (hw - ow).abs() < 0.3 && tip(l, a).1.dot(tip(other, b).1) < -0.9
+                                pairs.get(&(k, a)) == Some(&(o, b)) && tip(l, a).1.dot(tip(other, b).1) < STRAIGHT_ON
                             });
                             if !on {
                                 l.meet(s, roads[k], other, os, roads[o]);
@@ -445,9 +476,11 @@ pub(super) fn seams(roads: &mut [&mut Road], plan: &[usize]) -> Vec<bool> {
         })
         .collect();
     let pairs = pairs(&lines);
+    let fixed = |k: usize| plan[k] == usize::MAX;
+    let tapered = tapers(roads, &lines, &pairs, fixed);
     let links = crossings(roads, &mut lines, &pairs);
     let mut changed = level_ends(roads, plan, &links);
-    let fixed = |k: usize| plan[k] == usize::MAX;
+    tapered.into_iter().zip(&mut changed).for_each(|(now, c)| *c |= now);
     run_through(roads, &lines, &pairs, fixed).into_iter().zip(&mut changed).for_each(|(now, c)| *c |= now);
     // ends that have come to another plan's lie as flat as that one does
     for (&(k, last), &(o, end)) in &pairs {
@@ -479,7 +512,7 @@ pub(super) fn join(roads: &mut [&mut Road]) {
         r.through = [None; 2];
         r.junction.fill(false);
     }
-    if roads.len() < 2 {
+    if roads.is_empty() {
         return;
     }
     let mut bounds = vec![];
@@ -494,9 +527,19 @@ pub(super) fn join(roads: &mut [&mut Road]) {
         })
         .collect();
     let pairs = pairs(&lines);
+    tapers(roads, &lines, &pairs, |_| false);
     let links = crossings(roads, &mut lines, &pairs);
     run_through(roads, &lines, &pairs, |_| false);
-    if links.is_empty() {
+    // turning places are level
+    for (r, l) in roads.iter().zip(&mut lines) {
+        let len = l.s[l.s.len() - 1];
+        for (at, f) in [0.0, len].into_iter().zip(r.finish) {
+            if let Some(Finish::Head { radius }) = f {
+                l.mark(at, (radius * 2.0).min(len * 0.5));
+            }
+        }
+    }
+    if links.is_empty() && roads.iter().all(|r| r.finish == [None; 2]) {
         return;
     }
     let mut edges = vec![vec![]; bounds.len()];

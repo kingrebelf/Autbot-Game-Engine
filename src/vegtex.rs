@@ -1151,30 +1151,38 @@ fn needle_shoot(n: usize, seed: u64) -> Layer {
 }
 
 
+/// A frond is drawn for a card this much longer than it is wide (treegen.rs: `fern`, and the fronds of tree ferns).
+const FROND_WIDE: f32 = 2.45;
+
+/// A fern's frond: rows of narrow leaflets, each a photographed one, with the light between them.
 fn fern_frond(n: usize, seed: u64) -> Layer {
     let mut cv = Canvas::new(n, false);
     let rng = Rng::new(seed);
     let nf = n as f32;
-    let st = LeafStyle { kind: LeafKind::Pinna, col: Vec3::new(0.060, 0.135, 0.028), vein: Vec3::new(0.11, 0.17, 0.05), fold: 0.25, veins: 9.0, photo: Some(LeafSet::Fern) };
+    let mean = Vec3::new(0.050, 0.107, 0.025);
     let rachis = Vec3::new(0.10, 0.12, 0.04);
     let pairs = 30;
+    // (the sheet holds slender leaflets and broad ones, from two ferns: a frond has one kind)
+    let slender = |s: u32| (s..s + 64).find(|&q| matches!((hashf(q as i32, 21, 77) * 5.0) as u32, 0 | 2 | 3)).unwrap_or(s);
     for k in 0..pairs {
-        let t = 0.10 + 0.88 * k as f32 / pairs as f32;
+        // (closer together towards the tip, where the leaflets are small)
+        let f = k as f32 / pairs as f32;
+        let t = 0.10 + 0.87 * f * (1.24 - 0.24 * f);
         let prof = (smoothstep(0.02, 0.36, t) * (1.0 - t).powf(0.85) * 1.55).min(1.0);
-        let len = nf * 0.47 * prof * rng.range(0.92, 1.05);
-        if len < 6.0 {
+        let len = nf * 0.47 / FROND_WIDE * prof * rng.range(0.92, 1.05);
+        if len < 5.0 {
             continue;
         }
-        let p = Vec2::new(nf * 0.5, nf * t);
         for sgn in [-1.0f32, 1.0] {
-            let a = std::f32::consts::FRAC_PI_2 + sgn * (1.25 - 0.45 * t + rng.range(-0.05, 0.05));
+            let p = Vec2::new(nf * 0.5, nf * (t + rng.range(-0.004, 0.004) + 0.006 * sgn));
+            let a = std::f32::consts::FRAC_PI_2 + sgn * (1.32 - 0.50 * t + rng.range(-0.07, 0.07));
             let tint = Vec3::splat(rng.range(0.85, 1.12)) * Vec3::new(1.0 + 0.2 * t, 1.0 + 0.08 * t, 1.0);
             // (the lowest leaflets of a photographed pinna stand far apart: they go behind the stem)
-            let back = Vec2::from_angle(a) * len * 0.14;
-            cv.leaf(p - back, a, len * 1.14, &st, tint, 0.0, seed as u32 * 17 + k as u32 * 2 + (sgn > 0.0) as u32);
+            let back = Vec2::from_angle(a) * len * 0.10 * Vec2::new(FROND_WIDE, 1.0);
+            cv.photo(LeafSet::Fern, p - back, a, len * 1.10, FROND_WIDE, mean, tint, 0.25, slender(seed as u32 * 17 + k as u32 * 64 + 31 * (sgn > 0.0) as u32));
         }
     }
-    cv.seg(Vec2::new(nf * 0.5, 0.0), Vec2::new(nf * 0.5, nf * 0.985), nf * 0.008, nf * 0.002, rachis * 0.8, rachis * 1.3, 0.2, 0.0);
+    cv.seg(Vec2::new(nf * 0.5, 0.0), Vec2::new(nf * 0.5, nf * 0.985), nf * 0.009, nf * 0.003, rachis * 0.8, rachis * 1.3, 0.2, 0.0);
     cv.into_cutout()
 }
 

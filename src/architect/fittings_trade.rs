@@ -4,7 +4,7 @@
 
 use super::fittings::CORNERS;
 use super::furniture::*;
-use super::greenery::floor_shade;
+use super::greenery::{box_shade, floor_shade};
 use super::kit::*;
 use super::shapes::ripple;
 use glam::{Quat, Vec3};
@@ -214,6 +214,7 @@ impl F {
     /// An open shelving unit: `n` boards from `foot` up, a back if `back`. Returns the tops of the boards.
     fn unit(&mut self, n: usize, foot: f32, back: bool, m: &Mat) -> Vec<f32> {
         let (w, d, h, t) = (self.w * 0.5, self.d * 0.5, self.h, 0.028);
+        box_shade(&mut self.k, Vec3::ZERO, w, d, 0.7);
         for s in [-1.0f32, 1.0] {
             self.k.bx([s * w, 0.0, -d], [s * (w - t), h, d], m);
         }
@@ -363,6 +364,7 @@ impl F {
         let jewel = item == "jewel_case";
         let base = if jewel { h - 0.32 } else { h * 0.42 };
         let modern = self.e >= 5;
+        box_shade(&mut self.k, Vec3::ZERO, w - 0.03, d - 0.05, 0.85);
         let body = if modern && !jewel { plain([0.93, 0.93, 0.92], 0.35) } else { self.c.wood };
         let rim = if modern { bright([0.8, 0.81, 0.82], 0.3) } else { self.c.metal };
         self.k.bx([-w, 0.1, -d], [w, base, d], &body);
@@ -948,6 +950,8 @@ impl F {
         let top = if self.r.chance(0.5) { dressed_stone([0.87, 0.86, 0.83]) } else { self.c.wood };
         self.k.turned(Vec3::ZERO, &[(0.2, 0.0), (0.19, 0.02), (0.03, 0.05), (0.028, h - 0.04), (0.12, h - 0.03)], 12, [1.0; 2], &iron);
         self.k.turned(Vec3::ZERO, &[(0.0, h - 0.03), (r, h - 0.03), (r, h), (0.0, h)], 20, [1.0; 2], &top);
+        box_shade(&mut self.k, Vec3::ZERO, r * 0.6, r * 0.6, 0.42);
+        floor_shade(&mut self.k, Vec3::ZERO, 0.34, 0.34, 1.5);
         let kind = if self.e < 3 { 1 } else { [0u8, 8][self.r.int(0, 1) as usize] };
         for s in [-1.0f32, 1.0] {
             let c = self.chair(kind);

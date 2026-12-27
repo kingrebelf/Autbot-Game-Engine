@@ -18,6 +18,7 @@ struct Source {
     surface: String,
     source: String,
     year: Option<i32>,
+    ease: [f32; 2],
     hw: f32,
 }
 
@@ -79,7 +80,7 @@ impl RoadNetwork {
             }
             spans.retain(|s| s.s1 > s.s0);
             let hw = profile.half_width(lh);
-            src.push(Source { pts, s, len, profile, spans, name: if inp.name.is_empty() { format!("road {k}") } else { inp.name.clone() }, surface: inp.surface.clone().unwrap_or_else(|| "asphalt".into()), source: if inp.source.is_empty() { "tool".into() } else { inp.source.clone() }, year: inp.year, hw });
+            src.push(Source { pts, s, len, profile, spans, name: if inp.name.is_empty() { format!("road {k}") } else { inp.name.clone() }, surface: inp.surface.clone().unwrap_or_else(|| "asphalt".into()), source: if inp.source.is_empty() { "tool".into() } else { inp.source.clone() }, year: inp.year, ease: inp.ease, hw });
         }
         // ---- candidate nodes
         let mut cands: Vec<Cand> = vec![];
@@ -265,7 +266,7 @@ impl RoadNetwork {
                 pts[0] = pa;
                 pts[last] = pb;
                 let spans = r.spans.iter().filter(|sp| sp.s1 > s0 && sp.s0 < s1).map(|sp| Span { kind: sp.kind, s0: (sp.s0 - s0).max(0.0), s1: (sp.s1 - s0).min(s1 - s0) }).collect();
-                pieces.push(Road { id: RoadId(0), name: r.name.clone(), profile: r.profile.clone(), a: JunctionId(a), b: JunctionId(b), centre: pts, structures: spans, source: r.source.clone(), surface: r.surface.clone(), year: r.year, length: 0.0, trim: [0.0; 2], lanes: vec![], sidewalks: vec![], crossings: vec![], parking: vec![] });
+                pieces.push(Road { id: RoadId(0), name: r.name.clone(), profile: r.profile.clone(), a: JunctionId(a), b: JunctionId(b), centre: pts, structures: spans, source: r.source.clone(), surface: r.surface.clone(), year: r.year, ease: [if s0 < 1.0 { r.ease[0] } else { 0.0 }, if s1 > r.len - 1.0 { r.ease[1] } else { 0.0 }], length: 0.0, trim: [0.0; 2], lanes: vec![], sidewalks: vec![], crossings: vec![], parking: vec![] });
             }
         }
         // overlapping duplicates (an organic street that reuses an older one): keep the higher class

@@ -2131,7 +2131,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // bank is a wall, and along a stretch here and there.
     var alluv = 0.0;
     if (wet_world && h < wl + 3.5 && dist < 1500.0) {
-        alluv = (1.0 - smoothstep(wl + 1.3, wl + 2.7, h + 1.2 * (var2 - 0.5))) * (1.0 - smoothstep(0.32, 0.46, slope)) * smoothstep(-0.32, -0.05, tnoise3(wp, 1, 6u, 0x791u).x) * (1.0 - tended.y) * (1.0 - bs.b.w);
+        // (none on a beach: earth under the sand came up through every dent of it as a dark pock)
+        alluv = (1.0 - smoothstep(wl + 1.3, wl + 2.7, h + 1.2 * (var2 - 0.5))) * (1.0 - smoothstep(0.32, 0.46, slope)) * smoothstep(-0.32, -0.05, tnoise3(wp, 1, 6u, 0x791u).x) * (1.0 - tended.y) * (1.0 - smoothstep(0.03, 0.25, bs.b.w));
         rock_w *= 1.0 - 0.95 * alluv;
     }
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
@@ -2194,7 +2195,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (bio) { rk_tint = mix(rk_tint, vec3f(dot(rk_tint, vec3f(0.3, 0.6, 0.1))) * vec3f(1.04, 1.0, 0.93), 0.45 * rk_k.z * (1.0 - max(smoothstep(0.25, 0.65, bs.e.w), i.mesa.x))); }
     }
     // Sand at the waterline.
-    let sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2 * rim, wl + 1.3 * rim, hs + (var2 - 0.5) * 0.6 * rim)) * strand, wet_world);
+    var sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2 * rim, wl + 1.3 * rim, hs + (var2 - 0.5) * 0.6 * rim)) * strand, wet_world);
+    // Running water carries sand and mud off: a brook's bed is washed stones up to a ragged line at the water's edge, with a
+    // bank of sand here and there.
+    if (wet_world && h < wl + 0.4 && dist < 1500.0) {
+        let washed = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl - 0.08, wl + 0.14, h + 0.25 * (var2 - 0.5))) * strand * smoothstep(0.26, 0.40, patch_n + 0.3 * (var2 - 0.5));
+        peb_w = max(peb_w, 0.95 * washed);
+        soil_w *= 1.0 - 0.9 * washed;
+        sand_w *= 1.0 - 0.9 * washed;
+    }
 
     // Which rock, which stones, which bare ground lies here.
     var rk_l = G_ROCK;
@@ -2242,7 +2251,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // (in the order the layers are laid: each covers the ones before it)
             var bare_e = 0.0;
             if (bio) { let tb = bs.a.w * 1.4 - 0.2; bare_e = smoothstep(tb - 0.2, tb + 0.2, patch_n * 0.55 + var2 * 0.45); }
-            if (bare_e > 0.5) { pl = select(bare_l1, bare_l2, bare_m > 0.5); sure = smoothstep(0.5, 0.85, bare_e) * smoothstep(0.0, 0.4, abs(bare_m - 0.5)); } else { sure *= 1.0 - smoothstep(0.15, 0.5, bare_e); }
+            // (two sands lie as deep as each other: closing the depth between them drew the line as a pale loop on a beach)
+            if (bare_e > 0.5) { pl = select(bare_l1, bare_l2, bare_m > 0.5); sure = smoothstep(0.5, 0.85, bare_e) * select(smoothstep(0.0, 0.4, abs(bare_m - 0.5)), 1.0, sandy_g > 0.5); } else { sure *= 1.0 - smoothstep(0.15, 0.5, bare_e); }
             if (soil_w > 0.5) { pl = G_SOIL; sure = smoothstep(0.5, 0.85, soil_w); } else { sure *= 1.0 - smoothstep(0.15, 0.5, soil_w); }
             if (peb_w > 0.5) { pl = peb_l; sure = smoothstep(0.5, 0.85, peb_w); } else { sure *= 1.0 - smoothstep(0.15, 0.5, peb_w); }
             sure *= 1.0 - smoothstep(0.15, 0.5, rock_w);
@@ -2816,7 +2826,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.roughness = mix(m.roughness, 0.14, rw);
     }
     // wet darkening near water
-    let wet = max(select(0.0, 1.0 - smoothstep(wl, wl + 1.5, h), wet_world), bs.d.w * (0.45 + 0.55 * smoothstep(0.35, 0.7, 1.0 - var2 + hollow * 0.3)));
+    // (a brook has no waves to throw water up its banks: they are dry a hand's breadth or two above it)
+    let brook = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(0.0, 0.5, bs.e.z));
+    let wet = max(select(0.0, 1.0 - smoothstep(wl, wl + mix(1.5, 0.45, brook), h), wet_world), bs.d.w * (0.45 + 0.55 * smoothstep(0.35, 0.7, 1.0 - var2 + hollow * 0.3)));
     // Standing water (marsh, bog, tidal mud, thaw ponds): pools lie where the mud is barest, with a
     // rim of wet mud; the water is shallow and dark with peat and silt.
     var pool_w = 0.0;
@@ -2845,7 +2857,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var wet_band = 0.0;
     if (wet_world) {
         let sandy_shore = max(sand_w, bare_w * bs.b.w);
-        let wb = 1.0 - smoothstep(wl + 0.04, wl + 0.95, h + (var2 - 0.5) * mix(0.30, 0.12, sandy_shore) + (patch_n - 0.5) * mix(0.16, 0.05, sandy_shore));
+        let wb = 1.0 - smoothstep(wl + 0.04, wl + mix(0.95, 0.30, brook), h + (1.0 - 0.6 * brook) * ((var2 - 0.5) * mix(0.30, 0.12, sandy_shore) + (patch_n - 0.5) * mix(0.16, 0.05, sandy_shore)));
         wet_band = wb * sqrt(wb);
         // (turf and litter soak it up and show little of it; sand, shingle, soil and rock show it all)
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);

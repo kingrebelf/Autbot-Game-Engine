@@ -398,6 +398,18 @@ pub(super) fn floor_shade(k: &mut Kb, at: Vec3, x: f32, z: f32, dark: f32) {
     k.m.quad(v[0], v[1], v[2], v[3]);
 }
 
+/// The same under something square and `x` by `z` metres to its sides: a counter, a case, the seat of a chair. It
+/// reaches 0.6 m past them.
+pub(super) fn box_shade(k: &mut Kb, at: Vec3, x: f32, z: f32, dark: f32) {
+    let c = Vec3::new(dark, (x * 0.25).min(1.0), (z * 0.25).min(1.0));
+    let v = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)].map(|(a, b): (f32, f32)| {
+        let n = k.m.vert_ex(at + Vec3::new(a * (c.y * 4.0 + 0.6), 0.005, b * (c.z * 4.0 + 0.6)), Vec3::Y, c, 0.0, [a, b], M_FLAME, 1.0, 0, 3);
+        k.m.vertices[n as usize].flags |= INDOORS;
+        n
+    });
+    k.m.quad(v[0], v[1], v[2], v[3]);
+}
+
 /// A flame's card: its left and right edges lie on one line until entity.wgsl draws them apart, square to the eye. The
 /// colour carries the roots of its width and height in metres, and which of the flames it is.
 pub(super) fn flame(k: &mut Kb, at: Vec3, w: f32, h: f32, kind: u32, seed: f32) {
