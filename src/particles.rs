@@ -40,6 +40,8 @@ pub enum Kind {
     /// a hard bit that tumbles: splinters, shards
     Chip,
     Leaf,
+    /// fine water in the air: a veil without edge or billows
+    Mist,
 }
 
 /// The air particles move through.
@@ -475,6 +477,8 @@ struct P {
     spin: f32,
     /// its own number, 0..1
     seed: f32,
+    /// its size against the style's
+    scale: f32,
 }
 
 /// The eddies at a place: a flow without sources (Arnold, Beltrami and Childress), so smoke swirls and does not
@@ -534,15 +538,18 @@ impl Emitter {
         let sp = spin.to_radians() * if self.rand() < 0.5 { -1.0 } else { 1.0 } * (0.5 + self.rand());
         let rot = self.rand() * std::f32::consts::TAU;
         let seed = self.rand();
-        self.parts.push(P { pos, vel: v, age: 0.0, life: l.max(0.01), rot, spin: sp, seed });
+        self.parts.push(P { pos, vel: v, age: 0.0, life: l.max(0.01), rot, spin: sp, seed, scale: 1.0 });
     }
 
-    /// Add one particle at `at` (from the emitter), moving at `vel` besides what the style gives it.
-    pub fn throw(&mut self, at: Vec3, vel: Vec3) {
+    /// Add one particle at `at` (from the emitter), moving at `vel` besides what the style gives it, `scale` times as
+    /// large as the style says and living that much shorter or longer.
+    pub fn throw(&mut self, at: Vec3, vel: Vec3, scale: f32) {
         if (self.parts.len() as u32) < self.style.max {
             self.spawn(at);
             if let Some(p) = self.parts.last_mut() {
-                p.vel += vel;
+                p.vel = p.vel * scale.min(1.0) + vel;
+                p.life *= 0.4 + 0.6 * scale;
+                p.scale = scale;
             }
         }
     }
@@ -806,7 +813,7 @@ pub fn draw(p: &mut Particles, place: &dyn Fn([f64; 3]) -> Option<(DVec3, DMat3)
         let oo = o.as_vec3();
         let floor_off = em.ground.map(|g| g - em.position[1] as f32);
         let st = &em.style;
-        let puffy = st.kind == Kind::Puff;
+        let puffy = matches!(st.kind, Kind::Puff | Kind::Mist);
         for q in &em.parts {
             let t = (q.age / q.life).clamp(0.0, 1.0);
             let c0 = em.colors[0];
@@ -824,7 +831,7 @@ pub fn draw(p: &mut Particles, place: &dyn Fn([f64; 3]) -> Option<(DVec3, DMat3)
             let rel = oo + ax * lp;
             // (a puff spreads fast at first, then ever slower)
             let grown = if puffy { t.powf(0.6) } else { t };
-            let size = (st.size[0] + (st.size[1] - st.size[0]) * grown) * big;
+            let size = (st.size[0] + (st.size[1] - st.size[0]) * grown) * big * q.scale;
             if size <= 0.0 || (a <= 0.001 && st.glow <= 0.0) {
                 continue;
             }
@@ -862,7 +869,7 @@ fn where_of(e: &Engine, p: &Value) -> Result<([f64; 3], Option<u32>), String> {
     }
 }
 
-const STYLE_DOC: &str = "Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, wind (share of the wind setting that carries it, 0 none 1 all), turbulence (eddies, m/s), kind (puff, flame, spark, drop, disc, chip, leaf), heat (share of its life a puff glows as a fireball), flatten (0..1, 1 = out along the ground), size [birth,death] m, color [\"#rrggbbaa\" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. For presets of several emitters size, speed, life, radius, light, rate and burst scale all parts alike, drift, wind and turbulence go to all, the rest to the main one.";
+const STYLE_DOC: &str = "Fields that change the preset: light (brightness of the light it casts, 0 none), rate, burst, life [min,max], speed [min,max], direction [x,y,z], spread (deg), radius, gravity (multiple of g; negative rises), drag, drift [x,y,z] m/s, wind (share of the wind setting that carries it, 0 none 1 all), turbulence (eddies, m/s), kind (puff, flame, spark, drop, disc, chip, leaf, mist), heat (share of its life a puff glows as a fireball), flatten (0..1, 1 = out along the ground), size [birth,death] m, color [\"#rrggbbaa\" birth, death] (one string for both), glow, additive 0..1, spin (deg/s), bounce (-1 none), duration (s, 0 = until stopped), max. For presets of several emitters size, speed, life, radius, light, rate and burst scale all parts alike, drift, wind and turbulence go to all, the rest to the main one.";
 
 pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{any, boolean, int, obj, string, Tool};
@@ -1088,7 +1095,7 @@ mod tests {
     #[test]
     fn kinds_match_the_shader() {
         let src = include_str!("../shaders/particle.wgsl");
-        for (n, k) in [("PUFF", Kind::Puff), ("FLAME", Kind::Flame), ("SPARK", Kind::Spark), ("DROP", Kind::Drop), ("DISC", Kind::Disc), ("CHIP", Kind::Chip), ("LEAF", Kind::Leaf)] {
+        for (n, k) in [("PUFF", Kind::Puff), ("FLAME", Kind::Flame), ("SPARK", Kind::Spark), ("DROP", Kind::Drop), ("DISC", Kind::Disc), ("CHIP", Kind::Chip), ("LEAF", Kind::Leaf), ("MIST", Kind::Mist)] {
             assert!(src.contains(&format!("const K_{n}: u32 = {}u;", k as u32)), "{n}");
         }
     }

@@ -597,6 +597,8 @@ struct GeoAt {
     lv: f32,        // its level above the sea
     fall: f32,      // metres it falls a metre
     bank: f32,      // 0 where its banks are steep, 1 where they are flat
+    rapid: f32,     // how much of a brook's run from one pool down to the next is here
+    steps: f32,     // and how much it runs in such steps at all
     lake: f32,      // how much of a lake is here
     lake_lv: f32,
 };
@@ -683,6 +685,8 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     o.lv = 0.0;
     o.fall = 0.0;
     o.bank = 0.5;
+    o.rapid = 0.0;
+    o.steps = 0.0;
     o.lake = 0.0;
     o.lake_lv = 0.0;
     g_geo_flow = vec3f(0.0);
@@ -755,6 +759,19 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
             o.hw *= 0.8 + 0.2 * bend.x;
             o.bank = clamp(0.5 + 0.5 * bend.y, 0.0, 1.0);
             o.d = mix(sqrt(near), o.d, smoothstep(20.0, 60.0, o.d));
+            // a brook runs in steps, pool by pool (see PlanetMap::at); from afar its slope is even
+            let small = (1.0 - smoothstep(4.0, 9.0, o.vw)) * (1.0 - smoothstep(o.hw + 0.3, o.hw + 2.0, o.d)) * (1.0 - smoothstep(0.5, 2.0, g_geo_wide));
+            if (small > 0.0) {
+                let rag = vnoise3(p, 1, 2u, sd).x;
+                let u = o.lv / 0.45 + 0.4 * rag;
+                let run = u - floor(u);
+                let lv = 0.45 * (floor(u) + 0.36 + smoothstep(0.72, 1.0, run));
+                let on = small * smoothstep(1.0, 3.0, o.lv);
+                o.rapid = on * smoothstep(0.72, 0.82, run) * (1.0 - smoothstep(0.94, 1.0, run));
+                o.lv = mix(o.lv, lv, on);
+                o.steps = on;
+                o.d = max(o.d + small * rag * min(0.6 * o.hw, 1.2), 0.0);
+            }
         }
         o.open = smoothstep(1.6 * o.vw + 4.0, o.reach, sqrt(best));
     }
@@ -775,11 +792,11 @@ fn geo_cut(g: GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> vec3f {
     var o = vec3f(0.0, h, sea);
     if (g.d < g.reach) {
         let lv = sea + g.lv * ks;
-        let depth = min(0.2 * g.hw + 0.6, 6.0);
+        let depth = min(0.2 * g.hw + mix(0.25, 0.6, smoothstep(1.0, 8.0, g.hw)), 6.0) * (1.0 - 0.45 * g.rapid);
         let fp = 1.6 * g.vw + 4.0;
         let wall = min(30.0 + 2.2 * max(h - lv - 1.0, 0.0), g.reach - fp);
         let t = kv * (1.0 - smoothstep(fp, fp + wall, g.d)) * (1.0 - g.lake) * smoothstep(-3.0, 0.5, g.e.x);
-        let bed = 1.0 - smoothstep(0.1 * g.hw, g.hw, g.d);
+        let bed = 1.0 - smoothstep(0.4 * g.hw, g.hw, g.d);
         let dry = 1.0 - clamp((g.d - 0.85 * g.hw) / (mix(g.hw + 1.6, fp, g.bank) - 0.85 * g.hw), 0.0, 1.0);
         let rise = 1.0 - dry * dry;
         o = vec3f(t, mix(h, lv + rise - depth * bed, t), sea + g.lv * ks * t);
@@ -1674,7 +1691,7 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
                 s.pbw += l.x.w;
                 s.pbt += l.x.w * c.y;
                 g_wl = c.z;
-                g_rfall = smoothstep(0.06, 0.15, geo.fall) * c.x;
+                g_rfall = max(smoothstep(0.06, 0.15, geo.fall) * (1.0 - 0.8 * geo.steps), 0.75 * geo.rapid * smoothstep(0.008, 0.04, geo.fall)) * c.x;
                 if (g_flow_on) { g_rflow = g_geo_flow * (clamp(0.2 + 60.0 * geo.fall, 0.0, 1.0) * c.x * (1.0 - geo.lake)); }
             }
             reg[i] = c.x;

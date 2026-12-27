@@ -45,7 +45,7 @@ impl Kind {
         match self {
             // (white and dense where the rubber burns, rolling out low and hanging about in the lee of the car)
             Kind::Smoke => ("smoke", json!({"rate": 0.0, "life": [1.6, 4.6], "speed": [0.2, 0.9], "spread": 80.0, "radius": 0.14, "gravity": -0.012, "drag": 1.5, "wind": 0.35, "turbulence": 0.7, "size": [0.38, 3.4], "color": ["#dededeb0", "#ececec00"], "max": 700})),
-            Kind::Spray => ("steam", json!({"rate": 0.0, "life": [0.25, 0.8], "speed": [0.3, 1.5], "spread": 55.0, "radius": 0.15, "gravity": 0.22, "drag": 1.6, "wind": 0.5, "turbulence": 0.6, "size": [0.25, 1.7], "color": ["#b4bcc22e", "#bcc4ca00"], "max": 900})),
+            Kind::Spray => ("steam", json!({"rate": 0.0, "life": [0.25, 0.8], "speed": [0.2, 1.3], "spread": 60.0, "radius": 0.12, "gravity": 0.22, "drag": 1.6, "wind": 0.5, "turbulence": 0.6, "kind": "mist", "size": [0.16, 1.7], "color": ["#ccd4d926", "#d4dbdf00"], "max": 900})),
             Kind::Dust => ("dust", json!({"burst": 0, "duration": 0.0, "life": [2.0, 5.5], "speed": [0.2, 1.1], "spread": 75.0, "radius": 0.2, "gravity": -0.004, "drag": 1.1, "wind": 0.6, "turbulence": 0.6, "size": [0.4, 4.4], "color": ["#a08c6c90", "#b4a48800"], "max": 800})),
             Kind::Sand => ("dust", json!({"burst": 0, "duration": 0.0, "life": [0.9, 2.6], "speed": [0.4, 1.8], "spread": 60.0, "radius": 0.18, "gravity": 0.10, "drag": 1.3, "size": [0.3, 2.4], "color": ["#c9ae7cb0", "#d2bc9200"], "max": 700})),
             Kind::Snow => ("dust", json!({"burst": 0, "duration": 0.0, "life": [0.7, 2.2], "speed": [0.4, 2.0], "spread": 60.0, "radius": 0.18, "gravity": 0.13, "drag": 1.4, "size": [0.25, 1.9], "color": ["#eef4fab8", "#f4f8fc00"], "max": 700})),
@@ -62,8 +62,8 @@ pub fn thrown(under: Under, wet: f64, speed: f64, slip: f64) -> Option<(Kind, f6
     let (kind, rate) = match under {
         // rubber smokes when it slides faster than a braking tyre on its edge does
         Under::Asphalt | Under::Concrete | Under::Cobbles | Under::Rock if wet < 0.3 => (Kind::Smoke, (slip - 3.0).max(0.0) * 9.0),
-        // a wisp at the tyres in town, a plume on the motorway
-        Under::Asphalt | Under::Concrete | Under::Cobbles | Under::Rock => (Kind::Spray, wet * (roll * roll * 0.16 + slide * 4.0)),
+        // a low fine mist at the tyres in town, a plume on the motorway (`mist`): always many small puffs, never a few big ones
+        Under::Asphalt | Under::Concrete | Under::Cobbles | Under::Rock => (Kind::Spray, wet * (roll * 8.0 + slide * 4.0)),
         Under::Gravel | Under::Dirt if wet < 0.5 => (Kind::Dust, dry * (roll * 1.7 + slide * 6.0)),
         Under::Gravel => (Kind::Spray, wet * (roll * 1.5 + slide * 3.0)),
         Under::Dirt | Under::Mud => (Kind::Mud, roll * 3.0 + slide * 7.0),
@@ -75,6 +75,11 @@ pub fn thrown(under: Under, wet: f64, speed: f64, slip: f64) -> Option<(Kind, f6
         Under::Ice => (Kind::Snow, slide * 1.0),
     };
     (rate > 0.5).then_some((kind, rate.min(110.0)))
+}
+
+/// How large the puffs of spray are at `speed` m/s against those of a car on the motorway.
+pub fn mist(speed: f64) -> f64 {
+    (speed / 24.0).clamp(0.25, 1.15)
 }
 
 /// The water a wheel throws aside that runs `depth` metres deep in it, particles a second: a wet film is `thrown`'s
@@ -129,7 +134,8 @@ pub fn tick(e: &mut Engine, dt: f64) {
             if surface - foot.y < 0.05
                 && let Some((kind, rate)) = thrown(under, wet, speed, slip)
             {
-                out.push(((v.id, kind), foot, vel.as_vec3(), rate * far, s.com_v));
+                let lift = if kind == Kind::Spray { DVec3::Y * vel.y * (mist(speed) - 1.0) } else { DVec3::ZERO };
+                out.push(((v.id, kind), foot, (vel + lift).as_vec3(), rate * far, s.com_v));
             }
         }
     }
@@ -161,7 +167,7 @@ pub fn tick(e: &mut Engine, dt: f64) {
             p.owed -= 1.0;
             // (strung out along the way the wheel came this frame, not all at one spot)
             let back = way * (p.owed as f64 / (rate * dt).max(1.0)).min(1.0) * dt;
-            em.throw((at - back - p.at).as_vec3(), vel);
+            em.throw((at - back - p.at).as_vec3(), vel, if key.1 == Kind::Spray { mist(way.length()) as f32 } else { 1.0 });
         }
     }
     e.vehicles.sprays = sprays;
@@ -182,6 +188,9 @@ mod tests {
         assert_eq!(kind(Under::Dirt, 1.0, 20.0, 0.5), Some(Kind::Mud));
         assert_eq!(kind(Under::Snow, 0.0, 15.0, 0.5), Some(Kind::Snow));
         assert_eq!(kind(Under::Sand, 0.0, 1.0, 0.0), None);
+        // in town the spray is a fine mist: as many puffs as on the motorway or nearly, but small ones
+        let wet = |v| thrown(Under::Asphalt, 1.0, v, 0.3).unwrap().1;
+        assert!(wet(9.0) >= 35.0 && wet(25.0) > wet(9.0) && mist(9.0) < 0.5 && mist(30.0) > 1.0);
         // a ford splashes with speed and depth, and only when there is water
         assert_eq!(wash(-0.1, 20.0, 0.0), 0.0);
         assert!(wash(0.1, 12.0, 0.0) > wash(0.1, 5.0, 0.0) && wash(0.1, 12.0, 0.0) > wash(0.03, 12.0, 0.0));

@@ -428,7 +428,8 @@ impl F {
 
     /// A jug, tankards and a loaf: an old table with someone at it.
     pub(super) fn jug(&mut self, at: Vec3, yaw: f32, h: f32) {
-        let m = plain(self.any(&[[0.55, 0.38, 0.28], [0.62, 0.52, 0.4], [0.4, 0.36, 0.3]]), 0.5);
+        // (stoneware grey, a green lead glaze, buff and brown clay)
+        let m = plain(self.any(&[[0.47, 0.35, 0.27], [0.62, 0.54, 0.43], [0.42, 0.41, 0.38], [0.24, 0.31, 0.21]]), 0.34);
         self.stand_at(at, yaw, |f| {
             let r = h * 0.34;
             f.k.turned(Vec3::ZERO, &[(r * 0.62, 0.0), (r * 0.92, h * 0.16), (r, h * 0.36), (r * 0.78, h * 0.62), (r * 0.54, h * 0.8), (r * 0.62, h), (r * 0.54, h), (r * 0.45, h * 0.82), (0.0, h * 0.7)], 16, [1.0; 2], &m);

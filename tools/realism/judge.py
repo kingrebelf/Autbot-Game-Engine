@@ -193,7 +193,8 @@ def camera(e, v, undo):
 
         def thick(k):  # wooded all round, level and dry
             near = [land[n]["forest_density"] for n in ((k[0] + a, k[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)) if n in land]
-            return sum(near) / 9 - 0.01 * land[k]["slope_deg"] - (9 if land[k]["underwater"] else 0)
+            wrong = land[k]["underwater"] or land[k]["biome"] != v.get("biome", land[k]["biome"])
+            return sum(near) / 9 - 0.01 * land[k]["slope_deg"] - (9 if wrong else 0)
 
         k = max(land, key=thick)
         x, z = pts[k[0] * 17 + k[1]]
@@ -244,7 +245,11 @@ def avenue(e, v):
     x, z = at[a][0] + dx * 35, at[a][1] + dz * 35
     lane = e.call("road_network_info", {"near": [x, z]})  # a bridge stands above the ground
     y = lane["start"][1] + (lane["end"][1] - lane["start"][1]) * lane["s"] / lane["length"]
-    return {"x": x, "y": max(y, height(e, x, z)) + 1.65, "z": z, "yaw": math.degrees(math.atan2(dx, -dz)) % 360, "pitch": v.get("pitch", 0)}
+    yaw = (math.degrees(math.atan2(dx, -dz)) + v.get("turn", 0)) % 360
+    if "side" in v:  # metres to the right of the middle: on the pavement
+        x, z = x - dz * v["side"], z + dx * v["side"]
+        y = height(e, x, z)
+    return {"x": x, "y": max(y, height(e, x, z)) + 1.65, "z": z, "yaw": yaw, "pitch": v.get("pitch", 0)}
 
 
 def shops(e, v):

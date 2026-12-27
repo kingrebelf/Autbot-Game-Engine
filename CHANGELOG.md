@@ -28,6 +28,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - They stay full: drivers follow the wide streets rather than turning off into side streets, and when the clock is set to another time
   of day, that hour's cars are on the streets at once. Fewer black cars, more silver, blue and red ones.
 
+### Brooks that lie level
+- A brook runs from pool to pool: each pool is as level as a table, with a short run over stones down to the next. Its bed is flat
+  and of washed stones, its edge is ragged, and its banks are dry a hand's breadth above the water.
+
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
   people share one of the 48 bodies. Two people in the same body who walk up to each other change into different ones out of sight.
@@ -121,6 +125,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
+
+### Old plaster, mixed slabs, tiled bakeries
+- Old limewashed walls have hair cracks, chips down to the clay and patches laid later.
+- Stone floors of old rooms are laid from slabs of many sizes and shades. They were almost all alike.
+- Wood, clay, plaster and stone keep their own colours by firelight, and old wood is greyer.
+- Shops that sell food have glazed tiles up to the height of a hand, and air vents, a smoke detector and a hatch in the ceiling.
+- Cases, counters, shelves, tables and chairs shade the floor round them.
+- Fireflies are smaller and dimmer, and no two shine alike.
 
 ### Dark corners, sooty hoods
 - The night outside a lit room is dark in every room. As soon as a lamp or a fire burned, the meadow stood bright again.
@@ -307,7 +319,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Rain on cars, glass and walls
 - Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
-- Cars on wet roads throw up a wisp at the tyres in town and a plume at motorway speed.
+- Tyres on wet roads throw up a low, fine mist in town that thins out within a few metres, and a plume at motorway speed.
 - Drops close to the eye are pale smears out of focus, not white sticks. Splashes are small and uneven, few with a crown.
 - Rain reads as a veil: most drops are next to nothing, a few near lamps and against dark walls catch the light, and with
   distance they melt away. Drops on paint and glass show from further off.
@@ -3236,6 +3248,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - A bob lies in smooth strands: its locks were tilted against each other and caught the light one by one, like dabs of paint. Partings show less skin.
 - Trousers fold where they are worn: behind and over the knee, fanning out from the crotch, stacked on the shoe. The large folds are in the mesh, the finer ones in the garment's relief.
 - The underside of brow, nose and chin lies in shade by day.
+
+### Buzz cuts that fade out, even stubble, hands at rest (people version 87)
+- Close-cropped hair thins out to the skin over the last two or three centimetres at the temples and before the ears, and no longer drops single hairs on the forehead.
+- Stubble is an even shadow with hairs in it, not patches of dots.
+- Trousers fall in fewer, longer folds; pale ones no longer look like crumpled paper.
+- Hands hang from nearly open to loosely closed, no two fingers bent alike.
 
 ### Undergrowth where the light falls, closed crowns, grain that rises from its edge
 
