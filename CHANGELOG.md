@@ -74,6 +74,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain on the varnish blurs what it mirrors. A dark car in a city street had a pale patch of sky on its back with a hard, ragged outline.
 
 ### Cars by night
+- Low beams light the road right in front of the car, and the bumper of the next car in a queue is no longer a white bar over a black road.
 - Street lamps and headlamps show as small bright images and streaks in the varnish of a car, and lit shop fronts along its sides.
 - Without ray tracing, the varnish shows houses, windows and clouds with clear edges and no longer as a blur.
 - The colours of cars follow what is sold today: fewer white and silver ones, more black and grey.
