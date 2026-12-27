@@ -30,6 +30,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Broken rock and soft snow
 - High mountains are no longer folded like paper: ridge lines wind, ledges have humps and notches, and walls have rough edges,
   under snow as well as bare. Ground below 260 m above the sea keeps its shape.
+- The shade under the ledges of a big rock wall is long, broken and ragged at its lower edge, not a row of dark rectangles like
+  windows.
+- More and bigger blocks lie at the foot of a cliff, in heaps with bare ground between, and below a high wall single ones have
+  rolled further out.
 - Snow lies on a stone as a rounded cushion with the rock showing at its sides, not as a flat white slab.
 - Sand on a brook's bank covers the stones under it, and more of the bed is washed clean.
 
@@ -38,6 +42,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   and of washed stones, its edge is ragged, and its banks are dry a hand's breadth above the water.
 - The water cuts into one bank and lays a flat bar of gravel and sand on the other, now left, now right, and a brook is wide in one
   place and narrow in the next.
+- The short run from one pool to the next lies slantwise over the bed, not as a straight bar across it.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
