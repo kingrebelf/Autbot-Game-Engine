@@ -93,7 +93,7 @@ fn hand(stiff: f32) -> Hand {
 
 fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
     let mut j = |s: f32| (rng.f() - 0.5) * 2.0 * s;
-    let shirt_collar = Collar { stand: [0.36, 0.22], fall: [0.46, 0.64], open: 0.20, spread: 0.26, thick: 0.0014, puff: 0.0, steep: 0.62, hood: false };
+    let shirt_collar = Collar { stand: [0.36, 0.22], fall: [0.46, 0.64], open: 0.012, spread: 0.34, thick: 0.0014, puff: 0.0016, steep: 0.62, hood: false };
     let wide = |a: f32, b: f32| if man { a } else { b };
     let top = Pattern::default();
     let full = 1.0f32;
