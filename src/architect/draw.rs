@@ -367,7 +367,8 @@ fn footing(b: &super::settlement::Site, planned: f32, ground: &dyn Fn(f32, f32) 
     }
     let need = b.floor_y - low + 0.3;
     // (beside a quay the ground is the sea bed: there the plan's depth and a little more will do)
-    if need <= planned { planned } else { planned + (((need - planned) * 2.0).ceil() * 0.5).min(3.0) }
+    let most = b.pad.map_or(0.0, |p| p - b.ground_min).max(0.0) + 3.0;
+    if need <= planned { planned } else { planned + (((need - planned) * 2.0).ceil() * 0.5).min(most) }
 }
 
 /// What leads up to a building's front door, for people on foot (the population's pavements).
@@ -1586,7 +1587,7 @@ mod road_tests {
         for p in b.obb.corners() {
             assert!(b.floor_y - s.plinth < slope(p.x, p.y), "a gap under the corner {p}: {} deep", s.plinth);
         }
-        assert!(super::seated_on(&b, &|_, _| -30.0).plinth <= flat.plinth + 3.0, "not down to the sea bed");
+        assert!(super::seated_on(&b, &|_, _| -30.0).plinth <= flat.plinth + 4.0, "not down to the sea bed");
     }
 
     #[test]

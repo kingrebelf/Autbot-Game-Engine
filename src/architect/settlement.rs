@@ -632,6 +632,7 @@ fn trim_lots(plan: &mut SettlementPlan, g: &dyn Ground) {
 
 /// Builders cut into the bank and fill below it until the floor meets the street: every pad goes to the level
 /// of the street at its door, as far as a cut of 3.4 m and a fill of 2 m allow.
+/// Blocks and shops rise to a street on an embankment on a taller foot, or their ground floor would lie buried behind it.
 pub(super) fn seat(plan: &mut SettlementPlan, g: &dyn Ground) {
     let roads: Vec<(Vec<Vec2>, f32)> = plan.roads.iter().map(|r| (r.xz(), r.width_m * 0.5)).collect();
     for b in plan.buildings.iter_mut().filter(|b| !b.stilts) {
@@ -657,7 +658,8 @@ pub(super) fn seat(plan: &mut SettlementPlan, g: &dyn Ground) {
             }
             None => g.height(d.x, d.y),
         };
-        let pad = want.min(lo + 2.0).max(hi - 3.4);
+        let rise = if super::terraces::dense(b) { 10.0 } else { 2.0 };
+        let pad = want.min(lo + rise).max(hi - 3.4);
         b.pad = Some(r2(pad));
         b.floor_y = r2(pad + 0.3);
         (b.ground_min, b.ground_max) = (r2(lo), r2(hi));

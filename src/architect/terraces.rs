@@ -134,7 +134,10 @@ pub(super) fn pads(plan: &SettlementPlan) -> Vec<Pad> {
         if whole == [true; 4] {
             close.push(pad(&wider(&b.obb, path), level, ease));
         } else {
-            close.push(Pad { bare: true, ..pad(&wider(&b.obb, [-INSIDE; 4]), level, INSIDE * 0.9) });
+            // (no higher than the land round it: under a floor well above the slope nothing needs filling, and a tall
+            // block of earth would show through the walls)
+            let top = b.land.iter().flatten().fold(f32::MIN, |a, h| a.max(*h)).min(level);
+            close.push(Pad { bare: true, ..pad(&wider(&b.obb, [-INSIDE; 4]), top, INSIDE * 0.9) });
             for k in 0..4 {
                 let wall = turned(&b.obb, k);
                 let runs = if whole[k] { vec![(-wall.half.x, wall.half.x, 0.0)] } else { held(b, k, level) };
