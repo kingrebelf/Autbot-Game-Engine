@@ -2430,7 +2430,7 @@ Start traffic on this body's road network: procedural cars (sedans, estates, hat
 | `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
 | `max_cars` | integer | no | Most cars on the road at once (default 2000); parked cars are extra, up to the same number. |
 | `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
-| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
+| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3; in a city too big to fill, where hardly a kerb is free, 2.7 times as many). Range 0 to 1. |
 | `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
 | `hour` | any | no | Hour of the day for the density profiles, 0-24 (default: follow the clock; null to follow it again). |
 | `materialize_radius` | number | no | Cars within this distance of the camera get a body (default 220 m); the rest are abstract. Range 0 to 2000. |
@@ -2473,7 +2473,7 @@ Change the running traffic's settings: density, car limits, personality mix, par
 | `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
 | `max_cars` | integer | no | Most cars on the road at once (default 2000); parked cars are extra, up to the same number. |
 | `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
-| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
+| `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3; in a city too big to fill, where hardly a kerb is free, 2.7 times as many). Range 0 to 1. |
 | `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
 | `hour` | any | no | Hour of the day for the density profiles, 0-24 (default: follow the clock; null to follow it again). |
 | `materialize_radius` | number | no | Cars within this distance of the camera get a body (default 220 m); the rest are abstract. Range 0 to 2000. |
