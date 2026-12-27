@@ -2697,6 +2697,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // crumble: which band this is, and how massive it is.
         var sand_band = 0.5;
         var massive = 0.0;
+        var sound = 0.0;    // the same close by: 1 on a thick bed of smooth stone
         if (rk_k.z > 0.0) {
             sand_band = bed_tone(bed_y * (1.0 / 34.0) + 0.45 * sin(bed_y * 0.031) + 0.25 * var1, 69u);
             massive = rk_k.z * smoothstep(0.40, 0.58, sand_band + 0.10 * var1) * smoothstep(0.16, 0.34, max(slope, tri_slope)) * smoothstep(40.0, 200.0, dist);
@@ -2706,9 +2707,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let close = rk_k.z * smoothstep(0.16, 0.34, slope) * (1.0 - smoothstep(60.0, 200.0, dist));
             if (close > 0.0) {
                 let thick = bed_tone(bed_y * (1.0 / 3.7) + 0.35 * sin(bed_y * 0.23) + 0.5 * var1, 0x73au);
-                let sound = close * smoothstep(0.38, 0.52, thick + 0.16 * (var2 - 0.5));
-                plain = max(plain, 0.72 * sound);
-                rk.w *= 1.0 - 0.60 * sound;
+                let bed_w = smoothstep(0.38, 0.52, thick + 0.16 * (var2 - 0.5));
+                sound = close * bed_w;
+                plain = max(plain, 0.55 * sound);
+                rk.w *= 1.0 - 0.45 * sound;
+                // (the thick bed stands out over the thin ones, which lie in its shade)
+                rk.a = vec4f(rk.a.rgb * (1.0 - close * (0.16 * (1.0 - bed_w) + 0.9 * bed_w * (1.0 - bed_w))), rk.a.a);
                 rk.b = vec4f(rk.b.xyz, mix(rk.b.w, 1.0, 0.5 * sound));
             }
         }
@@ -2774,6 +2778,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
                         let jn = tnoise3(fl, 1, 5u, 0x734u).x;
                         let jw = 0.022 + 0.05 * bed_px;
                         ks *= 1.0 - 0.55 * massive * (1.0 - smoothstep(0.4 * jw, jw, abs(jn))) * smoothstep(-0.05, 0.15, tnoise3(wp, 1, 5u, 0x735u).x) * (1.0 - smoothstep(2.0, 6.0, bed_px));
+                    }
+                    if (sound > 0.0) {
+                        let jn = tnoise3(fl, 1, 3u, 0x736u).x + 0.12 * tnoise3(wp, 1, 0u, 0x737u).x;
+                        let jw = 0.012 + 0.12 * bed_px;
+                        ks *= 1.0 - 0.60 * sound * (1.0 - smoothstep(0.4 * jw, jw, abs(jn))) * smoothstep(-0.10, 0.15, tnoise3(wp, 1, 3u, 0x738u).x);
                     }
                 }
             }
