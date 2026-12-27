@@ -1453,13 +1453,18 @@ fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32) -> Mosaic {
         let soft = 0.03 + 0.05 * px;
         let shrub = smoothstep(-soft, soft, d.x - 0.44 + 0.14 * tall * p.x - 0.16 * grazed + 0.45 * tw * t.x) * sw;
         c *= mix(vec3f(1.0), vec3f(0.42, 0.50, 0.38), shrub);
-        g += d.yzw * (0.45 * shrub * w);
+        g += d.yzw * (0.22 * shrub * w);
     }
     if (tw > 0.0) {
         c *= 1.0 + 0.50 * tw * smoothstep(-0.25, 0.25, t.x) - 0.28 * tw;
         g += t.yzw * (0.14 * tw * w);
     }
-    return Mosaic(mix(vec3f(1.0), c, pw), g);
+    // Tracks of beasts and people: they keep to one line along the edge of the taller grass and wear it down to pale
+    // earth, a stride wide, plain in some places and lost in others. (The line is a contour of the field of patches.)
+    let line = 10.7 * abs(p.x + 0.10) / max(length(p.yzw), 0.2);
+    let worn = (1.0 - smoothstep(0.25 + 0.30 * px, 0.60 + 0.75 * px, line)) * (1.0 - smoothstep(0.5, 2.4, px)) * smoothstep(-0.35, 0.05, drift);
+    // (as plain on a town's green, whose patches are faint, as out on the hills)
+    return Mosaic(mix(mix(vec3f(1.0), c, pw), vec3f(1.52, 1.27, 1.10), 0.70 * worn * smoothstep(0.02, 0.22, w)), g);
 }
 
 // One ground layer. `uvf` is in far-tile units (15.3 m). Loose ground (`soft` > 1: litter, turf, moss, soil, sand,

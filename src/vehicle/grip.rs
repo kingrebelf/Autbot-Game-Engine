@@ -76,7 +76,7 @@ impl Under {
     pub fn of_road(surface: &str) -> Under {
         match surface {
             "asphalt" | "permeable" => Under::Asphalt,
-            "concrete" | "composite" | "stone_paving" | "paving" => Under::Concrete,
+            "concrete" | "composite" | "stone_paving" | "paving" | "flags" | "squares" => Under::Concrete,
             "cobbles" | "setts" => Under::Cobbles,
             "gravel" => Under::Gravel,
             "grass" => Under::Grass,

@@ -535,6 +535,8 @@ pub fn road_material(surface: &str, region: &str) -> Mat {
         "stone_paving" | "paving" => Mat::new(M_PAVING, [0.55, 0.52, 0.47]),
         // sawn grey flags of a modern square
         "flags" => Mat::new(M_PAVING, [0.41, 0.405, 0.395]).layer(1 | 8 | 16),
+        // cast in squares like a pavement, beside one
+        "squares" => Mat::new(M_PAVING, [0.475, 0.47, 0.455]).layer(1),
         "composite" => Mat::new(M_CONCRETE, [0.56, 0.56, 0.57]),
         // cast in six-metre bays
         "concrete" => Mat::new(M_PAVING, [0.50, 0.495, 0.48]).layer(2),
