@@ -173,17 +173,10 @@ fn water_bed(node: Node, vid: u32, with_bed: bool) -> WBed {
     // (the colour pass wants a delta's plume, which reaches further out than its fan)
     g_plume_on = with_bed;
     w.fall = vec2f(0.0);
-    if ((node.info & 0x8000u) != 0u) {
-        g_flow_on = true;
-        if (shape_on(b)) {
-            w.bed = terrain_height_q(b, gp.wp, gp.dir, shape_q_node(b, node_slot(node), g, k));
-        } else {
-            w.bed = terrain_height(b, gp.wp, gp.dir);
-        }
-        w.wl = g_wl;
-        w.flow = g_rflow;
-        w.fall = vec2f(g_rfall, g_rpool);
-    } else if (with_bed || dist0 < SWELL_FAR) {
+    w.silt = vec4f(g_plume, g_plume_c, g_delta);
+    let river = (node.info & 0x8000u) != 0u;
+    if (river || with_bed || dist0 < SWELL_FAR) {
+        g_flow_on = river;
         // The first look is the vertex's own. On the strip of sand that the waves run up, 24 more: out to 9 m in eight
         // directions, the highest ground on each way, and of those the lowest. A hollow behind a ridge has one all round it,
         // and filled as a round disc of water lying by itself on the sand.
@@ -202,7 +195,13 @@ fn water_bed(node: Node, vid: u32, with_bed: bool) -> WBed {
             if (j == 0) {
                 w.bed = h;
                 w.bar = h;
-                if (h < sea || h > sea + 0.6 || node.cell > 3.0) { break; }
+                if (river) {
+                    w.wl = g_wl;
+                    w.flow = g_rflow;
+                    w.fall = vec2f(g_rfall, g_rpool);
+                }
+                w.silt = vec4f(g_plume, g_plume_c, g_delta);
+                if (h < sea || h > sea + 0.6 || node.cell > 3.0 || w.wl - sea >= 0.01) { break; }
                 w.bar = 1e6;
                 continue;
             }
@@ -211,7 +210,6 @@ fn water_bed(node: Node, vid: u32, with_bed: bool) -> WBed {
             if ((j - 1) % 3 == 2) { w.bar = min(w.bar, way); }
         }
     }
-    w.silt = vec4f(g_plume, g_plume_c, g_delta);
     return w;
 }
 

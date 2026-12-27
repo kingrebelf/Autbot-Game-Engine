@@ -50,6 +50,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   water on the sand is milky with air instead of clear as a pool, and the sand it has just left is darker and shines.
 - Breakers stand half a metre tall in a breeze, with a green face, a grey foot and torn edges; boats and swimmers ride them. As far up as the
   waves run the sand is dark and mirrors the sky. The pale sea floor no longer shows through the far sea as a second horizon.
+- A wave leaves hollows in the sand dry when a ridge lies between them and the sea. They filled as round discs of water lying by themselves.
+- The edge of the water on the sand is torn into tongues and bays, and foam is lumpy, full of holes and warm in the light of a low sun.
 
 ### Full avenues downtown
 - People walk along the main streets, where the shops and stops are, unless the way round is a third longer, so the avenues of a
