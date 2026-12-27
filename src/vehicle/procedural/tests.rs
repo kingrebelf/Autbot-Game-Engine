@@ -360,6 +360,46 @@ fn drivers_fit_their_cars() {
     }
 }
 
+/// Nobody looks through a car by way of its wheel arches: a gap between the lining and the inner wall showed as a
+/// white fleck over the tyre.
+#[test]
+fn wheel_arches_are_closed() {
+    for kind in ["sedan", "hatch", "estate", "suv", "pickup", "classic"] {
+        let (l, s) = look(kind);
+        let m = models::mesh(kind, models::Part::Whole, 0);
+        let at = |i: u32| Vec3::from(m.vertices[i as usize].pos);
+        let tris: Vec<[Vec3; 3]> = m.indices.chunks(3).map(|t| [at(t[0]), at(t[1]) - at(t[0]), at(t[2]) - at(t[0])]).collect();
+        // (which way round the triangles go: the others are not drawn)
+        let outward = |t: &[u32], k: &[Vec3; 3]| k[1].cross(k[2]).dot(crate::anim::unpack_snorm(m.vertices[t[0] as usize].normal)) > 0.0;
+        let turn = if m.indices.chunks(3).zip(&tris).filter(|(t, k)| outward(t, k)).count() * 2 > tris.len() { 1.0 } else { -1.0 };
+        let (hw, r, y) = (l.hw as f32, s.wheel_r as f32, l.axle_r as f32);
+        let mut through = 0;
+        for back in [-0.8, 0.8] {
+            let eye = Vec3::new(-hw - 2.3, 1.5, y + back);
+            for i in 0..60 * 6 {
+                let (a, q) = ((20.0 + 140.0 * (i / 6) as f32 / 59.0).to_radians(), r + 0.042 * (i % 6) as f32 / 5.0);
+                let d = (Vec3::new(-hw + 0.01, r + q * a.sin(), y - q * a.cos()) - eye).normalize();
+                let ground = -eye.y / d.y;
+                let far_side = d.y >= 0.0 || (eye + d * ground).x > hw;
+                let hit = |k: &[Vec3; 3]| {
+                    let h = d.cross(k[2]);
+                    let det = k[1].dot(h);
+                    if det * turn < 1e-10 {
+                        return false;
+                    }
+                    let o = eye - k[0];
+                    let q = o.cross(k[1]);
+                    let (u, w) = (o.dot(h) / det, d.dot(q) / det);
+                    u >= 0.0 && w >= 0.0 && u + w <= 1.0 && k[2].dot(q) / det > 0.0
+                };
+                through += usize::from(far_side && !tris.iter().any(hit));
+            }
+        }
+        println!("{kind}: daylight on {through} of 720 rays");
+        assert!(through <= 1, "{kind}: {through} rays go through");
+    }
+}
+
 /// A bent car's own model is copied in the background: a frame asks and gets it later, a picture gets it at once.
 #[test]
 fn a_bent_car_does_not_hold_the_frame_up() {

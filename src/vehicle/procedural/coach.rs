@@ -831,7 +831,8 @@ impl Coach {
         use std::f64::consts::PI;
         let l = &self.l;
         let ra = self.arch_r();
-        let us = grid(0.0, 1.0, self.step(0.07));
+        // (as fine from further off: a coarse lining leaves daylight between itself and the round edge of the panel)
+        let us = grid(0.0, 1.0, self.step(0.07).min(0.1));
         for a in [l.axle_f, l.axle_r] {
             let xi = l.hw - 0.42;
             b.sheet(&us, &[0.0, 0.5, 1.0], -DVec3::Z, UNDER, |u, v| {
