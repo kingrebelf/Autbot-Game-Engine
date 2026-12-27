@@ -2175,10 +2175,6 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (alluv > 0.0) {
         soil_w = max(soil_w, 0.95 * alluv);
         peb_w = max(peb_w, alluv * (0.25 + 0.6 * smoothstep(0.35, 0.60, patch_n + 0.4 * (var2 - 0.5))));
-        // (running water carries the mud off: the bed itself is washed stones, up to a ragged line at the water's edge)
-        let washed = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl - 0.12, wl + 0.10, h + 0.25 * (var2 - 0.5)));
-        peb_w = max(peb_w, alluv * 0.95 * washed);
-        soil_w *= 1.0 - 0.6 * washed;
     }
     // The rock of the region (rock_kind): bedrock, and the scree and shingle it breaks into.
     var rk_k = vec4f(0.0, 1.0, 0.0, 0.0);
@@ -2198,7 +2194,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (bio) { rk_tint = mix(rk_tint, vec3f(dot(rk_tint, vec3f(0.3, 0.6, 0.1))) * vec3f(1.04, 1.0, 0.93), 0.45 * rk_k.z * (1.0 - max(smoothstep(0.25, 0.65, bs.e.w), i.mesa.x))); }
     }
     // Sand at the waterline.
-    let sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2 * rim, wl + 1.3 * rim, hs + (var2 - 0.5) * 0.6 * rim)) * strand, wet_world);
+    var sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2 * rim, wl + 1.3 * rim, hs + (var2 - 0.5) * 0.6 * rim)) * strand, wet_world);
+    // Running water carries sand and mud off: a brook's bed is washed stones up to a ragged line at the water's edge, with a
+    // bank of sand here and there.
+    if (wet_world && h < wl + 0.4 && dist < 1500.0) {
+        let washed = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl - 0.08, wl + 0.14, h + 0.25 * (var2 - 0.5))) * strand * smoothstep(0.26, 0.40, patch_n + 0.3 * (var2 - 0.5));
+        peb_w = max(peb_w, 0.95 * washed);
+        soil_w *= 1.0 - 0.9 * washed;
+        sand_w *= 1.0 - 0.9 * washed;
+    }
 
     // Which rock, which stones, which bare ground lies here.
     var rk_l = G_ROCK;
@@ -2246,7 +2250,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // (in the order the layers are laid: each covers the ones before it)
             var bare_e = 0.0;
             if (bio) { let tb = bs.a.w * 1.4 - 0.2; bare_e = smoothstep(tb - 0.2, tb + 0.2, patch_n * 0.55 + var2 * 0.45); }
-            if (bare_e > 0.5) { pl = select(bare_l1, bare_l2, bare_m > 0.5); sure = smoothstep(0.5, 0.85, bare_e) * smoothstep(0.0, 0.4, abs(bare_m - 0.5)); } else { sure *= 1.0 - smoothstep(0.15, 0.5, bare_e); }
+            // (two sands lie as deep as each other: closing the depth between them drew the line as a pale loop on a beach)
+            if (bare_e > 0.5) { pl = select(bare_l1, bare_l2, bare_m > 0.5); sure = smoothstep(0.5, 0.85, bare_e) * select(smoothstep(0.0, 0.4, abs(bare_m - 0.5)), 1.0, sandy_g > 0.5); } else { sure *= 1.0 - smoothstep(0.15, 0.5, bare_e); }
             if (soil_w > 0.5) { pl = G_SOIL; sure = smoothstep(0.5, 0.85, soil_w); } else { sure *= 1.0 - smoothstep(0.15, 0.5, soil_w); }
             if (peb_w > 0.5) { pl = peb_l; sure = smoothstep(0.5, 0.85, peb_w); } else { sure *= 1.0 - smoothstep(0.15, 0.5, peb_w); }
             sure *= 1.0 - smoothstep(0.15, 0.5, rock_w);
