@@ -3393,6 +3393,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
         n = normalize(mix(n, geo_n, 0.7 * fd));
         m.roughness = mix(m.roughness, max(m.roughness, 0.6), fd);
     }
+    // (light agent) Wet shingle from a dozen metres off is the same case: every stone is smaller than a pixel and mirrored
+    // another piece of the sky, a fine bluish grain like that of a dark photograph.
+    if (soaked > 0.0 || wet_band > 0.0) {
+        let fs = max(soaked, wet_band) * smoothstep(8.0, 35.0, dist);
+        n = normalize(mix(n, geo_n, 0.80 * fs));
+        m.roughness = mix(m.roughness, max(m.roughness, 0.24), fs);
+    }
     // ice is smooth but for its crevasses (no rock or soil texture under it)
     if (ice_w > 0.0) { n = normalize(mix(n, geo_n, ice_w * 0.85)); }
     m.normal = n;
