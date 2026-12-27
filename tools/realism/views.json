@@ -56,6 +56,7 @@
   {"name": "room_inn_fire", "group": "start", "shows": "the same inn towards its fire", "light": "night", "inside": {"building": {"building": "inn", "x": 30, "z": 30, "era": "medieval", "region": "western_europe"}, "rooms": ["tap", "common", "hall"], "corner": 3}, "settings": {"fov": 60}},
   {"name": "downtown_noon", "group": "city", "shows": "an avenue between towers", "light": "noon", "live": true, "avenue": [300, 2350, 400]},
   {"name": "downtown_rush", "group": "city", "shows": "the same avenue when work ends", "light": "rush", "live": true, "avenue": [300, 2350, 400]},
+  {"name": "crossing_noon", "group": "city", "shows": "people crossing at a junction, from the pavement", "light": "noon", "live": true, "avenue": [300, 2350, 400], "from": 24, "side": 12, "turn": 180},
   {"name": "downtown_rain", "group": "city", "shows": "the same avenue in rain", "light": "rain", "live": true, "avenue": [300, 2350, 400]},
   {"name": "downtown_night", "group": "city", "shows": "the same avenue by night", "light": "night", "live": true, "avenue": [300, 2350, 400]},
   {"name": "downtown_night_rain", "group": "city", "shows": "neon, lamps and headlights on wet asphalt", "light": "night_rain", "live": true, "avenue": [300, 2350, 400]},
