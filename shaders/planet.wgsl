@@ -1231,10 +1231,23 @@ fn ribs(p: WPos, up: vec3f, g: vec3f, seed: u32) -> f32 {
 }
 // The shape of the mountains the planet map lifts, and how much of it a place has. Twins of procgen::range_shape and
 // procgen::range_share.
-fn range_shape(p: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f32 {
+fn range_shape(p0: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f32 {
     let m = max(mtn, 0.0);
     let q = m / (1.0 + m / 600.0);
     let gl = length(g);
+    let j = smoothstep(0.03, 0.12, gl) * smoothstep(260.0, 420.0, above);
+    var jag = 0.0;
+    var bend = vec3f(0.0);
+    if (j > 0.0) {
+        for (var o = 6u; o < 10u; o++) {
+            let f = j * crest_fade(800.0 * exp2(-f32(o)));
+            if (f <= 0.0) { break; }
+            let n = noise_octave(p0, 1, 11u, o, s ^ CREST_SEED);
+            jag += f * select(select(select(0.0, 0.8, o == 9u), 1.5, o == 8u), 2.6, o == 7u) * n.x;
+            bend += f * select(select(0.0, 0.9, o == 7u), 2.2, o == 6u) * n.yzw;
+        }
+    }
+    let p = wpos_add(p0, bend);
     let d = 175.0 * sqrt(min(gl, 0.35)) * (1.7 - 0.7 * smoothstep(400.0, 900.0, above)) + 0.5 * q;
     var cr = 0.0;
     var x = vec3f(0.0);
@@ -1259,9 +1272,10 @@ fn range_shape(p: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f3
     let e = max(above + h - 600.0, 0.0);
     let t = e / (e + 500.0);
     h += smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x.x + x.y + 0.6 * x.z) - 0.35);
+    h += 0.6 * jag;
     let w = smoothstep(0.06, 0.2, gl);
     g_bench = w * vec2f(smoothstep(-0.7, 0.0, x.z) * bench(above + h, 46.0, 0.6 * x.y), smoothstep(-0.6, 0.1, x.x - x.y) * bench(above + h, 15.0, 1.4 * x.z));
-    return h + g_bench.x + g_bench.y;
+    return h + 0.6 * jag + g_bench.x + g_bench.y;
 }
 // (what the thick and the thin beds added at the place range_shape saw last)
 var<private> g_bench: vec2f = vec2f(0.0);
