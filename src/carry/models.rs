@@ -584,7 +584,7 @@ fn backpack(r: &Rig) -> Mesh {
         .collect();
     loft(&mut m, &rs, 16, [true, true], &|i, _| if i >= 3 { trim } else { cloth });
     // zips: over the top and along the pocket
-    let zip = matt([0.25; 3], 0.4);
+    let zip = matt([0.05; 3], 0.5);
     // (on the sack itself: up one side, over its top and down the other)
     let shell: Vec<Vec3> = sack.iter().filter(|r| r.y > top - h * 0.52).map(|r| Vec3::new(r.half.x, r.y, r.off.y - r.half.y * 0.35)).collect();
     let mut arc = shell.clone();
