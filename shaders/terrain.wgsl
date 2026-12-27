@@ -1966,7 +1966,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let turn = round(atan2(lay_n.z, lay_n.x) * (4.0 / PI) + 0.5 * (var2 - 0.5)) * (PI / 4.0);
         let hd = vec2f(cos(turn), sin(turn));
         g_lu = vec3f(hd.y, 0.0, -hd.x);
-        g_lv = vec3f(hd.x * 0.8, -0.6, hd.y * 0.8);
+        // (and tilted as the bank is: 37 degrees, or 58 on a steep one)
+        let tl = select(vec2f(0.8, 0.6), vec2f(0.53, 0.848), lay_slope + 0.06 * (var2 - 0.5) > 0.31);
+        g_lv = vec3f(hd.x * tl.x, -tl.y, hd.y * tl.x);
         uvf = vec2f(dot(p3, g_lu), dot(p3, g_lv));
         dxf = vec2f(dot(d3x, g_lu), dot(d3x, g_lv));
         dyf = vec2f(dot(d3y, g_lu), dot(d3y, g_lv));
@@ -2960,8 +2962,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
     m.roughness = mix(m.roughness, 0.35, wet_all * 0.7);
     if (wet_band > 0.0) {
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
-        m.roughness = mix(m.roughness, mix(0.10, 0.28, smoothstep(40.0, 500.0, dist)), wet_band * (0.35 + 0.6 * bare_g));
-        m.roughness = mix(m.roughness, 0.07, 0.8 * soaked);
+        m.roughness = mix(m.roughness, mix(mix(0.10, 0.34, brook), 0.28, smoothstep(40.0, 500.0, dist)), wet_band * (0.35 + 0.6 * bare_g));
+        m.roughness = mix(m.roughness, mix(0.07, 0.30, brook), 0.8 * soaked);
+        // (what lies under the water has no shine of its own, or the sun lay on a brook's bed like molten metal)
+        m.roughness = mix(m.roughness, mix(max(m.roughness, 0.42), 0.95, smoothstep(-0.02, 0.05, wl - h)), brook);
+        // (silt lies over all of a brook's bed: bare wet earth between its stones and sand was a black hole in the water)
+        if (drowned > 0.0) {
+            let dk = 1.0 - smoothstep(0.006, 0.026, dot(m.albedo, vec3f(0.3, 0.6, 0.1)));
+            m.albedo = mix(m.albedo, vec3f(0.036, 0.034, 0.026), 0.8 * dk * drowned);
+        }
         // the film of water on it mirrors the sky at a low angle
         let fres = pow(1.0 - clamp(dot(-i.rel / max(dist, 1e-3), up), 0.0, 1.0), 4.0);
         m.albedo = mix(m.albedo, mix(vec3f(0.15, 0.20, 0.26), m.albedo, 0.35), min(wet_band * wet_band * bare_g * (0.05 + 0.45 * fres) + soaked * 0.50 * fres, 0.85) * (1.0 - 0.85 * brook));

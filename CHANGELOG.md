@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Brooks that run
+- A brook on a hillside is one run of water from pool to pool. Its pools ended in hard, straight lines with dry stones between them, like
+  sheets of glass laid one behind the other.
+- The water thins out between the stones in an uneven line and breaks white where it drops.
+- The bed under it no longer glints like metal and has no black holes; stones on steep banks are round.
+
 ### Evenings out
 - People of a town have evenings out: dinner, a bar, a walk between them, one grown-up in six on a working day and one in four on
   Fridays and Saturdays. At half past ten at night downtown had nobody on foot.
