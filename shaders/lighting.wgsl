@@ -1873,6 +1873,7 @@ fn film_mirror(rel: vec3f, up: vec3f, px: vec2f, dist: f32, blur: f32) -> vec4f 
     let r = reflect(rel / max(dist, 0.01), up);
     let side_dir = normalize(cross(r, up) + vec3f(1e-5));
     var sum = vec4f(0.0);
+    var top = vec3f(0.0);
     for (var k = 0; k < 3; k++) {
         // (the lobe of a rough surface leans up from the mirror direction)
         let across = fract(turn + f32(k) * 0.382) + fract(turn * 7.0 + f32(k) * 0.618) - 1.0;
@@ -1899,7 +1900,9 @@ fn film_mirror(rel: vec3f, up: vec3f, px: vec2f, dist: f32, blur: f32) -> vec4f 
                 let over = before > 0.0;
                 if (before > 0.15 + 0.35 * noise && !floor_over(rel, q3, side_dir, up, dist, dims)) { continue; }
                 let c = textureSampleLevel(fb_color, lin_sampler, at, 0.0).rgb;
-                sum += vec4f(c * select(1.0, 0.10, over), 1.0);
+                let seen = c * select(1.0, 0.10, over);
+                sum += vec4f(seen, 1.0);
+                if (dot(seen, vec3f(1.0)) > dot(top, vec3f(1.0))) { top = seen; }
                 found = true;
                 break;
             }
@@ -1922,9 +1925,18 @@ fn film_mirror(rel: vec3f, up: vec3f, px: vec2f, dist: f32, blur: f32) -> vec4f 
         }
         // (what stands before the spot is not mirrored in it)
         if (z > 0.5 && z < dist) { continue; }
-        sum += vec4f(textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb, 1.0);
+        let seen = textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb;
+        sum += vec4f(seen, 1.0);
+        if (dot(seen, vec3f(1.0)) > dot(top, vec3f(1.0))) { top = seen; }
     }
     if (sum.a <= 0.001) { return vec4f(0.0); }
+    // (One look in three that meets a far lamp made a bright dot, and a patch of them glittered like sand. The lamp's own
+    // streak is drawn by local_lights: here no look counts for more than twice what the others saw.)
+    if (sum.a > 1.5) {
+        let rest = dot(sum.rgb - top, vec3f(1.0)) / (sum.a - 1.0);
+        let much = dot(top, vec3f(1.0));
+        sum -= vec4f(top * (1.0 - min(2.0 * rest / max(much, 1e-6), 1.0)), 0.0);
+    }
     return vec4f(sum.rgb / sum.a, sum.a / 3.0);
 }
 
