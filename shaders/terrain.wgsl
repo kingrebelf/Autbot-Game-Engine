@@ -2957,12 +2957,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     m.roughness = mix(m.roughness, 0.35, wet_all * 0.7);
     if (wet_band > 0.0) {
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
-        m.roughness = mix(m.roughness, mix(0.10, 0.28, smoothstep(40.0, 500.0, dist)), wet_band * (0.35 + 0.6 * bare_g));
-        m.roughness = mix(m.roughness, mix(0.07, 0.24, brook), 0.8 * soaked);
+        m.roughness = mix(m.roughness, mix(mix(0.10, 0.34, brook), 0.28, smoothstep(40.0, 500.0, dist)), wet_band * (0.35 + 0.6 * bare_g));
+        m.roughness = mix(m.roughness, mix(0.07, 0.30, brook), 0.8 * soaked);
         // (silt lies over all of a brook's bed: bare wet earth between its stones and sand was a black hole in the water)
         if (drowned > 0.0) {
-            let dk = 1.0 - smoothstep(0.015, 0.060, dot(m.albedo, vec3f(0.3, 0.6, 0.1)));
-            m.albedo = mix(m.albedo, vec3f(0.078, 0.070, 0.052), 0.75 * dk * drowned);
+            let dk = 1.0 - smoothstep(0.006, 0.026, dot(m.albedo, vec3f(0.3, 0.6, 0.1)));
+            m.albedo = mix(m.albedo, vec3f(0.036, 0.034, 0.026), 0.8 * dk * drowned);
         }
         // the film of water on it mirrors the sky at a low angle
         let fres = pow(1.0 - clamp(dot(-i.rel / max(dist, 1e-3), up), 0.0, 1.0), 4.0);

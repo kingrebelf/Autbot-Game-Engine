@@ -274,11 +274,12 @@ impl PlanetMap {
                 if small > 0.0 {
                     let rag = vnoise3(p, 1, 2, self.seed ^ BEND_SEED).x;
                     // (and the run lies slantwise over the bed, from the gravel bar down to the cut bank)
-                    let u = out.lv / STEP + 0.4 * rag + 1.2 * (out.bank - 0.5);
+                    let hill = smoothstep(0.04, 0.14, slope);
+                    let u = out.lv / STEP + (0.4 * rag + 1.2 * (out.bank - 0.5)) * (1.0 - 0.85 * hill);
                     let run = u - u.floor();
                     // (on a steep hillside the pools are a stride long: a drop on the last quarter of each stood there as a
                     // stack of separate sheets, so there the water runs on from one to the next)
-                    let lip = mix(0.72, 0.10, smoothstep(0.04, 0.14, slope));
+                    let lip = mix(0.72, 0.10, hill);
                     let lv = STEP * (u.floor() + 0.36 + smoothstep(lip, 1.0, run));
                     let on = small * smoothstep(1.0, 3.0, out.lv);
                     out.rapid = on * smoothstep(lip.max(0.45), lip.max(0.45) + 0.10, run) * (1.0 - smoothstep(0.94, 1.0, run));
