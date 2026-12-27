@@ -253,8 +253,7 @@ impl Form {
             }
         }
         p.pos.iter_mut().zip(&m).zip(&q).for_each(|((p, m), q)| *p = m.m.inverse() * (*q - m.t));
-        // (what faces the skin is the inside of a turned hem: it stays under its own cloth. In the skin it is not seen, and
-        // lifted out by itself it stood through the sleeve as torn corners: it only comes up with the cloth beside it)
+        // (what faces the skin is the inside of a turned hem: it stays under its own cloth)
         let mut face = vec![Vec3::ZERO; q.len()];
         for t in &p.tris {
             let [a, b, c] = t.map(|i| q[i as usize]);
@@ -267,9 +266,6 @@ impl Form {
             for _ in 0..3 {
                 let Some(t) = self.touch(m.m * p.pos[i] + m.t, on, 1) else { break };
                 // (where the skin is taken out, a garment may lie in it by a little: into the armpit)
-                if face[i].dot(t.n) < 0.0 && room.len() == p.pos.len() {
-                    break;
-                }
                 let least = if (0..3).any(|j| t.w[j] > 0.0 && drawn[t.r[j] as usize]) { if face[i].dot(t.n) < 0.0 { 0.0010 } else { 0.0030 } } else if (0..3).any(|j| t.w[j] > 0.0 && beside[t.r[j] as usize]) { -0.0010 } else { -0.018 };
                 if t.d >= least || t.d < -0.05 || t.off > 0.02 {
                     break;
@@ -296,13 +292,16 @@ impl Form {
         // the cloth beside what was lifted comes up with it, less and less: skin that is drawn ends along a line of its
         // triangles, and where cloth had been pressed in under a cardigan that line stood across the chest as teeth
         let mut up: Vec<Vec3> = p.pos.iter().zip(&was).map(|(a, b)| *a - *b).collect();
+        // (the strip turned in at a hem may come up a long way under its cloth, and takes nothing along: its neighbours stood
+        // through a sleeve as torn corners)
+        let strip: Vec<bool> = up.iter().zip(&m).zip(&face).map(|((u, m), f)| (m.m * *u).dot(*f) < 0.0).collect();
         for _ in 0..24 {
             let mut more = false;
             for t in &p.tris {
                 for k in 0..3 {
                     let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
                     let fall = (was[a] - was[b]).length() * 0.3;
-                    for (a, b) in [(a, b), (b, a)] {
+                    for (a, b) in [(a, b), (b, a)].into_iter().filter(|(_, b)| !strip[*b]) {
                         let want = (up[b].length() - fall).min(room[a]);
                         if want > up[a].length() + 1e-5 {
                             up[a] = up[b].normalize_or_zero() * want;
