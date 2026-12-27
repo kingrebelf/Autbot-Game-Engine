@@ -3135,7 +3135,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Where snow lies all over a hillside the wind and the sun bare it in places: ribs, sunny banks and steeper ground come
     // through in streaks, and the hollows and rills between them stay white.
     // (from 8 degrees up: a long snow field on a gentle flank is one white band from afar otherwise)
-    let blown = snow_amt * smoothstep(0.002, 0.02, slope) * (1.0 - quilt);
+    let blown = snow_amt * smoothstep(0.002, 0.02, slope);
     if (blown > 0.0) {
         // (from afar a snow field is broken along the fall line: ribs and moraines the wind bares run down between tongues of
         // snow, and its lower edge is all patches. w9 is the size that is still seen from ten kilometres.)
@@ -3143,7 +3143,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let w1 = 0.9 * w9 + tnoise3(wp, 1, 7u, 0x521u).x + select(0.0, 0.7 * tnoise3(wp, 1, 5u, 0x522u).x, dist < 9000.0) + select(0.0, 0.5 * tnoise3(wp, 1, 3u, 0x523u).x, dist < 2500.0);
         let thin = 0.45 - 0.75 * snow_up + 0.6 * edge_n;
         let hard = 0.10 * edge_near;   // (close by snow ends at an edge, it does not fade out)
-        snow_amt *= 1.0 - 0.92 * smoothstep(0.0, 0.02, blown) * smoothstep(0.05 + hard, 0.35 - hard, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
+        snow_amt *= 1.0 - 0.92 * (1.0 - quilt) * smoothstep(0.0, 0.02, blown) * smoothstep(0.05 + hard, 0.35 - hard, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
     }
     var snow_n = vec3f(0.0);
     var snow_glaze = 0.0;
