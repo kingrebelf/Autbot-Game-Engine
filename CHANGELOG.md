@@ -1013,6 +1013,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
 ### Shops with a trade, a name and rooms to match
+- Downtown corners: the ground between a paved lot and the pavements round it is paved too. A patch of lawn used to lie at the
+  corner of a crossing, and a thin line of grass between the paving and the pavement where a street runs a little further off.
 - Roads: two pieces of a street that lap over each other or meet a few metres past a crossing now meet at one place, so a wide
   one narrows to the other instead of its kerb jumping.
 - Cities: the last faults the road check found in a city of 300,000 people are gone (0 clashes, open ends, jumps in width and bad connectors). Lanes run to where two roads meet end to end instead of stopping 4 m short; both lanes of a wide road go round a turning place side by side; streets that have met another are no longer led across a square; pieces of a street are joined at a crossing, not 9 m past it; kerbs keep their gaps in place when a road grows at its start; a road from an airport gate no longer goes round and crosses itself.
@@ -3465,6 +3467,17 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Rich meadows stand knee-deep, with more flowering stalks at hip height.
 - Trees of one wood differ more in height, and the temperate kinds have their own green: light birch and maple, dark oak
   and spruce.
+
+### Meadows by fields, and leaves in the shade of leaves
+- Between the blades of a meadow lie last year's dead stalks, and the ground under them is straw in light and shade. Prairies
+  are closed sod: they were thinned like the tussocks of dry steppe.
+- Pastures and the margins of fields are meadow, not mown lawn. The grass there stands clear of the ground's mesh, which had
+  covered its feet.
+- Ripe grain varies more in tone and lies less all one way.
+- Leaves on a near bough differ more in size, those by the wood hang in the shade of those at the tip, and the inside of a near
+  crown is darker. Leaf stalks are no longer orange.
+- Rank grass seen from the air is olive, not bright green, and its low shrubs have ragged outlines.
+- Near grass is drawn before the ground, so that ground hidden behind it is not shaded.
 
 ### Chins, shoulders and shoulder seams (people version 91)
 

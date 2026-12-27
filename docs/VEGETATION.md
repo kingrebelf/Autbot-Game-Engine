@@ -149,6 +149,9 @@ cleared town ground, so rough grass, herbs and bushes grow up to the crops, and 
 **Meadows up close.** Where wild grass is dense and not a bunchgrass, its long blades and undergrowth stand taller and
 wider (`lush` in `shaders/grass.wgsl`), and within some 25 m the ground between them is dead grass in the shade (`thatch`
 in `shaders/terrain.wgsl`). Mown lawns, woodland grass, crops and straw-coloured grassland keep their own.
+Nearly half of the short blades within 9 m are last year's, lying flat (`lying`). A field's edit is no lawn (`drained_run` in
+`shaders/planet.wgsl`): pastures and margins are meadow. The near grass is drawn before the terrain, whose pixels are dear, and
+the far sward after it.
 
 **Meadows from the air** (`meadow_mosaic` in `shaders/terrain.wgsl`). Past the reach of the blades, open wild grass is
 painted as a mosaic: patches of tall and of grazed grass about 11 m across with clear edges, low shrubs 5 m apart that

@@ -1442,19 +1442,21 @@ fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32) -> Mosaic {
     var c = mix(vec3f(1.0), vec3f(0.64, 0.70, 0.60), tall) * mix(vec3f(1.0), vec3f(1.30, 1.16, 0.96), grazed);
     // (the tall patch stands knee-high: its near rim is lit or shaded)
     var g = p.yzw * (0.16 * tall * (1.0 - tall) * 4.0 * pw);
+    let tw = 1.0 - smoothstep(0.6, 1.6, px);
+    var t = vec4f(0.0);
+    if (tw > 0.0) { t = vnoise3(wp, 3, 3u, 71u); }
     let sw = 1.0 - smoothstep(1.4, 3.2, px);
     if (sw > 0.0) {
+        // (the tussocks break up their outline: a smooth one is a blot)
         // low shrubs, in company: more of them in the tall grass, few on the grazed turf
         let d = vnoise3(wp, 3, 4u, 67u);
-        let soft = 0.05 + 0.05 * px;
-        let shrub = smoothstep(-soft, soft, d.x - 0.44 + 0.14 * tall * p.x - 0.16 * grazed) * sw;
+        let soft = 0.03 + 0.05 * px;
+        let shrub = smoothstep(-soft, soft, d.x - 0.44 + 0.14 * tall * p.x - 0.16 * grazed + 0.45 * tw * t.x) * sw;
         c *= mix(vec3f(1.0), vec3f(0.42, 0.50, 0.38), shrub);
         g += d.yzw * (0.45 * shrub * w);
     }
-    let tw = 1.0 - smoothstep(0.6, 1.6, px);
     if (tw > 0.0) {
-        let t = vnoise3(wp, 3, 3u, 71u);
-        c *= 1.0 + 0.34 * tw * smoothstep(-0.35, 0.35, t.x) - 0.20 * tw;
+        c *= 1.0 + 0.50 * tw * smoothstep(-0.25, 0.25, t.x) - 0.28 * tw;
         g += t.yzw * (0.14 * tw * w);
     }
     return Mosaic(mix(vec3f(1.0), c, pw), g);
@@ -2351,7 +2353,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let thatch = (1.0 - smoothstep(7.0, 26.0, dist)) * (1.0 - forest) * (1.0 - dry_bio) * (1.0 - tended.y) * select(0.0, 1.0, G.misc.y > 20.0);
     if (thatch > 0.0) {
         let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
-        g.a = vec4f(mix(g.a.rgb, k * mix(vec3f(0.86, 0.72, 0.42), vec3f(0.60, 0.68, 0.38), var2) * (0.72 + 0.50 * patch_n), 0.68 * thatch), g.a.a);
+        // (dead grass is straw whatever the living is: the biome's tint, laid over it below, is taken back; and light
+        // falls only on its topmost stalks)
+        let living = select(vec3f(1.0), max(bs.a.rgb, vec3f(0.3)), bio);
+        let straw = mix(vec3f(1.22, 0.98, 0.64), vec3f(0.88, 0.82, 0.50), var2) / living;
+        g.a = vec4f(mix(g.a.rgb, k * straw * (0.72 + 0.50 * patch_n) * mix(0.50, 1.45, smoothstep(0.25, 0.75, g.a.a)), 0.75 * thatch), g.a.a);
     }
     // seasons: the thatch and the far sward go the way of the blades (common.wgsl), patch by patch
     if (g_sea.y + g_sea.z > 0.0) {
@@ -3320,6 +3326,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         n = normalize(n - (dg - up * dot(dg, up)) * sward_far);
         let tv = clamp(sward * 0.75 + tuss * 0.6, -1.0, 1.0);
         m.albedo *= mix(vec3f(1.0), mix(vec3f(0.62, 0.70, 0.62), vec3f(1.30, 1.24, 1.02), tv * 0.5 + 0.5), sward_far * 0.85);
+        // (from some way off one sees a meadow's stalks and seed heads over its leaves: however rank and green the grass of
+        // a wet place is, as a whole it is olive)
+        let rank_g = 0.70 * sward_far * smoothstep(1.12, 1.60, m.albedo.g / max(m.albedo.r, 1e-3)) * smoothstep(25.0, 110.0, dist);
+        m.albedo = mix(m.albedo, dot(m.albedo, vec3f(0.3, 0.6, 0.1)) * vec3f(1.10, 1.03, 0.58), rank_g);
         // From the air: a mosaic of tall and short grass with clear edges, and tussocks, rushes and knee-high shrubs dotted
         // over it. A meadow with nothing between the tufts and the hummocks is green paint from 100 m up. (At most
         // three noise lookups; a town's lawns stay nearly even.)
