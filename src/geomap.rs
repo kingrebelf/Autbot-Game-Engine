@@ -269,7 +269,8 @@ impl PlanetMap {
                 let small = (1.0 - smoothstep(4.0, 9.0, out.vw)) * (1.0 - smoothstep(out.hw + 0.3, out.hw + 2.0, out.d));
                 if small > 0.0 {
                     let rag = vnoise3(p, 1, 2, self.seed ^ BEND_SEED).x;
-                    let u = out.lv / STEP + 0.4 * rag;
+                    // (and the run lies slantwise over the bed, from the gravel bar down to the cut bank)
+                    let u = out.lv / STEP + 0.4 * rag + 1.2 * (out.bank - 0.5);
                     let run = u - u.floor();
                     let lv = STEP * (u.floor() + 0.36 + smoothstep(0.72, 1.0, run));
                     let on = small * smoothstep(1.0, 3.0, out.lv);

@@ -42,6 +42,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   and of washed stones, its edge is ragged, and its banks are dry a hand's breadth above the water.
 - The water cuts into one bank and lays a flat bar of gravel and sand on the other, now left, now right, and a brook is wide in one
   place and narrow in the next.
+- The short run from one pool to the next lies slantwise over the bed, not as a straight bar across it.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
