@@ -204,13 +204,13 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     // (it wanders by some millimetres, slowly and quickly: one even bow is a wig's)
     let ragged = 0.022 * (q.x * 9.0 + line[2] * 13.0).sin() + 0.014 * (q.x * 23.0 + line[1] * 9.0).sin() + 0.009 * (q.x * 61.0 + line[2] * 20.0).sin();
     // (a man's turns a corner at the temple, though a round one; a woman's runs down in one bow)
-    let turn = if back < 0.0 { 0.27 } else { 0.25 };
-    let edge = |x: f32| 0.045 * sstep(0.12, 0.42, x) - 0.66 * sstep(turn, 0.79, x);
+    let turn = if back < 0.0 { 0.27 } else { 0.25 + 0.11 * b };
+    let edge = |x: f32| 0.045 * sstep(0.12, 0.42, x) - 0.66 * sstep(turn, 0.79 - 0.04 * b, x);
     let bay = |x: f32| 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x));
     // (as much brow over the eyes as nose below them; the first hairs are thin, so one sees it begin a finger higher.
     // A hairline that goes back started where a young one is)
     let young = 0.04 * (1.0 - b) + 0.07 * sstep(0.0, -0.12, back);
-    let front = 7.82 - young - peak + ragged + 0.05 * line[1] + edge(x);
+    let front = 7.82 + 0.05 * b - young - peak + ragged + 0.05 * line[1] + edge(x);
     // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it. It
     // recedes from the front, and thins out before it goes, over centimetres: a receding hairline is no line. Half of
     // that lies before where it would have ended. The sides stay)
@@ -877,7 +877,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     match style {
         "buzz" => cropped(&h, &mut sink, &mut rng, &d, &ink, 1480),
         "fade" => {
-            cropped(&h, &mut sink, &mut rng, &d, &ink, 1300);
+            cropped(&h, &mut sink, &mut rng, &d, &ink, 1130);
             locks(&h, &mut sink, &mut rng, &d, &ink);
         }
         "afro" if r.hair_style == "fade" => {
@@ -1218,9 +1218,9 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     let layers: Vec<Layer> = match h.style {
         "long" => vec![lay(162, 0.0, 0.25, 16.4, 0, [0.46, 0.66], 0.08), lay(214, 0.3, 0.75, 13.6, 0, [0.60, 0.88], 0.12), lay(204, 0.75, 1.0, 9.3, 1, [0.68, 0.96], 0.18), lay(62, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.35)],
         "bob" => vec![lay(190, 0.0, 0.25, 16.0, 0, [0.42, 0.62], 0.08), lay(335, 0.3, 0.75, 12.0, 0, [0.56, 0.87], 0.12), lay(280, 0.75, 1.0, 8.0, 1, [0.66, 0.96], 0.18), lay(70, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.22)],
-        "curly" => vec![lay(158, 0.0, 0.3, 13.1, 3, [0.25, 0.5], 0.4), lay(268, 0.3, 1.0, 10.6, 3, [0.4, 0.95], 0.8), lay(101, 0.8, 1.25, 9.3, 4, [0.6, 1.0], 1.2)],
-        "ponytail" | "bun" => vec![lay(286, 0.0, 0.5, 11.8, 0, [0.6, 0.6], 0.1), lay(284, 0.5, 1.0, 8.6, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
-        "fade" => vec![lay(390, 0.0, 0.5, 8.0, 0, [0.6, 0.8], 0.3), lay(390, 0.5, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
+        "curly" => vec![lay(150, 0.0, 0.3, 13.4, 3, [0.25, 0.5], 0.4), lay(250, 0.3, 1.0, 11.0, 3, [0.4, 0.95], 0.8), lay(101, 0.8, 1.25, 9.3, 4, [0.6, 1.0], 1.2)],
+        "ponytail" | "bun" => vec![lay(254, 0.0, 0.5, 11.8, 0, [0.6, 0.6], 0.1), lay(252, 0.5, 1.0, 8.6, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
+        "fade" => vec![lay(348, 0.0, 0.5, 8.0, 0, [0.6, 0.8], 0.3), lay(348, 0.5, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
         _ => vec![lay(316, 0.0, 0.4, 10.7, 0, [0.70, 0.80], 0.2), lay(430, 0.4, 1.0, 9.0, 1, [0.80, 1.0], 0.35), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
     };
     let guides_n = ((if long { 130.0 } else if curly { 190.0 } else { 260.0 }) * d.n.powf(0.6)) as usize;
