@@ -488,7 +488,27 @@ pub(super) fn ease_jogs(roads: &mut [Road], others: &[Road], solid: &[Obb], grou
             let Some((_, d)) = kink.filter(|k| two && j < own && k.1 + 9.0 < len) else { continue };
             let s = d + 1.0;
             let (q, t) = geom::poly_at(&l, if last { len - s } else { s });
-            let Some((s2, c)) = ease(&lines, solid, j, e, q, if last { -t } else { t }) else { continue };
+            let Some((s2, c)) = ease(&lines, solid, j, e, q, if last { -t } else { t }) else {
+                // nor is there room for that: it runs straight to the joint, and the other road bends to go on from there
+                let far = tip(&l, !last);
+                let to = (p - far.0).normalize_or_zero();
+                if len < 40.0 && to.dot(-far.1) > 0.97 && let Some((s2, c)) = ease(&lines, solid, j, e, p, -to) {
+                    let n = l.len() - 1;
+                    for i in 0..=n {
+                        let v = l[0].lerp(l[n], i as f32 / n as f32);
+                        [roads[k].points[i][0], roads[k].points[i][2]] = v.into();
+                        (roads[k].ground[i], roads[k].water[i]) = ground.height_water(v.x, v.y);
+                    }
+                    roads[k].length_m = l[0].distance(l[n]);
+                    let y1 = y(&roads[k], last);
+                    lead(&mut roads[j], e, s2, &c, y1, ground);
+                    for i in [k, j] {
+                        lines.0[i] = Lines::new(std::iter::once(&roads[i])).0.remove(0);
+                        changed[i] = true;
+                    }
+                }
+                continue;
+            };
             let finish = roads[k].finish[usize::from(last)];
             roads[k].cut(last, q, s);
             roads[k].finish[usize::from(last)] = finish;
