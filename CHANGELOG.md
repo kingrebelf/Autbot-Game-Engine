@@ -8,6 +8,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - People walk along the main streets, where the shops and stops are, unless the way round is a third longer, so the avenues of a
   city are fuller than its side streets.
 - The avenues of a big city have as many cars as wait at their lights at that hour, not as many as would pass on a free road.
+- They stay full: drivers follow the wide streets rather than turning off into side streets, and when the clock is set to another time
+  of day, that hour's cars are on the streets at once. Fewer black cars, more silver, blue and red ones.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several

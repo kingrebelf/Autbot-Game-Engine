@@ -1438,3 +1438,45 @@ fn touch_survey_of_a_saved_city() {
         println!("    {} trips, {:.1} km/h, {} clamps", sim.stats.trips_done, sim.stats.mean_speed_ms * 3.6, sim.stats.hard_clamps);
     }
 }
+
+/// Do the avenues round the camera keep the cars they ask for, and get them when the clock is set to the evening?
+#[test]
+#[ignore = "a survey: needs AUTBOT_ROADS, the `roads` of a saved city's scene"]
+fn cars_on_the_avenues_of_a_saved_city() {
+    let v: std::collections::BTreeMap<String, RoadNetwork> = serde_json::from_slice(&std::fs::read(std::env::var("AUTBOT_ROADS").unwrap()).unwrap()).unwrap();
+    let mut net = v.into_values().next().unwrap();
+    net.rebuild_all();
+    for at in [Vec2::new(300.0, 2300.0), Vec2::new(750.0, 2300.0), Vec2::new(300.0, 2900.0)] {
+        let mut sim = TrafficSim::new(TrafficConfig { seed: 5, ..Default::default() });
+        sim.hour = 12.6;
+        sim.focus = Some(at);
+        spawn::fill(&mut sim, &mut net);
+        for k in 0..10 {
+            if k == 5 {
+                sim.hour = 17.2;
+            }
+            let (mut have, mut want, mut km, mut close, mut moving) = ([0; 2], [0.0; 2], [0.0; 2], 0, 0);
+            for (l, len) in sim.index.lanes.clone() {
+                let Some(x) = net.lane(l) else { continue };
+                if geom::xz(x.points[x.points.len() / 2]).distance(at) > 450.0 {
+                    continue;
+                }
+                let wide = (x.left.is_some() || x.right.is_some()) as usize;
+                want[wide] += spawn::asked(&sim, &net, l);
+                km[wide] += len / 1000.0;
+                for c in sim.cars.iter().filter(|c| c.seg == Seg::Lane(l) && matches!(c.state, CarState::Driving)) {
+                    have[wide] += 1;
+                    close += (wide == 1 && c.pos.is_some_and(|p| p.distance(at) < 100.0)) as u32;
+                    moving += (wide == 1 && c.v > 1.0) as u32;
+                }
+            }
+            if k == 5 {
+                sim.step(&mut net, 0.05);
+            }
+            println!("{at} {:.1} h after {:3} s: avenues {} cars, asked {:.0}, on {:.1} km ({moving} moving, {close} within 100 m); streets {}, asked {:.0}, on {:.1} km; all {} of {:.0}", sim.hour, k * 45, have[1], want[1], km[1], have[0], want[0], km[0], sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).count(), sim.stats.target);
+            for _ in 0..(45.0 / 0.05) as usize {
+                sim.step(&mut net, 0.05);
+            }
+        }
+    }
+}
