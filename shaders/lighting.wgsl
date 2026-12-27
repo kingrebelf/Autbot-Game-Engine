@@ -566,7 +566,8 @@ fn room_window(a: vec4f, h: vec3f, l: vec3f, ln: vec3f, Ls: vec3f, spread: f32) 
     let r2 = max(dot(d, d), 1e-4);
     let ir = inverseSqrt(r2);
     let f = area * max(dot(ln, d) * ir, 0.0) * max(dot(o, d) * ir, 0.0) / (PI * r2 + area);
-    let near = area * 1.9 / (1.0 + spread * r2 * ir);
+    // (the wall the window is in gets least of it back, the one it looks at most)
+    let near = area * 2.3 / (1.0 + spread * r2 * ir) * (0.80 + 0.45 * dot(ln, d) * ir);
     return vec4f(f, smoothstep(-0.12, 0.18, d.y * ir), near, near * max(dot(o, Ls), 0.0) * 0.45);
 }
 
@@ -606,7 +607,7 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     var near = vec2f(0.0);
     if (n_win > 0u) {
         let Ls = room_dir(i, G.sun_dir.xyz, up);
-        let spread = 1.8 / max(h.x, h.z);
+        let spread = 2.7 / max(h.x, h.z);
         for (var k = 0u; k < n_win; k += 4u) {
             let s = LL.l[at + k / 4u];
             let a = room_window(s.pos_range, h, l, ln, Ls, spread);
@@ -622,6 +623,10 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     }
     // the light that comes in lights the room again from its walls, most near the window; and the sun's patch does
     let bounced = (rm_sky * 0.6 + rm_ground * 0.2) * near.x + sun * near.y;
+    // By day the lamps' own even share is spread the same way: a room is lighter towards its windows, its far end and its
+    // ceiling there darker, or every wall would show one flat colour.
+    let day = select(0.0, smoothstep(0.03, 0.30, rm_sky.g), n_win > 0u);
+    let lean = mix(1.0, 0.52 + 1.05 * near.x / (near.x + 1.3), day);
     // corners see less of the room, and what stands on the floor shades it
     let g = h - abs(l);
     // (a narrow shade right in the angle and a wide one round it; by the light of a hearth, which comes from one side and
@@ -646,7 +651,7 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
         hearth = 0.10 + 1.7 / (1.0 + dot(q, q) * 0.22);
     }
     let back = boards * (dot(r1.color.rgb, vec3f(0.33)) * burn * 1.6 * below * below / (4.0 * h.x * h.z));
-    return (r1.color.rgb * burn * (lamps.x + lamps.y * vec3f(1.24, 0.96, 0.62)) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn + r1.shadow.rgb * hearth + back + bounced * r0.color.rgb) * open;
+    return (r1.color.rgb * burn * (lamps.x + lamps.y * vec3f(1.24, 0.96, 0.62)) + direct) * sqrt(open) * open + (r0.pos_range.rgb * burn * lean + r1.shadow.rgb * hearth + back + bounced * r0.color.rgb) * open;
 }
 
 fn room_light(p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {

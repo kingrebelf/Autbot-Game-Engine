@@ -156,8 +156,21 @@ impl F {
                 let k = (self.w / 0.8) as usize;
                 for i in 0..k {
                     let (j, q) = (self.r.range([-0.05, 0.05]), self.r.range([0.0, 0.5]));
-                    let c = v3(-w + self.w * (i as f32 + 0.5) / k as f32 + j, 0.0, d + 0.35);
+                    let c = v3(-w + self.w * (i as f32 + 0.5) / k as f32 + j, 0.0, d + if self.e < 4 { 0.29 } else { 0.35 });
                     floor_shade(&mut self.k, c, 0.34, 0.34, 0.45);
+                    if self.e < 4 {
+                        // a slab of elm on three stout legs that go right through it, with rungs between them
+                        let elm = [wd, dark, self.c.pale][self.r.int(0, 2) as usize];
+                        self.k.turned(c, &[(0.0, 0.655), (0.15, 0.655), (0.168, 0.668), (0.17, 0.69), (0.158, 0.703), (0.08, 0.698), (0.0, 0.695)], 22, [1.0; 2], &elm);
+                        let at = |a: usize, y: f32| { let t = a as f32 * TAU / 3.0 + q * 2.0; c + v3(t.cos(), 0.0, t.sin()) * (0.10 + 0.085 * (1.0 - y / 0.7)) + Vec3::Y * y };
+                        for a in 0..3 {
+                            self.k.turned_between(at(a, 0.0), at(a, 0.699), &[(0.016, 0.0), (0.021, 0.25), (0.024, 0.45), (0.02, 0.8), (0.017, 1.0), (0.0, 1.0)], 10, &elm);
+                            let y = 0.2 + 0.05 * a as f32;
+                            self.k.turned_between(at(a, y), at(a + 1, y), &[(0.009, 0.0), (0.014, 0.5), (0.009, 1.0)], 8, &elm);
+                            floor_shade(&mut self.k, at(a, 0.0), 0.07, 0.07, 0.85);
+                        }
+                        continue;
+                    }
                     self.k.turned(c, &[(0.0, 0.69), (0.155, 0.69), (0.165, 0.7), (0.175, 0.725), (0.17, 0.75), (0.13, 0.768), (0.0, 0.774)], 40, [1.0; 2], &cloth);
                     self.k.turned(c, &[(0.166, 0.694), (0.172, 0.7), (0.166, 0.706)], 40, [1.0; 2], &metal);
                     let at = |t: f32, y: f32| c + v3(t.cos(), 0.0, t.sin()) * (0.115 + 0.075 * (1.0 - y / 0.7)) + Vec3::Y * y;
@@ -843,6 +856,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         // soot and ash trodden out over the floor in front
         floor_shade(&mut self.k, v3(0.0, 0.0, d), w * 1.15, 0.75, 0.4);
         floor_shade(&mut self.k, v3(w * 0.25, 0.0, d + 0.12), w * 0.5, 0.35, 0.35);
+        self.hearthside(w, d);
         if breast {
             self.k.soft([-w - 0.08, top, -d], [w + 0.08, top + 0.05, d - 0.05], 0.015, &stone);
             // a clock and candlesticks on the shelf
@@ -909,6 +923,41 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
                 }
             }
         }
+    }
+
+    /// What lies about a hearth in use: ash and bits of charcoal raked out over the slab, logs drying beside it, a poker.
+    fn hearthside(&mut self, w: f32, d: f32) {
+        let bits = [plain([0.30, 0.285, 0.265], 1.0), plain([0.42, 0.40, 0.37], 1.0), plain([0.035, 0.032, 0.03], 1.0)];
+        for i in 0..70 {
+            // (most right before the mouth, a few kicked over the edge onto the floor)
+            let (x, out) = (self.r.range([-1.0, 1.0]) * self.r.range([0.2, 1.0]) * w * 0.8, self.r.range([0.0, 1.0]));
+            let z = d - 0.17 + out * out * 0.42;
+            let s = self.r.range([0.0025, 0.009]) * if i % 9 == 0 { 1.7 } else { 1.0 };
+            let y = if z > d { 0.0 } else { 0.08 };
+            if (z - d).abs() < s {
+                continue;
+            }
+            let a = self.r.range([0.0, TAU]);
+            self.k.block(v3(x, y + s * 0.35, z), [v3(a.cos(), 0.0, a.sin()), Vec3::Y, v3(-a.sin(), 0.0, a.cos())], v3(s, s * 0.35, s * 0.7), &bits[i % 3]);
+        }
+        let side = if self.r.chance(0.5) { 1.0 } else { -1.0 };
+        let (bark, cut) = (wood([0.23, 0.18, 0.135]), wood([0.6, 0.48, 0.33]));
+        for (i, (y, z)) in [(0.12, -0.12), (0.12, -0.045), (0.186, -0.083)].into_iter().enumerate() {
+            let (t, skew, len) = (self.r.range([0.034, 0.04]), self.r.range([-0.012, 0.012]), self.r.range([0.13, 0.165]));
+            let x = side * (w - 0.18) + self.r.range([-0.015, 0.015]);
+            let (a, b) = (v3(x - len, y, d + z - skew), v3(x + len, y, d + z + skew));
+            self.k.turned_between(a, b, &[(t * 0.94, 0.0), (t, 0.04), (t * 1.05, 0.4), (t * 0.93, 0.75), (t * 0.97, 0.98), (t * 0.9, 1.0)], 11, &bark);
+            for (p, q) in [(a, b), (b, a)] {
+                self.k.turned_between(p, p + (p - q).normalize() * 0.001, &[(t * 0.93, 0.0), (t * 0.9, 1.0), (0.0, 1.0)], 11, &cut);
+            }
+            if i == 0 {
+                floor_shade(&mut self.k, v3(x, 0.08, d - 0.083), 0.24, 0.13, 1.2);
+            }
+        }
+        let iron = self.c.iron;
+        let (foot, head) = (v3(-side * (w - 0.1), 0.08, d - 0.03), v3(-side * (w - 0.13), 0.78, d - 0.15));
+        self.k.tube(&[foot, head], 0.006, 6, &iron);
+        self.k.tube(&[head, head + v3(0.0, 0.03, 0.004), head + v3(0.022, 0.05, 0.004), head + v3(0.03, 0.028, 0.004)], 0.005, 6, &iron);
     }
 
     fn logs(&mut self, c: Vec3, r: f32) {
