@@ -245,7 +245,11 @@ def avenue(e, v):
     x, z = at[a][0] + dx * 35, at[a][1] + dz * 35
     lane = e.call("road_network_info", {"near": [x, z]})  # a bridge stands above the ground
     y = lane["start"][1] + (lane["end"][1] - lane["start"][1]) * lane["s"] / lane["length"]
-    return {"x": x, "y": max(y, height(e, x, z)) + 1.65, "z": z, "yaw": math.degrees(math.atan2(dx, -dz)) % 360, "pitch": v.get("pitch", 0)}
+    yaw = (math.degrees(math.atan2(dx, -dz)) + v.get("turn", 0)) % 360
+    if "side" in v:  # metres to the right of the middle: on the pavement
+        x, z = x - dz * v["side"], z + dx * v["side"]
+        y = height(e, x, z)
+    return {"x": x, "y": max(y, height(e, x, z)) + 1.65, "z": z, "yaw": yaw, "pitch": v.get("pitch", 0)}
 
 
 def shops(e, v):
