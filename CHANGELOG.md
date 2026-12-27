@@ -21,6 +21,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   under snow as well as bare. Ground below 260 m above the sea keeps its shape.
 - The shade under the ledges of a big rock wall is long, broken and ragged at its lower edge, not a row of dark rectangles like
   windows.
+- More and bigger blocks lie at the foot of a cliff, in heaps with bare ground between, and below a high wall single ones have
+  rolled further out.
 - Snow lies on a stone as a rounded cushion with the rock showing at its sides, not as a flat white slab.
 - Sand on a brook's bank covers the stones under it, and more of the bed is washed clean.
 
