@@ -915,7 +915,8 @@ fn paint(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     if ((layer & 2u) == 2u) {
         // sprayed on in a workshop (kit.rs COAT): shop fronts and signs of our time, sheet metal without cracks or brush marks
         o.alb = paint_colour(base) * 0.95 * mix(vec3f(1.0), p.c, 0.18);
-        o.rough = 0.34 + 0.16 * g_age;
+        // (satin: smoother than this it mirrors single clouds, which look like smears on a dark front)
+        o.rough = 0.66 + 0.08 * g_age;
         o.g = p.g * 0.02 + vec2f(vn(uv * 0.9, 334u), vn(uv * 0.9 + 7.0, 335u)) * 0.004;
     }
     if ((layer & 8u) == 0u) {
@@ -1240,7 +1241,7 @@ fn metal(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     let smooth_ = (layer & 2u) != 0u; // cladding panels and trim of tall buildings: no seams
     let t = surf(S_METAL, uv);
     let k = stains(uv);
-    var o = mt(base * t.c, 0.0, select(t.rough + 0.03, t.rough + 0.16, smooth_));
+    var o = mt(base * t.c, 0.0, select(t.rough + 0.03, max(t.rough + 0.16, 0.62), smooth_));
     o.f0 = select(0.35, 0.16, smooth_);
     o.g = t.g * 0.6;
     if ((layer & 1u) == 1u) {
@@ -3307,6 +3308,32 @@ fn clothes_rail(x: f32, y: f32, key: f32, fw: f32) -> vec4f {
     return vec4f(c * (0.80 + 0.25 * smoothstep(foot, 1.42, y)), 1.0);
 }
 
+// The leaves of a plant in a pot, seen from the side: `p` from the middle of the pot's rim, `high` metres tall. Long
+// arching blades, or stalks with a broad leaf at the end of each. a = 1 where there is one.
+fn pot_plant(p: vec2f, high: f32, k: vec2f) -> vec4f {
+    if (abs(p.x) > 0.30 || p.y < -0.06 || p.y > high * 1.15) { return vec4f(0.0); }
+    let broad = h1(k, 344u) > 0.45;
+    let hue = mix(vec3f(0.045, 0.085, 0.022), vec3f(0.085, 0.13, 0.05), h1(k, 345u));
+    var got = vec4f(0.0);
+    for (var i = 0; i < 13; i++) {
+        let e = k + vec2f(f32(i) * 17.0, 3.0);
+        let a = (f32(i) + h1(e, 354u)) / 13.0 * 2.0 - 1.0;
+        let len = high * (0.60 + 0.45 * h1(e, 355u)) * (1.0 - 0.25 * abs(a));
+        // the blade rises and bends outwards: how far out it is at this height
+        let v = p.y / len;
+        if (v < 0.0 || v > 1.0) { continue; }
+        let out = 0.21 * a * (0.35 * v + 0.65 * v * v);
+        let x = p.x - out;
+        var w = 0.013 * sqrt(max(1.0 - v, 0.0)) + 0.002;
+        if (broad) { w = 0.0025 + 0.042 * sqrt(max(1.0 - pow((v - 0.80) / 0.20, 2.0), 0.0)) * step(0.60, v); }
+        if (abs(x) < w) {
+            let lit_ = (0.55 + 0.75 * v) * (0.70 + 0.6 * h1(e, 360u)) * select(0.80, 1.15, x * a > 0.0) * (1.0 - 0.25 * smoothstep(0.75, 1.0, abs(x) / w));
+            got = vec4f(hue * lit_, 1.0);
+        }
+    }
+    return got;
+}
+
 // A shop, one room behind all its panes (`Kb::shop_pane`): what stands in the window, aisles or tables behind it, a
 // counter, and the walls. `o` = where the ray enters (x along the front from the end of the shop, y over the floor),
 // `d` its way, `size` = width, height, depth; `kind_in` as `Kb::show` 1 to 4, 6, 7; `key` = the shop. The rest as `hall_room`.
@@ -3346,6 +3373,38 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             }
         }
     } else if (kind == 4) {
+        // many have a counter along the glass with stools before it, others plants on the inner sill
+        let plan = h1(look, 350u);
+        let bar_ = o + d * (0.32 / d.z);
+        if (0.32 / d.z < t && bar_.x > 0.25 && bar_.x < size.x - 0.25) {
+            let g = floor(bar_.x / 0.62);
+            let k = vec2f(g, key + look.y);
+            let x = (bar_.x / 0.62 - g - 0.5) * 0.62 + 0.12 * (h1(k, 351u) - 0.5);
+            let foot_ = select(sill + 0.02, 1.13, plan < 0.55);
+            let y = bar_.y - foot_;
+            if (plan < 0.55 && abs(y + 0.025) < 0.025) { return timber * select(0.7, 1.25, y > -0.012) * front; }
+            let what_ = h1(k, 352u);
+            if (y > 0.0 && what_ < 0.20) {
+                // a plant in a pot
+                let high = 0.26 + 0.26 * h1(k, 353u);
+                if (y < 0.14) {
+                    if (abs(x) < 0.06 + 0.15 * y) { return mix(vec3f(0.46, 0.44, 0.40), vec3f(0.32, 0.14, 0.085), step(0.5, r1)) * (1.1 - 5.0 * abs(x)) * front; }
+                } else {
+                    let leaf = pot_plant(vec2f(x, y - 0.13), high, k);
+                    if (leaf.a > 0.5) { return leaf.rgb * front; }
+                }
+            } else if (plan < 0.55 && y > 0.0 && what_ < 0.5 && y < 0.10 && abs(x) < 0.036 + 0.1 * y) {
+                return vec3f(0.62, 0.60, 0.56) * (1.1 - 9.0 * abs(x)) * front; // a cup
+            }
+            if (plan < 0.55) {
+                let st = o + d * (0.62 / d.z);
+                let sg = (fract(st.x / 0.72 + r2) - 0.5) * 0.72;
+                if (0.62 / d.z < t && st.x > 0.3 && st.x < size.x - 0.3) {
+                    if (abs(st.y - 0.80) < 0.03 && abs(sg) < 0.17) { return timber * select(0.5, 1.1, st.y > 0.80) * front; }
+                    if (st.y < 0.78 && (abs(abs(sg) - 0.10 - 0.07 * (0.78 - st.y)) < 0.012 || (abs(st.y - 0.30) < 0.012 && abs(sg) < 0.14))) { return vec3f(0.045) * front; }
+                }
+            }
+        }
         // tables and chairs in two rows, a lamp over each
         for (var row = 0; row < 2; row++) {
             let z = 0.80 + 1.5 * f32(row);
@@ -3598,10 +3657,27 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                     let board = select(timber * 0.62, mix(goods_colour(look + 8.0), vec3f(0.22, 0.24, 0.23), 0.78), r0 > 0.45) * (0.88 + 0.24 * h1(vec2f(floor(p.z / 0.12), key), 337u));
                     c = mix(c, board * (1.0 - 0.45 * part_every(p.z, 0.0, 0.01, 0.12, f)) * (0.55 + 0.45 * smoothstep(0.0, 0.7, p.y)), step(p.y, 1.1));
                     c = mix(c, board * 1.35, step(abs(p.y - 1.1), 0.022));
+                    if (r1 > 0.62 && p.y > 1.12) {
+                        // bare brick above it
+                        let rowb = floor(p.y / 0.075);
+                        let bx = p.z / 0.225 + 0.5 * fract(rowb * 0.5) * 2.0;
+                        let brick = vec3f(0.36, 0.17, 0.11) * (0.65 + 0.7 * h1(vec2f(floor(bx), rowb), 356u));
+                        let joint = max(part_every(p.y, 0.0, 0.011, 0.075, f), part_every(bx * 0.225, 0.0, 0.011, 0.225, f));
+                        c = mix(brick, vec3f(0.42, 0.39, 0.35), joint * 0.8);
+                    } else if (p.y > 1.12) {
+                        c *= 0.94 + 0.12 * vn(p.zy * vec2f(1.1, 0.8) + key, 357u);
+                    }
                     let pic = abs(vec2f(fract(p.z / 1.7) - 0.5, (p.y - 1.75) / 1.7)) - vec2f(0.20, 0.17);
                     c = mix(c, vec3f(0.05), step(max(pic.x, pic.y), 0.0));
                     let ink = goods_colour(vec2f(floor(p.z / 1.7), key + 6.0));
-                    c = mix(c, mix(ink, vec3f(lum(ink)), 0.6), step(max(pic.x, pic.y), -0.012));
+                    // a print in a pale mount: hills under a sky, or shapes on paper
+                    let at_ = vec2f(fract(p.z / 1.7) - 0.5, (p.y - 1.75) / 1.7);
+                    let pk = vec2f(floor(p.z / 1.7), key + 8.0);
+                    let hill = 0.05 * (vn(vec2f(at_.x * 9.0 + pk.x * 3.0, 0.5), 358u) - 0.5);
+                    let land = mix(mix(ink, vec3f(0.5), 0.7), mix(ink, vec3f(lum(ink)), 0.5) * 0.5, smoothstep(-0.01, 0.01, hill - 0.01 - at_.y));
+                    let shape = mix(vec3f(0.52, 0.49, 0.43), mix(ink, vec3f(lum(ink)), 0.3), smoothstep(0.01, -0.01, length(at_ - vec2f(0.03, 0.02)) - 0.075));
+                    c = mix(c, vec3f(0.62, 0.61, 0.58), step(max(pic.x, pic.y), -0.012));
+                    c = mix(c, select(shape, land, h1(pk, 359u) > 0.45), step(max(pic.x + 0.045, pic.y + 0.045), 0.0));
                 }
             } else if (p.y < 2.25 && room > 0.5) {
                 c = shelf_goods(w, p.y - 0.10, key + 7.0 + select(0.0, 4.0, side), f, stock);
@@ -3958,7 +4034,8 @@ fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, a
     let r1 = f32((r >> 8u) & 255u) / 255.0;
     let r2 = f32((r >> 16u) & 255u) / 255.0;
     // offices: whole stretches of a floor share their lights; homes: each its own
-    let zone = select(vec2f(floor(cell.x / 6.0), cell.y), cell, homes);
+    // (but for the rooms with walls of their own, `walled`)
+    let zone = select(vec2f(floor(cell.x / 6.0), cell.y), cell + vec2f(select(500.0, 0.0, homes), 0.0), homes || r1 > 0.72);
     let on = step(select(0.5, 0.52, homes), hashf(i32(zone.x), i32(zone.y), 272u)) * select(step(0.12, r2), 1.0, homes);
     let warm = select(mix(vec3f(1.0, 0.86, 0.66), vec3f(0.86, 0.94, 1.0), step(0.6, hashf(i32(zone.x), i32(zone.y), 273u))), mix(vec3f(1.0, 0.68, 0.38), vec3f(1.0, 0.82, 0.58), r1), homes);
     let lamp = warm * on * mix(select(0.22, 0.0, homes), select(1.5, 1.2, homes), night);
@@ -4004,7 +4081,7 @@ fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, a
     let zone_ = hashf(i32(zone.x), i32(zone.y), 279u);
     let level = select(r0 * r0, mix(zone_, r0, step(0.6, r1)), !homes);
     // (nobody pulls two blinds to quite one height, and few go down all the way)
-    let drop = select(0.0, h * clamp(0.10 + 0.72 * level + 0.16 * (r1 - 0.5), 0.06, 0.86), r2 > select(select(0.75, 0.25, zone_ > 0.55), 0.5, homes));
+    let drop = select(0.0, h * clamp(select(0.18, 0.10, homes) + select(0.52, 0.72, homes) * level + 0.16 * (r1 - 0.5), 0.06, 0.86), r2 > select(select(0.66, 0.42, zone_ > 0.55), 0.5, homes));
     var cover = part_in(o.y, h - drop, h, max(fw, 0.01));
     if (homes && r1 > 0.45) {
         cover = max(cover, 1.0 - part_in(o.x, w * (0.1 + 0.16 * r0), w * (0.92 - 0.14 * r2), max(fw, 0.01)));
@@ -4015,7 +4092,51 @@ fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, a
         * (1.0 - 0.38 * smoothstep(0.75, 0.0, h - o.y))
         * (1.0 - select(0.45 * part_in(o.y, h - drop, h - drop + 0.05, max(fw, 0.01)), 0.0, homes));
     // (cloth hangs right behind the glass, in nearly full daylight)
-    return mix(o_c, cloth * (amb * select(1.35, 1.9, homes) + sun * select(0.7, 1.0, homes) + lamp * 0.35), cover);
+    return mix(o_c, cloth * (amb * select(1.8, 1.9, homes) + sun * select(0.7, 1.0, homes) + lamp * 0.35), cover);
+}
+
+// What stands on an office's window sill and on the desk behind it: plants, files, a box; the back of a screen.
+fn on_sill(cell: vec2f, o: vec3f, d: vec3f, sill_: f32, w: f32, fw: f32) -> vec4f {
+    let q = o + d * (0.14 / max(d.z, 0.05));
+    // (glass down to the floor: low cupboards along it carry them)
+    let sill = select(sill_, sill_ + 0.45, sill_ < 0.3);
+    if (sill > sill_ && q.y < sill && h1(vec2f(floor(q.x / 0.9) + cell.x * 3.0, cell.y), 361u) < 0.6) {
+        return vec4f(vec3f(0.34, 0.34, 0.33) * (1.0 - 0.5 * step(0.485, abs(fract(q.x / 0.45) - 0.5))) * select(1.0, 1.3, q.y > sill - 0.025), 1.0);
+    }
+    let y = q.y - sill;
+    if (y > 0.0 && y < 0.62 && q.x > 0.04 && q.x < w - 0.04) {
+        let g = floor(q.x / 0.42);
+        let k = vec2f(g + cell.x * 11.0, cell.y);
+        let what = h1(k, 340u);
+        let x = (q.x / 0.42 - g - 0.5) * 0.42 + 0.10 * (h1(k, 341u) - 0.5);
+        if (what < 0.16) {
+            // a plant in its pot
+            let high = 0.22 + 0.30 * h1(k, 342u);
+            if (y < 0.12) {
+                if (abs(x) < 0.055 + 0.15 * y) { return vec4f(mix(vec3f(0.42, 0.40, 0.37), vec3f(0.30, 0.13, 0.08), step(0.5, h1(k, 343u))) * (1.0 - 5.0 * abs(x)), 1.0); }
+            } else {
+                let leaf = pot_plant(vec2f(x, y - 0.11), high, k);
+                if (leaf.a > 0.5) { return leaf; }
+            }
+        } else if (what < 0.30) {
+            // files and books, one leaning on the next
+            let b = floor((x + 0.21) / 0.055);
+            if (abs(x) < 0.165 && y < 0.24 + 0.07 * h1(k + vec2f(b, 7.0), 346u)) {
+                return vec4f(mix(goods_colour(k + vec2f(floor(b / 2.0), 3.0)), vec3f(0.35), 0.5) * (1.0 - 0.5 * step(0.42, abs(fract((x + 0.21) / 0.055) - 0.5))), 1.0);
+            }
+        } else if (what < 0.36 && abs(x) < 0.15 && y < 0.2) {
+            return vec4f(vec3f(0.36, 0.26, 0.16) * (1.0 - 0.3 * step(abs(x), 0.02)), 1.0);
+        }
+    }
+    let m = o + d * (0.85 / max(d.z, 0.05));
+    let g = floor(m.x / 1.5);
+    let k = vec2f(g + cell.x * 5.0, cell.y + 0.5);
+    let x = (m.x / 1.5 - g - 0.5) * 1.5 + 0.4 * (h1(k, 347u) - 0.5);
+    if (h1(k, 348u) < 0.6 && m.x > 0.1 && m.x < w - 0.1) {
+        if (abs(x) < 0.29 && m.y > 0.90 && m.y < 1.27) { return vec4f(vec3f(0.035, 0.036, 0.04) * (1.0 + 1.5 * step(abs(m.y - 1.08), 0.02) * step(abs(x), 0.03)), 1.0); }
+        if (abs(x) < 0.03 && m.y > 0.74 && m.y <= 0.90) { return vec4f(vec3f(0.12), 1.0); }
+    }
+    return vec4f(0.0);
 }
 
 // The room behind an office's modelled pane: the same desks, ceiling lights and blinds as behind a tower's drawn ones.
@@ -4039,7 +4160,13 @@ fn office_room(i: VOut, n: vec3f, layer: u32, T: vec3f, up: f32, fw: f32) -> vec
     let mean = vec3f(0.5) * amb * 0.42 + vec3f(0.42, 0.40, 0.34) * mix(0.05, 0.42, night);
     if (far >= 1.0) { return mean; }
     let o = vec2f(fract(i.uv.x) / 0.98 * ww, fract(i.uv.y) / 0.98 * wh + sill);
-    return mix(tower_room(cell, o, d, ww, h, false, amb, sun, fw, night), mean, far);
+    var c = tower_room(cell, o, d, ww, h, false, amb, sun, fw, night);
+    let near_ = 1.0 - smoothstep(0.05, 0.12, fw);
+    if (near_ > 0.0) {
+        let t = on_sill(cell, vec3f(o, 0.0), d, sill, ww, fw);
+        c = mix(c, t.rgb * (amb * 1.9 + sun * 0.6), t.a * near_);
+    }
+    return mix(c, mean, far);
 }
 
 // What coated office glass mirrors besides the sky: the other side of the street. It is made up, not looked up: a row of
@@ -4338,7 +4465,13 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let rfade = 1.0 - smoothstep(0.3, 0.8, max(f.x / room_w, f.y / fh));
     if (rfade > 0.0 && i.ao >= 0.5) {
         let rc = vec2f(floor(g.x / room_w), floor_n);
-        let r = tower_room(rc, vec2f(g.x - rc.x * room_w, fy), vd, room_w, fh, homes, amb, G.sun_color.rgb * (G.sun_dir.w * max(sd.z, 0.0) * sunlit * 0.5), fm, night);
+        let in_sun = G.sun_color.rgb * (G.sun_dir.w * max(sd.z, 0.0) * sunlit * 0.5);
+        var r = tower_room(rc, vec2f(g.x - rc.x * room_w, fy), vd, room_w, fh, homes, amb, in_sun, fm, night);
+        let near_ = 1.0 - smoothstep(0.05, 0.12, fm);
+        if (!homes && near_ > 0.0) {
+            let t = on_sill(rc, vec3f(g.x - rc.x * room_w, fy, 0.0), vd, sp, room_w, fm);
+            r = mix(r, t.rgb * (amb * 1.9 + in_sun), t.a * near_);
+        }
         inner = mix(inner, r, rfade);
     }
     var glass = 1.0 - max(panel, bars * (1.0 - panel));
