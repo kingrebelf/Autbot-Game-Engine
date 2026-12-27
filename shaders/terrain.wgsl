@@ -1731,7 +1731,8 @@ fn strewn(p: WPos, n: u32, s: u32) -> vec4f {
 // The undersides of a wall's beds (see fs): x how deep a point lies in the shade of the bed above it, y how much sky that
 // bed takes from it, z the bright worn lip itself. The beds are those `bed_tone` paints: 34 m ones, their edges where the
 // colour changes, and between them thinner ones that come and go. `y` is the height in the rolling bedding.
-fn overhang(wp: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3f) -> vec3f {
+// `fl` is the place without its height: the same all the way up a wall, so that what is read there stands upright.
+fn overhang(wp: WPos, fl: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3f) -> vec3f {
     // how far the wall runs out for each metre it falls, and how flat the sun comes in across it
     let ca = clamp(dot(n, up), 0.0, 1.0);
     let sa = max(sqrt(1.0 - ca * ca), 0.2);
@@ -1742,6 +1743,10 @@ fn overhang(wp: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3f) -> vec3
     let a = tnoise3(wp, 1, 6u, 0x741u).x;
     let c = tnoise3(wp, 1, 4u, 0x742u).x;
     let d = tnoise3(wp, 1, 2u, 0x743u).x * (1.0 - smoothstep(1.0, 3.0, px));
+    // Upright joints part the wall in blocks some 16 m wide. At each the lip steps up or down, juts further out or less
+    // far, or is gone where the block has dropped: unbroken from end to end the shades looked like lines on a map.
+    let jc = cells3(fl, 1, 4u, 0x745u);
+    let own_far = 1.0 - smoothstep(3.0, 9.0, px);
     var res = vec3f(0.0);
     for (var k = 0; k < 2; k++) {
         let big = k == 0;
@@ -1750,9 +1755,11 @@ fn overhang(wp: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3f) -> vec3
         let bed = floor(t) + 1.0;
         // metres below the lip
         let ragged = select(0.5, 1.6, big) * (c + 0.6 * d);
-        let below = (bed - t) / grow + ragged;
         let own = hashf(i32(bed), k, 0x744u);
-        let deep = select(1.3, 4.5, big) * smoothstep(0.25, 0.9, own + 0.55 * a + 0.35 * c) * (1.0 - smoothstep(select(1.0, 3.0, big), select(3.0, 9.0, big), px));
+        let blk = fract(jc.y * 7.31 + own * 5.17);
+        let blk2 = fract(blk * 9.43 + 0.37);
+        let below = (bed - t) / grow + ragged + select(1.4, 4.0, big) * (blk2 - 0.5) * own_far;
+        let deep = select(1.3, 4.5, big) * smoothstep(0.25, 0.9, own + 0.55 * a + 0.35 * c - 0.7 * own_far * (1.0 - smoothstep(0.16, 0.34, blk))) * mix(1.0, 0.45 + 1.1 * blk, own_far) * (1.0 - smoothstep(select(1.0, 3.0, big), select(3.0, 9.0, big), px));
         if (deep < 0.02) { continue; }
         let soft = 0.15 + 0.7 * px;
         let len = deep * reach;
@@ -1763,6 +1770,9 @@ fn overhang(wp: WPos, y: f32, wander: f32, px: f32, n: vec3f, up: vec3f) -> vec3
         let above = 1.0 / grow - below;
         res.z = max(res.z, (1.0 - smoothstep(0.0, 0.6 + 2.0 * px, above)) * min(1.0, deep));
     }
+    // (and the joint itself is a dark slit, open here and shut there)
+    let slit = (1.0 - smoothstep(0.02, 0.05 + 0.06 * px, jc.x)) * (1.0 - smoothstep(0.8, 3.0, px)) * smoothstep(-0.05, 0.25, c + 0.5 * a);
+    res.y = max(res.y, 0.8 * slit);
     return res;
 }
 
@@ -2192,7 +2202,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let sandy_g = select(0.0, 1.0, bs.b.w > 0.5);
     let bare_l1 = select(select(G_SOIL, G_DESERT, arid > 0.5), G_SAND, sandy_g > 0.5);
     let bare_l2 = select(G_MUD, G_RIPPLES, sandy_g > 0.5);
-    let bare_m = select(arid * flat_g * smoothstep(0.50, 0.60, var2), (1.0 - smoothstep(0.08, 0.20, slope)) * smoothstep(0.34, 0.46, patch_n), sandy_g > 0.5);
+    let bare_m = select(arid * flat_g * smoothstep(0.50, 0.60, var2), (1.0 - smoothstep(0.08, 0.20, slope)) * smoothstep(0.42, 0.62, patch_n + 0.5 * (var2 - 0.5)) * 0.85, sandy_g > 0.5);
 
     var under = 0.0;      // how deep in the relief the view ray ended (0 top, 1 bottom)
     var relief_sun = 1.0; // sunlight left by the relief's own shadow
@@ -2203,6 +2213,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let rsn = dot(G.sun_dir.xyz, geo_n);
     let rst = G.sun_dir.xyz - geo_n * rsn;
     let relief_near = (1.0 - smoothstep(8.0, 15.0, dist)) * smoothstep(0.02, 0.12, rvn);
+    // Wind turns round every rise: its ripples swing and fork, they do not run straight over a whole beach.
+    if (sandy_g > 0.5 && dist < 200.0) {
+        uvf += clamp(tnoise3(wp, 1, 3u, 0x751u).yw, vec2f(-1.5), vec2f(1.5)) * (0.45 / tile_far) + clamp(tnoise3(wp, 1, 1u, 0x752u).yw, vec2f(-1.5), vec2f(1.5)) * (0.05 / tile_far);
+    }
     if (near_w > 0.0) {
         // Bend the tile lattice (4 m waves, about 10 cm) so the near tile does not repeat in straight rows.
         let wv = tnoise3(wp, 1, 2u, 19u).yw * (0.05 / tile_far) * near_w;
@@ -2303,6 +2317,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var crack = 0.0;      // sun cracks in dry mud and the seams of a salt crust
     if (bio) {
         g.a = vec4f(g.a.rgb * bs.a.rgb, g.a.a);
+        // (a ledge in a sandstone wall holds a handful of dust: what grows there is thin, grey-green and half dead)
+        let meagre = 0.75 * rk_k.z * smoothstep(80.0, 300.0, dist) * smoothstep(0.04, 0.12, max(slope, tri_slope));
+        if (meagre > 0.0) { g.a = vec4f(mix(g.a.rgb, dot(g.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(1.45, 1.12, 0.62), meagre), g.a.a); }
         if (tended.y > 0.0) {
             // mown turf is cut to its pale stems: duller than the meadow, straw in it, uneven from one yard to the next
             let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
@@ -2963,7 +2980,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (running water melts it off its bed and the edge of its banks)
     let thawed = select(1.0, smoothstep(wl + 0.05, wl + 0.45, h + 0.3 * (var2 - 0.5)), wet_world);
     // (close by, the slope of the ground itself: the drawn triangle's own cut the snow off along straight edges)
-    let snow_slope = mix(slope, lay_slope, 0.2 + 0.8 * smoothstep(40.0, 160.0, dist));
+    // (and that is still only known at the grid's corners: noise of a stride and a hand's width breaks the edge up, else it
+    // runs in saw teeth, one to a triangle)
+    let edge_near = 1.0 - smoothstep(60.0, 220.0, dist);
+    var edge_n = 0.0;
+    if (edge_near > 0.0 && slope > 0.02) { edge_n = edge_near * (0.6 * tnoise3(wp, 1, 2u, 0x781u).x + 0.4 * tnoise3(wp, 1, 0u, 0x782u).x + 0.6 * (0.5 - g.a.a)); }
+    let snow_slope = mix(slope, lay_slope, 0.2 + 0.8 * smoothstep(40.0, 160.0, dist)) + 0.14 * edge_n * smoothstep(0.02, 0.12, slope);
     // (a delta's wet mud flats and reed beds hold little snow, of either kind: tide and river water thaw them)
     let snow_raw = (1.0 - vsf.y) * max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(0.0, 0.04, bs.d.z) * smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.18, 0.50, snow_slope - snow_up * (0.10 + 0.14 * bed + 0.12 * gul_w * max(-gv, 0.0)) + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w) * (1.0 - 0.85 * i.de.x) * thawed;
     // On rough ground snow is not a coat of paint: it stays where the surface faces the sky and in the hollows of the
@@ -2977,7 +2999,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // as far as each size can still be seen. With the slow noise alone every field ended in one clean curve.)
         let fray = tnoise3(wp, 1, 5u, 0x51eu).x * (1.0 - smoothstep(4000.0, 9000.0, dist)) + 0.7 * tnoise3(wp, 1, 3u, 0x51fu).x * (1.0 - smoothstep(900.0, 2200.0, dist)) + 0.5 * tnoise3(wp, 1, 1u, 0x520u).x * (1.0 - smoothstep(180.0, 500.0, dist));
         let sm = snow_raw * 1.5 - 0.25 + 0.38 * fray + rough_g * (ledge * 1.5 * smoothstep(0.02, 0.25, slope) + (0.5 - g.a.a) * 0.8) - 0.25 * gul_w * gv + 0.45 * bed;
-        snow_amt = mix(snow_raw, smoothstep(0.30, 0.70, sm), 0.35 + 0.65 * rough_g) * smoothstep(0.0, 0.08, snow_raw);
+        snow_amt = mix(snow_raw, smoothstep(0.30 + 0.12 * edge_near, 0.70 - 0.12 * edge_near, sm), max(0.35 + 0.65 * rough_g, edge_near)) * smoothstep(0.0, 0.08, snow_raw);
     }
     // Where snow lies all over a hillside the wind and the sun bare it in places: ribs, sunny banks and steeper ground come
     // through in streaks, and the hollows and rills between them stay white.
@@ -2988,16 +3010,42 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // snow, and its lower edge is all patches. w9 is the size that is still seen from ten kilometres.)
         let w9 = tnoise3(wp, 1, 9u, 0x524u).x + 0.8 * tnoise3(wp, 1, 8u, 0x525u).x;
         let w1 = 0.9 * w9 + tnoise3(wp, 1, 7u, 0x521u).x + select(0.0, 0.7 * tnoise3(wp, 1, 5u, 0x522u).x, dist < 9000.0) + select(0.0, 0.5 * tnoise3(wp, 1, 3u, 0x523u).x, dist < 2500.0);
-        let thin = 0.45 - 0.75 * snow_up;
-        snow_amt *= 1.0 - 0.92 * smoothstep(0.0, 0.02, blown) * smoothstep(0.05, 0.35, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
+        let thin = 0.45 - 0.75 * snow_up + 0.6 * edge_n;
+        let hard = 0.10 * edge_near;   // (close by snow ends at an edge, it does not fade out)
+        snow_amt *= 1.0 - 0.92 * smoothstep(0.0, 0.02, blown) * smoothstep(0.05 + hard, 0.35 - hard, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
     }
     var snow_n = vec3f(0.0);
-    var snow_c = vec3f(0.85, 0.87, 0.92);
+    var snow_dip = 0.0;   // how much a hollow or the lee of a ridge is shut in
+    var snow_c = vec3f(0.85, 0.87, 0.92) * mix(0.88, 1.0, smoothstep(100.0, 700.0, dist));   // (packed by the wind)
     if (snow_amt > 0.0 && near_w > 0.0) {
         let sn = ground_layer(G_SNOW, uvf, dxf, dyf, near_w, FAR_SOFT);
         // (its light and dark only: snow has no colours of its own, and the blurred scan had pink and yellow clouds in it)
         snow_c *= mix(1.0, clamp(dot(sn.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(G_SNOW), vec3f(0.3, 0.6, 0.1)), 0.7, 1.12), near_w);
         snow_n = sn.w * near_w * 0.7;
+    }
+    // What the wind makes of a snow field: long low drifts, on them keen ridges a stride or two apart that all run its way
+    // (sastrugi), and in between hard crust with ripples like those of sand. Without it a slope close by was a sheet of paper.
+    if (snow_amt > 0.05 && dist < 700.0) {
+        let upb = up * rot;
+        let wd = normalize(cross(upb, vec3f(0.31, 0.22, 0.92)));
+        let soft = snow_amt * (1.0 - smoothstep(0.10, 0.30, snow_slope));
+        // (one noise read at three places along the wind is a noise drawn out along it)
+        let dr = tnoise3(wpos_add(wp, wd * 7.0), 1, 4u, 0x771u) + tnoise3(wpos_add(wp, wd * -7.0), 1, 4u, 0x771u);
+        var gs = clamp(dr.yzw, vec3f(-2.0), vec3f(2.0)) * (0.16 * (1.0 - smoothstep(300.0, 700.0, dist)));
+        let keen = smoothstep(-0.25, 0.35, dr.x) * (1.0 - smoothstep(50.0, 140.0, dist));
+        if (keen > 0.0) {
+            let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
+            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * (0.17 * keen);
+            snow_dip = 0.16 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x));
+        }
+        gs -= upb * dot(gs, upb);
+        snow_n -= (rot * gs) * soft;
+        let crust = (1.0 - smoothstep(-0.30, 0.15, dr.x)) * near_w * (1.0 - smoothstep(15.0, 40.0, dist));
+        if (crust > 0.0) { snow_n += ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT).w * (0.9 * crust * soft); }
+        // (hollows are lit by the blue of the sky and by the snow around them)
+        let low = 1.0 - smoothstep(-0.6, 0.3, dr.x);
+        snow_dip = (snow_dip + 0.11 * low * (1.0 - smoothstep(300.0, 700.0, dist))) * soft;
+        snow_c *= mix(vec3f(1.0), vec3f(0.93, 0.965, 1.0), soft * low);
     }
     m.albedo = mix(m.albedo, snow_c, snow_amt);
     m.roughness = mix(m.roughness, 0.6, snow_amt);
@@ -3217,11 +3265,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // snow and standing water fill the relief
     m.sun = mix(1.0, relief_sun, (1.0 - snow_amt) * (1.0 - pool_w));
     m.sun = mix(m.sun, 1.0, ice_w);
+    // (at noon the slopes of drifts are all lit alike: what shows them is that their hollows see less light)
+    m.sun *= 1.0 - snow_dip;
+    m.ao *= 1.0 - snow_dip;
     // Overhanging beds of a sandstone wall: the soft rock under a thick bed is eaten back, and the bed's lip throws a
     // shade on it as deep as the sun stands high.
     let lip_w = rock_w * rk_k.z * smoothstep(0.24, 0.42, max(slope, tri_slope)) * smoothstep(60.0, 180.0, dist) * (1.0 - snow_amt) * (1.0 - ice_w) * (1.0 - vsf.x);
     if (lip_w > 0.01) {
-        let lip = overhang(wp, bed_y, var1, bed_px, geo_n, up);
+        let lip = overhang(wp, wpos_add(wp, (up * rot) * -h), bed_y, var1, bed_px, geo_n, up);
         m.sun *= 1.0 - 0.92 * lip.x * lip_w;
         m.ao *= 1.0 - 0.60 * lip.y * lip_w;
         m.albedo *= 1.0 + 0.16 * lip.z * lip_w;

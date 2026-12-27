@@ -1051,6 +1051,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             let moist2 = (procgen::fbm3(p, 13, 12, 2, body.seed ^ 0xa1) * 0.6 + 0.5 + near_water * 0.6).clamp(0.0, 1.0);
             let f2raw = |k: i32, n: u32, oct: u32, sd: u32| procgen::fbm3(p, k, n, oct, sd) * 0.5 + 0.5;
             let conif = body.conifer_factor_bs(p, up, h, bsamp.as_ref());
+            // (lying snow buries the small stones; the few that show stick out where the wind has bared the ground)
+            let under_snow = 1.0 - 0.85 * bsamp.as_ref().map(|b| procgen::smoothstep(0.15, 0.6, b.snow)).unwrap_or(0.0);
             // (ground agent) biomes: how much of the ground carries plants at all (1 on bodies without biomes)
             let cover = bsamp.as_ref().map(|b| b.grass_cover * (1.0 - b.snow).max(0.0) * (1.0 - b.bare_rock).max(0.0)).unwrap_or(1.0);
             let thick = procgen::smoothstep(0.38, 0.68, f2(11, 10, 2, 0xb2));
@@ -1093,7 +1095,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     (ARCH_CONES, fl * conif * 0.16 * cw("cones"), 0.8, 1.2, 0.0),
                     (ARCH_TWIGS, fl * 0.05 * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 }, 0.3, 0.6, 0.1),
                     (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * (damp * 0.03 + conif * 0.02) + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) }, 0.7, 1.6, 0.05),
-                    (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 * wrack + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks, 0.6, 1.8, 0.0),
+                    (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 * wrack + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks * under_snow, 0.6, 1.8, 0.0),
                     (ARCH_MUSHROOM, fl * moist * 0.012 * cw("mushroom"), 0.7, 1.4, 0.15),
                     (ARCH_TURF, (fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + rim * 0.22) * green, 0.7, 1.4, 0.15),
                     (ARCH_HERB, (fo * 0.06 + fl * broad * 0.03 + rim * 0.06) * green * cw("herb").min(2.0) * va.under, 0.7, 1.3, 0.15),

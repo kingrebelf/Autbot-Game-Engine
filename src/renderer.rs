@@ -168,6 +168,8 @@ pub struct Globals {
     pub cirrus_sun: [f32; 4],
     /// The roofed space round the camera (shelter.rs): no rain or snow is drawn inside it.
     pub dry: [[f32; 4]; 3],
+    /// Rows that take a place relative to the camera to its x and z in the body's site frame (`Site::place_rows`).
+    pub place: [[f32; 4]; 2],
 }
 
 /// How many sea stacks the water knows about at once.
