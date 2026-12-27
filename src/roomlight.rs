@@ -143,7 +143,7 @@ impl RoomLight {
         };
         std::array::from_fn(|c| {
             let floor = grey(0, c) * (1.0 - 0.4 * filled.min(1.0));
-            let r = ((floor * flat + grey(1, c) * wall + grey(2, c) * flat) / s).clamp(0.02, 0.75);
+            let r = ((floor * flat + grey(1, c) * wall + grey(2, c) * flat) / s).clamp(0.02, 0.68);
             r / (s * (1.0 - r))
         })
     }
