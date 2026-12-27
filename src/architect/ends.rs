@@ -176,6 +176,9 @@ impl Road {
             for bend in &mut self.bends {
                 bend.at_m += extra;
             }
+            for m in &mut self.mouths {
+                *m = m.moved(extra);
+            }
         }
     }
 }
@@ -201,9 +204,11 @@ impl Road {
         let _ = self.measure(false);
         if !last {
             self.bends.iter_mut().for_each(|b| b.at_m -= stub);
+            self.mouths.iter_mut().for_each(|m| *m = m.moved(-stub));
         }
         let to = self.length_m;
         self.bends.retain(|b| (0.0..=to).contains(&b.at_m));
+        self.mouths.retain(|m| m.extent().1 > 0.0 && m.extent().0 < to);
     }
 }
 
@@ -263,12 +268,42 @@ fn crossed(l: &[Vec2], last: bool, other: &[Vec2], half: f32) -> Option<(Vec2, f
     None
 }
 
+/// Where an end lies on another road's line that has run under it since a crossing just before: the crossing, and how far
+/// back it is.
+fn overshoot(lines: &Lines, k: usize, last: bool) -> Option<(Vec2, f32)> {
+    let l = &lines.0[k].0;
+    let p = tip(l, last).0;
+    let on = |q: Vec2, m: usize| geom::dist_point_poly(q, &lines.0[m].0).0 < 0.6;
+    let under: Vec<usize> = lines.near(p, 0.0).filter(|n| n.0 != k && n.1 < 0.6).map(|n| n.0).collect();
+    lines.near(p, 12.0).filter(|n| n.0 != k && !under.contains(&n.0)).find_map(|(j, ..)| {
+        let (q, stub) = crossed(l, last, &lines.0[j].0, lines.0[j].1)?;
+        // (a road doubled all along is another matter)
+        let before = geom::poly_at(l, if last { geom::poly_len(l) - stub - 12.0 } else { stub + 12.0 }).0;
+        (stub > 1.0 && under.iter().any(|&m| on(q, m) && !on(before, m))).then_some((q, stub))
+    })
+}
+
+/// Where a street that goes on as another has crossed a third just before their joint: the crossing, how far back it is,
+/// and the end of the one it goes on as.
+fn late_joint(lines: &Lines, k: usize, last: bool) -> Option<(Vec2, f32, usize, bool)> {
+    let l = &lines.0[k].0;
+    let (p, out) = tip(l, last);
+    let ends: Vec<(usize, bool)> = lines.near(p, 0.0).filter(|n| n.0 != k).flat_map(|n| [(n.0, false), (n.0, true)]).filter(|&(o, e)| tip(&lines.0[o].0, e).0.distance(p) < 0.1).collect();
+    let [(o, end)] = ends[..] else { return None };
+    if tip(&lines.0[o].0, end).1.dot(out) > -0.99 {
+        return None;
+    }
+    lines.near(p, 12.0).filter(|n| n.0 != k && n.0 != o).find_map(|(j, ..)| crossed(l, last, &lines.0[j].0, lines.0[j].1)).filter(|c| c.1 > 1.0).map(|(q, stub)| (q, stub, o, end))
+}
+
 /// Open the ends that other roads have come to, and close those that lead nowhere: with a turning place where there is
 /// room for one between the `solid` things, else with the kerb led round. `others` are roads that are not to be changed.
 /// True for the roads that have changed.
 pub(super) fn close(roads: &mut [Road], others: &[Road], solid: &[Obb], ground: &dyn Ground) -> Vec<bool> {
     let lines = Lines::new(roads.iter().chain(others));
     let mut changed = vec![false; roads.len()];
+    // (one joint of a road at a time: the lines are those from before)
+    let mut moved = vec![false; roads.len()];
     let mut taken: Vec<(Vec2, f32)> = vec![];
     for k in 0..roads.len() {
         for last in [false, true] {
@@ -276,6 +311,28 @@ pub(super) fn close(roads: &mut [Road], others: &[Road], solid: &[Obb], ground: 
             let r = &roads[k];
             let head = matches!(r.finish[end], Some(Finish::Head { .. }));
             let s = if last { r.length_m } else { 0.0 };
+            // two pieces of a street are joined at a crossing, not a few metres past it
+            if lines.0[k].0.len() > 1 && !separated(r, s) && let Some((q, stub, o, on)) = late_joint(&lines, k, last)
+                && o < roads.len() && !moved[o] && !moved[k] && stub < r.length_m * 0.5 && !separated(&roads[o], if on { roads[o].length_m } else { 0.0 })
+            {
+                roads[k].cut(last, q, stub);
+                let y = roads[k].points[if last { roads[k].points.len() - 1 } else { 0 }][1];
+                roads[o].extend(on, q, y, ground);
+                for i in [k, o] {
+                    moved[i] = true;
+                    changed[i] = true;
+                }
+                continue;
+            }
+            // an end that has crossed a street and lies on a road that goes on from there stops at the crossing
+            if lines.0[k].0.len() > 1 && !separated(r, s) && let Some((q, stub)) = overshoot(&lines, k, last) {
+                if head {
+                    roads[k].finish[end] = None;
+                }
+                roads[k].cut(last, q, stub);
+                changed[k] = true;
+                continue;
+            }
             if lines.0[k].0.len() < 2 || !r.has_heads() || r.length_m < r.width_m || separated(r, s) || !lines.free(k, last) {
                 if head {
                     roads[k].finish[end] = None;

@@ -771,7 +771,7 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
             let small = (1.0 - smoothstep(4.0, 9.0, o.vw)) * (1.0 - smoothstep(o.hw + 0.3, o.hw + 2.0, o.d)) * (1.0 - smoothstep(0.5, 2.0, g_geo_wide));
             if (small > 0.0) {
                 let rag = vnoise3(p, 1, 2u, sd).x;
-                let u = o.lv / 0.45 + 0.4 * rag;
+                let u = o.lv / 0.45 + 0.4 * rag + 1.2 * (o.bank - 0.5);
                 let run = u - floor(u);
                 let lv = 0.45 * (floor(u) + 0.36 + smoothstep(0.72, 1.0, run));
                 let on = small * smoothstep(1.0, 3.0, o.lv);

@@ -226,6 +226,24 @@ pub struct Lane {
     pub predecessors: Vec<ConnectorId>,
 }
 
+impl Lane {
+    /// The distance along `other`, a lane of the same road, level with `s` along this one. In a bend the outer lane is
+    /// longer than the inner one, so the share of the whole length is metres off on a long winding road: this goes
+    /// from corner to corner of the two lines, which are drawn along the same centre line.
+    pub fn beside(&self, s: f32, other: &Lane) -> f32 {
+        let n = self.points.len();
+        let back = self.dir != other.dir;
+        if n < 2 || other.points.len() != n || self.s.len() != n || other.s.len() != n {
+            let t = s * other.length / self.length.max(0.1);
+            return if back { other.length - t } else { t };
+        }
+        let k = self.s.partition_point(|x| *x <= s).clamp(1, n - 1);
+        let t = (s - self.s[k - 1]) / (self.s[k] - self.s[k - 1]).max(1e-3);
+        let (a, b) = if back { (n - k, n - 1 - k) } else { (k - 1, k) };
+        other.s[a] + (other.s[b] - other.s[a]) * t
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Conflict {
     pub other: ConnectorId,
