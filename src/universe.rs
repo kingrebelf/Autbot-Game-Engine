@@ -532,6 +532,16 @@ impl Site {
         DVec3::new(a * t.dot(self.east), r - self.radius, a * t.dot(self.south))
     }
 
+    /// Rows that take a point relative to `eye` (body-fixed), in the axes `a` turns the body frame into, to its local x and
+    /// z: exact at the eye, and straight lines from there on (a millimetre off 50 m away, 50 km from the site).
+    pub fn place_rows(&self, a: DMat3, eye: DVec3) -> [[f32; 4]; 2] {
+        let at = self.to_local(eye);
+        let back = a.transpose();
+        let step = |d: DVec3| (self.to_local(eye + back * d) - self.to_local(eye - back * d)) * 0.5;
+        let (x, y, z) = (step(DVec3::X), step(DVec3::Y), step(DVec3::Z));
+        [[x.x as f32, y.x as f32, z.x as f32, at.x as f32], [x.z as f32, y.z as f32, z.z as f32, at.z as f32]]
+    }
+
     /// The local axes carried to a body-fixed position: (x axis, up, z axis).
     pub fn axes_at(&self, p: DVec3) -> (DVec3, DVec3, DVec3) {
         let up = p.normalize();
@@ -984,6 +994,22 @@ mod tests {
         }
         let (ex, up, ez) = s.axes_at(s.to_body(DVec3::new(0.0, 0.0, 0.0)));
         assert!((ex - s.east).length() < 1e-6 && (up - s.up).length() < 1e-9 && (ez - s.south).length() < 1e-6);
+    }
+
+    #[test]
+    fn a_place_stays_put_however_the_render_axes_lie() {
+        let s = Site::new(0, 320_000.0, 3.0, -40.0);
+        let spot = DVec3::new(9_000.0, 40.0, -4_000.0);
+        // (seen from two places, each with axes of its own, as after the render origin has stepped)
+        for (from, axes_from) in [([9_030.0, 42.0, -4_020.0], [9_500.0, 0.0, -4_000.0]), ([8_960.0, 90.0, -3_990.0], [7_800.0, 0.0, -3_000.0])] {
+            let eye = s.to_body(DVec3::from(from));
+            let up = s.to_body(DVec3::from(axes_from)).normalize();
+            let (east, _) = east_north(up);
+            let a = DMat3::from_cols(east, up, east.cross(up)).transpose();
+            let rel = (a * (s.to_body(spot) - eye)).as_vec3();
+            let row = s.place_rows(a, eye).map(|r| glam::Vec3::new(r[0], r[1], r[2]).dot(rel) + r[3]);
+            assert!((row[0] - 9_000.0).abs() < 0.01 && (row[1] + 4_000.0).abs() < 0.01, "{row:?}");
+        }
     }
 
     #[test]

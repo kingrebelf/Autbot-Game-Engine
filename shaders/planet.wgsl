@@ -593,8 +593,10 @@ struct GeoAt {
     d: f32,         // metres to the nearest river's line
     reach: f32,     // how far its valley may reach
     hw: f32,        // half its width
+    vw: f32,        // and what its valley is made for
     lv: f32,        // its level above the sea
     fall: f32,      // metres it falls a metre
+    bank: f32,      // 0 where its banks are steep, 1 where they are flat
     lake: f32,      // how much of a lake is here
     lake_lv: f32,
 };
@@ -623,6 +625,16 @@ fn geo_w(f: f32, k: i32) -> f32 {
 // (the slope of geo_w)
 fn geo_dw(f: f32, k: i32) -> f32 { return select(select(f, f - 1.0, k < 0), 1.0 - 2.0 * f, k == 0); }
 fn geo_cell(c: vec2i) -> vec2i { return vec2i(((c.x % 4096) + 4096) % 4096, clamp(c.y, 0, 2047)); }
+
+// (the neighbour downstream: E NE N NW W SW S SE)
+fn geo_down(t: u32) -> vec2i {
+    let way = i32(t & 7u);
+    return vec2i(select(select(-1, 0, way == 2 || way == 6), 1, way <= 1 || way == 7), select(select(-1, 0, way == 0 || way == 4), 1, way >= 5));
+}
+// where in the cell `o` its river's node lies, in cells from the point
+fn geo_node(o: vec2i, t: u32, f: vec2f) -> vec2f {
+    return vec2f(o) + vec2f(f32((t >> 4u) & 63u), f32(t >> 10u)) / 63.0 - f;
+}
 
 fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     let r0 = sqrt(up.x * up.x + up.z * up.z);
@@ -667,8 +679,10 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     o.d = 1e30;
     o.reach = 0.0;
     o.hw = 0.0;
+    o.vw = 0.0;
     o.lv = 0.0;
     o.fall = 0.0;
+    o.bank = 0.5;
     o.lake = 0.0;
     o.lake_lv = 0.0;
     g_geo_flow = vec3f(0.0);
@@ -685,13 +699,10 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
                 lk += vec2f(q, q * f32(t.w - 1u) * 0.125);
             }
             if ((t.y & 8u) == 0u) { continue; }
-            // (the neighbour downstream: E NE N NW W SW S SE)
-            let way = i32(t.y & 7u);
-            let nx = select(select(-1, 0, way == 2 || way == 6), 1, way <= 1 || way == 7);
-            let ny = select(select(-1, 0, way == 0 || way == 4), 1, way >= 5);
-            let t2 = textureLoad(earth_map, geo_cell(c + vec2i(k + nx, j + ny)) + vec2i(0, 2048), 0);
-            let a = (vec2f(f32(k), f32(j)) + vec2f(f32((t.y >> 4u) & 63u), f32(t.y >> 10u)) / 63.0 - f) * vec2f(mx, my);
-            let ab = (vec2f(f32(k + nx), f32(j + ny)) + vec2f(f32((t2.y >> 4u) & 63u), f32(t2.y >> 10u)) / 63.0 - f) * vec2f(mx, my) - a;
+            let nb = geo_down(t.y);
+            let t2 = textureLoad(earth_map, geo_cell(c + vec2i(k, j) + nb) + vec2i(0, 2048), 0);
+            let a = geo_node(vec2i(k, j), t.y, f) * vec2f(mx, my);
+            let ab = geo_node(vec2i(k, j) + nb, t2.y, f) * vec2f(mx, my) - a;
             let l2 = max(dot(ab, ab), 1.0);
             let u = clamp(-dot(a, ab) / l2, 0.0, 1.0);
             let e = a + ab * u;
@@ -721,8 +732,31 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
             if (o.hw < 0.12 * g_geo_wide) { o.d = 1e30; }
             o.hw = max(o.hw, g_geo_wide * smoothstep(0.12, 0.3, o.hw / g_geo_wide));
         }
-        o.hw = min(o.hw, 0.25 * o.reach);
-        o.open = smoothstep(1.6 * o.hw + 4.0, o.reach, sqrt(best));
+        o.vw = min(o.hw, 0.25 * o.reach);
+        o.hw = o.vw;
+        // The water alone has a last, small bend: no reach of a brook is straight, wide or steep for long. The land keeps its
+        // place. (A loop of its own, by the water only: few places ask for it.)
+        if (o.d < max(60.0, 1.6 * o.vw + 4.0)) {
+            let bend = vnoise3(p, 1, u32(max(wn - 4, 1)), sd);
+            let aside = vec2f(dot(bend.yzw, north), dot(bend.yzw, east)) * (0.004 * unit);
+            var near = 1e30;
+            for (var j = -1; j <= 1; j++) {
+                for (var k = -1; k <= 1; k++) {
+                    let t = textureLoad(earth_map, geo_cell(c + vec2i(k, j)) + vec2i(0, 2048), 0);
+                    if ((t.y & 8u) == 0u) { continue; }
+                    let nb = geo_down(t.y);
+                    let t2 = textureLoad(earth_map, geo_cell(c + vec2i(k, j) + nb) + vec2i(0, 2048), 0);
+                    let a = geo_node(vec2i(k, j), t.y, f) * vec2f(mx, my) - aside;
+                    let ab = geo_node(vec2i(k, j) + nb, t2.y, f) * vec2f(mx, my) - aside - a;
+                    let e = a + ab * clamp(-dot(a, ab) / max(dot(ab, ab), 1.0), 0.0, 1.0);
+                    near = min(near, dot(e, e));
+                }
+            }
+            o.hw *= 0.8 + 0.2 * bend.x;
+            o.bank = clamp(0.5 + 0.5 * bend.y, 0.0, 1.0);
+            o.d = mix(sqrt(near), o.d, smoothstep(20.0, 60.0, o.d));
+        }
+        o.open = smoothstep(1.6 * o.vw + 4.0, o.reach, sqrt(best));
     }
     if (lk.x > 0.0) {
         o.lake = lk.x;
@@ -742,11 +776,13 @@ fn geo_cut(g: GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> vec3f {
     if (g.d < g.reach) {
         let lv = sea + g.lv * ks;
         let depth = min(0.2 * g.hw + 0.6, 6.0);
-        let fp = 1.6 * g.hw + 4.0;
+        let fp = 1.6 * g.vw + 4.0;
         let wall = min(30.0 + 2.2 * max(h - lv - 1.0, 0.0), g.reach - fp);
         let t = kv * (1.0 - smoothstep(fp, fp + wall, g.d)) * (1.0 - g.lake) * smoothstep(-3.0, 0.5, g.e.x);
-        let bed = 1.0 - smoothstep(0.35 * g.hw, g.hw, g.d);
-        o = vec3f(t, mix(h, lv + 1.0 - (1.0 + depth) * bed, t), sea + g.lv * ks * t);
+        let bed = 1.0 - smoothstep(0.1 * g.hw, g.hw, g.d);
+        let dry = 1.0 - clamp((g.d - 0.85 * g.hw) / (mix(g.hw + 1.6, fp, g.bank) - 0.85 * g.hw), 0.0, 1.0);
+        let rise = 1.0 - dry * dry;
+        o = vec3f(t, mix(h, lv + rise - depth * bed, t), sea + g.lv * ks * t);
     }
     if (g.lake > 0.0) {
         let lv = g.lake_lv * ks;

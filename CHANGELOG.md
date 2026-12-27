@@ -38,8 +38,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Ridges and valleys start lower down on the long foot of a mountain, stones lie below the walls of dry mountains, and
   salt pans stay in low basins: on high ledges they looked like white spikes and snow.
 - The thick beds of a sandstone wall overhang the soft ones below and throw a shade on them, as deep as the sun stands high.
+  At upright joints these ledges break off, step up or down or are gone, and what grows on them is dull and dry.
+- Snow has wind-packed drifts, ridges and crust close by and ends in a ragged edge; few small stones lie on it. The ripples
+  of a beach swing and leave loose sand between them, and loose stones have many greys.
 - Sandy coasts are sand down to the water, with shingle on a stretch here and there; waves leave their stones in lines, most
   of them small. Dark shingle came up in every trough of the ripples. Pools of a marsh gather in its hollows.
+- Brooks and rivers of a simulated planet bend, widen and narrow, with a steep bank in one place and a flat bar of stones in
+  the next. They ran in straight ditches with walls. Snow no longer ends along the straight edges of triangles.
 
 ### Trains between towns
 - `plan_railways {build: true}` joins the towns by a railway: a double track with easy grades and wide bends that goes
@@ -54,6 +59,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
+### Puddles that stay where they are
+- Puddles, stains, moss and the wear of roads now belong to their place on the planet. Before, all of them jumped to other
+  places every 1.6 km or so that you travelled.
+- Some stretches of road are worn hollow and hold much water, others next to none, so puddles are no longer long strips of
+  one width. Far puddles are softer in the rain.
 
 ### Cars on the road
 - A car keeps the headlamps behind it off the road before it. Their light went through the car and lit the wet road
@@ -75,6 +86,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
+
+### Dark corners, sooty hoods
+- The night outside a lit room is dark in every room. As soon as a lamp or a fire burned, the meadow stood bright again.
+- The hood over a hearth is black with soot above the fire, its stones are warmer and without a bright outline.
+- Corners of rooms lie in a soft shade, deeper by firelight. Spots on a rail throw pools of different size and strength.
 
 ### A hearth at night
 - By firelight the windows of a room are almost black, and by lamplight dark. The meadow outside stood in them as
@@ -3021,6 +3037,14 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Panels, blinds and mirrored houses
+- The closed panels between the windows of towers are ribbed sheet on some houses and flat sheets with joints on others,
+  with dust washed down them, no longer blank fields.
+- Office blinds hang at different heights, each of its own tone, with waves, shade under the head and a hem.
+- The houses that office glass mirrors differ from their neighbours in colour and width, so a row of windows no longer
+  shows one red house after another.
+- Rain streaks on concrete are stronger.
+
 ### Houses on sloping streets
 - The base wall of a building reaches the ground all round it. Where a pavement falls away beside a house one no longer
   looks in under it.
@@ -3153,6 +3177,14 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - A broadleaf crown is boughs with dark hollows between them: where two boughs part, leaves are few and stand in shade.
 - The floor of a wood changes from step to step: dry leaves, wet black ones, and a thin green mat of moss and seedlings where its grass grows. More grass between the clumps.
 - The soil of a field sinks into the ground unevenly along its edge, and the wild grass of the margin runs in among the last plants.
+
+### Cropped heads, bobs, trousers
+
+- A cropped head's hairline is dense within a centimetre and ragged, with single hairs before it, instead of thinning out over three centimetres into a black cap; close-cropped hair is drawn as hairs all over, no longer as patches.
+- Hair close to the scalp no longer shines like skin (black hair looked like grey felt, with a hard line where it became solid), and a lock of grey hair looks the same whichever way it lies on the screen.
+- A bob lies in smooth strands: its locks were tilted against each other and caught the light one by one, like dabs of paint. Partings show less skin.
+- Trousers fold where they are worn: behind and over the knee, fanning out from the crotch, stacked on the shoe. The large folds are in the mesh, the finer ones in the garment's relief.
+- The underside of brow, nose and chin lies in shade by day.
 
 ## 0.1.0
 

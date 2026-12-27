@@ -2444,6 +2444,7 @@ impl Engine {
             cloud_sun: high_sun(3000.0),
             cirrus_sun: high_sun(9000.0),
             dry: self.shelter.dry.map_or(crate::shelter::OPEN, |b| b.rows(a, -(a * eye))),
+            place: self.sites[fb].place_rows(a, eye),
             rtr: [if s.raytracing && s.rt_reflections { 1.0 } else { 0.0 }, s.rt_reflection_roughness.clamp(0.0, 1.0), s.rt_reflection_distance.clamp(0.0, 2000.0), if s.rt_reflection_plants { 1.0 } else { 0.0 }],
             shade: [if s.skin_sss { 1.0 } else { 0.0 }, if s.hair_shading { 1.0 } else { 0.0 }, if s.material_layers { 1.0 } else { 0.0 }, if strike.in_cloud { -strike.distance } else { strike.distance }],
             // (the renderer chooses rays or maps, see local_shadows.rs)

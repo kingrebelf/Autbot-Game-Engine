@@ -1886,6 +1886,11 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             o.basis *= stone_rk(own) / max(stone_rk(rock_weights(AX.a.w, AX.b.w)), vec3f(0.05));
             // (weathered outside, a stone is greyer than its rock; red sandstone keeps more of its colour)
             o.basis = mix(vec3f(dot(o.basis, vec3f(0.3, 0.6, 0.1))), o.basis, select(0.40, 0.75, stone_k == 2u));
+            // (and no two are alike: a vein of pale quartz here, a dark or a rusty one there)
+            let q = hashf(i32(sid & 0xffffu), 7, 0x761u);
+            let grey = vec3f(dot(o.basis, vec3f(0.3, 0.6, 0.1)));
+            o.basis = mix(o.basis, grey * vec3f(1.62, 1.58, 1.50), 0.85 * smoothstep(0.70, 0.90, q));
+            o.basis = mix(o.basis, grey * vec3f(0.62, 0.64, 0.68), 0.85 * (1.0 - smoothstep(0.12, 0.30, q)));
         }
     }
     // (layer 4 of the plain-colour material: the stones of the low-poly art style)
