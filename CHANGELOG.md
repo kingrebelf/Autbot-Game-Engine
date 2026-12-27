@@ -21,6 +21,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Mirrors and lamps on cars by night
 - An outer mirror shows road, houses and lit windows also where no ray is traced. It was an even pale plate.
+- Trees mirrored in paint and panes thin out towards the sky: under cloud they ended in a hard line, as if half a dark car were painted grey.
 - The image of a lamp in car paint has a smooth edge: the fine waves of the varnish broke it into grains from two metres.
 
 ### Pickups from behind
