@@ -2840,6 +2840,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // in it swallows the light that dry grains scatter back) and smooth enough to shine; it dries out
     // within a metre of height above the water, in an edge that wanders with the grain of the ground.
     var wet_band = 0.0;
+    var soaked = 0.0;
     if (wet_world) {
         let sandy_shore = max(sand_w, bare_w * bs.b.w);
         let wb = 1.0 - smoothstep(wl + 0.04, wl + mix(0.95, 0.30, brook), h + (1.0 - 0.6 * brook) * ((var2 - 0.5) * mix(0.30, 0.12, sandy_shore) + (patch_n - 0.5) * mix(0.16, 0.05, sandy_shore)));
@@ -2850,6 +2851,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // strip could not be seen at noon)
         let damp = smoothstep(0.06, 0.34, wb);
         m.albedo = pow(max(m.albedo, vec3f(0.0)), vec3f(1.0 + 0.10 * bare_g * damp)) * (1.0 - (0.14 + 0.34 * bare_g) * damp);
+        // (light agent) within a hand's height of the water the last wave has only just run off: the sand there is
+        // full to the brim, darker again than the damp sand above it, and lies under a film that shines
+        soaked = (1.0 - smoothstep(wl + 0.16, wl + 0.34, h + (var2 - 0.5) * 0.10)) * bare_g * (1.0 - smoothstep(300.0, 900.0, dist));
+        m.albedo *= 1.0 - 0.30 * soaked;
     }
     // the litter of a wet forest is dark rotting leaves: sun flecks on it must not read as snow or sand
     if (bio) { m.albedo *= 1.0 - 0.8 * bs.d.w * forest; }
@@ -2857,9 +2862,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (wet_band > 0.0) {
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
         m.roughness = mix(m.roughness, mix(0.10, 0.28, smoothstep(40.0, 500.0, dist)), wet_band * (0.35 + 0.6 * bare_g));
+        m.roughness = mix(m.roughness, 0.07, 0.8 * soaked);
         // the film of water on it mirrors the sky at a low angle
         let fres = pow(1.0 - clamp(dot(-i.rel / max(dist, 1e-3), up), 0.0, 1.0), 4.0);
-        m.albedo = mix(m.albedo, mix(vec3f(0.15, 0.20, 0.26), m.albedo, 0.35), wet_band * wet_band * bare_g * (0.05 + 0.45 * fres));
+        m.albedo = mix(m.albedo, mix(vec3f(0.15, 0.20, 0.26), m.albedo, 0.35), min(wet_band * wet_band * bare_g * (0.05 + 0.45 * fres) + soaked * 0.35 * fres, 0.8));
     }
     if (pool_w > 0.0) {
         // shallow at the rim (the bed shows), dark with peat further in; at a low angle the water mirrors the sky
