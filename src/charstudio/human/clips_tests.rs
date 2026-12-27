@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 use crate::skeleton::Xf;
 
-fn model_of(profile: Value) -> &'static Model {
+pub fn model_of(profile: Value) -> &'static Model {
     static M: OnceLock<std::sync::Mutex<HashMap<String, &'static Model>>> = OnceLock::new();
     let mut all = M.get_or_init(Default::default).lock().unwrap();
     all.entry(profile.to_string()).or_insert_with(|| {
@@ -57,15 +57,15 @@ pub fn infos() -> Vec<crate::character::animation::ClipInfo> {
 }
 
 /// Filled triangles with a light from the upper left, orthographic, on a sheet of cells.
-struct Sheet {
-    w: usize,
-    h: usize,
-    px: Vec<[u8; 3]>,
-    z: Vec<f32>,
+pub struct Sheet {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<[u8; 3]>,
+    pub z: Vec<f32>,
 }
 
 impl Sheet {
-    fn draw(&mut self, m: &Model, verts: &[crate::treegen::Vertex], cell: (usize, usize), size: usize, yaw: f32, tall: f32) {
+    pub fn draw(&mut self, tris: &[u32], verts: &[crate::treegen::Vertex], cell: (usize, usize), size: usize, yaw: f32, tall: f32) {
         let r = Quat::from_rotation_y(yaw);
         let s = size as f32 / tall;
         let at = |i: u32| {
@@ -77,7 +77,7 @@ impl Sheet {
         for x in cell.0..cell.0 + size {
             self.px[gy * self.w + x] = [120, 60, 40];
         }
-        for t in m.rest.indices.chunks_exact(3) {
+        for t in tris.chunks_exact(3) {
             let (a, b, c) = (at(t[0]), at(t[1]), at(t[2]));
             let n = (b - a).cross(c - a);
             let n = n.normalize_or_zero();
@@ -133,7 +133,7 @@ fn contact_sheet() {
         println!("row {r}: {c} {} {d:.2} s {:.2} m/s", p.0, m.clips[i].speed);
         for k in 0..cols {
             m.skin(&m.pose(Some(i), d * k as f32 / cols as f32), &mut verts);
-            sh.draw(m, &verts, (k * size, r * size), size, yaw, 2.05);
+            sh.draw(&m.rest.indices, &verts, (k * size, r * size), size, yaw, 2.05);
         }
     }
     let raw: Vec<u8> = sh.px.iter().flatten().copied().collect();

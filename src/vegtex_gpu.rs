@@ -141,10 +141,7 @@ mod cache {
         if std::env::var("AUTBOT_TEXTURE_CACHE").is_ok_and(|v| v == "0") || std::env::var("AUTBOT_DUMP_TEXTURES").is_ok() || cfg!(test) {
             return None;
         }
-        if let Ok(d) = std::env::var("AUTBOT_CACHE_DIR") {
-            return Some(PathBuf::from(d));
-        }
-        Some(std::env::current_exe().ok()?.parent()?.join("cache"))
+        crate::robust::cache_dir()
     }
 
     fn file(dir: &std::path::Path) -> PathBuf {

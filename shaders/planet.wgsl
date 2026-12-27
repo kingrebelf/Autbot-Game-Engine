@@ -744,6 +744,8 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
             let bend = vnoise3(p, 1, u32(max(wn - 4, 1)), sd);
             let aside = vec2f(dot(bend.yzw, north), dot(bend.yzw, east)) * (0.004 * unit);
             var near = 1e30;
+            var side = 0.0;
+            var sum = 0.0;
             for (var j = -1; j <= 1; j++) {
                 for (var k = -1; k <= 1; k++) {
                     let t = textureLoad(earth_map, geo_cell(c + vec2i(k, j)) + vec2i(0, 2048), 0);
@@ -752,12 +754,18 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
                     let t2 = textureLoad(earth_map, geo_cell(c + vec2i(k, j) + nb) + vec2i(0, 2048), 0);
                     let a = geo_node(vec2i(k, j), t.y, f) * vec2f(mx, my) - aside;
                     let ab = geo_node(vec2i(k, j) + nb, t2.y, f) * vec2f(mx, my) - aside - a;
-                    let e = a + ab * clamp(-dot(a, ab) / max(dot(ab, ab), 1.0), 0.0, 1.0);
-                    near = min(near, dot(e, e));
+                    let l2 = max(dot(ab, ab), 1.0);
+                    let e = a + ab * clamp(-dot(a, ab) / l2, 0.0, 1.0);
+                    let d2 = dot(e, e);
+                    near = min(near, d2);
+                    let q = 1.0 / ((d2 + 16.0) * (d2 + 16.0));
+                    sum += q;
+                    side += q * (a.x * ab.y - a.y * ab.x) / sqrt(l2 * (d2 + 1.0));
                 }
             }
-            o.hw *= 0.8 + 0.2 * bend.x;
-            o.bank = clamp(0.5 + 0.5 * bend.y, 0.0, 1.0);
+            o.hw *= 0.78 + 0.32 * bend.x;
+            // (the water cuts into one bank and lays a bar of gravel on the other)
+            o.bank = clamp(0.5 + 0.8 * bend.y * (side / max(sum, 1e-30)), 0.0, 1.0);
             o.d = mix(sqrt(near), o.d, smoothstep(20.0, 60.0, o.d));
             // a brook runs in steps, pool by pool (see PlanetMap::at); from afar its slope is even
             let small = (1.0 - smoothstep(4.0, 9.0, o.vw)) * (1.0 - smoothstep(o.hw + 0.3, o.hw + 2.0, o.d)) * (1.0 - smoothstep(0.5, 2.0, g_geo_wide));
@@ -797,7 +805,7 @@ fn geo_cut(g: GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> vec3f {
         let wall = min(30.0 + 2.2 * max(h - lv - 1.0, 0.0), g.reach - fp);
         let t = kv * (1.0 - smoothstep(fp, fp + wall, g.d)) * (1.0 - g.lake) * smoothstep(-3.0, 0.5, g.e.x);
         let bed = 1.0 - smoothstep(0.4 * g.hw, g.hw, g.d);
-        let dry = 1.0 - clamp((g.d - 0.85 * g.hw) / (mix(g.hw + 1.6, fp, g.bank) - 0.85 * g.hw), 0.0, 1.0);
+        let dry = 1.0 - clamp((g.d - 0.85 * g.hw) / (mix(g.hw + 1.1, fp, g.bank) - 0.85 * g.hw), 0.0, 1.0);
         let rise = 1.0 - dry * dry;
         o = vec3f(t, mix(h, lv + rise - depth * bed, t), sea + g.lv * ks * t);
     }
@@ -1231,10 +1239,23 @@ fn ribs(p: WPos, up: vec3f, g: vec3f, seed: u32) -> f32 {
 }
 // The shape of the mountains the planet map lifts, and how much of it a place has. Twins of procgen::range_shape and
 // procgen::range_share.
-fn range_shape(p: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f32 {
+fn range_shape(p0: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f32 {
     let m = max(mtn, 0.0);
     let q = m / (1.0 + m / 600.0);
     let gl = length(g);
+    let j = smoothstep(0.03, 0.12, gl) * smoothstep(260.0, 420.0, above);
+    var jag = 0.0;
+    var bend = vec3f(0.0);
+    if (j > 0.0) {
+        for (var o = 6u; o < 10u; o++) {
+            let f = j * crest_fade(800.0 * exp2(-f32(o)));
+            if (f <= 0.0) { break; }
+            let n = noise_octave(p0, 1, 11u, o, s ^ CREST_SEED);
+            jag += f * select(select(select(0.0, 0.8, o == 9u), 1.5, o == 8u), 2.6, o == 7u) * n.x;
+            bend += f * select(select(0.0, 0.9, o == 7u), 2.2, o == 6u) * n.yzw;
+        }
+    }
+    let p = wpos_add(p0, bend);
     let d = 175.0 * sqrt(min(gl, 0.35)) * (1.7 - 0.7 * smoothstep(400.0, 900.0, above)) + 0.5 * q;
     var cr = 0.0;
     var x = vec3f(0.0);
@@ -1259,9 +1280,10 @@ fn range_shape(p: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f3
     let e = max(above + h - 600.0, 0.0);
     let t = e / (e + 500.0);
     h += smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x.x + x.y + 0.6 * x.z) - 0.35);
+    h += 0.6 * jag;
     let w = smoothstep(0.06, 0.2, gl);
     g_bench = w * vec2f(smoothstep(-0.7, 0.0, x.z) * bench(above + h, 46.0, 0.6 * x.y), smoothstep(-0.6, 0.1, x.x - x.y) * bench(above + h, 15.0, 1.4 * x.z));
-    return h + g_bench.x + g_bench.y;
+    return h + 0.6 * jag + g_bench.x + g_bench.y;
 }
 // (what the thick and the thin beds added at the place range_shape saw last)
 var<private> g_bench: vec2f = vec2f(0.0);
@@ -2418,24 +2440,20 @@ fn node_slot(node: Node) -> u32 { return (node.info >> 17u) & 0x1fffu; }
 // terrain_height with the multipliers handed in (those of a place a step away will do: they change over
 // hundreds of metres).
 fn terrain_height_q(b: u32, p: WPos, up: vec3f, q: ShapeQ) -> f32 {
-    let s = terrain_layers(b, p, up);
-    var h = s.h;
-    if (shape_on(b)) { shape_wl(b, q); h = shape_extra(b, p, q, s.hr - s.h, shape_apply(b, s, q)); }
-    return stamp_height(b, p, h);
+    var own = q;
+    return terrain_height_share(b, p, up, false, &own);
 }
 
-// terrain_height, and the multipliers it found on the way.
-struct HeightQ { h: f32, q: ShapeQ };
-fn terrain_height_hq(b: u32, p: WPos, up: vec3f) -> HeightQ {
+// terrain_height that finds the shape multipliers of its place (`find`), or takes those found close by.
+fn terrain_height_share(b: u32, p: WPos, up: vec3f, find: bool, q: ptr<function, ShapeQ>) -> f32 {
     let s = terrain_layers(b, p, up);
-    var o = HeightQ(s.h, ShapeQ(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.5, 0.0));
+    var h = s.h;
     if (shape_on(b)) {
-        o.q = shape_q(b, shape_cf(b, p, up, shape_land(s)));
-        shape_wl(b, o.q);
-        o.h = shape_extra(b, p, o.q, s.hr - s.h, shape_apply(b, s, o.q));
+        if (find) { *q = shape_q(b, shape_cf(b, p, up, shape_land(s))); }
+        shape_wl(b, *q);
+        h = shape_extra(b, p, *q, s.hr - s.h, shape_apply(b, s, *q));
     }
-    o.h = stamp_height(b, p, o.h);
-    return o;
+    return stamp_height(b, p, h);
 }
 
 // 1 where trees and bushes may grow, 0 inside flatten/clear edits and glades.
@@ -2964,8 +2982,9 @@ fn lawn_ground(s: BiomeSample, k: vec2f) -> BiomeSample {
 }
 
 // The biome at a point, or a neutral sample (a.w < 0 marks "no biomes on this body").
+fn biome_none() -> BiomeSample { return BiomeSample(vec4f(1.0, 1.0, 1.0, -1.0), vec4f(0.0), vec4f(1.0), vec4f(-1.0, -1.0, 0.0, 0.0), vec4f(0.0), vec4f(0.0)); }
 fn biome_here(b: u32, p: WPos, up: vec3f, h: f32, slope: f32) -> BiomeSample {
-    if (!biome_mode(b)) { return BiomeSample(vec4f(1.0, 1.0, 1.0, -1.0), vec4f(0.0), vec4f(1.0), vec4f(-1.0, -1.0, 0.0, 0.0), vec4f(0.0), vec4f(0.0)); }
+    if (!biome_mode(b)) { return biome_none(); }
     return biome_sample(b, climate_at(b, p, up, h), max(h - zero_level(b), 0.0), slope);
 }
 
