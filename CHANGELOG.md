@@ -8,9 +8,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - People who wait at a red light no longer stand in one another. Those behind used to push through after three seconds; now they wait
   too, and everyone at the kerb makes room.
 - Someone who walks on the inside of a tight corner no longer circles on the spot.
-- Lunch in a city runs from half past eleven until past one, so its avenues are as full at one o'clock as at rush hour.
+- Lunch in a city runs from half past eleven until past one, so its avenues are nearly as full at one o'clock as at rush hour.
 
-||||||| 39961f33
 ### One modern world
 - **Play Modern World** opens a world of present-day places alone: a capital of 300,000 people with its port, airport and
   industry, two smaller cities and five towns between the sea, the savanna and the mountains, all joined by
