@@ -1465,8 +1465,8 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
         let cell = floor(q);
         // (a city street has one in every such length, in a row picked by lot, and more by chance: by chance alone whole
         // views of an avenue had none)
-        let rows = max(floor(lane * lanes / size.y), 1.0);
-        let sure = town && cell.y == floor(h1(vec2f(cell.x, 5.0), 278u) * rows) - floor(0.5 * rows);
+        let rows = max(floor(lane * lanes / size.y), select(3.0, 1.0, town));
+        let sure = (town || h1(vec2f(cell.x, 9.0), 278u) < smoothstep(0.25, 0.55, use_wear)) && cell.y == floor(h1(vec2f(cell.x, 5.0), 278u) * rows) - floor(0.5 * rows);
         if (sure || h1(cell, 193u) > select(1.0 - 0.45 * use_wear, 0.70, town)) {
             let f = fract(q) * size;
             let long = h1(cell, 194u) > 0.45;
@@ -1492,6 +1492,11 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     var b = mix(vec3f(0.0252, 0.0265, 0.0264), vec3f(0.094, 0.097, 0.0915), age) * tint;
     let stain = vn(wq * 0.21, 191u);
     b *= 1.0 + 0.08 * drift + 0.10 * stain;
+    if (!town) {
+        // where the tar has gone the stones lie bare and pale, in patches drawn out along the road
+        let bare_stone = smoothstep(0.05, 0.5, vn(uv * vec2f(0.11, 0.42), 330u) + 0.45 * vn(uv * vec2f(0.6, 1.9), 331u)) * smoothstep(0.25, 0.7, use_wear);
+        b *= 1.0 + 0.30 * bare_stone;
+    }
     if (fw < 0.45) {
         // the paver's pull and the tyres draw everything out along the road
         if (open) {
@@ -1573,7 +1578,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
 
     var cut = 0.0;
     if (mid_fade > 0.0) {
-        let old = smoothstep(0.32, 0.72, age) * (1.0 - fresh);
+        let old = select(smoothstep(0.18, 0.52, age), smoothstep(0.32, 0.72, age), town) * (1.0 - fresh);
         if (old > 0.0) {
             // Cold opens a crack across every dozen metres or so, seldom from kerb to kerb; the joint between two strips laid side by side opens
             // along the road; sooner or later both are sealed. In a junction they run by the world's lattice.
@@ -1587,7 +1592,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             let strip = floor((y + side) / lw);
             let own = hash2(i32(strip) + 31, i32(ic), 256u);
             let place = (ic + 0.2 + 0.6 * f32(r & 255u) / 255.0) * run + 2.6 * (f32(own & 255u) / 255.0 - 0.5);
-            let come = (old * 1.25 - f32((r >> 8u) & 255u) / 255.0) * 1.6 + 1.5 * vn(vec2f(y * 0.23, ic), 222u) - 1.5 * step(0.5, f32((own >> 8u) & 255u) / 255.0);
+            let come = (old * 1.25 - f32((r >> 8u) & 255u) / 255.0) * 1.6 + 1.5 * vn(vec2f(y * 0.23, ic), 222u) - select(0.7, 1.5, town) * step(0.5, f32((own >> 8u) & 255u) / 255.0);
             var c = vec2f(0.0);
             if (come > 0.0 && abs(x - place) < 1.3) {
                 let t = y + ic * 37.0 + strip * 11.0;
@@ -1849,7 +1854,9 @@ fn highway(uv: vec2f, info: vec3f, lines: f32, px: vec2f, layer: u32, wq: vec2f)
     // The planner gives a road one age from end to end; the ground under it, frost and the money for repairs change on the
     // way. Only a road just opened (0) is new all along.
     let stretch = smoothstep(-0.35, 0.5, vn(vec2f(uv.x * 0.0061, 2.5), 316u) + 0.4 * vn(vec2f(uv.x * 0.027, 4.5), 317u));
-    let wear = info.g + (1.0 - info.g) * smoothstep(0.0, 0.06, info.g) * (0.14 + 0.30 * stretch);
+    // (a motorway is laid anew every dozen years, a country road when it falls apart)
+    let kept = smoothstep(2.5, 4.5, lanes);
+    let wear = info.g + (1.0 - info.g) * smoothstep(0.0, 0.04, info.g) * mix(0.32 + 0.34 * stretch, 0.14 + 0.30 * stretch, kept);
     let bad = smoothstep(0.45, 1.0, wear);
     var age = wear;
     var cut = 0.0;
@@ -1886,7 +1893,7 @@ fn highway(uv: vec2f, info: vec3f, lines: f32, px: vec2f, layer: u32, wq: vec2f)
         if (mark > 0.0) {
             // (tyres cut the inside of a bend and grind some stretches away; dust greys the rest)
             let gone = smoothstep(-0.15, 0.55, vn(vec2f(uv.x * 0.047, 6.5 + index), 275u) + 0.4 * vn(vec2f(uv.x * 0.29, 8.5 + index), 276u));
-            let coverage = mark * paint_coverage(uv, fw, clamp(age * 1.1 + 0.5 * gone * wear, 0.0, 1.0)) * (1.0 - 0.9 * cut) * (1.0 - bad * (0.45 + 0.4 * vn(uv * vec2f(0.4, 1.7), 291u)));
+            let coverage = mark * paint_coverage(uv, fw, clamp(age * 1.1 + 1.0 * gone * wear, 0.0, 1.0)) * (1.0 - 0.9 * cut) * (1.0 - bad * (0.45 + 0.4 * vn(uv * vec2f(0.4, 1.7), 291u))) * (1.0 - 0.55 * gone * smoothstep(0.25, 0.7, wear));
             m.alb = mix(m.alb, select(vec3f(0.62, 0.62, 0.59), vec3f(0.56, 0.35, 0.05), gold) * (1.0 - (0.18 + 0.30 * gone) * wear), coverage);
             m.rough = mix(m.rough, 0.59, coverage);
             m.h += 0.00055 * coverage;
@@ -1920,12 +1927,31 @@ fn highway(uv: vec2f, info: vec3f, lines: f32, px: vec2f, layer: u32, wq: vec2f)
         let dust = smoothstep(0.35 + 1.5 * blown, 0.0, rim + 0.35 * grains) * (0.25 + 0.75 * blown) * smoothstep(0.0, 0.25, wear);
         m.alb = mix(m.alb, vec3f(0.150, 0.128, 0.098) * (1.0 + 0.35 * grains), 0.72 * dust);
         m.rough = mix(m.rough, 0.95, dust);
+        // gravel from the shoulder, thrown up by the wheels that ran off
+        for (var k = 0u; k < 2u; k++) {
+            let many = select(17.0, 43.0, k == 1u);
+            let st = loose_stones(rot2(uv) * 0.5 + vec2f(f32(k) * 5.3), many, 0.7 * dust * smoothstep(1.3, 0.1, rim), 324u + k, fw);
+            if (st.x > 0.0) {
+                m.alb = mix(m.alb, vec3f(0.165, 0.15, 0.128) * (0.55 + 0.95 * st.y), st.x);
+                m.rough = mix(m.rough, 0.85, st.x);
+                m.h += st.z * 0.3 / many;
+                m.g *= 1.0 - st.x;
+            }
+        }
     }
     // the edge crumbles into the verge, more on old roads
-    let ragged = rim + 0.14 * vn(uv * 1.3, 302u) + 0.08 * vn(uv * 5.7, 303u) * see;
-    let lost = 1.0 - smoothstep(0.02, 0.12 + fw, ragged - 0.03 - 0.5 * bad - 0.12 * wear);
-    let soil = mix(vec3f(0.17, 0.145, 0.11), vec3f(0.09, 0.11, 0.04), smoothstep(0.1, 0.6, vn(uv * 0.8, 304u) + 0.2));
-    m.alb = mix(m.alb, soil * (0.85 + 0.3 * vn(uv * 9.0, 305u) * see), lost);
+    let ragged = rim + 0.20 * vn(uv * 0.9, 302u) + 0.11 * vn(uv * 4.3, 303u) * see + 0.05 * vn(uv * 17.0, 326u) * (1.0 - smoothstep(0.03, 0.1, fw));
+    let lost = 1.0 - smoothstep(0.0, 0.03 + fw, ragged - 0.02 - 0.5 * bad - 0.34 * wear);
+    // (the broken edge casts a line of shade on what lies below it)
+    m.alb *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.07 + fw, ragged - 0.05 - 0.5 * bad - 0.34 * wear)) * see;
+    if (lost > 0.0) {
+        let grit = fbm_aa(uv * 13.0, 4u, 305u, 13.0, fw);
+        var bed = vec3f(0.150, 0.128, 0.098) * (0.9 + 0.35 * grit);
+        // grass roots in it, in tufts and not as a green breath
+        let tuft = smoothstep(0.12, 0.32, vn(uv * 0.8, 304u) + 0.45 * vn(uv * 4.7, 327u) + 0.30 * grit - 0.05);
+        if (tuft > 0.0) { bed = mix(bed, lawn_mat(uv, vec3f(0.080, 0.092, 0.042), fw, wq).alb, tuft); }
+        m.alb = mix(m.alb, bed, lost);
+    }
     m.rough = mix(m.rough, 0.95, lost);
     m.h -= 0.02 * lost * see;
     return m;
@@ -2401,9 +2427,19 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
             slope *= 1.0 - st.x;
         }
     }
+    if ((layer & 5u) == 5u) {
+        // a gravel shoulder nobody weeds: tufts come up through it
+        let tuft = smoothstep(0.15, 0.36, 0.8 * vn(wq * 0.55, 328u) + 0.45 * vn(wq * 3.9, 329u) + 0.35 * fine);
+        if (tuft > 0.0) {
+            let turf = lawn_mat(uv, vec3f(0.080, 0.092, 0.042), fw, wq);
+            b = mix(b, turf.alb, 0.9 * tuft);
+            h = mix(h, turf.h + 0.01, tuft);
+            slope *= 1.0 - tuft;
+        }
+    }
     if ((layer & 2u) == 2u) {
         // the verge: dirt giving way to grass
-        let g = smoothstep(-0.25, 0.35, n + fine * 0.4);
+        let g = smoothstep(-0.22, 0.18, n + fine * 0.6);
         let turf = lawn_mat(uv, vec3f(0.085, 0.105, 0.045), fw, wq);
         b = mix(b, turf.alb, g * 0.9);
         h = mix(h, turf.h, g);
