@@ -571,6 +571,15 @@ fn room_window(a: vec4f, h: vec3f, l: vec3f, ln: vec3f, Ls: vec3f, spread: f32) 
     return vec4f(f, smoothstep(-0.12, 0.18, d.y * ir), near, near * max(dot(o, Ls), 0.0) * 0.45);
 }
 
+// How far a point `l` past the wall stands in the opening of a window, 0 at the wall's face to 1 near the glass.
+fn room_niche(a: vec4f, h: vec3f, l: vec3f) -> f32 {
+    let s = room_pack(a.w);
+    let o = room_side(a.z);
+    let deep = dot(o, l) - dot(abs(o), h);
+    let e = abs(vec2f(dot(l, abs(o.zyx)) - a.x, l.y - a.y)) - s;
+    return select(0.0, smoothstep(-0.04, 0.16, deep), s.x > 0.0 && deep > 0.0 && max(e.x, e.y) < 0.04);
+}
+
 // What room_window's z is in the middle of the room, whichever way a surface there faces.
 fn room_middle(a: vec4f, h: vec3f, spread: f32) -> f32 {
     let s = room_pack(a.w);
@@ -595,7 +604,8 @@ fn room_box(b: vec4f, l: vec3f) -> f32 {
 fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     let h = room_half(i);
     let base = room_base(i);
-    let l = clamp(room_dir(i, p - LL.l[i].pos_range.xyz, up), -h, h);
+    let within = room_dir(i, p - LL.l[i].pos_range.xyz, up);
+    let l = clamp(within, -h, h);
     let ln = room_dir(i, n, up);
     let r0 = LL.l[base];
     let r1 = LL.l[base + 1u];
@@ -627,6 +637,18 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
             direct += rm_sky * dot(f, y) + rm_ground * dot(f, 1.0 - y);
             near += a.zw + b.zw + c.zw + d.zw;
             middle += room_middle(s.pos_range, h, spread) + room_middle(s.color, h, spread) + room_middle(s.dir_inner, h, spread) + room_middle(s.shadow, h, spread);
+        }
+        // the sides, head and sill of a window stand in the open before the glass: the lightest places of a room by day
+        let past = max(abs(within.x) - h.x, abs(within.z) - h.z);
+        if (past > 0.004) {
+            var niche = 0.0;
+            for (var k = 0u; k < n_win; k++) {
+                let s = LL.l[at + k / 4u];
+                var a = s.pos_range;
+                switch k & 3u { case 1u: { a = s.color; } case 2u: { a = s.dir_inner; } case 3u: { a = s.shadow; } default: {} }
+                niche = max(niche, room_niche(a, h, within));
+            }
+            direct += (rm_sky * (0.34 + 0.16 * ln.y) + rm_ground * (0.16 - 0.16 * ln.y)) * niche;
         }
         at += (n_win + 3u) / 4u;
     }
@@ -799,7 +821,10 @@ fn local_lights(albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f
         }
     }
     for (var k = 0u; k < ls_n; k++) {
-        col += ls_col[k] * local_shadow(LL.l[ls_idx[k]], ls_idx[k], rel, n, frag);
+        // (what a fire lights throws some of it back into the shadows, warm as the fire itself: behind a stool in the same
+        // room it is never black. Lights of other rooms do not come this far.)
+        let fill = select(0.0, 0.32, room > 0.5 && LL.l[ls_idx[k]].shadow.y > 0.3);
+        col += ls_col[k] * mix(fill, 1.0, local_shadow(LL.l[ls_idx[k]], ls_idx[k], rel, n, frag));
     }
     return col;
 }
