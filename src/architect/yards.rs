@@ -550,7 +550,7 @@ impl Yards<'_, '_> {
         let mut rows = vec![row(z0 - 0.04, true), row(z0 + 0.05, true)];
         // Down to the ground within `run`, but always over the grass bank, which falls from the slabs to 30 cm under the
         // ground over 2.5 m or less where it is a low one (draw.rs `road_row`).
-        const BANK: f32 = 2.5;
+        const BANK: f32 = LIP_REACH;
         let top = rows[1].clone();
         let reach = (end - 0.05 - z0).min(BANK);
         let steps = (reach / 0.4).ceil() as usize;
@@ -951,6 +951,9 @@ fn home(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, way: Option<&Drive>, lots
     }
 }
 
+/// How far the slope from a pavement down to the paving beside it runs (`Yards::lip`), metres.
+const LIP_REACH: f32 = 2.5;
+
 /// The ground that goes with a tall building or a shop that has no plot of its own: from its walls to the pavements of
 /// the streets along them, and a step round the rest.
 fn forecourt(h: &Habit, b: &Site, plan: &SettlementPlan, roads: &[(Vec<Vec2>, f32)]) -> Option<Obb> {
@@ -1026,10 +1029,14 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
     }
     let way = if h.old { h.path } else { "stone_paving" };
     if front - street > trodden(way) {
-        ys.area(way, &lot, [bc.x - w, bc.x + w], [street, front - 0.05], 0.07);
-        // (Stone is laid level: the slope up to the pavement is cast. Its courses bent where the slope began, and all their
-        // joints ran in waves.)
-        ys.lip(if h.old { way } else { "concrete" }, &lot, [bc.x - w, bc.x + w], front, 0.07);
+        let x = [bc.x - w, bc.x + w];
+        // (Stone is laid level: the slope up to the pavement is cast, and the stone begins at its foot. Its courses bent
+        // where the slope began, and all their joints ran in waves.)
+        let from = if !h.old && walk { (LIP_REACH - hz - PLOT_GAP - 0.03).min(front - 0.05) } else { street };
+        if front - from > 0.5 {
+            ys.area(way, &lot, x, [from, front - 0.05], 0.07);
+        }
+        ys.lip(if h.old { way } else { "concrete" }, &lot, x, front, 0.07);
     }
     // cars drive in over the pavement
     if let Some(d) = drive {
