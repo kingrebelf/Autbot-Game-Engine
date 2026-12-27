@@ -991,6 +991,10 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             if h < wlv + 0.5 && !wading {
                 continue;
             }
+            // (nothing grows on the plots and streets of a town: known before the four heights of the slope)
+            if procgen::cleared(p, stamps) {
+                continue;
+            }
             let nrm = body.normal_dir(dir, stamps, 1.0);
             let slope = 1.0 - nrm.dot(up);
             // ground normal in the tile frame -> tilt (see Instance::tilted)
@@ -1034,17 +1038,28 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             // plants gather in its washes). All of it follows the variation dial: nothing changes at 0.
             let mut va = va;
             let vk = if clim.is_some() { fl.map(|f| f.variation).unwrap_or(1.0).min(1.0) } else { 0.0 };
-            let (stand_k, open) = if vk > 0.0 {
-                // (the fine litter follows the groves only: it is the densest layer, and the lie of the land costs five heights)
-                let (g, topo) = (grain_at(body, p), if key.layer == 2 { 0.0 } else { lie_of_land(body, dir, h, slope, &river) });
+            let bare = (stand_k, open);
+            let grain = if vk > 0.0 { grain_at(body, p) } else { 0.0 };
+            // (how closed the woods are and how often a lone tree stands, with the lie of the land `topo`: -1 a ridge, 1 a
+            // hollow; more of either the higher it is)
+            let lay = |topo: f32| {
+                let (g, (stand_k, open)) = (grain, bare);
                 let mix = |x: f32| 1.0 + (x - 1.0) * vk;
                 let dry = 1.0 + 2.0 * arid;
                 let grove = mix(procgen::smoothstep(-0.62, -0.38, g) * (1.0 + 0.5 * procgen::smoothstep(0.1, 0.6, g))) * (1.0 + vk * 0.45 * topo).max(0.3);
                 let cluster = mix(0.25 + 2.2 * procgen::smoothstep(0.0, 0.5, g)) * (1.0 + vk * if topo > 0.0 { 2.0 * dry * topo } else { 0.7 * topo });
-                va.under *= mix(0.4 + 1.3 * procgen::smoothstep(-0.3, 0.4, g)) * (1.0 + vk * if topo > 0.0 { 0.8 * dry * topo } else { 0.6 * topo });
-                (stand_k * grove, open * cluster)
-            } else {
+                let under = mix(0.4 + 1.3 * procgen::smoothstep(-0.3, 0.4, g)) * (1.0 + vk * if topo > 0.0 { 0.8 * dry * topo } else { 0.6 * topo });
+                (stand_k * grove, open * cluster, under)
+            };
+            let (stand_k, open) = if vk > 0.0 {
+                // (the fine litter follows the groves only: it is the densest layer, and the lie of the land costs five
+                // heights. A tree's place is first tried as if it lay in a hollow: see `grows` below)
+                let topo = match key.layer { 0 => 1.0, 1 => lie_of_land(body, dir, h, slope, &river), _ => 0.0 };
+                let (stand_k, open, under) = lay(topo);
+                va.under *= under;
                 (stand_k, open)
+            } else {
+                bare
             };
             let az_mangrove = zw.as_ref().map(|(_, w)| w[4]).unwrap_or(0.0);
             // reed beds: the marsh of a temperate river delta (see biomes.rs azonal_weights), out into its shallows
@@ -1052,7 +1067,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             if h < wlv + 0.5 && az_mangrove < 0.5 && !(key.layer == 1 && reed > 0.3) {
                 continue;
             }
-            if procgen::cleared(p, stamps) || key.layer == 0 && glade.is_some_and(|t| t < 1.0) {
+            if key.layer == 0 && glade.is_some_and(|t| t < 1.0) {
                 continue;
             }
             let local = |sink: f32| (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
@@ -1151,20 +1166,28 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 let age = (stand_age * (1.0 - 0.25 * thick) * (1.0 - 0.35 * edge) * (1.0 - 0.9 * gap)).clamp(0.0, 1.0);
                 // Seeds land nearly everywhere the woods are closed; room and light decide who stays (`Rivals`).
                 let tree_density = fl.map(|f| f.tree_density).unwrap_or(1.0);
-                let sown = dens * (0.30 + 0.55 * thick) * (1.0 - 0.25 * edge) * stand_k * tree_density;
-                let mut stand = (sown * (1.0 + 1.6 * procgen::smoothstep(0.08, 0.40, sown))).min(0.96);
-                if krumm > 0.0 {
-                    stand *= 1.0 + krumm * (2.4 * procgen::smoothstep(0.50, 0.66, f2(3, 5, 1, 0xc9)) - 0.6);
-                }
                 // lone trees, cacti and dwarf shrubs of the open biomes: evenly scattered, woods or not
                 let lw = |name: &str| match (&clim, &zw) {
                     (Some((c, _)), Some((z, w))) => c.lone_weight(*z, w, name) + if va.open > 0.0 { va.open * crate::biomes::Climate::lone_share(*z, name) } else { 0.0 },
                     _ => 0.0,
                 };
-                let lone = tree_density * (open + 0.30 * rip * cover) * (1.0 - procgen::smoothstep(body.biome.treeline[0], body.biome.treeline[1], ch)) * (1.0 - bsamp.as_ref().map(|b| b.snow).unwrap_or(0.0)).clamp(0.0, 1.0);
                 // nothing roots on faces steeper than about 45 degrees
                 let roots = 1.0 - procgen::smoothstep(0.22, 0.30, slope);
-                let sprout = stand.max(lone) * roots;
+                let grows = |(stand_k, open): (f32, f32)| {
+                    let sown = dens * (0.30 + 0.55 * thick) * (1.0 - 0.25 * edge) * stand_k * tree_density;
+                    let mut stand = (sown * (1.0 + 1.6 * procgen::smoothstep(0.08, 0.40, sown))).min(0.96);
+                    if krumm > 0.0 {
+                        stand *= 1.0 + krumm * (2.4 * procgen::smoothstep(0.50, 0.66, f2(3, 5, 1, 0xc9)) - 0.6);
+                    }
+                    let lone = tree_density * (open + 0.30 * rip * cover) * (1.0 - procgen::smoothstep(body.biome.treeline[0], body.biome.treeline[1], ch)) * (1.0 - bsamp.as_ref().map(|b| b.snow).unwrap_or(0.0)).clamp(0.0, 1.0);
+                    (stand, stand.max(lone) * roots)
+                };
+                let (mut stand, mut sprout) = grows((stand_k, open));
+                if vk > 0.0 && r1 <= sprout {
+                    // (most places grow no tree even in a hollow: only for the rest is the lie of the land worked out)
+                    let (stand_k, open, _) = lay(lie_of_land(body, dir, h, slope, &river));
+                    (stand, sprout) = grows((stand_k, open));
+                }
                 if r1 > sprout {
                     // Open grassland is not a lawn with trees: thorn, birch and oak come up in it in thickets, waist to
                     // roof high, wherever nothing grazes or mows for a few years. (Only kinds the biome lists, in mild,
