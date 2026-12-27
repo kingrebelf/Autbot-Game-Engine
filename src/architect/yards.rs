@@ -189,6 +189,8 @@ struct Yards<'p, 'e> {
     fences: Vec<(Vec2, Vec2)>,
     /// the ground is a plane here (terraces.rs `even`): paving lies right on it
     even: bool,
+    /// what `surround` has paved: middle, reach and outline
+    filled: Vec<(Vec2, f32, Vec<[f32; 2]>)>,
 }
 
 /// Plots begin this far behind the back edge of the pavement (settlement.rs, the plots along a street).
@@ -542,12 +544,14 @@ impl Yards<'_, '_> {
                 .map(|j| {
                     let p = lot.to_world(Vec2::new(x[1] - (x[1] - x[0]) * j as f32 / n as f32, z));
                     let y = self.y(p) + lift + 0.01;
+                    let there = || self.slab_at(p).or_else(|| self.slab_at(lot.to_world(lot.to_local(p) + Vec2::Y * 0.3)));
                     // (never a high step, should the street rise away from the plot)
-                    Vec3::new(p.x, if slab { self.slab_at(p).map_or(y, |s| s.clamp(y, y + 0.6) + 0.005) } else { y }, p.y)
+                    Vec3::new(p.x, if slab { there().map_or(y, |s| s.clamp(y, y + 0.6) + 0.005) } else { y }, p.y)
                 })
                 .collect()
         };
-        let mut rows = vec![row(z0 - 0.04, true), row(z0 + 0.05, true)];
+        // (30 cm over the edge of the slabs, which is not everywhere as far from the plot)
+        let mut rows = vec![row(z0 - 0.3, true), row(z0 + 0.05, true)];
         // Down to the ground within `run`, but always over the grass bank, which falls from the slabs to 30 cm under the
         // ground over 2.5 m or less where it is a low one (draw.rs `road_row`).
         const BANK: f32 = LIP_REACH;
@@ -630,6 +634,93 @@ impl Yards<'_, '_> {
                 }
                 i = end;
             }
+        }
+    }
+
+    /// What lies between a paved lot and the pavements round it, and is nobody's plot, is paved as well: the corner of a
+    /// crossing, the gap beside a slanting street.
+    fn surround(&mut self, lot: &Obb, house: &Obb, lots: &Lots, open: &[Obb]) {
+        const FAR: f32 = 9.0;
+        let reach = lot.half.length() + FAR;
+        let open: Vec<&Obb> = open.iter().filter(|o| o.c.distance(lot.c) < reach + o.half.length()).collect();
+        let filled: Vec<_> = self.filled.iter().filter(|f| f.0.distance(lot.c) < reach + f.1).collect();
+        // (a ring of ways out: along each side, and fanned out round each corner)
+        let mut ways: Vec<Option<(Vec2, Vec2, Vec2)>> = vec![];
+        let mut fans = vec![];
+        for k in [0, 3, 2, 1] {
+            let side = turned(lot, k);
+            let to = |x: f32, z: f32| side.to_world(Vec2::new(x, z - side.half.y));
+            let (hx, out) = (side.half.x, to(0.0, -1.0) - to(0.0, 0.0));
+            // (where `lip` has not joined them already)
+            let (n, joined) = ((hx * 2.0 / 1.5).ceil().max(1.0) as usize, self.pavement_at(&side));
+            ways.extend((0..=n).map(|i| to(hx * (2.0 * i as f32 / n as f32 - 1.0), 0.0)).map(|p| (!joined || self.slab_at(p + out * PLOT_GAP).is_none()).then_some((p, out, out))));
+            let along = to(1.0, 0.0) - to(0.0, 0.0);
+            fans.push(ways.len()..ways.len() + 13);
+            ways.extend((0..=12).map(|i| {
+                let (s, c) = (i as f32 / 12.0 * std::f32::consts::FRAC_PI_2).sin_cos();
+                Some((to(hx, 0.0), out * c + along * s, (out + along) * std::f32::consts::FRAC_1_SQRT_2))
+            }));
+        }
+        // from the slabs to the lot, where nothing stands between
+        let mut rays: Vec<Option<(Vec3, Vec3)>> = ways.into_iter().map(|w| {
+            // (`o`: straight out of the lot)
+            let (e, d, o) = w?;
+            let mut hit = None;
+            for t in (2..(FAR * 5.0) as i32).map(|i| i as f32 * 0.2) {
+                let q = e + d * t;
+                if self.slab_at(q).is_some() {
+                    hit = Some((q, t));
+                    break;
+                }
+                if lots.at(q) || open.iter().any(|o| o.contains(q)) || filled.iter().any(|(c, r, l)| c.distance_squared(q) < r * r && crate::nav::world::point_in_poly(q.into(), l)) {
+                    return None;
+                }
+            }
+            let (q, t) = hit?;
+            // (well onto them)
+            let q = (0..5).map(|i| q + d * (i as f32 * 0.12)).take_while(|q| self.slab_at(*q).is_some()).last()?;
+            let y = self.slab_at(q)?;
+            // (at the foot of a retaining wall it begins below, else at the paving of the lot)
+            let (inside, outside) = (self.y(e - o * 0.4), self.y(e + o * 0.3));
+            let foot = if inside - outside > 0.3 {
+                Vec3::new(e.x, outside + 0.05, e.y)
+            } else {
+                // (as far in as the grass bank beside the slabs reaches, or it would lie on the paving of the lot)
+                let p = (1..=6).map(|i| e - o * (i as f32 * 0.4)).take_while(|p| house.distance(*p) > 0.1).last().unwrap_or(e);
+                Vec3::new(p.x, self.y(p) + 0.05, p.y)
+            };
+            ((y - foot.y).abs() < 0.8 + 0.3 * t).then(|| (Vec3::new(q.x, y + 0.006, q.y), foot))
+        }).collect();
+        // (a corner only where streets run along both its sides: beside a neighbour's gap the fan would be a splinter)
+        for f in fans {
+            if rays[f.clone()].iter().any(|r| r.is_none()) {
+                rays[f].fill(None);
+            }
+        }
+        for run in rays.split(|r| r.is_none()) {
+            let run: Vec<(Vec3, Vec3)> = run.iter().copied().flatten().collect();
+            if run.len() < 2 {
+                continue;
+            }
+            let far = run.iter().map(|(a, b)| a.xz().distance(b.xz())).fold(0.0, f32::max);
+            let m = (far / 0.6).ceil() as usize;
+            let row = |&(from, to): &(Vec3, Vec3)| -> Vec<Vec3> {
+                (0..=m)
+                    .map(|t| {
+                        let p = from.lerp(to, t as f32 / m as f32);
+                        // over the grass bank that falls from the slabs (as in `lip`)
+                        let (g, d) = (self.y(p.xz()) + 0.05, (from.xz().distance(p.xz()) - 0.35).max(0.0));
+                        let bank = if d < 2.5 { from.y - (from.y - g + 0.3) * d / 2.5 + 0.02 } else { g };
+                        Vec3::new(p.x, if t == 0 { p.y } else if t == m { p.y.max(bank) } else { g.max(bank) }, p.z)
+                    })
+                    .collect()
+            };
+            let rows: Vec<Vec<Vec3>> = run.iter().map(row).collect();
+            let edge: Vec<Vec2> = run.iter().map(|r| r.0.xz()).chain(run.iter().rev().map(|r| r.1.xz())).collect();
+            let c = edge.iter().sum::<Vec2>() / edge.len() as f32;
+            let reach = edge.iter().map(|p| p.distance(c)).fold(0.0, f32::max);
+            self.patch(c).0.push(("concrete".into(), rows));
+            self.filled.push((c, reach, edge.into_iter().map(Into::into).collect()));
         }
     }
 
@@ -785,7 +876,8 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
         .collect();
     // the car parks of big buildings
     let lots_of_cars: Vec<_> = plan.features.iter().filter(|f| paints_lot(&pt.era, f)).map(|f| (super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians()), f.yaw_deg)).collect();
-    let mut ys = Yards { pt, walks, patches: BTreeMap::new(), plants: vec![], only, fences: vec![], even: false };
+    let mut ys = Yards { pt, walks, patches: BTreeMap::new(), plants: vec![], only, fences: vec![], even: false, filled: vec![] };
+    let open: Vec<Obb> = plan.squares.iter().map(|s| s.obb).chain(lots_of_cars.iter().map(|l| l.0)).collect();
     for b in &plan.buildings {
         if !has_yard(b) {
             continue;
@@ -799,14 +891,18 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
             Some(lot) => {
                 // (no second car park of its own on top of the one laid out for it: the lines of both would show)
                 let served = lots_of_cars.iter().any(|(o, _)| o.overlaps(&lot.grow(-1.0)));
-                works(&mut ys, &h, b, lot, drives.0.get(&b.id), served, &mut dice);
+                if works(&mut ys, &h, b, lot, drives.0.get(&b.id), served, &mut dice) {
+                    ys.surround(&lot, &b.obb, &lots, &open);
+                }
                 if super::terraces::dense(b) {
                     ys.retain(&lot, &lots, b.seed);
                 }
             },
             None => match forecourt(&h, b, plan, &roads).filter(|lot| ys.pavement_at(lot)) {
                 // (its car park, if it has one, is laid out by itself)
-                Some(lot) => works(&mut ys, &h, b, lot, None, true, &mut dice),
+                Some(lot) => if works(&mut ys, &h, b, lot, None, true, &mut dice) {
+                    ys.surround(&lot, &b.obb, &lots, &open);
+                },
                 None => approach(&mut ys, &h, b, &roads, &mut dice),
             },
         }
@@ -991,7 +1087,7 @@ fn forecourt(h: &Habit, b: &Site, plan: &SettlementPlan, roads: &[(Vec<Vec2>, f3
 }
 
 /// Shops, offices, schools and blocks of flats on a plot: paving to the street, and cars at the side or behind.
-fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, served: bool, r: &mut Dice) {
+fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, served: bool, r: &mut Dice) -> bool {
     let (hx, hz) = (lot.half.x, lot.half.y);
     let bc = lot.to_local(b.obb.c);
     let bh = b.obb.half;
@@ -1043,7 +1139,7 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
         ys.drive(&lot, d);
     }
     if garage {
-        return;
+        return paved;
     }
     if !paved && !shop && front - street > 3.0 {
         for (x0, x1) in [(bc.x - bh.x + 0.3, bc.x - w - 0.5), (bc.x + w + 0.5, bc.x + bh.x - 0.3)] {
@@ -1057,10 +1153,10 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
         if h.old && zb - back > 3.0 {
             ys.area("dirt", &lot, [xl + 0.3, xr - 0.3], [back + 0.1, zb - 0.3], 0.04);
         }
-        return;
+        return paved;
     }
     if served {
-        return;
+        return paved;
     }
     // the biggest piece of plot left over holds the car park
     let (left, right, rear) = (bc.x - bh.x - xl, xr - bc.x - bh.x, zb - back);
@@ -1070,6 +1166,7 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
         let x = if left > right { [xl + 0.6, bc.x - bh.x - 1.2] } else { [bc.x + bh.x + 1.2, xr - 0.6] };
         parking(ys, &lot, x, [street, zb - 0.6]);
     }
+    paved
 }
 
 /// Asphalt with stalls of 2.5 by 5 m either side of a 6 m aisle, as many rows as fit.
