@@ -156,7 +156,7 @@ pub fn step_entities(e: &mut Engine, dt: f64) {
             let env = crate::rigid::Env {
                 surface: &surface,
                 current: &|x, z| current(&data, &stamps, &site, x, z),
-                swell: &|x, z, depth, level| crate::swell::offset(site.dir(x, z) * data.radius, depth as f32, (level - data.sea_level as f64) as f32, now, wind) as f64,
+                swell: &|x, z, depth, level| crate::swell::lift(&data, &stamps, site.dir(x, z), depth as f32, level as f32, now, wind) as f64,
                 gm: crate::universe::G_CONST * rt.mass * e.settings.gravity_scale as f64,
                 radius: rt.def.radius,
                 air: crate::physics::AIR_DENSITY * rt.def.atmosphere.clamp(0.0, 1.0) as f64,
@@ -246,7 +246,7 @@ pub fn water_at(e: &Engine, b: usize, p: DVec3, wet: bool) -> Option<crate::vehi
         return None;
     }
     let depth = w - g;
-    let wave = |x: f64, z: f64, t: f64| crate::swell::offset(site.dir(x, z) * data.radius, depth as f32, (w - data.sea_level as f64) as f32, t, e.settings.wind) as f64;
+    let wave = |x: f64, z: f64, t: f64| crate::swell::lift(data, &e.body_stamps[b], site.dir(x, z), depth as f32, w as f32, t, e.settings.wind) as f64;
     let r = 1.5;
     let h = [wave(p.x - r, p.z, e.time), wave(p.x + r, p.z, e.time), wave(p.x, p.z - r, e.time), wave(p.x, p.z + r, e.time)];
     let mean = h.iter().sum::<f64>() * 0.25;

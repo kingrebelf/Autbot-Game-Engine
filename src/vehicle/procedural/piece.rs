@@ -65,6 +65,8 @@ pub const PLASTIC: Mat = car([0.022, 0.022, 0.023], finish::PLASTIC);
 pub const GLOSS: Mat = car([0.008, 0.008, 0.009], finish::GLOSS);
 pub const SEAL: Mat = car([0.012, 0.012, 0.012], finish::RUBBER);
 pub const CHROME: Mat = car([0.72, 0.73, 0.75], finish::CHROME);
+/// A driver's mirror: bright by what it shows, black in itself.
+pub const MIRROR: Mat = car([0.06, 0.06, 0.065], finish::CHROME);
 pub const ALLOY: Mat = car([0.50, 0.51, 0.53], finish::ALLOY);
 pub const DARK_ALLOY: Mat = car([0.09, 0.09, 0.095], finish::ALLOY);
 pub const CAST: Mat = car([0.2, 0.2, 0.21], finish::DISC);

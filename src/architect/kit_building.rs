@@ -4369,6 +4369,15 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
             };
             let ops: Vec<Op> = (0..n).map(|j| Op { hood: 9, show: show(j), ..Op::new(if i == 2 && j == n / 2 { K::Roller } else { K::Strip }, (j as f32 + 0.5) * bw, bw - 0.9, if i == 2 && j == n / 2 { 0.05 } else { 0.6 }, h - 1.1) }).collect();
             wall(k, st, f, *len, 0.0, h, &ops, col);
+            if s.floors <= 60 && i != 2 {
+                // the panes stand in metal frames, with a sill that throws the rain off (the tallest towers have no
+                // triangles to spare)
+                let trim = Mat::new(M_METAL, [0.17, 0.175, 0.18]).layer(COAT);
+                for o in ops.iter().filter(|o| o.kind == K::Strip) {
+                    frame(k, f, [o.u0, o.u1], [o.y0, o.y1], 0.09, [-0.02, 0.05], &trim);
+                    slab(k, f, [o.u0 - 0.08, o.u1 + 0.08], [o.y0 - 0.06, o.y0], [0.0, 0.14], &trim);
+                }
+            }
         }
     }
     // soffit under the overhang, and columns along the front
