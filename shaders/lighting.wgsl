@@ -635,8 +635,8 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     // By day the lamps' own even share is spread the same way: a room is lighter towards its windows, its far end and its
     // ceiling there darker, or every wall would show one flat colour.
     let day = select(0.0, smoothstep(0.03, 0.30, rm_sky.g), n_win > 0u);
-    // (against what the middle of the room gets, so that many windows do not even it out)
-    let lean = mix(1.0, clamp(0.85 * pow(near.x / max(middle, 1e-3), 0.9), 0.4, 1.6), day);
+    // (against what the middle of the room gets, so that many windows do not even it out. The floor less than the walls)
+    let lean = mix(1.0, clamp(0.85 * pow(near.x / max(middle, 1e-3), 0.9), 0.4, 1.6), day * (1.0 - 0.6 * max(ln.y, 0.0)));
     // corners see less of the room, and what stands on the floor shades it
     let g = h - abs(l);
     // (a narrow shade right in the angle and a wide one round it; by the light of a hearth, which comes from one side and
