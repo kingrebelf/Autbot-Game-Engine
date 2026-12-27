@@ -4092,7 +4092,7 @@ fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, a
         * (1.0 - 0.38 * smoothstep(0.75, 0.0, h - o.y))
         * (1.0 - select(0.45 * part_in(o.y, h - drop, h - drop + 0.05, max(fw, 0.01)), 0.0, homes));
     // (cloth hangs right behind the glass, in nearly full daylight)
-    return mix(o_c, cloth * (amb * select(1.8, 1.9, homes) + sun * select(0.7, 1.0, homes) + lamp * 0.35), cover);
+    return mix(o_c, cloth * (amb * select(2.5, 1.9, homes) + sun * select(0.7, 1.0, homes) + lamp * 0.35), cover);
 }
 
 // What stands on an office's window sill and on the desk behind it: plants, files, a box; the back of a screen.
@@ -4427,9 +4427,17 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
 
     // mullions between the panes, a transom in tall ones
     var bars = 0.0;
-    let bar_w = select(0.05, 0.022, pat == 6u);
+    // (single windows in masonry have a frame all round, and each house its own way to divide them)
+    let punched = pat == 3u || pat == 8u;
+    let bar_w = select(select(0.05, 0.022, pat == 6u), 0.07, punched);
     if (subs > 1.0 || pat == 1u || pat == 7u) { bars = part_every(g.x + bar_w * 0.5, 0.0, bar_w, pane_w, f.x); }
-    if (pat == 3u || pat == 11u || pat == 8u) { bars = max(bars, part_every(g.y - 0.62 * fh, 0.0, 0.05, fh, f.y)); }
+    if (pat == 11u) { bars = max(bars, part_every(g.y - 0.62 * fh, 0.0, 0.05, fh, f.y)); }
+    if (punched) {
+        let way = fract(g_house.x * 7.0 + g_house.y * 3.0);
+        if (way < 0.75) { bars = max(bars, part_every(g.y - select(select(0.62, 0.52, way < 0.5), 0.40, way < 0.25) * fh, 0.0, 0.06, fh, f.y)); }
+        let rim = 1.0 - part_in(l.x, ax + 0.085, bx_ - 0.085, f.x) * part_in(l.y, ay + 0.085, by - 0.085, f.y);
+        bars = max(bars, rim);
+    }
     if (homes || pat == 5u) { bars = max(bars, part_every(g.y - 1.05, 0.0, 0.04, fh, f.y)); }
     if (pat == 7u) { bars = max(bars, part_every(g.x, 0.0, 0.04, 1.5, f.x)); }
 
@@ -4511,7 +4519,45 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     solid *= 1.0 + (h1(vec2f(floor(q.x / cw + 0.5), floor(q.y / fh)), 277u) - 0.5) * 0.06 * each;
     let jt = part_every(q.y, 0.0, 0.015, select(fh, 0.6, rough_stone > 0.5), f.y);
     let ju = select(part_every(q.x - ax * 0.5, 0.0, 0.015, cw, f.x), part_every(q.x + 0.45 * floor(q.y / 0.6 + 0.01), 0.0, 0.015, 0.9, f.x), rough_stone > 0.5 && pat != 11u && pat != 2u);
-    solid *= 1.0 - 0.4 * max(jt, ju) * select(1.0, 0.7, rough_stone > 0.5);
+    // cut stone: no two blocks of one tone, their edges worn round towards the joints
+    var bevel = vec2f(0.0);
+    let ashlar = rough_stone > 0.5 && pat != 11u && pat != 2u;
+    let blocks = 1.0 - smoothstep(0.15, 0.5, fm);
+    if (ashlar && blocks > 0.0) {
+        let row = floor(q.y / 0.6 + 0.01);
+        let at = vec2f((q.x + 0.45 * row) / 0.9, q.y / 0.6 + 0.01);
+        let id = vec2f(floor(at.x), row);
+        let tone = h1(id, 370u) - 0.5;
+        let hue = h1(id, 371u) - 0.5;
+        solid *= 1.0 + blocks * (0.34 * tone + 0.12 * vn(q * 2.3 + id * 5.0, 372u));
+        solid *= mix(vec3f(1.0), vec3f(1.0 + 0.16 * hue, 1.0, 1.0 - 0.26 * hue), blocks);
+        let c = fract(at) - 0.5;
+        let edge = smoothstep(vec2f(0.5) - vec2f(0.035) / vec2f(0.9, 0.6), vec2f(0.5), abs(c));
+        bevel = sign(c) * edge * 0.45 * (1.0 - smoothstep(0.01, 0.05, fm));
+    }
+    // round single windows: a sill with its shade and the dirt that runs off it, and a lintel or an architrave
+    var dressed = 0.0;
+    if (punched && i.ao >= 0.5) {
+        let c = q - cell0 * vec2f(cw, ch);
+        let ledge = part_in(c.y, ay - 0.16, ay, f.y) * part_in(c.x, ax - 0.13, bx_ + 0.13, f.x);
+        if (g_house.y < 0.55) { dressed = part_in(c.y, by, by + 0.32, f.y) * part_in(c.x, ax - 0.20, bx_ + 0.20, f.x); }
+        else { dressed = part_in(c.y, ay, by + 0.17, f.y) * part_in(c.x, ax - 0.17, bx_ + 0.17, f.x); }
+        let trim = max(dressed, ledge);
+        let pale = mix(vec3f(lum(solid)) * vec3f(1.05, 1.0, 0.91), solid, 0.35) * 1.25;
+        solid = mix(solid, pale, trim * 0.85);
+        // (its upper edge in the light, the shade below it and below the lintel's foot)
+        solid *= 1.0 + 0.22 * part_in(c.y, ay - 0.035, ay, f.y) * ledge;
+        solid *= 1.0 - 0.50 * part_in(c.y, ay - 0.27, ay - 0.16, f.y) * part_in(c.x, ax - 0.10, bx_ + 0.10, f.x);
+        let down = ay - 0.16 - c.y;
+        if (down > 0.0) {
+            let runs = smoothstep(-0.15, 0.75, vn(vec2f(q.x * 6.0, q.y * 0.35), 373u) + 0.5 * vn(vec2f(q.x * 17.0, q.y * 0.5), 374u));
+            let ends = exp(-min(abs(c.x - ax + 0.05), abs(c.x - bx_ - 0.05)) * 7.0);
+            solid *= 1.0 - (0.22 + 0.30 * g_age) * exp(-down * 1.5) * part_in(c.x, ax - 0.15, bx_ + 0.15, max(f.x, 0.08)) * clamp(runs + 0.7 * ends, 0.0, 1.2);
+        }
+        dressed = trim;
+        bevel *= 1.0 - trim;
+    }
+    solid *= 1.0 - 0.4 * max(jt, ju) * select(1.0, 0.7, rough_stone > 0.5) * (1.0 - 0.9 * dressed);
 
     // whole panels between the panes: sheets with an open joint round them and one across, plain on some houses, ribbed on
     // others, dust washed down from the joints and splashed up from the sill
@@ -4542,8 +4588,10 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
 
     // ---- put together: solid front | reveal | panel, bars or glass at the back
     let back_glass = glass * seen;
-    let bars_c = select(wall * 0.55, vec3f(0.05, 0.05, 0.055), pat == 3u || pat == 11u || pat == 2u || pat == 8u || homes);
-    var back = mix(mix(bars_c, pcol, clamp(panel, 0.0, 1.0)), galb, glass);
+    var frames = array<vec3f, 4>(vec3f(0.045, 0.045, 0.05), vec3f(0.12, 0.085, 0.055), vec3f(0.52, 0.51, 0.48), vec3f(0.07, 0.10, 0.09));
+    let bars_c = select(wall * 0.55, vec3f(0.05, 0.05, 0.055), pat == 11u || pat == 2u || homes);
+    let bars_k = select(bars_c, frames[u32(fract(g_house.x * 5.0 + g_house.y * 11.0) * 3.99)], punched);
+    var back = mix(mix(bars_k, pcol, clamp(panel, 0.0, 1.0)), galb, glass);
     if (pat == 9u) { back = pcol; }
     // the reveal: the side of the solid parts, darker under the head than on the sill
     let side = mix(0.5, 0.95, clamp(0.5 - slip.y / max(deep, 0.01) * 0.5, 0.0, 1.0));
@@ -4555,7 +4603,7 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     o.f0 = mix(mix(select(0.045, 0.2, stone < 0.45), pf0, panel * open), gf0, gl);
     o.ao = mix(1.0, mix(0.55, 0.85, clamp(0.1 / max(deep, 0.02), 0.0, 1.0)), open * (1.0 - gl * 0.6));
     o.sun = mix(1.0, sunlit, open);
-    o.n = normalize(nn - (T * skin.g.x + B * skin.g.y) * (1.0 - open) * mix(0.3, 0.8, rough_stone) - T * rib * panel * open);
+    o.n = normalize(nn - (T * skin.g.x + B * skin.g.y) * (1.0 - open) * mix(0.3, 0.8, rough_stone) + (T * bevel.x + B * bevel.y) * (1.0 - open) - T * rib * panel * open);
     o.emit = inner * tr * (1.0 - F) * gl;
     return o;
 }
