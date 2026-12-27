@@ -437,7 +437,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
     if let Some(c) = &st.collar {
         let bit = trim::collar(ward, &m, pat.neck, c, fine.cols);
         if g.kind == "polo" || g.kind == "sweater" || !matches!(k, "kimono") {
-            ward.out_add(&bit, c.thick + c.puff + 0.006);
+            ward.out_add(&bit, c.thick + c.puff + 0.009);
             own.add(bit);
         }
     }

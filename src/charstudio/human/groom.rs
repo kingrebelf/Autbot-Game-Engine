@@ -1681,8 +1681,18 @@ fn afro(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, short: 
     };
     let faded = h.faded;
     let grow = |q: Vec3| scalp(q, m.back, m.line) * if faded { sstep(7.72, 7.98, q.y) } else { 1.0 };
-    let n = if short { [520, 900, 420] } else { [560, 1100, 700] };
-    for (l, (n, lo, hi)) in [(n[0], 0.15, 0.55), (n[1], 0.60, 0.95), (n[2], 0.92, 1.16)].into_iter().enumerate() {
+    // (a tuft is a whole curl, a finger wide: where the hair begins, a few thin ones alone on the skin are blots. There
+    // it is small tufts close together, the last row)
+    let full = |q: Vec3| sstep(0.30, 0.75, grow(q));
+    let rim = |q: Vec3| {
+        let g = grow(q);
+        sstep(0.10, 0.35, g) * (1.0 - sstep(0.70, 0.95, g))
+    };
+    let n = if short { [520, 900, 420, 620] } else { [540, 980, 620, 480] };
+    for (l, (n, lo, hi)) in [(n[0], 0.15, 0.55), (n[1], 0.60, 0.95), (n[2], 0.92, 1.16), (n[3], 0.2, 0.9)].into_iter().enumerate() {
+        let edge = l == 3;
+        let l = if edge { 1 } else { l };
+        let grow: &dyn Fn(Vec3) -> f32 = if edge { &rim } else { &full };
         sink.both = l == 2; // (the frizz at the outline is seen from every side)
         for r in roots(h.ward, (n as f32 * d.n.max(0.22)) as usize, rng, |q| q.y > 6.5, grow) {
             let u = [rng.f(), rng.f(), rng.f(), rng.f(), rng.f()];
@@ -1697,7 +1707,7 @@ fn afro(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, short: 
             let face = (away + lean * [0.5, 1.0, 1.6][l]).normalize_or(away);
             let a = face.any_orthonormal_vector();
             let along = glam::Quat::from_axis_angle(face, u[1] * 6.283) * a;
-            let s = (if short { 0.012 } else { 0.019 } + 0.008 * u[2]) * k * d.wide.powf(0.8);
+            let s = (if short { 0.012 } else { 0.019 } + 0.008 * u[2]) * k * d.wide.powf(0.8) * if edge { 0.42 } else { 0.55 + 0.45 * r.grow };
             let line = vec![p - along * (s * 0.5), p + along * (s * 0.5)];
             let lit = away.lerp(face, 0.18).normalize_or(away);
             let rib = Ribbon {

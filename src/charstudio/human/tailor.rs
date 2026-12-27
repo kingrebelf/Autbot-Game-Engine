@@ -94,7 +94,10 @@ pub fn neck_field(b: Vec3, [r, scoop, vee]: [f32; 3]) -> f32 {
     let d = b - Vec3::new(0.0, 5.72, 0.10);
     let l = d.length();
     let front = (d.z / l.max(1e-4)).max(0.0);
-    let mut f = l - r * (1.0 + scoop * front * front * 2.0);
+    // (behind it lies on the top of the spine, two fingers higher: the round alone, on a back that slopes away from the
+    // neck, dips there in a V)
+    let behind = (-d.z / l.max(1e-4)).max(0.0);
+    let mut f = l - r * (1.0 + scoop * front * front * 2.0 - 0.36 * behind * behind * behind);
     if vee > 0.0 && b.z > 0.3 {
         // two straight edges from the sides of the neck to the point of the V
         let y = (b.y - (5.55 - vee)) / vee;

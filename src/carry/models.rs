@@ -592,6 +592,31 @@ fn backpack(r: &Rig) -> Mesh {
     let arc: Vec<Vec3> = eased(arc.windows(2).flat_map(|w| [0.0, 0.33, 0.67].map(|t| (w[0].lerp(w[1], t), Vec3::Y))).collect(), 1).into_iter().map(|p| p.0).collect();
     bar(&mut m, &arc, 0.0045 * k, 4, zip);
     bar(&mut m, &arch(0.0, top - 0.012 * k, 0.03 * k, 0.045 * k, 6).iter().map(|p| Vec3::new(p.z, p.y, r.back - 0.03 * k)).collect::<Vec<_>>(), 0.006 * k, 5, trim);
+    // the seams where its back panel is sewn to its sides, corded; and the pocket's own zip, under a flap of cloth
+    for sg in [-1.0f32, 1.0] {
+        let seam: Vec<Vec3> = sack[1..].iter().map(|r| Vec3::new(sg * r.half.x * 0.86, r.y, r.off.y - r.half.y * 0.90)).collect();
+        bar(&mut m, &seam, 0.0032 * k, 4, trim);
+        // (a strap across each side pulls it together)
+        let y = top - h * 0.36;
+        let z = |t: f32| mid_z + d * (0.75 - 1.6 * t);
+        let side = |t: f32| (Vec3::new(sg * w * (1.012 - 0.20 * t.powi(6)), y - 0.012 * k * t, z(t)), Vec3::X * sg);
+        band(&mut m, &[0.0, 0.25, 0.5, 0.75, 1.0].map(side), 0.018 * k, 0.0022, matt([0.045; 3], 0.8));
+    }
+    let lip = &rs[3];
+    let row = |y: f32, out: f32| -> Vec<Vec3> { (-6..=6).map(|i| i as f32 / 6.0).map(|t| Vec3::new(lip.half.x * 0.97 * t, y - 0.010 * k * t.powi(4), lip.off.y - lip.half.y * (1.0 - 0.55 * t.powi(6)) - out)).collect() };
+    bar(&mut m, &row(lip.y + 0.002 * k, 0.0005), 0.0036 * k, 4, zip);
+    // its slider, with a cord to pull it by
+    let pull = row(lip.y + 0.002 * k, 0.004 * k)[9];
+    bar(&mut m, &[pull, pull - Vec3::Y * 0.012 * k], 0.0042 * k, 4, zip);
+    bar(&mut m, &[pull - Vec3::Y * 0.010 * k, pull - Vec3::new(0.0, 0.040 * k, 0.003 * k)], 0.0020 * k, 4, matt([0.045; 3], 0.8));
+    // a patch of leather to clip a lamp to
+    let y = top - h * 0.30;
+    let over = |x: f32, y: f32| Vec3::new(x * k, y, mid_z - d * 1.02);
+    let patch = 0.021 * k;
+    quad(&mut m, [over(0.021, y - patch), over(-0.021, y - patch), over(-0.021, y + patch), over(0.021, y + patch)], matt([0.05; 3], 0.75), 1.0);
+    for x in [-0.008f32, 0.008] {
+        quad(&mut m, [over(x + 0.002, y - patch * 0.6), over(x - 0.002, y - patch * 0.6), over(x - 0.002, y + patch * 0.6), over(x + 0.002, y + patch * 0.6)].map(|p| p - Vec3::Z * 0.0006), matt([0.005; 3], 0.9), 1.0);
+    }
     let mid = Vec3::new(0.0, s.y - 0.12 * k, (r.back + r.front) * 0.5);
     for sg in [-1.0f32, 1.0] {
         let x = sg * s.x.abs() * STRAP_X;
