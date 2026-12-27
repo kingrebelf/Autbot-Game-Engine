@@ -3601,6 +3601,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Checks and stripes of a shirt go on across its button strip and chest pocket, and the strip reaches the neckline.
 - Jackets and coats fall in long folds. Jackets have slanted pockets with a raised edge, and the pouch of a hoodie has raised sides.
 
+### Worn paths, ragged wheat, low trees on the crests
+- **Footpaths in walled towns** (`src/architect/trails.rs`): from the streets and squares to the towers of the town wall
+  people have worn paths into the grass. They follow the lie of the land, keep off plots, houses and fields, and join one
+  another. Tagged `footpath`; the ragged edge is cut out in `shaders/entity.wgsl`.
+- A town's green seen from the air has tufts and damp hollows instead of round dark dents, and no painted tracks of its own.
+- Ripe grain: more uneven height and colour, green where the soil is rich, thin and late along the margin, so grass and
+  grain run into each other.
+- Trees on crests and steep faces stay up to 42% smaller (thin soil, wind), so a wooded hill keeps its size.
+
 ### Coats, waistbands and builds (people version 93)
 - Coats fall straight when people walk: no crumpled hem, no fold standing at the back seam, no flap below the buttons.
 - Shirts and blouses that are tucked in hang a little over the waistband; belts lie on it with a whole buckle.

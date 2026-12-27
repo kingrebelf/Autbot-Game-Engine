@@ -1190,9 +1190,13 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     (stand, stand.max(lone) * roots)
                 };
                 let (mut stand, mut sprout) = grows((stand_k, open));
+                let mut exposed = 0.0;
                 if vk > 0.0 && r1 <= sprout {
                     // (most places grow no tree even in a hollow: only for the rest is the lie of the land worked out)
-                    let (stand_k, open, _) = lay(lie_of_land(body, dir, h, slope, &river));
+                    let topo = lie_of_land(body, dir, h, slope, &river);
+                    let (stand_k, open, _) = lay(topo);
+                    // (on crests and steep faces the soil is thin and the wind never rests: what stands there stays low)
+                    exposed = vk * procgen::smoothstep(0.15, 0.95, -topo);
                     (stand, sprout) = grows((stand_k, open));
                 }
                 if r1 > sprout {
@@ -1340,7 +1344,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 let ind = rnd(0x56);
                 let size_of = |ind: f32| {
                     let s = 0.40 + 0.56 * age + (0.20 + 0.34 * age) * (ind - 0.5) + if ind > 0.94 { 0.30 * age } else { 0.0 };
-                    (s * (1.0 - 0.55 * krumm)).clamp(0.30, 1.5)
+                    (s * (1.0 - 0.55 * krumm) * (1.0 - 0.42 * exposed)).clamp(0.30, 1.5)
                 };
                 let mut scale = size_of(ind);
                 // Room to grow: crowns meet but do not stand in each other. The larger neighbour wins; the loser dies

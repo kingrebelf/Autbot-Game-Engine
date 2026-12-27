@@ -64,6 +64,7 @@ pub mod siting;
 pub mod signs;
 mod open_ground;
 mod terraces;
+mod trails;
 pub mod skyline;
 mod stock;
 mod streets;
