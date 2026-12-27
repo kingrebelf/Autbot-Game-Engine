@@ -101,6 +101,28 @@ pub(super) fn paint_for(kind: BodyKind, x: f32) -> [f32; 3] {
     list[0].0
 }
 
+/// What drives through a western town, for `x` in 0..1.
+fn kind_for(x: f32) -> BodyKind {
+    match (x * 100.0) as u32 {
+        0..=21 => BodyKind::Sedan,
+        22..=47 => BodyKind::Hatch,
+        48..=58 => BodyKind::Estate,
+        59..=79 => BodyKind::Suv,
+        80..=87 => BodyKind::Pickup,
+        _ => BodyKind::Van,
+    }
+}
+
+/// Body and paint of the car in a space. Steps of the golden ratio and of the root of two go through the lists as
+/// evenly as chance does, but never take the same entry twice running: neighbours in a row differ, however many are white.
+pub(super) fn looks_of_space(sp: SpaceId) -> (BodyKind, [f32; 3]) {
+    const GOLDEN: f64 = 0.618_033_988_75;
+    let start = |k: u32| (sp.owner.wrapping_add(k).wrapping_mul(0x9E37_79B1) >> 8) as f64 / (1 << 24) as f64;
+    let kind = kind_for((start(1) + sp.idx as f64 * GOLDEN).fract() as f32);
+    // (steps of another size, so that colour and body do not go together)
+    (kind, paint_for(kind, (start(7) + sp.idx as f64 * std::f64::consts::SQRT_2).fract() as f32))
+}
+
 /// A new car at a place, without a trip yet.
 pub fn new_car(sim: &mut TrafficSim, seg: Seg, s: f32, personality: Option<Personality>) -> Car {
     let id = sim.next_id;
@@ -110,15 +132,7 @@ pub fn new_car(sim: &mut TrafficSim, seg: Seg, s: f32, personality: Option<Perso
         let x = sim.rand();
         sim.cfg.mix.pick(x)
     });
-    // (about what drives through a western town)
-    let kind = match (sim.rand() * 100.0) as u32 {
-        0..=21 => BodyKind::Sedan,
-        22..=47 => BodyKind::Hatch,
-        48..=58 => BodyKind::Estate,
-        59..=79 => BodyKind::Suv,
-        80..=87 => BodyKind::Pickup,
-        _ => BodyKind::Van,
-    };
+    let kind = kind_for(sim.rand());
     let (len, width) = kind.size();
     let p = pers.params(r);
     let paint = paint_for(kind, sim.rand());
@@ -431,6 +445,8 @@ pub fn add_parked(sim: &mut TrafficSim, net: &mut RoadNetwork, sp: SpaceId) -> O
         return None;
     }
     let mut c = new_car(sim, Seg::Lane(lane), space.lane_s, None);
+    (c.body, c.paint) = looks_of_space(sp);
+    (c.len, c.width) = c.body.size();
     of_its_time(sim, net, lane, &mut c);
     let r = sim.rand() as f64;
     // (where the kerbs are full, they stay for up to an hour and a half, or as many would be on the road to and from them)

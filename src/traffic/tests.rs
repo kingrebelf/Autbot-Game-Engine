@@ -1511,12 +1511,13 @@ fn view_along_the_avenues_of_a_saved_city() {
         }
     }
     let spaces: Vec<_> = net.spaces_iter().filter(|s| geom::xz(s.pos).distance(mid) < 400.0).map(|s| s.id).collect();
-    let (mut looks, mut empty, mut seen) = (0, 0, 0);
+    let (mut looks, mut empty, mut seen, mut coming) = (0, 0, 0, 0);
     for k in 0..12000 {
         sim.step(&mut net, 0.05);
         if k > 2400 && k % 200 == 0 {
             for (p, d) in &eyes {
                 let n = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).filter_map(|c| c.pos).filter(|q| { let v = *q - *p; (3.0..55.0).contains(&v.dot(*d)) && v.perp_dot(*d).abs() < 9.0 }).count();
+                coming += sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving) && c.heading.dot(*d) < -0.7).filter_map(|c| c.pos).filter(|q| { let v = *q - *p; (3.0..55.0).contains(&v.dot(*d)) && v.perp_dot(*d).abs() < 9.0 }).count();
                 looks += 1;
                 empty += (n == 0) as usize;
                 seen += n;
@@ -1528,5 +1529,24 @@ fn view_along_the_avenues_of_a_saved_city() {
             println!("{} of {} kerb spaces within 400 m taken; {} cars, {} driving, all spaces {}", spaces.iter().filter(|s| net.occupancy.contains_key(s)).count(), spaces.len(), sim.cars.len(), sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).count(), sim.index.spaces.len());
         }
     }
-    println!("{} views of 52 m of avenue: {:.0} % without a car, {:.1} cars in the mean", eyes.len(), 100.0 * empty as f32 / looks as f32, seen as f32 / looks as f32);
+    println!("{} views of 52 m of avenue: {:.0} % without a car, {:.1} cars in the mean, {:.1} of them coming", eyes.len(), 100.0 * empty as f32 / looks as f32, seen as f32 / looks as f32, coming as f32 / looks as f32);
+}
+
+/// Cars side by side at the kerb are never of the same body and colour, and the row is mixed like the traffic is.
+#[test]
+fn parked_neighbours_differ() {
+    let (mut white, mut estates, mut all) = (0, 0, 0);
+    for owner in 0..200 {
+        let row: Vec<_> = (0..40).map(|idx| spawn::looks_of_space(SpaceId { owner, idx, lot: false })).collect();
+        for w in row.windows(2) {
+            assert!(w[0].0 != w[1].0, "two of the same make in a row: {:?}", w[0].0);
+            assert!(w[0].1 != w[1].1 || [w[0].0, w[1].0].contains(&BodyKind::Van), "two of the same colour in a row");
+        }
+        white += row.iter().filter(|c| c.1[0] > 0.6 && c.0 != BodyKind::Van).count();
+        estates += row.iter().filter(|c| c.0 == BodyKind::Estate).count();
+        all += row.iter().filter(|c| c.0 != BodyKind::Van).count();
+    }
+    let (white, estates) = (white as f32 / all as f32, estates as f32 / 8000.0);
+    println!("white {white:.2}, estates {estates:.2}");
+    assert!((white - 0.30).abs() < 0.04 && (estates - 0.11).abs() < 0.03);
 }

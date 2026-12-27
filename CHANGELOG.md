@@ -26,6 +26,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   of day, that hour's cars are on the streets at once. Fewer black cars, more silver, blue and red ones.
 - The kerbs of a big city are full of parked cars, those near the camera first (about three of four spaces, was less than one), the
   avenues carry more traffic at rush hour, and people who wait for a bus stand along the pavement instead of in a knot round the pole.
+- Cars parked next to each other differ in body and colour.
 
 ### Broken rock and soft snow
 - High mountains are no longer folded like paper: ridge lines wind, ledges have humps and notches, and walls have rough edges,
