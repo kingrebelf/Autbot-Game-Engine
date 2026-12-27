@@ -135,6 +135,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### Rear lamps and kerbs in the rain at night
+- Brake and tail lamps draw a streak on a wet road from behind the car towards the eye, one under each lamp. Their light
+  ended 4 to 7 m behind the car, which left round red blots.
+- The edge of a wet kerb under a street lamp is no longer a bright line in steps.
+
 ### People on wet roads, and mended country roads
 - No dark box lies on the wet road behind somebody any more: the road mirrors the street beside them, with a little shade
   at their shoes. The road under a car stays dark.
