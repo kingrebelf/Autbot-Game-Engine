@@ -1783,16 +1783,27 @@ fn film_mirror(rel: vec3f, up: vec3f, px: vec2f, dist: f32, blur: f32) -> vec4f 
     for (var k = 0; k < 3; k++) {
         // (the lobe of a rough surface leans up from the mirror direction)
         let across = fract(turn + f32(k) * 0.382) + fract(turn * 7.0 + f32(k) * 0.618) - 1.0;
-        let d = normalize(r + (up * (0.22 * (f32(k) + noise) / 3.0) + side_dir * (0.035 * across)) * blur);
-        let near = 0.6 + 9.0 * across * across;
-        let p = rel + d * near + G.cam_delta.xyz;
-        let qc = G.prev_view_proj * vec4f(p, 1.0);
-        let q = qc.xy / max(qc.w, 0.01);
-        if (qc.w > 0.01 && all(abs(q) < vec2f(1.0))) {
+        let d = normalize(r + (up * (0.13 * (f32(k) + noise) / 3.0) + side_dir * (0.035 * across)) * blur);
+        // (close by first: a bumper stands half a metre behind the spot, a house front ten)
+        let first = 0.35 + 1.6 * across * across;
+        var found = false;
+        for (var j = 0; j < 2; j++) {
+            let p = rel + d * select(first, first * 4.0, j == 1) + G.cam_delta.xyz;
+            let qc = G.prev_view_proj * vec4f(p, 1.0);
+            let q = qc.xy / max(qc.w, 0.01);
+            if (qc.w <= 0.01 || any(abs(q) >= vec2f(1.0))) { break; }
             let at = q * vec2f(0.5, -0.5) + 0.5;
             let z = textureLoad(fb_depth, vec2i(at * dims), 0).x;
-            if (z > dist && z < length(p)) { sum += vec4f(textureSampleLevel(fb_color, lin_sampler, at, 0.0).rgb, 1.0); continue; }
+            if (z > 0.5 && z < length(p) && z > dist - 6.0) {
+                // What hangs over the spot from this side of it is a car's floor or its sill: the spot sees the dark
+                // underside, not the paint. (Left to the sky, the road under a car was as pale as in the open: it floated.)
+                let c = textureSampleLevel(fb_color, lin_sampler, at, 0.0).rgb;
+                sum += vec4f(c * select(1.0, 0.10, z < dist), 1.0);
+                found = true;
+                break;
+            }
         }
+        if (found) { continue; }
         let pc = G.prev_view_proj * vec4f(rel + d * 25.0 + G.cam_delta.xyz, 1.0);
         if (pc.w <= 0.01) { continue; }
         let ndc = pc.xy / pc.w;
