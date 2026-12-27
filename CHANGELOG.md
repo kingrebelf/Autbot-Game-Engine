@@ -67,6 +67,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain on the varnish blurs what it mirrors. A dark car in a city street had a pale patch of sky on its back with a hard, ragged outline.
 
 ### Cars by night
+- Low beams light the road right in front of the car, and the bumper of the next car in a queue is no longer a white bar over a black road.
 - Street lamps and headlamps show as small bright images and streaks in the varnish of a car, and lit shop fronts along its sides.
 - Without ray tracing, the varnish shows houses, windows and clouds with clear edges and no longer as a blur.
 - The colours of cars follow what is sold today: fewer white and silver ones, more black and grey.
@@ -1860,6 +1861,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### No more slow frames at the edge of a town
 - While you walked or drove within 250 m of the edge of a town, all of the ground, the beds of the water and the grass were
   worked out again in every frame. Now they are kept, as everywhere else.
+
+### A lost graphics card no longer hangs the engine
+- When the driver resets the graphics card, or video memory runs out, the engine says so, writes the reason, the place
+  and the card's load to `autbot_crash.log`, and ends within seconds. Before, it could hang without a word.
 
 ### Living population: residents, daily life, reactions and city events
 - `populate_district` gives a town, city or district its people: names by region, ages, homes from the buildings'
@@ -3668,6 +3673,18 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Nose bridges stay within what is natural, brows are more level.
 - Briefcases and handbags have the grain of leather, backpacks that of canvas; a backpack has corded seams, a zip with a
   pull on its pocket, straps across its sides and a patch.
+
+### People: hems, trousers, ways to stand (people version 96)
+- Hems lie where their stitches and ribs are: T-shirts, shirts and jackets end in a sewn border, jumpers and hoodies in a
+  ribbed one, instead of a bare cut.
+- Trousers fall in creases with an edge from the crotch, behind the knee and over the shoe instead of soft dents; shoes no
+  longer prick through the hem that lies on them.
+- People hang over one leg by more or less, each their own way, and stand turned a little further from what they look at.
+- Shirt collars meet at the throat; the head shades the throat under a grey sky; stubble thins out up the cheek.
+- The shoulder straps of a backpack are sewn to it.
+- Short sleeves no longer look torn at the hem: the strip turned in came out through them where they lie close to the arm
+  or have rolled under.
+- Old skin is paler and shows its lines, without red-brown patches all over.
 
 ## 0.1.0
 

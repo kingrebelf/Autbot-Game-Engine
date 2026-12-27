@@ -123,6 +123,7 @@ mod rumble;
 mod gameplay;
 mod gameplay_api;
 mod rigid;
+mod gpulost;
 mod held;
 mod robust;
 mod buoyancy;
@@ -155,7 +156,6 @@ use engine::Engine;
 use player::Mode;
 use renderer::Renderer;
 use settings::{Scope, Settings, UserConfig};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -549,8 +549,6 @@ fn auto_preset(info: &wgpu::AdapterInfo) -> &'static str {
 
 // ----------------------------------------------------------------- engine setup
 
-static DEVICE_LOST: AtomicBool = AtomicBool::new(false);
-
 fn gpu_help(err: &str) -> String {
     // What the graphics stack needs differs per operating system.
     let (needs, force) = if cfg!(target_os = "macos") {
@@ -576,8 +574,7 @@ fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Instance) -> Re
     gpu.device.set_device_lost_callback(|reason, msg| {
         // dropping the device at exit also lands here; only a real loss matters
         if !matches!(reason, wgpu::DeviceLostReason::Destroyed) {
-            log::error!("GPU device lost ({reason:?}): {msg}");
-            DEVICE_LOST.store(true, Ordering::SeqCst);
+            gpulost::note(&msg);
         }
     });
     Ok(gpu)
@@ -668,8 +665,8 @@ fn offscreen_engine(o: &Opts) -> Result<Engine, String> {
 }
 
 fn check_device() -> Result<(), String> {
-    if DEVICE_LOST.load(Ordering::SeqCst) {
-        return Err("The GPU device was lost (driver update, crash or the GPU was removed). Start the engine again.".into());
+    if gpulost::lost() {
+        return Err(gpulost::words());
     }
     Ok(())
 }
@@ -1942,8 +1939,8 @@ impl App {
             el.exit();
             return;
         }
-        if DEVICE_LOST.load(Ordering::SeqCst) {
-            self.fatal = Some("The GPU device was lost (driver update or crash). Start the game again.".into());
+        if gpulost::lost() {
+            self.fatal = Some(gpulost::words());
             el.exit();
             return;
         }
@@ -2218,6 +2215,10 @@ fn install_panic_hook() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let msg = info.to_string();
+        // (nothing can be drawn any more, and unwinding would take the renderer apart: that may never end)
+        if gpulost::tells_of_it(&msg) {
+            gpulost::leave_after_panic(&msg);
+        }
         if robust::guarded() {
             // caught at a boundary (a tool, an importer, a part of the frame): noted, and the engine goes on
             use std::io::Write;
@@ -2310,8 +2311,12 @@ fn main() {
             std::process::exit(2);
         }
     };
+    gpulost::rehearse();
     if let Err(e) = run(o) {
         eprintln!("\nerror: {e}");
+        if gpulost::lost() {
+            gpulost::leave_now(1);
+        }
         std::process::exit(1);
     }
 }

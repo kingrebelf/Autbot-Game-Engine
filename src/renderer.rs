@@ -5085,29 +5085,8 @@ pub fn frustum_planes(m: &Mat4, skip_near: bool, skip_far: bool) -> [Vec4; 6] {
     p
 }
 
-
 /// Draws HUD glyphs (and a minimap image) with the real HUD shader on a headless GPU, over a
 /// background picture, into an sRGB target like the game window. For previews in tests.
-#[cfg(test)]
-mod kept_ground_tests {
-    use super::*;
-
-    /// Walking at the edge of a town changes how built up the place is in every frame: the ground must stay kept.
-    #[test]
-    fn a_walk_out_of_town_keeps_the_ground() {
-        let mut g: Globals = Zeroable::zeroed();
-        g.world = [320000.0, 40.0, 3.0, 1.0];
-        let key = g.world_key();
-        g.world[3] = 0.9974;
-        assert_eq!(g.world_key(), key);
-        for i in 0..3 {
-            let mut h = g;
-            h.world[i] += 1.0;
-            assert_ne!(h.world_key(), key);
-        }
-    }
-}
-
 #[cfg(test)]
 pub fn hud_preview(bg: &image::RgbaImage, glyphs: &[Glyph], minimap: Option<(u32, &[u32])>, view: [f32; 4]) -> image::RgbaImage {
     let _gpu = crate::robust::gpu_test();
@@ -5217,6 +5196,26 @@ impl Drop for Renderer {
         }
         if let Some(c) = &self.pipe_cache {
             c.save();
+        }
+    }
+}
+
+#[cfg(test)]
+mod kept_ground_tests {
+    use super::*;
+
+    /// Walking at the edge of a town changes how built up the place is in every frame: the ground must stay kept.
+    #[test]
+    fn a_walk_out_of_town_keeps_the_ground() {
+        let mut g: Globals = Zeroable::zeroed();
+        g.world = [320000.0, 40.0, 3.0, 1.0];
+        let key = g.world_key();
+        g.world[3] = 0.9974;
+        assert_eq!(g.world_key(), key);
+        for i in 0..3 {
+            let mut h = g;
+            h.world[i] += 1.0;
+            assert_ne!(h.world_key(), key);
         }
     }
 }

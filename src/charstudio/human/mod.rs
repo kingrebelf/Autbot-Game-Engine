@@ -241,7 +241,7 @@ pub(crate) fn fine_face(q: Vec3) -> bool {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-95";
+pub const GENERATOR_VERSION: &str = "charstudio-96";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -371,7 +371,13 @@ fn generate_here(r: &profile::Resolved) -> Character {
     skin.ref_w = vec![[1.0, 0.0, 0.0]; skin.pos.len()];
     skin.bound = p.body_v.clone();
     // (nostrils, lids, the lips' line and behind the ears: what little sky they see)
-    skin.occl = p.body_v.iter().map(|&v| pack::skin_ao()[v as usize]).collect();
+    // (the head keeps half the sky from the throat: strongest right under the jaw, gone at the collar bones. The measured
+    // openness is that of a head held high, and only knows the skin's own folds)
+    let throat = |q: glam::Vec3| {
+        let round = q.y - 0.32 * (q.z - 0.55).clamp(-0.6, 0.5);
+        1.0 - 0.42 * rig::sstep(5.45, 5.98, q.y) * (1.0 - rig::sstep(6.10, 6.30, round)) * (0.35 + 0.65 * rig::sstep(-0.5, 0.5, q.z))
+    };
+    skin.occl = p.body_v.iter().map(|&v| pack::skin_ao()[v as usize] * throat(p.base[v as usize])).collect();
     let shows: Vec<u32> = (0..p.body_tri.len() as u32).filter(|&k| !p.body_tri[k as usize].iter().all(|&i| covered[p.body_v[i as usize] as usize])).collect();
     skin.tris = shows.iter().map(|&k| p.body_tri[k as usize]).collect();
     // (nobody sees them on people in a crowd)
