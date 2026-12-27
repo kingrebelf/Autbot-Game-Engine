@@ -1836,14 +1836,14 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
                 // a few held patches are brown plates in an empty crown)
                 // (and the last sprays go early: a few big cards left in a crown are plates too)
                 if (mat == MAT_LEAF) {
-                    if (layer >= 13u && layer <= 17u) { shed = min(shed, 1.0 - arch.season.w); } else { shed = min(shed * (1.0 + 0.7 * shed), 1.0); }
+                    if (single_leaf(layer)) { shed = min(shed, 1.0 - arch.season.w); } else { shed = min(shed * (1.0 + 0.7 * shed), 1.0); }
                 }
             }
             o.sea.y = clamp(arch.season.y + (rand_u(sid * 43u + 11u) - 0.5) * 2.0 * arch.season.z, 0.0, 1.0);
             o.sea.w = select(shed, 0.0, mat == MAT_LEAF); // (impostors; on a spray card w marks a bare one, below)
             if (mat == MAT_LEAF && ch < shed) {
                 // single leaves (the near tier, bushes) are gone and leave their twig; a spray card shows its bare twigs
-                if ((layer >= 13u && layer <= 17u) || ch < shed * SHED_GONE) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
+                if (single_leaf(layer) || ch < shed * SHED_GONE) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
                 bare = true;
             }
             // low-poly art style: a crown is a few solid lumps whose vertices differ in colour, so the whole
@@ -2113,6 +2113,8 @@ fn imp_uv(frame: f32, uv: vec2f) -> vec2f {
 // How much sun a stem gets inside its own crown, by how little sky it sees: past the reach of fine shadows a trunk
 // shone through the boughs from top to foot.
 fn crown_gloom(ao: f32) -> f32 { return mix(0.12, 1.0, smoothstep(0.40, 0.85, ao)); }
+// the layers of one leaf each (vegtex.rs single_leaf_of)
+fn single_leaf(layer: u32) -> bool { return (layer >= 13u && layer <= 17u) || layer == 29u; }
 fn is_needle(layer: i32) -> bool {
     return layer == 4 || layer == 5 || (layer >= 18 && layer <= 20);
 }
@@ -2317,7 +2319,9 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         if (ng.y < -0.05 && !needle) {
             // paler, matte underside
             let l = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
-            m.albedo = mix(m.albedo, vec3f(l * 1.1, l * 1.2, l * 0.85), 0.28 * (1.0 - plate)) * mix(0.85, 1.0, plate);
+            // (a willow's is silvery with fine hair)
+            let silver = layer == 26 || layer == 29;
+            m.albedo = mix(m.albedo, vec3f(l * 1.1, l * 1.2, l * 0.85) * select(vec3f(1.0), vec3f(1.45, 1.38, 1.62), silver), select(0.28, 0.72, silver) * (1.0 - plate)) * mix(0.85, 1.0, plate);
             m.roughness = 0.85;
         }
         if (i.sea.w > 0.5) {
@@ -2795,6 +2799,17 @@ fn veg_alpha(i: VOut) -> f32 {
         if (lod <= 1.6 && flat_on < 0.99 && flat_on <= ign(i.clip.xy + vec2f(9.0, 37.0))) { a = -1.0; }
         if (lod <= 1.6 && a > -0.5 * w) {
             a = select(-1.0, 1.0, clamp(a / max(w, 1e-4) + 0.5, 0.0, 1.0) > ign(i.clip.xy + vec2f(71.0, 29.0)));
+        }
+        if (layer == 17 && lod <= 1.6 && i.sea.w > -0.5) {
+            // insects have been at some of a shrub's leaves: a hole or two, each leaf its own (it has one colour throughout)
+            let own = dot(round(i.color * 255.0), vec3f(1.0, 17.0, 59.0));
+            let r = fract(own * vec4f(0.6180340, 0.7548777, 0.5698403, 0.3247180));
+            if (r.x < 0.24) {
+                let q = i.uv - vec2f(0.32 + 0.36 * r.y, 0.30 + 0.42 * r.z);
+                let ragged = 0.020 * sin(atan2(q.y, q.x) * 5.0 + 20.0 * r.w);
+                let hole = min(length(q * vec2f(1.0, 0.8)) - 0.050 - 0.050 * r.w, length(q + vec2f(0.13 - 0.26 * r.w, 0.17)) - 0.045);
+                if (hole + ragged < 0.0) { a = -1.0; }
+            }
         }
         // a leaf right before the eye would fill half the view with one flat colour: one pushes it aside
         let near = dot(i.rel, i.rel);

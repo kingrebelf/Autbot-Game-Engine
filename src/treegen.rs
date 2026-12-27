@@ -1942,6 +1942,7 @@ fn emit_card_pair(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: 
 #[allow(clippy::too_many_arguments)]
 fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: u32, curl: bool, flat: bool, twig: Option<(&TubeStyle, usize)>, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
     let h = |k: f32| ((c.tint * 91.7 + k * 12.9898).sin() * 43758.547).fract().abs();
+    let willow = layer == LEAF_WILLOW1;
     let face = c.side.cross(c.along).normalize_or_zero();
     let axis = |t: f32| c.base + c.along * c.len * 0.85 * t + face * (t * (1.0 - t) * 4.0) * c.len * 0.06 - Vec3::Y * t * t * c.len * 0.07;
     if let Some((st, segs)) = twig {
@@ -1956,6 +1957,8 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
         let p = axis(t);
         let sgn = if j % 2 == 0 { 1.0 } else { -1.0 };
         let dir = if last { c.along + face * (h(jf + 7.0) - 0.5) * 0.4 } else { c.along * (0.35 + 0.4 * h(jf + 3.0)) + c.side * sgn * (0.75 + 0.3 * h(jf + 5.0)) + face * (h(jf + 7.0) - 0.45) * 0.7 };
+        // (a willow's leaves lie close along the whip and hang from it)
+        let dir = if willow && !last { c.along * (0.75 + 0.6 * h(jf + 3.0)) + c.side * sgn * (0.30 + 0.45 * h(jf + 5.0)) + face * (h(jf + 7.0) - 0.5) * 0.8 - Vec3::Y * (0.15 + 0.45 * h(jf + 6.0)) } else { dir };
         let dir = (dir - Vec3::Y * 0.12).normalize_or_zero();
         let mut lside = dir.cross(face + c.side * sgn * (h(jf + 9.0) - 0.5) * 0.9 + c.along * (h(jf + 11.0) - 0.5) * 0.5).normalize_or_zero();
         if lside == Vec3::ZERO {
@@ -1964,10 +1967,15 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
         let lface = lside.cross(dir).normalize_or_zero();
         // leaves on one shoot differ a good deal in size; the ones nearest the base are the smallest
         let len = leaf_len * (0.48 + 0.62 * h(jf + 13.0)) * (0.8 + 0.2 * t) * if last { 1.1 } else { 1.0 };
-        let w = len * 0.5;
+        // (a slender leaf fills only the middle of its picture)
+        let part = if willow { 0.26 } else { 1.0 };
+        let w = len * 0.5 * part;
         // no two leaves the same green: young ones paler and yellower, old ones dark and dull
         let shade = 0.62 + 0.38 * h(jf + 15.0);
         let tint = Vec3::new(shade * (0.82 + 0.30 * h(jf + 17.0)), shade, shade * (0.72 + 0.28 * h(jf + 19.0)));
+        // a shrub always carries a few leaves that are done: browned, curled up and hanging
+        let spent = layer == LEAF_SHRUB1 && h(jf + 31.0) < 0.09;
+        let tint = if spent { Vec3::new(1.0, 0.44 + 0.16 * h(jf + 33.0), 0.40) * (0.55 + 0.40 * h(jf + 35.0)) } else { tint };
         let ln = (nrm + lface * if lface.dot(nrm) < 0.0 { -1.1 } else { 1.1 }).normalize_or_zero();
         let base = mesh.vertices.len() as u32;
         // A leaf is not a flat card: it is folded along the midrib, arches along its length, twists a
@@ -1975,8 +1983,8 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
         // (`flat`: boughs above head height get one bent quad per leaf; the fold is left to the normal map)
         let rows: &[f32] = if curl { &[0.0, 0.5, 1.0] } else { &[0.0, 1.0] };
         let cols: &[f32] = if flat { &[-1.0, 1.0] } else { &[-1.0, 0.0, 1.0] };
-        let droop = 0.10 + 0.30 * h(jf + 21.0);
-        let fold = 0.10 + 0.24 * h(jf + 23.0);
+        let droop = if willow { 0.15 + 0.45 * h(jf + 21.0) } else if spent { 0.75 } else { 0.10 + 0.30 * h(jf + 21.0) };
+        let fold = if spent { 0.75 } else { 0.10 + 0.24 * h(jf + 23.0) };
         let twist = (h(jf + 25.0) - 0.5) * 0.9;
         let cup = (h(jf + 27.0) - 0.35) * 0.35;
         for &v in rows {
@@ -1987,7 +1995,7 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
                 let lift = if flat { s * twist * v * 0.8 } else { s.abs() * (fold * (0.6 + 0.8 * v * (1.0 - v) * 2.0) + cup * v) + s * twist * v * 0.5 };
                 let pos = q + lside * w * s * (1.0 - 0.12 * fold) + lface * w * lift;
                 let vn = (ln - lside * s * fold * 0.9 * if lface.dot(ln) < 0.0 { -1.0 } else { 1.0 }).normalize_or_zero();
-                mesh.vert_ex(pos, vn, tint, wv, [0.5 + 0.5 * s, v], MAT_LEAF, ao, lod, layer);
+                mesh.vert_ex(pos, vn, tint, wv, [0.5 + 0.5 * s * part, v], MAT_LEAF, ao, lod, layer);
             }
         }
         let nc = cols.len() as u32;
@@ -2181,15 +2189,17 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
     }
     // leaf-by-leaf sprays: the lowest cards only, and no more than the budget allows
     let near_y = {
+        let sprays = if sp.leaf == LEAF_WILLOW { NEAR_LEAF_SPRAYS * 5 / 4 } else { NEAR_LEAF_SPRAYS };
         let mut ys: Vec<f32> = sk.cards.iter().map(|c| c.base.y).collect();
         ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        (ys.get(NEAR_LEAF_SPRAYS).copied().unwrap_or(f32::MAX).min(NEAR_LEAF_HEIGHT), ys.get(NEAR_LEAF_FOLDED).copied().unwrap_or(f32::MAX))
+        (ys.get(sprays).copied().unwrap_or(f32::MAX).min(NEAR_LEAF_HEIGHT), ys.get(NEAR_LEAF_FOLDED).copied().unwrap_or(f32::MAX))
     };
     let (near_y, fold_y) = near_y;
     for (i, c) in sk.cards.iter().enumerate() {
         // The second LOD of a broadleaf keeps every bough, each a smaller flat card: at forty to a
         // hundred and fifty metres a crown of half as many, larger cards is a stack of plates.
-        let broad = !small && single_leaf_of(sp.leaf).is_some();
+        // (a willow's bough is a hanging whip, not a plate of leaves: its single cards stay)
+        let broad = !small && sp.leaf != LEAF_WILLOW && single_leaf_of(sp.leaf).is_some();
         // (the few big blades of a palm or a yucca are all kept: a crown missing every other leaf is another plant)
         let few = sp.leaf == LEAF_FAN || sp.leaf == LEAF_YUCCA;
         if i % d.card_keep != 0 && !(broad && d.lod == 1) && !few {
@@ -2222,12 +2232,16 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 // next to, and as the card for the same tree seen from further off.
                 let v0 = mesh.vertices.len();
                 // (a maple's is a hand wide, and on an old tree half as large again: smaller ones, and more of them)
-                let (size, leaves) = if sp.leaf == LEAF_MAPLE { (0.80, 46) } else { (1.05, 36) };
+                let (size, leaves) = if sp.leaf == LEAF_MAPLE { (0.80, 46) } else if sp.leaf == LEAF_WILLOW { (0.98, 26) } else { (1.05, 36) };
                 // (and shoots differ: big leaves in the shade and on young wood, small ones in the sun)
                 let size = size * (0.74 + 0.52 * (c.tint * 5.3).fract());
                 emit_spray(&mut mesh, c, layer, c.len * frac * size, leaves, false, c.base.y >= fold_y, Some((&st, if c.base.y >= fold_y { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3));
                 let v1 = mesh.vertices.len();
-                emit_card_pair(&mut mesh, c, d.card_scale, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                if broad {
+                    emit_card_pair(&mut mesh, c, d.card_scale, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                } else {
+                    emit_card(&mut mesh, c, d.card_scale, true, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                }
                 for v in &mut mesh.vertices[v0..v1] {
                     v.flags |= FLAG_NEAR;
                 }
@@ -2246,7 +2260,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y < 4.0 {
                     let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
                     emit_shoots(&mut mesh, c, LEAF_SPRUCE1, &st, d.lod, nrm, ao, wind(mid).max(0.3));
-                } else if d.lod == 0 && single.is_some() && !small {
+                } else if d.lod == 0 && broad {
                     emit_card_pair(&mut mesh, c, d.card_scale, d.bent && c.base.y < FLAT_CARD_HEIGHT, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 } else if broad {
                     // (one card here is a plate; two of two thirds the size, turned apart, are a bough. The skipped

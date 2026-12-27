@@ -2311,6 +2311,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (straw-coloured biomes: the thatch underfoot is cured too)
     // (and from a distance cured grass is pale straw, not the olive of a drought-stressed lawn)
     if (dry_bio > 0.0) { g.a = vec4f(mix(g.a.rgb, vec3f(dot(g.a.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(1.60, 1.48, 1.0), dry_bio * 0.9), g.a.a); canopy_c = mix(canopy_c, vec3f(0.19, 0.20, 0.19) * (1.0 + 0.32 * grain), dry_bio * 0.85); }
+    // Between the blades of a wild meadow one looks down on last year's dead grass in their shade, not on a second lawn
+    let thatch = (1.0 - smoothstep(7.0, 26.0, dist)) * (1.0 - forest) * (1.0 - dry_bio) * (1.0 - tended.y) * select(0.0, 1.0, G.misc.y > 20.0);
+    if (thatch > 0.0) {
+        let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
+        g.a = vec4f(mix(g.a.rgb, k * mix(vec3f(0.86, 0.72, 0.42), vec3f(0.60, 0.68, 0.38), var2) * (0.72 + 0.50 * patch_n), 0.68 * thatch), g.a.a);
+    }
     // seasons: the thatch and the far sward go the way of the blades (common.wgsl), patch by patch
     if (g_sea.y + g_sea.z > 0.0) {
         let sr = clamp(0.5 + (var2 - 0.5) * 1.1 + (patch_n - 0.5) * 0.5, 0.0, 1.0);

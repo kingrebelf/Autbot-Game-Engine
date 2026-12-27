@@ -99,7 +99,9 @@ pub const LEAF_WILLOW: u32 = 26;
 pub const LEAF_YUCCA: u32 = 27;
 /// a banana blade for a strip `BANANA_ASPECT` times as wide as long
 pub const LEAF_BANANA: u32 = 28;
-pub const LEAF_COUNT: u32 = 29;
+/// a single willow leaf
+pub const LEAF_WILLOW1: u32 = 29;
+pub const LEAF_COUNT: u32 = 30;
 pub const BANANA_ASPECT: f32 = 0.30;
 pub const PALM_FROND_ASPECT: f32 = 0.36;
 /// Needle foliage: no roll on the cards, a firmer cut-out and little light through (the same list is in veg.wgsl).
@@ -116,6 +118,7 @@ pub fn single_leaf_of(cluster: u32) -> Option<(u32, f32)> {
         LEAF_BEECH => Some((LEAF_BEECH1, 0.155 * BOUGH)),
         LEAF_MAPLE => Some((LEAF_MAPLE1, 0.21 * BOUGH)),
         LEAF_SHRUB => Some((LEAF_SHRUB1, 0.30)),
+        LEAF_WILLOW => Some((LEAF_WILLOW1, 0.145)),
         _ => None,
     }
 }
@@ -731,12 +734,14 @@ impl Canvas {
         let (ex, ey) = ((ax.x.abs() * 0.5 + ay.x.abs() * 0.5) * len + 8.0, (ax.y.abs() * 0.5 + ay.y.abs() * 0.5) * len + 8.0);
         let tilt = if len <= self.n as f32 * 0.45 { Vec2::new(hashf(seed as i32, 11, 77) - 0.5, hashf(seed as i32, 13, 77) - 0.5) * 1.1 } else { Vec2::ZERO };
         let e = (1.0 / len).max(0.004);
+        // (the scanned willow is a broad-leaved one: a weeping willow's leaf is ten times as long as it is wide)
+        let slim = if set == LeafSet::Willow { 0.62 } else { 1.0 };
         for py in (base.y + mid.y - ey).floor() as i32..=(base.y + mid.y + ey).ceil() as i32 {
             for px in (base.x + (mid.x - ex) * wide).floor() as i32..=(base.x + (mid.x + ex) * wide).ceil() as i32 {
                 let p = Vec2::new((px as f32 + 0.5 - base.x) / wide, py as f32 + 0.5 - base.y);
-                let (x, y) = (p.dot(ax) / len, p.dot(ay) / len);
+                let (x, y) = (p.dot(ax) / len, p.dot(ay) / (len * slim));
                 let Some(t) = src.at(pick, x, y, len) else { continue };
-                let d = t.dist * len;
+                let d = t.dist * len * slim;
                 if d < -6.0 {
                     continue;
                 }
@@ -1657,7 +1662,7 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
             twig_cluster(n, TwigCfg {
                 fine: 1.0,
                 style: LeafStyle { kind: LeafKind::Lance, col: Vec3::new(0.066, 0.150, 0.030), vein: Vec3::new(0.14, 0.20, 0.06), fold: 0.28, veins: 0.0, photo: Some(LeafSet::Willow) },
-                leaf_len: (0.20, 0.29), spacing: 0.075, spread: (0.35, 0.75), petiole: 0.008, opposite: false, side_twigs: 0.65, twig_col: Vec3::new(0.11, 0.15, 0.04), hue_var: 0.10,
+                leaf_len: (0.13, 0.20), spacing: 0.042, spread: (0.22, 0.62), petiole: 0.008, opposite: false, side_twigs: 0.65, twig_col: Vec3::new(0.11, 0.15, 0.04), hue_var: 0.10,
             }, 46)
         }),
         Box::new(move || heather_sprig(n, 47)),
@@ -1670,6 +1675,7 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
         }),
         Box::new(move || sword_rosette(n, 49)),
         Box::new(move || banana_blade(n, 50)),
+        Box::new(move || single_leaf(n, LeafStyle { kind: LeafKind::Lance, col: Vec3::new(0.066, 0.150, 0.030), vein: Vec3::new(0.14, 0.20, 0.06), fold: 0.28, veins: 0.0, photo: Some(LeafSet::Willow) }, 0.92, 0.05, 51)),
     ];
     jobs.par_iter().map(|j| j()).collect()
 }
