@@ -56,6 +56,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - A crowd in the rain costs less with ray tracing on: distant people and their umbrellas are drawn as one, and the graphics memory
   used to build ray tracing structures is kept for the next frame instead of being taken from the driver and given back.
 
+### Sharp ripples on near water
+- Water in front of the camera has fine, sharp ripples 5 cm to half a metre long. It was a smooth surface with long streaks.
+- Clouds mirror in the sea as soft patches. Their edges lay on near water as thin pale outlines, like contour lines on a map.
+
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
 - The waves that feed it now fall as whole white breakers with a sheet of torn foam behind them, where there were a few thin streaks. The

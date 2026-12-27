@@ -327,6 +327,16 @@ fn sky_env_at(d: vec3f) -> vec3f {
     return textureSampleLevel(sky_env, lin_sampler, dir_to_lut_uv(normalize(dd)), 0.0).rgb;
 }
 
+// The clouds alone, blurred: what they add to sky_radiance (or take from it). `lod` 1 to 3: over 3, 6 or 11 degrees.
+fn sky_clouds_soft(d: vec3f, lod: f32) -> vec3f {
+    let dd = vec3f(d.x, max(d.y, 0.0), d.z);
+    let l = clamp(lod, 1.0, 3.0);
+    let uv = dir_to_lut_uv(normalize(dd));
+    // (this sampler repeats: kept half a texel off the ends, or the zenith would run into the horizon)
+    let e = 0.5 * exp2(ceil(l)) / f32(textureDimensions(sky_env).y);
+    return textureSampleLevel(sky_env, noise_sampler, vec2f(uv.x, clamp(uv.y, e, 1.0 - e)), l).rgb;
+}
+
 // What a surface of this roughness mirrors of the sky: from the sky itself to the blur of a matt surface.
 fn sky_env_rough(d: vec3f, rough: f32) -> vec3f {
     let k = smoothstep(0.15, 0.75, rough);

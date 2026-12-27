@@ -357,7 +357,7 @@ fn stack_surf(rel: vec3f, up: vec3f, wp: WPos) -> f32 {
     return clamp(f, 0.0, 1.0);
 }
 
-// The small waves (src/waves.rs): one moment of a tiling, looping square of wind sea, read at three sizes.
+// The small waves (src/waves.rs): one moment of a tiling, looping square of wind sea, read at three sizes (four near the eye).
 const WAVE_TILE: f32 = 24.0;
 const WAVE_LOOP: f32 = 12.0;
 const WAVE_T: f32 = 48.0;
@@ -377,13 +377,23 @@ fn wave_tap(q: vec2f, size: f32, foot: f32) -> vec4f {
 
 // On one of the body's axis planes: three sizes whose tiles never line up, the smaller two turned a little so
 // that no pattern repeats. `s`: how steep each is.
-fn wave_plane(q: vec2f, foot: f32, s: vec3f) -> vec4f {
+// `s4`: the ripples, 5 cm to half a metre long, on a fourth tile where a pixel is small enough to hold them (0 elsewhere).
+fn wave_plane(q: vec2f, foot: f32, s: vec3f, s4: f32) -> vec4f {
     let a = wave_tap(q, 4.0, foot) * vec4f(s.xxx, s.x * s.x);
     let b0 = wave_tap(vec2f(q.x * 0.8 - q.y * 0.6, q.x * 0.6 + q.y * 0.8), 1.0, foot) * vec4f(s.yyy, s.y * s.y);
     let c0 = wave_tap(vec2f(q.x * 0.6 + q.y * 0.8, -q.x * 0.8 + q.y * 0.6), 0.1875, foot) * vec4f(s.zzz, s.z * s.z);
     let b = vec2f(b0.x * 0.8 + b0.y * 0.6, -b0.x * 0.6 + b0.y * 0.8);
     let c = vec2f(c0.x * 0.6 - c0.y * 0.8, c0.x * 0.8 + c0.y * 0.6);
-    return vec4f(a.xy + b + c, a.z * 4.0 + b0.z, a.w + b0.w + c0.w);
+    var d = vec2f(0.0);
+    var dw = 0.0;
+    if (s4 > 0.0) {
+        // (they gather on the backs of the waves that carry them, which also hides that their tile is small)
+        let k = s4 * clamp(1.0 + 0.45 * (c0.x + b0.x) / max(s.z, 1e-4), 0.35, 1.7);
+        let d0 = wave_tap(vec2f(q.x * 0.8 + q.y * 0.6, -q.x * 0.6 + q.y * 0.8), 0.0625, foot) * vec4f(k, k, k, k * k);
+        d = vec2f(d0.x * 0.8 - d0.y * 0.6, d0.x * 0.6 + d0.y * 0.8);
+        dw = d0.w;
+    }
+    return vec4f(a.xy + b + c + d, a.z * 4.0 + b0.z, a.w + b0.w + c0.w + dw);
 }
 
 // The slope of the small waves (body space, along the surface) and w: the mean square slope of those too small to
@@ -396,22 +406,28 @@ fn sea_slopes(wp: WPos, ub: vec3f, dist: f32, cosv: f32, open: f32) -> vec4f {
     // cat's paws: gusts roughen the water in moving patches, with smoother lanes between them
     let tg = G.cam_pos.w;
     let gust = vnoise3(wpos_add(wp, vec3f(-tg * 3.0, 0.0, -tg * 1.1)), 8, 3u, 0x3c1u).x + 0.5 * vnoise3(wpos_add(wp, vec3f(-tg * 2.0, 0.0, -tg * 0.8)), 6, 3u, 0x3c2u).x;
-    let s = sqrt(mss * vec3f(0.36 * open, 0.36, 0.28) * clamp(1.0 + 0.9 * gust, 0.25, 2.0));
+    let gu = clamp(1.0 + 0.9 * gust, 0.35, 2.0);
+    var s = sqrt(mss * vec3f(0.36 * open, 0.36, 0.28) * gu);
+    // the ripples: drawn near the eye, and only how rough they make the water from where a pixel is wider than they are
+    let rip = 1.0 - smoothstep(0.05, 0.10, foot);
+    s.z *= 1.0 + 0.3 * rip;
+    // (steeper than their share of the open sea's slope: close by the eye sees every one of them)
+    let s4 = sqrt(mss * 0.70 * gu * rip);
     var w = pow(abs(ub), vec3f(6.0));
     w /= w.x + w.y + w.z;
-    // (1440 m holds whole tiles of all three, turned as they are by a 3-4-5 triangle: no seam where it wraps)
+    // (1440 m holds whole tiles of all four, turned as they are by a 3-4-5 triangle: no seam where it wraps)
     let q = vec3f(wp.i % vec3i(1440)) + wp.f;
     var sl = vec3f(0.0);
     var sq = 0.0;
-    if (w.y > 0.02) { let t = wave_plane(q.xz, foot, s); sl += vec3f(t.x, 0.0, t.y) * w.y; sq += t.w * w.y; }
-    if (w.x > 0.02) { let t = wave_plane(q.zy, foot, s); sl += vec3f(0.0, t.y, t.x) * w.x; sq += t.w * w.x; }
-    if (w.z > 0.02) { let t = wave_plane(q.xy, foot, s); sl += vec3f(t.x, t.y, 0.0) * w.z; sq += t.w * w.z; }
+    if (w.y > 0.02) { let t = wave_plane(q.xz, foot, s, s4); sl += vec3f(t.x, 0.0, t.y) * w.y; sq += t.w * w.y; }
+    if (w.x > 0.02) { let t = wave_plane(q.zy, foot, s, s4); sl += vec3f(0.0, t.y, t.x) * w.x; sq += t.w * w.x; }
+    if (w.z > 0.02) { let t = wave_plane(q.xy, foot, s, s4); sl += vec3f(t.x, t.y, 0.0) * w.z; sq += t.w * w.z; }
     sl -= ub * dot(sl, ub);
     // (far off the tiles would show their repeats: their slope joins the waves too small to see)
     sl *= 1.0 - 0.8 * smoothstep(500.0, 3000.0, dist);
-    // (and the ripples of a few centimetres, finer than the tiles hold, are always too small to see: without them the
-    // water near the eye mirrored the clouds in clean contour lines, like oil)
-    return vec4f(sl, max(sq - dot(sl, sl), 0.0) + 0.34 * mss * clamp(1.0 + 0.9 * gust, 0.25, 2.0));
+    // (and some of the ripples, the finest above all, are always too small to see: without them the water near the eye
+    // mirrored the clouds in clean contour lines, like oil)
+    return vec4f(sl, max(sq - dot(sl, sl), 0.0) + mss * (0.34 - 0.20 * rip) * gu);
 }
 
 // Ripples of running water: the same small waves as a lake's, carried downstream. `flow` is the
@@ -566,10 +582,15 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let sj = 1.2 * sig;
     let ra = vec3f(rl.x + sj, max(rl.y + sj * 0.4, 0.01), rl.z - sj * 0.7);
     let rb = vec3f(rl.x - sj, max(rl.y - sj * 0.2, 0.01), rl.z + sj * 0.7);
-    var refl = (0.2 * sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z)))
-        + 0.2 * (sky_env_at(normalize(ra)) + sky_env_at(normalize(rb)))
-        + 0.2 * sky_env_at(normalize(vec3f(rl.x, max(rl.y - sm * 0.6, 0.01), rl.z)))
-        + 0.2 * sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01) + sm, rl.z)))) * sd;
+    let rm = vec3f(rl.x, max(rl.y, 0.01), rl.z);
+    let rd = vec3f(rl.x, max(rl.y - sm * 0.6, 0.01), rl.z);
+    let ru = vec3f(rl.x, max(rl.y, 0.01) + sm, rl.z);
+    // (the clouds from their blurred maps: read sharp, five times over, their edges lay on near water as thin pale outlines,
+    // one inside the other like the contour lines of a map)
+    let blur = log2(max(sig, 1e-3) / 0.05) + 1.5;
+    let refl_air = 0.36 * sky_radiance(rm) + 0.16 * (sky_radiance(ra) + sky_radiance(rb) + sky_radiance(rd) + sky_radiance(ru));
+    let refl_cl = 0.2 * (sky_clouds_soft(rm, blur) + sky_clouds_soft(ra, blur) + sky_clouds_soft(rb, blur) + sky_clouds_soft(rd, blur) + sky_clouds_soft(ru, blur));
+    var refl = max(refl_air + refl_cl, vec3f(0.0)) * sd;
     // (at night the lit windows and lamps on the far bank are all there is to mirror: the ray keeps low, as the mirror
     // ray of the swell itself, instead of the lifted mean, and every wave draws the lights out towards the eye)
     let nt = G.style.y;

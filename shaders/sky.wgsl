@@ -163,6 +163,29 @@ fn bake_env(@builtin(global_invocation_id) gid: vec3u) {
     textureStore(lut_out, px, vec4f(c, 1.0));
 }
 
+// The clouds alone (what they add to the clear sky, or take from it) at half the size, then at a quarter and an eighth:
+// a rough mirror such as the sea shows a cloud as a soft patch, while the clear sky behind it stays as fine as it is.
+fn env_quarter(gid: vec2u) -> vec3f {
+    let p = vec2i(gid) * 2;
+    return 0.25 * (textureLoad(env_in, p, 0).rgb + textureLoad(env_in, p + vec2i(1, 0), 0).rgb
+        + textureLoad(env_in, p + vec2i(0, 1), 0).rgb + textureLoad(env_in, p + vec2i(1, 1), 0).rgb);
+}
+
+@compute @workgroup_size(8, 8)
+fn bake_env_clouds(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(lut_out);
+    if (any(gid.xy >= dims)) { return; }
+    let dir = lut_dir((vec2f(gid.xy) + 0.5) / vec2f(dims));
+    let d = normalize(vec3f(dir.x, max(dir.y, 0.003), dir.z));
+    textureStore(lut_out, gid.xy, vec4f(env_quarter(gid.xy) - sky_radiance(d), 1.0));
+}
+
+@compute @workgroup_size(8, 8)
+fn bake_env_blur(@builtin(global_invocation_id) gid: vec3u) {
+    if (any(gid.xy >= textureDimensions(lut_out))) { return; }
+    textureStore(lut_out, gid.xy, vec4f(env_quarter(gid.xy), 1.0));
+}
+
 // The light all of the sky sheds on a surface facing each way, over PI (so a white one in shade shows this value),
 // with the sunlit ground filling the lower half.
 @compute @workgroup_size(8, 8)
