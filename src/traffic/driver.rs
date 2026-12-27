@@ -739,7 +739,7 @@ pub fn side_leader(sim: &TrafficSim, net: &RoadNetwork, i: usize, l: LaneId) -> 
     let nl = net.lane(nb)?;
     let shift = (nl.offset - lane.offset) * sign;
     let lat_n = if reverse { -(c.lat - shift) } else { c.lat - shift };
-    let s2 = if reverse { nl.length - c.s * nl.length / lane.length.max(0.1) } else { c.s * nl.length / lane.length.max(0.1) };
+    let s2 = lane.beside(c.s, nl);
     let mut best: Option<(f32, f32, usize)> = None;
     for o in sim.occ.get(&Seg::Lane(nb))? {
         if o.idx == i {
