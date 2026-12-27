@@ -652,7 +652,7 @@ impl Head<'_> {
                 long_cut(y)
             }
             "long" => {
-                let y = b.marks.chin_y - (0.10 + 0.20 * (m.long - 0.86) / 0.34) * k + u * u * 0.09 * k;
+                let y = b.marks.chin_y - (0.10 + 0.20 * (m.long - 0.86) / 0.34) * k + u * u * 0.13 * k;
                 long_cut(y)
             }
             _ => base,
@@ -662,7 +662,7 @@ impl Head<'_> {
         }
         // waves loosen towards the tips of longer hair
         if matches!(self.style, "bob" | "long") {
-            c.curl = (0.6 + 4.2 * m.wave * m.wave) * mm;
+            c.curl = (1.3 + 3.7 * m.wave * m.wave) * mm;
             c.pitch = (0.21 - 0.07 * m.wave) * k;
         } else if matches!(self.style, "short") && c.curl == 0.0 {
             c.curl = 2.2 * m.wave * mm;
@@ -1023,7 +1023,10 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
             // stay thin to the last and then be a black cap)
             let g = scalp(q, h.me.back, h.me.line);
             // (a hairline that has not gone back is dense within a centimetre: thinning over three is a smear of soot)
-            let soon = sstep(0.0, 0.34 + 0.30 * (h.me.back * 2.0).clamp(0.0, 1.0), g);
+            // (but not along one line: a few millimetres sooner here and later there)
+            let own = 0.09 * (q.x * 61.0 + q.z * 23.0 + h.me.line[1] * 9.0).sin() + 0.07 * (q.x * 137.0 + q.y * 71.0).sin();
+            let g = (g + own * sstep(0.02, 0.2, g) * sstep(0.95, 0.5, g)).clamp(0.0, 1.0);
+            let soon = sstep(0.0, 0.58 + 0.20 * (h.me.back * 2.0).clamp(0.0, 1.0), g);
             cover = cover.max((1.0 - (1.0 - g).powf(1.9)).max(soon * 0.94) * sstep(0.0, 0.26, g) * 0.96 * most * sstep(0.2, 0.5, q.z));
             cover *= h.taper(q);
         }
@@ -1140,7 +1143,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         let lies = Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.18, high: c.high * 0.6, ..c };
         let tip = h.grow(r, &lies, bend * 0.6).last().and_then(|p| h.around.at(*p)).map_or(r.grow, |x| scalp(x.q, h.me.back, h.me.line));
         // (none that reaches past the even shade: it lay on the forehead by itself)
-        if !fade && r.grow.min(tip) < 0.05 + 0.12 * u2 {
+        if !fade && r.grow.min(tip) < 0.02 + 0.30 * u2 * u {
             continue;
         }
         let dense = sstep(begin - 0.06, begin + 0.56, r.grow.min(tip) + 0.22 * (u2 - 0.5)) * thin * thin;
@@ -1182,7 +1185,7 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32
         // (hardly any far out where a hairline has receded: they would stand on the forehead by themselves)
         // (nor any before drawn-back hair by themselves: those looked like scratches on the forehead)
         // (and hairs a few millimetres long before a cropped head are specks of dirt)
-        if g > 0.75 || g < if drawn { 0.16 } else if matches!(h.style, "buzz" | "fade") { 0.42 } else { 0.07 } { 0.0 } else { h.near(g) }
+        if g > 0.75 || g < if drawn { 0.12 } else if matches!(h.style, "buzz" | "fade") { 0.42 } else { 0.07 } { 0.0 } else { h.near(g) }
     };
     for r in roots(h.ward, (n * d.n) as usize, rng, |q| q.y > 6.5, edge) {
         let u = [rng.f(), rng.f(), rng.f()];
@@ -1416,7 +1419,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 };
                 let calm = if long || curly || up { 1.0 } else { 0.5 };
                 let tone = 0.5 + ((g.tone - 0.5) * 0.22 + (j.u[0] - 0.5) * 0.12) * calm * if long || up { 0.45 } else { 1.0 } + 0.06 * (j.layer - 0.5);
-                (Ribbon { line, face, lit, shard: if long { 0.08 } else { 0.25 }, wide: [w * if up { 1.0 } else if long { 0.55 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.5 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
+                (Ribbon { line, face, lit, shard: if long { 0.08 } else { 0.25 }, wide: [w * if up { 1.0 } else if long { 0.55 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.38 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
             })
             .collect()
     };

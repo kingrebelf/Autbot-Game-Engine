@@ -234,6 +234,8 @@ pub struct Engine {
     pub anims: crate::anim::Anims,
     /// blinks, looks, breath and speech of people near the camera (charlife/)
     pub charlife: crate::charlife::World,
+    /// umbrellas, bags and phones people have with them (carry/)
+    pub carry: crate::carry::World,
     /// hierarchy, selection, prefabs and hot reload (sceneedit/)
     pub sceneedit: crate::sceneedit::SceneEdit,
     /// BeamNG vehicles: mods, the soft-body simulation, driving (vehicle/world.rs)
@@ -567,6 +569,7 @@ impl Engine {
             cinematic: Default::default(),
             anims: Default::default(),
             charlife: Default::default(),
+            carry: Default::default(),
             sceneedit: Default::default(),
             vehicles: Default::default(),
             character: Default::default(),
@@ -2175,6 +2178,7 @@ impl Engine {
             crate::vehicle::editor::lights(self, b2r, center, &mut lights);
             crate::traffic::world::draw_far(self, b2r, center, &mut ents);
             crate::population::figures::draw(self, b2r, center, &mut ents);
+            crate::carry::draw(self, &list, b2r, center, &mut ents);
         }
         self.ents_drawn = ents.len();
         self.perf.cpu("bf ent list", slow.ms());
@@ -2681,6 +2685,12 @@ impl Engine {
 
     /// Draw a frame into the window's surface texture (in HDR when the window is: `Renderer::set_hdr`) and do `after`
     /// (show it), both beside the next `update` (render_ahead.rs).
+    /// The bodies are known: start on the shaders of their ground, before the towns are built (the first call counts).
+    pub fn start_ground_pipelines(&self) {
+        let shaped = self.cosmos.bodies.iter().any(|b| b.data.shape.as_ref().is_some_and(|s| s.field) || b.data.geo.is_some());
+        self.renderer.start_pipelines(shaped, self.settings.ground_cache);
+    }
+
     pub fn render_window(&mut self, out: wgpu::TextureView, w: u32, h: u32, after: crate::render_ahead::After) {
         // (the stats HUD would draw under the Studio's panels; the Studio shows FPS in its own toolbar)
         let hud = self.settings.hud && !crate::studio::active(self);
@@ -3759,6 +3769,7 @@ impl Engine {
             self.stamps.iter_mut().for_each(|s| s.height += 1.0e7 * (s.kind < 0.5) as i32 as f32);
         }
         self.set_universe(universe)?;
+        self.start_ground_pipelines();
         let old_world = noise::WorldParams { seed: self.settings.seed, size: self.settings.world_size, water_level: self.settings.water_level };
         let old_ground = |x: f32, z: f32, stamps: &[noise::Stamp]| noise::terrain_height(Vec2::new(x, z), &old_world, stamps);
         let mut old_stamps: Vec<noise::Stamp> = vec![];

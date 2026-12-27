@@ -651,8 +651,11 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
 
 fn room_light(p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     room_outside(LL.l[room_base(rm_a) + 1u].dir_inner.xyz, up, sun);
-    var e = room_light_one(rm_a, p, n, up, sun) * rm_wa;
-    if (rm_n > 1u) { e += room_light_one(rm_b, p, n, up, sun) * rm_wb; }
+    var e = vec3f(0.0);
+    for (var i = 0u; i < 2u; i++) {
+        if (i > 0u && rm_n <= 1u) { break; }
+        e += room_light_one(select(rm_a, rm_b, i > 0u), p, n, up, sun) * select(rm_wa, rm_wb, i > 0u);
+    }
     return e;
 }
 
@@ -928,6 +931,9 @@ const NIGHT_TOWN: vec3f = vec3f(0.480, 0.375, 0.280);
 var<private> g_facing: vec4f = vec4f(0.0);
 // Set for the outer glass of a building, which is never in a room: the rooms behind it reach right up to it.
 var<private> g_outer: bool = false;
+// The outside of a building (entity.wgsl): the box of a furnished room behind it reaches to the building's outline, past
+// shop fronts and windows that stand back, and must not light them.
+var<private> g_shell: bool = false;
 
 fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let dist = length(rel);
@@ -1034,7 +1040,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let ss = screen_gi(rel);
     // inside a furnished room its own lamps and windows light everything, not the sky's estimate (roomlight.rs)
     var in_room = 0.0;
-    if (!g_outer) { in_room = room_find(rel + s.n * 0.06, s.up); }
+    if (!g_outer && !g_shell) { in_room = room_find(rel + s.n * 0.06, s.up); }
     let room_sun = sun * s.sun_occ;
 
     // Shading models of characters and props (Settings skin_sss, hair_shading, material_layers: G.shade)

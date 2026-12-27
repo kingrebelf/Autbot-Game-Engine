@@ -4,8 +4,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Umbrellas, bags and phones
+- When it rains people put up umbrellas: a few at the first drops, most when it pours. Two who walk close together share one, and
+  distant crowds have them too. They are closed again when the rain stops.
+- People carry bags of their own (backpacks, shoulder bags, handbags, briefcases), come out of shops with shopping bags, and have a
+  coffee in their hand in the morning. Pupils and students have backpacks.
+- Many look at a lit phone or make a call while they stand, sit or walk. Phones, cups and backpacks follow the year of the town:
+  people of 1250 carry baskets.
+- `data.carry` puts any of these things in the hands of any generated person.
+
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
+- The waves that feed it now fall as whole white breakers with a sheet of torn foam behind them, where there were a few thin streaks. The
+  water on the sand is milky with air instead of clear as a pool, and the sand it has just left is darker and shines.
 
 ### Full avenues downtown
 - People walk along the main streets, where the shops and stops are, unless the way round is a third longer, so the avenues of a
@@ -2970,7 +2981,20 @@ in `Cargo.toml` is still 0.1.0.
   RTX 4090).
 - After an update the engine starts from the pipelines of the build before, so only shaders that changed are compiled.
 - The pipelines of the first frame are made while the world loads, not once it is there.
-- The pipelines every frame needs are made side by side instead of one after the other.
+- The pipelines every frame needs are made side by side, also while the world loads: the start no longer waits for them
+  before it begins. The splash keeps moving meanwhile, and lifts when both the world and its shaders are there.
+- The grass's and the ground's largest shaders compile about twice as fast: the driver writes a function out at every
+  call, so the terrain's height, called up to five times in one shader, now stands there once, in a loop.
+- The loading screen keeps moving to the end and says what is being done and how far it is, also while the engine reads a
+  big city and while other programs use every core. It appears at once: a saved city used to be read before it, behind an
+  empty window. Windows no longer calls the window "not responding".
+- Play begins when the land within 2.5 km of you stands. The start used to wait for every tree out to the horizon, which was
+  most of the wait for a big city; those now grow while you play, the nearest first. Coastal City on
+  an RTX 4090: 14 s from launch to play instead of 76 s.
+- One cache folder per game (`cache/` beside `scenes/`), whichever executable starts it. The one in `target/release` and its
+  copy in the game's folder had one each, so the first start after an update could be slow twice.
+- While loading, the engine takes its share of a busy PC. Its helpers stepped aside for any other program, also when nobody
+  was playing yet, and a build running beside it made the start look as if it hung.
 
 ### Cheaper rain
 - The light of lamps in wet air was worked out for every lamp near a line of sight, also for the many that nobody could
@@ -3100,6 +3124,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   rolls of different age, patches and dried puddles from the air, and modern ones carry ducts, rooflights and a walkway.
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
+
+### No black patches on shop fronts
+- Shop fronts and windows that stand back under the floors above keep their daylight when the building's rooms load. They
+  took the light of the room behind them, which is dark while its lamps are off.
 
 ### Bakery windows, office lights and bronze glass
 - A bakery's window is full: four steps of bread under a row of lamps.
@@ -3285,6 +3313,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   long, out over roads. Weeping boughs now end a hand or two above the ground, and a test guards every deciduous tree.
 - Fern fronds are rows of slender leaflets with light between them, not broad paddles; tree ferns too.
 - A leaf right before the lens thins out instead of filling the view.
+
+### Skin with zones, uneven hairlines, arms of their own (people version 88)
+- Skin up close is redder on nose, ears and cheeks, oilier on brow and nose, dull on the jaw, and shows its pores at arm's length.
+- Hairlines thin out over a centimetre, unevenly, with fine short hairs in them.
+- Women's heads are narrower at the jaw, with slightly larger eyes. The ends of long hair taper.
+- Arms at rest differ more from person to person.
 
 ## 0.1.0
 

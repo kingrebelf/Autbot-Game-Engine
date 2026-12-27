@@ -3,6 +3,7 @@
 
 use super::street::{self, move_clip, shows, yaw_to, Seat, Stance, Stand};
 use super::town;
+use super::things;
 use super::{genesis, now_hours, player_xz, sim, PopState};
 use super::model::*;
 use crate::charstudio::{commutes_in, dye, look_height, resident_look, Look};
@@ -71,6 +72,9 @@ pub struct Body {
     lent: bool,
     head: Option<(Vec3, f32)>,
     sits: bool,
+    /// what they have with them (things.rs), and whether some of it was bought where they come from
+    things: u16,
+    shopped: bool,
 }
 
 const RUNS: [&str; 3] = ["jog", "run", "sprint"];
@@ -214,6 +218,7 @@ fn pose(e: &mut Engine, bodies: &mut BTreeMap<u32, Body>, people: &[Walker], t: 
         Vec3::new(p.x as f32, p.y as f32 + 1.62, p.z as f32)
     };
     let on_foot = !e.in_a_vehicle();
+    let weather = things::Now { hour: e.settings.time_of_day, t, falling: e.settings.rain };
     let mut looks: Vec<(u32, Vec3, f32)> = vec![];
     let mut seated: Vec<u32> = vec![];
     let mut phases: Vec<(u32, f32)> = vec![];
@@ -288,6 +293,25 @@ fn pose(e: &mut Engine, bodies: &mut BTreeMap<u32, Body>, people: &[Walker], t: 
                 } else {
                     pick(&["idle"])
                 };
+                // what they have in their hands, and a clip that leaves those hands alone
+                let mut has = 0;
+                let clip = match st.cache.index.get(id).and_then(|i| st.residents.get(*i)).filter(|_| b.look.is_some()) {
+                    Some(r) => {
+                        let year = things::year_of(r, &st.places);
+                        if let Some(tr) = &r.trip {
+                            b.shopped = things::from_shops(r, st.town.place_at(tr.from), &st.places);
+                        }
+                        let lead = r.with.and_then(|l| st.residents.get(*st.cache.index.get(&l)?));
+                        has = things::has(r, lead, year, &weather, b.shopped);
+                        let alone = r.with.is_none() && !st.leaders.contains(id);
+                        pick_one(model, things::settle(r, &mut has, clip, at_stand.map(|s| s.stance), year, &weather, alone))
+                    }
+                    None => clip,
+                };
+                if has != b.things {
+                    b.things = has;
+                    x.data["carry"] = json!(crate::carry::names(has));
+                }
                 let play = name(clip);
                 if x.animation != play {
                     x.animation = play.to_string();
@@ -371,6 +395,11 @@ fn pose(e: &mut Engine, bodies: &mut BTreeMap<u32, Body>, people: &[Walker], t: 
     for (id, f) in phases {
         e.anims.set_phase(id, f);
     }
+}
+
+/// A clip the model has: `clip`, or standing still.
+fn pick_one(model: Option<&Arc<crate::anim::Model>>, clip: &'static str) -> &'static str {
+    if clip.starts_with("idle_") && model.is_some_and(|m| m.clip(clip).is_none()) { "idle" } else { clip }
 }
 
 fn bodies_near(people: &[Walker], st: &PopState, id: u32, s: &Stand) -> bool {
@@ -1118,7 +1147,7 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool, worn: &mut H
     let w = st.crowd.len();
     st.crowd.push(q);
     st.where_w.insert(id, w);
-    st.bodies.insert(id, Body { entity, tier, w, slot: usize::MAX, foot, height: h, glb, look: generated.then_some(look), mesh, exact, close: false, ground: (p, y), y, clip: "", stride: 0.0, next_clip: 0.0, phase: true, startle: None, once: None, lent: false, head: None, sits: false });
+    st.bodies.insert(id, Body { entity, tier, w, slot: usize::MAX, foot, height: h, glb, look: generated.then_some(look), mesh, exact, close: false, ground: (p, y), y, clip: "", stride: 0.0, next_clip: 0.0, phase: true, startle: None, once: None, lent: false, head: None, sits: false, things: 0, shopped: false });
     true
 }
 
