@@ -249,6 +249,8 @@ Three things keep the start short:
   The splash is drawn by a thread of its own (`splash::Curtain`), which holds the window's surface until then; the world
   is drawn to a texture nobody sees. Code that takes seconds during loading says so with `splash::step(name, to, secs)`.
   Until play begins, the threads that otherwise step back for the frame run at normal priority (`robust::hurry`).
+  Coastal City (a saved scene of 544 MB) on an RTX 4090 with ray tracing, launch to play: 14 s instead of 74 to 79 s; with
+  24 busy loops on its 24 cores 23 s instead of 86 s. Frame times downtown did not change.
 - **Compiled pipelines are kept on disk** where wgpu can (Vulkan): `cache/pipelines-<gpu>-<build>.bin` in the
   game's folder, read back into a wgpu `PipelineCache` that every renderer pipeline is made through, and written
   again when new pipelines were made (after the first frame's set, when the background set is done, at exit).
