@@ -659,6 +659,10 @@ fn dress_with(pt: &mut Painter, plan: &SettlementPlan, trees: &[Vec2], fences: &
     }
     for r in &plan.roads {
         let w = r.width_m * 0.5 + 0.1;
+        for (c, h) in r.heads() {
+            let w = h + r.drawn_sidewalk() + 0.1;
+            place.add(c - w, c + w, Thing::Road(c, c + Vec2::X * 0.01, w));
+        }
         for s in r.xz().windows(2) {
             // (short pieces, so that a long diagonal does not lie in every cell of its box)
             let n = (s[0].distance(s[1]) / Place::CELL).ceil().max(1.0);
@@ -670,7 +674,7 @@ fn dress_with(pt: &mut Painter, plan: &SettlementPlan, trees: &[Vec2], fences: &
     }
     for f in &plan.features {
         // (stretches of ground are not in the way)
-        if matches!(f.kind.as_str(), "runway" | "apron" | "parking" | "yard" | "turning_circle" | "helipad" | "pad" | "cemetery") {
+        if matches!(f.kind.as_str(), "runway" | "apron" | "parking" | "yard" | "helipad" | "pad" | "cemetery") {
             continue;
         }
         place.take(Obb { c: Vec2::new(f.pos[0], f.pos[2]), half: Vec2::new(f.size[0], f.size[2]) * 0.5 + 0.35, angle: f.yaw_deg.to_radians() });

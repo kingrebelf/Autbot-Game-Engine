@@ -19,6 +19,10 @@ pub struct Report {
     pub signal_violations: usize,
     pub parking_overlaps: usize,
     pub walk_components: usize,
+    /// ends of town streets without a turning place or a kerb round them, and roads of different width that go on from
+    /// each other without narrowing
+    pub open_ends: usize,
+    pub width_steps: usize,
 }
 
 impl RoadNetwork {
@@ -144,6 +148,18 @@ impl RoadNetwork {
             rep.warnings.push(format!("{} lanes are outside the largest strongly connected part ({} parts): from some of them you cannot get everywhere{}", small, comps.len(), self.places_of(&comps[1..])));
         }
         for j in self.junctions_iter() {
+            let ends: Vec<(&Road, f32)> = j.legs.iter().filter_map(|l| self.road(l.road).map(|r| (r, r.ease[usize::from(l.at_b)]))).filter(|(r, _)| r.source.starts_with("architect:") && r.profile.vehicles && r.profile.marked).collect();
+            match (j.kind, &ends[..]) {
+                (Some(JunctionKind::DeadEnd), [(r, ease)]) if *ease < 0.1 => {
+                    rep.open_ends += 1;
+                    rep.warnings.push(format!("{} ends in the open at [{:.0}, {:.0}]", r.name, j.pos.x, j.pos.z));
+                }
+                (Some(JunctionKind::Continuation), [(a, x), (b, y)]) if j.legs[0].heading.dot(j.legs[1].heading) < -0.9 && x.max(*y) < 0.1 && (a.profile.half_width(self.config.left_hand) - b.profile.half_width(self.config.left_hand)).abs() > 0.5 => {
+                    rep.width_steps += 1;
+                    rep.warnings.push(format!("{} goes on as {}, which has another width, without narrowing at [{:.0}, {:.0}]", a.name, b.name, j.pos.x, j.pos.z));
+                }
+                _ => {}
+            }
             for c in &j.connectors {
                 let kink = geom::max_kink(&c.points);
                 let span = xz(c.points[0]).distance(xz(*c.points.last().unwrap()));

@@ -916,3 +916,26 @@ fn pavement_survey_of_a_saved_city() {
     net.rebuild_all();
     println!("{:?}", over_the_kerb(&net, 40));
 }
+
+/// Cars go round a turning place inside its kerb, and two lanes become one before the road has narrowed to it.
+#[test]
+fn lanes_keep_to_turning_places_and_tapers() {
+    // (an 18 m wide main road with two lanes a way narrows over 40 m to a street that ends in a turning place of 9 m)
+    let mut wide = road(&[(0.0, 0.0), (200.0, 0.0)], "main");
+    (wide.lanes, wide.width, wide.sidewalk_m, wide.ease) = (Some(4), Some(18.0), Some(2.0), [0.0, 40.0]);
+    let mut street = road(&[(200.0, 0.0), (400.0, 0.0)], "street");
+    (street.lanes, street.width, street.sidewalk_m, street.ease) = (Some(2), Some(10.0), Some(1.5), [0.0, 21.7]);
+    let n = build(&[wide, street]);
+    let joint = n.junctions_iter().find(|j| j.kind == Some(JunctionKind::Continuation)).unwrap();
+    for c in joint.connectors.iter().filter(|c| c.from.road != c.to.road) {
+        assert!((c.points[0].x - c.points.last().unwrap().x).abs() > 39.0, "{:?}", c.points);
+    }
+    let end = n.junctions_iter().find(|j| j.kind == Some(JunctionKind::DeadEnd) && j.pos.x > 300.0).unwrap();
+    let turn = end.connectors.iter().find(|c| c.movement == Movement::UTurn).unwrap();
+    let middle = Vec2::new(391.0, 0.0);
+    let far = turn.points.iter().map(|p| xz(*p)).filter(|p| p.x > 385.0).map(|p| p.distance(middle)).fold(0.0, f32::max);
+    assert!(far > 5.5 && far < 7.9, "{far} m from the middle of the turning place");
+    assert!(geom::max_kink(&turn.points) < 0.8, "{}", geom::max_kink(&turn.points));
+    // people walk round it, not across
+    assert!(end.corners.len() > 6 && end.corners.iter().flatten().filter(|p| p.x > 385.0).all(|p| xz(*p).distance(middle) > 9.0));
+}

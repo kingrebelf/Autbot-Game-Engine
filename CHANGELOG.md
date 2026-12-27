@@ -881,6 +881,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
 ### Shops with a trade, a name and rooms to match
+- Roads join and end as real ones do. A wide road narrows over some 40 m to the street it goes on as, with kerbs,
+  pavements and the centre line running through and its lanes merging; streets that stopped short of each other are joined;
+  and a street that leads nowhere closes in a round turning place with a kerb and a pavement, which cars and walkers go
+  round. Every street end used to be a square of bare asphalt, even in the middle of a road. `plan_city` reports what is
+  left as `loose_end` and `width_step`, `road_network_check` as `open_ends` and `width_steps`.
 - Towns on a slope are built in terraces: the ground of each building is level up to its walls and lots, and a retaining
   wall with a railing stands where two lots of a dense street differ in height. The ground of one building used to run up
   or down under the walls of the next.

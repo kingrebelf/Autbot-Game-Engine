@@ -247,7 +247,11 @@ On a skew approach the pole moves back from the stop line to clear the adjoining
 - connectors that kink sharply, and connectors from one approach that cross;
 - conflicting signal greens;
 - overlapping parking spaces;
-- how many separate pieces the walking graph has.
+- how many separate pieces the walking graph has;
+- town streets that end in the open, without a turning place or a kerb round their end (`open_ends`), and roads that go on
+  as one of another width without narrowing to it (`width_steps`);
+- `clashes`: the faults that `plan_city` reports, for everything that is built, highways included
+  (see [ARCHITECT.md](ARCHITECT.md)). A clean world has `clashes.count` 0.
 
 Results for the seed 4 settlement tests on flat ground. All three have zero errors and no sharp turn warnings.
 
