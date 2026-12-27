@@ -5637,8 +5637,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let blotch = (big.w - 0.5) * 1.2 + (mid.w - 0.5) * 0.8;
     let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
     // (what haemoglobin takes out: green and blue; and melanin: blue most)
-    let blood = (z.z * (0.12 + 0.24 * who.w) + blotch * (0.11 + 0.05 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
-    let brown = (mid.w - 0.5) * 0.10 * (0.6 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
+    let blood = (z.z * (0.26 + 0.40 * who.w) + blotch * (0.17 + 0.06 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    let brown = (mid.w - 0.5) * 0.16 * (0.6 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young
     let spots = pbr_extra(flags, 3u, uv * 6.1 + own.yx, dux * 6.1, duy * 6.1).w;
@@ -5647,7 +5647,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // (where there is little blood, over the bone of the brow, the chin and the bridge of the nose, skin is paler and
     // rather yellow; the photographs' own even orange goes with it)
     let calm = clamp(1.0 - z.z * 2.2, 0.0, 1.0) * (1.0 - lips) * near;
-    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), calm * mix(0.18, 0.12, mel));
+    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), calm * mix(0.28, 0.16, mel));
     // lips: more blood through thinner skin; on dark skin browner towards the edge
     let lum = dot(a, vec3f(0.3, 0.6, 0.1));
     a = mix(a, mix(a, vec3f(lum), 0.55) * mix(vec3f(0.85, 0.68, 0.67), vec3f(0.74, 0.60, 0.60), mel) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
@@ -5672,7 +5672,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let oil = clamp(z.x * (0.35 + 0.9 * more.y), 0.0, 1.0);
     // (never evenly spread, or a brow in the sun shines like wax)
     let film = clamp(0.5 + 1.1 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.0, 1.0);
-    var rough = (*s).rough + 0.08 - 0.13 * oil * film + 0.16 * (mid.w - 0.5) + 0.05 * who.y;
+    // (one shine from brow to chin is rubber: the cheeks' sides and the jaw are dull, brow and nose carry a film)
+    var rough = (*s).rough + 0.12 - 0.24 * oil * film + 0.18 * (mid.w - 0.5) + 0.05 * who.y;
     rough = mix(rough, 0.45 + 0.14 * (mid.w - 0.5), lips * 0.8);
     rough = mix(rough, 0.42, rim);
     var cavity = 1.0;
@@ -5689,7 +5690,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let q = uv * mix(1.0, 1.85, hand);
         let g = mix(1.0, 1.85, hand);
         // pores under a millimetre apart, and the unevenness of a few millimetres they sit in
-        let p1 = pbr_extra(flags, 2u, q * 46.0, dux * g * 46.0, duy * g * 46.0);
+        // (at 46 to the picture they were gone at arm's length, where one sees them on anybody)
+        let p1 = pbr_extra(flags, 2u, q * 34.0, dux * g * 34.0, duy * g * 34.0);
         let p2 = pbr_extra(flags, 2u, q.yx * 15.0 + own, dux.yx * g * 15.0, duy.yx * g * 15.0);
         // furrows; on the lips drawn out across them
         let f = mix(vec2f(38.0, 38.0) * g, vec2f(16.0, 92.0), step(0.5, lips));
@@ -5699,8 +5701,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let old = who.y;
         // (arms, neck and legs: finer and flatter than a face's skin, and dry)
         let limb = 1.0 - clamp(max(z.x * 12.0 - 0.4, max(hand, z.z * 3.0)), 0.0, 1.0);
-        let w1 = (0.30 + 0.85 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);
-        let w2 = (0.12 + 0.20 * y.w + 0.10 * worn) * (1.0 - 0.75 * limb) * skin;
+        let w1 = (0.42 + 1.45 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);
+        let w2 = (0.20 + 0.30 * y.w + 0.12 * worn) * (1.0 - 0.75 * limb) * skin;
         let wl = mix(0.16 + 0.30 * old + 0.55 * hand + 0.35 * y.y, 1.1, lips);
         let d = (p1.xy - 0.5) * 2.0 * w1 + (p2.yx - 0.5) * 2.0 * w2 + (l1.xy - 0.5) * 2.0 * wl;
         let tilt = (T * d.x + B * d.y) * (k * fade);
@@ -5710,7 +5712,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         // pores and furrows are dark holes: no shine from their floors, a little more of the skin's own colour
         let hole = clamp(p1.z * w1 * 0.9 + l1.z * wl * 0.7, 0.0, 1.0) * fade;
         cavity *= 1.0 - 0.75 * hole;
-        a *= exp(-hole * vec3f(0.30, 0.52, 0.60));
+        a *= exp(-hole * vec3f(0.36, 0.62, 0.72));
         rough += (0.05 * (p2.w - 0.5) + 0.07 * limb) * fade;
     }
     // where skin meets skin, between the lips and in the nostrils, the sun does not reach either, and the shadow map is too
@@ -5724,7 +5726,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     cavity *= (1.0 - 0.85 * shut) * (1.0 - 0.7 * ledge);
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
     (*s).rough = clamp(rough, 0.12, 0.85);
-    (*s).f0 = 0.028 * cavity * mix(0.72 + 0.5 * film, 1.25, lips);
+    (*s).f0 = 0.028 * cavity * mix((0.62 + 0.45 * film) * (0.8 + 0.55 * oil), 1.25, lips);
     // how curved the part is: a head's 8/m, a nose's or an ear's 60
     (*s).coat.w = mix((*s).coat.w, 52.0 * z.w, near);
     // light goes further in fair skin; melanin stops it near the surface
