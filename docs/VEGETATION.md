@@ -160,8 +160,9 @@ smaller: the soil is thin there and the wind never rests.
 painted as a mosaic: patches of tall and of grazed grass about 11 m across with clear edges, low shrubs 5 m apart that
 keep company in the tall grass, and tussocks 2.7 m apart, each with its own light and shade. Each fades out when a pixel
 covers too much ground, judged by the pixel's mean footprint and not by its long side: at a flat view the long side alone
-would wipe out what the short side still shows. Mown lawns and town grass get less than a third of it. Cost: at most three noise lookups for
-a pixel of open grass farther than 45 m.
+would wipe out what the short side still shows. Single tufts fray every outline. A town's green gets no
+shrubs, only tufts and dark damp hollows; its paths are real ones (`src/architect/trails.rs`). Cost: at most three noise
+lookups and one of the noise texture for a pixel of open grass farther than 45 m.
 
 ## Tiles and streaming
 
