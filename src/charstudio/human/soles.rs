@@ -95,7 +95,39 @@ fn one(shoe: &Piece, side: f32, fine: bool, thick: f32, laces: bool, out: &mut B
         return;
     }
     let n = if fine { 26 } else { 16 };
-    let edge = even(&outline(low), n);
+    let mut edge = even(&outline(low), n);
+    // (the outline spans the hollow at the inner side of a foot: the sole follows the shoe in there, or one sees through)
+    let cuts: Vec<[(Vec2, f32); 2]> = shoe
+        .tris
+        .iter()
+        .filter(|t| shoe.pos[t[0] as usize].x * side > 0.0)
+        .flat_map(|t| [(0, 1), (1, 2), (2, 0)].map(|(i, j)| [i, j].map(|k: usize| shoe.pos[t[k] as usize]).map(|p| (own(p), p.y - ground))))
+        .collect();
+    // (and up to its arch: how high the shoe's own edge is over the ground there)
+    let mut arch = vec![0.0f32; n];
+    for (e, arch) in edge.iter_mut().zip(&mut arch) {
+        let (mut lo, mut hi) = ((f32::MAX, 0.0), (f32::MIN, 0.0));
+        for [(p, a), (q, b)] in &cuts {
+            if (p.x < e.x) != (q.x < e.x) {
+                let t = (e.x - p.x) / (q.x - p.x);
+                let (y, up) = (p.y + (q.y - p.y) * t, a + (b - a) * t);
+                if up < 0.16 * long {
+                    lo = if y < lo.0 { (y, up) } else { lo };
+                    hi = if y > hi.0 { (y, up) } else { hi };
+                }
+            }
+        }
+        // (heel and toe stay round)
+        if lo.0 < hi.0 && e.x > 0.12 * long && e.x < 0.88 * long {
+            *arch = if e.y - lo.0 < hi.0 - e.y { lo.1 } else { hi.1 } / long * sstep(0.12, 0.25, e.x / long) * sstep(0.75, 0.60, e.x / long);
+            // (only where the outline came in: on the outer side the widest place is no arch)
+            let y = e.y.clamp(lo.0, hi.0);
+            *arch *= sstep(0.005, 0.025, (e.y - y).abs() / long);
+            e.y = y;
+        }
+    }
+    let edge: Vec<Vec2> = (0..n).map(|i| (edge[(i + n - 1) % n] + edge[i] * 2.0 + edge[(i + 1) % n]) / 4.0).collect();
+    let arch: Vec<f32> = (0..n).map(|i| arch[i].max((arch[(i + n - 1) % n] + arch[(i + 1) % n]) / 2.0)).collect();
     // --- the sole: a band from under the shoe up its side, thicker under the heel, lifting at the toe
     let rows: &[(f32, f32, f32)] = if fine { &[(-0.012, 0.0, -0.006), (0.010, 0.0, 0.006), (0.013, 0.9, -0.004), (-0.012, 1.0, 0.0)] } else { &[(0.006, 0.0, -0.004), (0.012, 0.9, 0.0), (-0.012, 1.0, 0.0)] };
     let first = out.pos.len() as u32;
@@ -106,6 +138,7 @@ fn one(shoe: &Piece, side: f32, fine: bool, thick: f32, laces: bool, out: &mut B
             let x = edge[i].x / long;
             let lift = 0.022 * sstep(0.75, 1.0, x);
             let top = (0.098 - 0.030 * sstep(0.2, 0.5, x) + 0.026 * sstep(0.85, 1.0, x)) * thick;
+            let top = top.max(arch[i] + 0.008);
             let p = back(edge[i] + o * wide * long, (lift + (top - lift).max(0.01) * up + more) * long);
             out.push(p, [i as f32 / n as f32 * 6.0, up * 0.3], &spot(p), if up > 0.5 { 1.0 } else { 0.75 });
         }
