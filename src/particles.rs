@@ -475,6 +475,8 @@ struct P {
     spin: f32,
     /// its own number, 0..1
     seed: f32,
+    /// its size against the style's
+    scale: f32,
 }
 
 /// The eddies at a place: a flow without sources (Arnold, Beltrami and Childress), so smoke swirls and does not
@@ -534,15 +536,18 @@ impl Emitter {
         let sp = spin.to_radians() * if self.rand() < 0.5 { -1.0 } else { 1.0 } * (0.5 + self.rand());
         let rot = self.rand() * std::f32::consts::TAU;
         let seed = self.rand();
-        self.parts.push(P { pos, vel: v, age: 0.0, life: l.max(0.01), rot, spin: sp, seed });
+        self.parts.push(P { pos, vel: v, age: 0.0, life: l.max(0.01), rot, spin: sp, seed, scale: 1.0 });
     }
 
-    /// Add one particle at `at` (from the emitter), moving at `vel` besides what the style gives it.
-    pub fn throw(&mut self, at: Vec3, vel: Vec3) {
+    /// Add one particle at `at` (from the emitter), moving at `vel` besides what the style gives it, `scale` times as
+    /// large as the style says and living that much shorter or longer.
+    pub fn throw(&mut self, at: Vec3, vel: Vec3, scale: f32) {
         if (self.parts.len() as u32) < self.style.max {
             self.spawn(at);
             if let Some(p) = self.parts.last_mut() {
-                p.vel += vel;
+                p.vel = p.vel * scale.min(1.0) + vel;
+                p.life *= 0.4 + 0.6 * scale;
+                p.scale = scale;
             }
         }
     }
@@ -824,7 +829,7 @@ pub fn draw(p: &mut Particles, place: &dyn Fn([f64; 3]) -> Option<(DVec3, DMat3)
             let rel = oo + ax * lp;
             // (a puff spreads fast at first, then ever slower)
             let grown = if puffy { t.powf(0.6) } else { t };
-            let size = (st.size[0] + (st.size[1] - st.size[0]) * grown) * big;
+            let size = (st.size[0] + (st.size[1] - st.size[0]) * grown) * big * q.scale;
             if size <= 0.0 || (a <= 0.001 && st.glow <= 0.0) {
                 continue;
             }
