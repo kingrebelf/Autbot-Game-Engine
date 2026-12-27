@@ -453,12 +453,52 @@ pub fn frost_block(sp: &Species, lod: u32) -> Mesh {
     let mut mesh = Mesh::default();
     let h = sp.height;
     let seed = seed_of(sp);
-    block(&mut mesh, seed, Vec3::new(1.25, 0.62, 0.85) * h, Vec3::ZERO, 0.22, 0, lod, SURF_ROCK, true);
-    block(&mut mesh, seed + 1, Vec3::new(0.55, 0.42, 0.7) * h, Vec3::new(0.95, -0.05, 0.25) * h, 0.2, 0, lod, SURF_ROCK, true);
+    let mut parts = vec![(Vec3::new(1.25, 0.62, 0.85), Vec3::ZERO, 0.22), (Vec3::new(0.55, 0.42, 0.7), Vec3::new(0.95, -0.05, 0.25), 0.2)];
     if lod == 0 {
-        block(&mut mesh, seed + 2, Vec3::new(0.4, 0.3, 0.35) * h, Vec3::new(-0.75, -0.05, -0.6) * h, 0.2, 0, lod, SURF_ROCK, true);
+        parts.push((Vec3::new(0.4, 0.3, 0.35), Vec3::new(-0.75, -0.05, -0.6), 0.2));
+    }
+    for (k, (size, at, lift)) in parts.into_iter().enumerate() {
+        let (v0, i0) = (mesh.vertices.len(), mesh.indices.len());
+        block(&mut mesh, seed + k as u64, size * h, at * h, lift, if lod == 0 && k == 0 { 3 } else { 2 - lod as usize }, lod, SURF_ROCK, true);
+        laden(&mut mesh, v0, i0, seed as u32 + k as u32);
     }
     mesh
+}
+
+/// Lays snow on the block whose vertices begin at `v0` and indices at `i0`: a cushion that rounds its top and its upper
+/// edges, over sides that wave a little. (A block's own flat top painted white was a sheet of paper with ruled edges.)
+fn laden(mesh: &mut Mesh, v0: usize, i0: usize, seed: u32) {
+    let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+    for v in &mesh.vertices[v0..] {
+        lo = lo.min(Vec3::from(v.pos));
+        hi = hi.max(Vec3::from(v.pos));
+    }
+    let (mid, e) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+    let f = |a: f32, b: f32, k: u32| crate::noise::fbm(glam::Vec2::new(a, b), 3, seed.wrapping_add(k));
+    let mut soft = vec![];
+    for v in &mut mesh.vertices[v0..] {
+        let p = Vec3::from(v.pos) - mid;
+        let u = p.normalize_or_zero();
+        // the cushion: flatter than a ball, broader than it is high, and lumpy
+        let q = (u.abs() / e + Vec3::splat(1e-6)).powf(2.3);
+        let ball = u * (q.x + q.y + q.z).powf(-1.0 / 2.3) * (1.0 + 0.16 * f(u.x * 1.7 + 11.0, u.z * 1.7 + u.y, 31));
+        let w = smoothstep(-0.35, 0.55, p.y / e.y);
+        let side = 1.0 + 0.14 * f(u.x * 2.1, u.z * 2.1 + 5.0, 32) * (1.0 - w);
+        v.pos = (mid + (p * Vec3::new(side, 1.0, side)).lerp(ball, 0.92 * w)).into();
+        soft.push(w);
+    }
+    let mut sum = vec![Vec3::ZERO; soft.len()];
+    for t in mesh.indices[i0..].chunks_exact(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(mesh.vertices[i as usize].pos));
+        for &i in t {
+            sum[i as usize - v0] += (b - a).cross(c - a);
+        }
+    }
+    for ((v, n), w) in mesh.vertices[v0..].iter_mut().zip(sum).zip(soft) {
+        let was = crate::anim::unpack_snorm(v.normal);
+        let n = was.lerp(n.normalize_or(was), 0.35 + 0.65 * w).normalize_or(was);
+        v.normal = crate::treegen::pack_snorm(n);
+    }
 }
 
 /// A stone no moss settles on, bleached a little by the sun (vertex colour: r tone up, g = 0).
