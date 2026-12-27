@@ -3389,6 +3389,19 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   between the lips is dark flesh, not a black stroke. Old cheeks are less red.
 - Every other person who stands with hanging arms keeps one half bent before the thigh.
 
+### Willows, meadows and shrubs up close
+
+- Willow leaves are slender and limp, differ in size, bow over towards the tip of their twig and are silvery underneath.
+- Grass of a wild meadow stands longer and thicker, over last year's dead grass instead of a smooth green ground.
+- A few leaves of every shrub are brown, curled or eaten through.
+
+### Crowns of boughs, knee-deep meadows
+
+- A broadleaved crown is made of separate boughs with sky between them; each has a lit top and a shaded underside.
+- Rich meadows stand knee-deep, with more flowering stalks at hip height.
+- Trees of one wood differ more in height, and the temperate kinds have their own green: light birch and maple, dark oak
+  and spruce.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
