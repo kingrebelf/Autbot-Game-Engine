@@ -187,7 +187,7 @@ pub fn gpu(r: &RoomLight, rel: DVec3, axes: DMat3, lamp: LightGpu, on: bool) -> 
     let flux = hue.map(|h| (luma + (h - luma) * 0.25) * r.flux);
     let gain = r.gain();
     // (discs that throw a pool, interior.rs `disc`: less of their light goes round the walls)
-    let gain = if (0.1..0.2).contains(&r.round) { gain.map(|g| g * 0.72) } else { gain };
+    let gain = if (0.1..0.2).contains(&r.round) { gain.map(|g| g * 0.45) } else { gain };
     let mut data = Vec::with_capacity(HEAD + r.lamps.len() + r.windows.len() + r.boxes.len());
     let v = |c: [f32; 3], w: f32| [c[0], c[1], c[2], w];
     data.push(v(std::array::from_fn(|i| if r.lamps.is_empty() { 0.0 } else { flux[i] * gain[i] }), r.lamps.len() as f32));
