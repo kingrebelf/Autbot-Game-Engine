@@ -193,6 +193,7 @@ fn rt_reflect(o_rel: vec3f, d: vec3f, tmax: f32) -> vec4f {
     let up = normalize(hp - G.planet.xyz);
     var face = rt_face_none(d);
     //RT_HITS face = rt_face(getCommittedHitVertexPositions(&rq), hq.object_to_world, hq.barycentrics, d);
+    face.pane = hq.geometry_index;
     var n = face.n;
     var emit = vec3f(0.0);
     // (plants dark green, the ground earth brown and level, entities as rt_entity_look says)
@@ -264,16 +265,20 @@ fn rt_entity_albedo(c: u32) -> vec4f {
     return vec4f(q * q, g * g);
 }
 
-// The triangle a ray hit: its normal (render frame, towards the ray's start), and the point hit and the normal in the
-// mesh's own frame, where a building stands upright on y = 0. `known`: false where the GPU cannot tell, and the
-// surface is taken to face the ray.
+// The triangle a ray hit: its normal (render frame, towards the ray's start), and the point hit, the middle of the
+// triangle's box and the normal along the mesh's own axes, in metres, where a building stands upright on y = 0.
+// `known`: false where the GPU cannot tell, and the surface is taken to face the ray. `pane`: 1 a window, 2 a shop's
+// window (raytrace.rs `Panes`: known on every GPU).
 struct RtFace {
     n: vec3f,
     op: vec3f,
     on: vec3f,
+    mid: vec3f,
     known: bool,
+    metric: bool,
+    pane: u32,
 }
-fn rt_face_none(d: vec3f) -> RtFace { return RtFace(-d, vec3f(0.0), vec3f(0.0, 1.0, 0.0), false); }
+fn rt_face_none(d: vec3f) -> RtFace { return RtFace(-d, vec3f(0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0), false, true, 0u); }
 fn rt_face(v: array<vec3f, 3>, m: mat4x3f, b: vec2f, d: vec3f) -> RtFace {
     let e1 = v[1] - v[0];
     let e2 = v[2] - v[0];
@@ -281,7 +286,13 @@ fn rt_face(v: array<vec3f, 3>, m: mat4x3f, b: vec2f, d: vec3f) -> RtFace {
     let l = length(nw);
     if (l < 1e-9) { return rt_face_none(d); }
     let n = nw / l;
-    return RtFace(select(n, -n, dot(n, d) > 0.0), v[0] + e1 * b.x + e2 * b.y, normalize(cross(e1, e2)), true);
+    // (a building near the camera is a mesh of one unit from foot to roof, drawn at its size: kit.rs `unitize`. Taken
+    // for metres, no window or shop was ever found on it. The blocks of houses far off are in metres.)
+    let size = vec3f(length(m[0]), length(m[1]), length(m[2]));
+    let metric = size.y < 1.5;
+    let foot = vec3f(0.0, select(0.5 * size.y, 0.0, metric), 0.0);
+    let mid = (min(v[0], min(v[1], v[2])) + max(v[0], max(v[1], v[2]))) * 0.5;
+    return RtFace(select(n, -n, dot(n, d) > 0.0), (v[0] + e1 * b.x + e2 * b.y) * size + foot, normalize(cross(e1 * size, e2 * size)), mid * size + foot, true, metric, 0u);
 }
 
 // What an entity looks like to a ray that cannot see it drawn: `alb` its colour in the light, `emit` light it adds by
@@ -296,12 +307,19 @@ struct RtLook {
 fn rt_entity_look(c: u32, f: RtFace, d: vec3f, px: f32, up: vec3f) -> RtLook {
     let e = rt_entity_albedo(c);
     var o = RtLook(e.rgb, e.rgb * e.w);
-    if (((c >> 17u) & 1u) == 0u || abs(f.on.y) > 0.5 && f.known) { return o; }
+    if (f.pane == 0u && (((c >> 17u) & 1u) == 0u || abs(f.on.y) > 0.5 && f.known)) { return o; }
     // a building's wall: windows 3 m apart on floors of 3.6 m, as wide and high as most (its own are in entity.wgsl
     // `facade`, which a ray cannot ask)
     var win = 0.46;
     var lit = 0.45;
-    if (f.known) {
+    if (f.pane > 0u) {
+        // the very pane: a room behind each, alight or not
+        win = 1.0;
+        let id = vec3i(floor(f.mid * 4.0));
+        if (f.known) { lit = mix(step(hashf(id.x * 31 + id.z, id.y, 611u), 0.45), lit, smoothstep(1.0, 3.0, px)); }
+        // (a shop has its lamps on by day too; what they add by night is in rt_town_night)
+        if (f.pane == 2u) { lit = 0.0; }
+    } else if (f.known) {
         let q = vec2f(dot(f.op, normalize(vec3f(f.on.z, 0.0, -f.on.x))) / 3.0, f.op.y / 3.6);
         let far = smoothstep(0.35, 1.2, px);
         let aa = max(px * 0.3, 0.01);
@@ -320,6 +338,7 @@ fn rt_entity_look(c: u32, f: RtFace, d: vec3f, px: f32, up: vec3f) -> RtLook {
     let night = max(1.0 - smoothstep(0.0, 0.25, day), smoothstep(0.02, 0.35, G.style.y));
     o.alb = mix(o.alb, vec3f(0.03), win);
     o.emit = mix(o.emit, sky * F + vec3f(1.0, 0.80, 0.55) * (0.42 * lit * night), win);
+    if (f.pane == 2u) { o.emit += vec3f(1.0, 0.88, 0.72) * 0.16; }
     return o;
 }
 
@@ -333,8 +352,15 @@ fn rt_town_night(kind: u32, custom: u32, f: RtFace, px: f32) -> RtLook {
     let wall = kind == 2u && f.known;
     let foot = select(1.0, mix(1.0, 0.15, smoothstep(7.0, 22.0, f.op.y)), wall);
     o.alb = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z * g_town) * (0.7 * G.style.y * G.space.y * foot);
-    // shop windows along the foot of a town's houses, but for the piers between them and those that are shut
-    if (!wall || ((custom >> 17u) & 1u) == 0u || abs(f.on.y) > 0.5) { return o; }
+    // a shop's window: the goods in it, some bright, some dark
+    if (f.pane == 2u) {
+        let c = vec3i(floor(vec3f(f.op.x + f.op.z, f.op.y, f.op.x - f.op.z) * vec3f(1.7, 2.6, 1.7)));
+        let goods = select(1.0, mix(0.45 + 1.1 * hashf(c.x * 13 + c.z, c.y, 749u), 1.0, smoothstep(0.15, 0.6, px)), f.known);
+        o.emit = vec3f(1.0, 0.86, 0.66) * (2.6 * G.style.y * goods);
+        return o;
+    }
+    // shop windows along the foot of a town's houses far off, but for the piers between them and those that are shut
+    if (f.pane > 0u || !wall || !f.metric || ((custom >> 17u) & 1u) == 0u || abs(f.on.y) > 0.5) { return o; }
     let tall = min(max(G.world.w - 1.0, 0.0) * 8.0, 1.0);
     let e = 0.03 + px;
     let shop = smoothstep(0.6 - e, 0.6 + e, f.op.y) * smoothstep(3.4 + e, 3.4 - e, f.op.y) * tall;
@@ -410,6 +436,7 @@ fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f {
         t = hm.t;
         custom = hm.instance_custom_data;
         //RT_HITS face = rt_face(getCommittedHitVertexPositions(&rq), hm.object_to_world, hm.barycentrics, d);
+        face.pane = hm.geometry_index;
     }
     // (the ground in the acceleration structure is a coarser cut of the drawn one, and stands a little above it in
     // places: a ray leaving a puddle at a low angle met it within a metre or two and mirrored the grass beside the
@@ -427,6 +454,7 @@ fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f {
             t = h2.t;
             custom = h2.instance_custom_data;
             //RT_HITS face = rt_face(getCommittedHitVertexPositions(&rq2), h2.object_to_world, h2.barycentrics, d);
+            face.pane = h2.geometry_index;
         }
     }
     // the plants, up to that hit: the leaf cards cut out by their texture

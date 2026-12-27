@@ -42,6 +42,7 @@ fn gi_trace(o_rel: vec3f, d: vec3f, tmax: f32) -> GiHit {
         o.prim = hm.primitive_index;
         o.bary = hm.barycentrics;
         //RT_HITS o.face = rt_face(getCommittedHitVertexPositions(&rq), hm.object_to_world, hm.barycentrics, d);
+        o.face.pane = hm.geometry_index;
         tm = hm.t;
     }
     var rp: ray_query;
