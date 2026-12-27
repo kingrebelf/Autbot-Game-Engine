@@ -564,7 +564,7 @@ fn room_lamp(a: vec4f, l: vec3f, ln: vec3f, around: f32, top: f32) -> vec2f {
     let cone = select(down, down * (0.25 + 1.45 * smoothstep(0.52, 0.86, down)), s.x < 0.15 && y > top - 0.1);
     if (around > 0.1 && around < 0.2) {
         // a wide disc under the ceiling (interior.rs `disc`): most of it straight down, a pool that fades towards the walls
-        return vec2f(facing * down * (0.22 + 1.6 * down * down) / (PI * r2 + 4.0 * s.x * s.y), 0.0);
+        return vec2f(facing * down * (0.05 + 4.2 * down * down * down * down) / (PI * r2 + 4.0 * s.x * s.y), 0.0);
     }
     return vec2f(facing * mix(cone, 0.25 + 0.25 * down, round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round)), 0.0);
 }
