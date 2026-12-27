@@ -356,26 +356,32 @@ fn wander(sim: &mut TrafficSim, net: &mut RoadNetwork, i: usize, from: LaneId, s
 
 /// Cars per metre of lane that carry `q` vehicles an hour at speed `v`. Streets with junctions carry most at some 25
 /// cars a kilometre and choke beyond that, so slow old streets do not get the traffic of a main road packed together.
-fn crowd(q: f32, v: f32) -> f32 {
-    (q / (3600.0 * v.max(3.0))).min(MOST_PER_M)
+fn crowd(q: f32, v: f32, most: f32) -> f32 {
+    (q / (3600.0 * v.max(3.0))).min(most)
 }
 const MOST_PER_M: f32 = 0.022;
+/// The same for the avenues of a big city, where the queues at the lights are long.
+const AVENUE_PER_M: f32 = 0.03;
+
+/// A street of a big city with more than one lane each way.
+fn avenue(sim: &TrafficSim, l: &crate::roadnet::Lane) -> bool {
+    sim.windowed() && (l.left.is_some() || l.right.is_some())
+}
 
 /// How fast cars get along a lane, red lights and all, m/s. An avenue has as many cars on it as pass it in an hour and
 /// wait at its lights, not as many as would pass at the speed limit.
 fn pace(sim: &TrafficSim, l: &crate::roadnet::Lane) -> f32 {
     // (only in a big city: a small town's few lights jam with that many. Streets of one lane each way have no room beside
     // the queue for whoever parks or turns)
-    let avenue = sim.windowed() && (l.left.is_some() || l.right.is_some());
-    let red = if avenue && l.stop_line.as_ref().is_some_and(|s| s.control == crate::roadnet::Control::Signal) { RED_S } else { 0.0 };
+    let red = if avenue(sim, l) && l.stop_line.as_ref().is_some_and(|s| s.control == crate::roadnet::Control::Signal) { RED_S } else { 0.0 };
     l.length / (l.length / l.speed_limit.max(3.0) + red).max(0.1)
 }
 /// What the lights cost a car on average, s.
-const RED_S: f32 = 8.0;
+const RED_S: f32 = 14.0;
 
 /// Cars a lane asks for now (vehicles per hour per lane / speed = cars per metre).
 pub(super) fn asked(sim: &TrafficSim, net: &RoadNetwork, l: LaneId) -> f32 {
-    net.lane(l).map_or(0.0, |x| crowd(net.density_on(RoadId(l.road), sim.hour), pace(sim, x)) * x.length) * sim.motoring(net, l) * sim.cfg.density
+    net.lane(l).map_or(0.0, |x| crowd(net.density_on(RoadId(l.road), sim.hour), pace(sim, x), if avenue(sim, x) { AVENUE_PER_M } else { MOST_PER_M }) * x.length) * sim.motoring(net, l) * sim.cfg.density
 }
 
 /// Cars the density profiles ask for in the area now.
@@ -411,9 +417,10 @@ pub fn add_car(sim: &mut TrafficSim, net: &mut RoadNetwork, lane: LaneId, s: f32
     Some(id)
 }
 
-/// How likely a space has a car in it at the start.
+/// How likely a space has a car in it at the start. In a big city hardly a kerb is free.
 fn parked_share(sim: &TrafficSim, net: &RoadNetwork, sp: SpaceId) -> f32 {
-    sim.cfg.parked_share * net.space(sp).and_then(|s| s.lane).map_or(0.0, |l| sim.motoring(net, l))
+    let share = if sim.windowed() { (sim.cfg.parked_share * 2.7).min(0.92) } else { sim.cfg.parked_share };
+    share * net.space(sp).and_then(|s| s.lane).map_or(0.0, |l| sim.motoring(net, l))
 }
 
 /// A parked car in a space.
@@ -426,7 +433,8 @@ pub fn add_parked(sim: &mut TrafficSim, net: &mut RoadNetwork, sp: SpaceId) -> O
     let mut c = new_car(sim, Seg::Lane(lane), space.lane_s, None);
     of_its_time(sim, net, lane, &mut c);
     let r = sim.rand() as f64;
-    c.state = CarState::Parked { until: sim.t + 30.0 + r * 1500.0 };
+    // (where the kerbs are full, they stay for up to an hour and a half, or as many would be on the road to and from them)
+    c.state = CarState::Parked { until: sim.t + 30.0 + r * if sim.windowed() { 5400.0 } else { 1500.0 } };
     c.space = Some(sp);
     c.dest = Dest::Space { space: sp, lane, s: space.lane_s };
     c.pos = Some(geom::xz(space.pos));
@@ -617,7 +625,7 @@ pub fn maintain(sim: &mut TrafficSim, net: &mut RoadNetwork) {
             for _ in 0..5 {
                 let Some((l, len)) = pick_lane(sim) else { break };
                 // (in a big city by how busy the street is, not only by its length)
-                if sim.windowed() && sim.rand() * MOST_PER_M * len * sim.cfg.density.max(0.01) > asked(sim, net, l) {
+                if sim.windowed() && sim.rand() * AVENUE_PER_M * len * sim.cfg.density.max(0.01) > asked(sim, net, l) {
                     continue;
                 }
                 let s = 3.0 + sim.rand() * (len - 6.0).max(0.0);

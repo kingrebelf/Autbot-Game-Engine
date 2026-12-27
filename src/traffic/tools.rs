@@ -238,7 +238,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
         t.param(num("density", "Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1).").range(0.0, 20.0))
             .param(int("max_cars", "Most cars on the road at once (default 2000); parked cars are extra, up to the same number."))
             .param(obj("personalities", "Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0."))
-            .param(num("parked_share", "Share of the parking spaces in the area with a car in them at the start (default 0.3).").range(0.0, 1.0))
+            .param(num("parked_share", "Share of the parking spaces in the area with a car in them at the start (default 0.3; in a city too big to fill, where hardly a kerb is free, 2.7 times as many).").range(0.0, 1.0))
             .param(num("parking_trips", "Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip.").range(0.0, 1.0))
             .param(any("hour", "Hour of the day for the density profiles, 0-24 (default: follow the clock; null to follow it again)."))
             .param(num("materialize_radius", "Cars within this distance of the camera get a body (default 220 m); the rest are abstract.").range(0.0, 2000.0))

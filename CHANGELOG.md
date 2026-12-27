@@ -13,6 +13,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The avenues of a big city have as many cars as wait at their lights at that hour, not as many as would pass on a free road.
 - They stay full: drivers follow the wide streets rather than turning off into side streets, and when the clock is set to another time
   of day, that hour's cars are on the streets at once. Fewer black cars, more silver, blue and red ones.
+- The kerbs of a big city are full of parked cars, those near the camera first (about three of four spaces, was less than one), the
+  avenues carry more traffic at rush hour, and people who wait for a bus stand along the pavement instead of in a knot round the pole.
 
 ### Brooks that lie level
 - A brook runs from pool to pool: each pool is as level as a table, with a short run over stones down to the next. Its bed is flat
