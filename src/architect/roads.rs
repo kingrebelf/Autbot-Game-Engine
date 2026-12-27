@@ -73,6 +73,9 @@ pub struct Road {
     /// square to the same direction, so that nothing stays open between them in a bend.
     #[serde(skip_serializing_if = "crate::architect::brief")]
     pub(super) through: [Option<[f32; 2]>; 2],
+    /// What the kerbs do at its two ends (ends.rs).
+    #[serde(skip_serializing_if = "crate::architect::brief")]
+    pub(super) finish: [Option<super::ends::Finish>; 2],
     pub structures: Vec<Structure>,
     pub bends: Vec<Bend>,
     pub steepest_pct: f32,
@@ -428,6 +431,7 @@ impl Router<'_> {
             alignment_rules: al,
             mouths: vec![],
             through: [None; 2],
+            finish: [None; 2],
             structures: vec![],
             bends,
             steepest_pct: 0.0,

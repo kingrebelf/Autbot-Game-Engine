@@ -1709,13 +1709,22 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
         }
         out["roads"] = json!(laid);
     }
-    let found = clashes(|k| plans.iter().any(|p| p == k) || !build || k.starts_with("freight:"), build);
-    if !found.is_empty() {
-        let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
-        found.iter().for_each(|c| *kinds.entry(c.kind).or_default() += 1);
-        out["clashes"] = json!({"count": found.len(), "kinds": kinds, "first": found.iter().take(40).collect::<Vec<_>>()});
+    if let Some(v) = report(&clashes(|k| plans.iter().any(|p| p == k) || !build || k.starts_with("freight:"), build)) {
+        out["clashes"] = v;
     }
     Ok(out)
+}
+
+/// Clashes as tools return them, if there are any.
+fn report(found: &[super::clash::Clash]) -> Option<Value> {
+    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+    found.iter().for_each(|c| *kinds.entry(c.kind).or_default() += 1);
+    (!found.is_empty()).then(|| json!({"count": found.len(), "kinds": kinds, "first": found.iter().take(40).collect::<Vec<_>>()}))
+}
+
+/// What is wrong between and in all the plans that stand in the world, highways included.
+pub(crate) fn world_clashes() -> Value {
+    report(&clashes(|_| true, true)).unwrap_or_else(|| json!({"count": 0}))
 }
 
 /// Make the built plans fit where they meet: houses that a site or its road to town has come to stand on make way, and
@@ -1812,7 +1821,9 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
     let before: Vec<f32> = own.iter().map(|r: &super::roads::Road| r.length_m).collect();
     let houses: Vec<super::settlement::Site> = all.iter().flat_map(|(_, s)| s.plan.buildings.iter().cloned()).collect();
     super::junctions::reach_roads(&mut own, &houses, &EngineGround(e));
-    let longer: Vec<bool> = own.iter().zip(before).map(|(r, l)| r.length_m > l).collect();
+    let solid = super::ends::solids(all.iter().map(|(_, s)| &s.plan));
+    let ended = super::ends::close(&mut own, &ways, &solid, &EngineGround(e));
+    let longer: Vec<bool> = own.iter().zip(before).zip(ended).map(|((r, l), c)| c || r.length_m > l).collect();
     let mut roads: Vec<&mut super::roads::Road> = own.iter_mut().collect();
     roads.extend(ways.iter_mut().filter(|r| r.points.len() > 1));
     plan.resize(roads.len(), usize::MAX);

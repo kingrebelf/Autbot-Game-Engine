@@ -373,6 +373,9 @@ pub struct Road {
     /// the year of the place it belongs to (None = today)
     #[serde(default)]
     pub year: Option<i32>,
+    /// see `RoadInput::ease`
+    #[serde(default)]
+    pub ease: [f32; 2],
     #[serde(skip)]
     pub length: f32,
     /// trimmed lane range along the centreline [from a, from b]

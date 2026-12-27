@@ -746,7 +746,7 @@ impl<'a> Bed<'a> {
                 let n = (reach * 2.0).ceil() as i32;
                 c.s > reach && c.s < end - reach && (-n..=n).map(|i| c.s + reach * i as f32 / n as f32).all(|s| {
                     let e = self.edge(s, c.side);
-                    !e.open && e.out == 0.0 && e.turn == 0.0 && !self.on_bridge(s)
+                    !e.open && e.out == 0.0 && e.turn == 0.0 && self.road.shape(s, end).turn == 0.0 && !self.on_bridge(s)
                 })
             })
             .collect();
@@ -793,6 +793,7 @@ impl<'a> Bed<'a> {
         for c in &self.drops {
             rows.extend([c.half, c.half + KERB_RAMP].iter().flat_map(|r| [c.s - r, c.s + r]));
         }
+        self.road.shape_samples(*self.dist.last().unwrap(), &mut rows);
         rows.retain(|s| *s >= 0.0 && *s <= *self.dist.last().unwrap());
         rows.sort_unstable_by(f32::total_cmp);
         rows.dedup_by(|a, b| (*a - *b).abs() < 0.001);
@@ -975,6 +976,13 @@ pub fn road_edits(roads: &[super::roads::Road], body: &str, ground: &dyn Ground)
             });
             i = j;
         }
+        // the ground under a turning place
+        for (c, radius) in r.heads() {
+            let y = bed.sample(geom::dist_point_poly(c, &bed.xz).1).y - PAVEMENT;
+            let reach = radius + r.drawn_sidewalk() + SHOULDER;
+            let depth = [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].iter().map(|d| c + *d * reach).map(|q| (y - ground.height(q.x, q.y)).abs()).fold(0.0, f32::max);
+            edits.push(StampDef { x: c.x, z: c.y, height: y, kind: 3.0, body: body.into(), radius: reach, falloff: (6.0 + 2.5 * depth).min(48.0), road_end: Some([c.x + 0.2, y, c.y]) });
+        }
     }
     edits
 }
@@ -1066,8 +1074,11 @@ fn road_row(bd: &Bed, s: f32, offs: &[f32], ground: &dyn Fn(f32, f32) -> f32) ->
     let (p, side) = (section.p, section.side);
     let tan = -side.perp();
     let hw = bd.road.width_m * 0.5;
-    let sidewalk = bd.road.drawn_sidewalk();
-    let inner = hw - sidewalk;
+    let plain = bd.road.inner();
+    let shape = bd.road.shape(s, *bd.dist.last().unwrap());
+    let (inner, sidewalk) = (shape.inner, shape.walk);
+    // the pavement's columns keep their places on it
+    let wide = sidewalk / bd.road.drawn_sidewalk().max(0.01);
     let edges = [bd.edge(s, -1.0), bd.edge(s, 1.0)];
     let deck = bd.on_bridge(s);
     let kerbs = [bd.kerb(s, -1.0), bd.kerb(s, 1.0)];
@@ -1075,23 +1086,25 @@ fn road_row(bd: &Bed, s: f32, offs: &[f32], ground: &dyn Fn(f32, f32) -> f32) ->
         let sign = o.signum();
         let e = edges[usize::from(o > 0.0)];
         let normal = side * sign;
-        let outside = o.abs() >= inner - 0.001;
+        let outside = o.abs() >= plain - 0.001;
+        // (the kerb's own bend, or that of a corner)
+        let (turn, bent) = if e.turn != 0.0 { (e.turn, e.radius) } else { (shape.turn, shape.radius) };
         let kerb = if outside {
             p + normal * (inner + e.out) + tan * e.along
         } else {
-            p + side * o
+            p + side * (o * inner / plain)
         };
-        let dir = normal * e.turn.cos() + tan * e.turn.sin();
+        let dir = normal * turn.cos() + tan * turn.sin();
         // Keep the back of a tight return and its bank inside the arc.
         // Beyond the centre of the circle consecutive rows would fold over.
-        let limit = if e.radius > 0.0 { e.radius } else { f32::INFINITY };
-        let walk = if outside && !e.open { (o.abs() - inner).clamp(0.0, sidewalk.min(limit * 0.9)) } else { 0.0 };
+        let limit = if bent > 0.0 { bent } else { f32::INFINITY };
+        let walk = if outside && !e.open { ((o.abs() - plain) * wide).clamp(0.0, sidewalk.min(limit * 0.9)) } else { 0.0 };
         let mut q = kerb + dir * walk;
-        let offset = if outside { (inner + walk) * sign } else { o };
+        let offset = if outside { (inner + walk) * sign } else { o * inner / plain };
         let mut y = section.top(offset) + if walk > 0.01 {
             // at a drive the slabs rise from the low kerb to their full height at the back of the pavement
             let low = kerbs[usize::from(o > 0.0)];
-            KERB * (low + (1.0 - low) * ((walk - 0.15) / (sidewalk - 0.15).max(0.1)).clamp(0.0, 1.0))
+            KERB * (low + (1.0 - low) * ((walk - 0.15 * wide) / (sidewalk - 0.15 * wide).max(0.1)).clamp(0.0, 1.0))
         } else {
             0.0
         };
@@ -1138,7 +1151,9 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road, drops: Vec<super::yards::
                 dist.insert(index, bd.dist[end]);
             }
         }
-        let spec = kit::RoadSpec { surface: r.surface.clone(), width: r.width_m, lanes: r.lanes, sidewalk, shoulder: 0.0, origin: [0.0; 3], rows, offsets: offs.clone(), dist, seed: r.id as u64 };
+        let shaped = r.finish != [None; 2];
+        let shape: Vec<(f32, u32)> = dist.iter().filter(|_| shaped).map(|&s| r.shape(s, *bd.dist.last().unwrap())).map(|x| (x.inner, x.lanes)).collect();
+        let spec = kit::RoadSpec { shape, surface: r.surface.clone(), width: r.width_m, lanes: r.lanes, sidewalk, shoulder: 0.0, origin: [0.0; 3], rows, offsets: offs.clone(), dist, seed: r.id as u64 };
         let name = format!("arch:r{:x}", fxhash(&serde_json::to_string(&spec).unwrap_or_default()));
         let region = pt.region.clone();
         let data = json!({"road": r.label, "class": r.class, "surface": r.surface, "kit": {"r": spec, "region": region}});
@@ -1229,7 +1244,6 @@ pub(super) fn sheet_rows(ground: &(dyn Fn(f32, f32) -> f32 + Sync), c: Vec2, siz
 #[allow(clippy::too_many_arguments)]
 fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f32, surface: &str, reach: f32, cell: f32) {
     use super::kit;
-    let round = what == "turning_circle";
     let a = angle_deg.to_radians();
     let (ax, az) = (Vec2::new(a.cos(), -a.sin()), Vec2::new(a.sin(), a.cos()));
     let origin = Vec3::new(c.x, pt.e.ground(c.x, c.y), c.y);
@@ -1261,9 +1275,7 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
     let rows: Vec<Vec<[f32; 3]>> = zs.par_iter().enumerate().map(|(j, &lz)| {
         offs.iter().enumerate().map(|(i, &lx)| {
             let q = c + ax * lx + az * lz;
-            // a round patch (turning circle): grid points outside the circle go under the grass
-            let out_of_round = round && (lx * lx + lz * lz).sqrt() > size.x.min(size.y) * 0.5;
-            let rim = j == 0 || j + 1 == zs.len() || i == 0 || i + 1 == offs.len() || out_of_round;
+            let rim = j == 0 || j + 1 == zs.len() || i == 0 || i + 1 == offs.len();
             let y = if rim { ground(q.x, q.y) - 0.3 } else { paving_level(&own, q, reach) - if ragged { sink(i, j) } else { 0.0 } };
             to_local(Vec3::new(q.x, y, q.y)).to_array()
         }).collect()
@@ -1272,7 +1284,7 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
     drop(ground);
     let dist = zs.iter().map(|lz| lz + size.y * 0.5).collect();
     // a patch is a "road" with no verges or markings: width covers every column
-    let spec = kit::RoadSpec { surface: surface.to_string(), width: size.x + 10.0, lanes: 0, sidewalk: 0.0, shoulder: 0.0, origin: [0.0; 3], rows, offsets: offs, dist, seed: fxhash(&format!("{:.1}{:.1}", c.x, c.y)) };
+    let spec = kit::RoadSpec { shape: vec![], surface: surface.to_string(), width: size.x + 10.0, lanes: 0, sidewalk: 0.0, shoulder: 0.0, origin: [0.0; 3], rows, offsets: offs, dist, seed: fxhash(&format!("{:.1}{:.1}", c.x, c.y)) };
     let name = format!("arch:p{:x}", fxhash(&serde_json::to_string(&spec).unwrap_or_default()));
     let region = pt.region.clone();
     let data = json!({"kind": what, "kit": {"r": spec, "region": region}});
@@ -1479,9 +1491,9 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
         }
         return;
     }
-    if matches!(f.kind.as_str(), "runway" | "apron" | "parking" | "drive" | "yard" | "turning_circle" | "helipad" | "pad" | "cemetery") {
+    if matches!(f.kind.as_str(), "runway" | "apron" | "parking" | "drive" | "yard" | "helipad" | "pad" | "cemetery") {
         let surface = match f.kind.as_str() {
-            "runway" | "apron" | "parking" | "drive" | "turning_circle" => "asphalt",
+            "runway" | "apron" | "parking" | "drive" => "asphalt",
             "helipad" | "pad" => "concrete",
             "cemetery" => "grass",
             _ => "gravel",
@@ -1532,15 +1544,14 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
             };
             pt.put(&f.kind, "cylinder", p + Vec3::Y * s.y * 0.5, yaw, s, col, 0.0, true, d);
         }
-        "runway" | "apron" | "parking" | "drive" | "cemetery" | "yard" | "turning_circle" | "helipad" | "pad" => {
+        "runway" | "apron" | "parking" | "drive" | "cemetery" | "yard" | "helipad" | "pad" => {
             let col = match f.kind.as_str() {
                 "runway" | "apron" => [0.22, 0.22, 0.24],
-                "parking" | "drive" | "turning_circle" | "pad" | "helipad" => [0.3, 0.3, 0.32],
+                "parking" | "drive" | "pad" | "helipad" => [0.3, 0.3, 0.32],
                 "cemetery" => [0.36, 0.5, 0.3],
                 _ => [0.5, 0.45, 0.36],
             };
-            let mesh = if f.kind == "turning_circle" { "cylinder" } else { "cube" };
-            pt.put(&f.kind, mesh, p + Vec3::Y * 0.05, yaw, Vec3::new(s.x, s.y.max(0.1) + 0.3, s.z), col, 0.0, false, d);
+            pt.put(&f.kind, "cube", p + Vec3::Y * 0.05, yaw, Vec3::new(s.x, s.y.max(0.1) + 0.3, s.z), col, 0.0, false, d);
         }
         "tree" => {
             pt.put_tree("tree:oak", p, 1.0, d);
