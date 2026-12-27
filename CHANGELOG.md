@@ -64,6 +64,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   place and narrow in the next.
 - The short run from one pool to the next lies slantwise over the bed, not as a straight bar across it.
 - The bank a brook has cut is bare earth in layers with stones at its foot, and sand thins out over pebbles without an outline.
+- Stones and sand on a bank lie flat on it and keep their shape. They used to be drawn from straight above, long and thin like needles.
+- A brook drops its sand in bars, with stones and cut earth between them, and the steep sides of its bed are earth under the water.
+- Old crust, greyer and glazed, shows in torn rags through the fresh snow close by.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
