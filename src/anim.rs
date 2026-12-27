@@ -1149,8 +1149,10 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         let all: &[crate::scene::Entity] = &ctx.entities;
         let animated = |x: &&crate::scene::Entity| is_model(&x.mesh) && (!x.animation.is_empty() || !x.anim_graph.is_null() || inst.contains_key(&x.id) || wanted.contains(&x.id));
         // (looking through a city takes a millisecond on one core)
-        let found: Vec<(usize, &crate::scene::Entity)> = if all.len() > 2048 { crate::engine::frame_pool().install(|| all.par_iter().enumerate().with_min_len(512).filter(|x| animated(&x.1)).collect()) } else { all.iter().enumerate().filter(|x| animated(&x.1)).collect() };
-        found.into_iter().map(|(at, x)| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, crate::animgraph::Fields::of(x, inst.get(&x.id)), x.animation_source.clone(), x.foot_ik, crate::charlife::near(e, x), (at, crate::carry::wanted(x)))).collect()
+        // (and what they carry is read from their data there)
+        let look = |(at, x)| animated(&x).then(|| (at, x, crate::carry::wanted(x)));
+        let found: Vec<(usize, &crate::scene::Entity, Option<crate::carry::Wanted>)> = if all.len() > 2048 { crate::engine::frame_pool().install(|| all.par_iter().enumerate().with_min_len(512).filter_map(look).collect()) } else { all.iter().enumerate().filter_map(look).collect() };
+        found.into_iter().map(|(at, x, things)| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, crate::animgraph::Fields::of(x, inst.get(&x.id)), x.animation_source.clone(), x.foot_ik, crate::charlife::near(e, x), (at, things))).collect()
     };
     // entities that went away, or changed model, give their vertices back
     let ids: std::collections::HashMap<u32, &str> = list.iter().map(|l| (l.0, l.1.as_str())).collect();
