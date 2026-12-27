@@ -940,6 +940,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
 ### Shops with a trade, a name and rooms to match
+- Blocks and shops on a slope stand in it: the land runs on up to their walls, which go down to it, and is cut only where
+  it lies higher than the floor. Beside a street on an embankment they rise to it. It used to be heaped up round them to the level of the floor, with paths climbing along
+  the walls.
 - Squares and small parks between big buildings are one even plane that follows the streets along them. The level ground
   of the building next door used to reach into them, so that their paths climbed over a hump and ended in its foot. The
   walk round a park goes on to the pavement, without a strip of grass between the two; it is laid with grey flags where
@@ -3332,6 +3335,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Hairlines thin out over a centimetre, unevenly, with fine short hairs in them.
 - Women's heads are narrower at the jaw, with slightly larger eyes. The ends of long hair taper.
 - Arms at rest differ more from person to person.
+
+### Far trees that differ
+
+- The leaves of a crown some way off hang in clumps of two sizes, and every tree has its own size of both.
+- Kinds of tree differ more in their green, so a wood seen from the road is less of one colour.
 
 ## 0.1.0
 

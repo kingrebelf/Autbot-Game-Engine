@@ -369,7 +369,8 @@ fn footing(b: &super::settlement::Site, planned: f32, ground: &dyn Fn(f32, f32) 
     }
     let need = b.floor_y - low + 0.3;
     // (beside a quay the ground is the sea bed: there the plan's depth and a little more will do)
-    if need <= planned { planned } else { planned + (((need - planned) * 2.0).ceil() * 0.5).min(3.0) }
+    let most = b.pad.map_or(0.0, |p| p - b.ground_min).max(0.0) + 3.0;
+    if need <= planned { planned } else { planned + (((need - planned) * 2.0).ceil() * 0.5).min(most) }
 }
 
 /// What leads up to a building's front door, for people on foot (the population's pavements).
@@ -862,7 +863,8 @@ fn bank_reach(ground: &dyn Fn(f32, f32) -> f32, e: Vec2, dir: Vec2, top: f32, mi
 pub fn pad_edits(plan: &SettlementPlan, body: &str) -> Vec<StampDef> {
     let mut edits = vec![];
     for b in &plan.buildings {
-        let Some(level) = b.pad else { continue };
+        // (blocks and shops stand in the slope: terraces.rs `held`)
+        let Some(level) = b.pad.filter(|_| b.land[0].is_empty()) else { continue };
         let depth = (b.ground_max - level).abs().max((level - b.ground_min).abs());
         edits.extend(footprint_edits(&b.obb, level, 0.0, (1.5 + 1.6 * depth).clamp(2.0, 7.0), body));
     }
@@ -1576,6 +1578,7 @@ mod road_tests {
             floor_height_m: 3.5,
             floor_y: 20.0,
             pad: Some(19.6),
+            land: Default::default(),
             ground_min: 19.0,
             ..Default::default()
         };
@@ -1586,7 +1589,7 @@ mod road_tests {
         for p in b.obb.corners() {
             assert!(b.floor_y - s.plinth < slope(p.x, p.y), "a gap under the corner {p}: {} deep", s.plinth);
         }
-        assert!(super::seated_on(&b, &|_, _| -30.0).plinth <= flat.plinth + 3.0, "not down to the sea bed");
+        assert!(super::seated_on(&b, &|_, _| -30.0).plinth <= flat.plinth + 4.0, "not down to the sea bed");
     }
 
     #[test]
