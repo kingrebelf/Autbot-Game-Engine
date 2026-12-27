@@ -1670,7 +1670,7 @@ impl F {
             let what = if i == 1 { 0 } else { self.r.int(0, 4) };
             if what < 2 {
                 // a cloak hung by its collar: gathered on the peg, falling open in folds
-                let cloth = fabric(self.pick(&[[0.22, 0.19, 0.155], [0.17, 0.2, 0.165], [0.27, 0.19, 0.15], [0.3, 0.27, 0.22]]));
+                let cloth = fabric(self.pick(&[[0.36, 0.31, 0.25], [0.26, 0.31, 0.25], [0.42, 0.27, 0.2], [0.47, 0.43, 0.35]]));
                 let (len, wide, seed) = ((h - 0.05) * self.r.range([0.86, 0.98]), self.w / 4.0 * self.r.range([0.40, 0.48]), self.r.range([0.0, 30.0]));
                 let mut k = Kb::default();
                 let prof: Vec<(f32, f32)> = (0..=9).map(|j| { let t = j as f32 / 9.0; (wide * (0.18 + 0.82 * t.powf(0.55)), -len * t) }).chain([(wide * 0.5, -len * 0.985)]).collect();

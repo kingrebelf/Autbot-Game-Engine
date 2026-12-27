@@ -856,7 +856,6 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
         // soot and ash trodden out over the floor in front
         floor_shade(&mut self.k, v3(0.0, 0.0, d), w * 1.15, 0.75, 0.4);
         floor_shade(&mut self.k, v3(w * 0.25, 0.0, d + 0.12), w * 0.5, 0.35, 0.35);
-        self.hearthside(w, d);
         if breast {
             self.k.soft([-w - 0.08, top, -d], [w + 0.08, top + 0.05, d - 0.05], 0.015, &stone);
             // a clock and candlesticks on the shelf
@@ -872,7 +871,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
                 self.k.tube(&[v3(s * 0.22, 0.08, d - 0.24), v3(s * 0.22, 0.4, d - 0.24)], 0.014, 6, &metal);
             }
             self.k.bx([-w + jw, 0.08, d - 0.21], [w - jw, 0.3, d - 0.19], &iron);
-            return;
+            return self.hearthside(w, d);
         }
         // plastered, or of the same stone as the jambs
         let skin = if self.r.chance(0.5) { limewash([0.74, 0.7, 0.62]) } else { stone };
@@ -889,6 +888,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             self.k.tube(&[c + v3(-0.2, 0.12, 0.0), c + v3(0.0, 0.36, 0.0), c + v3(0.2, 0.12, 0.0)], 0.008, 5, &iron);
             self.k.tube(&[c + v3(0.0, 0.36, 0.0), v3(0.0, top - 0.18, -d * 0.2)], 0.01, 5, &iron);
         }
+        self.hearthside(w, d);
     }
 
     /// A smoke hood standing on `y`, `h` high: `foot` its half width and half depth at the mouth, drawn in to `neck` of
