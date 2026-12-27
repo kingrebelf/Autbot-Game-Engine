@@ -616,7 +616,8 @@ pub fn weights(v: &Cv, ws: &[W], b: &Body, share: f32) -> W {
 }
 
 /// The place on the pattern (torso chart) of a point `x` dm beside the middle of the front at height `y`: true widths,
-/// where the chart counts turns round the body.
+/// where the chart counts turns round the body. (Below the belly cloth hangs straight down in front of the skin, which
+/// goes back between the thighs: measured there, a strip of three centimetres was one of eighteen.)
 pub fn front(x: f32, y: f32) -> [f32; 2] {
     static SKIN: std::sync::OnceLock<Vec<Vec3>> = std::sync::OnceLock::new();
     let skin = SKIN.get_or_init(|| {
@@ -625,7 +626,7 @@ pub fn front(x: f32, y: f32) -> [f32; 2] {
     });
     let (mut z, mut w) = (0.0, 1e-9);
     for q in skin {
-        let d = (q.x - x).powi(2) + (q.y - y).powi(2);
+        let d = (q.x - x).powi(2) + (q.y - y.max(1.5)).powi(2);
         if d < 0.16 {
             let k = (1.0 - d / 0.16).powi(2) / (d + 0.002);
             z += q.z * k;

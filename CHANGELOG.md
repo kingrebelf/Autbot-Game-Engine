@@ -3590,6 +3590,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Checks and stripes of a shirt go on across its button strip and chest pocket, and the strip reaches the neckline.
 - Jackets and coats fall in long folds. Jackets have slanted pockets with a raised edge, and the pouch of a hoodie has raised sides.
 
+### Coats, waistbands and builds (people version 93)
+- Coats fall straight when people walk: no crumpled hem, no fold standing at the back seam, no flap below the buttons.
+- Shirts and blouses that are tucked in hang a little over the waistband; belts lie on it with a whole buckle.
+- Weight shows: heavy people are heavy, thin ones thin (`weight` in a profile, residents too).
+- With ray tracing on, stubble, brows and lashes no longer cast solid shadows: they left dark patches on cheeks and jaws.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.

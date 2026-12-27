@@ -369,7 +369,8 @@ pub fn hem(m: &mut Made, thick: f32, deep: f32) {
                 }
             }
             let len = (d / f32::max(k, 1.0)).length().max(1e-5);
-            let (d, db) = (d / f32::max(k, 1.0) / len, db / f32::max(k, 1.0) / len);
+            // (a metre of cloth is about ten of the base's: where the ways in cancel out, `len` says nothing)
+            let (d, db) = (d / f32::max(k, 1.0) / len, (db / f32::max(k, 1.0) / len).clamp_length_max(16.0));
             for (r, &(down, into)) in turns.iter().enumerate() {
                 let mut q = Cv { p: v.p - nrm[i] * (thick * down) + d * into, b: v.b + db * into.max(0.0), ..v };
                 if into > 0.002 {
