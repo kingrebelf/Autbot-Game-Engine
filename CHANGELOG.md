@@ -3665,7 +3665,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People hang over one leg by more or less, each their own way, and stand turned a little further from what they look at.
 - Shirt collars meet at the throat; the head shades the throat under a grey sky; stubble thins out up the cheek.
 - The shoulder straps of a backpack are sewn to it.
-- Short sleeves no longer look torn at the hem: the strip turned in came out through them where they lie close to the arm.
+- Short sleeves no longer look torn at the hem: the strip turned in came out through them where they lie close to the arm
+  or have rolled under.
+- Old skin is paler and shows its lines, without red-brown patches all over.
 
 ## 0.1.0
 
