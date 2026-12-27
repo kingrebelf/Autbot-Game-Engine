@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Friends and suits
+- People who walk together go two by two with elbow room between them, and one behind the other where the pavement is narrow. Two of a
+  group of three could be given the same place, and near a kerb friends walked into each other.
+- Suits have lapels and come in navy, grey, black and dark brown, jacket and trousers of one cloth; every other jacket goes with
+  trousers of another colour. Whole crowds in olive and tan from neck to shoe looked like overalls.
+- People's bodies are made anew once after this update.
+
 ### People use the whole pavement
 - People walked in the same half metre of a pavement, however wide it was, and crossed the street in one tight bunch. They now use
   most of the width of pavements and crossings, keep a foot's width from the kerb and go round lamp posts.

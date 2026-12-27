@@ -5309,6 +5309,10 @@ const DYES_TOP: array<vec3f, 16> = array<vec3f, 16>(
 const DYES_LEGS: array<vec3f, 8> = array<vec3f, 8>(
     vec3f(0.018, 0.018, 0.020), vec3f(0.050, 0.052, 0.058), vec3f(0.022, 0.030, 0.060), vec3f(0.30, 0.23, 0.145),
     vec3f(0.085, 0.056, 0.036), vec3f(0.070, 0.074, 0.046), vec3f(0.15, 0.155, 0.16), vec3f(0.19, 0.15, 0.105));
+// suits: jacket and trousers of one cloth
+const DYES_SUIT: array<vec3f, 8> = array<vec3f, 8>(
+    vec3f(0.020, 0.027, 0.055), vec3f(0.045, 0.047, 0.053), vec3f(0.018, 0.018, 0.020), vec3f(0.12, 0.125, 0.135),
+    vec3f(0.030, 0.042, 0.080), vec3f(0.070, 0.073, 0.080), vec3f(0.050, 0.038, 0.030), vec3f(0.026, 0.028, 0.034));
 const DYES_DENIM: array<vec3f, 5> = array<vec3f, 5>(
     vec3f(0.030, 0.045, 0.085), vec3f(0.060, 0.095, 0.17), vec3f(0.12, 0.17, 0.27), vec3f(0.020, 0.021, 0.025), vec3f(0.095, 0.10, 0.11));
 // before bought dyes: undyed wool, walnut, weld, madder, woad
@@ -5343,8 +5347,20 @@ fn redye(o: PbrOut, dye: u32) -> PbrOut {
         to = DYES_OLD[h & 7u];
     } else if (kind == STUFF_DENIM) {
         to = DYES_DENIM[h % 5u];
-    } else if (kind == STUFF_TWILL || kind == STUFF_CORD) {
-        to = DYES_LEGS[h & 7u];
+    } else {
+        // (fabric.rs `worn_as`: trousers, a jacket over them, or both of one cloth)
+        let pat = (bits >> 4u) & 63u;
+        let worn = select(bits >> 10u, 0u, pat >= 11u && pat <= 16u);
+        let legs = DYES_LEGS[hash2(own, 11, 963u) >> 5u & 7u];
+        if (worn == 2u) {
+            to = DYES_SUIT[hash2(own, 13, 963u) >> 5u & 7u];
+        } else if (worn == 0u && (kind == STUFF_TWILL || kind == STUFF_CORD)) {
+            to = legs;
+        } else {
+            // nobody goes in one brown or green from the neck to the shoes
+            let d = abs(sqrt(to) - sqrt(legs));
+            if (d.x + d.y + d.z < 0.24 && legs.x > 0.03) { to = DYES_TOP[(h + 6u) & 15u]; }
+        }
     }
     let k = to / max(p.tint, vec3f(0.004));
     p.albedo *= k;

@@ -166,7 +166,7 @@ const ERAS: [(i32, i16); 10] = [(-3000, -8000), (500, 100), (1500, 1300), (1660,
 type Outfit = (&'static str, &'static [(&'static str, [f32; 3], &'static str)]);
 const OUTFITS: &[Outfit] = &[
     ("casual", &[]),
-    ("smart", &[("shirt", [0.72, 0.74, 0.78], "plain"), ("jacket", [0.05, 0.06, 0.09], "plain"), ("trousers", [0.05, 0.055, 0.075], "plain"), ("shoes", [0.02, 0.015, 0.012], "plain")]),
+    ("smart", &[("shirt", [0.72, 0.74, 0.78], "plain"), ("suit", [0.05, 0.06, 0.09], "plain"), ("trousers", [0.05, 0.055, 0.075], "plain"), ("shoes", [0.02, 0.015, 0.012], "plain")]),
     ("office", &[("shirt", [0.45, 0.58, 0.75], "stripes"), ("trousers", [0.09, 0.09, 0.10], "plain"), ("shoes", [0.06, 0.03, 0.015], "plain")]),
     ("police", &[("shirt", [0.02, 0.035, 0.09], "plain"), ("trousers", [0.012, 0.015, 0.03], "plain"), ("boots", [0.01, 0.01, 0.01], "plain"), ("hat", [0.012, 0.018, 0.045], "plain")]),
     ("nurse", &[("tshirt", [0.10, 0.38, 0.45], "plain"), ("trousers", [0.09, 0.34, 0.41], "plain"), ("shoes", [0.75, 0.75, 0.73], "plain")]),
@@ -241,7 +241,7 @@ fn own_colour(garment: &str, n: usize) -> Option<([f32; 3], &'static str)> {
     match garment {
         "shirt" => of(&SHIRTS, n),
         "trousers" | "skirt" => of(&LEGS, n / 2 + n % 3),
-        "jacket" => of(&SUITS, n),
+        "suit" => of(&SUITS, n),
         "coat" => of(&COATS, n),
         _ => None,
     }
@@ -368,12 +368,12 @@ impl Look {
         if !clothes.is_empty() {
             let n = self.variant as usize * 5 + self.band as usize * 3 + self.tone as usize * 2 + self.female as usize;
             let own = own_clothes(self.outfit);
-            let suit = clothes.iter().any(|g| g.0 == "jacket");
+            let suit = clothes.iter().any(|g| g.0 == "suit") && self.variant % 2 == 0;
             p["clothing"] = json!(clothes
                 .iter()
                 .map(|(g, c, pat)| {
-                    // (a suit's trousers match its jacket)
-                    let by = if suit && *g == "trousers" { "jacket" } else { g };
+                    // (a suit's trousers match its jacket; every other jacket is worn with trousers of another cloth)
+                    let by = if suit && *g == "trousers" { "suit" } else { g };
                     let (c, pat) = if own { own_colour(by, n).unwrap_or((*c, *pat)) } else { (*c, *pat) };
                     let g = if self.female && self.variant == 1 && (self.tone + self.band) % 2 == 0 && *g == "trousers" && own { "skirt" } else { g };
                     json!({"garment": g, "color": c, "pattern": pat})
