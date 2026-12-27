@@ -104,7 +104,7 @@ fn three(x: f32) -> [f32; 3] {
 /// a hundred and twenty kilos only looked broad.
 fn girth(x: f32, sex: f32) -> [f32; 3] {
     let [thin, _, heavy] = three(x);
-    let (thin, heavy) = (thin * 1.25, heavy * (1.5 + 0.7 * sex));
+    let (thin, heavy) = (thin * 1.25, (heavy * (1.5 + 0.7 * sex)).min(1.45));
     [thin, 1.0 - thin - heavy, heavy]
 }
 

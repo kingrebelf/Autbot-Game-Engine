@@ -540,6 +540,19 @@ fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: bool
             *w = n.limited();
         }
     }
+    if heavy {
+        // (what lies nearest under the seat, a leg or the trunk, changes from one place to the next: thick cloth does not)
+        let near = c.near();
+        let zone: Vec<(usize, f32)> = c.v.iter().enumerate().map(|(i, v)| (i, if cut::arm(v.b) < -0.3 { sstep(2.2, 1.4, v.b.y) } else { 0.0 })).filter(|x| x.1 > 0.0 && !near[x.0].is_empty()).collect();
+        for _ in 0..(30.0 * (c.v.len() as f32 / 4000.0).sqrt().clamp(0.3, 2.0)) as usize {
+            let old = ws.to_vec();
+            for &(i, k) in &zone {
+                let mut w = old[i].scaled(1.0 - 0.7 * k);
+                near[i].iter().for_each(|&j| w.mix(&old[j as usize], 0.7 * k / near[i].len() as f32));
+                ws[i] = w.limited();
+            }
+        }
+    }
 }
 
 /// An armhole without a sleeve is cut deeper under the arm.
