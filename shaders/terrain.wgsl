@@ -1284,6 +1284,8 @@ struct GroundTex { a: vec4f, b: vec4f, w: vec3f };
 //
 // Per layer: the depth in metres between the lowest and the highest point of its height map. Twin of
 // GROUND_LAYERS in src/groundtex.rs, like the two tables after it (a test compares them).
+var<private> g_lu: vec3f = vec3f(1.0, 0.0, 0.0);     // the directions in which the u and v of loose ground run (see the terrain's main)
+var<private> g_lv: vec3f = vec3f(0.0, 0.0, 1.0);
 var<private> g_dist: f32;     // metres from the eye to this pixel
 fn ground_relief(layer: i32) -> f32 {
     var d = array<f32, 16>(
@@ -1485,7 +1487,7 @@ fn ground_layer(layer: i32, uvf: vec2f, dxf: vec2f, dyf: vec2f, near_w: f32, sof
             t.b = mix(t.b, r.b, near_w);
         }
         let q = t.b.xy * 2.0 - 1.0;
-        t.w = vec3f(q.x, 0.0, q.y);
+        t.w = g_lu * q.x + g_lv * q.y;
         return t;
     }
     let d = g_dist;
@@ -1918,8 +1920,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let wrap = tile_far * 20.0;
     let cam_off = G.cam_pos.xz - floor(G.cam_pos.xz / wrap) * wrap;
     var uvf = (i.rel.xz + cam_off) / tile_far;
-    let dxf = dpdx(i.rel.xz) / tile_far;
-    let dyf = dpdy(i.rel.xz) / tile_far;
+    var dxf = dpdx(i.rel.xz) / tile_far;
+    var dyf = dpdy(i.rel.xz) / tile_far;
     let near_w = 1.0 - smoothstep(25.0, 110.0, dist);
     g_dist = dist;
     ground_patches(wp, dist);
@@ -1942,12 +1944,28 @@ fn terrain_material(i0: VOut) -> GroundMat {
         tri_slope = (1.0 - dot(tri, up)) * smoothstep(150.0, 300.0, dist) * (1.0 - smoothstep(2500.0, 4000.0, dist));
     }
     let lay_slope = max(slope, max(1.0 - dot(lay_n, up), tri_slope));
-    let steep = smoothstep(0.22, 0.40, lay_slope);
+    var steep = smoothstep(0.22, 0.40, lay_slope);
 
     // Large-scale variation and biome masks.
     let var1 = fbm3(wp, 5, 8u, 2u, 21u) * 0.5 + 0.5;
     let var2 = fbm3(wp, 5, 5u, 2u, 22u) * 0.5 + 0.5;
     let patch_n = fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5;
+    // Loose ground on a bank close by is laid from straight over the bank, not from the sky: from there round pebbles came
+    // out long and thin, and from the side (`steep`) as well wherever a bank faced neither along x nor along z. One of
+    // eight ways to face, so each pixel still reads its scans once; the noise lets the line between two ways wander.
+    g_lu = vec3f(1.0, 0.0, 0.0);
+    g_lv = vec3f(0.0, 0.0, 1.0);
+    if (dist < 70.0 && lay_slope > 0.03 && lay_slope + 0.06 * (var2 - 0.5) > 0.065 + 0.5 * smoothstep(45.0, 70.0, dist)) {
+        let turn = round(atan2(lay_n.z, lay_n.x) * (4.0 / PI) + 0.5 * (var2 - 0.5)) * (PI / 4.0);
+        let hd = vec2f(cos(turn), sin(turn));
+        g_lu = vec3f(hd.y, 0.0, -hd.x);
+        g_lv = vec3f(hd.x * 0.8, -0.6, hd.y * 0.8);
+        uvf = vec2f(dot(p3, g_lu), dot(p3, g_lv));
+        dxf = vec2f(dot(d3x, g_lu), dot(d3x, g_lv));
+        dyf = vec2f(dot(d3y, g_lu), dot(d3y, g_lv));
+        // (only what stands nearly upright is still laid from the side)
+        steep = smoothstep(0.55, 0.72, lay_slope);
+    }
     let near_water = select(0.0, 1.0 - smoothstep(wl + 1.0, wl + 14.0, h), wet_world);
     let moist_n = fbm3(wp, 13, 12u, 2u, body_seed(b) ^ 0xa1u);
     let moist = clamp(moist_n * 0.6 + 0.5 + near_water * 0.6, 0.0, 1.0);
@@ -2128,7 +2146,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (a cliff over the sea is rock down to its foot; the wall a brook has cut is the earth it cut through)
         let inland = smoothstep(0.5, 3.0, wl - body_sea(b));
         alluv *= 1.0 - smoothstep(0.32, 0.46, slope) * (1.0 - inland);
-        cut_bank = alluv * inland * smoothstep(0.10, 0.23, slope) * smoothstep(0.05, 0.35, h - wl + 0.4 * (var2 - 0.5));
+        cut_bank = alluv * inland * smoothstep(0.06, 0.16, slope + 0.10 * (var2 - 0.5)) * smoothstep(0.05, 0.35, h - wl + 0.4 * (var2 - 0.5));
         rock_w *= 1.0 - 0.95 * alluv;
     }
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
@@ -2195,10 +2213,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Sand at the waterline.
     var sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2 * rim, wl + 1.3 * rim, hs + (var2 - 0.5) * 0.6 * rim)) * strand, wet_world);
     sand_w *= 1.0 - 0.95 * cut_bank;
+    // (a brook drops its sand in bars, not all along both banks: between them lie its stones and the earth)
+    if (wet_world && sand_w > 0.0 && dist < 1500.0) {
+        let bar = smoothstep(-0.05, 0.40, tnoise3(wp, 1, 4u, 0x7a3u).x + 0.5 * tnoise3(wp, 1, 2u, 0x7a4u).x);
+        sand_w *= 1.0 - (1.0 - bar) * smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(0.03, 0.25, bs.b.w));
+    }
     // (sand thins out over the stones it lies on: islands of one in the other for half a metre, not an outline as on a map)
     if (sand_w > 0.02 && sand_w < 0.98 && dist < 120.0) {
         let gr = tnoise3(wp, 5, 2u, 0x7a1u).x + 0.7 * tnoise3(wp, 3, 0u, 0x7a2u).x;
-        sand_w = clamp(sand_w + 2.2 * gr * sand_w * (1.0 - sand_w) * (1.0 - smoothstep(60.0, 120.0, dist)), 0.0, 1.0);
+        sand_w = clamp(sand_w + 3.2 * gr * sand_w * (1.0 - sand_w) * (1.0 - smoothstep(60.0, 120.0, dist)), 0.0, 1.0);
     }
     // Running water carries sand and mud off: a brook's bed is washed stones up to a ragged line at the water's edge, with a
     // bank of sand here and there.
@@ -2207,6 +2230,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
         peb_w = max(peb_w, 0.95 * washed);
         soil_w *= 1.0 - 0.9 * washed;
         sand_w *= 1.0 - 0.9 * washed;
+        // (no loose stone holds on the steep sides of the bed: they are the earth it is cut into, dark and silted. Seen
+        // along such a side its stones were a comb of needles.)
+        let side = 0.95 * smoothstep(0.13, 0.23, lay_slope) * smoothstep(0.5, 3.0, wl - body_sea(b)) * strand;
+        peb_w *= 1.0 - side;
+        soil_w = max(soil_w, side);
     }
 
     // Which rock, which stones, which bare ground lies here.
@@ -2245,7 +2273,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // Bend the tile lattice (4 m waves, about 10 cm) so the near tile does not repeat in straight rows.
         let wv = tnoise3(wp, 1, 2u, 19u).yw * (0.05 / tile_far) * near_w;
         uvf += wv;
-        p3 += vec3f(wv.x, 0.0, wv.y);
+        p3 += g_lu * wv.x + g_lv * wv.y;
         // Relief of what lies on level ground (rock traces its own, below): the layer that covers this
         // spot, and less of it the less sure that is, so the depth closes at the border between two
         // materials instead of jumping there.
@@ -2265,10 +2293,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
             if (depth > 0.001) {
                 let on = clamp(depth / 0.002, 0.0, 1.0);
                 let gn = ground_tiles(pl);
-                let rl = ground_trace(pl, uvf * gn, dxf * gn, dyf * gn, gn / tile_far, rvt.xz, rvn, rst.xz, rsn, depth);
+                let rl = ground_trace(pl, uvf * gn, dxf * gn, dyf * gn, gn / tile_far, vec2f(dot(rvt, g_lu), dot(rvt, g_lv)), rvn, vec2f(dot(rst, g_lu), dot(rst, g_lv)), rsn, depth);
                 let shift = rl.off / gn;
                 uvf += shift;
-                p3 += vec3f(shift.x, 0.0, shift.y);
+                p3 += g_lu * shift.x + g_lv * shift.y;
                 under = (1.0 - rl.h) * on;
                 relief_sun = mix(1.0, rl.sun, on);
             }
@@ -3063,6 +3091,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         snow_amt *= 1.0 - 0.92 * smoothstep(0.0, 0.02, blown) * smoothstep(0.05 + hard, 0.35 - hard, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
     }
     var snow_n = vec3f(0.0);
+    var snow_glaze = 0.0;
     var snow_dip = 0.0;   // how much a hollow or the lee of a ridge is shut in
     var snow_c = vec3f(0.85, 0.87, 0.92) * mix(0.88, 1.0, smoothstep(100.0, 700.0, dist));   // (packed by the wind)
     if (snow_amt > 0.0 && near_w > 0.0) {
@@ -3095,9 +3124,20 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let low = 1.0 - smoothstep(-0.6, 0.3, dr.x);
         snow_dip = (snow_dip + 0.36 * low * (1.0 - smoothstep(300.0, 700.0, dist))) * soft;
         snow_c *= mix(vec3f(1.0), vec3f(0.93, 0.965, 1.0), soft * low);
+        // Close by, old crust shows in torn rags, greyer and glazed, between the fresh snow that lies a finger deep over it.
+        let sheet_w = near_w * soft;
+        if (sheet_w > 0.0) {
+            let sh = tnoise3(wp, 1, 0u, 0x773u) + tnoise3(wpos_add(wp, wd * 0.6), 1, 0u, 0x773u);
+            let rag = tnoise3(wp, 4, 0u, 0x774u);
+            let on = smoothstep(-0.18, 0.12, sh.x + 0.8 * rag.x + 0.4 * dr.x - 0.10);
+            let sg = clamp(sh.yzw + 0.55 * rag.yzw, vec3f(-3.0), vec3f(3.0));
+            snow_n -= (rot * (sg - upb * dot(sg, upb))) * (1.3 * on * (1.0 - on) * sheet_w);
+            snow_c *= mix(vec3f(1.0), vec3f(0.77, 0.80, 0.835), (1.0 - on) * sheet_w);
+            snow_glaze = (1.0 - on) * sheet_w;
+        }
     }
     m.albedo = mix(m.albedo, snow_c, snow_amt);
-    m.roughness = mix(m.roughness, 0.6, snow_amt);
+    m.roughness = mix(m.roughness, 0.6 - 0.2 * snow_glaze, snow_amt);
     // Glaciers (glacier_field): bluish-white ice, crevassed across its flow where it steepens and at its margins,
     // dark stripes of moraine along it, whiter firn up in its cirques, a dirty snout, and grey outwash gravel below.
     var ice_w = 0.0;
