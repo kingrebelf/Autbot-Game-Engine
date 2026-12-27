@@ -7,7 +7,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### One modern world
 - **Play Modern World** opens a world of present-day places alone: a capital of 300,000 people with its port, airport and
   industry, two smaller cities and five towns between the sea, the savanna and the mountains, all joined by
-  highways, and seven of the eight by a railway (`scenes/modern_world.json`).
+  highways, and seven of the eight by three railway lines (`scenes/modern_world.json`).
 - Stations of a city lie near its heart, not where its suburbs end, and planning a long railway takes far less time.
 - Saved cities take about half the space, so they are read faster (save a city again to gain from it).
 

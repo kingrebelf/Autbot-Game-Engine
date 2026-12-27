@@ -1,5 +1,5 @@
 {
- "_about": "One present-day world on the land of the start world (Terra, preset simulated, seed 3): the capital Port Meridian, the cities Eastbrook and Northgate and five towns, joined by highways and a railway. Building it takes many minutes: keep the result as scenes/modern_world_built.json, which the launchers open when it is there (docs/SCENES.md).",
+ "_about": "One present-day world on the land of the start world (Terra, preset simulated, seed 3): the capital Port Meridian, the cities Eastbrook and Northgate and five towns, joined by highways and three railway lines. Building it takes many minutes: keep the result as scenes/modern_world_built.json, which the launchers open when it is there (docs/SCENES.md).",
  "engine": "autbot",
  "version": "0.1.0",
  "settings": {
@@ -348,14 +348,42 @@
    "params": {
     "build": true,
     "places": [
-     "salt_creek",
-     "northgate",
-     "eastbrook",
-     "heron_landing",
      "port_meridian",
      "maple_grove",
-     "red_mesa"
-    ]
+     "northgate",
+     "eastbrook",
+     "heron_landing"
+    ],
+    "lanes": false
+   }
+  },
+  {
+   "method": "plan_railways",
+   "params": {
+    "build": true,
+    "name": "western_line",
+    "places": [
+     "red_mesa",
+     "port_meridian"
+    ],
+    "names": {
+     "port_meridian": "Port Meridian North"
+    },
+    "lanes": false
+   }
+  },
+  {
+   "method": "plan_railways",
+   "params": {
+    "build": true,
+    "name": "northern_line",
+    "places": [
+     "salt_creek",
+     "northgate"
+    ],
+    "names": {
+     "northgate": "Northgate Heights"
+    }
    }
   }
  ]
