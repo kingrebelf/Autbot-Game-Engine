@@ -11,6 +11,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - They stay full: drivers follow the wide streets rather than turning off into side streets, and when the clock is set to another time
   of day, that hour's cars are on the streets at once. Fewer black cars, more silver, blue and red ones.
 
+### Brooks that lie level
+- A brook runs from pool to pool: each pool is as level as a table, with a short run over stones down to the next. Its bed is flat
+  and of washed stones, its edge is ragged, and its banks are dry a hand's breadth above the water.
+
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
   people share one of the 48 bodies. Two people in the same body who walk up to each other change into different ones out of sight.
