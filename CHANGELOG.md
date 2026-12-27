@@ -3080,6 +3080,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### No black patches on shop fronts
+- Shop fronts and windows that stand back under the floors above keep their daylight when the building's rooms load. They
+  took the light of the room behind them, which is dark while its lamps are off.
+
 ### Bakeries, and names beside a canopy
 - Bakeries are small shops with trays of round loaves, rolls, tin loaves and sticks, some half sold, price cards, a
   counter and menu boards, no longer halls with walls of equal loaves.

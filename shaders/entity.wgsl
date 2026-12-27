@@ -5120,6 +5120,7 @@ fn shade(i: VOut) -> vec4f {
         g_age = select(0.5 + 0.5 * sin(dot(base, vec3f(61.0, 97.0, 43.0))), 0.0, indoors);
     }
     g_indoors = select(0.0, 1.0, indoors);
+    g_shell = mid >= 32u && mid != 63u && !indoors;
     var room = false;
     if (indoors) {
         room = room_material(&m, mid, (i.flags >> 16u) & 15u, layer, uv, base, px);
