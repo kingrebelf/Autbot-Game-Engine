@@ -3223,6 +3223,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Trousers fold where they are worn: behind and over the knee, fanning out from the crotch, stacked on the shoe. The large folds are in the mesh, the finer ones in the garment's relief.
 - The underside of brow, nose and chin lies in shade by day.
 
+### Buzz cuts that fade out, even stubble, hands at rest (people version 87)
+- Close-cropped hair thins out to the skin over the last two or three centimetres at the temples and before the ears, and no longer drops single hairs on the forehead.
+- Stubble is an even shadow with hairs in it, not patches of dots.
+- Trousers fall in fewer, longer folds; pale ones no longer look like crumpled paper.
+- Hands hang from nearly open to loosely closed, no two fingers bent alike.
+
 ### Undergrowth where the light falls, closed crowns, grain that rises from its edge
 
 - Undergrowth follows the light: wherever no tree stands within a few strides, shrubs come up in islands, with young trees,
