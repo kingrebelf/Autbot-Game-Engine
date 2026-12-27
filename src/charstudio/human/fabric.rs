@@ -325,7 +325,9 @@ impl Canvas {
                 // (warp threads thick and thin, a hand long)
                 let warp = noise(fx * 46.0, fy * 1.6, 97) * 0.6 + noise(fx * 21.0, fy * 0.8, 98) * 0.4;
                 let w = wear[i];
-                self.grey[i] += w * (0.27 + 0.13 * warp) + (0.07 + 0.12 * w) * up + 0.028 * warp;
+                // (a rubbed place is no cloud: it is made of threads, and between them the blue stays)
+                let bare = (0.8 + 1.1 * warp).clamp(0.0, 1.5);
+                self.grey[i] += w * 0.17 * bare + 0.07 * up + 0.028 * warp;
             }
         }
     }

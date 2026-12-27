@@ -3669,6 +3669,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   or have rolled under.
 - Old skin is paler and shows its lines, without red-brown patches all over.
 
+### People: worn denim (people version 97)
+- Jeans are rubbed pale thread by thread, down the leg, instead of in soft cloudy patches on the thighs.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
