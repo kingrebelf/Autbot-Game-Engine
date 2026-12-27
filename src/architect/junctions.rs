@@ -1,5 +1,5 @@
 //! Common centrelines for the drawn streets and the lane network.
-use super::{geom, roads::{Road, SAMPLE_M}, settlement::Site, terrain::Ground};
+use super::{geom, roads::Road, settlement::Site, terrain::Ground};
 use glam::Vec2;
 
 const REACH_M: f32 = 15.0;
@@ -75,32 +75,10 @@ pub(super) fn reach_roads(roads: &mut [Road], buildings: &[Site], ground: &dyn G
     }
     // Decide all contacts on the original lines. Sample the new stretches
     // before grading so all four station arrays stay in lockstep.
-    for (k, end, p, q) in extensions {
+    for (k, end, _, q) in extensions {
         let road = &mut roads[k];
         let dest = Vec2::new(q[0], q[2]);
-        let extra = p.distance(dest);
-        let count = (extra / SAMPLE_M).ceil() as usize;
-        let y = if end { road.points.last().unwrap()[1] } else { road.points[0][1] };
-        for i in 1..=count {
-            let t = i as f32 / count as f32;
-            let v = p.lerp(dest, t);
-            let (h, w) = ground.height_water(v.x, v.y);
-            let index = if end { road.points.len() } else { 0 };
-            road.points.insert(index, [v.x, y + (q[1] - y) * t, v.y]);
-            road.ground.insert(index, h);
-            road.water.insert(index, w);
-            road.junction.insert(index, false);
-        }
-        road.length_m += extra;
-        if !end {
-            for st in &mut road.structures {
-                st.from_m += extra;
-                st.to_m += extra;
-            }
-            for bend in &mut road.bends {
-                bend.at_m += extra;
-            }
-        }
+        road.extend(end, dest, q[1], ground);
     }
 }
 

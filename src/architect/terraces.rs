@@ -2,7 +2,7 @@
 //! and where two lots of a dense street stand at different heights a retaining wall holds the higher one up
 //! (yards.rs `retain`). Houses further apart have a bank between them.
 
-use super::geom::Obb;
+use super::geom::{self, Obb};
 use super::settlement::{SettlementPlan, Site};
 use super::sites::Pad;
 use glam::Vec2;
@@ -117,7 +117,73 @@ pub(super) fn pads(plan: &SettlementPlan) -> Vec<Pad> {
     // the lower lot reaches up to the lot line, the wall stands on the higher one
     terraces.sort_by(|a, b| b.ya.total_cmp(&a.ya));
     close.extend(terraces);
+    close.extend(plan.squares.iter().filter(|s| plan.buildings.iter().any(|b| dense(b) && s.obb.grow(LOOK).overlaps(&b.obb))).flat_map(|s| even(plan, &s.obb)));
     close
+}
+
+/// The ground of a square or a small park among big buildings: one even plane that follows the streets along it, up to
+/// the walls next door, whose own level ground would bend its paths. Laid in strips, because a pad slopes one way only.
+fn even(plan: &SettlementPlan, o: &Obb) -> Vec<Pad> {
+    /// How far a street may lie from the edge that follows it.
+    const BESIDE: f32 = 8.0;
+    /// The steepest a square gets.
+    const STEEP: f32 = 0.1;
+    let streets: Vec<(Vec<Vec2>, &super::roads::Road)> = plan.roads.iter().map(|r| (r.xz(), r)).filter(|(l, r)| l.len() > 1 && geom::dist_point_poly(o.c, l).0 < o.half.length() + r.width_m * 0.5 + BESIDE).collect();
+    // heights of the streets along the edges
+    let mut seen: Vec<(Vec2, f32)> = vec![];
+    for k in 0..4 {
+        let side = turned(o, k);
+        let n = (side.half.x * 2.0 / 3.0).ceil().max(1.0) as usize;
+        for i in 0..=n {
+            let p = side.to_world(Vec2::new(side.half.x * (2.0 * i as f32 / n as f32 - 1.0), -side.half.y));
+            let next = streets.iter().map(|(l, r)| (geom::dist_point_poly(p, l), l, r)).map(|((d, s), l, r)| (d - r.width_m * 0.5, s, l, r)).min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, s, l, r)) = next.filter(|n| n.0 < BESIDE) {
+                seen.push((o.to_local(p), height(l, r, s)));
+            }
+        }
+    }
+    if seen.is_empty() {
+        return vec![];
+    }
+    // the plane through them (level across where there is a street on one side only)
+    let n = seen.len() as f32;
+    let (mid, mean) = (seen.iter().map(|s| s.0).sum::<Vec2>() / n, seen.iter().map(|s| s.1).sum::<f32>() / n);
+    let (mut xx, mut xz, mut zz, mut xh, mut zh) = (1.0 * n, 0.0, 1.0 * n, 0.0, 0.0);
+    for (p, h) in &seen {
+        let (d, h) = (*p - mid, h - mean);
+        (xx, xz, zz, xh, zh) = (xx + d.x * d.x, xz + d.x * d.y, zz + d.y * d.y, xh + d.x * h, zh + d.y * h);
+    }
+    let det = xx * zz - xz * xz;
+    let slope = Vec2::new((xh * zz - zh * xz) / det, (zh * xx - xh * xz) / det).clamp(Vec2::splat(-STEEP), Vec2::splat(STEEP));
+    let level = |p: Vec2| mean + slope.dot(p - mid);
+    // strips along the steeper way, no more than 4 cm from one to the next
+    let along_x = slope.x.abs() > slope.y.abs();
+    let (long, wide, across) = if along_x { (o.half.x, o.half.y, slope.y) } else { (o.half.y, o.half.x, slope.x) };
+    let count = (across.abs() * wide * 2.0 / 0.04).ceil().clamp(1.0, 40.0);
+    let half = wide / count;
+    let free = plan.buildings.iter().filter(|b| b.obb.c.distance(o.c) < b.obb.half.length() + o.half.length() + 2.0).map(|b| (1..=6).map(|i| i as f32 * 0.25).find(|d| b.obb.overlaps(&o.grow(*d))).unwrap_or(1.5)).fold(1.5, f32::min);
+    (0..count as usize)
+        .map(|i| {
+            let v = half * (2 * i + 1) as f32 - wide;
+            let at = |u: f32| if along_x { Vec2::new(u, v) } else { Vec2::new(v, u) };
+            let (a, b) = (at(-long), at(long));
+            Pad { a: o.to_world(a).into(), b: o.to_world(b).into(), half, ya: level(a), yb: level(b), ease: free.max(EDGE), bare: false }
+        })
+        .collect()
+}
+
+/// Height of a street at `s` metres along it.
+fn height(line: &[Vec2], r: &super::roads::Road, s: f32) -> f32 {
+    let mut left = s;
+    for (i, w) in line.windows(2).enumerate() {
+        let l = w[0].distance(w[1]);
+        if left <= l || i + 2 == line.len() {
+            let t = (left / l.max(1e-3)).clamp(0.0, 1.0);
+            return r.points[i][1] + (r.points[i + 1][1] - r.points[i][1]) * t;
+        }
+        left -= l;
+    }
+    r.points[0][1]
 }
 
 #[cfg(test)]
@@ -125,6 +191,43 @@ mod tests {
     use super::super::{settlement, sites::Shaped};
     use super::*;
     use crate::architect::terrain::{Flat, Ground};
+
+    /// A pocket park on a corner between two sloping streets, with a tower on higher ground right behind it: its paths
+    /// used to climb over the tower's level ground.
+    #[test]
+    fn a_park_is_even_up_to_the_walls_next_door() {
+        let g = Flat { h: 60.0, water: 40.0 };
+        let rs = crate::architect::tests::lib().resolve(&crate::architect::tests::profile("modern", "north_america", "middle", "town")).unwrap();
+        let mut plan = settlement::generate(&g, &rs, &settlement::Options { population: Some(300), seed: 4, ..Default::default() });
+        let router = crate::architect::roads::Router { g: &g, rs: &rs, seed: 1 };
+        let land = |p: Vec2| 60.0 + (p.x - 5000.0) * 0.04 + (p.y - 5000.0) * 0.02;
+        let street = |id: usize, a: Vec2, b: Vec2| {
+            let mut r = router.build_line(id, "street", &[a, b], "test").unwrap();
+            r.points.iter_mut().for_each(|p| p[1] = land(Vec2::new(p[0], p[2])));
+            r
+        };
+        let park = Obb { c: Vec2::splat(5000.0), half: Vec2::new(14.0, 12.0), angle: 0.0 };
+        plan.roads = vec![street(0, Vec2::new(4900.0, 4980.0), Vec2::new(5100.0, 4980.0)), street(1, Vec2::new(4978.0, 4900.0), Vec2::new(4978.0, 5100.0))];
+        plan.squares = vec![settlement::Square { kind: "pocket_park".into(), centre: park.c.into(), size: (park.half * 2.0).into(), angle_deg: 0.0, obb: park }];
+        let mut b = plan.buildings[0].clone();
+        (b.floors, b.category, b.era, b.stilts, b.angle_deg, b.lot, b.pad) = (20, "commercial".into(), "modern".into(), false, 0.0, None, Some(62.5));
+        b.obb = Obb { c: Vec2::new(5025.0, 5000.0), half: Vec2::new(10.0, 14.0), angle: 0.0 };
+        plan.buildings = vec![b];
+        let p = pads(&plan);
+        let shaped = Shaped::new(&g, &[], &p);
+        let at = |x: f32, z: f32| shaped.height(5000.0 + x, 5000.0 + z);
+        for z in [-11.5f32, 0.0, 11.5] {
+            for x in [-8.0f32, -4.0, 0.0, 4.0, 8.0] {
+                let bend = at(x - 5.0, z) + at(x + 5.0, z) - 2.0 * at(x, z);
+                assert!(bend.abs() < 0.05, "{x}, {z}: bent by {bend} m");
+            }
+        }
+        // at its edges the park has the height of the street there
+        for (x, z, street) in [(-7.0, -11.5, 59.32), (0.0, -11.5, 59.6), (13.5, -11.5, 60.14), (-13.5, -4.0, 59.04), (-13.5, 11.5, 59.35)] {
+            assert!((at(x, z) - street).abs() < 0.15, "{x}, {z}: {} beside a street at {street}", at(x, z));
+        }
+        assert!((shaped.height(5015.6, 5000.0) - 62.5).abs() < 0.05, "the tower keeps its ground");
+    }
 
     /// Two towers 4 m apart whose ground differs by 2 m: level up to the walls of both, and the step on the lot line.
     #[test]

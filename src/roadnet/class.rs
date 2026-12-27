@@ -221,6 +221,9 @@ pub struct RoadInput {
     /// width of one lane and of the strip between the two directions, where they are known
     pub lane_m: Option<f32>,
     pub median_m: Option<f32>,
+    /// how far from each end its lanes run in their own places: beyond, the road narrows to the next or lies in a
+    /// turning place [at the start, at the end]
+    pub ease: [f32; 2],
     /// kerbside parking (default: by rule)
     pub parking: Option<bool>,
     pub name: String,
@@ -364,6 +367,7 @@ pub fn from_architect(r: &crate::architect::roads::Road, plan: &str) -> RoadInpu
         bridges,
         tunnels,
         source: format!("architect:{plan}#{}", r.id),
+        ease: r.ease(),
         ..Default::default()
     }
 }
