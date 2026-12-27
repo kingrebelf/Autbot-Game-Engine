@@ -48,10 +48,11 @@ fn travel_hours(r: &Resident, m: f32, by_car: bool) -> f32 {
     m / if by_car { DRIVE_MS } else { walk_speed(r, false) } / 3600.0
 }
 
-/// Lunch at work: when (None: they work through, or the shift has no midday).
+/// Lunch at work: when (None: they work through, or the shift has no midday). A city's offices go in turns, so its
+/// pavements are full from before noon until past one.
 pub fn lunch(r: &Resident) -> Option<f32> {
     let [s, e] = r.shift;
-    (s < 10.5 && e > 14.0 && s < e).then(|| 11.6 + quirk(r.id, 2).powf(1.3) * 1.3)
+    (s < 10.5 && e > 14.0 && s < e).then(|| 11.5 + quirk(r.id, 2) * 1.5)
 }
 
 /// Is it lunch to take away today, rather than at a table?
@@ -370,7 +371,7 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
                         options.push((9.45, Activity::Eat, sq, rng.range(0.2, 0.4), "lunch in the open".into()));
                     }
                     // a turn round the block before going back in, above all with lunch in hand
-                    if rng.chance(if takes_away(r, day) { 0.85 } else { 0.5 } * (1.0 - rain() * 1.2).max(0.05)) {
+                    if rng.chance(if takes_away(r, day) { 0.9 } else { 0.6 } * (1.0 - rain() * 1.2).max(0.05)) {
                         options.push((9.4, Activity::Leisure, w, 0.1, STROLL.into()));
                     }
                 }
