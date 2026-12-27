@@ -362,7 +362,9 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
         let h = normalize(v + L);
         // (standing water shows a lamp as sharp as the lamp is, not as a bar that runs on over the puddle's edge)
         // (but for the rain: rings break the lamp up into a streak like the wet road's, or the puddle is a black hole in it)
-        let a = max(rough * rough, mix(0.02, mix(0.006, 0.10, clamp(G.wet.z * 1.5, 0.0, 1.0)), g_puddle));
+        // (and a pane as sharp as varnish, or a street lamp was a cloud on a car's window)
+        let lamp = clamp(clamp(li.shadow.y, 0.08, 0.4) * 0.5 / max(dist, 0.5), 0.004, 0.02);
+        let a = max(rough * rough, mix(select(0.02, lamp, rough < 0.05), mix(0.006, 0.10, clamp(G.wet.z * 1.5, 0.0, 1.0)), g_puddle));
         let nov = max(dot(n, v), 1e-3);
         let fr = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
         // (held back softly: cut off at a value, a headlamp on a wet road was a flat pale cone with hard edges)
@@ -1290,6 +1292,13 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
             let st = street_mirror(rel, w, r.y, min(rough, 0.5), ground_irr, dot(L, w));
             env_base = mix(env_sky, st.rgb, st.a * (1.0 - smoothstep(0.45, 0.8, rough)));
             env_sky = mix(env_sky, st.rgb, st.a);
+            if (coat > 0.0) {
+                // (the varnish over the flakes is a mirror: it shows houses, lamps and clouds with their edges, and with the
+                // flakes' blur alone a car had no shine but the sun's)
+                let sharp = street_mirror(rel, w, r.y, clamp(s.coat.y, 0.03, 0.5), ground_irr, dot(L, w));
+                let over = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), s.coat.y) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
+                env_sky = mix(over, sharp.rgb, sharp.a);
+            }
         }
         // (the flakes under a car's clear coat mirror the street too, as a blur)
         let keep = 1.0 - select(smoothstep(0.2, 0.5, rough), smoothstep(0.45, 0.8, rough), g_street > 0.0);

@@ -1548,7 +1548,7 @@ fn parked_neighbours_differ() {
     }
     let (white, estates) = (white as f32 / all as f32, estates as f32 / 8000.0);
     println!("white {white:.2}, estates {estates:.2}");
-    assert!((white - 0.30).abs() < 0.04 && (estates - 0.11).abs() < 0.03);
+    assert!((white - 0.255).abs() < 0.04 && (estates - 0.11).abs() < 0.03);
 }
 
 /// How far off is the place beside a car in the next lane, against the nearest point of that lane? (worst, share over 0.5 m)

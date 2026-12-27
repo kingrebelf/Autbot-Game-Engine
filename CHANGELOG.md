@@ -12,6 +12,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Cars by night
 - Street lamps and headlamps show as small bright images and streaks in the varnish of a car, and lit shop fronts along its sides.
+- Without ray tracing, the varnish shows houses, windows and clouds with clear edges and no longer as a blur.
 - The colours of cars follow what is sold today: fewer white and silver ones, more black and grey.
 
 ### Cars seen from two metres
