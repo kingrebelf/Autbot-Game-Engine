@@ -1411,11 +1411,11 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         let film_k = select(film_w * smoothstep(0.05, 0.2, film_w), 0.0, s.foliage > 0.5 || s.wrap > 0.0 || g_outer);
         let cover = min(film_k + mirror, 1.0);
         if (cover > 0.03) {
-            var sc = film_mirror(rel, s.up, frag, dist, mix(1.0, 0.15, min(mirror * 1.5, 1.0)));
+            var sc = film_mirror(rel, s.up, frag, dist, mix(1.0, mix(0.15, 0.55, g_stir), min(mirror * 1.5, 1.0)));
             // (at the faint rim of a puddle nobody sees what it mirrors)
             if (mirror > 0.03) {
                 let own = scene_reflection(rel, reflect(-v, n), s.n, frag, dist);
-                let k = own.a * (mirror - 0.03) / 0.97 / cover;
+                let k = own.a * (mirror - 0.03) / 0.97 / cover * (1.0 - 0.85 * g_stir);
                 sc = vec4f(mix(sc.rgb, own.rgb, k / max(k + sc.a * (1.0 - k), 1e-3)), k + sc.a * (1.0 - k));
             }
             refl = mix(refl, sc.rgb, sc.a * cover);
@@ -1606,7 +1606,7 @@ fn street_mirror(rel: vec3f, d: vec3f, y: f32, rough: f32, irr: vec3f, to_sun: f
         let on = step(0.68, hashf(i32(floor(bay.x)), i32(floor(bay.y)), 745u));
         seen += vec3f(1.0, 0.72, 0.42) * (0.35 * G.style.y * hides * (1.0 - tree) * mix(0.08, pane * on, sharp));
         // shop windows at the foot of a town's houses, lit all along but for the piers between them
-        let shop = smoothstep(0.5 - e, 0.7 + e, high) * (1.0 - smoothstep(3.4 - blur * 0.5, 3.6 + blur * 0.5, high)) * (1.0 - tree) * min(tall * 3.0, 1.0);
+        let shop = smoothstep(0.5 - e, 0.7 + e, high) * (1.0 - smoothstep(3.4 - blur * 0.5, 3.6 + blur * 0.5, high)) * (1.0 - tree) * min(tall * 8.0, 1.0);
         let open = step(0.3, hashf(i32(floor(along * 17.0 / 6.2)), 3, 748u));
         let pier = smoothstep(0.02, 0.05 + px * 0.1, 0.5 - abs(fract(along * 17.0 / 6.2) - 0.5));
         seen += vec3f(1.0, 0.86, 0.66) * (2.6 * G.style.y * shop * mix(0.6, open * pier, sharp));
@@ -1777,6 +1777,9 @@ fn puddle_cover(low: f32, flat: f32) -> f32 {
     return smoothstep(t - 0.03, t + 0.25, low) * flat * smoothstep(0.0, 0.2, lv);
 }
 
+// How far the rain blurs what a puddle mirrors, 0 near by (one sees the rings) .. 1 further off.
+var<private> g_stir: f32 = 0.0;
+
 // A puddle of cover `w` laid over a surface: the bed seen darker through clear water (and the dirt settled in
 // it), smooth (roughness 0.02), water's reflectance (f0 0.02), level, and while it rains ringed by the drops.
 // `wp`, `rot`: the body place and the body's rotation, for the rings.
@@ -1797,13 +1800,17 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, rel
     (*s).f0 = mix((*s).f0, mix(0.02, 0.03, hit), edge);
     (*s).ao = mix((*s).ao, 1.0, film);
     var n = normalize(mix((*s).n, (*s).up, film));
+    // How long a pixel is along the road, metres. A ring is some centimetres wide: where a pixel holds a whole one, its
+    // tilt would be a random one and the mirror image falls into flakes. There the rings only blur it (`g_stir`).
+    let along = dist * G.screen.w / max(-dot(rel, (*s).up) / max(dist, 0.01), 0.02);
+    g_stir = clamp(G.wet.z * 1.5, 0.0, 1.0) * smoothstep(0.02, 0.09, along);
     // (where the water is a film and no more, no ring stands on it)
     if (G.wet.z > 0.005 && dist < 25.0 && w > 0.03) {
-        n = normalize(n + rain_rings_fine(wp, rot, (*s).up, G.wet.z) * (w * (1.0 - smoothstep(8.0, 25.0, dist))));
+        n = normalize(n + rain_rings_fine(wp, rot, (*s).up, G.wet.z) * (w * (1.0 - smoothstep(8.0, 25.0, dist)) * (1.0 - smoothstep(0.015, 0.05, along))));
     }
     // (and the larger rings, which still show down the street)
     if (G.wet.z > 0.005 && dist > 6.0 && dist < 70.0 && w > 0.03) {
-        n = normalize(n + rain_rings(wp, rot, (*s).up, G.wet.z) * (0.5 * w * smoothstep(6.0, 16.0, dist) * (1.0 - smoothstep(40.0, 70.0, dist))));
+        n = normalize(n + rain_rings(wp, rot, (*s).up, G.wet.z) * (0.5 * w * smoothstep(6.0, 16.0, dist) * (1.0 - smoothstep(40.0, 70.0, dist)) * (1.0 - smoothstep(0.04, 0.12, along))));
     }
     // (Seen along the road the ripples show their near sides, tilted to the eye by about their own slope, and such a side
     // mirrors far less than level water does at that angle: a stirred puddle is a darker grey than a still one)

@@ -484,14 +484,15 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
         let on_road = st.net.carriageway(c.into());
         let len = path.len();
         if q.s > 2.0 && q.s < len - 2.5 {
-            for k in [1.0f32, 0.5, 0.0, -0.5] {
-                let l = q.lane * k;
-                let t: P2 = (c + right(d) * l).into();
-                if !st.net.solid(t, 0.3) && (on_road || !st.net.carriageway(t)) {
-                    lane = l;
-                    break;
-                }
-            }
+            // (a crossing is 3 m wide; on the pavement they keep a foot's width from the kerb and clear of lamp posts)
+            let most = if on_road { 1.2 } else { f32::MAX };
+            let free = |l: f32| {
+                let t = c + right(d) * l;
+                let kerb = t + right(d) * 0.25f32.copysign(l);
+                !st.net.solid(t.into(), 0.3) && (on_road || !st.net.carriageway(kerb.into()) && !st.net.at_post(t.into()))
+            };
+            // (a share of their own line, so that a narrow pavement does not put them all in one file along its edge)
+            lane = [1.0f32, 0.75, 0.5, 0.25, 0.0, -0.5].iter().map(|k| (q.lane * k).clamp(-most, most)).find(|l| free(*l)).unwrap_or(0.0);
         }
     }
     q.lane_now = lane;

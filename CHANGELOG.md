@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### People use the whole pavement
+- People walked in the same half metre of a pavement, however wide it was, and crossed the street in one tight bunch. They now use
+  most of the width of pavements and crossings, keep a foot's width from the kerb and go round lamp posts.
+
 ### Brooks that run
 - A brook on a hillside is one run of water from pool to pool. Its pools ended in hard, straight lines with dry stones between them, like
   sheets of glass laid one behind the other.
@@ -47,6 +51,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Drivers of pickups sit 4 cm lower.
 - The shadow that a street lamp gives a car begins at its tyres. It began a hand higher, and cars seemed to hang above the road (without ray tracing).
 - Twenty-four different people sit at the wheel of cars. There were twelve, some of them the same, so that two neighbours in traffic were often twins.
+- With ray tracing on, the paint, puddles and windows also show the lit street behind the camera: lamplight on houses, road and cars, and lit shops. It was dark there.
 
 ### Cars seen from two metres
 - Shadows on the road are soft in the paint of a car where no ray is traced for it: a door showed them with the steps of the shadow map.
@@ -190,6 +195,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
+### Calm puddles down the street
+- In rain a puddle some way off mirrors shop windows softly. The image used to break up into small square flakes; rings of drops
+  now show only where they are larger than a pixel.
 
 ### No glitter on wet roads at night
 - Patches of single bright dots on dark wet asphalt are gone: one look in three that met a far lamp counted in full.
@@ -3287,6 +3296,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   rolls of different age, patches and dried puddles from the air, and modern ones carry ducts, rooflights and a walkway.
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
+
+### Masonry towers with real windows
+- Single windows in the masonry of offices and towers have frames, sills with dirt running off them, lintels or architraves; each house divides its windows its own way.
+- Their cut stone: blocks of different tones with worn edges.
+- Shop windows round the corner sit in metal frames as well.
 
 ### Framed shop windows, cafes and offices lived in
 - Shop windows under offices sit in a metal frame with a sill; pale fronts no longer vanish in pale stone walls.
