@@ -1752,10 +1752,15 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
         // a car park goes whole, with the drive to it
         let ground = |f: &super::settlement::Feature| super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians());
         let lots: Vec<Obb> = s.plan.features.iter().filter(|f| f.kind == "parking").map(ground).filter(|o| hit(o)).collect();
-        if gone.is_empty() && lots.is_empty() {
+        // so does a cemetery at the edge of the town: its lawn lay over the road
+        let graves: Vec<Vec2> = s.plan.fields.iter().filter(|f| f.kind == "cemetery" && hit(&f.obb)).map(|f| f.obb.c).collect();
+        if gone.is_empty() && lots.is_empty() && graves.is_empty() {
             continue;
         }
         let st = Arc::make_mut(s);
+        let grave = |at: Vec2| graves.iter().any(|c| c.distance(at) < 2.0);
+        st.plan.fields.retain(|f| !(f.kind == "cemetery" && grave(f.obb.c)));
+        st.plan.features.retain(|f| !(f.kind == "cemetery" && grave(Vec2::new(f.pos[0], f.pos[2]))));
         st.plan.features.retain(|f| !matches!(f.kind.as_str(), "parking" | "drive") || !lots.iter().any(|o| o.overlaps(&ground(f))));
         let mut patches = std::collections::HashSet::new();
         // (what stood against their walls and before their doors goes with them)
@@ -1777,6 +1782,7 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
             match of("site").and_then(|v| v.as_u64()) {
                 Some(id) => gone.contains(&(id as usize)),
                 None if of("kind").is_some_and(|v| v == "yards") => patches.contains(&super::yards::patch_at(at)),
+                None if of("kind").is_some_and(|v| v == "cemetery" || v == "field_boundary") => grave(at),
                 // lamps, trees and benches along what is now a road
                 None if of("road").is_some() || of("feature").is_none() => false,
                 None if of("feature").is_some_and(|v| v == "parking" || v == "drive") => lots.iter().any(|o| o.overlaps(&foot_of(x))),
