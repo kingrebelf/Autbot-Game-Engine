@@ -373,7 +373,7 @@ pub fn drop_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3]) {
 /// Returns how far each vertex could come up again without coming through (`Form::clear`), for fine cloth.
 pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fine: bool) -> Vec<f32> {
     let base = &pack().base;
-    let out: Vec<Vec3> = p.refs.iter().zip(&p.ref_w).map(|(r, w)| (0..3).map(|j| skin[r[j] as usize] * w[j]).sum::<Vec3>().normalize_or(Vec3::Y)).collect();
+    let mut out: Vec<Vec3> = p.refs.iter().zip(&p.ref_w).map(|(r, w)| (0..3).map(|j| skin[r[j] as usize] * w[j]).sum::<Vec3>().normalize_or(Vec3::Y)).collect();
     // (collars stand up beside each other: they are not pressed)
     let flat = ["dress", "gown", "tunic", "vest", "chemise"].contains(&p.name.as_str());
     let neck: Vec<bool> = p.refs.iter().map(|r| base[r[0] as usize]).map(|b| !flat && b.y > 5.1 && b.x.abs() < 0.8).collect();
@@ -395,6 +395,16 @@ pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fin
         }
     }
     let was = p.pos.clone();
+    // (cloth has two vertices in one place where the pattern's pieces meet: they go in together, or the seam gapes)
+    let twins: Vec<Vec<usize>> = {
+        let mut at: std::collections::BTreeMap<[u32; 3], Vec<usize>> = Default::default();
+        was.iter().enumerate().for_each(|(i, q)| at.entry(q.to_array().map(f32::to_bits)).or_default().push(i));
+        at.into_values().filter(|g| fine && g.len() > 1).collect()
+    };
+    for g in &twins {
+        let n = g.iter().map(|&i| out[i]).sum::<Vec3>().normalize_or(Vec3::Y);
+        g.iter().for_each(|&i| out[i] = n);
+    }
     // (what was not pressed has nothing to come back from)
     let mut room: Vec<f32> = neck.iter().map(|&n| if n { 0.0 } else { 1.0 }).collect();
     // (never further than cloth lies off cloth)
@@ -456,6 +466,10 @@ pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fin
                     next[a] = next[a].max(deep[b] - fall);
                     next[b] = next[b].max(deep[a] - fall);
                 }
+            }
+            for g in &twins {
+                let most = g.iter().map(|&i| next[i]).fold(0.0, f32::max);
+                g.iter().for_each(|&i| next[i] = most);
             }
             if next == deep {
                 break;

@@ -3468,6 +3468,19 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Rank grass seen from the air is olive, not bright green, and its low shrubs have ragged outlines.
 - Near grass is drawn before the ground, so that ground hidden behind it is not shaded.
 
+### Chins, shoulders and shoulder seams (people version 91)
+
+- A face runs down to its chin in one line; it stepped in at the mouth and ended in a square jaw.
+- Men's shoulders are narrower, as most men's are.
+- Where cloth is pressed in under what is worn over it, both sides of a seam go in together: shoulder seams gaped under
+  scarves and jackets. A scarf no longer presses a sweater down through the shirt.
+- Hair at a woman's temple starts behind the fine hairs of the hairline, without dark notches, and partings are fainter.
+- Three of four people whose arms hang keep one hand before the thigh.
+- Nobody close by is drawn as the simple figure meant for people far away: right after an update, while bodies were made
+  anew, the first people on the pavement were dolls of a few boxes. The first dozen bodies are now made while the world
+  loads.
+- Eyes have an iris from the first moment, also while their picture still loads.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
