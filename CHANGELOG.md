@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Room at the street corner
+- People who wait at a red light no longer stand in one another. Those behind used to push through after three seconds; now they wait
+  too, and everyone at the kerb makes room.
+- Someone who walks on the inside of a tight corner no longer circles on the spot.
+- Lunch in a city runs from half past eleven until past one, so its avenues are nearly as full at one o'clock as at rush hour.
+
 ### Cars seen from two metres
 - Shadows on the road are soft in the paint of a car where no ray is traced for it: a door showed them with the steps of the shadow map.
 - Daylight no longer comes through a wheel arch along a gap between its lining and its inner wall.

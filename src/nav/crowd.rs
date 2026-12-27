@@ -68,6 +68,10 @@ pub struct Walker {
     look: f32,
     cap: f32,
     side: f32,
+    /// away from whoever stands in the same spot, m/s
+    apart: P2,
+    /// behind people who wait for the lights they need themselves
+    waits: bool,
     lane_now: f32,
     leader_s: Option<f32>,
     behind: f32,
@@ -103,6 +107,8 @@ impl Walker {
             look,
             cap: f32::MAX,
             side: 0.0,
+            apart: [0.0; 2],
+            waits: false,
             lane_now: 0.0,
             leader_s: None,
             behind: 0.0,
@@ -305,10 +311,11 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
     let r = right(dir);
     let (mut cap, mut side) = (f32::MAX, 0.0f32);
     let mut queue = false;
+    let (mut apart, mut waits) = (Vec2::ZERO, false);
     if me.ghost <= 0.0 {
         // the free side when overtaking: -1 left, 1 right
         let mut blocked = [0.0f32; 2];
-        let mut slow: Option<(f32, f32, f32)> = None; // (gap, their speed along our way, their side)
+        let mut slow: Option<(f32, f32, f32, bool)> = None; // (gap, their speed along our way, their side, waiting for the lights)
         hash.near(me.pos, |j| {
             if j == i {
                 return;
@@ -329,6 +336,11 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
             if dist < room {
                 let push = if dist > 1e-3 { -lat / dist } else if me.id < o.id { 1.0 } else { -1.0 };
                 side += push * (room - dist) / room * 1.6;
+            }
+            // bodies need room whichever way they face
+            if dist < touch - 0.06 {
+                let away = if dist > 0.02 { -d / dist } else { Vec2::from_angle(me.id as f32 * 2.4) };
+                apart += away * ((touch - dist) / touch * 1.5);
             }
             if going.is_none() || company {
                 return;
@@ -352,7 +364,7 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
             } else if ahead > 0.0 && lat.abs() < touch + 0.08 && along < me.speed - 0.1 {
                 let gap = ahead - touch;
                 if slow.is_none_or(|s| gap < s.0) {
-                    slow = Some((gap, along.max(0.0), lat));
+                    slow = Some((gap, along.max(0.0), lat, o.waits || o.hold == Hold::Kerb));
                 }
             } else if near < want && t > 0.0 && t < 2.0 && along.abs() <= 0.8 && ov.length() > 0.3 {
                 // someone crossing in front: slow a little and pass behind them
@@ -361,9 +373,10 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
                 cap = cap.min(me.speed * (0.55 + 0.45 * t / 2.0));
             }
         });
-        if let Some((gap, along, lat)) = slow {
+        if let Some((gap, along, lat, lights)) = slow {
             cap = cap.min((along + (gap - 0.35) * 1.4).max(0.0));
             queue = along < 0.15 && gap < 0.9;
+            waits = lights && queue;
             // past them, on the side with more room (left when it is all the same)
             let to = if blocked[0] + (lat < -0.05) as i32 as f32 <= blocked[1] + (lat > 0.05) as i32 as f32 { -1.0 } else { 1.0 };
             if gap < 2.5 {
@@ -484,6 +497,9 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
     q.lane_now = lane;
     q.cap = cap;
     q.side = side.clamp(-1.0, 1.0);
+    q.apart = apart.clamp_length_max(0.8).into();
+    // (whoever turns off before the crossing does not wait for it)
+    q.waits = waits && q.path.as_ref().is_some_and(|p| p.crossings.iter().any(|c| c.s0 > q.s - 0.4 && c.s0 - q.s < 8.0 && q.go != c.s0));
     q.hold = hold;
     q.leader_s = leader_s;
     q.behind = behind;
@@ -556,7 +572,10 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
         let ahead = (0.7 + speed * 0.7).min(left.max(0.05));
         let (t, d) = path.at(q.s + ahead);
         let fade = (left / 2.5).min(1.0);
-        let target = Vec2::from(t) + right(Vec2::from(d)) * q.lane_now * fade;
+        // (the inside of a corner is short: far to the side of it they would stand on their own target for good)
+        let turns = Vec2::from(d).dot(Vec2::from(path.at(q.s).1)) < 0.9;
+        let lane = if turns { q.lane_now.clamp(-ahead * 0.45, ahead * 0.45) } else { q.lane_now };
+        let target = Vec2::from(t) + right(Vec2::from(d)) * lane * fade;
         let past = || Vec2::from(path.at((q.s + 7.0).min(path.len())).0);
         let target = round_cars(st.movers, p, target, past, q.radius);
         let to = target - p;
@@ -569,6 +588,7 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
         if q.hold != Hold::Kerb {
             want += right(Vec2::from(path.at(q.s).1)) * q.side * if run { 1.4 } else { 0.7 };
         }
+        want += Vec2::from(q.apart);
         // (someone may be standing on the very spot: close by will do)
         if left < 0.35 || left < 2.5 && q.stuck > 1.2 {
             q.arrived = true;
@@ -577,6 +597,9 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
         // someone wants past: shuffle aside
         let f = Vec2::new(q.yaw.sin(), q.yaw.cos());
         want = right(f) * q.side * 0.6;
+    }
+    if !moving && !q.told {
+        want += Vec2::from(q.apart);
     }
     // bodies have mass
     let amax = if run { 6.0 } else { 2.6 } * if want.length_squared() < v.length_squared() { 1.4 } else { 1.0 };
@@ -599,6 +622,11 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
             nv = (np - p) / dt;
             q.lane_now = 0.0;
         }
+        // (made room for others at the kerb: not by stepping into the road)
+        if q.hold == Hold::Kerb && st.net.carriageway(np.into()) && !st.net.carriageway(q.pos) {
+            np = p;
+            nv = Vec2::ZERO;
+        }
         // getting nowhere for a while: push through (after that they squeeze past one another)
         let wants = q.hold != Hold::Kerb && !q.told;
         if q.s > q.mark + 0.15 || q.s < q.mark - 1.0 {
@@ -606,7 +634,8 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
             q.stuck = 0.0;
         } else if wants {
             q.stuck += dt;
-            if q.stuck > 3.0 {
+            // (nobody pushes through people who wait for the same lights)
+            if q.stuck > if q.waits { 60.0 } else { 3.0 } {
                 q.ghost = 2.5;
                 q.stuck = 0.0;
                 q.cap = f32::MAX;
@@ -798,6 +827,59 @@ mod tests {
             }
             assert!(w.iter().all(|q| q.arrived), "{k}: {:?}", w.iter().map(|q| q.pos).collect::<Vec<_>>());
         }
+    }
+
+    /// Two bunches meet at a crossing with lights, one of them held up by people who turn off: nobody stands or walks in
+    /// somebody else, and everyone gets over.
+    #[test]
+    fn a_crowd_at_the_lights_keeps_apart() {
+        let net = WalkNet::default();
+        let cross = |a: P2, b: P2| {
+            let mut p = Path::new(vec![a, [0.0, 0.0], [12.0, 0.0], b]);
+            let s0 = Vec2::from(a).length();
+            p.crossings.push(crate::nav::walk::Cross { s0, s1: s0 + 12.0, id: Some(CrossingId { owner: 4, idx: 0, mid: false }) });
+            p
+        };
+        let mut w: Vec<Walker> = (0..36u32)
+            .map(|i| {
+                let k = (i / 3) as f32 * 1.3 + (i % 3) as f32 * 0.4;
+                let (a, path) = match i % 3 {
+                    0 => ([-4.0 - k, 0.0], cross([-4.0 - k, 0.0], [30.0, 0.0])),
+                    1 => ([0.0, -4.0 - k], cross([0.0, -4.0 - k], [12.0, 20.0])),
+                    _ => {
+                        let mut p = cross([-4.0 - k, 0.0], [30.0, 0.0]);
+                        p.pts.iter_mut().for_each(|q| q[0] = 12.0 - q[0]);
+                        ([16.0 + k, 0.0], p)
+                    }
+                };
+                let mut q = Walker::new(i, a, 0.0, 1.1 + (i % 5) as f32 * 0.12);
+                q.lane = 0.2 + (i % 4) as f32 * 0.3;
+                q.follow(Arc::new(path), 0.0);
+                q
+            })
+            .collect();
+        let mut h = Hash::default();
+        let mut inside = [0.0f32; 3];
+        for n in 0..(150 * 30) {
+            let t = n as f32 / 30.0;
+            let light = |_: CrossingId| if t > 30.0 && t % 40.0 < 20.0 { WalkState::Walk } else { WalkState::DontWalk };
+            step(&mut w, &mut h, &Street { net: &net, movers: &[], signal: &light }, 1.0 / 30.0);
+            for i in 0..w.len() {
+                for j in 0..i {
+                    let d = Vec2::from(w[i].pos).distance(w[j].pos.into());
+                    if !w[i].arrived && !w[j].arrived && d < 0.3 {
+                        inside[if t < 40.0 { 0 } else { 1 }] += 1.0 / 30.0;
+                    }
+                }
+            }
+            if t == 38.0 {
+                inside[2] = w.iter().filter(|q| q.hold == Hold::Kerb).count() as f32;
+            }
+        }
+        // (264 and 166 s when those behind pushed through after three seconds)
+        println!("inside one another: {:.1} s waiting, {:.1} s crossing; {} at the kerb; {} left", inside[0], inside[1], inside[2], w.iter().filter(|q| !q.arrived).count());
+        assert!(w.iter().all(|q| q.arrived), "{:?}", w.iter().filter(|q| !q.arrived).map(|q| (q.id, q.pos, q.hold)).collect::<Vec<_>>());
+        assert!(inside[0] < 6.0 && inside[1] < 12.0, "{inside:?}");
     }
 
     #[test]
