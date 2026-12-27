@@ -80,6 +80,12 @@ impl Default for Pattern {
 }
 
 
+/// The upper edge of what hangs from the waist: with legs, a little lower over the hips, where the body lifts it.
+fn waist_at(pat: &Pattern, b: Vec3) -> f32 {
+    let side = b.x.abs() / (b.x * b.x + b.z * b.z).sqrt().max(1e-3);
+    pat.waist - if pat.leg.is_some() && pat.waist < 6.0 { 0.10 * sstep(0.55, 0.95, side) } else { 0.0 }
+}
+
 /// How far a place lies outside the neck opening.
 pub fn neck_field(b: Vec3, [r, scoop, vee]: [f32; 3]) -> f32 {
     let d = b - Vec3::new(0.0, 5.72, 0.10);
@@ -197,7 +203,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
                 f = f.min(-past + 0.02 - pit(q.y));
             }
         } else {
-            f = f.min(pat.waist - q.y).min(-past);
+            f = f.min(waist_at(pat, q) - q.y).min(-past);
         }
         f = f.min(match pat.leg {
             Some(l) => q.y - l,
@@ -231,7 +237,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
             c.trim(|v| -cut::arm(v.b) - pit(v.b.y));
         }
     } else {
-        c.trim(|v| pat.waist - v.b.y);
+        c.trim(|v| waist_at(pat, v.b) - v.b.y);
     }
     match pat.leg {
         Some(l) => c.trim(|v| v.b.y - l),

@@ -260,7 +260,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
         pat.band = [0.34, 1.0];
         if alone {
             // (pulled up a little as it is worn: it stands out over the waistband and falls back on it)
-            pat.band[0] = 0.15;
+            pat.band[0] = 0.30;
             pat.full = 0.24;
             pat.ease += 0.09;
             pat.fall *= 0.5;
@@ -837,8 +837,10 @@ fn belt(m: &Made, g: &Garment, over_all: bool, waist: f32, r: &Resolved, fine: F
     let h = if sash { 1.35 } else if over_all { 0.42 } else { 0.32 };
     let mut b = Bit::default();
     let n = if fine.small { 26 } else { 10 };
+    // (it goes with the edge of the trousers, lower over the hips: tailor.rs `waist_at`)
+    let low = |a: f32| if sash || over_all { 0.0 } else { 0.10 * sstep(0.12, 0.42, a) * sstep(0.88, 0.58, a) };
     for s in [1.0f32, -1.0] {
-        b.add(f.patch(n, if sash { 5 } else { 3 }, |a, t| [s * (a * 5.2), y + h * (0.5 - t)], |_, t| if sash { 0.007 } else { 0.0045 } + if sash { 0.004 * (t * 3.1416).sin() } else { 0.0012 }));
+        b.add(f.patch(n, if sash { 5 } else { 3 }, |a, t| [s * (a * 5.2), y - low(a) + h * (0.5 - t)], |_, t| if sash { 0.007 } else { 0.0045 } + if sash { 0.004 * (t * 3.1416).sin() } else { 0.0012 }));
     }
     let mut extra = vec![];
     if !sash && fine.small {
@@ -851,7 +853,7 @@ fn belt(m: &Made, g: &Garment, over_all: bool, waist: f32, r: &Resolved, fine: F
         if over_all {
             b.add(f.patch(3, 10, |a, t| [0.45 + (a - 0.5) * 0.30 + t * 0.10, y - 0.05 - t * 1.3], |_, _| 0.009));
         } else {
-            b.add(f.patch(4, 3, |a, t| [0.22 + a * 0.85, y + h * 0.95 * (0.5 - t)], |_, _| 0.0085));
+            b.add(f.patch(4, 3, |a, t| [0.22 + a * 0.85, y - low((0.22 + a * 0.85) / 5.2) + h * 0.95 * (0.5 - t)], |_, _| 0.0085));
         }
     } else if sash {
         b.add(f.patch(6, 6, |a, t| [2.0f32.mul_add(a, 4.2), y + 0.9 * (0.5 - t)], |a, t| 0.02 + 0.045 * (a * 3.1416).sin() * (t * 3.1416).sin()));
