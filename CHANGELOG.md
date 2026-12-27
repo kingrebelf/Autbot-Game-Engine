@@ -3671,6 +3671,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 
 ### People: worn denim (people version 97)
 - Jeans are rubbed pale thread by thread, down the leg, instead of in soft cloudy patches on the thighs.
+- The seam on top of a shoulder is a thin line; it stood up as a plank with square ends.
 
 ## 0.1.0
 

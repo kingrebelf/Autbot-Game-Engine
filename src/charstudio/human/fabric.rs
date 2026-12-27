@@ -166,6 +166,15 @@ impl Canvas {
             *h += 0.16 * noise(t * 9.0, 3.0, 71) * (-(c / 0.10).powi(2)).exp();
         });
     }
+    /// The seam on top of a shoulder: cloth lies flat there and the picture is drawn out wide, so that a seam as thick as
+    /// the others stood up as a plank with square ends. It comes and goes softly.
+    fn shoulder_seam(&mut self, u: f32, from: f32, to: f32) {
+        self.line(&[[u, from], [u, to]], 0.10, |c, t, g, h| {
+            let k = sm(0.0, 0.25, t) * sm(0.0, 0.25, (to - from).abs() - t);
+            *g *= 1.0 - k * (0.30 * (-(c / 0.008).powi(2)).exp() + 0.08 * (-(c / 0.03).powi(2)).exp());
+            *h -= 0.30 * k * (-(c / 0.012).powi(2)).exp();
+        });
+    }
     /// A row of stitches: thread lying in little dents. `tone`: the thread against the cloth.
     fn stitch(&mut self, p: &[[f32; 2]], tone: f32) {
         self.line(p, 0.05, |c, t, g, h| {
@@ -521,7 +530,8 @@ fn paint(kind: &str) -> Canvas {
     let knit = matches!(kind, "knitwear" | "hoodie" | "tee");
     for u in [2.6, -2.6] {
         c.seam(&[t(u, 4.0), t(u, low)]);
-        c.seam(&[t(u, 6.0), t(u, 4.9)]);
+        let (p, q) = (t(u, 6.0), t(u, 4.9));
+        c.shoulder_seam(p[0], p[1], q[1]);
     }
     c.seam(&[a(2.47, 0.2), a(2.47, 4.6)]);
     c.seam(&[a(-2.47, 0.2), a(-2.47, 4.6)]);
