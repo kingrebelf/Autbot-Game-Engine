@@ -45,6 +45,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The colours of cars follow what is sold today: fewer white and silver ones, more black and grey.
 - The black edge baked round a windscreen goes all the way along the pillars. Patches of it were missing, and what was left looked like a dark flap in front of the driver.
 - Drivers of pickups sit 4 cm lower.
+- The shadow that a street lamp gives a car begins at its tyres. It began a hand higher, and cars seemed to hang above the road (without ray tracing).
+- Twenty-four different people sit at the wheel of cars. There were twelve, some of them the same, so that two neighbours in traffic were often twins.
 
 ### Cars seen from two metres
 - Shadows on the road are soft in the paint of a car where no ray is traced for it: a door showed them with the steps of the shadow map.

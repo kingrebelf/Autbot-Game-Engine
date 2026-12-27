@@ -1,4 +1,4 @@
-//! The people at the wheel of traffic cars. A dozen of the character generator's crowd bodies are posed once in its
+//! The people at the wheel of traffic cars. Two dozen of the character generator's crowd bodies are posed once in its
 //! `drive` clip and frozen into meshes that all cars share: behind the glass, a few metres off, nobody sees that they
 //! hold still, and they cost one instance each instead of a skeleton.
 
@@ -10,7 +10,9 @@ use glam::{Mat4, Vec3};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// How many different ones there are.
-pub const PEOPLE: usize = 12;
+pub const PEOPLE: usize = 24;
+/// From the hips to the top of the hair at most, metres.
+const TALLEST: f32 = 0.79;
 
 enum Seat {
     Empty,
@@ -27,8 +29,11 @@ fn seats() -> &'static Mutex<Vec<Seat>> {
 
 /// Someone sitting at a wheel, in the car frame (right, up, back) with the hips at the origin.
 pub fn sitting(who: usize) -> Result<Mesh, String> {
-    let (female, age) = (who % 2 == 1, [24.0, 45.0, 36.0, 68.0, 52.0, 29.0][who % 6]);
-    let look = crate::charstudio::resident_look(female, age, [0.1, 0.3, 0.75, 0.2, 0.5, 0.9, 0.05, 0.4][who % 8], who as u32 * 7919 + 3, "", "middle", false, false);
+    // (every one of them another mix of sex, age and skin: the bodies come in three ages of adults and six skins)
+    let (female, pair) = (who % 2 == 1, who / 2);
+    let age = [24.0, 45.0, 68.0][pair % 3];
+    let skin = ((pair * 5 + pair / 6 + who % 2 * 2) % 6) as f32 / 6.0 + 0.08;
+    let look = crate::charstudio::resident_look(female, age, skin, who as u32 * 7919 + 3, "", "middle", false, false);
     let (_, m) = crate::charstudio::body_of(&look)?;
     let clip = m.clip("drive").ok_or("the body has no drive clip")?;
     let pose = m.pose(Some(clip), 0.0);
@@ -47,6 +52,11 @@ pub fn sitting(who: usize) -> Result<Mesh, String> {
         v.pos = [-p.x, y - 0.35 * back, back - p.z];
         let n = crate::anim::unpack_snorm(v.normal);
         v.normal = crate::treegen::pack_snorm(Vec3::new(-n.x, n.y, -n.z));
+    }
+    // (whoever has hair that stands up would put it above the side window)
+    let top = out.vertices.iter().map(|v| v.pos[1]).fold(0.0, f32::max);
+    if top > TALLEST {
+        out.vertices.iter_mut().for_each(|v| v.pos = v.pos.map(|x| x * TALLEST / top));
     }
     Ok(out)
 }
