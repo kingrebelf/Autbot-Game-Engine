@@ -5966,9 +5966,9 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // (never evenly spread, or a brow in the sun shines like wax)
     let film = clamp(0.5 + 1.1 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.0, 1.0);
     // (one shine from brow to chin is rubber: the cheeks' sides and the jaw are dull, brow and nose carry a film)
-    var rough = (*s).rough + 0.12 - 0.24 * oil * film + 0.18 * (mid.w - 0.5) + 0.05 * who.y;
-    rough = mix(rough, 0.45 + 0.14 * (mid.w - 0.5), lips * 0.8);
-    rough = mix(rough, 0.42, rim);
+    var rough = (*s).rough + 0.12 - 0.32 * oil * film + 0.18 * (mid.w - 0.5) + 0.05 * who.y;
+    rough = mix(rough, 0.31 + 0.16 * (mid.w - 0.5), lips * 0.9);
+    rough = mix(rough, 0.24, rim);
     var cavity = 1.0;
     let bent = (*s).n;
     if (dist < PORES_FAR) {
@@ -6024,7 +6024,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     cavity = mix(cavity, 1.0, 0.8 * tears);
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
     (*s).rough = clamp(rough, 0.12, 0.85);
-    (*s).f0 = 0.028 * cavity * mix((0.62 + 0.45 * film) * (0.8 + 0.55 * oil), 1.25, lips);
+    (*s).f0 = 0.028 * cavity * mix((0.62 + 0.45 * film) * (0.8 + 0.70 * oil), 1.45, lips);
     // how curved the part is: a head's 8/m, a nose's or an ear's 60
     (*s).coat.w = mix((*s).coat.w, 52.0 * z.w, near);
     // light goes further in fair skin; melanin stops it near the surface
