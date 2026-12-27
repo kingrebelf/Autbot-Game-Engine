@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Evenings out
+- People of a town have evenings out: dinner, a bar, a walk between them, one grown-up in six on a working day and one in four on
+  Fridays and Saturdays. At half past ten at night downtown had nobody on foot.
+- Nobody takes a nap at half past six any more (a quarter of a city did), and people go to bed on Fridays at hours that people keep.
+
 ### Lunch in town
 - At lunch people go further from the office, look into a shop and walk on round another corner while the hour lasts: at one o'clock
   about a third more people are on foot in a big city, nearly as many as at a quarter to six.
