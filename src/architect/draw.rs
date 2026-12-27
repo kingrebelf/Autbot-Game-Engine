@@ -210,7 +210,10 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
         if super::yards::is_lawn(&pt.era, &pt.region, &s.kind) {
             continue; // laid out as a park with the yards
         }
-        draw_patch(&mut pt, "square", Vec2::from(s.centre), Vec2::from(s.size), s.angle_deg, square_surface(plan));
+        // (without kerbs the stones of a square run on into the streets round it, which lie a stride off: streets.rs `old_ways`)
+        let joined = plan.roads.iter().any(|r| r.role == "square" && r.drawn_sidewalk() == 0.0) && plan.squares.first().is_some_and(|q| q.centre == s.centre);
+        let more = if joined { 2.0 * (super::streets::SQUARE_GAP + 1.0) } else { 0.0 };
+        draw_patch(&mut pt, "square", Vec2::from(s.centre), Vec2::from(s.size) + more, s.angle_deg, square_surface(plan));
     }
     super::trails::draw_trails(&mut pt, plan);
     // walls and towers
@@ -1150,8 +1153,11 @@ fn road_row(bd: &Bed, s: f32, offs: &[f32], ground: &dyn Fn(f32, f32) -> f32) ->
             0.0
         };
         if o.abs() > hw + 0.01 && !deck && !e.open {
-            let run = bank_reach(ground, q, dir, y, o.abs() - hw).min(limit - walk);
-            q += dir * run;
+            let fill = y - ground(q.x, q.y);
+            // (a street without kerbs has no verge of its own where it lies level with the land: its edge goes straight
+            // into the ground, and what grows there grows up to it)
+            let run = if bd.worn && fill < 0.35 { ((fill.max(0.0) + 0.25) * 1.8).max(0.45) } else { bank_reach(ground, q, dir, y, o.abs() - hw) };
+            q += dir * run.min(limit - walk);
             y = ground(q.x, q.y).min(y) - 0.25;
         }
         Vec3::new(q.x, y, q.y)
@@ -1291,7 +1297,7 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
     let to_local = pt.local_frame(origin);
     let nx = (size.x / cell).ceil().max(1.0) as usize;
     let nz = (size.y / cell).ceil().max(1.0) as usize;
-    let skirt = 0.6;
+    let skirt = if surface == "cobbles" || surface == "setts" { 0.45 } else { 0.6 };
     // a grid over the patch plus a skirt all round that runs down under the grass
     let mut offs: Vec<f32> = vec![-size.x * 0.5 - skirt];
     offs.extend((0..=nx).map(|i| -size.x * 0.5 + size.x * i as f32 / nx as f32));
@@ -1304,6 +1310,8 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
     // The soil of a field sinks into the ground over its last few metres, here sooner and there later: it ends in bays and
     // tongues where the wild margin grows in, not along a ruler. (A paddy has its bund.)
     let ragged = surface.starts_with("crop:") && surface != "crop:5" && size.min_element() > 12.0;
+    // The stones of a square dip a little at its edge, into the land or under the street that lies along it.
+    let dips = what == "square" && matches!(surface, "cobbles" | "setts" | "earth" | "dirt" | "gravel");
     let sink = |i: usize, j: usize| {
         let h = (fxhash(&format!("{:.1}{:.1}/{i}/{j}", c.x, c.y)) % 1000) as f32 / 1000.0;
         match i.min(offs.len() - 1 - i).min(j).min(zs.len() - 1 - j) {
@@ -1317,7 +1325,7 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
         offs.iter().enumerate().map(|(i, &lx)| {
             let q = c + ax * lx + az * lz;
             let rim = j == 0 || j + 1 == zs.len() || i == 0 || i + 1 == offs.len();
-            let y = if rim { ground(q.x, q.y) - 0.3 } else { paving_level(&own, q, reach) - if ragged { sink(i, j) } else { 0.0 } };
+            let y = if rim { ground(q.x, q.y) - 0.3 } else { paving_level(&own, q, reach) - if ragged { sink(i, j) } else if dips && i.min(offs.len() - 1 - i).min(j).min(zs.len() - 1 - j) == 1 { 0.1 } else { 0.0 } };
             to_local(Vec3::new(q.x, y, q.y)).to_array()
         }).collect()
     }).collect();
