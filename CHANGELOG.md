@@ -6,6 +6,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
+- The waves that feed it now fall as whole white breakers with a sheet of torn foam behind them, where there were a few thin streaks. The
+  water on the sand is milky with air instead of clear as a pool, and the sand it has just left is darker and shines.
 
 ### Full avenues downtown
 - People walk along the main streets, where the shops and stops are, unless the way round is a third longer, so the avenues of a
