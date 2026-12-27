@@ -205,6 +205,9 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
         // (a man's lips are the thinner, and MakeHuman's foreheads high ones)
         let usual = match *n {
             "lip_fullness" => -0.35 * r.sex * grown,
+            // (nor are women's heads as broad for their necks and eyes)
+            "jaw_width" => -0.30 * (1.0 - r.sex) * grown,
+            "eye_size" => 0.14 * (1.0 - r.sex) * grown,
             "forehead" => -0.30 * grown,
             _ => 0.0,
         };
@@ -255,7 +258,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             "x_brow_angle" => x += 0.85,
             // (a little: lifted in everybody, all of them wore the same smile)
             "x_mouth_ang" => x = (x * 0.8 + 0.32).max(0.08),
-            "x_head_oval" => x += 0.22 * (1.0 - r.sex),
+            "x_head_oval" => x += 0.40 * (1.0 - r.sex),
             "x_belly" => x = (fat * 0.8).max(0.0) * grown,
             _ => {}
         }

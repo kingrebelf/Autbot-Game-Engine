@@ -42,3 +42,6 @@ characters/cache/
 # Light copies of the prop library's models (tools/props/build_pack.py makes them)
 assets/props/
 __pycache__/
+
+# What the engine keeps to start faster (shaders, textures, planets).
+/cache/

@@ -228,12 +228,18 @@ fn vnoise_d(p: vec2f, s: u32) -> vec3f {
     let f = p - i;
     let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     let du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    let ix = i32(i.x);
-    let iy = i32(i.y);
-    let a = hashf(ix, iy, s) * 2.0 - 1.0;
-    let b = hashf(ix + 1, iy, s) * 2.0 - 1.0;
-    let c = hashf(ix, iy + 1, s) * 2.0 - 1.0;
-    let d = hashf(ix + 1, iy + 1, s) * 2.0 - 1.0;
+    // (hashf at the four corners, what they share worked out once: this stands some hundred times in the entities' shader
+    // and was a third of all its code)
+    let hx = bitcast<u32>(i32(i.x)) * 0x8da6b343u + vec2u(0u, 0x8da6b343u);
+    let hy = (bitcast<u32>(i32(i.y)) * 0xd8163841u + vec2u(0u, 0xd8163841u)) ^ vec2u(s * 0xcb1ab31fu);
+    var h = hx.xyxy ^ hy.xxyy;
+    h = (h ^ (h >> vec4u(15u))) * 0x2c1b3c6du;
+    h = (h ^ (h >> vec4u(12u))) * 0x297a2d39u;
+    let q = vec4f((h ^ (h >> vec4u(15u))) >> vec4u(8u)) * (1.0 / 16777216.0) * 2.0 - 1.0;
+    let a = q.x;
+    let b = q.y;
+    let c = q.z;
+    let d = q.w;
     let k1 = b - a;
     let k2 = c - a;
     let k4 = a - b - c + d;

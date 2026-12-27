@@ -2681,6 +2681,12 @@ impl Engine {
 
     /// Draw a frame into the window's surface texture (in HDR when the window is: `Renderer::set_hdr`) and do `after`
     /// (show it), both beside the next `update` (render_ahead.rs).
+    /// The bodies are known: start on the shaders of their ground, before the towns are built (the first call counts).
+    pub fn start_ground_pipelines(&self) {
+        let shaped = self.cosmos.bodies.iter().any(|b| b.data.shape.as_ref().is_some_and(|s| s.field) || b.data.geo.is_some());
+        self.renderer.start_pipelines(shaped, self.settings.ground_cache);
+    }
+
     pub fn render_window(&mut self, out: wgpu::TextureView, w: u32, h: u32, after: crate::render_ahead::After) {
         // (the stats HUD would draw under the Studio's panels; the Studio shows FPS in its own toolbar)
         let hud = self.settings.hud && !crate::studio::active(self);
@@ -3759,6 +3765,7 @@ impl Engine {
             self.stamps.iter_mut().for_each(|s| s.height += 1.0e7 * (s.kind < 0.5) as i32 as f32);
         }
         self.set_universe(universe)?;
+        self.start_ground_pipelines();
         let old_world = noise::WorldParams { seed: self.settings.seed, size: self.settings.world_size, water_level: self.settings.water_level };
         let old_ground = |x: f32, z: f32, stamps: &[noise::Stamp]| noise::terrain_height(Vec2::new(x, z), &old_world, stamps);
         let mut old_stamps: Vec<noise::Stamp> = vec![];

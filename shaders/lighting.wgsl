@@ -651,8 +651,11 @@ fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
 
 fn room_light(p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     room_outside(LL.l[room_base(rm_a) + 1u].dir_inner.xyz, up, sun);
-    var e = room_light_one(rm_a, p, n, up, sun) * rm_wa;
-    if (rm_n > 1u) { e += room_light_one(rm_b, p, n, up, sun) * rm_wb; }
+    var e = vec3f(0.0);
+    for (var i = 0u; i < 2u; i++) {
+        if (i > 0u && rm_n <= 1u) { break; }
+        e += room_light_one(select(rm_a, rm_b, i > 0u), p, n, up, sun) * select(rm_wa, rm_wb, i > 0u);
+    }
     return e;
 }
 
