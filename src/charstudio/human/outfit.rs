@@ -405,7 +405,8 @@ fn modern(w: &Who, d: &mut Draw) {
             _ if !w.man && l < 0.12 => "leggings",
             _ if !w.man && l < 0.22 => "skirt",
             _ if (child || young) && l < 0.30 => "joggers",
-            _ if !old && l < 0.40 => "shorts",
+            // (one grown-up in ten: this is a street, not a beach)
+            _ if !old && l < if child { 0.40 } else { [[0.28, 0.12], [0.38, 0.40]][young as usize][w.man as usize] } => "shorts",
             _ if old && l < 0.45 => "trousers",
             _ if l < 0.62 => "chinos",
             _ => "jeans",
