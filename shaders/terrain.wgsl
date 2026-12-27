@@ -1431,39 +1431,53 @@ fn ground_read(layer: i32, uv: vec2f, dx: vec2f, dy: vec2f) -> GroundRead {
 // out all that the short one still shows). Patches 11 m across go when a pixel covers 6 m, shrubs 5 m apart at 3 m, tussocks
 // 2.7 m apart at 1.6 m.
 struct Mosaic { tint: vec3f, slope: vec3f };
-fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32) -> Mosaic {
+// `kept`: 1 on a town's green. It is grazed and walked on: no shrubs, no tracks of its own (trails.rs lays those from the
+// streets), but tufts the beasts leave standing, and dark rank grass where the water stays.
+fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32) -> Mosaic {
     let pw = w * (1.0 - smoothstep(2.6, 6.0, px));
     if (pw <= 0.0) { return Mosaic(vec3f(1.0), vec3f(0.0)); }
     let p = vnoise3(wp, 3, 5u, 61u);
     let edge = 0.06 + 0.04 * px;
-    let q = p.x * 0.85 - drift * 0.5;
-    let tall = smoothstep(-edge, edge, q - 0.10);
-    let grazed = smoothstep(-edge, edge, -q - 0.26);
-    var c = mix(vec3f(1.0), vec3f(0.64, 0.70, 0.60), tall) * mix(vec3f(1.0), vec3f(1.30, 1.16, 0.96), grazed);
-    // (the tall patch stands knee-high: its near rim is lit or shaded)
-    var g = p.yzw * (0.16 * tall * (1.0 - tall) * 4.0 * pw);
     let tw = 1.0 - smoothstep(0.6, 1.6, px);
     var t = vec4f(0.0);
     if (tw > 0.0) { t = vnoise3(wp, 3, 3u, 71u); }
-    let sw = 1.0 - smoothstep(1.4, 3.2, px);
+    // (single tufts, a stride across and less)
+    let fw = 1.0 - smoothstep(0.25, 0.7, px);
+    var u = vec4f(0.0);
+    if (fw > 0.0) { u = tnoise3(wp, 3, 1u, 73u) * fw; }
+    // (the tufts fray every outline: a smooth one is a blot)
+    let fray = 0.22 * tw * t.x + 0.26 * u.x;
+    let q = p.x * 0.85 - drift * 0.5 + fray;
+    let soft_edge = edge + 0.16 * kept;
+    let tall = smoothstep(-soft_edge, soft_edge, q - 0.10);
+    let grazed = smoothstep(-soft_edge, soft_edge, -q - 0.26);
+    var c = mix(vec3f(1.0), vec3f(0.64, 0.70, 0.60), tall) * mix(vec3f(1.0), vec3f(1.30, 1.16, 0.96), grazed);
+    // (the tall patch stands knee-high: its near rim is lit or shaded)
+    var g = p.yzw * (0.16 * tall * (1.0 - tall) * 4.0 * pw);
+    let sw = (1.0 - smoothstep(1.4, 3.2, px)) * (1.0 - kept);
     if (sw > 0.0) {
-        // (the tussocks break up their outline: a smooth one is a blot)
         // low shrubs, in company: more of them in the tall grass, few on the grazed turf
         let d = vnoise3(wp, 3, 4u, 67u);
         let soft = 0.03 + 0.05 * px;
-        let shrub = smoothstep(-soft, soft, d.x - 0.44 + 0.14 * tall * p.x - 0.16 * grazed + 0.45 * tw * t.x) * sw;
+        let shrub = smoothstep(-soft, soft, d.x - 0.44 + 0.14 * tall * p.x - 0.16 * grazed + 0.45 * tw * t.x + 0.45 * u.x) * sw;
         c *= mix(vec3f(1.0), vec3f(0.42, 0.50, 0.38), shrub);
         g += d.yzw * (0.22 * shrub * w);
     }
     if (tw > 0.0) {
         c *= 1.0 + 0.50 * tw * smoothstep(-0.25, 0.25, t.x) - 0.28 * tw;
         g += t.yzw * (0.14 * tw * w);
+        c *= 1.0 + (0.42 + 0.25 * kept) * u.x;
+        g += u.yzw * (0.05 * w);
+    }
+    // damp hollows of a green: rushes and rank grass, dark, with the yellow of the short turf round them
+    if (kept > 0.0) {
+        let damp = smoothstep(0.10, 0.55, -drift + 0.5 * p.x + fray);
+        c *= mix(vec3f(1.0), vec3f(0.60, 0.70, 0.62), damp * kept);
     }
     // Tracks of beasts and people: they keep to one line along the edge of the taller grass and wear it down to pale
     // earth, a stride wide, plain in some places and lost in others. (The line is a contour of the field of patches.)
     let line = 10.7 * abs(p.x + 0.10) / max(length(p.yzw), 0.2);
-    let worn = (1.0 - smoothstep(0.25 + 0.30 * px, 0.60 + 0.75 * px, line)) * (1.0 - smoothstep(0.5, 2.4, px)) * smoothstep(-0.35, 0.05, drift);
-    // (as plain on a town's green, whose patches are faint, as out on the hills)
+    let worn = (1.0 - smoothstep(0.25 + 0.30 * px, 0.60 + 0.75 * px, line)) * (1.0 - smoothstep(0.5, 2.4, px)) * smoothstep(-0.35, 0.05, drift) * (1.0 - kept);
     return Mosaic(mix(mix(vec3f(1.0), c, pw), vec3f(1.52, 1.27, 1.10), 0.70 * worn * smoothstep(0.02, 0.22, w)), g);
 }
 
@@ -3362,10 +3376,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.albedo = mix(m.albedo, dot(m.albedo, vec3f(0.3, 0.6, 0.1)) * vec3f(1.10, 1.03, 0.58), rank_g);
         // From the air: a mosaic of tall and short grass with clear edges, and tussocks, rushes and knee-high shrubs dotted
         // over it. A meadow with nothing between the tufts and the hummocks is green paint from 100 m up. (At most
-        // three noise lookups; a town's lawns stay nearly even.)
-        let aw = sward_far * (1.0 - 0.7 * tended.y) * smoothstep(45.0, 140.0, dist);
+        // three noise lookups and one of the texture.)
+        let aw = sward_far * (1.0 - 0.35 * tended.y) * smoothstep(45.0, 140.0, dist);
         if (aw > 0.01) {
-            let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5);
+            let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5, tended.y);
             m.albedo *= mo.tint;
             let mg = rot * mo.slope;
             n = normalize(n - (mg - up * dot(mg, up)));

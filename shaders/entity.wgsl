@@ -2414,8 +2414,18 @@ fn ballast(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
     return o;
 }
 
+// How far a footpath is worn to the earth at a point across it (m from its middle), 1 to 0 at its ragged edge: a stride wide,
+// wider where people step round a wet place, grown over for a few paces here and there.
+fn trail_worn(uv: vec2f, fw: f32, wq: vec2f) -> f32 {
+    let bend = 0.14 * vn(vec2f(uv.x * 0.35, 3.5), 335u);
+    let half = 0.42 + 0.20 * vn(vec2f(uv.x * 0.16, 8.5), 336u) - 0.16 * smoothstep(0.25, 0.7, vn(vec2f(uv.x * 0.09, 1.5), 337u));
+    let frayed = 0.13 * vn(wq * 3.1, 338u) + 0.09 * vn(wq * 9.0, 339u) * (1.0 - smoothstep(0.05, 0.15, fw));
+    return 1.0 - smoothstep(half - 0.10 - 0.5 * min(fw, 0.4), half + 0.10 + 0.5 * min(fw, 0.4), abs(uv.y + bend) + frayed);
+}
+
 // Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn, 8 bark mulch,
 // 16 a street of beaten earth in a town, 32 a railway's ballast.
+// 64 a footpath worn into the grass (trails.rs).
 // `run`: 1 along a street of beaten earth, 0 where another joins it.
 fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt {
     if ((layer & 32u) != 0u) { return ballast(uv, base, fw, wq); }
@@ -5573,7 +5583,14 @@ fn shade(i: VOut) -> vec4f {
         case 43u: { m = asphalt(uv, base, px, layer, u32(i.tint * 3.0 + 0.5), wq); }
         case 66u: { m = highway(uv, base, i.tint, px, layer, wq); }
         case 44u: { m = cobbles(uv, base, fw, layer, wq); }
-        case 45u: { m = dirt(uv, base, fw, layer, wq, i.tint); }
+        case 45u: {
+            if ((layer & 64u) != 0u) {
+                // (its edge is cut out of the sheet blade by blade, so the grass it runs through is the ground's own)
+                let blades = clamp(h1(floor(wq * 45.0), 341u) * 0.7 + 0.15, mix(0.0, 0.5, smoothstep(0.02, 0.08, fw)), mix(1.0, 0.5, smoothstep(0.02, 0.08, fw)));
+                if (trail_worn(uv, fw, wq) < blades) { discard; }
+            }
+            m = dirt(uv, base, fw, layer & ~64u, wq, i.tint);
+        }
         case 46u: { m = paving(uv, base, px, layer, wq); }
         case 55u: { m = curb(uv, base, fw, px.y); }
         case 56u: { m = lawn_mat(uv, base, fw, wq); }

@@ -212,6 +212,7 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
         }
         draw_patch(&mut pt, "square", Vec2::from(s.centre), Vec2::from(s.size), s.angle_deg, square_surface(plan));
     }
+    super::trails::draw_trails(&mut pt, plan);
     // walls and towers
     for w in &plan.walls {
         let wall_stuff = match w.kind.as_str() {

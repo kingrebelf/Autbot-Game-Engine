@@ -548,6 +548,8 @@ pub fn road_material(surface: &str, region: &str) -> Mat {
             "south_asia" | "latin_america" => [0.58, 0.46, 0.34],
             _ => [0.50, 0.44, 0.36],
         }).layer(16),
+        // a footpath worn into the grass, with ragged edges (trails.rs)
+        "trail" => Mat::new(M_DIRT, [0.47, 0.40, 0.31]).layer(64 | 4),
         "grass" => Mat::new(M_GRASS, [0.3, 0.42, 0.2]),
         c if c.starts_with("crop:") => Mat::new(M_CROP, [1.0; 3]).layer(c[5..].parse().unwrap_or(0)),
         _ => Mat::new(M_DIRT, if region == "middle_east" || region == "sub_saharan_africa" { [0.62, 0.5, 0.36] } else { [0.47, 0.4, 0.31] }),

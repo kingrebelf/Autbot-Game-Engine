@@ -153,6 +153,9 @@ Nearly half of the short blades within 9 m are last year's, lying flat (`lying`)
 `shaders/planet.wgsl`): pastures and margins are meadow. The near grass is drawn before the terrain, whose pixels are dear, and
 the far sward after it.
 
+**Trees on exposed ground.** On crests and steep faces (`lie_of_land` in `src/forest.rs` below -0.15) trees stay up to 42%
+smaller: the soil is thin there and the wind never rests.
+
 **Meadows from the air** (`meadow_mosaic` in `shaders/terrain.wgsl`). Past the reach of the blades, open wild grass is
 painted as a mosaic: patches of tall and of grazed grass about 11 m across with clear edges, low shrubs 5 m apart that
 keep company in the tall grass, and tussocks 2.7 m apart, each with its own light and shade. Each fades out when a pixel
