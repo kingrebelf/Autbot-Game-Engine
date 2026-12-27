@@ -981,7 +981,7 @@ impl Hang {
             out: (6.0 - 1.5 * st.female + 5.0 * st.heavy + 1.5 * r).to_radians(),
             turned: (14.0 + 14.0 * q + 9.0 * st.heavy).to_radians(),
             // (from nearly open to loosely closed; everybody half clenched is a row of mittens)
-            curl: (0.95 + 0.38 * r + 0.2 * st.elder - 0.1 * st.female).max(0.5),
+            curl: (1.08 + 0.32 * r + 0.18 * st.elder - 0.1 * st.female).max(0.8),
         }
     }
 }
@@ -1035,7 +1035,7 @@ fn curl(at: &mut [Quat], ix: &Ix, side: usize, k: f32) {
     let hand = at[ix.hand[side]];
     for &(b, finger, joint) in &ix.fingers[side] {
         // (and no two fingers bend alike, nor do they lie side by side like the fingers of a mitten)
-        let own = 1.0 + 0.16 * (finger as f32 * 2.4 + side as f32 * 1.9 + k * 23.0).sin();
+        let own = 1.0 + 0.10 * (finger as f32 * 2.4 + side as f32 * 1.9 + k * 23.0).sin();
         let a: f32 = REST[finger][..=joint].iter().sum::<f32>().to_radians() * k * own;
         let fan = Quat::from_rotation_y(if finger == 0 { 0.0 } else { sg * (2.0 - finger as f32) * 0.055 * (1.6 - k).clamp(0.0, 1.0) });
         // the thumb comes in beside the index finger
