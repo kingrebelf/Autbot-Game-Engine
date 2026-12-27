@@ -5351,7 +5351,10 @@ pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest
     let here = at(0.0, 0.0);
     // (under rain and plants red stone weathers to buff and grey, as in terrain.wgsl; it keeps its red in the dry)
     let mesa = body.mesa_at(p0, geo.origin.normalize().as_vec3());
-    let dry = here.as_ref().map_or(1.0, |c| procgen::smoothstep(0.25, 0.65, c.arid)).max(mesa);
+    // (a wall's own dry air counts at its foot too: grey blocks lay in the meadow under a red wall they had fallen from)
+    let round = [at(STEP, 0.0), at(-STEP, 0.0), at(0.0, STEP), at(0.0, -STEP)];
+    let arid = round.iter().flatten().fold(here.as_ref().map_or(1.0, |c| c.arid), |m, c| m.max(c.arid));
+    let dry = procgen::smoothstep(0.25, 0.65, arid).max(mesa);
     let red = procgen::smoothstep(-0.30, 0.30, procgen::vnoise3(p0, 1, 12, body.seed ^ 0x55).x).max(0.6 * mesa) * (0.15 + 0.85 * dry);
     let rk = ROCK_GRANITE * w[0] + ROCK_LIME * w[1] + ROCK_SAND_BUFF.lerp(ROCK_SAND_RED, red) * w[2] + ROCK_BASALT * w[3];
     let lum = rk.dot(Vec3::new(0.3, 0.6, 0.1)).max(0.05);
@@ -5380,8 +5383,8 @@ pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest
     // (the water in the tile, as high as it comes: no shed leaf lies below it; y 0 marks none)
     let wat = if geo.water.is_finite() { [geo.water as f32, 1.0] } else { [0.0, 0.0] };
     let Some(c) = here else { let t = rk - Vec3::ONE; return [0.0, 0.0, 0.0, wa, t.x, t.y, t.z, wb, snow[0], snow[1], snow[2], snow[3], wat[0], wat[1], 0.0, 0.0] };
-    let ax = at(STEP, 0.0).map_or(c.arid, |b| b.arid);
-    let az = at(0.0, STEP).map_or(c.arid, |b| b.arid);
+    let ax = round[0].as_ref().map_or(c.arid, |b| b.arid);
+    let az = round[2].as_ref().map_or(c.arid, |b| b.arid);
     let k = procgen::smoothstep(0.3, 0.7, c.arid);
     let hue = c.rock_tint.lerp(c.bare / c.bare.max_element().max(0.05) * 1.25, 0.5);
     // (the stone texture is a cool grey: warmed past the plain hue, or it turns mustard)
