@@ -3316,6 +3316,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Women's heads are narrower at the jaw, with slightly larger eyes. The ends of long hair taper.
 - Arms at rest differ more from person to person.
 
+### No more wood grain in the rain
+
+- In rain, people's skin and clothes, round posts and columns were covered in fine lines like the grain of wood: the
+  streaks of wet walls bunched up on whatever is round. Walls keep their streaks, round posts get broad ones, and
+  clothes soak evenly.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
