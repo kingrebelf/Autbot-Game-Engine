@@ -3139,6 +3139,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Goods with labels, dirt at the foot of walls
+- Bottles in shop windows have caps, labels with marks and print; boxes have pictures, names and bands. A second row
+  stands in the shade behind the first, with gaps where a sort is nearly sold out, and every sort has its price card.
+- Shop glass has smears where hands and cloths went over it, and in some panes the opening hours and a few stickers.
+- Walls are splashed and dusty where they meet the ground, also on a slope (`data.foot` of a building).
+- From far off, the houses that a glass tower mirrors no longer end in one hard line across it.
+
 ### No black patches on shop fronts
 - Shop fronts and windows that stand back under the floors above keep their daylight when the building's rooms load. They
   took the light of the room behind them, which is dark while its lamps are off.
