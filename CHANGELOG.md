@@ -3432,7 +3432,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Where cloth is pressed in under what is worn over it, both sides of a seam go in together: shoulder seams gaped under
   scarves and jackets. A scarf no longer presses a sweater down through the shirt.
 - Hair at a woman's temple starts behind the fine hairs of the hairline, without dark notches, and partings are fainter.
-- Every other person whose arms hang keeps one hand before the thigh.
+- Three of four people whose arms hang keep one hand before the thigh.
 - Nobody close by is drawn as the simple figure meant for people far away: right after an update, while bodies were made
   anew, the first people on the pavement were dolls of a few boxes. The first dozen bodies are now made while the world
   loads.

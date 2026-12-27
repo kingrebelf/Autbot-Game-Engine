@@ -968,9 +968,9 @@ impl Hang {
     /// The arm of a person who stands, left (0) or right.
     fn of(st: &Style, side: usize) -> Hang {
         let q = [st.quirk[0], -st.quirk[1]];
-        // (every other keeps one arm half bent, the hand turned in before the thigh, as if something were in it a moment ago:
+        // (three of four keep one arm half bent, the hand turned in before the thigh, as if something were in it a moment ago:
         // from the front an arm that is only a little further ahead looks like its neighbour)
-        let bent = ((st.quirk[0] * 53.0).rem_euclid(1.0) < 0.5).then_some((st.quirk[1] > 0.0) as usize);
+        let bent = ((st.quirk[0] * 53.0).rem_euclid(1.0) < 0.75).then_some((st.quirk[1] > 0.0) as usize);
         let elbow = |side: usize| 15.0 + if bent == Some(side) { 23.0 } else { 0.0 } + 9.0 * st.quirk[2 + side] - 3.0 * st.female + 8.0 * st.elder + 3.0 * st.heavy - 3.0 * st.child;
         // (no two arms hang alike: one hand at least some two centimetres ahead of the other, the one over the leg that
         // rests when neither is; a bent elbow brings the hand forward by about half as much as the whole arm would)
