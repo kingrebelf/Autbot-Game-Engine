@@ -78,6 +78,8 @@ pub struct Walker {
     /// how far behind the one they walk with (metres, 0 beside them), and how fast that one goes
     back: f32,
     leader_v: f32,
+    /// where they stand until the lights change, and which way they look there
+    spot: Option<(P2, f32)>,
     // getting nowhere: for how long, and how far along they last made headway
     stuck: f32,
     mark: f32,
@@ -117,6 +119,7 @@ impl Walker {
             behind: 0.0,
             back: 0.0,
             leader_v: 0.0,
+            spot: None,
             stuck: 0.0,
             mark: 0.0,
             ghost: 0.0,
@@ -142,6 +145,12 @@ impl Walker {
         self.path = None;
         self.arrived = false;
         self.hold = Hold::None;
+    }
+
+    /// How far past the start of a crossing they may be and still have it before them: the way over starts in the middle
+    /// of the pavement, and people wait at the kerb.
+    fn behind_line(&self) -> f32 {
+        if self.spot.is_some() { 3.0 } else { 0.4 }
     }
 
     pub fn speed_now(&self) -> f32 {
@@ -319,6 +328,8 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
     let dir = going.unwrap_or_else(|| if v.length_squared() > 0.01 { v.normalize() } else { Vec2::new(me.yaw.sin(), me.yaw.cos()) });
     let r = right(dir);
     let (mut cap, mut side) = (f32::MAX, 0.0f32);
+    let spot = waiting_spot(w, i, hash, st);
+    w[i].spot = spot;
     let mut queue = false;
     let (mut apart, mut waits) = (Vec2::ZERO, false);
     if me.ghost <= 0.0 {
@@ -352,6 +363,10 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
                 apart += away * ((touch - dist) / touch * 1.5);
             }
             if going.is_none() {
+                return;
+            }
+            // (on the way to a place of one's own among those who wait: past them, not behind them)
+            if spot.is_some() && o.spot.is_some() {
                 return;
             }
             if company {
@@ -459,7 +474,7 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
     let mut hold = if queue { Hold::Queue } else { Hold::None };
     let q = &mut w[i];
     if let Some(path) = &q.path {
-        if let Some(c) = path.crossings.iter().find(|c| c.s0 > q.s - 0.4 && c.s0 - q.s < 2.2 && q.go != c.s0) {
+        if let Some(c) = path.crossings.iter().find(|c| c.s0 > q.s - q.behind_line() && c.s0 - q.s < 2.2 && q.go != c.s0) {
             let left = c.s0 - q.s;
             let state = c.id.map(st.signal).unwrap_or(WalkState::Uncontrolled);
             let clear = |most: f32| {
@@ -492,6 +507,8 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
                     q.go = c.s0;
                     q.kerb_t = 0.0;
                 }
+            } else if let Some((at, _)) = q.spot {
+                hold = if Vec2::from(at).distance_squared(p) < 0.16 { Hold::Kerb } else { Hold::None };
             } else {
                 cap = cap.min(((left - 0.45) * 1.1).max(0.0));
                 if left < 1.0 {
@@ -538,10 +555,64 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
     q.side = side.clamp(-1.0, 1.0);
     q.apart = apart.clamp_length_max(0.8).into();
     // (whoever turns off before the crossing does not wait for it)
-    q.waits = waits && q.path.as_ref().is_some_and(|p| p.crossings.iter().any(|c| c.s0 > q.s - 0.4 && c.s0 - q.s < 8.0 && q.go != c.s0));
+    q.waits = waits && q.path.as_ref().is_some_and(|p| p.crossings.iter().any(|c| c.s0 > q.s - q.behind_line() && c.s0 - q.s < 8.0 && q.go != c.s0));
     q.hold = hold;
     q.leader_s = leader_s;
     q.behind = behind;
+}
+
+/// Between two people who wait side by side, and between two rows of them, metres.
+const ELBOW: f32 = 0.78;
+const ROW: f32 = 0.9;
+
+/// Where to stand at red lights: a place of one's own in a loose row along the kerb, the next row when that is full.
+/// People who stop where their way meets the road stand in a knot before an empty pavement.
+fn waiting_spot(w: &[Walker], i: usize, hash: &Hash, st: &Street) -> Option<(P2, f32)> {
+    let q = &w[i];
+    if q.arrived || q.told {
+        return None;
+    }
+    let path = q.path.as_ref()?;
+    let c = path.crossings.iter().find(|c| c.s0 > q.s - q.behind_line() && c.s0 - q.s < 5.0 && q.go != c.s0)?;
+    if !matches!((st.signal)(c.id?), WalkState::DontWalk | WalkState::FlashingDontWalk) {
+        return None;
+    }
+    if q.spot.is_some() {
+        return q.spot;
+    }
+    let (from, over) = (Vec2::from(path.at(c.s0).0), Vec2::from(path.at(c.s1).0));
+    let dir = (over - from).normalize_or_zero();
+    if dir == Vec2::ZERO {
+        return None;
+    }
+    let p = Vec2::from(q.pos);
+    let road = |x: Vec2| st.net.carriageway(x.into());
+    let mut best: Option<(f32, Vec2)> = None;
+    for k in -3..=3 {
+        // (nobody measures it out)
+        let odd = Vec2::from_angle(q.id as f32 * 2.4) * 0.09;
+        let l = from + right(dir) * k as f32 * ELBOW;
+        // the way starts in the middle of the pavement: on to the kerb from there
+        let kerb = (0..=10).map(|n| n as f32 * 0.25).find(|f| road(l + dir * *f)).unwrap_or(0.0);
+        for row in 0..3 {
+            let at = l + dir * (kerb - 0.5 - row as f32 * ROW) + odd;
+            let cost = p.distance(at) + row as f32 * 1.6;
+            if best.is_some_and(|b| b.0 <= cost) || road(at) || road(at + right(dir) * 0.3) || road(at - right(dir) * 0.3) || st.net.solid(at.into(), 0.3) || st.net.at_post(at.into()) {
+                continue;
+            }
+            let mut taken = false;
+            hash.near(at.into(), |j| {
+                let o = &w[j];
+                let there = o.spot.map(|s| Vec2::from(s.0)).or_else(|| (o.vel[0].abs() + o.vel[1].abs() < 0.2).then(|| o.pos.into()));
+                taken |= j != i && there.is_some_and(|x: Vec2| x.distance_squared(at) < 0.36);
+            });
+            // (not round the corner of a house)
+            if !taken && !(1..6).any(|n| st.net.solid(p.lerp(at, n as f32 / 6.0).into(), 0.2)) {
+                best = Some((cost, at));
+            }
+        }
+    }
+    best.map(|b| (b.1.into(), dir.x.atan2(dir.y)))
 }
 
 struct Light {
@@ -629,6 +700,15 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
         if q.hold != Hold::Kerb {
             want += right(Vec2::from(path.at(q.s).1)) * q.side * if run { 1.4 } else { 0.7 };
         }
+        if let Some((at, _)) = q.spot {
+            // to their place at the kerb, and still there
+            let to = Vec2::from(at) - p;
+            let far = to.length();
+            want = if far > 0.12 { to / far * (far * 1.6).min(q.speed).min(q.cap.max(0.4)) } else { Vec2::ZERO };
+            if far > 0.7 {
+                want += right(to / far) * q.side * 0.5;
+            }
+        }
         want += Vec2::from(q.apart);
         // (someone may be standing on the very spot: close by will do)
         if left < 0.35 || left < 2.5 && q.stuck > 1.2 {
@@ -704,7 +784,7 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
     q.pos = np.into();
     // turning: towards the way they go, or what they look at when they stand
     let sp = nv.length();
-    let aim = if moving && sp > 0.25 { Some(nv.x.atan2(nv.y)) } else { q.face };
+    let aim = if moving && sp > 0.25 { Some(nv.x.atan2(nv.y)) } else { q.spot.filter(|_| moving).map(|s| s.1).or(q.face) };
     if let Some(a) = aim {
         let d = wrap(a - q.yaw);
         // (on the spot they step round, a quarter turn in about a second: the turn clips keep time with it)
@@ -902,6 +982,41 @@ mod tests {
             }
             assert!(w.iter().all(|q| q.arrived), "{k}: {:?}", w.iter().map(|q| q.pos).collect::<Vec<_>>());
         }
+    }
+
+    /// Twelve people at red lights: a row or two along the kerb, not a knot.
+    #[test]
+    fn people_wait_in_a_row_along_the_kerb() {
+        let net = WalkNet::default();
+        let mut w: Vec<Walker> = (0..12u32)
+            .map(|i| {
+                let x = -6.0 - i as f32 * 0.9;
+                let mut path = Path::new(vec![[x, 0.0], [0.0, 0.0], [12.0, 0.0], [30.0, 0.0]]);
+                path.crossings.push(crate::nav::walk::Cross { s0: -x, s1: 12.0 - x, id: Some(CrossingId { owner: 4, idx: 0, mid: false }) });
+                let mut q = Walker::new(i, [x, 0.0], 1.57, 1.2 + (i % 4) as f32 * 0.1);
+                q.lane = (i % 5) as f32 * 0.3 - 0.3;
+                q.follow(Arc::new(path), 0.0);
+                q
+            })
+            .collect();
+        let mut h = Hash::default();
+        let (mut wide, mut deep, mut near) = (0.0f32, 0.0f32, f32::MAX);
+        for n in 0..(90 * 30) {
+            let light = |_: CrossingId| if n > 40 * 30 { WalkState::Walk } else { WalkState::DontWalk };
+            step(&mut w, &mut h, &Street { net: &net, movers: &[], signal: &light }, 1.0 / 30.0);
+            if n == 38 * 30 {
+                let ends = |k: usize| w.iter().map(|q| q.pos[k]).fold((f32::MAX, f32::MIN), |a, x| (a.0.min(x), a.1.max(x)));
+                (deep, wide) = (ends(0).1 - ends(0).0, ends(1).1 - ends(1).0);
+                for i in 0..w.len() {
+                    near = (0..i).map(|j| Vec2::from(w[i].pos).distance(w[j].pos.into())).fold(near, f32::min);
+                    assert!(w[i].hold == Hold::Kerb && w[i].pos[0] < 0.1, "{:?} {:?}", w[i].pos, w[i].hold);
+                    assert!(wrap(w[i].yaw - 1.57).abs() < 0.3, "looks {}", w[i].yaw);
+                }
+            }
+        }
+        println!("twelve wait {wide:.1} m along the kerb, {deep:.1} m deep, {near:.2} m apart at least");
+        assert!(wide > 4.0 && deep < 2.4 && near > 0.55, "{wide} {deep} {near}");
+        assert!(w.iter().all(|q| q.arrived), "{:?}", w.iter().map(|q| (q.pos, q.s)).collect::<Vec<_>>());
     }
 
     /// Two bunches meet at a crossing with lights, one of them held up by people who turn off: nobody stands or walks in
