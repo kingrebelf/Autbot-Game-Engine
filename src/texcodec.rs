@@ -328,19 +328,16 @@ pub fn encode_level(fmt: Fmt, px: &[u8], w: u32, h: u32, alpha: bool, threads: u
 
 const MAGIC: &[u8; 8] = b"AUTBPBR1";
 
-/// `cache/pbr/` beside the executable (`AUTBOT_CACHE_DIR` moves it, `AUTBOT_TEXTURE_CACHE=0` turns it off;
+/// `cache/pbr/` in the folder of the game (`AUTBOT_CACHE_DIR` moves it, `AUTBOT_TEXTURE_CACHE=0` turns it off;
 /// tests use it only when `AUTBOT_CACHE_DIR` is set).
 pub fn cache_dir() -> Option<PathBuf> {
     if std::env::var("AUTBOT_TEXTURE_CACHE").is_ok_and(|v| v == "0") {
         return None;
     }
-    if let Ok(d) = std::env::var("AUTBOT_CACHE_DIR") {
-        return Some(PathBuf::from(d).join("pbr"));
-    }
-    if cfg!(test) {
+    if cfg!(test) && std::env::var_os("AUTBOT_CACHE_DIR").is_none() {
         return None;
     }
-    Some(std::env::current_exe().ok()?.parent()?.join("cache").join("pbr"))
+    Some(crate::robust::cache_dir()?.join("pbr"))
 }
 
 pub fn cache_path(dir: &std::path::Path, key: u64) -> PathBuf {

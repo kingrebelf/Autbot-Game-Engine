@@ -156,7 +156,7 @@ use renderer::Renderer;
 use settings::{Scope, Settings, UserConfig};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -616,8 +616,13 @@ fn boot(o: &Opts, adapter: &wgpu::AdapterInfo, strict: bool) -> Result<Boot, Str
     Ok(Boot { settings, scene, cfg, notes })
 }
 
-fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: u32, b: &Boot, o: &Opts, defer_builds: bool) -> Result<Engine, String> {
+/// Where the splash's bar stands when the engine is there and the world around the player begins to load.
+const LOAD_FROM: f32 = 0.35;
+
+/// The engine with the start scene in it, which it takes out of `b` (a saved city is hundreds of megabytes).
+fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: u32, b: &mut Boot, o: &Opts, defer_builds: bool) -> Result<Engine, String> {
     let t0 = Instant::now();
+    splash::step("Preparing plants and materials", 0.22, 4.0);
     let (archs, forest) = engine::build_world(&b.settings);
     let r = Renderer::new(gpu, format, w, h, b.settings.msaa, b.settings.shadow_resolution, &archs, forest.total_slots);
     // (a start scene sets the world itself: no need to build and stream the default world's biomes first)
@@ -625,9 +630,9 @@ fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: 
     // (the game window shows the world first and builds a start scene's towns over the first frames)
     e.defer_builds = defer_builds;
     package::apply(&mut e);
-    if let (Some(scene), Some(path)) = (&b.scene, &o.scene) {
+    if let (Some(mut scene), Some(path)) = (b.scene.take(), &o.scene) {
+        splash::step("Setting up the world", LOAD_FROM, 5.0);
         // the settings were already resolved (scene + player choices + command line)
-        let mut scene = scene.clone();
         if let Some(m) = scene.as_object_mut() {
             m.remove("settings");
         }
@@ -639,9 +644,8 @@ fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: 
             Err(err) => return Err(format!("scene '{path}' could not be loaded: {err}")),
         }
     }
-    // (the ground's shape is known now; the towns and the ground still load for a while)
-    let shaped = e.cosmos.bodies.iter().any(|b| b.data.shape.as_ref().is_some_and(|s| s.field) || b.data.geo.is_some());
-    e.renderer.start_pipelines(&gpu.adapter.get_info(), shaped, e.settings.ground_cache);
+    // (a scene has started them itself, before its towns were built)
+    e.start_ground_pipelines();
     // (later scenes, loaded by agents, build at once as before; the start scene's towns are already queued)
     e.defer_builds = false;
     for n in &b.notes {
@@ -657,9 +661,9 @@ fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: 
 /// Engine for the windowless commands (headless, shot, bench).
 fn offscreen_engine(o: &Opts) -> Result<Engine, String> {
     let gpu = init_gpu(None, new_instance())?;
-    let b = boot(o, &gpu.adapter.get_info(), true)?;
+    let mut b = boot(o, &gpu.adapter.get_info(), true)?;
     let (w, h) = o.size.unwrap_or((1600, 900));
-    make_engine(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb, w, h, &b, o, false)
+    make_engine(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb, w, h, &mut b, o, false)
 }
 
 fn check_device() -> Result<(), String> {
@@ -1065,7 +1069,8 @@ fn bench_path(e: &mut Engine, o: &Opts) -> Result<(), String> {
 
 struct WinState {
     window: Arc<Window>,
-    surface: wgpu::Surface<'static>,
+    /// (shared with the splash's thread while `curtain` is up, which alone may touch it then)
+    surface: Arc<wgpu::Surface<'static>>,
     config: wgpu::SurfaceConfiguration,
     caps: wgpu::SurfaceCapabilities,
     engine: Engine,
@@ -1094,6 +1099,10 @@ struct WinState {
     /// Until the world has fully loaded (towns built, vegetation streamed in, frames steady), the splash
     /// holds its logo and shows a progress bar.
     loading: Option<splash::LoadProgress>,
+    /// The splash while the world loads: drawn by its own thread, until it is handed over to `splash`.
+    curtain: Option<splash::Curtain>,
+    /// What the world is drawn to behind the curtain, and when that was last done.
+    behind: Option<(wgpu::Texture, Instant, Duration)>,
     /// Autbot Studio's egui layer, made when the editor first opens.
     studio: Option<studio::host::Host>,
     /// (open, playing in the editor) last frame, to grab or free the cursor when it changes.
@@ -1137,7 +1146,7 @@ impl WinState {
     /// Read the gamepads, work out the input actions and act on the ones just pressed.
     fn update_input(&mut self, el: &ActiveEventLoop) {
         self.poll_gamepads();
-        let playing = self.splash.is_none() && !self.engine.console.open && !self.engine.ui.captures_input() && !studio::active(&self.engine);
+        let playing = !self.covered() && !self.engine.console.open && !self.engine.ui.captures_input() && !studio::active(&self.engine);
         if !playing {
             self.engine.input_raw.clear();
         }
@@ -1344,7 +1353,10 @@ impl WinState {
         let (w, h) = (w.min(max), h.min(max));
         self.config.width = w;
         self.config.height = h;
-        self.surface.configure(&self.engine.renderer.device, &self.config);
+        match &self.curtain {
+            Some(c) => c.resize(w, h),
+            None => self.surface.configure(&self.engine.renderer.device, &self.config),
+        }
         self.engine.renderer.resize(w, h);
         self.engine.ui.window_size = (w, h);
         if self.window.fullscreen().is_none() && !self.window.is_maximized() {
@@ -1390,6 +1402,9 @@ impl WinState {
                 }
                 ui::UiAction::SaveSettings => self.mark_dirty(),
             }
+        }
+        if self.curtain.is_some() {
+            return; // (the rest may set up the surface anew)
         }
         self.update_hdr();
         // vsync can change from the menu, the console or an agent
@@ -1482,12 +1497,12 @@ impl WinState {
                 self.engine.console.open = false;
                 self.engine.ui.help_open = false;
                 self.set_capture(false);
-            } else if self.splash.is_none() && !self.engine.ui.captures_input() {
+            } else if !self.covered() && !self.engine.ui.captures_input() {
                 self.set_capture(true);
             }
             self.studio_was = now;
         }
-        if !studio::active(&self.engine) || self.splash.is_some() {
+        if !studio::active(&self.engine) || self.covered() {
             return;
         }
         if self.studio.is_none() {
@@ -1496,6 +1511,91 @@ impl WinState {
         if let Some(h) = self.studio.as_mut() {
             h.run(&mut self.engine, &self.window);
         }
+    }
+
+    /// Is the splash, or part of it, over the world?
+    fn covered(&self) -> bool {
+        self.curtain.is_some() || self.splash.is_some()
+    }
+
+    /// While the world loads: bring in what is missing, draw the world unseen, and lift the curtain when it is ready.
+    fn load_on(&mut self, dt: f32) {
+        let Some(load) = self.loading.as_mut() else { return };
+        let e = &mut self.engine;
+        // nobody sees the world yet: stream it in faster than during play
+        e.stream(1024);
+        let status = splash::LoadStatus {
+            builds_left: e.pending_builds.len(),
+            tiles_resident: e.forest.resident_tiles(),
+            tiles_pending: e.forest.pending_near(e.player.eye(), forest::NEAR),
+            pipelines_left: e.renderer.pipelines_left(),
+        };
+        let done = load.tick(status, dt);
+        load.tell(status, LOAD_FROM);
+        if !done {
+            if status.builds_left == 0 {
+                self.draw_unseen(status.tiles_pending == 0);
+            }
+            return;
+        }
+        let secs = load.elapsed();
+        if load.timed_out() {
+            log::warn!("world still loading after {secs:.0}s; showing it anyway ({status:?})");
+            e.console.print(format!("note: the world was still loading after {secs:.0}s and is shown as it is"));
+        } else {
+            log::info!("world loaded and steady {secs:.1}s after the engine started ({} tiles far off still to come)", e.forest.pending_count());
+        }
+        e.renderer.wait();
+        (self.loading, self.behind) = (None, None);
+        self.splash = self.curtain.take().and_then(|c| c.take());
+        if let Some(s) = self.splash.as_mut() {
+            s.world_loaded();
+        }
+        robust::hurry(false);
+        self.surface.configure(&self.engine.renderer.device, &self.config);
+    }
+
+    /// Draw the world where nobody sees it, so that its meshes, textures and shadows are there when the curtain lifts.
+    /// `all`: every frame, to see whether frames come steadily; else now and then, for loading is what counts.
+    fn draw_unseen(&mut self, all: bool) {
+        const NOW_AND_THEN: Duration = Duration::from_millis(250);
+        let e = &mut self.engine;
+        // (three quarters of the time go to loading, however slowly this machine draws)
+        if e.renderer.pipelines_left() > 0 || !all && self.behind.as_ref().is_some_and(|b| b.1.elapsed() < NOW_AND_THEN.max(b.2 * 3)) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            return;
+        }
+        let (w, h) = (self.config.width, self.config.height);
+        if self.behind.as_ref().is_none_or(|b| (b.0.width(), b.0.height()) != (w, h)) {
+            let tex = e.renderer.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("behind the splash"),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.config.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            self.behind = Some((tex, Instant::now(), Duration::ZERO));
+        }
+        let Some((tex, last, took)) = self.behind.as_mut() else { return };
+        let t = Instant::now();
+        e.render_window(tex.create_view(&Default::default()), w, h, Box::new(|r| {
+            // No screen holds this picture back: wait for the card, or frames pile up. By asking now and then, for a wait
+            // inside wgpu holds locks that the splash needs for its next picture: it stood still.
+            let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let tell = done.clone();
+            r.queue.on_submitted_work_done(move || tell.store(true, std::sync::atomic::Ordering::Release));
+            let since = Instant::now();
+            while !done.load(std::sync::atomic::Ordering::Acquire) && since.elapsed() < Duration::from_secs(20) {
+                let _ = r.device.poll(wgpu::PollType::Poll);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }));
+        e.renderer.wait();
+        (*last, *took) = (Instant::now(), t.elapsed());
+        log::debug!("a frame behind the splash: {:.0} ms", took.as_secs_f32() * 1000.0);
     }
 
     fn close_overlays_and_play(&mut self) {
@@ -1525,7 +1625,8 @@ impl App {
         }
         let window = Arc::new(el.create_window(attrs).map_err(|e| format!("Could not open a window: {e}"))?);
         let instance = new_instance();
-        let surface = instance.create_surface(window.clone()).map_err(|e| gpu_help(&e.to_string()))?;
+        robust::no_ghost_window();
+        let surface = Arc::new(instance.create_surface(window.clone()).map_err(|e| gpu_help(&e.to_string()))?);
         let gpu = init_gpu(Some(&surface), instance)?;
         let caps = surface.get_capabilities(&gpu.adapter);
         if caps.formats.is_empty() || caps.alpha_modes.is_empty() {
@@ -1533,41 +1634,33 @@ impl App {
         }
         let format = caps.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(caps.formats[0]);
         let win = window.inner_size();
-        let b = boot(o, &gpu.adapter.get_info(), false)?;
-        let config = wgpu::SurfaceConfiguration {
+        let mut config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             width: win.width.max(1),
             height: win.height.max(1),
-            present_mode: present_mode(b.settings.vsync, &caps),
+            present_mode: present_mode(true, &caps),
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&gpu.device, &config);
-        // "Made with Autbot": play the intro, then hold the logo on screen while the world loads
-        let mut splash = splash::Splash::new(&gpu.device, &gpu.queue, format);
-        loop {
-            let done = splash.time() >= splash::INTRO_END;
-            if let wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) = surface.get_current_texture() {
-                let view = f.texture.create_view(&Default::default());
-                splash.draw(&gpu.device, &gpu.queue, &view, config.width, config.height, false);
-                window.pre_present_notify();
-                gpu.queue.present(f);
-            }
-            if done {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(8));
-        }
-        let mut engine = match make_engine(&gpu, format, config.width, config.height, &b, o, true) {
+        // "Made with Autbot": the intro plays, then the logo stays while the world loads. From here on a thread of its
+        // own draws it, first of all while the scene is read (seconds, for a big city)
+        robust::hurry(true);
+        splash::step("Starting", 0.02, 0.5);
+        let curtain = splash::Curtain::new(surface.clone(), gpu.device.clone(), gpu.queue.clone(), config.clone()).map_err(|e| format!("Could not start the loading screen: {e}"))?;
+        splash::step("Reading the world", 0.12, 3.0);
+        let mut b = boot(o, &gpu.adapter.get_info(), false)?;
+        config.present_mode = present_mode(b.settings.vsync, &caps);
+        let mut engine = match make_engine(&gpu, format, config.width, config.height, &mut b, o, true) {
             Ok(e) => e,
             Err(scene_err) => {
                 // a scene that parses but cannot be loaded: play the default world and say why
                 let mut b2 = boot(&Opts { scene: None, ..o.clone() }, &gpu.adapter.get_info(), false)?;
                 b2.notes.push(format!("{scene_err}. Showing the default world instead."));
-                make_engine(&gpu, format, config.width, config.height, &b2, o, true)?
+                make_engine(&gpu, format, config.width, config.height, &mut b2, o, true)?
             }
         };
         let mut port = None;
@@ -1624,8 +1717,10 @@ impl App {
             windowed_size: size,
             save_at: None,
             port,
-            splash: Some(splash),
+            splash: None,
             loading: Some(loading),
+            curtain: Some(curtain),
+            behind: None,
             studio: None,
             studio_was: (false, false),
             adapter: gpu.adapter.clone(),
@@ -1824,32 +1919,7 @@ impl App {
         if let Some(b) = st.engine.ui.binds.as_mut() {
             b.tick(dt);
         }
-        if let Some(load) = st.loading.as_mut() {
-            // nobody sees the world yet: stream it in faster than during play
-            st.engine.stream(256);
-            let status = splash::LoadStatus {
-                builds_left: st.engine.pending_builds.len(),
-                tiles_resident: st.engine.forest.resident_tiles(),
-                tiles_pending: st.engine.forest.pending_count(),
-            };
-            let done = load.tick(status, dt);
-            if let Some(s) = st.splash.as_mut() {
-                s.set_progress(load.shown());
-                if done {
-                    s.world_loaded();
-                }
-            }
-            if done {
-                let secs = load.elapsed();
-                if load.timed_out() {
-                    log::warn!("world still loading after {secs:.0}s; showing it anyway ({status:?})");
-                    st.engine.console.print(format!("note: the world was still loading after {secs:.0}s and is shown as it is"));
-                } else {
-                    log::info!("world loaded and steady {secs:.1}s after the engine started");
-                }
-                st.loading = None;
-            }
-        }
+        st.load_on(dt);
         st.run_ui_actions();
         if st.engine.quit {
             el.exit();
@@ -1859,6 +1929,9 @@ impl App {
             self.fatal = Some("The GPU device was lost (driver update or crash). Start the game again.".into());
             el.exit();
             return;
+        }
+        if st.loading.is_some() {
+            return; // (the curtain is what is seen)
         }
         st.engine.renderer.wait(); // (the frame before must be shown before the next one's picture is asked for)
         let frame = match st.surface.get_current_texture() {
@@ -1930,7 +2003,7 @@ impl ApplicationHandler for App {
             return;
         }
         if let DeviceEvent::MouseMotion { delta } = event
-            && st.splash.is_none()
+            && !st.covered()
             && st.captured && st.focused && !st.engine.console.open && !st.engine.ui.captures_input() {
                 let m = &st.engine.input_map.cfg;
                 let sens = 0.0022 * (st.engine.settings.fov / 70.0) * m.mouse_sensitivity;
@@ -1942,7 +2015,7 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(st) = self.state.as_mut() else { return };
         // Autbot Studio takes the mouse and keyboard while it is open (not while playing in the editor)
-        if st.splash.is_none() && studio::active(&st.engine) && !st.engine.console.open {
+        if !st.covered() && studio::active(&st.engine) && !st.engine.console.open {
             if let Some(h) = st.studio.as_mut() {
                 h.on_window_event(&st.window, &event);
             }
@@ -2045,7 +2118,7 @@ impl ApplicationHandler for App {
                     st.engine.input_raw.release(&format!("mouse:{name}"));
                 } else if st.engine.ui.binds.as_ref().is_some_and(|b| b.listening()) {
                     bindui::press(&mut st.engine, &format!("mouse:{name}"));
-                } else if st.captured && !st.engine.console.open && !st.engine.ui.captures_input() && st.splash.is_none() {
+                } else if st.captured && !st.engine.console.open && !st.engine.ui.captures_input() && !st.covered() {
                     st.engine.input_raw.press(format!("mouse:{name}"));
                 }
             }
@@ -2074,13 +2147,19 @@ impl ApplicationHandler for App {
                 let text = event.text.as_ref().map(|t| t.to_string());
                 self.key(el, code, pressed, event.repeat, text.as_deref());
             }
+            WindowEvent::RedrawRequested if st.loading.is_some() => {} // (see about_to_wait)
             WindowEvent::RedrawRequested => self.frame(el),
             _ => {}
         }
     }
 
-    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let Some(st) = self.state.as_mut() else { return };
+        if st.loading.is_some() {
+            // (also for a window that is minimised or in the background: loading goes on)
+            self.frame(el);
+            return;
+        }
         let size = st.window.inner_size();
         if st.window.is_minimized() == Some(true) || size.width == 0 || size.height == 0 {
             // No redraws arrive while minimised. Keep the simulation and the agent API alive.

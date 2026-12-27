@@ -2958,7 +2958,20 @@ in `Cargo.toml` is still 0.1.0.
   RTX 4090).
 - After an update the engine starts from the pipelines of the build before, so only shaders that changed are compiled.
 - The pipelines of the first frame are made while the world loads, not once it is there.
-- The pipelines every frame needs are made side by side instead of one after the other.
+- The pipelines every frame needs are made side by side, also while the world loads: the start no longer waits for them
+  before it begins. The splash keeps moving meanwhile, and lifts when both the world and its shaders are there.
+- The grass's and the ground's largest shaders compile about twice as fast: the driver writes a function out at every
+  call, so the terrain's height, called up to five times in one shader, now stands there once, in a loop.
+- The loading screen keeps moving to the end and says what is being done and how far it is, also while the engine reads a
+  big city and while other programs use every core. It appears at once: a saved city used to be read before it, behind an
+  empty window. Windows no longer calls the window "not responding".
+- Play begins when the land within 2.5 km of you stands. The start used to wait for every tree out to the horizon, which was
+  most of the wait for a big city; those now grow while you play, the nearest first. Coastal City on
+  an RTX 4090: 14 s from launch to play instead of 76 s.
+- One cache folder per game (`cache/` beside `scenes/`), whichever executable starts it. The one in `target/release` and its
+  copy in the game's folder had one each, so the first start after an update could be slow twice.
+- While loading, the engine takes its share of a busy PC. Its helpers stepped aside for any other program, also when nobody
+  was playing yet, and a build running beside it made the start look as if it hung.
 
 ### Cheaper rain
 - The light of lamps in wet air was worked out for every lamp near a line of sight, also for the many that nobody could

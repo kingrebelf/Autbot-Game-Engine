@@ -251,7 +251,7 @@ arrays (desktop Vulkan and DirectX 12, Metal on Apple silicon). The log says `te
   decoded and encoded on the textures thread with `block_compression`'s CPU encoders (a pure Rust port of
   Intel's ISPC kernels, so it builds on Windows with MSVC and MinGW, Linux and macOS), in their fastest modes,
   using up to three threads of its own (never rayon's pool, which the frame uses). Encoded chains are kept in
-  `cache/pbr/` beside the executable under a hash of the source bytes, the map's role, `texture_size`, the
+  `cache/pbr/` in the game's folder under a hash of the source bytes, the map's role, `texture_size`, the
   compression and the encoder version: the next load reads them back instead of encoding
   (`AUTBOT_TEXTURE_CACHE=0` turns the cache off, `AUTBOT_CACHE_DIR` moves it, `AUTBOT_TEXTURE_CACHE_MB` caps it,
   8 GB by default; the files used longest ago go first). GPUs without BC formats keep RGBA8.
