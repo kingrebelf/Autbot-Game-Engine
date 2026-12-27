@@ -1034,7 +1034,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Shops with a trade, a name and rooms to match
 - Downtown corners: the ground between a paved lot and the pavements round it is paved too. A patch of lawn used to lie at the
-  corner of a crossing, and a thin line of grass between the paving and the pavement where a street runs a little further off.
+  corner of a crossing, and a thin line of grass between the paving and the pavement where a street runs a little further off. The slope from
+  the pavement down to a shop is even, cast in squares like the pavement, instead of lying in folds along every hollow.
 - Roads: two pieces of a street that lap over each other or meet a few metres past a crossing now meet at one place, so a wide
   one narrows to the other instead of its kerb jumping.
 - Cities: the last faults the road check found in a city of 300,000 people are gone (0 clashes, open ends, jumps in width and bad connectors). Lanes run to where two roads meet end to end instead of stopping 4 m short; both lanes of a wide road go round a turning place side by side; streets that have met another are no longer led across a square; pieces of a street are joined at a crossing, not 9 m past it; kerbs keep their gaps in place when a road grows at its start; a road from an airport gate no longer goes round and crosses itself.
