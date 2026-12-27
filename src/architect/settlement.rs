@@ -88,6 +88,10 @@ pub struct Site {
     /// Level the ground is cut and filled to under and round the building (None: it stands on the land as it is).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pad: Option<f32>,
+    /// Heights of the land just outside the walls of a block or shop, side by side (0 = the front, as in `turned`), one
+    /// for every few metres: it is only cut where it lies higher than the pad, and else runs on up to the walls.
+    #[serde(default, skip_serializing_if = "crate::architect::brief")]
+    pub land: [Vec<f32>; 4],
     pub door: [f32; 2],
     pub households: u32,
     pub occupants: u32,
@@ -657,6 +661,9 @@ pub(super) fn seat(plan: &mut SettlementPlan, g: &dyn Ground) {
         b.pad = Some(r2(pad));
         b.floor_y = r2(pad + 0.3);
         (b.ground_min, b.ground_max) = (r2(lo), r2(hi));
+        if super::terraces::dense(b) {
+            b.land = super::terraces::land_beside(g, &b.obb);
+        }
     }
 }
 
@@ -1298,6 +1305,7 @@ impl Gen<'_> {
             floor_y: r2(floor_y),
             ground_min: r2(lo),
             ground_max: r2(hi),
+            land: Default::default(),
             pad,
             door: [r2(door.x), r2(door.y)],
             households,

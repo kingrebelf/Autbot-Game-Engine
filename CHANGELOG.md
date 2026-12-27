@@ -899,6 +899,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
 ### Shops with a trade, a name and rooms to match
+- Blocks and shops on a slope stand in it: the land runs on up to their walls, which go down to it, and is cut only where
+  it lies higher than the floor. It used to be heaped up round them to the level of the floor, with paths climbing along
+  the walls.
 - Squares and small parks between big buildings are one even plane that follows the streets along them. The level ground
   of the building next door used to reach into them, so that their paths climbed over a hump and ended in its foot. The
   walk round a park goes on to the pavement, without a strip of grass between the two; it is laid with grey flags where
