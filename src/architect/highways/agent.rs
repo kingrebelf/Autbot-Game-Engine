@@ -468,6 +468,8 @@ pub fn road_inputs(name: &str) -> Option<(Vec<RoadInput>, Vec<String>, String, S
         let mut plans: BTreeSet<String> = n.places.iter().flat_map(|p| p.quarters.iter().chain([&p.name]).flat_map(|q| store::plans_of(q))).collect();
         // and the road to town of a site that the network does not reach
         plans.extend(store::plan_names().into_iter().filter(|k| stopgap_site(k).is_some_and(|site| n.places.iter().any(|p| p.name == site || p.quarters.iter().any(|q| q == site)) || crate::architect::railways::agent::is_station(site))));
+        // and the stations, whose forecourts those roads come from
+        plans.extend(store::plan_names().into_iter().filter(|k| crate::architect::railways::agent::is_station(k)));
         (inputs, plans.into_iter().collect::<Vec<_>>())
     })
     .map(|(i, mut p)| {

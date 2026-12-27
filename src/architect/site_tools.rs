@@ -436,22 +436,29 @@ fn connect(e: &mut Engine, name: &str, f: &Facility, rs: &RuleSet, seed: u64, to
     out
 }
 
-/// A short straight road to `to` from the site's own road that leads to this gate, where that passes it at a right angle
-/// and no house stands between them.
-fn side_way(e: &Engine, name: &str, g: &super::sites::Gate, to: Vec2, rs: &RuleSet, seed: u64) -> Option<super::roads::Road> {
+/// A short straight road from the middle of the site's own road that leads to this gate, for a site whose gate looks away
+/// from the nearest road of the town: that one, beside the site's own, with no house between them.
+fn side_way(e: &Engine, name: &str, g: &super::sites::Gate, there: &[(Vec<Vec2>, f32)], rs: &RuleSet, seed: u64) -> Option<super::roads::Road> {
     let (gate, out) = (Vec2::new(g.pos[0], g.pos[2]), Vec2::from(g.out).normalize_or(Vec2::X));
-    if (to - gate).dot(out) > -20.0 || to.distance(gate) > 160.0 {
-        return None;
-    }
-    let own = agent::plans_where(|n, p| (n == name).then(|| p.roads.iter().find(|r| [r.xz().first(), r.xz().last()].into_iter().flatten().any(|q| q.distance(gate) < 6.0)).cloned())?).pop()?;
+    let (own, houses) = agent::plans_where(|n, p| {
+        let r = (n == name).then(|| p.roads.iter().find(|r| [r.xz().first(), r.xz().last()].into_iter().flatten().any(|q| q.distance(gate) < 6.0)).cloned())??;
+        Some((r, p.buildings.iter().map(|b| b.obb.c).collect::<Vec<_>>()))
+    })
+    .pop()?;
     let line = own.xz();
-    let (d, s) = geom::dist_point_poly(to, &line);
-    if d < own.width_m || s < own.width_m || s > geom::poly_len(&line) - own.width_m {
-        return None;
-    }
-    let from = geom::poly_at(&line, s).0;
-    let in_way = agent::plans_where(|_, p| p.buildings.iter().any(|b| b.obb.hits_segment(from, to, own.width_m * 0.5)).then_some(()));
-    if !in_way.is_empty() {
+    let len = geom::poly_len(&line);
+    let ahead = gate + out * 45.0;
+    // (no nearer to a road straight on)
+    let least = there.iter().flat_map(|(l, _)| l).map(|q| q.distance(ahead)).fold(120.0f32, f32::min) + 45.0;
+    let spots = there.iter().flat_map(|(l, _)| l).filter_map(|&to| {
+        let (d, s) = geom::dist_point_poly(to, &line);
+        let from = geom::poly_at(&line, s).0;
+        // on the side away from the site's houses, and well inside both ends
+        let free = houses.iter().all(|h| (*h - from).dot(to - from) < 0.0);
+        (free && d > own.width_m && d < least && s > own.width_m && s < len - own.width_m && (to - gate).dot(out) < -20.0).then_some((d, from, to))
+    });
+    let (_, from, to) = spots.min_by(|a, b| a.0.total_cmp(&b.0))?;
+    if !agent::plans_where(|_, p| p.buildings.iter().any(|b| b.obb.hits_segment(from, to, own.width_m * 0.5)).then_some(())).is_empty() {
         return None;
     }
     let ground = EngineGround(e);
@@ -486,7 +493,7 @@ fn gate_road(e: &Engine, name: &str, g: &super::sites::Gate, to: Vec2, there: &[
     }
     // a road that lies behind the gate, beside the site's own: from the middle of that one, or it would turn back on
     // itself just outside
-    if let Some(r) = side_way(e, name, g, to, rs, seed) {
+    if let Some(r) = side_way(e, name, g, there, rs, seed) {
         return Ok(r);
     }
     let from = gate + Vec2::from(g.out) * 45.0;
