@@ -12,6 +12,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Many look at a lit phone or make a call while they stand, sit or walk. Phones, cups and backpacks follow the year of the town:
   people of 1250 carry baskets.
 - `data.carry` puts any of these things in the hands of any generated person.
+- A crowd in the rain costs less with ray tracing on: distant people and their umbrellas are drawn as one, and the graphics memory
+  used to build ray tracing structures is kept for the next frame instead of being taken from the driver and given back.
 
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.

@@ -86,9 +86,9 @@ impl Thing {
     /// Not drawn beyond this, m.
     fn reach(self) -> f32 {
         match self {
-            Thing::Phone | Thing::Call | Thing::Cup => 70.0,
+            Thing::Phone | Thing::Call | Thing::Cup => 45.0,
             Thing::Umbrella => 2000.0,
-            _ => 260.0,
+            _ => 150.0,
         }
     }
 }
@@ -757,6 +757,10 @@ fn mesh_name(t: Thing, seed: u32, model: &str) -> String {
     if t.worn() { format!("carry:{}:{model}", t.name()) } else { format!("carry:{}:{kind}", t.name()) }
 }
 
+/// An umbrella further off than this has no ribs, m. All of them are one mesh.
+const PLAIN: f32 = 45.0;
+const PLAIN_UMBRELLA: &str = "carry:umbrella:far";
+
 /// Draw them where the bodies are in this frame. `list`: the scene's entities.
 pub fn draw(e: &mut Engine, list: &[crate::scene::Entity], b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw>) {
     if e.carry.held.is_empty() {
@@ -786,7 +790,8 @@ pub fn draw(e: &mut Engine, list: &[crate::scene::Entity], b2r: DMat3, center: D
             if far > t.reach() {
                 continue;
             }
-            let name = mesh_name(*t, h.seed, &h.model);
+            let plain = *t == Thing::Umbrella && far > PLAIN;
+            let name = if plain { PLAIN_UMBRELLA.to_string() } else { mesh_name(*t, h.seed, &h.model) };
             let range = *ranges.entry(name).or_insert_with_key(|name| {
                 if let Some(r) = e.renderer.ent_meshes.get(name) {
                     return Some(*r);
@@ -797,7 +802,7 @@ pub fn draw(e: &mut Engine, list: &[crate::scene::Entity], b2r: DMat3, center: D
                 }
                 let t1 = crate::perf::Stopwatch::new();
                 let rig = world.rigs.get(&h.model).and_then(|r| r.1.as_deref());
-                let mesh = models::make(*t, name.rsplit(':').next().and_then(|k| k.parse().ok()).unwrap_or(0), rig);
+                let mesh = if plain { models::umbrella(0, false) } else { models::make(*t, name.rsplit(':').next().and_then(|k| k.parse().ok()).unwrap_or(0), rig) };
                 let range = e.renderer.add_entity_mesh(name, &mesh);
                 spent += t1.ms();
                 Some(range)
