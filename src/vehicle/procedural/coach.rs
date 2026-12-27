@@ -322,6 +322,10 @@ impl Coach {
             // a pressing along the van's side (shallow and wide: a sharp one mirrors the horizon three times over)
             puff -= 0.005 * (smooth(0.49, 0.56, h) - smooth(0.60, 0.67, h)) * smooth(0.06, 0.12, self.from_arch(p.y, z));
         }
+        if self.pickup() && p.y > 0.0 {
+            // the tailgate: a wide panel pressed in between its rims
+            puff -= 0.011 * smooth(0.0, 0.03, -slab(self.round.len - s, z, (0.0, l.deck - 0.265), (self.lid() - 0.07, 0.085), 0.03)) * kr;
+        }
         let da = self.from_arch(p.y, z).max(0.0);
         puff += 0.016 * (-(da / 0.055).powi(2)).exp() * ks;
         let o = p - n * (inset - puff);
@@ -411,24 +415,99 @@ impl Coach {
         let l = &self.l;
         slab(x, y, (0.0, (1.08 + l.hl - 0.12) * 0.5), (l.hw - 0.13, (l.hl - 0.12 - 1.08) * 0.5), 0.06)
     }
-    /// Its floor and walls, the boxes over the wheels.
+    /// Its floor and walls, the boxes over the wheels: painted steel like the body, pressed into ribs.
     fn load_bed(&self, b: &mut Piece) {
         let l = &self.l;
         let (y0, y1, x, z) = (1.08, l.hl - 0.12, l.hw - 0.13, l.floor + 0.42);
         let top = |x: f64, y: f64| self.deck(x, y) - 0.002;
-        let (us, vs) = (grid(0.0, x, self.step(0.06)), grid(y0, y1, self.step(0.1)));
-        // (ribbed, as pressed steel under a liner is)
-        b.sheet(&us, &vs, DVec3::Z, PLASTIC, |x, y| DVec3::new(x.min(l.half_width(y) - 0.12), y, z + 0.008 * (x * 42.0).sin().clamp(-0.5, 0.5)));
-        b.sheet(&vs, &[0.0, 0.3, 1.0], -DVec3::X, PLASTIC, |y, v| {
-            let x = x.min(l.half_width(y) - 0.12);
-            DVec3::new(x - 0.01 * (1.0 - v), y, mix(z, top(x, y), v))
-        });
-        for (y, out) in [(y0, DVec3::Y), (y1, -DVec3::Y)] {
-            let k = (l.half_width(y) - 0.12).min(x) / x;
-            b.sheet(&grid(0.0, x, self.step(0.2)), &[0.0, 1.0], out, PLASTIC, |x, v| DVec3::new(x * k, y, mix(z, top(x * k, y), v)));
+        let wall = |y: f64| x.min(l.half_width(y) - 0.12);
+        let near = self.coarse < 1.5;
+        let (along, floor) = (grid(y0, y1, self.step(0.1)), grid(y0, y1, self.step(0.25)));
+        // ribs along the floor, 12 cm apart: the flat, the flank, the crest, the flank
+        const PITCH: f64 = 0.12;
+        let across: Vec<f64> = if near { (0..=(x / PITCH) as usize).flat_map(|i| [0.0, 0.22, 0.32, 0.68, 0.78].map(|t| (i as f64 + t) * PITCH)).filter(|q| *q < x).chain([x]).collect() } else { grid(0.0, x, self.step(0.2)) };
+        let rib = |q: f64| {
+            let t = (q / PITCH).fract();
+            0.016 * smooth(0.22, 0.32, t) * (1.0 - smooth(0.68, 0.78, t)) * f64::from(near && q < x - 0.03)
+        };
+        for i in across.windows(2) {
+            // (cell by cell, so that a rib's flank keeps its own slant and catches the light)
+            let slant = (rib(i[1]) - rib(i[0])) / (i[1] - i[0]);
+            b.sheet(i, &floor, DVec3::new(-slant, 0.0, 1.0), BED, |q, y| DVec3::new(q.min(wall(y)), y, z + rib(q)));
+        }
+        // the side: a long pressing between two ledges
+        let steps: &[(f64, f64)] = if near { &[(0.0, 0.0), (0.16, 0.0), (0.22, 0.011), (0.68, 0.011), (0.74, 0.0), (1.0, 0.0)] } else { &[(0.0, 0.0), (1.0, 0.0)] };
+        for i in steps.windows(2) {
+            b.sheet(&along, &[0.0, 1.0], -DVec3::X, BED, |y, v| DVec3::new(wall(y) - 0.012 + mix(i[0].1, i[1].1, v), y, mix(z, top(wall(y), y), mix(i[0].0, i[1].0, v))));
+        }
+        // the wall behind the cab with upright ribs, the tailgate's inside with a panel
+        for (y, out) in [(y0, 1.0), (y1, -1.0)] {
+            let k = wall(y) / x;
+            let us = if near { across.clone() } else { vec![0.0, x] };
+            let rib = |q: f64, v: f64| if out > 0.0 { rib(q) * 1.2 } else { 0.012 * f64::from(near) * (1.0 - smooth(0.70, 0.74, q / x)) } * smooth(0.1, 0.16, v) * (1.0 - smooth(0.80, 0.86, v));
+            let vs: &[f64] = if near { &[0.0, 0.1, 0.16, 0.5, 0.80, 0.86, 1.0] } else { &[0.0, 1.0] };
+            b.sheet(&us, vs, DVec3::Y * out, BED, |q, v| DVec3::new(q * k, y + out * rib(q, v), mix(z, top(q * k, y), v)));
         }
         if self.coarse < 4.5 {
-            b.lump(DVec3::new(x - 0.07, l.axle_r, z + 0.06), DVec3::new(0.11, 0.44, 0.14), DMat3::IDENTITY, 0.2, 4, PLASTIC, |q| q);
+            // over a wheel: round like the arch below it, which it hides, its inner edge rounded off
+            let (a, big, xi) = (l.axle_r, self.arch_r() + 0.07, l.hw - 0.42);
+            let us = grid(0.0, std::f64::consts::PI, self.step(0.13));
+            let rim: &[(f64, f64)] = if near { &[(x + 0.02, 0.0), (xi + 0.02, 0.0), (xi - 0.002, -0.005), (xi - 0.016, -0.016), (xi - 0.022, -0.03)] } else { &[(x + 0.02, 0.0), (xi - 0.022, 0.0)] };
+            let over = |t: f64, k: (f64, f64)| DVec3::new(k.0, a - (big + k.1) * t.cos(), (self.r + (big + k.1) * t.sin()).max(z - 0.01));
+            let rows: Vec<f64> = (0..rim.len()).map(|i| i as f64).collect();
+            let at = |v: f64| {
+                let i = (v.max(0.0) as usize).min(rim.len() - 2);
+                let t = v - i as f64;
+                (mix(rim[i].0, rim[i + 1].0, t), mix(rim[i].1, rim[i + 1].1, t))
+            };
+            b.sheet_by(&us, &rows, |q| DVec3::new(xi - q.x, q.y - a, (q.z - self.r).max(0.05)), BED, |t, v| over(t, at(v)));
+            b.sheet(&us, &[0.0, 1.0], -DVec3::X, BED, |t, v| {
+                let q = over(t, rim[rim.len() - 1]);
+                DVec3::new(q.x, q.y, mix(q.z, z - 0.01, v))
+            });
+        }
+        if near {
+            // rings to lash a load to, a plastic cap over the rails
+            for y in [y0 + 0.16, y1 - 0.16] {
+                let c = DVec3::new(wall(y) - 0.02, y, z + 0.1);
+                ring(b, c, DVec3::Y, 0.022, 0.005, 10, CAST);
+            }
+            self.top_skin(b, (x - 0.06, l.hw), (y0 + 0.01, y1 - 0.01), 0.03, Edge { gap: 0.0, roll: 0.003, depth: 0.004 }, 0.004, PLASTIC, |a| both((a.p.x - wall(a.p.y) - 0.036).abs() - 0.034, (a.p.y - (y0 + y1) * 0.5).abs() - (y1 - y0) * 0.5 + 0.02, 0.01));
+        }
+    }
+    /// What a pickup carries at its tail: the gate's gaps over the top, its handle, the step of the bumper.
+    fn gate(&self, b: &mut Piece, r: &mut Piece) {
+        let l = &self.l;
+        let len = self.round.len;
+        let w = self.lid();
+        if self.coarse > 4.5 {
+            return;
+        }
+        let near = self.coarse < 1.5;
+        self.top_skin(b, (w - 0.02, w + 0.02), (l.hl - 0.13, l.hl), 0.02, RAW, 0.0012, GAP, |a| self.off_deck(a.p).max((a.p.x - w).abs() - 0.0035));
+        let at = |t: f64, z: f64, d: f64| {
+            let q = self.flank(len - t, self.w_at(len - t, z));
+            q + self.round.out(DVec2::new(q.x, q.y)).extend(0.0) * d
+        };
+        // the handle: a dark cup in the gate, the lever across it
+        let z = l.deck - 0.115;
+        self.skin(b, (len - 0.16, len), (0.5, 1.0), (0.02, 0.01), RAW, 0.0015, GLOSS, |a| slab(len - a.u, a.p.z, (0.0, z), (0.135, 0.042), 0.02));
+        if near {
+            let line: Vec<DVec3> = grid(0.0, 0.1, 0.05).into_iter().map(|t| at(t, z + 0.012, 0.012)).collect();
+            b.bar(&line, 0.011, 8, PLASTIC);
+        }
+        // the step: a ledge of ribbed plastic over the bumper
+        let z = self.rear_joint(0.0) - 0.022;
+        for (t0, t1) in [(0.0, 0.30), (0.32, w - 0.02)] {
+            let ts = grid(t0, t1, self.step(0.08));
+            r.sheet(&ts, &[0.0, 0.5, 1.0], DVec3::Z, PLASTIC, |t, v| at(t, z, mix(-0.03, 0.045, v)) - DVec3::Z * 0.004 * v * v);
+            r.sheet_by(&ts, &[0.0, 0.3, 1.0], |q| self.round.out(DVec2::new(q.x, q.y)).extend(0.0), PLASTIC, |t, v| at(t, z, 0.045 - 0.05 * v * v) - DVec3::Z * (0.004 + 0.045 * v));
+            if near {
+                for k in 0..4 {
+                    let line: Vec<DVec3> = grid(t0 + 0.02, t1 - 0.02, 0.1).into_iter().map(|t| at(t, z, 0.004 + 0.011 * k as f64) + DVec3::Z * 0.001).collect();
+                    r.bar(&line, 0.0025, 4, PLASTIC);
+                }
+            }
         }
     }
     /// A car of the 1950s and 60s: round lamps, chromed bumpers, a bonnet between its wings.
@@ -551,7 +630,8 @@ impl Coach {
         self.l.hw * if self.van { 0.86 } else if self.pickup() { 0.83 } else { 0.68 }
     }
     fn plate_r(&self) -> f64 {
-        self.l.deck - if self.square() { 0.30 } else { 0.215 }
+        // (a pickup's is in the bumper, since its gate folds down)
+        self.l.deck - if self.pickup() { 0.545 } else if self.square() { 0.30 } else { 0.215 }
     }
 
     // ------------------------------------------------------------ the body
@@ -708,7 +788,8 @@ impl Coach {
         // bumper, rear
         self.skin(&mut r, (sr, len), (0.0, 0.9), (0.028, 0.02), deep, 0.0, bumper, |a| {
             let t = len - a.u;
-            (a.p.z - self.rear_side_joint(t, a.p.y)).max(arch(&a)).max(l.axle_r - a.p.y).max(-self.valance(t, a.p.z))
+            let plate = if self.pickup() { slab(t, a.p.z, (0.0, self.plate_r()), (0.29, 0.066), 0.02) } else { 1.0 };
+            (a.p.z - self.rear_side_joint(t, a.p.y)).max(arch(&a)).max(l.axle_r - a.p.y).max(-self.valance(t, a.p.z)).max(-plate)
         });
         self.skin(&mut r, (len - 0.75 * l.hw / 0.9, len), (0.0, 0.5), (0.05, 0.02), RAW, -0.016, PLASTIC, |a| self.valance(len - a.u, a.p.z) - 0.01);
         if self.classic() {
@@ -728,6 +809,7 @@ impl Coach {
         self.top_skin(&mut b, (if self.pickup() { 0.0 } else { 0.3 }, wx.1), (l.cowl + 0.3, wy.1), if self.pickup() { 0.035 } else { 0.05 }, STEEL, 0.0, PAINT, |a| self.off_deck(a.p).max(-(self.base.dist(DVec2::new(a.p.x, a.p.y)) + 0.03)).max(if self.van { -1.0 } else if self.pickup() { -self.bed(a.p.x, a.p.y) } else { -self.on_lid(a.p.x, a.p.y) }).max(self.hood_end(a.p.x).max(l.cowl - 0.02) + 0.5 - a.p.y));
         if self.pickup() {
             self.load_bed(&mut b);
+            self.gate(&mut b, &mut r);
         } else if !self.van {
             self.top_skin(&mut b, (0.0, self.lid() + 0.02), (l.tail - 0.02, wy.1), 0.035, STEEL, 0.0, PAINT, |a| self.on_lid(a.p.x, a.p.y).max(self.off_deck(a.p)));
         }
@@ -1074,11 +1156,14 @@ impl Coach {
             DVec3::new(q.x.abs() * x.signum(), q.y + 0.0045, q.z)
         };
         // the mark in the middle over the grip, the name to the left
-        let top = self.plate_r() + if self.van { 0.16 } else { 0.095 };
+        let top = if self.pickup() { l.deck - 0.265 } else { self.plate_r() } + if self.van { 0.16 } else { 0.095 };
         let h = 0.031;
         let c = at(1e-6, top + 0.058) + DVec3::Y * 0.004;
-        ring(&mut b, c, DVec3::Y, 0.036, 0.0045, 24, CHROME);
-        b.lump(c, DVec3::new(0.03, 0.005, 0.012), DMat3::IDENTITY, 0.8, 4, CHROME, |q| q);
+        // (a pickup's gate has its handle there)
+        if !self.pickup() {
+            ring(&mut b, c, DVec3::Y, 0.036, 0.0045, 24, CHROME);
+            b.lump(c, DVec3::new(0.03, 0.005, 0.012), DMat3::IDENTITY, 0.8, 4, CHROME, |q| q);
+        }
         let (mut x, z) = (if self.van { 0.66 } else { self.lid() - 0.045 }, top + 0.043);
         for ch in name.chars() {
             for line in letter(ch) {
@@ -1092,7 +1177,7 @@ impl Coach {
 
     fn lamps_and_plate(&self, b: &mut Piece) {
         self.plate(b, self.flank(self.round.len, self.w_at(self.round.len, self.plate_r())) - DVec3::Y * 0.024, 1.0);
-        if !self.van {
+        if !self.square() {
             // a chrome grip over it
             let z = self.plate_r() + 0.095;
             let line: Vec<DVec3> = grid(0.0, 0.32, 0.08).into_iter().map(|t| self.flank(self.round.len - t, self.w_at(self.round.len - t, z)) + DVec3::Y * 0.002).collect();
