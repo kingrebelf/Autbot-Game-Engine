@@ -100,6 +100,14 @@ fn three(x: f32) -> [f32; 3] {
     [(1.0 - 2.0 * x).max(0.0), 1.0 - (2.0 * x - 1.0).abs(), (2.0 * x - 1.0).max(0.0)]
 }
 
+/// The same for weight, past the measured ends: half of everybody is the ideal figure (`m/ideal-*`), beside which a man of
+/// a hundred and twenty kilos only looked broad.
+fn girth(x: f32, sex: f32) -> [f32; 3] {
+    let [thin, _, heavy] = three(x);
+    let (thin, heavy) = (thin * 1.25, heavy * (1.5 + 0.7 * sex));
+    [thin, 1.0 - thin - heavy, heavy]
+}
+
 /// Base vertices in the middle of the upper and lower lip, where they meet.
 const LIPS: [usize; 2] = [467, 468];
 
@@ -158,7 +166,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             // (children have no muscle variants)
             let muscle = if grown { three(r.muscle) } else { [0.0, 1.0, 0.0] };
             for (m, mw) in LEVELS.iter().zip(muscle) {
-                for (w, ww) in LEVELS.iter().zip(three(r.weight)) {
+                for (w, ww) in LEVELS.iter().zip(if grown { girth(r.weight, r.sex) } else { three(r.weight) }) {
                     jobs.push((format!("m/{g}-{a}-{m}-{w}"), k * mw * ww));
                 }
             }
@@ -166,7 +174,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
         }
     }
     for (n, w) in &jobs {
-        if *w > 1e-3 {
+        if w.abs() > 1e-3 {
             p.add(n, *w, &mut v);
         }
     }
@@ -259,7 +267,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             // (a little: lifted in everybody, all of them wore the same smile)
             "x_mouth_ang" => x = (x * 0.8 + 0.32).max(0.08),
             "x_head_oval" => x += 0.40 * (1.0 - r.sex),
-            "x_belly" => x = (fat * 0.8).max(0.0) * grown,
+            "x_belly" => x = (fat * 1.5).max(0.0) * grown,
             _ => {}
         }
         p.axis(n, x * soft, &mut v);

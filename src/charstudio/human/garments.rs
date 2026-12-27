@@ -346,7 +346,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                     }
                 }
                 // the front edge that lies on top, and its strip
-                (if k == "shirt" { &mut matched } else { &mut own }).add(flat.patch(if plain { 4 } else { 3 }, nv * if tucked.is_some() { 3 } else { 2 }, |s, t| cut::front(if plain { (s - 0.5) * 2.0 * w } else { -0.10 + s * 0.35 }, from + (low - from) * t), |s, _| if plain { 0.0011 } else { 0.0026 * (1.0 - s) }));
+                (if k == "shirt" { &mut matched } else { &mut own }).add(flat.patch(if plain { 4 } else { 3 }, nv * 2, |s, t| cut::front(if plain { (s - 0.5) * 2.0 * w } else { -0.10 + s * 0.35 }, from + (low - from) * t), |s, _| if plain { 0.0011 } else { 0.0026 * (1.0 - s) }));
             }
             let (size, c) = match k {
                 "coat" | "frock_coat" => (0.0105, if year_brass(r) { [0.75, 0.55, 0.25] } else { [0.03, 0.028, 0.026] }),
@@ -833,7 +833,7 @@ fn plain_part(k: &str, g: &Garment, usual: &str, b: Bit) -> Piece {
 fn belt(m: &Made, g: &Garment, over_all: bool, waist: f32, r: &Resolved, fine: Fine) -> Sewn {
     let f = Flat::new(m, trunk);
     let sash = g.kind == "sash";
-    let y = if sash { 2.35 } else if over_all { 1.95 } else { waist - 0.27 };
+    let y = if sash { 2.35 } else if over_all { 1.95 } else { waist - 0.31 };
     let h = if sash { 1.35 } else if over_all { 0.42 } else { 0.32 };
     let mut b = Bit::default();
     let n = if fine.small { 26 } else { 10 };
