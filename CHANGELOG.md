@@ -3202,6 +3202,10 @@ in `Cargo.toml` is still 0.1.0.
 - While loading, the engine takes its share of a busy PC. Its helpers stepped aside for any other program, also when nobody
   was playing yet, and a build running beside it made the start look as if it hung.
 
+### Streets draw faster again
+- The lamp light of rooms no longer slows down everything that stands outdoors: 0.7 ms less in a rainy city street and 0.8 ms
+  less on an avenue (graphics time, Tesla V100, 1080p, ray tracing off), with the same picture.
+
 ### Cheaper rain
 - The light of lamps in wet air was worked out for every lamp near a line of sight, also for the many that nobody could
   see: too far aside, turned away, or drowned by daylight. These are now left out by a quick bound, and rain and snow, which
