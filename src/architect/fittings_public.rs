@@ -3,6 +3,7 @@
 
 use super::fittings_civic::*;
 use super::furniture::*;
+use super::greenery::{box_shade, floor_shade};
 use glam::{Quat, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -192,8 +193,10 @@ impl F {
             return self.public_bench();
         }
         let m = steel();
+        box_shade(&mut self.k, Vec3::ZERO, w - 0.08, 0.16, 0.5);
         self.k.bx([-w, 0.34, -0.04], [w, 0.4, 0.04], &m);
         for x in [-w * 0.7, w * 0.7] {
+            floor_shade(&mut self.k, v3(x, 0.0, 0.0), 0.13, d + 0.05, 0.9);
             self.k.bx([x - 0.03, 0.02, -0.03], [x + 0.03, 0.36, 0.03], &m);
             self.k.bx([x - 0.03, 0.0, -d + 0.08], [x + 0.03, 0.03, d - 0.08], &m);
         }
@@ -214,6 +217,7 @@ impl F {
         let (w, d, h) = self.half();
         let (wd, dark) = (self.c.wood, self.c.dark);
         let h = h.max(0.85);
+        box_shade(&mut self.k, v3(0.0, 0.0, 0.12), w - 0.08, 0.14, 0.5);
         for i in 0..4 {
             let z = -0.02 + 0.11 * i as f32;
             self.k.soft([-w, 0.42, z - 0.05], [w, 0.455, z + 0.05], 0.01, &wd);
