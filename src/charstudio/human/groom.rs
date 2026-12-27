@@ -203,7 +203,7 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let peak = 0.05 * line[0] * (1.0 - sstep(0.0, 0.16, x));
     let ragged = 0.012 * (q.x * 17.0 + line[1] * 9.0).sin() + 0.006 * (q.x * 47.0 + line[2] * 20.0).sin();
     // (a man's turns a corner at the temple, though a round one; a woman's runs down in one bow)
-    let turn = if back < 0.0 { 0.22 } else { 0.36 };
+    let turn = if back < 0.0 { 0.29 } else { 0.36 };
     let edge = |x: f32| 0.045 * sstep(0.12, 0.42, x) - 0.66 * sstep(turn, 0.75, x);
     let bay = |x: f32| 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x));
     // (as much brow over the eyes as nose below them; the first hairs are thin, so one sees it begin a finger higher.
@@ -1215,10 +1215,10 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     // --- how many, how wide, in what layers
     let lay = |n: usize, lo: f32, hi: f32, wide: f32, kind: u8, occl: [f32; 2], roll: f32| Layer { n, lo, hi, wide, kind, occl, roll };
     let layers: Vec<Layer> = match h.style {
-        "long" => vec![lay(162, 0.0, 0.25, 16.4, 0, [0.46, 0.66], 0.08), lay(224, 0.3, 0.75, 13.3, 0, [0.60, 0.88], 0.12), lay(204, 0.75, 1.0, 9.3, 1, [0.68, 0.96], 0.18), lay(66, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.35)],
+        "long" => vec![lay(162, 0.0, 0.25, 16.4, 0, [0.46, 0.66], 0.08), lay(214, 0.3, 0.75, 13.6, 0, [0.60, 0.88], 0.12), lay(204, 0.75, 1.0, 9.3, 1, [0.68, 0.96], 0.18), lay(62, 0.8, 1.2, 8.0, 2, [0.7, 1.0], 0.35)],
         "bob" => vec![lay(190, 0.0, 0.25, 16.0, 0, [0.42, 0.62], 0.08), lay(335, 0.3, 0.75, 12.0, 0, [0.56, 0.87], 0.12), lay(280, 0.75, 1.0, 8.0, 1, [0.66, 0.96], 0.18), lay(70, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.22)],
         "curly" => vec![lay(172, 0.0, 0.3, 12.6, 3, [0.25, 0.5], 0.4), lay(292, 0.3, 1.0, 10.2, 3, [0.4, 0.95], 0.8), lay(110, 0.8, 1.25, 9.0, 4, [0.6, 1.0], 1.2)],
-        "ponytail" | "bun" => vec![lay(330, 0.0, 0.5, 11.0, 0, [0.6, 0.6], 0.1), lay(330, 0.5, 1.0, 8.0, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
+        "ponytail" | "bun" => vec![lay(286, 0.0, 0.5, 11.8, 0, [0.6, 0.6], 0.1), lay(284, 0.5, 1.0, 8.6, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
         "fade" => vec![lay(390, 0.0, 0.5, 8.0, 0, [0.6, 0.8], 0.3), lay(390, 0.5, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
         _ => vec![lay(316, 0.0, 0.4, 10.7, 0, [0.70, 0.80], 0.2), lay(430, 0.4, 1.0, 9.0, 1, [0.80, 1.0], 0.35), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
     };
@@ -1455,9 +1455,9 @@ fn loose(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     let eyes = h.ward.body.marks.eyes[0];
     let from = |q: Vec3| {
         let g = scalp(q, m.back, m.line);
-        if q.x.abs() > 0.34 && q.z > 0.45 && g > 0.25 && g < 0.95 && !m.in_fringe(q) { 1.0 } else { 0.0 }
+        if q.x.abs() > 0.43 && q.z > 0.45 && g > 0.25 && g < 0.95 && !m.in_fringe(q) { 1.0 } else { 0.0 }
     };
-    for r in roots(h.ward, 11, rng, |q| q.y > 7.45, from) {
+    for r in roots(h.ward, 10, rng, |q| q.y > 7.45, from) {
         let u: [f32; 5] = std::array::from_fn(|_| rng.f());
         let s = r.p.x.signum();
         let len = (0.06 + 0.11 * u[0]) * h.k;
@@ -1486,7 +1486,7 @@ fn loose(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
             p = h.around.off_ears(x, 0.002);
             line.push(p);
         }
-        let line = even(&line, 8);
+        let line = even(&line, 7);
         let face: Vec<Vec3> = line.iter().map(|p| h.out_of(*p).0).collect();
         let ws: Vec<W> = line.iter().map(|p| sink.weights(h.ward, *p, h.out_of(*p).1)).collect();
         let w = 0.0042 * h.k * d.wide.sqrt();

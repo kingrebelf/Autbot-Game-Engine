@@ -310,7 +310,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             let temple = 0.065 * front * sm(7.40, 7.80, y);
             let crown = 0.05 * sm(7.85, 8.25, y);
             q.x *= 1.0 - (jaw + cheek + temple + crown) * side;
-            q.y += 0.055 * grown * sm(8.10, 8.50, y) * (1.0 - sm(0.0, 0.55, x));
+            q.y += 0.038 * grown * sm(8.10, 8.50, y) * (1.0 - sm(0.0, 0.55, x));
         }
     }
     // --- the head's size, about the top of the neck
