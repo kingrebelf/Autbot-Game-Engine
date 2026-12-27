@@ -56,6 +56,8 @@ pub enum Key {
     Traffic(u32),
     Player(u32),
     Resident(u32),
+    /// something an entity carries (carry/)
+    Carried(u32, u8),
 }
 
 /// Where a tracked thing is in this frame, and how it moved since the last.

@@ -136,7 +136,8 @@ pub fn frame<'a>(e: &mut Engine, list: impl Iterator<Item = (u32, &'a str, &'a s
             w.rigs.insert(mesh.to_string(), (key, made.clone()));
             made
         });
-        let (Some(rig), Some((talks, free))) = (rig, clip_kind(clip)) else { continue };
+        let calls = e.carry.calls(id);
+        let (Some(rig), Some((talks, free))) = (rig, if calls { Some((true, 0.8)) } else { clip_kind(clip) }) else { continue };
         if e.anims.ragdolls.active(id) {
             continue;
         }
@@ -154,7 +155,7 @@ pub fn frame<'a>(e: &mut Engine, list: impl Iterator<Item = (u32, &'a str, &'a s
         let full = (reach * 0.5).max(0.1);
         let near = 1.0 - act::smooth((n.dist - full * 0.8) / (full * 0.2));
         let ahead = (n.place.r * Vec3::Z).with_y(0.0).normalize_or(Vec3::Z);
-        all.push(One { id, body: n.body, eyes, ahead, clip_talk: talks, alone: clip.contains("phone") || clip.contains("call"), talk: 0.0, partner: None, speed });
+        all.push(One { id, body: n.body, eyes, ahead, clip_talk: talks, alone: calls || clip.contains("phone") || clip.contains("call"), talk: 0.0, partner: None, speed });
         w.seen.insert(id, Seen { rig, place: n.place, near, around: Around::default(), doing: Doing { speed, free, player: Some(id) == body_entity, ..Default::default() } });
     }
     w.was = was;
@@ -273,6 +274,10 @@ pub fn frame<'a>(e: &mut Engine, list: impl Iterator<Item = (u32, &'a str, &'a s
             && wt > 0.3
         {
             around.must = Some(local(p));
+        }
+        // (whoever reads their phone looks at nothing else)
+        if let Some(p) = e.carry.reads(me.id) {
+            around.must = Some(p);
         }
         // (a look set with set_ik_target is IK's own business, eyes and all)
         if e.anims.ik.ents.get(&me.id).is_some_and(|k| k.targets.iter().any(|t| matches!(t.chain.as_str(), "head" | "look"))) {

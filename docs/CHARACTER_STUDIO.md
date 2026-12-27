@@ -211,6 +211,19 @@ worked out each frame from who somebody is and the time (src/charlife/), over th
 Expressions, speech and breath reach to half the distance, blinks and looks to all of it; people out of view further
 than 8 m away are left alone. `sim life` in the performance report is what it costs.
 
+## Things in their hands
+
+`data.carry` of an entity lists what a person has with them: `umbrella`, `shopping_bag`, `briefcase`, `basket`, `handbag`,
+`parcel`, `cup`, `phone` (looked at), `call` (a phone at the ear), `shoulder_bag`, `backpack`.
+
+    spawn_entity {mesh: "characters/cache/....glb", position: [0, 0, 0], animation: "walk", data: {carry: ["umbrella#b02020", "backpack"]}}
+
+After a clip is sampled, the arm that holds something is put where such a thing is held, whatever the legs do, so every clip
+works with every thing (`src/carry/`). Two hands hold two things; what finds no free hand is left out. Changing the list takes
+things out and puts them away by degrees. Colours are the owner's own, or `name#rrggbb`. Backpacks and the straps of
+shoulder bags are made to measure for each body and its clothes. Head and eyes go to a phone that is looked at, and whoever makes a
+call talks and listens. It works on any humanoid with the bone names of the generated ones.
+
 ## Numbers
 
 From a release build on a 4-core cloud machine without a GPU, one person from a seed, dressed (`generation_times`;

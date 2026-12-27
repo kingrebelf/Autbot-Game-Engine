@@ -18,6 +18,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   station's forecourt, and cars no longer cut across a town square. Roads of different width also narrow where they meet at a slant.
 - Only towns planned anew get this; saved cities keep their roads.
 
+### Umbrellas, bags and phones
+- When it rains people put up umbrellas: a few at the first drops, most when it pours. Two who walk close together share one, and
+  distant crowds have them too. They are closed again when the rain stops.
+- People carry bags of their own (backpacks, shoulder bags, handbags, briefcases), come out of shops with shopping bags, and have a
+  coffee in their hand in the morning. Pupils and students have backpacks.
+- Many look at a lit phone or make a call while they stand, sit or walk. Phones, cups and backpacks follow the year of the town:
+  people of 1250 carry baskets.
+- `data.carry` puts any of these things in the hands of any generated person.
+
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
 - The waves that feed it now fall as whole white breakers with a sheet of torn foam behind them, where there were a few thin streaks. The
@@ -41,6 +50,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Brooks that lie level
 - A brook runs from pool to pool: each pool is as level as a table, with a short run over stones down to the next. Its bed is flat
   and of washed stones, its edge is ragged, and its banks are dry a hand's breadth above the water.
+- The water cuts into one bank and lays a flat bar of gravel and sand on the other, now left, now right, and a brook is wide in one
+  place and narrow in the next.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
