@@ -767,6 +767,17 @@ fn the_tools_are_registered() {
 }
 
 #[test]
+fn the_first_bodies_made_fit_anybody_of_today() {
+    let first: Vec<super::Look> = super::everyday().collect();
+    assert!((8..16).contains(&first.len()));
+    for id in 0..400u32 {
+        let l = super::resident_look(id % 2 == 0, (id * 7 % 90) as f32, (id % 10) as f32 / 10.0, id, "unemployed", "middle", false, id % 5 == 0);
+        let best = first.iter().filter_map(|o| l.distance(o)).min();
+        assert!(best.is_some_and(|d| d < 30), "{l:?}: {best:?}");
+    }
+}
+
+#[test]
 fn residents_dress_for_who_they_are_and_what_they_do() {
     use super::{resident_look, RESIDENT_MODELS};
     // every look is a profile the generator takes

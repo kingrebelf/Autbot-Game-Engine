@@ -1538,6 +1538,9 @@ impl WinState {
         let e = &mut self.engine;
         // nobody sees the world yet: stream it in faster than during play
         e.stream(1024);
+        if e.pending_builds.is_empty() {
+            population::dress_ahead(e);
+        }
         let status = splash::LoadStatus {
             builds_left: e.pending_builds.len(),
             tiles_resident: e.forest.resident_tiles(),

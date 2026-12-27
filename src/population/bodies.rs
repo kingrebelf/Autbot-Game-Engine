@@ -805,7 +805,8 @@ pub fn embody(e: &mut Engine, now: f64) {
         if !e.population.bodies.contains_key(&id) {
             missing.push((id, tier));
             // (a simple figure walks there until their turn comes, but not close by)
-            if e.population.wardrobe.filling() || d > 40.0 * 40.0 {
+            // (nobody at all is better there than a doll of a few boxes: after an update every body is made anew)
+            if d > 40.0 * 40.0 {
                 e.population.figures.push(i as u32);
             }
             continue;

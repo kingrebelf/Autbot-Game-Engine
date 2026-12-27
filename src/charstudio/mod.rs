@@ -278,6 +278,12 @@ pub fn resident_look(female: bool, age: f32, skin: f32, id: u32, occupation: &st
     }
 }
 
+/// A dozen people of today in their own clothes, of both sexes, every age and many skins: made while a world loads, so
+/// that whoever walks before the camera when it is first seen has a body.
+fn everyday() -> impl Iterator<Item = Look> {
+    [(1, 1, 0), (2, 0, 1), (1, 3, 2), (2, 2, 3), (0, 1, 1), (3, 1, 0)].into_iter().flat_map(|(band, tone, variant)| [false, true].map(|female| Look { female, band, tone, outfit: 0, variant, era: 0, region: 0, wrapped: false }))
+}
+
 /// The height each age band's model is made at, metres (a resident's entity is scaled to their own height).
 pub fn look_height(l: &Look) -> f32 {
     match (l.band, l.female) {
@@ -503,6 +509,11 @@ impl Wardrobe {
         if let Some(l) = next {
             self.jobs.push((l, sew(l, "crowd")));
         }
+    }
+
+    /// Have the first bodies made before anybody is there to wear them.
+    pub fn open(&mut self, anims: &mut crate::anim::Anims) {
+        self.tick(everyday(), anims);
     }
 
     /// The full body that stands in for the crowd's body `path` close by, if it is made (`now`: engine seconds).

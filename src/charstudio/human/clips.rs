@@ -956,6 +956,8 @@ struct Hang {
     ahead: f32,
     elbow: f32,
     out: f32,
+    /// how far the forearm points in, across the thigh
+    across: f32,
     /// how far the hand is turned in from facing the thigh (the thumb to the front)
     turned: f32,
     /// how curled the fingers are, 1 as in a hand at rest
@@ -969,7 +971,7 @@ impl Hang {
         // (every other keeps one arm half bent, the hand turned in before the thigh, as if something were in it a moment ago:
         // from the front an arm that is only a little further ahead looks like its neighbour)
         let bent = ((st.quirk[0] * 53.0).rem_euclid(1.0) < 0.5).then_some((st.quirk[1] > 0.0) as usize);
-        let elbow = |side: usize| 15.0 + if bent == Some(side) { 21.0 } else { 0.0 } + 9.0 * st.quirk[2 + side] - 3.0 * st.female + 8.0 * st.elder + 3.0 * st.heavy - 3.0 * st.child;
+        let elbow = |side: usize| 15.0 + if bent == Some(side) { 23.0 } else { 0.0 } + 9.0 * st.quirk[2 + side] - 3.0 * st.female + 8.0 * st.elder + 3.0 * st.heavy - 3.0 * st.child;
         // (no two arms hang alike: one hand at least some two centimetres ahead of the other, the one over the leg that
         // rests when neither is; a bent elbow brings the hand forward by about half as much as the whole arm would)
         let hand = |side: usize| 6.0 * q[side] + 0.45 * elbow(side);
@@ -980,7 +982,8 @@ impl Hang {
             ahead: (-3.0 + 6.0 * q + if side == 0 { more } else { -more } + 2.5 * st.elder - 2.0 * st.heavy).to_radians(),
             elbow: elbow(side).to_radians(),
             out: (6.0 - 1.5 * st.female + 5.0 * st.heavy + 3.5 * r).to_radians(),
-            turned: (14.0 + 14.0 * q + 9.0 * st.heavy + if bent == Some(side) { 22.0 } else { 0.0 }).to_radians(),
+            across: if bent == Some(side) { (17.0 + 6.0 * r).to_radians() } else { 0.0 },
+            turned: (14.0 + 14.0 * q + 9.0 * st.heavy + if bent == Some(side) { 40.0 } else { 0.0 }).to_radians(),
             // (from nearly open to loosely closed; everybody half clenched is a row of mittens)
             curl: (1.08 + 0.32 * r + 0.18 * st.elder - 0.1 * st.female).max(0.8),
         }
@@ -995,9 +998,9 @@ fn hang(at: &mut [Quat], ix: &Ix, side: usize, h: Hang, chest: Quat) {
     let limb = |turn: f32, ahead: f32, out: f32| (chest * ry(-sg * turn) * rx(-ahead) * rz(-sg * (std::f32::consts::FRAC_PI_2 - out))).normalize();
     at[ix.clavicle[side]] = (chest * rz(-sg * 0.06)).normalize();
     at[ix.upper[side]] = limb(h.turned * 0.3, h.ahead, h.out);
-    at[ix.lower[side]] = limb(h.turned * 0.35, h.ahead + h.elbow, h.out * 0.55);
+    at[ix.lower[side]] = limb(h.turned * 0.35, h.ahead + h.elbow, h.out * 0.55 - h.across);
     // (a loose wrist: the hand hangs straighter down than the forearm)
-    at[ix.hand[side]] = limb(h.turned, h.ahead + h.elbow * 0.62, h.out * 0.2 - 0.05);
+    at[ix.hand[side]] = limb(h.turned, h.ahead + h.elbow * 0.62, h.out * 0.2 - 0.05 - h.across * 0.7);
     curl(at, ix, side, h.curl);
 }
 
@@ -1261,6 +1264,7 @@ fn own_walk(w: &mut [Quat], pel: &mut [Vec3], n: usize, s: &Spec, st: &Style, ar
                 h.ahead = (-4.0 + 17.0 * big * ahead + 3.0 * st.elder).to_radians();
                 h.elbow = h.elbow * 0.9 + (3.0 + 2.0 * brisk.max(0.0) + 10.0 * big * (0.5 + 0.5 * -(TAU * (v - 0.06)).cos())).to_radians();
                 h.turned *= 0.85;
+                h.across *= 0.4;
                 hang(at, ix, side, h, ry(yaw_of(chest) * 0.5));
             }
         }
