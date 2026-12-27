@@ -253,7 +253,8 @@ impl Form {
             }
         }
         p.pos.iter_mut().zip(&m).zip(&q).for_each(|((p, m), q)| *p = m.m.inverse() * (*q - m.t));
-        // (what faces the skin is the inside of a turned hem: it stays under its own cloth)
+        // (what faces the skin is the inside of a turned hem: it stays under its own cloth. In the skin it is not seen, and
+        // lifted out by itself it stood through the sleeve as torn corners: it only comes up with the cloth beside it)
         let mut face = vec![Vec3::ZERO; q.len()];
         for t in &p.tris {
             let [a, b, c] = t.map(|i| q[i as usize]);
@@ -266,6 +267,9 @@ impl Form {
             for _ in 0..3 {
                 let Some(t) = self.touch(m.m * p.pos[i] + m.t, on, 1) else { break };
                 // (where the skin is taken out, a garment may lie in it by a little: into the armpit)
+                if face[i].dot(t.n) < 0.0 && room.len() == p.pos.len() {
+                    break;
+                }
                 let least = if (0..3).any(|j| t.w[j] > 0.0 && drawn[t.r[j] as usize]) { if face[i].dot(t.n) < 0.0 { 0.0010 } else { 0.0030 } } else if (0..3).any(|j| t.w[j] > 0.0 && beside[t.r[j] as usize]) { -0.0010 } else { -0.018 };
                 if t.d >= least || t.d < -0.05 || t.off > 0.02 {
                     break;
