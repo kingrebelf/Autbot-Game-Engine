@@ -323,6 +323,10 @@ fn past_car(li: LocalLight, to: vec3f) -> f32 {
     return 1.0 - behind * across * under;
 }
 
+// The clear coat over the surface being lit, for the local lights: x its amount, y the narrowest lobe it can show here
+// (its own roughness squared, and what a pixel spans of a bent panel).
+var<private> g_coat: vec2f = vec2f(0.0);
+
 fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32) -> vec3f {
     let d = li.pos_range.xyz - rel;
     let dist2 = dot(d, d);
@@ -364,6 +368,13 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
         // (held back softly: cut off at a value, a headlamp on a wet road was a flat pale cone with hard edges)
         let hl = d_ggx(max(dot(n, h), 0.0), a) * v_smith(nov, ndl_raw, a) * fr;
         c += vec3f(PI * hl / (1.0 + hl * (1.0 / 24.0)) * ndl_raw);
+        if (g_coat.x > 0.0) {
+            // The lamp itself in the varnish: an image as large as the lamp looks from here, which a bonnet's bend draws
+            // out into a streak. (Car paint had the flakes' blur alone, and by night a car looked made of clay.)
+            let ac = clamp(g_coat.y + clamp(li.shadow.y, 0.08, 0.4) * 0.5 / max(dist, 0.5), 0.004, 0.2);
+            let hc = d_ggx(max(dot(n, h), 0.0), ac) * v_smith(nov, ndl_raw, ac) * fresnel(0.04, max(dot(v, h), 0.0));
+            c = c * (1.0 - 0.04 * g_coat.x) + vec3f(PI * hc / (1.0 + hc * (1.0 / 40.0)) * ndl_raw * g_coat.x);
+        }
     }
     return c * li.color.rgb * att;
 }
@@ -1232,6 +1243,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
 
     // lamps, torches and fires (skin and hair wrap their light a little further round)
     let lwrap = select(select(s.wrap, 0.33, hair), max(s.wrap, 0.3 * s.sss.w), skin);
+    if (coat > 0.0) { g_coat = vec2f(coat, s.coat.y * s.coat.y + 0.5 * s.coat.w * dist * G.screen.w); }
     col += local_lights(albedo, n, v, rel, rough, s.f0, lwrap, frag, s.up, in_room) * s.ao;
 
     // sky reflection
@@ -1527,6 +1539,11 @@ fn street_mirror(rel: vec3f, d: vec3f, y: f32, rough: f32, irr: vec3f, to_sun: f
     if (G.style.y > 0.0) {
         let on = step(0.68, hashf(i32(floor(bay.x)), i32(floor(bay.y)), 745u));
         seen += vec3f(1.0, 0.72, 0.42) * (0.35 * G.style.y * hides * (1.0 - tree) * mix(0.08, pane * on, sharp));
+        // shop windows at the foot of a town's houses, lit all along but for the piers between them
+        let shop = smoothstep(0.5 - e, 0.7 + e, high) * (1.0 - smoothstep(3.4 - blur * 0.5, 3.6 + blur * 0.5, high)) * (1.0 - tree) * min(tall * 3.0, 1.0);
+        let open = step(0.3, hashf(i32(floor(along * 17.0 / 6.2)), 3, 748u));
+        let pier = smoothstep(0.02, 0.05 + px * 0.1, 0.5 - abs(fract(along * 17.0 / 6.2) - 0.5));
+        seen += vec3f(1.0, 0.86, 0.66) * (0.9 * G.style.y * shop * mix(0.6, open * pier, sharp));
         // the street lamps, some 28 m apart and 8 m up
         let post = vec2f((fract(along * 17.0 / 28.0) - 0.5) * 28.0, high - 8.0);
         let size = 0.12 + px * px;

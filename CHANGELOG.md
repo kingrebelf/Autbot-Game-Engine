@@ -10,6 +10,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Someone who walks on the inside of a tight corner no longer circles on the spot.
 - Lunch in a city runs from half past eleven until past one, so its avenues are nearly as full at one o'clock as at rush hour.
 
+### Cars by night
+- Street lamps and headlamps show as small bright images and streaks in the varnish of a car, and lit shop fronts along its sides.
+- The colours of cars follow what is sold today: fewer white and silver ones, more black and grey.
+
 ### Cars seen from two metres
 - Shadows on the road are soft in the paint of a car where no ray is traced for it: a door showed them with the steps of the shadow map.
 - Daylight no longer comes through a wheel arch along a gap between its lining and its inner wall.
