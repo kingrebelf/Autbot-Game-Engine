@@ -457,9 +457,10 @@ pub fn frost_block(sp: &Species, lod: u32) -> Mesh {
     if lod == 0 {
         parts.push((Vec3::new(0.4, 0.3, 0.35), Vec3::new(-0.75, -0.05, -0.6), 0.2));
     }
+    // (fine enough that the outline of the snow on it is round from two steps away)
     for (k, (size, at, lift)) in parts.into_iter().enumerate() {
         let (v0, i0) = (mesh.vertices.len(), mesh.indices.len());
-        block(&mut mesh, seed + k as u64, size * h, at * h, lift, if lod == 0 && k == 0 { 3 } else { 2 - lod as usize }, lod, SURF_ROCK, true);
+        block(&mut mesh, seed + k as u64, size * h, at * h, lift, if lod > 0 { 2 - k.min(1) } else if k == 0 { 4 } else { 3 }, lod, SURF_ROCK, true);
         laden(&mut mesh, v0, i0, seed as u32 + k as u32);
     }
     mesh
