@@ -1816,6 +1816,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   near the camera, `traffic_violation` events. Tools `traffic_start`, `traffic_stop`, `traffic_state`,
   `set_traffic`, `dispatch_emergency`, `traffic_car`, `traffic_incident`. See docs/TRAFFIC.md.
 
+### No more slow frames at the edge of a town
+- While you walked or drove within 250 m of the edge of a town, all of the ground, the beds of the water and the grass were
+  worked out again in every frame. Now they are kept, as everywhere else.
+
 ### Living population: residents, daily life, reactions and city events
 - `populate_district` gives a town, city or district its people: names by region, ages, homes from the buildings'
   households, jobs from their workplace capacity (every workplace staffed), shift hours, families, friends,
