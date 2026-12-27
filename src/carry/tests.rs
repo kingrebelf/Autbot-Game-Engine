@@ -295,5 +295,5 @@ fn carry_cost() {
     let v = json!(["umbrella", "backpack"]);
     println!("parse {:.3} us", ms(&mut || for _ in 0..n { std::hint::black_box(parse(std::hint::black_box(&v))); }) * 1e3 / n as f64);
     println!("name {:.3} us", ms(&mut || for i in 0..n { std::hint::black_box(mesh_name(Thing::Backpack, i, "characters/cache/0123456789abcdef.glb")); }) * 1e3 / n as f64);
-    println!("tint {:.3} us", ms(&mut || for i in 0..n { std::hint::black_box(tint(Thing::Backpack, i)); }) * 1e3 / n as f64);
+    println!("tint {:.3} us", ms(&mut || for i in 0..n { std::hint::black_box(tint(Thing::Backpack, i as u32)); }) * 1e3 / n as f64);
 }

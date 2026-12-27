@@ -190,8 +190,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     let sheltered = |r: &Resident| {
         use super::things;
         let lead = r.with.and_then(|l| residents.get(*index.get(&l)?));
-        let now = things::Now { hour: 12.0, t: time, falling };
-        falling > 0.0 && things::has(r, lead, things::year_of(r, places), &now, false) & crate::carry::Thing::Umbrella.bit() != 0
+        falling > 0.0 && things::under_own(r, lead, things::year_of(r, places), falling)
     };
     let movers = &e.movers;
     let figure = |(i, p, dir, moving, _): &Placed, y: f32| {
