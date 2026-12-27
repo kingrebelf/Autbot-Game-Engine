@@ -361,7 +361,7 @@ pub fn season_traits_named(name: &str) -> [f32; 4] {
         "larch" => [1.0, 0.12, 0.06, 0.0],
         "willow" => [1.0, 0.05, 0.06, 0.0],
         "bush" => [1.0, 0.45, 0.40, 0.0],
-        "sapling" => [1.0, 0.32, 0.22, 0.15],
+        "sapling" => [1.0, 0.32, 0.22, 0.45],
         "dwarf_birch" => [1.0, 0.30, 0.30, 0.0],
         "dwarf_willow" => [1.0, 0.06, 0.08, 0.0],
         "fern" => [0.5, 1.0, 0.0, 0.5],
@@ -411,7 +411,7 @@ pub fn species_catalog() -> Vec<Species> {
         oak.clone(),
         // the same oak grown among others: a long clean bole and a narrow crown at the top of it (forest.rs plants
         // this form in the woods and the spreading one at their edge and in the open)
-        Species { name: "oak2", height: 23.0, trunk_radius: 0.36, limbs: 9, limb_angle: 0.95, limb_len: 0.30, trunk_frac: 0.74, crown_start: 0.44, gnarl: 0.18, flare: 0.6, seed: 111, ..oak },
+        Species { name: "oak2", height: 23.0, trunk_radius: 0.36, limbs: 11, cards: 7, limb_angle: 0.95, limb_len: 0.29, trunk_frac: 0.74, crown_start: 0.44, gnarl: 0.18, flare: 0.6, seed: 111, ..oak },
         birch.clone(),
         Species { name: "birch2", height: 17.0, trunk_radius: 0.14, limbs: 10, limb_len: 0.27, crown_start: 0.46, seed: 212, ..birch },
         beech,
@@ -422,7 +422,7 @@ pub fn species_catalog() -> Vec<Species> {
         Species { name: "spruce2", height: 18.0, trunk_radius: 0.22, limbs: 62, limb_len: 0.19, crown_start: 0.08, seed: 616, ..spruce },
         Species { height: 13.0, trunk_radius: 0.36, bark: SURF_DEAD, bark_tile: 0.8, leaf: LEAF_DEADTWIG, card: 1.3, limbs: 7, flare: 0.6, seed: 707, ..b("snag", Snag) },
         Species { height: 2.1, trunk_radius: 0.022, bark: SURF_MAPLE, bark_tile: 0.3, leaf: LEAF_SHRUB, card: 0.42, limbs: 6, branch_n: 5, cards: 8, seed: 808, ..b("bush", Bush) },
-        Species { height: 3.2, trunk_radius: 0.022, bark: SURF_BEECH, bark_tile: 0.3, leaf: LEAF_BEECH, card: 0.36, limbs: 13, cards: 7, seed: 909, ..b("sapling", Sapling) },
+        Species { height: 3.2, trunk_radius: 0.022, bark: SURF_BEECH, bark_tile: 0.3, leaf: LEAF_BEECH, card: 0.36, limbs: 15, cards: 9, seed: 909, ..b("sapling", Sapling) },
         Species { height: 0.85, leaf: LEAF_FERN, limbs: 11, seed: 1010, ..b("fern", Fern) },
         Species { height: 0.75, leaf: LEAF_GRASS, limbs: 4, card: 0.7, seed: 1111, ..b("tallgrass", Card) },
         Species { height: 0.34, leaf: LEAF_FLOWER_W, limbs: 5, card: 0.34, seed: 1212, ..b("flower", Card) },
@@ -734,8 +734,8 @@ impl<'a> Gen<'a> {
         let sp = self.sp;
         let h = sp.height;
         let tl = h * sp.trunk_frac;
-        let lean = self.rng.unit() * 0.03;
-        let trunk = self.path(Vec3::new(0.0, -0.7, 0.0), Vec3::Y + lean, tl + 0.7, sp.trunk_radius, sp.trunk_radius * sp.taper, 15, sp.gnarl * 0.22, 0.0, 0.0, 1.6);
+        let lean = self.rng.unit() * 0.05;
+        let trunk = self.path(Vec3::new(0.0, -0.7, 0.0), Vec3::Y + lean, tl + 0.7, sp.trunk_radius, sp.trunk_radius * sp.taper, 15, sp.gnarl * 0.34, 0.0, 0.0, 1.6);
         let t_lo = (sp.crown_start * h + 0.7) / (tl + 0.7);
         let n = sp.limbs;
         let rot0 = self.rng.range(0.0, 6.28);
@@ -749,6 +749,16 @@ impl<'a> Gen<'a> {
             let ll = h * sp.limb_len * (1.0 - 0.35 * tt) * self.rng.range(0.85, 1.15);
             let lr = (pr * 0.62).min(sp.trunk_radius * 0.5) * (1.0 - 0.3 * tt);
             self.limb(p, dir, ll, lr, pr);
+        }
+        // a long bole is no bare pole: where light reaches the stem, shoots break out of the old bark
+        if sp.crown_start > 0.35 {
+            for k in 0..7 {
+                let t = t_lo * self.rng.range(0.38, 0.98);
+                let (p, pr, _) = sample_path(&trunk, t);
+                let az = rot0 + k as f32 * 2.4 + self.rng.range(-0.6, 0.6);
+                let dir = Vec3::new(az.cos(), self.rng.range(0.2, 0.9), az.sin());
+                self.twig(p + Vec3::new(az.cos(), 0.0, az.sin()) * pr * 0.8, dir, self.rng.range(0.5, 1.3), 0.010);
+            }
         }
         let (p, pr, td) = sample_path(&trunk, 1.0);
         self.limb(p, td + self.rng.unit() * 0.08, (h - tl) * 0.72, pr, 0.0);
@@ -2179,7 +2189,9 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         let nrm = (out + face * 0.45 + Vec3::Y * 0.35).normalize_or_zero();
         // A crown is boughs with dark hollows between them, not an even coat of leaves: where two boughs part, leaves are
         // few and stand in the shade of both.
-        let hollow = if broad && sp.form != Form::Sapling { smooth01((bough_field(c.base, sp.seed as f32) + 0.65) / 0.85) } else { 1.0 };
+        // (inside: at the rim a gap would be sky, and what is left beyond it a tuft in the air)
+        let rim = smooth01(((mid - center).length() / crown_r - 0.60) / 0.30);
+        let hollow = if broad && sp.form != Form::Sapling { smooth01((bough_field(c.base, sp.seed as f32) + 0.65) / 0.85).max(0.7 * rim) } else { 1.0 };
         if hollow < 0.12 {
             continue;
         }
@@ -2195,6 +2207,8 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 let v0 = mesh.vertices.len();
                 // (a maple's is a hand wide, and on an old tree half as large again: smaller ones, and more of them)
                 let (size, leaves) = if sp.leaf == LEAF_MAPLE { (0.80, 46) } else { (1.05, 36) };
+                // (and shoots differ: big leaves in the shade and on young wood, small ones in the sun)
+                let size = size * (0.74 + 0.52 * (c.tint * 5.3).fract());
                 emit_spray(&mut mesh, c, layer, c.len * frac * size, leaves, false, c.base.y >= fold_y, Some((&st, if c.base.y >= fold_y { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3));
                 let v1 = mesh.vertices.len();
                 emit_card_pair(&mut mesh, c, d.card_scale, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
