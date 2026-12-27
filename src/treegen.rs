@@ -611,6 +611,22 @@ impl Skel {
     }
 }
 
+/// Leaves this far down at the foot of a tree are the ones it has shed: veg.wgsl (`litter_v`) lays every leaf vertex
+/// below 0.12 m on the ground and a few metres downwind. A leaf that still hangs has to stay above it whole, or it is
+/// drawn out into a plank from the one place to the other.
+const HANGING_LEAF_MIN: f32 = 0.16;
+
+/// Weeping boughs end a hand or two above the ground, where animals and people brush them off: whips are cut there
+/// and sprays that would trail on the ground are gone.
+fn clear_ground(sk: &mut Skel) {
+    for b in sk.brs.iter_mut().filter(|b| b.level == 3) {
+        let end = b.pts.iter().position(|q| q.0.y < 0.35).unwrap_or(b.pts.len());
+        b.pts.truncate(end);
+    }
+    sk.brs.retain(|b| b.level != 3 || b.pts.len() >= 2);
+    sk.cards.retain(|c| c.base.y + c.along.y.min(0.0) * c.len > 0.30 + 0.45 * c.tint);
+}
+
 /// Round off the end of a succulent stem.
 fn dome(pts: &mut Vec<(Vec3, f32)>, axis: Vec3) {
     let (c, r) = pts[pts.len() - 1];
@@ -3206,6 +3222,10 @@ pub fn build_archetypes() -> Vec<Archetype> {
                         Form::Rosette => g.rosette(),
                         _ => g.snag(),
                     }
+                    let sheds = season_traits(&sp)[0] >= 0.75 && !is_needle(sp.leaf);
+                    if sheds {
+                        clear_ground(&mut g.sk);
+                    }
                     let mut l0 = mesh_skeleton(&sp, &g.sk, LOD0);
                     if sp.form == Form::Snag {
                         if let Some(tr) = g.sk.brs.iter().find(|b| b.level == 0) {
@@ -3227,7 +3247,10 @@ pub fn build_archetypes() -> Vec<Archetype> {
                     let top_y = if fol.is_empty() { hi.y * 0.5 } else { ysum / fol.len() as f32 };
                     let info = ImpostorInfo { layer: 0, radius: radius * 1.02, y0: lo.y, y1: hi.y + 0.1, top_y, crown: crown_shape(&fol, lo, hi, radius) };
                     // (deciduous broadleaf trees: the leaves they shed lie under them, veg.wgsl shows them in autumn)
-                    if season_traits(&sp)[0] >= 0.75 && !is_needle(sp.leaf) {
+                    if sheds {
+                        for v in l0.vertices.iter_mut().chain(l1.vertices.iter_mut()).filter(|v| v.flags & 0xff == MAT_LEAF) {
+                            v.pos[1] = v.pos[1].max(HANGING_LEAF_MIN);
+                        }
                         litter_carpet(&mut l0, &sp, radius, 0);
                         litter_carpet(&mut l1, &sp, radius, 1);
                     }
@@ -3352,6 +3375,16 @@ mod tests {
                 let deciduous = season_traits(&a.species)[0] >= 0.75 && !is_needle(a.species.leaf);
                 println!("{:14} carpet {} {}", a.species.name, carpet(&a.lods[0]), carpet(&a.lods[1]));
                 assert_eq!(carpet(&a.lods[0]) > 0 && carpet(&a.lods[1]) > 0, deciduous, "{}: litter carpet", a.species.name);
+                // (veg.wgsl moves those leaves by their height alone: a leaf that hangs down to it would be drawn out over metres)
+                if deciduous {
+                    for m in &a.lods {
+                        let low = |i: u32| m.vertices[i as usize].pos[1] < 0.12;
+                        for t in m.indices.chunks(3).filter(|t| m.vertices[t[0] as usize].flags & 0xff == MAT_LEAF) {
+                            assert!(low(t[0]) == low(t[1]) && low(t[1]) == low(t[2]), "{}: a leaf reaches from the crown into the fallen leaves", a.species.name);
+                            assert!(!low(t[0]) || t.iter().all(|&i| is_litter(&m.vertices[i as usize])), "{}: a hanging leaf lies among the fallen ones", a.species.name);
+                        }
+                    }
+                }
                 assert!(t1 < t0, "{}: the mid LOD must be lighter than the near one", a.species.name);
                 assert!(a.impostor.is_some());
             }

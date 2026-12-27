@@ -3234,6 +3234,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Saplings have more branches and leaves, and like young beeches keep part of them through autumn and winter.
 - Crops stand lower and thinner towards the edge of their field.
 
+### Willows that end above the ground, ferns with leaflets
+
+- Willow twigs that hung to the ground were taken for fallen leaves by the shader and drawn out into planks several metres
+  long, out over roads. Weeping boughs now end a hand or two above the ground, and a test guards every deciduous tree.
+- Fern fronds are rows of slender leaflets with light between them, not broad paddles; tree ferns too.
+- A leaf right before the lens thins out instead of filling the view.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
