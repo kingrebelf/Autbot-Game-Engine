@@ -522,6 +522,20 @@ pub fn crest_breakup(p: WPos, seed: u32, mtn: f32, above: f32) -> f32 {
 pub fn range_shape(p: WPos, up: Vec3, seed: u32, mtn: f32, above: f32, g: Vec3) -> f32 {
     let m = mtn.max(0.0);
     let q = m / (1.0 + m / 600.0);
+    // (high rock is broken rock: without humps and notches of 16 m to 4 m the faces of the ribs met in ruled lines, the
+    // walls had edges cut with a knife and the benches were billiard tables, which snow showed best of all. `bend`
+    // moves the place a few metres to and fro, so the ridge lines wind.)
+    let j = smoothstep(0.03, 0.12, g.length()) * smoothstep(260.0, 420.0, above);
+    let mut jag = 0.0;
+    let mut bend = Vec3::ZERO;
+    if j > 0.0 {
+        for o in 6..10u32 {
+            let n = noise_octave(p, 1, 11, o, seed ^ CREST_SEED);
+            jag += j * [0.0, 2.6, 1.5, 0.8][o as usize - 6] * n.x;
+            bend += Vec3::new(n.y, n.z, n.w) * (j * [2.2, 0.9, 0.0, 0.0][o as usize - 6]);
+        }
+    }
+    let p = p.add(bend);
     let gl = g.length();
     // (the long foot of a mountain is gentle on the map: its spurs and valleys are cut deeper)
     let d = 175.0 * gl.min(0.35).sqrt() * (1.7 - 0.7 * smoothstep(400.0, 900.0, above)) + 0.5 * q;
@@ -545,9 +559,10 @@ pub fn range_shape(p: WPos, up: Vec3, seed: u32, mtn: f32, above: f32, g: Vec3) 
     let e = (above + h - 600.0).max(0.0);
     let t = e / (e + 500.0);
     let h = h + smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x.x + x.y + 0.6 * x.z) - 0.35);
+    let h = h + 0.6 * jag;
     // Beds of hard and soft rock: walls and benches in turn, of two sizes, that dip and come and go along a face.
     let w = smoothstep(0.06, 0.2, gl);
-    h + w * (smoothstep(-0.7, 0.0, x.z) * bench(above + h, 46.0, 0.6 * x.y) + smoothstep(-0.6, 0.1, x.x - x.y) * bench(above + h, 15.0, 1.4 * x.z))
+    h + 0.6 * jag + w * (smoothstep(-0.7, 0.0, x.z) * bench(above + h, 46.0, 0.6 * x.y) + smoothstep(-0.6, 0.1, x.x - x.y) * bench(above + h, 15.0, 1.4 * x.z))
 }
 
 /// Height added by beds of rock about `size` metres thick (0.7 to 2 times that) at a height `y`: six tenths of each a

@@ -276,6 +276,8 @@ fn stance_at(r: &Resident, p: &Place, hour: f32, rain: f32) -> Option<Stance> {
 
 /// How long someone waits for a bus beyond its time (hours) before they walk off and find another way.
 const BUS_LATE_H: f32 = 0.4;
+/// How far along the pavement people wait on either side of a stop, m.
+const STOP_M: f32 = 10.0;
 
 impl Street {
     /// Forget stands whose owners `keep` says no to, and empty circles.
@@ -314,12 +316,21 @@ impl Street {
             return None;
         }
         let mut rng = Rng::new(Rng::mix(r.id as u64, (r.until * 8.0) as i64 as u64));
-        let o = p.outward();
+        // (people wait for a bus along the pavement, not in a knot round the pole)
+        let stop = if p.kind == BUS_OUT { net.along(p.front(), 8.0) } else { None };
+        let (base, o) = match stop {
+            Some((at, d)) => {
+                let o = [-d[1], d[0]];
+                let to_road = |k: f32| (2..12).find(|m| net.carriageway([at[0] + o[0] * k * *m as f32 * 0.5, at[1] + o[1] * k * *m as f32 * 0.5])).unwrap_or(99);
+                (at, if to_road(1.0) <= to_road(-1.0) { o } else { [-o[0], -o[1]] })
+            }
+            None => (p.door, p.outward()),
+        };
         let side = [-o[1], o[0]];
         let half = p.size[0] * 0.5;
         let front = p.front();
         // a point by the front wall (`along` from the door, `off` from the wall), kept clear of the door itself
-        let wall = |along: f32, off: f32| [p.door[0] + side[0] * along + o[0] * off, p.door[1] + side[1] * along + o[1] * off];
+        let wall = |along: f32, off: f32| [base[0] + side[0] * along + o[0] * off, base[1] + side[1] * along + o[1] * off];
         let away = |rng: &mut Rng| {
             let l = (half - 0.8).clamp(2.2, 14.0);
             rng.range(1.9, l) * if rng.chance(0.5) { 1.0 } else { -1.0 }
@@ -331,7 +342,11 @@ impl Street {
                 let (x, z) = (rng.range(-0.42, 0.42) * p.size[0].min(90.0), rng.range(-0.42, 0.42) * p.size[1].min(90.0));
                 [p.centre[0] + c * x + s * z, p.centre[1] - s * x + c * z]
             } else {
-                wall(away(rng), rng.range(1.2, 2.2))
+                match stop {
+                    // (most of them near the pole, the last ones a bus length away)
+                    Some(_) => wall(rng.range(-STOP_M, STOP_M) * rng.range(0.4, 1.0), rng.range(-0.8, 0.8)),
+                    None => wall(away(rng), rng.range(1.2, 2.2)),
+                }
             }
         };
         let taken = self.taken(front, 120.0);
@@ -417,7 +432,7 @@ impl Street {
                 }
             }
             _ => {
-                let at = net.open_spot(about(&mut rng), 6.0, &taken, if want == Stance::Play { 1.4 } else { 0.9 }, quirk(r.id, 8) * 6.0)?;
+                let at = net.open_spot(about(&mut rng), 6.0, &taken, if want == Stance::Play { 1.4 } else if stop.is_some() { 1.15 } else { 0.9 }, quirk(r.id, 8) * 6.0)?;
                 // out over the street, or round about in the open
                 let look = if out { about(&mut rng) } else {
                     // (most out over the street, some up or down it: a row all facing one way looks like a parade)
@@ -429,7 +444,7 @@ impl Street {
         }
         let mut s = stand?;
         // (a stand on the door itself would read as "indoors")
-        if d2(s.at, front) < 1.05 && s.circle == 0 {
+        if d2(s.at, front) < 1.05 && s.circle == 0 && stop.is_none() {
             return None;
         }
         s.place = Some(pi);
@@ -491,9 +506,7 @@ pub fn move_clip(v: f32, running: bool, now: &str, scale: f32, r: Option<&Reside
     let rate = |c: &(&'static str, f32)| v / c.1.max(0.05);
     if !running && let Some(r) = r {
         let formal = matches!(r.occupation.as_str(), "manager" | "accountant" | "doctor" | "priest" | "pilot") || r.wealth == "elite";
-        // home from the shops with something under the arm
-        let carries = r.activity == Activity::Home && quirk(r.id, (r.until * 8.0) as i64 as u64) < 0.12;
-        let special = if r.mood.fear > 0.75 { None } else if carries { own("walk_carry") } else if formal { own("walk_formal") } else { None };
+        let special = if r.mood.fear > 0.75 { None } else if formal { own("walk_formal") } else { None };
         if let Some(c) = special.filter(|c| (0.7..1.35).contains(&rate(c))) {
             return c;
         }
@@ -521,6 +534,26 @@ mod tests {
         assert!(d2(ring, c) > 0.7 * 0.7, "a group round the lamp post");
         let at = net.open_spot(c, 5.0, &[], 0.8, 0.0).unwrap();
         assert!(d2(at, c) > 0.65 * 0.65);
+    }
+
+    /// Fourteen people at a bus stop: along the pavement, off the road, no knot anywhere.
+    #[test]
+    fn people_wait_for_a_bus_along_the_pavement() {
+        let (net, _) = town(4);
+        let at = net.on_pavement([45.0, 5.0], 20.0).unwrap();
+        let stop = Place { kind: BUS_OUT.into(), door: at, front: Some(at), ..Default::default() };
+        let mut street = Street::default();
+        let who = crate::population::genesis::populate(&crate::population::tests::town(), &crate::population::genesis::GenOptions { seed: 2, max: 30, first_id: 1, incomers: 0 });
+        for id in 1..=14u32 {
+            let want = [Stance::Phone, Stance::Talk, Stance::FoldArms, Stance::Stand][id as usize % 4];
+            let r = Resident { id, relations: vec![], ..who[id as usize].clone() };
+            street.take(&r, 0, &stop, want, &net);
+        }
+        let all: Vec<P2> = street.stands.values().map(|s| s.at).collect();
+        let round = |r: f32| all.iter().map(|p| all.iter().filter(|q| d2(**q, *p) < r * r).count()).max().unwrap();
+        let long = all.iter().flat_map(|p| all.iter().map(|q| d2(*p, *q).sqrt())).fold(0.0, f32::max);
+        println!("{} people over {long:.1} m, at most {} within 2 m", all.len(), round(2.0));
+        assert!(all.len() >= 13 && all.iter().all(|p| net.standable(*p)) && long > 9.0 && round(2.0) <= 7);
     }
 
     /// Groups stand in loose arcs: in the ring that was found free, not on each other's toes, turned to one another.

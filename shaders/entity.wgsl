@@ -1396,8 +1396,8 @@ fn crack_run(d: f32, t: f32, there: f32, sealed: bool, s: u32, fw: f32) -> vec2f
 // Fallen leaves, blown paper and grit lie where the wind and the sweeper leave them. `where_`: 0 none .. 1 a gutter in
 // autumn. Changes the surface under them.
 fn street_litter(m: ptr<function, Mt>, uv: vec2f, where_: f32, fw: f32) {
-    if (where_ <= 0.01 || fw > 0.02) { return; }
-    let see = 1.0 - smoothstep(0.008, 0.02, fw);
+    if (where_ <= 0.01 || fw > 0.045) { return; }
+    let see = 1.0 - smoothstep(0.015, 0.045, fw);
     for (var k = 0u; k < 2u; k++) {
         let q = rot2(uv + vec2f(3.7, 9.1) * f32(k)) * 2.9;
         let c = floor(q);
@@ -1467,7 +1467,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
         // views of an avenue had none)
         let rows = max(floor(lane * lanes / size.y), 1.0);
         let sure = town && cell.y == floor(h1(vec2f(cell.x, 5.0), 278u) * rows) - floor(0.5 * rows);
-        if (sure || h1(cell, 193u) > select(1.0 - 0.24 * use_wear, 0.70, town)) {
+        if (sure || h1(cell, 193u) > select(1.0 - 0.45 * use_wear, 0.70, town)) {
             let f = fract(q) * size;
             let long = h1(cell, 194u) > 0.45;
             let lo = vec2f(0.7 + select(16.0, 4.0, long) * h1(cell, 211u), 0.38 + 0.9 * h1(cell, 212u));
@@ -1539,13 +1539,19 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     // the oil between them)
     b *= 1.0 + polish * mix(-0.25, 0.12, smoothstep(0.35, 0.7, age)) - 0.72 * drip;
     rough -= 0.15 * polish + 0.1 * drip;
-    g_sheen = clamp(0.74 + 0.40 * streak + 0.30 * stain + 0.12 * track, 0.42, 1.0);
+    // (water stands in the wheel paths, with ragged edges, and drains off between them; long smooth strokes looked like
+    // brushed metal)
+    let pooled = track * smoothstep(-0.55, 0.25, vn(uv * vec2f(0.55, 1.7), 321u) + 0.4 * vn(uv * vec2f(2.3, 5.1), 322u) * mid_fade);
+    g_sheen = clamp(0.62 + 0.08 * streak + 0.26 * stain + 0.42 * pooled, 0.40, 1.0);
     // where they stop, oil in round drips; on open ground here and there
     if (fw < 0.05) {
         let o = road_cells(uv * 1.7, 209u);
-        let r = o.x - 0.05 - 0.13 * fract(o.y * 57.0);
-        let drop = (1.0 - smoothstep(-0.07, 0.07, r + 0.07 * vn(uv * 9.0, 210u) + 0.04 * vn(uv * 31.0, 209u))) * step(0.86 - 0.16 * wear.z, o.y) * (1.0 - smoothstep(0.02, 0.05, fw));
-        b *= 1.0 - 0.45 * drop;
+        let big = fract(o.y * 57.0);
+        // (many small, few large, in groups where cars stopped, some fresh and some nearly gone)
+        let r = o.x - 0.03 - 0.24 * big * big * big;
+        let often = 0.95 - (0.16 + 0.16 * wear.z) * smoothstep(-0.1, 0.5, vn(uv * vec2f(0.13, 0.4), 323u));
+        let drop = (1.0 - smoothstep(-0.07, 0.07, r + 0.07 * vn(uv * 9.0, 210u) + 0.04 * vn(uv * 31.0, 209u))) * step(often, o.y) * (1.0 - smoothstep(0.02, 0.05, fw));
+        b *= 1.0 - (0.14 + 0.46 * fract(o.y * 131.0)) * drop;
         rough -= 0.12 * drop;
     }
     // Beyond the lanes cars stand: nobody rubs the dust off, and each leaves its drips
@@ -1701,13 +1707,13 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32, wq: vec2f) 
 
     if (kerbed && from_kerb < 0.9 && px.y < 0.5) {
         // What the street sheds ends up here: silt in long tongues, leaves and paper swept into heaps, bare in between
-        let swept = smoothstep(-0.25, 0.45, vn(vec2f(x * 0.19, 3.5 * sign(y)), 312u) + 0.3 * vn(vec2f(x * 0.9, 1.5 * sign(y)), 313u));
-        let reach = 0.10 + 0.50 * swept + 0.16 * vn(uv * vec2f(1.3, 3.0), 314u);
+        let swept = smoothstep(-0.55, 0.35, vn(vec2f(x * 0.19, 3.5 * sign(y)), 312u) + 0.3 * vn(vec2f(x * 0.9, 1.5 * sign(y)), 313u));
+        let reach = 0.16 + 0.55 * swept + 0.16 * vn(uv * vec2f(1.3, 3.0), 314u);
         let lies = smoothstep(reach + 0.06 + px.y, reach - 0.12, from_kerb) * (0.35 + 0.65 * swept);
         let bits = fbm_aa(uv * vec2f(11.0, 17.0), 4u, 315u, 17.0, fw);
         let heap = smoothstep(-0.15, 0.55, bits + 0.45 * swept - 0.3);
         let silt = mix(vec3f(0.084, 0.076, 0.065), vec3f(0.047, 0.038, 0.029), heap) * (1.0 + 0.5 * bits);
-        m.alb = mix(m.alb, silt, 0.74 * lies * smoothstep(-0.75, 0.1, bits + 0.5 * swept));
+        m.alb = mix(m.alb, silt, 0.84 * lies * smoothstep(-0.75, 0.1, bits + 0.5 * swept));
         m.rough = mix(m.rough, 0.95, lies);
         m.h += 0.004 * lies * heap;
         cut = max(cut, lies * 0.8);
@@ -1785,7 +1791,7 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, kind: u32, wq: vec2f) 
             m.g *= 1.0 - 0.35 * coverage;
         }
     }
-    street_litter(&m, uv, select(0.012, 0.012 + 0.55 * smoothstep(0.9, 0.05, from_kerb), kerbed) * max(0.45 + 0.9 * vn(wq * 0.17, 310u), 0.0), fw);
+    street_litter(&m, uv, select(0.012, 0.012 + 0.85 * smoothstep(0.8, 0.05, from_kerb), kerbed) * max(0.45 + 0.9 * vn(wq * 0.17, 310u), 0.0), fw);
     m.rough = clamp(m.rough, 0.3, 0.98);
     return m;
 }
@@ -1840,7 +1846,10 @@ fn highway(uv: vec2f, info: vec3f, lines: f32, px: vec2f, layer: u32, wq: vec2f)
     let lw = 2.7 + 0.15 * f32((layer >> 4u) & 7u);
     let rim = info.r * 16.0;
     let half = select(lanes * lw * 0.5, abs(y) + rim, lanes < 0.5);
-    let wear = info.g;
+    // The planner gives a road one age from end to end; the ground under it, frost and the money for repairs change on the
+    // way. Only a road just opened (0) is new all along.
+    let stretch = smoothstep(-0.35, 0.5, vn(vec2f(uv.x * 0.0061, 2.5), 316u) + 0.4 * vn(vec2f(uv.x * 0.027, 4.5), 317u));
+    let wear = info.g + (1.0 - info.g) * smoothstep(0.0, 0.06, info.g) * (0.14 + 0.30 * stretch);
     let bad = smoothstep(0.45, 1.0, wear);
     var age = wear;
     var cut = 0.0;
@@ -1875,8 +1884,10 @@ fn highway(uv: vec2f, info: vec3f, lines: f32, px: vec2f, layer: u32, wq: vec2f)
         let gold = yellow && ((center && stripe > edge) || (style == 3u && y < 0.0 && edge > stripe));
         let mark = max(edge, stripe) * (1.0 - smoothstep(0.9, 3.0, px.y));
         if (mark > 0.0) {
-            let coverage = mark * paint_coverage(uv, fw, clamp(age * 1.1, 0.0, 1.0)) * (1.0 - 0.9 * cut) * (1.0 - bad * (0.45 + 0.4 * vn(uv * vec2f(0.4, 1.7), 291u)));
-            m.alb = mix(m.alb, select(vec3f(0.62, 0.62, 0.59), vec3f(0.60, 0.37, 0.045), gold), coverage);
+            // (tyres cut the inside of a bend and grind some stretches away; dust greys the rest)
+            let gone = smoothstep(-0.15, 0.55, vn(vec2f(uv.x * 0.047, 6.5 + index), 275u) + 0.4 * vn(vec2f(uv.x * 0.29, 8.5 + index), 276u));
+            let coverage = mark * paint_coverage(uv, fw, clamp(age * 1.1 + 0.5 * gone * wear, 0.0, 1.0)) * (1.0 - 0.9 * cut) * (1.0 - bad * (0.45 + 0.4 * vn(uv * vec2f(0.4, 1.7), 291u)));
+            m.alb = mix(m.alb, select(vec3f(0.62, 0.62, 0.59), vec3f(0.56, 0.35, 0.05), gold) * (1.0 - (0.18 + 0.30 * gone) * wear), coverage);
             m.rough = mix(m.rough, 0.59, coverage);
             m.h += 0.00055 * coverage;
         }
@@ -1901,6 +1912,14 @@ fn highway(uv: vec2f, info: vec3f, lines: f32, px: vec2f, layer: u32, wq: vec2f)
         let weed = smoothstep(0.5, 0.75, vn(uv * vec2f(1.1, 1.6), 299u) + 0.35 * vn(uv * 7.0, 300u) + 0.25 * bad - 0.12) * smoothstep(0.6, 1.0, wear) * quiet;
         m.alb = mix(m.alb, vec3f(0.075, 0.1, 0.035) * (0.8 + 0.4 * vn(uv * 21.0, 301u)), weed * see * 0.8);
         m.rough = mix(m.rough, 0.92, weed);
+    }
+    // Wind and wheels carry soil and grit onto the edge, in tongues that reach the line and past it in places
+    if (rim < 2.2) {
+        let blown = smoothstep(-0.3, 0.5, vn(vec2f(uv.x * 0.071, sign(y) * 3.5), 318u) + 0.45 * vn(vec2f(uv.x * 0.41, sign(y) * 5.5), 319u));
+        let grains = fbm_aa(uv * vec2f(3.0, 7.0), 4u, 320u, 7.0, fw);
+        let dust = smoothstep(0.35 + 1.5 * blown, 0.0, rim + 0.35 * grains) * (0.25 + 0.75 * blown) * smoothstep(0.0, 0.25, wear);
+        m.alb = mix(m.alb, vec3f(0.150, 0.128, 0.098) * (1.0 + 0.35 * grains), 0.72 * dust);
+        m.rough = mix(m.rough, 0.95, dust);
     }
     // the edge crumbles into the verge, more on old roads
     let ragged = rim + 0.14 * vn(uv * 1.3, 302u) + 0.08 * vn(uv * 5.7, 303u) * see;
@@ -3162,13 +3181,25 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             let q = o + d * s;
             if (s < t && q.y < 1.42) { return shelf_goods(q.x, q.y - 0.28, key + 3.0, fw0, stock) * front; }
         } else if (bread) {
-            // loaves in baskets on two steps
-            for (var row = 0; row < 2; row++) {
-                let s = (0.36 + 0.34 * f32(row)) / d.z;
+            // the baker fills the window: four steps of bread, and lamps hung over them
+            let hang = o + d * (0.62 / d.z);
+            let hx = (fract(hang.x / 0.95 + r1) - 0.5) * 0.95;
+            if (hang.y > 2.02 && 0.62 / d.z < t) {
+                if (hang.y < 2.05 && abs(hx) < 0.10) { return lamp * vec3f(1.0, 0.80, 0.52) * 2.4; }
+                if (hang.y < 2.22 && abs(hx) < 0.05 + 0.10 * (2.22 - hang.y) / 0.2) { return mix(vec3f(0.05, 0.05, 0.055), vec3f(0.36, 0.22, 0.09), step(0.5, r2)) * front; }
+                if (hang.y >= 2.22 && abs(hx) < 0.007) { return vec3f(0.03); }
+            }
+            for (var row = 0; row < 4; row++) {
+                let s = (0.28 + 0.23 * f32(row)) / d.z;
                 let q = o + d * s;
-                let y = q.y - sill - 0.04 - 0.20 * f32(row);
+                let y = q.y - sill - 0.04 - 0.255 * f32(row);
                 if (s > t) { break; }
-                if (y < 0.19) { return shelf_goods(q.x, max(y, 0.0), key + 3.0 * f32(row), fw0, 4) * front * step(0.0, y) + timber * front * 0.7 * step(y, 0.0); }
+                if (y < 0.255) {
+                    let near_ = front * (1.0 - 0.10 * f32(row));
+                    if (y <= 0.0) { return timber * near_ * 0.7; }
+                    // (loaves a third larger than on the shelves behind)
+                    return shelf_goods(q.x * 0.75, y * 0.75, key + 3.0 * f32(row), fw0, 4) * near_ * (1.0 + 0.25 * lamp);
+                }
             }
         } else {
             // goods set out on two steps
@@ -3716,8 +3747,19 @@ fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, a
         if (d.y > 0.0) {
             c = vec3f(0.78);
             // rows of light panels in the ceiling
-            let g = part_every(p.x, 0.9, 1.5, 3.0, fw * 3.0) * part_every(p.z, 0.8, 2.0, 2.6, fw * 3.0);
-            glow = select(g * 5.0, 0.0, homes);
+            // (each firm has its own: square panels, strips along or across, spots; some tubes are out, and by day they hardly
+            // show against the light from the windows)
+            let firm = hashf(i32(zone.x), i32(zone.y), 287u);
+            let wide = fw * 3.0;
+            var g = 0.0;
+            var cell_ = vec2f(2.4, 2.4);
+            if (firm < 0.34) { g = part_every(p.x, 0.9, 1.5, 2.4, wide) * part_every(p.z, 0.8, 1.4, 2.4, wide); }
+            else if (firm < 0.56) { cell_ = vec2f(3.0, 1.8); g = part_every(p.x, 0.6, 1.9, 3.0, wide) * part_every(p.z, 0.7, 0.83, 1.8, wide) * 1.5; }
+            else if (firm < 0.78) { cell_ = vec2f(2.1, 3.0); g = part_every(p.x, 0.9, 1.03, 2.1, wide) * part_every(p.z, 0.4, 2.4, 3.0, wide) * 1.5; }
+            else { cell_ = vec2f(1.3, 1.3); g = part_every(p.x, 0.5, 0.68, 1.3, wide) * part_every(p.z, 0.5, 0.68, 1.3, wide) * 1.8; }
+            let tube = vec2f(floor(p.x / cell_.x) + 13.0 * cell.x, floor(p.z / cell_.y) + 7.0 * cell.y);
+            g *= mix(1.0, 0.55 + 0.45 * h1(tube, 288u), 1.0 - smoothstep(0.1, 0.4, fw)) * step(0.10, h1(tube, 289u));
+            glow = select(g * mix(2.2, 5.0, night), 0.0, homes);
         } else {
             c = select(vec3f(0.2, 0.21, 0.23), vec3f(0.32, 0.22, 0.14), homes);
             // desks and beds as dark blocks near the glass
@@ -3844,7 +3886,7 @@ fn facing_houses(n: vec3f, nn: vec3f, T: vec3f, at: vec3f, rel: vec3f, fw: f32) 
         let h2_ = f32((h >> 16u) & 255u) / 255.0;
         let x = u - from_;
         // storeys set back at one end or the other, a stair head and tanks on the roof: no roofline runs straight for long
-        let storey = mix(3.1, 3.7, h2_);
+        let storey = mix(2.8, 4.6, h2_);
         let back = step(0.35, h2_) * select(step(width * 0.62, x), step(x, width * 0.4), h1_ > 0.5);
         let eaves = 4.4 + storey * floor((mix(5.0, 25.0, h0) + far * mix(4.0, 45.0, h1_ * h1_)) / storey - 2.0 * back) + 1.0;
         let hut = width * mix(0.2, 0.7, fract(h0 * 17.0));
@@ -4038,7 +4080,7 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     switch kind {
         case 1u: { tr = vec3f(0.22, 0.30, 0.37); gf0 = 0.21; galb = vec3f(0.004, 0.012, 0.024); }
         case 2u: { tr = vec3f(0.22, 0.31, 0.28); gf0 = 0.20; galb = vec3f(0.004, 0.018, 0.013); }
-        case 3u: { tr = vec3f(0.32, 0.23, 0.15); gf0 = 0.18; galb = vec3f(0.026, 0.014, 0.006); }
+        case 3u: { tr = vec3f(0.30, 0.24, 0.165); gf0 = 0.18; galb = vec3f(0.012, 0.0095, 0.005); }
         case 4u: { tr = vec3f(0.2, 0.22, 0.24); gf0 = 0.4; galb = vec3f(0.012); }
         case 5u: { tr = vec3f(0.09, 0.095, 0.1); gf0 = 0.07; galb = vec3f(0.002); }
         case 6u: { tr = vec3f(0.3, 0.2, 0.07); gf0 = 0.26; galb = vec3f(0.14, 0.085, 0.022); }
@@ -4072,7 +4114,7 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     // each pane sits a hair out of true, so what it mirrors breaks at its edges; old ones bulge a little too
     var nn = n;
     let still = each * (1.0 - smoothstep(500.0, 1500.0, dist) * 0.5);
-    let tilt = select(0.022, 0.009, pat == 6u);
+    let tilt = select(0.030, 0.009, pat == 6u);
     let bulge = (vec2f(fract(g.x / pane_w), fract(g.y / fh)) - 0.5) * 0.013;
     // in homes a few stand open, tilted in at the head: they mirror another piece of sky
     let ajar = select(0.0, 0.16, homes && fract(h0 * 13.0 + h1_ * 7.0) > 0.92);
@@ -5120,6 +5162,7 @@ fn shade(i: VOut) -> vec4f {
         g_age = select(0.5 + 0.5 * sin(dot(base, vec3f(61.0, 97.0, 43.0))), 0.0, indoors);
     }
     g_indoors = select(0.0, 1.0, indoors);
+    g_shell = mid >= 32u && mid != 63u && !indoors;
     var room = false;
     if (indoors) {
         room = room_material(&m, mid, (i.flags >> 16u) & 15u, layer, uv, base, px);
@@ -5637,8 +5680,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let blotch = (big.w - 0.5) * 1.2 + (mid.w - 0.5) * 0.8;
     let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
     // (what haemoglobin takes out: green and blue; and melanin: blue most)
-    let blood = (z.z * (0.12 + 0.24 * who.w) + blotch * (0.11 + 0.05 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
-    let brown = (mid.w - 0.5) * 0.10 * (0.6 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
+    let blood = (z.z * (0.17 + 0.29 * who.w) + blotch * (0.17 + 0.06 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    let brown = (mid.w - 0.5) * 0.16 * (0.6 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young
     let spots = pbr_extra(flags, 3u, uv * 6.1 + own.yx, dux * 6.1, duy * 6.1).w;
@@ -5647,7 +5690,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // (where there is little blood, over the bone of the brow, the chin and the bridge of the nose, skin is paler and
     // rather yellow; the photographs' own even orange goes with it)
     let calm = clamp(1.0 - z.z * 2.2, 0.0, 1.0) * (1.0 - lips) * near;
-    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), calm * mix(0.18, 0.12, mel));
+    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), calm * mix(0.28, 0.16, mel));
     // lips: more blood through thinner skin; on dark skin browner towards the edge
     let lum = dot(a, vec3f(0.3, 0.6, 0.1));
     a = mix(a, mix(a, vec3f(lum), 0.55) * mix(vec3f(0.85, 0.68, 0.67), vec3f(0.74, 0.60, 0.60), mel) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
@@ -5672,7 +5715,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let oil = clamp(z.x * (0.35 + 0.9 * more.y), 0.0, 1.0);
     // (never evenly spread, or a brow in the sun shines like wax)
     let film = clamp(0.5 + 1.1 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.0, 1.0);
-    var rough = (*s).rough + 0.08 - 0.13 * oil * film + 0.16 * (mid.w - 0.5) + 0.05 * who.y;
+    // (one shine from brow to chin is rubber: the cheeks' sides and the jaw are dull, brow and nose carry a film)
+    var rough = (*s).rough + 0.12 - 0.24 * oil * film + 0.18 * (mid.w - 0.5) + 0.05 * who.y;
     rough = mix(rough, 0.45 + 0.14 * (mid.w - 0.5), lips * 0.8);
     rough = mix(rough, 0.42, rim);
     var cavity = 1.0;
@@ -5689,7 +5733,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let q = uv * mix(1.0, 1.85, hand);
         let g = mix(1.0, 1.85, hand);
         // pores under a millimetre apart, and the unevenness of a few millimetres they sit in
-        let p1 = pbr_extra(flags, 2u, q * 46.0, dux * g * 46.0, duy * g * 46.0);
+        // (at 46 to the picture they were gone at arm's length, where one sees them on anybody)
+        let p1 = pbr_extra(flags, 2u, q * 34.0, dux * g * 34.0, duy * g * 34.0);
         let p2 = pbr_extra(flags, 2u, q.yx * 15.0 + own, dux.yx * g * 15.0, duy.yx * g * 15.0);
         // furrows; on the lips drawn out across them
         let f = mix(vec2f(38.0, 38.0) * g, vec2f(16.0, 92.0), step(0.5, lips));
@@ -5699,8 +5744,8 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let old = who.y;
         // (arms, neck and legs: finer and flatter than a face's skin, and dry)
         let limb = 1.0 - clamp(max(z.x * 12.0 - 0.4, max(hand, z.z * 3.0)), 0.0, 1.0);
-        let w1 = (0.30 + 0.85 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);
-        let w2 = (0.12 + 0.20 * y.w + 0.10 * worn) * (1.0 - 0.75 * limb) * skin;
+        let w1 = (0.42 + 1.45 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);
+        let w2 = (0.20 + 0.30 * y.w + 0.12 * worn) * (1.0 - 0.75 * limb) * skin;
         let wl = mix(0.16 + 0.30 * old + 0.55 * hand + 0.35 * y.y, 1.1, lips);
         let d = (p1.xy - 0.5) * 2.0 * w1 + (p2.yx - 0.5) * 2.0 * w2 + (l1.xy - 0.5) * 2.0 * wl;
         let tilt = (T * d.x + B * d.y) * (k * fade);
@@ -5710,7 +5755,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         // pores and furrows are dark holes: no shine from their floors, a little more of the skin's own colour
         let hole = clamp(p1.z * w1 * 0.9 + l1.z * wl * 0.7, 0.0, 1.0) * fade;
         cavity *= 1.0 - 0.75 * hole;
-        a *= exp(-hole * vec3f(0.30, 0.52, 0.60));
+        a *= exp(-hole * vec3f(0.36, 0.62, 0.72));
         rough += (0.05 * (p2.w - 0.5) + 0.07 * limb) * fade;
     }
     // where skin meets skin, between the lips and in the nostrils, the sun does not reach either, and the shadow map is too
@@ -5724,7 +5769,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     cavity *= (1.0 - 0.85 * shut) * (1.0 - 0.7 * ledge);
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
     (*s).rough = clamp(rough, 0.12, 0.85);
-    (*s).f0 = 0.028 * cavity * mix(0.72 + 0.5 * film, 1.25, lips);
+    (*s).f0 = 0.028 * cavity * mix((0.62 + 0.45 * film) * (0.8 + 0.55 * oil), 1.25, lips);
     // how curved the part is: a head's 8/m, a nose's or an ear's 60
     (*s).coat.w = mix((*s).coat.w, 52.0 * z.w, near);
     // light goes further in fair skin; melanin stops it near the surface

@@ -1,0 +1,242 @@
+use super::*;
+use crate::charstudio::human::clips::tests::{model_of, Sheet};
+use serde_json::json;
+
+fn somebody(seed: u64) -> &'static Model {
+    model_of(json!({"seed": seed, "detail": "crowd"}))
+}
+
+fn pose(m: &Model, clip: &str, t: f32) -> Vec<Trs> {
+    let i = m.clip(clip).unwrap();
+    m.pose(Some(i), t * m.clips[i].duration)
+}
+
+/// The middle of each hand's grip.
+fn grips(rig: &Rig, pose: &[Trs]) -> [Vec3; 2] {
+    let trunk = Trunk::of(rig, pose);
+    [0, 1].map(|i| {
+        let a = &rig.arms[i];
+        let h = [a.clavicle, a.upper, a.lower, a.hand].iter().fold(trunk.chest, |w, b| w.mul(&Xf::of(&pose[*b])));
+        let r = h.r * a.own[1].inverse();
+        h.t + (r * Vec3::X * GRIP[0] + r * Vec3::Y * GRIP[1]) * rig.k
+    })
+}
+
+#[test]
+fn sets_are_read_and_written() {
+    let all = Thing::ALL.iter().fold(0, |s, t| s | t.bit());
+    assert_eq!(parse(&json!(names(all))).0, all);
+    let (set, tint) = parse(&json!(["umbrella#ff0000", "nonsense", 3]));
+    assert_eq!(set, Thing::Umbrella.bit());
+    assert_eq!(tint, Some((Thing::Umbrella, [1.0, 0.0, 0.0])));
+    assert_eq!(parse(&json!("phone")).0, Thing::Phone.bit());
+    assert_eq!(parse(&json!(null)).0, 0);
+}
+
+#[test]
+fn two_hands_hold_two_things_and_let_go_by_degrees() {
+    let set = Thing::Umbrella.bit() | Thing::ShoppingBag.bit() | Thing::Phone.bit() | Thing::Backpack.bit();
+    for seed in 0..40 {
+        let mut h = Held::with(set, seed);
+        assert_ne!(h.hand[Thing::Umbrella as usize], h.hand[Thing::ShoppingBag as usize]);
+        assert_eq!(h.w(Thing::Phone), 0.0, "no third hand");
+        assert!(h.go(Thing::Phone.bit(), 0.1));
+        assert!(h.w(Thing::Umbrella) > 0.0 && h.w(Thing::Umbrella) < 1.0);
+        for _ in 0..60 {
+            h.go(Thing::Phone.bit(), 0.1);
+        }
+        assert_eq!((h.w(Thing::Phone), h.w(Thing::Umbrella)), (1.0, 0.0));
+        for _ in 0..20 {
+            h.go(0, 0.1);
+        }
+        assert!(h.nothing());
+    }
+}
+
+#[test]
+fn an_umbrella_is_over_the_head_and_a_bag_off_the_ground() {
+    for seed in 1..12 {
+        let m = somebody(seed);
+        let rig = Rig::new(m).unwrap();
+        for clip in ["idle", "walk", "walk_fast"] {
+            for i in 0..6 {
+                let mut p = pose(m, clip, i as f32 / 6.0);
+                let h = Held::with(Thing::Umbrella.bit() | Thing::ShoppingBag.bit(), seed as u32);
+                arms(&rig, &h, &mut p);
+                let at = places(&rig, &h, &p);
+                assert_eq!(at.len(), 2);
+                let g = grips(&rig, &p);
+                let trunk = Trunk::of(&rig, &p);
+                let head = trunk.chest.mul(&Xf::of(&p[rig.neck])).mul(&Xf::of(&p[rig.head])).t;
+                let (u, b) = (at[0].1, at[1].1);
+                assert!((u.w_axis.truncate() - g[h.hand[0] as usize]).length() < 0.002);
+                let top = u.transform_point3(Vec3::Y * SHAFT);
+                assert!((top - head).with_y(0.0).length() < 0.16 && top.y > head.y + 0.25 * rig.k, "{seed} {clip}: {top} over {head}");
+                // (upright within 25 degrees)
+                assert!((top - u.w_axis.truncate()).normalize().y > 0.9, "{seed} {clip}");
+                assert!(b.w_axis.y - 0.5 * rig.k > 0.02, "{seed} {clip}: the bag drags at {}", b.w_axis.y);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_phone_is_looked_at_and_a_call_is_at_the_ear() {
+    for seed in 1..12 {
+        let m = somebody(seed);
+        let rig = Rig::new(m).unwrap();
+        for clip in ["idle", "walk"] {
+            let mut p = pose(m, clip, 0.3);
+            let h = Held::with(Thing::Phone.bit(), seed as u32);
+            arms(&rig, &h, &mut p);
+            let at = places(&rig, &h, &p)[0].1;
+            let trunk = Trunk::of(&rig, &p);
+            let head = trunk.chest.mul(&Xf::of(&p[rig.neck])).mul(&Xf::of(&p[rig.head])).t;
+            let eyes = head + trunk.body * Vec3::new(0.0, 0.08, 0.09) * rig.k;
+            let to = eyes - at.w_axis.truncate();
+            assert!((0.2..0.55).contains(&(to.length() / rig.k)), "{seed}: {} m from the eyes", to.length());
+            assert!(at.z_axis.truncate().normalize().dot(to.normalize()) > 0.9, "{seed}: the screen looks elsewhere");
+            let mut p = pose(m, clip, 0.3);
+            let h = Held::with(Thing::Call.bit(), seed as u32);
+            arms(&rig, &h, &mut p);
+            let at = places(&rig, &h, &p)[0].1.w_axis.truncate();
+            assert!((at - head).length() < 0.19 * rig.k, "{seed}: {} m from the head", (at - head).length());
+        }
+    }
+}
+
+#[test]
+fn whoever_changes_bodies_keeps_what_they_have() {
+    let far = somebody(5);
+    let near = model_of(json!({"seed": 5, "detail": "standard"}));
+    let mut w = World::default();
+    let set = Thing::Umbrella.bit() | Thing::Backpack.bit();
+    let mut ats = vec![];
+    for (name, m) in [("far", far), ("near", near)] {
+        w.begin();
+        w.meet(7, 0, (set, 5, None), name, m, 0.016);
+        let mut p = pose(m, "idle", 0.0);
+        w.arms(7, name, &mut p);
+        let at = w.places(7, name, &p).unwrap();
+        assert_eq!(at.len(), 2);
+        ats.push(at[0].1.w_axis.truncate());
+        w.keep(7, name, Some(at));
+        assert_eq!(w.held[&7].w(Thing::Umbrella), 1.0);
+    }
+    assert!((ats[0] - ats[1]).length() < 0.03, "{ats:?}");
+    w.begin();
+    w.begin();
+    assert!(!w.has(7));
+}
+
+fn normal(n: u32) -> Vec3 {
+    Vec3::from([0, 8, 16].map(|k| (n >> k & 255) as u8 as i8 as f32 / 127.0))
+}
+
+#[test]
+fn nobody_wears_a_bag_over_the_bag_of_their_clothes() {
+    let m = model_of(json!({"seed": 1, "detail": "standard", "clothing": [{"garment": "hoodie"}, {"garment": "jeans"}, {"garment": "bag"}]}));
+    assert!(Rig::new(m).unwrap().bagged && !Rig::new(somebody(5)).unwrap().bagged);
+    let mut w = World::default();
+    w.begin();
+    w.meet(1, 0, (Thing::ShoulderBag.bit() | Thing::Phone.bit(), 1, None), "m", m, 0.016);
+    assert_eq!(w.held[&1].set, Thing::Phone.bit());
+}
+
+#[test]
+fn people_are_found_wherever_the_list_moves_them() {
+    let mut list: Vec<crate::scene::Entity> = (0..1000).map(|id| crate::scene::Entity { id, ..Default::default() }).collect();
+    let mut w = World::default();
+    for id in [5, 400, 999] {
+        w.held.insert(id, Held { slot: id as usize, ..Held::with(1, id) });
+    }
+    list.drain(100..350);
+    list.remove(3);
+    w.find(&list);
+    for id in [5, 400, 999] {
+        assert_eq!(list[w.held[&id].slot].id, id);
+    }
+    list.pop();
+    w.find(&list);
+    assert!(list.get(w.held[&999].slot).is_none());
+}
+
+/// Triangles look the way their normals do, and nothing is out of size.
+#[test]
+fn the_models_are_sound() {
+    let rig = Rig::new(somebody(3)).unwrap();
+    let mut all = vec![("far umbrella".to_string(), models::umbrella(0, false))];
+    for t in Thing::ALL {
+        for k in 0..models::kinds(t) {
+            all.push((format!("{} {k}", t.name()), models::make(t, k, Some(&rig))));
+        }
+    }
+    let mut bad = vec![];
+    for (n, m) in &all {
+        let tris = m.indices.len() / 3;
+        println!("{n}: {} vertices, {tris} triangles", m.vertices.len());
+        assert!(tris > 10 && m.vertices.len() < 2500, "{n}");
+        let at = |i: u32| Vec3::from(m.vertices[i as usize].pos);
+        let mut wrong = 0.0;
+        let mut area = 0.0;
+        for t in m.indices.chunks_exact(3) {
+            let c = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0]));
+            let nrm: Vec3 = t.iter().map(|i| normal(m.vertices[*i as usize].normal)).sum();
+            assert!(c.is_finite() && nrm.is_finite());
+            area += c.length();
+            if c.dot(nrm) < 0.0 {
+                wrong += c.length();
+            }
+        }
+        if wrong > area * 0.02 {
+            bad.push(format!("{n}: {:.0}% inside out", wrong / area * 100.0));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// People with things, for looking at: `HAS="umbrella backpack,phone" CLIPS=idle,walk SEEDS=1,2,3 VIEWS=30,120 SIZE=300
+/// SHEET=/tmp/carry.png cargo test carry_sheet -- --ignored`. A row for each set and clip, a column for each person and view.
+#[test]
+#[ignore]
+fn carry_sheet() {
+    let env = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
+    let sets: Vec<u16> = env("HAS", "umbrella shopping_bag,phone backpack").split(',').map(|s| parse(&json!(s.split(' ').collect::<Vec<_>>())).0).collect();
+    let clips = env("CLIPS", "idle,walk");
+    let seeds: Vec<u64> = env("SEEDS", "1,2,3").split(',').map(|s| s.parse().unwrap()).collect();
+    let views: Vec<f32> = env("VIEWS", "30,120").split(',').map(|s| s.parse::<f32>().unwrap().to_radians()).collect();
+    let size: usize = env("SIZE", "300").parse().unwrap();
+    let (tall, detail, at) = (env("TALL", "2.35").parse::<f32>().unwrap(), env("DETAIL", "crowd"), env("AT", "0.2").parse::<f32>().unwrap());
+    let rows: Vec<(u16, &str)> = sets.iter().flat_map(|s| clips.split(',').map(move |c| (*s, c))).collect();
+    let (w, h) = (size * seeds.len() * views.len(), size * rows.len());
+    let mut sh = Sheet { w, h, px: vec![[205, 210, 215]; w * h], z: vec![f32::MIN; w * h] };
+    for (c, seed) in seeds.iter().enumerate() {
+        let m = model_of(json!({"seed": seed, "detail": detail}));
+        let rig = Rig::new(m).unwrap();
+        for (r, (set, clip)) in rows.iter().enumerate() {
+            let mut p = pose(m, clip, at);
+            let held = Held::with(*set, *seed as u32);
+            arms(&rig, &held, &mut p);
+            let mut verts = vec![];
+            m.skin(&p, &mut verts);
+            let mut tris = m.rest.indices.clone();
+            for (t, x) in places(&rig, &held, &p) {
+                let n = models::kinds(t);
+                let mesh = models::make(t, (chance(*seed as u32, 20 + t as u32) * n as f32) as usize % n, Some(&rig));
+                let c = Vec3::from(tint(t, *seed as u32));
+                let first = verts.len() as u32;
+                verts.extend(mesh.vertices.iter().map(|v| {
+                    let own = [v.color & 255, v.color >> 8 & 255, v.color >> 16 & 255].map(|c| c as f32 / 255.0);
+                    let c = (Vec3::from(own) * Vec3::ONE.lerp(c, (v.color >> 24) as f32 / 255.0)).to_array().map(|c| (c * 255.0) as u32);
+                    crate::treegen::Vertex { pos: x.transform_point3(Vec3::from(v.pos)).to_array(), color: c[0] | c[1] << 8 | c[2] << 16, ..*v }
+                }));
+                tris.extend(mesh.indices.iter().map(|i| i + first));
+            }
+            for (k, v) in views.iter().enumerate() {
+                sh.draw(&tris, &verts, ((c * views.len() + k) * size, r * size), size, *v, tall);
+            }
+        }
+    }
+    let raw: Vec<u8> = sh.px.iter().flatten().copied().collect();
+    image::save_buffer(env("SHEET", "/tmp/carry.png"), &raw, w as u32, h as u32, image::ExtendedColorType::Rgb8).unwrap();
+}

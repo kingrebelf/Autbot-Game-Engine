@@ -1106,46 +1106,31 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
         n = gp.dir;
     } else {
         // The height and its two neighbours for the normal are evaluated together (see
-        // terrain_height3). Which grid point a vertex sits on depends on the CDLOD morph, and
-        // the morph on the height, so: where the vertex cannot be morphing yet (judged from its
-        // horizontal distance alone, which is never more than the real one) the three heights
-        // are taken at once and are final if the morph factor comes out as zero.
+        // terrain_height3). Which grid point a vertex sits on depends on the CDLOD morph, and the morph on the height.
         var t1 = tangent_x(gp.dir);
         var t2 = cross(gp.dir, t1);
         var eps = max(node.cell, 0.5);
-        var h3 = vec3f(0.0);
-        let x0 = node.center_rel + rot * gp.off;
-        let upr = rot * gp.dir;
-        let hd = x0 - upr * dot(x0, upr);
-        if (dot(hd, hd) < node.morph_start * node.morph_start * 0.98) {
-            g_gully_at = gully_at(node, gp, g);
-            g_beside = grid_beside(node, g, gp, t1, t2, eps);
-            h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir, slot, g, 0.0);
-            h = h3.x;
-        } else {
-            h = node_height(b, slot, terrain_layers(b, gp.wp, gp.dir), g, 0.0, gp.wp);
-            k = -1.0;
-        }
+        // (the height first, alone, tells how far the vertex morphs; then the three heights once, where it ends up. A second
+        // place for them, for the vertices that turn out to morph, doubled the time this shader takes to compile: the
+        // driver writes the whole terrain out at every call. As a loop it crashed Mesa's software driver.)
+        h = node_height(b, slot, terrain_layers(b, gp.wp, gp.dir), g, 0.0, gp.wp);
         let dist0 = length(node.center_rel + rot * (gp.off + gp.dir * h));
-        let k0 = clamp((dist0 - node.morph_start) / (node.morph_end - node.morph_start), 0.0, 1.0);
-        if (k0 > 0.0 || k < 0.0) {
-            k = k0;
-            let gm = g - fract(g * 0.5) * 2.0 * k;
-            if (any(gm != g)) {
-                g = gm;
-                gp = node_grid(node, g);
-                g_lmin = datum_dist(node.center_rel + rot * gp.off, rot * gp.dir) * (1.0 / 128.0);
-                g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
-                g_tribd = g_lmin * 128.0;
-                t1 = tangent_x(gp.dir);
-                t2 = cross(gp.dir, t1);
-            }
-            eps = max(node.cell * (1.0 + k), 0.5);
-            g_gully_at = gully_at(node, gp, g);
-            g_beside = grid_beside(node, g, gp, t1, t2, eps);
-            h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir, slot, g, k);
-            h = h3.x;
+        k = clamp((dist0 - node.morph_start) / (node.morph_end - node.morph_start), 0.0, 1.0);
+        let gm = g - fract(g * 0.5) * 2.0 * k;
+        if (any(gm != g)) {
+            g = gm;
+            gp = node_grid(node, g);
+            g_lmin = datum_dist(node.center_rel + rot * gp.off, rot * gp.dir) * (1.0 / 128.0);
+            g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
+            g_tribd = g_lmin * 128.0;
+            t1 = tangent_x(gp.dir);
+            t2 = cross(gp.dir, t1);
         }
+        eps = max(node.cell * (1.0 + k), 0.5);
+        g_gully_at = gully_at(node, gp, g);
+        g_beside = grid_beside(node, g, gp, t1, t2, eps);
+        let h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir, slot, g, k);
+        h = h3.x;
         let hx1 = h3.y;
         let hz1 = h3.z;
         // (the heights the light sees)
@@ -2199,7 +2184,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Running water carries sand and mud off: a brook's bed is washed stones up to a ragged line at the water's edge, with a
     // bank of sand here and there.
     if (wet_world && h < wl + 0.4 && dist < 1500.0) {
-        let washed = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl - 0.08, wl + 0.14, h + 0.25 * (var2 - 0.5))) * strand * smoothstep(0.26, 0.40, patch_n + 0.3 * (var2 - 0.5));
+        let washed = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl - 0.08, wl + 0.14, h + 0.25 * (var2 - 0.5))) * strand * smoothstep(0.14, 0.30, patch_n + 0.3 * (var2 - 0.5));
         peb_w = max(peb_w, 0.95 * washed);
         soil_w *= 1.0 - 0.9 * washed;
         sand_w *= 1.0 - 0.9 * washed;
@@ -2770,12 +2755,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
         var sd: GroundTex;
         if (sm < 1.0) { sd = ground_layer(G_SAND, uvf, dxf, dyf, near_w, FAR_SOFT); }
         if (sm > 0.0) { let s2 = ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT); sd = GroundTex(mix(sd.a, s2.a, sm), mix(sd.b, s2.b, sm), mix(sd.w, s2.w, sm)); }
+        if (steep > 0.0) { sd = ground_steep(G_SAND, sd, p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT); }
         let tone = 0.6;
         // (sand fills the hollows of what it lies on: by the height of its ripples alone, the dark shingle under a thin
         // sheet of it came up in every trough, patches of black combs over the beach)
         sd.a = vec4f(sd.a.rgb * tone, mix(sd.a.a, 0.72, 0.8));
         // (where the land is sand already it keeps its own: two sands side by side mottled the strand)
-        g = hblend(g, sd, smoothstep(0.10, 0.70, sand_w) * (1.0 - bare_w * smoothstep(0.4, 0.7, bs.b.w)));
+        let sw = smoothstep(0.10, 0.70, sand_w) * (1.0 - bare_w * smoothstep(0.4, 0.7, bs.b.w));
+        // (stones buried under sand must not emboss it: a brook's banks looked like the skin of a fish)
+        proud *= 1.0 - hmask(g, sd, sw, 1.2).x;
+        g = hblend(g, sd, sw);
     }
 
     m.albedo = g.a.rgb;
@@ -2855,6 +2844,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // in it swallows the light that dry grains scatter back) and smooth enough to shine; it dries out
     // within a metre of height above the water, in an edge that wanders with the grain of the ground.
     var wet_band = 0.0;
+    var soaked = 0.0;
     if (wet_world) {
         let sandy_shore = max(sand_w, bare_w * bs.b.w);
         let wb = 1.0 - smoothstep(wl + 0.04, wl + mix(0.95, 0.30, brook), h + (1.0 - 0.6 * brook) * ((var2 - 0.5) * mix(0.30, 0.12, sandy_shore) + (patch_n - 0.5) * mix(0.16, 0.05, sandy_shore)));
@@ -2865,6 +2855,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // strip could not be seen at noon)
         let damp = smoothstep(0.06, 0.34, wb);
         m.albedo = pow(max(m.albedo, vec3f(0.0)), vec3f(1.0 + 0.10 * bare_g * damp)) * (1.0 - (0.14 + 0.34 * bare_g) * damp);
+        // (light agent) within a hand's height of the water the last wave has only just run off: the sand there is
+        // full to the brim, darker again than the damp sand above it, and lies under a film that shines
+        soaked = (1.0 - smoothstep(wl + 0.16, wl + 0.34, h + (var2 - 0.5) * 0.10)) * bare_g * (1.0 - smoothstep(300.0, 900.0, dist));
+        m.albedo *= 1.0 - 0.30 * soaked;
     }
     // the litter of a wet forest is dark rotting leaves: sun flecks on it must not read as snow or sand
     if (bio) { m.albedo *= 1.0 - 0.8 * bs.d.w * forest; }
@@ -2872,9 +2866,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (wet_band > 0.0) {
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
         m.roughness = mix(m.roughness, mix(0.10, 0.28, smoothstep(40.0, 500.0, dist)), wet_band * (0.35 + 0.6 * bare_g));
+        m.roughness = mix(m.roughness, 0.07, 0.8 * soaked);
         // the film of water on it mirrors the sky at a low angle
         let fres = pow(1.0 - clamp(dot(-i.rel / max(dist, 1e-3), up), 0.0, 1.0), 4.0);
-        m.albedo = mix(m.albedo, mix(vec3f(0.15, 0.20, 0.26), m.albedo, 0.35), wet_band * wet_band * bare_g * (0.05 + 0.45 * fres));
+        m.albedo = mix(m.albedo, mix(vec3f(0.15, 0.20, 0.26), m.albedo, 0.35), min(wet_band * wet_band * bare_g * (0.05 + 0.45 * fres) + soaked * 0.35 * fres, 0.8));
     }
     if (pool_w > 0.0) {
         // shallow at the rim (the bed shows), dark with peat further in; at a low angle the water mirrors the sky
