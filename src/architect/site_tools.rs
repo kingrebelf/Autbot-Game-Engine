@@ -382,6 +382,24 @@ fn stop_at_first(way: &mut Vec<Vec2>, there: &[(Vec<Vec2>, f32)]) {
     }
 }
 
+/// A way that crosses itself goes on straight from where it comes back to. (Where the land falls away before a gate the
+/// cheapest climb back to its level can be right round and past the gate again.) The way out of the gate stays.
+fn cut_loops(way: &mut Vec<Vec2>) {
+    let mut i = 0;
+    while i + 3 < way.len() {
+        match (i + 2..way.len() - 1).rev().find(|&j| geom::seg_intersect(way[i], way[i + 1], way[j], way[j + 1]).is_some()) {
+            Some(mut j) => {
+                let from = way[i + 1];
+                while j + 2 < way.len() && way[j + 1].distance(from) < 130.0 {
+                    j += 1;
+                }
+                way.drain(i + 2..=j);
+            }
+            None => i += 1,
+        }
+    }
+}
+
 /// The roads from a site's gates: from the busiest to the nearest road of a town, or to a nearer site's gate unless only
 /// a town will do, and from the others to that road.
 fn connect(e: &mut Engine, name: &str, f: &Facility, rs: &RuleSet, seed: u64, town: bool) -> Value {
@@ -520,6 +538,7 @@ fn gate_road(e: &Engine, name: &str, g: &super::sites::Gate, to: Vec2, there: &[
                 i == 1 || i > last || p.distance(from) > 55.0
             });
             way.insert(0, gate);
+            cut_loops(&mut way);
             stop_at_first(&mut way, there);
             router.build(0, &g.road_class, &way, "exit")
         });
@@ -893,4 +912,22 @@ pub fn tools(place: Vec<Param>) -> Vec<Tool> {
             .returns("{on, rate, wind_from, moving: [{site, id, what, phase, speed_ms, height_m, operator}], waiting}")
             .run(site_traffic::site_traffic),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The way out of an airport's gate went right round and past the gate again, across its own lanes.
+    #[test]
+    fn a_way_from_a_gate_does_not_cross_itself() {
+        let at = |l: &[[f32; 2]]| l.iter().map(|p| Vec2::from(*p)).collect::<Vec<_>>();
+        let mut way = at(&[[0.0, 0.0], [0.0, -45.0], [57.0, -145.0], [149.0, -98.0], [149.0, -52.0], [57.0, -6.0], [-82.0, -6.0], [-128.0, -6.0], [-174.0, -6.0], [-900.0, -60.0]]);
+        cut_loops(&mut way);
+        assert_eq!(way, at(&[[0.0, 0.0], [0.0, -45.0], [-128.0, -6.0], [-174.0, -6.0], [-900.0, -60.0]]));
+        let plain = at(&[[0.0, 0.0], [0.0, -45.0], [80.0, -90.0], [160.0, -90.0], [300.0, 40.0]]);
+        let mut same = plain.clone();
+        cut_loops(&mut same);
+        assert_eq!(same, plain);
+    }
 }
