@@ -1900,7 +1900,7 @@ fn draw_leaf(pt: &mut Painter, s: &Site, l: &Level, d: &Door, public: bool) {
         let to = if d.axis == Axis::X { Vec2::new(0.0, (mid.y - c.y).signum()) } else { Vec2::new((mid.x - c.x).signum(), 0.0) };
         let size = [r3c(d.width - 0.004), r3c(h)];
         let spec = LeafSpec { kind: "lift".into(), era: pt.era.clone(), tier: s.p.tier.clone(), size, public, seed: 0 };
-        s.put(pt, "door", Recipe::Leaf(spec), s.world(mid.x, l.y + 0.004 + h * 0.5, mid.y), to.x.atan2(to.y), Vec3::new(size[0], size[1], 0.05), 0.0, true, json!({"door": "lift"}));
+        s.put(pt, "door", Recipe::Leaf(spec), s.world(mid.x, l.y + 0.004 + h * 0.5, mid.y), to.x.atan2(to.y), Vec3::new(size[0], size[1], 0.05), 0.0, true, json!({"door": false, "lift": true}));
         return;
     }
     let garage = d.kind == "garage";

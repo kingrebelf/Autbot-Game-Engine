@@ -160,6 +160,10 @@ fn words(s: &str) -> Vec<String> {
 /// pickup or talk (None: nothing).
 #[allow(clippy::too_many_arguments)]
 pub fn classify(name: &str, tags: &[String], mesh: &str, data: &Value, rule: &str, dynamic: bool, mass: f32, humanoid: bool) -> Option<&'static str> {
+    // (`"door": false`: looks like one, but nobody pushes it open, a lift's)
+    if data.get("door") == Some(&Value::Bool(false)) {
+        return None;
+    }
     if data.get("door").is_some_and(|d| !d.is_null()) {
         return Some("door");
     }

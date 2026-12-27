@@ -203,6 +203,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
 
+### Lift doors, light in the shadows
+
+- **Lifts** have steel doors and a call button; the opening used to show a black shaft. The doors stay shut
+  (`data.door: false` marks a door that the player cannot open).
+- **Waiting seats, benches and potted plants** stand in soft shade instead of seeming to float.
+- **By an open fire** the shadows are filled by what the walls throw back, so stools leave no black marks on a bar.
+- **By day** the sides and sill of a window are the lightest places of a room.
+
 ### Lived-in inns, daylight that falls off
 
 - **Inns** have ash, charcoal, logs and a poker by the hearth, crumbs and spilt ale on the long table, cloaks and hats on
