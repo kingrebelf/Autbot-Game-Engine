@@ -172,6 +172,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### Calm puddles down the street
+- In rain a puddle some way off mirrors shop windows softly. The image used to break up into small square flakes; rings of drops
+  now show only where they are larger than a pixel.
+
 ### No glitter on wet roads at night
 - Patches of single bright dots on dark wet asphalt are gone: one look in three that met a far lamp counted in full.
 - Wet kerbs keep a smooth edge under a street lamp from a few metres on.
