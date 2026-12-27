@@ -358,6 +358,11 @@ pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool 
     }
 }
 
+/// Whether a vertex belongs to a person's stubble, brows or lashes (scene.rs `gltf_shading`): cards of single hairs.
+pub fn bristle_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool {
+    flags & 255 == crate::pbr::M_PBR && mats.get(pbr_index(flags)).is_some_and(|g| g.tex2[3] & 15 == crate::pbr::SHADE_HAIR && g.sheen[3] > 0.5)
+}
+
 /// Whether a mesh holds see-through glass; None when it names a textured material that is not in `mats` yet.
 pub fn mesh_has_glass(verts: &[Vertex], idx: &[u32], mats: &[crate::pbr::GpuMaterial]) -> Option<bool> {
     let (mut last, mut open) = (None, false);

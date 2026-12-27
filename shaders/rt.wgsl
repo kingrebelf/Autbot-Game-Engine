@@ -117,7 +117,9 @@ fn rt_sun_ray(rel: vec3f, n_in: vec3f, dist: f32, frag: vec2f, mask: u32) -> f32
     // (thin two-sided things, leaves and blades, are pushed off towards the sun: else a leaf lit from behind
     // would shadow itself)
     let n = select(n_in, -n_in, dot(n_in, L) < 0.0);
-    let bias = 0.02 + dist * 0.0012;
+    // (close by, where a nose is two centimetres high, much less: rays that began further out than a cheek is deep left hard
+    // patches of shade on a face)
+    let bias = mix(0.006, 0.02, smoothstep(1.5, 5.0, dist)) + dist * 0.0012;
     let o = rel + n * bias + d * bias * 0.5;
     if (rt_occluded(o, d, 0.0, G.rt.w, mask)) { return 0.0; }
     return 1.0;
