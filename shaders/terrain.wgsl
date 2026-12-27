@@ -2199,7 +2199,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Running water carries sand and mud off: a brook's bed is washed stones up to a ragged line at the water's edge, with a
     // bank of sand here and there.
     if (wet_world && h < wl + 0.4 && dist < 1500.0) {
-        let washed = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl - 0.08, wl + 0.14, h + 0.25 * (var2 - 0.5))) * strand * smoothstep(0.26, 0.40, patch_n + 0.3 * (var2 - 0.5));
+        let washed = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl - 0.08, wl + 0.14, h + 0.25 * (var2 - 0.5))) * strand * smoothstep(0.14, 0.30, patch_n + 0.3 * (var2 - 0.5));
         peb_w = max(peb_w, 0.95 * washed);
         soil_w *= 1.0 - 0.9 * washed;
         sand_w *= 1.0 - 0.9 * washed;
@@ -2770,12 +2770,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
         var sd: GroundTex;
         if (sm < 1.0) { sd = ground_layer(G_SAND, uvf, dxf, dyf, near_w, FAR_SOFT); }
         if (sm > 0.0) { let s2 = ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT); sd = GroundTex(mix(sd.a, s2.a, sm), mix(sd.b, s2.b, sm), mix(sd.w, s2.w, sm)); }
+        if (steep > 0.0) { sd = ground_steep(G_SAND, sd, p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT); }
         let tone = 0.6;
         // (sand fills the hollows of what it lies on: by the height of its ripples alone, the dark shingle under a thin
         // sheet of it came up in every trough, patches of black combs over the beach)
         sd.a = vec4f(sd.a.rgb * tone, mix(sd.a.a, 0.72, 0.8));
         // (where the land is sand already it keeps its own: two sands side by side mottled the strand)
-        g = hblend(g, sd, smoothstep(0.10, 0.70, sand_w) * (1.0 - bare_w * smoothstep(0.4, 0.7, bs.b.w)));
+        let sw = smoothstep(0.10, 0.70, sand_w) * (1.0 - bare_w * smoothstep(0.4, 0.7, bs.b.w));
+        // (stones buried under sand must not emboss it: a brook's banks looked like the skin of a fish)
+        proud *= 1.0 - hmask(g, sd, sw, 1.2).x;
+        g = hblend(g, sd, sw);
     }
 
     m.albedo = g.a.rgb;
