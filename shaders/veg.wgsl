@@ -569,11 +569,12 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         let x = fract(t / (2.2 + 3.0 * r2) + ph);
         let flash = smoothstep(0.0, 0.05, x) * (1.0 - smoothstep(0.18, 0.42, x));
         if (part == 1u) {
-            glow = 60.0 * flash + 0.3;
+            // (no two shine alike: some are fainter kinds, some half hidden in the grass)
+            glow = (12.0 + 22.0 * r3) * flash + 0.2;
             // (the lantern swells with the flash, as a light seen at night does, and is never drawn smaller than
-            // about a pixel and a half across, or a distant one would flicker in and out between the pixels)
+            // about a pixel across, or a distant one would flicker in and out between the pixels)
             let piv = vec3f(0.0, -0.002, -0.006) * scale;
-            p = piv + (p - piv) * (0.5 + 1.1 * flash) * max(1.0, d * 0.0013 / 0.008);
+            p = piv + (p - piv) * (0.35 + 0.45 * flash) * max(1.0, d * 0.0011 / 0.0055);
         }
     } else if (sp == 7u) {
         // small fish: a shoal hangs in the shallows, then darts together to a new spot a metre or two off;
