@@ -565,7 +565,7 @@ impl RoadNetwork {
         let (p3, t3) = geom::at(&lb.points, 0.0);
         let mut pts = if kind == JunctionKind::Roundabout && mv != Movement::Straight || kind == JunctionKind::Roundabout && xz(p3 - p0).length() > ring_r * 1.2 {
             self.ring_path(p0, p3, centre, ring_r)
-        } else if let Some(round) = (mv == Movement::UTurn && kind == JunctionKind::DeadEnd).then(|| self.round_the_end(jid, (p0, t0), p3)).flatten() {
+        } else if let Some(round) = (mv == Movement::UTurn && kind == JunctionKind::DeadEnd).then(|| self.round_the_end(jid, (p0, t0), p3, la.index as f32 * la.width)).flatten() {
             round
         } else if mv == Movement::UTurn {
             let sep = xz(p3 - p0).length();
@@ -623,11 +623,12 @@ impl RoadNetwork {
         Some((xz(c), if leg.at_b { t } else { -t }, radius))
     }
 
-    /// Round a turning place: out to its kerb on the near side, along it, and back into the lane out.
-    fn round_the_end(&self, jid: JunctionId, (p0, t0): (Vec3, Vec2), p3: Vec3) -> Option<Vec<Vec3>> {
+    /// Round a turning place: out to its kerb on the near side, along it, and back into the lane out. The inner lanes of a
+    /// wide road go round `inset` metres inside that.
+    fn round_the_end(&self, jid: JunctionId, (p0, t0): (Vec3, Vec2), p3: Vec3, inset: f32) -> Option<Vec<Vec3>> {
         let (c, _, radius) = self.turning_place(jid)?;
         let side = right(t0) * right(t0).dot(xz(p0) - c).signum();
-        let r = radius - 2.4;
+        let r = (radius - 2.4 - inset).max(2.5);
         let y = |k: f32| p0.y + (p3.y - p0.y) * k;
         let at = |a: f32| c + t0 * (r * a.cos()) + side * (r * a.sin());
         let first = 115f32.to_radians();

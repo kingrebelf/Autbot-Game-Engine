@@ -145,7 +145,8 @@ impl RoadNetwork {
             let (i, s_end, _) = cands[c].refs[0];
             let e = cands[c].pos;
             let k0 = key(xz(e));
-            // the nearest place on each road round it
+            // (the nearest point of each road round it: not where the last but one piece of a road stops, or two roads that
+            // meet end to end would be cut a few metres before their joint)
             let mut near: BTreeMap<usize, (f32, f32, Vec3)> = BTreeMap::new();
             for dx in -1..=1 {
                 for dz in -1..=1 {
@@ -164,14 +165,16 @@ impl RoadNetwork {
                         if d > tol || (q.y - e.y).abs() > 3.5 {
                             continue;
                         }
-                        if near.get(&j).is_none_or(|b| d < b.1) {
-                            near.insert(j, (rj.s[kj] + (rj.s[kj + 1] - rj.s[kj]) * t, d, q));
+                        let sj = rj.s[kj] + (rj.s[kj + 1] - rj.s[kj]) * t;
+                        if near.get(&j).is_none_or(|n| d < n.1) {
+                            near.insert(j, (sj, d, q));
                         }
                     }
                 }
             }
             // (two streets that start at one point of a third meet there anyway: what counts is the third)
-            let best = near.into_iter().filter(|(j, n)| n.0 > 1.0 && n.0 < src[*j].len - 1.0).map(|(j, (s, d, q))| (j, s, d, q)).min_by(|a, b| a.2.total_cmp(&b.2));
+            let inside = near.into_iter().filter(|&(j, (sj, ..))| sj > 1.0 && sj < src[j].len - 1.0);
+            let best = inside.map(|(j, (sj, d, q))| (j, sj, d, q)).min_by(|a, b| a.2.total_cmp(&b.2));
             if let Some((j, sj, _, q)) = best {
                 let rj = &src[j];
                 if !on_structure(rj, sj) {

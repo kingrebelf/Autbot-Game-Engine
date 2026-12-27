@@ -40,11 +40,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   of day, that hour's cars are on the streets at once. Fewer black cars, more silver, blue and red ones.
 - The kerbs of a big city are full of parked cars, those near the camera first (about three of four spaces, was less than one), the
   avenues carry more traffic at rush hour, and people who wait for a bus stand along the pavement instead of in a knot round the pole.
+- Cars parked next to each other differ in body and colour.
+- A car that changes lane on a winding road stays level with where it was. It jumped along the road, by up to 19 m on a long street,
+  sometimes into the car beside it.
 
 ### Broken rock and soft snow
 - High mountains are no longer folded like paper: ridge lines wind, ledges have humps and notches, and walls have rough edges,
   under snow as well as bare. Ground below 260 m above the sea keeps its shape.
+- The shade under the ledges of a big rock wall is long, broken and ragged at its lower edge, not a row of dark rectangles like
+  windows.
+- More and bigger blocks lie at the foot of a cliff, in heaps with bare ground between, and below a high wall single ones have
+  rolled further out.
 - Snow lies on a stone as a rounded cushion with the rock showing at its sides, not as a flat white slab.
+- Snow on a slope has drifts and wind ridges as on the flat.
 - Sand on a brook's bank covers the stones under it, and more of the bed is washed clean.
 
 ### Brooks that lie level
@@ -52,6 +60,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   and of washed stones, its edge is ragged, and its banks are dry a hand's breadth above the water.
 - The water cuts into one bank and lays a flat bar of gravel and sand on the other, now left, now right, and a brook is wide in one
   place and narrow in the next.
+- The short run from one pool to the next lies slantwise over the bed, not as a straight bar across it.
+- The bank a brook has cut is bare earth in layers with stones at its foot, and sand thins out over pebbles without an outline.
 
 ### Nobody meets their double
 - Everybody in a street has colours of clothes and hair of their own, and their own print on the shirt, also where several
@@ -105,6 +115,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
+### Old country roads
+- Roads with two lanes are patched, cracked and worn pale along their whole length. Their edges crumble, with gravel lying
+  over them and tufts of grass rooting in them. A road planned with `wear: 0` stays new; motorways keep better.
 
 ### Country roads that age
 - Roads between towns are older in one stretch and newer in the next, with patches, cracks and worn lines, and wind carries
@@ -940,6 +954,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
 ### Shops with a trade, a name and rooms to match
+- Cities: the last faults the road check found in a city of 300,000 people are gone (0 clashes, open ends, jumps in width and bad connectors). Lanes run to where two roads meet end to end instead of stopping 4 m short; both lanes of a wide road go round a turning place side by side; streets that have met another are no longer led across a square; pieces of a street are joined at a crossing, not 9 m past it; kerbs keep their gaps in place when a road grows at its start; a road from an airport gate no longer goes round and crosses itself.
 - Blocks and shops on a slope stand in it: the land runs on up to their walls, which go down to it, and is cut only where
   it lies higher than the floor. Beside a street on an embankment they rise to it. It used to be heaped up round them to the level of the floor, with paths climbing along
   the walls.
@@ -3335,6 +3350,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Hairlines thin out over a centimetre, unevenly, with fine short hairs in them.
 - Women's heads are narrower at the jaw, with slightly larger eyes. The ends of long hair taper.
 - Arms at rest differ more from person to person.
+
+### No more wood grain in the rain
+
+- In rain, people's skin and clothes, round posts and columns were covered in fine lines like the grain of wood: the
+  streaks of wet walls bunched up on whatever is round. Walls keep their streaks, round posts get broad ones, and
+  clothes soak evenly.
 
 ### Far trees that differ
 

@@ -640,6 +640,22 @@ fn roads_go_on_into_each_other_or_close() {
     two.push(road(2, "street", end, end + Vec2::X * 100.0));
     ends::close(&mut two, &[], &[], &ground);
     assert!(two[1].finish[1].is_none() && two[2].finish[1].is_some());
+    // a street that has run past a crossing onto the next piece of itself stops at the crossing
+    let mut past = vec![road(0, "street", Vec2::ZERO, Vec2::X * 109.0), road(1, "street", Vec2::new(100.0, -80.0), Vec2::new(100.0, 80.0)), road(2, "street", Vec2::X * 100.0, Vec2::X * 220.0)];
+    ends::close(&mut past, &[], &[], &ground);
+    assert_eq!(past[0].points.last().unwrap()[0], 100.0);
+    assert!(past[2].points[0][0] == 100.0 && past[2].finish[0].is_none());
+    // two pieces of a street that meet just past a crossing meet at it instead
+    let mut late = vec![road(0, "street", Vec2::ZERO, Vec2::X * 109.0), road(1, "street", Vec2::new(100.0, -80.0), Vec2::new(100.0, 80.0)), road(2, "street", Vec2::X * 109.0, Vec2::X * 220.0)];
+    ends::close(&mut late, &[], &[], &ground);
+    assert_eq!((late[0].points.last().unwrap()[0], late[2].points[0][0]), (100.0, 100.0));
+    // what a road opens its kerbs for stays where it is when the road grows at its start
+    let mut long = vec![road(0, "street", Vec2::ZERO, Vec2::X * 200.0), road(1, "street", Vec2::X * 120.0, Vec2::new(120.0, 90.0))];
+    grading::join(&mut long.iter_mut().collect::<Vec<_>>());
+    ends::close(&mut long, &[], &[], &ground);
+    assert!(long[0].points[0][0] < -5.0 && long[0].mouths.len() == 1);
+    grading::seams(&mut long.iter_mut().collect::<Vec<_>>(), &[0, 0]);
+    assert!(faults(&long).is_empty(), "{:?}", faults(&long));
     // a house too near for a turning place: the kerb is led round the end
     let mut one = vec![road(0, "street", Vec2::ZERO, Vec2::X * 100.0)];
     let house = |x: f32| geom::Obb { c: Vec2::new(x, 0.0), half: Vec2::splat(5.0), angle: 0.0 };
