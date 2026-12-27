@@ -3287,6 +3287,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Fern fronds are rows of slender leaflets with light between them, not broad paddles; tree ferns too.
 - A leaf right before the lens thins out instead of filling the view.
 
+### Skin with zones, uneven hairlines, arms of their own (people version 88)
+- Skin up close is redder on nose, ears and cheeks, oilier on brow and nose, dull on the jaw, and shows its pores at arm's length.
+- Hairlines thin out over a centimetre, unevenly, with fine short hairs in them.
+- Women's heads are narrower at the jaw, with slightly larger eyes. The ends of long hair taper.
+- Arms at rest differ more from person to person.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
