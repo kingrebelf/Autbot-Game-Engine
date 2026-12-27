@@ -1043,8 +1043,15 @@ fn people_keep_to_towns_of_their_own_time() {
 #[ignore]
 fn midday_survey() {
     use rayon::prelude::*;
-    let places = metropolis(1200);
-    let day = 24.0 * 3.0;
+    let mut places = metropolis(1200);
+    for i in (0..places.len()).filter(|i| places[*i].kind == "cafe").step_by(3).collect::<Vec<_>>() {
+        let [x, z] = places[i].door;
+        for (k, kind) in ["bar", "restaurant"].into_iter().enumerate() {
+            places.push(place(places.len(), kind, "commercial", [x + 6.0, z + 12.0 * k as f32], 0, 4));
+        }
+    }
+    work_outside(&mut places);
+    let day = 24.0 * std::env::var("DAY").map_or(3.0, |d| d.parse().unwrap());
     let base = populate(&places, &GenOptions { seed: 5, max: 0, first_id: 1, incomers: 4000 });
     let homes: Lookup<u32, usize> = base.iter().map(|r| (r.id, r.home)).collect();
     let mut people = base.clone();
@@ -1054,21 +1061,28 @@ fn midday_survey() {
     let n = |l: &[Resident], t: f64| l.iter().filter(|r| bodies::outside(r, t)).count();
     let mut t = day + 3.0;
     let mut k = 0;
-    while t < day + 18.1 {
+    while t < day + 23.9 {
         t += 1.0 / 60.0;
         k += 1;
         people.par_iter_mut().with_min_len(256).for_each(|r| {
             step(r, &places, &homes, t, 1.0 / 60.0, false, 9);
         });
-        if (t > day + 11.0 && t < day + 14.6 || t > day + 16.4) && k % 15 == 0 {
+        if (t > day + 11.0 && t < day + 14.6 || t > day + 16.4) && k % if t > day + 18.1 { 30 } else { 15 } == 0 {
             let mut st = PopState::default();
-            add_people(&mut st, metropolis(1200), None, 5, 0, 4000, day + 3.0);
+            add_people(&mut st, places.clone(), None, 5, 0, 4000, day + 3.0);
             st.move_in(t, [600.0, 400.0]);
             st.put_in_line([600.0, 400.0]);
             while !st.behind.is_empty() {
                 st.catch_up(t, 1.0 / 3600.0);
             }
             println!("{:.2} h: {} on foot of {}, after a jump {}", t - day, n(&people, t), people.len(), n(&st.residents, t));
+            if t > day + 18.1 {
+                let mut m: HashMap<(Activity, bool), usize> = HashMap::new();
+                people.iter().for_each(|r| *m.entry((r.activity, r.at == Some(r.home) && r.trip.is_none())).or_default() += 1);
+                let mut m: Vec<_> = m.into_iter().filter(|x| x.1 > 100).collect();
+                m.sort_by_key(|x| std::cmp::Reverse(x.1));
+                println!("        {m:?}");
+            }
         }
     }
 }

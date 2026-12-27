@@ -10,6 +10,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The water thins out between the stones in an uneven line and breaks white where it drops.
 - The bed under it no longer glints like metal and has no black holes; stones on steep banks are round.
 
+### Evenings out
+- People of a town have evenings out: dinner, a bar, a walk between them, one grown-up in six on a working day and one in four on
+  Fridays and Saturdays. At half past ten at night downtown had nobody on foot.
+- Nobody takes a nap at half past six any more (a quarter of a city did), and people go to bed on Fridays at hours that people keep.
+
 ### Lunch in town
 - At lunch people go further from the office, look into a shop and walk on round another corner while the hour lasts: at one o'clock
   about a third more people are on foot in a big city, nearly as many as at a quarter to six.
@@ -24,6 +29,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   too, and everyone at the kerb makes room.
 - Someone who walks on the inside of a tight corner no longer circles on the spot.
 - Lunch in a city runs from half past eleven until past one, so its avenues are nearly as full at one o'clock as at rush hour.
+
+### Pickups from behind
+- The tailgate has a pressed panel, a handle, its name and gaps up over the rim; the number plate and a ribbed step sit in the bumper below it.
+- The load bed is painted steel with ribs along the floor, pressed sides, boxes over the wheels and rings to lash a load to. It was a black hole.
 
 ### Cars by night
 - Street lamps and headlamps show as small bright images and streaks in the varnish of a car, and lit shop fronts along its sides.
@@ -3260,6 +3269,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Framed shop windows, cafes and offices lived in
+- Shop windows under offices sit in a metal frame with a sill; pale fronts no longer vanish in pale stone walls.
+- Cafes: counters with stools along the glass, plants, bare brick, prints on the walls.
+- Offices behind modelled windows: plants, files and screens at the sill, blinds that show, rooms with lights of their own.
+- Smooth paint and cladding no longer mirror single clouds.
+
 ### Smooth paint on shop fronts, cafes with depth
 - The frames, boards and signs of modern shops are smooth sprayed metal, no longer cracked paint or seamed sheets.
 - Round columns under offices and towers have twice as many sides, so that their feet look round.
@@ -3527,6 +3542,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   anew, the first people on the pavement were dolls of a few boxes. The first dozen bodies are now made while the world
   loads.
 - Eyes have an iris from the first moment, also while their picture still loads.
+
+### Hairlines, moist skin and pockets (people version 92)
+- Long hair and bobs start with single strands and fine short hairs that skin shows between, and end unevenly instead of at one cut.
+- Lips, the edges of the lids and the nose have a moist shine.
+- Checks and stripes of a shirt go on across its button strip and chest pocket, and the strip reaches the neckline.
+- Jackets and coats fall in long folds. Jackets have slanted pockets with a raised edge, and the pouch of a hoodie has raised sides.
 
 ## 0.1.0
 

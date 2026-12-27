@@ -613,6 +613,7 @@ pub fn piece(m: &Made, label: &str, mat: Mat, look: &Look, sheet: &Sheet, legs: 
         p.tris.push(tri);
     }
     let size = if skirt.is_some() { [1.0, 1.0] } else { [sheet.w, sheet.h] };
+    p.drawn = p.uv.clone();
     run_true(&mut p, size);
     p
 }
@@ -807,6 +808,32 @@ pub fn sew(p: &mut Piece, mut b: super::trim::Bit, sheet: Option<&Sheet>) {
     p.ref_w.extend(b.rw);
     p.occl.extend(b.occl);
     p.tris.extend(b.tris.iter().map(|t| t.map(|i| i + n)));
+}
+
+/// The same for what is cut to match: its checks and stripes go on across it, in the picture where the cloth under it
+/// has them. `b`'s uvs are places on the front of the pattern.
+pub fn sew_matched(p: &mut Piece, mut b: super::trim::Bit, sheet: &Sheet) {
+    for q in &mut b.uv {
+        *q = on_sheet(sheet, Zone::Torso, *q);
+        let mut near = [(f32::MAX, [0.0f32; 2]); 4];
+        for (d, u) in p.drawn.iter().zip(&p.uv) {
+            let far = ((d[0] - q[0]) * sheet.w).powi(2) + ((d[1] - q[1]) * sheet.h).powi(2);
+            if far < near[3].0 {
+                near[3] = (far, [u[0] - d[0], u[1] - d[1]]);
+                near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            }
+        }
+        let (mut by, mut all) = ([0.0f32; 2], 0.0);
+        for (far, o) in near.iter().filter(|x| x.0 < 0.25) {
+            let w = 1.0 / (far + 1e-4);
+            by = [by[0] + o[0] * w, by[1] + o[1] * w];
+            all += w;
+        }
+        if all > 0.0 {
+            *q = [q[0] + by[0] / all, q[1] + by[1] / all];
+        }
+    }
+    sew(p, b, None);
 }
 
 /// A cloak or a shawl: a round of cloth laid on the shoulders and let fall. `hem`: base height of its edge, `gap`: how
