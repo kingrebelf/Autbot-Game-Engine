@@ -5845,7 +5845,9 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
     // (what haemoglobin takes out: green and blue; and melanin: blue most)
     // (old skin is thinner but has fewer vessels: its cheeks are no longer rosy all over)
-    let blood = (z.z * (0.17 + 0.29 * who.w) * (1.0 - 0.40 * who.y) + blotch * (0.17 + 0.06 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    // (never an even patch, which is rouge: it breaks up into spots and clouds)
+    let flush = clamp(0.80 + 1.5 * (mid.w - 0.5) + 1.3 * (big.w - 0.5), 0.25, 1.4);
+    let blood = (z.z * flush * (0.17 + 0.24 * who.w) * (1.0 - 0.40 * who.y) + blotch * (0.17 + 0.06 * worn) * (0.6 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
     let brown = (mid.w - 0.5) * 0.16 * (0.6 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young
