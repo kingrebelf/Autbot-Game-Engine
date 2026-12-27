@@ -2121,9 +2121,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // A brook carries its own banks along: earth, gravel and stones over whatever rock lies below. Bare rock shows where the
     // bank is a wall, and along a stretch here and there.
     var alluv = 0.0;
+    var cut_bank = 0.0;   // how much this is the steep bank a brook has cut: bare earth in layers
     if (wet_world && h < wl + 3.5 && dist < 1500.0) {
         // (none on a beach: earth under the sand came up through every dent of it as a dark pock)
-        alluv = (1.0 - smoothstep(wl + 1.3, wl + 2.7, h + 1.2 * (var2 - 0.5))) * (1.0 - smoothstep(0.32, 0.46, slope)) * smoothstep(-0.32, -0.05, tnoise3(wp, 1, 6u, 0x791u).x) * (1.0 - tended.y) * (1.0 - smoothstep(0.03, 0.25, bs.b.w));
+        alluv = (1.0 - smoothstep(wl + 1.3, wl + 2.7, h + 1.2 * (var2 - 0.5))) * smoothstep(-0.32, -0.05, tnoise3(wp, 1, 6u, 0x791u).x) * (1.0 - tended.y) * (1.0 - smoothstep(0.03, 0.25, bs.b.w));
+        // (a cliff over the sea is rock down to its foot; the wall a brook has cut is the earth it cut through)
+        let inland = smoothstep(0.5, 3.0, wl - body_sea(b));
+        alluv *= 1.0 - smoothstep(0.32, 0.46, slope) * (1.0 - inland);
+        cut_bank = alluv * inland * smoothstep(0.14, 0.30, slope) * smoothstep(0.05, 0.35, h - wl + 0.4 * (var2 - 0.5));
         rock_w *= 1.0 - 0.95 * alluv;
     }
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
@@ -2167,6 +2172,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (alluv > 0.0) {
         soil_w = max(soil_w, 0.95 * alluv);
         peb_w = max(peb_w, alluv * (0.25 + 0.6 * smoothstep(0.35, 0.60, patch_n + 0.4 * (var2 - 0.5))));
+        // (no loose stone stays on it: they lie at its foot)
+        peb_w *= 1.0 - 0.95 * cut_bank;
     }
     // The rock of the region (rock_kind): bedrock, and the scree and shingle it breaks into.
     var rk_k = vec4f(0.0, 1.0, 0.0, 0.0);
@@ -2187,6 +2194,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // Sand at the waterline.
     var sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2 * rim, wl + 1.3 * rim, hs + (var2 - 0.5) * 0.6 * rim)) * strand, wet_world);
+    sand_w *= 1.0 - 0.95 * cut_bank;
+    // (sand thins out over the stones it lies on: islands of one in the other for half a metre, not an outline as on a map)
+    if (sand_w > 0.02 && sand_w < 0.98 && dist < 120.0) {
+        let gr = tnoise3(wp, 5, 2u, 0x7a1u).x + 0.7 * tnoise3(wp, 3, 0u, 0x7a2u).x;
+        sand_w = clamp(sand_w + 2.2 * gr * sand_w * (1.0 - sand_w) * (1.0 - smoothstep(60.0, 120.0, dist)), 0.0, 1.0);
+    }
     // Running water carries sand and mud off: a brook's bed is washed stones up to a ragged line at the water's edge, with a
     // bank of sand here and there.
     if (wet_world && h < wl + 0.4 && dist < 1500.0) {
@@ -2442,6 +2455,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (under trees earth is mould: darker where it lies wet, a green film of moss and seedlings where it is trodden least)
         let film = vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(0.86, 1.10, 0.50);
         so.a = vec4f(mix(so.a.rgb, mix(so.a.rgb * mix(0.62, 1.15, smoothstep(-0.45, 0.40, drift)), film, 0.55 * smoothstep(0.10, 0.55, -drift + 0.5 * (patch_n - 0.5))), forest * near_w), so.a.a);
+        // (earth the water has cut open lies in layers: dark topsoil, paler clay, a rusty seam)
+        if (cut_bank > 0.0) {
+            let ly = (h + 0.10 * tnoise3(wp, 1, 1u, 0x7a3u).x) * 5.5;
+            let bt = bed_tone(ly, 0x7a4u);
+            so.a = vec4f(so.a.rgb * mix(vec3f(1.0), mix(vec3f(0.62, 0.58, 0.54), vec3f(1.32, 1.16, 0.96), bt), cut_bank * (1.0 - smoothstep(40.0, 120.0, dist))), so.a.a);
+        }
         g = hblend(g, so, soil_w); }
     // Moss carpets where it is damp and shaded.
     // Moss carpets where it is damp and shaded: wet ground, hollows, the shaded side of slopes.
@@ -3052,7 +3071,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (snow_amt > 0.05 && dist < 700.0) {
         let upb = up * rot;
         let wd = normalize(cross(upb, vec3f(0.31, 0.22, 0.92)));
-        let soft = snow_amt * (1.0 - smoothstep(0.10, 0.30, snow_slope));
+        // (on a slope too, up to where snow slides off: without them a ridge close by was a wall of plaster)
+        let soft = snow_amt * (1.0 - 0.45 * smoothstep(0.10, 0.25, snow_slope)) * (1.0 - smoothstep(0.30, 0.50, snow_slope));
         // (one noise read at three places along the wind is a noise drawn out along it)
         let dr = tnoise3(wpos_add(wp, wd * 7.0), 1, 4u, 0x771u) + tnoise3(wpos_add(wp, wd * -7.0), 1, 4u, 0x771u);
         var gs = clamp(dr.yzw, vec3f(-2.0), vec3f(2.0)) * (0.16 * (1.0 - smoothstep(300.0, 700.0, dist)));
