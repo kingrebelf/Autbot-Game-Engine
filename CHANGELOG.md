@@ -19,6 +19,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Broken rock and soft snow
 - High mountains are no longer folded like paper: ridge lines wind, ledges have humps and notches, and walls have rough edges,
   under snow as well as bare. Ground below 260 m above the sea keeps its shape.
+- The shade under the ledges of a big rock wall is long, broken and ragged at its lower edge, not a row of dark rectangles like
+  windows.
 - Snow lies on a stone as a rounded cushion with the rock showing at its sides, not as a flat white slab.
 - Sand on a brook's bank covers the stones under it, and more of the bed is washed clean.
 
