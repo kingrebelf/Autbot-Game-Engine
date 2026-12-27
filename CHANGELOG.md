@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### People use the whole pavement
+- People walked in the same half metre of a pavement, however wide it was, and crossed the street in one tight bunch. They now use
+  most of the width of pavements and crossings, keep a foot's width from the kerb and go round lamp posts.
+
 ### Evenings out
 - People of a town have evenings out: dinner, a bar, a walk between them, one grown-up in six on a working day and one in four on
   Fridays and Saturdays. At half past ten at night downtown had nobody on foot.
