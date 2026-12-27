@@ -3089,6 +3089,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Bakery windows, office lights and bronze glass
+- A bakery's window is full: four steps of bread under a row of lamps.
+- The ceiling lights behind office glass differ from firm to firm (panels, strips along or across, spots), some tubes are
+  out, and by day they are faint.
+- Bronze glass is brown, no longer lilac under a blue sky, and mirrors houses whose storeys differ from its own.
+
 ### Bakeries, and names beside a canopy
 - Bakeries are small shops with trays of round loaves, rolls, tin loaves and sticks, some half sold, price cards, a
   counter and menu boards, no longer halls with walls of equal loaves.
