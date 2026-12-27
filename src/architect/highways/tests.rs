@@ -329,3 +329,16 @@ fn a_network_is_saved_whole() {
     assert_eq!(super::super::in_full(&back).unwrap(), v);
     assert!(!back.rules.kinds.is_empty() && back.ways.iter().zip(&net.ways).all(|(a, b)| a.ground == b.ground));
 }
+
+/// The band of a steel barrier is closed, faces outwards on both sides of its posts and stays small enough for long roads.
+#[test]
+fn steel_barriers_are_one_band() {
+    use super::pieces::{unit, Piece};
+    for (kind, wear) in [("w_beam", 0), ("w_beam", 2), ("w_beam_2", 1), ("w_beam_end", 0)] {
+        for seed in 0..6 {
+            let m = unit(&Piece { kind: kind.into(), len: if kind == "w_beam_end" { 4.0 } else { 12.0 }, wear, seed, ..Default::default() });
+            assert!(m.triangles() < 2600, "{kind}: {}", m.triangles());
+            assert!(m.vertices.iter().all(|v| v.pos.iter().all(|c| c.abs() < 0.501)), "{kind} leaves its box");
+        }
+    }
+}

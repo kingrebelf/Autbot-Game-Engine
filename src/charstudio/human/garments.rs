@@ -741,7 +741,8 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     {
         let worn = |p: &Piece| !["shoes", "boots", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat");
         for l in (0..n).rev() {
-            let above: Vec<[Vec3; 3]> = out.iter().zip(&layers).filter(|(p, k)| **k > l && worn(p)).flat_map(|(p, _)| p.tris.iter().map(|t| t.map(|i| p.pos[i as usize]))).collect();
+            // (a scarf lies loosely on what it is worn over: pressed in by it, a sweater went down through the shirt)
+            let above: Vec<[Vec3; 3]> = out.iter().zip(&layers).filter(|(p, k)| **k > l && worn(p) && p.name != "scarf").flat_map(|(p, _)| p.tris.iter().map(|t| t.map(|i| p.pos[i as usize]))).collect();
             for ((p, _), room) in out.iter_mut().zip(&layers).zip(&mut room).filter(|((p, k), _)| **k == l && worn(p)) {
                 if !fine.small {
                     super::drape::drop_under(p, &above, &ward.nrm);

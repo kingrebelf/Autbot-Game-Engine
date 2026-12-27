@@ -900,7 +900,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     }
     // (where the hairline shows, it is fine short hairs with the skin between them)
     if d.n > 0.5 && !matches!(style, "ponytail" | "bun") {
-        wisps(&h, &mut sink, &mut rng, &d, &ink, if h.man { 250.0 } else if matches!(style, "long" | "bob") { 265.0 } else { 225.0 });
+        wisps(&h, &mut sink, &mut rng, &d, &ink, if h.man { 250.0 } else if matches!(style, "long" | "bob") { 250.0 } else { 225.0 });
     }
     if d.n > 0.5 && !hat && matches!(style, "long" | "bob") {
         loose(&h, &mut sink, &mut Rng::new(r.seed ^ 0x100_5e5), &d, &ink);
@@ -1039,7 +1039,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
         if parted {
             // the scalp shows a little along the parting
             // (a line of a millimetre or two, here more and there less, that is lost in the thin hair of the hairline)
-            let open = 0.38 + 0.14 * (q.z * 23.0 + h.me.line[1] * 7.0).sin();
+            let open = 0.21 + 0.12 * (q.z * 23.0 + h.me.line[1] * 7.0).sin();
             cover *= 1.0 - open * sstep(PARTING, 0.0, off_parting(q).abs()) * sstep(0.0, 0.3, q.z) * sstep(0.45, 0.95, scalp(q, h.me.back, h.me.line));
         }
         // (as high at its thin edge: where it dips into the curve of the skin it ends in a line)
@@ -1233,6 +1233,8 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         let g = scalp(q, m.back, m.line);
         let edge = if (long || up) && q.z > 0.3 { sstep(1.0, 0.8, g) } else { 0.0 };
         let part = if long && q.z > 0.0 { sstep(0.16, 0.05, (q.x - m.part).abs()) } else { 0.0 };
+        // (at the temple a lock's blunt root is a dark notch on the skin: they start further in, behind the fine hairs)
+        let from = from + if long { 0.38 * sstep(0.38, 0.52, q.x.abs()) * sstep(0.25, 0.45, q.z) } else { 0.0 };
         ((g - from) / (1.0 - from)).max(0.0) * (1.0 + 2.0 * edge.max(part)) * if top_only { sstep(7.72, 7.98, q.y) } else { 1.0 }
     };
     // --- the locks' own lines

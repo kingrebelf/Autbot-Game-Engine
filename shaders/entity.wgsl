@@ -912,6 +912,12 @@ fn paint(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     let p = surf(S_PAINT, uv);
     var o = mt(paint_colour(base) * 0.95 * p.c, 0.0, 0.36 + 0.25 * g_age + (p.rough - 0.42));
     o.g = p.g;
+    if ((layer & 2u) == 2u) {
+        // sprayed on in a workshop (kit.rs COAT): shop fronts and signs of our time, sheet metal without cracks or brush marks
+        o.alb = paint_colour(base) * 0.95 * mix(vec3f(1.0), p.c, 0.18);
+        o.rough = 0.34 + 0.16 * g_age;
+        o.g = p.g * 0.02 + vec2f(vn(uv * 0.9, 334u), vn(uv * 0.9 + 7.0, 335u)) * 0.004;
+    }
     if ((layer & 8u) == 0u) {
         // years of dust, washed down in streaks
         let d = stains(uv * 1.1 + vec2f(1.7, 0.6));
@@ -1182,7 +1188,55 @@ fn thatch(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     return o;
 }
 
+// The galvanised steel of crash barriers: `uv` is metres along the rail and above the ground. A bolt holds the band at each
+// post (every 2 m), and at every second one two lengths of it overlap with eight more. 4: the posts themselves, 8: the back of the band. The two low bits of `layer`: how far the rust has got.
+fn barrier_steel(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    let wear = f32(layer & 3u);
+    let post_ = (layer & 4u) != 0u;
+    let t = surf(S_METAL, uv);
+    let k = stains(uv * vec2f(0.7, 1.6));
+    var o = mt(base * mix(vec3f(1.0), t.c, 0.5) * (0.93 + 0.14 * h1(vec2f(floor(uv.x / 4.0 + 0.5), 1.0), 301u)), 0.0, 0.52 + 0.1 * k.g);
+    o.f0 = 0.14;
+    o.g = t.g * 0.3;
+    let near = 1.0 - smoothstep(0.004, 0.02, fw);
+    // zinc dulls in flecks; rain leaves pale and dark runs
+    o.alb *= 1.0 + 0.10 * vn(uv * 55.0, 302u) * near + 0.12 * vn(uv * vec2f(9.0, 1.2), 303u);
+    let post = (fract(uv.x / 2.0 + 0.5) - 0.5) * 2.0;
+    let splice = (fract(uv.x / 4.0 + 0.5) - 0.5) * 4.0;
+    let band = select(1.0, 0.0, post_);
+    // one length ends over the next
+    let edge = splice - 0.16;
+    o.alb *= 1.0 - 0.55 * band * (1.0 - smoothstep(0.0, max(0.006, fw), abs(edge))) * min(0.012 / max(fw, 0.012), 1.0);
+    // bolts: one in the valley at a post, eight round a splice
+    let q = vec2f(abs(splice) - 0.07, abs(uv.y - 0.605) - 0.055);
+    let r = vec2f(abs(splice) - 0.07, abs(uv.y - 0.605) - 0.115);
+    let one = vec2f(post, uv.y - 0.605);
+    var b = one;
+    if (dot(q, q) < dot(b, b)) { b = q * vec2f(sign(splice), sign(uv.y - 0.605)); }
+    if (dot(r, r) < dot(b, b)) { b = r * vec2f(sign(splice), sign(uv.y - 0.605)); }
+    let d = length(b);
+    let head = band * near * (1.0 - smoothstep(0.013, 0.016, d));
+    o.g += b / 0.015 * 0.9 * head * smoothstep(0.004, 0.012, d);
+    o.ao *= 1.0 - 0.5 * band * near * smoothstep(0.013, 0.015, d) * (1.0 - smoothstep(0.016, 0.020, d));
+    // (the band is thinner than the shadow map can tell: its back would be dotted with light)
+    if ((layer & 8u) != 0u) { o.sun = 0.3; }
+    // rust: a halo and a run below each bolt, along the overlap and the lower edge, and in patches on old ones
+    let run = (1.0 - smoothstep(0.004, 0.018, abs(b.x))) * step(b.y, 0.0) * (1.0 - smoothstep(0.0, 0.10, -b.y));
+    let halo = max(1.0 - smoothstep(0.010, 0.030, d), run);
+    let lower = 1.0 - smoothstep(0.0, 0.03, uv.y - 0.45);
+    let patches = smoothstep(0.86 - 0.17 * wear, 1.02 - 0.12 * wear, 0.55 * k.r + 0.45 * k.a + 0.12 * vn(uv * 7.0, 304u));
+    let rust = clamp(band * (halo * (0.25 + 0.35 * wear) + (1.0 - smoothstep(0.0, 0.05, abs(edge))) * 0.18 * wear + lower * 0.15 * wear) + patches * 0.45 * wear, 0.0, 0.92);
+    o.alb = mix(o.alb, mix(vec3f(0.17, 0.068, 0.026), vec3f(0.085, 0.038, 0.02), k.a), rust);
+    // spray and dirt from the road, thickest low down
+    let dirt = (0.30 + 0.12 * wear) * (1.0 - smoothstep(0.1, 0.75, uv.y + 0.12 * vn(uv * vec2f(2.5, 6.0), 305u))) + 0.10 * k.g;
+    o.alb = mix(o.alb, vec3f(0.115, 0.10, 0.08), clamp(dirt, 0.0, 0.7));
+    o.rough = mix(o.rough, 0.93, clamp(rust + dirt, 0.0, 1.0));
+    o.f0 = mix(o.f0, 0.04, clamp(rust + dirt, 0.0, 1.0));
+    return o;
+}
+
 fn metal(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    if ((layer & 16u) != 0u) { return barrier_steel(uv, base, fw, layer); }
     let smooth_ = (layer & 2u) != 0u; // cladding panels and trim of tall buildings: no seams
     let t = surf(S_METAL, uv);
     let k = stains(uv);
@@ -3305,13 +3359,16 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             let x = (fract(qx) - 0.5) * per + 0.2 * (h1(k, 280u) - 0.5);
             let a = abs(x);
             let side = a - 0.58;
+            // (chairs of one shop are of one make: wood, black or painted, each a little more or less worn)
+            let make = select(select(goods_colour(look + 3.0) * 0.8, vec3f(0.045, 0.045, 0.05), r0 < 0.7), timber * 0.75, r0 < 0.4) * (0.75 + 0.5 * h1(k + vec2f(step(0.0, x), 0.0), 336u));
+            let low = 0.45 + 0.55 * smoothstep(0.0, 0.45, y);
             var c = vec3f(-1.0);
-            if (abs(y - 0.74) < 0.018 && a < 0.36) { c = timber * 1.3; }
-            else if (y > 0.0 && y < 0.73 && a < 0.022 + 0.16 * exp(-y * 30.0)) { c = vec3f(0.04); }
+            if (abs(y - 0.74) < 0.018 && a < 0.36) { c = select(timber * 1.3, vec3f(0.56, 0.54, 0.50), r2 > 0.6) * select(0.55, 1.0, y > 0.735); }
+            else if (y > 0.0 && y < 0.73 && a < 0.022 + 0.16 * exp(-y * 30.0)) { c = vec3f(0.04) * (0.6 + 1.6 * smoothstep(0.022, 0.0, abs(x + 0.008))); }
             else if (y > 0.755 && y < 0.85 && abs(a - 0.16) < 0.036 && h1(k, 282u) > 0.35) { c = vec3f(0.62, 0.60, 0.56); }
-            else if (abs(y - 0.44) < 0.022 && abs(side + 0.02) < 0.19) { c = timber * 0.8; }
-            else if (y > 0.0 && y < 0.44 && abs(abs(side + 0.02) - 0.16) < 0.014) { c = timber * 0.5; }
-            else if (y > 0.44 && y < 0.88 && abs(side - 0.16 - 0.06 * (y - 0.44)) < 0.02) { c = timber * 0.7; }
+            else if (abs(y - 0.44) < 0.022 && abs(side + 0.02) < 0.19) { c = make * select(0.5, 1.15, y > 0.445); }
+            else if (y > 0.0 && y < 0.44 && abs(abs(side + 0.02) - 0.16) < 0.014) { c = make * 0.7 * low; }
+            else if (y > 0.44 && y < 0.88 && abs(side - 0.16 - 0.06 * (y - 0.44)) < 0.02) { c = make * (0.7 + 0.4 * smoothstep(0.5, 0.85, y)); }
             else if (y > 1.78 && y < 1.96 && a < 0.05 + 0.13 * (1.96 - y) / 0.18) { c = vec3f(0.05, 0.05, 0.055); }
             else if (y >= 1.96 && a < 0.006) { c = vec3f(0.03); }
             if (y > 1.745 && y <= 1.78 && a < 0.07) { return lamp * 2.6; }
@@ -3437,7 +3494,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             let x = q.x - from_;
             if (q.y < 1.02) {
                 let slat = 1.0 - 0.35 * part_every(x, 0.0, 0.02, 0.16, fw0 * 1.8);
-                got = select(mix(vec3f(0.50, 0.48, 0.45), vec3f(0.10, 0.11, 0.12), step(0.5, r0)), timber, r1 > 0.45) * slat * light * (0.6 + 0.4 * q.y);
+                got = select(mix(vec3f(0.50, 0.48, 0.45), vec3f(0.10, 0.11, 0.12), step(0.5, r0)), timber * 0.8, r1 > 0.45) * slat * light * (0.45 + 0.55 * q.y) * select(1.0, 0.25, q.y < 0.10);
                 hit = true;
             } else if (q.y < 1.06) {
                 got = vec3f(0.55, 0.53, 0.49) * light;
@@ -3482,6 +3539,18 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                 // the ceiling's light on the polish
                 let F = 0.04 + 0.60 * pow(1.0 - clamp(-d.y, 0.0, 1.0), 5.0);
                 extra = F * lamp * 1.2;
+                if (kind == 4) {
+                    // the shade that tables and chairs stand in (their places as above)
+                    let row = step(1.55, p.z);
+                    let qx = p.x / 1.95 + 0.5 * row;
+                    let x = (fract(qx) - 0.5) * 1.95 + 0.2 * (h1(vec2f(floor(qx), row + key), 280u) - 0.5);
+                    let far = length(vec2f(x / 0.98, (p.z - 0.80 - 1.5 * row) / 0.60));
+                    let foot = length(vec2f(abs(abs(x) - 0.58) - 0.16, abs(p.z - 0.80 - 1.5 * row) - 0.17));
+                    let shade = (1.0 - 0.55 * (1.0 - smoothstep(0.25, 1.05, far))) * (1.0 - 0.4 * (1.0 - smoothstep(0.01, 0.09, foot)));
+                    c *= shade;
+                    extra *= shade;
+                }
+                c *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.5, size.z - 1.3 - p.z)) * step(p.z, size.z - 1.3) * select(0.0, 1.0, kind == 4 || bread);
                 c *= 0.75 + 0.25 * smoothstep(0.0, 0.5, min(p.x, size.x - p.x));
             }
         } else {
@@ -3525,7 +3594,10 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                         c = shelf_goods(w, p.y - 1.44, key + 2.0, f, 0);
                     }
                 } else {
-                    c = mix(c, timber * (1.0 - 0.35 * part_every(p.z, 0.0, 0.01, 0.12, f)), step(p.y, 1.1));
+                    // panelling to the waist: wood, or painted boards, with a rail on top
+                    let board = select(timber * 0.62, mix(goods_colour(look + 8.0), vec3f(0.22, 0.24, 0.23), 0.78), r0 > 0.45) * (0.88 + 0.24 * h1(vec2f(floor(p.z / 0.12), key), 337u));
+                    c = mix(c, board * (1.0 - 0.45 * part_every(p.z, 0.0, 0.01, 0.12, f)) * (0.55 + 0.45 * smoothstep(0.0, 0.7, p.y)), step(p.y, 1.1));
+                    c = mix(c, board * 1.35, step(abs(p.y - 1.1), 0.022));
                     let pic = abs(vec2f(fract(p.z / 1.7) - 0.5, (p.y - 1.75) / 1.7)) - vec2f(0.20, 0.17);
                     c = mix(c, vec3f(0.05), step(max(pic.x, pic.y), 0.0));
                     let ink = goods_colour(vec2f(floor(p.z / 1.7), key + 6.0));
@@ -6019,7 +6091,9 @@ fn eye_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: 
         // (past the iris' root the ray ends in the dark under the limbus)
         let root = smoothstep(0.96, 1.16, ql);
         q *= min(1.0, 1.0 / max(ql, 1e-4));
-        let col = pbr_base(flags, c + q * EYE_IRIS_R, dux, duy, (*s).albedo) * (1.0 - 0.8 * root);
+        // (until the picture is there, a plain brown iris: a white ball with no iris looks at one like a statue)
+        let plain = mix(vec3f(0.004), vec3f(0.11, 0.065, 0.035), smoothstep(0.34, 0.40, ql));
+        let col = pbr_base(flags, c + q * EYE_IRIS_R, dux, duy, plain) * (1.0 - 0.8 * root);
         // the iris is a shallow bowl, and the cornea throws the light on its far side
         let n_iris = normalize(axis - lat * 0.45 * r);
         (*s).albedo = mix((*s).albedo, col * 0.72, behind);

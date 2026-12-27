@@ -30,14 +30,16 @@ pub const M_WOOD: u32 = 36; // beams, frames, planks (grain along u)
 pub const M_TILE: u32 = 37; // clay roof tiles
 pub const M_SLATE: u32 = 38; // slate / asphalt shingles (layer 1 = shingles)
 pub const M_THATCH: u32 = 39;
-pub const M_METAL: u32 = 40; // standing seam / corrugated (layer 1 = corrugated, 2 = smooth panels, 4 = trays with battens on big tower roofs)
+pub const M_METAL: u32 = 40; // standing seam / corrugated (layer 1 = corrugated, 2 = smooth panels, 4 = trays with battens on big tower roofs, 16 to 18 = galvanised band of crash barriers, new to rusty, +4 = their posts, +8 = the back of the band)
 pub const M_GLASS: u32 = 41; // window: reflection and a room behind it
 pub const M_CONCRETE: u32 = 42;
 pub const M_ASPHALT: u32 = 43; // road surface; layer = markings
 pub const M_COBBLE: u32 = 44; // setts / cobbles
 pub const M_DIRT: u32 = 45; // dirt / gravel track
 pub const M_PAVING: u32 = 46; // stone flags, sidewalks
-pub const M_PAINT: u32 = 47; // painted trim, frames, shutters
+pub const M_PAINT: u32 = 47; // painted trim, frames, shutters (layer 1 = louvres, COAT = sprayed on metal, 8 = the glass of a lamp)
+/// Layer of M_PAINT: a smooth coat on sheet metal, no brush marks and no cracks (entity.wgsl `paint`).
+pub const COAT: u32 = 2;
 pub const M_MUD: u32 = 48; // mud brick / adobe / cob
 pub const M_ROOFING: u32 = 49; // flat roof membrane with gravel
 pub const M_GREEN: u32 = 50; // planted roof

@@ -1545,6 +1545,14 @@ pub fn settle(e: &mut Engine, places: Vec<Place>, people: Vec<Resident>, seed: u
     e.population.settle_until = e.time + 4.0;
 }
 
+/// While a world with towns loads: have the first bodies made for the people who will live there.
+pub fn dress_ahead(e: &mut Engine) {
+    let s = &e.population.settings;
+    if s.enabled && s.mesh == "generated" && e.settings.city_life && e.settings.world_year >= 1960.0 && crate::city_life::any_town() {
+        e.population.wardrobe.open(&mut e.anims);
+    }
+}
+
 /// The camera was put somewhere else, or the clock, and a picture is about to be taken: the people of the place come at
 /// once instead of over the next seconds.
 pub fn arrive(e: &mut Engine) {

@@ -105,6 +105,11 @@ fn towns() -> (Vec<Town>, Streets) {
     })
 }
 
+/// Does any built town have homes?
+pub fn any_town() -> bool {
+    plans::with_plans(|list, _| list.iter().any(|(_, plan, built)| *built && plan.buildings.iter().any(|b| b.households > 0)))
+}
+
 /// The road network was built by hand: it is theirs.
 pub fn roads_by_hand(e: &mut Engine) {
     e.city_life.roads = None;

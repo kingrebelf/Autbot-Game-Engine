@@ -221,7 +221,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
         let k = if *n == "chest" { grown * grown } else { 1.0 };
         // (MakeHuman's men are built like swimmers: an ordinary man's shoulder joints are a fifth of his height apart.
         // A heavy one's chest needs the room: his arms would hang in it)
-        let ordinary = if *n == "shoulder_width" { -0.45 * r.sex * grown * (1.0 - ((r.weight - 0.5) / 0.2).clamp(0.0, 1.0)) } else { 0.0 };
+        let ordinary = if *n == "shoulder_width" { -0.72 * r.sex * grown * (1.0 - ((r.weight - 0.5) / 0.2).clamp(0.0, 1.0)) } else { 0.0 };
         p.axis(n, ((x * 0.8 + ordinary) * k).max(-1.05), &mut v);
     }
     // --- what only the seed knows
@@ -307,11 +307,13 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             }
             let side = sm(0.36, 0.74, x) * grown;
             let front = sm(0.30, 0.95, b0.z);
-            let jaw = (0.115 + 0.01 * girl) * sm(6.15, 6.50, y) * (1.0 - sm(6.70, 7.20, y));
-            let cheek = 0.045 * sm(6.70, 7.20, y);
+            let jaw = (0.115 + 0.01 * girl) * sm(6.45, 6.90, y) * (1.0 - sm(6.90, 7.32, y));
+            let cheek = 0.045 * sm(6.90, 7.32, y);
+            // (from the corner of the jaw it runs down to the chin in one line: a chin is half as wide as the face)
+            let chin = (0.15 + 0.04 * girl) * grown * sm(6.10, 6.32, y) * (1.0 - sm(6.40, 6.86, y)) * sm(0.10, 0.44, x) * sm(0.25, 0.75, b0.z);
             let temple = 0.065 * front * sm(7.40, 7.80, y);
             let crown = 0.05 * sm(7.85, 8.25, y);
-            q.x *= 1.0 - (jaw + cheek + temple + crown) * side;
+            q.x *= 1.0 - (jaw + cheek + temple + crown) * side - chin;
             // (a brow is round from side to side too, not a wall)
             q.z -= 0.075 * grown * sm(7.50, 7.80, y) * front * sm(0.12, 0.60, x);
             q.y -= 0.038 * grown * sm(8.10, 8.50, y) * sm(0.0, 0.55, x);

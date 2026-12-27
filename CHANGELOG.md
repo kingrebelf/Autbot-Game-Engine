@@ -22,6 +22,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Stations of a city lie near its heart, not where its suburbs end, and planning a long railway takes far less time.
 - Saved cities take about half the space, so they are read faster (save a city again to gain from it).
 
+### Crash barriers of steel
+- The barriers of highways are a long band of galvanised steel rolled to a W, on thin posts with spacers, with bolts, an
+  overlap every 4 m, dirt low down, and dents and rust on old roads. Between two carriageways a band runs on either side.
+
 ### Kerbs that open where the side roads are
 - Kerbs ran across the side roads of ports, airports and other streets that had got a turning place at their start. They open where
   the side road is.
@@ -3218,6 +3222,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Smooth paint on shop fronts, cafes with depth
+- The frames, boards and signs of modern shops are smooth sprayed metal, no longer cracked paint or seamed sheets.
+- Round columns under offices and towers have twice as many sides, so that their feet look round.
+- Cafes behind the glass: chairs of wood, black or painted, shade under tables and chairs, panelling in its own colour.
+
 ### Goods with labels, dirt at the foot of walls
 - Bottles in shop windows have caps, labels with marks and print; boxes have pictures, names and bands. A second row
   stands in the shade behind the first, with gaps where a sort is nearly sold out, and every sort has its price card.
@@ -3456,6 +3465,19 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Rich meadows stand knee-deep, with more flowering stalks at hip height.
 - Trees of one wood differ more in height, and the temperate kinds have their own green: light birch and maple, dark oak
   and spruce.
+
+### Chins, shoulders and shoulder seams (people version 91)
+
+- A face runs down to its chin in one line; it stepped in at the mouth and ended in a square jaw.
+- Men's shoulders are narrower, as most men's are.
+- Where cloth is pressed in under what is worn over it, both sides of a seam go in together: shoulder seams gaped under
+  scarves and jackets. A scarf no longer presses a sweater down through the shirt.
+- Hair at a woman's temple starts behind the fine hairs of the hairline, without dark notches, and partings are fainter.
+- Three of four people whose arms hang keep one hand before the thigh.
+- Nobody close by is drawn as the simple figure meant for people far away: right after an update, while bodies were made
+  anew, the first people on the pavement were dolls of a few boxes. The first dozen bodies are now made while the world
+  loads.
+- Eyes have an iris from the first moment, also while their picture still loads.
 
 ## 0.1.0
 

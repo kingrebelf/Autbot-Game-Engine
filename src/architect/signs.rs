@@ -156,7 +156,7 @@ fn build(s: &SignSpec) -> Mesh {
 /// all day.
 fn ink_of(s: &SignSpec) -> Mat {
     match s.year {
-        _ if s.style == "official" || luma(s.ink) <= 0.3 || light_box(s) => Mat::new(M_PAINT, s.ink),
+        _ if s.style == "official" || luma(s.ink) <= 0.3 || light_box(s) => Mat::new(M_PAINT, s.ink).layer(if s.year >= 1950 { kit::COAT } else { 0 }),
         ..=1924 => Mat::new(M_PAINT, s.ink),
         1925..=1994 => Mat::new(M_GLOW, s.ink).layer(64 + 14),
         _ => Mat::new(M_GLOW, s.ink).layer(DAY_SIGN),
@@ -166,7 +166,7 @@ fn ink_of(s: &SignSpec) -> Mat {
 /// What the board is made of.
 fn board_of(s: &SignSpec) -> Mat {
     let old = if s.year <= 900 { M_PLASTER } else if s.year < 1700 && !s.blade { M_TIMBER } else { M_PAINT };
-    if light_box(s) { Mat::new(M_GLOW, s.board).layer(64 + 5) } else { Mat::new(old, s.board) }
+    if light_box(s) { Mat::new(M_GLOW, s.board).layer(64 + 5) } else { Mat::new(old, s.board).layer(if old == M_PAINT && s.year >= 1950 { kit::COAT } else { 0 }) }
 }
 
 /// A box on two brackets, the wall at -Z, the text on both sides: up the board if it is tall, across if it is not.
