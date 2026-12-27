@@ -399,11 +399,11 @@ pub(super) fn floor_shade(k: &mut Kb, at: Vec3, x: f32, z: f32, dark: f32) {
 }
 
 /// The same under something square and `x` by `z` metres to its sides: a counter, a case, the seat of a chair. It
-/// reaches 0.42 m past them.
+/// reaches 0.6 m past them.
 pub(super) fn box_shade(k: &mut Kb, at: Vec3, x: f32, z: f32, dark: f32) {
     let c = Vec3::new(dark, (x * 0.25).min(1.0), (z * 0.25).min(1.0));
     let v = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)].map(|(a, b): (f32, f32)| {
-        let n = k.m.vert_ex(at + Vec3::new(a * (c.y * 4.0 + 0.42), 0.005, b * (c.z * 4.0 + 0.42)), Vec3::Y, c, 0.0, [a, b], M_FLAME, 1.0, 0, 3);
+        let n = k.m.vert_ex(at + Vec3::new(a * (c.y * 4.0 + 0.6), 0.005, b * (c.z * 4.0 + 0.6)), Vec3::Y, c, 0.0, [a, b], M_FLAME, 1.0, 0, 3);
         k.m.vertices[n as usize].flags |= INDOORS;
         n
     });

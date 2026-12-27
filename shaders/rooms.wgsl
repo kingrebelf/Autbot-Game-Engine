@@ -95,7 +95,9 @@ fn wood_tone(base: vec3f, g: Grain, k: f32) -> vec3f {
 }
 
 // furniture and joinery: grain along u, a new board every 4 m of v (interior.rs `grain_along`)
-fn room_wood(uv: vec2f, base: vec3f, px: vec2f, raw: bool, used: bool, old: bool) -> Mt {
+fn room_wood(uv: vec2f, base_in: vec3f, px: vec2f, raw: bool, used: bool, old: bool) -> Mt {
+    // (oak that was never varnished goes grey: left as new it took all of a fire's orange and looked painted)
+    let base = mix(base_in, lum(base_in) * vec3f(1.10, 1.0, 0.86), select(0.0, 0.42, old || raw));
     let k = floor(uv.y / 4.0 + 0.5);
     let p = vec2f(uv.x, uv.y - k * 4.0);
     let g = wood_face(p, k + 11.0, select(0.5, 0.24, old), px, old || raw);
@@ -221,12 +223,12 @@ fn old_plaster(uv: vec2f, px: vec2f, o: ptr<function, Mt>) {
     if (rh(c0, 421u) < 0.42) {
         let half = vec2f(0.24 + 0.30 * rh(c0, 422u), 0.16 + 0.24 * rh(c0, 423u));
         let e = abs((q0 - c0 - 0.5) * vec2f(1.9, 1.5) - vec2f(rh(c0, 424u) - 0.5, rh(c0, 425u) - 0.5) * 0.4) - half;
-        let d = length(max(e + 0.08, vec2f(0.0))) + min(max(e.x, e.y) + 0.08, 0.0) - 0.08 + 0.035 * vn(uv * 4.3, 426u) + 0.008 * vn(uv * 23.0, 427u);
-        let k = 1.0 - smoothstep(-0.004 - fw, 0.004 + fw, d);
+        let d = length(max(e + 0.08, vec2f(0.0))) + min(max(e.x, e.y) + 0.08, 0.0) - 0.08 + 0.085 * vn(uv * 3.1, 426u) + 0.022 * vn(uv * 13.0, 427u) + 0.006 * vn(uv * 41.0, 428u);
+        let k = 1.0 - smoothstep(-0.022 - fw, 0.012 + fw, d);
         // (its edge feathered out with the float: a faint darker rim that caught the dirt)
         let rim = 1.0 - smoothstep(0.0, 0.012 + fw, abs(d));
-        (*o).alb *= mix(vec3f(1.0), vec3f(1.17, 1.18, 1.19), k) * (1.0 - 0.10 * rim);
-        (*o).h += 0.0008 * k;
+        (*o).alb *= mix(vec3f(1.0), vec3f(1.15, 1.17, 1.19), k) * (1.0 - 0.07 * rim);
+        (*o).h += 0.0005 * k;
     }
     // cracks: from a corner of the cell across it, jagged, thick at the start and closing
     let q1 = uv / vec2f(1.25, 1.15) + vec2f(0.13, 0.61);

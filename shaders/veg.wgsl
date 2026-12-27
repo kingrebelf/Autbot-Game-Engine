@@ -574,7 +574,7 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
             // (the lantern swells with the flash, as a light seen at night does, and is never drawn smaller than
             // about a pixel across, or a distant one would flicker in and out between the pixels)
             let piv = vec3f(0.0, -0.002, -0.006) * scale;
-            p = piv + (p - piv) * (0.35 + 0.45 * flash) * max(1.0, d * 0.0011 / 0.0055);
+            p = piv + (p - piv) * (0.3 + 0.38 * flash) * max(1.0, d * 0.0011 / 0.0055);
         }
     } else if (sp == 7u) {
         // small fish: a shoal hangs in the shallows, then darts together to a new spot a metre or two off;

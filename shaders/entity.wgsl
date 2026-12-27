@@ -5517,12 +5517,12 @@ fn flame_light(i: VOut) -> vec4f {
         return vec4f(0.0, 0.0, 0.0, i.color.x * s * s);
     }
     if (((i.flags >> 20u) & 255u) == 3u) {
-        // the same on the floor round something square (greenery.rs `box_shade`): full under it, gone 0.42 m from its sides
+        // the same on the floor round something square (greenery.rs `box_shade`): full under it, gone 0.6 m from its sides
         let half = i.color.yz * 4.0;
-        let q = abs(i.uv) * (half + 0.42) - half;
+        let q = abs(i.uv) * (half + 0.6) - half;
         let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0);
-        let s = 1.0 - smoothstep(-0.10, 0.42, d);
-        return vec4f(0.0, 0.0, 0.0, i.color.x * s * s);
+        let s = 1.0 - smoothstep(-0.10, 0.6, d);
+        return vec4f(0.0, 0.0, 0.0, i.color.x * s * sqrt(s));
     }
     let size = i.color.xy * i.color.xy; // metres
     let seed = i.color.z * 37.0;
