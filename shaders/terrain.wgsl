@@ -2124,7 +2124,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var cut_bank = 0.0;   // how much this is the steep bank a brook has cut: bare earth in layers
     if (wet_world && h < wl + 3.5 && dist < 1500.0) {
         // (none on a beach: earth under the sand came up through every dent of it as a dark pock)
-        alluv = (1.0 - smoothstep(wl + 1.3, wl + 2.7, h + 1.2 * (var2 - 0.5))) * smoothstep(-0.32, -0.05, tnoise3(wp, 1, 6u, 0x791u).x) * (1.0 - tended.y) * (1.0 - smoothstep(0.03, 0.25, bs.b.w));
+        alluv = (1.0 - smoothstep(wl + 1.6, wl + 3.0, h + 1.2 * (var2 - 0.5))) * smoothstep(-0.60, -0.35, tnoise3(wp, 1, 6u, 0x791u).x) * (1.0 - tended.y) * (1.0 - smoothstep(0.03, 0.25, bs.b.w));
         // (a cliff over the sea is rock down to its foot; the wall a brook has cut is the earth it cut through)
         let inland = smoothstep(0.5, 3.0, wl - body_sea(b));
         alluv *= 1.0 - smoothstep(0.32, 0.46, slope) * (1.0 - inland);
@@ -2459,7 +2459,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (cut_bank > 0.0) {
             let ly = (h + 0.10 * tnoise3(wp, 1, 1u, 0x7a3u).x) * 5.5;
             let bt = bed_tone(ly, 0x7a4u);
-            so.a = vec4f(so.a.rgb * mix(vec3f(1.0), mix(vec3f(0.62, 0.58, 0.54), vec3f(1.32, 1.16, 0.96), bt), cut_bank * (1.0 - smoothstep(40.0, 120.0, dist))), so.a.a);
+            so.a = vec4f(so.a.rgb * mix(vec3f(1.0), mix(vec3f(0.46, 0.42, 0.38), vec3f(1.55, 1.28, 0.98), bt), cut_bank * (1.0 - smoothstep(40.0, 120.0, dist))), so.a.a);
         }
         g = hblend(g, so, soil_w); }
     // Moss carpets where it is damp and shaded.
@@ -2788,8 +2788,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (where the land is sand already it keeps its own: two sands side by side mottled the strand)
         let sw = smoothstep(0.10, 0.70, sand_w) * (1.0 - bare_w * smoothstep(0.4, 0.7, bs.b.w));
         // (stones buried under sand must not emboss it: a brook's banks looked like the skin of a fish)
-        proud *= 1.0 - hmask(g, sd, sw, 1.2).x;
-        g = hblend(g, sd, sw);
+        // (close by, it fills the gaps between stones first and their tops stand out of it last)
+        let by_eye = near_w * smoothstep(0.0, 0.5, peb_w);
+        let sk = mix(sw, clamp(sand_w * 1.15 - 0.05, 0.0, 1.0), by_eye);
+        let sh = hmask(g, sd, sk, mix(1.2, 4.0, by_eye));
+        proud *= 1.0 - sh.x;
+        g = GroundTex(mix(g.a, sd.a, sh.x), mix(g.b, sd.b, sh.x), mix(g.w, sd.w, sh.x));
     }
 
     m.albedo = g.a.rgb;
@@ -3063,8 +3067,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (snow_amt > 0.0 && near_w > 0.0) {
         let sn = ground_layer(G_SNOW, uvf, dxf, dyf, near_w, FAR_SOFT);
         // (its light and dark only: snow has no colours of its own, and the blurred scan had pink and yellow clouds in it)
-        snow_c *= mix(1.0, clamp(dot(sn.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(G_SNOW), vec3f(0.3, 0.6, 0.1)), 0.7, 1.12), near_w);
-        snow_n = sn.w * near_w * 0.7;
+        snow_c *= mix(1.0, clamp(pow(dot(sn.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(G_SNOW), vec3f(0.3, 0.6, 0.1)), 2.2), 0.6, 1.12), near_w);
+        snow_n = sn.w * near_w * 1.2;
     }
     // What the wind makes of a snow field: long low drifts, on them keen ridges a stride or two apart that all run its way
     // (sastrugi), and in between hard crust with ripples like those of sand. Without it a slope close by was a sheet of paper.
@@ -3079,8 +3083,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let keen = smoothstep(-0.25, 0.35, dr.x) * (1.0 - smoothstep(50.0, 140.0, dist));
         if (keen > 0.0) {
             let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
-            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * (0.17 * keen);
-            snow_dip = 0.36 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x));
+            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * (0.27 * keen);
+            snow_dip = 0.55 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x));
         }
         gs -= upb * dot(gs, upb);
         snow_n -= (rot * gs) * soft;
@@ -3088,7 +3092,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (crust > 0.0) { snow_n += ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT).w * (0.9 * crust * soft); }
         // (hollows are lit by the blue of the sky and by the snow around them)
         let low = 1.0 - smoothstep(-0.6, 0.3, dr.x);
-        snow_dip = (snow_dip + 0.26 * low * (1.0 - smoothstep(300.0, 700.0, dist))) * soft;
+        snow_dip = (snow_dip + 0.36 * low * (1.0 - smoothstep(300.0, 700.0, dist))) * soft;
         snow_c *= mix(vec3f(1.0), vec3f(0.93, 0.965, 1.0), soft * low);
     }
     m.albedo = mix(m.albedo, snow_c, snow_amt);
