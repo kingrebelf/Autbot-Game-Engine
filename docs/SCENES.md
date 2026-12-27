@@ -262,6 +262,11 @@ Checklist for hand-written scenes:
 
 ## The modern world
 
+| | |
+| --- | --- |
+| ![The main avenue of Port Meridian](images/modern/downtown.jpg) | ![Port Meridian between the plain and the snow mountain, with the railway and the road to its station](images/modern/capital.jpg) |
+| ![The station of Cedar Bay between the forest and the beach](images/modern/coast_station.jpg) | ![Red Mesa at the edge of the desert](images/modern/red_mesa.jpg) |
+
 `scenes/modern_world.json` is a list of 13 planning calls, not thousands of entities, so building it takes many minutes.
 Do that once and keep the result: start the engine with the scene, wait until the last place stands, then save it with
 `save scenes/modern_world_built.json` on the console. The launchers open that file when it is there and the list when it is
