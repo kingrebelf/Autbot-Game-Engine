@@ -134,6 +134,16 @@ fn normal(n: u32) -> Vec3 {
 }
 
 #[test]
+fn nobody_wears_a_bag_over_the_bag_of_their_clothes() {
+    let m = model_of(json!({"seed": 1, "detail": "standard", "clothing": [{"garment": "hoodie"}, {"garment": "jeans"}, {"garment": "bag"}]}));
+    assert!(Rig::new(m).unwrap().bagged && !Rig::new(somebody(5)).unwrap().bagged);
+    let mut w = World::default();
+    w.begin();
+    w.meet(1, 0, (Thing::ShoulderBag.bit() | Thing::Phone.bit(), 1, None), "m", m, 0.016);
+    assert_eq!(w.held[&1].set, Thing::Phone.bit());
+}
+
+#[test]
 fn people_are_found_wherever_the_list_moves_them() {
     let mut list: Vec<crate::scene::Entity> = (0..1000).map(|id| crate::scene::Entity { id, ..Default::default() }).collect();
     let mut w = World::default();

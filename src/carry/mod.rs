@@ -96,6 +96,9 @@ impl Thing {
 /// Things that keep a hand busy: whoever has one does not fold their arms.
 pub const IN_HAND: u16 = !(Thing::ShoulderBag.bit() | Thing::Backpack.bit());
 
+/// Bags that somebody goes about with all day: one is enough.
+const OWN_BAGS: u16 = Thing::ShoulderBag.bit() | Thing::Backpack.bit() | Thing::Handbag.bit() | Thing::Briefcase.bit();
+
 /// The names of a set of things, as `data.carry` has them.
 pub fn names(set: u16) -> Vec<&'static str> {
     Thing::ALL.iter().filter(|t| set & t.bit() != 0).map(|t| t.name()).collect()
@@ -181,6 +184,8 @@ pub struct Rig {
     front: f32,
     hip: f32,
     pub back: f32,
+    /// wears a bag already, as part of the clothes
+    bagged: bool,
     /// triangles of the trunk with its clothes, at rest: straps lie on them
     trunk: Vec<[Vec3; 3]>,
 }
@@ -272,7 +277,7 @@ impl Rig {
         let hip = most(&|p, t| (t < 2 && p[1] > 0.62 * k && p[1] < 1.02 * k).then_some(p[0].abs()), 0.10);
         let at = |i: u32| Vec3::from(v[i as usize].pos);
         let trunk = m.rest.indices.chunks_exact(3).filter(|t| t.iter().all(|i| part[*i as usize] == 0)).map(|t| [at(t[0]), at(t[1]), at(t[2])]).collect();
-        Some(Rig { spine: path(chest), chest_rest: world(chest), neck, head, arms, k, top: height, front, hip, back, trunk })
+        Some(Rig { spine: path(chest), chest_rest: world(chest), neck, head, arms, k, top: height, front, hip, back, bagged: m.prims.iter().any(|p| p.material.contains("bag")), trunk })
     }
 
     /// The outline of the clothed trunk in the plane `axis` (0: x, 1: y) = `c`, seen from `mid`: how far out it goes at
@@ -712,6 +717,8 @@ impl World {
         if self.rigs.get(mesh).is_none_or(|r| r.0 != key) {
             self.rigs.insert(mesh.to_string(), (key, Rig::new(model).map(Arc::new)));
         }
+        let bagged = self.rigs[mesh].1.as_ref().is_some_and(|r| r.bagged);
+        let set = if bagged { set & !OWN_BAGS } else { set };
         // (whoever comes into view has their things out already)
         let h = self.held.entry(id).or_insert_with(|| Held { tint, ..Held::with(set, seed) });
         (h.seen, h.slot) = (tick, slot);
