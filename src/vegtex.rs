@@ -736,10 +736,14 @@ impl Canvas {
         let e = (1.0 / len).max(0.004);
         // (the scanned willow is a broad-leaved one: a weeping willow's leaf is ten times as long as it is wide)
         let slim = if set == LeafSet::Willow { 0.62 } else { 1.0 };
+        // (and it is limp: it bows over towards the tip of its twig, which hangs, each leaf by its own amount)
+        let bow = if set == LeafSet::Willow { ay.y * (0.12 + 0.42 * hashf(seed as i32, 25, 77)) } else { 0.0 };
+        let (ex, ey) = (ex + bow.abs() * len, ey + bow.abs() * len);
         for py in (base.y + mid.y - ey).floor() as i32..=(base.y + mid.y + ey).ceil() as i32 {
             for px in (base.x + (mid.x - ex) * wide).floor() as i32..=(base.x + (mid.x + ex) * wide).ceil() as i32 {
                 let p = Vec2::new((px as f32 + 0.5 - base.x) / wide, py as f32 + 0.5 - base.y);
-                let (x, y) = (p.dot(ax) / len, p.dot(ay) / (len * slim));
+                let x = p.dot(ax) / len;
+                let y = (p.dot(ay) / len - bow * x * x.abs()) / slim;
                 let Some(t) = src.at(pick, x, y, len) else { continue };
                 let d = t.dist * len * slim;
                 if d < -6.0 {
@@ -1662,7 +1666,7 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
             twig_cluster(n, TwigCfg {
                 fine: 1.0,
                 style: LeafStyle { kind: LeafKind::Lance, col: Vec3::new(0.066, 0.150, 0.030), vein: Vec3::new(0.14, 0.20, 0.06), fold: 0.28, veins: 0.0, photo: Some(LeafSet::Willow) },
-                leaf_len: (0.13, 0.20), spacing: 0.042, spread: (0.22, 0.62), petiole: 0.008, opposite: false, side_twigs: 0.65, twig_col: Vec3::new(0.11, 0.15, 0.04), hue_var: 0.10,
+                leaf_len: (0.10, 0.20), spacing: 0.040, spread: (0.22, 0.62), petiole: 0.008, opposite: false, side_twigs: 0.65, twig_col: Vec3::new(0.11, 0.15, 0.04), hue_var: 0.10,
             }, 46)
         }),
         Box::new(move || heather_sprig(n, 47)),
