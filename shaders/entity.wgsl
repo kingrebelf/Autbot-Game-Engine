@@ -4290,16 +4290,25 @@ fn wall_runs(rel: vec3f, n: vec3f, fwm: f32) -> f32 {
     let steep = 1.0 - smoothstep(0.25, 0.6, abs(n.y));
     if (G.wet.x < 0.02 || steep <= 0.0) { return 1.0; }
     let p = G.cam_pos.xyz + rel;
-    let u = dot(p.xz, normalize(vec2f(-n.z, n.x) + vec2f(1e-5, 0.0)));
-    let wide = vn(vec2f(u * 0.55, p.y * 0.16), 961u);
-    let mid = vn(vec2f(u * 2.3 + wide, p.y * 0.21), 962u) * (1.0 - smoothstep(0.12, 0.4, fwm));
-    let thin = vn(vec2f(u * 9.0 + mid, p.y * 0.35), 963u) * (1.0 - smoothstep(0.03, 0.1, fwm));
-    let k = 0.2 + 2.5 * smoothstep(-0.38, 0.34, 0.65 * wide + 0.8 * mid + 0.45 * thin);
+    // Laid on along x and along z, and one blended into the other round a corner. (Measured along the wall itself, from
+    // an origin kilometres off, the least bend of the surface moved the streaks by metres: whatever was round, a column
+    // or a sleeve, got a fine grain like wood.)
+    let side = smoothstep(0.35, 0.65, n.x * n.x / max(n.x * n.x + n.z * n.z, 1e-6));
+    var k = 0.0;
+    if (side < 1.0) { k += (1.0 - side) * wall_streaks(vec2f(p.x, p.y), fwm); }
+    if (side > 0.0) { k += side * wall_streaks(vec2f(p.z, p.y), fwm); }
     // (the wetter it gets the more the streaks run together; drying, they are the last to go)
     let even = smoothstep(0.75, 1.0, G.wet.x) * 0.2;
     return mix(1.0, clamp(mix(k, 1.6, even), 0.12, 2.6), steep);
 }
 
+// The streaks at `q` on a wall: metres along it and up.
+fn wall_streaks(q: vec2f, fwm: f32) -> f32 {
+    let wide = vn(vec2f(q.x * 0.55, q.y * 0.16), 961u);
+    let mid = vn(vec2f(q.x * 2.3 + wide, q.y * 0.21), 962u) * (1.0 - smoothstep(0.12, 0.4, fwm));
+    let thin = vn(vec2f(q.x * 9.0 + mid, q.y * 0.35), 963u) * (1.0 - smoothstep(0.03, 0.1, fwm));
+    return 0.2 + 2.5 * smoothstep(-0.38, 0.34, 0.65 * wide + 0.8 * mid + 0.45 * thin);
+}
 
 // ------------------------------------------------------------------ the built-in cars
 
@@ -5561,7 +5570,8 @@ fn shade(i: VOut) -> vec4f {
             s.n = b.n;
             s.rough = mix(s.rough + b.rough, 0.03, b.cover);
             s.coat.y = mix(s.coat.y + b.rough, 0.03, b.cover);
-        } else if (s.rough > 0.4) {
+        } else if (s.rough > 0.4 && mid != 63u) {
+            // (not on people and other models: they walk about, and clothes soak evenly, most on the shoulders)
             g_soak = wall_runs(i.rel, normalize(i.normal), fwm);
         }
     }
