@@ -141,6 +141,7 @@ fn imp_half(r: f32) -> f32 { return r - 4096.0 * floor(r / 4096.0); }
 const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for trees close to the camera
 const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it further off
 const NEAR_TIER: vec2f = vec2f(10.0, 22.0); // metres from the trunk over which the two cross-fade
+const NEAR_CURTAIN: f32 = 9.0; // and how much further a willow's hanging curtain takes both
 const TREE_LOD0: f32 = 0.84; // must match cull.wgsl
 const LEAF_FULL: f32 = 1.15; // sprays far off: a little fuller than their texture, for the leaves behind the first ones
 const NEEDLE_FULL: f32 = 1.45; // (needles stand all round their shoot; the card has only those in its plane)
@@ -1955,7 +1956,9 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     // Near tier: single leaves for the tree one stands next to, cards beyond; the same noise decides
     // for both, so every pixel shows exactly one of them while they change over.
     if ((v.flags & (FLAG_NEAR | FLAG_FAR)) != 0u) {
-        var f = smoothstep(NEAR_TIER.x, NEAR_TIER.y, length((inst.pos - cam_l).xz));
+        // (bit 31: a willow's curtain hangs many metres out from its trunk, where one walks into it)
+        let reach = select(0.0, NEAR_CURTAIN * base_scale, (v.flags >> 31u) != 0u);
+        var f = smoothstep(NEAR_TIER.x, NEAR_TIER.y, length((inst.pos - cam_l).xz) - reach);
         if (is_shadow) { f = 1.0; }
         if ((v.flags & FLAG_NEAR) != 0u) {
             if (f >= 1.0) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); } // nothing to draw: collapse the triangle

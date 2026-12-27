@@ -339,6 +339,9 @@ pub const FLAG_LIES: u32 = 1 << 28;
 pub const FLAG_NEAR: u32 = 1 << 29;
 /// The card a leaf-by-leaf spray stands in for: drawn only when the tree is too far for the leaves.
 pub const FLAG_FAR: u32 = 1 << 30;
+/// With either of the two: a curtain that hangs far out from its trunk (a willow), so the leaves show from further off.
+/// (the bit of FLAG_DISPLACED, which only thick wood has)
+pub const FLAG_CURTAIN: u32 = 1 << 31;
 
 /// What the seasons do to a species, for the shader (`Arch::season` in veg.wgsl):
 /// `[kind, hue, spread, hold]`. `kind`: 0 evergreen (nothing changes), 1 deciduous (leaves turn, fall and come
@@ -2242,11 +2245,12 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 } else {
                     emit_card(&mut mesh, c, d.card_scale, true, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 }
+                let curtain = if sp.leaf == LEAF_WILLOW { FLAG_CURTAIN } else { 0 };
                 for v in &mut mesh.vertices[v0..v1] {
-                    v.flags |= FLAG_NEAR;
+                    v.flags |= FLAG_NEAR | curtain;
                 }
                 for v in &mut mesh.vertices[v1..] {
-                    v.flags |= FLAG_FAR;
+                    v.flags |= FLAG_FAR | curtain;
                 }
             }
             Some((layer, frac)) if small => {
