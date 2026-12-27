@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Brooks that run
+- A brook on a hillside is one run of water from pool to pool. Its pools ended in hard, straight lines with dry stones between them, like
+  sheets of glass laid one behind the other.
+- The water thins out between the stones in an uneven line and breaks white where it drops.
+- The bed under it no longer glints like metal and has no black holes; stones on steep banks are round.
+
 ### Evenings out
 - People of a town have evenings out: dinner, a bar, a walk between them, one grown-up in six on a working day and one in four on
   Fridays and Saturdays. At half past ten at night downtown had nobody on foot.
@@ -72,6 +78,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Sharp ripples on near water
 - Water in front of the camera has fine, sharp ripples 5 cm to half a metre long. It was a smooth surface with long streaks.
 - Clouds mirror in the sea as soft patches. Their edges lay on near water as thin pale outlines, like contour lines on a map.
+
+### Calm bays
+- A wide bay only a metre or two deep has no breakers any more, whose foam lay on it in flat patches far from the shore:
+  waves come in only where the sea is deep within 60 m, and a sheltered edge just laps. Boats, swimmers and floating
+  things follow the same rule (`swell::lift`).
+- Wet shingle a dozen metres off and more no longer shows a fine bluish grain.
 
 ### White water on the beach
 - Where the sea runs up the sand its edge is a white line with a net of foam behind it. It was hardly to be seen.
@@ -247,6 +259,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain stirs the puddles down the whole street, not only at your feet, and a wider dark rim of wet road lies round them.
   A far puddle no longer looks like a clean pale patch of paint.
 - Mown lawns have clover, dry spots and places worn thin by feet. They were one even green.
+
+### Pools of light in halls
+
+- **Ceiling discs** in modern halls and corridors throw a pool of light on the floor that fades towards the walls.
+- **Lifts** have a steel surround, brushed and scuffed doors and a lit floor sign.
 
 ### Lift doors, light in the shadows
 

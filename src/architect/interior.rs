@@ -1435,14 +1435,32 @@ fn leaf_mesh(s: &LeafSpec) -> Mesh {
     if s.kind == "lift" {
         // two leaves that meet in the middle, shut, between jambs; on the landing's side (+z) the call button
         let m = bright(if e >= 5 { [0.70, 0.71, 0.73] } else { [0.66, 0.52, 0.32] }, 0.34);
-        k.bx([-hw, 0.0, -0.016], [-0.002, h, 0.016], &m);
-        k.bx([0.002, 0.0, -0.016], [hw, h, 0.016], &m);
+        for (a, b) in [(-hw, -0.002), (0.002, hw)] {
+            k.bx([a, 0.0, -0.015], [b, h, 0.015], &m);
+            // (brushed upright: the grain runs along u, so the face is laid on its side)
+            for z in [0.016f32, -0.016] {
+                let (p, q) = if z > 0.0 { (a, b) } else { (b, a) };
+                k.quad_uv([v3(p, 0.0, z), v3(q, 0.0, z), v3(q, h, z), v3(p, h, z)], [[0.0, p], [0.0, q], [h, q], [h, p]], Vec3::Z * z.signum(), &m, [1.0; 4]);
+            }
+            // scuffed by shoes and trolleys
+            k.bx([a + 0.012, 0.012, 0.016], [b - 0.012, 0.2, 0.0175], &bright([0.58, 0.58, 0.58], 0.42));
+        }
         k.bx([-0.004, 0.0, -0.012], [0.004, h, 0.012], &iron);
         k.bx([-hw, 0.0, -0.05], [hw, 0.008, 0.06], &metal);
-        k.bx([hw + 0.15, 0.98, 0.05], [hw + 0.24, 1.2, 0.068], &metal);
-        for (i, y) in [1.055f32, 1.125].into_iter().enumerate() {
-            let c = if i == 1 { plain([0.95, 0.82, 0.55], 0.4) } else { iron };
-            k.bx([hw + 0.178, y - 0.017, 0.068], [hw + 0.212, y + 0.017, 0.073], &c);
+        // a surround of the same sheet over the casing, the lift's place above it, the call button beside
+        for (a, b, y0, y1) in [(-hw - 0.09, -hw, 0.0, h + 0.1), (hw, hw + 0.09, 0.0, h + 0.1), (-hw, hw, h, h + 0.1)] {
+            k.bx([a, y0, 0.03], [b, y1, 0.088], &m);
+        }
+        let lamp = plain([0.95, 0.62, 0.22], 0.4);
+        k.bx([-0.13, h + 0.13, 0.05], [0.13, h + 0.23, 0.074], &iron);
+        k.bx([0.03, h + 0.15, 0.074], [0.042, h + 0.21, 0.0755], &lamp);
+        for i in 0..4 {
+            let (w, y) = (0.022 - 0.005 * i as f32, h + 0.155 + 0.012 * i as f32);
+            k.bx([-0.045 - w, y, 0.074], [-0.045 + w, y + 0.012, 0.0755], &lamp);
+        }
+        k.bx([hw + 0.16, 0.95, 0.05], [hw + 0.26, 1.2, 0.07], &metal);
+        for (i, y) in [1.03f32, 1.12].into_iter().enumerate() {
+            k.bx([hw + 0.19, y - 0.02, 0.07], [hw + 0.23, y + 0.02, 0.076], if i == 1 { &lamp } else { &iron });
         }
         return k.m;
     }
@@ -2023,7 +2041,9 @@ fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f3
         q.flux = r3c(level * w * d * if fire.is_some() && e < 4 { 0.4 } else { 1.0 });
         let flat = lamps.iter().filter(|l| l.0.item == "ceiling_panel").count() * 2 > lamps.len();
         let track = lamps.iter().all(|l| l.0.item == "track_spots");
-        q.round = if flat { 0.0 } else if track { -1.0 } else if e < 4 { 0.9 } else { 0.6 };
+        // (a wide disc close under the ceiling shines down like a panel: a pool below it, darker corners)
+        let disc = e >= 5 && lamps.iter().all(|l| l.0.size[1] < 0.15 && l.0.size[0] >= 0.25 && l.1[1] - up > mid - 0.25);
+        q.round = if flat { 0.0 } else if track { -1.0 } else if e < 4 { 0.9 } else if disc { 0.15 } else { 0.6 };
         // (what is let into the ceiling or close under it throws no light on it)
         q.set_lamps(&lamps.iter().map(|(s, at, yaw)| {
             // (the plan keeps a square free for a rail, whichever way it runs)
