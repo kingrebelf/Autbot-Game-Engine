@@ -22,6 +22,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Stations of a city lie near its heart, not where its suburbs end, and planning a long railway takes far less time.
 - Saved cities take about half the space, so they are read faster (save a city again to gain from it).
 
+### Crash barriers of steel
+- The barriers of highways are a long band of galvanised steel rolled to a W, on thin posts with spacers, with bolts, an
+  overlap every 4 m, dirt low down, and dents and rust on old roads. Between two carriageways a band runs on either side.
+
 ### Kerbs that open where the side roads are
 - Kerbs ran across the side roads of ports, airports and other streets that had got a turning place at their start. They open where
   the side road is.

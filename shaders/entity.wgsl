@@ -1182,7 +1182,55 @@ fn thatch(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     return o;
 }
 
+// The galvanised steel of crash barriers: `uv` is metres along the rail and above the ground. A bolt holds the band at each
+// post (every 2 m), and at every second one two lengths of it overlap with eight more. 4: the posts themselves, 8: the back of the band. The two low bits of `layer`: how far the rust has got.
+fn barrier_steel(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    let wear = f32(layer & 3u);
+    let post_ = (layer & 4u) != 0u;
+    let t = surf(S_METAL, uv);
+    let k = stains(uv * vec2f(0.7, 1.6));
+    var o = mt(base * mix(vec3f(1.0), t.c, 0.5) * (0.93 + 0.14 * h1(vec2f(floor(uv.x / 4.0 + 0.5), 1.0), 301u)), 0.0, 0.52 + 0.1 * k.g);
+    o.f0 = 0.14;
+    o.g = t.g * 0.3;
+    let near = 1.0 - smoothstep(0.004, 0.02, fw);
+    // zinc dulls in flecks; rain leaves pale and dark runs
+    o.alb *= 1.0 + 0.10 * vn(uv * 55.0, 302u) * near + 0.12 * vn(uv * vec2f(9.0, 1.2), 303u);
+    let post = (fract(uv.x / 2.0 + 0.5) - 0.5) * 2.0;
+    let splice = (fract(uv.x / 4.0 + 0.5) - 0.5) * 4.0;
+    let band = select(1.0, 0.0, post_);
+    // one length ends over the next
+    let edge = splice - 0.16;
+    o.alb *= 1.0 - 0.55 * band * (1.0 - smoothstep(0.0, max(0.006, fw), abs(edge))) * min(0.012 / max(fw, 0.012), 1.0);
+    // bolts: one in the valley at a post, eight round a splice
+    let q = vec2f(abs(splice) - 0.07, abs(uv.y - 0.605) - 0.055);
+    let r = vec2f(abs(splice) - 0.07, abs(uv.y - 0.605) - 0.115);
+    let one = vec2f(post, uv.y - 0.605);
+    var b = one;
+    if (dot(q, q) < dot(b, b)) { b = q * vec2f(sign(splice), sign(uv.y - 0.605)); }
+    if (dot(r, r) < dot(b, b)) { b = r * vec2f(sign(splice), sign(uv.y - 0.605)); }
+    let d = length(b);
+    let head = band * near * (1.0 - smoothstep(0.013, 0.016, d));
+    o.g += b / 0.015 * 0.9 * head * smoothstep(0.004, 0.012, d);
+    o.ao *= 1.0 - 0.5 * band * near * smoothstep(0.013, 0.015, d) * (1.0 - smoothstep(0.016, 0.020, d));
+    // (the band is thinner than the shadow map can tell: its back would be dotted with light)
+    if ((layer & 8u) != 0u) { o.sun = 0.3; }
+    // rust: a halo and a run below each bolt, along the overlap and the lower edge, and in patches on old ones
+    let run = (1.0 - smoothstep(0.004, 0.018, abs(b.x))) * step(b.y, 0.0) * (1.0 - smoothstep(0.0, 0.10, -b.y));
+    let halo = max(1.0 - smoothstep(0.010, 0.030, d), run);
+    let lower = 1.0 - smoothstep(0.0, 0.03, uv.y - 0.45);
+    let patches = smoothstep(0.86 - 0.17 * wear, 1.02 - 0.12 * wear, 0.55 * k.r + 0.45 * k.a + 0.12 * vn(uv * 7.0, 304u));
+    let rust = clamp(band * (halo * (0.25 + 0.35 * wear) + (1.0 - smoothstep(0.0, 0.05, abs(edge))) * 0.18 * wear + lower * 0.15 * wear) + patches * 0.45 * wear, 0.0, 0.92);
+    o.alb = mix(o.alb, mix(vec3f(0.17, 0.068, 0.026), vec3f(0.085, 0.038, 0.02), k.a), rust);
+    // spray and dirt from the road, thickest low down
+    let dirt = (0.30 + 0.12 * wear) * (1.0 - smoothstep(0.1, 0.75, uv.y + 0.12 * vn(uv * vec2f(2.5, 6.0), 305u))) + 0.10 * k.g;
+    o.alb = mix(o.alb, vec3f(0.115, 0.10, 0.08), clamp(dirt, 0.0, 0.7));
+    o.rough = mix(o.rough, 0.93, clamp(rust + dirt, 0.0, 1.0));
+    o.f0 = mix(o.f0, 0.04, clamp(rust + dirt, 0.0, 1.0));
+    return o;
+}
+
 fn metal(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    if ((layer & 16u) != 0u) { return barrier_steel(uv, base, fw, layer); }
     let smooth_ = (layer & 2u) != 0u; // cladding panels and trim of tall buildings: no seams
     let t = surf(S_METAL, uv);
     let k = stains(uv);

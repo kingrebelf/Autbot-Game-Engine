@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default)]
 pub struct Piece {
-    /// w_beam | w_beam_end | concrete | stone_wall | timber | stones | glass | hedge | post | chevron | speed | stop |
+    /// w_beam | w_beam_2 (a band on either side) | w_beam_end | concrete | stone_wall | timber | stones | glass | hedge | post | chevron | speed | stop |
     /// yield | direction | place | pole | telegraph | wires | milestone | cairn
     pub kind: String,
     #[serde(skip_serializing_if = "zero")]
@@ -56,6 +56,7 @@ pub fn size(p: &Piece) -> (Vec3, f32) {
     let l = p.len.max(1.0);
     match p.kind.as_str() {
         "w_beam" => (Vec3::new(0.34, 1.2, l), 0.2),
+        "w_beam_2" => (Vec3::new(0.34, 1.2, l), 0.2),
         "w_beam_end" => (Vec3::new(0.34, 1.2, l), 0.2),
         "concrete" => (Vec3::new(0.62, 1.2, l), 0.35),
         "stone_wall" => (Vec3::new(0.62, 1.6, l), 0.3),
@@ -96,7 +97,9 @@ fn build(p: &Piece) -> (Mesh, Vec3, f32) {
     let h01 = |i: u32, s: u32| crate::noise::hashf(i as i32, p.seed as i32 * 7 + s as i32, 771);
     let fade = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t);
     let w = p.wear.min(2) as f32 * 0.5;
-    let steel = Mat::new(kit::M_METAL, fade([0.66, 0.67, 0.68], [0.45, 0.3, 0.2], w * w * 0.9));
+    // (galvanised; how far the rust has got is told to the shader)
+    let steel = Mat::new(kit::M_METAL, fade([0.5, 0.51, 0.515], [0.44, 0.44, 0.43], w)).layer(16 + p.wear.min(2));
+    let post = Mat { col: steel.col * 0.85, ..steel }.layer(20 + p.wear.min(2));
     let grey = Mat::new(kit::M_METAL, [0.55, 0.56, 0.57]);
     let concrete = Mat::new(kit::M_CONCRETE, fade([0.68, 0.67, 0.64], [0.46, 0.44, 0.39], w));
     let wood = Mat::new(kit::M_WOOD, fade([0.42, 0.33, 0.24], [0.36, 0.34, 0.31], w));
@@ -112,22 +115,73 @@ fn build(p: &Piece) -> (Mesh, Vec3, f32) {
         }
     };
     match p.kind.as_str() {
-        "w_beam" | "w_beam_end" => {
-            // the rolled W of a steel guardrail, both faces, on posts 2 m apart
+        "w_beam" | "w_beam_2" | "w_beam_end" => {
+            // a band of steel rolled to a W, on steel posts 2 m apart with a spacer between. The coordinates of its surface
+            // are metres along the rail and above the ground; posts stand at whole even metres of it, and lengths of band overlap
+            // at every second post (entity.wgsl `barrier_steel` puts the bolts there).
             let end = p.kind == "w_beam_end";
-            let prof = [(-0.09, 0.46), (-0.165, 0.5), (-0.165, 0.56), (-0.09, 0.61), (-0.165, 0.66), (-0.165, 0.72), (-0.09, 0.77)];
+            let sides: &[f32] = if p.kind == "w_beam_2" { &[-1.0, 1.0] } else { &[-1.0] };
             let n = (l / 2.0).round().max(1.0) as u32;
+            let step = l / n as f32;
+            // (dents where cars have touched it: where along it, how deep)
+            let dents: Vec<(f32, f32)> = (0..n / 2).filter(|i| p.wear > 0 && !end && h01(*i, 3) < 0.2 * p.wear as f32).map(|i| (-hl + 1.0 + (i as f32 + h01(i, 4)) * 2.0 * step, 0.02 + 0.05 * h01(i, 5))).collect();
+            let mut cuts: Vec<f32> = if end { (0..=6).map(|i| -hl + l * i as f32 / 6.0).collect() } else { vec![-hl, hl] };
+            for d in &dents {
+                cuts.extend([-0.55f32, -0.3, -0.12, 0.05, 0.2, 0.45].map(|o| d.0 + o).into_iter().filter(|z| z.abs() < hl - 0.05));
+            }
+            cuts.sort_by(f32::total_cmp);
+            cuts.dedup_by(|a, b| (*a - *b).abs() < 0.03);
+            let dip = |z: f32| if end { ((z + hl) / l).powi(2) * 0.62 } else { 0.0 };
+            // how far the band stands out from its back at a height between its edges, 0 to 1: two rounded ridges and a valley
+            let out = |t: f32| (0.5 - 0.5 * (t * 2.0 * std::f32::consts::TAU).cos()).powf(0.75);
+            const STRIPS: usize = 12;
+            let (y0, y1) = (0.45f32, 0.76f32);
+            let uv = |z: f32, y: f32| [(z + hl) / step * 2.0 - 1.0, y];
+            for &side in sides {
+                let at = |z: f32, i: usize| {
+                    let t = i as f32 / STRIPS as f32;
+                    let pushed = dents.iter().filter(|_| side < 0.0).map(|d| d.1 * (-((z - d.0) / 0.25).powi(2)).exp()).fold(0.0, f32::max);
+                    Vec3::new(side * (0.087 + 0.075 * out(t) * (1.0 - pushed * 6.0) - pushed), y0 + (y1 - y0) * t - dip(z), z)
+                };
+                for (inside, dx) in [(1.0f32, 0.0f32), (-1.0, -0.005 * side)] {
+                    let mut last: Vec<u32> = vec![];
+                    for (c, &z) in cuts.iter().enumerate() {
+                        let row: Vec<u32> = (0..=STRIPS).map(|i| {
+                            let v = at(z, i);
+                            let up = at(z, (i + 1).min(STRIPS)) - at(z, i.saturating_sub(1));
+                            let along = at((z + 0.05).min(hl), i) - at((z - 0.05).max(-hl), i);
+                            let nn = along.cross(up).normalize_or(Vec3::X);
+                            let nn = nn * (nn.x * side).signum() * inside;
+                            k.m.vert_ex(v + Vec3::X * dx, nn, steel.col, 0.0, uv(z, y0 + (y1 - y0) * i as f32 / STRIPS as f32), steel.id, if inside > 0.0 { 1.0 } else { 0.7 }, 0, steel.layer + if inside > 0.0 { 0 } else { 8 })
+                        }).collect();
+                        if c > 0 {
+                            for i in 0..STRIPS {
+                                let q = [last[i], row[i], row[i + 1], last[i + 1]];
+                                // (wound to face the way its normals point)
+                                let v = q.map(|i| Vec3::from(k.m.vertices[i as usize].pos));
+                                if (v[1] - v[0]).cross(v[2] - v[0]).x * side * inside > 0.0 { k.m.quad(q[0], q[1], q[2], q[3]) } else { k.m.quad(q[3], q[2], q[1], q[0]) }
+                            }
+                        }
+                        last = row;
+                    }
+                }
+            }
             for i in 0..n {
-                let (z0, z1) = (-hl + l * i as f32 / n as f32, -hl + l * (i + 1) as f32 / n as f32);
-                let dip = |z: f32, i: u32| if end { ((z + hl) / l).powi(2) * 0.62 } else if p.wear >= 2 { h01(i, 3).powi(3) * 0.12 } else { 0.0 };
-                let d = [dip(z0, i), dip(z1, i + 1)];
-                let front: Vec<(f32, f32)> = prof.to_vec();
-                let back: Vec<(f32, f32)> = prof.iter().rev().map(|(x, y)| (x + 0.012, *y)).collect();
-                extrude(&mut k, &front, [z0, z1], d, &steel);
-                extrude(&mut k, &back, [z0, z1], d, &steel);
-                let zp = (z0 + z1) * 0.5;
-                let top = 0.74 - 0.5 * (d[0] + d[1]);
-                k.aabb(Vec3::new(-0.09, -0.4, zp - 0.055), Vec3::new(0.05, top, zp + 0.055), &if p.seed % 2 == 0 { grey } else { wood });
+                let zp = -hl + step * (i as f32 + 0.5);
+                let top = 0.74 - dip(zp);
+                let mut slab = |lo: Vec3, hi: Vec3, m: &Mat| k.aabb(lo + Vec3::Z * zp, hi + Vec3::Z * zp, m);
+                // the post: an I of 10 by 15 cm, thin as it is rolled
+                let mid = if sides.len() == 2 { 0.0 } else { 0.095 };
+                for x in [-0.05f32, 0.05] {
+                    slab(Vec3::new(mid + x - 0.004, -0.4, -0.05), Vec3::new(mid + x + 0.004, top, 0.05), &post);
+                }
+                slab(Vec3::new(mid - 0.046, -0.4, -0.003), Vec3::new(mid + 0.046, top, 0.003), &post);
+                for &side in sides {
+                    let (a, b) = (side * 0.092, mid + side * 0.054);
+                    if top > 0.5 {
+                        slab(Vec3::new(a.min(b), top - 0.3, -0.05), Vec3::new(a.max(b), top + 0.015, 0.05), if p.seed % 2 == 0 { &post } else { &wood });
+                    }
+                }
             }
         }
         "concrete" => {
