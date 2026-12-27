@@ -655,7 +655,7 @@ impl Head<'_> {
                 long_cut(y)
             }
             "long" => {
-                let y = b.marks.chin_y - (0.10 + 0.20 * (m.long - 0.86) / 0.34) * k + (0.35 * u + 0.65 * u * u) * 0.17 * k;
+                let y = b.marks.chin_y - (0.10 + 0.20 * (m.long - 0.86) / 0.34) * k + (0.6 * u + 0.4 * u * u) * 0.17 * k;
                 long_cut(y)
             }
             _ => base,
@@ -900,7 +900,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     }
     // (where the hairline shows, it is fine short hairs with the skin between them)
     if d.n > 0.5 && !matches!(style, "ponytail" | "bun") {
-        wisps(&h, &mut sink, &mut rng, &d, &ink, if h.man { 250.0 } else if matches!(style, "long" | "bob") { 380.0 } else { 225.0 });
+        wisps(&h, &mut sink, &mut rng, &d, &ink, if h.man { 250.0 } else if matches!(style, "long" | "bob") { 340.0 } else { 225.0 });
     }
     if d.n > 0.5 && !hat && matches!(style, "long" | "bob") {
         loose(&h, &mut sink, &mut Rng::new(r.seed ^ 0x100_5e5), &d, &ink);
@@ -1192,7 +1192,7 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32
         // (hardly any far out where a hairline has receded: they would stand on the forehead by themselves)
         // (nor any before drawn-back hair by themselves: those looked like scratches on the forehead)
         // (and hairs a few millimetres long before a cropped head are specks of dirt)
-        if g > 0.75 || g < if parted { 0.05 } else if drawn { 0.12 } else if matches!(h.style, "buzz" | "fade") { 0.42 } else { 0.07 } { 0.0 } else { h.near(g) }
+        if g > 0.75 || g < if parted { 0.16 } else if drawn { 0.12 } else if matches!(h.style, "buzz" | "fade") { 0.42 } else { 0.07 } { 0.0 } else { h.near(g) }
     };
     for r in roots(h.ward, (n * d.n) as usize, rng, |q| q.y > 6.5, edge) {
         let u = [rng.f(), rng.f(), rng.f()];
@@ -1201,8 +1201,8 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32
         // (a centimetre of hair before a cropped head needs no bend)
         let line = even(&h.grow(&r, &c, bend), if h.style == "curly" { 4 } else if drawn && (!parted || u[0] > 0.6) { 3 } else { 2 });
         let face = line.iter().map(|p| h.out_of(*p).0).collect();
-        let w = 0.0065 * h.k * d.wide.sqrt();
-        let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w; 3], tile: strands::crop(2 + (u[2] < 0.4) as usize), tag: tag(0.5 + 0.2 * u[1], ink.share(r.q, u[0]), u[2]), occl: [0.8, 0.9], round: 0.1 };
+        let w = if parted { 0.0050 } else { 0.0065 } * h.k * d.wide.sqrt();
+        let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w; 3], tile: if parted { strands::stray((u[2] * 8.0) as usize) } else { strands::crop(2 + (u[2] < 0.4) as usize) }, tag: tag(0.5 + 0.2 * u[1], ink.share(r.q, u[0]), u[2]), occl: [0.8, 0.9], round: 0.1 };
         let (refs, w, head) = (r.refs, r.w, sink.head);
         sink.lay(&rib, |_, _| (refs, w, W::one(head)));
     }
