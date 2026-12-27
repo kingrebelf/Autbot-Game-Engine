@@ -212,6 +212,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - **Lifts** have steel doors and a call button; the opening used to show a black shaft. The doors stay shut
   (`data.door: false` marks a door that the player cannot open).
 - **Waiting seats, benches and potted plants** stand in soft shade instead of seeming to float.
+- **Through glass** (doors, shop fronts, car windows) the soft shade under furniture, plants and cars is seen as well; the
+  glass used to show a copy of the scene from before it was drawn.
 - **By an open fire** the shadows are filled by what the walls throw back, so stools leave no black marks on a bar.
 - **Notice boards** since 1965 are the engine's own again: the library model's papers were a blur up close.
 - **By day** the sides and sill of a window are the lightest places of a room.
