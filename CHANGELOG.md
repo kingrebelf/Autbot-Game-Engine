@@ -293,7 +293,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Rain on cars, glass and walls
 - Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
-- Cars on wet roads throw up a wisp at the tyres in town and a plume at motorway speed.
+- Tyres on wet roads throw up a low, fine mist in town that thins out within a few metres, and a plume at motorway speed.
 - Drops close to the eye are pale smears out of focus, not white sticks. Splashes are small and uneven, few with a crown.
 - Rain reads as a veil: most drops are next to nothing, a few near lamps and against dark walls catch the light, and with
   distance they melt away. Drops on paint and glass show from further off.
