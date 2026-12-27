@@ -3215,6 +3215,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Framed shop windows, cafes and offices lived in
+- Shop windows under offices sit in a metal frame with a sill; pale fronts no longer vanish in pale stone walls.
+- Cafes: counters with stools along the glass, plants, bare brick, prints on the walls.
+- Offices behind modelled windows: plants, files and screens at the sill, blinds that show, rooms with lights of their own.
+- Smooth paint and cladding no longer mirror single clouds.
+
 ### Smooth paint on shop fronts, cafes with depth
 - The frames, boards and signs of modern shops are smooth sprayed metal, no longer cracked paint or seamed sheets.
 - Round columns under offices and towers have twice as many sides, so that their feet look round.
