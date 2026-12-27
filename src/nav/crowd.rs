@@ -355,8 +355,9 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
                 return;
             }
             if company {
-                // (whoever goes behind a friend stays off their heels, also where the way is short round a corner)
-                if me.with.is_some() && ahead > 0.25 && lat.abs() < 0.45 && dist < 1.2 {
+                // (whoever goes behind a friend stays off their heels, also where the way is short round a corner; not once
+                // that friend has arrived: they gather there. Nor behind one whose place is further back: past them)
+                if me.with.is_some() && !o.arrived && (o.with.is_none() || o.id < me.id) && ahead > 0.25 && lat.abs() < 0.45 && dist < 1.2 {
                     cap = cap.min((ov.dot(dir).max(0.0) + (dist - 0.85) * 1.5).max(0.0));
                 }
                 return;
@@ -441,7 +442,7 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
         hash.near(me.pos, |j| {
             let o = &w[j];
             let same = o.path.as_ref().is_some_and(|q| Arc::ptr_eq(q, path));
-            if same && me.with == Some(o.id) {
+            if same && me.with == Some(o.id) && !o.arrived {
                 leader_s = Some(o.s);
                 leader = Some((o.lane_now, o.speed_now()));
             }
@@ -599,9 +600,11 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
         let mut speed = q.speed;
         // company: catch up, or wait a little
         if let Some(l) = q.leader_s {
-            speed = if q.back > 0.0 { (q.leader_v + (l - q.s - q.back) * 1.2).clamp(0.0, speed * 1.35) } else { speed * (1.0 + (l - q.s) * 0.5).clamp(0.6, 1.35) };
-        } else if q.behind > 0.25 {
-            speed *= (1.0 - (q.behind - 0.25) * 0.9).max(0.5);
+            // (their pace, and a little more or less to keep one's place: whoever may only slow down so far walks off alone
+            // when the first waits for the others)
+            speed = (q.leader_v + (l - q.s - q.back) * 1.2).clamp(0.0, speed * 1.35);
+        } else if q.behind > 0.4 {
+            speed *= (1.0 - (q.behind - 0.4) * 0.9).max(0.5);
         }
         speed = speed.min(q.cap);
         // slow down into the end and into tight corners
@@ -835,7 +838,7 @@ mod tests {
                 }
             });
             println!("{n} friends: nearest {near:.2} m, {inside:.1} s closer than their shoulders, the last {spread:.2} m behind");
-            if near < 0.4 || inside > 5.0 || spread > 5.0 || !w.iter().all(|q| q.arrived) {
+            if near < 0.4 || inside > 2.0 || spread > 5.0 || !w.iter().all(|q| q.arrived) {
                 bad.push(n);
             }
         }
