@@ -2127,6 +2127,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var rock_w = max(smoothstep(0.23, 0.34, slope + far_rk + (var1 - 0.5) * 0.10 - 0.12 * bs.b.w - 0.20 * tended.y), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
     rock_w = max(rock_w, smoothstep(0.30, 0.40, tri_slope + 0.06 * (var2 - 0.5)) * (1.0 - tended.y) * (1.0 - bs.b.w));
     rock_w = frayed(rock_w, fray_r - 0.4 * bed, max(mid, rill_w));
+    // A brook carries its own banks along: earth, gravel and stones over whatever rock lies below. Bare rock shows where the
+    // bank is a wall, and along a stretch here and there.
+    var alluv = 0.0;
+    if (wet_world && h < wl + 3.5 && dist < 1500.0) {
+        alluv = (1.0 - smoothstep(wl + 1.3, wl + 2.7, h + 1.2 * (var2 - 0.5))) * (1.0 - smoothstep(0.32, 0.46, slope)) * smoothstep(-0.32, -0.05, tnoise3(wp, 1, 6u, 0x791u).x) * (1.0 - tended.y) * (1.0 - bs.b.w);
+        rock_w *= 1.0 - 0.95 * alluv;
+    }
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
     // (biomes: a shore of mud, peat or bedrock has no strand of sand and gravel)
     let strand = select(1.0, (1.0 - smoothstep(0.08, 0.3, bs.e.z)) * (1.0 - smoothstep(0.3, 0.6, bs.e.y)), bio);
@@ -2165,6 +2172,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         peb_w *= 1.0 - coast * (1.0 - smoothstep(0.42, 0.54, tnoise3(wp, 1, 9u, 0x748u).x));
     }
     peb_w = frayed(peb_w, frayed_by, mid * (1.0 - 0.6 * smoothstep(0.3, 0.7, bs.b.w)));
+    if (alluv > 0.0) {
+        soil_w = max(soil_w, 0.95 * alluv);
+        peb_w = max(peb_w, alluv * (0.25 + 0.6 * smoothstep(0.35, 0.60, patch_n + 0.4 * (var2 - 0.5))));
+    }
     // The rock of the region (rock_kind): bedrock, and the scree and shingle it breaks into.
     var rk_k = vec4f(0.0, 1.0, 0.0, 0.0);
     var rk_red = 0.0;
@@ -3036,7 +3047,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (keen > 0.0) {
             let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
             gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * (0.17 * keen);
-            snow_dip = 0.16 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x));
+            snow_dip = 0.36 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x));
         }
         gs -= upb * dot(gs, upb);
         snow_n -= (rot * gs) * soft;
@@ -3044,7 +3055,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (crust > 0.0) { snow_n += ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT).w * (0.9 * crust * soft); }
         // (hollows are lit by the blue of the sky and by the snow around them)
         let low = 1.0 - smoothstep(-0.6, 0.3, dr.x);
-        snow_dip = (snow_dip + 0.11 * low * (1.0 - smoothstep(300.0, 700.0, dist))) * soft;
+        snow_dip = (snow_dip + 0.26 * low * (1.0 - smoothstep(300.0, 700.0, dist))) * soft;
         snow_c *= mix(vec3f(1.0), vec3f(0.93, 0.965, 1.0), soft * low);
     }
     m.albedo = mix(m.albedo, snow_c, snow_amt);
