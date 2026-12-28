@@ -226,7 +226,10 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
             if (m == M_CROP) { bias *= mix(0.06, 1.0, smoothstep(60.0, 180.0, d)); }
             // A street lies a hand above the ground cut for it: close by, where the ground's mesh is exact, it needs hardly
             // any help, and brought forward by the whole 0.3 m it hid the feet of tyres and people standing on it.
-            if (street || m == M_COBBLE || ground_light) { bias *= mix(0.15, 1.0, smoothstep(25.0, 90.0, d)); }
+            // (Earth as well: a lane came forward over the stones of the street it runs into. Its yards lie closer to the ground.)
+            let earth = m == M_DIRT && ((v.flags >> 20u) & (2u | 32u | 64u)) == 0u;
+            if (earth && ((v.flags >> 20u) & 128u) != 0u) { bias *= mix(0.35, 1.0, smoothstep(25.0, 90.0, d)); }
+            else if (street || m == M_COBBLE || earth || ground_light) { bias *= mix(0.15, 1.0, smoothstep(25.0, 90.0, d)); }
             depth_scale = 1.0 - bias;
         } else {
             wp -= normalize(G.sun_dir.xyz) * 0.15;
@@ -2475,9 +2478,17 @@ fn trail_worn(uv: vec2f, fw: f32, wq: vec2f) -> f32 {
     return 1.0 - smoothstep(half - 0.10 - 0.5 * min(fw, 0.4), half + 0.10 + 0.5 * min(fw, 0.4), abs(uv.y + bend) + frayed);
 }
 
+// The same of a yard or a way to a door, `inside` metres in from its edge: bare in the middle, grass along the edges and in
+// islands where nobody steps.
+fn yard_worn(inside: f32, fw: f32, wq: vec2f) -> f32 {
+    let frayed = 0.16 * vn(wq * 0.9, 342u) + 0.11 * vn(wq * 3.1, 338u) + 0.08 * vn(wq * 9.0, 339u) * (1.0 - smoothstep(0.05, 0.15, fw));
+    let island = 0.8 * smoothstep(0.25, 0.6, vn(wq * 0.33, 343u)) * smoothstep(0.75, 1.0, inside);
+    return smoothstep(0.12, 0.42, inside + frayed - island);
+}
+
 // Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn, 8 bark mulch,
 // 16 a street of beaten earth in a town, 32 a railway's ballast.
-// 64 a footpath worn into the grass (trails.rs).
+// 64 a footpath worn into the grass (trails.rs), 128 a yard or a way to a door, trodden bare (yards.rs).
 // `run`: 1 along a street of beaten earth, 0 where another joins it.
 fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt {
     if ((layer & 32u) != 0u) { return ballast(uv, base, fw, wq); }
@@ -5853,7 +5864,12 @@ fn shade(i: VOut) -> vec4f {
                 let blades = clamp(h1(floor(wq * 45.0), 341u) * 0.7 + 0.15, mix(0.0, 0.5, smoothstep(0.02, 0.08, fw)), mix(1.0, 0.5, smoothstep(0.02, 0.08, fw)));
                 if (trail_worn(uv, fw, wq) < blades) { discard; }
             }
-            m = dirt(uv, base, fw, layer & ~64u, wq, i.tint);
+            if ((layer & 128u) != 0u) {
+                // (a way or a yard trodden bare: `tint` is how many metres in from its edge, up to one)
+                let blades = clamp(h1(floor(wq * 45.0), 341u) * 0.7 + 0.15, mix(0.0, 0.5, smoothstep(0.02, 0.08, fw)), mix(1.0, 0.5, smoothstep(0.02, 0.08, fw)));
+                if (yard_worn(i.tint, fw, wq) < blades) { discard; }
+            }
+            m = dirt(uv, base, fw, layer & ~(64u | 128u), wq, i.tint);
         }
         case 46u: { m = paving(uv, base, px, layer, wq); }
         case 55u: { m = curb(uv, base, fw, px.y); }

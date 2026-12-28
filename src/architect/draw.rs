@@ -203,7 +203,7 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
     pt.year = super::props::year_of(plan.year, &pt.era);
     let drives = if plan.facility.is_none() { super::yards::Drives::new(&*pt.e, &pt.era, &pt.region, plan, &|_| true) } else { Default::default() };
     for (r, drops) in plan.roads.iter().zip(drives.crossings(plan)) {
-        draw_road(&mut pt, r, drops);
+        draw_road(&mut pt, plan, r, drops);
     }
     // squares: paving draped on the ground
     for s in &plan.squares {
@@ -355,7 +355,22 @@ fn seated_on(b: &super::settlement::Site, ground: &dyn Fn(f32, f32) -> f32) -> s
     let out = b.obb.to_world(Vec2::new(0.0, -b.obb.half.y - 1.0));
     spec.door_drop = ((b.floor_y - ground(out.x, out.y)) * 10.0).round() / 10.0;
     spec.plinth = footing(b, spec.plinth, ground);
+    if spec.ground != 0.0 && !level_round(b, b.floor_y + spec.ground, ground) {
+        spec.ground = 0.0;
+    }
     spec
+}
+
+/// Whether the ground lies at height `y` all along the walls. The bare strip at their foot is flat (kit_building.rs `bed`):
+/// where the land falls away or a street cuts into it, it would stick out of the wall like a shelf.
+fn level_round(b: &super::settlement::Site, y: f32, ground: &dyn Fn(f32, f32) -> f32) -> bool {
+    let h = b.obb.half + Vec2::splat(0.5);
+    (0..32).all(|i| {
+        let t = (i % 8) as f32 / 4.0 - 1.0;
+        let p = [Vec2::new(t, -1.0), Vec2::new(1.0, t), Vec2::new(-t, 1.0), Vec2::new(-1.0, -t)][i / 8] * h;
+        let p = b.obb.to_world(p);
+        (ground(p.x, p.y) - y).abs() < 0.12
+    })
 }
 
 /// How far the base wall goes down (m): the plan knows the plot, but the pavement beside it can lie lower, and one would
@@ -438,7 +453,7 @@ pub(super) fn draw_parts(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, 
     if !roads.is_empty() {
         let mut drops = drives.crossings(plan);
         for k in roads {
-            draw_road(&mut pt, &plan.roads[*k], std::mem::take(&mut drops[*k]));
+            draw_road(&mut pt, plan, &plan.roads[*k], std::mem::take(&mut drops[*k]));
         }
     }
     if !roads.is_empty() {
@@ -739,6 +754,8 @@ struct Bed<'a> {
     drops: Vec<super::yards::Crossing>,
     /// a street of an old town without kerbs, whose edges are worn
     worn: bool,
+    /// the paved streets that an earth lane runs into: their lines and half widths
+    paved: Vec<(Vec<Vec2>, f32)>,
 }
 
 impl<'a> Bed<'a> {
@@ -754,7 +771,22 @@ impl<'a> Bed<'a> {
         }
         let bridges = r.structures.iter().filter(|st| st.kind == "bridge").map(|st| (st.from_m - 2.0, st.to_m + 2.0)).collect();
         let worn = r.lanes == 0 && r.drawn_sidewalk() == 0.0 && matches!(r.surface.as_str(), "cobbles" | "setts" | "earth" | "dirt" | "gravel");
-        Self { road: r, xz, dist, crown, bridges, drops: vec![], worn }
+        Self { road: r, xz, dist, crown, bridges, drops: vec![], worn, paved: vec![] }
+    }
+
+    /// An earth lane ends under the stones of a street it meets, not in a wedge on top of them.
+    fn under_streets(mut self, plan: &SettlementPlan) -> Self {
+        let earth = |s: &str| matches!(s, "earth" | "dirt" | "gravel");
+        if self.worn && earth(&self.road.surface) {
+            let near = |l: &[Vec2], hw: f32| self.xz.iter().any(|p| geom::dist_point_poly(*p, l).0 < hw) || l.windows(2).any(|w| self.xz.windows(2).any(|v| geom::seg_intersect(w[0], w[1], v[0], v[1]).is_some()));
+            self.paved = plan.roads.iter().filter(|r| r.id != self.road.id && !earth(&r.surface)).map(|r| (r.xz(), r.width_m * 0.5)).filter(|(l, hw)| near(l, *hw)).collect();
+        }
+        self
+    }
+
+    /// How deep it lies there.
+    fn sunk(&self, p: Vec2) -> f32 {
+        self.paved.iter().map(|(l, hw)| 1.0 - ((geom::dist_point_poly(p, l).0 - hw + 0.3) / 1.5).clamp(0.0, 1.0)).fold(0.0, f32::max) * 0.09
     }
 
     /// Low kerbs at these drives: not in the returns of a corner, and not on a bridge.
@@ -1160,14 +1192,17 @@ fn road_row(bd: &Bed, s: f32, offs: &[f32], ground: &dyn Fn(f32, f32) -> f32) ->
             q += dir * run.min(limit - walk);
             y = ground(q.x, q.y).min(y) - 0.25;
         }
+        if !bd.paved.is_empty() {
+            y -= bd.sunk(q);
+        }
         Vec3::new(q.x, y, q.y)
     }).collect()
 }
 
 /// `drops`: where drives cross its pavements.
-fn draw_road(pt: &mut Painter, r: &super::roads::Road, drops: Vec<super::yards::Crossing>) {
+fn draw_road(pt: &mut Painter, plan: &SettlementPlan, r: &super::roads::Road, drops: Vec<super::yards::Crossing>) {
     use super::kit;
-    let bd = Bed::new(r).with_drops(drops);
+    let bd = Bed::new(r).with_drops(drops).under_streets(plan);
     if bd.xz.len() < 2 || *bd.dist.last().unwrap() < 1.0 { return; }
     let hw = r.width_m * 0.5;
     let sidewalk = r.drawn_sidewalk();

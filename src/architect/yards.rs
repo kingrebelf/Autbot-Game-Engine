@@ -88,6 +88,9 @@ fn strip_mesh(k: &mut Kb, t: &Strip, region: &str) {
     };
     // (nobody drives over a yard in one line: no ruts)
     let m = if m.id == kit::M_DIRT { Mat { layer: m.layer | 4, ..m } } else { m };
+    // (ways and yards of bare earth have no edge of their own: the grass closes over them)
+    let trodden = t.s == "dirt";
+    let m = if trodden { Mat { layer: m.layer | 128, ..m } } else { m };
     let skirt = if t.s.starts_with("crop:") || t.s == "grass" { 0.25 } else { 0.18 };
     let edge = if matches!(t.s.as_str(), "asphalt" | "concrete" | "stone_paving" | "flags" | "squares" | "composite") { Mat::new(kit::M_CURB, [0.55, 0.54, 0.52]) } else { m };
     let (nr, nc) = (t.rows.len(), t.rows.first().map_or(0, |r| r.len()));
@@ -108,10 +111,21 @@ fn strip_mesh(k: &mut Kb, t: &Strip, region: &str) {
         for j in 0..nc - 1 {
             let q = [p(i, j), p(i, j + 1), p(i + 1, j + 1), p(i + 1, j)];
             let n = (q[2] - q[0]).cross(q[1] - q[3]).normalize_or(Vec3::Y);
+            let first = k.m.vertices.len();
             k.quad_uv(q, q.map(uv), if n.y < 0.0 { -n } else { n }, &m, [1.0; 4]);
+            if trodden {
+                // how far in from the edge, in the alpha: 1 = a metre and more
+                let inside = |(i, j): (usize, usize)| {
+                    let (c, r) = (p(i, j), [p(i, 0), p(i, nc - 1), p(0, j), p(nr - 1, j)]);
+                    r.into_iter().map(|e| c.distance(e)).fold(1.0, f32::min)
+                };
+                for (v, c) in k.m.vertices[first..].iter_mut().zip([(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)]) {
+                    v.color = v.color & 0x00ff_ffff | ((inside(c) * 255.0) as u32) << 24;
+                }
+            }
         }
     }
-    if paint {
+    if paint || trodden {
         return;
     }
     // the edge goes down into the ground
@@ -487,9 +501,13 @@ impl Yards<'_, '_> {
         }
         let d = (b - a) / l;
         let s = d.perp();
-        let step = if surface.starts_with("crop:") { 3.0 } else { 1.5 };
-        let n = (l / step).ceil().max(1.0) as usize;
-        let m = (w / step).ceil().max(1.0) as usize;
+        // (earth and beds follow the land closely; paving bridges its bumps)
+        let soft = surface == "dirt" || surface.starts_with("crop:");
+        let step = if surface == "dirt" { 0.9 } else { 1.5 };
+        // (trodden earth fades from the middle of a way to its edges: it has to have a middle)
+        let least = if surface == "dirt" { 2.0 } else { 1.0 };
+        let n = (l / step).ceil().max(least) as usize;
+        let m = (w / step).ceil().max(least) as usize;
         // (a big town's yards are millions of heights: on all cores)
         let rows: Vec<Vec<Vec3>> = {
             use rayon::prelude::*;
@@ -497,7 +515,7 @@ impl Yards<'_, '_> {
             let at = |i: usize, j: usize| {
                 let p = a + d * (l * i as f32 / n as f32) + s * (w * (j as f32 / m as f32 - 0.5));
                 // over the bumps between the points
-                let e = if even { 0.0 } else { step * 0.35 };
+                let e = if even || soft { 0.0 } else { step * 0.35 };
                 // (but not over its edge, where the next lot may lie higher)
                 let g = [Vec2::ZERO, d * e, -d * e, s * e, -s * e].iter().map(|o| {
                     let q = p + *o - a;
@@ -506,7 +524,7 @@ impl Yards<'_, '_> {
                 }).fold(f32::MIN, f32::max);
                 // (at the top of a retaining wall the ground falls away under the edge of the paving, terraces.rs)
                 let back = [d, -d, s, -s].iter().map(|o| p + *o).filter(|q| (0.0..=l).contains(&(*q - a).dot(d)) && (*q - a).dot(s).abs() <= w * 0.5).map(|q| ground(q.x, q.y)).fold(f32::MIN, f32::max);
-                let g = if back - g > 0.35 { back } else { g };
+                let g = if back - g > 0.35 && !soft { back } else { g };
                 Vec3::new(p.x, (g + lift).max(over(apron, p)), p.y)
             };
             (0..=n).into_par_iter().map(|i| (0..=m).map(|j| at(i, j)).collect()).collect()
@@ -590,11 +608,14 @@ impl Yards<'_, '_> {
         self.slab_within(p, 0.35)
     }
 
+    /// It lies well below them: they fall towards the kerb, and just under their back edge it came through their tops.
     /// (`out` is a unit long.) A point of the paving that goes on just under the slabs from `p`, their edge, towards `out`: at a corner, and where
     /// a pavement grows narrower, they end sooner than elsewhere.
     fn under_slabs(&self, p: Vec3, out: Vec2) -> Vec3 {
         let q = p.xz() + out * self.under;
-        Vec3::new(q.x, self.slab_within(q, 1.5).filter(|y| (y - p.y).abs() < 0.3).unwrap_or(p.y) - 0.015, q.y)
+        // (but hardly lower where the slabs stop short, and it is seen)
+        let seen = self.slab_within(p.xz(), 0.06).is_none();
+        Vec3::new(q.x, self.slab_within(q, 1.5).filter(|y| (y - p.y).abs() < 0.3).unwrap_or(p.y) - if seen { 0.03 } else { 0.08 }, q.y)
     }
 
     fn slab_within(&self, p: Vec2, reach: f32) -> Option<f32> {
