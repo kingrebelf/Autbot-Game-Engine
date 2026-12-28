@@ -613,10 +613,35 @@ fn geo_angle(t: f32) -> f32 {
     let s = t * t;
     return (512.0 / 0.7854096) * t * (0.999866 + s * (-0.3302995 + s * (0.180141 + s * (-0.085133 + s * 0.0208351))));
 }
-// (whole cells, the rest): the angle whose tangent is a / b
-fn geo_octant(a: f32, b: f32) -> vec2f {
-    if (a <= b) { return vec2f(0.0, geo_angle(a / max(b, 1e-20))); }
-    return vec2f(1024.0, -geo_angle(b / a));
+// (whole cells, the rest): the angle whose tangent is a / b, both given as whole metres and the rest. A direction of three
+// f32 is good to 2 to 5 cm on the ground, and each vertex had its own error: on a brook's steep bank two nodes' edges
+// stood that far apart, with the sky between them. So the angle is worked out at the nearest 1024th of the tangent and
+// carried on from there with the exact remainder (the whole numbers may run over: only their small difference counts).
+fn geo_octant(ai: i32, af: f32, bi: i32, bf: f32) -> vec2f {
+    let turned = f32(ai) + af > f32(bi) + bf;
+    let ni = select(ai, bi, turned);
+    let nf = select(af, bf, turned);
+    let di = select(bi, ai, turned);
+    let df = select(bf, af, turned);
+    let den = max(f32(di) + df, 1e-20);
+    let k = round((f32(ni) + nf) / den * 1024.0);
+    let t = k / 1024.0;
+    let d = (f32(ni * 1024 - i32(k) * di) + (nf * 1024.0 - k * df)) / (1024.0 * den);
+    let s = t * t;
+    let c = 512.0 / 0.7854096;
+    let d1 = c * (0.999866 + s * (-0.9908985 + s * (0.900705 + s * (-0.595931 + s * 0.1875159))));
+    let d2 = c * t * (-0.9908985 + s * (1.80141 + s * (-1.787793 + s * 0.7500636)));
+    let a = geo_angle(t);
+    let w = floor(a);
+    let r = (a - w) + d * (d1 + d * d2);
+    return select(vec2f(w, r), vec2f(1024.0 - w, -r), turned);
+}
+// How far p is from the planet's axis, as whole metres and the rest.
+fn geo_axis(p: WPos) -> vec2f {
+    let x = vec2f(f32(p.i.x) + p.f.x, f32(p.i.z) + p.f.z);
+    let w = i32(round(length(x)));
+    let e = f32(p.i.x * p.i.x + p.i.z * p.i.z - w * w) + 2.0 * (f32(p.i.x) * p.f.x + f32(p.i.z) * p.f.z) + p.f.x * p.f.x + p.f.z * p.f.z;
+    return vec2f(f32(w), e / max(2.0 * f32(w), 1.0));
 }
 fn geo_w(f: f32, k: i32) -> f32 {
     let t = f - 0.5;
@@ -640,11 +665,16 @@ fn geo_node(o: vec2i, t: u32, f: vec2f) -> vec2f {
 
 fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     let r0 = sqrt(up.x * up.x + up.z * up.z);
-    var ox = geo_octant(abs(up.z), abs(up.x));
-    if (up.x < 0.0) { ox = vec2f(2048.0 - ox.x, -ox.y); }
-    if (up.z > 0.0) { ox = -ox; }
-    var oy = geo_octant(abs(up.y), r0);
-    if (up.y > 0.0) { oy = -oy; }
+    // (p, not `up`: see geo_octant. A coordinate below nought is turned round with both its parts.)
+    let neg = vec3f(p.i) + p.f < vec3f(0.0);
+    let ai = select(p.i, -p.i, neg);
+    let af = select(p.f, -p.f, neg);
+    var ox = geo_octant(ai.z, af.z, ai.x, af.x);
+    if (neg.x) { ox = vec2f(2048.0 - ox.x, -ox.y); }
+    if (!neg.z) { ox = -ox; }
+    let ax = geo_axis(p);
+    var oy = geo_octant(ai.y, af.y, i32(ax.x), ax.y);
+    if (!neg.y) { oy = -oy; }
     let off = vec2f(ox.y, oy.y);
     let f0 = floor(off);
     var c = vec2i(2048, 1024) + vec2i(vec2f(ox.x, oy.x)) + vec2i(f0);
