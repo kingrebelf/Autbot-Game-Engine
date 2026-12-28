@@ -4,7 +4,7 @@
 
 use super::{Rig, Thing, STRAP_X};
 use crate::architect::kit::M_GLOW;
-use crate::treegen::Mesh;
+use crate::treegen::{pack_snorm, Mesh};
 use crate::vehicle::materials::{M_VEH, M_VEH_METAL};
 use glam::{Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -175,6 +175,21 @@ fn loft(m: &mut Mesh, rings: &[Ring], n: usize, caps: [bool; 2], look: &dyn Fn(u
             for k in 1..n - 1 {
                 m.indices.extend(if up > 0.0 { [f[0], f[k + 1], f[k]] } else { [f[0], f[k], f[k + 1]] });
             }
+        }
+    }
+}
+
+/// Push the walls of the body that `loft` laid from vertex `from` on in and out by `dent`, and shade them anew.
+fn press(m: &mut Mesh, from: usize, n: usize, rows: usize, dent: &dyn Fn(Vec3) -> f32) {
+    let at: Vec<Vec3> = m.vertices[from..from + n * rows].iter().map(|v| Vec3::from(v.pos)).map(|p| p + Vec3::new(p.x, 0.0, p.z).normalize_or_zero() * dent(p)).collect();
+    for i in 0..rows {
+        for k in 0..n {
+            let p = |i: usize, k: usize| at[i * n + k % n];
+            let round = p(i, k + 1) - p(i, k + n - 1);
+            let up = p((i + 1).min(rows - 1), k) - p(i.saturating_sub(1), k);
+            let v = &mut m.vertices[from + i * n + k];
+            v.pos = p(i, k).to_array();
+            v.normal = pack_snorm(up.cross(round).normalize_or(Vec3::Y));
         }
     }
 }
@@ -397,10 +412,28 @@ fn shopping_bag(kind: usize) -> Mesh {
     let mut m = Mesh::default();
     if kind == 2 {
         // (thin plastic: white whatever the tint is, so a pale one with creases)
-        let l = |i: usize, p: Vec3| dyed([0.98, 0.86][(i + (p.z * 60.0).abs() as usize) % 2], 0.4);
         let h = -0.185;
-        let rs = [ring(h - 0.27, 0.035, 0.07, 0.3), ring(h - 0.255, 0.065, 0.115, 0.35), ring(h - 0.17, 0.082, 0.140, 0.3), ring(h - 0.08, 0.070, 0.135, 0.3), ring(h, 0.030, 0.115, 0.2)];
-        loft(&mut m, &rs, 14, [true, true], &l);
+        const ROUND: usize = 40;
+        // (round where the things in it press, drawn together under the handles: how far down, half its depth and its width)
+        let keys = [(0.0f32, 0.018f32, 0.120f32), (0.12, 0.034, 0.118), (0.32, 0.062, 0.130), (0.62, 0.082, 0.142), (0.84, 0.078, 0.134), (0.95, 0.060, 0.112), (1.0, 0.030, 0.070)];
+        let shape = |t: f32| {
+            let i = keys.windows(2).position(|k| t <= k[1].0).unwrap_or(keys.len() - 2);
+            let (a, b) = (keys[i], keys[i + 1]);
+            let k = (t - a.0) / (b.0 - a.0);
+            (a.1 + (b.1 - a.1) * k, a.2 + (b.2 - a.2) * k)
+        };
+        const DOWN: usize = 15;
+        let rs: Vec<Ring> = (0..=DOWN).rev().map(|i| i as f32 / DOWN as f32).map(|t| ring(h - 0.27 * t, shape(t).0, shape(t).1, 0.22)).collect();
+        let from = m.vertices.len();
+        loft(&mut m, &rs, ROUND, [true, true], &|_, _| dyed(0.95, 0.4));
+        // creases run down from the two handles and die away where the bag is full; a tin's edge and a box's corner press out
+        let dent = |p: Vec3| {
+            let (t, a) = ((h - p.y) / 0.27, p.z.atan2(p.x * 1.7));
+            let pull = (a * 9.0 + 2.2 * (t * 5.0 + a).sin()).sin().abs() - 0.6;
+            let goods = (a * 2.0 + 1.0).sin() * (t * 9.0 + 0.6).sin();
+            0.0085 * pull * (1.0 - t).powi(2) * (t * 9.0).min(1.0) + 0.0050 * goods * (t * 3.0).min(1.0) * ((1.0 - t) * 6.0).clamp(0.0, 1.0) + 0.0022 * (a * 13.0 + t * 21.0).sin() * (t * 6.0).min(1.0) * ((1.0 - t) * 6.0).clamp(0.0, 1.0)
+        };
+        press(&mut m, from, ROUND, DOWN + 1, &dent);
         for z in [-1.0f32, 1.0] {
             let path: Vec<(Vec3, Vec3)> = (0..=5).map(|i| i as f32 / 5.0).map(|t| (Vec3::new(0.0, h * (1.0 - t) - 0.004, z * (0.085 * (1.0 - t).powf(0.7) + 0.012)), Vec3::new(0.0, 0.35, z).normalize())).collect();
             band(&mut m, &path, 0.045, 0.004, dyed(0.92, 0.4));

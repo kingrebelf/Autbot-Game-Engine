@@ -892,6 +892,9 @@ fn wrinkle(c: &Cloth, x: &mut [Vec3], up: &[Vec3], hold: &[f32], h: &Hand, seed:
             // from the crotch they fan out over the thigh, deepest where they start
             let inside = 0.5 - 0.5 * a.cos();
             d += 1.7 * bell(b.y + 0.95, 0.95) * (0.25 + 0.75 * inside) * fold((b.y + 0.75 * a) / 0.85, a * 0.5, side + 2.0);
+            // the knee stands out in front, and below it the cloth falls back to the shin: a leg without one is a tube
+            let front = (1.0 - back).powi(2);
+            d += (1.0 * bell(b.y + 3.60, 0.42) - 0.75 * bell(b.y + 4.55, 0.55)) * front;
             // and down the leg run a few long shallow ones, askew
             d += 0.8 * bell(b.y + 3.9, 2.6) * fold((b.y * 0.26 + 1.1 * a) / 1.3, b.y * 0.45, side + 3.0);
             d * edge

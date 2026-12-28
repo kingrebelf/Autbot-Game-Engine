@@ -178,10 +178,24 @@ fn screen_gi(rel: vec3f) -> vec4f {
     if (any(uv < vec2f(0.0)) || any(uv >= vec2f(1.0))) { return none; }
     let dims = vec2f(textureDimensions(fb_gi));
     let px = vec2i(uv * dims);
-    let d = textureLoad(fb_depth, px, 0).x;
     let my = length(prel);
-    if (abs(d - my) > 0.04 * my + 0.08) { return vec4f(0.0, 0.0, 0.0, 0.85); }
+    let near = 0.04 * my + 0.08;
     var g: vec4f;
+    if (abs(textureLoad(fb_depth, px, 0).x - my) > near) {
+        // Beside an outline this place falls on what stands before it (the picture moves by parts of a pixel from frame to
+        // frame): the shade a pixel or two further along holds here too. Without one, dark ground had a bright broken line
+        // round everybody who stood on it.
+        for (var k = 0; k < 8; k++) {
+            let o = (vec2i(1, 0) * (1 - (k & 2)) * (1 - (k & 1)) + vec2i(0, 1) * (1 - (k & 2)) * (k & 1)) * (1 + (k >> 2u));
+            let q = px + o;
+            if (any(q < vec2i(0)) || any(q >= vec2i(dims))) { continue; }
+            if (abs(textureLoad(fb_depth, q, 0).x - my) <= near) {
+                g = textureLoad(fb_gi, q, 0);
+                return vec4f(g.rgb * G.light.y, mix(1.0, g.a, G.light.x));
+            }
+        }
+        return vec4f(0.0, 0.0, 0.0, 0.85);
+    }
     if (G.light.w > 1.02) {
         // A still, or the first frames after a cut: the mean of two by two pixels, to one side and the other by turns. The
         // dots of `ign`, by which the shade was sampled, cancel out between neighbours; pixel by pixel they stood on shaded

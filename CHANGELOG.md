@@ -3767,6 +3767,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - A full beard thins out up the cheek and meets the sideburn before the ear and the moustache at the mouth's corners. It ends
   along the jaw, without the patch of bare skin behind it. It looked like a mask strapped on, cut to a line.
 - White and cream clothes are evenly pale: the uneven dye of coloured cloth looked like dirt on them.
+- Trousers show a leg: they are cut closer round the thigh, knee and hem, and in front the knee stands out with the cloth
+  falling back below it. They hung as wide tubes.
+- The thin plastic shopping bag is round, with creases that run down from its handles and dents from what is in it. It was a
+  grey lump with flat faces.
+- Fainter thin bright outlines beside people and things on dark ground: where last frame's shade cannot be found right at an
+  edge, that of the ground a pixel or two further along is taken.
 
 ## 0.1.0
 

@@ -169,15 +169,15 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
         // --- from the hips down
         "trousers" | "chinos" | "jeans" | "joggers" | "leggings" | "hose" | "breeches" | "shorts" | "overalls" => {
             let (cut, stuff, r, slack, ease, stop, thick) = match k {
-                "jeans" => ("jeans", "denim", if man { [0.98, 0.76, 0.66] } else { [0.93, 0.66, 0.56] }, 0.045, 0.045, -7.45, 0.0026),
+                "jeans" => ("jeans", "denim", if man { [0.95, 0.70, 0.62] } else { [0.91, 0.62, 0.54] }, 0.045, 0.045, -7.45, 0.0026),
                 "overalls" => ("jeans", "denim", [1.12, 0.92, 0.84], 0.05, 0.12, -7.4, 0.0026),
-                "chinos" => ("chinos", "twill", if man { [1.0, 0.76, 0.64] } else { [0.95, 0.68, 0.54] }, 0.04, 0.07, -7.4, 0.0022),
+                "chinos" => ("chinos", "twill", if man { [0.97, 0.70, 0.60] } else { [0.93, 0.64, 0.53] }, 0.04, 0.07, -7.4, 0.0022),
                 "joggers" => ("joggers", "jersey", [1.02, 0.86, 0.62], 0.10, 0.12, -7.3, 0.0030),
                 "leggings" => ("", "jersey", [0.0; 3], 0.0, 0.012, -7.25, 0.0012),
                 "hose" => ("", "wool", [0.0; 3], 0.012, 0.03, -7.5, 0.0016),
                 "breeches" => ("breeches", "twill", [1.12, 0.80, 0.62], 0.06, 0.14, -4.3, 0.0026),
                 "shorts" => ("chinos", "twill", [1.12, 1.0, 1.0], 0.02, 0.10, -2.9 + j(0.5), 0.0022),
-                _ => ("trousers", "twill", if (1925.0..1957.0).contains(&year) { [1.18, 1.02, 0.95] } else if (1967.0..1980.0).contains(&year) { [0.98, 0.76, 1.05] } else if man { [1.05, 0.84, 0.74] } else { [1.0, 0.76, 0.68] }, 0.032, 0.08, -7.45, 0.0022),
+                _ => ("trousers", "twill", if (1925.0..1957.0).contains(&year) { [1.18, 1.02, 0.95] } else if (1967.0..1980.0).contains(&year) { [0.98, 0.76, 1.05] } else if man { [1.01, 0.76, 0.67] } else { [0.97, 0.70, 0.62] }, 0.032, 0.08, -7.45, 0.0022),
             };
             let high = if (1830.0..1960.0).contains(&year) || k == "breeches" { 2.1 } else { 1.75 };
             Style {
