@@ -2458,7 +2458,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // patches a stride or two across: clover, darker and bluer, dry spots, and here and there grass worn thin
             let clover = smoothstep(0.52, 0.66, turf_n.x + 0.15 * turf_n.y);
             let dry = smoothstep(0.52, 0.72, 1.0 - turf_n.x + 0.25 * (turf_n.y - 0.5));
-            var sward = dull * mix(vec3f(1.0), vec3f(0.66, 0.80, 0.82), 0.8 * clover);
+            var sward = dull * mix(vec3f(1.0), vec3f(0.75, 0.84, 0.74), 0.8 * clover);
             sward = mix(sward, vec3f(k * 1.55, k * 1.24, k * 0.66), 0.6 * dry) * (0.84 + 0.32 * turf_n.y);
             // tufts a hand wide and smaller, for as long as they are wider than a pixel or two
             if (dist > 10.0 && fpm < 0.30) {
