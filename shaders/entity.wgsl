@@ -5512,9 +5512,9 @@ fn cloth_height(kind: u32, q: vec2f) -> f32 {
 // is full of: mostly dark and dull ones, few bright.
 const DYES_TOP: array<vec3f, 16> = array<vec3f, 16>(
     vec3f(0.020, 0.021, 0.024), vec3f(0.055, 0.058, 0.064), vec3f(0.20, 0.205, 0.21), vec3f(0.62, 0.61, 0.58),
-    vec3f(0.022, 0.034, 0.080), vec3f(0.075, 0.125, 0.22), vec3f(0.30, 0.40, 0.52), vec3f(0.42, 0.35, 0.25),
+    vec3f(0.022, 0.034, 0.080), vec3f(0.075, 0.125, 0.22), vec3f(0.30, 0.40, 0.52), vec3f(0.44, 0.42, 0.37),
     vec3f(0.17, 0.024, 0.030), vec3f(0.060, 0.080, 0.042), vec3f(0.028, 0.070, 0.050), vec3f(0.16, 0.085, 0.040),
-    vec3f(0.40, 0.23, 0.035), vec3f(0.36, 0.20, 0.20), vec3f(0.10, 0.050, 0.095), vec3f(0.035, 0.125, 0.14));
+    vec3f(0.40, 0.23, 0.035), vec3f(0.34, 0.14, 0.17), vec3f(0.10, 0.050, 0.095), vec3f(0.035, 0.125, 0.14));
 const DYES_LEGS: array<vec3f, 8> = array<vec3f, 8>(
     vec3f(0.018, 0.018, 0.020), vec3f(0.050, 0.052, 0.058), vec3f(0.022, 0.030, 0.060), vec3f(0.30, 0.23, 0.145),
     vec3f(0.085, 0.056, 0.036), vec3f(0.070, 0.074, 0.046), vec3f(0.15, 0.155, 0.16), vec3f(0.19, 0.15, 0.105));
@@ -5549,7 +5549,11 @@ fn redye(o: PbrOut, dye: u32) -> PbrOut {
     let kind = bits & 15u;
     if (kind == STUFF_LEATHER || kind == STUFF_SUEDE) { return p; }
     // (what was of one colour stays of one colour: a suit, a shirt and its collar)
-    let c = vec3i(p.tint * 2047.0);
+    let pat = (bits >> 4u) & 63u;
+    let worn_as = select(bits >> 10u, 0u, pat >= 11u && pat <= 16u);
+    // (the skirt of a dress, fabric.rs `BELOW`: dyed with its bodice, whose picture is this much darker than white)
+    let below = select(1.0, 0.92, (worn_as & 4u) != 0u);
+    let c = vec3i(round(p.tint / below * 1023.0));
     let h = hash2(own, c.x + c.y * 53 + c.z * 2809, 962u + kind) >> 3u;
     var to = DYES_TOP[h & 15u];
     if (what == 3u) {
@@ -5558,8 +5562,7 @@ fn redye(o: PbrOut, dye: u32) -> PbrOut {
         to = DYES_DENIM[h % 5u];
     } else {
         // (fabric.rs `worn_as`: trousers, a jacket over them, or both of one cloth)
-        let pat = (bits >> 4u) & 63u;
-        let worn = select(bits >> 10u, 0u, pat >= 11u && pat <= 16u);
+        let worn = worn_as & 3u;
         let legs = DYES_LEGS[hash2(own, 11, 963u) >> 5u & 7u];
         if (worn == 2u) {
             to = DYES_SUIT[hash2(own, 13, 963u) >> 5u & 7u];
@@ -5571,6 +5574,7 @@ fn redye(o: PbrOut, dye: u32) -> PbrOut {
             if (d.x + d.y + d.z < 0.24 && legs.x > 0.03) { to = DYES_TOP[(h + 6u) & 15u]; }
         }
     }
+    to *= below;
     let k = to / max(p.tint, vec3f(0.004));
     p.albedo *= k;
     p.sheen *= k;
@@ -6382,7 +6386,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
 
     // the photographs' lids and hollows are orange (their own soft shade, taken for colour): skin there is thin and
     // rather violet, and what light reaches a fold is no redder than the light beside it
-    let fold = (1.0 - y.z) * max(y.y * 0.55, (1.0 - (*s).ao) * 0.5) * (1.0 - lips) * near;
+    let fold = (1.0 - y.z) * min(max(y.y * 0.90, (1.0 - (*s).ao) * 0.65), 0.85) * (1.0 - lips) * near;
     // (between the lids the photographs hold the eye itself, a grey smear: the lids' wet edge and the red corner
     // get the flesh's own colour instead)
     // (the lower one looks up at the sun: as light as the skin it was a white line under every eye)
