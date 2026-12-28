@@ -523,11 +523,11 @@ fn style(s: &KitSpec) -> Style {
     if asian {
         // timber frame, white infill, paper screens, deep eaves
         wall_mat = Mat::new(M_PLASTER, r.pick(&[[0.86, 0.84, 0.78], [0.8, 0.76, 0.68], [0.9, 0.88, 0.83]]));
-        let dark = Mat::new(M_WOOD, [0.24, 0.17, 0.11]);
+        let dark = Mat::new(M_WOOD, [0.24, 0.17, 0.11]).layer(1);
         return Style {
             wall: WallKind::HalfTimber,
             wall_mat,
-            trim: Mat::new(M_WOOD, [0.2, 0.14, 0.1]),
+            trim: Mat::new(M_WOOD, r.pick(&[[0.2, 0.14, 0.1], [0.27, 0.19, 0.12], [0.16, 0.12, 0.1], [0.32, 0.25, 0.18]])).layer(1),
             frame: dark,
             sill: dark,
             door: Mat::new(M_DOOR, [0.3, 0.22, 0.15]),
@@ -4435,17 +4435,14 @@ fn shop_units(s: &KitSpec, sides: [[f32; 2]; 2], cols: &[f32]) -> Vec<([f32; 2],
         }
         cuts.push(b);
         for c in cuts.windows(2) {
-            // (neighbours do not sell the same)
-            let mut show = 1 + (r.f() * 3.99) as u8;
-            if out.last().is_some_and(|l| l.1 == show) {
-                show = 1 + show % 4;
+            // (no two shops of a house sell the same, as long as there are other trades)
+            let mut sells = 2;
+            for _ in 0..16 {
+                sells = r.pick(&[1u8, 1, 2, 2, 3, 3, 4, 4, 6, 7, 8, 9]);
+                if out.iter().all(|o| o.1 != sells) {
+                    break;
+                }
             }
-            // (some of the shops with shelves sell books, some with tables bread)
-            let sells = match show {
-                2 if r.chance(0.3) => 7,
-                3 if r.chance(0.45) => 6,
-                s => s,
-            };
             out.push(([c[0], c[1]], sells));
         }
     }
@@ -7104,7 +7101,7 @@ fn asian_house(k: &mut Kb, c: &Cx, r: &mut R) {
     let g = Mass::new(c.x, [c.z[0] + ver, c.z[1]], 1, fh, Roof::None).faces(faces);
     mass(k, &st, s, &g, r);
     // walls without windows wear charred boards against the rain, up to a man's height or to the eaves
-    let boards = Mat::new(M_WOOD, r.pick(&[[0.17, 0.14, 0.12], [0.3, 0.24, 0.18], [0.36, 0.32, 0.27]]));
+    let boards = Mat::new(M_TIMBER, r.pick(&[[0.17, 0.14, 0.12], [0.3, 0.24, 0.18], [0.36, 0.32, 0.27]])).layer(1);
     let high = if r.chance(0.5) { fh - 0.14 } else { (fh * 0.62).min(1.9) };
     for (i, (w, len)) in g.walls().into_iter().enumerate() {
         if g.faces[i] != Fa::Blind || len < 1.0 {
@@ -7141,9 +7138,15 @@ fn asian_house(k: &mut Kb, c: &Cx, r: &mut R) {
     for u in [0.08, u0 - 0.85, u0 + 0.85, c.w - 0.08] {
         bar(k, &gf, [u - 0.08, u + 0.08], [0.0, fh - 0.2], [0.0, 0.07], &wood);
     }
+    // (each house its own lattice: fine or coarse, over the whole window or its upper part with boards below)
+    let step = r.range(0.085, 0.17);
+    let low = if r.chance(0.35) { 0.55 } else { 0.0 };
     if !farm {
         for o in &ops[1..] {
-            lattice(k, &gf, [o.u0, o.u1], [o.y0, o.y1], 0.11);
+            if low > 0.0 {
+                slab(k, &gf, [o.u0, o.u1], [o.y0, o.y0 + low], [0.0, 0.05], &boards);
+            }
+            lattice(k, &gf, [o.u0, o.u1], [o.y0 + low, o.y1], step);
         }
     }
     let (sf, _) = eaves_mats(&st);
@@ -7170,17 +7173,71 @@ fn asian_house(k: &mut Kb, c: &Cx, r: &mut R) {
         let hf = f.shift(0.0, -set);
         // mushiko-mado: plaster front with slatted slots
         let (a, b) = (0.5, c.w - 0.5);
-        wall(k, &st, &hf, c.w, fh, um.top(), &[Op::new(K::Win, u0, b - a, fh + 0.75, (um.top() - fh - 1.35).max(0.5))], &st.wall_mat);
-        lattice(k, &hf, [a, b], [fh + 0.75, (um.top() - 0.6).max(fh + 1.25)], 0.14);
-        let (y0, y1) = (fh - 0.25, fh + 0.35);
-        roof_plane(k, f.at(-0.05, y0, 0.85), f.at(c.w + 0.05, y0, 0.85), f.at(c.w + 0.05, y1, -set), f.at(-0.05, y1, -set), 0.1, &st.roof_mat, &sf, &wood);
-        // shop curtain and lantern
-        let cloth = Mat::new(M_PAINT, r.pick(&[[0.12, 0.17, 0.34], [0.45, 0.12, 0.1], [0.85, 0.82, 0.74]]));
-        for i in 0..3 {
-            let a = u0 - 0.7 + i as f32 * 0.48;
-            cuboid_on(k, &gf, [a, a + 0.45], [1.45, 2.0], [0.1, 0.12], &cloth);
+        let (w0, w1) = (fh + 0.75, (um.top() - 0.6).max(fh + 1.25));
+        match r.f() {
+            // one long slot, two or three short ones with plaster between, or paper screens behind a rail
+            v if v < 0.4 => {
+                wall(k, &st, &hf, c.w, fh, um.top(), &[Op::new(K::Win, u0, b - a, w0, w1 - w0)], &st.wall_mat);
+                lattice(k, &hf, [a, b], [w0, w1], 0.14);
+            }
+            v if v < 0.72 => {
+                let n = ((b - a) / 2.2).round().max(2.0) as usize;
+                let bw = (b - a) / n as f32;
+                let ops: Vec<Op> = (0..n).map(|i| Op::new(K::Win, a + bw * (i as f32 + 0.5), bw * 0.68, w0 + 0.08, w1 - w0 - 0.16)).collect();
+                wall(k, &st, &hf, c.w, fh, um.top(), &ops, &st.wall_mat);
+                for o in &ops {
+                    lattice(k, &hf, [o.u0, o.u1], [o.y0, o.y1], step);
+                }
+            }
+            _ => {
+                let n = ((b - a) / 1.8).round().max(1.0) as usize;
+                let bw = (b - a) / n as f32;
+                let ops: Vec<Op> = (0..n).map(|i| Op::new(K::Win, a + bw * (i as f32 + 0.5), bw - 0.12, w0 - 0.1, w1 - w0 + 0.1)).collect();
+                wall(k, &st, &hf, c.w, fh, um.top(), &ops, &st.wall_mat);
+                for y in [w0 + 0.12, w0 + 0.36] {
+                    slab(k, &hf, [a, b], [y, y + 0.05], [0.12, 0.17], &wood);
+                }
+                for i in 0..=n * 2 {
+                    let u = a + (b - a) * i as f32 / (n * 2) as f32;
+                    bar(k, &hf, [u - 0.025, u + 0.025], [w0 - 0.1, w0 + 0.41], [0.12, 0.17], &wood);
+                }
+            }
         }
-        lathe(k, f.at(u0 + 1.2f32.min(u0 - 0.3), 0.0, 0.4), &[(0.1, 1.55), (0.2, 1.65), (0.22, 1.85), (0.2, 2.05), (0.1, 2.15)], 8, 0.0, true, true, &Mat::new(M_PAINT, [0.92, 0.85, 0.68]));
+        let out = r.range(0.7, 1.05);
+        let (y0, y1) = (fh - 0.25, fh + 0.35);
+        roof_plane(k, f.at(-0.05, y0, out), f.at(c.w + 0.05, y0, out), f.at(c.w + 0.05, y1, -set), f.at(-0.05, y1, -set), 0.1, &st.roof_mat, &sf, &wood);
+        // shop curtain and lantern
+        // (houses where nobody sells anything have neither, and no two shops hang them alike)
+        let sells = s.category == "commercial" || r.chance(0.25);
+        if sells && r.chance(0.8) {
+            let cloth = Mat::new(M_PAINT, r.pick(&[[0.12, 0.17, 0.34], [0.45, 0.12, 0.1], [0.85, 0.82, 0.74], [0.3, 0.24, 0.15], [0.16, 0.26, 0.2], [0.33, 0.18, 0.32]])).layer(COAT);
+            // short over the door, long to the knee, or one row along the whole front
+            let (u, y) = match r.f() {
+                v if v < 0.5 => ([u0 - 0.72, u0 + 0.72], [r.range(1.35, 1.55), 2.0]),
+                v if v < 0.75 => ([u0 - 0.6, u0 + 0.6], [r.range(0.75, 1.0), 2.0]),
+                _ => ([0.3, c.w - 0.3], [2.0, 2.3f32.min(fh - 0.42).max(2.15)]),
+            };
+            let n = ((u[1] - u[0]) / r.range(0.34, 0.6)).round().max(2.0);
+            let w = (u[1] - u[0]) / n;
+            for i in 0..n as usize {
+                let a = u[0] + i as f32 * w;
+                cuboid_on(k, &gf, [a, a + w - 0.03], y, [0.1, 0.12], &cloth);
+            }
+        }
+        if sells && r.chance(0.55) {
+            // round or long lamps of oiled paper, white or red, one or a pair, under the edge of the eave
+            let paper = Mat::new(M_PAINT, r.pick(&[[0.92, 0.85, 0.68], [0.9, 0.84, 0.72], [0.62, 0.13, 0.08]])).layer(COAT);
+            let (rad, tall) = r.pick(&[(0.2, 0.3), (0.15, 0.5), (0.24, 0.62), (0.13, 0.26)]);
+            let top = (fh - 0.38 - r.range(0.0, 0.3)).max(1.95 + tall * 0.5);
+            let side = if r.chance(0.5) { 1.0 } else { -1.0 };
+            let e = r.range(0.95, 1.35).min(u0 - 0.3);
+            let both = r.chance(0.3);
+            for q in [side, -side].into_iter().take(1 + both as usize) {
+                let p = f.at(u0 + e * q, 0.0, out * 0.5);
+                lathe(k, p, &[(rad * 0.5, top - tall), (rad * 0.92, top - tall * 0.8), (rad, top - tall * 0.5), (rad * 0.92, top - tall * 0.2), (rad * 0.5, top)], 10, 0.0, true, true, &paper);
+                lathe(k, p, &[(rad * 0.52, top), (rad * 0.52, top + 0.03), (0.012, top + 0.031), (0.012, fh)], 6, 0.0, false, false, &wood);
+            }
+        }
     } else {
         // engawa: a boarded veranda under the thatch
         cuboid(k, [c.x[0] + 0.2, c.x[1] - 0.2], [0.05, 0.42], [c.z[0], c.z[0] + ver], &Mat::new(M_WOOD, [0.44, 0.33, 0.22]));

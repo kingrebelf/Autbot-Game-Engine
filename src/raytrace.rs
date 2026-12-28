@@ -410,8 +410,8 @@ struct Panes {
 
 fn sort_panes(verts: &[Vertex], idx: Vec<u32>) -> Panes {
     let of = |t: &[u32]| match verts.get(t[0] as usize) {
-        // (a shop's glass has what it sells, 0 to 7, for blue: kit_building.rs `Kb::show`)
-        Some(v) if v.flags & 0xff == MAT_GLASS => 1 + (v.color.to_le_bytes()[2] < 8) as usize,
+        // (a shop's glass has what it sells, 0 to 9, for blue: kit_building.rs `Kb::show`)
+        Some(v) if v.flags & 0xff == MAT_GLASS => 1 + (v.color.to_le_bytes()[2] < 10) as usize,
         _ => 0,
     };
     if !idx.chunks_exact(3).any(|t| of(t) > 0) {
