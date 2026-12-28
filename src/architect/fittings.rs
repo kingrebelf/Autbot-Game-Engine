@@ -70,7 +70,7 @@ impl F {
             "icon_niche" => self.niche(),
             "light_switch" => self.switch(),
             "hydroponic_rack" => self.hydroponics(),
-            k if ["lamp", "led", "pendant", "sconce", "torch", "strip", "track_spots", "downlight", "shade_light"].iter().any(|s| k.contains(s)) => self.lamp(k),
+            k if ["lamp", "led", "pendant", "sconce", "torch", "strip", "track_spots", "downlight", "shade_light", "high_bay", "batten"].iter().any(|s| k.contains(s)) => self.lamp(k),
             _ => return false,
         }
         true
@@ -2211,6 +2211,28 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
                     let back = a + (a - b) * 0.25;
                     self.k.turned_between(back, b, &[(0.0, 0.0), (0.024, 0.0), (0.031, 0.08), (0.033, 0.3), (0.036, 1.0), (0.032, 1.0), (0.027, 0.86)], 18, &iron);
                     self.k.turned_between(back, b, &[(0.029, 0.9), (0.0, 0.9)], 16, &glow);
+                }
+            }
+            // a sheet metal shade on a chain, the glow inside it; since LEDs a flat ribbed drum
+            "high_bay" => {
+                let white = plain([0.3, 0.3, 0.29], 0.4);
+                self.k.turned(Vec3::ZERO, &[(0.0, 0.02), (w * 0.9, 0.02)], 28, [1.0; 2], &glow);
+                self.k.turned(Vec3::ZERO, &[(w * 0.9, 0.024), (w * 0.95, 0.0), (w, 0.004), (w, 0.03), (w * 0.86, 0.05), (w * 0.62, 0.06), (w * 0.6, 0.13), (w * 0.3, 0.14), (w * 0.28, 0.19), (0.0, 0.19)], 28, [1.0; 2], &white);
+                for i in 0..20 {
+                    let a = i as f32 * TAU / 20.0;
+                    let t = v3(a.cos(), 0.0, a.sin());
+                    self.k.block(t * (w * 0.74) + Vec3::Y * 0.085, [t, Vec3::Y, t.cross(Vec3::Y)], v3(w * 0.13, 0.036, 0.0025), &white);
+                }
+                self.k.tube(&[v3(0.0, 0.18, 0.0), v3(0.0, h, 0.0)], 0.005, 6, &iron);
+                self.k.tube(&[v3(0.05, 0.17, 0.0), v3(0.035, (h * 0.5).max(0.3), 0.01), v3(0.02, h, 0.0)], 0.004, 6, &iron);
+            }
+            // a sealed strip light with end caps
+            "batten" => {
+                let white = plain([0.36, 0.36, 0.35], 0.45);
+                self.k.soft([-w + 0.03, 0.0, -d * 0.72], [w - 0.03, h * 0.62, d * 0.72], 0.02, &glow);
+                self.k.bx([-w + 0.02, h * 0.55, -d], [w - 0.02, h, d], &white);
+                for s in [-1.0, 1.0] {
+                    self.k.soft([s * w - s * 0.045, 0.0, -d * 0.86], [s * w, h, d * 0.86], 0.01, &white);
                 }
             }
             "downlight" => {
