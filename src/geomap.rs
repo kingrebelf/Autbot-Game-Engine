@@ -12,7 +12,7 @@
 
 use crate::geology::{self, GeoMap, GeoRules, Overview, H, NB, OFFSET, W};
 use crate::procgen::{mix, smoothstep, vnoise3, WPos};
-use glam::{DVec3, IVec2, Vec2, Vec3};
+use glam::{IVec2, Vec2, Vec3};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -110,30 +110,6 @@ pub fn cell_of(up: Vec3) -> (IVec2, Vec2) {
     (IVec2::new(2048 + b + f.x as i32, 1024 + c + f.y as i32), Vec2::new(o - f.x, q - f.y))
 }
 
-/// The same for a place in metres, to the millimetre: a direction of three f32 is up to 5 cm out, which shows on a
-/// brook's steep bank. The GPU works it out from whole numbers (geo_octant in planet.wgsl).
-pub fn cell_at(p: DVec3) -> (IVec2, Vec2) {
-    fn oct(a: f64, b: f64) -> f64 {
-        let ang = |t: f64| {
-            let s = t * t;
-            (512.0 / 0.785_409_6) * t * (0.999_866 + s * (-0.330_299_5 + s * (0.180_141 + s * (-0.085_133 + s * 0.020_835_1))))
-        };
-        if a <= b { ang(a / b.max(1.0e-20)) } else { 1024.0 - ang(b / a) }
-    }
-    let mut x = oct(p.z.abs(), p.x.abs());
-    if p.x < 0.0 {
-        x = 2048.0 - x;
-    }
-    if p.z > 0.0 {
-        x = -x;
-    }
-    let mut y = oct(p.y.abs(), (p.x * p.x + p.z * p.z).sqrt());
-    if p.y > 0.0 {
-        y = -y;
-    }
-    (IVec2::new(2048 + x.floor() as i32, 1024 + y.floor() as i32), Vec2::new((x - x.floor()) as f32, (y - y.floor()) as f32))
-}
-
 fn weights(f: f32) -> [f32; 3] {
     let t = f - 0.5;
     [0.5 * (0.5 - t) * (0.5 - t), 0.75 - t * t, 0.5 * (0.5 + t) * (0.5 + t)]
@@ -171,7 +147,7 @@ impl PlanetMap {
 
     /// The map at `p` (a point on the datum sphere, `up` its direction). Without `water` only the land. Twin of `geo_at` in planet.wgsl.
     pub fn at(&self, p: WPos, up: Vec3, water: bool) -> GeoAt {
-        let (mut c, mut f) = cell_at(p.to_d());
+        let (mut c, mut f) = cell_of(up);
         let my = std::f32::consts::PI * self.radius / 2048.0;
         let r = (up.x * up.x + up.z * up.z).sqrt().max(0.02);
         let mx = my * r;
