@@ -67,7 +67,7 @@ fn crop_look(c: i32) -> Crop {
         case 1: { return Crop(0.20, 0.13, 0.0036, 0.55, 0.10, 0.0, vec3f(0.050, 0.085, 0.024), vec3f(0.092, 0.150, 0.040)); }
         case 2: { return Crop(0.26, 0.13, 0.0560, 0.95, 0.03, 0.0, vec3f(0.050, 0.078, 0.027), vec3f(0.076, 0.112, 0.038)); }
         case 5: { return Crop(0.46, 0.20, 0.0042, 0.50, 0.05, 0.0, vec3f(0.050, 0.082, 0.022), vec3f(0.115, 0.165, 0.042)); }
-        default: { return Crop(0.13, 0.07, 0.0021, 0.12, 0.23, 0.04, vec3f(0.230, 0.180, 0.095), vec3f(0.335, 0.270, 0.150)); }
+        default: { return Crop(0.13, 0.07, 0.0021, 0.12, 0.23, 0.0, vec3f(0.230, 0.180, 0.095), vec3f(0.335, 0.270, 0.150)); }
     }
 }
 // What sets one plant of a planted row apart from its neighbours (x, y: about -0.7 to 0.7). Noise, not a hash: the tufts
@@ -89,6 +89,8 @@ fn crop_stand(crop: i32, p: vec2f) -> vec2f {
 // How tall the plants stand for being near the field's edge, 0.40 to 1: poor and trodden, so the crop rises from its margin
 // instead of standing there like a wall (tuft_make puts it in the free bits beside the crop's number).
 fn crop_rim(t: Tuft) -> f32 { return 0.40 + 0.60 * f32((u32(t.a.w) >> 12u) & 31u) / 31.0; }
+// The same bits in a cut field: how much loose straw lies there, 0 to 1.
+fn straw_lies(t: Tuft) -> f32 { return f32((u32(t.a.w) >> 12u) & 31u) / 31.0; }
 // Wild oats and late shoots stand over the ripe grain here and there.
 fn oats(s: u32) -> bool { return rand_u(s + 61u) < 0.13; }
 // Its colour at height t: no two plants alike, and broad drifts over the field: richer soil keeps the grain green longer,
@@ -101,7 +103,7 @@ fn crop_color(k: Crop, p: vec2f, s: u32, t: f32, rim: f32) -> vec3f {
     let planted = k.w > 0.02;
     var c = mix(k.low, k.top, smoothstep(0.05, 0.85, t)) * (0.68 + 0.54 * rand_u(s + 41u) + 0.50 * drift + 0.32 * small);
     // (straw that has been cut stays straw, and a leaf crop pales on poor soil instead of turning blue)
-    c *= mix(vec3f(1.0), select(vec3f(0.72, 1.00, 0.68), vec3f(1.14, 1.04, 0.80), planted), smoothstep(-0.05, 0.6, -drift) * select(1.0, k.late, ripe)) * mix(vec3f(1.07, 0.98, 0.86), vec3f(0.90, 1.02, 1.04), rand_u(s + 43u));
+    c *= mix(vec3f(1.0), select(vec3f(0.72, 1.00, 0.68), vec3f(1.14, 1.04, 0.80), planted), smoothstep(-0.05, 0.6, -drift) * select(1.0, k.late, ripe)) * mix(vec3f(1.07, 0.98, 0.86), select(vec3f(0.90, 1.02, 1.04), vec3f(1.02, 0.96, 0.98), ripe && k.late == 0.0), rand_u(s + 43u));
     if (planted) {
         // each plant its own green: a deep one, a yellowish one, one that is starving
         let one = plant_of(p);
@@ -248,8 +250,12 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
             if (rand_u(h0 + 31u) > smoothstep(0.0, 2.0, f.edge + 1.5 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.045, 67u).x + 0.7 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.12, 66u).x) || (mul > 1 && (crop == 1 || crop == 2 || crop == 7))) { return out; }
             // the sprayer's wheels keep two tracks open, every 12 m (as entity.wgsl crop_rows paints them)
             let tl = fract(f.across / 12.0) * 12.0;
-            if (crop <= 1 && min(abs(tl - 5.0), abs(tl - 6.9)) < 0.24) { return out; }
-            if (crop == 7) { row = rot * f.along; }
+            if ((crop <= 1 || crop == 7) && min(abs(tl - 5.0), abs(tl - 6.9)) < 0.24) { return out; }
+            if (crop == 7) {
+                row = rot * f.along;
+                // (a cut field's rim says how much loose straw lies here: the windrows of entity.wgsl crop_rows, every 6 m)
+                rim = smoothstep(0.50, 0.90, abs(fract(f.across / 6.0) * 2.0 - 1.0) + 0.12 * (rand_u(h0 + 35u) - 0.5));
+            }
             off += f.to_row;
             wp = wpos_add(wp, f.to_row);
             flat += rot * f.to_row;
@@ -573,9 +579,9 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
             let side = f32(i32(rand_u(bseed + 5u) * 3.0) - 1) * 0.17;
             root = p + cb.out * ((rand_u(bseed + 1u) - 0.5) * SPACING * 1.1) + vec2f(-cb.out.y, cb.out.x) * (side + 0.028 * (rand_u(bseed + 6u) - 0.5));
             let sunk = select(1.0, 1.0 - smoothstep(UNDER_FROM, UNDER_TO, away), under);
-            height = (0.105 + 0.035 * r2 + 0.03 * vnoise_d(p * 0.31 + 7.7, 64u).x) * select(1.0, 0.45, r3 > 0.86) * mix(0.8, 1.0, crop_rim(tuft)) * sunk;
+            height = (0.105 + 0.035 * r2 + 0.03 * vnoise_d(p * 0.31 + 7.7, 64u).x) * select(1.0, 0.45, r3 > 0.86) * sunk;
             lean = 0.05 + 0.40 * r3 * r3;
-            lying = under && rand_u(bseed + 40u) < 0.66;
+            lying = under && rand_u(bseed + 40u) < mix(0.22, 0.85, straw_lies(tuft));
             if (lying) {
                 root = p + (vec2f(rand_u(bseed + 1u), rand_u(bseed + 5u)) - 0.5) * SPACING * 1.15;
                 height = (0.06 + 0.30 * r2 * r2) * sunk;
@@ -794,7 +800,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
         // (close by a card's row of teeth is a comb: there every stalk stands by itself)
         if (crop == 7 && rand_u(cseed + 9u) > smoothstep(7.0, 14.0, length(relc))) { return o; }
         let k = crop_look(crop);
-        ch = k.h * select((0.55 + 0.35 * rand_u(cseed + 3u)) * crop_stand(crop, p).x, 0.75 + 0.3 * rand_u(cseed + 3u), crop == 7) * crop_rim(tuft) * fade;
+        ch = k.h * select((0.55 + 0.35 * rand_u(cseed + 3u)) * crop_stand(crop, p).x, 0.75 + 0.3 * rand_u(cseed + 3u), crop == 7) * select(crop_rim(tuft), 1.0, crop == 7) * fade;
     }
     let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
     // Where grass is thin (under trees, on stony ground) nothing hides a card's row of blades: it reads as a comb.

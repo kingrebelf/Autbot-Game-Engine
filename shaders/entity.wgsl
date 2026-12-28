@@ -2161,8 +2161,8 @@ fn field_leaf(uv: vec2f, size: f32, tone: vec3f) -> Mt {
 }
 
 // Loose straw on the ground, stalk by stalk, lying across each other every way: x how far a stalk covers the place, y its
-// tone, z how far the place is in the shade of one. A stalk thinner than a pixel (fw) covers it in part.
-fn loose_straw(uv: vec2f, fw: f32) -> vec3f {
+// tone, z how far the place is in the shade of one; `much` how much of it lies there, 0 to 1. A stalk thinner than a pixel (fw) covers it in part.
+fn loose_straw(uv: vec2f, fw: f32, much: f32) -> vec3f {
     var o = vec3f(0.0);
     for (var i = 0u; i < 6u; i++) {
         // (each layer its own way round and its own size, from broken bits to whole stalks)
@@ -2173,7 +2173,7 @@ fn loose_straw(uv: vec2f, fw: f32) -> vec3f {
         q.x += 0.21 * h1(vec2f(floor(q.y / 0.04), 0.0), 331u + i);
         let c = floor(q / vec2f(0.21, 0.04));
         let r = h1(c, 301u + i);
-        if (r > 0.70) { continue; }
+        if (r > 0.08 + 0.90 * much) { continue; }
         let r2 = h1(c, 311u + i);
         let r3 = h1(c, 321u + i);
         let e = q - (c + 0.5) * vec2f(0.21, 0.04);
@@ -2206,13 +2206,18 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
             let st2 = surf_at(S_THATCH, 4.7, vec2f(uv.y + 0.6 * n2, uv.x), false);
             var b = vec3f(0.225, 0.176, 0.100) * (0.82 + 0.36 * n + 0.16 * n2);
             var cover = 0.92;
+            var lies = 0.0;
             if (layer == 7u) {
                 b = vec3f(0.25, 0.205, 0.12) * (0.85 + 0.25 * n);
                 let row = smoothstep(0.55, 0.9, abs(fract(y / 6.0) * 2.0 - 1.0) + 0.15 * n2);
-                // stubble in drill rows 15 cm apart with soil between, under the windrows a thick mat
-                let r = smoothstep(0.35, 0.75, abs(fract(y / 0.15) * 2.0 - 1.0) + 0.35 * (st.h - 0.5) + 0.2 * n2);
+                // stubble in drill rows 17 cm apart (where grass.wgsl stands its stalks) with soil between, under the windrows
+                // a thick mat
+                let r = smoothstep(0.35, 0.75, abs(fract(uv.y / 0.17) * 2.0 - 1.0) + 0.35 * (st.h - 0.5) + 0.2 * n2);
                 cover = mix(mix(0.62, 0.35 + 0.55 * r, detail), 0.96, row);
                 b = mix(b, vec3f(0.29, 0.225, 0.11), row * 0.6);
+                // loose straw: thick in the windrows, elsewhere what the rake left, in wisps caught along the rows
+                let wisp = smoothstep(-0.10, 0.55, vn(uv * vec2f(0.55, 1.3), 341u) + 0.5 * n2);
+                lies = max(row, wisp * (0.22 + 0.36 * r));
             }
             var o = mt(b * mix(vec3f(1.0), st.c, 1.1) * mix(vec3f(1.0), st2.c, 0.6), st.h * 0.03 * detail, 0.92);
             o.g = vec2f(st.g.y, st.g.x) + vec2f(st2.g.y, st2.g.x) * 0.4;
@@ -2224,11 +2229,11 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
             let close = 1.0 - smoothstep(0.012, 0.075, fw);
             if (layer == 7u && close > 0.0) {
                 // (close by the scan of a thatch is a crust of chips: there the straw is stalks, on earth with a little chaff)
-                mat = mix(mat, 0.42 + 0.16 * n2, close);
+                mat = mix(mat, 0.10 + 0.55 * lies + 0.10 * n2, close);
                 o.h *= 1.0 - close;
                 o.g *= 1.0 - 0.7 * close;
                 // (fw is a pixel's long side on the ground; its mean one is what a stalk lying any way has to cover)
-                let ls = loose_straw(uv + 0.01 * n2, min(fw, sqrt(fw * 0.004)));
+                let ls = loose_straw(uv + 0.01 * n2, min(fw, sqrt(fw * 0.004)), lies * (1.0 - 0.8 * tram));
                 var base = mt_over(ground, o, mix(mat, cover, paint) * (1.0 - 0.8 * tram));
                 base.ao *= 1.0 - 0.35 * ls.z * close;
                 var stalk = mt(vec3f(0.300, 0.240, 0.140) * ls.y, base.h, 0.7);

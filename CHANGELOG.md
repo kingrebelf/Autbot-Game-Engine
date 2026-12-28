@@ -58,6 +58,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Finer ground close by
+- Within 75 m or so the ground has a corner every half metre, twice as many each way as before. Banks of brooks, edges of snow and cut
+  earth are smooth lines instead of saw teeth, and stones on a steep bank keep their shape.
+
 ### Village greens
 - A lawn or village green on level land keeps its mown, uneven look into the distance, with tufts, dry spots and worn earth. Past
   the last blades, 26 m from the eye, it turned into a smooth sheet of bright green.
@@ -3755,6 +3759,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - A cut grain field shows stiff stalks cut off square in their drill rows, with fallen straw between, instead of combs.
 - Straw on a cut grain field lies as single stalks across each other; close by the ground no longer looks like a crust of
   chips. The cut stalks are straw-coloured everywhere, not green near the eye.
+- That straw lies thick in the windrows and in wisps elsewhere, with bare earth and wheel tracks between.
 - Vegetables in a field differ in size and green, stand a few fingers off their mark, and here and there one has failed.
 
 ### People: hems, trousers, ways to stand (people version 96)
