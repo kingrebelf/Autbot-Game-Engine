@@ -811,12 +811,13 @@ fn plaster(uv: vec2f, base: vec3f, fw: f32, stony: bool) -> Mt {
     }
     if (stony && uv.y < 0.9) {
         // (a coat that has been kept up is whole)
-        let foot = -0.25 * (1.0 - smoothstep(0.3, 0.6, g_age)) + 0.16 + 0.26 * vn(vec2f(uv.x * 0.55, 3.0), 133u) + 0.14 * vn(uv * 2.6, 135u) + 0.05 * vn(uv * 11.0, 136u);
+        let foot = -0.25 * (1.0 - smoothstep(0.3, 0.6, g_age)) + 0.16 + 0.26 * vn(vec2f(uv.x * 0.55, 3.0), 133u) + 0.09 * vn(uv * 2.6, 135u) + 0.018 * vn(uv * 11.0, 136u);
         let off = 1.0 - smoothstep(foot - 0.008 - fw, foot + 0.008 + fw, uv.y);
         // the broken edge of the coat: a pale lip that shades the stones under it
         let lip = smoothstep(foot - 0.05, foot, uv.y) * off;
         if (off > 0.0) {
-            let q = rubble(uv, vec3f(0.34, 0.31, 0.26), fw);
+            // (stones of the land that the colour of the coat came from as well)
+            let q = rubble(uv, mix(vec3f(0.36, 0.33, 0.28), base * (0.40 / max(lum(base), 0.05)), 0.5), fw);
             o.alb = mix(o.alb, q.alb, off);
             o.rough = mix(o.rough, q.rough, off);
             o.g = mix(o.g, q.g, off);
@@ -875,8 +876,9 @@ fn timber_boards(uv: vec2f, base: vec3f, fw: f32, planed: bool) -> Mt {
     let r = h1(vec2f(cell, 1.0), 71u);
     let r2 = h1(vec2f(cell, 1.0), 73u);
     let far = smoothstep(0.02, 0.08, fw);
-    var t = surf(S_WOOD, vec2f(uv.x, uv.y) + vec2f(r * 7.0, r2 * 9.0));
-    if (planed) { t = planed_wood(t); }
+    let at = vec2f(uv.x, uv.y) + vec2f(r * 7.0, r2 * 9.0);
+    var t: Srf;
+    if (planed) { t = planed_wood(at, false); } else { t = surf(S_WOOD, at); }
     let d = min(f, bw - f);
     let gap = 0.003 + 0.003 * r2;
     let on = mix(covers(d + (t.h - 0.5) * 0.002, gap, fw), 0.95, far);
@@ -892,10 +894,19 @@ fn timber_boards(uv: vec2f, base: vec3f, fw: f32, planed: bool) -> Mt {
     return o;
 }
 
-// Wood that a carpenter planed: the grain shows, but hardly to the hand.
-fn planed_wood(t: Srf) -> Srf {
+// Wood that a carpenter sawed and planed, the grain along v (`turn`: along u): long fine lines, and no knots as large as
+// a hand. The grain shows, but hardly to the hand.
+fn planed_wood(at: vec2f, turn: bool) -> Srf {
+    let dx = g_dux;
+    let dy = g_duy;
+    let fine = select(vec2f(1.9, 0.62), vec2f(0.62, 1.9), turn);
+    g_dux *= fine;
+    g_duy *= fine;
+    let t = surf_at(S_WOOD, 0.7, at * fine, turn);
+    g_dux = dx;
+    g_duy = dy;
     var o = t;
-    o.g *= 0.30;
+    o.g *= 0.22;
     o.c = mix(vec3f(1.0), t.c, 0.55);
     o.ao = mix(1.0, t.ao, 0.4);
     return o;
@@ -903,8 +914,8 @@ fn planed_wood(t: Srf) -> Srf {
 
 // Bare timber: beams, posts and frames, the grain along u (as the kit lays it).
 fn wood(uv: vec2f, base: vec3f, fw: f32, planed: bool) -> Mt {
-    var t = surf_at(S_WOOD, 0.7, uv, true);
-    if (planed) { t = planed_wood(t); }
+    var t: Srf;
+    if (planed) { t = planed_wood(uv, true); } else { t = surf_at(S_WOOD, 0.7, uv, true); }
     var b = sat(base, 0.52) * 1.15 * t.c;
     b = mix(b, (0.45 * lum(b) + 0.05) * vec3f(1.0, 0.96, 0.9) * t.c, 0.2 + 0.5 * g_age);
     var o = mt(b, 0.0, 0.86);
@@ -1040,7 +1051,8 @@ fn concrete(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     return o;
 }
 
-fn mud(uv: vec2f, base: vec3f, fw: f32) -> Mt {
+// `clay`: no bricks inside, but clay with chopped straw, laid on in layers (East Asian garden walls)
+fn mud(uv: vec2f, base: vec3f, fw: f32, clay: bool) -> Mt {
     let t = surf(S_RENDER, uv * 0.8);
     let s = surf(S_SPLIT, uv * 0.55 + 3.0);
     let u = surf_at(S_PLASTER, 5.3, uv + 1.7, false);
@@ -1064,8 +1076,16 @@ fn mud(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     let row = floor(uv.y / 0.12);
     let bx = uv.x / 0.36 + 0.5 * (row - 2.0 * floor(row * 0.5));
     let q = vec2f(fract(bx) * 0.36, fract(uv.y / 0.12) * 0.12);
-    let joint = 1.0 - smoothstep(0.004, 0.016 + fw, min(min(q.x, 0.36 - q.x), min(q.y, 0.12 - q.y)));
+    var joint = 1.0 - smoothstep(0.004, 0.016 + fw, min(min(q.x, 0.36 - q.x), min(q.y, 0.12 - q.y)));
+    if (clay) {
+        // the layers it was built up in show as faint lines, and the straw lies thick
+        joint = 0.6 * smoothstep(0.35, 0.9, vn(vec2f(uv.x * 0.8, uv.y * 11.0), 133u));
+        let fibre = smoothstep(0.55, 0.85, vn(uv * vec2f(38.0, 120.0) + 0.6 * vn(uv * 9.0, 135u), 134u)) * (1.0 - smoothstep(0.004, 0.02, fw));
+        let deep = b * vec3f(0.80, 0.74, 0.66) * (0.90 + 0.18 * s.c);
+        b = mix(b, mix(deep * (1.0 - 0.3 * joint), vec3f(0.40, 0.32, 0.18), 0.45 * fibre), 0.8 * bare);
+    } else {
     b = mix(b, b * (0.70 + 0.25 * h1(vec2f(floor(bx), row), 134u)) * (1.0 - 0.35 * joint * (1.0 - smoothstep(0.02, 0.06, fw))), bare);
+    }
     b *= 1.0 - 0.5 * p.x;
     var o = mt(b, 0.0, 0.95);
     o.g = t.g * 0.55 + s.g * 0.3 + u.g * 0.3;
@@ -2351,7 +2371,8 @@ fn hedge(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
 }
 
 // Stone streets. Layer 0: squared setts laid in rows across the street; 1: rounded cobbles as they came from the river.
-fn cobbles(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
+// `loose`: 0 on the street, 1 where its edge has gone into the ground (kit.rs `road`)
+fn cobbles(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, loose: f32) -> Mt {
     // the bed gave way here and there: dips a cart's width across
     let sag = vn(uv * vec2f(0.45, 0.8), 252u);
     // wheels and feet keep the middle bright, dirt and moss gather towards the walls
@@ -2403,6 +2424,10 @@ fn cobbles(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
         dome = smoothstep(-0.004, 0.030, min(fu, 0.118 - fu) + round) * smoothstep(-0.004, 0.034, dv + round);
     }
     let many = 1.0 - smoothstep(size * 0.6, size * 2.4, fw);
+    // towards the edge the stones have come loose one by one and sunk away, and the grass has grown in
+    let out_ = smoothstep(0.42, 0.52, loose + 0.24 * vn(wq * 1.1, 272u) + 0.14 * vn(wq * 3.7, 273u) + 0.20 * (r - 0.5) * many) * step(0.002, loose);
+    stone *= 1.0 - out_;
+    dome *= 1.0 - out_;
     r = mix(0.5, r, many);
     r2 = mix(0.5, r2, many);
     dome = mix(0.75, dome, many);
@@ -2430,7 +2455,12 @@ fn cobbles(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     let moss = smoothstep(0.25, 0.75, vn(wq * 0.8, 260u) + 0.5 * vn(uv * 5.3, 263u) + 0.40 - 1.1 * used);
     // (sand, grit and dust trodden in up to the shoulders of the stones, not a black gap)
     let grit = 1.0 + 0.5 * n + 0.35 * fbm_aa(uv * 60.0, 2u, 271u, 60.0, fw);
-    let earth = mix(vec3f(0.062, 0.053, 0.042) * grit, vec3f(0.050, 0.060, 0.026), moss);
+    var earth = mix(vec3f(0.062, 0.053, 0.042) * grit, vec3f(0.050, 0.060, 0.026), moss);
+    if (out_ > 0.0) {
+        let turf = lawn_mat(uv, vec3f(0.062, 0.068, 0.030), fw, wq);
+        let bald = smoothstep(0.0, 0.5, vn(wq * 0.9, 274u) + 0.5 * vn(wq * 4.1, 275u));
+        earth = mix(earth, mix(turf.alb, vec3f(0.092, 0.078, 0.056) * grit, 0.75 * bald), out_);
+    }
     let fill = clamp(1.0 - stone + 0.55 * moss * (1.0 - dome) + 0.35 * smoothstep(0.35, 0.8, -sag) * (1.0 - dome), 0.0, 1.0);
     var o = mt(mix(b, earth, fill), max(dome * 0.009, 0.0042 + 0.0012 * n) + (r - 0.5) * 0.004 * many * stone + sag * 0.012 + n * 0.0012, mix(0.93, 0.66 - 0.16 * top, 1.0 - fill));
     o.ao = mix(0.55, 1.0, mix(0.7, smoothstep(0.0, 0.45, dome), many));
@@ -2529,6 +2559,13 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
         let trod = clamp(0.75 + 0.5 * vn(wq * 0.23, 253u) - 0.13 * abs(uv.y), 0.0, 1.0);
         let loose = smoothstep(0.35, 0.8, 1.0 - trod + 0.35 * n);
         b *= mix(1.0 + 0.10 * trod, 1.16, loose);
+        // here swept and dry, there still dark from the morning's water and the slops of a kitchen, with grit washed
+        // out of it, and straw off the carts
+        let wet_ = smoothstep(0.12, 0.55, fbm_aa(wq * 0.38 + 17.0, 4u, 276u, 0.38, fw) + 0.25 * vn(wq * 0.09, 277u));
+        b *= mix(vec3f(1.10, 1.09, 1.06), vec3f(0.66, 0.63, 0.61), wet_);
+        rough -= 0.12 * wet_;
+        let straw = smoothstep(0.62, 0.8, vn(rot2(uv) * vec2f(9.0, 95.0), 278u)) * smoothstep(0.0, 0.5, vn(wq * 0.55, 279u)) * (1.0 - smoothstep(0.004, 0.02, fw));
+        b = mix(b, vec3f(0.36, 0.29, 0.16), 0.55 * straw);
         // the ways most people take, one on either side of the carts: dry, pale and smooth, winding a little
         let sway = 0.55 * vn(vec2f(uv.x * 0.06, 4.5), 268u) + 0.18 * vn(vec2f(uv.x * 0.31, 6.5), 268u);
         // (nor on a square, nor across a junction, where the lines of two streets would be cut off at each other)
@@ -2684,7 +2721,7 @@ fn paving(uv: vec2f, base: vec3f, px: vec2f, layer: u32, wq: vec2f) -> Mt {
     let slab = select((1.0 - smoothstep(size.x * 0.2, size.x * 0.78, px.x)) * (1.0 - smoothstep(size.y * 0.2, size.y * 0.78, px.y)), 1.0 - smoothstep(small * 0.2, small * 0.78, fw), block);
     let r = mix(0.5, h1(cell, 223u), slab);
     let r2 = mix(0.5, h1(cell, 232u), slab);
-    let anew = select(0.0, slab, poured && r2 > 0.93);
+    let anew = select(0.0, slab, poured && r2 > 0.93 && (layer & 32u) == 0u);
     var b = base * mix(1.0, 0.86 + 0.28 * r, select(select(1.15, 0.4, bay), 1.0, block)) * mix(vec3f(1.0), vec3f(1.05, 1.0, 0.93), r2);
     b *= 1.0 + 0.16 * anew;
     if (place) {
@@ -5840,7 +5877,7 @@ fn shade(i: VOut) -> vec4f {
         case 47u: { m = paint(uv, base, fw, layer); }
         case 52u: { m = door(uv, base, fw, layer); }
         case 42u: { m = concrete(uv, base, fw, layer); wall = true; }
-        case 48u: { m = mud(uv, base, fw); wall = true; }
+        case 48u: { m = mud(uv, base, fw, (layer & 1u) == 1u); wall = true; }
         case 37u: { m = tiles(uv, base, fw, layer); }
         case 38u: { m = slate(uv, base, fw, layer); }
         case 39u: { m = thatch(uv, base, fw); }
@@ -5850,7 +5887,7 @@ fn shade(i: VOut) -> vec4f {
         case 51u: { m = solar(uv, fw, layer); }
         case 43u: { m = asphalt(uv, base, px, layer, u32(i.tint * 3.0 + 0.5), wq); }
         case 66u: { m = highway(uv, base, i.tint, px, layer, wq); }
-        case 44u: { m = cobbles(uv, base, fw, layer, wq); }
+        case 44u: { m = cobbles(uv, base, fw, layer, wq, i.tint); }
         case 45u: {
             if ((layer & 64u) != 0u) {
                 // (its edge is cut out of the sheet blade by blade, so the grass it runs through is the ground's own)

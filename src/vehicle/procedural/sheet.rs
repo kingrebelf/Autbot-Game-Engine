@@ -2,7 +2,7 @@
 //! of it where a signed distance (metres, negative inside) is below zero. The cut edge is rolled over and turned in, so a
 //! door has the thickness and the soft edge that catch the light, and the gap beside it is a real gap.
 
-use super::piece::{Mat, Piece};
+use super::piece::{Mat, Piece, BUMPER, PAINT, SHUT};
 use glam::{DVec2, DVec3};
 use std::collections::HashMap;
 
@@ -159,8 +159,10 @@ impl Panel<'_> {
         if self.edge.depth <= 0.0 {
             return;
         }
-        // the rolled edge: three more rows along the rim
-        let mut rows: HashMap<u32, [u32; 3]> = HashMap::new();
+        // the rolled edge: three more rows along the rim. (Little light finds its way down between two panels, and lamps
+        // cast no shadows that fine: painted like the panel, the side of a door shone white in its gap by night)
+        let turned = if self.mat == PAINT || self.mat == BUMPER { SHUT } else { self.mat };
+        let mut rows: HashMap<u32, [u32; 4]> = HashMap::new();
         for (a, b) in segs {
             let r = [a, b].map(|v| {
                 *rows.entry(v).or_insert_with(|| {
@@ -173,13 +175,14 @@ impl Panel<'_> {
                     let q = std::f64::consts::FRAC_1_SQRT_2;
                     [
                         piece.vert_uv(p + m * r * q - n * r * (1.0 - q), n * q + m * q, self.mat, uv),
-                        piece.vert_uv(p + m * r - n * r, m, self.mat, uv),
-                        piece.vert_uv(p + m * r - n * self.edge.depth, m, self.mat, uv),
+                        piece.vert_uv(p + m * r * q - n * r * (1.0 - q), n * q + m * q, turned, uv),
+                        piece.vert_uv(p + m * r - n * r, m, turned, uv),
+                        piece.vert_uv(p + m * r - n * self.edge.depth, m, turned, uv),
                     ]
                 })
             });
-            let (ca, cb) = ([a, r[0][0], r[0][1], r[0][2]], [b, r[1][0], r[1][1], r[1][2]]);
-            for k in 0..3 {
+            let (ca, cb) = ([a, r[0][0], r[0][1], r[0][2], r[0][3]], [b, r[1][0], r[1][1], r[1][2], r[1][3]]);
+            for k in [0, 2, 3] {
                 self.tri(piece, ca[k], cb[k], cb[k + 1]);
                 self.tri(piece, ca[k], cb[k + 1], ca[k + 1]);
             }
