@@ -3751,7 +3751,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The thin plastic shopping bag is round, with creases that run down from its handles and dents from what is in it. It was a
   grey lump with flat faces.
 - No thin bright outline beside people and things on dark ground: where last frame's shade cannot be found right at an edge,
-  that of the ground a pixel or two further along is taken.
+  that of the ground a pixel or two further along is taken And sharpening no longer shoots far beyond the
+  colours round a pixel.
 
 ## 0.1.0
 
