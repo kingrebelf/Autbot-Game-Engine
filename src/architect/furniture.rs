@@ -372,7 +372,7 @@ impl F {
     }
 
     fn chair_here(&mut self, kind: u8) {
-        let (wd, dark, cloth, metal) = (self.c.wood, self.c.dark, self.c.cloth, self.c.metal);
+        let (wd, dark, cloth, metal) = (self.c.wood, self.c.dark, stretched(&self.c.cloth), self.c.metal);
         // (what stands on a floor darkens it: without this chairs float in an evenly lit room)
         box_shade(&mut self.k, Vec3::ZERO, 0.18, 0.18, 0.52);
         if kind != 9 {
@@ -1521,7 +1521,7 @@ impl F {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
         let top = [plain([0.8, 0.8, 0.78], 0.42), self.c.pale][self.tone(2)];
         let white = plain([0.76, 0.76, 0.75], 0.45);
-        let (metal, iron, cloth) = (self.c.metal, self.c.iron, self.c.cloth);
+        let (metal, iron, cloth) = (self.c.metal, self.c.iron, stretched(&self.c.cloth));
         self.k.eased(v3(0.0, h - 0.0125, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w - 0.003, 0.0125, d), 0.0035, &top);
         for x in [-w + 0.05, w - 0.05] {
             self.k.eased(v3(x, 0.016, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(0.03, 0.015, d - 0.05), 0.006, &white);
@@ -1697,6 +1697,10 @@ fn byte(rough: f32) -> u32 {
 /// Woven cloth: upholstery, curtains, sheets.
 pub fn fabric(c: [f32; 3]) -> Mat {
     smooth(c, kind::WEAVE, 242)
+}
+/// The same cloth pulled tight over a board or a shaped cushion: no folds (rooms.wgsl `weave`).
+pub fn stretched(m: &Mat) -> Mat {
+    if m.id == M_SMOOTH && m.layer >> 8 == kind::WEAVE { Mat { layer: kind::WEAVE << 8 | 250, ..*m } } else { *m }
 }
 /// Knitted wool: throws, jumpers.
 pub fn knit(c: [f32; 3]) -> Mat {

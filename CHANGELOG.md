@@ -46,6 +46,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Hangars and parking decks have a bare concrete floor and no skirting board. They had floorboards like a living room, and so had
   the corridors and stairs of dock sheds, data centres, ferry terminals and control towers: those are laid with vinyl now.
 
+### Office fabric
+- The cloth of desk screens and office chairs is stretched tight. It lay in deep folds like crumpled leather.
+
 ### Sheds and parking decks from the inside
 - Hangars, works halls, warehouses and factories have a steel frame: posts along the walls, girders or beams over the room, purlins
   and ribbed roof sheets. Those with metal walls show sheets above a base of blockwork. Big lamps hang below the girders.

@@ -779,7 +779,9 @@ fn weave(uv: vec2f, base: vec3f, px: vec2f, rough: f32) -> Mt {
     let sl = rn(uv, vec2f(18.0, 440.0), 481u, px) + rn(uv, vec2f(440.0, 18.0), 482u, px);
     let mott = rn(uv, vec2f(75.0), 483u, px);
     let b = base * (1.0 + 0.12 * th + 0.10 * sl + 0.05 * mott + 0.03 * vn(uv * 3.0, 484u));
-    let cr = creases(uv);
+    // (upholstery and curtains lie in folds; what is stretched over a board does not: `stretched` in furniture.rs)
+    var cr = vec2f(0.0);
+    if (rough < 0.97) { cr = creases(uv); }
     var o = mt(b * (1.0 - cr.y), 0.00011 * th + 0.00005 * sl + cr.x, rough);
     o.f0 = 0.03;
     g_room_sheen = 0.3;
@@ -835,7 +837,7 @@ fn paper(uv: vec2f, base: vec3f, px: vec2f) -> Mt {
 
 // what `plain` gives without a kind: by its roughness cloth, matt stuff, moulded plastic and powder coat, or lacquer
 fn room_plain(uv: vec2f, base: vec3f, px: vec2f, r: f32) -> Mt {
-    if (r >= 0.93) { return weave(uv, base, px, r); }
+    if (r >= 0.93) { return weave(uv, base, px, min(r, 0.96)); }
     let sm = smudge(uv, 511u, px);
     if (r >= 0.45) {
         let g1 = rn(uv, vec2f(620.0), 512u, px);
