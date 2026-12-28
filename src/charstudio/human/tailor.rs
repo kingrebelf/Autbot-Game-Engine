@@ -448,19 +448,6 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
             }
         }
     }
-    if pat.away.is_some() {
-        // (each front follows the leg under it by degrees, or the edge between them stands in steps)
-        let near = c.near();
-        let front: Vec<(usize, f32)> = c.v.iter().enumerate().map(|(i, v)| (i, 1.0 - sstep(0.25, 0.9, away(v.b)))).filter(|x| x.1 > 0.0 && !near[x.0].is_empty()).collect();
-        for _ in 0..(24.0 * (c.v.len() as f32 / 4000.0).sqrt().clamp(0.3, 2.0)) as usize {
-            let old = ws.clone();
-            for &(i, k) in &front {
-                let mut w = old[i].scaled(1.0 - 0.7 * k);
-                near[i].iter().for_each(|&j| w.mix(&old[j as usize], 0.7 * k / near[i].len() as f32));
-                ws[i] = w.limited();
-            }
-        }
-    }
     let hold: Vec<f32> = c
         .v
         .iter()
@@ -497,6 +484,19 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     // right where it came to lie, so that one does not fold through the other)
     let was: Vec<drape::Move> = ws.iter().map(|w| drape::blend(w, &ward.form().bones)).collect();
     lean_on_legs(&c, ward, &mut ws, true, heavy);
+    if pat.away.is_some() {
+        // (each front follows the leg under it by degrees, or the edge between them stands in steps)
+        let near = c.near();
+        let front: Vec<(usize, f32)> = c.v.iter().enumerate().map(|(i, v)| (i, 1.0 - sstep(0.25, 0.9, away(v.b)))).filter(|x| x.1 > 0.0 && !near[x.0].is_empty()).collect();
+        for _ in 0..(24.0 * (c.v.len() as f32 / 4000.0).sqrt().clamp(0.3, 2.0)) as usize {
+            let old = ws.clone();
+            for &(i, k) in &front {
+                let mut w = old[i].scaled(1.0 - 0.7 * k);
+                near[i].iter().for_each(|&j| w.mix(&old[j as usize], 0.7 * k / near[i].len() as f32));
+                ws[i] = w.limited();
+            }
+        }
+    }
     for ((v, w), m) in c.v.iter_mut().zip(&ws).zip(&was) {
         let now = drape::blend(w, &ward.form().bones);
         v.p = now.m.inverse() * (m.m * v.p + m.t - now.t);
