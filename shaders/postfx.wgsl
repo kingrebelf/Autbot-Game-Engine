@@ -976,9 +976,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         let mx = max(c, max(max(n0, n1), max(n2, n3)));
         let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3f(1e-4)), vec3f(0.0), vec3f(1.0)));
         let w = -amp * (0.125 + 0.075 * sharp) * sharp;
-        // (fine grain passes; beside a much darker thing a pixel would shoot far beyond all round it, and dark figures got a
-        // thin bright outline)
-        c = clamp((c + (n0 + n1 + n2 + n3) * w) / (1.0 + 4.0 * w), mn * 0.85, min(mx * 1.10, vec3f(1.0)));
+        c = clamp((c + (n0 + n1 + n2 + n3) * w) / (1.0 + 4.0 * w), vec3f(0.0), vec3f(1.0));
     }
     // (the curve pales bright colours: what was held back round a low sun gets its gold back)
     c *= mix(vec3f(1.0), vec3f(1.0, 0.945, 0.80), gold * (1.0 - smoothstep(0.50, 0.92, le)));
