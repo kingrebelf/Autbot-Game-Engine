@@ -6512,8 +6512,13 @@ const PORES_FAR: f32 = 5.0;
 fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, ng: vec3f, who: vec4f, more: vec3f, dist: f32) {
     let z = pbr_extra(flags, 0u, uv, dux, duy);
     if (z.x < 0.0) { return; }
-    let y = pbr_extra(flags, 1u, uv, dux, duy);
+    var y = pbr_extra(flags, 1u, uv, dux, duy);
     let near = 1.0 - smoothstep(SKIN_FAR * 0.6, SKIN_FAR, dist);
+    // (the hands lie in the picture at a bit over half the face's size. They have no beard and no lids: in those channels
+    // stand how high the skin is over knuckles and tendons, the creases of the fingers, and the nails of a light body)
+    let hand = step(0.36, uv.x) * step(uv.x, 0.78) * step(0.79, uv.y);
+    let relief = y.xyz * hand;
+    y = vec4f(y.xyz * (1.0 - hand), y.w);
     let mel = who.x;
     let fair = 1.0 - mel;
     let lips = z.y;
@@ -6532,10 +6537,12 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let rosy = z.z * (1.0 - 0.42 * z.z);
     let blood = (rosy * flush * (0.20 + 0.21 * who.w) * (1.0 - 0.40 * who.y) + blotch * (0.17 + 0.06 * worn) * (1.0 - 0.5 * who.y) * (0.6 + z.z * (1.0 - 0.5 * who.y))) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
     let brown = (mid.w - 0.5) * 0.16 * (0.6 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
-    var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
+    // (knuckles and fingertips are redder than the back of the hand)
+    var dye = blood * (1.0 + 1.3 * hand) * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young
     let spots = pbr_extra(flags, 3u, uv * 6.1 + own.yx, dux * 6.1, duy * 6.1).w;
     dye += spots * (0.48 * who.y * worn) * fair * (1.0 - lips) * vec3f(0.75, 0.95, 1.1);
+    dye += relief.y * 0.55 * vec3f(0.55, 0.90, 1.0);
     var a = (*s).albedo * exp(-dye * near);
     // (where there is little blood, over the bone of the brow, the chin and the bridge of the nose, skin is paler and
     // rather yellow; the photographs' own even orange goes with it)
@@ -6561,6 +6568,10 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     // (and that shade in the photographs is there twice, for the light here casts its own: it was a brown ring round old eyes)
     a *= 1.0 + 0.45 * fold;
 
+    // a nail: horn over a pink bed, paler than the skin
+    let nail = relief.z * near;
+    a = mix(a, mix(a * 1.06, vec3f(0.56, 0.34, 0.27), 0.38 * (1.0 - 0.5 * mel)), nail);
+
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
     let oil = clamp(z.x * (0.35 + 0.9 * more.y), 0.0, 1.0);
     // (never evenly spread, or a brow in the sun shines like wax)
@@ -6569,8 +6580,9 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     var rough = (*s).rough + 0.12 - 0.32 * oil * film + 0.18 * (mid.w - 0.5) + 0.05 * who.y;
     rough = mix(rough, 0.31 + 0.16 * (mid.w - 0.5), lips * 0.9);
     rough = mix(rough, 0.24, rim);
+    rough = mix(rough, 0.36, nail);
     var cavity = 1.0;
-    let bent = (*s).n;
+    var bent = (*s).n;
     if (dist < PORES_FAR) {
         // the directions u and v grow in, scaled alike (a skewed map keeps its proportions)
         let r1 = cross(dpy, ng);
@@ -6578,8 +6590,6 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let T = r1 * dux.x + r2 * duy.x;
         let B = r1 * dux.y + r2 * duy.y;
         let k = inverseSqrt(max(max(dot(T, T), dot(B, B)), 1e-24)) * sign(dot(dpx, r1));
-        // (the hands lie in the picture at a bit over half the face's size)
-        let hand = step(0.36, uv.x) * step(uv.x, 0.78) * step(0.79, uv.y);
         let q = uv * mix(1.0, 1.85, hand);
         let g = mix(1.0, 1.85, hand);
         // pores under a millimetre apart, and the unevenness of a few millimetres they sit in
@@ -6592,6 +6602,16 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let fade = 1.0 - smoothstep(PORES_FAR * 0.6, PORES_FAR, dist);
         let skin = 1.0 - lips;
         let old = who.y;
+        if (hand > 0.5) {
+            // the glove of the mesh gets its bones: the slope of that height (1.6 mm at most), by the way u and v run
+            let e = 1.0 / 1024.0;
+            let up = vec2f(pbr_extra(flags, 1u, uv + vec2f(e, 0.0), dux, duy).x - pbr_extra(flags, 1u, uv - vec2f(e, 0.0), dux, duy).x,
+                pbr_extra(flags, 1u, uv + vec2f(0.0, e), dux, duy).x - pbr_extra(flags, 1u, uv - vec2f(0.0, e), dux, duy).x) * (0.5 / e);
+            let across = dot(dpx, r1);
+            let slope = (T * up.x + B * up.y) / select(across, 1e-12, abs(across) < 1e-12) * 0.0016 * (0.75 + 0.6 * old);
+            // (never steeper than a knuckle is)
+            bent = normalize(bent - slope * (min(1.0, 0.6 / max(length(slope), 1e-6)) * (1.0 - smoothstep(PORES_FAR * 0.6, PORES_FAR, dist))));
+        }
         // (arms, neck and legs: finer and flatter than a face's skin, and dry)
         let limb = 1.0 - clamp(max(z.x * 12.0 - 0.4, max(hand, z.z * 3.0)), 0.0, 1.0);
         let w1 = (0.42 + 1.45 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);

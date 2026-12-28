@@ -6,12 +6,13 @@ them comes from outside. Run from the repository root after people.bin's mesh, u
 
 Writes, in assets/human:
 - skin_zones.png   1024 RGBA over the skin's uvs: r oil, g lips, b blood near the surface, a how thin the part is
-- skin_zones2.png  1024 RGBA: r where a beard grows, g lids and sockets, b the lids' wet edge, a how large the pores are
+- skin_zones2.png  1024 RGBA: r where a beard grows (on hands: how high the skin stands), g lids and sockets (on
+                   hands: creases), b the lids' wet edge (on hands: nails), a how large the pores are
 - skin_pores.png   512 RGBA, tiles: rg normal of pores and fine relief, b pore depth, a blotches
 - skin_lines.png   512 RGBA, tiles: rg normal of crossing furrows, b their depth, a pigment spots
 - skin_ao.bin      a byte per base vertex: how open the skin is within 5 cm (nostrils, lids, behind the ears)
 Needs numpy, pillow and a C compiler (cc)."""
-import ctypes, json, os, struct, subprocess, sys, tempfile, zlib
+import ctypes, json, os, re, struct, subprocess, sys, tempfile, zlib
 import numpy as np
 from PIL import Image
 
@@ -196,6 +197,60 @@ oil = face * np.clip(most(blob(0, 7.75, 1.5, 0.6, 0.85, 0.6), nose, blob(0, 6.38
 blood = most(blob(0.42, 6.93, 1.35, 0.32, 0.85), nose * most(step(7.15, 6.95, A[..., 1]), 0.35 * np.ones_like(ear)), ear * 0.9, blob(0, 6.36, 1.5, 0.18, 0.3), socket * 0.35, knuckle * 0.9, tips * 0.8) * hit
 thin = most(ear * 0.95, most(blob(0, 6.92, 1.66, 0.13, 0.6), blob(0.13, 6.87, 1.52, 0.1, 0.75)), lips * 0.45, socket * 0.4, hand * 0.35, tips * 0.7, 0.14 * face, 0.08 * np.ones_like(ear)) * hit
 pores = most(nose, blob(0.35, 6.95, 1.4, 0.3, 0.8), blob(0, 7.75, 1.5, 0.6, 0.55, 0.6), blob(0, 6.4, 1.5, 0.5, 0.42), 0.3 * np.ones_like(ear)) * (1 - 0.8 * socket) * (1 - ear * 0.7) * (1 - lips) * hit
+
+# ---- the back of the hand: how high the skin stands over the knuckles and the tendons, in 1.6 mm, and how deep the
+# creases over the fingers' joints are (the mesh is a smooth glove). In the channels of beard and lids, which hands lack.
+Nh = N * np.stack([np.sign(P[..., 0]), np.ones((S, S)), np.ones((S, S))], -1)
+Nh /= np.maximum(np.linalg.norm(Nh, axis=-1, keepdims=True), 1e-9)
+unit = lambda v: v / np.linalg.norm(v)
+at = lambda k: base[H["joints"][k + "_l"]].mean(0)
+wrist = at("hand")
+back = unit(np.cross(at("index_01") - wrist, at("pinky_01") - wrist))
+over = hand * step(0.15, 0.6, Nh @ back)
+
+
+def flat(p, n):
+    """How far each texel is from a place, seen along n."""
+    d = A - p
+    return d - (d @ n)[..., None] * n
+
+
+stand, crease = np.zeros((S, S)), np.zeros((S, S))
+for i, f in enumerate(("index", "middle", "ring", "pinky")):
+    k = [at(f"{f}_0{j}") for j in (1, 2, 3)]
+    size = (1.0, 1.0, 0.95, 0.8)[i]
+    way = unit(k[1] - k[0])
+    d = flat(k[0], back)
+    stand += 0.85 * size * np.exp(-((d @ way) / 0.085) ** 2 - ((d ** 2).sum(-1) - (d @ way) ** 2) / 0.062 ** 2) * over
+    # the tendon, from the knuckle towards the middle of the wrist: they run together there and sink in
+    end = wrist + (k[0] - wrist) * 0.22 + (at("middle_01") - k[0]) * 0.05
+    line = unit(end - k[0])
+    d = flat(k[0], back)
+    line = unit(line - (line @ back) * back)
+    t = d @ line
+    aside = np.sqrt(np.maximum((d ** 2).sum(-1) - t ** 2, 0))
+    long = np.linalg.norm(end - k[0])
+    stand += 0.42 * size * np.exp(-(aside / 0.026) ** 2) * step(-0.02, 0.08, t) * step(long, long * 0.45, t) * over
+    for j in (1, 2):
+        bone = unit(k[j] - k[j - 1])
+        top = unit(back - (back @ bone) * bone)
+        upper = hand * step(0.0, 0.55, Nh @ top)
+        near = np.exp(-(((A - k[j]) ** 2).sum(-1) / (0.13 if j == 1 else 0.10) ** 2) ** 2)
+        t = (A - k[j]) @ bone
+        stand += (0.45 if j == 1 else 0.22) * size * np.exp(-(t / 0.055) ** 2) * near * upper
+        for o, h in ((-0.036, 0.7), (0.0, 1.0), (0.034, 0.75)):
+            crease = np.maximum(crease, h * (1.0 if j == 1 else 0.8) * np.exp(-((t - o) / 0.0085) ** 2) * near * upper)
+stand, crease = np.clip(stand, 0, 1), np.clip(crease, 0, 1)
+beard, socket = np.where(hand > 0, stand, beard), np.where(hand > 0, crease, socket)
+# the nails, for the crowd's light bodies (the others have plates of their own: nails.rs, whose list of faces this is)
+nails = open(os.path.join(HERE, "../../src/charstudio/human/nails.rs")).read().split("= &[")[1].split("];")[0]
+plate = np.zeros(len(tri), bool)
+for a, z in re.findall(r"\((\d+),\s*(\d+)\)", nails):
+    plate[int(a):int(z) + 1] = True
+whole, tri = tri, tri[plate]
+nail = blur(raster(np.ones((len(bv), 1)))[1].astype(float), 1)
+tri = whole
+edge = np.where(hand > 0, nail, edge)
 
 z1 = spread(np.stack([oil, lips, blood, thin], -1), hit)
 z2 = spread(np.stack([beard, socket, edge, pores], -1), hit)
