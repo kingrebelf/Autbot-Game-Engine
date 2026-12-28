@@ -2515,11 +2515,11 @@ fn mown_run(b: u32, p: WPos, run: vec2u, w0: f32) -> f32 {
 
 // The field at p (edits of kind 7 + crop, procgen.rs CROP). crop < 0: none. to_row: from p to the nearest plant's place in
 // the drill rows of that crop, along the ground (body axes, metres); edge: metres to the field's nearest side; across: metres
-// across the rows from the field's middle line.
-struct CropAt { crop: i32, edge: f32, to_row: vec3f, across: f32 };
+// across the rows from the field's middle line; along: the way the rows run.
+struct CropAt { crop: i32, edge: f32, to_row: vec3f, across: f32, along: vec3f };
 fn crop_ground(b: u32, p: WPos) -> CropAt {
     let it = edit_iter(b, p);
-    var o = CropAt(-1, 0.0, vec3f(0.0), 0.0);
+    var o = CropAt(-1, 0.0, vec3f(0.0), 0.0, vec3f(0.0));
     o = crop_run(b, p, it.r0, o);
     o = crop_run(b, p, it.r1, o);
     o = crop_run(b, p, it.r2, o);
@@ -2554,7 +2554,7 @@ fn crop_run(b: u32, p: WPos, run: vec2u, o0: CropAt) -> CropAt {
         var q = vec2f(u, v);
         if (step.x > 0.0) { q.x = (round(u / step.x - start.x) + start.x) * step.x; }
         if (step.y > 0.0) { q.y = (round(v / step.y - start.y) + start.y) * step.y; }
-        return CropAt(crop, edge, dir * (q.x - u) + side * (q.y - v), v);
+        return CropAt(crop, edge, dir * (q.x - u) + side * (q.y - v), v, dir);
     }
     return o0;
 }

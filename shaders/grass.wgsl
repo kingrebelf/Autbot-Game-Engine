@@ -219,6 +219,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
     var field = false;
     var rim = 1.0;
     var margin = false;
+    var row = vec3f(0.0);
     if (grows <= 0.0 && biome_mode(0u)) {
         // a field: its plants stand in the drill rows, thinly on the headland
         let f = crop_ground(0u, wp);
@@ -233,6 +234,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
             // the sprayer's wheels keep two tracks open, every 12 m (as entity.wgsl crop_rows paints them)
             let tl = fract(f.across / 12.0) * 12.0;
             if (crop <= 1 && min(abs(tl - 5.0), abs(tl - 6.9)) < 0.24) { return out; }
+            if (crop == 7) { row = rot * f.along; }
             off += f.to_row;
             wp = wpos_add(wp, f.to_row);
             flat += rot * f.to_row;
@@ -341,7 +343,9 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         let c = clump_of(ci, jitter);
         let m = sphere_point(node.uv0, node.info & 7u, (c.at - vec2f(PL.grass_cell.xy)) * node.half);
         let v = (rot * (off - m.off * PL.bodies[0].center.w)).xz;
-        let a = u32(fract(atan2(v.y, v.x) / 6.2831853 + 1.0) * 128.0) & 127u;
+        // (stubble keeps the way its rows run instead)
+        let w = select(v, row.xz, crop == 7);
+        let a = u32(fract(atan2(w.y, w.x) / 6.2831853 + 1.0) * 128.0) & 127u;
         clump = f32(u32(clamp(length(v) / 0.95, 0.0, 1.0) * 63.0) | (a << 6u) | ((c.seed & 0x1ffu) << 13u) | select(0u, 1u << 22u, rand_u(h0 + 25u) < smoothstep(0.10, 0.45, dens_forest)) | select(0u, 1u << 23u, mown || crop >= 0));
     } else if (crop >= 0) { clump = 8388608.0; }
     out.b = vec4f(nr.x, f32(qs.x | (qs.y << 9u) | (qs.z << 14u) | (qs.w << 19u)), nr.z, clump);
@@ -468,7 +472,8 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     o.form = 0.0;
     let under = blade >= BLADES;
     let away = length(vec3f(p.x, h, p.y) - G.cam_pos.xyz);
-    if (under && (crop >= 0 || cb.mown || away > UNDER_TO)) { return o; }
+    let stubble = crop == 7;
+    if (under && ((crop >= 0 && !stubble) || cb.mown || away > UNDER_TO)) { return o; }
     // fewer, wider blades with distance
     let active_blades = u32(mix(2.0, f32(BLADES) + 0.5, smoothstep(0.25, 0.8, keep)));
     if (!under && blade >= active_blades) { return o; }
@@ -547,6 +552,21 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
         width = k.w * (0.8 + 0.5 * rand_u(bseed + 4u)) * (1.0 + (1.0 - keep) * 2.0);
         // (never thinner than about half a pixel)
         width = max(width, length(vec3f(root.x, h, root.y) - G.cam_pos.xyz) * 0.00050);
+        if (stubble) {
+            // What the reaper leaves: stiff hollow stalks cut off square at one height, a hand high, close together in the
+            // drill rows (17 cm apart, crop_ground), and between them the straw and chaff that fell.
+            let side = f32(i32(rand_u(bseed + 5u) * 3.0) - 1) * 0.17;
+            root = p + cb.out * ((rand_u(bseed + 1u) - 0.5) * SPACING * 1.1) + vec2f(-cb.out.y, cb.out.x) * (side + 0.028 * (rand_u(bseed + 6u) - 0.5));
+            let sunk = select(1.0, 1.0 - smoothstep(UNDER_FROM, UNDER_TO, away), under);
+            height = (0.105 + 0.035 * r2 + 0.03 * vnoise_d(p * 0.31 + 7.7, 64u).x) * select(1.0, 0.45, r3 > 0.86) * mix(0.8, 1.0, crop_rim(tuft)) * sunk;
+            lean = 0.05 + 0.40 * r3 * r3;
+            lying = under && rand_u(bseed + 40u) < 0.42;
+            if (lying) {
+                root = p + (vec2f(rand_u(bseed + 1u), rand_u(bseed + 5u)) - 0.5) * SPACING * 1.15;
+                height = (0.05 + 0.22 * r2 * r2) * sunk;
+                width *= 0.8;
+            }
+        }
     }
     // strip layout: quads from the root up, then the tip
     var t = 1.0;
@@ -555,6 +575,7 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     if (nv == 15u) { seg_t = array<f32, 7>(0.0, 0.40, 0.75, 1.0, 1.0, 1.0, 1.0); }
     if (nv == 9u) { seg_t = array<f32, 7>(0.0, 0.55, 1.0, 1.0, 1.0, 1.0, 1.0); }
     let quads = (nv - 3u) / 6u;
+    if (stubble) { seg_t[quads] = 0.97; } // (cut square)
     if (k < quads * 6u) {
         let q = k / 6u;
         let c = k % 6u;
@@ -567,6 +588,7 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     }
     // the outline: widest a little above the root, drawn out to a point
     var w = width * (1.0 - t * t * 0.85) * (0.80 + 0.45 * t);
+    if (stubble) { w = width; }
     // (a blade that all but touches the eye is a beam across the picture: it thins away)
     w *= smoothstep(0.10, 0.55, away - 0.4 * height);
     var th = t;
@@ -600,7 +622,7 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     // bend: own curvature plus gusty wind
     let time = G.cam_pos.w;
     let gust = wind_gust(p, time);
-    let wind = ((sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.5 + sin(time * 3.1 + p.x * 0.9 + f32(blade)) * 0.2) * (0.35 + 0.65 * gust) + 0.1 + 1.0 * gust) * G.fog.w;
+    let wind = ((sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.5 + sin(time * 3.1 + p.x * 0.9 + f32(blade)) * 0.2) * (0.35 + 0.65 * gust) + 0.1 + 1.0 * gust) * G.fog.w * select(1.0, 0.1, stubble);
     let bend = dir * lean * t * t + vec2f(1.0, 0.35) * wind * 0.22 * t * t;
     // (a blade is flat, a stem and its seed head are round: they show the same width from every side)
     let to = root - G.cam_pos.xz;
@@ -753,8 +775,10 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     // (under a crop: leaves and lower stalks; rows of single plants have soil between them)
     if (crop >= 0) {
         if (crop == 2) { return o; }
+        // (close by a card's row of teeth is a comb: there every stalk stands by itself)
+        if (crop == 7 && rand_u(cseed + 9u) > smoothstep(7.0, 14.0, length(relc))) { return o; }
         let k = crop_look(crop);
-        ch = k.h * select(0.55 + 0.35 * rand_u(cseed + 3u), 1.0 + 0.5 * rand_u(cseed + 3u), crop == 7) * crop_stand(crop, p).x * crop_rim(tuft) * fade;
+        ch = k.h * select((0.55 + 0.35 * rand_u(cseed + 3u)) * crop_stand(crop, p).x, 0.75 + 0.3 * rand_u(cseed + 3u), crop == 7) * crop_rim(tuft) * fade;
     }
     let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
     // Where grass is thin (under trees, on stony ground) nothing hides a card's row of blades: it reads as a comb.
