@@ -6197,8 +6197,8 @@ fn shade(i: VOut) -> vec4f {
             s.f0 = p.f0;
             s.ao = p.ao * mix(1.0, i.ao, 0.85);
             // (someone at the wheel of a car, drivers.rs: with the light of the street on it a face hung in the dark of the
-            // cabin like a mask)
-            if (e.params.y > 0.0) { s.ao *= CABIN_LIGHT; }
+            // cabin like a mask. Right behind the windscreen there is more of it than on the seats: with theirs, faces were black)
+            if (e.params.y > 0.0) { s.ao *= mix(0.55, 0.42, after_dark()); }
             add = p.emit;
             // cloth and leather of people's clothes (ext.y: the metres their picture spans)
             if ((p.shade & 15u) == 0u && p.ext.y > 0.0) {

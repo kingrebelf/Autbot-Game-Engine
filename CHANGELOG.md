@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Drivers in the shade
+- People at the wheel get about half of the street's light by day and less by night. Their faces were as bright as those of people on
+  the pavement and hung in the dark of a cabin like masks.
+
 ### Smooth doors, calmer bumpers
 - What car doors mirror of the road (the kerb, the lane line, the car's own shadow) has soft edges. The pale loops and dark patches on
   a grey car's doors made the metal look dented.
