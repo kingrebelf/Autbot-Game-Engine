@@ -1420,8 +1420,15 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
             var sc = film_mirror(rel, s.up, frag, dist, mix(1.0, mix(0.15, 0.55, g_stir), min(mirror * 1.5, 1.0)));
             // (at the faint rim of a puddle nobody sees what it mirrors)
             if (mirror > 0.03) {
-                let own = scene_reflection(rel, reflect(-v, n), s.n, frag, dist);
-                let k = own.a * (mirror - 0.03) / 0.97 / cover * (1.0 - 0.85 * g_stir);
+                var own = scene_reflection(rel, reflect(-v, n), s.n, frag, dist);
+                // Rain breaks a mirror up: more of the soft image shows, and no single look is much brighter than it. (A tail
+                // lamp lay in a puddle as a red blot with a jagged edge; its streak is drawn by local_lights.)
+                let rainy = clamp(G.wet.z * 1.5, 0.0, 1.0);
+                if (rainy > 0.0 && sc.a > 0.3) {
+                    let most = 1.8 * max(sc.r, max(sc.g, sc.b)) / max(max(own.r, max(own.g, own.b)), 1e-6);
+                    own = vec4f(own.rgb * mix(1.0, min(most, 1.0), rainy), own.a);
+                }
+                let k = own.a * (mirror - 0.03) / 0.97 / cover * (1.0 - mix(0.5 * rainy, 0.85, g_stir));
                 sc = vec4f(mix(sc.rgb, own.rgb, k / max(k + sc.a * (1.0 - k), 1e-3)), k + sc.a * (1.0 - k));
             }
             refl = mix(refl, sc.rgb, sc.a * cover);
@@ -1805,18 +1812,20 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, rel
     (*s).rough = mix((*s).rough, mix(0.02, 0.18, hit), film);
     (*s).f0 = mix((*s).f0, mix(0.02, 0.03, hit), edge);
     (*s).ao = mix((*s).ao, 1.0, film);
-    var n = normalize(mix((*s).n, (*s).up, film));
+    // (the water is level as soon as it covers the stones: with their relief under half a film the rim looked embossed, like
+    // cling film on the road)
+    var n = normalize(mix((*s).n, (*s).up, smoothstep(0.0, 0.35, w)));
     // How long a pixel is along the road, metres. A ring is some centimetres wide: where a pixel holds a whole one, its
     // tilt would be a random one and the mirror image falls into flakes. There the rings only blur it (`g_stir`).
     let along = dist * G.screen.w / max(-dot(rel, (*s).up) / max(dist, 0.01), 0.02);
     g_stir = clamp(G.wet.z * 1.5, 0.0, 1.0) * smoothstep(0.02, 0.09, along);
     // (where the water is a film and no more, no ring stands on it)
     if (G.wet.z > 0.005 && dist < 25.0 && w > 0.03) {
-        n = normalize(n + rain_rings_fine(wp, rot, (*s).up, G.wet.z) * (w * (1.0 - smoothstep(8.0, 25.0, dist)) * (1.0 - smoothstep(0.015, 0.05, along))));
+        n = normalize(n + rain_rings_fine(wp, rot, (*s).up, G.wet.z) * (w * w * mix(1.0, 0.45, smoothstep(2.0, 7.0, dist)) * (1.0 - smoothstep(8.0, 25.0, dist)) * (1.0 - smoothstep(0.015, 0.05, along))));
     }
     // (and the larger rings, which still show down the street)
     if (G.wet.z > 0.005 && dist > 6.0 && dist < 70.0 && w > 0.03) {
-        n = normalize(n + rain_rings(wp, rot, (*s).up, G.wet.z) * (0.5 * w * smoothstep(6.0, 16.0, dist) * (1.0 - smoothstep(40.0, 70.0, dist)) * (1.0 - smoothstep(0.04, 0.12, along))));
+        n = normalize(n + rain_rings(wp, rot, (*s).up, G.wet.z) * (0.3 * w * w * smoothstep(6.0, 16.0, dist) * (1.0 - smoothstep(40.0, 70.0, dist)) * (1.0 - smoothstep(0.04, 0.12, along))));
     }
     // (Seen along the road the ripples show their near sides, tilted to the eye by about their own slope, and such a side
     // mirrors far less than level water does at that angle: a stirred puddle is a darker grey than a still one)

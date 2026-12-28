@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Company before telephones
+- In towns from before the nineties people in the street talk with each other where people of today would look at their phones. They stood
+  about alone with folded arms.
+
 ### Waiting at the lights
 - People at red lights stand in a loose row along the kerb, with a second row behind it when that is full, and look across the road.
   They used to stop one behind the other in a knot, a metre short of the kerb.
@@ -24,6 +28,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   had torn edges.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
+
+### Stones close by, snow on rocks
+- Where two ways of laying the ground's scans meet on a bank, the line between them runs round the stones; before, it cut
+  through them along the straight edges of the ground's triangles.
+- Close by, stones lie on the earth or in it, without a skin of mud and pores over them.
+- Snow on rocks has round edges and small dents instead of flat sheets with sharp corners, and snow close by is whiter
+  and softer, no longer like plaster.
 
 ### Brooks that run
 - A brook on a hillside is one run of water from pool to pool. Its pools ended in hard, straight lines with dry stones between them, like
@@ -221,6 +232,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streak runs on across them.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
+
+### Puddles while it rains
+- The rim of a puddle is smooth water, no longer crinkled like cling film, and rain blurs what it mirrors.
+- A tail lamp no longer lies in a puddle as a bright red blot with a jagged edge.
 
 ### Asphalt in headlamp light
 - Dry asphalt near the camera no longer looks like crumpled foil when a car's lamps shine along it: lower, uneven relief, and
@@ -3343,6 +3358,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Shops that sell what their sign says, Japanese streets with a face for each house
+- Shoe shops show shoes and boots, florists buckets of cut flowers and plants, and no two shops under one office block sell the same while there are other trades.
+- Japanese town houses differ in their lattices, upper windows, door curtains and lamps; only houses that sell something have curtains and lamps.
+- Garden walls of mud, brick, block and stone no longer show the same stains on every piece.
+- The grain of timber posts and beams runs along them, and the boards and posts of East Asian houses are planed.
+
 ### Softer mirror images in office glass
 - The houses that office windows mirror are no longer cut out with sharp edges: the glass bends them in soft waves, and their outlines and colours are softer.
 - No field stones beside the glass doors of modern offices: smooth concrete instead.
@@ -3669,6 +3690,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Briefcases and handbags have the grain of leather, backpacks that of canvas; a backpack has corded seams, a zip with a
   pull on its pocket, straps across its sides and a patch.
 
+### Stubble in rows, fields that keep their crop
+- What a village field grows depends on its place alone. It also depended on its number in the list, so many fields of a
+  village changed their crop when one far away was left out.
+- A cut grain field shows stiff stalks cut off square in their drill rows, with fallen straw between, instead of combs.
+
 ### People: hems, trousers, ways to stand (people version 96)
 - Hems lie where their stitches and ribs are: T-shirts, shirts and jackets end in a sewn border, jumpers and hoodies in a
   ribbed one, instead of a bare cut.
@@ -3680,6 +3706,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Short sleeves no longer look torn at the hem: the strip turned in came out through them where they lie close to the arm
   or have rolled under.
 - Old skin is paler and shows its lines, without red-brown patches all over.
+
+### People: worn denim (people version 97)
+- Jeans are rubbed pale thread by thread, down the leg, instead of in soft cloudy patches on the thighs.
+- The seam on top of a shoulder is a thin line; it stood up as a plank with square ends.
 
 ### Faces with ray tracing on
 - No black triangles on cheeks and no jagged edge of shade down a forehead: shadow rays no longer begin inside the head where it turns away from the sun. At arm's length a nose casts a whole shadow on the cheek.

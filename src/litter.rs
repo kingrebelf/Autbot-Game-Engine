@@ -457,9 +457,10 @@ pub fn frost_block(sp: &Species, lod: u32) -> Mesh {
     if lod == 0 {
         parts.push((Vec3::new(0.4, 0.3, 0.35), Vec3::new(-0.75, -0.05, -0.6), 0.2));
     }
+    // (fine enough that the outline of the snow on it is round from two steps away)
     for (k, (size, at, lift)) in parts.into_iter().enumerate() {
         let (v0, i0) = (mesh.vertices.len(), mesh.indices.len());
-        block(&mut mesh, seed + k as u64, size * h, at * h, lift, if lod == 0 && k == 0 { 3 } else { 2 - lod as usize }, lod, SURF_ROCK, true);
+        block(&mut mesh, seed + k as u64, size * h, at * h, lift, if lod > 0 { 2 - k.min(1) } else if k == 0 { 4 } else { 3 }, lod, SURF_ROCK, true);
         laden(&mut mesh, v0, i0, seed as u32 + k as u32);
     }
     mesh
@@ -486,6 +487,27 @@ fn laden(mesh: &mut Mesh, v0: usize, i0: usize, seed: u32) {
         let side = 1.0 + 0.14 * f(u.x * 2.1, u.z * 2.1 + 5.0, 32) * (1.0 - w);
         v.pos = (mid + (p * Vec3::new(side, 1.0, side)).lerp(ball, 0.92 * w)).into();
         soft.push(w);
+    }
+    // Snow settles: where the block's corners crowd its vertices together the cushion had horns and folds a finger wide.
+    let tris: Vec<[usize; 3]> = mesh.indices[i0..].chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| i as usize - v0)).collect();
+    for _ in 0..match soft.len() {
+        n if n > 2000 => 7,
+        n if n > 600 => 3,
+        n if n > 100 => 1,
+        _ => 0,
+    } {
+        let mut near = vec![(Vec3::ZERO, 0.0f32); soft.len()];
+        for t in &tris {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                near[a].0 += Vec3::from(mesh.vertices[v0 + b].pos);
+                near[a].1 += 1.0;
+            }
+        }
+        for (k, (sum, n)) in near.into_iter().enumerate() {
+            let p = Vec3::from(mesh.vertices[v0 + k].pos);
+            mesh.vertices[v0 + k].pos = p.lerp(sum / n.max(1.0), if n > 0.0 { 0.12 + 0.5 * soft[k] } else { 0.0 }).into();
+        }
     }
     let mut sum = vec![Vec3::ZERO; soft.len()];
     for t in mesh.indices[i0..].chunks_exact(3) {
