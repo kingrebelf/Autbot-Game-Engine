@@ -1231,7 +1231,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // its hemisphere: less blue sky light, and warm light bounced off the lit ground.
     let down = 0.5 - 0.5 * nu.y;
     // (in a room the light comes back from plaster and floors, not from soil and leaves: no green ceilings)
-    let ground_alb = mix(vec3f(0.17, 0.15, 0.085), vec3f(0.15, 0.145, 0.135), g_indoors);
+    // (nor are pavements soil: on pale clothes in a street every fold that looked down was orange, like a stain)
+    let worn = skin || eye || hair || (s.shade & SHADE_SHEEN) != 0u;
+    let ground_alb = mix(vec3f(0.17, 0.15, 0.085), vec3f(0.15, 0.145, 0.135), max(g_indoors, select(0.0, G.world.w, worn)));
     // (a room replaces all of this estimate: deep inside one it is not worked out)
     let outside = in_room < 1.0 || G.rt_off.w > 0.5;
     var amb = vec3f(0.0);
@@ -1267,6 +1269,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         road_sun = 0.5 * (road_lit(foot + nf * 1.3, s.up, 0.8, 2, road_rot) + road_lit(foot + nf * 3.6, s.up, 1.2, 2, road_rot));
         road_sun = min(road_sun, 1.0 - 0.6 * own_shade(n, L, s.up, 1.0));
         down_irr -= sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis) * (1.0 - road_sun);
+    } else if (worn && dist < 60.0) {
+        // (whoever stands in the shade of a house has shaded ground round them too: no sun comes up from it)
+        let nf = n - s.up * dot(n, s.up);
+        let turn = 6.2831853 * ign(frag);
+        let lit = road_lit(rel + nf * 1.2, s.up, 1.6, 1, mat2x2f(cos(turn), sin(turn), -sin(turn), cos(turn)));
+        down_irr -= sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis) * (1.0 - lit) * (1.0 - smoothstep(40.0, 60.0, dist));
     }
     amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + around + ground_alb * down_irr * down) * sd;
