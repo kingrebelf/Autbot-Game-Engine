@@ -37,9 +37,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The boards of metal shelves in garages and storerooms are whole. Half of each was missing and things seemed to float.
 
 ### Floors where people work
-- Hangars, open parking decks and engine bays have a bare concrete floor and no skirting board. A hangar had floorboards like a
-  living room, and so had the corridors, stairs and changing rooms of works halls, dock sheds, cargo terminals and data centres:
-  those are laid with vinyl now.
+- Hangars and parking decks have a bare concrete floor and no skirting board. They had floorboards like a living room, and so had
+  the corridors and stairs of dock sheds, data centres, ferry terminals and control towers: those are laid with vinyl now.
 
 ### Edges of brooks
 - Brooks are at least two and a half metres wide, and their banks less steep: a narrow one was cut by dams of dry stones, and its bank

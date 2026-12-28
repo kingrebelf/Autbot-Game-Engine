@@ -2282,6 +2282,20 @@ mod tests {
                 }
             }
         }
+        // and the rooms that are really planned there
+        let rs = lib.resolve(&super::super::Profile { era: "modern".into(), ..Default::default() }).unwrap();
+        for (building, t) in &rs.buildings {
+            if !matches!(t.category.as_str(), "industrial" | "transport") {
+                continue;
+            }
+            let seed = 4;
+            let Ok(p) = super::super::floorplan::plan_building(&rs, &super::super::floorplan::Input { building: building.clone(), tier: "middle".into(), seed, ..Default::default() }) else { continue };
+            for r in p.levels.iter().flat_map(|l| &l.rooms) {
+                let s = StoreySpec { building: building.clone(), size: [p.width, 6.0, p.depth], ..Default::default() };
+                let f = finish(&r.kind, 5, 2, 0, &s, seed);
+                assert!(f.floor.1.id != wood || matches!(r.kind.as_str(), "taproom" | "dining_hall") || r.kind.starts_with("shop_"), "{building}: {} has floorboards", r.kind);
+            }
+        }
         // a house keeps its own
         let s = StoreySpec { building: "suburban_house".into(), size: [12.0, 2.6, 9.0], ..Default::default() };
         assert!(finish("living", 5, 2, 0, &s, 1).floor.1.id == wood);
