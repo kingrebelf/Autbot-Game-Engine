@@ -1170,6 +1170,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   straw under plaster, on a stone foot and under a small tiled roof (`earth_wall`), without the same bare bricks at every post. Earth
   streets have damp and swept places and straw.
 - Downtown corners: a joint divides the paving of a block from the slabs of the pavement, which used to cut across each other.
+- Old towns: ways to doors and yards of bare earth have no ruled edge any more, the grass closes over them, and they follow the land
+  instead of standing out over a slope. An earth lane ends under the stones of the street it runs into. The bare strip along the foot of a house is left
+  out where the ground is not level: it stuck out of the wall like a shelf.
 - Downtown corners: the ground between a paved lot and the pavements round it is paved too. A patch of lawn used to lie at the
   corner of a crossing, and a thin line of grass between the paving and the pavement where a street runs a little further off. All
   the ground from the walls of a block to the pavements round it is one even sheet (`src/architect/apron.rs`), cast in squares whose joints
