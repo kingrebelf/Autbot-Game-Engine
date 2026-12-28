@@ -3116,7 +3116,12 @@ fn sphere_point(uv0: vec2f, face: u32, duv: vec2f) -> SpherePoint {
     let v = face_v(face);
     let t0 = tan(uv0 * q);
     let c0 = n + u * t0.x + v * t0.y;
-    let dt = sin(duv * q) / (cos((uv0 + duv) * q) * cos(uv0 * q));
+    // (the sine of a small angle by its series: a graphics card's own is good to some 1e-7 whatever the angle, half a
+    // percent of a small node's, and its edges fell short of its neighbours' by several centimetres)
+    let a = duv * q;
+    let a2 = a * a;
+    let sa = select(sin(a), a * (1.0 - a2 / 6.0 * (1.0 - a2 / 20.0)), abs(a) < vec2f(0.1));
+    let dt = sa / (cos((uv0 + duv) * q) * cos(uv0 * q));
     let d = u * dt.x + v * dt.y;
     let l0sq = dot(c0, c0);
     let l0 = sqrt(l0sq);
