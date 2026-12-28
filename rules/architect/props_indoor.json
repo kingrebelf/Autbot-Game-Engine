@@ -11,7 +11,7 @@
       {"file": "Prop Library/03.03 Furniture/Chair, Stool, Bench/modern/Chair_modern_clean_LOD2.glb", "at": [1.1, 0, -0.03], "turn": -94}]},
     {"id": "wardrobe_oak", "fade": 0.62, "years": [1995, 2080], "texture": 1024, "file": "Prop Library/03.01 Containers & storage/Cabinet, Wardrobe/modern/Wardrobe_modern_clean_LOD1.glb", "turn": 180},
     {"id": "filing_cabinet_steel", "years": [1950, 2060], "file": "Prop Library/03.01 Containers & storage/Filing Cabinet/modern/filing_cabinet/FilingCabinet_clean_LOD2.glb", "turn": 180},
-    {"id": "shelf_garage", "years": [1985, 2080], "tris": 9000, "file": "Prop Library/03.01 Containers & storage/Shelf, Rack/modern/ShelfRack_modern_clean_LOD2.glb", "turn": 180, "parts": [
+    {"id": "shelf_garage", "years": [1985, 2080], "tris": 16000, "file": "Prop Library/03.01 Containers & storage/Shelf, Rack/modern/ShelfRack_modern_clean_LOD1.glb", "turn": 180, "parts": [
       {"file": "Prop Library/03.01 Containers & storage/Plastic Storage Tote/modern/lidded/PlasticStorageTote_lidded_clean_LOD2.glb", "at": [-0.1, 0.18, 0.0], "turn": 2},
       {"file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/taped/CardboardBox_modern_taped_small_clean_LOD2.glb", "at": [0.32, 0.18, 0.02], "turn": 86},
       {"file": "Prop Library/03.01 Containers & storage/Cooler, Ice Chest/modern/personal_cooler/clean/PersonalCooler_clean_LOD2.glb", "at": [0.24, 1.78, 0.0], "turn": -8},
@@ -21,7 +21,7 @@
       {"file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/taped/CardboardBox_modern_taped_small_clean_LOD2.glb", "at": [-0.23, 1.38, 0.0], "turn": 6},
       {"file": "Prop Library/06.01 By function (build per era)/Medkit/modern/glb/clean/first_aid_box_closed_clean_LOD2.glb", "at": [0.15, 1.38, 0.0], "turn": -5},
       {"file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/taped/CardboardBox_modern_taped_medium_clean_LOD2.glb", "at": [-0.2, 1.78, 0.01], "turn": 3}]},
-    {"id": "shelf_stores", "years": [1985, 2080], "tris": 9000, "file": "Prop Library/03.01 Containers & storage/Shelf, Rack/modern/ShelfRack_modern_clean_LOD2.glb", "turn": 180, "parts": [
+    {"id": "shelf_stores", "years": [1985, 2080], "tris": 16000, "file": "Prop Library/03.01 Containers & storage/Shelf, Rack/modern/ShelfRack_modern_clean_LOD1.glb", "turn": 180, "parts": [
       {"file": "Prop Library/03.01 Containers & storage/Milk Crate, Bottle Crate/modern/bottle_crate/BottleCrate_empty_clean_LOD2.glb", "at": [-0.2, 0.18, 0.0], "turn": 2},
       {"file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/taped/CardboardBox_modern_taped_small_clean_LOD2.glb", "at": [0.22, 0.18, 0.0], "turn": -4},
       {"file": "Prop Library/03.07 Clutter & small props (dense dressing)/Cutlery, Cookware, Pots, Pans/modern/glb/clean/stockpot_clean_LOD2.glb", "at": [-0.22, 0.98, 0.0], "turn": 15},
@@ -31,7 +31,7 @@
       {"file": "Prop Library/03.01 Containers & storage/Milk Crate, Bottle Crate/modern/milk_jug/MilkJug_loose_clean_LOD2.glb", "at": [-0.15, 0.58, 0.03], "turn": 30},
       {"file": "Prop Library/03.01 Containers & storage/Plastic Storage Tote/modern/open/PlasticStorageTote_open_clean_LOD2.glb", "at": [-0.08, 1.38, 0.0], "turn": 1},
       {"file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/taped/CardboardBox_modern_taped_medium_clean_LOD2.glb", "at": [0.12, 1.78, 0.0], "turn": -6}]},
-    {"id": "shelf_paint", "years": [1990, 2080], "tris": 10000, "file": "Prop Library/03.01 Containers & storage/Shelf, Rack/modern/ShelfRack_modern_clean_LOD2.glb", "turn": 180, "parts": [
+    {"id": "shelf_paint", "years": [1990, 2080], "tris": 20000, "file": "Prop Library/03.01 Containers & storage/Shelf, Rack/modern/ShelfRack_modern_clean_LOD1.glb", "turn": 180, "parts": [
       {"file": "Prop Library/03.01 Containers & storage/Plastic Storage Tote/modern/lidded/PlasticStorageTote_lidded_clean_LOD2.glb", "at": [-0.1, 0.18, 0.0], "turn": -2},
       {"file": "Prop Library/06.01 By function (build per era)/Paint Can/modern/paint_can_worn_LOD2.glb", "at": [-0.3, 0.58, 0.02], "turn": 14},
       {"file": "Prop Library/06.01 By function (build per era)/Paint Can/modern/paint_can_clean_LOD2.glb", "at": [-0.08, 0.58, -0.01], "turn": -9},
