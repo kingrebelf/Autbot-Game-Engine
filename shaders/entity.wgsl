@@ -811,12 +811,13 @@ fn plaster(uv: vec2f, base: vec3f, fw: f32, stony: bool) -> Mt {
     }
     if (stony && uv.y < 0.9) {
         // (a coat that has been kept up is whole)
-        let foot = -0.25 * (1.0 - smoothstep(0.3, 0.6, g_age)) + 0.16 + 0.26 * vn(vec2f(uv.x * 0.55, 3.0), 133u) + 0.14 * vn(uv * 2.6, 135u) + 0.05 * vn(uv * 11.0, 136u);
+        let foot = -0.25 * (1.0 - smoothstep(0.3, 0.6, g_age)) + 0.16 + 0.26 * vn(vec2f(uv.x * 0.55, 3.0), 133u) + 0.09 * vn(uv * 2.6, 135u) + 0.018 * vn(uv * 11.0, 136u);
         let off = 1.0 - smoothstep(foot - 0.008 - fw, foot + 0.008 + fw, uv.y);
         // the broken edge of the coat: a pale lip that shades the stones under it
         let lip = smoothstep(foot - 0.05, foot, uv.y) * off;
         if (off > 0.0) {
-            let q = rubble(uv, vec3f(0.34, 0.31, 0.26), fw);
+            // (stones of the land that the colour of the coat came from as well)
+            let q = rubble(uv, mix(vec3f(0.36, 0.33, 0.28), base * (0.40 / max(lum(base), 0.05)), 0.5), fw);
             o.alb = mix(o.alb, q.alb, off);
             o.rough = mix(o.rough, q.rough, off);
             o.g = mix(o.g, q.g, off);
@@ -875,8 +876,9 @@ fn timber_boards(uv: vec2f, base: vec3f, fw: f32, planed: bool) -> Mt {
     let r = h1(vec2f(cell, 1.0), 71u);
     let r2 = h1(vec2f(cell, 1.0), 73u);
     let far = smoothstep(0.02, 0.08, fw);
-    var t = surf(S_WOOD, vec2f(uv.x, uv.y) + vec2f(r * 7.0, r2 * 9.0));
-    if (planed) { t = planed_wood(t); }
+    let at = vec2f(uv.x, uv.y) + vec2f(r * 7.0, r2 * 9.0);
+    var t: Srf;
+    if (planed) { t = planed_wood(at, false); } else { t = surf(S_WOOD, at); }
     let d = min(f, bw - f);
     let gap = 0.003 + 0.003 * r2;
     let on = mix(covers(d + (t.h - 0.5) * 0.002, gap, fw), 0.95, far);
@@ -892,10 +894,19 @@ fn timber_boards(uv: vec2f, base: vec3f, fw: f32, planed: bool) -> Mt {
     return o;
 }
 
-// Wood that a carpenter planed: the grain shows, but hardly to the hand.
-fn planed_wood(t: Srf) -> Srf {
+// Wood that a carpenter sawed and planed, the grain along v (`turn`: along u): long fine lines, and no knots as large as
+// a hand. The grain shows, but hardly to the hand.
+fn planed_wood(at: vec2f, turn: bool) -> Srf {
+    let dx = g_dux;
+    let dy = g_duy;
+    let fine = select(vec2f(1.9, 0.62), vec2f(0.62, 1.9), turn);
+    g_dux *= fine;
+    g_duy *= fine;
+    let t = surf_at(S_WOOD, 0.7, at * fine, turn);
+    g_dux = dx;
+    g_duy = dy;
     var o = t;
-    o.g *= 0.30;
+    o.g *= 0.22;
     o.c = mix(vec3f(1.0), t.c, 0.55);
     o.ao = mix(1.0, t.ao, 0.4);
     return o;
@@ -903,8 +914,8 @@ fn planed_wood(t: Srf) -> Srf {
 
 // Bare timber: beams, posts and frames, the grain along u (as the kit lays it).
 fn wood(uv: vec2f, base: vec3f, fw: f32, planed: bool) -> Mt {
-    var t = surf_at(S_WOOD, 0.7, uv, true);
-    if (planed) { t = planed_wood(t); }
+    var t: Srf;
+    if (planed) { t = planed_wood(uv, true); } else { t = surf_at(S_WOOD, 0.7, uv, true); }
     var b = sat(base, 0.52) * 1.15 * t.c;
     b = mix(b, (0.45 * lum(b) + 0.05) * vec3f(1.0, 0.96, 0.9) * t.c, 0.2 + 0.5 * g_age);
     var o = mt(b, 0.0, 0.86);
