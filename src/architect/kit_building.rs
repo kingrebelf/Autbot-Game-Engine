@@ -4440,7 +4440,7 @@ fn shop_units(s: &KitSpec, sides: [[f32; 2]; 2], cols: &[f32]) -> Vec<([f32; 2],
             // (no two shops of a house sell the same, as long as there are other trades)
             let mut sells = 2;
             for _ in 0..16 {
-                sells = r.pick(&[1u8, 1, 2, 2, 3, 3, 4, 4, 6, 7, 8, 9]);
+                sells = r.pick(&[1u8, 1, 2, 2, 3, 10, 4, 4, 6, 7, 8, 9]);
                 if out.iter().all(|o| o.1 != sells) {
                     break;
                 }
@@ -6716,7 +6716,8 @@ fn courtyard(k: &mut Kb, c: &Cx, r: &mut R) {
                     }
                 }
             }
-            k.beam(f.at(len * 0.4, top + 0.12, 0.0), f.at(len * 0.4, top + 0.05, 0.55), f.t, 0.14, 0.1, &pole);
+            // (of the stone of the foot, short and falling, or it reads as a plank left on the wall)
+            k.beam(f.at(len * 0.4, top + 0.1, 0.0), f.at(len * 0.4, top - 0.02, 0.3), f.t, 0.09, 0.12, &st.plinth);
         }
         wall(k, &os, f, *len, 0.0, top + par, &ops, &st.wall_mat);
         if c.is(&["haveli", "courtyard_house"]) && i == 0 && len / 2.0 > 3.2 {
