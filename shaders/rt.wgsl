@@ -97,6 +97,20 @@ fn rt_closest(o_rel: vec3f, d: vec3f, tmin: f32, tmax: f32, mask: u32) -> vec4f 
     return vec4f(h.t, f32(h.instance_custom_data >> 22u), f32(h.instance_custom_data & 0x3fffffu), 0.0);
 }
 
+// Which way a shadow ray towards `L` starts off a surface with normal `n`, `dist` from the camera. Thin two-sided things
+// are left on the side of the light. But a round thing is made of flat triangles, and where it turns away from the light
+// some of them lean away already while the smooth normal they are lit with does not: rays started on the light's side of
+// those begin inside the thing. On a face that left black triangles on the cheek and a jagged edge down the forehead.
+// So close by, a surface that leans away only a little keeps its own side.
+fn rt_lift(n: vec3f, L: vec3f, dist: f32) -> vec3f {
+    return select(n, -n, dot(n, L) < -0.25 * (1.0 - smoothstep(5.0, 9.0, dist)));
+}
+
+// How far off the surface it starts. At arm's length less, or the ray misses the nose beside a cheek and hits the brow.
+fn rt_bias(dist: f32) -> f32 {
+    return mix(0.006, 0.02, smoothstep(1.3, 2.5, dist)) + dist * 0.0012;
+}
+
 // Sun visibility by ray tracing, 0..1, or -1 where the caller should use the shadow map.
 // One ray per pixel towards a random point of the sun's disc (`G.rt.z` = tan of its angular
 // radius): the penumbra is as wide as it really is, sharp where an object touches the ground
@@ -116,8 +130,8 @@ fn rt_sun_ray(rel: vec3f, n_in: vec3f, dist: f32, frag: vec2f, mask: u32) -> f32
     // and the leaves sway in the picture but not in the acceleration structure)
     // (thin two-sided things, leaves and blades, are pushed off towards the sun: else a leaf lit from behind
     // would shadow itself)
-    let n = select(n_in, -n_in, dot(n_in, L) < 0.0);
-    let bias = 0.02 + dist * 0.0012;
+    let n = rt_lift(n_in, L, dist);
+    let bias = rt_bias(dist);
     let o = rel + n * bias + d * bias * 0.5;
     if (rt_occluded(o, d, 0.0, G.rt.w, mask)) { return 0.0; }
     return 1.0;
@@ -614,9 +628,9 @@ fn rt_local_visibility(rel: vec3f, n_in: vec3f, lp: vec3f, radius: f32, housing:
     let r1 = ign(frag);
     let t1 = normalize(cross(L, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(L.y) > 0.9)));
     let t2 = cross(L, t1);
-    let n = select(n_in, -n_in, dot(n_in, L) < 0.0);
     let eye = length(rel);
-    let bias = 0.02 + eye * 0.0012;
+    let n = rt_lift(n_in, L, eye);
+    let bias = rt_bias(eye);
     let o = rel + n * bias;
     let stop = max(housing, radius * 1.5);
     // (a fire is wider than its flames: the embers, and the bricks it lights)

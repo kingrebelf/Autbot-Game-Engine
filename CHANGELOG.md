@@ -3681,6 +3681,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   or have rolled under.
 - Old skin is paler and shows its lines, without red-brown patches all over.
 
+### Faces with ray tracing on
+- No black triangles on cheeks and no jagged edge of shade down a forehead: shadow rays no longer begin inside the head where it turns away from the sun. At arm's length a nose casts a whole shadow on the cheek.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
