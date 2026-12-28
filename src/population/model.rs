@@ -215,6 +215,11 @@ impl Place {
         (self.year.unwrap_or(TODAY) - o.year.unwrap_or(TODAY)).abs() <= 75
     }
 
+    /// In a town from before there were cars.
+    pub fn before_cars(&self) -> bool {
+        self.year.is_some_and(|y| y < crate::roadnet::CARS_FROM)
+    }
+
     pub fn is_open(&self, hour: f32) -> bool {
         let [a, b] = self.open;
         if a == b {

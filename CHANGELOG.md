@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Life in the streets of old towns
+- In towns from before there were cars somebody of every house is on the way to the well, for wood or to the baker, craftspeople work before
+  their door and children play in the street. They lived like people of today, most of them indoors, and the streets were empty.
+- People there walk all over a street without pavements, from one side to the other. They kept to its edge, as beside traffic.
+
 ### Door gaps by night
 - The gaps round doors and bonnets and the insides of wheel arches are dark when lamps shine on a car. They showed as thin bright lines.
 
@@ -25,6 +30,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### People use the whole pavement
 - People walked in the same half metre of a pavement, however wide it was, and crossed the street in one tight bunch. They now use
   most of the width of pavements and crossings, keep a foot's width from the kerb and go round lamp posts.
+
+### Paint and tools in garages
+- Garages and workshops have shelves with paint and spray cans, tool chests with tools left on top, and here and there a paint
+  tray with its roller, cans and a brush on the floor.
+- The boards of metal shelves in garages and storerooms are whole. Half of each was missing and things seemed to float.
 
 ### Edges of brooks
 - Brooks are at least two and a half metres wide, and their banks less steep: a narrow one was cut by dams of dry stones, and its bank
@@ -3726,6 +3736,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 
 ### Faces with ray tracing on
 - No black triangles on cheeks and no jagged edge of shade down a forehead: shadow rays no longer begin inside the head where it turns away from the sun. At arm's length a nose casts a whole shadow on the cheek.
+
+### People: hairlines and gestures (people version 98)
+- The hairline of cropped hair is no row of notches: the shade under it varies in waves its mesh can follow and thins out
+  over a few more millimetres, and patches of short hair no longer stand on the forehead by themselves.
+- People who talk lift one hand at a time and let it sink again, instead of holding both forearms out.
 
 ### Loose straw, vegetables that differ
 - Straw on a cut grain field lies as single stalks across each other; close by the ground no longer looks like a crust of

@@ -47,6 +47,8 @@ fn bag(r: &Resident, year: i32) -> Option<Thing> {
     };
     use Thing::*;
     match year {
+        // (whoever fetches something has something to fetch it in)
+        ..1850 if super::sim::strolling(r) => pick(&[(Basket, if r.female { 0.5 } else { 0.25 })]),
         ..1850 => pick(&[(Basket, if r.female { 0.22 } else { 0.07 })]),
         1850..1930 => pick(if r.female { &[(Handbag, 0.16), (Basket, 0.12)] } else if formal { &[(Briefcase, 0.30)] } else { &[(Basket, 0.03)] }),
         1930..1980 => pick(if r.occupation == "student" { &[(ShoulderBag, 0.45)] } else if r.female { &[(Handbag, 0.46), (ShoulderBag, 0.08), (Basket, 0.05)] } else if formal { &[(Briefcase, 0.36)] } else { &[(Briefcase, 0.07)] }),

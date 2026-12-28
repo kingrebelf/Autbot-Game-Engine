@@ -85,7 +85,8 @@ Add an entry to `props`:
 - `light`: where the lamp hangs. `glow`: how much of its own glow it keeps by day.
 - `skin`: another file of the library to take the textures from, for a light model that lost its own.
 - `metal`: how much of its colour and shine bare metal keeps (0.3 makes old iron of new steel).
-- `parts`: more files to put with the first, each with `at` (metres), `turn` and `tip`. `tip` lays a model on its back.
+- `parts`: more files to put with the first, each with `at` (metres), `turn`, `tip` and `roll`. `tip` lays a model on its back, `roll`
+  on its side.
 - `fade`: how much of the strength of its colours it keeps (0.6 calms down bright orange pine).
 - `atlas`: for a model stored without textures, the start of their names (`..._albedo.jpg`, `_orm.jpg`, `_normal.jpg`).
 - `texture`: textures of at most so many pixels, where 512 are too few.

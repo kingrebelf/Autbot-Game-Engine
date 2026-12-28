@@ -11,7 +11,7 @@
       {"file": "Prop Library/03.03 Furniture/Chair, Stool, Bench/modern/Chair_modern_clean_LOD2.glb", "at": [1.1, 0, -0.03], "turn": -94}]},
     {"id": "wardrobe_oak", "fade": 0.62, "years": [1995, 2080], "texture": 1024, "file": "Prop Library/03.01 Containers & storage/Cabinet, Wardrobe/modern/Wardrobe_modern_clean_LOD1.glb", "turn": 180},
     {"id": "filing_cabinet_steel", "years": [1950, 2060], "file": "Prop Library/03.01 Containers & storage/Filing Cabinet/modern/filing_cabinet/FilingCabinet_clean_LOD2.glb", "turn": 180},
-    {"id": "shelf_garage", "years": [1985, 2080], "tris": 9000, "file": "Prop Library/03.01 Containers & storage/Shelf, Rack/modern/ShelfRack_modern_clean_LOD2.glb", "turn": 180, "parts": [
+    {"id": "shelf_garage", "years": [1985, 2080], "tris": 24000, "file": "Prop Library/03.01 Containers & storage/Shelf, Rack/modern/ShelfRack_modern_clean_LOD1.glb", "turn": 180, "parts": [
       {"file": "Prop Library/03.01 Containers & storage/Plastic Storage Tote/modern/lidded/PlasticStorageTote_lidded_clean_LOD2.glb", "at": [-0.1, 0.18, 0.0], "turn": 2},
       {"file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/taped/CardboardBox_modern_taped_small_clean_LOD2.glb", "at": [0.32, 0.18, 0.02], "turn": 86},
       {"file": "Prop Library/03.01 Containers & storage/Cooler, Ice Chest/modern/personal_cooler/clean/PersonalCooler_clean_LOD2.glb", "at": [0.24, 1.78, 0.0], "turn": -8},
@@ -21,7 +21,7 @@
       {"file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/taped/CardboardBox_modern_taped_small_clean_LOD2.glb", "at": [-0.23, 1.38, 0.0], "turn": 6},
       {"file": "Prop Library/06.01 By function (build per era)/Medkit/modern/glb/clean/first_aid_box_closed_clean_LOD2.glb", "at": [0.15, 1.38, 0.0], "turn": -5},
       {"file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/taped/CardboardBox_modern_taped_medium_clean_LOD2.glb", "at": [-0.2, 1.78, 0.01], "turn": 3}]},
-    {"id": "shelf_stores", "years": [1985, 2080], "tris": 9000, "file": "Prop Library/03.01 Containers & storage/Shelf, Rack/modern/ShelfRack_modern_clean_LOD2.glb", "turn": 180, "parts": [
+    {"id": "shelf_stores", "years": [1985, 2080], "tris": 22000, "file": "Prop Library/03.01 Containers & storage/Shelf, Rack/modern/ShelfRack_modern_clean_LOD1.glb", "turn": 180, "parts": [
       {"file": "Prop Library/03.01 Containers & storage/Milk Crate, Bottle Crate/modern/bottle_crate/BottleCrate_empty_clean_LOD2.glb", "at": [-0.2, 0.18, 0.0], "turn": 2},
       {"file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/taped/CardboardBox_modern_taped_small_clean_LOD2.glb", "at": [0.22, 0.18, 0.0], "turn": -4},
       {"file": "Prop Library/03.07 Clutter & small props (dense dressing)/Cutlery, Cookware, Pots, Pans/modern/glb/clean/stockpot_clean_LOD2.glb", "at": [-0.22, 0.98, 0.0], "turn": 15},
@@ -31,6 +31,16 @@
       {"file": "Prop Library/03.01 Containers & storage/Milk Crate, Bottle Crate/modern/milk_jug/MilkJug_loose_clean_LOD2.glb", "at": [-0.15, 0.58, 0.03], "turn": 30},
       {"file": "Prop Library/03.01 Containers & storage/Plastic Storage Tote/modern/open/PlasticStorageTote_open_clean_LOD2.glb", "at": [-0.08, 1.38, 0.0], "turn": 1},
       {"file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/taped/CardboardBox_modern_taped_medium_clean_LOD2.glb", "at": [0.12, 1.78, 0.0], "turn": -6}]},
+    {"id": "shelf_paint", "years": [1990, 2080], "tris": 30000, "file": "Prop Library/03.01 Containers & storage/Shelf, Rack/modern/ShelfRack_modern_clean_LOD1.glb", "turn": 180, "parts": [
+      {"file": "Prop Library/03.01 Containers & storage/Plastic Storage Tote/modern/lidded/PlasticStorageTote_lidded_clean_LOD2.glb", "at": [-0.1, 0.18, 0.0], "turn": -2},
+      {"file": "Prop Library/06.01 By function (build per era)/Paint Can/modern/paint_can_worn_LOD2.glb", "at": [-0.3, 0.58, 0.02], "turn": 14},
+      {"file": "Prop Library/06.01 By function (build per era)/Paint Can/modern/paint_can_clean_LOD2.glb", "at": [-0.08, 0.58, -0.01], "turn": -9},
+      {"file": "Prop Library/06.01 By function (build per era)/Spray Can/modern/spray_can_worn_LOD2.glb", "at": [0.29, 0.58, 0.05], "turn": -20},
+      {"file": "Prop Library/06.01 By function (build per era)/Paint Tray/modern/paint_tray_worn_LOD2.glb", "at": [-0.2, 0.98, 0.0], "turn": 88},
+      {"file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/taped/CardboardBox_modern_taped_small_clean_LOD2.glb", "at": [0.24, 0.98, 0.0], "turn": 5},
+      {"file": "Prop Library/06.01 By function (build per era)/Spray Can/modern/spray_can_clean_LOD2.glb", "at": [-0.37, 1.38, 0.04], "turn": -8},
+      {"file": "Prop Library/06.01 By function (build per era)/Bolt Cutters/modern/bolt_cutters_worn_LOD2.glb", "at": [0.32, 1.409, 0.02], "turn": 87, "roll": 90},
+      {"file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/taped/CardboardBox_modern_taped_medium_clean_LOD2.glb", "at": [0.12, 1.78, 0.0], "turn": -5}]},
     {"id": "workbench_pine", "fade": 0.62, "years": [1980, 2080], "texture": 1024, "file": "Prop Library/06.02 Crafting stations (survival-RPG)/Workbench/modern/Workbench_modern_clean_LOD1.glb", "turn": 180},
     {"id": "workbench_maker", "years": [2012, 2080], "texture": 1024, "file": "Prop Library/06.02 Crafting stations (survival-RPG)/Fabricator, 3D Printer/modern/glb/clean/fab_bench_clean_LOD1.glb", "turn": 180},
     {"id": "fab_cabinet", "years": [2014, 2080], "keep_glass": true, "file": "Prop Library/06.02 Crafting stations (survival-RPG)/Fabricator, 3D Printer/modern/glb/clean/fab_cabinet_clean_LOD1.glb", "turn": 180},
@@ -83,6 +93,17 @@
     {"id": "oil_drum_in", "years": [1925, 1978], "file": "1950s Props/Small Props/Oil Drum/drum.glb", "turn": 180},
 
     {"id": "tool_drawers", "years": [1975, 2080], "texture": 1024, "file": "Prop Library/03.01 Containers & storage/Drawer Unit/modern/DrawerUnit_modern_clean_LOD1.glb", "turn": 180},
+    {"id": "tool_drawers_used", "years": [1985, 2080], "texture": 1024, "tris": 12000, "file": "Prop Library/03.01 Containers & storage/Drawer Unit/modern/DrawerUnit_modern_clean_LOD1.glb", "turn": 180, "parts": [
+      {"file": "Prop Library/06.01 By function (build per era)/Hacksaw/modern/hacksaw_worn_LOD2.glb", "at": [-0.003, 0.798, 0.0], "turn": 80, "roll": 90},
+      {"file": "Prop Library/06.01 By function (build per era)/Clamp/modern/clamp_worn_LOD2.glb", "at": [0.17, 0.8130000000000001, -0.02], "roll": 90},
+      {"file": "Prop Library/06.01 By function (build per era)/Vise Grips/modern/vise_grips_worn_LOD2.glb", "at": [0.24, 0.793, 0.11], "turn": 60, "roll": 90},
+      {"file": "Prop Library/06.01 By function (build per era)/File/modern/file_worn_LOD2.glb", "at": [-0.07, 0.797, 0.155], "turn": 94, "tip": 90}]},
+    {"id": "paint_corner", "years": [1990, 2080], "tris": 13000, "file": "Prop Library/06.01 By function (build per era)/Paint Tray/modern/paint_tray_worn_LOD2.glb", "turn": 180, "parts": [
+      {"file": "Prop Library/06.01 By function (build per era)/Paint Roller/modern/paint_roller_worn_LOD2.glb", "at": [0.0, 0.057, 0.077], "tip": 4},
+      {"file": "Prop Library/06.01 By function (build per era)/Paint Can/modern/paint_can_worn_LOD2.glb", "at": [0.3, 0, 0.05], "turn": -15},
+      {"file": "Prop Library/06.01 By function (build per era)/Paint Can/modern/paint_can_clean_LOD2.glb", "at": [0.34, 0, -0.14], "turn": 24},
+      {"file": "Prop Library/06.01 By function (build per era)/Brush/modern/paint_brush_worn_LOD2.glb", "at": [0.34, 0.201, -0.11], "turn": 20},
+      {"file": "Prop Library/06.01 By function (build per era)/Spray Can/modern/spray_can_worn_LOD2.glb", "at": [-0.23, 0, -0.09], "turn": 12}]},
     {"id": "tool_cabinet", "years": [1985, 2080], "file": "Prop Library/03.01 Containers & storage/Toolbox/modern/rolling_tool_cabinet/RollingToolCabinet_clean_LOD2.glb", "turn": 180},
     {"id": "safe_floor", "years": [1970, 2080], "file": "Prop Library/03.01 Containers & storage/Safe, Strongbox/modern/Safe_modern_clean_LOD1.glb", "turn": 180},
     {"id": "box_pile", "years": [1955, 2080], "file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/stacked/CardboardBox_modern_stacked_clean_LOD2.glb", "turn": 180},
@@ -115,7 +136,8 @@
     {"items": ["dining_set_6"], "use": ["dining_pine"], "chance": 0.6, "tiers": ["working", "middle", "affluent"], "middle": true},
     {"items": ["wardrobe"], "use": ["wardrobe_oak"], "chance": 0.55},
     {"items": ["filing_cabinet"], "use": ["filing_cabinet_steel"], "chance": 0.7, "least": 0.74},
-    {"items": ["pantry_shelf"], "use": ["shelf_garage"], "rooms": ["garage", "storage", "workshop", "engine_bay", "loading_dock", "cleaners", "kennel", "changing", "laundry"], "chance": 0.75},
+    {"items": ["pantry_shelf"], "use": ["shelf_garage", "shelf_paint"], "rooms": ["garage", "workshop", "engine_bay", "cleaners"], "chance": 0.75, "mixed": true},
+    {"items": ["pantry_shelf"], "use": ["shelf_garage"], "rooms": ["storage", "loading_dock", "kennel", "changing", "laundry"], "chance": 0.75},
     {"items": ["pantry_shelf"], "use": ["shelf_stores"], "rooms": ["commercial_kitchen", "canteen_kitchen", "staff_kitchen", "shop_cheesemonger", "laundry", "storage"], "chance": 0.7},
     {"items": ["workbench"], "use": ["workbench_pine", "workbench_pine", "workbench_maker"], "chance": 0.7, "tall": 2.0, "mixed": true},
     {"items": ["machine"], "use": ["hammer_mill", "assembly_station"], "rooms": ["factory_floor", "plant_room", "prison_workshop"], "chance": 0.55, "tall": 1.5, "mixed": true},
@@ -166,8 +188,9 @@
     {"use": ["drinking_fountain_50s"], "rooms": ["corridor", "concourse", "school_lobby", "sports_hall", "civic_lobby", "hospital_lobby"], "regions": ["north_america", "western_europe"], "chance": 0.6},
     {"use": ["room_pram"], "rooms": ["entry", "nursery", "master_bedroom"], "tiers": ["working", "middle", "affluent"], "chance": 0.15},
     {"use": ["mop_bucket", "floor_polisher"], "rooms": ["laundry", "storage", "cleaners", "utility_dirty", "maintenance"], "chance": 0.7},
-    {"use": ["tool_drawers", "tool_cabinet"], "rooms": ["garage", "workshop", "maintenance", "fire_workshop", "engine_bay", "hangar", "factory_floor", "fab_lab"], "chance": 0.75},
+    {"use": ["tool_drawers", "tool_drawers_used", "tool_cabinet"], "rooms": ["garage", "workshop", "maintenance", "fire_workshop", "engine_bay", "hangar", "factory_floor", "fab_lab"], "chance": 0.75},
     {"use": ["box_pile", "tote_pile", "crate_long", "crate_shop"], "rooms": ["storage", "garage", "loading_dock", "mail_room", "kit_store", "museum_store", "warehouse_floor", "sorting_office", "workshop"], "chance": 0.75, "count": 2},
+    {"use": ["paint_corner"], "rooms": ["garage", "workshop", "maintenance", "cleaners"], "chance": 0.35},
     {"use": ["cooler"], "rooms": ["garage"], "chance": 0.4},
     {"use": ["pallet_boxes", "oil_drum_in", "hand_truck_in"], "rooms": ["factory_floor", "warehouse_floor", "loading_dock"], "chance": 0.9, "count": 4},
     {"use": ["safe_floor"], "rooms": ["office", "chief_office", "evidence_intake", "shop_jeweller", "study"], "chance": 0.25},
