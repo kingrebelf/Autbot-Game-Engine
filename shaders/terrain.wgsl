@@ -2606,6 +2606,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // Scree and stream gravel.
     // (peb_w, above)
+    // (close by, stones on earth lie in companies with bare earth between them: spread evenly, only the crowns of most came
+    // through it, flakes with ragged edges painted on the mud)
+    let firm = near_w * (1.0 - forest) * (1.0 - smoothstep(12.0, 30.0, dist));
+    if (firm > 0.0 && peb_w > 0.02 && peb_w < 0.98) {
+        let co = tnoise3(wp, 1, 1u, 0x7d1u).x + 0.5 * tnoise3(wp, 3, 0u, 0x7d2u).x;
+        peb_w = mix(peb_w, smoothstep(0.12, 0.72, peb_w + 0.35 * co), firm);
+    }
     if (peb_w > 0.0) { var pb = ground_steep(peb_l, ground_layer(peb_l, uvf, dxf, dyf, near_w, FAR_SOFT * 4.0), p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT * 4.0); // damp stones under trees are dark; between the stones it is darker still (they stand a few centimetres proud)
         let gap = mix(1.0, mix(0.52, 1.08, smoothstep(0.25, 0.62, pb.a.a)), near_w);
         pb.a = vec4f(mix(pb.a.rgb * mix(0.62, 0.40, forest) * mix(vec3f(1.0), vec3f(0.92, 0.97, 0.90), forest) * gap, g.a.rgb * 0.9, smoothstep(120.0, 500.0, dist) * 0.6 * (1.0 - 0.75 * alp)), pb.a.a);
@@ -2617,12 +2624,17 @@ fn terrain_material(i0: VOut) -> GroundMat {
         pb.a = vec4f(pb.a.rgb * mix(vec3f(1.0), rk_tint, mixed), pb.a.a);
         pb.b = vec4f(pb.b.xyz, pb.b.w * mix(1.0, gap, 0.7)); var hm = hmask(g, pb, peb_w, 3.0);
         // (close by a stone lies on the earth or in it: half through it showed as a stone under a skin of mud)
-        let firm = near_w * (1.0 - forest) * (1.0 - smoothstep(12.0, 30.0, dist));
-        if (peb_w < 1.0) { hm.x = mix(hm.x, smoothstep(0.30, 0.70, hm.y), firm); }
+        // (and its outline is its own: against the earth's grain it came out ragged)
+        let own_h = (peb_w * 2.0 - 1.0) * 1.0 + (pb.a.a - 0.42) * 3.0 + 0.5 - 1.5 * (1.0 - smoothstep(0.0, 0.12, peb_w));
+        if (peb_w < 1.0) {
+            hm = mix(hm, vec2f(smoothstep(0.30, 0.70, own_h), own_h), firm);
+            // (its foot is stained by the earth it sits in)
+            let foot = firm * (1.0 - smoothstep(0.55, 1.25, own_h));
+            pb.a = vec4f(mix(pb.a.rgb, g.a.rgb * 0.75, 0.65 * foot), pb.a.a);
+        }
         g = hproud(g, pb, hm, near_w);
         // (its rim follows the stone's own shape: taken from the difference to the earth, each crumb of that gave a pore)
-        let rim_h = mix(hm.y, (peb_w * 2.0 - 1.0) * 1.4 + (pb.a.a - 0.5) * 3.0 + 0.5, firm);
-        proud = proud * (1.0 - hm.x) + clamp(rim_h * 0.45 + 0.5, 0.0, 1.0) * (0.01 + 0.04 * pb.a.a) * (1.0 - 0.6 * firm); }
+        proud = proud * (1.0 - hm.x) + clamp(hm.y * 0.45 + 0.5, 0.0, 1.0) * (0.01 + 0.04 * pb.a.a) * (1.0 - 0.4 * firm); }
     // Bedrock on steep slopes.
     // Bedrock where nothing loose can stay (from about 40 degrees).
     var strata_n = geo_n;
@@ -3162,7 +3174,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let w_temp = place_temp(bio, i.clim.x, sin_lat);
     g_place_snow = winter_snow(g_sea_winter, w_temp, select(1.0, i.clim.y, bio)) * (1.0 - pool_w) * select(0.0, 1.0, (flags & 2u) != 0u) * (1.0 - vsf.y) * (1.0 - 0.85 * i.de.x);
     // (running water melts it off its bed and the edge of its banks)
-    let thawed = select(1.0, smoothstep(wl + 0.05, wl + 0.45, h + 0.3 * (var2 - 0.5)), wet_world);
+    let thawed = select(1.0, smoothstep(wl + 0.02, wl + 0.45 - 0.20 * brook, h + 0.3 * (var2 - 0.5)), wet_world);
     // (close by, the slope of the ground itself: the drawn triangle's own cut the snow off along straight edges)
     // (and that is still only known at the grid's corners: noise of a stride and a hand's width breaks the edge up, else it
     // runs in saw teeth, one to a triangle)
