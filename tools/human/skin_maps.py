@@ -198,7 +198,7 @@ blood = most(blob(0.42, 6.93, 1.35, 0.32, 0.85), nose * most(step(7.15, 6.95, A[
 thin = most(ear * 0.95, most(blob(0, 6.92, 1.66, 0.13, 0.6), blob(0.13, 6.87, 1.52, 0.1, 0.75)), lips * 0.45, socket * 0.4, hand * 0.35, tips * 0.7, 0.14 * face, 0.08 * np.ones_like(ear)) * hit
 pores = most(nose, blob(0.35, 6.95, 1.4, 0.3, 0.8), blob(0, 7.75, 1.5, 0.6, 0.55, 0.6), blob(0, 6.4, 1.5, 0.5, 0.42), 0.3 * np.ones_like(ear)) * (1 - 0.8 * socket) * (1 - ear * 0.7) * (1 - lips) * hit
 
-# ---- the back of the hand: how high the skin stands over the knuckles and the tendons, in 1.6 mm, and how deep the
+# ---- the back of the hand: how high the skin stands over the knuckles and the tendons, in 3 mm, and how deep the
 # creases over the fingers' joints are (the mesh is a smooth glove). In the channels of beard and lids, which hands lack.
 Nh = N * np.stack([np.sign(P[..., 0]), np.ones((S, S)), np.ones((S, S))], -1)
 Nh /= np.maximum(np.linalg.norm(Nh, axis=-1, keepdims=True), 1e-9)
