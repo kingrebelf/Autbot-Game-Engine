@@ -323,7 +323,7 @@ fn chore_chance(r: &Resident, places: &[Place], hour: f32) -> f32 {
     if !old || !(7.0..75.0).contains(&r.age) || !(6.0..20.0).contains(&hour) || r.needs.energy < 0.2 || r.status != Status::Ok || strolling(r) {
         return 0.0;
     }
-    0.4 * (1.0 - rain()).max(0.2)
+    0.6 * (1.0 - rain()).max(0.2)
 }
 
 /// Where a walk leads next: someone's front a few streets off, rather along shops, cafes and squares than past closed doors.
@@ -513,8 +513,9 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
             }
         }
     }
-    // home is the fallback
-    options.push((0.6 + if hour >= 20.0 { 0.6 } else { 0.0 } + if child { 0.5 } else { 0.0 } + r.mood.fear * 6.0, Activity::Home, home, rng.range(0.5, 1.5), "at home".into()));
+    // home is the fallback (in old towns by day never for long: the next thing to fetch or to do waits)
+    let stay = if chore_chance(r, places, hour) > 0.0 { rng.range(0.2, 0.6) } else { rng.range(0.5, 1.5) };
+    options.push((0.6 + if hour >= 20.0 { 0.6 } else { 0.0 } + if child { 0.5 } else { 0.0 } + r.mood.fear * 6.0, Activity::Home, home, stay, "at home".into()));
     // rain makes the open air less tempting
     let wet = rain();
     if wet > 0.05 {
