@@ -2554,6 +2554,12 @@ fn crop_run(b: u32, p: WPos, run: vec2u, o0: CropAt) -> CropAt {
         var q = vec2f(u, v);
         if (step.x > 0.0) { q.x = (round(u / step.x - start.x) + start.x) * step.x; }
         if (step.y > 0.0) { q.y = (round(v / step.y - start.y) + start.y) * step.y; }
+        if (crop == 2) {
+            // (set by hand: each plant a few fingers off its mark)
+            let at = vec2i(round(q * vec2f(5.0, 8.0)));
+            let hs = hash3(vec3i(at, 0), 0x51e7u);
+            q += (vec2f(f32(hs & 0xffffu), f32(hs >> 16u)) / 65535.0 - 0.5) * vec2f(0.17, 0.15);
+        }
         return CropAt(crop, edge, dir * (q.x - u) + side * (q.y - v), v, dir);
     }
     return o0;

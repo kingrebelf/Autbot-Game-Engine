@@ -3711,6 +3711,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Jeans are rubbed pale thread by thread, down the leg, instead of in soft cloudy patches on the thighs.
 - The seam on top of a shoulder is a thin line; it stood up as a plank with square ends.
 
+### Loose straw, vegetables that differ
+- Straw on a cut grain field lies as single stalks across each other; close by the ground no longer looks like a crust of
+  chips. The cut stalks are straw-coloured everywhere, not green near the eye.
+- Vegetables in a field differ in size and green, stand a few fingers off their mark, and here and there one has failed.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
