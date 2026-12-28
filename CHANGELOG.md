@@ -3808,6 +3808,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   People with the same material now share its place, and the places of those who have gone are used again.
 - Pale clothes in the shade of a street have no orange and blue stains any more: folds that look down were lit by warm sunlit
   soil, though the pavement below them was grey and lay in the shade too.
+- Hands have bones: knuckles and tendons stand out on their backs, the skin creases over the fingers' joints, knuckles and
+  fingertips are redder, and people a few metres off have finger nails too.
 
 ## 0.1.0
 
