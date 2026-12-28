@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Errands in old towns
+- Whoever is out in a town from before there were cars goes on to a second and third place before going home, so that half as many people again
+  walk in its streets.
+
 ### Smooth doors, calmer bumpers
 - What car doors mirror of the road (the kerb, the lane line, the car's own shadow) has soft edges. The pale loops and dark patches on
   a grey car's doors made the metal look dented.
