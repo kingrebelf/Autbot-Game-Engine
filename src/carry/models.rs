@@ -4,7 +4,7 @@
 
 use super::{Rig, Thing, STRAP_X};
 use crate::architect::kit::M_GLOW;
-use crate::treegen::Mesh;
+use crate::treegen::{pack_snorm, Mesh};
 use crate::vehicle::materials::{M_VEH, M_VEH_METAL};
 use glam::{Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -181,7 +181,7 @@ fn loft(m: &mut Mesh, rings: &[Ring], n: usize, caps: [bool; 2], look: &dyn Fn(u
 
 /// Push the walls of the body that `loft` laid from vertex `from` on in and out by `dent`, and shade them anew.
 fn press(m: &mut Mesh, from: usize, n: usize, rows: usize, dent: &dyn Fn(Vec3) -> f32) {
-    let at: Vec<Vec3> = (from..from + n * rows).map(|i| Vec3::from(m.vertices[i].pos) + Vec3::from(m.vertices[i].normal) * dent(Vec3::from(m.vertices[i].pos))).collect();
+    let at: Vec<Vec3> = m.vertices[from..from + n * rows].iter().map(|v| Vec3::from(v.pos)).map(|p| p + Vec3::new(p.x, 0.0, p.z).normalize_or_zero() * dent(p)).collect();
     for i in 0..rows {
         for k in 0..n {
             let p = |i: usize, k: usize| at[i * n + k % n];
@@ -189,7 +189,7 @@ fn press(m: &mut Mesh, from: usize, n: usize, rows: usize, dent: &dyn Fn(Vec3) -
             let up = p((i + 1).min(rows - 1), k) - p(i.saturating_sub(1), k);
             let v = &mut m.vertices[from + i * n + k];
             v.pos = p(i, k).to_array();
-            v.normal = up.cross(round).normalize_or(Vec3::Y).to_array();
+            v.normal = pack_snorm(up.cross(round).normalize_or(Vec3::Y));
         }
     }
 }
