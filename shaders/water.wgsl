@@ -865,22 +865,33 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let flr = rot * fl;
         let across = normalize(cross(up, flr) + vec3f(1e-5, 0.0, 0.0));
         let q = G.cam_pos.xyz + i.rel;
-        let lump = vnoise3(wpos_add(wp, fl * (-t * 5.0)), 3, 3u, 81u).x;
-        let fine = vnoise3(wpos_add(wp, fl * (-t * 7.0)), 3, 1u, 82u).x;
-        // (streaks down the face: across the flow they are thin, along it they run long)
-        let stripes = 0.5 + 0.5 * sin(dot(q, across) * 3.0 + lump * 3.0 + fine * 1.5);
-        var sheet = i.wave.z * (0.70 + 0.30 * smoothstep(0.2, 0.9, stripes));
-        // the pool's foam runs off downstream in soft streaks along the flow (a churn noise alone
-        // came out as a checkerboard of its cells)
-        // (three taps along the flow draw each fleck of foam out into a streak)
-        let dr = fl * (-t * 3.0);
-        let lace = (foam_lace(wp, dr) + foam_lace(wpos_add(wp, fl * 1.6), dr) + foam_lace(wpos_add(wp, fl * -1.6), dr)) * (1.0 / 3.0);
         // (a brook runs over its stones in broken white, not in one sheet)
         let shoal = 1.0 - smoothstep(0.6, 1.2, i.wave.x);
-        if (shoal > 0.0) { sheet = mix(sheet, 0.85 * foam_break(clamp(i.wave.z * 1.2, 0.0, 1.0), lace, wp, dr, dist), shoal); }
-        let streak = 0.5 + 0.5 * sin(dot(q, across) * 3.2 + lump * 2.5 + fine * 1.2);
-        let boil = i.wave.w * smoothstep(0.15, 0.85, 0.7 * lace + 0.3 * streak) * 0.8;
-        let wf = clamp(max(sheet, boil), 0.0, 1.0) * (1.0 - smoothstep(1500.0, 3000.0, dist));
+        // The pattern is carried downstream twice, half a period apart, and the two are cross-faded, as the ripples are.
+        // Carried on for ever it was drawn out wherever the river bends, a little more with every second of play, until
+        // the foam lay on a brook like a folded sheet.
+        let period = 3.0;
+        var wf = 0.0;
+        for (var j = 0; j < 2; j++) {
+            let ph = fract(t / period + 0.5 * f32(j));
+            let gone = (ph - 0.5) * period;
+            let wq = wpos_add(wp, vec3f(5.3, 2.9, 3.7) * f32(j));
+            let lump = vnoise3(wpos_add(wq, fl * (-gone * 5.0)), 3, 3u, 81u).x;
+            let fine = vnoise3(wpos_add(wq, fl * (-gone * 7.0)), 3, 1u, 82u).x;
+            // (streaks down the face: across the flow they are thin, along it they run long)
+            let stripes = 0.5 + 0.5 * sin(dot(q, across) * 3.0 + lump * 3.0 + fine * 1.5);
+            var sheet = i.wave.z * (0.70 + 0.30 * smoothstep(0.2, 0.9, stripes));
+            // the pool's foam runs off downstream in soft streaks along the flow (a churn noise alone
+            // came out as a checkerboard of its cells)
+            // (three taps along the flow draw each fleck of foam out into a streak)
+            let dr = fl * (-gone * 3.0);
+            let lace = (foam_lace(wq, dr) + foam_lace(wpos_add(wq, fl * 1.6), dr) + foam_lace(wpos_add(wq, fl * -1.6), dr)) * (1.0 / 3.0);
+            if (shoal > 0.0) { sheet = mix(sheet, 0.85 * foam_break(clamp(i.wave.z * 1.2, 0.0, 1.0), lace, wq, dr, dist), shoal); }
+            let streak = 0.5 + 0.5 * sin(dot(q, across) * 3.2 + lump * 2.5 + fine * 1.2);
+            let boil = i.wave.w * smoothstep(0.15, 0.85, 0.7 * lace + 0.3 * streak) * 0.8;
+            wf += clamp(max(sheet, boil), 0.0, 1.0) * (1.0 - abs(2.0 * ph - 1.0));
+        }
+        wf *= 1.0 - smoothstep(1500.0, 3000.0, dist);
         if (wf > 0.0) {
             let foam_col = 0.85 * (sun * max(dot(up, G.sun_dir.xyz), 0.2) * mix(0.4, 1.0, sh) + sky_ambient(up) * sd);
             col = mix(col, foam_col, wf);

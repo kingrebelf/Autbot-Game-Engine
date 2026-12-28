@@ -606,6 +606,8 @@ struct GeoAt {
 var<private> g_geo_wide: f32 = 0.0;
 // which way the river runs there (body space), for the water's shader
 var<private> g_geo_flow: vec3f = vec3f(0.0);
+// (and how steeply, metres for each metre: both for the look of the water alone)
+var<private> g_geo_fall: f32 = 0.0;
 
 fn geo_wide(rel: vec3f) -> f32 { return max(length(rel) - 150.0, 0.0) * (0.5 / 128.0); }
 
@@ -690,6 +692,7 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     o.lake = 0.0;
     o.lake_lv = 0.0;
     g_geo_flow = vec3f(0.0);
+    g_geo_fall = 0.0;
     if (!water) { return o; }
     o.reach = 0.75 * min(mx, my);
     var lk = vec2f(0.0);
@@ -725,13 +728,17 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
                 best = d2;
                 let l = sqrt(l2);
                 o.fall = max(l0 - l1, 0.0) / l;
-                g_geo_flow = (east * ab.x - north * ab.y) / l;
             }
+            // (weighed as the level is: that of the nearest reach alone jumped where two reaches meet, and the white water
+            // ended there along the edge of a triangle)
+            g_geo_flow += (east * ab.x - north * ab.y) * (gw / sqrt(l2));
         }
     }
     if (s > 0.0) {
         o.lv /= s;
         slope /= s;
+        g_geo_flow /= s;
+        g_geo_fall = slope;
         o.hw = o.hw / s;
         o.d = sqrt(best);
         // (seen from afar: a river narrower than the grid is drawn as wide as the grid can hold, and one much narrower not at all)
@@ -1719,8 +1726,8 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
                 s.pbw += l.x.w;
                 s.pbt += l.x.w * c.y;
                 g_wl = c.z;
-                g_rfall = max(smoothstep(0.06, 0.15, geo.fall) * (1.0 - 0.8 * geo.steps), 0.75 * geo.rapid * smoothstep(0.008, 0.04, geo.fall)) * c.x;
-                if (g_flow_on) { g_rflow = g_geo_flow * (clamp(0.2 + 60.0 * geo.fall, 0.0, 1.0) * c.x * (1.0 - geo.lake)); }
+                g_rfall = max(smoothstep(0.06, 0.15, g_geo_fall) * (1.0 - 0.8 * geo.steps), 0.75 * geo.rapid * smoothstep(0.008, 0.04, g_geo_fall)) * c.x;
+                if (g_flow_on) { g_rflow = g_geo_flow * (clamp(0.2 + 60.0 * g_geo_fall, 0.0, 1.0) * c.x * (1.0 - geo.lake)); }
             }
             reg[i] = c.x;
             continue;
