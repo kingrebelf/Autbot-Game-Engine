@@ -1059,6 +1059,9 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
     // gaps; both nodes sample the same surface, so the overlap itself is invisible.
     let edge = step(vec2f(f32(GRID) - 0.5), g0) - step(g0, vec2f(0.5));
     let is_edge = edge.x != 0.0 || edge.y != 0.0;
+    // (4% of a cell, and never less than 5 cm: the direction from the planet's middle, which places a brook's banks, is good
+    // to a few cm, and each node has its own)
+    let lap = 0.04 * max(1.0, 1.3 / node.cell);
     var h = 0.0;
     var k = 0.0;
     var n = gp.dir;
@@ -1085,23 +1088,23 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
             h = node_height(b, slot, s, g, k, gp.wp);
         }
         if (is_edge) {
-            gp = node_grid(node, g + edge * 0.04);
+            gp = node_grid(node, g + edge * lap);
             g_lmin = datum_dist(node.center_rel + rot * gp.off, rot * gp.dir) * (1.0 / 128.0);
             g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
             g_tribd = g_lmin * 128.0;
             s = terrain_layers(b, gp.wp, gp.dir);
-            h = node_height(b, slot, s, g + edge * 0.04, k, gp.wp);
+            h = node_height(b, slot, s, g + edge * lap, k, gp.wp);
         }
         // (the gullies the last terrain_layers left out, once, into its sums as it would have put them, and the
         // height from those again: the shape field and the stamps must take them as the main pass's do, or the
         // shadow map lies above the ground)
         if (g_gully_k > 0.0) {
-            let gd = gully_at(node, gp, select(g, g + edge * 0.04, is_edge)).x * g_gully_k;
+            let gd = gully_at(node, gp, select(g, g + edge * lap, is_edge)).x * g_gully_k;
             s.h += gd;
             s.hr += gd;
             s.rug += gd;
             s.rug_r += gd;
-            h = node_height(b, slot, s, select(g, g + edge * 0.04, is_edge), k, gp.wp);
+            h = node_height(b, slot, s, select(g, g + edge * lap, is_edge), k, gp.wp);
         }
         n = gp.dir;
     } else {
@@ -1153,7 +1156,7 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
         if (is_edge) {
             // The overlap strip is 4% of a cell wide: follow the slope just measured for the
             // normal instead of evaluating the whole terrain recipe again.
-            let ge = node_grid(node, g + edge * 0.04);
+            let ge = node_grid(node, g + edge * lap);
             let d = ge.off - gp.off;
             h += (dot(d, t1) * (hx1 - h) + dot(d, t2) * (hz1 - h)) / eps;
             gp = ge;

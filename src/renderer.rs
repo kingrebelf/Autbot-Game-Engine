@@ -47,6 +47,8 @@ const VC_NO_SLOT: u32 = u32::MAX;
 const VC_MOVE_DIST: f32 = 0.03;
 /// ... or this share of the width of the node's CDLOD morph band (the morph has then changed by as much).
 const VC_MOVE_MORPH: f32 = 0.06;
+/// ... a smaller node counting as one of this size (m): the smallest would else be worked out at every metre of a flight.
+const VC_MOVE_SIZE: f32 = 30.0;
 const GULLY_TEXELS: usize = 33 * 33;
 const GULLY_TEXELS_AT: usize = 2 * MAX_NODES / 4;
 const GULLY_NO_SLOT: u32 = u32::MAX;
@@ -3826,7 +3828,7 @@ impl Renderer {
                     }
                     let c = Vec3::from(n.center_rel);
                     let stale = new || m.1 == 0 || {
-                        let size = n.cell * crate::terrain::GRID as f32;
+                        let size = (n.cell * crate::terrain::GRID as f32).max(VC_MOVE_SIZE);
                         let tol = (VC_MOVE_DIST * c.length().max(2.0 * size)).min(VC_MOVE_MORPH * (n.morph_end - n.morph_start).max(size));
                         c.distance_squared(Vec3::from(m.0)) > tol * tol
                     };
@@ -3899,7 +3901,7 @@ impl Renderer {
                 }
                 let c = Vec3::from(n.center_rel);
                 let stale = new || m.1 == 0 || {
-                    let size = n.cell * crate::terrain::GRID as f32;
+                    let size = (n.cell * crate::terrain::GRID as f32).max(VC_MOVE_SIZE);
                     let tol = (VC_MOVE_DIST * c.length().max(2.0 * size)).min(VC_MOVE_MORPH * (n.morph_end - n.morph_start).max(size));
                     c.distance_squared(Vec3::from(m.0)) > tol * tol
                 };
