@@ -209,6 +209,7 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
     // (the grass bank beside a pavement, layer 4 | 2 in kit.rs `road`, is no sheet on the ground but a slope with its foot
     // below it: brought forward it would cover the paving that rises over it to a shop's door, yards.rs `lip`)
     let bank = m == M_DIRT && ((v.flags >> 20u) & 6u) == 6u;
+    let trodden = m == M_DIRT && ((v.flags >> 20u) & (64u | 128u)) != 0u;
     if ((is_decal(m) && !bank) || ground_light || car_shade) {
         if (P.params.y == 0u) {
             // Reverse-Z bias equivalent to 0.3 m + 0.6% of distance. Cap the near-road
@@ -228,11 +229,13 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
             // any help, and brought forward by the whole 0.3 m it hid the feet of tyres and people standing on it.
             // (Earth as well: a lane came forward over the stones of the street it runs into. Its yards lie closer to the ground.)
             let earth = m == M_DIRT && ((v.flags >> 20u) & (2u | 32u | 64u)) == 0u;
-            if (earth && ((v.flags >> 20u) & 128u) != 0u) { bias *= mix(0.35, 1.0, smoothstep(25.0, 90.0, d)); }
+            if (trodden) { bias *= mix(0.03, 1.0, smoothstep(30.0, 110.0, d)); } // (further forward, the contact shade drew a step along it)
             else if (street || m == M_COBBLE || earth || ground_light) { bias *= mix(0.15, 1.0, smoothstep(25.0, 90.0, d)); }
             depth_scale = 1.0 - bias;
         } else {
             wp -= normalize(G.sun_dir.xyz) * 0.15;
+            // (nor does bare earth throw a shadow on the grass that grows into it)
+            if (trodden) { wp -= local_up(wp) * 0.3; }
         }
     }
     var o: VOut;
@@ -2517,15 +2520,15 @@ fn trail_worn(uv: vec2f, fw: f32, wq: vec2f) -> f32 {
     let bend = 0.14 * vn(vec2f(uv.x * 0.35, 3.5), 335u);
     let half = 0.42 + 0.20 * vn(vec2f(uv.x * 0.16, 8.5), 336u) - 0.16 * smoothstep(0.25, 0.7, vn(vec2f(uv.x * 0.09, 1.5), 337u));
     let frayed = 0.13 * vn(wq * 3.1, 338u) + 0.09 * vn(wq * 9.0, 339u) * (1.0 - smoothstep(0.05, 0.15, fw));
-    return 1.0 - smoothstep(half - 0.10 - 0.5 * min(fw, 0.4), half + 0.10 + 0.5 * min(fw, 0.4), abs(uv.y + bend) + frayed);
+    return 1.0 - smoothstep(half - 0.22 - 0.5 * min(fw, 0.4), half + 0.28, abs(uv.y + bend) + frayed);
 }
 
 // The same of a yard or a way to a door, `inside` metres in from its edge: bare in the middle, grass along the edges and in
 // islands where nobody steps.
 fn yard_worn(inside: f32, fw: f32, wq: vec2f) -> f32 {
-    let frayed = 0.16 * vn(wq * 0.9, 342u) + 0.11 * vn(wq * 3.1, 338u) + 0.08 * vn(wq * 9.0, 339u) * (1.0 - smoothstep(0.05, 0.15, fw));
+    let frayed = 0.22 * vn(wq * 0.9, 342u) + 0.16 * vn(wq * 3.1, 338u) + 0.10 * vn(wq * 9.0, 339u) * (1.0 - smoothstep(0.05, 0.15, fw));
     let island = 0.8 * smoothstep(0.25, 0.6, vn(wq * 0.33, 343u)) * smoothstep(0.75, 1.0, inside);
-    return smoothstep(0.12, 0.42, inside + frayed - island);
+    return smoothstep(0.12, 0.85, inside + frayed - island);
 }
 
 // Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn, 8 bark mulch,
@@ -6013,17 +6016,20 @@ fn shade(i: VOut) -> vec4f {
         case 66u: { m = highway(uv, base, i.tint, px, layer, wq); }
         case 44u: { m = cobbles(uv, base, fw, layer, wq, i.tint); }
         case 45u: {
-            if ((layer & 64u) != 0u) {
-                // (its edge is cut out of the sheet blade by blade, so the grass it runs through is the ground's own)
-                let blades = clamp(h1(floor(wq * 45.0), 341u) * 0.7 + 0.15, mix(0.0, 0.5, smoothstep(0.02, 0.08, fw)), mix(1.0, 0.5, smoothstep(0.02, 0.08, fw)));
-                if (trail_worn(uv, fw, wq) < blades) { discard; }
-            }
-            if ((layer & 128u) != 0u) {
-                // (a way or a yard trodden bare: `tint` is how many metres in from its edge, up to one)
-                let blades = clamp(h1(floor(wq * 45.0), 341u) * 0.7 + 0.15, mix(0.0, 0.5, smoothstep(0.02, 0.08, fw)), mix(1.0, 0.5, smoothstep(0.02, 0.08, fw)));
-                if (yard_worn(i.tint, fw, wq) < blades) { discard; }
+            var worn = 1.0;
+            if ((layer & (64u | 128u)) != 0u) {
+                // (`tint` of a way or a yard: how many metres in from its edge, up to one)
+                if ((layer & 64u) != 0u) { worn = trail_worn(uv, fw, wq); } else { worn = yard_worn(i.tint, fw, wq); }
+                // its edge is cut out of the sheet blade by blade, further off tuft by tuft, so the grass it runs through is the ground's own
+                let tufts = 45.0 * exp2(-ceil(log2(max(fw * 45.0, 1.0))));
+                if (worn < 0.5 + 0.6 * vn(wq * tufts * 0.55, 341u)) { discard; }
             }
             m = dirt(uv, base, fw, layer & ~(64u | 128u), wq, i.tint);
+            if ((layer & (64u | 128u)) != 0u) {
+                // the soil the lawn beside it shows where it is worn through, with dead grass trodden into its edges
+                let thatch = 1.0 - smoothstep(0.35, 1.0, worn + 0.2 * vn(wq * 1.3, 344u));
+                m.alb = mix(m.alb * vec3f(0.46, 0.53, 0.62), vec3f(0.070, 0.072, 0.038) * (1.0 + 0.3 * vn(wq * 7.0, 345u) * (1.0 - smoothstep(0.05, 0.2, fw))), 0.85 * thatch);
+            }
         }
         case 46u: { m = paving(uv, base, px, layer, wq); }
         case 55u: { m = curb(uv, base, fw, px.y); }
