@@ -429,6 +429,8 @@ fn style(s: &KitSpec) -> Style {
         WallKind::Brick if old => Mat::new(M_STONE, [0.66, 0.62, 0.54]),
         WallKind::Brick => Mat::new(M_BRICK, [0.42, 0.24, 0.18]),
         WallKind::Mud => Mat::new(M_MUD, [0.62, 0.5, 0.37]),
+        // (dressed sandstone: dry lands have no dark field stones)
+        WallKind::Plaster if matches!(s.region.as_str(), "middle_east" | "north_africa" | "south_asia" | "sub_saharan_africa") => Mat::new(M_STONE, r.pick(&[[0.68, 0.58, 0.43], [0.7, 0.62, 0.49], [0.62, 0.5, 0.37]])),
         WallKind::Stone => Mat::new(M_STONE, [0.62, 0.59, 0.53]),
         _ => Mat::new(M_RUBBLE, [0.62, 0.6, 0.55]),
     };
@@ -6693,10 +6695,33 @@ fn courtyard(k: &mut Kb, c: &Cx, r: &mut R) {
             ops.retain(|o| (o.c() - len * 0.5).abs() > 4.6);
             ops.push(Op { hood: 9, ..Op::new(K::Void(1.5), len * 0.5, 4.0, 0.02, (top - 1.2).min(5.6)) }.arched(1.0, true));
         }
+        if shut && !roman && *len > 4.0 {
+            // a side wall that no neighbour hides: two or three holes for air high up, the ends of the roof beams, a spout
+            let n = (*len / 4.2).round().max(1.0) as usize;
+            for fl in 0..floors {
+                for j in 0..n {
+                    if r.chance(0.7) {
+                        let u = (j as f32 + 0.5) * len / n as f32 + r.range(-0.7, 0.7);
+                        ops.push(Op { hood: 9, ..Op::new(K::Win, u, r.range(0.32, 0.5), (fl + 1) as f32 * fh - 1.1, r.range(0.4, 0.6)) });
+                    }
+                }
+            }
+            let pole = Mat::new(M_WOOD, [0.33, 0.25, 0.17]);
+            if s.seed % 3 != 0 {
+                let n = (*len / 0.85).round() as usize;
+                for fl in 1..=floors {
+                    for j in 0..n {
+                        let u = (j as f32 + 0.5) * len / n as f32 + r.range(-0.05, 0.05);
+                        lathe_beam(k, f.at(u, fl as f32 * fh - 0.16, 0.0), f.n, r.range(0.055, 0.075), r.range(0.1, 0.26), &pole);
+                    }
+                }
+            }
+            k.beam(f.at(len * 0.4, top + 0.12, 0.0), f.at(len * 0.4, top + 0.05, 0.55), f.t, 0.14, 0.1, &pole);
+        }
         wall(k, &os, f, *len, 0.0, top + par, &ops, &st.wall_mat);
         if c.is(&["haveli", "courtyard_house"]) && i == 0 && len / 2.0 > 3.2 {
             // jharokha or mashrabiya: a boxed timber bay over the street
-            let wood = if c.is(&["haveli"]) { st.sill } else { Mat::new(M_WOOD, [0.36, 0.23, 0.14]) };
+            let wood = if c.is(&["haveli"]) { st.sill } else { Mat::new(M_WOOD, r.pick(&[[0.36, 0.23, 0.14], [0.44, 0.31, 0.2], [0.4, 0.33, 0.25]])).layer(1) };
             let y = if floors > 1 { fh + 0.6 } else { fh - 1.55 };
             for u in [len * 0.22, len * 0.78] {
                 jharokha(k, f, u, y, 1.7, if floors > 1 { 2.1 } else { 1.5 }, &wood);
@@ -6837,7 +6862,14 @@ fn courtyard(k: &mut Kb, c: &Cx, r: &mut R) {
 fn jharokha(k: &mut Kb, f: &Fr, u: f32, y: f32, w: f32, h: f32, m: &Mat) {
     let out = 0.7;
     let (a, b) = (u - w * 0.5, u + w * 0.5);
-    cuboid_on(k, f, [a, b], [y - 0.12, y + 0.5], [0.0, out], m);
+    // (one of timber is closed with upright boards, under a rail)
+    let boards = if m.id == M_WOOD { Mat { id: M_TIMBER, layer: 1, ..*m } } else { *m };
+    cuboid_on(k, f, [a, b], [y - 0.12, y + 0.5], [0.0, out], &boards);
+    if m.id == M_WOOD {
+        for yy in [y - 0.13, y + 0.42] {
+            slab(k, &f.shift(0.0, out), [a - 0.02, b + 0.02], [yy, yy + 0.09], [0.0, 0.025], m);
+        }
+    }
     cuboid_on(k, f, [a, b], [y + h - 0.25, y + h], [0.0, out], m);
     cuboid_on(k, f, [a - 0.15, b + 0.15], [y + h, y + h + 0.1], [0.0, out + 0.2], m);
     let g = f.shift(0.0, out - 0.05);
@@ -6852,7 +6884,7 @@ fn jharokha(k: &mut Kb, f: &Fr, u: f32, y: f32, w: f32, h: f32, m: &Mat) {
         bar(k, &g, [a, b], [yy - 0.02, yy + 0.02], [-0.03, 0.028], m);
     }
     for (x, sg) in [(a, -1.0f32), (b, 1.0)] {
-        k.quad_uv([f.at(x, y, 0.0), f.at(x, y, out - 0.05), f.at(x, y + h, out - 0.05), f.at(x, y + h, 0.0)], [[0.0, 0.0], [out, 0.0], [out, h], [0.0, h]], f.t * sg, m, [0.9; 4]);
+        k.quad_uv([f.at(x, y, 0.0), f.at(x, y, out - 0.05), f.at(x, y + h, out - 0.05), f.at(x, y + h, 0.0)], [[0.0, 0.0], [out, 0.0], [out, h], [0.0, h]], f.t * sg, &boards, [0.9; 4]);
     }
     for x in [a + 0.15, b - 0.15] {
         k.beam(f.at(x, y - 0.1, out - 0.1), f.at(x, y - 0.7, 0.0), f.t, 0.12, 0.12, m);

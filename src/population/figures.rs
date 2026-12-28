@@ -161,6 +161,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     let st = &e.population;
     let reach2 = st.settings.far_m.powi(2) * 1.2;
     let (residents, bodies, places, stands, at) = (&st.residents, &st.bodies, &st.places, &st.street.stands, st.reach.at);
+    let net = st.town.net.as_deref();
     let place = |i: &u32| {
         let r = residents.get(*i as usize)?;
         if !super::bodies::outside(r, now) || bodies.contains_key(&r.id) {
@@ -171,7 +172,8 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
                 let f = ((now - t.start) / (t.arrive - t.start).max(1e-9)).clamp(0.0, 1.0) as f32;
                 let (p, d) = w.at(f * w.len());
                 // (each on their own line of the pavement)
-                let side = super::bodies::own_line(r.id) * 0.6;
+                let line = super::bodies::own_line(r.id);
+                let side = net.and_then(|n| n.street_line(p, d, crate::nav::crowd::own_place(line))).unwrap_or(line * 0.6);
                 ([p[0] - d[1] * side, p[1] + d[0] * side], d, f < 1.0)
             }
             (Some(_), None) => return None,
