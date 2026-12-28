@@ -291,9 +291,9 @@ fn headlamp(d: vec3f, axis: vec4f) -> f32 {
     let below = max(edge - y, 0.0);
     let on = smoothstep(-0.018, 0.012, edge - y);
     if (axis.w > 3.5) { return on * exp(-(x * x) / 0.8 - below / 0.12 - (below * below) / 0.09) + stray; }
-    // (some spills on the road from the bumper on: a twentieth of the peak ten degrees down. With less the road between
+    // (some spills on the road from the bumper on: a twelfth of the peak ten degrees down. With less the road between
     // two cars in a queue was black under a bumper in full light)
-    let near = 0.13 * exp(-(x * x) / 0.55 - below / 0.2);
+    let near = 0.2 * exp(-(x * x) / 0.55 - below / 0.2);
     return on * near + on * exp(-(below * below) / 0.012) * (0.75 * exp(-(x * x) / 0.023 - below / 0.045) + 0.3 * exp(-(x * x) / 0.25 - below / 0.09)) + stray;
 }
 
@@ -343,10 +343,11 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     if (li.dir_inner.w > 1.5) {
         att *= headlamp(-L, li.dir_inner) * past_car(li, -d);
         // (held back softly close by: the bumper of the next car in a queue stands in ten times a street lamp's light, and
-        // a camera set for the street drew it as one white bar. What gets less than a lamp gives at 10 m stays as it was.)
+        // a camera set for the street drew it as one white bar. What gets less than 0.3 (the noon sun is 1)
+        // stays as it was.)
         let much = att * max(li.color.r, max(li.color.g, li.color.b));
-        let over = max(much - 0.8, 0.0);
-        att *= (min(much, 0.8) + over / (1.0 + over / 0.8)) / max(much, 1e-6);
+        let over = max(much - 0.3, 0.0);
+        att *= (min(much, 0.3) + over / (1.0 + over / 0.4)) / max(much, 1e-6);
     } else if (li.color.w > -1.5) {
         let c = dot(-L, li.dir_inner.xyz);
         att *= smoothstep(li.color.w, li.dir_inner.w, c);
@@ -1323,10 +1324,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
             let fall = max(-dot(w, s.up), 0.02);
             let far = g_high / fall * sqrt(max(1.0 - fall * fall, 0.0));
             let level = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis);
-            // (the clear coat shows where the shadow ends, the flakes under it a blur)
+            // (the clear coat shows where the shadow ends, softly, for steel is not a flat mirror; the flakes under it a blur)
             let spot = rel + w * min(g_high / fall, 25.0);
-            let there = min(road_lit(spot, s.up, 0.04 + 0.05 * min(far, 8.0), 4, road_rot), 1.0 - own_shade(n, L, s.up, far));
-            coat_irr -= level * (1.0 - there);
+            let there = min(road_lit(spot, s.up, 0.1 + 0.14 * min(far, 8.0), 4, road_rot), 1.0 - own_shade(n, L, s.up, far));
+            coat_irr -= level * (1.0 - mix(there, road_sun, 0.4));
             road_irr -= level * (1.0 - 0.5 * (there + road_sun));
             // (and the fronts over there stand in the same shade, but for their upper floors)
             ground_irr -= level * 0.6 * (1.0 - road_sun);
@@ -1536,7 +1537,7 @@ fn own_shade(n: vec3f, L: vec3f, up: vec3f, far: f32) -> f32 {
     let nf = n - up * dot(n, up);
     let away = -dot(nf, L - up * high) / max(length(nf), 0.05);
     let reach = 1.5 * away / max(high, 0.05);
-    return smoothstep(0.0, 0.15, reach) * (1.0 - smoothstep(reach * 0.85, reach * 1.1 + 0.05, far));
+    return smoothstep(0.0, 0.15, reach) * (1.0 - smoothstep(reach * 0.6, reach * 1.3 + 0.15, far));
 }
 // What a car's side sees of the street it stands in, as a factor on ground_mirror: patched asphalt, the line beside
 // the lane, the kerb and the paler pavement behind it, in bands along the car. `w` the mirror direction.
@@ -1547,8 +1548,9 @@ fn road_marks(rel: vec3f, w: vec3f, n: vec3f, up: vec3f, rough: f32) -> f32 {
     let far = length(flat_hit);
     let nf = n - up * dot(n, up);
     let out = abs(dot(flat_hit, nf)) / max(length(nf), 0.05);
-    // (how wide the mirror's blur and a pixel are where they meet the road)
-    let soft = (0.02 + rough * 0.8 + length(rel) * 0.0008 * (1.0 + g_bend)) * far * max(far / g_high, 1.0) * 0.5 + 0.03;
+    // (how wide the mirror's blur and a pixel are where they meet the road; pressed steel is never quite even, which draws
+    // lines out further: sharp, line and kerb ran round a door's curves as pale loops, as if it were dented)
+    let soft = (0.02 + rough * 0.8 + length(rel) * 0.0008 * (1.0 + g_bend)) * far * max(far / g_high, 1.0) * 0.5 + 0.03 + 0.12 * far;
     let at = wpos_from_rel(0u, rel + hit);
     let p = vec3f(at.i % vec3i(8192)) + at.f;
     // (faint, and only in a sharp mirror: blurred they looked like smudges on the paint)
@@ -1557,7 +1559,7 @@ fn road_marks(rel: vec3f, w: vec3f, n: vec3f, up: vec3f, rough: f32) -> f32 {
     let line = clamp(0.12 / soft, 0.0, 1.0) * exp(-pow((out - 1.15) / (0.07 + soft), 2.0));
     let kerb = smoothstep(4.2 - soft, 4.2 + soft, out);
     let lip = clamp(0.15 / soft, 0.0, 1.0) * exp(-pow((out - 4.1) / (0.1 + soft), 2.0));
-    let k = mix(0.86, 1.75, kerb) * (1.0 + 0.16 * patches) * (1.0 - 0.45 * lip) + 1.6 * line;
+    let k = mix(0.92, 1.4, kerb) * (1.0 + 0.16 * patches) * (1.0 - 0.3 * lip) + 1.2 * line;
     return mix(1.0, k, min(g_street, 1.0) * (1.0 - smoothstep(0.4, 1.0, abs(dot(n, up)))));
 }
 // How much of the light of a town's streets gets here by night: less up on a tower (facade in entity.wgsl).
@@ -1613,7 +1615,7 @@ fn street_mirror(rel: vec3f, d: vec3f, y: f32, rough: f32, irr: vec3f, to_sun: f
     let w = abs(fract(bay) - 0.5);
     let e = 0.02 + px * 0.3;
     let pane = (1.0 - smoothstep(0.26 - e, 0.26 + e, w.x)) * (1.0 - smoothstep(0.24 - e, 0.24 + e, w.y)) * (1.0 - tree);
-    wall *= 1.0 - 0.62 * mix(0.25, pane, sharp);
+    wall *= 1.0 - 0.45 * mix(0.3, pane, sharp);
     var seen = mix(wall, green, tree) * irr * lit_side;
     if (G.style.y > 0.0) {
         let on = step(0.68, hashf(i32(floor(bay.x)), i32(floor(bay.y)), 745u));
