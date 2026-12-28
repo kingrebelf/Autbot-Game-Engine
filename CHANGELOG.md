@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Life in the streets of old towns
+- In towns from before there were cars somebody of every house is on the way to the well, for wood or to the baker, craftspeople work before
+  their door and children play in the street. They lived like people of today, most of them indoors, and the streets were empty.
+- People there walk all over a street without pavements, from one side to the other. They kept to its edge, as beside traffic.
+
 ### Company before telephones
 - In towns from before the nineties people in the street talk with each other where people of today would look at their phones. They stood
   about alone with folded arms.

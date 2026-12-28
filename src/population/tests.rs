@@ -916,6 +916,26 @@ fn nobody_gestures_at_nothing() {
     }
 }
 
+/// In a town from before there were cars somebody of each house is always on the way to the well or the baker.
+#[test]
+fn old_towns_fetch_their_water() {
+    let out = |year: Option<i32>| {
+        let mut places = town();
+        places.iter_mut().for_each(|p| p.year = year);
+        let mut went = 0;
+        for mut r in some_people(600).into_iter().filter(|r| r.age >= 18.0 && r.age < 70.0).take(200) {
+            (r.workplace, r.at, r.activity) = (None, Some(r.home), Activity::Home);
+            (r.needs.hunger, r.needs.energy) = (0.2, 0.8);
+            let c = decide(&r, &places, &Default::default(), 24.0 + 10.0, &mut Rng::new(r.id as u64 + 7));
+            went += c.stroll as u32;
+        }
+        went
+    };
+    let (old, new) = (out(Some(1400)), out(None));
+    println!("of 200 at home at 10:00 {old} set off on foot in 1400, {new} today");
+    assert!((60..130).contains(&old) && new < 45, "{old} of 200 in 1400, {new} today");
+}
+
 /// Whoever is shopping looks into the next shop as well, and some go home after one.
 #[test]
 fn shoppers_go_from_shop_to_shop() {
