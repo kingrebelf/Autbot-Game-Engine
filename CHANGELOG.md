@@ -3801,6 +3801,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   soil, though the pavement below them was grey and lay in the shade too.
 - Hands have bones: knuckles and tendons stand out on their backs, the skin creases over the fingers' joints, knuckles and
   fingertips are redder, and people a few metres off have finger nails too.
+- Shirts have real collars: a stand that closes round the neck and points that open to the sides, not a flat band; the
+  collar of a suit runs out flat onto its lapels. White shirts under a jacket have no step across the chest any more,
+  the front edge of a coat is one line, and its buttons are round (`charstudio-103`).
 
 ## 0.1.0
 

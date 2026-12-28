@@ -854,11 +854,13 @@ pub fn sew(p: &mut Piece, mut b: super::trim::Bit, sheet: Option<&Sheet>) {
     if b.tris.is_empty() {
         return;
     }
+    // (before the blank cuts a long strip in two: both halves are lit alike along the cut)
+    let mut nrm = super::mesh_normals(&b.pos, &b.tris);
     if let Some(s) = sheet {
-        super::trim::on_blank(&mut b, s);
+        nrm.extend(super::trim::on_blank(&mut b, s).into_iter().map(|i| nrm[i as usize]).collect::<Vec<_>>());
     }
     let n = p.pos.len() as u32;
-    p.nrm.extend(super::mesh_normals(&b.pos, &b.tris));
+    p.nrm.extend(nrm);
     if p.occl.len() < p.pos.len() {
         p.occl.resize(p.pos.len(), 1.0);
     }

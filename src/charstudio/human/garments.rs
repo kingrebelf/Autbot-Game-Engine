@@ -93,7 +93,7 @@ fn hand(stiff: f32) -> Hand {
 
 fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
     let mut j = |s: f32| (rng.f() - 0.5) * 2.0 * s;
-    let shirt_collar = Collar { stand: [0.36, 0.22], fall: [0.46, 0.64], open: 0.012, spread: 0.34, thick: 0.0014, puff: 0.0016, steep: 0.62, hood: false };
+    let shirt_collar = Collar { stand: [0.40, 0.30], fall: [0.46, 0.68], open: 0.012, spread: 0.48, thick: 0.0014, puff: 0.0016, steep: 0.74, hood: false };
     let wide = |a: f32, b: f32| if man { a } else { b };
     let top = Pattern::default();
     let full = 1.0f32;
@@ -112,7 +112,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
         "shirt" | "blouse" => {
             let blouse = k == "blouse";
             Style {
-                pat: Pattern { neck: [if blouse { 0.72 } else { 0.655 }, 0.07, if blouse { 0.9 } else { 0.0 }], sleeve: 4.55, hem: 0.0, ease: if blouse { 0.13 } else { wide(0.13, 0.09) }, fall: wide(0.26, 0.38), hug: if blouse { 0.2 } else { wide(0.1, 0.25) }, arm_r: if blouse { [0.0, 0.70, 0.60] } else { [0.0, 0.55, 0.47] }, slack: [0.07, 0.0, 0.05], ..top },
+                pat: Pattern { neck: [if blouse { 0.72 } else { 0.63 }, if blouse { 0.07 } else { 0.03 }, if blouse { 0.9 } else { 0.0 }], sleeve: 4.55, hem: 0.0, ease: if blouse { 0.13 } else { wide(0.13, 0.09) }, fall: wide(0.26, 0.38), hug: if blouse { 0.2 } else { wide(0.1, 0.25) }, arm_r: if blouse { [0.0, 0.70, 0.60] } else { [0.0, 0.55, 0.47] }, slack: [0.07, 0.0, 0.05], ..top },
                 cut: "shirt", stuff: if blouse { "satin" } else { "cotton" }, thick: 0.0012, share: full, collar: (!blouse).then_some(shirt_collar), buttons: Some((if blouse { 4.4 } else { 5.15 }, 0.0, if blouse { 5 } else { 7 })), edging: if blouse { 0.22 } else { 0.0 },
                 pockets: if !blouse && j(1.0) > 0.0 { vec![([1.15, 3.95], [0.95, 1.05], false)] } else { vec![] }, ..Default::default()
             }
@@ -151,7 +151,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
         },
         "suit" => Style {
             pat: Pattern { neck: [0.71, 0.02, 0.0], sleeve: 4.42, hem: -0.50, ease: 0.10, fall: wide(0.62, 0.72), hug: wide(0.40, 0.5), arm_r: [0.0, 0.62, 0.56], slack: [0.035, 0.0, 0.02], open: Some([5.7, 2.15, 0.78, 0.02]), away: Some([1.0, 0.72]), flare: 0.05, ..top },
-            cut: "suit", stuff: "twill", thick: 0.0034, share: 1.15, lapel: true, buttons: Some((2.0, 1.1, 2)), collar: Some(Collar { stand: [0.36, 0.22], fall: [0.50, 0.50], open: 0.92, spread: 0.0, thick: 0.0030, puff: 0.0005, steep: 0.55, hood: false }),
+            cut: "suit", stuff: "twill", thick: 0.0034, share: 1.15, lapel: true, buttons: Some((2.0, 1.1, 2)), collar: Some(Collar { stand: [0.36, 0.22], fall: [0.50, 0.52], open: 0.80, spread: 0.0, thick: 0.0030, puff: 0.0005, steep: 0.55, hood: false }),
             pockets: vec![([1.75, 0.55], [1.45, 0.50], true), ([1.45, 4.0], [0.95, 0.22], true)], ..Default::default()
         },
         "coat" | "frock_coat" => {
@@ -652,7 +652,11 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
             }
             if let Some(c) = st.collar.as_mut().filter(|c| c.fall[1] > 0.0) {
                 // (its collar goes in under the other's lapels)
-                (c.fall, c.spread) = ([c.fall[0] * 0.85, c.fall[1] * 0.80], c.spread * 0.3);
+                (c.fall, c.spread) = ([c.fall[0] * 0.85, c.fall[1] * 0.95], c.spread * 0.9);
+                if mid.is_some_and(|m| matches!(m.kind.as_str(), "sweater" | "turtleneck")) {
+                    // (all but its upper edge is inside a round neck: long points came through the knit)
+                    (c.fall, c.spread, c.steep) = ([c.fall[0], 0.40], 0.10, 0.62);
+                }
             }
         }
         if g.kind == "leggings" && year < 1960.0 {
