@@ -2216,6 +2216,15 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             // a sheet metal shade on a chain, the glow inside it; since LEDs a flat ribbed drum
             "high_bay" => {
                 let white = plain([0.3, 0.3, 0.29], 0.4);
+                if self.e < 5 {
+                    // an enamelled dome over a bulb
+                    let green = plain([0.045, 0.06, 0.052], 0.35);
+                    self.k.turned(Vec3::ZERO, &[(w, 0.0), (w * 1.01, 0.01), (w * 0.9, 0.08), (w * 0.55, 0.17), (w * 0.24, 0.21), (w * 0.22, 0.29), (0.0, 0.3)], 28, [1.0; 2], &green);
+                    self.k.turned(Vec3::ZERO, &[(w * 0.2, 0.19), (w * 0.53, 0.16), (w * 0.88, 0.075), (w * 0.985, 0.005)], 28, [1.0; 2], &white);
+                    self.k.turned(Vec3::ZERO, &[(0.0, 0.02), (0.03, 0.03), (0.05, 0.07), (0.045, 0.11), (0.022, 0.17), (0.02, 0.2)], 16, [1.0; 2], &glow);
+                    self.k.tube(&[v3(0.0, 0.28, 0.0), v3(0.0, h, 0.0)], 0.009, 7, &iron);
+                    return;
+                }
                 self.k.turned(Vec3::ZERO, &[(0.0, 0.02), (w * 0.9, 0.02)], 28, [1.0; 2], &glow);
                 self.k.turned(Vec3::ZERO, &[(w * 0.9, 0.024), (w * 0.95, 0.0), (w, 0.004), (w, 0.03), (w * 0.86, 0.05), (w * 0.62, 0.06), (w * 0.6, 0.13), (w * 0.3, 0.14), (w * 0.28, 0.19), (0.0, 0.19)], 28, [1.0; 2], &white);
                 for i in 0..20 {

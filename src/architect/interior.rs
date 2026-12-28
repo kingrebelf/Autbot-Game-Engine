@@ -656,6 +656,12 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
         f.dado = None;
         f.cornice = false;
         f.curtains = 0;
+        if kind == "parking_deck" {
+            // concrete as it left the forms, darker where tyres run
+            f.wall = floated([0.56, 0.56, 0.54]);
+            f.ceiling = floated([0.52, 0.52, 0.5]);
+            f.floor = laid(floated([0.42, 0.42, 0.41]));
+        }
     } else if work {
         f.floor = if e >= 3 { (Floor::Flags, stone, stone2) } else { laid(earth) };
         f.curtains = 0;
@@ -1023,12 +1029,8 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
             f.cornice = false;
             f.curtains = 0;
         }
-        // sheds: sheet metal above the blockwork; parking decks: concrete as it left the forms
+        // sheds: sheet metal above the blockwork
         let sheets_from = room.frame.as_ref().filter(|q| q.clad && h > 3.6).map(|_| if h > 6.0 { 2.4 } else { 1.2 });
-        if room.frame.as_ref().is_some_and(|q| q.kind == halls::Kind::Deck) {
-            f.wall = floated([0.66, 0.66, 0.64]);
-            f.ceiling = floated([0.68, 0.68, 0.66]);
-        }
         let voids: Vec<[f32; 4]> = room.floor_voids.clone();
         for p in minus(room.rect, &voids) {
             lay_floor(&mut k, p, room.rect, &f.floor, &mut Rng::new(room.seed ^ 0xF1));
