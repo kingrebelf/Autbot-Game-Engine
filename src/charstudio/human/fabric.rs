@@ -32,6 +32,10 @@ pub struct Stuff {
     pub span: [f32; 2],
 }
 
+/// Added to what a garment is `worn_as` for the skirt of a dress: it has no picture of its own, so its tint is the bodice's times the mean of that
+/// one's picture (pack.rs `mean_color`), and both must take the same new dye.
+pub const BELOW: u32 = 4;
+
 /// What a garment is worn as, for the dyes of people who share a body (entity.wgsl `redye`): 1 a jacket or coat over
 /// something else, 2 a part of a suit, jacket and trousers of one cloth.
 pub fn worn_as(g: &super::profile::Garment, all: &[super::profile::Garment]) -> u32 {

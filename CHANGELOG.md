@@ -3777,6 +3777,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   grey lump with flat faces.
 - Fainter thin bright outlines beside people and things on dark ground: where last frame's shade cannot be found right at an
   edge, that of the ground a pixel or two further along is taken.
+- A dress is of one colour on people who share a body: its skirt got a dye of its own, and the two met in a line like torn
+  paper. No clothes are dyed in the colour of skin any more.
+- The fronts of a suit's jacket part below the last button and fall away in a curve. They were grown together down to the hem.
+- The hollows round the eyes are less orange: they looked like heavy make-up.
 
 ## 0.1.0
 
