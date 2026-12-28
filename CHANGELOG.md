@@ -42,6 +42,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Whole stones, snow to the water
+- Close by, stones on earth lie together in companies, each whole and sitting in the soil, with bare earth between them. Before,
+  only the crowns of many showed, like pale flakes painted on the mud.
+- In snow the bank is white nearly down to a brook's water, without a dark band of drawn-out pebbles.
+
 ### Stones close by, snow on rocks
 - Where two ways of laying the ground's scans meet on a bank, the line between them runs round the stones; before, it cut
   through them along the straight edges of the ground's triangles.
@@ -3381,6 +3386,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
 
+### Market halls with a real ceiling
+- The open hall under a market house has floor boards on joists overhead, planed posts, and beams that reach the face of the wall they carry.
+
 ### Shops that sell what their sign says, Japanese streets with a face for each house
 - Shoe shops show shoes and boots, florists buckets of cut flowers and plants, and no two shops under one office block sell the same while there are other trades.
 - Japanese town houses differ in their lattices, upper windows, door curtains and lamps; only houses that sell something have curtains and lamps.
@@ -3717,6 +3725,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - What a village field grows depends on its place alone. It also depended on its number in the list, so many fields of a
   village changed their crop when one far away was left out.
 - A cut grain field shows stiff stalks cut off square in their drill rows, with fallen straw between, instead of combs.
+- Straw on a cut grain field lies as single stalks across each other; close by the ground no longer looks like a crust of
+  chips. The cut stalks are straw-coloured everywhere, not green near the eye.
+- Vegetables in a field differ in size and green, stand a few fingers off their mark, and here and there one has failed.
 
 ### People: hems, trousers, ways to stand (people version 96)
 - Hems lie where their stitches and ribs are: T-shirts, shirts and jackets end in a sewn border, jumpers and hoodies in a
@@ -3742,10 +3753,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   over a few more millimetres, and patches of short hair no longer stand on the forehead by themselves.
 - People who talk lift one hand at a time and let it sink again, instead of holding both forearms out.
 
-### Loose straw, vegetables that differ
-- Straw on a cut grain field lies as single stalks across each other; close by the ground no longer looks like a crust of
-  chips. The cut stalks are straw-coloured everywhere, not green near the eye.
-- Vegetables in a field differ in size and green, stand a few fingers off their mark, and here and there one has failed.
+### People: beards and pale coats (people version 99)
+- A full beard thins out up the cheek and meets the sideburn before the ear and the moustache at the mouth's corners. It ends
+  along the jaw, without the patch of bare skin behind it. It looked like a mask strapped on, cut to a line.
+- White and cream clothes are evenly pale: the uneven dye of coloured cloth looked like dirt on them.
 
 ## 0.1.0
 
