@@ -3338,6 +3338,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Desert houses of sandstone and sawn wood
+- Plastered houses of dry lands stand on dressed sandstone instead of dark field stones; where a coat has crumbled elsewhere, the stones under it have the colour of the land.
+- Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
+- Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
+
 ### Shops that sell what their sign says, Japanese streets with a face for each house
 - Shoe shops show shoes and boots, florists buckets of cut flowers and plants, and no two shops under one office block sell the same while there are other trades.
 - Japanese town houses differ in their lattices, upper windows, door curtains and lamps; only houses that sell something have curtains and lamps.
