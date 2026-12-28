@@ -1855,8 +1855,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
         g_eco_lava = 0.08 * smoothstep(10000.0, 60000.0, dist);
         g_delta = i.de.x;
         bs = biome_sample(b, i.clim, max(h - zero_level(b), 0.0), slope);
-        if (bs.e.z > 0.0 || bs.e.x > 0.0 || slope > 0.08 || (G.wet.y > 0.02 && dist < 300.0 && slope < 0.010)) {
-            tended = lawn(b, wp, bs);
+        // (and wherever a lawn can still be told from a meadow: only where the ground was wet, stony or steep, a village green
+        // on good level land was lush meadow without blades past the mown ones, a sheet of bright green)
+        let needed = bs.e.z > 0.0 || bs.e.x > 0.0 || slope > 0.08 || (G.wet.y > 0.02 && dist < 300.0 && slope < 0.010);
+        if (needed || (dist < 450.0 && bs.a.w > 0.3)) {
+            tended = lawn(b, wp, bs) * select(1.0 - smoothstep(300.0, 450.0, dist), 1.0, needed);
             bs = lawn_ground(bs, tended);
         }
         g_eco = 0.0;
@@ -2376,7 +2379,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // beyond the reach of the grass blades the ground has to carry their colour itself (sunlit
     // canopy of blades, paler and yellower than the thatch between them), or the meadow changes
     // tone where the blades thin out; right under the camera the thatch is darker so blades read
-    let blade_w = smoothstep(G.misc.y * 0.3, G.misc.y * 0.95, dist) * (1.0 - smoothstep(0.13, 0.23, slope));
+    // (a lawn's blades end at 26 m: MOWN_FAR in grass.wgsl)
+    let blade_w = max(smoothstep(G.misc.y * 0.3, G.misc.y * 0.95, dist), 0.7 * tended.y * smoothstep(14.0, 27.0, dist)) * (1.0 - smoothstep(0.13, 0.23, slope));
     // A far meadow takes its tone from the land, not from blots of noise: slopes drain and bleach
     // (the sunny side most), convex brows and high ground are thin and pale, hollows and the
     // shaded side stay rank and dark, wet ground is lush. Noise only adds a faint grain on top:
@@ -2454,8 +2458,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // patches a stride or two across: clover, darker and bluer, dry spots, and here and there grass worn thin
             let clover = smoothstep(0.52, 0.66, turf_n.x + 0.15 * turf_n.y);
             let dry = smoothstep(0.52, 0.72, 1.0 - turf_n.x + 0.25 * (turf_n.y - 0.5));
-            var sward = dull * mix(vec3f(1.0), vec3f(0.66, 0.80, 0.82), 0.8 * clover);
+            var sward = dull * mix(vec3f(1.0), vec3f(0.75, 0.84, 0.74), 0.8 * clover);
             sward = mix(sward, vec3f(k * 1.55, k * 1.24, k * 0.66), 0.6 * dry) * (0.84 + 0.32 * turf_n.y);
+            // tufts a hand wide and smaller, for as long as they are wider than a pixel or two
+            if (dist > 10.0 && fpm < 0.30) {
+                let gr = 0.8 * tnoise3(wp, 3, 0u, 0x7e1u).x * (1.0 - smoothstep(0.10, 0.30, fpm)) + select(0.0, tnoise3(wp, 9, 0u, 0x7e2u).x * (1.0 - smoothstep(0.03, 0.10, fpm)), fpm < 0.10);
+                sward *= 1.0 + 0.26 * gr * smoothstep(10.0, 24.0, dist);
+            }
             g.a = vec4f(mix(g.a.rgb, sward, 0.88 * tended.y), g.a.a);
         }
         // the turf of dry grassland is cured straw and grey thatch with a little green at its roots, not a lawn

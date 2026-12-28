@@ -52,6 +52,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Village greens
+- A lawn or village green on level land keeps its mown, uneven look into the distance, with tufts, dry spots and worn earth. Past
+  the last blades, 26 m from the eye, it turned into a smooth sheet of bright green.
+
 ### Whole stones, snow to the water
 - Close by, stones on earth lie together in companies, each whole and sitting in the soil, with bare earth between them. Before,
   only the crowns of many showed, like pale flakes painted on the mud.
