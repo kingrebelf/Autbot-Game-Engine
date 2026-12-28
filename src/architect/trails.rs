@@ -14,7 +14,7 @@ use std::collections::BinaryHeap;
 /// Half the width of the drawn ribbon; the shader (entity.wgsl `trail_worn`) lets its ragged edge end inside it.
 const HALF_M: f32 = 0.95;
 /// How far a path lies above the ground it is worn into: under the blades beside it, over the ground's own mesh.
-const LIFT_M: f32 = 0.05;
+const LIFT_M: f32 = 0.012;
 /// Shorter ways are the verge of the street itself.
 const SHORTEST_M: f32 = 6.0;
 
