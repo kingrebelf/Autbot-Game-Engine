@@ -58,6 +58,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Finer ground close by
+- Within 75 m or so the ground has a corner every half metre, twice as many each way as before. Banks of brooks, edges of snow and cut
+  earth are smooth lines instead of saw teeth, and stones on a steep bank keep their shape.
+
 ### Village greens
 - A lawn or village green on level land keeps its mown, uneven look into the distance, with tufts, dry spots and worn earth. Past
   the last blades, 26 m from the eye, it turned into a smooth sheet of bright green.
