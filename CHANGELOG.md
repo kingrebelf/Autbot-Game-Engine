@@ -4,6 +4,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Door gaps by night
+- The gaps round doors and bonnets and the insides of wheel arches are dark when lamps shine on a car. They showed as thin bright lines.
+
 ### Company before telephones
 - In towns from before the nineties people in the street talk with each other where people of today would look at their phones. They stood
   about alone with folded arms.
