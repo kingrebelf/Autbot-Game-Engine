@@ -2294,12 +2294,6 @@ fn terrain_material(i0: VOut) -> GroundMat {
         peb_w *= 1.0 - side;
         soil_w = max(soil_w, side);
     }
-    // (where a bank's triangle stands far off the way the scans are laid, stones come out long and thin: earth there)
-    if (wet_world && peb_w > 0.0 && dist < 70.0 && h < wl + 3.0) {
-        let skew = smoothstep(0.06, 0.18, 1.0 - dot(lay_b, lay_n)) * smoothstep(0.5, 3.0, wl - body_sea(b));
-        peb_w *= 1.0 - 0.95 * skew;
-        soil_w = max(soil_w, 0.95 * skew);
-    }
 
     // Under running water the bed is silted smooth and the light on it comes from all sides: its ripples and stones hardly
     // shade themselves. (With the light and shade of dry ground the slopes of the bed were combs of long lines.)
@@ -2617,7 +2611,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let firm = near_w * (1.0 - forest) * (1.0 - smoothstep(12.0, 30.0, dist));
     if (firm > 0.0 && peb_w > 0.02 && peb_w < 0.98) {
         let co = tnoise3(wp, 1, 1u, 0x7d1u).x + 0.5 * tnoise3(wp, 3, 0u, 0x7d2u).x;
-        peb_w = mix(peb_w, smoothstep(0.36, 0.64, peb_w + 0.35 * co), firm);
+        peb_w = mix(peb_w, smoothstep(0.12, 0.72, peb_w + 0.35 * co), firm);
     }
     if (peb_w > 0.0) { var pb = ground_steep(peb_l, ground_layer(peb_l, uvf, dxf, dyf, near_w, FAR_SOFT * 4.0), p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT * 4.0); // damp stones under trees are dark; between the stones it is darker still (they stand a few centimetres proud)
         let gap = mix(1.0, mix(0.52, 1.08, smoothstep(0.25, 0.62, pb.a.a)), near_w);
@@ -2631,7 +2625,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         pb.b = vec4f(pb.b.xyz, pb.b.w * mix(1.0, gap, 0.7)); var hm = hmask(g, pb, peb_w, 3.0);
         // (close by a stone lies on the earth or in it: half through it showed as a stone under a skin of mud)
         // (and its outline is its own: against the earth's grain it came out ragged)
-        let own_h = (peb_w * 2.0 - 1.0) * 1.4 + (pb.a.a - 0.42) * 3.0 + 0.5;
+        let own_h = (peb_w * 2.0 - 1.0) * 1.0 + (pb.a.a - 0.42) * 3.0 + 0.5 - 1.5 * (1.0 - smoothstep(0.0, 0.12, peb_w));
         if (peb_w < 1.0) {
             hm = mix(hm, vec2f(smoothstep(0.30, 0.70, own_h), own_h), firm);
             // (its foot is stained by the earth it sits in)
