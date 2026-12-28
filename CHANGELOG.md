@@ -3354,6 +3354,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
 
+### Shops that sell what their sign says, Japanese streets with a face for each house
+- Shoe shops show shoes and boots, florists buckets of cut flowers and plants, and no two shops under one office block sell the same while there are other trades.
+- Japanese town houses differ in their lattices, upper windows, door curtains and lamps; only houses that sell something have curtains and lamps.
+- Garden walls of mud, brick, block and stone no longer show the same stains on every piece.
+- The grain of timber posts and beams runs along them, and the boards and posts of East Asian houses are planed.
+
 ### Softer mirror images in office glass
 - The houses that office windows mirror are no longer cut out with sharp edges: the glass bends them in soft waves, and their outlines and colours are softer.
 - No field stones beside the glass doors of modern offices: smooth concrete instead.

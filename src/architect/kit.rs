@@ -26,7 +26,7 @@ pub const M_PLASTER: u32 = 32;
 pub const M_BRICK: u32 = 33;
 pub const M_STONE: u32 = 34; // coursed ashlar
 pub const M_SIDING: u32 = 35; // horizontal lap boards
-pub const M_WOOD: u32 = 36; // beams, frames, planks (grain along u)
+pub const M_WOOD: u32 = 36; // beams, frames, planks (grain along u; layer 1 = planed)
 pub const M_TILE: u32 = 37; // clay roof tiles
 pub const M_SLATE: u32 = 38; // slate / asphalt shingles (layer 1 = shingles)
 pub const M_THATCH: u32 = 39;
@@ -46,7 +46,7 @@ pub const M_GREEN: u32 = 50; // planted roof
 pub const M_SOLAR: u32 = 51;
 pub const M_DOOR: u32 = 52; // a panelled door leaf; uv = local metres, layer = width in dm
 pub const M_RUBBLE: u32 = 53; // random rubble stone (walls, plinths, old buildings)
-pub const M_TIMBER: u32 = 54; // vertical boards (barns, east Asian walls)
+pub const M_TIMBER: u32 = 54; // vertical boards (barns, east Asian walls; layer 1 = planed and narrower)
 pub const M_CURB: u32 = 55; // granite / concrete kerb
 pub const M_GRASS: u32 = 56; // verge
 pub const M_CROP: u32 = 57; // field rows; layer = crop kind
@@ -84,7 +84,7 @@ pub fn is_decal(m: u32) -> bool {
 
 pub struct Kb {
     /// What the shop windows made now show: 0 = anything, 1 clothes, 2 shelves of goods, 3 small things on a low stage,
-    /// 4 the tables of a café, 5 the hall of a house with its reception desk, 6 bread, 7 books (entity.wgsl `glass_room` reads it from the blue of the glass).
+    /// 4 the tables of a café, 5 the hall of a house with its reception desk, 6 bread, 7 books, 8 shoes, 9 flowers (entity.wgsl `glass_room` reads it from the blue of the glass).
     pub show: u8,
     pub m: Mesh,
     /// What people walk on to reach the door: steps, porches, terraces (see `approach`).
@@ -351,8 +351,9 @@ impl Kb {
                 let (ta, tb) = (ax[a] * hs[a], ax[b] * hs[b]);
                 let p = [cc - ta - tb, cc + ta - tb, cc + ta + tb, cc - ta + tb];
                 let (ua, ub) = (2.0 * hs[a], 2.0 * hs[b]);
-                // keep "v" vertical where the face is a side face, so wood grain and courses run level
-                let uv = if ax[a].y.abs() > ax[b].y.abs() { [[0.0, 0.0], [0.0, ua], [ub, ua], [ub, 0.0]] } else { [[0.0, 0.0], [ua, 0.0], [ua, ub], [0.0, ub]] };
+                // the grain of wood runs along the piece; else keep "v" vertical where the face is a side face, so courses run level
+                let turn = if m.id == M_WOOD { ub > ua } else { ax[a].y.abs() > ax[b].y.abs() };
+                let uv = if turn { [[0.0, 0.0], [0.0, ua], [ub, ua], [ub, 0.0]] } else { [[0.0, 0.0], [ua, 0.0], [ua, ub], [0.0, ub]] };
                 self.quad_uv(p, uv, n, m, [1.0; 4]);
             }
         }
@@ -1061,6 +1062,8 @@ pub fn fence(s: &FenceSpec) -> Mesh {
         k.hedge(&pts, h, w, rough, 1.0, &Mat::new(M_HEDGE, col), &mut r);
         return k.m;
     }
+    // how far along the pieces of a wall are: its stains and bare patches run on, or every piece would show the same
+    let mut run = (s.seed % 89) as f32 * 1.37;
     for (i, w) in pts.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
         let d = b - a;
@@ -1068,6 +1071,7 @@ pub fn fence(s: &FenceSpec) -> Mesh {
         if len < 0.05 {
             continue;
         }
+        let from = k.m.vertices.len();
         let t = Vec3::new(d.x, 0.0, d.z) / len;
         let side = Vec3::Y.cross(t);
         match s.kind.as_str() {
@@ -1253,6 +1257,12 @@ pub fn fence(s: &FenceSpec) -> Mesh {
                 }
             }
         }
+        if matches!(s.kind.as_str(), "stone" | "brick_wall" | "block_wall" | "mud_wall" | "board") {
+            for v in &mut k.m.vertices[from..] {
+                v.uv[0] += run;
+            }
+        }
+        run += len;
     }
     k.m
 }
