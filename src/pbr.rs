@@ -282,6 +282,14 @@ pub struct StreamStats {
 pub struct Lib {
     mats: Vec<GpuMaterial>,
     mat_keys: HashMap<String, u32>,
+    /// the place of each material by its bytes: files with the same material share one
+    mat_same: HashMap<Vec<u8>, u32>,
+    /// how many keys name each material, and those that none names any more, longest first: a place is only given to
+    /// another material once the table is full
+    mat_refs: Vec<u32>,
+    mat_idle: VecDeque<u32>,
+    /// the table, or the texture array, was found full (said once)
+    full: [bool; 2],
     texs: Vec<TexEntry>,
     tex_keys: HashMap<(String, Role), u32>,
     uploads: VecDeque<Upload>,
@@ -302,26 +310,7 @@ static SUPPORTED: AtomicBool = AtomicBool::new(false);
 static BC: AtomicBool = AtomicBool::new(false);
 
 pub fn lib() -> std::sync::MutexGuard<'static, Lib> {
-    LIB.get_or_init(|| {
-        Mutex::new(Lib {
-            mats: vec![],
-            mat_keys: HashMap::new(),
-            texs: vec![],
-            tex_keys: HashMap::new(),
-            uploads: VecDeque::new(),
-            mat_version: 0,
-            max_size: 4096,
-            budget: 2048 << 20,
-            compress: true,
-            streaming: true,
-            round: 0,
-            start: std::time::Instant::now(),
-            first_reg: None,
-            stats: StreamStats::default(),
-        })
-    })
-    .lock()
-    .unwrap_or_else(|e| e.into_inner())
+    LIB.get_or_init(|| Mutex::new(Lib::new())).lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Whether the GPU draws textured materials (set by the renderer at start-up). Loaders skip registering
@@ -375,6 +364,29 @@ const SEEN_FOR: f64 = 3.0;
 const MAX_FETCHES: usize = 4;
 
 impl Lib {
+    fn new() -> Lib {
+        Lib {
+            mats: vec![],
+            mat_keys: HashMap::new(),
+            mat_same: HashMap::new(),
+            mat_refs: vec![],
+            mat_idle: VecDeque::new(),
+            full: [false; 2],
+            texs: vec![],
+            tex_keys: HashMap::new(),
+            uploads: VecDeque::new(),
+            mat_version: 0,
+            max_size: 4096,
+            budget: 2048 << 20,
+            compress: true,
+            streaming: true,
+            round: 0,
+            start: std::time::Instant::now(),
+            first_reg: None,
+            stats: StreamStats::default(),
+        }
+    }
+
     fn now(&self) -> f64 {
         self.start.elapsed().as_secs_f64()
     }
@@ -383,7 +395,7 @@ impl Lib {
         self.compress && bc_supported()
     }
 
-    /// Register a material (deduplicated by `key`); its index for the vertex flags, or None when the table is
+    /// Register a material (deduplicated by `key` and by what it is); its index for the vertex flags, or None when the table is
     /// full or the GPU cannot draw textures.
     pub fn material(&mut self, key: &str, m: GpuMaterial) -> Option<u32> {
         // (a see-through material is registered without textures too: the glass pass needs to know it; so is one
@@ -396,14 +408,67 @@ impl Lib {
                 return Some(i);
             }
         }
-        if self.mats.len() >= MAX_MATERIALS {
+        let bytes = bytemuck::bytes_of(&m).to_vec();
+        let i = if let Some(&i) = self.mat_same.get(&bytes) {
+            i
+        } else if self.mats.len() < MAX_MATERIALS {
+            self.mats.push(m);
+            self.mat_refs.push(0);
+            self.mats.len() as u32 - 1
+        } else if let Some(i) = self.idle_material() {
+            self.mat_same.remove(bytemuck::bytes_of(&self.mats[i as usize]));
+            self.mats[i as usize] = m;
+            i
+        } else {
+            if !std::mem::replace(&mut self.full[0], true) {
+                log::warn!("textures: all {MAX_MATERIALS} materials are in use; '{key}' and others are drawn from their vertex colours");
+            }
             return None;
-        }
-        let i = self.mats.len() as u32;
-        self.mats.push(m);
+        };
+        self.mat_same.insert(bytes, i);
+        self.mat_refs[i as usize] += 1;
         self.mat_keys.insert(key.to_string(), i);
         self.mat_version += 1;
         Some(i)
+    }
+
+    /// The material that has been without a user for longest.
+    fn idle_material(&mut self) -> Option<u32> {
+        while let Some(i) = self.mat_idle.pop_front() {
+            // (one that was taken up again meanwhile is not idle)
+            if self.mat_refs[i as usize] == 0 {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    /// The materials of a mesh that was copied out of a model and outlives it stay for good.
+    pub fn keep(&mut self, vertices: &[crate::treegen::Vertex]) {
+        let named: std::collections::HashSet<u32> = vertices.iter().filter(|v| v.flags & 255 == M_PBR).map(|v| ((v.flags >> 20) & 255) | (((v.flags >> 16) & 15) << 8)).collect();
+        for i in named {
+            if let Some(n) = self.mat_refs.get_mut(i as usize) {
+                *n += 1;
+            }
+        }
+    }
+
+    /// The meshes of a model file are gone (`Engine::drop_model`): its materials are free for others, unless another
+    /// file has the same ones. They stay as they are until the table is full.
+    pub fn release(&mut self, file: &str) {
+        let prefix = format!("{file}#material");
+        let (refs, idle) = (&mut self.mat_refs, &mut self.mat_idle);
+        self.mat_keys.retain(|key, i| {
+            let gone = key.starts_with(&prefix);
+            if gone {
+                refs[*i as usize] -= 1;
+                if refs[*i as usize] == 0 {
+                    idle.retain(|k| k != i);
+                    idle.push_back(*i);
+                }
+            }
+            !gone
+        });
     }
 
     /// Register a texture (deduplicated by `key` and role) and start loading it; its slot, or NO_TEX when the
@@ -424,6 +489,9 @@ impl Lib {
             return i;
         }
         if self.texs.len() as u32 >= MAX_TEXTURES {
+            if !std::mem::replace(&mut self.full[1], true) {
+                log::warn!("textures: all {MAX_TEXTURES} places are taken; '{key}' and others are drawn from their vertex colours");
+            }
             return NO_TEX;
         }
         let Some(source) = source() else { return NO_TEX };
@@ -1144,6 +1212,46 @@ mod tests {
     }
 
     /// A glTF with a base colour texture: registered as a textured material whose index is in the flags.
+    /// Hundreds of residents come and go: every one of them gets their materials, however many there were before.
+    #[test]
+    fn materials_of_dropped_models_make_room() {
+        set_supported(true);
+        // (a table of its own: the other tests read the shared one meanwhile)
+        let mut l = Lib::new();
+        let of = |r: usize| GpuMaterial { base: [r as f32, 0.5, 0.5, 1.0], tex2: [NO_TEX, 0, NO_TEX, SHADE_SKIN], ..Default::default() };
+        let eye = GpuMaterial { tex2: [NO_TEX, 0, NO_TEX, SHADE_COAT], ..Default::default() };
+        let mut worn: VecDeque<(String, Vec<(u32, GpuMaterial)>)> = VecDeque::new();
+        // (a driver made of a body that is dropped at once)
+        let coat = GpuMaterial { base: [-1.0; 4], ..of(0) };
+        let driver = l.material("people/driver.glb#material0", coat).unwrap();
+        let (layer, lod) = split_index(driver);
+        l.keep(&[crate::treegen::Vertex { flags: M_PBR | lod << 16 | layer << 20, ..bytemuck::Zeroable::zeroed() }]);
+        l.release("people/driver.glb");
+        for person in 0..1500usize {
+            let file = format!("people/{person}.glb");
+            let mut own = vec![];
+            for k in 0..12usize {
+                let m = if k == 0 { eye } else { of(person * 12 + k) };
+                let i = l.material(&format!("{file}#material{k}"), m).unwrap_or_else(|| panic!("person {person} has no place for material {k}"));
+                own.push((i, m));
+            }
+            worn.push_back((file, own));
+            if worn.len() > 64 {
+                let (gone, _) = worn.pop_front().unwrap();
+                l.release(&gone);
+            }
+            assert!(worn.iter().flat_map(|w| &w.1).all(|(i, m)| l.mats[*i as usize] == *m), "someone's material was given away at person {person}");
+        }
+        assert_eq!(l.mats.len(), MAX_MATERIALS);
+        assert!(l.mats[driver as usize] == coat, "the driver lost a material");
+        assert!(worn.iter().all(|w| w.1[0].0 == worn[0].1[0].0), "the same material takes one place");
+        // somebody who comes back finds theirs
+        let (file, own) = worn.pop_front().unwrap();
+        l.release(&file);
+        assert_eq!(l.material(&format!("{file}#material3"), own[3].1), Some(own[3].0));
+        assert!(!l.full[0]);
+    }
+
     #[test]
     fn gltf_texture_becomes_a_material() {
         set_supported(true);

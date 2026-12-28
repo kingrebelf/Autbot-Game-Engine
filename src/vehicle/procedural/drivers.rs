@@ -53,6 +53,8 @@ pub fn sitting(who: usize) -> Result<Mesh, String> {
         let n = crate::anim::unpack_snorm(v.normal);
         v.normal = crate::treegen::pack_snorm(Vec3::new(-n.x, n.y, -n.z));
     }
+    // (the crowd may drop the body this one was made of)
+    crate::pbr::lib().keep(&out.vertices);
     // (whoever has hair that stands up would put it above the side window)
     let top = out.vertices.iter().map(|v| v.pos[1]).fold(0.0, f32::max);
     if top > TALLEST {
