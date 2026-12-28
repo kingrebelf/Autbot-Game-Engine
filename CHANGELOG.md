@@ -233,6 +233,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - City roads look used: more square repairs and manholes, stronger oil lines, lane paint that is fresh in one stretch and worn
   in the next, dust and drips where cars park, dirt and leaves along the kerb. Iron covers are dark instead of pale.
 
+### Puddles while it rains
+- The rim of a puddle is smooth water, no longer crinkled like cling film, and rain blurs what it mirrors.
+- A tail lamp no longer lies in a puddle as a bright red blot with a jagged edge.
+
 ### Asphalt in headlamp light
 - Dry asphalt near the camera no longer looks like crumpled foil when a car's lamps shine along it: lower, uneven relief, and
   sand-fine grains between the stones.
