@@ -222,6 +222,10 @@ pub struct WalkNet {
     /// carriageway pieces: ends and half width
     roads: Vec<(Vec2, Vec2, f32)>,
     rgrid: Grid,
+    /// streets from before the motor car, without pavements: pieces of their middle line and half the width. People walk
+    /// all over them
+    shared: Vec<(Vec2, Vec2, f32)>,
+    shared_grid: Grid,
     /// lamp posts, hydrants, signals: where they stand and how wide their foot is. Nobody stands in them
     posts: Vec<(Vec2, f32)>,
     post_grid: Grid,
@@ -252,6 +256,9 @@ fn liking(a: u64, b: u64) -> u64 {
 /// people are: most take the avenue unless the way round is a third longer.
 const SIDE_STREET: f32 = 1.35;
 
+/// From about this year on motor cars drive people to the edge of streets without pavements.
+const MOTOR_AGE: i32 = crate::roadnet::CARS_FROM;
+
 /// How far people stay from a wall while walking.
 const WALL: f32 = 0.35;
 
@@ -270,10 +277,20 @@ impl WalkNet {
             put(&mut w.sgrid, lo, hi, (i as u32, 0));
         }
         if let Some(n) = net {
-            w.add_network(n);
+            w.add_network(n, true);
         }
         w.index();
         w
+    }
+
+    /// The same with the streets of places that the road network leaves out: towns from before there were cars.
+    pub fn with_old_streets(mut self, net: &RoadNetwork) -> WalkNet {
+        let (edges, roads, shared) = (self.edges.len(), self.roads.len(), self.shared.len());
+        self.add_network(net, false);
+        if self.edges.len() + self.roads.len() + self.shared.len() > edges + roads + shared {
+            self.index();
+        }
+        self
     }
 
     /// The same with these posts (place, radius of the foot) on its pavements.
@@ -334,7 +351,9 @@ impl WalkNet {
         }
     }
 
-    fn add_network(&mut self, net: &RoadNetwork) {
+    fn add_network(&mut self, net: &RoadNetwork, lights: bool) {
+        // (`lights`: its crossings can be asked for their lights. The numbers of another network's mean other crossings)
+        let first = self.edges.len();
         let lh = net.config.left_hand;
         // each road side: its first and last node (left of a->b, right of a->b)
         let mut ends: HashMap<u32, [Option<(u32, u32)>; 2]> = HashMap::new();
@@ -351,6 +370,9 @@ impl WalkNet {
                 for q in geom::offset(&r.centre, off).windows(2) {
                     self.roads.push((geom::xz(q[0]), geom::xz(q[1]), half));
                 }
+            }
+            if r.profile.vehicles && !walk && !fast && r.year.is_some_and(|y| y < MOTOR_AGE) {
+                self.shared.extend(r.centre.windows(2).map(|q| (geom::xz(q[0]), geom::xz(q[1]), hw)));
             }
             if r.profile.rank >= 4 {
                 continue;
@@ -467,11 +489,16 @@ impl WalkNet {
                 }
             }
         }
+        if !lights {
+            self.edges[first..].iter_mut().for_each(|e| e.crossing = None);
+        }
     }
 
     fn index(&mut self) {
         self.adj = vec![vec![]; self.nodes.len()];
         self.segs.clear();
+        self.rgrid.clear();
+        self.shared_grid.clear();
         for (i, e) in self.edges.iter().enumerate() {
             self.adj[e.a as usize].push(i as u32);
             self.adj[e.b as usize].push(i as u32);
@@ -485,6 +512,9 @@ impl WalkNet {
         }
         for (i, (p, q, h)) in self.roads.iter().enumerate() {
             put(&mut self.rgrid, p.min(*q) - Vec2::splat(*h), p.max(*q) + Vec2::splat(*h), (i as u32, 0));
+        }
+        for (i, (p, q, h)) in self.shared.iter().enumerate() {
+            put(&mut self.shared_grid, p.min(*q) - Vec2::splat(*h), p.max(*q) + Vec2::splat(*h), (i as u32, 0));
         }
     }
 
@@ -515,6 +545,29 @@ impl WalkNet {
                 geom::dist_seg(q, x, y) < h
             })
         })
+    }
+
+    /// How far to the right of their way (at `p`, going along `d`) someone walks in a street that belongs to people on foot:
+    /// each on a line of their own (`own`, 0 to 1) from one side of it to the other. None elsewhere.
+    pub fn street_line(&self, p: P2, d: P2, own: f32) -> Option<f32> {
+        if self.shared.is_empty() {
+            return None;
+        }
+        let (p, d) = (v(p), v(d));
+        let (mid, half, _) = self
+            .shared_grid
+            .get(&cell(p))?
+            .iter()
+            .map(|(i, _)| {
+                let (x, y, h) = self.shared[*i as usize];
+                let l = y - x;
+                let m = x + l * ((p - x).dot(l) / l.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                // (at a corner the street that they walk along counts, not the one that they pass)
+                (m, h, m.distance(p) + if l.normalize_or_zero().dot(d).abs() < 0.7 { 100.0 } else { 0.0 })
+            })
+            .filter(|(m, h, far)| *far < 100.0 && m.distance(p) < *h)
+            .min_by(|x, y| x.2.total_cmp(&y.2))?;
+        Some((own.clamp(0.0, 1.0) * 2.0 - 1.0) * (half - 0.6).max(0.0) - (p - mid).dot(right(d)))
     }
 
     /// A place someone can stand about: out of the walls and lamp posts, off the road and not on anyone's steps.
@@ -1057,6 +1110,26 @@ pub mod tests {
         assert!(!w.standable([0.0, -4.8]) && !w.standable([1.2, -4.8]) && w.standable([0.0, -5.7]) && w.standable([1.8, -4.8]));
         let p = w.open_spot([0.0, -4.7], 4.0, &[], 0.0, 0.0).unwrap();
         assert!(w.step_top(p).is_none() && !w.solid(p, 0.4), "{p:?}");
+    }
+
+    /// A town from before there were cars beside one with them: the road network has only the second one's streets.
+    #[test]
+    fn old_towns_keep_their_streets_beside_modern_ones() {
+        let street = |x: f32, year: Option<i32>| {
+            let i = crate::roadnet::RoadInput { points: vec![vec![x, 0.0, 0.0], vec![x, 0.0, 200.0]], class: Some("lane".into()), width: Some(8.0), sidewalk_m: Some(0.0), year, ..Default::default() };
+            RoadNetwork::from_inputs(&[i], Default::default(), &|_, _| 0.0).0
+        };
+        let (new, old) = (street(0.0, None), street(1000.0, Some(1400)));
+        let alone = WalkNet::build(Some(&new), vec![], vec![]);
+        assert!(alone.on_pavement([1000.0, 100.0], 30.0).is_none());
+        let w = alone.with_old_streets(&old);
+        assert!(w.on_pavement([1000.0, 100.0], 30.0).is_some() && w.on_pavement([0.0, 100.0], 30.0).is_some());
+        assert!(w.edges.iter().all(|e| e.crossing.is_none_or(|_| w.nodes[e.a as usize][0] < 500.0)));
+        // in the old street people walk from one side to the other, in the new one along its edge
+        let at: Vec<f32> = (0..=4).map(|k| 1002.0 - w.street_line([1002.0, 100.0], [0.0, 1.0], k as f32 / 4.0).unwrap()).collect();
+        assert!(at.iter().all(|x| (x - 1000.0).abs() < 3.6), "{at:?}");
+        assert!((at[0] - at[4]).abs() > 5.0 && (at[2] - 1000.0).abs() < 0.1, "{at:?}");
+        assert!(w.street_line([2.0, 100.0], [0.0, 1.0], 0.5).is_none());
     }
 
     #[test]
