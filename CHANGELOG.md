@@ -3381,6 +3381,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
 
+### Jewellers with a window of their own
+- Shops let to a jeweller show a few necklaces, rings and watches on velvet stands over dark cloth, under a row of small lamps, with lit glass cases behind.
+- The roof spouts of desert houses are short and of stone.
+
 ### Market halls with a real ceiling
 - The open hall under a market house has floor boards on joists overhead, planed posts, and beams that reach the face of the wall they carry.
 

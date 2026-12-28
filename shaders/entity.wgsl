@@ -3493,9 +3493,60 @@ fn pot_plant(p: vec2f, high: f32, k: vec2f) -> vec4f {
     return got;
 }
 
+// What a jeweller sets out: a necklace on a bust, three rings on cones or a watch on a cushion, `p` from the middle of its
+// foot. `velvet` = what the stands are covered with. Pieces thinner than a pixel (`fw`) fade instead of flickering.
+// a = 1 where there is one.
+fn jewel(p: vec2f, k: vec2f, velvet: vec3f, fw: f32) -> vec4f {
+    if (p.y < 0.0 || p.y > 0.26 || abs(p.x) > 0.13) { return vec4f(0.0); }
+    let kind = h1(k, 379u);
+    let metal = select(vec3f(0.95, 0.62, 0.22), vec3f(0.85, 0.86, 0.88), h1(k, 380u) > 0.55);
+    var gems = array<vec3f, 5>(vec3f(1.5, 1.55, 1.6), vec3f(1.5, 1.55, 1.6), vec3f(0.55, 0.03, 0.05), vec3f(0.04, 0.12, 0.60), vec3f(0.03, 0.42, 0.16));
+    let gem = gems[u32(h1(k, 381u) * 4.99)];
+    if (kind < 0.42) {
+        let high = 0.20 + 0.05 * h1(k, 382u);
+        let v = p.y / high;
+        let half = mix(mix(0.060, 0.092, smoothstep(0.0, 0.40, v)), 0.032, smoothstep(0.50, 0.82, v));
+        if (v > 1.0 || abs(p.x) > half) { return vec4f(0.0); }
+        let e = p.x / half;
+        var c = velvet * (0.45 + 0.65 * sqrt(max(1.0 - e * e, 0.0))) * (0.75 + 0.35 * v);
+        // the chain hangs from the neck, a stone at its lowest point
+        let low = high * mix(0.32, 0.55, h1(k, 383u));
+        let bend = p.x / 0.045;
+        let slope = 2.0 * bend * (high * 0.80 - low) / 0.045;
+        let off = abs(p.y - low - bend * bend * (high * 0.80 - low)) / sqrt(1.0 + slope * slope);
+        let thin = 0.0022;
+        c = mix(c, metal, (1.0 - smoothstep(thin, thin + fw, off)) * min(1.0, 2.0 * thin / fw) * step(p.y, high * 0.82));
+        c = mix(c, gem, 1.0 - smoothstep(0.007, 0.007 + fw, length(p - vec2f(0.0, low - 0.008))));
+        return vec4f(c, 1.0);
+    }
+    if (kind < 0.74) {
+        let g = floor(p.x / 0.075 + 0.5);
+        let x = p.x - g * 0.075;
+        if (abs(g) > 1.0 || p.y > 0.092) { return vec4f(0.0); }
+        let r = 0.024 * (1.0 - p.y / 0.11);
+        let own = gems[u32(h1(k + vec2f(g, 0.0), 384u) * 4.99)];
+        if (length(vec2f(x, p.y - 0.050)) < 0.0065) { return vec4f(own, 1.0); }
+        if (abs(p.y - 0.044) < 0.0035 && abs(x) < r + 0.003) { return vec4f(metal * (1.1 - 0.5 * abs(x) / r), 1.0); }
+        if (abs(x) < r && p.y < 0.078) { return vec4f(velvet * (1.05 - 0.6 * abs(x) / r), 1.0); }
+        return vec4f(0.0);
+    }
+    // the watch: strap over a cushion, a dial with two hands
+    let q = p - vec2f(0.0, 0.075);
+    let dial = length(q);
+    if (dial < 0.021) {
+        let hands = min(abs(q.x - 0.4 * q.y) + step(q.y, 0.0), abs(q.y - 0.3 * q.x) + step(q.x, 0.0));
+        return vec4f(select(vec3f(0.62, 0.61, 0.57), vec3f(0.03), h1(k, 385u) > 0.6 || hands < 0.0016), 1.0);
+    }
+    if (dial < 0.026) { return vec4f(metal, 1.0); }
+    if (abs(q.x) < 0.013 && abs(q.y) < 0.062) { return vec4f(select(metal * 0.7, vec3f(0.10, 0.045, 0.025), h1(k, 386u) > 0.5), 1.0); }
+    let pad = abs(q) - vec2f(0.026, 0.048);
+    if (length(max(pad, vec2f(0.0))) < 0.022) { return vec4f(velvet * (0.95 - 5.0 * abs(q.x)), 1.0); }
+    return vec4f(0.0);
+}
+
 // A shop, one room behind all its panes (`Kb::shop_pane`): what stands in the window, aisles or tables behind it, a
 // counter, and the walls. `o` = where the ray enters (x along the front from the end of the shop, y over the floor),
-// `d` its way, `size` = width, height, depth; `kind_in` as `Kb::show` 1 to 4, 6 to 9; `key` = the shop. The rest as `hall_room`.
+// `d` its way, `size` = width, height, depth; `kind_in` as `Kb::show` 1 to 4, 6 to 10; `key` = the shop. The rest as `hall_room`.
 // Goes from the glass inwards and stops at the first thing it meets.
 fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top: f32, sky: vec3f, sun: vec3f, l: vec3f, lamp: vec3f, fw0: f32) -> vec3f {
     let tx = select(-o.x / d.x, (size.x - o.x) / d.x, d.x > 0.0);
@@ -3504,12 +3555,13 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
     let t = min(min(abs(tx), abs(ty)), tz);
     let sill = 0.45;
     // bakeries (6) are laid out as shops with tables, bookshops (7) as those with aisles,
-    // shoe shops (8) and florists (9) have tables too
+    // shoe shops (8), florists (9) and jewellers (10) have tables too
     let bread = kind_in == 6;
     let books = kind_in == 7;
     let shoes = kind_in == 8;
     let flowers = kind_in == 9;
-    let kind = select(select(kind_in, 3, bread || shoes || flowers), 2, books);
+    let jewels = kind_in == 10;
+    let kind = select(select(kind_in, 3, bread || shoes || flowers || jewels), 2, books);
     var stock = select(select(select(0, 1, kind == 1), 3, bread), 2, books);
     if (shoes) { stock = 5; }
     if (flowers) { stock = 6; }
@@ -3598,11 +3650,11 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             if (c.x >= 0.0) { return c * front * (1.0 - 0.3 * f32(row)); }
         }
     } else {
-        // a printed board in some panes, close behind the glass
+        // a printed board in some panes, close behind the glass (not at a jeweller's)
         let b = o + d * (0.10 / d.z);
         let cell = floor(b.x / 1.6);
         let bk = vec2f(cell + key * 7.0, look.y);
-        if (h1(bk, 303u) > 0.72) {
+        if (h1(bk, 303u) > 0.72 && !jewels) {
             let u = (b.x / 1.6 - cell - 0.5) * 1.6 / 0.42;
             let w = (b.y - sill - 1.35) / 0.55;
             if (abs(u) < 1.0 && abs(w) < 1.0) {
@@ -3667,6 +3719,40 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                 }
                 if (got_.a > 0.5) { return got_.rgb * near_; }
             }
+        } else if (jewels) {
+            // few pieces on two steps under dark cloth, a cloth behind them, a row of small lamps above
+            var cloths = array<vec3f, 5>(vec3f(0.022, 0.022, 0.026), vec3f(0.020, 0.030, 0.085), vec3f(0.115, 0.014, 0.024), vec3f(0.016, 0.055, 0.040), vec3f(0.030, 0.026, 0.024));
+            let cloth = cloths[u32(r2 * 4.99)];
+            let velvet = select(vec3f(0.52, 0.49, 0.43), vec3f(0.36, 0.33, 0.30), r0 > 0.6);
+            let rail = o + d * (0.50 / d.z);
+            let spot = (fract(rail.x / 0.42 + r1) - 0.5) * 0.42;
+            let hang = rail.y - sill - 1.42;
+            if (0.50 / d.z < t && hang > 0.0 && hang < 0.10) {
+                if (hang < 0.018 && abs(spot) < 0.022) { return lamp * 4.0 + vec3f(0.10, 0.09, 0.075); }
+                if (abs(spot) < 0.026 || hang > 0.085) { return vec3f(0.10, 0.095, 0.085) * front; }
+            }
+            for (var row = 0; row < 2; row++) {
+                let s = (0.34 + 0.26 * f32(row)) / d.z;
+                if (s > t) { break; }
+                let q = o + d * s;
+                let y = q.y - sill - 0.40 - 0.17 * f32(row);
+                // (each lamp lights a pool of the step below it)
+                let pool = 0.55 + 0.75 * exp(-pow((fract(q.x / 0.42 + r1) - 0.5) * 2.6, 2.0));
+                let lit_ = front + lamp * 1.5 * pool;
+                if (y <= 0.0) { return cloth * lit_ * (0.70 + 0.30 * smoothstep(-0.16, 0.0, y)) * (0.86 + 0.28 * vn(vec2f(q.x * 9.0, y * 2.0), 387u)) + velvet * 0.25 * lit_ * step(-0.006, y); }
+                let per = 0.36;
+                let gx = q.x / per + 0.43 * f32(row);
+                let one = vec2f(floor(gx) + 57.0 * f32(row), key + look.y);
+                if (h1(one, 251u) < 0.24) { continue; }
+                let got_ = jewel(vec2f((fract(gx) - 0.5) * per + 0.05 * (h1(one, 388u) - 0.5), y), one, velvet, max(fw0, 0.0012));
+                if (got_.a > 0.5) { return got_.rgb * lit_; }
+            }
+            let s = 0.78 / d.z;
+            let q = o + d * s;
+            if (s < t && q.y < sill + 1.30) {
+                let pool = 0.35 + 0.65 * smoothstep(sill + 0.5, sill + 1.3, q.y);
+                return cloth * (front * 0.8 + lamp * pool) * (0.80 + 0.40 * vn(vec2f(q.x * 7.0, q.y * 0.5), 389u));
+            }
         } else {
             // goods set out on two steps
             for (var row = 0; row < 2; row++) {
@@ -3722,6 +3808,18 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
         } else if (kind == 2) {
             if (abs(x) < 1.22 && q.y < 1.62) { got = shelf_goods(x + 40.0, q.y - 0.10, rk, f, stock) * light; hit = true; break; }
         } else if (abs(x) < 0.8 && q.y < 1.25) {
+            if (jewels) {
+                // a glass case on a cabinet, lit from inside
+                if (q.y < 0.82) { got = timber * 0.55 * light * (1.0 - 0.5 * step(0.72, abs(x))); hit = true; break; }
+                if (q.y < 1.02 && abs(x) < 0.78) {
+                    let g = vec2f(floor(x / 0.055), floor(q.y / 0.05) + rk);
+                    got = mix(vec3f(0.30, 0.28, 0.25), vec3f(0.95, 0.75, 0.42), step(0.72, h1(g, 390u))) * (light + lamp * 0.8);
+                    if (q.y > 1.0) { got = vec3f(0.42) * light; }
+                    hit = true;
+                    break;
+                }
+                continue;
+            }
             // a table with goods piled on it
             if (abs(q.y - 0.80) < 0.03) { got = timber * 1.2 * light; hit = true; break; }
             if (q.y < 0.78 && abs(x) > 0.70 && abs(x) < 0.76) { got = timber * 0.6 * light; hit = true; break; }
@@ -3939,7 +4037,7 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
     let t = min(min(abs(tx), abs(ty)), tz);
     let p = o + d * t;
     let sun_in = vec3f(dot(G.sun_dir.xyz, Tu), dot(G.sun_dir.xyz, Bu), dot(n, G.sun_dir.xyz));
-    if ((what > 0 && what < 5) || (what > 5 && what < 10)) {
+    if ((what > 0 && what < 5) || (what > 5 && what < 11)) {
         // a shop (`Kb::shop_pane`): which of its panes, of how many, and which shop
         let code = u32(id);
         let way = select(1.0, -1.0, dot(Tu, Tin) < 0.0);
@@ -6064,7 +6162,7 @@ fn shade(i: VOut) -> vec4f {
             s.albedo = vec3f(0.30, 0.29, 0.27) * (0.012 + 0.035 * film.g + 0.05 * rim * film.g + 0.03 * film.r);
             s.rough = 0.04 + 0.05 * film.g;
             let what = i32(round(i.color.b * 255.0));
-            if (coated == 0.0 && (what > 0 && what < 5 || what > 5 && what < 10)) { paper = shop_glass(&s, uv, layer, fwm); }
+            if (coated == 0.0 && (what > 0 && what < 5 || what > 5 && what < 11)) { paper = shop_glass(&s, uv, layer, fwm); }
         }
         if (coated > 0.0) {
             s.f0 = mix(0.05, 0.14, coated);

@@ -435,17 +435,18 @@ fn emblem_of(trade: &str) -> &'static str {
 }
 
 /// Who rents the shops under offices, by what their windows show (`Kb::show`).
-const LETS: [&[&str]; 10] = [
+const LETS: [&[&str]; 11] = [
     &["cafe", "pharmacy", "bookshop", "clothier"],
     &["clothier", "tailor", "clothier"],
     &["pharmacy", "grocer", "newsagent", "grocer", "wine_shop"],
-    &["jeweller", "homeware", "wine_shop"],
+    &["homeware", "wine_shop"],
     &["cafe", "takeaway", "cafe"],
     &["cafe"],
     &["bakery"],
     &["bookshop"],
     &["shoe_shop"],
     &["florist"],
+    &["jeweller"],
 ];
 
 /// The business in the shop `s` of a building and the kind of lettering that suits it.
