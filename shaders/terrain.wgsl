@@ -2204,7 +2204,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (a cliff over the sea is rock down to its foot; the wall a brook has cut is the earth it cut through)
         let inland = smoothstep(0.5, 3.0, wl - body_sea(b));
         alluv *= 1.0 - smoothstep(0.32, 0.46, slope) * (1.0 - inland);
-        cut_bank = alluv * inland * smoothstep(0.06, 0.16, slope + 0.10 * (var2 - 0.5)) * smoothstep(0.05, 0.35, h - wl + 0.4 * (var2 - 0.5));
+        // (by the drawn triangle too: between two corners of the grid the normal can say gentle slope on a rib of the bank,
+        // and a single row of stones lay down it)
+        cut_bank = alluv * inland * smoothstep(0.06, 0.16, max(slope, 0.8 * lay_slope) + 0.10 * (var2 - 0.5)) * smoothstep(0.05, 0.35, h - wl + 0.4 * (var2 - 0.5));
         rock_w *= 1.0 - 0.95 * alluv;
     }
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.

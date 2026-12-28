@@ -29,6 +29,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Whole stones, snow to the water
+- Close by, stones on earth lie together in companies, each whole and sitting in the soil, with bare earth between them. Before,
+  only the crowns of many showed, like pale flakes painted on the mud.
+- In snow the bank is white nearly down to a brook's water, without a dark band of drawn-out pebbles.
+
 ### Stones close by, snow on rocks
 - Where two ways of laying the ground's scans meet on a bank, the line between them runs round the stones; before, it cut
   through them along the straight edges of the ground's triangles.
