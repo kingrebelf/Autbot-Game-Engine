@@ -76,6 +76,12 @@ def turned(yaw, tip=0):
     return mul([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1], [1, 0, 0, 0, 0, d, -t, 0, 0, t, d, 0, 0, 0, 0, 1])
 
 
+def rolled(deg):
+    """Laid on its side: turned by `deg` degrees about the axis from front to back."""
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+
+
 def catalogue():
     """The props of the streets and those of the rooms, in one list."""
     cat, rooms = (json.load(open(os.path.join(RULES, f), encoding="utf-8")) for f in ("props.json", "props_indoor.json"))
@@ -218,7 +224,7 @@ class Pack:
         mats = {}
         at = part.get("at", [0, 0, 0])
         base = mul(turned(self.item.get("turn", 0), self.item.get("tip", 0)), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, at[0], at[1], at[2], 1])
-        base = mul(base, turned(part.get("turn", 0), part.get("tip", 0)))
+        base = mul(mul(base, turned(part.get("turn", 0), part.get("tip", 0))), rolled(part.get("roll", 0)))
         nodes = js.get("nodes", [])
         roots = js["scenes"][js.get("scene", 0)]["nodes"] if js.get("scenes") else range(len(nodes))
         todo = [(n, base) for n in roots]
@@ -318,7 +324,7 @@ def news(root, cat):
     """Finished things of the library that no entry uses and nobody has looked at yet (tools/props/seen.json)."""
     done, seen_file = finished(root, cat), os.path.join(HERE, "seen.json")
     seen = set(json.load(open(seen_file))) if os.path.exists(seen_file) else set()
-    used = {folder_of(done, p["file"]) for p in cat["props"] if "file" in p}
+    used = {folder_of(done, x["file"]) for p in cat["props"] if "file" in p for x in [p] + p.get("parts", [])}
     top = {d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d))}
     fresh = sorted({f for f, ok in done.items() if ok} - used - seen) + sorted(top - {"Prop Library"} - seen)
     print("\n".join(fresh) or "nothing new")
