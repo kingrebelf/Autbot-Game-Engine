@@ -3754,6 +3754,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   over a few more millimetres, and patches of short hair no longer stand on the forehead by themselves.
 - People who talk lift one hand at a time and let it sink again, instead of holding both forearms out.
 
+### People: beards and pale coats (people version 99)
+- A full beard thins out up the cheek and meets the sideburn before the ear and the moustache at the mouth's corners. It ends
+  along the jaw, without the patch of bare skin behind it. It looked like a mask strapped on, cut to a line.
+- White and cream clothes are evenly pale: the uneven dye of coloured cloth looked like dirt on them.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
