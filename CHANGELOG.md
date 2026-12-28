@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Drivers in the shade
+- People at the wheel get about half of the street's light by day and less by night. Their faces were as bright as those of people on
+  the pavement and hung in the dark of a cabin like masks.
+
 ### Errands in old towns
 - Whoever is out in a town from before there were cars goes on to a second and third place before going home, so that half as many people again
   walk in its streets.

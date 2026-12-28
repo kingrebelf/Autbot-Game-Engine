@@ -9,7 +9,7 @@ struct Ent { model: mat4x4f, color: vec4f, params: vec4f, shade: vec4f }; // par
 // shade (engine.rs entity_shade, from the entity's data): x the shading model of its plain materials (0 standard,
 // 1 skin, 2 hair, 3 cloth, 4 clear coat), y its dirt 0..1, z the model's strength (1 = as it comes),
 // w four 6-bit skin controls from charstudio::pack_detail
-// params.z of a textured PBR model (material 63): the person's own dyes (scene.rs Entity::dye, `redye`)
+// params.y of a textured PBR model (material 63): 1 sits in a car; params.z: the person's own dyes (scene.rs Entity::dye, `redye`)
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> ents: array<Ent>;
 
@@ -6201,6 +6201,9 @@ fn shade(i: VOut) -> vec4f {
             s.rough = p.rough;
             s.f0 = p.f0;
             s.ao = p.ao * mix(1.0, i.ao, 0.85);
+            // (someone at the wheel of a car, drivers.rs: with the light of the street on it a face hung in the dark of the
+            // cabin like a mask. Right behind the windscreen there is more of it than on the seats: with theirs, faces were black)
+            if (e.params.y > 0.0) { s.ao *= mix(0.55, 0.42, after_dark()); }
             add = p.emit;
             // cloth and leather of people's clothes (ext.y: the metres their picture spans)
             if ((p.shade & 15u) == 0u && p.ext.y > 0.0) {
