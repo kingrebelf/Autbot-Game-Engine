@@ -343,8 +343,8 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     if (li.dir_inner.w > 1.5) {
         att *= headlamp(-L, li.dir_inner) * past_car(li, -d);
         // (held back softly close by: the bumper of the next car in a queue stands in ten times a street lamp's light, and
-        // a camera set for the street drew it as one white bar. What gets less than a third of the noon sun
-        // at 1 m stays as it was.)
+        // a camera set for the street drew it as one white bar. What gets less than 0.3 (the noon sun is 1)
+        // stays as it was.)
         let much = att * max(li.color.r, max(li.color.g, li.color.b));
         let over = max(much - 0.3, 0.0);
         att *= (min(much, 0.3) + over / (1.0 + over / 0.4)) / max(much, 1e-6);
