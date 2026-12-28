@@ -55,6 +55,9 @@ struct Net {
     cells: HashMap<(i32, i32), Vec<Piece>>,
 }
 
+/// Between an old town's square and the edge of the streets round it.
+pub(super) const SQUARE_GAP: f32 = 1.2;
+
 impl Net {
     fn key(p: Vec2) -> (i32, i32) {
         let c = (p / CELL).floor().as_ivec2();
@@ -545,7 +548,7 @@ impl Gen<'_> {
         let ring = (!linear).then(|| self.plan.squares.first().map(|s| s.obb)).flatten();
         if let Some(o) = ring {
             let w = self.rs.roads.classes.get(street).map(|c| c.total_width()).unwrap_or(7.0);
-            let c = o.grow(w * 0.5 + 1.2).corners();
+            let c = o.grow(w * 0.5 + SQUARE_GAP).corners();
             for i in 0..4 {
                 self.lay(net, street, &[c[i], c[(i + 1) % 4]], "square");
             }
@@ -584,7 +587,7 @@ impl Gen<'_> {
             }
         } else {
             // each way comes in at a corner of the square, the next free one round from where it points
-            let mut corners: Vec<Vec2> = ring.map(|o| o.grow(self.rs.roads.classes.get(street).map(|c| c.total_width()).unwrap_or(7.0) * 0.5 + 1.2).corners().to_vec()).unwrap_or_default();
+            let mut corners: Vec<Vec2> = ring.map(|o| o.grow(self.rs.roads.classes.get(street).map(|c| c.total_width()).unwrap_or(7.0) * 0.5 + SQUARE_GAP).corners().to_vec()).unwrap_or_default();
             for &(d, e) in &ways {
                 let k = (0..corners.len()).max_by(|&a, &b| (corners[a] - centre).normalize_or_zero().dot(d).total_cmp(&(corners[b] - centre).normalize_or_zero().dot(d)));
                 let to = k.map(|k| corners.swap_remove(k)).unwrap_or(centre);

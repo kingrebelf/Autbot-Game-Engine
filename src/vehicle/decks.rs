@@ -233,10 +233,10 @@ impl Decks {
 /// A piece of paving: what it is made of, rows of points across it, and the squares between them that are paved.
 type Paving = (Under, Vec<Vec<DVec3>>, Vec<(usize, usize)>);
 
-/// What is paved round the houses (`data.kit.y`), not the lines painted on it or what grows there.
+/// What is paved round the houses (`data.kit.y`), not the lines and joints on it or what grows there.
 fn paving(y: &serde_json::Value, to_site: &dyn Fn(DVec3) -> DVec3) -> Vec<Paving> {
     use crate::architect::yards::Strip;
-    let hard = |v: &&serde_json::Value| v.get("s").and_then(|s| s.as_str()).is_some_and(|s| s != "paint" && s != "grass" && !s.starts_with("crop:"));
+    let hard = |v: &&serde_json::Value| v.get("s").and_then(|s| s.as_str()).is_some_and(|s| s != "paint" && s != "seam" && s != "grass" && !s.starts_with("crop:"));
     let strips = y.get("strips").and_then(|v| v.as_array()).into_iter().flatten().filter(hard);
     strips
         .filter_map(|v| <Strip as serde::Deserialize>::deserialize(v).ok())
