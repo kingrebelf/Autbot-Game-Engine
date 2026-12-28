@@ -9206,7 +9206,7 @@ fn market_hall(k: &mut Kb, c: &Cx, r: &mut R) {
     let (x, z) = (c.x, c.z);
     let gh = fh.max(3.0);
     let timber = st.wall == WallKind::HalfTimber;
-    let oak = Mat::new(M_WOOD, [0.24, 0.17, 0.11]);
+    let oak = Mat::new(M_WOOD, [0.24, 0.17, 0.11]).layer(1);
     // posts or stone piers carry the hall
     if timber {
         for (f, len) in walls_of(x[0] + 0.25, x[1] - 0.25, z[0] + 0.25, z[1] - 0.25) {
@@ -9223,7 +9223,8 @@ fn market_hall(k: &mut Kb, c: &Cx, r: &mut R) {
                     }
                 }
             }
-            cuboid_on(k, &f, [-0.17, len + 0.17], [gh - 0.3, gh], [-0.17, 0.17], &oak);
+            // (out to the face of the wall it carries: no strip of ceiling shows outside it)
+            cuboid_on(k, &f, [-0.27, len + 0.27], [gh - 0.3, gh], [-0.17, 0.27], &oak);
         }
     } else {
         for (f, len) in walls_of(x[0], x[1], z[0], z[1]) {
@@ -9235,7 +9236,15 @@ fn market_hall(k: &mut Kb, c: &Cx, r: &mut R) {
         }
     }
     k.rect(Vec3::new(x[0], 0.06, z[1]), Vec3::X, -Vec3::Z, 0.0, c.w, 0.0, c.d, Vec2::ZERO, &Mat::new(M_COBBLE, [0.5, 0.48, 0.44]), [0.7, 0.7]);
-    k.quad_uv([Vec3::new(x[0], gh - 0.02, z[0]), Vec3::new(x[1], gh - 0.02, z[0]), Vec3::new(x[1], gh - 0.02, z[1]), Vec3::new(x[0], gh - 0.02, z[1])], [[0.0, 0.0], [c.w, 0.0], [c.w, c.d], [0.0, c.d]], -Vec3::Y, &oak, [0.5; 4]);
+    // the ceiling: the floor boards of the room above on joists
+    let deck = Mat { id: M_TIMBER, ..oak };
+    k.quad_uv([Vec3::new(x[0], gh - 0.02, z[0]), Vec3::new(x[1], gh - 0.02, z[0]), Vec3::new(x[1], gh - 0.02, z[1]), Vec3::new(x[0], gh - 0.02, z[1])], [[0.0, 0.0], [c.w, 0.0], [c.w, c.d], [0.0, c.d]], -Vec3::Y, &deck, [0.5; 4]);
+    let inset = if timber { 0.42 } else { 0.6 };
+    let n = ((c.d - inset * 2.0) / 0.9).round().clamp(2.0, 40.0) as usize;
+    for i in 1..n {
+        let zz = z[0] + inset + (c.d - inset * 2.0) * i as f32 / n as f32;
+        cuboid(k, [x[0] + inset, x[1] - inset], [gh - 0.2, gh - 0.02], [zz - 0.06, zz + 0.06], &oak);
+    }
     st.chimney = false;
     let rise = c.rise(c.w.min(c.d)).max(2.0);
     let m = Mass { y0: gh, ..Mass::new(x, z, floors - 1, fh, if s.seed % 2 == 0 { Roof::Hip } else { Roof::Gable }) }.rise(rise);

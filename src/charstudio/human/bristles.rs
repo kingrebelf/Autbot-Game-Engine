@@ -25,9 +25,10 @@ fn field(q: Vec3, style: &str, my: f32) -> (f32, f32) {
     // (shaved from halfway back under the jaw: not down the throat into the collar)
     let under = sstep(5.98, 6.20, q.y - 0.25 * (0.9 - q.z).clamp(0.0, 0.5)) * sstep(0.78, 1.02, q.z + 2.5 * (q.y - 6.17).max(0.0));
     // (up along the jaw it stays before the ear)
-    // (what is only some days old thins out up the cheek over three fingers' width; a grown beard is trimmed to a line)
-    let edge = if style == "stubble" { sstep(-0.10, 0.42, cheek - q.y + 0.05 * (q.x * 23.0 + q.y * 31.0).sin()).powf(1.4) } else { sstep(0.0, 0.14, cheek - q.y) };
-    let beard = edge * off * under * sstep(7.33, 7.20, q.y) * sstep(0.02, 0.22, q.z - 0.62 * sstep(6.60, 6.95, q.y));
+    // (what is only some days old thins out up the cheek over three fingers' width; a grown beard over one: cut
+    // to a line it was a mask strapped on. Before the ear it meets the sideburn)
+    let edge = if style == "stubble" { sstep(-0.10, 0.42, cheek - q.y + 0.05 * (q.x * 23.0 + q.y * 31.0).sin()).powf(1.4) } else { sstep(-0.05, 0.24, cheek + 0.16 * sstep(0.60, 0.76, x) - q.y + 0.03 * (q.x * 23.0 + q.y * 31.0).sin()).powf(1.25) };
+    let beard = edge * off * under * sstep(7.33, 7.20, q.y) * sstep(0.02, 0.22, q.z - 0.62 * if style == "stubble" { sstep(6.60, 6.95, q.y) } else { sstep(6.12, 6.52, q.y) });
     // (it slopes from under the nose down to the mouth's corners: as high out there it is two patches on the cheeks)
     let nose = my + 0.175 - 0.115 * sstep(0.10, 0.33, x);
     let lip = sstep(0.0, 0.04, q.y - (my + 0.03)) * sstep(0.0, 0.05, nose - q.y) * sstep(0.0, 0.08, 0.33 - x) * off * front * (0.45 + 0.55 * sstep(0.0, 0.035, x));
@@ -60,7 +61,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         "moustache" => (90, 8.0 + 6.0 * g.f()),
         "goatee" => (840, 8.0 + 12.0 * g.f()),
         // (a crowd's beard has as few as ever)
-        "beard" => (if r.detail == "crowd" { 1950 } else { 1500 }, 11.0 + 22.0 * g.f().powf(1.4)),
+        "beard" => (if r.detail == "crowd" { 1950 } else { 1380 }, 11.0 + 22.0 * g.f().powf(1.4)),
         _ => return None,
     };
     let k = ward.body.marks.head.hh / 0.225;
@@ -88,7 +89,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     let mut all = roots(ward, (n as f32 * count) as usize, &mut g, reach, |q| grow(q).0 * if stubble || q.z < 1.0 { 1.0 } else { 1.0 - grow(q).1 });
     if !stubble {
         // (the lip is a hundredth of a beard's skin and gets its own share: spread over all of it, a moustache is a few hairs)
-        all.extend(roots(ward, (if style == "moustache" { 430.0 } else { 330.0 } * count) as usize, &mut g, reach, |q| grow(q).1));
+        all.extend(roots(ward, (if style == "moustache" { 430.0 } else { 420.0 } * count) as usize, &mut g, reach, |q| grow(q).1));
     }
     for (i, root) in all.into_iter().enumerate() {
         // (under the hairs one sees a beard is dense with short ones: without them it is tufts on bare skin)
@@ -129,6 +130,8 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         }
         let face = (root.n + bend * 0.8).normalize_or(root.n);
         let w = (if stubble && whole { 0.0105 } else if stubble { 0.0088 } else { 0.0078 + 0.0032 * u[2] }) * k * wide;
+        // (up the cheek, where it thins out, a few hairs each: whole cards by themselves are combs lying on the skin)
+        let w = if whole && !lip { w * (0.35 + 0.65 * sstep(0.1, 0.7, root.grow)) } else { w };
         let pick = (u[3] * 40.0) as usize;
         let tile = if stubble && whole { strands::crop(pick % 2) } else if stubble { strands::stubble(pick) } else if pick % 3 != 0 { strands::crop(pick % 2) } else { strands::coarse() };
         let share = (grey + 0.25 * at_chin * grey + (u[2] - 0.5) * 0.3 * grey).clamp(0.0, 1.0);
@@ -146,6 +149,8 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
 fn shade(sink: &mut Sink, ward: &Wardrobe, k: f32, my: f32, tg: [f32; 2], grow: &dyn Fn(Vec3) -> f32) {
     let (p, tl) = (pack(), strands::cap());
     let much: Vec<f32> = p.base.iter().map(|q| if q.y > 5.85 && q.y < 7.45 && q.z > 0.0 && q.x.abs() < 0.86 { grow(*q) } else { 0.0 }).collect();
+    // (a full beard's lies higher: flat over the bend of the jaw it let a patch of skin through)
+    let stubble = sink.p.name == "stubble";
     let mut at = std::collections::HashMap::new();
     for t in p.skin_tri.iter().filter(|t| t.iter().any(|&i| much[i as usize] > 0.01)) {
         let v = t.map(|i| {
@@ -153,9 +158,9 @@ fn shade(sink: &mut Sink, ward: &Wardrobe, k: f32, my: f32, tg: [f32; 2], grow: 
                 let i = i as usize;
                 let q = p.base[i];
                 // (a moustache is thinner: hairs over skin, or it is a smudge under the nose)
-                let cover = 0.86 * much[i].powf(1.3) * if q.y > my && q.x.abs() < 0.40 { 0.60 } else { 1.0 };
+                let cover = 0.86 * much[i].powf(1.3) * if q.y > my && q.x.abs() < 0.40 { if stubble { 0.60 } else { 0.80 } } else { 1.0 };
                 let u = 0.5 + 0.4 * (i as f32 * 2.4).sin();
-                sink.p.pos.push(ward.body.v[i] + ward.nrm[i] * (0.0002 + 0.0004 * much[i]) * k);
+                sink.p.pos.push(ward.body.v[i] + ward.nrm[i] * (0.0002 + if stubble { 0.0004 } else { 0.0009 } * much[i]) * k);
                 sink.p.nrm.push(ward.nrm[i]);
                 sink.p.uv.push([tl.u[0] + (tl.u[1] - tl.u[0]) * u + tg[0], tl.v[0] + (tl.v[1] - tl.v[0]) * (0.02 + 0.93 * cover) + tg[1]]);
                 sink.p.refs.push([i as u16; 3]);

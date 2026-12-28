@@ -36,11 +36,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   tray with its roller, cans and a brush on the floor.
 - The boards of metal shelves in garages and storerooms are whole. Half of each was missing and things seemed to float.
 
+### Floors where people work
+- Hangars and parking decks have a bare concrete floor and no skirting board. They had floorboards like a living room, and so had
+  the corridors and stairs of dock sheds, data centres, ferry terminals and control towers: those are laid with vinyl now.
+
 ### Edges of brooks
 - Brooks are at least two and a half metres wide, and their banks less steep: a narrow one was cut by dams of dry stones, and its bank
   had torn edges.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
+
+### Whole stones, snow to the water
+- Close by, stones on earth lie together in companies, each whole and sitting in the soil, with bare earth between them. Before,
+  only the crowns of many showed, like pale flakes painted on the mud.
+- In snow the bank is white nearly down to a brook's water, without a dark band of drawn-out pebbles.
 
 ### Stones close by, snow on rocks
 - Where two ways of laying the ground's scans meet on a bank, the line between them runs round the stones; before, it cut
@@ -3384,6 +3393,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
 
+### Market halls with a real ceiling
+- The open hall under a market house has floor boards on joists overhead, planed posts, and beams that reach the face of the wall they carry.
+
 ### Shops that sell what their sign says, Japanese streets with a face for each house
 - Shoe shops show shoes and boots, florists buckets of cut flowers and plants, and no two shops under one office block sell the same while there are other trades.
 - Japanese town houses differ in their lattices, upper windows, door curtains and lamps; only houses that sell something have curtains and lamps.
@@ -3744,6 +3756,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The hairline of cropped hair is no row of notches: the shade under it varies in waves its mesh can follow and thins out
   over a few more millimetres, and patches of short hair no longer stand on the forehead by themselves.
 - People who talk lift one hand at a time and let it sink again, instead of holding both forearms out.
+
+### People: beards and pale coats (people version 99)
+- A full beard thins out up the cheek and meets the sideburn before the ear and the moustache at the mouth's corners. It ends
+  along the jaw, without the patch of bare skin behind it. It looked like a mask strapped on, cut to a line.
+- White and cream clothes are evenly pale: the uneven dye of coloured cloth looked like dirt on them.
 
 ## 0.1.0
 
