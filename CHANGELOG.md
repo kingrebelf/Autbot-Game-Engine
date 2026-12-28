@@ -3784,6 +3784,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People keep their eyes, skin and patterned clothes however many towns the player has seen. After some 350 different
   residents the table of materials was full, and everybody who came after was drawn in plain colours with white eyes.
   People with the same material now share its place, and the places of those who have gone are used again.
+- Pale clothes in the shade of a street have no orange and blue stains any more: folds that look down were lit by warm sunlit
+  soil, though the pavement below them was grey and lay in the shade too.
 
 ## 0.1.0
 
