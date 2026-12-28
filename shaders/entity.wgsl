@@ -3721,14 +3721,14 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             }
         } else if (jewels) {
             // few pieces on two steps under dark cloth, a cloth behind them, a row of small lamps above
-            var cloths = array<vec3f, 5>(vec3f(0.022, 0.022, 0.026), vec3f(0.020, 0.030, 0.085), vec3f(0.115, 0.014, 0.024), vec3f(0.016, 0.055, 0.040), vec3f(0.030, 0.026, 0.024));
+            var cloths = array<vec3f, 5>(vec3f(0.007, 0.007, 0.008), vec3f(0.008, 0.012, 0.030), vec3f(0.032, 0.007, 0.010), vec3f(0.007, 0.019, 0.015), vec3f(0.012, 0.010, 0.009));
             let cloth = cloths[u32(r2 * 4.99)];
-            let velvet = select(vec3f(0.52, 0.49, 0.43), vec3f(0.36, 0.33, 0.30), r0 > 0.6);
+            let velvet = select(vec3f(0.52, 0.49, 0.43), vec3f(0.17, 0.15, 0.135), r0 > 0.6);
             let rail = o + d * (0.50 / d.z);
             let spot = (fract(rail.x / 0.42 + r1) - 0.5) * 0.42;
             let hang = rail.y - sill - 1.42;
             if (0.50 / d.z < t && hang > 0.0 && hang < 0.10) {
-                if (hang < 0.018 && abs(spot) < 0.022) { return lamp * 4.0 + vec3f(0.10, 0.09, 0.075); }
+                if (hang < 0.018 && abs(spot) < 0.022) { return lamp * 7.0 + vec3f(0.30, 0.26, 0.20); }
                 if (abs(spot) < 0.026 || hang > 0.085) { return vec3f(0.10, 0.095, 0.085) * front; }
             }
             for (var row = 0; row < 2; row++) {
@@ -3738,7 +3738,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                 let y = q.y - sill - 0.40 - 0.17 * f32(row);
                 // (each lamp lights a pool of the step below it)
                 let pool = 0.55 + 0.75 * exp(-pow((fract(q.x / 0.42 + r1) - 0.5) * 2.6, 2.0));
-                let lit_ = front + lamp * 1.5 * pool;
+                let lit_ = front + lamp * 0.9 * pool;
                 if (y <= 0.0) { return cloth * lit_ * (0.70 + 0.30 * smoothstep(-0.16, 0.0, y)) * (0.86 + 0.28 * vn(vec2f(q.x * 9.0, y * 2.0), 387u)) + velvet * 0.25 * lit_ * step(-0.006, y); }
                 let per = 0.36;
                 let gx = q.x / per + 0.43 * f32(row);
@@ -3976,6 +3976,14 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                     let shape = mix(vec3f(0.52, 0.49, 0.43), mix(ink, vec3f(lum(ink)), 0.3), smoothstep(0.01, -0.01, length(at_ - vec2f(0.03, 0.02)) - 0.075));
                     c = mix(c, vec3f(0.62, 0.61, 0.58), step(max(pic.x, pic.y), -0.012));
                     c = mix(c, select(shape, land, h1(pk, 359u) > 0.45), step(max(pic.x + 0.045, pic.y + 0.045), 0.0));
+                }
+            } else if (jewels) {
+                // panels to the ceiling, with a lit niche in every other one
+                let e = abs(vec2f(fract(w / 1.1) - 0.5, (p.y - 1.45) / 1.1));
+                c = mix(timber * 0.55, vec3f(0.30, 0.28, 0.25), step(0.6, r1)) * (1.0 - 0.5 * part_every(w, 0.0, 0.014, 1.1, f));
+                if (fract(floor(w / 1.1) * 0.5) < 0.25 && e.x < 0.30 && e.y < 0.32 && room > 0.5) {
+                    c = vec3f(0.50, 0.46, 0.38) * (0.6 + 0.5 * e.y);
+                    extra = c * lamp * 0.7;
                 }
             } else if (p.y < 2.25 && room > 0.5) {
                 c = shelf_goods(w, p.y - 0.10, key + 7.0 + select(0.0, 4.0, side), f, stock);
