@@ -23,8 +23,9 @@ const LAKE_WATER_ARC: f64 = 70_000.0;
 const TARN_WATER_ARC: f64 = 4100.0;
 /// The wind setting from which the sea has whitecaps (`wcap` in water.wgsl starts at 1.05).
 pub const WHITECAP_WIND: f32 = 1.05;
-/// Target size of the smallest node in metres (one grid cell is 1/32 of it).
-pub const LEAF_TARGET: f64 = 32.0;
+/// Target size of the smallest node in metres (one grid cell is 1/32 of it: half a metre. With a metre a brook's banks
+/// were rows of saw teeth, and stones on a tooth seen edge-on were drawn out into needles).
+pub const LEAF_TARGET: f64 = 16.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
