@@ -6610,7 +6610,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
             let up = (h.xz - h.yw) * (0.5 / e);
             // (the furrows between them lie in their shade, the bones stretch the skin pale)
             let dip = dot(h, vec4f(0.25)) - relief.x;
-            a *= exp(-clamp(dip * 2.6, -0.12, 0.30) * fade * vec3f(0.75, 1.0, 1.05));
+            a *= exp(-clamp(dip * 5.5, -0.18, 0.50) * fade * vec3f(0.75, 1.0, 1.05));
             let across = dot(dpx, r1);
             let slope = (T * up.x + B * up.y) / select(across, 1e-12, abs(across) < 1e-12) * 0.0030 * (0.8 + 0.5 * old);
             // (never steeper than a knuckle is)
