@@ -3790,6 +3790,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   paper. No clothes are dyed in the colour of skin any more.
 - The fronts of a suit's jacket part below the last button and fall away in a curve. They were grown together down to the hem.
 - The hollows round the eyes are less orange: they looked like heavy make-up.
+- People keep their eyes, skin and patterned clothes however many towns the player has seen. After some 350 different
+  residents the table of materials was full, and everybody who came after was drawn in plain colours with white eyes.
+  People with the same material now share its place, and the places of those who have gone are used again.
 
 ## 0.1.0
 

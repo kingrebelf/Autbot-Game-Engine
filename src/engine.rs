@@ -2650,6 +2650,7 @@ impl Engine {
         let gone: std::collections::HashSet<String> = self.renderer.ent_meshes.keys().filter(|k| *k == name || k.starts_with(&prefix)).cloned().collect();
         self.anims.forget(name);
         let moved = self.renderer.remove_entity_meshes(&gone);
+        crate::pbr::lib().release(name);
         self.anims.remap(&moved);
         crate::vehicle::world::remap(&mut self.vehicles, &moved);
     }
@@ -2663,6 +2664,7 @@ impl Engine {
         let gone: std::collections::HashSet<String> = self.renderer.ent_meshes.keys().filter(|k| *k == name || k.starts_with(&prefix)).cloned().collect();
         self.anims.forget(name);
         let moved = self.renderer.remove_entity_meshes(&gone);
+        crate::pbr::lib().release(name);
         self.anims.remap(&moved);
         crate::vehicle::world::remap(&mut self.vehicles, &moved);
         self.check_mesh(name)
