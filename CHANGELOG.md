@@ -3804,6 +3804,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Shirts have real collars: a stand that closes round the neck and points that open to the sides, not a flat band; the
   collar of a suit runs out flat onto its lapels. White shirts under a jacket have no step across the chest any more,
   the front edge of a coat is one line, and its buttons are round (`charstudio-103`).
+- Heads are domes: the sliders that make people differ no longer mix to skulls that run to a point or are flat on top,
+  and a man's hairline turns down at the temple, not over the brow (`charstudio-104`).
 
 ## 0.1.0
 
