@@ -2155,7 +2155,7 @@ fn field_leaf(uv: vec2f, size: f32, tone: vec3f) -> Mt {
 }
 
 // Loose straw on the ground, stalk by stalk, lying across each other every way: x how far a stalk covers the place, y its
-// tone, z how far the place is in the shade of one. For the few metres where a stalk is wider than a pixel.
+// tone, z how far the place is in the shade of one. A stalk thinner than a pixel (fw) covers it in part.
 fn loose_straw(uv: vec2f, fw: f32) -> vec3f {
     var o = vec3f(0.0);
     for (var i = 0u; i < 6u; i++) {
@@ -2175,9 +2175,9 @@ fn loose_straw(uv: vec2f, fw: f32) -> vec3f {
         let bow = 0.9 * (r3 - 0.5) * along * along;
         let off = e.y - (r3 - 0.5) * 0.014 - along * (fract(r * 91.0) - 0.5) * 0.24 - bow;
         let half = 0.0009 + 0.0013 * fract(r * 53.0);
-        let on = (1.0 - smoothstep(half, half + fw / size + 0.0004, abs(off))) * step(abs(along), 0.035 + 0.045 * r2);
+        let on = (1.0 - smoothstep(half, half + fw / size + 0.0004, abs(off))) * step(abs(along), 0.035 + 0.045 * r2) * min(1.0, 3.0 * half * size / max(fw, 1e-4));
         o.z = max(o.z, (1.0 - smoothstep(0.0, 0.007, abs(off - 0.003))) * step(abs(along), 0.035 + 0.045 * r2));
-        if (on > o.x * 0.5) { o = vec3f(max(on, o.x), (0.55 + 0.75 * fract(r * 37.0)) * (1.0 - 0.35 * off * off / (half * half)), o.z); }
+        if (on > o.x * 0.5) { o = vec3f(max(on, o.x), (0.55 + 0.75 * fract(r * 37.0)) * (1.0 - 0.35 * min(off * off / (half * half), 1.0)), o.z); }
     }
     return o;
 }
@@ -2215,15 +2215,16 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
             let tram = 1.0 - smoothstep(0.12, 0.3, min(abs(tl - 5.0), abs(tl - 6.9)) + 0.06 * n2);
             // (between the stalks: earth with chaff and broken straw on it)
             var mat = smoothstep(0.35, 0.8, st.h + 0.25 * n2) * select(0.45, 0.75, layer == 7u);
-            let close = 1.0 - smoothstep(0.003, 0.009, fw);
+            let close = 1.0 - smoothstep(0.012, 0.075, fw);
             if (layer == 7u && close > 0.0) {
                 // (close by the scan of a thatch is a crust of chips: there the straw is stalks, on earth with a little chaff)
-                mat *= 1.0 - 0.80 * close;
+                mat = mix(mat, 0.42 + 0.16 * n2, close);
                 o.h *= 1.0 - close;
                 o.g *= 1.0 - 0.7 * close;
-                let ls = loose_straw(uv + 0.01 * n2, fw);
-                var base = mt_over(ground, o, mat * (1.0 - 0.8 * tram));
-                base.ao *= 1.0 - 0.45 * ls.z * close;
+                // (fw is a pixel's long side on the ground; its mean one is what a stalk lying any way has to cover)
+                let ls = loose_straw(uv + 0.01 * n2, min(fw, sqrt(fw * 0.004)));
+                var base = mt_over(ground, o, mix(mat, cover, paint) * (1.0 - 0.8 * tram));
+                base.ao *= 1.0 - 0.35 * ls.z * close;
                 var stalk = mt(vec3f(0.300, 0.240, 0.140) * ls.y, base.h, 0.7);
                 stalk.g = base.g * 0.3;
                 return mt_over(base, stalk, ls.x * close);

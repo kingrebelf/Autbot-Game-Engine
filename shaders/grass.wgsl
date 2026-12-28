@@ -82,7 +82,7 @@ fn crop_stand(crop: i32, p: vec2f) -> vec2f {
     if (crop == 2) {
         // (cabbage beside cabbage: one has made twice the leaf of the next, and here and there one never took)
         let one = plant_of(p);
-        return vec2f((1.0 + 0.30 * a + 0.30 * b + 0.55 * one.x) * mix(0.30, 1.0, smoothstep(-0.62, -0.40, one.y)), 0.0);
+        return vec2f((1.18 + 0.25 * a + 0.20 * b + 0.48 * one.x) * mix(0.30, 1.0, smoothstep(-0.66, -0.48, one.y)), 0.0);
     }
     return vec2f((1.0 + 0.50 * a + 0.42 * b) * (1.0 - 0.26 * laid), laid);
 }
