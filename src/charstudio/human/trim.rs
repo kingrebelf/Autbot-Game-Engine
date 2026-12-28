@@ -254,12 +254,14 @@ impl<'a> Flat<'a> {
                 if k.iter().any(|&k| id[k] == u32::MAX) {
                     continue;
                 }
-                for (fs, ft) in [(0.5f32, 0.5f32), (0.25, 0.3), (0.75, 0.3), (0.3, 0.75), (0.7, 0.75)] {
+                // (and along its first edge, which is seen: where a fold swallows it the edge looks torn)
+                let edge = [(0.0f32, 0.2f32), (0.0, 0.4), (0.0, 0.6), (0.0, 0.8)];
+                for (fs, ft) in [(0.5f32, 0.5f32), (0.25, 0.3), (0.75, 0.3), (0.3, 0.75), (0.7, 0.75)].into_iter().chain(edge.into_iter().filter(|_| i == 0)) {
                     let (s, t) = ((i as f32 + fs) / nu as f32, (j as f32 + ft) / nv as f32);
                     let Some(at) = self.at(Vec2::from(map(s, t))) else { continue };
                     let p = |n: usize| b.pos[id[k[n]] as usize];
                     let flat = p(0).lerp(p(1), fs).lerp(p(2).lerp(p(3), fs), ft);
-                    let up = (at.p + at.n * (high(s, t) * 0.4) - flat).dot(at.n);
+                    let up = (at.p + at.n * (high(s, t) * if fs == 0.0 { 0.8 } else { 0.4 }) - flat).dot(at.n);
                     k.iter().for_each(|&k| lift[k] = lift[k].max(up.min(0.01)));
                 }
             }
