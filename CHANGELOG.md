@@ -23,6 +23,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - People walked in the same half metre of a pavement, however wide it was, and crossed the street in one tight bunch. They now use
   most of the width of pavements and crossings, keep a foot's width from the kerb and go round lamp posts.
 
+### Paint and tools in garages
+- Garages and workshops have shelves with paint and spray cans, tool chests with tools left on top, and here and there a paint
+  tray with its roller, cans and a brush on the floor.
+- The boards of metal shelves in garages and storerooms are whole. Half of each was missing and things seemed to float.
+
 ### Edges of brooks
 - Brooks are at least two and a half metres wide, and their banks less steep: a narrow one was cut by dams of dry stones, and its bank
   had torn edges.
