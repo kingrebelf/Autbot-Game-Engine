@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Life in the streets of old towns
+- In towns from before there were cars somebody of every house is on the way to the well, for wood or to the baker, craftspeople work before
+  their door and children play in the street. They lived like people of today, most of them indoors, and the streets were empty.
+- People there walk all over a street without pavements, from one side to the other. They kept to its edge, as beside traffic.
+
+### Door gaps by night
+- The gaps round doors and bonnets and the insides of wheel arches are dark when lamps shine on a car. They showed as thin bright lines.
+
 ### Company before telephones
 - In towns from before the nineties people in the street talk with each other where people of today would look at their phones. They stood
   about alone with folded arms.
@@ -1133,6 +1141,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Old towns: the streets of Japanese and Chinese towns before 1850 are 5 to 7 m wide instead of 8 to 14, with trodden earth up to the
   walls, stone gutters with slabs over them at the doors, and barrels, benches, baskets, firewood and pots along the shops. Streets of
   cobbles and earth without kerbs have a worn, winding edge instead of a ruled one.
+- Old towns: at the edge of a cobbled street or square the stones come loose one by one and the grass grows in, where a smooth green and
+  sandy band ran along them. A market square's stones run on into the streets round it. Garden walls in East Asia are clay with
+  straw under plaster, on a stone foot and under a small tiled roof (`earth_wall`), without the same bare bricks at every post. Earth
+  streets have damp and swept places and straw.
+- Downtown corners: a joint divides the paving of a block from the slabs of the pavement, which used to cut across each other.
 - Downtown corners: the ground between a paved lot and the pavements round it is paved too. A patch of lawn used to lie at the
   corner of a crossing, and a thin line of grass between the paving and the pavement where a street runs a little further off. All
   the ground from the walls of a block to the pavements round it is one even sheet (`src/architect/apron.rs`), cast in squares whose joints
@@ -3357,6 +3370,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   rolls of different age, patches and dried puddles from the air, and modern ones carry ducts, rooflights and a walkway.
 - Cast concrete has uneven pours, rain streaks under its joints and broad dark fields.
 - The side windows of a house with shops look into rooms like its front windows, no longer onto one flat shelf.
+
+### Desert houses of sandstone and sawn wood
+- Plastered houses of dry lands stand on dressed sandstone instead of dark field stones; where a coat has crumbled elsewhere, the stones under it have the colour of the land.
+- Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
+- Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
 
 ### Shops that sell what their sign says, Japanese streets with a face for each house
 - Shoe shops show shoes and boots, florists buckets of cut flowers and plants, and no two shops under one office block sell the same while there are other trades.

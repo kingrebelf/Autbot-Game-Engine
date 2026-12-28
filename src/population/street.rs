@@ -245,6 +245,8 @@ fn stance_at(r: &Resident, p: &Place, hour: f32, rain: f32) -> Option<Stance> {
             Stance::Stand
         });
     }
+    // (before there were cars the street was workshop, playground and parlour)
+    let old = p.before_cars();
     match r.activity {
         Activity::Work => match r.occupation.as_str() {
             "builder" | "foreman" | "farmer" | "farmhand" | "groundskeeper" => (roll < 0.75 * dry && light).then_some(if r.occupation == "foreman" { Stance::FoldArms } else { Stance::Work }),
@@ -252,6 +254,8 @@ fn stance_at(r: &Resident, p: &Place, hour: f32, rain: f32) -> Option<Stance> {
             "security guard" => (roll < (16.0 / p.jobs.max(1) as f32).min(0.5)).then_some(Stance::FoldArms),
             "guard" => (roll < 0.5).then_some(Stance::FoldArms),
             "police officer" | "firefighter" | "nurse" | "orderly" => (roll < 0.12 * dry).then_some(if how < 0.6 { Stance::Talk } else { Stance::Phone }),
+            // the light is better before the door than inside
+            _ if old && light => (roll < 0.15 * dry).then_some(if how < 0.5 { Stance::Work } else if how < 0.85 { Stance::Talk } else { Stance::Lean }),
             // a breath of air, a smoke, a call
             _ => (roll < 0.05 * dry).then_some(if how < 0.45 { Stance::Phone } else if how < 0.8 { Stance::Talk } else { Stance::Lean }),
         },
@@ -274,7 +278,7 @@ fn stance_at(r: &Resident, p: &Place, hour: f32, rain: f32) -> Option<Stance> {
         }
         Activity::Worship => (roll < 0.25 * dry).then_some(Stance::Talk),
         // on the step, in the yard, over the fence
-        Activity::Home => (roll < 0.05 * dry && light).then_some(if child { Stance::Play } else if how < 0.45 { Stance::Talk } else if how < 0.65 { Stance::Phone } else if how < 0.8 { Stance::Work } else { Stance::Stand }),
+        Activity::Home => (roll < if !old { 0.05 } else if child { 0.3 } else { 0.12 } * dry && light).then_some(if child { Stance::Play } else if how < 0.45 { Stance::Talk } else if how < 0.65 { Stance::Phone } else if how < 0.8 { Stance::Work } else { Stance::Stand }),
         _ => None,
     }
 }
