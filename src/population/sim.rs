@@ -298,13 +298,14 @@ pub fn strolling(r: &Resident) -> bool {
 
 /// How likely someone who is free to choose goes for a walk round the streets: with the dog, for the air, to see
 /// who is about. Mornings, midday and evenings more than the hours between.
-fn walk_chance(r: &Resident, hour: f32) -> f32 {
+fn walk_chance(r: &Resident, places: &[Place], hour: f32) -> f32 {
     if r.age < 10.0 || !(6.0..21.5).contains(&hour) || r.needs.energy < 0.2 || r.status != Status::Ok {
         return 0.0;
     }
     if strolling(r) {
         // on round another corner instead of straight back
-        return 0.3;
+        // (in old towns on to the next errand: bread after water, a word with someone on the way)
+        return if places.get(r.home).is_some_and(|h| h.before_cars()) { 0.55 } else { 0.3 };
     }
     let likes = r.likes.iter().any(|l| l == "park" || l == "sport");
     // straight from work: past the shops rather than straight home
@@ -465,7 +466,7 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
                 options.push((s, Activity::Socialise, pl, rng.range(1.0, 2.5), format!("lonely ({:.2}), meeting people at {}", n.social, places[pl].label)));
             }
         }
-        if rng.chance(walk_chance(r, hour)) {
+        if rng.chance(walk_chance(r, places, hour)) {
             options.push((1.8 + n.fun, Activity::Leisure, home, 0.1, STROLL.into()));
         }
         if rng.chance(chore_chance(r, places, hour)) {
@@ -514,7 +515,7 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
         }
     }
     // home is the fallback (in old towns by day never for long: the next thing to fetch or to do waits)
-    let stay = if chore_chance(r, places, hour) > 0.0 { rng.range(0.2, 0.6) } else { rng.range(0.5, 1.5) };
+    let stay = if chore_chance(r, places, hour) > 0.0 { rng.range(0.15, 0.5) } else { rng.range(0.5, 1.5) };
     options.push((0.6 + if hour >= 20.0 { 0.6 } else { 0.0 } + if child { 0.5 } else { 0.0 } + r.mood.fear * 6.0, Activity::Home, home, stay, "at home".into()));
     // rain makes the open air less tempting
     let wet = rain();
