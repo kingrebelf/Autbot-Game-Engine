@@ -1125,7 +1125,11 @@ fn own_stand(w: &mut [Quat], pel: &mut [Vec3], n: usize, s: &Spec, st: &Style, a
             at[ix.clavicle[side]] = (carry * at[ix.clavicle[side]]).normalize();
             // (the recording talks with both hands before its chest all the time: people let them sink, one and then the
             // other, and lift them to make a point)
-            let rests = if s.src == "idle_talk" { 0.52 + 0.3 * wave(1.0, 0.15 + 0.4 * side as f32) + 0.14 * wave(3.0, 0.5 * side as f32) } else if phone.is_some_and(|p| p != side) { 1.0 } else { free[side] };
+            let rests = if s.src == "idle_talk" {
+                // (one hand at a time, and down for longer than up: both forearms held out are a waiter's without the tray)
+                let up = (0.5 + 0.5 * wave(1.0, 0.15 + 0.4 * side as f32)).powi(2);
+                1.0 - up * (0.52 + 0.14 * wave(3.0, 0.5 * side as f32))
+            } else if phone.is_some_and(|p| p != side) { 1.0 } else { free[side] };
             if rests > 0.0 {
                 let mut h = Hang::of(st, side);
                 h.ahead += 0.7f32.to_radians() * more * wave(1.0, 0.2 + 0.3 * side as f32);

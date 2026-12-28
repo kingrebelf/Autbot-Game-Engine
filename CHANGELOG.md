@@ -3706,6 +3706,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Jeans are rubbed pale thread by thread, down the leg, instead of in soft cloudy patches on the thighs.
 - The seam on top of a shoulder is a thin line; it stood up as a plank with square ends.
 
+### People: hairlines and gestures (people version 98)
+- The hairline of cropped hair is no row of notches: the shade under it varies in waves its mesh can follow and thins out
+  over a few more millimetres, and patches of short hair no longer stand on the forehead by themselves.
+- People who talk lift one hand at a time and let it sink again, instead of holding both forearms out.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.

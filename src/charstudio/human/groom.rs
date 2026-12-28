@@ -1029,11 +1029,12 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
             // stay thin to the last and then be a black cap)
             let g = scalp(q, h.me.back, h.me.line);
             // (a hairline that has not gone back is dense within a centimetre: thinning over three is a smear of soot)
-            // (but not along one line: a few millimetres sooner here and later there)
-            let own = 0.09 * (q.x * 61.0 + q.z * 23.0 + h.me.line[1] * 9.0).sin() + 0.07 * (q.x * 137.0 + q.y * 71.0).sin();
+            // (but not along one line: a few millimetres sooner here and later there. In waves of three corners of the mesh or
+            // more: shorter ones came out as notches the size of its triangles. The hairs themselves break up the edge)
+            let own = 0.03 * (q.x * 47.0 + q.z * 23.0 + h.me.line[1] * 9.0).sin();
             let g = (g + own * sstep(0.02, 0.2, g) * sstep(0.95, 0.5, g)).clamp(0.0, 1.0);
             let soon = sstep(0.0, 0.58 + 0.20 * (h.me.back * 2.0).clamp(0.0, 1.0), g);
-            cover = cover.max((1.0 - (1.0 - g).powf(1.9)).max(soon * 0.94) * sstep(0.0, 0.26, g) * 0.96 * most * sstep(0.2, 0.5, q.z));
+            cover = cover.max((1.0 - (1.0 - g).powf(1.9)).max(soon * 0.94) * sstep(0.0, 0.40, g) * 0.96 * most * sstep(0.2, 0.5, q.z));
             cover *= h.taper(q);
         }
         if parted {
@@ -1149,7 +1150,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         let lies = Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.18, high: c.high * 0.6, ..c };
         let tip = h.grow(r, &lies, bend * 0.6).last().and_then(|p| h.around.at(*p)).map_or(r.grow, |x| scalp(x.q, h.me.back, h.me.line));
         // (none that reaches past the even shade: it lay on the forehead by itself)
-        if !fade && r.grow.min(tip) < 0.02 + 0.30 * u2 * u {
+        if !fade && r.grow.min(tip) < 0.06 + 0.30 * u2 * u {
             continue;
         }
         let dense = sstep(begin - 0.06, begin + 0.56, r.grow.min(tip) + 0.22 * (u2 - 0.5)) * thin * thin;
