@@ -254,12 +254,14 @@ impl<'a> Flat<'a> {
                 if k.iter().any(|&k| id[k] == u32::MAX) {
                     continue;
                 }
-                for (fs, ft) in [(0.5f32, 0.5f32), (0.25, 0.3), (0.75, 0.3), (0.3, 0.75), (0.7, 0.75)] {
+                // (and along its first edge, which is seen: where a fold swallows it the edge looks torn)
+                let edge = [(0.0f32, 0.2f32), (0.0, 0.4), (0.0, 0.6), (0.0, 0.8)];
+                for (fs, ft) in [(0.5f32, 0.5f32), (0.25, 0.3), (0.75, 0.3), (0.3, 0.75), (0.7, 0.75)].into_iter().chain(edge.into_iter().filter(|_| i == 0)) {
                     let (s, t) = ((i as f32 + fs) / nu as f32, (j as f32 + ft) / nv as f32);
                     let Some(at) = self.at(Vec2::from(map(s, t))) else { continue };
                     let p = |n: usize| b.pos[id[k[n]] as usize];
                     let flat = p(0).lerp(p(1), fs).lerp(p(2).lerp(p(3), fs), ft);
-                    let up = (at.p + at.n * (high(s, t) * 0.4) - flat).dot(at.n);
+                    let up = (at.p + at.n * (high(s, t) * if fs == 0.0 { 0.8 } else { 0.4 }) - flat).dot(at.n);
                     k.iter().for_each(|&k| lift[k] = lift[k].max(up.min(0.01)));
                 }
             }
@@ -504,7 +506,9 @@ pub fn collar(ward: &Wardrobe, m: &Made, neck: [f32; 3], k: &Collar, cols: usize
         let front = 1.0 - if k.hood { super::rig::sstep(1.1, 2.7, a.abs()) } else { super::rig::sstep(0.25, 1.9, a.abs()) };
         let lerp = |x: [f32; 2]| (x[0] + (x[1] - x[0]) * front) * u;
         let r = (s.p - mid).reject_from_normalized(up).normalize_or(Vec3::Z);
-        let (st, fl) = (lerp(k.stand), lerp(k.fall));
+        // (the ends of a collar that meets lapels lie flat on them: its stand runs out there)
+        let flat = if k.open > 0.5 { super::rig::sstep(k.open - 0.12, k.open + 0.85, a.abs()) } else { 1.0 };
+        let (st, fl) = (lerp(k.stand) * flat, lerp(k.fall));
         // (a rib is sewn on over the cloth's edge, so that its own clean line is what shows)
         let rib = k.open <= 0.0 && neck[2] == 0.0;
         let foot = if rib { s.p + s.n * (0.0010 + k.thick * 0.5) + down(s) * reach } else { s.p - up * 0.003 - s.n * 0.001 };
@@ -731,7 +735,8 @@ fn off_the_cloth(ward: &Wardrobe, m: &Made, grid: &mut [Vec<Vec3>], from: usize,
 }
 
 /// Move a small piece's uvs (decimetres) to the blank part of a garment's sheet.
-pub fn on_blank(b: &mut Bit, s: &Sheet) {
+/// Returns which vertex each one added at the end is a copy of.
+pub fn on_blank(b: &mut Bit, s: &Sheet) -> Vec<u32> {
     let (x0, y0, w, h) = s.blank;
     // (what is longer than the blank goes round it again, whole triangles at a time: a triangle that ran back over the
     // seam would hold the whole picture in one cell)
@@ -740,6 +745,7 @@ pub fn on_blank(b: &mut Bit, s: &Sheet) {
     let mut at: HashMap<(u32, i32, i32), u32> = HashMap::new();
     let mut used = vec![false; n];
     let mut tris = std::mem::take(&mut b.tris);
+    let mut from = vec![];
     for t in &mut tris {
         let q = t.map(|i| old[i as usize]);
         let c = |k: usize, w: f32| (q.iter().map(|q| q[k]).fold(f32::MAX, f32::min) / w).floor();
@@ -752,6 +758,7 @@ pub fn on_blank(b: &mut Bit, s: &Sheet) {
                     b.uv[k] = uv;
                     return i;
                 }
+                from.push(i);
                 b.pos.push(b.pos[k]);
                 b.uv.push(uv);
                 b.ws.push(b.ws[k]);
@@ -763,6 +770,7 @@ pub fn on_blank(b: &mut Bit, s: &Sheet) {
         });
     }
     b.tris = tris;
+    from
 }
 
 fn spot(m: &Made, nrm: &[Vec3], t: [u32; 3], k: Vec3) -> Spot {
