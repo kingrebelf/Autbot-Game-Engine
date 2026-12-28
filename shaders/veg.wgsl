@@ -2536,9 +2536,20 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         if (layer == SURF_ROCK && i.color.g < -0.5) {
             let rag = 0.5 * (patch_n - 0.5) + 0.35 * (0.5 - a.a);
             let cap = max(smoothstep(0.62, 0.78, geo.y + rag), 1.0 - smoothstep(0.10, 0.20, i.opos.y - 0.5 * rag));
-            m.albedo = mix(m.albedo, vec3f(0.75, 0.77, 0.81), cap);
+            // (close by the wind has left dents and lips in it: without them the cap was a sheet of paper)
+            var sn = geo;
+            var dent = 0.0;
+            let lies = cap * smoothstep(0.30, 0.75, geo.y) * (1.0 - smoothstep(12.0, 30.0, dist));
+            if (lies > 0.01) {
+                let sq = i.opos.xz * vec2f(3.2, 5.5) + vec2f(i.opos.y * 1.3, f32(i.seed % 23u));
+                let s0 = fbm(sq, 4u, 0x7c1u);
+                let sd = vec2f(fbm(sq + vec2f(0.12, 0.0), 4u, 0x7c1u) - s0, fbm(sq + vec2f(0.0, 0.12), 4u, 0x7c1u) - s0) * (1.0 / 0.12);
+                sn = normalize(geo - vec3f(sd.x, 0.0, sd.y) * (0.11 * lies));
+                dent = lies * (1.0 - smoothstep(-0.6, 0.1, s0));
+            }
+            m.albedo = mix(m.albedo, vec3f(0.80, 0.82, 0.865) * mix(vec3f(1.0), vec3f(0.86, 0.90, 0.95), dent), cap);
             m.roughness = mix(m.roughness, 0.6, cap);
-            m.normal = normalize(mix(m.normal, geo, 0.7 * cap));
+            m.normal = normalize(mix(m.normal, sn, 0.85 * cap));
         }
         moss = smoothstep(0.62, 0.86, moss * 0.42 + patch_n * 0.62 + (0.5 - a.a) * 0.5); // (ground agent) patchy, in the hollows of the grain
         if (moss > 0.01) {
