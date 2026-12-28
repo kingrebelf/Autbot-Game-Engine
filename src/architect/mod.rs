@@ -39,6 +39,7 @@ pub mod highways;
 pub mod railways;
 pub mod interior;
 mod grounds;
+pub(crate) mod halls;
 mod hydrant;
 pub(crate) mod junctions;
 pub mod kit;
@@ -224,6 +225,11 @@ impl Library {
     /// The category of a type of building (residential, industrial, transport...), "" if it is unknown.
     pub fn category(&self, building: &str) -> &str {
         self.base["buildings"][building]["category"].as_str().unwrap_or("")
+    }
+
+    /// What the outside walls of a type of building are made of, "" if its rules do not say.
+    pub fn wall_of(&self, building: &str) -> &str {
+        self.base["buildings"][building]["wall_material"].as_str().unwrap_or("")
     }
 
     pub fn eras(&self) -> Vec<&str> {

@@ -150,7 +150,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
             pockets: vec![([1.75, 3.9], [1.15, 0.42], true)], ..Default::default()
         },
         "suit" => Style {
-            pat: Pattern { neck: [0.71, 0.02, 0.0], sleeve: 4.42, hem: -0.50, ease: 0.10, fall: wide(0.62, 0.72), hug: wide(0.40, 0.5), arm_r: [0.0, 0.62, 0.56], slack: [0.035, 0.0, 0.02], open: Some([5.7, 2.15, 0.78, 0.02]), flare: 0.05, ..top },
+            pat: Pattern { neck: [0.71, 0.02, 0.0], sleeve: 4.42, hem: -0.50, ease: 0.10, fall: wide(0.62, 0.72), hug: wide(0.40, 0.5), arm_r: [0.0, 0.62, 0.56], slack: [0.035, 0.0, 0.02], open: Some([5.7, 2.15, 0.78, 0.02]), away: Some([1.0, 0.72]), flare: 0.05, ..top },
             cut: "suit", stuff: "twill", thick: 0.0034, share: 1.15, lapel: true, buttons: Some((2.0, 1.1, 2)), collar: Some(Collar { stand: [0.36, 0.22], fall: [0.50, 0.50], open: 0.92, spread: 0.0, thick: 0.0030, puff: 0.0005, steep: 0.55, hood: false }),
             pockets: vec![([1.75, 0.55], [1.45, 0.50], true), ([1.45, 4.0], [0.95, 0.22], true)], ..Default::default()
         },
@@ -340,7 +340,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
         {
             let double = k == "coat" && r.sex >= 0.5 && r.seed % 3 == 0;
             let plain = !matches!(k, "gown" | "waistcoat" | "coat" | "suit" | "frock_coat");
-            let low = if let Some(w) = tucked { w - 0.16 } else if k == "gown" { z - 0.1 } else if pat.hem > z { pat.hem + 0.02 } else if k == "polo" { z - 0.15 } else { pat.hem.max(-6.0) + 0.01 };
+            let low = if let Some(w) = tucked { w - 0.16 } else if k == "gown" { z - 0.1 } else if let Some([y, _]) = pat.away { y + 0.02 } else if pat.hem > z { pat.hem + 0.02 } else if k == "polo" { z - 0.15 } else { pat.hem.max(-6.0) + 0.01 };
             if pat.open.is_none() || st.lapel {
                 let w = if plain { 0.17 } else { 0.02 };
                 let mut from = if st.lapel { a + 0.12 } else { a + 0.22 };
@@ -452,7 +452,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
     tailor::sew_matched(&mut piece, matched, &sheet);
     if let Some(w) = skirt {
         let mut s = tailor::piece(&m, k, mat, &Look { tint: color, ..Default::default() }, &sheet, false, |c, t| !upper(c, t), Some(w));
-        s.stuff = Some(Stuff { span: [0.1, 0.1], ..stuff });
+        s.stuff = Some(Stuff { span: [0.1, 0.1], design: stuff.design | if st.cut.is_empty() { 0 } else { fabric::BELOW }, ..stuff });
         pin(&mut s, &m, ward, pat.hem);
         if piece.tris.is_empty() {
             piece = s;

@@ -36,6 +36,9 @@ pub struct Pattern {
     pub slack: [f32; 3],
     /// an opening down the front: its top, its bottom, half its width at each
     pub open: Option<[f32; 4]>,
+    /// the fronts part again below here (the last button of a suit) and fall away in a curve to so far from the middle at
+    /// the hem (base height, dm)
+    pub away: Option<[f32; 2]>,
     pub hand: Hand,
     /// how much of the thighs' swing hanging cloth takes
     pub swing: f32,
@@ -62,6 +65,7 @@ impl Default for Pattern {
             hem: -0.2,
             waist: 9.0,
             leg: None,
+            away: None,
             ease: 0.12,
             fall: 0.12,
             hug: 0.0,
@@ -392,6 +396,16 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     let area: f32 = c.tris.iter().map(|t| { let q = t.map(|i| c.v[i as usize].p); (q[1] - q[0]).cross(q[2] - q[0]).length() * 0.5 }).sum();
     let len = (area / (0.866 * count as f32)).sqrt() * if thin { 2.1 } else { 1.32 };
     c.refine(len);
+    // (how far inside the cloth a place is where the fronts fall away)
+    let away = |q: Vec3| {
+        let Some([y, w]) = pat.away else { return 1.0 };
+        let k = ((y - q.y) / (y - pat.hem)).max(0.0);
+        // (nearly straight down from the button, then round into the hem)
+        (q.x.abs() - w * (0.30 * k + 0.70 * k.powi(4))).max(q.y - y).max(0.3 - q.z)
+    };
+    if pat.away.is_some() {
+        c.trim(|v| away(v.b));
+    }
     // --- a smooth cut: the body's small forms (a navel, a shoulder blade) are not in the cloth
     let near = c.near();
     let mut edge = vec![false; c.v.len()];
@@ -470,6 +484,19 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     // right where it came to lie, so that one does not fold through the other)
     let was: Vec<drape::Move> = ws.iter().map(|w| drape::blend(w, &ward.form().bones)).collect();
     lean_on_legs(&c, ward, &mut ws, true, heavy);
+    if pat.away.is_some() {
+        // (each front follows the leg under it by degrees, or the edge between them stands in steps)
+        let near = c.near();
+        let front: Vec<(usize, f32)> = c.v.iter().enumerate().map(|(i, v)| (i, 1.0 - sstep(0.25, 0.9, away(v.b)))).filter(|x| x.1 > 0.0 && !near[x.0].is_empty()).collect();
+        for _ in 0..(24.0 * (c.v.len() as f32 / 4000.0).sqrt().clamp(0.3, 2.0)) as usize {
+            let old = ws.clone();
+            for &(i, k) in &front {
+                let mut w = old[i].scaled(1.0 - 0.7 * k);
+                near[i].iter().for_each(|&j| w.mix(&old[j as usize], 0.7 * k / near[i].len() as f32));
+                ws[i] = w.limited();
+            }
+        }
+    }
     for ((v, w), m) in c.v.iter_mut().zip(&ws).zip(&was) {
         let now = drape::blend(w, &ward.form().bones);
         v.p = now.m.inverse() * (m.m * v.p + m.t - now.t);
@@ -492,6 +519,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
                 return false;
             }
             let q = p.base[i];
+            if away(q) < 0.15 {
+                return false;
+            }
             if keep(q) > 0.0 && pat.open.is_none_or(|[t, bt, w0, w1]| q.z < 0.3 || q.y > t || q.y < bt || q.x.abs() > w0.max(w1)) {
                 return true;
             }

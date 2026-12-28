@@ -138,8 +138,8 @@ def one(e, book, v, now, path, w, h):
     crowd = {}
     try:
         shot((320, 180), warm, 60)
-        if any("car" in s for s in v.get("stand", [])):
-            e.call("traffic_stop", {})  # drivers run into a car across the road; these views come after all other streets
+        if v.get("stand"):
+            e.call("traffic_stop", {})  # drivers run into what stands in the road; these views come after all other streets
         for s in v.get("stand", []):
             stand(e, cam, s, undo)
         if v.get("live"):

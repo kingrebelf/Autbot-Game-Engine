@@ -46,6 +46,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Hangars and parking decks have a bare concrete floor and no skirting board. They had floorboards like a living room, and so had
   the corridors and stairs of dock sheds, data centres, ferry terminals and control towers: those are laid with vinyl now.
 
+### Sheds and parking decks from the inside
+- Hangars, works halls, warehouses and factories have a steel frame: posts along the walls, girders or beams over the room, purlins
+  and ribbed roof sheets. Those with metal walls show sheets above a base of blockwork. Big lamps hang below the girders.
+- Parking decks have concrete columns and beams, marked bays with wheel stops, and strip lights.
+- Great halls no longer have a bright spot on the ceiling in the middle of every bay.
+
 ### Edges of brooks
 - Brooks are at least two and a half metres wide, and their banks less steep: a narrow one was cut by dams of dry stones, and its bank
   had torn edges.
@@ -1174,6 +1180,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   straw under plaster, on a stone foot and under a small tiled roof (`earth_wall`), without the same bare bricks at every post. Earth
   streets have damp and swept places and straw.
 - Downtown corners: a joint divides the paving of a block from the slabs of the pavement, which used to cut across each other.
+- Old towns: ways to doors and yards of bare earth have no ruled edge any more, the grass closes over them, and they follow the land
+  instead of standing out over a slope. An earth lane ends under the stones of the street it runs into. The bare strip along the foot of a house is left
+  out where the ground is not level: it stuck out of the wall like a shelf.
 - Downtown corners: the ground between a paved lot and the pavements round it is paved too. A patch of lawn used to lie at the
   corner of a crossing, and a thin line of grass between the paving and the pavement where a street runs a little further off. All
   the ground from the walls of a block to the pavements round it is one even sheet (`src/architect/apron.rs`), cast in squares whose joints
@@ -3781,6 +3790,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   grey lump with flat faces.
 - Fainter thin bright outlines beside people and things on dark ground: where last frame's shade cannot be found right at an
   edge, that of the ground a pixel or two further along is taken.
+- A dress is of one colour on people who share a body: its skirt got a dye of its own, and the two met in a line like torn
+  paper. No clothes are dyed in the colour of skin any more.
+- The fronts of a suit's jacket part below the last button and fall away in a curve. They were grown together down to the hem.
+- The hollows round the eyes are less orange: they looked like heavy make-up.
+- People keep their eyes, skin and patterned clothes however many towns the player has seen. After some 350 different
+  residents the table of materials was full, and everybody who came after was drawn in plain colours with white eyes.
+  People with the same material now share its place, and the places of those who have gone are used again.
 
 ## 0.1.0
 
