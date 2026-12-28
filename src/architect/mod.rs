@@ -221,6 +221,11 @@ impl Library {
         self.base["trades"][trade]["floor"].as_str().unwrap_or("")
     }
 
+    /// The category of a type of building (residential, industrial, transport...), "" if it is unknown.
+    pub fn category(&self, building: &str) -> &str {
+        self.base["buildings"][building]["category"].as_str().unwrap_or("")
+    }
+
     pub fn eras(&self) -> Vec<&str> {
         self.eras.keys().map(|s| s.as_str()).collect()
     }

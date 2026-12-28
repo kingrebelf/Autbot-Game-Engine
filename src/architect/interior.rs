@@ -490,7 +490,7 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
     let plaster = |c: [f32; 3]| Mat::new(M_PLASTER, c);
     let wet = matches!(kind, "bathroom" | "shower_room" | "wc" | "accessible_wc" | "washroom" | "squat_wc" | "laundry" | "baths" | "changing");
     let cook = matches!(kind, "kitchen" | "kitchen_diner" | "cookhouse" | "commercial_kitchen" | "buttery");
-    let work = matches!(kind, "garage" | "warehouse_floor" | "factory_floor" | "plant_room" | "workshop" | "smithy_floor" | "fab_lab" | "greenhouse" | "byre" | "stable" | "granary_floor" | "storage" | "lift");
+    let work = matches!(kind, "garage" | "warehouse_floor" | "factory_floor" | "plant_room" | "workshop" | "smithy_floor" | "fab_lab" | "greenhouse" | "byre" | "stable" | "granary_floor" | "storage" | "lift" | "hangar" | "parking_deck" | "apparatus_bay");
     let sacred = matches!(kind, "nave" | "sanctuary" | "cella");
     // a shop has the look of its trade: see `shop_floor`
     let trade = kind.starts_with("shop_").then_some(kind);
@@ -500,7 +500,8 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
     let sleep = matches!(kind, "bedroom" | "master_bedroom" | "suite" | "guest_room" | "dormitory" | "chamber" | "solar" | "cubiculum");
     let live = matches!(kind, "living" | "dining" | "study" | "library_room" | "great_hall" | "hall_living" | "triclinium" | "tablinum" | "meeting");
     let look = super::civic::look_of(&s.building, kind);
-    let home = look.is_none() && !matches!(s.building.as_str(), b if ["airport", "school", "clinic", "office", "market", "hospital", "station", "factory", "warehouse"].iter().any(|k| b.contains(k)));
+    // (corridors, stairs and lockers of sheds, plants and stations are not a house's either)
+    let home = look.is_none() && !matches!(super::Library::get().category(&s.building), "industrial" | "transport") && !matches!(s.building.as_str(), b if ["airport", "school", "university", "clinic", "office", "market", "hospital", "station", "factory", "warehouse"].iter().any(|k| b.contains(k)));
     let oak = pick(&mut hr, &[[0.6, 0.45, 0.3], [0.46, 0.32, 0.21], [0.68, 0.54, 0.38], [0.54, 0.41, 0.29]]);
     // (a board's width is the house's own; before planing mills they were wide, nailed and gappy)
     let planks = |c: [f32; 3], hr: &mut Rng| match e {
@@ -2258,5 +2259,45 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             pt.light = Some(unlit(Some(w)));
             pt.put("light", "cube", s.world(c.x, mid + up, c.y), s.yaw(0.0), Vec3::splat(0.01), [0.8; 3], 0.0, false, json!({"room": r.id}));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_floorboards_where_people_work_with_machines() {
+        let lib = super::super::Library::get();
+        let wood = boards([0.5; 3], 0.12, false).id;
+        let rooms = ["hangar", "warehouse_floor", "factory_floor", "parking_deck", "workshop", "storage", "plant_room", "corridor", "stair", "changing", "office"];
+        for building in ["hangar", "airstrip", "works_hall", "dock_shed", "cargo_terminal", "data_center", "fusion_plant", "rail_yard", "parking_garage", "factory", "warehouse"] {
+            assert!(matches!(lib.category(building), "industrial" | "transport"), "{building}");
+            for kind in rooms {
+                for (e, seed) in [(5, 4), (5, 7), (6, 5)] {
+                    let s = StoreySpec { building: building.into(), size: [40.0 + seed as f32, 6.0, 30.0], ..Default::default() };
+                    let f = finish(kind, e, 2, 0, &s, seed);
+                    assert!(f.floor.1.id != wood, "{building}: {kind} in era {e} has floorboards");
+                    assert!(kind != "hangar" || f.skirt.is_none(), "a hangar has no skirting board");
+                }
+            }
+        }
+        // and the rooms that are really planned there
+        let rs = lib.resolve(&super::super::Profile { era: "modern".into(), ..Default::default() }).unwrap();
+        for (building, t) in &rs.buildings {
+            if !matches!(t.category.as_str(), "industrial" | "transport") {
+                continue;
+            }
+            let seed = 4;
+            let Ok(p) = super::super::floorplan::plan_building(&rs, &super::super::floorplan::Input { building: building.clone(), tier: "middle".into(), seed, ..Default::default() }) else { continue };
+            for r in p.levels.iter().flat_map(|l| &l.rooms) {
+                let s = StoreySpec { building: building.clone(), size: [p.width, 6.0, p.depth], ..Default::default() };
+                let f = finish(&r.kind, 5, 2, 0, &s, seed);
+                assert!(f.floor.1.id != wood || matches!(r.kind.as_str(), "taproom" | "dining_hall") || r.kind.starts_with("shop_"), "{building}: {} has floorboards", r.kind);
+            }
+        }
+        // a house keeps its own
+        let s = StoreySpec { building: "suburban_house".into(), size: [12.0, 2.6, 9.0], ..Default::default() };
+        assert!(finish("living", 5, 2, 0, &s, 1).floor.1.id == wood);
     }
 }
