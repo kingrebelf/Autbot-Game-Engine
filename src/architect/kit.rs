@@ -551,7 +551,8 @@ pub fn road_material(surface: &str, region: &str) -> Mat {
         // sawn grey flags of a modern square
         "flags" => Mat::new(M_PAVING, [0.41, 0.405, 0.395]).layer(1 | 8 | 16),
         // cast in squares like a pavement, beside one
-        "squares" => Mat::new(M_PAVING, [0.475, 0.47, 0.455]).layer(1),
+        // (all poured on one day: none of them newer than the rest, which the edge of the pavement would cut across)
+        "squares" => Mat::new(M_PAVING, [0.475, 0.47, 0.455]).layer(1 | 32),
         "composite" => Mat::new(M_CONCRETE, [0.56, 0.56, 0.57]),
         // cast in six-metre bays
         "concrete" => Mat::new(M_PAVING, [0.50, 0.495, 0.48]).layer(2),
@@ -589,6 +590,9 @@ pub fn pavement_material(region: &str, seed: u64) -> Mat {
     }
 }
 
+/// How loose the stones lie at the very edge of a cobbled street (see `road`).
+const LOOSE: f32 = 0.34;
+
 /// Cross-section offsets for a road: verge, (sidewalk, kerb), carriageway..., mirrored.
 pub fn road_offsets(width: f32, sidewalk: f32) -> Vec<f32> {
     let hw = width * 0.5;
@@ -617,6 +621,8 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
         main // (sand to the foot of the walls, no grass)
     } else if main.id == M_DIRT {
         Mat { layer: main.layer | 2, ..main }
+    } else if main.id == M_COBBLE && s.sidewalk <= 0.2 {
+        main // (the stones run out into the grass)
     } else {
         Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(if s.sidewalk > 0.2 || patch { 6 } else { 2 })
     };
@@ -740,6 +746,23 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
             if m.id == M_DIRT && m.layer & 16 != 0 {
                 for (v, d) in k.m.vertices[first..].iter_mut().zip([da, da, db, db]) {
                     v.color = v.color & 0x00ff_ffff | ((run(d) * 255.0) as u32) << 24;
+                }
+            }
+            if m.id == M_COBBLE && s.sidewalk <= 0.2 {
+                // how far the stones have come loose, in the alpha: 0 on the street, 1 where its edge has gone into the
+                // ground (and 0 at a mouth, where the next street goes on)
+                let gone = |r: usize, c: usize| {
+                    let o = s.offsets[c];
+                    if patch {
+                        let ring = r.min(nrow - 1 - r).min(c).min(cols - 1 - c);
+                        return [1.0, LOOSE, 0.0][ring.min(2)];
+                    }
+                    let row = &s.rows[r];
+                    let (last, next) = if o < 0.0 { (0, 1) } else { (cols - 1, cols - 2) };
+                    if row[last] == row[next] || o.abs() < hw - 0.01 { 0.0 } else if o.abs() > hw + 0.01 { 1.0 } else { LOOSE }
+                };
+                for (v, (r, c)) in k.m.vertices[first..].iter_mut().zip([(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)]) {
+                    v.color = v.color & 0x00ff_ffff | ((gone(r, c) * 255.0) as u32) << 24;
                 }
             }
             if m.id == M_ASPHALT {
@@ -1042,10 +1065,90 @@ pub fn prop_unit(s: &PropSpec) -> Mesh {
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct FenceSpec {
-    /// rail | stone | hedge | low_hedge | bund | wattle | board | picket | railing | brick_wall | block_wall | mud_wall
+    /// rail | stone | hedge | low_hedge | bund | wattle | board | picket | railing | brick_wall | block_wall | mud_wall | earth_wall
     pub kind: String,
     pub posts: Vec<[f32; 3]>,
     pub seed: u64,
+}
+
+/// A wall of rammed or bricked earth under plaster: one body from end to end, so that what the weather did to it does not
+/// begin again at every post. `tiled`: the East Asian kind, on a foot of field stones and under a small roof of its own.
+fn earth_wall(k: &mut Kb, pts: &[Vec3], tiled: bool, seed: u64) {
+    let body = if tiled { Mat::new(M_MUD, [0.74, 0.63, 0.47]).layer(1) } else { Mat::new(M_MUD, [0.68, 0.56, 0.42]) };
+    let (h, foot, t) = if tiled { (1.62, 0.34, 0.17) } else { (2.1, 0.0, 0.2) };
+    let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
+    let last = pts.len() - 1;
+    // at each post: the way across, stretched where the wall turns, and how far along it is
+    let across = |i: usize| {
+        let of = |a: usize, b: usize| Vec3::Y.cross(flat(pts[b] - pts[a]).normalize_or(Vec3::X));
+        let (p, q) = (of(i.saturating_sub(1), i.max(1)), of(i.min(last - 1), (i + 1).min(last)));
+        let m = (p + q).normalize_or(p);
+        m / m.dot(p).max(0.5)
+    };
+    let start = (seed % 97) as f32 * 1.7;
+    let mut s0 = start;
+    // (a face from height `lo` to `hi`, `lo.1` and `hi.1` out from the middle)
+    let mut face = |k: &mut Kb, i: usize, s: [f32; 2], sg: f32, lo: (f32, f32), hi: (f32, f32), m: &Mat| {
+        let (oa, ob) = (across(i) * sg, across(i + 1) * sg);
+        let (a, b) = (pts[i], pts[i + 1]);
+        let at = |p: Vec3, o: Vec3, (y, out): (f32, f32)| p + o * out + Vec3::Y * y;
+        let q = [at(a, oa, lo), at(b, ob, lo), at(b, ob, hi), at(a, oa, hi)];
+        let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or(oa) * sg;
+        let n = if n.dot(oa * (hi.0 - lo.0).abs() + Vec3::Y * (lo.1 - hi.1)) < 0.0 { -n } else { n };
+        let rise = Vec2::new(hi.0 - lo.0, hi.1 - lo.1).length();
+        // (the two sides wear on their own)
+        let u = if sg > 0.0 { 0.0 } else { 53.0 };
+        k.quad_uv(q, [[s[0] + u, lo.0.max(0.0)], [s[1] + u, lo.0.max(0.0)], [s[1] + u, lo.0.max(0.0) + rise], [s[0] + u, lo.0.max(0.0) + rise]], n, m, [1.0; 4]);
+    };
+    for i in 0..last {
+        let len = flat(pts[i + 1] - pts[i]).length();
+        let s = [s0, s0 + len];
+        s0 += len;
+        if len < 0.05 {
+            continue;
+        }
+        for sg in [-1.0, 1.0] {
+            if tiled {
+                let stone = Mat::new(M_RUBBLE, [0.5, 0.49, 0.46]);
+                face(k, i, s, sg, (-0.5, t + 0.07), (foot, t + 0.05), &stone);
+                face(k, i, s, sg, (foot, t + 0.05), (foot + 0.01, t), &stone);
+                face(k, i, s, sg, (foot, t), (h, t - 0.04), &body);
+                // the sill the roof rests on, the tiles and the ridge
+                let wood = Mat::new(M_WOOD, [0.27, 0.21, 0.16]);
+                face(k, i, s, sg, (h - 0.11, t + 0.02), (h, t + 0.02), &wood);
+                let tile = Mat::new(M_TILE, [0.235, 0.24, 0.25]);
+                face(k, i, s, sg, (h, t + 0.02), (h - 0.03, t + 0.22), &wood);
+                face(k, i, s, sg, (h - 0.03, t + 0.22), (h + 0.03, t + 0.22), &tile);
+                face(k, i, s, sg, (h + 0.03, t + 0.22), (h + 0.27, 0.05), &tile);
+                let ridge = Mat::new(M_STONE, [0.235, 0.24, 0.25]).layer(2);
+                face(k, i, s, sg, (h + 0.22, 0.07), (h + 0.37, 0.06), &ridge);
+                face(k, i, s, sg, (h + 0.37, 0.06), (h + 0.40, 0.0), &ridge);
+            } else {
+                face(k, i, s, sg, (-0.5, t + 0.03), (h, t - 0.02), &body);
+                // (the top is rounded off by hand)
+                face(k, i, s, sg, (h, t - 0.02), (h + 0.07, t - 0.09), &body);
+                face(k, i, s, sg, (h + 0.07, t - 0.09), (h + 0.09, 0.0), &body);
+            }
+        }
+    }
+    // its two ends
+    for (i, sg) in [(0, -1.0f32), (last, 1.0)] {
+        let o = across(i);
+        let along = flat(if i == 0 { pts[1] - pts[0] } else { pts[last] - pts[last - 1] }).normalize_or(Vec3::X) * sg;
+        let mut end = |lo: (f32, f32), hi: (f32, f32), m: &Mat| {
+            let q = [(-lo.1, lo.0), (lo.1, lo.0), (hi.1, hi.0), (-hi.1, hi.0)];
+            k.quad_uv(q.map(|(x, y)| pts[i] + o * x + Vec3::Y * y), q.map(|(x, y)| [x + start, y.max(0.0)]), along, m, [1.0; 4]);
+        };
+        if tiled {
+            end((-0.5, t + 0.07), (foot, t + 0.05), &Mat::new(M_RUBBLE, [0.5, 0.49, 0.46]));
+            end((foot, t), (h, t - 0.04), &body);
+            end((h - 0.03, t + 0.22), (h + 0.03, t + 0.22), &Mat::new(M_PLASTER, [0.8, 0.78, 0.73]));
+            end((h + 0.03, t + 0.22), (h + 0.38, 0.05), &Mat::new(M_PLASTER, [0.8, 0.78, 0.73]));
+        } else {
+            end((-0.5, t + 0.03), (h, t - 0.02), &body);
+            end((h, t - 0.02), (h + 0.08, t - 0.09), &body);
+        }
+    }
 }
 
 fn t_dir(d: Vec3) -> Vec3 {
@@ -1060,6 +1163,10 @@ pub fn fence(s: &FenceSpec) -> Mesh {
     if matches!(s.kind.as_str(), "hedge" | "low_hedge") {
         let (h, w, rough, col) = if s.kind == "hedge" { (1.5 + r.range(-0.15, 0.2), 0.5 + r.range(0.0, 0.15), 0.11, [0.165, 0.24, 0.11]) } else { (0.6 + r.range(-0.08, 0.1), 0.30 + r.range(0.0, 0.08), 0.06, [0.165, 0.24, 0.115]) };
         k.hedge(&pts, h, w, rough, 1.0, &Mat::new(M_HEDGE, col), &mut r);
+        return k.m;
+    }
+    if matches!(s.kind.as_str(), "mud_wall" | "earth_wall") {
+        earth_wall(&mut k, &pts, s.kind == "earth_wall", s.seed);
         return k.m;
     }
     // how far along the pieces of a wall are: its stains and bare patches run on, or every piece would show the same
@@ -1166,11 +1273,10 @@ pub fn fence(s: &FenceSpec) -> Mesh {
                 k.beam(a, b, Vec3::Y, 0.46, 0.09, &Mat::new(M_CONCRETE, [0.64, 0.63, 0.6]));
             }
             // garden walls and board fences: a flat-sided run with a cap
-            "brick_wall" | "block_wall" | "mud_wall" | "board" => {
+            "brick_wall" | "block_wall" | "board" => {
                 let (m, h, t, cap) = match s.kind.as_str() {
                     "brick_wall" => (Mat::new(M_BRICK, [0.48, 0.27, 0.2]), 1.1, 0.12, Some(Mat::new(M_STONE, [0.62, 0.6, 0.56]).layer(2))),
                     "block_wall" => (Mat::new(M_CONCRETE, [0.66, 0.65, 0.62]), 1.35, 0.08, Some(Mat::new(M_CONCRETE, [0.5, 0.5, 0.48]))),
-                    "mud_wall" => (Mat::new(M_MUD, [0.68, 0.56, 0.42]), 2.1, 0.2, None),
                     _ => (Mat::new(M_TIMBER, [0.47, 0.37, 0.27]), 1.75, 0.03, Some(Mat::new(M_WOOD, [0.42, 0.33, 0.24]))),
                 };
                 let c = (a + b) * 0.5;
@@ -1257,7 +1363,7 @@ pub fn fence(s: &FenceSpec) -> Mesh {
                 }
             }
         }
-        if matches!(s.kind.as_str(), "stone" | "brick_wall" | "block_wall" | "mud_wall" | "board") {
+        if matches!(s.kind.as_str(), "stone" | "brick_wall" | "block_wall" | "board") {
             for v in &mut k.m.vertices[from..] {
                 v.uv[0] += run;
             }

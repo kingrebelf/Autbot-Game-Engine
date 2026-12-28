@@ -46,7 +46,7 @@ pub struct YardSpec {
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default)]
 pub struct Strip {
-    /// a road surface ("gravel", "stone_paving", "crop:2"...), or "paint"
+    /// a road surface ("gravel", "stone_paving", "crop:2"...), "paint", or "seam" (the joint between two sheets of paving)
     pub s: String,
     pub rows: Vec<Vec<[f32; 3]>>,
     /// the squares between the points that are paved, by row, first and last point (none given: all of them)
@@ -79,10 +79,11 @@ pub fn yard(s: &YardSpec) -> Mesh {
 }
 
 fn strip_mesh(k: &mut Kb, t: &Strip, region: &str) {
-    let paint = t.s == "paint";
+    let paint = matches!(t.s.as_str(), "paint" | "seam");
     let m = match t.s.as_str() {
         // (road paint: like the asphalt under it it is drawn nearer in depth, or the asphalt would hide it)
         "paint" => Mat::new(crate::roadnet::draw::M_MARK, [0.82, 0.82, 0.8]),
+        "seam" => Mat::new(crate::roadnet::draw::M_MARK, [0.17, 0.165, 0.155]),
         s => kit::road_material(s, region),
     };
     // (nobody drives over a yard in one line: no ruts)
@@ -204,7 +205,7 @@ fn habit(era: &str, region: &str) -> Habit {
     let (back, front): (&[&str], &[&str]) = match (old, region) {
         _ if era == "prehistoric" => (&["wattle"], &[""]),
         (_, "middle_east" | "north_africa") => (&["mud_wall"], &["mud_wall"]),
-        (true, "east_asia") => (&["mud_wall", "wattle"], &[""]),
+        (true, "east_asia") => (&["earth_wall", "wattle"], &[""]),
         (true, _) if walled => (&["stone"], &[""]),
         (true, _) => (&["wattle", "wattle", "hedge", "stone"], &[""]),
         (false, "north_america" | "oceania") => (&["board", "board", "hedge", ""], &["", "", "", "", "picket", "low_hedge"]),
@@ -735,8 +736,9 @@ impl Yards<'_, '_> {
     /// and the pavements and is nobody's (the corner of a crossing, the gap beside a slanting street).
     fn pave(&mut self, lot: &Obb, house: &Obb, used: [f32; 3], lots: &Lots, open: &[Obb]) {
         const FAR: f32 = 9.0;
-        // how far on to the slabs the sheet reaches: along a street, and at a corner, where they end in a point
-        const ON: [f32; 2] = [0.04, 0.25];
+        // how far on to the slabs the sheet reaches (further on, a sheet that slopes would lie now over them, now under;
+        // what is open where they end sooner at a corner, the piece under them closes)
+        const ON: f32 = 0.04;
         let reach = lot.half.length() + FAR;
         let open: Vec<Obb> = open.iter().filter(|o| o.c.distance(lot.c) < reach + o.half.length()).copied().collect();
         let filled: Vec<_> = self.filled.iter().filter(|f| f.0.distance(lot.c) < reach + f.1).collect();
@@ -779,14 +781,14 @@ impl Yards<'_, '_> {
             round.along[k] = self.pavement_at(&side);
             let n = (hx * 2.0 / 0.75).ceil().max(1.0) as usize;
             let at = |i: usize| to(hx * (2.0 * i as f32 / n as f32 - 1.0), 0.0);
-            round.sides[k] = (0..=n).map(|i| if k == 0 || whole { ray(at(i), out, ON[0]) } else { None }).collect();
+            round.sides[k] = (0..=n).map(|i| if k == 0 || whole { ray(at(i), out, ON) } else { None }).collect();
             const M: usize = 24;
             let way = |i: usize| {
                 let (s, c) = (i as f32 / M as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
                 out * c + along * s
             };
             // (a corner only where streets run along both its sides: beside a neighbour's gap it would be a splinter)
-            round.corners[k] = if whole { (0..=M).map(|i| ray(to(hx, 0.0), way(i), ON[1])).collect() } else { None };
+            round.corners[k] = if whole { (0..=M).map(|i| ray(to(hx, 0.0), way(i), ON)).collect() } else { None };
             let most = |v: &mut dyn Iterator<Item = f32>| v.fold(0.0, f32::max);
             far[k] = far[k].max(most(&mut round.sides[k].iter().flatten().copied()));
             if let Some(c) = &round.corners[k] {
@@ -845,11 +847,12 @@ impl Yards<'_, '_> {
         let rows: Vec<Vec<Vec3>> = (0..a.p.len()).map(|k| if on[k] { point(k) } else { Vec3::ZERO }).collect::<Vec<_>>().chunks(nx).map(|r| r.to_vec()).collect();
         let mut pieces = vec![Joined { rows, runs, joints }];
         // and on under the slabs: at a corner, and where a pavement grows narrower, they end sooner than elsewhere
-        let slab = |k: usize| on[k] && a.p[k].abs().cmpgt(lot.half + 0.02).any() && slab_near(&walks, lot.to_world(a.p[k])).is_some_and(|s| s.0 < 0.03);
+        let slab = |k: usize| on[k] && a.p[k].abs().cmpgt(lot.half + 0.02).any() && slab_near(&walks, lot.to_world(a.p[k])).is_some_and(|s| s.0 < Round::SHORT);
+        let mut seams = vec![];
         for rim in a.rims(slab) {
             let line: Vec<Vec3> = rim.iter().map(|k| point(*k)).collect();
             let n = line.len() - 1;
-            let under = (0..=n)
+            let outs: Vec<Vec2> = (0..=n)
                 .map(|i| {
                     // (`rims` goes round the paving with it on one hand)
                     let along = (line[(i + 1).min(n)] - line[i.saturating_sub(1)]).xz().normalize_or_zero();
@@ -858,12 +861,18 @@ impl Yards<'_, '_> {
                         let d = |o: &Vec2| slab_near(&walks, q + *o * 0.2).map_or(9.0, |s| s.0);
                         d(a).total_cmp(&d(b))
                     });
-                    self.under_slabs(line[i], out.unwrap_or_default())
+                    out.unwrap_or_default()
                 })
                 .collect();
+            let under = line.iter().zip(&outs).map(|(p, o)| self.under_slabs(*p, *o)).collect();
+            // (the joint left open between them, black with dirt)
+            let beside = |by: f32| line.iter().zip(&outs).map(|(p, o)| *p + Vec3::new(o.x * by, 0.002, o.y * by)).collect::<Vec<_>>();
+            seams.push(("seam".to_string(), vec![beside(0.011), beside(-0.011)]));
             pieces.push(Joined { rows: vec![under, line], runs: vec![], joints });
         }
-        self.patch(lot.c).2.extend(pieces);
+        let patch = self.patch(lot.c);
+        patch.2.extend(pieces);
+        patch.0.extend(seams);
         self.apron = Some(a);
     }
 
@@ -1017,6 +1026,8 @@ struct Round<'a> {
 }
 
 impl Round<'_> {
+    /// How far the slabs may stop short of the sheet: where two pavements meet they end in a point, sooner than along a street
+    const SHORT: f32 = 0.35;
     const WALL: f32 = 0.25;
 
     /// A place in the frame of side `k` (turned so that it looks to -y), metres along it and out from it.
@@ -1131,7 +1142,7 @@ impl apron::Ground for Round<'_> {
         let (k, (x, t)) = near;
         if t > 0.02 {
             // (just over the edge of the slabs: under it the grass bank, which begins at their top, would show in the joint)
-            return self.slab(p).filter(|s| s.0 < 0.03).map_or(Edge::Free, |s| Edge::At(s.1 + 0.008));
+            return self.slab(p).filter(|s| s.0 < Self::SHORT).map_or(Edge::Free, |s| Edge::At(s.1 + 0.008));
         }
         if t > -Self::WALL - 0.02 {
             return match self.drop(k, x) {
