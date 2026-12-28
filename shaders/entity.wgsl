@@ -3793,23 +3793,32 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                 let s = (0.34 + 0.26 * f32(row)) / d.z;
                 if (s > t) { break; }
                 let q = o + d * s;
-                let y = q.y - sill - 0.40 - 0.17 * f32(row);
+                let y = q.y - sill - 0.36 - 0.24 * f32(row);
                 // (each lamp lights a pool of the step below it)
                 let pool = 0.55 + 0.75 * exp(-pow((fract(q.x / 0.42 + r1) - 0.5) * 2.6, 2.0));
                 let lit_ = front + lamp * 0.9 * pool;
-                if (y <= 0.0) { return cloth * lit_ * (0.70 + 0.30 * smoothstep(-0.16, 0.0, y)) * (0.86 + 0.28 * vn(vec2f(q.x * 9.0, y * 2.0), 387u)) + velvet * 0.25 * lit_ * step(-0.006, y); }
+                // (a pale rail along the edge of each step: from below it is all one sees of the step)
+                if (y <= 0.0 && y > -0.028) { return mix(vec3f(0.42, 0.29, 0.12), vec3f(0.36, 0.34, 0.31), step(0.5, r1)) * lit_ * select(0.45, 1.0, y > -0.018); }
+                if (y <= 0.0) { return cloth * lit_ * (0.70 + 0.30 * smoothstep(-0.16, 0.0, y)) * (0.86 + 0.28 * vn(vec2f(q.x * 9.0, y * 2.0), 387u)); }
                 let per = 0.36;
                 let gx = q.x / per + 0.43 * f32(row);
                 let one = vec2f(floor(gx) + 57.0 * f32(row), key + look.y);
                 if (h1(one, 251u) < 0.24) { continue; }
-                let got_ = jewel(vec2f((fract(gx) - 0.5) * per + 0.05 * (h1(one, 388u) - 0.5), y), one, velvet, max(fw0, 0.0012));
+                let x = (fract(gx) - 0.5) * per + 0.05 * (h1(one, 388u) - 0.5);
+                // blocks under the same cloth lift the pieces to three heights
+                let lift = 0.075 * floor(h1(one, 391u) * 3.0);
+                if (y < lift && abs(x) < 0.115) { return (velvet * select(0.20, 0.62, y > lift - 0.012) + cloth) * lit_ * (1.0 - 0.25 * step(0.10, abs(x))); }
+                let got_ = jewel(vec2f(x, y - lift), one, velvet, max(fw0, 0.0012));
                 if (got_.a > 0.5) { return got_.rgb * lit_; }
             }
             let s = 0.78 / d.z;
             let q = o + d * s;
             if (s < t && q.y < sill + 1.30) {
-                let pool = 0.35 + 0.65 * smoothstep(sill + 0.5, sill + 1.3, q.y);
-                return cloth * (front * 0.8 + lamp * pool) * (0.80 + 0.40 * vn(vec2f(q.x * 7.0, q.y * 0.5), 389u));
+                // each lamp throws a cone of light down the cloth
+                let under = sill + 1.42 - q.y;
+                let off = (fract(q.x / 0.42 + r1) - 0.5) * 0.42 / (0.03 + 0.24 * under);
+                let pool = exp(-off * off * 2.0) * exp(-under * 1.3);
+                return (cloth * (front * 0.8 + lamp * (0.4 + pool)) + (velvet * 0.12 + cloth * 2.0) * lamp * pool) * (0.80 + 0.40 * vn(vec2f(q.x * 7.0, q.y * 0.5), 389u));
             }
         } else {
             // goods set out on two steps

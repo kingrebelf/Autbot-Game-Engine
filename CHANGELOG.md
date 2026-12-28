@@ -3417,6 +3417,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
 
+### Restaurants and supermarkets furnished as one room
+- All windows and doors of a restaurant look into the same dining room, those of a supermarket onto its aisles; a mall has a shop in each bay. Before, every window drew its goods for itself.
+- A jeweller's steps have a visible edge, blocks lift the pieces to three heights, and each lamp throws a cone of light on the cloth.
+
 ### Jewellers with a window of their own
 - Shops let to a jeweller show a few necklaces, rings and watches on velvet stands over dark cloth, under a row of small lamps, with lit glass cases behind.
 - The roof spouts of desert houses are short and of stone.

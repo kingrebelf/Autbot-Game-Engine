@@ -97,6 +97,8 @@ pub struct Kb {
     /// The next pane of glass looks into a shop that runs on behind several: its number, see `shop_pane`.
     pub pane: Option<u32>,
     pub shops: u32,
+    /// All windows made now belong to one shop, though piers stand between them: the same furniture and colours.
+    pub one_shop: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -128,7 +130,7 @@ pub fn srgb(c: [f32; 3]) -> Vec3 {
 
 impl Default for Kb {
     fn default() -> Self {
-        Kb { m: Mesh::default(), treads: vec![], signs: vec![], named: false, show: 0, win: 1, pane: None, shops: 0 }
+        Kb { m: Mesh::default(), treads: vec![], signs: vec![], named: false, show: 0, win: 1, pane: None, shops: 0, one_shop: false }
     }
 }
 
@@ -425,7 +427,7 @@ impl Kb {
     /// Pane `i` of the `n` that one shop has side by side: the shader (`shop_room`) furnishes them as one room.
     /// Fronts of more than 8 panes are several shops.
     pub fn shop_pane(&mut self, i: usize, n: usize) {
-        if i % 8 == 0 {
+        if i % 8 == 0 && !self.one_shop {
             self.shops += 1;
         }
         let panes = (n - i / 8 * 8).min(8);
