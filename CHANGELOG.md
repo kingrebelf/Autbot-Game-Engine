@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Company before telephones
+- In towns from before the nineties people in the street talk with each other where people of today would look at their phones. They stood
+  about alone with folded arms.
+
 ### Waiting at the lights
 - People at red lights stand in a loose row along the kerb, with a second row behind it when that is full, and look across the road.
   They used to stop one behind the other in a knot, a metre short of the kerb.
@@ -24,6 +28,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   had torn edges.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
+
+### Stones close by, snow on rocks
+- Where two ways of laying the ground's scans meet on a bank, the line between them runs round the stones; before, it cut
+  through them along the straight edges of the ground's triangles.
+- Close by, stones lie on the earth or in it, without a skin of mud and pores over them.
+- Snow on rocks has round edges and small dents instead of flat sheets with sharp corners, and snow close by is whiter
+  and softer, no longer like plaster.
 
 ### Brooks that run
 - A brook on a hillside is one run of water from pool to pool. Its pools ended in hard, straight lines with dry stones between them, like

@@ -196,8 +196,13 @@ pub struct Street {
 /// whole of a stay (it depends on when it ends), so nobody pops in and out.
 pub fn shows(r: &Resident, p: &Place, hour: f32, rain: f32) -> Option<Stance> {
     let stance = stance_at(r, p, hour, rain)?;
-    // (nobody has a phone in the pocket before the nineties)
-    Some(if stance == Stance::Phone && p.year.is_some_and(|y| y < 1995) { Stance::FoldArms } else { stance })
+    // Nobody has a phone in the pocket before the nineties: whoever would stand there with one looks for company instead.
+    // (At a stop or at work people wait with folded arms.)
+    let alone = p.way_out() || r.activity == Activity::Work;
+    Some(match stance {
+        Stance::Phone if p.year.is_some_and(|y| y < 1995) => if alone { Stance::FoldArms } else { Stance::Talk },
+        s => s,
+    })
 }
 
 fn stance_at(r: &Resident, p: &Place, hour: f32, rain: f32) -> Option<Stance> {

@@ -1287,6 +1287,15 @@ struct GroundTex { a: vec4f, b: vec4f, w: vec3f };
 var<private> g_lu: vec3f = vec3f(1.0, 0.0, 0.0);     // the directions in which the u and v of loose ground run (see the terrain's main)
 var<private> g_lv: vec3f = vec3f(0.0, 0.0, 1.0);
 var<private> g_dist: f32;     // metres from the eye to this pixel
+// The two directions for a bank that faces `turn` eighths of a circle from x, laid from the sky (tl 0) or tilted by 37 (1)
+// or 58 degrees (2).
+struct BankAxes { u: vec3f, v: vec3f };
+fn bank_axes(turn: f32, tl: i32) -> BankAxes {
+    if (tl == 0) { return BankAxes(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0)); }
+    let hd = vec2f(cos(turn * (PI / 4.0)), sin(turn * (PI / 4.0)));
+    let t = select(vec2f(0.8, 0.6), vec2f(0.53, 0.848), tl == 2);
+    return BankAxes(vec3f(hd.y, 0.0, -hd.x), vec3f(hd.x * t.x, -t.y, hd.y * t.x));
+}
 fn ground_relief(layer: i32) -> f32 {
     var d = array<f32, 16>(
         0.014,   // leaf litter: leaves and twigs lying on one another
@@ -1957,11 +1966,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (and farther off, how steep that triangle is: where a wall meets a bench its normal runs from one to the other, and
     // turf climbed the wall in a row of pointed teeth)
     var tri_slope = 0.0;
+    // (loose ground follows the smooth normal unless the triangle is far off it: else each triangle of a bank chose its own
+    // way to lay the scan, and stones were cut along its straight edges)
+    var lay_b = geo_n;
     if (dist < 4000.0) {
         var tri = cross(d3x, d3y);
         tri /= max(length(tri), 1e-20);
         if (dot(tri, geo_n) < 0.0) { tri = -tri; }
         lay_n = normalize(mix(geo_n, tri, smoothstep(0.01, 0.06, 1.0 - dot(tri, geo_n)) * (1.0 - smoothstep(200.0, 400.0, dist))));
+        if (dist < 70.0) { lay_b = normalize(mix(geo_n, tri, smoothstep(0.08, 0.25, 1.0 - dot(tri, geo_n)))); }
         tri_slope = (1.0 - dot(tri, up)) * smoothstep(150.0, 300.0, dist) * (1.0 - smoothstep(2500.0, 4000.0, dist));
     }
     let lay_slope = max(slope, max(1.0 - dot(lay_n, up), tri_slope));
@@ -1976,18 +1989,40 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // eight ways to face, so each pixel still reads its scans once; the noise lets the line between two ways wander.
     g_lu = vec3f(1.0, 0.0, 0.0);
     g_lv = vec3f(0.0, 0.0, 1.0);
-    if (dist < 70.0 && lay_slope > 0.03 && lay_slope + 0.06 * (var2 - 0.5) > 0.065 + 0.5 * smoothstep(45.0, 70.0, dist)) {
-        let turn = round(atan2(lay_n.z, lay_n.x) * (4.0 / PI) + 0.5 * (var2 - 0.5)) * (PI / 4.0);
-        let hd = vec2f(cos(turn), sin(turn));
-        g_lu = vec3f(hd.y, 0.0, -hd.x);
-        // (and tilted as the bank is: 37 degrees, or 58 on a steep one)
-        let tl = select(vec2f(0.8, 0.6), vec2f(0.53, 0.848), lay_slope + 0.06 * (var2 - 0.5) > 0.31);
-        g_lv = vec3f(hd.x * tl.x, -tl.y, hd.y * tl.x);
+    let bank_s = 1.0 - dot(lay_b, up);
+    if (dist < 70.0 && bank_s > 0.02) {
+        let lean = bank_s + 0.06 * (var2 - 0.5);
+        let sky_to = 0.065 + 0.5 * smoothstep(45.0, 70.0, dist);   // below this it is laid from the sky
+        let ask = atan2(lay_b.z, lay_b.x) * (4.0 / PI) + 0.5 * (var2 - 0.5);
+        let turn = round(ask);
+        // (tilted as the bank is: 37 degrees, or 58 on a steep one)
+        let tl = select(1, 2, lean > 0.31) * select(0, 1, lean > sky_to);
+        let own = bank_axes(turn, tl);
+        // Where two ways of laying meet, the stone that stands higher wins, whichever of the two it belongs to: the line runs
+        // round stones instead of through them. (Two readings more, in that seam only.) How near the seam is, 0..1:
+        let s_flat = 1.0 - abs(lean - sky_to) / 0.022;
+        let s_tilt = select(0.0, 1.0 - abs(lean - 0.31) / 0.05, tl > 0);
+        let s_turn = select(0.0, 1.0 - (0.5 - abs(ask - turn)) / 0.16, tl > 0);
+        let seam = max(s_flat, max(s_tilt, s_turn));
+        var use_o = false;
+        if (seam > 0.0 && dist < 45.0) {
+            var ot = bank_axes(turn, select(select(1, 2, lean <= 0.31), select(0, 1, tl == 0), s_flat >= seam));
+            if (s_turn >= seam) { ot = bank_axes(turn + select(-1.0, 1.0, ask > turn), tl); }
+            let ly = select(G_PEBBLES, G_SHINGLE, wet_world && h < wl + 3.0);
+            let nt = ground_tiles(ly);
+            let gp = max(length(d3x), length(d3y)) * nt * 2.0;
+            let pt = select(g_pa, g_pb, g_pw > 0.5);
+            let ha = textureSampleGrad(ground_a, ground_samp, vec2f(dot(p3, own.u), dot(p3, own.v)) * nt + pt, ly, vec2f(gp, 0.0), vec2f(0.0, gp)).a;
+            let hb = textureSampleGrad(ground_a, ground_samp, vec2f(dot(p3, ot.u), dot(p3, ot.v)) * nt + pt, ly, vec2f(gp, 0.0), vec2f(0.0, gp)).a;
+            use_o = hb - ha > 1.0 - seam;
+            if (use_o) { g_lu = ot.u; g_lv = ot.v; }
+        }
+        if (!use_o) { g_lu = own.u; g_lv = own.v; }
         uvf = vec2f(dot(p3, g_lu), dot(p3, g_lv));
         dxf = vec2f(dot(d3x, g_lu), dot(d3x, g_lv));
         dyf = vec2f(dot(d3y, g_lu), dot(d3y, g_lv));
         // (only what stands nearly upright is still laid from the side)
-        steep = smoothstep(0.55, 0.72, lay_slope);
+        if (tl > 0) { steep = smoothstep(0.55, 0.72, lay_slope); }
     }
     let near_water = select(0.0, 1.0 - smoothstep(wl + 1.0, wl + 14.0, h), wet_world);
     let moist_n = fbm3(wp, 13, 12u, 2u, body_seed(b) ^ 0xa1u);
@@ -2580,7 +2615,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (a river and the surf bring stones from far and wide: shingle is a mixture, greyer than the rock behind it)
         let mixed = select(0.8, 0.8 - 0.45 * smoothstep(0.8, 1.6, rk_tint.r / max(rk_tint.g, 0.05)), peb_l == G_SHINGLE);
         pb.a = vec4f(pb.a.rgb * mix(vec3f(1.0), rk_tint, mixed), pb.a.a);
-        pb.b = vec4f(pb.b.xyz, pb.b.w * mix(1.0, gap, 0.7)); let hm = hmask(g, pb, peb_w, 3.0); g = hproud(g, pb, hm, near_w); proud = proud * (1.0 - hm.x) + clamp(hm.y * 0.45 + 0.5, 0.0, 1.0) * (0.01 + 0.04 * pb.a.a); }
+        pb.b = vec4f(pb.b.xyz, pb.b.w * mix(1.0, gap, 0.7)); var hm = hmask(g, pb, peb_w, 3.0);
+        // (close by a stone lies on the earth or in it: half through it showed as a stone under a skin of mud)
+        let firm = near_w * (1.0 - forest) * (1.0 - smoothstep(12.0, 30.0, dist));
+        if (peb_w < 1.0) { hm.x = mix(hm.x, smoothstep(0.30, 0.70, hm.y), firm); }
+        g = hproud(g, pb, hm, near_w);
+        // (its rim follows the stone's own shape: taken from the difference to the earth, each crumb of that gave a pore)
+        let rim_h = mix(hm.y, (peb_w * 2.0 - 1.0) * 1.4 + (pb.a.a - 0.5) * 3.0 + 0.5, firm);
+        proud = proud * (1.0 - hm.x) + clamp(rim_h * 0.45 + 0.5, 0.0, 1.0) * (0.01 + 0.04 * pb.a.a) * (1.0 - 0.6 * firm); }
     // Bedrock on steep slopes.
     // Bedrock where nothing loose can stay (from about 40 degrees).
     var strata_n = geo_n;
@@ -3162,12 +3204,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var snow_n = vec3f(0.0);
     var snow_glaze = 0.0;
     var snow_dip = 0.0;   // how much a hollow or the lee of a ridge is shut in
-    var snow_c = vec3f(0.85, 0.87, 0.92) * mix(0.88, 1.0, smoothstep(100.0, 700.0, dist));   // (packed by the wind)
+    var snow_c = vec3f(0.85, 0.87, 0.92) * mix(0.96, 1.0, smoothstep(100.0, 700.0, dist));   // (packed by the wind)
     if (snow_amt > 0.0 && near_w > 0.0) {
         let sn = ground_layer(G_SNOW, uvf, dxf, dyf, near_w, FAR_SOFT);
         // (its light and dark only: snow has no colours of its own, and the blurred scan had pink and yellow clouds in it)
-        snow_c *= mix(1.0, clamp(pow(dot(sn.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(G_SNOW), vec3f(0.3, 0.6, 0.1)), 2.2), 0.6, 1.12), near_w);
-        snow_n = sn.w * near_w * 1.2;
+        snow_c *= mix(1.0, clamp(pow(dot(sn.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(G_SNOW), vec3f(0.3, 0.6, 0.1)), 1.4), 0.75, 1.08), near_w);
+        snow_n = sn.w * near_w * 0.6;   // (more of it looked like plaster off a trowel)
     }
     // What the wind makes of a snow field: long low drifts, on them keen ridges a stride or two apart that all run its way
     // (sastrugi), and in between hard crust with ripples like those of sand. Without it a slope close by was a sheet of paper.
@@ -3188,7 +3230,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         gs -= upb * dot(gs, upb);
         snow_n -= (rot * gs) * soft;
         let crust = (1.0 - smoothstep(-0.30, 0.15, dr.x)) * near_w * (1.0 - smoothstep(15.0, 40.0, dist));
-        if (crust > 0.0) { snow_n += ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT).w * (0.9 * crust * soft); }
+        if (crust > 0.0) { snow_n += ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT).w * (0.6 * crust * soft); }
         // (hollows are lit by the blue of the sky and by the snow around them)
         let low = 1.0 - smoothstep(-0.6, 0.3, dr.x);
         snow_dip = (snow_dip + 0.36 * low * (1.0 - smoothstep(300.0, 700.0, dist))) * soft;
@@ -3203,7 +3245,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let on = smoothstep(-0.70, 0.55, sh.x + 1.1 * rag.x + 0.9 * fine + 0.4 * dr.x - 0.10);
             let sg = clamp(sh.yzw + 0.55 * rag.yzw, vec3f(-3.0), vec3f(3.0));
             snow_n -= (rot * (sg - upb * dot(sg, upb))) * (0.40 * on * (1.0 - on) * smoothstep(-0.2, 0.5, rag.x) * sheet_w);
-            snow_c *= mix(vec3f(1.0), vec3f(0.77, 0.80, 0.835), (1.0 - on) * sheet_w);
+            snow_c *= mix(vec3f(1.0), vec3f(0.87, 0.895, 0.925), (1.0 - on) * sheet_w);
             snow_glaze = (1.0 - on) * sheet_w;
         }
     }
