@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Life in the streets of old towns
+- In towns from before there were cars somebody of every house is on the way to the well, for wood or to the baker, craftspeople work before
+  their door and children play in the street. They lived like people of today, most of them indoors, and the streets were empty.
+- People there walk all over a street without pavements, from one side to the other. They kept to its edge, as beside traffic.
+
 ### Door gaps by night
 - The gaps round doors and bonnets and the insides of wheel arches are dark when lamps shine on a car. They showed as thin bright lines.
 

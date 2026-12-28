@@ -313,6 +313,19 @@ fn walk_chance(r: &Resident, hour: f32) -> f32 {
     c * if (7.0..9.5).contains(&hour) || (11.5..14.0).contains(&hour) || (16.5..20.0).contains(&hour) { 1.35 } else if hour > 20.0 { 0.4 } else { 1.0 } * (1.0 - rain() * 1.2).max(0.05)
 }
 
+/// Why someone of an old town is out for a few minutes.
+const CHORE: &str = "fetching water, wood or bread";
+
+/// Before there were taps, stoves and shops with a week's food, somebody of every house was in the street all day long: to
+/// the well, for wood, to the baker, over to the neighbours. How likely someone at home sets off for that next.
+fn chore_chance(r: &Resident, places: &[Place], hour: f32) -> f32 {
+    let old = places.get(r.home).is_some_and(|h| h.before_cars());
+    if !old || !(7.0..75.0).contains(&r.age) || !(6.0..20.0).contains(&hour) || r.needs.energy < 0.2 || r.status != Status::Ok || strolling(r) {
+        return 0.0;
+    }
+    0.4 * (1.0 - rain()).max(0.2)
+}
+
 /// Where a walk leads next: someone's front a few streets off, rather along shops, cafes and squares than past closed doors.
 fn stroll_to(r: &Resident, places: &[Place], from: [f32; 2], rng: &mut Rng) -> Option<[f32; 2]> {
     let known = places.get(r.at.unwrap_or(r.home)).and_then(|p| p.around.as_ref()).filter(|a| !a.fronts.is_empty());
@@ -455,6 +468,10 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
         if rng.chance(walk_chance(r, hour)) {
             options.push((1.8 + n.fun, Activity::Leisure, home, 0.1, STROLL.into()));
         }
+        if rng.chance(chore_chance(r, places, hour)) {
+            // (as good a reason as a meal: it is done before, after and between)
+            options.push((2.6 + n.fun, Activity::Leisure, home, 0.1, CHORE.into()));
+        }
         // leisure from what they like
         for like in r.likes.iter() {
             let what = match like.as_str() {
@@ -517,7 +534,7 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
             best.3 = leave;
         }
     }
-    Choice { stroll: best.4 == STROLL, activity: best.1, place: best.2, until: now + best.3 as f64, why: best.4 }
+    Choice { stroll: best.4 == STROLL || best.4 == CHORE, activity: best.1, place: best.2, until: now + best.3 as f64, why: best.4 }
 }
 
 /// Advance one resident to `now`. Returns true when they arrived somewhere or started a trip.

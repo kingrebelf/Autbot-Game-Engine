@@ -544,8 +544,10 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
                 };
                 q.leader_v = v;
             } else {
+                // in an old street anywhere between the houses
+                let line = st.net.street_line(c.into(), d.into(), own_place(q.lane)).unwrap_or(q.lane);
                 // (a share of their own line, so that a narrow pavement does not put them all in one file along its edge)
-                lane = [1.0f32, 0.75, 0.5, 0.25, 0.0, -0.5].iter().map(|k| (q.lane * k).clamp(-most, most)).find(|l| free(*l)).unwrap_or(0.0);
+                lane = [1.0f32, 0.75, 0.5, 0.25, 0.0, -0.5].iter().map(|k| (line * k).clamp(-most, most)).find(|l| free(*l)).unwrap_or(0.0);
             }
         }
     }
@@ -559,6 +561,11 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
     q.hold = hold;
     q.leader_s = leader_s;
     q.behind = behind;
+}
+
+/// A number from 0 to 1 out of someone's line on the pavement, spread evenly: their place across an old street.
+pub fn own_place(lane: f32) -> f32 {
+    (lane * 37.7).rem_euclid(1.0)
 }
 
 /// Between two people who wait side by side, and between two rows of them, metres.
