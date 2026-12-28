@@ -27,14 +27,18 @@ fn seats() -> &'static Mutex<Vec<Seat>> {
     S.get_or_init(|| Mutex::new((0..PEOPLE).map(|_| Seat::Empty).collect()))
 }
 
-/// Someone sitting at a wheel, in the car frame (right, up, back) with the hips at the origin.
-pub fn sitting(who: usize) -> Result<Mesh, String> {
+/// Who they are.
+pub fn person(who: usize) -> crate::charstudio::Look {
     // (every one of them another mix of sex, age and skin: the bodies come in three ages of adults and six skins)
     let (female, pair) = (who % 2 == 1, who / 2);
     let age = [24.0, 45.0, 68.0][pair % 3];
     let skin = ((pair * 5 + pair / 6 + who % 2 * 2) % 6) as f32 / 6.0 + 0.08;
-    let look = crate::charstudio::resident_look(female, age, skin, who as u32 * 7919 + 3, "", "middle", false, false);
-    let (_, m) = crate::charstudio::body_of(&look)?;
+    crate::charstudio::resident_look(female, age, skin, who as u32 * 7919 + 3, "", "middle", false, false)
+}
+
+/// Someone sitting at a wheel, in the car frame (right, up, back) with the hips at the origin.
+pub fn sitting(who: usize) -> Result<Mesh, String> {
+    let (_, m) = crate::charstudio::body_of(&person(who))?;
     let clip = m.clip("drive").ok_or("the body has no drive clip")?;
     let pose = m.pose(Some(clip), 0.0);
     let hips = m.names.iter().position(|n| n.eq_ignore_ascii_case("pelvis")).map(|n| m.skeleton().world(&pose)[n].t).ok_or("the body has no pelvis")?;
@@ -144,6 +148,6 @@ impl People {
         // (people differ in height, and sit closer to or further from the wheel)
         let size = 0.96 + 0.06 * ((h >> 8) & 15) as f32 / 15.0;
         let m = model * Mat4::from_translation(*HIPS.get()?.get(kind)?) * Mat4::from_scale(Vec3::splat(size));
-        Some(EntityDraw { mesh, gpu: EntGpu { model: m.to_cols_array_2d(), color: [1.0; 4], params: [0.0; 4], shade: [0.0; 4] } })
+        Some(EntityDraw { mesh, gpu: EntGpu { model: m.to_cols_array_2d(), color: [1.0; 4], params: [0.0, 1.0, 0.0, 0.0], shade: [0.0; 4] } })
     }
 }

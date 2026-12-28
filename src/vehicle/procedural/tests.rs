@@ -337,6 +337,14 @@ fn the_steering_wheel_turns() {
     }
 }
 
+/// Few of the people at the wheel are bald: behind glass a bare head looks like a dummy's.
+#[test]
+fn most_drivers_have_hair() {
+    let hair: Vec<String> = (0..drivers::PEOPLE).map(|i| crate::charstudio::human::profile::resolve(&drivers::person(i).profile()).unwrap().hair_style).collect();
+    println!("{hair:?}");
+    assert!(hair.iter().filter(|h| *h == "bald").count() <= 2, "{hair:?}");
+}
+
 /// A driver sits in the car they are in: head under the roof, hands at the wheel, feet over the floor.
 #[test]
 fn drivers_fit_their_cars() {
