@@ -3750,6 +3750,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - A cut grain field shows stiff stalks cut off square in their drill rows, with fallen straw between, instead of combs.
 - Straw on a cut grain field lies as single stalks across each other; close by the ground no longer looks like a crust of
   chips. The cut stalks are straw-coloured everywhere, not green near the eye.
+- That straw lies thick in the windrows and in wisps elsewhere, with bare earth and wheel tracks between.
 - Vegetables in a field differ in size and green, stand a few fingers off their mark, and here and there one has failed.
 
 ### People: hems, trousers, ways to stand (people version 96)
