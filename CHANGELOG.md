@@ -3343,6 +3343,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
 
+### Market halls with a real ceiling
+- The open hall under a market house has floor boards on joists overhead, planed posts, and beams that reach the face of the wall they carry.
+
 ### Shops that sell what their sign says, Japanese streets with a face for each house
 - Shoe shops show shoes and boots, florists buckets of cut flowers and plants, and no two shops under one office block sell the same while there are other trades.
 - Japanese town houses differ in their lattices, upper windows, door curtains and lamps; only houses that sell something have curtains and lamps.
