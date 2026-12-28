@@ -3724,6 +3724,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Jeans are rubbed pale thread by thread, down the leg, instead of in soft cloudy patches on the thighs.
 - The seam on top of a shoulder is a thin line; it stood up as a plank with square ends.
 
+### Faces with ray tracing on
+- No black triangles on cheeks and no jagged edge of shade down a forehead: shadow rays no longer begin inside the head where it turns away from the sun. At arm's length a nose casts a whole shadow on the cheek.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
