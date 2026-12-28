@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Smooth doors, calmer bumpers
+- What car doors mirror of the road (the kerb, the lane line, the car's own shadow) has soft edges. The pale loops and dark patches on
+  a grey car's doors made the metal look dented.
+- A white bumper close before another car's headlamps is no longer as bright as a lit sign, and the road before those lamps is a little lighter.
+
 ### Life in the streets of old towns
 - In towns from before there were cars somebody of every house is on the way to the well, for wood or to the baker, craftspeople work before
   their door and children play in the street. They lived like people of today, most of them indoors, and the streets were empty.
