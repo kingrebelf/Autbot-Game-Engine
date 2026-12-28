@@ -13,6 +13,7 @@ use super::draw::Painter;
 use super::floorplan::{BuildingPlan, Door, Item, Level, Room, SLAB_M};
 use super::furniture::*;
 use super::geom::{hash_str, Axis, Obb, Rng};
+use super::halls::{self, Frame};
 use super::kit::*;
 use super::props::indoor::{Dresser, Spot};
 use crate::lights::EntityLight;
@@ -74,6 +75,9 @@ pub struct RoomSpec {
     #[serde(skip_serializing_if = "no_drop")]
     pub lower: f32,
     pub seed: u64,
+    /// Posts, girders and marked bays of sheds and parking decks (halls.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Frame>,
 }
 
 fn no_drop(v: &f32) -> bool {
@@ -652,6 +656,12 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
         f.dado = None;
         f.cornice = false;
         f.curtains = 0;
+        if kind == "parking_deck" {
+            // concrete as it left the forms, darker where tyres run
+            f.wall = floated([0.56, 0.56, 0.54]);
+            f.ceiling = floated([0.52, 0.52, 0.5]);
+            f.floor = laid(floated([0.42, 0.42, 0.41]));
+        }
     } else if work {
         f.floor = if e >= 3 { (Floor::Flags, stone, stone2) } else { laid(earth) };
         f.curtains = 0;
@@ -1019,6 +1029,8 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
             f.cornice = false;
             f.curtains = 0;
         }
+        // sheds: sheet metal above the blockwork
+        let sheets_from = room.frame.as_ref().filter(|q| q.clad && h > 3.6).map(|_| if h > 6.0 { 2.4 } else { 1.2 });
         let voids: Vec<[f32; 4]> = room.floor_voids.clone();
         for p in minus(room.rect, &voids) {
             lay_floor(&mut k, p, room.rect, &f.floor, &mut Rng::new(room.seed ^ 0xF1));
@@ -1064,6 +1076,9 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
             }
             if wall.id == M_WOOD {
                 sheets(&mut o, half, low, h, 0.0, 1.2, hs, &wall, room.seed ^ i as u64);
+            } else if let Some(y) = sheets_from {
+                skin(&mut o, -half, half, 0.0, y, 0.0, hs, &wall, uv);
+                halls::cladding(&mut o, half, y, h, hs, &plain([0.8, 0.81, 0.8], 0.45));
             } else {
                 skin(&mut o, -half, half, low, h, 0.0, hs, &wall, uv);
             }
@@ -1193,7 +1208,12 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
             let edge = |a: f32, b: f32| (b - a - ((b - a) / GRID).floor() * GRID) * 0.5;
             let (gx, gz) = (x0 + edge(x0, x1), z0 + edge(z0, z1));
             let m = if grid { ceiling_tile([0.9, 0.9, 0.88], GRID) } else { f.ceiling };
-            for [a, c, b, d] in minus(room.rect, &room.ceil_voids) {
+            let framed = room.frame.as_ref().filter(|_| room.ceil_voids.is_empty());
+            if let Some(q) = framed {
+                halls::draw(&mut k, q, room.rect, h, e < 5);
+            }
+            let sheeted = framed.is_some_and(|q| q.kind != halls::Kind::Deck);
+            for [a, c, b, d] in minus(room.rect, &room.ceil_voids).into_iter().filter(|_| !sheeted) {
                 let q = |x: f32, z: f32| if grid { [x - gx, z - gz] } else { [x, z + 50.0] };
                 k.quad_uv([v3(a, y, c), v3(b, y, c), v3(b, y, d), v3(a, y, d)], [q(a, c), q(b, c), q(b, d), q(a, d)], -Vec3::Y, &m, [0.92; 4]);
             }
@@ -1723,6 +1743,7 @@ pub(super) fn draw(pt: &mut Painter, p: &BuildingPlan, o: Obb, floor: f32, roof:
         let mut rooms = vec![];
         for r in &l.rooms {
             let mut q = RoomSpec { kind: r.kind.clone(), rect: r.rect, outdoor: r.outdoor, ceiling: covered && !r.outdoor, lower: Some(ceiling_of(p, l, li, r, s.wall_h)).filter(|h| *h < s.wall_h).unwrap_or(0.0), seed: hash_str(&r.id) ^ p.seed, ..Default::default() };
+            q.frame = if q.ceiling { halls::frame(&p.building, era_index(&era), l, r, s.wall_h) } else { None };
             q.floor_voids = l.voids.iter().copied().filter(|v| overlap(r.rect, *v)).collect();
             q.ceil_voids = above.map(|a| a.voids.iter().copied().filter(|v| overlap(r.rect, *v)).collect()).unwrap_or_default();
             for (i, (mid, _, t, len)) in sides(r.rect).into_iter().enumerate() {
@@ -1773,7 +1794,11 @@ pub(super) fn draw(pt: &mut Painter, p: &BuildingPlan, o: Obb, floor: f32, roof:
             }
         }
         let storey = StoreySpec { era: era.clone(), region: pt.region.clone(), tier: p.tier.clone(), building: p.building.clone(), level: li as u32, size: [w, s.wall_h, d], rooms };
-        let glass = walls_and_floors(pt, &s, &storey, l.y, t_int, t_ext);
+        let mut glass = walls_and_floors(pt, &s, &storey, l.y, t_int, t_ext);
+        // (posts and columns are part of the rooms' mesh, solid like the glass fronts)
+        for r in &storey.rooms {
+            glass.extend(r.frame.iter().flat_map(|f| f.solids(r.rect)).map(|q| [(q[0] + q[2] - w) * 0.5, 0.0, (q[1] + q[3] - d) * 0.5, (q[2] - q[0]) * 0.5, s.wall_h * 0.5, (q[3] - q[1]) * 0.5].map(r3c)));
+        }
         let size = Vec3::from(storey.size);
         s.put(pt, "room", Recipe::Rooms(storey.clone()), s.world(w * 0.5, l.y + s.wall_h * 0.5, d * 0.5), 0.0, size, 0.0, !glass.is_empty(), if glass.is_empty() { json!({"level": li}) } else { json!({"level": li, "solids": glass}) });
         let furnished = pt.storeys.is_none_or(|(a, b)| (a..=b).contains(&(li as u32)));
@@ -2018,6 +2043,9 @@ fn under_windows(pt: &Painter, s: &Site, l: &Level, r: &Room, seed: u64, taken: 
     }
 }
 
+/// The ribs of a shed's roof sheets, which a lamp's chain stops at.
+const RIBS: f32 = 0.05;
+
 /// Pieces that stand in rows of their own kind: three makes of each, so that no two neighbours are twins.
 const OFTEN: [&str; 12] = ["workstation", "desk", "computer_desk", "classroom_desk", "gondola", "display_shelf", "bookshelf", "book_stack", "low_book_stack", "cafe_table", "steel_shelving", "armchair"];
 
@@ -2043,14 +2071,15 @@ fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f3
         let flat = lamps.iter().filter(|l| l.0.item == "ceiling_panel").count() * 2 > lamps.len();
         let track = lamps.iter().all(|l| l.0.item == "track_spots");
         // (a wide disc close under the ceiling shines down like a panel: a pool below it, darker corners)
-        let disc = e >= 5 && lamps.iter().all(|l| l.0.size[1] < 0.15 && l.0.size[0] >= 0.25 && l.1[1] - up > mid - 0.25);
+        let hung = lamps.iter().all(|l| l.0.item == "high_bay");
+        let disc = hung || e >= 5 && lamps.iter().all(|l| l.0.size[1] < 0.15 && l.0.size[0] >= 0.25 && l.1[1] - up > mid - 0.25);
         q.round = if flat { 0.0 } else if track { -1.0 } else if e < 4 { 0.9 } else if disc { 0.15 } else { 0.6 };
         // (what is let into the ceiling or close under it throws no light on it)
         q.set_lamps(&lamps.iter().map(|(s, at, yaw)| {
             // (the plan keeps a square free for a rail, whichever way it runs)
             let deep = if s.item == "track_spots" { 0.12 } else { s.size[2] };
             let (a, b) = if yaw.sin().abs() > 0.7 { (deep, s.size[0]) } else { (s.size[0], deep) };
-            [at[0], r3c(if flat || lamps.len() > crate::roomlight::MAX_LAMPS || s.size[1] < 0.15 && at[1] - up > mid - 0.25 { mid - 0.004 } else { (at[1] + s.size[1] * 0.4 - up).min(mid - 0.03) }), at[2], a * 0.5, b * 0.5]
+            [at[0], r3c(if hung { at[1] + 0.05 - up } else if flat || lamps.len() > crate::roomlight::MAX_LAMPS || s.size[1] < 0.15 && at[1] - up > mid - 0.25 { mid - 0.004 } else { (at[1] + s.size[1] * 0.4 - up).min(mid - 0.03) }), at[2], a * 0.5, b * 0.5]
         }).collect::<Vec<_>>());
     }
     // lamps and candles on the furniture, as far as there is room for them
@@ -2111,8 +2140,9 @@ fn by_the_wall(q: Vec2, sideways: bool, r: &Room, l: &Level) -> Vec2 {
 fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, lamps_left: &mut i32) {
     let p = s.p;
     let old = era_index(&pt.era) < 4;
-    for r in &l.rooms {
+    for (ri, r) in l.rooms.iter().enumerate() {
         let seed = (hash_str(&r.id) ^ p.seed) % 11;
+        let frame = st.rooms.get(ri).and_then(|q| q.frame.as_ref());
         let (c, dim) = (Vec2::new((r.rect[0] + r.rect[2]) * 0.5, (r.rect[1] + r.rect[3]) * 0.5), Vec3::new(r.rect[2] - r.rect[0], s.wall_h, r.rect[3] - r.rect[1]));
         let mid = l.y + s.wall_h * 0.5;
         let top = ceiling_of(p, l, li, r, s.wall_h);
@@ -2153,6 +2183,18 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
                 if panels && !on_wall {
                     spec.item = "ceiling_panel".into();
                     spec.size = [0.6, 0.03, 0.6];
+                }
+                if let Some(f) = frame.filter(|_| !on_wall) {
+                    // sheds have big lamps on chains below the girders, parking decks battens between the beams
+                    let q = f.beside(q);
+                    let deck = f.kind == halls::Kind::Deck;
+                    let low = (f.clear(top) - 0.5).max(top - 2.2).max(2.6);
+                    spec.item = if deck { "batten" } else { "high_bay" }.into();
+                    spec.size = if deck { [1.25, 0.09, 0.13] } else { [0.44, r3c(top - RIBS - low), 0.44] };
+                    let yaw = if f.along_x { PI * 0.5 } else { 0.0 };
+                    let foot = if deck { top - 0.1 } else { low };
+                    lamps.push((spec, [r3c(q.x - c.x), r3c(foot - s.wall_h * 0.5), r3c(q.y - c.y)], r3c(yaw)));
+                    continue;
                 }
                 let local = if panels && !on_wall { [local[0], r3c(top - 0.036 - s.wall_h * 0.5), local[2]] } else { local };
                 lamps.push((spec, local, r3c(yaw)));
@@ -2206,6 +2248,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             under_windows(pt, s, l, r, seed, &taken, &mut small);
         }
         let mut whole = (!r.outdoor).then(|| Box::new(room_light(p, l, r, st, s.wall_h, top, &lamps, &lit, fire)));
+        let recorded = whole.is_some();
         // a room without lamps of its own is lit by its windows alone
         let unlit = |room| EntityLight { brightness: 1e-3, range: 0.1, shadows: false, room, ..Default::default() };
         if !small.is_empty() {
@@ -2228,7 +2271,8 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
                 }
                 let dim = Vec3::new(bay.x, dim.y, bay.y);
                 let room = whole.take();
-                if room.is_some() || *lamps_left > 0 && !(fire.is_some() && dim.x * dim.z < 25.0) {
+                // (the room's record lights all of it: a second lamp to a bay only made a bright spot on the ceiling)
+                if room.is_some() || !recorded && *lamps_left > 0 && !(fire.is_some() && dim.x * dim.z < 25.0) {
                     *lamps_left -= 1;
                     let reach = Vec2::new(dim.x, dim.z).length();
                     let brightness = (0.35 + dim.x * dim.z * 0.045).min(if nx * nz > 1.5 { 9.0 } else { 4.0 }) * if old { 0.5 } else { 1.0 };
