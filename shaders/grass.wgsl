@@ -55,27 +55,35 @@ fn tuft_crop(t: Tuft) -> i32 {
     return select(-1, i32((u >> 7u) & 31u), ((u >> 22u) & 3u) == 3u);
 }
 // How a field's plants are built: height and what it varies by, half-width of a blade, how far it leans, how far from the
-// foot the blades start; the colour at the foot and at the tip. (0 ripe grain, 1 young grain, 2 vegetables, 5 rice,
+// foot the blades start; how far late plants among the ripe stay green; the colour at the foot and at the tip. (0 ripe grain, 1 young grain, 2 vegetables, 5 rice,
 // 7 stubble, as the crop layers of entity.wgsl)
 const LEAF_FORM: f32 = 1000.0; // VOut.form of a broad leaf
-struct Crop { h: f32, dh: f32, w: f32, lean: f32, spread: f32, low: vec3f, top: vec3f };
+struct Crop { h: f32, dh: f32, w: f32, lean: f32, spread: f32, late: f32, low: vec3f, top: vec3f };
 // How far a place's grass is bunchgrass, by its tint: dry steppe and scrub stand in tussocks, a prairie is closed sod.
 fn bunch_of(tint: vec3f) -> f32 { return smoothstep(1.12, 1.24, tint.r / max(tint.g, 0.01)); }
 fn crop_look(c: i32) -> Crop {
     switch c {
-        case 0: { return Crop(0.72, 0.48, 0.0017, 0.16, 0.23, vec3f(0.105, 0.080, 0.040), vec3f(0.355, 0.262, 0.128)); }
-        case 1: { return Crop(0.20, 0.13, 0.0036, 0.55, 0.10, vec3f(0.050, 0.085, 0.024), vec3f(0.092, 0.150, 0.040)); }
-        case 2: { return Crop(0.26, 0.13, 0.0560, 0.95, 0.03, vec3f(0.046, 0.078, 0.032), vec3f(0.066, 0.112, 0.046)); }
-        case 5: { return Crop(0.46, 0.20, 0.0042, 0.50, 0.05, vec3f(0.050, 0.082, 0.022), vec3f(0.115, 0.165, 0.042)); }
-        default: { return Crop(0.13, 0.07, 0.0021, 0.12, 0.23, vec3f(0.230, 0.180, 0.095), vec3f(0.335, 0.270, 0.150)); }
+        case 0: { return Crop(0.72, 0.48, 0.0017, 0.16, 0.23, 1.0, vec3f(0.105, 0.080, 0.040), vec3f(0.355, 0.262, 0.128)); }
+        case 1: { return Crop(0.20, 0.13, 0.0036, 0.55, 0.10, 0.0, vec3f(0.050, 0.085, 0.024), vec3f(0.092, 0.150, 0.040)); }
+        case 2: { return Crop(0.26, 0.13, 0.0560, 0.95, 0.03, 0.0, vec3f(0.050, 0.078, 0.027), vec3f(0.076, 0.112, 0.038)); }
+        case 5: { return Crop(0.46, 0.20, 0.0042, 0.50, 0.05, 0.0, vec3f(0.050, 0.082, 0.022), vec3f(0.115, 0.165, 0.042)); }
+        default: { return Crop(0.13, 0.07, 0.0021, 0.12, 0.23, 0.04, vec3f(0.230, 0.180, 0.095), vec3f(0.335, 0.270, 0.150)); }
     }
 }
+// What sets one plant of a planted row apart from its neighbours (x, y: about -0.7 to 0.7). Noise, not a hash: the tufts
+// that make up one plant lie a hair apart and must all get the same answer.
+fn plant_of(p: vec2f) -> vec2f { return vec2f(vnoise_d(p * 1.9, 69u).x, vnoise_d(p * 1.7 + 5.3, 70u).x); }
 // How tall a crop stands at a place, about 1: richer and poorer soil a few strides across, and hollows where wind and rain
 // have pressed it down (x: height, y: how far it is laid, 0 to 1). A field all of one height is a cut block.
 fn crop_stand(crop: i32, p: vec2f) -> vec2f {
     let a = vnoise_d(p * 0.085, 63u).x;
     let b = vnoise_d(p * 0.31 + 7.7, 64u).x;
     let laid = select(0.0, smoothstep(0.36, 0.68, vnoise_d(p * vec2f(0.055, 0.085) + 31.0, 65u).x + 0.22 * b), crop == 0);
+    if (crop == 2) {
+        // (cabbage beside cabbage: one has made twice the leaf of the next, and here and there one never took)
+        let one = plant_of(p);
+        return vec2f((1.18 + 0.25 * a + 0.20 * b + 0.48 * one.x) * mix(0.30, 1.0, smoothstep(-0.66, -0.48, one.y)), 0.0);
+    }
     return vec2f((1.0 + 0.50 * a + 0.42 * b) * (1.0 - 0.26 * laid), laid);
 }
 // How tall the plants stand for being near the field's edge, 0.40 to 1: poor and trodden, so the crop rises from its margin
@@ -90,10 +98,17 @@ fn crop_color(k: Crop, p: vec2f, s: u32, t: f32, rim: f32) -> vec3f {
     let drift = vnoise_d(p * 0.06, 61u).x;
     let small = vnoise_d(p * 0.23, 62u).x;
     let ripe = k.top.r > k.top.g;
+    let planted = k.w > 0.02;
     var c = mix(k.low, k.top, smoothstep(0.05, 0.85, t)) * (0.68 + 0.54 * rand_u(s + 41u) + 0.50 * drift + 0.32 * small);
-    c *= mix(vec3f(1.0), vec3f(0.72, 1.00, 0.68), smoothstep(-0.05, 0.6, -drift)) * mix(vec3f(1.07, 0.98, 0.86), vec3f(0.90, 1.02, 1.04), rand_u(s + 43u));
+    // (straw that has been cut stays straw, and a leaf crop pales on poor soil instead of turning blue)
+    c *= mix(vec3f(1.0), select(vec3f(0.72, 1.00, 0.68), vec3f(1.14, 1.04, 0.80), planted), smoothstep(-0.05, 0.6, -drift) * select(1.0, k.late, ripe)) * mix(vec3f(1.07, 0.98, 0.86), vec3f(0.90, 1.02, 1.04), rand_u(s + 43u));
+    if (planted) {
+        // each plant its own green: a deep one, a yellowish one, one that is starving
+        let one = plant_of(p);
+        c *= mix(vec3f(1.0), select(vec3f(0.74, 0.86, 0.84), vec3f(1.42, 1.16, 0.78), one.y > 0.0), smoothstep(0.05, 0.50, abs(one.y))) * (1.0 + 0.30 * one.x);
+    }
     if (ripe) {
-        let late = clamp(0.80 * (1.0 - smoothstep(0.42, 0.98, rim)) + 0.40 * smoothstep(0.25, 0.75, -small - 0.4 * drift), 0.0, 1.0);
+        let late = k.late * clamp(0.80 * (1.0 - smoothstep(0.42, 0.98, rim)) + 0.40 * smoothstep(0.25, 0.75, -small - 0.4 * drift), 0.0, 1.0);
         c = mix(c, mix(vec3f(0.060, 0.074, 0.026), vec3f(0.172, 0.166, 0.070), t) * (0.75 + 0.5 * rand_u(s + 44u)), step(rand_u(s + 47u), late) * 0.8 + 0.2 * late);
     }
     return c;
@@ -560,11 +575,10 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
             let sunk = select(1.0, 1.0 - smoothstep(UNDER_FROM, UNDER_TO, away), under);
             height = (0.105 + 0.035 * r2 + 0.03 * vnoise_d(p * 0.31 + 7.7, 64u).x) * select(1.0, 0.45, r3 > 0.86) * mix(0.8, 1.0, crop_rim(tuft)) * sunk;
             lean = 0.05 + 0.40 * r3 * r3;
-            lying = under && rand_u(bseed + 40u) < 0.42;
+            lying = under && rand_u(bseed + 40u) < 0.66;
             if (lying) {
                 root = p + (vec2f(rand_u(bseed + 1u), rand_u(bseed + 5u)) - 0.5) * SPACING * 1.15;
-                height = (0.05 + 0.22 * r2 * r2) * sunk;
-                width *= 0.8;
+                height = (0.06 + 0.30 * r2 * r2) * sunk;
             }
         }
     }
@@ -662,6 +676,8 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     if (cb.mown) { c = mown_tone(c); }
     if (wood) { c = wood_tone(c, bseed, t); }
     if (crop >= 0) { c = crop_color(crop_look(crop), p, bseed, t, crop_rim(tuft)) * select(vec3f(1.0), vec3f(0.62, 0.86, 0.62), crop == 0 && blade < 3u && oats(h0)); }
+    // (straw on the ground: some still shines, some has lain in the rain and gone grey)
+    if (stubble && lying) { c = mix(vec3f(0.150, 0.122, 0.078), vec3f(0.345, 0.280, 0.160), rand_u(bseed + 42u)); }
     o.color = c * (1.0 + 0.22 * gust * t * min(G.fog.w, 1.5));
     if (crop == 2) { o.form = LEAF_FORM + r3; } else if (o.form == 0.0 && !culm) { o.form = 0.02 + 0.96 * rand_u(bseed + 15u); }
     o.t = select(t, th, o.form < 0.0);

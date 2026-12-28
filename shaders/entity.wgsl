@@ -2154,6 +2154,34 @@ fn field_leaf(uv: vec2f, size: f32, tone: vec3f) -> Mt {
     return o;
 }
 
+// Loose straw on the ground, stalk by stalk, lying across each other every way: x how far a stalk covers the place, y its
+// tone, z how far the place is in the shade of one. A stalk thinner than a pixel (fw) covers it in part.
+fn loose_straw(uv: vec2f, fw: f32) -> vec3f {
+    var o = vec3f(0.0);
+    for (var i = 0u; i < 6u; i++) {
+        // (each layer its own way round and its own size, from broken bits to whole stalks)
+        let a = 0.35 + f32(i) * 2.0944 + select(0.0, 0.62, i > 2u);
+        let size = 1.25 - 0.15 * f32(i);
+        var q = (vec2f(dot(uv, vec2f(cos(a), sin(a))), dot(uv, vec2f(-sin(a), cos(a)))) + f32(i) * vec2f(1.37, 2.11)) / size;
+        // (one stalk a cell, 21 by 4 cm, at most; no two rows of cells start alike, or bare bands run through it all)
+        q.x += 0.21 * h1(vec2f(floor(q.y / 0.04), 0.0), 331u + i);
+        let c = floor(q / vec2f(0.21, 0.04));
+        let r = h1(c, 301u + i);
+        if (r > 0.70) { continue; }
+        let r2 = h1(c, 311u + i);
+        let r3 = h1(c, 321u + i);
+        let e = q - (c + 0.5) * vec2f(0.21, 0.04);
+        let along = e.x - (r2 - 0.5) * 0.05;
+        let bow = 0.9 * (r3 - 0.5) * along * along;
+        let off = e.y - (r3 - 0.5) * 0.014 - along * (fract(r * 91.0) - 0.5) * 0.24 - bow;
+        let half = 0.0009 + 0.0013 * fract(r * 53.0);
+        let on = (1.0 - smoothstep(half, half + fw / size + 0.0004, abs(off))) * step(abs(along), 0.035 + 0.045 * r2) * min(1.0, 3.0 * half * size / max(fw, 1e-4));
+        o.z = max(o.z, (1.0 - smoothstep(0.0, 0.007, abs(off - 0.003))) * step(abs(along), 0.035 + 0.045 * r2));
+        if (on > o.x * 0.5) { o = vec3f(max(on, o.x), (0.55 + 0.75 * fract(r * 37.0)) * (1.0 - 0.35 * min(off * off / (half * half), 1.0)), o.z); }
+    }
+    return o;
+}
+
 fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
     let n = fbm_aa(uv * 0.08, 4u, 261u, 0.08, fw);
     let n2 = fbm_aa(uv * 0.9, 3u, 262u, 0.9, fw);
@@ -2186,7 +2214,21 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
             let tl = fract(y / 12.0) * 12.0;
             let tram = 1.0 - smoothstep(0.12, 0.3, min(abs(tl - 5.0), abs(tl - 6.9)) + 0.06 * n2);
             // (between the stalks: earth with chaff and broken straw on it)
-            let mat = smoothstep(0.35, 0.8, st.h + 0.25 * n2) * select(0.45, 0.75, layer == 7u);
+            var mat = smoothstep(0.35, 0.8, st.h + 0.25 * n2) * select(0.45, 0.75, layer == 7u);
+            let close = 1.0 - smoothstep(0.012, 0.075, fw);
+            if (layer == 7u && close > 0.0) {
+                // (close by the scan of a thatch is a crust of chips: there the straw is stalks, on earth with a little chaff)
+                mat = mix(mat, 0.42 + 0.16 * n2, close);
+                o.h *= 1.0 - close;
+                o.g *= 1.0 - 0.7 * close;
+                // (fw is a pixel's long side on the ground; its mean one is what a stalk lying any way has to cover)
+                let ls = loose_straw(uv + 0.01 * n2, min(fw, sqrt(fw * 0.004)));
+                var base = mt_over(ground, o, mix(mat, cover, paint) * (1.0 - 0.8 * tram));
+                base.ao *= 1.0 - 0.35 * ls.z * close;
+                var stalk = mt(vec3f(0.300, 0.240, 0.140) * ls.y, base.h, 0.7);
+                stalk.g = base.g * 0.3;
+                return mt_over(base, stalk, ls.x * close);
+            }
             return mt_over(ground, o, mix(mat, cover, paint) * (1.0 - 0.8 * tram));
         }
         case 1u: {

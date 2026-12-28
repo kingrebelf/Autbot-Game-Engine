@@ -3735,6 +3735,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - What a village field grows depends on its place alone. It also depended on its number in the list, so many fields of a
   village changed their crop when one far away was left out.
 - A cut grain field shows stiff stalks cut off square in their drill rows, with fallen straw between, instead of combs.
+- Straw on a cut grain field lies as single stalks across each other; close by the ground no longer looks like a crust of
+  chips. The cut stalks are straw-coloured everywhere, not green near the eye.
+- Vegetables in a field differ in size and green, stand a few fingers off their mark, and here and there one has failed.
 
 ### People: hems, trousers, ways to stand (people version 96)
 - Hems lie where their stitches and ribs are: T-shirts, shirts and jackets end in a sewn border, jumpers and hoodies in a
