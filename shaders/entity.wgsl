@@ -5700,10 +5700,12 @@ const DYES_SUIT: array<vec3f, 8> = array<vec3f, 8>(
     vec3f(0.030, 0.042, 0.080), vec3f(0.070, 0.073, 0.080), vec3f(0.050, 0.038, 0.030), vec3f(0.026, 0.028, 0.034));
 const DYES_DENIM: array<vec3f, 5> = array<vec3f, 5>(
     vec3f(0.030, 0.045, 0.085), vec3f(0.060, 0.095, 0.17), vec3f(0.12, 0.17, 0.27), vec3f(0.020, 0.021, 0.025), vec3f(0.095, 0.10, 0.11));
-// before bought dyes: undyed wool, walnut, weld, madder, woad
-const DYES_OLD: array<vec3f, 8> = array<vec3f, 8>(
+// before bought dyes: undyed wool, walnut, weld, madder, woad, and what one gives over the other
+const DYES_OLD: array<vec3f, 16> = array<vec3f, 16>(
     vec3f(0.33, 0.28, 0.20), vec3f(0.17, 0.13, 0.090), vec3f(0.080, 0.052, 0.032), vec3f(0.13, 0.12, 0.060),
-    vec3f(0.17, 0.060, 0.038), vec3f(0.065, 0.090, 0.13), vec3f(0.20, 0.145, 0.065), vec3f(0.11, 0.105, 0.095));
+    vec3f(0.17, 0.060, 0.038), vec3f(0.065, 0.090, 0.13), vec3f(0.20, 0.145, 0.065), vec3f(0.11, 0.105, 0.095),
+    vec3f(0.030, 0.042, 0.075), vec3f(0.42, 0.39, 0.33), vec3f(0.11, 0.15, 0.19), vec3f(0.050, 0.047, 0.045),
+    vec3f(0.095, 0.036, 0.032), vec3f(0.060, 0.075, 0.050), vec3f(0.24, 0.23, 0.215), vec3f(0.25, 0.115, 0.055));
 
 const DYES_HAIR: array<f32, 4> = array<f32, 4>(0.40, 0.68, 1.0, 1.25);
 
@@ -5735,7 +5737,7 @@ fn redye(o: PbrOut, dye: u32) -> PbrOut {
     let h = hash2(own, c.x + c.y * 53 + c.z * 2809, 962u + kind) >> 3u;
     var to = DYES_TOP[h & 15u];
     if (what == 3u) {
-        to = DYES_OLD[h & 7u];
+        to = DYES_OLD[h & 15u];
     } else if (kind == STUFF_DENIM) {
         to = DYES_DENIM[h % 5u];
     } else {

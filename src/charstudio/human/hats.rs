@@ -154,7 +154,7 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
             }
         };
         let mut c = Cloth::from_skin(b, |q| if q.y > 5.9 && q.x.abs() < 1.1 { edge(q) } else { -1.0 });
-        c.refine(if small { 0.011 } else { 0.03 });
+        c.refine(if small { 0.011 } else if k == "bonnet" { 0.03 } else { 0.02 });
         c.trim(|v| edge(v.b));
         let puff = |v: &Cv| -> f32 {
             match k {
@@ -182,6 +182,39 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
                     let low = (q - s).dot(nrm[i]);
                     c.v[i].p = q + nrm[i] * (0.05 * u - low).max(0.0);
                 }
+            }
+        }
+        // (drawn tight all round, a kerchief and a coif were bald heads in beige)
+        let falls = k == "headscarf";
+        let add: Vec<f32> = c
+            .v
+            .iter()
+            .map(|v| {
+                let (q, turn) = (v.b, v.b.x.atan2(-v.b.z));
+                let behind = sstep(0.25, -0.55, q.z);
+                let low = sstep(7.45, 6.25, q.y);
+                let band = 0.05 * (-((edge(q) - 0.14) / 0.10).powi(2)).exp();
+                if falls {
+                    let folds = (turn * 11.0 + 1.3 * (turn * 3.0 + 0.7).sin()).sin();
+                    band + 0.022 * folds * behind + 0.022 * (1.0 - low) * (q.x * 8.0 + 2.0 * (q.z * 2.6).sin()).sin()
+                } else {
+                    // the seam from brow to nape, and the gathers it is drawn together in
+                    0.045 * (-(q.x / 0.09).powi(2)).exp() + band + behind * low * 0.035 * (turn * 12.0).cos()
+                }
+            })
+            .collect();
+        if k != "bonnet" {
+            for i in 0..c.v.len() {
+                c.v[i].p += nrm[i].with_y(nrm[i].y.max(0.0)) * add[i] * u;
+            }
+        }
+        if k != "bonnet" {
+            // (ears pressed flat: drawn round each, the cloth was skin of another colour)
+            let (mid, rad) = ring(ward, 7.95, 64, None);
+            let most = (rad[16] + rad[48]) * 0.5 + 0.14 * u;
+            for v in c.v.iter_mut().filter(|v| v.b.x.abs() > 0.7 && v.b.y < 8.0) {
+                let x = v.p.x - mid.x;
+                v.p.x = mid.x + x.signum() * x.abs().min(most);
             }
         }
         let ws = vec![head; c.v.len()];
@@ -242,6 +275,11 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
             finish(&mut h, ward);
             extra.push(h);
         }
+        if falls {
+            let cap = std::mem::take(&mut piece.pos);
+            extra.push(fall(ward, g, stuff, small, &cap));
+            piece.pos = cap;
+        }
         finish(&mut piece, ward);
     }
     // --- the scalp under it
@@ -258,6 +296,100 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
     }
     let _ = r;
     (piece, extra, cover)
+}
+
+/// The part of a kerchief that lies over the crown (`cap`: the cloth drawn round the head) and falls over the neck to the shoulders, in folds.
+fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3]) -> Piece {
+    ward.stand();
+    let b = ward.body;
+    let u = b.unit;
+    let form = ward.form();
+    let (n, rows) = if small { (56usize, 26usize) } else { (20, 11) };
+    let (c, _) = ring(ward, 7.55, 64, None);
+    // (how far the head and what is round it reach that way; the ears smoothed over)
+    let reach = |d: Vec3| {
+        let (r, w) = cap.iter().fold((0.0, 1e-9), |a, q| {
+            let o = *q - c;
+            let k = ((o.normalize_or_zero().dot(d) - 1.0) * 60.0).exp();
+            (a.0 + o.length() * k, a.1 + k)
+        });
+        r / w
+    };
+    let (head, trunk) = (b.bone("head"), b.bone("spine_03"));
+    let mut h = Piece::new("hat_fall", Mat::Cloth("hat".into()));
+    h.tint = g.color;
+    h.stuff = Some(stuff);
+    for i in 0..=n {
+        let s = i as f32 / n as f32 * 2.0 - 1.0;
+        let turn = s * 1.68;
+        let a = turn + TAU * 0.5;
+        let dir = Vec3::new(a.sin(), 0.0, a.cos());
+        let long = 1.95 + 0.75 * turn.cos();
+        let fold = (turn * 8.0 + 1.2 * (turn * 3.0 + 0.7).sin()).sin();
+        let mut out = 0.0f32;
+        let side = reach(dir);
+        for j in 0..=rows {
+            let t = j as f32 / rows as f32;
+            // over the crown for the first third, then down
+            let over = (t / 0.34).min(1.0);
+            let t = ((t - 0.34) / 0.66).max(0.0);
+            let mut q = if over < 1.0 {
+                let tip = 0.30 + (TAU / 4.0 - 0.30) * over;
+                let d = Vec3::Y * tip.cos() + dir * tip.sin();
+                c + d * (reach(d) + (-0.05 + 0.13 * sstep(0.0, 0.35, over) + 0.035 * over * over * fold) * u)
+            } else {
+                let d = (side + (0.08 - 0.22 * sstep(0.05, 0.6, t) + (0.035 + 0.075 * t) * fold) * u).max(out);
+                c + dir * d - Vec3::Y * t * long * u
+            };
+            // (the form has no head: beside the top of its neck it would push the cloth off that)
+            if t > 0.4 {
+            for _ in 0..3 {
+                if let Some(k) = form.touch(q, super::drape::TRUNK, 6) {
+                    let need = (0..3).map(|m| ward.out[k.r[m] as usize] * k.w[m]).sum::<f32>() + 0.009 + 0.004 * fold;
+                    if k.d < need {
+                        q += (k.n * Vec3::new(1.0, 0.35, 1.0)).normalize_or(dir) * (need - k.d);
+                    }
+                }
+            }
+            // (what the shoulders push out stays out below them)
+            if t > 0.55 {
+                out = out.max((q - c).dot(dir) - 0.10 * u);
+            }
+            }
+            h.pos.push(q);
+            h.uv.push([turn * 1.0, over * 1.2 + t * long]);
+            let mut w = W::default();
+            let k = 0.9 * sstep(0.35, 1.0, t);
+            w.add(head, 1.0 - k);
+            w.add(trunk, k);
+            h.weights.push(w.limited());
+        }
+    }
+    let m = rows as u32 + 1;
+    for i in 0..n as u32 {
+        for j in 0..rows as u32 {
+            let (p, q) = (i * m + j, (i + 1) * m + j);
+            h.tris.extend([[p, p + 1, q], [p + 1, q + 1, q]]);
+        }
+    }
+    h.nrm = super::mesh_normals(&h.pos, &h.tris);
+    // (faces outwards, and its inside shows beside the neck)
+    let mid = ((n / 2) as u32 * m + m / 2) as usize;
+    if h.nrm[mid].z > 0.0 {
+        h.tris.iter_mut().for_each(|t| t.swap(1, 2));
+        h.nrm.iter_mut().for_each(|v| *v = -*v);
+    }
+    let k = h.pos.len();
+    for i in 0..k {
+        h.pos.push(h.pos[i] - h.nrm[i] * 0.0012);
+        h.nrm.push(-h.nrm[i]);
+        h.uv.push(h.uv[i]);
+        h.weights.push(h.weights[i]);
+    }
+    let inside: Vec<[u32; 3]> = h.tris.iter().map(|t| [t[0] + k as u32, t[2] + k as u32, t[1] + k as u32]).collect();
+    h.tris.extend(inside);
+    finish(&mut h, ward);
+    h
 }
 
 /// A stiffened sheet from its root to its edge and back underneath: how far out (0..1), how far up (metres).
