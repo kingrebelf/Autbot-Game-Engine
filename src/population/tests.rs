@@ -1106,3 +1106,18 @@ fn midday_survey() {
         }
     }
 }
+
+/// Residents get no more bodies than the vertices for animated models allow: past that they would stand in their rest pose.
+#[test]
+fn a_crowd_leaves_room_for_who_else_is_animated() {
+    let (budget, each) = (4_500_000, 11_000);
+    let fit = |others: usize, n: usize| bodies::that_fit(400, budget, others + n * each, n * each, n);
+    assert_eq!(fit(0, 0), 400);
+    assert_eq!(fit(0, 400), 400);
+    // five close people a game has made
+    let n = fit(700_000, 400);
+    assert!(n < 400 && 700_000 + n * each <= budget && 700_000 + (n + 2) * each > budget, "{n}");
+    // (the same answer once they have made room)
+    assert_eq!(fit(700_000, n), n);
+    assert_eq!(fit(5_000_000, 10), 0);
+}

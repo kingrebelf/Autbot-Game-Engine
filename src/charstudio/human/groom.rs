@@ -834,6 +834,12 @@ struct Layer {
     roll: f32,
 }
 
+/// How surely hair hides vertex `i` of the body, 0..1: all of it where it stands thick, nothing at the hairline.
+pub fn hides(r: &Resolved) -> impl Fn(usize) -> f32 {
+    let (me, bald, p) = (own(r), r.hair_style == "bald", pack());
+    move |i| if bald || p.base[i].y < 6.5 || is_ear(p.base[i]) { 0.0 } else { sstep(0.80, 0.97, scalp(p.base[i], me.back, me.line)) }
+}
+
 /// Hair on the head, under a hat if there is one.
 pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     if r.hair_style == "bald" {
@@ -1780,6 +1786,52 @@ mod tests {
                 let over = p.pos.iter().filter(|v| (v.x.abs() - e.x.abs()).abs() < 0.012 && (v.y - e.y).abs() < 0.007 && v.z > e.z).count();
                 assert!(over < 12, "{style} {sex} {age}: {over} places before the eyes");
             }
+        }
+    }
+
+    /// The scalp of a light body has fewer corners than the shade of hair over it: none of it may come out through that
+    /// (it did, as pale specks on dark hair).
+    #[test]
+    fn no_scalp_shows_through_the_hair_of_a_crowd() {
+        for (style, sex, seed) in [("long", 0, 60), ("short", 1, 61), ("bob", 0, 66), ("buzz", 1, 7), ("ponytail", 0, 8), ("curly", 0, 9)] {
+            let v = json!({"seed": seed, "sex": sex, "age": 28, "hair": {"style": style}, "detail": "crowd"});
+            let r = crate::charstudio::human::profile::resolve(&v).unwrap();
+            let c = crate::charstudio::human::generate(&r);
+            let hid = hides(&r);
+            let skin = c.pieces.iter().find(|x| x.mat == Mat::Skin).unwrap();
+            let hair = hair_of(&c);
+            // the shade is laid first, on the scalp's own triangles
+            let shade: Vec<[Vec3; 3]> = hair.tris.iter().filter(|t| t.iter().all(|&i| hair.ref_w[i as usize] == [1.0, 0.0, 0.0] && hid(hair.refs[i as usize][0] as usize) > 0.99)).map(|t| t.map(|i| hair.pos[i as usize])).collect();
+            let (mut seen, mut out) = (0, vec![]);
+            for t in skin.tris.iter().filter(|t| t.iter().all(|&i| hid(skin.bound[i as usize] as usize) > 0.99)) {
+                let at = t.map(|i| skin.pos[i as usize]);
+                let n = t.iter().map(|&i| skin.nrm[i as usize]).sum::<Vec3>().normalize();
+                for w in [[1.0, 1.0, 1.0], [1.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 0.0, 1.0], [4.0, 1.0, 1.0], [1.0, 4.0, 1.0], [1.0, 1.0, 4.0]] {
+                    let x = (at[0] * w[0] + at[1] * w[1] + at[2] * w[2]) / (w[0] + w[1] + w[2]);
+                    // how far under the shade it lies (below nothing: over it)
+                    let under = shade.iter().filter_map(|s| {
+                        let (a, b) = (s[1] - s[0], s[2] - s[0]);
+                        let f = a.cross(b);
+                        let d = f.dot(n);
+                        if d.abs() < 1e-12 {
+                            return None;
+                        }
+                        let u = f.dot(s[0] - x) / d;
+                        let q = x + n * u - s[0];
+                        let (i, j) = (q.cross(b).dot(f) / f.dot(f), a.cross(q).dot(f) / f.dot(f));
+                        (i >= 0.0 && j >= 0.0 && i + j <= 1.0 && u.abs() < 0.02).then_some(u)
+                    }).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+                    if let Some(u) = under {
+                        seen += 1;
+                        if u < 0.0 {
+                            out.push(u * 1000.0);
+                        }
+                    }
+                }
+            }
+            out.sort_by(f32::total_cmp);
+            eprintln!("{style}: {} of {seen} places over the shade, at worst {:?} mm", out.len(), out.first());
+            assert!(seen > 300 && out.is_empty(), "{style}: {} of {seen} places of the scalp stand out of the hair, by up to {:?} mm", out.len(), out.first());
         }
     }
 
