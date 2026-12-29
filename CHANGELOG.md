@@ -75,6 +75,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Parking decks have cars in part of the marked bays: the same cars, paints and levels of detail as on the street, of the year of
   the town.
 
+### Big doors and old lamps
+- Hangars and works halls are one great hall behind sliding doors, with offices and workshops in a row at the back. The doors show
+  from inside as they are built: leaves on two tracks, frames and braces, window panes, drives and a girder on top. High
+  windows light the side walls.
+- Factories of the industrial age have rows of hanging lamps under the roof instead of gas lamps on the walls.
+
 ### Edges of brooks
 - Brooks are at least two and a half metres wide, and their banks less steep: a narrow one was cut by dams of dry stones, and its bank
   had torn edges.
@@ -1213,6 +1219,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   straw under plaster, on a stone foot and under a small tiled roof (`earth_wall`), without the same bare bricks at every post. Earth
   streets have damp and swept places and straw.
 - Downtown corners: a joint divides the paving of a block from the slabs of the pavement, which used to cut across each other.
+- Contact shade reads the lie of the ground right beside low edges: hardly a dark line is left along the foot of paths that lie on it.
 - Old towns: footpaths between houses lie in the grass instead of on it: no step along them, earth as dull as the lawn's own, thin grass at their edges.
 - Old towns: ways to doors and yards of bare earth have no ruled edge any more, the grass closes over them, and they follow the land
   instead of standing out over a slope. An earth lane ends under the stones of the street it runs into. The bare strip along the foot of a house is left
@@ -3856,6 +3863,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - **Nobody a game places is left in the rest pose by a crowd**: 400 residents fill `animated_vertex_budget` by themselves, and
   whoever was made after them stood with their arms held out. What a game or a tool places may go a third past the budget,
   and residents get no more bodies than fit.
+- A man's hairline rounds off at the temple instead of turning a square corner, and wanders a little more (`charstudio-106`).
 
 ## 0.1.0
 

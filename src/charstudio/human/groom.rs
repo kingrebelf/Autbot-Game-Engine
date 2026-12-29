@@ -202,10 +202,11 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     // --- over the forehead and up into the temples
     let peak = 0.05 * line[0] * (1.0 - sstep(0.0, 0.16, x));
     // (it wanders by some millimetres, slowly and quickly: one even bow is a wig's)
-    let ragged = 0.022 * (q.x * 9.0 + line[2] * 13.0).sin() + 0.014 * (q.x * 23.0 + line[1] * 9.0).sin() + 0.009 * (q.x * 61.0 + line[2] * 20.0).sin();
-    // (a man's turns a corner at the temple, though a round one; a woman's runs down in one bow)
-    let turn = if back < 0.0 { 0.27 } else { 0.38 + 0.11 * b };
-    let edge = |x: f32| 0.045 * sstep(0.12, 0.42, x) - 0.66 * sstep(turn, 0.80 - 0.04 * b, x);
+    let ragged = 0.026 * (q.x * 9.0 + line[2] * 13.0).sin() + 0.018 * (q.x * 23.0 + line[1] * 9.0).sin() + 0.011 * (q.x * 61.0 + line[2] * 20.0).sin();
+    // (a man's turns down at the temple, slowly at first: along one curve that began at the corner of the forehead it was as
+    // square as a barber cuts it. A woman's runs down in one bow)
+    let down = |x: f32| if back < 0.0 { sstep(0.27, 0.80, x) } else { ((x - 0.22 - 0.13 * b) / (0.58 - 0.17 * b)).clamp(0.0, 1.0).powf(1.6) };
+    let edge = |x: f32| 0.045 * sstep(0.12, 0.42, x) - 0.66 * down(x);
     let bay = |x: f32| 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x));
     // (as much brow over the eyes as nose below them; the first hairs are thin, so one sees it begin a finger higher.
     // A hairline that goes back started where a young one is)

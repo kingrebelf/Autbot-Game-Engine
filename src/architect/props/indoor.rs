@@ -361,6 +361,9 @@ impl<'a> Dresser<'a> {
             let n = if d.axis == Axis::X { Vec2::Y } else { Vec2::X };
             out.push(Taken { r: around(d.pos(), n, d.width + 0.3, 2.3, 0.0), from: 0.0, way: true });
         }
+        if let Some(g) = super::super::halls::gate(&self.p.building, &self.r.kind, self.r.rect, self.p.floor_height_m) {
+            out.push(Taken { r: [g.x[0] - 0.6, 0.0, g.x[1] + 0.6, self.r.rect[1] + 1.6], from: 0.0, way: true });
+        }
         out.extend(self.l.voids.iter().map(|v| Taken { r: [v[0] - 0.5, v[1] - 0.5, v[2] + 0.5, v[3] + 0.5], from: 0.0, way: false }));
         out
     }
