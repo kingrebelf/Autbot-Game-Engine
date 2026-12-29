@@ -86,7 +86,7 @@ Add an entry to `props`:
 - `skin`: another file of the library to take the textures from, for a light model that lost its own.
 - `metal`: how much of its colour and shine bare metal keeps (0.3 makes old iron of new steel).
 - `parts`: more files to put with the first, each with `at` (metres), `turn`, `tip` and `roll`. `tip` lays a model on its back, `roll`
-  on its side.
+  on its side. `hide` names nodes of the file to leave out (the wet mortar in a hod).
 - `fade`: how much of the strength of its colours it keeps (0.6 calms down bright orange pine).
 - `atlas`: for a model stored without textures, the start of their names (`..._albedo.jpg`, `_orm.jpg`, `_normal.jpg`).
 - `texture`: textures of at most so many pixels, where 512 are too few.

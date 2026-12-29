@@ -231,6 +231,8 @@ class Pack:
         while todo:
             i, m = todo.pop()
             n = nodes[i]
+            if n.get("name") in part.get("hide", []):
+                continue
             m = mul(m, local(n))
             todo += [(k, m) for k in n.get("children", [])]
             if "mesh" not in n:

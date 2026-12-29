@@ -32,6 +32,10 @@
     {"id": "drum_modern", "kind": "drum", "years": [1978, 2080], "file": "Prop Library/03.01 Containers & storage/Barrel/modern/Barrel_modern_clean_LOD2.glb", "turn": 180},
     {"id": "crate_modern_large", "kind": "crate", "years": [1970, 2080], "file": "Prop Library/03.01 Containers & storage/Crate/modern/Crate_large_modern_LOD2.glb"},
     {"id": "crate_modern_medium", "kind": "crate", "years": [1970, 2080], "file": "Prop Library/03.01 Containers & storage/Crate/modern/Crate_medium_modern_LOD2.glb"},
+    {"id": "mason_tools", "kind": "mason_tools", "years": [1970, 2080], "tris": 12500, "file": "Prop Library/03.01 Containers & storage/Crate/modern/Crate_medium_modern_LOD2.glb", "parts": [
+      {"file": "Prop Library/06.01 By function (build per era)/Mortar Hod/modern/mortar_hod_worn_LOD2.glb", "at": [0.12, 0.629, 0.311], "tip": 22, "hide": ["mortar_load"]},
+      {"file": "Prop Library/06.01 By function (build per era)/Float/modern/float_worn_LOD2.glb", "at": [-0.14, 0.665, -0.05], "turn": 25},
+      {"file": "Prop Library/06.01 By function (build per era)/Trowel/modern/trowel_worn_LOD2.glb", "at": [0.138, 0.649, 0.1], "turn": 15}]},
     {"id": "pallet_goods", "kind": "pallet", "years": [1960, 2080], "file": "Prop Library/03.01 Containers & storage/Pallet, Skid with Stacked Goods/modern/Pallet_modern_clean_LOD2.glb"},
     {"id": "ibc_tote", "kind": "ibc", "years": [1992, 2080], "file": "Prop Library/03.08 Utilities & infrastructure/Water Tank, Fuel Tank, Silo/modern/glb/clean/ibc_clean_LOD1.glb", "turn": 180, "keep_glass": true},
     {"id": "drum_rack", "kind": "drum_rack", "years": [1950, 2080], "file": "Prop Library/03.01 Containers & storage/Oil Drum Rack, Drum Dolly/modern/rack/DrumRack_clean_LOD1.glb"},
@@ -154,6 +158,7 @@
     {"kind": "roll_off", "spot": "site", "chance": 0.6},
     {"kind": "skip", "spot": "site", "chance": 0.9, "count": [1, 2]},
     {"kind": "pallet", "spot": "site", "chance": 1.0, "count": [2, 5]},
+    {"kind": "mason_tools", "spot": "site", "chance": 0.9, "count": [1, 2]},
     {"kind": "portable_generator", "spot": "site", "chance": 0.8},
     {"kind": "cable_reel", "spot": "site", "chance": 0.7},
     {"kind": "drum", "spot": "site", "chance": 0.6, "count": [1, 3]},
