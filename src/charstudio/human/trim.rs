@@ -339,6 +339,63 @@ fn bound(m: &Made, i: usize) -> ([u16; 3], [f32; 3]) {
     }
 }
 
+/// A long sleeve ends in a ring, square to the arm. (It ends where the back of the hand rises: hung there, its edge
+/// crumples into splinters, and turned in it looks torn.) `sleeve`: how long it is (base, along the arm).
+pub fn cuffs(m: &mut Made, sleeve: f32) {
+    /// how far up the sleeve (dm) the cloth is moved, and where the ring is taken from that it takes the shape of
+    const UP: f32 = 0.45;
+    let v = &mut m.cloth.v;
+    for sg in [1.0f32, -1.0] {
+        // (each corner's way up from the edge, and its place round the arm)
+        let own: Vec<(usize, f32, f32)> = v.iter().enumerate().filter(|(_, v)| v.b.x * sg > 0.0 && cut::arm(v.b) > 0.0).map(|(i, v)| (i, cut::arm_at(v.b))).map(|(i, (t, a))| (i, sleeve - t, a)).collect();
+        let mid = |v: &[Cv], from: f32, to: f32| {
+            let l: Vec<Vec3> = own.iter().filter(|o| o.1 >= from && o.1 < to).map(|o| v[o.0].p).collect();
+            (l.len() >= 6).then(|| l.iter().sum::<Vec3>() / l.len() as f32)
+        };
+        let (Some(edge), Some(far)) = (mid(v, -0.2, 0.06), mid(v, 0.9, 1.3)) else { continue };
+        let along = (edge - far).normalize_or(Vec3::NEG_Y);
+        // (metres to a decimetre of the pattern)
+        let scale = ((edge - far).length() / 1.1).max(1e-3);
+        let x = along.any_orthonormal_vector();
+        let y = along.cross(x);
+        // where a corner lies: along the arm, round it, how far out
+        let at = |p: Vec3| {
+            let d = p - far;
+            (d.dot(along), d.dot(y).atan2(d.dot(x)), (d - along * d.dot(along)).length())
+        };
+        let ring: Vec<(f32, f32, f32, f32)> = own.iter().filter(|o| (0.25..0.75).contains(&o.1)).map(|o| at(v[o.0].p)).zip(own.iter().filter(|o| (0.25..0.75).contains(&o.1))).map(|(q, o)| (q.0, q.1, q.2, o.2)).collect();
+        if ring.len() < 8 {
+            continue;
+        }
+        // how the angles of the pattern lie to those here (one arm runs the other way round)
+        let turn = |s: f32| ring.iter().map(|q| Vec2::from_angle(q.1 - s * q.3)).sum::<Vec2>();
+        let s = if turn(1.0).length() > turn(-1.0).length() { 1.0 } else { -1.0 };
+        let off = turn(s).to_angle();
+        // the shape: a circle a little off the middle, a little oval
+        let n = ring.len() as f32;
+        let part = |k: f32| ring.iter().map(|q| Vec2::from_angle(q.1 * k) * q.2).sum::<Vec2>() / n * if k > 0.0 { 2.0 } else { 1.0 };
+        let (r0, c1, c2) = (part(0.0).x, part(1.0), part(2.0));
+        let shape = |a: f32| (r0 + 0.6 * c1.dot(Vec2::from_angle(a)) + c2.dot(Vec2::from_angle(2.0 * a))).clamp(r0 * 0.75, r0 * 1.3);
+        let mut last: Vec<(f32, f32)> = own.iter().filter(|o| o.1 < 0.06).map(|o| at(v[o.0].p)).map(|q| (q.0, q.2 / shape(q.1))).collect();
+        if last.len() < 6 {
+            continue;
+        }
+        let half = last.len() / 2;
+        last.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let end = last[half].0;
+        last.sort_by(|a, b| a.1.total_cmp(&b.1));
+        // (buttoned: no wider than leaves a finger's room round the wrist, or one looks past the hand into the sleeve)
+        let wide = last[half].1.clamp(0.95, 1.2).min((0.33 * scale / r0).max(0.78));
+        for &(i, up, a) in own.iter().filter(|o| o.1 < UP) {
+            let k = 1.0 - (up.max(0.0) / UP).powi(2);
+            let a = s * a + off;
+            let r = shape(a) * (1.0 + (wide - 1.0) * k);
+            let to = far + along * (end - up.max(0.0) * scale) + (x * a.cos() + y * a.sin()) * r;
+            v[i].p = v[i].p.lerp(to, k);
+        }
+    }
+}
+
 /// Turn every open edge in: the cloth's thickness shows, and a hem's depth of its inside.
 pub fn hem(m: &mut Made, thick: f32, deep: f32) {
     let c = &mut m.cloth;

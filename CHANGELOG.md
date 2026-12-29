@@ -16,6 +16,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Van doors
 - The joints of a van's sliding and rear doors are unbroken lines. They showed as black dashes, on the roof's edge above all.
+- The joint along the top of the rear doors is a little wider, and the seam at the waist below their windows is closed.
 
 ### After the rain
 - When the clock is moved on by hours, the people of a town no longer stay at home because it rained before.
@@ -103,6 +104,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Stones in brooks
 - Loose stones and gravel in a brook are worn round, come in the colours of its bed and are wet at the foot. They were raw red chips
   with flat faces, and handfuls of gravel stuck out from steep banks over the water.
+- A stone that stands in a brook is wet and dark up to the waterline, and the current breaks on it and leaves a wake.
 
 ### White water in brooks
 - The foam of rapids and waterfalls keeps its shape however long the game runs. Where a brook bends it was drawn out more with every
@@ -3467,6 +3469,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
 
+### Guests and warm light in restaurants and cafes
+- People sit at some of the tables behind the windows, more of them in the evening, and each lamp throws a warm pool on its table and the floor. After dark these rooms are dimmer and warmer than shops.
+
 ### Restaurants and supermarkets furnished as one room
 - All windows and doors of a restaurant look into the same dining room, those of a supermarket onto its aisles; a mall has a shop in each bay. Before, every window drew its goods for itself.
 - A jeweller's steps have a visible edge, blocks lift the pieces to three heights, and each lamp throws a cone of light on the cloth.
@@ -3879,6 +3884,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - A man's hairline rounds off at the temple instead of turning a square corner, and wanders a little more (`charstudio-106`).
 - **Nobody is left without their motions**: one person in many has a corner of the body just at the top of the trunk, which
   stopped the making of all their clips, and they stood for good with their arms held out.
+- **Arms close to the body**: a bag in the hand or on the shoulder pushed the arm 9 to 15 cm away from the widest place of
+  the coat, and thick sleeves held both off; walkers looked as if they carried two buckets. More people hold on to the
+  strap of their bag.
+- **Bobs are cut by hand**: their locks end at different heights, some are layered, some longer in front, no straight edge
+  all round (`charstudio-107`). Residents' black hair is no longer dyed to a black that nothing has.
+- **Suits up close**: the front edge of a suit runs from the lapels down past its buttons instead of a strip that looked
+  sewn on, and shirt cuffs are whole rings at the wrist, not torn edges.
 
 ## 0.1.0
 

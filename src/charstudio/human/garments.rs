@@ -352,7 +352,15 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                     }
                 }
                 // the front edge that lies on top, and its strip
-                (if k == "shirt" { &mut matched } else { &mut own }).add(flat.patch(if plain { 4 } else { 3 }, nv * 2, |s, t| cut::front(if plain { (s - 0.5) * 2.0 * w } else { -0.10 + s * 0.35 }, from + (low - from) * t), |s, _| if plain { 0.0011 } else { 0.0026 * (1.0 - s) }));
+                (if k == "shirt" { &mut matched } else { &mut own }).add(flat.patch(if plain { 4 } else { 3 }, nv * 2, |s, t| cut::front(if plain { (s - 0.5) * 2.0 * w } else { -0.10 + s * 0.35 }, from + (low - from) * t), |s, t| {
+                    if plain {
+                        return 0.0011;
+                    }
+                    // (only its edge shows: to the side and at both ends it goes down into the front it is a part of. Standing
+                    // off all round it was a tab sewn on)
+                    let ends = sstep(0.0, 0.10, t) * sstep(0.0, 0.06, 1.0 - t);
+                    0.0056 * (1.0 - s).powi(2) * ends - 0.0030
+                }));
             }
             let (size, c) = match k {
                 "coat" | "frock_coat" => (0.0105, if year_brass(r) { [0.75, 0.55, 0.25] } else { [0.03, 0.028, 0.026] }),
@@ -444,6 +452,9 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
         }
     }
     let cover = m.cover.clone();
+    if matches!(k, "shirt" | "blouse") {
+        trim::cuffs(&mut m, pat.sleeve);
+    }
     trim::hem(&mut m, st.thick, if fine.small { 0.016 } else { 0.010 });
     let look = dye(st.cut, color);
     let mat = if k.contains("leather") || g.fabric == "leather" { Mat::Leather(k.into()) } else { cloth(if k == "jeans" { "denim" } else { k }) };
@@ -798,6 +809,18 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
             layers.push(layer);
         }
     }
+    // (a shirt's cuffs look out of the sleeves: pressed under those, corner by corner, their rings tore)
+    let rings: Vec<(String, usize, Vec<(usize, Vec3)>)> = out
+        .iter()
+        .filter(|p| matches!(p.name.as_str(), "shirt" | "blouse") && p.refs.len() == p.pos.len())
+        .map(|p| {
+            let on = |i: &usize| {
+                let b = (0..3).map(|k| pack().base[p.refs[*i][k] as usize] * p.ref_w[*i][k]).sum::<Vec3>();
+                cut::arm(b) > 0.0 && cut::arm_at(b).0 > cut::T_WRIST - 0.4
+            };
+            (p.name.clone(), p.pos.len(), (0..p.pos.len()).filter(on).map(|i| (i, p.pos[i])).collect())
+        })
+        .collect();
     let mut room: Vec<Vec<f32>> = vec![vec![]; out.len()];
     {
         let worn = |p: &Piece| !["shoes", "boots", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat");
@@ -813,6 +836,11 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         }
     }
     let (mut out, room): (Vec<Piece>, Vec<Vec<f32>>) = out.into_iter().zip(room).filter(|(p, _)| !p.tris.is_empty()).unzip();
+    for (name, n, ring) in &rings {
+        if let Some(p) = out.iter_mut().find(|p| p.name == *name && p.pos.len() == *n) {
+            ring.iter().for_each(|&(i, q)| p.pos[i] = q);
+        }
+    }
     let bare = super::drape::Form::new(&ward.body.v, ward.w, &vec![0.0; ward.body.v.len()], super::drape::at_ease(ward.body));
     for (p, room) in out.iter_mut().zip(&room).filter(|(p, _)| !["shoes", "boots", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat")) {
         bare.clear(p, &ward.covered, room);
