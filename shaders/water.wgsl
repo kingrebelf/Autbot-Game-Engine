@@ -913,7 +913,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
     }
     // Stones that stand in a brook: the current breaks on them in a thin broken line and runs off to both sides in a wake.
     // (Where they are is read from last frame's depth: something there stands before the water.)
-    if (WATER_FX && dist < 40.0 && i.wave.x < 1.5 && i.depth > 0.06 && dot(i.flow, i.flow) > 0.0004 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
+    // (in the lean pipeline too: a quiet brook takes it)
+    if (dist < 40.0 && i.wave.x < 1.5 && i.depth > 0.06 && dot(i.flow, i.flow) > 0.0004 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
         let fl = normalize(i.flow);
         let flr = body_rot(i.body) * fl;
         let side = normalize(cross(up, flr) + vec3f(1e-5, 0.0, 0.0));
