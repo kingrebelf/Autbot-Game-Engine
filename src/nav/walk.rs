@@ -591,13 +591,16 @@ impl WalkNet {
 
     /// The first wall or flight of steps in the way of a straight walk. (Steps that the walk starts or ends on are not.)
     fn first_block(&self, p: Vec2, q: Vec2) -> Option<(f32, &Solid)> {
-        let wall = self.first_hit(p, q, WALL).map(|(t, i)| (t, &self.solids[i]));
-        if self.steps.is_empty() {
-            return wall;
-        }
         let (k0, k1) = (cell(p.min(q)), cell(p.max(q)));
-        (k0.0..=k1.0)
-            .flat_map(|x| (k0.1..=k1.1).map(move |z| (x, z)))
+        let cells = || (k0.0..=k1.0).flat_map(move |x| (k0.1..=k1.1).map(move |z| (x, z)));
+        // (who stands close by a wall may walk away from it, not only round it)
+        let near = |s: &Solid| s.contains(a(p), WALL) || s.contains(a(q), WALL);
+        let wall = cells()
+            .filter_map(|k| self.sgrid.get(&k))
+            .flatten()
+            .map(|(i, _)| &self.solids[*i as usize])
+            .filter_map(|s| Some((s.hit(p, q, if near(s) { 0.0 } else { WALL })?, s)));
+        cells()
             .filter_map(|k| self.step_grid.get(&k))
             .flatten()
             .map(|(i, _)| &self.steps[*i as usize].at)
@@ -613,7 +616,21 @@ impl WalkNet {
     }
 
     /// The walk from `p` to `q` over open ground, round the buildings in between (points after `p`).
-    fn link(&self, p: Vec2, q: Vec2, depth: u32, out: &mut Vec<Vec2>) {
+    fn link(&self, p: Vec2, q: Vec2, out: &mut Vec<Vec2>) {
+        let mut way = vec![p];
+        self.link_round(p, q, 0, &mut way);
+        // between two corners the search can go to and fro: leave out what comes back to the same place
+        let mut i = 0;
+        while i < way.len() {
+            let k = way.iter().rposition(|w| w.distance_squared(way[i]) < 0.04).unwrap_or(i);
+            if i > 0 || k > 0 {
+                out.push(way[k]);
+            }
+            i = k + 1;
+        }
+    }
+
+    fn link_round(&self, p: Vec2, q: Vec2, depth: u32, out: &mut Vec<Vec2>) {
         let Some((_, s)) = self.first_block(p, q).filter(|_| depth < 6) else {
             out.push(q);
             return;
@@ -660,7 +677,7 @@ impl WalkNet {
         };
         let mut at = p;
         for w in way.into_iter().chain(std::iter::once(q)) {
-            self.link(at, w, depth + 1, out);
+            self.link_round(at, w, depth + 1, out);
             at = w;
         }
     }
@@ -743,7 +760,7 @@ impl WalkNet {
         let (f, t) = (v(from), v(to));
         let direct = |me: &Self| {
             let mut pts = vec![f];
-            me.link(f, t, 0, &mut pts);
+            me.link(f, t, &mut pts);
             Path::new(pts.into_iter().map(a).collect())
         };
         let d = f.distance(t);
@@ -844,7 +861,7 @@ impl WalkNet {
         let (pu, pe) = prev[n];
         if pu == u32::MAX - 1 {
             let (_, s, p0, _) = starts[first[&goal]];
-            self.link(f, p0, 0, &mut head);
+            self.link(f, p0, &mut head);
             pieces.push((part(pe, s, gs), None));
         } else {
             let ed = &self.edges[ge as usize];
@@ -855,7 +872,7 @@ impl WalkNet {
                 let ed = &self.edges[e as usize];
                 if b == u32::MAX {
                     let (_, s, p0, _) = starts[first[&u]];
-                    self.link(f, p0, 0, &mut head);
+                    self.link(f, p0, &mut head);
                     pieces.push((part(e, s, if ed.a == u { 0.0 } else { ed.len }), None));
                     break;
                 }
@@ -879,7 +896,7 @@ impl WalkNet {
                 crossings.push(Cross { s0, s1: len, id });
             }
         }
-        self.link(gp, t, 0, &mut pts);
+        self.link(gp, t, &mut pts);
         let mut path = Path::new(pts.into_iter().map(a).collect());
         path.crossings = crossings;
         path
@@ -1120,10 +1137,28 @@ pub mod tests {
         assert!(w.step_top(p).is_none() && !w.solid(p, 0.4), "{p:?}");
         // the way along the front of the house goes round them
         let mut way = vec![Vec2::new(-4.5, -4.7)];
-        w.link(way[0], Vec2::new(4.5, -4.7), 0, &mut way);
+        w.link(way[0], Vec2::new(4.5, -4.7), &mut way);
         assert!(way.len() <= 6 && way.windows(2).map(|l| l[0].distance(l[1])).sum::<f32>() < 11.0, "{way:?}");
         for l in way.windows(2) {
             assert!((0..=40).all(|k| w.step_top(a(l[0].lerp(l[1], k as f32 / 40.0))).is_none()), "{way:?}");
+        }
+    }
+
+    #[test]
+    fn ways_do_not_go_to_and_fro() {
+        // two houses with a gap that is too narrow, and someone close by a wall who only has to walk away from it
+        let w = WalkNet::build(None, vec![Solid::new([0.0, 0.0], [8.0, 6.0], 0.0), Solid::new([8.4, 0.5], [8.0, 6.0], 0.1)], vec![]);
+        let mut way = vec![];
+        w.link(Vec2::new(0.0, -3.1), Vec2::new(0.3, -5.0), &mut way);
+        assert_eq!(way.len(), 1, "{way:?}");
+        for x in 0..14 {
+            let (p, q) = (Vec2::new(x as f32, -5.0), Vec2::new(6.0, 6.0));
+            let mut way = vec![p];
+            w.link(p, q, &mut way);
+            assert_eq!(way.last(), Some(&q));
+            for i in 0..way.len() {
+                assert!(way[i + 1..].iter().all(|o| o.distance(way[i]) > 0.1), "{way:?}");
+            }
         }
     }
 
