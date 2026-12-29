@@ -4,6 +4,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Van doors
+- The joints of a van's sliding and rear doors are unbroken lines. They showed as black dashes, on the roof's edge above all.
+
 ### After the rain
 - When the clock is moved on by hours, the people of a town no longer stay at home because it rained before.
 

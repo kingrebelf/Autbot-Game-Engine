@@ -1017,7 +1017,7 @@ impl Coach {
             let s = (self.s_at(doors[2] + 0.05), self.s_at(l.hl - 0.32));
             self.skin(b, s, (self.w_at(s.0, l.belt - 0.12), self.w_at(s.0, l.belt - 0.06)), (0.04, 0.01), RAW, 0.0025, GAP, |q| slab(q.u, q.p.z, ((s.0 + s.1) * 0.5, l.belt - 0.09), ((s.1 - s.0) * 0.5, 0.009), 0.004));
             let len = self.round.len;
-            self.skin(b, (len - 0.003, len), (self.w_at(len, self.rear_joint(0.0)), 1.0), (0.01, 0.05), RAW, 0.0015, GAP, |a| -slab(0.0, a.p.z, (0.0, self.plate_r()), (0.3, 0.085), 0.0));
+            self.skin(b, (len - if self.coarse < 2.0 { 0.003 } else { 0.004 }, len), (self.w_at(len, self.rear_joint(0.0)), 1.0), (0.01, 0.03), RAW, 0.0008 + 0.0009 * self.coarse, SHUT, |a| -slab(0.0, a.p.z, (0.0, self.plate_r()), (0.3, 0.085), 0.0));
         }
         if self.suv() {
             // black plastic round the arches and along the sill
@@ -1465,17 +1465,20 @@ impl Coach {
             }
             lo
         };
-        const H: f64 = 0.0028;
+        // (laid on the wall, not cut into it. In cells longer than the wall's own they dipped under its paint where it
+        // bends, and thinner than a pixel in black they broke up into dashes: wider from further off, and darkened paint)
+        let h: f64 = if self.coarse < 2.0 { 0.0028 } else { 0.004 };
+        let lift = 0.0008 + 0.0009 * self.coarse;
         const V: f64 = 0.80;
         let doors = self.doors();
         let (d1, d2, ql) = (doors[1], doors[2], len - self.lid());
-        let up = H / self.slant(len) * V0;
+        let up = h / self.slant(len) * V0;
         for y in [d1, d2] {
             let surf = |t: f64, v: f64| self.house(at(y, v) + t, v);
-            Panel { us: &[-H, H], vs: &grid(0.0, V, 0.08), surf: &surf, out: &|_| DVec3::X, inside: &|_| -1.0, edge: RAW, lift: 0.0012, mat: GAP, uv: &|_| [0.0; 2] }.cut(c);
+            Panel { us: &[-h, h], vs: &grid(0.0, V, 0.04), surf: &surf, out: &|_| DVec3::X, inside: &|_| -1.0, edge: RAW, lift, mat: SHUT, uv: &|a| [a.p.y as f32, 1.0 + a.p.z as f32] }.cut(c);
         }
-        for (q, v) in [((at(d1, V), at(d2, V)), (V - up, V + up)), ((len - H, len), (0.0, V)), ((ql - H, ql + H), (0.0, V)), ((ql, len), (V - up, V + up))] {
-            self.house_skin(c, q, v, (0.1, 0.06), RAW, 0.0012, GAP, |_| -1.0);
+        for (q, v) in [((at(d1, V), at(d2, V)), (V - up, V + up)), ((len - h, len), (0.0, V)), ((ql - h, ql + h), (0.0, V)), ((ql, len), (V - up, V + up))] {
+            self.house_skin(c, q, v, (0.03, 0.03), RAW, lift, SHUT, |_| -1.0);
         }
         // dark panes in rubber
         let k = self.slant(len) / V0;
