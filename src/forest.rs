@@ -1813,7 +1813,7 @@ fn strand_stone(body: &BodyData, p: crate::procgen::WPos, above: f32, river: &pr
     let line = procgen::smoothstep(-STRAND_DEEP, -0.10, above) * (1.0 - 0.6 * procgen::smoothstep(0.15, 0.5, above));
     // (the fine layer lays gravel, the ground cover's layer single stones; most are small)
     let t = r2 * r2 * r2;
-    let (prob, arch, lo, hi) = if gravel { (0.10 + 0.55 * bar, ARCH_PEBBLES, 0.7, 2.2) } else { (0.02 + (0.12 + 0.22 * upland) * bar, ARCH_ROCK, 0.35, 1.2 + 1.3 * upland) };
+    let (prob, arch, lo, hi) = if gravel { (0.03 + 0.67 * bar, ARCH_PEBBLES, 0.7, 2.2) } else { (0.02 + (0.12 + 0.22 * upland) * bar, ARCH_ROCK, 0.35, 1.2 + 1.3 * upland) };
     (r1 < prob * line).then(|| {
         let scale = Instance::quantize_scale(lo + (hi - lo) * t);
         (arch, scale, if arch == ARCH_ROCK { 0.26 * scale } else { 0.0 })

@@ -1911,7 +1911,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             o.basis = mix(mix(grey, o.basis, 0.45), clamp(grey, vec3f(0.75), vec3f(1.15)) * hue, select(0.35, 0.85, in_river));
         }
         // (how high a river's stone stays wet, metres over its foot)
-        o.color.b = select(0.0, base_scale * select(0.16, 0.022, ai == 28u), in_river);
+        o.color.b = select(0.0, base_scale * select(0.14, 0.014, ai == 28u), in_river);
         if (in_river) { o.color.g *= 0.15; }
         // (a stone of one rock where two meet: its own rock's colour, not the blend; black basalt among pale limestone)
         if (stone_k < 4u) {
@@ -2551,8 +2551,8 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // (a stone in a river is dark and shiny as far up as the water laps at it)
         if (layer == SURF_ROCK && i.color.b > 0.0) {
             let wet = 1.0 - smoothstep(0.8, 1.35, i.opos.y / i.color.b + 0.7 * drift);
-            m.albedo *= mix(vec3f(1.0), vec3f(0.50, 0.49, 0.45), wet);
-            m.roughness = mix(m.roughness, 0.35, wet);
+            m.albedo *= mix(vec3f(1.0), vec3f(0.60, 0.585, 0.54), wet);
+            m.roughness = mix(m.roughness, 0.58, wet);
         }
         // whiteout-style detail: add the tangent-plane bumps of the dominant projections
         let nx = perturb(m.normal, dp1, dp2, gx1, gx2, unpack_normal(bx, 1.0));

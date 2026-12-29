@@ -301,21 +301,42 @@ fn set_lod(mut m: Mesh, lod: u32) -> Mesh {
     m
 }
 
-/// Loose small stones, 2 to 9 cm, bedded a third into the soil.
+/// Loose small stones, 2 to 9 cm, bedded a third into the soil: water-worn, so each is a flattened egg of its own
+/// proportions with a dent or two, and never a facet.
 fn pebbles(sp: &Species, lod: u32) -> Mesh {
     let mut mesh = Mesh::default();
     let rng = Rng::new(seed_of(sp));
     let n = if lod == 0 { 6 } else { 3 };
     for k in 0..n {
         let r = sp.height * if k == 0 { 1.0 } else { rng.range(0.25, 0.7) };
-        let at = Vec3::new(rng.range(-0.33, 0.33), 0.0, rng.range(-0.33, 0.33));
+        let a = rng.range(0.0, std::f32::consts::TAU);
+        // (a handful lies together, the small ones round the largest)
+        let at = if k == 0 { Vec3::ZERO } else { Vec3::new(a.cos(), 0.0, a.sin()) * rng.range(sp.height * 1.2, 0.26) };
         // (the largest is seen from a step away)
-        let (sides, rings) = if lod > 0 { (6, 2) } else if k == 0 { (14, 5) } else { (8, 3) };
-        let v0 = mesh.vertices.len();
-        lump(&mut mesh, &rng, at, r, r * rng.range(0.55, 0.9), 0.22, 0.30, sides, rings, SURF_ROCK, Vec3::new(rng.range(0.75, 1.0), 0.35, 0.0));
-        // (which stone of the handful it is: each has its own colour, see veg.wgsl)
-        for v in &mut mesh.vertices[v0..] {
-            v.uv = [k as f32 / 16.0, 0.0];
+        let (sides, rings) = if lod > 0 { (6, 2) } else if k == 0 { (14, 6) } else { (8, 3) };
+        let e = Vec3::new(rng.range(0.95, 1.15), rng.range(0.48, 0.72), rng.range(0.66, 0.9)) * r;
+        let (yaw, blunt, dent) = (rng.range(0.0, std::f32::consts::TAU), rng.range(-0.14, 0.14), rng.unit());
+        let tone = rng.range(0.80, 1.0);
+        let (mut pts, mut ao, mut nrm) = (vec![], vec![], vec![]);
+        for ring in 0..=rings {
+            // from a skirt under the ground, a little below the widest part, up over the crown
+            let el = -0.62 + (std::f32::consts::FRAC_PI_2 + 0.62) * ring as f32 / rings as f32;
+            for s in 0..=sides {
+                let az = (s % sides) as f32 / sides as f32 * std::f32::consts::TAU;
+                let u = Vec3::new(az.cos() * el.cos(), el.sin(), az.sin() * el.cos());
+                let p = u * e * (1.0 + blunt * u.x) * (1.0 - 0.10 * smoothstep(0.55, 1.0, u.dot(dent)));
+                let turn = |p: Vec3| Vec3::new(p.x * yaw.cos() - p.z * yaw.sin(), p.y, p.x * yaw.sin() + p.z * yaw.cos());
+                pts.push(at + turn(p) + Vec3::Y * 0.22 * e.y);
+                nrm.push(turn(u / e).normalize());
+                ao.push(0.45 + 0.55 * smoothstep(-0.5, 0.35, u.y));
+            }
+        }
+        // (uv: which stone of the handful it is, for each has its own colour, see veg.wgsl)
+        grid(&mut mesh, &pts, sides + 1, &|_| Vec3::new(tone, 0.35, 0.0), &|i| ao[i], &|_| 0.0, &|_| [k as f32 / 16.0, 0.0], MAT_TRIPLANAR, SURF_ROCK, 0, Vec3::Y);
+        // (the egg's own normals: worked out from the triangles its crown had ribs like an umbrella)
+        let v0 = mesh.vertices.len() - nrm.len();
+        for (v, n) in mesh.vertices[v0..].iter_mut().zip(nrm) {
+            v.normal = crate::treegen::pack_snorm(n);
         }
     }
     set_lod(mesh, lod)
