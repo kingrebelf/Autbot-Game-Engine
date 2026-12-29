@@ -2013,7 +2013,7 @@ fn under_windows(pt: &Painter, s: &Site, l: &Level, r: &Room, seed: u64, taken: 
     let bare = has(&["garage", "storage", "store", "stair", "lift", "plant", "cell", "vault", "machine", "workshop", "barn", "stable", "pool", "hangar"]);
     let warm = !bare && (e == 5 || e == 4 && tier_index(&p.tier) >= 2);
     let homely = has(&["living", "bed", "kitchen", "study", "dining", "parlour", "hall", "office", "sitting", "nursery", "library", "class", "lounge"]);
-    for (n, w) in l.windows.iter().filter(|w| w.room == r.id && w.sill > 0.35).enumerate() {
+    for (n, w) in l.windows.iter().filter(|w| w.room == r.id && w.sill > 0.35 && w.sill < 2.2).enumerate() {
         let along_x = w.axis == Axis::X;
         let (lo, hi, mid) = if along_x { (r.rect[1], r.rect[3], c.y) } else { (r.rect[0], r.rect[2], c.x) };
         let (face, inward) = if w.at < mid { (lo, 1.0) } else { (hi, -1.0) };
@@ -2153,6 +2153,8 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
         let mut fire: Option<Vec2> = None;
         let mut lit: Vec<(Vec3, f32, bool)> = vec![];
         let models = Dresser::new(pt, p, l, r, top);
+        // (the lamps on the walls of an old works lit nothing in the middle of it: it has them hanging in rows)
+        let high = era_index(&pt.era) == 4 && frame.is_some_and(|f| f.kind != halls::Kind::Deck);
         for (n, it) in l.items.iter().filter(|i| i.room == r.id).enumerate() {
             let [x0, z0, x1, z1] = it.rect;
             let q = Vec2::new((x0 + x1) * 0.5, (z0 + z1) * 0.5);
@@ -2178,6 +2180,9 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             // hung things keep their back on the wall face
             let q = if on_wall { q + facing * 0.0 } else { q };
             let local = [r3c(q.x - c.x), r3c(foot - s.wall_h * 0.5), r3c(q.y - c.y)];
+            if light && on_wall && high {
+                continue;
+            }
             if light {
                 let mut spec = spec;
                 if panels && !on_wall {
@@ -2241,6 +2246,16 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
                 let fspec = FurnSpec { item: "flames".into(), size: fs.map(|v| (v * 20.0).round() / 20.0), seed: seed % 4, ..Default::default() };
                 let fsz = Vec3::from(fspec.size);
                 s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 0.0, false, json!({}));
+            }
+        }
+        if let Some(f) = frame.filter(|_| high && lamps.is_empty()) {
+            let low = (f.clear(top) - 0.5).max(top - 2.2).max(2.6);
+            let (nx, nz) = ((dim.x / 6.5).round().clamp(1.0, 9.0), (dim.z / 6.5).round().clamp(1.0, 9.0));
+            for i in 0..(nx * nz) as i32 {
+                let (a, b) = ((i % nx as i32) as f32 + 0.5, (i / nx as i32) as f32 + 0.5);
+                let q = f.beside(Vec2::new(r.rect[0] + dim.x * a / nx, r.rect[1] + dim.z * b / nz));
+                let spec = FurnSpec { item: "high_bay".into(), size: [0.44, r3c(top - RIBS - low), 0.44], era: pt.era.clone(), tier: p.tier.clone(), seed, ..Default::default() };
+                lamps.push((spec, [r3c(q.x - c.x), r3c(low - s.wall_h * 0.5), r3c(q.y - c.y)], 0.0));
             }
         }
         let taken = models.along_walls(pt, s);

@@ -31,6 +31,48 @@ pub enum Kind {
     Deck,
 }
 
+/// Sliding doors across the front of a hangar or a works hall, shut (kit_building.rs `hall` has them from outside).
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct Gate {
+    /// From and to along the front, and height.
+    pub x: [f32; 2],
+    pub h: f32,
+    /// Leaves side by side: an odd number, the door for people is in the middle one.
+    pub leaves: u32,
+    /// Bottom and top of the panes in each leaf.
+    pub pane: [f32; 2],
+    /// The door for people: from, to and its top.
+    pub door: [f32; 3],
+}
+
+/// How far the gate stands into the room.
+const GATE: f32 = 0.34;
+
+impl Gate {
+    pub fn leaf(&self, i: u32) -> [f32; 2] {
+        let w = (self.x[1] - self.x[0]) / self.leaves as f32;
+        [self.x[0] + w * i as f32, self.x[0] + w * (i + 1) as f32]
+    }
+    /// The panes along the front: middle and width of each.
+    pub fn panes(&self) -> Vec<(f32, f32)> {
+        (0..self.leaves).map(|i| self.leaf(i)).map(|[a, b]| ((a + b) * 0.5, b - a - 1.1)).filter(|p| p.1 > 0.6).collect()
+    }
+}
+
+/// The gate of a room (rect in the building's plan) that has one: the great hall behind the front of such a building.
+pub fn gate(building: &str, kind: &str, r: [f32; 4], floor_h: f32) -> Option<Gate> {
+    let w = r[2] - r[0];
+    if !matches!(building, "hangar" | "works_hall") || !matches!(kind, "hangar" | "factory_floor") || r[1] > 0.7 || w < 9.0 || floor_h < 4.5 {
+        return None;
+    }
+    let x = [round(r[0] + 0.6), round(r[2] - 0.6)];
+    let n = ((x[1] - x[0]) / 5.5).round().max(3.0) as u32;
+    let h = round((floor_h * 0.58).min(floor_h - 1.6));
+    let pane = [round(h * 0.62), round(h * 0.62 + (h * 0.16).min(1.2))];
+    Some(Gate { x, h, leaves: n | 1, pane, door: [0.0; 3] })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Frame {
@@ -47,6 +89,7 @@ pub struct Frame {
     /// Free-standing columns (middle) and parking bays (rect, the side its head is on: -1 or 1 across the frames).
     pub columns: Vec<[f32; 2]>,
     pub bays: Vec<([f32; 4], f32)>,
+    pub gate: Option<Gate>,
 }
 
 fn round(v: f32) -> f32 {
@@ -88,8 +131,21 @@ pub fn frame(building: &str, e: u8, l: &Level, r: &Room, h: f32) -> Option<Frame
     if under - f.depth < 2.55 {
         return None;
     }
+    f.gate = gate(building, &r.kind, r.rect, h + super::floorplan::SLAB_M).map(|mut g| {
+        if let Some(d) = l.doors.iter().find(|d| d.axis == Axis::X && d.at < 0.7 && (d.a == r.id || d.b == r.id)) {
+            g.door = [round(d.centre - d.width * 0.5), round(d.centre + d.width * 0.5), d.height];
+        }
+        // (its panes are windows of the plan)
+        if let Some(w) = l.windows.iter().find(|w| w.room == r.id && w.axis == Axis::X && w.at < 0.7) {
+            g.pane = [w.sill, w.head];
+        }
+        g
+    });
     // what a post at `v` along the wall at `side` would stand in the way of
     let free = |v: f32, high: bool| {
+        if f.gate.as_ref().is_some_and(|g| along_x && !high && v > g.x[0] - 0.2 && v < g.x[1] + 0.2) {
+            return false;
+        }
         let wall = if high { c1 } else { c0 };
         let door = |axis: Axis, at: f32, centre: f32, width: f32| (axis == Axis::X) == along_x && (at - wall).abs() < 0.8 && (centre - v).abs() < width * 0.5 + 0.22;
         !l.doors.iter().any(|d| (d.a == r.id || d.b == r.id) && door(d.axis, d.at, d.centre, d.width))
@@ -198,6 +254,10 @@ impl Frame {
         let g = COLUMN * 0.5;
         let mut out: Vec<_> = self.columns.iter().map(|c| [c[0] - g, c[1] - g, c[0] + g, c[1] + g]).collect();
         let [x0, z0, x1, z1] = room;
+        if let Some(q) = &self.gate {
+            let (a, b) = if q.door[1] > q.door[0] { (q.door[0] - 0.02, q.door[1] + 0.02) } else { (q.x[1], q.x[1]) };
+            out.extend([[q.x[0], z0, a, z0 + GATE], [b, z0, q.x[1], z0 + GATE]].into_iter().filter(|r| r[2] - r[0] > 0.05));
+        }
         for (v, lo, hi) in &self.at {
             let w = 0.11;
             if *lo {
@@ -307,6 +367,9 @@ pub fn draw(k: &mut Kb, f: &Frame, room: [f32; 4], h: f32, old: bool) {
         return draw_deck(k, f, h, (c0, c1), &p, along, across);
     }
     let steel = f.steel(old);
+    if let Some(g) = &f.gate {
+        draw_gate(k, g, z0, &steel);
+    }
     // the roof sheets, seen from below, and the purlins that carry them
     let sheet = plain([0.8, 0.81, 0.81], 0.45);
     let top = h - 0.008;
@@ -368,6 +431,93 @@ pub fn draw(k: &mut Kb, f: &Frame, room: [f32; 4], h: f32, old: bool) {
             }
         }
     }
+}
+
+/// The leaves hang on two tracks one behind the other: sheets outside, seen from behind, on a frame of box sections.
+fn draw_gate(k: &mut Kb, g: &Gate, z0: f32, steel: &Mat) {
+    let sheet = plain([0.76, 0.77, 0.77], 0.45);
+    let galv = plain([0.6, 0.61, 0.62], 0.4);
+    let (dark, yellow) = (plain([0.05, 0.05, 0.05], 0.8), plain([0.82, 0.6, 0.1], 0.5));
+    let panes = g.panes();
+    for i in 0..g.leaves {
+        let [a, b] = g.leaf(i);
+        let z = z0 + if i % 2 == 0 { 0.08 } else { 0.2 };
+        let (mid, half) = ((a + b) * 0.5, (b - a) * 0.5 + 0.06);
+        let mut holes = vec![];
+        if let Some((c, w)) = panes.iter().find(|p| (p.0 - mid).abs() < 0.1) {
+            holes.push(Hole { a: c - w * 0.5 - mid, b: c + w * 0.5 - mid, y0: g.pane[0], y1: g.pane[1], kind: "window".into() });
+        }
+        if g.door[1] > g.door[0] && g.door[0] > a && g.door[1] < b {
+            holes.push(Hole { a: g.door[0] - mid, b: g.door[1] - mid, y0: 0.0, y1: g.door[2], kind: "door".into() });
+        }
+        let mut o = Kb::default();
+        cladding(&mut o, half, 0.04, g.h, &holes, &sheet);
+        // the frame: stiles, rails, and braces in the lowest field
+        let (f0, f1) = (RIB + 0.006, RIB + 0.086);
+        let fm = (f0 + f1) * 0.5;
+        for s in [-1.0, 1.0] {
+            o.bx([s * (half - 0.05) - 0.05, 0.04, f0], [s * (half - 0.05) + 0.05, g.h, f1], steel);
+        }
+        let n = (g.h / 1.7).round().max(2.0) as i32;
+        let mut rails = vec![(0.04, 0.24), (g.h - 0.14, g.h)];
+        rails.extend((1..n).map(|j| g.h * j as f32 / n as f32).filter(|y| !holes.iter().any(|q| *y > q.y0 - 0.12 && *y < q.y1 + 0.12 && q.y0 > 0.1)).map(|y| (y - 0.04, y + 0.04)));
+        for q in &holes {
+            rails.push((q.y1 + 0.02, q.y1 + 0.1));
+            if q.y0 > 0.1 {
+                rails.push((q.y0 - 0.1, q.y0 - 0.02));
+            }
+            for x in [q.a - 0.09, q.b + 0.01] {
+                o.bx([x, q.y0.max(0.04), f0], [x + 0.08, q.y1, f1], steel);
+            }
+            // the reveal through the sheets, back to the wall
+            let back = z0 - z;
+            let trim = Mat { col: sheet.col * 0.72, ..sheet };
+            for x in [q.a - 0.012, q.b] {
+                o.bx([x, q.y0, back], [x + 0.012, q.y1, f1], &trim);
+            }
+            o.bx([q.a, q.y1, back], [q.b, q.y1 + 0.012, f1], &trim);
+            if q.y0 > 0.1 {
+                o.bx([q.a, q.y0 - 0.012, back], [q.b, q.y0, f1], &trim);
+            }
+        }
+        for (y0, y1) in rails {
+            let mut x = -half + 0.1;
+            let mut cut: Vec<_> = holes.iter().filter(|q| q.y0 < y0 && q.y1 > y0).collect();
+            cut.sort_by(|a, b| a.a.total_cmp(&b.a));
+            for (p, q) in cut.iter().map(|q| (q.a - 0.09, q.b + 0.09)).chain([(half - 0.1, half)]) {
+                if p - x > 0.05 {
+                    o.bx([x, y0, f0], [p, y1, f1], steel);
+                }
+                x = q;
+            }
+        }
+        if holes.iter().all(|q| q.y0 > 0.1) {
+            let y = g.h / n as f32 - 0.04;
+            for s in [-1.0, 1.0] {
+                bar(&mut o, Vec3::new(-s * (half - 0.1), 0.24, fm), Vec3::new(s * (half - 0.1), y, fm - s * 0.012), Vec3::Y, 0.05, 0.012, steel);
+            }
+        }
+        // rubber down the edge, a wheel box at either end, a drive on every second leaf
+        o.bx([half, 0.05, f0 - 0.03], [half + 0.03, g.h - 0.02, f1 - 0.02], &dark);
+        for s in [-1.0, 1.0] {
+            let x = s * (half - 0.32);
+            o.bx([x - 0.16, 0.03, f0 - 0.02], [x + 0.16, 0.2, f1 + 0.025], &galv);
+        }
+        if i % 2 == 1 {
+            o.eased(Vec3::new(-half + 0.75, 0.42, f1 + 0.06), [Vec3::X, Vec3::Y, Vec3::Z], Vec3::new(0.2, 0.13, 0.06), 0.02, &yellow);
+            o.tube(&[Vec3::new(-half + 0.75, 0.55, f1 + 0.02), Vec3::new(-half + 0.75, 1.5, f1 + 0.02)], 0.012, 8, &dark);
+            o.eased(Vec3::new(-half + 0.75, 1.58, f1 + 0.03), [Vec3::X, Vec3::Y, Vec3::Z], Vec3::new(0.07, 0.1, 0.03), 0.01, &galv);
+        }
+        k.place(&o, Vec3::new(mid, 0.0, z), 0.0);
+    }
+    // rails let into the floor, and the box girder that guides the leaves at the top
+    for z in [0.17, 0.29] {
+        k.bx([g.x[0], 0.0, z0 + z - 0.05], [g.x[1], 0.003, z0 + z + 0.05], &dark);
+        k.bx([g.x[0], 0.0, z0 + z - 0.02], [g.x[1], 0.006, z0 + z + 0.02], &galv);
+    }
+    let c = (g.x[0] + g.x[1]) * 0.5;
+    let wide = (g.x[1] - g.x[0]) * 0.5 + 0.3;
+    section(k, Vec3::new(c - wide, g.h + 0.22, z0 + 0.19), Vec3::new(c + wide, g.h + 0.22, z0 + 0.19), Vec3::Y, 0.46, GATE, steel);
 }
 
 fn draw_deck(k: &mut Kb, f: &Frame, h: f32, (c0, c1): (f32, f32), p: &dyn Fn(f32, f32, f32) -> Vec3, along: Vec3, across: Vec3) {
@@ -445,6 +595,27 @@ mod tests {
                         assert!(f.bays[..n].iter().all(|(b, _)| a[2] < b[0] + 0.01 || b[2] < a[0] + 0.01 || a[3] < b[1] + 0.01 || b[3] < a[1] + 0.01), "bays overlap");
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_hangar_is_one_hall_behind_its_gate() {
+        let rs = super::super::Library::get().resolve(&super::super::Profile { era: "modern".into(), ..Default::default() }).unwrap();
+        for (building, size) in [("hangar", None), ("hangar", Some((18.0, 16.0, 5.8))), ("hangar", Some((62.0, 52.0, 19.0))), ("works_hall", None), ("works_hall", Some((130.0, 62.0, 14.0)))] {
+            let (width, depth) = size.map_or((None, None), |s| (Some(s.0), Some(s.1)));
+            let p = plan_building(&rs, &Input { building: building.into(), tier: "middle".into(), seed: 5, width, depth, ..Default::default() }).unwrap();
+            let l = &p.levels[0];
+            let fh = size.map_or(p.floor_height_m, |s| s.2);
+            let r = l.rooms.iter().find(|r| matches!(r.kind.as_str(), "hangar" | "factory_floor")).unwrap();
+            assert!(r.rect[2] - r.rect[0] > p.width - 1.0 && r.area_m2 > p.width * p.depth * 0.5, "{building}: the hall is {:?} of {} x {}", r.rect, p.width, p.depth);
+            let f = frame(building, 5, l, r, fh - 0.25).unwrap();
+            let g = f.gate.as_ref().unwrap_or_else(|| panic!("{building} has no gate"));
+            assert!(g.h < f.clear(fh - 0.25) + 0.3, "{building}: the gate reaches {} m, the girders hang at {}", g.h, f.clear(fh - 0.25));
+            assert!((0..g.leaves).any(|i| g.leaf(i)[0] < g.door[0] - 0.2 && g.door[1] + 0.2 < g.leaf(i)[1]), "{building}: the small door {:?} is in no leaf", g.door);
+            assert!(l.windows.iter().filter(|w| w.room == r.id && w.axis == Axis::X).count() == g.panes().len());
+            for q in f.solids(r.rect).iter().filter(|q| q[1] < r.rect[1] + 0.01) {
+                assert!(l.items.iter().filter(|i| i.room == r.id && i.kind != "light" && i.mount_height <= 0.0).all(|i| q[0] >= i.rect[2] || i.rect[0] >= q[2] || q[3] <= i.rect[1]), "{building}: something stands before the gate");
             }
         }
     }
