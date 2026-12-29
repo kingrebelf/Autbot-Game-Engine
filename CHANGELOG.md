@@ -45,6 +45,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - People walked in the same half metre of a pavement, however wide it was, and crossed the street in one tight bunch. They now use
   most of the width of pavements and crossings, keep a foot's width from the kerb and go round lamp posts.
 
+### Mason's tools on building sites
+- On building sites a mortar hod leans against a crate with a float and a trowel on it. The paint things in garages have a caulking gun.
+
 ### Paint and tools in garages
 - Garages and workshops have shelves with paint and spray cans, tool chests with tools left on top, and here and there a paint
   tray with its roller, cans and a brush on the floor.

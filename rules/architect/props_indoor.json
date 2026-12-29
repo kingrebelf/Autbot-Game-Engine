@@ -98,12 +98,13 @@
       {"file": "Prop Library/06.01 By function (build per era)/Clamp/modern/clamp_worn_LOD2.glb", "at": [0.17, 0.8130000000000001, -0.02], "roll": 90},
       {"file": "Prop Library/06.01 By function (build per era)/Vise Grips/modern/vise_grips_worn_LOD2.glb", "at": [0.24, 0.793, 0.11], "turn": 60, "roll": 90},
       {"file": "Prop Library/06.01 By function (build per era)/File/modern/file_worn_LOD2.glb", "at": [-0.07, 0.797, 0.155], "turn": 94, "tip": 90}]},
-    {"id": "paint_corner", "years": [1990, 2080], "tris": 13000, "file": "Prop Library/06.01 By function (build per era)/Paint Tray/modern/paint_tray_worn_LOD2.glb", "turn": 180, "parts": [
+    {"id": "paint_corner", "years": [1990, 2080], "tris": 16500, "file": "Prop Library/06.01 By function (build per era)/Paint Tray/modern/paint_tray_worn_LOD2.glb", "turn": 180, "parts": [
       {"file": "Prop Library/06.01 By function (build per era)/Paint Roller/modern/paint_roller_worn_LOD2.glb", "at": [0.0, 0.057, 0.077], "tip": 4},
       {"file": "Prop Library/06.01 By function (build per era)/Paint Can/modern/paint_can_worn_LOD2.glb", "at": [0.3, 0, 0.05], "turn": -15},
       {"file": "Prop Library/06.01 By function (build per era)/Paint Can/modern/paint_can_clean_LOD2.glb", "at": [0.34, 0, -0.14], "turn": 24},
       {"file": "Prop Library/06.01 By function (build per era)/Brush/modern/paint_brush_worn_LOD2.glb", "at": [0.34, 0.201, -0.11], "turn": 20},
-      {"file": "Prop Library/06.01 By function (build per era)/Spray Can/modern/spray_can_worn_LOD2.glb", "at": [-0.23, 0, -0.09], "turn": 12}]},
+      {"file": "Prop Library/06.01 By function (build per era)/Spray Can/modern/spray_can_worn_LOD2.glb", "at": [-0.23, 0, -0.09], "turn": 12},
+      {"file": "Prop Library/06.01 By function (build per era)/Caulking Gun/modern/caulking_gun_worn_LOD2.glb", "at": [0.56, 0.031, 0.24], "turn": 78, "roll": 90}]},
     {"id": "tool_cabinet", "years": [1985, 2080], "file": "Prop Library/03.01 Containers & storage/Toolbox/modern/rolling_tool_cabinet/RollingToolCabinet_clean_LOD2.glb", "turn": 180},
     {"id": "safe_floor", "years": [1970, 2080], "file": "Prop Library/03.01 Containers & storage/Safe, Strongbox/modern/Safe_modern_clean_LOD1.glb", "turn": 180},
     {"id": "box_pile", "years": [1955, 2080], "file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/stacked/CardboardBox_modern_stacked_clean_LOD2.glb", "turn": 180},
