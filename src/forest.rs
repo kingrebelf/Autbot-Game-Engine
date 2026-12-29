@@ -85,6 +85,13 @@ impl Instance {
     pub fn worn(self) -> Self {
         Instance { packed: self.packed | 1 << 6, ..self }
     }
+    /// Notes how high the water stands over the foot of a stone in a river, metres (-0.6 to 1.2, negative: below it), in
+    /// the last eight bits of its height, which are worth less than a millimetre. The shader wets it up to there.
+    pub fn in_water(mut self, level: f32) -> Self {
+        let code = ((level + 0.6) * (255.0 / 1.8)).round().clamp(0.0, 255.0) as u32;
+        self.pos[1] = f32::from_bits(self.pos[1].to_bits() & !0xff | code);
+        self
+    }
     pub fn is_worn(&self) -> bool {
         matches!(self.arch(), ARCH_ROCK | crate::treegen::ARCH_PEBBLES) && self.packed & 1 << 6 != 0
     }
@@ -995,9 +1002,20 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     let nl = (inv * nrm.as_dvec3()).as_vec3();
                     let steep = nrm.dot(up) < 0.95;
                     let scale = if steep && key.layer == 2 { Instance::quantize_scale(scale.min(0.9)) } else { scale };
+                    // (every other single stone in the shallows is big enough to stand out of them: 0.29 of its scale is over the
+                    // bed when it lies a tenth deep)
+                    let (deep, tall) = (wlv - h, (wlv - h + 0.07) / 0.29);
+                    let (scale, sink) = if key.layer == 1 && deep > 0.05 && tall < 1.5 && rnd(0x5a) < 0.5 {
+                        let s = Instance::quantize_scale(scale.max(tall));
+                        (s, 0.10 * s)
+                    } else {
+                        (scale, sink)
+                    };
                     if nrm.dot(up) > 0.84 && !procgen::cleared(p, stamps) {
                         let at = (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
-                        out.push(Instance::tilted(at, arch, r3, scale, Vec2::new(nl.x, nl.z) / nl.y.max(0.3)).worn());
+                        // (a single stone has settled: it lies flatter than the bed under it)
+                        let lean = if key.layer == 2 { 1.0 } else { 0.4 };
+                        out.push(Instance::tilted(at, arch, r3, scale, Vec2::new(nl.x, nl.z) * (lean / nl.y.max(0.3))).worn().in_water(wlv - h + sink));
                     }
                     continue;
                 }
