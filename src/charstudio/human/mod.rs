@@ -241,7 +241,7 @@ pub(crate) fn fine_face(q: Vec3) -> bool {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-104";
+pub const GENERATOR_VERSION: &str = "charstudio-105";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -392,6 +392,12 @@ fn generate_here(r: &profile::Resolved) -> Character {
             let lock = face::lids_and_lips();
             let lock: Vec<bool> = skin.bound.iter().map(|&v| lock[v as usize]).collect();
             skin.simplify_but(4_000, 0.0035 * size, &lock);
+            // (a scalp with fewer corners cuts through the shade of the hair, which follows every one: it stands back there)
+            let hid = groom::hides(r);
+            for (i, &v) in skin.bound.iter().enumerate() {
+                let n = skin.nrm[i];
+                skin.pos[i] -= n * (hid(v as usize) * 0.005 * size);
+            }
             pieces.par_iter_mut().for_each(|x| {
                 let (n, e) = match (&x.mat, x.name.as_str()) {
                     (Mat::Teeth, _) => (500, 0.003),

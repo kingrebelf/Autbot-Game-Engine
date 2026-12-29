@@ -751,6 +751,15 @@ pub fn choose(e: &mut Engine, now: f64) {
     st.chosen_at = me;
 }
 
+/// So many residents can have a body that moves: `limit` at most, and no more than the vertices for animated models allow
+/// (`animated_vertex_budget`), of which others may have taken a part. Past it they would stand there in their rest pose,
+/// arms held out. `all`: the vertices of everything animated now, `theirs`: those of the `n` residents among them.
+pub(super) fn that_fit(limit: usize, budget: usize, all: usize, theirs: usize, n: usize) -> usize {
+    // (a few bodies say little about the rest: some crowd bodies of the usual size are counted with them)
+    let each = (theirs + 8 * 11_000) / (n + 8);
+    limit.min(budget.saturating_sub(all.saturating_sub(theirs)) / each.max(1))
+}
+
 /// The other half, a frame later: who of those chosen has a body, and which.
 pub fn embody(e: &mut Engine, now: f64) {
     let me = player_xz(e);
@@ -762,6 +771,12 @@ pub fn embody(e: &mut Engine, now: f64) {
     // (someone may have cleared a town since)
     cands.retain(|c| st.residents.get(c.2).is_some_and(|r| r.id == c.1));
     let (max_full, max_near, full2) = (st.settings.max_full, st.settings.max_near, st.settings.full_m.powi(2));
+    let most = if st.settings.mesh == "generated" {
+        let (theirs, n) = e.anims.vertices_of(st.bodies.values().map(|b| b.entity));
+        that_fit(max_full + max_near, e.settings.animated_vertex_budget as usize, e.anims.vertices(), theirs, n)
+    } else {
+        max_full + max_near
+    };
     let mut want: BTreeMap<u32, (Tier, usize)> = BTreeMap::new();
     let (mut nf, mut nn) = (0, 0);
     st.figures.clear();
@@ -770,10 +785,10 @@ pub fn embody(e: &mut Engine, now: f64) {
         if r.trip.is_some() && r.walk.is_none() && !st.bodies.contains_key(&id) {
             continue; // their way is not known yet
         }
-        if d < full2 && nf < max_full {
+        if d < full2 && nf < max_full && nf + nn < most {
             want.insert(id, (Tier::Full, i));
             nf += 1;
-        } else if d < near2 && nn < max_near {
+        } else if d < near2 && nn < max_near && nf + nn < most {
             want.insert(id, (Tier::Near, i));
             nn += 1;
         } else if r.walk.is_some() || r.trip.is_none() {
@@ -782,7 +797,7 @@ pub fn embody(e: &mut Engine, now: f64) {
     }
     // a little slack before removing, so people at the edge don't flicker
     let keep2 = near2 * 1.2;
-    let slack = st.bodies.len() <= max_full + max_near + 10;
+    let slack = st.bodies.len() <= if most < max_full + max_near { most } else { most + 10 };
     let gone: Vec<u32> = st
         .bodies
         .keys()

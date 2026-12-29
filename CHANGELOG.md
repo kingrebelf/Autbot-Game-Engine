@@ -4,6 +4,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### After the rain
+- When the clock is moved on by hours, the people of a town no longer stay at home because it rained before.
+
 ### Drivers in the shade
 - People at the wheel get about half of the street's light by day and less by night. Their faces were as bright as those of people on
   the pavement and hung in the dark of a cabin like masks.
@@ -3848,6 +3851,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   the front edge of a coat is one line, and its buttons are round (`charstudio-103`).
 - Heads are domes: the sliders that make people differ no longer mix to skulls that run to a point or are flat on top,
   and a man's hairline turns down at the temple, not over the brow (`charstudio-104`).
+- **No bare scalp in the hair of passers-by**: on the light bodies of a crowd the scalp has fewer corners than the shade of
+  hair over it and came through as pale specks on dark hair; under thick hair it now stands back.
+- **An even line where a shirt goes into the trousers**: on light bodies the waistband's fold stood up and down by a
+  centimetre and the shirt cut back through it, which left a row of notches.
+- **Nobody a game places is left in the rest pose by a crowd**: 400 residents fill `animated_vertex_budget` by themselves, and
+  whoever was made after them stood with their arms held out. What a game or a tool places may go a third past the budget,
+  and residents get no more bodies than fit.
 
 ## 0.1.0
 

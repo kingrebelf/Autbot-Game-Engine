@@ -847,6 +847,11 @@ impl Anims {
         self.inst.values().filter_map(|i| self.models.get(&i.mesh).and_then(|m| m.as_ref().ok())).map(|m| m.rest.vertices.len()).sum()
     }
 
+    /// The vertices of those of `ids` that are animated, and how many of them are.
+    pub fn vertices_of(&self, ids: impl Iterator<Item = u32>) -> (usize, usize) {
+        ids.filter_map(|id| self.models.get(&self.inst.get(&id)?.mesh)?.as_ref().ok()).fold((0, 0), |(v, n), m| (v + m.rest.vertices.len(), n + 1))
+    }
+
     pub fn take_free(&mut self, mesh: &str) -> Option<crate::renderer::MeshRange> {
         self.free.get_mut(mesh).and_then(|v| v.pop())
     }
@@ -1203,7 +1208,11 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
             }
         };
         if !e.anims.inst.contains_key(&id) {
-            if e.anims.vertices() + model.rest.vertices.len() > budget {
+            // (a crowd fills the budget by itself; whoever a game or a tool puts there is not left standing with their
+            // arms held out for it: they may take a third more)
+            let one_of_many = e.scripts.ctx.borrow().entities.get(at).is_some_and(|x| x.id == id && x.tags.iter().any(|t| t == "resident"));
+            let room = if one_of_many { budget } else { budget + budget / 3 };
+            if e.anims.vertices() + model.rest.vertices.len() > room {
                 if first {
                     e.console.print(format!("animated entities would pass animated_vertex_budget ({budget} vertices): {mesh} is not animated"));
                 }
