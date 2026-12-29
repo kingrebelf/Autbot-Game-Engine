@@ -2287,6 +2287,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let gr = tnoise3(wp, 5, 2u, 0x7a1u).x + 0.7 * tnoise3(wp, 3, 0u, 0x7a2u).x;
         sand_w = clamp(sand_w + 3.2 * gr * sand_w * (1.0 - sand_w) * (1.0 - smoothstep(60.0, 120.0, dist)), 0.0, 1.0);
     }
+    // how much this is the bed of running water, 0..1
+    let drowned = select(0.0, smoothstep(0.02, 0.18, wl - h) * smoothstep(0.5, 3.0, wl - body_sea(b)), wet_world);
     // Running water carries sand and mud off: a brook's bed is washed stones up to a ragged line at the water's edge, with a
     // bank of sand here and there.
     if (wet_world && h < wl + 0.4 && dist < 1500.0) {
@@ -2308,7 +2310,6 @@ fn terrain_material(i0: VOut) -> GroundMat {
 
     // Under running water the bed is silted smooth and the light on it comes from all sides: its ripples and stones hardly
     // shade themselves. (With the light and shade of dry ground the slopes of the bed were combs of long lines.)
-    let drowned = select(0.0, smoothstep(0.02, 0.18, wl - h) * smoothstep(0.5, 3.0, wl - body_sea(b)), wet_world);
 
     // Which rock, which stones, which bare ground lies here.
     var rk_l = G_ROCK;
