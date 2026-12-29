@@ -90,6 +90,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Stones in brooks
+- Loose stones and gravel in a brook are worn round, come in the colours of its bed and are wet at the foot. They were raw red chips
+  with flat faces, and handfuls of gravel stuck out from steep banks over the water.
+
 ### White water in brooks
 - The foam of rapids and waterfalls keeps its shape however long the game runs. Where a brook bends it was drawn out more with every
   second and lay on the water like a folded sheet, with straight edges where two reaches meet.
