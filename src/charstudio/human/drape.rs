@@ -479,7 +479,8 @@ pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fin
             }
             deep = next;
         }
-        for i in (0..p.pos.len()).filter(|&i| !neck[i]) {
+        // (up into the neck too: stopped at its line, the cloth had a step across the chest below the collar)
+        for i in 0..p.pos.len() {
             let more = deep[i] - (p.pos[i] - was[i]).length();
             if more > 1e-5 {
                 p.pos[i] -= out[i] * more;

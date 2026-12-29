@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Drivers in the shade
+- People at the wheel get about half of the street's light by day and less by night. Their faces were as bright as those of people on
+  the pavement and hung in the dark of a cabin like masks.
+
 ### Errands in old towns
 - Whoever is out in a town from before there were cars goes on to a second and third place before going home, so that half as many people again
   walk in its streets.
@@ -1192,6 +1196,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   straw under plaster, on a stone foot and under a small tiled roof (`earth_wall`), without the same bare bricks at every post. Earth
   streets have damp and swept places and straw.
 - Downtown corners: a joint divides the paving of a block from the slabs of the pavement, which used to cut across each other.
+- Old towns: footpaths between houses lie in the grass instead of on it: no step along them, earth as dull as the lawn's own, thin grass at their edges.
 - Old towns: ways to doors and yards of bare earth have no ruled edge any more, the grass closes over them, and they follow the land
   instead of standing out over a slope. An earth lane ends under the stones of the street it runs into. The bare strip along the foot of a house is left
   out where the ground is not level: it stuck out of the wall like a shelf.
@@ -3818,6 +3823,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   soil, though the pavement below them was grey and lay in the shade too.
 - Hands have bones: knuckles and tendons stand out on their backs, the skin creases over the fingers' joints, knuckles and
   fingertips are redder, and people a few metres off have finger nails too.
+- Shirts have real collars: a stand that closes round the neck and points that open to the sides, not a flat band; the
+  collar of a suit runs out flat onto its lapels. White shirts under a jacket have no step across the chest any more,
+  the front edge of a coat is one line, and its buttons are round (`charstudio-103`).
 
 ## 0.1.0
 

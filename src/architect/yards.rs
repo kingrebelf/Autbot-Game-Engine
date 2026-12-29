@@ -501,6 +501,8 @@ impl Yards<'_, '_> {
         }
         let d = (b - a) / l;
         let s = d.perp();
+        // (trodden earth is no slab: it lies in the ground, and beside a way the grass grows thin for a hand or two)
+        let (w, lift) = if surface == "dirt" { (if w < 4.0 { w + 0.8 } else { w }, lift.min(0.012)) } else { (w, lift) };
         // (earth and beds follow the land closely; paving bridges its bumps)
         let soft = surface == "dirt" || surface.starts_with("crop:");
         let step = if surface == "dirt" { 0.9 } else { 1.5 };
