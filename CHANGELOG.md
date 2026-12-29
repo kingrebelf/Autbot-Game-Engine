@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Out for a walk, not up to strangers' doors
+- People who go for a walk no longer climb the front steps of a stranger's house to stop and look round there. They stay in front of the
+  steps, and set off again from where they stand.
+
 ### Nobody gets stuck in old streets
 - In towns from before there were cars some walkers came to a stand for good and walked on the spot: on the inside of a bend in a wide
   street, where their way touches the corner of a house, or close to a wall. In the start world's medieval town that were up to forty people
