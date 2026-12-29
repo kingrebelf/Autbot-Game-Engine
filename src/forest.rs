@@ -995,40 +995,26 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             let wading = body.climate.is_some() && (key.layer == 0 && h > wlv - 0.7 || key.layer == 1 && river.delta > 0.3 && h > wlv - 0.45);
             // a running river lies in its own stones, in the shallows and a little way up the bank
             if key.layer != 0 && river.rise > 0.0 && river.delta < 0.2 && h > wlv - STRAND_DEEP && h < wlv + 0.5 {
-                // (a steep wet bank is never bare earth from end to end: the water has washed single stones out of it)
-                let above = h - wlv;
-                let washed_out = || {
-                    (key.layer == 2 && above > -0.25 && above < 0.45 && r1 < 0.70 && body.normal_dir(dir, stamps, 0.4).dot(up) <= 0.92).then_some((ARCH_ROCK, 0.3, 0.1))
-                };
-                if let Some((arch, scale, sink)) = strand_stone(body, p, above, &river, r1, r2, key.layer == 2).or_else(washed_out) {
+                if let Some((arch, scale, sink)) = strand_stone(body, p, h - wlv, &river, r1, r2, key.layer == 2) {
                     // (the slope of the very spot: a brook's bank is a metre wide, and a handful of gravel laid by the mean of two
                     // stuck out over the water. On the steep part only small handfuls lie.)
                     let nrm = body.normal_dir(dir, stamps, 0.4);
                     let nl = (inv * nrm.as_dvec3()).as_vec3();
                     let steep = nrm.dot(up) < 0.95;
-                    // (and on the steepest a handful has no hold at all: single stones, bedded in the earth of the bank)
-                    let sheer = nrm.dot(up) <= 0.92;
-                    let (arch, scale, sink) = if sheer && key.layer == 2 {
-                        let s = Instance::quantize_scale(0.25 + 0.30 * r2 * r2 * r2);
-                        (ARCH_ROCK, s, 0.36 * s)
-                    } else if steep && key.layer == 2 {
-                        (arch, Instance::quantize_scale(scale.min(0.9)), sink)
-                    } else {
-                        (arch, scale, sink)
-                    };
+                    let scale = if steep && key.layer == 2 { Instance::quantize_scale(scale.min(0.9)) } else { scale };
                     // (every other single stone in the shallows is big enough to stand out of them: 0.29 of its scale is over the
-                    // bed when it lies a tenth deep; not on the slope of the bank, where the lower half hung over the bed)
+                    // bed when it lies a tenth deep)
                     let (deep, tall) = (wlv - h, (wlv - h + 0.07) / 0.29);
-                    let (scale, sink) = if key.layer == 1 && nrm.dot(up) > 0.95 && deep > 0.05 && tall < 1.5 && rnd(0x5a) < 0.5 {
+                    let (scale, sink) = if key.layer == 1 && deep > 0.05 && tall < 1.5 && rnd(0x5a) < 0.5 {
                         let s = Instance::quantize_scale(scale.max(tall));
                         (s, 0.10 * s)
                     } else {
                         (scale, sink)
                     };
-                    if nrm.dot(up) > (if key.layer == 2 { 0.45 } else { 0.84 }) && !procgen::cleared(p, stamps) {
+                    if nrm.dot(up) > 0.84 && !procgen::cleared(p, stamps) {
                         let at = (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
                         // (a single stone has settled: it lies flatter than the bed under it)
-                        let lean = if key.layer == 2 || sheer { 1.0 } else { 0.4 };
+                        let lean = if key.layer == 2 { 1.0 } else { 0.4 };
                         out.push(Instance::tilted(at, arch, r3, scale, Vec2::new(nl.x, nl.z) * (lean / nl.y.max(0.3))).worn().in_water(wlv - h + sink));
                     }
                     continue;
