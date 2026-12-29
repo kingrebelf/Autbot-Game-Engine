@@ -2548,21 +2548,26 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // (ground agent) heaps of drifted leaves wear the forest floor's own litter texture
         if (layer == SURF_LITTER) { m.albedo = a.rgb * i.color.r; }
         m.roughness = b.z;
+        var drowned = 0.0;
         // (a stone in a river is dark and shiny as far up as the water laps at it, and green with slime under it)
         if (layer == SURF_ROCK && i.color.b > 0.0) {
             let above = i.color.b - 10.0;
             let wet = 1.0 - smoothstep(0.02, 0.05, above + 0.05 * drift + 0.02 * (a.a - 0.5));
             let slime = 1.0 - smoothstep(-0.03, 0.01, above);
-            m.albedo = mix(m.albedo, (0.35 * m.albedo + 0.65 * dot(m.albedo, vec3f(0.3, 0.6, 0.1))) * vec3f(0.92, 0.98, 0.70), 0.7 * slime);
+            m.albedo = mix(m.albedo, (0.35 * m.albedo + 0.65 * dot(m.albedo, vec3f(0.3, 0.6, 0.1))) * vec3f(0.98, 0.96, 0.78), 0.7 * slime);
             m.albedo *= mix(vec3f(1.0), vec3f(0.42, 0.41, 0.37), wet);
             m.roughness = mix(m.roughness, 0.40, wet);
+            // (the deeper it lies the more it wears the silt of the bed, and nothing under water shines)
+            drowned = smoothstep(0.0, 0.05, -above);
+            m.albedo = mix(m.albedo, vec3f(0.070, 0.063, 0.046) * (0.7 + 0.6 * a.a), drowned * mix(0.45, 0.85, smoothstep(0.02, 0.25, -above)));
+            m.roughness = mix(m.roughness, 0.95, drowned);
         }
         // whiteout-style detail: add the tangent-plane bumps of the dominant projections
         let nx = perturb(m.normal, dp1, dp2, gx1, gx2, unpack_normal(bx, 1.0));
         let ny = perturb(m.normal, dp1, dp2, gy1, gy2, unpack_normal(by, 1.0));
         let nz = perturb(m.normal, dp1, dp2, gz1, gz2, unpack_normal(bz, 1.0));
         let geo = m.normal;
-        m.normal = normalize(nx * w.x + ny * w.y + nz * w.z);
+        m.normal = normalize(mix(nx * w.x + ny * w.y + nz * w.z, geo, 0.7 * drowned));
         // moss cushions on the upward faces, thicker on the north side
         let patch_n = fbm(i.opos.xz * 1.9 + vec2f(f32(i.seed % 17u)), 3u, 78u) * 0.5 + 0.5;
         var moss = i.color.g * smoothstep(0.35, 0.8, geo.y + 0.25 * geo.z) ;
