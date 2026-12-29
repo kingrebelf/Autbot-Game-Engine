@@ -624,14 +624,18 @@ fn fs_gi(i: VOut) -> GiOut {
     let p = rel_at(i.uv, d);
     let dist = length(p);
     o.dist = vec4f(dist);
-    // normal from the smaller depth step on each axis
+    // The normal: on each axis from the side whose next two pixels lie in one plane with this one (in reverse Z a plane is
+    // linear on screen). The side with the smaller step was the wrong one beside anything that lies a finger high on the
+    // ground: seen low, its edge is nearer than the next pixel of the ground, and it had a black line along its foot.
     let inv = 1.0 / dims;
-    let pl = rel_at(i.uv - vec2f(inv.x, 0.0), depth_at(px - vec2i(1, 0)));
-    let pr = rel_at(i.uv + vec2f(inv.x, 0.0), depth_at(px + vec2i(1, 0)));
-    let pu = rel_at(i.uv - vec2f(0.0, inv.y), depth_at(px - vec2i(0, 1)));
-    let pd = rel_at(i.uv + vec2f(0.0, inv.y), depth_at(px + vec2i(0, 1)));
-    let dx = select(pr - p, p - pl, dot(p - pl, p - pl) < dot(pr - p, pr - p));
-    let dy = select(pd - p, p - pu, dot(p - pu, p - pu) < dot(pd - p, pd - p));
+    let l1 = depth_at(px - vec2i(1, 0));
+    let r1 = depth_at(px + vec2i(1, 0));
+    let u1 = depth_at(px - vec2i(0, 1));
+    let d1 = depth_at(px + vec2i(0, 1));
+    let left = abs(2.0 * l1 - depth_at(px - vec2i(2, 0)) - d) < abs(2.0 * r1 - depth_at(px + vec2i(2, 0)) - d);
+    let up = abs(2.0 * u1 - depth_at(px - vec2i(0, 2)) - d) < abs(2.0 * d1 - depth_at(px + vec2i(0, 2)) - d);
+    let dx = select(rel_at(i.uv + vec2f(inv.x, 0.0), r1) - p, p - rel_at(i.uv - vec2f(inv.x, 0.0), l1), left);
+    let dy = select(rel_at(i.uv + vec2f(0.0, inv.y), d1) - p, p - rel_at(i.uv - vec2f(0.0, inv.y), u1), up);
     // (no area: facing the eye)
     var n = cross(dy, dx);
     n = select(-p / max(dist, 1e-6), n / max(length(n), 1e-20), dot(n, n) > 1e-20);
@@ -647,6 +651,7 @@ fn fs_gi(i: VOut) -> GiOut {
     let rot = ign(i.clip.xy);
     let jit = fract(ign(i.clip.xy + vec2f(23.0, 71.0)) + 0.618034 * (G.cam_delta.w % 32.0));
     let reach = min(radius, r_px * dist * G.screen.w * 1.2);
+    let thin = min(0.0018 * dist, 0.05); // metres
     const SLICES: i32 = 2;
     const STEPS: i32 = 5;
     var open = 0.0;
@@ -673,7 +678,9 @@ fn fs_gi(i: VOut) -> GiOut {
                 let spx = vec2i(suv * dims);
                 let sd = depth_at(spx);
                 if (sd <= 0.0) { continue; }
-                let sv = rel_at((vec2f(spx) + 0.5) * inv, sd) - p;
+                var sv = rel_at((vec2f(spx) + 0.5) * inv, sd) - p;
+                // (a step this low shades nothing that far off)
+                sv -= n * clamp(dot(n, sv), 0.0, thin);
                 let l = length(sv) + 1e-4;
                 let lr = (l * l) / (reach * reach);
                 let fall = clamp(1.0 - lr * lr, 0.0, 1.0);
