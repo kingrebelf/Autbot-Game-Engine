@@ -556,6 +556,19 @@ fn night_streaks(sky: vec3f, rel: vec3f, up: vec3f, v: vec3f, m: vec3f, sig: f32
     return max(out, vec3f(0.0));
 }
 
+// Does something stand in the water at this point (1) or not (0)? By last frame's picture: what is seen there is nearer
+// than the water, but no more than a stone's height.
+fn stands_in(rel: vec3f) -> f32 {
+    let p = rel + G.cam_delta.xyz;
+    let pc = G.prev_view_proj * vec4f(p, 1.0);
+    if (pc.w <= 0.01) { return 0.0; }
+    let ndc = pc.xy / pc.w;
+    if (any(abs(ndc) > vec2f(0.999))) { return 0.0; }
+    let d = textureLoad(fb_depth, vec2i((ndc * vec2f(0.5, -0.5) + 0.5) * vec2f(textureDimensions(fb_depth))), 0).x;
+    let my = length(p);
+    return select(0.0, 1.0, d > 0.5 && d < my - 0.03 - 0.002 * my && d > my - 0.8);
+}
+
 @fragment
 fn fs_depth() -> @location(0) vec4f { return vec4f(0.0); }
 
@@ -896,6 +909,34 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let foam_col = 0.85 * (sun * max(dot(up, G.sun_dir.xyz), 0.2) * mix(0.4, 1.0, sh) + sky_ambient(up) * sd);
             col = mix(col, foam_col, wf);
             a = max(a, wf);
+        }
+    }
+    // Stones that stand in a brook: the current breaks on them in a thin broken line and runs off to both sides in a wake.
+    // (Where they are is read from last frame's depth: something there stands before the water.)
+    if (WATER_FX && dist < 40.0 && i.wave.x < 1.5 && i.depth > 0.06 && dot(i.flow, i.flow) > 0.0004 && !(G.style.x > 1.5 && G.style.x < 2.5)) {
+        let fl = normalize(i.flow);
+        let flr = body_rot(i.body) * fl;
+        let side = normalize(cross(up, flr) + vec3f(1e-5, 0.0, 0.0));
+        let ring = max(max(stands_in(i.rel + flr * 0.07), stands_in(i.rel - flr * 0.05)), max(stands_in(i.rel + side * 0.05), stands_in(i.rel - side * 0.05)));
+        var wake = 0.0;
+        for (var j = 0; j < 4; j++) {
+            let s = 0.12 + 0.17 * f32(j);
+            let arm = max(stands_in(i.rel - flr * s + side * (0.35 * s)), stands_in(i.rel - flr * s - side * (0.35 * s)));
+            wake = max(wake, arm * (1.0 - s * 1.3));
+        }
+        let some = max(ring, wake) * smoothstep(0.06, 0.16, i.depth) * (1.0 - smoothstep(25.0, 40.0, dist));
+        if (some > 0.0) {
+            let wp = wpos_from_rel(i.body, i.rel);
+            var lace = 0.0;
+            for (var j = 0; j < 2; j++) {
+                let ph = fract(G.cam_pos.w / 1.5 + 0.5 * f32(j));
+                let q = wpos_add(wp, fl * (-(ph - 0.5) * 0.9) + vec3f(2.3, 4.1, 1.7) * f32(j));
+                lace += (1.0 - abs(2.0 * ph - 1.0)) * (0.5 + 0.6 * vnoise3(q, 7, 0u, 0x7b1u).x + 0.5 * vnoise3(q, 17, 0u, 0x7b2u).x);
+            }
+            let foam_col = 0.85 * (sun * max(dot(up, G.sun_dir.xyz), 0.2) * mix(0.4, 1.0, sh) + sky_ambient(up) * sd);
+            let w = some * mix(0.45, 0.8, ring) * smoothstep(0.35, 0.95, lace) * clamp(0.35 + 1.5 * length(i.flow), 0.0, 1.0);
+            col = mix(col, foam_col, w);
+            a = max(a, w);
         }
     }
     return vec4f(apply_fog(col, i.rel), a);
