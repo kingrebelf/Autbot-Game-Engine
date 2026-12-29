@@ -106,6 +106,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Loose stones and gravel in a brook are worn round, come in the colours of its bed and are wet at the foot. They were raw red chips
   with flat faces, and handfuls of gravel stuck out from steep banks over the water.
 - A stone that stands in a brook is wet and dark up to the waterline, and the current breaks on it and leaves a wake.
+- Patches of stones on the bed of a brook fade into its silt instead of ending at a cut-out line.
 
 ### White water in brooks
 - The foam of rapids and waterfalls keeps its shape however long the game runs. Where a brook bends it was drawn out more with every
