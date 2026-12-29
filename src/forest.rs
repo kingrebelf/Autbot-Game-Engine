@@ -995,7 +995,12 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             let wading = body.climate.is_some() && (key.layer == 0 && h > wlv - 0.7 || key.layer == 1 && river.delta > 0.3 && h > wlv - 0.45);
             // a running river lies in its own stones, in the shallows and a little way up the bank
             if key.layer != 0 && river.rise > 0.0 && river.delta < 0.2 && h > wlv - STRAND_DEEP && h < wlv + 0.5 {
-                if let Some((arch, scale, sink)) = strand_stone(body, p, h - wlv, &river, r1, r2, key.layer == 2) {
+                // (a steep wet bank is never bare earth from end to end: the water has washed single stones out of it)
+                let above = h - wlv;
+                let washed_out = || {
+                    (key.layer == 2 && above > -0.25 && above < 0.45 && r1 < 0.30 && body.normal_dir(dir, stamps, 0.4).dot(up) <= 0.84).then_some((ARCH_ROCK, 0.3, 0.1))
+                };
+                if let Some((arch, scale, sink)) = strand_stone(body, p, above, &river, r1, r2, key.layer == 2).or_else(washed_out) {
                     // (the slope of the very spot: a brook's bank is a metre wide, and a handful of gravel laid by the mean of two
                     // stuck out over the water. On the steep part only small handfuls lie.)
                     let nrm = body.normal_dir(dir, stamps, 0.4);
