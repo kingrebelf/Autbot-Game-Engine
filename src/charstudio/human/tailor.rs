@@ -565,6 +565,8 @@ fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: bool
     let form = ward.form();
     let u = ward.body.unit;
     let hips = ward.body.bone("pelvis");
+    // (a skirt to the ankles, behind: a short one, and any at the front, has to keep to each leg, or that comes out)
+    let long = sstep(-4.0, -6.0, c.v.iter().filter(|v| v.hang > 0.0).map(|v| v.b.y).fold(0.0, f32::min));
     let at = |t: &Touch| {
         let mut w = W::default();
         (0..3).for_each(|j| w.mix(&ward.w[t.r[j] as usize], t.w[j]));
@@ -585,7 +587,7 @@ fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: bool
         let x = m.m * v.p + m.t;
         // (a skirt is one cloth across both legs, a jacket's hem lies on each, a trouser leg is on its own)
         // (passing from leg to leg within a hand's width, the back of a coat folded over itself at every step)
-        let half = if heavy { 1.30 } else { 0.60 + 0.20 * sstep(0.4, 1.6, v.hang) + 0.45 * sstep(1.2, 3.6, v.hang) };
+        let half = if heavy { 1.30 } else { 0.60 + 0.20 * sstep(0.4, 1.6, v.hang) + 0.45 * long * sstep(1.2, 3.6, v.hang) * sstep(0.2, -0.5, v.b.z) };
         let left = if v.hang == 0.0 && v.b.y < 0.0 { (v.b.x > 0.0) as u8 as f32 } else { sstep(-half, half, x.x / u) };
         let mut lies = W::default();
         let (mut sum, mut off) = (0.0, f32::MAX);

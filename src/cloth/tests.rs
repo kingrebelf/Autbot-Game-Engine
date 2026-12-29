@@ -318,10 +318,10 @@ fn the_glb_carries_pins_to_the_engine() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn a_walking_leg_stays_inside_a_simulated_skirt() {
-    // ruth's short dress in a crowd: the legs swing as in a walk, the skirt hangs and swings with them
-    let c = human::generate(&resolve(json!({"preset": "ruth", "detail": "crowd"})));
+/// A person in a simulated skirt whose legs swing as in a walk (`swing`) at `fps` pictures a second. `look` gets, ten times
+/// a second after the first, the drawn skirt's triangles, its hem and the places of the legs' skin.
+fn walk_in_a_skirt(profile: serde_json::Value, swing: f32, fps: f32, mut look: impl FnMut(&[([Vec3; 3], f32)], f32, &[Vec3])) {
+    let c = human::generate(&resolve(profile));
     let (pos, tris, inf, parts, body) = as_model(&c);
     let dress = parts.iter().find(|p| p.kind.starts_with("cloth:")).expect("a simulated skirt").clone();
     let infl = |v: usize| inf[v];
@@ -329,7 +329,7 @@ fn a_walking_leg_stays_inside_a_simulated_skirt() {
     let m = sim::build(&src);
     assert!(m.capsules.iter().filter(|c| c.outline.is_some()).count() >= 4, "the legs have outlines");
     let pose = |t: f32| -> Vec<Mat4> {
-        let a = (t * std::f32::consts::TAU).sin() * 0.42;
+        let a = (t * std::f32::consts::TAU).sin() * swing;
         let mut aim = vec![];
         for (hip, knee, foot, k) in [("thigh_l", "calf_l", "foot_l", 1.0f32), ("thigh_r", "calf_r", "foot_r", -1.0)] {
             aim.push((hip, knee, Vec3::new(0.0, -1.0, a * k)));
@@ -345,11 +345,11 @@ fn a_walking_leg_stays_inside_a_simulated_skirt() {
     let prm = Params::default();
     // (the legs' skin, not the hands' beside them)
     let legs: Vec<u32> = src.body.iter().copied().filter(|&v| (0..4).filter(|&k| { let n = &c.body.bones[inf[v as usize].0[k] as usize].name; n.contains("thigh") || n.contains("calf") }).map(|k| inf[v as usize].1[k]).sum::<f32>() > 0.5).collect();
-    let mut worst = 0.0f32;
-    for k in 0..180 {
-        let pal = pose(k as f32 / 60.0);
-        sim::step(&m, &mut st, &pal, &prm, 1.0 / 60.0);
-        if k < 60 || k % 6 != 0 {
+    let every = (fps / 10.0).round().max(1.0) as usize;
+    for k in 0..(3.0 * fps) as usize {
+        let pal = pose(k as f32 / fps);
+        sim::step(&m, &mut st, &pal, &prm, 1.0 / fps);
+        if (k as f32) < fps || k % every != 0 {
             continue;
         }
         let mut off = vec![];
@@ -364,15 +364,26 @@ fn a_walking_leg_stays_inside_a_simulated_skirt() {
             })
             .collect();
         let hem = at.iter().map(|p| p.y).fold(f32::MAX, f32::min);
-        for &v in &legs {
-            let p = skin(&pal, v as usize);
-            if p.y < hem + 0.02 || p.y > hem + 0.10 {
-                continue;
-            }
+        // (each with how far in front the hindmost of its corners is at rest)
+        let cloth: Vec<([Vec3; 3], f32)> = tris
+            .iter()
+            .filter(|t| t.iter().all(|i| (dress.start..dress.start + dress.count).contains(i)))
+            .map(|t| (t.map(|i| at[(i - dress.start) as usize]), t.iter().map(|i| pos[*i as usize].z).fold(f32::MAX, f32::min)))
+            .collect();
+        let shins: Vec<Vec3> = legs.iter().map(|&v| skin(&pal, v as usize)).collect();
+        look(&cloth, hem, &shins);
+    }
+}
+
+#[test]
+fn a_walking_leg_stays_inside_a_simulated_skirt() {
+    // ruth's short dress in a crowd: the legs swing as in a walk, the skirt hangs and swings with them
+    let mut worst = 0.0f32;
+    walk_in_a_skirt(json!({"preset": "ruth", "detail": "crowd"}), 0.42, 60.0, |cloth, hem, legs| {
+        for &p in legs.iter().filter(|p| p.y >= hem + 0.02 && p.y <= hem + 0.10) {
             // (in front: how far it is before the cloth there)
             // (the front of the skirt: behind, the turned-in hem faces forwards too)
-            for t in tris.iter().filter(|t| t.iter().all(|i| (dress.start..dress.start + dress.count).contains(i) && pos[*i as usize].z > 0.06)) {
-                let q = t.map(|i| at[(i - dress.start) as usize]);
+            for (q, _) in cloth.iter().filter(|t| t.1 > 0.06) {
                 let n = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or_zero();
                 if n.z < 0.3 {
                     continue;
@@ -385,8 +396,31 @@ fn a_walking_leg_stays_inside_a_simulated_skirt() {
                 }
             }
         }
-    }
+    });
     assert!(worst < 0.012, "a leg is {:.0} mm out through the front of the skirt", worst * 1000.0);
+}
+
+#[test]
+fn a_shin_stays_under_a_long_gown_in_a_slow_frame() {
+    // at 15 pictures a second the shin jumped past the skirt, which was then held behind it: seen from in front, nothing
+    // may show between the hem's folds and the knee
+    for detail in ["crowd", "standard"] {
+        let (mut all, mut seen) = (0, 0);
+        walk_in_a_skirt(json!({"seed": 18007, "sex": "female", "age": 28, "year": 1300, "region": "europe", "detail": detail, "clothing": ["gown", "shoes"]}), 0.45, 15.0, |cloth, _, legs| {
+            for &p in legs.iter().filter(|p| p.y > 0.16) {
+                let side = |a: Vec3, b: Vec3| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+                all += 1;
+                seen += !cloth.iter().any(|(q, _)| {
+                    let w = [side(q[1], q[2]), side(q[2], q[0]), side(q[0], q[1])];
+                    let sum = w[0] + w[1] + w[2];
+                    sum.abs() > 1e-9 && w.iter().all(|x| x * sum >= 0.0) && (q[0].z * w[0] + q[1].z * w[1] + q[2].z * w[2]) / sum > p.z
+                }) as usize;
+            }
+        });
+        println!("{detail}: {seen} of {all}");
+        assert!(all > 200, "{detail}: no shins looked at ({all})");
+        assert!(seen == 0, "{detail}: {seen} of {all} places on the shins show through the gown");
+    }
 }
 
 #[test]

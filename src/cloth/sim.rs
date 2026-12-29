@@ -83,11 +83,12 @@ const ALONG: usize = 5;
 const ROUND: usize = 12;
 
 impl Outline {
-    /// Round the points `pts` about the line `a`-`b`; where there are none, `r`.
-    fn new(pts: &[Vec3], a: Vec3, b: Vec3, r: f32) -> Outline {
+    /// Round the points `pts` about the line `a`-`b`; between them `r`, and `unseen` at the places along it that have none.
+    fn new(pts: &[Vec3], a: Vec3, b: Vec3, r: f32, unseen: f32) -> Outline {
         let dir = (b - a).normalize();
         let (x, y) = dir.any_orthonormal_pair();
         let mut o = Outline { x, y, r: [[r; ROUND]; ALONG] };
+        let mut any = [false; ALONG];
         for p in pts {
             let t = (*p - a).dot(dir) / (b - a).length();
             if !(-0.05..=1.05).contains(&t) {
@@ -97,6 +98,10 @@ impl Outline {
             let i = (t.clamp(0.0, 0.999) * ALONG as f32) as usize;
             let k = (d.dot(y).atan2(d.dot(x)).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * ROUND as f32) as usize % ROUND;
             o.r[i][k] = o.r[i][k].max(d.length());
+            any[i] = true;
+        }
+        for (row, _) in o.r.iter_mut().zip(any).filter(|(_, any)| !any) {
+            *row = [r.max(unseen); ROUND];
         }
         o
     }
@@ -320,12 +325,28 @@ pub fn build(src: &ModelSrc) -> ClothModel {
         let k = (0..4).max_by(|x, y| w[*x].total_cmp(&w[*y])).unwrap_or(0);
         by_bone.entry(b[k]).or_default().push(src.pos[v as usize]);
     }
+    let cloth = m.parts.iter().any(|p| !p.hair);
     for bone in &src.bones {
-        let Some(pts) = by_bone.get(&bone.palette) else { continue };
-        if pts.len() < 12 {
+        let name = bone.name.to_lowercase();
+        let limb = !name.contains("twist") && ["thigh", "calf", "upleg", "shin"].iter().any(|k| name.contains(k));
+        let none = vec![];
+        let pts = by_bone.get(&bone.palette).unwrap_or(&none);
+        // (the legs under a long gown are not in the model, yet the gown has to feel them: a leg as thick as its bone is long)
+        let unseen = match bone.tail {
+            Some(t) if limb && cloth => (t - bone.head).length() * if name.contains("thigh") || name.contains("upleg") { 0.15 } else { 0.11 },
+            // (a foot is in a shoe, which is no skin either: it lifts the hem)
+            Some(t) if cloth && name.starts_with("foot") => (t - bone.head).length() * 0.33,
+            _ => 0.0,
+        };
+        if pts.len() < 12 && unseen < 0.01 {
             continue;
         }
         let (a, b) = match bone.tail {
+            // (from the heel, behind the ankle and under it, to the tip of the shoe)
+            Some(t) if cloth && name.starts_with("foot") => {
+                let d = t - bone.head;
+                (bone.head + Vec3::new(-0.3 * d.x, 0.6 * d.y, -0.3 * d.z), t + Vec3::new(0.5 * d.x, 0.0, 0.5 * d.z))
+            }
             Some(t) if (t - bone.head).length() > 0.02 => (bone.head, t),
             _ => {
                 let c = pts.iter().sum::<Vec3>() / pts.len() as f32;
@@ -334,7 +355,7 @@ pub fn build(src: &ModelSrc) -> ClothModel {
         };
         let mut d: Vec<f32> = pts.iter().map(|p| seg_dist(*p, a, b).0).collect();
         d.sort_by(|x, y| x.total_cmp(y));
-        let r = d[d.len() / 5] * 0.92;
+        let r = if pts.len() < 12 || name.starts_with("foot") && cloth { unseen } else { d[d.len() / 5] * 0.92 };
         if r < 0.01 {
             continue;
         }
@@ -348,12 +369,11 @@ pub fn build(src: &ModelSrc) -> ClothModel {
             (a, b)
         };
         // (for skirts and coat tails: a round capsule well inside the skin lets a thigh through the cloth)
-        let name = bone.name.to_lowercase();
-        let leg = a != b && !name.contains("twist") && ["thigh", "calf", "upleg", "shin"].iter().any(|k| name.contains(k)) && m.parts.iter().any(|p| !p.hair);
+        let leg = a != b && limb && cloth;
         let outline = leg.then(|| {
             let side = (a.x + b.x).signum();
             let own: Vec<Vec3> = src.body.iter().map(|&v| src.pos[v as usize]).filter(|p| p.x * side > 0.0 && seg_dist(*p, a, b).0 < 0.16).collect();
-            Box::new(Outline::new(&own, a2, b2, r))
+            Box::new(Outline::new(&own, a2, b2, r, unseen))
         });
         m.capsules.push(Capsule { palette: bone.palette, name: bone.name.clone(), a: a2, b: b2, r, outline });
     }
@@ -401,6 +421,8 @@ pub struct State {
     pub v: Vec<Vec3>,
     /// last targets (rest positions moved by the bones)
     pub target: Vec<Vec3>,
+    /// where the capsules' ends were last
+    pub ends: Vec<(Vec3, Vec3)>,
     /// parts switched off (they follow the skin)
     pub off: Vec<bool>,
     pub steps: u64,
@@ -408,7 +430,7 @@ pub struct State {
 
 impl State {
     pub fn new(m: &ClothModel) -> State {
-        State { x: vec![], v: vec![], target: vec![], off: vec![false; m.parts.len()], steps: 0 }
+        State { x: vec![], v: vec![], target: vec![], ends: vec![], off: vec![false; m.parts.len()], steps: 0 }
     }
     pub fn ready(&self) -> bool {
         !self.x.is_empty()
@@ -438,6 +460,7 @@ pub fn reset(m: &ClothModel, st: &mut State, pal: &[Mat4]) {
     targets(m, pal, &mut st.target);
     st.x = st.target.clone();
     st.v = vec![Vec3::ZERO; st.x.len()];
+    st.ends.clear();
     if st.off.len() != m.parts.len() {
         st.off = vec![false; m.parts.len()];
     }
@@ -478,7 +501,13 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
             Some((mat.transform_vector3(o.x), mat.transform_vector3(o.y), o.r.iter().flatten().fold(0.0, |a: f32, b| a.max(*b)), o))
         })
         .collect();
-    let subs = prm.substeps.max(1);
+    // (they move with the frame's steps as the cloth does: put where they end up at once, a shin jumps past the skirt in a
+    // slow frame and holds it out behind)
+    let was = if st.ends.len() == caps.len() { std::mem::take(&mut st.ends) } else { caps.iter().map(|c| (c.0, c.1)).collect() };
+    let last = caps;
+    let mut caps = last.clone();
+    // (a step is at most 1/120 s in a slow frame: a shin swings 4 cm in it, about its own radius)
+    let subs = prm.substeps.max(1).max((dt * 120.0).ceil().min(8.0) as usize);
     let h = (dt / subs as f32).max(1e-5);
     // per particle: inverse mass (0 pinned), tether radius, attachment compliance
     let off = |i: usize| st.off.get(m.part_of[i] as usize).copied().unwrap_or(false);
@@ -517,7 +546,7 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
             }
             let mut k = 0;
             for (ci, &(ca, cb, r)) in caps.iter().enumerate() {
-                if k < 6 && seg_dist(st.x[i], ca, cb).0 < r + 0.15 {
+                if k < 6 && (seg_dist(st.x[i], ca, cb).0 < r + 0.15 || seg_dist(st.x[i], was[ci].0, was[ci].1).0 < r + 0.05) {
                     out[k] = ci as u16;
                     k += 1;
                 }
@@ -526,8 +555,8 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
         })
         .collect();
     // how far from the bone of capsule `k` cloth at `p` is held: its radius, and the leg's own outline where it has one
-    let reach = |k: usize, p: Vec3, dist: f32, c: Vec3| -> f32 {
-        let (ca, cb, r) = caps[k];
+    let reach = |cap: (Vec3, Vec3, f32), k: usize, p: Vec3, dist: f32, c: Vec3| -> f32 {
+        let (ca, cb, r) = cap;
         if let Some((x, y, most, o)) = legs[k]
             && dist < most + prm.thickness
         {
@@ -547,12 +576,15 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
         .filter(|&&(i, j, _)| inv[i as usize] + inv[j as usize] > 0.0 && !m.parts[m.part_of[i as usize] as usize].hair)
         .flat_map(|&(i, j, _)| {
             let (a, b) = (&near[i as usize], &near[j as usize]);
-            let leg = |k: &u16| legs.get(*k as usize).is_some_and(|l| l.is_some());
+            let leg = |k: &u16| legs.get(*k as usize).is_some_and(|l| l.is_some()) || m.capsules.get(*k as usize).is_some_and(|c| c.name.starts_with("foot"));
             a.iter().copied().filter(leg).chain(b.iter().copied().filter(move |k| leg(k) && !a.contains(k))).map(move |k| (i, j, k))
         })
         .collect();
     for s in 0..subs {
         let a = (s + 1) as f32 / subs as f32;
+        for ((c, l), w) in caps.iter_mut().zip(&last).zip(&was) {
+            (c.0, c.1) = (w.0.lerp(l.0, a), w.1.lerp(l.1, a));
+        }
         for i in 0..n {
             let tg = t0[i].lerp(t1[i], a);
             prev[i] = st.x[i];
@@ -633,7 +665,7 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
                 for &k in &near[i] {
                     let Some(&(ca, cb, r)) = caps.get(k as usize) else { break };
                     let (dist, c) = seg_dist(st.x[i], ca, cb);
-                    let r = if m.parts[m.part_of[i] as usize].hair { r } else { reach(k as usize, st.x[i], dist, c) };
+                    let r = if m.parts[m.part_of[i] as usize].hair { r } else { reach((ca, cb, r), k as usize, st.x[i], dist, c) };
                     if dist < r {
                         let dir = if dist > 1e-7 { (st.x[i] - c) / dist } else { (tg - c).normalize_or(Vec3::Y) };
                         st.x[i] = c + dir * r;
@@ -662,9 +694,9 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
         for &(i, j, k) in &across {
             let (i, j) = (i as usize, j as usize);
             let mid = (st.x[i] + st.x[j]) * 0.5;
-            let (ca, cb, _) = caps[k as usize];
+            let (ca, cb, r) = caps[k as usize];
             let (dist, c) = seg_dist(mid, ca, cb);
-            let r = reach(k as usize, mid, dist, c);
+            let r = reach((ca, cb, r), k as usize, mid, dist, c);
             if dist < r && dist > 1e-7 {
                 // (one that is held fast leaves the way to the other)
                 let out = (mid - c) * ((r - dist) / dist * 2.0 / (inv[i] + inv[j]));
@@ -679,6 +711,7 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
         }
     }
     st.target = t1;
+    st.ends = last.iter().map(|c| (c.0, c.1)).collect();
     st.steps += 1;
     // a state that went wrong (it should not) starts again rather than spreading NaNs
     if st.x.iter().any(|p| !p.is_finite()) {

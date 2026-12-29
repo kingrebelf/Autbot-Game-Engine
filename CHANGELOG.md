@@ -3888,6 +3888,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   sewn on, and shirt cuffs are whole rings at the wrist, not torn edges.
 - People of old towns: far fewer bald men, sixteen old dyes instead of eight, old faces no longer yellow as wax, kerchiefs
   that fall in folds from the crown to the shoulders, and long skirts whose hem swings as one ring over shorter steps; no torn step at the knee, no dress through the apron.
+- Skirts keep the legs in when frames are slow: the leg shapes a skirt is held off by move with the simulation's small steps, where a shin used to jump past the cloth and hold it out behind it. Legs hidden under a long gown and shoes now have shapes too, so a gown is lifted by the foot.
 
 ## 0.1.0
 
