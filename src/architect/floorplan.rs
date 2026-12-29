@@ -1290,6 +1290,8 @@ impl<'a> Ctx<'a> {
         let iw = w - 2.0 * t;
         let all: f32 = per[0].iter().map(|r| r.area).sum();
         let shop = self.bt.plan == "corridor" && per[0].iter().any(|r| matches!(r.kind.as_str(), "sales_floor" | "dining_hall" | "taproom" | "warehouse_floor" | "factory_floor" | "hangar") && r.area > all * 0.4);
+        // a hangar is one hall behind its gate, not a corridor with rooms to either side
+        let shop = shop || matches!(plan.building.as_str(), "hangar" | "works_hall");
         if self.bt.plan != "single" && !shop || plan.floors != 1 || per[0].len() < 2 {
             return false;
         }
@@ -2019,6 +2021,21 @@ impl<'a> Ctx<'a> {
             let courts: Vec<Rect> = rooms.iter().filter(|r| r.outdoor).map(|r| r.r).collect();
             for room in &rooms {
                 let rt = room_type(rs, &room.kind);
+                // a hall behind a gate: panes in the leaves, strips high up in the sides
+                if let Some(g) = super::halls::gate(&plan.building, &room.kind, room.rect, plan.floor_height_m) {
+                    let mut add = |axis, at, centre: f32, width: f32, sill, head| plan.levels[li].windows.push(Window { room: room.id.clone(), axis, at, centre: r3(centre), width: r3(width), sill, head, faces: "outside".into() });
+                    for (c, w) in g.panes() {
+                        add(Axis::X, 0.0, c, w, g.pane[0], g.pane[1]);
+                    }
+                    let n = (d / 6.0).round().max(1.0);
+                    let bw = d / n;
+                    let tall = (g.h * 0.16).min(1.2);
+                    for c in (0..n as i32).step_by(2).map(|j| (j as f32 + 0.5) * bw).filter(|c| c - bw * 0.35 > room.r.z0 + 0.3 && c + bw * 0.35 < room.r.z1 - 0.3) {
+                        add(Axis::Z, 0.0, c, bw * 0.7, r3(g.h - 0.4 - tall), r3(g.h - 0.4));
+                        add(Axis::Z, w, c, bw * 0.7, r3(g.h - 0.4 - tall), r3(g.h - 0.4));
+                    }
+                    continue;
+                }
                 // homes light their bathrooms and halls too, with one small or high window
                 let small = !public && !rt.daylight && (matches!(room.kind.as_str(), "bathroom" | "shower_room" | "wc" | "laundry") || li > 0 && matches!(room.kind.as_str(), "corridor" | "landing"));
                 if !rt.daylight && !small || room.outdoor || room.unit.is_some() || ir.window_head_m <= ir.window_sill_m + 0.2 {
@@ -2258,6 +2275,10 @@ impl<'a> Ctx<'a> {
             let wide = !room.zone.is_empty() && (d.open || d.kind == "garage");
             let depth = d.width.max(ir.main_path_m).min(r.min_side() * 0.6).min(if wide { 1.3 } else { f32::MAX });
             keep.push(door_zone(d, r, depth));
+        }
+        // nothing stands before a gate
+        if wins.iter().any(|w| w.axis == Axis::X && w.at < 0.01 && w.sill > 2.2) {
+            keep.push(Rect::new(r.x0, r.z0, r.x1, r.z0 + 1.6));
         }
         let mut items: Vec<Item> = vec![];
         let mut list: Vec<(String, bool)> = vec![];
