@@ -3557,13 +3557,15 @@ fn pot_plant(p: vec2f, high: f32, k: vec2f) -> vec4f {
 // Someone sitting at a table, from the side: `p.x` outwards from the middle of the table, `p.y` over the floor.
 // a = 1 where there is one.
 fn guest(p: vec2f, k: vec2f) -> vec4f {
-    if (p.y < 0.0 || p.y > 1.36 || p.x < 0.22 || p.x > 0.80) { return vec4f(0.0); }
     let lean = 0.05 * h1(k, 392u);
     let tall = 0.94 + 0.10 * h1(k, 393u);
-    var skins = array<vec3f, 4>(vec3f(0.52, 0.34, 0.25), vec3f(0.44, 0.27, 0.18), vec3f(0.24, 0.135, 0.085), vec3f(0.115, 0.065, 0.045));
-    let skin = skins[u32(h1(k, 394u) * 3.99)];
-    let dye = goods_colour(k + vec2f(31.0, 7.0));
-    let coat = mix(dye, vec3f(lum(dye)), 0.40) * mix(0.35, 1.1, h1(k, 400u));
+    // (no table of colours: an array picked from by number costs every pixel of this shader)
+    let tone = h1(k, 394u);
+    let skin = mix(vec3f(0.115, 0.065, 0.045), vec3f(0.50, 0.32, 0.23), smoothstep(0.05, 0.75, tone));
+    // clothes: navy to brown, some wine red or pale
+    let wear = h1(k, 400u);
+    var coat = mix(vec3f(0.022, 0.030, 0.052), vec3f(0.105, 0.072, 0.050), h1(k, 401u)) * (0.6 + 0.9 * fract(wear * 7.0));
+    if (wear > 0.82) { coat = vec3f(0.34, 0.32, 0.29); } else if (wear < 0.14) { coat = vec3f(0.12, 0.022, 0.026); }
     // the head: hair over its top and back, longer on some
     let h = (p - vec2f(0.575 - lean, 1.17 * tall)) * vec2f(1.12, 0.92);
     // (narrower to the chin, a nose in front, a dark eye)
@@ -3749,7 +3751,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             // about half of the tables are taken, more in the evening
             let taken = step(1.0 - mix(0.50, 0.78, after_dark()), h1(k, 398u));
             let seat = k + vec2f(step(0.0, x) * 37.0, 11.0);
-            if (taken > 0.5 && h1(seat, 399u) > 0.22 && !(abs(y - 0.74) < 0.018 && a < 0.36)) {
+            if (taken > 0.5 && a > 0.22 && a < 0.80 && y > 0.0 && y < 1.36 && h1(seat, 399u) > 0.22 && !(abs(y - 0.74) < 0.018 && a < 0.36)) {
                 let who = guest(vec2f(a, y), seat);
                 if (who.a > 0.5) { return who.rgb * lit_; }
             }
