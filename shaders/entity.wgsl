@@ -3554,6 +3554,43 @@ fn pot_plant(p: vec2f, high: f32, k: vec2f) -> vec4f {
     return got;
 }
 
+// Someone sitting at a table, from the side: `p.x` outwards from the middle of the table, `p.y` over the floor.
+// a = 1 where there is one.
+fn guest(p: vec2f, k: vec2f) -> vec4f {
+    if (p.y < 0.0 || p.y > 1.36 || p.x < 0.22 || p.x > 0.80) { return vec4f(0.0); }
+    let lean = 0.05 * h1(k, 392u);
+    let tall = 0.94 + 0.10 * h1(k, 393u);
+    var skins = array<vec3f, 4>(vec3f(0.52, 0.34, 0.25), vec3f(0.44, 0.27, 0.18), vec3f(0.24, 0.135, 0.085), vec3f(0.115, 0.065, 0.045));
+    let skin = skins[u32(h1(k, 394u) * 3.99)];
+    let dye = goods_colour(k + vec2f(31.0, 7.0));
+    let coat = mix(dye, vec3f(lum(dye)), 0.55) * 0.75;
+    // the head: hair over its top and back, longer on some
+    let h = (p - vec2f(0.575 - lean, 1.17 * tall)) * vec2f(1.12, 0.92);
+    let r = length(h);
+    if (r < 0.105) {
+        let hair = mix(vec3f(0.035, 0.024, 0.018), vec3f(0.20, 0.13, 0.075), pow(h1(k, 395u), 2.0));
+        let back_ = h.x + 0.55 * h.y > 0.022;
+        return vec4f(select(skin * (0.75 - 2.2 * h.x), hair, back_), 1.0);
+    }
+    if (h1(k, 396u) > 0.55 && h.x > 0.02 && h.x < 0.10 && h.y < 0.0 && h.y > -0.20) { return vec4f(vec3f(0.045, 0.030, 0.022), 1.0); }
+    if (abs(p.x - 0.60 + lean) < 0.045 && p.y > 0.98 && p.y < 1.10 * tall) { return vec4f(skin * 0.6, 1.0); }
+    // the back, narrower to the waist
+    let v = (p.y - 0.46) / (0.56 * tall);
+    if (v > 0.0 && v < 1.0) {
+        let mid = 0.625 - lean * v;
+        let wide = 0.115 * sqrt(max(1.0 - pow(abs(v * 1.7 - 0.85), 4.0) * 0.9, 0.0));
+        // an arm that reaches for the table
+        let elbow = 0.80 + 0.10 * smoothstep(0.36, 0.60, p.x);
+        if (p.x > 0.30 && p.x < 0.62 && abs(p.y - elbow) < 0.038) { return vec4f(select(coat * 0.85, skin, p.x < 0.36), 1.0); }
+        if (abs(p.x - mid) < wide) { return vec4f(coat * (0.75 + 0.35 * v) * (1.0 - 2.0 * abs(p.x - mid - 0.02)), 1.0); }
+    }
+    // thighs on the seat, shins down to the shoes
+    let cloth = mix(vec3f(0.035, 0.042, 0.062), vec3f(0.10, 0.085, 0.07), h1(k, 397u));
+    if (p.x > 0.30 && p.x < 0.70 && abs(p.y - 0.525) < 0.068) { return vec4f(cloth * 1.1, 1.0); }
+    if (abs(p.x - 0.345 + 0.05 * (0.5 - p.y)) < 0.050 && p.y < 0.52) { return vec4f(select(cloth, vec3f(0.03, 0.025, 0.022), p.y < 0.08), 1.0); }
+    return vec4f(0.0);
+}
+
 // What a jeweller sets out: a necklace on a bust, three rings on cones or a watch on a cushion, `p` from the middle of its
 // foot. `velvet` = what the stands are covered with. Pieces thinner than a pixel (`fw`) fade instead of flickering.
 // a = 1 where there is one.
@@ -3698,6 +3735,16 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             // (chairs of one shop are of one make: wood, black or painted, each a little more or less worn)
             let make = select(select(goods_colour(look + 3.0) * 0.8, vec3f(0.045, 0.045, 0.05), r0 < 0.7), timber * 0.75, r0 < 0.4) * (0.75 + 0.5 * h1(k + vec2f(step(0.0, x), 0.0), 336u));
             let low = 0.45 + 0.55 * smoothstep(0.0, 0.45, y);
+            // the lamp over the table: a warm pool on it and on those who sit there, strongest after dark
+            let pool = exp(-2.2 * a * a) * smoothstep(1.80, 1.30, y) * smoothstep(-0.3, 0.8, y);
+            let lit_ = front * (1.0 - 0.3 * f32(row)) + lamp * 1.1 * pool;
+            // about half of the tables are taken, more in the evening
+            let taken = step(1.0 - mix(0.40, 0.68, after_dark()), h1(k, 398u));
+            let seat = k + vec2f(step(0.0, x) * 37.0, 11.0);
+            if (taken > 0.5 && h1(seat, 399u) > 0.22 && !(abs(y - 0.74) < 0.018 && a < 0.36)) {
+                let who = guest(vec2f(a, y), seat);
+                if (who.a > 0.5) { return who.rgb * lit_; }
+            }
             var c = vec3f(-1.0);
             if (abs(y - 0.74) < 0.018 && a < 0.36) { c = select(timber * 1.3, vec3f(0.56, 0.54, 0.50), r2 > 0.6) * select(0.55, 1.0, y > 0.735); }
             else if (y > 0.0 && y < 0.73 && a < 0.022 + 0.16 * exp(-y * 30.0)) { c = vec3f(0.04) * (0.6 + 1.6 * smoothstep(0.022, 0.0, abs(x + 0.008))); }
@@ -3708,7 +3755,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             else if (y > 1.78 && y < 1.96 && a < 0.05 + 0.13 * (1.96 - y) / 0.18) { c = vec3f(0.05, 0.05, 0.055); }
             else if (y >= 1.96 && a < 0.006) { c = vec3f(0.03); }
             if (y > 1.745 && y <= 1.78 && a < 0.07) { return lamp * 2.6; }
-            if (c.x >= 0.0) { return c * front * (1.0 - 0.3 * f32(row)); }
+            if (c.x >= 0.0) { return c * lit_; }
         }
     } else {
         // a printed board in some panes, close behind the glass (not at a jeweller's)
@@ -3975,7 +4022,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                     let foot = length(vec2f(abs(abs(x) - 0.58) - 0.16, abs(p.z - 0.80 - 1.5 * row) - 0.17));
                     let shade = (1.0 - 0.55 * (1.0 - smoothstep(0.25, 1.05, far))) * (1.0 - 0.4 * (1.0 - smoothstep(0.01, 0.09, foot)));
                     c *= shade;
-                    extra *= shade;
+                    extra = extra * shade + c * lamp * 0.9 * exp(-1.1 * far * far);
                 }
                 c *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.5, size.z - 1.3 - p.z)) * step(p.z, size.z - 1.3) * select(0.0, 1.0, kind == 4 || bread);
                 c *= 0.75 + 0.25 * smoothstep(0.0, 0.5, min(p.x, size.x - p.x));
@@ -4124,7 +4171,9 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
         let at_glass = shadow_factor(i.rel, n, dist) * G.sun_dir.w;
         let lamp = mix(vec3f(1.0, 0.93, 0.82), vec3f(1.0, 0.82, 0.60), step(0.5, f32(what & 1))) * (0.52 + 2.1 * after_dark());
         let turn = vec3f(way, 1.0, 1.0);
-        return shop_room(what, f32(code >> 8u), vec3f(along, fy * wh + 0.15, 0.0), vec3f(d.x * way, d.y, d.z), vec3f(wide, wh + 0.2, select(7.0, 4.6, what == 6)), wh + 0.15, indoors(sky_ambient(n)), G.sun_color.rgb * (0.8 * at_glass), sun_in * turn, lamp, fw * ww) * i.color.rgg * (1.0 - F);
+        // (cafes and restaurants are dimmer and warmer in the evening than shops: their light hangs over the tables)
+        let glow = select(lamp, vec3f(1.0, 0.74, 0.46) * (0.50 + 0.85 * after_dark()), what == 4);
+        return shop_room(what, f32(code >> 8u), vec3f(along, fy * wh + 0.15, 0.0), vec3f(d.x * way, d.y, d.z), vec3f(wide, wh + 0.2, select(7.0, 4.6, what == 6)), wh + 0.15, indoors(sky_ambient(n)), G.sun_color.rgb * (0.8 * at_glass), sun_in * turn, glow, fw * ww) * i.color.rgg * (1.0 - F);
     }
     if (what == 5) {
         // (the panes of one hall look into one room; the glazing starts a step over its floor)

@@ -3443,6 +3443,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
 
+### Guests and warm light in restaurants and cafes
+- People sit at some of the tables behind the windows, more of them in the evening, and each lamp throws a warm pool on its table and the floor. After dark these rooms are dimmer and warmer than shops.
+
 ### Restaurants and supermarkets furnished as one room
 - All windows and doors of a restaurant look into the same dining room, those of a supermarket onto its aisles; a mall has a shop in each bay. Before, every window drew its goods for itself.
 - A jeweller's steps have a visible edge, blocks lift the pieces to three heights, and each lamp throws a cone of light on the cloth.
