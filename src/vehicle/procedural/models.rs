@@ -244,6 +244,64 @@ impl Shade {
     }
 }
 
+/// Entities with this name before the kind are cars parked by a plan (a deck's bays): the engine draws them with the
+/// street cars' meshes ([`Standing`]), and `unit` is what everything else takes them for.
+pub const PARKED: &str = "arch:car:";
+
+/// The kind as one of [`KINDS`].
+pub fn known(kind: &str) -> Option<&'static str> {
+    KINDS.iter().find(|k| **k == kind).copied()
+}
+
+/// Width with mirrors, height and length of a kind.
+pub fn size(kind: &str) -> Vec3 {
+    static ALL: OnceLock<Mutex<HashMap<usize, Vec3>>> = OnceLock::new();
+    let k = index(kind);
+    *ALL.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()).entry(k).or_insert_with(|| {
+        // (the simplest has no mirrors: they are 17 cm a side)
+        let (lo, hi) = mesh(KINDS[k], Part::Whole, LEVELS - 1).bounds();
+        Vec3::new(hi.x.max(-lo.x) * 2.0 + 0.34, hi.y, hi.z.max(-lo.z) * 2.0)
+    })
+}
+
+/// The simplest mesh of a kind in a box of 1 x 1 x 1 round its middle.
+pub fn unit(kind: &str) -> Mesh {
+    let s = size(kind);
+    let mut m = mesh(KINDS[index(kind)], Part::Whole, LEVELS - 1);
+    for v in &mut m.vertices {
+        v.pos[1] -= s.y * 0.5;
+    }
+    crate::architect::kit::unitize(m, s, 0.0)
+}
+
+/// A car parked by a plan, as this frame sees it.
+pub struct Standing {
+    kind: usize,
+    model: Mat4,
+    distance: f32,
+    paint: Paint,
+}
+
+impl Standing {
+    /// `m`: the turn and place of the entity's middle, without its size.
+    pub fn new(kind: &str, m: Mat4, height: f32, color: [f32; 3], number: u64) -> Standing {
+        let distance = m.w_axis.truncate().length();
+        Standing { kind: index(kind), model: m * Mat4::from_translation(Vec3::Y * -height * 0.5), distance, paint: Paint::of(color, 0.0, number) }
+    }
+
+    pub fn draw(list: Vec<Standing>, r: &mut Renderer, ents: &mut Vec<EntityDraw>) {
+        if list.is_empty() {
+            return;
+        }
+        let (mut shared, under) = (Shared::now(r), Shade::now(r));
+        for c in list {
+            ents.extend(under.draw(c.kind, c.model, c.distance));
+            let mesh = shared.get(r, c.kind, Part::Whole, level(c.distance));
+            ents.extend(mesh.map(|m| c.paint.draw(m, c.model)));
+        }
+    }
+}
+
 fn name(kind: usize, part: Part, lod: usize) -> String {
     format!("car:{}:{part:?}:{lod}", KINDS[kind])
 }

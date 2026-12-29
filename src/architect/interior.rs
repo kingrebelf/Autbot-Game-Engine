@@ -2244,6 +2244,9 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             }
         }
         let taken = models.along_walls(pt, s);
+        if let Some(f) = frame {
+            super::halls_fill::draw(pt, s, p, l, r, f, l.y, top);
+        }
         if !r.outdoor && fire.is_none() {
             under_windows(pt, s, l, r, seed, &taken, &mut small);
         }

@@ -804,6 +804,7 @@ fn draw_left(e: &mut Engine, b2r: DMat3, center: DVec3, fallen: Vec<(debris::Lef
 pub fn finish_models(e: &mut Engine) {
     let mut kinds: Vec<usize> = e.vehicles.list.iter().filter(|v| v.fit.is_some()).map(|v| models::index(&v.config)).collect();
     kinds.extend(crate::traffic::world::kinds(e));
+    kinds.extend(e.scripts.ctx.borrow().entities.iter().filter(|x| !x.hidden).filter_map(|x| x.mesh.strip_prefix(models::PARKED)).map(models::index));
     kinds.sort_unstable();
     kinds.dedup();
     if kinds.is_empty() {

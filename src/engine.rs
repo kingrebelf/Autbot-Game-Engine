@@ -1974,6 +1974,8 @@ impl Engine {
             slow: Vec<usize>,
             /// parts of a town and props whose mesh is not made yet, and whether it is the one for afar
             asks: Vec<(usize, bool)>,
+            /// cars parked by a plan
+            cars: Vec<crate::vehicle::procedural::models::Standing>,
             /// places worked out anew
             places: Vec<crate::follow::New<EntPlace>>,
             /// those that moved since the last frame
@@ -2012,6 +2014,7 @@ impl Engine {
                     _ => meshes.get(&e.mesh).copied(),
                 };
                 let kit = prop || e.mesh.starts_with("arch:");
+                let car = if kit { e.mesh.strip_prefix(crate::vehicle::procedural::models::PARKED) } else { None };
                 if mesh.is_none() && !kit {
                     out.slow.push(i);
                     return;
@@ -2049,6 +2052,13 @@ impl Engine {
                 let wp = kept.wp;
                 let rel = (b2r * wp + center).as_vec3();
                 if crate::architect::signs::too_far(&e.mesh, e.scale, rel.length(), mpp) {
+                    return;
+                }
+                if let Some(kind) = car {
+                    if !e.unseen && rel.length() < 2000.0 {
+                        let m = Mat4::from_translation(rel) * Mat4::from_mat3((b2r * kept.axes).as_mat3()) * Mat4::from_quat(e.rotation_quat());
+                        out.cars.push(crate::vehicle::procedural::models::Standing::new(kind, m, e.scale[1], e.color, e.data.get("car").and_then(|v| v.as_u64()).unwrap_or(e.id as u64)));
+                    }
                     return;
                 }
                 // Meshes of a town are made on other cores when first wanted. A library prop has a lighter one for afar;
@@ -2112,7 +2122,9 @@ impl Engine {
         let slow = crate::perf::Stopwatch::new();
         // (with room for the people and cars that follow: growing would copy megabytes)
         ents.reserve_exact(self.ents_drawn.max(quick.iter().map(|q| q.ents.len()).sum()) + 1024);
+        let mut parked = vec![];
         for mut q in quick {
+            parked.append(&mut q.cars);
             for (i, far) in q.asks {
                 self.ask_town_mesh(&list[i], far);
             }
@@ -2174,6 +2186,7 @@ impl Engine {
                 ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, e.dye(), e.foot()], shade: e.shade() } });
             }
         }
+        crate::vehicle::procedural::models::Standing::draw(parked, &mut self.renderer, &mut ents);
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
             crate::vehicle::world::draw(self, b2r, center, &mut ents);
             crate::vehicle::editor::lights(self, b2r, center, &mut lights);
