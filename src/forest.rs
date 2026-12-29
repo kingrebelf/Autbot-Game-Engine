@@ -998,7 +998,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 // (a steep wet bank is never bare earth from end to end: the water has washed single stones out of it)
                 let above = h - wlv;
                 let washed_out = || {
-                    (key.layer == 2 && above > -0.25 && above < 0.45 && r1 < 0.30 && body.normal_dir(dir, stamps, 0.4).dot(up) <= 0.84).then_some((ARCH_ROCK, 0.3, 0.1))
+                    (key.layer == 2 && above > -0.25 && above < 0.45 && r1 < 0.45 && body.normal_dir(dir, stamps, 0.4).dot(up) <= 0.92).then_some((ARCH_ROCK, 0.3, 0.1))
                 };
                 if let Some((arch, scale, sink)) = strand_stone(body, p, above, &river, r1, r2, key.layer == 2).or_else(washed_out) {
                     // (the slope of the very spot: a brook's bank is a metre wide, and a handful of gravel laid by the mean of two
@@ -1007,7 +1007,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     let nl = (inv * nrm.as_dvec3()).as_vec3();
                     let steep = nrm.dot(up) < 0.95;
                     // (and on the steepest a handful has no hold at all: single stones, bedded in the earth of the bank)
-                    let sheer = nrm.dot(up) <= 0.84;
+                    let sheer = nrm.dot(up) <= 0.92;
                     let (arch, scale, sink) = if sheer && key.layer == 2 {
                         let s = Instance::quantize_scale(0.30 + 0.55 * r2 * r2);
                         (ARCH_ROCK, s, 0.30 * s)
@@ -1017,15 +1017,15 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                         (arch, scale, sink)
                     };
                     // (every other single stone in the shallows is big enough to stand out of them: 0.29 of its scale is over the
-                    // bed when it lies a tenth deep)
+                    // bed when it lies a tenth deep; not on the slope of the bank, where the lower half hung over the bed)
                     let (deep, tall) = (wlv - h, (wlv - h + 0.07) / 0.29);
-                    let (scale, sink) = if key.layer == 1 && deep > 0.05 && tall < 1.5 && rnd(0x5a) < 0.5 {
+                    let (scale, sink) = if key.layer == 1 && nrm.dot(up) > 0.95 && deep > 0.05 && tall < 1.5 && rnd(0x5a) < 0.5 {
                         let s = Instance::quantize_scale(scale.max(tall));
                         (s, 0.10 * s)
                     } else {
                         (scale, sink)
                     };
-                    if nrm.dot(up) > 0.66 && !procgen::cleared(p, stamps) {
+                    if nrm.dot(up) > (if key.layer == 2 { 0.45 } else { 0.84 }) && !procgen::cleared(p, stamps) {
                         let at = (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
                         // (a single stone has settled: it lies flatter than the bed under it)
                         let lean = if key.layer == 2 || sheer { 1.0 } else { 0.4 };
