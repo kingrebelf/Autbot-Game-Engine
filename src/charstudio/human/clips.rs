@@ -443,8 +443,11 @@ pub struct Style {
     coat: bool,
     /// how far they stand turned away from what they face, and look back over the shoulder at it (radians to the left)
     turn: f32,
+    /// a skirt to the ankles: shorter steps, and heels that do not kick it up behind
+    gown: bool,
 }
 
+const GOWNS: &[&str] = &["gown", "robe", "kimono"];
 const COATS: &[&str] = &["jacket", "hoodie", "coat"];
 
 fn wears(profile: &Value, list: &[&str]) -> bool {
@@ -488,6 +491,7 @@ impl Style {
         Style {
             keeps: habit(profile, elder, female, age, hands),
             coat: wears(profile, COATS),
+            gown: wears(profile, GOWNS),
             turn: (turn.signum() * (5.0 + 19.0 * turn.abs()) * (1.0 - 0.4 * elder)).to_radians(),
             elder,
             child: ((14.0 - age) / 8.0).clamp(0.0, 1.0),
@@ -499,7 +503,7 @@ impl Style {
     }
 
     fn stride(&self) -> f32 {
-        (1.0 - 0.3 * self.elder) * (1.0 - 0.1 * self.heavy) * (1.0 + 0.04 * self.quirk[0])
+        (1.0 - 0.3 * self.elder) * (1.0 - 0.1 * self.heavy) * (1.0 + 0.04 * self.quirk[0]) * if self.gown { 0.84 } else { 1.0 }
     }
     /// Length of a cycle against an average adult's (besides the length of the legs).
     fn period(&self) -> f32 {
@@ -509,7 +513,7 @@ impl Style {
         (1.0 - 0.4 * self.elder) * (1.0 + 0.2 * self.child) * (1.0 + 0.18 * self.quirk[2])
     }
     fn lift(&self) -> f32 {
-        (1.0 - 0.5 * self.elder) * (1.0 + 0.15 * self.child)
+        (1.0 - 0.5 * self.elder) * (1.0 + 0.15 * self.child) * if self.gown { 0.55 } else { 1.0 }
     }
     /// Which leg takes the weight when standing: 1 the left, -1 the right.
     fn leg(&self) -> f32 {
