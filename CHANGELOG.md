@@ -3852,6 +3852,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - **Nobody a game places is left in the rest pose by a crowd**: 400 residents fill `animated_vertex_budget` by themselves, and
   whoever was made after them stood with their arms held out. What a game or a tool places may go a third past the budget,
   and residents get no more bodies than fit.
+- A man's hairline rounds off at the temple instead of turning a square corner, and wanders a little more (`charstudio-106`).
 
 ## 0.1.0
 
