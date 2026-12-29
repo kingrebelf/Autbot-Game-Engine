@@ -531,7 +531,7 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
             let free = |l: f32| {
                 let t = c + right(d) * l;
                 let kerb = t + right(d) * 0.25f32.copysign(l);
-                !st.net.solid(t.into(), 0.3) && (on_road || !st.net.carriageway(kerb.into()) && !st.net.at_post(t.into()))
+                !st.net.solid(t.into(), 0.3) && !st.net.on_steps(t.into()) && (on_road || !st.net.carriageway(kerb.into()) && !st.net.at_post(t.into()))
             };
             if let Some((first, v)) = leader {
                 // Friends go two by two, elbow room between them: the second beside the first, the next two behind. Where
@@ -604,7 +604,7 @@ fn waiting_spot(w: &[Walker], i: usize, hash: &Hash, st: &Street) -> Option<(P2,
         for row in 0..3 {
             let at = l + dir * (kerb - 0.5 - row as f32 * ROW) + odd;
             let cost = p.distance(at) + row as f32 * 1.6;
-            if best.is_some_and(|b| b.0 <= cost) || road(at) || road(at + right(dir) * 0.3) || road(at - right(dir) * 0.3) || st.net.solid(at.into(), 0.3) || st.net.at_post(at.into()) {
+            if best.is_some_and(|b| b.0 <= cost) || road(at) || road(at + right(dir) * 0.3) || road(at - right(dir) * 0.3) || st.net.solid(at.into(), 0.3) || st.net.on_steps(at.into()) || st.net.at_post(at.into()) {
                 continue;
             }
             let mut taken = false;
@@ -817,6 +817,26 @@ mod tests {
             step(w, &mut h, &Street { net, movers: &[], signal: &free }, 1.0 / 30.0);
             each(w, k as f32 / 30.0);
         }
+    }
+
+    #[test]
+    fn nobody_walks_along_the_steps_of_a_house() {
+        // a long step in front of a house, close to a way that people spread out from to both sides
+        let step = crate::nav::walk::Step { at: Solid::new([10.0, -4.4], [6.0, 0.8], 0.0), top: 0.2 };
+        let net = WalkNet::build(None, vec![Solid::new([10.0, 0.0], [12.0, 8.0], 0.0)], vec![step]);
+        let path = Arc::new(Path::new(vec![[0.0, -6.0], [20.0, -6.0]]));
+        let mut near = 0;
+        for lane in [-1.4, -0.9, 0.9, 1.4] {
+            let mut w = [Walker::new(1, [0.0, -6.0], 0.0, 1.3)];
+            w[0].lane = lane;
+            w[0].follow(path.clone(), 0.0);
+            run(&mut w, &net, 30.0, |w, _| {
+                near += (w[0].pos[1] > -5.6) as i32;
+                assert!(net.step_top(w[0].pos).is_none(), "on the step at {:?} (line {lane})", w[0].pos);
+            });
+            assert!(w[0].arrived);
+        }
+        assert!(near > 0, "they still use the room beside it");
     }
 
     #[test]

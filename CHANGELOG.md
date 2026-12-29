@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### People keep off other people's steps
+- In old streets, where people walk anywhere between the houses, some walked along the front steps of a house with half a
+  shoe over the edge. Walkers now keep off steps when they choose their line, go round them on the way to and from a
+  door, and nobody leans on a wall or waits for the lights while standing on them.
+
 ### After the rain
 - When the clock is moved on by hours, the people of a town no longer stay at home because it rained before.
 
