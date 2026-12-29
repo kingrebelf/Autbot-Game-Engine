@@ -3563,14 +3563,18 @@ fn guest(p: vec2f, k: vec2f) -> vec4f {
     var skins = array<vec3f, 4>(vec3f(0.52, 0.34, 0.25), vec3f(0.44, 0.27, 0.18), vec3f(0.24, 0.135, 0.085), vec3f(0.115, 0.065, 0.045));
     let skin = skins[u32(h1(k, 394u) * 3.99)];
     let dye = goods_colour(k + vec2f(31.0, 7.0));
-    let coat = mix(dye, vec3f(lum(dye)), 0.55) * 0.75;
+    let coat = mix(dye, vec3f(lum(dye)), 0.40) * mix(0.35, 1.1, h1(k, 400u));
     // the head: hair over its top and back, longer on some
     let h = (p - vec2f(0.575 - lean, 1.17 * tall)) * vec2f(1.12, 0.92);
-    let r = length(h);
-    if (r < 0.105) {
+    // (narrower to the chin, a nose in front, a dark eye)
+    let r = length(vec2f((h.x + 0.012) * (1.0 + 2.4 * max(-h.y, 0.0)) - 0.012, h.y));
+    if (r < 0.098 || length(h - vec2f(-0.098, -0.012)) < 0.014) {
         let hair = mix(vec3f(0.035, 0.024, 0.018), vec3f(0.20, 0.13, 0.075), pow(h1(k, 395u), 2.0));
-        let back_ = h.x + 0.55 * h.y > 0.022;
-        return vec4f(select(skin * (0.75 - 2.2 * h.x), hair, back_), 1.0);
+        let back_ = h.x + 0.42 * h.y > -0.006 || h.y > 0.062;
+        let ear = length((h - vec2f(0.018, -0.012)) * vec2f(1.4, 1.0)) < 0.017;
+        let eye = length((h - vec2f(-0.064, 0.012)) * vec2f(1.0, 1.7)) < 0.010;
+        let face = skin * (0.80 - 1.6 * h.x + 1.2 * h.y) * select(1.0, 0.25, eye);
+        return vec4f(select(face, select(hair, skin * 0.75, ear), back_), 1.0);
     }
     if (h1(k, 396u) > 0.55 && h.x > 0.02 && h.x < 0.10 && h.y < 0.0 && h.y > -0.20) { return vec4f(vec3f(0.045, 0.030, 0.022), 1.0); }
     if (abs(p.x - 0.60 + lean) < 0.045 && p.y > 0.98 && p.y < 1.10 * tall) { return vec4f(skin * 0.6, 1.0); }
@@ -3579,9 +3583,13 @@ fn guest(p: vec2f, k: vec2f) -> vec4f {
     if (v > 0.0 && v < 1.0) {
         let mid = 0.625 - lean * v;
         let wide = 0.115 * sqrt(max(1.0 - pow(abs(v * 1.7 - 0.85), 4.0) * 0.9, 0.0));
-        // an arm that reaches for the table
-        let elbow = 0.80 + 0.10 * smoothstep(0.36, 0.60, p.x);
-        if (p.x > 0.30 && p.x < 0.62 && abs(p.y - elbow) < 0.038) { return vec4f(select(coat * 0.85, skin, p.x < 0.36), 1.0); }
+        // an arm: from the shoulder to the elbow, and on to the hand on the table
+        let sh_ = vec2f(0.605 - lean, 0.93 * tall);
+        let el = vec2f(0.535, 0.765);
+        let up = clamp(dot(p - sh_, el - sh_) / dot(el - sh_, el - sh_), 0.0, 1.0);
+        let fore = clamp((el.x - p.x) / 0.20, 0.0, 1.0);
+        if (length(p - mix(sh_, el, up)) < 0.043) { return vec4f(coat * (1.18 - 4.0 * abs(p.x - mix(sh_, el, up).x)), 1.0); }
+        if (length(p - mix(el, vec2f(0.335, 0.80), fore)) < mix(0.036, 0.022, fore)) { return vec4f(select(coat * 1.1, skin, fore > 0.78), 1.0); }
         if (abs(p.x - mid) < wide) { return vec4f(coat * (0.75 + 0.35 * v) * (1.0 - 2.0 * abs(p.x - mid - 0.02)), 1.0); }
     }
     // thighs on the seat, shins down to the shoes
@@ -3737,9 +3745,9 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             let low = 0.45 + 0.55 * smoothstep(0.0, 0.45, y);
             // the lamp over the table: a warm pool on it and on those who sit there, strongest after dark
             let pool = exp(-2.2 * a * a) * smoothstep(1.80, 1.30, y) * smoothstep(-0.3, 0.8, y);
-            let lit_ = front * (1.0 - 0.3 * f32(row)) + lamp * 1.1 * pool;
+            let lit_ = front * (1.0 - 0.3 * f32(row)) + lamp * 1.7 * pool;
             // about half of the tables are taken, more in the evening
-            let taken = step(1.0 - mix(0.40, 0.68, after_dark()), h1(k, 398u));
+            let taken = step(1.0 - mix(0.50, 0.78, after_dark()), h1(k, 398u));
             let seat = k + vec2f(step(0.0, x) * 37.0, 11.0);
             if (taken > 0.5 && h1(seat, 399u) > 0.22 && !(abs(y - 0.74) < 0.018 && a < 0.36)) {
                 let who = guest(vec2f(a, y), seat);
