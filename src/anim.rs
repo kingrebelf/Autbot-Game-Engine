@@ -1816,7 +1816,7 @@ pub mod tests {
                 m.skin_palette(&pal, &morph, &mut out);
                 // the third copy of each model wears cloth: offsets of 7 particles mapped onto its vertices
                 if copy == 2 {
-                    let map: Vec<[u32; 2]> = (0..m.rest.vertices.len() as u32).map(|k| if k % 5 == 4 { [crate::cloth::sim::NONE, 0] } else { [(k % 7) | ((k + 1) % 7) << 16, ((k + 3) % 7) | 100 << 16 | 80 << 24] }).collect();
+                    let map: Vec<[u32; 2]> = (0..m.rest.vertices.len() as u32).map(|k| if k % 5 == 4 { [crate::cloth::sim::NONE, 0] } else { [(k % 7) | ((k + 1) % 7) << 16, ((k + 3) % 7) | if k % 5 == 3 { 200 << 16 | 120 << 24 } else { 100 << 16 | 80 << 24 }] }).collect();
                     let off: Vec<[f32; 8]> = (0..7).map(|p| [0.01 * p as f32, -0.02, 0.005 * p as f32, 0.0, 0.0, 0.1 * p as f32 - 0.3, 0.0, 0.0]).collect();
                     skinner.set_cloth(id, name, || map.clone(), Some(&off));
                     for (k, v) in out.iter_mut().enumerate() {

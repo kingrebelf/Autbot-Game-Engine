@@ -139,8 +139,14 @@ fn skin(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
         let e1 = cloth[j.cmap + 2u * i + 1u];
         if (e0 != 0xffffffffu) {
             let ids = vec3<u32>(e0 & 0xffffu, e0 >> 16u, e1 & 0xffffu);
-            let wa = f32((e1 >> 16u) & 0xffu) / 255.0;
-            let wb = f32(e1 >> 24u) / 255.0;
+            // (weights that add up to more than 255: counted from the other end, for what lies on this cloth: src/cloth/sim.rs `laid_over`)
+            var wq = vec2<u32>((e1 >> 16u) & 0xffu, e1 >> 24u);
+            let over = wq.x + wq.y > 255u;
+            if (over) {
+                wq = vec2<u32>(255u) - wq;
+            }
+            let wa = f32(wq.x) / 255.0;
+            let wb = f32(wq.y) / 255.0;
             let ws = vec3<f32>(wa, wb, max(1.0 - wa - wb, 0.0));
             var dp = vec3<f32>(0.0);
             var dn = vec3<f32>(0.0);
@@ -149,7 +155,7 @@ fn skin(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
                 dp += cloth_at(o) * ws[k];
                 dn += cloth_at(o + 4u) * ws[k];
             }
-            p += dp;
+            p += dp + select(vec3<f32>(0.0), dn * 0.011, over);
             let nn = n + dn;
             if (dot(nn, nn) > 1e-8) {
                 n = normalize(nn);

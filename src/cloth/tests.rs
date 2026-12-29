@@ -448,3 +448,26 @@ fn a_cloak_does_not_fall_in_between_the_legs() {
     }
     assert!(worst < 0.04, "the cloak falls {:.0} mm in towards the legs", worst * 1000.0);
 }
+
+#[test]
+fn borders_and_aprons_go_with_the_cloth_they_lie_on() {
+    let c = human::generate(&resolve(json!({"seed": 12, "sex": "male", "age": 40, "year": 1300, "region": "europe", "detail": "standard", "clothing": [{"garment": "tunic", "color": "russet"}, "hose", "shoes"]})));
+    let (pos, tris, inf, parts, body) = as_model(&c);
+    let infl = |v: usize| inf[v];
+    let m = sim::build(&ModelSrc { pos: &pos, tris: &tris, inf: &infl, parts: parts.clone(), bones: bones(&c), body, cell_cloth: 0.05, cell_hair: 0.032 });
+    let edge = parts.iter().find(|p| p.kind == "cloth:edging").expect("the tunic has a border");
+    let host = parts.iter().position(|p| p.name == edge.name && p.kind == "cloth:dress").unwrap();
+    assert!((edge.start..edge.start + edge.count).all(|v| m.part_of[(m.map[v as usize][0] & 0xffff) as usize] as usize == host), "the border follows the tunic's particles");
+    // an apron over a gown that turns by a right angle keeps its distance along the gown's new normal
+    let c = human::generate(&resolve(json!({"seed": 18007, "sex": "female", "age": 28, "year": 1300, "region": "europe", "detail": "crowd", "clothing": ["gown", "apron", "shoes"]})));
+    let (pos, tris, inf, parts, body) = as_model(&c);
+    let infl = |v: usize| inf[v];
+    let m = sim::build(&ModelSrc { pos: &pos, tris: &tris, inf: &infl, parts: parts.clone(), bones: bones(&c), body, cell_cloth: 0.05, cell_hair: 0.032 });
+    let apron = parts.iter().find(|p| p.kind == "cloth:apron").unwrap();
+    let gown = parts.iter().find(|p| p.kind == "cloth:dress").unwrap();
+    // (from facing forwards to facing right)
+    let off = vec![[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0]; m.rest.len()];
+    let moved = |v: u32| sim::vertex_offset(m.map[v as usize], &off).unwrap().0;
+    assert!((apron.start..apron.start + apron.count).all(|v| (moved(v) - Vec3::new(0.011, 0.0, -0.011)).length() < 1e-4));
+    assert!((gown.start..gown.start + gown.count).all(|v| moved(v).length() < 1e-6));
+}
