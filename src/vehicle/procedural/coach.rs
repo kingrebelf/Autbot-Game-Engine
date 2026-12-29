@@ -1472,7 +1472,9 @@ impl Coach {
         const V: f64 = 0.80;
         let doors = self.doors();
         let (d1, d2, ql) = (doors[1], doors[2], len - self.lid());
-        let up = h / self.slant(len) * V0;
+        // (the joints along the top are wider, as on real vans: nearly level, a line half a pixel high comes and goes along
+        // the row of pixels it lies in)
+        let up = h * 1.6 / self.slant(len) * V0;
         for y in [d1, d2] {
             let surf = |t: f64, v: f64| self.house(at(y, v) + t, v);
             Panel { us: &[-h, h], vs: &grid(0.0, V, 0.04), surf: &surf, out: &|_| DVec3::X, inside: &|_| -1.0, edge: RAW, lift, mat: SHUT, uv: &|a| [a.p.y as f32, 1.0 + a.p.z as f32] }.cut(c);
