@@ -3186,7 +3186,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let w_temp = place_temp(bio, i.clim.x, sin_lat);
     g_place_snow = winter_snow(g_sea_winter, w_temp, select(1.0, i.clim.y, bio)) * (1.0 - pool_w) * select(0.0, 1.0, (flags & 2u) != 0u) * (1.0 - vsf.y) * (1.0 - 0.85 * i.de.x);
     // (running water melts it off its bed and the edge of its banks)
-    let thawed = select(1.0, smoothstep(wl + 0.02, wl + 0.45 - 0.20 * brook, h + 0.3 * (var2 - 0.5)), wet_world);
+    let thawed = select(1.0, smoothstep(wl + 0.02, wl + 0.45 + 0.15 * brook, h + 0.3 * (var2 - 0.5)), wet_world);
     // (close by, the slope of the ground itself: the drawn triangle's own cut the snow off along straight edges)
     // (and that is still only known at the grid's corners: noise of a stride and a hand's width breaks the edge up, else it
     // runs in saw teeth, one to a triangle)
@@ -3204,13 +3204,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // white meet along ledges and cracks, streaked on a steep face, closed on a gentle one.
     var snow_amt = snow_raw;
     if (snow_raw > 0.0 && snow_raw < 1.0) {
-        let rough_g = max(rock_w, peb_w) * (1.0 - 0.7 * quilt);
+        // (where the water thaws it, it thins out: the stones come through first, and what lies between them is grey slush.
+        // As thick as the rest right to its end, it stopped there in a hard cut.)
+        let melt = quilt * (1.0 - smoothstep(0.45, 1.0, thawed));
+        let rough_g = max(rock_w, peb_w) * (1.0 - 0.7 * quilt * (1.0 - melt));
         let ledge = dot(normalize(geo_n + g.w * 1.4) - geo_n, up);
         // (the wind strips it and heaps it: its edge frays into tongues and islands from tens of metres down to a stride,
         // as far as each size can still be seen. With the slow noise alone every field ended in one clean curve.)
         let fray = tnoise3(wp, 1, 5u, 0x51eu).x * (1.0 - smoothstep(4000.0, 9000.0, dist)) + 0.7 * tnoise3(wp, 1, 3u, 0x51fu).x * (1.0 - smoothstep(900.0, 2200.0, dist)) + 0.5 * tnoise3(wp, 1, 1u, 0x520u).x * (1.0 - smoothstep(180.0, 500.0, dist));
         let sm = snow_raw * 1.5 - 0.25 + 0.38 * fray + rough_g * (ledge * 1.5 * smoothstep(0.02, 0.25, slope) + (0.5 - g.a.a) * 0.8) - 0.25 * gul_w * gv + 0.45 * bed;
-        snow_amt = mix(snow_raw, smoothstep(0.30 + 0.12 * edge_near, 0.70 - 0.12 * edge_near, sm), max(0.35 + 0.65 * rough_g, edge_near)) * smoothstep(0.0, 0.08, snow_raw);
+        snow_amt = mix(snow_raw, smoothstep(0.30 + 0.12 * edge_near * (1.0 - melt), 0.70 - 0.12 * edge_near * (1.0 - melt), sm) * (1.0 - 0.45 * melt), max(0.35 + 0.65 * rough_g, edge_near)) * smoothstep(0.0, 0.08, snow_raw);
     }
     // Where snow lies all over a hillside the wind and the sun bare it in places: ribs, sunny banks and steeper ground come
     // through in streaks, and the hollows and rills between them stay white.

@@ -115,6 +115,22 @@ fn kind_for(x: f32) -> BodyKind {
     }
 }
 
+/// Body and paint of a car in bay `idx` of an indoor car park, as `looks_of_space`, but of the time.
+pub(crate) fn looks_in_garage(owner: u32, idx: u32, year: i32) -> (&'static str, [f32; 3]) {
+    let (mut kind, paint) = looks_of_space(SpaceId { owner, idx: idx as u16, lot: true });
+    let r = |k: u32| (owner.wrapping_mul(31).wrapping_add(idx).wrapping_mul(0x9E37_79B1).wrapping_add(k.wrapping_mul(0x85EB_CA6B)) >> 8) as f32 / (1 << 24) as f32;
+    let left = |(a, b): (i32, i32)| (b - year) as f32 / (b - a) as f32;
+    if year == 0 || r(2) >= left(OLD_CARS) {
+        return (kind.name(), paint);
+    }
+    kind = match (r(2) < left(PREWAR), kind) {
+        (true, BodyKind::Van) => BodyKind::Delivery,
+        (true, _) => BodyKind::Vintage,
+        _ => BodyKind::Classic,
+    };
+    (kind.name(), paint_for(kind, r(1)))
+}
+
 /// Body and paint of the car in a space. Steps of the golden ratio and of the root of two go through the lists as
 /// evenly as chance does, but never take the same entry twice running: neighbours in a row differ, however many are white.
 pub(super) fn looks_of_space(sp: SpaceId) -> (BodyKind, [f32; 3]) {

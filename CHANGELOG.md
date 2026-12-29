@@ -66,11 +66,23 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Parking decks have concrete columns and beams, marked bays with wheel stops, and strip lights.
 - Great halls no longer have a bright spot on the ceiling in the middle of every bay.
 
+### Aircraft and cars under a roof
+- Hangars hold aircraft of their time, as many as fit between the posts and the benches, noses to the gate. A tug stands before
+  the large ones and steps at their front door.
+- Parking decks have cars in part of the marked bays: the same cars, paints and levels of detail as on the street, of the year of
+  the town.
+
 ### Edges of brooks
 - Brooks are at least two and a half metres wide, and their banks less steep: a narrow one was cut by dams of dry stones, and its bank
   had torn edges.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
+
+### White water in brooks
+- The foam of rapids and waterfalls keeps its shape however long the game runs. Where a brook bends it was drawn out more with every
+  second and lay on the water like a folded sheet, with straight edges where two reaches meet.
+- Snow on the bank of a brook thins out over the wet stones instead of ending in a hard cut.
+- The steps of a brook lie across it. They ran almost along it, so that water and bed fell sideways by half a metre within a stride.
 
 ### Finer ground close by
 - Within 75 m or so the ground has a corner every half metre, twice as many each way as before. Banks of brooks, edges of snow and cut
@@ -3428,6 +3440,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Plastered houses of dry lands stand on dressed sandstone instead of dark field stones; where a coat has crumbled elsewhere, the stones under it have the colour of the land.
 - Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
+
+### Restaurants and supermarkets furnished as one room
+- All windows and doors of a restaurant look into the same dining room, those of a supermarket onto its aisles; a mall has a shop in each bay. Before, every window drew its goods for itself.
+- A jeweller's steps have a visible edge, blocks lift the pieces to three heights, and each lamp throws a cone of light on the cloth.
 
 ### Jewellers with a window of their own
 - Shops let to a jeweller show a few necklaces, rings and watches on velvet stands over dark cloth, under a row of small lamps, with lit glass cases behind.

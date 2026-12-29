@@ -40,6 +40,7 @@ pub mod railways;
 pub mod interior;
 mod grounds;
 pub(crate) mod halls;
+mod halls_fill;
 mod hydrant;
 pub(crate) mod junctions;
 pub mod kit;
