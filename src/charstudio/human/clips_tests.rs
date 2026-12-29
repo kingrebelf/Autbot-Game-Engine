@@ -458,3 +458,20 @@ fn an_exported_file_carries_the_core_clips() {
     println!("{} KB without clips, {} KB with", std::fs::metadata(&from).unwrap().len() / 1024, std::fs::metadata(&to).unwrap().len() / 1024);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A corner a hair below the top of the trunk divides to the slice count itself: whoever had one got no clips at all and
+/// stood with the arms held out (seed 15 at full detail, the man in the red hoodie of tools/realism's `people_noon`).
+#[test]
+fn a_corner_at_the_top_of_the_trunk_is_in_the_last_slice() {
+    let mut over = 0;
+    for i in 0..4000 {
+        let top = 0.6 + i as f32 * 0.0003;
+        let slice_h = top / SLICES as f32;
+        let y = top.next_down();
+        over += ((y / slice_h) as usize >= SLICES) as u32;
+        assert_eq!(slice_at(y, slice_h), SLICES - 1, "{top}");
+        assert_eq!(slice_at(0.0, slice_h), 0);
+    }
+    assert!(over > 0, "no height tried here shows the fault");
+    assert!(model_of(json!({"seed": 15, "detail": "hero"})).clips.len() > 80);
+}

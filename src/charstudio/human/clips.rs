@@ -546,6 +546,11 @@ struct Slice {
 }
 const SLICES: usize = 40;
 
+/// The slice of the trunk at height `y`. (A point a hair below the top can divide to the slice count itself.)
+fn slice_at(y: f32, slice_h: f32) -> usize {
+    ((y / slice_h) as usize).min(SLICES - 1)
+}
+
 /// What fitting a clip needs to know about a generated person.
 pub struct Person {
     /// node of each library bone
@@ -649,7 +654,7 @@ impl Person {
             let p = Vec3::from(v.pos);
             if trunk.contains(&b) {
                 if p.y >= 0.0 && p.y < top {
-                    let s = (p.y / slice_h) as usize;
+                    let s = slice_at(p.y, slice_h);
                     xs[s].push(p.x.abs());
                     zs[s].push(p.z);
                 }
@@ -682,7 +687,7 @@ impl Person {
                 if held(a) && held(b) {
                     let p = (Vec3::from(m.rest.vertices[a].pos) + Vec3::from(m.rest.vertices[b].pos)) * 0.5;
                     if p.y >= 0.0 && p.y < top {
-                        let s = (p.y / slice_h) as usize;
+                        let s = slice_at(p.y, slice_h);
                         xs[s].push(p.x.abs());
                         zs[s].push(p.z);
                     }
@@ -1615,7 +1620,7 @@ fn bake(p: &Person, s: &Spec) -> Frames {
     }
     if s.legs == Legs::Free {
         // lying down on a bigger body
-        let sl = p.slices[((rest_y / p.slice_h) as usize).min(SLICES - 1)];
+        let sl = p.slices[slice_at(rest_y, p.slice_h)];
         let more = ((sl.z1 - sl.z0) * 0.5 - 0.11 * p.k).max(0.0);
         for q in place.iter_mut() {
             q.y += more * smooth01(1.0 - (q.y / rest_y - 0.1) / 0.5);
@@ -1787,7 +1792,7 @@ fn bake(p: &Person, s: &Spec) -> Frames {
     // knees, seat, back and head rest on the ground, not in it
     if matches!(s.legs, Legs::Ground | Legs::Free) {
         let l = &p.slices;
-        let at_y = |b: usize| l[((p.rest[b].y / p.slice_h) as usize).min(SLICES - 1)];
+        let at_y = |b: usize| l[slice_at(p.rest[b].y, p.slice_h)];
         let half = |b: usize| { let sl = at_y(b); (sl.z1 - sl.z0) * 0.5 };
         let (seat, back) = (half(ix.pelvis) * 0.85, half(ix.spine[2]) * 0.85);
         let sunk: Vec<f32> = (0..n)

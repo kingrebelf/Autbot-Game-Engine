@@ -3860,6 +3860,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   whoever was made after them stood with their arms held out. What a game or a tool places may go a third past the budget,
   and residents get no more bodies than fit.
 - A man's hairline rounds off at the temple instead of turning a square corner, and wanders a little more (`charstudio-106`).
+- **Nobody is left without their motions**: one person in many has a corner of the body just at the top of the trunk, which
+  stopped the making of all their clips, and they stood for good with their arms held out.
 
 ## 0.1.0
 
