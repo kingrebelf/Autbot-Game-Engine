@@ -453,6 +453,9 @@ struct Own {
     /// one of a few ways to wear a style
     way: usize,
     fringe: bool,
+    /// how a bob is cut: 0 to one line .. 1 in layers, and how much longer it is in front, 0..1
+    layered: f32,
+    slant: f32,
 }
 
 impl Own {
@@ -470,6 +473,7 @@ fn own(r: &Resolved) -> Own {
     let mid = g.f() < 0.28;
     let (african, asian) = (r.ancestry[1], r.ancestry[2]);
     let coil = sstep(0.45, 0.8, african);
+    let mut cut = Rng::new(r.seed ^ 0x3b0b_c017);
     let wave = (g.f().powf(1.4) * (1.0 - 0.75 * asian) + 0.35 * african).min(1.0);
     let old = sstep(28.0, 72.0, r.age);
     let back = if r.age < 15.0 || !man { 0.10 * old - 0.14 - 0.14 * g.f() } else { (old * (0.12 + 1.05 * g.f().powf(1.7)) + sstep(24.0, 42.0, r.age) * 0.28 * g.f().powi(3)).clamp(0.0, 1.0) };
@@ -488,6 +492,8 @@ fn own(r: &Resolved) -> Own {
         way: (g.u64() % 4) as usize,
         // (curls are not cut to a fringe)
         fringe: g.f() < if r.age < 14.0 { 0.55 } else { 0.28 } && r.hair_style != "curly",
+        layered: cut.f(),
+        slant: cut.f(),
     }
 }
 
@@ -652,7 +658,9 @@ impl Head<'_> {
             }
             "bob" => {
                 // cut to a line between the mouth and the chin, a little longer in front
-                let y = b.marks.chin_y + (0.012 + 0.045 * (m.long - 0.86) / 0.34 - 0.018 * sstep(0.0, 0.9, q.z)) * k + u * u * 0.030 * k;
+                let y = b.marks.chin_y + (0.012 + 0.045 * (m.long - 0.86) / 0.34 - (0.006 + 0.030 * m.slant) * sstep(0.0, 0.9, q.z)) * k;
+                // (no two locks end at one height: a straight edge all round is a helmet's. In layers the upper hair is shorter)
+                let y = y + ((0.4 * u + 0.6 * u * u) * (0.026 + 0.026 * m.layered) + 0.030 * m.layered * layer.min(1.0)) * k;
                 long_cut(y)
             }
             "long" => {
