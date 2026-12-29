@@ -1546,7 +1546,7 @@ fn rock_shape(q: vec3f, n: vec3f, kind: u32, c: f32, r: f32, sid: u32) -> RockSh
     var o: RockShape;
     o.p = q;
     o.n = n;
-    if (kind > 3u) { return o; }
+    if (kind > 3u && kind != 5u) { return o; }
     let j = vec3f(rand_u(sid * 31u + 1u), rand_u(sid * 37u + 2u), rand_u(sid * 41u + 3u));
     let d = q - vec3f(0.0, c, 0.0);
     let l = length(d);
@@ -1556,7 +1556,15 @@ fn rock_shape(q: vec3f, n: vec3f, kind: u32, c: f32, r: f32, sid: u32) -> RockSh
     var nt: vec3f;
     var half_h: f32;
     var k = 0.8;
-    if (kind == 3u) {
+    if (kind == 5u) {
+        // worn by a river: a flattened egg, blunter at one end
+        let e = r * vec3f(0.76 + 0.18 * j.x, 0.40 + 0.14 * j.y, 0.56 + 0.16 * j.z);
+        let a = pow(abs(u) / e + vec3f(1e-6), vec3f(2.3));
+        rr = pow(a.x + a.y + a.z, -1.0 / 2.3) * (0.95 + 0.10 * u.x * u.z + 0.06 * u.x);
+        nt = normalize(sign(u) * pow(abs(u) / e + vec3f(1e-6), vec3f(1.3)) / e);
+        half_h = e.y;
+        k = 0.92;
+    } else if (kind == 3u) {
         // basalt: a length of column, six-sided, one face down, broken off square at the ends
         let a = r * (0.36 + 0.08 * j.y);
         let hl = r * (0.75 + 0.15 * j.x);
@@ -1647,9 +1655,11 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     var vn = v.normal.xyz;
     let ai = inst.packed & 0x3fu;
     var stone_k = 4u;
+    // (a river's stones have an odd heading: Instance::worn in forest.rs)
+    let in_river = (ai == 19u || ai == 28u) && (inst.packed & 0x40u) != 0u;
     if (mat == MAT_TRIPLANAR && (ai == 19u || ai == 20u || ai == 59u || ai == 60u)) {
         let ax = tile_aux[id / TILE_CAP];
-        stone_k = rock_pick(ax.a.w, ax.b.w, sid);
+        stone_k = select(rock_pick(ax.a.w, ax.b.w, sid), 5u, in_river);
         let rs = rock_shape(vp, vn, stone_k, arch.bound.x, arch.bound.y, sid);
         vp = rs.p;
         vn = rs.n;
@@ -1887,6 +1897,22 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         // (basis is free on everything but impostors: it carries the hue to veg_material)
         o.color.g *= 1.0 - smoothstep(0.25, 0.5, AX.a.x);
         o.basis = vec3f(1.0) + AX.b.rgb;
+        // Pebbles are weathered greyer than the rock they broke from as well, and no two are alike.
+        if (ai == 28u || in_river) {
+            let grey = vec3f(dot(o.basis, vec3f(0.3, 0.6, 0.1)));
+            let own = sid + u32(v.uv.x * 16.0 + 0.5) * 7919u;
+            let q = rand_u(own * 31u + 5u);
+            // (what a river carries comes from all over its hills: buff, pale quartz, rose, violet grey, slate)
+            var hue = vec3f(1.10, 1.01, 0.84);
+            if (q > 0.35) { hue = vec3f(1.30, 1.26, 1.16); }
+            if (q > 0.55) { hue = vec3f(1.12, 0.93, 0.84); }
+            if (q > 0.70) { hue = vec3f(0.84, 0.76, 0.78); }
+            if (q > 0.85) { hue = vec3f(0.66, 0.69, 0.68); }
+            o.basis = mix(mix(grey, o.basis, 0.45), clamp(grey, vec3f(0.75), vec3f(1.15)) * hue, select(0.35, 0.85, in_river));
+        }
+        // (how high a river's stone stays wet, metres over its foot)
+        o.color.b = select(0.0, base_scale * select(0.16, 0.022, ai == 28u), in_river);
+        if (in_river) { o.color.g *= 0.15; }
         // (a stone of one rock where two meet: its own rock's colour, not the blend; black basalt among pale limestone)
         if (stone_k < 4u) {
             var own = vec4f(0.0);
@@ -2504,7 +2530,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
                 m.albedo = mix(m.albedo, hue_s * mix(lum, 0.24, 0.4), 0.45 * small.x);
                 m.albedo = mix(m.albedo, hue_b * mix(lum, 0.27, 0.5) * (0.8 + 0.4 * a.a), 0.5 * big.x);
             }
-            let foot = 1.0 - smoothstep(0.04, 0.32, i.opos.y + 0.12 * drift);
+            let foot = (1.0 - smoothstep(0.04, 0.32, i.opos.y + 0.12 * drift)) * select(1.0, 0.0, i.color.b > 0.0);
             m.albedo *= mix(vec3f(1.0), vec3f(0.62, 0.55, 0.47), 0.7 * foot);
         }
         // (ground agent) bedrock carries the terrain rock's own tone (its mean weathering factor), nothing per object
@@ -2522,6 +2548,12 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // (ground agent) heaps of drifted leaves wear the forest floor's own litter texture
         if (layer == SURF_LITTER) { m.albedo = a.rgb * i.color.r; }
         m.roughness = b.z;
+        // (a stone in a river is dark and shiny as far up as the water laps at it)
+        if (layer == SURF_ROCK && i.color.b > 0.0) {
+            let wet = 1.0 - smoothstep(0.8, 1.35, i.opos.y / i.color.b + 0.7 * drift);
+            m.albedo *= mix(vec3f(1.0), vec3f(0.50, 0.49, 0.45), wet);
+            m.roughness = mix(m.roughness, 0.35, wet);
+        }
         // whiteout-style detail: add the tangent-plane bumps of the dominant projections
         let nx = perturb(m.normal, dp1, dp2, gx1, gx2, unpack_normal(bx, 1.0));
         let ny = perturb(m.normal, dp1, dp2, gy1, gy2, unpack_normal(by, 1.0));

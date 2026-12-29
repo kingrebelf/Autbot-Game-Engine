@@ -77,14 +77,20 @@ pub fn pick(w: [f32; 4], sid: u32) -> u32 {
 pub fn habit(q: Vec3, kind: u32, c: f32, r: f32, sid: u32) -> Vec3 {
     let d = q - Vec3::Y * c;
     let l = d.length();
-    if kind > 3 || l < 1e-5 {
+    if kind > 3 && kind != 5 || l < 1e-5 {
         return q;
     }
     let j = |a: u32, b: u32| rand_u(sid.wrapping_mul(a).wrapping_add(b));
     let j = Vec3::new(j(31, 1), j(37, 2), j(41, 3));
     let u = d / l;
     let mut k = 0.8;
-    let (rr, half_h) = if kind == 3 {
+    let (rr, half_h) = if kind == 5 {
+        // (worn by a river)
+        let e = Vec3::new(0.76 + 0.18 * j.x, 0.40 + 0.14 * j.y, 0.56 + 0.16 * j.z) * r;
+        let a = (u.abs() / e + Vec3::splat(1e-6)).powf(2.3);
+        k = 0.92;
+        ((a.x + a.y + a.z).powf(-1.0 / 2.3) * (0.95 + 0.10 * u.x * u.z + 0.06 * u.x), e.y)
+    } else if kind == 3 {
         let a = r * (0.36 + 0.08 * j.y);
         let mut rr = r * (0.75 + 0.15 * j.x) / u.x.abs().max(1e-4);
         for f in 0..3 {
@@ -178,7 +184,7 @@ pub fn shapes(inst: &Instance, archs: &[Archetype], corners: &HashMap<u32, Vec<V
         ARCH_ROCK | ARCH_DRYSTONE | ARCH_BOULDER | ARCH_DRYBOULDER | ARCH_FROSTBLOCK => {
             let Some(pts) = corners.get(&arch).filter(|_| a.species.height * scale >= SMALLEST) else { return vec![] };
             let sid = veg_seed(inst.pos, inst.packed);
-            let kind = if arch == ARCH_FROSTBLOCK { 4 } else { pick(rock, sid) };
+            let kind = if arch == ARCH_FROSTBLOCK { 4 } else if arch == ARCH_ROCK && inst.is_worn() { 5 } else { pick(rock, sid) };
             let pts: Vec<DVec3> = pts.iter().map(|p| habit(*p, kind, a.bound_center_y, a.bound_radius, sid).as_dvec3() * s).collect();
             let Some((hull, mid)) = hull_of(&pts) else { return vec![] };
             let half = hull.verts.iter().fold(DVec3::ZERO, |a, v| a.max(v.abs()));
@@ -337,16 +343,19 @@ mod tests {
         let st = Stones::default();
         let corners = st.corners(&archs);
         for (n, arch) in [ARCH_ROCK, ARCH_BOULDER, ARCH_DRYSTONE, ARCH_DRYBOULDER, ARCH_FROSTBLOCK].into_iter().enumerate() {
-            for kind in 0..4 {
+            for kind in 0..if arch == ARCH_ROCK { 5 } else { 4 } {
                 let mut rock = [0.0; 4];
-                rock[kind] = 1.0;
-                let i = Instance::tilted(Vec3::new(3.0 + kind as f32, 1.5, -7.0 + n as f32), arch, 0.17 * (kind + 1) as f32, 1.1, Vec2::new(0.3, -0.2));
+                rock[kind % 4] = 1.0;
+                let mut i = Instance::tilted(Vec3::new(3.0 + kind as f32, 1.5, -7.0 + n as f32), arch, 0.17 * (kind + 1) as f32, 1.1, Vec2::new(0.3, -0.2));
+                if kind == 4 {
+                    i = i.worn();
+                }
                 let s = shapes(&i, &archs, corners, rock);
                 assert_eq!(s.len(), 1);
                 assert!((s[0].center - Vec3::from(i.pos).as_dvec3()).length() + s[0].reach <= reach_of(&i, &archs).unwrap() * 1.05);
                 let a = &archs[arch as usize];
                 let sid = veg_seed(i.pos, i.packed);
-                let k = if arch == ARCH_FROSTBLOCK { 4 } else { kind as u32 };
+                let k = if arch == ARCH_FROSTBLOCK { 4 } else if kind == 4 { 5 } else { kind as u32 };
                 let size = a.bound_radius as f64 * i.scale() as f64;
                 let mut worst = (0.0f64, 0.0f64);
                 for v in &a.lods[0].vertices {
@@ -373,6 +382,9 @@ mod tests {
             "let fy = -0.15 + 1.1 * fj.y;",
             "let t = length(e * nf) * (0.70 + 0.26 * fj.z) / reach;",
             "k = 0.88;",
+            "let e = r * vec3f(0.76 + 0.18 * j.x, 0.40 + 0.14 * j.y, 0.56 + 0.16 * j.z);",
+            "rr = pow(a.x + a.y + a.z, -1.0 / 2.3) * (0.95 + 0.10 * u.x * u.z + 0.06 * u.x);",
+            "k = 0.92;",
             "let a = r * (0.36 + 0.08 * j.y);",
             "let hl = r * (0.75 + 0.15 * j.x);",
             "vec3f(rand_u(sid * 31u + 1u), rand_u(sid * 37u + 2u), rand_u(sid * 41u + 3u))",

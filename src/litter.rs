@@ -309,8 +309,14 @@ fn pebbles(sp: &Species, lod: u32) -> Mesh {
     for k in 0..n {
         let r = sp.height * if k == 0 { 1.0 } else { rng.range(0.25, 0.7) };
         let at = Vec3::new(rng.range(-0.33, 0.33), 0.0, rng.range(-0.33, 0.33));
-        let (sides, rings) = if lod == 0 { (7, 3) } else { (5, 2) };
+        // (the largest is seen from a step away)
+        let (sides, rings) = if lod > 0 { (6, 2) } else if k == 0 { (14, 5) } else { (8, 3) };
+        let v0 = mesh.vertices.len();
         lump(&mut mesh, &rng, at, r, r * rng.range(0.55, 0.9), 0.22, 0.30, sides, rings, SURF_ROCK, Vec3::new(rng.range(0.75, 1.0), 0.35, 0.0));
+        // (which stone of the handful it is: each has its own colour, see veg.wgsl)
+        for v in &mut mesh.vertices[v0..] {
+            v.uv = [k as f32 / 16.0, 0.0];
+        }
     }
     set_lod(mesh, lod)
 }

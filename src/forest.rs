@@ -75,8 +75,18 @@ impl Instance {
     /// plane, upright plants only shear their base to it (see veg.wgsl).
     pub fn tilted(pos: Vec3, arch: u32, rot01: f32, scale: f32, tilt: Vec2) -> Self {
         let r = ((rot01.rem_euclid(1.0) * YAW_STEPS) as u32).min(63);
+        // (an odd heading marks a stone worn by a river, see `worn`)
+        let r = if arch == ARCH_ROCK || arch == crate::treegen::ARCH_PEBBLES { r & !1 } else { r };
         let q = |t: f32| ((t.clamp(-TILT_MAX, TILT_MAX) / TILT_STEP).round() as i32 + 64) as u32 & 0x7f;
         Instance { pos: pos.to_array(), packed: (arch & 0x3f) | (r << 6) | (q(tilt.x) << 12) | (q(tilt.y) << 19) | (Self::scale_code(scale) << 26) }
+    }
+    /// The same stone or pebbles as a river leaves them: worn round, of all colours, wet at the foot. (The format has no
+    /// bit to spare, so the last one of the heading says it; stones and pebbles elsewhere never have it set.)
+    pub fn worn(self) -> Self {
+        Instance { packed: self.packed | 1 << 6, ..self }
+    }
+    pub fn is_worn(&self) -> bool {
+        matches!(self.arch(), ARCH_ROCK | crate::treegen::ARCH_PEBBLES) && self.packed & 1 << 6 != 0
     }
     fn scale_code(scale: f32) -> u32 {
         ((scale.max(SCALE_MIN) / SCALE_MIN).log2() * 15.75).round().clamp(0.0, 63.0) as u32
@@ -979,11 +989,15 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             // a running river lies in its own stones, in the shallows and a little way up the bank
             if key.layer != 0 && river.rise > 0.0 && river.delta < 0.2 && h > wlv - STRAND_DEEP && h < wlv + 0.5 {
                 if let Some((arch, scale, sink)) = strand_stone(body, p, h - wlv, &river, r1, r2, key.layer == 2) {
-                    let nrm = body.normal_dir(dir, stamps, 1.0);
+                    // (the slope of the very spot: a brook's bank is a metre wide, and a handful of gravel laid by the mean of two
+                    // stuck out over the water. On the steep part only small handfuls lie.)
+                    let nrm = body.normal_dir(dir, stamps, 0.4);
                     let nl = (inv * nrm.as_dvec3()).as_vec3();
-                    if nrm.dot(up) > 0.76 && !procgen::cleared(p, stamps) {
+                    let steep = nrm.dot(up) < 0.95;
+                    let scale = if steep && key.layer == 2 { Instance::quantize_scale(scale.min(0.9)) } else { scale };
+                    if nrm.dot(up) > 0.84 && !procgen::cleared(p, stamps) {
                         let at = (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
-                        out.push(Instance::tilted(at, arch, r3, scale, Vec2::new(nl.x, nl.z) / nl.y.max(0.3)));
+                        out.push(Instance::tilted(at, arch, r3, scale, Vec2::new(nl.x, nl.z) / nl.y.max(0.3)).worn());
                     }
                     continue;
                 }
