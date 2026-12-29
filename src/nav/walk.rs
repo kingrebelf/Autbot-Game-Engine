@@ -261,6 +261,8 @@ const MOTOR_AGE: i32 = crate::roadnet::CARS_FROM;
 
 /// How far people stay from a wall while walking.
 const WALL: f32 = 0.35;
+/// How far they stay from steps that are not theirs.
+const STEP: f32 = 0.25;
 
 impl WalkNet {
     /// The pavements of a road network and the walls round them.
@@ -519,6 +521,12 @@ impl WalkNet {
         self.steps_at(p, 0.0).map(|s| s.top).reduce(f32::max)
     }
 
+    /// Would someone here have a shoe on a step or over its edge? Steps belong to their door: nobody walks along them or
+    /// stands about on them.
+    pub fn on_steps(&self, p: P2) -> bool {
+        self.steps_at(p, 0.3).next().is_some()
+    }
+
     /// Is this point on the part of a road that vehicles use?
     pub fn carriageway(&self, p: P2) -> bool {
         let q = v(p);
@@ -555,7 +563,7 @@ impl WalkNet {
 
     /// A place someone can stand about: out of the walls and lamp posts, off the road and not on anyone's steps.
     pub fn standable(&self, p: P2) -> bool {
-        !self.solid(p, 0.4) && !self.at_post(p) && !self.carriageway(p) && self.steps_at(p, 0.3).next().is_none()
+        !self.solid(p, 0.4) && !self.at_post(p) && !self.carriageway(p) && !self.on_steps(p)
     }
 
     /// The first wall a straight walk runs into.
@@ -581,6 +589,24 @@ impl WalkNet {
         best
     }
 
+    /// The first wall or flight of steps in the way of a straight walk. (Steps that the walk starts or ends on are not.)
+    fn first_block(&self, p: Vec2, q: Vec2) -> Option<(f32, &Solid)> {
+        let wall = self.first_hit(p, q, WALL).map(|(t, i)| (t, &self.solids[i]));
+        if self.steps.is_empty() {
+            return wall;
+        }
+        let (k0, k1) = (cell(p.min(q)), cell(p.max(q)));
+        (k0.0..=k1.0)
+            .flat_map(|x| (k0.1..=k1.1).map(move |z| (x, z)))
+            .filter_map(|k| self.step_grid.get(&k))
+            .flatten()
+            .map(|(i, _)| &self.steps[*i as usize].at)
+            .filter(|s| !s.contains(a(p), STEP) && !s.contains(a(q), STEP))
+            .filter_map(|s| Some((s.hit(p, q, STEP)?, s)))
+            .chain(wall)
+            .min_by(|x, y| x.0.total_cmp(&y.0))
+    }
+
     /// Nothing solid between two points.
     pub fn clear(&self, p: P2, q: P2) -> bool {
         self.first_hit(v(p), v(q), WALL).is_none()
@@ -588,11 +614,10 @@ impl WalkNet {
 
     /// The walk from `p` to `q` over open ground, round the buildings in between (points after `p`).
     fn link(&self, p: Vec2, q: Vec2, depth: u32, out: &mut Vec<Vec2>) {
-        let Some((_, i)) = self.first_hit(p, q, WALL).filter(|_| depth < 6) else {
+        let Some((_, s)) = self.first_block(p, q).filter(|_| depth < 6) else {
             out.push(q);
             return;
         };
-        let s = &self.solids[i];
         let c = s.corners(WALL + 0.25);
         let free = |x: Vec2, y: Vec2| s.hit(x, y, WALL).is_none();
         let mut best: Option<(f32, Vec<Vec2>)> = None;
@@ -602,7 +627,7 @@ impl WalkNet {
             for w in way.iter().chain(std::iter::once(&q)) {
                 l += at.distance(*w);
                 // a way round that runs into the next building is worth less
-                if self.first_hit(at, *w, WALL).is_some() {
+                if self.first_block(at, *w).is_some() {
                     l += 15.0;
                 }
                 at = *w;
@@ -1093,6 +1118,13 @@ pub mod tests {
         assert!(!w.standable([0.0, -4.8]) && !w.standable([1.2, -4.8]) && w.standable([0.0, -5.7]) && w.standable([1.8, -4.8]));
         let p = w.open_spot([0.0, -4.7], 4.0, &[], 0.0, 0.0).unwrap();
         assert!(w.step_top(p).is_none() && !w.solid(p, 0.4), "{p:?}");
+        // the way along the front of the house goes round them
+        let mut way = vec![Vec2::new(-4.5, -4.7)];
+        w.link(way[0], Vec2::new(4.5, -4.7), 0, &mut way);
+        assert!(way.len() <= 6 && way.windows(2).map(|l| l[0].distance(l[1])).sum::<f32>() < 11.0, "{way:?}");
+        for l in way.windows(2) {
+            assert!((0..=40).all(|k| w.step_top(a(l[0].lerp(l[1], k as f32 / 40.0))).is_none()), "{way:?}");
+        }
     }
 
     /// Streets without pavements: from before there were cars people walk all over them, later along the edge.
