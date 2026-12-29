@@ -3587,7 +3587,7 @@ fn guest(p: vec2f, k: vec2f) -> vec4f {
         let sh_ = vec2f(0.605 - lean, 0.93 * tall);
         let el = vec2f(0.535, 0.765);
         let up = clamp(dot(p - sh_, el - sh_) / dot(el - sh_, el - sh_), 0.0, 1.0);
-        let fore = clamp((el.x - p.x) / 0.20, 0.0, 1.0);
+        let fore = clamp((0.535 - p.x) / 0.20, 0.0, 1.0);
         if (length(p - mix(sh_, el, up)) < 0.043) { return vec4f(coat * (1.18 - 4.0 * abs(p.x - mix(sh_, el, up).x)), 1.0); }
         if (length(p - mix(el, vec2f(0.335, 0.80), fore)) < mix(0.036, 0.022, fore)) { return vec4f(select(coat * 1.1, skin, fore > 0.78), 1.0); }
         if (abs(p.x - mid) < wide) { return vec4f(coat * (0.75 + 0.35 * v) * (1.0 - 2.0 * abs(p.x - mid - 0.02)), 1.0); }
