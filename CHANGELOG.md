@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Nobody gets stuck in old streets
+- In towns from before there were cars some walkers came to a stand for good and walked on the spot: on the inside of a bend in a wide
+  street, where their way touches the corner of a house, or close to a wall. In the start world's medieval town that were up to forty people
+  within a few minutes. They now walk on.
+
 ### People keep off other people's steps
 - In old streets, where people walk anywhere between the houses, some walked along the front steps of a house with half a
   shoe over the edge. Walkers now keep off steps when they choose their line, go round them on the way to and from a
