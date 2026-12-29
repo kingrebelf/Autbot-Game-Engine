@@ -9,6 +9,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   shoe over the edge. Walkers now keep off steps when they choose their line, go round them on the way to and from a
   door, and nobody leans on a wall or waits for the lights while standing on them.
 
+### Van doors
+- The joints of a van's sliding and rear doors are unbroken lines. They showed as black dashes, on the roof's edge above all.
+
 ### After the rain
 - When the clock is moved on by hours, the people of a town no longer stay at home because it rained before.
 
