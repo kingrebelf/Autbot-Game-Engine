@@ -60,7 +60,7 @@ struct Around {
 
 const CELL: f32 = 0.016;
 
-fn is_ear(q: Vec3) -> bool {
+pub(super) fn is_ear(q: Vec3) -> bool {
     q.x.abs() > 0.755 && q.y > 6.72 && q.y < 7.62 && q.z > 0.05 && q.z < 0.98
 }
 
@@ -204,8 +204,8 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     // (it wanders by some millimetres, slowly and quickly: one even bow is a wig's)
     let ragged = 0.022 * (q.x * 9.0 + line[2] * 13.0).sin() + 0.014 * (q.x * 23.0 + line[1] * 9.0).sin() + 0.009 * (q.x * 61.0 + line[2] * 20.0).sin();
     // (a man's turns a corner at the temple, though a round one; a woman's runs down in one bow)
-    let turn = if back < 0.0 { 0.27 } else { 0.25 + 0.11 * b };
-    let edge = |x: f32| 0.045 * sstep(0.12, 0.42, x) - 0.66 * sstep(turn, 0.79 - 0.04 * b, x);
+    let turn = if back < 0.0 { 0.27 } else { 0.38 + 0.11 * b };
+    let edge = |x: f32| 0.045 * sstep(0.12, 0.42, x) - 0.66 * sstep(turn, 0.80 - 0.04 * b, x);
     let bay = |x: f32| 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x));
     // (as much brow over the eyes as nose below them; the first hairs are thin, so one sees it begin a finger higher.
     // A hairline that goes back started where a young one is)
@@ -787,7 +787,7 @@ impl Head<'_> {
         let side = sstep(0.44, 0.68, q.x.abs()) * sstep(8.05, 7.75, q.y);
         let ahead = sstep(1.04, 0.62, q.z + 0.06 * (q.y * 19.0 + self.me.line[1] * 9.0).sin());
         let low = sstep(6.95, 7.85, q.y);
-        1.0 - side * (1.0 - (0.22 + 0.78 * ahead) * (0.42 + 0.58 * low))
+        1.0 - side * (1.0 - (0.40 + 0.60 * ahead) * (0.60 + 0.40 * low))
     }
     fn above_cap(&self, r: &Root) -> f32 {
         (0.0007 + 0.0008 * sstep(0.1, 0.6, r.grow)) * self.k

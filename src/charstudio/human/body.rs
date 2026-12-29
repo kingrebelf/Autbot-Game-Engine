@@ -124,6 +124,58 @@ fn eye_middle(p: &Pack, right: bool, v: &[Vec3]) -> Vec3 {
     Vec3::new(front.x, front.y, joint.z - 0.006)
 }
 
+/// The top of the head is a dome, whatever the sliders make of it: three centimetres under the crown a head is four fifths
+/// as wide as where it is widest. Mixed at random, some were cones, a third narrower, plain to see under cropped hair, and
+/// others as good as flat.
+fn round_skull(p: &super::pack::Pack, v: &mut [Vec3]) {
+    let on = |i: usize| p.base[i].y > 7.3 && p.base[i].y < 9.5 && p.base[i].x.abs() < 1.2 && !super::groom::is_ear(p.base[i]);
+    // (of the skin: the mesh has places of its own above it, for hair to be hung on)
+    let top = p.skin_tri.iter().flatten().map(|&i| i as usize).filter(|&i| on(i)).map(|i| v[i].y).fold(f32::MIN, f32::max);
+    let tall = top - (v[LIPS[0]].y + v[LIPS[1]].y) * 0.5;
+    // (from the crown to the mouth are four fifths of a head)
+    let depth = |y: f32| (top - y) / (tall * 1.25);
+    const N: usize = 40;
+    let mut wide = [0.0f32; N];
+    for t in &p.skin_tri {
+        let t = t.map(|i| i as usize);
+        if !t.iter().all(|&i| on(i)) {
+            continue;
+        }
+        for k in 0..3 {
+            let (a, b) = (v[t[k]], v[t[(k + 1) % 3]]);
+            for s in 0..8 {
+                let q = a.lerp(b, s as f32 / 8.0);
+                let j = (depth(q.y) * 100.0) as usize;
+                if j < N {
+                    wide[j] = wide[j].max(q.x.abs());
+                }
+            }
+        }
+    }
+    let most = wide.iter().fold(0.0, |a: f32, &b| a.max(b));
+    // how much wider or narrower it has to be at each hundredth of a head below the crown
+    let mut need: [f32; N] = std::array::from_fn(|j| {
+        let u = ((j as f32 + 0.5) / 30.0).min(1.0);
+        let dome = most * (1.0 - (1.0 - u).powf(1.72)).sqrt() * 0.97;
+        if wide[j] > 0.0 && j < 30 { (dome / wide[j]).clamp(0.86, 1.4) } else { 1.0 }
+    });
+    // (the last centimetre is one or two triangles: it goes with what is below it)
+    let first = need[6];
+    need[..6].fill(first);
+    // (evenly from one height to the next)
+    let soft: [f32; N] = std::array::from_fn(|j| {
+        let (a, b) = (j.saturating_sub(4), (j + 5).min(N));
+        need[a..b].iter().sum::<f32>() / (b - a) as f32
+    });
+    for i in (0..v.len()).filter(|&i| p.base[i].y > 7.0 && p.base[i].x.abs() < 1.2) {
+        let d = (depth(v[i].y) * 100.0 - 0.5).max(0.0);
+        let j = d as usize;
+        if j + 1 < N {
+            v[i].x *= soft[j] + (soft[j + 1] - soft[j]) * d.fract();
+        }
+    }
+}
+
 /// The vertex at the edge of the upper lid above the pupil (left, right).
 pub const LID: [usize; 2] = [6785, 1];
 
@@ -329,6 +381,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             q.y -= 0.038 * grown * sm(8.10, 8.50, y) * sm(0.0, 0.55, x);
         }
     }
+    round_skull(p, &mut v);
     // --- the head's size, about the top of the neck
     // (and their heads a little small for them: 13.2 hundredths of the height, chin to crown)
     let hs = r.b("head_size") * 0.05 + 0.050 * grown;
