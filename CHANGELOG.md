@@ -63,6 +63,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Parking decks have concrete columns and beams, marked bays with wheel stops, and strip lights.
 - Great halls no longer have a bright spot on the ceiling in the middle of every bay.
 
+### Aircraft and cars under a roof
+- Hangars hold aircraft of their time, as many as fit between the posts and the benches, noses to the gate. A tug stands before
+  the large ones and steps at their front door.
+- Parking decks have cars in part of the marked bays: the same cars, paints and levels of detail as on the street, of the year of
+  the town.
+
 ### Edges of brooks
 - Brooks are at least two and a half metres wide, and their banks less steep: a narrow one was cut by dams of dry stones, and its bank
   had torn edges.
