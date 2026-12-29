@@ -996,6 +996,9 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
             for i in 0..n {
                 let a = o.u0 + i as f32 * dw;
                 k.show = o.show;
+                if o.show != 0 && o.show != 5 {
+                    k.shop_pane(i, n);
+                }
                 glass(k, f, [a, a + dw], [o.y0, head], gd, st.glass_tint, true);
                 k.show = 0;
                 frame(k, f, [a, a + dw], [o.y0, head], 0.05, [gd, gd + 0.05], &st.frame);
@@ -1003,7 +1006,8 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
                 bar(k, f, [hu - 0.015, hu + 0.015], [o.y0 + 0.7, o.y0 + 1.6], [gd + 0.05, gd + 0.09], &Mat::new(M_METAL, [0.8, 0.8, 0.82]));
             }
             if head < o.y1 {
-                k.show = o.show;
+                // (the light over a shop's door shows its ceiling, as in a hall)
+                k.show = if o.show == 0 { 0 } else { 5 };
                 glass(k, f, u, [head, o.y1], gd, st.glass_tint, true);
                 k.show = 0;
                 bar(k, f, u, [head - 0.05, head + 0.05], [gd, gd + 0.08], &st.frame);
@@ -4623,6 +4627,11 @@ fn big_box(k: &mut Kb, c: &Cx, r: &mut R) {
     let small = c.w * c.d < 520.0;
     let cinema = c.is(&["cinema"]);
     let mall = s.form == "mall";
+    // one room behind all windows: the tables of a restaurant, the aisles of a supermarket. A mall has a shop in each bay.
+    let show: u8 = if c.is(&["restaurant"]) { 4 } else { 2 };
+    let trade = |j: usize| if mall { [1u8, 8, 3, 7, 4, 1, 2][(s.seed as usize % 7 + j * 3) % 7] } else { show };
+    k.one_shop = !mall;
+    k.shops += 1;
     let h = c.body;
     let rec = if small { 0.0 } else { 1.0f32 };
     let zf = c.z[0] + rec;
@@ -4640,9 +4649,9 @@ fn big_box(k: &mut Kb, c: &Cx, r: &mut R) {
             if i == 2 && !small && (j == n / 2 || j == n / 2 + 1 && n > 3 || j + 1 == n / 2 && n > 3) {
                 ops.push(Op::new(K::Roller, u, 3.2, 0.05, 3.4f32.min(h - 0.8)));
             } else if small && i != 2 {
-                ops.push(Op::new(K::Strip, u, bw * 0.62, 0.8, 1.7));
+                ops.push(Op { show, ..Op::new(K::Strip, u, bw * 0.62, 0.78, 1.72) });
             } else if !cinema && i != 2 && (j == 0 || (h > 4.5 && j % 2 == 0)) {
-                ops.push(if j == 0 { Op::new(K::Strip, u, bw * 0.7, 0.4, (h - 1.6).min(3.0)) } else { Op::new(K::Strip, u, bw * 0.7, h - 1.5, 0.8) });
+                ops.push(if j == 0 { Op { show: trade(i), ..Op::new(K::Strip, u, bw * 0.7, 0.4, (h - 1.6).min(3.0)) } } else { Op::new(K::Strip, u, bw * 0.7, h - 1.5, 0.8) });
             }
         }
         if i == 2 {
@@ -4683,14 +4692,15 @@ fn big_box(k: &mut Kb, c: &Cx, r: &mut R) {
             if cinema {
                 ops.push(Op::new(K::Win, u, 1.5, 0.8, 2.0));
             } else {
-                ops.push(Op { hood: 9, ..Op::new(K::Strip, u, bw - 0.7, 0.45, gh - 0.45) });
+                ops.push(Op { hood: 9, show: trade(j + if a > u0 { 4 } else { 0 }), ..Op::new(K::Strip, u, bw - 0.7, 0.45, gh - 0.45) });
             }
         }
     }
     let dw = if small { 2.0 } else { (pw * 0.5).min(7.5) };
     let dh = 2.6f32.min(h - 0.6);
-    ops.push(Op { hood: 9, ..Op::new(K::GlassDoor, u0, dw, 0.0, dh) });
+    ops.push(Op { hood: 9, show: if mall || cinema { 5 } else { show }, ..Op::new(K::GlassDoor, u0, dw, 0.0, dh) });
     wall(k, &st, &f, len, 0.0, h, &ops, &st.wall_mat);
+    k.one_shop = false;
     let steel = Mat::new(M_METAL, [0.3, 0.31, 0.33]);
     let walk = rec + if small { 1.1 } else { 0.5 };
     for (a, b) in [(0.2, u0 - pw * 0.5), (u0 + pw * 0.5, len - 0.2)] {
