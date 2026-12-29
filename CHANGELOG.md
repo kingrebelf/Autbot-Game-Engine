@@ -1215,6 +1215,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   straw under plaster, on a stone foot and under a small tiled roof (`earth_wall`), without the same bare bricks at every post. Earth
   streets have damp and swept places and straw.
 - Downtown corners: a joint divides the paving of a block from the slabs of the pavement, which used to cut across each other.
+- Contact shade reads the lie of the ground right beside low edges: hardly a dark line is left along the foot of paths that lie on it.
 - Old towns: footpaths between houses lie in the grass instead of on it: no step along them, earth as dull as the lawn's own, thin grass at their edges.
 - Old towns: ways to doors and yards of bare earth have no ruled edge any more, the grass closes over them, and they follow the land
   instead of standing out over a slope. An earth lane ends under the stones of the street it runs into. The bare strip along the foot of a house is left
