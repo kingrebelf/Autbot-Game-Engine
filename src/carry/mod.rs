@@ -391,7 +391,7 @@ impl Rig {
                 self.grip_at(v(x, y, z), v(-0.35, 0.22, 0.91), v(-0.93, 0.0, -0.36), v(0.30, -1.0, -0.15), 1.75)
             }
             Thing::ShoppingBag | Thing::Briefcase | Thing::Basket => {
-                let out = (s.x.abs() + 0.04 * k).max(self.hip + 0.09 * k);
+                let out = (s.x.abs() + 0.02 * k).max(self.hip + 0.05 * k);
                 let down = (reach * 0.985).powi(2) - (out - s.x.abs()).powi(2);
                 let z = s.z + 0.02 * k + swing * 0.4;
                 Goal { wrist: v(out, s.y - (down - (z - s.z).powi(2)).max(0.01).sqrt(), z), dir: v(-0.05, -1.0, 0.06), palm: v(-1.0, 0.0, -0.1), elbow: v(0.25, 0.0, -1.0), curl: 1.7 }
@@ -408,11 +408,11 @@ impl Rig {
             }
             // (its own way: it goes with the head)
             Thing::Call => return None,
-            // the hand on the strap, or the arm hangs over the bag
+            // the hand on the strap, or the arm hangs before the bag (outside it, it would stand off like a wing)
             Thing::ShoulderBag if !strap => {
-                let out = self.hip + 0.155 * k;
-                let down = (reach * 0.97).powi(2) - (out - s.x.abs()).powi(2);
-                let z = s.z + 0.03 * k + swing * 0.55;
+                let out = self.hip + 0.09 * k;
+                let down = (reach * 0.975).powi(2) - (out - s.x.abs()).powi(2);
+                let z = s.z + 0.06 * k + swing * 0.4;
                 Goal { wrist: v(out, s.y - (down - (z - s.z).powi(2)).max(0.01).sqrt(), z), dir: v(-0.22, -1.0, 0.10), palm: v(-1.0, 0.15, -0.15), elbow: v(0.35, 0.0, -1.0), curl: 0.75 }
             }
             Thing::ShoulderBag => self.grip_at(v(s.x.abs() * STRAP_X, s.y - 0.10 * k, self.front + 0.012 * k), v(-0.42, 0.88, 0.05), v(-0.1, 0.1, -1.0), v(0.75, -1.0, -0.45), 1.5),
@@ -513,7 +513,7 @@ pub fn arms(rig: &Rig, h: &Held, pose: &mut [Trs]) {
                 let hand = up.mul(&Xf::of(&pose[arm.lower])).mul(&Xf::of(&pose[arm.hand]));
                 (trunk.body.inverse() * (hand.t - up.t)).z.clamp(-0.4, 0.4)
             };
-            let Some(mut g) = rig.goal(t, arm, swing, chance(h.seed, 41) < 0.35) else { continue };
+            let Some(mut g) = rig.goal(t, arm, swing, chance(h.seed, 41) < 0.55) else { continue };
             g.wrist = trunk.at(g.wrist);
             (g.dir, g.palm, g.elbow) = (trunk.body * g.dir, trunk.body * g.palm, trunk.body * g.elbow);
             reach(arm, &trunk.chest, pose, &g, w);

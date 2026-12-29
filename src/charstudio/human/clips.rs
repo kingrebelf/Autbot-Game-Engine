@@ -708,7 +708,7 @@ impl Person {
             }
         }
         // (a wide sleeve gives way between arm and body: it holds the elbow off no further than a stout arm would)
-        let arm_r = [part(&mut radii[0], 0.5).clamp(0.03 * k, 0.055 * k), part(&mut radii[1], 0.7).clamp(0.022 * k, 0.07 * k)];
+        let arm_r = [part(&mut radii[0], 0.5).clamp(0.03 * k, 0.045 * k), part(&mut radii[1], 0.7).clamp(0.022 * k, 0.04 * k)];
         let sole = (rest[ix.ball[0]].z - rest[ix.foot[0]].z).max(0.04 * k);
         let root = m.parent(nodes[ix.pelvis]).map_or(Vec3::ZERO, |q| world[q].t);
         Some(Person { nodes, rest, root, align, leg, k, slices, slice_h, arm_r, heel: heel.clamp(0.15 * sole, 0.7 * sole), toe: toe.clamp(0.3 * sole, 1.1 * sole), style: Style::of(profile) })
@@ -1951,7 +1951,8 @@ fn bake(p: &Person, s: &Spec) -> Frames {
                 let sl = p.slice(y);
                 let rest_z = p.rest[ix.pelvis].z;
                 let (cz, bz) = ((sl.z0 + sl.z1) * 0.5 - rest_z, (sl.z1 - sl.z0) * 0.5 + r);
-                let ax = sl.half_x + r;
+                // (cloth gives: an arm lies against a coat, not beside its widest fold)
+                let ax = sl.half_x + r - 0.012 * p.k;
                 let e = ((local.x / ax).powi(2) + ((local.z - cz) / bz).powi(2)).sqrt();
                 if e >= 1.0 || y > p.rest[ix.upper[0]].y {
                     return q;

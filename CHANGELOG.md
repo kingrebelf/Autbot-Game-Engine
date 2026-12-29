@@ -3879,6 +3879,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - A man's hairline rounds off at the temple instead of turning a square corner, and wanders a little more (`charstudio-106`).
 - **Nobody is left without their motions**: one person in many has a corner of the body just at the top of the trunk, which
   stopped the making of all their clips, and they stood for good with their arms held out.
+- **Arms close to the body**: a bag in the hand or on the shoulder pushed the arm 9 to 15 cm away from the widest place of
+  the coat, and thick sleeves held both off; walkers looked as if they carried two buckets. More people hold on to the
+  strap of their bag.
+- **Bobs are cut by hand**: their locks end at different heights, some are layered, some longer in front, no straight edge
+  all round (`charstudio-107`). Residents' black hair is no longer dyed to a black that nothing has.
+- **Suits up close**: the front edge of a suit runs from the lapels down past its buttons instead of a strip that looked
+  sewn on, and shirt cuffs are whole rings at the wrist, not torn edges.
 
 ## 0.1.0
 

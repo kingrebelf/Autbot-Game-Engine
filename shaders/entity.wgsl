@@ -5776,7 +5776,9 @@ fn redye(o: PbrOut, dye: u32) -> PbrOut {
     if (model == SHADE_HAIR || (model == SHADE_SKIN && p.cut < 0.0)) {
         // lighter or darker hair of the same kind (on the scalp the skin between it keeps its colour)
         let light = DYES_HAIR[hash2(own, 7, 961u) & 3u];
-        p.albedo *= mix(1.0, light, select(1.0, clamp(1.0 - 2.0 * p.ext.x, 0.0, 1.0), model == SHADE_SKIN));
+        let dyed = p.albedo * mix(1.0, light, select(1.0, clamp(1.0 - 2.0 * p.ext.x, 0.0, 1.0), model == SHADE_SKIN));
+        // (nothing that grows is darker than black hair: two fifths of that was a hole in the picture)
+        p.albedo = max(dyed, min(p.albedo, vec3f(0.0125, 0.0112, 0.0102)));
         return p;
     }
     if (what < 2u || model != 0u || p.ext.y <= 0.0) { return p; }

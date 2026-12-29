@@ -709,10 +709,10 @@ fn shoulder_bag(r: &Rig) -> Mesh {
     let mut m = Mesh::default();
     let k = r.k;
     let s = r.shoulder();
-    let (w, d, h) = (0.165 * k, 0.055 * k, 0.26 * k);
+    let (w, d, h) = (0.165 * k, 0.042 * k, 0.26 * k);
     let x = s.x.abs() * STRAP_X;
     let mid = Vec3::new(0.0, s.y - 0.12 * k, (r.back + r.front) * 0.5);
-    let bag = Vec3::new((r.hip() + d + 0.004).max(s.x.abs() * 0.92), 0.0, mid.z - 0.02 * k);
+    let bag = Vec3::new((r.hip() + d + 0.004).max(s.x.abs() * 0.92), 0.0, mid.z - 0.07 * k);
     let top = s.y - 0.40 * k;
     hide_bag(&mut m, w, d, h, top, bag);
     let strap = dyed(DARK, 0.5);
