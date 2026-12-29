@@ -818,7 +818,116 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         bare.clear(p, &ward.covered, room);
     }
     heels_in(&mut out);
+    if !fine.small {
+        even_waists(&mut out);
+    }
     out
+}
+
+/// The upper edge of trousers and skirts runs round the waist in one line. On a light body its few corners stood a centimetre
+/// above or below each other. And a shirt that is tucked in goes in over that edge: bulging out above it, it came back in through
+/// the large triangles of the trousers a hand below, along a row of notches.
+fn even_waists(out: &mut [Piece]) {
+    const ROUND: usize = 64;
+    // (the smooth course of what was gathered in each of its directions, over so many of them)
+    let along = |by: &[(f32, f32); ROUND], t: f32, wide: f32| {
+        let (mut y, mut w) = (0.0, 0.0);
+        for (k, (h, n)) in by.iter().enumerate().filter(|x| x.1.1 > 0.0) {
+            let d = (t - k as f32).rem_euclid(ROUND as f32);
+            let d = d.min(ROUND as f32 - d) / wide;
+            let g = (-d * d).exp();
+            (y, w) = (y + h / n * g, w + g);
+        }
+        y / f32::max(w, 1e-9)
+    };
+    let turn = |q: Vec3, mid: Vec3| (q.x - mid.x).atan2(q.z - mid.z) / std::f32::consts::TAU * ROUND as f32 + ROUND as f32;
+    let mut edges = vec![];
+    for p in out.iter_mut().filter(|p| super::profile::slot(&p.name) == "legs") {
+        // (where the pattern's pieces meet there are two corners in one place)
+        let mut same: std::collections::HashMap<[u32; 3], u32> = Default::default();
+        let id: Vec<u32> = p.pos.iter().enumerate().map(|(i, q)| *same.entry(q.to_array().map(f32::to_bits)).or_insert(i as u32)).collect();
+        let mut uses: std::collections::BTreeMap<(u32, u32), u32> = Default::default();
+        for t in &p.tris {
+            for k in 0..3 {
+                let (a, b) = (id[t[k] as usize], id[t[(k + 1) % 3] as usize]);
+                *uses.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        let top = p.pos.iter().map(|q| q.y).fold(f32::MIN, f32::max);
+        let inner: std::collections::BTreeSet<u32> = uses.iter().filter(|(e, n)| **n == 1 && p.pos[e.0 as usize].y.min(p.pos[e.1 as usize].y) > top - 0.07).flat_map(|(e, _)| [e.0, e.1]).collect();
+        // (the cloth is turned in there: what one sees is the fold, a step up from where the cloth ends)
+        let fold: std::collections::BTreeSet<u32> = uses.keys().flat_map(|e| [(e.0, e.1), (e.1, e.0)]).filter(|(a, b)| inner.contains(a) && !inner.contains(b) && p.pos[*b as usize].y > p.pos[*a as usize].y - 0.002).map(|x| x.1).collect();
+        let edge = if fold.len() < 8 { &inner } else { &fold };
+        let rim: Vec<(u32, u32)> = uses.keys().copied().filter(|e| edge.contains(&e.0) && edge.contains(&e.1)).collect();
+        if rim.len() < 8 {
+            continue;
+        }
+        let n = rim.len() as f32 * 2.0;
+        let mid = rim.iter().map(|e| p.pos[e.0 as usize] + p.pos[e.1 as usize]).sum::<Vec3>() / n;
+        // how high it is, all the way round
+        let (mut high, mut wide) = ([(0.0f32, 0.0f32); ROUND], [(0.0f32, 0.0f32); ROUND]);
+        for (a, b) in &rim {
+            let (a, b) = (p.pos[*a as usize], p.pos[*b as usize]);
+            for k in 0..=8 {
+                let q = a.lerp(b, k as f32 / 8.0);
+                let (at, w) = (turn(q, mid).round() as usize % ROUND, (a - b).length());
+                high[at] = (high[at].0 + q.y * w, high[at].1 + w);
+                wide[at] = (wide[at].0 + (q.x - mid.x).hypot(q.z - mid.z) * w, wide[at].1 + w);
+            }
+        }
+        // (a sixth of the way round decides: the waist is lower over the hips and behind, but has no corner)
+        for i in 0..p.pos.len() {
+            let q = p.pos[i];
+            let want = along(&high, turn(q, mid), 5.0);
+            if edge.contains(&id[i]) {
+                p.pos[i].y += (want - q.y).clamp(-0.03, 0.03);
+            } else if inner.contains(&id[i]) {
+                p.pos[i].y = q.y.min(want - 0.008);
+            }
+        }
+        edges.push((mid, high, wide));
+    }
+    for (mid, high, wide) in &edges {
+        for p in out.iter_mut().filter(|p| super::profile::slot(&p.name) == "top") {
+            // (what hangs over the trousers ends well below their edge)
+            if p.pos.iter().map(|q| q.y).fold(f32::MAX, f32::min) < mid.y - 0.075 {
+                continue;
+            }
+            for _ in 0..12 {
+                let mut to = vec![0.0f32; p.pos.len()];
+                for t in &p.tris {
+                    for k in 0..3 {
+                        let (i, j) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                        let (a, b) = (p.pos[i], p.pos[j]);
+                        let over = |q: Vec3| q.y - along(high, turn(q, *mid), 5.0);
+                        let (u, v) = (over(a), over(b));
+                        if u * v > 0.0 || (u - v).abs() < 1e-6 || !(-0.2..0.2).contains(&u) || !(-0.2..0.2).contains(&v) {
+                            continue;
+                        }
+                        // where it goes in over the edge, and how far too far out
+                        let q = a.lerp(b, u / (u - v));
+                        let far = (q.x - mid.x).hypot(q.z - mid.z) - along(wide, turn(q, *mid), 1.2) + 0.005;
+                        // (a cuff beside the hip is as high)
+                        if far > 0.07 {
+                            continue;
+                        }
+                        to[i] = to[i].max(far);
+                        to[j] = to[j].max(far);
+                    }
+                }
+                if to.iter().all(|d| *d < 1e-4) {
+                    break;
+                }
+                let mut place: std::collections::HashMap<[u32; 3], f32> = Default::default();
+                p.pos.iter().zip(&to).for_each(|(q, d)| { let m = place.entry(q.to_array().map(f32::to_bits)).or_default(); *m = m.max(*d); });
+                for q in &mut p.pos {
+                    let d = place[&q.to_array().map(f32::to_bits)].min(0.02);
+                    let r = Vec3::new(q.x - mid.x, 0.0, q.z - mid.z);
+                    *q -= r.normalize_or_zero() * d;
+                }
+            }
+        }
+    }
 }
 
 /// Where a line from `o` along `d` goes through a triangle, in lengths of `d`.
