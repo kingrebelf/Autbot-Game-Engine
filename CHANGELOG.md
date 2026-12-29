@@ -3887,7 +3887,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - **Suits up close**: the front edge of a suit runs from the lapels down past its buttons instead of a strip that looked
   sewn on, and shirt cuffs are whole rings at the wrist, not torn edges.
 - People of old towns: far fewer bald men, sixteen old dyes instead of eight, old faces no longer yellow as wax, kerchiefs
-  that fall in folds from the crown to the shoulders, and long skirts whose hem swings as one ring over shorter steps.
+  that fall in folds from the crown to the shoulders, and long skirts whose hem swings as one ring over shorter steps; no torn step at the knee, no dress through the apron.
 
 ## 0.1.0
 
