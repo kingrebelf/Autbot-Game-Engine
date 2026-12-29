@@ -375,6 +375,16 @@ fn walk_in_a_skirt(profile: serde_json::Value, swing: f32, fps: f32, mut look: i
     }
 }
 
+/// Whether cloth hangs before `p`, seen from in front.
+fn cloth_before(cloth: &[([Vec3; 3], f32)], p: Vec3) -> bool {
+    let side = |a: Vec3, b: Vec3| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    cloth.iter().any(|(q, _)| {
+        let w = [side(q[1], q[2]), side(q[2], q[0]), side(q[0], q[1])];
+        let sum = w[0] + w[1] + w[2];
+        sum.abs() > 1e-9 && w.iter().all(|x| x * sum >= 0.0) && (q[0].z * w[0] + q[1].z * w[1] + q[2].z * w[2]) / sum > p.z
+    })
+}
+
 #[test]
 fn a_walking_leg_stays_inside_a_simulated_skirt() {
     // ruth's short dress in a crowd: the legs swing as in a walk, the skirt hangs and swings with them
@@ -391,7 +401,8 @@ fn a_walking_leg_stays_inside_a_simulated_skirt() {
                 let d = (p - q[0]).dot(n);
                 let on = p - n * d;
                 let inside = (0..3).all(|e| (q[(e + 1) % 3] - q[e]).cross(on - q[e]).dot(n) >= 0.0);
-                if inside && d > 0.0 && d < 0.10 {
+                // (a pleat beside the leg may face forwards behind it: a leg that is out has no cloth before it)
+                if inside && d > 0.0 && d < 0.10 && (d <= worst || !cloth_before(cloth, p)) {
                     worst = worst.max(d);
                 }
             }
@@ -408,13 +419,8 @@ fn a_shin_stays_under_a_long_gown_in_a_slow_frame() {
         let (mut all, mut seen) = (0, 0);
         walk_in_a_skirt(json!({"seed": 18007, "sex": "female", "age": 28, "year": 1300, "region": "europe", "detail": detail, "clothing": ["gown", "shoes"]}), 0.45, 15.0, |cloth, _, legs| {
             for &p in legs.iter().filter(|p| p.y > 0.16) {
-                let side = |a: Vec3, b: Vec3| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
                 all += 1;
-                seen += !cloth.iter().any(|(q, _)| {
-                    let w = [side(q[1], q[2]), side(q[2], q[0]), side(q[0], q[1])];
-                    let sum = w[0] + w[1] + w[2];
-                    sum.abs() > 1e-9 && w.iter().all(|x| x * sum >= 0.0) && (q[0].z * w[0] + q[1].z * w[1] + q[2].z * w[2]) / sum > p.z
-                }) as usize;
+                seen += !cloth_before(cloth, p) as usize;
             }
         });
         println!("{detail}: {seen} of {all}");
