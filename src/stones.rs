@@ -89,7 +89,7 @@ pub fn habit(q: Vec3, kind: u32, c: f32, r: f32, sid: u32) -> Vec3 {
         let e = Vec3::new(0.74 + 0.14 * j.x, 0.46 + 0.12 * j.y, 0.62 + 0.14 * j.z) * r;
         let a = (u.abs() / e + Vec3::splat(1e-6)).powf(2.5);
         k = 0.92;
-        ((a.x + a.y + a.z).powf(-1.0 / 2.5) * (0.97 + 0.07 * u.x * u.z), e.y)
+        ((a.x + a.y + a.z).powf(-1.0 / 2.5) * (0.97 + 0.07 * u.x * u.z + 0.06 * (3.1 * u.x + 6.0 * j.y).sin() * (2.7 * u.z + 2.0 * u.y + 6.0 * j.z).sin()), e.y)
     } else if kind == 3 {
         let a = r * (0.36 + 0.08 * j.y);
         let mut rr = r * (0.75 + 0.15 * j.x) / u.x.abs().max(1e-4);
@@ -383,7 +383,7 @@ mod tests {
             "let t = length(e * nf) * (0.70 + 0.26 * fj.z) / reach;",
             "k = 0.88;",
             "let e = r * vec3f(0.74 + 0.14 * j.x, 0.46 + 0.12 * j.y, 0.62 + 0.14 * j.z);",
-            "rr = pow(a.x + a.y + a.z, -1.0 / 2.5) * (0.97 + 0.07 * u.x * u.z);",
+            "rr = pow(a.x + a.y + a.z, -1.0 / 2.5) * (0.97 + 0.07 * u.x * u.z + 0.06 * sin(3.1 * u.x + 6.0 * j.y) * sin(2.7 * u.z + 2.0 * u.y + 6.0 * j.z));",
             "k = 0.92;",
             "let a = r * (0.36 + 0.08 * j.y);",
             "let hl = r * (0.75 + 0.15 * j.x);",

@@ -1560,7 +1560,7 @@ fn rock_shape(q: vec3f, n: vec3f, kind: u32, c: f32, r: f32, sid: u32) -> RockSh
         // worn by a river: a flattened egg, blunter at one end
         let e = r * vec3f(0.74 + 0.14 * j.x, 0.46 + 0.12 * j.y, 0.62 + 0.14 * j.z);
         let a = pow(abs(u) / e + vec3f(1e-6), vec3f(2.5));
-        rr = pow(a.x + a.y + a.z, -1.0 / 2.5) * (0.97 + 0.07 * u.x * u.z);
+        rr = pow(a.x + a.y + a.z, -1.0 / 2.5) * (0.97 + 0.07 * u.x * u.z + 0.06 * sin(3.1 * u.x + 6.0 * j.y) * sin(2.7 * u.z + 2.0 * u.y + 6.0 * j.z));
         nt = normalize(sign(u) * pow(abs(u) / e + vec3f(1e-6), vec3f(1.5)) / e);
         half_h = e.y;
         k = 0.92;
@@ -2552,10 +2552,10 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // (a stone in a river is dark and shiny as far up as the water laps at it, and green with slime under it)
         if (layer == SURF_ROCK && i.color.b > 0.0) {
             let above = i.color.b - 10.0;
-            let wet = 1.0 - smoothstep(0.02, 0.05, above + 0.05 * drift + 0.02 * (a.a - 0.5));
+            let wet = 1.0 - smoothstep(0.035, 0.065, above + 0.05 * drift + 0.02 * (a.a - 0.5));
             let slime = 1.0 - smoothstep(-0.03, 0.01, above);
             m.albedo = mix(m.albedo, (0.35 * m.albedo + 0.65 * dot(m.albedo, vec3f(0.3, 0.6, 0.1))) * vec3f(0.98, 0.96, 0.78), 0.7 * slime);
-            m.albedo *= mix(vec3f(1.0), vec3f(0.42, 0.41, 0.37), wet);
+            m.albedo *= mix(vec3f(1.0), vec3f(0.36, 0.35, 0.31), wet);
             m.roughness = mix(m.roughness, 0.40, wet);
             // (the deeper it lies the more it wears the silt of the bed, and nothing under water shines)
             drowned = smoothstep(0.0, 0.05, -above);

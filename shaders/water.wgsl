@@ -566,7 +566,7 @@ fn stands_in(rel: vec3f) -> f32 {
     if (any(abs(ndc) > vec2f(0.999))) { return 0.0; }
     let d = textureLoad(fb_depth, vec2i((ndc * vec2f(0.5, -0.5) + 0.5) * vec2f(textureDimensions(fb_depth))), 0).x;
     let my = length(p);
-    return select(0.0, 1.0, d > 0.5 && d < my - 0.03 - 0.002 * my && d > my - 0.8);
+    return select(0.0, 1.0, d > 0.5 && d < my - 0.006 - 0.0015 * my && d > my - 0.8);
 }
 
 @fragment
