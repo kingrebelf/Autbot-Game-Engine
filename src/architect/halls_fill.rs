@@ -166,8 +166,8 @@ pub fn shade_under(s: &SiteItem) -> Mesh {
     let [w, _, l] = s.size;
     if s.kind.starts_with("aircraft") {
         let body = super::craft::fuselage(s).1;
-        floor_shade(&mut k, Vec3::ZERO, body * 1.9 + 0.3, l * 0.5, 0.5);
-        floor_shade(&mut k, Vec3::ZERO, w * 0.48, l * 0.3, 0.32);
+        floor_shade(&mut k, Vec3::ZERO, body * 2.4 + 0.3, l * 0.5, 1.2);
+        floor_shade(&mut k, Vec3::ZERO, w * 0.5, l * 0.36, 0.8);
     } else {
         floor_shade(&mut k, Vec3::ZERO, w * 0.5 + 0.35, l * 0.5 + 0.35, 1.1);
     }
@@ -183,7 +183,7 @@ pub fn shade_under(s: &SiteItem) -> Mesh {
     }
     for f in feet {
         let at = Vec3::new((f[0] + f[2]) * 0.5, 0.002, (f[1] + f[3]) * 0.5);
-        floor_shade(&mut k, at, (f[2] - f[0]) * 0.5 + 0.2, (f[3] - f[1]) * 0.5 + 0.2, 1.0);
+        floor_shade(&mut k, at, (f[2] - f[0]) * 0.5 + 0.38, (f[3] - f[1]) * 0.5 + 0.38, 1.5);
     }
     super::kit::unitize(k.m, Vec3::new(w, 1.0, l), 0.0)
 }
