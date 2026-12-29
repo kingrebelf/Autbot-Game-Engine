@@ -73,6 +73,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The foam of rapids and waterfalls keeps its shape however long the game runs. Where a brook bends it was drawn out more with every
   second and lay on the water like a folded sheet, with straight edges where two reaches meet.
 - Snow on the bank of a brook thins out over the wet stones instead of ending in a hard cut.
+- The steps of a brook lie across it. They ran almost along it, so that water and bed fell sideways by half a metre within a stride.
 
 ### Finer ground close by
 - Within 75 m or so the ground has a corner every half metre, twice as many each way as before. Banks of brooks, edges of snow and cut

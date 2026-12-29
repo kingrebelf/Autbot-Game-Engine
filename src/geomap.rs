@@ -276,9 +276,10 @@ impl PlanetMap {
                 let small = (1.0 - smoothstep(4.0, 9.0, out.vw)) * (1.0 - smoothstep(out.hw + 0.3, out.hw + 2.0, out.d));
                 if small > 0.0 {
                     let rag = vnoise3(p, 1, 2, self.seed ^ BEND_SEED).x;
-                    // (and the run lies slantwise over the bed, from the gravel bar down to the cut bank)
+                    // (and the run lies a little slantwise over the bed, from the gravel bar down to the cut bank: more than this and
+                    // the brook falls sideways, a whole step within a stride, along the edges of the mesh)
                     let hill = smoothstep(0.04, 0.14, slope);
-                    let u = out.lv / STEP + (0.4 * rag + 1.2 * (out.bank - 0.5)) * (1.0 - 0.85 * hill);
+                    let u = out.lv / STEP + (0.4 * rag + 0.3 * (out.bank - 0.5)) * (1.0 - 0.85 * hill);
                     let run = u - u.floor();
                     // (on a steep hillside the pools are a stride long: a drop on the last quarter of each stood there as a
                     // stack of separate sheets, so there the water runs on from one to the next)
