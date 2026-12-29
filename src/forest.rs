@@ -998,7 +998,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 // (a steep wet bank is never bare earth from end to end: the water has washed single stones out of it)
                 let above = h - wlv;
                 let washed_out = || {
-                    (key.layer == 2 && above > -0.25 && above < 0.45 && r1 < 0.45 && body.normal_dir(dir, stamps, 0.4).dot(up) <= 0.92).then_some((ARCH_ROCK, 0.3, 0.1))
+                    (key.layer == 2 && above > -0.25 && above < 0.45 && r1 < 0.70 && body.normal_dir(dir, stamps, 0.4).dot(up) <= 0.92).then_some((ARCH_ROCK, 0.3, 0.1))
                 };
                 if let Some((arch, scale, sink)) = strand_stone(body, p, above, &river, r1, r2, key.layer == 2).or_else(washed_out) {
                     // (the slope of the very spot: a brook's bank is a metre wide, and a handful of gravel laid by the mean of two
@@ -1009,8 +1009,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     // (and on the steepest a handful has no hold at all: single stones, bedded in the earth of the bank)
                     let sheer = nrm.dot(up) <= 0.92;
                     let (arch, scale, sink) = if sheer && key.layer == 2 {
-                        let s = Instance::quantize_scale(0.30 + 0.55 * r2 * r2);
-                        (ARCH_ROCK, s, 0.30 * s)
+                        let s = Instance::quantize_scale(0.25 + 0.30 * r2 * r2 * r2);
+                        (ARCH_ROCK, s, 0.36 * s)
                     } else if steep && key.layer == 2 {
                         (arch, Instance::quantize_scale(scale.min(0.9)), sink)
                     } else {
