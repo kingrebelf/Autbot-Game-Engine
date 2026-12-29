@@ -1275,7 +1275,7 @@ impl Coach {
             b.bar(&[e, e + DVec3::new(-0.10, 0.22, 0.0), end], 0.026, 12, CAST);
             ring(&mut b, end, DVec3::Y, 0.026, 0.003, 16, CAST);
             dome(&mut b, end + DVec3::Y * 0.001, DVec3::Y, 0.024, 0.0, 14, GAP);
-            ring(&mut b, DVec3::new(0.45, l.hl - 0.05, l.floor + 0.11), DVec3::X, 0.032, 0.009, 14, CAST);
+            ring(&mut b, DVec3::new(0.45, l.hl - 0.05, l.floor + 0.11), DVec3::X, 0.032, 0.009, 14, UNDER);
         }
         for ch in name.chars() {
             for line in letter(ch) {
