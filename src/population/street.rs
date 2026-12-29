@@ -436,7 +436,7 @@ impl Street {
             Stance::Lean => {
                 let along = away(&mut rng);
                 let at = wall(along, 0.5);
-                if !net.carriageway(at) && !net.solid(at, 0.25) && !net.at_post(at) && taken.iter().all(|t| d2(*t, at) > 0.8) {
+                if !net.carriageway(at) && !net.solid(at, 0.25) && !net.on_steps(at) && !net.at_post(at) && taken.iter().all(|t| d2(*t, at) > 0.8) {
                     stand = Some(Stand::new(Stance::Lean, at, wall(along, 6.0)));
                 }
             }

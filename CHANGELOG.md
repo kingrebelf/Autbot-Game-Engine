@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### People keep off other people's steps
+- In old streets, where people walk anywhere between the houses, some walked along the front steps of a house with half a
+  shoe over the edge. Walkers now keep off steps when they choose their line, go round them on the way to and from a
+  door, and nobody leans on a wall or waits for the lights while standing on them.
+
+### Van doors
+- The joints of a van's sliding and rear doors are unbroken lines. They showed as black dashes, on the roof's edge above all.
+
 ### After the rain
 - When the clock is moved on by hours, the people of a town no longer stay at home because it rained before.
 
@@ -86,6 +94,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   had torn edges.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
+
+### Stones in brooks
+- Loose stones and gravel in a brook are worn round, come in the colours of its bed and are wet at the foot. They were raw red chips
+  with flat faces, and handfuls of gravel stuck out from steep banks over the water.
 
 ### White water in brooks
 - The foam of rapids and waterfalls keeps its shape however long the game runs. Where a brook bends it was drawn out more with every
