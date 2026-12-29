@@ -934,7 +934,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
                 lace += (1.0 - abs(2.0 * ph - 1.0)) * (0.5 + 0.6 * vnoise3(q, 7, 0u, 0x7b1u).x + 0.5 * vnoise3(q, 17, 0u, 0x7b2u).x);
             }
             let foam_col = 0.85 * (sun * max(dot(up, G.sun_dir.xyz), 0.2) * mix(0.4, 1.0, sh) + sky_ambient(up) * sd);
-            let w = some * mix(0.45, 0.8, ring) * smoothstep(0.35, 0.95, lace) * clamp(0.35 + 1.5 * length(i.flow), 0.0, 1.0);
+            let w = some * mix(0.6, 0.9, ring) * smoothstep(0.30, 0.70, lace + 0.15 * ring) * clamp(0.6 + 1.5 * length(i.flow), 0.0, 1.0);
             col = mix(col, foam_col, w);
             a = max(a, w);
         }
