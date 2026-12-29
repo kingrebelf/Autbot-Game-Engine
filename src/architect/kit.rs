@@ -1619,6 +1619,9 @@ pub fn from_data(d: &serde_json::Value) -> Option<Mesh> {
         // a car parked indoors (halls_fill.rs)
         return c.as_str().and_then(crate::vehicle::procedural::models::known).map(crate::vehicle::procedural::models::unit);
     }
+    if let Some(o) = k.get("under") {
+        return serde_json::from_value(o.clone()).ok().map(|s| super::halls_fill::shade_under(&s));
+    }
     if let Some(x) = k.get("x") {
         return serde_json::from_value::<PropSpec>(x.clone()).ok().map(|s| prop_unit(&s));
     }

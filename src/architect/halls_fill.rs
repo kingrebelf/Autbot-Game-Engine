@@ -5,9 +5,12 @@
 use super::draw::Painter;
 use super::floorplan::{BuildingPlan, Level, Room};
 use super::geom::{hash_str, Axis, Rng};
+use super::greenery::floor_shade;
 use super::halls::{Frame, Kind};
 use super::interior::Site;
+use super::kit::Kb;
 use super::sitekit::{self, SiteItem};
+use crate::treegen::Mesh;
 use crate::vehicle::procedural::models;
 use glam::{Quat, Vec2, Vec3};
 use serde_json::json;
@@ -16,7 +19,7 @@ use serde_json::json;
 const MOST_CARS: usize = 90;
 const TAKEN: [f32; 2] = [0.35, 0.75];
 /// Most aircraft in one hangar.
-const MOST_CRAFT: usize = 4;
+const MOST_CRAFT: usize = 8;
 
 pub struct Car {
     pub kind: &'static str,
@@ -109,7 +112,7 @@ pub fn craft(f: &Frame, l: &Level, r: &Room, clear: f32, tech: f32, seed: u64) -
     let mut done: Vec<Craft> = vec![];
     let first = if rng.f() < 0.6 { ["wide", "narrow", "commuter"] } else { ["narrow", "commuter", "commuter"] };
     let mut classes = first.to_vec();
-    classes.extend(["commuter", "light", "light", "light"]);
+    classes.extend(["commuter", "light", "light", "light", "light", "light"]);
     if tech >= 7.0 && rng.f() < 0.6 {
         classes.insert(4, "helicopter");
     }
@@ -156,6 +159,35 @@ pub fn craft(f: &Frame, l: &Level, r: &Room, clear: f32, tech: f32, seed: u64) -
     done
 }
 
+/// The soft dark on the floor under a model, in a box as large as its item: faint under all of it, deep where it touches
+/// the ground.
+pub fn shade_under(s: &SiteItem) -> Mesh {
+    let mut k = Kb::default();
+    let [w, _, l] = s.size;
+    if s.kind.starts_with("aircraft") {
+        let body = super::craft::fuselage(s).1;
+        floor_shade(&mut k, Vec3::ZERO, body * 1.9 + 0.3, l * 0.5, 0.5);
+        floor_shade(&mut k, Vec3::ZERO, w * 0.48, l * 0.3, 0.32);
+    } else {
+        floor_shade(&mut k, Vec3::ZERO, w * 0.5 + 0.35, l * 0.5 + 0.35, 1.1);
+    }
+    // tyres and skids: what lies lowest, in patches
+    let mut feet: Vec<[f32; 4]> = vec![];
+    for q in sitekit::build(s).vertices.iter().filter(|v| v.pos[1] < 0.07).map(|v| v.pos) {
+        let room = feet.len() < 24;
+        match feet.iter_mut().find(|f| q[0] > f[0] - 0.35 && q[0] < f[2] + 0.35 && q[2] > f[1] - 0.35 && q[2] < f[3] + 0.35) {
+            Some(f) => *f = [f[0].min(q[0]), f[1].min(q[2]), f[2].max(q[0]), f[3].max(q[2])],
+            None if room => feet.push([q[0], q[2], q[0], q[2]]),
+            None => {}
+        }
+    }
+    for f in feet {
+        let at = Vec3::new((f[0] + f[2]) * 0.5, 0.002, (f[1] + f[3]) * 0.5);
+        floor_shade(&mut k, at, (f[2] - f[0]) * 0.5 + 0.2, (f[3] - f[1]) * 0.5 + 0.2, 1.0);
+    }
+    super::kit::unitize(k.m, Vec3::new(w, 1.0, l), 0.0)
+}
+
 /// Draw what stands in the room `r` (storey floor at `y`), under a ceiling at `h`.
 pub(super) fn draw(pt: &mut Painter, s: &Site, p: &BuildingPlan, l: &Level, r: &Room, f: &Frame, y: f32, h: f32) {
     let seed = hash_str(&r.id) ^ p.seed;
@@ -194,6 +226,8 @@ pub(super) fn draw(pt: &mut Painter, s: &Site, p: &BuildingPlan, l: &Level, r: &
         let rot = s.yaw(yaw_of(c.nose));
         let boxes: Vec<_> = sitekit::solids(&item).iter().map(|(p, h)| { let p = *p - foot; [p.x, p.y, p.z, h.x, h.y, h.z] }).collect();
         let at = s.world(c.at.x, y, c.at.y) + Quat::from_rotation_y(rot[0].to_radians()) * foot;
+        let key = item.clone();
+        pt.put_kit("furniture", item.key().replace("arch:o", "arch:under:"), move || shade_under(&key), s.world(c.at.x, y, c.at.y), rot, Vec3::new(c.size[0], 1.0, c.size[2]), [1.0; 3], false, json!({"kit": {"under": &item}}));
         let what = if c.kind.starts_with("aircraft") { "aircraft" } else { "site_object" };
         let solid = !boxes.is_empty();
         pt.put(what, &name, at, rot, size, [1.0; 3], 0.0, solid, json!({"object": c.kind, "foot": Vec3::to_array(&foot), "kit": {"o": item}, "solids": boxes}));
@@ -244,6 +278,10 @@ mod tests {
                 // (steps stand under the wing's reach, by the door)
                 assert!(list[..i].iter().all(|o| c.kind == "air_stairs" || o.kind == "air_stairs" || apart(q, o.rect(), 0.0)), "two in one place");
             }
+        }
+        for (kind, size) in [("light", [11.0, 2.7, 8.3]), ("helicopter", [11.0, 3.6, 13.0])] {
+            let n = shade_under(&SiteItem { kind: format!("aircraft:{kind}"), size, tech: 7.9, year: 2020, ..Default::default() }).triangles();
+            assert!(n >= 8, "{kind} touches the floor nowhere");
         }
         assert!(met >= 3, "{met} aircraft in three hangars");
         let (p, r, f) = rooms("hangar", "hangar", 4);
