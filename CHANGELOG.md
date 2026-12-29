@@ -3867,6 +3867,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   strap of their bag.
 - **Bobs are cut by hand**: their locks end at different heights, some are layered, some longer in front, no straight edge
   all round (`charstudio-107`). Residents' black hair is no longer dyed to a black that nothing has.
+- **Suits up close**: the front edge of a suit runs from the lapels down past its buttons instead of a strip that looked
+  sewn on, and shirt cuffs are whole rings at the wrist, not torn edges.
 
 ## 0.1.0
 
