@@ -4,6 +4,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### After the rain
+- When the clock is moved on by hours, the people of a town no longer stay at home because it rained before.
+
 ### Drivers in the shade
 - People at the wheel get about half of the street's light by day and less by night. Their faces were as bright as those of people on
   the pavement and hung in the dark of a cabin like masks.

@@ -530,6 +530,11 @@ pub fn tick(e: &mut Engine, dt: f32) {
     }
 }
 
+/// What is left of a shower `passed` seconds later, with `rain` falling now.
+fn after_rain(left: f32, passed: f32, rain: f32) -> f32 {
+    rain.max(left * (-passed / crate::engine::RAIN_AFTER_S).exp())
+}
+
 fn tick_all(e: &mut Engine, dt: f32) {
     if e.population.residents.is_empty() || !e.population.settings.enabled {
         if !e.population.bodies.is_empty() {
@@ -542,6 +547,10 @@ fn tick_all(e: &mut Engine, dt: f32) {
     e.population.ahead = ahead;
     // the clock jumped (time set by hand, a long skip): put everyone where they would be
     if jumped {
+        // (the rain of hours ago keeps nobody at home: the air has dried meanwhile)
+        let passed = e.population.clock.map_or(0.0, |c| (now - c).abs() * 3600.0) as f32;
+        e.rain_after = after_rain(e.rain_after, passed, e.settings.rain);
+        sim::RAIN.store(e.rain_after.to_bits(), std::sync::atomic::Ordering::Relaxed);
         bodies::despawn_all(e);
         e.population.rewind(now);
         e.population.settle_until = e.time + 4.0;
