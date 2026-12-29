@@ -1903,15 +1903,15 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             let own = sid + u32(v.uv.x * 16.0 + 0.5) * 7919u;
             let q = rand_u(own * 31u + 5u);
             // (what a river carries comes from all over its hills: buff, pale quartz, rose, violet grey, slate)
-            var hue = vec3f(1.10, 1.01, 0.84);
-            if (q > 0.35) { hue = vec3f(1.30, 1.26, 1.16); }
-            if (q > 0.55) { hue = vec3f(1.12, 0.93, 0.84); }
-            if (q > 0.70) { hue = vec3f(0.84, 0.76, 0.78); }
-            if (q > 0.85) { hue = vec3f(0.66, 0.69, 0.68); }
-            o.basis = mix(mix(grey, o.basis, 0.45), clamp(grey, vec3f(0.75), vec3f(1.15)) * hue, select(0.35, 0.85, in_river));
+            var hue = vec3f(1.52, 1.34, 1.02);
+            if (q > 0.35) { hue = vec3f(1.85, 1.78, 1.62); }
+            if (q > 0.55) { hue = vec3f(1.55, 1.12, 0.94); }
+            if (q > 0.70) { hue = vec3f(1.12, 0.94, 0.98); }
+            if (q > 0.85) { hue = vec3f(0.80, 0.86, 0.85); }
+            o.basis = mix(mix(grey, o.basis, 0.45), clamp(grey, vec3f(0.75), vec3f(1.15)) * hue, select(0.30, 0.90, in_river));
         }
         // (how high a river's stone stays wet, metres over its foot)
-        o.color.b = select(0.0, base_scale * select(0.14, 0.014, ai == 28u), in_river);
+        o.color.b = select(0.0, base_scale * select(0.14, 0.010, ai == 28u), in_river);
         if (in_river) { o.color.g *= 0.15; }
         // (a stone of one rock where two meet: its own rock's colour, not the blend; black basalt among pale limestone)
         if (stone_k < 4u) {
