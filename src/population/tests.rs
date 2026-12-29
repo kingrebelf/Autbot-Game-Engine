@@ -916,6 +916,14 @@ fn nobody_gestures_at_nothing() {
     }
 }
 
+/// A shower keeps people in for a few minutes after it, not when the clock has moved on by hours.
+#[test]
+fn rain_of_hours_ago_keeps_nobody_in() {
+    assert!(after_rain(1.0, 5.0, 0.0) > 0.8);
+    assert!(after_rain(1.0, 3.0 * 3600.0, 0.0) < 0.01);
+    assert!(after_rain(0.0, 3.0 * 3600.0, 0.7) == 0.7);
+}
+
 /// In a town from before there were cars somebody of each house is always on the way to the well or the baker.
 #[test]
 fn old_towns_fetch_their_water() {

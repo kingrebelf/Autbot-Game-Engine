@@ -39,7 +39,7 @@ const GRASS_SPACING: f64 = 0.42;
 /// The grass grid is 600 cells across at most (`grass_side` in grass.wgsl); this is its half width in metres.
 const GRASS_MAX: f32 = 126.0;
 /// How long the air stays wet after rain (s, the time constant of `Engine::rain_after`).
-const RAIN_AFTER_S: f32 = 240.0;
+pub const RAIN_AFTER_S: f32 = 240.0;
 /// The light of a clear night with no moon, as a share of a full moon's. (Really about 1/100; the eye adapts to it.)
 const STARLIGHT: f32 = 0.06;
 
