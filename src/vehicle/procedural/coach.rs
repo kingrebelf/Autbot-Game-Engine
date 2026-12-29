@@ -806,7 +806,8 @@ impl Coach {
         // (coarsely cut, the wings run on a little under the bonnet, so its corners show no hole)
         let tuck = if self.coarse >= 1.5 { 0.05 } else { 0.0 };
         self.top_skin(&mut b, (0.3, wx.1), (wy.0, l.cowl + 0.6), 0.04, STEEL, 0.0, PAINT, |a| self.off_deck(a.p).max(-self.on_hood(a.p.x, a.p.y) - tuck).max(-(self.base.dist(DVec2::new(a.p.x, a.p.y)) + 0.03)).max(a.p.y - self.hood_end(a.p.x).max(l.cowl - 0.02) - 0.55));
-        self.top_skin(&mut b, (if self.pickup() { 0.0 } else { 0.3 }, wx.1), (l.cowl + 0.3, wy.1), if self.pickup() { 0.035 } else { 0.05 }, STEEL, 0.0, PAINT, |a| self.off_deck(a.p).max(-(self.base.dist(DVec2::new(a.p.x, a.p.y)) + 0.03)).max(if self.van { -1.0 } else if self.pickup() { -self.bed(a.p.x, a.p.y) } else { -self.on_lid(a.p.x, a.p.y) }).max(self.hood_end(a.p.x).max(l.cowl - 0.02) + 0.5 - a.p.y));
+        // (under a van's walls the deck is a narrow strip in one piece with the flank: a joint there showed as black dashes)
+        self.top_skin(&mut b, (if self.pickup() { 0.0 } else { 0.3 }, wx.1), (l.cowl + 0.3, wy.1), if self.pickup() { 0.035 } else { 0.05 }, if self.van { RAW } else { STEEL }, 0.0, PAINT, |a| self.off_deck(a.p).max(-(self.base.dist(DVec2::new(a.p.x, a.p.y)) + 0.03)).max(if self.van { -1.0 } else if self.pickup() { -self.bed(a.p.x, a.p.y) } else { -self.on_lid(a.p.x, a.p.y) }).max(self.hood_end(a.p.x).max(l.cowl - 0.02) + 0.5 - a.p.y));
         if self.pickup() {
             self.load_bed(&mut b);
             self.gate(&mut b, &mut r);
@@ -1472,7 +1473,9 @@ impl Coach {
         const V: f64 = 0.80;
         let doors = self.doors();
         let (d1, d2, ql) = (doors[1], doors[2], len - self.lid());
-        let up = h / self.slant(len) * V0;
+        // (the joints along the top are wider, as on real vans: nearly level, a line half a pixel high comes and goes along
+        // the row of pixels it lies in)
+        let up = h * 1.6 / self.slant(len) * V0;
         for y in [d1, d2] {
             let surf = |t: f64, v: f64| self.house(at(y, v) + t, v);
             Panel { us: &[-h, h], vs: &grid(0.0, V, 0.04), surf: &surf, out: &|_| DVec3::X, inside: &|_| -1.0, edge: RAW, lift, mat: SHUT, uv: &|a| [a.p.y as f32, 1.0 + a.p.z as f32] }.cut(c);

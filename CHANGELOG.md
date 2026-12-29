@@ -11,6 +11,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Van doors
 - The joints of a van's sliding and rear doors are unbroken lines. They showed as black dashes, on the roof's edge above all.
+- The joint along the top of the rear doors is a little wider, and the seam at the waist below their windows is closed.
 
 ### After the rain
 - When the clock is moved on by hours, the people of a town no longer stay at home because it rained before.
