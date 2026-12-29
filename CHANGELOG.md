@@ -11,6 +11,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Van doors
 - The joints of a van's sliding and rear doors are unbroken lines. They showed as black dashes, on the roof's edge above all.
+- The joint along the top of the rear doors is a little wider, and the seam at the waist below their windows is closed.
 
 ### After the rain
 - When the clock is moved on by hours, the people of a town no longer stay at home because it rained before.
@@ -98,6 +99,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Stones in brooks
 - Loose stones and gravel in a brook are worn round, come in the colours of its bed and are wet at the foot. They were raw red chips
   with flat faces, and handfuls of gravel stuck out from steep banks over the water.
+- A stone that stands in a brook is wet and dark up to the waterline, and the current breaks on it and leaves a wake.
 
 ### White water in brooks
 - The foam of rapids and waterfalls keeps its shape however long the game runs. Where a brook bends it was drawn out more with every
@@ -3461,6 +3463,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Plastered houses of dry lands stand on dressed sandstone instead of dark field stones; where a coat has crumbled elsewhere, the stones under it have the colour of the land.
 - Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
+
+### Guests and warm light in restaurants and cafes
+- People sit at some of the tables behind the windows, more of them in the evening, and each lamp throws a warm pool on its table and the floor. After dark these rooms are dimmer and warmer than shops.
 
 ### Restaurants and supermarkets furnished as one room
 - All windows and doors of a restaurant look into the same dining room, those of a supermarket onto its aisles; a mall has a shop in each bay. Before, every window drew its goods for itself.
