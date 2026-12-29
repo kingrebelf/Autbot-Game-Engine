@@ -1001,7 +1001,16 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     let nrm = body.normal_dir(dir, stamps, 0.4);
                     let nl = (inv * nrm.as_dvec3()).as_vec3();
                     let steep = nrm.dot(up) < 0.95;
-                    let scale = if steep && key.layer == 2 { Instance::quantize_scale(scale.min(0.9)) } else { scale };
+                    // (and on the steepest a handful has no hold at all: single stones, bedded in the earth of the bank)
+                    let sheer = nrm.dot(up) <= 0.84;
+                    let (arch, scale, sink) = if sheer && key.layer == 2 {
+                        let s = Instance::quantize_scale(0.30 + 0.55 * r2 * r2);
+                        (ARCH_ROCK, s, 0.30 * s)
+                    } else if steep && key.layer == 2 {
+                        (arch, Instance::quantize_scale(scale.min(0.9)), sink)
+                    } else {
+                        (arch, scale, sink)
+                    };
                     // (every other single stone in the shallows is big enough to stand out of them: 0.29 of its scale is over the
                     // bed when it lies a tenth deep)
                     let (deep, tall) = (wlv - h, (wlv - h + 0.07) / 0.29);
@@ -1011,10 +1020,10 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     } else {
                         (scale, sink)
                     };
-                    if nrm.dot(up) > 0.84 && !procgen::cleared(p, stamps) {
+                    if nrm.dot(up) > 0.66 && !procgen::cleared(p, stamps) {
                         let at = (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
                         // (a single stone has settled: it lies flatter than the bed under it)
-                        let lean = if key.layer == 2 { 1.0 } else { 0.4 };
+                        let lean = if key.layer == 2 || sheer { 1.0 } else { 0.4 };
                         out.push(Instance::tilted(at, arch, r3, scale, Vec2::new(nl.x, nl.z) * (lean / nl.y.max(0.3))).worn().in_water(wlv - h + sink));
                     }
                     continue;

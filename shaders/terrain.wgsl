@@ -2290,7 +2290,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Running water carries sand and mud off: a brook's bed is washed stones up to a ragged line at the water's edge, with a
     // bank of sand here and there.
     if (wet_world && h < wl + 0.4 && dist < 1500.0) {
-        var washed = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl - 0.08, wl + 0.14, h + 0.25 * (var2 - 0.5))) * strand * smoothstep(0.14, 0.30, patch_n + 0.3 * (var2 - 0.5));
+        var washed = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl - 0.08, wl + 0.14, h + 0.25 * (var2 - 0.5))) * strand * smoothstep(mix(0.14, 0.04, drowned), mix(0.30, 0.42, drowned), patch_n + 0.3 * (var2 - 0.5));
         // (the edge between stones and silt is a scatter of single stones, not an outline cut with scissors)
         if (washed > 0.02 && washed < 0.98 && dist < 120.0) {
             let gr = tnoise3(wp, 5, 2u, 0x7a5u).x + 0.8 * tnoise3(wp, 3, 0u, 0x7a6u).x;
@@ -2942,7 +2942,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (close by, it fills the gaps between stones first and their tops stand out of it last)
         let by_eye = near_w * smoothstep(0.0, 0.5, peb_w);
         let sk = mix(sw, clamp(sand_w * 1.15 - 0.05, 0.0, 1.0), by_eye);
-        let sh = hmask(g, sd, sk, mix(1.2, 4.0, by_eye));
+        let sh = hmask(g, sd, sk, mix(1.2, 4.0, by_eye * (1.0 - 0.8 * drowned)));
         proud *= 1.0 - sh.x;
         g = GroundTex(mix(g.a, sd.a, sh.x), mix(g.b, sd.b, sh.x), mix(g.w, sd.w, sh.x));
     }
@@ -3467,6 +3467,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         }
     }
     // edges of moss cushions and stones: the step up from the floor catches light and shade
+    // (under running water silt fills the corner between a stone and what it lies on: shaded, the edge of every patch was an
+    // outline cut with scissors)
+    proud *= 1.0 - 0.95 * drowned;
     if (close > 0.0 && proud > 0.0) {
         let ax = dpdx(i.rel);
         let ay = dpdy(i.rel);
