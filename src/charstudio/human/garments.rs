@@ -809,7 +809,7 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
             layers.push(layer);
         }
     }
-    // (a shirt's cuffs look out of the sleeves: pressed under those, or off the hand, corner by corner, their rings tore)
+    // (a shirt's cuffs look out of the sleeves: pressed under those, corner by corner, their rings tore)
     let rings: Vec<(String, usize, Vec<(usize, Vec3)>)> = out
         .iter()
         .filter(|p| matches!(p.name.as_str(), "shirt" | "blouse") && p.refs.len() == p.pos.len())
@@ -836,14 +836,14 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         }
     }
     let (mut out, room): (Vec<Piece>, Vec<Vec<f32>>) = out.into_iter().zip(room).filter(|(p, _)| !p.tris.is_empty()).unzip();
-    let bare = super::drape::Form::new(&ward.body.v, ward.w, &vec![0.0; ward.body.v.len()], super::drape::at_ease(ward.body));
-    for (p, room) in out.iter_mut().zip(&room).filter(|(p, _)| !["shoes", "boots", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat")) {
-        bare.clear(p, &ward.covered, room);
-    }
     for (name, n, ring) in &rings {
         if let Some(p) = out.iter_mut().find(|p| p.name == *name && p.pos.len() == *n) {
             ring.iter().for_each(|&(i, q)| p.pos[i] = q);
         }
+    }
+    let bare = super::drape::Form::new(&ward.body.v, ward.w, &vec![0.0; ward.body.v.len()], super::drape::at_ease(ward.body));
+    for (p, room) in out.iter_mut().zip(&room).filter(|(p, _)| !["shoes", "boots", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat")) {
+        bare.clear(p, &ward.covered, room);
     }
     heels_in(&mut out);
     if !fine.small {
