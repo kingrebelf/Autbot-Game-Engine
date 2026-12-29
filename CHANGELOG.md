@@ -72,6 +72,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Parking decks have cars in part of the marked bays: the same cars, paints and levels of detail as on the street, of the year of
   the town.
 
+### Big doors and old lamps
+- Hangars and works halls are one great hall behind sliding doors, with offices and workshops in a row at the back. The doors show
+  from inside as they are built: leaves on two tracks, frames and braces, window panes, drives and a girder on top. High
+  windows light the side walls.
+- Factories of the industrial age have rows of hanging lamps under the roof instead of gas lamps on the walls.
+
 ### Edges of brooks
 - Brooks are at least two and a half metres wide, and their banks less steep: a narrow one was cut by dams of dry stones, and its bank
   had torn edges.
