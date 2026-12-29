@@ -144,6 +144,9 @@ impl Outline {
     }
 }
 
+/// How far a van's rear bumper stands out from its doors, metres.
+const STEP: f64 = 0.05;
+
 /// Everything the panels are cut to.
 pub struct Coach {
     pub l: Look,
@@ -615,7 +618,7 @@ impl Coach {
     /// The joint between the rear bumper and the side: level round the corner, then down to the wheel arch.
     fn rear_side_joint(&self, t: f64, y: f64) -> f64 {
         let z = self.rear_joint(t);
-        if self.classic() {
+        if self.classic() || self.van {
             return z;
         }
         let (a, ra) = (self.l.axle_r, self.arch_r());
@@ -623,7 +626,7 @@ impl Coach {
     }
     /// Height of the joint between the rear bumper and what is above it.
     fn rear_joint(&self, t: f64) -> f64 {
-        self.l.deck - if self.van { 0.52 } else if self.square() || self.classic() { 0.40 } else { 0.31 } + 0.03 * smooth(0.6, 1.2, t)
+        self.l.deck - if self.van { 0.62 } else if self.square() || self.classic() { 0.40 } else { 0.31 } + 0.03 * smooth(0.6, 1.2, t)
     }
     /// Half the width of the boot lid or rear door.
     fn lid(&self) -> f64 {
@@ -631,7 +634,8 @@ impl Coach {
     }
     fn plate_r(&self) -> f64 {
         // (a pickup's is in the bumper, since its gate folds down)
-        self.l.deck - if self.pickup() { 0.545 } else if self.square() { 0.30 } else { 0.215 }
+        // (a van's too: on its doors it would lie across the joint)
+        self.l.deck - if self.pickup() { 0.545 } else if self.van { 0.72 } else if self.square() { 0.30 } else { 0.215 }
     }
 
     // ------------------------------------------------------------ the body
@@ -786,16 +790,20 @@ impl Coach {
         });
         self.skin(&mut b, (len - 0.34, len), (0.2, 0.95), (0.05, 0.02), RAW, -0.037, PAINT, |a| slab(len - a.u, a.p.z, (0.0, self.plate_r()), (0.31, 0.074), 0.01));
         // bumper, rear
-        self.skin(&mut r, (sr, len), (0.0, 0.9), (0.028, 0.02), deep, 0.0, bumper, |a| {
-            let t = len - a.u;
-            let plate = if self.pickup() { slab(t, a.p.z, (0.0, self.plate_r()), (0.29, 0.066), 0.02) } else { 1.0 };
-            (a.p.z - self.rear_side_joint(t, a.p.y)).max(arch(&a)).max(l.axle_r - a.p.y).max(-self.valance(t, a.p.z)).max(-plate)
-        });
-        self.skin(&mut r, (len - 0.75 * l.hw / 0.9, len), (0.0, 0.5), (0.05, 0.02), RAW, -0.016, PLASTIC, |a| self.valance(len - a.u, a.p.z) - 0.01);
+        if self.van {
+            self.step_bumper(&mut r);
+        } else {
+            self.skin(&mut r, (sr, len), (0.0, 0.9), (0.028, 0.02), deep, 0.0, bumper, |a| {
+                let t = len - a.u;
+                let plate = if self.pickup() { slab(t, a.p.z, (0.0, self.plate_r()), (0.29, 0.066), 0.02) } else { 1.0 };
+                (a.p.z - self.rear_side_joint(t, a.p.y)).max(arch(&a)).max(l.axle_r - a.p.y).max(-self.valance(t, a.p.z)).max(-plate)
+            });
+            self.skin(&mut r, (len - 0.75 * l.hw / 0.9, len), (0.0, 0.5), (0.05, 0.02), RAW, -0.016, PLASTIC, |a| self.valance(len - a.u, a.p.z) - 0.01);
+        }
         if self.classic() {
             self.blade(&mut f, false);
             self.blade(&mut r, true);
-        } else {
+        } else if !self.van {
         // (its dark housing shows as a rim round it)
         self.skin(&mut r, (len - 0.98, len - 0.62), (0.1, 0.5), (0.03, 0.01), RAW, 0.001, GAP, |a| slab(len - a.u, a.p.z, (0.8 * l.hw / 0.9, self.rear_joint(0.0) - 0.16), (0.096, 0.020), 0.015));
         self.skin(&mut r, (len - 0.98, len - 0.62), (0.1, 0.5), (0.03, 0.01), RAW, 0.003, car(RED, finish::REFLEX), |a| slab(len - a.u, a.p.z, (0.8 * l.hw / 0.9, self.rear_joint(0.0) - 0.16), (0.09, 0.014), 0.012));
@@ -844,7 +852,7 @@ impl Coach {
         let dark = |a: &At| {
             let t = len - a.u;
             // (nothing to hide low down, where the body turns under)
-            (0.03 - self.from_arch(a.p.y, a.p.z)).max(l.floor + 0.06 - a.p.z).max(-self.headlamp(a.u, a.p.z) - 0.03).max(-self.taillamp(t, a.p.z) - 0.03).max(-self.grille(a.u, a.p.z) - 0.02)
+            (0.03 - self.from_arch(a.p.y, a.p.z)).max(if self.van && a.p.y > l.axle_r { self.tail_low() + 0.02 } else { l.floor + 0.06 } - a.p.z).max(-self.headlamp(a.u, a.p.z) - 0.03).max(-self.taillamp(t, a.p.z) - 0.03).max(-self.grille(a.u, a.p.z) - 0.02)
                 // (the number plate's recess has a back of its own)
                 .max(-slab(t, a.p.z, (0.0, self.plate_r()), (0.30, 0.069), 0.0))
         };
@@ -867,12 +875,69 @@ impl Coach {
         self.arches(&mut b);
         self.mouldings(&mut b, sill);
         self.front_face(&mut f);
-        self.lamps_and_plate(&mut b);
+        self.lamps_and_plate(if self.van { &mut r } else { &mut b });
         [b, h, f, r]
     }
+    /// Height of the body's lower edge behind the rear wheels: a van's bumper ends high over the road.
+    fn tail_low(&self) -> f64 {
+        self.l.floor + if self.van { 0.16 } else { 0.0 }
+    }
+    /// A van's rear bumper, by the way round and the height: a step that stands out from the doors, comes in to the
+    /// flank round the corner and has a ledge along its lower part.
+    fn step_at(&self, s: f64, z: f64) -> DVec3 {
+        let q = self.flank(s, self.w_at(s, z));
+        let low = self.tail_low();
+        let out = STEP * (1.0 - smooth(0.95, 1.32, (self.round.len - s).abs())) - 0.014 * (1.0 - smooth(low + 0.080, low + 0.092, z));
+        q + self.round.out(DVec2::new(q.x, q.y)).extend(0.0) * out
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn step_skin(&self, p: &mut Piece, s: (f64, f64), z: (f64, f64), step: (f64, f64), edge: Edge, lift: f64, m: Mat, inside: impl Fn(At) -> f64) {
+        let us = grid(s.0, s.1, self.step(step.0));
+        let mut vs = grid(z.0, z.1, self.step(step.1));
+        let ledge = self.tail_low() + 0.086;
+        if self.coarse < 3.0 && z.0 < ledge && z.1 > ledge {
+            // rows along the ledge, so that it runs straight
+            vs.retain(|v| (v - ledge).abs() > 0.011);
+            vs.extend([-0.007, 0.0, 0.007].map(|d| ledge + d));
+            vs.sort_by(f64::total_cmp);
+        }
+        let out = |q: DVec3| self.round.out(DVec2::new(q.x, q.y)).extend(0.0);
+        Panel { us: &us, vs: &vs, surf: &|s, z| self.step_at(s, z), out: &out, inside: &inside, edge: self.edge(edge), lift, mat: m, uv: &|a| [(a.u - self.round.len * 0.5) as f32, a.p.z as f32] }.cut(p);
+    }
+    /// A van's rear bumper: a middle and two corners with a joint between them, the number plate in a recess under its
+    /// two lamps, reflectors, the parking sensors.
+    fn step_bumper(&self, r: &mut Piece) {
+        let len = self.round.len;
+        let (low, zp) = (self.tail_low(), self.plate_r());
+        let edge = Edge { gap: 0.002, roll: 0.010, depth: 0.065 };
+        let z = (low - 0.02, self.rear_joint(9.0) + 0.02);
+        const PART: f64 = 0.70;
+        let face = |a: &At| both(a.p.z - self.rear_joint(len - a.u), low - a.p.z, 0.0);
+        let recess = |t: f64, z: f64, e: f64| slab(t, z, (0.0, zp), (0.285 + e, 0.064 + e), 0.012);
+        self.step_skin(r, (len - PART - 0.03, len), z, (0.03, 0.02), edge, 0.0, PLASTIC, |a| face(&a).max(len - a.u - PART).max(-recess(len - a.u, a.p.z, 0.0)));
+        self.step_skin(r, (self.s_at(self.l.axle_r + 0.2), len - PART + 0.03), z, (0.028, 0.02), edge, 0.0, PLASTIC, |a| face(&a).max(PART - (len - a.u)).max(-self.from_arch(a.p.y, a.p.z)));
+        self.step_skin(r, (len - 0.34, len), (zp - 0.09, zp + 0.09), (0.05, 0.03), RAW, -0.026, PLASTIC, |a| recess(len - a.u, a.p.z, 0.02));
+        for (d, lift, m) in [(0.006, 0.001, GAP), (0.0, 0.003, car(RED, finish::REFLEX))] {
+            self.step_skin(r, (len - 0.98, len - 0.74), (zp - 0.04, zp + 0.04), (0.03, 0.01), RAW, lift, m, |a| slab(len - a.u, a.p.z, (0.86, zp), (0.085 + d, 0.014 + d), 0.012));
+        }
+        if self.coarse < 1.5 {
+            let at = |t: f64, z: f64, d: f64| {
+                let q = self.step_at(len - t, z);
+                q + self.round.out(DVec2::new(q.x, q.y)).extend(0.0) * d
+            };
+            for t in [0.22, 0.60] {
+                let (a, b) = (at(t, low + 0.045, 0.0005), at(t, low + 0.045, 1.0));
+                ring(r, a, (b - a).normalize(), 0.012, 0.0015, 16, GAP);
+                dome(r, a, (b - a).normalize(), 0.0105, 0.002, 14, GLOSS);
+            }
+            // the lamps over the plate, let into the roof of its recess
+            r.lump(at(0.13, zp + 0.062, -0.012), DVec3::new(0.022, 0.009, 0.006), DMat3::IDENTITY, 0.3, 3, lamp([0.85, 0.87, 0.86], 1), |q| q);
+        }
+    }
+
     /// The dark panel low in the rear bumper.
     fn valance(&self, t: f64, z: f64) -> f64 {
-        if self.classic() {
+        if self.classic() || self.van {
             return 1.0;
         }
         let k = self.l.hw / 0.9;
@@ -931,10 +996,21 @@ impl Coach {
             });
         }
         b.sheet(&[0.0, 0.5, 1.0], &grid(0.0, 1.0, self.step(0.07)), -DVec3::Z, UNDER, |u, v| {
-            let y = mix(-l.hl + 0.22, l.hl - 0.12, v);
+            let y = mix(-l.hl + 0.22, l.hl - if self.van { 0.05 } else { 0.12 }, v);
             let w = if self.from_arch(y, l.floor) < 0.02 { l.hw - 0.42 } else { self.round.on(self.round.angle(self.s_at(y))).x - 0.07 };
-            DVec3::new(u * w, y, l.floor + 0.02)
+            // (a van's floor is high behind: the axle hangs free under it)
+            DVec3::new(u * w, y, l.floor + 0.02 + if self.van { 0.17 * smooth(l.axle_r - 0.45, l.axle_r - 0.2, y) } else { 0.0 })
         });
+        if self.van && self.coarse < 4.5 {
+            let c = DVec3::new(0.0, l.axle_r, self.r);
+            b.bar(&[c, c + DVec3::X * 0.72], 0.036, 8, UNDER);
+            b.lump(c, DVec3::new(0.13, 0.15, 0.115), DMat3::IDENTITY, 0.8, 5, UNDER, |q| q);
+            // leaf springs, dampers, mudflaps
+            let leaf = grid(-0.55, 0.62, 0.13).into_iter().map(|t| c + DVec3::new(0.5, t, 0.10 * (t / 0.6).powi(2) - 0.055)).collect::<Vec<_>>();
+            b.bar(&leaf, 0.022, 4, UNDER);
+            b.bar(&[c + DVec3::new(0.42, 0.06, -0.05), c + DVec3::new(0.36, 0.25, 0.14)], 0.024, 6, UNDER);
+            b.lump(DVec3::new(0.835, l.axle_r + self.arch_r() + 0.035, 0.30), DVec3::new(0.108, 0.005, 0.125), DMat3::IDENTITY, 0.08, 3, SEAL, |q| q);
+        }
         let bay = l.cowl - 0.02;
         b.sheet(&[0.0, 0.5, 1.0], &[0.0, 0.5, 1.0], DVec3::Z, UNDER, |u, v| DVec3::new(u * 0.62, mix(-l.hl + 0.25, bay, v), l.floor + 0.1));
         b.sheet(&[0.0, 0.5, 1.0], &[0.0, 1.0], -DVec3::Y, UNDER, |u, v| DVec3::new(u * (l.hw - 0.14), bay, mix(l.floor + 0.1, l.belt - 0.02, v)));
@@ -1019,6 +1095,16 @@ impl Coach {
             self.skin(b, s, (self.w_at(s.0, l.belt - 0.12), self.w_at(s.0, l.belt - 0.06)), (0.04, 0.01), RAW, 0.0025, GAP, |q| slab(q.u, q.p.z, ((s.0 + s.1) * 0.5, l.belt - 0.09), ((s.1 - s.0) * 0.5, 0.009), 0.004));
             let len = self.round.len;
             self.skin(b, (len - if self.coarse < 2.0 { 0.003 } else { 0.004 }, len), (self.w_at(len, self.rear_joint(0.0)), 1.0), (0.01, 0.03), RAW, 0.0008 + 0.0009 * self.coarse, SHUT, |a| -slab(0.0, a.p.z, (0.0, self.plate_r()), (0.3, 0.085), 0.0));
+        }
+        if self.van {
+            // an edge of plastic round the arches
+            for (a, low) in [(l.axle_f, l.floor), (l.axle_r, self.tail_low())] {
+                let w = self.arch_r() + 0.08;
+                self.skin(b, (self.s_at(a - w), self.s_at(a + w)), (0.0, 0.76), (0.024, 0.022), Edge { gap: 0.0, roll: 0.006, depth: 0.02 }, 0.013, PLASTIC, |q| {
+                    let d = self.from_arch(q.p.y, q.p.z);
+                    (d - 0.045).max(-d).max(if q.p.y > a { low - q.p.z } else { -1.0 })
+                });
+            }
         }
         if self.suv() {
             // black plastic round the arches and along the sill
@@ -1165,15 +1251,32 @@ impl Coach {
             DVec3::new(q.x.abs() * x.signum(), q.y + 0.0045, q.z)
         };
         // the mark in the middle over the grip, the name to the left
-        let top = if self.pickup() { l.deck - 0.265 } else { self.plate_r() } + if self.van { 0.16 } else { 0.095 };
+        let top = if self.pickup() { l.deck - 0.265 } else { self.plate_r() } + if self.van { 0.58 } else { 0.095 };
         let h = 0.031;
-        let c = at(1e-6, top + 0.058) + DVec3::Y * 0.004;
+        // (a van's on its left door, beside the joint)
+        let c = at(if self.van { 0.12 } else { 1e-6 }, top + 0.058) + DVec3::Y * 0.004;
         // (a pickup's gate has its handle there)
         if !self.pickup() {
             ring(&mut b, c, DVec3::Y, 0.036, 0.0045, 24, CHROME);
             b.lump(c, DVec3::new(0.03, 0.005, 0.012), DMat3::IDENTITY, 0.8, 4, CHROME, |q| q);
         }
         let (mut x, z) = (if self.van { 0.66 } else { self.lid() - 0.045 }, top + 0.043);
+        if self.van {
+            // the handle on the right rear door: a dark cup with the lever across it
+            let z = l.belt - 0.33;
+            self.skin(&mut b, (len + 0.05, len + 0.27), (0.3, 0.9), (0.02, 0.012), Edge { gap: 0.0, roll: 0.003, depth: 0.006 }, 0.004, PLASTIC, |a| slab(a.u - len, a.p.z, (0.16, z), (0.095, 0.036), 0.018));
+            self.skin(&mut b, (len + 0.05, len + 0.27), (0.3, 0.9), (0.02, 0.01), RAW, 0.0055, GAP, |a| slab(a.u - len, a.p.z, (0.16, z - 0.006), (0.078, 0.021), 0.012));
+            let line = [(-0.09, 0.004), (-0.10, 0.016), (-0.21, 0.016), (-0.22, 0.004)].map(|(x, d)| at(x, z + 0.012) + DVec3::Y * d);
+            b.bar(&line, 0.0095, 8, PLASTIC);
+            // the silencer, its pipe under the bumper, the towing eye
+            let e = DVec3::new(-0.40, l.hl - 0.42, l.floor + 0.10);
+            b.lump(e, DVec3::new(0.10, 0.20, 0.075), DMat3::IDENTITY, 0.5, 6, CAST, |q| q);
+            let end = DVec3::new(-0.52, l.hl - 0.03, l.floor + 0.085);
+            b.bar(&[e, e + DVec3::new(-0.10, 0.22, 0.0), end], 0.026, 12, CAST);
+            ring(&mut b, end, DVec3::Y, 0.026, 0.003, 16, CAST);
+            dome(&mut b, end + DVec3::Y * 0.001, DVec3::Y, 0.024, 0.0, 14, GAP);
+            ring(&mut b, DVec3::new(0.45, l.hl - 0.05, l.floor + 0.11), DVec3::X, 0.032, 0.009, 14, UNDER);
+        }
         for ch in name.chars() {
             for line in letter(ch) {
                 let line: Vec<DVec3> = line.iter().map(|p| at(x - p.0 * h, z + p.1 * h)).collect();
@@ -1185,6 +1288,9 @@ impl Coach {
     }
 
     fn lamps_and_plate(&self, b: &mut Piece) {
+        if self.van {
+            return self.plate(b, self.step_at(self.round.len, self.plate_r()) - DVec3::Y * 0.018, 1.0);
+        }
         self.plate(b, self.flank(self.round.len, self.w_at(self.round.len, self.plate_r())) - DVec3::Y * 0.024, 1.0);
         if !self.square() {
             // a chrome grip over it
@@ -1482,6 +1588,17 @@ impl Coach {
         }
         for (q, v) in [((at(d1, V), at(d2, V)), (V - up, V + up)), ((len - h, len), (0.0, V)), ((ql - h, ql + h), (0.0, V)), ((ql, len), (V - up, V + up))] {
             self.house_skin(c, q, v, (0.03, 0.03), RAW, lift, SHUT, |_| -1.0);
+        }
+        // the hinges of the rear doors, two on each side
+        let hinge = |p: DVec3, n: DVec2| {
+            let turn = DMat3::from_rotation_z((-n.x).atan2(n.y));
+            (p + n.extend(0.0) * 0.004, turn)
+        };
+        let (wl, zl) = (self.round.len - self.lid() + 0.026, self.rear_joint(0.0) + 0.11);
+        let (p, q) = (self.flank(wl, self.w_at(wl, zl)), self.house(ql + 0.026, 0.62));
+        for (p, n) in [(p, self.round.out(DVec2::new(p.x, p.y))), (q, self.base.out(DVec2::new(q.x, q.y)))] {
+            let (p, turn) = hinge(p, n);
+            c.lump(p, DVec3::new(0.030, 0.012, 0.022), turn, 0.35, 4, PAINT, |q| q);
         }
         // dark panes in rubber
         let k = self.slant(len) / V0;

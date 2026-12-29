@@ -17,6 +17,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Van doors
 - The joints of a van's sliding and rear doors are unbroken lines. They showed as black dashes, on the roof's edge above all.
 - The joint along the top of the rear doors is a little wider, and the seam at the waist below their windows is closed.
+- The rear of vans is made like a real one: a shorter bumper in three parts that stands out as a step, with the number plate in a recess under two lamps, a straight lower edge and parking sensors; axle, springs, silencer and mudflaps under it; a handle and hinges on the doors; an edge of black plastic round the wheel arches.
 
 ### After the rain
 - When the clock is moved on by hours, the people of a town no longer stay at home because it rained before.
