@@ -3471,6 +3471,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 
 ### Guests and warm light in restaurants and cafes
 - People sit at some of the tables behind the windows, more of them in the evening, and each lamp throws a warm pool on its table and the floor. After dark these rooms are dimmer and warmer than shops.
+- After dark their walls and ceilings stand back to about half, so the lamps and the tables under them carry the picture. The guests have full bodies from every side of the street, clothes that stand out from the panelling, and we see faces on one side of a table and backs of heads on the other.
 
 ### Restaurants and supermarkets furnished as one room
 - All windows and doors of a restaurant look into the same dining room, those of a supermarket onto its aisles; a mall has a shop in each bay. Before, every window drew its goods for itself.
