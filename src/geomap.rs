@@ -24,6 +24,7 @@ const BW: usize = W / BLOCK;
 const BH: usize = H / BLOCK;
 /// seed of the noises that bend the map's rivers and coasts
 pub const BEND_SEED: u32 = 0x6e0b;
+const NICK_SEED: u32 = 0x6e0c;
 /// how far a brook drops from one pool to the next, in metres (`STEP` in planet.wgsl's geo_at)
 const STEP: f32 = 0.45;
 /// how far from its line a river's valley may reach, in cells
@@ -71,6 +72,9 @@ pub struct GeoAt {
     pub bank: f32,
     /// how much of a brook's run from one pool down to the next is here, 0..1
     pub rapid: f32,
+    /// how far the crest of a brook's bank stands back (above 0) or juts out here, and how much of the bank has slumped
+    pub nick: f32,
+    pub slump: f32,
     pub flow: Vec3,
     /// how much of a lake is here, 0..1, and its level above the sea
     pub lake: f32,
@@ -275,6 +279,13 @@ impl PlanetMap {
                 out.bank = (0.5 + 0.8 * bend.y * (side / sum.max(1e-30))).clamp(0.0, 1.0);
                 out.d = mix(near.sqrt(), out.d, smoothstep(20.0, 60.0, out.d));
                 out.bank = (out.bank + 1.4 * uneven).clamp(0.0, 1.0);
+                // (and stride by stride: the crest is bitten into, and where it was undercut a piece has slid down and lies as
+                // a shelf half way up)
+                if little > 0.0 && out.d > out.hw - 0.5 && out.d < out.hw + 8.0 {
+                    let a = vnoise3(p, 1, 2, self.seed ^ NICK_SEED).x;
+                    out.nick = little * (0.50 * a + 0.28 * vnoise3(p, 1, 1, self.seed ^ NICK_SEED).x);
+                    out.slump = little * smoothstep(0.02, 0.22, a);
+                }
                 // a brook runs in steps: a pool as level as a table, then a short run over stones down to the next one. On flat
                 // land the pools are long, on a hillside it is a stair. The lip of a step and the water's edge are ragged.
                 // (its banks keep their even slope, or every step would stand on them as a rib)
@@ -357,8 +368,10 @@ pub fn cut(g: &GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> (f32, f32, f32) {
         let bed = 1.0 - smoothstep(0.4 * g.hw, g.hw, g.d);
         // (from the water's edge up to the floor of the valley: a steep cut in one place, a flat bar in the next)
         // (steepest at the water, so that a flat bar is no puddle)
-        let dry = 1.0 - ((g.d - 0.85 * g.hw) / (mix(g.hw + 1.9, fp, g.bank) - 0.85 * g.hw)).clamp(0.0, 1.0);
-        let rise = 1.0 - dry * dry;
+        let run = ((g.d - 0.85 * g.hw) / ((mix(g.hw + 1.9, fp, g.bank) - 0.85 * g.hw) * (1.0 + g.nick))).clamp(0.0, 1.0);
+        let dry = 1.0 - run;
+        let shelf = 0.46 * smoothstep(0.0, 0.34, run) + 0.54 * smoothstep(0.62, 1.0, run);
+        let rise = mix(1.0 - dry * dry, shelf, g.slump * (1.0 - 0.7 * g.bank));
         out = (t, mix(h, lv + rise - depth * bed, t), sea + g.lv * ks * t);
     }
     if g.lake > 0.0 {

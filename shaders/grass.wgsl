@@ -311,13 +311,15 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         verge = brook_verge(wp, h - g_wl, slope, bs.e.w) * smoothstep(0.5, 3.0, g_wl - body_sea(0u)) * (1.0 - g_delta) * (1.0 - smoothstep(0.2, 0.5, bs.d.z)) * (1.0 - smoothstep(0.3, 0.6, bs.b.w));
         bs.a = vec4f(mix(bs.a.rgb, vec3f(0.94, 0.98, 0.70), 0.70 * verge), bs.a.w);
     }
+    // (turf holds the crest of a brook's bank together and hangs over it: grass stands there down to the bare earth)
+    let by_brook = select(0.0, smoothstep(0.5, 3.0, g_wl - body_sea(0u)) * (1.0 - g_delta) * (1.0 - smoothstep(1.6, 3.0, h - g_wl)), !mown && crop < 0);
     let dens_forest = select(forest_density_f(0u, wp, sp.dir, h, slope, bs.d.x), 0.0, mown);
     // under trees grass and herbs keep to the light gaps, in clumps, instead of a thin even sprinkle
     let glade = smoothstep(0.32, 0.58, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5);
-    var amount = mix(1.0, 0.36 + 0.54 * glade, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13, 0.23, slope)) * grows;
+    var amount = mix(1.0, 0.36 + 0.54 * glade, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13 + 0.05 * by_brook, 0.23 + 0.09 * by_brook, slope)) * grows;
     let tl = PL.bodies[0].biome0.zw;
     // (g_wl: the sea, or the river that runs here)
-    amount *= smoothstep(g_wl + 1.0, g_wl + 2.5, h) * (1.0 - smoothstep(tl.x + 50.0, tl.y, climate_height(0u, h, sp.dir)));
+    amount *= smoothstep(g_wl + mix(1.0, 0.45, by_brook), g_wl + mix(2.5, 0.95, by_brook), h) * (1.0 - smoothstep(tl.x + 50.0, tl.y, climate_height(0u, h, sp.dir)));
     amount *= 0.6 + 0.5 * (fbm3(wp, 3, 6u, 2u, 5u) * 0.5 + 0.5);
     let bio = bs.a.w >= 0.0;
     if (bio) {

@@ -607,6 +607,8 @@ struct GeoAt {
     fall: f32,      // metres it falls a metre
     bank: f32,      // 0 where its banks are steep, 1 where they are flat
     rapid: f32,     // how much of a brook's run from one pool down to the next is here
+    nick: f32,      // how far the crest of a brook's bank stands back or juts out
+    slump: f32,     // and how much of the bank has slumped
     steps: f32,     // and how much it runs in such steps at all
     lake: f32,      // how much of a lake is here
     lake_lv: f32,
@@ -697,6 +699,8 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
     o.fall = 0.0;
     o.bank = 0.5;
     o.rapid = 0.0;
+    o.nick = 0.0;
+    o.slump = 0.0;
     o.steps = 0.0;
     o.lake = 0.0;
     o.lake_lv = 0.0;
@@ -792,6 +796,14 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
             o.bank = clamp(0.5 + 0.8 * bend.y * (side / max(sum, 1e-30)), 0.0, 1.0);
             o.d = mix(sqrt(near), o.d, smoothstep(20.0, 60.0, o.d));
             o.bank = clamp(o.bank + 1.4 * uneven, 0.0, 1.0);
+            // (stride by stride the crest is bitten into, and pieces have slid down half way)
+            let close = little * (1.0 - smoothstep(0.5, 2.0, g_geo_wide));
+            if (close > 0.0 && o.d > o.hw - 0.5 && o.d < o.hw + 8.0) {
+                let ns = body_seed(b) ^ 0x6e0cu;
+                let a = vnoise3(p, 1, 2u, ns).x;
+                o.nick = close * (0.50 * a + 0.28 * vnoise3(p, 1, 1u, ns).x);
+                o.slump = close * smoothstep(0.02, 0.22, a);
+            }
             // a brook runs in steps, pool by pool (see PlanetMap::at); from afar its slope is even
             let small = (1.0 - smoothstep(4.0, 9.0, o.vw)) * (1.0 - smoothstep(o.hw + 0.3, o.hw + 2.0, o.d)) * (1.0 - smoothstep(0.5, 2.0, g_geo_wide));
             if (small > 0.0) {
@@ -832,8 +844,10 @@ fn geo_cut(g: GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> vec3f {
         let wall = min(30.0 + 2.2 * max(h - lv - 1.0, 0.0), g.reach - fp);
         let t = kv * (1.0 - smoothstep(fp, fp + wall, g.d)) * (1.0 - g.lake) * smoothstep(-3.0, 0.5, g.e.x);
         let bed = 1.0 - smoothstep(0.4 * g.hw, g.hw, g.d);
-        let dry = 1.0 - clamp((g.d - 0.85 * g.hw) / (mix(g.hw + 1.9, fp, g.bank) - 0.85 * g.hw), 0.0, 1.0);
-        let rise = 1.0 - dry * dry;
+        let run = clamp((g.d - 0.85 * g.hw) / ((mix(g.hw + 1.9, fp, g.bank) - 0.85 * g.hw) * (1.0 + g.nick)), 0.0, 1.0);
+        let dry = 1.0 - run;
+        let shelf = 0.46 * smoothstep(0.0, 0.34, run) + 0.54 * smoothstep(0.62, 1.0, run);
+        let rise = mix(1.0 - dry * dry, shelf, g.slump * (1.0 - 0.7 * g.bank));
         o = vec3f(t, mix(h, lv + rise - depth * bed, t), sea + g.lv * ks * t);
     }
     if (g.lake > 0.0) {
