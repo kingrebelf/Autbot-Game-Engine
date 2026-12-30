@@ -352,11 +352,11 @@ fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3
             let mut q = if over < 1.0 {
                 let tip = 0.30 + (TAU / 4.0 - 0.30) * over;
                 let d = Vec3::Y * tip.cos() + dir * tip.sin();
-                c + d * (reach(d) + (-0.05 + 0.03 * sstep(0.35, 0.8, over) + 0.13 * sstep(0.0, 0.35, over) * (1.0 - 0.45 * lies_on) + 0.075 * over * over * fold.max(-0.6) * (1.0 - lies_on)) * u)
+                c + d * (reach(d) + (-0.05 + (0.03 + 0.05 * lies_on) * sstep(0.35, 0.8, over) + 0.13 * sstep(0.0, 0.35, over) * (1.0 - 0.45 * lies_on) + 0.075 * over * over * fold.max(-0.6) * (1.0 - lies_on)) * u)
             } else {
                 // (it hangs from the widest part of the head: drawn in to the neck it was a skull in blue, ears and all)
                 // (and never into the cloth round the head: a fold's valley there was a row of holes)
-                let d = (side + ((0.10 - 0.05 * sstep(0.05, 0.6, t) + (0.075 + 0.13 * t) * fold).max(0.065 - 0.20 * sstep(0.30, 0.6, t))) * u).max(out);
+                let d = (side + ((0.10 - 0.05 * sstep(0.05, 0.6, t) + (0.075 + 0.13 * t) * fold).max(0.065 + 0.075 * sstep(0.45, 0.75, s.abs()) - 0.28 * sstep(0.35, 0.65, t))) * u).max(out);
                 c + dir * d - Vec3::Y * t * long * u
             };
             let mut lies = None;

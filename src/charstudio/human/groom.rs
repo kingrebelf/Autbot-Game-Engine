@@ -483,6 +483,8 @@ fn own(r: &Resolved) -> Own {
     let wave = (g.f().powf(1.4) * (1.0 - 0.75 * asian) + 0.35 * african).min(1.0);
     let old = sstep(28.0, 72.0, r.age);
     let back = if r.age < 15.0 || !man { 0.10 * old - 0.14 - 0.14 * g.f() } else { (old * (0.12 + 1.05 * g.f().powf(1.7)) + sstep(24.0, 42.0, r.age) * 0.28 * g.f().powi(3)).clamp(0.0, 1.0) };
+    // (further back than this nobody keeps hair in front: they are bald, which is a style of its own)
+    let back = back - 0.6 * (back - 0.5).max(0.0);
     Own {
         side,
         // (short hair falls apart at the side; in the middle it takes some length)
