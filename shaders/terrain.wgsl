@@ -3324,13 +3324,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (keen > 0.0) {
             let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
             gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * ((0.27 + 0.08 * near_w) * keen * (1.0 - 0.5 * quilt));
-            snow_dip = 0.55 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x)) * (1.0 - 0.3 * near_w) * (1.0 - 0.5 * quilt);   // (more of it close by lay on the snow like stains)
+            snow_dip = 0.55 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x)) * (1.0 - 0.3 * near_w) * (1.0 - 0.3 * quilt);   // (more of it close by lay on the snow like stains)
         }
         // A stride away the wind's own ripples show, a hand or two apart and lying across it: a long slope up on one side, a
         // sharp crest and a short fall on the other, broken into short pieces that fork and die out. (Their number is counted
         // along a whole number of waves a metre, so that it runs on from one metre of the planet to the next. Of three ways
         // the one that lies flattest on the ground is taken; where two are alike the ripples have died out.)
-        let rp0 = (1.0 - smoothstep(7.0, 18.0, dist)) * (1.0 - 0.7 * quilt);
+        let rp0 = (1.0 - smoothstep(8.0, 20.0, dist)) * (1.0 - 0.15 * quilt);
         if (rp0 > 0.0) {
             let lies = abs(vec3f(dot(upb, vec3f(5.0, 1.0, 0.0)), dot(upb, vec3f(0.0, 5.0, 1.0)), dot(upb, vec3f(1.0, 0.0, 5.0)))) * 0.196;
             let least = min(lies.x, min(lies.y, lies.z));
