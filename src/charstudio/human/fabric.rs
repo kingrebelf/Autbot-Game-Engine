@@ -283,10 +283,10 @@ impl Canvas {
                 // that hangs free, where they are wider and lower (ridges across a skirt or a trouser leg look like worms)
                 let (wx, wy) = (noise(fx * 0.9, fy * 0.9, 85), noise(fx * 0.9, fy * 0.9, 86));
                 let hang = self.hangs(fx, fy);
-                let n = noise(fx * 1.5 + wx * 0.9, fy * 2.3 + wy * 0.9, 87).abs();
-                let round = (1.0 - n * 2.2).max(0.0).powi(2);
+                // (long ones: from a rounder noise they closed into rings and arches, outlines of puddles on a shirt's back)
+                let round = (noise(fx * 0.34 + wx * 0.35, fy * 1.35 + wy * 0.45, 87) * 2.6).powi(2);
                 let long = (noise(fx * 1.25 + wx * 0.35, fy * 0.30 + wy * 0.3, 89) * 2.4).powi(2);
-                let ridge = round * (1.0 - hang) + (-long).exp() * 0.75 * hang;
+                let ridge = (-round).exp() * 0.7 * (1.0 - hang) + (-long).exp() * 0.75 * hang;
                 self.high[i] += rumple * ridge * (0.5 + 0.5 * noise(fx * 0.7, fy * 0.7 - 0.45 * hang, 88));
             }
         }
