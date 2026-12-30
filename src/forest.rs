@@ -1013,7 +1013,9 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     } else {
                         (scale, sink)
                     };
-                    if nrm.dot(up) > 0.84 && !procgen::cleared(p, stamps) {
+                    // (and above the water nothing round stays on a steep bank: it has rolled down to its foot)
+                    let rolled = h > wlv + 0.08 && nrm.dot(up) < 0.93;
+                    if nrm.dot(up) > 0.84 && !rolled && !procgen::cleared(p, stamps) {
                         let at = (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
                         // (a single stone has settled: it lies flatter than the bed under it)
                         let lean = if key.layer == 2 { 1.0 } else { 0.4 };

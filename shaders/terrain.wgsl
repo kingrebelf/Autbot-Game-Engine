@@ -2379,8 +2379,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let brk = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl + 0.9, wl + 1.8, h)) * smoothstep(wl - 0.25, wl - 0.02, h);
         // (at the water's foot they have come to rest against each other, on somewhat steeper ground)
         let gn6 = tnoise3(wp, 3, 0u, 0x7e6u).x;
-        let foot = 0.055 * (1.0 - smoothstep(0.16, 0.42, h - wl + 0.12 * gn6 + 0.16 * tnoise3(wp, 1, 0u, 0x7eau).x));
-        let holds = 1.0 - brk * smoothstep(0.080 + foot, 0.140 + foot, lay_slope + 0.03 * gn6);
+        let foot = 0.045 * (1.0 - smoothstep(0.16, 0.42, h - wl + 0.12 * gn6 + 0.16 * tnoise3(wp, 1, 0u, 0x7eau).x));
+        let holds = 1.0 - brk * smoothstep(0.060 + foot, 0.110 + foot, lay_slope + 0.03 * gn6);
         soil_w = max(soil_w, 0.95 * peb_w * (1.0 - holds));
         peb_w *= min(1.0 - side, holds);
         soil_w = max(soil_w, side);
