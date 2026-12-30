@@ -591,8 +591,10 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     } else {
         0.0
     };
+    // (what hangs to the knee or lower, close up)
+    let even = count > 1000 && pat.leg.is_none() && pat.hem < -1.9;
     if hangs {
-        lean_on_legs(&c, ward, &mut ws, false, heavy);
+        lean_on_legs(&c, ward, &mut ws, false, heavy, even);
     }
     if trunk && pat.sleeve > 0.0 {
         // (under the arm cloth passes from the trunk to the sleeve by degrees: a swinging arm would tear a flap out of it)
@@ -607,6 +609,8 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
             }
         }
     }
+    // (a wide sleeve falls on the wrist and hangs from it: held to its cut, its end stood round the hand like a hoop)
+    let cuffed = if pat.arm_r[2] > 0.7 && count > 1000 { 0.08 } else { 0.8 };
     let hold: Vec<f32> = c
         .v
         .iter()
@@ -616,7 +620,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
                 let hem = if pat.tuck && v.hang == 0.0 && cut::arm(v.b) < 0.0 { 1.0 - sstep(0.0, 0.3, v.b.y - pat.hem) } else { 0.0 };
                 let belt = if pat.cinch > 0.0 && cut::arm(v.b) < 0.0 && v.hang == 0.0 { 0.9 * (-((v.b.y - pat.cinch) / 0.20).powi(2)).exp() } else { 0.0 };
                 // (nor does a cuff crumple over the hand: the sleeve's folds end above it)
-                let cuff = if pat.sleeve > 3.6 && cut::arm(v.b) > 0.0 { 0.8 * (1.0 - sstep(0.15, 0.75, pat.sleeve - cut::arm_at(v.b).0)) } else { 0.0 };
+                let cuff = if pat.sleeve > 3.6 && cut::arm(v.b) > 0.0 { cuffed * (1.0 - sstep(0.15, 0.75, pat.sleeve - cut::arm_at(v.b).0)) } else { 0.0 };
                 (0.9 * (1.0 - sstep(0.0, 0.35, neck_field(v.b, pat.neck)))).max(hem).max(belt).max(cuff)
             } else {
                 1.0 - sstep(0.0, 0.5, pat.waist - v.b.y)
@@ -646,7 +650,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     // (hanging it slid it over the body: at the hips, where a step folds everything, each layer moves as the body does
     // right where it came to lie, so that one does not fold through the other)
     let was: Vec<drape::Move> = ws.iter().map(|w| drape::blend(w, &ward.form().bones)).collect();
-    lean_on_legs(&c, ward, &mut ws, true, heavy);
+    lean_on_legs(&c, ward, &mut ws, true, heavy, even);
     if pat.away.is_some() {
         // (each front follows the leg under it by degrees, or the edge between them stands in steps)
         let near = c.near();
@@ -700,7 +704,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
 /// to the other; from the knees down it hangs by itself (cut.rs `weights`). `all`: the cloth over the hips too, not only
 /// what is cut to hang below them. `heavy`: how much it spans
 /// a stride in one wide bow (1: a coat).
-fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: f32) {
+fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: f32, even: bool) {
     let form = ward.form();
     let u = ward.body.unit;
     let hips = ward.body.bone("pelvis");
@@ -748,11 +752,13 @@ fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: f32)
             *w = n.limited();
         }
     }
-    if heavy > 0.0 {
-        // (what lies nearest under the seat, a leg or the trunk, changes from one place to the next: thick cloth does not)
+    if heavy > 0.0 || even {
+        // (what lies nearest under the seat or before the groin, a leg or the trunk, changes from one place to the next:
+        // cloth does not, or a ragged V stands under the belt of a robe. Light cloth keeps to each leg from the thigh down)
+        let low = |y: f32| if heavy > 0.0 { 1.0 } else { sstep(-3.4, -1.6, y) };
         let near = c.near();
-        let zone: Vec<(usize, f32)> = c.v.iter().enumerate().map(|(i, v)| (i, if cut::arm(v.b) < -0.3 { sstep(2.2, 1.4, v.b.y) } else { 0.0 })).filter(|x| x.1 > 0.0 && !near[x.0].is_empty()).collect();
-        for _ in 0..(30.0 * heavy * (c.v.len() as f32 / 4000.0).sqrt().clamp(0.3, 2.0)) as usize {
+        let zone: Vec<(usize, f32)> = c.v.iter().enumerate().map(|(i, v)| (i, if cut::arm(v.b) < -0.3 { sstep(2.2, 1.4, v.b.y) * low(v.b.y) } else { 0.0 })).filter(|x| x.1 > 0.0 && !near[x.0].is_empty()).collect();
+        for _ in 0..(30.0 * if heavy > 0.0 { heavy } else { 0.7 } * (c.v.len() as f32 / 4000.0).sqrt().clamp(0.3, 2.0)) as usize {
             let old = ws.to_vec();
             for &(i, k) in &zone {
                 let mut w = old[i].scaled(1.0 - 0.7 * k);
