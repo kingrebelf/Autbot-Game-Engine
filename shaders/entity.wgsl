@@ -5737,8 +5737,9 @@ fn cloth_height(kind: u32, q: vec2f) -> f32 {
             return smoothstep(0.0, 0.32, sqrt(b) - sqrt(a));
         }
         default: {
-            // plain weave: threads over and under each other
-            let p = select(select(0.00075, 0.0014, kind == 10u), 0.0011, kind == 6u);
+            // plain weave: threads over and under each other (coarse homespun has fourteen to the centimetre: at half
+            // that, and deep, a sleeve was a waffle)
+            let p = select(select(0.00050, 0.00070, kind == 10u), 0.00070, kind == 6u);
             let c = q / p;
             let o = fract((floor(c.x) + floor(c.y)) * 0.5) * 2.0;
             let f = fract(c) * 2.0 - 1.0;
@@ -5945,18 +5946,18 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         (*s).rough = clamp((*s).rough + c0 * 0.07 * soft, 0.08, 1.0);
     }
     // --- the threads themselves
-    var pitch = 0.0009;
-    var deep = 0.30;
+    var pitch = 0.0006;
+    var deep = 0.20;
     switch kind {
         case 2u: { pitch = 0.0010; deep = 0.26; }
         case 3u: { pitch = 0.0013; deep = 0.42; }
         case 4u: { pitch = 0.0011; deep = 0.26; }
         case 5u: { pitch = 0.0042; deep = 0.75; }
-        case 6u: { pitch = 0.0013; deep = 0.30; }
+        case 6u: { pitch = 0.0008; deep = 0.18; }
         case 7u: { pitch = 0.0020; deep = 0.22; }
         case 8u: { pitch = 0.0006; deep = 0.06; }
         case 9u: { pitch = 0.0026; deep = 0.70; }
-        case 10u: { pitch = 0.0015; deep = 0.45; }
+        case 10u: { pitch = 0.0008; deep = 0.22; }
         case 11u: { pitch = 0.0016; deep = 0.12; }
         default: {}
     }

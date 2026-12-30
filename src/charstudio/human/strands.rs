@@ -281,7 +281,7 @@ pub fn atlas() -> image::RgbaImage {
         lock(&mut s, 7 * COL, COL, k * H / 2, H / 2, 41 + k as u64, &Lock { n: 11, half: [0.8, 1.2], bundles: 5, gather: 0.3, waves: 0.6, swing: 4.0, short: 0.7, late: 0.1, spread: 1.16, streak: 0.24 });
     }
     for k in 0..2 {
-        lock(&mut s, (9 + k) * COL, COL, 0, H, 51 + k as u64, &Lock { n: 170, half: [0.8, 1.5], bundles: 6, gather: 0.42, waves: 3.5, swing: 9.0, short: 0.4, late: 0.14, spread: 0.72, streak: 0.50 });
+        lock(&mut s, (9 + k) * COL, COL, 0, H, 51 + k as u64, &Lock { n: 125, half: [0.8, 1.5], bundles: 7, gather: 0.42, waves: 3.5, swing: 9.0, short: 0.5, late: 0.16, spread: 0.84, streak: 0.62 });
     }
     lock(&mut s, 11 * COL, COL, 0, H, 61, &Lock { n: 14, half: [0.8, 1.2], bundles: 5, gather: 0.3, waves: 4.0, swing: 11.0, short: 0.6, late: 0.1, spread: 1.16, streak: 0.24 });
     // cropped hair: each hair with its own root, so that a small card is a patch of them
