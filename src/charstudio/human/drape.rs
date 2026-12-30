@@ -857,6 +857,9 @@ pub fn hang(c: &mut Cloth, form: &Form, ws: &[W], hold: &[f32], size: impl Fn(&C
 fn wrinkle(c: &Cloth, x: &mut [Vec3], up: &[Vec3], hold: &[f32], h: &Hand, seed: u64) {
     use super::cut::{arm_at, leg_turn, T_ELBOW};
     let much = 0.0088 * (1.25 - h.stiff).clamp(0.3, 1.2);
+    // (soft trousers have hung into their folds by themselves: as many again on top, and they looked crumpled up and
+    // pulled straight. Denim is too stiff for it)
+    let leg = 0.45 + 0.55 * sstep(0.36, 0.52, h.stiff);
     let s = (seed % 97) as f32;
     // (a fold: a round back, a sharper valley; none of them straight, or like the next)
     let fold = |along: f32, a: f32, k: f32| {
@@ -887,12 +890,12 @@ fn wrinkle(c: &Cloth, x: &mut [Vec3], up: &[Vec3], hold: &[f32], h: &Hand, seed:
             // (0 in front, 1 behind; `a` counts from the outer side)
             let back = 0.5 - 0.5 * a.sin();
             // behind the knee they are pressed together, over it the cloth sags in one or two
-            let mut d = 1.7 * bell(b.y + 3.6, 0.95) * (0.22 + 0.78 * back) * fold(b.y / 0.74, a, side);
+            let mut d = 1.7 * leg * bell(b.y + 3.6, 0.95) * (0.22 + 0.78 * back) * fold(b.y / 0.74, a, side);
             // it stacks on the shoe
-            d += 2.3 * bell(b.y - low - 0.75, 0.95) * fold(b.y / 0.58, a, side + 1.0);
+            d += 2.3 * leg * bell(b.y - low - 0.75, 0.95) * fold(b.y / 0.58, a, side + 1.0);
             // from the crotch they fan out over the thigh, deepest where they start
             let inside = 0.5 - 0.5 * a.cos();
-            d += 1.7 * bell(b.y + 0.95, 0.95) * (0.25 + 0.75 * inside) * fold((b.y + 0.75 * a) / 0.85, a * 0.5, side + 2.0);
+            d += 1.7 * leg * bell(b.y + 0.95, 0.95) * (0.25 + 0.75 * inside) * fold((b.y + 0.75 * a) / 0.85, a * 0.5, side + 2.0);
             // the knee stands out in front, and below it the cloth falls back to the shin: a leg without one is a tube
             let front = (1.0 - back).powi(2);
             d += (1.0 * bell(b.y + 3.60, 0.42) - 0.75 * bell(b.y + 4.55, 0.55)) * front;

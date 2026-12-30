@@ -639,7 +639,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
         } else if m.y < 0.0 && pat.leg.is_some() {
             1.0 + slack[1] * (d.y / l).powi(2) * (0.4 + 1.6 * sstep(-4.5, -7.2, m.y))
         } else {
-            1.0 + slack[2] * (d.y / l).powi(2) * (1.0 - sstep(4.0, 5.0, m.y))
+            // (what is worn loose falls straight from the shoulder blades: cloth to spare pleated across the seat)
+            let loose = if pat.tuck { 1.0 } else { 0.2 + 0.8 * sstep(1.2, 2.6, m.y) };
+            1.0 + slack[2] * loose * (d.y / l).powi(2) * (1.0 - sstep(4.0, 5.0, m.y))
         }
     };
     let touch = drape::hang(&mut c, ward.form(), &ws, &hold, size, &pat.hand, seed);
