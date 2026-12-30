@@ -443,12 +443,12 @@ fn paint(kind: &str) -> Canvas {
         c.seam(&[l(0.0, 1.8), l(0.0, hem)]);
         c.seam(&[l(3.27, -0.3), l(3.27, hem)]);
         c.seam(&[l(-3.27, -0.3), l(-3.27, hem)]);
-        c.seam(&[l(2.28, 1.8), l(2.40, 0.8), l(2.62, 0.0), l(2.95, -0.35)]);
-        c.seam(&[l(-2.55, 1.8), l(-2.40, 0.8), l(-2.52, 0.0), l(-2.95, -0.4)]);
+        // (right where the two legs meet, `cut::leg_turn` of the body's middle: a few millimetres past it they are not on the cloth)
+        c.seam(&[l(2.35, 1.8), l(2.34, 0.94), l(2.36, 0.61), l(2.46, 0.31), l(2.52, 0.07), l(2.64, -0.25), l(2.75, -0.37), l(2.91, -0.42), l(3.23, -0.42)]);
+        c.seam(&[l(-2.70, 1.8), l(-2.63, 1.58), l(-2.51, 1.12), l(-2.47, 0.70), l(-2.48, 0.52), l(-2.59, 0.34), l(-2.68, 0.09), l(-2.81, -0.13), l(-2.98, -0.30), l(-3.23, -0.42)]);
         let thread = if jean { 1.25 } else { 0.62 };
         if kind != "joggers" {
-            let j = [l(1.98, 1.42), l(2.0, 0.55), l(2.12, 0.05), l(2.45, -0.18)];
-            c.stitch(&j, thread);
+            // (the fly's stitching is on one side only, and both legs share this picture: garments.rs sews it on)
             c.fold(&[l(-3.3, 1.40), l(3.3, 1.40)], 0.36, -1.0);
         }
         if jean {

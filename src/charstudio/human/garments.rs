@@ -455,6 +455,28 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
             other.push(part("vest", cloth("vest"), [0.55, 0.57, 0.60], Some(tape), b));
         }
     }
+    if fine.small && matches!(k, "jeans" | "chinos" | "trousers") {
+        // the row of stitches that holds the fly: down beside the middle seam and round to it, on one side. On both it was a
+        // patch sewn on
+        const FLY: [[f32; 2]; 7] = [[0.37, 1.44], [0.37, 1.00], [0.36, 0.62], [0.32, 0.42], [0.25, 0.27], [0.15, 0.17], [0.03, 0.10]];
+        let flat = Flat::new(&m, trunk);
+        let side = if r.sex >= 0.5 { 1.0f32 } else { -1.0 };
+        let on = |t: f32| {
+            let x = (t * 6.0).clamp(0.0, 5.999);
+            let (i, f) = (x as usize, x.fract());
+            Vec2::from(FLY[i]).lerp(Vec2::from(FLY[i + 1]), f)
+        };
+        let mut b = Bit::default();
+        for off in if k == "jeans" { &[0.0f32, 0.055][..] } else { &[0.0][..] } {
+            b.add(flat.patch(1, 24, |s, t| {
+                let way = (on((t + 0.03).min(1.0)) - on((t - 0.03).max(0.0))).normalize_or(Vec2::NEG_Y);
+                let q = on(t) + Vec2::new(way.y, -way.x) * ((s - 0.5) * 0.022 + *off);
+                [side * q.x, q.y]
+            }, |_, _| 0.0003));
+        }
+        // (darker than the cloth: as pale as it, its raised edge was a white cord in the sun)
+        other.push(part(k, cloth(k), color.map(|c| c * 0.55), Some(Stuff { pattern: 0, ..stuff }), b));
+    }
     if let Some(c) = &st.collar {
         let bit = trim::collar(ward, &m, pat.neck, c, fine.cols);
         if g.kind == "polo" || g.kind == "sweater" || !matches!(k, "kimono") {
@@ -1145,10 +1167,18 @@ fn belt(m: &Made, g: &Garment, over_all: bool, waist: f32, r: &Resolved, fine: F
     if !sash && fine.small {
         // the buckle, and the end of the belt past it (all of it on the waistband: past the cloth's edge it crumples)
         let mut k = Bit::default();
-        for (x0, x1, y0, y1) in [(-0.24, 0.24, 0.23, 0.17), (-0.24, 0.24, -0.17, -0.23), (-0.24, -0.18, 0.23, -0.23), (0.18, 0.24, 0.23, -0.23), (-0.02, 0.2, 0.02, -0.02)] {
-            k.add(f.patch(3, 3, |a, t| [x0 + (x1 - x0) * a, y + y0 + (y1 - y0) * t], |_, _| 0.0085));
+        // (bent from round wire: flat and as wide as a finger it was a frame cut from white card)
+        let round = |t: f32| 0.0060 + 0.0032 * (t * 3.1416).sin();
+        for (x0, x1, y0, y1) in [(-0.20, 0.20, 0.205, 0.160), (-0.20, 0.20, -0.160, -0.205)] {
+            // (no corner in the middle, where the cloth under it has a ridge)
+            k.add(f.patch(3, 4, |a, t| [x0 + (x1 - x0) * a, y + y0 + (y1 - y0) * t], |_, t| round(t)));
         }
-        extra.push(part("buckle", solid("buckle", 0.30), if r.year < 1900.0 { [0.55, 0.38, 0.16] } else { [0.62, 0.60, 0.57] }, None, k));
+        for (x0, x1) in [(-0.20, -0.155), (0.155, 0.20)] {
+            k.add(f.patch(4, 4, |a, t| [x0 + (x1 - x0) * a, y + 0.19 - 0.38 * t], |a, _| round(a)));
+        }
+        // the prong, from one side of it to the other
+        k.add(f.patch(4, 3, |a, t| [-0.17 + 0.35 * a, y + 0.030 * (0.5 - t)], |a, t| 0.0070 + 0.0020 * (t * 3.1416).sin() + 0.0020 * (2.0 * a - 1.0).powi(2)));
+        extra.push(part("buckle", solid("buckle", 0.30), if r.year < 1900.0 { [0.55, 0.38, 0.16] } else { [0.24, 0.235, 0.225] }, None, k));
         if over_all {
             b.add(f.patch(3, 10, |a, t| [0.45 + (a - 0.5) * 0.30 + t * 0.10, y - 0.05 - t * 1.3], |_, _| 0.009));
         } else {
