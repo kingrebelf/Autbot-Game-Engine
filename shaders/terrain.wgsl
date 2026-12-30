@@ -2346,6 +2346,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (it settles where the bank lies flat: on a steep one it hung over the water like wet cloth over a box)
         // (by the smooth slope: by that of the drawn triangles it was cut out in sheets with straight edges)
         sand_w *= 1.0 - brooks * smoothstep(0.012, 0.050, slope + 0.010 * (patch_n - 0.5));
+        // (and up among the grass of the crest a brook leaves hardly any)
+        sand_w *= 1.0 - 0.9 * brooks * smoothstep(0.50, 0.90, h - wl + 0.5 * (var2 - 0.5));
     }
     // (sand thins out over the stones it lies on: islands of one in the other for half a metre, not an outline as on a map)
     if (sand_w > 0.02 && sand_w < 0.98 && dist < 120.0) {
@@ -3335,7 +3337,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     g_place_snow = winter_snow(g_sea_winter, w_temp, select(1.0, i.clim.y, bio)) * (1.0 - pool_w) * select(0.0, 1.0, (flags & 2u) != 0u) * (1.0 - vsf.y) * (1.0 - 0.85 * i.de.x);
     // (running water melts it off its bed and the edge of its banks)
     var thaw_n = 0.3 * (var2 - 0.5);
-    if (brook > 0.0 && dist < 60.0 && h < wl + 1.6) { thaw_n += (0.34 * tnoise3(wp, 1, 1u, 0x783u).x + 0.10 * tnoise3(wp, 3, 0u, 0x784u).x) * brook * (1.0 - smoothstep(40.0, 60.0, dist)); }
+    if (brook > 0.0 && dist < 60.0 && h < wl + 1.6) { thaw_n += (0.25 * tnoise3(wp, 1, 1u, 0x783u).x + 0.05 * tnoise3(wp, 3, 0u, 0x784u).x) * brook * (1.0 - smoothstep(40.0, 60.0, dist)); }
     let thawed = select(1.0, smoothstep(wl + 0.02, wl + 0.45 + 0.15 * brook, h + thaw_n), wet_world);
     // (close by, the slope of the ground itself: the drawn triangle's own cut the snow off along straight edges)
     // (and that is still only known at the grid's corners: noise of a stride and a hand's width breaks the edge up, else it
