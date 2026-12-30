@@ -3927,6 +3927,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   and soft trousers keep fewer small ones.
 - Wide sleeves of robes and kimonos fall on the wrist and hang from it instead of standing round the hand like a hoop, and the front of
   robes, kimonos and gowns has no ragged V-shaped step below the belt any more.
+- Sweatpants, chinos and other soft trousers fall in few folds instead of looking crumpled (jeans keep theirs), and shirts worn loose
+  hang straight over the seat.
 
 ## 0.1.0
 
