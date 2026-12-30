@@ -4844,6 +4844,10 @@ impl Engine {
                     self.city_life.off = *on == json!(false) || *on == json!(0);
                 }
                 self.settings = next;
+                if p.get("snow_cover").is_some() {
+                    // (asked for by hand: that is what lies now, also when the setting was the same before. 0 clears it)
+                    self.snowpack = Some(crate::weather::Snowpack::laid(self.settings.snow_cover));
+                }
                 self.apply_settings_change(&old);
                 Ok(serde_json::to_value(&self.settings).unwrap())
             }

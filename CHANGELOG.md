@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Snow that builds up
+- When it snows, snow now lies down and grows: first patches, white ground after a few minutes, then a cover that swallows short grass.
+  It lies on open ground, roofs, walls' tops, parked cars, street furniture and trees. Before, the weather switched it on and off at once.
+- On streets the wheels keep their tracks bare and wet, with grey slush beside them and white along the kerb. Cars on the road
+  and people carry little of it.
+- When it stops snowing it melts where it is not freezing, faster in sun and rain, first from the streets, and leaves the ground wet.
+- Streets under snow have less grip, and steps on them sound like snow.
+- New setting `snow_speed` (0 holds the snow as it lies). `snow_cover` is now snow that lies whatever the weather, and the weather presets no
+  longer set it. The depth is saved with scenes and games and shown by `get_sky`.
+
 ### Out for a walk, not up to strangers' doors
 - People who go for a walk no longer climb the front steps of a stranger's house to stop and look round there. They stay in front of the
   steps, and set off again from where they stand.

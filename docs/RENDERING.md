@@ -425,6 +425,18 @@ Rain wets the world and it dries again afterwards (`src/weather.rs` `Wetness`, `
   (20 minutes in still air) and much faster in sun and wind; puddles last about three times as long as the film. A scene or screenshot that starts in
   rain starts soaked. `get_sky` shows both under `weather` (`wetness`, `puddles`). `wetness` 0..1 holds a value
   whatever the weather (-1, the default, follows the rain).
+- **Snow that lies.** While it snows the engine adds to a depth of snow in real seconds (`Snowpack` in `src/weather.rs`):
+  heavy snowfall lays two centimetres a minute, much faster than nature, so the ground turns white in patches within a
+  minute and whole within a few. It settles towards 45 cm. Where it is not freezing it melts once the snowfall stops, over
+  a quarter of an hour or more under a grey sky and much faster in sun and rain, turning grey and wet on the way; the
+  water wets the ground. Streets have a depth of their own: tyres and salt keep it low and it goes first. `snow_speed`
+  scales all this, `skip_time` moves it on, scenes and save games keep it, and `get_sky` shows it (`snow_lying`).
+  A scene that starts in snowfall starts covered.
+- **What it lies on.** `lit` in `shaders/lighting.wgsl` lays it on whatever faces the sky and is open to it, in patches while
+  it is thin; it hides the gloss and joints of what is under it. The terrain draws it with its own snow material and is
+  raised by its depth (`snow_lift`, up to 16 cm, not on graded ground). On streets (`street_snow` in `shaders/entity.wgsl`)
+  wheels keep tracks bare and wet, and the crown and the kerb stay white. A car that drives and a person who walks lose
+  most of theirs, a parked car is covered. Streets under snow have less grip.
 - **Porous and smooth surfaces.** What is open to the sky (the sky visibility of the surface, so not under trees)
   and faces up gets wet; steep faces carry less. Porous materials (rough: stone, brick, concrete, soil, bark,
   thatch) darken most, to about half their brightness, as water fills their pores; smooth ones (glass, metal,
