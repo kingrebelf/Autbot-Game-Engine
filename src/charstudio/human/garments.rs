@@ -659,7 +659,7 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     let belted = slot("waist").cloned().or_else(|| match () {
         _ if whole.is_some_and(|g| matches!(g.kind.as_str(), "tunic" | "robe")) => Some(spare([0.10, 0.055, 0.03], "belt")),
         _ if whole.is_some_and(|g| g.kind == "kimono") => Some(Garment { color: whole.map_or([0.1; 3], |g| g.pattern_color), ..spare([0.1; 3], "sash") }),
-        _ if tuck && year > 1920.0 && legs.is_some_and(|l| matches!(l.kind.as_str(), "trousers" | "chinos")) && man => Some(spare([0.035, 0.022, 0.014], "belt")),
+        _ if tuck && year > 1920.0 && legs.is_some_and(|l| matches!(l.kind.as_str(), "trousers" | "chinos")) && (man || r.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40 & 7 < 3) => Some(spare([0.035, 0.022, 0.014], "belt")),
         _ => None,
     });
     let waist = legs.map(|g| style(&g.kind, man, year, &mut Rng::new(r.seed)).pat.waist).filter(|w| *w < 6.0).unwrap_or(1.75);
@@ -708,6 +708,12 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         } else if let Some(g) = legs {
             let mut s = on(ward, g, false, &mut rng);
             round = s.made.take();
+            // (a part of the trousers, not worn over them: what lies under another layer is pressed in)
+            if let (Some(m), true) = (&round, tuck && fine.small && belted.is_none() && matches!(g.kind.as_str(), "trousers" | "chinos" | "jeans")) {
+                let band = waistband(m, g, waist);
+                s.extra.push(band.piece);
+                s.extra.extend(band.extra);
+            }
             add(&mut pieces, &mut covers, s);
         }
     }
@@ -1066,6 +1072,30 @@ fn plain_part(k: &str, g: &Garment, usual: &str, b: Bit) -> Piece {
     let s = stuff_of(g, usual, &tailor::LONG);
     let mat = if s.name() == "leather" { Mat::Leather(k.into()) } else { cloth(k) };
     part(k, mat, g.color, Some(s), b)
+}
+
+/// Without a belt one sees how trousers are made at the top: a band of doubled cloth, the loops on it and its button.
+fn waistband(m: &Made, g: &Garment, waist: f32) -> Sewn {
+    let f = Flat::new(m, trunk);
+    let low = |x: f32| { let a = x.abs() / 5.2; 0.10 * sstep(0.12, 0.42, a) * sstep(0.88, 0.58, a) };
+    let (y, h) = (waist - 0.22, 0.34);
+    let mut b = Bit::default();
+    for s in [1.0f32, -1.0] {
+        // (many corners: they follow the cloth, where a few are lifted clear of its folds and stand off like a belt)
+        b.add(f.patch(72, 5, |a, t| [s * (a * 5.2), y - low(a * 5.2) + h * (0.5 - t)], |_, _| 0.0024));
+    }
+    for x in [0.95f32, 2.5, 4.1] {
+        for s in [1.0f32, -1.0] {
+            let x = x * s;
+            b.add(f.patch(2, 4, |a, t| [x + (a - 0.5) * 0.10, y - low(x) + (h + 0.02) * (0.5 - t)], |_, t| 0.0036 + 0.0016 * (t * 3.1416).sin()));
+        }
+    }
+    let mut k = Bit::default();
+    k.add(f.button([0.03, y], if g.kind == "jeans" { 0.0085 } else { 0.0075 }, 12));
+    let jean = g.kind == "jeans";
+    let c = if jean { [0.42, 0.30, 0.17] } else { g.color.map(|c| c * 0.45 + 0.01) };
+    let extra = vec![part(if jean { "button_brass" } else { "button" }, solid(if jean { "button_brass" } else { "button" }, 0.32), c, None, k)];
+    Sewn { piece: plain_part(&g.kind, g, if jean { "denim" } else { "twill" }, b), extra, cover: vec![], hem: 0.0, made: None }
 }
 
 fn belt(m: &Made, g: &Garment, over_all: bool, waist: f32, r: &Resolved, fine: Fine) -> Sewn {

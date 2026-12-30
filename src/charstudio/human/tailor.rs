@@ -806,11 +806,31 @@ pub fn on_sheet(s: &Sheet, z: Zone, q: [f32; 2]) -> [f32; 2] {
     }
 }
 
+/// The normals a cloth is lit by. It is never as even as cloth between its folds: humps of a few degrees, that a low sun
+/// drew as pale clouds with hard edges. Neighbours that face nearly the same way share their normals over two or three
+/// centimetres; across a fold, a seam or an edge they do not.
+fn calm(c: &Cloth) -> Vec<Vec3> {
+    let mut n = c.normals();
+    if c.v.len() < 1500 {
+        return n;
+    }
+    let near = c.near();
+    for _ in 0..10 {
+        let old = n.clone();
+        for (i, n) in n.iter_mut().enumerate() {
+            // (15 degrees apart they still count for a third)
+            let sum = near[i].iter().map(|&j| old[j as usize]).fold(old[i], |s, q| s + q * (-(1.0 - q.dot(old[i])).max(0.0) / 0.034).exp());
+            *n = sum.normalize_or(old[i]);
+        }
+    }
+    n
+}
+
 /// A hung garment as a drawn piece: vertices part where its pattern pieces meet.
 /// `part`: which of its triangles (a gown's skirt is a piece of its own).
 pub fn piece(m: &Made, label: &str, mat: Mat, look: &Look, sheet: &Sheet, legs: bool, part: impl Fn(&Cloth, &[u32; 3]) -> bool, skirt: Option<f32>) -> Piece {
     let c = &m.cloth;
-    let nrm = c.normals();
+    let nrm = calm(c);
     let mut p = Piece::new(label, mat);
     (p.tex, p.nor, p.tint) = (look.tex.clone(), look.nor.clone(), look.tint);
     let mut new: HashMap<(u32, Zone, bool, bool), u32> = HashMap::new();

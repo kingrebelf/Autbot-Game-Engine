@@ -178,6 +178,8 @@ struct Arm {
     finger_rest: Vec<Quat>,
     /// the way the thumb points at rest, in the hand's own frame
     thumb: Vec3,
+    /// and each finger
+    along: [Vec3; 5],
 }
 
 /// Where things go on one body, measured once per model.
@@ -251,6 +253,13 @@ impl Rig {
                 own: [(frame(h.t - l.t, palm).inverse() * l.r).normalize(), (frame(middle - h.t, palm).inverse() * h.r).normalize()],
                 finger_rest: fingers.iter().map(|x| (h.r.inverse() * world(x.0).r).normalize()).collect(),
                 thumb: (h.r.inverse() * (world(g("thumb_02")?).t - world(g("thumb_01")?).t)).normalize_or(Vec3::X),
+                along: {
+                    let mut along = [Vec3::X; 5];
+                    for (n, d) in ["thumb", "index", "middle", "ring", "pinky"].iter().zip(&mut along) {
+                        *d = (h.r.inverse() * (world(g(&format!("{n}_02"))?).t - world(g(&format!("{n}_01"))?).t)).normalize_or(Vec3::X);
+                    }
+                    along
+                },
                 fingers,
             })
         };
@@ -407,7 +416,7 @@ impl Rig {
                 let eyes = Vec3::new(0.0, self.top - 0.13 * k, 0.08 * k);
                 let palm = eyes - g;
                 let r = frame(v(-0.62, 0.42, 0.66), palm);
-                Goal { wrist: g - (r * Vec3::X * PHONE[0] + r * Vec3::Y * PHONE[1]) * k, dir: r * Vec3::X, palm, elbow: v(0.35, -1.0, -0.1), curl: 0.62 }
+                Goal { wrist: g - (r * Vec3::X * PHONE[0] + r * Vec3::Y * PHONE[1]) * k, dir: r * Vec3::X, palm, elbow: v(0.35, -1.0, -0.1), curl: PHONE_CURL }
             }
             // (its own way: it goes with the head)
             Thing::Call => return None,
@@ -426,6 +435,7 @@ impl Rig {
 
 /// From the wrist to the middle of a phone in the hand.
 const PHONE: [f32; 2] = [0.092, 0.024];
+const PHONE_CURL: f32 = 0.62;
 /// How far out on the shoulder a strap lies.
 pub const STRAP_X: f32 = 0.70;
 
@@ -470,6 +480,14 @@ fn reach(arm: &Arm, chest: &Xf, pose: &mut [Trs], g: &Goal, w: f32) {
         let thumb = if finger == 0 && g.curl > 1.9 {
             let side = (r.inverse() * arm.thumb).z.signum();
             crate::ik::arc(arm.thumb, (r * Vec3::new(0.72, 0.62, 0.30 * side)).normalize())
+        } else if finger == 0 && g.curl == PHONE_CURL {
+            // (up along the edge of the phone, its tip over the glass)
+            let side = (r.inverse() * arm.thumb).z.signum();
+            crate::ik::arc(arm.thumb, (r * Vec3::new(0.80, 0.52, 0.28 * side)).normalize())
+        } else if finger > 0 {
+            // (at rest the fingers are spread; round a thing they close up side by side)
+            let to = r.inverse() * arm.along[finger];
+            crate::ik::arc(arm.along[finger], (r * Vec3::new(to.x, to.y, to.z * 0.25)).normalize_or(arm.along[finger]))
         } else {
             thumb
         };
