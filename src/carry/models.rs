@@ -208,7 +208,7 @@ pub fn kinds(t: Thing) -> usize {
     match t {
         Thing::Umbrella => 6,
         Thing::Phone | Thing::Call => 4,
-        Thing::ShoppingBag => 4,
+        Thing::ShoppingBag => 3,
         Thing::Cup => 2,
         _ => 1,
     }
@@ -410,9 +410,9 @@ fn cup(kind: usize) -> Mesh {
 /// Bags from the shops: paper with cord handles and the shop's mark (0, 1), or thin plastic with something in it (2).
 fn shopping_bag(kind: usize) -> Mesh {
     let mut m = Mesh::default();
-    if kind >= 2 {
+    if kind == 2 {
         // (thin plastic with a shop's band printed round it: plain, it looked like a pouch of nothing in particular)
-        let print = matt(if kind == 2 { [0.42, 0.025, 0.035] } else { [0.02, 0.12, 0.26] }, 0.4);
+        let (white, print) = (matt([0.74, 0.74, 0.72], 0.4), dyed(0.9, 0.4));
         let h = -0.185;
         const ROUND: usize = 52;
         // (round where the things in it press, drawn together under the handles: how far down, half its depth and its width)
@@ -431,7 +431,7 @@ fn shopping_bag(kind: usize) -> Mesh {
         ts.sort_by(|a, b| b.0.total_cmp(&a.0));
         let rs: Vec<Ring> = ts.iter().map(|&(t, _)| ring(h - 0.27 * t, shape(t).0, shape(t).1, 0.22)).collect();
         let from = m.vertices.len();
-        loft(&mut m, &rs, ROUND, [true, true], &|i, _| if ts[i].1 { print } else { dyed(0.95, 0.4) });
+        loft(&mut m, &rs, ROUND, [true, true], &|i, _| if ts[i].1 { print } else { white });
         // creases run down from the two handles and die away where the bag is full; a tin's edge and a box's corner press out
         let dent = |p: Vec3| {
             let (t, a) = ((h - p.y) / 0.27, p.z.atan2(p.x * 1.7));
@@ -442,7 +442,7 @@ fn shopping_bag(kind: usize) -> Mesh {
         press(&mut m, from, ROUND, ts.len(), &dent);
         for z in [-1.0f32, 1.0] {
             let path: Vec<(Vec3, Vec3)> = (0..=5).map(|i| i as f32 / 5.0).map(|t| (Vec3::new(0.0, h * (1.0 - t) - 0.004, z * (0.085 * (1.0 - t).powf(0.7) + 0.012)), Vec3::new(0.0, 0.35, z).normalize())).collect();
-            band(&mut m, &path, 0.045, 0.004, dyed(0.92, 0.4));
+            band(&mut m, &path, 0.045, 0.004, white);
         }
         return m;
     }
