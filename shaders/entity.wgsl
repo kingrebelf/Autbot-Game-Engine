@@ -2585,21 +2585,25 @@ fn earth_stones(q: vec2f, n: f32, share: f32, s: u32, fw: f32) -> vec3f {
     let p = q * n;
     let cell = vec2i(floor(p));
     let f = fract(p);
-    var best = 9.0;
-    var at = vec2f(0.0);
+    // (no stone reaches further than half a cell: the four nearest cells will do)
+    let low = vec2i(select(vec2f(0.0), vec2f(-1.0), f < vec2f(0.5)));
+    var near = 9.0;
+    var d = vec2f(0.0);
     var id = 0u;
-    for (var k = 0; k < 9; k++) {
-        let c = vec2i(k % 3 - 1, k / 3 - 1);
+    for (var k = 0; k < 4; k++) {
+        let c = low + vec2i(k & 1, k >> 1u);
         let bits = hash2(cell.x + c.x, cell.y + c.y, s);
-        if (f32(bits >> 20u) / 4096.0 > share) { continue; }
-        let d = f - vec2f(c) - 0.2 - vec2f(vec2u(bits, bits >> 6u) & vec2u(63u)) * (0.6 / 63.0);
-        // (longer one way than the other, and with a corner to it)
-        let a = f32((bits >> 12u) & 255u) * 0.0246;
-        let l = vec2f(dot(d, vec2f(cos(a), sin(a))), dot(d, vec2f(-sin(a), cos(a))) * (1.25 + 0.6 * fract(a * 7.3)));
-        let size = 0.16 + 0.24 * fract(a * 3.7) * fract(a * 11.9);
-        let r = (length(l) + 0.25 * max(abs(l.x) + abs(l.y), 0.0)) / (1.25 * size);
-        if (r < best) { best = r; at = d / size; id = bits; }
+        let e = f - vec2f(c) - 0.2 - vec2f(vec2u(bits, bits >> 6u) & vec2u(63u)) * (0.6 / 63.0);
+        let far = select(dot(e, e), 9.0, f32(bits >> 20u) / 4096.0 > share);
+        if (far < near) { near = far; d = e; id = bits; }
     }
+    if (near > 0.36) { return vec3f(0.0); }
+    // (longer one way than the other, and with a corner to it)
+    let a = f32((id >> 12u) & 255u) * 0.0246;
+    let l = vec2f(dot(d, vec2f(cos(a), sin(a))), dot(d, vec2f(-sin(a), cos(a))) * (1.25 + 0.6 * fract(a * 7.3)));
+    let size = 0.16 + 0.24 * fract(a * 3.7) * fract(a * 11.9);
+    let best = (length(l) + 0.25 * (abs(l.x) + abs(l.y))) / (1.25 * size);
+    let at = d / size;
     let on = 1.0 - smoothstep(0.86, 1.0 + 0.5 * fw * n, best);
     // (flat on top, round at the edge)
     g_land_tilt -= at * (0.75 * best * best * on * see / max(length(at), 0.3));
