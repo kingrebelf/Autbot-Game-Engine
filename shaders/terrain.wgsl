@@ -2358,7 +2358,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (by the smooth slope: by that of the drawn triangles it was cut out in sheets with straight edges)
         sand_w *= 1.0 - brooks * smoothstep(0.012, 0.050, slope + 0.010 * (patch_n - 0.5));
         // (and a hand above the water, among the grass, it leaves hardly any)
-        sand_w *= 1.0 - 0.9 * brooks * smoothstep(0.20, 0.50, h - wl + 0.4 * (var2 - 0.5));
+        // (ending in tongues and crumbs, with patches of the gravel under it washed free: it was one even sheet with a clean rim)
+        let fray = (1.0 - smoothstep(40.0, 80.0, dist)) * (0.16 * tnoise3(wp, 1, 0u, 0x7a7u).x + 0.12 * tnoise3(wp, 3, 0u, 0x7a8u).x);
+        sand_w *= 1.0 - 0.9 * brooks * smoothstep(0.20, 0.50, h - wl + 0.4 * (var2 - 0.5) + fray);
+        sand_w *= 1.0 - 0.85 * brooks * smoothstep(0.05, 0.17, fray);
     }
     // (sand thins out over the stones it lies on: islands of one in the other for half a metre, not an outline as on a map)
     if (sand_w > 0.02 && sand_w < 0.98 && dist < 120.0) {
@@ -2383,15 +2386,18 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (no loose stone holds on the steep sides of the bed: they are the earth it is cut into, dark and silted. Seen
     // along such a side its stones were a comb of needles.)
     var side = 0.0;
-    if (wet_world && h < wl + 1.8 && dist < 1500.0) {
+    if (wet_world && h < wl + 3.6 && dist < 1500.0) {
         side = 0.95 * smoothstep(0.13, 0.23, lay_slope) * smoothstep(0.5, 3.0, wl - body_sea(b)) * strand * (1.0 - smoothstep(wl + 0.9, wl + 1.8, h));
         // (stones hold on a bank up to some 25 degrees. On a steeper one, mostly seen along its side, flat pictures of them were
         // a heap of slivers)
-        let brk = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl + 0.9, wl + 1.8, h)) * smoothstep(wl - 0.25, wl - 0.02, h);
+        let brk = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl + 2.4, wl + 3.6, h)) * smoothstep(wl - 0.25, wl - 0.02, h);
+        // (by the smooth slope, as long as the drawn triangle is not far off it: triangle by triangle it cut the stones of a gravel
+        // bar along ruler-straight lines)
+        let bank_slope = max(slope, 1.0 - dot(lay_b, up));
         // (at the water's foot they have come to rest against each other, on somewhat steeper ground)
         let gn6 = tnoise3(wp, 3, 0u, 0x7e6u).x;
         let foot = 0.045 * (1.0 - smoothstep(0.16, 0.42, h - wl + 0.12 * gn6 + 0.16 * tnoise3(wp, 1, 0u, 0x7eau).x));
-        let holds = 1.0 - brk * smoothstep(0.060 + foot, 0.110 + foot, lay_slope + 0.03 * gn6);
+        let holds = 1.0 - brk * smoothstep(0.060 + foot, 0.110 + foot, bank_slope + 0.03 * gn6);
         soil_w = max(soil_w, 0.95 * peb_w * (1.0 - holds));
         peb_w *= min(1.0 - side, holds);
         soil_w = max(soil_w, side);
