@@ -108,7 +108,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
 ### Stones in brooks
-- Bars of ground reach out flat into brooks and narrow them here and there; steep cut banks carry neither loose pebbles nor stiff tufts of grass on their sides.
+- The small black slits where steep banks meet the water are gone: the relief of stones no longer turns bits of ground away from the eye.
+- Bars of ground reach out flat into brooks and narrow them here and there; steep cut banks carry fewer loose pebbles and far fewer stiff tufts of grass on their sides.
 - The white spike in the snow's edge over a brook is gone: a fold in the bank is smoothed out, and where two pieces of ground meet beside water one no longer stands over the other.
 - The banks of brooks have a shape of their own stride by stride: the crest is bitten into, pieces have slumped to a shelf half way down, and turf stands on the edge and hangs over it. Under it lie a hand of dark top soil and the shade of the washed out bank.
 - Stones no longer lie on banks too steep to hold them, where they were drawn out into slivers; they rest at the water's foot and on the flat bars.
