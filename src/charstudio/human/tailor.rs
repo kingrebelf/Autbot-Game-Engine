@@ -755,7 +755,7 @@ fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: f32,
     if heavy > 0.0 || even {
         // (what lies nearest under the seat or before the groin, a leg or the trunk, changes from one place to the next:
         // cloth does not, or a ragged V stands under the belt of a robe. Light cloth keeps to each leg from the thigh down)
-        let low = |y: f32| if heavy > 0.0 { 1.0 } else { sstep(-3.4, -1.6, y) };
+        let low = |y: f32| if heavy > 0.0 { 1.0 } else { sstep(-1.9, -0.8, y) };
         let near = c.near();
         let zone: Vec<(usize, f32)> = c.v.iter().enumerate().map(|(i, v)| (i, if cut::arm(v.b) < -0.3 { sstep(2.2, 1.4, v.b.y) * low(v.b.y) } else { 0.0 })).filter(|x| x.1 > 0.0 && !near[x.0].is_empty()).collect();
         for _ in 0..(30.0 * if heavy > 0.0 { heavy } else { 0.7 } * (c.v.len() as f32 / 4000.0).sqrt().clamp(0.3, 2.0)) as usize {

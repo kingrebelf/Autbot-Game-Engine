@@ -3924,7 +3924,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Shoes and boots turn with the foot in them. They followed the shin and the toes, so a heel stood off the foot at every step;
   and long robes and gowns keep off the shoes under them, where a heel came out through the back of the cloth.
 - Cloth that hangs free, the legs of trousers and the skirts of robes and gowns, no longer has thin squiggly creases running across it,
-  and soft trousers keep fewer small ones: pale sweatpants and chinos looked like crumpled foil.
+  and soft trousers keep fewer small ones.
 - Wide sleeves of robes and kimonos fall on the wrist and hang from it instead of standing round the hand like a hoop, and the front of
   robes, kimonos and gowns has no ragged V-shaped step below the belt any more.
 
