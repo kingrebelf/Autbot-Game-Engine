@@ -5918,11 +5918,11 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         let tailored = kind == STUFF_TWILL || kind == STUFF_WOOL || kind == STUFF_SATIN;
         let cloudy = select(vec2f(0.09, fade * give), vec2f(0.02, 0.012), tailored);
         (*s).albedo *= 1.0 + (a * cloudy.x + c.x * cloudy.y + fine * select(0.05, 0.13, jean)) * dyed;
-        if (kind == STUFF_TWILL || kind == STUFF_WOOL) {
+        if ((kind == STUFF_TWILL || kind == STUFF_WOOL) && pat != PAT_QUILTED) {
             // (suiting is spun of lighter and darker hairs: a fine grain along the threads that still shows at two or three
             // metres, where the weave itself is long too small. Without it a grey jacket was felt)
             let grain = vn(q * vec2f(330.0, 70.0), 957u) * (1.0 - smoothstep(0.0012, 0.0034, fw)) + vn(q * vec2f(80.0, 290.0), 958u) * (1.0 - smoothstep(0.0012, 0.0034, fw));
-            (*s).albedo *= 1.0 + 0.10 * grain;
+            (*s).albedo *= 1.0 + mix(0.09, 0.05, smoothstep(0.2, 0.6, dot(tint, vec3f(0.2, 0.7, 0.1)))) * grain;
         }
         if (jean) {
             // (indigo lies on the threads' outside: where it is rubbed off the cloth is not a lighter blue but greyer)

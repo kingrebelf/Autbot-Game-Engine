@@ -3942,6 +3942,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   fold instead of a photograph of an open eye pulled out, and curly hair is many narrow locks instead of few broad ones.
 - Shirts fall in soft folds from the armpits and at the waist, a fringe is cut from the hair beside the parting too and in
   narrow locks, and the free hand of somebody who looks at a phone hangs down instead of in the air before the body.
+- Suits seen close have the fine grain of their yarn, lines drawn from the closed button and a real notch between collar
+  and lapel. Quilted jackets are sewn through with thin straight seams (they were broad ragged bands, on a white jacket
+  like stripes of fur).
 
 ## 0.1.0
 
