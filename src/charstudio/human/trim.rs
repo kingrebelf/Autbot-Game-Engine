@@ -952,9 +952,15 @@ pub fn facing(m: &Made, on: impl Fn(&Cv) -> bool, wide: impl Fn(&Cv) -> f32, ste
             }
         }
         // (in under the edge, up over it, across, and down onto the cloth)
-        let mut rows = vec![(-0.03f32, -0.001f32), (-0.03, 1.0)];
-        rows.extend((1..=steps).map(|j| (j as f32 / steps as f32, 1.0 + 0.12 * ((j as f32 / steps as f32) * 3.1416).sin())));
-        rows.push((1.02, -0.001));
+        let mut rows = vec![(-0.03f32, -0.001f32, 0.6f32), (-0.03, 1.0, 1.0)];
+        rows.extend((1..=steps).map(|j| (j as f32 / steps as f32, 1.0 + 0.12 * ((j as f32 / steps as f32) * 3.1416).sin(), 1.0)));
+        // (a lapel close up: a row of stitches draws it in along its edge, the edge is crisp, and it shades the front it
+        // lies on. Without them it was one moulded shape with the coat)
+        if high > 0.005 && steps > 4 {
+            rows.pop();
+            rows.extend([(0.875, 1.02, 0.95), (0.90, 0.80, 0.62), (0.925, 1.02, 0.95), (0.985, 0.96, 1.0), (1.0, 0.70, 0.85), (1.005, 0.06, 0.42), (1.10, 0.03, 0.62)]);
+        }
+        rows.push((if high > 0.005 && steps > 4 { 1.16 } else { 1.02 }, -0.001, 0.6));
         let count = rows.len();
         let mut last: Option<Vec<u32>> = None;
         let mut run = 0.0;
@@ -971,12 +977,12 @@ pub fn facing(m: &Made, on: impl Fn(&Cv) -> bool, wide: impl Fn(&Cv) -> f32, ste
             let mut ids = vec![0u32; count];
             let mut ok = true;
             let wide = wide(v);
-            for (r, (f, h)) in rows.iter().enumerate() {
+            for (r, (f, h, shade)) in rows.iter().enumerate() {
                 let q = v.b + into[i] * (wide * f.max(0.0));
                 match find.at(m, &nrm, q) {
                     Some(s) => {
                         let lift = if *h < 0.0 { *h } else { high * h };
-                        ids[r] = out.push(s.p + s.n * lift - (into[i] * (f.min(0.0) * -0.02)), [run, wide * f], &s, if *h < 0.0 { 0.6 } else { 1.0 });
+                        ids[r] = out.push(s.p + s.n * lift - (into[i] * (f.min(0.0) * -0.02)), [run, wide * f], &s, *shade);
                     }
                     None => ok = false,
                 }
