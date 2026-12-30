@@ -915,7 +915,7 @@ impl Coach {
         let face = |a: &At| both(a.p.z - self.rear_joint(len - a.u), low - a.p.z, 0.0);
         let recess = |t: f64, z: f64, e: f64| slab(t, z, (0.0, zp), (0.285 + e, 0.064 + e), 0.012);
         self.step_skin(r, (len - PART - 0.03, len), z, (0.03, 0.02), edge, 0.0, PLASTIC, |a| face(&a).max(len - a.u - PART).max(-recess(len - a.u, a.p.z, 0.0)));
-        self.step_skin(r, (self.s_at(self.l.axle_r + 0.2), len - PART + 0.03), z, (0.028, 0.02), edge, 0.0, PLASTIC, |a| face(&a).max(PART - (len - a.u)).max(-self.from_arch(a.p.y, a.p.z)));
+        self.step_skin(r, (self.s_at(self.l.axle_r + 0.02), len - PART + 0.03), z, (0.028, 0.02), edge, 0.0, PLASTIC, |a| face(&a).max(PART - (len - a.u)).max(-self.from_arch(a.p.y, a.p.z)));
         self.step_skin(r, (len - 0.34, len), (zp - 0.09, zp + 0.09), (0.05, 0.03), RAW, -0.026, PLASTIC, |a| recess(len - a.u, a.p.z, 0.02));
         for (d, lift, m) in [(0.006, 0.001, GAP), (0.0, 0.003, car(RED, finish::REFLEX))] {
             self.step_skin(r, (len - 0.98, len - 0.74), (zp - 0.04, zp + 0.04), (0.03, 0.01), RAW, lift, m, |a| slab(len - a.u, a.p.z, (0.86, zp), (0.085 + d, 0.014 + d), 0.012));
@@ -1094,7 +1094,7 @@ impl Coach {
             let s = (self.s_at(doors[2] + 0.05), self.s_at(l.hl - 0.32));
             self.skin(b, s, (self.w_at(s.0, l.belt - 0.12), self.w_at(s.0, l.belt - 0.06)), (0.04, 0.01), RAW, 0.0025, GAP, |q| slab(q.u, q.p.z, ((s.0 + s.1) * 0.5, l.belt - 0.09), ((s.1 - s.0) * 0.5, 0.009), 0.004));
             let len = self.round.len;
-            self.skin(b, (len - if self.coarse < 2.0 { 0.003 } else { 0.004 }, len), (self.w_at(len, self.rear_joint(0.0)), 1.0), (0.01, 0.03), RAW, 0.0008 + 0.0009 * self.coarse, SHUT, |a| -slab(0.0, a.p.z, (0.0, self.plate_r()), (0.3, 0.085), 0.0));
+            self.skin(b, (len - self.joint_h(), len), (self.w_at(len, self.rear_joint(0.0)), 1.0), (0.01, 0.03), RAW, 0.0008 + 0.0009 * self.coarse, SHUT, |a| -slab(0.0, a.p.z, (0.0, self.plate_r()), (0.3, 0.085), 0.0));
         }
         if self.van {
             // an edge of plastic round the arches
@@ -1230,7 +1230,7 @@ impl Coach {
         if self.classic() || self.coarse > 1.5 {
             return b;
         }
-        // the gap round the flap: a ring 3 mm wide just off the metal
+        // the gap round the flap: a ring just off the metal (closer to it, it dipped under it and showed as dashes)
         let (y, z) = (l.axle_r + 0.16, if self.van { l.belt - 0.24 } else { (self.r * 2.0 + 0.27).max(l.belt - 0.19) });
         let s = self.s_at(y);
         let r = if self.van { 0.085 } else { 0.074 };
@@ -1239,10 +1239,10 @@ impl Coach {
         let us: Vec<f64> = (0..=n).map(|i| i as f64).collect();
         b.sheet(&us, &[0.0, 1.0], -DVec3::X, SHUT, |i, k| {
             let (a, c) = edge[i.round() as usize];
-            let f = 1.0 - 0.0035 / r * k;
+            let f = 1.0 - 0.0045 / r * k;
             let (a, c) = (s + (a - s) * f, z + (c - z) * f);
             let q = self.flank(a, self.w_at(a, c));
-            DVec3::new(-q.x - 0.0008, q.y, q.z)
+            DVec3::new(-q.x - 0.0018, q.y, q.z)
         });
         let len = self.round.len;
         let at = |x: f64, z: f64| {
@@ -1560,6 +1560,17 @@ impl Coach {
         c
     }
 
+    /// Half the width of a joint laid on a van's walls: from further off about as wide as a pixel, or it is seen in some
+    /// pixels only, or in none (the shader makes it lighter there, car_surface `SHUT`).
+    fn joint_h(&self) -> f64 {
+        if self.coarse < 2.0 {
+            0.0028
+        } else if self.coarse < 3.0 {
+            0.008
+        } else {
+            0.013
+        }
+    }
     /// The joints of a van's sliding and rear doors over the waistline, the panes of the rear doors.
     fn van_doors(&self, c: &mut Piece) {
         let len = self.base.len;
@@ -1574,14 +1585,14 @@ impl Coach {
         };
         // (laid on the wall, not cut into it. In cells longer than the wall's own they dipped under its paint where it
         // bends, and thinner than a pixel in black they broke up into dashes: wider from further off, and darkened paint)
-        let h: f64 = if self.coarse < 2.0 { 0.0028 } else { 0.004 };
+        let h = self.joint_h();
         let lift = 0.0008 + 0.0009 * self.coarse;
         const V: f64 = 0.80;
         let doors = self.doors();
         let (d1, d2, ql) = (doors[1], doors[2], len - self.lid());
         // (the joints along the top are wider, as on real vans: nearly level, a line half a pixel high comes and goes along
         // the row of pixels it lies in)
-        let up = h * 1.6 / self.slant(len) * V0;
+        let up = h * if self.coarse < 2.0 { 1.6 } else { 1.0 } / self.slant(len) * V0;
         for y in [d1, d2] {
             let surf = |t: f64, v: f64| self.house(at(y, v) + t, v);
             Panel { us: &[-h, h], vs: &grid(0.0, V, 0.04), surf: &surf, out: &|_| DVec3::X, inside: &|_| -1.0, edge: RAW, lift, mat: SHUT, uv: &|a| [a.p.y as f32, 1.0 + a.p.z as f32] }.cut(c);
