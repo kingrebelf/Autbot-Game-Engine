@@ -286,17 +286,26 @@ pub fn build(src: &ModelSrc) -> ClothModel {
             [t[0] | t[1] << 16, t[2] | wa << 16 | wb << 24]
         })
     };
-    // (an apron over a skirt goes with the skirt: each by itself, the one would swing through the other)
-    let host = src.parts.iter().position(|p| matches!(p.kind.as_str(), "cloth:skirt" | "cloth:dress"));
-    let mut host_tris: Vec<u32> = vec![];
-    if let Some(h) = host.filter(|_| src.parts.iter().any(|p| p.kind == "cloth:apron")) {
-        host_tris = (0..m.tris.len() as u32).filter(|&k| m.part_of[m.tris[k as usize][0] as usize] as usize == h).collect();
-    }
+    // (an apron over a skirt goes with the skirt: each by itself, the one would swing through the other; and the border of a
+    // tunic with the tunic)
+    let host_tris: Vec<Vec<u32>> = src
+        .parts
+        .iter()
+        .map(|p| {
+            let host = src.parts.iter().position(|q| match p.kind.as_str() {
+                "cloth:apron" => matches!(q.kind.as_str(), "cloth:skirt" | "cloth:dress"),
+                "cloth:edging" => q.name == p.name && q.kind != p.kind,
+                _ => false,
+            });
+            host.map_or(vec![], |h| (0..m.tris.len() as u32).filter(|&k| m.part_of[m.tris[k as usize][0] as usize] as usize == h).collect())
+        })
+        .collect();
     for (&v, &c) in &cluster_of {
         let p = src.pos[v as usize];
         let part = m.part_of[c as usize] as usize;
-        let found = if src.parts[part].kind == "cloth:apron" && !host_tris.is_empty() {
-            on(p, &mut host_tris.iter().copied())
+        let found = if !host_tris[part].is_empty() {
+            let x = on(p, &mut host_tris[part].iter().copied());
+            if src.parts[part].kind == "cloth:apron" { x.map(laid_over) } else { x }
         } else if !m.parts[part].hair {
             on(p, &mut std::iter::once(c).chain(nb[c as usize].iter().copied()).flat_map(|q| at[q as usize].iter().copied()))
         } else {
@@ -727,23 +736,30 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
         out.resize(n, [0.0; 8]);
         return;
     }
-    // heavy cloth has no creases as small as the proxy's cells: each particle of a coat takes part of the way its
-    // neighbours went (the pinned ones stay)
+    // cloth has no creases as small as the proxy's cells: each particle takes part of the way its neighbours went (the
+    // pinned ones stay). Heavy cloth takes more; light cloth lies closer on the legs and never goes inwards for it (one
+    // particle that a leg pushed out alone hung from a hem as a torn point)
     let mut x = st.x.clone();
-    let thick: Vec<bool> = m.parts.iter().map(|p| matches!(p.kind.as_str(), "cloth:coat" | "cloth:cloak")).collect();
-    if thick.contains(&true) {
+    let even: Vec<Option<bool>> = m.parts.iter().map(|p| (!p.hair).then_some(matches!(p.kind.as_str(), "cloth:coat" | "cloth:cloak"))).collect();
+    if even.iter().any(|e| e.is_some()) {
+        let mut out_of = vec![Vec3::ZERO; n];
+        for t in &m.tris {
+            let [a, b, c] = t.map(|k| x[k as usize]);
+            t.iter().for_each(|&k| out_of[k as usize] += (b - a).cross(c - a));
+        }
+        out_of.iter_mut().for_each(|o| *o = o.normalize_or_zero());
         for _ in 0..3 {
             let mut sum = vec![(Vec3::ZERO, 0.0f32); n];
             for &(i, j, _) in &m.edges {
                 let (i, j) = (i as usize, j as usize);
-                if thick[m.part_of[i] as usize] {
+                if even[m.part_of[i] as usize].is_some() {
                     sum[i] = (sum[i].0 + x[j] - st.target[j], sum[i].1 + 1.0);
                     sum[j] = (sum[j].0 + x[i] - st.target[i], sum[j].1 + 1.0);
                 }
             }
             for i in (0..n).filter(|&i| sum[i].1 > 1.0 && m.pin[i] < 0.999) {
-                let own = x[i] - st.target[i];
-                x[i] = st.target[i] + own.lerp(sum[i].0 / sum[i].1, 0.6);
+                let to = sum[i].0 / sum[i].1 - (x[i] - st.target[i]);
+                x[i] += if even[m.part_of[i] as usize] == Some(true) { to * 0.6 } else { (to - out_of[i] * to.dot(out_of[i]).min(0.0)) * 0.5 };
             }
         }
     }
@@ -767,14 +783,32 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
     }
 }
 
+/// How far an apron lies off the skirt it goes with (m; `lie_over`, tailor.rs). shaders/skin.wgsl has the same number.
+const LAID: f32 = 0.011;
+
+/// The entry of a vertex that lies on the cloth it goes with: where that turns, the vertex keeps its distance along the
+/// new normal (moved alike, an apron and the skirt under it cross where a fold turns away). Marked by both weights
+/// counted from the other end: their sum is over 255 then, as it never is else.
+fn laid_over(map: [u32; 2]) -> [u32; 2] {
+    let (mut wa, mut wb) = (map[1] >> 16 & 0xff, map[1] >> 24);
+    if wa + wb == 255 {
+        if wa > wb { wa -= 1 } else { wb -= 1 }
+    }
+    [map[0], map[1] & 0xffff | (255 - wa) << 16 | (255 - wb) << 24]
+}
+
 /// A render vertex's offset through the map (the CPU twin of the shader).
 pub fn vertex_offset(map: [u32; 2], off: &[[f32; 8]]) -> Option<(Vec3, Vec3)> {
     if map[0] == NONE {
         return None;
     }
     let ids = [map[0] & 0xffff, map[0] >> 16, map[1] & 0xffff];
-    let wa = ((map[1] >> 16) & 0xff) as f32 / 255.0;
-    let wb = (map[1] >> 24) as f32 / 255.0;
+    let (mut wa, mut wb) = ((map[1] >> 16) & 0xff, map[1] >> 24);
+    let over = wa + wb > 255;
+    if over {
+        (wa, wb) = (255 - wa, 255 - wb);
+    }
+    let (wa, wb) = (wa as f32 / 255.0, wb as f32 / 255.0);
     let ws = [wa, wb, (1.0 - wa - wb).max(0.0)];
     let mut dp = Vec3::ZERO;
     let mut dn = Vec3::ZERO;
@@ -783,7 +817,7 @@ pub fn vertex_offset(map: [u32; 2], off: &[[f32; 8]]) -> Option<(Vec3, Vec3)> {
         dp += Vec3::new(o[0], o[1], o[2]) * ws[k];
         dn += Vec3::new(o[4], o[5], o[6]) * ws[k];
     }
-    Some((dp, dn))
+    Some((if over { dp + dn * LAID } else { dp }, dn))
 }
 
 /// Free particles of a model (pin under 1).

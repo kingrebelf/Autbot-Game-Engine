@@ -299,6 +299,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
     let trim_color = if st.edging > 0.0 && !matches!(k, "cardigan" | "jacket" | "dress" | "blouse" | "gown" | "vest" | "tech_jacket") { g.pattern_color } else { color };
     let (mut own, mut matched) = (Bit::default(), Bit::default());
     let mut other: Vec<Piece> = vec![];
+    let mut edging = false;
     if fine.cols > 12 || matches!(k, "suit" | "coat" | "overalls" | "vest") {
         let flat = Flat::new(&m, trunk);
         let nv = if fine.cols > 40 { 22usize } else if fine.small { 14 } else { 6 };
@@ -318,6 +319,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                 own.add(edge);
             } else {
                 other.push(part(k, cloth(k), trim_color, Some(Stuff { pattern: 0, ..stuff }), edge));
+                edging = true;
             }
         }
         if st.lapel {
@@ -474,6 +476,12 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
         }
     } else if pat.leg.is_none() && pat.hem < -1.9 {
         pin(&mut piece, &m, ward, pat.hem);
+        if edging {
+            // (it goes with the cloth it is sewn on: left to the bones alone, a tunic's border hung in the air as a ring)
+            let e = &mut other[0];
+            e.pin = vec![1.0; e.pos.len()];
+            e.sim = "cloth:edging".into();
+        }
     }
     // the folds hide the light from themselves
     Sewn { piece, extra: other, cover, hem: if legs { -9.0 } else { pat.hem }, made: Some(m) }
