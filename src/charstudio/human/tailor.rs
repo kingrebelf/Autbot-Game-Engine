@@ -204,6 +204,7 @@ fn span_the_chest(c: &mut Cloth, unit: f32, k: f32) {
     }
     // (what was tucked in there comes out puckered: eased, never back in towards the skin)
     let near = c.near();
+    c.loops().iter().flatten().for_each(|&e| eased.iter_mut().filter(|x| x.0 == e as usize).for_each(|x| x.1 = 0.0));
     for _ in 0..8 {
         let was: Vec<Vec3> = c.v.iter().map(|v| v.p).collect();
         for &(i, share) in eased.iter().filter(|x| x.1 > 0.0 && !near[x.0].is_empty()) {
@@ -638,7 +639,8 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
         }
     };
     let touch = drape::hang(&mut c, ward.form(), &ws, &hold, size, &pat.hand, seed);
-    if trunk && count > 1500 {
+    // (not what stands open in front: it hangs from the chest by itself, and its edges would bend)
+    if trunk && count > 1500 && pat.open.is_none() {
         span_the_chest(&mut c, u, if pat.hand.stiff < 0.24 { 0.65 } else { 0.8 });
     }
     // (hanging it slid it over the body: at the hips, where a step folds everything, each layer moves as the body does
