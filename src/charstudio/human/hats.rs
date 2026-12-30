@@ -345,9 +345,10 @@ fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3
             // (over the crown alone: beside the ears it needs its room)
             let lies_on = lies_on * (1.0 - sstep(0.45, 0.9, over));
             let t = ((t - 0.34) / 0.66).max(0.0);
-            let fold = folds(t);
+            // (hardly any beside the face: together with the swing of the edge they crumpled it like paper)
+            let fold = folds(t) * (1.0 - 0.75 * sstep(0.62, 0.90, s.abs()));
             // (the edge beside the face is no plumb line: it swings, and goes back over the shoulder)
-            let back = s.signum() * s.abs().powi(5) * sstep(0.30, 1.0, t) * (0.22 + 0.05 * (t * 6.0 + own(6)).sin());
+            let back = s.signum() * s.abs().powi(5) * sstep(0.30, 1.0, t) * (0.13 + 0.04 * (t * 6.0 + own(6)).sin());
             let dir = Quat::from_rotation_y(-back) * dir;
             let mut q = if over < 1.0 {
                 let tip = 0.30 + (TAU / 4.0 - 0.30) * over;

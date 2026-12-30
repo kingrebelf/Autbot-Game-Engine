@@ -203,7 +203,7 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let x = q.x.abs() + man * (0.030 * (q.y * 11.0 + line[1] * 8.0).sin() + 0.020 * (q.y * 27.0 + line[2] * 17.0).sin() + 0.010 * (q.y * 63.0 + line[0] * 11.0).sin()) * sstep(0.30, 0.50, q.x.abs()) * sstep(0.35, 0.62, q.z);
     let b = back.max(0.0);
     // --- over the forehead and up into the temples
-    let peak = 0.05 * line[0] * (1.0 - sstep(0.0, 0.16, x));
+    let peak = 0.05 * line[0] * (1.0 - b) * (1.0 - sstep(0.0, 0.16, x));
     // (it wanders by some millimetres, slowly and quickly: one even bow is a wig's)
     let ragged = 0.026 * (q.x * 9.0 + line[2] * 13.0).sin() + 0.018 * (q.x * 23.0 + line[1] * 9.0).sin() + 0.011 * (q.x * 61.0 + line[2] * 20.0).sin();
     // (a man's turns down at the temple, slowly at first: along one curve that began at the corner of the forehead it was as
