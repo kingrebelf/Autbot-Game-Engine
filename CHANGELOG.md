@@ -3906,8 +3906,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Suits, wool and satin are evenly dyed (no more pale clouds on the back of a dark suit), and plastic carrier bags have a shop's printed band and finer creases.
 - People up close: lips take their colour from the skin under them, eye colour goes with hair and skin (pale eyes are
   common only under fair hair), a hand on the strap of a bag closes round it, the hem of a shirt or T-shirt runs in one
-  line across both legs, and headscarves hang loose in folds over the shoulders, with long hair put up under them. The
-  contact shade no longer shows the triangles of clothes seen from two metres.
+  line across both legs, and headscarves hang loose in folds over the shoulders, with long hair put up under them.
 
 ## 0.1.0
 

@@ -640,21 +640,6 @@ fn fs_gi(i: VOut) -> GiOut {
     var n = cross(dy, dx);
     n = select(-p / max(dist, 1e-6), n / max(length(n), 1e-20), dot(n, n) > 1e-20);
     if (dot(n, p) > 0.0) { n = -n; }
-    // Close by, a pixel is a tenth of a triangle's width, and where the light fades under an arm every triangle of a shirt
-    // stood out in a grey of its own: there the normal is that of a patch a finger wide, as long as it is one surface.
-    let wide = 0.011 / (dist * G.screen.w);
-    if (wide > 2.5) {
-        let st = i32(min(wide, 24.0));
-        let e = f32(st) * inv;
-        let q0 = rel_at(i.uv - vec2f(e.x, 0.0), depth_at(px - vec2i(st, 0)));
-        let q1 = rel_at(i.uv + vec2f(e.x, 0.0), depth_at(px + vec2i(st, 0)));
-        let q2 = rel_at(i.uv - vec2f(0.0, e.y), depth_at(px - vec2i(0, st)));
-        let q3 = rel_at(i.uv + vec2f(0.0, e.y), depth_at(px + vec2i(0, st)));
-        let off = max(max(abs(dot(q0 - p, n)), abs(dot(q1 - p, n))), max(abs(dot(q2 - p, n)), abs(dot(q3 - p, n))));
-        var m = cross(q3 - q2, q1 - q0);
-        m = m / max(length(m), 1e-20) * select(1.0, -1.0, dot(m, p) > 0.0);
-        n = normalize(mix(n, m, 0.85 * (1.0 - smoothstep(0.004, 0.009, off))));
-    }
 
     // How much of the hemisphere over the surface stands open (horizon search, Jimenez 2016): along two lines through
     // the pixel, turned anew every frame, the highest thing on either side within `radius`. The steps lie close
