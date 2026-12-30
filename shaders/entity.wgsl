@@ -6048,6 +6048,11 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
             // metres, where the weave itself is long too small. Without it a grey jacket was felt)
             let grain = vn(q * vec2f(330.0, 70.0), 957u) * (1.0 - smoothstep(0.0012, 0.0034, fw)) + vn(q * vec2f(80.0, 290.0), 958u) * (1.0 - smoothstep(0.0012, 0.0034, fw));
             (*s).albedo *= 1.0 + mix(0.09, 0.05, smoothstep(0.2, 0.6, dot(tint, vec3f(0.2, 0.7, 0.1)))) * grain;
+        } else if (kind == STUFF_LINEN) {
+            // (spun by hand, thick and thin: long slubs across and fewer down the cloth. What a robe or a headcloth shows at
+            // two or three metres; plain, both were rubber)
+            let slubs = (1.0 - smoothstep(0.0014, 0.0042, fw)) * (vn(q * vec2f(26.0, 260.0), 959u) + 0.7 * vn(q * vec2f(230.0, 22.0), 960u));
+            (*s).albedo *= 1.0 + mix(0.13, 0.07, smoothstep(0.2, 0.6, dot(tint, vec3f(0.2, 0.7, 0.1)))) * slubs;
         }
         if (jean) {
             // (indigo lies on the threads' outside: where it is rubbed off the cloth is not a lighter blue but greyer)

@@ -197,7 +197,8 @@ impl Around {
 /// How much hair grows at a place of the neutral head, 0..1. `back`: how far the hairline has receded (0..1);
 /// `line`: this person's own hairline.
 fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
-    let x = q.x.abs();
+    // (its steep part, beside the temple, wanders too: by the height alone it was cut along a ruler there)
+    let x = q.x.abs() + (0.020 * (q.y * 11.0 + line[1] * 8.0).sin() + 0.013 * (q.y * 27.0 + line[2] * 17.0).sin() + 0.007 * (q.y * 63.0 + line[0] * 11.0).sin()) * sstep(0.30, 0.50, q.x.abs()) * sstep(0.35, 0.62, q.z);
     let b = back.max(0.0);
     // --- over the forehead and up into the temples
     let peak = 0.05 * line[0] * (1.0 - sstep(0.0, 0.16, x));

@@ -1249,8 +1249,20 @@ fn scarf(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
     let f = Flat::new(&m, trunk);
     let side = if r.seed % 2 == 0 { 1.0f32 } else { -1.0 };
     for (x, long) in [(0.55f32, 2.9f32), (-0.35, 2.3)] {
-        let high = |s: f32, t: f32| 0.010 + 0.005 * (s * 18.0).cos() * (1.0 - 0.6 * t) + 0.010 * (1.0 - t);
-        b.add(f.patch(if fine.small { 8 } else { 3 }, if fine.small { 18 } else { 6 }, |s, t| [side * (x + (s - 0.5) * 1.15), 4.95 - long * t], high));
+        let own = |k: i32| super::fabric::rnd(k, 3, r.seed as u32 ^ long.to_bits()) * std::f32::consts::TAU;
+        // (soft folds that wander and run out, thin at the borders; one end lies on the other)
+        let high = |s: f32, t: f32| {
+            let folds = 0.0060 * (s * 9.5 + own(1) + 0.9 * (t * 2.6 + own(2)).sin()).cos() * (1.0 - 0.35 * t) + 0.0028 * (s * 21.0 + own(3) - 1.3 * (t * 3.4 + own(4)).sin()).cos();
+            let border = 1.0 - (2.0 * s - 1.0).abs().powi(4);
+            0.0065 + if x > 0.0 { 0.005 } else { 0.0 } + (0.0060 + folds + 0.009 * (1.0 - t)) * (0.25 + 0.75 * border)
+        };
+        // (they come out from under the loop, gathered there: beginning below it, they were a bib with a straight upper edge)
+        let from = 5.45;
+        let at = |s: f32, t: f32| {
+            let wide = 0.74 + 0.41 * sstep(0.0, 0.45, t);
+            [side * (x * (0.70 + 0.30 * sstep(0.0, 0.4, t)) + (s - 0.5) * wide + 0.045 * t * (t * 5.0 + own(5)).sin()), from - (from - 4.95 + long) * t]
+        };
+        b.add(f.patch(if fine.small { 14 } else { 3 }, if fine.small { 24 } else { 7 }, at, high));
         if fine.small {
             // the warp hangs out at the end, knotted in tassels, no two of one length: cut off straight it was paper
             const TASSELS: usize = 15;
@@ -1260,7 +1272,7 @@ fn scarf(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
                 b.add(f.patch(1, 3, |s, t| {
                     // (drawn in at the knot, then spreading a little)
                     let wide = 0.050 * (0.62 + 0.38 * ((t - 0.22) / 0.3).abs().min(1.0));
-                    [side * (x + (s0 - 0.5) * 1.12 + (s - 0.5) * wide + sway * t * t), 4.97 - long - drop * t]
+                    [at(s0 * 0.97 + 0.015, 1.0)[0] + side * ((s - 0.5) * wide + sway * t * t), 4.97 - long - drop * t]
                 }, |_, t| high(s0, 1.0) * (1.0 - 0.45 * t)));
             }
         }
