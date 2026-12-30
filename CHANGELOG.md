@@ -3919,6 +3919,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   line across both legs, and headscarves hang loose in folds over the shoulders, with long hair put up under them.
 - People up close: the light edge of a shirt is nearly colourless, whatever colour a resident wears it in (a pale mint
   one had a glowing green rim), and the waistband of trousers runs straight across the navel instead of dipping into it.
+- Shirts, T-shirts, sweaters and dresses span from the chest to the waist instead of clinging to the hollow under it, which showed as
+  dark spots on nearly every shirt. Shirt buttons are horn or pearl, whatever colour the shirt is worn in.
 
 ## 0.1.0
 
