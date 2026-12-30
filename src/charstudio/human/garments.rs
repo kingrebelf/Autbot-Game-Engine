@@ -708,6 +708,12 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         } else if let Some(g) = legs {
             let mut s = on(ward, g, false, &mut rng);
             round = s.made.take();
+            // (a part of the trousers, not worn over them: what lies under another layer is pressed in)
+            if let (Some(m), true) = (&round, tuck && fine.small && belted.is_none() && matches!(g.kind.as_str(), "trousers" | "chinos" | "jeans")) {
+                let band = waistband(m, g, waist);
+                s.extra.push(band.piece);
+                s.extra.extend(band.extra);
+            }
             add(&mut pieces, &mut covers, s);
         }
     }
@@ -727,9 +733,6 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         && find(&["apron"]).is_none()
     {
         let s = belt(m, g, whole.is_some(), waist, r, fine);
-        add(&mut pieces, &mut covers, s);
-    } else if let (Some(g), Some(m)) = (legs.filter(|l| tuck && fine.small && matches!(l.kind.as_str(), "trousers" | "chinos" | "jeans")), &round) {
-        let s = waistband(m, g, waist);
         add(&mut pieces, &mut covers, s);
     }
     if let (Some(g), Some(m)) = (find(&["tie"]), &chest) {
@@ -1078,12 +1081,13 @@ fn waistband(m: &Made, g: &Garment, waist: f32) -> Sewn {
     let (y, h) = (waist - 0.22, 0.34);
     let mut b = Bit::default();
     for s in [1.0f32, -1.0] {
-        b.add(f.patch(26, 3, |a, t| [s * (a * 5.2), y - low(a * 5.2) + h * (0.5 - t)], |_, _| 0.0026));
+        // (many corners: they follow the cloth, where a few are lifted clear of its folds and stand off like a belt)
+        b.add(f.patch(72, 5, |a, t| [s * (a * 5.2), y - low(a * 5.2) + h * (0.5 - t)], |_, _| 0.0024));
     }
     for x in [0.95f32, 2.5, 4.1] {
         for s in [1.0f32, -1.0] {
             let x = x * s;
-            b.add(f.patch(2, 4, |a, t| [x + (a - 0.5) * 0.10, y - low(x) + (h + 0.05) * (0.5 - t)], |_, t| 0.0046 + 0.0014 * (t * 3.1416).sin()));
+            b.add(f.patch(2, 4, |a, t| [x + (a - 0.5) * 0.10, y - low(x) + (h + 0.02) * (0.5 - t)], |_, t| 0.0036 + 0.0016 * (t * 3.1416).sin()));
         }
     }
     let mut k = Bit::default();
