@@ -519,7 +519,7 @@ fn paint(kind: &str) -> Canvas {
             c.folds(l(-1.65, -3.7), 7, 0.24, 1.9, -0.05, 0.30, 0.8, 24);
             c.folds(l(1.5, -5.6), 4, 0.40, 1.7, 0.30, 0.40, 1.4, 25);
         }
-        c.finish(if kind == "trousers" { 0.008 } else { if jean { 0.07 } else { 0.035 } }, match kind { "jeans" => 0.9, "trousers" => 0.3, _ => 0.45 });
+        c.finish(if kind == "trousers" { 0.008 } else if jean { 0.07 } else { 0.035 }, match kind { "jeans" => 0.9, "trousers" => 0.3, _ => 0.45 });
         if jean {
             c.rubbed(
                 &[(l(1.55, -1.7), [0.75, 1.7], 1.0), (l(1.6, -3.7), [0.62, 0.62], 1.0), (l(-1.45, -0.3), [0.8, 0.7], 0.9), (l(-1.6, -4.6), [0.7, 1.7], 0.45), (l(1.6, -5.4), [0.55, 1.4], 0.45)],
