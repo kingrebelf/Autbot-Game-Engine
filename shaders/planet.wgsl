@@ -652,13 +652,21 @@ fn geo_node(o: vec2i, t: u32, f: vec2f) -> vec2f {
 }
 
 fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
+    // (the angles of an anchor near by, the same for all who ask, and the way from it: see geomap::cell_at)
     let r0 = sqrt(up.x * up.x + up.z * up.z);
-    var ox = geo_octant(abs(up.z), abs(up.x));
-    if (up.x < 0.0) { ox = vec2f(2048.0 - ox.x, -ox.y); }
-    if (up.z > 0.0) { ox = -ox; }
-    var oy = geo_octant(abs(up.y), r0);
-    if (up.y > 0.0) { oy = -oy; }
-    let off = vec2f(ox.y, oy.y);
+    let ai = ((p.i + 32) >> vec3u(6u)) << vec3u(6u);
+    let af = vec3f(ai);
+    let ad = vec3f(p.i - ai) + p.f;
+    let au = normalize(af);
+    var ox = geo_octant(abs(au.z), abs(au.x));
+    if (au.x < 0.0) { ox = vec2f(2048.0 - ox.x, -ox.y); }
+    if (au.z > 0.0) { ox = -ox; }
+    var oy = geo_octant(abs(au.y), sqrt(au.x * au.x + au.z * au.z));
+    if (au.y > 0.0) { oy = -oy; }
+    let ro = max(sqrt(af.x * af.x + af.z * af.z), 1.0);
+    let ax = (ad.x * af.z - ad.z * af.x) / ro;
+    let ao = (ad.x * af.x + ad.z * af.z) / ro + ax * ax / (2.0 * ro);
+    let off = vec2f(ox.y + 651.8986 * (ax / (ro + ao)), oy.y - 651.8986 * ((ad.y * ro - ao * af.y) / (af.y * af.y + ro * ro + ad.y * af.y + ao * ro)));
     let f0 = floor(off);
     var c = vec2i(2048, 1024) + vec2i(vec2f(ox.x, oy.x)) + vec2i(f0);
     var f = off - f0;
