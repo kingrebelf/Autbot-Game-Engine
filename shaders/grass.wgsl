@@ -341,6 +341,18 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         }
     }
     amount = max(amount, verge * (0.80 + 0.40 * rand_u(h0 + 26u)));
+    if (g_wl - body_sea(0u) > 0.5 && h < g_wl + 4.0 && amount < 0.3) {
+        amount = 1.0;
+        let up_by = h - g_wl;
+        var c = vec3f(1.5, 1.5, 1.5);
+        if (up_by < 0.3) { c = vec3f(1.5, 0.0, 0.0); }
+        else if (up_by > 3.0) { c = vec3f(1.5, 0.0, 1.5); }
+        else if (slope > 0.12) { c = vec3f(0.0, 0.0, 1.5); }
+        else if (bs.b.w > 0.3) { c = vec3f(1.5, 0.8, 0.0); }
+        else if (g_delta > 0.1) { c = vec3f(0.0, 1.5, 1.5); }
+        else if (brook_verge(wp, up_by, slope, bs.e.w) < 0.3) { c = vec3f(0.0, 0.0, 0.0); }
+        bs.a = vec4f(c, bs.a.w);
+    }
     // in the open every cell carries a tuft (thin places get shorter grass, not bare cells)
     if (crop < 0 && rand_u(h0) > amount * mix(1.7, 1.0, smoothstep(0.22, 0.62, dens_forest))) { return out; }
     if (crop >= 0) { amount = 1.0; }
@@ -363,7 +375,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         let tdry = g_sea_dry * tropical_dry_share(gcl.y);
         g_sea.z = max(g_sea.z, 0.85 * tdry);
         g_sea.w = min(g_sea.w, 1.0 - 0.25 * tdry);
-        g_sea.z *= 1.0 - 0.7 * verge;
+        g_sea = vec4f(1.0, 0.0, 0.0, 0.0);
     }
     let qs = vec4u(clamp(g_sea * vec4f(127.75, 31.0, 31.0, 62.0) - vec4f(0.0, 0.0, 0.0, 31.0) + 0.5, vec4f(0.0), vec4f(511.0, 31.0, 31.0, 31.0)));
     let nr = rot * nb;
