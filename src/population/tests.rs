@@ -1129,3 +1129,21 @@ fn a_crowd_leaves_room_for_who_else_is_animated() {
     assert_eq!(fit(700_000, n), n);
     assert_eq!(fit(5_000_000, 10), 0);
 }
+
+/// Neighbours in robes differ in colour; who has it to themselves, and who wears clothes of today, keep their own.
+#[test]
+fn robes_of_neighbours_differ() {
+    use bodies::apart_from;
+    let old = crate::charstudio::dye(77, true, true);
+    let colour = |d: u32| d >> 2 & 15;
+    assert_eq!(apart_from(old, std::iter::empty()), old);
+    assert_eq!(apart_from(old, [(old, 900.0f32)].into_iter()), old, "thirty metres off is no neighbour");
+    let mut group = vec![(old, 4.0f32)];
+    for _ in 0..15 {
+        let d = apart_from(old, group.iter().copied());
+        assert!(group.iter().all(|g| colour(g.0) != colour(d)) && d & !60 == old & !60, "{group:?} {d}");
+        group.push((d, 4.0));
+    }
+    let new = crate::charstudio::dye(77, true, false);
+    assert_eq!(apart_from(new, [(new, 1.0f32)].into_iter()), new);
+}

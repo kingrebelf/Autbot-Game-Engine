@@ -1248,8 +1248,22 @@ fn scarf(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
     }
     let f = Flat::new(&m, trunk);
     let side = if r.seed % 2 == 0 { 1.0f32 } else { -1.0 };
-    for (x, long) in [(0.55, 2.9), (-0.35, 2.3)] {
-        b.add(f.patch(if fine.small { 8 } else { 3 }, if fine.small { 18 } else { 6 }, |s, t| [side * (x + (s - 0.5) * 1.15), 4.95 - long * t], |s, t| 0.010 + 0.005 * (s * 18.0).cos() * (1.0 - 0.6 * t) + 0.010 * (1.0 - t)));
+    for (x, long) in [(0.55f32, 2.9f32), (-0.35, 2.3)] {
+        let high = |s: f32, t: f32| 0.010 + 0.005 * (s * 18.0).cos() * (1.0 - 0.6 * t) + 0.010 * (1.0 - t);
+        b.add(f.patch(if fine.small { 8 } else { 3 }, if fine.small { 18 } else { 6 }, |s, t| [side * (x + (s - 0.5) * 1.15), 4.95 - long * t], high));
+        if fine.small {
+            // the warp hangs out at the end, knotted in tassels, no two of one length: cut off straight it was paper
+            const TASSELS: usize = 15;
+            for i in 0..TASSELS {
+                let q = |k: u32| super::fabric::rnd(i as i32, k as i32, r.seed as u32 ^ long.to_bits());
+                let (s0, drop, sway) = ((i as f32 + 0.5) / TASSELS as f32, 0.42 + 0.16 * q(1), (q(2) - 0.5) * 0.07);
+                b.add(f.patch(1, 3, |s, t| {
+                    // (drawn in at the knot, then spreading a little)
+                    let wide = 0.050 * (0.62 + 0.38 * ((t - 0.22) / 0.3).abs().min(1.0));
+                    [side * (x + (s0 - 0.5) * 1.12 + (s - 0.5) * wide + sway * t * t), 4.97 - long - drop * t]
+                }, |_, t| high(s0, 1.0) * (1.0 - 0.45 * t)));
+            }
+        }
     }
     Sewn { piece: plain_part("scarf", g, "knit", b), extra: vec![], cover: vec![], hem: 0.0, made: None }
 }

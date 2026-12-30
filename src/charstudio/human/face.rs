@@ -26,7 +26,7 @@ const RECIPES: &[(&str, &[(&str, f32, Side)])] = &[
     ("brow_down", &[("eyebrows-left-down", 1.0, Both), ("eyebrows-right-down", 1.0, Both)]),
     ("brow_inner_up", &[("eyebrows-left-inner-up", 1.6, Both), ("eyebrows-right-inner-up", 1.6, Both)]),
     // a smile reaches the eyes
-    ("smile", &[("mouth-corner-puller", 0.85, Both), ("eye-left-slit", 0.22, Both), ("eye-right-slit", 0.22, Both)]),
+    ("smile", &[("mouth-corner-puller", 0.70, Both), ("mouth-retraction", 0.10, Both), ("eye-left-slit", 0.22, Both), ("eye-right-slit", 0.22, Both)]),
     ("smile_left", &[("mouth-corner-puller", 0.85, Left), ("eye-left-slit", 0.2, Both)]),
     ("frown", &[("mouth-depression", 0.8, Both), ("eyebrows-left-inner-up", 0.25, Both), ("eyebrows-right-inner-up", 0.25, Both)]),
     ("cheek_raise", &[("eye-left-slit", 0.55, Both), ("eye-right-slit", 0.55, Both), ("nose-left-elevation", 0.25, Both), ("nose-right-elevation", 0.25, Both)]),
@@ -87,6 +87,12 @@ pub fn movement_from(name: &str, lids: [f32; 2]) -> Vec<Vec3> {
     let mut d = vec![Vec3::ZERO; p.base.len()];
     let Some((_, units)) = RECIPES.iter().find(|r| r.0 == name) else { return d };
     for (u, w, side) in *units {
+        if *u == "mouth-corner-puller" {
+            for (i, o) in smile().iter().enumerate() {
+                d[i] += *o * *w * if matches!(side, Left) { super::rig::sstep(-0.10, 0.12, p.base[i].x) } else { 1.0 };
+            }
+            continue;
+        }
         let w = w * match *u {
             "eye-left-closure" => 1.0 - lids[0],
             "eye-right-closure" => 1.0 - lids[1],
@@ -105,6 +111,39 @@ pub fn movement_from(name: &str, lids: [f32; 2]) -> Vec<Vec3> {
         }
     }
     d
+}
+
+/// `mouth-corner-puller` with a cheek that gives way: as it comes, the skin a finger's breadth beside the mouth stays where
+/// it is and all of the pull folds up in one short hard line at each corner. The lips move as they did; the skin beside them
+/// takes the movement of its surroundings, more of it the further out.
+pub fn smile() -> &'static [Vec3] {
+    static SMILE: std::sync::OnceLock<Vec<Vec3>> = std::sync::OnceLock::new();
+    SMILE.get_or_init(|| {
+        const REACH: f32 = 0.11; // decimetres
+        let p = pack();
+        let mut pull = vec![Vec3::ZERO; p.base.len()];
+        p.add("e/mouth-corner-puller", 1.0, &mut pull);
+        let red: Vec<Vec3> = movement("ou").iter().zip(&p.base).filter(|(m, _)| m.length() > 0.05).map(|(_, b)| *b).collect();
+        let (lo, hi) = red.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), q| (a.min(*q), b.max(*q)));
+        let round: Vec<usize> = (0..p.base.len()).filter(|&i| p.base[i].cmpge(lo - 0.6).all() && p.base[i].cmple(hi + 0.6).all()).collect();
+        let mut out = pull.clone();
+        for &i in &round {
+            let b = p.base[i];
+            let off = red.iter().map(|q| q.distance_squared(b)).fold(f32::MAX, f32::min).sqrt();
+            let k = super::rig::sstep(0.0, 0.07, off);
+            if k == 0.0 {
+                continue;
+            }
+            let (mut sum, mut all) = (Vec3::ZERO, 0.0);
+            for &j in &round {
+                let g = (-p.base[j].distance_squared(b) / (REACH * REACH)).exp();
+                sum += pull[j] * g;
+                all += g;
+            }
+            out[i] = pull[i].lerp(sum / all.max(1e-6), k);
+        }
+        out
+    })
 }
 
 /// The base vertices a talking, blinking face cannot do without: the lids' edges and the lips.

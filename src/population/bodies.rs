@@ -70,6 +70,8 @@ pub struct Body {
     pub once: Option<(&'static [&'static str], f64)>,
     /// someone else moves them (an interaction, npc_behave)
     lent: bool,
+    /// `data.dye` of their entity
+    dye: u32,
     head: Option<(Vec3, f32)>,
     sits: bool,
     /// what they have with them (things.rs), and whether some of it was bought where they come from
@@ -974,7 +976,10 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
     }
     for (id, path) in changes {
         let dye = dye(id, w.own_clothes(&path), e.population.bodies.get(&id).and_then(|b| b.look).is_some_and(|l| l.era != 0));
+        let at = e.population.bodies.get(&id).and_then(|b| e.population.crowd.get(b.w)).map_or([0.0; 2], |q| q.pos);
+        let dye = apart(&e.population, id, dye, at);
         let Some(b) = e.population.bodies.get_mut(&id) else { continue };
+        b.dye = dye;
         let mut c = e.scripts.ctx.borrow_mut();
         if find(&c.entities, &mut b.slot, b.entity) {
             c.entities[b.slot].mesh.clone_from(&path);
@@ -984,6 +989,18 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
         b.exact = true;
         b.close = false;
         b.phase = true;
+    }
+    // those who have come to stand beside somebody in a robe of the same dye, as far off as the changes above
+    let alike = alike(&e.population);
+    for (_, id, _) in cands.iter().filter(|c| c.0 >= near && alike.contains(&c.1)).take(most) {
+        let Some((old, at)) = e.population.bodies.get(id).filter(|b| !b.lent).and_then(|b| Some((b.dye, e.population.crowd.get(b.w)?.pos))) else { continue };
+        let dye = apart(&e.population, *id, old, at);
+        let Some(b) = e.population.bodies.get_mut(id).filter(|_| dye != old) else { continue };
+        let mut c = e.scripts.ctx.borrow_mut();
+        if find(&c.entities, &mut b.slot, b.entity) {
+            c.entities[b.slot].data["dye"] = json!(dye);
+            b.dye = dye;
+        }
     }
     e.population.wardrobe = w;
 }
@@ -1084,6 +1101,52 @@ fn twins(st: &PopState) -> std::collections::HashSet<u32> {
     out
 }
 
+/// Dyes from before 1900 (charstudio `dye`: 3 in its last two bits) in a robe, tunic or gown, whose colour is the next four
+/// bits (entity.wgsl `redye`).
+fn robe(dye: u32) -> Option<usize> {
+    (dye & 3 == 3).then_some((dye >> 2 & 15) as usize)
+}
+
+/// `dye` for `me` at `at`, its robe in a colour that nobody near them wears.
+fn apart(st: &PopState, me: u32, dye: u32, at: P2) -> u32 {
+    if robe(dye).is_none() {
+        return dye;
+    }
+    apart_from(dye, st.bodies.iter().filter(|(id, _)| **id != me).filter_map(|(_, b)| Some((b.dye, d2(st.crowd.get(b.w)?.pos, at)))))
+}
+
+/// `dye` with its robe in the colour that the fewest of `others` (dye, metres squared) wear, its own one if nobody does. By
+/// chance alone three of sixteen colours met in one group often enough, and read as copies.
+pub fn apart_from(dye: u32, others: impl Iterator<Item = (u32, f32)>) -> u32 {
+    let Some(own) = robe(dye) else { return dye };
+    let mut n = [0u32; 16];
+    for (other, d) in others.filter(|o| o.1 < TWINS_M * TWINS_M) {
+        if let Some(k) = robe(other) {
+            // (most of all not that of the one they talk to)
+            n[k] += if d < 6.0 * 6.0 { 8 } else { 1 };
+        }
+    }
+    let k = (0..16).map(|i| (own + i * 5) % 16).min_by_key(|k| n[*k]).unwrap_or(own);
+    dye & !(15 << 2) | (k as u32) << 2
+}
+
+/// Those within a few steps of somebody in a robe of the same colour.
+fn alike(st: &PopState) -> std::collections::HashSet<u32> {
+    let mut by: [Vec<(u32, P2)>; 16] = Default::default();
+    for (id, b) in &st.bodies {
+        if let (Some(k), Some(q)) = (robe(b.dye), st.crowd.get(b.w)) {
+            by[k].push((*id, q.pos));
+        }
+    }
+    let mut out = std::collections::HashSet::new();
+    for l in &by {
+        for (k, a) in l.iter().enumerate() {
+            out.extend(l[k + 1..].iter().filter(|b| d2(a.1, b.1) < 7.0 * 7.0).map(|b| a.0.max(b.0)));
+        }
+    }
+    out
+}
+
 /// How many wear each model.
 fn worn(st: &PopState) -> HashMap<String, u32> {
     let mut m = HashMap::new();
@@ -1151,6 +1214,7 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool, worn: &mut H
     settle_walker(&mut q, r, &st.leaders);
     let clip = if r.trip.is_some() { &st.settings.walk_clip } else { &st.settings.idle_clip };
     let y = surface(e, p);
+    let dye = if generated { apart(st, id, dye(id, st.wardrobe.own_clothes(&mesh), look.era != 0), p) } else { 0 };
     let ent = Entity {
         name: r.name.clone(),
         mesh: mesh.clone(),
@@ -1159,7 +1223,7 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool, worn: &mut H
         scale,
         color: if generated { [1.0; 3] } else { body_color(r) },
         tags: vec!["npc".into(), "resident".into(), "lod_transient".into(), format!("resident:{id}")],
-        data: json!({"resident": id, "occupation": r.occupation, "activity": r.activity.name(), "dye": if generated { dye(id, st.wardrobe.own_clothes(&mesh), look.era != 0) } else { 0 }}),
+        data: json!({"resident": id, "occupation": r.occupation, "activity": r.activity.name(), "dye": dye}),
         animation: if glb { clip.clone() } else { String::new() },
         ..Default::default()
     };
@@ -1173,7 +1237,7 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool, worn: &mut H
     let w = st.crowd.len();
     st.crowd.push(q);
     st.where_w.insert(id, w);
-    st.bodies.insert(id, Body { entity, tier, w, slot: usize::MAX, foot, height: h, glb, look: generated.then_some(look), mesh, exact, close: false, ground: (p, y), y, clip: "", stride: 0.0, next_clip: 0.0, phase: true, startle: None, once: None, lent: false, head: None, sits: false, things: 0, shopped: false });
+    st.bodies.insert(id, Body { entity, tier, w, slot: usize::MAX, foot, height: h, glb, look: generated.then_some(look), mesh, exact, close: false, ground: (p, y), y, clip: "", stride: 0.0, next_clip: 0.0, phase: true, startle: None, once: None, lent: false, head: None, sits: false, things: 0, shopped: false, dye });
     true
 }
 

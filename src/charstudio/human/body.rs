@@ -299,7 +299,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             "x_chin_cleft" => 0.2,
             "x_head_age" => 0.1,
             // (a crooked mouth is a smirk)
-            n if n.starts_with("x_asym") => if n.contains("mouth") || n.contains("jaw") || n.contains("cheek") { 0.1 } else if n.contains("brow") { 0.2 } else { 0.4 },
+            n if n.starts_with("x_asym") => if n.contains("mouth") || n.contains("jaw") || n.contains("cheek") { 0.06 } else if n.contains("brow") { 0.2 } else { 0.4 },
             _ => 0.21,
         };
         let mut x = rng.normal(sd).clamp(-0.75, 0.75);
@@ -330,7 +330,8 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
     p.add("e/mouth-open", -0.06, &mut v);
     p.add("e/mouth-part-later", -0.08, &mut v);
     // the trace of a smile, in some
-    p.add("e/mouth-corner-puller", 0.11 * rng.f(), &mut v);
+    let trace = 0.11 * rng.f();
+    v.iter_mut().zip(super::face::smile()).for_each(|(q, s)| *q += *s * trace);
     // --- no two halves of a face are alike: the line of the eyes and the mouth's a little askew, one half the wider,
     // the nose and the chin off the middle by a millimetre or two (all smooth, so that eyes and teeth go along)
     {
