@@ -302,7 +302,17 @@ pub fn texture(name: &str) -> Option<image::RgbaImage> {
     let base = parts.next()?;
     let args: Vec<&str> = parts.collect();
     if let Some(i) = SKIN_MAPS.iter().position(|m| *m == base) {
-        return image::load_from_memory_with_format(SKIN_MAP_FILES[i], image::ImageFormat::Png).ok().map(|i| i.to_rgba8());
+        let mut im = image::load_from_memory_with_format(SKIN_MAP_FILES[i], image::ImageFormat::Png).ok()?.to_rgba8();
+        if i == 1 {
+            // (its third channel says where the photographs hold the eye: a round patch that lay over the upper lid as
+            // well, and gave every closed eye the mauve of wet flesh. All but the lid's very edge is skin)
+            let size = im.width();
+            for (x, y, c) in im.enumerate_pixels_mut().filter(|(_, _, c)| c.0[2] > 0) {
+                let t = mask_at(lid_map(), size, x, y);
+                c.0[2] = (c.0[2] as f32 * (1.0 - super::rig::sstep(0.06, 0.30, t) * (1.0 - super::rig::sstep(0.94, 1.0, t)))) as u8;
+            }
+        }
+        return Some(im);
     }
     if base.starts_with("cut_") {
         return super::fabric::picture(base);

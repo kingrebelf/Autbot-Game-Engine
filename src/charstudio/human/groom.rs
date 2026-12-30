@@ -655,7 +655,7 @@ impl Head<'_> {
             }
             "curly" => {
                 let l = if self.man { 60.0 } else { 105.0 + 45.0 * m.long };
-                Comb { len: l * (0.75 + 0.5 * u) * m.long * mm, lift: 0.55 + 0.2 * layer, high: (4.0 + 20.0 * layer * m.full) * mm, hold: 0.03, stiff: 0.62, hug: 0.12, curl: (4.6 + 3.0 * u) * mm, pitch: (40.0 + 16.0 * u) * mm, clump: 0.85, ..base }
+                Comb { len: l * (0.75 + 0.5 * u) * m.long * mm, lift: 0.55 + 0.2 * layer, high: (4.0 + 20.0 * layer * m.full) * mm, hold: 0.03, stiff: 0.62, hug: 0.12, curl: (2.7 + 2.2 * u) * mm, pitch: (50.0 + 18.0 * u) * mm, clump: 0.62, ..base }
             }
             "bob" => {
                 // cut to a line between the mouth and the chin, a little longer in front
@@ -1246,7 +1246,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         "bob" => vec![lay(190, 0.0, 0.25, 16.0, 0, [0.42, 0.62], 0.08), lay(335, 0.3, 0.75, 12.0, 0, [0.56, 0.87], 0.12), lay(280, 0.75, 1.0, 8.0, 1, [0.66, 0.96], 0.18), lay(70, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.22)],
         // (many narrow locks: at a finger's width each was a band of one colour, twisted like rope, and lay on the brow as
         // black tiles)
-        "curly" => vec![lay(148, 0.0, 0.3, 10.0, 3, [0.25, 0.5], 0.3), lay(332, 0.3, 1.0, 6.8, 3, [0.4, 0.95], 0.45), lay(125, 0.8, 1.25, 6.0, 4, [0.6, 1.0], 0.8)],
+        "curly" => vec![lay(145, 0.0, 0.3, 11.0, 3, [0.25, 0.5], 0.3), lay(285, 0.3, 1.0, 8.4, 3, [0.4, 0.95], 0.45), lay(115, 0.8, 1.25, 7.0, 4, [0.6, 1.0], 0.8)],
         "ponytail" | "bun" => vec![lay(254, 0.0, 0.5, 11.8, 0, [0.6, 0.6], 0.1), lay(252, 0.5, 1.0, 8.6, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
         "fade" => vec![lay(348, 0.0, 0.5, 8.0, 0, [0.6, 0.8], 0.3), lay(348, 0.5, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
         _ => vec![lay(316, 0.0, 0.4, 10.7, 0, [0.70, 0.80], 0.2), lay(430, 0.4, 1.0, 9.0, 1, [0.80, 1.0], 0.35), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
