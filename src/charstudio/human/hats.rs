@@ -336,16 +336,19 @@ fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3
             let mut q = if over < 1.0 {
                 let tip = 0.30 + (TAU / 4.0 - 0.30) * over;
                 let d = Vec3::Y * tip.cos() + dir * tip.sin();
-                c + d * (reach(d) + (-0.05 + 0.13 * sstep(0.0, 0.35, over) + 0.035 * over * over * fold) * u)
+                c + d * (reach(d) + (-0.05 + 0.13 * sstep(0.0, 0.35, over) + 0.045 * over * over * fold) * u)
             } else {
-                let d = (side + (0.08 - 0.22 * sstep(0.05, 0.6, t) + (0.035 + 0.075 * t) * fold) * u).max(out);
+                // (it hangs from the widest part of the head: drawn in to the neck it was a skull in blue, ears and all)
+                let d = (side + (0.10 - 0.05 * sstep(0.05, 0.6, t) + (0.045 + 0.12 * t) * fold) * u).max(out);
                 c + dir * d - Vec3::Y * t * long * u
             };
+            let mut lies = None;
             // (the form has no head: beside the top of its neck it would push the cloth off that)
             if t > 0.4 {
             for _ in 0..3 {
                 if let Some(k) = form.touch(q, super::drape::TRUNK, 6) {
-                    let need = (0..3).map(|m| ward.out[k.r[m] as usize] * k.w[m]).sum::<f32>() + 0.009 + 0.004 * fold;
+                    let need = (0..3).map(|m| ward.out[k.r[m] as usize] * k.w[m]).sum::<f32>() + 0.012 + 0.004 * fold;
+                    lies = Some((k.r, k.w, k.d - need));
                     if k.d < need {
                         q += (k.n * Vec3::new(1.0, 0.35, 1.0)).normalize_or(dir) * (need - k.d);
                     }
@@ -356,13 +359,22 @@ fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3
                 out = out.max((q - c).dot(dir) - 0.10 * u);
             }
             }
-            h.pos.push(q);
             h.uv.push([turn * 1.0, over * 1.2 + t * long]);
             let mut w = W::default();
             let k = 0.9 * sstep(0.35, 1.0, t);
             w.add(head, 1.0 - k);
-            w.add(trunk, k);
-            h.weights.push(w.limited());
+            // (where it lies on the shoulders it goes with them, as the gown under it does: with the chest alone, the gown came
+            // through in shreds as soon as an arm moved)
+            let on = lies.map_or(0.0, |(_, _, d)| 1.0 - sstep(0.0, 0.03, d));
+            w.add(trunk, k * (1.0 - on));
+            if let Some((r, t, _)) = lies {
+                (0..3).for_each(|m| w.mix(&ward.w[r[m] as usize], t[m] * k * on));
+            }
+            let w = w.limited();
+            // (it was laid on somebody whose arms hang)
+            let now = super::drape::blend(&w, &form.bones);
+            h.pos.push(now.m.inverse() * (q - now.t));
+            h.weights.push(w);
         }
     }
     let m = rows as u32 + 1;

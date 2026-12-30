@@ -456,7 +456,16 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     }
     // --- hang it
     let mut ws: Vec<W> = c.v.iter().map(|v| cut::weights(v, ward.w, b, pat.swing)).collect();
-    let heavy = pat.gather == 0.0 && pat.sleeve > 0.0 && pat.hem < -1.0 && pat.hand.stiff >= 0.45;
+    // (a shirt or a T-shirt is one cloth before both legs as well: passing from one to the other within a hand's width,
+    // half of its hem stood five centimetres over the other half at every step. The few triangles of somebody in a crowd
+    // have to keep to the legs)
+    let heavy = if pat.gather == 0.0 && pat.sleeve > 0.0 && pat.hem < -1.0 && pat.hand.stiff >= 0.45 {
+        1.0
+    } else if count > 1000 && trunk && pat.leg.is_none() && pat.gather == 0.0 && pat.hem > -1.0 && pat.away.is_none() {
+        0.6
+    } else {
+        0.0
+    };
     if hangs {
         lean_on_legs(&c, ward, &mut ws, false, heavy);
     }
@@ -560,8 +569,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
 /// What hangs over the hips and the thighs goes where they go: it takes the weights of the body right under it, so that
 /// a leg put forward or out carries the hem before it instead of coming through. Between the legs it passes from one
 /// to the other; from the knees down it hangs by itself (cut.rs `weights`). `all`: the cloth over the hips too, not only
-/// what is cut to hang below them. `heavy`: a coat, which spans a stride in one wide bow.
-fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: bool) {
+/// what is cut to hang below them. `heavy`: how much it spans
+/// a stride in one wide bow (1: a coat).
+fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: f32) {
     let form = ward.form();
     let u = ward.body.unit;
     let hips = ward.body.bone("pelvis");
@@ -587,7 +597,7 @@ fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: bool
         let x = m.m * v.p + m.t;
         // (a skirt is one cloth across both legs, a jacket's hem lies on each, a trouser leg is on its own)
         // (passing from leg to leg within a hand's width, the back of a coat folded over itself at every step)
-        let half = if heavy { 1.30 } else { 0.60 + 0.20 * sstep(0.4, 1.6, v.hang) + 0.45 * long * sstep(1.2, 3.6, v.hang) * sstep(0.2, -0.5, v.b.z) };
+        let half = if heavy > 0.0 { 0.60 + 0.70 * heavy } else { 0.60 + 0.20 * sstep(0.4, 1.6, v.hang) + 0.45 * long * sstep(1.2, 3.6, v.hang) * sstep(0.2, -0.5, v.b.z) };
         let left = if v.hang == 0.0 && v.b.y < 0.0 { (v.b.x > 0.0) as u8 as f32 } else { sstep(-half, half, x.x / u) };
         let mut lies = W::default();
         let (mut sum, mut off) = (0.0, f32::MAX);
@@ -609,11 +619,11 @@ fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: bool
             *w = n.limited();
         }
     }
-    if heavy {
+    if heavy > 0.0 {
         // (what lies nearest under the seat, a leg or the trunk, changes from one place to the next: thick cloth does not)
         let near = c.near();
         let zone: Vec<(usize, f32)> = c.v.iter().enumerate().map(|(i, v)| (i, if cut::arm(v.b) < -0.3 { sstep(2.2, 1.4, v.b.y) } else { 0.0 })).filter(|x| x.1 > 0.0 && !near[x.0].is_empty()).collect();
-        for _ in 0..(30.0 * (c.v.len() as f32 / 4000.0).sqrt().clamp(0.3, 2.0)) as usize {
+        for _ in 0..(30.0 * heavy * (c.v.len() as f32 / 4000.0).sqrt().clamp(0.3, 2.0)) as usize {
             let old = ws.to_vec();
             for &(i, k) in &zone {
                 let mut w = old[i].scaled(1.0 - 0.7 * k);

@@ -648,13 +648,8 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
     };
     check_keys(&eo, &["color"], "eyes")?;
     let er = rng.f();
-    let eye_color = match eo.get("color") {
-        Some(v) => color(v, "eyes.color")?,
-        None => {
-            let names: &[&str] = if melanin > 0.45 || er < 0.45 { &["brown", "dark_brown", "brown"] } else if er < 0.7 { &["blue", "grey", "blue"] } else { &["green", "hazel", "amber"] };
-            named(rng.pick(names))
-        }
-    };
+    let asked_eyes = eo.get("color").map(|v| color(v, "eyes.color")).transpose()?;
+    let which = if asked_eyes.is_none() { *rng.pick(&[0usize, 1, 2]) } else { 0 };
 
     // --- hair
     let ho = match get(&o, "hair") {
@@ -669,7 +664,7 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
     };
     check_keys(&ho, &["style", "color"], "hair")?;
     let hr = rng.f();
-    let hair_style = match ho.get("style") {
+    let mut hair_style = match ho.get("style") {
         Some(v) => name_in(v, "hair.style", HAIR_STYLES)?,
         None => {
             let bald_chance = if sex > 0.5 { ((age - 35.0) / 50.0).clamp(0.0, 0.5) } else { 0.0 };
@@ -697,6 +692,13 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
         Some(v) => color(v, "hair.color")?,
         None => greyed(natural),
     };
+    // (the eyes go with the hair and the skin: pale ones are common only under fair hair)
+    let eye_color = asked_eyes.unwrap_or_else(|| {
+        let dark = if ho.contains_key("color") && grey < 0.3 { hair_color } else { natural }.iter().sum::<f32>();
+        let brown = if melanin > 0.3 { 1.0 } else if dark < 0.09 { 0.86 } else if dark < 0.2 { 0.66 } else { 0.30 };
+        let names = if er < brown { ["brown", "dark_brown", "brown"] } else if er < brown + (1.0 - brown) * 0.55 { ["blue", "grey", "blue"] } else { ["green", "hazel", "amber"] };
+        named(names[which])
+    });
     let fo2 = match get(&o, "facial_hair") {
         Some(Value::Object(m)) => m,
         Some(Value::String(s)) => {
@@ -795,6 +797,10 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
             let who = super::outfit::Who { year, region: &region, man: sex >= 0.5, age, big_hair: matches!(hair_style.as_str(), "long" | "afro" | "bun" | "ponytail" | "curly"), cold };
             clothing = super::outfit::dress(&who, &mut rng);
         }
+    }
+    // (long hair is put up under a scarf: left down, it came through the cloth at the neck)
+    if !ho.contains_key("style") && clothing.iter().any(|g| g.kind == "headscarf") && matches!(hair_style.as_str(), "long" | "bob" | "ponytail" | "curly" | "afro") {
+        hair_style = "bun".into();
     }
     let detail = match get(&o, "detail") {
         Some(v) => name_in(&v, "detail", DETAILS)?,

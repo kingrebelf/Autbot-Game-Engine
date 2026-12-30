@@ -176,6 +176,8 @@ struct Arm {
     own: [Quat; 2],
     /// the rotations of the fingers against the hand at rest
     finger_rest: Vec<Quat>,
+    /// the way the thumb points at rest, in the hand's own frame
+    thumb: Vec3,
 }
 
 /// Where things go on one body, measured once per model.
@@ -248,6 +250,7 @@ impl Rig {
                 shoulder: u.t,
                 own: [(frame(h.t - l.t, palm).inverse() * l.r).normalize(), (frame(middle - h.t, palm).inverse() * h.r).normalize()],
                 finger_rest: fingers.iter().map(|x| (h.r.inverse() * world(x.0).r).normalize()).collect(),
+                thumb: (h.r.inverse() * (world(g("thumb_02")?).t - world(g("thumb_01")?).t)).normalize_or(Vec3::X),
                 fingers,
             })
         };
@@ -415,7 +418,7 @@ impl Rig {
                 let z = s.z + 0.06 * k + swing * 0.4;
                 Goal { wrist: v(out, s.y - (down - (z - s.z).powi(2)).max(0.01).sqrt(), z), dir: v(-0.22, -1.0, 0.10), palm: v(-1.0, 0.15, -0.15), elbow: v(0.35, 0.0, -1.0), curl: 0.75 }
             }
-            Thing::ShoulderBag => self.grip_at(v(s.x.abs() * STRAP_X, s.y - 0.10 * k, self.front + 0.012 * k), v(-0.42, 0.88, 0.05), v(-0.1, 0.1, -1.0), v(0.75, -1.0, -0.45), 1.5),
+            Thing::ShoulderBag => self.grip_at(v(s.x.abs() * STRAP_X, s.y - 0.10 * k, self.front + 0.012 * k), v(-0.42, 0.88, 0.05), v(-0.1, 0.1, -1.0), v(0.75, -1.0, -0.45), 2.1),
             Thing::Backpack => return None,
         })
     }
@@ -463,6 +466,13 @@ fn reach(arm: &Arm, chest: &Xf, pose: &mut [Trs], g: &Goal, w: f32) {
         let a: f32 = BENT[finger][..=joint].iter().sum::<f32>().to_radians() * g.curl;
         // (the thumb comes round before the palm)
         let thumb = if finger == 0 { Quat::from_axis_angle(r * Vec3::X, -arm.sg * 0.55 * g.curl.min(1.3)) } else { Quat::IDENTITY };
+        // (and lies over the fingers of a fist: left where it is, a hand on a strap gave a thumb up)
+        let thumb = if finger == 0 && g.curl > 1.9 {
+            let side = (r.inverse() * arm.thumb).z.signum();
+            crate::ik::arc(arm.thumb, (r * Vec3::new(0.72, 0.62, 0.30 * side)).normalize())
+        } else {
+            thumb
+        };
         let q = (Quat::from_axis_angle(across, a) * thumb * *rest).normalize();
         set(n, (before.inverse() * q).normalize());
         before = q;

@@ -6646,7 +6646,9 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), calm * mix(0.28, 0.16, mel));
     // lips: more blood through thinner skin; on dark skin browner towards the edge
     let lum = dot(a, vec3f(0.3, 0.6, 0.1));
-    a = mix(a, mix(a, vec3f(lum), 0.55) * mix(vec3f(0.85, 0.68, 0.67), vec3f(0.74, 0.60, 0.60), mel) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
+    // (towards one colour for everybody, blood under this skin: some of the photographs wear lipstick, and drawn towards
+    // grey instead they were mauve)
+    a = mix(a, mix(a * 0.80, lum * mix(vec3f(1.72, 0.76, 0.60) * 0.80, vec3f(1.52, 0.82, 0.62) * 0.74, mel), 0.70) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
     // the shadow of a shaved beard: dark hair seen through the skin looks blue-grey
     let stub = more.x * y.x * (0.75 + 0.5 * mid.w) * near;
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(0.62, 0.66, 0.72), stub * mix(0.42, 0.25, mel));
