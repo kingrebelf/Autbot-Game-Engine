@@ -964,25 +964,47 @@ pub fn facing(m: &Made, on: impl Fn(&Cv) -> bool, wide: impl Fn(&Cv) -> f32, ste
         let count = rows.len();
         let mut last: Option<Vec<u32>> = None;
         let mut run = 0.0;
+        // Places along the edge: the cloth's own corners, and more between two where the width changes at once (the notch of
+        // a lapel is smaller than the cloth's triangles, and was a dent)
+        let mut places: Vec<(Vec3, Vec3, bool, f32)> = vec![];
         for k in 0..=n {
             let i = k % n;
-            if !pick[i] {
+            let v = &c.v[l[i] as usize];
+            places.push((v.b, into[i], pick[i], wide(v)));
+            let j = (i + 1) % n;
+            if k < n && steps > 4 && high > 0.005 && pick[i] && pick[j] {
+                let (to, side) = (c.v[l[j] as usize].b, into[j]);
+                let more: Vec<_> = (1..8)
+                    .map(|s| {
+                        let t = s as f32 / 8.0;
+                        let mut at = *v;
+                        at.b = v.b.lerp(to, t);
+                        (at.b, into[i].lerp(side, t).normalize_or_zero(), true, wide(&at))
+                    })
+                    .collect();
+                let (lo, hi) = more.iter().fold((f32::MAX, 0.0f32), |(a, b), m| (a.min(m.3), b.max(m.3)));
+                if hi - lo > 0.05 {
+                    places.extend(more);
+                }
+            }
+        }
+        for k in 0..places.len() {
+            let (b, into, picked, wide) = places[k];
+            if !picked {
                 last = None;
                 continue;
             }
-            let v = &c.v[l[i] as usize];
             if k > 0 {
-                run += (c.v[l[(i + n - 1) % n] as usize].b - v.b).length();
+                run += (places[k - 1].0 - b).length();
             }
             let mut ids = vec![0u32; count];
             let mut ok = true;
-            let wide = wide(v);
             for (r, (f, h, shade)) in rows.iter().enumerate() {
-                let q = v.b + into[i] * (wide * f.max(0.0));
+                let q = b + into * (wide * f.max(0.0));
                 match find.at(m, &nrm, q) {
                     Some(s) => {
                         let lift = if *h < 0.0 { *h } else { high * h };
-                        ids[r] = out.push(s.p + s.n * lift - (into[i] * (f.min(0.0) * -0.02)), [run, wide * f], &s, *shade);
+                        ids[r] = out.push(s.p + s.n * lift - (into * (f.min(0.0) * -0.02)), [run, wide * f], &s, *shade);
                     }
                     None => ok = false,
                 }

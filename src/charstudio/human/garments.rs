@@ -325,10 +325,16 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
         if st.lapel {
             let open = pat.open.unwrap_or([5.7, 2.1, 0.78, 0.0]);
             let low = open[1].max(1.0) + 0.04;
+            let notched = fine.cols > 12;
             own.add(trim::facing(
                 &m,
                 |v| v.b.z > 0.35 && v.b.y > low && v.b.y < 5.66 && v.b.x.abs() < open[2] + 0.1 && v.hang == 0.0 && tailor::neck_field(v.b, pat.neck) > 0.02,
                 move |v| {
+                    // (the notch: the collar's end and the lapel's top edge run apart, with the front of the coat between them)
+                    if notched && v.b.y > 5.00 {
+                        let y = v.b.y;
+                        return if y < 5.09 { 0.80 - 0.37 * (y - 5.00) / 0.09 } else if y < 5.23 { 0.43 + 0.15 * (y - 5.09) / 0.14 } else { 0.58 - 0.18 * ((y - 5.23) / 0.3).min(1.0) };
+                    }
                     // from the notch, where it is widest, a long curve down to the button
                     let t = ((5.05 - v.b.y) / (5.05 - low)).clamp(0.0, 1.0);
                     if v.b.y > 5.05 { 0.40 } else { 0.80 * (1.0 - t.powf(1.8)) + 0.03 }
