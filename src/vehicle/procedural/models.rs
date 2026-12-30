@@ -326,10 +326,11 @@ impl Paint {
     }
     /// `Ent.shade` of material 68 (entity.wgsl car_surface).
     fn shade(&self) -> [f32; 4] {
-        // greys, silvers and darker colours are metallic as a rule; white, and strong reds and yellows, are not
+        // greys, silvers, blues, greens and darker colours are metallic as a rule; white, and every other strong red and
+        // yellow, are not
         let [r, g, b] = self.color;
         let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
-        let solid = lo > 0.6 || (hi > 0.25 && lo < hi * 0.2) || hi < 0.012;
+        let solid = lo > 0.6 || (hi > 0.25 && lo < hi * 0.2 && r >= hi && self.plate & 1 == 0) || hi < 0.012;
         [0.0, self.dirt, self.plate as f32, if solid { 0.0 } else { 0.8 }]
     }
     pub fn draw(&self, mesh: MeshRange, model: Mat4) -> EntityDraw {

@@ -5435,7 +5435,9 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             // (silver and grey are mostly aluminium flakes: they mirror the sky and the street as a blur, light above
             // and dark along the flanks, and have little colour of their own)
             let silver = flake * smoothstep(0.55, 0.9, min(base.r, min(base.g, base.b)) / max(max(base.r, max(base.g, base.b)), 1e-3));
-            m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake) * (1.0 - 0.62 * silver);
+            m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake) * (1.0 - 0.72 * silver)
+                // (what the flakes mirror they do not scatter, and lacquer is deep: pale and even all over, a car was a plastic toy)
+                * mix(0.78, mix(0.55, 1.0, silver), flake);
             // (grains of 0.4 mm, there only while a pixel can hold one: any further off they were a coarse speckle)
             let grain = flake * (1.0 - smoothstep(0.0003, 0.0011, fw));
             if (grain > 0.0) {
@@ -5453,6 +5455,7 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             // pixel is as large as a third of a bump: there it broke the edge of a lamp's image into grains)
             m.h = vn(uv * 210.0, 704u) * 0.0000025 * (1.0 - smoothstep(0.0004, 0.0014, fw)) + vn(uv * 7.0, 705u) * 0.00003;
             o.coat = vec2f(1.0, 0.035);
+            g_coat_f0 = 0.065;
             if (worn > 0.02) {
                 // crushed: the coat crazes and flakes off along the creases, down to grey primer, then to bright
                 // steel; what scraped along it left scores

@@ -229,9 +229,12 @@ fn fresnel(f0: f32, voh: f32) -> f32 {
 // metal's own colour (gold, copper, brass, blued steel), or that of a thin film on it. A material sets it before lit().
 var<private> g_metal: vec3f = vec3f(1.0);
 
+// How much the clear coat of what is drawn mirrors head on (car paint a little more than plain varnish: it is waxed).
+var<private> g_coat_f0: f32 = 0.04;
+
 // `g_metal` of a metal of this colour: its hue, with the brightness left to f0.
 fn metal_hue(c: vec3f) -> vec3f {
-    return clamp(c / max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.02), vec3f(0.0), vec3f(2.6));
+    return clamp(c / max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.02), vec3f(0.0), vec3f(5.0));
 }
 
 // The colours of a film so thin that the light from its two faces interferes (pearl paint, coated glass, oil on water):
@@ -1173,7 +1176,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // (wet cloth loses its sheen: the water fills the pile)
     let sheen = select(vec3f(0.0), s.sheen, (s.shade & SHADE_SHEEN) != 0u && G.shade.z > 0.5) * (1.0 - 0.85 * wet);
     // what reaches the layers under a clear coat (Fresnel at the view angle) and under a sheen
-    let base_keep = (1.0 - coat * fresnel(0.04, nov)) * (1.0 - 0.2 * max(sheen.r, max(sheen.g, sheen.b)));
+    let base_keep = (1.0 - coat * fresnel(g_coat_f0, nov)) * (1.0 - 0.2 * max(sheen.r, max(sheen.g, sheen.b)));
 
     // direct diffuse
     var col = albedo * sun * ndl * sh;
@@ -1703,10 +1706,10 @@ fn lit_layers(coat: f32, coat_rough: f32, sheen: vec3f, sheen_rough: f32, n: vec
         // any pixel)
         let a = max(rc * rc, 0.0055);
         if (ndl > 0.0) {
-            let spec = d_ggx(noh, a) * v_smith(nov, ndl, a) * fresnel(0.04, max(dot(v, h), 0.0));
+            let spec = d_ggx(noh, a) * v_smith(nov, ndl, a) * fresnel(g_coat_f0, max(dot(v, h), 0.0));
             col += sun_in * PI * min(spec, 60.0) * ndl * coat;
         }
-        col += env * occ * env_brdf(0.04, rc, nov) * coat;
+        col += env * occ * env_brdf(g_coat_f0, rc, nov) * coat;
     }
     if (dot(sheen, sheen) > 0.0) {
         let a = max(sheen_rough * sheen_rough, 0.01);

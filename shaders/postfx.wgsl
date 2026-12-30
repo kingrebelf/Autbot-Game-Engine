@@ -1040,6 +1040,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         let punch = 1.0 - 0.75 * dk;
         var x = c / mix(1.0, 0.88, punch);
         x = min(x / (1.0 + 0.55 * max(x - 0.85, vec3f(0.0))), vec3f(1.0));
+        x = pow(x, vec3f(1.0 + 0.10 * punch));
         x = mix(x, x * x * (3.0 - 2.0 * x), 0.50 * punch);
         let xl = luma(x);
         let xm = max(x.r, max(x.g, x.b));
