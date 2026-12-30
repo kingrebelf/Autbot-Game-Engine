@@ -1125,6 +1125,14 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             };
             let stand = closed(stand_k);
             let ch = body.climate_height(h, up);
+            // the green strip along a brook (the same as in terrain.wgsl and grass.wgsl), and how near the water in it
+            let verge = if clim.is_some() && river.rise > 0.0 && river.delta < 0.2 && h < wlv + 3.6 {
+                let (snow, sand) = bsamp.as_ref().map(|b| (b.snow, b.sand)).unwrap_or((0.0, 0.0));
+                brook_verge(p, h - wlv, slope, arid) * (1.0 - procgen::smoothstep(0.2, 0.5, snow)) * (1.0 - procgen::smoothstep(0.3, 0.6, sand))
+            } else {
+                0.0
+            };
+            let by_water = verge * (1.0 - procgen::smoothstep(0.5, 1.6, h - wlv));
             // the rim of a moss carpet (same fields as moss_raw in terrain.wgsl, without the
             // metre-scale hollows): cushions, grass, herbs and ferns grow out over the edge there
             let moss_raw = moist2 * 0.35 + f2raw(5, 5, 2, 22) * 0.45 - slope * 0.5;
@@ -1167,14 +1175,14 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     // (biomes: each lists its litter; cushions of moss and lichen cover open tundra and
                     // bog, stones lie thick on desert pavement, scree and shingle, nothing green in the dry)
                     // (the wind sweeps leaves into drifts a few strides across; between them they lie thinner)
-                    (ARCH_LEAFLITTER, fl * broad * (0.50 + 0.46 * procgen::smoothstep(0.38, 0.62, f2(20, 7, 2, 0xe5))) * cw("leaflitter").min(1.6), 0.8, 1.3, -0.1),
+                    (ARCH_LEAFLITTER, fl * broad * (0.50 + 0.46 * procgen::smoothstep(0.38, 0.62, f2(20, 7, 2, 0xe5))) * cw("leaflitter").clamp(0.7, 1.6), 0.8, 1.3, -0.1),
                     (ARCH_CONES, fl * conif * 0.16 * cw("cones"), 0.8, 1.2, 0.0),
                     (ARCH_TWIGS, (fl * (0.05 + 0.05 * procgen::smoothstep(0.2, 0.4, arid)) + lit * 0.05) * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 } + 0.10 * tide, 0.3, 0.6, 0.1),
                     (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * (damp * 0.03 + conif * 0.02) + lit * 0.02 + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) * (1.0 - coast) }, 0.7, 1.6, 0.05),
                     (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 * wrack + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks * under_snow * clean + 0.55 * tide * under_snow, 0.6, 1.8, 0.0),
                     (ARCH_MUSHROOM, fl * moist * 0.012 * cw("mushroom"), 0.7, 1.4, 0.15),
-                    (ARCH_TURF, (fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + lit * lit_slope * (0.10 + 0.45 * grass_patch) + rim * 0.22) * green, 0.7, 1.4, 0.15),
-                    (ARCH_HERB, (fo * 0.06 + fl * broad * 0.03 + lit * 0.07 + rim * 0.06) * green * cw("herb").min(2.0) * va.under, 0.7, 1.3, 0.15),
+                    (ARCH_TURF, (fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + lit * lit_slope * (0.10 + 0.45 * grass_patch) + rim * 0.22) * green + verge * 0.34, 0.7, 1.4, 0.15),
+                    (ARCH_HERB, (fo * 0.06 + fl * broad * 0.03 + lit * 0.07 + rim * 0.06) * green * cw("herb").min(2.0) * va.under + verge * 0.07, 0.7, 1.3, 0.15),
                     (ARCH_FLOWER, fo * flower_patch * 0.025 * cw("flower") * va.under * va.sp("flower"), 0.8, 1.2, 0.15),
                     (ARCH_FLOWER2, fo * flower_patch * 0.025 * cw("flower2") * va.under * va.sp("flower2"), 0.8, 1.2, 0.15),
                 ];
@@ -1484,12 +1492,12 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     (if frost && (arid <= 0.4 || lying > 0.35) { ARCH_FROSTBLOCK } else if arid > 0.4 { ARCH_DRYSTONE } else { ARCH_ROCK }, (0.010 + 0.07 * talus * no_sand + 0.05 * rocky + 0.03 * stones) * rests * clean + 0.03 * tide, 0.26, 0.5, 2.2),
                     (ARCH_FERN, if steep { 0.0 } else { ((forest * (0.06 + 0.46 * fern_patch) + sun * 0.24 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 + forest * rim0 * 0.22) * cw("fern").min(2.2) }, 0.03, 0.7, 1.5),
                     (ARCH_BUSH, if steep { 0.0 } else { ((forest * (0.035 + 0.07 * (1.0 - thick)) + edge * 0.24 + sun * 0.10 + (1.0 - forest) * (0.006 + 0.05 * scrub)) * thicket + sun * (0.015 + 0.14 * clump(3, 4, 0xe7, 0.58, 0.70))) * cw("bush") }, 0.05, 0.6, 1.4),
-                    (ARCH_SAPLING, if steep { 0.0 } else { (forest * (0.055 + 0.06 * thick) + edge * 0.06 + gap_light * 0.18) * cw("sapling") }, 0.0, 0.5, 1.4),
+                    (ARCH_SAPLING, if steep { 0.0 } else { (forest * (0.055 + 0.06 * thick) + edge * 0.06 + gap_light * 0.18) * cw("sapling") + verge * 0.015 }, 0.0, 0.5, 1.4),
                     (ARCH_TWIGS, if steep { 0.0 } else { (forest * 0.07 + sun * 0.10) * cw("twigs") }, 0.0, 0.7, 1.6),
-                    (ARCH_HERB, if steep { 0.0 } else { (forest * broad * 0.17 + sun * 0.14 + (1.0 - forest) * 0.05 + forest * rim0 * 0.12) * green * cw("herb").min(2.0) }, 0.0, 0.7, 1.5),
+                    (ARCH_HERB, if steep { 0.0 } else { (forest * broad * 0.17 + sun * 0.14 + (1.0 - forest) * 0.05 + forest * rim0 * 0.12) * green * cw("herb").min(2.0) + verge * 0.13 }, 0.0, 0.7, 1.5),
                     (ARCH_FLOWER, if steep { 0.0 } else { (forest * broad * flower_patch * 0.30 + (1.0 - forest) * flower_patch * 0.06) * cw("flower") }, 0.0, 0.8, 1.3),
                     (ARCH_MUSHROOM, if steep { 0.0 } else { forest * moist * 0.03 * cw("mushroom") }, 0.0, 0.7, 1.6),
-                    (ARCH_TALLGRASS, if steep { 0.0 } else { ((1.0 - forest) * (0.08 + 0.34 * grass_patch) + riparian * 0.25 + edge * 0.2 + sun * (0.10 + 0.35 * grass_patch)) * green * cw("tallgrass").min(2.5) * (1.0 - 0.7 * pools) + reed * (0.35 + 0.5 * grass_patch) }, 0.0, 0.7, 1.5),
+                    (ARCH_TALLGRASS, if steep { 0.0 } else { ((1.0 - forest) * (0.08 + 0.34 * grass_patch) + riparian * 0.25 + edge * 0.2 + sun * (0.10 + 0.35 * grass_patch)) * green * cw("tallgrass").min(2.5) * (1.0 - 0.7 * pools) + reed * (0.35 + 0.5 * grass_patch) + verge * 0.10 + by_water * 0.26 }, 0.0, 0.7, 1.5),
                     (ARCH_FLOWER2, if steep { 0.0 } else { (1.0 - forest) * flower_patch * 0.22 * cw("flower2") }, 0.0, 0.8, 1.4),
                     // (biomes) the low shrubs of heath, bog and tundra grow as ground cover, in drifts
                     (ARCH_HEATHER, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.10 + 0.32 * grass_patch) * cw("heather").min(2.0) * (1.0 - pools) }, 0.0, 0.8, 1.6),
@@ -1499,7 +1507,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     // need turf under them, so the grass cover of the place does not thin them
                     (ARCH_SAGEBRUSH, if dry_open { (1.0 - forest) * (0.012 + 0.07 * fern_patch) * cw("sagebrush").min(3.0) } else { 0.0 }, 0.02, 0.7, 1.4),
                     // (and in a dry wood the straw tussocks stand where the sun comes through)
-                    (ARCH_BUNCHGRASS, if dry_open { ((1.0 - forest) * (0.03 + 0.10 * grass_patch) + forest * 0.20 * clump(5, 5, 0xe6, 0.30, 0.56) + sun * (0.13 + 0.34 * clump(5, 5, 0xe6, 0.42, 0.62))) * cw("bunchgrass").min(3.0) } else { 0.0 }, 0.0, 0.7, 1.5),
+                    (ARCH_BUNCHGRASS, if dry_open { ((1.0 - forest) * (0.03 + 0.10 * grass_patch) + forest * 0.32 * clump(5, 5, 0xe6, 0.24, 0.52) + sun * (0.13 + 0.34 * clump(5, 5, 0xe6, 0.42, 0.62))) * cw("bunchgrass").min(3.0) } else { 0.0 }, 0.0, 0.7, 1.5),
                 ];
                 // a glade: open meadow in the middle, tall grass and flowers towards the edge, then bramble, bushes and
                 // young trees in front of the first trunks
@@ -1659,6 +1667,18 @@ fn clear_gap(p: DVec3, caps: &[(DVec3, DVec3, f32)]) -> f32 {
 /// Every large prop whose cell lies in the face rectangle `lo`..`hi` (face
 /// coordinates) or within about 16 m of it. Cheap: only the few percent of
 /// cells whose hash puts them in the large-prop slice are evaluated.
+/// The green strip along a brook, 0..1: flat ground a hand to three metres over its water, in patches that close up
+/// towards it. Twin of `brook_verge` in planet.wgsl.
+fn brook_verge(p: WPos, up_by: f32, slope: f32, arid: f32) -> f32 {
+    let ss = procgen::smoothstep;
+    let band = ss(0.30, 0.60, up_by) * (1.0 - ss(2.2, 3.6, up_by)) * (1.0 - ss(0.08, 0.18, slope));
+    if band <= 0.0 {
+        return 0.0;
+    }
+    let close = 1.0 - ss(0.5, 2.0, up_by);
+    band * ss(-0.25, 0.20, procgen::fbm3(p, 1, 2, 2, 0x7c1) + 0.30 * close - 0.25 * ss(0.4, 0.8, arid))
+}
+
 /// Groves and gaps: a field of about +-1 with features 50 to 100 m across (see `generate_tile`).
 fn grain_at(body: &BodyData, p: WPos) -> f32 {
     procgen::fbm3(p, 5, 9, 2, body.seed ^ 0x6e41)
