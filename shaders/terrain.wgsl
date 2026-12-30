@@ -2266,7 +2266,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let fine_n = tnoise3(wp, 3, 0u, 0x7e4u).x * (1.0 - smoothstep(40.0, 90.0, dist));
             let lie = tnoise3(wp, 1, 1u, 0x7e3u).x + 0.5 * fine_n;
             let lvl = h - wl + 0.35 * tnoise3(wp, 1, 2u, 0x7e5u).x + 0.12 * fine_n;
-            let keep = smoothstep(-0.30, 0.50, lie + 1.0 - 0.80 * lvl);
+            let keep = smoothstep(-0.30, 0.50, lie + 1.12 - 0.80 * lvl);
             // (between the two sizes there is bare earth, so that no stone is cut where one takes over from the other)
             let turn = abs(lvl - 0.95);
             peb_w *= 1.0 - run * (1.0 - keep * smoothstep(0.01, 0.07, turn));
@@ -3310,13 +3310,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
             snow_dip = 0.55 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x));
         }
         // A stride away the wind's own ripples show, a hand apart and lying across it, in fields that come and go.
-        let rp = (1.0 - smoothstep(7.0, 22.0, dist)) * smoothstep(-0.55, 0.45, tnoise3(wp, 1, 1u, 0x776u).x - 0.3 * dr.x);
+        let rp = (1.0 - smoothstep(7.0, 22.0, dist)) * (0.45 + 0.55 * smoothstep(-0.5, 0.3, tnoise3(wp, 1, 1u, 0x776u).x - 0.3 * dr.x));
         if (rp > 0.0) {
             let ax = cross(upb, wd);
             let r1 = tnoise3(wp, 7, 0u, 0x777u) + tnoise3(wpos_add(wp, ax * 0.16), 7, 0u, 0x777u) + tnoise3(wpos_add(wp, ax * -0.16), 7, 0u, 0x777u);
             // (a ripple is steep on its lee side and long on the other)
-            gs += clamp(r1.yzw, vec3f(-12.0), vec3f(12.0)) * (0.13 * rp * (1.0 + 0.5 * smoothstep(-0.4, 0.4, dot(r1.yzw, wd))));
-            snow_dip += 0.16 * rp * (1.0 - smoothstep(-1.0, 0.0, r1.x));
+            gs += clamp(r1.yzw, vec3f(-12.0), vec3f(12.0)) * (0.17 * rp * (1.0 + 0.5 * smoothstep(-0.4, 0.4, dot(r1.yzw, wd))));
+            snow_dip += 0.30 * rp * (1.0 - smoothstep(-1.0, 0.0, r1.x));
         }
         // Now and then something small has trotted across: prints a step apart along a line that winds over the field. (The
         // line is where a slow noise is nought; each cell it passes near the middle of holds one print, all of it.)
@@ -3324,9 +3324,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (tk > 0.0) {
             let cl = lattice(wp, 3, 0u, vec3i(0));
             let to_c = (0.5 - cl.f) * (1.0 / 3.0);
-            let q = tnoise3(wpos_add(wp, to_c), 1, 5u, 0x779u);
+            let q = tnoise3(wpos_add(wp, to_c), 1, 4u, 0x779u);
             let nb = geo_n * rot;
-            var qg = q.yzw * (1.0 / 32.0);
+            var qg = q.yzw * (1.0 / 16.0);
             qg -= nb * dot(qg, nb);
             let q2 = max(dot(qg, qg), 1e-6);
             let shift = qg * (-q.x / q2);
