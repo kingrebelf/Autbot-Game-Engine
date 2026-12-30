@@ -337,6 +337,8 @@ fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3
             let t = j as f32 / rows as f32;
             // over the crown for the first third, then down
             let over = (t / 0.34).min(1.0);
+            // (over the crown alone: beside the ears it needs its room)
+            let lies_on = lies_on * (1.0 - sstep(0.45, 0.9, over));
             let t = ((t - 0.34) / 0.66).max(0.0);
             let mut q = if over < 1.0 {
                 let tip = 0.30 + (TAU / 4.0 - 0.30) * over;
@@ -344,7 +346,7 @@ fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3
                 c + d * (reach(d) + (-0.05 + 0.13 * sstep(0.0, 0.35, over) * (1.0 - 0.45 * lies_on) + 0.045 * over * over * fold * (1.0 - lies_on)) * u)
             } else {
                 // (it hangs from the widest part of the head: drawn in to the neck it was a skull in blue, ears and all)
-                let d = (side + (0.10 - 0.05 * sstep(0.05, 0.6, t).max(lies_on * (1.0 - t)) + (0.045 + 0.12 * t) * fold * (1.0 - lies_on * (1.0 - t))) * u).max(out);
+                let d = (side + (0.10 - 0.05 * sstep(0.05, 0.6, t) + (0.045 + 0.12 * t) * fold) * u).max(out);
                 c + dir * d - Vec3::Y * t * long * u
             };
             let mut lies = None;

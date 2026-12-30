@@ -3937,6 +3937,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   the cloth.
 - Shorts are cut narrower and hang softer, work vests lie closer to the body, and belts run evenly round the back.
 - Backpacks have shoulder straps in one piece and side straps that lie on the pack, and lapels have a stitched edge.
+- People at arm's length: cloth is woven finer and flatter (a homespun sleeve was a waffle), a headcloth lies on the hair
+  along its edge and on the shoulders below it, its threads no longer drawn out to steps, closed eyelids have skin and a
+  fold instead of a photograph of an open eye pulled out, and curly hair is many narrow locks instead of few broad ones.
 
 ## 0.1.0
 
