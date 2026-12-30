@@ -162,6 +162,10 @@ pub struct ClothModel {
     pub map: Vec<[u32; 2]>,
     /// lowest bind-space height of the model (the floor at rest)
     pub floor: f32,
+    /// per particle: it hangs from an arm
+    pub sleeve: Vec<bool>,
+    /// cloth reaches down to the shoes
+    pub long: bool,
 }
 
 fn sstep(a: f32, b: f32, x: f32) -> f32 {
@@ -243,6 +247,9 @@ pub fn build(src: &ModelSrc) -> ClothModel {
     tris.sort_unstable();
     m.tris = tris;
     let n = m.rest.len();
+    m.long = (0..n).any(|i| m.pin[i] < 0.5 && !m.parts[m.part_of[i] as usize].hair && m.rest[i].y < m.floor + 0.22);
+    let arms: std::collections::HashSet<u16> = src.bones.iter().filter(|b| { let k = b.name.to_lowercase(); k.contains("arm") || k.contains("hand") }).map(|b| b.palette).collect();
+    m.sleeve = m.inf.iter().map(|(b, w)| (0..4).filter(|&k| arms.contains(&b[k])).map(|k| w[k]).sum::<f32>() > 0.5).collect();
     let mut nb: Vec<Vec<u32>> = vec![vec![]; n];
     for &(a, b) in &edges {
         nb[a as usize].push(b);
@@ -557,6 +564,7 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
     for x in nrm.iter_mut() {
         *x = x.normalize_or_zero();
     }
+    let arm_cap: Vec<bool> = m.capsules.iter().map(|c| { let k = c.name.to_lowercase(); k.contains("arm") || k.contains("hand") }).collect();
     // broad phase, once a frame: the capsules within reach of each free particle (it moves less than 15 cm a frame)
     let near: Vec<[u16; 6]> = (0..n)
         .map(|i| {
@@ -565,7 +573,10 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
                 return out;
             }
             let mut k = 0;
-            for (ci, &(ca, cb, r)) in caps.iter().enumerate() {
+            // (a sleeve feels its own arm first, whatever else is near)
+            let sleeve = m.sleeve.get(i).copied().unwrap_or(false);
+            let order = caps.iter().enumerate().filter(|(c, _)| !sleeve || arm_cap[*c]).chain(caps.iter().enumerate().filter(|(c, _)| sleeve && !arm_cap[*c]));
+            for (ci, &(ca, cb, r)) in order {
                 if k < 6 && (seg_dist(st.x[i], ca, cb).0 < r + 0.15 || seg_dist(st.x[i], was[ci].0, was[ci].1).0 < r + 0.05) {
                     out[k] = ci as u16;
                     k += 1;
@@ -692,7 +703,9 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
                         st.x[i] = c + dir * r;
                     }
                 }
+                // (a sleeve hangs from its arm, wherever that is)
                 if cloak[m.part_of[i] as usize]
+                    && !m.sleeve.get(i).copied().unwrap_or(false)
                     && let Some(b) = between
                 {
                     let out = Vec3::new(tg.x - b.x, 0.0, tg.z - b.z).normalize_or_zero();

@@ -139,10 +139,12 @@ fn level_of_detail_changes_do_not_pop() {
 
 #[test]
 fn cloth_out_of_view_is_stepped_less_often() {
-    assert_eq!(super::every(None, 15.0), 1, "not drawn yet: nothing is known");
-    assert_eq!(super::every(Some((true, 3.0)), 15.0), 1);
-    assert_eq!(super::every(Some((true, 12.0)), 15.0), 2);
-    assert_eq!(super::every(Some((false, 3.0)), 15.0), 4);
+    assert_eq!(super::every(None, 15.0, false), 1, "not drawn yet: nothing is known");
+    assert_eq!(super::every(Some((true, 3.0)), 15.0, false), 1);
+    assert_eq!(super::every(Some((true, 12.0)), 15.0, false), 2);
+    assert_eq!(super::every(Some((false, 3.0)), 15.0, false), 4);
+    assert_eq!(super::every(Some((true, 12.0)), 15.0, true), 1, "a heel would pass held cloth");
+    assert_eq!(super::every(Some((false, 3.0)), 15.0, true), 4);
     // someone running, stepped every 4th frame at 20 frames a second, has not teleported
     assert!(!super::teleported(Vec3::new(5.0 * 4.0 / 20.0, 0.0, 0.0), 20.0, 0.0));
 }
@@ -476,4 +478,106 @@ fn borders_and_aprons_go_with_the_cloth_they_lie_on() {
     let moved = |v: u32| sim::vertex_offset(m.map[v as usize], &off).unwrap().0;
     assert!((apron.start..apron.start + apron.count).all(|v| (moved(v) - Vec3::new(0.011, 0.0, -0.011)).length() < 1e-4));
     assert!((gown.start..gown.start + gown.count).all(|v| moved(v).length() < 1e-6));
+}
+
+/// Heels seen from behind through a robe: `hold` frames between steps, `reduced` steps as at a distance.
+#[allow(clippy::type_complexity)]
+fn heels(detail: &str, seed: u32, swing: f32, fps: f32, hold: usize, prm: Params) -> (usize, usize, f32) {
+    let c = human::generate(&resolve(json!({"seed": seed, "sex": 0, "age": 34, "year": 1200, "region": "middle_east", "detail": detail, "clothing": ["robe", "shoes"]})));
+    let (pos, tris, inf, parts, body) = as_model(&c);
+    let dress = parts.iter().find(|p| p.kind.starts_with("cloth:")).unwrap().clone();
+    let infl = |v: usize| inf[v];
+    let src = ModelSrc { pos: &pos, tris: &tris, inf: &infl, parts, bones: bones(&c), body, cell_cloth: 0.05, cell_hair: 0.032 };
+    let m = sim::build(&src);
+    let pose = |t: f32| -> Vec<Mat4> {
+        let (s, co) = (t * std::f32::consts::TAU).sin_cos();
+        let mut aim = vec![];
+        for (hip, knee, foot, k) in [("thigh_l", "calf_l", "foot_l", 1.0f32), ("thigh_r", "calf_r", "foot_r", -1.0)] {
+            let a = s * swing * k;
+            let bend = 0.12 + 0.95 * (co * k).max(0.0).powf(1.5);
+            aim.push((hip, knee, Vec3::new(0.0, -(a.cos()), a.sin())));
+            aim.push((knee, foot, Vec3::new(0.0, -((a - bend).cos()), (a - bend).sin())));
+        }
+        human::drape::stance(&c.body, &aim).into_iter().map(|(q, p)| Mat4::from_rotation_translation(q, p)).collect()
+    };
+    let skin = |pal: &[Mat4], v: usize| -> Vec3 { let (b, w) = inf[v]; (0..4).map(|k| pal[b[k] as usize].transform_point3(pos[v]) * w[k]).sum() };
+    let feet: Vec<u32> = (0..pos.len() as u32).filter(|&v| !(dress.start..dress.start + dress.count).contains(&v) && pos[v as usize].y < 0.30 && (0..4).filter(|&k| { let n = &c.body.bones[inf[v as usize].0[k] as usize].name; n.contains("foot") || n.contains("calf") }).map(|k| inf[v as usize].1[k]).sum::<f32>() > 0.5).collect();
+    let mut st = State::new(&m);
+    let mut off = vec![];
+    let (mut out, mut frames, mut far) = (0, 0, 0.0f32);
+    for k in 0..(4.0 * fps) as usize {
+        let pal = pose(k as f32 / fps);
+        if k % hold == 0 {
+            sim::step(&m, &mut st, &pal, &prm, hold as f32 / fps);
+            sim::offsets(&m, &st, 1.0, &mut off);
+        }
+        if (k as f32) < fps { continue; }
+        let at: Vec<Vec3> = (dress.start..dress.start + dress.count).map(|v| {
+            let [a, b] = m.map[v as usize];
+            let (wa, wb) = ((b >> 16 & 255) as f32 / 255.0, (b >> 24) as f32 / 255.0);
+            let o = |i: u32| Vec3::new(off[i as usize][0], off[i as usize][1], off[i as usize][2]);
+            skin(&pal, v as usize) + o(a & 0xffff) * wa + o(a >> 16) * wb + o(b & 0xffff) * (1.0 - wa - wb)
+        }).collect();
+        let cloth: Vec<([Vec3; 3], bool)> = tris.iter().filter(|t| t.iter().all(|i| (dress.start..dress.start + dress.count).contains(i)))
+            .map(|t| (t.map(|i| at[(i - dress.start) as usize]), t.iter().all(|i| pos[*i as usize].z < -0.03))).collect();
+        frames += 1;
+        let mut seen = 0;
+        for &v in feet.iter().step_by(5) {
+            let p = skin(&pal, v as usize);
+            // sheets of cloth on the line through p: out when some lie ahead of it and none behind
+            let (mut behind, mut ahead, mut gap) = (false, false, f32::MAX);
+            for (q, back) in &cloth {
+                let side = |a: Vec3, b: Vec3| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+                let w = [side(q[1], q[2]), side(q[2], q[0]), side(q[0], q[1])];
+                let sum = w[0] + w[1] + w[2];
+                if sum.abs() > 1e-9 && w.iter().all(|x| x * sum >= 0.0) {
+                    let z = (q[0].z * w[0] + q[1].z * w[1] + q[2].z * w[2]) / sum;
+                    if z < p.z { behind = true } else if *back { ahead = true; gap = gap.min(z - p.z) }
+                }
+            }
+            if ahead && !behind { seen += 1; far = far.max(gap); }
+        }
+        out += (seen > 2) as usize;
+    }
+    (out, frames, far)
+}
+/// At ten metres a robe has few steps in a frame, but one in every frame while somebody walks (`every`).
+#[test]
+fn a_heel_stays_behind_the_back_of_a_robe_at_ten_metres() {
+    let prm = Params { substeps: 2, iterations: 1, ..Params::default() };
+    let mut t = (0, 0);
+    for fps in [20.0f32, 30.0, 60.0] {
+        for seed in [3u32, 9] {
+            let r = heels("crowd", seed, 0.4, fps, 1, prm);
+            t = (t.0 + r.0, t.1 + r.1);
+        }
+    }
+    assert!(t.0 * 20 < t.1, "a heel stands out in {} of {} frames", t.0, t.1);
+}
+
+/// The loose half of a wide sleeve falls down from an arm that is lifted sideways, and stays one cloth.
+#[test]
+fn a_wide_sleeve_hangs_from_a_lifted_arm() {
+    let c = human::generate(&resolve(json!({"seed": 5, "sex": 1, "age": 34, "year": 1600, "region": "east_asia", "clothing": ["kimono"]})));
+    let (pos, tris, inf, parts, body) = as_model(&c);
+    let infl = |v: usize| inf[v];
+    let m = sim::build(&ModelSrc { pos: &pos, tris: &tris, inf: &infl, parts, bones: bones(&c), body, cell_cloth: 0.05, cell_hair: 0.032 });
+    let loose: Vec<usize> = (0..m.rest.len()).filter(|&i| m.sleeve[i] && m.pin[i] < 0.7).collect();
+    assert!(loose.len() > 16, "{} loose places in two sleeves", loose.len());
+    let down = Vec3::new(0.0, -1.0, 0.0);
+    let pose = |k: f32| -> Vec<Mat4> {
+        // (the elbow out to the side, the hand before the chest)
+        let aim = [("upperarm_l", "lowerarm_l", down.lerp(Vec3::new(1.0, -0.1, 0.0), k)), ("lowerarm_l", "hand_l", down.lerp(Vec3::new(-0.8, 0.1, 0.6), k))];
+        human::drape::stance(&c.body, &aim).into_iter().map(|(q, p)| Mat4::from_rotation_translation(q, p)).collect()
+    };
+    let mut st = State::new(&m);
+    for f in 0..150 {
+        sim::step(&m, &mut st, &pose((f as f32 / 45.0).min(1.0)), &Params::default(), 1.0 / 30.0);
+    }
+    let left: Vec<usize> = loose.iter().copied().filter(|&i| m.rest[i].x > 0.0).collect();
+    let mean = left.iter().map(|&i| st.x[i].y - st.target[i].y).sum::<f32>() / left.len() as f32;
+    let torn = m.edges.iter().filter(|e| m.sleeve[e.0 as usize] && m.sleeve[e.1 as usize]).map(|&(a, b, l)| (st.x[a as usize] - st.x[b as usize]).length() / l.max(0.01)).fold(0.0, f32::max);
+    println!("SLEEVE {} loose, {:.0} mm down, longest {torn:.2}", left.len(), -mean * 1000.0);
+    assert!(mean < -0.02, "the loose cloth hangs {:.0} mm lower than a stiff bag", -mean * 1000.0);
+    assert!(torn < 2.0, "a thread is {torn} times as long");
 }
