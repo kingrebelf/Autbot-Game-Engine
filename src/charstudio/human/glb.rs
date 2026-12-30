@@ -80,6 +80,13 @@ impl Bin {
     }
 }
 
+/// The colour of the fine hairs that stand off cloth and catch the light at its edge: mostly that of the light, a third
+/// the dye's (entity.wgsl `redye` works it out again for another dye).
+fn fuzz(dye: [f32; 3], share: f32) -> [f32; 3] {
+    let l = 0.2 * dye[0] + 0.7 * dye[1] + 0.1 * dye[2];
+    dye.map(|d| ((l + (d - l) * 0.35) * share + 0.004 + 0.012 * share).min(1.0))
+}
+
 /// The glTF material of a piece (the renderer picks its shading from the name: skin, hair, cloth...). Cloth gets an
 /// explicit sheen of its own colour, dimmed: the renderer's default for a cloth name is meant for white base colours.
 fn material(p: &Piece, r: &super::profile::Resolved, tex: &mut dyn FnMut(&str) -> usize) -> Value {
@@ -122,7 +129,7 @@ fn material(p: &Piece, r: &super::profile::Resolved, tex: &mut dyn FnMut(&str) -
             let m = super::pack::mean_color(&p.tex);
             v["pbrMetallicRoughness"]["roughnessFactor"] = json!(rough);
             if matches!(p.mat, Mat::Cloth(_)) {
-                let c = [0, 1, 2].map(|i| (c[i] * m[i] * share + 0.004 + 0.012 * share).min(1.0));
+                let c = fuzz([0, 1, 2].map(|i| c[i] * m[i]), share);
                 v["extensions"] = json!({"KHR_materials_sheen": {"sheenColorFactor": c, "sheenRoughnessFactor": sheen}});
             }
         }

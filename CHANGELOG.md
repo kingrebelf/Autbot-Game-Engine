@@ -3913,6 +3913,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People up close: lips take their colour from the skin under them, eye colour goes with hair and skin (pale eyes are
   common only under fair hair), a hand on the strap of a bag closes round it, the hem of a shirt or T-shirt runs in one
   line across both legs, and headscarves hang loose in folds over the shoulders, with long hair put up under them.
+- People up close: the light edge of a shirt is nearly colourless, whatever colour a resident wears it in (a pale mint
+  one had a glowing green rim), and the waistband of trousers runs straight across the navel instead of dipping into it.
 
 ## 0.1.0
 

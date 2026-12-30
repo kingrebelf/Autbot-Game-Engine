@@ -93,6 +93,44 @@ fn waist_at(pat: &Pattern, b: Vec3) -> f32 {
     pat.waist - pat.dip * sstep(0.55, 0.95, side)
 }
 
+/// The edge of a waistband was cut on the bare skin: where that went over the navel it went up and in with it, a notch in
+/// the middle of the front. There it takes the curve of the edge on both sides (least squares, a parabola across).
+fn over_the_navel(c: &mut Cloth, pat: &Pattern, edge: &[bool], min: &[(Vec3, Vec3, f32)]) {
+    let on: Vec<usize> = (0..c.v.len()).filter(|&i| edge[i] && c.v[i].b.z > 0.3 && c.v[i].b.x.abs() < 0.9 && (c.v[i].b.y - waist_at(pat, c.v[i].b)).abs() < 0.05).collect();
+    let mut m = [[0.0f64; 6]; 3];
+    for &i in on.iter().filter(|&&i| c.v[i].b.x.abs() > 0.34) {
+        let (x, at) = (c.v[i].p.x as f64 * 10.0, c.v[i].p.to_array());
+        let f = [1.0, x, x * x];
+        for r in 0..3 {
+            (0..3).for_each(|k| m[r][k] += f[r] * f[k]);
+            (0..3).for_each(|k| m[r][3 + k] += f[r] * at[k] as f64);
+        }
+    }
+    if m[0][0] < 6.0 {
+        return;
+    }
+    for r in 0..3 {
+        let d = m[r][r];
+        if d.abs() < 1e-9 {
+            return;
+        }
+        (0..6).for_each(|k| m[r][k] /= d);
+        for q in (0..3).filter(|q| *q != r) {
+            let f = m[q][r];
+            (0..6).for_each(|k| m[q][k] -= f * m[r][k]);
+        }
+    }
+    for &i in &on {
+        // (higher or lower, further out or in, not sideways: the buckle of a belt goes by the cloth's own measure)
+        let (p, x) = (c.v[i].p, c.v[i].p.x as f64 * 10.0);
+        let [y, z] = [4, 5].map(|k| (m[0][k] + m[1][k] * x + m[2][k] * x * x) as f32);
+        let q = p.lerp(Vec3::new(p.x, y, z), 1.0 - sstep(0.28, 0.55, c.v[i].b.x.abs()));
+        // (and never in under the skin, or what is tucked in there)
+        let (on, n, o) = min[i];
+        c.v[i].p = q + n * (o - (q - on).dot(n)).max(0.0);
+    }
+}
+
 /// How far a place lies outside the neck opening.
 pub fn neck_field(b: Vec3, [r, scoop, vee]: [f32; 3]) -> f32 {
     let d = b - Vec3::new(0.0, 5.72, 0.10);
@@ -436,6 +474,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     let mut edge = vec![false; c.v.len()];
     c.loops().iter().flatten().for_each(|&i| edge[i as usize] = true);
     let min: Vec<(Vec3, Vec3, f32)> = c.v.iter().map(|v| (sn(v, &ward.soft), sn(v, &ward.soft_n).normalize_or(Vec3::Y), so(v) + pat.hand.gap)).collect();
+    if !trunk {
+        over_the_navel(&mut c, pat, &edge, &min);
+    }
     for _ in 0..(8.0 * (0.016 / len).max(0.5)) as usize {
         let y: Vec<Vec3> = c.v.iter().map(|v| v.p).collect();
         for i in 0..y.len() {

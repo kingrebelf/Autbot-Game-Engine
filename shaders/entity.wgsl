@@ -5822,7 +5822,11 @@ fn redye(o: PbrOut, dye: u32) -> PbrOut {
     to *= below;
     let k = to / max(p.tint, vec3f(0.004));
     p.albedo *= k;
-    p.sheen *= k;
+    // (the fuzz at the edge: glb.rs `fuzz` turned round for how much of it this stuff has, then worked out for the new
+    // dye. Scaled like the dye itself, a red shirt worn as a pale blue one had an edge of bright green)
+    let lw = vec3f(0.2, 0.7, 0.1);
+    let pile = clamp((dot(p.sheen, lw) - 0.004) / (dot(p.tint, lw) + 0.012), 0.0, 1.0);
+    p.sheen = mix(vec3f(dot(to, lw)), to, 0.35) * pile + 0.004 + 0.012 * pile;
     p.tint = to;
     // (nor is the same word on every chest: another print, or none)
     if (((bits >> 4u) & 63u) == 11u) {
