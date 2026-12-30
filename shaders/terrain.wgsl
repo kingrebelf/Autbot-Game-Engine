@@ -1164,11 +1164,14 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
         if (is_edge) {
             // The overlap strip is 4% of a cell wide: follow the slope just measured for the
             // normal instead of evaluating the whole terrain recipe again.
-            let ge = node_grid(node, g + edge * lap);
+            // (Beside water, where the ground changes within a few cm, only one of the two nodes at an edge reaches over,
+            // twice as far and a little under the other: with both, each strip showed its own edge of the snow.)
+            let by = 1.0 - smoothstep(3.0, 4.0, abs(h - g_wl));
+            let over = mix(vec2f(1.0), 2.0 * max(edge, vec2f(0.0)), by);
+            let ge = node_grid(node, g + edge * over * lap);
             let d = ge.off - gp.off;
             h += (dot(d, t1) * (hx1 - h) + dot(d, t2) * (hz1 - h)) / eps;
-            // (and beside water it dips a little under the neighbour: 2 cm at most)
-            h -= 0.35 * min(length(d), 0.06) * (1.0 - smoothstep(3.0, 4.0, abs(h - g_wl)));
+            h -= 0.25 * min(length(d), 0.12) * by;
             gp = ge;
         }
     }
