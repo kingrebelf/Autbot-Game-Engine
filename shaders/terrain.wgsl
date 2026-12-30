@@ -2978,9 +2978,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // stones and sticks along the same one).
     if (bio && wet_world && dist < 150.0 && h > wl + 0.6 && h < wl + 2.3 && bs.b.w > 0.3) {
         let coast = smoothstep(0.3, 0.6, bs.b.w) * (1.0 - smoothstep(0.02, 0.10, wl - body_sea(b)));
-        let up_by = h - wl - 0.22 * fbm3(wp, 1, 5u, 2u, 0x7e1u);
+        // (the noise only where a line can be: its bend is 0.22 m at most)
+        var up_by = 0.0;
+        if (coast > 0.0 && (abs(h - wl - 1.05) < 0.34 || abs(h - wl - 1.75) < 0.34)) { up_by = h - wl - 0.22 * fbm3(wp, 1, 5u, 2u, 0x7e1u); }
         let lines = (1.0 - smoothstep(0.03, 0.12, abs(up_by - 1.05))) + 0.75 * (1.0 - smoothstep(0.03, 0.12, abs(up_by - 1.75)));
-        let line = coast * lines * (0.35 + 0.65 * smoothstep(-0.40, 0.20, fbm3(wp, 1, 3u, 2u, 0x7e2u)));
+        var line = coast * lines;
+        if (line > 0.0) { line *= 0.35 + 0.65 * smoothstep(-0.40, 0.20, fbm3(wp, 1, 3u, 2u, 0x7e2u)); }
         if (line > 0.0) {
             // (threads: the crests of two noises, each drawn out along a way of its own)
             let t1 = 1.0 - abs(tnoise3(wp, 11, 0u, 0x7e6u).x) * 2.2;
