@@ -1002,6 +1002,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     let nl = (inv * nrm.as_dvec3()).as_vec3();
                     let steep = nrm.dot(up) < 0.95;
                     let scale = if steep && key.layer == 2 { Instance::quantize_scale(scale.min(0.9)) } else { scale };
+                    // (and those are bedded in the earth of the bank, not set on it like beads)
+                    let sink = if steep && key.layer == 2 { 0.020 * scale } else { sink };
                     // (every other single stone in the shallows is big enough to stand out of them: 0.29 of its scale is over the
                     // bed when it lies a tenth deep)
                     let (deep, tall) = (wlv - h, (wlv - h + 0.07) / 0.29);
@@ -1863,7 +1865,8 @@ fn strand_stone(body: &BodyData, p: crate::procgen::WPos, above: f32, river: &pr
     let (prob, arch, lo, hi) = if gravel { (0.03 + 0.67 * bar, ARCH_PEBBLES, 0.7, 2.2) } else { (0.02 + (0.12 + 0.22 * upland) * bar, ARCH_ROCK, 0.35, 1.2 + 1.3 * upland) };
     (r1 < prob * line).then(|| {
         let scale = Instance::quantize_scale(lo + (hi - lo) * t);
-        (arch, scale, if arch == ARCH_ROCK { 0.26 * scale } else { 0.0 })
+        // (a pebble that only touches the earth is a bead on it: they sit in it by a third)
+        (arch, scale, if arch == ARCH_ROCK { 0.26 * scale } else { 0.012 * scale })
     })
 }
 

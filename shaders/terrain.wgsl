@@ -1443,9 +1443,16 @@ fn ground_read(layer: i32, uv: vec2f, dx: vec2f, dy: vec2f) -> GroundRead {
 // out all that the short one still shows). Patches 11 m across go when a pixel covers 6 m, shrubs 5 m apart at 3 m, tussocks
 // 2.7 m apart at 1.6 m.
 struct Mosaic { tint: vec3f, slope: vec3f };
-// `kept`: 1 on a town's green. It is grazed and walked on: no shrubs, no tracks of its own (trails.rs lays those from the
-// streets), but tufts the beasts leave standing, and dark rank grass where the water stays.
-fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32) -> Mosaic {
+// `kept`: 1 on a town's green. It is shared out: one piece mown, the next grazed, a third left to stand for hay, each up to
+// a clear line. Tufts the beasts leave stand on it with their shade, sheep keep to narrow tracks of their own beside the
+// paths of people (trails.rs), and dark rank grass grows where the water stays. `sun`: where it stands, in body space.
+fn green_piece(id: f32) -> vec4f {
+    // (its colour, and how thick tufts stand in it)
+    if (id < 0.32) { return vec4f(1.20, 1.14, 0.98, 0.0); }
+    if (id < 0.70) { return vec4f(1.0, 1.0, 1.0, 0.55); }
+    return vec4f(0.78, 0.87, 0.74, 1.0);
+}
+fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32, sun: vec3f) -> Mosaic {
     let pw = w * (1.0 - smoothstep(2.6, 6.0, px));
     if (pw <= 0.0) { return Mosaic(vec3f(1.0), vec3f(0.0)); }
     let p = vnoise3(wp, 3, 5u, 61u);
@@ -1460,10 +1467,11 @@ fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32) -> Mosaic {
     // (the tufts fray every outline: a smooth one is a blot)
     let fray = 0.22 * tw * t.x + 0.26 * u.x;
     let q = p.x * 0.85 - drift * 0.5 + fray;
-    let soft_edge = edge + 0.16 * kept;
+    let soft_edge = edge;
     let tall = smoothstep(-soft_edge, soft_edge, q - 0.10);
     let grazed = smoothstep(-soft_edge, soft_edge, -q - 0.26);
-    var c = mix(vec3f(1.0), vec3f(0.64, 0.70, 0.60), tall) * mix(vec3f(1.0), vec3f(1.30, 1.16, 0.96), grazed);
+    let plain = 1.0 - 0.65 * kept;
+    var c = mix(vec3f(1.0), vec3f(0.64, 0.70, 0.60), tall * plain) * mix(vec3f(1.0), vec3f(1.30, 1.16, 0.96), grazed * plain);
     // (the tall patch stands knee-high: its near rim is lit or shaded)
     var g = p.yzw * (0.16 * tall * (1.0 - tall) * 4.0 * pw);
     let sw = (1.0 - smoothstep(1.4, 3.2, px)) * (1.0 - kept);
@@ -1483,8 +1491,28 @@ fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32) -> Mosaic {
     }
     // damp hollows of a green: rushes and rank grass, dark, with the yellow of the short turf round them
     if (kept > 0.0) {
-        let damp = smoothstep(0.10, 0.55, -drift + 0.5 * p.x + fray);
-        c *= mix(vec3f(1.0), vec3f(0.60, 0.70, 0.62), damp * kept);
+        let damp = smoothstep(0.34, 0.44 + 0.06 * px, -drift + 0.5 * p.x + 1.4 * fray);
+        c *= mix(vec3f(1.0), vec3f(0.70, 0.79, 0.68), damp * kept);
+        // (the pieces are some 30 m across, their borders nearly straight: a scythe follows a line, a flock a rope)
+        let lot = cells3n(wpos_add(wp, (vec3f(p.x, -p.x, p.x) * 0.9 + vec3f(t.x)) * 0.8), 1, 5u, 0x7c1u);
+        let mine = green_piece(lot.id);
+        let next = green_piece(lot.id2);
+        let inn = 0.5 + 0.5 * smoothstep(0.0, 0.02 + 0.05 * px, lot.d);
+        let sort = mix(next, mine, inn);
+        c *= mix(vec3f(1.0), sort.rgb, kept);
+        if (fw > 0.0) {
+            // tufts, and the shade each throws on the short turf behind it
+            let lim = mix(0.52, 0.20, sort.w);
+            let soft = 0.06 + 0.25 * px;
+            let tuft = smoothstep(lim, lim + soft, u.x / fw + 0.35 * t.x) * fw;
+            let back = smoothstep(lim, lim + soft, tnoise3(wpos_add(wp, sun * 0.42), 3, 1u, 73u).x + 0.35 * t.x) * fw;
+            c *= mix(vec3f(1.0), vec3f(0.74, 0.84, 0.66), tuft * kept) * (1.0 - 0.34 * kept * back * (1.0 - tuft));
+        }
+        // tracks of sheep: a foot or two wide, trodden to the earth in places and lost in others
+        let f = tnoise3(wp, 1, 5u, 0x7c2u);
+        let at = 32.0 * abs(f.x - 0.05) / max(length(f.yzw), 0.35);
+        let shown = (1.0 - smoothstep(0.16 + 0.35 * px, 0.34 + 0.8 * px, at + 0.12 * u.x)) * (1.0 - smoothstep(0.35, 1.2, px)) * smoothstep(-0.25, 0.15, p.x + 0.5 * t.x);
+        c = mix(c, vec3f(1.50, 1.24, 1.05), 0.62 * shown * kept);
     }
     // Tracks of beasts and people: they keep to one line along the edge of the taller grass and wear it down to pale
     // earth, a stride wide, plain in some places and lost in others. (The line is a contour of the field of patches.)
@@ -2504,10 +2532,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (tended.y > 0.0) {
             // mown turf is cut to its pale stems: duller than the meadow, straw in it, uneven from one yard to the next
             let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
-            let dull = mix(vec3f(k * 0.98, k * 1.06, k * 0.56), vec3f(k * 1.35, k * 1.12, k * 0.62), smoothstep(0.35, 0.75, var2 * 0.6 + patch_n * 0.4));
+            // (seen from further off the patches need the ragged edge that tufts give them: soft ones are watercolour)
+            let off_ = smoothstep(25.0, 80.0, dist);
+            var ragged = 0.0;
+            if (off_ > 0.0) { ragged = 0.22 * off_ * tnoise3(wp, 3, 1u, 0x7e3u).x * (1.0 - smoothstep(0.3, 0.8, fpm)); }
+            let dull = mix(vec3f(k * 0.98, k * 1.06, k * 0.56), vec3f(k * 1.35, k * 1.12, k * 0.62), mix(1.0, 0.45, off_) * smoothstep(0.35 + 0.12 * off_, 0.75 - 0.12 * off_, var2 * 0.6 + patch_n * 0.4 + ragged));
             // patches a stride or two across: clover, darker and bluer, dry spots, and here and there grass worn thin
-            let clover = smoothstep(0.52, 0.66, turf_n.x + 0.15 * turf_n.y);
-            let dry = smoothstep(0.52, 0.72, 1.0 - turf_n.x + 0.25 * (turf_n.y - 0.5));
+            let clover = smoothstep(0.52 + 0.05 * off_, 0.66 - 0.04 * off_, turf_n.x + 0.15 * turf_n.y + ragged);
+            let dry = smoothstep(0.52 + 0.07 * off_, 0.72 - 0.07 * off_, 1.0 - turf_n.x + 0.25 * (turf_n.y - 0.5) + ragged);
             var sward = dull * mix(vec3f(1.0), vec3f(0.75, 0.84, 0.74), 0.8 * clover);
             sward = mix(sward, vec3f(k * 1.55, k * 1.24, k * 0.66), 0.6 * dry) * (0.84 + 0.32 * turf_n.y);
             // tufts a hand wide and smaller, for as long as they are wider than a pixel or two
@@ -3605,9 +3637,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // From the air: a mosaic of tall and short grass with clear edges, and tussocks, rushes and knee-high shrubs dotted
         // over it. A meadow with nothing between the tufts and the hummocks is green paint from 100 m up. (At most
         // three noise lookups and one of the texture.)
-        let aw = sward_far * (1.0 - 0.35 * tended.y) * smoothstep(45.0, 140.0, dist);
+        let aw = sward_far * smoothstep(45.0, 140.0, dist);
         if (aw > 0.01) {
-            let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5, tended.y);
+            let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5, tended.y, G.sun_dir.xyz * rot);
             m.albedo *= mo.tint;
             let mg = rot * mo.slope;
             n = normalize(n - (mg - up * dot(mg, up)));

@@ -2536,6 +2536,35 @@ fn yard_worn(inside: f32, fw: f32, wq: vec2f) -> f32 {
     return smoothstep(0.12, 0.85, inside + frayed - island);
 }
 
+// People have crossed this sand: tracks of shoes, left and right in turn, each way across the open ground, plain here and
+// blown shut there. x: how deep this spot is trodden, y: how much of the rim pushed up round a sole.
+fn shoe_prints(q: vec2f, fw: f32) -> vec2f {
+    let see = 1.0 - smoothstep(0.018, 0.055, fw);
+    if (see <= 0.0) { return vec2f(0.0); }
+    var o = vec2f(0.0);
+    for (var k = 0u; k < 4u; k++) {
+        let a = 0.35 + 0.83 * f32(k);
+        let c = vec2f(cos(a), sin(a));
+        var p = vec2f(dot(q, c), dot(q, vec2f(-c.y, c.x)));
+        p.y += 0.30 * vn(vec2f(p.x * 0.23, 2.5 + 7.0 * f32(k)), 351u);
+        let lane = floor(p.y / 1.15);
+        let run = floor(p.x / 9.0);
+        if (h1(vec2f(lane, run), 352u + k) > 0.55) { continue; }
+        let pace = 0.66 + 0.10 * h1(vec2f(lane, 3.0), 356u);
+        let n = floor(p.x / pace);
+        let side = select(-1.0, 1.0, i32(n) % 2 == 0);
+        let j = vec2f(h1(vec2f(n, lane), 357u), h1(vec2f(n, lane), 358u)) - 0.5;
+        var d = vec2f((fract(p.x / pace) - 0.5) * pace - 0.12 * j.x, p.y - (lane + 0.5) * 1.15 - side * 0.095 - 0.05 * j.y);
+        d.y -= side * 0.18 * d.x;
+        // (a sole: long, narrower at the instep)
+        let wide = 0.043 + 0.010 * smoothstep(-0.02, 0.07, d.x) + 0.006 * smoothstep(0.03, 0.09, -d.x);
+        let r = length(d / vec2f(0.135, wide));
+        let left = 0.35 + 0.65 * h1(vec2f(n, lane), 359u);
+        o = max(o, left * vec2f(1.0 - smoothstep(0.70, 1.05, r), smoothstep(0.95, 1.15, r) * (1.0 - smoothstep(1.2, 1.75, r))));
+    }
+    return o * see;
+}
+
 // Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn, 8 bark mulch,
 // 16 a street of beaten earth in a town, 32 a railway's ballast.
 // 64 a footpath worn into the grass (trails.rs), 128 a yard or a way to a door, trodden bare (yards.rs).
@@ -2573,6 +2602,7 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
     var ruts = 0.0;
     var grown = 0.0;
     var kerb_stones = 0.0;
+    var few = 1.0;
     if ((layer & 16u) == 16u) {
         // feet, hooves and wheels over the whole width: beaten flat and pale in the middle, loose dust and sand blown
         // up along the walls
@@ -2612,6 +2642,38 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
         h += wave * 0.0022 * loose;
         rough -= 0.10 * trod * (1.0 - loose);
         ruts = max(ruts, 0.8 * max(trod * (1.0 - loose), way));
+        // where the land is dry the street is sand: blown into low drifts with a lip, with the wheels and shoes of the day in it
+        let sandy = smoothstep(2.3, 2.7, base.r / max(base.b, 1e-3));
+        if (sandy > 0.0) {
+            let lie = 0.75 * vn(wq * 0.19, 360u) + 0.35 * vn(wq * 0.61, 361u) + 0.10 * n;
+            let drift = sandy * (1.0 - 0.8 * way) * smoothstep(0.10, 0.17 + 0.4 * fw, lie);
+            b *= mix(vec3f(1.0), vec3f(1.17, 1.15, 1.10), drift);
+            // (its lip stands a finger's breadth over the trodden ground)
+            h += 0.022 * drift;
+            // ripples across the wind, a hand apart
+            let at_w = dot(wq, vec2f(0.83, 0.56)) * 58.0 + 3.2 * vn(wq * 1.3, 362u) + 1.6 * vn(wq * 3.7, 363u);
+            let rip = sin(at_w) * drift * (1.0 - smoothstep(0.02, 0.05, fw)) * smoothstep(-0.2, 0.3, vn(wq * 0.47, 364u) + 0.2);
+            h += 0.0045 * rip;
+            b *= 1.0 + 0.07 * rip;
+            // carts cross the open places too: tracks that come out of a drift and fade into the next
+            if (along < 1.0) {
+                let q = vec2f(dot(wq, vec2f(0.94, 0.34)), dot(wq, vec2f(-0.34, 0.94)));
+                let lane = floor(q.y / 7.0);
+                let axle = (fract(q.y / 7.0) - 0.5) * 7.0 + 1.3 * vn(vec2f(q.x * 0.05, lane * 3.0 + 0.5), 365u) + 0.12 * vn(vec2f(q.x * 0.5, lane * 3.0 + 1.5), 365u);
+                let off = abs(abs(axle) - 0.72);
+                let held = smoothstep(-0.10, 0.35, vn(vec2f(q.x * 0.10, lane * 5.0 + 0.5), 366u)) * (1.0 - 0.75 * drift) * (1.0 - along);
+                let cut = held * sandy * (1.0 - smoothstep(0.05, 0.12 + 0.4 * fw, off + 0.02 * fine)) * (1.0 - smoothstep(0.10, 0.35, fw));
+                b *= 1.0 - 0.26 * cut;
+                h += 0.007 * held * sandy * smoothstep(0.10, 0.16, off) * (1.0 - smoothstep(0.16, 0.30, off)) - 0.020 * cut;
+                ruts = max(ruts, cut);
+            }
+            let sole = shoe_prints(wq, fw) * sandy * (0.55 + 0.45 * drift) * smoothstep(-0.45, 0.0, vn(wq * 0.27, 367u) + 0.25);
+            h += 0.006 * sole.y - 0.017 * sole.x;
+            b *= 1.0 - 0.20 * sole.x + 0.05 * sole.y;
+            ruts = max(ruts, max(0.9 * drift, sole.x));
+            // (stones lie where the sand was blown off them, not one to every square metre)
+            few = mix(1.0, 0.10 + 1.3 * smoothstep(0.05, 0.55, vn(wq * 0.41, 368u) - 0.6 * drift), sandy);
+        }
     } else if ((layer & 6u) == 0u) {
         // two ruts a cart's width apart, wandering a little; washboard and hoof marks between
         let wander = 0.18 * vn(vec2f(uv.x * 0.11, 0.5), 265u) + 0.05 * vn(vec2f(uv.x * 0.9, 1.5), 265u);
@@ -2643,7 +2705,7 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
         ao = mix(1.0, t.ao, on);
     }
     // stones: a few in earth, everything in gravel, thrown out of the ruts
-    let clear = (1.0 - 0.75 * ruts) * (1.0 + 2.5 * kerb_stones);
+    let clear = (1.0 - 0.75 * ruts) * (1.0 + 2.5 * kerb_stones) * few;
     for (var k = 0u; k < 2u; k++) {
         let many = select(13.0, 41.0, k == 1u);
         let st = loose_stones(rot2(uv) * 0.5 + vec2f(f32(k) * 7.3), many, select(0.10, select(0.55, 0.95, k == 1u), gravel) * clear, 213u + k, fw);
