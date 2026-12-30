@@ -657,12 +657,12 @@ fn paint(kind: &str) -> Canvas {
         // a shirt worn loose is drawn from the armpits and gathers at the waist in a few soft folds: with none of them one of
         // a strong colour was a smooth skin of rubber
         for (m, seed) in [(1.0f32, 81u32), (-1.0, 91)] {
-            c.folds(t(1.70 * m, 3.4), 3, 0.50, 2.5, 0.90 * m, k * 1.5, 1.5, seed);
-            c.folds(t(1.25 * m, 1.3), 4, 0.48, 2.3, 0.35 * m, k * 1.4, 1.6, seed + 1);
-            c.folds(t(3.8 * m, 2.0), 4, 0.60, 2.6, -0.30 * m, k * 1.4, 1.6, seed + 2);
+            c.folds(t(1.70 * m, 3.4), 3, 0.50, 2.5, 0.90 * m, k * 2.5, 1.7, seed);
+            c.folds(t(1.25 * m, 1.3), 4, 0.48, 2.3, 0.35 * m, k * 2.4, 1.8, seed + 1);
+            c.folds(t(3.8 * m, 2.0), 4, 0.60, 2.6, -0.30 * m, k * 2.4, 1.8, seed + 2);
         }
-        c.folds(a(0.7, 2.2), 4, 0.42, 2.2, 0.16, k * 1.6, 1.4, 101);
-        c.folds(a(-1.5, 2.6), 3, 0.46, 1.8, -0.30, k * 1.4, 1.4, 102);
+        c.folds(a(0.7, 2.2), 4, 0.42, 2.2, 0.16, k * 2.5, 1.6, 101);
+        c.folds(a(-1.5, 2.6), 3, 0.46, 1.8, -0.30, k * 2.2, 1.6, 102);
     }
     // (suiting is dyed evenly: clouds of it looked like dust on a dark back)
     c.finish(if matches!(kind, "suit" | "coat") { 0.008 } else if knit { 0.03 } else { 0.035 }, match kind { "suit" | "coat" => 0.5, "knitwear" => 0.3, "hoodie" => 0.8, "tee" => 0.8, _ => 1.0 });
