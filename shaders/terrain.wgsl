@@ -1167,6 +1167,8 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
             let ge = node_grid(node, g + edge * lap);
             let d = ge.off - gp.off;
             h += (dot(d, t1) * (hx1 - h) + dot(d, t2) * (hz1 - h)) / eps;
+            // (and beside water it dips a little under the neighbour: 2 cm at most)
+            h -= 0.35 * min(length(d), 0.06) * (1.0 - smoothstep(3.0, 4.0, abs(h - g_wl)));
             gp = ge;
         }
     }
