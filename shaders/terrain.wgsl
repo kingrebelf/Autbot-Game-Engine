@@ -1130,6 +1130,14 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
             t2 = cross(gp.dir, t1);
         }
         eps = max(node.cell * (1.0 + k), 0.5);
+        // (At a node's border the strip that reaches over the neighbour follows the slope measured here. Measured away from the
+        // neighbour, it is not the slope of the neighbour's ground: at the crest of a brook's bank the strip stood two
+        // centimetres over it, a white spike in the edge of the snow. So beside water it is measured over the border.)
+        if (is_edge && abs(h - g_wl) < 4.0) {
+            let out = node_grid(node, g + edge).off - gp.off;
+            t1 *= select(1.0, -1.0, dot(out, t1) < 0.0);
+            t2 *= select(1.0, -1.0, dot(out, t2) < 0.0);
+        }
         g_gully_at = gully_at(node, gp, g);
         g_beside = grid_beside(node, g, gp, t1, t2, eps);
         let h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir, slot, g, k);
@@ -1156,13 +1164,7 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
         if (is_edge) {
             // The overlap strip is 4% of a cell wide: follow the slope just measured for the
             // normal instead of evaluating the whole terrain recipe again.
-            // (That slope was measured towards t1 and t2. On an edge that faces the other way it is not the slope of the
-            // neighbour's ground: on a steep bank the strip stood up to two centimetres over it, a white spike in the snow.
-            // So of the two nodes at an edge only the one that faces that way reaches over, twice as far.)
-            let ox = node_grid(node, g + vec2f(edge.x, 0.0)).off - gp.off;
-            let oy = node_grid(node, g + vec2f(0.0, edge.y)).off - gp.off;
-            let over = 2.0 * step(vec2f(0.0), vec2f(dot(ox, t1 + t2), dot(oy, t1 + t2)));
-            let ge = node_grid(node, g + edge * over * lap);
+            let ge = node_grid(node, g + edge * lap);
             let d = ge.off - gp.off;
             h += (dot(d, t1) * (hx1 - h) + dot(d, t2) * (hz1 - h)) / eps;
             gp = ge;
