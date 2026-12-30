@@ -3921,6 +3921,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   one had a glowing green rim), and the waistband of trousers runs straight across the navel instead of dipping into it.
 - Shirts, T-shirts, sweaters and dresses span from the chest to the waist instead of clinging to the hollow under it, which showed as
   dark spots on nearly every shirt. Shirt buttons are horn or pearl, whatever colour the shirt is worn in.
+- Shoes and boots turn with the foot in them. They followed the shin and the toes, so a heel stood off the foot at every step;
+  and long robes and gowns keep off the shoes under them, where a heel came out through the back of the cloth.
 
 ## 0.1.0
 
