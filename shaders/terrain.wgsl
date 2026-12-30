@@ -2589,14 +2589,6 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // (seedlings and moss make a thin green mat under the woodland grass, in patches a few metres across)
             let mat_w = smoothstep(0.36, 0.66, patch_n) * smoothstep(-0.25, 0.35, 0.5 * drift + 0.9 * (fl.a.a - 0.4)) * (1.0 - conif);
             fine = mix(fine, vec3f(fl_l) * vec3f(0.66, 0.78, 0.30), mix(0.14, 0.58, smoothstep(3.0, 14.0, dist)) * mat_w);
-            // (a few strides off single leaves are no longer seen, and the floor became one flat brown sheet, like bare earth: what
-            // is seen there is pale drifts of leaves on dark mould, a stride and a hand's breadth across)
-            let strides = smoothstep(5.0, 16.0, dist) * (1.0 - smoothstep(70.0, 140.0, dist)) * (1.0 - 0.6 * conif);
-            if (strides > 0.0) {
-                let heaps = tnoise3(wp, 1, 1u, 0x7f1u).x + 0.75 * tnoise3(wp, 3, 0u, 0x7f2u).x + 0.5 * tnoise3(wp, 9, 0u, 0x7f3u).x * (1.0 - smoothstep(25.0, 50.0, dist));
-                let pale = smoothstep(-0.18, 0.28, heaps);
-                fine *= mix(vec3f(1.0), mix(vec3f(0.50, 0.52, 0.52), vec3f(1.50, 1.46, 1.16), pale), strides);
-            }
             brown = mix(brown, fine * lie, near_w);
         }
         fl.a = vec4f(brown, fl.a.a);
@@ -3040,6 +3032,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (a gust turns the broadleaf crowns' pale undersides up; needles barely change)
     wood_far *= 1.0 + gust_far * 0.30 * (1.0 - 0.7 * i.conif);
     m.albedo = mix(m.albedo, mix(canopy_c * 0.75, wood_far, forest) * select(vec3f(1.0), mix(bs.a.rgb, vec3f(1.0), 0.5 * forest), bio), max(forest * smoothstep(45.0, 140.0, dist), edge_w * smoothstep(18.0, 70.0, dist)) * 0.9);
+    // (a few strides off single leaves are no longer seen, and the floor of a wood became one flat brown sheet, like bare
+    // earth: what is seen there is pale drifts of leaves on dark mould, a stride and a hand's breadth across, and seedlings,
+    // moss and thin grass in patches between)
+    let strides = forest * smoothstep(5.0, 14.0, dist) * (1.0 - smoothstep(80.0, 160.0, dist)) * (1.0 - 0.6 * conif) * (1.0 - rock_w) * (1.0 - peb_w);
+    if (strides > 0.0) {
+        let heaps = tnoise3(wp, 1, 1u, 0x7f1u).x + 0.75 * tnoise3(wp, 3, 0u, 0x7f2u).x + 0.6 * tnoise3(wp, 9, 0u, 0x7f3u).x * (1.0 - smoothstep(30.0, 60.0, dist));
+        let sprout = smoothstep(0.02, 0.30, tnoise3(wp, 1, 2u, 0x7f4u).x + 0.35 * heaps);
+        m.albedo *= mix(vec3f(1.0), mix(vec3f(0.48, 0.50, 0.50), vec3f(1.45, 1.40, 1.15), smoothstep(-0.25, 0.32, heaps)), strides);
+        m.albedo = mix(m.albedo, vec3f(dot(m.albedo, vec3f(0.3, 0.6, 0.1))) * vec3f(1.02, 1.12, 0.46), 0.65 * sprout * strides);
+    }
     m.roughness = g.b.z;
     // turf is a mat of blades, not a surface: no sheen towards a low sun
     m.roughness = mix(m.roughness, 0.88, (1.0 - forest) * (1.0 - soil_w) * (1.0 - peb_w) * (1.0 - rock_w) * (1.0 - sand_w));
@@ -3336,12 +3338,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let kv = select(select(vec3f(1.0, 0.0, 5.0), vec3f(0.0, 5.0, 1.0), lies.y <= least), vec3f(5.0, 1.0, 0.0), lies.x <= least);
             let b1 = tnoise3(wp, 1, 1u, 0x776u);
             let b2 = tnoise3(wp, 5, 1u, 0x777u);
-            let rp = rp0 * smoothstep(0.0, 0.06, next - least) * smoothstep(-0.35, 0.25, 0.8 * b1.x + 0.7 * b2.x - 0.3 * dr.x + 0.15);
-            let ph = fract(dot(kv, wp.f) + 1.7 * b1.x + 0.45 * b2.x);
-            let lee = smoothstep(0.66, 0.74, ph) * (1.0 - smoothstep(0.93, 1.0, ph));
-            let way = kv + 0.85 * b1.yzw + 1.12 * b2.yzw;
-            gs += way * (0.030 * rp * mix(1.45, -3.6, lee));
-            snow_dip += 0.34 * rp * lee;
+            let b3 = tnoise3(wp, 11, 0u, 0x77bu);
+            let rp = rp0 * smoothstep(0.0, 0.06, next - least) * smoothstep(-0.20, 0.45, 0.7 * b1.x + 1.1 * b2.x + 0.5 * b3.x - 0.2 * dr.x + 0.08);
+            let ph = fract(dot(kv, wp.f) + 1.9 * b1.x + 0.80 * b2.x + 0.16 * b3.x);
+            // (sharp at the crest, and the fall runs out softly into the next trough)
+            let lee = smoothstep(0.62, 0.68, ph) * (1.0 - smoothstep(0.72, 1.0, ph));
+            let way = kv + 0.95 * b1.yzw + 2.0 * b2.yzw + 1.76 * b3.yzw;
+            gs += way * (0.020 * rp * mix(1.3, -3.2, lee));
+            snow_dip += 0.15 * rp * lee;
         }
         // Now and then something small has trotted across: a row of paws that winds over the field, left and right in turn.
         // (The row is where a slow noise is nought; along it a print lies every half metre of the axis it runs along most.)
