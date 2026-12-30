@@ -2594,8 +2594,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let strides = smoothstep(5.0, 16.0, dist) * (1.0 - smoothstep(70.0, 140.0, dist)) * (1.0 - 0.6 * conif);
             if (strides > 0.0) {
                 let heaps = tnoise3(wp, 1, 1u, 0x7f1u).x + 0.75 * tnoise3(wp, 3, 0u, 0x7f2u).x + 0.5 * tnoise3(wp, 9, 0u, 0x7f3u).x * (1.0 - smoothstep(25.0, 50.0, dist));
-                let pale = smoothstep(-0.10, 0.45, heaps);
-                fine *= mix(vec3f(1.0), mix(vec3f(0.56, 0.55, 0.54), vec3f(1.42, 1.30, 1.02), pale), strides);
+                let pale = smoothstep(-0.18, 0.28, heaps);
+                fine *= mix(vec3f(1.0), mix(vec3f(0.50, 0.52, 0.52), vec3f(1.50, 1.46, 1.16), pale), strides);
             }
             brown = mix(brown, fine * lie, near_w);
         }
@@ -3330,18 +3330,18 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // the one that lies flattest on the ground is taken; where two are alike the ripples have died out.)
         let rp0 = (1.0 - smoothstep(7.0, 18.0, dist)) * (1.0 - 0.7 * quilt);
         if (rp0 > 0.0) {
-            let lies = abs(vec3f(dot(upb, vec3f(4.0, 1.0, -3.0)), dot(upb, vec3f(-3.0, 4.0, 1.0)), dot(upb, vec3f(1.0, -3.0, 4.0)))) * 0.196;
+            let lies = abs(vec3f(dot(upb, vec3f(5.0, 1.0, 0.0)), dot(upb, vec3f(0.0, 5.0, 1.0)), dot(upb, vec3f(1.0, 0.0, 5.0)))) * 0.196;
             let least = min(lies.x, min(lies.y, lies.z));
             let next = lies.x + lies.y + lies.z - least - max(lies.x, max(lies.y, lies.z));
-            let kv = select(select(vec3f(1.0, -3.0, 4.0), vec3f(-3.0, 4.0, 1.0), lies.y <= least), vec3f(4.0, 1.0, -3.0), lies.x <= least);
+            let kv = select(select(vec3f(1.0, 0.0, 5.0), vec3f(0.0, 5.0, 1.0), lies.y <= least), vec3f(5.0, 1.0, 0.0), lies.x <= least);
             let b1 = tnoise3(wp, 1, 1u, 0x776u);
             let b2 = tnoise3(wp, 5, 1u, 0x777u);
             let rp = rp0 * smoothstep(0.0, 0.06, next - least) * smoothstep(-0.35, 0.25, 0.8 * b1.x + 0.7 * b2.x - 0.3 * dr.x + 0.15);
             let ph = fract(dot(kv, wp.f) + 1.7 * b1.x + 0.45 * b2.x);
             let lee = smoothstep(0.66, 0.74, ph) * (1.0 - smoothstep(0.93, 1.0, ph));
             let way = kv + 0.85 * b1.yzw + 1.12 * b2.yzw;
-            gs += way * (0.050 * rp * mix(1.45, -3.6, lee));
-            snow_dip += 0.50 * rp * lee;
+            gs += way * (0.030 * rp * mix(1.45, -3.6, lee));
+            snow_dip += 0.34 * rp * lee;
         }
         // Now and then something small has trotted across: a row of paws that winds over the field, left and right in turn.
         // (The row is where a slow noise is nought; along it a print lies every half metre of the axis it runs along most.)
