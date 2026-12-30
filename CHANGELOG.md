@@ -3942,6 +3942,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People at arm's length: cloth is woven finer and flatter (a homespun sleeve was a waffle), a headcloth lies on the hair
   along its edge and on the shoulders below it, its threads no longer drawn out to steps, closed eyelids have skin and a
   fold instead of a photograph of an open eye pulled out, and curly hair is many narrow locks instead of few broad ones.
+- Shirts fall in soft folds from the armpits and at the waist, a fringe is cut from the hair beside the parting too and in
+  narrow locks, and the free hand of somebody who looks at a phone hangs down instead of in the air before the body.
 
 ## 0.1.0
 

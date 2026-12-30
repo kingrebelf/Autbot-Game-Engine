@@ -461,8 +461,10 @@ struct Own {
 impl Own {
     /// Does the hair that grows here (neutral head) hang over the forehead? Out to the temples, where it meets the
     /// hair of the sides: a narrower one leaves a strip of bare skin between the two.
+    /// (and from further back beside the parting, as a hairdresser takes it: cut off in a straight line, the hair fell to
+    /// both sides behind it and left a dark notch in its middle)
     fn in_fringe(&self, q: Vec3) -> bool {
-        self.fringe && q.z > 0.86 && q.x.abs() < 0.50 + 0.18 * sstep(1.08, 0.90, q.z)
+        self.fringe && q.z > 0.86 - 0.34 * sstep(0.42, 0.04, (q.x - self.part).abs()) && q.x.abs() < 0.50 + 0.18 * sstep(1.08, 0.90, q.z)
     }
 }
 
@@ -1457,6 +1459,8 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                     face[i] = glam::Quat::from_axis_angle(along, roll * (0.25 + 0.75 * t)) * face[i];
                 }
                 let w = x.wide * 0.001 * h.k * d.wide * (0.75 + 0.5 * j.u[3]) * (0.55 + 0.45 * j.r.grow) * if h.man && !up { 0.92 } else { 1.0 };
+                // (a fringe is many narrow locks: broad ones are strips of felt)
+                let w = w * if long && m.in_fringe(j.r.q) { 0.66 } else { 1.0 };
                 let k = (j.u[1] * 97.0) as usize;
                 let wavy = (long && m.wave > 0.55) || curly;
                 let tile = match x.kind {

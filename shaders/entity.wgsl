@@ -5868,6 +5868,16 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         if (pat >= 11u && pat <= 16u) { share = cloth_placed(pat, bits >> 10u, q, ext.yz, fw); } else { share = cloth_pattern(pat, q, fw); }
         (*s).albedo = mix((*s).albedo, two * two * min(shade, 1.6), share);
     }
+    // a strong dye: light that goes from thread to thread in a fold is coloured at every step, so its folds are deeper in
+    // colour than those of pale cloth, and some white light always comes back from the threads' outside. Without either a
+    // red shirt in the sun was one even patch, too bright to show any shape
+    let top = max(max(tint.r, tint.g), max(tint.b, 0.004));
+    let strong = smoothstep(0.55, 0.95, 1.0 - min(min(tint.r, tint.g), tint.b) / top) * smoothstep(0.06, 0.25, top);
+    if (strong > 0.0) {
+        let deep = clamp(dot((*s).albedo, vec3f(1.0)) / max(dot(tint, vec3f(1.0)), 0.004), 0.35, 1.15);
+        let c = (*s).albedo * mix(1.0, 0.80 * deep * deep, strong);
+        (*s).albedo = mix(c, vec3f(dot(c, vec3f(0.3, 0.6, 0.1)) + 0.012), 0.10 * strong);
+    }
     // what a few metres still show: cloth that has been washed and worn. The dye is uneven over a hand's breadth, paler
     // where it is rubbed, and small crumples lie between the folds. (Hide is scuffed instead: duller.)
     // (5, 17 and 52 cycles a metre; each fades as a pixel comes to cover it)
