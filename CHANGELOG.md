@@ -3958,7 +3958,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   ends of a scarf come out from under its loop and hang softly; linen shows the uneven threads it is spun of from a few
   metres; a hairline that goes back leaves no lone tuft on a bald forehead and has no ruler-straight edge at the temples.
 - Trousers have one seam in the middle and the fly's stitching on one side (it was on both, like a patch sewn on), and belt
-  buckles are bent from round steel.
+  buckles are bent from round steel. A hand in a trouser pocket no longer comes out through the cloth.
 
 ## 0.1.0
 

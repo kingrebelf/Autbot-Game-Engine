@@ -1031,7 +1031,7 @@ fn hold(at: &mut [Quat], ix: &Ix, side: usize, h: Hold, coat: bool, body: Quat) 
     let (upper, lower, hand, palm, bent) = match h {
         Hold::Hip => (Vec3::new(sg * 0.48, -0.74, -0.46), Vec3::new(-sg * 0.62, -0.60, 0.42), Vec3::new(-sg * 0.30, -0.55, 0.78), Vec3::new(-sg, -0.1, -0.2), 0.75),
         Hold::Pocket | Hold::Pockets if coat => (Vec3::new(sg * 0.34, -0.84, -0.42), Vec3::new(-sg * 0.30, -0.62, 0.72), Vec3::new(-sg * 0.70, -0.66, 0.10), Vec3::new(0.0, -0.2, -1.0), 0.8),
-        Hold::Pocket | Hold::Pockets => (Vec3::new(sg * 0.34, -0.86, -0.38), Vec3::new(-sg * 0.10, -0.90, 0.42), Vec3::new(-sg * 0.12, -0.98, 0.12), Vec3::new(-sg, 0.0, -0.25), 0.45),
+        Hold::Pocket | Hold::Pockets => (Vec3::new(sg * 0.34, -0.86, -0.38), Vec3::new(-sg * 0.10, -0.90, 0.42), Vec3::new(-sg * 0.17, -0.98, 0.02), Vec3::new(-sg, 0.0, -0.25), 0.45),
         Hold::Belt | Hold::Belts => (Vec3::new(sg * 0.46, -0.82, -0.34), Vec3::new(-sg * 0.22, -0.55, 0.80), Vec3::new(-sg * 0.18, -0.96, 0.10), Vec3::new(-sg * 0.25, 0.0, -1.0), 1.0),
         Hold::Grip => (Vec3::new(sg * 0.12, -0.96, 0.22), Vec3::new(-sg * 0.90, -0.05, 0.42), Vec3::new(-sg * 0.92, -0.10, -0.24), Vec3::new(-sg * 0.10, -0.15, -1.0), 1.25),
         Hold::Back => (Vec3::new(sg * 0.22, -0.92, -0.32), Vec3::new(-sg * 0.55, -0.76, -0.34), Vec3::new(-sg * 0.72, -0.68, 0.0), Vec3::new(0.0, 0.0, -1.0), 1.3),
@@ -1907,7 +1907,8 @@ fn bake(p: &Person, s: &Spec) -> Frames {
                 let goal = match kept {
                     // (the wrist in the cloth, and the hand down inside it)
                     Hold::Pocket | Hold::Pockets if st.coat => Vec3::new(sg * (sl.half_x * 0.84 - 0.006 * p.k), y, (z0 + z1) * 0.5 + (z1 - z0) * 0.25),
-                    Hold::Pocket | Hold::Pockets => Vec3::new(sg * (sl.half_x * 0.93 - 0.010 * p.k), y, (z0 + z1) * 0.5 + (z1 - z0) * 0.12),
+                    // (and far enough in: along the outside of the thigh, thumb and forefinger came out through the cloth)
+                    Hold::Pocket | Hold::Pockets => Vec3::new(sg * (sl.half_x * 0.90 - 0.016 * p.k), y, (z0 + z1) * 0.5 + (z1 - z0) * 0.07),
                     Hold::Belt | Hold::Belts => Vec3::new(sg * sl.half_x * 0.84, y, (z0 + z1) * 0.5 + (z1 - z0) * 0.5 * 0.58 + 0.034 * p.k),
                     Hold::Grip => {
                         // just under the other elbow, the palm's length inside it, and before the belly
