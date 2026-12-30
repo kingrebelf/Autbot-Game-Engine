@@ -305,6 +305,12 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
     } else {
         bs = biome_none();
     }
+    // (beside a brook it is green when the meadow is straw)
+    var verge = 0.0;
+    if (g_wl - body_sea(0u) > 0.5 && !mown && crop < 0 && h < g_wl + 3.6 && bs.a.w >= 0.0) {
+        verge = brook_verge(wp, h - g_wl, slope, bs.e.w) * smoothstep(0.5, 3.0, g_wl - body_sea(0u)) * (1.0 - g_delta) * (1.0 - smoothstep(0.2, 0.5, bs.d.z)) * (1.0 - smoothstep(0.3, 0.6, bs.b.w));
+        bs.a = vec4f(mix(bs.a.rgb, vec3f(0.94, 0.98, 0.70), 0.70 * verge), bs.a.w);
+    }
     let dens_forest = select(forest_density_f(0u, wp, sp.dir, h, slope, bs.d.x), 0.0, mown);
     // under trees grass and herbs keep to the light gaps, in clumps, instead of a thin even sprinkle
     let glade = smoothstep(0.32, 0.58, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5);
@@ -334,6 +340,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
             amount *= 1.0 - mix(0.75, 0.35, dry_turf) * smoothstep(st - 0.05, st + 0.05, (fbm3(wp, 5, 8u, 2u, 21u) * 0.5 + 0.5) * 0.55 + (fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5) * 0.25 + 0.1);
         }
     }
+    amount = max(amount, verge * (0.80 + 0.40 * rand_u(h0 + 26u)));
     // in the open every cell carries a tuft (thin places get shorter grass, not bare cells)
     if (crop < 0 && rand_u(h0) > amount * mix(1.7, 1.0, smoothstep(0.22, 0.62, dens_forest))) { return out; }
     if (crop >= 0) { amount = 1.0; }
@@ -356,6 +363,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         let tdry = g_sea_dry * tropical_dry_share(gcl.y);
         g_sea.z = max(g_sea.z, 0.85 * tdry);
         g_sea.w = min(g_sea.w, 1.0 - 0.25 * tdry);
+        g_sea.z *= 1.0 - 0.45 * verge;
     }
     let qs = vec4u(clamp(g_sea * vec4f(127.75, 31.0, 31.0, 62.0) - vec4f(0.0, 0.0, 0.0, 31.0) + 0.5, vec4f(0.0), vec4f(511.0, 31.0, 31.0, 31.0)));
     let nr = rot * nb;

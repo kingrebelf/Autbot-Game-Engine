@@ -321,6 +321,15 @@ fn fbm3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
     return a * 2.0 * (1.0 / (1.0 - pow(0.5, f32(octaves))));
 }
 
+// The green strip along a brook, 0..1: the flat ground a hand to three metres over its water, in patches that close up towards
+// it. `up_by`: height over the water, `arid`: of the biome. Twin of brook_verge in forest.rs.
+fn brook_verge(p: WPos, up_by: f32, slope: f32, arid: f32) -> f32 {
+    let band = smoothstep(0.30, 0.60, up_by) * (1.0 - smoothstep(2.2, 3.6, up_by)) * (1.0 - smoothstep(0.08, 0.18, slope));
+    if (band <= 0.0) { return 0.0; }
+    let close = 1.0 - smoothstep(0.5, 2.0, up_by);
+    return band * smoothstep(-0.25, 0.20, fbm3(p, 1, 2u, 2u, 0x7c1u) + 0.30 * close - 0.25 * smoothstep(0.4, 0.8, arid));
+}
+
 // fbm3 with its gradient per metre: (value, d/dx, d/dy, d/dz). Twin of fbm3g in procgen.rs.
 fn fbm3g(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> vec4f {
     var a = vec4f(0.0);

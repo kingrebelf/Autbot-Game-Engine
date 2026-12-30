@@ -2203,6 +2203,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // A brook carries its own banks along: earth, gravel and stones over whatever rock lies below. Bare rock shows where the
     // bank is a wall, and along a stretch here and there.
     var alluv = 0.0;
+    var verge = 0.0;
     var cut_bank = 0.0;   // how much this is the steep bank a brook has cut: bare earth in layers
     if (wet_world && h < wl + 3.5 && dist < 1500.0) {
         // (none on a beach: earth under the sand came up through every dent of it as a dark pock)
@@ -2212,6 +2213,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
         alluv *= 1.0 - smoothstep(0.32, 0.46, slope) * (1.0 - inland);
         cut_bank = alluv * inland * smoothstep(0.06, 0.16, slope + 0.10 * (var2 - 0.5)) * smoothstep(0.05, 0.35, h - wl + 0.4 * (var2 - 0.5));
         rock_w *= 1.0 - 0.95 * alluv;
+        // (where it lies flat it is the greenest ground there is: grass, sedge and weeds, up to the water)
+        if (bio && alluv * inland > 0.0 && dist < 900.0) {
+            // (asked at the datum under this spot, as grass.wgsl and forest.rs do: up here it is another noise altogether)
+            verge = alluv * inland * brook_verge(wpos_add(wp, (up * rot) * (-h)), h - wl, lay_slope, bs.e.w) * (1.0 - bs.e.z) * (1.0 - i.de.x) * (1.0 - smoothstep(0.2, 0.5, bs.d.z)) * (1.0 - smoothstep(500.0, 900.0, dist));
+        }
     }
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
     // (biomes: a shore of mud, peat or bedrock has no strand of sand and gravel)
@@ -2256,6 +2262,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         peb_w = max(peb_w, alluv * (0.25 + 0.6 * smoothstep(0.35, 0.60, patch_n + 0.4 * (var2 - 0.5))));
         // (no loose stone stays on it: they lie at its foot)
         peb_w *= 1.0 - 0.95 * cut_bank;
+        peb_w *= 1.0 - 0.85 * verge;
+        soil_w *= 1.0 - 0.88 * verge;
     }
     // Water sorts what it carries: the large stones lie in the bed and at its foot, gravel over them, and up on the crest of
     // the bank there is earth with a few stones left in it. One even cover from foot to crest looked like a paved dam.
@@ -2489,6 +2497,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var crack = 0.0;      // sun cracks in dry mud and the seams of a salt crust
     if (bio) {
         g.a = vec4f(g.a.rgb * bs.a.rgb, g.a.a);
+        if (verge > 0.0) { g.a = vec4f(mix(g.a.rgb, dot(g.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(0.95, 1.06, 0.46), 0.60 * verge), g.a.a); }
         // (a ledge in a sandstone wall holds a handful of dust: what grows there is thin, grey-green and half dead)
         let meagre = 0.75 * rk_k.z * smoothstep(80.0, 300.0, dist) * smoothstep(0.04, 0.12, max(slope, tri_slope));
         if (meagre > 0.0) { g.a = vec4f(mix(g.a.rgb, dot(g.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(1.45, 1.12, 0.62), meagre), g.a.a); }
@@ -2517,6 +2526,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (and wider still further off, where one pixel spans the whole fringe)
         let bfar = smoothstep(25.0, 200.0, dist);
         bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10 + 0.22 * cured * hollow);
+        bare_w *= 1.0 - 0.85 * verge;
         if (bare_w > 0.0) {
             var br: GroundTex;
             if (bare_m < 1.0) { br = ground_layer(bare_l1, uvf, dxf, dyf, near_w, FAR_SOFT); br.a = vec4f(br.a.rgb / ground_tone(bare_l1), br.a.a); }
@@ -3472,14 +3482,25 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // left. Plain, it was one smooth ramp along the water.
     let slip = side * (1.0 - snow_amt) * (1.0 - smoothstep(35.0, 80.0, dist)) * (1.0 - drowned);
     if (slip > 0.0) {
+        // (clods with a crisp rim each: the one that stands out catches the light along its edge and shades the next below it.
+        // Soft hollows alone looked brushed on.)
         let c1 = tnoise3(wp, 1, 0u, 0x7b1u);
-        let c2 = tnoise3(wp, 3, 0u, 0x7b2u);
-        let c3 = tnoise3(wp, 8, 0u, 0x7b3u) * (1.0 - smoothstep(12.0, 30.0, dist));
-        let cg = rot * (c1.yzw * 0.5 + c2.yzw * 0.8 + c3.yzw * 0.7);
-        n = normalize(n - (cg - geo_n * dot(cg, geo_n)) * (0.27 * slip));
-        let out = 0.7 * c1.x + 0.8 * c2.x + 0.7 * c3.x;
-        m.albedo *= mix(1.0, mix(0.68, 1.22, smoothstep(-0.55, 0.45, out)), slip);
-        m.ao *= 1.0 - 0.22 * slip * (1.0 - smoothstep(-0.55, 0.0, out));
+        let c3 = tnoise3(wp, 7, 0u, 0x7b3u);
+        let at = wpos_add(wp, c3.yzw * 0.012);
+        let broken = slip * smoothstep(-0.35, 0.15, c1.x);
+        let cl = cells3n(at, 4, 0u, 0x7b4u);
+        let cs = cells3n(at, 11, 0u, 0x7b5u);
+        let fine = 1.0 - smoothstep(8.0, 20.0, dist);
+        let r1 = 1.0 - smoothstep(0.03, 0.14, cl.d);
+        let r2 = (1.0 - smoothstep(0.05, 0.22, cs.d)) * fine;
+        let o1 = clamp((cl.id - cl.id2) * 3.0, -1.0, 1.0);
+        let o2 = clamp((cs.id - cs.id2) * 3.0, -1.0, 1.0);
+        let cg = rot * (cl.dir * (r1 * max(o1, 0.0)) + cs.dir * (0.6 * r2 * max(o2, 0.0)));
+        n = normalize(n + (cg - geo_n * dot(cg, geo_n)) * (0.75 * broken));
+        let dark = max(r1 * max(-o1, 0.0), 0.7 * r2 * max(-o2, 0.0));
+        m.albedo *= mix(1.0, (0.80 + 0.36 * cl.id) * (0.90 + 0.20 * mix(0.5, cs.id, fine)) * (1.0 - 0.55 * dark), broken);
+        m.albedo *= 1.0 + 0.14 * slip * clamp(c1.x, -1.0, 1.0);
+        m.ao *= 1.0 - 0.5 * broken * dark;
     }
     m.ao *= 1.0 - 0.2 * max(bed, 0.0);
     if (lump_fade > 0.0) {
