@@ -358,6 +358,15 @@ impl Look {
             "skin": {"tone": TONES[self.tone.min(5) as usize]},
             "detail": "crowd",
         });
+        // (one body is many people: drawn by the seed, thirteen of the twenty-four old men were bald, and so was
+        // half a street)
+        if !self.female && self.band >= 2 {
+            let style = match (self.band, self.variant) {
+                (3, 3) if self.tone % 2 == 1 => "bald",
+                (_, v) => ["short", "buzz", "short", "short"][(v as usize + self.tone as usize) % 4],
+            };
+            p["hair"] = json!({"style": style});
+        }
         if self.era != 0 {
             p["year"] = json!(self.era);
             p["region"] = json!(human::outfit::REGIONS[self.region as usize]);

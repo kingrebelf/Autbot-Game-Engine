@@ -597,8 +597,14 @@ pub fn weights(v: &Cv, ws: &[W], b: &Body, share: f32) -> W {
         // (it takes to the thighs soon below the hips: on somebody who sits it lies over them. Below the knee it takes
         // some of the shin's turn, so a long skirt hangs from the knees of a sitter)
         let k = sstep(0.0, 1.5, v.hang) * share;
+        // (a vertex follows four bones: with the hips as a fifth beside both thighs and both shins, one or the other was
+        // left out from one place to the next, a ragged step across the skirt at the knee)
+        let k = k + (1.0 - k) * sstep(-1.9, -3.2, v.b.y);
         let shin = 0.6 * sstep(-3.3, -4.6, v.b.y);
-        let left = sstep(-0.5, 0.5, v.b.x);
+        // (towards the feet it passes from one leg to the other over the whole width: a hem is one ring of cloth, and
+        // half of it on each leg tore open at every step)
+        let half = 0.5 + 1.7 * sstep(-1.5, -5.0, v.b.y);
+        let left = sstep(-half, half, v.b.x);
         let mut h = W::default();
         h.add(b.bone("pelvis"), 1.0 - k);
         for (side, x) in [("l", left), ("r", 1.0 - left)] {

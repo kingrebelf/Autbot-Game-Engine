@@ -241,7 +241,7 @@ pub(crate) fn fine_face(q: Vec3) -> bool {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-107";
+pub const GENERATOR_VERSION: &str = "charstudio-108";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -285,7 +285,11 @@ pub fn skin_look(r: &profile::Resolved) -> (String, String, [f32; 3]) {
     let race = if r.melanin > 0.7 { "african" } else if r.ancestry[2] > r.ancestry[0] { "asian" } else { "caucasian" };
     let sex = if r.sex >= 0.5 { "male" } else { "female" };
     let mut tex = format!("skin_{age}_{race}_{sex}");
-    let mean = pack::pack().skin_mean(&tex).1;
+    let (_, face, fore) = pack::pack().skin_mean(&tex);
+    // (the face's colour as it is drawn, with its flush taken back: measured by the photograph's, old faces of a middling
+    // tone came out as yellow as wax)
+    let calm = if age == "young" { 0.0 } else { pack::calm(&tex) };
+    let mean = [0, 1, 2].map(|i| face[i] + (fore[i] - face[i]) * calm);
     let want = albedo(r.melanin, blood(r));
     let tint = [0, 1, 2].map(|i| (want[i] / mean[i]).clamp(0.0, 1.0));
     // (without the hair MakeHuman's skins have painted on the scalp: it is another person's colour and hairline)
@@ -305,7 +309,7 @@ fn scalp_colour(r: &profile::Resolved) -> [f32; 3] {
 
 /// How red a person's blood shows: old skin is paler than its owner's was, with less blood under it.
 fn blood(r: &profile::Resolved) -> f32 {
-    r.redness * (1.0 - 0.5 * rig::sstep(40.0, 78.0, r.age))
+    r.redness * (1.0 - 0.3 * rig::sstep(40.0, 78.0, r.age))
 }
 
 /// What the renderer adds to the photographed skin close up (entity.wgsl `skin_close`), each 0..1: how dark it is, how

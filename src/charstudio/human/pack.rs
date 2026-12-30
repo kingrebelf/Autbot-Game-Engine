@@ -366,6 +366,17 @@ fn skin_relief(p: &Pack, base: &str) -> Option<image::RgbaImage> {
     Some(im)
 }
 
+/// How far a skin's flush is drawn towards its own forehead's colour (`skin`).
+pub fn calm(base: &str) -> f32 {
+    if base.starts_with("skin_old") {
+        0.65
+    } else if base.starts_with("skin_middleage") {
+        0.5
+    } else {
+        0.35
+    }
+}
+
 /// A skin with its painted scalp taken off (bald) and freckles put on.
 fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
     let mut im = p.jpeg(base)?.to_rgba8();
@@ -374,7 +385,7 @@ fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
     let fore = p.skin_mean(base).2;
     // the photographed people were flushed in patches, the old ones most: their colour is drawn towards the face's
     // own, keeping how light each place is (but for the lips)
-    let calm = if base.starts_with("skin_old") { 0.65 } else if base.starts_with("skin_middleage") { 0.5 } else { 0.35 };
+    let calm = calm(base);
     let zones = image::load_from_memory_with_format(SKIN_MAP_FILES[0], image::ImageFormat::Png).ok()?.to_rgba8();
     let lips = image::GrayImage::from_fn(zones.width(), zones.height(), |x, y| image::Luma([zones.get_pixel(x, y).0[1]]));
     let light = |c: [f32; 3]| 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];

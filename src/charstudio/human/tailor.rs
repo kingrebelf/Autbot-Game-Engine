@@ -182,6 +182,31 @@ impl Made {
                 (v.p.x, v.p.z) = (v.p.x * s, zc + (v.p.z - zc) * s);
             }
         }
+        // It goes where they go: moved by weights of its own, a skirt came through an apron in patches at every step.
+        const NEAR: f32 = 0.03;
+        let cell = |q: Vec3| (q / NEAR).floor().as_ivec3();
+        let mut at = std::collections::HashMap::<glam::IVec3, Vec<(Vec3, &W)>>::new();
+        for p in under {
+            for ((q, w), r) in p.pos.iter().zip(&p.weights).zip(&p.refs) {
+                if cut::arm(base[r[0] as usize]) <= 0.0 && q.y < hip + 0.1 {
+                    at.entry(cell(*q)).or_default().push((*q, w));
+                }
+            }
+        }
+        for (v, w) in self.cloth.v.iter().zip(self.ws.iter_mut()) {
+            let own = sstep(hip - 0.06, hip + 0.02, v.p.y);
+            if own >= 1.0 {
+                continue;
+            }
+            let c = cell(v.p);
+            let near: Vec<&(Vec3, &W)> = (0..125).filter_map(|i| at.get(&(c + glam::IVec3::new(i % 5 - 2, i / 5 % 5 - 2, i / 25 - 2)))).flatten().collect();
+            let Some(d) = near.iter().map(|q| q.0.distance(v.p)).min_by(f32::total_cmp) else { continue };
+            let of = |q: Vec3| (-((q.distance(v.p) - d) / 0.012).powi(2)).exp();
+            let sum: f32 = near.iter().map(|q| of(q.0)).sum();
+            let mut m = w.scaled(own);
+            near.iter().filter(|q| of(q.0) > 0.01).for_each(|q| m.mix(q.1, (1.0 - own) * of(q.0) / sum));
+            *w = m.limited();
+        }
     }
 }
 
@@ -540,6 +565,8 @@ fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: bool
     let form = ward.form();
     let u = ward.body.unit;
     let hips = ward.body.bone("pelvis");
+    // (a skirt to the ankles, behind: a short one, and any at the front, has to keep to each leg, or that comes out)
+    let long = sstep(-4.0, -6.0, c.v.iter().filter(|v| v.hang > 0.0).map(|v| v.b.y).fold(0.0, f32::min));
     let at = |t: &Touch| {
         let mut w = W::default();
         (0..3).for_each(|j| w.mix(&ward.w[t.r[j] as usize], t.w[j]));
@@ -560,7 +587,7 @@ fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: bool
         let x = m.m * v.p + m.t;
         // (a skirt is one cloth across both legs, a jacket's hem lies on each, a trouser leg is on its own)
         // (passing from leg to leg within a hand's width, the back of a coat folded over itself at every step)
-        let half = if heavy { 1.30 } else { 0.60 + 0.20 * sstep(0.4, 1.6, v.hang) };
+        let half = if heavy { 1.30 } else { 0.60 + 0.20 * sstep(0.4, 1.6, v.hang) + 0.45 * long * sstep(1.2, 3.6, v.hang) * sstep(0.2, -0.5, v.b.z) };
         let left = if v.hang == 0.0 && v.b.y < 0.0 { (v.b.x > 0.0) as u8 as f32 } else { sstep(-half, half, x.x / u) };
         let mut lies = W::default();
         let (mut sum, mut off) = (0.0, f32::MAX);
@@ -575,7 +602,7 @@ fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W], all: bool, heavy: bool
         }
         if sum > 0.0 {
             // (what stands far off the leg is not lifted by all of its swing)
-            let free = 0.45 * sstep(0.03, 0.13, off);
+            let free = 0.45 * sstep(0.03, 0.13, off) * if v.hang > 0.0 { sstep(-3.2, -1.9, v.b.y) } else { 1.0 };
             let mut n = w.scaled(1.0 - k);
             n.mix(&lies, k * (1.0 - free) / sum);
             n.add(hips, k * free);
