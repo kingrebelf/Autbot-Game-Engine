@@ -3404,6 +3404,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         snow_c += vec3f(2.2, 2.3, 2.4) * smoothstep(0.9965, 0.9990, dot(fc, hv)) * (1.0 - smoothstep(0.18, 0.42, length(gl.f - 0.5))) * (1.0 - smoothstep(8.0, 14.0, dist)) * smoothstep(0.3, 0.8, snow_amt);
     }
     m.albedo = mix(m.albedo, snow_c, snow_amt);
+    if (wl - body_sea(b) > 0.5 && h < wl + 4.0 && h > wl) { m.albedo = vec3f(select(0.0, 0.5, fract((h - wl) * 2.0) > 0.5), 0.5 * smoothstep(-0.3, 0.3, fbm3(wp, 1, 2u, 2u, 0x7c1u)), 0.6 * bs.e.w); }
     m.roughness = mix(m.roughness, 0.6 - 0.2 * snow_glaze, snow_amt);
     // Glaciers (glacier_field): bluish-white ice, crevassed across its flow where it steepens and at its margins,
     // dark stripes of moraine along it, whiter firn up in its cirques, a dirty snout, and grey outwash gravel below.

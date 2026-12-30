@@ -341,16 +341,9 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         }
     }
     amount = max(amount, verge * (0.80 + 0.40 * rand_u(h0 + 26u)));
-    if (g_wl - body_sea(0u) > 0.5 && h < g_wl + 4.0 && amount < 0.3) {
+    if (g_wl - body_sea(0u) > 0.5 && h < g_wl + 4.0 && h > g_wl) {
         amount = 1.0;
-        let up_by = h - g_wl;
-        var c = vec3f(1.5, 1.5, 1.5);
-        if (up_by < 0.3) { c = vec3f(1.5, 0.0, 0.0); }
-        else if (up_by > 3.0) { c = vec3f(1.5, 0.0, 1.5); }
-        else if (slope > 0.12) { c = vec3f(0.0, 0.0, 1.5); }
-        else if (bs.b.w > 0.3) { c = vec3f(1.5, 0.8, 0.0); }
-        else if (g_delta > 0.1) { c = vec3f(0.0, 1.5, 1.5); }
-        else if (brook_verge(wp, up_by, slope, bs.e.w) < 0.3) { c = vec3f(0.0, 0.0, 0.0); }
+        let c = vec3f(select(0.0, 1.5, fract((h - g_wl) * 2.0) > 0.5), 1.5 * smoothstep(-0.3, 0.3, fbm3(wp, 1, 2u, 2u, 0x7c1u)), 1.8 * bs.e.w);
         bs.a = vec4f(c, bs.a.w);
     }
     // in the open every cell carries a tuft (thin places get shorter grass, not bare cells)
