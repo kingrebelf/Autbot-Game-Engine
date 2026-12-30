@@ -1503,7 +1503,7 @@ fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32, sun: vec3f) -
         if (tw > 0.0) {
             // tufts, and the shade each throws on the short turf behind it
             let lim = mix(0.60, 0.33, sort.w);
-            let soft = 0.05 + 0.18 * px;
+            let soft = 0.15 + 0.16 * px;
             let tuft = smoothstep(lim, lim + soft, tnoise3(wp, 3, 2u, 0x7c3u).x + 0.55 * u.x + 0.25 * t.x) * tw;
             let back = smoothstep(lim, lim + soft, tnoise3(wpos_add(wp, sun * 0.6), 3, 2u, 0x7c3u).x + 0.55 * tnoise3(wpos_add(wp, sun * 0.6), 3, 1u, 73u).x + 0.25 * t.x) * tw;
             c *= mix(vec3f(1.0), vec3f(0.62, 0.74, 0.54), tuft * kept) * (1.0 - 0.45 * kept * back * (1.0 - tuft));
