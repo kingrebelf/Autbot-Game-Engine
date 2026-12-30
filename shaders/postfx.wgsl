@@ -1047,7 +1047,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         let xs = (xm - min(x.r, min(x.g, x.b))) / max(xm, 1e-3);
         // (not skin, sand and dry grass, orange to yellow: the steeper curve alone strengthens those enough, faces went orange)
         let earthy = smoothstep(0.10, 0.35, (x.g - x.b) / max(xm - min(x.r, min(x.g, x.b)), 1e-3)) * smoothstep(0.15, 0.40, xs);
-        c = clamp(xl + (x - xl) * (1.0 + punch * mix(0.22 * (1.0 - xs), -0.17, earthy)), vec3f(0.0), vec3f(1.0));
+        c = clamp(xl + (x - xl) * (1.0 + punch * mix(0.22 * (1.0 - xs), -0.24, earthy)), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);
     // in the dark the eye loses colour and what is left leans blue; what lamps and windows light keeps its own
