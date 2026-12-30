@@ -2344,7 +2344,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let brooks = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(0.03, 0.25, bs.b.w));
         sand_w *= 1.0 - (1.0 - bar) * brooks;
         // (it settles where the bank lies flat: on a steep one it hung over the water like wet cloth over a box)
-        sand_w *= 1.0 - brooks * smoothstep(0.012, 0.050, lay_slope + 0.010 * (patch_n - 0.5));
+        // (by the smooth slope: by that of the drawn triangles it was cut out in sheets with straight edges)
+        sand_w *= 1.0 - brooks * smoothstep(0.012, 0.050, slope + 0.010 * (patch_n - 0.5));
     }
     // (sand thins out over the stones it lies on: islands of one in the other for half a metre, not an outline as on a map)
     if (sand_w > 0.02 && sand_w < 0.98 && dist < 120.0) {
@@ -2374,7 +2375,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (stones hold on a bank up to some 25 degrees. On a steeper one, mostly seen along its side, flat pictures of them were
         // a heap of slivers)
         let brk = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl + 0.9, wl + 1.8, h)) * smoothstep(wl - 0.25, wl - 0.02, h);
-        let holds = 1.0 - brk * smoothstep(0.080, 0.140, lay_slope + 0.03 * tnoise3(wp, 3, 0u, 0x7e6u).x);
+        // (at the water's foot they have come to rest against each other, on somewhat steeper ground)
+        let gn6 = tnoise3(wp, 3, 0u, 0x7e6u).x;
+        let foot = 0.055 * (1.0 - smoothstep(0.16, 0.42, h - wl + 0.12 * gn6 + 0.16 * tnoise3(wp, 1, 0u, 0x7eau).x));
+        let holds = 1.0 - brk * smoothstep(0.080 + foot, 0.140 + foot, lay_slope + 0.03 * gn6);
         soil_w = max(soil_w, 0.95 * peb_w * (1.0 - holds));
         peb_w *= min(1.0 - side, holds);
         soil_w = max(soil_w, side);
@@ -3330,7 +3334,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let w_temp = place_temp(bio, i.clim.x, sin_lat);
     g_place_snow = winter_snow(g_sea_winter, w_temp, select(1.0, i.clim.y, bio)) * (1.0 - pool_w) * select(0.0, 1.0, (flags & 2u) != 0u) * (1.0 - vsf.y) * (1.0 - 0.85 * i.de.x);
     // (running water melts it off its bed and the edge of its banks)
-    let thawed = select(1.0, smoothstep(wl + 0.02, wl + 0.45 + 0.15 * brook, h + 0.3 * (var2 - 0.5)), wet_world);
+    var thaw_n = 0.3 * (var2 - 0.5);
+    if (brook > 0.0 && dist < 60.0 && h < wl + 1.6) { thaw_n += (0.34 * tnoise3(wp, 1, 1u, 0x783u).x + 0.10 * tnoise3(wp, 3, 0u, 0x784u).x) * brook * (1.0 - smoothstep(40.0, 60.0, dist)); }
+    let thawed = select(1.0, smoothstep(wl + 0.02, wl + 0.45 + 0.15 * brook, h + thaw_n), wet_world);
     // (close by, the slope of the ground itself: the drawn triangle's own cut the snow off along straight edges)
     // (and that is still only known at the grid's corners: noise of a stride and a hand's width breaks the edge up, else it
     // runs in saw teeth, one to a triangle)
@@ -3340,7 +3346,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (over the bank of a brook it lies as a thick soft quilt right down to where the water thaws it: by the slope of the
     // drawn triangles it ended there in flaps, like torn paper)
     let quilt = brook * (1.0 - smoothstep(wl + 1.3, wl + 2.6, h)) * edge_near;
-    let snow_slope = mix(slope, lay_slope, 0.2 * (1.0 - quilt) + 0.8 * smoothstep(40.0, 160.0, dist)) * (1.0 - 0.75 * quilt) + 0.14 * edge_n * smoothstep(0.02, 0.12, slope);
+    let snow_slope = mix(slope, lay_slope, 0.2 * (1.0 - quilt) + 0.8 * smoothstep(40.0, 160.0, dist)) * (1.0 - (0.75 + 0.20 * (1.0 - smoothstep(25.0, 60.0, dist))) * quilt) + 0.14 * (1.0 - quilt) * edge_n * smoothstep(0.02, 0.12, slope);
     // (a delta's wet mud flats and reed beds hold little snow, of either kind: tide and river water thaw them)
     let snow_raw = (1.0 - vsf.y) * max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(0.0, 0.04, bs.d.z) * smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.18, 0.50, snow_slope - snow_up * (0.10 + 0.14 * bed + 0.12 * gul_w * max(-gv, 0.0)) + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w) * (1.0 - 0.85 * i.de.x) * thawed;
     // On rough ground snow is not a coat of paint: it stays where the surface faces the sky and in the hollows of the
