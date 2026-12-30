@@ -108,6 +108,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
 ### Stones in brooks
+- The common inside a walled town is mown, grazed and left standing piece by piece, with tufts that throw shade, tracks of
+  sheep and single thorn bushes that keep off paths, walls and plots. From above it was soft yellow and green blotches.
+- Sand streets and squares of dry countries carry footprints, cart ruts that fade, low rippled drifts and stones in loose
+  company. No red gravel lies between the houses any more, and the rim of a square no longer draws its earth out into streaks.
+- Pebbles on steep brook banks sit in the earth instead of on it.
 - Loose stones and gravel in a brook are worn round, come in the colours of its bed and are wet at the foot. They were raw red chips
   with flat faces, and handfuls of gravel stuck out from steep banks over the water.
 - A stone that stands in a brook is wet and dark up to the waterline, and the current breaks on it and leaves a wake.

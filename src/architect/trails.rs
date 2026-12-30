@@ -86,14 +86,31 @@ impl Field {
     }
 }
 
+/// Whether a point lies inside a ring.
+fn within(p: Vec2, ring: &[Vec2]) -> bool {
+    let next = ring.iter().cycle().skip(1);
+    ring.iter().zip(next).filter(|(a, b)| (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)).count() % 2 == 1
+}
+
 fn band(a: Vec2, b: Vec2, w: f32) -> Obb {
     let d = b - a;
     Obb { c: (a + b) * 0.5, half: Vec2::new(d.length() * 0.5 + w * 0.5, w * 0.5), angle: -d.y.atan2(d.x) }
 }
 
-/// The footpaths of a walled town, each from its far end to the street or path it joins.
-pub(super) fn trails(plan: &SettlementPlan, ground: &dyn Fn(f32, f32) -> f32) -> Vec<Vec<Vec2>> {
-    let mut out = vec![];
+/// What the open ground of a walled town bears besides grass.
+#[derive(Default)]
+pub(super) struct Open {
+    /// the footpaths, each from its far end to the street or path it joins
+    pub paths: Vec<Vec<Vec2>>,
+    /// single thorn bushes and their size, where neither feet nor scythes come
+    pub bushes: Vec<(Vec2, f32)>,
+}
+
+/// One square of so many metres holds a bush at the most.
+const BUSH_LOT_M: f32 = 17.0;
+
+pub(super) fn open_ground(plan: &SettlementPlan, ground: &dyn Fn(f32, f32) -> f32) -> Open {
+    let mut out = Open::default();
     for w in plan.walls.iter().filter(|w| w.points.len() > 2 && !w.towers.is_empty()) {
         let ring: Vec<Vec2> = w.points.iter().map(|p| Vec2::from(*p)).collect();
         let (low, high) = ring.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
@@ -139,7 +156,24 @@ pub(super) fn trails(plan: &SettlementPlan, ground: &dyn Fn(f32, f32) -> f32) ->
             for i in line.iter().filter_map(|p| f.at(*p)).collect::<Vec<_>>() {
                 f.goal[i] = true;
             }
-            out.push(eased(&line));
+            out.paths.push(eased(&line));
+        }
+        // most of a common is kept clear: bushes stand in loose company, away from every way, wall and fence
+        let lots = (size / BUSH_LOT_M).ceil().as_ivec2();
+        for (x, y) in (0..lots.y).flat_map(|y| (0..lots.x).map(move |x| (x, y))) {
+            let dice = |k: u32| crate::noise::hashf(x, y, plan.seed as u32 ^ (0xb054 + k));
+            let p = low + (Vec2::new(x as f32, y as f32) + 0.15 + 0.7 * Vec2::new(dice(1), dice(2))) * BUSH_LOT_M;
+            let company = geom::value_noise(p.x / 45.0, p.y / 45.0, plan.seed ^ 0xb05);
+            if dice(0) > 0.75 * company || !within(p, &ring) {
+                continue;
+            }
+            let free = (0..16).all(|i| {
+                let q = p + Vec2::from_angle(i as f32 * std::f32::consts::TAU / 8.0) * if i < 8 { 1.8 } else { 3.6 };
+                f.at(q).is_some_and(|i| f.cost[i].is_finite() && !f.goal[i])
+            });
+            if free {
+                out.bushes.push((p, 0.55 + 0.75 * dice(3)));
+            }
         }
     }
     out
@@ -158,10 +192,21 @@ fn eased(line: &[Vec2]) -> Vec<Vec2> {
 }
 
 pub(super) fn draw_trails(pt: &mut Painter, plan: &SettlementPlan) {
-    let lines = {
+    let Open { paths: lines, bushes } = {
         let ground = pt.e.ground_fn();
-        trails(plan, &*ground)
+        open_ground(plan, &*ground)
     };
+    // (green thorn does not grow on the bare sand of a dry country's town)
+    let green = !matches!(pt.region.as_str(), "middle_east" | "sub_saharan_africa");
+    for (p, size) in bushes.into_iter().filter(|_| green) {
+        let y = pt.e.ground(p.x, p.y);
+        pt.put_tree("tree:bush", Vec3::new(p.x, y, p.y), size, json!({"kind": "bush"}));
+        // (an old one is a thicket: younger stems come up round its foot)
+        for k in 0..(size * 3.0) as u32 {
+            let q = p + Vec2::from_angle(k as f32 * 2.4 + size * 40.0) * (0.45 + 0.35 * size);
+            pt.put_tree("tree:bush", Vec3::new(q.x, pt.e.ground(q.x, q.y), q.y), size * (0.55 + 0.1 * k as f32), json!({"kind": "bush"}));
+        }
+    }
     for (k, line) in lines.iter().enumerate() {
         let mid = line[line.len() / 2];
         let origin = Vec3::new(mid.x, pt.e.ground(mid.x, mid.y), mid.y);
@@ -197,7 +242,8 @@ fn footpaths_lead_from_the_streets_to_the_towers() {
     plan.squares.push(super::settlement::Square { obb: square, ..Default::default() });
     let house = Obb { c: Vec2::new(0.0, 40.0), half: Vec2::new(14.0, 9.0), angle: 0.0 };
     plan.buildings.push(Site { obb: house, lot: Some(house), ..Default::default() });
-    let t = trails(&plan, &|_, _| 60.0);
+    let open = open_ground(&plan, &|_, _| 60.0);
+    let t = open.paths;
     assert_eq!(t.len(), 12);
     for line in &t {
         assert!(line.iter().all(|p| !house.contains(*p)), "through the house");
@@ -210,4 +256,10 @@ fn footpaths_lead_from_the_streets_to_the_towers() {
     });
     assert!(ends_ok);
     assert!(t.iter().any(|l| square.distance(*l.last().unwrap()) > 6.0), "some join a path that is there");
+    // bushes keep off the house, the square, the wall and the paths
+    assert!(open.bushes.len() > 3, "{} bushes", open.bushes.len());
+    for (b, _) in &open.bushes {
+        assert!(house.distance(*b) > 1.5 && square.distance(*b) > 1.5 && b.length() < 88.0, "a bush in the way at {b}");
+        assert!(t.iter().all(|l| geom::dist_point_poly(*b, l).0 > 1.0), "a bush on a path at {b}");
+    }
 }

@@ -2536,6 +2536,80 @@ fn yard_worn(inside: f32, fw: f32, wq: vec2f) -> f32 {
     return smoothstep(0.12, 0.85, inside + frayed - island);
 }
 
+// Slopes of town earth worked out where they are made, metres up per metre of ground (east, south). Taken from the heights
+// of neighbouring pixels, two by two, the rim of a print or a stone was a flight of steps.
+var<private> g_land_tilt: vec2f;
+
+// People have crossed this sand: tracks of shoes, left and right in turn, each way across the open ground, plain here and
+// blown shut there. How deep this spot is trodden, 0..1; `k` how much is left of them (into g_land_tilt too).
+fn shoe_prints(q: vec2f, fw: f32, k: f32) -> f32 {
+    let see = k * (1.0 - smoothstep(0.018, 0.055, fw));
+    if (see <= 0.0) { return 0.0; }
+    var o = 0.0;
+    var tilt = vec2f(0.0);
+    for (var w = 0u; w < 4u; w++) {
+        let a = 0.35 + 0.83 * f32(w);
+        let c = vec2f(cos(a), sin(a));
+        var p = vec2f(dot(q, c), dot(q, vec2f(-c.y, c.x)));
+        p.y += 0.20 * sin(p.x * 0.41 + 1.7 * f32(w)) + 0.11 * sin(p.x * 0.93);
+        let lane = floor(p.y / 1.15);
+        if (h1(vec2f(lane, floor(p.x / 9.0)), 352u + w) > 0.55) { continue; }
+        let pace = 0.66 + 0.10 * h1(vec2f(lane, 3.0), 356u);
+        let n = floor(p.x / pace);
+        let side = select(-1.0, 1.0, i32(n) % 2 == 0);
+        let j = vec2f(h1(vec2f(n, lane), 357u), h1(vec2f(n, lane), 358u)) - 0.5;
+        var d = vec2f((fract(p.x / pace) - 0.5) * pace - 0.12 * j.x, p.y - (lane + 0.5) * 1.15 - side * 0.095 - 0.05 * j.y);
+        d.y -= side * 0.18 * d.x;
+        // (a sole: long, narrower at the instep)
+        let half = vec2f(0.140, 0.044 + 0.010 * smoothstep(-0.02, 0.07, d.x) + 0.006 * smoothstep(0.03, 0.09, -d.x));
+        let r = length(d / half);
+        if (r > 1.8) { continue; }
+        let left = 0.35 + 0.65 * h1(vec2f(n, lane), 359u);
+        let t = clamp((r - 0.62) / 0.43, 0.0, 1.0);
+        let e = clamp((r - 1.05) / 0.70, 0.0, 1.0);
+        // up over the edge of the sole, down the rim of sand pushed out by it
+        let rise = 0.011 * 6.0 * t * (1.0 - t) / 0.43 - 0.005 * 6.0 * e * (1.0 - e) / 0.70;
+        let g = d / (half * half) / max(r, 0.05) * rise * left;
+        tilt += c * g.x + vec2f(-c.y, c.x) * g.y;
+        o = max(o, left * (1.0 - t));
+    }
+    g_land_tilt += tilt * (1.35 * see);
+    return o * see;
+}
+
+// Stones that lie loose on town earth (`q` in metres on the ground, `n` cells to the metre): cover, tone, how much of its
+// foot is in shade. They are half sunk, no two of one shape.
+fn earth_stones(q: vec2f, n: f32, share: f32, s: u32, fw: f32) -> vec3f {
+    let see = 1.0 - smoothstep(0.12, 0.45, fw * n);
+    if (see <= 0.0 || share <= 0.0) { return vec3f(0.0); }
+    let p = q * n;
+    let cell = vec2i(floor(p));
+    let f = fract(p);
+    // (no stone reaches further than half a cell: the four nearest cells will do)
+    let low = vec2i(select(vec2f(0.0), vec2f(-1.0), f < vec2f(0.5)));
+    var near = 9.0;
+    var d = vec2f(0.0);
+    var id = 0u;
+    for (var k = 0; k < 4; k++) {
+        let c = low + vec2i(k & 1, k >> 1u);
+        let bits = hash2(cell.x + c.x, cell.y + c.y, s);
+        let e = f - vec2f(c) - 0.2 - vec2f(vec2u(bits, bits >> 6u) & vec2u(63u)) * (0.6 / 63.0);
+        let far = select(dot(e, e), 9.0, f32(bits >> 20u) / 4096.0 > share);
+        if (far < near) { near = far; d = e; id = bits; }
+    }
+    if (near > 0.36) { return vec3f(0.0); }
+    // (longer one way than the other, and with a corner to it)
+    let a = f32((id >> 12u) & 255u) * 0.0246;
+    let l = vec2f(dot(d, vec2f(cos(a), sin(a))), dot(d, vec2f(-sin(a), cos(a))) * (1.25 + 0.6 * fract(a * 7.3)));
+    let size = 0.16 + 0.24 * fract(a * 3.7) * fract(a * 11.9);
+    let best = (length(l) + 0.25 * (abs(l.x) + abs(l.y))) / (1.25 * size);
+    let at = d / size;
+    let on = 1.0 - smoothstep(0.86, 1.0 + 0.5 * fw * n, best);
+    // (flat on top, round at the edge)
+    g_land_tilt -= at * (0.75 * best * best * on * see / max(length(at), 0.3));
+    return vec3f(on * see, fract(f32(id & 0xffffu) * 0.00731), see * (1.0 - on) * (1.0 - smoothstep(1.0, 1.45, best)));
+}
+
 // Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn, 8 bark mulch,
 // 16 a street of beaten earth in a town, 32 a railway's ballast.
 // 64 a footpath worn into the grass (trails.rs), 128 a yard or a way to a door, trodden bare (yards.rs).
@@ -2563,8 +2637,12 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
         return mt(b, top * 0.012 * show + m * 0.02, 0.95);
     }
     let gravel = (layer & 1u) == 1u;
+    // (a town's earth has its grain by the place, not by the street: at the rim of a square the street's own measure is drawn out
+    // into streaks)
+    let town = (layer & 16u) == 16u;
+    let gq = select(uv, wq, town);
     let n = fbm_aa(wq * 0.7, 5u, 211u, 0.7, fw);
-    let fine = fbm_aa(uv * 14.0, 4u, 212u, 14.0, fw);
+    let fine = fbm_aa(gq * 14.0, 4u, 212u, 14.0, fw);
     // damp and trodden places are darker, dust and dried clay pale
     var b = base * (0.80 + 0.26 * n) * (0.95 + 0.20 * fine);
     b = mix(b, b * vec3f(0.62, 0.58, 0.54), smoothstep(0.15, 0.7, vn(wq * 0.27, 264u) + 0.3 * n));
@@ -2573,7 +2651,8 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
     var ruts = 0.0;
     var grown = 0.0;
     var kerb_stones = 0.0;
-    if ((layer & 16u) == 16u) {
+    var few = 1.0;
+    if (town) {
         // feet, hooves and wheels over the whole width: beaten flat and pale in the middle, loose dust and sand blown
         // up along the walls
         let trod = clamp(0.75 + 0.5 * vn(wq * 0.23, 253u) - 0.13 * abs(uv.y), 0.0, 1.0);
@@ -2612,6 +2691,42 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
         h += wave * 0.0022 * loose;
         rough -= 0.10 * trod * (1.0 - loose);
         ruts = max(ruts, 0.8 * max(trod * (1.0 - loose), way));
+        // where the land is dry the street is sand: blown into low drifts with a lip, with the wheels and shoes of the day in it
+        let sandy = smoothstep(2.3, 2.7, base.r / max(base.b, 1e-3));
+        if (sandy > 0.0) {
+            let broad = vn(wq * 0.19, 360u);
+            let patch_ = vn(wq * 0.61, 361u);
+            let lie = 0.75 * broad + 0.35 * patch_ + 0.10 * n;
+            let drift = sandy * (1.0 - 0.8 * way) * smoothstep(0.10, 0.17 + 0.4 * fw, lie);
+            b *= mix(vec3f(1.0), vec3f(1.17, 1.15, 1.10), drift);
+            // (its lip stands a finger's breadth over the trodden ground)
+            h += 0.022 * drift;
+            // ripples across the wind, a hand apart
+            let see_w = drift * (1.0 - smoothstep(0.02, 0.05, fw));
+            if (see_w > 0.0) {
+                let at_w = dot(wq, vec2f(0.83, 0.56)) * 58.0 + 3.2 * vn(wq * 1.3, 362u) + 1.6 * fine;
+                let crest = see_w * smoothstep(-0.2, 0.3, 0.2 - patch_);
+                g_land_tilt += vec2f(0.83, 0.56) * (0.17 * cos(at_w) * crest);
+                b *= 1.0 + 0.08 * sin(at_w) * crest;
+            }
+            // carts cross the open places too: tracks that come out of a drift and fade into the next
+            if (along < 1.0 && fw < 0.35) {
+                let q = vec2f(dot(wq, vec2f(0.94, 0.34)), dot(wq, vec2f(-0.34, 0.94)));
+                let lane = floor(q.y / 7.0);
+                let axle = (fract(q.y / 7.0) - 0.5) * 7.0 + 1.3 * vn(vec2f(q.x * 0.05, lane * 3.0 + 0.5), 365u) + 0.07 * sin(q.x * 0.9 + lane);
+                let off = abs(abs(axle) - 0.72);
+                let held = smoothstep(-0.10, 0.35, vn(vec2f(q.x * 0.10, lane * 5.0 + 0.5), 366u)) * (1.0 - 0.75 * drift) * (1.0 - along);
+                let cut = held * sandy * (1.0 - smoothstep(0.05, 0.12 + 0.4 * fw, off + 0.02 * fine)) * (1.0 - smoothstep(0.10, 0.35, fw));
+                b *= 1.0 - 0.26 * cut;
+                h += 0.007 * held * sandy * smoothstep(0.10, 0.16, off) * (1.0 - smoothstep(0.16, 0.30, off)) - 0.020 * cut;
+                ruts = max(ruts, cut);
+            }
+            let sole = shoe_prints(wq, fw, sandy * (0.6 + 0.4 * drift) * smoothstep(-0.45, 0.0, 0.25 - broad));
+            b *= 1.0 - 0.40 * sole;
+            ruts = max(ruts, max(0.9 * drift, sole));
+            // (stones lie where the sand was blown off them, not one to every square metre)
+            few = mix(1.0, 0.10 + 1.3 * smoothstep(0.05, 0.55, -0.6 * broad - 0.7 * patch_ - 0.6 * drift), sandy);
+        }
     } else if ((layer & 6u) == 0u) {
         // two ruts a cart's width apart, wandering a little; washboard and hoof marks between
         let wander = 0.18 * vn(vec2f(uv.x * 0.11, 0.5), 265u) + 0.05 * vn(vec2f(uv.x * 0.9, 1.5), 265u);
@@ -2636,16 +2751,24 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
     var ao = 1.0;
     let far = smoothstep(0.03, 0.12, fw);
     if (far < 1.0) {
-        let t = ground_grain(S_SOIL, uv);
+        let t = ground_grain(S_SOIL, gq);
         let on = (1.0 - far) * (1.0 - 0.8 * grown);
         b *= mix(vec3f(1.0), t.c, on);
-        slope = t.g * on;
+        if (town) { g_land_tilt += t.g * (on * 0.6); } else { slope = t.g * on; }
         ao = mix(1.0, t.ao, on);
     }
     // stones: a few in earth, everything in gravel, thrown out of the ruts
-    let clear = (1.0 - 0.75 * ruts) * (1.0 + 2.5 * kerb_stones);
+    let clear = (1.0 - 0.75 * ruts) * (1.0 + 2.5 * kerb_stones) * few;
     for (var k = 0u; k < 2u; k++) {
         let many = select(13.0, 41.0, k == 1u);
+        if (town) {
+            // stones of the land itself, dusty, with a little shade where they stand in the earth
+            let es = earth_stones(wq + vec2f(f32(k) * 7.3), select(6.0, 21.0, k == 1u), 0.20 * clear, 213u + k, fw);
+            let own = mix(vec3f(dot(base, vec3f(0.33))), base, 0.72) * (0.50 + 0.62 * es.y);
+            b = mix(b * (1.0 - 0.42 * es.z), own, es.x);
+            rough = mix(rough, 0.85, es.x);
+            continue;
+        }
         let st = loose_stones(rot2(uv) * 0.5 + vec2f(f32(k) * 7.3), many, select(0.10, select(0.55, 0.95, k == 1u), gravel) * clear, 213u + k, fw);
         if (st.x > 0.0) {
             let grey = mix(vec3f(dot(base, vec3f(0.33))), base, 0.45) * (0.55 + 0.95 * st.y);
@@ -6038,6 +6161,8 @@ fn shade(i: VOut) -> vec4f {
     let duy = dpdy(uv);
     // the place on the ground (site metres), for what must run on from one piece of road to the next
     let wq = vec2f(dot(G.place[0], vec4f(i.rel, 1.0)), dot(G.place[1], vec4f(i.rel, 1.0)));
+    let dqx = vec2f(dot(G.place[0].xyz, dpx), dot(G.place[1].xyz, dpx));
+    let dqy = vec2f(dot(G.place[0].xyz, dpy), dot(G.place[1].xyz, dpy));
     g_blade_at = G.cam_pos.xz + i.rel.xz;
     let mid = i.flags & 255u;
     var layer = (i.flags >> 20u) & 255u;
@@ -6136,7 +6261,13 @@ fn shade(i: VOut) -> vec4f {
                 let tufts = 45.0 * exp2(-ceil(log2(max(fw * 45.0, 1.0))));
                 if (worn < 0.5 + 0.6 * vn(wq * tufts * 0.55, 341u)) { discard; }
             }
-            m = dirt(uv, base, fw, layer & ~(64u | 128u), wq, i.tint);
+            var fd = fw;
+            if ((layer & 16u) != 0u) {
+                g_dux = dqx;
+                g_duy = dqy;
+                fd = max(length(dqx), length(dqy));
+            }
+            m = dirt(uv, base, fd, layer & ~(64u | 128u), wq, i.tint);
             if ((layer & (64u | 128u)) != 0u) {
                 // the soil the lawn beside it shows where it is worn through, with dead grass trodden into its edges
                 let thatch = 1.0 - smoothstep(0.35, 1.0, worn + 0.2 * vn(wq * 1.3, 344u));
@@ -6251,8 +6382,8 @@ fn shade(i: VOut) -> vec4f {
         case 45u: { g_film = 0.7; }
         default: {}
     }
-    let dhx = dpdx(m.h) + dot(g_room_tilt, dux);
-    let dhy = dpdy(m.h) + dot(g_room_tilt, duy);
+    let dhx = dpdx(m.h) + dot(g_room_tilt, dux) + dot(g_land_tilt, dqx);
+    let dhy = dpdy(m.h) + dot(g_room_tilt, duy) + dot(g_land_tilt, dqy);
     // Puddles in the low spots of level roads, cobbles, paving and dirt while the puddles are full (G.wet.y)
     var pw = 0.0;
     let dist = length(i.rel);
