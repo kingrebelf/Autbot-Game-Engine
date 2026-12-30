@@ -801,7 +801,7 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
             if (close > 0.0 && o.d > o.hw - 0.5 && o.d < o.hw + 8.0) {
                 let ns = body_seed(b) ^ 0x6e0cu;
                 let a = vnoise3(p, 1, 2u, ns).x;
-                o.nick = close * (0.50 * a + 0.28 * vnoise3(p, 1, 1u, ns).x);
+                o.nick = close * (0.75 * a + 0.40 * vnoise3(p, 1, 1u, ns).x);
                 o.slump = close * smoothstep(0.02, 0.22, a);
             }
             // a brook runs in steps, pool by pool (see PlanetMap::at); from afar its slope is even
@@ -817,7 +817,7 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
                 o.rapid = on * smoothstep(max(lip, 0.45), max(lip, 0.45) + 0.10, run) * (1.0 - smoothstep(0.94, 1.0, run));
                 o.lv = mix(o.lv, lv, on);
                 o.steps = on;
-                o.d = max(o.d + small * rag * min(min(0.6 * o.hw, 1.2), o.hw - 1.05) * smoothstep(0.0, 0.8 * o.hw, o.d), 0.0);
+                o.d = max(o.d + small * clamp(1.5 * rag, -1.0, 1.0) * min(min(0.6 * o.hw, 1.2), o.hw - 1.05) * smoothstep(0.0, 0.8 * o.hw, o.d), 0.0);
             }
         }
         o.open = smoothstep(1.6 * o.vw + 4.0, o.reach, sqrt(best));

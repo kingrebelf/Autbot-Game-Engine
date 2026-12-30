@@ -2373,8 +2373,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         side = 0.95 * smoothstep(0.13, 0.23, lay_slope) * smoothstep(0.5, 3.0, wl - body_sea(b)) * strand * (1.0 - smoothstep(wl + 0.9, wl + 1.8, h));
         // (stones hold on a bank up to some 25 degrees. On a steeper one, mostly seen along its side, flat pictures of them were
         // a heap of slivers)
-        let brk = smoothstep(0.5, 3.0, wl - body_sea(b)) * strand * (1.0 - smoothstep(wl + 0.9, wl + 1.8, h)) * smoothstep(wl - 0.25, wl - 0.02, h);
-        let holds = 1.0 - brk * smoothstep(0.055, 0.105, lay_slope + 0.03 * tnoise3(wp, 3, 0u, 0x7e6u).x);
+        let brk = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl + 0.9, wl + 1.8, h)) * smoothstep(wl - 0.25, wl - 0.02, h);
+        let holds = 1.0 - brk * smoothstep(0.080, 0.140, lay_slope + 0.03 * tnoise3(wp, 3, 0u, 0x7e6u).x);
         soil_w = max(soil_w, 0.95 * peb_w * (1.0 - holds));
         peb_w *= min(1.0 - side, holds);
         soil_w = max(soil_w, side);
@@ -3340,7 +3340,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (over the bank of a brook it lies as a thick soft quilt right down to where the water thaws it: by the slope of the
     // drawn triangles it ended there in flaps, like torn paper)
     let quilt = brook * (1.0 - smoothstep(wl + 1.3, wl + 2.6, h)) * edge_near;
-    let snow_slope = mix(slope, lay_slope, 0.2 + 0.8 * smoothstep(40.0, 160.0, dist)) * (1.0 - 0.75 * quilt) + 0.14 * edge_n * smoothstep(0.02, 0.12, slope);
+    let snow_slope = mix(slope, lay_slope, 0.2 * (1.0 - quilt) + 0.8 * smoothstep(40.0, 160.0, dist)) * (1.0 - 0.75 * quilt) + 0.14 * edge_n * smoothstep(0.02, 0.12, slope);
     // (a delta's wet mud flats and reed beds hold little snow, of either kind: tide and river water thaw them)
     let snow_raw = (1.0 - vsf.y) * max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(0.0, 0.04, bs.d.z) * smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.18, 0.50, snow_slope - snow_up * (0.10 + 0.14 * bed + 0.12 * gul_w * max(-gv, 0.0)) + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w) * (1.0 - 0.85 * i.de.x) * thawed;
     // On rough ground snow is not a coat of paint: it stays where the surface faces the sky and in the hollows of the
@@ -3381,7 +3381,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         lip_shade = lip * smoothstep(0.02, 0.40, snow_amt) * (1.0 - cut);
         lip_roll = lip * (1.0 - smoothstep(0.50, 0.98, snow_amt));
         snow_amt = mix(snow_amt, cut, lip);
-        m.albedo *= 1.0 - 0.65 * lip_shade;
+        m.albedo *= 1.0 - 0.45 * lip_shade;
     }
     var snow_n = vec3f(0.0);
     var snow_glaze = 0.0;
@@ -3392,7 +3392,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (its light and dark only: snow has no colours of its own, and the blurred scan had pink and yellow clouds in it)
         snow_c *= mix(1.0, clamp(pow(dot(sn.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(G_SNOW), vec3f(0.3, 0.6, 0.1)), 1.4), 0.75, 1.08), near_w);
         // (old and wet at its edge: greyer, bluer where light goes through, and it turns down towards the water)
-        snow_c *= mix(vec3f(1.0), vec3f(0.74, 0.82, 0.90), lip_roll);
+        snow_c *= mix(vec3f(1.0), vec3f(0.84, 0.90, 0.95), lip_roll);
         snow_n = sn.w * near_w * 0.6;   // (more of it looked like plaster off a trowel)
     }
     // What the wind makes of a snow field: long low drifts, on them keen ridges a stride or two apart that all run its way

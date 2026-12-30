@@ -283,7 +283,7 @@ impl PlanetMap {
                 // a shelf half way up)
                 if little > 0.0 && out.d > out.hw - 0.5 && out.d < out.hw + 8.0 {
                     let a = vnoise3(p, 1, 2, self.seed ^ NICK_SEED).x;
-                    out.nick = little * (0.50 * a + 0.28 * vnoise3(p, 1, 1, self.seed ^ NICK_SEED).x);
+                    out.nick = little * (0.75 * a + 0.40 * vnoise3(p, 1, 1, self.seed ^ NICK_SEED).x);
                     out.slump = little * smoothstep(0.02, 0.22, a);
                 }
                 // a brook runs in steps: a pool as level as a table, then a short run over stones down to the next one. On flat
@@ -305,7 +305,7 @@ impl PlanetMap {
                     out.rapid = on * smoothstep(lip.max(0.45), lip.max(0.45) + 0.10, run) * (1.0 - smoothstep(0.94, 1.0, run));
                     out.lv = mix(out.lv, lv, on);
                     // (the edge is ragged, the middle always deep: or stones lay dry from bank to bank)
-                    out.d = (out.d + small * rag * (0.6 * out.hw).min(1.2).min(out.hw - 1.05) * smoothstep(0.0, 0.8 * out.hw, out.d)).max(0.0);
+                    out.d = (out.d + small * (1.5 * rag).clamp(-1.0, 1.0) * (0.6 * out.hw).min(1.2).min(out.hw - 1.05) * smoothstep(0.0, 0.8 * out.hw, out.d)).max(0.0);
                 }
             }
         }
