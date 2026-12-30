@@ -278,10 +278,12 @@ pub fn teleported(moved: Vec3, turn_degrees: f32, scale_change: f32) -> bool {
 /// How often a character's cloth is stepped, in frames: every frame up close, every 2nd past half of `reach` (where
 /// it has fewer substeps too), every 4th out of view (a crowd stands behind the camera as well as before it, and its
 /// shadows and reflections still move). In between the offsets stay as they were, relative to the moving body.
-pub fn every(seen: Option<(bool, f32)>, reach: f32) -> u64 {
+/// `strides`: somebody walks in cloth down to the shoes. A heel swings back faster than held cloth gives way to it and
+/// stood out through the back of a robe for a frame, ten times as often as with a step in every frame.
+pub fn every(seen: Option<(bool, f32)>, reach: f32, strides: bool) -> u64 {
     match seen {
         Some((false, _)) => 4,
-        Some((true, d)) if d > reach * 0.5 => 2,
+        Some((true, d)) if d > reach * 0.5 && !strides => 2,
         _ => 1,
     }
 }
@@ -364,7 +366,8 @@ pub fn run(e: &mut Engine, dt: f32) {
         }
         inst.waited += dt;
         // (the skinner keeps the offsets it has; skinning on the processor starts from none in every frame)
-        let pace = if on_gpu && inst.live && inst.state.ready() && Some(j.id) != body { every(cam.get(&j.base_vertex).copied(), dist_max) } else { 1 };
+        let strides = m.long && inst.xf.is_some_and(|(p0, ..)| Vec3::new(pos.x - p0.x, 0.0, pos.z - p0.z).length() > 0.2 * inst.waited);
+        let pace = if on_gpu && inst.live && inst.state.ready() && Some(j.id) != body { every(cam.get(&j.base_vertex).copied(), dist_max, strides) } else { 1 };
         if !(frame + j.id as u64).is_multiple_of(pace) {
             stats.held += 1;
             continue;

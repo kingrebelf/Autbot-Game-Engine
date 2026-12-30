@@ -3963,6 +3963,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   metres; a hairline that goes back leaves no lone tuft on a bald forehead and has no ruler-straight edge at the temples.
 - Trousers have one seam in the middle and the fly's stitching on one side (it was on both, like a patch sewn on), and belt
   buckles are bent from round steel. A hand in a trouser pocket no longer comes out through the cloth.
+- Long robes: a heel no longer shows through the back of the hem of somebody who walks some ten metres away (their cloth is
+  now worked out in every frame there). Wide sleeves of robes and kimonos hang from a raised arm instead of sticking out
+  like a stiff bag. Chinos and other soft trousers hang flat between crotch, knee and shoe, without soft dents down the leg.
 
 ## 0.1.0
 

@@ -88,7 +88,7 @@ stretch (nearly inextensible, softened by `stiffness`) and bending constraints; 
 pinned particle to its skinned target (stiffer as the pin rises), a tether that keeps it within `0.35 m x (1 - pin)`;
 then collisions. Fully pinned particles sit on their targets, which are interpolated through the substeps.
 
-**In a crowd** not everyone is stepped in every frame: past half of `cloth_distance` it is every 2nd frame, out of view
+**In a crowd** not everyone is stepped in every frame: past half of `cloth_distance` it is every 2nd frame (but every one for somebody walking in cloth down to the shoes), out of view
 every 4th, with the time in between made up (`held` in `cloth_state` counts those who waited). The offsets are relative
 to the moving body, so clothes follow it in every frame all the same.
 

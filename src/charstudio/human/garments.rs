@@ -535,6 +535,29 @@ fn pin(p: &mut Piece, m: &Made, ward: &Wardrobe, hem: f32) {
         "apron" => "apron",
         _ => "dress",
     };
+    if matches!(p.name.as_str(), "robe" | "kimono") {
+        // a wide sleeve hangs from the arm wherever that goes: what lies on the arm stays with it, what is away from it is
+        // free (bound to the arm alone, it stuck out from a raised elbow as a stiff bag)
+        let arms = ["l", "r"].map(|s| [b.at(&format!("upperarm_{s}")), b.at(&format!("lowerarm_{s}")), b.at(&format!("hand_{s}"))]);
+        let of_arm: Vec<bool> = b.bones.iter().map(|x| x.name.contains("arm") || x.name.contains("hand")).collect();
+        for (k, v) in p.pos.iter().enumerate() {
+            let w = &p.weights[k];
+            if (0..w.n as usize).filter(|&i| of_arm[w.b[i] as usize]).map(|i| w.w[i]).sum::<f32>() < 0.7 {
+                continue;
+            }
+            let j = &arms[(v.x < 0.0) as usize];
+            // (how far down the arm: 1 the elbow, 2 the wrist; how far from it)
+            let to = |a: Vec3, c: Vec3| {
+                let d = c - a;
+                let t = ((*v - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+                (t, (*v - a - d * t).length())
+            };
+            let (up, low) = (to(j[0], j[1]), to(j[1], j[2]));
+            let (t, off) = if up.1 < low.1 { up } else { (1.0 + low.0, low.1) };
+            let free = sstep(0.55, 1.05, off / b.unit) * sstep(0.35, 0.95, t);
+            p.pin[k] = 1.0 - free;
+        }
+    }
     p.sim = format!("cloth:{kind}");
 }
 

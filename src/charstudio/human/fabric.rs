@@ -520,19 +520,21 @@ fn paint(kind: &str) -> Canvas {
             // Long folds from where the cloth is held to where it is free, few and with an edge. (Many short ones that cross
             // are crumpled paper, evenly round ones dents in foam.)
             // from the crotch out over the thigh, in front and down the back of it
-            c.folds(l(2.0, -0.75), 4, 0.40, 2.6, -0.50, k * 2.6, 1.5, 21);
-            c.folds(l(-2.2, -1.1), 4, 0.46, 3.0, 0.55, k * 2.6, 1.6, 27);
+            // (soft cloth hangs flat between the places that hold it: its folds are short, narrow and keep to them)
+            let (len, deep, wide) = if jean { (1.0, 1.0, 1.0) } else { (0.72, 0.62, 0.82) };
+            c.folds(l(2.0, -0.75), 4, 0.40, 2.6 * len, -0.50, k * 2.6 * deep, 1.5 * wide, 21);
+            c.folds(l(-2.2, -1.1), 4, 0.46, 3.0 * len, 0.55, k * 2.6 * deep, 1.6 * wide, 27);
             // from the hip bone down the outside
-            c.folds(l(0.55, -1.0), 2, 0.55, 3.0, -1.15, k * 1.7, 1.6, 28);
+            c.folds(l(0.55, -1.0), 2, 0.55, 3.0, -1.15, k * 1.7 * deep * deep, 1.6, 28);
             // behind the knee, and what runs round from there to over it
-            c.folds(l(-1.65, -3.55), 5, 0.34, 2.9, 0.14, k * 3.0, 1.5, 19);
+            c.folds(l(-1.65, -3.55), 5, 0.34, 2.9 * len, 0.14, k * 3.0 * deep, 1.5 * wide, 19);
             // (they cross over the kneecap: deep in soft cloth, they left dents there)
             let knee = if jean { k } else { k * 0.55 };
-            c.folds(l(2.3, -3.5), 3, 0.40, 2.2, 0.38, knee * 2.2, 1.5, 26);
-            c.folds(l(0.8, -3.7), 3, 0.42, 2.0, -0.34, knee * 2.0, 1.5, 29);
+            c.folds(l(2.3, -3.5), 3, 0.40, 2.2, 0.38, knee * 2.2 * deep, 1.5 * wide, 26);
+            c.folds(l(0.8, -3.7), 3, 0.42, 2.0, -0.34, knee * 2.0 * deep, 1.5 * wide, 29);
             // a break over the shoe, and the cloth pushed up from there
-            c.folds(l(1.6, -6.65), 4, 0.30, 3.0, 0.10, k * 3.2, 1.5, 17);
-            c.folds(l(-1.6, -6.75), 4, 0.32, 2.9, -0.14, k * 3.0, 1.5, 18);
+            c.folds(l(1.6, -6.65), 4, 0.30, 3.0 * len, 0.10, k * 3.2 * deep, 1.5 * wide, 17);
+            c.folds(l(-1.6, -6.75), 4, 0.32, 2.9 * len, -0.14, k * 3.0 * deep, 1.5 * wide, 18);
         }
         if jean {
             // whiskers across the lap, the knee's own folds in front, honeycombs behind it
