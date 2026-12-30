@@ -1332,7 +1332,12 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
     let to_local = pt.local_frame(origin);
     let nx = (size.x / cell).ceil().max(1.0) as usize;
     let nz = (size.y / cell).ceil().max(1.0) as usize;
-    let skirt = if surface == "cobbles" || surface == "setts" { 0.45 } else { 0.6 };
+    // (sand and earth run out in a long low foot: a short one stood round a square as a dark step)
+    let skirt = match surface {
+        "cobbles" | "setts" => 0.45,
+        "earth" => 1.6,
+        _ => 0.6,
+    };
     // a grid over the patch plus a skirt all round that runs down under the grass
     let mut offs: Vec<f32> = vec![-size.x * 0.5 - skirt];
     offs.extend((0..=nx).map(|i| -size.x * 0.5 + size.x * i as f32 / nx as f32));

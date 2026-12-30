@@ -2573,7 +2573,7 @@ fn shoe_prints(q: vec2f, fw: f32, k: f32) -> f32 {
         tilt += c * g.x + vec2f(-c.y, c.x) * g.y;
         o = max(o, left * (1.0 - t));
     }
-    g_land_tilt += tilt * see;
+    g_land_tilt += tilt * (1.35 * see);
     return o * see;
 }
 
@@ -2713,7 +2713,7 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
                 ruts = max(ruts, cut);
             }
             let sole = shoe_prints(wq, fw, sandy * (0.6 + 0.4 * drift) * smoothstep(-0.45, 0.0, vn(wq * 0.27, 367u) + 0.25));
-            b *= 1.0 - 0.24 * sole;
+            b *= 1.0 - 0.40 * sole;
             ruts = max(ruts, max(0.9 * drift, sole));
             // (stones lie where the sand was blown off them, not one to every square metre)
             few = mix(1.0, 0.10 + 1.3 * smoothstep(0.05, 0.55, vn(wq * 0.41, 368u) - 0.6 * drift), sandy);

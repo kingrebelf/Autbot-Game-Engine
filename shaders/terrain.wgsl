@@ -1502,10 +1502,10 @@ fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32, sun: vec3f) -
         c *= mix(vec3f(1.0), sort.rgb, kept);
         if (tw > 0.0) {
             // tufts, and the shade each throws on the short turf behind it
-            let lim = mix(0.56, 0.16, sort.w);
+            let lim = mix(0.60, 0.33, sort.w);
             let soft = 0.05 + 0.18 * px;
-            let tuft = smoothstep(lim, lim + soft, tnoise3(wp, 3, 2u, 0x7c3u).x + 0.30 * u.x + 0.25 * t.x) * tw;
-            let back = smoothstep(lim, lim + soft, tnoise3(wpos_add(wp, sun * 0.6), 3, 2u, 0x7c3u).x + 0.30 * u.x + 0.25 * t.x) * tw;
+            let tuft = smoothstep(lim, lim + soft, tnoise3(wp, 3, 2u, 0x7c3u).x + 0.55 * u.x + 0.25 * t.x) * tw;
+            let back = smoothstep(lim, lim + soft, tnoise3(wpos_add(wp, sun * 0.6), 3, 2u, 0x7c3u).x + 0.55 * tnoise3(wpos_add(wp, sun * 0.6), 3, 1u, 73u).x + 0.25 * t.x) * tw;
             c *= mix(vec3f(1.0), vec3f(0.62, 0.74, 0.54), tuft * kept) * (1.0 - 0.45 * kept * back * (1.0 - tuft));
         }
         // tracks of sheep: a foot or two wide, trodden to the earth in places and lost in others
@@ -2222,7 +2222,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (in sandy country the bare ground is the sand itself. Earth laid over it by height came up between the ripples of
     // a dune, dark specks far out into the desert)
     // (feet wear a lawn thin in small spots)
-    soil_w = max(soil_w, 0.55 * tended.y * smoothstep(0.66, 0.84, 0.6 * turf_n.y + 0.5 * (1.0 - turf_n.x)));
+    soil_w = max(soil_w, (0.50 - 0.22 * smoothstep(20.0, 70.0, dist)) * tended.y * smoothstep(0.66, 0.84, 0.6 * turf_n.y + 0.5 * (1.0 - turf_n.x)));
     if (bio) { soil_w *= 1.0 - smoothstep(0.35, 0.65, bs.b.w) * (1.0 - smoothstep(0.2, 0.6, forest)); }
     // (biomes with rock pavement show bedrock on level ground too: lava, summits, desert floors)
     // (blown sand lies at its angle of repose: the slip face of a dune is sand, not bedrock)
@@ -2538,12 +2538,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let off_ = smoothstep(25.0, 80.0, dist);
             var ragged = 0.0;
             if (off_ > 0.0) { ragged = 0.22 * off_ * tnoise3(wp, 3, 1u, 0x7e3u).x * (1.0 - smoothstep(0.3, 0.8, fpm)); }
-            let dull = mix(vec3f(k * 0.98, k * 1.06, k * 0.56), vec3f(k * 1.35, k * 1.12, k * 0.62), mix(1.0, 0.25, off_) * smoothstep(0.35 + 0.12 * off_, 0.75 - 0.12 * off_, var2 * 0.6 + patch_n * 0.4 + ragged));
+            let dull = mix(mix(vec3f(k * 0.98, k * 1.06, k * 0.56), vec3f(k * 1.08, k * 1.05, k * 0.61), off_), vec3f(k * 1.35, k * 1.12, k * 0.62), mix(1.0, 0.25, off_) * smoothstep(0.35 + 0.12 * off_, 0.75 - 0.12 * off_, var2 * 0.6 + patch_n * 0.4 + ragged));
             // patches a stride or two across: clover, darker and bluer, dry spots, and here and there grass worn thin
             let clover = smoothstep(0.52 + 0.05 * off_, 0.66 - 0.04 * off_, turf_n.x + 0.15 * turf_n.y + ragged);
             let dry = smoothstep(0.52 + 0.07 * off_, 0.72 - 0.07 * off_, 1.0 - turf_n.x + 0.25 * (turf_n.y - 0.5) + ragged);
-            var sward = dull * mix(vec3f(1.0), vec3f(0.75, 0.84, 0.74), 0.8 * clover);
-            sward = mix(sward, vec3f(k * 1.55, k * 1.24, k * 0.66), 0.6 * dry) * (0.84 + 0.32 * turf_n.y);
+            var sward = dull * mix(vec3f(1.0), vec3f(0.75, 0.84, 0.74), (0.8 - 0.35 * off_) * clover);
+            sward = mix(sward, vec3f(k * 1.42, k * 1.22, k * 0.70), (0.6 - 0.25 * off_) * dry) * (0.84 + 0.32 * turf_n.y);
             // tufts a hand wide and smaller, for as long as they are wider than a pixel or two
             if (dist > 10.0 && fpm < 0.30) {
                 let gr = 0.8 * tnoise3(wp, 3, 0u, 0x7e1u).x * (1.0 - smoothstep(0.10, 0.30, fpm)) + select(0.0, tnoise3(wp, 9, 0u, 0x7e2u).x * (1.0 - smoothstep(0.03, 0.10, fpm)), fpm < 0.10);
