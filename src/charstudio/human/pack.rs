@@ -351,6 +351,58 @@ fn mask_at(m: &image::GrayImage, size: u32, x: u32, y: u32) -> f32 {
     (g(x0, y0) * (1.0 - tx) + g(x1, y0) * tx) * (1.0 - ty) + (g(x0, y1) * (1.0 - tx) + g(x1, y1) * tx) * ty
 }
 
+/// Where the skin of the upper lids lies in the pictures of the skin: 1 at the lid's edge, falling to 0 where a blink no
+/// longer moves it. (The people were photographed with open eyes: these few texels hold the edge of the iris and lashes,
+/// and a closing lid pulls them out to four times their height.)
+fn lid_map() -> &'static image::GrayImage {
+    static M: OnceLock<image::GrayImage> = OnceLock::new();
+    M.get_or_init(|| {
+        const N: u32 = 2048;
+        let p = pack();
+        let d = super::face::movement("blink");
+        let most = d.iter().map(|v| -v.y).fold(1e-6, f32::max);
+        let t: Vec<f32> = d.iter().map(|v| (-v.y / most).clamp(0.0, 1.0)).collect();
+        let mut im = image::GrayImage::new(N, N);
+        for tri in &p.body_tri {
+            let k = tri.map(|i| t[p.body_v[i as usize] as usize]);
+            if k.iter().all(|x| *x < 0.004) {
+                continue;
+            }
+            let [a, b, c] = tri.map(|i| p.body_uv[i as usize].map(|x| x * N as f32 - 0.5));
+            let area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+            if area.abs() < 1e-6 {
+                continue;
+            }
+            let lo = [0, 1].map(|j| a[j].min(b[j]).min(c[j]).floor().max(0.0) as u32);
+            let hi = [0, 1].map(|j| (a[j].max(b[j]).max(c[j]).ceil() as u32).min(N - 1));
+            for y in lo[1]..=hi[1] {
+                for x in lo[0]..=hi[0] {
+                    let q = [x as f32, y as f32];
+                    let wb = ((q[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (q[1] - a[1])) / area;
+                    let wc = ((b[0] - a[0]) * (q[1] - a[1]) - (q[0] - a[0]) * (b[1] - a[1])) / area;
+                    let wa = 1.0 - wb - wc;
+                    if wa.min(wb).min(wc) >= -0.01 {
+                        let v = ((wa * k[0] + wb * k[1] + wc * k[2]).clamp(0.0, 1.0) * 255.0) as u8;
+                        let c = im.get_pixel_mut(x, y);
+                        c.0[0] = c.0[0].max(v);
+                    }
+                }
+            }
+        }
+        // (a little over its edge, which is read between two texels)
+        for _ in 0..3 {
+            let o = im.clone();
+            for (x, y, c) in im.enumerate_pixels_mut().filter(|(x, y, c)| c.0[0] == 0 && *x > 0 && *y > 0 && *x < N - 1 && *y < N - 1) {
+                let m = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)].map(|(i, j)| o.get_pixel(i, j).0[0]).into_iter().max().unwrap_or(0);
+                if m > 100 {
+                    c.0[0] = m;
+                }
+            }
+        }
+        im
+    })
+}
+
 /// The photographs' relief. It was read off their lightness, so it holds folds and lines, but also every mottle and the
 /// stubble of shaved heads as bumps: it is halved on the face (skin_close adds the pores) and taken off the scalp.
 fn skin_relief(p: &Pack, base: &str) -> Option<image::RgbaImage> {
@@ -358,7 +410,7 @@ fn skin_relief(p: &Pack, base: &str) -> Option<image::RgbaImage> {
     let m = p.jpeg("scalp")?.to_luma8();
     let size = im.width();
     for (x, y, c) in im.enumerate_pixels_mut() {
-        let k = 0.5 * (1.0 - 0.94 * mask_at(&m, size, x, y));
+        let k = 0.5 * (1.0 - 0.94 * mask_at(&m, size, x, y)) * (1.0 - super::rig::sstep(0.05, 0.3, mask_at(lid_map(), size, x, y)));
         for i in 0..2 {
             c.0[i] = (127.5 + (c.0[i] as f32 - 127.5) * k).round() as u8;
         }
@@ -398,6 +450,23 @@ fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
         let l = light(v) / lf;
         for i in 0..3 {
             c.0[i] = enc(v[i] + (fore[i] * l - v[i]) * k);
+        }
+    }
+    // the upper lids: their own thin skin, a little darker and redder than the forehead, with the fold they close from
+    let lids = lid_map();
+    let step = super::rig::sstep;
+    for (x, y, c) in im.enumerate_pixels_mut() {
+        let t = at(lids, x, y);
+        if t < 0.03 {
+            continue;
+        }
+        let n = 1.0 + 0.05 * noise(x, y, 11) + 0.05 * noise(x / 3, y / 3, 12);
+        let fold = 1.0 - 0.24 * (-((t - 0.20) / 0.07).powi(2)).exp();
+        let edge = 1.0 - 0.30 * step(0.86, 0.99, t);
+        let k = 0.92 * step(0.05, 0.32, t);
+        for (i, tone) in [0.90, 0.80, 0.77].iter().enumerate() {
+            let v = dec(c.0[i]);
+            c.0[i] = enc((v + (fore[i] * tone * n - v) * k) * fold * edge);
         }
     }
     for a in args {

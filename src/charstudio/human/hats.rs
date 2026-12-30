@@ -159,7 +159,8 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
         let puff = |v: &Cv| -> f32 {
             match k {
                 "bonnet" => 0.16 + 0.20 * sstep(0.2, -0.8, v.b.z),
-                "headscarf" => 0.12 + 0.05 * sstep(0.0, -0.9, v.b.z),
+                // (close to the hair along its edge: standing off, one saw the sky between the two, and a black gap below it)
+                "headscarf" => 0.12 + 0.05 * sstep(0.0, -0.9, v.b.z) - 0.055 * sstep(0.30, 0.0, edge(v.b)) * sstep(6.9, 7.5, v.b.y),
                 _ => 0.11 + 0.10 * sstep(0.1, -0.8, v.b.z),
             }
         };
@@ -328,6 +329,10 @@ fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3
         let fold = (turn * 8.0 + 1.2 * (turn * 3.0 + 0.7).sin()).sin();
         let mut out = 0.0f32;
         let side = reach(dir);
+        // (its front edges lie on the cloth round the head: they stood off it, and between the two was a black gap)
+        let lies_on = sstep(0.72, 1.0, s.abs());
+        let mut length = 0.0f32;
+        let mut before = Vec3::ZERO;
         for j in 0..=rows {
             let t = j as f32 / rows as f32;
             // over the crown for the first third, then down
@@ -336,10 +341,10 @@ fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3
             let mut q = if over < 1.0 {
                 let tip = 0.30 + (TAU / 4.0 - 0.30) * over;
                 let d = Vec3::Y * tip.cos() + dir * tip.sin();
-                c + d * (reach(d) + (-0.05 + 0.13 * sstep(0.0, 0.35, over) + 0.045 * over * over * fold) * u)
+                c + d * (reach(d) + (-0.05 + 0.13 * sstep(0.0, 0.35, over) * (1.0 - 0.45 * lies_on) + 0.045 * over * over * fold * (1.0 - lies_on)) * u)
             } else {
                 // (it hangs from the widest part of the head: drawn in to the neck it was a skull in blue, ears and all)
-                let d = (side + (0.10 - 0.05 * sstep(0.05, 0.6, t) + (0.045 + 0.12 * t) * fold) * u).max(out);
+                let d = (side + (0.10 - 0.05 * sstep(0.05, 0.6, t).max(lies_on * (1.0 - t)) + (0.045 + 0.12 * t) * fold * (1.0 - lies_on * (1.0 - t))) * u).max(out);
                 c + dir * d - Vec3::Y * t * long * u
             };
             let mut lies = None;
@@ -347,19 +352,22 @@ fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3
             if t > 0.4 {
             for _ in 0..3 {
                 if let Some(k) = form.touch(q, super::drape::TRUNK, 6) {
-                    let need = (0..3).map(|m| ward.out[k.r[m] as usize] * k.w[m]).sum::<f32>() + 0.012 + 0.004 * fold;
+                    let need = (0..3).map(|m| ward.out[k.r[m] as usize] * k.w[m]).sum::<f32>() + 0.015 + 0.004 * fold;
                     lies = Some((k.r, k.w, k.d - need));
                     if k.d < need {
                         q += (k.n * Vec3::new(1.0, 0.35, 1.0)).normalize_or(dir) * (need - k.d);
                     }
                 }
             }
-            // (what the shoulders push out stays out below them)
+            // (what the shoulders push out comes back in slowly below them: kept out, it was an open bell, black inside)
             if t > 0.55 {
-                out = out.max((q - c).dot(dir) - 0.10 * u);
+                out = (out - 0.10 * u).max((q - c).dot(dir) - 0.10 * u);
             }
             }
-            h.uv.push([turn * 1.0, over * 1.2 + t * long]);
+            // (laid out by its own length: over the shoulders the threads were drawn out to a flight of steps)
+            length += if j > 0 { (q - before).length() / u } else { 0.0 };
+            before = q;
+            h.uv.push([turn * ((q - c).with_y(0.0).length() / u).max(0.6), length]);
             let mut w = W::default();
             let k = 0.9 * sstep(0.35, 1.0, t);
             w.add(head, 1.0 - k);
