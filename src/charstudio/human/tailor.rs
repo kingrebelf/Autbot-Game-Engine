@@ -131,6 +131,89 @@ fn over_the_navel(c: &mut Cloth, pat: &Pattern, edge: &[bool], min: &[(Vec3, Vec
     }
 }
 
+/// Cloth hangs from the fullest part of the chest down to the waist, across the hollow under it. Hung in few steps it lay in
+/// that hollow like a skin and was tucked in under the breast: dents that faced away from the sun, dark spots on every
+/// shirt. The front is brought out towards the line that spans it (`k`: how far, the soft stuffs less).
+fn span_the_chest(c: &mut Cloth, unit: f32, k: f32) {
+    const W: usize = 48;
+    const H: usize = 64;
+    let front = |v: &Cv| v.b.z > 0.15 && v.b.x.abs() < 1.75 && (1.9..5.1).contains(&v.b.y) && cut::arm(v.b) < 0.0;
+    let on: Vec<usize> = (0..c.v.len()).filter(|&i| front(&c.v[i])).collect();
+    let (lo, hi) = on.iter().map(|&i| c.v[i].p.y).fold((f32::MAX, f32::MIN), |m, y| (m.0.min(y), m.1.max(y)));
+    if on.len() < 100 || hi - lo < 1e-3 {
+        return;
+    }
+    let wide = 1.8 * unit;
+    let at = |q: Vec3| (((q.x / wide * 0.5 + 0.5) * (W - 1) as f32).clamp(0.0, W as f32 - 1.001), ((q.y - lo) / (hi - lo) * (H - 1) as f32).clamp(0.0, H as f32 - 1.001));
+    // how far out the front stands, column by column
+    let mut out = vec![[f32::MIN; H]; W];
+    for t in c.tris.iter().filter(|t| t.iter().all(|&i| front(&c.v[i as usize]))) {
+        let q = t.map(|i| c.v[i as usize].p);
+        for (a, b) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (0.5, 0.0), (0.0, 0.5), (0.5, 0.5), (0.33, 0.33)] {
+            let q = q[0] + (q[1] - q[0]) * a + (q[2] - q[0]) * b;
+            let (x, y) = at(q);
+            let z = &mut out[x.round() as usize][y.round() as usize];
+            *z = z.max(q.z);
+        }
+    }
+    // the line that spans each column
+    let mut line: Vec<Option<[f32; H]>> = out
+        .iter()
+        .map(|col| {
+            let mut hull: Vec<(f32, f32)> = vec![];
+            for (y, z) in col.iter().enumerate().filter(|x| *x.1 > f32::MIN).map(|(y, z)| (y as f32, *z)) {
+                while hull.len() > 1 {
+                    let ((y0, z0), (y1, z1)) = (hull[hull.len() - 2], hull[hull.len() - 1]);
+                    if (z1 - z0) * (y - y0) > (z - z0) * (y1 - y0) {
+                        break;
+                    }
+                    hull.pop();
+                }
+                hull.push((y, z));
+            }
+            (hull.len() > 1 && hull[hull.len() - 1].0 - hull[0].0 > H as f32 * 0.5).then(|| {
+                std::array::from_fn(|y| {
+                    let y = (y as f32).clamp(hull[0].0, hull[hull.len() - 1].0);
+                    let j = hull.iter().position(|h| h.0 >= y).unwrap_or(hull.len() - 1).max(1);
+                    let ((y0, z0), (y1, z1)) = (hull[j - 1], hull[j]);
+                    z0 + (z1 - z0) * (y - y0) / (y1 - y0)
+                })
+            })
+        })
+        .collect();
+    // (even from one column to the next)
+    for _ in 0..3 {
+        let old = line.clone();
+        for x in 1..W - 1 {
+            if let (Some(a), Some(b), Some(d)) = (&old[x - 1], &old[x], &old[x + 1]) {
+                line[x] = Some(std::array::from_fn(|y| (a[y] + 2.0 * b[y] + d[y]) * 0.25));
+            }
+        }
+    }
+    let mut eased: Vec<(usize, f32)> = vec![];
+    for &i in &on {
+        let v = &mut c.v[i];
+        let (x, y) = at(v.p);
+        let (x0, y0) = (x as usize, y as usize);
+        let (Some(a), Some(b)) = (&line[x0], &line[x0 + 1]) else { continue };
+        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+        let z = (a[y0] * (1.0 - fy) + a[y0 + 1] * fy) * (1.0 - fx) + (b[y0] * (1.0 - fy) + b[y0 + 1] * fy) * fx;
+        let share = k * sstep(2.0, 2.7, v.b.y) * (1.0 - sstep(4.4, 5.0, v.b.y)) * (1.0 - sstep(1.15, 1.6, v.b.x.abs())) * sstep(0.2, 0.55, v.b.z);
+        v.p.z += (z - v.p.z).clamp(0.0, 0.06) * share;
+        eased.push((i, share / k));
+    }
+    // (what was tucked in there comes out puckered: eased, never back in towards the skin)
+    let near = c.near();
+    for _ in 0..8 {
+        let was: Vec<Vec3> = c.v.iter().map(|v| v.p).collect();
+        for &(i, share) in eased.iter().filter(|x| x.1 > 0.0 && !near[x.0].is_empty()) {
+            let m = near[i].iter().map(|&j| was[j as usize]).sum::<Vec3>() / near[i].len() as f32;
+            let q = was[i].lerp(m, 0.6 * share);
+            c.v[i].p = Vec3::new(q.x, q.y, q.z.max(was[i].z - 0.0004));
+        }
+    }
+}
+
 /// How far a place lies outside the neck opening.
 pub fn neck_field(b: Vec3, [r, scoop, vee]: [f32; 3]) -> f32 {
     let d = b - Vec3::new(0.0, 5.72, 0.10);
@@ -555,6 +638,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
         }
     };
     let touch = drape::hang(&mut c, ward.form(), &ws, &hold, size, &pat.hand, seed);
+    if trunk && count > 1500 {
+        span_the_chest(&mut c, u, if pat.hand.stiff < 0.24 { 0.65 } else { 0.8 });
+    }
     // (hanging it slid it over the body: at the hips, where a step folds everything, each layer moves as the body does
     // right where it came to lie, so that one does not fold through the other)
     let was: Vec<drape::Move> = ws.iter().map(|w| drape::blend(w, &ward.form().bones)).collect();

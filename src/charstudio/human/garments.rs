@@ -370,6 +370,9 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                 "waistcoat" => (0.0070, if year_brass(r) { [0.75, 0.55, 0.25] } else { color.map(|x| x * 0.4 + 0.01) }),
                 _ => (0.0055, if color.iter().sum::<f32>() > 0.9 { [0.72, 0.70, 0.66] } else { color.map(|x| x * 0.5 + 0.02) }),
             };
+            // (horn and mother of pearl, hardly the colour of the cloth: residents wear the same shirt in other dyes, and a grey
+            // one had red buttons)
+            let c = if year_brass(r) { c } else { c.map(|x| x * 0.15 + 0.85 * (0.2 * c[0] + 0.7 * c[1] + 0.1 * c[2])) };
             let mut b = Bit::default();
             for i in 0..n {
                 let v = a + (z - a) * i as f32 / (n - 1).max(1) as f32;
