@@ -533,6 +533,7 @@ struct Head<'a> {
     skull: Vec3,
     tie: Vec3,
     hat: bool,
+    scarf: bool,
     rim: Option<Rim>,
 }
 
@@ -880,6 +881,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
         skull: Vec3::new(0.0, crown - 0.095 * k, c.z + 0.012 * k),
         tie,
         hat,
+        scarf: worn.iter().any(|x| x.name == "hat_fall"),
         rim: hat.then(|| Rim::new(c, worn)),
         ward,
     };
@@ -1589,6 +1591,10 @@ fn tail(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         let v = h.out_of(to).1;
         ([v; 3], [1.0, 0.0, 0.0])
     };
+    // (under a scarf it is part of the shape of the head)
+    if h.scarf {
+        return;
+    }
     if h.style == "bun" {
         // strands wound round and over a flattened ball
         let rad = Vec3::new(0.036, 0.033, 0.026) * k * (0.9 + 0.25 * (m.full - 0.8));
