@@ -6149,6 +6149,59 @@ fn fs_fade(i: VOut) -> @location(0) vec4f {
     return c;
 }
 
+// Fallen and winter snow on streets, pavements and yards, for lit() (g_snow_set, g_snow_tint). Tyres keep their tracks
+// bare and wet, throw slush beside them and leave the crown, the gutter and what lies between the lanes white; shoes
+// tread pavements into patches. `up`: how level it lies.
+fn street_snow(m: ptr<function, Mt>, mid: u32, uv: vec2f, px: vec2f, layer: u32, wq: vec2f, up: f32, dist: f32) {
+    let open = max(snow_lying(), G.season_c.y);
+    if (open <= 0.0) { return; }
+    let road = max(G.snowpack.y, 0.5 * G.season_c.y);
+    let fw = max(px.x, px.y);
+    let see = 1.0 - smoothstep(0.08, 0.5, fw);
+    var nz = 0.0;
+    if (see > 0.0) { nz = (0.55 * vn(wq * 0.8, 0x3a1u) + 0.45 * vn(wq * 3.7, 0x3a2u) + 0.35 * vn(wq * 17.0, 0x3a3u) * (1.0 - smoothstep(0.02, 0.06, fw))) * see; }
+    var amount = road;
+    var dirty = 0.25;
+    var rolled = 0.0;
+    if (mid == M_ASPHALT || mid == M_HIGHWAY) {
+        let lanes = f32(layer & 15u);
+        var half = f32(layer >> 4u) * 0.125;
+        var lw = lane_width(half, lanes);
+        if (mid == M_HIGHWAY) {
+            lw = 2.7 + 0.15 * f32((layer >> 4u) & 7u);
+            half = lanes * lw * 0.5;
+        }
+        if (lanes >= 1.0) {
+            let wear = road_wear(uv.y, half, lanes, px.y, lw);
+            rolled = wear.x;
+            // what the wheels threw aside, and the row the plough left along the kerb
+            let side = smoothstep(half - 0.9, half - 0.25, abs(uv.y));
+            amount = road * (1.0 - 0.85 * rolled) + 0.75 * open * side;
+            dirty = mix(0.30 + 0.45 * rolled, 0.35, side);
+        } else {
+            // (a junction: driven over every way)
+            amount = road * 0.62;
+            dirty = 0.45;
+            rolled = 0.5;
+        }
+    } else if (mid != M_MARK) {
+        // pavements, yards, lanes for people
+        let trod = smoothstep(-0.15, 0.45, vn(wq * 0.31, 0x3a4u));
+        amount = mix(road, open, 0.7) * (1.0 - 0.45 * trod);
+        dirty = 0.12 + 0.25 * trod;
+        rolled = 0.4 * trod;
+    }
+    amount = clamp(amount, 0.0, 1.0);
+    let spots = smoothstep(0.34, 0.62, amount + 0.34 * nz) * smoothstep(0.0, 0.1, amount);
+    g_snow_set = mix(amount, spots, see) * smoothstep(0.55, 0.85, up);
+    let grey = clamp(dirty * (0.7 + 0.6 * G.snowpack.z) - 0.15 * nz, 0.0, 0.8);
+    g_snow_tint = mix(vec3f(1.0), vec3f(0.30, 0.29, 0.275), grey);
+    // (bare ground beside melting snow is wet)
+    let damp = min(open * 1.5, 1.0) * (1.0 - g_snow_set) * (0.6 + 0.4 * rolled);
+    (*m).alb *= 1.0 - 0.38 * damp;
+    (*m).rough = mix((*m).rough, 0.45, damp * 0.7);
+}
+
 fn shade(i: VOut) -> vec4f {
     if ((i.flags & 255u) == M_FLAME) {
         // (without the glass pass: as much of its pixels as it covers)
@@ -6208,6 +6261,7 @@ fn shade(i: VOut) -> vec4f {
         m = sea_rock(vec3f(dot(q, ax), ly, dot(q, az)), vec3f(dot(n, ax), dot(n, ay), dot(n, az)), base, fwm, e.params.y, e.params.z, e.params.w);
         // (no snow lies on the rock the spray wets: none on a block in the surf or a ledge at the water line)
         g_place_snow = G.season_c.y * smoothstep(0.5 * e.params.y, e.params.y, ly);
+        g_snow_hold = smoothstep(0.5 * e.params.y, e.params.y, ly);
     }
     let indoors = (i.flags >> 31u) != 0u; // kit.rs INDOORS
     // the wall's own frame: which ways u and v run on it, a metre each (textured building materials)
@@ -6388,6 +6442,18 @@ fn shade(i: VOut) -> vec4f {
         case 32u, 33u, 34u, 35u, 36u, 48u, 53u, 54u: { g_film = 0.35; }
         case 45u: { g_film = 0.7; }
         default: {}
+    }
+    // Fallen snow: less of it on what moves (the colour's alpha: a car on the road, somebody walking), and streets have
+    // their own rules.
+    if (!sea_rk) { g_snow_hold = clamp(2.0 - e.color.a, 0.0, 1.0); }
+    if (!indoors) {
+        switch mid {
+            case M_ASPHALT, M_HIGHWAY, M_COBBLE, M_DIRT, M_PAVING, M_MARK, M_CURB: { street_snow(&m, mid, uv, px, layer, wq, dot(n, local_up(i.rel)), length(i.rel)); }
+            // (inside a car: its linings and seats)
+            case M_CAR: { if (m.ao <= CABIN_LIGHT) { g_snow_hold = 0.0; } }
+            case 59u, 61u, 62u: { if (mid != 59u || layer >= 51u) { g_snow_hold = 0.0; } }
+            default: {}
+        }
     }
     let dhx = dpdx(m.h) + dot(g_room_tilt, dux) + dot(g_land_tilt, dqx);
     let dhy = dpdy(m.h) + dot(g_room_tilt, duy) + dot(g_land_tilt, dqy);
@@ -6668,6 +6734,9 @@ fn shade(i: VOut) -> vec4f {
             g_soak = wall_runs(i.rel, normalize(i.normal), fwm);
         }
     }
+    // (none on skin, hair and eyes, nor on whoever sits in a car)
+    let worn_as = s.shade & 15u;
+    if (worn_as == SHADE_SKIN || worn_as == SHADE_HAIR || worn_as == SHADE_EYE || (mid == 63u && e.params.y > 0.0)) { g_snow_hold = 0.0; }
     var col = lit(s, i.rel, i.clip.xy);
     col += add + i.color * e.params.x;
     return vec4f(apply_fog(col, i.rel), 1.0);

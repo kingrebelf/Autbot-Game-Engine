@@ -574,6 +574,8 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
         lean = 0.25 + 0.9 * r3;
         width = 0.0022 + 0.0018 * rand_u(bseed + 4u);
     }
+    // (snow lies on the turf of a town's lawns, whose ground it does not raise: terrain.wgsl snow_lift)
+    if (cb.mown) { height *= 1.0 - smoothstep(0.01, 0.05, G.snowpack.x); }
     if (crop >= 0) {
         let k = crop_look(crop);
         root = p + vec2f(cos(ang), sin(ang)) * k.spread * sqrt(rand_u(bseed + 1u));
@@ -964,6 +966,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
     s.wrap = 0.5;
     s.ao = 0.42 + 0.58 * smoothstep(0.0, 0.8, tt);            // roots sit in the thatch
     s.trans = alb * vec3f(1.0, 1.02, 0.50) * 0.52 * tt * select(1.0, 0.5, i.card != 0u && i.form > 0.0);
+    // (fallen snow bends blades and slides off them: the tips stand out of it)
+    g_snow_hold = 1.0 - 0.6 * smoothstep(0.1, 0.9, tt);
     var col = lit(s, i.rel, i.clip.xy);
     return vec4f(apply_fog(col, i.rel), 1.0);
 }

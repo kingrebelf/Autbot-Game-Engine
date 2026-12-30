@@ -86,6 +86,8 @@ pub struct Settings {
     pub snow: f32,
     /// How much snow lies on the ground and on plants: 0 none, 1 everything open to the sky is white.
     pub snow_cover: f32,
+    /// How fast snow builds up and melts (`weather::Snowpack`): 1 in minutes, 0 holds what lies.
+    pub snow_speed: f32,
     /// How much lightning a storm carries: 0 none, 1 natural, 2 holds one flash on (for photographs).
     pub lightning: f32,
     /// How wet surfaces are: -1 follows the rain (they wet while it rains and dry slowly after, `Engine::wetness`),
@@ -374,6 +376,7 @@ impl Default for Settings {
             season_auto: false,
             snow: 0.0,
             snow_cover: 0.0,
+            snow_speed: 1.0,
             lightning: 1.0,
             wetness: -1.0,
             puddles: true,
@@ -619,8 +622,9 @@ impl Settings {
         self.weather_auto = false;
         self.weather_regional = false;
         (self.snow, self.snow_cover) = match name {
-            "snow" => (0.55, 0.85),
-            "blizzard" => (1.0, 1.0),
+            // (it builds up on the ground by itself, `weather::Snowpack`)
+            "snow" => (0.55, 0.0),
+            "blizzard" => (1.0, 0.0),
             _ => (0.0, 0.0),
         };
         self.cloud_cover = cover;
@@ -787,8 +791,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("weather_auto", 0.0, 1.0, "", Scope::World, "Weather changes by itself as the clock runs: fair spells, cloud building, rain and storms with rising wind, morning fog. It then sets cloud_cover, rain, fog_density and wind every frame. The weather preset 'changing' turns it on; any other preset turns it off."),
     info("season", 0.0, 4.0, "", Scope::World, "Season of the northern hemisphere: 0 spring, 1 summer (default), 2 autumn, 3 winter; the south is half a year on, and in warm country the seasons fade out (the tropics have a dry season instead, when the savanna goes to straw). Fractions blend (2.6 = late autumn, leaves falling) and values outside wrap round (4 = spring). Broadleaf trees and shrubs leaf out, turn colour tree by tree and stand bare in winter; conifers, palms and desert plants stay green; grass goes from fresh green to straw; in winter snow lies where it is cold enough and comes further down the mountains. Weather snow is separate (snow, snow_cover)."),
     info("season_auto", 0.0, 1.0, "", Scope::World, "The season follows the home planet round its orbit: one cycle of spring, summer, autumn, winter a year, midsummer on day 0 of the clock. It then sets season every frame; snow and snow_cover are left alone."),
-    info("snow", 0.0, 1.0, "", Scope::World, "How hard it snows: 0 none, 1 heavy snowfall. Flakes drift with the wind and the air thickens. The weather presets snow and blizzard set it with cloud, fog, wind and snow_cover."),
-    info("snow_cover", 0.0, 1.0, "", Scope::World, "How much snow lies: 0 none, 1 everything open to the sky is white. Thin cover whitens flat open ground first; steep and sheltered places stay bare longest."),
+    info("snow", 0.0, 1.0, "", Scope::World, "How hard it snows: 0 none, 1 heavy snowfall. Flakes drift with the wind and the air thickens. It builds up on the ground, roofs, cars and trees within minutes and melts where it is not freezing (snow_speed). The weather presets snow and blizzard set it with cloud, fog and wind."),
+    info("snow_cover", 0.0, 1.0, "", Scope::World, "Snow that lies whatever the weather: 0 (default) only what has fallen, 1 everything open to the sky is white. Setting it also sets what lies now (0 clears it). Thin cover whitens flat open ground first; steep and sheltered places stay bare longest."),
+    info("snow_speed", 0.0, 100.0, "x", Scope::World, "How fast snow builds up and melts. 1: heavy snowfall lays two centimetres a minute, so the ground is white within a few minutes, and it thaws over a quarter of an hour or more where it is not freezing, faster in sun and rain. 0 holds what lies. get_sky shows the depth under weather.snow_lying."),
     info("lightning", 0.0, 2.0, "", Scope::World, "How much lightning heavy rain carries: 0 none, 1 natural (a strike every several seconds in a storm, with restrikes), 2 holds one flash on so a screenshot can catch it."),
     info("rain", 0.0, 1.0, "", Scope::World, "How hard it rains: 0 dry, 1 a downpour. Rain falls, open ground is wet and shiny and the air is thick. Use with cloud_cover near 1, or set both with the weather preset."),
     info("wetness", -1.0, 1.0, "", Scope::World, "How wet surfaces are. -1 (default) follows the rain: open surfaces wet over a minute or two of rain (sooner in a downpour) and dry over a quarter of an hour or more after it stops, faster in sun and wind. Porous stone, brick and soil darken most; smooth surfaces get a glossy film of water. 0..1 holds that wetness whatever the weather (1 = soaked, with puddles)."),

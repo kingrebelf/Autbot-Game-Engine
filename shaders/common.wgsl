@@ -95,6 +95,9 @@ struct Globals {
     // (Site::place_rows). cam_pos counts from an origin that steps along with a traveller; this does not, so what is
     // laid down by it (puddles, stains, worn stretches of a road) stays where it is
     place: array<vec4f, 2>,
+    // fallen snow (weather.rs Snowpack): x metres of it on open level ground, y how white it makes streets 0..1, z how far
+    // it is thawing 0..1, w unused. (How white it makes open ground: snow_lying())
+    snowpack: vec4f,
 };
 
 // (renderer.rs SCARE_POINTS)

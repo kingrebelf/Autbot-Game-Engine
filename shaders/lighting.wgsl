@@ -1007,6 +1007,33 @@ fn tree_snow(lying: f32, n_up: f32, sky: f32) -> f32 {
 // position, `frag` the fragment's pixel position. Fog is not applied.
 // Winter snow lying at the place being lit, 0..1; below 0: the camera's (G.season_c.y). The terrain sets it.
 var<private> g_place_snow: f32 = -1.0;
+// Fallen snow (weather.rs Snowpack) on the surface being lit. How much of it stays on this kind of thing: 1 as on open
+// ground, 0 none (something that moves, or whose material draws the snow itself).
+var<private> g_snow_hold: f32 = 1.0;
+// How white it is, both kinds of snow in one, where the material knows better than `lit` (streets): 0..1, below 0: not set.
+var<private> g_snow_set: f32 = -1.0;
+// Its colour next to that of clean snow: grey where wheels and shoes have been.
+var<private> g_snow_tint: vec3f = vec3f(1.0);
+
+// Under the roof the camera stands under (src/shelter.rs)?
+fn under_roof(rel: vec3f) -> bool {
+    let q = vec4f(rel, 1.0);
+    return all(abs(vec3f(dot(G.dry[0], q), dot(G.dry[1], q), dot(G.dry[2], q))) < vec3f(1.0));
+}
+
+// Thin snow lies in patches: `amount` (0..1, how much of the surface it hides) made white or bare spot by spot close by.
+// xyz of the result: the slope of the snow's own soft relief (render frame), w: how white.
+fn snow_patches(amount: f32, rel: vec3f, dist: f32) -> vec4f {
+    let near = 1.0 - smoothstep(40.0, 140.0, dist);
+    if (near <= 0.0) { return vec4f(0.0, 0.0, 0.0, amount); }
+    let wp = wpos_from_rel(0u, rel);
+    let a = vnoise3(wp, 1, 1u, 0x9a1u);
+    let b = vnoise3(wp, 3, 0u, 0x9a2u);
+    var q = 0.6 * a.x + 0.4 * b.x;
+    if (dist < 25.0) { q += 0.3 * vnoise3(wp, 24, 0u, 0x9a3u).x * (1.0 - smoothstep(10.0, 25.0, dist)); }
+    let spots = smoothstep(0.36, 0.64, amount + 0.42 * q) * smoothstep(0.0, 0.08, amount);
+    return vec4f(body_rot(0u) * (a.yzw * 0.10 + b.yzw * 0.12) * near, mix(amount, spots, near));
+}
 
 /// Irradiance from the night sky (moonlit air and stars), at full night with a clear sky.
 const NIGHT_SKY: vec3f = vec3f(0.056, 0.080, 0.150);
@@ -1020,7 +1047,8 @@ var<private> g_outer: bool = false;
 // shop fronts and windows that stand back, and must not light them.
 var<private> g_shell: bool = false;
 
-fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
+fn lit(s_in: Surface, rel: vec3f, frag: vec2f) -> vec3f {
+    var s = s_in;
     let dist = length(rel);
     let v = -rel / max(dist, 1e-4);
     var n = s.n;
@@ -1080,10 +1108,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let sun_open = smoothstep(-0.08, 0.05, dot(s.up, L)) * s.sun_occ * cloud_shadow(rel, s.up);
     var sh = mix(s.leak, 1.0, shv) * sun_open;
     // the sky functions expect +Y up: express directions in the surface's own frame
-    let nu = align_to_y(n, s.up);
+    var nu = align_to_y(n, s.up);
     let sky_vis = sky_visibility(rel, n, frag, s.sky_vis);
-    let ndl_raw = dot(n, L);
-    let ndl = clamp((ndl_raw + s.wrap) / (1.0 + s.wrap), 0.0, 1.0);
+    var ndl_raw = dot(n, L);
+    var ndl = clamp((ndl_raw + s.wrap) / (1.0 + s.wrap), 0.0, 1.0);
     // Wet weather (G.wet.x, weather.rs Wetness: rises while it rains, dries slowly after). What is open to the sky
     // soaks up the rain: porous things (rough stone, brick, soil, bark, dry leaves) darken most, as water fills
     // their pores and light is trapped in them; glass, metal and gloss paint hardly darken. Once the pores are
@@ -1102,14 +1130,46 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // snow lies on what faces the sky and is open to it: ground, rock tops, boughs. Thin cover leaves
     // steeper and sheltered spots bare first.
     // (and the winter's snow of the place: per pixel on the terrain, g_place_snow; the camera's elsewhere)
-    let lying = max(snow_lying(), select(G.season_c.y, g_place_snow, g_place_snow >= 0.0));
+    let lying = select(G.season_c.y, g_place_snow, g_place_snow >= 0.0);
     // (ground and foliage share the sky and amount factors; tree_snow is the foliage rule written out)
     let n_up = dot(n, s.up);
     // (sky_vis, the map of the canopy, not the material's own guess: a clearing in a dense wood is white, the ferns under
     // the trees round it are not)
-    let snowy = (1.0 - g_indoors) * smoothstep(0.15, 0.6, sky_vis) * min(lying * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
-    albedo = mix(albedo, vec3f(0.86, 0.88, 0.92), snowy);
-    var rough = mix(mix(s.rough, min(s.rough, mix(0.07, 0.3, porous)), film * 0.85), 0.8, snowy);
+    var snowy = (1.0 - g_indoors) * smoothstep(0.15, 0.6, sky_vis) * min(lying * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
+    // Fallen snow (weather.rs Snowpack), by the same rules, but in patches while it is thin, and thick enough to have a
+    // surface of its own.
+    var snow_dn = vec3f(0.0);
+    let fell = snow_lying() * g_snow_hold;
+    if (g_snow_set >= 0.0) {
+        snowy = g_snow_set * (1.0 - g_indoors) * smoothstep(0.15, 0.6, sky_vis);
+        if (snowy > 0.0 && under_roof(rel)) { snowy = 0.0; }
+    } else if (fell > 0.0 && g_indoors < 1.0) {
+        var white = (1.0 - g_indoors) * smoothstep(0.15, 0.6, sky_vis) * min(fell * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * fell, 0.98 - 0.30 * fell, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
+        if (white > snowy && s.foliage < 0.5) {
+            if (under_roof(rel)) {
+                white = 0.0;
+            } else {
+                let p = snow_patches(white, rel, dist);
+                white = p.w;
+                snow_dn = p.xyz;
+            }
+        }
+        snowy = max(snowy, white);
+    }
+    albedo = mix(albedo, vec3f(0.86, 0.88, 0.92) * g_snow_tint, snowy);
+    if (snowy > 0.0 && s.foliage < 0.5) {
+        // it hides what it lies on: the joints, the gloss and the lacquer
+        let deep = snowy * smoothstep(0.004, 0.06, max(G.snowpack.x, 0.05 * G.season_c.y));
+        n = normalize(mix(n, normalize(n + s.up * 0.8), 0.7 * deep) - (snow_dn - n * dot(snow_dn, n)) * deep);
+        nu = align_to_y(n, s.up);
+        ndl_raw = dot(n, L);
+        ndl = clamp((ndl_raw + s.wrap) / (1.0 + s.wrap), 0.0, 1.0);
+        s.f0 = mix(s.f0, 0.02, snowy);
+        s.ao = mix(s.ao, max(s.ao, 0.9), deep);
+        s.coat.x *= 1.0 - snowy;
+        s.sheen *= 1.0 - snowy;
+    }
+    var rough = mix(mix(s.rough, min(s.rough, mix(0.07, 0.3, porous)), film * 0.85), mix(0.8, 0.5, G.snowpack.z * step(0.001, G.snowpack.x)), snowy);
     // Further off than its stones can be seen, a wet road still has its dips and humps: they cut the light of a lamp
     // into short bars across the streak. So part of the film's roughness is given back as a normal that tilts from
     // spot to spot, in spots of about a pixel or more.

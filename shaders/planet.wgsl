@@ -2431,7 +2431,11 @@ fn edit_sample(st: StampGpu, p: WPos) -> vec3f {
     return vec3f(length(delta), st.p.x, 1.0);
 }
 
+// How much of the ground at the place `stamp_height` last looked at was graded by an edit (a yard, a street), 0..1.
+var<private> g_graded: f32 = 0.0;
+
 fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
+    g_graded = 0.0;
     var h = h_in;
     var best = 1e30;
     var bed = 0.0;
@@ -2446,6 +2450,7 @@ fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
         let d = bed_sample.x;
         let t = bed_sample.z * (1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 0.01), d));
         if (t <= 0.0) { continue; }
+        g_graded = max(g_graded, t);
         if (st.p.w > 0.0 && st.p.y < 3.5) {
             let score = d / st.cf.w;
             if (score < best) {
