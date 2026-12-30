@@ -285,9 +285,7 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
     }
     // --- the scalp under it
     let line = move |q: Vec3| if turned { q.y - 0.12 * q.z - base } else if matches!(k, "coif" | "headscarf" | "bonnet") { (q.y - 6.7).min(0.42 - q.z + 0.42 * (q.y - 7.45)) } else { q.y - 0.12 * q.z - 7.75 };
-    // (and the ears, wherever the edge runs: the cloth is drawn flat over them, and one came out through it)
-    let ears = matches!(k, "coif" | "headscarf" | "bonnet");
-    let cover: Vec<bool> = (0..p.base.len()).map(|i| !p.ring[i].is_empty() && p.base[i].x.abs() < 1.1 && p.base[i].y > 6.2 && (line(p.base[i]) > 0.0 || ears && super::groom::is_ear(p.base[i]))).collect();
+    let cover: Vec<bool> = (0..p.base.len()).map(|i| !p.ring[i].is_empty() && p.base[i].x.abs() < 1.1 && p.base[i].y > 6.2 && line(p.base[i]) > 0.0).collect();
     for i in 0..cover.len() {
         if cover[i] {
             ward.out[i] = ward.out[i].max(if turned { 0.045 } else { 0.10 } * u);
@@ -324,7 +322,7 @@ fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3
     h.stuff = Some(stuff);
     for i in 0..=n {
         let s = i as f32 / n as f32 * 2.0 - 1.0;
-        let turn = s * 1.68;
+        let turn = s * 1.76;
         let a = turn + TAU * 0.5;
         let dir = Vec3::new(a.sin(), 0.0, a.cos());
         // (its front corners are rounded off: hanging to a point, each was a sharp flap of card on the shoulder)
@@ -349,15 +347,16 @@ fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3
             let t = ((t - 0.34) / 0.66).max(0.0);
             let fold = folds(t);
             // (the edge beside the face is no plumb line: it swings, and goes back over the shoulder)
-            let back = s.signum() * s.abs().powi(5) * t * (0.16 + 0.05 * (t * 6.0 + own(6)).sin());
+            let back = s.signum() * s.abs().powi(5) * sstep(0.30, 1.0, t) * (0.22 + 0.05 * (t * 6.0 + own(6)).sin());
             let dir = Quat::from_rotation_y(-back) * dir;
             let mut q = if over < 1.0 {
                 let tip = 0.30 + (TAU / 4.0 - 0.30) * over;
                 let d = Vec3::Y * tip.cos() + dir * tip.sin();
-                c + d * (reach(d) + (-0.05 + 0.13 * sstep(0.0, 0.35, over) * (1.0 - 0.45 * lies_on) + 0.075 * over * over * fold * (1.0 - lies_on)) * u)
+                c + d * (reach(d) + (-0.05 + 0.03 * sstep(0.35, 0.8, over) + 0.13 * sstep(0.0, 0.35, over) * (1.0 - 0.45 * lies_on) + 0.075 * over * over * fold.max(-0.6) * (1.0 - lies_on)) * u)
             } else {
                 // (it hangs from the widest part of the head: drawn in to the neck it was a skull in blue, ears and all)
-                let d = (side + (0.10 - 0.05 * sstep(0.05, 0.6, t) + (0.075 + 0.13 * t) * fold) * u).max(out);
+                // (and never into the cloth round the head: a fold's valley there was a row of holes)
+                let d = (side + ((0.10 - 0.05 * sstep(0.05, 0.6, t) + (0.075 + 0.13 * t) * fold).max(0.065 - 0.20 * sstep(0.30, 0.6, t))) * u).max(out);
                 c + dir * d - Vec3::Y * t * long * u
             };
             let mut lies = None;
