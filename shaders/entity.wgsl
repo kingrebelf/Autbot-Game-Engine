@@ -5853,11 +5853,15 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         let row = q.y / 0.078;
         let t = fract(row) * 2.0 - 1.0;
         let pull = vn(q * vec2f(75.0, 9.0) + floor(row) * 3.3, 977u);
-        let near = smoothstep(0.35, 1.0, abs(t + 0.10 * pull));
+        let near = smoothstep(0.35, 1.0, abs(t));
         let seen = 1.0 - smoothstep(0.2, 0.7, fw / 0.078);
-        quilt = seen * t * abs(t) * (0.45 + 0.2 * pull);
-        (*s).albedo *= 1.0 - 0.45 * near * near * near * near * seen;
-        (*s).ao *= 1.0 - 0.5 * near * near * seen;
+        quilt = seen * t * abs(t) * (0.45 + 0.25 * pull);
+        // (the thread is a thin straight line. A broad dark furrow with a ragged edge made stripes of fur on a white jacket;
+        // in pale stuff light also finds its way into the furrow)
+        let pale = smoothstep(0.15, 0.6, dot(tint, vec3f(0.2, 0.7, 0.1)));
+        let thread = smoothstep(0.0022 + fw, 0.0008, (1.0 - abs(t)) * 0.039) * (0.0022 / (0.0022 + fw * 0.5));
+        (*s).albedo *= 1.0 - (0.55 * thread + 0.10 * near * near * (1.0 + pull)) * mix(1.0, 0.6, pale) * seen;
+        (*s).ao *= 1.0 - mix(0.42, 0.22, pale) * near * near * near * seen;
     } else if (pat != 0u) {
         let c = u32(ext.w + 0.5);
         let two = vec3f(vec3u(c >> 16u, c >> 8u, c) & vec3u(255u)) / 255.0;
@@ -5914,6 +5918,12 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         let tailored = kind == STUFF_TWILL || kind == STUFF_WOOL || kind == STUFF_SATIN;
         let cloudy = select(vec2f(0.09, fade * give), vec2f(0.02, 0.012), tailored);
         (*s).albedo *= 1.0 + (a * cloudy.x + c.x * cloudy.y + fine * select(0.05, 0.13, jean)) * dyed;
+        if (kind == STUFF_TWILL || kind == STUFF_WOOL) {
+            // (suiting is spun of lighter and darker hairs: a fine grain along the threads that still shows at two or three
+            // metres, where the weave itself is long too small. Without it a grey jacket was felt)
+            let grain = vn(q * vec2f(330.0, 70.0), 957u) * (1.0 - smoothstep(0.0012, 0.0034, fw)) + vn(q * vec2f(80.0, 290.0), 958u) * (1.0 - smoothstep(0.0012, 0.0034, fw));
+            (*s).albedo *= 1.0 + 0.10 * grain;
+        }
         if (jean) {
             // (indigo lies on the threads' outside: where it is rubbed off the cloth is not a lighter blue but greyer)
             let l = dot((*s).albedo, vec3f(0.2, 0.7, 0.1));

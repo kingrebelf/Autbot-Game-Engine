@@ -652,6 +652,13 @@ fn paint(kind: &str) -> Canvas {
         c.folds(a(0.7, 2.2), 4, 0.46, 2.4, 0.16, k * 2.6, 1.8, 71);
         c.folds(a(-1.5, 2.6), 3, 0.50, 2.0, -0.30, k * 2.2, 1.8, 72);
         c.folds(a(0.9, 0.9), 3, 0.52, 2.2, 0.55, k * 2.0, 1.8, 73);
+        if kind == "suit" {
+            // the closed button at the waist draws the fronts together: narrow lines that run from it to both sides
+            for (m, seed) in [(1.0f32, 111u32), (-1.0, 121)] {
+                c.folds(t(0.85 * m, 2.22), 2, 0.26, 1.5, -0.24 * m, k * 1.5, 1.1, seed);
+                c.folds(t(0.80 * m, 1.72), 2, 0.28, 1.4, 0.34 * m, k * 1.3, 1.1, seed + 1);
+            }
+        }
     }
     if kind == "shirt" {
         // a shirt worn loose is drawn from the armpits and gathers at the waist in a few soft folds: with none of them one of
