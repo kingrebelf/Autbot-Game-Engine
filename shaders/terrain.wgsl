@@ -1130,13 +1130,16 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
             t2 = cross(gp.dir, t1);
         }
         eps = max(node.cell * (1.0 + k), 0.5);
-        // (At a node's border the strip that reaches over the neighbour follows the slope measured here. Measured away from the
-        // neighbour, it is not the slope of the neighbour's ground: at the crest of a brook's bank the strip stood two
-        // centimetres over it, a white spike in the edge of the snow. So beside water it is measured over the border.)
+        // (At a node's border the strip that reaches over the neighbour follows the slope measured here. Measured another way
+        // than over the border, it is not the slope of the neighbour's ground: at the crest of a brook's bank the strip stood
+        // two centimetres over it, a white spike in the edge of the snow. So beside water it is measured towards the
+        // neighbour's next corner, and the strip lies in the neighbour's own ground.)
         if (is_edge && abs(h - g_wl) < 4.0) {
-            let out = node_grid(node, g + edge).off - gp.off;
-            t1 *= select(1.0, -1.0, dot(out, t1) < 0.0);
-            t2 *= select(1.0, -1.0, dot(out, t2) < 0.0);
+            let across = select(vec2f(0.0, edge.y), vec2f(edge.x, 0.0), edge.x != 0.0);
+            let out = node_grid(node, g + across).off - gp.off;
+            t1 = normalize(out - gp.dir * dot(out, gp.dir));
+            t2 = cross(gp.dir, t1);
+            t2 *= select(1.0, -1.0, dot(node_grid(node, g + edge).off - gp.off, t2) < 0.0);
         }
         g_gully_at = gully_at(node, gp, g);
         g_beside = grid_beside(node, g, gp, t1, t2, eps);
@@ -1164,14 +1167,9 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
         if (is_edge) {
             // The overlap strip is 4% of a cell wide: follow the slope just measured for the
             // normal instead of evaluating the whole terrain recipe again.
-            // (Beside water, where the ground changes within a few cm, only one of the two nodes at an edge reaches over,
-            // twice as far and a little under the other: with both, each strip showed its own edge of the snow.)
-            let by = 1.0 - smoothstep(3.0, 4.0, abs(h - g_wl));
-            let over = mix(vec2f(1.0), 2.0 * max(edge, vec2f(0.0)), by);
-            let ge = node_grid(node, g + edge * over * lap);
+            let ge = node_grid(node, g + edge * lap);
             let d = ge.off - gp.off;
             h += (dot(d, t1) * (hx1 - h) + dot(d, t2) * (hz1 - h)) / eps;
-            h -= 0.25 * min(length(d), 0.12) * by;
             gp = ge;
         }
     }
