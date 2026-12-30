@@ -6201,6 +6201,12 @@ fn street_snow(m: ptr<function, Mt>, mid: u32, uv: vec2f, px: vec2f, layer: u32,
     g_snow_set = mix(amount, spots, see) * smoothstep(0.55, 0.85, up);
     let grey = clamp(dirty * (0.7 + 0.6 * G.snowpack.z) - 0.15 * nz, 0.0, 0.8);
     g_snow_tint = mix(vec3f(1.0), vec3f(0.30, 0.29, 0.275), grey);
+    // (it fills the joints between the stones: neither their relief nor their shade is left)
+    let full = g_snow_set * smoothstep(0.01, 0.05, max(G.snowpack.x, 0.05 * G.season_c.y));
+    (*m).h *= 1.0 - 0.9 * full;
+    (*m).g *= 1.0 - 0.9 * full;
+    (*m).sun = mix((*m).sun, 1.0, full);
+    (*m).ao = mix((*m).ao, 1.0, full);
     // (bare ground beside melting snow is wet)
     let damp = min(open * 1.5, 1.0) * (1.0 - g_snow_set) * (0.6 + 0.4 * rolled);
     (*m).alb *= 1.0 - 0.38 * damp;

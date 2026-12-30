@@ -972,7 +972,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     s.ao = 0.42 + 0.58 * smoothstep(0.0, 0.8, tt);            // roots sit in the thatch
     s.trans = alb * vec3f(1.0, 1.02, 0.50) * 0.52 * tt * select(1.0, 0.5, i.card != 0u && i.form > 0.0);
     // (fallen snow bends blades and slides off them: the tips stand out of it)
-    g_snow_hold = 1.0 - 0.78 * smoothstep(0.0, 0.45, tt);
+    g_snow_hold = 1.0 - 0.64 * smoothstep(0.0, 0.45, tt);
     var col = lit(s, i.rel, i.clip.xy);
     return vec4f(apply_fog(col, i.rel), 1.0);
 }
