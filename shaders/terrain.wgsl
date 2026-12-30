@@ -3242,6 +3242,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let hard = 0.10 * edge_near;   // (close by snow ends at an edge, it does not fade out)
         snow_amt *= 1.0 - 0.92 * (1.0 - quilt) * smoothstep(0.0, 0.02, blown) * smoothstep(0.05 + hard, 0.35 - hard, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
     }
+    // Where it ends above a brook the water has eaten in under it: a lip with a clean edge, and shade on the bank below.
+    let lip = quilt * (1.0 - smoothstep(25.0, 60.0, dist));
+    var lip_shade = 0.0;
+    if (lip > 0.0 && snow_raw > 0.0 && snow_raw < 1.0) {
+        let cut = smoothstep(0.42, 0.58, snow_amt);
+        lip_shade = lip * smoothstep(0.02, 0.40, snow_amt) * (1.0 - cut);
+        snow_amt = mix(snow_amt, cut, lip);
+        m.albedo *= 1.0 - 0.65 * lip_shade;
+    }
     var snow_n = vec3f(0.0);
     var snow_glaze = 0.0;
     var snow_dip = 0.0;   // how much a hollow or the lee of a ridge is shut in
@@ -3265,8 +3274,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let keen = smoothstep(-0.25, 0.35, dr.x) * (1.0 - smoothstep(50.0, 140.0, dist));
         if (keen > 0.0) {
             let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
-            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * (0.27 * keen);
+            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * ((0.27 + 0.20 * near_w) * keen);
             snow_dip = 0.55 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x));
+        }
+        // A stride away the wind's own ripples show, a hand apart and lying across it, in fields that come and go.
+        let rp = (1.0 - smoothstep(7.0, 22.0, dist)) * smoothstep(-0.55, 0.45, tnoise3(wp, 1, 1u, 0x776u).x - 0.3 * dr.x);
+        if (rp > 0.0) {
+            let ax = cross(upb, wd);
+            let r1 = tnoise3(wp, 7, 0u, 0x777u) + tnoise3(wpos_add(wp, ax * 0.16), 7, 0u, 0x777u) + tnoise3(wpos_add(wp, ax * -0.16), 7, 0u, 0x777u);
+            // (a ripple is steep on its lee side and long on the other)
+            gs += clamp(r1.yzw, vec3f(-12.0), vec3f(12.0)) * (0.022 * rp * (1.0 + 0.5 * smoothstep(-0.4, 0.4, dot(r1.yzw, wd))));
         }
         gs -= upb * dot(gs, upb);
         snow_n -= (rot * gs) * soft;
@@ -3275,7 +3292,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (hollows are lit by the blue of the sky and by the snow around them)
         let low = 1.0 - smoothstep(-0.6, 0.3, dr.x);
         snow_dip = (snow_dip + 0.36 * low * (1.0 - smoothstep(300.0, 700.0, dist))) * soft;
-        snow_c *= mix(vec3f(1.0), vec3f(0.93, 0.965, 1.0), soft * low);
+        snow_c *= mix(vec3f(1.0), vec3f(0.84, 0.91, 1.0), soft * low);
         // Close by, old crust shows in torn rags, greyer and glazed, between the fresh snow that lies a finger deep over it.
         let sheet_w = near_w * soft;
         if (sheet_w > 0.0) {
@@ -3289,6 +3306,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
             snow_c *= mix(vec3f(1.0), vec3f(0.87, 0.895, 0.925), (1.0 - on) * sheet_w);
             snow_glaze = (1.0 - on) * sheet_w;
         }
+    }
+    // Close by single crystals catch the sun: each grain has a face of its own, and only the few that face just right flash.
+    if (snow_amt > 0.3 && dist < 14.0) {
+        let gl = lattice(wp, select(select(31, 63, dist < 7.0), 127, dist < 3.5), 0u, vec3i(0));
+        let g1 = noise_corners(gl.c, 0x778u);
+        let hv = normalize((G.sun_dir.xyz - normalize(i.rel)) * rot);
+        let fc = normalize(vec3f(fract(g1.a.x * 7.31), fract(g1.a.y * 5.17), fract(g1.a.z * 9.73)) * 2.0 - 1.0 + 1e-3);
+        snow_c += vec3f(2.2, 2.3, 2.4) * smoothstep(0.9965, 0.9990, dot(fc, hv)) * (1.0 - smoothstep(8.0, 14.0, dist)) * smoothstep(0.3, 0.8, snow_amt);
     }
     m.albedo = mix(m.albedo, snow_c, snow_amt);
     m.roughness = mix(m.roughness, 0.6 - 0.2 * snow_glaze, snow_amt);
