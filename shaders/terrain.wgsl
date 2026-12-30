@@ -2307,6 +2307,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
         peb_w *= 1.0 - side;
         soil_w = max(soil_w, side);
     }
+    // The wet bank just above a brook is not one even mosaic of pebbles: mud has run down between and over them in patches.
+    if (wet_world && peb_w > 0.02 && dist < 60.0 && h > wl - 0.10 && h < wl + 1.6 && lay_slope > 0.04) {
+        let mu = tnoise3(wp, 1, 0u, 0x7d3u).x + 0.8 * tnoise3(wp, 3, 0u, 0x7d4u).x + 0.35 * tnoise3(wp, 7, 0u, 0x7d5u).x;
+        let mud = 0.94 * smoothstep(-0.15, 0.40, mu) * smoothstep(0.04, 0.12, lay_slope) * smoothstep(-0.10, 0.02, h - wl) * (1.0 - smoothstep(1.0, 1.6, h - wl)) * smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(30.0, 60.0, dist));
+        peb_w *= 1.0 - mud;
+        soil_w = max(soil_w, mud);
+    }
 
     // Under running water the bed is silted smooth and the light on it comes from all sides: its ripples and stones hardly
     // shade themselves. (With the light and shade of dry ground the slopes of the bed were combs of long lines.)
@@ -3055,7 +3062,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (beside it only the stones glint, by their tops: earth and sand drink the water)
         let wet_stone = smoothstep(0.45, 0.70, g.a.a) * peb_w * (1.0 - sand_w) * (1.0 - cut_bank);
         // (what lies under the water has no shine of its own, or the sun lay on a brook's bed like molten metal)
-        m.roughness = mix(m.roughness, mix(max(m.roughness, mix(0.78, 0.40, wet_stone)), 0.95, smoothstep(-0.02, 0.05, wl - h)), brook);
+        m.roughness = mix(m.roughness, mix(max(m.roughness, mix(0.78, 0.50, wet_stone)), 0.95, smoothstep(-0.02, 0.05, wl - h)), brook);
         // (silt lies over all of a brook's bed: bare wet earth between its stones and sand was a black hole in the water)
         if (drowned > 0.0) {
             let dk = 1.0 - smoothstep(0.006, 0.026, dot(m.albedo, vec3f(0.3, 0.6, 0.1)));
@@ -3284,6 +3291,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     m.albedo = mix(m.albedo, snow_c, snow_amt);
     m.roughness = mix(m.roughness, 0.6 - 0.2 * snow_glaze, snow_amt);
+    // Beside a brook in the snow the splashes freeze: thin grey ice over the stones and the mud, in tongues that hang from the
+    // snow's edge and break off above the water.
+    var icy = 0.0;
+    if (quilt > 0.0 && dist < 60.0 && snow_amt < 0.99 && h > wl) {
+        let cold = max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far), smoothstep(0.1, 0.4, bs.d.z));
+        let ic = tnoise3(wp, 1, 0u, 0x7d6u).x + 0.7 * tnoise3(wp, 3, 0u, 0x7d7u).x + 0.3 * tnoise3(wp, 7, 0u, 0x7d8u).x;
+        icy = quilt * cold * (1.0 - snow_amt) * smoothstep(0.0, 0.45, ic + 0.8 * (h - wl) - 0.25) * smoothstep(0.03, 0.12, h - wl) * (1.0 - smoothstep(30.0, 60.0, dist));
+        m.albedo = mix(m.albedo, vec3f(0.36, 0.40, 0.43) * (0.75 + 0.5 * clamp(0.5 + 0.6 * ic, 0.0, 1.0)), 0.55 * icy);
+        m.roughness = mix(m.roughness, 0.28, 0.8 * icy);
+    }
     // Glaciers (glacier_field): bluish-white ice, crevassed across its flow where it steepens and at its margins,
     // dark stripes of moraine along it, whiter firn up in its cirques, a dirty snout, and grey outwash gravel below.
     var ice_w = 0.0;
@@ -3354,7 +3371,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.albedo *= 1.0 + shelf_w * (0.30 * s0.x + few * (0.20 * s1.x + 0.16 * s2.x));
         m.ao *= 1.0 - 0.30 * clamp(out, 0.0, 1.0);
     }
-    n = normalize(n + g.w * (1.15 * (1.0 - snow_amt) * (1.0 - 0.7 * drowned)) + snow_n * snow_amt);
+    n = normalize(n + g.w * (1.15 * (1.0 - snow_amt) * (1.0 - 0.7 * drowned) * (1.0 - 0.7 * icy)) + snow_n * snow_amt);
     n = normalize(n + rot * joint_g * (1.0 - snow_amt));
     m.ao *= 1.0 - 0.2 * max(bed, 0.0);
     if (lump_fade > 0.0) {
