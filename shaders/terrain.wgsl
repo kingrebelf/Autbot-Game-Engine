@@ -2297,7 +2297,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (a brook drops its sand in bars, not all along both banks: between them lie its stones and the earth)
     if (wet_world && sand_w > 0.0 && dist < 1500.0) {
         let bar = smoothstep(-0.05, 0.40, tnoise3(wp, 1, 4u, 0x7a3u).x + 0.5 * tnoise3(wp, 1, 2u, 0x7a4u).x);
-        sand_w *= 1.0 - (1.0 - bar) * smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(0.03, 0.25, bs.b.w));
+        let brooks = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(0.03, 0.25, bs.b.w));
+        sand_w *= 1.0 - (1.0 - bar) * brooks;
+        // (it settles where the bank lies flat: on a steep one it hung over the water like wet cloth over a box)
+        sand_w *= 1.0 - brooks * smoothstep(0.012, 0.050, lay_slope + 0.010 * (patch_n - 0.5));
     }
     // (sand thins out over the stones it lies on: islands of one in the other for half a metre, not an outline as on a map)
     if (sand_w > 0.02 && sand_w < 0.98 && dist < 120.0) {
@@ -2318,9 +2321,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
         peb_w = max(peb_w, 0.95 * washed);
         soil_w *= 1.0 - 0.9 * washed;
         sand_w *= 1.0 - 0.9 * washed;
-        // (no loose stone holds on the steep sides of the bed: they are the earth it is cut into, dark and silted. Seen
-        // along such a side its stones were a comb of needles.)
-        let side = 0.95 * smoothstep(0.13, 0.23, lay_slope) * smoothstep(0.5, 3.0, wl - body_sea(b)) * strand;
+    }
+    // (no loose stone holds on the steep sides of the bed: they are the earth it is cut into, dark and silted. Seen
+    // along such a side its stones were a comb of needles.)
+    var side = 0.0;
+    if (wet_world && h < wl + 1.8 && dist < 1500.0) {
+        side = 0.95 * smoothstep(0.13, 0.23, lay_slope) * smoothstep(0.5, 3.0, wl - body_sea(b)) * strand * (1.0 - smoothstep(wl + 0.9, wl + 1.8, h));
         peb_w *= 1.0 - side;
         soil_w = max(soil_w, side);
     }
@@ -2368,6 +2374,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (sandy_g > 0.5 && dist < 200.0) {
         uvf += clamp(tnoise3(wp, 1, 3u, 0x751u).yw, vec2f(-1.5), vec2f(1.5)) * (0.45 / tile_far) + clamp(tnoise3(wp, 1, 1u, 0x752u).yw, vec2f(-1.5), vec2f(1.5)) * (0.05 / tile_far);
     }
+    let uv_top = uvf;   // (before the relief of the ground moves it: see snow)
     if (near_w > 0.0) {
         // Bend the tile lattice (4 m waves, about 10 cm) so the near tile does not repeat in straight rows.
         let wv = tnoise3(wp, 1, 2u, 19u).yw * (0.05 / tile_far) * near_w;
@@ -3041,6 +3048,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let sprout = smoothstep(0.02, 0.30, tnoise3(wp, 1, 2u, 0x7f4u).x + 0.35 * heaps);
         m.albedo *= mix(vec3f(1.0), mix(vec3f(0.48, 0.50, 0.50), vec3f(1.45, 1.40, 1.15), smoothstep(-0.25, 0.32, heaps)), strides);
         m.albedo = mix(m.albedo, vec3f(dot(m.albedo, vec3f(0.3, 0.6, 0.1))) * vec3f(1.02, 1.12, 0.46), 0.65 * sprout * strides);
+        // (and single leaves as flecks, each its own tone, curled and dark along its edge, as far as they can be made out)
+        let lw = strides * (1.0 - smoothstep(22.0, 45.0, dist)) * smoothstep(5.0, 9.0, dist);
+        if (lw > 0.0) {
+            let lc = cells3(wp, 13, 0u, 0x7f5u);
+            let tone = fract(lc.y * 7.0);
+            let leaf = mix(mix(vec3f(0.42, 0.40, 0.40), vec3f(1.05, 0.92, 0.72), smoothstep(0.0, 0.6, lc.y)), vec3f(2.60, 2.15, 1.45), smoothstep(0.62, 1.0, lc.y));
+            m.albedo *= mix(vec3f(1.0), leaf * (0.60 + 0.45 * smoothstep(0.02, 0.22, lc.x)) * (0.85 + 0.3 * tone), lw);
+        }
     }
     m.roughness = g.b.z;
     // turf is a mat of blades, not a surface: no sheen towards a low sun
@@ -3305,7 +3320,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var snow_dip = 0.0;   // how much a hollow or the lee of a ridge is shut in
     var snow_c = vec3f(0.85, 0.87, 0.92) * mix(0.96, 1.0, smoothstep(100.0, 700.0, dist));   // (packed by the wind)
     if (snow_amt > 0.0 && near_w > 0.0) {
-        let sn = ground_layer(G_SNOW, uvf, dxf, dyf, near_w, FAR_SOFT);
+        let sn = ground_layer(G_SNOW, uv_top, dxf, dyf, near_w, FAR_SOFT);
         // (its light and dark only: snow has no colours of its own, and the blurred scan had pink and yellow clouds in it)
         snow_c *= mix(1.0, clamp(pow(dot(sn.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(G_SNOW), vec3f(0.3, 0.6, 0.1)), 1.4), 0.75, 1.08), near_w);
         snow_n = sn.w * near_w * 0.6;   // (more of it looked like plaster off a trowel)
@@ -3323,14 +3338,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let keen = smoothstep(-0.25, 0.35, dr.x) * (1.0 - smoothstep(50.0, 140.0, dist));
         if (keen > 0.0) {
             let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
-            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * ((0.27 + 0.08 * near_w) * keen * (1.0 - 0.5 * quilt));
+            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * ((0.27 + 0.08 * near_w) * keen * (1.0 - 0.8 * quilt));
             snow_dip = 0.55 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x)) * (1.0 - 0.3 * near_w) * (1.0 - 0.3 * quilt);   // (more of it close by lay on the snow like stains)
         }
         // A stride away the wind's own ripples show, a hand or two apart and lying across it: a long slope up on one side, a
         // sharp crest and a short fall on the other, broken into short pieces that fork and die out. (Their number is counted
         // along a whole number of waves a metre, so that it runs on from one metre of the planet to the next. Of three ways
         // the one that lies flattest on the ground is taken; where two are alike the ripples have died out.)
-        let rp0 = (1.0 - smoothstep(8.0, 20.0, dist)) * (1.0 - 0.15 * quilt);
+        let rp0 = (1.0 - smoothstep(8.0, 20.0, dist)) * (1.0 - smoothstep(0.0, 0.6, quilt));
         if (rp0 > 0.0) {
             let lies = abs(vec3f(dot(upb, vec3f(5.0, 1.0, 0.0)), dot(upb, vec3f(0.0, 5.0, 1.0)), dot(upb, vec3f(1.0, 0.0, 5.0)))) * 0.196;
             let least = min(lies.x, min(lies.y, lies.z));
@@ -3347,42 +3362,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
             gs += way * (0.020 * rp * mix(1.3, -3.2, lee));
             snow_dip += 0.15 * rp * lee;
         }
-        // Now and then something small has trotted across: a row of paws that winds over the field, left and right in turn.
-        // (The row is where a slow noise is nought; along it a print lies every half metre of the axis it runs along most.)
-        let tk = (1.0 - smoothstep(14.0, 24.0, dist)) * smoothstep(0.5, 0.8, snow_amt);
-        if (tk > 0.0) {
-            let q = tnoise3(wp, 1, 4u, 0x779u);
-            let nb = geo_n * rot;
-            var qg = q.yzw * (1.0 / 16.0);
-            qg -= nb * dot(qg, nb);
-            let ql = length(qg);
-            let off = q.x / max(ql, 1e-4);
-            if (ql > 0.02 && abs(off) < 0.16) {
-                let across = qg / ql;
-                let run = cross(nb, across);
-                let ar = abs(run);
-                let ax = select(select(vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0), ar.y >= ar.z), vec3f(1.0, 0.0, 0.0), ar.x >= max(ar.y, ar.z));
-                let st = dot(ax, wp.f) * 2.0;
-                // (metres from the middle of the nearest print, along the row and across it)
-                let u = vec2f((fract(st) - 0.5) / (2.0 * dot(run, ax)), off + select(-0.045, 0.045, fract(st * 0.5) >= 0.5));
-                // the sole behind, four toes before it, all in a shallow bowl
-                let toe = vec2f(u.x - 0.038 + 5.0 * u.y * u.y, abs(abs(u.y) - 0.018) - 0.0);
-                let c1 = u - vec2f(-0.014, 0.0);
-                let e1 = dot(c1, c1) / (0.026 * 0.026);
-                let e2 = (toe.x * toe.x * 0.45 + toe.y * toe.y) / (0.0125 * 0.0125);
-                let e3 = dot(u, u) / (0.075 * 0.075);
-                var dn = vec2f(0.0);
-                if (e3 < 1.0) { dn += u * (14.0 * (1.0 - e3)); snow_dip += 0.10 * (1.0 - e3) * tk; }
-                if (e1 < 1.0) { dn += c1 * (60.0 * (1.0 - e1)); }
-                if (e2 < 1.0) { dn += vec2f(toe.x * 0.45, toe.y * sign(u.y) * sign(abs(u.y) - 0.018)) * (90.0 * (1.0 - e2)); }
-                gs += (run * dn.x + across * dn.y) * tk;
-                snow_dip += 0.34 * max(1.0 - min(e1, e2), 0.0) * tk;
-            }
-        }
         gs -= upb * dot(gs, upb);
         snow_n -= (rot * gs) * soft;
         let crust = (1.0 - smoothstep(-0.30, 0.15, dr.x)) * near_w * (1.0 - smoothstep(15.0, 40.0, dist));
-        if (crust > 0.0) { snow_n += ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT).w * (0.6 * crust * soft); }
+        if (crust > 0.0) { snow_n += ground_layer(G_RIPPLES, uv_top, dxf, dyf, near_w, FAR_SOFT).w * (0.6 * crust * soft); }
         // (hollows are lit by the blue of the sky and by the snow around them)
         let low = 1.0 - smoothstep(-0.6, 0.3, dr.x);
         snow_dip = min(snow_dip + 0.36 * low * (1.0 - smoothstep(300.0, 700.0, dist)), 0.8) * soft;
@@ -3485,6 +3468,19 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     n = normalize(n + g.w * (1.15 * (1.0 - snow_amt) * (1.0 - 0.7 * drowned)) + snow_n * snow_amt);
     n = normalize(n + rot * joint_g * (1.0 - snow_amt));
+    // The steep side of a brook has come down in clods and slips: dark hollows where a piece broke out, dry crowns on what is
+    // left. Plain, it was one smooth ramp along the water.
+    let slip = side * (1.0 - snow_amt) * (1.0 - smoothstep(35.0, 80.0, dist)) * (1.0 - drowned);
+    if (slip > 0.0) {
+        let c1 = tnoise3(wp, 1, 0u, 0x7b1u);
+        let c2 = tnoise3(wp, 3, 0u, 0x7b2u);
+        let c3 = tnoise3(wp, 8, 0u, 0x7b3u) * (1.0 - smoothstep(12.0, 30.0, dist));
+        let cg = rot * (c1.yzw * 0.5 + c2.yzw * 0.8 + c3.yzw * 0.7);
+        n = normalize(n - (cg - geo_n * dot(cg, geo_n)) * (0.27 * slip));
+        let out = 0.7 * c1.x + 0.8 * c2.x + 0.7 * c3.x;
+        m.albedo *= mix(1.0, mix(0.68, 1.22, smoothstep(-0.55, 0.45, out)), slip);
+        m.ao *= 1.0 - 0.22 * slip * (1.0 - smoothstep(-0.55, 0.0, out));
+    }
     m.ao *= 1.0 - 0.2 * max(bed, 0.0);
     if (lump_fade > 0.0) {
         let dg = rot * lump_g;
