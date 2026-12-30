@@ -118,6 +118,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a sandy beach stones, driftwood and weed lie along the line of the last high tide, and a fainter one above it. The rest is clean sand.
 - Snow close by has wind ripples, blue shade in its hollows, grains that sparkle in the sun and now and then the prints of a small
   animal, and it ends over a brook in a clean lip.
+- The ripples have a sharp crest and a short lee and break up into pieces, and the prints are paws in a row, left and right in turn.
+- A brook widens and narrows, and its banks slump into low shelves or stand steep from one stride to the next.
+- The floor of a wood a few strides off is drifts of leaves, mould and seedlings. It was one flat brown sheet. Dry woods have more twigs
+  and bunch grass on it.
 
 ### White water in brooks
 - The foam of rapids and waterfalls keeps its shape however long the game runs. Where a brook bends it was drawn out more with every
