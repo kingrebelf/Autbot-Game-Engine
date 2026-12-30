@@ -555,7 +555,7 @@ fn pin(p: &mut Piece, m: &Made, ward: &Wardrobe, hem: f32) {
             let (up, low) = (to(j[0], j[1]), to(j[1], j[2]));
             let (t, off) = if up.1 < low.1 { up } else { (1.0 + low.0, low.1) };
             let free = sstep(0.55, 1.05, off / b.unit) * sstep(0.35, 0.95, t);
-            p.pin[k] = 1.0 - 0.6 * free;
+            p.pin[k] = 1.0 - free;
         }
     }
     p.sim = format!("cloth:{kind}");
