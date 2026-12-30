@@ -316,10 +316,10 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
     let dens_forest = select(forest_density_f(0u, wp, sp.dir, h, slope, bs.d.x), 0.0, mown);
     // under trees grass and herbs keep to the light gaps, in clumps, instead of a thin even sprinkle
     let glade = smoothstep(0.32, 0.58, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5);
-    var amount = mix(1.0, 0.36 + 0.54 * glade, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13 + 0.05 * by_brook, 0.23 + 0.09 * by_brook, slope)) * grows;
+    var amount = mix(1.0, 0.36 + 0.54 * glade, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13 + 0.02 * by_brook, 0.23 + 0.03 * by_brook, slope)) * grows;
     let tl = PL.bodies[0].biome0.zw;
     // (g_wl: the sea, or the river that runs here)
-    amount *= smoothstep(g_wl + mix(1.0, 0.45, by_brook), g_wl + mix(2.5, 0.95, by_brook), h) * (1.0 - smoothstep(tl.x + 50.0, tl.y, climate_height(0u, h, sp.dir)));
+    amount *= smoothstep(g_wl + mix(1.0, 0.55, by_brook), g_wl + mix(2.5, 1.0, by_brook), h) * (1.0 - smoothstep(tl.x + 50.0, tl.y, climate_height(0u, h, sp.dir)));
     amount *= 0.6 + 0.5 * (fbm3(wp, 3, 6u, 2u, 5u) * 0.5 + 0.5);
     let bio = bs.a.w >= 0.0;
     if (bio) {
@@ -345,6 +345,8 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
     amount = max(amount, verge * (0.80 + 0.40 * rand_u(h0 + 26u)));
     // in the open every cell carries a tuft (thin places get shorter grass, not bare cells)
     if (crop < 0 && rand_u(h0) > amount * mix(1.7, 1.0, smoothstep(0.22, 0.62, dens_forest))) { return out; }
+    // (on the bare side of a bank a thin place has no grass at all: a few short blades stood there like claws cut from paper)
+    if (by_brook > 0.3 && amount < 0.62 * smoothstep(0.03, 0.10, slope)) { return out; }
     if (crop >= 0) { amount = 1.0; }
     // stored in the camera's tangent frame (x, height, z), like G.cam_pos
     var packed = amount;

@@ -279,6 +279,11 @@ impl PlanetMap {
                 out.bank = (0.5 + 0.8 * bend.y * (side / sum.max(1e-30))).clamp(0.0, 1.0);
                 out.d = mix(near.sqrt(), out.d, smoothstep(20.0, 60.0, out.d));
                 out.bank = (out.bank + 1.4 * uneven).clamp(0.0, 1.0);
+                // (and every dozen metres a bar of gravel runs out flat into the water)
+                let bar = if little > 0.0 { little * smoothstep(0.14, 0.36, vnoise3(p, 1, 3, self.seed ^ NICK_SEED).x) } else { 0.0 };
+                out.bank = out.bank.max(0.85 * bar);
+                // (what the ragged edge moves dies out over four metres: over less the bank was folded into a ridge with a gully behind it)
+                let loose = little * (1.0 - smoothstep(out.hw, out.hw + 4.0, out.d));
                 // (and stride by stride: the crest is bitten into, and where it was undercut a piece has slid down and lies as
                 // a shelf half way up)
                 if little > 0.0 && out.d > out.hw - 0.5 && out.d < out.hw + 8.0 {
@@ -290,8 +295,8 @@ impl PlanetMap {
                 // land the pools are long, on a hillside it is a stair. The lip of a step and the water's edge are ragged.
                 // (its banks keep their even slope, or every step would stand on them as a rib)
                 let small = (1.0 - smoothstep(4.0, 9.0, out.vw)) * (1.0 - smoothstep(out.hw + 0.3, out.hw + 2.0, out.d));
+                let rag = if small.max(loose) > 0.0 { vnoise3(p, 1, 2, self.seed ^ BEND_SEED).x } else { 0.0 };
                 if small > 0.0 {
-                    let rag = vnoise3(p, 1, 2, self.seed ^ BEND_SEED).x;
                     // (and the run lies a little slantwise over the bed, from the gravel bar down to the cut bank: more than this and
                     // the brook falls sideways, a whole step within a stride, along the edges of the mesh)
                     let hill = smoothstep(0.04, 0.14, slope);
@@ -304,9 +309,9 @@ impl PlanetMap {
                     let on = small * smoothstep(1.0, 3.0, out.lv);
                     out.rapid = on * smoothstep(lip.max(0.45), lip.max(0.45) + 0.10, run) * (1.0 - smoothstep(0.94, 1.0, run));
                     out.lv = mix(out.lv, lv, on);
-                    // (the edge is ragged, the middle always deep: or stones lay dry from bank to bank)
-                    out.d = (out.d + small * (1.5 * rag).clamp(-1.0, 1.0) * (0.6 * out.hw).min(1.2).min(out.hw - 1.05) * smoothstep(0.0, 0.8 * out.hw, out.d)).max(0.0);
                 }
+                // (the edge is ragged, the middle always deep: or stones lay dry from bank to bank)
+                out.d = (out.d + loose * (1.5 * rag + 0.8 * bar).clamp(-1.0, 1.0) * (0.6 * out.hw).min(1.2).min(out.hw - 1.05) * smoothstep(0.0, 0.8 * out.hw, out.d)).max(0.0);
             }
         }
         if lk.x > 0.0 {

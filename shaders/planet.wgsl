@@ -796,6 +796,11 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
             o.bank = clamp(0.5 + 0.8 * bend.y * (side / max(sum, 1e-30)), 0.0, 1.0);
             o.d = mix(sqrt(near), o.d, smoothstep(20.0, 60.0, o.d));
             o.bank = clamp(o.bank + 1.4 * uneven, 0.0, 1.0);
+            // (and every dozen metres a bar of gravel runs out flat into the water)
+            var bar = 0.0;
+            if (little > 0.0) { bar = little * smoothstep(0.14, 0.36, vnoise3(p, 1, 3u, body_seed(b) ^ 0x6e0cu).x); }
+            o.bank = max(o.bank, 0.85 * bar);
+            let loose = little * (1.0 - smoothstep(o.hw, o.hw + 4.0, o.d)) * (1.0 - smoothstep(0.5, 2.0, g_geo_wide));
             // (stride by stride the crest is bitten into, and pieces have slid down half way)
             let close = little * (1.0 - smoothstep(0.5, 2.0, g_geo_wide));
             if (close > 0.0 && o.d > o.hw - 0.5 && o.d < o.hw + 8.0) {
@@ -806,8 +811,9 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
             }
             // a brook runs in steps, pool by pool (see PlanetMap::at); from afar its slope is even
             let small = (1.0 - smoothstep(4.0, 9.0, o.vw)) * (1.0 - smoothstep(o.hw + 0.3, o.hw + 2.0, o.d)) * (1.0 - smoothstep(0.5, 2.0, g_geo_wide));
+            var rag = 0.0;
+            if (max(small, loose) > 0.0) { rag = vnoise3(p, 1, 2u, sd).x; }
             if (small > 0.0) {
-                let rag = vnoise3(p, 1, 2u, sd).x;
                 let hill = smoothstep(0.04, 0.14, slope);
                 let u = o.lv / 0.45 + (0.4 * rag + 0.3 * (o.bank - 0.5)) * (1.0 - 0.85 * hill);
                 let run = u - floor(u);
@@ -817,8 +823,8 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
                 o.rapid = on * smoothstep(max(lip, 0.45), max(lip, 0.45) + 0.10, run) * (1.0 - smoothstep(0.94, 1.0, run));
                 o.lv = mix(o.lv, lv, on);
                 o.steps = on;
-                o.d = max(o.d + small * clamp(1.5 * rag, -1.0, 1.0) * min(min(0.6 * o.hw, 1.2), o.hw - 1.05) * smoothstep(0.0, 0.8 * o.hw, o.d), 0.0);
             }
+            o.d = max(o.d + loose * clamp(1.5 * rag + 0.8 * bar, -1.0, 1.0) * min(min(0.6 * o.hw, 1.2), o.hw - 1.05) * smoothstep(0.0, 0.8 * o.hw, o.d), 0.0);
         }
         o.open = smoothstep(1.6 * o.vw + 4.0, o.reach, sqrt(best));
     }
