@@ -3359,6 +3359,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             gs += way * (0.020 * rp * mix(1.3, -3.2, lee));
             snow_dip += 0.15 * rp * lee;
         }
+        gs -= upb * dot(gs, upb);
         snow_n -= (rot * gs) * soft;
         let crust = (1.0 - smoothstep(-0.30, 0.15, dr.x)) * near_w * (1.0 - smoothstep(15.0, 40.0, dist));
         if (crust > 0.0) { snow_n += ground_layer(G_RIPPLES, uv_top, dxf, dyf, near_w, FAR_SOFT).w * (0.6 * crust * soft); }
