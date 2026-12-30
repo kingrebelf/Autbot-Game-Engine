@@ -1169,9 +1169,9 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     // (the wind sweeps leaves into drifts a few strides across; between them they lie thinner)
                     (ARCH_LEAFLITTER, fl * broad * (0.50 + 0.46 * procgen::smoothstep(0.38, 0.62, f2(20, 7, 2, 0xe5))) * cw("leaflitter").min(1.6), 0.8, 1.3, -0.1),
                     (ARCH_CONES, fl * conif * 0.16 * cw("cones"), 0.8, 1.2, 0.0),
-                    (ARCH_TWIGS, (fl * 0.05 + lit * 0.05) * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 } + 0.07 * tide, 0.3, 0.6, 0.1),
+                    (ARCH_TWIGS, (fl * 0.05 + lit * 0.05) * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 } + 0.10 * tide, 0.3, 0.6, 0.1),
                     (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * (damp * 0.03 + conif * 0.02) + lit * 0.02 + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) * (1.0 - coast) }, 0.7, 1.6, 0.05),
-                    (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 * wrack + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks * under_snow * clean + 0.34 * tide * under_snow, 0.6, 1.8, 0.0),
+                    (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 * wrack + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks * under_snow * clean + 0.55 * tide * under_snow, 0.6, 1.8, 0.0),
                     (ARCH_MUSHROOM, fl * moist * 0.012 * cw("mushroom"), 0.7, 1.4, 0.15),
                     (ARCH_TURF, (fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + lit * lit_slope * (0.10 + 0.45 * grass_patch) + rim * 0.22) * green, 0.7, 1.4, 0.15),
                     (ARCH_HERB, (fo * 0.06 + fl * broad * 0.03 + lit * 0.07 + rim * 0.06) * green * cw("herb").min(2.0) * va.under, 0.7, 1.3, 0.15),
@@ -1855,8 +1855,8 @@ fn tide_line(p: crate::procgen::WPos, above: f32) -> f32 {
     }
     let bend = 0.22 * procgen::fbm3(p, 1, 5, 2, 0x7e1);
     let at = |level: f32, half: f32| 1.0 - procgen::smoothstep(0.25 * half, half, (above - level - bend).abs());
-    let heaps = procgen::smoothstep(-0.25, 0.35, procgen::fbm3(p, 1, 2, 2, 0x7e2));
-    (at(1.05, 0.11) + 0.4 * at(1.9, 0.16)).min(1.0) * (0.15 + 0.85 * heaps)
+    let heaps = procgen::smoothstep(-0.40, 0.20, procgen::fbm3(p, 1, 3, 2, 0x7e2));
+    (at(1.05, 0.13) + 0.45 * at(1.75, 0.13)).min(1.0) * (0.2 + 0.8 * heaps)
 }
 
 /// How well the lie of the land suits plants, -1 (ridge, steep face) to 1 (hollow, river bank, lake shore).

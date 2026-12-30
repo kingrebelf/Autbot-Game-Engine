@@ -2976,15 +2976,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
     m.albedo = g.a.rgb;
     // The weed the last tide left on a beach: a dark broken line of threads and crumbs (tide_line in forest.rs lays the
     // stones and sticks along the same one).
-    if (bio && wet_world && dist < 150.0 && h > wl + 0.6 && h < wl + 1.6 && bs.b.w > 0.3) {
+    if (bio && wet_world && dist < 150.0 && h > wl + 0.6 && h < wl + 2.3 && bs.b.w > 0.3) {
         let coast = smoothstep(0.3, 0.6, bs.b.w) * (1.0 - smoothstep(0.02, 0.10, wl - body_sea(b)));
-        let off = abs(h - wl - 1.05 - 0.22 * fbm3(wp, 1, 5u, 2u, 0x7e1u));
-        let line = coast * (1.0 - smoothstep(0.02, 0.10, off)) * smoothstep(-0.25, 0.35, fbm3(wp, 1, 2u, 2u, 0x7e2u));
+        let up_by = h - wl - 0.22 * fbm3(wp, 1, 5u, 2u, 0x7e1u);
+        let lines = (1.0 - smoothstep(0.03, 0.12, abs(up_by - 1.05))) + 0.75 * (1.0 - smoothstep(0.03, 0.12, abs(up_by - 1.75)));
+        let line = coast * lines * (0.35 + 0.65 * smoothstep(-0.40, 0.20, fbm3(wp, 1, 3u, 2u, 0x7e2u)));
         if (line > 0.0) {
             // (threads: the crests of two noises, each drawn out along a way of its own)
             let t1 = 1.0 - abs(tnoise3(wp, 11, 0u, 0x7e6u).x) * 2.2;
             let t2 = 1.0 - abs(tnoise3(wp, 23, 0u, 0x7e7u).x) * 2.2;
-            let weed = smoothstep(0.95, 1.25, max(t1, t2) * 0.7 + 0.35 * tnoise3(wp, 3, 0u, 0x7e8u).x + 0.55 * line) * (1.0 - 0.6 * smoothstep(50.0, 150.0, dist));
+            let weed = smoothstep(0.95, 1.25, max(t1, t2) * 0.7 + 0.35 * tnoise3(wp, 3, 0u, 0x7e8u).x + 0.62 * line) * smoothstep(0.0, 0.25, line) * (1.0 - 0.6 * smoothstep(50.0, 150.0, dist));
             m.albedo = mix(m.albedo, vec3f(0.050, 0.038, 0.020) * (0.7 + 0.6 * g.a.a), 0.85 * weed);
         }
     }
