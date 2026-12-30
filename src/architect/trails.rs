@@ -201,6 +201,11 @@ pub(super) fn draw_trails(pt: &mut Painter, plan: &SettlementPlan) {
     for (p, size) in bushes.into_iter().filter(|_| green) {
         let y = pt.e.ground(p.x, p.y);
         pt.put_tree("tree:bush", Vec3::new(p.x, y, p.y), size, json!({"kind": "bush"}));
+        // (an old one is a thicket: younger stems come up round its foot)
+        for k in 0..(size * 3.0) as u32 {
+            let q = p + Vec2::from_angle(k as f32 * 2.4 + size * 40.0) * (0.45 + 0.35 * size);
+            pt.put_tree("tree:bush", Vec3::new(q.x, pt.e.ground(q.x, q.y), q.y), size * (0.55 + 0.1 * k as f32), json!({"kind": "bush"}));
+        }
     }
     for (k, line) in lines.iter().enumerate() {
         let mid = line[line.len() / 2];

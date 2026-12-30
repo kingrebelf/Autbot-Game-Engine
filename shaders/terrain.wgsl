@@ -1448,9 +1448,9 @@ struct Mosaic { tint: vec3f, slope: vec3f };
 // paths of people (trails.rs), and dark rank grass grows where the water stays. `sun`: where it stands, in body space.
 fn green_piece(id: f32) -> vec4f {
     // (its colour, and how thick tufts stand in it)
-    if (id < 0.32) { return vec4f(1.20, 1.14, 0.98, 0.0); }
+    if (id < 0.32) { return vec4f(1.34, 1.24, 1.02, 0.0); }
     if (id < 0.70) { return vec4f(1.0, 1.0, 1.0, 0.55); }
-    return vec4f(0.78, 0.87, 0.74, 1.0);
+    return vec4f(0.68, 0.79, 0.64, 1.0);
 }
 fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32, sun: vec3f) -> Mosaic {
     let pw = w * (1.0 - smoothstep(2.6, 6.0, px));
@@ -1500,13 +1500,13 @@ fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32, sun: vec3f) -
         let inn = 0.5 + 0.5 * smoothstep(0.0, 0.02 + 0.05 * px, lot.d);
         let sort = mix(next, mine, inn);
         c *= mix(vec3f(1.0), sort.rgb, kept);
-        if (fw > 0.0) {
+        if (tw > 0.0) {
             // tufts, and the shade each throws on the short turf behind it
-            let lim = mix(0.52, 0.20, sort.w);
-            let soft = 0.06 + 0.25 * px;
-            let tuft = smoothstep(lim, lim + soft, u.x / fw + 0.35 * t.x) * fw;
-            let back = smoothstep(lim, lim + soft, tnoise3(wpos_add(wp, sun * 0.42), 3, 1u, 73u).x + 0.35 * t.x) * fw;
-            c *= mix(vec3f(1.0), vec3f(0.74, 0.84, 0.66), tuft * kept) * (1.0 - 0.34 * kept * back * (1.0 - tuft));
+            let lim = mix(0.56, 0.16, sort.w);
+            let soft = 0.05 + 0.18 * px;
+            let tuft = smoothstep(lim, lim + soft, tnoise3(wp, 3, 2u, 0x7c3u).x + 0.30 * u.x + 0.25 * t.x) * tw;
+            let back = smoothstep(lim, lim + soft, tnoise3(wpos_add(wp, sun * 0.6), 3, 2u, 0x7c3u).x + 0.30 * u.x + 0.25 * t.x) * tw;
+            c *= mix(vec3f(1.0), vec3f(0.62, 0.74, 0.54), tuft * kept) * (1.0 - 0.45 * kept * back * (1.0 - tuft));
         }
         // tracks of sheep: a foot or two wide, trodden to the earth in places and lost in others
         let f = tnoise3(wp, 1, 5u, 0x7c2u);
@@ -1893,6 +1893,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             tended = lawn(b, wp, bs) * select(1.0 - smoothstep(300.0, 450.0, dist), 1.0, needed);
             bs = lawn_ground(bs, tended);
         }
+        // (a town in a stony desert was cleared of its stones long ago: red gravel lay in patches between the houses)
+        if (bs.e.x > 0.0 && dist < 400.0 && slope < 0.12 && bs.e.w > 0.3) { bs.e.x *= 1.0 - drained(b, wp).y * (1.0 - smoothstep(300.0, 400.0, dist)); }
         g_eco = 0.0;
         g_eco_lava = 0.0;
         // (ground agent) An erg (shape_extra): sand over everything, its colour by region (pale cream, golden, or
@@ -2536,7 +2538,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let off_ = smoothstep(25.0, 80.0, dist);
             var ragged = 0.0;
             if (off_ > 0.0) { ragged = 0.22 * off_ * tnoise3(wp, 3, 1u, 0x7e3u).x * (1.0 - smoothstep(0.3, 0.8, fpm)); }
-            let dull = mix(vec3f(k * 0.98, k * 1.06, k * 0.56), vec3f(k * 1.35, k * 1.12, k * 0.62), mix(1.0, 0.45, off_) * smoothstep(0.35 + 0.12 * off_, 0.75 - 0.12 * off_, var2 * 0.6 + patch_n * 0.4 + ragged));
+            let dull = mix(vec3f(k * 0.98, k * 1.06, k * 0.56), vec3f(k * 1.35, k * 1.12, k * 0.62), mix(1.0, 0.25, off_) * smoothstep(0.35 + 0.12 * off_, 0.75 - 0.12 * off_, var2 * 0.6 + patch_n * 0.4 + ragged));
             // patches a stride or two across: clover, darker and bluer, dry spots, and here and there grass worn thin
             let clover = smoothstep(0.52 + 0.05 * off_, 0.66 - 0.04 * off_, turf_n.x + 0.15 * turf_n.y + ragged);
             let dry = smoothstep(0.52 + 0.07 * off_, 0.72 - 0.07 * off_, 1.0 - turf_n.x + 0.25 * (turf_n.y - 0.5) + ragged);
@@ -3637,7 +3639,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // From the air: a mosaic of tall and short grass with clear edges, and tussocks, rushes and knee-high shrubs dotted
         // over it. A meadow with nothing between the tufts and the hummocks is green paint from 100 m up. (At most
         // three noise lookups and one of the texture.)
-        let aw = sward_far * smoothstep(45.0, 140.0, dist);
+        let aw = sward_far * smoothstep(mix(45.0, 18.0, tended.y), mix(140.0, 55.0, tended.y), dist);
         if (aw > 0.01) {
             let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5, tended.y, G.sun_dir.xyz * rot);
             m.albedo *= mo.tint;
