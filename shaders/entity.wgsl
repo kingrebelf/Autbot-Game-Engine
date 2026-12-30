@@ -5448,9 +5448,9 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             // (flakes lie under tinted varnish: a blue car mirrors a blue sky, not a grey one. One metallic paint in four
             // holds mica as well, whose thin layers turn its hue where the body bends away)
             let kind = hash2(i32(max(e.shade.z, 0.0)), 19, 913u);
-            let pearl = flake * step(f32(kind & 255u), 64.0);
+            let pearl = flake * (step(f32(kind & 255u), 64.0) * (0.36 - 0.16 * silver) + step(f32(kind & 255u), 6.0) * 0.7);
             let film_nm = 330.0 + f32((kind >> 8u) & 255u);
-            g_metal = mix(vec3f(1.0), metal_hue(base), flake * (1.0 - silver) * 0.85) * mix(vec3f(1.0), thin_film(nov, film_nm), 0.45 * pearl);
+            g_metal = mix(vec3f(1.0), metal_hue(base), flake * (1.0 - silver) * 0.85) * mix(vec3f(1.0), thin_film(nov, film_nm), min(pearl, 1.0) * 0.6);
             // orange peel: the coat is not quite flat, a few micrometres over some millimetres (gone where a
             // pixel is as large as a third of a bump: there it broke the edge of a lamp's image into grains)
             m.h = vn(uv * 210.0, 704u) * 0.0000025 * (1.0 - smoothstep(0.0004, 0.0014, fw)) + vn(uv * 7.0, 705u) * 0.00003;
@@ -6520,7 +6520,7 @@ fn shade(i: VOut) -> vec4f {
         if (coated > 0.0) {
             s.f0 = mix(0.05, 0.20, coated);
             // (the coating is a stack of thin films: silver, blue, green or bronze by the building, and it turns as one passes)
-            g_metal = mix(vec3f(1.0), thin_film(max(-dot(n, normalize(i.rel)), 0.0), 250.0 + 260.0 * g_house.z), 0.40 * coated);
+            g_metal = mix(vec3f(1.0), thin_film(max(-dot(n, normalize(i.rel)), 0.0), 250.0 + 260.0 * g_house.z), 0.22 * coated);
             let Tl = level_along(i.rel, n, Tn);
             let at = from_foot(i.rel, i.ent);
             g_facing = facing_houses(n, s.n, Tl, at, i.rel, fwm);

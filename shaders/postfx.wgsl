@@ -1046,7 +1046,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         let xm = max(x.r, max(x.g, x.b));
         let xs = (xm - min(x.r, min(x.g, x.b))) / max(xm, 1e-3);
         // (not skin, sand and dry grass, orange to yellow: the steeper curve alone strengthens those enough, faces went orange)
-        let earthy = smoothstep(0.10, 0.35, (x.g - x.b) / max(xm - min(x.r, min(x.g, x.b)), 1e-3)) * smoothstep(0.15, 0.40, xs);
+        let earthy = smoothstep(0.04, 0.26, (x.g - x.b) / max(xm - min(x.r, min(x.g, x.b)), 1e-3)) * smoothstep(0.15, 0.40, xs);
         c = clamp(xl + (x - xl) * (1.0 + punch * mix(0.22 * (1.0 - xs), -0.24, earthy)), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);
