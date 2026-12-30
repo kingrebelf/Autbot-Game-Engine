@@ -1144,6 +1144,17 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
             t2 = cross(gp.dir, t1);
         }
         eps = max(node.cell * (1.0 + k), 0.5);
+        // (At a node's border the strip that reaches over the neighbour follows the slope measured here. Measured another way
+        // than over the border, it is not the slope of the neighbour's ground: at the crest of a brook's bank the strip stood
+        // two centimetres over it, a white spike in the edge of the snow. So beside water it is measured towards the
+        // neighbour's next corner, and the strip lies in the neighbour's own ground.)
+        if (is_edge && abs(h - g_wl) < 4.0) {
+            let across = select(vec2f(0.0, edge.y), vec2f(edge.x, 0.0), edge.x != 0.0);
+            let out = node_grid(node, g + across).off - gp.off;
+            t1 = normalize(out - gp.dir * dot(out, gp.dir));
+            t2 = cross(gp.dir, t1);
+            t2 *= select(1.0, -1.0, dot(node_grid(node, g + edge).off - gp.off, t2) < 0.0);
+        }
         g_gully_at = gully_at(node, gp, g);
         g_beside = grid_beside(node, g, gp, t1, t2, eps);
         let h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir, slot, g, k);
@@ -2393,8 +2404,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let brk = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl + 0.9, wl + 1.8, h)) * smoothstep(wl - 0.25, wl - 0.02, h);
         // (at the water's foot they have come to rest against each other, on somewhat steeper ground)
         let gn6 = tnoise3(wp, 3, 0u, 0x7e6u).x;
-        let foot = 0.055 * (1.0 - smoothstep(0.16, 0.42, h - wl + 0.12 * gn6 + 0.16 * tnoise3(wp, 1, 0u, 0x7eau).x));
-        let holds = 1.0 - brk * smoothstep(0.080 + foot, 0.140 + foot, lay_slope + 0.03 * gn6);
+        let foot = 0.045 * (1.0 - smoothstep(0.16, 0.42, h - wl + 0.12 * gn6 + 0.16 * tnoise3(wp, 1, 0u, 0x7eau).x));
+        let holds = 1.0 - brk * smoothstep(0.060 + foot, 0.110 + foot, lay_slope + 0.03 * gn6);
         soil_w = max(soil_w, 0.95 * peb_w * (1.0 - holds));
         peb_w *= min(1.0 - side, holds);
         soil_w = max(soil_w, side);
