@@ -3372,7 +3372,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let g1 = noise_corners(gl.c, 0x778u);
         let hv = normalize((G.sun_dir.xyz - normalize(i.rel)) * rot);
         let fc = normalize(vec3f(fract(g1.a.x * 7.31), fract(g1.a.y * 5.17), fract(g1.a.z * 9.73)) * 2.0 - 1.0 + 1e-3);
-        snow_c += vec3f(2.2, 2.3, 2.4) * smoothstep(0.9965, 0.9990, dot(fc, hv)) * (1.0 - smoothstep(8.0, 14.0, dist)) * smoothstep(0.3, 0.8, snow_amt);
+        snow_c += vec3f(2.2, 2.3, 2.4) * smoothstep(0.9965, 0.9990, dot(fc, hv)) * (1.0 - smoothstep(0.18, 0.42, length(gl.f - 0.5))) * (1.0 - smoothstep(8.0, 14.0, dist)) * smoothstep(0.3, 0.8, snow_amt);
     }
     m.albedo = mix(m.albedo, snow_c, snow_amt);
     m.roughness = mix(m.roughness, 0.6 - 0.2 * snow_glaze, snow_amt);
