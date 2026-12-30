@@ -257,6 +257,17 @@ impl Canvas {
             });
         }
     }
+    /// How far cloth at a place of the sheet hangs free: a trouser leg, a skirt below the waist.
+    fn hangs(&self, x: f32, y: f32) -> f32 {
+        let v = self.s.top - y;
+        if self.s.top == LEGS.top {
+            1.0 - sm(-0.6, 0.6, v)
+        } else if x < 10.4 {
+            1.0 - sm(0.2, 1.6, v)
+        } else {
+            0.0
+        }
+    }
     /// The cloth is never quite flat nor quite evenly dyed.
     /// `rumple`: how much of the day it has been worn stays in it, millimetres.
     fn finish(&mut self, mottle: f32, rumple: f32) {
@@ -268,10 +279,15 @@ impl Canvas {
                 let n = noise(fx * 1.3, fy * 1.3, 81) * 0.6 + noise(fx * 4.1, fy * 3.7, 82) * 0.4;
                 self.grey[i] *= 0.95 + mottle * n;
                 self.high[i] += 0.32 * noise(fx * 2.6, fy * 2.1, 83) + 0.10 * noise(fx * 8.0, fy * 6.5, 84);
-                // soft ridges a few centimetres apart that run into each other
+                // soft ridges a few centimetres apart that run into each other: round an arm or a waist, and down the cloth
+                // that hangs free, where they are wider and lower (ridges across a skirt or a trouser leg look like worms)
                 let (wx, wy) = (noise(fx * 0.9, fy * 0.9, 85), noise(fx * 0.9, fy * 0.9, 86));
-                let ridge = 1.0 - noise(fx * 1.5 + wx * 0.9, fy * 2.3 + wy * 0.9, 87).abs() * 2.2;
-                self.high[i] += rumple * ridge.max(0.0).powi(2) * (0.5 + 0.5 * noise(fx * 0.7, fy * 0.7, 88));
+                let hang = self.hangs(fx, fy);
+                let n = noise(fx * 1.5 + wx * 0.9, fy * 2.3 + wy * 0.9, 87).abs();
+                let round = (1.0 - n * 2.2).max(0.0).powi(2);
+                let long = (noise(fx * 1.25 + wx * 0.35, fy * 0.30 + wy * 0.3, 89) * 2.4).powi(2);
+                let ridge = round * (1.0 - hang) + (-long).exp() * 0.75 * hang;
+                self.high[i] += rumple * ridge * (0.5 + 0.5 * noise(fx * 0.7, fy * 0.7 - 0.45 * hang, 88));
             }
         }
     }
@@ -490,13 +506,15 @@ fn paint(kind: &str) -> Canvas {
         }
         // creases at the crotch, behind the knee, above the shoe
         let k = if jean { 0.55 } else { 0.42 };
-        c.creases(l(2.3, -0.35), 6, 0.17, 1.5, -0.42, k, 11);
-        c.creases(l(-2.3, -0.75), 5, 0.20, 1.6, 0.35, k, 12);
+        // (denim keeps many small ones; softer cloth falls out of them, and with them pale trousers looked like foil)
+        let small = if jean { k } else { k * 0.35 };
+        c.creases(l(2.3, -0.35), 6, 0.17, 1.5, -0.42, small, 11);
+        c.creases(l(-2.3, -0.75), 5, 0.20, 1.6, 0.35, small, 12);
         if kind != "breeches" {
-            c.creases(l(-1.65, -3.55), 9, 0.17, 1.9, 0.12, k * 1.1, 13);
-            c.creases(l(1.5, -3.2), 5, 0.24, 1.2, -0.2, k * 0.6, 14);
-            c.creases(l(1.2, -6.5), 7, 0.17, 1.6, 0.25, k, 15);
-            c.creases(l(-1.4, -6.6), 7, 0.17, 1.6, -0.2, k, 16);
+            c.creases(l(-1.65, -3.55), 9, 0.17, 1.9, 0.12, small * 1.1, 13);
+            c.creases(l(1.5, -3.2), 5, 0.24, 1.2, -0.2, small * 0.6, 14);
+            c.creases(l(1.2, -6.5), 7, 0.17, 1.6, 0.25, small, 15);
+            c.creases(l(-1.4, -6.6), 7, 0.17, 1.6, -0.2, small, 16);
             // Long folds from where the cloth is held to where it is free, few and with an edge. (Many short ones that cross
             // are crumpled paper, evenly round ones dents in foam.)
             // from the crotch out over the thigh, in front and down the back of it
@@ -506,8 +524,10 @@ fn paint(kind: &str) -> Canvas {
             c.folds(l(0.55, -1.0), 2, 0.55, 3.0, -1.15, k * 1.7, 1.6, 28);
             // behind the knee, and what runs round from there to over it
             c.folds(l(-1.65, -3.55), 5, 0.34, 2.9, 0.14, k * 3.0, 1.5, 19);
-            c.folds(l(2.3, -3.5), 3, 0.40, 2.2, 0.38, k * 2.2, 1.5, 26);
-            c.folds(l(0.8, -3.7), 3, 0.42, 2.0, -0.34, k * 2.0, 1.5, 29);
+            // (they cross over the kneecap: deep in soft cloth, they left dents there)
+            let knee = if jean { k } else { k * 0.55 };
+            c.folds(l(2.3, -3.5), 3, 0.40, 2.2, 0.38, knee * 2.2, 1.5, 26);
+            c.folds(l(0.8, -3.7), 3, 0.42, 2.0, -0.34, knee * 2.0, 1.5, 29);
             // a break over the shoe, and the cloth pushed up from there
             c.folds(l(1.6, -6.65), 4, 0.30, 3.0, 0.10, k * 3.2, 1.5, 17);
             c.folds(l(-1.6, -6.75), 4, 0.32, 2.9, -0.14, k * 3.0, 1.5, 18);
