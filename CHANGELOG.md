@@ -3954,6 +3954,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   like stripes of fur).
 - A smile no longer folds a hard line beside each corner of the mouth, scarves end in tassels, and people who stand near
   each other in robes, tunics or kimonos wear different dyes.
+- A headcloth covers the ears instead of letting one come through, falls in soft folds and has rounded front corners; the
+  ends of a scarf come out from under its loop and hang softly; linen shows the uneven threads it is spun of from a few
+  metres; a hairline that goes back leaves no lone tuft on a bald forehead and has no ruler-straight edge at the temples.
 
 ## 0.1.0
 

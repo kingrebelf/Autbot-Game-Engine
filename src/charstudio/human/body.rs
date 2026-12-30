@@ -403,6 +403,12 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
 pub fn build(r: &Resolved) -> Body {
     let p = pack();
     let (mut v, lids) = shape(p, r);
+    // (a cloth tied over the ears presses them to the head: standing off it, one came out through the cloth)
+    if r.clothing.iter().any(|g| matches!(g.kind.as_str(), "headscarf" | "coif" | "bonnet")) {
+        for (v, q) in v.iter_mut().zip(&p.base).filter(|x| super::groom::is_ear(*x.1)) {
+            v.x -= q.x.signum() * 0.72 * (q.x.abs() - 0.755);
+        }
+    }
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     for t in &p.skin_tri {
         let y = v[t[0] as usize].y;

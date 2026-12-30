@@ -197,10 +197,13 @@ impl Around {
 /// How much hair grows at a place of the neutral head, 0..1. `back`: how far the hairline has receded (0..1);
 /// `line`: this person's own hairline.
 fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
-    let x = q.x.abs();
+    // (its steep part, beside the temple, wanders too: by the height alone it was cut along a ruler there)
+    // (a man's: a woman's runs down in one soft bow, and the hair combed over it hides it)
+    let man = if back >= 0.0 { 1.0 } else { 0.0 };
+    let x = q.x.abs() + man * (0.030 * (q.y * 11.0 + line[1] * 8.0).sin() + 0.020 * (q.y * 27.0 + line[2] * 17.0).sin() + 0.010 * (q.y * 63.0 + line[0] * 11.0).sin()) * sstep(0.30, 0.50, q.x.abs()) * sstep(0.35, 0.62, q.z);
     let b = back.max(0.0);
     // --- over the forehead and up into the temples
-    let peak = 0.05 * line[0] * (1.0 - sstep(0.0, 0.16, x));
+    let peak = 0.05 * line[0] * (1.0 - b) * (1.0 - sstep(0.0, 0.16, x));
     // (it wanders by some millimetres, slowly and quickly: one even bow is a wig's)
     let ragged = 0.026 * (q.x * 9.0 + line[2] * 13.0).sin() + 0.018 * (q.x * 23.0 + line[1] * 9.0).sin() + 0.011 * (q.x * 61.0 + line[2] * 20.0).sin();
     // (a man's turns down at the temple, slowly at first: along one curve that began at the corner of the forehead it was as
@@ -215,16 +218,17 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it. It
     // recedes from the front, and thins out before it goes, over centimetres: a receding hairline is no line. Half of
     // that lies before where it would have ended. The sides stay)
-    let soft = 0.28 + 0.72 * b * (1.0 - sstep(0.50, 0.70, x));
+    let soft = 0.28 + 0.72 * b * (1.0 - 0.55 * sstep(0.50, 0.70, x));
     let past = q.y - front - back * (0.10 + bay(x)) + 0.30 * b;
-    // (measured backwards on the crown, where up is no longer away from the hairline)
-    let along = (1.30 - 0.75 * b - 0.06 * line[1] - q.z) * 0.9 - 0.9 * sstep(0.2, 0.5, x) * b;
+    // (measured backwards on the crown, where up is no longer away from the hairline. Its corners go back further than
+    // the middle, but not so far that the middle is left as a tuft by itself)
+    let along = (1.30 - 0.75 * b - 0.06 * line[1] - q.z) * 0.9 - 0.5 * sstep(0.22, 0.60, x) * b;
     let past = past + (along - past).max(0.0) * sstep(7.70, 7.95, q.y);
     // (upwards or backwards is two or three times the way across a hairline that runs steeply, as beside the temples and
     // in their bays: what is soft over the forehead would be a hard edge there)
     let steep = {
         let step = |f: &dyn Fn(f32) -> f32| (f(x + 0.02) - f(x - 0.02)).abs() / 0.04;
-        let k = step(&|x| edge(x) + b * bay(x)).max(0.9 * b * step(&|x| sstep(0.2, 0.5, x)));
+        let k = step(&|x| edge(x) + b * bay(x)).max(0.5 * b * step(&|x| sstep(0.22, 0.60, x)));
         (1.0 + k * k).sqrt().min(3.0) - 1.0
     };
     let front = sstep(-0.052 * steep, soft + 0.098 * steep, past);
@@ -479,6 +483,8 @@ fn own(r: &Resolved) -> Own {
     let wave = (g.f().powf(1.4) * (1.0 - 0.75 * asian) + 0.35 * african).min(1.0);
     let old = sstep(28.0, 72.0, r.age);
     let back = if r.age < 15.0 || !man { 0.10 * old - 0.14 - 0.14 * g.f() } else { (old * (0.12 + 1.05 * g.f().powf(1.7)) + sstep(24.0, 42.0, r.age) * 0.28 * g.f().powi(3)).clamp(0.0, 1.0) };
+    // (further back than this nobody keeps hair in front: they are bald, which is a style of its own)
+    let back = back - 0.6 * (back - 0.5).max(0.0);
     Own {
         side,
         // (short hair falls apart at the side; in the middle it takes some length)

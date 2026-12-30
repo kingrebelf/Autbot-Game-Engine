@@ -9,7 +9,7 @@ use super::rig::{sstep, W};
 use super::tailor;
 use super::wear::Wardrobe;
 use super::{Mat, Piece};
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 
 /// The head at the height a hat sits: how far it reaches in each direction (base dm height `y`, tilted back a little).
@@ -278,7 +278,7 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
         }
         if falls {
             let cap = std::mem::take(&mut piece.pos);
-            extra.push(fall(ward, g, stuff, small, &cap));
+            extra.push(fall(ward, g, stuff, small, &cap, (r.seed ^ (r.seed >> 9)) as u32));
             piece.pos = cap;
         }
         finish(&mut piece, ward);
@@ -300,7 +300,7 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
 }
 
 /// The part of a kerchief that lies over the crown (`cap`: the cloth drawn round the head) and falls over the neck to the shoulders, in folds.
-fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3]) -> Piece {
+fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3], seed: u32) -> Piece {
     ward.stand();
     let b = ward.body;
     let u = b.unit;
@@ -322,11 +322,16 @@ fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3
     h.stuff = Some(stuff);
     for i in 0..=n {
         let s = i as f32 / n as f32 * 2.0 - 1.0;
-        let turn = s * 1.68;
+        let turn = s * 1.76;
         let a = turn + TAU * 0.5;
         let dir = Vec3::new(a.sin(), 0.0, a.cos());
-        let long = 1.95 + 0.75 * turn.cos();
-        let fold = (turn * 8.0 + 1.2 * (turn * 3.0 + 0.7).sin()).sin();
+        // (its front corners are rounded off: hanging to a point, each was a sharp flap of card on the shoulder)
+        let long = (1.95 + 0.75 * turn.cos()) * (1.0 - 0.34 * sstep(0.74, 1.0, s.abs()).powi(2));
+        // (broad folds and narrower ones among them, that wander as they come down: no two people's alike)
+        let own = |k: i32| super::fabric::rnd(k, 5, seed) * TAU;
+        let folds = |t: f32| {
+            0.72 * (turn * 7.0 + 1.3 * (turn * 2.6 + own(1)).sin() + 0.9 * (t * 2.2 + own(2)).sin()).sin() + 0.38 * (turn * 15.0 + 1.9 * (turn * 3.3 + own(3)).sin() - 1.1 * (t * 3.1 + own(4)).sin()).sin()
+        };
         let mut out = 0.0f32;
         let side = reach(dir);
         // (its front edges lie on the cloth round the head: they stood off it, and between the two was a black gap)
@@ -340,13 +345,19 @@ fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3
             // (over the crown alone: beside the ears it needs its room)
             let lies_on = lies_on * (1.0 - sstep(0.45, 0.9, over));
             let t = ((t - 0.34) / 0.66).max(0.0);
+            // (hardly any beside the face: together with the swing of the edge they crumpled it like paper)
+            let fold = folds(t) * (1.0 - 0.75 * sstep(0.62, 0.90, s.abs()));
+            // (the edge beside the face is no plumb line: it swings, and goes back over the shoulder)
+            let back = s.signum() * s.abs().powi(5) * sstep(0.30, 1.0, t) * (0.13 + 0.04 * (t * 6.0 + own(6)).sin());
+            let dir = Quat::from_rotation_y(-back) * dir;
             let mut q = if over < 1.0 {
                 let tip = 0.30 + (TAU / 4.0 - 0.30) * over;
                 let d = Vec3::Y * tip.cos() + dir * tip.sin();
-                c + d * (reach(d) + (-0.05 + 0.13 * sstep(0.0, 0.35, over) * (1.0 - 0.45 * lies_on) + 0.045 * over * over * fold * (1.0 - lies_on)) * u)
+                c + d * (reach(d) + (-0.05 + (0.03 + 0.05 * lies_on) * sstep(0.35, 0.8, over) + 0.13 * sstep(0.0, 0.35, over) * (1.0 - 0.45 * lies_on) + 0.075 * over * over * fold.max(-0.6) * (1.0 - lies_on)) * u)
             } else {
                 // (it hangs from the widest part of the head: drawn in to the neck it was a skull in blue, ears and all)
-                let d = (side + (0.10 - 0.05 * sstep(0.05, 0.6, t) + (0.045 + 0.12 * t) * fold) * u).max(out);
+                // (and never into the cloth round the head: a fold's valley there was a row of holes)
+                let d = (side + ((0.10 - 0.05 * sstep(0.05, 0.6, t) + (0.075 + 0.13 * t) * fold).max(0.065 + 0.075 * sstep(0.45, 0.75, s.abs()) - 0.28 * sstep(0.35, 0.65, t))) * u).max(out);
                 c + dir * d - Vec3::Y * t * long * u
             };
             let mut lies = None;
