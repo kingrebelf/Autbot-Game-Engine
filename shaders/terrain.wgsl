@@ -3306,7 +3306,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let keen = smoothstep(-0.25, 0.35, dr.x) * (1.0 - smoothstep(50.0, 140.0, dist));
         if (keen > 0.0) {
             let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
-            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * ((0.27 + 0.30 * near_w) * keen);
+            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * ((0.27 + 0.16 * near_w) * keen);
             snow_dip = 0.55 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x));
         }
         // A stride away the wind's own ripples show, a hand apart and lying across it, in fields that come and go.
@@ -3315,8 +3315,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let ax = cross(upb, wd);
             let r1 = tnoise3(wp, 7, 0u, 0x777u) + tnoise3(wpos_add(wp, ax * 0.16), 7, 0u, 0x777u) + tnoise3(wpos_add(wp, ax * -0.16), 7, 0u, 0x777u);
             // (a ripple is steep on its lee side and long on the other)
-            gs += clamp(r1.yzw, vec3f(-12.0), vec3f(12.0)) * (0.17 * rp * (1.0 + 0.5 * smoothstep(-0.4, 0.4, dot(r1.yzw, wd))));
-            snow_dip += 0.30 * rp * (1.0 - smoothstep(-1.0, 0.0, r1.x));
+            gs += clamp(r1.yzw, vec3f(-12.0), vec3f(12.0)) * (0.15 * rp * (1.0 + 0.5 * smoothstep(-0.4, 0.4, dot(r1.yzw, wd))));
+            snow_dip += 0.15 * rp * (1.0 - smoothstep(-1.0, 0.0, r1.x));
         }
         // Now and then something small has trotted across: prints a step apart along a line that winds over the field. (The
         // line is where a slow noise is nought; each cell it passes near the middle of holds one print, all of it.)
@@ -3337,8 +3337,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 d -= run * dot(d, run) * 0.32;
                 let e = dot(d, d) * (1.0 / (0.050 * 0.050));
                 if (e < 1.0) {
-                    gs += d * (3.2 * 20.0 * (1.0 - e) * tk);
-                    snow_dip += 0.45 * (1.0 - e) * tk;
+                    gs += d * (2.4 * 20.0 * (1.0 - e) * tk);
+                    snow_dip += 0.30 * (1.0 - e) * tk;
                 }
             }
         }
@@ -3350,6 +3350,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let low = 1.0 - smoothstep(-0.6, 0.3, dr.x);
         snow_dip = min(snow_dip + 0.36 * low * (1.0 - smoothstep(300.0, 700.0, dist)), 0.8) * soft;
         snow_c *= mix(vec3f(1.0), vec3f(0.84, 0.91, 1.0), soft * low);
+        // (and so is the lee of each ripple and ridge: grey there, snow looked dirty)
+        snow_c *= mix(vec3f(1.0), vec3f(0.90, 1.0, 1.16), min(snow_dip * 1.5, 1.0) * near_w);
         // Close by, old crust shows in torn rags, greyer and glazed, between the fresh snow that lies a finger deep over it.
         let sheet_w = near_w * soft;
         if (sheet_w > 0.0) {
