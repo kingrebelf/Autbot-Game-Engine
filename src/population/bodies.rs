@@ -727,7 +727,9 @@ pub fn choose(e: &mut Engine, now: f64) {
             None => t.from,
         };
         let from = if st.bodies.contains_key(&id) && d2(from, t.from) < 1.0 { t.from } else { from };
-        let path = if at_once { st.town.route(&st.places, from, to, &mut fresh) } else { st.town.route_later(&st.places, from, to) };
+        // (people out for a walk stop at fronts of houses that they do not go into, and set off again from there)
+        let doors = [!st.bodies.contains_key(&id), r.at.is_some_and(|p| d2(to, st.places[p].front()) < 0.04)];
+        let path = if at_once { st.town.route(&st.places, from, to, doors, &mut fresh) } else { st.town.route_later(&st.places, from, to, doors) };
         let Some(path) = path else { continue };
         let r = &mut st.residents[i];
         let speed = sim::walk_speed(r, r.trip.as_ref().is_some_and(|t| t.hurry));
