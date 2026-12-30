@@ -2596,6 +2596,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // Bare soil (soil_w, above).
     soil_w *= 1.0 - 0.55 * forest;
+    // (what the leaves have not covered shows between their drifts, not in one sheet)
+    if (soil_w > 0.0 && forest > 0.0 && dist < 200.0) {
+        soil_w *= 1.0 - 0.90 * forest * (1.0 - cut_bank) * smoothstep(-0.30, 0.15, tnoise3(wp, 1, 1u, 0x7f1u).x + 0.6 * tnoise3(wp, 3, 0u, 0x7f2u).x);
+    }
     if (soil_w > 0.0) { var so = ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT); so.a = vec4f(mix(mix(so.a.rgb, vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))), 0.35 * forest) * vec3f(0.74, 0.76, 0.80), mix(mix(vec3f(0.060, 0.070, 0.036) * (0.8 + 0.4 * var2), mix(g.a.rgb, canopy_c, 0.5) * 0.85, 0.5), vec3f(0.135, 0.115, 0.088) * (0.85 + 0.3 * var2), bare_far), smoothstep(35.0, 170.0, dist) * 0.88), so.a.a);
         // (under trees earth is mould: darker where it lies wet, a green film of moss and seedlings where it is trodden least)
         let film = vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(0.86, 1.10, 0.50);
@@ -3028,6 +3032,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (a gust turns the broadleaf crowns' pale undersides up; needles barely change)
     wood_far *= 1.0 + gust_far * 0.30 * (1.0 - 0.7 * i.conif);
     m.albedo = mix(m.albedo, mix(canopy_c * 0.75, wood_far, forest) * select(vec3f(1.0), mix(bs.a.rgb, vec3f(1.0), 0.5 * forest), bio), max(forest * smoothstep(45.0, 140.0, dist), edge_w * smoothstep(18.0, 70.0, dist)) * 0.9);
+    // (a few strides off single leaves are no longer seen, and the floor of a wood became one flat brown sheet, like bare
+    // earth: what is seen there is pale drifts of leaves on dark mould, a stride and a hand's breadth across, and seedlings,
+    // moss and thin grass in patches between)
+    let strides = forest * smoothstep(5.0, 14.0, dist) * (1.0 - smoothstep(80.0, 160.0, dist)) * (1.0 - 0.6 * conif) * (1.0 - rock_w) * (1.0 - peb_w);
+    if (strides > 0.0) {
+        let heaps = tnoise3(wp, 1, 1u, 0x7f1u).x + 0.75 * tnoise3(wp, 3, 0u, 0x7f2u).x + 0.6 * tnoise3(wp, 9, 0u, 0x7f3u).x * (1.0 - smoothstep(30.0, 60.0, dist));
+        let sprout = smoothstep(0.02, 0.30, tnoise3(wp, 1, 2u, 0x7f4u).x + 0.35 * heaps);
+        m.albedo *= mix(vec3f(1.0), mix(vec3f(0.48, 0.50, 0.50), vec3f(1.45, 1.40, 1.15), smoothstep(-0.25, 0.32, heaps)), strides);
+        m.albedo = mix(m.albedo, vec3f(dot(m.albedo, vec3f(0.3, 0.6, 0.1))) * vec3f(1.02, 1.12, 0.46), 0.65 * sprout * strides);
+    }
     m.roughness = g.b.z;
     // turf is a mat of blades, not a surface: no sheen towards a low sun
     m.roughness = mix(m.roughness, 0.88, (1.0 - forest) * (1.0 - soil_w) * (1.0 - peb_w) * (1.0 - rock_w) * (1.0 - sand_w));
@@ -3309,40 +3323,60 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let keen = smoothstep(-0.25, 0.35, dr.x) * (1.0 - smoothstep(50.0, 140.0, dist));
         if (keen > 0.0) {
             let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
-            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * ((0.27 + 0.16 * near_w) * keen);
-            snow_dip = 0.55 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x));
+            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * ((0.27 + 0.08 * near_w) * keen * (1.0 - 0.5 * quilt));
+            snow_dip = 0.55 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x)) * (1.0 - 0.3 * near_w) * (1.0 - 0.3 * quilt);   // (more of it close by lay on the snow like stains)
         }
-        // A stride away the wind's own ripples show, a hand apart and lying across it, in fields that come and go.
-        let rp = (1.0 - smoothstep(7.0, 22.0, dist)) * (0.45 + 0.55 * smoothstep(-0.5, 0.3, tnoise3(wp, 1, 1u, 0x776u).x - 0.3 * dr.x));
-        if (rp > 0.0) {
-            let ax = cross(upb, wd);
-            let r1 = tnoise3(wp, 7, 0u, 0x777u) + tnoise3(wpos_add(wp, ax * 0.16), 7, 0u, 0x777u) + tnoise3(wpos_add(wp, ax * -0.16), 7, 0u, 0x777u);
-            // (a ripple is steep on its lee side and long on the other)
-            gs += clamp(r1.yzw, vec3f(-12.0), vec3f(12.0)) * (0.15 * rp * (1.0 + 0.5 * smoothstep(-0.4, 0.4, dot(r1.yzw, wd))));
-            snow_dip += 0.15 * rp * (1.0 - smoothstep(-1.0, 0.0, r1.x));
+        // A stride away the wind's own ripples show, a hand or two apart and lying across it: a long slope up on one side, a
+        // sharp crest and a short fall on the other, broken into short pieces that fork and die out. (Their number is counted
+        // along a whole number of waves a metre, so that it runs on from one metre of the planet to the next. Of three ways
+        // the one that lies flattest on the ground is taken; where two are alike the ripples have died out.)
+        let rp0 = (1.0 - smoothstep(8.0, 20.0, dist)) * (1.0 - 0.15 * quilt);
+        if (rp0 > 0.0) {
+            let lies = abs(vec3f(dot(upb, vec3f(5.0, 1.0, 0.0)), dot(upb, vec3f(0.0, 5.0, 1.0)), dot(upb, vec3f(1.0, 0.0, 5.0)))) * 0.196;
+            let least = min(lies.x, min(lies.y, lies.z));
+            let next = lies.x + lies.y + lies.z - least - max(lies.x, max(lies.y, lies.z));
+            let kv = select(select(vec3f(1.0, 0.0, 5.0), vec3f(0.0, 5.0, 1.0), lies.y <= least), vec3f(5.0, 1.0, 0.0), lies.x <= least);
+            let b1 = tnoise3(wp, 1, 1u, 0x776u);
+            let b2 = tnoise3(wp, 5, 1u, 0x777u);
+            let b3 = tnoise3(wp, 11, 0u, 0x77bu);
+            let rp = rp0 * smoothstep(0.0, 0.06, next - least) * smoothstep(-0.20, 0.45, 0.7 * b1.x + 1.1 * b2.x + 0.5 * b3.x - 0.2 * dr.x + 0.08);
+            let ph = fract(dot(kv, wp.f) + 1.9 * b1.x + 0.80 * b2.x + 0.16 * b3.x);
+            // (sharp at the crest, and the fall runs out softly into the next trough)
+            let lee = smoothstep(0.62, 0.68, ph) * (1.0 - smoothstep(0.72, 1.0, ph));
+            let way = kv + 0.95 * b1.yzw + 2.0 * b2.yzw + 1.76 * b3.yzw;
+            gs += way * (0.020 * rp * mix(1.3, -3.2, lee));
+            snow_dip += 0.15 * rp * lee;
         }
-        // Now and then something small has trotted across: prints a step apart along a line that winds over the field. (The
-        // line is where a slow noise is nought; each cell it passes near the middle of holds one print, all of it.)
-        let tk = (1.0 - smoothstep(16.0, 26.0, dist)) * smoothstep(0.5, 0.8, snow_amt);
+        // Now and then something small has trotted across: a row of paws that winds over the field, left and right in turn.
+        // (The row is where a slow noise is nought; along it a print lies every half metre of the axis it runs along most.)
+        let tk = (1.0 - smoothstep(14.0, 24.0, dist)) * smoothstep(0.5, 0.8, snow_amt);
         if (tk > 0.0) {
-            let cl = lattice(wp, 3, 0u, vec3i(0));
-            let to_c = (0.5 - cl.f) * (1.0 / 3.0);
-            let q = tnoise3(wpos_add(wp, to_c), 1, 4u, 0x779u);
+            let q = tnoise3(wp, 1, 4u, 0x779u);
             let nb = geo_n * rot;
             var qg = q.yzw * (1.0 / 16.0);
             qg -= nb * dot(qg, nb);
-            let q2 = max(dot(qg, qg), 1e-6);
-            let shift = qg * (-q.x / q2);
-            let dn = dot(to_c, nb);
-            if (dot(shift, shift) < 0.012 && abs(dn) < 0.15 && hashf3(cl.c, 0x77au) < 0.9) {
-                var d = -(to_c + shift - nb * dot(to_c + shift, nb));    // from the print's middle to here
-                let run = cross(nb, qg) / sqrt(q2);
-                d -= run * dot(d, run) * 0.32;
-                let e = dot(d, d) * (1.0 / (0.050 * 0.050));
-                if (e < 1.0) {
-                    gs += d * (2.4 * 20.0 * (1.0 - e) * tk);
-                    snow_dip += 0.30 * (1.0 - e) * tk;
-                }
+            let ql = length(qg);
+            let off = q.x / max(ql, 1e-4);
+            if (ql > 0.02 && abs(off) < 0.16) {
+                let across = qg / ql;
+                let run = cross(nb, across);
+                let ar = abs(run);
+                let ax = select(select(vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0), ar.y >= ar.z), vec3f(1.0, 0.0, 0.0), ar.x >= max(ar.y, ar.z));
+                let st = dot(ax, wp.f) * 2.0;
+                // (metres from the middle of the nearest print, along the row and across it)
+                let u = vec2f((fract(st) - 0.5) / (2.0 * dot(run, ax)), off + select(-0.045, 0.045, fract(st * 0.5) >= 0.5));
+                // the sole behind, four toes before it, all in a shallow bowl
+                let toe = vec2f(u.x - 0.038 + 5.0 * u.y * u.y, abs(abs(u.y) - 0.018) - 0.0);
+                let c1 = u - vec2f(-0.014, 0.0);
+                let e1 = dot(c1, c1) / (0.026 * 0.026);
+                let e2 = (toe.x * toe.x * 0.45 + toe.y * toe.y) / (0.0125 * 0.0125);
+                let e3 = dot(u, u) / (0.075 * 0.075);
+                var dn = vec2f(0.0);
+                if (e3 < 1.0) { dn += u * (14.0 * (1.0 - e3)); snow_dip += 0.10 * (1.0 - e3) * tk; }
+                if (e1 < 1.0) { dn += c1 * (60.0 * (1.0 - e1)); }
+                if (e2 < 1.0) { dn += vec2f(toe.x * 0.45, toe.y * sign(u.y) * sign(abs(u.y) - 0.018)) * (90.0 * (1.0 - e2)); }
+                gs += (run * dn.x + across * dn.y) * tk;
+                snow_dip += 0.34 * max(1.0 - min(e1, e2), 0.0) * tk;
             }
         }
         gs -= upb * dot(gs, upb);
