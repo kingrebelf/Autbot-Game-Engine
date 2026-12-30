@@ -108,6 +108,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
 ### Stones in brooks
+- The banks of brooks have a shape of their own stride by stride: the crest is bitten into, pieces have slumped to a shelf half way down, and turf stands on the edge and hangs over it. Under it lie a hand of dark top soil and the shade of the washed out bank.
+- Stones no longer lie on banks too steep to hold them, where they were drawn out into slivers; they rest at the water's foot and on the flat bars.
+- Snow ends over a brook in a soft, uneven rim that turns down towards the water, instead of a torn black fringe.
+- Sand beside a brook keeps to the water's edge and has lost its straight cut outlines. Town greens seen from the air have the crisp grain of grass.
 - The common inside a walled town is mown, grazed and left standing piece by piece, with tufts that throw shade, tracks of
   sheep and single thorn bushes that keep off paths, walls and plots. From above it was soft yellow and green blotches.
 - Sand streets and squares of dry countries carry footprints, cart ruts that fade, low rippled drifts and stones in loose
