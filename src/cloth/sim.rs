@@ -736,23 +736,30 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
         out.resize(n, [0.0; 8]);
         return;
     }
-    // heavy cloth has no creases as small as the proxy's cells: each particle of a coat takes part of the way its
-    // neighbours went (the pinned ones stay)
+    // cloth has no creases as small as the proxy's cells: each particle takes part of the way its neighbours went (the
+    // pinned ones stay). Heavy cloth takes more; light cloth lies closer on the legs and never goes inwards for it (one
+    // particle that a leg pushed out alone hung from a hem as a torn point)
     let mut x = st.x.clone();
-    let thick: Vec<bool> = m.parts.iter().map(|p| matches!(p.kind.as_str(), "cloth:coat" | "cloth:cloak")).collect();
-    if thick.contains(&true) {
+    let even: Vec<Option<bool>> = m.parts.iter().map(|p| (!p.hair).then_some(matches!(p.kind.as_str(), "cloth:coat" | "cloth:cloak"))).collect();
+    if even.iter().any(|e| e.is_some()) {
+        let mut out_of = vec![Vec3::ZERO; n];
+        for t in &m.tris {
+            let [a, b, c] = t.map(|k| x[k as usize]);
+            t.iter().for_each(|&k| out_of[k as usize] += (b - a).cross(c - a));
+        }
+        out_of.iter_mut().for_each(|o| *o = o.normalize_or_zero());
         for _ in 0..3 {
             let mut sum = vec![(Vec3::ZERO, 0.0f32); n];
             for &(i, j, _) in &m.edges {
                 let (i, j) = (i as usize, j as usize);
-                if thick[m.part_of[i] as usize] {
+                if even[m.part_of[i] as usize].is_some() {
                     sum[i] = (sum[i].0 + x[j] - st.target[j], sum[i].1 + 1.0);
                     sum[j] = (sum[j].0 + x[i] - st.target[i], sum[j].1 + 1.0);
                 }
             }
             for i in (0..n).filter(|&i| sum[i].1 > 1.0 && m.pin[i] < 0.999) {
-                let own = x[i] - st.target[i];
-                x[i] = st.target[i] + own.lerp(sum[i].0 / sum[i].1, 0.6);
+                let to = sum[i].0 / sum[i].1 - (x[i] - st.target[i]);
+                x[i] += if even[m.part_of[i] as usize] == Some(true) { to * 0.6 } else { (to - out_of[i] * to.dot(out_of[i]).min(0.0)) * 0.5 };
             }
         }
     }
