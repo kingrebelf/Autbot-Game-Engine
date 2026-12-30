@@ -2346,8 +2346,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (it settles where the bank lies flat: on a steep one it hung over the water like wet cloth over a box)
         // (by the smooth slope: by that of the drawn triangles it was cut out in sheets with straight edges)
         sand_w *= 1.0 - brooks * smoothstep(0.012, 0.050, slope + 0.010 * (patch_n - 0.5));
-        // (and up among the grass of the crest a brook leaves hardly any)
-        sand_w *= 1.0 - 0.9 * brooks * smoothstep(0.50, 0.90, h - wl + 0.5 * (var2 - 0.5));
+        // (and a hand above the water, among the grass, it leaves hardly any)
+        sand_w *= 1.0 - 0.9 * brooks * smoothstep(0.20, 0.50, h - wl + 0.4 * (var2 - 0.5));
     }
     // (sand thins out over the stones it lies on: islands of one in the other for half a metre, not an outline as on a map)
     if (sand_w > 0.02 && sand_w < 0.98 && dist < 120.0) {
