@@ -1129,6 +1129,11 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             // metre-scale hollows): cushions, grass, herbs and ferns grow out over the edge there
             let moss_raw = moist2 * 0.35 + f2raw(5, 5, 2, 22) * 0.45 - slope * 0.5;
             let rim0 = (1.0 - ((moss_raw - 0.74) / 0.07).abs()).clamp(0.0, 1.0);
+            // A beach of sand: what the sea throws up lies along the line where the last tide turned, and fainter along that of
+            // the last storm. The rest of the sand is all but clean.
+            let coast = if river.rise > 0.0 || !body.has_water { 0.0 } else { bsamp.as_ref().map(|b| procgen::smoothstep(0.3, 0.6, b.sand)).unwrap_or(0.0) * (1.0 - procgen::smoothstep(6.0, 10.0, h - wlv)) };
+            let tide = if coast > 0.0 { coast * tide_line(p, h - wlv) } else { 0.0 };
+            let clean = 1.0 - 0.94 * coast;
             if key.layer == 2 {
                 // ---- fine litter and ground cover (see litter.rs for the meshes)
                 // (the same band where terrain.wgsl lets litter take over from turf)
@@ -1146,7 +1151,9 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 let rests = 1.0 - procgen::smoothstep(0.20, 0.26, slope);
                 let lit_slope = 1.0 - procgen::smoothstep(0.10, 0.20, slope);
                 // grass thins out where grass.wgsl thins it: steep ground, the shore, the tree line
-                let grass_ok = if barren { 0.0 } else { (1.0 - procgen::smoothstep(0.13, 0.23, slope)) * procgen::smoothstep(wlv + 1.0, wlv + 2.5, h) * (1.0 - procgen::smoothstep(body.biome.treeline[0] + 50.0, body.biome.treeline[1], ch)) };
+                // (beside a brook it comes down to the top of the bank)
+                let turf_from = if river.rise > 0.0 && river.delta < 0.2 { 0.6 } else { 1.0 };
+                let grass_ok = if barren { 0.0 } else { (1.0 - procgen::smoothstep(0.13, 0.23, slope)) * procgen::smoothstep(wlv + turf_from, wlv + 2.5 * turf_from, h) * (1.0 - procgen::smoothstep(body.biome.treeline[0] + 50.0, body.biome.treeline[1], ch)) };
                 let open = 1.0 - forest;
                 let grass_patch = procgen::smoothstep(0.4, 0.65, f2(17, 9, 2, 0xe3));
                 let flower_patch = procgen::smoothstep(0.56, 0.7, f2(15, 8, 2, 0xe2));
@@ -1162,9 +1169,9 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     // (the wind sweeps leaves into drifts a few strides across; between them they lie thinner)
                     (ARCH_LEAFLITTER, fl * broad * (0.50 + 0.46 * procgen::smoothstep(0.38, 0.62, f2(20, 7, 2, 0xe5))) * cw("leaflitter").min(1.6), 0.8, 1.3, -0.1),
                     (ARCH_CONES, fl * conif * 0.16 * cw("cones"), 0.8, 1.2, 0.0),
-                    (ARCH_TWIGS, (fl * 0.05 + lit * 0.05) * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 }, 0.3, 0.6, 0.1),
-                    (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * (damp * 0.03 + conif * 0.02) + lit * 0.02 + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) }, 0.7, 1.6, 0.05),
-                    (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 * wrack + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks * under_snow, 0.6, 1.8, 0.0),
+                    (ARCH_TWIGS, (fl * 0.05 + lit * 0.05) * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 } + 0.10 * tide, 0.3, 0.6, 0.1),
+                    (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * (damp * 0.03 + conif * 0.02) + lit * 0.02 + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) * (1.0 - coast) }, 0.7, 1.6, 0.05),
+                    (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 * wrack + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks * under_snow * clean + 0.55 * tide * under_snow, 0.6, 1.8, 0.0),
                     (ARCH_MUSHROOM, fl * moist * 0.012 * cw("mushroom"), 0.7, 1.4, 0.15),
                     (ARCH_TURF, (fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + lit * lit_slope * (0.10 + 0.45 * grass_patch) + rim * 0.22) * green, 0.7, 1.4, 0.15),
                     (ARCH_HERB, (fo * 0.06 + fl * broad * 0.03 + lit * 0.07 + rim * 0.06) * green * cw("herb").min(2.0) * va.under, 0.7, 1.3, 0.15),
@@ -1178,7 +1185,9 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                         let (s0, s1, t) = if arch == ARCH_PEBBLES && riparian > 0.5 { (0.3, 2.4, r2.powi(4)) } else { (s0, s1, r2 * r2 * 0.6 + r2 * 0.4) };
                         let scale = Instance::quantize_scale(s0 + (s1 - s0) * t);
                         if clear_gap(dir * (radius + h as f64), &keep_clear) >= pad {
-                            out.push(Instance::tilted(local(0.0), arch, rot, scale, tilt_n));
+                            let inst = Instance::tilted(local(0.0), arch, rot, scale, tilt_n);
+                            // (the surf rounds its stones as a river does, and mixes as many kinds; up here they are dry)
+                            out.push(if arch == ARCH_PEBBLES && coast > 0.5 { inst.worn().in_water(-0.6) } else { inst });
                         }
                         break;
                     }
@@ -1472,7 +1481,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 let mut table: [(u32, f32, f32, f32, f32); 15] = [
                     // (biomes: stones lie thicker where the biome is stony, and in the dry they carry no moss;
                     // every biome lists its undergrowth, see `vegetation` in biomes.rs)
-                    (if frost && (arid <= 0.4 || lying > 0.35) { ARCH_FROSTBLOCK } else if arid > 0.4 { ARCH_DRYSTONE } else { ARCH_ROCK }, (0.010 + 0.07 * talus * no_sand + 0.05 * rocky + 0.03 * stones) * rests, 0.26, 0.5, 2.2),
+                    (if frost && (arid <= 0.4 || lying > 0.35) { ARCH_FROSTBLOCK } else if arid > 0.4 { ARCH_DRYSTONE } else { ARCH_ROCK }, (0.010 + 0.07 * talus * no_sand + 0.05 * rocky + 0.03 * stones) * rests * clean + 0.03 * tide, 0.26, 0.5, 2.2),
                     (ARCH_FERN, if steep { 0.0 } else { ((forest * (0.06 + 0.46 * fern_patch) + sun * 0.24 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 + forest * rim0 * 0.22) * cw("fern").min(2.2) }, 0.03, 0.7, 1.5),
                     (ARCH_BUSH, if steep { 0.0 } else { ((forest * (0.035 + 0.07 * (1.0 - thick)) + edge * 0.24 + sun * 0.10 + (1.0 - forest) * (0.006 + 0.05 * scrub)) * thicket + sun * (0.015 + 0.14 * clump(3, 4, 0xe7, 0.58, 0.70))) * cw("bush") }, 0.05, 0.6, 1.4),
                     (ARCH_SAPLING, if steep { 0.0 } else { (forest * (0.055 + 0.06 * thick) + edge * 0.06 + gap_light * 0.18) * cw("sapling") }, 0.0, 0.5, 1.4),
@@ -1836,6 +1845,18 @@ fn strand_stone(body: &BodyData, p: crate::procgen::WPos, above: f32, river: &pr
         let scale = Instance::quantize_scale(lo + (hi - lo) * t);
         (arch, scale, if arch == ARCH_ROCK { 0.26 * scale } else { 0.0 })
     })
+}
+
+/// How much of what the sea throws up lies `above` metres over its level on a beach, 0..1: a line a stride or two wide where
+/// the last high tide turned, in heaps and gaps, and a thinner one higher up. (terrain.wgsl has the same for the weed.)
+fn tide_line(p: crate::procgen::WPos, above: f32) -> f32 {
+    if !(0.4..3.0).contains(&above) {
+        return 0.0;
+    }
+    let bend = 0.22 * procgen::fbm3(p, 1, 5, 2, 0x7e1);
+    let at = |level: f32, half: f32| 1.0 - procgen::smoothstep(0.25 * half, half, (above - level - bend).abs());
+    let heaps = procgen::smoothstep(-0.40, 0.20, procgen::fbm3(p, 1, 3, 2, 0x7e2));
+    (at(1.05, 0.13) + 0.45 * at(1.75, 0.13)).min(1.0) * (0.2 + 0.8 * heaps)
 }
 
 /// How well the lie of the land suits plants, -1 (ridge, steep face) to 1 (hollow, river bank, lake shore).

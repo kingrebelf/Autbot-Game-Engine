@@ -113,6 +113,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - A stone that stands in a brook is wet and dark up to the waterline, and the current breaks on it and leaves a wake.
 - Patches of stones on the bed of a brook fade into its silt instead of ending at a cut-out line.
 - The wet bank above a brook in the snow has patches of mud between its pebbles.
+- Water sorts the stones of a bank: large ones at its foot, gravel over them, earth with a few stones on the crest. It was an even
+  cover of pebbles from foot to crest, like a paved dam.
+- On a sandy beach stones, driftwood and weed lie along the line of the last high tide, and a fainter one above it. The rest is clean sand.
+- Snow close by has wind ripples, blue shade in its hollows, grains that sparkle in the sun and now and then the prints of a small
+  animal, and it ends over a brook in a clean lip.
 
 ### White water in brooks
 - The foam of rapids and waterfalls keeps its shape however long the game runs. Where a brook bends it was drawn out more with every
