@@ -2215,7 +2215,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         rock_w *= 1.0 - 0.95 * alluv;
         // (where it lies flat it is the greenest ground there is: grass, sedge and weeds, up to the water)
         if (bio && alluv * inland > 0.0 && dist < 900.0) {
-            verge = alluv * inland * brook_verge(wp, h - wl, lay_slope, bs.e.w) * (1.0 - bs.e.z) * (1.0 - i.de.x) * (1.0 - smoothstep(0.2, 0.5, bs.d.z)) * (1.0 - smoothstep(500.0, 900.0, dist));
+            // (asked at the datum under this spot, as grass.wgsl and forest.rs do: up here it is another noise altogether)
+            verge = alluv * inland * brook_verge(wpos_add(wp, (up * rot) * (-h)), h - wl, lay_slope, bs.e.w) * (1.0 - bs.e.z) * (1.0 - i.de.x) * (1.0 - smoothstep(0.2, 0.5, bs.d.z)) * (1.0 - smoothstep(500.0, 900.0, dist));
         }
     }
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
@@ -2496,7 +2497,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var crack = 0.0;      // sun cracks in dry mud and the seams of a salt crust
     if (bio) {
         g.a = vec4f(g.a.rgb * bs.a.rgb, g.a.a);
-        if (verge > 0.0) { g.a = vec4f(mix(g.a.rgb, dot(g.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(0.82, 1.10, 0.42), 0.65 * verge), g.a.a); }
+        if (verge > 0.0) { g.a = vec4f(mix(g.a.rgb, dot(g.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(0.95, 1.06, 0.46), 0.60 * verge), g.a.a); }
         // (a ledge in a sandstone wall holds a handful of dust: what grows there is thin, grey-green and half dead)
         let meagre = 0.75 * rk_k.z * smoothstep(80.0, 300.0, dist) * smoothstep(0.04, 0.12, max(slope, tri_slope));
         if (meagre > 0.0) { g.a = vec4f(mix(g.a.rgb, dot(g.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(1.45, 1.12, 0.62), meagre), g.a.a); }

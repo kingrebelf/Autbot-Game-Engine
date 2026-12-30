@@ -309,7 +309,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
     var verge = 0.0;
     if (g_wl - body_sea(0u) > 0.5 && !mown && crop < 0 && h < g_wl + 3.6 && bs.a.w >= 0.0) {
         verge = brook_verge(wp, h - g_wl, slope, bs.e.w) * smoothstep(0.5, 3.0, g_wl - body_sea(0u)) * (1.0 - g_delta) * (1.0 - smoothstep(0.2, 0.5, bs.d.z)) * (1.0 - smoothstep(0.3, 0.6, bs.b.w));
-        bs.a = vec4f(mix(bs.a.rgb, vec3f(0.80, 1.0, 0.72), 0.75 * verge), bs.a.w);
+        bs.a = vec4f(mix(bs.a.rgb, vec3f(0.94, 0.98, 0.70), 0.70 * verge), bs.a.w);
     }
     let dens_forest = select(forest_density_f(0u, wp, sp.dir, h, slope, bs.d.x), 0.0, mown);
     // under trees grass and herbs keep to the light gaps, in clumps, instead of a thin even sprinkle
@@ -363,7 +363,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         let tdry = g_sea_dry * tropical_dry_share(gcl.y);
         g_sea.z = max(g_sea.z, 0.85 * tdry);
         g_sea.w = min(g_sea.w, 1.0 - 0.25 * tdry);
-        g_sea.z *= 1.0 - 0.7 * verge;
+        g_sea.z *= 1.0 - 0.45 * verge;
     }
     let qs = vec4u(clamp(g_sea * vec4f(127.75, 31.0, 31.0, 62.0) - vec4f(0.0, 0.0, 0.0, 31.0) + 0.5, vec4f(0.0), vec4f(511.0, 31.0, 31.0, 31.0)));
     let nr = rot * nb;

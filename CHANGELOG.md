@@ -124,6 +124,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   and bunch grass on it.
 - A brook leaves its sand only where the bank lies flat, and its steep sides are earth in clods and slips. Sand had hung over the
   water like wet cloth over a box. Snow close by is plain: the relief of the stones under it had shown as faint cobbles.
+- The flat ground beside a brook is its greenest strip: grass, sedge, weeds and seedlings, denser toward the water, in patches between
+  the gravel. It was bare brown earth. Its steep sides break into clods with crisp rims, and dry woods have more leaves on their floor.
 
 ### White water in brooks
 - The foam of rapids and waterfalls keeps its shape however long the game runs. Where a brook bends it was drawn out more with every
