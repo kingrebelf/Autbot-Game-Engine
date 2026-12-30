@@ -306,7 +306,15 @@ impl<'a> Wardrobe<'a> {
                 }
             }
         }
-        (piece(label, mat, &m, &pos, m.tri.clone(), self.w, look), m)
+        let mut x = piece(label, mat, &m, &pos, m.tri.clone(), self.w, look);
+        // (a shoe turns with the foot in it. What its places are bound to are helper points at the shin and the toes: moved
+        // by those, its heel stayed behind the foot at every step and stood out through the back of a robe)
+        if !m.near.is_empty() && matches!(label, "shoes" | "boots" | "socks") {
+            for (w, &v) in x.weights.iter_mut().zip(&x.bound) {
+                *w = bound_weight(self.w, &m.near[v as usize], &m.near_w[v as usize]);
+            }
+        }
+        (x, m)
     }
 
     /// Take out of an inner garment what `cover` hides.

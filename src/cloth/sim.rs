@@ -115,6 +115,15 @@ impl Outline {
     }
 }
 
+/// How far cloth stays off a capsule besides the collision margin. A shoe has corners and the threads that cross its heel are
+/// long: held at the capsule itself, a robe was cut by the heel that swings back in it.
+fn room(c: &Capsule) -> f32 {
+    if c.name.starts_with("foot") { c.r * 0.65 } else { 0.0 }
+}
+
+/// Within this of a leg or a shoe cloth is evened less and less: there it is held out, not creased.
+const HELD: f32 = 0.06;
+
 /// How far cloth reaches down to the leg under it: less than its skin by this much, plus the collision margin.
 const SKIN_IN: f32 = 0.003;
 /// How far a cloak may fall in from where it was hung, towards the legs: a tunic's skirt is under it (m).
@@ -351,10 +360,10 @@ pub fn build(src: &ModelSrc) -> ClothModel {
             continue;
         }
         let (a, b) = match bone.tail {
-            // (from the heel, behind the ankle and under it, to the tip of the shoe)
+            // (from the back of the heel, as high as the edge of a shoe, to its tip)
             Some(t) if cloth && name.starts_with("foot") => {
                 let d = t - bone.head;
-                (bone.head + Vec3::new(-0.3 * d.x, 0.6 * d.y, -0.3 * d.z), t + Vec3::new(0.5 * d.x, 0.0, 0.5 * d.z))
+                (bone.head + Vec3::new(-0.38 * d.x, 0.4 * d.y, -0.38 * d.z), t + Vec3::new(0.5 * d.x, 0.0, 0.5 * d.z))
             }
             Some(t) if (t - bone.head).length() > 0.02 => (bone.head, t),
             _ => {
@@ -497,7 +506,7 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
         .iter()
         .map(|c| {
             let mat = pal.get(c.palette as usize).copied().unwrap_or(Mat4::IDENTITY);
-            (mat.transform_point3(c.a), mat.transform_point3(c.b), c.r + prm.thickness)
+            (mat.transform_point3(c.a), mat.transform_point3(c.b), c.r + prm.thickness + room(c))
         })
         .collect();
     // (each leg's outline: which way its turns are counted now, its largest radius)
@@ -748,6 +757,7 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
             t.iter().for_each(|&k| out_of[k as usize] += (b - a).cross(c - a));
         }
         out_of.iter_mut().for_each(|o| *o = o.normalize_or_zero());
+        let legs: Vec<(Vec3, Vec3, f32)> = m.capsules.iter().zip(&st.ends).filter(|(c, _)| c.outline.is_some() || c.name.starts_with("foot")).map(|(c, e)| (e.0, e.1, c.r + Params::default().thickness + room(c))).collect();
         for _ in 0..3 {
             let mut sum = vec![(Vec3::ZERO, 0.0f32); n];
             for &(i, j, _) in &m.edges {
@@ -759,7 +769,18 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
             }
             for i in (0..n).filter(|&i| sum[i].1 > 1.0 && m.pin[i] < 0.999) {
                 let to = sum[i].0 / sum[i].1 - (x[i] - st.target[i]);
-                x[i] += if even[m.part_of[i] as usize] == Some(true) { to * 0.6 } else { (to - out_of[i] * to.dot(out_of[i]).min(0.0)) * 0.5 };
+                let part = m.part_of[i] as usize;
+                // (where a leg or a shoe holds it out it stays: evened, it went back in and a heel stood out through a robe)
+                let held = m.parts[part].kind != "cloth:cloak";
+                let to = if held { to * legs.iter().map(|&(a, b, r)| ((seg_dist(st.x[i], a, b).0 - r) / HELD).clamp(0.0, 1.0)).fold(1.0, f32::min) } else { to };
+                x[i] += if even[part] == Some(true) { to * 0.6 } else { (to - out_of[i] * to.dot(out_of[i]).min(0.0)) * 0.5 };
+                for &(a, b, r) in legs.iter().filter(|_| held) {
+                    let (d, c) = seg_dist(x[i], a, b);
+                    let r = r.min(seg_dist(st.x[i], a, b).0);
+                    if d < r && d > 1e-7 {
+                        x[i] = c + (x[i] - c) * (r / d);
+                    }
+                }
             }
         }
     }

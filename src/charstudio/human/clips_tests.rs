@@ -475,3 +475,77 @@ fn a_corner_at_the_top_of_the_trunk_is_in_the_last_slice() {
     assert!(over > 0, "no height tried here shows the fault");
     assert!(model_of(json!({"seed": 15, "detail": "hero"})).clips.len() > 80);
 }
+
+/// A shoe turns with the foot in it, and who walks in a robe keeps the heels under it, seen from behind.
+#[test]
+fn heels_stay_under_a_robe() {
+    use crate::cloth::sim;
+    for (sex, age) in [("male", 52), ("female", 33)] {
+        let profile = json!({"seed": 18007 + age, "sex": sex, "age": age, "year": 1300, "region": "middle_east", "detail": "crowd", "clothing": [{"garment": "robe"}, "shoes", "belt"]});
+        let c = super::super::generate(&super::super::profile::resolve(&profile).unwrap());
+        let foot = c.body.bone("foot_l");
+        let shoes = c.pieces.iter().find(|p| p.name == "shoes").unwrap();
+        let low = shoes.pos.iter().zip(&shoes.weights).filter(|(p, _)| p.x > 0.0 && p.y < 0.03 && p.z < c.body.at("foot_l").z);
+        let (n, w) = low.fold((0.0, 0.0), |a, (_, w)| { let (b, k) = w.top4(); (a.0 + 1.0, a.1 + (0..4).filter(|&i| b[i] as usize == foot).map(|i| k[i]).sum::<f32>()) });
+        assert!(n > 10.0 && w / n > 0.9, "the heel of a shoe goes {:.0} % by the foot", 100.0 * w / n);
+
+        let path = std::env::temp_dir().join(format!("autbot_robe_{sex}_{}.glb", std::process::id())).to_string_lossy().into_owned();
+        std::fs::write(&path, super::super::glb::write(&c)).unwrap();
+        let m = &crate::anim::load(&path).unwrap();
+        let cm = crate::cloth::build(&path, m, &Value::Null, &mut vec![]).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let mut rest = vec![];
+        m.skin(&m.pose(None, 0.0), &mut rest);
+        let y0 = |v: usize| rest[v].pos[1];
+        let simulated = |v: usize| cm.map[v][0] != u32::MAX;
+        let feet: Vec<usize> = (0..rest.len()).filter(|&v| !simulated(v) && y0(v) < 0.45 && rest[v].pos[0].abs() < 0.3).collect();
+        // (the outside of the robe, not the turned-in hem)
+        let robe: Vec<[usize; 3]> = m.rest.indices.chunks(3).map(|t| [t[0] as usize, t[1] as usize, t[2] as usize]).filter(|t| {
+            let q = t.map(|v| Vec3::from(rest[v].pos));
+            t.iter().all(|&v| simulated(v) && y0(v) < 0.8) && (q[1] - q[0]).cross(q[2] - q[0]).dot((q[0] + q[1] + q[2]).with_y(0.0)) > 0.0
+        }).collect();
+        let i = m.clip("walk").unwrap();
+        let (d, speed) = (m.clips[i].duration, m.clips[i].speed);
+        for fps in [60.0f32, 30.0] {
+            let mut st = sim::State::new(&cm);
+            let (mut pal, mut off, mut verts) = (vec![], vec![], vec![]);
+            let (mut worst, mut all) = (0.0f32, 0);
+            for k in 0..(d * 4.0 * fps) as usize {
+                let pose = m.pose(Some(i), (k as f32 / fps) % d);
+                m.palette(&pose, &mut pal);
+                // (the walk goes forward and the cloth lags, as in cloth::run)
+                sim::shift(&mut st, |x| x - Vec3::Z * speed / fps * 0.75);
+                sim::step(&cm, &mut st, &pal, &sim::Params::default(), 1.0 / fps);
+                if (k as f32) < d * 2.0 * fps || k % 3 != 0 {
+                    continue;
+                }
+                sim::offsets(&cm, &st, 1.0, &mut off);
+                m.skin(&pose, &mut verts);
+                let at: Vec<Vec3> = verts.iter().zip(&cm.map).map(|(v, mp)| Vec3::from(v.pos) + sim::vertex_offset(*mp, &off).map_or(Vec3::ZERO, |o| o.0)).collect();
+                let hem = robe.iter().flatten().map(|&v| at[v].y).fold(f32::MAX, f32::min);
+                for p in feet.iter().map(|&v| at[v]).filter(|p| p.y > hem + 0.06) {
+                    // the sheets of cloth on the line through the point from back to front
+                    let (mut back, mut sheets) = (f32::MAX, 0);
+                    for t in &robe {
+                        let q = t.map(|v| at[v]);
+                        let side = |a: Vec3, b: Vec3| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+                        let w = [side(q[1], q[2]), side(q[2], q[0]), side(q[0], q[1])];
+                        let sum = w[0] + w[1] + w[2];
+                        if sum.abs() > 1e-9 && w.iter().all(|x| x * sum >= 0.0) {
+                            back = back.min((q[0].z * w[0] + q[1].z * w[1] + q[2].z * w[2]) / sum);
+                            sheets += 1;
+                        }
+                    }
+                    // (one sheet alone: it is seen under a hem that is higher on its side)
+                    if sheets > 1 {
+                        all += 1;
+                        worst = worst.max(back - p.z);
+                    }
+                }
+            }
+            println!("{sex}, {fps} a second: {:.0} mm, {all} places", worst * 1000.0);
+            assert!(all > 500, "only {all} places looked at");
+            assert!(worst < 0.012, "{sex}, {fps} a second: a heel stands {:.0} mm out through the back of the robe", worst * 1000.0);
+        }
+    }
+}
