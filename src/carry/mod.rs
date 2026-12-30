@@ -431,6 +431,22 @@ impl Rig {
             Thing::Backpack => return None,
         })
     }
+
+    /// The other arm of somebody who looks at a phone, on the body at rest: it hangs, the hand half open.
+    fn hanging(&self, arm: &Arm) -> Goal {
+        let (k, sg, s) = (self.k, arm.sg, arm.shoulder);
+        let v = |x: f32, y: f32, z: f32| Vec3::new(sg * x, y, z);
+        let out = (s.x.abs() + 0.02 * k).max(self.hip + 0.045 * k);
+        let (z, reach) = (s.z + 0.035 * k, arm.long[0] + arm.long[1]);
+        let down = (reach * 0.975).powi(2) - (out - s.x.abs()).powi(2) - (z - s.z).powi(2);
+        Goal { wrist: v(out, s.y - down.max(0.01).sqrt(), z), dir: v(-0.10, -1.0, 0.10), palm: v(-1.0, 0.0, -0.25), elbow: v(0.25, 0.0, -1.0), curl: 0.7 }
+    }
+}
+
+/// How far a hand at `p` (from the middle of the chest at the shoulders' height, on its own side) lies before the body, 0..1:
+/// folded into the other one, as many ways of standing have it.
+fn before_body(p: Vec3, shoulder: f32, front: f32) -> f32 {
+    (1.0 - ease((p.x / shoulder - 0.45) / 0.40)) * ease((p.z - front) / 0.05 + 0.6)
 }
 
 /// From the wrist to the middle of a phone in the hand.
@@ -545,6 +561,24 @@ pub fn arms(rig: &Rig, h: &Held, pose: &mut [Trs]) {
             g.wrist = trunk.at(g.wrist);
             (g.dir, g.palm, g.elbow) = (trunk.body * g.dir, trunk.body * g.palm, trunk.body * g.elbow);
             reach(arm, &trunk.chest, pose, &g, w);
+        }
+    }
+    // a hand that lay in the one with the phone would be left hanging in the air before the body, its fingers stretched
+    if phone > 0.0 {
+        for (side, arm) in rig.arms.iter().enumerate().filter(|(side, _)| !busy[*side]) {
+            if h.w(Thing::ShoulderBag) > 0.0 && h.hand[Thing::ShoulderBag as usize] as usize == side {
+                continue;
+            }
+            let up = trunk.chest.mul(&Xf::of(&pose[arm.clavicle])).mul(&Xf::of(&pose[arm.upper]));
+            let hand = up.mul(&Xf::of(&pose[arm.lower])).mul(&Xf::of(&pose[arm.hand]));
+            let p = trunk.body.inverse() * (hand.t - trunk.chest.t) + trunk.from;
+            let w = phone * before_body(Vec3::new(p.x * arm.sg, p.y, p.z), arm.shoulder.x.abs(), rig.front);
+            if w > 0.0 {
+                let mut g = rig.hanging(arm);
+                g.wrist = trunk.at(g.wrist);
+                (g.dir, g.palm, g.elbow) = (trunk.body * g.dir, trunk.body * g.palm, trunk.body * g.elbow);
+                reach(arm, &trunk.chest, pose, &g, w);
+            }
         }
     }
 }

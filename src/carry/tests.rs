@@ -131,6 +131,35 @@ fn a_phone_is_looked_at_and_a_call_is_at_the_ear() {
 }
 
 #[test]
+fn the_hand_without_the_phone_hangs() {
+    let m = somebody(12);
+    let rig = Rig::new(m).unwrap();
+    let mut folded = 0;
+    for clip in m.clips.iter().map(|c| c.name.as_str()).filter(|n| n.contains("idle")) {
+        for i in 0..6 {
+            let mut p = pose(m, clip, i as f32 / 6.0);
+            let place = |p: &[Trs]| {
+                let trunk = Trunk::of(&rig, p);
+                rig.arms.each_ref().map(|arm| {
+                    let up = trunk.chest.mul(&Xf::of(&p[arm.clavicle])).mul(&Xf::of(&p[arm.upper]));
+                    let hand = up.mul(&Xf::of(&p[arm.lower])).mul(&Xf::of(&p[arm.hand]));
+                    let q = trunk.body.inverse() * (hand.t - trunk.chest.t) + trunk.from;
+                    before_body(Vec3::new(q.x * arm.sg, q.y, q.z), arm.shoulder.x.abs(), rig.front)
+                })
+            };
+            let h = Held::with(Thing::Phone.bit(), 5);
+            let free = 1 - h.hand[Thing::Phone as usize] as usize;
+            let was = place(&p)[free];
+            arms(&rig, &h, &mut p);
+            let now = place(&p)[free];
+            folded += (was > 0.9) as usize;
+            assert!(now <= was + 1e-3 && (was < 0.9 || now < 0.1), "{clip}: before the body {was:.2}, then {now:.2}");
+        }
+    }
+    assert!(folded > 0, "no way of standing has the hands folded");
+}
+
+#[test]
 fn whoever_changes_bodies_keeps_what_they_have() {
     let far = somebody(5);
     let near = model_of(json!({"seed": 5, "detail": "standard"}));
