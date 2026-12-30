@@ -3947,6 +3947,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Suits seen close have the fine grain of their yarn, lines drawn from the closed button and a real notch between collar
   and lapel. Quilted jackets are sewn through with thin straight seams (they were broad ragged bands, on a white jacket
   like stripes of fur).
+- A smile no longer folds a hard line beside each corner of the mouth, scarves end in tassels, and people who stand near
+  each other in robes, tunics or kimonos wear different dyes.
 
 ## 0.1.0
 

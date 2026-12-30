@@ -37,13 +37,15 @@ pub struct Stuff {
 pub const BELOW: u32 = 4;
 
 /// What a garment is worn as, for the dyes of people who share a body (entity.wgsl `redye`): 1 a jacket or coat over
-/// something else, 2 a part of a suit, jacket and trousers of one cloth.
+/// something else, 2 a part of a suit, jacket and trousers of one cloth, 8 what covers the whole person (a robe, a dress):
+/// its colour is the last four bits of their own number, so that who gives the numbers out can keep neighbours apart.
 pub fn worn_as(g: &super::profile::Garment, all: &[super::profile::Garment]) -> u32 {
     let slot = |g: &super::profile::Garment| super::profile::slot(&g.kind);
     let suit = all.iter().find(|x| x.kind == "suit").filter(|s| all.iter().any(|x| slot(x) == "legs" && x.color == s.color));
     match slot(g) {
         "outer" | "legs" if suit.is_some_and(|s| s.color == g.color) => 2,
         "outer" => 1,
+        "dress" => 8,
         _ => 0,
     }
 }

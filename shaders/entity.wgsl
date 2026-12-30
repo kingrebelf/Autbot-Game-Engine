@@ -5800,7 +5800,9 @@ fn redye(o: PbrOut, dye: u32) -> PbrOut {
     // (the skirt of a dress, fabric.rs `BELOW`: dyed with its bodice, whose picture is this much darker than white)
     let below = select(1.0, 0.92, (worn_as & 4u) != 0u);
     let c = vec3i(round(p.tint / below * 1023.0));
-    let h = hash2(own, c.x + c.y * 53 + c.z * 2809, 962u + kind) >> 3u;
+    var h = hash2(own, c.x + c.y * 53 + c.z * 2809, 962u + kind) >> 3u;
+    // (a robe or a dress, fabric.rs `worn_as`: by the number itself, which neighbours do not share, bodies.rs `apart`)
+    if ((worn_as & 8u) != 0u) { h = (h & ~15u) | (u32(own) & 15u); }
     var to = DYES_TOP[h & 15u];
     if (what == 3u) {
         to = DYES_OLD[h & 15u];
