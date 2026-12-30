@@ -614,7 +614,8 @@ fn backpack(r: &Rig) -> Mesh {
         .iter()
         .map(|(y, x, z)| Ring { y: top - h + h * y, half: Vec2::new(w * x, d * z), square: 0.45, off: Vec2::new(0.0, mid_z + (1.0 - z) * d * 0.9) })
         .collect();
-    loft(&mut m, &rs, 22, [true, true], &|i, _| if i == 0 { trim } else { cloth });
+    const SIDES: usize = 22;
+    loft(&mut m, &rs, SIDES, [true, true], &|i, _| if i == 0 { trim } else { cloth });
     // the pocket on it
     let sack = rs;
     let rs: Vec<Ring> = [(0.05, 0.60, 0.5), (0.08, 0.76, 0.95), (0.25, 0.78, 1.0), (0.42, 0.74, 0.9), (0.47, 0.60, 0.5)]
@@ -637,9 +638,36 @@ fn backpack(r: &Rig) -> Mesh {
         bar(&mut m, &seam, 0.0032 * k, 4, trim);
         // (a strap across each side pulls it together)
         let y = top - h * 0.36;
-        let z = |t: f32| mid_z + d * (0.75 - 1.6 * t);
-        let side = |t: f32| (Vec3::new(sg * w * (1.012 - 0.20 * t.powi(6)), y - 0.012 * k * t, z(t)), Vec3::X * sg);
-        band(&mut m, &[0.0, 0.25, 0.5, 0.75, 1.0].map(side), 0.018 * k, 0.0022, matt([0.045; 3], 0.8));
+        // (from corner to corner of the sack's own side, so that it lies on the cloth all the way, and in under the cord)
+        let (lo, hi) = sack.windows(2).map(|w| (w[0], w[1])).find(|w| w.1.y > y).unwrap_or((sack[3], sack[4]));
+        let level = |y: f32| {
+            let t = (y - lo.y) / (hi.y - lo.y).max(1e-4);
+            move |j: i32| {
+                let k = (j + SIDES as i32) as usize % SIDES;
+                let p = lo.at(k, SIDES).lerp(hi.at(k, SIDES), t);
+                Vec3::new(sg * p.x, p.y, p.z)
+            }
+        };
+        let (at, above) = (level(y), level(y + 0.01));
+        let out = |j: i32| {
+            let n = (at(j + 1) - at(j - 1)).cross(above(j) - at(j)).normalize_or(Vec3::X * sg);
+            if n.x * sg < 0.0 { -n } else { n }
+        };
+        let mut side: Vec<(Vec3, Vec3)> = (-3..=3).rev().map(|j| (at(j) + out(j) * 0.0004, out(j))).collect();
+        side.push((at(-3).lerp(at(-4), 0.45) + out(-3) * 0.0004, (out(-3) + out(-4)).normalize()));
+        let web = matt([0.045; 3], 0.8);
+        band(&mut m, &side, 0.018 * k, 0.0024, web);
+        // (sewn down before the cord with a box of thread, and a clip in the middle to draw it tight)
+        let (p, n) = side[side.len() - 2];
+        let along = (side[side.len() - 1].0 - p).normalize_or(-Vec3::Z);
+        for e in [0.000f32, 0.007] {
+            band(&mut m, &[(p + along * e * k, n), (p + along * (e + 0.0018) * k, n)], 0.0165 * k, 0.0030, trim);
+        }
+        let (p, n) = side[3];
+        let along = (side[4].0 - side[2].0).normalize_or(-Vec3::Z);
+        let hard = matt([0.02; 3], 0.35);
+        band(&mut m, &[(p - along * 0.017 * k, n), (p + along * 0.017 * k, n)], 0.023 * k, 0.0052, hard);
+        band(&mut m, &[(p - along * 0.021 * k, n), (p + along * 0.021 * k, n)], 0.013 * k, 0.0060, hard);
     }
     let lip = &rs[3];
     let row = |y: f32, out: f32| -> Vec<Vec3> { (-6..=6).map(|i| i as f32 / 6.0).map(|t| Vec3::new(lip.half.x * 0.97 * t, y - 0.010 * k * t.powi(4), lip.off.y - lip.half.y * (1.0 - 0.55 * t.powi(6)) - out)).collect() };
@@ -675,13 +703,19 @@ fn backpack(r: &Rig) -> Mesh {
         // (padded on the shoulder, a web below)
         let path = eased(path, 3);
         let web = matt([0.045; 3], 0.8);
-        let wide = |t: f32| (0.062 - 0.020 * t * t) * k;
         let thick = 0.010 * k;
-        pad(&mut m, &path[..20], &wide, thick, cloth, trim);
-        // (it is sewn to the sack below its top edge: from where the pad leaves the back, straight down into the sack)
+        // (one pad from the sack to the buckle: it is sewn in below the sack's top edge and rises from there in a bow)
         let (from, n) = path[0];
         let sewn = Vec3::new(from.x * 0.86, (from.y - 0.05 * k).min(top - 0.045 * k), r.back - 0.022 * k);
-        band(&mut m, &[(sewn, n), (sewn.lerp(from, 0.5) - Vec3::Z * 0.004 * k, n), (from + n * thick * 0.5, n), (path[1].0 + path[1].1 * thick * 0.5, path[1].1)], 0.056 * k, thick * 0.8, cloth);
+        let mut whole: Vec<(Vec3, Vec3)> = (0..4).map(|i| i as f32 / 4.0).map(|t| (sewn.lerp(from, t) - Vec3::Z * (0.006 * k * (t * PI).sin()), n)).collect();
+        let root = whole.len();
+        whole.extend(&path[..20]);
+        // (its joint evened out, the rest as it lies)
+        let soft = eased(whole[..root + 4].to_vec(), 3);
+        whole[..root + 4].copy_from_slice(&soft);
+        let all = whole.len() as f32 - 1.0;
+        let wide = |t: f32| (0.062 - 0.020 * (((t * all - root as f32) / (all - root as f32)).max(0.0)).powi(2)) * k;
+        pad(&mut m, &whole, &wide, thick, cloth, trim);
         // a web sewn onto the pad, a bar of thread across it here and there
         let on = |i: usize, up: f32| (path[i].0 + path[i].1 * (thick * up), path[i].1);
         band(&mut m, &(8..20).map(|i| on(i, 0.98)).collect::<Vec<_>>(), 0.021 * k, 0.0014, web);

@@ -3936,6 +3936,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Short hair ends strand by strand over the brow, not in black points, and shirts no longer show the outlines of puddles pressed into
   the cloth.
 - Shorts are cut narrower and hang softer, work vests lie closer to the body, and belts run evenly round the back.
+- Backpacks have shoulder straps in one piece and side straps that lie on the pack, and lapels have a stitched edge.
 
 ## 0.1.0
 
