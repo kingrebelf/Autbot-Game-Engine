@@ -270,6 +270,11 @@ impl PlanetMap {
                 // (the water cuts into one bank and lays a bar of gravel on the other, now left, now right)
                 out.bank = (0.5 + 0.8 * bend.y * (side / sum.max(1e-30))).clamp(0.0, 1.0);
                 out.d = mix(near.sqrt(), out.d, smoothstep(20.0, 60.0, out.d));
+                // (and no brook has the same bank for ten metres: here a piece has slumped and lies as a low shelf, there it stands steep)
+                let little = 1.0 - smoothstep(4.0, 9.0, out.vw);
+                if little > 0.0 && out.d < 1.6 * out.vw + 4.0 {
+                    out.bank = (out.bank + little * 0.75 * vnoise3(p, 1, 3, self.seed ^ BEND_SEED).x).clamp(0.0, 1.0);
+                }
                 // a brook runs in steps: a pool as level as a table, then a short run over stones down to the next one. On flat
                 // land the pools are long, on a hillside it is a stair. The lip of a step and the water's edge are ragged.
                 // (its banks keep their even slope, or every step would stand on them as a rib)

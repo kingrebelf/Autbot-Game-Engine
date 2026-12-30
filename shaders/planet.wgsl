@@ -778,6 +778,9 @@ fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
             // (the water cuts into one bank and lays a bar of gravel on the other)
             o.bank = clamp(0.5 + 0.8 * bend.y * (side / max(sum, 1e-30)), 0.0, 1.0);
             o.d = mix(sqrt(near), o.d, smoothstep(20.0, 60.0, o.d));
+            // (slumps and steep pieces along the banks of a brook)
+            let little = 1.0 - smoothstep(4.0, 9.0, o.vw);
+            if (little > 0.0 && o.d < 1.6 * o.vw + 4.0) { o.bank = clamp(o.bank + little * 0.75 * vnoise3(p, 1, 3u, sd).x, 0.0, 1.0); }
             // a brook runs in steps, pool by pool (see PlanetMap::at); from afar its slope is even
             let small = (1.0 - smoothstep(4.0, 9.0, o.vw)) * (1.0 - smoothstep(o.hw + 0.3, o.hw + 2.0, o.d)) * (1.0 - smoothstep(0.5, 2.0, g_geo_wide));
             if (small > 0.0) {
