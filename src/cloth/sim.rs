@@ -115,8 +115,10 @@ impl Outline {
     }
 }
 
-/// How far cloth stays off a capsule besides the collision margin. A shoe has corners and the threads that cross its heel are
-/// long: held at the capsule itself, a robe was cut by the heel that swings back in it.
+/// How far stiff cloth stays off a capsule besides the collision margin. A shoe has corners and the threads that cross its
+/// heel are long: held at the capsule itself, a robe was cut by the heel that swings back in it. It is for the heel (`a`
+/// of the capsule) and fades to the toes; a light gown falls in there by itself, and more room only held it out until a
+/// shin came through.
 fn room(c: &Capsule) -> f32 {
     if c.name.starts_with("foot") { c.r * 0.65 } else { 0.0 }
 }
@@ -573,7 +575,7 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
         })
         .collect();
     // how far from the bone of capsule `k` cloth at `p` is held: its radius, and the leg's own outline where it has one
-    let reach = |cap: (Vec3, Vec3, f32), k: usize, p: Vec3, dist: f32, c: Vec3| -> f32 {
+    let reach = |cap: (Vec3, Vec3, f32), k: usize, p: Vec3, dist: f32, c: Vec3, stiff: bool| -> f32 {
         let (ca, cb, r) = cap;
         if let Some((x, y, most, o)) = legs[k]
             && dist < most + prm.thickness
@@ -585,7 +587,8 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
                 return r.max(o.at(t, d.dot(y).atan2(d.dot(x))) - SKIN_IN + prm.thickness);
             }
         }
-        r
+        let toes = if stiff { ((p - ca).dot(cb - ca) / (cb - ca).length_squared().max(1e-9)).clamp(0.0, 1.0) } else { 1.0 };
+        r - room(&m.capsules[k]) * toes
     };
     // the threads that may lie across a leg: a knee fits between two particles, so their middles are held off it too
     let across: Vec<(u32, u32, u16)> = m
@@ -683,7 +686,7 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
                 for &k in &near[i] {
                     let Some(&(ca, cb, r)) = caps.get(k as usize) else { break };
                     let (dist, c) = seg_dist(st.x[i], ca, cb);
-                    let r = if m.parts[m.part_of[i] as usize].hair { r } else { reach((ca, cb, r), k as usize, st.x[i], dist, c) };
+                    let r = if m.parts[m.part_of[i] as usize].hair { r } else { reach((ca, cb, r), k as usize, st.x[i], dist, c, cloak[m.part_of[i] as usize]) };
                     if dist < r {
                         let dir = if dist > 1e-7 { (st.x[i] - c) / dist } else { (tg - c).normalize_or(Vec3::Y) };
                         st.x[i] = c + dir * r;
@@ -714,7 +717,7 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
             let mid = (st.x[i] + st.x[j]) * 0.5;
             let (ca, cb, r) = caps[k as usize];
             let (dist, c) = seg_dist(mid, ca, cb);
-            let r = reach((ca, cb, r), k as usize, mid, dist, c);
+            let r = reach((ca, cb, r), k as usize, mid, dist, c, cloak[m.part_of[i] as usize]);
             if dist < r && dist > 1e-7 {
                 // (one that is held fast leaves the way to the other)
                 let out = (mid - c) * ((r - dist) / dist * 2.0 / (inv[i] + inv[j]));
@@ -757,7 +760,12 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
             t.iter().for_each(|&k| out_of[k as usize] += (b - a).cross(c - a));
         }
         out_of.iter_mut().for_each(|o| *o = o.normalize_or_zero());
-        let legs: Vec<(Vec3, Vec3, f32)> = m.capsules.iter().zip(&st.ends).filter(|(c, _)| c.outline.is_some() || c.name.starts_with("foot")).map(|(c, e)| (e.0, e.1, c.r + Params::default().thickness + room(c))).collect();
+        let legs: Vec<(Vec3, Vec3, f32, f32)> = m.capsules.iter().zip(&st.ends).filter(|(c, _)| c.outline.is_some() || c.name.starts_with("foot")).map(|(c, e)| (e.0, e.1, c.r + Params::default().thickness, room(c))).collect();
+        // (how far `p` is from the middle of a leg or a shoe, the place there, how far from it cloth is held)
+        let from = |p: Vec3, &(a, b, r, room): &(Vec3, Vec3, f32, f32), stiff: bool| {
+            let (d, c) = seg_dist(p, a, b);
+            (d, c, if stiff { r + room * (1.0 - (c - a).length() / (b - a).length().max(1e-6)) } else { r })
+        };
         for _ in 0..3 {
             let mut sum = vec![(Vec3::ZERO, 0.0f32); n];
             for &(i, j, _) in &m.edges {
@@ -772,11 +780,20 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
                 let part = m.part_of[i] as usize;
                 // (where a leg or a shoe holds it out it stays: evened, it went back in and a heel stood out through a robe)
                 let held = m.parts[part].kind != "cloth:cloak";
-                let to = if held { to * legs.iter().map(|&(a, b, r)| ((seg_dist(st.x[i], a, b).0 - r) / HELD).clamp(0.0, 1.0)).fold(1.0, f32::min) } else { to };
-                x[i] += if even[part] == Some(true) { to * 0.6 } else { (to - out_of[i] * to.dot(out_of[i]).min(0.0)) * 0.5 };
-                for &(a, b, r) in legs.iter().filter(|_| held) {
-                    let (d, c) = seg_dist(x[i], a, b);
-                    let r = r.min(seg_dist(st.x[i], a, b).0);
+                let stiff = even[part] == Some(true);
+                let to = if held {
+                    let free = |l: &(Vec3, Vec3, f32, f32)| {
+                        let (d, _, r) = from(st.x[i], l, stiff);
+                        ((d - r) / HELD).clamp(0.0, 1.0)
+                    };
+                    to * legs.iter().map(free).fold(1.0, f32::min)
+                } else {
+                    to
+                };
+                x[i] += if stiff { to * 0.6 } else { (to - out_of[i] * to.dot(out_of[i]).min(0.0)) * 0.5 };
+                for l in legs.iter().filter(|_| held) {
+                    let (d, c, r) = from(x[i], l, stiff);
+                    let r = r.min(from(st.x[i], l, stiff).0);
                     if d < r && d > 1e-7 {
                         x[i] = c + (x[i] - c) * (r / d);
                     }
