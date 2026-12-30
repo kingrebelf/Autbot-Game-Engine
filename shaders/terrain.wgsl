@@ -2307,11 +2307,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
         peb_w *= 1.0 - side;
         soil_w = max(soil_w, side);
     }
-    // The wet bank just above a brook is not one even mosaic of pebbles: mud has run down between and over them in patches.
+    // The wet bank just above a brook in the snow is not one even mosaic of pebbles: mud has run down between and over them in patches.
     if (wet_world && peb_w > 0.02 && dist < 60.0 && h > wl - 0.10 && h < wl + 1.6 && lay_slope > 0.04) {
         let mu = tnoise3(wp, 1, 0u, 0x7d3u).x + 0.8 * tnoise3(wp, 3, 0u, 0x7d4u).x + 0.35 * tnoise3(wp, 7, 0u, 0x7d5u).x;
-        // (not in a bar of sand: there it took the last stones and left a bare brown spot)
-        let mud = 0.94 * (1.0 - smoothstep(0.02, 0.20, sand_w)) * smoothstep(0.0, 0.50, mu) * smoothstep(0.04, 0.12, lay_slope) * smoothstep(-0.10, 0.02, h - wl) * (1.0 - smoothstep(1.0, 1.6, h - wl)) * smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(30.0, 60.0, dist));
+        // (only where snow melts into it: on a dry bank it took the last stones of a spot and left it bare and brown)
+        let mud = 0.94 * max(smoothstep(snow_l.x, snow_l.y, hc + var1 * 120.0), smoothstep(0.1, 0.4, bs.d.z)) * smoothstep(0.0, 0.50, mu) * smoothstep(0.04, 0.12, lay_slope) * smoothstep(-0.10, 0.02, h - wl) * (1.0 - smoothstep(1.0, 1.6, h - wl)) * smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(30.0, 60.0, dist));
         peb_w *= 1.0 - mud;
         soil_w = max(soil_w, mud);
     }
@@ -3292,16 +3292,6 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     m.albedo = mix(m.albedo, snow_c, snow_amt);
     m.roughness = mix(m.roughness, 0.6 - 0.2 * snow_glaze, snow_amt);
-    // Beside a brook in the snow the splashes freeze: a thin skin of dark ice over the stones and the mud, in patches.
-    // (Paler, it was a grey mould on the bank.)
-    var icy = 0.0;
-    if (quilt > 0.0 && dist < 60.0 && snow_amt < 0.99 && h > wl) {
-        let cold = max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far), smoothstep(0.1, 0.4, bs.d.z));
-        let ic = tnoise3(wp, 1, 0u, 0x7d6u).x + 0.7 * tnoise3(wp, 3, 0u, 0x7d7u).x + 0.3 * tnoise3(wp, 7, 0u, 0x7d8u).x;
-        icy = quilt * cold * (1.0 - snow_amt) * smoothstep(0.10, 0.70, ic) * smoothstep(0.03, 0.12, h - wl) * (1.0 - smoothstep(30.0, 60.0, dist));
-        m.albedo = mix(m.albedo, vec3f(0.17, 0.20, 0.22) * (0.75 + 0.5 * clamp(0.5 + 0.6 * ic, 0.0, 1.0)), 0.40 * icy);
-        m.roughness = mix(m.roughness, 0.28, 0.8 * icy);
-    }
     // Glaciers (glacier_field): bluish-white ice, crevassed across its flow where it steepens and at its margins,
     // dark stripes of moraine along it, whiter firn up in its cirques, a dirty snout, and grey outwash gravel below.
     var ice_w = 0.0;
@@ -3372,7 +3362,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.albedo *= 1.0 + shelf_w * (0.30 * s0.x + few * (0.20 * s1.x + 0.16 * s2.x));
         m.ao *= 1.0 - 0.30 * clamp(out, 0.0, 1.0);
     }
-    n = normalize(n + g.w * (1.15 * (1.0 - snow_amt) * (1.0 - 0.7 * drowned) * (1.0 - 0.7 * icy)) + snow_n * snow_amt);
+    n = normalize(n + g.w * (1.15 * (1.0 - snow_amt) * (1.0 - 0.7 * drowned)) + snow_n * snow_amt);
     n = normalize(n + rot * joint_g * (1.0 - snow_amt));
     m.ao *= 1.0 - 0.2 * max(bed, 0.0);
     if (lump_fade > 0.0) {
