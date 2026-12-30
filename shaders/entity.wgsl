@@ -5888,7 +5888,11 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         // (rubbed pale where it stands up, darker in between)
         // (white and cream stuff holds hardly any dye to be uneven: on a pale coat the same clouds were dirt)
         let dyed = 1.0 - 0.72 * smoothstep(0.30, 0.62, dot(tint, vec3f(0.2, 0.7, 0.1)));
-        (*s).albedo *= 1.0 + (a * 0.09 + c.x * fade * give + fine * select(0.05, 0.13, jean)) * dyed;
+        // (wool, suiting and satin are dyed before they are woven or hardly washed: even. The clouds of a cotton shirt
+        // looked like dust on the back of a dark suit)
+        let tailored = kind == STUFF_TWILL || kind == STUFF_WOOL || kind == STUFF_SATIN;
+        let cloudy = select(vec2f(0.09, fade * give), vec2f(0.02, 0.012), tailored);
+        (*s).albedo *= 1.0 + (a * cloudy.x + c.x * cloudy.y + fine * select(0.05, 0.13, jean)) * dyed;
         if (jean) {
             // (indigo lies on the threads' outside: where it is rubbed off the cloth is not a lighter blue but greyer)
             let l = dot((*s).albedo, vec3f(0.2, 0.7, 0.1));
