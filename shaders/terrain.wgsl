@@ -3475,11 +3475,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let c1 = tnoise3(wp, 1, 0u, 0x7b1u);
         let c2 = tnoise3(wp, 3, 0u, 0x7b2u);
         let c3 = tnoise3(wp, 8, 0u, 0x7b3u) * (1.0 - smoothstep(12.0, 30.0, dist));
-        let cg = rot * (c1.yzw * 0.9 + c2.yzw * 0.8 + c3.yzw * 0.5);
-        n = normalize(n - (cg - geo_n * dot(cg, geo_n)) * (0.55 * slip));
-        let out = c1.x + 0.8 * c2.x + 0.5 * c3.x;
-        m.albedo *= mix(1.0, mix(0.50, 1.28, smoothstep(-0.45, 0.40, out)), slip);
-        m.ao *= 1.0 - 0.55 * slip * (1.0 - smoothstep(-0.55, 0.0, out));
+        let cg = rot * (c1.yzw * 0.5 + c2.yzw * 0.8 + c3.yzw * 0.7);
+        n = normalize(n - (cg - geo_n * dot(cg, geo_n)) * (0.27 * slip));
+        let out = 0.7 * c1.x + 0.8 * c2.x + 0.7 * c3.x;
+        m.albedo *= mix(1.0, mix(0.68, 1.22, smoothstep(-0.55, 0.45, out)), slip);
+        m.ao *= 1.0 - 0.22 * slip * (1.0 - smoothstep(-0.55, 0.0, out));
     }
     m.ao *= 1.0 - 0.2 * max(bed, 0.0);
     if (lump_fade > 0.0) {
