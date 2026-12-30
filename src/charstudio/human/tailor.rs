@@ -461,7 +461,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     // have to keep to the legs)
     let heavy = if pat.gather == 0.0 && pat.sleeve > 0.0 && pat.hem < -1.0 && pat.hand.stiff >= 0.45 {
         1.0
-    } else if count > 1000 && trunk && pat.leg.is_none() && pat.gather == 0.0 && pat.hem > -1.0 && pat.away.is_none() {
+    } else if count > 1000 && trunk && pat.leg.is_none() && pat.gather == 0.0 && (-1.0..0.6).contains(&pat.hem) && pat.away.is_none() {
         0.6
     } else {
         0.0
