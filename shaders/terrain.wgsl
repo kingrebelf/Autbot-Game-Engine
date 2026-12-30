@@ -2307,6 +2307,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
         peb_w *= 1.0 - side;
         soil_w = max(soil_w, side);
     }
+    // The wet bank just above a brook in the snow is not one even mosaic of pebbles: mud has run down between and over them in patches.
+    if (wet_world && peb_w > 0.02 && dist < 60.0 && h > wl - 0.10 && h < wl + 1.6 && lay_slope > 0.04) {
+        let mu = tnoise3(wp, 1, 0u, 0x7d3u).x + 0.8 * tnoise3(wp, 3, 0u, 0x7d4u).x + 0.35 * tnoise3(wp, 7, 0u, 0x7d5u).x;
+        // (only where snow melts into it: on a dry bank it took the last stones of a spot and left it bare and brown)
+        let mud = 0.94 * max(smoothstep(snow_l.x, snow_l.y, hc + var1 * 120.0), smoothstep(0.1, 0.4, bs.d.z)) * smoothstep(0.0, 0.50, mu) * smoothstep(0.04, 0.12, lay_slope) * smoothstep(-0.10, 0.02, h - wl) * (1.0 - smoothstep(1.0, 1.6, h - wl)) * smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(30.0, 60.0, dist));
+        peb_w *= 1.0 - mud;
+        soil_w = max(soil_w, mud);
+    }
 
     // Under running water the bed is silted smooth and the light on it comes from all sides: its ripples and stones hardly
     // shade themselves. (With the light and shade of dry ground the slopes of the bed were combs of long lines.)
@@ -3055,7 +3063,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (beside it only the stones glint, by their tops: earth and sand drink the water)
         let wet_stone = smoothstep(0.45, 0.70, g.a.a) * peb_w * (1.0 - sand_w) * (1.0 - cut_bank);
         // (what lies under the water has no shine of its own, or the sun lay on a brook's bed like molten metal)
-        m.roughness = mix(m.roughness, mix(max(m.roughness, mix(0.78, 0.40, wet_stone)), 0.95, smoothstep(-0.02, 0.05, wl - h)), brook);
+        m.roughness = mix(m.roughness, mix(max(m.roughness, mix(0.78, 0.50, wet_stone)), 0.95, smoothstep(-0.02, 0.05, wl - h)), brook);
         // (silt lies over all of a brook's bed: bare wet earth between its stones and sand was a black hole in the water)
         if (drowned > 0.0) {
             let dk = 1.0 - smoothstep(0.006, 0.026, dot(m.albedo, vec3f(0.3, 0.6, 0.1)));
