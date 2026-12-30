@@ -2604,6 +2604,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // Bare soil (soil_w, above).
     soil_w *= 1.0 - 0.55 * forest;
+    // (what the leaves have not covered shows between their drifts, not in one sheet)
+    if (soil_w > 0.0 && forest > 0.0 && dist < 200.0) {
+        soil_w *= 1.0 - 0.90 * forest * (1.0 - cut_bank) * smoothstep(-0.30, 0.15, tnoise3(wp, 1, 1u, 0x7f1u).x + 0.6 * tnoise3(wp, 3, 0u, 0x7f2u).x);
+    }
     if (soil_w > 0.0) { var so = ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT); so.a = vec4f(mix(mix(so.a.rgb, vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))), 0.35 * forest) * vec3f(0.74, 0.76, 0.80), mix(mix(vec3f(0.060, 0.070, 0.036) * (0.8 + 0.4 * var2), mix(g.a.rgb, canopy_c, 0.5) * 0.85, 0.5), vec3f(0.135, 0.115, 0.088) * (0.85 + 0.3 * var2), bare_far), smoothstep(35.0, 170.0, dist) * 0.88), so.a.a);
         // (under trees earth is mould: darker where it lies wet, a green film of moss and seedlings where it is trodden least)
         let film = vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(0.86, 1.10, 0.50);
@@ -3317,8 +3321,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let keen = smoothstep(-0.25, 0.35, dr.x) * (1.0 - smoothstep(50.0, 140.0, dist));
         if (keen > 0.0) {
             let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
-            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * (0.27 * keen * (1.0 - 0.6 * quilt));
-            snow_dip = 0.55 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x)) * (1.0 - 0.5 * near_w) * (1.0 - 0.6 * quilt);   // (more of it close by lay on the snow like stains)
+            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * ((0.27 + 0.08 * near_w) * keen * (1.0 - 0.5 * quilt));
+            snow_dip = 0.55 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x)) * (1.0 - 0.3 * near_w) * (1.0 - 0.5 * quilt);   // (more of it close by lay on the snow like stains)
         }
         // A stride away the wind's own ripples show, a hand or two apart and lying across it: a long slope up on one side, a
         // sharp crest and a short fall on the other, broken into short pieces that fork and die out. (Their number is counted
@@ -3336,8 +3340,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let ph = fract(dot(kv, wp.f) + 1.7 * b1.x + 0.45 * b2.x);
             let lee = smoothstep(0.66, 0.74, ph) * (1.0 - smoothstep(0.93, 1.0, ph));
             let way = kv + 0.85 * b1.yzw + 1.12 * b2.yzw;
-            gs += way * (0.024 * rp * mix(1.45, -3.6, lee));
-            snow_dip += 0.26 * rp * lee;
+            gs += way * (0.050 * rp * mix(1.45, -3.6, lee));
+            snow_dip += 0.50 * rp * lee;
         }
         // Now and then something small has trotted across: a row of paws that winds over the field, left and right in turn.
         // (The row is where a slow noise is nought; along it a print lies every half metre of the axis it runs along most.)
