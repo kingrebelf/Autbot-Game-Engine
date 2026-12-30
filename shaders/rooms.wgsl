@@ -554,6 +554,7 @@ fn terrazzo(uv: vec2f, base: vec3f, px: vec2f, layer: u32) -> Mt {
         let st = 1.0 - min(rj(e.x, 0.004, px.x), rj(e.y, 0.004, px.y));
         o.alb = mix(o.alb, vec3f(0.34, 0.25, 0.12), st);
         o.f0 = mix(0.04, 0.5, st);
+        g_metal = mix(vec3f(1.0), vec3f(1.30, 0.97, 0.52), st);
         o.rough = mix(o.rough, 0.3, st);
     }
     return o;
@@ -857,8 +858,9 @@ fn room_metal(uv: vec2f, base: vec3f, px: vec2f, r: f32) -> Mt {
     let sm = smudge(uv, 517u, px) * (1.0 - 0.8 * brushed);
     // sheet is never quite flat across its rolling: what it mirrors is drawn out into soft bands along the lines
     g_room_tilt = vec2f(0.0, 0.03 * brushed * vn(vec2f(uv.x * 0.15, uv.y * 3.3), 518u));
-    var o = mt(base * 0.35 * (1.0 + (0.05 + 0.05 * brushed) * line - 0.08 * sm), 0.000006 * line * smoothstep(0.15, 0.3, r), clamp(r + 0.05 * line * smoothstep(0.1, 0.3, r) + 0.14 * sm, 0.07, 1.0));
-    o.f0 = 0.55;
+    var o = mt(base * 0.14 * (1.0 + (0.05 + 0.05 * brushed) * line - 0.08 * sm), 0.000006 * line * smoothstep(0.15, 0.3, r), clamp(r + 0.05 * line * smoothstep(0.1, 0.3, r) + 0.14 * sm, 0.07, 1.0));
+    o.f0 = clamp(1.15 * lum(base), 0.25, 0.85);
+    g_metal = metal_hue(base);
     return o;
 }
 

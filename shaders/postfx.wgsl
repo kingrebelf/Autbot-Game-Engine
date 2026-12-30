@@ -1034,6 +1034,17 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         let unpurple = mix(vec3f(-0.5, 0.5, -0.9) * mag, vec3f(0.0, 0.0, -0.9 * max(c.b - c.g, 0.0)), both);
         c += unpurple * (day * (1.0 - smoothstep(0.30, 0.60, l0)) * (1.0 - smoothstep(0.30, 0.55, sat)));
         c = clamp(c + day * hi * vec3f(0.008, 0.003, -0.006), vec3f(0.0), vec3f(1.0));
+        // AgX rolls the highlights off so early that a white car in the sun ended at 0.75, under a mean of 0.5: no white, no
+        // black, everything pale. What it leaves empty at the top is opened up again (with a shoulder of its own), the curve
+        // is made steeper through the middle, and muted colours get the strength the roll-off took.
+        let punch = 1.0 - 0.75 * dk;
+        var x = c / mix(1.0, 0.88, punch);
+        x = min(x / (1.0 + 0.55 * max(x - 0.85, vec3f(0.0))), vec3f(1.0));
+        x = mix(x, x * x * (3.0 - 2.0 * x), 0.50 * punch);
+        let xl = luma(x);
+        let xm = max(x.r, max(x.g, x.b));
+        let xs = (xm - min(x.r, min(x.g, x.b))) / max(xm, 1e-3);
+        c = clamp(xl + (x - xl) * (1.0 + 0.22 * punch * (1.0 - xs)), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);
     // in the dark the eye loses colour and what is left leans blue; what lamps and windows light keeps its own
