@@ -33,11 +33,11 @@ pub struct Town {
     by_front: HashMap<(i32, i32), usize>,
     /// the front steps have moved from these: people on their way hear of it, up to this one so far
     moved: Option<(Vec<P2>, usize)>,
-    routes: HashMap<[i32; 4], Arc<Path>>,
+    routes: HashMap<Key, Arc<Path>>,
     /// routes to be worked out on another thread, and those being worked out
     asked: Vec<Ask>,
-    out: std::collections::HashSet<[i32; 4]>,
-    planned: Option<Receiver<Vec<([i32; 4], Path)>>>,
+    out: std::collections::HashSet<Key>,
+    planned: Option<Receiver<Vec<(Key, Path)>>>,
     /// how long the last build took (off the frame)
     pub built_ms: f32,
     /// the crossings belong to the engine's road network (so its signals apply)
@@ -74,8 +74,11 @@ pub fn tell(st: &mut super::PopState, most: usize) {
     }
 }
 
+/// The ends of a route, and whether it begins and ends at the doors there.
+type Key = ([i32; 4], [bool; 2]);
+
 /// A route to work out: its key, its ends, and the doors at them.
-type Ask = ([i32; 4], P2, P2, Option<P2>, Option<P2>);
+type Ask = (Key, P2, P2, Option<P2>, Option<P2>);
 
 /// The walk from `from` to `to`, out of the first door and in at the last.
 fn walk(net: &WalkNet, (_, from, to, first, last): &Ask) -> Path {
@@ -277,11 +280,12 @@ impl Town {
         self.by_front.get(&quant(p)).copied()
     }
 
-    /// The walk from one spot to another, from door to door when they are the fronts of places. `fresh` counts the
-    /// routes that had to be planned.
-    pub fn route(&mut self, places: &[Place], from: P2, to: P2, fresh: &mut usize) -> Option<Arc<Path>> {
+    /// The walk from one spot to another. At the front of a place it begins at the door if they come `out` of it, and ends
+    /// there if they go `in`: whoever only looks round there stays off the steps. `fresh` counts the routes that had to be
+    /// planned.
+    pub fn route(&mut self, places: &[Place], from: P2, to: P2, doors: [bool; 2], fresh: &mut usize) -> Option<Arc<Path>> {
         let net = self.net.clone()?;
-        let ask = self.ask(places, from, to);
+        let ask = self.ask(places, from, to, doors);
         if let Some(p) = self.routes.get(&ask.0) {
             return Some(p.clone());
         }
@@ -292,8 +296,8 @@ impl Town {
     }
 
     /// The same if it is known; else it is worked out on another thread and known a moment later.
-    pub fn route_later(&mut self, places: &[Place], from: P2, to: P2) -> Option<Arc<Path>> {
-        let ask = self.ask(places, from, to);
+    pub fn route_later(&mut self, places: &[Place], from: P2, to: P2, doors: [bool; 2]) -> Option<Arc<Path>> {
+        let ask = self.ask(places, from, to, doors);
         if let Some(p) = self.routes.get(&ask.0) {
             return Some(p.clone());
         }
@@ -303,13 +307,14 @@ impl Town {
         None
     }
 
-    fn ask(&self, places: &[Place], from: P2, to: P2) -> Ask {
+    fn ask(&self, places: &[Place], from: P2, to: P2, [out, into]: [bool; 2]) -> Ask {
         let (a, b) = (quant(from), quant(to));
         let door = |p: P2| self.place_at(p).map(|i| places[i].door).filter(|d| super::genesis::d2(*d, p) < 16.0);
-        ([a.0, a.1, b.0, b.1], from, to, door(from), door(to))
+        let (first, last) = (door(from).filter(|_| out), door(to).filter(|_| into));
+        (([a.0, a.1, b.0, b.1], [first.is_some(), last.is_some()]), from, to, first, last)
     }
 
-    fn keep(&mut self, key: [i32; 4], p: Arc<Path>) {
+    fn keep(&mut self, key: Key, p: Arc<Path>) {
         if self.routes.len() > 8192 {
             self.routes.clear();
         }
@@ -352,6 +357,23 @@ pub fn signal(n: Option<&RoadNetwork>, own: bool, id: CrossingId, t: f64) -> cra
 mod moved_tests {
     use super::*;
     use crate::population::model::{Activity, Trip};
+
+    #[test]
+    fn only_who_goes_in_walks_up_to_the_door() {
+        let place = |x: f32| Place { door: [x, 0.0], front: Some([x, 2.0]), ..Default::default() };
+        let places = [place(0.0), place(60.0)];
+        let by_front = places.iter().enumerate().map(|(i, p)| (quant(p.front()), i)).collect();
+        let mut t = Town { net: Some(Arc::new(WalkNet::build(None, vec![], vec![]))), by_front, ..Default::default() };
+        let ends = |t: &mut Town, doors| {
+            let p = t.route(&places, places[0].front(), places[1].front(), doors, &mut 0).unwrap();
+            [p.pts[0][1], p.pts[p.pts.len() - 1][1]]
+        };
+        assert_eq!(ends(&mut t, [true, true]), [0.0, 0.0]);
+        assert_eq!(ends(&mut t, [true, false]), [0.0, 2.0], "out for a walk: no further than the front");
+        assert_eq!(ends(&mut t, [false, true]), [2.0, 0.0]);
+        assert_eq!(ends(&mut t, [false, false]), [2.0, 2.0]);
+        assert_eq!(ends(&mut t, [true, true]), [0.0, 0.0], "known by now, and still the right one");
+    }
 
     #[test]
     fn people_hear_a_few_at_a_time_that_the_steps_moved() {

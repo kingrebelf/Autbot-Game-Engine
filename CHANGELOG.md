@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Out for a walk, not up to strangers' doors
+- People who go for a walk no longer climb the front steps of a stranger's house to stop and look round there. They stay in front of the
+  steps, and set off again from where they stand.
+
+### Nobody gets stuck in old streets
+- In towns from before there were cars some walkers came to a stand for good and walked on the spot: on the inside of a bend in a wide
+  street, where their way touches the corner of a house, or close to a wall. In the start world's medieval town that were up to forty people
+  within a few minutes. They now walk on.
+
 ### People keep off other people's steps
 - In old streets, where people walk anywhere between the houses, some walked along the front steps of a house with half a
   shoe over the edge. Walkers now keep off steps when they choose their line, go round them on the way to and from a
@@ -12,6 +21,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Van doors
 - The joints of a van's sliding and rear doors are unbroken lines. They showed as black dashes, on the roof's edge above all.
 - The joint along the top of the rear doors is a little wider, and the seam at the waist below their windows is closed.
+- The rear of vans is made like a real one: a shorter bumper in three parts that stands out as a step, with the number plate in a recess under two lamps, a straight lower edge and parking sensors; axle, springs, silencer and mudflaps under it; a handle and hinges on the doors; an edge of black plastic round the wheel arches.
 
 ### After the rain
 - When the clock is moved on by hours, the people of a town no longer stay at home because it rained before.
@@ -100,6 +110,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Loose stones and gravel in a brook are worn round, come in the colours of its bed and are wet at the foot. They were raw red chips
   with flat faces, and handfuls of gravel stuck out from steep banks over the water.
 - A stone that stands in a brook is wet and dark up to the waterline, and the current breaks on it and leaves a wake.
+- Patches of stones on the bed of a brook fade into its silt instead of ending at a cut-out line.
 
 ### White water in brooks
 - The foam of rapids and waterfalls keeps its shape however long the game runs. Where a brook bends it was drawn out more with every

@@ -2552,11 +2552,11 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // (a stone in a river is dark and shiny as far up as the water laps at it, and green with slime under it)
         if (layer == SURF_ROCK && i.color.b > 0.0) {
             let above = i.color.b - 10.0;
-            let wet = 1.0 - smoothstep(0.035, 0.065, above + 0.05 * drift + 0.02 * (a.a - 0.5));
+            let wet = 1.0 - smoothstep(0.070, 0.095, above + 0.05 * drift + 0.02 * (a.a - 0.5));
             let slime = 1.0 - smoothstep(-0.03, 0.01, above);
             m.albedo = mix(m.albedo, (0.35 * m.albedo + 0.65 * dot(m.albedo, vec3f(0.3, 0.6, 0.1))) * vec3f(0.98, 0.96, 0.78), 0.7 * slime);
-            m.albedo *= mix(vec3f(1.0), vec3f(0.30, 0.29, 0.26), wet);
-            m.roughness = mix(m.roughness, 0.50, wet);
+            m.albedo *= mix(vec3f(1.0), vec3f(0.13, 0.125, 0.11), wet);
+            m.roughness = mix(m.roughness, 0.66, wet);
             // (the deeper it lies the more it wears the silt of the bed, and nothing under water shines)
             drowned = smoothstep(0.0, 0.05, -above);
             m.albedo = mix(m.albedo, vec3f(0.070, 0.063, 0.046) * (0.7 + 0.6 * a.a), drowned * mix(0.45, 0.85, smoothstep(0.02, 0.25, -above)));

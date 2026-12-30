@@ -546,6 +546,10 @@ fn look(w: &mut [Walker], i: usize, hash: &Hash, st: &Street) {
             } else {
                 // in an old street anywhere between the houses
                 let line = st.net.street_line(c.into(), d.into(), own_place(q.lane)).unwrap_or(q.lane);
+                // (on the inside of a bend no further out than half its radius: beyond that there is no way on)
+                let (d0, d1) = (Vec2::from(path.at(q.s - 2.5).1), Vec2::from(path.at(q.s + 3.5).1));
+                let turn = d0.perp_dot(d1).atan2(d0.dot(d1));
+                let line = if line * turn > 0.0 { line.clamp(-3.0 / turn.abs(), 3.0 / turn.abs()) } else { line };
                 // (a share of their own line, so that a narrow pavement does not put them all in one file along its edge)
                 lane = [1.0f32, 0.75, 0.5, 0.25, 0.0, -0.5].iter().map(|k| (line * k).clamp(-most, most)).find(|l| free(*l)).unwrap_or(0.0);
             }
@@ -694,11 +698,17 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
         // (the inside of a corner is short: far to the side of it they would stand on their own target for good)
         let turns = Vec2::from(d).dot(Vec2::from(path.at(q.s).1)) < 0.9;
         let lane = if turns { q.lane_now.clamp(-ahead * 0.45, ahead * 0.45) } else { q.lane_now };
-        let target = Vec2::from(t) + right(Vec2::from(d)) * lane * fade;
+        // (and in any case somewhere ahead: to the side of the inside of a bend the same place is ahead for good)
+        let (t, d) = (Vec2::from(t), Vec2::from(d));
+        let (c0, d0) = path.at(q.s);
+        let (c0, d0) = (Vec2::from(c0), Vec2::from(d0));
+        let (on, back) = ((t - c0).dot(d0).max(0.0), (right(d) - right(d0)).dot(d0));
+        let lane = if lane * back < 0.0 { lane.clamp(-0.5 * on / back.abs(), 0.5 * on / back.abs()) } else { lane };
+        let target = t + right(d) * lane * fade;
         let past = || Vec2::from(path.at((q.s + 7.0).min(path.len())).0);
         let target = round_cars(st.movers, p, target, past, q.radius);
         let to = target - p;
-        let dir = to.normalize_or(Vec2::from(d));
+        let dir = to.normalize_or(d);
         if v.length_squared() > 0.04 {
             let turn = v.normalize().dot(dir);
             speed *= 0.45 + 0.55 * ((turn + 0.2) / 1.0).clamp(0.0, 1.0);
@@ -742,11 +752,18 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
         let on: Vec2 = path.at(q.s).0.into();
         let crossing = path.crossings.iter().any(|c| q.s > c.s0 - 1.5 && q.s < c.s1 + 1.5);
         // (a door lies in the wall: near it the line they walk goes through, a step beside it does not)
-        let bad = |x: Vec2| !(ends && x.distance_squared(on) < 0.2) && (st.net.solid(x.into(), 0.2) || !ends && !crossing && st.net.carriageway(x.into()) && !st.net.carriageway(on.into()));
+        // (and where their way itself touches a corner or a road they follow it, or they would stand there for good)
+        let on_way = |x: Vec2| Vec2::from(path.at(path.project_near(x.into(), q.s, 0.3, 1.0)).0).distance_squared(x) < 0.01;
+        let bad = |x: Vec2| {
+            !(ends && x.distance_squared(on) < 0.2)
+                && (st.net.solid(x.into(), 0.2) || !ends && !crossing && st.net.carriageway(x.into()) && !st.net.carriageway(on.into()))
+                && !on_way(x)
+        };
         if bad(np) && !bad(on) {
-            // back to the line they were walking
-            let back = (on - p).normalize_or_zero() * (nv.length().max(0.5) * dt);
-            np = if (on - p).length() < back.length() { on } else { p + back };
+            // back to the line they were walking, and once there on along it (round a sharp corner nothing else leads on)
+            let to = if on.distance_squared(p) < 0.12 { Vec2::from(path.at(q.s + 0.4).0) } else { on };
+            let back = (to - p).normalize_or_zero() * (nv.length().max(0.5) * dt);
+            np = if (to - p).length() < back.length() { to } else { p + back };
             nv = (np - p) / dt;
             q.lane_now = 0.0;
         }
@@ -837,6 +854,51 @@ mod tests {
             assert!(w[0].arrived);
         }
         assert!(near > 0, "they still use the room beside it");
+    }
+
+    /// Ways of the showcase's medieval town on which people on the inside of a bend stood still for good.
+    #[test]
+    fn wide_of_a_bend_people_still_get_on() {
+        let bends = [
+            vec![[-1773.92, -832.46], [-1770.05, -830.52], [-1763.39, -828.43], [-1760.95, -830.97], [-1758.5, -833.51], [-1756.2, -837.35], [-1754.15, -840.75], [-1744.0, -858.0]],
+            vec![[-1769.99, -840.33], [-1772.09, -840.99], [-1773.87, -842.27], [-1777.45, -842.99], [-1780.83, -844.38], [-1785.46, -838.37], [-1786.84, -833.79], [-1787.98, -829.98], [-1792.0, -817.0]],
+            vec![[-1629.03, -980.0], [-1629.03, -998.1], [-1628.86, -1003.06], [-1626.71, -1007.49], [-1624.93, -1011.06], [-1618.0, -1025.0]],
+            vec![[0.0, 0.0], [12.0, 0.0], [12.0, 5.0], [0.0, 5.0]],
+        ];
+        for (k, pts) in bends.into_iter().enumerate() {
+            let path = Arc::new(Path::new(pts));
+            for lane in [-8.0, -5.0, -2.0, 0.4, 2.0, 5.0, 8.0] {
+                let mut w = [Walker::new(1, path.pts[0], 0.0, 1.3)];
+                w[0].lane = lane;
+                w[0].follow(path.clone(), 0.0);
+                let mut there = f32::MAX;
+                run(&mut w, &WalkNet::default(), 120.0, |w, t| {
+                    if w[0].arrived {
+                        there = there.min(t);
+                    }
+                });
+                assert!(there < path.len() + 25.0, "bend {k}, {lane} m aside: {there} s for {} m", path.len());
+            }
+        }
+    }
+
+    #[test]
+    fn a_way_that_touches_a_corner_is_walked_all_the_same() {
+        let net = WalkNet::build(None, vec![Solid::new([10.0, 1.0], [2.0, 2.2], 0.0)], vec![]);
+        let mut w = [Walker::new(1, [0.0, 0.0], 0.0, 1.3)];
+        w[0].lane = 0.3;
+        w[0].follow(Arc::new(Path::new(vec![[0.0, 0.0], [20.0, 0.0]])), 0.0);
+        run(&mut w, &net, 40.0, |_, _| ());
+        assert!(w[0].arrived, "stands at {:?}", w[0].pos);
+        // and round a wall between the two legs of a sharp corner
+        let net = WalkNet::build(None, vec![Solid::new([3.2, 0.45], [1.6, 0.4], 0.0)], vec![]);
+        for lane in [-0.3, 0.0, 0.2, 0.3] {
+            let mut w = [Walker::new(1, [0.0, 0.0], 0.0, 1.3)];
+            w[0].lane = lane;
+            w[0].follow(Arc::new(Path::new(vec![[0.0, 0.0], [5.0, 0.0], [1.0, 3.0]])), 0.0);
+            run(&mut w, &net, 25.0, |_, _| ());
+            assert!(w[0].arrived, "{lane} aside: stands at {:?}", w[0].pos);
+        }
     }
 
     #[test]

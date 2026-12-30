@@ -372,7 +372,7 @@ fn drivers_fit_their_cars() {
 /// white fleck over the tyre.
 #[test]
 fn wheel_arches_are_closed() {
-    for kind in ["sedan", "hatch", "estate", "suv", "pickup", "classic"] {
+    for kind in ["sedan", "hatch", "estate", "suv", "pickup", "classic", "van"] {
         let (l, s) = look(kind);
         let m = models::mesh(kind, models::Part::Whole, 0);
         let at = |i: u32| Vec3::from(m.vertices[i as usize].pos);
