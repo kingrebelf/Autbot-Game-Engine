@@ -2321,9 +2321,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
         peb_w = max(peb_w, 0.95 * washed);
         soil_w *= 1.0 - 0.9 * washed;
         sand_w *= 1.0 - 0.9 * washed;
-        // (no loose stone holds on the steep sides of the bed: they are the earth it is cut into, dark and silted. Seen
-        // along such a side its stones were a comb of needles.)
-        let side = 0.95 * smoothstep(0.13, 0.23, lay_slope) * smoothstep(0.5, 3.0, wl - body_sea(b)) * strand;
+    }
+    // (no loose stone holds on the steep sides of the bed: they are the earth it is cut into, dark and silted. Seen
+    // along such a side its stones were a comb of needles.)
+    var side = 0.0;
+    if (wet_world && h < wl + 1.8 && dist < 1500.0) {
+        side = 0.95 * smoothstep(0.13, 0.23, lay_slope) * smoothstep(0.5, 3.0, wl - body_sea(b)) * strand * (1.0 - smoothstep(wl + 0.9, wl + 1.8, h));
         peb_w *= 1.0 - side;
         soil_w = max(soil_w, side);
     }
@@ -3050,8 +3053,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (lw > 0.0) {
             let lc = cells3(wp, 13, 0u, 0x7f5u);
             let tone = fract(lc.y * 7.0);
-            let leaf = mix(mix(vec3f(0.42, 0.40, 0.40), vec3f(1.05, 0.92, 0.72), smoothstep(0.0, 0.6, lc.y)), vec3f(1.95, 1.70, 1.25), smoothstep(0.62, 1.0, lc.y));
-            m.albedo *= mix(vec3f(1.0), leaf * (0.60 + 0.45 * smoothstep(0.02, 0.22, lc.x)) * (0.85 + 0.3 * tone), 0.85 * lw);
+            let leaf = mix(mix(vec3f(0.42, 0.40, 0.40), vec3f(1.05, 0.92, 0.72), smoothstep(0.0, 0.6, lc.y)), vec3f(2.60, 2.15, 1.45), smoothstep(0.62, 1.0, lc.y));
+            m.albedo *= mix(vec3f(1.0), leaf * (0.60 + 0.45 * smoothstep(0.02, 0.22, lc.x)) * (0.85 + 0.3 * tone), lw);
         }
     }
     m.roughness = g.b.z;
@@ -3465,6 +3468,19 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     n = normalize(n + g.w * (1.15 * (1.0 - snow_amt) * (1.0 - 0.7 * drowned)) + snow_n * snow_amt);
     n = normalize(n + rot * joint_g * (1.0 - snow_amt));
+    // The steep side of a brook has come down in clods and slips: dark hollows where a piece broke out, dry crowns on what is
+    // left. Plain, it was one smooth ramp along the water.
+    let slip = side * (1.0 - snow_amt) * (1.0 - smoothstep(35.0, 80.0, dist)) * (1.0 - drowned);
+    if (slip > 0.0) {
+        let c1 = tnoise3(wp, 1, 0u, 0x7b1u);
+        let c2 = tnoise3(wp, 3, 0u, 0x7b2u);
+        let c3 = tnoise3(wp, 8, 0u, 0x7b3u) * (1.0 - smoothstep(12.0, 30.0, dist));
+        let cg = rot * (c1.yzw * 0.9 + c2.yzw * 0.8 + c3.yzw * 0.5);
+        n = normalize(n - (cg - geo_n * dot(cg, geo_n)) * (0.55 * slip));
+        let out = c1.x + 0.8 * c2.x + 0.5 * c3.x;
+        m.albedo *= mix(1.0, mix(0.50, 1.28, smoothstep(-0.45, 0.40, out)), slip);
+        m.ao *= 1.0 - 0.55 * slip * (1.0 - smoothstep(-0.55, 0.0, out));
+    }
     m.ao *= 1.0 - 0.2 * max(bed, 0.0);
     if (lump_fade > 0.0) {
         let dg = rot * lump_g;
