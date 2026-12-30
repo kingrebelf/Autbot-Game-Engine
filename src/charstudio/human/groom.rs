@@ -1484,8 +1484,14 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         // (between its rows too: they are three centimetres apart)
         x.line.windows(2).flat_map(|w| [w[0].lerp(w[1], 0.5), w[1]]).skip(1).any(|p| p.y > low && h.around.at(p).is_some_and(|q| q.q.z > 0.75 && q.d < 0.02 && scalp(q.q, m.back, m.line) < 0.08))
     };
-    for (rib, r, l) in &ribbons {
-        if long && r.q.z > 0.5 && !m.in_fringe(r.q) && strays(rib) {
+    // (short hair combed forward may come down over the brow in company, combed back not at all: a lock or two by themselves there are strokes of black paint)
+    let brow: Vec<Option<Vec3>> = ribbons
+        .iter()
+        .map(|(x, _, _)| if h.style != "short" { None } else { x.line.iter().skip(1).rev().copied().find(|p| h.around.at(*p).is_some_and(|q| q.q.z > 0.45 && q.q.x.abs() < 0.52 && q.d < 0.03 && scalp(q.q, m.back, m.line) < 0.06)) })
+        .collect();
+    let alone = |i: usize| brow[i].is_some_and(|p| matches!(m.way, 1 | 2) || (brow.iter().flatten().filter(|q| (**q - p).length() < 0.016 * h.k).count() as f32) < 1.0 + 2.0 * d.n);
+    for (i, (rib, r, l)) in ribbons.iter().enumerate() {
+        if long && r.q.z > 0.5 && !m.in_fringe(r.q) && strays(rib) || alone(i) {
             continue;
         }
         // (in a crowd the lowest layer alone has a back)
