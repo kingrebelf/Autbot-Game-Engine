@@ -1459,7 +1459,7 @@ fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32, sun: vec3f) -
     let edge = 0.06 + 0.04 * px;
     let tw = 1.0 - smoothstep(0.6, 1.6, px);
     var t = vec4f(0.0);
-    if (tw > 0.0) { t = vnoise3(wp, 3, 3u, 71u); }
+    if (tw > 0.0) { t = tnoise3(wp, 3, 3u, 71u); }
     // (single tufts, a stride across and less)
     let fw = 1.0 - smoothstep(0.25, 0.7, px);
     var u = vec4f(0.0);
@@ -1477,7 +1477,7 @@ fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32, sun: vec3f) -
     let sw = (1.0 - smoothstep(1.4, 3.2, px)) * (1.0 - kept);
     if (sw > 0.0) {
         // low shrubs, in company: more of them in the tall grass, few on the grazed turf
-        let d = vnoise3(wp, 3, 4u, 67u);
+        let d = tnoise3(wp, 3, 4u, 67u);
         let soft = 0.03 + 0.05 * px;
         let shrub = smoothstep(-soft, soft, d.x - 0.44 + 0.14 * tall * p.x - 0.16 * grazed + 0.45 * tw * t.x + 0.45 * u.x) * sw;
         c *= mix(vec3f(1.0), vec3f(0.42, 0.50, 0.38), shrub);
@@ -2537,7 +2537,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // (seen from further off the patches need the ragged edge that tufts give them: soft ones are watercolour)
             let off_ = smoothstep(25.0, 80.0, dist);
             var ragged = 0.0;
-            if (off_ > 0.0) { ragged = 0.22 * off_ * tnoise3(wp, 3, 1u, 0x7e3u).x * (1.0 - smoothstep(0.3, 0.8, fpm)); }
+            if (off_ > 0.0) { ragged = 0.22 * off_ * tnoise3(wp, 3, 1u, 73u).x * (1.0 - smoothstep(0.3, 0.8, fpm)); }
             let dull = mix(mix(vec3f(k * 0.98, k * 1.06, k * 0.56), vec3f(k * 1.08, k * 1.05, k * 0.61), off_), vec3f(k * 1.35, k * 1.12, k * 0.62), mix(1.0, 0.25, off_) * smoothstep(0.35 + 0.12 * off_, 0.75 - 0.12 * off_, var2 * 0.6 + patch_n * 0.4 + ragged));
             // patches a stride or two across: clover, darker and bluer, dry spots, and here and there grass worn thin
             let clover = smoothstep(0.52 + 0.05 * off_, 0.66 - 0.04 * off_, turf_n.x + 0.15 * turf_n.y + ragged);

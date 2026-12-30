@@ -2551,7 +2551,7 @@ fn shoe_prints(q: vec2f, fw: f32, k: f32) -> f32 {
         let a = 0.35 + 0.83 * f32(w);
         let c = vec2f(cos(a), sin(a));
         var p = vec2f(dot(q, c), dot(q, vec2f(-c.y, c.x)));
-        p.y += 0.30 * vn(vec2f(p.x * 0.23, 2.5 + 7.0 * f32(w)), 351u);
+        p.y += 0.20 * sin(p.x * 0.41 + 1.7 * f32(w)) + 0.11 * sin(p.x * 0.93);
         let lane = floor(p.y / 1.15);
         if (h1(vec2f(lane, floor(p.x / 9.0)), 352u + w) > 0.55) { continue; }
         let pace = 0.66 + 0.10 * h1(vec2f(lane, 3.0), 356u);
@@ -2690,21 +2690,26 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
         // where the land is dry the street is sand: blown into low drifts with a lip, with the wheels and shoes of the day in it
         let sandy = smoothstep(2.3, 2.7, base.r / max(base.b, 1e-3));
         if (sandy > 0.0) {
-            let lie = 0.75 * vn(wq * 0.19, 360u) + 0.35 * vn(wq * 0.61, 361u) + 0.10 * n;
+            let broad = vn(wq * 0.19, 360u);
+            let patch_ = vn(wq * 0.61, 361u);
+            let lie = 0.75 * broad + 0.35 * patch_ + 0.10 * n;
             let drift = sandy * (1.0 - 0.8 * way) * smoothstep(0.10, 0.17 + 0.4 * fw, lie);
             b *= mix(vec3f(1.0), vec3f(1.17, 1.15, 1.10), drift);
             // (its lip stands a finger's breadth over the trodden ground)
             h += 0.022 * drift;
             // ripples across the wind, a hand apart
-            let at_w = dot(wq, vec2f(0.83, 0.56)) * 58.0 + 3.2 * vn(wq * 1.3, 362u) + 1.6 * vn(wq * 3.7, 363u);
-            let crest = drift * (1.0 - smoothstep(0.02, 0.05, fw)) * smoothstep(-0.2, 0.3, vn(wq * 0.47, 364u) + 0.2);
-            g_land_tilt += vec2f(0.83, 0.56) * (0.17 * cos(at_w) * crest);
-            b *= 1.0 + 0.08 * sin(at_w) * crest;
+            let see_w = drift * (1.0 - smoothstep(0.02, 0.05, fw));
+            if (see_w > 0.0) {
+                let at_w = dot(wq, vec2f(0.83, 0.56)) * 58.0 + 3.2 * vn(wq * 1.3, 362u) + 1.6 * fine;
+                let crest = see_w * smoothstep(-0.2, 0.3, 0.2 - patch_);
+                g_land_tilt += vec2f(0.83, 0.56) * (0.17 * cos(at_w) * crest);
+                b *= 1.0 + 0.08 * sin(at_w) * crest;
+            }
             // carts cross the open places too: tracks that come out of a drift and fade into the next
-            if (along < 1.0) {
+            if (along < 1.0 && fw < 0.35) {
                 let q = vec2f(dot(wq, vec2f(0.94, 0.34)), dot(wq, vec2f(-0.34, 0.94)));
                 let lane = floor(q.y / 7.0);
-                let axle = (fract(q.y / 7.0) - 0.5) * 7.0 + 1.3 * vn(vec2f(q.x * 0.05, lane * 3.0 + 0.5), 365u) + 0.12 * vn(vec2f(q.x * 0.5, lane * 3.0 + 1.5), 365u);
+                let axle = (fract(q.y / 7.0) - 0.5) * 7.0 + 1.3 * vn(vec2f(q.x * 0.05, lane * 3.0 + 0.5), 365u) + 0.07 * sin(q.x * 0.9 + lane);
                 let off = abs(abs(axle) - 0.72);
                 let held = smoothstep(-0.10, 0.35, vn(vec2f(q.x * 0.10, lane * 5.0 + 0.5), 366u)) * (1.0 - 0.75 * drift) * (1.0 - along);
                 let cut = held * sandy * (1.0 - smoothstep(0.05, 0.12 + 0.4 * fw, off + 0.02 * fine)) * (1.0 - smoothstep(0.10, 0.35, fw));
@@ -2712,11 +2717,11 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
                 h += 0.007 * held * sandy * smoothstep(0.10, 0.16, off) * (1.0 - smoothstep(0.16, 0.30, off)) - 0.020 * cut;
                 ruts = max(ruts, cut);
             }
-            let sole = shoe_prints(wq, fw, sandy * (0.6 + 0.4 * drift) * smoothstep(-0.45, 0.0, vn(wq * 0.27, 367u) + 0.25));
+            let sole = shoe_prints(wq, fw, sandy * (0.6 + 0.4 * drift) * smoothstep(-0.45, 0.0, 0.25 - broad));
             b *= 1.0 - 0.40 * sole;
             ruts = max(ruts, max(0.9 * drift, sole));
             // (stones lie where the sand was blown off them, not one to every square metre)
-            few = mix(1.0, 0.10 + 1.3 * smoothstep(0.05, 0.55, vn(wq * 0.41, 368u) - 0.6 * drift), sandy);
+            few = mix(1.0, 0.10 + 1.3 * smoothstep(0.05, 0.55, -0.6 * broad - 0.7 * patch_ - 0.6 * drift), sandy);
         }
     } else if ((layer & 6u) == 0u) {
         // two ruts a cart's width apart, wandering a little; washboard and hoof marks between
