@@ -3903,6 +3903,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   that fall in folds from the crown to the shoulders, and long skirts whose hem swings as one ring over shorter steps; no torn step at the knee, no dress through the apron.
 - Skirts keep the legs in when frames are slow: the leg shapes a skirt is held off by move with the simulation's small steps, where a shin used to jump past the cloth and hold it out behind it. Legs hidden under a long gown and shoes now have shapes too, so a gown is lifted by the foot.
 - An apron turns with the skirt under it, so the skirt no longer shows through it in slivers on a steep fold, and the sewn border of a tunic, robe or kimono swings with the garment instead of standing still as a ring, and hems have no torn points.
+- Suits, wool and satin are evenly dyed (no more pale clouds on the back of a dark suit), and plastic carrier bags have a shop's printed band and finer creases.
 
 ## 0.1.0
 

@@ -519,7 +519,7 @@ fn paint(kind: &str) -> Canvas {
             c.folds(l(-1.65, -3.7), 7, 0.24, 1.9, -0.05, 0.30, 0.8, 24);
             c.folds(l(1.5, -5.6), 4, 0.40, 1.7, 0.30, 0.40, 1.4, 25);
         }
-        c.finish(if jean { 0.07 } else { 0.035 }, match kind { "jeans" => 0.9, "trousers" => 0.3, _ => 0.45 });
+        c.finish(if kind == "trousers" { 0.008 } else if jean { 0.07 } else { 0.035 }, match kind { "jeans" => 0.9, "trousers" => 0.3, _ => 0.45 });
         if jean {
             c.rubbed(
                 &[(l(1.55, -1.7), [0.75, 1.7], 1.0), (l(1.6, -3.7), [0.62, 0.62], 1.0), (l(-1.45, -0.3), [0.8, 0.7], 0.9), (l(-1.6, -4.6), [0.7, 1.7], 0.45), (l(1.6, -5.4), [0.55, 1.4], 0.45)],
@@ -633,7 +633,8 @@ fn paint(kind: &str) -> Canvas {
         c.folds(a(-1.5, 2.6), 3, 0.50, 2.0, -0.30, k * 2.2, 1.8, 72);
         c.folds(a(0.9, 0.9), 3, 0.52, 2.2, 0.55, k * 2.0, 1.8, 73);
     }
-    c.finish(if knit { 0.03 } else { 0.035 }, match kind { "suit" | "coat" => 0.5, "knitwear" => 0.3, "hoodie" => 0.8, "tee" => 0.8, _ => 1.0 });
+    // (suiting is dyed evenly: clouds of it looked like dust on a dark back)
+    c.finish(if matches!(kind, "suit" | "coat") { 0.008 } else if knit { 0.03 } else { 0.035 }, match kind { "suit" | "coat" => 0.5, "knitwear" => 0.3, "hoodie" => 0.8, "tee" => 0.8, _ => 1.0 });
     c.meet();
     c
 }
