@@ -2549,14 +2549,6 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let lin_k = smoothstep(18.0, 60.0, dist);
             g = GroundTex(mix(hb.a, lin.a, lin_k), mix(hb.b, lin.b, lin_k), mix(hb.w, lin.w, lin_k));
         }
-        // Between the bushes of an open wood the bare earth is not swept: leaves have blown in and lie in drifts.
-        let strewn = bare_w * (1.0 - forest) * smoothstep(0.02, 0.16, i.density) * (1.0 - conif) * (1.0 - smoothstep(0.3, 0.5, bs.b.w)) * (1.0 - tended.y) * (1.0 - smoothstep(150.0, 400.0, dist)) * (0.40 + 0.55 * smoothstep(0.30, 0.65, patch_n + 0.5 * (var2 - 0.5)));
-        if (strewn > 0.0) {
-            var lv = ground_layer(G_LITTER, uvf, dxf, dyf, near_w, FAR_SOFT);
-            let ll = dot(lv.a.rgb, vec3f(0.3, 0.6, 0.1));
-            lv.a = vec4f(mix(vec3f(ll) * vec3f(1.26, 0.98, 0.64), lv.a.rgb, 0.45) * mix(0.55, 0.85, var2), lv.a.a);
-            g = hblend(g, lv, strewn);
-        }
         // Low woody cover between the grass: heather, sage, maquis, dwarf shrubs. Clumps a metre
         // or two across (the lumps of the ground are the clumps), gathered in drifts of 10 to 50 m.
         if (bs.f.w > 0.0) {
@@ -2597,6 +2589,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // (seedlings and moss make a thin green mat under the woodland grass, in patches a few metres across)
             let mat_w = smoothstep(0.36, 0.66, patch_n) * smoothstep(-0.25, 0.35, 0.5 * drift + 0.9 * (fl.a.a - 0.4)) * (1.0 - conif);
             fine = mix(fine, vec3f(fl_l) * vec3f(0.66, 0.78, 0.30), mix(0.14, 0.58, smoothstep(3.0, 14.0, dist)) * mat_w);
+            // (a few strides off single leaves are no longer seen, and the floor became one flat brown sheet, like bare earth: what
+            // is seen there is pale drifts of leaves on dark mould, a stride and a hand's breadth across)
+            let strides = smoothstep(5.0, 16.0, dist) * (1.0 - smoothstep(70.0, 140.0, dist)) * (1.0 - 0.6 * conif);
+            if (strides > 0.0) {
+                let heaps = tnoise3(wp, 1, 1u, 0x7f1u).x + 0.75 * tnoise3(wp, 3, 0u, 0x7f2u).x + 0.5 * tnoise3(wp, 9, 0u, 0x7f3u).x * (1.0 - smoothstep(25.0, 50.0, dist));
+                let pale = smoothstep(-0.10, 0.45, heaps);
+                fine *= mix(vec3f(1.0), mix(vec3f(0.56, 0.55, 0.54), vec3f(1.42, 1.30, 1.02), pale), strides);
+            }
             brown = mix(brown, fine * lie, near_w);
         }
         fl.a = vec4f(brown, fl.a.a);

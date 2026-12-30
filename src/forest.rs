@@ -1162,16 +1162,14 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 let lit = if forest > 0.0 && !barren { gap_at(body, p).max(1.0 - procgen::smoothstep(0.16, 0.46, stand)) * forest } else { 0.0 };
                 let (fl, fo) = if barren { (0.0, 0.0) } else { (forest * lit_slope, open * grass_ok * cover) };
                 let bio_on = clim.is_some();
-                // (between the bushes of an open dry wood no grass grows and the floor is not a forest's: leaves blow in there too)
-                let under_scrub = if bio_on && !barren { open * lit_slope * procgen::smoothstep(0.03, 0.20, dens.max(scrub * 0.3)) * (1.0 - procgen::smoothstep(0.3, 0.7, cover)) * (1.0 - coast) * if h > wlv + 1.0 { 1.0 } else { 0.0 } } else { 0.0 };
                 // (archetype, probability, min scale, max scale, clearance from large props in metres)
                 let table: [(u32, f32, f32, f32, f32); 10] = [
                     // (biomes: each lists its litter; cushions of moss and lichen cover open tundra and
                     // bog, stones lie thick on desert pavement, scree and shingle, nothing green in the dry)
                     // (the wind sweeps leaves into drifts a few strides across; between them they lie thinner)
-                    (ARCH_LEAFLITTER, fl * broad * (0.50 + 0.46 * procgen::smoothstep(0.38, 0.62, f2(20, 7, 2, 0xe5))) * cw("leaflitter").min(1.6) + under_scrub * 0.55 * cw("leaflitter").min(1.6), 0.8, 1.3, -0.1),
+                    (ARCH_LEAFLITTER, fl * broad * (0.50 + 0.46 * procgen::smoothstep(0.38, 0.62, f2(20, 7, 2, 0xe5))) * cw("leaflitter").min(1.6), 0.8, 1.3, -0.1),
                     (ARCH_CONES, fl * conif * 0.16 * cw("cones"), 0.8, 1.2, 0.0),
-                    (ARCH_TWIGS, (fl * 0.05 + lit * 0.05) * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 } + 0.10 * tide + 0.06 * under_scrub * cw("twigs"), 0.3, 0.6, 0.1),
+                    (ARCH_TWIGS, (fl * 0.05 + lit * 0.05) * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 } + 0.10 * tide, 0.3, 0.6, 0.1),
                     (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * (damp * 0.03 + conif * 0.02) + lit * 0.02 + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) * (1.0 - coast) }, 0.7, 1.6, 0.05),
                     (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 * wrack + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks * under_snow * clean + 0.55 * tide * under_snow, 0.6, 1.8, 0.0),
                     (ARCH_MUSHROOM, fl * moist * 0.012 * cw("mushroom"), 0.7, 1.4, 0.15),
