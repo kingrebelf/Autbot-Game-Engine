@@ -912,10 +912,12 @@ impl Coach {
         let edge = Edge { gap: 0.002, roll: 0.010, depth: 0.065 };
         let z = (low - 0.02, self.rear_joint(9.0) + 0.02);
         const PART: f64 = 0.70;
+        // (from further off the parts lap over: the paint behind the joint showed as pale specks on the black)
+        let lap = if self.coarse < 2.0 { 0.0 } else { 0.012 };
         let face = |a: &At| both(a.p.z - self.rear_joint(len - a.u), low - a.p.z, 0.0);
         let recess = |t: f64, z: f64, e: f64| slab(t, z, (0.0, zp), (0.285 + e, 0.064 + e), 0.012);
         self.step_skin(r, (len - PART - 0.03, len), z, (0.03, 0.02), edge, 0.0, PLASTIC, |a| face(&a).max(len - a.u - PART).max(-recess(len - a.u, a.p.z, 0.0)));
-        self.step_skin(r, (self.s_at(self.l.axle_r + 0.02), len - PART + 0.03), z, (0.028, 0.02), edge, 0.0, PLASTIC, |a| face(&a).max(PART - (len - a.u)).max(-self.from_arch(a.p.y, a.p.z)));
+        self.step_skin(r, (self.s_at(self.l.axle_r + 0.02), len - PART + 0.03), z, (0.028, 0.02), edge, 0.0, PLASTIC, |a| face(&a).max(PART - lap - (len - a.u)).max(-self.from_arch(a.p.y, a.p.z)));
         self.step_skin(r, (len - 0.34, len), (zp - 0.09, zp + 0.09), (0.05, 0.03), RAW, -0.026, PLASTIC, |a| recess(len - a.u, a.p.z, 0.02));
         for (d, lift, m) in [(0.006, 0.001, GAP), (0.0, 0.003, car(RED, finish::REFLEX))] {
             self.step_skin(r, (len - 0.98, len - 0.74), (zp - 0.04, zp + 0.04), (0.03, 0.01), RAW, lift, m, |a| slab(len - a.u, a.p.z, (0.86, zp), (0.085 + d, 0.014 + d), 0.012));
@@ -1094,7 +1096,7 @@ impl Coach {
             let s = (self.s_at(doors[2] + 0.05), self.s_at(l.hl - 0.32));
             self.skin(b, s, (self.w_at(s.0, l.belt - 0.12), self.w_at(s.0, l.belt - 0.06)), (0.04, 0.01), RAW, 0.0025, GAP, |q| slab(q.u, q.p.z, ((s.0 + s.1) * 0.5, l.belt - 0.09), ((s.1 - s.0) * 0.5, 0.009), 0.004));
             let len = self.round.len;
-            self.skin(b, (len - self.joint_h(), len), (self.w_at(len, self.rear_joint(0.0)), 1.0), (0.01, 0.03), RAW, 0.0008 + 0.0009 * self.coarse, SHUT, |a| -slab(0.0, a.p.z, (0.0, self.plate_r()), (0.3, 0.085), 0.0));
+            self.skin(b, (len - self.joint_h(), len), (self.w_at(len, self.rear_joint(0.0)), 1.0), (0.01, 0.03), RAW, 0.0008 + 0.0009 * self.coarse, self.joint_mat(), |a| -slab(0.0, a.p.z, (0.0, self.plate_r()), (0.3, 0.085), 0.0));
         }
         if self.van {
             // an edge of plastic round the arches
@@ -1571,6 +1573,11 @@ impl Coach {
             0.013
         }
     }
+    /// What such a joint is made of: darker from further off, where the shader has made `SHUT` nearly the paint itself.
+    fn joint_mat(&self) -> Mat {
+        let k = if self.coarse < 2.0 { 1.0 } else { 0.62 };
+        Mat { col: [k, k, k, 1.0], ..SHUT }
+    }
     /// The joints of a van's sliding and rear doors over the waistline, the panes of the rear doors.
     fn van_doors(&self, c: &mut Piece) {
         let len = self.base.len;
@@ -1595,10 +1602,10 @@ impl Coach {
         let up = h * if self.coarse < 2.0 { 1.6 } else { 1.0 } / self.slant(len) * V0;
         for y in [d1, d2] {
             let surf = |t: f64, v: f64| self.house(at(y, v) + t, v);
-            Panel { us: &[-h, h], vs: &grid(0.0, V, 0.04), surf: &surf, out: &|_| DVec3::X, inside: &|_| -1.0, edge: RAW, lift, mat: SHUT, uv: &|a| [a.p.y as f32, 1.0 + a.p.z as f32] }.cut(c);
+            Panel { us: &[-h, h], vs: &grid(0.0, V, 0.04), surf: &surf, out: &|_| DVec3::X, inside: &|_| -1.0, edge: RAW, lift, mat: self.joint_mat(), uv: &|a| [a.p.y as f32, 1.0 + a.p.z as f32] }.cut(c);
         }
         for (q, v) in [((at(d1, V), at(d2, V)), (V - up, V + up)), ((len - h, len), (0.0, V)), ((ql - h, ql + h), (0.0, V)), ((ql, len), (V - up, V + up))] {
-            self.house_skin(c, q, v, (0.03, 0.03), RAW, lift, SHUT, |_| -1.0);
+            self.house_skin(c, q, v, (0.03, 0.03), RAW, lift, self.joint_mat(), |_| -1.0);
         }
         // the hinges of the rear doors, two on each side
         let hinge = |p: DVec3, n: DVec2| {
