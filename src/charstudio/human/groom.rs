@@ -651,7 +651,7 @@ impl Head<'_> {
                 let sides = 30.0 + 22.0 * sstep(7.0, 7.8, q.y) - 6.0 * nape;
                 // (combed forward it ends above the eyes)
                 let brow = if matches!(m.way, 0 | 3) { 1.0 - 0.45 * sstep(0.45, 0.95, q.z) } else { 1.0 };
-                Comb { len: (sides + (34.0 + 20.0 * m.long * (0.7 + 0.6 * u)) * top) * m.long * brow * mm, lift: 0.35 + 0.25 * top, high: (1.0 + (4.0 + 9.0 * top) * layer * m.full) * mm, hug: 0.40, stiff: 0.70, clump: 0.6, ..base }
+                Comb { len: (sides + (34.0 + 20.0 * m.long * (0.7 + 0.6 * u)) * top) * m.long * brow * mm, lift: 0.35 + 0.25 * top, high: (1.0 + (4.0 + 9.0 * top) * layer * m.full) * mm, hug: 0.40, stiff: 0.70, clump: 0.26, ..base }
             }
             "curly" => {
                 let l = if self.man { 60.0 } else { 105.0 + 45.0 * m.long };
@@ -1311,7 +1311,14 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let loose = matches!(x.kind, 2 | 4);
                 let c = h.comb(j.r.q, j.layer, 0.6 * g.u + 0.4 * j.u[0]);
                 let bend = g.bend + j.side * if loose { 0.10 } else if matches!(h.style, "short" | "fade") { 0.07 } else { 0.02 } * if up { 0.4 } else { 1.0 };
-                let raw = if up { h.gathered(&j.r, (0.0018 + 0.0045 * j.layer) * h.k) } else { h.grow(&j.r, &c, bend) };
+                let mut raw = if up { h.gathered(&j.r, (0.0018 + 0.0045 * j.layer) * h.k) } else { h.grow(&j.r, &c, bend) };
+                // (each strand of a short cut ends where it will: ending together, the locks over a brow were black teeth cut
+                // out of paper)
+                let ragged = h.style == "short" && !h.man;
+                if ragged {
+                    let own = (j.u[0] * 31.7).fract();
+                    raw.truncate(((raw.len() as f32 * (1.0 - 0.38 * own * own)) as usize).max(3));
+                }
                 let run: f32 = raw.windows(2).map(|w| (w[1] - w[0]).length()).sum();
                 // (a fringe goes round the bend of the brow: in long pieces its locks cut through one another there)
                 let seg = if long && m.in_fringe(j.r.q) { 0.0175 } else if curly { 0.0088 } else if h.style == "bob" { 0.021 } else if long { 0.030 - 0.004 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
@@ -1466,7 +1473,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 };
                 let calm = if long || curly || up { 1.0 } else { 0.5 };
                 let tone = 0.5 + ((g.tone - 0.5) * 0.22 + (j.u[0] - 0.5) * 0.12) * calm * if long || up { 0.45 } else { 1.0 } + 0.06 * (j.layer - 0.5);
-                (Ribbon { line, face, lit, shard: if long { 0.08 } else { 0.25 }, wide: [w * if up { 1.0 } else if long { 0.55 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.24 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
+                (Ribbon { line, face, lit, shard: if long { 0.08 } else { 0.25 }, wide: [w * if up { 1.0 } else if long { 0.55 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.24 } else if ragged { 0.36 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
             })
             .collect()
     };
@@ -1477,8 +1484,14 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         // (between its rows too: they are three centimetres apart)
         x.line.windows(2).flat_map(|w| [w[0].lerp(w[1], 0.5), w[1]]).skip(1).any(|p| p.y > low && h.around.at(p).is_some_and(|q| q.q.z > 0.75 && q.d < 0.02 && scalp(q.q, m.back, m.line) < 0.08))
     };
-    for (rib, r, l) in &ribbons {
-        if long && r.q.z > 0.5 && !m.in_fringe(r.q) && strays(rib) {
+    // (short hair combed forward may come down over the brow in company, combed back not at all: a lock or two by themselves there are strokes of black paint)
+    let brow: Vec<Option<Vec3>> = ribbons
+        .iter()
+        .map(|(x, _, _)| if h.style != "short" { None } else { x.line.iter().skip(1).rev().copied().find(|p| h.around.at(*p).is_some_and(|q| q.q.z > 0.45 && q.q.x.abs() < 0.52 && q.d < 0.03 && scalp(q.q, m.back, m.line) < 0.06)) })
+        .collect();
+    let alone = |i: usize| brow[i].is_some_and(|p| matches!(m.way, 1 | 2) || (brow.iter().flatten().filter(|q| (**q - p).length() < 0.016 * h.k).count() as f32) < 1.0 + 2.0 * d.n);
+    for (i, (rib, r, l)) in ribbons.iter().enumerate() {
+        if long && r.q.z > 0.5 && !m.in_fringe(r.q) && strays(rib) || alone(i) {
             continue;
         }
         // (in a crowd the lowest layer alone has a back)

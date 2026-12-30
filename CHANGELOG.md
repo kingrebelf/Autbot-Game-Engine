@@ -3933,6 +3933,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   hang straight over the seat.
 - Clothes no longer show pale clouds with hard edges in a low sun, trousers worn without a belt have a waistband with loops and a button,
   and who looks at a phone holds it with the fingers side by side and the thumb along its edge.
+- Short hair ends strand by strand over the brow, not in black points, and shirts no longer show the outlines of puddles pressed into
+  the cloth.
 
 ## 0.1.0
 
