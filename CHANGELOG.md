@@ -3929,6 +3929,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   robes, kimonos and gowns has no ragged V-shaped step below the belt any more.
 - Sweatpants, chinos and other soft trousers fall in few folds instead of looking crumpled (jeans keep theirs), and shirts worn loose
   hang straight over the seat.
+- Clothes no longer show pale clouds with hard edges in a low sun, trousers worn without a belt have a waistband with loops and a button,
+  and who looks at a phone holds it with the fingers side by side and the thumb along its edge.
 
 ## 0.1.0
 
