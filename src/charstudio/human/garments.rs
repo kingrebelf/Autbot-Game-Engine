@@ -163,7 +163,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
             }
         }
         "vest" => Style {
-            pat: Pattern { neck: [0.86, 0.10, 1.2], sleeve: 0.0, hem: -0.2, ease: 0.42, fall: 0.03, slack: [0.0, 0.0, 0.03], open: Some([4.6, -9.0, 0.09, 0.20]), ..top },
+            pat: Pattern { neck: [0.86, 0.10, 1.2], sleeve: 0.0, hem: -0.2, ease: 0.27, fall: 0.10, slack: [0.0, 0.0, 0.03], open: Some([4.6, -9.0, 0.09, 0.20]), ..top },
             cut: "", stuff: "jersey", thick: 0.0020, share: 0.7, edging: 0.14, ..Default::default()
         },
         // --- from the hips down
@@ -176,7 +176,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
                 "leggings" => ("", "jersey", [0.0; 3], 0.0, 0.012, -7.25, 0.0012),
                 "hose" => ("", "wool", [0.0; 3], 0.012, 0.03, -7.5, 0.0016),
                 "breeches" => ("breeches", "twill", [1.12, 0.80, 0.62], 0.06, 0.14, -4.3, 0.0026),
-                "shorts" => ("chinos", "twill", [1.12, 1.0, 1.0], 0.02, 0.10, -2.9 + j(0.5), 0.0022),
+                "shorts" => ("chinos", "twill", if man { [1.06, 0.93, 0.93] } else { [0.99, 0.83, 0.83] }, 0.05, 0.07, -2.9 + j(0.5), 0.0022),
                 _ => ("trousers", "twill", if (1925.0..1957.0).contains(&year) { [1.18, 1.02, 0.95] } else if (1967.0..1980.0).contains(&year) { [0.98, 0.76, 1.05] } else if man { [1.01, 0.76, 0.67] } else { [0.97, 0.70, 0.62] }, 0.032, 0.08, -7.45, 0.0022),
             };
             let high = if (1830.0..1960.0).contains(&year) || k == "breeches" { 2.1 } else { 1.75 };
@@ -1109,6 +1109,31 @@ fn belt(m: &Made, g: &Garment, over_all: bool, waist: f32, r: &Resolved, fine: F
     let low = |a: f32| if sash || over_all { 0.0 } else { 0.10 * sstep(0.12, 0.42, a) * sstep(0.88, 0.58, a) };
     for s in [1.0f32, -1.0] {
         b.add(f.patch(n, if sash { 5 } else { 3 }, |a, t| [s * (a * 5.2), y - low(a) + h * (0.5 - t)], |_, t| if sash { 0.007 } else { 0.0045 } + if sash { 0.004 * (t * 3.1416).sin() } else { 0.0012 }));
+    }
+    if !sash && !over_all {
+        // (over the spine the cloth's own rows sag to a point: a strap runs evenly round there)
+        let step = 5.2 / n as f32;
+        let mut mid = vec![(0.0f32, 0.0f32); n + 1];
+        for (p, q) in b.pos.iter().zip(&b.uv) {
+            let m = &mut mid[((q[0].abs() / step).round() as usize).min(n)];
+            *m = (m.0 + p.y, m.1 + 1.0);
+        }
+        let mid: Vec<f32> = mid.iter().map(|m| m.0 / m.1.max(1.0)).collect();
+        // (both sides are one curve that turns round at the spine)
+        let near = |i: i32| mid[if i > n as i32 { 2 * n as i32 - i } else { i.abs() } as usize];
+        let reach = (1.6 / step).ceil() as i32;
+        let up: Vec<f32> = (0..=n as i32)
+            .map(|i| {
+                let (sum, all) = (-reach..=reach).fold((0.0, 0.0), |(s, a), k| {
+                    let w = (-(k as f32 * step / 0.7).powi(2)).exp();
+                    (s + w * near(i + k), a + w)
+                });
+                (sum / all - mid[i as usize]) * sstep(2.8, 3.8, i as f32 * step)
+            })
+            .collect();
+        for (p, q) in b.pos.iter_mut().zip(&b.uv) {
+            p.y += up[((q[0].abs() / step).round() as usize).min(n)];
+        }
     }
     let mut extra = vec![];
     if !sash && fine.small {
