@@ -6159,7 +6159,7 @@ fn street_snow(m: ptr<function, Mt>, mid: u32, uv: vec2f, px: vec2f, layer: u32,
     let fw = max(px.x, px.y);
     let see = 1.0 - smoothstep(0.08, 0.5, fw);
     var nz = 0.0;
-    if (see > 0.0) { nz = (0.55 * vn(wq * 0.8, 0x3a1u) + 0.45 * vn(wq * 3.7, 0x3a2u) + 0.35 * vn(wq * 17.0, 0x3a3u) * (1.0 - smoothstep(0.02, 0.06, fw))) * see; }
+    if (see > 0.0) { nz = (0.55 * vn(wq * 0.8, 0x3a1u) + 0.40 * vn(wq * 0.17, 0x3aau) + 0.45 * vn(wq * 3.7, 0x3a2u) + 0.35 * vn(wq * 17.0, 0x3a3u) * (1.0 - smoothstep(0.02, 0.06, fw))) * see; }
     var amount = road;
     var dirty = 0.25;
     var rolled = 0.0;
@@ -6172,12 +6172,17 @@ fn street_snow(m: ptr<function, Mt>, mid: u32, uv: vec2f, px: vec2f, layer: u32,
             half = lanes * lw * 0.5;
         }
         if (lanes >= 1.0) {
-            let wear = road_wear(uv.y, half, lanes, px.y, lw);
+            // (nobody drives a ruler's line: the tracks wander, and here and there they are only packed snow)
+            let y = uv.y + (0.20 * vn(vec2f(uv.x * 0.043, 0.5), 0x3a5u) + 0.07 * vn(vec2f(uv.x * 0.31, 2.5), 0x3a6u)) * see;
+            let wear = road_wear(y, half, lanes, px.y, lw);
+            let lane = floor((uv.y + 0.5 * lw * lanes) / lw);
+            let packed = smoothstep(0.05, 0.6, vn(vec2f(uv.x * 0.037, lane * 3.7 + 0.5), 0x3a7u) + 0.4 * vn(vec2f(uv.x * 0.21, lane * 1.7), 0x3a8u));
             rolled = wear.x;
             // what the wheels threw aside, and the row the plough left along the kerb
             let side = smoothstep(half - 0.9, half - 0.25, abs(uv.y));
-            amount = road * (1.0 - 0.85 * rolled) + 0.75 * open * side;
-            dirty = mix(0.30 + 0.45 * rolled, 0.35, side);
+            amount = road * (1.0 - (0.92 - 0.50 * packed) * rolled) * (1.0 - 0.18 * wear.z) + 0.75 * open * side;
+            // (slush thrown to both sides of a wheel, and drips under the cars)
+            dirty = mix(0.22 + 0.75 * smoothstep(0.0, 0.55, rolled) + 0.25 * wear.z, 0.30, side) + 0.25 * vn(vec2f(uv.x * 0.7, uv.y * 2.3), 0x3a9u) * see;
         } else {
             // (a junction: driven over every way)
             amount = road * 0.62;
@@ -7223,7 +7228,10 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     // the reflection (lit of a black surface), and for a coloured one its own light, by its alpha
     var s0 = s;
     s0.albedo = vec3f(0.0);
+    g_snow_hold = clamp(2.0 - e.color.a, 0.0, 1.0);
     var front_col = lit(s0, i.rel, i.clip.xy);
+    // (snow on it: nothing is seen through that)
+    let snowed = g_snowy;
     // (a pane mirrors with both its faces)
     if (mid == M_GLASS) { front_col *= 1.0 + (1.0 - F) * (1.0 - F); }
     if (alpha > 0.0) {
@@ -7231,7 +7239,7 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     }
     // (a pane has two faces, and the far one mirrors as well, by what gets there and back)
     if (mid == 60u || mid == M_GLASS) { front_col *= 1.0 + (1.0 - F) * (1.0 - F) * (1.0 - alpha); }
-    let keep = (1.0 - F) * (1.0 - F) * (1.0 - alpha);
+    let keep = (1.0 - F) * (1.0 - F) * (1.0 - alpha) * (1.0 - snowed);
     let t = through * keep;
     // (what lies behind already carries the fog in front of the glass; the glass's own light is fogged here, and
     // only by the share of the air's light the glass hides)

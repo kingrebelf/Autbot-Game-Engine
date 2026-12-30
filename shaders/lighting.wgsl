@@ -1014,6 +1014,8 @@ var<private> g_snow_hold: f32 = 1.0;
 var<private> g_snow_set: f32 = -1.0;
 // Its colour next to that of clean snow: grey where wheels and shoes have been.
 var<private> g_snow_tint: vec3f = vec3f(1.0);
+// What `lit` made of it: how much of the surface the snow hides, 0..1 (the glass pass).
+var<private> g_snowy: f32 = 0.0;
 
 // Under the roof the camera stands under (src/shelter.rs)?
 fn under_roof(rel: vec3f) -> bool {
@@ -1157,10 +1159,13 @@ fn lit(s_in: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         snowy = max(snowy, white);
     }
     albedo = mix(albedo, vec3f(0.86, 0.88, 0.92) * g_snow_tint, snowy);
+    g_snowy = snowy;
     if (snowy > 0.0 && s.foliage < 0.5) {
         // it hides what it lies on: the joints, the gloss and the lacquer
         let deep = snowy * smoothstep(0.004, 0.06, max(G.snowpack.x, 0.05 * G.season_c.y));
-        n = normalize(mix(n, normalize(n + s.up * 0.8), 0.7 * deep) - (snow_dn - n * dot(snow_dn, n)) * deep);
+        // (level ground under a few centimetres is a new, smooth ground)
+        let level = smoothstep(0.80, 0.97, n_up);
+        n = normalize(mix(n, mix(normalize(n + s.up * 0.8), s.up, level), mix(0.7, 0.93, level) * deep) - (snow_dn - n * dot(snow_dn, n)) * deep);
         nu = align_to_y(n, s.up);
         ndl_raw = dot(n, L);
         ndl = clamp((ndl_raw + s.wrap) / (1.0 + s.wrap), 0.0, 1.0);
