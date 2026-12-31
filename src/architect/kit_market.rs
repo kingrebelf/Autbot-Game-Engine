@@ -106,7 +106,12 @@ fn spread(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, drop: f32) {
         for w in 0..3 {
             for j in 0..steps {
                 let uu = [len * j as f32 / steps as f32, len * (j + 1) as f32 / steps as f32];
-                let at_ = |u: f32, v: f32| p + t * u + n * if v == 0.0 { 0.0 } else { out(u, v) } - Vec3::Y * low(u) * v;
+                // (at a corner of the table the two sides stand out as far as each other, and meet)
+                let at_ = |u: f32, v: f32| {
+                    let o = if v == 0.0 { 0.0 } else { out(u, v) };
+                    let turn = if u < 1e-3 { -o } else if u > len - 1e-3 { o } else { 0.0 };
+                    p + t * (u + turn) + n * o - Vec3::Y * low(u) * v
+                };
                 let nor = |u: f32, v: f32| {
                     let d = (out((u + 0.01).min(len), v) - out((u - 0.01).max(0.0), v)) / 0.02;
                     (n - t * d + Vec3::Y * 0.12).normalize()

@@ -1022,7 +1022,7 @@ pub fn prop_m(s: &PropSpec) -> (Mesh, Vec3, f32) {
                 }
             }
             kit_building::kit_market::counter(&mut k, &mut r, Vec3::new(0.0, 0.0, -0.30), 1.14, 0.42, false);
-            kit_building::kit_market::canopy(&mut k, &mut r, [-1.38, 1.38], [-1.1, 0.8], [2.27, 2.05]);
+            kit_building::kit_market::canopy(&mut k, &mut r, [-1.38, 1.38], [-1.1, 0.8], [2.33, 2.11]);
             (k.m, Vec3::new(2.8, 2.3, 2.0), 1.15)
         }
         "bench" => {
