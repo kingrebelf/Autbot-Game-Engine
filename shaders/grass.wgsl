@@ -998,7 +998,13 @@ fn fs(i: VOut) -> @location(0) vec4f {
     s.f0 = 0.025;
     s.wrap = 0.5;
     s.ao = 0.42 + 0.58 * smoothstep(0.0, 0.8, tt);            // roots sit in the thatch
-    s.trans = alb * vec3f(1.0, 1.02, 0.50) * 0.52 * tt * select(1.0, 0.5, i.card != 0u && i.form > 0.0);
+    // (a living blade hands on as much of the sun as it throws back, and yellower: against a low sun a green meadow glows, and the
+    // dry straws in it are only a little brighter. Straw is a pithy tube: it lets less through than its pale colour says)
+    let low_sun = 1.0 - smoothstep(0.18, 0.55, G.sun_dir.y);
+    // (by its paleness, not its hue: in dry country living grass is olive)
+    let living = 1.0 - smoothstep(0.085, 0.150, dot(alb, vec3f(0.3, 0.6, 0.1)));
+    let through = mix(0.52, mix(0.34, 1.25, living), low_sun);
+    s.trans = alb * vec3f(1.0, 1.02, 0.50) * through * tt * select(1.0, 0.5, i.card != 0u && i.form > 0.0);
     // (fallen snow bends blades and slides off them: the tips stand out of it)
     g_snow_hold = 1.0 - 0.64 * smoothstep(0.0, 0.45, tt);
     var col = lit(s, i.rel, i.clip.xy);
