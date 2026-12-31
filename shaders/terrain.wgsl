@@ -3713,17 +3713,18 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (one noise read at three places along the wind is a noise drawn out along it)
         let dr = tnoise3(wpos_add(wp, wd * 7.0), 1, 4u, 0x771u) + tnoise3(wpos_add(wp, wd * -7.0), 1, 4u, 0x771u);
         var gs = clamp(dr.yzw, vec3f(-2.0), vec3f(2.0)) * (0.16 * (1.0 - smoothstep(300.0, 700.0, dist)));
+        let seen_w = dist * G.screen.w / max(abs(dot(i.rel, geo_n)) / dist, 0.02);   // metres of ground under a pixel, along the view
         let keen = smoothstep(-0.25, 0.35, dr.x) * (1.0 - smoothstep(50.0, 140.0, dist));
         if (keen > 0.0) {
             let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
             gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * ((0.27 + 0.08 * near_w) * keen * (1.0 - 0.8 * quilt));
-            snow_dip = 0.55 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x)) * (1.0 - 0.3 * near_w) * (1.0 - 0.3 * quilt);   // (more of it close by lay on the snow like stains)
+            snow_dip = 0.55 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x)) * (1.0 - 0.3 * near_w) * (1.0 - 0.3 * quilt)
+                * (1.0 - 0.65 * smoothstep(0.02, 0.12, seen_w));   // (more of it close by lay on the snow like stains, and seen low over the field like smoke)
         }
         // A stride away the wind's own ripples show, a hand or two apart and lying across it: a long slope up on one side, a
         // sharp crest and a short fall on the other, broken into short pieces that fork and die out. (Their number is counted
         // along a whole number of waves a metre, so that it runs on from one metre of the planet to the next. Of three ways
         // the one that lies flattest on the ground is taken; where two are alike the ripples have died out.)
-        let seen_w = dist * G.screen.w / max(abs(dot(i.rel, geo_n)) / dist, 0.02);   // metres of ground under a pixel, along the view
         let rp0 = (1.0 - smoothstep(12.0, 30.0, dist)) * (1.0 - smoothstep(0.035, 0.10, seen_w)) * (1.0 - 0.45 * smoothstep(0.0, 0.6, quilt)) * (1.0 - lip_roll);
         if (rp0 > 0.0) {
             let lies = abs(vec3f(dot(upb, vec3f(5.0, 1.0, 0.0)), dot(upb, vec3f(0.0, 5.0, 1.0)), dot(upb, vec3f(1.0, 0.0, 5.0)))) * 0.196;
@@ -3765,7 +3766,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         snow_dip = min(snow_dip + 0.36 * low * (1.0 - smoothstep(300.0, 700.0, dist)), 0.8) * soft;
         snow_c *= mix(vec3f(1.0), vec3f(0.84, 0.91, 1.0), soft * low);
         // (and so is the lee of each ripple and ridge: grey there, snow looked dirty)
-        snow_c *= mix(vec3f(1.0), vec3f(0.90, 1.0, 1.16), min(snow_dip * 1.5, 1.0) * near_w);
+        snow_c *= mix(vec3f(1.0), vec3f(0.90, 1.0, 1.16), min(snow_dip * 1.5, 1.0) * max(near_w, 0.8 * (1.0 - smoothstep(60.0, 200.0, dist))));
         // Close by, old crust shows in torn rags, greyer and glazed, between the fresh snow that lies a finger deep over it.
         let sheet_w = near_w * soft;
         if (sheet_w > 0.0) {
