@@ -3831,18 +3831,21 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // (they come and go: beside them the face is whole)
             let cov = w0 * smoothstep(-0.30, 0.12, tnoise3(wp, 1, 3u + 2u * k, 0x7e4u + k).x);
             if (cov <= 0.01) { continue; }
-            var y = (bed_y + 0.12 * size * tnoise3(wp, 1, 2u * k, 0x7e7u).x) / (0.62 * size);
+            // (edges are chipped, and a joint opens and closes along its way: ruled evenly they were a net thrown over the wall)
+            let chip = tnoise3(wp, 5, 2u * k, 0x7e7u);
+            let open_ = tnoise3(wp, 1, 2u * k, 0x7e8u);
+            var y = (bed_y + size * (0.16 * open_.y + 0.05 * chip.x)) / (0.62 * size);
             y += 0.30 * sin(1.7 * y + 1.3) + 0.15 * sin(4.1 * y);
             let bed_i = floor(y);
             let f = y - bed_i;
-            let c = cells3n(foot, 1, 2u * k, 0x7eau + 7u * (u32(i32(bed_i) + 4096) & 1023u) + k);
-            let hair = max(0.030, 1.3 * bed_px / size);
-            let soft = min(1.0, 0.045 / hair + 0.25);
+            let c = cells3n(wpos_add(foot, chip.yzw * (0.012 * size)), 1, 2u * k, 0x7eau + 7u * (u32(i32(bed_i) + 4096) & 1023u) + k);
+            let hair = max(mix(0.008, 0.050, smoothstep(-0.25, 0.45, open_.x + 0.4 * chip.x)), 1.1 * bed_px / size);
+            let soft = min(1.0, 0.030 / hair + 0.10) * smoothstep(-0.32, 0.20, open_.x + 0.6 * chip.y);
             let crack = max(1.0 - smoothstep(0.3 * hair, hair, c.d), 0.8 * (1.0 - smoothstep(0.5 * hair, 1.6 * hair, min(f, 1.0 - f))));
             // (how far this bed stands back under the next)
             let back = fract(sin((bed_i + 1.0) * 12.9898) * 43758.547);
             let shade = smoothstep(1.0 - 0.45 * back, 1.0, f) * back;
-            m.albedo *= mix(1.0, mix(0.80, 1.22, c.id) * (1.0 - 0.62 * soft * crack) * (1.0 - 0.42 * shade), cov);
+            m.albedo *= mix(1.0, mix(0.80, 1.22, c.id) * (1.0 - 0.60 * soft * crack) * (1.0 - 0.42 * shade), cov);
             m.ao *= 1.0 - cov * (0.45 * soft * crack + 0.30 * shade);
             n = normalize(n + (across * (0.75 * (fract(c.id * 37.0) - 0.5)) + climb * (0.55 * (fract(c.id * 91.0) - 0.45) - 0.35 * shade)) * cov);
         }
