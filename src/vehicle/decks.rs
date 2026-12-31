@@ -80,7 +80,9 @@ pub struct Decks {
     /// the outermost strips of roads and paving as they are drawn, with the shoulders by which they run down into the ground
     /// (far too steep and narrow for a cell), and which of them touch each square of `RIM` metres: people cross them on foot
     rim: Vec<[[f32; 3]; 3]>,
-    rim_at: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    /// (the last link of each square, plus one; a link is a triangle and the link before it)
+    rim_at: Tiles<u32>,
+    links: Vec<(u32, u32)>,
     /// what it was built from: (body, architect plans generation, scene epoch)
     pub key: (usize, u64, u64),
     pub roads: usize,
@@ -167,9 +169,10 @@ impl Decks {
     /// The highest of the outermost strips at a place.
     fn edge(&self, x: f32, z: f32) -> Option<f32> {
         let q = Vec2::new(x, z);
-        let near = self.rim_at.get(&((x / RIM).floor() as i32, (z / RIM).floor() as i32))?;
-        near.iter()
-            .filter_map(|&k| {
+        let (i, j, n) = ((x / RIM).floor() as i32, (z / RIM).floor() as i32, TILE as i32);
+        let last = self.rim_at.get(&(i.div_euclid(n), j.div_euclid(n)))?[(j.rem_euclid(n) * n + i.rem_euclid(n)) as usize];
+        std::iter::successors(self.links.get((last as usize).wrapping_sub(1)), |l| self.links.get((l.1 as usize).wrapping_sub(1)))
+            .filter_map(|&(k, _)| {
                 let [a, b, c] = self.rim[k as usize];
                 let p = |v: [f32; 3]| Vec2::new(v[0], v[2]) - q;
                 let (pa, pb, pc) = (p(a), p(b), p(c));
@@ -190,9 +193,13 @@ impl Decks {
         let k = self.rim.len() as u32;
         self.rim.push([a, b, c].map(|v| v.as_vec3().to_array()));
         let at = |v: f64| (v / RIM as f64).floor() as i32;
+        let n = TILE as i32;
         for j in at(lo.z)..=at(hi.z) {
             for i in at(lo.x)..=at(hi.x) {
-                self.rim_at.entry((i, j)).or_default().push(k);
+                let t = self.rim_at.entry((i.div_euclid(n), j.div_euclid(n))).or_insert_with(|| vec![0; TILE * TILE].into_boxed_slice());
+                let last = &mut t[(j.rem_euclid(n) * n + i.rem_euclid(n)) as usize];
+                self.links.push((k, *last));
+                *last = self.links.len() as u32;
             }
         }
     }
@@ -318,9 +325,13 @@ fn paving(y: &serde_json::Value, to_site: &dyn Fn(DVec3) -> DVec3) -> Vec<Paving
 }
 
 fn add_paving(d: &mut Decks, (made, rows, squares): &Paving) {
-    let paved: std::collections::HashSet<(usize, usize)> = squares.iter().copied().collect();
+    let wide = rows.iter().map(Vec::len).max().unwrap_or(0) + 1;
+    let mut paved = vec![false; wide * (rows.len() + 1)];
     for &(i, j) in squares {
-        let inside = i > 0 && j > 0 && [(i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)].iter().all(|q| paved.contains(q));
+        paved[i * wide + j] = true;
+    }
+    for &(i, j) in squares {
+        let inside = i > 0 && j > 0 && [(i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)].iter().all(|q| paved[q.0 * wide + q.1]);
         let (a, b) = (&rows[i], &rows[i + 1]);
         d.add_triangle(a[j], a[j + 1], b[j + 1], *made);
         d.add_triangle(a[j], b[j + 1], b[j], *made);
