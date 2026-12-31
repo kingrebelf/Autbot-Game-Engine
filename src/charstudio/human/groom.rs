@@ -543,6 +543,7 @@ struct Head<'a> {
     hat: bool,
     scarf: bool,
     rim: Option<Rim>,
+    nape: Nape,
 }
 
 /// The lower edge of a hat all the way round the head.
@@ -582,6 +583,41 @@ impl Rim {
         // (at the front the peak is the lowest edge: well over the edge at the sides is inside all the same)
         let y = if self.round || q.z < self.c.z { y } else { self.top };
         y < 9.0 && q.y > y
+    }
+}
+
+/// The upper edge of what stands or lies round the neck, a hood or a collar: how high it is and how far out, by the turn
+/// about the neck.
+struct Nape {
+    c: Vec3,
+    at: [Option<(f32, f32)>; Rim::N],
+}
+
+impl Nape {
+    fn new(c: Vec3, k: f32, worn: &[Piece]) -> Nape {
+        let near = |q: &Vec3| (q.x - c.x).hypot(q.z - c.z) < 0.17 * k && q.y > c.y - 0.05 * k;
+        let all: Vec<Vec3> = worn.iter().filter(|x| !x.name.starts_with("hat")).flat_map(|x| &x.pos).copied().filter(near).collect();
+        let mut top = [f32::MIN; Rim::N];
+        all.iter().for_each(|q| top[Rim::turn(c, *q)] = top[Rim::turn(c, *q)].max(q.y));
+        let mut out = [0.0f32; Rim::N];
+        for q in &all {
+            let k2 = Rim::turn(c, *q);
+            if q.y > top[k2] - 0.012 * k {
+                out[k2] = out[k2].max((q.x - c.x).hypot(q.z - c.z));
+            }
+        }
+        let n = Rim::N;
+        let at = std::array::from_fn(|i| {
+            let by: Vec<usize> = [(i + n - 1) % n, i, (i + 1) % n].into_iter().filter(|&j| top[j] > f32::MIN).collect();
+            (!by.is_empty()).then(|| (by.iter().map(|&j| top[j]).sum::<f32>() / by.len() as f32, by.iter().map(|&j| out[j]).fold(0.0, f32::max)))
+        });
+        Nape { c, at }
+    }
+    /// How far out hair at `q` has to be to fall over that edge and not down behind it.
+    fn least(&self, q: Vec3, k: f32) -> f32 {
+        let Some((y, r)) = self.at[Rim::turn(self.c, q)] else { return 0.0 };
+        let up = q.y - y;
+        if up < -0.03 * k { 0.0 } else { r + 0.004 * k - 1.1 * (up - 0.006 * k).max(0.0) }
     }
 }
 
@@ -758,6 +794,15 @@ impl Head<'_> {
                 let short = (0.052 * self.k - x.x * s) * sstep(0.02, -0.03, x.y - chin);
                 x.x += s * short.clamp(0.0, 0.7 * ds);
             }
+            // (over a hood or a collar, all of it: the lower layers went down inside, and a few strands lay on the outside alone)
+            if long && !self.me.in_fringe(r.q) && x.y < chin + 0.05 * self.k {
+                let out = Vec3::new(x.x - self.nape.c.x, 0.0, x.z - self.nape.c.z);
+                let short = self.nape.least(x, self.k) - out.length();
+                if short > 0.0 && s > 0.02 {
+                    x += out.normalize_or_zero() * short.min(1.1 * ds);
+                    dir = (x - p).normalize_or(dir);
+                }
+            }
             for _ in 0..2 {
                 if let Some(h) = self.around.at(x) {
                     let up = c.high * sstep(0.0, if long { 0.07 } else { 0.02_f32.min(c.len * 0.5) }, s + ds);
@@ -891,6 +936,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
         hat,
         scarf: worn.iter().any(|x| x.name == "hat_fall"),
         rim: hat.then(|| Rim::new(c, worn)),
+        nape: Nape::new(b.at("neck_01"), k, worn),
         ward,
     };
     let mut sink = Sink { p: Piece::new(if style == "afro" { "hair_coils" } else { "hair" }, Mat::HairCards), head: b.bone("head"), chin: b.marks.chin_y, both: false };

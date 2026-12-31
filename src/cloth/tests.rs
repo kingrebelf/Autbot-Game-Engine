@@ -643,13 +643,15 @@ fn hair_under_clothes(profile: serde_json::Value, turn: f32) -> (usize, usize, f
                 let q = t.map(|v| skin(v as usize) + sim::vertex_offset(m.map[v as usize], &off).map_or(Vec3::ZERO, |x| x.0));
                 ((q[0] + q[1] + q[2]) / 3.0, (q[1] - q[0]).cross(q[2] - q[0]).normalize_or_zero())
             })
+            // (the outer side: a collar and a hood have an inner one too, which hair behind them faces)
+            .filter(|(q, n): &(Vec3, Vec3)| n.y > -0.3 && n.dot(Vec3::new(q.x, 0.0, q.z - c.body.bones[neck].pos.z).normalize_or_zero()) + n.y.max(0.0) > 0.2)
             .collect();
         for v in (hair.start..hair.start + hair.count).step_by(3).filter(|&v| pos[v as usize].y < low) {
             let p = skin(v as usize) + sim::vertex_offset(m.map[v as usize], &off).unwrap().0;
             let (q, n) = bed.iter().min_by(|a, b| (a.0 - p).length_squared().total_cmp(&(b.0 - p).length_squared())).unwrap();
             let d = (p - *q).dot(*n);
             all += 1;
-            under += (d < -0.001 && (p - *q).length() < 0.06) as usize;
+            under += (d < -0.003 && (p - *q).length() < 0.06) as usize;
             deep = deep.min(if (p - *q).length() < 0.06 { d } else { 0.0 });
         }
     }
