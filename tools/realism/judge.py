@@ -300,7 +300,7 @@ def room(e, v, undo):
 
 
 def stand(e, cam, s, undo):
-    """Puts a person or a car `ahead` and `right` of the camera, turned `turn` degrees from where it looks."""
+    """Puts a person, a car or a ball of some material `ahead` and `right` of the camera, turned `turn` degrees from where it looks."""
     a = math.radians(cam["yaw"])
     x = cam["x"] + math.sin(a) * s["ahead"] + math.cos(a) * s["right"]
     z = cam["z"] - math.cos(a) * s["ahead"] + math.sin(a) * s["right"]
@@ -310,6 +310,9 @@ def stand(e, cam, s, undo):
         r = e.call("create_character", dict(s["person"], detail="hero", spawn={"position": [x, 0, z], "yaw": (180 - yaw) % 360, "animation": "idle"}))
         i = r["entity"]
         undo.append(("delete_entity", {"id": i["id"] if isinstance(i, dict) else i}))
+    elif "ball" in s:  # a ball of a material: its colour, and the entity data that says what it is made of
+        r = e.call("spawn_entity", {"mesh": "sphere", "position": [x, s["size"] / 2, z], "scale": [s["size"]] * 3, "snap_to_ground": True, "color": s["ball"], "data": s.get("data", {}), "stream": False})
+        undo.append(("delete_entity", {"id": r["id"]}))
     else:
         r = e.call("vehicle_spawn", {"model": "procedural", "config": s["car"], "position": [x, z], "yaw": yaw, "paint": s["paint"]})
         undo.append(("vehicle_remove", {"id": r["id"]}))

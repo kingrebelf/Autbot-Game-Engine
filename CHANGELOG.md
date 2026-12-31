@@ -118,7 +118,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
 ### Stones in brooks
-- Bars of ground reach out flat into brooks and narrow them here and there; steep cut banks carry neither loose pebbles nor stiff tufts of grass on their sides.
+- The small black slits where steep banks meet the water are gone: the relief of stones no longer turns bits of ground away from the eye.
+- Bars of ground reach out flat into brooks and narrow them here and there; steep cut banks carry fewer loose pebbles and far fewer stiff tufts of grass on their sides.
 - The white spike in the snow's edge over a brook is gone: a fold in the bank is smoothed out, and where two pieces of ground meet beside water one no longer stands over the other.
 - The banks of brooks have a shape of their own stride by stride: the crest is bitten into, pieces have slumped to a shelf half way down, and turf stands on the edge and hangs over it. Under it lie a hand of dark top soil and the shade of the washed out bank.
 - Stones no longer lie on banks too steep to hold them, where they were drawn out into slivers; they rest at the water's foot and on the flat bars.
@@ -3978,6 +3979,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Long robes: a heel no longer shows through the back of the hem of somebody who walks some ten metres away (their cloth is
   now worked out in every frame there). Wide sleeves of robes and kimonos hang from a raised arm instead of sticking out
   like a stiff bag. Chinos and other soft trousers hang flat between crotch, knee and shoe, without soft dents down the leg.
+- Materials shine where they should, and colours are deeper. Metals now mirror in their own colour: gold, brass, copper and
+  coloured metal no longer reflect plain grey. Car paint is darker and richer under a clear waxed coat, most blues and greens
+  carry metal flakes, and one metallic car in four has a pearl paint that shifts colour with the angle. Thin films do the same on
+  coated office glass and on oil in puddles. Enamelled and painted metal, chrome, tiles, terrazzo, varnished floors and
+  kitchen fronts are glossy near by; plaster, brick, cloth and wood stay matt.
+- The daylight picture is less washed out: more contrast, a real white and black, and stronger colour, while skin, sand and
+  dry grass keep their strength.
+- Entities take `data.shading` `"metal"` (or `"chrome"`) and `"iridescent"` (or `"pearl"`), and glTF models with
+  `KHR_materials_iridescence` show it. See "Metal and thin films" in docs/RENDERING.md.
 
 ## 0.1.0
 

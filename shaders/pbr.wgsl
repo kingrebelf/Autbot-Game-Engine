@@ -145,16 +145,16 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     }
     if ((m.tex2.w & 15u) == SHADE_HAIR && m.layer.w > 0.5 && strand_shade(uv, m)) { rough = 0.8; }
     o.rough = clamp(rough, 0.03, 1.0);
-    // a metal has no diffuse colour; its tint goes into the reflection, which lit() keeps grey, so it keeps a
-    // little of the colour as diffuse
-    o.f0 = mix(0.04, 0.7, metal);
+    // a metal has no diffuse colour: its tint goes into what it mirrors (lighting.wgsl g_metal)
+    o.f0 = mix(0.04, clamp(lum(o.albedo), 0.12, 0.95), metal);
+    g_metal = mix(vec3f(1.0), metal_hue(o.albedo), metal);
     // (what hair covers of the scalp has no oily film and no fuzz of its own to shine: black hair was grey felt)
     if ((m.tex2.w & 15u) == SHADE_HAIR && m.layer.w > 0.5 && strand_shade(uv, m)) {
         let hid = clamp(1.0 - o.ext.x * 2.0, 0.0, 1.0);
         o.f0 *= 1.0 - 0.85 * hid;
         o.ext.w *= 1.0 - 0.8 * hid;
     }
-    o.albedo = o.albedo * mix(1.0, 0.35, metal);
+    o.albedo = o.albedo * (1.0 - 0.94 * metal);
     o.ao = 1.0;
     if (maps && pbr_has(m.tex.w)) {
         o.ao = mix(1.0, pbr_at(m.tex.w, uv, dux, duy).r, m.pbr.w);

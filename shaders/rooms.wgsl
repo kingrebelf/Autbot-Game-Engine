@@ -186,7 +186,7 @@ fn floor_boards(uv_in: vec2f, base: vec3f, px_in: vec2f, layer: u32, herring: bo
     // worn varnish: duller where feet go, with fine scratches every way
     let wear = smoothstep(-0.35, 0.7, vn(uv_in * 0.7, 326u) + 0.35 * rn(uv_in, vec2f(4.0), 327u, px_in));
     let scr = rn(vec2f(uv_in.x + 0.6 * uv_in.y, uv_in.y), vec2f(9.0, 420.0), 328u, px_in);
-    var rough = select(0.23, 0.44, old) + 0.13 * wear + 0.08 * scr + 0.05 * (r2 - 0.5) + 0.10 * g.pore;
+    var rough = select(0.17, 0.44, old) + 0.13 * wear + 0.08 * scr + 0.05 * (r2 - 0.5) + 0.10 * g.pore;
     b *= 1.0 - select(0.075, 0.13, old) * wear;
     // what fell on it: dents and long scratches that lie across the boards, and spots where water stood
     let track = rn(vec2f(uv_in.x * 0.9 - uv_in.y * 0.44, uv_in.x * 0.44 + uv_in.y * 0.9), vec2f(1.7, 150.0), 375u, px_in);
@@ -207,7 +207,7 @@ fn floor_boards(uv_in: vec2f, base: vec3f, px_in: vec2f, layer: u32, herring: bo
     }
     b *= mix(0.14, 1.0, j);
     rough = mix(0.9, rough, j);
-    var o = mt(b, h, clamp(rough, 0.18, 0.95));
+    var o = mt(b, h, clamp(rough, 0.14, 0.95));
     o.ao = mix(0.45, 1.0, j);
     return o;
 }
@@ -554,6 +554,7 @@ fn terrazzo(uv: vec2f, base: vec3f, px: vec2f, layer: u32) -> Mt {
         let st = 1.0 - min(rj(e.x, 0.004, px.x), rj(e.y, 0.004, px.y));
         o.alb = mix(o.alb, vec3f(0.34, 0.25, 0.12), st);
         o.f0 = mix(0.04, 0.5, st);
+        g_metal = mix(vec3f(1.0), vec3f(1.30, 0.97, 0.52), st);
         o.rough = mix(o.rough, 0.3, st);
     }
     return o;
@@ -637,7 +638,7 @@ fn floor_tile(uv: vec2f, base: vec3f, px: vec2f, layer: u32, quarry: bool, check
         let cloud = vn(p * vec2f(4.2, 6.0), 416u) + 0.5 * rn(p, vec2f(17.0, 13.0), 417u, px);
         let speck = rn(p, vec2f(330.0), 418u, px);
         b *= (0.975 + 0.05 * r1) * (1.0 + 0.035 * cloud + 0.035 * speck);
-        rough = 0.24 + 0.15 * sm + 0.03 * cloud;
+        rough = 0.15 + 0.15 * sm + 0.03 * cloud;
         h += 0.00005 * cloud;
     }
     h -= 0.0009 * (1.0 - smoothstep(w * 0.5, w * 0.5 + 0.003, d)) * near;
@@ -827,7 +828,7 @@ fn laminate(uv: vec2f, base: vec3f, px: vec2f, rough: f32) -> Mt {
     let tex = rn(uv, vec2f(420.0), 501u, px);
     let print = rn(uv, vec2f(48.0, 55.0), 502u, px) + 0.8 * rn(uv, vec2f(210.0), 503u, px);
     let sm = smudge(uv, 504u, px);
-    return mt(base * (1.0 + 0.025 * print), 0.000012 * tex, clamp(rough + 0.12 * sm + 0.03 * tex, 0.12, 0.95));
+    return mt(base * (1.0 + 0.025 * print), 0.000012 * tex, clamp(rough * 0.78 + 0.12 * sm + 0.03 * tex, 0.10, 0.95));
 }
 
 fn paper(uv: vec2f, base: vec3f, px: vec2f) -> Mt {
@@ -857,8 +858,9 @@ fn room_metal(uv: vec2f, base: vec3f, px: vec2f, r: f32) -> Mt {
     let sm = smudge(uv, 517u, px) * (1.0 - 0.8 * brushed);
     // sheet is never quite flat across its rolling: what it mirrors is drawn out into soft bands along the lines
     g_room_tilt = vec2f(0.0, 0.03 * brushed * vn(vec2f(uv.x * 0.15, uv.y * 3.3), 518u));
-    var o = mt(base * 0.35 * (1.0 + (0.05 + 0.05 * brushed) * line - 0.08 * sm), 0.000006 * line * smoothstep(0.15, 0.3, r), clamp(r + 0.05 * line * smoothstep(0.1, 0.3, r) + 0.14 * sm, 0.07, 1.0));
-    o.f0 = 0.55;
+    var o = mt(base * 0.14 * (1.0 + (0.05 + 0.05 * brushed) * line - 0.08 * sm), 0.000006 * line * smoothstep(0.15, 0.3, r), clamp(r + 0.05 * line * smoothstep(0.1, 0.3, r) + 0.14 * sm, 0.07, 1.0));
+    o.f0 = clamp(1.15 * lum(base), 0.25, 0.85);
+    g_metal = metal_hue(base);
     return o;
 }
 

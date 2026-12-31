@@ -3763,6 +3763,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // ice is smooth but for its crevasses (no rock or soil texture under it)
     if (ice_w > 0.0) { n = normalize(mix(n, geo_n, ice_w * 0.85)); }
+    // (What is seen faces the eye. On a bank seen along its side the rims of stones turned the ground away from it, and such
+    // spots, lit from nowhere, were black slits along the water.)
+    if (close > 0.0) {
+        let seen = dot(n, rv);
+        let least = min(0.22, 0.7 * max(rvn, 0.0));
+        if (seen < least) { n = normalize(n + rv * ((least - seen) * close)); }
+    }
     m.normal = n;
     // snow and standing water fill the relief
     m.sun = mix(1.0, relief_sun, (1.0 - snow_amt) * (1.0 - pool_w));

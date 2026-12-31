@@ -23,7 +23,7 @@ a slow one for stills to see what more detail would bring:
 
 `views.json` lists the light (hour and weather) and the views. A view stands at a point (`at`), on the nearest road of a
 kind (`road`), in the middle of the wide street with the longest view near a point (`avenue`), across from the longest row of shops near a point (`shops`), in the thick of a wood (`woods`, of one `biome` if named) or in the
-corner of a furnished room of a building made for it (`inside`). `stand` puts people and cars before the camera, `live`
+corner of a furnished room of a building made for it (`inside`). `stand` puts people, cars and balls of a material before the camera, `live`
 lets the town's own people and traffic come first.
 Add views freely, but do not move one to hide a fault: the point is to see the same place again.
 
