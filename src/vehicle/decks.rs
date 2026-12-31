@@ -57,6 +57,9 @@ struct Layer {
     made: Tiles<u8>,
 }
 
+/// side of the squares the outermost strips are filed under, metres
+const RIM: f32 = 2.0;
+
 fn cell(tiles: &Tiles<f32>, i: i64, j: i64) -> f32 {
     let (ti, tj) = (i.div_euclid(TILE as i64) as i32, j.div_euclid(TILE as i64) as i32);
     match tiles.get(&(ti, tj)) {
@@ -74,6 +77,12 @@ pub struct Decks {
     /// is far wider than a kerb, so the road (carried on under the pavement) and the pavement are kept apart
     walk: Tiles<f32>,
     behind: Tiles<f32>,
+    /// the outermost strips of roads and paving as they are drawn, with the shoulders by which they run down into the ground
+    /// (far too steep and narrow for a cell), and which of them touch each square of `RIM` metres: people cross them on foot
+    rim: Vec<[[f32; 3]; 3]>,
+    /// (the last link of each square, plus one; a link is a triangle and the link before it)
+    rim_at: Tiles<u32>,
+    links: Vec<(u32, u32)>,
     /// what it was built from: (body, architect plans generation, scene epoch)
     pub key: (usize, u64, u64),
     pub roads: usize,
@@ -138,6 +147,63 @@ impl Decks {
         }
     }
 
+    /// Where a shoe stands at (x, z) if a road is drawn there or beside it, over ground of height `g`: at the edge of the
+    /// road it follows the shoulder that is drawn, down to the ground. (`height` carries the road on at its full height for up
+    /// to a cell: right for a wheel on the edge, but people beside a sand street hung a hand and more over it.)
+    pub fn stand(&self, x: f64, z: f64, g: f64) -> Option<f64> {
+        let top = self.height(x, z);
+        if self.bridge(x, z).is_some() {
+            return top;
+        }
+        let (i, j) = ((x / CELL - 0.5).floor() as i64, (z / CELL - 0.5).floor() as i64);
+        let road = |i, j| !cell(&self.tiles.h, i, j).is_nan();
+        if road(i, j) && road(i + 1, j) && road(i, j + 1) && road(i + 1, j + 1) {
+            return top;
+        }
+        match self.edge(x as f32, z as f32) {
+            Some(h) => Some((h as f64).max(g)),
+            None => top.filter(|_| road((x / CELL).floor() as i64, (z / CELL).floor() as i64)),
+        }
+    }
+
+    /// The highest of the outermost strips at a place.
+    fn edge(&self, x: f32, z: f32) -> Option<f32> {
+        let q = Vec2::new(x, z);
+        let (i, j, n) = ((x / RIM).floor() as i32, (z / RIM).floor() as i32, TILE as i32);
+        let last = self.rim_at.get(&(i.div_euclid(n), j.div_euclid(n)))?[(j.rem_euclid(n) * n + i.rem_euclid(n)) as usize];
+        std::iter::successors(self.links.get((last as usize).wrapping_sub(1)), |l| self.links.get((l.1 as usize).wrapping_sub(1)))
+            .filter_map(|&(k, _)| {
+                let [a, b, c] = self.rim[k as usize];
+                let p = |v: [f32; 3]| Vec2::new(v[0], v[2]) - q;
+                let (pa, pb, pc) = (p(a), p(b), p(c));
+                let area = (pb - pa).perp_dot(pc - pa);
+                let (w0, w1) = (pb.perp_dot(pc) / area, pc.perp_dot(pa) / area);
+                let w2 = 1.0 - w0 - w1;
+                (w0.min(w1).min(w2) >= -1e-3).then_some(a[1] * w0 + b[1] * w1 + c[1] * w2)
+            })
+            .reduce(f32::max)
+    }
+
+    /// Keep a triangle of an outermost strip for people on foot.
+    fn add_rim(&mut self, a: DVec3, b: DVec3, c: DVec3) {
+        let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
+        if (b - a).with_y(0.0).cross((c - a).with_y(0.0)).length() < 1e-4 || hi.x - lo.x > 400.0 || hi.z - lo.z > 400.0 {
+            return;
+        }
+        let k = self.rim.len() as u32;
+        self.rim.push([a, b, c].map(|v| v.as_vec3().to_array()));
+        let at = |v: f64| (v / RIM as f64).floor() as i32;
+        let n = TILE as i32;
+        for j in at(lo.z)..=at(hi.z) {
+            for i in at(lo.x)..=at(hi.x) {
+                let t = self.rim_at.entry((i.div_euclid(n), j.div_euclid(n))).or_insert_with(|| vec![0; TILE * TILE].into_boxed_slice());
+                let last = &mut t[(j.rem_euclid(n) * n + i.rem_euclid(n)) as usize];
+                self.links.push((k, *last));
+                *last = self.links.len() as u32;
+            }
+        }
+    }
+
     /// The deck of a highway bridge there, unless it is overhead (`from_height`).
     pub fn bridge(&self, x: f64, z: f64) -> Option<f64> {
         Self::sample(&self.over.h, x, z).filter(|h| *h <= asked_from() + UP)
@@ -194,10 +260,19 @@ impl Decks {
             }
         }
         let keep: Vec<bool> = offsets.windows(2).enumerate().map(|(j, w)| (w[0] + w[1]).abs() * 0.5 <= half_width + 0.3 && !kerbs.iter().any(|k| k.1 == j || k.1 == j + 1)).collect();
+        // (a shoulder or bank)
+        let outer = |j: usize| (offsets[j] + offsets[j + 1]).abs() * 0.5 > half_width + 0.3;
         for r in rows.windows(2) {
             let (ra, rb) = (&r[0], &r[1]);
             for (j, k) in keep.iter().enumerate() {
-                if !k || j + 1 >= ra.len() || j + 1 >= rb.len() {
+                if j + 1 >= ra.len() || j + 1 >= rb.len() {
+                    continue;
+                }
+                if outer(j) || j == 0 || j + 2 == offsets.len() || outer(j - 1) || outer(j + 1) {
+                    self.add_rim(ra[j], ra[j + 1], rb[j + 1]);
+                    self.add_rim(ra[j], rb[j + 1], rb[j]);
+                }
+                if !k {
                     continue;
                 }
                 self.add_triangle(ra[j], ra[j + 1], rb[j + 1], under);
@@ -250,10 +325,20 @@ fn paving(y: &serde_json::Value, to_site: &dyn Fn(DVec3) -> DVec3) -> Vec<Paving
 }
 
 fn add_paving(d: &mut Decks, (made, rows, squares): &Paving) {
+    let wide = rows.iter().map(Vec::len).max().unwrap_or(0) + 1;
+    let mut paved = vec![false; wide * (rows.len() + 1)];
     for &(i, j) in squares {
+        paved[i * wide + j] = true;
+    }
+    for &(i, j) in squares {
+        let inside = i > 0 && j > 0 && [(i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)].iter().all(|q| paved[q.0 * wide + q.1]);
         let (a, b) = (&rows[i], &rows[i + 1]);
         d.add_triangle(a[j], a[j + 1], b[j + 1], *made);
         d.add_triangle(a[j], b[j + 1], b[j], *made);
+        if !inside {
+            d.add_rim(a[j], a[j + 1], b[j + 1]);
+            d.add_rim(a[j], b[j + 1], b[j]);
+        }
     }
     d.yards += 1;
 }
@@ -351,7 +436,7 @@ pub fn build(e: &crate::engine::Engine) -> Decks {
         (ob, site.axes_at(ob))
     };
     let t_read = t0.elapsed();
-    let mut yards = vec![];
+    let (mut yards, mut roads) = (vec![], vec![]);
     for en in &all {
         let on_body = if en.body.is_empty() { home } else { en.body == bname };
         let Some(kit) = en.data.get("kit").filter(|k| ["r", "h", "y"].iter().any(|r| k.get(r).is_some())) else { continue };
@@ -362,24 +447,31 @@ pub fn build(e: &crate::engine::Engine) -> Decks {
             yards.push(en);
             continue;
         }
-        let (ob, (ex, eu, ez)) = axes(en);
-        let to_site = |v: DVec3| site.to_local(ob + ex * v.x + eu * v.y + ez * v.z);
         if let Some(h) = kit.get("h") {
+            let (ob, (ex, eu, ez)) = axes(en);
+            let to_site = |v: DVec3| site.to_local(ob + ex * v.x + eu * v.y + ez * v.z);
             if let Ok(r) = <crate::architect::highways::draw::Ribbon as serde::Deserialize>::deserialize(h) {
                 add_highway(&mut d, &r, &to_site);
             }
-        } else if let Some((rows, offsets, hw)) = kit_rows(&en.data, &to_site) {
-            let made = en.data["kit"]["r"].get("surface").and_then(|s| s.as_str()).unwrap_or("asphalt");
-            d.add_rows(&rows, &offsets, hw, Under::of_road(made));
+        } else {
+            roads.push(en);
         }
     }
-    let t_roads = t0.elapsed();
     // (a big city has tens of thousands of pieces: read on all cores)
+    use rayon::prelude::*;
+    let read = |en: &&crate::scene::Entity| {
+        let (ob, (ex, eu, ez)) = axes(en);
+        let (rows, offsets, hw) = kit_rows(&en.data, &|v| site.to_local(ob + ex * v.x + eu * v.y + ez * v.z))?;
+        let made = en.data["kit"]["r"].get("surface").and_then(|s| s.as_str()).unwrap_or("asphalt");
+        Some((rows, offsets, hw, Under::of_road(made)))
+    };
+    let streets: Vec<_> = crate::engine::frame_pool().install(|| roads.par_iter().filter_map(read).collect());
+    streets.iter().for_each(|(rows, offsets, hw, made)| d.add_rows(rows, offsets, *hw, *made));
+    let t_roads = t0.elapsed();
     let read = |en: &&crate::scene::Entity| {
         let (ob, (ex, eu, ez)) = axes(en);
         paving(&en.data["kit"]["y"], &|v| site.to_local(ob + ex * v.x + eu * v.y + ez * v.z))
     };
-    use rayon::prelude::*;
     let pieces: Vec<Paving> = crate::engine::frame_pool().install(|| yards.par_iter().flat_map_iter(read).collect());
     pieces.iter().for_each(|p| add_paving(&mut d, p));
     d.build_ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -421,6 +513,25 @@ mod tests {
         assert_eq!((d.yards, d.under(4.0, 5.0)), (1, Under::Concrete));
         assert!((d.height(4.3, 5.2).unwrap() - 10.1).abs() < 0.001);
         assert_eq!(d.height(4.0, 11.0), None, "off the paving");
+    }
+
+    #[test]
+    fn people_walk_down_the_shoulder_of_a_sand_street() {
+        // a street of 5.5 m, 20 cm over level ground, its shoulders running 25 cm into it, at every place between the cells
+        let offsets = [-3.95f32, -2.75, 0.0, 2.75, 3.95];
+        for shift in 0..10 {
+            let x0 = shift as f64 * 0.1;
+            let y = |o: f64| 10.2 - ((o.abs() - 2.75).max(0.0) / 1.2) * 0.45;
+            let rows: Vec<Vec<DVec3>> = (0..=4).map(|k| offsets.iter().map(|&o| DVec3::new(x0 + o as f64, y(o as f64), k as f64 * 5.0)).collect()).collect();
+            let mut d = Decks::default();
+            d.add_rows(&rows, &offsets, 2.75, Under::of_road("earth"));
+            for o in -60..=60 {
+                let o = o as f64 * 0.1;
+                let (seen, h) = (y(o).max(10.0), d.stand(x0 + o, 9.3, 10.0).unwrap_or(10.0));
+                assert!((h - seen).abs() < 0.01, "{o} m from the middle, street at {x0}: {h}, drawn at {seen}");
+            }
+            assert_eq!(d.stand(x0 + 6.5, 9.3, 10.0), None, "off the street");
+        }
     }
 
     #[test]

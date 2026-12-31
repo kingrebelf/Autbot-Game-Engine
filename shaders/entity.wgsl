@@ -305,7 +305,9 @@ fn sat(c: vec3f, k: f32) -> vec3f {
 fn paint_colour(c: vec3f) -> vec3f {
     let hi = max(max(c.r, c.g), max(c.b, 1e-3));
     let pure_ = (hi - min(min(c.r, c.g), c.b)) / hi;
-    return sat(c, 1.0 - 0.24 * pure_) * (1.0 - 0.24 * pure_ * pure_);
+    // (the lightest of them give most, or a red sign in the sun glows pink; navy and bottle green are dark already)
+    let light = smoothstep(0.10, 0.40, hi);
+    return sat(c, 1.0 - mix(0.24, 0.14, light) * pure_) * (1.0 - mix(0.24, 0.60, light) * pure_ * pure_);
 }
 
 // what a material gives back
@@ -6681,13 +6683,12 @@ fn shade(i: VOut) -> vec4f {
             puddle_surface(&s, pw, wpos_from_rel(0u, i.rel), body_rot(0u), i.rel, dist);
             if (mid == M_ASPHALT && dist < 40.0) {
                 // here and there a car has dripped oil: its film on the water shows the rainbow's colours in bands
-                let drop = smoothstep(0.42, 0.62, vn(wq * 0.31, 351u)) * smoothstep(0.35, 0.8, pw) * (1.0 - smoothstep(25.0, 40.0, dist));
+                let drop = smoothstep(0.62, 0.80, vn(wq * 0.55, 351u)) * smoothstep(0.35, 0.8, pw) * (1.0 - smoothstep(25.0, 40.0, dist));
                 if (drop > 0.0) {
                     let nm = 240.0 + 420.0 * (vn(wq * 0.9 + 3.0, 352u) * 0.5 + 0.5) + 60.0 * vn(wq * 4.3, 353u);
-                    // (oil mirrors several times what water does, or nobody would see it)
-                    s.f0 = mix(s.f0, 0.14, drop);
-                    g_metal = mix(vec3f(1.0), thin_film(max(-dot(s.n, normalize(i.rel)), 0.0), nm), 0.8 * drop);
-                    s.f0 = mix(s.f0, 0.05, drop);
+                    // (oil mirrors about twice what water does)
+                    s.f0 = mix(s.f0, 0.07, drop);
+                    g_metal = mix(vec3f(1.0), thin_film(max(-dot(s.n, normalize(i.rel)), 0.0), nm), 0.4 * drop);
                 }
             }
         }

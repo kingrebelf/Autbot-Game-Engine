@@ -478,10 +478,19 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> VOut
     // (the long blades by the smooth strip of 33 vertices, the short ones by 15)
     if (vid < BLADES * 33u) { return blade_vertex(vid / 33u, vid % 33u, list[li], 33u); }
     let u = vid - BLADES * 33u;
-    return blade_vertex(BLADES + u / 15u, u % 15u, list[li], 15u);
+    // (where each blade is seen by itself they are fewer and bend in four steps: in two they were bent wire)
+    let nv = select(15u, 21u, open_floor(tufts[list[li]]));
+    if (u >= (UNDER * 15u / nv) * nv) { var o: VOut; o.clip = vec4f(0.0, 0.0, -2.0, 1.0); return o; }
+    return blade_vertex(BLADES + u / nv, u % nv, list[li], nv);
 }
 @vertex
 fn vs_mid(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> VOut { return blade_vertex(vid / 9u, vid % 9u, list[LIST_MID + li], 9u); }
+
+// Grass too thin to close over its ground (under trees, on poor soil), where every blade stands in plain sight.
+fn open_floor(t: Tuft) -> bool {
+    if (t.a.w < 0.0 || tuft_mown(t.b.w)) { return false; }
+    return tuft_clump(t.b.w).wood || tuft_unpack(t.a.w).amount < 0.35;
+}
 
 // nv: vertices a blade has: quads of six and a tip of three
 fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
@@ -560,6 +569,13 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
         height = (0.07 + 0.17 * r2 * r2 + 0.06 * r3) * (0.55 + 0.6 * amount) * (0.7 + 0.6 * patch_n) * mix(1.0, tb.tall, 0.6) * mix(1.0, sea.w, 0.6) * (1.0 - smoothstep(UNDER_FROM, UNDER_TO, away));
         height *= 1.0 + 1.30 * lush;
         lean = 0.35 + 0.95 * r3;
+        if (nv == 21u) {
+            // on open ground they come up in small tufts, seven blades from one foot, leaning out all round it
+            let foot = h0 + ((blade - BLADES) / 7u) * 15731u;
+            root = p + (vec2f(rand_u(foot + 71u), rand_u(foot + 72u)) - 0.5) * SPACING * 1.15 + vec2f(cos(ang), sin(ang)) * 0.012 * rand_u(bseed + 6u);
+            height *= 0.75 + 0.6 * rand_u(foot + 73u);
+            lean = 0.20 + 0.75 * r3;
+        }
         width = (0.0010 + 0.0013 * rand_u(bseed + 4u)) * (1.0 + 0.55 * lush);
         width = max(width, away * 0.00085 * lush);
         // Last year's grass lies between the living: a mat of pale straw every way across, a finger deep.
@@ -608,6 +624,8 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     var t = 1.0;
     var s = 0.0;
     var seg_t = array<f32, 7>(0.0, 0.20, 0.40, 0.58, 0.75, 0.89, 1.0);
+    if (nv == 33u && !culm) { seg_t = array<f32, 7>(0.0, 0.15, 0.31, 0.48, 0.66, 0.84, 1.0); }
+    if (nv == 21u) { seg_t = array<f32, 7>(0.0, 0.25, 0.50, 0.75, 1.0, 1.0, 1.0); }
     if (nv == 15u) { seg_t = array<f32, 7>(0.0, 0.40, 0.75, 1.0, 1.0, 1.0, 1.0); }
     if (nv == 9u) { seg_t = array<f32, 7>(0.0, 0.55, 1.0, 1.0, 1.0, 1.0, 1.0); }
     let quads = (nv - 3u) / 6u;
@@ -697,6 +715,8 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     if (lying) { c = mix(vec3f(0.128, 0.100, 0.058), vec3f(0.262, 0.216, 0.134), rand_u(bseed + 42u)) * (0.62 + 0.30 * r3); }
     if (cb.mown) { c = mown_tone(c); }
     if (wood) { c = wood_tone(c, bseed, t); }
+    // (a thin tuft keeps last year's sheaths round its foot, and what light falls on it falls past it: dull, dark below)
+    if (nv == 21u) { c = mix(c, vec3f(dot(c, vec3f(0.3, 0.6, 0.1))) * vec3f(1.02, 1.04, 0.66), 0.35) * mix(0.42, 0.88, smoothstep(0.0, 0.75, t)); }
     if (crop >= 0) { c = crop_color(crop_look(crop), p, bseed, t, crop_rim(tuft)) * select(vec3f(1.0), vec3f(0.62, 0.86, 0.62), crop == 0 && blade < 3u && oats(h0)); }
     // (straw on the ground: some still shines, some has lain in the rain and gone grey)
     if (stubble && lying) { c = mix(vec3f(0.150, 0.122, 0.078), vec3f(0.345, 0.280, 0.160), rand_u(bseed + 42u)); }
@@ -717,7 +737,7 @@ fn wood_tone(c: vec3f, s: u32, t: f32) -> vec3f {
     let r = rand_u(s + 31u);
     if (r < 0.30) { return mix(vec3f(0.150, 0.112, 0.066), vec3f(0.262, 0.208, 0.130), r * 3.3) * (0.62 + 0.42 * t); }
     let k = dot(c, vec3f(0.3, 0.6, 0.1));
-    return mix(c, k * mix(vec3f(0.62, 1.16, 0.44), vec3f(0.98, 1.08, 0.42), rand_u(s + 32u)), 0.62) * (0.72 + 0.36 * r);
+    return mix(c, k * mix(vec3f(0.62, 1.14, 0.44), vec3f(0.88, 1.08, 0.46), rand_u(s + 32u)), 0.62) * (0.62 + 0.34 * r);
 }
 // One plant is a shade yellower or bluer, paler or deeper than the next.
 fn clump_tone(cb: ClumpBio) -> vec3f { return mix(vec3f(0.90, 0.98, 1.16), vec3f(1.16, 1.02, 0.80), cb.hue) * (0.84 + 0.32 * rand_u(cb.seed * 7u + 5u)); }
@@ -818,6 +838,14 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
         if (crop == 7 && rand_u(cseed + 9u) > smoothstep(7.0, 14.0, length(relc))) { return o; }
         let k = crop_look(crop);
         ch = k.h * select((0.55 + 0.35 * rand_u(cseed + 3u)) * crop_stand(crop, p).x, 0.75 + 0.3 * rand_u(cseed + 3u), crop == 7) * select(crop_rim(tuft), 1.0, crop == 7) * fade;
+    }
+    // (close by, thin grass is single blades alone, see blade_vertex: there a card is a comb however it is cut; they take
+    // over one after the other as the short blades sink)
+    if (crop < 0 && !cb.mown && rand_u(cseed + 9u) >= 2.0 * lush) {
+        let far = smoothstep(UNDER_FROM, UNDER_TO, length(relc)) * 1.3;
+        let first = rand_u(cseed + 10u);
+        ch *= smoothstep(first, first + 0.3, far);
+        if (ch < 0.004) { return o; }
     }
     let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
     // Where grass is thin (under trees, on stony ground) nothing hides a card's row of blades: it reads as a comb.

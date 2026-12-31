@@ -118,6 +118,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
 ### Stones in brooks
+- People beside a sand street walk down its shoulder to the ground; they hung up to 24 cm over the sand for a metre past its edge.
+- The floor of a broadleaf wood is made of single fallen leaves at one's feet, each with its own shape, fold, brown and shade on the next, over dark mould.
+- A brook's cut bank is crumbly grey-brown earth with stones set in it, darker where snow melts into it; the edge of the snow over it is ragged. Sand beside brooks lies in tongues with a frayed edge.
 - Fallen leaves on the floor of a wood are mid brown in the sun, each with a brown of its own, instead of a pale mash like chopped straw.
 - Stones in a brook's cut bank sit half sunk in the earth, of its colour, in loose bands; the damp line above the water climbs and falls. No slanted flat stones lie on snowy banks any more.
 - Level land behind a rocky coast is turf with ponds, not bare rock and shingle for kilometres; the rock keeps to the slopes and the rim of the shore. Seen from the air, bare ground, gravel and level rock no longer break up into hard-edged flakes like camouflage.
@@ -3875,6 +3878,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   chips. The cut stalks are straw-coloured everywhere, not green near the eye.
 - That straw lies thick in the windrows and in wisps elsewhere, with bare earth and wheel tracks between.
 - Vegetables in a field differ in size and green, stand a few fingers off their mark, and here and there one has failed.
+- Thin grass under trees comes up in small tufts from one foot, dull and dark below, in smooth bends; fallen twigs kink, taper and end in a break; willow sprays have gaps, yellow, dead and torn leaves.
 - A leaf too near the eye for its size goes as a whole; before, it filled a corner of the view as a brown plank or hung there
   half see-through. Leaves at arm's length show their finer veins and a pale cut edge.
 
@@ -4007,6 +4011,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The stronger daylight picture keeps its shade: evening grass and roads no longer drown in black, shaded asphalt is grey
   instead of navy, red rock is not blood red in the shade, and lips and cheeks are calmer. Dark red cars stay dark, office
   windows are less coloured, and oil on puddles shows.
+- Strongly coloured house and sign paint is deeper and duller, so red shop signs no longer glow, and red rock in evening
+  shade is calmer. The oil film on puddles in asphalt is no longer cancelled by a leftover line; it is rare and faint.
 - People: hair at the back of a head stays on the skin when the head is bowed or turned (it went with the head alone and
   sank into the neck: somebody who looked at a phone was bald up to the ears). Under long robes and gowns the shins are there,
   so a hem that swings up shows legs and not two empty shoes, and cloth no longer hangs in the air behind somebody who is set
