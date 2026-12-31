@@ -3721,7 +3721,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // sharp crest and a short fall on the other, broken into short pieces that fork and die out. (Their number is counted
         // along a whole number of waves a metre, so that it runs on from one metre of the planet to the next. Of three ways
         // the one that lies flattest on the ground is taken; where two are alike the ripples have died out.)
-        let rp0 = (1.0 - smoothstep(12.0, 30.0, dist)) * (1.0 - 0.45 * smoothstep(0.0, 0.6, quilt)) * (1.0 - lip_roll);
+        let seen_w = dist * G.screen.w / max(abs(dot(i.rel, geo_n)) / dist, 0.02);   // metres of ground under a pixel, along the view
+        let rp0 = (1.0 - smoothstep(12.0, 30.0, dist)) * (1.0 - smoothstep(0.035, 0.10, seen_w)) * (1.0 - 0.45 * smoothstep(0.0, 0.6, quilt)) * (1.0 - lip_roll);
         if (rp0 > 0.0) {
             let lies = abs(vec3f(dot(upb, vec3f(5.0, 1.0, 0.0)), dot(upb, vec3f(0.0, 5.0, 1.0)), dot(upb, vec3f(1.0, 0.0, 5.0)))) * 0.196;
             let least = min(lies.x, min(lies.y, lies.z));
@@ -3737,6 +3738,17 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let way = kv + 0.95 * b1.yzw + 2.0 * b2.yzw + 1.76 * b3.yzw;
             gs += way * (0.026 * rp * mix(1.3, -3.2, lee));
             snow_dip += 0.27 * rp * lee;
+        }
+        // (between them the crust is rough: knobs and pits the sun has melted, a hand to a pea wide. Smooth, a field with a few
+        // ridges in it was a creased cloth)
+        let rough_s = 1.0 - smoothstep(0.012, 0.045, seen_w);
+        if (rough_s > 0.0) {
+            let k0 = tnoise3(wp, 9, 0u, 0x7efu);
+            let k1 = tnoise3(wp, 27, 0u, 0x7f0u);
+            let k2 = tnoise3(wp, 83, 0u, 0x7f1u) * (1.0 - smoothstep(0.003, 0.012, seen_w));
+            let where_ = 0.35 + 0.65 * smoothstep(-0.4, 0.4, dr.x + 0.8 * k0.x);
+            gs += clamp(k0.yzw * 0.07 + k1.yzw * 0.10 + k2.yzw * 0.12, vec3f(-0.6), vec3f(0.6)) * (rough_s * where_);
+            snow_c *= 1.0 + rough_s * where_ * clamp(0.05 * k0.x + 0.08 * k1.x + 0.10 * k2.x, -0.15, 0.10);
         }
         gs -= upb * dot(gs, upb);
         snow_n -= (rot * gs) * soft;
