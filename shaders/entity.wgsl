@@ -3739,7 +3739,7 @@ fn guest(p: vec2f, k: vec2f, thin: f32, turn: f32) -> vec4f {
     let r = length(vec2f((h.x + 0.012) * (1.0 + 2.4 * max(-h.y, 0.0)) - 0.012, h.y));
     if (r < 0.098 || length(h - vec2f(-0.098, -0.012)) < 0.014) {
         let hair = mix(vec3f(0.035, 0.024, 0.018), vec3f(0.20, 0.13, 0.075), pow(h1(k, 395u), 2.0));
-        let back_ = h.x + 0.42 * h.y > -0.006 + 0.085 * turn || h.y > 0.062;
+        let back_ = h.x + 0.42 * h.y > -0.006 + 0.085 * turn || h.y > 0.062 - 0.026 * max(turn, 0.0);
         let ear = length((h - vec2f(0.018, -0.012)) * vec2f(1.4, 1.0)) < 0.017;
         let eye = length((h - vec2f(-0.064, 0.012)) * vec2f(1.0, 1.7)) < 0.010 && turn > -0.4;
         let face = skin * (0.80 - 1.6 * h.x + 1.2 * h.y) * select(1.0, 0.25, eye);
@@ -3848,7 +3848,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
     let timber = mix(vec3f(0.24, 0.14, 0.075), vec3f(0.44, 0.32, 0.20), r1);
     // the light on what stands in the window, and further in
     // (where people eat, the lamps over the tables are the light after dark: the rest of the room stands back)
-    let hush = select(1.0, 1.0 - 0.52 * after_dark(), kind == 4);
+    let hush = select(1.0, 1.0 - 0.66 * after_dark(), kind == 4);
     let front = sky * 0.50 + sun * (0.55 * max(l.z, 0.0)) + lamp * 0.80 * hush;
     var veil = vec4f(0.0); // a figure's soft outline before the rest
 
@@ -3917,7 +3917,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             let low = 0.45 + 0.55 * smoothstep(0.0, 0.45, y);
             // the lamp over the table: a warm pool on it and on those who sit there, strongest after dark
             let pool = exp(-2.2 * a * a) * smoothstep(1.80, 1.30, y) * smoothstep(-0.3, 0.8, y);
-            let lit_ = front * (1.0 - 0.3 * f32(row)) + lamp * (1.7 + 0.6 * (1.0 - hush)) * pool;
+            let lit_ = front * (1.0 - 0.3 * f32(row)) + lamp * (1.7 + 2.6 * (1.0 - hush)) * pool;
             // about half of the tables are taken, more in the evening
             let taken = step(1.0 - mix(0.55, 0.90, after_dark()), h1(k, 398u));
             let seat = k + vec2f(step(0.0, x) * 37.0, 11.0);
@@ -3934,7 +3934,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
             else if (y > 0.44 && y < 0.88 && abs(side - 0.16 - 0.06 * (y - 0.44)) < 0.02) { c = make * (0.7 + 0.4 * smoothstep(0.5, 0.85, y)); }
             else if (y > 1.78 && y < 1.96 && a < 0.05 + 0.13 * (1.96 - y) / 0.18) { c = vec3f(0.05, 0.05, 0.055); }
             else if (y >= 1.96 && a < 0.006) { c = vec3f(0.03); }
-            if (y > 1.745 && y <= 1.78 && a < 0.07) { return lamp * 2.6; }
+            if (y > 1.745 && y <= 1.78 && a < 0.07) { return lamp * (2.6 + 8.0 * (1.0 - hush)); }
             if (c.x >= 0.0) { return c * lit_; }
         }
     } else {
@@ -4202,7 +4202,7 @@ fn shop_room(kind_in: i32, key: f32, o: vec3f, d: vec3f, size: vec3f, glass_top:
                     let foot = length(vec2f(abs(abs(x) - 0.58) - 0.16, abs(p.z - 0.80 - 1.5 * row) - 0.17));
                     let shade = (1.0 - 0.55 * (1.0 - smoothstep(0.25, 1.05, far))) * (1.0 - 0.4 * (1.0 - smoothstep(0.01, 0.09, foot)));
                     c *= shade;
-                    extra = extra * shade * hush + c * lamp * (1.6 - 0.7 * hush) * exp(-1.1 * far * far);
+                    extra = extra * shade * hush + c * lamp * (3.2 - 2.3 * hush) * exp(-1.1 * far * far);
                 }
                 c *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.5, size.z - 1.3 - p.z)) * step(p.z, size.z - 1.3) * select(0.0, 1.0, kind == 4 || bread);
                 c *= 0.75 + 0.25 * smoothstep(0.0, 0.5, min(p.x, size.x - p.x));

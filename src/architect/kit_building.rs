@@ -16,6 +16,8 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 #[path = "kit_open.rs"]
 mod kit_open;
 pub use kit_open::garage_drive;
+#[path = "kit_market.rs"]
+pub(super) mod kit_market;
 #[path = "kit_towers.rs"]
 mod kit_towers;
 pub use kit_towers::{FAR_PUNCHED, FAR_RIBBON, far_tower, far_windows};
@@ -9261,13 +9263,11 @@ fn market_hall(k: &mut Kb, c: &Cx, r: &mut R) {
     let m = Mass { y0: gh, ..Mass::new(x, z, floors - 1, fh, if s.seed % 2 == 0 { Roof::Hip } else { Roof::Gable }) }.rise(rise);
     mass(k, &st, s, &m, r);
     // stalls on the floor of the hall
-    let cloth = [[0.6, 0.18, 0.15], [0.2, 0.35, 0.5], [0.8, 0.72, 0.5]];
     for i in 0..((c.d / 4.0) as usize).min(6) {
         for x in [-c.w * 0.22, c.w * 0.22] {
             let zz = z[0] + 2.4 + i as f32 * 4.0;
             if zz + 1.2 < z[1] - 0.8 {
-                cuboid(k, [x - 0.8, x + 0.8], [0.8, 0.9], [zz - 0.5, zz + 0.5], &Mat::new(M_WOOD, [0.45, 0.33, 0.22]));
-                cuboid(k, [x - 0.78, x + 0.78], [0.06, 0.8], [zz - 0.48, zz + 0.48], &Mat::new(M_PAINT, cloth[i % 3]));
+                kit_market::counter(k, r, Vec3::new(x, 0.06, zz), 0.8, 0.5, true);
             }
         }
     }
