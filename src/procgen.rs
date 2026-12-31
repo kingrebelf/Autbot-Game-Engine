@@ -551,18 +551,30 @@ pub fn range_shape(p: WPos, up: Vec3, seed: u32, mtn: f32, above: f32, g: Vec3) 
     let over = (s - 0.55 * d - 0.3 * q).max(0.0);
     s -= 0.5 * over * over / (over + 50.0);
     // (and broken: grooves of 128 m and 64 m cut what stands up there into towers and steps)
-    if over > 0.0 {
+    // (and frost has cut the high flanks into spurs with couloirs between: smooth, they were sugarloaves)
+    let hi = smoothstep(520.0, 950.0, above);
+    let mut spurs = 0.0;
+    if over > 0.0 || hi > 0.0 {
         let k = smoothstep(0.0, 90.0, over);
-        s -= k * (48.0 * (1.0 - (2.4 * noise_octave(p, 1, 11, 4, seed ^ CREST_SEED).x.abs()).min(1.0)) + 26.0 * (1.0 - (2.4 * noise_octave(p, 1, 11, 5, seed ^ CREST_SEED).x.abs()).min(1.0)));
+        let n4 = noise_octave(p, 1, 11, 4, seed ^ CREST_SEED).x;
+        let n5 = noise_octave(p, 1, 11, 5, seed ^ CREST_SEED).x;
+        s -= k * (48.0 * (1.0 - (2.4 * n4.abs()).min(1.0)) + 26.0 * (1.0 - (2.4 * n5.abs()).min(1.0)));
+        spurs = hi * (46.0 * spur(x.z) + 30.0 * spur(n4) + 17.0 * spur(n5));
     }
     let h = s - 0.6 * m;
     let e = (above + h - 600.0).max(0.0);
     let t = e / (e + 500.0);
-    let h = h + smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x.x + x.y + 0.6 * x.z) - 0.35);
+    let h = h + smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x.x + x.y + 0.6 * x.z) - 0.35) + spurs;
     let h = h + 0.6 * jag;
     // Beds of hard and soft rock: walls and benches in turn, of two sizes, that dip and come and go along a face.
     let w = smoothstep(0.06, 0.2, gl);
     h + 0.6 * jag + w * (smoothstep(-0.7, 0.0, x.z) * bench(above + h, 46.0, 0.6 * x.y) + smoothstep(-0.6, 0.1, x.x - x.y) * bench(above + h, 15.0, 1.4 * x.z))
+}
+
+/// A sharp spur along the zero line of a noise `v`, a hollow to both sides. Twin of spur in planet.wgsl.
+fn spur(v: f32) -> f32 {
+    let r = 1.0 - (2.2 * v.abs()).min(1.0);
+    r * r - 0.3
 }
 
 /// Height added by beds of rock about `size` metres thick (0.7 to 2 times that) at a height `y`: six tenths of each a

@@ -1314,6 +1314,7 @@ fn range_shape(p0: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f
     let d = 175.0 * sqrt(min(gl, 0.35)) * (1.7 - 0.7 * smoothstep(400.0, 900.0, above)) + 0.5 * q;
     var cr = 0.0;
     var x = vec3f(0.0);
+    let f3 = crest_fade(100.0);
     for (var o = 1u; o < 4u; o++) {
         let f = crest_fade(800.0 * exp2(-f32(o)));
         if (f <= 0.0) { break; }
@@ -1324,17 +1325,29 @@ fn range_shape(p0: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f
     var a = d * ribs(p, up, g, s ^ RIB_SEED) + q * cr;
     let over = max(a - 0.55 * d - 0.3 * q, 0.0);
     a -= 0.5 * over * over / (over + 50.0);
-    if (over > 0.0) {
+    let hi = smoothstep(520.0, 950.0, above);
+    var spurs = 0.0;
+    if (over > 0.0 || hi > 0.0) {
         let k = smoothstep(0.0, 90.0, over);
         let f4 = crest_fade(CREST_W4);
         let f5 = crest_fade(CREST_W5);
-        if (f4 > 0.0) { a -= k * f4 * 48.0 * (1.0 - min(2.4 * abs(noise_octave(p, 1, 11u, 4u, s ^ CREST_SEED).x), 1.0)); }
-        if (f5 > 0.0) { a -= k * f5 * 26.0 * (1.0 - min(2.4 * abs(noise_octave(p, 1, 11u, 5u, s ^ CREST_SEED).x), 1.0)); }
+        if (f3 > 0.0) { spurs += 46.0 * f3 * spur(x.z / f3); }
+        if (f4 > 0.0) {
+            let v = noise_octave(p, 1, 11u, 4u, s ^ CREST_SEED).x;
+            a -= k * f4 * 48.0 * (1.0 - min(2.4 * abs(v), 1.0));
+            spurs += 30.0 * f4 * spur(v);
+        }
+        if (f5 > 0.0) {
+            let v = noise_octave(p, 1, 11u, 5u, s ^ CREST_SEED).x;
+            a -= k * f5 * 26.0 * (1.0 - min(2.4 * abs(v), 1.0));
+            spurs += 17.0 * f5 * spur(v);
+        }
+        spurs *= hi;
     }
     var h = a - 0.6 * m;
     let e = max(above + h - 600.0, 0.0);
     let t = e / (e + 500.0);
-    h += smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x.x + x.y + 0.6 * x.z) - 0.35);
+    h += smoothstep(120.0, 450.0, mtn) * t * t * 200.0 * (smoothstep(-0.9, 0.8, x.x + x.y + 0.6 * x.z) - 0.35) + spurs;
     h += 0.6 * jag;
     let w = smoothstep(0.06, 0.2, gl);
     g_bench = w * vec2f(smoothstep(-0.7, 0.0, x.z) * bench(above + h, 46.0, 0.6 * x.y), smoothstep(-0.6, 0.1, x.x - x.y) * bench(above + h, 15.0, 1.4 * x.z));
@@ -1342,6 +1355,11 @@ fn range_shape(p0: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f
 }
 // (what the thick and the thin beds added at the place range_shape saw last)
 var<private> g_bench: vec2f = vec2f(0.0);
+// Twin of procgen::spur.
+fn spur(v: f32) -> f32 {
+    let r = 1.0 - min(2.2 * abs(v), 1.0);
+    return r * r - 0.3;
+}
 // Twin of procgen::bench.
 fn bench(y: f32, size: f32, dip: f32) -> f32 {
     let v = y / size + dip;
