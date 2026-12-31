@@ -2728,7 +2728,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         }
         // (dead leaves are mid brown in full sun too: the palest of the scan came out as chopped straw, nearly white)
         let leaf_l = dot(brown, vec3f(0.3, 0.6, 0.1));
-        brown = mix(brown, brown * vec3f(1.04, 0.88, 0.76) / (1.0 + 6.0 * leaf_l), 1.0 - conif);
+        brown = mix(brown, mix(vec3f(leaf_l) * vec3f(1.22, 0.96, 0.70), brown, 0.35) * 0.92 / (1.0 + 9.0 * leaf_l), 1.0 - conif);
         fl.a = vec4f(brown, fl.a.a);
         if (forest < 1.0) { g = hblend(g, fl, forest); } else { g = fl; }
     }
@@ -3195,7 +3195,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (at_feet > 0.01) {
         let lc = cells3(wpos_add(wp, vec3f(0.05 * (g.a.a - 0.5))), 11, 0u, 0x7fbu);
         let hue = fract(lc.y * 7.0);
-        let own = mix(mix(vec3f(0.86, 0.90, 0.96), vec3f(1.16, 1.0, 0.76), smoothstep(0.2, 0.5, hue)), vec3f(1.22, 0.82, 0.62), smoothstep(0.6, 0.9, hue)) * mix(0.55, 1.40, lc.y);
+        let own = mix(mix(vec3f(0.86, 0.90, 0.96), vec3f(1.16, 1.0, 0.76), smoothstep(0.2, 0.5, hue)), vec3f(1.12, 0.88, 0.74), smoothstep(0.6, 0.9, hue)) * mix(0.55, 1.40, lc.y);
         m.albedo *= mix(vec3f(1.0), own * (0.62 + 0.42 * smoothstep(0.02, 0.16, lc.x)), 0.75 * at_feet);
     }
     let strides = forest * smoothstep(5.0, 14.0, dist) * (1.0 - smoothstep(80.0, 160.0, dist)) * (1.0 - 0.6 * conif) * (1.0 - rock_w) * (1.0 - peb_w);
