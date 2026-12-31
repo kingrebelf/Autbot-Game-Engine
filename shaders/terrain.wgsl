@@ -2706,7 +2706,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let mat_w = smoothstep(0.36, 0.66, patch_n) * smoothstep(-0.25, 0.35, 0.5 * drift + 0.9 * (fl.a.a - 0.4)) * (1.0 - conif);
             fine = mix(fine, vec3f(fl_l) * vec3f(0.66, 0.78, 0.30), mix(0.14, 0.58, smoothstep(3.0, 14.0, dist)) * mat_w);
             // (under spruces the needles lie in a rust brown felt, deep by the trunks and worn to black mould between)
-            fine = mix(fine, vec3f(fl_l) * mix(vec3f(0.27, 0.20, 0.15), vec3f(0.86, 0.42, 0.18), smoothstep(-0.30, 0.35, drift + 0.6 * (fl.a.a - 0.5))), 0.85 * smoothstep(0.4, 0.9, conif));
+            fine = mix(fine, vec3f(fl_l) * mix(vec3f(0.42, 0.31, 0.22), vec3f(1.05, 0.54, 0.25), smoothstep(-0.30, 0.35, drift + 0.6 * (fl.a.a - 0.5))), 0.85 * smoothstep(0.4, 0.9, conif));
             brown = mix(brown, fine * lie, near_w);
         }
         fl.a = vec4f(brown, fl.a.a);
