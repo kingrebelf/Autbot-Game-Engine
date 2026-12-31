@@ -91,11 +91,14 @@ fn strip_mesh(k: &mut Kb, t: &Strip, region: &str) {
     // (ways and yards of bare earth have no edge of their own: the grass closes over them)
     let trodden = t.s == "dirt";
     let m = if trodden { Mat { layer: m.layer | 128, ..m } } else { m };
-    let skirt = if t.s.starts_with("crop:") || t.s == "grass" { 0.25 } else { 0.18 };
+    let skirt = if t.s == "grass" { 0.25 } else { 0.18 };
     let edge = if matches!(t.s.as_str(), "asphalt" | "concrete" | "stone_paving" | "flags" | "squares" | "composite") { Mat::new(kit::M_CURB, [0.55, 0.54, 0.52]) } else { m };
     let (nr, nc) = (t.rows.len(), t.rows.first().map_or(0, |r| r.len()));
     if nr < 2 || nc < 2 || t.rows.iter().any(|r| r.len() != nc) {
         return;
+    }
+    if let Some(crop) = t.s.strip_prefix("crop:") {
+        return super::gardens::bed(k, &t.rows, crop.parse().unwrap_or(2));
     }
     let p = |i: usize, j: usize| Vec3::from(t.rows[i][j]);
     if let Some([o, d]) = t.joints.map(|j| j.map(Vec3::from)) {
