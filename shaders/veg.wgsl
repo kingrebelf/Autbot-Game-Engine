@@ -2309,7 +2309,13 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         // the mips keep the coverage of the full image (vegtex.rs), so the cut stays near one half
         let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, dist));
         m.alpha = a.a - thr;
-        let tn = unpack_normal(b, 1.0);
+        // (at arm's length a leaf is a relief of veins with a net of finer ones between them, and its cut edge is pale)
+        let hand = select(0.0, 1.0 - smoothstep(0.9, 2.6, dist), single_leaf(layer));
+        if (hand > 0.0) {
+            let net = min(abs(vnoise_d(i.uv * 46.0, 261u).x), abs(vnoise_d(i.uv * 61.0 + 9.1, 262u).x));
+            m.albedo *= 1.0 + hand * (0.20 * (1.0 - smoothstep(0.02, 0.13, net)) - 0.07 + 0.35 * (1.0 - smoothstep(0.50, 0.62, a.a)));
+        }
+        let tn = unpack_normal(b, 1.0 + 1.1 * hand);
         let card_n = perturb(ng, dp1, dp2, duv1, duv2, vec3f(tn.xy * select(-1.0, 1.0, front), tn.z));
         // Blend the true leaf normal with the smooth crown normal: detail up close, calm shading far away.
         var crown = m.normal;
@@ -2806,6 +2812,24 @@ fn spray_lace(i: VOut) -> f32 {
     return smoothstep(-0.10, 0.12, leaf_tuft(i) + 0.50 - 0.60 * rim);
 }
 
+// The layers that hold one leaf each (vegtex.rs), not a spray of them.
+fn single_leaf(layer: i32) -> bool { return layer >= 13 && layer <= 17; }
+// A single leaf that comes too near the eye for its size (some 12 degrees long) is pushed aside: 0 gone, 1 there. The whole
+// leaf at once, each at its own moment: one that thinned out over half a metre hung there like a ghost of gauze. A leaf is flat
+// on either side of its midrib, so from any pixel of it the screen derivatives lead to its middle and to its length.
+fn leaf_aside(i: VOut, duv1: vec2f, duv2: vec2f) -> f32 {
+    let dp1 = dpdx(i.rel);
+    let dp2 = dpdy(i.rel);
+    let det = duv1.x * duv2.y - duv1.y * duv2.x;
+    if (abs(det) < 1e-16) { return 1.0; }
+    let c = vec2f(0.5) - i.uv;
+    let mid = i.rel + (dp1 * (c.x * duv2.y - c.y * duv2.x) + dp2 * (duv1.x * c.y - duv1.y * c.x)) / det;
+    let long = length(dp2 * duv1.x - dp1 * duv2.x) / abs(det);
+    let own = fract(dot(round(i.color * 255.0), vec3f(1.0, 17.0, 59.0)) * 0.6180340);
+    let to = clamp(long * 4.8, 0.30, 1.10) * (0.85 + 0.30 * own);
+    return smoothstep(to, to + 0.05, length(mid));
+}
+
 // Coverage of a fragment (1 or 0). The one place that decides which pixels
 // vegetation covers: used by the colour pass and by the depth pre-pass, which
 // must agree. Hard cut-out; temporal anti-aliasing resolves the edges, and the
@@ -2873,7 +2897,9 @@ fn veg_alpha(i: VOut) -> f32 {
         }
         // a leaf right before the eye would fill half the view with one flat colour: one pushes it aside
         let near = dot(i.rel, i.rel);
-        if (near < 0.4225 && smoothstep(0.28, 0.65, sqrt(near)) <= ign(i.clip.xy + vec2f(31.0, 7.0))) { a = -1.0; }
+        if (single_leaf(layer)) {
+            if (near < 2.25 && leaf_aside(i, duv1, duv2) <= ign(i.clip.xy + vec2f(31.0, 7.0))) { a = -1.0; }
+        } else if (near < 0.4225 && smoothstep(0.28, 0.65, sqrt(near)) <= ign(i.clip.xy + vec2f(31.0, 7.0))) { a = -1.0; }
     } else if (mat == MAT_CAP && layer == 3) {
         // low-poly crowns: a lump the camera is about to enter thins out instead of filling the screen
         let r = length(i.rel);
