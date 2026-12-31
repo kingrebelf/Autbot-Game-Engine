@@ -209,6 +209,7 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
     // (the grass bank beside a pavement, layer 4 | 2 in kit.rs `road`, is no sheet on the ground but a slope with its foot
     // below it: brought forward it would cover the paving that rises over it to a shop's door, yards.rs `lip`)
     let bank = m == M_DIRT && ((v.flags >> 20u) & 6u) == 6u;
+    let garden = m == M_CROP && ((v.flags >> 20u) & 255u) == 8u;
     let trodden = m == M_DIRT && ((v.flags >> 20u) & (64u | 128u)) != 0u;
     if ((is_decal(m) && !bank) || ground_light || car_shade) {
         if (P.params.y == 0u) {
@@ -224,7 +225,8 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
             // (nor a railway's ballast over the sleepers that show a hand of their height out of it, track.rs)
             if (m == M_DIRT && ((v.flags >> 20u) & 32u) != 0u) { bias *= mix(0.06, 1.0, smoothstep(160.0, 420.0, d)); }
             // (nor may a field's soil come forward over the plants that stand in it, grass.wgsl)
-            if (m == M_CROP) { bias *= mix(0.06, 1.0, smoothstep(60.0, 180.0, d)); }
+            // (a garden's plants are a hand high: its earth hides them if it comes forward at all)
+            if (m == M_CROP) { bias *= mix(0.06, select(1.0, 0.10, garden), smoothstep(60.0, 180.0, d)); }
             // A street lies a hand above the ground cut for it: close by, where the ground's mesh is exact, it needs hardly
             // any help, and brought forward by the whole 0.3 m it hid the feet of tyres and people standing on it.
             // (Earth as well: a lane came forward over the stones of the street it runs into. Its yards lie closer to the ground.)
@@ -235,7 +237,7 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
         } else {
             wp -= normalize(G.sun_dir.xyz) * 0.15;
             // (nor does bare earth throw a shadow on the grass that grows into it)
-            if (trodden) { wp -= local_up(wp) * 0.3; }
+            if (trodden || garden) { wp -= local_up(wp) * 0.3; }
         }
     }
     var o: VOut;
@@ -2118,6 +2120,7 @@ fn crop(uv_in: vec2f, fw: f32, layer: u32, info: vec3f) -> Mt {
     let seed = info.g;
     // (whole rows of every crop, so that the plants grass.wgsl grows stand in them: crop_ground in planet.wgsl)
     let uv = uv_in + vec2f(floor(seed * 5.99), floor(fract(seed * 17.3) * 6.0)) * 2244.0;
+    if (layer == 8u) { return garden_soil(uv, fw, info); }
     var o = crop_rows(uv, fw, layer);
     // each field its own tone, and broad patches (soil, moisture, lodging) that read from far away
     let ft = seed - 0.5;
@@ -2137,6 +2140,23 @@ fn crop(uv_in: vec2f, fw: f32, layer: u32, info: vec3f) -> Mt {
         o.h *= 1.0 - hl;
     }
     return o;
+}
+
+// A kitchen garden's bed (gardens.rs): earth dug by hand, dark and full of dung, clods and a little of last year's leaf in it,
+// weeds and the grass of the paths round its edge.
+fn garden_soil(uv: vec2f, fw: f32, info: vec3f) -> Mt {
+    let n = fbm_aa(uv * 0.7 + info.g * 91.0, 3u, 346u, 0.7, fw);
+    let clod = surf_at(S_FIELD, 1.3, uv + vec2f(0.4, 0.9), false);
+    var o = field_soil(uv, vec3f(0.052, 0.040, 0.029) * (0.85 + 0.3 * info.g + 0.35 * n), fw);
+    o.alb *= mix(vec3f(1.0), clod.c, 0.6);
+    // (drawn up along the rows with a hoe)
+    let near = 1.0 - smoothstep(0.08, 0.3, fw);
+    o.h += (clod.h * 0.03 + 0.012 * vn(uv * vec2f(1.1, 5.0), 347u)) * near;
+    o.g += clod.g * 0.6;
+    o.ao *= clod.ao;
+    let green = 0.8 * smoothstep(0.35, 0.8, info.r + 0.35 * vn(uv * 2.3, 350u) + 0.3 * vn(uv * 9.0, 351u) * near);
+    let weed = lawn_mat(uv, vec3f(0.080, 0.092, 0.042), fw, uv);
+    return mt_over(o, weed, green);
 }
 
 // The soil of a field: the scan at two sizes, so that no tile shows, in the tone the place asks for.
@@ -2350,6 +2370,14 @@ fn hedge(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
         tone *= mix(1.0, (0.42 + 0.66 * gap) * (0.72 + 0.62 * id), sprig);
         ao *= mix(1.0, 0.45 + 0.55 * gap, sprig);
         h += sprig * 0.022 * (1.0 - min(d1, 1.0)) * (0.5 + id);
+    }
+    // (from further off, where the sprigs run together: boughs that stand out into the light, gaps one looks into, and here
+    // and there a piece that is browner or paler. Without them it is a green tube.)
+    let off = 1.0 - sprig;
+    if (off > 0.0) {
+        let bough = fbm_aa(uv * 2.6, 2u, 285u, 2.6, fw * 0.5);
+        tone *= 1.0 + off * (0.85 * bough + 0.45 * big);
+        ao *= 1.0 - off * 0.45 * smoothstep(0.05, -0.45, bough);
     }
     // (the single leaves, too small to tell apart, are still a grain)
     let grain = fbm_aa(uv * 23.0, 2u, 276u, 23.0, fw);
@@ -6391,7 +6419,14 @@ fn shade(i: VOut) -> vec4f {
         case 46u: { m = paving(uv, base, px, layer, wq); }
         case 55u: { m = curb(uv, base, fw, px.y); }
         case 56u: { m = lawn_mat(uv, base, fw, wq); }
-        case 57u: { m = crop(uv, fw, layer, base); }
+        case 57u: {
+            if (layer == 8u) {
+                // (the grass of the paths eats into a garden's bed: cut out as a yard's edge is, above)
+                let tufts = 45.0 * exp2(-ceil(log2(max(fw * 45.0, 1.0))));
+                if (base.r + 0.30 * vn(wq * 1.9, 348u) + 0.20 * vn(wq * 6.3, 349u) > 0.62 + 0.5 * vn(wq * tufts * 0.55, 341u)) { discard; }
+            }
+            m = crop(uv, fw, layer, base);
+        }
         case 58u: { m = hedge(uv, base, max(sqrt(length(dux) * length(duy)), fw * 0.3), layer); } // (a pixel's mean width: at a slant its leaves would blur into streaks)
         // vehicles (src/vehicle/materials.rs): the colour comes sampled from the mod's textures; the layer byte is roughness
         case 59u: {

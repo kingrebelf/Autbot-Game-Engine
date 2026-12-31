@@ -139,6 +139,11 @@ impl Kb {
         self.m.vert_ex(p, n, m.col, if m.tint { 1.0 } else { 0.0 }, uv, m.id, ao, m.layer >> 8, m.layer)
     }
 
+    /// One corner of something that grows (gardens.rs).
+    pub fn leaf_vert(&mut self, p: Vec3, n: Vec3, uv: [f32; 2], m: &Mat, ao: f32) -> u32 {
+        self.v(p, n, uv, m, ao)
+    }
+
     /// A quad with its own uvs; wound to face `n`.
     pub fn quad_uv(&mut self, p: [Vec3; 4], uv: [[f32; 2]; 4], n: Vec3, m: &Mat, ao: [f32; 4]) {
         let face = (p[1] - p[0]).cross(p[2] - p[0]) + (p[2] - p[0]).cross(p[3] - p[0]);
@@ -272,7 +277,7 @@ impl Kb {
             .map(|&(g, t, x, pull)| {
                 let side = Vec3::Y.cross(t);
                 // (nobody holds the shears quite level: the top rises and falls by a hand's breadth over some metres)
-                let h = h * (1.0 + 0.05 * (x * 0.55 + g.x * 0.3).sin() + 0.03 * (x * 1.7).sin());
+                let h = h * (1.0 + 0.05 * (x * 0.55 + g.x * 0.3).sin() + if h > 1.0 { 0.055 } else { 0.03 } * (x * 1.7 + 0.8 * (x * 0.9).sin()).sin());
                 std::array::from_fn(|k| {
                     let (u, v) = RING[k];
                     let p = g + side * (u * w * pull) + Vec3::Y * (v * h * if v > 0.5 { 1.0 - 0.6 * (1.0 - pull) * (1.0 - pull) } else { 1.0 });
@@ -506,7 +511,8 @@ impl KitSpec {
 #[path = "kit_building.rs"]
 mod kit_building;
 pub use kit_building::{Tread, approach, building, FAR_PUNCHED, FAR_RIBBON, far_tower, far_windows, garage_drive, garages, gate_head, sign_spots};
-use kit_building::{R, roof_plane};
+pub(in crate::architect) use kit_building::R;
+use kit_building::roof_plane;
 
 // ------------------------------------------------------------------ roads
 
@@ -1163,7 +1169,7 @@ pub fn fence(s: &FenceSpec) -> Mesh {
     let pts: Vec<Vec3> = s.posts.iter().map(|p| Vec3::from(*p)).collect();
     let mut r = R(s.seed | 1);
     if matches!(s.kind.as_str(), "hedge" | "low_hedge") {
-        let (h, w, rough, col) = if s.kind == "hedge" { (1.5 + r.range(-0.15, 0.2), 0.5 + r.range(0.0, 0.15), 0.11, [0.165, 0.24, 0.11]) } else { (0.6 + r.range(-0.08, 0.1), 0.30 + r.range(0.0, 0.08), 0.06, [0.165, 0.24, 0.115]) };
+        let (h, w, rough, col) = if s.kind == "hedge" { (1.5 + r.range(-0.15, 0.2), 0.5 + r.range(0.0, 0.12), 0.17, [0.165, 0.24, 0.11]) } else { (0.6 + r.range(-0.08, 0.1), 0.30 + r.range(0.0, 0.08), 0.06, [0.165, 0.24, 0.115]) };
         k.hedge(&pts, h, w, rough, 1.0, &Mat::new(M_HEDGE, col), &mut r);
         return k.m;
     }

@@ -186,21 +186,21 @@ fn dome_prof(r: f32, y: f32, h: f32, onion: bool, rings: usize) -> Vec<(f32, f32
 
 // ------------------------------------------------------------------ randomness and style
 
-pub(super) struct R(pub(super) u64);
+pub(in crate::architect) struct R(pub(in crate::architect) u64);
 impl R {
-    pub(super) fn f(&mut self) -> f32 {
+    pub(in crate::architect) fn f(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         ((self.0 >> 40) as f32) / ((1u64 << 24) as f32)
     }
-    pub(super) fn range(&mut self, a: f32, b: f32) -> f32 {
+    pub(in crate::architect) fn range(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.f()
     }
-    pub(super) fn chance(&mut self, p: f32) -> bool {
+    pub(in crate::architect) fn chance(&mut self, p: f32) -> bool {
         self.f() < p
     }
-    pub(super) fn pick<T: Copy>(&mut self, v: &[T]) -> T {
+    pub(in crate::architect) fn pick<T: Copy>(&mut self, v: &[T]) -> T {
         v[((self.f() * v.len() as f32) as usize).min(v.len() - 1)]
     }
 }
