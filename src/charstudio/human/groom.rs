@@ -1200,6 +1200,19 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
         let mid = (p.base[t[0]] + p.base[t[1]] + p.base[t[2]]) / 3.0;
         // (a few millimetres of the tile to each, wherever it falls)
         let u0 = (mid.x * 37.7 + mid.z * 23.3).sin() * 0.25 + 0.5;
+        // (and it runs along the hairline, so that its columns, which are drawn as single hairs, cross it (`cap_hairs`, pbr.wgsl):
+        // in one direction for the whole head they ran along it behind the ears, as wavy lines)
+        let along = {
+            let q = t.map(|i| p.base[i]);
+            let far = q.map(|q| scalp(q, h.me.back, h.me.line) * if short { h.taper(q) } else { 1.0 });
+            let n = (q[1] - q[0]).cross(q[2] - q[0]);
+            // (in a triangle's plane, the way in which the hair grows no denser)
+            let level = (q[2] - q[1]) * far[0] + (q[0] - q[2]) * far[1] + (q[1] - q[0]) * far[2];
+            let side = Vec3::Y.cross(n).normalize_or(Vec3::X);
+            let way = level.normalize_or(side);
+            // (one way round for all of them)
+            if way.dot(side) < 0.0 { -way } else { way }
+        };
         let mut id = [[0u32; CUTS + 1]; CUTS + 1];
         // a corner of the finer mesh, `w` of the way to each corner of the triangle
         let mix = |w: Vec3, f: &dyn Fn(usize) -> Vec3| (0..3).map(|k| f(t[k]) * w[k]).sum::<Vec3>();
@@ -1207,7 +1220,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
             let (x, n) = (mix(w, &|i| b.v[i]), mix(w, &|i| h.ward.nrm[i]).normalize_or(Vec3::Y));
             let on = (0..3).map(|k| (x - h.ward.nrm[t[k]] * (x - b.v[t[k]]).dot(h.ward.nrm[t[k]])) * w[k]).sum::<Vec3>();
             let q = mix(w, &|i| p.base[i]);
-            let u = (u0 + (q.x - mid.x + (q.z - mid.z) * 0.6) * 0.8).clamp(0.03, 0.97);
+            let u = (u0 + (q - mid).dot(along) * 0.8).clamp(0.03, 0.97);
             put(sink, x.lerp(on, 0.7), n, q, (t.map(|i| i as u16), w.to_array()), u)
         };
         let at = |i: usize, j: usize| Vec3::new(i as f32, j as f32, (CUTS - i - j) as f32) / CUTS as f32;
