@@ -1301,11 +1301,14 @@ fn range_shape(p0: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f
     let j = smoothstep(0.03, 0.12, gl) * smoothstep(260.0, 420.0, above);
     var jag = 0.0;
     var bend = vec3f(0.0);
+    var f6 = 0.0;
+    var n6 = 0.0;
     if (j > 0.0) {
         for (var o = 6u; o < 10u; o++) {
             let f = j * crest_fade(800.0 * exp2(-f32(o)));
             if (f <= 0.0) { break; }
             let n = noise_octave(p0, 1, 11u, o, s ^ CREST_SEED);
+            if (o == 6u) { f6 = f; n6 = n.x; }
             jag += f * select(select(select(0.0, 0.8, o == 9u), 1.5, o == 8u), 2.6, o == 7u) * n.x;
             bend += f * select(select(0.0, 0.9, o == 7u), 2.2, o == 6u) * n.yzw;
         }
@@ -1332,18 +1335,18 @@ fn range_shape(p0: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f
         let k = smoothstep(0.0, 90.0, over);
         let f4 = crest_fade(CREST_W4);
         let f5 = crest_fade(CREST_W5);
-        if (f3 > 0.0) { spurs += 46.0 * f3 * spur(x.z / f3); }
+        if (f3 > 0.0) { spurs += 38.0 * f3 * spur(x.z / f3); }
         if (f4 > 0.0) {
             let v = noise_octave(p, 1, 11u, 4u, s ^ CREST_SEED).x;
             a -= k * f4 * 48.0 * (1.0 - min(2.4 * abs(v), 1.0));
-            spurs += 30.0 * f4 * spur(v);
+            spurs -= 34.0 * f4 * spur(v);
         }
         if (f5 > 0.0) {
             let v = noise_octave(p, 1, 11u, 5u, s ^ CREST_SEED).x;
             a -= k * f5 * 26.0 * (1.0 - min(2.4 * abs(v), 1.0));
-            spurs += 17.0 * f5 * spur(v);
+            spurs -= 25.0 * f5 * spur(v);
         }
-        spurs *= hi;
+        spurs = hi * (spurs - 13.0 * f6 * spur(n6));
     }
     var h = a - 0.6 * m;
     let e = max(above + h - 600.0, 0.0);

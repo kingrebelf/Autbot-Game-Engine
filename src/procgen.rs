@@ -527,10 +527,14 @@ pub fn range_shape(p: WPos, up: Vec3, seed: u32, mtn: f32, above: f32, g: Vec3) 
     // moves the place a few metres to and fro, so the ridge lines wind.)
     let j = smoothstep(0.03, 0.12, g.length()) * smoothstep(260.0, 420.0, above);
     let mut jag = 0.0;
+    let mut n6 = 0.0;
     let mut bend = Vec3::ZERO;
     if j > 0.0 {
         for o in 6..10u32 {
             let n = noise_octave(p, 1, 11, o, seed ^ CREST_SEED);
+            if o == 6 {
+                n6 = n.x;
+            }
             jag += j * [0.0, 2.6, 1.5, 0.8][o as usize - 6] * n.x;
             bend += Vec3::new(n.y, n.z, n.w) * (j * [2.2, 0.9, 0.0, 0.0][o as usize - 6]);
         }
@@ -559,7 +563,8 @@ pub fn range_shape(p: WPos, up: Vec3, seed: u32, mtn: f32, above: f32, g: Vec3) 
         let n4 = noise_octave(p, 1, 11, 4, seed ^ CREST_SEED).x;
         let n5 = noise_octave(p, 1, 11, 5, seed ^ CREST_SEED).x;
         s -= k * (48.0 * (1.0 - (2.4 * n4.abs()).min(1.0)) + 26.0 * (1.0 - (2.4 * n5.abs()).min(1.0)));
-        spurs = hi * (46.0 * spur(x.z) + 30.0 * spur(n4) + 17.0 * spur(n5));
+        // (the wide ones have a sharp crest, the finer ones a sharp bed: crests of all sizes met in thorns)
+        spurs = hi * (38.0 * spur(x.z) - 34.0 * spur(n4) - 25.0 * spur(n5) - 13.0 * j * spur(n6));
     }
     let h = s - 0.6 * m;
     let e = (above + h - 600.0).max(0.0);
