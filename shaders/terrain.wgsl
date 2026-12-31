@@ -3236,11 +3236,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var leaf_on = 0.0;
     // (they lie in drifts: between those the black mould shows, with moss on it. Evenly spread they were shingles on a roof)
     var mould = 0.0;
-    let bare_w = forest * (1.0 - smoothstep(35.0, 60.0, dist)) * (1.0 - conif) * (1.0 - rock_w) * (1.0 - peb_w) * (1.0 - soil_w) * (1.0 - moss_w);
-    if (bare_w > 0.01) {
+    let mould_w = forest * (1.0 - smoothstep(35.0, 60.0, dist)) * (1.0 - conif) * (1.0 - rock_w) * (1.0 - peb_w) * (1.0 - soil_w) * (1.0 - moss_w);
+    if (mould_w > 0.01) {
         mould = smoothstep(0.05, 0.50, tnoise3(wp, 1, 0u, 0x7c5u).x + 0.55 * tnoise3(wp, 3, 0u, 0x7c6u).x + 0.30 * tnoise3(wp, 11, 0u, 0x7c7u).x - 0.05);
         let mossy = smoothstep(0.55, 0.80, var2 + 0.3 * mould - 0.1) * mould;
-        m.albedo = mix(m.albedo, mix(vec3f(0.030, 0.023, 0.017), vec3f(0.040, 0.052, 0.018), mossy) * (0.6 + 0.8 * g.a.a), 0.80 * mould * bare_w);
+        m.albedo = mix(m.albedo, mix(vec3f(0.030, 0.023, 0.017), vec3f(0.040, 0.052, 0.018), mossy) * (0.6 + 0.8 * g.a.a), 0.80 * mould * mould_w);
     }
     let at_feet = forest * (1.0 - smoothstep(9.0, 18.0, dist)) * (1.0 - conif) * (1.0 - rock_w) * (1.0 - peb_w) * (1.0 - soil_w) * (1.0 - moss_w);
     if (at_feet > 0.01) {
