@@ -3851,8 +3851,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 for (var k = 0; k < 2; k++) {
                     let cb = ball_on(dug.at, select(14, 33, k == 1), 0x7cfu + u32(k), rot, geo_n, i.rel / dist, dist * G.screen.w, 0.08, 0.31, 0.10 + 0.75 * heap, clamp(2.2 * g2.x, -1.0, 1.0), 0.1);
                     let cw = loose_w * cb.on;
-                    m.albedo *= (1.0 - 0.45 * loose_w * cb.shade) * mix(1.0, mix(0.80, 1.45, fract(cb.id * 37.0)), cw);
-                    m.ao *= 1.0 - 0.35 * loose_w * cb.shade;
+                    m.albedo *= (1.0 - 0.25 * loose_w * cb.shade) * mix(1.0, mix(0.80, 1.45, fract(cb.id * 37.0)), cw);
+                    m.ao *= 1.0 - 0.20 * loose_w * cb.shade;
                     n = normalize(mix(n, normalize(cb.n - rot * g2.yzw * 0.35), 0.85 * cw));
                 }
             }
