@@ -2728,7 +2728,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         }
         // (dead leaves are mid brown in full sun too: the palest of the scan came out as chopped straw, nearly white)
         let leaf_l = dot(brown, vec3f(0.3, 0.6, 0.1));
-        brown = mix(brown, mix(vec3f(leaf_l) * vec3f(1.22, 0.96, 0.70), brown, 0.35) * 0.92 / (1.0 + 9.0 * leaf_l), 1.0 - conif);
+        brown = mix(brown, mix(vec3f(leaf_l) * vec3f(1.22, 0.96, 0.70), brown, 0.35) * 0.78 / (1.0 + 9.0 * leaf_l), 1.0 - conif);
         fl.a = vec4f(brown, fl.a.a);
         if (forest < 1.0) { g = hblend(g, fl, forest); } else { g = fl; }
     }
