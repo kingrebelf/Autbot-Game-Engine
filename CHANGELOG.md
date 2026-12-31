@@ -4058,7 +4058,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Cropped hair thins out into single hairs at the forehead and round the ears instead of ending in a soft dark edge, and
   it grows closer to the ear.
 - The bright patch of bare skin in cropped hair just in front of the ear is gone.
-- Robes, tunics and kimonos fall in a few long soft folds below the belt instead of as a smooth tube, and the side seams of robes, gowns and
+- Robes, tunics and kimonos show a few long shallow folds below the belt, and the side seams of robes, gowns and
   tunics are no longer ruled dark lines.
 
 ## 0.1.0
