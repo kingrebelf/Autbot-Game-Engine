@@ -2449,7 +2449,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let mu = tnoise3(wp, 1, 0u, 0x7d3u).x + 0.8 * tnoise3(wp, 3, 0u, 0x7d4u).x + 0.35 * tnoise3(wp, 7, 0u, 0x7d5u).x;
         // (only where snow melts into it: on a dry bank it took the last stones of a spot and left it bare and brown)
         let mud = 0.94 * max(smoothstep(snow_l.x, snow_l.y, hc + var1 * 120.0), smoothstep(0.1, 0.4, bs.d.z)) * smoothstep(0.0, 0.50, mu + 1.6 * smoothstep(0.03, 0.22, h - wl) + 1.8 * smoothstep(0.02, 0.05, bank_slope) * smoothstep(0.02, 0.12, h - wl)) * max(smoothstep(0.02, 0.07, bank_slope), smoothstep(0.05, 0.20, h - wl)) * smoothstep(-0.10, 0.02, h - wl) * (1.0 - smoothstep(1.8, 2.6, h - wl)) * smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(30.0, 60.0, dist));
-        peb_w *= 1.0 - mud;
+        // (all of them under deep mud: the last twentieth was gathered into companies again further down, slanted flat stones)
+        peb_w *= 1.0 - smoothstep(0.0, 0.90, mud);
         soil_w = max(soil_w, mud);
         earth_w = max(earth_w, mud);
     }
