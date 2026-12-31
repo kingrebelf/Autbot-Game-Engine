@@ -523,7 +523,7 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     }
     // (over 1: how blue a cloth is by itself, entity.wgsl `g_dye`)
     let marked = textureLoad(t_a, clamp(base, vec2i(0), dims - 1), 0).a;
-    let dye = clamp(marked, 1.0, 2.0);
+    let dye = select(clamp(marked, 1.0, 2.0), 1.0, marked > 1.1);
     if (G.light3.z < 0.5 || G.light.w < 0.5) { return vec4f(finite3(cur), dye); }
     // (rain and snow in front of this pixel, new every frame: precip.wgsl takes them off the alpha)
     let fresh = smoothstep(0.0, 0.30, 1.0 - clamp(marked, 0.0, 1.0)) * 0.85;
@@ -531,6 +531,7 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     var nearest = base;
     var m1 = vec3f(0.0);
     var m2 = vec3f(0.0);
+    var strewn = false;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let q = clamp(base + vec2i(x, y), vec2i(0), dims - 1);
@@ -539,7 +540,9 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
                 dmax = d;
                 nearest = q;
             }
-            let c = to_ycocg(textureLoad(t_a, q, 0).rgb);
+            let here = textureLoad(t_a, q, 0);
+            strewn = strewn || here.a > 1.1;
+            let c = to_ycocg(here.rgb);
             m1 += c;
             m2 += c * c;
         }
@@ -582,9 +585,13 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     // upscaling: a sample that fell squarely on this pixel counts for more than one that fell between pixels
     // (a history that has just begun: all its frames count alike)
     let young = max(G.light.w - 1.0, 0.0) * select(1.0, conf, up);
-    let blend = max(max(select(mix(0.08, 0.04, calm), 0.02 + 0.2 * conf, up), fresh), young);
-    let wc = blend / (1.0 + luma(cur));
-    let wh = (1.0 - blend) / (1.0 + luma(h));
+    // (thin hair is dots of a dither, dark ones on light skin: more frames, all counted alike. With bright samples counting
+    // for less, as is right for glints, the last frame's dots stood out of the mean in a grid)
+    // (fewer of them where it moves, or hair would trail behind a head)
+    let quiet = select(1.0, mix(0.8, 0.4, calm), strewn);
+    let blend = max(max(select(mix(0.08, 0.04, calm), 0.02 + 0.2 * conf, up) * quiet, fresh), young);
+    let wc = blend / (1.0 + select(luma(cur), 0.0, strewn));
+    let wh = (1.0 - blend) / (1.0 + select(luma(h), 0.0, strewn));
     let dye_was = clamp(textureSampleLevel(t_b, s_clamp, puv, 0.0).a, 1.0, 2.0);
     return vec4f(max(finite3((cur * wc + h * wh) / (wc + wh)), vec3f(0.0)), mix(dye_was, dye, blend));
 }
@@ -1039,7 +1046,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         // brightness of 0.06, 0.3 at 0.12 and still 0.25 at 0.3 for a wide road between towers; navy cloth has 0.5 at 0.16. Made grey as well, a blue
         // jacket was bright blue in the sun and black where its shade began)
         // (blue cloth says so itself: half in the sun it is no bluer than a road, and was grey there in patches like dust)
-        let dyed = max(smoothstep(0.0, 0.14, sat - max(0.55 - l0, 0.14)), smoothstep(0.1, 0.9, (seen.a - 1.0) / 0.06));
+        let dyed = max(smoothstep(0.0, 0.14, sat - max(0.55 - l0, 0.14)), smoothstep(0.1, 0.9, (seen.a - 1.0) / 0.06) * step(seen.a, 1.1));
         let navy = day * smoothstep(0.0, 0.10, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0)) * (1.0 - dyed);
         c = mix(c, l0 * vec3f(0.97, 1.0, 1.05), 0.80 * navy);
         // (brown earth under the blue of an evening sky turned purple: its red and blue come down towards the green)
