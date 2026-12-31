@@ -267,7 +267,7 @@ impl Rig {
         // --- the clothed body
         let nodes = m.bone_nodes();
         let v = &m.rest.vertices;
-        // (0 the trunk, 1 legs, 2 the head, 3 hair, 4 the rest)
+        // (0 the trunk, 1 legs, 2 the head, 3 hair, 4 the rest, 5 the neck)
         let mut part = vec![4u8; v.len()];
         for (i, p) in part.iter_mut().enumerate() {
             let (b, w) = m.influence(i);
@@ -278,6 +278,7 @@ impl Rig {
                 _ if name.starts_with("upperarm") && v[i].pos[0].abs() < arms[0].shoulder.x.abs() => 0,
                 _ if name.starts_with("thigh") => 1,
                 "head" => 2,
+                "neck_01" => 5,
                 _ => 4,
             };
         }
@@ -297,7 +298,9 @@ impl Rig {
         let back = -most(&|p, t| (t == 0 && p[1] > sh - 0.36 * k && p[1] < sh + 0.02 * k && p[0].abs() < 0.13 * k).then_some(-p[2]), 0.05);
         let hip = most(&|p, t| (t < 2 && p[1] > 0.62 * k && p[1] < 1.02 * k).then_some(p[0].abs()), 0.10);
         let at = |i: u32| Vec3::from(v[i as usize].pos);
-        let trunk = m.rest.indices.chunks_exact(3).filter(|t| t.iter().all(|i| part[*i as usize] == 0)).map(|t| [at(t[0]), at(t[1]), at(t[2])]).collect();
+        // (with what goes from a shoulder up to the neck: a jacket some metres off has one large facet there, and without it a
+        // strap lay in the hole)
+        let trunk = m.rest.indices.chunks_exact(3).filter(|t| t.iter().all(|i| matches!(part[*i as usize], 0 | 5)) && t.iter().any(|i| part[*i as usize] == 0)).map(|t| [at(t[0]), at(t[1]), at(t[2])]).collect();
         Some(Rig { spine: path(chest), chest_rest: world(chest), neck, head, arms, k, top: height, front, hip, back, bagged: m.prims.iter().any(|p| p.material.contains("bag")), trunk })
     }
 
@@ -325,6 +328,28 @@ impl Rig {
             }
         }
         out
+    }
+
+    /// The triangles of the clothed trunk that reach into a box.
+    pub fn near(&self, lo: Vec3, hi: Vec3) -> Vec<[Vec3; 3]> {
+        self.trunk.iter().filter(|t| t[0].min(t[1]).min(t[2]).cmple(hi).all() && t[0].max(t[1]).max(t[2]).cmpge(lo).all()).copied().collect()
+    }
+
+    /// How far the outermost of `cloth` lies out from `p` along `n`, within `most` either way (0: none is farther out).
+    pub fn over(cloth: &[[Vec3; 3]], p: Vec3, n: Vec3, most: f32) -> f32 {
+        let hit = |[a, b, c]: &[Vec3; 3]| {
+            let (e, f) = (*b - *a, *c - *a);
+            let h = n.cross(f);
+            let det = e.dot(h);
+            if det.abs() < 1e-12 {
+                return None;
+            }
+            let u = (p - *a).dot(h) / det;
+            let q = (p - *a).cross(e);
+            let (v, r) = (n.dot(q) / det, f.dot(q) / det);
+            (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && r > 0.0 && r < most).then_some(r)
+        };
+        cloth.iter().filter_map(hit).fold(0.0, f32::max)
     }
 
     pub fn shoulder(&self) -> Vec3 {

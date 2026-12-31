@@ -1572,6 +1572,11 @@ fn lit(s_in: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         // there, or every layer of cards reflects the whole sky and black hair turns grey.
         refl_w = env_brdf(f0, rough, max(nov, 0.4)) * (1.0 - rough * 0.6) * s.sss.z * 0.42 * s_ao;
     }
+    if (dot(sheen, sheen) > 0.0 && coat <= 0.0) {
+        // (matt cloth is threads that shade one another: it mirrors no sky as a wall of the same roughness would. On navy that
+        // mirror was brighter than the cloth itself, and where a jacket turned from the sky to the street it went black in clouds)
+        refl_w *= mix(1.0, 0.4, smoothstep(0.55, 0.8, rough));
+    }
     // (the part that grows towards a grazing angle stays white, whatever colour the metal has)
     let edge_w = min(env_brdf(0.0, rough, mix(nov_s, max(nov_s, 0.45), s.foliage)) * (1.0 - rough * 0.6), refl_w);
     col += refl * mix(vec3f(edge_w), vec3f(refl_w), g_metal);

@@ -525,8 +525,13 @@ fn heels_stay_under_a_robe() {
         let y0 = |v: usize| rest[v].pos[1];
         let simulated = |v: usize| cm.map[v][0] != u32::MAX;
         let feet: Vec<usize> = (0..rest.len()).filter(|&v| !simulated(v) && y0(v) < 0.45 && rest[v].pos[0].abs() < 0.3).collect();
-        // (the outside of the robe, not the turned-in hem)
+        // (the outside of the robe, not the turned-in hem nor the inside, which is the same cloth once more)
+        let mut known = std::collections::HashSet::new();
         let robe: Vec<[usize; 3]> = m.rest.indices.chunks(3).map(|t| [t[0] as usize, t[1] as usize, t[2] as usize]).filter(|t| {
+            let mut at = t.map(|v| rest[v].pos.map(f32::to_bits));
+            at.sort_unstable();
+            known.insert(at)
+        }).filter(|t| {
             let q = t.map(|v| Vec3::from(rest[v].pos));
             t.iter().all(|&v| simulated(v) && y0(v) < 0.8) && (q[1] - q[0]).cross(q[2] - q[0]).dot((q[0] + q[1] + q[2]).with_y(0.0)) > 0.0
         }).collect();

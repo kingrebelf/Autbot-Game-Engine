@@ -214,7 +214,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
         "robe" | "kimono" => {
             let k = k == "kimono";
             Style {
-                pat: Pattern { neck: [0.84, 0.06, if k { 0.75 } else { 0.5 }], sleeve: if k { 4.2 } else { 4.4 }, hem: -7.3, ease: 0.26, fall: 0.06, arm_r: if k { [1.1, 1.25, 1.5] } else { [1.0, 1.05, 1.15] }, slack: [0.03, 0.0, 0.02], flare: if k { 0.15 } else { 1.3 }, swing: 0.85, hand: hand(0.35), ..top },
+                pat: Pattern { neck: [0.84, 0.06, if k { 0.75 } else { 0.5 }], sleeve: if k { 4.2 } else { 4.4 }, hem: -7.3, ease: 0.26, fall: 0.06, arm_r: if k { [1.1, 1.05, 1.15] } else { [1.0, 1.05, 1.15] }, bag: if k { 1.5 } else { 0.0 }, slack: [0.03, 0.0, 0.02], flare: if k { 0.15 } else { 1.3 }, swing: 0.85, hand: hand(0.35), ..top },
                 cut: "tunic", stuff: if k { "satin" } else { "wool" }, thick: 0.0026, share: 1.9, edging: if k { 0.55 } else { 0.24 }, ..Default::default()
             }
         }
@@ -489,7 +489,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
     if matches!(k, "shirt" | "blouse") {
         trim::cuffs(&mut m, pat.sleeve);
     }
-    trim::hem(&mut m, st.thick, if fine.small { 0.016 } else { 0.010 });
+    trim::hem(&mut m, st.thick, if fine.small { 0.016 } else { 0.010 }, pat.leg.is_none() && pat.hem < -1.9);
     let look = dye(st.cut, color);
     let mat = if k.contains("leather") || g.fabric == "leather" { Mat::Leather(k.into()) } else { cloth(if k == "jeans" { "denim" } else { k }) };
     let upper = |c: &Cloth, t: &[u32; 3]| skirt.is_none() || t.iter().all(|&i| c.v[i as usize].hang <= 1e-4);
@@ -555,7 +555,12 @@ fn pin(p: &mut Piece, m: &Made, ward: &Wardrobe, hem: f32) {
             };
             let (up, low) = (to(j[0], j[1]), to(j[1], j[2]));
             let (t, off) = if up.1 < low.1 { up } else { (1.0 + low.0, low.1) };
-            let free = sstep(0.55, 1.05, off / b.unit) * sstep(0.35, 0.95, t);
+            // (what lies over the arm stays on it: free as well, it was drawn round the arm by the bag and folded over in teeth)
+            let along = (j[2] - j[1]).normalize();
+            let from = (*v - j[1]).reject_from_normalized(along);
+            let down = Vec3::NEG_Y.reject_from_normalized(along).normalize_or(Vec3::NEG_Y);
+            let under = sstep(-0.6, 0.2, from.dot(down) / from.length().max(1e-4));
+            let free = sstep(0.55, 1.05, off / b.unit) * sstep(0.35, 0.95, t) * under;
             p.pin[k] = 1.0 - free;
         }
     }
@@ -1241,7 +1246,7 @@ fn apron(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine, worn: &[(Pi
     } else {
         m.lie_over(&skirts, 0.35 * ward.body.unit, ward.body.at("thigh_l").y);
     }
-    trim::hem(&mut m, 0.0016, 0.012);
+    trim::hem(&mut m, 0.0016, 0.012, false);
     let stuff = stuff_of(g, "linen", &tailor::LONG);
     let mut piece = tailor::piece(&m, "apron", cloth("apron"), &Look { tint: g.color, ..Default::default() }, &tailor::LONG, false, |_, _| true, Some(18.0));
     piece.stuff = Some(Stuff { span: [0.1, 0.1], ..stuff });
@@ -1341,7 +1346,7 @@ fn over(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
     let h = Hand { stiff: stuff.stiff() * 0.8, rounds: fine.rounds * 3 / 2, gap: 0.004, grip: 0.4, wraps: true, bare: false };
     let (hem, gap, wide) = if shawl { (1.6, 0.35, 0.3) } else { (-5.6, 0.62, 1.3) };
     let mut m = tailor::cloak(ward, hem, gap, wide, &h, (fine.count * if shawl { 0.7 } else { 1.05 }) as usize, r.seed);
-    trim::hem(&mut m, 0.0040, 0.02);
+    trim::hem(&mut m, 0.0040, 0.02, false);
     let mut piece = tailor::piece(&m, &g.kind, cloth(&g.kind), &Look { tint: g.color, ..Default::default() }, &tailor::LONG, false, |_, _| true, Some(24.0));
     piece.stuff = Some(Stuff { span: [0.1, 0.1], ..stuff });
     let mut extra = vec![];

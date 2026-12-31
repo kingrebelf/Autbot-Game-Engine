@@ -396,8 +396,10 @@ pub fn cuffs(m: &mut Made, sleeve: f32) {
     }
 }
 
-/// Turn every open edge in: the cloth's thickness shows, and a hem's depth of its inside.
-pub fn hem(m: &mut Made, thick: f32, deep: f32) {
+/// Turn every open edge in: the cloth's thickness shows, and a hem's depth of its inside. `open`: its hanging part is
+/// drawn from inside as well (the inside of what hangs open, mod.rs), so nothing is turned in there: in a skirt that
+/// swings, that strip came out through the front in dark and pale splinters.
+pub fn hem(m: &mut Made, thick: f32, deep: f32, open: bool) {
     let c = &mut m.cloth;
     let nrm = c.normals();
     let near = c.near();
@@ -435,7 +437,7 @@ pub fn hem(m: &mut Made, thick: f32, deep: f32) {
             // faces the wrong way and stood through the sleeve in splinters)
             let rolled = nrm[i].dot((v.p - middle).normalize_or_zero()) < -0.3 || len < 0.0025 || near[i].iter().any(|&j| nrm[j as usize].dot(nrm[i]) < 0.0);
             for (r, &(down, into)) in turns.iter().enumerate() {
-                let (down, into) = if rolled { (0.0, 0.0) } else { (down, into) };
+                let (down, into) = if rolled { (0.0, 0.0) } else if open && v.hang > 0.8 { (down.min(1.0), into.min(0.0008)) } else { (down, into) };
                 let mut q = Cv { p: v.p - nrm[i] * (thick * down) + d * into, b: v.b + db * into.max(0.0), ..v };
                 if into > 0.002 {
                     // (what is turned in stays under the cloth where that bends away: in the hollow at a collar bone)
@@ -459,7 +461,11 @@ pub fn hem(m: &mut Made, thick: f32, deep: f32) {
             let mut top = (l[k], l[j]);
             for r in &rows {
                 let (a, b) = (r[k], r[j]);
-                c.tris.extend([[top.1, top.0, a], [top.1, a, b]]);
+                // (nor where nothing is turned in)
+                let same = |i: u32, j: u32| c.v[i as usize].p == c.v[j as usize].p;
+                if !(same(top.0, a) && same(top.1, b)) {
+                    c.tris.extend([[top.1, top.0, a], [top.1, a, b]]);
+                }
                 top = (a, b);
             }
         }

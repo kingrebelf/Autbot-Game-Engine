@@ -600,6 +600,42 @@ fn over_shoulder(r: &Rig, x: f32, mid: Vec3, from: f32, to: f32, n: usize) -> Ve
         .collect()
 }
 
+/// Lift a strap `wide` across onto the clothes wherever they stand out above it. Its line was taken in one plane and then
+/// evened out, but the few large facets of somebody some metres off bulge beside that line and between its points: the strap
+/// went under the back of a jacket right above the sack, and what was left of it stood there like two ears.
+fn lifted(r: &Rig, path: &mut [(Vec3, Vec3)], wide: f32) {
+    let last = path.len() - 1;
+    let (lo, hi) = path.iter().fold((Vec3::MAX, Vec3::MIN), |b, p| (b.0.min(p.0), b.1.max(p.0)));
+    let cloth = r.near(lo - 0.08, hi + 0.08);
+    const ACROSS: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
+    let need: Vec<[f32; 5]> = (0..=last)
+        .map(|i| {
+            let (p, n) = path[i];
+            let (before, after) = (path[i.saturating_sub(1)].0, path[(i + 1).min(last)].0);
+            let side = (after - before).cross(n).normalize_or(Vec3::X) * wide * 0.5;
+            let from = [p.lerp(before, 0.5), p, p.lerp(after, 0.5)];
+            let round = wide.max((after - before).length()) * 0.5 + 0.055;
+            let cloth: Vec<[Vec3; 3]> = cloth.iter().filter(|t| t[0].min(t[1]).min(t[2]).cmple(p + round).all() && t[0].max(t[1]).max(t[2]).cmpge(p - round).all()).copied().collect();
+            ACROSS.map(|x| from.iter().map(|q| Rig::over(&cloth, *q + side * x, n, 0.05)).fold(0.0, f32::max))
+        })
+        .collect();
+    // (it lies on the slope from the shoulder up to the neck: level across, one edge was in the cloth and the other in the air)
+    let mut slope: Vec<f32> = need.iter().map(|d| ((d[4] - d[0]) / wide).clamp(-0.8, 0.8)).collect();
+    for _ in 0..2 {
+        let q = slope.clone();
+        (1..last).for_each(|i| slope[i] = (q[i - 1] + 2.0 * q[i] + q[i + 1]) / 4.0);
+    }
+    let need: Vec<f32> = need.iter().zip(&slope).map(|(d, s)| d.iter().zip(ACROSS).filter(|(d, _)| **d > 0.0).map(|(d, x)| d - s * x * wide * 0.5).fold(0.0, f32::max)).collect();
+    // (it spans from one high place to the next)
+    let was = path.to_vec();
+    for i in 1..=last {
+        let near = need[i - 1].max(need[(i + 1).min(last)]);
+        let (p, n) = was[i];
+        let side = (was[(i + 1).min(last)].0 - was[i - 1].0).cross(n).normalize_or(Vec3::X);
+        path[i] = (p + n * need[i].max(near * 0.7), (n - side * slope[i]).normalize_or(n));
+    }
+}
+
 /// A backpack on this body: the sack on its back, a pocket, and straps over the shoulders that come back under the arms.
 fn backpack(r: &Rig) -> Mesh {
     let mut m = Mesh::default();
@@ -713,6 +749,9 @@ fn backpack(r: &Rig) -> Mesh {
         // (its joint evened out, the rest as it lies)
         let soft = eased(whole[..root + 4].to_vec(), 3);
         whole[..root + 4].copy_from_slice(&soft);
+        lifted(r, &mut whole, 0.056 * k);
+        let mut path = path;
+        path[..20].copy_from_slice(&whole[root..]);
         let all = whole.len() as f32 - 1.0;
         let wide = |t: f32| (0.062 - 0.020 * (((t * all - root as f32) / (all - root as f32)).max(0.0)).powi(2)) * k;
         pad(&mut m, &whole, &wide, thick, cloth, trim);
@@ -756,7 +795,8 @@ fn shoulder_bag(r: &Rig) -> Mesh {
     let top = s.y - 0.40 * k;
     hide_bag(&mut m, w, d, h, top, bag);
     let strap = dyed(DARK, 0.5);
-    let over = over_shoulder(r, x, mid, -0.05, PI + 0.05, 18);
+    let mut over = over_shoulder(r, x, mid, -0.05, PI + 0.05, 18);
+    lifted(r, &mut over, 0.026 * k);
     let end = |z: f32| (Vec3::new(bag.x, top - 0.03 * k, bag.z + z), Vec3::X);
     let mut path = vec![end(w * 0.62)];
     let first = over[0];

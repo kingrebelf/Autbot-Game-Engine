@@ -22,7 +22,7 @@ use super::{Mat, Piece};
 use glam::Vec3;
 
 /// The colour hair turns to.
-pub const GREY: [f32; 3] = [0.56, 0.55, 0.53];
+pub const GREY: [f32; 3] = [0.575, 0.55, 0.505];
 const DS: f32 = 0.008;
 
 // ------------------------------------------------------------------ what hair must stay out of
@@ -592,6 +592,8 @@ impl Rim {
 struct Nape {
     c: Vec3,
     at: [Option<(f32, f32)>; Rim::N],
+    /// A hood lies there.
+    hood: bool,
 }
 
 impl Nape {
@@ -612,7 +614,7 @@ impl Nape {
             let by: Vec<usize> = [(i + n - 1) % n, i, (i + 1) % n].into_iter().filter(|&j| top[j] > f32::MIN).collect();
             (!by.is_empty()).then(|| (by.iter().map(|&j| top[j]).sum::<f32>() / by.len() as f32, by.iter().map(|&j| out[j]).fold(0.0, f32::max)))
         });
-        Nape { c, at }
+        Nape { c, at, hood: worn.iter().any(|x| x.name.starts_with("hoodie")) }
     }
     /// How far out hair at `q` has to be to fall over that edge and not down behind it.
     fn least(&self, q: Vec3, k: f32) -> f32 {
@@ -779,6 +781,20 @@ impl Head<'_> {
             } else {
                 want
             };
+            // (long hair stays together: it falls behind a shoulder or before it. Each hair by itself slid out over the top of it,
+            // and all of them lay spread to the arms like a cape with a fringe)
+            let want = if self.style == "long" && !self.me.in_fringe(r.q) {
+                let s = if p.x < 0.0 { -1.0 } else { 1.0 };
+                let far = sstep(0.050, 0.095, p.x.abs() / self.k) * sstep(0.0, 0.035, chin + 0.01 * self.k - p.y);
+                // (not where it comes over a collar, and not on a hood, which is wider than the neck all the way down: drawn in
+                // there, it went down inside)
+                let clear = Vec3::new(p.x - self.nape.c.x, 0.0, p.z - self.nape.c.z).length() - self.nape.least(p, self.k);
+                let far = if self.nape.hood { 0.0 } else { far * sstep(0.0, 0.025 * self.k, clear) };
+                let ahead = if p.z > self.nape.c.z + 0.030 * self.k { 0.55 } else { -0.55 };
+                (want + Vec3::new(-s * 0.95, 0.0, ahead) * far).normalize_or(want)
+            } else {
+                want
+            };
             dir = (dir * c.stiff + want * (1.0 - c.stiff)).normalize_or(want);
             // hair hangs down the sides of the face, not in front of it
             if long && p.y < ward.body.marks.eyes[0].y + 0.055 * self.k && !self.me.in_fringe(r.q) {
@@ -807,7 +823,7 @@ impl Head<'_> {
             for _ in 0..2 {
                 if let Some(h) = self.around.at(x) {
                     let up = c.high * sstep(0.0, if long { 0.07 } else { 0.02_f32.min(c.len * 0.5) }, s + ds);
-                    let up = if x.y < chin { up.max(0.003) } else { up.max(0.001) };
+                    let up = if x.y < chin { up.max(0.007) } else { up.max(0.001) };
                     if h.d < up {
                         // (a little at a time: near an ear or a collar the surface is not one)
                         x += h.n * (up - h.d).min(1.2 * DS);
@@ -1002,6 +1018,13 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
         let inside = |i: u32, up: f32| rim.above(p.pos[i as usize] - Vec3::Y * up) && h.around.at(p.pos[i as usize]).is_none_or(|x| x.hat > 0.0);
         p.tris.retain(|t| !t.iter().all(|&i| inside(i, up)) && !t.iter().any(|&i| inside(i, 3.0 * up)));
         p.compact();
+        // (only the middle of a curl or a ribbon was kept under the cloth so far: its corners stood through the edge of a
+        // headcloth as black specks)
+        for q in p.pos.iter_mut() {
+            if let Some(x) = h.around.at(*q).filter(|x| x.hat > 0.0 && x.q.y > 6.9) {
+                *q -= x.n * (x.d - (x.hat - 0.0035).max(0.001)).max(0.0);
+            }
+        }
     }
     if matches!(style, "long" | "bob" | "ponytail") {
         // free below the ears for long hair, below the tie for a ponytail
@@ -1793,6 +1816,9 @@ fn afro(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, short: 
         let lump = 1.0 + 0.10 * (q.x * 7.0 + m.line[1] * 5.0).sin() * (q.y * 6.0 + m.line[2] * 7.0).sin() + 0.05 * (q.z * 13.0 + q.y * 9.0).sin();
         // (thinner at the nape and over the ears, fullest on the crown)
         thick * lump * (0.35 + 0.65 * sstep(6.7, 7.9, q.y)) * (0.25 + 0.75 * grow) * (1.0 - 0.4 * m.back.max(0.0) * sstep(7.7, 8.1, q.y))
+            // (a headcloth presses it flat and lets it up again before its edge, hats.rs: at its full height right there it
+            // swelled over the cloth, which was full of black holes)
+            * if h.scarf { 0.12 + 0.88 * sstep(0.02, 0.75, q.z - 0.62 - 0.42 * (q.y - 7.45)) } else { 1.0 }
     };
     let faded = h.faded;
     let grow = |q: Vec3| scalp(q, m.back, m.line) * if faded { sstep(7.72, 7.98, q.y) } else { 1.0 };
@@ -1871,6 +1897,35 @@ mod tests {
         // it recedes at the temples before the middle
         let r = |x: f32, back: f32| scalp(Vec3::new(x, 8.12, 0.95), back, [0.5, 0.0, 0.5]);
         assert!(r(0.36, 0.0) > 0.9 && r(0.36, 0.8) < 0.1);
+    }
+
+    /// Curls stay under a headcloth: no corner of a tuft stands out through it. (The very edge aside, where hair comes out.)
+    #[test]
+    fn no_hair_stands_through_a_headcloth() {
+        for (seed, style) in [(3, "afro"), (9, "afro"), (12, "curly"), (5, "short"), (21, "bob")] {
+            let v = json!({"seed": seed, "sex": 1, "age": 35, "year": 1200, "region": "middle_east", "hair": {"style": style, "color": "black"}, "clothing": ["robe", "headscarf", "shoes"]});
+            let c = generate(&profile::resolve(&v).unwrap());
+            let mid = c.body.at("head") + Vec3::Y * 0.09;
+            let hats: Vec<[Vec3; 3]> = c.pieces.iter().filter(|p| p.name.starts_with("hat")).flat_map(|p| p.tris.iter().map(|t| t.map(|i| p.pos[i as usize]))).collect();
+            let hair = hair_of(&c);
+            let (mut under, mut out) = (0, 0);
+            for q in hair.pos.iter().step_by(3).filter(|q| q.y > mid.y - 0.09) {
+                let (d, far) = ((*q - mid).normalize(), (*q - mid).length());
+                // (the outermost cloth on the line from the middle of the head)
+                let cloth = hats.iter().filter_map(|[a, b, c]| {
+                    let (e, f) = (*b - *a, *c - *a);
+                    let h = d.cross(f);
+                    let det = e.dot(h);
+                    let s = mid - *a;
+                    let (u, w) = (s.dot(h) / det, d.dot(s.cross(e)) / det);
+                    (det.abs() > 1e-12 && u >= 0.0 && w >= 0.0 && u + w <= 1.0).then(|| f.dot(s.cross(e)) / det)
+                }).fold(0.0f32, f32::max);
+                under += (cloth > 0.0) as usize;
+                out += (cloth > 0.0 && far > cloth + 0.0005) as usize;
+            }
+            println!("HEADCLOTH {seed} {style}: {out} of {under}");
+            assert!(under > 300 && out * 100 <= under, "{style}: {out} of {under} places of the hair stand out through the cloth");
+        }
     }
 
     /// In a bowed or turned head the hair stays on the skin: the back of the head goes partly with the neck there, and hair

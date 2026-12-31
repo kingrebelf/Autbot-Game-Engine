@@ -367,8 +367,11 @@ fn walk_in_a_skirt(profile: serde_json::Value, swing: f32, fps: f32, mut look: i
             .collect();
         let hem = at.iter().map(|p| p.y).fold(f32::MAX, f32::min);
         // (each with how far in front the hindmost of its corners is at rest)
+        // (the outside alone: the inside is the same corners the other way round, and a pleat's would face forwards behind a leg)
+        let mut known = std::collections::HashSet::new();
         let cloth: Vec<([Vec3; 3], f32)> = tris
             .iter()
+            .filter(|t| { let mut k = **t; k.sort_unstable(); known.insert(k) })
             .filter(|t| t.iter().all(|i| (dress.start..dress.start + dress.count).contains(i)))
             .map(|t| (t.map(|i| at[(i - dress.start) as usize]), t.iter().map(|i| pos[*i as usize].z).fold(f32::MAX, f32::min)))
             .collect();
@@ -617,6 +620,15 @@ fn a_wide_sleeve_hangs_from_a_lifted_arm() {
     println!("SLEEVE {} loose, {:.0} mm down, longest {torn:.2}", left.len(), -mean * 1000.0);
     assert!(mean < -0.02, "the loose cloth hangs {:.0} mm lower than a stiff bag", -mean * 1000.0);
     assert!(torn < 2.0, "a thread is {torn} times as long");
+    // below the forearm it is a flat bag, not a tube
+    let fore = (b - a).normalize();
+    let side = fore.cross(Vec3::Y).normalize();
+    let below: Vec<(f32, f32)> = (0..m.rest.len()).filter(|&i| m.sleeve[i] && m.rest[i].x > 0.0).map(|i| st.target[i] + Vec3::new(off[i][0], off[i][1], off[i][2]) - a).filter(|q| (0.4..0.9).contains(&(q.dot(fore) / (b - a).length()))).map(|q| (-q.y, q.dot(side))).collect();
+    let deep = below.iter().map(|q| q.0).fold(0.0, f32::max);
+    let half = below.iter().filter(|q| q.0 > deep * 0.5);
+    let wide = half.clone().map(|q| q.1).fold(f32::MIN, f32::max) - half.map(|q| q.1).fold(f32::MAX, f32::min);
+    println!("SLEEVE {:.0} mm deep, {:.0} mm wide in its lower half", deep * 1000.0, wide * 1000.0);
+    assert!(deep > 0.15 && wide < deep, "{:.0} mm deep, {:.0} mm wide", deep * 1000.0, wide * 1000.0);
 }
 
 /// Places of the drawn hair below the chin that lie under what the person wears, and all of them, after a head has turned
@@ -698,4 +710,54 @@ fn long_hair_lies_on_a_hood_and_not_in_it() {
         }
         assert!(under as f32 <= most * all as f32, "head turned {turn}: {under} of {all} places of hair under the clothes");
     }
+}
+
+/// People with their cloth simulated, for looking at: `PROFILE='{"seed":5,...}' CLIPS=idle,idle_fold_arms VIEWS=0,90,180
+/// SIZE=500 SHEET=/tmp/cloth.png cargo test cloth_sheet -- --ignored`. A row for each clip.
+#[test]
+#[ignore]
+fn cloth_sheet() {
+    use crate::charstudio::human::clips::tests::{model_of, Sheet};
+    let env = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
+    let profile: serde_json::Value = serde_json::from_str(&env("PROFILE", r#"{"seed": 5, "sex": "male", "age": 34, "year": 1600, "region": "east_asia", "clothing": ["kimono"]}"#)).unwrap();
+    let c = human::generate(&resolve(profile.clone()));
+    let model = model_of(profile);
+    let (pos, tris, inf, parts, body) = as_model(&c);
+    let infl = |v: usize| inf[v];
+    let m = sim::build(&ModelSrc { pos: &pos, tris: &tris, inf: &infl, parts, bones: bones(&c), body, cell_cloth: 0.05, cell_hair: 0.032 });
+    let clips = env("CLIPS", "idle,idle_fold_arms,walk");
+    let clips: Vec<&str> = clips.split(',').collect();
+    let views: Vec<f32> = env("VIEWS", "0,90,180").split(',').map(|s| s.parse::<f32>().unwrap().to_radians()).collect();
+    let size: usize = env("SIZE", "500").parse().unwrap();
+    let (w, h) = (size * views.len(), size * clips.len());
+    let mut sh = Sheet { w, h, px: vec![[205, 210, 215]; w * h], z: vec![f32::MIN; w * h] };
+    let flat: Vec<u32> = tris.iter().flatten().copied().collect();
+    let color: Vec<u32> = c.pieces.iter().enumerate().flat_map(|(k, p)| std::iter::repeat_n([0x8090c0u32, 0x6a5040, 0x907050, 0x508060][k % 4], p.pos.len())).collect();
+    for (r, clip) in clips.iter().enumerate() {
+        let i = model.clip(clip).unwrap_or_else(|| panic!("no clip {clip}"));
+        let mut st = State::new(&m);
+        let mut pal = vec![];
+        for f in 0..120 {
+            let mut of = vec![];
+            model.palette(&model.pose(Some(i), (f as f32 / 30.0) % model.clips[i].duration), &mut of);
+            // (the file may list the bones in another order)
+            pal = c.body.bones.iter().map(|b| model.bone_nodes().iter().position(|n| model.names[n.0] == b.name).map_or(Mat4::IDENTITY, |k| of[k])).collect();
+            sim::step(&m, &mut st, &pal, &Params::default(), 1.0 / 30.0);
+        }
+        let mut off = vec![];
+        sim::offsets(&m, &st, if env("SIM", "1") == "0" { 0.0 } else { 1.0 }, &mut off);
+        let verts: Vec<crate::treegen::Vertex> = (0..pos.len())
+            .map(|v| {
+                let (b, w) = inf[v];
+                let mut p: Vec3 = (0..4).filter(|k| w[*k] > 0.0).map(|k| pal[b[k] as usize].transform_point3(pos[v]) * w[k]).sum();
+                p += sim::vertex_offset(m.map[v], &off).map_or(Vec3::ZERO, |x| x.0);
+                crate::treegen::Vertex { pos: p.to_array(), normal: 0, color: color[v], uv: [0.0; 2], flags: 0 }
+            })
+            .collect();
+        for (k, v) in views.iter().enumerate() {
+            sh.draw(&flat, &verts, (k * size, r * size), size, *v, 2.05);
+        }
+    }
+    let raw: Vec<u8> = sh.px.iter().flatten().copied().collect();
+    image::save_buffer(env("SHEET", "/tmp/cloth.png"), &raw, w as u32, h as u32, image::ExtendedColorType::Rgb8).unwrap();
 }

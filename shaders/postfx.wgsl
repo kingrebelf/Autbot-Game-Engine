@@ -521,9 +521,12 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
         base = vec2i(i.clip.xy);
         cur = textureLoad(t_a, base, 0).rgb;
     }
-    if (G.light3.z < 0.5 || G.light.w < 0.5) { return vec4f(finite3(cur), 1.0); }
+    // (over 1: how blue a cloth is by itself, entity.wgsl `g_dye`)
+    let marked = textureLoad(t_a, clamp(base, vec2i(0), dims - 1), 0).a;
+    let dye = clamp(marked, 1.0, 2.0);
+    if (G.light3.z < 0.5 || G.light.w < 0.5) { return vec4f(finite3(cur), dye); }
     // (rain and snow in front of this pixel, new every frame: precip.wgsl takes them off the alpha)
-    let fresh = smoothstep(0.0, 0.30, 1.0 - clamp(textureLoad(t_a, clamp(base, vec2i(0), dims - 1), 0).a, 0.0, 1.0)) * 0.85;
+    let fresh = smoothstep(0.0, 0.30, 1.0 - clamp(marked, 0.0, 1.0)) * 0.85;
     var dmax = 0.0;
     var nearest = base;
     var m1 = vec3f(0.0);
@@ -560,7 +563,7 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
         puv = i.uv - own;
         pc.w = 1.0;
     }
-    if (pc.w <= 0.0 || any(puv < vec2f(0.0)) || any(puv > vec2f(1.0))) { return vec4f(finite3(cur), 1.0); }
+    if (pc.w <= 0.0 || any(puv < vec2f(0.0)) || any(puv > vec2f(1.0))) { return vec4f(finite3(cur), dye); }
     var hist = to_ycocg(finite3(history_sample(puv)));
     // variance clipping towards the neighbourhood mean
     // Where the picture does not move, nothing is lost by trusting the history more: with a tight box the few samples
@@ -582,7 +585,8 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     let blend = max(max(select(mix(0.08, 0.04, calm), 0.02 + 0.2 * conf, up), fresh), young);
     let wc = blend / (1.0 + luma(cur));
     let wh = (1.0 - blend) / (1.0 + luma(h));
-    return vec4f(max(finite3((cur * wc + h * wh) / (wc + wh)), vec3f(0.0)), 1.0);
+    let dye_was = clamp(textureSampleLevel(t_b, s_clamp, puv, 0.0).a, 1.0, 2.0);
+    return vec4f(max(finite3((cur * wc + h * wh) / (wc + wh)), vec3f(0.0)), mix(dye_was, dye, blend));
 }
 
 // Camera motion for an external upscaler (DLSS, dlss.rs): this pixel's unjittered screen position minus where
@@ -951,7 +955,8 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     ipx = vec2i(uv * ddims);
     let bloom = textureSampleLevel(t_b, s_clamp, uv, 0.0).rgb;
     let k = G.light2.x;
-    let centre = mix(textureSampleLevel(t_a, s_clamp, uv, 0.0).rgb, bloom, k);
+    let seen = textureSampleLevel(t_a, s_clamp, uv, 0.0);
+    let centre = mix(seen.rgb, bloom, k);
     // Local exposure: the eye settles on each part of a scene. Where the surroundings (the wide blur of the bloom) are
     // darker than the picture's mean they are opened up a little, brighter ones held back.
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
@@ -1030,7 +1035,12 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         c = l0 + (c - l0) * (1.0 + day * (0.06 * (1.0 - sat) - 0.22 * smoothstep(0.35, 0.85, sat) * smoothstep(-0.02, 0.10, max(c.g, c.b) - c.r)));
         let hi = l0 * l0 * l0;
         // (the curve strengthens what little blue the shade holds, most of all in the darkest tones, where it read as navy)
-        let navy = day * smoothstep(0.0, 0.10, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0));
+        // (what is blue itself keeps it: grey things under the sky are a little blue, the darker the more, up to 0.47 at a
+        // brightness of 0.06, 0.3 at 0.12 and still 0.25 at 0.3 for a wide road between towers; navy cloth has 0.5 at 0.16. Made grey as well, a blue
+        // jacket was bright blue in the sun and black where its shade began)
+        // (blue cloth says so itself: half in the sun it is no bluer than a road, and was grey there in patches like dust)
+        let dyed = max(smoothstep(0.0, 0.14, sat - max(0.55 - l0, 0.14)), smoothstep(0.1, 0.9, (seen.a - 1.0) / 0.06));
+        let navy = day * smoothstep(0.0, 0.10, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0)) * (1.0 - dyed);
         c = mix(c, l0 * vec3f(0.97, 1.0, 1.05), 0.80 * navy);
         // (brown earth under the blue of an evening sky turned purple: its red and blue come down towards the green)
         // (what has more red as well as more blue than green gives up its blue, down to its green and no further: turned
@@ -1038,8 +1048,9 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         // to the blue alone, goes by the mean, or it is left lilac)
         let both = smoothstep(0.0, 0.03, min(c.r, c.b) - c.g);
         // (and brick, with less blue than green, is not purple at all)
+        // (nor is what is blue itself: half in the sun, a navy jacket had patches of teal)
         let mag = 1.2 * max(0.5 * (c.r + c.b) - c.g, 0.0) * smoothstep(0.0, 0.03, c.b - c.g);
-        let unpurple = mix(vec3f(-0.5, 0.5, -0.9) * mag, vec3f(0.0, 0.0, -0.9 * max(c.b - c.g, 0.0)), both);
+        let unpurple = mix(vec3f(-0.5, 0.5, -0.9) * (mag * (1.0 - dyed)), vec3f(0.0, 0.0, -0.9 * max(c.b - c.g, 0.0)), both);
         c += unpurple * (day * (1.0 - smoothstep(0.30, 0.60, l0)) * (1.0 - smoothstep(0.30, 0.55, sat)));
         c = clamp(c + day * hi * vec3f(0.008, 0.003, -0.006), vec3f(0.0), vec3f(1.0));
         // AgX rolls the highlights off so early that a white car in the sun ended at 0.75, under a mean of 0.5: no white, no
@@ -1065,8 +1076,8 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         // (vivid red paint keeps its strength; red rock and earth in the shade give up more)
         let hold = -0.22 * mix(1.0, 0.1, red * smoothstep(0.62, 0.85, xs)) - 0.36 * red * (1.0 - smoothstep(0.18, 0.40, xl)) * (1.0 - smoothstep(0.62, 0.85, xs));
         let gain = mix(0.22 * (1.0 - xs) * smoothstep(0.08, 0.40, xl), hold, max(yellow, red));
-        // (asphalt and stone in the shade are lit by the sky alone; an eye standing there sees them grey. Blue paint stays)
-        let cool = smoothstep(0.0, 0.05, x.b - x.r) * (1.0 - smoothstep(0.18, 0.38, xl)) * (1.0 - smoothstep(0.50, 0.70, xs));
+        // (asphalt and stone in the shade are lit by the sky alone; an eye standing there sees them grey. Blue paint and dyes stay)
+        let cool = smoothstep(0.0, 0.05, x.b - x.r) * (1.0 - smoothstep(0.18, 0.38, xl)) * (1.0 - smoothstep(0.50, 0.70, xs)) * (1.0 - dyed);
         c = clamp(xl + (x - xl) * (1.0 + punch * mix(gain, -0.50, cool)), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);

@@ -4025,6 +4025,18 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Polished things that are no cars (metal, chrome, pearl, varnish: `data.shading`) mirror the ground they stand on with
   their own shadow on it, and the trees and houses round them, where they showed one flat colour below the horizon. The
   built-in sphere, cylinder and cone have more sides, and coated office glass gives back a little less of the sky's blue.
+- People: the straps of a backpack or shoulder bag lie on the clothes all the way (on people some metres off they went under
+  the back of the jacket right above the sack, and what was left stood there like two ears). A kimono's sleeve is a flat bag
+  that hangs below the forearm, not a wide tube that puffed out at the elbow. Navy and blue cloth stays blue in the shade
+  (the colour grade took it for asphalt lit by the sky, and a blue jacket went black in clouds). Robes, gowns and skirts are drawn from the
+  inside as well: under a robe lifted by the wind the far side was missing, and its hem hung there like a wire.
+- People: straps follow the slope from the shoulder up to the neck on every build. Navy cloth is even where sun and shade
+  meet: cloth now tells the last pass that it is blue by itself, and is no longer greyed there in patches like dust. The
+  turned-in hem of a swinging skirt no longer comes out through its front in splinters. Long hair falls behind a shoulder
+  or before it and stays together, it lay spread to the arms like a cape. Tight curls stay under a headcloth, and grey hair
+  is less blue.
+- Faces at rest no longer pout: the measured shapes left the corners of many women's mouths up to 4 mm low, and they are
+  level now. Long hair that lies over a hood or a collar stays on top of it.
 
 ## 0.1.0
 
