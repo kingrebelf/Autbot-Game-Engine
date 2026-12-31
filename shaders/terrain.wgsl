@@ -2743,7 +2743,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (feather moss lies in cushions and mats over the needles of a spruce wood, a step to a room across)
     var feather = 0.0;
     if (forest > 0.3 && conif > 0.3 && dist < 160.0) {
-        feather = smoothstep(0.16, 0.30, tnoise3(wp, 1, 2u, 0x7f8u).x + 0.55 * tnoise3(wp, 1, 0u, 0x7f9u).x + 0.25 * (var2 - 0.5) + 0.30 * (fray - 0.5)) * smoothstep(0.3, 0.8, conif) * (1.0 - smoothstep(90.0, 160.0, dist));
+        feather = smoothstep(0.16, 0.30, 0.85 * tnoise3(wp, 1, 2u, 0x7f8u).x + 0.75 * tnoise3(wp, 1, 0u, 0x7f9u).x + 0.35 * tnoise3(wp, 5, 0u, 0x7fau).x + 0.25 * (var2 - 0.5) + 0.30 * (fray - 0.5)) * smoothstep(0.3, 0.8, conif) * (1.0 - smoothstep(90.0, 160.0, dist));
     }
     let moss_w = max(smoothstep(0.70, 0.80, moss_raw + rag + (fray - 0.5) * 0.24), feather) * (0.35 + 0.65 * forest) * select(1.0, smoothstep(0.35, 0.8, bs.a.w) * (1.0 - bs.b.w) * (1.0 - bs.d.z) * (1.0 - smoothstep(0.2, 0.6, bs.e.w)), bio);
     // ... and on the ledges and tops of damp rock
