@@ -779,6 +779,16 @@ impl Head<'_> {
             } else {
                 want
             };
+            // (long hair stays together: it falls behind a shoulder or before it. Each hair by itself slid out over the top of it,
+            // and all of them lay spread to the arms like a cape with a fringe)
+            let want = if self.style == "long" && !self.me.in_fringe(r.q) {
+                let s = if p.x < 0.0 { -1.0 } else { 1.0 };
+                let far = sstep(0.050, 0.095, p.x.abs() / self.k) * sstep(0.0, 0.035, chin + 0.01 * self.k - p.y);
+                let ahead = if p.z > self.nape.c.z + 0.030 * self.k { 0.55 } else { -0.55 };
+                (want + Vec3::new(-s * 0.95, 0.0, ahead) * far).normalize_or(want)
+            } else {
+                want
+            };
             dir = (dir * c.stiff + want * (1.0 - c.stiff)).normalize_or(want);
             // hair hangs down the sides of the face, not in front of it
             if long && p.y < ward.body.marks.eyes[0].y + 0.055 * self.k && !self.me.in_fringe(r.q) {

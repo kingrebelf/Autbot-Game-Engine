@@ -489,7 +489,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
     if matches!(k, "shirt" | "blouse") {
         trim::cuffs(&mut m, pat.sleeve);
     }
-    trim::hem(&mut m, st.thick, if fine.small { 0.016 } else { 0.010 });
+    trim::hem(&mut m, st.thick, if fine.small { 0.016 } else { 0.010 }, pat.leg.is_none() && pat.hem < -1.9);
     let look = dye(st.cut, color);
     let mat = if k.contains("leather") || g.fabric == "leather" { Mat::Leather(k.into()) } else { cloth(if k == "jeans" { "denim" } else { k }) };
     let upper = |c: &Cloth, t: &[u32; 3]| skirt.is_none() || t.iter().all(|&i| c.v[i as usize].hang <= 1e-4);
@@ -1246,7 +1246,7 @@ fn apron(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine, worn: &[(Pi
     } else {
         m.lie_over(&skirts, 0.35 * ward.body.unit, ward.body.at("thigh_l").y);
     }
-    trim::hem(&mut m, 0.0016, 0.012);
+    trim::hem(&mut m, 0.0016, 0.012, false);
     let stuff = stuff_of(g, "linen", &tailor::LONG);
     let mut piece = tailor::piece(&m, "apron", cloth("apron"), &Look { tint: g.color, ..Default::default() }, &tailor::LONG, false, |_, _| true, Some(18.0));
     piece.stuff = Some(Stuff { span: [0.1, 0.1], ..stuff });
@@ -1346,7 +1346,7 @@ fn over(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
     let h = Hand { stiff: stuff.stiff() * 0.8, rounds: fine.rounds * 3 / 2, gap: 0.004, grip: 0.4, wraps: true, bare: false };
     let (hem, gap, wide) = if shawl { (1.6, 0.35, 0.3) } else { (-5.6, 0.62, 1.3) };
     let mut m = tailor::cloak(ward, hem, gap, wide, &h, (fine.count * if shawl { 0.7 } else { 1.05 }) as usize, r.seed);
-    trim::hem(&mut m, 0.0040, 0.02);
+    trim::hem(&mut m, 0.0040, 0.02, false);
     let mut piece = tailor::piece(&m, &g.kind, cloth(&g.kind), &Look { tint: g.color, ..Default::default() }, &tailor::LONG, false, |_, _| true, Some(24.0));
     piece.stuff = Some(Stuff { span: [0.1, 0.1], ..stuff });
     let mut extra = vec![];

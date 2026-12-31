@@ -220,7 +220,7 @@ pub fn make(ward: &mut Wardrobe, g: &Garment, k: &str, r: &Resolved, small: bool
         }
         let ws = vec![head; c.v.len()];
         let mut m = tailor::Made { touch: vec![None; c.v.len()], ws, cover: vec![], cloth: c };
-        super::trim::hem(&mut m, 0.0028, 0.012);
+        super::trim::hem(&mut m, 0.0028, 0.012, false);
         let n = m.cloth.normals();
         for (i, v) in m.cloth.v.iter().enumerate() {
             piece.pos.push(v.p);
