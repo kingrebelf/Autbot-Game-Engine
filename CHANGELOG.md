@@ -121,6 +121,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
 ### Stones in brooks
+- Pasture seen from the air: a grazed green has a few large calm tones with fine grain in them instead of dark and light
+  blots all of one size; bare earth in yards has a ragged edge with tufts of grass out in it; the lee of snow ridges seen
+  low over a field no longer turns to grey smoke.
 - Snow close by has a rough crust of knobs and pits, and its wind ripples end before they are finer than a pixel: they had run together to a dark striped patch.
 - A brook's bank seen along its side shows round crumbs of earth instead of strokes.
 - Snow fields show the wind's ripples and torn crust from one's feet to the far slope, and more grains in them glitter.
@@ -4063,6 +4066,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   stride: the two sides of it went with different legs, and it opened in black slits.
 - Cropped hair thins out into single hairs at the forehead and round the ears instead of ending in a soft dark edge, and
   it grows closer to the ear.
+- The bright patch of bare skin in cropped hair just in front of the ear is gone.
+- Robes, tunics and kimonos show a few long shallow folds below the belt, and the side seams of robes, gowns and
+  tunics are no longer ruled dark lines.
 
 ## 0.1.0
 

@@ -10,7 +10,7 @@ the moon. Nothing is stored on disk: terrain, trees and whole planets are genera
 
 | | |
 | --- | --- |
-| ![On the forest floor before noon](docs/images/forest_floor.jpg) | ![A meadow late in the afternoon](docs/images/golden_hour.jpg) |
+| ![Fallen leaves on the forest floor at noon](docs/images/forest_floor.jpg) | ![A meadow late in the afternoon](docs/images/golden_hour.jpg) |
 | ![The home planet from 60 km up](docs/images/low_orbit.jpg) | ![The home planet from space](docs/images/globe.jpg) |
 
 You start in a glade by a river, on a planet whose mountains, valleys and coasts were made by plates, rain and running
@@ -323,7 +323,7 @@ used leaf by leaf from arm's length to the horizon:
 
 So is the natural ground, from the grains under your feet to the far mountains:
 
-![Ground from photographs: a beach, canyon country, a lava field and an alpine range](docs/images/ground_photo.jpg)
+![Ground from photographs: a beach, a brook with cut banks, a canyon wall and wind ripples on a snowy ridge](docs/images/ground_photo.jpg)
 
 
 ![Character Studio: the nine presets, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
