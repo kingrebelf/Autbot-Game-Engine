@@ -1060,7 +1060,9 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         // (not skin, lips, sand and dry grass, red to yellow: the steeper curve alone strengthens those enough, faces went orange)
         let yellow = smoothstep(0.04, 0.26, (x.g - x.b) / xd) * smoothstep(0.15, 0.40, xs);
         let red = smoothstep(-0.30, 0.10, (x.g - x.b) / xd) * smoothstep(-0.35, 0.15, (x.r - max(x.g, x.b)) / xd) * smoothstep(0.12, 0.35, xs);
-        let gain = mix(0.22 * (1.0 - xs) * smoothstep(0.08, 0.40, xl), -0.22, max(yellow, red));
+        // (vivid red paint keeps its strength; red rock and earth in the shade give up more)
+        let hold = -0.22 * mix(1.0, 0.1, red * smoothstep(0.62, 0.85, xs)) - 0.22 * red * (1.0 - smoothstep(0.18, 0.40, xl)) * (1.0 - smoothstep(0.62, 0.85, xs));
+        let gain = mix(0.22 * (1.0 - xs) * smoothstep(0.08, 0.40, xl), hold, max(yellow, red));
         c = clamp(xl + (x - xl) * (1.0 + punch * gain), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);
