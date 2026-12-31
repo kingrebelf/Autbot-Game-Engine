@@ -1314,12 +1314,13 @@ fn range_shape(p0: WPos, up: vec3f, s: u32, mtn: f32, above: f32, g: vec3f) -> f
     let d = 175.0 * sqrt(min(gl, 0.35)) * (1.7 - 0.7 * smoothstep(400.0, 900.0, above)) + 0.5 * q;
     var cr = 0.0;
     var x = vec3f(0.0);
-    let f3 = crest_fade(100.0);
+    var f3 = 0.0;
     for (var o = 1u; o < 4u; o++) {
         let f = crest_fade(800.0 * exp2(-f32(o)));
         if (f <= 0.0) { break; }
         let v = noise_octave(p, 1, 11u, o, s ^ CREST_SEED).x;
         x = select(x, vec3f(f * v), vec3<bool>(o == 1u, o == 2u, o == 3u));
+        if (o == 3u) { f3 = f; }
         cr += f * (0.65 - 0.13 * f32(o)) * (0.58 - min(1.9 * abs(v), 1.0));
     }
     var a = d * ribs(p, up, g, s ^ RIB_SEED) + q * cr;
