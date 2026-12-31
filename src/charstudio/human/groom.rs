@@ -240,11 +240,14 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let nape = 6.66 + 0.10 * (1.0 - sstep(0.0, 0.30, x)) * (0.4 + line[2]) + wob;
     let ear = 0.10 + 0.17 * sstep(6.85, 7.40, q.y) + wob + 0.005 * (q.y * 37.0 + line[0] * 9.0).sin();
     let behind = sstep(ear + 0.09, ear - 0.10, q.z) * sstep(nape, nape + 0.36, q.y);
-    let over = sstep(7.38, 7.54, q.y + wob);
+    // (down to where the ear begins: a centimetre higher, bare skin shone between ear and hair, as a bright speck)
+    let over = sstep(7.29, 7.45, q.y + wob);
     let w = sstep(0.35, 0.62, q.z);
     let grow = behind.max(over) * (1.0 - w) + front.max(burn) * w;
+    // (the hair over the ear reaches as far forward as the sideburn begins: between the two lay the bare patch)
+    let grow = grow.max(over * sstep(0.70, 0.60, q.z));
     // (none on the ears themselves)
-    let off = if q.y > 7.6 { 1.0 } else if q.z > 0.62 { sstep(0.82, 0.78, x) } else { sstep(0.79, 0.75, x) };
+    let off = if q.y > 7.6 { 1.0 } else if q.z > 0.62 { sstep(0.82, 0.78, x) } else { sstep(0.78, 0.745, x) };
     let crown = b * b * 1.1 * sstep(0.62, 0.25, ((q - Vec3::new(0.0, 8.42, 0.0)) * Vec3::new(1.0, 0.8, 1.0)).length());
     grow * off * (1.0 - crown.min(0.93))
 }
@@ -1147,8 +1150,8 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
             // more: shorter ones came out as notches the size of its triangles. The hairs themselves break up the edge)
             let own = 0.03 * (q.x * 47.0 + q.z * 23.0 + h.me.line[1] * 9.0).sin();
             let g = (g + own * sstep(0.02, 0.2, g) * sstep(0.95, 0.5, g)).clamp(0.0, 1.0);
-            let soon = sstep(0.0, 0.58 + 0.20 * (h.me.back * 2.0).clamp(0.0, 1.0), g);
-            cover = cover.max((1.0 - (1.0 - g).powf(1.9)).max(soon * 0.94) * sstep(0.0, 0.40, g) * 0.96 * most * sstep(0.2, 0.5, q.z));
+            let soon = sstep(0.0, 0.86 + 0.10 * (h.me.back * 2.0).clamp(0.0, 1.0), g);
+            cover = cover.max((1.0 - (1.0 - g).powf(1.5)).max(soon * 0.94) * sstep(0.0, 0.62, g) * 0.96 * most * sstep(0.2, 0.5, q.z));
             cover *= h.taper(q);
         }
         if parted {
@@ -1200,27 +1203,46 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
         let mid = (p.base[t[0]] + p.base[t[1]] + p.base[t[2]]) / 3.0;
         // (a few millimetres of the tile to each, wherever it falls)
         let u0 = (mid.x * 37.7 + mid.z * 23.3).sin() * 0.25 + 0.5;
-        let mut id = [[0u32; CUTS + 1]; CUTS + 1];
+        // (and it runs along the hairline, so that its columns, which are drawn as single hairs, cross it (`cap_hairs`, pbr.wgsl):
+        // in one direction for the whole head they ran along it behind the ears, as wavy lines)
+        let along = {
+            let q = t.map(|i| p.base[i]);
+            let far = q.map(|q| scalp(q, h.me.back, h.me.line) * if short { h.taper(q) } else { 1.0 });
+            let n = (q[1] - q[0]).cross(q[2] - q[0]);
+            // (in a triangle's plane, the way in which the hair grows no denser)
+            let level = (q[2] - q[1]) * far[0] + (q[0] - q[2]) * far[1] + (q[1] - q[0]) * far[2];
+            let side = Vec3::Y.cross(n).normalize_or(Vec3::X);
+            let way = level.normalize_or(side);
+            // (one way round for all of them)
+            if way.dot(side) < 0.0 { -way } else { way }
+        };
+        let mut id = [[u32::MAX; CUTS + 1]; CUTS + 1];
         // a corner of the finer mesh, `w` of the way to each corner of the triangle
         let mix = |w: Vec3, f: &dyn Fn(usize) -> Vec3| (0..3).map(|k| f(t[k]) * w[k]).sum::<Vec3>();
         let corner = |sink: &mut Sink, w: Vec3| {
             let (x, n) = (mix(w, &|i| b.v[i]), mix(w, &|i| h.ward.nrm[i]).normalize_or(Vec3::Y));
             let on = (0..3).map(|k| (x - h.ward.nrm[t[k]] * (x - b.v[t[k]]).dot(h.ward.nrm[t[k]])) * w[k]).sum::<Vec3>();
             let q = mix(w, &|i| p.base[i]);
-            let u = (u0 + (q.x - mid.x + (q.z - mid.z) * 0.6) * 0.8).clamp(0.03, 0.97);
+            let u = (u0 + (q - mid).dot(along) * 0.8).clamp(0.03, 0.97);
+            // (outwards only: in a hollow, as between the ear and the sideburn, it would be under the skin, whose triangles are flat)
+            let on = if (on - x).dot(n) > 0.0 { on } else { x };
             put(sink, x.lerp(on, 0.7), n, q, (t.map(|i| i as u16), w.to_array()), u)
         };
         let at = |i: usize, j: usize| Vec3::new(i as f32, j as f32, (CUTS - i - j) as f32) / CUTS as f32;
-        for i in 0..=CUTS {
-            for j in 0..=CUTS - i {
-                id[i][j] = corner(sink, at(i, j));
-            }
-        }
         let off = |w: Vec3| off_parting(mix(w, &|i| p.base[i]));
         let mut piece = |sink: &mut Sink, c: [(usize, usize); 3]| {
             let w = c.map(|(i, j)| at(i, j));
             let far = w.map(off);
+            // (a piece with nothing at any corner is not seen: it is left out, with the corners only it has)
+            if w.iter().all(|w| scalp(mix(*w, &|i| p.base[i]), h.me.back, h.me.line) < 1e-4) {
+                return;
+            }
             if !fine || far.iter().all(|&f| f > PARTING) || far.iter().all(|&f| f < -PARTING) {
+                for (&(i, j), &w) in c.iter().zip(&w) {
+                    if id[i][j] == u32::MAX {
+                        id[i][j] = corner(sink, w);
+                    }
+                }
                 sink.p.tris.push(c.map(|(i, j)| id[i][j]));
                 return;
             }

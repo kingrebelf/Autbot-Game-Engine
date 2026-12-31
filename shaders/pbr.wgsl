@@ -50,11 +50,23 @@ fn strand_shade(uv: vec2f, m: PbrMat) -> bool {
     let f = fract(uv);
     return f.y < 0.5 && floor(f.x * 16.0) == 8.0 && m.layer.x > 0.0;
 }
+
+/// Single short hairs in columns (`lane`), as many as the cover `c` says, each beginning at a cover of its own.
+fn cap_hairs(lane: f32, c: f32, seed: f32) -> f32 {
+    let id = floor(lane) + seed * 17.0;
+    let own = fract(sin(id * 12.9898) * 43758.547);
+    let part = c * (2.2 + 1.6 * own) + own * 5.0;
+    let here = fract(sin(id * 78.233 + floor(part) * 37.719) * 24634.635);
+    let at = fract(part);
+    // (one side of the lane or the other: evenly apart they are a comb)
+    let side = abs(fract(lane) - 0.32 - 0.36 * fract(own * 7.3));
+    return smoothstep(0.34, 0.08, side) * smoothstep(0.0, 0.2, at) * smoothstep(1.0, 0.6, at) * smoothstep(here - 0.1, here + 0.1, c * 1.15);
+}
 // Hair ribbons (charstudio/human/groom.rs): what the strand atlas says of a strand, and the whole numbers in the uv of
 // its ribbon (u: how light, 0..15, and which of four; v: how much has gone grey, 0..15), made into a colour. A lighter
 // strand is one with less pigment to cross, so it is brighter and less red than its neighbour, not just brighter;
 // a strand is grey altogether or not at all.
-fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrMat) -> PbrOut {
+fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, m: PbrMat) -> PbrOut {
     var o = p;
     let iu = floor(uv.x);
     let own = b.r * 2.0 * (iu - 16.0 * floor(iu / 16.0)) / 7.5;
@@ -95,7 +107,24 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrM
         o.alpha = smoothstep(0.0, 0.32, b.a);
         // (where there is little blood skin is paler, as `skin_close` has it on the face beside it)
         let bare = mix(m.layer.rgb, vec3f(dot(m.layer.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), 0.45);
-        o.albedo = mix(bare, o.albedo, min((1.0 - pow(1.0 - b.a, 1.9)) / max(o.alpha, 0.01), 1.0));
+        // (where it thins out it is hairs with skin between them, not a paler shade: the tile runs along the hairline and its
+        // cover across it, so a hair is a stretch of a column, and there are as many as the cover says. From where a pixel
+        // holds several it is the shade again)
+        var cover = b.a;
+        // (only where the two run across one another: where they run alongside, columns are contour lines round the ear)
+        let du = vec2f(dux.x, duy.x);
+        let dv = vec2f(dux.y, duy.y);
+        let across = abs(du.x * dv.y - du.y * dv.x) / max(length(du) * length(dv), 1e-12);
+        // (nor where the tile is drawn out over the wide triangles of the crown: hairs four millimetres thick)
+        let face = cross(dpx, dpy);
+        let wide = length(dux.x * cross(dpy, face) + duy.x * cross(face, dpx)) * 16.0 / max(dot(face, face), 1e-20);
+        let apart = smoothstep(4.0, 6.0, wide) * (1.0 - smoothstep(0.55, 0.92, b.a)) * (1.0 - smoothstep(0.35, 0.95, px)) * smoothstep(0.45, 0.8, across);
+        if (apart > 0.0) {
+            let u = fract(fract(uv.x) * 16.0);
+            let thin = max(cap_hairs(u * 190.0 + 0.9 * sin(b.a * 8.0 + u * 31.0), b.a, 3.0), cap_hairs(u * 127.0 + 60.0 - 0.9 * sin(b.a * 7.0 + u * 23.0), b.a, 8.0));
+            cover = mix(cover, clamp(0.25 * b.a + 0.5 * b.a * b.a + 0.62 * thin, 0.0, 0.96), apart);
+        }
+        o.albedo = mix(bare, o.albedo, min((1.0 - pow(1.0 - cover, 1.9)) / max(o.alpha, 0.01), 1.0));
         // (halfway between light skin and brown hair lies orange: thin hair greys the skin it stands on)
         o.albedo = mix(o.albedo, vec3f(dot(o.albedo, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.76), 0.25 * smoothstep(0.0, 0.12, b.a));
         o.shade = (o.shade & 0xfffffff0u) | SHADE_SKIN;
@@ -128,7 +157,7 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
         o.albedo = b.rgb * m.base.rgb * tint;
         o.alpha = b.a * m.base.a;
         if ((m.tex2.w & 15u) == SHADE_HAIR && m.layer.w > 0.5) {
-            o = strand_colour(o, b, uv, dux, duy, m);
+            o = strand_colour(o, b, uv, dux, duy, dpx, dpy, m);
         }
     }
     // roughness and metal
