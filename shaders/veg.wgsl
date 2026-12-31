@@ -1529,7 +1529,7 @@ fn rock_pick(a: f32, b: f32, sid: u32) -> u32 {
 // The tone of a stone of rock weights w, as engine.rs tile_climate makes it (ROCK_* and STONE_TONE there; the red of
 // sandstone taken halfway): a stone of one rock is coloured by that rock's share of the tile's blended tint.
 fn stone_rk(w: vec4f) -> vec3f {
-    let rk = vec3f(1.20, 1.12, 1.12) * w.x + vec3f(1.42, 1.37, 1.22) * w.y + vec3f(1.32, 0.79, 0.48) * w.z + vec3f(0.17, 0.18, 0.21) * w.w;
+    let rk = vec3f(1.20, 1.12, 1.12) * w.x + vec3f(1.42, 1.37, 1.22) * w.y + vec3f(1.27, 0.85, 0.55) * w.z + vec3f(0.17, 0.18, 0.21) * w.w;
     let lum = max(dot(rk, vec3f(0.3, 0.6, 0.1)), 0.05);
     return rk / lum * (1.0 + (lum - 1.0) * 0.6);
 }

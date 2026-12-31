@@ -5448,7 +5448,7 @@ Everything is deterministic: same seed and recipe, same world. Workflow: procgen
 const ROCK_GRANITE: Vec3 = Vec3::new(1.20, 1.12, 1.12);
 const ROCK_LIME: Vec3 = Vec3::new(1.42, 1.37, 1.22);
 const ROCK_SAND_BUFF: Vec3 = Vec3::new(1.42, 1.02, 0.62);
-const ROCK_SAND_RED: Vec3 = Vec3::new(1.22, 0.56, 0.34);
+const ROCK_SAND_RED: Vec3 = Vec3::new(1.12, 0.68, 0.47);
 const ROCK_BASALT: Vec3 = Vec3::new(0.17, 0.18, 0.21);
 /// how much of the rock's lightness or darkness a loose stone keeps (its hue it keeps in full)
 const STONE_TONE: f32 = 0.6;
