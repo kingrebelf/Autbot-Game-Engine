@@ -368,6 +368,7 @@ var<private> g_duy: vec2f;
 var<private> g_vt: vec3f;
 var<private> g_st: vec3f;
 var<private> g_age: f32;
+var<private> g_dye: f32 = 0.0; // how blue a cloth is by itself: fs_final takes the blue of the sky out of what is grey (postfx.wgsl)
 // three numbers of the building, 0..1: from its size and the way it faces, so near and far and from every side the same
 var<private> g_house: vec3f;
 
@@ -5980,6 +5981,11 @@ fn redye(o: PbrOut, dye: u32) -> PbrOut {
     return p;
 }
 
+/// 0 for cloth that is grey, black or warm, 1 for navy, blue and denim.
+fn blue_dye(c: vec3f) -> f32 {
+    return smoothstep(0.25, 0.55, (c.b - max(c.r, 0.5 * (c.r + c.g))) / max(c.b, 0.002));
+}
+
 const PAT_QUILTED: u32 = 19u;
 // Beyond this pixel's width on the cloth (m) its wear and crumples are left out.
 const WORN_FAR: f32 = 0.012;
@@ -6568,6 +6574,7 @@ fn shade(i: VOut) -> vec4f {
                     s.ao *= 0.55;
                 }
                 cloth_close(&s, uv, dux, duy, dpx, dpy, p.ext, p.tint);
+                g_dye = blue_dye(s.albedo);
             }
         }
     } else if (mid == M_GLASS) {
@@ -6756,6 +6763,7 @@ fn shade(i: VOut) -> vec4f {
     // (bags: what they are made of stands in shade.w, below 0; their uv are metres. src/carry/mod.rs `stuff`)
     if (mid == 59u && e.shade.w < 0.0) {
         cloth_close(&s, uv, dux, duy, dpx, dpy, vec4f(-e.shade.w, 1.0, 1.0, 0.0), i.color);
+        g_dye = blue_dye(s.albedo);
     }
     if (plain || mid == 59u || mid == M_CAR) {
         s.shade = shade;
@@ -6811,7 +6819,7 @@ fn shade(i: VOut) -> vec4f {
     if (worn_as == SHADE_SKIN || worn_as == SHADE_HAIR || worn_as == SHADE_EYE || (mid == 63u && e.params.y > 0.0)) { g_snow_hold = 0.0; }
     var col = lit(s, i.rel, i.clip.xy);
     col += add + i.color * e.params.x;
-    return vec4f(apply_fog(col, i.rel), 1.0);
+    return vec4f(apply_fog(col, i.rel), 1.0 + 0.06 * g_dye);
 }
 
 // An open flame on its card (M_FLAME): the light it gives, and how much of what lies behind it hides. Soot glows by its
