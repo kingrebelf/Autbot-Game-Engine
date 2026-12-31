@@ -244,6 +244,8 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let over = sstep(7.29, 7.45, q.y + wob);
     let w = sstep(0.35, 0.62, q.z);
     let grow = behind.max(over) * (1.0 - w) + front.max(burn) * w;
+    // (the hair over the ear reaches as far forward as the sideburn begins: between the two lay the bare patch)
+    let grow = grow.max(over * sstep(0.70, 0.60, q.z));
     // (none on the ears themselves)
     let off = if q.y > 7.6 { 1.0 } else if q.z > 0.62 { sstep(0.82, 0.78, x) } else { sstep(0.78, 0.745, x) };
     let crown = b * b * 1.1 * sstep(0.62, 0.25, ((q - Vec3::new(0.0, 8.42, 0.0)) * Vec3::new(1.0, 0.8, 1.0)).length());
@@ -1214,7 +1216,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
             // (one way round for all of them)
             if way.dot(side) < 0.0 { -way } else { way }
         };
-        let mut id = [[0u32; CUTS + 1]; CUTS + 1];
+        let mut id = [[u32::MAX; CUTS + 1]; CUTS + 1];
         // a corner of the finer mesh, `w` of the way to each corner of the triangle
         let mix = |w: Vec3, f: &dyn Fn(usize) -> Vec3| (0..3).map(|k| f(t[k]) * w[k]).sum::<Vec3>();
         let corner = |sink: &mut Sink, w: Vec3| {
@@ -1225,16 +1227,20 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
             put(sink, x.lerp(on, 0.7), n, q, (t.map(|i| i as u16), w.to_array()), u)
         };
         let at = |i: usize, j: usize| Vec3::new(i as f32, j as f32, (CUTS - i - j) as f32) / CUTS as f32;
-        for i in 0..=CUTS {
-            for j in 0..=CUTS - i {
-                id[i][j] = corner(sink, at(i, j));
-            }
-        }
         let off = |w: Vec3| off_parting(mix(w, &|i| p.base[i]));
         let mut piece = |sink: &mut Sink, c: [(usize, usize); 3]| {
             let w = c.map(|(i, j)| at(i, j));
             let far = w.map(off);
+            // (a piece with nothing at any corner is not seen: it is left out, with the corners only it has)
+            if w.iter().all(|w| scalp(mix(*w, &|i| p.base[i]), h.me.back, h.me.line) < 1e-4) {
+                return;
+            }
             if !fine || far.iter().all(|&f| f > PARTING) || far.iter().all(|&f| f < -PARTING) {
+                for (&(i, j), &w) in c.iter().zip(&w) {
+                    if id[i][j] == u32::MAX {
+                        id[i][j] = corner(sink, w);
+                    }
+                }
                 sink.p.tris.push(c.map(|(i, j)| id[i][j]));
                 return;
             }
