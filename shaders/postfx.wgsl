@@ -1065,8 +1065,11 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         // (vivid red paint keeps its strength; red rock and earth in the shade give up more)
         let hold = -0.22 * mix(1.0, 0.1, red * smoothstep(0.62, 0.85, xs)) - 0.22 * red * (1.0 - smoothstep(0.18, 0.40, xl)) * (1.0 - smoothstep(0.62, 0.85, xs));
         let gain = mix(0.22 * (1.0 - xs) * smoothstep(0.08, 0.40, xl), hold, max(yellow, red));
-        // (asphalt and stone in the shade are lit by the sky alone; an eye standing there sees them grey. Blue paint stays)
-        let cool = smoothstep(0.0, 0.05, x.b - x.r) * (1.0 - smoothstep(0.18, 0.38, xl)) * (1.0 - smoothstep(0.50, 0.70, xs));
+        // (asphalt and stone in the shade are lit by the sky alone; an eye standing there sees them grey. Blue paint stays, and
+        // so does navy cloth: it is as blue as they are at most, but its green lies nearer to its red than the sky's does.
+        // Greyed too, a blue jacket went black in clouds wherever it grew darker)
+        let sky = smoothstep(0.36, 0.50, (x.g - x.r) / max(x.b - x.r, 1e-3));
+        let cool = smoothstep(0.0, 0.05, x.b - x.r) * (1.0 - smoothstep(0.18, 0.38, xl)) * (1.0 - smoothstep(0.32, 0.42, xs)) * mix(1.0, sky, smoothstep(0.06, 0.14, xs));
         c = clamp(xl + (x - xl) * (1.0 + punch * mix(gain, -0.50, cool)), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);

@@ -4012,6 +4012,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   so a hem that swings up shows legs and not two empty shoes, and cloth no longer hangs in the air behind somebody who is set
   down on lower ground. The screen's shade lies lighter on pale cloth, and a swinging arm no longer takes over the shade of the
   body behind it: white sleeves had smudges like soot.
+- People: the straps of a backpack or shoulder bag lie on the clothes all the way (on people some metres off they went under
+  the back of the jacket right above the sack, and what was left stood there like two ears). A kimono's sleeve is a flat bag
+  that hangs below the forearm, not a wide tube that puffed out at the elbow. Navy and blue cloth stays blue in the shade
+  (the colour grade took it for asphalt lit by the sky, and a blue jacket went black in clouds).
 
 ## 0.1.0
 

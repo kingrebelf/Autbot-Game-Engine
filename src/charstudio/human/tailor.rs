@@ -55,6 +55,8 @@ pub struct Pattern {
     pub cinch: f32,
     /// how much lower its upper edge is over the hips
     pub dip: f32,
+    /// a sleeve cut as a bag: how far it hangs below the forearm (dm)
+    pub bag: f32,
 }
 
 impl Default for Pattern {
@@ -82,6 +84,7 @@ impl Default for Pattern {
             full: 0.9,
             cinch: 0.0,
             dip: 0.0,
+            bag: 0.0,
         }
     }
 }
@@ -648,6 +651,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     if trunk && count > 1000 && pat.arm_r[2] > 0.7 {
         soft_sleeves(&mut c, &edge);
     }
+    if pat.bag > 0.0 {
+        bag_sleeves(&mut c, ward.body, pat.bag);
+    }
     // (not what stands open in front: it hangs from the chest by itself, and its edges would bend)
     if trunk && count > 1500 && pat.open.is_none() {
         span_the_chest(&mut c, u, if pat.hand.stiff < 0.24 { 0.65 } else { 0.8 });
@@ -721,6 +727,27 @@ fn soft_sleeves(c: &mut Cloth, edge: &[bool]) {
                 c.v[i].p = y[i] + (sum / n - y[i]) * much * k;
             }
         }
+    }
+}
+
+/// A kimono's sleeve is sewn from flat widths of cloth: narrow over the arm and, from the elbow to the wrist, a flat bag
+/// that hangs below it. As a wide tube round the arm it stood out from a bent elbow in a round puff.
+fn bag_sleeves(c: &mut Cloth, body: &super::body::Body, deep: f32) {
+    let arms = ["l", "r"].map(|s| ["upperarm", "lowerarm", "hand"].map(|b| body.at(&format!("{b}_{s}"))));
+    for v in c.v.iter_mut().filter(|v| cut::arm(v.b) > 0.2) {
+        let k = sstep(1.5, 3.3, cut::arm_at(v.b).0);
+        if k <= 0.0 {
+            continue;
+        }
+        let [shoulder, elbow, wrist] = arms[(v.b.x < 0.0) as usize];
+        // (the way the arm goes turns by degrees over the elbow)
+        let along = (elbow - shoulder).normalize().lerp((wrist - elbow).normalize(), sstep(1.7, 2.8, cut::arm_at(v.b).0)).normalize();
+        let q = (v.p - elbow).reject_from_normalized(along);
+        let down = Vec3::NEG_Y.reject_from_normalized(along).normalize_or(Vec3::NEG_Y);
+        let low = q.dot(down);
+        let under = k * sstep(-0.3, 0.9, low / q.length().max(1e-4));
+        let across = q - down * low;
+        v.p += down * (deep * body.unit * under) - across * (0.55 * under);
     }
 }
 

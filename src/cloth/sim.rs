@@ -912,6 +912,9 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
     }
 }
 
+/// How often the loose half of a wide sleeve is evened out before it is drawn.
+const SLEEVE_ROUNDS: usize = 2;
+
 /// Offsets for the skinning shader: per particle (position offset, 0, normal offset, 0) times `fade`.
 pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
     out.clear();
@@ -967,6 +970,31 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
                 for l in legs.iter().filter(|_| held) {
                     let (d, c, r) = from(x[i], l, stiff);
                     let r = r.min(from(st.x[i], l, stiff).0);
+                    if d < r && d > 1e-7 {
+                        x[i] = c + (x[i] - c) * (r / d);
+                    }
+                }
+            }
+        }
+    }
+    // (a sleeve that swings round its arm folds over within one of the proxy's cells, and the fold stood in teeth: here
+    // the places themselves are evened, not how far they moved)
+    if m.sleeve.iter().zip(&m.pin).any(|(s, p)| *s && *p < 0.5) {
+        let loose: Vec<f32> = (0..n).map(|i| if m.sleeve[i] && !m.parts[m.part_of[i] as usize].hair { 0.5 * (1.0 - m.pin[i]).sqrt() } else { 0.0 }).collect();
+        let arms: Vec<(Vec3, Vec3, f32)> = m.capsules.iter().zip(&st.ends).filter(|(c, _)| c.name.contains("arm")).map(|(c, e)| (e.0, e.1, c.r + Params::default().thickness)).collect();
+        for _ in 0..SLEEVE_ROUNDS {
+            let mut sum = vec![(Vec3::ZERO, 0.0f32); n];
+            for &(i, j, _) in m.edges.iter().filter(|e| loose[e.0 as usize] > 0.0 || loose[e.1 as usize] > 0.0) {
+                let (i, j) = (i as usize, j as usize);
+                sum[i] = (sum[i].0 + x[j], sum[i].1 + 1.0);
+                sum[j] = (sum[j].0 + x[i], sum[j].1 + 1.0);
+            }
+            for i in (0..n).filter(|&i| loose[i] > 0.0 && sum[i].1 > 1.0) {
+                let to = sum[i].0 / sum[i].1;
+                x[i] = x[i].lerp(to, loose[i]);
+                for &(a, b, r) in &arms {
+                    let (d, c) = seg_dist(x[i], a, b);
+                    let r = r.min(seg_dist(st.x[i], a, b).0);
                     if d < r && d > 1e-7 {
                         x[i] = c + (x[i] - c) * (r / d);
                     }

@@ -265,7 +265,9 @@ fn carry_sheet() {
     let (w, h) = (size * seeds.len() * views.len(), size * rows.len());
     let mut sh = Sheet { w, h, px: vec![[205, 210, 215]; w * h], z: vec![f32::MIN; w * h] };
     for (c, seed) in seeds.iter().enumerate() {
-        let m = model_of(json!({"seed": seed, "detail": detail}));
+        let mut who: serde_json::Value = serde_json::from_str(&env("PROFILE", "{}")).unwrap();
+        (who["seed"], who["detail"]) = (json!(seed), json!(detail));
+        let m = model_of(who);
         let rig = Rig::new(m).unwrap();
         for (r, (set, clip)) in rows.iter().enumerate() {
             let mut p = pose(m, clip, at);
@@ -350,4 +352,37 @@ fn carry_cost() {
     println!("parse {:.3} us", ms(&mut || for _ in 0..n { std::hint::black_box(parse(std::hint::black_box(&v))); }) * 1e3 / n as f64);
     println!("name {:.3} us", ms(&mut || for i in 0..n { std::hint::black_box(mesh_name(Thing::Backpack, i, "characters/cache/0123456789abcdef.glb")); }) * 1e3 / n as f64);
     println!("tint {:.3} us", ms(&mut || for i in 0..n { std::hint::black_box(tint(Thing::Backpack, i as u32)); }) * 1e3 / n as f64);
+}
+
+/// The straps of a backpack lie on whatever is worn while somebody stands and walks: not under it, and not above it.
+#[test]
+fn straps_lie_on_the_shoulders_of_a_jacket() {
+    let mut bad = vec![];
+    for (seed, detail, top) in [(3u64, "crowd", "jacket"), (3, "standard", "jacket"), (8, "crowd", "sweater"), (21, "crowd", "suit"), (21, "standard", "suit"), (5, "crowd", "tshirt")] {
+        let m = model_of(json!({"seed": seed, "detail": detail, "year": 2020, "clothing": [top, "jeans", "shoes"]}));
+        let rig = Rig::new(m).unwrap();
+        let pack = models::make(Thing::Backpack, 0, Some(&rig));
+        let (s, k) = (rig.shoulder(), rig.k);
+        // (the upper face of what lies on top of the shoulders, before the sack, and the way it looks)
+        let over: Vec<(Vec3, Vec3)> = pack.vertices.iter().map(|v| (Vec3::from(v.pos), normal(v.normal).normalize())).filter(|(p, n)| n.y > 0.6 && p.y > s.y - 0.03 * k && p.z > rig.back + 0.03 * k).collect();
+        assert!(over.len() > 20, "{top}: {} places", over.len());
+        for (clip, t) in [("idle", 0.3), ("walk", 0.0), ("walk", 0.25), ("walk", 0.5), ("walk", 0.75)] {
+            let p = pose(m, clip, t);
+            let mut skin = vec![];
+            m.skin(&p, &mut skin);
+            let x = places(&rig, &Held::with(Thing::Backpack.bit(), 1), &p)[0].1;
+            let low = x.transform_point3(s).y - 0.15;
+            let cloth: Vec<[Vec3; 3]> = m.rest.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| Vec3::from(skin[i as usize].pos))).filter(|t| t[0].y > low && t[0].y < low + 0.3).collect();
+            // (its edges may touch the cloth: a quarter to a half of it lay under. From 3 cm under it, how far out the outermost cloth is)
+            let mut up: Vec<f32> = over.iter().map(|(q, n)| (x.transform_point3(*q), x.transform_vector3(*n))).map(|(q, n)| 0.03 - Rig::over(&cloth, q - n * 0.03, n, 0.06)).collect();
+            up.sort_by(f32::total_cmp);
+            let under = up.iter().filter(|d| **d < 0.0).count() as f32 / up.len() as f32;
+            let high = up[up.len() * 9 / 10];
+            println!("STRAP {detail} {top} {clip} {t}: {:.0} % under the cloth, {:.0} mm above it, {} places", under * 100.0, high * 1000.0, up.len());
+            if under > 0.22 || high > 0.035 {
+                bad.push(format!("{detail} {top} {clip} {t}: {:.0} % under, {:.0} mm above", under * 100.0, high * 1000.0));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }

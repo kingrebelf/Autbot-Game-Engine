@@ -214,7 +214,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
         "robe" | "kimono" => {
             let k = k == "kimono";
             Style {
-                pat: Pattern { neck: [0.84, 0.06, if k { 0.75 } else { 0.5 }], sleeve: if k { 4.2 } else { 4.4 }, hem: -7.3, ease: 0.26, fall: 0.06, arm_r: if k { [1.1, 1.25, 1.5] } else { [1.0, 1.05, 1.15] }, slack: [0.03, 0.0, 0.02], flare: if k { 0.15 } else { 1.3 }, swing: 0.85, hand: hand(0.35), ..top },
+                pat: Pattern { neck: [0.84, 0.06, if k { 0.75 } else { 0.5 }], sleeve: if k { 4.2 } else { 4.4 }, hem: -7.3, ease: 0.26, fall: 0.06, arm_r: if k { [1.1, 1.05, 1.15] } else { [1.0, 1.05, 1.15] }, bag: if k { 1.5 } else { 0.0 }, slack: [0.03, 0.0, 0.02], flare: if k { 0.15 } else { 1.3 }, swing: 0.85, hand: hand(0.35), ..top },
                 cut: "tunic", stuff: if k { "satin" } else { "wool" }, thick: 0.0026, share: 1.9, edging: if k { 0.55 } else { 0.24 }, ..Default::default()
             }
         }
@@ -555,7 +555,12 @@ fn pin(p: &mut Piece, m: &Made, ward: &Wardrobe, hem: f32) {
             };
             let (up, low) = (to(j[0], j[1]), to(j[1], j[2]));
             let (t, off) = if up.1 < low.1 { up } else { (1.0 + low.0, low.1) };
-            let free = sstep(0.55, 1.05, off / b.unit) * sstep(0.35, 0.95, t);
+            // (what lies over the arm stays on it: free as well, it was drawn round the arm by the bag and folded over in teeth)
+            let along = (j[2] - j[1]).normalize();
+            let from = (*v - j[1]).reject_from_normalized(along);
+            let down = Vec3::NEG_Y.reject_from_normalized(along).normalize_or(Vec3::NEG_Y);
+            let under = sstep(-0.6, 0.2, from.dot(down) / from.length().max(1e-4));
+            let free = sstep(0.55, 1.05, off / b.unit) * sstep(0.35, 0.95, t) * under;
             p.pin[k] = 1.0 - free;
         }
     }

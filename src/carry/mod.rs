@@ -327,6 +327,28 @@ impl Rig {
         out
     }
 
+    /// The triangles of the clothed trunk that reach into a box.
+    pub fn near(&self, lo: Vec3, hi: Vec3) -> Vec<[Vec3; 3]> {
+        self.trunk.iter().filter(|t| t[0].min(t[1]).min(t[2]).cmple(hi).all() && t[0].max(t[1]).max(t[2]).cmpge(lo).all()).copied().collect()
+    }
+
+    /// How far the outermost of `cloth` lies out from `p` along `n`, within `most` either way (0: none is farther out).
+    pub fn over(cloth: &[[Vec3; 3]], p: Vec3, n: Vec3, most: f32) -> f32 {
+        let hit = |[a, b, c]: &[Vec3; 3]| {
+            let (e, f) = (*b - *a, *c - *a);
+            let h = n.cross(f);
+            let det = e.dot(h);
+            if det.abs() < 1e-12 {
+                return None;
+            }
+            let u = (p - *a).dot(h) / det;
+            let q = (p - *a).cross(e);
+            let (v, r) = (n.dot(q) / det, f.dot(q) / det);
+            (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && r > 0.0 && r < most).then_some(r)
+        };
+        cloth.iter().filter_map(hit).fold(0.0, f32::max)
+    }
+
     pub fn shoulder(&self) -> Vec3 {
         self.arms[0].shoulder
     }
