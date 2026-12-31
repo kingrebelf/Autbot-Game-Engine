@@ -116,7 +116,7 @@ pub(super) fn surface_fn(e: &Engine) -> impl Fn(P2) -> f32 + Sync + '_ {
     move |p| {
         let g = ground(p[0], p[1]);
         let g = net.and_then(|n| n.step_top(p)).map_or(g, |s| s.max(g));
-        match decks.height(p[0] as f64, p[1] as f64) {
+        match decks.stand(p[0] as f64, p[1] as f64, g as f64) {
             Some(h) if (h as f32) > g - 0.05 && (h as f32) < g + 6.0 => h as f32,
             _ => g,
         }
