@@ -165,9 +165,13 @@ impl Canvas {
     }
     /// A seam: two edges sewn together, one side pressed over the other, puckered along the thread.
     fn seam(&mut self, p: &[[f32; 2]]) {
+        self.seam_of(p, 1.0);
+    }
+    /// The same, `k` as dark and as thick: cloth sewn by hand and never pressed open lies flatter.
+    fn seam_of(&mut self, p: &[[f32; 2]], k: f32) {
         self.line(p, 0.22, |c, t, g, h| {
-            *g *= 1.0 - 0.42 * (-(c / 0.008).powi(2)).exp() - 0.17 * (-(c / 0.06).powi(2)).exp();
-            *h += 0.5 * sm(-0.012, 0.012, c) * (1.0 - sm(0.05, 0.10, c)) - 0.35 * (-(c / 0.010).powi(2)).exp();
+            *g *= 1.0 - k * (0.42 * (-(c / 0.008).powi(2)).exp() + 0.17 * (-(c / 0.06).powi(2)).exp());
+            *h += k * 0.5 * sm(-0.012, 0.012, c) * (1.0 - sm(0.05, 0.10, c)) - k * 0.35 * (-(c / 0.010).powi(2)).exp();
             // (the thread draws the cloth together)
             *h += 0.16 * noise(t * 9.0, 3.0, 71) * (-(c / 0.10).powi(2)).exp();
         });
@@ -557,7 +561,8 @@ fn paint(kind: &str) -> Canvas {
     let low = if long { -9.6 } else { -1.6 };
     let knit = matches!(kind, "knitwear" | "hoodie" | "tee");
     for u in [2.6, -2.6] {
-        c.seam(&[t(u, 4.0), t(u, low)]);
+        // (down a robe or a gown it was a ruled dark line from the belt to the hem, seen from across the street)
+        c.seam_of(&[t(u, 4.0), t(u, low)], if matches!(kind, "tunic" | "gown") { 0.3 } else { 1.0 });
         let (p, q) = (t(u, 6.0), t(u, 4.9));
         c.shoulder_seam(p[0], p[1], q[1]);
     }
