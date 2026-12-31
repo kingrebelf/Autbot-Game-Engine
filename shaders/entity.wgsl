@@ -6365,6 +6365,17 @@ fn shade(i: VOut) -> vec4f {
                 fd = max(length(dqx), length(dqy));
             }
             m = dirt(uv, base, fd, layer & ~(64u | 128u), wq, i.tint);
+            // (where a sand street runs down into the desert at its edge it is loose sand that slid there: smooth, dry and pale. Its
+            // grain, drawn out on that slope, was the weave of a carpet)
+            if ((layer & 16u) != 0u) {
+                let slid = (1.0 - smoothstep(0.955, 0.992, dot(n, local_up(i.rel)))) * smoothstep(2.3, 2.7, base.r / max(base.b, 1e-3));
+                if (slid > 0.0) {
+                    g_land_tilt *= 1.0 - 0.9 * slid;
+                    m.h *= 1.0 - 0.95 * slid;
+                    m.alb = mix(m.alb, base * 1.16 * (1.0 + 0.10 * vn(wq * 0.9, 263u) + 0.06 * vn(wq * 4.0, 262u)), 0.85 * slid);
+                    m.ao = mix(m.ao, 1.0, slid);
+                }
+            }
             if ((layer & (64u | 128u)) != 0u) {
                 // the soil the lawn beside it shows where it is worn through, with dead grass trodden into its edges
                 let thatch = 1.0 - smoothstep(0.35, 1.0, worn + 0.2 * vn(wq * 1.3, 344u));
