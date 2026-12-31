@@ -3840,6 +3840,21 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Rock faces part along their beds and along joints that stand on them: blocks of a stride, of a room and of a house, each
     // a little turned and of its own tone, a dark crack between, the bed above throwing its shade on the one below. From 20 m
     // off the scan alone was a smear of browns.
+    // (high up, frost has shattered the crowns of the ridges: grey, rough stone full of cracks. The bedded scan, laid from the
+    // side on a back that is neither wall nor floor, ran over it like the grain of polished wood.)
+    let frost = rock_w * (1.0 - snow_amt) * snow_up * (1.0 - smoothstep(45.0, 90.0, dist)) * (1.0 - smoothstep(0.30, 0.48, slope)) * (1.0 - vsf.x);
+    if (frost > 0.01) {
+        let fr = ground_layer(G_ROCK, uvf, dxf, dyf, near_w, FAR_SOFT);
+        let gr = ground_layer(G_DESERT, uvf * 1.5, dxf * 1.5, dyf * 1.5, near_w, FAR_SOFT);
+        let lw = vec3f(0.3, 0.6, 0.1);
+        let l = pow(dot(fr.a.rgb, lw) / dot(ground_tone(G_ROCK), lw), 1.3) * mix(1.0, dot(gr.a.rgb, lw) / dot(ground_tone(G_DESERT), lw), 0.6);
+        let own = dot(m.albedo, lw);
+        let base = mix(vec3f(0.155), vec3f(own), 0.35) * mix(vec3f(1.0), clamp(m.albedo / max(own, 1e-3), vec3f(0.5), vec3f(1.7)), 0.45);
+        m.albedo = mix(m.albedo, base * clamp(l, 0.22, 2.2), 0.88 * frost);
+        m.roughness = mix(m.roughness, 0.88, frost);
+        let fw = fr.w * 1.3 + gr.w * 0.6;
+        n = normalize(n + (fw - geo_n * dot(fw, geo_n)) * frost);
+    }
     let blk_face = rock_w * (1.0 - snow_amt) * (1.0 - ice_w) * (1.0 - vsf.x) * smoothstep(0.10, 0.26, max(slope, tri_slope)) * smoothstep(4.0, 16.0, dist);
     if (blk_face > 0.01) {
         let foot = wpos_add(wp, (up * rot) * (-h));
