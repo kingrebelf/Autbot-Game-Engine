@@ -543,6 +543,7 @@ struct Head<'a> {
     hat: bool,
     scarf: bool,
     rim: Option<Rim>,
+    nape: Nape,
 }
 
 /// The lower edge of a hat all the way round the head.
@@ -582,6 +583,41 @@ impl Rim {
         // (at the front the peak is the lowest edge: well over the edge at the sides is inside all the same)
         let y = if self.round || q.z < self.c.z { y } else { self.top };
         y < 9.0 && q.y > y
+    }
+}
+
+/// The upper edge of what stands or lies round the neck, a hood or a collar: how high it is and how far out, by the turn
+/// about the neck.
+struct Nape {
+    c: Vec3,
+    at: [Option<(f32, f32)>; Rim::N],
+}
+
+impl Nape {
+    fn new(c: Vec3, k: f32, worn: &[Piece]) -> Nape {
+        let near = |q: &Vec3| (q.x - c.x).hypot(q.z - c.z) < 0.17 * k && q.y > c.y - 0.05 * k;
+        let all: Vec<Vec3> = worn.iter().filter(|x| !x.name.starts_with("hat")).flat_map(|x| &x.pos).copied().filter(near).collect();
+        let mut top = [f32::MIN; Rim::N];
+        all.iter().for_each(|q| top[Rim::turn(c, *q)] = top[Rim::turn(c, *q)].max(q.y));
+        let mut out = [0.0f32; Rim::N];
+        for q in &all {
+            let k2 = Rim::turn(c, *q);
+            if q.y > top[k2] - 0.012 * k {
+                out[k2] = out[k2].max((q.x - c.x).hypot(q.z - c.z));
+            }
+        }
+        let n = Rim::N;
+        let at = std::array::from_fn(|i| {
+            let by: Vec<usize> = [(i + n - 1) % n, i, (i + 1) % n].into_iter().filter(|&j| top[j] > f32::MIN).collect();
+            (!by.is_empty()).then(|| (by.iter().map(|&j| top[j]).sum::<f32>() / by.len() as f32, by.iter().map(|&j| out[j]).fold(0.0, f32::max)))
+        });
+        Nape { c, at }
+    }
+    /// How far out hair at `q` has to be to fall over that edge and not down behind it.
+    fn least(&self, q: Vec3, k: f32) -> f32 {
+        let Some((y, r)) = self.at[Rim::turn(self.c, q)] else { return 0.0 };
+        let up = q.y - y;
+        if up < -0.03 * k { 0.0 } else { r + 0.004 * k - 1.1 * (up - 0.006 * k).max(0.0) }
     }
 }
 
@@ -758,6 +794,15 @@ impl Head<'_> {
                 let short = (0.052 * self.k - x.x * s) * sstep(0.02, -0.03, x.y - chin);
                 x.x += s * short.clamp(0.0, 0.7 * ds);
             }
+            // (over a hood or a collar, all of it: the lower layers went down inside, and a few strands lay on the outside alone)
+            if long && !self.me.in_fringe(r.q) && x.y < chin + 0.05 * self.k {
+                let out = Vec3::new(x.x - self.nape.c.x, 0.0, x.z - self.nape.c.z);
+                let short = self.nape.least(x, self.k) - out.length();
+                if short > 0.0 && s > 0.02 {
+                    x += out.normalize_or_zero() * short.min(1.1 * ds);
+                    dir = (x - p).normalize_or(dir);
+                }
+            }
             for _ in 0..2 {
                 if let Some(h) = self.around.at(x) {
                     let up = c.high * sstep(0.0, if long { 0.07 } else { 0.02_f32.min(c.len * 0.5) }, s + ds);
@@ -816,6 +861,25 @@ impl Head<'_> {
         let axis = Vec3::new(0.0, (p.y).clamp(self.skull.y - 0.4, self.skull.y), self.skull.z);
         let o = (p - axis).normalize_or(Vec3::Z);
         o.lerp(n, 0.35).normalize_or(o)
+    }
+
+    /// The bones each place of a ribbon goes with.
+    fn weights(&self, sink: &Sink, line: &[Vec3]) -> Vec<W> {
+        // (a tip that hangs clear of everything goes with what the ribbon passed last, or it is tied to any place at all
+        // and crosses the chest as a straw when the head turns)
+        let near: Vec<Option<u16>> = line.iter().map(|p| self.around.at(*p).map(|h| h.v)).collect();
+        let v = |i: usize| near[..=i].iter().rev().chain(&near[i + 1..]).find_map(|v| *v);
+        let ws: Vec<W> = (0..line.len()).map(|i| v(i).map_or(W::one(sink.head), |v| sink.weights(self.ward, line[i], v))).collect();
+        // (evenly along it: two neighbours that go with different bones are a kink)
+        (0..ws.len())
+            .map(|i| {
+                let mut w = W::default();
+                w.mix(&ws[i], 0.5);
+                w.mix(&ws[i.saturating_sub(1)], 0.25);
+                w.mix(&ws[(i + 1).min(ws.len() - 1)], 0.25);
+                w.limited()
+            })
+            .collect()
     }
 
     fn out_of(&self, p: Vec3) -> (Vec3, u16, f32) {
@@ -891,6 +955,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
         hat,
         scarf: worn.iter().any(|x| x.name == "hat_fall"),
         rim: hat.then(|| Rim::new(c, worn)),
+        nape: Nape::new(b.at("neck_01"), k, worn),
         ward,
     };
     let mut sink = Sink { p: Piece::new(if style == "afro" { "hair_coils" } else { "hair" }, Mat::HairCards), head: b.bone("head"), chin: b.marks.chin_y, both: false };
@@ -1485,7 +1550,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 };
                 let calm = if long || curly || up { 1.0 } else { 0.5 };
                 let tone = 0.5 + ((g.tone - 0.5) * 0.22 + (j.u[0] - 0.5) * 0.12) * calm * if long || up { 0.45 } else { 1.0 } + 0.06 * (j.layer - 0.5);
-                (Ribbon { line, face, lit, shard: if long || curly { 0.08 } else { 0.25 }, wide: [w * if up { 1.0 } else if long { 0.55 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.24 } else if ragged { 0.36 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
+                (Ribbon { line, face, lit, shard: if long || curly { 0.08 } else { 0.25 }, wide: [w * if up { 1.0 } else if long { 0.55 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.42 } else if ragged { 0.36 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
             })
             .collect()
     };
@@ -1509,7 +1574,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         // (in a crowd the lowest layer alone has a back)
         sink.both = !up && (d.n > 0.5 || *l == 0);
         let ward = h.ward;
-        let ws: Vec<W> = rib.line.iter().map(|p| sink.weights(ward, *p, h.out_of(*p).1)).collect();
+        let ws: Vec<W> = h.weights(sink, &rib.line);
         sink.lay(rib, |i, _| (r.refs, r.w, ws[i]));
     }
     sink.both = false;
@@ -1555,7 +1620,7 @@ fn loose(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         }
         let line = even(&line, 7);
         let face: Vec<Vec3> = line.iter().map(|p| h.out_of(*p).0).collect();
-        let ws: Vec<W> = line.iter().map(|p| sink.weights(h.ward, *p, h.out_of(*p).1)).collect();
+        let ws: Vec<W> = h.weights(sink, &line);
         let w = 0.0042 * h.k * d.wide.sqrt();
         let rib = Ribbon { line, face, lit: vec![], shard: 0.3, wide: [w * 0.6, w, w * 0.5], tile: strands::stray((u[3] * 8.0) as usize), tag: tag(0.5 + 0.2 * (u[1] - 0.5), ink.share(r.q, u[2]), u[4]), occl: [0.85, 1.0], round: 0.2 };
         sink.lay(&rib, |i, _| (r.refs, r.w, ws[i]));
@@ -1712,7 +1777,7 @@ fn tail(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         };
         let deep = 0.40 + 0.6 * rr;
         let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w * 0.6, w, w * 0.55], tile, tag: tag(0.5 + (u[2] - 0.5) * 0.35, ink.share(q, u[3]), u[4]), occl: [deep * 0.75, deep], round: 0.45 };
-        let ws: Vec<W> = rib.line.iter().map(|p| sink.weights(h.ward, *p, h.out_of(*p).1)).collect();
+        let ws: Vec<W> = h.weights(sink, &rib.line);
         sink.lay(&rib, |i, _| (refs.0, refs.1, ws[i]));
     }
 }

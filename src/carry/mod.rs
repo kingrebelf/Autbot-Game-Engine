@@ -733,6 +733,14 @@ impl World {
         self.held.get(&id).is_some_and(|h| h.w[Thing::Call as usize] > 0.6)
     }
 
+    /// How high a strap lies on the left and the right shoulder (m; 0: none).
+    pub fn straps(&self, id: u32) -> [f32; 2] {
+        let Some(h) = self.held.get(&id) else { return [0.0; 2] };
+        // (a padded one on both, or a flat one on the left: the meshes of models.rs)
+        let (pack, bag) = (0.018 * h.w(Thing::Backpack), 0.008 * h.w(Thing::ShoulderBag));
+        [f32::max(pack, bag), pack]
+    }
+
     fn of(&self, id: u32, mesh: &str) -> Option<(&Arc<Rig>, &Held)> {
         Some((self.rigs.get(mesh)?.1.as_ref()?, self.held.get(&id)?))
     }

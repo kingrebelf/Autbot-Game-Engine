@@ -166,6 +166,104 @@ pub struct ClothModel {
     pub sleeve: Vec<bool>,
     /// cloth reaches down to the shoes
     pub long: bool,
+    /// what hanging hair lies on: the outside of the neck, the shoulders and all that is worn there
+    pub bed: Vec<Bed>,
+    /// per particle of hair: how high over it (m)
+    pub over: Vec<f32>,
+}
+
+/// One place of the surface under hanging hair, with its normal (bind space) and the bones it goes with.
+#[derive(Clone, Copy, Debug)]
+pub struct Bed {
+    pub p: Vec3,
+    pub n: Vec3,
+    pub inf: ([u16; 4], [f32; 4]),
+    /// how much of it the strap of a bag covers, 0..1
+    pub strap: f32,
+}
+/// Size of the grid the bed's places are spread on, how far off a place still counts, how deep hair may be under it and
+/// still come out on the same side (m).
+const BED: f32 = 0.030;
+const BED_NEAR: f32 = 0.05;
+const BED_DEEP: f32 = 0.05;
+
+/// Height over the bed at `p` and the way out of it, from the places `at`.
+fn over_bed(p: Vec3, at: impl Iterator<Item = (Vec3, Vec3)>) -> Option<(f32, Vec3)> {
+    let mut sum = (0.0f32, 0.0f32, Vec3::ZERO);
+    for (q, n) in at {
+        let d2 = (p - q).length_squared();
+        if d2 > BED_NEAR * BED_NEAR {
+            continue;
+        }
+        let w = (-d2 / (2.0 * 0.018 * 0.018)).exp();
+        sum = (sum.0 + w, sum.1 + w * (p - q).dot(n), sum.2 + n * w);
+    }
+    // (between the two sides of an edge there is no way out)
+    (sum.0 > 1e-6 && sum.2.length() > 0.5 * sum.0).then(|| (sum.1 / sum.0, sum.2.normalize()))
+}
+
+/// The bed of the hair particles of `m`, and how high each lies over it at rest.
+fn bed(src: &ModelSrc, m: &ClothModel) -> (Vec<Bed>, Vec<f32>) {
+    let free: Vec<usize> = (0..m.rest.len()).filter(|&i| m.parts[m.part_of[i] as usize].hair && m.pin[i] < 0.999).collect();
+    let mut over = vec![0.0; m.rest.len()];
+    if free.is_empty() {
+        return (vec![], over);
+    }
+    let (lo, hi) = free.iter().fold((Vec3::MAX, Vec3::MIN), |a, &i| (a.0.min(m.rest[i]), a.1.max(m.rest[i])));
+    // (it swings to the sides and forward, and the head turns over it)
+    let (lo, hi) = (lo - Vec3::new(0.10, 0.10, 0.10), hi + Vec3::new(0.10, 0.02, 0.10));
+    let mut hair = vec![false; src.pos.len()];
+    src.parts.iter().filter(|p| p.kind == "hair").for_each(|p| hair[p.start as usize..(p.start + p.count) as usize].fill(true));
+    // (the head has its capsule)
+    let head: std::collections::HashSet<u16> = src.bones.iter().filter(|b| b.name.to_lowercase().contains("head")).map(|b| b.palette).collect();
+    // by cell and by the way it looks: the two sides of a collar are two places
+    let mut cells: HashMap<(i32, i32, i32, u8), (Vec3, Vec3, f32, usize, f32)> = HashMap::new();
+    for t in src.tris {
+        let v = t.map(|i| i as usize);
+        let c = v.map(|i| src.pos[i]);
+        let mid = (c[0] + c[1] + c[2]) / 3.0;
+        if v.iter().any(|&i| hair[i]) || mid.cmplt(lo).any() || mid.cmpgt(hi).any() {
+            continue;
+        }
+        let f = (c[1] - c[0]).cross(c[2] - c[0]) * 0.5;
+        let area = f.length();
+        if area < 1e-10 {
+            continue;
+        }
+        let (b, w) = (src.inf)(v[0]);
+        if (0..4).any(|k| w[k] > 0.5 && head.contains(&b[k])) {
+            continue;
+        }
+        let a = f.abs();
+        let side = if a.y >= a.x && a.y >= a.z { (f.y > 0.0) as u8 } else if a.x >= a.z { 2 + (f.x > 0.0) as u8 } else { 4 + (f.z > 0.0) as u8 };
+        // (a coarse triangle covers more than one cell)
+        let n = ((0..3).map(|k| (c[k] - c[(k + 1) % 3]).length()).fold(0.0, f32::max) / BED).ceil().clamp(1.0, 6.0) as usize;
+        for i in 0..n {
+            for j in 0..n - i {
+                let (x, y) = ((i as f32 + 0.33) / n as f32, (j as f32 + 0.33) / n as f32);
+                let q = c[0] * (1.0 - x - y) + c[1] * x + c[2] * y;
+                let g = (q / BED).floor();
+                let e = cells.entry((g.x as i32, g.y as i32, g.z as i32, side)).or_insert((Vec3::ZERO, Vec3::ZERO, 0.0, v[0], 0.0));
+                let area = area / (n * (n + 1) / 2) as f32;
+                (e.0, e.1, e.2) = (e.0 + q * area, e.1 + f * (area / f.length()), e.2 + area);
+                if area > e.4 {
+                    (e.3, e.4) = (v[0], area);
+                }
+            }
+        }
+    }
+    // (a bag's strap runs over the shoulder at this distance from the middle: carry/models.rs)
+    let arm = src.bones.iter().find(|b| b.name.to_lowercase().starts_with("upperarm") && !b.name.contains("twist")).map(|b| b.head.x.abs() * crate::carry::STRAP_X);
+    let strap = |p: Vec3| arm.map_or(0.0, |x| 1.0 - sstep(0.030, 0.055, (p.x.abs() - x).abs()));
+    let mut out: Vec<((i32, i32, i32, u8), Bed)> = cells.into_iter().map(|(k, (p, n, a, v, _))| (k, Bed { p: p / a, n: n.normalize_or(Vec3::Y), inf: (src.inf)(v), strap: strap(p / a) })).collect();
+    out.sort_by_key(|x| x.0);
+    // (only what the hair can reach when the head turns)
+    let out: Vec<Bed> = out.into_iter().map(|x| x.1).filter(|b| free.iter().any(|&i| (m.rest[i] - b.p).length_squared() < 0.10 * 0.10)).collect();
+    for i in free {
+        let h = over_bed(m.rest[i], out.iter().map(|b| (b.p, b.n))).map_or(0.012, |x| x.0);
+        over[i] = h.clamp(0.007, 0.024);
+    }
+    (out, over)
 }
 
 fn sstep(a: f32, b: f32, x: f32) -> f32 {
@@ -339,7 +437,9 @@ pub fn build(src: &ModelSrc) -> ClothModel {
         while cand.len() < 3 {
             cand.push(cand[0]);
         }
-        let w: Vec<f32> = cand.iter().map(|(d, _)| 1.0 / (d * d + 1e-6)).collect();
+        // (hair: evenly from one particle to the next, or two neighbours on a strand go different ways)
+        let near = if m.parts[part].hair { 1.5e-4 } else { 1e-6 };
+        let w: Vec<f32> = cand.iter().map(|(d, _)| 1.0 / (d * d + near)).collect();
         let s: f32 = w.iter().sum();
         let wa = ((w[0] / s) * 255.0).round().clamp(0.0, 255.0) as u32;
         let wb = ((w[1] / s) * 255.0).round().clamp(0.0, 255.0 - wa as f32) as u32;
@@ -411,6 +511,7 @@ pub fn build(src: &ModelSrc) -> ClothModel {
         m.capsules.push(Capsule { palette: bone.palette, name: bone.name.clone(), a: a2, b: b2, r, outline });
     }
     finish(&mut m);
+    (m.bed, m.over) = bed(src, &m);
     m
 }
 
@@ -439,11 +540,13 @@ pub struct Params {
     /// a seat under the thighs: (min x, max x, min z, max z, height), model space
     pub seat: Option<[f32; 5]>,
     pub floor: Option<f32>,
+    /// how high the strap of a bag lies on the left and the right shoulder (m; 0: none): hair falls over it
+    pub straps: [f32; 2],
 }
 
 impl Default for Params {
     fn default() -> Self {
-        Params { stiffness: 0.8, damping: 0.6, gravity: Vec3::new(0.0, -9.81, 0.0), wind: Vec3::ZERO, substeps: 4, iterations: 1, max_dist: 0.35, thickness: 0.006, seat: None, floor: None }
+        Params { stiffness: 0.8, damping: 0.6, gravity: Vec3::new(0.0, -9.81, 0.0), wind: Vec3::ZERO, substeps: 4, iterations: 1, max_dist: 0.35, thickness: 0.006, seat: None, floor: None, straps: [0.0; 2] }
     }
 }
 
@@ -456,6 +559,8 @@ pub struct State {
     pub target: Vec<Vec3>,
     /// where the capsules' ends were last
     pub ends: Vec<(Vec3, Vec3)>,
+    /// what hair lies on, where it was in the last step
+    pub bed: Vec<(Vec3, Vec3)>,
     /// parts switched off (they follow the skin)
     pub off: Vec<bool>,
     pub steps: u64,
@@ -463,7 +568,7 @@ pub struct State {
 
 impl State {
     pub fn new(m: &ClothModel) -> State {
-        State { x: vec![], v: vec![], target: vec![], ends: vec![], off: vec![false; m.parts.len()], steps: 0 }
+        State { x: vec![], v: vec![], target: vec![], ends: vec![], bed: vec![], off: vec![false; m.parts.len()], steps: 0 }
     }
     pub fn ready(&self) -> bool {
         !self.x.is_empty()
@@ -609,6 +714,31 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
         r - room(&m.capsules[k]) * toes
     };
     let (legs, arm_cap) = (&legs, &arm_cap);
+    // what hair lies on, where it is now, and the places near each particle of hair
+    let bed: Vec<(Vec3, Vec3)> = m
+        .bed
+        .iter()
+        .map(|b| {
+            let (mut p, mut q) = (Vec3::ZERO, Vec3::ZERO);
+            for k in (0..4).filter(|&k| b.inf.1[k] > 0.0) {
+                if let Some(mat) = pal.get(b.inf.0[k] as usize) {
+                    p += mat.transform_point3(b.p) * b.inf.1[k];
+                    q += mat.transform_vector3(b.n) * b.inf.1[k];
+                }
+            }
+            let q = q.normalize_or(Vec3::Y);
+            (p + q * (b.strap * prm.straps[(b.p.x < 0.0) as usize]), q)
+        })
+        .collect();
+    let on_bed: Vec<Vec<u16>> = (0..n)
+        .map(|i| {
+            if bed.is_empty() || inv[i] == 0.0 || !m.parts[m.part_of[i] as usize].hair {
+                return vec![];
+            }
+            let far = BED_NEAR + 0.012;
+            (0..bed.len()).filter(|&k| (bed[k].0 - st.x[i]).length_squared() < far * far).map(|k| k as u16).collect()
+        })
+        .collect();
     // the threads that may lie across a leg (or an arm in its sleeve): a knee fits between two particles, so their middles are held off it too
     let across: Vec<(u32, u32, u16)> = m
         .edges
@@ -712,6 +842,14 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
                         st.x[i] = c + dir * r;
                     }
                 }
+                // (hair lies on what is worn: the capsules are the body's, and it sank into a hood until only scraps showed)
+                if !on_bed[i].is_empty()
+                    && let Some((d, out)) = over_bed(st.x[i], on_bed[i].iter().map(|&k| bed[k as usize]))
+                    && d < m.over[i]
+                    && d > -BED_DEEP
+                {
+                    st.x[i] += out * (m.over[i] - d);
+                }
                 // (a sleeve hangs from its arm, wherever that is)
                 if cloak[m.part_of[i] as usize]
                     && !m.sleeve.get(i).copied().unwrap_or(false)
@@ -755,6 +893,7 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
     }
     st.target = t1;
     st.ends = last.iter().map(|c| (c.0, c.1)).collect();
+    st.bed = bed;
     st.steps += 1;
     // a state that went wrong (it should not) starts again rather than spreading NaNs
     if st.x.iter().any(|p| !p.is_finite()) {
@@ -820,6 +959,33 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
                     if d < r && d > 1e-7 {
                         x[i] = c + (x[i] - c) * (r / d);
                     }
+                }
+            }
+        }
+    }
+    // (hair moves in locks: each particle by itself, the strands that share it kinked and crossed at every one of them)
+    if m.parts.iter().any(|p| p.hair) {
+        let hair: Vec<bool> = m.part_of.iter().map(|p| m.parts[*p as usize].hair).collect();
+        for _ in 0..4 {
+            let mut sum = vec![(Vec3::ZERO, 0.0f32); n];
+            for &(i, j, _) in m.edges.iter().filter(|e| hair[e.0 as usize]) {
+                let (i, j) = (i as usize, j as usize);
+                sum[i] = (sum[i].0 + x[j] - st.target[j], sum[i].1 + 1.0);
+                sum[j] = (sum[j].0 + x[i] - st.target[i], sum[j].1 + 1.0);
+            }
+            for i in (0..n).filter(|&i| hair[i] && sum[i].1 > 0.0 && m.pin[i] < 0.999) {
+                let to = sum[i].0 / sum[i].1 - (x[i] - st.target[i]);
+                x[i] += to * 0.6;
+            }
+        }
+        // (and on what it lies on again)
+        if !st.bed.is_empty() && !m.over.is_empty() {
+            for i in (0..n).filter(|&i| hair[i] && m.pin[i] < 0.999) {
+                if let Some((d, out)) = over_bed(x[i], st.bed.iter().copied())
+                    && d < m.over[i]
+                    && d > -BED_DEEP
+                {
+                    x[i] += out * (m.over[i] - d);
                 }
             }
         }
