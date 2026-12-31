@@ -232,7 +232,7 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
     let (thick, arch, start) = (if man { 0.034 + 0.016 * g.f() } else { 0.025 + 0.013 * g.f() }, if man { 0.0 } else { 0.007 } + 0.012 * g.f(), 0.085 + 0.03 * g.f());
     let thick = thick * if r.age < 12.0 { 0.75 } else { 1.0 };
     let bushy = 0.8 + 0.3 * g.f() + 0.3 * sstep(50.0, 75.0, r.age) * man as u32 as f32;
-    let n = if crowd { 26 } else if man { 125 } else { 185 };
+    let n = if crowd { 26 } else if man { 165 } else { 150 };
     // the brow's middle line and half its height, along it
     let mid = |s: f32| 7.400 + (0.036 + arch) * sstep(-0.05, 0.66, s) - (0.036 + arch) * sstep(0.55, 1.15, s);
     let half = |s: f32| thick * (0.34 + 0.66 * sstep(-0.04, 0.32, s)) * (1.0 - 0.50 * sstep(0.50, 1.05, s));
@@ -253,7 +253,7 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
                         whole = false;
                         break;
                     };
-                    let cover = 0.55 * [0.0, 0.75, 1.0, 0.75, 0.0][j] * sstep(-0.03, 0.30, s) * sstep(1.03, 0.75, s);
+                    let cover = 0.32 * [0.0, 0.75, 1.0, 0.75, 0.0][j] * sstep(-0.03, 0.30, s) * sstep(1.03, 0.75, s);
                     let u = 0.5 + 0.4 * (i as f32 * 2.4 + j as f32).sin();
                     sink.p.pos.push(root.p + root.n * (0.0007 * k));
                     sink.p.nrm.push(root.n);
@@ -293,13 +293,13 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
             let Some(root) = front(ward, side * x, y) else { continue };
             // upright at the nose, along the brow further out
             let turn = sstep(-0.05, 0.42, s);
-            let rise = (1.15 - 1.2 * turn) - across * (0.25 + 0.45 * turn) - 0.26 * sstep(0.60, 1.0, s) + g.normal(0.12 + 0.10 * sstep(0.6, 1.0, s));
+            let rise = (1.15 - 1.2 * turn) - across * (0.25 + 0.45 * turn) - 0.26 * sstep(0.60, 1.0, s) + g.normal(0.17 + 0.08 * sstep(0.6, 1.0, s));
             let along = Vec3::new(side * (0.30 + 0.9 * turn), rise, 0.0);
             let along = (along - root.n * along.dot(root.n)).normalize_or(Vec3::Y);
-            let len = (0.0052 + 0.0030 * u[3]) * k * bushy * (1.0 - 0.25 * sstep(0.7, 1.0, s)) * if crowd { 1.25 } else { 1.0 };
+            let len = (0.0056 + 0.0034 * u[3]) * k * bushy * (1.0 - 0.25 * sstep(0.7, 1.0, s)) * if crowd { 1.25 } else { 1.0 };
             let line: Vec<Vec3> = [0.0f32, 0.5, 1.0].iter().map(|&t| root.p + along * (len * t) + root.n * (0.0008 + 0.0009 * t * (1.3 - t)) * k).collect();
-            let w = if man || crowd { 0.0034 } else { 0.0028 } * k * if crowd { 2.2 } else { 1.0 } * (1.0 - 0.3 * sstep(0.7, 1.0, s));
-            let rib = Ribbon { line, face: vec![root.n; 3], lit: vec![], shard: 1.0, wide: [w, w, w * 0.8], tile: strands::brow(), tag: tag(0.40 + 0.25 * u[3], grey + (u[1] - 0.5) * 0.4 * grey, u[0]), occl: [0.8, 1.0], round: 0.1 };
+            let w = if crowd { 0.0034 } else if man { 0.0016 } else { 0.0013 } * k * if crowd { 2.2 } else { 1.0 } * (1.0 - 0.3 * sstep(0.7, 1.0, s));
+            let rib = Ribbon { line, face: vec![root.n; 3], lit: vec![], shard: 1.0, wide: [w, w, w * 0.8], tile: strands::brow(!crowd), tag: tag(0.40 + 0.25 * u[3], grey + (u[1] - 0.5) * 0.4 * grey, u[0]), occl: [0.8, 1.0], round: 0.1 };
             let mut ws = W::default();
             (0..3).for_each(|k| ws.mix(&ward.w[root.refs[k] as usize], root.w[k]));
             let ws = ws.limited();

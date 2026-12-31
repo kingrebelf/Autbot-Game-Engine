@@ -118,11 +118,14 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, dpx: ve
         // (nor where the tile is drawn out over the wide triangles of the crown: hairs four millimetres thick)
         let face = cross(dpx, dpy);
         let wide = length(dux.x * cross(dpy, face) + duy.x * cross(face, dpx)) * 16.0 / max(dot(face, face), 1e-20);
-        let apart = smoothstep(4.0, 6.0, wide) * (1.0 - smoothstep(0.55, 0.92, b.a)) * (1.0 - smoothstep(0.35, 0.95, px)) * smoothstep(0.45, 0.8, across);
+        let apart = smoothstep(4.0, 6.0, wide) * (1.0 - smoothstep(0.72, 0.98, b.a)) * (1.0 - smoothstep(0.35, 0.95, px)) * smoothstep(0.45, 0.8, across);
         if (apart > 0.0) {
             let u = fract(fract(uv.x) * 16.0);
-            let thin = max(cap_hairs(u * 190.0 + 0.9 * sin(b.a * 8.0 + u * 31.0), b.a, 3.0), cap_hairs(u * 127.0 + 60.0 - 0.9 * sin(b.a * 7.0 + u * 23.0), b.a, 8.0));
-            cover = mix(cover, clamp(0.25 * b.a + 0.5 * b.a * b.a + 0.62 * thin, 0.0, 0.96), apart);
+            // (three lots of them, leaning by turns to one side and the other, and one of them well over: all alongside each
+            // other they are hatching)
+            let lean = sin(u * 31.0) + 0.6 * sin(u * 83.0 + 2.0);
+            let thin = max(max(cap_hairs(u * 190.0 + 2.6 * lean * b.a, b.a, 3.0), cap_hairs(u * 127.0 + 60.0 - (3.2 + 1.6 * lean) * b.a, b.a, 8.0)), 0.85 * cap_hairs(u * 95.0 + 130.0 + (4.6 - 1.4 * lean) * b.a, b.a * 0.8, 13.0));
+            cover = mix(cover, clamp(0.16 * b.a + 0.42 * b.a * b.a + 0.62 * thin, 0.0, 0.96), apart);
         }
         o.albedo = mix(bare, o.albedo, min((1.0 - pow(1.0 - cover, 1.9)) / max(o.alpha, 0.01), 1.0));
         // (halfway between light skin and brown hair lies orange: thin hair greys the skin it stands on)
