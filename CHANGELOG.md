@@ -3894,6 +3894,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - A spray of leaves right before the eye goes as a whole instead of turning to gauze; saplings show their twigs; crowns at middle distance have boughs of every size.
 - Dead trunks end in long splinters and have drying cracks and more bark left; sprays at a crown's rim hang on twigs further off too; willow curtains have gaps.
 - Leaves keep their shape in the wind: in a gust the tip of a leaf was blown further than its stalk, which drew the leaves of near bushes and saplings out into flat streaks and off their twigs. Wood, twigs and leaves now sway as one, and each leaf flutters in its own time. Near spruces have twice the shoots, with shorter needles.
+- Spruce twigs up close: needles two centimetres long and a millimetre wide stand all round the twig, each its own green and paler from below; before, they were as long as a finger. Sapling leaves are a duller olive, and tufts of dry grass no longer glow like lamps against a low sun.
 - A leaf too near the eye for its size goes as a whole; before, it filled a corner of the view as a brown plank or hung there
   half see-through. Leaves at arm's length show their finer veins and a pale cut edge.
 
