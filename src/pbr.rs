@@ -1538,7 +1538,8 @@ mod tests {
             {"name":"face_skin","extensions":{"KHR_materials_volume":{"attenuationColor":[0.9,0.4,0.2]}}},
             {"name":"jacket_FABRIC","pbrMetallicRoughness":{"baseColorFactor":[0.2,0.4,0.6,1]}},
             {"name":"body_carpaint"},
-            {"name":"plain"}"#);
+            {"name":"plain"},
+            {"name":"beetle","extensions":{"KHR_materials_iridescence":{"iridescenceFactor":0.5,"iridescenceThicknessMaximum":320.0}}}"#);
         let m: Vec<_> = g.materials().map(|m| crate::scene::gltf_shading(&m)).collect();
         assert_eq!(m[0].shade, SHADE_HAIR);
         assert_eq!(m[1].shade, 0, "brushed metal is not hair");
@@ -1550,6 +1551,7 @@ mod tests {
         assert!((m[4].sheen[2] - 0.55).abs() < 1e-6);
         assert_eq!(m[5].shade, SHADE_COAT);
         assert_eq!(m[6], crate::scene::Shading::default());
+        assert!((m[7].layer[3] - 320.495).abs() < 1e-3, "film and strength in one number: {:?}", m[7].layer);
     }
 
     /// An entity's data picks the shading of its plain materials and its dirt.
@@ -1565,5 +1567,9 @@ mod tests {
         assert_eq!(e.shade()[0], 2.0);
         e.data = serde_json::json!({"shading": "velvet", "dirt": "lots"});
         assert_eq!(e.shade(), [3.0, 0.0, 1.0, 0.0]);
+        e.data = serde_json::json!({"shading": "chrome", "shading_strength": 2.0});
+        assert_eq!(e.shade(), [5.0, 0.0, 2.0, 0.0]);
+        e.data = serde_json::json!({"shading": "pearl"});
+        assert_eq!(e.shade()[0], 6.0);
     }
 }

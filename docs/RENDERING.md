@@ -584,7 +584,7 @@ registered even without textures or uvs. BeamNG car paint that has maps gets a c
 glossy paint drawn from vertex colours (material 59) as well.
 
 Any entity, primitives included, can be given a model for its plain materials through its `data`:
-`{"shading": "skin" | "hair" | "fur" | "cloth" | "velvet" | "clearcoat" | "car_paint", "shading_strength": 1,
+`{"shading": "skin" | "hair" | "fur" | "cloth" | "velvet" | "clearcoat" | "car_paint" | "metal" | "iridescent", "shading_strength": 1,
 "dirt": 0..1}` (`Entity::shade`, the `Ent.shade` of `entity.wgsl`). A glTF material's own model wins over it.
 
 - **Skin** (`skin_sss`). Pre-integrated subsurface scattering in the forward pass (after Penner): the diffuse term
@@ -615,6 +615,11 @@ Any entity, primitives included, can be given a model for its plain materials th
   sun, so the highlight breaks up into strands.
 - **Clear coat** (`material_layers`). A second, smooth GGX lobe over the base with its own reflection of the sky;
   the base underneath loses what the coat's Fresnel reflects.
+- **Metal and thin films** (`g_metal` in `lighting.wgsl`). What a metal mirrors head on has the metal's colour, and turns
+  white towards a grazing angle: gold, copper, brass and coloured metallic car paint. Entities take it from their colour with
+  `"shading": "metal"` (strength 1 satin, 2 and more a mirror), glTF materials from their metallic factor and map.
+  `"iridescent"`, `KHR_materials_iridescence`, one metallic car paint in four, coated office glass and oil on puddles add
+  the interference colours of a thin film (`thin_film`), which shift with the angle of view.
 - **Sheen** (`material_layers`). Estevez and Kulla's "Charlie" distribution with Neubelt's visibility, plus a share
   of the ambient light at grazing angles: velvet and cloth light up at the rim. The base loses up to a fifth.
 - **Dirt and wet** (`material_layers`). An entity's `dirt` lays dust and grime in patches from noise in its own
@@ -942,7 +947,7 @@ not expose. Not done.
    shade beside it stays cooler.
 3. **Tone mapping** (`tonemap`): `agx` (default) is a filmic curve that keeps colours from clipping to pure
    white or over-saturating in bright light; `aces` has more contrast.
-4. **Grading:** `contrast` (above 1 it is a smooth S-curve, so shadows deepen and highlights roll off without clipping), `saturation`, `white_balance`, `vignette`, then `sharpen` and a dither against banding. In the photoreal style muted colours gain a little more than vivid ones and shadows lean cool while highlights lean warm.
+4. **Grading:** `contrast` (above 1 it is a smooth S-curve, so shadows deepen and highlights roll off without clipping), `saturation`, `white_balance`, `vignette`, then `sharpen` and a dither against banding. In the photoreal style muted colours gain a little more than vivid ones and shadows lean cool while highlights lean warm. AgX alone ends a white wall in the sun at three quarters of white: the photoreal grade opens the top up again, steepens the middle and gives muted colours back some strength (`punch` in `fs_final`; a quarter of it at night).
 5. HUD, menu and console text.
 6. On an HDR display, the curve continues above paper white to the display's peak ([HDR output](#hdr-output)).
 
