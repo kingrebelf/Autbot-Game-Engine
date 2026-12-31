@@ -517,7 +517,13 @@ pub fn build(src: &ModelSrc) -> ClothModel {
         let outline = leg.then(|| {
             let side = (a.x + b.x).signum();
             let own: Vec<Vec3> = src.body.iter().map(|&v| src.pos[v as usize]).filter(|p| p.x * side > 0.0 && seg_dist(*p, a, b).0 < 0.16).collect();
-            Box::new(Outline::new(&own, a2, b2, r, unseen))
+            let mut o = Outline::new(&own, a2, b2, r, unseen);
+            // (calves under a robe down to the shoes are drawn slimmer than they are, charstudio/human/mod.rs `slim`: the cloth
+            // still keeps off all of them)
+            if m.long && !name.contains("thigh") && !name.contains("upleg") {
+                o.r.iter_mut().flatten().for_each(|r| *r += 0.010);
+            }
+            Box::new(o)
         });
         m.capsules.push(Capsule { palette: bone.palette, name: bone.name.clone(), a: a2, b: b2, r, outline });
     }

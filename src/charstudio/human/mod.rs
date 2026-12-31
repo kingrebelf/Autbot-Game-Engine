@@ -367,7 +367,11 @@ fn generate_here(r: &profile::Resolved) -> Character {
     // (the last strip of skin that goes in under a neckline or a hem lies a little deeper there: cloth is coarser than
     // skin, and a collar bone or a shoulder came through beside the ribbing)
     let sunk = 0.0035 * r.height / 1.75;
-    skin.pos = p.body_v.iter().map(|&v| v as usize).map(|v| if under[v] { body.v[v] - nrm[v] * sunk } else { body.v[v] }).collect();
+    // (nor does anybody see how thick a calf is under a robe down to the shoes: thinner, it stays off the cloth in a stride,
+    // where now and then it stood out through the back)
+    let long = pieces.iter().any(|x| matches!(x.sim.as_str(), "cloth:coat" | "cloth:dress") && x.pos.iter().any(|q| q.y < body.at("foot_l").y + 0.12 * body.marks.height));
+    let slim = |v: usize| if long { 0.012 * r.height / 1.75 * rig::sstep(-7.1, -6.4, p.base[v].y) * (1.0 - rig::sstep(-4.6, -3.8, p.base[v].y)) } else { 0.0 };
+    skin.pos = p.body_v.iter().map(|&v| v as usize).map(|v| if under[v] { body.v[v] - nrm[v] * sunk.max(slim(v)) } else { body.v[v] - nrm[v] * slim(v) }).collect();
     skin.nrm = p.body_v.iter().map(|&v| nrm[v as usize]).collect();
     skin.uv = p.body_uv.clone();
     skin.weights = p.body_v.iter().map(|&v| w[v as usize].limited()).collect();
