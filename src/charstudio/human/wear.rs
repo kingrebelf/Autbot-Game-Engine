@@ -66,7 +66,7 @@ fn fitted(name: &str, m: &Mesh, b: &Body) -> Vec<Vec3> {
 }
 
 /// The skin weights of a bound vertex.
-fn bound_weight(ws: &[W], r: &[u16; 3], k: &[f32; 3]) -> W {
+pub(super) fn bound_weight(ws: &[W], r: &[u16; 3], k: &[f32; 3]) -> W {
     let mut w = W::default();
     for j in 0..3 {
         if k[j] > 1e-3 {

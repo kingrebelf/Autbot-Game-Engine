@@ -698,7 +698,8 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
                 return true;
             }
             // under what hangs: the seat and the thighs, well above the hem
-            hangs && cut::arm(q) < 0.0 && q.y <= pat.hem.max(HIPS) && q.y > pat.hem + if pat.gather > 0.0 { 1.4 } else { 0.25 } && pat.open.is_none_or(|o| o[1] > pat.hem || q.z < 0.0)
+            // (the shins stay under a long robe: when it swung up, there were two shoes with nothing in them)
+            hangs && cut::arm(q) < 0.0 && q.y > SHINS && q.y <= pat.hem.max(HIPS) && q.y > pat.hem + if pat.gather > 0.0 { 1.4 } else { 0.25 } && pat.open.is_none_or(|o| o[1] > pat.hem || q.z < 0.0)
         })
         .collect();
     Made { cloth: c, touch, ws, cover }
@@ -824,6 +825,9 @@ pub struct Sheet {
 pub const TOPS: Sheet = Sheet { w: 16.0, h: 8.0, top: 6.3, blank: (10.9, 5.4, 4.9, 2.4) };
 pub const LONG: Sheet = Sheet { w: 16.0, h: 16.0, top: 6.3, blank: (10.9, 5.4, 4.9, 4.0) };
 pub const LEGS: Sheet = Sheet { w: 6.6, h: 13.2, top: 2.6, blank: (0.2, 11.0, 6.2, 2.0) };
+
+/// Above this height of the neutral body legs are taken out under what hangs over them: the upper end of the calves.
+const SHINS: f32 = -4.2;
 
 pub fn on_sheet(s: &Sheet, z: Zone, q: [f32; 2]) -> [f32; 2] {
     match z {

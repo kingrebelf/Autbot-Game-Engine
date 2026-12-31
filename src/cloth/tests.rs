@@ -431,6 +431,29 @@ fn a_shin_stays_under_a_long_gown_in_a_slow_frame() {
     }
 }
 
+/// The same over many walks: what cloth does is a matter of chance, one walk says little. (With the turns of a calf that has
+/// few corners left at the round capsule inside of it, 16 places came through instead of 3.)
+#[test]
+fn shins_of_a_light_body_stay_under_a_gown_in_many_walks() {
+    let walks = [18007u64, 18011, 18023].into_iter().flat_map(|seed| [(12.0f32, 0.35f32), (15.0, 0.4), (15.0, 0.5), (20.0, 0.45), (30.0, 0.45)].map(|(fps, swing)| (seed, fps, swing)));
+    let walks: Vec<_> = walks
+        .map(|(seed, fps, swing)| {
+            std::thread::spawn(move || {
+                let (mut all, mut seen) = (0, 0);
+                walk_in_a_skirt(json!({"seed": seed, "sex": "female", "age": 28, "year": 1300, "region": "europe", "detail": "crowd", "clothing": ["gown", "shoes"]}), swing, fps, |cloth, _, legs| {
+                    for &p in legs.iter().filter(|p| p.y > 0.16) {
+                        all += 1;
+                        seen += !cloth_before(cloth, p) as usize;
+                    }
+                });
+                (seen, all)
+            })
+        })
+        .collect();
+    let (seen, all) = walks.into_iter().map(|w| w.join().unwrap()).fold((0, 0), |a, x| (a.0 + x.0, a.1 + x.1));
+    assert!(all > 30_000 && seen * 5_000 < all, "{seen} of {all} places on the shins show through a gown");
+}
+
 #[test]
 fn a_cloak_does_not_fall_in_between_the_legs() {
     // (it did: the legs pushed it through between them, and the back of the tunic stood out through the cloak)
