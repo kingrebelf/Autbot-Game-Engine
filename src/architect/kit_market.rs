@@ -17,7 +17,7 @@ const HEAPS: [([f32; 3], f32, f32); 7] = [
 /// A heap in a round or a square rim of half sizes (a, b), its highest things `up` over `at`.
 fn heap(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, up: f32, round: bool) {
     let (col, size, flat) = r.pick(&HEAPS);
-    let n = ((a * b * 3.2 / (size * size)) as usize).clamp(4, 15);
+    let n = ((a * b * 3.2 / (size * size)) as usize).clamp(4, 9);
     for i in 0..n {
         // (a sunflower's order fills a disc without gaps; stretched to the corners of a crate)
         let q = ((i as f32 + 0.5) / n as f32).sqrt();
@@ -29,13 +29,13 @@ fn heap(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, up: f32, round: bool) {
         }
         let s = size * r.range(0.85, 1.12);
         let p = at + Vec3::new(x * (a - s), up * (1.0 - q * q) - s * 0.35, z * (b - s));
-        k.spun(p, &[(s, -s * flat * 0.15), (s * 0.74, s * flat * 0.62), (0.0, s * flat)], 7, [1.0; 2], &plain(shade(col, r.range(0.82, 1.12)), 0.62));
+        k.spun(p, &[(s, -s * flat * 0.15), (s * 0.74, s * flat * 0.62), (0.0, s * flat)], 5, [1.0; 2], &plain(shade(col, r.range(0.82, 1.12)), 0.62));
     }
 }
 
 fn basket(k: &mut Kb, r: &mut R, at: Vec3, a: f32, h: f32) {
     let m = plain(shade([0.45, 0.375, 0.27], r.range(0.8, 1.1)), 0.95);
-    k.spun(at, &[(a * 0.80, 0.0), (a * 0.91, h * 0.44), (a * 0.88, h * 0.48), (a * 1.03, h * 0.93), (a, h), (a * 0.88, h * 0.80)], 11, [1.0; 2], &m);
+    k.spun(at, &[(a * 0.80, 0.0), (a * 0.91, h * 0.44), (a * 0.88, h * 0.48), (a * 1.03, h * 0.93), (a * 0.88, h * 0.86)], 9, [1.0; 2], &m);
     heap(k, r, at + Vec3::Y * h * 0.88, a * 0.90, a * 0.90, h * 0.35, true);
 }
 
@@ -60,14 +60,14 @@ fn crate_(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, h: f32) {
 fn sack(k: &mut Kb, r: &mut R, at: Vec3, a: f32, h: f32) {
     let m = fabric(shade([0.52, 0.46, 0.36], r.range(0.85, 1.08)));
     let e = [1.0, r.range(0.86, 1.0)];
-    k.spun(at, &[(a * 0.86, 0.0), (a * 1.02, h * 0.16), (a * 0.98, h * 0.55), (a * 0.88, h * 0.84), (a * 1.0, h * 0.90), (a * 0.97, h), (a * 0.82, h * 0.97)], 11, e, &m);
+    k.spun(at, &[(a * 0.86, 0.0), (a * 1.02, h * 0.16), (a * 0.98, h * 0.55), (a * 0.88, h * 0.84), (a * 1.0, h * 0.90), (a * 0.94, h)], 9, e, &m);
     let c = r.pick(&[[0.72, 0.60, 0.38], [0.80, 0.76, 0.66], [0.42, 0.27, 0.17], [0.55, 0.45, 0.28]]);
-    k.spun(at + Vec3::Y * h, &[(a * 0.84, -h * 0.06), (a * 0.45, h * 0.03), (0.0, h * 0.07)], 11, e, &plain(c, 1.0));
+    k.spun(at + Vec3::Y * h, &[(a * 0.95, -h * 0.02), (a * 0.45, h * 0.04), (0.0, h * 0.07)], 9, e, &plain(c, 1.0));
 }
 
 fn jar(k: &mut Kb, r: &mut R, at: Vec3, a: f32, h: f32) {
     let c = r.pick(&[[0.40, 0.27, 0.20], [0.30, 0.22, 0.17], [0.52, 0.50, 0.44], [0.30, 0.36, 0.33]]);
-    k.spun(at, &[(a * 0.62, 0.0), (a * 0.98, h * 0.45), (a * 0.80, h * 0.82), (a * 0.52, h * 0.92), (a * 0.62, h), (a * 0.44, h * 0.96), (0.0, h * 0.90)], 11, [1.0; 2], &plain(shade(c, r.range(0.85, 1.1)), 0.45));
+    k.spun(at, &[(a * 0.62, 0.0), (a * 0.98, h * 0.45), (a * 0.80, h * 0.82), (a * 0.52, h * 0.92), (a * 0.62, h), (0.0, h * 0.94)], 10, [1.0; 2], &plain(shade(c, r.range(0.85, 1.1)), 0.45));
 }
 
 /// Lengths of cloth, folded and laid on each other.
@@ -77,7 +77,7 @@ fn bolts(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32) {
         let t = r.range(0.035, 0.06);
         let c = r.pick(&[[0.21, 0.25, 0.33], [0.36, 0.21, 0.18], [0.60, 0.55, 0.46], [0.30, 0.32, 0.27], [0.45, 0.37, 0.26], [0.42, 0.40, 0.37]]);
         let (dx, dz) = (r.range(-0.015, 0.015), r.range(-0.015, 0.015));
-        k.soft([at.x - a + dx, y, at.z - b + dz], [at.x + a + dx, y + t, at.z + b + dz], t * 0.45, &fabric(shade(c, 0.95)));
+        k.eased(Vec3::new(at.x + dx, y + t * 0.5, at.z + dz), [Vec3::X, Vec3::Y, Vec3::Z], Vec3::new(a, t * 0.5, b), 0.013, &fabric(shade(c, 0.95)));
         y += t;
     }
 }
@@ -95,15 +95,15 @@ fn spread(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, drop: f32) {
         let len = (q - p).length();
         let t = (q - p) / len;
         let n = Vec3::new(t.z, 0.0, -t.x);
-        let steps = (len / 0.11).round() as usize;
+        let steps = (len / 0.13).round() as usize;
         // how far the folds stand out at `u`, nothing at the edge of the table, and the lean of the cloth there
         let wave = |u: f32| 0.5 + 0.5 * ((u + run) * 17.0 + phase + 1.6 * ((u + run) * 4.3 + phase).sin()).sin();
         let ends = |u: f32| (u.min(len - u) / 0.10).clamp(0.0, 1.0);
         let out = |u: f32, v: f32| 0.012 + (0.012 + 0.050 * wave(u) * ends(u)) * v;
         // (the hem hangs lower in the middle of a side than anyone would measure)
         let low = |u: f32| drop * (1.0 + 0.05 * ((u + run) * 2.1 + phase).sin() * ends(u));
-        let rows = [0.0f32, 0.35, 0.90, 1.0];
-        for w in 0..3 {
+        let rows = [0.0f32, 0.90, 1.0];
+        for w in 0..2 {
             for j in 0..steps {
                 let uu = [len * j as f32 / steps as f32, len * (j + 1) as f32 / steps as f32];
                 // (at a corner of the table the two sides stand out as far as each other, and meet)
@@ -118,7 +118,7 @@ fn spread(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, drop: f32) {
                 };
                 let (v0, v1) = (rows[w], rows[w + 1]);
                 let c = [(uu[0], v0), (uu[1], v0), (uu[1], v1), (uu[0], v1)];
-                k.quad_soft(c.map(|(u, v)| at_(u, v)), c.map(|(u, v)| [run + u, low(u) * v]), c.map(|(u, v)| nor(u, v)), if w == 2 { &hem } else { &m });
+                k.quad_soft(c.map(|(u, v)| at_(u, v)), c.map(|(u, v)| [run + u, low(u) * v]), c.map(|(u, v)| nor(u, v)), if w == 1 { &hem } else { &m });
             }
         }
         run += len;
@@ -161,14 +161,14 @@ pub(in crate::architect) fn counter(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: 
     let slots = (a * 2.0 / 0.40).floor().max(1.0) as usize;
     for i in 0..slots {
         for row in 0..2 {
-            if r.chance(0.12) {
+            if r.chance(0.20) {
                 continue; // sold
             }
             let p = at + Vec3::new(-a + a * 2.0 * (i as f32 + 0.5) / slots as f32 + r.range(-0.015, 0.015), y, (row as f32 - 0.5) * b * 0.95 + r.range(-0.02, 0.02));
             match (trade, (r.f() * 3.0) as usize) {
-                (0, 0 | 1) | (3, 0) => basket(k, r, p, 0.165, 0.13),
-                (0, _) => crate_(k, r, p, 0.175, 0.17, 0.12),
-                (1, 0) | (3, 1) => sack(k, r, p, 0.150, 0.24),
+                (0, 0) | (3, 0) => basket(k, r, p, 0.165, 0.13),
+                (0, 1) => crate_(k, r, p, 0.175, 0.17, 0.12),
+                (0, _) | (1, 0) | (3, 1) => sack(k, r, p, 0.150, 0.24),
                 (1, _) => { let h = r.range(0.20, 0.34); jar(k, r, p, 0.105, h) }
                 (2, _) => bolts(k, r, p, 0.175, 0.18),
                 _ => { let h = r.range(0.16, 0.26); jar(k, r, p, 0.09, h) }
@@ -176,7 +176,7 @@ pub(in crate::architect) fn counter(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: 
         }
     }
     // what waits under it and beside it
-    if !covered || r.chance(0.4) {
+    if !covered || r.chance(0.25) {
         crate_(k, r, at + Vec3::new(-0.18, 0.0, 0.0), 0.24, 0.18, 0.22);
     }
     if !beside {

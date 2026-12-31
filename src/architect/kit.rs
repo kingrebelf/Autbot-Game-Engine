@@ -1714,7 +1714,7 @@ mod tests {
             let m = prop_m(&PropSpec { kind: "market_stall".into(), era: "medieval".into(), seed }).0;
             let (lo, hi) = m.bounds();
             println!("stall {seed}: {} triangles, {lo} {hi}", m.triangles());
-            assert!(m.triangles() < 6000 && lo.y > -0.01 && hi.y < 2.35 && lo.x > -1.45 && hi.x < 1.45);
+            assert!(m.triangles() < 2500 && lo.y > -0.01 && hi.y < 2.35 && lo.x > -1.45 && hi.x < 1.45);
         }
     }
 
