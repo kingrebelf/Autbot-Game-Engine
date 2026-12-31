@@ -1979,6 +1979,8 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
         let shade = if young { 0.40 + 0.20 * t + 0.34 * h(jf + 15.0) } else { 0.50 + 0.30 * t + 0.28 * h(jf + 15.0) };
         let ao = ao * (0.55 + 0.45 * t);
         let tint = Vec3::new(shade * (0.84 + 0.24 * h(jf + 17.0)), shade, shade * (0.72 + 0.28 * h(jf + 19.0)));
+        // (a sapling lives in the shade of the wood: olive like the rest of it, not the green of a salad)
+        let tint = if young { tint * Vec3::new(1.10, 0.87, 0.92) } else { tint };
         // a shrub always carries a few leaves that are done: browned, curled up and hanging
         let spent = layer == LEAF_SHRUB1 && h(jf + 31.0) < 0.09;
         let tint = if spent { Vec3::new(1.0, 0.44 + 0.16 * h(jf + 33.0), 0.40) * (0.55 + 0.40 * h(jf + 35.0)) } else { tint };
@@ -2288,7 +2290,21 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 // spruce: needle shoots on the boughs at eye height, where a face comes within arm's length
                 if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y < 4.0 {
                     let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
-                    emit_shoots(&mut mesh, c, LEAF_SPRUCE1, &st, d.lod, nrm, ao, &sway);
+                    // (the outer boughs a face can reach have a finer twin for whoever stands at the tree)
+                    let reach = c.base.y < 2.5 && Vec3::new(mid.x - center.x, 0.0, mid.z - center.z).length() > 0.42 * crown_r;
+                    let v0 = mesh.vertices.len();
+                    emit_shoots(&mut mesh, c, LEAF_SPRUCE1, &st, d.lod, nrm, ao, &sway, false);
+                    if reach {
+                        let v1 = mesh.vertices.len();
+                        // (the twig itself is the same for both)
+                        for v in mesh.vertices[v0..v1].iter_mut().filter(|v| v.flags & 0xff == MAT_LEAF) {
+                            v.flags |= FLAG_FAR;
+                        }
+                        emit_shoots(&mut mesh, c, LEAF_SPRUCE1, &st, d.lod, nrm, ao, &sway, true);
+                        for v in &mut mesh.vertices[v1..] {
+                            v.flags |= FLAG_NEAR;
+                        }
+                    }
                 } else if d.lod == 0 && single.is_some() && !small {
                     emit_card_pair(&mut mesh, c, d.card_scale, d.bent && c.base.y < FLAT_CARD_HEIGHT, sp.leaf, d.lod, nrm, ao, &sway);
                 } else if broad {
@@ -2831,48 +2847,69 @@ fn bracket(mesh: &mut Mesh, p: Vec3, out: Vec3, size: f32, lod: u32) {
     }
 }
 
-/// One spruce bough end built shoot by shoot: every shoot is a pair of crossed strips of needles, so
-/// from any side it is a bottle-brush and never a flat fan.
+/// One spruce bough end built shoot by shoot, each a strip of needles laid along its twig. `fine`: for a tree one stands at,
+/// needles at their true two centimetres on many shoots; without, half the shoots, twice as broad, for the same tree from
+/// some metres off. The strip repeats along the shoot, so needles are as long on a long one as on a short one.
 #[allow(clippy::too_many_arguments)]
-fn emit_shoots(mesh: &mut Mesh, c: &LeafCard, layer: u32, st: &TubeStyle, lod: u32, nrm: Vec3, ao: f32, sway: &dyn Fn(Vec3) -> f32) {
+fn emit_shoots(mesh: &mut Mesh, c: &LeafCard, layer: u32, st: &TubeStyle, lod: u32, nrm: Vec3, ao: f32, sway: &dyn Fn(Vec3) -> f32, fine: bool) {
     let h = |k: f32| ((c.tint * 91.7 + k * 12.9898).sin() * 43758.547).fract().abs();
     let face = c.side.cross(c.along).normalize_or_zero();
     let axis = |t: f32| c.base + c.along * c.len * t - Vec3::Y * t * t * c.len * 0.10;
     let pts: Vec<(Vec3, f32)> = (0..=2).map(|j| (axis(j as f32 / 2.0 * 0.9), 0.006 - 0.004 * j as f32 / 2.0)).collect();
-    tube(mesh, &pts, 3, st, &|_| ao, sway);
-    let mut shoot = |p: Vec3, dir: Vec3, len: f32, k: f32, planes: usize| {
-        let dir = dir.normalize_or_zero();
+    if !fine {
+        tube(mesh, &pts, 3, st, &|_| ao, sway);
+    }
+    let wide = if fine { 0.046 } else { 0.105 };
+    let mut shoot = |path: &[Vec3], k: f32, planes: usize| {
+        let (p, tip) = (path[0], path[path.len() - 1]);
+        let dir = (tip - p).normalize_or_zero();
         let s0 = dir.cross(face + c.side * (h(k + 0.5) - 0.5) * if planes == 1 { 2.4 } else { 1.0 }).normalize_or_zero();
         let s1 = dir.cross(s0);
-        let w = len * 0.11;
-        let shade = 0.70 + 0.30 * h(k + 1.5);
-        let tint = Vec3::new(shade * (0.9 + 0.2 * h(k + 2.5)), shade, shade * (0.85 + 0.15 * h(k + 3.5)));
-        let tip = p + dir * len - Vec3::Y * len * 0.08;
+        let w = wide * 0.5 * (0.88 + 0.24 * h(k + 4.5));
+        let shade = 0.58 + 0.42 * h(k + 1.5);
+        let tint = Vec3::new(shade * (0.88 + 0.24 * h(k + 2.5)), shade, shade * (0.85 + 0.15 * h(k + 3.5)));
+        let per_u = 2.0 * w * crate::vegtex::SHOOT_TILE;
         for s in [s0, s1].into_iter().take(planes) {
             let b = mesh.vertices.len() as u32;
-            let n2 = (nrm + s.cross(dir) * 0.6).normalize_or_zero();
-            mesh.vert_ex(p - s * w, n2, tint, sway(p), [0.0, 0.0], MAT_LEAF, ao, lod, layer);
-            mesh.vert_ex(p + s * w, n2, tint, sway(p), [1.0, 0.0], MAT_LEAF, ao, lod, layer);
-            mesh.vert_ex(tip + s * w, n2, tint, sway(tip), [1.0, 1.0], MAT_LEAF, ao, lod, layer);
-            mesh.vert_ex(tip - s * w, n2, tint, sway(tip), [0.0, 1.0], MAT_LEAF, ao, lod, layer);
-            mesh.quad(b, b + 1, b + 2, b + 3);
+            let up = s.cross(dir);
+            let up = if up.dot(nrm) < 0.0 { -up } else { up };
+            let n2 = nrm * 0.7 + up * 0.7;
+            // (round like a brush: its two sides look apart)
+            let row = |mesh: &mut Mesh, q: Vec3, u: f32, tint: Vec3| {
+                mesh.vert_ex(q - s * w, n2 - s * 0.8, tint, sway(q), [u, 0.0], MAT_LEAF, ao, lod, layer);
+                mesh.vert_ex(q + s * w, n2 + s * 0.8, tint, sway(q), [u, 1.0], MAT_LEAF, ao, lod, layer);
+            };
+            let mut u = h(k + 6.5);
+            for (j, q) in path.iter().enumerate() {
+                if j > 0 {
+                    u += q.distance(path[j - 1]) / per_u;
+                }
+                row(mesh, *q, u, tint);
+                if j > 0 {
+                    let a = b + 2 * j as u32 - 2;
+                    mesh.quad(a, a + 1, a + 3, a + 2);
+                }
+            }
+            // the shoot ends in a point, its last needles about the bud
+            if fine {
+                let a = mesh.vertices.len() as u32 - 2;
+                let e = mesh.vert_ex(tip + dir * w * 1.9, n2, tint * 1.08, sway(tip), [u + 1.9 * w / per_u, 0.5], MAT_LEAF, ao, lod, layer);
+                mesh.tri(a, a + 1, e);
+            }
         }
     };
     // the leader, clothed along its whole length
-    // (short pieces: the strip's needles are as long as it is, and a spruce's are two centimetres)
-    for j in 0..3 {
-        let t = j as f32 * 0.315;
-        shoot(axis(t), axis(t + 0.25) - axis(t), c.len * 0.37, j as f32 + 50.0, 2);
-    }
-    // side shoots, alternate, angled forward and hanging a little
-    // (one strip each, every one turned its own way: twice the shoots for the triangles of crossed ones)
-    let nside = 10;
+    shoot(&if fine { vec![axis(0.0), axis(0.5), axis(0.95)] } else { vec![axis(0.0), axis(1.0)] }, 50.0, 2);
+    // side shoots, alternate, angled forward and hanging a little, the longest by the bough
+    // (one strip each, every one turned its own way)
+    let nside = if fine { 15 } else { 10 };
     for j in 0..nside {
         let jf = j as f32;
-        let t = 0.06 + 0.86 * (jf + 0.6 * h(jf)) / nside as f32;
+        let t = 0.04 + 0.88 * (jf + 0.6 * h(jf)) / nside as f32;
         let sgn = if j % 2 == 0 { 1.0 } else { -1.0 };
         let dir = c.along * (0.55 + 0.3 * h(jf + 3.0)) + c.side * sgn * (0.6 + 0.3 * h(jf + 5.0)) + face * (h(jf + 7.0) - 0.5) * 0.7 - Vec3::Y * 0.25;
-        shoot(axis(t), dir, c.len * (0.13 + 0.15 * (1.0 - t)) * (0.75 + 0.5 * h(jf + 9.0)), jf, 1);
+        let len = c.len * (0.13 + 0.16 * (1.0 - t)) * (0.7 + 0.6 * h(jf + 9.0));
+        shoot(&[axis(t), axis(t) + dir.normalize_or_zero() * len - Vec3::Y * len * 0.08], jf, 1);
     }
 }
 
