@@ -3131,7 +3131,7 @@ fn twigs_mesh(sp: &Species, lod: u32) -> Mesh {
         let start = Vec3::new(g.rng.range(-0.6, 0.6), 0.025, g.rng.range(-0.6, 0.6));
         let len = g.rng.range(0.7, 1.7);
         let r = g.rng.range(0.009, 0.022);
-        let pts = g.path(start, dir, len, r, r * 0.35, 4, 0.12, 0.0, 0.0, 1.0);
+        let pts = g.path(start, dir, len, r, r * 0.30, 6, 0.24, 0.0, 0.0, 1.0);
         let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod, moss: 0.3, flare: 0.0, flare_seed: 0.0, base_r: r, tint: 1.0, ..TS };
         tube(&mut mesh, &pts, if lod == 0 { 5 } else { 3 }, &st, &ao, &nowind);
         if lod == 0 {
@@ -3139,7 +3139,7 @@ fn twigs_mesh(sp: &Species, lod: u32) -> Mesh {
                 let (p, pr, d) = sample_path(&pts, 0.3 + 0.25 * j as f32);
                 let sgn = if j % 2 == 0 { 1.0 } else { -1.0 };
                 let sd = (d + Vec3::new(-d.z, 0.0, d.x) * sgn * g.rng.range(0.5, 1.0)).normalize();
-                let sub = g.path(p, sd, len * g.rng.range(0.2, 0.4), pr * 0.6, pr * 0.2, 2, 0.1, 0.0, 0.0, 1.0);
+                let sub = g.path(p, sd, len * g.rng.range(0.2, 0.4), pr * 0.6, pr * 0.2, 3, 0.22, 0.0, 0.0, 1.0);
                 tube(&mut mesh, &sub, 3, &st, &ao, &nowind);
             }
         }

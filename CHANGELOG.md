@@ -3875,6 +3875,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   chips. The cut stalks are straw-coloured everywhere, not green near the eye.
 - That straw lies thick in the windrows and in wisps elsewhere, with bare earth and wheel tracks between.
 - Vegetables in a field differ in size and green, stand a few fingers off their mark, and here and there one has failed.
+- Thin grass under trees comes up in small tufts from one foot, dull and dark below, in smooth bends; fallen twigs kink, taper and end in a break; willow sprays have gaps, yellow, dead and torn leaves.
 - A leaf too near the eye for its size goes as a whole; before, it filled a corner of the view as a brown plank or hung there
   half see-through. Leaves at arm's length show their finer veins and a pale cut edge.
 

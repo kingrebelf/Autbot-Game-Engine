@@ -740,13 +740,23 @@ impl Canvas {
         // (and it is limp: it bows over towards the tip of its twig, which hangs, each leaf by its own amount)
         let bow = if self.limp { ay.y * (0.12 + 0.42 * hashf(seed as i32, 25, 77)) } else { 0.0 };
         let (ex, ey) = (ex + bow.abs() * len, ey + bow.abs() * len);
+        // (caterpillars and wind: some limp leaves have lost their tip, some a bite of their edge)
+        let torn = hashf(seed as i32, 43, 77);
+        let tip = if self.limp && torn < 0.14 { 0.45 + 2.5 * torn } else { 9.0 };
+        let bite = if self.limp && torn > 0.86 { Some((0.35 + 2.5 * (torn - 0.86), if torn > 0.93 { 0.09 } else { -0.09 })) } else { None };
         for py in (base.y + mid.y - ey).floor() as i32..=(base.y + mid.y + ey).ceil() as i32 {
             for px in (base.x + (mid.x - ex) * wide).floor() as i32..=(base.x + (mid.x + ex) * wide).ceil() as i32 {
                 let p = Vec2::new((px as f32 + 0.5 - base.x) / wide, py as f32 + 0.5 - base.y);
                 let x = p.dot(ax) / len;
                 let y = (p.dot(ay) / len - bow * x * x.abs()) / slim;
                 let Some(t) = src.at(pick, x, y, len) else { continue };
-                let d = t.dist * len * slim;
+                let mut d = t.dist * len * slim;
+                if tip < 2.0 {
+                    d = d.min((tip + 0.022 * (y * 95.0).sin() - x) * len);
+                }
+                if let Some((bx, by)) = bite {
+                    d = d.min((Vec2::new((x - bx) * 0.7, y - by).length() - 0.062) * len);
+                }
                 if d < -6.0 {
                     continue;
                 }
@@ -1058,7 +1068,21 @@ fn twig_cluster(n: usize, cfg: TwigCfg, seed: u64) -> Layer {
     for (i, l) in leaves.iter().enumerate() {
         // leaves underneath are shaded by the ones drawn over them
         let depth = 0.66 + 0.34 * (i as f32 / count).powf(0.7);
-        cv.leaf(l.base, l.ang, l.len, &cfg.style, l.tint * depth, 0.0, seed as u32 * 131 + i as u32);
+        let id = seed as u32 * 131 + i as u32;
+        let mut tint = l.tint;
+        if cfg.style.kind == LeafKind::Limp {
+            // a willow sheds all summer: gaps along the whip, leaves gone yellow, a few dead ones still hanging on
+            // (which leaves are torn: `Canvas::photo`)
+            let fate = hashf(id as i32, 41, 77);
+            if fate < 0.09 {
+                continue;
+            } else if fate < 0.145 {
+                tint *= Vec3::new(1.85, 1.22, 0.78);
+            } else if fate < 0.165 {
+                tint *= Vec3::new(1.30, 0.70, 0.72);
+            }
+        }
+        cv.leaf(l.base, l.ang, l.len, &cfg.style, tint * depth, 0.0, id);
     }
     cv.into_cutout()
 }
@@ -1676,7 +1700,7 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
             twig_cluster(n, TwigCfg {
                 fine: 1.0,
                 style: LeafStyle { kind: LeafKind::Limp, col: Vec3::new(0.072, 0.142, 0.042), vein: Vec3::new(0.15, 0.21, 0.08), fold: 0.2, veins: 0.0, photo: Some(LeafSet::Willow) },
-                leaf_len: (0.11, 0.20), spacing: 0.026, spread: (0.3, 0.6), petiole: 0.008, opposite: false, side_twigs: 0.55, twig_col: Vec3::new(0.15, 0.13, 0.05), hue_var: 0.10,
+                leaf_len: (0.11, 0.20), spacing: 0.026, spread: (0.3, 0.6), petiole: 0.008, opposite: false, side_twigs: 0.55, twig_col: Vec3::new(0.105, 0.110, 0.050), hue_var: 0.24,
             }, 48)
         }),
         Box::new(move || sword_rosette(n, 49)),
