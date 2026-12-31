@@ -3999,6 +3999,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Long hair falls over a hood, a collar or the strap of a bag and rests there. It used to go down inside a hood, with a few
   strands left outside, and to sink into the cloth when the head turned, so that scraps of it stood out like straw. Its
   ends are fuller too.
+- The stronger daylight picture keeps its shade: evening grass and roads no longer drown in black, shaded asphalt is grey
+  instead of navy, red rock is not blood red in the shade, and lips and cheeks are calmer. Dark red cars stay dark, office
+  windows are less coloured, and oil on puddles shows.
 
 ## 0.1.0
 
