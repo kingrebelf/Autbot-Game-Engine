@@ -305,7 +305,7 @@ fn sat(c: vec3f, k: f32) -> vec3f {
 fn paint_colour(c: vec3f) -> vec3f {
     let hi = max(max(c.r, c.g), max(c.b, 1e-3));
     let pure_ = (hi - min(min(c.r, c.g), c.b)) / hi;
-    return sat(c, 1.0 - 0.24 * pure_) * (1.0 - 0.24 * pure_ * pure_);
+    return sat(c, 1.0 - 0.28 * pure_) * (1.0 - 0.46 * pure_ * pure_);
 }
 
 // what a material gives back
@@ -6680,7 +6680,6 @@ fn shade(i: VOut) -> vec4f {
                     // (oil mirrors several times what water does, or nobody would see it)
                     s.f0 = mix(s.f0, 0.14, drop);
                     g_metal = mix(vec3f(1.0), thin_film(max(-dot(s.n, normalize(i.rel)), 0.0), nm), 0.8 * drop);
-                    s.f0 = mix(s.f0, 0.05, drop);
                 }
             }
         }
