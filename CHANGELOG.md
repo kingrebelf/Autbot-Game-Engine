@@ -118,6 +118,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
 ### Stones in brooks
+- Level land behind a rocky coast is turf with ponds, not bare rock and shingle for kilometres; the rock keeps to the slopes and the rim of the shore. Seen from the air, bare ground, gravel and level rock no longer break up into hard-edged flakes like camouflage.
 - Cut earth beside brooks shows its layers, clods and set-in stones instead of a smooth brown slope.
 - The floor of a spruce wood is rust-brown needles over dark mould, with ragged mats of feather moss, instead of one even brown.
 - Sand beside brooks is damp and dark for half a metre above the water and dries in pale patches higher up; where it lies thin, stones stand half buried in it.

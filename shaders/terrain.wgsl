@@ -1360,6 +1360,14 @@ fn ground_tone(layer: i32) -> vec3f {
         vec3f(0.100, 0.072, 0.047), vec3f(0.100, 0.072, 0.047), vec3f(0.600, 0.620, 0.650), vec3f(0.277, 0.244, 0.174));
     return d[clamp(layer, 0, 15)];
 }
+// How a scan of bare ground differs from its own mean, to be laid over the colour a biome gives its earth. Taken colour by
+// colour, its grey grains came out pale green and its brown ones red: from the air open land was painted like camouflage.
+// So mostly light and dark are kept, and of those less with the distance, where one pixel holds many grains.
+fn bare_ratio(c: vec3f, tone: vec3f, dist: f32) -> vec3f {
+    let far = smoothstep(12.0, 90.0, dist);
+    let l = dot(c, vec3f(0.3, 0.6, 0.1)) / dot(tone, vec3f(0.3, 0.6, 0.1));
+    return mix(vec3f(mix(l, 1.0, 0.35 * far)), c / tone, mix(0.45, 0.12, far));
+}
 // No visible repeats: the land is cut into patches a few metres wide along the contours of a slow noise, and each
 // patch reads the tile from another place. In the seam between two patches both are read and the higher surface wins,
 // so the seam runs round stones instead of through them. Set once per pixel (ground_patches).
@@ -2272,6 +2280,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (a cliff over the sea is rock down to its foot; the wall a brook has cut is the earth it cut through)
         let inland = smoothstep(0.5, 3.0, wl - body_sea(b));
         alluv *= 1.0 - smoothstep(0.32, 0.46, slope) * (1.0 - inland);
+        // (by a sea or a lagoon the plain can lie a metre or two over the water for kilometres, and that is meadow: only
+        // its rim is what the water has laid down)
+        let low = smoothstep(0.0003, 0.004, slope) * 0.8 + 0.2;
+        alluv *= mix(1.0 - smoothstep(wl + 1.0 * low, wl + 2.6 * low, h + 1.2 * low * (var2 - 0.5)), 1.0, inland);
         cut_bank = alluv * inland * smoothstep(0.06, 0.16, slope + 0.10 * (var2 - 0.5)) * smoothstep(0.05, 0.35, h - wl + 0.4 * (var2 - 0.5));
         rock_w *= 1.0 - 0.95 * alluv;
         // (where it lies flat it is the greenest ground there is: grass, sedge and weeds, up to the water)
@@ -2628,11 +2640,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
         bare_w *= 1.0 - 0.85 * verge;
         if (bare_w > 0.0) {
             var br: GroundTex;
-            if (bare_m < 1.0) { br = ground_layer(bare_l1, uvf, dxf, dyf, near_w, FAR_SOFT); br.a = vec4f(br.a.rgb / ground_tone(bare_l1), br.a.a); }
+            if (bare_m < 1.0) { br = ground_layer(bare_l1, uvf, dxf, dyf, near_w, FAR_SOFT); br.a = vec4f(bare_ratio(br.a.rgb, ground_tone(bare_l1), dist), br.a.a); }
             if (bare_m > 0.0) {
                 var b2 = ground_layer(bare_l2, uvf, dxf, dyf, near_w, FAR_SOFT);
-                b2.a = vec4f(b2.a.rgb / ground_tone(bare_l2), b2.a.a);
-                if (bare_m < 1.0) { br = hblend(br, b2, bare_m); } else { br = b2; }
+                b2.a = vec4f(bare_ratio(b2.a.rgb, ground_tone(bare_l2), dist), b2.a.a);
+                if (bare_m < 1.0) {
+                    // (which of the two lies on top is a matter of hands' breadths: from the air they run into each other)
+                    let hb = hblend(br, b2, bare_m);
+                    let k = smoothstep(18.0, 60.0, dist);
+                    br = GroundTex(mix(hb.a, mix(br.a, b2.a, bare_m), k), mix(hb.b, mix(br.b, b2.b, bare_m), k), mix(hb.w, mix(br.w, b2.w, bare_m), k));
+                } else { br = b2; }
             }
             var tone = 1.0;
             // sand: grain and wind ripples fixed in the world
@@ -2795,6 +2812,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let mixed = select(0.8, 0.8 - 0.45 * smoothstep(0.8, 1.6, rk_tint.r / max(rk_tint.g, 0.05)), peb_l == G_SHINGLE);
         pb.a = vec4f(pb.a.rgb * mix(vec3f(1.0), rk_tint, mixed), pb.a.a);
         pb.b = vec4f(pb.b.xyz, pb.b.w * mix(1.0, gap, 0.7)); var hm = hmask(g, pb, peb_w, 3.0);
+        // (from further off than single stones can be told apart gravel and earth run into each other. Stone by stone, by the
+        // blurred scan, they made hard-edged flakes a stride across: open land from the air was painted like camouflage)
+        hm.x = mix(hm.x, peb_w, smoothstep(25.0, 80.0, dist));
         // (close by a stone lies on the earth or in it: half through it showed as a stone under a skin of mud)
         // (and its outline is its own: against the earth's grain it came out ragged)
         let own_h = (peb_w * 2.0 - 1.0) * 1.0 + (pb.a.a - 0.42) * 3.0 + 0.5 - 1.5 * (1.0 - smoothstep(0.0, 0.12, peb_w));
@@ -3070,7 +3090,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
             rk.b = vec4f(rk.b.xy, clamp(rk.b.z + dot(rk_k, vec4f(-0.03, 0.0, 0.05, 0.25)), 0.05, 1.0), rk.b.w);
         }
         rk.a = vec4f(rk.a.rgb * bs.c.rgb, rk.a.a);
-        g = hblend(g, rk, rock_w);
+        // (rock that breaks through level ground: from further off its ledges and the earth between them run into each other.
+        // Chosen flake by flake, by the blurred scan, they painted open land like camouflage when seen from the air)
+        let level_k = smoothstep(25.0, 80.0, dist) * (1.0 - smoothstep(0.08, 0.20, slope));
+        let hr = hblend(g, rk, rock_w);
+        g = GroundTex(mix(hr.a, mix(g.a, rk.a, rock_w), level_k), mix(hr.b, mix(g.b, rk.b, rock_w), level_k), mix(hr.w, mix(g.w, rk.w, rock_w), level_k));
         // stones and moss cushions buried under the rock must not emboss it (bedrock looked scaly)
         proud *= 1.0 - rock_w;
         if (rock_moss > 0.0) {

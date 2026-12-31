@@ -134,7 +134,7 @@ fn look(d: &BodyData, dir: DVec3, r: f64) -> Spot {
     let up = dir.as_vec3();
     let abs = h + if d.has_water { d.sea_level } else { d.zero_level() };
     let life = match d.biome_at(WPos::from_d(dir * d.radius), up, abs, 0.0) {
-        Some(b) => ((1.0 - b.snow) * (1.0 - 0.75 * b.arid) * (1.0 - 0.5 * b.wet) * (1.0 - 0.6 * b.bare_rock)).clamp(0.0, 1.0),
+        Some(b) => ((1.0 - b.snow) * (1.0 - 0.75 * b.arid) * (1.0 - 0.5 * b.wet) * (1.0 - 0.6 * b.rock_share)).clamp(0.0, 1.0),
         None if d.biome.vegetation => (1.0 - (up.y.abs() - 0.85).max(0.0) * 6.0).clamp(0.0, 1.0),
         None => 0.6,
     };

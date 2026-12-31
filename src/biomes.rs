@@ -639,6 +639,9 @@ pub struct BiomeSample {
     pub arid: f32,
     pub scrub_tint: Vec3,
     pub scrub: f32,
+    /// `bare_rock` before a rocky coast's level land is given its turf (see `Climate::sample`): what a planet's towns
+    /// are sited by, so that the look of the ground does not move them
+    pub rock_share: f32,
 }
 
 impl BiomeSample {
@@ -660,6 +663,7 @@ impl BiomeSample {
             arid: v[4].w,
             scrub_tint: v[5].truncate(),
             scrub: v[5].w,
+            rock_share: v[4].y,
         }
     }
 }
@@ -1289,6 +1293,17 @@ impl Climate {
             let e = v[1].truncate() * ((1.0 + 0.10 * ts - 0.08 * tl) * (1.0 - 0.45 * add.1.y.max(0.0)));
             v[1] = e.extend(v[1].w);
         }
+        // a rocky coast is rock on its slopes and its rim. The level land behind is coastal turf: that biome goes by the
+        // height over the sea alone, and a low plain was laid with rock and shingle for kilometres
+        let rock = v[4].y;
+        let turf = w[5] * (1.0 - smoothstep(0.004, 0.020, slope)) * smoothstep(0.8, 2.0, alt);
+        if turf > 0.0 {
+            v[0] = v[0].lerp(Vec4::new(0.98, 1.0, 0.72, 0.88), turf);
+            v[1] = v[1].truncate().lerp(Vec3::new(0.17, 0.135, 0.09), turf).extend(v[1].w);
+            v[2].w += (0.7 - v[2].w) * turf;
+            v[4].x *= 1.0 - 0.92 * turf;
+            v[4].y *= 1.0 - turf;
+        }
         // a river delta's ground is wet mud, and where neither reeds nor mangroves stand on it (the cold, the dry)
         // nothing grows on it: the mud flats
         if cp.delta > 0.0 {
@@ -1304,7 +1319,8 @@ impl Climate {
             v[3].w = v[3].w.max(cp.delta);
             v[1] = v[1].truncate().lerp(Vec3::new(0.085, 0.072, 0.055), 0.8 * cp.delta).extend(v[1].w * (1.0 - cp.delta));
         }
-        BiomeSample::from_rows(&v)
+        let s = BiomeSample::from_rows(&v);
+        BiomeSample { rock_share: rock * (1.0 - cp.delta.max(0.0)), ..s }
     }
 
     /// Name of the biome that rules at a place.
