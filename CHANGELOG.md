@@ -121,6 +121,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
 ### Stones in brooks
+- Snow close by has a rough crust of knobs and pits, and its wind ripples end before they are finer than a pixel: they had run together to a dark striped patch.
+- A brook's bank seen along its side shows round crumbs of earth instead of strokes.
 - Snow fields show the wind's ripples and torn crust from one's feet to the far slope, and more grains in them glitter.
 - Pebbles in cold country are split by frost: flat, with broken faces, bedded deeper, and fewer in a handful.
 - Sand beside a brook has grain, soft hollows and single stones half sunk in it.
