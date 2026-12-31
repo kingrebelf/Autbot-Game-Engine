@@ -1224,6 +1224,8 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
             let on = (0..3).map(|k| (x - h.ward.nrm[t[k]] * (x - b.v[t[k]]).dot(h.ward.nrm[t[k]])) * w[k]).sum::<Vec3>();
             let q = mix(w, &|i| p.base[i]);
             let u = (u0 + (q - mid).dot(along) * 0.8).clamp(0.03, 0.97);
+            // (outwards only: in a hollow, as between the ear and the sideburn, it would be under the skin, whose triangles are flat)
+            let on = if (on - x).dot(n) > 0.0 { on } else { x };
             put(sink, x.lerp(on, 0.7), n, q, (t.map(|i| i as u16), w.to_array()), u)
         };
         let at = |i: usize, j: usize| Vec3::new(i as f32, j as f32, (CUTS - i - j) as f32) / CUTS as f32;
