@@ -1863,7 +1863,7 @@ fn earth_deep(p: WPos, d: vec4f, rough: f32, fine: f32) -> vec4f {
     if (fine > 0.0) { c = tnoise3(p, 21, 0u, 0x7d3u); }
     let ka = 0.060 * mix(0.35, 1.0, rough);
     let kb = 0.030 * mix(0.25, 1.0, rough);
-    let kc = 0.011 * fine * mix(0.4, 1.0, rough);
+    let kc = 0.006 * fine * mix(0.4, 1.0, rough);
     let deep = 0.045 * (0.5 - d.x) + ka * (0.55 - abs(a.x)) + kb * (0.55 - abs(b.x)) + kc * (0.55 - abs(c.x));
     return vec4f(max(deep, 0.0), -(0.045 * d.yzw + (3.0 * ka * sign(a.x)) * a.yzw + (8.0 * kb * sign(b.x)) * b.yzw + (21.0 * kc * sign(c.x)) * c.yzw));
 }
@@ -1873,11 +1873,11 @@ struct Dug { at: WPos, deep: f32, slope: vec3f, sun: f32 }
 fn earth_dug(p: WPos, ray: vec3f, gn: vec3f, sun: vec3f, rough: f32, fine: f32, k: f32) -> Dug {
     let d = tnoise3(p, 1, 0u, 0x7d4u);
     let vn = -dot(ray, gn);
-    // (per metre down; along the ground at most 2.5 metres, else the relief smears at the rim)
-    let go = (ray + gn * vn) / max(vn, 0.4) - gn;
+    // (per metre down; along the ground at most 1.7 metres, else the relief smears at the rim)
+    let go = (ray + gn * vn) / max(vn, 0.6) - gn;
     // (the highest crown and the deepest crease there can be here: only between them is there anything to look for)
     let top = k * max(0.045 * (0.5 - d.x), 0.0);
-    let most = top + k * (0.033 * mix(0.35, 1.0, rough) + 0.017 * mix(0.25, 1.0, rough) + 0.006 * fine);
+    let most = top + k * (0.033 * mix(0.35, 1.0, rough) + 0.017 * mix(0.25, 1.0, rough) + 0.003 * fine);
     let steps = ceil(mix(3.0, 6.0, k));
     var lo = top;
     var hi = most;
@@ -3334,7 +3334,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.albedo = mix(m.albedo, mix(vec3f(0.030, 0.023, 0.017), vec3f(0.040, 0.052, 0.018), mossy) * (0.6 + 0.8 * g.a.a), 0.80 * mould * mould_w);
     }
     // (some have come down on the moss too)
-    let at_feet = forest * (1.0 - smoothstep(9.0, 18.0, dist)) * (1.0 - conif) * (1.0 - rock_w) * (1.0 - peb_w) * (1.0 - soil_w);
+    let at_feet = forest * (1.0 - smoothstep(9.0, 18.0, dist)) * (1.0 - conif) * (1.0 - rock_w) * (1.0 - peb_w) * (1.0 - 0.72 * soil_w);
     if (at_feet > 0.01) {
         let ub = up * rot;
         let a1 = normalize(cross(ub, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(ub.x) > 0.7)));
@@ -3878,25 +3878,29 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let gg = rot * dug.slope;
             n = normalize(n + (gg - geo_n * dot(gg, geo_n)) * 0.85);
             let g2 = tnoise3(dug.at, 53, 0u, 0x7beu);
-            m.albedo *= mix(1.0, mix(1.22, 0.50, smoothstep(0.15, 0.95, dug.deep)) * (1.0 + 0.40 * fine_e * g2.x), crumb_w);
+            m.albedo *= mix(1.0, mix(1.22, 0.50, smoothstep(0.15, 0.95, dug.deep)) * (1.0 + 0.22 * fine_e * g2.x), crumb_w);
             // (the grit in it, as far as a pixel can show it)
             let grit_w = crumb_w * (1.0 - smoothstep(2.0, 5.5, dist));
             let g4 = tnoise3(dug.at, 131, 0u, 0x7d5u);
-            m.albedo *= 1.0 + 0.55 * grit_w * g4.x;
-            let g2l = rot * (g2.yzw * (0.22 * fine_e * crumb_w) + g4.yzw * (0.20 * grit_w));
+            m.albedo *= 1.0 + 0.36 * grit_w * g4.x;
+            let g2l = rot * (g2.yzw * (0.09 * fine_e * crumb_w) + g4.yzw * (0.10 * grit_w));
             n = normalize(n - (g2l - geo_n * dot(g2l, geo_n)));
-            // (and what has crumbled off it lies loose on top: without that it was dough)
-            let loose_w = crumb_w * (1.0 - smoothstep(5.0, 9.0, dist));
-            if (loose_w > 0.01) {
-                let heap = smoothstep(-0.30, 0.30, tnoise3(wp, 2, 0u, 0x7d6u).x + 0.5 * tnoise3(wp, 7, 0u, 0x7d7u).x);
-                for (var k = 0; k < select(2, 1, dist > 6.0); k++) {
-                    let cb = ball_on(dug.at, select(14, 33, k == 1), 0x7cfu + u32(k), rot, geo_n, i.rel / dist, dist * G.screen.w, 0.08, 0.31, 0.04 + 0.70 * heap * heap, clamp(2.2 * g2.x, -1.0, 1.0), 0.1);
-                    let cw = loose_w * cb.on;
-                    m.albedo *= (1.0 - 0.25 * loose_w * cb.shade) * mix(1.0, mix(0.80, 1.45, fract(cb.id * 37.0)), cw);
-                    m.ao *= 1.0 - 0.20 * loose_w * cb.shade;
-                    // (not black on their far side: light goes round something so small)
-                    n = normalize(mix(n, normalize(cb.n - rot * g2.yzw * 0.35), 0.48 * cw));
-                }
+            // (what has broken off lies on it in clods from a fist to a pea, heaped here and washed away there. Each is a body of
+            // its own with an edge: noise alone was felt from ten metres and a sponge close by)
+            let heap = smoothstep(-0.18, 0.34, tnoise3(wp, 1, 0u, 0x7d6u).x + 0.55 * tnoise3(wp, 4, 0u, 0x7d7u).x);
+            let ray_e = i.rel / dist;
+            let px_e = dist * G.screen.w;
+            for (var k = 0; k < 3; k++) {
+                let per = select(select(5, 13, k == 1), 31, k == 2);
+                let cw0 = crumb_w * (1.0 - smoothstep(0.045, 0.11, px_e * f32(per)));
+                if (cw0 <= 0.01) { continue; }
+                let knob = tnoise3(dug.at, per * 3, 0u, 0x7d8u);
+                let cb = ball_on(dug.at, per, 0x7cfu + u32(k), rot, geo_n, ray_e, px_e, 0.09, 0.36, (0.03 + 0.72 * heap) * select(1.0, 0.7, k == 0), clamp(2.6 * knob.x, -1.0, 1.0), 0.12);
+                let cw = cw0 * cb.on;
+                m.albedo *= (1.0 - 0.30 * cw0 * cb.shade) * mix(1.0, mix(0.72, 1.42, fract(cb.id * 37.0)) * (0.86 + 0.28 * clamp(dot(cb.n, up), 0.0, 1.0)), cw);
+                m.ao *= 1.0 - 0.25 * cw0 * cb.shade;
+                // (not black on their far side: light goes round something so small)
+                n = normalize(mix(n, normalize(cb.n - rot * knob.yzw * 0.30), select(select(0.70, 0.50, k == 1), 0.28, k == 2) * cw));
             }
             m.ao = mix(m.ao, 1.0 - 0.6 * dug.deep, crumb_w) * mix(1.0, 0.45 + 0.55 * dug.sun, crumb_w);
             m.albedo *= mix(1.0, 0.45 + 0.55 * dug.sun, crumb_w);
@@ -3948,6 +3952,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 m.ao = mix(m.ao, max(m.ao, 0.85), w * b1.on);
             }
         }
+    }
+    // (roots hang out of the edge under the turf)
+    if (hang > 0.0 && dist < 14.0) {
+        let rp = wpos_add(wp, (up * rot) * (-0.80 * h));
+        let r1 = tnoise3(rp, 9, 0u, 0x7d9u).x + 0.25 * tnoise3(wp, 13, 0u, 0x7dau).x;
+        let thin = 0.020 + 1.2 * dist * G.screen.w * 9.0;
+        let root = (1.0 - smoothstep(0.4 * thin, thin, abs(r1))) * smoothstep(0.0, 0.25, tnoise3(wp, 2, 0u, 0x7dbu).x + 0.1) * hang * (1.0 - snow_amt) * (1.0 - smoothstep(7.0, 14.0, dist));
+        m.albedo = mix(m.albedo, vec3f(0.17, 0.125, 0.085), 0.8 * root);
     }
     if (sod + hang > 0.0) {
         let bare = 1.0 - snow_amt;
