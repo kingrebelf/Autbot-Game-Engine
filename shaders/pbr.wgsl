@@ -50,6 +50,18 @@ fn strand_shade(uv: vec2f, m: PbrMat) -> bool {
     let f = fract(uv);
     return f.y < 0.5 && floor(f.x * 16.0) == 8.0 && m.layer.x > 0.0;
 }
+
+/// Single short hairs in columns (`lane`), as many as the cover `c` says, each beginning at a cover of its own.
+fn cap_hairs(lane: f32, c: f32, seed: f32) -> f32 {
+    let id = floor(lane) + seed * 17.0;
+    let own = fract(sin(id * 12.9898) * 43758.547);
+    let part = c * (2.2 + 1.6 * own) + own * 5.0;
+    let here = fract(sin(id * 78.233 + floor(part) * 37.719) * 24634.635);
+    let at = fract(part);
+    // (one side of the lane or the other: evenly apart they are a comb)
+    let side = abs(fract(lane) - 0.32 - 0.36 * fract(own * 7.3));
+    return smoothstep(0.34, 0.08, side) * smoothstep(0.0, 0.2, at) * smoothstep(1.0, 0.6, at) * smoothstep(here - 0.1, here + 0.1, c * 1.15);
+}
 // Hair ribbons (charstudio/human/groom.rs): what the strand atlas says of a strand, and the whole numbers in the uv of
 // its ribbon (u: how light, 0..15, and which of four; v: how much has gone grey, 0..15), made into a colour. A lighter
 // strand is one with less pigment to cross, so it is brighter and less red than its neighbour, not just brighter;
@@ -99,14 +111,15 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrM
         // cover across it, so a hair is a stretch of a column, and there are as many as the cover says. From where a pixel
         // holds several it is the shade again)
         var cover = b.a;
-        let apart = (1.0 - smoothstep(0.55, 0.92, b.a)) * (1.0 - smoothstep(0.35, 0.95, px));
+        // (only where the two run across one another: where they run alongside, columns are contour lines round the ear)
+        let du = vec2f(dux.x, duy.x);
+        let dv = vec2f(dux.y, duy.y);
+        let across = abs(du.x * dv.y - du.y * dv.x) / max(length(du) * length(dv), 1e-12);
+        let apart = (1.0 - smoothstep(0.55, 0.92, b.a)) * (1.0 - smoothstep(0.35, 0.95, px)) * smoothstep(0.45, 0.8, across);
         if (apart > 0.0) {
-            let lane = fract(fract(uv.x) * 16.0) * 170.0 + 0.8 * sin(b.a * 9.0);
-            let own = fract(sin(floor(lane) * 12.9898) * 43758.5453);
-            let part = b.a * 3.2 + own * 5.0;
-            let here = fract(sin(floor(lane) * 78.233 + floor(part) * 37.719) * 24634.6345);
-            let hair = smoothstep(0.5, 0.16, abs(fract(lane) - 0.5)) * smoothstep(0.0, 0.18, fract(part)) * smoothstep(1.0, 0.7, fract(part));
-            cover = mix(cover, clamp(0.45 * b.a * b.a + hair * smoothstep(here - 0.12, here + 0.12, b.a * 1.5), 0.0, 0.96), apart);
+            let u = fract(fract(uv.x) * 16.0);
+            let thin = max(cap_hairs(u * 190.0 + 0.9 * sin(b.a * 8.0 + u * 31.0), b.a, 3.0), cap_hairs(u * 127.0 + 60.0 - 0.9 * sin(b.a * 7.0 + u * 23.0), b.a, 8.0));
+            cover = mix(cover, clamp(0.25 * b.a + 0.5 * b.a * b.a + 0.62 * thin, 0.0, 0.96), apart);
         }
         o.albedo = mix(bare, o.albedo, min((1.0 - pow(1.0 - cover, 1.9)) / max(o.alpha, 0.01), 1.0));
         // (halfway between light skin and brown hair lies orange: thin hair greys the skin it stands on)
