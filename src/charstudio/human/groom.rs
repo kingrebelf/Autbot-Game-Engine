@@ -17,7 +17,7 @@ use super::pack::pack;
 use super::profile::{Resolved, Rng};
 use super::rig::{sstep, W};
 use super::strands::{self, Tile};
-use super::wear::Wardrobe;
+use super::wear::{Wardrobe, bound_weight};
 use super::{Mat, Piece};
 use glam::Vec3;
 
@@ -359,8 +359,9 @@ pub(super) struct Sink {
 }
 
 impl Sink {
-    fn weights(&self, ward: &Wardrobe, at: Vec3, v: u16) -> W {
-        let k = sstep(0.005, -0.09, at.y - self.chin);
+    /// (`off` the skin: hair that lies on the back of a head goes with the skin there)
+    fn weights(&self, ward: &Wardrobe, at: Vec3, v: u16, off: f32) -> W {
+        let k = sstep(0.005, -0.09, at.y - self.chin).max(sstep(0.045, 0.015, off));
         let mut w = W::default();
         w.mix(&W::one(self.head), 1.0 - k);
         if k > 0.0 {
@@ -867,9 +868,9 @@ impl Head<'_> {
     fn weights(&self, sink: &Sink, line: &[Vec3]) -> Vec<W> {
         // (a tip that hangs clear of everything goes with what the ribbon passed last, or it is tied to any place at all
         // and crosses the chest as a straw when the head turns)
-        let near: Vec<Option<u16>> = line.iter().map(|p| self.around.at(*p).map(|h| h.v)).collect();
+        let near: Vec<Option<(u16, f32)>> = line.iter().map(|p| self.around.at(*p).map(|h| (h.v, h.d))).collect();
         let v = |i: usize| near[..=i].iter().rev().chain(&near[i + 1..]).find_map(|v| *v);
-        let ws: Vec<W> = (0..line.len()).map(|i| v(i).map_or(W::one(sink.head), |v| sink.weights(self.ward, line[i], v))).collect();
+        let ws: Vec<W> = (0..line.len()).map(|i| v(i).map_or(W::one(sink.head), |(v, d)| sink.weights(self.ward, line[i], v, if near[i].is_some() { d } else { 1.0 }))).collect();
         // (evenly along it: two neighbours that go with different bones are a kink)
         (0..ws.len())
             .map(|i| {
@@ -1139,7 +1140,9 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
         sink.p.uv.push([tl.u[0] + (tl.u[1] - tl.u[0]) * u + tg[0], tl.v[0] + (tl.v[1] - tl.v[0]) * (0.02 + 0.93 * cover) + tg[1]]);
         sink.p.refs.push(w.0);
         sink.p.ref_w.push(w.1);
-        sink.p.weights.push(W::one(sink.head));
+        // (with the skin it lies on: the back of a head goes partly with the neck, and in a bowed head hair that went with the
+        // head alone sank into it, up to the ears)
+        sink.p.weights.push(bound_weight(h.ward.w, &w.0, &w.1));
         // (bare skin at its edge lies in no shade of the hair's)
         sink.p.occl.push(1.0 + (if short { 0.66 } else if matches!(h.style, "long" | "bob" | "curly") { 0.40 } else { 0.78 } - 1.0) * if parted { cover * cover } else { cover });
         sink.p.pos.len() as u32 - 1
@@ -1269,8 +1272,8 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
             occl: if fade { [0.78; 2] } else { [0.88; 2] },
             round: 0.0,
         };
-        let (refs, w, head) = (r.refs, r.w, sink.head);
-        sink.lay(&rib, |_, _| (refs, w, W::one(head)));
+        let (refs, w, on) = (r.refs, r.w, bound_weight(h.ward.w, &r.refs, &r.w));
+        sink.lay(&rib, |_, _| (refs, w, on));
     }
 }
 
@@ -1301,8 +1304,8 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32
         let face = line.iter().map(|p| h.out_of(*p).0).collect();
         let w = if parted { 0.0036 } else { 0.0065 } * h.k * d.wide.sqrt();
         let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w; 3], tile: if parted { strands::stray((u[2] * 8.0) as usize) } else { strands::crop(2 + (u[2] < 0.4) as usize) }, tag: tag(if parted { 0.70 } else { 0.5 } + 0.2 * u[1], ink.share(r.q, u[0]), u[2]), occl: [0.8, 0.9], round: 0.1 };
-        let (refs, w, head) = (r.refs, r.w, sink.head);
-        sink.lay(&rib, |_, _| (refs, w, W::one(head)));
+        let (refs, w, on) = (r.refs, r.w, bound_weight(h.ward.w, &r.refs, &r.w));
+        sink.lay(&rib, |_, _| (refs, w, on));
     }
 }
 
@@ -1834,8 +1837,8 @@ fn afro(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, short: 
                 round: 0.2,
             };
             let first = sink.p.nrm.len();
-            let (refs, w, head) = (r.refs, r.w, sink.head);
-            sink.lay(&rib, |_, _| (refs, w, W::one(head)));
+            let (refs, w, on) = (r.refs, r.w, bound_weight(h.ward.w, &r.refs, &r.w));
+            sink.lay(&rib, |_, _| (refs, w, on));
             sink.p.nrm[first..].iter_mut().for_each(|n| *n = lit);
         }
     }
@@ -1868,6 +1871,57 @@ mod tests {
         // it recedes at the temples before the middle
         let r = |x: f32, back: f32| scalp(Vec3::new(x, 8.12, 0.95), back, [0.5, 0.0, 0.5]);
         assert!(r(0.36, 0.0) > 0.9 && r(0.36, 0.8) < 0.1);
+    }
+
+    /// In a bowed or turned head the hair stays on the skin: the back of the head goes partly with the neck there, and hair
+    /// that went with the head alone was inside it, a bald neck up to the ears.
+    #[test]
+    fn hair_stays_on_a_bowed_head() {
+        for style in ["buzz", "short", "fade", "afro", "curly"] {
+            let v = json!({"seed": 33, "sex": 1, "age": 35, "ancestry": if style == "curly" { "european" } else { "african" }, "hair": {"style": style, "color": "black"}, "clothing": ["tshirt", "jeans", "shoes"]});
+            let c = generate(&profile::resolve(&v).unwrap());
+            let bones = &c.body.bones;
+            let (head, neck) = (c.body.bone("head"), c.body.bone("neck_01"));
+            let under = |mut i: usize, of: usize| loop {
+                if i == of {
+                    return true;
+                }
+                match bones[i].parent {
+                    Some(p) => i = p,
+                    None => return false,
+                }
+            };
+            let bow = |p: Vec3, a: f32| glam::Mat4::from_translation(p) * glam::Mat4::from_rotation_x(a) * glam::Mat4::from_translation(-p);
+            let pal: Vec<glam::Mat4> = (0..bones.len())
+                .map(|i| match (under(i, head), under(i, neck)) {
+                    (true, _) => bow(bones[neck].pos, 0.25) * bow(bones[head].pos, 0.45),
+                    (_, true) => bow(bones[neck].pos, 0.25),
+                    _ => glam::Mat4::IDENTITY,
+                })
+                .collect();
+            let skinned = |p: &Piece, i: usize| {
+                let w = &p.weights[i];
+                let m = (0..w.n as usize).fold(glam::Mat4::ZERO, |m, k| m + pal[w.b[k] as usize] * w.w[k]);
+                (m.transform_point3(p.pos[i]), m.transform_vector3(p.nrm[i]).normalize_or(Vec3::Y))
+            };
+            let skin = c.pieces.iter().find(|p| p.mat == Mat::Skin).unwrap();
+            let at: Vec<usize> = (0..skin.bound.len()).filter(|&i| pack().base[skin.bound[i] as usize].y > 6.4 && pack().base[skin.bound[i] as usize].z < 0.4 && !is_ear(pack().base[skin.bound[i] as usize])).collect();
+            let (mut all, mut sunk, mut alone) = (0, 0, 0);
+            let hair = hair_of(&c);
+            for i in (0..hair.pos.len()).step_by(23) {
+                let k = *at.iter().min_by(|&&a, &&b| (skin.pos[a] - hair.pos[i]).length_squared().total_cmp(&(skin.pos[b] - hair.pos[i]).length_squared())).unwrap();
+                let was = (hair.pos[i] - skin.pos[k]).dot(skin.nrm[k]);
+                if (skin.pos[k] - hair.pos[i]).length() > 0.02 || was < -0.001 {
+                    continue;
+                }
+                let ((s, n), (x, _)) = (skinned(skin, k), skinned(hair, i));
+                all += 1;
+                sunk += usize::from((x - s).dot(n) < -0.003);
+                alone += usize::from((pal[head].transform_point3(hair.pos[i]) - s).dot(n) < -0.003);
+            }
+            println!("{style}: {sunk} of {all}, with the head alone {alone}");
+            assert!(all > 100 && sunk * 50 < all, "{style}: {sunk} of {all} places of the hair are in the bowed head");
+        }
     }
 
     #[test]
