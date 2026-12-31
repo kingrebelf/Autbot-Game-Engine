@@ -88,7 +88,7 @@ impl Outline {
         let dir = (b - a).normalize();
         let (x, y) = dir.any_orthonormal_pair();
         let mut o = Outline { x, y, r: [[r; ROUND]; ALONG] };
-        let mut any = [false; ALONG];
+        let mut any = [[false; ROUND]; ALONG];
         for p in pts {
             let t = (*p - a).dot(dir) / (b - a).length();
             if !(-0.05..=1.05).contains(&t) {
@@ -98,10 +98,21 @@ impl Outline {
             let i = (t.clamp(0.0, 0.999) * ALONG as f32) as usize;
             let k = (d.dot(y).atan2(d.dot(x)).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * ROUND as f32) as usize % ROUND;
             o.r[i][k] = o.r[i][k].max(d.length());
-            any[i] = true;
+            any[i][k] = true;
         }
-        for (row, _) in o.r.iter_mut().zip(any).filter(|(_, any)| !any) {
-            *row = [r.max(unseen); ROUND];
+        for (row, any) in o.r.iter_mut().zip(any) {
+            if !any.contains(&true) {
+                *row = [r.max(unseen); ROUND];
+                continue;
+            }
+            // (a light body has turns without a corner: the skin goes straight on between its neighbours there. Held at the
+            // round capsule well inside of it, a gown was cut by the calf)
+            let had = *row;
+            for k in (0..ROUND).filter(|&k| !any[k]) {
+                let next = |step: usize| (1..=ROUND).map(|n| (n, (k + n * step) % ROUND)).find(|&(_, j)| any[j]).unwrap_or((1, k));
+                let ((a, i), (b, j)) = (next(1), next(ROUND - 1));
+                row[k] = ((had[i] * b as f32 + had[j] * a as f32) / (a + b) as f32).max(r);
+            }
         }
         o
     }
