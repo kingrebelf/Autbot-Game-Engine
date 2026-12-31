@@ -925,7 +925,7 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
             }
         }
         let distance = rel.length() as f32;
-        FarCar { kind: models::index(c.body.name()), lod: models::level(distance), distance, paint: models::Paint::of(c.paint, mask as f32, c.id as u64), model, id: c.id, parked }
+        FarCar { kind: models::index(c.body.name()), lod: models::level(distance), distance, paint: models::Paint { snow_off: if parked { 0.0 } else { 1.0 }, ..models::Paint::of(c.paint, mask as f32, c.id as u64) }, model, id: c.id, parked }
     };
     // Each part of the cars gives its draws, and the cars whose ground is not known yet: thousands of parked cars stand
     // round a big city's streets, and one core took over a millisecond for them.

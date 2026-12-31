@@ -133,6 +133,18 @@ impl Grips {
     pub fn now(wet: f64, puddles: f64, speed: f64) -> Grips {
         Grips(ALL.map(|u| u.grip(wet, puddles, speed)))
     }
+    /// With fallen snow on the streets (`Engine::snow_on_roads`, 0..1): paved and beaten ground turns slippery, though
+    /// never as bad as open snow, for tyres keep finding the road under it.
+    pub fn snowed(mut self, roads: f64) -> Grips {
+        let k = 0.75 * roads.clamp(0.0, 1.0);
+        let s = self.0[Under::Snow as usize];
+        for u in [Under::Asphalt, Under::Concrete, Under::Cobbles, Under::Gravel, Under::Dirt] {
+            let g = &mut self.0[u as usize];
+            let mix = |a: f64, b: f64| a + (b - a) * k;
+            *g = Grip { peak: mix(g.peak, s.peak), slide: mix(g.slide, s.slide), roll: mix(g.roll, s.roll), loose: mix(g.loose, s.loose) };
+        }
+        self
+    }
     #[inline]
     pub fn of(&self, u: Under) -> &Grip {
         &self.0[u as usize]

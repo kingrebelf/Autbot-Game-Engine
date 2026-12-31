@@ -172,6 +172,9 @@ pub struct Globals {
     pub dry: [[f32; 4]; 3],
     /// Rows that take a place relative to the camera to its x and z in the body's site frame (`Site::place_rows`).
     pub place: [[f32; 4]; 2],
+    /// Fallen snow (`weather::Snowpack`): x metres of it on open ground, y how white it makes streets 0..1, z how far it
+    /// is thawing 0..1, w 0.
+    pub snowpack: [f32; 4],
 }
 
 impl Globals {

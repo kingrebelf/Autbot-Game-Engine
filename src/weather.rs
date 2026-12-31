@@ -132,9 +132,125 @@ impl Wetness {
     }
 }
 
+/// Snow lying in the open where the camera is, following the weather: it piles up while it snows, settles, and melts
+/// when it is warmer than freezing, faster in sun, wind and rain. Streets hold less of it than open ground: tyres
+/// and salt clear them. Real seconds times the setting `snow_speed` (`Engine::update`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Snowpack {
+    /// metres of it on open, level ground
+    pub depth: f32,
+    /// the same on streets
+    pub road: f32,
+    /// 0 dry and white .. 1 thawing: wet, grey at the edges, water running from it
+    pub slush: f32,
+}
+
+/// Metres a second that heavy snowfall (`snow` 1) adds: two centimetres a minute, much faster than nature, so that a
+/// player sees the ground turn white in a few minutes.
+pub const SNOW_RATE: f32 = 0.02 / 60.0;
+/// The deepest it gets.
+pub const SNOW_MOST: f32 = 0.45;
+/// The deepest it gets on a street with traffic.
+pub const SNOW_ROAD_MOST: f32 = 0.05;
+/// Seconds of `Snowpack::step` that stand for an hour of the world's clock skipped at once.
+pub const SNOW_HOUR_S: f32 = 150.0;
+/// The depth that hides about two thirds of what it lies on.
+const SNOW_HIDES: f32 = 0.02;
+
+impl Snowpack {
+    /// A world that starts while it snows has had snow for a while.
+    pub fn start(snow: f32) -> Self {
+        if snow > 0.02 { Snowpack { depth: 0.12, road: 0.02, slush: 0.0 } } else { Snowpack::default() }
+    }
+
+    /// How white `depth` metres make level ground: 0 none .. 1 all of it.
+    pub fn cover_of(depth: f32) -> f32 {
+        1.0 - (-depth.max(0.0) / SNOW_HIDES).exp()
+    }
+
+    /// The depth that makes the ground this white: the inverse of `cover_of`, up to 25 cm.
+    pub fn depth_of(cover: f32) -> f32 {
+        (-SNOW_HIDES * (1.0 - cover.clamp(0.0, 1.0)).max(1e-9).ln()).clamp(0.0, 0.25)
+    }
+
+    /// Snow set by hand to this cover (the setting `snow_cover`).
+    pub fn laid(cover: f32) -> Self {
+        let depth = Self::depth_of(cover);
+        Snowpack { depth, road: (depth * 0.3).min(SNOW_ROAD_MOST), slush: 0.0 }
+    }
+
+    /// Is water running from it?
+    pub fn thawing(&self) -> bool {
+        self.slush > 0.3 && self.depth.max(self.road) > 0.001
+    }
+
+    /// One step of `dt` seconds with snowfall `snow` and rain `rain` (0..1), `warm` 0 (well below freezing) .. 1 (a
+    /// place where it never freezes), the sun on the ground `sun` 0..1 and the `wind` setting.
+    pub fn step(self, snow: f32, rain: f32, warm: f32, sun: f32, wind: f32, dt: f32) -> Self {
+        let dt = dt.max(0.0);
+        let falls = if snow > 0.02 { snow.min(1.0) * SNOW_RATE } else { 0.0 };
+        // (what falls while it is warm lies all the same, or snow set by hand in summer would never show)
+        let thaw = if falls > 0.0 { 0.0 } else { warm.clamp(0.0, 1.0) * (0.5 + 1.5 * sun.clamp(0.0, 1.0) + 0.15 * wind.clamp(0.0, 10.0)) * 0.01 / 60.0 };
+        let washed = rain.clamp(0.0, 1.0) * 0.015 / 60.0;
+        // (deep snow settles under its own weight, so it grows ever more slowly)
+        let grow = |now: f32, rate: f32, most: f32| most - (most - now.min(most)) * (-rate * dt / most).exp();
+        let mut depth = if falls > 0.0 { grow(self.depth, falls, SNOW_MOST) } else { self.depth };
+        let mut road = if falls > 0.0 { grow(self.road, falls * 0.6, SNOW_ROAD_MOST) } else { self.road };
+        depth -= (thaw + washed) * dt;
+        road -= (thaw * 1.4 + washed + if falls > 0.0 { 0.0 } else { 0.0025 / 60.0 }) * dt;
+        let wet = if thaw + washed > 0.0005 / 60.0 { ((thaw + washed) * 60.0 / 0.006).min(1.0) } else { 0.0 };
+        Snowpack { depth: depth.max(0.0), road: road.max(0.0), slush: wet + (self.slush - wet) * (-dt / 90.0).exp() }
+    }
+
+    /// `step` over a long time at once.
+    pub fn pass(mut self, snow: f32, rain: f32, warm: f32, sun: f32, wind: f32, seconds: f32) -> Self {
+        let n = (seconds / 60.0).ceil().clamp(0.0, 600.0);
+        for _ in 0..n as usize {
+            self = self.step(snow, rain, warm, sun, wind, seconds / n);
+        }
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Snow builds up while it falls, whitens the ground within minutes, stays where it is cold and melts where it is
+    /// not, first from the streets; sun and rain hurry it.
+    #[test]
+    fn snow_builds_up_and_melts() {
+        let run = |mut p: Snowpack, snow: f32, rain: f32, warm: f32, sun: f32, s: usize| {
+            for _ in 0..s {
+                p = p.step(snow, rain, warm, sun, 1.0, 1.0);
+            }
+            p
+        };
+        let one = run(Snowpack::default(), 0.55, 0.0, 1.0, 0.0, 60);
+        let c = Snowpack::cover_of(one.depth);
+        assert!(c > 0.2 && c < 0.7, "a minute: patches, {one:?} {c}");
+        let five = run(one, 0.55, 0.0, 1.0, 0.0, 240);
+        assert!(Snowpack::cover_of(five.depth) > 0.9 && five.depth < 0.08, "five minutes: white, {five:?}");
+        let hour = run(five, 1.0, 0.0, 0.0, 0.0, 3600);
+        assert!(hour.depth > 0.35 && hour.depth <= SNOW_MOST && hour.road < 0.06, "an hour of heavy snow: {hour:?}");
+        // it lies where it is freezing, melts elsewhere, faster in sun and rain, and is gone in the end
+        let cold = run(hour, 0.0, 0.0, 0.0, 1.0, 3600);
+        assert!((cold.depth - hour.depth).abs() < 1e-4 && cold.slush < 0.01, "{cold:?}");
+        let (grey, sun, rain) = (run(hour, 0.0, 0.0, 1.0, 0.0, 600), run(hour, 0.0, 0.0, 1.0, 1.0, 600), run(hour, 0.0, 1.0, 1.0, 0.0, 600));
+        assert!(grey.depth < hour.depth - 0.03 && sun.depth < grey.depth && rain.depth < grey.depth, "{grey:?} {sun:?} {rain:?}");
+        assert!(grey.thawing() && !hour.thawing() && grey.road < 0.5 * hour.road);
+        let end = run(sun, 0.0, 0.0, 1.0, 1.0, 7200);
+        assert!(end.depth == 0.0 && end.road == 0.0 && !end.thawing(), "{end:?}");
+        // the same in one go; and the cover set by hand comes back
+        let at_once = hour.pass(0.0, 0.0, 1.0, 0.0, 1.0, 600.0);
+        assert!((at_once.depth - grey.depth).abs() < 2e-3, "{at_once:?} {grey:?}");
+        for c in [0.0, 0.2, 0.5, 0.85, 0.99] {
+            assert!((Snowpack::cover_of(Snowpack::laid(c).depth) - c).abs() < 1e-3);
+        }
+        assert!(Snowpack::laid(1.0).depth == 0.25 && Snowpack::start(0.0) == Snowpack::default());
+        assert_eq!(hour.pass(0.0, 0.0, 1.0, 0.0, 1.0, 0.0), hour);
+    }
 
     /// Surfaces wet within minutes of rain, puddles fill more slowly; after the rain the surfaces dry first,
     /// faster in sun, and the puddles last longer.

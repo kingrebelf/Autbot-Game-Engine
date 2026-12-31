@@ -195,6 +195,12 @@ impl Entity {
         [model, num("dirt", 0.0, 1.0), num("shading_strength", 1.0, 4.0), detail]
     }
 
+    /// `Ent.color` alpha (entity.wgsl): 1 where fallen snow lies on it as on anything else, towards 2 the less of it stays:
+    /// somebody who walks about shakes it off.
+    pub fn snow_off(&self) -> f32 {
+        if self.mesh.starts_with("characters/") || !self.animation.is_empty() || !self.anim_graph.is_null() { 1.85 } else { 1.0 }
+    }
+
     /// The ground beside a building (`data.foot`, made by architect::draw `foot_line`; 0: not known). Read by
     /// entity.wgsl `over_ground`, exact in an f32.
     pub fn foot(&self) -> f32 {

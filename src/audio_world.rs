@@ -196,7 +196,7 @@ pub fn surroundings(e: &mut Engine) {
     let warmth = e.wx_place.map(|w| w.3).unwrap_or(0.5);
     let winter = ((e.settings.season - 3.5).abs() < 0.75) as i32 as f32;
     a.temp = temperature(warmth, winter, sun, e.settings.rain);
-    if e.settings.snow_cover > 0.4 {
+    if e.snow_on_ground() > 0.4 {
         a.temp = a.temp.min(1.0);
     }
     e.audio.heard.around = a;
@@ -241,7 +241,7 @@ pub fn ambience(e: &Engine, bus_gain: [f32; dsp::NBUS]) -> AmbParams {
         surf: a.surf,
         stream: a.stream,
         rain: s.rain.clamp(0.0, 1.0) * low.max(0.25),
-        snow: s.snow.clamp(0.0, 1.0).max(0.7 * (s.snow_cover > 0.5) as i32 as f32),
+        snow: s.snow.clamp(0.0, 1.0).max(0.7 * (e.snow_on_ground() > 0.5) as i32 as f32),
         hard: a.hard,
         roof: a.roof,
         indoors: a.indoors,

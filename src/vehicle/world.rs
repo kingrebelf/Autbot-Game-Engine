@@ -51,6 +51,8 @@ pub struct Vehicle {
     pub lv: super::levels::LevelState,
     /// a traffic car that stands parked: nobody sits in it
     pub empty: bool,
+    /// how much of the fallen snow is off it: 0 as on anything that stands .. 1 clean (`models::Paint::snow_off`)
+    pub snow_off: f32,
 }
 
 pub struct Vehicles {
@@ -310,13 +312,13 @@ fn seen_from(com: DVec3, x: f64, z: f64) -> f64 {
 fn under_grid(e: &Engine, b: usize, g: &Ground, com: DVec3) -> Vec<super::grip::Under> {
     use super::grip::Under;
     const STEP: usize = 8;
-    let (site, set) = (e.sites[b], &e.settings);
+    let (site, set, snow) = (e.sites[b], &e.settings, e.snow_on_ground());
     let m = g.n / STEP + 1;
     let open: Vec<Under> = (0..m * m)
         .map(|k| {
             let (x, z) = (g.x0 + ((k % m) * STEP) as f64 * g.cell, g.z0 + ((k / m) * STEP) as f64 * g.cell);
             let (biome, slope, forest) = e.ground_cover(b, site.dir(x, z));
-            Under::of_ground(biome, slope, forest, set.season, set.snow_cover)
+            Under::of_ground(biome, slope, forest, set.season, snow)
         })
         .collect();
     let decks = (e.vehicles.decks.key.0 == b && !e.vehicles.decks.is_empty()).then(|| &e.vehicles.decks);
@@ -479,7 +481,7 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "level": want_level.name(),
     });
     e.vehicles.list.push(Vehicle {
-        id, name, model, config: def.config.clone(), body: fb, def, sim, vis, mesh_name, range, fit, own: 0, empty: false, fired: vec![], spawn_at, spawn_yaw: yaw_r,
+        id, name, model, config: def.config.clone(), body: fb, def, sim, vis, mesh_name, range, fit, own: 0, empty: false, snow_off: 0.0, fired: vec![], spawn_at, spawn_yaw: yaw_r,
         trees: vec![], tree_age: 1e9, ground_version: 0, last_energy: 0.0, drawn_damage: 0, log: vec![], paints, extra, lv,
     });
     out["tuning"] = super::editor::on_spawn(e, id, tuning, p);
@@ -569,7 +571,10 @@ pub fn step(e: &mut Engine, dt: f64) {
             v.ground_version = version;
         }
         let wet = if e.settings.wetness >= 0.0 { crate::weather::Wetness { surface: e.settings.wetness, puddles: e.settings.wetness } } else { e.wetness.unwrap_or_default() };
-        v.sim.ground.grips = super::grip::Grips::now(wet.surface as f64, wet.puddles as f64, v.sim.com_v.length());
+        v.sim.ground.grips = super::grip::Grips::now(wet.surface as f64, wet.puddles as f64, v.sim.com_v.length()).snowed(e.snow_on_roads() as f64);
+        // (what lay on it blows off a car that drives, and builds up again on one that stands)
+        let quick = v.sim.com_v.length() > 3.0;
+        v.snow_off += ((quick as i32 as f32) - v.snow_off) * (1.0 - (-dt as f32 / if quick { 25.0 } else { 150.0 }).exp());
         // gravity from the body's mass, and its air
         let r = rt.def.radius + com.y;
         v.sim.gravity = crate::universe::G_CONST * rt.mass * e.settings.gravity_scale as f64 / (r * r);
@@ -917,7 +922,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let mut d = paint_of(v).draw(range, model);
         if v.fit.is_none() {
             // (a mod's materials carry their own colours)
-            d.gpu.color = [1.0; 4];
+            d.gpu.color = [1.0, 1.0, 1.0, d.gpu.color[3]];
             d.gpu.shade = [0.0; 4];
         }
         Some((changed, Some(d)))
@@ -949,7 +954,9 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
 
 fn paint_of(v: &Vehicle) -> models::Paint {
     let who = v.name.strip_prefix("traffic:").and_then(|n| n.parse().ok()).unwrap_or(v.id as u64 + 7);
-    models::Paint::of([v.paints[0][0], v.paints[0][1], v.paints[0][2]], super::editor::lamp_mask(v), who)
+    // (a traffic car with somebody in it was on the road before it came into view)
+    let off = if v.name.starts_with("traffic:") && !v.empty { 1.0 } else { v.snow_off };
+    models::Paint { snow_off: off, ..models::Paint::of([v.paints[0][0], v.paints[0][1], v.paints[0][2]], super::editor::lamp_mask(v), who) }
 }
 
 // ------------------------------------------------------------------ driving

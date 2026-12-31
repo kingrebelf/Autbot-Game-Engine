@@ -81,7 +81,7 @@ squeak, leaf crackle, sand hiss), resonances (wooden boards, metal plate, tiles)
 
 ![Footsteps on 15 surfaces and with 5 shoes](images/audio/footsteps.png)
 
-**The player's steps** follow the ground: snow (also where `snow_cover` is above 0.4), sand, mud in marshes and
+**The player's steps** follow the ground: snow (also where fallen snow lies, on streets once it is thick), sand, mud in marshes and
 swamps, gravel on scree, rock on steep slopes and bare mountains, dry leaves in dense deciduous woods (and any dense
 wood in autumn), grass, dirt; water when wading. Standing on an entity (a floor, a deck, a bridge) uses that
 entity's `data.surface`, or a surface from its `material` (stone is concrete, iron and steel are metal, oak and
