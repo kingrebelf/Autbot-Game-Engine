@@ -2653,7 +2653,9 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
     let fine = fbm_aa(gq * 14.0, 4u, 212u, 14.0, fw);
     // damp and trodden places are darker, dust and dried clay pale
     var b = base * (0.80 + 0.26 * n) * (0.95 + 0.20 * fine);
-    b = mix(b, b * vec3f(0.62, 0.58, 0.54), smoothstep(0.15, 0.7, vn(wq * 0.27, 264u) + 0.3 * n));
+    // (not so in dry country: sand is dry within the hour, and dark clouds on it were stains)
+    let sandy = select(0.0, smoothstep(2.3, 2.7, base.r / max(base.b, 1e-3)), town);
+    b = mix(b, b * vec3f(0.62, 0.58, 0.54), smoothstep(0.15, 0.7, vn(wq * 0.27, 264u) + 0.3 * n) * (1.0 - 0.80 * sandy));
     var h = n * 0.02 + fine * 0.005;
     var rough = 0.95;
     var ruts = 0.0;
@@ -2668,7 +2670,7 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
         b *= mix(1.0 + 0.10 * trod, 1.16, loose);
         // here swept and dry, there still dark from the morning's water and the slops of a kitchen, with grit washed
         // out of it, and straw off the carts
-        let wet_ = smoothstep(0.12, 0.55, fbm_aa(wq * 0.38 + 17.0, 4u, 276u, 0.38, fw) + 0.25 * vn(wq * 0.09, 277u));
+        let wet_ = smoothstep(0.12, 0.55, fbm_aa(wq * 0.38 + 17.0, 4u, 276u, 0.38, fw) + 0.25 * vn(wq * 0.09, 277u)) * (1.0 - 0.75 * sandy);
         b *= mix(vec3f(1.10, 1.09, 1.06), vec3f(0.66, 0.63, 0.61), wet_);
         rough -= 0.12 * wet_;
         let straw = smoothstep(0.62, 0.8, vn(rot2(uv) * vec2f(9.0, 95.0), 278u)) * smoothstep(0.0, 0.5, vn(wq * 0.55, 279u)) * (1.0 - smoothstep(0.004, 0.02, fw));
@@ -2700,7 +2702,6 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
         rough -= 0.10 * trod * (1.0 - loose);
         ruts = max(ruts, 0.8 * max(trod * (1.0 - loose), way));
         // where the land is dry the street is sand: blown into low drifts with a lip, with the wheels and shoes of the day in it
-        let sandy = smoothstep(2.3, 2.7, base.r / max(base.b, 1e-3));
         if (sandy > 0.0) {
             let broad = vn(wq * 0.19, 360u);
             let patch_ = vn(wq * 0.61, 361u);
