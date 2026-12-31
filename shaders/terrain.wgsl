@@ -3237,9 +3237,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         for (var k = 0; k < 3; k++) {
             let lf = fallen(wp, 7 + k * 2, 0x7fbu + u32(k), a1, a2, bend);
             // (some places are empty; where it is trodden or blown bare more of them)
-            if (fract(lf.id * 101.0) > 0.86 + 0.35 * drift) { continue; }
+            if (fract(lf.id * 101.0) > 0.82 + 0.55 * drift) { continue; }
             let hue = fract(lf.id * 7.0);
-            let own = mix(mix(vec3f(0.092, 0.080, 0.066), vec3f(0.150, 0.104, 0.060), smoothstep(0.15, 0.5, hue)), vec3f(0.125, 0.064, 0.036), smoothstep(0.6, 0.9, hue)) * mix(0.45, 1.25, fract(lf.id * 19.0));
+            let own = mix(mix(vec3f(0.092, 0.080, 0.066), vec3f(0.150, 0.104, 0.060), smoothstep(0.15, 0.5, hue)), vec3f(0.125, 0.064, 0.036), smoothstep(0.6, 0.9, hue)) * mix(0.34, 0.98, fract(lf.id * 19.0));
             let on = smoothstep(0.0, 0.10, lf.inside) * at_feet;
             let rib = 1.0 - smoothstep(0.86, 0.98, lf.inside);
             m.albedo = mix(m.albedo * mix(1.0, 0.45 + 0.55 * lf.gap, at_feet), own * (0.80 + 0.45 * g.a.a) * mix(0.72, 1.0, smoothstep(0.0, 0.35, lf.inside)) * mix(1.25, 1.0, rib), 0.88 * on);
@@ -3712,9 +3712,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let g1 = tnoise3(wp, 19, 0u, 0x7bdu);
             let g2 = tnoise3(wp, 47, 0u, 0x7beu);
             let g2w = 1.0 - smoothstep(4.0, 10.0, dist);
-            m.albedo *= 1.0 + crumb_w * (0.38 * g1.x + 0.34 * g2w * g2.x);
+            // (coarse where a clod has just broken off, fine and smooth where rain has washed it)
+            let rough_e = crumb_w * (0.25 + 0.75 * smoothstep(-0.25, 0.45, tnoise3(wp, 3, 0u, 0x7c2u).x + 0.6 * (var2 - 0.5)));
+            m.albedo *= 1.0 + rough_e * (0.26 * g1.x + 0.30 * g2w * g2.x);
             let gg = rot * (g1.yzw + 0.8 * g2w * g2.yzw);
-            n = normalize(n - (gg - geo_n * dot(gg, geo_n)) * (0.30 * crumb_w));
+            n = normalize(n - (gg - geo_n * dot(gg, geo_n)) * (0.20 * rough_e));
         }
         let c1 = tnoise3(wp, 1, 0u, 0x7b1u);
         let c3 = tnoise3(wp, 7, 0u, 0x7b3u);
