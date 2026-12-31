@@ -3114,6 +3114,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 rk.b = vec4f(rk.b.xyz, mix(rk.b.w, 1.0, 0.5 * sound));
             }
         }
+        // The scan's dark stains lie evenly over all of it, on a whole wall like mould. In nature they gather where water seeps:
+        // under the ledge between two beds, and in a few places along it. Elsewhere they are lifted to the stone's own tone.
+        let stain = smoothstep(60.0, 220.0, dist) * smoothstep(0.12, 0.28, max(slope, tri_slope));
+        if (stain > 0.0) {
+            let lum = dot(rk.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(rk_l), vec3f(0.3, 0.6, 0.1));
+            let by = bed_y * (1.0 / 11.0) + 0.45 * var1 + 0.30 * sin(bed_y * 0.13);
+            let under = smoothstep(0.62, 0.95, fract(by)) * step(0.35, fract(sin(floor(by) * 12.9898) * 43758.547));
+            let seep = clamp(under * smoothstep(-0.25, 0.20, tnoise3(wp, 1, 5u, 0x7dcu).x) + smoothstep(0.62, 0.85, wth), 0.0, 1.0);
+            rk.a = vec4f(rk.a.rgb * mix(1.0, clamp(0.94 / max(lum, 0.05), 1.0, 2.6), 0.80 * stain * (1.0 - seep)) * (1.0 - 0.22 * stain * seep), rk.a.a);
+        }
         if (plain > 0.0) { rk.a = vec4f(mix(rk.a.rgb, ground_tone(rk_l) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), plain), rk.a.a); }
         // beyond the reach of the outcrop meshes their ledges and shadowed undersides are painted in
         let blk_w = smoothstep(120.0, 260.0, dist) * (1.0 - smoothstep(2500.0, 5000.0, dist)) * (1.0 - 0.9 * massive);
@@ -3312,11 +3322,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // From far away the eye sees understorey and crowns rather than litter.
     // (at the forest's edge and in thin stands the floor is grass and herbs, not bare bright litter)
     let edge_w = smoothstep(0.02, 0.30, i.density) * (1.0 - rock_w);
+    // (no trees hold on to a wall: the density is known at the grid's corners only, and from afar a cell with a wood at its
+    // foot painted the cliff above it green, smooth as paint. In clumps, where a ledge gives them ground.)
+    let wall_bare = smoothstep(0.24, 0.36, max(slope, tri_slope) + 0.16 * (var2 - 0.5) + 0.10 * (var1 - 0.5)) * smoothstep(40.0, 160.0, dist);
     var wood_far = vec3f(0.030, 0.062, 0.020) * (0.8 + 0.5 * var2);
     if (g_sea.x != 1.0) { wood_far = mix(season_wood(wood_far, var2, var1 - 0.5), wood_far, i.conif); }
     // (a gust turns the broadleaf crowns' pale undersides up; needles barely change)
     wood_far *= 1.0 + gust_far * 0.30 * (1.0 - 0.7 * i.conif);
-    m.albedo = mix(m.albedo, mix(canopy_c * 0.75, wood_far, forest) * select(vec3f(1.0), mix(bs.a.rgb, vec3f(1.0), 0.5 * forest), bio), max(forest * smoothstep(45.0, 140.0, dist), edge_w * smoothstep(18.0, 70.0, dist)) * 0.9);
+    m.albedo = mix(m.albedo, mix(canopy_c * 0.75, wood_far, forest) * select(vec3f(1.0), mix(bs.a.rgb, vec3f(1.0), 0.5 * forest), bio), max(forest * smoothstep(45.0, 140.0, dist), edge_w * smoothstep(18.0, 70.0, dist)) * 0.9 * (1.0 - wall_bare));
     // (a few strides off single leaves are no longer seen, and the floor of a wood became one flat brown sheet, like bare
     // earth: what is seen there is pale drifts of leaves on dark mould, a stride and a hand's breadth across, and seedlings,
     // moss and thin grass in patches between)
@@ -3636,6 +3649,21 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (what has just fallen lies on all of it)
         snow_amt *= 1.0 - 0.92 * (1.0 - quilt) * (1.0 - fresh) * smoothstep(0.0, 0.02, blown) * smoothstep(0.05 + hard, 0.35 - hard, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
     }
+    // (close by lying snow has an edge, a crust that breaks off in grains and tongues. All it follows is known a stride apart at
+    // best, and it faded into the rock over a metre like mist)
+    let sharp = edge_near * (1.0 - lip) * (1.0 - smoothstep(0.0, 0.10, fell)) * (1.0 - fresh);
+    if (sharp > 0.0 && snow_amt > 0.0 && snow_amt < 1.0) {
+        // (each size of noise only where a pixel can show it and where it can still tip the scale)
+        let room = 1.6 * snow_amt * (1.0 - snow_amt);
+        var e1 = 0.8 * (0.5 - g.a.a);
+        if (abs(snow_amt - 0.5) < 0.08 + 1.3 * room) {
+            let pxs = dist * G.screen.w;
+            e1 += 0.55 * tnoise3(wp, 2, 0u, 0x7ddu).x;
+            if (pxs < 0.12) { e1 += 0.35 * tnoise3(wp, 7, 0u, 0x7deu).x * (1.0 - smoothstep(0.04, 0.12, pxs)); }
+            if (pxs < 0.03) { e1 += 0.30 * tnoise3(wp, 29, 0u, 0x7dfu).x * (1.0 - smoothstep(0.010, 0.03, pxs)); }
+        }
+        snow_amt = mix(snow_amt, smoothstep(0.42, 0.58, snow_amt + e1 * room), sharp);
+    }
     // Where it ends above a brook the water has eaten in under it: a lip with a clean edge, and shade on the bank below.
     var lip_shade = 0.0;
     var lip_roll = 0.0;   // its rounded, thawing edge: 1 where it turns under
@@ -3819,7 +3847,22 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Rock faces part along their beds and along joints that stand on them: blocks of a stride, of a room and of a house, each
     // a little turned and of its own tone, a dark crack between, the bed above throwing its shade on the one below. From 20 m
     // off the scan alone was a smear of browns.
-    let blk_face = rock_w * (1.0 - snow_amt) * (1.0 - ice_w) * (1.0 - vsf.x) * smoothstep(0.10, 0.26, max(slope, tri_slope)) * smoothstep(9.0, 28.0, dist);
+    // (high up, frost has shattered the crowns of the ridges: grey, rough stone full of cracks. The bedded scan, laid from the
+    // side on a back that is neither wall nor floor, ran over it like the grain of polished wood.)
+    let frost = rock_w * (1.0 - snow_amt) * snow_up * (1.0 - smoothstep(40.0, 70.0, dist)) * (1.0 - smoothstep(0.30, 0.48, slope)) * (1.0 - vsf.x);
+    if (frost > 0.03) {
+        let fr = ground_layer(G_ROCK, uvf, dxf, dyf, near_w, FAR_SOFT);
+        let gr = ground_layer(G_DESERT, uvf * 1.5, dxf * 1.5, dyf * 1.5, near_w, FAR_SOFT);
+        let lw = vec3f(0.3, 0.6, 0.1);
+        let l = pow(dot(fr.a.rgb, lw) / dot(ground_tone(G_ROCK), lw), 1.3) * mix(1.0, dot(gr.a.rgb, lw) / dot(ground_tone(G_DESERT), lw), 0.6);
+        let own = dot(m.albedo, lw);
+        let base = mix(vec3f(0.155), vec3f(own), 0.35) * mix(vec3f(1.0), clamp(m.albedo / max(own, 1e-3), vec3f(0.5), vec3f(1.7)), 0.45);
+        m.albedo = mix(m.albedo, base * clamp(l, 0.22, 2.2), 0.88 * frost);
+        m.roughness = mix(m.roughness, 0.88, frost);
+        let fw = fr.w * 1.3 + gr.w * 0.6;
+        n = normalize(n + (fw - geo_n * dot(fw, geo_n)) * frost);
+    }
+    let blk_face = rock_w * (1.0 - snow_amt) * (1.0 - ice_w) * (1.0 - vsf.x) * smoothstep(0.10, 0.26, max(slope, tri_slope)) * smoothstep(4.0, 16.0, dist);
     if (blk_face > 0.01) {
         let foot = wpos_add(wp, (up * rot) * (-h));
         let across = cross(up, geo_n);
@@ -4262,7 +4305,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // from one valley to the next the wood changes: paler and yellower where birch and aspen
         // stand, darker and bluer where the soil is deep (the same drifts as the open ground)
         leaf *= (1.0 + far_w * (0.26 * mac2 - 0.16 * mac_c)) * mix(vec3f(1.0), mix(vec3f(0.84, 0.95, 1.06), vec3f(1.20, 1.08, 0.80), smoothstep(-0.8, 0.8, mac2 * 1.4 - mac_c * 0.6)), far_w * 0.5) * (1.0 + 0.14 * stn);
-        m.canopy = clamp(i.canopy * 1.4, 0.0, 1.0);
+        m.canopy = clamp(i.canopy * 1.4, 0.0, 1.0) * (1.0 - wall_bare);
         m.albedo = mix(m.albedo, mix(leaf, leaf * vec3f(0.30, 0.34, 0.36), gap), m.canopy);
         // the crowns' domes, and the roof of the wood rising and falling from stand to stand (60 m)
         m.normal = normalize(mix(m.normal, normalize(crown_n + tilt), m.canopy * 0.85));
