@@ -3950,8 +3950,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let px_e = dist * G.screen.w;
             // (and a fourth size, crumbs like peas, where the bank is seen along its side: what stands up looks round from there too)
             for (var k = 0; k < 4; k++) {
-                let per = select(select(select(5, 13, k == 1), 31, k == 2), 73, k == 3);
-                let cw0 = crumb_w * (1.0 - smoothstep(0.045, select(0.11, 0.17, k == 3), px_e * f32(per))) * select(1.0, aslant, k == 3);
+                let per = select(select(select(5, 13, k == 1), 31, k == 2), 47, k == 3);
+                let cw0 = crumb_w * (1.0 - smoothstep(0.045, select(0.11, 0.20, k == 3), px_e * f32(per))) * select(1.0, aslant, k == 3);
                 if (cw0 <= 0.01) { continue; }
                 let knob = tnoise3(dug.at, per * 3, 0u, 0x7d8u);
                 let cb = ball_on(dug.at, per, 0x7cfu + u32(k), rot, geo_n, ray_e, px_e, select(0.09, 0.20, k == 3), select(0.36, 0.46, k == 3), min(0.03 + 0.72 * heap + select(0.28, 0.75, k >= 2) * aslant, 0.92) * select(1.0, 0.7, k == 0), clamp(2.6 * knob.x, -1.0, 1.0), 0.12);
