@@ -3913,6 +3913,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.albedo = mix(m.albedo, even * mix(vec3f(1.24, 0.98, 0.76), vec3f(0.80, 0.70, 0.60), melt_w), slip * mix(mix(0.60, 0.80, crumb_w), 0.88, melt_w));
         m.roughness = mix(m.roughness, max(m.roughness, 0.80), slip);
         var rough_e = 0.0;
+        let aslant = 1.0 - smoothstep(0.35, 0.80, -dot(i.rel, geo_n) / dist);   // 1 where the bank is seen along its side
         var dug = Dug(wp, 0.0, vec3f(0.0), 1.0, vec3f(0.0));
         if (crumb_w > 0.0) {
             // (clods and crumbs with a real depth, met by the line of sight: painted on, a bank was a smooth wall with streaks)
@@ -3940,7 +3941,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 let cw0 = crumb_w * (1.0 - smoothstep(0.045, 0.11, px_e * f32(per)));
                 if (cw0 <= 0.01) { continue; }
                 let knob = tnoise3(dug.at, per * 3, 0u, 0x7d8u);
-                let cb = ball_on(dug.at, per, 0x7cfu + u32(k), rot, geo_n, ray_e, px_e, 0.09, 0.36, (0.03 + 0.72 * heap) * select(1.0, 0.7, k == 0), clamp(2.6 * knob.x, -1.0, 1.0), 0.12);
+                let cb = ball_on(dug.at, per, 0x7cfu + u32(k), rot, geo_n, ray_e, px_e, 0.09, 0.36, min(0.03 + 0.72 * heap + 0.35 * aslant, 0.9) * select(1.0, 0.7, k == 0), clamp(2.6 * knob.x, -1.0, 1.0), 0.12);
                 let cw = cw0 * cb.on;
                 m.albedo *= (1.0 - 0.22 * cw0 * cb.shade) * mix(1.0, mix(0.72, 1.42, fract(cb.id * 37.0)) * (0.86 + 0.28 * clamp(dot(cb.n, up), 0.0, 1.0)), cw);
                 m.ao *= 1.0 - 0.25 * cw0 * cb.shade;
@@ -3954,30 +3955,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // moved with the relief: noise alone was dough. Its own colour stays out.)
         {
             let o = rot * dug.off * (0.4 / tile_far);   // (all of the way it smears down the far side of each lump)
-            var hard = ground_layer(G_DESERT, uvf + vec2f(dot(o, g_lu), dot(o, g_lv)), dxf, dyf, near_w, FAR_SOFT);
-            // (A bank seen along its side is seen by the flanks of its clods. Laid flat over them the grain was foreshortened to
-            // thin strokes that all ran one way, as if combed: on a flank it is laid from that side.)
-            let bu = g_lu;
-            let bv = g_lv;
-            let bn = cross(bv, bu);
-            let sg = rot * dug.slope;
-            let nd = normalize(geo_n + sg - geo_n * dot(sg, geo_n));
-            let au = abs(dot(nd, bu));
-            let av = abs(dot(nd, bv));
-            let flank = crumb_w * smoothstep(0.24, 0.42, max(au, av));
-            if (flank > 0.01) {
-                let q3 = p3 + rot * dug.off * (1.0 / tile_far);
-                let gp = 1.3 * min(length(d3x), length(d3y));
-                g_lu = select(bu, bv, au > av);
-                g_lv = bn;
-                let hs = ground_layer(G_DESERT, vec2f(dot(q3, g_lu), dot(q3, bn)), vec2f(gp, 0.0), vec2f(0.0, gp), near_w, FAR_SOFT);
-                g_lu = bu;
-                g_lv = bv;
-                hard = GroundTex(mix(hard.a, hs.a, flank), mix(hard.b, hs.b, flank), mix(hard.w, hs.w, flank));
-            }
+            let hard = ground_layer(G_DESERT, uvf + vec2f(dot(o, g_lu), dot(o, g_lv)), dxf, dyf, near_w, FAR_SOFT);
+            // (A bank seen along its side shows the flanks of its clods, not what is drawn on the flat between them: foreshortened,
+            // the photograph was a field of thin strokes that all ran one way, as if combed. There the clods stand in for it.)
+            let hard_w = 1.0 - 0.72 * crumb_w * aslant;
             let l = dot(hard.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(G_DESERT), vec3f(0.3, 0.6, 0.1));
-            m.albedo *= mix(1.0, clamp(pow(l, 1.25), 0.25, 2.4), slip * (1.0 - 0.3 * melt_w));
-            n = normalize(n + (hard.w - geo_n * dot(hard.w, geo_n)) * (1.2 * slip));
+            m.albedo *= mix(1.0, clamp(pow(l, 1.25), 0.25, 2.4), slip * hard_w * (1.0 - 0.3 * melt_w));
+            n = normalize(n + (hard.w - geo_n * dot(hard.w, geo_n)) * (1.2 * slip * hard_w));
         }
         let c1 = tnoise3(wp, 1, 0u, 0x7b1u);
         let c3 = tnoise3(wp, 7, 0u, 0x7b3u);
