@@ -3721,7 +3721,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let c1 = tnoise3(wp, 1, 0u, 0x7b1u);
         let c3 = tnoise3(wp, 7, 0u, 0x7b3u);
         let at = wpos_add(wp, c3.yzw * 0.030);
-        let broken = slip * smoothstep(-0.35, 0.15, c1.x);
+        let broken = slip * smoothstep(-0.35, 0.15, c1.x) * (1.0 - 0.5 * melt_w);
         let cl = cells3n(at, 4, 0u, 0x7b4u);
         let cs = cells3n(at, 11, 0u, 0x7b5u);
         let fine = 1.0 - smoothstep(8.0, 20.0, dist);
@@ -3764,7 +3764,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             n = normalize(n + (sg - geo_n * dot(sg, geo_n)) * (0.9 * body));
             // (and a few larger ones, a fist to a head, only their faces out of the earth)
             let sb = strewn(at, 2, 0u, 0x7bfu);
-            let rb = (0.10 + 0.13 * fract(sb.w * 7.0)) * step(0.45, fract(sb.w * 13.0)) + 0.001;
+            let rb = (0.15 + 0.20 * fract(sb.w * 7.0)) * step(0.35, fract(sb.w * 13.0)) + 0.001;
             let ab = (length(sb.xyz) + 0.30 * rb * c3.x) / rb;
             let bb = (1.0 - smoothstep(0.78, 1.0, ab + 0.35 * (g.a.a - 0.5))) * near_e;
             m.ao *= 1.0 - 0.6 * near_e * (1.0 - bb) * (1.0 - smoothstep(1.0, 1.3, ab)) * step(0.01, rb);
