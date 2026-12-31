@@ -1929,7 +1929,7 @@ fn fallen(p: WPos, per: i32, s: u32, a1: vec3f, a2: vec3f, bend: f32) -> Fallen 
     // (side veins, slanting forward from the midrib)
     let vein = abs(fract((u - 0.7 * abs(v)) * 4.0) - 0.5) * 2.0;
     // (its shade ends beyond its tips too: it went on there in straight-edged strips, which looked like glass leaves)
-    let gap = clamp((abs(v) - half_w) / 0.25 + step(1.0, abs(u)) * (abs(u) - 1.0) * 4.0, 0.0, 1.0);
+    let gap = clamp((abs(v) - half_w) / 0.40 + step(1.0, abs(u)) * (abs(u) - 1.0) * 2.5, 0.0, 1.0);
     return Fallen(clamp(e / 0.4, 0.0, 1.0), st.w, gap, vein, tilt);
 }
 
@@ -3340,7 +3340,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let a1 = normalize(cross(ub, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(ub.x) > 0.7)));
         let a2 = cross(ub, a1);
         let bend = g.a.a - 0.5;
-        m.albedo *= mix(1.0, 0.72, at_feet);
+        m.albedo *= mix(1.0, 0.48, at_feet);
         let veins = 1.0 - smoothstep(2.0, 5.0, dist);
         for (var k = 0; k < 3; k++) {
             let lf = fallen(wp, 6 + k * 3, 0x7fbu + u32(k), a1, a2, bend);
