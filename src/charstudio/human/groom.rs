@@ -1147,8 +1147,8 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
             // more: shorter ones came out as notches the size of its triangles. The hairs themselves break up the edge)
             let own = 0.03 * (q.x * 47.0 + q.z * 23.0 + h.me.line[1] * 9.0).sin();
             let g = (g + own * sstep(0.02, 0.2, g) * sstep(0.95, 0.5, g)).clamp(0.0, 1.0);
-            let soon = sstep(0.0, 0.58 + 0.20 * (h.me.back * 2.0).clamp(0.0, 1.0), g);
-            cover = cover.max((1.0 - (1.0 - g).powf(1.9)).max(soon * 0.94) * sstep(0.0, 0.40, g) * 0.96 * most * sstep(0.2, 0.5, q.z));
+            let soon = sstep(0.0, 0.86 + 0.10 * (h.me.back * 2.0).clamp(0.0, 1.0), g);
+            cover = cover.max((1.0 - (1.0 - g).powf(1.5)).max(soon * 0.94) * sstep(0.0, 0.62, g) * 0.96 * most * sstep(0.2, 0.5, q.z));
             cover *= h.taper(q);
         }
         if parted {

@@ -95,7 +95,20 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrM
         o.alpha = smoothstep(0.0, 0.32, b.a);
         // (where there is little blood skin is paler, as `skin_close` has it on the face beside it)
         let bare = mix(m.layer.rgb, vec3f(dot(m.layer.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), 0.45);
-        o.albedo = mix(bare, o.albedo, min((1.0 - pow(1.0 - b.a, 1.9)) / max(o.alpha, 0.01), 1.0));
+        // (where it thins out it is hairs with skin between them, not a paler shade: the tile runs along the hairline and its
+        // cover across it, so a hair is a stretch of a column, and there are as many as the cover says. From where a pixel
+        // holds several it is the shade again)
+        var cover = b.a;
+        let apart = (1.0 - smoothstep(0.55, 0.92, b.a)) * (1.0 - smoothstep(0.35, 0.95, px));
+        if (apart > 0.0) {
+            let lane = fract(fract(uv.x) * 16.0) * 170.0 + 0.8 * sin(b.a * 9.0);
+            let own = fract(sin(floor(lane) * 12.9898) * 43758.5453);
+            let part = b.a * 3.2 + own * 5.0;
+            let here = fract(sin(floor(lane) * 78.233 + floor(part) * 37.719) * 24634.6345);
+            let hair = smoothstep(0.5, 0.16, abs(fract(lane) - 0.5)) * smoothstep(0.0, 0.18, fract(part)) * smoothstep(1.0, 0.7, fract(part));
+            cover = mix(cover, clamp(0.45 * b.a * b.a + hair * smoothstep(here - 0.12, here + 0.12, b.a * 1.5), 0.0, 0.96), apart);
+        }
+        o.albedo = mix(bare, o.albedo, min((1.0 - pow(1.0 - cover, 1.9)) / max(o.alpha, 0.01), 1.0));
         // (halfway between light skin and brown hair lies orange: thin hair greys the skin it stands on)
         o.albedo = mix(o.albedo, vec3f(dot(o.albedo, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.76), 0.25 * smoothstep(0.0, 0.12, b.a));
         o.shade = (o.shade & 0xfffffff0u) | SHADE_SKIN;
