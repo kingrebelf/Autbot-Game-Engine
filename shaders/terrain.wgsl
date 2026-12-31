@@ -3627,9 +3627,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (near_e > 0.0) {
             let ly = (h + 0.10 * c1.x + 0.035 * c3.x) * 9.0;
             let seam = fract(ly);
-            let of = floor(ly);
-            let t0 = fract(sin(of * 12.9898) * 43758.547);
-            let t1 = fract(sin((of + 1.0) * 12.9898) * 43758.547);
+            let bed_i = floor(ly);
+            let t0 = fract(sin(bed_i * 12.9898) * 43758.547);
+            let t1 = fract(sin((bed_i + 1.0) * 12.9898) * 43758.547);
             let tone = mix(t0, t1, smoothstep(0.75, 1.0, seam));
             m.albedo *= mix(vec3f(1.0), mix(vec3f(0.62, 0.58, 0.54), vec3f(1.42, 1.30, 1.10), tone), 0.75 * near_e);
             let ledge = (smoothstep(0.70, 0.88, seam) - smoothstep(0.88, 1.0, seam)) * smoothstep(0.02, 0.10, slope);
