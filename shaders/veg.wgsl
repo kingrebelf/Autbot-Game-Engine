@@ -160,6 +160,8 @@ fn tilt_rot(g: vec3f, v: vec3f) -> vec3f {
         -v.x * g.x * g.z * k + v.y * g.z + v.z * (1.0 - g.z * g.z * k));
 }
 
+var<private> g_gust: f32; // the gust at the vertex wind_offset was last asked about (0..1)
+
 fn wind_offset(world: vec3f, weight: f32, phase: f32) -> vec3f {
     let t = G.cam_pos.w;
     let s = G.fog.w;
@@ -169,6 +171,7 @@ fn wind_offset(world: vec3f, weight: f32, phase: f32) -> vec3f {
     let ga = dot(world.xz, wd) - t * 9.0;
     let gc = dot(world.xz, vec2f(-wd.y, wd.x));
     let gv = smoothstep(-0.3, 0.8, 0.7 * sin(ga * 0.05 + 1.7 * sin(gc * 0.017 + 0.8)) + 0.4 * sin(ga * 0.021 + gc * 0.031 + 2.0));
+    g_gust = gv;
     let gust = 0.3 + 1.0 * gv;
     let sway = sin(t * 1.3 + phase) * 0.6 + sin(t * 2.7 + phase * 1.7) * 0.25;
     let flutter = sin(t * 7.0 + phase * 5.0 + world.y * 2.0 + world.x * 3.0) * 0.08;
@@ -1745,7 +1748,14 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         rp.y = v.pos.y + 0.1 - dot(tilt, rp.xz);
     }
     let phase = f32(sid % 97u) * 0.37;
-    let world = inst.pos + rp + wind_offset(inst.pos + rp, v.color.a * (0.25 + 0.2 * scale), phase);
+    var world = inst.pos + rp + wind_offset(inst.pos + rp, v.color.a * (0.25 + 0.2 * scale), phase);
+    // leaf_flutter: near the eye every leaf (or spray) also rocks on its stalk, a centimetre or two at the tip, each in
+    // its own time (every vertex of a leaf has the leaf's own colour)
+    if (mat == MAT_LEAF && v.color.a > 0.0 && !litter_v && d < 30.0) {
+        let own = fract(dot(v.color.rgb, vec3f(12.9898, 78.233, 37.719)) * 43.7585);
+        let amp = (0.004 + 0.016 * g_gust) * min(G.fog.w, 2.5) * (1.0 - smoothstep(18.0, 30.0, d));
+        world += n * (v.uv.y * amp * sin(G.cam_pos.w * (4.0 + 5.0 * own) + own * 61.0));
+    }
     let rel = trot * (world - cam_l);
     o.clip = P.view_proj * vec4f(rel, 1.0);
     if (no_cap) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
