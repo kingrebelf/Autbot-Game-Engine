@@ -3346,7 +3346,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             if (fract(lf.id * 101.0) > (0.82 + 0.55 * drift) * (1.0 - 0.85 * mould) * (1.0 - 0.72 * moss_w)) { continue; }
             let hue = fract(lf.id * 7.0);
             let own = mix(mix(vec3f(0.092, 0.080, 0.066), vec3f(0.150, 0.104, 0.060), smoothstep(0.15, 0.5, hue)), vec3f(0.125, 0.064, 0.036), smoothstep(0.6, 0.9, hue)) * mix(0.34, 0.98, fract(lf.id * 19.0));
-            let on = smoothstep(0.0, 0.10, lf.inside) * at_feet;
+            // (each lies there or not: fading them out showed one through the other)
+            let on = smoothstep(0.0, 0.10, lf.inside) * smoothstep(0.0, 0.08, at_feet * 1.5 - fract(lf.id * 53.0));
             let rib = 1.0 - smoothstep(0.86, 0.98, lf.inside);
             m.albedo = mix(m.albedo * mix(1.0, 0.45 + 0.55 * lf.gap, at_feet), own * (0.98 + 0.05 * g.a.a) * mix(0.72, 1.0, smoothstep(0.0, 0.35, lf.inside)) * mix(1.25, 1.0, rib) * (1.0 + 0.16 * smoothstep(0.80, 1.0, lf.vein) * veins), on);
             leaf_n = mix(leaf_n, lf.tilt, on);
@@ -3836,7 +3837,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // (clods and crumbs with a real depth, met by the line of sight: painted on, a bank was a smooth wall with streaks)
             // (coarse where a piece has just broken off, fine and smooth where rain has washed it)
             rough_e = smoothstep(-0.35, 0.40, tnoise3(wp, 1, 0u, 0x7c2u).x + 0.5 * (var2 - 0.5)) * (1.0 - 0.4 * melt_w);
-            let fine_e = 1.0 - smoothstep(5.0, 12.0, dist);
+            let fine_e = 1.0 - smoothstep(4.0, 9.0, dist);
             dug = earth_dug(wp, (i.rel / dist) * rot, geo_n * rot, G.sun_dir.xyz * rot, rough_e, fine_e, crumb_w);
             let gg = rot * dug.slope;
             n = normalize(n + (gg - geo_n * dot(gg, geo_n)) * 0.85);
@@ -3853,11 +3854,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
             if (loose_w > 0.01) {
                 let heap = smoothstep(-0.30, 0.30, tnoise3(wp, 2, 0u, 0x7d6u).x + 0.5 * tnoise3(wp, 7, 0u, 0x7d7u).x);
                 for (var k = 0; k < select(2, 1, dist > 6.0); k++) {
-                    let cb = ball_on(dug.at, select(14, 33, k == 1), 0x7cfu + u32(k), rot, geo_n, i.rel / dist, dist * G.screen.w, 0.08, 0.31, 0.10 + 0.75 * heap, clamp(2.2 * g2.x, -1.0, 1.0), 0.1);
+                    let cb = ball_on(dug.at, select(14, 33, k == 1), 0x7cfu + u32(k), rot, geo_n, i.rel / dist, dist * G.screen.w, 0.08, 0.31, 0.04 + 0.70 * heap * heap, clamp(2.2 * g2.x, -1.0, 1.0), 0.1);
                     let cw = loose_w * cb.on;
                     m.albedo *= (1.0 - 0.25 * loose_w * cb.shade) * mix(1.0, mix(0.80, 1.45, fract(cb.id * 37.0)), cw);
                     m.ao *= 1.0 - 0.20 * loose_w * cb.shade;
-                    n = normalize(mix(n, normalize(cb.n - rot * g2.yzw * 0.35), 0.85 * cw));
+                    // (not black on their far side: light goes round something so small)
+                    n = normalize(mix(n, normalize(cb.n - rot * g2.yzw * 0.35), 0.48 * cw));
                 }
             }
             m.ao = mix(m.ao, 1.0 - 0.6 * dug.deep, crumb_w) * mix(1.0, 0.45 + 0.55 * dug.sun, crumb_w);
@@ -3878,7 +3880,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             m.ao *= 1.0 - 0.5 * broken * dark;
         }
         let fine = 1.0 - smoothstep(8.0, 20.0, dist);
-        m.albedo *= 1.0 + 0.14 * slip * clamp(c1.x, -1.0, 1.0);
+        m.albedo *= 1.0 + (0.14 + 0.22 * crumb_w) * slip * clamp(c1.x + 0.5 * c3.x, -1.0, 1.0);
         // (cut earth is layered: seams a finger to a hand thick, darker mould and paler loam, one running into the next;
         // stones sit in it)
         let near_e = slip * (1.0 - smoothstep(18.0, 35.0, dist));
@@ -3906,7 +3908,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 // (earth sticks to it, most of it below)
                 let dusty = clamp(0.35 - 0.5 * dot(b1.n - geo_n, up) + 0.5 * tnoise3(wp, 31, 0u, 0x7c9u).x + 0.9 * (1.0 - smoothstep(0.05, 0.50, dot(b1.n, geo_n))), 0.0, 0.95);
                 m.albedo = mix(m.albedo, mix(own, m.albedo, dusty), w * b1.on);
-                n = normalize(mix(n, b1.n, 0.9 * w * b1.on));
+                n = normalize(mix(n, b1.n, 0.72 * w * b1.on));
                 m.ao = mix(m.ao, max(m.ao, 0.85), w * b1.on);
             }
         }
