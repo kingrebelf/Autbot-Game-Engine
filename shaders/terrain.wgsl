@@ -1059,9 +1059,9 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
     // gaps; both nodes sample the same surface, so the overlap itself is invisible.
     let edge = step(vec2f(f32(GRID) - 0.5), g0) - step(g0, vec2f(0.5));
     let is_edge = edge.x != 0.0 || edge.y != 0.0;
-    // (4% of a cell, and never less than 5 cm: the direction from the planet's middle, which places a brook's banks, is good
-    // to a few cm, and each node has its own)
-    let lap = 0.04 * max(1.0, 1.3 / node.cell);
+    // (4% of a cell, and one or two centimetres in the small cells close by: nodes agree on a brook's bank to a hair, see
+    // geo_at, and where the bank bends a wider strip stood out of it as a splinter)
+    let lap = 0.04 * clamp(node.cell / 1.3, 0.5, 1.0);
     var h = 0.0;
     var k = 0.0;
     var n = gp.dir;
