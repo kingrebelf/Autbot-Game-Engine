@@ -370,7 +370,7 @@ fn skin_and_inner_layers_are_gone_under_cloth() {
 /// by the wind showed the far side's hem alone, as a wire in the air.
 #[test]
 fn robes_and_skirts_have_an_inside() {
-    for (year, region, sex, kind) in [(1200, "middle_east", 1, "robe"), (1300, "europe", 0, "gown"), (1600, "east_asia", 0, "kimono"), (2020, "north_america", 0, "skirt"), (1300, "europe", 1, "tunic")] {
+    for (year, region, sex, kind) in [(1200, "middle_east", 1, "robe"), (1300, "europe", 0, "gown"), (1600, "east_asia", 0, "kimono"), (2020, "europe", 0, "skirt"), (1300, "europe", 1, "tunic")] {
         for detail in ["crowd", "standard"] {
             let c = human::generate(&resolve(json!({"seed": 9, "sex": sex, "age": 30, "year": year, "region": region, "detail": detail, "clothing": [kind, "shoes"]})));
             let p = c.pieces.iter().find(|p| p.name == kind && !p.pin.is_empty() && p.sim != "cloth:edging").unwrap();

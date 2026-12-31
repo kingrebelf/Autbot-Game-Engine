@@ -446,6 +446,14 @@ fn generate_here(r: &profile::Resolved) -> Character {
     for x in pieces.iter_mut() {
         x.pos.iter_mut().for_each(|q| q.y -= low);
     }
+    // --- the inside of what hangs open
+    // (faces turned away from the camera are not drawn: under a robe lifted by the wind the far side was missing but for its
+    // turned-in hem, which hung there like a wire. The same corners the other way round; the shader turns their light round,
+    // shaders/entity.wgsl. A cloak has a lining of its own, garments.rs)
+    for x in pieces.iter_mut().filter(|x| matches!(x.sim.as_str(), "cloth:coat" | "cloth:dress" | "cloth:skirt")) {
+        let inside: Vec<[u32; 3]> = x.tris.iter().filter(|t| t.iter().all(|&i| x.pin[i as usize] < 0.8)).map(|t| [t[0], t[2], t[1]]).collect();
+        x.tris.extend(inside);
+    }
     // --- blend shapes
     // (the tongue lies on the floor of the mouth: it goes where the lower front teeth go, its root less)
     let jaw = face::movement("jaw_open");

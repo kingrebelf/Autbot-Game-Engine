@@ -6557,6 +6557,13 @@ fn shade(i: VOut) -> vec4f {
             add = p.emit;
             // cloth and leather of people's clothes (ext.y: the metres their picture spans)
             if ((p.shade & 15u) == 0u && p.ext.y > 0.0) {
+                // (the inside of a skirt or a sleeve: the same corners the other way round, charstudio/human/mod.rs. What is
+                // drawn faces the camera, so a normal that points away belongs to the outside)
+                let face = cross(dpx, dpy);
+                if (dot(normalize(i.normal), face) * sign(-dot(face, i.rel)) < -0.35 * length(face)) {
+                    s.n = -s.n;
+                    s.ao *= 0.55;
+                }
                 cloth_close(&s, uv, dux, duy, dpx, dpy, p.ext, p.tint);
             }
         }

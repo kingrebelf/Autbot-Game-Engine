@@ -501,7 +501,6 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
         let mut s = tailor::piece(&m, k, mat, &Look { tint: color, ..Default::default() }, &sheet, false, |c, t| !upper(c, t), Some(w));
         s.stuff = Some(Stuff { span: [0.1, 0.1], design: stuff.design | if st.cut.is_empty() { 0 } else { fabric::BELOW }, ..stuff });
         pin(&mut s, &m, ward, pat.hem);
-        line_inside(&mut s, swings);
         if piece.tris.is_empty() {
             piece = s;
         } else {
@@ -509,7 +508,6 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
         }
     } else if pat.leg.is_none() && pat.hem < -1.9 {
         pin(&mut piece, &m, ward, pat.hem);
-        line_inside(&mut piece, swings);
         if edging {
             // (it goes with the cloth it is sewn on: left to the bones alone, a tunic's border hung in the air as a ring)
             let e = &mut other[0];
@@ -569,19 +567,10 @@ fn pin(p: &mut Piece, m: &Made, ward: &Wardrobe, hem: f32) {
     p.sim = format!("cloth:{kind}");
 }
 
-/// What of a robe or skirt swings free enough to be seen from inside.
-fn swings(p: &Piece, i: usize) -> bool {
-    p.pin[i] < 0.8
-}
-
-/// The inside of cloth that hangs open is drawn as cloth of its own (faces turned away from the camera are not drawn at all):
-/// under a robe lifted by the wind the far side was missing but for its turned-in hem, which hung there like a wire.
 /// The inside of a cloak shows between the legs and as it swings: the same cloth once more, facing in.
-fn line_inside(p: &mut Piece, low: impl Fn(&Piece, usize) -> bool) {
+fn line_inside(p: &mut Piece) {
     let mut new = std::collections::HashMap::<u32, u32>::new();
-    // (what was sewn on has no height on the pattern)
-    p.high.resize(p.pos.len(), f32::MAX);
-    let low: Vec<[u32; 3]> = p.tris.iter().copied().filter(|t| t.iter().all(|&i| low(p, i as usize))).collect();
+    let low: Vec<[u32; 3]> = p.tris.iter().copied().filter(|t| t.iter().all(|&i| p.high[i as usize] < 3.6)).collect();
     for t in low {
         let t = t.map(|i| {
             *new.entry(i).or_insert_with(|| {
@@ -590,7 +579,7 @@ fn line_inside(p: &mut Piece, low: impl Fn(&Piece, usize) -> bool) {
                 p.nrm.push(-p.nrm[k]);
                 p.uv.push(p.uv[k]);
                 p.high.push(p.high[k]);
-                p.bound.push((p.pos.len() - 1).min(65535) as u16);
+                p.bound.push(p.pos.len() as u16 - 1);
                 p.weights.push(p.weights[k]);
                 p.refs.push(p.refs[k]);
                 p.ref_w.push(p.ref_w[k]);
@@ -1363,7 +1352,7 @@ fn over(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
     let mut extra = vec![];
     if !shawl {
         pin(&mut piece, &m, ward, hem);
-        line_inside(&mut piece, |p, i| p.high[i] < 3.6);
+        line_inside(&mut piece);
         if fine.small {
             // a round brooch at the throat
             let w = worn_flat(ward, 0.6);
