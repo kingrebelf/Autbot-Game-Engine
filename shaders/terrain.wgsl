@@ -3704,7 +3704,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // Soft hollows alone looked brushed on.)
         // (earth is grey brown, darker and greyer still where snow melts into it: the scan's orange, wet, was varnished wood)
         let dull = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
-        let even = mix(dull, 0.075, 0.45 * crumb_w);
+        let even = mix(dull, 0.075 * (1.0 - 0.55 * smoothstep(0.01, 0.20, wet_band)), 0.38 * crumb_w);
         m.albedo = mix(m.albedo, even * mix(vec3f(1.24, 0.98, 0.76), vec3f(0.80, 0.70, 0.60), melt_w), slip * mix(0.60, 0.88, melt_w));
         m.roughness = mix(m.roughness, max(m.roughness, 0.80), slip);
         if (crumb_w > 0.0) {
