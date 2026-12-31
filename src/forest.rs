@@ -2587,6 +2587,10 @@ mod site_tests {
         let mut wrong = vec![];
         for (k, a) in crate::treegen::build_archetypes().iter().enumerate().filter(|(_, a)| a.species.form.is_tree()) {
             let mut r: Vec<f32> = a.lods[0].vertices.iter().filter(|v| v.pos[1] > a.species.height * 0.12).map(|v| Vec2::new(v.pos[0], v.pos[2]).length()).collect();
+            // (a dead tree has few leaves: its crown is its limbs, however many splinters and cracks the stem is made of)
+            if a.species.form == crate::treegen::Form::Snag {
+                r.retain(|r| *r > a.species.trunk_radius * 3.0);
+            }
             if r.is_empty() {
                 continue;
             }
