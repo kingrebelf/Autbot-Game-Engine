@@ -437,7 +437,9 @@ pub fn build(src: &ModelSrc) -> ClothModel {
         while cand.len() < 3 {
             cand.push(cand[0]);
         }
-        let w: Vec<f32> = cand.iter().map(|(d, _)| 1.0 / (d * d + 1e-6)).collect();
+        // (hair: evenly from one particle to the next, or two neighbours on a strand go different ways)
+        let near = if m.parts[part].hair { 1.5e-4 } else { 1e-6 };
+        let w: Vec<f32> = cand.iter().map(|(d, _)| 1.0 / (d * d + near)).collect();
         let s: f32 = w.iter().sum();
         let wa = ((w[0] / s) * 255.0).round().clamp(0.0, 255.0) as u32;
         let wb = ((w[1] / s) * 255.0).round().clamp(0.0, 255.0 - wa as f32) as u32;
@@ -557,6 +559,8 @@ pub struct State {
     pub target: Vec<Vec3>,
     /// where the capsules' ends were last
     pub ends: Vec<(Vec3, Vec3)>,
+    /// what hair lies on, where it was in the last step
+    pub bed: Vec<(Vec3, Vec3)>,
     /// parts switched off (they follow the skin)
     pub off: Vec<bool>,
     pub steps: u64,
@@ -564,7 +568,7 @@ pub struct State {
 
 impl State {
     pub fn new(m: &ClothModel) -> State {
-        State { x: vec![], v: vec![], target: vec![], ends: vec![], off: vec![false; m.parts.len()], steps: 0 }
+        State { x: vec![], v: vec![], target: vec![], ends: vec![], bed: vec![], off: vec![false; m.parts.len()], steps: 0 }
     }
     pub fn ready(&self) -> bool {
         !self.x.is_empty()
@@ -889,6 +893,7 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
     }
     st.target = t1;
     st.ends = last.iter().map(|c| (c.0, c.1)).collect();
+    st.bed = bed;
     st.steps += 1;
     // a state that went wrong (it should not) starts again rather than spreading NaNs
     if st.x.iter().any(|p| !p.is_finite()) {
@@ -954,6 +959,33 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
                     if d < r && d > 1e-7 {
                         x[i] = c + (x[i] - c) * (r / d);
                     }
+                }
+            }
+        }
+    }
+    // (hair moves in locks: each particle by itself, the strands that share it kinked and crossed at every one of them)
+    if m.parts.iter().any(|p| p.hair) {
+        let hair: Vec<bool> = m.part_of.iter().map(|p| m.parts[*p as usize].hair).collect();
+        for _ in 0..4 {
+            let mut sum = vec![(Vec3::ZERO, 0.0f32); n];
+            for &(i, j, _) in m.edges.iter().filter(|e| hair[e.0 as usize]) {
+                let (i, j) = (i as usize, j as usize);
+                sum[i] = (sum[i].0 + x[j] - st.target[j], sum[i].1 + 1.0);
+                sum[j] = (sum[j].0 + x[i] - st.target[i], sum[j].1 + 1.0);
+            }
+            for i in (0..n).filter(|&i| hair[i] && sum[i].1 > 0.0 && m.pin[i] < 0.999) {
+                let to = sum[i].0 / sum[i].1 - (x[i] - st.target[i]);
+                x[i] += to * 0.6;
+            }
+        }
+        // (and on what it lies on again)
+        if !st.bed.is_empty() && !m.over.is_empty() {
+            for i in (0..n).filter(|&i| hair[i] && m.pin[i] < 0.999) {
+                if let Some((d, out)) = over_bed(x[i], st.bed.iter().copied())
+                    && d < m.over[i]
+                    && d > -BED_DEEP
+                {
+                    x[i] += out * (m.over[i] - d);
                 }
             }
         }

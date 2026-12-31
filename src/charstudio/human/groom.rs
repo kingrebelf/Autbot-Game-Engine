@@ -863,6 +863,25 @@ impl Head<'_> {
         o.lerp(n, 0.35).normalize_or(o)
     }
 
+    /// The bones each place of a ribbon goes with.
+    fn weights(&self, sink: &Sink, line: &[Vec3]) -> Vec<W> {
+        // (a tip that hangs clear of everything goes with what the ribbon passed last, or it is tied to any place at all
+        // and crosses the chest as a straw when the head turns)
+        let near: Vec<Option<u16>> = line.iter().map(|p| self.around.at(*p).map(|h| h.v)).collect();
+        let v = |i: usize| near[..=i].iter().rev().chain(&near[i + 1..]).find_map(|v| *v);
+        let ws: Vec<W> = (0..line.len()).map(|i| v(i).map_or(W::one(sink.head), |v| sink.weights(self.ward, line[i], v))).collect();
+        // (evenly along it: two neighbours that go with different bones are a kink)
+        (0..ws.len())
+            .map(|i| {
+                let mut w = W::default();
+                w.mix(&ws[i], 0.5);
+                w.mix(&ws[i.saturating_sub(1)], 0.25);
+                w.mix(&ws[(i + 1).min(ws.len() - 1)], 0.25);
+                w.limited()
+            })
+            .collect()
+    }
+
     fn out_of(&self, p: Vec3) -> (Vec3, u16, f32) {
         match self.around.at(p) {
             Some(h) => (h.n, h.v, h.d),
@@ -1555,7 +1574,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         // (in a crowd the lowest layer alone has a back)
         sink.both = !up && (d.n > 0.5 || *l == 0);
         let ward = h.ward;
-        let ws: Vec<W> = rib.line.iter().map(|p| sink.weights(ward, *p, h.out_of(*p).1)).collect();
+        let ws: Vec<W> = h.weights(sink, &rib.line);
         sink.lay(rib, |i, _| (r.refs, r.w, ws[i]));
     }
     sink.both = false;
@@ -1601,7 +1620,7 @@ fn loose(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         }
         let line = even(&line, 7);
         let face: Vec<Vec3> = line.iter().map(|p| h.out_of(*p).0).collect();
-        let ws: Vec<W> = line.iter().map(|p| sink.weights(h.ward, *p, h.out_of(*p).1)).collect();
+        let ws: Vec<W> = h.weights(sink, &line);
         let w = 0.0042 * h.k * d.wide.sqrt();
         let rib = Ribbon { line, face, lit: vec![], shard: 0.3, wide: [w * 0.6, w, w * 0.5], tile: strands::stray((u[3] * 8.0) as usize), tag: tag(0.5 + 0.2 * (u[1] - 0.5), ink.share(r.q, u[2]), u[4]), occl: [0.85, 1.0], round: 0.2 };
         sink.lay(&rib, |i, _| (r.refs, r.w, ws[i]));
@@ -1758,7 +1777,7 @@ fn tail(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         };
         let deep = 0.40 + 0.6 * rr;
         let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w * 0.6, w, w * 0.55], tile, tag: tag(0.5 + (u[2] - 0.5) * 0.35, ink.share(q, u[3]), u[4]), occl: [deep * 0.75, deep], round: 0.45 };
-        let ws: Vec<W> = rib.line.iter().map(|p| sink.weights(h.ward, *p, h.out_of(*p).1)).collect();
+        let ws: Vec<W> = h.weights(sink, &rib.line);
         sink.lay(&rib, |i, _| (refs.0, refs.1, ws[i]));
     }
 }
