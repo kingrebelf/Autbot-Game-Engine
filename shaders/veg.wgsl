@@ -1675,6 +1675,17 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         if (ax.c.z > 0.0) { frost = 1.0 - smoothstep(0.30, 0.45, ax.c.x + ax.c.y * inst.pos.y); }
         vp = vec3f(vp.x * (1.0 + 0.25 * frost), vp.y * (1.0 - 0.35 * frost) - 0.007 * frost, vp.z);
     }
+    if (mat == MAT_LEAF && ((v.flags >> 20u) & 0xffu) == 8u) {
+        // tufts of tall grass and bunch grass: no two alike. One stands narrow, the next has fallen open or is combed over to
+        // one side, one is half as tall as its neighbour.
+        let ta = rand_u(sid * 53u + 1u) * 6.2831853;
+        let tb = rand_u(sid * 59u + 3u);
+        let tc = rand_u(sid * 61u + 7u);
+        let ty = clamp(vp.y * 1.6, 0.0, 1.3);
+        let open = mix(0.50, 1.45, tc * tc);
+        vp = vec3f(vp.x * open * mix(0.7, 1.2, tb), vp.y * mix(0.62, 1.22, rand_u(sid * 67u + 5u)) * (1.0 - 0.28 * tb * tb * ty), vp.z * open);
+        vp += vec3f(cos(ta), 0.0, sin(ta)) * (0.42 * tb * tb * ty * ty);
+    }
     let lp = vp * scale * build;
     var rp = vec3f(lp.x * cs - lp.z * sn, lp.y, lp.x * sn + lp.z * cs);
     var n = vec3f(vn.x * cs - vn.z * sn, vn.y, vn.x * sn + vn.z * cs);
@@ -1693,6 +1704,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     var o: VOut;
     o.imp = vec4f(0.0);
     o.imp_r = vec2f(abs(lp.x), -1.0);
+    if (mat == MAT_LEAF && arch.bound.z < 3.0) { o.imp.z = 1.0; }
     o.basis = vec3f(cs, 0.0, sn);
     if (mat == MAT_IMPOSTOR) {
         // Billboard around the trunk axis, facing the camera (or the sun when casting shadows).
@@ -2318,7 +2330,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         if (i.basis.y > 2.5) {
             // cured grass: pale straw, whatever its green was
             let sl = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
-            m.albedo = mix(m.albedo, sl * vec3f(1.36, 1.15, 0.74), i.basis.x);
+            m.albedo = mix(m.albedo, sl * vec3f(1.24, 1.13, 0.82), i.basis.x);
         } else if (i.basis.y > 1.5) {
             // sagebrush: silvery grey-green, hardly any of the leaf green left
             let sl = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
@@ -2722,6 +2734,11 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // (broad leaves hand the light on far more than needles do: at noon the shaded half of a maple is a full mid green)
         let broad = f32(((i.mat >> 8u) & 0xffu) < 4u && (i.mat & 0xffu) == MAT_LEAF);
         s.leak = mix(0.10, mix(0.34, 0.44, broad), blend) * (1.0 - m.canopy);
+        // (a crown catches the sun over the shade it stands in and hands it down; a tuft of grass in the shade of a hill does not:
+        // it glowed gold in a meadow the sun had left)
+        // (herbs, bushes and saplings neither, once the sun is low: imp.z marks them, see vs)
+        if (i.basis.y > 2.5) { s.leak = 0.0; }
+        if ((i.mat & 0xffu) == MAT_LEAF && i.imp.z > 0.5) { s.leak *= smoothstep(0.15, 0.45, G.sun_dir.y); }
         // (a turned leaf has lost its chlorophyll: the light that comes through it is warm, not green)
         // (light that has gone through a leaf has met its green twice as long as light thrown back: yellow-green and
         // strong, brighter than the lit side of the same leaf; hardly any comes through a needle)
@@ -2745,6 +2762,12 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // trunks stand under the canopy, in light that has come through leaves: not the blue of the open sky
         if ((i.mat & 0xffu) == MAT_BARK) { s.albedo *= mix(vec3f(1.06, 1.0, 0.90), vec3f(1.03, 1.0, 0.95), height01); }
         s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
+        // (a bough right before the eye: what light finds its way between the twigs still shows its bark, never a black pipe)
+        let at_hand = 1.0 - smoothstep(2.0, 6.0, length(i.rel));
+        if ((i.mat & 0xffu) == MAT_BARK && at_hand > 0.0) {
+            s.sky_vis = max(s.sky_vis, 0.50 * at_hand);
+            s.ao = max(s.ao, 0.62 * at_hand);
+        }
         // the crown over a trunk is not the only one: neighbours close the sky as well, which the map of the
         // canopy knows (lit() reads it for ground that faces up only; a trunk or a boulder stands on that ground)
         let mb = i.mat & 0xffu;

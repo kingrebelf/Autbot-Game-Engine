@@ -1245,15 +1245,16 @@ fn grass_tuft(n: usize, seed: u64) -> Layer {
     let mut cv = Canvas::new(n, false);
     let rng = Rng::new(seed);
     let nf = n as f32;
-    for i in 0..58 {
+    // (blades of two to four millimetres on a card half a metre wide)
+    for i in 0..150 {
         let x0 = nf * (0.5 + rng.range(-0.11, 0.11));
         let lean = rng.range(-1.0, 1.0);
-        let h = nf * rng.range(0.45, 0.94);
+        let h = nf * (0.22 + 0.72 * rng.next().powf(0.8));
         let x1 = x0 + lean * nf * 0.34;
         let straw = rng.next();
         let base = Vec3::new(0.050, 0.105, 0.022).lerp(Vec3::new(0.10, 0.16, 0.035), rng.next());
         let col = if straw > 0.82 { Vec3::new(0.30, 0.25, 0.11) } else { base };
-        let w = nf * rng.range(0.006, 0.011);
+        let w = nf * rng.range(0.0024, 0.0044);
         let mut prev = Vec2::new(x0, 0.0);
         let segs = 9;
         for s in 1..=segs {
@@ -1266,12 +1267,16 @@ fn grass_tuft(n: usize, seed: u64) -> Layer {
             cv.seg(prev, p, ra.max(0.7), rb.max(0.6), col * (0.6 + 0.5 * t), col * (0.65 + 0.5 * t), 0.8, 0.0);
             prev = p;
         }
-        if i % 7 == 0 && prev.y > nf * 0.6 {
-            // seed head
-            for k in 0..9 {
-                let q = prev - Vec2::new(0.0, k as f32 * nf * 0.014);
-                let a = rng.range(0.3, 1.2) * if k % 2 == 0 { 1.0 } else { -1.0 };
-                cv.seg(q, q + Vec2::new(a.sin(), a.cos().abs()) * nf * 0.022, nf * 0.005, nf * 0.002, Vec3::new(0.33, 0.27, 0.13), Vec3::new(0.40, 0.33, 0.17), 0.6, 0.0);
+        if i % 9 == 0 && prev.y > nf * 0.5 {
+            // seed head: slender, some still full, some shed
+            let (full, long) = (rng.range(0.35, 1.0), rng.range(0.007, 0.012));
+            for k in 0..14 {
+                if rng.next() > full {
+                    continue;
+                }
+                let q = prev - Vec2::new(0.0, k as f32 * nf * long);
+                let a = rng.range(0.2, 0.8) * if k % 2 == 0 { 1.0 } else { -1.0 };
+                cv.seg(q, q + Vec2::new(a.sin(), a.cos().abs()) * nf * 0.018, nf * 0.0032, nf * 0.0014, Vec3::new(0.33, 0.27, 0.13), Vec3::new(0.40, 0.33, 0.17), 0.6, 0.0);
             }
         }
     }
@@ -1720,7 +1725,7 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
             twig_cluster(n, TwigCfg {
                 fine: 1.0,
                 style: LeafStyle { kind: LeafKind::Limp, col: Vec3::new(0.072, 0.142, 0.042), vein: Vec3::new(0.15, 0.21, 0.08), fold: 0.2, veins: 0.0, photo: Some(LeafSet::Willow) },
-                leaf_len: (0.11, 0.20), spacing: 0.026, spread: (0.3, 0.6), petiole: 0.008, opposite: false, side_twigs: 0.55, twig_col: Vec3::new(0.105, 0.110, 0.050), hue_var: 0.24,
+                leaf_len: (0.065, 0.21), spacing: 0.025, spread: (0.15, 0.95), petiole: 0.008, opposite: false, side_twigs: 0.55, twig_col: Vec3::new(0.105, 0.110, 0.050), hue_var: 0.24,
             }, 48)
         }),
         Box::new(move || sword_rosette(n, 49)),
