@@ -2706,7 +2706,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let mat_w = smoothstep(0.36, 0.66, patch_n) * smoothstep(-0.25, 0.35, 0.5 * drift + 0.9 * (fl.a.a - 0.4)) * (1.0 - conif);
             fine = mix(fine, vec3f(fl_l) * vec3f(0.66, 0.78, 0.30), mix(0.14, 0.58, smoothstep(3.0, 14.0, dist)) * mat_w);
             // (under spruces the needles lie in a rust brown felt, deep by the trunks and worn to black mould between)
-            fine = mix(fine, vec3f(fl_l) * mix(vec3f(0.46, 0.38, 0.32), vec3f(1.25, 0.86, 0.54), smoothstep(-0.30, 0.35, drift + 0.6 * (fl.a.a - 0.5))), 0.75 * smoothstep(0.4, 0.9, conif));
+            fine = mix(fine, vec3f(fl_l) * mix(vec3f(0.27, 0.20, 0.15), vec3f(0.78, 0.44, 0.22), smoothstep(-0.30, 0.35, drift + 0.6 * (fl.a.a - 0.5))), 0.85 * smoothstep(0.4, 0.9, conif));
             brown = mix(brown, fine * lie, near_w);
         }
         fl.a = vec4f(brown, fl.a.a);
@@ -2740,8 +2740,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (one octave of 80 cm noise, only in the thin band where the carpet ends and only in the middle distance)
     if (dist < 45.0 && abs(moss_raw - 0.75) < 0.14) { rag += vnoise3(wp, 5, 2u, 31u).x * 0.22; }
     // (moss needs living, damp ground: none on sand, salt, lava or snow)
-    if (forest > 0.3 && conif > 0.3 && dist < 120.0) { rag += 0.26 * forest * conif * smoothstep(0.0, 0.35, tnoise3(wp, 1, 2u, 0x7f8u).x + 0.5 * tnoise3(wp, 1, 0u, 0x7f9u).x) * (1.0 - smoothstep(70.0, 120.0, dist)); }
-    let moss_w = smoothstep(0.70, 0.80, moss_raw + rag + (fray - 0.5) * 0.24) * (0.35 + 0.65 * forest) * select(1.0, smoothstep(0.35, 0.8, bs.a.w) * (1.0 - bs.b.w) * (1.0 - bs.d.z) * (1.0 - smoothstep(0.2, 0.6, bs.e.w)), bio);
+    // (feather moss lies in cushions and mats over the needles of a spruce wood, a step to a room across)
+    var feather = 0.0;
+    if (forest > 0.3 && conif > 0.3 && dist < 160.0) {
+        feather = smoothstep(0.16, 0.30, tnoise3(wp, 1, 2u, 0x7f8u).x + 0.55 * tnoise3(wp, 1, 0u, 0x7f9u).x + 0.25 * (var2 - 0.5) + 0.30 * (fray - 0.5)) * smoothstep(0.3, 0.8, conif) * (1.0 - smoothstep(90.0, 160.0, dist));
+    }
+    let moss_w = max(smoothstep(0.70, 0.80, moss_raw + rag + (fray - 0.5) * 0.24), feather) * (0.35 + 0.65 * forest) * select(1.0, smoothstep(0.35, 0.8, bs.a.w) * (1.0 - bs.b.w) * (1.0 - bs.d.z) * (1.0 - smoothstep(0.2, 0.6, bs.e.w)), bio);
     // ... and on the ledges and tops of damp rock
     let rock_moss = select(0.0, smoothstep(0.50, 0.75, moist * 0.6 + var2 * 0.45 + shady * 0.25 + forest * 0.1) * (1.0 - smoothstep(0.26, 0.40, slope)) * (1.0 - smoothstep(0.2, 0.6, bs.e.w)) * (1.0 - bs.d.z), rock_w > 0.0);
     var ms: GroundTex;
