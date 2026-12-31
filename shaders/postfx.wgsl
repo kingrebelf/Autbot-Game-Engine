@@ -707,7 +707,9 @@ fn fs_gi(i: VOut) -> GiOut {
         let ppx = vec2i(puv * dims);
         let pdist = textureLoad(t_d, ppx, 0).x;
         let my = length(p + G.cam_delta.xyz);
-        if (abs(pdist - my) < 0.04 * my + 0.08) {
+        // (close by no further apart than an arm and the body behind it: an arm that swung took over the shade of the trunk
+        // it had just uncovered)
+        if (abs(pdist - my) < min(0.04 * my + 0.08, 0.05 * my)) {
             let prev = textureLoad(t_b, ppx, 0);
             // (a history that has just begun: evenly, or its first frame's dots would stay for dozens of frames)
             let w = max(0.1, G.light.w - 1.0);

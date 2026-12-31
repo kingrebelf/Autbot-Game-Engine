@@ -1314,7 +1314,16 @@ fn lit(s_in: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // light of a room knows its corners and furniture already: what the screen adds there is the shade of small things)
     // (hair is a heap of cards a millimetre apart, and carries its own shade: the screen's drew a dark rim round every lock,
     // so that short hair looked like scales wherever the sun was not on it)
-    let seen = mix(1.0, ss.a, select(select(1.0, 0.35, skin), 0.55, hair));
+    // (cloth on people has the shade of its folds in its own occlusion, and pale cloth lights its own folds (Jimenez 2016,
+    // multiple bounces). The screen's shade, made deep for cars on a street, lay on a white sleeve beside its wearer as soot)
+    let cloth = !skin && !hair && !eye && (s.shade & SHADE_SHEEN) != 0u;
+    var shut = ss.a;
+    if (cloth) {
+        let k = clamp(dot(albedo, vec3f(0.2126, 0.7152, 0.0722)), 0.0, 0.9);
+        let a = pow(clamp(ss.a, 0.0, 1.0), 0.6);
+        shut = clamp(max(a, ((a * (2.0404 * k - 0.3324) - 4.7951 * k + 0.6417) * a + 2.7552 * k + 0.6903) * a), 0.0, 1.0);
+    }
+    let seen = mix(1.0, shut, select(select(1.0, 0.35, skin), 0.55, hair));
     var occ = s_ao * mix(mix(seen, sqrt(seen), s.foliage), 0.3 + 0.7 * sqrt(seen), in_room);
     // (what looks down on a face, under the brow, the nose and the chin, does not see the open ground but the cheeks, the
     // chest and the ground in the body's own shadow: lit like the rest, a face at noon was flat)

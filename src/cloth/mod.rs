@@ -269,6 +269,9 @@ pub fn wind_at(p: Vec3, t: f32, strength: f32) -> Vec3 {
     Vec3::new(wd.x, 0.0, wd.y).normalize() * speed.max(0.0)
 }
 
+/// The fastest rise or fall of a wearer that their cloth lags behind (m/s).
+const LIFT: f32 = 1.0;
+
 /// Whether an entity's move in one frame is a teleport (the simulation starts again on the body): more than
 /// 2.5 m, a turn of more than 75 degrees, or a new scale.
 pub fn teleported(moved: Vec3, turn_degrees: f32, scale_change: f32) -> bool {
@@ -391,7 +394,10 @@ pub fn run(e: &mut Engine, dt: f32) {
             } else if dp.length() > 1e-6 || turn > 1e-3 {
                 // a particle's world place under the old transform, seen from the new one
                 let m0 = Mat4::from_scale_rotation_translation(s0, r0, p0);
-                let m1 = Mat4::from_scale_rotation_translation(scale, rot, p0 + dp);
+                // (up and down only as fast as a step: somebody set down on lower ground in a frame or two left a long robe
+                // hanging in the air behind, about the knees)
+                let bob = LIFT * dt;
+                let m1 = Mat4::from_scale_rotation_translation(scale, rot, p0 + Vec3::new(dp.x, dp.y.clamp(-bob, bob), dp.z));
                 let inertia = 0.75 * (1.0 - sstep(5.0, 12.0, speed));
                 shift = Some((m1.inverse() * m0, inertia));
             }
