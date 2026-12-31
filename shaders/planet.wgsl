@@ -3014,6 +3014,15 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
         v.f = vec4f(v.f.rgb * (1.0 - 0.18 * t.x + 0.14 * t.y - 0.15 * t.w), v.f.w);
         v.b = vec4f(v.b.rgb * ((1.0 + 0.10 * t.y - 0.08 * t.x) * (1.0 - 0.45 * max(add.b.y, 0.0))), v.b.w);
     }
+    // a rocky coast is rock on its slopes and its rim: the level land behind is coastal turf (see Climate::sample)
+    let turf = w.b.y * (1.0 - smoothstep(0.004, 0.020, slope)) * smoothstep(0.8, 2.0, alt);
+    if (turf > 0.0) {
+        v.a = mix(v.a, vec4f(0.98, 1.0, 0.72, 0.88), turf);
+        v.b = vec4f(mix(v.b.rgb, vec3f(0.17, 0.135, 0.09), turf), v.b.w);
+        v.c.w = mix(v.c.w, 0.7, turf);
+        v.e.x *= 1.0 - 0.92 * turf;
+        v.e.y *= 1.0 - turf;
+    }
     // a river delta's ground is wet mud, bare where neither reeds nor mangroves stand (see Climate::sample)
     if (DELTA_CODE && g_delta > 0.0) {
         let mud = g_delta * (1.0 - max(w.a.y, w.b.x));

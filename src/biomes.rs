@@ -1289,6 +1289,16 @@ impl Climate {
             let e = v[1].truncate() * ((1.0 + 0.10 * ts - 0.08 * tl) * (1.0 - 0.45 * add.1.y.max(0.0)));
             v[1] = e.extend(v[1].w);
         }
+        // a rocky coast is rock on its slopes and its rim. The level land behind is coastal turf: that biome goes by the
+        // height over the sea alone, and a low plain was laid with rock and shingle for kilometres
+        let turf = w[5] * (1.0 - smoothstep(0.004, 0.020, slope)) * smoothstep(0.8, 2.0, alt);
+        if turf > 0.0 {
+            v[0] = v[0].lerp(Vec4::new(0.98, 1.0, 0.72, 0.88), turf);
+            v[1] = v[1].truncate().lerp(Vec3::new(0.17, 0.135, 0.09), turf).extend(v[1].w);
+            v[2].w += (0.7 - v[2].w) * turf;
+            v[4].x *= 1.0 - 0.92 * turf;
+            v[4].y *= 1.0 - turf;
+        }
         // a river delta's ground is wet mud, and where neither reeds nor mangroves stand on it (the cold, the dry)
         // nothing grows on it: the mud flats
         if cp.delta > 0.0 {
