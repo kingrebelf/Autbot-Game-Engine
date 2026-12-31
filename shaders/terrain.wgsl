@@ -1855,11 +1855,12 @@ fn ball_on(p: WPos, per: i32, s: u32, rot: mat3x3f, gn: vec3f, ray: vec3f, px: f
 
 // Broken earth: how deep it lies below its highest crowns here, metres, and the slope of that in body space. Lumps a foot, a
 // hand and a finger wide, round on top with creases between. `rough` 0..1: washed smooth or freshly broken.
-fn earth_deep(p: WPos, rough: f32, fine: f32) -> vec4f {
+// (`d`: the broad swells, the same all along one line of sight)
+fn earth_deep(p: WPos, d: vec4f, rough: f32, fine: f32) -> vec4f {
     let a = tnoise3(p, 3, 0u, 0x7d1u);
     let b = tnoise3(p, 8, 0u, 0x7d2u);
-    let c = tnoise3(p, 21, 0u, 0x7d3u);
-    let d = tnoise3(p, 1, 0u, 0x7d4u);
+    var c = vec4f(0.0);
+    if (fine > 0.0) { c = tnoise3(p, 21, 0u, 0x7d3u); }
     let ka = 0.060 * mix(0.35, 1.0, rough);
     let kb = 0.030 * mix(0.25, 1.0, rough);
     let kc = 0.011 * fine * mix(0.4, 1.0, rough);
@@ -1870,31 +1871,34 @@ fn earth_deep(p: WPos, rough: f32, fine: f32) -> vec4f {
 // reaches it. `ray` and `sun` in body space, `gn` the ground's direction there; `k` 1 near the eye to 0 where it is flat.
 struct Dug { at: WPos, deep: f32, slope: vec3f, sun: f32 }
 fn earth_dug(p: WPos, ray: vec3f, gn: vec3f, sun: vec3f, rough: f32, fine: f32, k: f32) -> Dug {
+    let d = tnoise3(p, 1, 0u, 0x7d4u);
     let vn = -dot(ray, gn);
     // (per metre down; along the ground at most 2.5 metres, else the relief smears at the rim)
-    let flat_r = ray + gn * vn;
-    let go = flat_r / max(vn, 0.4) - gn;
-    let most = 0.11 * k;
-    var lo = 0.0;
+    let go = (ray + gn * vn) / max(vn, 0.4) - gn;
+    // (the highest crown and the deepest crease there can be here: only between them is there anything to look for)
+    let top = k * max(0.045 * (0.5 - d.x), 0.0);
+    let most = top + k * (0.033 * mix(0.35, 1.0, rough) + 0.017 * mix(0.25, 1.0, rough) + 0.006 * fine);
+    let steps = ceil(mix(3.0, 6.0, k));
+    var lo = top;
     var hi = most;
-    for (var q = 1; q <= 9; q++) {
-        let t = most * f32(q) / 9.0;
-        if (t >= k * earth_deep(wpos_add(p, go * t), rough, fine).x) { hi = t; break; }
+    for (var q = 1.0; q <= steps; q += 1.0) {
+        let t = mix(top, most, q / steps);
+        if (t >= k * earth_deep(wpos_add(p, go * t), d, rough, 0.0).x) { hi = t; break; }
         lo = t;
     }
-    for (var q = 0; q < 4; q++) {
+    for (var q = 0; q < 3; q++) {
         let t = 0.5 * (lo + hi);
-        if (t >= k * earth_deep(wpos_add(p, go * t), rough, fine).x) { hi = t; } else { lo = t; }
+        if (t >= k * earth_deep(wpos_add(p, go * t), d, rough, 0.0).x) { hi = t; } else { lo = t; }
     }
     let at = wpos_add(p, go * hi);
-    let e = earth_deep(at, rough, fine);
+    let e = earth_deep(at, d, rough, fine);
     var lit = 1.0;
     let sn = dot(sun, gn);
     if (sn > 0.02 && k > 0.2) {
         let up_s = (sun - gn * sn) / max(sn, 0.25) + gn;
-        for (var q = 1; q <= 4; q++) {
-            let t = hi * (f32(q) - 0.4) / 4.0;
-            lit = min(lit, 1.0 - smoothstep(0.0, 0.010, (hi - t) - k * earth_deep(wpos_add(at, up_s * t), rough, 0.0).x - 0.003));
+        for (var q = 1; q <= 2; q++) {
+            let t = (hi - top) * (f32(q) - 0.4) * 0.5;
+            lit = min(lit, 1.0 - smoothstep(0.0, 0.010, (hi - t) - k * earth_deep(wpos_add(at, up_s * t), d, rough, 0.0).x - 0.003));
         }
     }
     return Dug(at, clamp(e.x / 0.09, 0.0, 1.0), e.yzw * k, lit);
@@ -3845,10 +3849,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let g2l = rot * (g2.yzw * (0.22 * fine_e * crumb_w) + g4.yzw * (0.20 * grit_w));
             n = normalize(n - (g2l - geo_n * dot(g2l, geo_n)));
             // (and what has crumbled off it lies loose on top: without that it was dough)
-            let loose_w = crumb_w * fine_e;
+            let loose_w = crumb_w * (1.0 - smoothstep(5.0, 9.0, dist));
             if (loose_w > 0.01) {
                 let heap = smoothstep(-0.30, 0.30, tnoise3(wp, 2, 0u, 0x7d6u).x + 0.5 * tnoise3(wp, 7, 0u, 0x7d7u).x);
-                for (var k = 0; k < 2; k++) {
+                for (var k = 0; k < select(2, 1, dist > 6.0); k++) {
                     let cb = ball_on(dug.at, select(14, 33, k == 1), 0x7cfu + u32(k), rot, geo_n, i.rel / dist, dist * G.screen.w, 0.08, 0.31, 0.10 + 0.75 * heap, clamp(2.2 * g2.x, -1.0, 1.0), 0.1);
                     let cw = loose_w * cb.on;
                     m.albedo *= (1.0 - 0.25 * loose_w * cb.shade) * mix(1.0, mix(0.80, 1.45, fract(cb.id * 37.0)), cw);
