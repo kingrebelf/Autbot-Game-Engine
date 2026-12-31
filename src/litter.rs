@@ -93,31 +93,49 @@ fn leaf(mesh: &mut Mesh, rng: &Rng, at: Vec3, frame: Mat3, len: f32, lod: u32, r
     grid(mesh, &pts, cols, &|_| tint, &|_| 0.85, &|_| 0.0, &|i| uvs[i], MAT_LEAF, layer, lod, frame * Vec3::Y);
 }
 
-/// A thin stick lying along `dir` (4-sided at lod 0, a ribbon-like 3-sided prism further out).
+/// A thin stick lying along `dir`, kinked at its buds, tapering and snapped off aslant, its bark blotched.
+/// Three-sided: a patch has four hundred triangles for all of its leaves and sticks.
 #[allow(clippy::too_many_arguments)]
 fn stick(mesh: &mut Mesh, rng: &Rng, a: Vec3, dir: Vec3, len: f32, r: f32, lod: u32, tint: f32) {
-    let sides = if lod == 0 { 4 } else { 3 };
-    let segs = if lod == 0 { 3 } else { 1 };
-    let d = dir.normalize();
-    let side = d.cross(Vec3::Y).normalize_or_zero();
-    let upv = side.cross(d);
-    let bend = rng.range(-0.12, 0.12);
+    let sides = 3usize;
+    let segs = if lod == 0 { 4 } else { 1 };
+    let mut yaw = dir.x.atan2(dir.z);
+    let mut c = a;
     let base = mesh.vertices.len() as u32;
+    let (u0, v0) = (rng.next(), rng.next());
     for s in 0..=segs {
         let t = s as f32 / segs as f32;
-        let c = a + d * len * t + side * bend * len * (4.0 * t * (1.0 - t)) + Vec3::Y * r * (1.0 - 0.5 * t);
-        let rr = r * (1.0 - 0.55 * t);
+        let d = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+        let side = d.cross(Vec3::Y);
+        // (a bud or an old scar thickens it here and there)
+        let rr = r * (1.0 - 0.68 * t) * if lod == 0 { rng.range(0.86, 1.22) } else { 1.0 };
+        let mid = c + Vec3::Y * (r * 0.8 + if s > 0 && s < segs { rng.range(0.0, 0.012) * len / 0.3 } else { 0.0 });
         for k in 0..=sides {
             let ang = k as f32 / sides as f32 * std::f32::consts::TAU + 0.6;
-            let n = side * ang.cos() + upv * ang.sin();
-            mesh.vert_ex(c + n * rr, n, Vec3::new(tint, 0.25, 0.0), 0.0, [k as f32 / sides as f32, t * len / (r * 12.0)], MAT_BARK, 0.7, lod, SURF_DEAD);
+            let n = side * ang.cos() + Vec3::Y * ang.sin();
+            // the ends are splintered, longer on one side
+            let slant = if s == 0 { -d * r * (1.2 + 1.8 * ang.cos()) } else if s == segs { d * rr * (1.0 + 2.0 * ang.sin()) } else { Vec3::ZERO };
+            let blotch = tint * if lod == 0 { [0.62, 1.05, 0.80, 0.50, 0.92][(k % sides + 3 * s) % 5] } else { 0.80 };
+            mesh.vert_ex(mid + n * rr + slant, n, Vec3::new(blotch, 0.25, 0.0), 0.0, [u0 + 0.12 * k as f32 / sides as f32, v0 + t * len / 0.30], MAT_BARK, 0.7, lod, SURF_DEAD);
         }
+        yaw += rng.range(0.10, 0.42) * if rng.next() < 0.5 { -1.0 } else { 1.0 };
+        c += Vec3::new(yaw.sin(), 0.0, yaw.cos()) * len / segs as f32;
     }
     let stride = sides as u32 + 1;
     for s in 0..segs as u32 {
         for k in 0..sides as u32 {
             let i = base + s * stride + k;
             mesh.quad(i, i + 1, i + stride + 1, i + stride);
+        }
+    }
+    if lod == 0 {
+        // (the pale wood of the break: no hollow pipe)
+        for (s, flip) in [(0usize, true), (segs, false)] {
+            let first = base + s as u32 * stride;
+            let at: Vec<Vec3> = (0..sides as u32).map(|k| Vec3::from(mesh.vertices[(first + k) as usize].pos)).collect();
+            let n = (at[1] - at[0]).cross(at[2] - at[0]).normalize_or_zero() * if flip { -1.0 } else { 1.0 };
+            let q: Vec<u32> = at.iter().map(|p| mesh.vert_ex(*p, n, Vec3::new(1.3 * tint, 0.0, 0.0), 0.0, [u0, v0], MAT_BARK, 0.7, lod, SURF_DEAD)).collect();
+            if flip { mesh.tri(q[2], q[1], q[0]) } else { mesh.tri(q[0], q[1], q[2]) }
         }
     }
 }
