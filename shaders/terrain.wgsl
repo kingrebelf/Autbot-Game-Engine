@@ -1928,7 +1928,9 @@ fn fallen(p: WPos, per: i32, s: u32, a1: vec3f, a2: vec3f, bend: f32) -> Fallen 
     let tilt = wide * (side * mix(-0.35, 0.45, fract(st.w * 7.0)) + curl * 1.5 * v / half_w) + long * ((0.7 + 0.9 * curl) * (fract(st.w * 61.0) - 0.5));
     // (side veins, slanting forward from the midrib)
     let vein = abs(fract((u - 0.7 * abs(v)) * 4.0) - 0.5) * 2.0;
-    return Fallen(clamp(e / 0.4, 0.0, 1.0), st.w, clamp(-e / 0.25, 0.0, 1.0), vein, tilt);
+    // (its shade ends beyond its tips too: it went on there in straight-edged strips, which looked like glass leaves)
+    let gap = clamp((abs(v) - half_w) / 0.25 + step(1.0, abs(u)) * (abs(u) - 1.0) * 4.0, 0.0, 1.0);
+    return Fallen(clamp(e / 0.4, 0.0, 1.0), st.w, gap, vein, tilt);
 }
 
 // The undersides of a wall's beds (see fs): x how deep a point lies in the shade of the bed above it, y how much sky that
