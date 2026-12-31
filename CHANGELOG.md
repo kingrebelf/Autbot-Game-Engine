@@ -118,6 +118,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
 ### Stones in brooks
+- The floor of a broadleaf wood is made of single fallen leaves at one's feet, each with its own shape, fold, brown and shade on the next, over dark mould.
+- A brook's cut bank is crumbly grey-brown earth with stones set in it, darker where snow melts into it; the edge of the snow over it is ragged. Sand beside brooks lies in tongues with a frayed edge.
 - Fallen leaves on the floor of a wood are mid brown in the sun, each with a brown of its own, instead of a pale mash like chopped straw.
 - Stones in a brook's cut bank sit half sunk in the earth, of its colour, in loose bands; the damp line above the water climbs and falls. No slanted flat stones lie on snowy banks any more.
 - Level land behind a rocky coast is turf with ponds, not bare rock and shingle for kilometres; the rock keeps to the slopes and the rim of the shore. Seen from the air, bare ground, gravel and level rock no longer break up into hard-edged flakes like camouflage.
