@@ -3884,6 +3884,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Vegetables in a field differ in size and green, stand a few fingers off their mark, and here and there one has failed.
 - Thin grass under trees comes up in small tufts from one foot, dull and dark below, in smooth bends; fallen twigs kink, taper and end in a break; willow sprays have gaps, yellow, dead and torn leaves.
 - A spray of leaves right before the eye goes as a whole instead of turning to gauze; saplings show their twigs; crowns at middle distance have boughs of every size.
+- Dead trunks end in long splinters and have drying cracks and more bark left; sprays at a crown's rim hang on twigs further off too; willow curtains have gaps.
 - A leaf too near the eye for its size goes as a whole; before, it filled a corner of the view as a brown plank or hung there
   half see-through. Leaves at arm's length show their finer veins and a pale cut edge.
 
