@@ -247,7 +247,8 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     // (the hair over the ear reaches as far forward as the sideburn begins: between the two lay the bare patch)
     let grow = grow.max(over * sstep(0.70, 0.60, q.z));
     // (none on the ears themselves)
-    let off = if q.y > 7.6 { 1.0 } else if q.z > 0.62 { sstep(0.82, 0.78, x) } else { sstep(0.78, 0.745, x) };
+    // (by the place itself, not by the wandering hairline: that put a patch of the head beside the ear on the ear, and left it bare)
+    let off = if q.y > 7.6 { 1.0 } else if q.z > 0.62 { sstep(0.82, 0.78, q.x.abs()) } else { sstep(0.78, 0.745, q.x.abs()) };
     let crown = b * b * 1.1 * sstep(0.62, 0.25, ((q - Vec3::new(0.0, 8.42, 0.0)) * Vec3::new(1.0, 0.8, 1.0)).length());
     grow * off * (1.0 - crown.min(0.93))
 }
