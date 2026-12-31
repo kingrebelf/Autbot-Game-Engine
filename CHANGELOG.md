@@ -4021,7 +4021,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: the straps of a backpack or shoulder bag lie on the clothes all the way (on people some metres off they went under
   the back of the jacket right above the sack, and what was left stood there like two ears). A kimono's sleeve is a flat bag
   that hangs below the forearm, not a wide tube that puffed out at the elbow. Navy and blue cloth stays blue in the shade
-  (the colour grade took it for asphalt lit by the sky, and a blue jacket went black in clouds).
+  (the colour grade took it for asphalt lit by the sky, and a blue jacket went black in clouds). Robes, gowns and skirts are drawn from the
+  inside as well: under a robe lifted by the wind the far side was missing, and its hem hung there like a wire.
 
 ## 0.1.0
 
