@@ -175,7 +175,7 @@ fn rock_kind(b: u32, p: WPos) -> vec4f {
 const ROCK_GRANITE: vec3f = vec3f(1.20, 1.12, 1.12);
 const ROCK_LIME: vec3f = vec3f(1.42, 1.37, 1.22);
 const ROCK_SAND_BUFF: vec3f = vec3f(1.42, 1.02, 0.62);
-const ROCK_SAND_RED: vec3f = vec3f(1.16, 0.64, 0.42);   // (a purer red was blood in the blue light of the shade)
+const ROCK_SAND_RED: vec3f = vec3f(1.12, 0.68, 0.47);   // (a purer red was blood in the blue light of the shade)
 const ROCK_BASALT: vec3f = vec3f(0.17, 0.18, 0.21);
 fn rock_tint(w: vec4f, red: f32) -> vec3f {
     return ROCK_GRANITE * w.x + ROCK_LIME * w.y + mix(ROCK_SAND_BUFF, ROCK_SAND_RED, red) * w.z + ROCK_BASALT * w.w;
@@ -3158,7 +3158,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 let steep = smoothstep(0.16, 0.34, slope);
                 rk_pale = smoothstep(0.60, 0.72, band) * steep;
                 ks = mix(ks, vec3f(1.62, 1.26, 0.88), 0.75 * rk_pale);
-                ks = mix(ks, vec3f(0.60, 0.33, 0.24), 0.65 * (1.0 - smoothstep(0.20, 0.32, band)) * steep);
+                ks = mix(ks, vec3f(0.56, 0.35, 0.27), 0.65 * (1.0 - smoothstep(0.20, 0.32, band)) * steep);
                 // Dark varnish where water runs down a wall: noise that does not change with the height hangs in stripes.
                 if (steep > 0.0) {
                     let fl = wpos_add(wp, (up * rot) * (-0.96 * h));
