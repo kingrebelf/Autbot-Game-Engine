@@ -6272,6 +6272,7 @@ fn shade(i: VOut) -> vec4f {
     var m = mt(base, 0.0, 0.65);
     // the shading model (lighting.wgsl Surface::shade) and its parameters, from a textured material or the entity
     var shade = 0u;
+    var strewn = false;
     var sh_ext = vec4f(0.0);
     var sh_layer = vec4f(0.0);
     var sh_sheen = vec3f(0.0);
@@ -6554,6 +6555,7 @@ fn shade(i: VOut) -> vec4f {
                 let d = fract(ign(i.clip.xy) + p.layer.y);
                 let t = select(mix(p.cut * 0.5, min(p.cut * 1.5, 0.98), d), max(d, 0.02), p.cut < 0.0);
                 if (p.alpha < t) { discard; }
+                strewn = p.alpha < 0.97;
             } else if (p.alpha < select(p.cut, 0.5, p.cut < 0.0)) { discard; }
             shade = p.shade;
             sh_ext = p.ext;
@@ -6843,7 +6845,8 @@ fn shade(i: VOut) -> vec4f {
     if (worn_as == SHADE_SKIN || worn_as == SHADE_HAIR || worn_as == SHADE_EYE || (mid == 63u && e.params.y > 0.0)) { g_snow_hold = 0.0; }
     var col = lit(s, i.rel, i.clip.xy);
     col += add + i.color * e.params.x;
-    return vec4f(apply_fog(col, i.rel), 1.0 + 0.06 * g_dye);
+    // (the smoothing over the frames has to know where a picture is made of dots: postfx.wgsl `fs_taa`)
+    return vec4f(apply_fog(col, i.rel), select(1.0 + 0.06 * g_dye, 1.25, strewn));
 }
 
 // An open flame on its card (M_FLAME): the light it gives, and how much of what lies behind it hides. Soot glows by its

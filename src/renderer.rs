@@ -2285,7 +2285,7 @@ impl Renderer {
             prev_vp: Mat4::IDENTITY,
             prev_cam: Vec3::ZERO,
             scare: Vec::new(),
-            capture_frames: std::env::var("AUTBOT_CAPTURE_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(24),
+            capture_frames: std::env::var("AUTBOT_CAPTURE_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(48),
             force_adapt: 0.0,
             smoothed: 0,
             sky_map_view,
@@ -3539,7 +3539,7 @@ impl Renderer {
         globals.cam_delta = [if valid { delta.x } else { 0.0 }, if valid { delta.y } else { 0.0 }, if valid { delta.z } else { 0.0 }, frame as f32];
         globals.jitter = [j[0], j[1], pj[0], pj[1]];
         // (and, over 1, what this frame counts for in the smoothing at least: the first few are averaged evenly, or a
-        // still, two dozen frames, would be mostly its first one, with all the dots that hair and leaves are cut out by)
+        // still, four dozen frames, would be mostly its first one, with all the dots that hair and leaves are cut out by)
         self.smoothed = if valid { (self.smoothed + 1).min(1000) } else { 1 };
         globals.light[3] = if valid { 1.0 + 1.0 / self.smoothed as f32 } else { 0.0 };
         if !valid {

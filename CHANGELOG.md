@@ -4040,6 +4040,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   is less blue.
 - Faces at rest no longer pout: the measured shapes left the corners of many women's mouths up to 4 mm low, and they are
   level now. Long hair that lies over a hood or a collar stays on top of it.
+- Closely cropped hair is made of hairs again at arm's length. At the temples and the nape it was a grid of dark dots over
+  orange skin: thin hair is drawn as dots that change from frame to frame, and too few frames were averaged. More of them
+  count now where there is thin hair, and a screenshot is made of 48 frames instead of 24.
+- Jeans are dark denim again instead of royal blue, and a black car mirrors a calm sky without cobalt patches: only cloth
+  that is blue by itself keeps its blue, and it is duller.
 
 ## 0.1.0
 
