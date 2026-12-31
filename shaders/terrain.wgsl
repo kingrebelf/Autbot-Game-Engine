@@ -1517,9 +1517,11 @@ fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32, sun: vec3f) -
         g += d.yzw * (0.22 * shrub * w);
     }
     if (tw > 0.0) {
-        c *= 1.0 + 0.50 * tw * smoothstep(-0.25, 0.25, t.x) - 0.28 * tw;
+        // (on a grazed green they are faint: blots all a stride or two across, drawn out by the low view, were smeared paint)
+        let calm = 1.0 - 0.72 * kept;
+        c *= 1.0 + calm * tw * (0.50 * smoothstep(-0.25, 0.25, t.x) - 0.28);
         g += t.yzw * (0.14 * tw * w);
-        c *= 1.0 + (0.42 + 0.25 * kept) * u.x;
+        c *= 1.0 + (0.42 - 0.20 * kept) * u.x;
         g += u.yzw * (0.05 * w);
         // (and the crisp grain of single tufts: blots alone, seen at a slant, looked smeared)
         let sw3 = kept * (1.0 - smoothstep(0.10, 0.34, px));
@@ -1545,7 +1547,7 @@ fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32, sun: vec3f) -
             let soft = 0.15 + 0.16 * px;
             let tuft = smoothstep(lim, lim + soft, tnoise3(wp, 3, 2u, 0x7c3u).x + 0.55 * u.x + 0.25 * t.x) * tw;
             let back = smoothstep(lim, lim + soft, tnoise3(wpos_add(wp, sun * 0.6), 3, 2u, 0x7c3u).x + 0.55 * tnoise3(wpos_add(wp, sun * 0.6), 3, 1u, 73u).x + 0.25 * t.x) * tw;
-            c *= mix(vec3f(1.0), vec3f(0.62, 0.74, 0.54), tuft * kept) * (1.0 - 0.45 * kept * back * (1.0 - tuft));
+            c *= mix(vec3f(1.0), vec3f(0.76, 0.84, 0.70), tuft * kept) * (1.0 - 0.28 * kept * back * (1.0 - tuft));
         }
         // tracks of sheep: a foot or two wide, trodden to the earth in places and lost in others
         let f = tnoise3(wp, 1, 5u, 0x7c2u);
