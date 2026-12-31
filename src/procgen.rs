@@ -556,7 +556,7 @@ pub fn range_shape(p: WPos, up: Vec3, seed: u32, mtn: f32, above: f32, g: Vec3) 
     s -= 0.5 * over * over / (over + 50.0);
     // (and broken: grooves of 128 m and 64 m cut what stands up there into towers and steps)
     // (and frost has cut the high flanks into spurs with couloirs between: smooth, they were sugarloaves)
-    let hi = smoothstep(600.0, 1100.0, above);
+    let hi = smoothstep(700.0, 1100.0, above);
     let mut spurs = 0.0;
     if over > 0.0 || hi > 0.0 {
         let k = smoothstep(0.0, 90.0, over);
@@ -565,7 +565,7 @@ pub fn range_shape(p: WPos, up: Vec3, seed: u32, mtn: f32, above: f32, g: Vec3) 
         s -= k * (48.0 * (1.0 - (2.4 * n4.abs()).min(1.0)) + 26.0 * (1.0 - (2.4 * n5.abs()).min(1.0)));
         // (the wide ones have a sharp crest, the finer ones a sharp bed: crests of all sizes met in thorns, and with
         // beds alone a ridge fell apart into round pillars)
-        spurs = hi * (42.0 * spur(x.z) + 20.0 * spur(n4) - 11.0 * spur(n5) - 6.0 * j * spur(n6));
+        spurs = hi * (48.0 * spur(x.z) - 14.0 * spur(n4) - 21.0 * spur(n5) - 11.0 * j * spur(n6));
     }
     let h = s - 0.6 * m;
     let e = (above + h - 600.0).max(0.0);
