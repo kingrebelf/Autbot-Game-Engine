@@ -4053,6 +4053,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   count now where there is thin hair, and a screenshot is made of 48 frames instead of 24.
 - Jeans are dark denim again instead of royal blue, and a black car mirrors a calm sky without cobalt patches: only cloth
   that is blue by itself keeps its blue, and it is duller.
+- Kimonos are made of cotton, not of satin that shone like copper in a low sun, and their back seam stays closed in a
+  stride: the two sides of it went with different legs, and it opened in black slits.
 
 ## 0.1.0
 

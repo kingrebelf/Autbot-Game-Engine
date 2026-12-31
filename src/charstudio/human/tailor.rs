@@ -675,6 +675,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
             }
         }
     }
+    if even {
+        at_one(&mut c, &was, &mut ws);
+    }
     for ((v, w), m) in c.v.iter_mut().zip(&ws).zip(&was) {
         let now = drape::blend(w, &ward.form().bones);
         v.p = now.m.inverse() * (m.m * v.p + m.t - now.t);
@@ -709,6 +712,86 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
         })
         .collect();
     Made { cloth: c, touch, ws, cover }
+}
+
+/// The laps themselves (`at_one`) are spread out: a place whose cloth faces another way than all of the cloth within two
+/// centimetres of it goes, with those round it, between its neighbours, until it lies flat.
+fn unfold(c: &Cloth, at: &mut [Vec3]) {
+    let near = c.near();
+    let mut edge = vec![false; at.len()];
+    c.loops().iter().flatten().for_each(|&i| edge[i as usize] = true);
+    let low: Vec<bool> = c.v.iter().map(|v| v.hang > 0.0 && v.b.y < -0.6).collect();
+    let mut moved = vec![false; at.len()];
+    for _ in 0..12 {
+        // (each cell and those round it: the way all of the cloth there faces)
+        let cell = |p: Vec3| (p / 0.02).floor().as_ivec3();
+        let mut all: HashMap<glam::IVec3, Vec3> = HashMap::new();
+        let mut faces = vec![];
+        for t in c.tris.iter().filter(|t| t.iter().all(|&i| low[i as usize])) {
+            let q = t.map(|i| at[i as usize]);
+            let f = (q[1] - q[0]).cross(q[2] - q[0]);
+            let mid = cell((q[0] + q[1] + q[2]) / 3.0);
+            *all.entry(mid).or_default() += f;
+            faces.push((t, f, mid));
+        }
+        let mut any = false;
+        for (t, f, mid) in faces {
+            let sum: Vec3 = (0..27).filter_map(|d| all.get(&(mid + glam::IVec3::new(d % 3 - 1, d / 3 % 3 - 1, d / 9 - 1)))).sum();
+            if f.dot(sum) < 0.35 * f.length() * sum.length() {
+                any = true;
+                for &i in t {
+                    moved[i as usize] = true;
+                    near[i as usize].iter().for_each(|&j| moved[j as usize] = true);
+                }
+            }
+        }
+        if !any {
+            break;
+        }
+        for _ in 0..10 {
+            let old = at.to_vec();
+            for i in (0..at.len()).filter(|&i| moved[i] && low[i]) {
+                // (the hem's edge is evened along itself)
+                let of = near[i].iter().map(|&j| j as usize).filter(|&j| !edge[i] || edge[j]);
+                let (sum, n) = of.fold((Vec3::ZERO, 0.0), |a, j| (a.0 + old[j], a.1 + 1.0));
+                if n > 1.0 {
+                    at[i] = old[i].lerp(sum / n, 0.6);
+                }
+            }
+        }
+    }
+}
+
+/// What hangs below the hips moves alike where it lies in one place. The pattern of a skirt comes from a body with two legs:
+/// behind and in front, what is cut between them ends up as a lap of a few millimetres, whose one side went with the left
+/// leg and the other with the right. At every step it was pulled open, a row of black slits down the back of a kimono.
+fn at_one(c: &mut Cloth, was: &[drape::Move], ws: &mut [W]) {
+    const REACH: f32 = 0.018;
+    let mut at: Vec<Vec3> = c.v.iter().zip(was).map(|(v, m)| m.m * v.p + m.t).collect();
+    unfold(c, &mut at);
+    for ((v, m), p) in c.v.iter_mut().zip(was).zip(&at).filter(|x| x.0.0.hang > 0.0) {
+        v.p = m.m.inverse() * (*p - m.t);
+    }
+    let cell = |p: Vec3| (p / REACH).floor().as_ivec3();
+    let mut grid: HashMap<glam::IVec3, Vec<u32>> = HashMap::new();
+    let low: Vec<(usize, f32)> = c.v.iter().enumerate().filter(|(_, v)| v.hang > 0.0).map(|(i, v)| (i, sstep(-0.6, -1.4, v.b.y))).collect();
+    low.iter().for_each(|&(i, _)| grid.entry(cell(at[i])).or_default().push(i as u32));
+    let old = ws.to_vec();
+    for &(i, k) in low.iter().filter(|x| x.1 > 0.0) {
+        let (mut w, mut sum, o) = (W::default(), 0.0, cell(at[i]));
+        for d in 0..27 {
+            for &j in grid.get(&(o + glam::IVec3::new(d % 3 - 1, d / 3 % 3 - 1, d / 9 - 1))).into_iter().flatten() {
+                let f = 1.0 - (at[j as usize] - at[i]).length_squared() / (REACH * REACH);
+                if f > 0.0 {
+                    w.mix(&old[j as usize], f);
+                    sum += f;
+                }
+            }
+        }
+        let mut n = old[i].scaled(1.0 - k);
+        n.mix(&w, k / sum);
+        ws[i] = n.limited();
+    }
 }
 
 /// A wide sleeve has far more cloth than arm and was hung in small sharp creases: seen past its edge, beside a belt, they
@@ -855,7 +938,7 @@ pub const LEGS: Sheet = Sheet { w: 6.6, h: 13.2, top: 2.6, blank: (0.2, 11.0, 6.
 
 /// Above this height of the neutral body legs are taken out under what hangs over them: below the
 /// thickest part of the calves, which came out through the back of a kimono that lay on them.
-const SHINS: f32 = -5.1;
+const SHINS: f32 = -5.5;
 
 pub fn on_sheet(s: &Sheet, z: Zone, q: [f32; 2]) -> [f32; 2] {
     match z {

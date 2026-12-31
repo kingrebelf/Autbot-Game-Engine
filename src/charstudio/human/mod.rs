@@ -241,7 +241,7 @@ pub(crate) fn fine_face(q: Vec3) -> bool {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-133";
+pub const GENERATOR_VERSION: &str = "charstudio-134";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -370,7 +370,7 @@ fn generate_here(r: &profile::Resolved) -> Character {
     // (nor does anybody see how thick a calf is under a robe down to the shoes: thinner, it stays off the cloth in a stride,
     // where now and then it stood out through the back)
     let long = pieces.iter().any(|x| matches!(x.sim.as_str(), "cloth:coat" | "cloth:dress") && x.pos.iter().any(|q| q.y < body.at("foot_l").y + 0.12 * body.marks.height));
-    let slim = |v: usize| if long { 0.012 * r.height / 1.75 * rig::sstep(-7.1, -6.4, p.base[v].y) * (1.0 - rig::sstep(-4.6, -3.8, p.base[v].y)) } else { 0.0 };
+    let slim = |v: usize| if long { 0.019 * r.height / 1.75 * rig::sstep(-7.1, -6.4, p.base[v].y) * (1.0 - rig::sstep(-4.6, -3.8, p.base[v].y)) } else { 0.0 };
     skin.pos = p.body_v.iter().map(|&v| v as usize).map(|v| if under[v] { body.v[v] - nrm[v] * sunk.max(slim(v)) } else { body.v[v] - nrm[v] * slim(v) }).collect();
     skin.nrm = p.body_v.iter().map(|&v| nrm[v as usize]).collect();
     skin.uv = p.body_uv.clone();

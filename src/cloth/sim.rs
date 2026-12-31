@@ -521,7 +521,7 @@ pub fn build(src: &ModelSrc) -> ClothModel {
             // (calves under a robe down to the shoes are drawn slimmer than they are, charstudio/human/mod.rs `slim`: the cloth
             // still keeps off all of them)
             if m.long && !name.contains("thigh") && !name.contains("upleg") {
-                o.r.iter_mut().flatten().for_each(|r| *r += 0.010);
+                o.r.iter_mut().flatten().for_each(|r| *r += 0.017);
             }
             Box::new(o)
         });
