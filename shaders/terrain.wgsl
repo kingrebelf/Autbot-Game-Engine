@@ -3238,6 +3238,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         }
     }
     // Sand at the waterline (sand_w, above).
+    var sand_on = 0.0;
     if (sand_w > 0.0) {
         // (packed by the waves into ripples in places, loose above them)
         let sm = (1.0 - smoothstep(0.05, 0.14, slope)) * smoothstep(-0.10, 0.30, patch_n - 0.5 + 0.5 * (var2 - 0.5) + (wl - h) * 0.3);
@@ -3269,6 +3270,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let sk = clamp(mix(sw, clamp(sand_w * 1.15 - 0.05, 0.0, 1.0), by_eye) + sand_ragged * step(0.001, sand_w) - 0.10 * abs(sign(sand_ragged)), 0.0, 1.0);
         let sh = hmask(g, sd, sk, mix(1.2, 4.0, by_eye * (1.0 - 0.8 * drowned)));
         proud *= 1.0 - sh.x;
+        sand_on = sh.x * of_brook;
         g = GroundTex(mix(g.a, sd.a, sh.x), mix(g.b, sd.b, sh.x), mix(g.w, sd.w, sh.x));
     }
 
@@ -3690,7 +3692,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var snow_n = vec3f(0.0);
     var snow_glaze = 0.0;
     var snow_dip = 0.0;   // how much a hollow or the lee of a ridge is shut in
-    var snow_c = vec3f(0.85, 0.87, 0.92) * mix(0.96, 1.0, smoothstep(100.0, 700.0, dist));   // (packed by the wind)
+    var snow_c = vec3f(0.85, 0.87, 0.92) * mix(0.91, 1.0, smoothstep(20.0, 700.0, dist));   // (packed by the wind; close by it leaves room for what glitters in it)
     if (snow_amt > 0.0 && near_w > 0.0) {
         let sn = ground_layer(G_SNOW, uv_top, dxf, dyf, near_w, FAR_SOFT);
         // (its light and dark only: snow has no colours of its own, and the blurred scan had pink and yellow clouds in it)
@@ -3719,7 +3721,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // sharp crest and a short fall on the other, broken into short pieces that fork and die out. (Their number is counted
         // along a whole number of waves a metre, so that it runs on from one metre of the planet to the next. Of three ways
         // the one that lies flattest on the ground is taken; where two are alike the ripples have died out.)
-        let rp0 = (1.0 - smoothstep(8.0, 20.0, dist)) * (1.0 - smoothstep(0.0, 0.6, quilt));
+        let rp0 = (1.0 - smoothstep(12.0, 30.0, dist)) * (1.0 - 0.45 * smoothstep(0.0, 0.6, quilt)) * (1.0 - lip_roll);
         if (rp0 > 0.0) {
             let lies = abs(vec3f(dot(upb, vec3f(5.0, 1.0, 0.0)), dot(upb, vec3f(0.0, 5.0, 1.0)), dot(upb, vec3f(1.0, 0.0, 5.0)))) * 0.196;
             let least = min(lies.x, min(lies.y, lies.z));
@@ -3728,7 +3730,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let b1 = tnoise3(wp, 1, 1u, 0x776u);
             let b2 = tnoise3(wp, 5, 1u, 0x777u);
             let b3 = tnoise3(wp, 11, 0u, 0x77bu);
-            let rp = rp0 * smoothstep(0.0, 0.06, next - least) * smoothstep(-0.20, 0.45, 0.7 * b1.x + 1.1 * b2.x + 0.5 * b3.x - 0.2 * dr.x + 0.08);
+            let rp = rp0 * smoothstep(0.0, 0.06, next - least) * smoothstep(-0.20, 0.45, 0.7 * b1.x + 1.1 * b2.x + 0.5 * b3.x - 0.2 * dr.x + 0.26);
             let ph = fract(dot(kv, wp.f) + 1.9 * b1.x + 0.80 * b2.x + 0.16 * b3.x);
             // (sharp at the crest, and the fall runs out softly into the next trough)
             let lee = smoothstep(0.62, 0.68, ph) * (1.0 - smoothstep(0.72, 1.0, ph));
@@ -3770,7 +3772,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let g1 = noise_corners(gl.c, 0x778u);
         let hv = normalize((G.sun_dir.xyz - normalize(i.rel)) * rot);
         let fc = normalize(vec3f(fract(g1.a.x * 7.31), fract(g1.a.y * 5.17), fract(g1.a.z * 9.73)) * 2.0 - 1.0 + 1e-3);
-        snow_c += vec3f(2.2, 2.3, 2.4) * smoothstep(0.9965, 0.9990, dot(fc, hv)) * (1.0 - smoothstep(0.18, 0.42, length(gl.f - 0.5))) * (1.0 - smoothstep(8.0, 14.0, dist)) * smoothstep(0.3, 0.8, snow_amt);
+        snow_c += vec3f(2.2, 2.3, 2.4) * smoothstep(0.9920, 0.9975, dot(fc, hv)) * (1.0 - smoothstep(0.18, 0.42, length(gl.f - 0.5))) * (1.0 - smoothstep(8.0, 14.0, dist)) * smoothstep(0.3, 0.8, snow_amt);
     }
     m.albedo = mix(m.albedo, snow_c, snow_amt);
     m.roughness = mix(m.roughness, 0.6 - 0.2 * snow_glaze, snow_amt);
@@ -4003,6 +4005,31 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 n = normalize(mix(n, b1.n, 0.72 * w * b1.on));
                 m.ao = mix(m.ao, max(m.ao, 0.85), w * b1.on);
             }
+        }
+    }
+    // A brook's sand close by: grains of all colours, low ripples the last high water left, grit and a few small stones half
+    // sunk in it. The scan alone was as smooth as a sheet of cardboard beside the sharp earth.
+    let sandy_n = sand_on * (1.0 - snow_amt) * (1.0 - drowned) * (1.0 - slip) * (1.0 - smoothstep(9.0, 18.0, dist));
+    if (sandy_n > 0.01) {
+        let px_s = dist * G.screen.w;
+        let s1 = tnoise3(wp, 5, 0u, 0x7e9u);
+        let s2 = tnoise3(wp, 17, 0u, 0x7eau);
+        let s3 = tnoise3(wp, 61, 0u, 0x7ebu) * (1.0 - smoothstep(0.006, 0.016, px_s));
+        let s4 = tnoise3(wp, 151, 0u, 0x7ecu) * (1.0 - smoothstep(0.0025, 0.007, px_s));
+        let sg = rot * (s1.yzw * 0.10 + s2.yzw * 0.10 + s3.yzw * 0.10 + s4.yzw * 0.12);
+        n = normalize(n - (sg - geo_n * dot(sg, geo_n)) * sandy_n);
+        // (dark grains gather in the hollows)
+        m.albedo *= 1.0 + sandy_n * clamp(0.16 * s1.x + 0.22 * s2.x + 0.26 * s3.x + 0.34 * s4.x, -0.5, 0.5);
+        for (var k = 0; k < 2; k++) {
+            let per = select(9, 27, k == 1);
+            let w0 = sandy_n * (1.0 - smoothstep(0.045, 0.11, px_s * f32(per)));
+            if (w0 <= 0.01) { continue; }
+            let bl = ball_on(wp, per, 0x7edu + u32(k), rot, geo_n, i.rel / dist, px_s, 0.07, 0.26, 0.05 + 0.30 * smoothstep(-0.1, 0.5, s1.x), clamp(1.6 * s2.x, -1.0, 1.0), 0.30);
+            m.albedo *= 1.0 - 0.35 * w0 * bl.shade;
+            m.ao *= 1.0 - 0.35 * w0 * bl.shade;
+            let own = mix(vec3f(0.11, 0.095, 0.08), vec3f(0.36, 0.31, 0.25), fract(bl.id * 37.0));
+            m.albedo = mix(m.albedo, own, w0 * bl.on);
+            n = normalize(mix(n, bl.n, 0.65 * w0 * bl.on));
         }
     }
     // (roots hang out of the edge under the turf)
