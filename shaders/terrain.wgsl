@@ -1527,7 +1527,10 @@ fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32, sun: vec3f) -
         let sw3 = kept * (1.0 - smoothstep(0.10, 0.34, px));
         if (sw3 > 0.0) {
             let v = tnoise3(wp, 3, 0u, 0x7c4u);
-            c *= 1.0 + sw3 * (0.20 * smoothstep(-0.10, 0.25, v.x) - 0.18 * smoothstep(0.0, 0.32, -v.x) - 0.01);
+            c *= 1.0 + sw3 * (0.25 * smoothstep(-0.10, 0.25, v.x) - 0.23 * smoothstep(0.0, 0.32, -v.x) - 0.01);
+            // (and the turf's own, a hand across: without it a calm green was out of focus)
+            let sw4 = sw3 * (1.0 - smoothstep(0.05, 0.14, px));
+            if (sw4 > 0.0) { c *= 1.0 + sw4 * 0.55 * tnoise3(wp, 9, 0u, 0x7c5u).x; }
         }
     }
     // damp hollows of a green: rushes and rank grass, dark, with the yellow of the short turf round them
