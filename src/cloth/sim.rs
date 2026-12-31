@@ -389,8 +389,9 @@ pub fn build(src: &ModelSrc) -> ClothModel {
         if r < 0.01 {
             continue;
         }
-        // (inside a loose sleeve the arm has to be as thick as its skin: with less a wrist lay outside of the cloth)
-        let r = if loose && ["arm", "hand"].iter().any(|k| name.contains(k)) { r.max(unseen).max(d.get(d.len() * 9 / 10).copied().unwrap_or(0.0).min(0.06)) } else { r };
+        // (inside a loose sleeve the arm has to be as thick as its skin: with less a wrist lay outside of the cloth.
+        // Not the hand: spread fingers would make it a ball that holds the cuff of a raised arm open like a funnel)
+        let r = if loose && name.contains("arm") { r.max(unseen).max(d.get(d.len() * 9 / 10).copied().unwrap_or(0.0).min(0.06)) } else { r };
         // (the ends pulled in by the radius, so a capsule does not stick out past the joint into the next limb)
         let (a2, b2) = if a != b {
             let dir = (b - a).normalize();

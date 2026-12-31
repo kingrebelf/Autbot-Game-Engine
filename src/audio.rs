@@ -416,10 +416,10 @@ pub use audio_world::menu as menu_tick;
 /// The surface at a point: a road's asphalt, else the ground by biome, slope and season.
 fn changed_surface(e: &Engine, p: DVec3) -> Surface {
     if on_road(e, p) {
-        return Surface::Asphalt;
+        return street_surface(e);
     }
     // (asked for every step and every car: what the ground is made of is remembered, by the 2 m)
-    let key = (e.stamps_rev() ^ e.frame_body, e.settings.season.to_bits(), e.settings.snow_cover.to_bits());
+    let key = (e.stamps_rev() ^ e.frame_body, e.settings.season.to_bits(), (e.snow_on_ground() > SNOW_HEARD) as u32);
     let cell = ((p.x / 2.0).floor() as i32, (p.z / 2.0).floor() as i32);
     {
         let mut known = e.audio.surfaces.borrow_mut();
@@ -431,7 +431,7 @@ fn changed_surface(e: &Engine, p: DVec3) -> Surface {
         }
     }
     let q = e.query_point(p.x as f32, p.z as f32);
-    let s = surface_for(q["biome"].as_str().unwrap_or(""), q["slope_deg"].as_f64().unwrap_or(0.0) as f32, q["forest_density"].as_f64().unwrap_or(0.0) as f32, e.settings.season, e.settings.snow_cover);
+    let s = surface_for(q["biome"].as_str().unwrap_or(""), q["slope_deg"].as_f64().unwrap_or(0.0) as f32, q["forest_density"].as_f64().unwrap_or(0.0) as f32, e.settings.season, e.snow_on_ground());
     e.audio.surfaces.borrow_mut().1.insert(cell, s);
     s
 }
@@ -489,7 +489,7 @@ impl Streets {
     }
 }
 
-/// On a street of the road network (cleared of snow by its traffic)?
+/// On a street of the road network (its traffic clears most of the snow: `street_surface`)?
 fn on_road(e: &Engine, p: DVec3) -> bool {
     let p = glam::Vec2::new(p.x as f32, p.z as f32);
     let me = e.player_local();
@@ -505,10 +505,18 @@ fn on_road(e: &Engine, p: DVec3) -> bool {
     s.of.is_some_and(|o| o.1 == e.frame_body) && s.has(p)
 }
 
+/// Snow is heard underfoot from this cover on (`Engine::snow_on_ground`).
+const SNOW_HEARD: f32 = 0.4;
+
+/// A street, bare or under snow.
+fn street_surface(e: &Engine) -> Surface {
+    if e.snow_on_roads() > 0.6 { Surface::Snow } else { Surface::Asphalt }
+}
+
 pub(crate) fn surface_for(biome: &str, slope_deg: f32, forest: f32, season: f32, snow_cover: f32) -> Surface {
     let b = biome.to_ascii_lowercase();
     let has = |keys: &[&str]| keys.iter().any(|k| b.contains(k));
-    if snow_cover > 0.4 || has(&["ice", "glacier", "polar", "snow", "tundra"]) {
+    if snow_cover > SNOW_HEARD || has(&["ice", "glacier", "polar", "snow", "tundra"]) {
         Surface::Snow
     } else if has(&["desert", "dune", "beach", "sand", "salt"]) {
         Surface::Sand
@@ -911,7 +919,7 @@ fn sample_surroundings(e: &mut Engine) {
     e.audio.water = wet as f32 / 5.0;
     let slope = here["slope_deg"].as_f64().unwrap_or(0.0) as f32;
     let local_forest = here["forest_density"].as_f64().unwrap_or(0.0) as f32;
-    e.audio.surface = if on_road(e, me) { Surface::Asphalt } else { surface_for(&e.audio.biome, slope, local_forest, e.settings.season, e.settings.snow_cover) };
+    e.audio.surface = if on_road(e, me) { street_surface(e) } else { surface_for(&e.audio.biome, slope, local_forest, e.settings.season, e.snow_on_ground()) };
     // standing on an entity (a floor, a deck, a bridge)?
     e.audio.standing_on = None;
     let ground = here["height"].as_f64().unwrap_or(me.y);

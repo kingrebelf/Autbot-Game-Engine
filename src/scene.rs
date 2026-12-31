@@ -172,7 +172,8 @@ impl Entity {
     }
 
     /// The shading of the entity's plain materials, from its data (entity.wgsl Ent.shade): `"shading"` is "skin",
-    /// "hair" (or "fur"), "cloth" (or "sheen", "velvet") or "clearcoat" (or "car_paint"); `"shading_strength"`
+    /// "hair" (or "fur"), "cloth" (or "sheen", "velvet"), "clearcoat" (or "car_paint"), "metal" (or "chrome": a bare metal of the entity's
+    /// colour, polished by the strength) or "iridescent" (or "pearl", "chameleon"); `"shading_strength"`
     /// scales it (default 1); `"dirt"` 0..1 lays dirt over the entity. Materials of a glTF model with a shading
     /// model of their own keep theirs.
     pub fn shade(&self) -> [f32; 4] {
@@ -183,6 +184,8 @@ impl Entity {
                 "hair" | "fur" => 2.0,
                 "cloth" | "sheen" | "velvet" | "fabric" => 3.0,
                 "clearcoat" | "clear_coat" | "car_paint" | "carpaint" => 4.0,
+                "metal" | "chrome" => 5.0,
+                "iridescent" | "pearl" | "chameleon" => 6.0,
                 _ => 0.0,
             },
             None => 0.0,
@@ -190,6 +193,12 @@ impl Entity {
         let num = |k: &str, def: f64, hi: f64| d.get(k).and_then(|v| v.as_f64()).filter(|x| x.is_finite()).map_or(def, |x| x.clamp(0.0, hi)) as f32;
         let detail = d.get("character_detail").map_or(0.0, crate::charstudio::pack_detail);
         [model, num("dirt", 0.0, 1.0), num("shading_strength", 1.0, 4.0), detail]
+    }
+
+    /// `Ent.color` alpha (entity.wgsl): 1 where fallen snow lies on it as on anything else, towards 2 the less of it stays:
+    /// somebody who walks about shakes it off.
+    pub fn snow_off(&self) -> f32 {
+        if self.mesh.starts_with("characters/") || !self.animation.is_empty() || !self.anim_graph.is_null() { 1.85 } else { 1.0 }
     }
 
     /// The ground beside a building (`data.foot`, made by architect::draw `foot_line`; 0: not known). Read by
@@ -483,7 +492,8 @@ pub struct Shading {
 ///   that is not a metal (brushed metal keeps the standard model), its rotation turning the strand direction;
 /// - a clear coat: KHR_materials_clearcoat (factor, roughness), or a name with "car_paint", "carpaint" or
 ///   "clearcoat" in it;
-/// - a sheen: KHR_materials_sheen (colour, roughness), or a name with "velvet", "fabric" or "cloth" in it.
+/// - a sheen: KHR_materials_sheen (colour, roughness), or a name with "velvet", "fabric" or "cloth" in it;
+/// - a thin film: KHR_materials_iridescence (factor, greatest thickness) on a material of the standard model.
 ///
 /// (The extensions' textures are not read: their factors hold across the material.)
 pub fn gltf_shading(mat: &gltf::Material) -> Shading {
@@ -579,6 +589,12 @@ pub fn gltf_shading(mat: &gltf::Material) -> Shading {
         let l = |c: f32| (c * 0.5 + 0.25).min(1.0);
         s.sheen = [l(base[0]), l(base[1]), l(base[2]), 0.0];
         s.layer[2] = 0.5;
+    }
+    let film = ext("KHR_materials_iridescence");
+    let strength = num(film, "iridescenceFactor", 0.0).clamp(0.0, 1.0);
+    if s.shade & 15 == 0 && strength > 0.0 {
+        // (entity.wgsl reads both from one number: whole nanometres, and the strength behind the point)
+        s.layer[3] = num(film, "iridescenceThicknessMaximum", 400.0).clamp(1.0, 2000.0).round() + strength * 0.99;
     }
     // what a person's garment is made of (charstudio/human/fabric.rs `Stuff::packed`, entity.wgsl `cloth_close`)
     if s.shade & 15 == 0

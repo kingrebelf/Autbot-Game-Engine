@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Snow that builds up
+- When it snows, snow now lies down and grows: first patches, white ground after a few minutes, then a cover that swallows short grass.
+  It lies on open ground, roofs, walls' tops, parked cars, street furniture and trees. Before, the weather switched it on and off at once.
+- On streets the wheels keep their tracks bare and wet, with grey slush beside them and white along the kerb. Cars on the road
+  and people carry little of it.
+- When it stops snowing it melts where it is not freezing, faster in sun and rain, first from the streets, and leaves the ground wet.
+- Streets under snow have less grip, and steps on them sound like snow.
+- New setting `snow_speed` (0 holds the snow as it lies). `snow_cover` is now snow that lies whatever the weather, and the weather presets no
+  longer set it. The depth is saved with scenes and games and shown by `get_sky`.
+
 ### Out for a walk, not up to strangers' doors
 - People who go for a walk no longer climb the front steps of a stranger's house to stop and look round there. They stay in front of the
   steps, and set off again from where they stand.
@@ -3971,8 +3981,16 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   like a stiff bag. Chinos and other soft trousers hang flat between crotch, knee and shoe, without soft dents down the leg.
 - The back of a suit jacket is one cloth over both legs: in a stride half of its hem hung three centimetres under the other
   half. Wide sleeves of robes and kimonos fall in few soft folds with an even inner edge, and nothing comes through a
-  kimono's collar on the shoulders any more, nor an arm through a loose
-  sleeve.
+  kimono's collar on the shoulders any more, nor an arm through a loose sleeve.
+- Materials shine where they should, and colours are deeper. Metals now mirror in their own colour: gold, brass, copper and
+  coloured metal no longer reflect plain grey. Car paint is darker and richer under a clear waxed coat, most blues and greens
+  carry metal flakes, and one metallic car in four has a pearl paint that shifts colour with the angle. Thin films do the same on
+  coated office glass and on oil in puddles. Enamelled and painted metal, chrome, tiles, terrazzo, varnished floors and
+  kitchen fronts are glossy near by; plaster, brick, cloth and wood stay matt.
+- The daylight picture is less washed out: more contrast, a real white and black, and stronger colour, while skin, sand and
+  dry grass keep their strength.
+- Entities take `data.shading` `"metal"` (or `"chrome"`) and `"iridescent"` (or `"pearl"`), and glTF models with
+  `KHR_materials_iridescence` show it. See "Metal and thin films" in docs/RENDERING.md.
 
 ## 0.1.0
 

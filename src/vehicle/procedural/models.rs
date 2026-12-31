@@ -315,6 +315,8 @@ pub struct Paint {
     /// 0 washed .. 1 filthy
     pub dirt: f32,
     pub plate: u32,
+    /// how much of the fallen snow is off it: 0 as on anything that stands .. 1 clean (entity.wgsl, the colour's alpha)
+    pub snow_off: f32,
 }
 
 impl Paint {
@@ -322,19 +324,20 @@ impl Paint {
     pub fn of(color: [f32; 3], lamps: f32, seed: u64) -> Paint {
         let r = |k: u64| ((seed.wrapping_add(k).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) & 0xffff) as f32 / 65535.0;
         // (most are a week from their last wash, a few have never seen one)
-        Paint { color, lamps, dirt: 0.14 + 0.52 * r(1).powi(3) + 0.12 * r(2), plate: ((seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)) >> 44) as u32 & 0xffff }
+        Paint { color, lamps, dirt: 0.14 + 0.52 * r(1).powi(3) + 0.12 * r(2), plate: ((seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)) >> 44) as u32 & 0xffff, snow_off: 0.0 }
     }
     /// `Ent.shade` of material 68 (entity.wgsl car_surface).
     fn shade(&self) -> [f32; 4] {
-        // greys, silvers and darker colours are metallic as a rule; white, and strong reds and yellows, are not
+        // greys, silvers, blues, greens and darker colours are metallic as a rule; white, and every other strong red and
+        // yellow, are not
         let [r, g, b] = self.color;
         let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
-        let solid = lo > 0.6 || (hi > 0.25 && lo < hi * 0.2) || hi < 0.012;
+        let solid = lo > 0.6 || (hi > 0.25 && lo < hi * 0.2 && r >= hi && self.plate & 1 == 0) || hi < 0.012;
         [0.0, self.dirt, self.plate as f32, if solid { 0.0 } else { 0.8 }]
     }
     pub fn draw(&self, mesh: MeshRange, model: Mat4) -> EntityDraw {
         let c = self.color;
-        EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [c[0], c[1], c[2], 1.0], params: [0.0, 0.0, 0.0, self.lamps], shade: self.shade() } }
+        EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [c[0], c[1], c[2], 1.0 + self.snow_off.clamp(0.0, 1.0)], params: [0.0, 0.0, 0.0, self.lamps], shade: self.shade() } }
     }
 }
 

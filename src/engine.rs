@@ -200,6 +200,10 @@ pub struct Engine {
     /// How wet open surfaces are and how full the puddles (weather.rs `Wetness`), following the rain; None until
     /// the first frame, which starts soaked if it is already raining.
     pub wetness: Option<crate::weather::Wetness>,
+    /// The snow that has fallen and lies (weather.rs `Snowpack`); None until the first frame of a world.
+    pub snowpack: Option<crate::weather::Snowpack>,
+    /// The `snow_cover` setting and the camera's place (unit, body frame) as `step_snow` last saw them.
+    snow_seen: (f32, Option<Vec3>),
     /// The camera's place for the weather by place (`weather.rs`), from the last frame: (unit direction in the
     /// body frame, the sun's direction there, climate moisture, temperature, winter snow). None off the home planet.
     pub wx_place: Option<(Vec3, Vec3, f32, f32, f32)>,
@@ -549,6 +553,8 @@ impl Engine {
             town_meshes: Default::default(),
             shelter: Default::default(),
             wetness: None,
+            snowpack: None,
+            snow_seen: (0.0, None),
             wx_place: None,
             shadow_sched: crate::shadows::ShadowScheduler::new(),
             shadow_force: false,
@@ -641,6 +647,12 @@ impl Engine {
     /// Move the simulation clock on by `days` of the home planet at once (`skip_time`): the sky, orbits and
     /// seasons follow, and lifecycles catch up (live ones on the next pass, stored cells as they load).
     pub fn skip_days(&mut self, days: f64) {
+        if let Some(p) = self.snowpack {
+            // (the weather of now for the time skipped, half of it in what sun there is)
+            let [snow, rain, warm, sun, wind] = self.snow_weather();
+            let s = (days.max(0.0) * 24.0) as f32 * crate::weather::SNOW_HOUR_S * self.settings.snow_speed.min(1.0);
+            self.snowpack = Some(p.pass(snow, rain, warm, sun.max(0.15), wind, s.min(36_000.0)));
+        }
         let tod = self.tod() + days * 24.0;
         self.set_clock_hours(tod);
     }
@@ -1042,6 +1054,60 @@ impl Engine {
         s.snow = p * snow;
     }
 
+    /// Snowfall, rain, warmth, sun and wind as `Snowpack::step` takes them, at the camera.
+    fn snow_weather(&self) -> [f32; 5] {
+        let s = &self.settings;
+        let day = ((self.tod() as f32 - 6.0) / 12.0 * std::f32::consts::PI).sin().max(0.0);
+        let cold = self.wx_place.map_or(0.0, |(_, _, _, temp, wsnow)| crate::weather::snow_share(temp, wsnow));
+        [s.snow, s.rain, 1.0 - cold, day * (1.0 - s.cloud_cover), s.wind]
+    }
+
+    /// Snow builds up and melts (weather.rs `Snowpack`).
+    fn step_snow(&mut self, dt: f32) {
+        use crate::weather::Snowpack;
+        let cover = self.settings.snow_cover;
+        let here = self.wx_place.map(|w| w.0);
+        let [snow, rain, warm, sun, wind] = self.snow_weather();
+        self.snowpack = Some(match self.snowpack {
+            None => {
+                let (a, b) = (Snowpack::start(snow), Snowpack::laid(cover));
+                if a.depth > b.depth { a } else { b }
+            }
+            // (set by hand: that is what lies now)
+            Some(_) if cover != self.snow_seen.0 => Snowpack::laid(cover),
+            Some(mut p) => {
+                // Where every place has its own weather, what fell here does not lie fifty kilometres on.
+                if let (Some(a), Some(b), true) = (self.snow_seen.1, here, self.settings.weather_regional && !self.settings.weather_auto) {
+                    let gone = a.distance(b) * self.cosmos.bodies[self.cosmos.home].data.radius as f32;
+                    // (an f32 direction is good to some centimetres)
+                    if gone > 0.5 {
+                        let k = (-gone / 15_000.0).exp();
+                        p = if gone > 20_000.0 { Snowpack::start(snow) } else { Snowpack { depth: p.depth * k, road: p.road * k, ..p } };
+                    }
+                }
+                p.step(snow, rain, warm, sun, wind, dt * self.settings.snow_speed)
+            }
+        });
+        let near = |a: Vec3, b: Vec3| a.distance(b) * self.cosmos.bodies[self.cosmos.home].data.radius as f32 <= 0.5;
+        // (a slow walk adds up all the same)
+        let at = match (self.snow_seen.1, here) {
+            (Some(a), Some(b)) if near(a, b) => Some(a),
+            _ => here,
+        };
+        self.snow_seen = (cover, at);
+    }
+
+    /// How white fallen snow, or the `snow_cover` setting, makes open level ground at the camera, 0..1.
+    pub fn snow_on_ground(&self) -> f32 {
+        self.settings.snow_cover.max(crate::weather::Snowpack::cover_of(self.snowpack.unwrap_or_default().depth)).clamp(0.0, 1.0)
+    }
+
+    /// The same for streets, which tyres and salt clear.
+    pub fn snow_on_roads(&self) -> f32 {
+        let set = crate::weather::Snowpack::laid(self.settings.snow_cover).road;
+        crate::weather::Snowpack::cover_of(self.snowpack.unwrap_or_default().road.max(set))
+    }
+
     /// Run one part of the frame. If it panics the engine goes on: the fault is counted and shown in the console, the
     /// game is saved to the slot `recovered` the first time, and a part that keeps failing is switched off.
     pub(crate) fn guarded(&mut self, part: &'static str, f: impl FnOnce(&mut Engine)) {
@@ -1082,9 +1148,12 @@ impl Engine {
             Some(w) => {
                 // (the sun dries: strong by day under a clear sky)
                 let day = ((self.tod() as f32 - 6.0) / 12.0 * std::f32::consts::PI).sin().max(0.0);
-                w.step(self.settings.rain, dt, day * (1.0 - self.settings.cloud_cover), self.settings.wind)
+                // (thawing snow keeps what it lies on wet)
+                let rain = self.settings.rain.max(if self.snowpack.is_some_and(|p| p.thawing()) { 0.08 } else { 0.0 });
+                w.step(rain, dt, day * (1.0 - self.settings.cloud_cover), self.settings.wind)
             }
         });
+        self.step_snow(dt);
         if !self.ui.windowed {
             // without a window nobody else reads the actions: run press-once actions here
             let (pressed, _) = self.poll_actions();
@@ -2096,7 +2165,7 @@ impl Engine {
                     let old = Mat4::from_translation((b2r * k.wp + center).as_vec3()) * Mat4::from_mat3((b2r * k.axes).as_mat3()) * k.local;
                     out.movers.extend(crate::movers::Mover::new(mesh, model, old));
                 }
-                out.ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, e.dye(), e.foot()], shade: e.shade() } })
+                out.ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], e.snow_off()], params: [e.emissive, 0.0, e.dye(), e.foot()], shade: e.shade() } })
             };
             // Waking the other threads takes longer than a few hundred entities do, except when many of them need the
             // ground's height under them (they just streamed in, all together at the end of the list: hence pieces
@@ -2183,7 +2252,7 @@ impl Engine {
                 let (ex, eu, ez) = self.sites[bi].axes_at(wp);
                 let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
-                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, e.dye(), e.foot()], shade: e.shade() } });
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], e.snow_off()], params: [e.emissive, 0.0, e.dye(), e.foot()], shade: e.shade() } });
             }
         }
         crate::vehicle::procedural::models::Standing::draw(parked, &mut self.renderer, &mut ents);
@@ -2365,7 +2434,7 @@ impl Engine {
         let planet_c = -(a * eye);
         let inertial = rots[fb] * a.transpose(); // render -> star system
         let air = atmosphere * (1.0 - in_space);
-        let snow_pack = (s.snow_cover.clamp(0.0, 1.0) * 100.0 * air).round() + s.snow.clamp(0.0, 1.0) * 0.9 * air;
+        let snow_pack = (self.snow_on_ground() * 100.0 * air).round() + s.snow.clamp(0.0, 1.0) * 0.9 * air;
         let mut strike = Self::strike(self.time, s.rain * atmosphere * (1.0 - in_space), s.lightning);
         if s.lightning >= 1.999 {
             // (held for a picture: another time of day shows another strike)
@@ -2463,6 +2532,11 @@ impl Engine {
             cirrus_sun: high_sun(9000.0),
             dry: self.shelter.dry.map_or(crate::shelter::OPEN, |b| b.rows(a, -(a * eye))),
             place: self.sites[fb].place_rows(a, eye),
+            snowpack: {
+                let p = self.snowpack.unwrap_or_default();
+                let set = crate::weather::Snowpack::depth_of(s.snow_cover);
+                [p.depth.max(set) * air, self.snow_on_roads() * air, p.slush, 0.0]
+            },
             rtr: [if s.raytracing && s.rt_reflections { 1.0 } else { 0.0 }, s.rt_reflection_roughness.clamp(0.0, 1.0), s.rt_reflection_distance.clamp(0.0, 2000.0), if s.rt_reflection_plants { 1.0 } else { 0.0 }],
             shade: [if s.skin_sss { 1.0 } else { 0.0 }, if s.hair_shading { 1.0 } else { 0.0 }, if s.material_layers { 1.0 } else { 0.0 }, if strike.in_cloud { -strike.distance } else { strike.distance }],
             // (the renderer chooses rays or maps, see local_shadows.rs)
@@ -3616,6 +3690,7 @@ impl Engine {
             "population": crate::population::save(self),
             "city_life": crate::city_life::save(self),
             "destruction": crate::destruction::save(self),
+            "snowpack": self.snowpack,
             "breakables": crate::breakables::save(self),
             "vehicles": crate::vehicle::world::save(self),
             "gameplay": crate::gameplay_api::save(self),
@@ -3686,7 +3761,7 @@ impl Engine {
         if let Err(e) = crate::tools::call(self, "stop_sounds", &json!({})) {
             log::warn!("sounds of the old world: {}", e.message);
         }
-        (self.rain_after, self.wetness) = (0.0, None);
+        (self.rain_after, self.wetness, self.snowpack) = (0.0, None, None);
         let mut c = self.scripts.ctx.borrow_mut();
         c.commands.clear();
         c.emitted.clear();
@@ -3905,6 +3980,16 @@ impl Engine {
             }
         }
         crate::architect::highways::globe::load(self, v.get("world_plan").unwrap_or(&Value::Null));
+        if let Some(d) = v.get("snowpack").filter(|d| d.is_object()) {
+            match serde_json::from_value::<crate::weather::Snowpack>(d.clone()) {
+                Ok(p) => {
+                    let fit = |x: f32, hi: f32| if x.is_finite() { x.clamp(0.0, hi) } else { 0.0 };
+                    self.snowpack = Some(crate::weather::Snowpack { depth: fit(p.depth, crate::weather::SNOW_MOST), road: fit(p.road, crate::weather::SNOW_ROAD_MOST), slush: fit(p.slush, 1.0) });
+                    self.snow_seen = (self.settings.snow_cover, None);
+                }
+                Err(e) => warnings.push(format!("snowpack: {e}")),
+            }
+        }
         if let Some(d) = part("lore") {
             crate::architect::names::set_lore(d);
         }
@@ -4686,7 +4771,10 @@ impl Engine {
                     "weather": {"by_place": self.settings.weather_regional && !self.settings.weather_auto, "cloud_cover": self.settings.cloud_cover, "rain": self.settings.rain, "snow": self.settings.snow,
                                 "climate_moisture": self.wx_place.map(|w| w.2), "climate_temperature": self.wx_place.map(|w| w.3),
                                 // (how wet the surfaces are and how full the puddles, following the rain: weather.rs Wetness)
-                                "wetness": self.wetness.unwrap_or_default().surface, "puddles": self.wetness.unwrap_or_default().puddles},
+                                "wetness": self.wetness.unwrap_or_default().surface, "puddles": self.wetness.unwrap_or_default().puddles,
+                                // (what has fallen and lies: weather.rs Snowpack)
+                                "snow_lying": {"depth_cm": (self.snowpack.unwrap_or_default().depth * 1000.0).round() / 10.0, "roads_cm": (self.snowpack.unwrap_or_default().road * 1000.0).round() / 10.0,
+                                               "cover": self.snow_on_ground(), "thawing": self.snowpack.is_some_and(|p| p.thawing())}},
                     "sun": {"name": star.map(|s| s.def.name.clone()), "elevation_deg": el, "azimuth_deg": az, "up": el > 0.0, "distance": sky.sun_distance,
                             "angular_diameter": star.map(|s| 2.0 * (s.def.radius / sky.sun_distance.max(1.0)).min(1.0).asin().to_degrees()),
                             "eclipse": sky.eclipse, "eclipsed_by": sky.eclipsed_by},
@@ -4756,6 +4844,10 @@ impl Engine {
                     self.city_life.off = *on == json!(false) || *on == json!(0);
                 }
                 self.settings = next;
+                if p.get("snow_cover").is_some() {
+                    // (asked for by hand: that is what lies now, also when the setting was the same before. 0 clears it)
+                    self.snowpack = Some(crate::weather::Snowpack::laid(self.settings.snow_cover));
+                }
                 self.apply_settings_change(&old);
                 Ok(serde_json::to_value(&self.settings).unwrap())
             }

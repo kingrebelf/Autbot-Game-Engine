@@ -225,6 +225,33 @@ fn fresnel(f0: f32, voh: f32) -> f32 {
     return f0 + (1.0 - f0) * f;
 }
 
+// The colour of what a surface mirrors head on, over its brightness (`Surface.f0`): white for glass, paint and stone; a
+// metal's own colour (gold, copper, brass, blued steel), or that of a thin film on it. A material sets it before lit().
+var<private> g_metal: vec3f = vec3f(1.0);
+
+// How much the clear coat of what is drawn mirrors head on (car paint a little more than plain varnish: it is waxed).
+var<private> g_coat_f0: f32 = 0.04;
+
+// `g_metal` of a metal of this colour: its hue, with the brightness left to f0.
+fn metal_hue(c: vec3f) -> vec3f {
+    return clamp(c / max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.02), vec3f(0.0), vec3f(5.0));
+}
+
+// The colours of a film so thin that the light from its two faces interferes (pearl paint, coated glass, oil on water):
+// `nm` thick, seen at `nov`. They shift as the view turns; 1 on average.
+fn thin_film(nov: f32, nm: f32) -> vec3f {
+    // (refractive index 1.5, and half a wave lost at the outer face)
+    let path = 3.0 * nm * sqrt(1.0 - (1.0 - nov * nov) / 2.25);
+    let c = 0.5 - 0.5 * cos(6.2831853 * path / vec3f(630.0, 532.0, 465.0));
+    return c / max(dot(c, vec3f(0.3, 0.5, 0.2)), 0.30);
+}
+
+// Schlick's Fresnel with that colour: at a grazing angle every surface mirrors white, a rough one hardly more than head on.
+fn fresnel_tinted(f0: f32, rough: f32, voh: f32) -> vec3f {
+    let base = min(f0 * g_metal, vec3f(1.0));
+    return base + (vec3f(max(1.0 - rough, f0)) - base) * pow(1.0 - voh, 5.0);
+}
+
 // Environment BRDF fit (Karis, mobile).
 fn env_brdf(f0: f32, rough: f32, nov: f32) -> f32 {
     let c0 = vec4f(-1.0, -0.0275, -0.572, 0.022);
@@ -387,10 +414,10 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
         let lamp = clamp(clamp(li.shadow.y, 0.08, 0.4) * 0.5 / max(dist, 0.5), 0.004, 0.02);
         let a = max(rough * rough, mix(select(0.02, lamp, rough < 0.05), mix(0.006, 0.10, clamp(G.wet.z * 1.5, 0.0, 1.0)), g_puddle));
         let nov = max(dot(n, v), 1e-3);
-        let fr = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+        let fr = fresnel_tinted(f0, rough, max(dot(v, h), 0.0));
         // (held back softly: cut off at a value, a headlamp on a wet road was a flat pale cone with hard edges)
         let hl = d_ggx(max(dot(n, h), 0.0), a) * v_smith(nov, ndl_raw, a) * fr;
-        c += vec3f(PI * hl / (1.0 + hl * (1.0 / 24.0)) * ndl_raw);
+        c += PI * hl / (1.0 + hl * (1.0 / 24.0)) * ndl_raw;
         if (g_coat.x > 0.0) {
             // The lamp itself in the varnish: an image as large as the lamp looks from here, which a bonnet's bend draws
             // out into a streak. (Car paint had the flakes' blur alone, and by night a car looked made of clay.)
@@ -1007,6 +1034,35 @@ fn tree_snow(lying: f32, n_up: f32, sky: f32) -> f32 {
 // position, `frag` the fragment's pixel position. Fog is not applied.
 // Winter snow lying at the place being lit, 0..1; below 0: the camera's (G.season_c.y). The terrain sets it.
 var<private> g_place_snow: f32 = -1.0;
+// Fallen snow (weather.rs Snowpack) on the surface being lit. How much of it stays on this kind of thing: 1 as on open
+// ground, 0 none (something that moves, or whose material draws the snow itself).
+var<private> g_snow_hold: f32 = 1.0;
+// How white it is, both kinds of snow in one, where the material knows better than `lit` (streets): 0..1, below 0: not set.
+var<private> g_snow_set: f32 = -1.0;
+// Its colour next to that of clean snow: grey where wheels and shoes have been.
+var<private> g_snow_tint: vec3f = vec3f(1.0);
+// What `lit` made of it: how much of the surface the snow hides, 0..1 (the glass pass).
+var<private> g_snowy: f32 = 0.0;
+
+// Under the roof the camera stands under (src/shelter.rs)?
+fn under_roof(rel: vec3f) -> bool {
+    let q = vec4f(rel, 1.0);
+    return all(abs(vec3f(dot(G.dry[0], q), dot(G.dry[1], q), dot(G.dry[2], q))) < vec3f(1.0));
+}
+
+// Thin snow lies in patches: `amount` (0..1, how much of the surface it hides) made white or bare spot by spot close by.
+// xyz of the result: the slope of the snow's own soft relief (render frame), w: how white.
+fn snow_patches(amount: f32, rel: vec3f, dist: f32) -> vec4f {
+    let near = 1.0 - smoothstep(40.0, 140.0, dist);
+    if (near <= 0.0) { return vec4f(0.0, 0.0, 0.0, amount); }
+    let wp = wpos_from_rel(0u, rel);
+    let a = vnoise3(wp, 1, 1u, 0x9a1u);
+    let b = vnoise3(wp, 3, 0u, 0x9a2u);
+    var q = 0.6 * a.x + 0.4 * b.x;
+    if (dist < 25.0) { q += 0.3 * vnoise3(wp, 24, 0u, 0x9a3u).x * (1.0 - smoothstep(10.0, 25.0, dist)); }
+    let spots = smoothstep(0.36, 0.64, amount + 0.42 * q) * smoothstep(0.0, 0.08, amount);
+    return vec4f(body_rot(0u) * (a.yzw * 0.10 + b.yzw * 0.12) * near, mix(amount, spots, near));
+}
 
 /// Irradiance from the night sky (moonlit air and stars), at full night with a clear sky.
 const NIGHT_SKY: vec3f = vec3f(0.056, 0.080, 0.150);
@@ -1020,7 +1076,8 @@ var<private> g_outer: bool = false;
 // shop fronts and windows that stand back, and must not light them.
 var<private> g_shell: bool = false;
 
-fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
+fn lit(s_in: Surface, rel: vec3f, frag: vec2f) -> vec3f {
+    var s = s_in;
     let dist = length(rel);
     let v = -rel / max(dist, 1e-4);
     var n = s.n;
@@ -1080,10 +1137,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let sun_open = smoothstep(-0.08, 0.05, dot(s.up, L)) * s.sun_occ * cloud_shadow(rel, s.up);
     var sh = mix(s.leak, 1.0, shv) * sun_open;
     // the sky functions expect +Y up: express directions in the surface's own frame
-    let nu = align_to_y(n, s.up);
+    var nu = align_to_y(n, s.up);
     let sky_vis = sky_visibility(rel, n, frag, s.sky_vis);
-    let ndl_raw = dot(n, L);
-    let ndl = clamp((ndl_raw + s.wrap) / (1.0 + s.wrap), 0.0, 1.0);
+    var ndl_raw = dot(n, L);
+    var ndl = clamp((ndl_raw + s.wrap) / (1.0 + s.wrap), 0.0, 1.0);
     // Wet weather (G.wet.x, weather.rs Wetness: rises while it rains, dries slowly after). What is open to the sky
     // soaks up the rain: porous things (rough stone, brick, soil, bark, dry leaves) darken most, as water fills
     // their pores and light is trapped in them; glass, metal and gloss paint hardly darken. Once the pores are
@@ -1102,14 +1159,51 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // snow lies on what faces the sky and is open to it: ground, rock tops, boughs. Thin cover leaves
     // steeper and sheltered spots bare first.
     // (and the winter's snow of the place: per pixel on the terrain, g_place_snow; the camera's elsewhere)
-    let lying = max(snow_lying(), select(G.season_c.y, g_place_snow, g_place_snow >= 0.0));
+    let lying = select(G.season_c.y, g_place_snow, g_place_snow >= 0.0);
     // (ground and foliage share the sky and amount factors; tree_snow is the foliage rule written out)
     let n_up = dot(n, s.up);
     // (sky_vis, the map of the canopy, not the material's own guess: a clearing in a dense wood is white, the ferns under
     // the trees round it are not)
-    let snowy = (1.0 - g_indoors) * smoothstep(0.15, 0.6, sky_vis) * min(lying * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
-    albedo = mix(albedo, vec3f(0.86, 0.88, 0.92), snowy);
-    var rough = mix(mix(s.rough, min(s.rough, mix(0.07, 0.3, porous)), film * 0.85), 0.8, snowy);
+    var snowy = (1.0 - g_indoors) * smoothstep(0.15, 0.6, sky_vis) * min(lying * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
+    // Fallen snow (weather.rs Snowpack), by the same rules, but in patches while it is thin, and thick enough to have a
+    // surface of its own.
+    var snow_dn = vec3f(0.0);
+    let fell = snow_lying() * g_snow_hold;
+    if (g_snow_set >= 0.0) {
+        snowy = g_snow_set * (1.0 - g_indoors) * smoothstep(0.15, 0.6, sky_vis);
+        if (snowy > 0.0 && under_roof(rel)) { snowy = 0.0; }
+    } else if (fell > 0.0 && g_indoors < 1.0) {
+        var white = (1.0 - g_indoors) * smoothstep(0.15, 0.6, sky_vis) * min(fell * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * fell, 0.98 - 0.30 * fell, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
+        if (white > snowy && s.foliage < 0.5) {
+            if (under_roof(rel)) {
+                white = 0.0;
+            } else {
+                let p = snow_patches(white, rel, dist);
+                white = p.w;
+                snow_dn = p.xyz;
+            }
+        }
+        snowy = max(snowy, white);
+    }
+    albedo = mix(albedo, vec3f(0.86, 0.88, 0.92) * g_snow_tint, snowy);
+    g_snowy = snowy;
+    if (snowy > 0.0 && s.foliage < 0.5) {
+        // it hides what it lies on: the joints, the gloss and the lacquer
+        let deep = snowy * smoothstep(0.004, 0.06, max(G.snowpack.x, 0.05 * G.season_c.y));
+        // (level ground under a few centimetres is a new, smooth ground)
+        let level = smoothstep(0.80, 0.97, n_up);
+        n = normalize(mix(n, mix(normalize(n + s.up * 0.8), s.up, level), mix(0.7, 0.93, level) * deep) - (snow_dn - n * dot(snow_dn, n)) * deep);
+        nu = align_to_y(n, s.up);
+        ndl_raw = dot(n, L);
+        ndl = clamp((ndl_raw + s.wrap) / (1.0 + s.wrap), 0.0, 1.0);
+        s.ao = mix(s.ao, max(s.ao, 0.9), deep);
+        s.coat.x *= 1.0 - snowy;
+        s.sheen *= 1.0 - snowy;
+    }
+    // (snow on a metal roof is snow: no mirror under it)
+    let f0 = mix(s.f0, 0.03, snowy);
+    g_metal = mix(g_metal, vec3f(1.0), snowy);
+    var rough = mix(mix(s.rough, min(s.rough, mix(0.07, 0.3, porous)), film * 0.85), mix(0.8, 0.5, G.snowpack.z * step(0.001, G.snowpack.x)), snowy);
     // Further off than its stones can be seen, a wet road still has its dips and humps: they cut the light of a lamp
     // into short bars across the streak. So part of the film's roughness is given back as a normal that tilts from
     // spot to spot, in spots of about a pixel or more.
@@ -1146,7 +1240,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // (wet cloth loses its sheen: the water fills the pile)
     let sheen = select(vec3f(0.0), s.sheen, (s.shade & SHADE_SHEEN) != 0u && G.shade.z > 0.5) * (1.0 - 0.85 * wet);
     // what reaches the layers under a clear coat (Fresnel at the view angle) and under a sheen
-    let base_keep = (1.0 - coat * fresnel(0.04, nov)) * (1.0 - 0.2 * max(sheen.r, max(sheen.g, sheen.b)));
+    let base_keep = (1.0 - coat * fresnel(g_coat_f0, nov)) * (1.0 - 0.2 * max(sheen.r, max(sheen.g, sheen.b)));
 
     // direct diffuse
     var col = albedo * sun * ndl * sh;
@@ -1170,7 +1264,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         // (the sun's disc is half a degree wide: a wet eye still shows it as a spot, not a point)
         let a = max(rough * rough, select(0.02, 0.006, eye));
         // rough surfaces never reach a mirror-like grazing reflection: cap the Fresnel rise by smoothness
-        let fr = s.f0 + (max(1.0 - rough, s.f0) - s.f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+        let fr = fresnel_tinted(f0, rough, max(dot(v, h), 0.0));
         let noh = max(dot(ns, h), 0.0);
         var spec = d_ggx(noh, a) * v_smith(nov_s, ndl_s, a) * fr;
         if (skin) {
@@ -1178,7 +1272,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
             let a2 = max(a * 0.4, 0.02);
             spec = mix(spec, d_ggx(noh, a2) * v_smith(nov_s, ndl_s, a2) * fr, 0.14);
         }
-        col += sun * PI * min(spec, select(8.0, 60.0, eye)) * ndl_s * sh * s.ao * shine;
+        col += sun * PI * min(spec, vec3f(select(8.0, 60.0, eye))) * ndl_s * sh * s.ao * shine;
     }
     if (hair) {
         col += sun * PI * hair_spec(s.tangent, n, v, L, rough, s.sss, albedo, s.coat.x) * clamp(ndl_raw + 0.3, 0.0, 1.0) * sh * s_ao;
@@ -1326,7 +1420,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // lamps, torches and fires (skin and hair wrap their light a little further round)
     let lwrap = select(select(s.wrap, 0.33, hair), max(s.wrap, 0.3 * s.sss.w), skin);
     if (coat > 0.0) { g_coat = vec2f(coat, s.coat.y * s.coat.y + 0.5 * s.coat.w * dist * G.screen.w); }
-    col += local_lights(albedo, n, v, rel, rough, s.f0, lwrap, frag, s.up, in_room) * s.ao;
+    col += local_lights(albedo, n, v, rel, rough, f0, lwrap, frag, s.up, in_room) * s.ao;
 
     // sky reflection
     let r = align_to_y(reflect(-v, ns), s.up);
@@ -1460,16 +1554,18 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     }
     if (G.rt_off.w > 2.5) { return vec3f(0.03, 0.03, 0.03 + mirror * 0.5); }
     // (a leaf seen edge-on is veined, cupped and downy, no mirror: rosettes lying in the grass showed the blue sky)
-    var refl_w = env_brdf(s.f0, rough, mix(nov_s, max(nov_s, 0.45), s.foliage)) * (1.0 - rough * 0.6);
+    var refl_w = env_brdf(f0, rough, mix(nov_s, max(nov_s, 0.45), s.foliage)) * (1.0 - rough * 0.6);
     if (hair) {
         // hair: the sky in the strands is the R lobe's (white, the same strength as the sun's highlight), seen
         // through the strands above (the occlusion once more: a strand deep in the hair sees little sky, and that
         // matters most for dark hair, whose own colour is nearly black). Card normals point out of the head, so
         // the crown and the silhouette are seen at grazing angles: Fresnel is not allowed to climb to a mirror
         // there, or every layer of cards reflects the whole sky and black hair turns grey.
-        refl_w = env_brdf(s.f0, rough, max(nov, 0.4)) * (1.0 - rough * 0.6) * s.sss.z * 0.42 * s_ao;
+        refl_w = env_brdf(f0, rough, max(nov, 0.4)) * (1.0 - rough * 0.6) * s.sss.z * 0.42 * s_ao;
     }
-    col += refl * refl_w;
+    // (the part that grows towards a grazing angle stays white, whatever colour the metal has)
+    let edge_w = min(env_brdf(0.0, rough, mix(nov_s, max(nov_s, 0.45), s.foliage)) * (1.0 - rough * 0.6), refl_w);
+    col += refl * mix(vec3f(edge_w), vec3f(refl_w), g_metal);
     if (eye) {
         // the catchlight: whatever is bright in front of a face (the open sky past the brow, a window, a pale wall)
         // stands in the cornea as a small sharp spot, up and to the light's side. Neither the brows' solid cards nor
@@ -1674,10 +1770,10 @@ fn lit_layers(coat: f32, coat_rough: f32, sheen: vec3f, sheen_rough: f32, n: vec
         // any pixel)
         let a = max(rc * rc, 0.0055);
         if (ndl > 0.0) {
-            let spec = d_ggx(noh, a) * v_smith(nov, ndl, a) * fresnel(0.04, max(dot(v, h), 0.0));
+            let spec = d_ggx(noh, a) * v_smith(nov, ndl, a) * fresnel(g_coat_f0, max(dot(v, h), 0.0));
             col += sun_in * PI * min(spec, 60.0) * ndl * coat;
         }
-        col += env * occ * env_brdf(0.04, rc, nov) * coat;
+        col += env * occ * env_brdf(g_coat_f0, rc, nov) * coat;
     }
     if (dot(sheen, sheen) > 0.0) {
         let a = max(sheen_rough * sheen_rough, 0.01);

@@ -305,7 +305,7 @@ fn sat(c: vec3f, k: f32) -> vec3f {
 fn paint_colour(c: vec3f) -> vec3f {
     let hi = max(max(c.r, c.g), max(c.b, 1e-3));
     let pure_ = (hi - min(min(c.r, c.g), c.b)) / hi;
-    return sat(c, 1.0 - 0.38 * pure_) * (1.0 - 0.30 * pure_ * pure_);
+    return sat(c, 1.0 - 0.24 * pure_) * (1.0 - 0.24 * pure_ * pure_);
 }
 
 // what a material gives back
@@ -943,8 +943,9 @@ fn paint(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     if ((layer & 2u) == 2u) {
         // sprayed on in a workshop (kit.rs COAT): shop fronts and signs of our time, sheet metal without cracks or brush marks
         o.alb = paint_colour(base) * 0.95 * mix(vec3f(1.0), p.c, 0.18);
-        // (satin: smoother than this it mirrors single clouds, which look like smears on a dark front)
-        o.rough = 0.66 + 0.08 * g_age;
+        // (gloss enamel close by; from afar satin, or a pixel that holds a whole sheet flashes white)
+        o.rough = mix(0.24, 0.62, smoothstep(0.02, 0.20, fw)) + 0.08 * g_age;
+        o.f0 = 0.05;
         o.g = p.g * 0.02 + vec2f(vn(uv * 0.9, 334u), vn(uv * 0.9 + 7.0, 335u)) * 0.004;
     }
     if ((layer & 8u) == 0u) {
@@ -1278,8 +1279,11 @@ fn metal(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     let smooth_ = (layer & 2u) != 0u; // cladding panels and trim of tall buildings: no seams
     let t = surf(S_METAL, uv);
     let k = stains(uv);
-    var o = mt(base * t.c, 0.0, select(t.rough + 0.03, max(t.rough + 0.16, 0.62), smooth_));
-    o.f0 = select(0.35, 0.16, smooth_);
+    // (a pixel that holds many sheets sees them tilted every way: from afar rough, or a whole roof flashes white)
+    let afar = smoothstep(0.02, 0.20, fw);
+    var o = mt(base * t.c * mix(0.45, 1.0, afar), 0.0, mix(select(t.rough - 0.14, 0.26, smooth_), select(t.rough + 0.03, max(t.rough + 0.16, 0.62), smooth_), afar));
+    o.f0 = mix(clamp(0.30 + 0.9 * lum(base), 0.30, 0.75), select(0.35, 0.16, smooth_), afar);
+    g_metal = mix(metal_hue(base), vec3f(1.0), 0.25);
     o.g = t.g * 0.6;
     if ((layer & 1u) == 1u) {
         // corrugated: a wave every 76 mm, screws in rows, laps between sheets, rust from both
@@ -1296,6 +1300,7 @@ fn metal(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
         o.alb = mix(o.alb, mix(vec3f(0.17, 0.062, 0.022), vec3f(0.075, 0.032, 0.018), k.a) * t.c, rust * 0.9);
         o.rough = mix(o.rough, 0.92, rust);
         o.f0 = mix(o.f0, 0.04, rust);
+        g_metal = mix(g_metal, vec3f(1.0), rust);
     } else if ((layer & 4u) == 4u) {
         // the great roof on a tower: trays 0.6 m wide with a batten between them, in lengths of 4 m, dulled by the weather
         // and streaked down the slope. From afar the trays blend into fields that differ, and hardly mirror the sun.
@@ -1306,6 +1311,7 @@ fn metal(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
         let each = 1.0 - smoothstep(0.2, 0.9, fw);
         let field = h1(floor(uv / vec2f(3.0, 4.0)), 292u);
         let streak = vn(vec2f(uv.x * 1.3, uv.y * 0.12), 293u);
+        o.alb /= mix(0.45, 1.0, afar);
         o.alb *= (0.74 + 0.28 * field + 0.16 * (h1(c, 294u) - 0.5) * each) * (1.0 + 0.16 * streak) * (1.0 - 0.45 * batten) * (1.0 - 0.3 * cross) * (1.0 - 0.18 * k.r);
         o.rough = mix(0.62, 0.45 + 0.12 * k.g, each) + 0.08 * field;
         o.f0 = mix(0.03 + 0.03 * field, 0.07, each);
@@ -5429,18 +5435,27 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             // (silver and grey are mostly aluminium flakes: they mirror the sky and the street as a blur, light above
             // and dark along the flanks, and have little colour of their own)
             let silver = flake * smoothstep(0.55, 0.9, min(base.r, min(base.g, base.b)) / max(max(base.r, max(base.g, base.b)), 1e-3));
-            m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake) * (1.0 - 0.62 * silver);
+            m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake) * (1.0 - 0.84 * silver)
+                // (what the flakes mirror they do not scatter, and lacquer is deep: pale and even all over, a car was a plastic toy)
+                * mix(0.66, mix(0.42, 1.0, silver), flake);
             // (grains of 0.4 mm, there only while a pixel can hold one: any further off they were a coarse speckle)
             let grain = flake * (1.0 - smoothstep(0.0003, 0.0011, fw));
             if (grain > 0.0) {
                 m.alb *= 1.0 + (step(0.93, h1(uv * 2600.0, 703u)) * 0.8 - 0.056) * grain;
             }
             m.rough = mix(0.5, 0.33, flake);
-            m.f0 = mix(0.03, 0.03 + mix(0.4, 1.15, silver) * lum(base), flake);
+            m.f0 = mix(0.03, 0.03 + mix(0.75, 1.15, silver) * lum(base), flake);
+            // (flakes lie under tinted varnish: a blue car mirrors a blue sky, not a grey one. One metallic paint in four
+            // holds mica as well, whose thin layers turn its hue where the body bends away)
+            let kind = hash2(i32(max(e.shade.z, 0.0)), 19, 913u);
+            let pearl = flake * (step(f32(kind & 255u), 64.0) * (0.36 - 0.16 * silver) + step(f32(kind & 255u), 6.0) * 0.7);
+            let film_nm = 330.0 + f32((kind >> 8u) & 255u);
+            g_metal = mix(vec3f(1.0), metal_hue(base), flake * (1.0 - silver) * 0.85) * mix(vec3f(1.0), thin_film(nov, film_nm), min(pearl, 1.0) * 0.6);
             // orange peel: the coat is not quite flat, a few micrometres over some millimetres (gone where a
             // pixel is as large as a third of a bump: there it broke the edge of a lamp's image into grains)
             m.h = vn(uv * 210.0, 704u) * 0.0000025 * (1.0 - smoothstep(0.0004, 0.0014, fw)) + vn(uv * 7.0, 705u) * 0.00003;
             o.coat = vec2f(1.0, 0.035);
+            g_coat_f0 = 0.08;
             if (worn > 0.02) {
                 // crushed: the coat crazes and flakes off along the creases, down to grey primer, then to bright
                 // steel; what scraped along it left scores
@@ -5496,15 +5511,15 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             film = clamp(0.03 + grime * 0.34 + n1 * 0.08, 0.0, 0.7);
         }
         case 3u, 7u: { // chrome and mirror reflectors
-            m.alb = base * 0.25;
-            m.f0 = 0.68;
-            m.rough = select(0.07, 0.16, layer == 7u);
+            m.alb = base * 0.08;
+            m.f0 = 0.80;
+            m.rough = select(0.05, 0.14, layer == 7u);
             film *= 0.5;
         }
         case 4u: { // lacquered alloy
-            m.alb = base * 0.5;
-            m.f0 = clamp(lum(base) * 0.9, 0.05, 0.6);
-            m.rough = 0.32;
+            m.alb = base * 0.3;
+            m.f0 = clamp(lum(base) * 1.2, 0.05, 0.75);
+            m.rough = 0.24;
             // (dished, between the tyre and the arch: it sees less of the sky than its face would)
             m.ao = 0.72;
             o.coat = vec2f(0.6, 0.06);
@@ -5603,6 +5618,7 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
     // (in step with the film: the thinnest haze must not dull the paint in blotches)
     m.rough = mix(m.rough, 0.88, min(film * 1.3, 1.0));
     m.f0 = mix(m.f0, 0.03, film);
+    g_metal = mix(g_metal, vec3f(1.0), film);
     m.h *= 1.0 - film;
     o.coat.x *= 1.0 - film;
     o.coat.y = mix(o.coat.y, 0.3, min(film * 2.0, 1.0));
@@ -6149,6 +6165,70 @@ fn fs_fade(i: VOut) -> @location(0) vec4f {
     return c;
 }
 
+// Fallen and winter snow on streets, pavements and yards, for lit() (g_snow_set, g_snow_tint). Tyres keep their tracks
+// bare and wet, throw slush beside them and leave the crown, the gutter and what lies between the lanes white; shoes
+// tread pavements into patches. `up`: how level it lies.
+fn street_snow(m: ptr<function, Mt>, mid: u32, uv: vec2f, px: vec2f, layer: u32, wq: vec2f, up: f32, dist: f32) {
+    let open = max(snow_lying(), G.season_c.y);
+    if (open <= 0.0) { return; }
+    let road = max(G.snowpack.y, 0.5 * G.season_c.y);
+    let fw = max(px.x, px.y);
+    let see = 1.0 - smoothstep(0.08, 0.5, fw);
+    var nz = 0.0;
+    if (see > 0.0) { nz = (0.55 * vn(wq * 0.8, 0x3a1u) + 0.40 * vn(wq * 0.17, 0x3aau) + 0.45 * vn(wq * 3.7, 0x3a2u) + 0.35 * vn(wq * 17.0, 0x3a3u) * (1.0 - smoothstep(0.02, 0.06, fw))) * see; }
+    var amount = road;
+    var dirty = 0.25;
+    var rolled = 0.0;
+    if (mid == M_ASPHALT || mid == M_HIGHWAY) {
+        let lanes = f32(layer & 15u);
+        var half = f32(layer >> 4u) * 0.125;
+        var lw = lane_width(half, lanes);
+        if (mid == M_HIGHWAY) {
+            lw = 2.7 + 0.15 * f32((layer >> 4u) & 7u);
+            half = lanes * lw * 0.5;
+        }
+        if (lanes >= 1.0) {
+            // (nobody drives a ruler's line: the tracks wander, and here and there they are only packed snow)
+            let y = uv.y + (0.20 * vn(vec2f(uv.x * 0.043, 0.5), 0x3a5u) + 0.07 * vn(vec2f(uv.x * 0.31, 2.5), 0x3a6u)) * see;
+            let wear = road_wear(y, half, lanes, px.y, lw);
+            let lane = floor((uv.y + 0.5 * lw * lanes) / lw);
+            let packed = smoothstep(0.05, 0.6, vn(vec2f(uv.x * 0.037, lane * 3.7 + 0.5), 0x3a7u) + 0.4 * vn(vec2f(uv.x * 0.21, lane * 1.7), 0x3a8u));
+            rolled = wear.x;
+            // what the wheels threw aside, and the row the plough left along the kerb
+            let side = smoothstep(half - 0.9, half - 0.25, abs(uv.y));
+            amount = road * (1.0 - (0.92 - 0.50 * packed) * rolled) * (1.0 - 0.18 * wear.z) + 0.75 * open * side;
+            // (slush thrown to both sides of a wheel, and drips under the cars)
+            dirty = mix(0.22 + 0.75 * smoothstep(0.0, 0.55, rolled) + 0.25 * wear.z, 0.30, side) + 0.25 * vn(vec2f(uv.x * 0.7, uv.y * 2.3), 0x3a9u) * see;
+        } else {
+            // (a junction: driven over every way)
+            amount = road * 0.62;
+            dirty = 0.45;
+            rolled = 0.5;
+        }
+    } else if (mid != M_MARK) {
+        // pavements, yards, lanes for people
+        let trod = smoothstep(-0.15, 0.45, vn(wq * 0.31, 0x3a4u));
+        amount = mix(road, open, 0.7) * (1.0 - 0.45 * trod);
+        dirty = 0.12 + 0.25 * trod;
+        rolled = 0.4 * trod;
+    }
+    amount = clamp(amount, 0.0, 1.0);
+    let spots = smoothstep(0.34, 0.62, amount + 0.34 * nz) * smoothstep(0.0, 0.1, amount);
+    g_snow_set = mix(amount, spots, see) * smoothstep(0.55, 0.85, up);
+    let grey = clamp(dirty * (0.7 + 0.6 * G.snowpack.z) - 0.15 * nz, 0.0, 0.8);
+    g_snow_tint = mix(vec3f(1.0), vec3f(0.30, 0.29, 0.275), grey);
+    // (it fills the joints between the stones: neither their relief nor their shade is left)
+    let full = g_snow_set * smoothstep(0.01, 0.05, max(G.snowpack.x, 0.05 * G.season_c.y));
+    (*m).h *= 1.0 - 0.9 * full;
+    (*m).g *= 1.0 - 0.9 * full;
+    (*m).sun = mix((*m).sun, 1.0, full);
+    (*m).ao = mix((*m).ao, 1.0, full);
+    // (bare ground beside melting snow is wet)
+    let damp = min(open * 1.5, 1.0) * (1.0 - g_snow_set) * (0.6 + 0.4 * rolled);
+    (*m).alb *= 1.0 - 0.38 * damp;
+    (*m).rough = mix((*m).rough, 0.45, damp * 0.7);
+}
+
 fn shade(i: VOut) -> vec4f {
     if ((i.flags & 255u) == M_FLAME) {
         // (without the glass pass: as much of its pixels as it covers)
@@ -6208,6 +6288,7 @@ fn shade(i: VOut) -> vec4f {
         m = sea_rock(vec3f(dot(q, ax), ly, dot(q, az)), vec3f(dot(n, ax), dot(n, ay), dot(n, az)), base, fwm, e.params.y, e.params.z, e.params.w);
         // (no snow lies on the rock the spray wets: none on a block in the surf or a ledge at the water line)
         g_place_snow = G.season_c.y * smoothstep(0.5 * e.params.y, e.params.y, ly);
+        g_snow_hold = smoothstep(0.5 * e.params.y, e.params.y, ly);
     }
     let indoors = (i.flags >> 31u) != 0u; // kit.rs INDOORS
     // the wall's own frame: which ways u and v run on it, a metre each (textured building materials)
@@ -6300,8 +6381,9 @@ fn shade(i: VOut) -> vec4f {
         }
         case 61u: {
             let r = f32(layer) / 255.0;
-            m = mt(base * 0.35, 0.0, max(r, 0.08));
-            m.f0 = 0.55;
+            m = mt(base * 0.2, 0.0, max(r, 0.08));
+            m.f0 = 0.62;
+            g_metal = mix(vec3f(1.0), metal_hue(base), 0.85);
         }
         case M_CAR: {
             // (at the outline of a rounded panel the normal between its corners can look away from the eye: it mirrored
@@ -6389,6 +6471,18 @@ fn shade(i: VOut) -> vec4f {
         case 45u: { g_film = 0.7; }
         default: {}
     }
+    // Fallen snow: less of it on what moves (the colour's alpha: a car on the road, somebody walking), and streets have
+    // their own rules.
+    if (!sea_rk) { g_snow_hold = clamp(2.0 - e.color.a, 0.0, 1.0); }
+    if (!indoors) {
+        switch mid {
+            case M_ASPHALT, M_HIGHWAY, M_COBBLE, M_DIRT, M_PAVING, M_MARK, M_CURB: { street_snow(&m, mid, uv, px, layer, wq, dot(n, local_up(i.rel)), length(i.rel)); }
+            // (inside a car: its linings and seats)
+            case M_CAR: { if (m.ao <= CABIN_LIGHT) { g_snow_hold = 0.0; } }
+            case 59u, 61u, 62u: { if (mid != 59u || layer >= 51u) { g_snow_hold = 0.0; } }
+            default: {}
+        }
+    }
     let dhx = dpdx(m.h) + dot(g_room_tilt, dux) + dot(g_land_tilt, dqx);
     let dhy = dpdy(m.h) + dot(g_room_tilt, duy) + dot(g_land_tilt, dqy);
     // Puddles in the low spots of level roads, cobbles, paving and dirt while the puddles are full (G.wet.y)
@@ -6452,6 +6546,11 @@ fn shade(i: VOut) -> vec4f {
             s.rough = p.rough;
             s.f0 = p.f0;
             s.ao = p.ao * mix(1.0, i.ao, 0.85);
+            if ((p.shade & 15u) == 0u && p.layer.w > 0.0) {
+                // (KHR_materials_iridescence, scene.rs gltf_shading: whole nanometres of film, and behind the point its strength)
+                g_metal *= mix(vec3f(1.0), thin_film(max(-dot(p.n, normalize(i.rel)), 0.0), floor(p.layer.w)), fract(p.layer.w) / 0.99);
+                s.f0 = max(s.f0, 0.12 * fract(p.layer.w));
+            }
             // (someone at the wheel of a car, drivers.rs: with the light of the street on it a face hung in the dark of the
             // cabin like a mask. Right behind the windscreen there is more of it than on the seats: with theirs, faces were black)
             if (e.params.y > 0.0) { s.ao *= mix(0.55, 0.42, after_dark()); }
@@ -6496,7 +6595,9 @@ fn shade(i: VOut) -> vec4f {
             if (coated == 0.0 && (what > 0 && what < 5 || what > 5 && what < 11)) { paper = shop_glass(&s, uv, layer, fwm); }
         }
         if (coated > 0.0) {
-            s.f0 = mix(0.05, 0.14, coated);
+            s.f0 = mix(0.05, 0.20, coated);
+            // (the coating is a stack of thin films: silver, blue, green or bronze by the building, and it turns as one passes)
+            g_metal = mix(vec3f(1.0), thin_film(max(-dot(n, normalize(i.rel)), 0.0), 250.0 + 260.0 * g_house.z), 0.22 * coated);
             let Tl = level_along(i.rel, n, Tn);
             let at = from_foot(i.rel, i.ent);
             g_facing = facing_houses(n, s.n, Tl, at, i.rel, fwm);
@@ -6568,6 +6669,15 @@ fn shade(i: VOut) -> vec4f {
         if (pw > 0.0) {
             s.up = local_up(i.rel);
             puddle_surface(&s, pw, wpos_from_rel(0u, i.rel), body_rot(0u), i.rel, dist);
+            if (mid == M_ASPHALT && dist < 40.0) {
+                // here and there a car has dripped oil: its film on the water shows the rainbow's colours in bands
+                let drop = smoothstep(0.42, 0.62, vn(wq * 0.31, 351u)) * smoothstep(0.35, 0.8, pw) * (1.0 - smoothstep(25.0, 40.0, dist));
+                if (drop > 0.0) {
+                    let nm = 240.0 + 420.0 * (vn(wq * 0.9 + 3.0, 352u) * 0.5 + 0.5) + 60.0 * vn(wq * 4.3, 353u);
+                    g_metal = mix(vec3f(1.0), thin_film(max(-dot(s.n, normalize(i.rel)), 0.0), nm), 0.8 * drop);
+                    s.f0 = mix(s.f0, 0.05, drop);
+                }
+            }
         }
     }
     // car paint (vehicles' material 59, glossy): a clear coat over it
@@ -6605,6 +6715,20 @@ fn shade(i: VOut) -> vec4f {
                 shade = SHADE_COAT;
                 sh_layer = vec4f(k, 0.03, 0.0, 0.0);
                 if (mid != 63u) { s.rough = 0.35; }
+            }
+            case 5u: { // a bare metal of the entity's colour; the strength is its polish: 1 satin, 2 and more a mirror
+                g_metal = metal_hue(s.albedo);
+                s.f0 = clamp(lum(s.albedo), 0.2, 0.92);
+                s.albedo *= 0.06;
+                s.rough = clamp(0.42 - 0.17 * k, 0.05, 0.42);
+            }
+            case 6u: { // pearl and colour-shifting paint under a clear coat; the strength is how far the hue turns
+                shade = SHADE_COAT;
+                sh_layer = vec4f(1.0, 0.03, 0.0, 0.0);
+                g_metal = mix(metal_hue(s.albedo), thin_film(max(-dot(s.n, normalize(i.rel)), 0.0), 420.0), clamp(0.6 * k, 0.0, 1.0));
+                s.f0 = clamp(0.12 + 0.8 * lum(s.albedo), 0.12, 0.7);
+                s.albedo *= 0.4;
+                s.rough = 0.28;
             }
             default: {}
         }
@@ -6668,6 +6792,9 @@ fn shade(i: VOut) -> vec4f {
             g_soak = wall_runs(i.rel, normalize(i.normal), fwm);
         }
     }
+    // (none on skin, hair and eyes, nor on whoever sits in a car)
+    let worn_as = s.shade & 15u;
+    if (worn_as == SHADE_SKIN || worn_as == SHADE_HAIR || worn_as == SHADE_EYE || (mid == 63u && e.params.y > 0.0)) { g_snow_hold = 0.0; }
     var col = lit(s, i.rel, i.clip.xy);
     col += add + i.color * e.params.x;
     return vec4f(apply_fog(col, i.rel), 1.0);
@@ -7154,7 +7281,10 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     // the reflection (lit of a black surface), and for a coloured one its own light, by its alpha
     var s0 = s;
     s0.albedo = vec3f(0.0);
+    g_snow_hold = clamp(2.0 - e.color.a, 0.0, 1.0);
     var front_col = lit(s0, i.rel, i.clip.xy);
+    // (snow on it: nothing is seen through that)
+    let snowed = g_snowy;
     // (a pane mirrors with both its faces)
     if (mid == M_GLASS) { front_col *= 1.0 + (1.0 - F) * (1.0 - F); }
     if (alpha > 0.0) {
@@ -7162,7 +7292,7 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     }
     // (a pane has two faces, and the far one mirrors as well, by what gets there and back)
     if (mid == 60u || mid == M_GLASS) { front_col *= 1.0 + (1.0 - F) * (1.0 - F) * (1.0 - alpha); }
-    let keep = (1.0 - F) * (1.0 - F) * (1.0 - alpha);
+    let keep = (1.0 - F) * (1.0 - F) * (1.0 - alpha) * (1.0 - snowed);
     let t = through * keep;
     // (what lies behind already carries the fog in front of the glass; the glass's own light is fogged here, and
     // only by the share of the air's light the glass hides)

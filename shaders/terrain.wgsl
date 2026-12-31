@@ -920,7 +920,10 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             h = vec3f(shape_extra(b, p0, q, cut.x, h.x), e1, e2);
         }
     }
-    let hs = vec3f(stamp_height(b, p0, h.x), stamp_height(b, p1, h.y), stamp_height(b, p2, h.z));
+    let h0 = stamp_height(b, p0, h.x);
+    let graded = g_graded;
+    let hs = vec3f(h0, stamp_height(b, p1, h.y), stamp_height(b, p2, h.z));
+    g_graded = graded;
     // (graded ground has no benches left)
     if (any(abs(hs - h) > vec3f(0.01))) {
         g_bench_a = vec3f(0.0);
@@ -970,7 +973,15 @@ fn vc_bake(@builtin(global_invocation_id) gid: vec3u) {
     vc_out[a + 5u] = o.mesa;
     vc_out[a + 6u] = o.glac;
     vc_out[a + 7u] = o.de;
-    vc_out[a + 8u] = vec4f(o.wl, 0.0, 0.0, 0.0);
+    vc_out[a + 8u] = vec4f(o.wl, g_graded, 0.0, 0.0);
+}
+
+// How far fallen snow (weather.rs Snowpack) raises the drawn ground, metres: not on graded ground, where streets, floors
+// and yards of a town lie flush with it, nor on steep or wet ground, nor further off than it can be seen.
+// (A function of the place alone, so neighbouring nodes agree on shared edges.)
+fn snow_lift(b: u32, rel: vec3f, n_up: f32, over_water: f32, graded: f32) -> f32 {
+    if (G.snowpack.x <= 0.0 || b != 0u) { return 0.0; }
+    return min(G.snowpack.x, 0.16) * (1.0 - smoothstep(0.0, 0.25, graded)) * smoothstep(0.75, 0.92, n_up) * smoothstep(0.1, 0.7, over_water) * (1.0 - smoothstep(300.0, 700.0, length(rel)));
 }
 
 @vertex
@@ -985,6 +996,8 @@ fn vs_cached(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) 
     let v4 = vc_in[a + 4u];
     var o: VOut;
     o.rel = node.center_rel + rot * v0.xyz;
+    let v8 = vc_in[a + 8u];
+    o.rel += rot * v2.xyz * snow_lift(b, o.rel, dot(v1.xyz, v2.xyz), v0.w - max(v8.x, G.world.y), v8.y);
     o.clip = P.view_proj * vec4f(o.rel, 1.0);
     o.height = v0.w;
     o.normal = rot * v1.xyz;
@@ -997,7 +1010,7 @@ fn vs_cached(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) 
     o.mesa = vc_in[a + 5u];
     o.glac = vc_in[a + 6u];
     o.de = vc_in[a + 7u];
-    o.wl = vc_in[a + 8u].x;
+    o.wl = v8.x;
     o.body = b;
     o.lp = vec4f(0.0);
     return o;
@@ -1015,6 +1028,7 @@ fn vs_cached_shadow(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni
 fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut {
     let is_shadow = P.params.y == 1u;
     var o = vs_eval(nodes[ni], vid, gully_slot(ni, is_shadow), is_shadow);
+    if (!is_shadow) { o.rel += o.up * snow_lift(o.body, o.rel, dot(o.normal, o.up), o.height - max(o.wl, G.world.y), g_graded); }
     o.clip = P.view_proj * vec4f(o.rel, 1.0);
     return o;
 }
@@ -3361,7 +3375,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let quilt = brook * (1.0 - smoothstep(wl + 1.3, wl + 2.6, h)) * edge_near;
     let snow_slope = mix(slope, lay_slope, 0.2 * (1.0 - quilt) + 0.8 * smoothstep(40.0, 160.0, dist)) * (1.0 - (0.75 + 0.20 * (1.0 - smoothstep(25.0, 60.0, dist))) * quilt) + 0.14 * (1.0 - quilt) * edge_n * smoothstep(0.02, 0.12, slope);
     // (a delta's wet mud flats and reed beds hold little snow, of either kind: tide and river water thaw them)
-    let snow_raw = (1.0 - vsf.y) * max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(0.0, 0.04, bs.d.z) * smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.18, 0.50, snow_slope - snow_up * (0.10 + 0.14 * bed + 0.12 * gul_w * max(-gv, 0.0)) + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w) * (1.0 - 0.85 * i.de.x) * thawed;
+    // Fallen snow (weather.rs Snowpack) is the same stuff: here, not in lit(), so that it has its grain, drifts and
+    // edges. Under a wood the crowns keep half of it.
+    let fell = select(0.0, snow_lying(), b == 0u) * (1.0 - 0.5 * forest) * (1.0 - g_indoors);
+    let fresh = smoothstep(0.25, 0.8, fell);
+    let snow_raw = (1.0 - vsf.y) * max(min(fell * 1.2, 1.0), max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(0.0, 0.04, bs.d.z) * smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4))))) * (1.0 - smoothstep(0.18, 0.50, snow_slope - snow_up * (0.10 + 0.14 * bed + 0.12 * gul_w * max(-gv, 0.0)) + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w) * (1.0 - 0.85 * i.de.x) * thawed;
     // On rough ground snow is not a coat of paint: it stays where the surface faces the sky and in the hollows of the
     // rock and between the stones, at every scale the ground is drawn at, and slides off what juts out. Bare rock and
     // white meet along ledges and cracks, streaked on a steep face, closed on a gentle one.
@@ -3390,7 +3408,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let w1 = 0.9 * w9 + tnoise3(wp, 1, 7u, 0x521u).x + select(0.0, 0.7 * tnoise3(wp, 1, 5u, 0x522u).x, dist < 9000.0) + select(0.0, 0.5 * tnoise3(wp, 1, 3u, 0x523u).x, dist < 2500.0);
         let thin = 0.45 - 0.75 * snow_up + 0.6 * edge_n;
         let hard = 0.10 * edge_near;   // (close by snow ends at an edge, it does not fade out)
-        snow_amt *= 1.0 - 0.92 * (1.0 - quilt) * smoothstep(0.0, 0.02, blown) * smoothstep(0.05 + hard, 0.35 - hard, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
+        // (what has just fallen lies on all of it)
+        snow_amt *= 1.0 - 0.92 * (1.0 - quilt) * (1.0 - fresh) * smoothstep(0.0, 0.02, blown) * smoothstep(0.05 + hard, 0.35 - hard, w1 + thin + 0.5 * (sunny - shady) + 1.5 * min(slope, 0.2) - 0.7 * bed + 0.4 * gul_w * gv + 0.12) * smoothstep(0.002, 0.02, slope);
     }
     // Where it ends above a brook the water has eaten in under it: a lip with a clean edge, and shade on the bank below.
     var lip_shade = 0.0;
@@ -4019,6 +4038,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
         s.wrap = 0.4 * is_canopy;
         s.trans = albedo * 0.5 * is_canopy;
     }
+    // (terrain_material has laid the fallen snow on the ground already; the crowns of a far wood have theirs from lit)
+    if (!LOWPOLY_CODE) { g_snow_hold = is_canopy; }
     var col = lit(s, i.rel, i.clip.xy);
     // Beyond the shadow cascades tree shadows are not rendered: darken the forest floor instead.
     let far_shade = smoothstep(G.cascade_splits.w * 0.7, G.cascade_splits.w, dist) * under;
