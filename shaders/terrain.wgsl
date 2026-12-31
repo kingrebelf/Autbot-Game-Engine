@@ -3954,7 +3954,27 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // moved with the relief: noise alone was dough. Its own colour stays out.)
         {
             let o = rot * dug.off * (0.4 / tile_far);   // (all of the way it smears down the far side of each lump)
-            let hard = ground_layer(G_DESERT, uvf + vec2f(dot(o, g_lu), dot(o, g_lv)), dxf, dyf, near_w, FAR_SOFT);
+            var hard = ground_layer(G_DESERT, uvf + vec2f(dot(o, g_lu), dot(o, g_lv)), dxf, dyf, near_w, FAR_SOFT);
+            // (A bank seen along its side is seen by the flanks of its clods. Laid flat over them the grain was foreshortened to
+            // thin strokes that all ran one way, as if combed: on a flank it is laid from that side.)
+            let bu = g_lu;
+            let bv = g_lv;
+            let bn = cross(bv, bu);
+            let sg = rot * dug.slope;
+            let nd = normalize(geo_n + sg - geo_n * dot(sg, geo_n));
+            let au = abs(dot(nd, bu));
+            let av = abs(dot(nd, bv));
+            let flank = crumb_w * smoothstep(0.24, 0.42, max(au, av));
+            if (flank > 0.01) {
+                let q3 = p3 + rot * dug.off * (1.0 / tile_far);
+                let gp = 1.3 * min(length(d3x), length(d3y));
+                g_lu = select(bu, bv, au > av);
+                g_lv = bn;
+                let hs = ground_layer(G_DESERT, vec2f(dot(q3, g_lu), dot(q3, bn)), vec2f(gp, 0.0), vec2f(0.0, gp), near_w, FAR_SOFT);
+                g_lu = bu;
+                g_lv = bv;
+                hard = GroundTex(mix(hard.a, hs.a, flank), mix(hard.b, hs.b, flank), mix(hard.w, hs.w, flank));
+            }
             let l = dot(hard.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(G_DESERT), vec3f(0.3, 0.6, 0.1));
             m.albedo *= mix(1.0, clamp(pow(l, 1.25), 0.25, 2.4), slip * (1.0 - 0.3 * melt_w));
             n = normalize(n + (hard.w - geo_n * dot(hard.w, geo_n)) * (1.2 * slip));
