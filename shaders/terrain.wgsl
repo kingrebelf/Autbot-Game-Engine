@@ -3720,9 +3720,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let keen = smoothstep(-0.25, 0.35, dr.x) * (1.0 - smoothstep(50.0, 140.0, dist));
         if (keen > 0.0) {
             let sa = tnoise3(wp, 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * 1.1), 1, 1u, 0x772u) + tnoise3(wpos_add(wp, wd * -1.1), 1, 1u, 0x772u);
-            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * ((0.27 + 0.08 * near_w) * keen * (1.0 - 0.8 * quilt));
+            gs += clamp(sa.yzw, vec3f(-3.0), vec3f(3.0)) * ((0.27 + 0.08 * near_w) * keen * (1.0 - 0.8 * quilt) * (1.0 - 0.6 * smoothstep(0.02, 0.12, seen_w)));
             snow_dip = 0.55 * keen * (1.0 - smoothstep(-0.9, 0.1, sa.x)) * (1.0 - 0.3 * near_w) * (1.0 - 0.3 * quilt)
-                * (1.0 - 0.65 * smoothstep(0.02, 0.12, seen_w));   // (more of it close by lay on the snow like stains, and seen low over the field like smoke)
+                * (1.0 - 0.85 * smoothstep(0.02, 0.12, seen_w));   // (more of it close by lay on the snow like stains, and seen low over the field like smoke)
         }
         // A stride away the wind's own ripples show, a hand or two apart and lying across it: a long slope up on one side, a
         // sharp crest and a short fall on the other, broken into short pieces that fork and die out. (Their number is counted
