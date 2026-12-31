@@ -36,6 +36,8 @@ fn heap(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, up: f32, round: bool) {
 fn basket(k: &mut Kb, r: &mut R, at: Vec3, a: f32, h: f32) {
     let m = plain(shade([0.45, 0.375, 0.27], r.range(0.8, 1.1)), 0.95);
     k.spun(at, &[(a * 0.80, 0.0), (a * 0.91, h * 0.44), (a * 0.88, h * 0.48), (a * 1.03, h * 0.93), (a * 0.88, h * 0.86)], 9, [1.0; 2], &m);
+    // (what lies deeper, dark between the things on top)
+    k.spun(at + Vec3::Y * h * 0.78, &[(a * 0.90, 0.0), (0.0, 0.002)], 9, [1.0; 2], &plain([0.12, 0.09, 0.06], 1.0));
     heap(k, r, at + Vec3::Y * h * 0.88, a * 0.90, a * 0.90, h * 0.35, true);
 }
 
