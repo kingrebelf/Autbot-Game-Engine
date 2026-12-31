@@ -3090,7 +3090,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
             rk.b = vec4f(rk.b.xy, clamp(rk.b.z + dot(rk_k, vec4f(-0.03, 0.0, 0.05, 0.25)), 0.05, 1.0), rk.b.w);
         }
         rk.a = vec4f(rk.a.rgb * bs.c.rgb, rk.a.a);
-        g = hblend(g, rk, rock_w);
+        // (rock that breaks through level ground: from further off its ledges and the earth between them run into each other.
+        // Chosen flake by flake, by the blurred scan, they painted open land like camouflage when seen from the air)
+        let level_k = smoothstep(25.0, 80.0, dist) * (1.0 - smoothstep(0.08, 0.20, slope));
+        let hr = hblend(g, rk, rock_w);
+        g = GroundTex(mix(hr.a, mix(g.a, rk.a, rock_w), level_k), mix(hr.b, mix(g.b, rk.b, rock_w), level_k), mix(hr.w, mix(g.w, rk.w, rock_w), level_k));
         // stones and moss cushions buried under the rock must not emboss it (bedrock looked scaly)
         proud *= 1.0 - rock_w;
         if (rock_moss > 0.0) {
