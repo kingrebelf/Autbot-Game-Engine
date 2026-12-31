@@ -4009,6 +4009,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The stronger daylight picture keeps its shade: evening grass and roads no longer drown in black, shaded asphalt is grey
   instead of navy, red rock is not blood red in the shade, and lips and cheeks are calmer. Dark red cars stay dark, office
   windows are less coloured, and oil on puddles shows.
+- Strongly coloured house and sign paint is deeper and duller, so red shop signs no longer glow, and red rock in evening
+  shade is calmer. The oil film on puddles in asphalt is no longer cancelled by a leftover line; it is rare and faint.
 - People: hair at the back of a head stays on the skin when the head is bowed or turned (it went with the head alone and
   sank into the neck: somebody who looked at a phone was bald up to the ears). Under long robes and gowns the shins are there,
   so a hem that swings up shows legs and not two empty shoes, and cloth no longer hangs in the air behind somebody who is set

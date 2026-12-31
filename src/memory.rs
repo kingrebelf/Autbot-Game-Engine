@@ -104,13 +104,17 @@ mod tests {
         let before = given_back();
         // SAFETY: plain calls into the allocator
         unsafe { mi_autbot_on_purged(Some(told)) };
-        for _ in 0..20 {
+        // (only one thread at a time may hand memory back and mimalloc sends the others away: beside other busy tests twenty
+        // tries in a row went by with nothing, so it goes by the clock)
+        let start = std::time::Instant::now();
+        while start.elapsed().as_secs() < 60 {
             drop(std::hint::black_box((0..8).map(|_| vec![1u8; 24 << 20]).collect::<Vec<_>>()));
             // SAFETY: as above
             unsafe { mi_collect(true) };
             if given_back() - before >= 64 << 20 {
                 break;
             }
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
         // SAFETY: as above
         unsafe { mi_autbot_on_purged(None) };
