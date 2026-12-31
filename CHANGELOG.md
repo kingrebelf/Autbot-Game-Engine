@@ -3537,6 +3537,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
 
+### Market halls with something to sell
+- The counters under a market hall are board tables on trestles, some under a cloth that hangs in folds with a band along its hem, with baskets, crates, sacks, jars or folded cloth on them and more waiting below. They were plain boxes in one colour.
+- Restaurants after dark: brighter lamps, more light on the tables, darker walls.
+
 ### Guests and warm light in restaurants and cafes
 - People sit at some of the tables behind the windows, more of them in the evening, and each lamp throws a warm pool on its table and the floor. After dark these rooms are dimmer and warmer than shops.
 - After dark their walls and ceilings stand back to about half, so the lamps and the tables under them carry the picture. The guests have full bodies from every side of the street, clothes that stand out from the panelling, and we see faces on one side of a table and backs of heads on the other.
