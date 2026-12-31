@@ -12,7 +12,7 @@
 
 use crate::geology::{self, GeoMap, GeoRules, Overview, H, NB, OFFSET, W};
 use crate::procgen::{mix, smoothstep, vnoise3, WPos};
-use glam::{IVec2, Vec2, Vec3};
+use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -118,7 +118,7 @@ pub fn cell_of(up: Vec3) -> (IVec2, Vec2) {
 /// pieces of ground that meet at a brook each drew its bank at their own. The angles are those of an anchor near by, the
 /// same for all who ask, and the way from it is added. Twin of the first lines of `geo_at` in planet.wgsl.
 pub fn cell_at(p: WPos) -> (IVec2, Vec2) {
-    let a = ((p.i + 32) >> 6) << 6;
+    let a: IVec3 = ((p.i + 32) >> 6) << 6;
     let af = a.as_vec3();
     let d = (p.i - a).as_vec3() + p.f;
     let (c, mut f) = cell_of(af.normalize());
@@ -726,17 +726,17 @@ struct ParIn { i: vec4i, f: vec4f, up: vec4f };
         let r = 320_000.0f64;
         let cells = 2048.0 / std::f64::consts::PI;
         for n in 0..400 {
-            let (lat, lon) = (-1.35 + 2.7 * ((n as f64 * 0.618_034) % 1.0), -3.1 + 6.2 * ((n as f64 * 0.754_878) % 1.0));
+            let (lat, lon) = (-1.35 + 2.7 * (n as f64 * 0.618_034).fract(), -3.1 + 6.2 * (n as f64 * 0.754_878).fract());
             let at = |k: f64| {
                 let (la, lo) = (lat + k * 0.06 / r, lon + k * 0.08 / (r * lat.cos()));
                 DVec3::new(lo.sin() * la.cos(), la.sin(), -lo.cos() * la.cos())
             };
-            let far = |d: DVec3| {
+            let far = |d: DVec3| -> glam::DVec2 {
                 let (c, f) = cell_at(WPos::from_d(d * r));
                 (c.as_dvec2() + f.as_dvec2()) / cells * r
             };
             let (c0, f0) = cell_of(at(0.0).as_vec3());
-            let old = (c0.as_dvec2() + f0.as_dvec2()) / cells * r;
+            let old: glam::DVec2 = (c0.as_dvec2() + f0.as_dvec2()) / cells * r;
             assert!((far(at(0.0)) - old).abs().max_element() < 0.4, "{lat} {lon}: {} {old}", far(at(0.0)));
             let mut good = 0;
             for k in 0..20 {
