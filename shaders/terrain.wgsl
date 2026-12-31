@@ -3651,11 +3651,18 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // (close by lying snow has an edge, a crust that breaks off in grains and tongues. All it follows is known a stride apart at
     // best, and it faded into the rock over a metre like mist)
-    if (edge_near > 0.0 && snow_amt > 0.0 && snow_amt < 1.0) {
-        let pxs = dist * G.screen.w;
-        let e1 = 0.55 * tnoise3(wp, 2, 0u, 0x7ddu).x + 0.35 * tnoise3(wp, 7, 0u, 0x7deu).x * (1.0 - smoothstep(0.04, 0.12, pxs)) + 0.30 * tnoise3(wp, 29, 0u, 0x7dfu).x * (1.0 - smoothstep(0.010, 0.03, pxs)) + 0.8 * (0.5 - g.a.a);
-        let sharp = edge_near * (1.0 - lip) * (1.0 - smoothstep(0.0, 0.10, fell)) * (1.0 - fresh);
-        snow_amt = mix(snow_amt, smoothstep(0.42, 0.58, snow_amt + 1.6 * e1 * snow_amt * (1.0 - snow_amt)), sharp);
+    let sharp = edge_near * (1.0 - lip) * (1.0 - smoothstep(0.0, 0.10, fell)) * (1.0 - fresh);
+    if (sharp > 0.0 && snow_amt > 0.0 && snow_amt < 1.0) {
+        // (each size of noise only where a pixel can show it and where it can still tip the scale)
+        let room = 1.6 * snow_amt * (1.0 - snow_amt);
+        var e1 = 0.8 * (0.5 - g.a.a);
+        if (abs(snow_amt - 0.5) < 0.08 + 1.3 * room) {
+            let pxs = dist * G.screen.w;
+            e1 += 0.55 * tnoise3(wp, 2, 0u, 0x7ddu).x;
+            if (pxs < 0.12) { e1 += 0.35 * tnoise3(wp, 7, 0u, 0x7deu).x * (1.0 - smoothstep(0.04, 0.12, pxs)); }
+            if (pxs < 0.03) { e1 += 0.30 * tnoise3(wp, 29, 0u, 0x7dfu).x * (1.0 - smoothstep(0.010, 0.03, pxs)); }
+        }
+        snow_amt = mix(snow_amt, smoothstep(0.42, 0.58, snow_amt + e1 * room), sharp);
     }
     // Where it ends above a brook the water has eaten in under it: a lip with a clean edge, and shade on the bank below.
     var lip_shade = 0.0;
@@ -3842,8 +3849,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // off the scan alone was a smear of browns.
     // (high up, frost has shattered the crowns of the ridges: grey, rough stone full of cracks. The bedded scan, laid from the
     // side on a back that is neither wall nor floor, ran over it like the grain of polished wood.)
-    let frost = rock_w * (1.0 - snow_amt) * snow_up * (1.0 - smoothstep(45.0, 90.0, dist)) * (1.0 - smoothstep(0.30, 0.48, slope)) * (1.0 - vsf.x);
-    if (frost > 0.01) {
+    let frost = rock_w * (1.0 - snow_amt) * snow_up * (1.0 - smoothstep(40.0, 70.0, dist)) * (1.0 - smoothstep(0.30, 0.48, slope)) * (1.0 - vsf.x);
+    if (frost > 0.03) {
         let fr = ground_layer(G_ROCK, uvf, dxf, dyf, near_w, FAR_SOFT);
         let gr = ground_layer(G_DESERT, uvf * 1.5, dxf * 1.5, dyf * 1.5, near_w, FAR_SOFT);
         let lw = vec3f(0.3, 0.6, 0.1);
