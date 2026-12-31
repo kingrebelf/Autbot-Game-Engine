@@ -61,8 +61,9 @@ pub fn coarse() -> Tile {
 pub fn lash() -> Tile {
     tile(13.0, 1.0, 0.5, 0.75)
 }
-pub fn brow() -> Tile {
-    tile(13.0, 1.0, 0.75, 1.0)
+/// Brow hairs: `few` of them, to be seen one by one, or as many as a pixel holds from afar.
+pub fn brow(few: bool) -> Tile {
+    if few { tile(13.0, 1.0, 0.875, 1.0) } else { tile(13.0, 1.0, 0.75, 0.875) }
 }
 pub fn coil(k: usize) -> Tile {
     let r = (k % 4) as f32 * 0.25;
@@ -308,7 +309,9 @@ pub fn atlas() -> image::RgbaImage {
     nap_of(&mut s, 13 * COL, 0, q, 81, 900);
     lock(&mut s, 13 * COL, COL, q, q, 82, &Lock { n: 24, half: [1.1, 1.9], bundles: 8, gather: 0.12, waves: 1.1, swing: 3.5, short: 0.6, late: 0.6, spread: 1.16, streak: 0.24 });
     lock(&mut s, 13 * COL, COL, 2 * q, q, 83, &Lock { n: 7, half: [2.6, 3.6], bundles: 3, gather: 0.75, waves: 0.0, swing: 0.0, short: 0.3, late: 0.0, spread: 1.16, streak: 0.24 });
-    lock(&mut s, 13 * COL, COL, 3 * q, q, 84, &Lock { n: 9, half: [0.75, 1.35], bundles: 6, gather: 0.15, waves: 0.0, swing: 0.0, short: 0.45, late: 0.4, spread: 1.16, streak: 0.24 });
+    lock(&mut s, 13 * COL, COL, 3 * q, q / 2, 84, &Lock { n: 9, half: [0.75, 1.35], bundles: 6, gather: 0.15, waves: 0.0, swing: 0.0, short: 0.45, late: 0.4, spread: 1.16, streak: 0.24 });
+    // (four to a ribbon, as thick as brow hairs are: nine fine ones ran together into a smudge)
+    lock(&mut s, 13 * COL, COL, 3 * q + q / 2, q / 2, 86, &Lock { n: 4, half: [2.6, 4.2], bundles: 4, gather: 0.0, waves: 0.0, swing: 0.0, short: 0.35, late: 0.3, spread: 1.16, streak: 0.24 });
     for k in 0..4 {
         coils(&mut s, 14 * COL, k * q, q, 91 + k as u64, [290, 260, 160, 75][k]);
     }
