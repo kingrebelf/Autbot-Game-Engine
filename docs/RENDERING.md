@@ -632,6 +632,8 @@ Any entity, primitives included, can be given a model for its plain materials th
   `"shading": "metal"` (strength 1 satin, 2 and more a mirror), glTF materials from their metallic factor and map.
   `"iridescent"`, `KHR_materials_iridescence`, one metallic car paint in four, coated office glass and oil on puddles add
   the interference colours of a thin film (`thin_film`), which shift with the angle of view.
+  Without ray tracing polished things mirror the ground they rest on, with their own shadow, and made-up houses and trees
+  round them, as cars do (`g_street`, `g_high`, `g_stature`; the foot is taken from the entity's scale).
 - **Sheen** (`material_layers`). Estevez and Kulla's "Charlie" distribution with Neubelt's visibility, plus a share
   of the ambient light at grazing angles: velvet and cloth light up at the rim. The base loses up to a fifth.
 - **Dirt and wet** (`material_layers`). An entity's `dirt` lays dust and grime in patches from noise in its own

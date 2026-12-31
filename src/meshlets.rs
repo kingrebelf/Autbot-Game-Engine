@@ -853,7 +853,9 @@ mod tests {
     #[allow(clippy::type_complexity)]
     fn scene(device: &wgpu::Device, queue: &wgpu::Queue, n: usize) -> (ClusterArena, Vec<u32>, Vec<Mat4>, Vec<crate::renderer::EntGpu>, Vec<Option<ClusterRange>>) {
         let a = grid(24);
-        let b = crate::scene::primitive_meshes().into_iter().find(|(n, _)| *n == "sphere").expect("sphere").1;
+        // (its own sphere, not the built-in one: with more triangles the lists outgrow the index buffer's ceiling, and then
+        // `prepare` rightly leaves one of them to the instanced path)
+        let b = crate::scene::sphere(24, 16);
         let mut cl = ClusterArena::new(device, 1024);
         cl.add(device, queue, 0, build(&a.vertices, &a.indices, 0, 0));
         cl.add(device, queue, 100_000, build(&b.vertices, &b.indices, a.vertices.len() as u32, 0));

@@ -4020,6 +4020,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   so a hem that swings up shows legs and not two empty shoes, and cloth no longer hangs in the air behind somebody who is set
   down on lower ground. The screen's shade lies lighter on pale cloth, and a swinging arm no longer takes over the shade of the
   body behind it: white sleeves had smudges like soot.
+- Polished things that are no cars (metal, chrome, pearl, varnish: `data.shading`) mirror the ground they stand on with
+  their own shadow on it, and the trees and houses round them, where they showed one flat colour below the horizon. The
+  built-in sphere, cylinder and cone have more sides, and coated office glass gives back a little less of the sky's blue.
 
 ## 0.1.0
 
