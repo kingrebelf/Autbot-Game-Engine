@@ -3736,7 +3736,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let lee = smoothstep(0.62, 0.68, ph) * (1.0 - smoothstep(0.72, 1.0, ph));
             let way = kv + 0.95 * b1.yzw + 2.0 * b2.yzw + 1.76 * b3.yzw;
             gs += way * (0.026 * rp * mix(1.3, -3.2, lee));
-            snow_dip += 0.38 * rp * lee;
+            snow_dip += 0.27 * rp * lee;
         }
         gs -= upb * dot(gs, upb);
         snow_n -= (rot * gs) * soft;
@@ -3941,7 +3941,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 let cw0 = crumb_w * (1.0 - smoothstep(0.045, 0.11, px_e * f32(per)));
                 if (cw0 <= 0.01) { continue; }
                 let knob = tnoise3(dug.at, per * 3, 0u, 0x7d8u);
-                let cb = ball_on(dug.at, per, 0x7cfu + u32(k), rot, geo_n, ray_e, px_e, 0.09, 0.36, min(0.03 + 0.72 * heap + 0.35 * aslant, 0.9) * select(1.0, 0.7, k == 0), clamp(2.6 * knob.x, -1.0, 1.0), 0.12);
+                let cb = ball_on(dug.at, per, 0x7cfu + u32(k), rot, geo_n, ray_e, px_e, 0.09, 0.36, min(0.03 + 0.72 * heap + 0.28 * aslant, 0.9) * select(1.0, 0.7, k == 0), clamp(2.6 * knob.x, -1.0, 1.0), 0.12);
                 let cw = cw0 * cb.on;
                 m.albedo *= (1.0 - 0.22 * cw0 * cb.shade) * mix(1.0, mix(0.72, 1.42, fract(cb.id * 37.0)) * (0.86 + 0.28 * clamp(dot(cb.n, up), 0.0, 1.0)), cw);
                 m.ao *= 1.0 - 0.25 * cw0 * cb.shade;
@@ -3958,7 +3958,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let hard = ground_layer(G_DESERT, uvf + vec2f(dot(o, g_lu), dot(o, g_lv)), dxf, dyf, near_w, FAR_SOFT);
             // (A bank seen along its side shows the flanks of its clods, not what is drawn on the flat between them: foreshortened,
             // the photograph was a field of thin strokes that all ran one way, as if combed. There the clods stand in for it.)
-            let hard_w = 1.0 - 0.72 * crumb_w * aslant;
+            let hard_w = 1.0 - 0.38 * crumb_w * aslant;
             let l = dot(hard.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(G_DESERT), vec3f(0.3, 0.6, 0.1));
             m.albedo *= mix(1.0, clamp(pow(l, 1.25), 0.25, 2.4), slip * hard_w * (1.0 - 0.3 * melt_w));
             n = normalize(n + (hard.w - geo_n * dot(hard.w, geo_n)) * (1.2 * slip * hard_w));
