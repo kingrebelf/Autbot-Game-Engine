@@ -2544,7 +2544,10 @@ fn trail_worn(uv: vec2f, fw: f32, wq: vec2f) -> f32 {
 fn yard_worn(inside: f32, fw: f32, wq: vec2f) -> f32 {
     let frayed = 0.22 * vn(wq * 0.9, 342u) + 0.16 * vn(wq * 3.1, 338u) + 0.10 * vn(wq * 9.0, 339u) * (1.0 - smoothstep(0.05, 0.15, fw));
     let island = 0.8 * smoothstep(0.25, 0.6, vn(wq * 0.33, 343u)) * smoothstep(0.75, 1.0, inside);
-    return smoothstep(0.12, 0.85, inside + frayed - island);
+    // (tufts stand on out in the bare earth, close along its edge and few further in: a clean wavy outline was the rim of a puddle
+    // of mud)
+    let clump = smoothstep(0.10, 0.42, vn(wq * 1.9, 346u) + 0.45 * vn(wq * 5.3, 347u) + 0.40 * vn(wq * 0.27, 348u) - 0.30 * inside);
+    return smoothstep(0.12, 0.85, inside + frayed - island - 0.85 * clump);
 }
 
 // Slopes of town earth worked out where they are made, metres up per metre of ground (east, south). Taken from the heights
