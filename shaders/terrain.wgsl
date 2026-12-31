@@ -3838,8 +3838,24 @@ fn terrain_material(i0: VOut) -> GroundMat {
             n = normalize(n + (gg - geo_n * dot(gg, geo_n)) * 0.85);
             let g2 = tnoise3(dug.at, 53, 0u, 0x7beu);
             m.albedo *= mix(1.0, mix(1.22, 0.50, smoothstep(0.15, 0.95, dug.deep)) * (1.0 + 0.40 * fine_e * g2.x), crumb_w);
-            let g2l = rot * g2.yzw;
-            n = normalize(n - (g2l - geo_n * dot(g2l, geo_n)) * (0.12 * fine_e * crumb_w));
+            // (the grit in it, as far as a pixel can show it)
+            let grit_w = crumb_w * (1.0 - smoothstep(2.0, 5.5, dist));
+            let g4 = tnoise3(dug.at, 131, 0u, 0x7d5u);
+            m.albedo *= 1.0 + 0.55 * grit_w * g4.x;
+            let g2l = rot * (g2.yzw * (0.22 * fine_e * crumb_w) + g4.yzw * (0.20 * grit_w));
+            n = normalize(n - (g2l - geo_n * dot(g2l, geo_n)));
+            // (and what has crumbled off it lies loose on top: without that it was dough)
+            let loose_w = crumb_w * fine_e;
+            if (loose_w > 0.01) {
+                let heap = smoothstep(-0.30, 0.30, tnoise3(wp, 2, 0u, 0x7d6u).x + 0.5 * tnoise3(wp, 7, 0u, 0x7d7u).x);
+                for (var k = 0; k < 2; k++) {
+                    let cb = ball_on(dug.at, select(14, 33, k == 1), 0x7cfu + u32(k), rot, geo_n, i.rel / dist, dist * G.screen.w, 0.08, 0.31, 0.10 + 0.75 * heap, clamp(2.2 * g2.x, -1.0, 1.0), 0.1);
+                    let cw = loose_w * cb.on;
+                    m.albedo *= (1.0 - 0.45 * loose_w * cb.shade) * mix(1.0, mix(0.80, 1.45, fract(cb.id * 37.0)), cw);
+                    m.ao *= 1.0 - 0.35 * loose_w * cb.shade;
+                    n = normalize(mix(n, normalize(cb.n - rot * g2.yzw * 0.35), 0.85 * cw));
+                }
+            }
             m.ao = mix(m.ao, 1.0 - 0.6 * dug.deep, crumb_w) * mix(1.0, 0.45 + 0.55 * dug.sun, crumb_w);
             m.albedo *= mix(1.0, 0.45 + 0.55 * dug.sun, crumb_w);
         }
