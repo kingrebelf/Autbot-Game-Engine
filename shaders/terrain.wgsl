@@ -2280,6 +2280,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (a cliff over the sea is rock down to its foot; the wall a brook has cut is the earth it cut through)
         let inland = smoothstep(0.5, 3.0, wl - body_sea(b));
         alluv *= 1.0 - smoothstep(0.32, 0.46, slope) * (1.0 - inland);
+        // (by a sea or a lagoon the plain can lie a metre or two over the water for kilometres, and that is meadow: only
+        // its rim is what the water has laid down)
+        let low = smoothstep(0.0003, 0.004, slope) * 0.8 + 0.2;
+        alluv *= mix(1.0 - smoothstep(wl + 1.0 * low, wl + 2.6 * low, h + 1.2 * low * (var2 - 0.5)), 1.0, inland);
         cut_bank = alluv * inland * smoothstep(0.06, 0.16, slope + 0.10 * (var2 - 0.5)) * smoothstep(0.05, 0.35, h - wl + 0.4 * (var2 - 0.5));
         rock_w *= 1.0 - 0.95 * alluv;
         // (where it lies flat it is the greenest ground there is: grass, sedge and weeds, up to the water)
@@ -2808,6 +2812,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let mixed = select(0.8, 0.8 - 0.45 * smoothstep(0.8, 1.6, rk_tint.r / max(rk_tint.g, 0.05)), peb_l == G_SHINGLE);
         pb.a = vec4f(pb.a.rgb * mix(vec3f(1.0), rk_tint, mixed), pb.a.a);
         pb.b = vec4f(pb.b.xyz, pb.b.w * mix(1.0, gap, 0.7)); var hm = hmask(g, pb, peb_w, 3.0);
+        // (from further off than single stones can be told apart gravel and earth run into each other. Stone by stone, by the
+        // blurred scan, they made hard-edged flakes a stride across: open land from the air was painted like camouflage)
+        hm.x = mix(hm.x, peb_w, smoothstep(25.0, 80.0, dist));
         // (close by a stone lies on the earth or in it: half through it showed as a stone under a skin of mud)
         // (and its outline is its own: against the earth's grain it came out ragged)
         let own_h = (peb_w * 2.0 - 1.0) * 1.0 + (pb.a.a - 0.42) * 3.0 + 0.5 - 1.5 * (1.0 - smoothstep(0.0, 0.12, peb_w));
