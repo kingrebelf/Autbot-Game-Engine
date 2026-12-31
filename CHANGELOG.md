@@ -3984,6 +3984,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Long robes: a heel no longer shows through the back of the hem of somebody who walks some ten metres away (their cloth is
   now worked out in every frame there). Wide sleeves of robes and kimonos hang from a raised arm instead of sticking out
   like a stiff bag. Chinos and other soft trousers hang flat between crotch, knee and shoe, without soft dents down the leg.
+- The back of a suit jacket is one cloth over both legs: in a stride half of its hem hung three centimetres under the other
+  half. Wide sleeves of robes and kimonos fall in few soft folds with an even inner edge, and nothing comes through a
+  kimono's collar on the shoulders any more, nor an arm through a loose sleeve.
 - Materials shine where they should, and colours are deeper. Metals now mirror in their own colour: gold, brass, copper and
   coloured metal no longer reflect plain grey. Car paint is darker and richer under a clear waxed coat, most blues and greens
   carry metal flakes, and one metallic car in four has a pearl paint that shifts colour with the angle. Thin films do the same on
