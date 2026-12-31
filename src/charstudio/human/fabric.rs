@@ -680,6 +680,14 @@ fn paint(kind: &str) -> Canvas {
         c.folds(a(0.7, 2.2), 4, 0.42, 2.2, 0.16, k * 2.5, 1.6, 101);
         c.folds(a(-1.5, 2.6), 3, 0.46, 1.8, -0.30, k * 2.2, 1.6, 102);
     }
+    if kind == "tunic" {
+        // what hangs from a belt falls in a few long soft folds, no two alike: without them a robe is a smooth tube. (Drawn, not
+        // hung: wider cloth sagged into ripples across)
+        for (m, seed) in [(1.0f32, 131u32), (-1.0, 141)] {
+            c.folds(t(1.15 * m, -3.6), 3, 0.72, 6.0, Q + 0.05 * m, k * 3.6, 2.6, seed);
+            c.folds(t(3.7 * m, -4.0), 3, 0.80, 6.4, Q - 0.04 * m, k * 3.8, 2.8, seed + 1);
+        }
+    }
     // (suiting is dyed evenly: clouds of it looked like dust on a dark back)
     c.finish(if matches!(kind, "suit" | "coat") { 0.008 } else if knit { 0.03 } else { 0.035 }, match kind { "suit" | "coat" => 0.5, "knitwear" => 0.3, "hoodie" => 0.8, "tee" => 0.8, _ => 1.0 });
     c.meet();

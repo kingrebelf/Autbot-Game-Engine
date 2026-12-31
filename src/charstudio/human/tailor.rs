@@ -45,8 +45,6 @@ pub struct Pattern {
     /// a skirt: laid out at the width of its hem and gathered in at the waist in this many folds (0: cut in one with
     /// the body)
     pub gather: f32,
-    /// long folds in cloth that hangs straight from a belt: how deep at the hem, in decimetres (0: none)
-    pub drape: f32,
     /// the lower edge is tucked in, or drawn in by ribbing: it is held in place
     pub tuck: bool,
     /// drawn in to the body from the lower edge up to so far above it, and how much (a waistband, ribbing)
@@ -81,7 +79,6 @@ impl Default for Pattern {
             hand: Hand { stiff: 0.25, rounds: 90, gap: 0.0025, grip: 0.5, wraps: false, bare: false },
             swing: 0.7,
             gather: 0.0,
-            drape: 0.0,
             tuck: false,
             band: [0.0; 2],
             full: 0.9,
@@ -519,15 +516,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
                 h -= dy;
             }
             let fold = if pat.gather > 0.0 { (a * pat.gather + (a * 3.0 + seed as f32).sin() * 1.3).cos() * (0.25 + pat.flare * 0.16) * k.min(0.5) * u } else { 0.0 };
-            // (a few, no two alike, that begin below the belt and stand out only: inwards are the legs)
-            let long = if pat.drape > 0.0 {
-                let s = (seed % 89) as f32;
-                let w = a * 5.0 + (a * 2.0 + s).sin() * 1.1 + 0.5 * k * (a * 3.0 + s * 1.7).sin();
-                (0.5 + 0.5 * w.cos()).powi(2) * (0.55 + 0.45 * (a * 2.0 + s * 2.3).sin()) * sstep(0.02, 0.75, k) * pat.drape * u
-            } else {
-                0.0
-            };
-            let r = long + want + pat.flare * u * k + fold;
+            let r = want + pat.flare * u * k + fold;
             let yy = yy + (v.p.y - top) * (1.0 - k);
             Vec3::new(a.sin() * r, yy, zc + a.cos() * r)
         });
