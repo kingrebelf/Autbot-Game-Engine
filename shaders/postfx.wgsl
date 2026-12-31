@@ -1030,7 +1030,11 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         c = l0 + (c - l0) * (1.0 + day * (0.06 * (1.0 - sat) - 0.22 * smoothstep(0.35, 0.85, sat) * smoothstep(-0.02, 0.10, max(c.g, c.b) - c.r)));
         let hi = l0 * l0 * l0;
         // (the curve strengthens what little blue the shade holds, most of all in the darkest tones, where it read as navy)
-        let navy = day * smoothstep(0.0, 0.10, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0));
+        // (what is blue itself keeps it: grey things under the sky are a little blue, the darker the more, up to 0.47 at a
+        // brightness of 0.06, 0.29 at 0.15, 0.1 at 0.35; navy cloth is well over that everywhere. Made grey as well, a blue
+        // jacket was bright blue in the sun and black where its shade began)
+        let dyed = smoothstep(0.0, 0.14, sat - max(0.55 - 1.6 * l0, 0.14));
+        let navy = day * smoothstep(0.0, 0.10, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0)) * (1.0 - dyed);
         c = mix(c, l0 * vec3f(0.97, 1.0, 1.05), 0.80 * navy);
         // (brown earth under the blue of an evening sky turned purple: its red and blue come down towards the green)
         // (what has more red as well as more blue than green gives up its blue, down to its green and no further: turned
@@ -1065,11 +1069,8 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         // (vivid red paint keeps its strength; red rock and earth in the shade give up more)
         let hold = -0.22 * mix(1.0, 0.1, red * smoothstep(0.62, 0.85, xs)) - 0.22 * red * (1.0 - smoothstep(0.18, 0.40, xl)) * (1.0 - smoothstep(0.62, 0.85, xs));
         let gain = mix(0.22 * (1.0 - xs) * smoothstep(0.08, 0.40, xl), hold, max(yellow, red));
-        // (asphalt and stone in the shade are lit by the sky alone; an eye standing there sees them grey. Blue paint stays, and
-        // so does navy cloth: it is as blue as they are at most, but its green lies nearer to its red than the sky's does.
-        // Greyed too, a blue jacket went black in clouds wherever it grew darker)
-        let sky = smoothstep(0.36, 0.50, (x.g - x.r) / max(x.b - x.r, 1e-3));
-        let cool = smoothstep(0.0, 0.05, x.b - x.r) * (1.0 - smoothstep(0.18, 0.38, xl)) * (1.0 - smoothstep(0.32, 0.42, xs)) * mix(1.0, sky, smoothstep(0.06, 0.14, xs));
+        // (asphalt and stone in the shade are lit by the sky alone; an eye standing there sees them grey. Blue paint and dyes stay)
+        let cool = smoothstep(0.0, 0.05, x.b - x.r) * (1.0 - smoothstep(0.18, 0.38, xl)) * (1.0 - smoothstep(0.50, 0.70, xs)) * (1.0 - dyed);
         c = clamp(xl + (x - xl) * (1.0 + punch * mix(gain, -0.50, cool)), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);
