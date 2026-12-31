@@ -367,8 +367,11 @@ fn walk_in_a_skirt(profile: serde_json::Value, swing: f32, fps: f32, mut look: i
             .collect();
         let hem = at.iter().map(|p| p.y).fold(f32::MAX, f32::min);
         // (each with how far in front the hindmost of its corners is at rest)
+        // (the outside alone: the inside is the same corners the other way round, and a pleat's would face forwards behind a leg)
+        let mut known = std::collections::HashSet::new();
         let cloth: Vec<([Vec3; 3], f32)> = tris
             .iter()
+            .filter(|t| { let mut k = **t; k.sort_unstable(); known.insert(k) })
             .filter(|t| t.iter().all(|i| (dress.start..dress.start + dress.count).contains(i)))
             .map(|t| (t.map(|i| at[(i - dress.start) as usize]), t.iter().map(|i| pos[*i as usize].z).fold(f32::MAX, f32::min)))
             .collect();

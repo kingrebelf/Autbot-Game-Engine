@@ -358,9 +358,12 @@ fn carry_cost() {
 #[test]
 fn straps_lie_on_the_shoulders_of_a_jacket() {
     let mut bad = vec![];
-    for (seed, detail, top) in [(3u64, "crowd", "jacket"), (3, "standard", "jacket"), (8, "crowd", "sweater"), (21, "crowd", "suit"), (21, "standard", "suit"), (5, "crowd", "tshirt")] {
+    let some = [(3u64, "standard", "jacket"), (8, "crowd", "sweater"), (21, "crowd", "suit"), (21, "standard", "suit")];
+    for (seed, detail, top) in some.into_iter().chain((1..15).flat_map(|s| [(s, "crowd", "tshirt"), (s, "crowd", "jacket")])) {
         let m = model_of(json!({"seed": seed, "detail": detail, "year": 2020, "clothing": [top, "jeans", "shoes"]}));
         let rig = Rig::new(m).unwrap();
+        // (long hair is raised over a strap when it is drawn, see `straps`)
+        let hair: Vec<_> = m.prims.iter().filter(|p| p.material.contains("hair") || p.material.contains("strand")).map(|p| p.start..p.start + p.count).collect();
         let pack = models::make(Thing::Backpack, 0, Some(&rig));
         let (s, k) = (rig.shoulder(), rig.k);
         // (the upper face of what lies on top of the shoulders, before the sack, and the way it looks)
@@ -372,15 +375,15 @@ fn straps_lie_on_the_shoulders_of_a_jacket() {
             m.skin(&p, &mut skin);
             let x = places(&rig, &Held::with(Thing::Backpack.bit(), 1), &p)[0].1;
             let low = x.transform_point3(s).y - 0.15;
-            let cloth: Vec<[Vec3; 3]> = m.rest.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| Vec3::from(skin[i as usize].pos))).filter(|t| t[0].y > low && t[0].y < low + 0.3).collect();
-            // (its edges may touch the cloth: a quarter to a half of it lay under. From 3 cm under it, how far out the outermost cloth is)
+            let cloth: Vec<[Vec3; 3]> = m.rest.indices.chunks_exact(3).filter(|t| !hair.iter().any(|h| h.contains(&t[0]))).map(|t| [t[0], t[1], t[2]].map(|i| Vec3::from(skin[i as usize].pos))).filter(|t| t[0].y > low && t[0].y < low + 0.3).collect();
+            // (its edges may touch the cloth: a quarter to a half of it lay under, on some bodies. From 3 cm under it, how far out the outermost cloth is)
             let mut up: Vec<f32> = over.iter().map(|(q, n)| (x.transform_point3(*q), x.transform_vector3(*n))).map(|(q, n)| 0.03 - Rig::over(&cloth, q - n * 0.03, n, 0.06)).collect();
             up.sort_by(f32::total_cmp);
             let under = up.iter().filter(|d| **d < 0.0).count() as f32 / up.len() as f32;
             let high = up[up.len() * 9 / 10];
-            println!("STRAP {detail} {top} {clip} {t}: {:.0} % under the cloth, {:.0} mm above it, {} places", under * 100.0, high * 1000.0, up.len());
-            if under > 0.22 || high > 0.035 {
-                bad.push(format!("{detail} {top} {clip} {t}: {:.0} % under, {:.0} mm above", under * 100.0, high * 1000.0));
+            println!("STRAP {seed} {detail} {top} {clip} {t}: {:.0} % under the cloth, {:.0} mm above it, {} places", under * 100.0, high * 1000.0, up.len());
+            if under > 0.12 || high > 0.035 {
+                bad.push(format!("{seed} {detail} {top} {clip} {t}: {:.0} % under, {:.0} mm above", under * 100.0, high * 1000.0));
             }
         }
     }
