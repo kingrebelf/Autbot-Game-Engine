@@ -1268,6 +1268,7 @@ fn tnoise3(p: WPos, k: i32, n: u32, s: u32) -> vec4f {
     return textureSampleLevel(noise_vol, noise_samp, (vec3f(l.c & vec3i(31)) + l.f) * (1.0 / 32.0) + fract(f32(s) * vec3f(0.7549, 0.5698, 0.4302)), 0.0);
 }
 
+var<private> dbg_m: vec3f;
 const G_LITTER: i32 = 0;
 const G_NEEDLES: i32 = 1;
 const G_SOIL: i32 = 2;
@@ -2449,6 +2450,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let mu = tnoise3(wp, 1, 0u, 0x7d3u).x + 0.8 * tnoise3(wp, 3, 0u, 0x7d4u).x + 0.35 * tnoise3(wp, 7, 0u, 0x7d5u).x;
         // (only where snow melts into it: on a dry bank it took the last stones of a spot and left it bare and brown)
         let mud = 0.94 * max(smoothstep(snow_l.x, snow_l.y, hc + var1 * 120.0), smoothstep(0.1, 0.4, bs.d.z)) * smoothstep(0.0, 0.50, mu + 1.6 * smoothstep(0.03, 0.22, h - wl) + 1.6 * smoothstep(0.20, 0.45, h - wl)) * max(smoothstep(0.02, 0.07, bank_slope), smoothstep(0.05, 0.20, h - wl)) * smoothstep(-0.10, 0.02, h - wl) * (1.0 - smoothstep(1.8, 2.6, h - wl)) * smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(30.0, 60.0, dist));
+        dbg_m = vec3f(mud, 0.0, smoothstep(0.02, 0.07, bank_slope));
         peb_w *= 1.0 - mud;
         soil_w = max(soil_w, mud);
         earth_w = max(earth_w, mud);
@@ -3699,6 +3701,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             m.albedo = mix(m.albedo, vec3f(0.20, 0.145, 0.095), 0.8 * root);
         }
     }
+    let zz = i32(i.clip.y / 40.0) % 3; if (snow_amt < 0.5) { if (zz == 0) { m.albedo = dbg_m * 0.4; } if (zz == 1) { m.albedo = vec3f(peb_w, soil_w, smoothstep(1.8, 2.6, h - wl)) * 0.4; } }
     if (sod + hang > 0.0) {
         let bare = 1.0 - snow_amt;
         m.albedo *= mix(vec3f(1.0), vec3f(0.62, 0.60, 0.56), 0.8 * sod * bare) * (1.0 - 0.60 * hang * bare);
