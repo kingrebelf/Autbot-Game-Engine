@@ -3816,6 +3816,37 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.albedo *= 1.0 + shelf_w * (0.30 * s0.x + few * (0.20 * s1.x + 0.16 * s2.x));
         m.ao *= 1.0 - 0.30 * clamp(out, 0.0, 1.0);
     }
+    // Rock faces part along their beds and along joints that stand on them: blocks of a stride, of a room and of a house, each
+    // a little turned and of its own tone, a dark crack between, the bed above throwing its shade on the one below. From 20 m
+    // off the scan alone was a smear of browns.
+    let blk_face = rock_w * (1.0 - snow_amt) * (1.0 - ice_w) * (1.0 - vsf.x) * smoothstep(0.10, 0.26, max(slope, tri_slope)) * smoothstep(9.0, 28.0, dist);
+    if (blk_face > 0.01) {
+        let foot = wpos_add(wp, (up * rot) * (-h));
+        let across = cross(up, geo_n);
+        let climb = up - geo_n * dot(up, geo_n);
+        for (var k = 0u; k < 3u; k++) {
+            let size = select(select(1.0, 4.0, k == 1u), 16.0, k == 2u);
+            let w0 = blk_face * (1.0 - smoothstep(0.07 * size, 0.20 * size, bed_px)) * select(1.0, 0.75, k == 2u);
+            if (w0 <= 0.01) { continue; }
+            // (they come and go: beside them the face is whole)
+            let cov = w0 * smoothstep(-0.30, 0.12, tnoise3(wp, 1, 3u + 2u * k, 0x7e4u + k).x);
+            if (cov <= 0.01) { continue; }
+            var y = (bed_y + 0.12 * size * tnoise3(wp, 1, 2u * k, 0x7e7u).x) / (0.62 * size);
+            y += 0.30 * sin(1.7 * y + 1.3) + 0.15 * sin(4.1 * y);
+            let bed_i = floor(y);
+            let f = y - bed_i;
+            let c = cells3n(foot, 1, 2u * k, 0x7eau + 7u * (u32(i32(bed_i) + 4096) & 1023u) + k);
+            let hair = max(0.030, 1.3 * bed_px / size);
+            let soft = min(1.0, 0.045 / hair + 0.25);
+            let crack = max(1.0 - smoothstep(0.3 * hair, hair, c.d), 0.8 * (1.0 - smoothstep(0.5 * hair, 1.6 * hair, min(f, 1.0 - f))));
+            // (how far this bed stands back under the next)
+            let back = fract(sin((bed_i + 1.0) * 12.9898) * 43758.547);
+            let shade = smoothstep(1.0 - 0.45 * back, 1.0, f) * back;
+            m.albedo *= mix(1.0, mix(0.80, 1.22, c.id) * (1.0 - 0.62 * soft * crack) * (1.0 - 0.42 * shade), cov);
+            m.ao *= 1.0 - cov * (0.45 * soft * crack + 0.30 * shade);
+            n = normalize(n + (across * (0.75 * (fract(c.id * 37.0) - 0.5)) + climb * (0.55 * (fract(c.id * 91.0) - 0.45) - 0.35 * shade)) * cov);
+        }
+    }
     // (how much this is a brook's cut bank. The scan's grain is drawn out down the slope there, brushed streaks: crumbs stand
     // in for it, below)
     let slip = max(side, min(earth_w, soil_w)) * (1.0 - snow_amt) * (1.0 - smoothstep(35.0, 80.0, dist)) * (1.0 - drowned);
