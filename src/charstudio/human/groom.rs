@@ -240,11 +240,12 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let nape = 6.66 + 0.10 * (1.0 - sstep(0.0, 0.30, x)) * (0.4 + line[2]) + wob;
     let ear = 0.10 + 0.17 * sstep(6.85, 7.40, q.y) + wob + 0.005 * (q.y * 37.0 + line[0] * 9.0).sin();
     let behind = sstep(ear + 0.09, ear - 0.10, q.z) * sstep(nape, nape + 0.36, q.y);
-    let over = sstep(7.38, 7.54, q.y + wob);
+    // (down to where the ear begins: a centimetre higher, bare skin shone between ear and hair, as a bright speck)
+    let over = sstep(7.29, 7.45, q.y + wob);
     let w = sstep(0.35, 0.62, q.z);
     let grow = behind.max(over) * (1.0 - w) + front.max(burn) * w;
     // (none on the ears themselves)
-    let off = if q.y > 7.6 { 1.0 } else if q.z > 0.62 { sstep(0.82, 0.78, x) } else { sstep(0.79, 0.75, x) };
+    let off = if q.y > 7.6 { 1.0 } else if q.z > 0.62 { sstep(0.82, 0.78, x) } else { sstep(0.78, 0.745, x) };
     let crown = b * b * 1.1 * sstep(0.62, 0.25, ((q - Vec3::new(0.0, 8.42, 0.0)) * Vec3::new(1.0, 0.8, 1.0)).length());
     grow * off * (1.0 - crown.min(0.93))
 }

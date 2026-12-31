@@ -4055,6 +4055,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   that is blue by itself keeps its blue, and it is duller.
 - Kimonos are made of cotton, not of satin that shone like copper in a low sun, and their back seam stays closed in a
   stride: the two sides of it went with different legs, and it opened in black slits.
+- Cropped hair thins out into single hairs at the forehead and round the ears instead of ending in a soft dark edge, and
+  it grows down to the ear: a finger of bare skin shone between the two.
 
 ## 0.1.0
 
