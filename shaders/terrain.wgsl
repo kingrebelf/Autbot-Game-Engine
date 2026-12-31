@@ -1820,23 +1820,37 @@ fn strewn(p: WPos, per: i32, n: u32, s: u32) -> vec4f {
 // one, `lump` -1..1: how it bulges here. On it 0..1, its id, the shade it lays round itself, and the way it faces.
 struct Ball { on: f32, id: f32, shade: f32, n: vec3f }
 fn ball_on(p: WPos, per: i32, s: u32, rot: mat3x3f, gn: vec3f, ray: vec3f, px: f32, lo: f32, hi: f32, share: f32, lump: f32) -> Ball {
-    let c = strewn(p, per, 0u, s);
-    let size = fract(c.w * 7.0);
-    let r = mix(lo, hi, size * size);
-    if (fract(c.w * 13.0) >= share) { return Ball(0.0, c.w, 0.0, gn); }
-    let v = rot * c.xyz;
-    let flat_v = v - gn * dot(v, gn);
-    let q = flat_v + gn * (r * mix(-0.25, 0.45, fract(c.w * 31.0)));
-    let along = dot(q, ray);
-    let miss = q - ray * along;
-    let rr = r * (1.0 + 0.20 * lump);
-    let far_ = length(miss);
-    let ball = normalize(-miss - ray * sqrt(max(rr * rr - far_ * far_, 0.0)) + gn * (0.001 * r));
-    // (only what stands out of the ground, and only on this side of it)
-    let over = dot(q + ball * rr, gn);
-    let aa = clamp(px * f32(per), 0.06 * r, 0.5 * r);
-    let on = (1.0 - smoothstep(rr - aa, rr + 0.5 * aa, far_)) * step(along, r) * smoothstep(-0.02 * r, 0.10 * r, over);
-    return Ball(on, c.w, (1.0 - on) * (1.0 - smoothstep(0.75 * r, 1.45 * r, length(flat_v))), ball);
+    let l = lattice(p, per, 0u, vec3i(0));
+    let base = vec3i(select(vec3f(0.0), vec3f(-1.0), l.f < vec3f(0.5)));
+    var best = Ball(0.0, 0.0, 0.0, gn);
+    var near_t = 9.0;
+    // (every one within reach is tried, not the nearest only: that one's cell ended in the middle of its neighbour)
+    for (var k = 0; k < 8; k++) {
+        let off = base + vec3i(k & 1, (k >> 1u) & 1, k >> 2u);
+        let h = hash3(l.c + off, s);
+        let id = f32(h >> 24u) / 255.0;
+        if (fract(id * 13.0) >= share) { continue; }
+        let v = rot * (vec3f(off) + vec3f(f32(h & 0x3ffu), f32((h >> 10u) & 0x3ffu), f32((h >> 20u) & 0x3ffu)) * (0.7 / 1023.0) + 0.15 - l.f);
+        let deep = dot(v, gn);
+        if (abs(deep) > 0.32) { continue; }
+        let size = fract(id * 7.0);
+        let r = mix(lo, hi, size * size);
+        let flat_v = v - gn * deep;
+        let q = flat_v + gn * (r * mix(-0.45, 0.35, fract(id * 31.0)));
+        let along = dot(q, ray);
+        let miss = q - ray * along;
+        let rr = r * (1.0 + 0.16 * lump);
+        let far_ = length(miss);
+        best.shade = max(best.shade, 1.0 - smoothstep(0.75 * r, 1.45 * r, length(flat_v)));
+        if (far_ > 1.3 * r || along > r || along > near_t) { continue; }
+        let ball = normalize(-miss - ray * sqrt(max(rr * rr - far_ * far_, 0.0)) + gn * (0.001 * r));
+        // (only what stands out of the ground)
+        let aa = clamp(px * f32(per), 0.06 * r, 0.5 * r);
+        let on = (1.0 - smoothstep(rr - aa, rr + 0.5 * aa, far_)) * smoothstep(-0.02 * r, 0.10 * r, dot(q + ball * rr, gn));
+        if (on > best.on) { best.on = on; best.id = id; best.n = ball; near_t = along; }
+    }
+    best.shade *= 1.0 - best.on;
+    return best;
 }
 
 // One layer of fallen leaves lying on the ground, one to a cell of 1 / per m: how far inside the nearest leaf this point is
@@ -3580,7 +3594,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let k1 = tnoise3(wp, 13, 0u, 0x7cau).x;
             let k2 = tnoise3(wp, 37, 0u, 0x7cbu).x + 0.8 * tnoise3(wp, 89, 0u, 0x7ccu).x * (1.0 - smoothstep(3.0, 7.0, dist));
             snow_amt = clamp(snow_amt + grain_w * smoothstep(0.02, 0.15, snow_amt) * (1.0 - smoothstep(0.85, 0.98, snow_amt)) * (0.16 * k1 + 0.22 * k2), 0.0, 1.0);
-            let cb = ball_on(wp, 11, 0x7cdu, rot, geo_n, i.rel / dist, dist * G.screen.w, 0.10, 0.34, 0.75 * smoothstep(0.03, 0.40, snow_amt), clamp(1.4 * k2, -1.0, 1.0));
+            let cb = ball_on(wp, 11, 0x7cdu, rot, geo_n, i.rel / dist, dist * G.screen.w, 0.08, 0.30, 0.60 * smoothstep(0.03, 0.40, snow_amt), clamp(1.4 * k2, -1.0, 1.0));
             clod = cb.on * grain_w * (1.0 - smoothstep(0.42, 0.58, snow_amt));
             clod_n = cb.n;
         }
@@ -3787,7 +3801,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let o1 = clamp((cl.id - cl.id2) * 3.0, -1.0, 1.0);
         let o2 = clamp((cs.id - cs.id2) * 3.0, -1.0, 1.0);
         let cg = rot * (cl.dir * (r1 * max(o1, 0.0)) + cs.dir * (0.6 * r2 * max(o2, 0.0)));
-        n = normalize(n + (cg - geo_n * dot(cg, geo_n)) * (0.75 * broken));
+        n = normalize(n + (cg - geo_n * dot(cg, geo_n)) * (0.50 * broken));
         let dark = max(r1 * max(-o1, 0.0), 0.7 * r2 * max(-o2, 0.0));
         m.albedo *= mix(1.0, (0.80 + 0.36 * cl.id) * (0.90 + 0.20 * mix(0.5, cs.id, fine)) * (1.0 - 0.30 * dark), broken);
         m.albedo *= 1.0 + 0.14 * slip * clamp(c1.x, -1.0, 1.0);
@@ -3813,12 +3827,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let px = dist * G.screen.w;
             for (var k = 0; k < 2; k++) {
                 let big = k == 1;
-                let b1 = ball_on(wp, select(7, 3, big), select(0x7b6u, 0x7bfu, big), rot, geo_n, look, px, select(0.07, 0.09, big), select(0.30, 0.27, big), select(0.18 + 0.55 * bed_s, 0.12 + 0.40 * bed_s, big), clamp(c3.x, -1.0, 1.0));
+                let b1 = ball_on(wp, select(7, 3, big), select(0x7b6u, 0x7bfu, big), rot, geo_n, look, px, select(0.07, 0.09, big), select(0.30, 0.27, big), select(0.10 + 0.50 * bed_s, 0.05 + 0.32 * bed_s, big), clamp(c3.x, -1.0, 1.0));
                 let w = near_e * select(fine, 1.0, big);
                 if (w * (b1.on + b1.shade) <= 0.0) { continue; }
                 m.albedo *= 1.0 - 0.40 * w * b1.shade;
                 m.ao *= 1.0 - 0.45 * w * b1.shade;
-                let own = mix(vec3f(0.060, 0.052, 0.045), vec3f(0.150, 0.130, 0.108), fract(b1.id * 37.0)) * mix(1.0, 0.55, smoothstep(0.01, 0.20, wet_band));
+                let own = mix(vec3f(0.060, 0.052, 0.045), vec3f(0.150, 0.130, 0.108), fract(b1.id * 37.0)) * (1.0 + 0.35 * tnoise3(wp, 61, 0u, 0x7ceu).x) * mix(1.0, 0.55, smoothstep(0.01, 0.20, wet_band));
                 // (earth sticks to it, most of it below)
                 let dusty = clamp(0.35 - 0.5 * dot(b1.n - geo_n, up) + 0.5 * tnoise3(wp, 31, 0u, 0x7c9u).x, 0.0, 0.85);
                 m.albedo = mix(m.albedo, mix(own, m.albedo, dusty), w * b1.on);
