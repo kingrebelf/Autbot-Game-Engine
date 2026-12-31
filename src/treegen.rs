@@ -1931,7 +1931,9 @@ fn emit_card_pair(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: 
         // (emit_card adds each one's own roll)
         let turn = if k == 0 { 0.0 } else { std::f32::consts::FRAC_PI_2 + card_roll(tint(0.0)) - card_roll(tint(1.0)) + 0.5 * (h(7.0) - 0.5) };
         let side = side * turn.cos() + side.cross(along) * turn.sin();
-        let part = LeafCard { base: c.base + c.along * c.len * (0.02 + 0.30 * kf), along, side, len: c.len * (0.70 + 0.12 * h(kf + 5.0)), width: c.width * 0.76, tint: tint(kf) };
+        // (long and short, broad and slender: a crown of equal ones is a bunch of round clumps)
+        let size = 0.54 + 0.46 * h(kf + 5.0);
+        let part = LeafCard { base: c.base + c.along * c.len * (0.02 + 0.30 * kf), along, side, len: c.len * size, width: c.width * (0.60 + 0.32 * h(kf + 11.0)) * (0.6 + 0.4 * size / 0.76), tint: tint(kf) };
         emit_card(mesh, &part, scale, bent, layer, lod, nrm, ao, wind);
     }
 }
@@ -1940,12 +1942,15 @@ fn emit_card_pair(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: 
 /// petioles, alternating left and right and crowding towards the tip, each with its own
 /// tilt and droop. Replaces one twig-cluster card.
 #[allow(clippy::too_many_arguments)]
-fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: u32, curl: bool, flat: bool, twig: Option<(&TubeStyle, usize)>, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
+fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: u32, young: bool, curl: bool, flat: bool, twig: Option<(&TubeStyle, usize)>, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
     let h = |k: f32| ((c.tint * 91.7 + k * 12.9898).sin() * 43758.547).fract().abs();
     let face = c.side.cross(c.along).normalize_or_zero();
     let axis = |t: f32| c.base + c.along * c.len * 0.85 * t + face * (t * (1.0 - t) * 4.0) * c.len * 0.06 - Vec3::Y * t * t * c.len * 0.07;
+    // (`young`: a sapling's few leaves stand apart, so one sees what each hangs on; they look every way and are deep green)
+    let stout = if young { 1.45 } else { 1.0 };
+    let loose = if young { 2.0 } else { 0.9 };
     if let Some((st, segs)) = twig {
-        let pts: Vec<(Vec3, f32)> = (0..=segs).map(|j| (axis(j as f32 / segs as f32), 0.0032 - 0.0020 * j as f32 / segs as f32)).collect();
+        let pts: Vec<(Vec3, f32)> = (0..=segs).map(|j| (axis(j as f32 / segs as f32), (0.0032 - 0.0020 * j as f32 / segs as f32) * stout)).collect();
         tube(mesh, &pts, 3, st, &|_| ao, &|_| wind * 0.5);
     }
     for j in 0..leaves {
@@ -1957,7 +1962,7 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
         let sgn = if j % 2 == 0 { 1.0 } else { -1.0 };
         let dir = if last { c.along + face * (h(jf + 7.0) - 0.5) * 0.4 } else { c.along * (0.35 + 0.4 * h(jf + 3.0)) + c.side * sgn * (0.75 + 0.3 * h(jf + 5.0)) + face * (h(jf + 7.0) - 0.45) * 0.7 };
         let dir = (dir - Vec3::Y * 0.12).normalize_or_zero();
-        let mut lside = dir.cross(face + c.side * sgn * (h(jf + 9.0) - 0.5) * 0.9 + c.along * (h(jf + 11.0) - 0.5) * 0.5).normalize_or_zero();
+        let mut lside = dir.cross(face + c.side * sgn * (h(jf + 9.0) - 0.5) * loose + c.along * (h(jf + 11.0) - 0.5) * 0.5).normalize_or_zero();
         if lside == Vec3::ZERO {
             lside = c.side;
         }
@@ -1967,7 +1972,7 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
         let w = len * 0.5;
         // no two leaves the same green: young ones paler and yellower, old ones dark and dull
         // (and those by the bough hang in the shade of those at the shoot's tip)
-        let shade = 0.50 + 0.30 * t + 0.28 * h(jf + 15.0);
+        let shade = if young { 0.40 + 0.20 * t + 0.34 * h(jf + 15.0) } else { 0.50 + 0.30 * t + 0.28 * h(jf + 15.0) };
         let ao = ao * (0.55 + 0.45 * t);
         let tint = Vec3::new(shade * (0.84 + 0.24 * h(jf + 17.0)), shade, shade * (0.72 + 0.28 * h(jf + 19.0)));
         // a shrub always carries a few leaves that are done: browned, curled up and hanging
@@ -2242,7 +2247,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 let (size, leaves) = if sp.leaf == LEAF_MAPLE { (0.80, 46) } else { (1.05, 36) };
                 // (and shoots differ: big leaves in the shade and on young wood, small ones in the sun)
                 let size = size * (0.74 + 0.52 * (c.tint * 5.3).fract());
-                emit_spray(&mut mesh, c, layer, c.len * frac * size, leaves, false, c.base.y >= fold_y, Some((&st, if c.base.y >= fold_y { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3));
+                emit_spray(&mut mesh, c, layer, c.len * frac * size, leaves, false, false, c.base.y >= fold_y, Some((&st, if c.base.y >= fold_y { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3));
                 let v1 = mesh.vertices.len();
                 emit_card_pair(&mut mesh, c, d.card_scale, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 for v in &mut mesh.vertices[v0..v1] {
@@ -2253,9 +2258,9 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 }
             }
             Some((layer, frac)) if small => {
-                let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
+                let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: if sp.form == Form::Sapling { 0.90 } else { 1.0 }, ..TS };
                 let (big, leaves) = if sp.form == Form::Sapling { (0.98, 9) } else { (1.35, 6) };
-                emit_spray(&mut mesh, c, layer, c.len * frac * if sp.leaf <= LEAF_MAPLE { big / BOUGH } else { big }, leaves, false, false, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
+                emit_spray(&mut mesh, c, layer, c.len * frac * if sp.leaf <= LEAF_MAPLE { big / BOUGH } else { big }, leaves, sp.form == Form::Sapling, false, false, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
             }
             // high in the crown nobody sees the cupping: half the triangles
             _ => {
@@ -3131,7 +3136,10 @@ fn twigs_mesh(sp: &Species, lod: u32) -> Mesh {
         let start = Vec3::new(g.rng.range(-0.6, 0.6), 0.025, g.rng.range(-0.6, 0.6));
         let len = g.rng.range(0.7, 1.7);
         let r = g.rng.range(0.009, 0.022);
-        let pts = g.path(start, dir, len, r, r * 0.30, 6, 0.24, 0.0, 0.0, 1.0);
+        let mut pts = g.path(start, dir, len, r, r * 0.30, 6, 0.24, 0.0, 0.0, 1.0);
+        for q in &mut pts {
+            q.1 *= g.rng.range(0.80, 1.22); // (knots, old scars)
+        }
         let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod, moss: 0.3, flare: 0.0, flare_seed: 0.0, base_r: r, tint: 1.0, ..TS };
         tube(&mut mesh, &pts, if lod == 0 { 5 } else { 3 }, &st, &ao, &nowind);
         if lod == 0 {
@@ -3143,6 +3151,12 @@ fn twigs_mesh(sp: &Species, lod: u32) -> Mesh {
                 tube(&mut mesh, &sub, 3, &st, &ao, &nowind);
             }
         }
+    }
+    // bark that has come off in places, damp dark stretches: even in the shade no smooth rod
+    for v in &mut mesh.vertices {
+        let q = Vec3::from(v.pos) * 9.0;
+        let k = 0.62 + 0.38 * (q.x + 1.7 * (q.z * 1.3).sin()).sin() * (q.z * 1.1 - 0.8 * q.x + q.y * 40.0).cos();
+        v.color = (v.color & !0xff) | ((v.color & 0xff) as f32 * k.clamp(0.3, 1.0)) as u32;
     }
     mesh
 }

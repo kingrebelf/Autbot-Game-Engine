@@ -1780,7 +1780,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         let own = rand_u(sid * 23u + 9u);
         // (sagebrush keeps its silver leaves through any drought, and bunch grass is straw already)
         if ((mat == MAT_LEAF && (inst.packed & 0x3fu) < 62u) || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u)) {
-            let d = dryk * (0.45 + 0.55 * own);
+            let d = dryk * (0.64 + 0.36 * own);
             let lum = dot(tint, vec3f(0.3, 0.55, 0.15));
             tint = mix(tint, mix(tint, vec3f(lum), 0.35) * vec3f(2.05, 0.94, 0.42), d);
             if (arch.bound.z >= 3.0) {
@@ -2814,10 +2814,12 @@ fn spray_lace(i: VOut) -> f32 {
 
 // The layers that hold one leaf each (vegtex.rs), not a spray of them.
 fn single_leaf(layer: i32) -> bool { return layer >= 13 && layer <= 17; }
+// The sprays of a broadleaf on one flat card (oak, birch, beech, maple, acacia, bamboo, willow): pushed aside as a whole too.
+fn flat_spray(layer: i32) -> bool { return layer < 4 || layer == 23 || layer == 24 || layer == 26; }
 // A single leaf that comes too near the eye for its size (some 12 degrees long) is pushed aside: 0 gone, 1 there. The whole
 // leaf at once, each at its own moment: one that thinned out over half a metre hung there like a ghost of gauze. A leaf is flat
 // on either side of its midrib, so from any pixel of it the screen derivatives lead to its middle and to its length.
-fn leaf_aside(i: VOut, duv1: vec2f, duv2: vec2f) -> f32 {
+fn leaf_aside(i: VOut, duv1: vec2f, duv2: vec2f, spray: bool) -> f32 {
     let dp1 = dpdx(i.rel);
     let dp2 = dpdy(i.rel);
     let det = duv1.x * duv2.y - duv1.y * duv2.x;
@@ -2826,7 +2828,7 @@ fn leaf_aside(i: VOut, duv1: vec2f, duv2: vec2f) -> f32 {
     let mid = i.rel + (dp1 * (c.x * duv2.y - c.y * duv2.x) + dp2 * (duv1.x * c.y - duv1.y * c.x)) / det;
     let long = length(dp2 * duv1.x - dp1 * duv2.x) / abs(det);
     let own = fract(dot(round(i.color * 255.0), vec3f(1.0, 17.0, 59.0)) * 0.6180340);
-    let to = clamp(long * 4.8, 0.30, 1.10) * (0.85 + 0.30 * own);
+    let to = select(clamp(long * 4.8, 0.30, 1.10), clamp(long * 0.70, 0.30, 0.75), spray) * (0.85 + 0.30 * own);
     return smoothstep(to, to + 0.05, length(mid));
 }
 
@@ -2897,8 +2899,8 @@ fn veg_alpha(i: VOut) -> f32 {
         }
         // a leaf right before the eye would fill half the view with one flat colour: one pushes it aside
         let near = dot(i.rel, i.rel);
-        if (single_leaf(layer)) {
-            if (near < 2.25 && leaf_aside(i, duv1, duv2) <= ign(i.clip.xy + vec2f(31.0, 7.0))) { a = -1.0; }
+        if (single_leaf(layer) || flat_spray(layer)) {
+            if (near < 2.25 && leaf_aside(i, duv1, duv2, flat_spray(layer)) <= ign(i.clip.xy + vec2f(31.0, 7.0))) { a = -1.0; }
         } else if (near < 0.4225 && smoothstep(0.28, 0.65, sqrt(near)) <= ign(i.clip.xy + vec2f(31.0, 7.0))) { a = -1.0; }
     } else if (mat == MAT_CAP && layer == 3) {
         // low-poly crowns: a lump the camera is about to enter thins out instead of filling the screen
