@@ -2349,6 +2349,8 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.translucency = b.z * select(1.0, 0.25, needle);
         if (i.basis.y > 2.5) { m.translucency *= 1.0 - 0.7 * i.basis.x; } // (straw is a dry tube: little light comes through it)
         if (needle) { m.albedo *= vec3f(0.90, 1.05, 0.86); }
+        // (a spruce shoot seen from below shows the pale, bluish side of its needles)
+        if (layer == 18 && ng.y < 0.0) { m.albedo = mix(m.albedo, dot(m.albedo, vec3f(0.3, 0.6, 0.1)) * vec3f(1.10, 1.38, 1.22), min(-ng.y * 0.8, 0.6)); }
         // A few metres off the normal map's leaves have run together and the whole spray would be lit as one plate.
         // Its leaves still hang every way: each leaf-sized piece keeps a lean and a tone of its own.
         let apart = smoothstep(3.0, 9.0, dist) * (1.0 - 0.6 * plate);
@@ -2732,6 +2734,8 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         let thin = mix(mix(0.22, 0.42, broad), 1.0, smoothstep(0.45, 0.95, height01)) * mix(1.0, 0.33, unshaded);
         let even = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.12 + 0.88 * m.translucency) * 1.7 * thin;
         s.trans = mix(glow * m.translucency, even, blend) * (1.0 - m.canopy);
+        // (a tuft of cured grass is a bundle: the straws behind shade those before them, or it glows like a lamp in a dark meadow)
+        if (i.basis.y > 2.5) { s.trans *= mix(1.0, 0.42, i.basis.x); }
         // leaves deep in the crown or near the ground see little open sky
         s.sky_vis = mix(mix(mix(0.42, mix(0.60, 0.76, broad), blend), 1.0, height01 * height01), 1.0, m.canopy);
     } else {
@@ -2940,7 +2944,7 @@ fn veg_alpha(i: VOut) -> f32 {
         let near = dot(i.rel, i.rel);
         if (single_leaf(layer) || flat_spray(layer)) {
             if (near < 2.25 && leaf_aside(i, duv1, duv2, flat_spray(layer)) <= ign(i.clip.xy + vec2f(31.0, 7.0))) { a = -1.0; }
-        } else if (near < 0.4225 && smoothstep(0.28, 0.65, sqrt(near)) <= ign(i.clip.xy + vec2f(31.0, 7.0))) { a = -1.0; }
+        } else if (near < 0.4225 && smoothstep(select(0.28, 0.14, layer == 18), select(0.65, 0.34, layer == 18), sqrt(near)) <= ign(i.clip.xy + vec2f(31.0, 7.0))) { a = -1.0; }
     } else if (mat == MAT_CAP && layer == 3) {
         // low-poly crowns: a lump the camera is about to enter thins out instead of filling the screen
         let r = length(i.rel);

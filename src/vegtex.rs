@@ -1147,40 +1147,60 @@ fn spruce_spray(n: usize, seed: u64) -> Layer {
 }
 
 
-/// One spruce shoot for a strip 0.22 times as wide as long: a straight twig with needles standing
-/// off it all round. Two of these crossed make a bottle-brush (treegen.rs, emit_shoots).
+/// A length of spruce shoot that repeats along u, `SHOOT_TILE` times as long as it is wide: the twig lies along the middle
+/// (v = 0.5), needles stand off it all round and lean towards its tip (treegen.rs, emit_shoots). At a width of 4.6 cm a
+/// needle is some two centimetres long and a millimetre wide.
+pub const SHOOT_TILE: f32 = 3.0;
 fn needle_shoot(n: usize, seed: u64) -> Layer {
-    let mut cv = Canvas::new(n, false);
+    let mut cv = Canvas::new(n, true);
     let rng = Rng::new(seed);
     let nf = n as f32;
-    let m = |w: Vec2| Vec2::new(nf * (0.5 + w.x / 0.22), nf * w.y);
-    let twig = Vec3::new(0.10, 0.068, 0.045);
-    cv.seg(m(Vec2::new(0.0, 0.0)), m(Vec2::new(0.0, 0.97)), nf * 0.026, nf * 0.012, twig, twig * 1.2, 0.0, 0.0);
-    // (the photographed twig's own colours, needle by needle: its needles are too short on the sheet for a strip this narrow)
+    let m = |w: Vec2| Vec2::new(nf * w.x / SHOOT_TILE, nf * (0.5 + w.y));
+    // (the photographed twig's own colours, needle by needle)
     let src = plantscan::leaves(LeafSet::Fir);
-    let grade = src.grade(Vec3::new(0.034, 0.060, 0.026));
-    let count = 1000;
-    for i in 0..count {
-        let f = i as f32 / count as f32;
-        let base = Vec2::new(0.0, 0.01 + 0.95 * f);
-        let fresh = smoothstep(0.70, 1.0, f);
-        let turn = rng.range(-1.0f32, 1.0);
-        let lean = rng.range(0.75, 1.25) * (1.0 - 0.35 * fresh);
-        let nl = rng.range(0.060, 0.085) * (0.3 + 0.7 * turn.abs().sqrt()) * (1.0 - 0.3 * smoothstep(0.9, 1.0, f));
-        let tip = base + Vec2::new(turn.signum() * turn.abs().sqrt() * lean.sin(), lean.cos()) * nl;
-        if tip.x.abs() > 0.105 || tip.y > 0.995 {
-            continue;
+    let mean = Vec3::new(0.035, 0.060, 0.027);
+    let grade = src.grade(mean);
+    let count = 300;
+    // front: 1 towards the eye, -1 behind the twig. The ones behind are drawn first, the twig among them.
+    let mut needles: Vec<(f32, f32, f32)> = (0..count).map(|i| {
+        let a = rng.range(0.0f32, std::f32::consts::TAU);
+        ((i as f32 + rng.range(0.0, 1.0)) / count as f32 * SHOOT_TILE, a.sin(), a.cos())
+    }).collect();
+    needles.sort_by(|a, b| a.2.total_cmp(&b.2));
+    let mut wood = false;
+    for (x, side, front) in needles {
+        if front > -0.1 && !wood {
+            wood = true;
+            let twig = Vec3::new(0.085, 0.054, 0.032);
+            cv.seg(m(Vec2::new(-0.2, 0.0)), m(Vec2::new(SHOOT_TILE + 0.2, 0.0)), nf * 0.022, nf * 0.022, twig, twig, 0.0, 0.0);
         }
-        let mut c = Vec3::new(0.034, 0.060, 0.026);
+        let lean = rng.range(0.62, 1.12);
+        let nl = rng.range(0.36, 0.53);
+        let base = Vec2::new(x, side * 0.03);
+        let reach = Vec2::new(lean.cos(), lean.sin() * side) * nl;
+        // (a little curved, towards the tip of the shoot)
+        let mid = base + reach * 0.55 + Vec2::new(-0.02, 0.02 * side);
+        let tip = base + reach;
+        let mut c = mean;
         for _ in 0..4 {
             if let Some(t) = src.at(0, rng.range(0.25, 0.9), rng.range(-0.3, 0.3), 512.0).filter(|t| t.dist > 0.0) {
                 c = t.col * grade;
                 break;
             }
         }
-        // needles behind the twig lie in the shade of those before it
-        let c = c.lerp(Vec3::new(0.060, 0.100, 0.034), fresh * 0.45) * (0.45 + 0.75 * i as f32 / count as f32 * 0.4 + 0.45 * rng.next());
-        cv.seg(m(base), m(tip), nf * 0.0065, nf * 0.003, c * 0.85, c * 1.2, 0.4, 0.0);
+        // each its own green, now and then a yellowed one; those behind the twig in the shade of those before it
+        if rng.next() < 0.007 {
+            c = Vec3::new(0.080, 0.070, 0.030);
+        }
+        let c = c * (0.62 + 0.38 * (0.5 + 0.5 * front)) * rng.range(0.55, 1.45);
+        let r = nf * 0.0052;
+        cv.seg(m(base), m(mid), r * 0.9, r, c * 0.75, c, 0.35, 0.0);
+        cv.seg(m(mid), m(tip), r, r * 0.45, c, c * 1.2, 0.45, 0.0);
+        // the pale line of pores down the middle, on those that show that side
+        if rng.next() < 0.45 {
+            let pale = c.lerp(Vec3::new(0.085, 0.115, 0.085), 0.55);
+            cv.seg(m(base.lerp(mid, 0.4)), m(mid.lerp(tip, 0.7)), r * 0.28, r * 0.22, pale, pale, 0.40, 0.0);
+        }
     }
     cv.into_cutout()
 }
