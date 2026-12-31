@@ -2448,8 +2448,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (wet_world && peb_w > 0.02 && dist < 60.0 && h > wl - 0.10 && h < wl + 2.6) {
         let mu = tnoise3(wp, 1, 0u, 0x7d3u).x + 0.8 * tnoise3(wp, 3, 0u, 0x7d4u).x + 0.35 * tnoise3(wp, 7, 0u, 0x7d5u).x;
         // (only where snow melts into it: on a dry bank it took the last stones of a spot and left it bare and brown)
-        let mud = 0.94 * max(smoothstep(snow_l.x, snow_l.y, hc + var1 * 120.0), smoothstep(0.1, 0.4, bs.d.z)) * smoothstep(0.0, 0.50, mu + 1.6 * smoothstep(0.03, 0.22, h - wl)) * max(smoothstep(0.02, 0.07, bank_slope), smoothstep(0.05, 0.20, h - wl)) * smoothstep(-0.10, 0.02, h - wl) * (1.0 - smoothstep(1.8, 2.6, h - wl)) * smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(30.0, 60.0, dist));
-        peb_w *= 1.0 - mud;
+        let mud = 0.94 * max(smoothstep(snow_l.x, snow_l.y, hc + var1 * 120.0), smoothstep(0.1, 0.4, bs.d.z)) * smoothstep(0.0, 0.50, mu + 1.6 * smoothstep(0.03, 0.22, h - wl) + 1.8 * smoothstep(0.02, 0.05, bank_slope) * smoothstep(0.02, 0.12, h - wl)) * max(smoothstep(0.02, 0.07, bank_slope), smoothstep(0.05, 0.20, h - wl)) * smoothstep(-0.10, 0.02, h - wl) * (1.0 - smoothstep(1.8, 2.6, h - wl)) * smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(30.0, 60.0, dist));
+        // (all of them under deep mud: the last twentieth was gathered into companies again further down, slanted flat stones)
+        peb_w *= 1.0 - smoothstep(0.0, 0.90, mud);
         soil_w = max(soil_w, mud);
         earth_w = max(earth_w, mud);
     }
@@ -2717,15 +2718,18 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let deep = clamp(0.5 + (var1 - 0.5) * 1.3 + (var2 - 0.5) * 0.9 + 0.25 * hollow - 0.3 * crown_w, 0.0, 1.0);
             let lie = mix(0.42, 1.0, smoothstep(0.18, 0.62, fl.a.a + 0.35 * (deep - 0.5)));
             var fine = brown * mix(0.81, 1.19, deep);
-            fine = mix(fine, vec3f(fl_l) * vec3f(0.62, 0.72, 0.30), 0.45 * (1.0 - conif) * smoothstep(0.55, 0.85, patch_n + 0.35 * (moist - 0.5)));
+            fine = mix(fine, vec3f(fl_l) * vec3f(0.62, 0.66, 0.34), 0.25 * (1.0 - conif) * smoothstep(0.55, 0.85, patch_n + 0.35 * (moist - 0.5)));
             fine *= mix(vec3f(0.60, 0.58, 0.56), vec3f(1.12, 1.04, 0.92), smoothstep(-0.42, 0.42, drift));
             // (seedlings and moss make a thin green mat under the woodland grass, in patches a few metres across)
             let mat_w = smoothstep(0.36, 0.66, patch_n) * smoothstep(-0.25, 0.35, 0.5 * drift + 0.9 * (fl.a.a - 0.4)) * (1.0 - conif);
-            fine = mix(fine, vec3f(fl_l) * vec3f(0.66, 0.78, 0.30), mix(0.14, 0.58, smoothstep(3.0, 14.0, dist)) * mat_w);
+            fine = mix(fine, vec3f(fl_l) * vec3f(0.66, 0.74, 0.34), mix(0.06, 0.40, smoothstep(3.0, 14.0, dist)) * mat_w);
             // (under spruces the needles lie in a rust brown felt, deep by the trunks and worn to black mould between)
             fine = mix(fine, vec3f(fl_l) * mix(vec3f(0.42, 0.31, 0.22), vec3f(1.05, 0.54, 0.25), smoothstep(-0.30, 0.35, drift + 0.6 * (fl.a.a - 0.5))), 0.85 * smoothstep(0.4, 0.9, conif));
             brown = mix(brown, fine * lie, near_w);
         }
+        // (dead leaves are mid brown in full sun too: the palest of the scan came out as chopped straw, nearly white)
+        let leaf_l = dot(brown, vec3f(0.3, 0.6, 0.1));
+        brown = mix(brown, mix(vec3f(leaf_l) * vec3f(1.22, 0.96, 0.70), brown, 0.35) * 0.78 / (1.0 + 9.0 * leaf_l), 1.0 - conif);
         fl.a = vec4f(brown, fl.a.a);
         if (forest < 1.0) { g = hblend(g, fl, forest); } else { g = fl; }
     }
@@ -3187,12 +3191,20 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (a few strides off single leaves are no longer seen, and the floor of a wood became one flat brown sheet, like bare
     // earth: what is seen there is pale drifts of leaves on dark mould, a stride and a hand's breadth across, and seedlings,
     // moss and thin grass in patches between)
+    // (at one's feet each fallen leaf has its own brown: grey, tan, russet, and black where it has rotted)
+    let at_feet = forest * (1.0 - smoothstep(6.0, 13.0, dist)) * (1.0 - conif) * (1.0 - rock_w) * (1.0 - peb_w) * (1.0 - soil_w) * (1.0 - moss_w);
+    if (at_feet > 0.01) {
+        let lc = cells3(wpos_add(wp, vec3f(0.05 * (g.a.a - 0.5))), 11, 0u, 0x7fbu);
+        let hue = fract(lc.y * 7.0);
+        let own = mix(mix(vec3f(0.86, 0.90, 0.96), vec3f(1.16, 1.0, 0.76), smoothstep(0.2, 0.5, hue)), vec3f(1.12, 0.88, 0.74), smoothstep(0.6, 0.9, hue)) * mix(0.55, 1.40, lc.y);
+        m.albedo *= mix(vec3f(1.0), own * (0.62 + 0.42 * smoothstep(0.02, 0.16, lc.x)), 0.75 * at_feet);
+    }
     let strides = forest * smoothstep(5.0, 14.0, dist) * (1.0 - smoothstep(80.0, 160.0, dist)) * (1.0 - 0.6 * conif) * (1.0 - rock_w) * (1.0 - peb_w);
     if (strides > 0.0) {
         let heaps = tnoise3(wp, 1, 1u, 0x7f1u).x + 0.75 * tnoise3(wp, 3, 0u, 0x7f2u).x + 0.6 * tnoise3(wp, 9, 0u, 0x7f3u).x * (1.0 - smoothstep(30.0, 60.0, dist));
         let sprout = smoothstep(0.02, 0.30, tnoise3(wp, 1, 2u, 0x7f4u).x + 0.35 * heaps);
-        m.albedo *= mix(vec3f(1.0), mix(vec3f(0.48, 0.50, 0.50), vec3f(1.45, 1.40, 1.15), smoothstep(-0.25, 0.32, heaps)), strides);
-        m.albedo = mix(m.albedo, vec3f(dot(m.albedo, vec3f(0.3, 0.6, 0.1))) * vec3f(1.02, 1.12, 0.46), 0.65 * sprout * strides);
+        m.albedo *= mix(vec3f(1.0), mix(vec3f(0.48, 0.50, 0.50), vec3f(1.30, 1.24, 1.08), smoothstep(-0.25, 0.32, heaps)), strides);
+        m.albedo = mix(m.albedo, vec3f(dot(m.albedo, vec3f(0.3, 0.6, 0.1))) * vec3f(1.02, 1.12, 0.46), 0.50 * sprout * strides);
         // (and single leaves as flecks, each its own tone, curled and dark along its edge, as far as they can be made out)
         let lw = strides * (1.0 - smoothstep(22.0, 45.0, dist)) * smoothstep(5.0, 9.0, dist);
         if (lw > 0.0) {
@@ -3247,7 +3259,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var soaked = 0.0;
     if (wet_world) {
         let sandy_shore = max(sand_w, bare_w * bs.b.w);
-        let wb = 1.0 - smoothstep(wl + 0.04, wl + mix(0.95, 0.30, brook), h + (1.0 - 0.6 * brook) * ((var2 - 0.5) * mix(0.30, 0.12, sandy_shore) + (patch_n - 0.5) * mix(0.16, 0.05, sandy_shore)));
+        // (damp climbs a brook's bank by fits and starts: at one height all along, it was a line drawn with a ruler)
+        var climb = 0.0;
+        if (brook > 0.0 && dist < 60.0 && h < wl + 0.8) {
+            climb = brook * smoothstep(0.02, 0.12, h - wl) * (0.17 * tnoise3(wp, 1, 0u, 0x7bau).x + 0.09 * tnoise3(wp, 4, 0u, 0x7bbu).x);
+        }
+        let wb = 1.0 - smoothstep(wl + 0.04, wl + mix(0.95, 0.30, brook), h + climb + (1.0 - 0.6 * brook) * ((var2 - 0.5) * mix(0.30, 0.12, sandy_shore) + (patch_n - 0.5) * mix(0.16, 0.05, sandy_shore)));
         wet_band = wb * sqrt(wb);
         // (turf and litter soak it up and show little of it; sand, shingle, soil and rock show it all)
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
@@ -3655,7 +3672,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // stones sit in it, and roots hang out of its upper part)
         let near_e = slip * (1.0 - smoothstep(18.0, 35.0, dist));
         if (near_e > 0.0) {
-            let ly = (h + 0.10 * c1.x + 0.035 * c3.x) * 9.0;
+            let ly = (h + 0.22 * c1.x + 0.05 * c3.x + 0.16 * tnoise3(wp, 1, 1u, 0x7bcu).x) * 9.0;
             let seam = fract(ly);
             let bed_i = floor(ly);
             let t0 = fract(sin(bed_i * 12.9898) * 43758.547);
@@ -3665,14 +3682,17 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let ledge = (smoothstep(0.70, 0.88, seam) - smoothstep(0.88, 1.0, seam)) * smoothstep(0.02, 0.10, slope);
             n = normalize(n + (up - geo_n * dot(up, geo_n)) * (0.55 * (t0 - t1) * ledge * near_e));
             m.ao *= 1.0 - 0.35 * ledge * near_e * max(t1 - t0, 0.0);
-            // (rounded stones of all sizes, each in a dark seat; half of the places are empty)
+            // (rounded stones of all sizes, sunk in the earth and of its colour, together in the seams a flood laid down: pale and
+            // evenly spread they looked like coins stuck to the bank)
             let st = strewn(at, 6, 0u, 0x7b6u);
             let sz = fract(st.w * 7.0);
-            let r = (0.07 + 0.27 * sz * sz) * step(0.5, fract(st.w * 13.0)) + 0.001;
-            let away = length(st.xyz) + 0.10 * r * c3.x;
-            let body = (1.0 - smoothstep(0.86, 1.0, away / r)) * near_e * fine;
+            let bed_s = smoothstep(0.45, 0.80, fract(t0 * 7.0) + 0.5 * c1.x);
+            let r = (0.07 + 0.27 * sz * sz) * step(1.0 - 0.72 * bed_s, fract(st.w * 13.0) + 0.04) + 0.001;
+            let away = length(st.xyz) + 0.45 * r * c3.x;
+            let body = (1.0 - smoothstep(0.70, 1.0, away / r + 0.5 * (g.a.a - 0.5))) * near_e * fine;
             m.ao *= 1.0 - 0.55 * near_e * fine * (1.0 - body) * (1.0 - smoothstep(1.0, 1.35, away / r)) * step(0.01, r);
-            m.albedo = mix(m.albedo, mix(vec3f(0.085, 0.075, 0.065), vec3f(0.20, 0.175, 0.145), fract(st.w * 37.0)) * (0.85 + 0.3 * c3.x), 0.9 * body);
+            let of_earth = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
+            m.albedo = mix(m.albedo, mix(m.albedo, vec3f(of_earth) * vec3f(1.10, 1.0, 0.86), 0.7) * mix(0.75, 1.45, fract(st.w * 37.0)), 0.85 * body);
             let sg = rot * st.xyz * (-1.0 / r);
             n = normalize(n + (sg - geo_n * dot(sg, geo_n)) * (0.9 * body));
             let rt = tnoise3(wpos_add(wp, c1.yzw * 0.02), 5, 0u, 0x7b7u).x;
