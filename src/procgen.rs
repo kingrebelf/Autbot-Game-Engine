@@ -556,15 +556,16 @@ pub fn range_shape(p: WPos, up: Vec3, seed: u32, mtn: f32, above: f32, g: Vec3) 
     s -= 0.5 * over * over / (over + 50.0);
     // (and broken: grooves of 128 m and 64 m cut what stands up there into towers and steps)
     // (and frost has cut the high flanks into spurs with couloirs between: smooth, they were sugarloaves)
-    let hi = smoothstep(520.0, 950.0, above);
+    let hi = smoothstep(600.0, 1100.0, above);
     let mut spurs = 0.0;
     if over > 0.0 || hi > 0.0 {
         let k = smoothstep(0.0, 90.0, over);
         let n4 = noise_octave(p, 1, 11, 4, seed ^ CREST_SEED).x;
         let n5 = noise_octave(p, 1, 11, 5, seed ^ CREST_SEED).x;
         s -= k * (48.0 * (1.0 - (2.4 * n4.abs()).min(1.0)) + 26.0 * (1.0 - (2.4 * n5.abs()).min(1.0)));
-        // (the wide ones have a sharp crest, the finer ones a sharp bed: crests of all sizes met in thorns)
-        spurs = hi * (38.0 * spur(x.z) - 34.0 * spur(n4) - 25.0 * spur(n5) - 13.0 * j * spur(n6));
+        // (the wide ones have a sharp crest, the finer ones a sharp bed: crests of all sizes met in thorns, and with
+        // beds alone a ridge fell apart into round pillars)
+        spurs = hi * (42.0 * spur(x.z) + 20.0 * spur(n4) - 11.0 * spur(n5) - 6.0 * j * spur(n6));
     }
     let h = s - 0.6 * m;
     let e = (above + h - 600.0).max(0.0);
@@ -578,7 +579,7 @@ pub fn range_shape(p: WPos, up: Vec3, seed: u32, mtn: f32, above: f32, g: Vec3) 
 
 /// A sharp spur along the zero line of a noise `v`, a hollow to both sides. Twin of spur in planet.wgsl.
 fn spur(v: f32) -> f32 {
-    let r = 1.0 - (2.2 * v.abs()).min(1.0);
+    let r = 1.0 - (2.2 * (v * v + 0.002).sqrt()).min(1.0);
     r * r - 0.3
 }
 
