@@ -313,7 +313,8 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                     let hem = matches!(k, "tunic" | "robe") && (v.b.y - pat.hem).abs() < 0.03;
                     (neck && st.collar.is_none()) || opening || hem
                 },
-                |_| st.edging, (st.edging / 0.14).ceil() as usize, 0.0014 + st.thick * 0.55,
+                // (a wide band bends over the top of the shoulder: in few columns the cloth under it came through there)
+                |_| st.edging, (st.edging / if st.edging > 0.4 { 0.07 } else { 0.14 }).ceil() as usize, 0.0014 + st.thick * if st.edging > 0.4 { 1.3 } else { 0.55 },
             );
             if trim_color == color {
                 own.add(edge);
