@@ -1466,7 +1466,9 @@ fn paint_coverage(uv: vec2f, fw: f32, age: f32) -> f32 {
     }
     if (fw < 0.017) {
         let chip = smoothstep(0.35, 0.73, vn(uv * 73.0, 230u) + worn * 0.24);
-        keep *= 1.0 - chip * age * (1.0 - smoothstep(0.004, 0.017, fw));
+        // (old, scrubbed lines come with an age over 1: less than no paint would take its yellow out of the asphalt, and the
+        // chips would turn blue)
+        keep *= 1.0 - min(chip * age, 1.0) * (1.0 - smoothstep(0.004, 0.017, fw));
     }
     return keep;
 }
