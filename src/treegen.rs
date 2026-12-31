@@ -2258,7 +2258,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 }
             }
             Some((layer, frac)) if small => {
-                let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: if sp.form == Form::Sapling { 0.62 } else { 1.0 }, ..TS };
+                let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: if sp.form == Form::Sapling { 0.90 } else { 1.0 }, ..TS };
                 let (big, leaves) = if sp.form == Form::Sapling { (0.98, 9) } else { (1.35, 6) };
                 emit_spray(&mut mesh, c, layer, c.len * frac * if sp.leaf <= LEAF_MAPLE { big / BOUGH } else { big }, leaves, sp.form == Form::Sapling, false, false, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
             }
