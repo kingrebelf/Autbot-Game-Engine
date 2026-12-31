@@ -124,7 +124,7 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, dpx: ve
             // (three lots of them, leaning by turns to one side and the other, and one of them well over: all alongside each
             // other they are hatching)
             let lean = sin(u * 31.0) + 0.6 * sin(u * 83.0 + 2.0);
-            let thin = max(max(cap_hairs(u * 190.0 + 2.6 * lean * b.a, b.a, 3.0), cap_hairs(u * 127.0 + 60.0 - (3.2 + 1.6 * lean) * b.a, b.a, 8.0)), 0.85 * cap_hairs(u * 95.0 + 130.0 + (4.6 - 1.4 * lean) * b.a, b.a * 0.8, 13.0));
+            let thin = max(max(cap_hairs(u * 190.0 + 1.5 * lean * b.a, b.a, 3.0), cap_hairs(u * 127.0 + 60.0 - (2.4 + 0.8 * lean) * b.a, b.a, 8.0)), 0.85 * cap_hairs(u * 95.0 + 130.0 + (3.4 - 0.8 * lean) * b.a, b.a * 0.8, 13.0));
             cover = mix(cover, clamp(0.16 * b.a + 0.42 * b.a * b.a + 0.62 * thin, 0.0, 0.96), apart);
         }
         o.albedo = mix(bare, o.albedo, min((1.0 - pow(1.0 - cover, 1.9)) / max(o.alpha, 0.01), 1.0));

@@ -4063,6 +4063,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The bright patch of bare skin in cropped hair just in front of the ear is gone.
 - Robes, tunics and kimonos show a few long shallow folds below the belt, and the side seams of robes, gowns and
   tunics are no longer ruled dark lines.
+- People: eyebrows are single hairs with skin between them (from close by they were a soft dark smudge). Cropped hair thins
+  out more gently at the corners of the forehead, and the short hairs there and at the temples lie a little across one
+  another instead of side by side like hatching.
 
 ## 0.1.0
 

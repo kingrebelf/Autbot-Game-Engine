@@ -253,7 +253,7 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
                         whole = false;
                         break;
                     };
-                    let cover = 0.32 * [0.0, 0.75, 1.0, 0.75, 0.0][j] * sstep(-0.03, 0.30, s) * sstep(1.03, 0.75, s);
+                    let cover = 0.42 * [0.0, 0.75, 1.0, 0.75, 0.0][j] * sstep(-0.03, 0.30, s) * sstep(1.03, 0.75, s);
                     let u = 0.5 + 0.4 * (i as f32 * 2.4 + j as f32).sin();
                     sink.p.pos.push(root.p + root.n * (0.0007 * k));
                     sink.p.nrm.push(root.n);
@@ -298,7 +298,7 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
             let along = (along - root.n * along.dot(root.n)).normalize_or(Vec3::Y);
             let len = (0.0056 + 0.0034 * u[3]) * k * bushy * (1.0 - 0.25 * sstep(0.7, 1.0, s)) * if crowd { 1.25 } else { 1.0 };
             let line: Vec<Vec3> = [0.0f32, 0.5, 1.0].iter().map(|&t| root.p + along * (len * t) + root.n * (0.0008 + 0.0009 * t * (1.3 - t)) * k).collect();
-            let w = if crowd { 0.0034 } else if man { 0.0016 } else { 0.0013 } * k * if crowd { 2.2 } else { 1.0 } * (1.0 - 0.3 * sstep(0.7, 1.0, s));
+            let w = if crowd { 0.0034 } else if man { 0.0020 } else { 0.0016 } * k * if crowd { 2.2 } else { 1.0 } * (1.0 - 0.3 * sstep(0.7, 1.0, s));
             let rib = Ribbon { line, face: vec![root.n; 3], lit: vec![], shard: 1.0, wide: [w, w, w * 0.8], tile: strands::brow(!crowd), tag: tag(0.40 + 0.25 * u[3], grey + (u[1] - 0.5) * 0.4 * grey, u[0]), occl: [0.8, 1.0], round: 0.1 };
             let mut ws = W::default();
             (0..3).for_each(|k| ws.mix(&ward.w[root.refs[k] as usize], root.w[k]));
