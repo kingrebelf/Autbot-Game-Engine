@@ -29,6 +29,8 @@ pub struct Pattern {
     pub hug: f32,
     /// a sleeve's radius at the shoulder, elbow, wrist; a leg's at the thigh, knee, hem (the least it is cut to)
     pub arm_r: [f32; 3],
+    /// how far a sleeve hangs straight from the shoulder's muscle to the cuff (1), or follows the arm in it (0)
+    pub tube: f32,
     pub leg_r: [f32; 3],
     /// how much wider the hem of what hangs is than its top, all round (dm)
     pub flare: f32,
@@ -72,6 +74,7 @@ impl Default for Pattern {
             fall: 0.12,
             hug: 0.0,
             arm_r: [0.0; 3],
+            tube: 0.0,
             leg_r: [0.0; 3],
             flare: 0.0,
             slack: [0.03; 3],
@@ -89,6 +92,52 @@ impl Default for Pattern {
     }
 }
 
+
+/// A jacket's sleeve is cut as a tube and hangs from the shoulder's muscle to the cuff: laid at an even distance from the
+/// skin it shows the biceps, the hollow above the elbow and the forearm, like paint. `j`: the joints of each arm.
+fn straight_sleeves(c: &Cloth, p: &mut [Vec3], pat: &Pattern, j: [&[Vec3; 6]; 2], u: f32) {
+    const N: usize = 16;
+    const FROM: f32 = 1.15;
+    let axis = |b: Vec3, t: f32| {
+        let j = if b.x > 0.0 { j[0] } else { j[1] };
+        if t < cut::T_ELBOW { j[0].lerp(j[1], t / cut::T_ELBOW) } else { j[1].lerp(j[2], (t - cut::T_ELBOW) / (cut::T_WRIST - cut::T_ELBOW)) }
+    };
+    let bin = |a: f32| (a / std::f32::consts::TAU).rem_euclid(1.0) * N as f32;
+    // how far out it is where it begins to hang, all round the arm
+    let mut top = [[0.0f32; N]; 2];
+    let mut end = 0.0f32;
+    for (v, q) in c.v.iter().zip(p.iter()).filter(|(v, _)| cut::arm(v.b) > 0.0) {
+        let (t, a) = cut::arm_at(v.b);
+        end = end.max(t);
+        if (t - FROM).abs() < 0.3 {
+            let r = &mut top[(v.b.x < 0.0) as usize][bin(a) as usize % N];
+            *r = r.max((*q - axis(v.b, t)).length());
+        }
+    }
+    for t in &mut top {
+        for _ in 0..4 {
+            let o = *t;
+            (0..N).for_each(|i| t[i] = o[i].max(0.25 * o[(i + 1) % N] + 0.5 * o[i] + 0.25 * o[(i + N - 1) % N]));
+        }
+    }
+    for (v, q) in c.v.iter().zip(p.iter_mut()).filter(|(v, _)| cut::arm(v.b) > 0.0) {
+        let (t, a) = cut::arm_at(v.b);
+        if t < FROM {
+            continue;
+        }
+        let f = bin(a);
+        let o = &top[(v.b.x < 0.0) as usize];
+        let r = o[f as usize % N] + (o[(f as usize + 1) % N] - o[f as usize % N]) * f.fract();
+        let k = ((t - FROM) / (end - FROM).max(0.1)).min(1.0);
+        let c = axis(v.b, t);
+        let d = *q - c;
+        let l = d.length().max(1e-5);
+        // (less on the side of the body, where there is no room)
+        let inner = 1.0 - 0.6 * (0.5 - 0.5 * a.cos()).powi(2);
+        let want = (r + (pat.arm_r[2] * u - r) * k).max(l);
+        *q = c + d * (1.0 + (want / l - 1.0) * pat.tube * inner * sstep(FROM, FROM + 0.6, t));
+    }
+}
 
 /// The upper edge of what hangs from the waist: a waistband is a little lower over the hips, where the body lifts it.
 fn waist_at(pat: &Pattern, b: Vec3) -> f32 {
@@ -487,7 +536,10 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
         }
         q
     };
-    let placed: Vec<Vec3> = c.v.iter().map(cut_at).collect();
+    let mut placed: Vec<Vec3> = c.v.iter().map(cut_at).collect();
+    if pat.tube > 0.0 && pat.sleeve > 3.0 {
+        straight_sleeves(&c, &mut placed, pat, [&jl, &jr], u);
+    }
     c.v.iter_mut().zip(placed).for_each(|(v, q)| v.p = q);
     // --- what hangs below the hips
     if hangs && pat.hem < HIPS.min(pat.waist) - 0.05 {
