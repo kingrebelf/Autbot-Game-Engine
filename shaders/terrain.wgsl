@@ -1790,10 +1790,10 @@ fn cells3n(p: WPos, k: i32, n: u32, s: u32) -> CellN {
     return CellN(f2 - f1, id, id2, dv / max(length(dv), 1e-4));
 }
 
-// Single things strewn over the land, one to a cell of 2^n m: from here to the nearest one's middle, in cells, and its
+// Single things strewn over the land, one to a cell of 2^n / per m: from here to the nearest one's middle, in cells, and its
 // id 0..1. They lie in space, so the ground cuts them at every height and no two show the same size.
-fn strewn(p: WPos, n: u32, s: u32) -> vec4f {
-    let l = lattice(p, 1, n, vec3i(0));
+fn strewn(p: WPos, per: i32, n: u32, s: u32) -> vec4f {
+    let l = lattice(p, per, n, vec3i(0));
     let base = vec3i(select(vec3f(0.0), vec3f(-1.0), l.f < vec3f(0.5)));
     var best = vec4f(9.0, 0.0, 0.0, 0.0);
     var f1 = 9.0;
@@ -3631,18 +3631,20 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let t0 = fract(sin(bed_i * 12.9898) * 43758.547);
             let t1 = fract(sin((bed_i + 1.0) * 12.9898) * 43758.547);
             let tone = mix(t0, t1, smoothstep(0.75, 1.0, seam));
-            m.albedo *= mix(vec3f(1.0), mix(vec3f(0.62, 0.58, 0.54), vec3f(1.42, 1.30, 1.10), tone), 0.75 * near_e);
+            m.albedo *= mix(vec3f(1.0), mix(vec3f(0.62, 0.58, 0.54), vec3f(1.75, 1.55, 1.25), tone), 0.85 * near_e);
             let ledge = (smoothstep(0.70, 0.88, seam) - smoothstep(0.88, 1.0, seam)) * smoothstep(0.02, 0.10, slope);
             n = normalize(n + (up - geo_n * dot(up, geo_n)) * (0.55 * (t0 - t1) * ledge * near_e));
             m.ao *= 1.0 - 0.35 * ledge * near_e * max(t1 - t0, 0.0);
-            let st = cells3n(at, 7, 0u, 0x7b6u);
-            let has = step(0.80, st.id) * near_e;
-            let body = smoothstep(0.10, 0.17, st.d);
-            let rim = body * (1.0 - smoothstep(0.17, 0.42, st.d));
-            m.ao *= 1.0 - 0.55 * has * (1.0 - body) * smoothstep(0.0, 0.10, st.d);
-            m.albedo = mix(m.albedo, mix(vec3f(0.17, 0.15, 0.125), vec3f(0.30, 0.27, 0.23), fract(st.id * 37.0)) * (0.85 + 0.3 * c3.x), has * body);
-            let sg = rot * st.dir;
-            n = normalize(n + (sg - geo_n * dot(sg, geo_n)) * (0.9 * has * rim));
+            // (rounded stones of all sizes, each in a dark seat; half of the places are empty)
+            let st = strewn(at, 6, 0u, 0x7b6u);
+            let sz = fract(st.w * 7.0);
+            let r = (0.07 + 0.27 * sz * sz) * step(0.5, fract(st.w * 13.0)) + 0.001;
+            let away = length(st.xyz) + 0.10 * r * c3.x;
+            let body = (1.0 - smoothstep(0.86, 1.0, away / r)) * near_e * fine;
+            m.ao *= 1.0 - 0.55 * near_e * fine * (1.0 - body) * (1.0 - smoothstep(1.0, 1.35, away / r)) * step(0.01, r);
+            m.albedo = mix(m.albedo, mix(vec3f(0.085, 0.075, 0.065), vec3f(0.20, 0.175, 0.145), fract(st.w * 37.0)) * (0.85 + 0.3 * c3.x), 0.9 * body);
+            let sg = rot * st.xyz * (-1.0 / r);
+            n = normalize(n + (sg - geo_n * dot(sg, geo_n)) * (0.9 * body));
             let rt = tnoise3(wpos_add(wp, c1.yzw * 0.02), 5, 0u, 0x7b7u).x;
             let root = (1.0 - smoothstep(0.012, 0.030, abs(rt))) * smoothstep(0.05, 0.30, tnoise3(wp, 1, 1u, 0x7b8u).x + 0.2) * smoothstep(0.30, 0.55, h - wl) * near_e * fine;
             m.albedo = mix(m.albedo, vec3f(0.20, 0.145, 0.095), 0.8 * root);
@@ -3698,7 +3700,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         for (var k = 0; k < 2; k++) {
             let w = dot_w * select(smoothstep(260.0, 480.0, dist) * (1.0 - smoothstep(1.6, 3.6, fpd)), smoothstep(400.0, 900.0, dist) * (1.0 - smoothstep(6.0, 14.0, fpd)), k == 1);
             if (w <= 0.0) { continue; }
-            let c = strewn(wp, select(3u, 5u, k == 1), 0x724u + u32(k));
+            let c = strewn(wp, 1, select(3u, 5u, k == 1), 0x724u + u32(k));
             let v = rot * c.xyz;
             // (a third of the places stay empty, and few are large: even spacing and one size look like a print)
             let size = fract(c.w * 7.0);
