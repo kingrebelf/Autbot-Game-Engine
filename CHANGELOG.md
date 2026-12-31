@@ -3993,6 +3993,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   dry grass keep their strength.
 - Entities take `data.shading` `"metal"` (or `"chrome"`) and `"iridescent"` (or `"pearl"`), and glTF models with
   `KHR_materials_iridescence` show it. See "Metal and thin films" in docs/RENDERING.md.
+- Long hair falls over a hood, a collar or the strap of a bag and rests there. It used to go down inside a hood, with a few
+  strands left outside, and to sink into the cloth when the head turned, so that scraps of it stood out like straw. Its
+  ends are fuller too.
 
 ## 0.1.0
 

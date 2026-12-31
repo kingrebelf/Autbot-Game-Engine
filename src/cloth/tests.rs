@@ -661,13 +661,18 @@ fn hair_under_clothes(profile: serde_json::Value, turn: f32) -> (usize, usize, f
 
 #[test]
 fn long_hair_lies_on_a_hood_and_not_in_it() {
-    for (seed, wear) in [(5, "hoodie"), (17, "hoodie"), (22, "jacket"), (31, "cardigan")] {
-        let p = json!({"seed": seed, "sex": "female", "age": 28, "detail": "crowd", "hair": {"style": "long", "color": "brown"}, "clothing": ["tshirt", {"garment": wear}, "jeans", "shoes"]});
-        for turn in [0.0, 0.9] {
-            let (under, all, deep) = hair_under_clothes(p.clone(), turn);
-            eprintln!("{wear} {seed}, head turned {turn}: {under} of {all} places under the cloth, deepest {:.0} mm", deep * 1000.0);
-            // (without what is worn, 97 of the second one's 224 lay in the hood)
-            assert!(under * if turn > 0.0 { 5 } else { 20 } <= all && deep > -0.04, "{wear} {seed}, head turned {turn}: {under} of {all} places under the cloth, {deep}");
+    let who = [(5, "hoodie"), (17, "hoodie"), (22, "jacket"), (31, "cardigan")];
+    // (all four together: a single one in a crowd has but a dozen places of hair down there)
+    for (turn, most) in [(0.0, 0.03), (0.9, 0.06)] {
+        let (mut under, mut all) = (0, 0);
+        for (seed, wear) in who {
+            let p = json!({"seed": seed, "sex": "female", "age": 28, "detail": "crowd", "hair": {"style": "long", "color": "brown"}, "clothing": ["tshirt", {"garment": wear}, "jeans", "shoes"]});
+            let (u, a, deep) = hair_under_clothes(p, turn);
+            eprintln!("{wear} {seed}, head turned {turn}: {u} of {a} places under the cloth, deepest {:.0} mm", deep * 1000.0);
+            assert!(deep > -0.04, "{wear} {seed}, head turned {turn}: {:.0} mm under the cloth", deep * 1000.0);
+            under += u;
+            all += a;
         }
+        assert!(under as f32 <= most * all as f32, "head turned {turn}: {under} of {all} places of hair under the clothes");
     }
 }
