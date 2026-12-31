@@ -160,6 +160,8 @@ fn tilt_rot(g: vec3f, v: vec3f) -> vec3f {
         -v.x * g.x * g.z * k + v.y * g.z + v.z * (1.0 - g.z * g.z * k));
 }
 
+var<private> g_gust: f32; // the gust at the vertex wind_offset was last asked about (0..1)
+
 fn wind_offset(world: vec3f, weight: f32, phase: f32) -> vec3f {
     let t = G.cam_pos.w;
     let s = G.fog.w;
@@ -169,6 +171,7 @@ fn wind_offset(world: vec3f, weight: f32, phase: f32) -> vec3f {
     let ga = dot(world.xz, wd) - t * 9.0;
     let gc = dot(world.xz, vec2f(-wd.y, wd.x));
     let gv = smoothstep(-0.3, 0.8, 0.7 * sin(ga * 0.05 + 1.7 * sin(gc * 0.017 + 0.8)) + 0.4 * sin(ga * 0.021 + gc * 0.031 + 2.0));
+    g_gust = gv;
     let gust = 0.3 + 1.0 * gv;
     let sway = sin(t * 1.3 + phase) * 0.6 + sin(t * 2.7 + phase * 1.7) * 0.25;
     let flutter = sin(t * 7.0 + phase * 5.0 + world.y * 2.0 + world.x * 3.0) * 0.08;
@@ -1664,6 +1667,14 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         vp = rs.p;
         vn = rs.n;
     }
+    // Pebbles of cold country are split by frost, not worn round: flatter, and bedded deeper in the snow or gravel. (Their faces
+    // are struck in veg_material.)
+    var frost = 0.0;
+    if (mat == MAT_TRIPLANAR && ai == 28u && !in_river) {
+        let ax = tile_aux[id / TILE_CAP];
+        if (ax.c.z > 0.0) { frost = 1.0 - smoothstep(0.30, 0.45, ax.c.x + ax.c.y * inst.pos.y); }
+        vp = vec3f(vp.x * (1.0 + 0.25 * frost), vp.y * (1.0 - 0.35 * frost) - 0.007 * frost, vp.z);
+    }
     let lp = vp * scale * build;
     var rp = vec3f(lp.x * cs - lp.z * sn, lp.y, lp.x * sn + lp.z * cs);
     var n = vec3f(vn.x * cs - vn.z * sn, vn.y, vn.x * sn + vn.z * cs);
@@ -1737,7 +1748,14 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         rp.y = v.pos.y + 0.1 - dot(tilt, rp.xz);
     }
     let phase = f32(sid % 97u) * 0.37;
-    let world = inst.pos + rp + wind_offset(inst.pos + rp, v.color.a * (0.25 + 0.2 * scale), phase);
+    var world = inst.pos + rp + wind_offset(inst.pos + rp, v.color.a * (0.25 + 0.2 * scale), phase);
+    // leaf_flutter: near the eye every leaf (or spray) also rocks on its stalk, a centimetre or two at the tip, each in
+    // its own time (every vertex of a leaf has the leaf's own colour)
+    if (mat == MAT_LEAF && v.color.a > 0.0 && !litter_v && d < 30.0) {
+        let own = fract(dot(v.color.rgb, vec3f(12.9898, 78.233, 37.719)) * 43.7585);
+        let amp = (0.004 + 0.016 * g_gust) * min(G.fog.w, 2.5) * (1.0 - smoothstep(18.0, 30.0, d));
+        world += n * (v.uv.y * amp * sin(G.cam_pos.w * (4.0 + 5.0 * own) + own * 61.0));
+    }
     let rel = trot * (world - cam_l);
     o.clip = P.view_proj * vec4f(rel, 1.0);
     if (no_cap) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
@@ -1929,6 +1947,12 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     }
     // (frost blocks lie where snow does: less than no moss tells veg_material to lay a cap of it on them)
     if (mat == MAT_TRIPLANAR && (inst.packed & 0x3fu) == 61u) { o.color.g = -1.0; }
+    if (frost > 0.0) {
+        o.color.b = -frost;
+        // (half of a handful lies under the snow, another half each time: six dark beads in one pattern looked dropped there)
+        if (rand_u(sid * 67u + u32(v.uv.x * 16.0 + 0.5) * 101u) < 0.5 * frost) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
+        o.basis = mix(o.basis, vec3f(dot(o.basis, vec3f(0.3, 0.6, 0.1))) * vec3f(1.55, 1.50, 1.42), 0.6 * frost);
+    }
     // (layer 4 of the plain-colour material: the stones of the low-poly art style)
     if (mat == MAT_CAP && layer == 4u) { o.color *= max(vec3f(1.0) + AX.b.rgb * 1.3, vec3f(0.10)); }
     o.uv = v.uv;
@@ -2485,6 +2509,21 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             on = m.normal;
             px = wq.zy; py = wq.xz; pz = wq.xy;
             gx1 = f1.zy; gx2 = f2.zy; gy1 = f1.xz; gy2 = f2.xz; gz1 = f1.xy; gz2 = f2.xy;
+        }
+        // (a pebble split by frost: each part of the round mesh takes the direction of the nearest of its own fourteen faces)
+        if (layer == SURF_ROCK && i.color.b < 0.0) {
+            var face = m.normal;
+            var near_f = -1.0;
+            let own = i.seed * 61u + u32(i.uv.x * 16.0 + 0.5) * 7919u;
+            for (var f = 0u; f < 14u; f++) {
+                let fy = 1.0 - (f32(f) + 0.9 * rand_u(own + 3u * f)) / 9.0;
+                let th = (f32(f) + 0.8 * rand_u(own + 5u * f + 1u)) * 2.3999632;
+                let fr = sqrt(max(1.0 - fy * fy, 0.0));
+                let nf = vec3f(cos(th) * fr, fy, sin(th) * fr);
+                let q = dot(m.normal, nf);
+                if (q > near_f) { near_f = q; face = nf; }
+            }
+            m.normal = normalize(mix(m.normal, face, -0.85 * i.color.b));
         }
         // Relief, by the same rule as bark and the terrain's rock: the height map is traced on the
         // projection that faces the surface most squarely, and the point found under the surface is

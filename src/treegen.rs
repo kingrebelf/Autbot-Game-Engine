@@ -1870,7 +1870,7 @@ fn card_roll(tint: f32) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
+fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, lod: u32, nrm: Vec3, ao: f32, sway: &dyn Fn(Vec3) -> f32) {
     let len = c.len * scale;
     let w = c.width * scale * 0.5;
     // broadleaf sprays are rolled about their own axis, each by a different amount: a crown of
@@ -1895,7 +1895,7 @@ fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, 
         // arch the card and let the tip sag a little
         let lift = face * (t * (1.0 - t) * 4.0) * len * 0.07 - Vec3::Y * t * t * len * 0.06;
         let p = c.base + c.along * len * t + lift;
-        let wv = wind * (0.6 + 0.4 * t);
+        let wv = sway(p);
         if bent {
             // cupped across the width as well: the edges lift (or droop) away from the midrib,
             // so a spray is a shallow trough with a real silhouette instead of a flat sheet
@@ -1922,7 +1922,7 @@ fn emit_card(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, 
 /// angles instead of one large card, so the crown reads as leaves, not as plates. The second stands across the first:
 /// wherever one looks from, one of the two shows its face.
 #[allow(clippy::too_many_arguments)]
-fn emit_card_pair(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
+fn emit_card_pair(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: u32, lod: u32, nrm: Vec3, ao: f32, sway: &dyn Fn(Vec3) -> f32) {
     let face = c.side.cross(c.along).normalize_or_zero();
     let tint = |kf: f32| (c.tint * (1.0 + 0.9 * kf) + 0.37 * kf + 0.11).fract();
     let h = |k: f32| ((c.tint * 57.3 + k * 12.9898).sin() * 43758.547).fract().abs();
@@ -1938,7 +1938,7 @@ fn emit_card_pair(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: 
         // (long and short, broad and slender: a crown of equal ones is a bunch of round clumps)
         let size = 0.54 + 0.46 * h(kf + 5.0);
         let part = LeafCard { base: c.base + c.along * c.len * (0.02 + 0.30 * kf), along, side, len: c.len * size, width: c.width * (0.60 + 0.32 * h(kf + 11.0)) * (0.6 + 0.4 * size / 0.76), tint: tint(kf) };
-        emit_card(mesh, &part, scale, bent, layer, lod, nrm, ao, wind);
+        emit_card(mesh, &part, scale, bent, layer, lod, nrm, ao, sway);
     }
 }
 
@@ -1946,7 +1946,7 @@ fn emit_card_pair(mesh: &mut Mesh, c: &LeafCard, scale: f32, bent: bool, layer: 
 /// petioles, alternating left and right and crowding towards the tip, each with its own
 /// tilt and droop. Replaces one twig-cluster card.
 #[allow(clippy::too_many_arguments)]
-fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: u32, young: bool, curl: bool, flat: bool, twig: Option<(&TubeStyle, usize)>, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
+fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: u32, young: bool, curl: bool, flat: bool, twig: Option<(&TubeStyle, usize)>, lod: u32, nrm: Vec3, ao: f32, sway: &dyn Fn(Vec3) -> f32) {
     let h = |k: f32| ((c.tint * 91.7 + k * 12.9898).sin() * 43758.547).fract().abs();
     let face = c.side.cross(c.along).normalize_or_zero();
     let axis = |t: f32| c.base + c.along * c.len * 0.85 * t + face * (t * (1.0 - t) * 4.0) * c.len * 0.06 - Vec3::Y * t * t * c.len * 0.07;
@@ -1955,7 +1955,7 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
     let loose = if young { 2.0 } else { 0.9 };
     if let Some((st, segs)) = twig {
         let pts: Vec<(Vec3, f32)> = (0..=segs).map(|j| (axis(j as f32 / segs as f32), (0.0032 - 0.0020 * j as f32 / segs as f32) * stout)).collect();
-        tube(mesh, &pts, 3, st, &|_| ao, &|_| wind * 0.5);
+        tube(mesh, &pts, 3, st, &|_| ao, sway);
     }
     for j in 0..leaves {
         let jf = j as f32;
@@ -1983,6 +1983,9 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
         let spent = layer == LEAF_SHRUB1 && h(jf + 31.0) < 0.09;
         let tint = if spent { Vec3::new(1.0, 0.44 + 0.16 * h(jf + 33.0), 0.40) * (0.55 + 0.40 * h(jf + 35.0)) } else { tint };
         let ln = (nrm + lface * if lface.dot(nrm) < 0.0 { -1.1 } else { 1.1 }).normalize_or_zero();
+        // (a leaf rides on its twig as it is: a tip that swayed further than its stalk drew it out to a streak in a gust.
+        // Its own flutter is added in veg.wgsl, leaf_flutter)
+        let wv = sway(p);
         let base = mesh.vertices.len() as u32;
         // A leaf is not a flat card: it is folded along the midrib, arches along its length, twists a
         // little and its margins curl. Three columns (edge, midrib, edge) by two or three rows.
@@ -1995,7 +1998,6 @@ fn emit_spray(mesh: &mut Mesh, c: &LeafCard, layer: u32, leaf_len: f32, leaves: 
         let cup = (h(jf + 27.0) - 0.35) * 0.35;
         for &v in rows {
             let q = p + dir * len * v - lface * len * droop * v * v + Vec3::Y * (-0.04 * len * v);
-            let wv = wind * (0.7 + 0.5 * v);
             for &s in cols {
                 // the fold is deepest mid-leaf; the tip half twists and the margins roll
                 let lift = if flat { s * twist * v * 0.8 } else { s.abs() * (fold * (0.6 + 0.8 * v * (1.0 - v) * 2.0) + cup * v) + s * twist * v * 0.5 };
@@ -2047,7 +2049,9 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
     let airy = |ao: f32| if sp.form == Form::Sapling { 0.55 + 0.45 * ao } else { ao };
     let ground_shade = |p: Vec3| -> f32 { if small { 0.55 + 0.45 * (p.y / h).clamp(0.0, 1.0) } else { 1.0 } };
     let ao_wood = |p: Vec3| -> f32 { (0.25 + 0.75 * occ.ao(p, center)) * ground_shade(p) * (0.7 + 0.3 * smooth01(p.y / 0.8)) };
-    let wind_wood = |p: Vec3| -> f32 { wind(p) * 0.4 };
+    // (wood, twigs and leaves share one field: whatever touches moves together, and nothing comes off its twig in a gust)
+    // (and a knee-high shrub has no metre to swing)
+    let sway = |p: Vec3| -> f32 { wind(p) * 0.5 * (h / 1.3).min(1.0) };
     for b in &sk.brs {
         let lvl = b.level.min(3);
         let mut sides = d.sides[lvl];
@@ -2115,7 +2119,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             // a buttressed foot is several times the girth of the stem above: more repeats of the bark round it
             let lower = TubeStyle { relief: if furrowed { relief_m } else { 0.0 }, coarse: sides, fade: (top - 0.4, top - 0.02), r_ref: r_ref * (1.0 + 0.45 * sp.plank), ..st };
             let trunk_v0 = mesh.vertices.len();
-            let cont = tube(&mut mesh, &foot, fine, &lower, &ao_wood, &wind_wood);
+            let cont = tube(&mut mesh, &foot, fine, &lower, &ao_wood, &sway);
             if furrowed {
                 // these vertices already carry the broad part of the relief: the shader traces only what is left
                 for v in &mut mesh.vertices[trunk_v0..] {
@@ -2126,7 +2130,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             }
             let mut upper = vec![(jp, jr)];
             upper.extend(b.pts.iter().copied().filter(|q| q.0.y > top + 0.25));
-            tube(&mut mesh, &upper, sides, &TubeStyle { cont: Some(cont), r_ref, ..st }, &ao_wood, &wind_wood);
+            tube(&mut mesh, &upper, sides, &TubeStyle { cont: Some(cont), r_ref, ..st }, &ao_wood, &sway);
             if sp.bark == crate::vegtex::SURF_KAPOK {
                 kapok_thorns(&mut mesh, &b.pts, sp, &ao_wood);
             }
@@ -2172,7 +2176,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                         (out * dist + side * (wig * 0.5 * r0 * t * (1.0 - 0.4 * t) + 0.12 * r0 * (t * 9.0 + wig * 3.0).sin() * t) + Vec3::Y * (y - 0.06 - 0.14 * r0), r0 * 0.36 * w * (1.0 - 0.6 * t))
                     })
                     .collect();
-                tube(&mut mesh, &pts, 7, &TubeStyle { flare: 0.0, tint: 0.9, collar: 0.0, ..st }, &ao_wood, &wind_wood);
+                tube(&mut mesh, &pts, 7, &TubeStyle { flare: 0.0, tint: 0.9, collar: 0.0, ..st }, &ao_wood, &sway);
             }
         } else {
             let r0 = pts[0].1;
@@ -2191,12 +2195,12 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 }
                 let fs = ((((std::f32::consts::TAU * r0 / 0.022) / sides as f32).round() as u32).clamp(1, 6) * sides).min(72);
                 let v0 = mesh.vertices.len();
-                tube(&mut mesh, &fine_pts, fs, &TubeStyle { relief: relief_m, ..st }, &ao_wood, &wind_wood);
+                tube(&mut mesh, &fine_pts, fs, &TubeStyle { relief: relief_m, ..st }, &ao_wood, &sway);
                 for v in &mut mesh.vertices[v0..] {
                     v.flags |= FLAG_DISPLACED;
                 }
             } else {
-                tube(&mut mesh, &pts, sides, &st, &ao_wood, &wind_wood);
+                tube(&mut mesh, &pts, sides, &st, &ao_wood, &sway);
             }
         }
     }
@@ -2264,9 +2268,9 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 let (size, leaves) = if sp.leaf == LEAF_MAPLE { (0.80, 46) } else { (1.05, 36) };
                 // (and shoots differ: big leaves in the shade and on young wood, small ones in the sun)
                 let size = size * (0.74 + 0.52 * (c.tint * 5.3).fract());
-                emit_spray(&mut mesh, c, layer, c.len * frac * size, leaves, false, false, c.base.y >= fold_y, Some((&st, if c.base.y >= fold_y { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3));
+                emit_spray(&mut mesh, c, layer, c.len * frac * size, leaves, false, false, c.base.y >= fold_y, Some((&st, if c.base.y >= fold_y { 1 } else { 2 })), d.lod, nrm, ao, &sway);
                 let v1 = mesh.vertices.len();
-                emit_card_pair(&mut mesh, c, d.card_scale, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                emit_card_pair(&mut mesh, c, d.card_scale, false, sp.leaf, d.lod, nrm, ao, &sway);
                 for v in &mut mesh.vertices[v0..v1] {
                     v.flags |= FLAG_NEAR;
                 }
@@ -2277,35 +2281,35 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             Some((layer, frac)) if small => {
                 let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: if sp.form == Form::Sapling { 0.90 } else { 1.0 }, ..TS };
                 let (big, leaves) = if sp.form == Form::Sapling { (0.98, 9) } else { (1.35, 6) };
-                emit_spray(&mut mesh, c, layer, c.len * frac * if sp.leaf <= LEAF_MAPLE { big / BOUGH } else { big }, leaves, sp.form == Form::Sapling, false, false, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
+                emit_spray(&mut mesh, c, layer, c.len * frac * if sp.leaf <= LEAF_MAPLE { big / BOUGH } else { big }, leaves, sp.form == Form::Sapling, false, false, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, &sway)
             }
             // high in the crown nobody sees the cupping: half the triangles
             _ => {
                 // spruce: needle shoots on the boughs at eye height, where a face comes within arm's length
                 if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y < 4.0 {
                     let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
-                    emit_shoots(&mut mesh, c, LEAF_SPRUCE1, &st, d.lod, nrm, ao, wind(mid).max(0.3));
+                    emit_shoots(&mut mesh, c, LEAF_SPRUCE1, &st, d.lod, nrm, ao, &sway);
                 } else if d.lod == 0 && single.is_some() && !small {
-                    emit_card_pair(&mut mesh, c, d.card_scale, d.bent && c.base.y < FLAT_CARD_HEIGHT, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                    emit_card_pair(&mut mesh, c, d.card_scale, d.bent && c.base.y < FLAT_CARD_HEIGHT, sp.leaf, d.lod, nrm, ao, &sway);
                 } else if broad {
                     // (one card here is a plate; two of two thirds the size, turned apart, are a bough. The skipped
                     // boughs deep in the crown, which nobody sees, pay for most of it)
                     if ao < 0.34 && i % 2 == 0 {
                         continue;
                     }
-                    emit_card_pair(&mut mesh, c, 1.0, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                    emit_card_pair(&mut mesh, c, 1.0, false, sp.leaf, d.lod, nrm, ao, &sway);
                 } else if sp.leaf == LEAF_PINE {
                     // pine: a tuft is needles all round the shoot, so two or three sprays crossed about its axis
                     let planes = if d.lod == 0 { 3 } else { 2 };
                     for k in 0..planes {
                         let a = (k as f32 + 0.35 * (c.tint * 9.1).fract()) * std::f32::consts::PI / planes as f32;
                         let part = LeafCard { base: c.base, along: c.along, side: (c.side * a.cos() + face * a.sin()).normalize_or_zero(), len: c.len, width: c.width * 0.66, tint: (c.tint + 0.23 * k as f32).fract() };
-                        emit_card(&mut mesh, &part, d.card_scale * if d.lod == 0 { 1.0 } else { 0.9 }, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                        emit_card(&mut mesh, &part, d.card_scale * if d.lod == 0 { 1.0 } else { 0.9 }, false, sp.leaf, d.lod, nrm, ao, &sway);
                     }
                 } else {
                     // (the high spruce sprays that remain are a little larger to keep the crown closed)
                     let grow = if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y > 8.0 { 1.2 } else { 1.0 };
-                    emit_card(&mut mesh, c, if few { 1.0 } else { d.card_scale * grow }, d.bent && (small || few || c.base.y < FLAT_CARD_HEIGHT), sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                    emit_card(&mut mesh, c, if few { 1.0 } else { d.card_scale * grow }, d.bent && (small || few || c.base.y < FLAT_CARD_HEIGHT), sp.leaf, d.lod, nrm, ao, &sway);
                 }
             }
         }
@@ -2330,11 +2334,11 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             let fold = f.fold * (0.65 + 0.35 * t);
             let (cs, sn) = (fold.cos(), fold.sin());
             let hw = f.width * 0.5;
-            let wv = wind(p).max(0.3) * (0.35 + 0.65 * t);
+            let wv = wind(p).max(0.3) * (0.62 + 0.38 * t);
             let ao = (shade * (0.7 + 0.3 * t)).min(1.0);
             let mix_n = |v: Vec3| (v + out * 0.45 + Vec3::Y * 0.25).normalize_or_zero();
             mesh.vert_ex(p - side * hw * cs - up * hw * sn, mix_n(up * cs - side * sn), f.tint, wv, [0.0, t], MAT_LEAF, ao, d.lod, f.layer);
-            mesh.vert_ex(p, mix_n(up), f.tint, wv * 0.8, [0.5, t], MAT_LEAF, ao, d.lod, f.layer);
+            mesh.vert_ex(p, mix_n(up), f.tint, wv * 0.92, [0.5, t], MAT_LEAF, ao, d.lod, f.layer);
             mesh.vert_ex(p + side * hw * cs - up * hw * sn, mix_n(up * cs + side * sn), f.tint, wv, [1.0, t], MAT_LEAF, ao, d.lod, f.layer);
         }
         for r in 0..segs as u32 {
@@ -2830,43 +2834,45 @@ fn bracket(mesh: &mut Mesh, p: Vec3, out: Vec3, size: f32, lod: u32) {
 /// One spruce bough end built shoot by shoot: every shoot is a pair of crossed strips of needles, so
 /// from any side it is a bottle-brush and never a flat fan.
 #[allow(clippy::too_many_arguments)]
-fn emit_shoots(mesh: &mut Mesh, c: &LeafCard, layer: u32, st: &TubeStyle, lod: u32, nrm: Vec3, ao: f32, wind: f32) {
+fn emit_shoots(mesh: &mut Mesh, c: &LeafCard, layer: u32, st: &TubeStyle, lod: u32, nrm: Vec3, ao: f32, sway: &dyn Fn(Vec3) -> f32) {
     let h = |k: f32| ((c.tint * 91.7 + k * 12.9898).sin() * 43758.547).fract().abs();
     let face = c.side.cross(c.along).normalize_or_zero();
     let axis = |t: f32| c.base + c.along * c.len * t - Vec3::Y * t * t * c.len * 0.10;
     let pts: Vec<(Vec3, f32)> = (0..=2).map(|j| (axis(j as f32 / 2.0 * 0.9), 0.006 - 0.004 * j as f32 / 2.0)).collect();
-    tube(mesh, &pts, 3, st, &|_| ao, &|_| wind * 0.5);
-    let mut shoot = |p: Vec3, dir: Vec3, len: f32, k: f32| {
+    tube(mesh, &pts, 3, st, &|_| ao, sway);
+    let mut shoot = |p: Vec3, dir: Vec3, len: f32, k: f32, planes: usize| {
         let dir = dir.normalize_or_zero();
-        let s0 = dir.cross(face + c.side * (h(k + 0.5) - 0.5)).normalize_or_zero();
+        let s0 = dir.cross(face + c.side * (h(k + 0.5) - 0.5) * if planes == 1 { 2.4 } else { 1.0 }).normalize_or_zero();
         let s1 = dir.cross(s0);
         let w = len * 0.11;
         let shade = 0.70 + 0.30 * h(k + 1.5);
         let tint = Vec3::new(shade * (0.9 + 0.2 * h(k + 2.5)), shade, shade * (0.85 + 0.15 * h(k + 3.5)));
         let tip = p + dir * len - Vec3::Y * len * 0.08;
-        for s in [s0, s1] {
+        for s in [s0, s1].into_iter().take(planes) {
             let b = mesh.vertices.len() as u32;
             let n2 = (nrm + s.cross(dir) * 0.6).normalize_or_zero();
-            mesh.vert_ex(p - s * w, n2, tint, wind * 0.7, [0.0, 0.0], MAT_LEAF, ao, lod, layer);
-            mesh.vert_ex(p + s * w, n2, tint, wind * 0.7, [1.0, 0.0], MAT_LEAF, ao, lod, layer);
-            mesh.vert_ex(tip + s * w, n2, tint, wind, [1.0, 1.0], MAT_LEAF, ao, lod, layer);
-            mesh.vert_ex(tip - s * w, n2, tint, wind, [0.0, 1.0], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(p - s * w, n2, tint, sway(p), [0.0, 0.0], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(p + s * w, n2, tint, sway(p), [1.0, 0.0], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(tip + s * w, n2, tint, sway(tip), [1.0, 1.0], MAT_LEAF, ao, lod, layer);
+            mesh.vert_ex(tip - s * w, n2, tint, sway(tip), [0.0, 1.0], MAT_LEAF, ao, lod, layer);
             mesh.quad(b, b + 1, b + 2, b + 3);
         }
     };
     // the leader, clothed along its whole length
-    for j in 0..2 {
-        let t = j as f32 * 0.46;
-        shoot(axis(t), axis(t + 0.34) - axis(t), c.len * 0.52, j as f32 + 50.0);
+    // (short pieces: the strip's needles are as long as it is, and a spruce's are two centimetres)
+    for j in 0..3 {
+        let t = j as f32 * 0.315;
+        shoot(axis(t), axis(t + 0.25) - axis(t), c.len * 0.37, j as f32 + 50.0, 2);
     }
     // side shoots, alternate, angled forward and hanging a little
-    let nside = 5;
+    // (one strip each, every one turned its own way: twice the shoots for the triangles of crossed ones)
+    let nside = 10;
     for j in 0..nside {
         let jf = j as f32;
         let t = 0.06 + 0.86 * (jf + 0.6 * h(jf)) / nside as f32;
         let sgn = if j % 2 == 0 { 1.0 } else { -1.0 };
         let dir = c.along * (0.55 + 0.3 * h(jf + 3.0)) + c.side * sgn * (0.6 + 0.3 * h(jf + 5.0)) + face * (h(jf + 7.0) - 0.5) * 0.7 - Vec3::Y * 0.25;
-        shoot(axis(t), dir, c.len * (0.20 + 0.20 * (1.0 - t)) * (0.8 + 0.4 * h(jf + 9.0)), jf);
+        shoot(axis(t), dir, c.len * (0.13 + 0.15 * (1.0 - t)) * (0.75 + 0.5 * h(jf + 9.0)), jf, 1);
     }
 }
 
@@ -2889,7 +2895,7 @@ fn snag_details(mesh: &mut Mesh, trunk: &[(Vec3, f32)], sp: &Species, lod: u32) 
         let half = tau / shards as f32 * (0.50 + 0.25 * hs(kf + 0.1));
         let h = tr * (0.8 + 7.5 * hs(kf + 0.2).powi(2) * (0.35 + 0.65 * (0.5 + 0.5 * (mid - tall).cos())) + 1.6 * hs(kf + 0.7));
         let bow = (hs(kf + 0.3) - 0.35) * 0.35;
-        let rows: &[(f32, f32)] = if lod == 0 { &[(-0.08, 1.0), (0.35, 0.72), (0.70, 0.36), (1.0, 0.03)] } else { &[(-0.08, 1.0), (0.5, 0.6), (1.0, 0.03)] };
+        let rows: &[(f32, f32)] = if lod == 0 { &[(-0.08, 1.0), (0.35, 0.78), (0.70, 0.50), (1.0, 0.16)] } else { &[(-0.08, 1.0), (0.5, 0.68), (1.0, 0.16)] };
         // (outside and inside: the shell is as thick as a finger, and one looks into it from below the tip)
         for inside in [false, true] {
             let base = mesh.vertices.len() as u32;
@@ -3524,5 +3530,32 @@ mod tests {
                 assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
             }
         }
+    }
+
+    /// In a gust a leaf goes with its twig: its tip and its stalk sway alike, so it is never drawn out to a streak.
+    #[test]
+    fn a_gust_does_not_stretch_leaves() {
+        let mut bad = vec![];
+        for a in build_archetypes().iter().filter(|a| a.species.form.is_tree() || matches!(a.species.form, Form::Bush | Form::Sapling)) {
+            for (l, m) in a.lods.iter().enumerate().take(2) {
+                let mut worst = 0.0f32;
+                for t in m.indices.chunks_exact(3) {
+                    for (i, j) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                        let (p, q) = (&m.vertices[i as usize], &m.vertices[j as usize]);
+                        if p.flags & 0xff != MAT_LEAF {
+                            continue;
+                        }
+                        // (0.75 m: how far a full weight goes in the strongest gust at wind 1, wind_offset in veg.wgsl)
+                        let pull = 0.75 * ((p.color >> 24) as f32 - (q.color >> 24) as f32).abs() / 255.0;
+                        worst = worst.max((pull - 0.004) / Vec3::from(p.pos).distance(Vec3::from(q.pos)).max(0.01));
+                    }
+                }
+                println!("{:16} lod {l}: stretched by {:.0} % at most", a.species.name, worst * 100.0);
+                if worst > 0.35 {
+                    bad.push((a.species.name, l, worst));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "leaves stretched by the wind: {bad:?}");
     }
 }
