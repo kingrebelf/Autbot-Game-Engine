@@ -74,6 +74,9 @@ pub struct Decks {
     /// is far wider than a kerb, so the road (carried on under the pavement) and the pavement are kept apart
     walk: Tiles<f32>,
     behind: Tiles<f32>,
+    /// the shoulders and banks beside the roads, where the drawn sheet runs down into the ground: nobody drives there, but
+    /// people cross them on foot
+    bank: Tiles<f32>,
     /// what it was built from: (body, architect plans generation, scene epoch)
     pub key: (usize, u64, u64),
     pub roads: usize,
@@ -138,6 +141,39 @@ impl Decks {
         }
     }
 
+    /// Where a shoe stands at (x, z) if a road is drawn there or beside it, over ground of height `g`: past the edge of the
+    /// road it follows the shoulder down to the ground. (`height` carries the road on at its full height for up to a cell:
+    /// right for a wheel on the edge, but people beside a sand street hung a hand and more over it.)
+    pub fn stand(&self, x: f64, z: f64, g: f64) -> Option<f64> {
+        let top = self.height(x, z);
+        if self.bridge(x, z).is_some() {
+            return top;
+        }
+        let (fx, fz) = (x / CELL - 0.5, z / CELL - 0.5);
+        let (i, j) = (fx.floor() as i64, fz.floor() as i64);
+        let (tx, tz) = (fx - i as f64, fz - j as f64);
+        let (mut road, mut on_road, mut beside, mut on_bank) = (0.0, 0.0, 0.0, 0.0);
+        for (di, dj, w) in [(0, 0, (1.0 - tx) * (1.0 - tz)), (1, 0, tx * (1.0 - tz)), (0, 1, (1.0 - tx) * tz), (1, 1, tx * tz)] {
+            let (h, b) = (cell(&self.tiles.h, i + di, j + dj), cell(&self.bank, i + di, j + dj));
+            if !h.is_nan() {
+                road += h as f64 * w;
+                on_road += w;
+            } else if !b.is_nan() {
+                // (a shoulder ends under the ground)
+                beside += (b as f64).max(g - 0.3) * w;
+                on_bank += w;
+            } else {
+                beside += g * w;
+            }
+        }
+        if on_road + on_bank < 1e-6 {
+            return None;
+        }
+        // (with its kerbs, where it has some)
+        let road = if on_road > 1e-6 { top.unwrap_or(road / on_road) * on_road } else { 0.0 };
+        Some((road + beside).max(g))
+    }
+
     /// The deck of a highway bridge there, unless it is overhead (`from_height`).
     pub fn bridge(&self, x: f64, z: f64) -> Option<f64> {
         Self::sample(&self.over.h, x, z).filter(|h| *h <= asked_from() + UP)
@@ -197,7 +233,15 @@ impl Decks {
         for r in rows.windows(2) {
             let (ra, rb) = (&r[0], &r[1]);
             for (j, k) in keep.iter().enumerate() {
-                if !k || j + 1 >= ra.len() || j + 1 >= rb.len() {
+                if j + 1 >= ra.len() || j + 1 >= rb.len() {
+                    continue;
+                }
+                if !k {
+                    if (offsets[j] + offsets[j + 1]).abs() * 0.5 > half_width + 0.3 {
+                        for (p, q, r) in [(ra[j], ra[j + 1], rb[j + 1]), (ra[j], rb[j + 1], rb[j])] {
+                            cells_in(p, q, r, |i, j, h| Self::raise(&mut self.bank, i, j, h));
+                        }
+                    }
                     continue;
                 }
                 self.add_triangle(ra[j], ra[j + 1], rb[j + 1], under);
@@ -421,6 +465,25 @@ mod tests {
         assert_eq!((d.yards, d.under(4.0, 5.0)), (1, Under::Concrete));
         assert!((d.height(4.3, 5.2).unwrap() - 10.1).abs() < 0.001);
         assert_eq!(d.height(4.0, 11.0), None, "off the paving");
+    }
+
+    #[test]
+    fn people_walk_down_the_shoulder_of_a_sand_street() {
+        // a street of 5.5 m, 20 cm over level ground, its shoulders running 25 cm into it, at every place between the cells
+        let offsets = [-3.95f32, -2.75, 0.0, 2.75, 3.95];
+        for shift in 0..10 {
+            let x0 = shift as f64 * 0.1;
+            let y = |o: f64| 10.2 - ((o.abs() - 2.75).max(0.0) / 1.2) * 0.45;
+            let rows: Vec<Vec<DVec3>> = (0..=4).map(|k| offsets.iter().map(|&o| DVec3::new(x0 + o as f64, y(o as f64), k as f64 * 5.0)).collect()).collect();
+            let mut d = Decks::default();
+            d.add_rows(&rows, &offsets, 2.75, Under::of_road("earth"));
+            for o in -60..=60 {
+                let o = o as f64 * 0.1;
+                let (seen, h) = (y(o).max(10.0), d.stand(x0 + o, 9.3, 10.0).unwrap_or(10.0));
+                assert!((h - seen).abs() < 0.09, "{o} m from the middle, street at {x0}: {h}, drawn at {seen}");
+            }
+            assert_eq!(d.stand(x0 + 6.5, 9.3, 10.0), None, "off the street");
+        }
     }
 
     #[test]
