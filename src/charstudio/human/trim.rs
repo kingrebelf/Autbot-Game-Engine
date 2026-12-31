@@ -461,7 +461,11 @@ pub fn hem(m: &mut Made, thick: f32, deep: f32, open: bool) {
             let mut top = (l[k], l[j]);
             for r in &rows {
                 let (a, b) = (r[k], r[j]);
-                c.tris.extend([[top.1, top.0, a], [top.1, a, b]]);
+                // (nor where nothing is turned in)
+                let same = |i: u32, j: u32| c.v[i as usize].p == c.v[j as usize].p;
+                if !(same(top.0, a) && same(top.1, b)) {
+                    c.tris.extend([[top.1, top.0, a], [top.1, a, b]]);
+                }
                 top = (a, b);
             }
         }
