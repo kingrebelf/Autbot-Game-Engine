@@ -3908,7 +3908,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (grit, hair cracks and small stones come from the photograph of hard earth, laid from straight over the bank and
         // moved with the relief: noise alone was dough. Its own colour stays out.)
         {
-            let o = rot * dug.off / tile_far;
+            let o = rot * dug.off * (0.4 / tile_far);   // (all of the way it smears down the far side of each lump)
             let hard = ground_layer(G_DESERT, uvf + vec2f(dot(o, g_lu), dot(o, g_lv)), dxf, dyf, near_w, FAR_SOFT);
             let l = dot(hard.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(G_DESERT), vec3f(0.3, 0.6, 0.1));
             m.albedo *= mix(1.0, clamp(pow(l, 1.25), 0.25, 2.4), slip * (1.0 - 0.3 * melt_w));
