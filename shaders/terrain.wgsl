@@ -3692,7 +3692,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var snow_n = vec3f(0.0);
     var snow_glaze = 0.0;
     var snow_dip = 0.0;   // how much a hollow or the lee of a ridge is shut in
-    var snow_c = vec3f(0.85, 0.87, 0.92) * mix(0.91, 1.0, smoothstep(20.0, 700.0, dist));   // (packed by the wind; close by it leaves room for what glitters in it)
+    var snow_c = vec3f(0.85, 0.87, 0.92) * mix(0.85, 1.0, smoothstep(10.0, 700.0, dist));   // (packed by the wind; close by it leaves room for what glitters in it)
     if (snow_amt > 0.0 && near_w > 0.0) {
         let sn = ground_layer(G_SNOW, uv_top, dxf, dyf, near_w, FAR_SOFT);
         // (its light and dark only: snow has no colours of its own, and the blurred scan had pink and yellow clouds in it)
@@ -3735,8 +3735,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // (sharp at the crest, and the fall runs out softly into the next trough)
             let lee = smoothstep(0.62, 0.68, ph) * (1.0 - smoothstep(0.72, 1.0, ph));
             let way = kv + 0.95 * b1.yzw + 2.0 * b2.yzw + 1.76 * b3.yzw;
-            gs += way * (0.020 * rp * mix(1.3, -3.2, lee));
-            snow_dip += 0.15 * rp * lee;
+            gs += way * (0.026 * rp * mix(1.3, -3.2, lee));
+            snow_dip += 0.38 * rp * lee;
         }
         gs -= upb * dot(gs, upb);
         snow_n -= (rot * gs) * soft;
@@ -3762,7 +3762,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let on = smoothstep(-0.70, 0.55, sh.x + 1.1 * rag.x + 0.9 * fine + 0.4 * dr.x - 0.10);
             let sg = clamp(sh.yzw + 0.55 * rag.yzw, vec3f(-3.0), vec3f(3.0));
             snow_n -= (rot * (sg - upb * dot(sg, upb))) * (0.40 * on * (1.0 - on) * smoothstep(-0.2, 0.5, rag.x) * sheet_w);
-            snow_c *= mix(vec3f(1.0), vec3f(0.87, 0.895, 0.925), (1.0 - on) * sheet_w);
+            snow_c *= mix(vec3f(1.0), vec3f(0.82, 0.855, 0.90), (1.0 - on) * sheet_w);
             snow_glaze = (1.0 - on) * sheet_w;
         }
     }
@@ -4036,15 +4036,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let s2 = tnoise3(wp, 17, 0u, 0x7eau);
         let s3 = tnoise3(wp, 61, 0u, 0x7ebu) * (1.0 - smoothstep(0.006, 0.016, px_s));
         let s4 = tnoise3(wp, 151, 0u, 0x7ecu) * (1.0 - smoothstep(0.0025, 0.007, px_s));
-        let sg = rot * (s1.yzw * 0.10 + s2.yzw * 0.10 + s3.yzw * 0.10 + s4.yzw * 0.12);
+        let sg = rot * (s1.yzw * 0.13 + s2.yzw * 0.05 + s3.yzw * 0.04 + s4.yzw * 0.06);
         n = normalize(n - (sg - geo_n * dot(sg, geo_n)) * sandy_n);
         // (dark grains gather in the hollows)
-        m.albedo *= 1.0 + sandy_n * clamp(0.16 * s1.x + 0.22 * s2.x + 0.26 * s3.x + 0.34 * s4.x, -0.5, 0.5);
+        m.albedo *= 1.0 + sandy_n * clamp(0.24 * s1.x + 0.08 * s2.x + 0.10 * s3.x + 0.22 * s4.x, -0.5, 0.5);
         for (var k = 0; k < 2; k++) {
             let per = select(9, 27, k == 1);
             let w0 = sandy_n * (1.0 - smoothstep(0.045, 0.11, px_s * f32(per)));
             if (w0 <= 0.01) { continue; }
-            let bl = ball_on(wp, per, 0x7edu + u32(k), rot, geo_n, i.rel / dist, px_s, 0.07, 0.26, 0.05 + 0.30 * smoothstep(-0.1, 0.5, s1.x), clamp(1.6 * s2.x, -1.0, 1.0), 0.30);
+            let bl = ball_on(wp, per, 0x7edu + u32(k), rot, geo_n, i.rel / dist, px_s, 0.09, 0.32, 0.12 + 0.55 * smoothstep(-0.2, 0.3, s1.x), clamp(1.6 * s2.x, -1.0, 1.0), 0.20);
             m.albedo *= 1.0 - 0.35 * w0 * bl.shade;
             m.ao *= 1.0 - 0.35 * w0 * bl.shade;
             let own = mix(vec3f(0.11, 0.095, 0.08), vec3f(0.36, 0.31, 0.25), fract(bl.id * 37.0));

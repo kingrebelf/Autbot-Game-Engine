@@ -1937,7 +1937,12 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     }
     // (frost blocks lie where snow does: less than no moss tells veg_material to lay a cap of it on them)
     if (mat == MAT_TRIPLANAR && (inst.packed & 0x3fu) == 61u) { o.color.g = -1.0; }
-    if (frost > 0.0) { o.color.b = -frost; }
+    if (frost > 0.0) {
+        o.color.b = -frost;
+        // (half of a handful lies under the snow, another half each time: six dark beads in one pattern looked dropped there)
+        if (rand_u(sid * 67u + u32(v.uv.x * 16.0 + 0.5) * 101u) < 0.5 * frost) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
+        o.basis = mix(o.basis, vec3f(dot(o.basis, vec3f(0.3, 0.6, 0.1))) * vec3f(1.55, 1.50, 1.42), 0.6 * frost);
+    }
     // (layer 4 of the plain-colour material: the stones of the low-poly art style)
     if (mat == MAT_CAP && layer == 4u) { o.color *= max(vec3f(1.0) + AX.b.rgb * 1.3, vec3f(0.10)); }
     o.uv = v.uv;
