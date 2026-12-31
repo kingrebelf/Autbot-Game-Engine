@@ -675,6 +675,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
             }
         }
     }
+    if even {
+        at_one(&c, &was, &mut ws);
+    }
     for ((v, w), m) in c.v.iter_mut().zip(&ws).zip(&was) {
         let now = drape::blend(w, &ward.form().bones);
         v.p = now.m.inverse() * (m.m * v.p + m.t - now.t);
@@ -709,6 +712,34 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
         })
         .collect();
     Made { cloth: c, touch, ws, cover }
+}
+
+/// What hangs below the hips moves alike where it lies in one place. The pattern of a skirt comes from a body with two legs:
+/// behind and in front, what is cut between them ends up as a lap of a few millimetres, whose one side went with the left
+/// leg and the other with the right. At every step it was pulled open, a row of black slits down the back of a kimono.
+fn at_one(c: &Cloth, was: &[drape::Move], ws: &mut [W]) {
+    const REACH: f32 = 0.018;
+    let at: Vec<Vec3> = c.v.iter().zip(was).map(|(v, m)| m.m * v.p + m.t).collect();
+    let cell = |p: Vec3| (p / REACH).floor().as_ivec3();
+    let mut grid: HashMap<glam::IVec3, Vec<u32>> = HashMap::new();
+    let low: Vec<(usize, f32)> = c.v.iter().enumerate().filter(|(_, v)| v.hang > 0.0).map(|(i, v)| (i, sstep(-0.6, -1.4, v.b.y))).collect();
+    low.iter().for_each(|&(i, _)| grid.entry(cell(at[i])).or_default().push(i as u32));
+    let old = ws.to_vec();
+    for &(i, k) in low.iter().filter(|x| x.1 > 0.0) {
+        let (mut w, mut sum, o) = (W::default(), 0.0, cell(at[i]));
+        for d in 0..27 {
+            for &j in grid.get(&(o + glam::IVec3::new(d % 3 - 1, d / 3 % 3 - 1, d / 9 - 1))).into_iter().flatten() {
+                let f = 1.0 - (at[j as usize] - at[i]).length_squared() / (REACH * REACH);
+                if f > 0.0 {
+                    w.mix(&old[j as usize], f);
+                    sum += f;
+                }
+            }
+        }
+        let mut n = old[i].scaled(1.0 - k);
+        n.mix(&w, k / sum);
+        ws[i] = n.limited();
+    }
 }
 
 /// A wide sleeve has far more cloth than arm and was hung in small sharp creases: seen past its edge, beside a belt, they

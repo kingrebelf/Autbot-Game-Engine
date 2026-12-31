@@ -215,7 +215,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
             let k = k == "kimono";
             Style {
                 pat: Pattern { neck: [0.84, 0.06, if k { 0.75 } else { 0.5 }], sleeve: if k { 4.2 } else { 4.4 }, hem: -7.3, ease: 0.26, fall: 0.06, arm_r: if k { [1.1, 1.05, 1.15] } else { [1.0, 1.05, 1.15] }, bag: if k { 1.5 } else { 0.0 }, slack: [0.03, 0.0, 0.02], flare: if k { 0.15 } else { 1.3 }, swing: 0.85, hand: hand(0.35), ..top },
-                cut: "tunic", stuff: if k { "satin" } else { "wool" }, thick: 0.0026, share: 1.9, edging: if k { 0.55 } else { 0.24 }, ..Default::default()
+                cut: "tunic", stuff: if k { "cotton" } else { "wool" }, thick: 0.0026, share: 1.9, edging: if k { 0.55 } else { 0.24 }, ..Default::default()
             }
         }
         "tech_jacket" => Style {
