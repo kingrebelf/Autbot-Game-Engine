@@ -313,7 +313,7 @@ pub fn fix_winding(m: &mut Mesh) {
 }
 
 pub fn primitive_meshes() -> Vec<(&'static str, Mesh)> {
-    vec![("cube", cube()), ("sphere", sphere(24, 16)), ("cylinder", cylinder(20, false)), ("cone", cylinder(20, true)), ("plane", plane())]
+    vec![("cube", cube()), ("sphere", sphere(48, 32)), ("cylinder", cylinder(36, false)), ("cone", cylinder(36, true)), ("plane", plane())]
 }
 
 /// Largest glTF file and mesh the importer accepts.

@@ -1464,7 +1464,7 @@ fn lit(s_in: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         }
         var env_low = ground_mirror(r, road_irr) * (1.0 - g_indoors);
         var coat_low = ground_mirror(r, coat_irr) * (1.0 - g_indoors);
-        if (g_street > 0.0 && r.y < 0.1) {
+        if (g_street > 0.0 && g_lane > 0.0 && r.y < 0.1) {
             env_low *= road_marks(rel, reflect(-v, n), n, s.up, rough);
             coat_low *= road_marks(rel, reflect(-v, n), n, s.up, select(rough, s.coat.y, s.coat.x > 0.0));
         }
@@ -1638,6 +1638,10 @@ var<private> g_street: f32 = 0.0;
 var<private> g_bend: f32 = 0.0;
 // How high over the road that surface is, metres.
 var<private> g_high: f32 = 0.9;
+// How tall the whole thing is, metres: its own shadow on the road reaches as far as that and the sun say.
+var<private> g_stature: f32 = 1.5;
+// 1 = a thing that stands along a street and mirrors its lines and kerbs (road_marks), 0 = one that may lie anywhere.
+var<private> g_lane: f32 = 1.0;
 // How much of the sun reaches the road round a point near a car, 0..1: `taps` looks at the shadow map over a disc of
 // `soft` metres, turned from pixel to pixel by `rot`. (One look gave the shadow the map's own steps, and a door that is
 // nearly flat shows them as large as they are.)
@@ -1662,13 +1666,13 @@ fn road_lit(p: vec3f, up: vec3f, soft: f32, taps: i32, rot: mat2x2f) -> f32 {
     }
     return mix(1.0, lit / f32(2 * taps), G.misc.z);
 }
-// How much of the road `far` metres out from a car's side `n` lies in the car's own shadow. The shadow of a body 1.5 m
+// How much of the road `far` metres out from a car's side `n` lies in the car's own shadow. The shadow of a body `g_stature`
 // high reaches as far as the sun is low, on the side that looks away from it.
 fn own_shade(n: vec3f, L: vec3f, up: vec3f, far: f32) -> f32 {
     let high = dot(L, up);
     let nf = n - up * dot(n, up);
     let away = -dot(nf, L - up * high) / max(length(nf), 0.05);
-    let reach = 1.5 * away / max(high, 0.05);
+    let reach = g_stature * away / max(high, 0.05);
     return smoothstep(0.0, 0.15, reach) * (1.0 - smoothstep(reach * 0.6, reach * 1.3 + 0.15, far));
 }
 // What a car's side sees of the street it stands in, as a factor on ground_mirror: patched asphalt, the line beside

@@ -115,7 +115,7 @@ fn stick(mesh: &mut Mesh, rng: &Rng, a: Vec3, dir: Vec3, len: f32, r: f32, lod: 
             let n = side * ang.cos() + Vec3::Y * ang.sin();
             // the ends are splintered, longer on one side
             let slant = if s == 0 { -d * r * (1.2 + 1.8 * ang.cos()) } else if s == segs { d * rr * (1.0 + 2.0 * ang.sin()) } else { Vec3::ZERO };
-            let blotch = tint * if lod == 0 { [0.62, 1.05, 0.80, 0.50, 0.92][(k % sides + 3 * s) % 5] } else { 0.80 };
+            let blotch = tint * if lod == 0 { [0.50, 1.05, 0.74, 0.32, 0.88][(k % sides + 3 * s) % 5] } else { 0.80 };
             mesh.vert_ex(mid + n * rr + slant, n, Vec3::new(blotch, 0.25, 0.0), 0.0, [u0 + 0.12 * k as f32 / sides as f32, v0 + t * len / 0.30], MAT_BARK, 0.7, lod, SURF_DEAD);
         }
         yaw += rng.range(0.10, 0.42) * if rng.next() < 0.5 { -1.0 } else { 1.0 };

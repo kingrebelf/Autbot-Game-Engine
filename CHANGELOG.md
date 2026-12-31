@@ -3880,6 +3880,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - That straw lies thick in the windrows and in wisps elsewhere, with bare earth and wheel tracks between.
 - Vegetables in a field differ in size and green, stand a few fingers off their mark, and here and there one has failed.
 - Thin grass under trees comes up in small tufts from one foot, dull and dark below, in smooth bends; fallen twigs kink, taper and end in a break; willow sprays have gaps, yellow, dead and torn leaves.
+- A spray of leaves right before the eye goes as a whole instead of turning to gauze; saplings show their twigs; crowns at middle distance have boughs of every size.
 - A leaf too near the eye for its size goes as a whole; before, it filled a corner of the view as a brown plank or hung there
   half see-through. Leaves at arm's length show their finer veins and a pale cut edge.
 
@@ -4019,11 +4020,19 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   so a hem that swings up shows legs and not two empty shoes, and cloth no longer hangs in the air behind somebody who is set
   down on lower ground. The screen's shade lies lighter on pale cloth, and a swinging arm no longer takes over the shade of the
   body behind it: white sleeves had smudges like soot.
+- Polished things that are no cars (metal, chrome, pearl, varnish: `data.shading`) mirror the ground they stand on with
+  their own shadow on it, and the trees and houses round them, where they showed one flat colour below the horizon. The
+  built-in sphere, cylinder and cone have more sides, and coated office glass gives back a little less of the sky's blue.
 - People: the straps of a backpack or shoulder bag lie on the clothes all the way (on people some metres off they went under
   the back of the jacket right above the sack, and what was left stood there like two ears). A kimono's sleeve is a flat bag
   that hangs below the forearm, not a wide tube that puffed out at the elbow. Navy and blue cloth stays blue in the shade
   (the colour grade took it for asphalt lit by the sky, and a blue jacket went black in clouds). Robes, gowns and skirts are drawn from the
   inside as well: under a robe lifted by the wind the far side was missing, and its hem hung there like a wire.
+- People: straps follow the slope from the shoulder up to the neck on every build. Navy cloth is even where sun and shade
+  meet: cloth now tells the last pass that it is blue by itself, and is no longer greyed there in patches like dust. The
+  turned-in hem of a swinging skirt no longer comes out through its front in splinters. Long hair falls behind a shoulder
+  or before it and stays together, it lay spread to the arms like a cape. Tight curls stay under a headcloth, and grey hair
+  is less blue.
 
 ## 0.1.0
 
