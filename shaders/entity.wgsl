@@ -6745,6 +6745,17 @@ fn shade(i: VOut) -> vec4f {
         // (the uv of a car's sides holds the height over the road)
         if (mid == M_CAR && uv.y > 0.0 && uv.y < 1.3) { g_high = uv.y; }
     }
+    if (plain && (shade == SHADE_COAT || any(g_metal != vec3f(1.0)))) {
+        // Polished things that are no cars mirror the ground they stand on too, with their own shadow on it, and the trees
+        // and houses round them. (A primitive is 1 m across about its middle: its foot is where it rests.)
+        let mid_up = local_up(i.rel);
+        let half_up = 0.5 * length(vec3f(dot(e.model[0].xyz, mid_up), dot(e.model[1].xyz, mid_up), dot(e.model[2].xyz, mid_up)));
+        g_street = max(G.world.w, 0.01);
+        g_bend = curv;
+        g_lane = 0.0;
+        g_stature = clamp(2.0 * half_up, 0.05, 6.0);
+        g_high = clamp(dot(i.rel - e.model[3].xyz, mid_up) + half_up, 0.02, 6.0);
+    }
     // (bags: what they are made of stands in shade.w, below 0; their uv are metres. src/carry/mod.rs `stuff`)
     if (mid == 59u && e.shade.w < 0.0) {
         cloth_close(&s, uv, dux, duy, dpx, dpy, vec4f(-e.shade.w, 1.0, 1.0, 0.0), i.color);
