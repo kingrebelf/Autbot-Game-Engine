@@ -118,6 +118,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
 ### Stones in brooks
+- Rock faces seen from 20 m to a kilometre part into beds and blocks, each of its own tone, with chipped edges and joints that open and close, instead of a smear of browns.
 - The cut banks of brooks are broken earth with real depth: clods, hollows with their own shade, loose crumbs and half buried stones. Fallen leaves no longer show through one another, moss stands in cushions, red rock is duller in the shade, and the rim of a sand street is loose sand.
 - Forest floor: leaves of all sizes in drifts, some curled, with dark mould and moss between. Stones, crumbs of earth and clods of snow on the banks of brooks are drawn as round bodies, not flat pictures. The edge of snow is grainy. No dark stains on the sand of desert towns.
 - People beside a sand street walk down its shoulder to the ground; they hung up to 24 cm over the sand for a metre past its edge.
