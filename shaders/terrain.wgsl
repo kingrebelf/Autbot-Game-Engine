@@ -3835,7 +3835,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             }
             for (var k = 0; k < 2; k++) {
                 let big = k == 1;
-                let b1 = ball_on(wp, select(7, 3, big), select(0x7b6u, 0x7bfu, big), rot, geo_n, look, px, select(0.07, 0.09, big), select(0.30, 0.27, big), select(0.14 + 0.50 * bed_s, 0.07 + 0.34 * bed_s, big), clamp(c3.x, -1.0, 1.0));
+                let b1 = ball_on(wp, select(7, 3, big), select(0x7b6u, 0x7bfu, big), rot, geo_n, look, px, select(0.07, 0.09, big), select(0.28, 0.22, big), select(0.14 + 0.50 * bed_s, 0.07 + 0.34 * bed_s, big), clamp(c3.x, -1.0, 1.0));
                 let w = near_e * select(fine, 1.0, big);
                 if (w * (b1.on + b1.shade) <= 0.0) { continue; }
                 m.albedo *= 1.0 - 0.40 * w * b1.shade;
