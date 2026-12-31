@@ -66,7 +66,7 @@ fn cap_hairs(lane: f32, c: f32, seed: f32) -> f32 {
 // its ribbon (u: how light, 0..15, and which of four; v: how much has gone grey, 0..15), made into a colour. A lighter
 // strand is one with less pigment to cross, so it is brighter and less red than its neighbour, not just brighter;
 // a strand is grey altogether or not at all.
-fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrMat) -> PbrOut {
+fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, m: PbrMat) -> PbrOut {
     var o = p;
     let iu = floor(uv.x);
     let own = b.r * 2.0 * (iu - 16.0 * floor(iu / 16.0)) / 7.5;
@@ -115,7 +115,10 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrM
         let du = vec2f(dux.x, duy.x);
         let dv = vec2f(dux.y, duy.y);
         let across = abs(du.x * dv.y - du.y * dv.x) / max(length(du) * length(dv), 1e-12);
-        let apart = (1.0 - smoothstep(0.55, 0.92, b.a)) * (1.0 - smoothstep(0.35, 0.95, px)) * smoothstep(0.45, 0.8, across);
+        // (nor where the tile is drawn out over the wide triangles of the crown: hairs four millimetres thick)
+        let face = cross(dpx, dpy);
+        let wide = length(dux.x * cross(dpy, face) + duy.x * cross(face, dpx)) * 16.0 / max(dot(face, face), 1e-20);
+        let apart = smoothstep(4.0, 6.0, wide) * (1.0 - smoothstep(0.55, 0.92, b.a)) * (1.0 - smoothstep(0.35, 0.95, px)) * smoothstep(0.45, 0.8, across);
         if (apart > 0.0) {
             let u = fract(fract(uv.x) * 16.0);
             let thin = max(cap_hairs(u * 190.0 + 0.9 * sin(b.a * 8.0 + u * 31.0), b.a, 3.0), cap_hairs(u * 127.0 + 60.0 - 0.9 * sin(b.a * 7.0 + u * 23.0), b.a, 8.0));
@@ -154,7 +157,7 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
         o.albedo = b.rgb * m.base.rgb * tint;
         o.alpha = b.a * m.base.a;
         if ((m.tex2.w & 15u) == SHADE_HAIR && m.layer.w > 0.5) {
-            o = strand_colour(o, b, uv, dux, duy, m);
+            o = strand_colour(o, b, uv, dux, duy, dpx, dpy, m);
         }
     }
     // roughness and metal
