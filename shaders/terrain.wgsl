@@ -2349,6 +2349,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Sand at the waterline.
     var sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2 * rim, wl + 1.3 * rim, hs + (var2 - 0.5) * 0.6 * rim)) * strand, wet_world);
     sand_w *= 1.0 - 0.95 * cut_bank;
+    var fray = 0.0;     // where a brook's sand lies thin (above 0) or thick
     // (a brook drops its sand in bars, not all along both banks: between them lie its stones and the earth)
     if (wet_world && sand_w > 0.0 && dist < 1500.0) {
         let bar = smoothstep(-0.05, 0.40, tnoise3(wp, 1, 4u, 0x7a3u).x + 0.5 * tnoise3(wp, 1, 2u, 0x7a4u).x);
@@ -2359,9 +2360,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         sand_w *= 1.0 - brooks * smoothstep(0.012, 0.050, slope + 0.010 * (patch_n - 0.5));
         // (and a hand above the water, among the grass, it leaves hardly any)
         // (ending in tongues and crumbs, with patches of the gravel under it washed free: it was one even sheet with a clean rim)
-        let fray = (1.0 - smoothstep(40.0, 80.0, dist)) * (0.34 * tnoise3(wp, 1, 0u, 0x7a7u).x + 0.24 * tnoise3(wp, 3, 0u, 0x7a8u).x);
+        fray = brooks * (1.0 - smoothstep(40.0, 80.0, dist)) * (0.34 * tnoise3(wp, 1, 0u, 0x7a7u).x + 0.24 * tnoise3(wp, 3, 0u, 0x7a8u).x);
         sand_w *= 1.0 - 0.9 * brooks * smoothstep(0.20, 0.50, h - wl + 0.4 * (var2 - 0.5) + fray);
-        sand_w *= 1.0 - 0.85 * brooks * smoothstep(0.07, 0.17, fray);
+        sand_w *= 1.0 - 0.95 * smoothstep(0.02, 0.10, fray);
     }
     // (sand thins out over the stones it lies on: islands of one in the other for half a metre, not an outline as on a map)
     if (sand_w > 0.02 && sand_w < 0.98 && dist < 120.0) {
@@ -2414,10 +2415,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         hang = on * smoothstep(-0.20, -0.02, y) * (1.0 - smoothstep(-0.015, 0.015, y));
     }
     // The wet bank just above a brook in the snow is not one even mosaic of pebbles: mud has run down between and over them in patches.
-    if (wet_world && peb_w > 0.02 && dist < 60.0 && h > wl - 0.10 && h < wl + 2.6 && bank_slope > 0.02) {
+    if (wet_world && peb_w > 0.02 && dist < 60.0 && h > wl - 0.10 && h < wl + 2.6) {
         let mu = tnoise3(wp, 1, 0u, 0x7d3u).x + 0.8 * tnoise3(wp, 3, 0u, 0x7d4u).x + 0.35 * tnoise3(wp, 7, 0u, 0x7d5u).x;
         // (only where snow melts into it: on a dry bank it took the last stones of a spot and left it bare and brown)
-        let mud = 0.94 * max(smoothstep(snow_l.x, snow_l.y, hc + var1 * 120.0), smoothstep(0.1, 0.4, bs.d.z)) * smoothstep(0.0, 0.50, mu + 0.75 * smoothstep(0.12, 0.40, h - wl)) * smoothstep(0.02, 0.07, bank_slope) * smoothstep(-0.10, 0.02, h - wl) * (1.0 - smoothstep(1.8, 2.6, h - wl)) * smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(30.0, 60.0, dist));
+        let mud = 0.94 * max(smoothstep(snow_l.x, snow_l.y, hc + var1 * 120.0), smoothstep(0.1, 0.4, bs.d.z)) * smoothstep(0.0, 0.50, mu + 1.1 * smoothstep(0.10, 0.35, h - wl)) * max(smoothstep(0.02, 0.07, bank_slope), smoothstep(0.10, 0.30, h - wl)) * smoothstep(-0.10, 0.02, h - wl) * (1.0 - smoothstep(1.8, 2.6, h - wl)) * smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(30.0, 60.0, dist));
         peb_w *= 1.0 - mud;
         soil_w = max(soil_w, mud);
     }
@@ -3058,7 +3059,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (sm < 1.0) { sd = ground_layer(G_SAND, uvf, dxf, dyf, near_w, FAR_SOFT); }
         if (sm > 0.0) { let s2 = ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT); sd = GroundTex(mix(sd.a, s2.a, sm), mix(sd.b, s2.b, sm), mix(sd.w, s2.w, sm)); }
         if (steep > 0.0) { sd = ground_steep(G_SAND, sd, p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT); }
-        let tone = 0.6;
+        // (damp in its hollows, dry and pale where it lies thick)
+        let tone = 0.6 * (1.0 - 0.30 * (1.0 - smoothstep(0.0, 0.16, abs(fray + 0.02))) * step(1e-6, abs(fray)));
         // (sand fills the hollows of what it lies on: by the height of its ripples alone, the dark shingle under a thin
         // sheet of it came up in every trough, patches of black combs over the beach)
         sd.a = vec4f(sd.a.rgb * tone, mix(sd.a.a, 0.72, 0.8));
