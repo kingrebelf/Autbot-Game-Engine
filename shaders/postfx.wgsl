@@ -1042,13 +1042,14 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         c = l0 + (c - l0) * (1.0 + day * (0.06 * (1.0 - sat) - 0.22 * smoothstep(0.35, 0.85, sat) * smoothstep(-0.02, 0.10, max(c.g, c.b) - c.r)));
         let hi = l0 * l0 * l0;
         // (the curve strengthens what little blue the shade holds, most of all in the darkest tones, where it read as navy)
-        // (what is blue itself keeps it: grey things under the sky are a little blue, the darker the more, up to 0.47 at a
-        // brightness of 0.06, 0.3 at 0.12 and still 0.25 at 0.3 for a wide road between towers; navy cloth has 0.5 at 0.16. Made grey as well, a blue
-        // jacket was bright blue in the sun and black where its shade began)
-        // (blue cloth says so itself: half in the sun it is no bluer than a road, and was grey there in patches like dust)
-        let dyed = max(smoothstep(0.0, 0.14, sat - max(0.55 - l0, 0.14)), smoothstep(0.1, 0.9, (seen.a - 1.0) / 0.06) * step(seen.a, 1.1));
+        // (cloth that is blue by itself says so, entity.wgsl `g_dye`, and keeps it: half in the sun a navy jacket is no bluer
+        // than a road, and was grey, black or teal there in patches. How blue the picture is cannot tell: that took the sky
+        // mirrored in a black car for a dye and made it cobalt)
+        let dyed = smoothstep(0.1, 0.9, (seen.a - 1.0) / 0.06) * step(seen.a, 1.1);
         let navy = day * smoothstep(0.0, 0.10, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0)) * (1.0 - dyed);
         c = mix(c, l0 * vec3f(0.97, 1.0, 1.05), 0.80 * navy);
+        // (a dye is duller than the sky's blue on top of it: evenly, or jeans are royal blue)
+        c = mix(c, l0 * vec3f(0.94, 1.0, 1.10), 0.50 * day * dyed);
         // (brown earth under the blue of an evening sky turned purple: its red and blue come down towards the green)
         // (what has more red as well as more blue than green gives up its blue, down to its green and no further: turned
         // towards the green like the rest, a dark red car under the sky came out olive. A road in the shade, which leans

@@ -97,7 +97,7 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrM
         let bare = mix(m.layer.rgb, vec3f(dot(m.layer.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.72), 0.45);
         o.albedo = mix(bare, o.albedo, min((1.0 - pow(1.0 - b.a, 1.9)) / max(o.alpha, 0.01), 1.0));
         // (halfway between light skin and brown hair lies orange: thin hair greys the skin it stands on)
-        o.albedo = mix(o.albedo, vec3f(dot(o.albedo, vec3f(0.3, 0.6, 0.1))) * vec3f(1.10, 0.96, 0.84), 0.6 * smoothstep(0.0, 0.12, b.a));
+        o.albedo = mix(o.albedo, vec3f(dot(o.albedo, vec3f(0.3, 0.6, 0.1))) * vec3f(1.17, 0.95, 0.76), 0.25 * smoothstep(0.0, 0.12, b.a));
         o.shade = (o.shade & 0xfffffff0u) | SHADE_SKIN;
         o.ext = vec4f(0.5, 0.18, 0.09, 1.0) * vec4f(vec3f(1.0 - b.a), 1.0);
     }
