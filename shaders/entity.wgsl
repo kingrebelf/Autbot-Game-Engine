@@ -5437,7 +5437,7 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             let silver = flake * smoothstep(0.55, 0.9, min(base.r, min(base.g, base.b)) / max(max(base.r, max(base.g, base.b)), 1e-3));
             m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake) * (1.0 - 0.84 * silver)
                 // (what the flakes mirror they do not scatter, and lacquer is deep: pale and even all over, a car was a plastic toy)
-                * mix(0.66, mix(0.42, 1.0, silver), flake);
+                * mix(0.52, mix(0.42, 1.0, silver), flake);
             // (grains of 0.4 mm, there only while a pixel can hold one: any further off they were a coarse speckle)
             let grain = flake * (1.0 - smoothstep(0.0003, 0.0011, fw));
             if (grain > 0.0) {
@@ -6597,7 +6597,7 @@ fn shade(i: VOut) -> vec4f {
         if (coated > 0.0) {
             s.f0 = mix(0.05, 0.20, coated);
             // (the coating is a stack of thin films: silver, blue, green or bronze by the building, and it turns as one passes)
-            g_metal = mix(vec3f(1.0), thin_film(max(-dot(n, normalize(i.rel)), 0.0), 250.0 + 260.0 * g_house.z), 0.22 * coated);
+            g_metal = mix(vec3f(1.0), thin_film(max(-dot(n, normalize(i.rel)), 0.0), 250.0 + 260.0 * g_house.z), 0.08 * coated);
             let Tl = level_along(i.rel, n, Tn);
             let at = from_foot(i.rel, i.ent);
             g_facing = facing_houses(n, s.n, Tl, at, i.rel, fwm);
@@ -6674,6 +6674,8 @@ fn shade(i: VOut) -> vec4f {
                 let drop = smoothstep(0.42, 0.62, vn(wq * 0.31, 351u)) * smoothstep(0.35, 0.8, pw) * (1.0 - smoothstep(25.0, 40.0, dist));
                 if (drop > 0.0) {
                     let nm = 240.0 + 420.0 * (vn(wq * 0.9 + 3.0, 352u) * 0.5 + 0.5) + 60.0 * vn(wq * 4.3, 353u);
+                    // (oil mirrors several times what water does, or nobody would see it)
+                    s.f0 = mix(s.f0, 0.14, drop);
                     g_metal = mix(vec3f(1.0), thin_film(max(-dot(s.n, normalize(i.rel)), 0.0), nm), 0.8 * drop);
                     s.f0 = mix(s.f0, 0.05, drop);
                 }

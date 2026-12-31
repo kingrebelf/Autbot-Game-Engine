@@ -959,7 +959,7 @@ not expose. Not done.
    shade beside it stays cooler.
 3. **Tone mapping** (`tonemap`): `agx` (default) is a filmic curve that keeps colours from clipping to pure
    white or over-saturating in bright light; `aces` has more contrast.
-4. **Grading:** `contrast` (above 1 it is a smooth S-curve, so shadows deepen and highlights roll off without clipping), `saturation`, `white_balance`, `vignette`, then `sharpen` and a dither against banding. In the photoreal style muted colours gain a little more than vivid ones and shadows lean cool while highlights lean warm. AgX alone ends a white wall in the sun at three quarters of white: the photoreal grade opens the top up again, steepens the middle and gives muted colours back some strength (`punch` in `fs_final`; a quarter of it at night).
+4. **Grading:** `contrast` (above 1 it is a smooth S-curve, so shadows deepen and highlights roll off without clipping), `saturation`, `white_balance`, `vignette`, then `sharpen` and a dither against banding. In the photoreal style muted colours gain a little more than vivid ones and shadows lean cool while highlights lean warm. AgX alone ends a white wall in the sun at three quarters of white: the photoreal grade opens the top up again, steepens the middle and gives muted colours back some strength (`punch` in `fs_final`; a quarter of it at night). In the shade that curve bites less and changes brightness only, and red to yellow (skin, rock, sand, dry grass) is held back.
 5. HUD, menu and console text.
 6. On an HDR display, the curve continues above paper white to the display's peak ([HDR output](#hdr-output)).
 

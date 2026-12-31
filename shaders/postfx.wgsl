@@ -924,6 +924,12 @@ fn bayer4(p: vec2i) -> f32 {
     return (f32(m[y * 4u + x]) + 0.5) / 16.0;
 }
 
+// The steeper middle of the daylight picture: `bite` 0 in the deepest shade to 1 from the middle up, `punch` 0 by night.
+fn punchy(x: vec3f, bite: f32, punch: f32) -> vec3f {
+    let p = pow(x, vec3f(1.0 + (0.02 + 0.08 * bite) * punch));
+    return mix(p, p * p * (3.0 - 2.0 * p), (0.18 + 0.32 * bite) * punch);
+}
+
 @fragment
 fn fs_final(i: VOut) -> @location(0) vec4f {
     let e0 = exposure_scale();
@@ -1040,14 +1046,22 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         let punch = 1.0 - 0.75 * dk;
         var x = c / mix(1.0, 0.88, punch);
         x = min(x / (1.0 + 0.55 * max(x - 0.85, vec3f(0.0))), vec3f(1.0));
-        x = pow(x, vec3f(1.0 + 0.10 * punch));
-        x = mix(x, x * x * (3.0 - 2.0 * x), 0.50 * punch);
+        // (in the shade the curve bites less and turns brightness only: channel by channel it made shaded asphalt navy and
+        // red rock in the evening blood red, and grass against a low sun drowned in black)
+        let xa = max(luma(x), 1e-3);
+        let bite = smoothstep(0.0, 0.40, xa);
+        let each = punchy(x, bite, punch);
+        let whole = x * (punchy(vec3f(xa), bite, punch).x / xa);
+        x = mix(whole, each, smoothstep(0.15, 0.55, xa));
         let xl = luma(x);
         let xm = max(x.r, max(x.g, x.b));
-        let xs = (xm - min(x.r, min(x.g, x.b))) / max(xm, 1e-3);
-        // (not skin, sand and dry grass, orange to yellow: the steeper curve alone strengthens those enough, faces went orange)
-        let earthy = smoothstep(0.04, 0.26, (x.g - x.b) / max(xm - min(x.r, min(x.g, x.b)), 1e-3)) * smoothstep(0.15, 0.40, xs);
-        c = clamp(xl + (x - xl) * (1.0 + punch * mix(0.22 * (1.0 - xs), -0.24, earthy)), vec3f(0.0), vec3f(1.0));
+        let xd = max(xm - min(x.r, min(x.g, x.b)), 1e-3);
+        let xs = xd / max(xm, 1e-3);
+        // (not skin, lips, sand and dry grass, red to yellow: the steeper curve alone strengthens those enough, faces went orange)
+        let yellow = smoothstep(0.04, 0.26, (x.g - x.b) / xd) * smoothstep(0.15, 0.40, xs);
+        let red = smoothstep(-0.30, 0.10, (x.g - x.b) / xd) * smoothstep(-0.35, 0.15, (x.r - max(x.g, x.b)) / xd) * smoothstep(0.12, 0.35, xs);
+        let gain = mix(0.22 * (1.0 - xs) * smoothstep(0.08, 0.40, xl), -0.22, max(yellow, red));
+        c = clamp(xl + (x - xl) * (1.0 + punch * gain), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);
     // in the dark the eye loses colour and what is left leans blue; what lamps and windows light keeps its own

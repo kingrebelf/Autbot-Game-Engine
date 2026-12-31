@@ -3990,6 +3990,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   dry grass keep their strength.
 - Entities take `data.shading` `"metal"` (or `"chrome"`) and `"iridescent"` (or `"pearl"`), and glTF models with
   `KHR_materials_iridescence` show it. See "Metal and thin films" in docs/RENDERING.md.
+- The stronger daylight picture keeps its shade: evening grass and roads no longer drown in black, shaded asphalt is grey
+  instead of navy, red rock is not blood red in the shade, and lips and cheeks are calmer. Dark red cars stay dark, office
+  windows are less coloured, and oil on puddles shows.
 
 ## 0.1.0
 
