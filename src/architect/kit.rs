@@ -1021,21 +1021,8 @@ pub fn prop_m(s: &PropSpec) -> (Mesh, Vec3, f32) {
                     k.aabb(Vec3::new(x - 0.05, 0.0, z - 0.05), Vec3::new(x + 0.05, if z < 0.0 { 2.2 } else { 2.0 }, z + 0.05), &wood);
                 }
             }
-            k.aabb(Vec3::new(-1.25, 0.85, -0.75), Vec3::new(1.25, 0.95, 0.1), &wood);
-            k.aabb(Vec3::new(-1.2, 0.0, -0.7), Vec3::new(1.2, 0.85, -0.65), &Mat::new(M_TIMBER, [0.4, 0.3, 0.2]));
-            let cloth = Mat::new(M_PAINT, r.pick(&[[0.75, 0.2, 0.15], [0.2, 0.35, 0.6], [0.8, 0.65, 0.3], [0.3, 0.5, 0.3]]));
-            let white = Mat::new(M_PAINT, [0.9, 0.88, 0.82]);
-            for i in 0..6 {
-                let x0 = -1.35 + i as f32 * 0.45;
-                let m = if i % 2 == 0 { cloth } else { white };
-                roof_plane(&mut k, Vec3::new(x0, 2.25, -1.1), Vec3::new(x0 + 0.45, 2.25, -1.1), Vec3::new(x0 + 0.45, 2.05, 0.8), Vec3::new(x0, 2.05, 0.8), 0.02, &m, &m, &m);
-            }
-            let goods = [[0.75, 0.3, 0.1], [0.55, 0.6, 0.2], [0.7, 0.55, 0.3], [0.6, 0.15, 0.15]];
-            for i in 0..5 {
-                let x = -1.0 + i as f32 * 0.5;
-                let c = r.pick(&goods);
-                k.aabb(Vec3::new(x - 0.2, 0.95, -0.6), Vec3::new(x + 0.2, 1.1 + r.range(0.0, 0.1), -0.2), &Mat::new(M_WOOD, c));
-            }
+            kit_building::kit_market::counter(&mut k, &mut r, Vec3::new(0.0, 0.0, -0.30), 1.14, 0.42, false);
+            kit_building::kit_market::canopy(&mut k, &mut r, [-1.38, 1.38], [-1.1, 0.8], [2.27, 2.05]);
             (k.m, Vec3::new(2.8, 2.3, 2.0), 1.15)
         }
         "bench" => {
@@ -1717,6 +1704,17 @@ mod tests {
         for kind in ["tree_pit", "tree_pit_staked", "mulch", "mulch_staked"] {
             let m = fence(&FenceSpec { kind: kind.into(), posts: vec![[0.0; 3], [0.75, 0.0, 0.0]], seed: 9 });
             assert!(!m.indices.is_empty() && m.vertices.iter().all(|v| Vec2::new(v.pos[0], v.pos[2]).length() < 1.2), "{kind}");
+        }
+    }
+
+    /// Halls hold up to forty stalls, squares a dozen.
+    #[test]
+    fn market_stalls_are_light() {
+        for seed in 0..4 {
+            let m = prop_m(&PropSpec { kind: "market_stall".into(), era: "medieval".into(), seed }).0;
+            let (lo, hi) = m.bounds();
+            println!("stall {seed}: {} triangles, {lo} {hi}", m.triangles());
+            assert!(m.triangles() < 6000 && lo.y > -0.01 && hi.y < 2.35 && lo.x > -1.45 && hi.x < 1.45);
         }
     }
 

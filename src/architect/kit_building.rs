@@ -17,7 +17,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 mod kit_open;
 pub use kit_open::garage_drive;
 #[path = "kit_market.rs"]
-mod kit_market;
+pub(super) mod kit_market;
 #[path = "kit_towers.rs"]
 mod kit_towers;
 pub use kit_towers::{FAR_PUNCHED, FAR_RIBBON, far_tower, far_windows};
@@ -9267,7 +9267,7 @@ fn market_hall(k: &mut Kb, c: &Cx, r: &mut R) {
         for x in [-c.w * 0.22, c.w * 0.22] {
             let zz = z[0] + 2.4 + i as f32 * 4.0;
             if zz + 1.2 < z[1] - 0.8 {
-                kit_market::counter(k, r, Vec3::new(x, 0.06, zz), 0.8, 0.5);
+                kit_market::counter(k, r, Vec3::new(x, 0.06, zz), 0.8, 0.5, true);
             }
         }
     }

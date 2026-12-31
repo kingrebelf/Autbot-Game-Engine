@@ -3538,7 +3538,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
 
 ### Market halls with something to sell
-- The counters under a market hall are board tables on trestles, some under a cloth that hangs in folds with a band along its hem, with baskets, crates, sacks, jars or folded cloth on them and more waiting below. They were plain boxes in one colour.
+- The counters under a market hall are board tables on trestles, some under a cloth that hangs in folds with a band along its hem, with baskets, crates, sacks, jars or folded cloth on them and more waiting below. They were plain boxes in one colour. The stalls on market squares and inside the hall have the same goods, under a roof of sewn cloth.
 - Restaurants after dark: brighter lamps, more light on the tables, darker walls.
 
 ### Guests and warm light in restaurants and cafes
