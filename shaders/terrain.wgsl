@@ -3954,12 +3954,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 let cw0 = crumb_w * (1.0 - smoothstep(0.045, select(0.11, 0.17, k == 3), px_e * f32(per))) * select(1.0, aslant, k == 3);
                 if (cw0 <= 0.01) { continue; }
                 let knob = tnoise3(dug.at, per * 3, 0u, 0x7d8u);
-                let cb = ball_on(dug.at, per, 0x7cfu + u32(k), rot, geo_n, ray_e, px_e, 0.09, 0.36, min(0.03 + 0.72 * heap + select(0.28, 0.75, k >= 2) * aslant, 0.92) * select(1.0, 0.7, k == 0), clamp(2.6 * knob.x, -1.0, 1.0), 0.12);
+                let cb = ball_on(dug.at, per, 0x7cfu + u32(k), rot, geo_n, ray_e, px_e, select(0.09, 0.20, k == 3), select(0.36, 0.46, k == 3), min(0.03 + 0.72 * heap + select(0.28, 0.75, k >= 2) * aslant, 0.92) * select(1.0, 0.7, k == 0), clamp(2.6 * knob.x, -1.0, 1.0), 0.12);
                 let cw = cw0 * cb.on;
-                m.albedo *= (1.0 - 0.22 * cw0 * cb.shade) * mix(1.0, mix(0.72, 1.42, fract(cb.id * 37.0)) * (0.86 + 0.28 * clamp(dot(cb.n, up), 0.0, 1.0)), cw);
+                let bold = select(0.0, aslant, k >= 2);
+                m.albedo *= (1.0 - mix(0.22, 0.45, bold) * cw0 * cb.shade) * mix(1.0, mix(mix(0.72, 0.60, bold), mix(1.42, 1.75, bold), fract(cb.id * 37.0)) * (0.86 + 0.28 * clamp(dot(cb.n, up), 0.0, 1.0)), cw);
                 m.ao *= 1.0 - 0.25 * cw0 * cb.shade;
                 // (not black on their far side: light goes round something so small)
-                n = normalize(mix(n, normalize(cb.n - rot * knob.yzw * 0.30), select(select(0.52, 0.42, k == 1), 0.28, k == 2) * cw));
+                n = normalize(mix(n, normalize(cb.n - rot * knob.yzw * 0.30), mix(select(select(0.52, 0.42, k == 1), 0.28, k >= 2), 0.62, bold) * cw));
             }
             m.ao = mix(m.ao, 1.0 - 0.6 * dug.deep, crumb_w) * mix(1.0, 0.45 + 0.55 * dug.sun, crumb_w);
             m.albedo *= mix(1.0, 0.45 + 0.55 * dug.sun, crumb_w);
@@ -3971,7 +3972,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let hard = ground_layer(G_DESERT, uvf + vec2f(dot(o, g_lu), dot(o, g_lv)), dxf, dyf, near_w, FAR_SOFT);
             // (A bank seen along its side shows the flanks of its clods, not what is drawn on the flat between them: foreshortened,
             // the photograph was a field of thin strokes that all ran one way, as if combed. There the clods stand in for it.)
-            let hard_w = 1.0 - 0.62 * crumb_w * aslant;
+            let hard_w = 1.0 - 0.55 * crumb_w * aslant;
             let l = dot(hard.a.rgb, vec3f(0.3, 0.6, 0.1)) / dot(ground_tone(G_DESERT), vec3f(0.3, 0.6, 0.1));
             m.albedo *= mix(1.0, clamp(pow(l, 1.25), 0.25, 2.4), slip * hard_w * (1.0 - 0.3 * melt_w));
             n = normalize(n + (hard.w - geo_n * dot(hard.w, geo_n)) * (1.2 * slip * hard_w));
