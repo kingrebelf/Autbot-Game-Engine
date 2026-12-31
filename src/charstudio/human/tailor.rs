@@ -938,7 +938,7 @@ pub const LEGS: Sheet = Sheet { w: 6.6, h: 13.2, top: 2.6, blank: (0.2, 11.0, 6.
 
 /// Above this height of the neutral body legs are taken out under what hangs over them: below the
 /// thickest part of the calves, which came out through the back of a kimono that lay on them.
-const SHINS: f32 = -5.1;
+const SHINS: f32 = -5.5;
 
 pub fn on_sheet(s: &Sheet, z: Zone, q: [f32; 2]) -> [f32; 2] {
     match z {
