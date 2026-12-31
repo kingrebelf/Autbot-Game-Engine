@@ -1073,9 +1073,9 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
     // gaps; both nodes sample the same surface, so the overlap itself is invisible.
     let edge = step(vec2f(f32(GRID) - 0.5), g0) - step(g0, vec2f(0.5));
     let is_edge = edge.x != 0.0 || edge.y != 0.0;
-    // (4% of a cell, and never less than 5 cm: the direction from the planet's middle, which places a brook's banks, is good
-    // to a few cm, and each node has its own)
-    let lap = 0.04 * max(1.0, 1.3 / node.cell);
+    // (4% of a cell, and one or two centimetres in the small cells close by: nodes agree on a brook's bank to a hair, see
+    // geo_at, and where the bank bends a wider strip stood out of it as a splinter)
+    let lap = 0.04 * clamp(node.cell / 1.3, 0.5, 1.0);
     var h = 0.0;
     var k = 0.0;
     var n = gp.dir;
@@ -2363,6 +2363,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Sand at the waterline.
     var sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2 * rim, wl + 1.3 * rim, hs + (var2 - 0.5) * 0.6 * rim)) * strand, wet_world);
     sand_w *= 1.0 - 0.95 * cut_bank;
+    var thin_s = 0.0;     // where a brook's sand lies thin (above 0) or thick
     // (a brook drops its sand in bars, not all along both banks: between them lie its stones and the earth)
     if (wet_world && sand_w > 0.0 && dist < 1500.0) {
         let bar = smoothstep(-0.05, 0.40, tnoise3(wp, 1, 4u, 0x7a3u).x + 0.5 * tnoise3(wp, 1, 2u, 0x7a4u).x);
@@ -2372,7 +2373,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (by the smooth slope: by that of the drawn triangles it was cut out in sheets with straight edges)
         sand_w *= 1.0 - brooks * smoothstep(0.012, 0.050, slope + 0.010 * (patch_n - 0.5));
         // (and a hand above the water, among the grass, it leaves hardly any)
-        sand_w *= 1.0 - 0.9 * brooks * smoothstep(0.20, 0.50, h - wl + 0.4 * (var2 - 0.5));
+        // (ending in tongues and crumbs, with patches of the gravel under it washed free: it was one even sheet with a clean rim)
+        thin_s = brooks * (1.0 - smoothstep(40.0, 80.0, dist)) * (0.34 * tnoise3(wp, 1, 0u, 0x7a7u).x + 0.24 * tnoise3(wp, 3, 0u, 0x7a8u).x);
+        sand_w *= 1.0 - 0.9 * brooks * smoothstep(0.20, 0.50, h - wl + 0.4 * (var2 - 0.5) + thin_s);
+        sand_w *= 1.0 - 0.95 * smoothstep(0.02, 0.10, thin_s);
     }
     // (sand thins out over the stones it lies on: islands of one in the other for half a metre, not an outline as on a map)
     if (sand_w > 0.02 && sand_w < 0.98 && dist < 120.0) {
@@ -2397,15 +2401,18 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (no loose stone holds on the steep sides of the bed: they are the earth it is cut into, dark and silted. Seen
     // along such a side its stones were a comb of needles.)
     var side = 0.0;
-    if (wet_world && h < wl + 1.8 && dist < 1500.0) {
-        side = 0.95 * smoothstep(0.13, 0.23, lay_slope) * smoothstep(0.5, 3.0, wl - body_sea(b)) * strand * (1.0 - smoothstep(wl + 0.9, wl + 1.8, h));
+    // (by the smooth slope, as long as the drawn triangle is not far off it: triangle by triangle it cut the stones of a gravel
+    // bar along ruler-straight lines)
+    let bank_slope = max(slope, 1.0 - dot(lay_b, up));
+    if (wet_world && h < wl + 3.6 && dist < 1500.0) {
+        side = 0.95 * smoothstep(0.13, 0.23, bank_slope) * smoothstep(0.5, 3.0, wl - body_sea(b)) * strand * (1.0 - smoothstep(wl + 0.9, wl + 1.8, h));
         // (stones hold on a bank up to some 25 degrees. On a steeper one, mostly seen along its side, flat pictures of them were
         // a heap of slivers)
-        let brk = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl + 0.9, wl + 1.8, h)) * smoothstep(wl - 0.25, wl - 0.02, h);
+        let brk = smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(wl + 2.4, wl + 3.6, h)) * smoothstep(wl - 0.25, wl - 0.02, h);
         // (at the water's foot they have come to rest against each other, on somewhat steeper ground)
         let gn6 = tnoise3(wp, 3, 0u, 0x7e6u).x;
         let foot = 0.045 * (1.0 - smoothstep(0.16, 0.42, h - wl + 0.12 * gn6 + 0.16 * tnoise3(wp, 1, 0u, 0x7eau).x));
-        let holds = 1.0 - brk * smoothstep(0.060 + foot, 0.110 + foot, lay_slope + 0.03 * gn6);
+        let holds = 1.0 - brk * smoothstep(0.060 + foot, 0.110 + foot, bank_slope + 0.03 * gn6);
         soil_w = max(soil_w, 0.95 * peb_w * (1.0 - holds));
         peb_w *= min(1.0 - side, holds);
         soil_w = max(soil_w, side);
@@ -2422,10 +2429,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         hang = on * smoothstep(-0.20, -0.02, y) * (1.0 - smoothstep(-0.015, 0.015, y));
     }
     // The wet bank just above a brook in the snow is not one even mosaic of pebbles: mud has run down between and over them in patches.
-    if (wet_world && peb_w > 0.02 && dist < 60.0 && h > wl - 0.10 && h < wl + 1.6 && lay_slope > 0.04) {
+    if (wet_world && peb_w > 0.02 && dist < 60.0 && h > wl - 0.10 && h < wl + 2.6) {
         let mu = tnoise3(wp, 1, 0u, 0x7d3u).x + 0.8 * tnoise3(wp, 3, 0u, 0x7d4u).x + 0.35 * tnoise3(wp, 7, 0u, 0x7d5u).x;
         // (only where snow melts into it: on a dry bank it took the last stones of a spot and left it bare and brown)
-        let mud = 0.94 * max(smoothstep(snow_l.x, snow_l.y, hc + var1 * 120.0), smoothstep(0.1, 0.4, bs.d.z)) * smoothstep(0.0, 0.50, mu) * smoothstep(0.04, 0.12, lay_slope) * smoothstep(-0.10, 0.02, h - wl) * (1.0 - smoothstep(1.0, 1.6, h - wl)) * smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(30.0, 60.0, dist));
+        let mud = 0.94 * max(smoothstep(snow_l.x, snow_l.y, hc + var1 * 120.0), smoothstep(0.1, 0.4, bs.d.z)) * smoothstep(0.0, 0.50, mu + 1.6 * smoothstep(0.03, 0.22, h - wl)) * max(smoothstep(0.02, 0.07, bank_slope), smoothstep(0.05, 0.20, h - wl)) * smoothstep(-0.10, 0.02, h - wl) * (1.0 - smoothstep(1.8, 2.6, h - wl)) * smoothstep(0.5, 3.0, wl - body_sea(b)) * (1.0 - smoothstep(30.0, 60.0, dist));
         peb_w *= 1.0 - mud;
         soil_w = max(soil_w, mud);
     }
@@ -3066,7 +3073,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (sm < 1.0) { sd = ground_layer(G_SAND, uvf, dxf, dyf, near_w, FAR_SOFT); }
         if (sm > 0.0) { let s2 = ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT); sd = GroundTex(mix(sd.a, s2.a, sm), mix(sd.b, s2.b, sm), mix(sd.w, s2.w, sm)); }
         if (steep > 0.0) { sd = ground_steep(G_SAND, sd, p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT); }
-        let tone = 0.6;
+        // (a brook's is damp and dark by the water and dries in patches higher up)
+        let tone = 0.6 * (1.0 - 0.38 * step(1e-6, abs(thin_s)) * (1.0 - smoothstep(0.12, 0.48, h - wl - 0.7 * thin_s)));
         // (sand fills the hollows of what it lies on: by the height of its ripples alone, the dark shingle under a thin
         // sheet of it came up in every trough, patches of black combs over the beach)
         sd.a = vec4f(sd.a.rgb * tone, mix(sd.a.a, 0.72, 0.8));

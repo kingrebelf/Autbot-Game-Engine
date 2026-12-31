@@ -12,7 +12,7 @@
 
 use crate::geology::{self, GeoMap, GeoRules, Overview, H, NB, OFFSET, W};
 use crate::procgen::{mix, smoothstep, vnoise3, WPos};
-use glam::{IVec2, Vec2, Vec3};
+use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -114,6 +114,25 @@ pub fn cell_of(up: Vec3) -> (IVec2, Vec2) {
     (IVec2::new(2048 + b + f.x as i32, 1024 + c + f.y as i32), Vec2::new(o - f.x, q - f.y))
 }
 
+/// The same for a place in the world, to a fraction of a millimetre: 32 bit angles alone know it to some 3 cm, and two
+/// pieces of ground that meet at a brook each drew its bank at their own. The angles are those of an anchor near by, the
+/// same for all who ask, and the way from it is added. Twin of the first lines of `geo_at` in planet.wgsl.
+pub fn cell_at(p: WPos) -> (IVec2, Vec2) {
+    let a: IVec3 = ((p.i + 32) >> 6) << 6;
+    let af = a.as_vec3();
+    let d = (p.i - a).as_vec3() + p.f;
+    let (c, mut f) = cell_of(af.normalize());
+    let ro = (af.x * af.x + af.z * af.z).sqrt().max(1.0);
+    let x = (d.x * af.z - d.z * af.x) / ro;
+    let o = (d.x * af.x + d.z * af.z) / ro;
+    let o = o + x * x / (2.0 * ro);
+    let cells = 2048.0 / std::f32::consts::PI;
+    f.x += cells * (x / (ro + o));
+    f.y -= cells * ((d.y * ro - o * af.y) / (af.y * af.y + ro * ro + d.y * af.y + o * ro));
+    let fl = f.floor();
+    (c + fl.as_ivec2(), f - fl)
+}
+
 fn weights(f: f32) -> [f32; 3] {
     let t = f - 0.5;
     [0.5 * (0.5 - t) * (0.5 - t), 0.75 - t * t, 0.5 * (0.5 + t) * (0.5 + t)]
@@ -151,7 +170,7 @@ impl PlanetMap {
 
     /// The map at `p` (a point on the datum sphere, `up` its direction). Without `water` only the land. Twin of `geo_at` in planet.wgsl.
     pub fn at(&self, p: WPos, up: Vec3, water: bool) -> GeoAt {
-        let (mut c, mut f) = cell_of(up);
+        let (mut c, mut f) = cell_at(p);
         let my = std::f32::consts::PI * self.radius / 2048.0;
         let r = (up.x * up.x + up.z * up.z).sqrt().max(0.02);
         let mx = my * r;
@@ -698,6 +717,37 @@ struct ParIn { i: vec4i, f: vec4f, up: vec4f };
         }
         // (a waterfall's edge or a crag's wall may turn a rounding into decimetres)
         assert!(bad.len() * 200 < pts.len(), "{} of {} places differ (CPU / GPU):\n{}", bad.len(), pts.len(), bad[..bad.len().min(12)].join("\n"));
+    }
+
+    /// The place on the map is exact close by: steps of ten centimetres are steps of ten centimetres (32 bit angles alone
+    /// jumped by some three), and the anchors do not show.
+    #[test]
+    fn places_on_the_map_are_exact_close_by() {
+        let r = 320_000.0f64;
+        let cells = 2048.0 / std::f64::consts::PI;
+        for n in 0..400 {
+            let (lat, lon) = (-1.35 + 2.7 * (n as f64 * 0.618_034).fract(), -3.1 + 6.2 * (n as f64 * 0.754_878).fract());
+            let at = |k: f64| {
+                let (la, lo) = (lat + k * 0.06 / r, lon + k * 0.08 / (r * lat.cos()));
+                DVec3::new(lo.sin() * la.cos(), la.sin(), -lo.cos() * la.cos())
+            };
+            let far = |d: DVec3| -> glam::DVec2 {
+                let (c, f) = cell_at(WPos::from_d(d * r));
+                (c.as_dvec2() + f.as_dvec2()) / cells * r
+            };
+            let (c0, f0) = cell_of(at(0.0).as_vec3());
+            let old: glam::DVec2 = (c0.as_dvec2() + f0.as_dvec2()) / cells * r;
+            assert!((far(at(0.0)) - old).abs().max_element() < 0.4, "{lat} {lon}: {} {old}", far(at(0.0)));
+            let mut good = 0;
+            for k in 0..20 {
+                let s = far(at(k as f64 + 1.0)) - far(at(k as f64));
+                let off = ((s.x.abs() * lat.cos() - 0.08).abs()).max((s.y.abs() - 0.06).abs());
+                assert!(off < 0.25, "{lat} {lon}: step {s}");
+                good += (off < 0.002) as i32;
+            }
+            // (at an anchor's border alone there may be a step as large as the angles' own error)
+            assert!(good >= 18, "{lat} {lon}: only {good} of 20 steps are exact");
+        }
     }
 
     /// The rules do what they say, and the same rules give the same planet.
