@@ -118,6 +118,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
 ### Stones in brooks
+- Cut earth beside brooks shows its layers, clods and set-in stones instead of a smooth brown slope.
+- The floor of a spruce wood is rust-brown needles over dark mould, with ragged mats of feather moss, instead of one even brown.
+- Sand beside brooks is damp and dark for half a metre above the water and dries in pale patches higher up; where it lies thin, stones stand half buried in it.
 - Gravel bars are no longer cut along ruler-straight lines: which ground holds stones follows the smooth slope, not each drawn triangle. Their sand has patches of gravel washed free.
 - Snowy brook banks are earth with a scatter of stones instead of a roof of slates, and the last splinter in the snow's edge is a hairline: all pieces of ground now agree on a brook's line to a fraction of a millimetre (some 3 cm before).
 - The small black slits where steep banks meet the water are gone: the relief of stones no longer turns bits of ground away from the eye.
