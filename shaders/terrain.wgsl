@@ -2377,6 +2377,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         thin_s = brooks * (1.0 - smoothstep(40.0, 80.0, dist)) * (0.34 * tnoise3(wp, 1, 0u, 0x7a7u).x + 0.24 * tnoise3(wp, 3, 0u, 0x7a8u).x);
         sand_w *= 1.0 - 0.9 * brooks * smoothstep(0.20, 0.50, h - wl + 0.4 * (var2 - 0.5) + thin_s);
         sand_w *= 1.0 - 0.95 * smoothstep(0.02, 0.10, thin_s);
+        // (and where it is a finger thick the tops of the stones stand out of it)
+        if (brooks > 0.0 && dist < 40.0) { sand_w *= 1.0 - 0.42 * brooks * (1.0 - smoothstep(25.0, 40.0, dist)) * smoothstep(0.02, 0.22, tnoise3(wp, 2, 0u, 0x7a9u).x + 0.6 * thin_s); }
     }
     // (sand thins out over the stones it lies on: islands of one in the other for half a metre, not an outline as on a map)
     if (sand_w > 0.02 && sand_w < 0.98 && dist < 120.0) {
@@ -3074,7 +3076,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (sm > 0.0) { let s2 = ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT); sd = GroundTex(mix(sd.a, s2.a, sm), mix(sd.b, s2.b, sm), mix(sd.w, s2.w, sm)); }
         if (steep > 0.0) { sd = ground_steep(G_SAND, sd, p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT); }
         // (a brook's is damp and dark by the water and dries in patches higher up)
-        let tone = 0.6 * (1.0 - 0.38 * step(1e-6, abs(thin_s)) * (1.0 - smoothstep(0.12, 0.48, h - wl - 0.7 * thin_s)));
+        let of_brook = step(1e-6, abs(thin_s));
+        let dry = smoothstep(0.10, 0.26, h - wl - 0.45 * thin_s);
+        let tone = 0.6 * mix(1.0, mix(0.56, 1.10, dry), of_brook);
         // (sand fills the hollows of what it lies on: by the height of its ripples alone, the dark shingle under a thin
         // sheet of it came up in every trough, patches of black combs over the beach)
         sd.a = vec4f(sd.a.rgb * tone, mix(sd.a.a, 0.72, 0.8));
