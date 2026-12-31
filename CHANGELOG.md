@@ -118,6 +118,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
 ### Stones in brooks
+- High mountains: snow ends in a grainy edge instead of fading into the rock, bare ridges close by are rough, frost shattered stone, dark stains on rock walls gather under ledges and where water seeps, and no wood is painted on a cliff seen from afar.
+- Banks of brooks show grit, hair cracks and small stones from the photo scan of hard earth, laid from straight over the bank and moved with its relief, with clods of three sizes on top. Before, close banks were pitted like a sponge and those ten metres off were soft as felt. Single leaves lie on the bare earth beside the leaf cover of a forest floor.
 - Rock faces seen from 20 m to a kilometre part into beds and blocks, each of its own tone, with chipped edges and joints that open and close, instead of a smear of browns.
 - The cut banks of brooks are broken earth with real depth: clods, hollows with their own shade, loose crumbs and half buried stones. Fallen leaves no longer show through one another, moss stands in cushions, red rock is duller in the shade, and the rim of a sand street is loose sand.
 - Forest floor: leaves of all sizes in drifts, some curled, with dark mould and moss between. Stones, crumbs of earth and clods of snow on the banks of brooks are drawn as round bodies, not flat pictures. The edge of snow is grainy. No dark stains on the sand of desert towns.
@@ -3883,6 +3885,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Vegetables in a field differ in size and green, stand a few fingers off their mark, and here and there one has failed.
 - Thin grass under trees comes up in small tufts from one foot, dull and dark below, in smooth bends; fallen twigs kink, taper and end in a break; willow sprays have gaps, yellow, dead and torn leaves.
 - A spray of leaves right before the eye goes as a whole instead of turning to gauze; saplings show their twigs; crowns at middle distance have boughs of every size.
+- Dead trunks end in long splinters and have drying cracks and more bark left; sprays at a crown's rim hang on twigs further off too; willow curtains have gaps.
 - A leaf too near the eye for its size goes as a whole; before, it filled a corner of the view as a brown plank or hung there
   half see-through. Leaves at arm's length show their finer veins and a pale cut edge.
 
