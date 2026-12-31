@@ -595,3 +595,77 @@ fn a_wide_sleeve_hangs_from_a_lifted_arm() {
     assert!(mean < -0.02, "the loose cloth hangs {:.0} mm lower than a stiff bag", -mean * 1000.0);
     assert!(torn < 2.0, "a thread is {torn} times as long");
 }
+
+/// Places of the drawn hair below the chin that lie under what the person wears, and all of them, after a head has turned
+/// to and fro over the shoulders: (under, all, the deepest in m).
+fn hair_under_clothes(profile: serde_json::Value, turn: f32) -> (usize, usize, f32) {
+    let c = human::generate(&resolve(profile));
+    let (pos, tris, inf, parts, body) = as_model(&c);
+    let hair = parts.iter().find(|p| p.kind == "hair").expect("long hair").clone();
+    let infl = |v: usize| inf[v];
+    let m = sim::build(&ModelSrc { pos: &pos, tris: &tris, inf: &infl, parts, bones: bones(&c), body, cell_cloth: 0.05, cell_hair: 0.032 });
+    let (head, neck) = (c.body.bone("head"), c.body.bone("neck_01"));
+    let pose = |t: f32| -> Vec<Mat4> {
+        let a = (t * 2.0).sin() * turn;
+        let b = &c.body.bones;
+        let about = |p: Vec3, a: f32| Mat4::from_translation(p) * Mat4::from_rotation_y(a) * Mat4::from_translation(-p);
+        let under = |mut i: usize, of: usize| loop {
+            if i == of {
+                return true;
+            }
+            match b[i].parent {
+                Some(p) => i = p,
+                None => return false,
+            }
+        };
+        (0..b.len()).map(|i| if under(i, head) { about(b[neck].pos, a * 0.4) * about(b[head].pos, a * 0.6) } else if under(i, neck) { about(b[neck].pos, a * 0.4) } else { Mat4::IDENTITY }).collect()
+    };
+    let mut st = State::new(&m);
+    sim::reset(&m, &mut st, &pose(0.0));
+    let mut off = vec![];
+    let (mut under, mut all, mut deep) = (0, 0, 0.0f32);
+    let low = c.body.marks.chin_y - 0.05 * c.body.marks.height;
+    let mut ms = 0.0;
+    for k in 1..=180 {
+        let pal = pose(k as f32 / 60.0);
+        let t0 = std::time::Instant::now();
+        sim::step(&m, &mut st, &pal, &Params { floor: Some(m.floor - 0.01), ..Default::default() }, 1.0 / 60.0);
+        ms += t0.elapsed().as_secs_f32() * 1000.0 / 180.0;
+        if k % 45 != 0 {
+            continue;
+        }
+        sim::offsets(&m, &st, 1.0, &mut off);
+        let skin = |v: usize| -> Vec3 { (0..4).map(|k| pal[inf[v].0[k] as usize].transform_point3(pos[v]) * inf[v].1[k]).sum() };
+        let bed: Vec<(Vec3, Vec3)> = tris
+            .iter()
+            .filter(|t| t.iter().all(|&v| !(hair.start..hair.start + hair.count).contains(&v) && pos[v as usize].y < low + 0.06 && pos[v as usize].y > low - 0.35))
+            .map(|t| {
+                let q = t.map(|v| skin(v as usize) + sim::vertex_offset(m.map[v as usize], &off).map_or(Vec3::ZERO, |x| x.0));
+                ((q[0] + q[1] + q[2]) / 3.0, (q[1] - q[0]).cross(q[2] - q[0]).normalize_or_zero())
+            })
+            .collect();
+        for v in (hair.start..hair.start + hair.count).step_by(3).filter(|&v| pos[v as usize].y < low) {
+            let p = skin(v as usize) + sim::vertex_offset(m.map[v as usize], &off).unwrap().0;
+            let (q, n) = bed.iter().min_by(|a, b| (a.0 - p).length_squared().total_cmp(&(b.0 - p).length_squared())).unwrap();
+            let d = (p - *q).dot(*n);
+            all += 1;
+            under += (d < -0.001 && (p - *q).length() < 0.06) as usize;
+            deep = deep.min(if (p - *q).length() < 0.06 { d } else { 0.0 });
+        }
+    }
+    eprintln!("{} places of the bed, {} particles, {ms:.2} ms a step", m.bed.len(), m.rest.len());
+    (under, all, deep)
+}
+
+#[test]
+fn long_hair_lies_on_a_hood_and_not_in_it() {
+    for (seed, wear) in [(5, "hoodie"), (17, "hoodie"), (22, "jacket"), (31, "cardigan")] {
+        let p = json!({"seed": seed, "sex": "female", "age": 28, "detail": "crowd", "hair": {"style": "long", "color": "brown"}, "clothing": ["tshirt", {"garment": wear}, "jeans", "shoes"]});
+        for turn in [0.0, 0.9] {
+            let (under, all, deep) = hair_under_clothes(p.clone(), turn);
+            eprintln!("{wear} {seed}, head turned {turn}: {under} of {all} places under the cloth, deepest {:.0} mm", deep * 1000.0);
+            // (without what is worn, 97 of the second one's 224 lay in the hood)
+            assert!(under * if turn > 0.0 { 5 } else { 20 } <= all && deep > -0.04, "{wear} {seed}, head turned {turn}: {under} of {all} places under the cloth, {deep}");
+        }
+    }
+}

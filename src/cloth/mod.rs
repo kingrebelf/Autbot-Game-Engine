@@ -400,7 +400,7 @@ pub fn run(e: &mut Engine, dt: f32) {
         let inv_rot = rot.inverse();
         let s = scale.max_element().max(1e-3);
         let lod = if d < dist_max * 0.6 { "full" } else { "reduced" };
-        let mut prm = sim::Params { gravity: inv_rot * Vec3::new(0.0, -9.81, 0.0) / s, wind: inv_rot * wind_at(pos, time, wind * over.wind_scale) / s, ..Default::default() };
+        let mut prm = sim::Params { gravity: inv_rot * Vec3::new(0.0, -9.81, 0.0) / s, wind: inv_rot * wind_at(pos, time, wind * over.wind_scale) / s, straps: e.carry.straps(j.id), ..Default::default() };
         if let Some(st) = over.stiffness {
             prm.stiffness = st;
         }
