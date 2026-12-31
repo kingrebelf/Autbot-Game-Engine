@@ -4,6 +4,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Worn road lines
+- Where old yellow lines are worn through one sees grey asphalt. The holes were blue.
+
 ### Snow that builds up
 - When it snows, snow now lies down and grows: first patches, white ground after a few minutes, then a cover that swallows short grass.
   It lies on open ground, roofs, walls' tops, parked cars, street furniture and trees. Before, the weather switched it on and off at once.
