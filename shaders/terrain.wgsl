@@ -3801,7 +3801,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let o1 = clamp((cl.id - cl.id2) * 3.0, -1.0, 1.0);
         let o2 = clamp((cs.id - cs.id2) * 3.0, -1.0, 1.0);
         let cg = rot * (cl.dir * (r1 * max(o1, 0.0)) + cs.dir * (0.6 * r2 * max(o2, 0.0)));
-        n = normalize(n + (cg - geo_n * dot(cg, geo_n)) * (0.50 * broken));
+        n = normalize(n + (cg - geo_n * dot(cg, geo_n)) * (0.34 * broken));
         let dark = max(r1 * max(-o1, 0.0), 0.7 * r2 * max(-o2, 0.0));
         m.albedo *= mix(1.0, (0.80 + 0.36 * cl.id) * (0.90 + 0.20 * mix(0.5, cs.id, fine)) * (1.0 - 0.30 * dark), broken);
         m.albedo *= 1.0 + 0.14 * slip * clamp(c1.x, -1.0, 1.0);
@@ -3825,9 +3825,17 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let bed_s = smoothstep(0.45, 0.80, fract(t0 * 7.0) + 0.5 * c1.x);
             let look = i.rel / dist;
             let px = dist * G.screen.w;
+            // (crumbs of the earth itself, lying in heaps where it broke off)
+            let cw = near_e * (1.0 - smoothstep(6.0, 12.0, dist)) * smoothstep(-0.30, 0.25, c1.x + 0.4 * c3.x);
+            if (cw > 0.0) {
+                let b0 = ball_on(wp, 17, 0x7cfu, rot, geo_n, look, px, 0.10, 0.32, 0.62, clamp(1.5 * tnoise3(wp, 53, 0u, 0x7d0u).x, -1.0, 1.0));
+                m.albedo *= (1.0 - 0.35 * cw * b0.shade) * mix(1.0, mix(0.85, 1.30, fract(b0.id * 37.0)), cw * b0.on);
+                m.ao *= 1.0 - 0.35 * cw * b0.shade;
+                n = normalize(mix(n, b0.n, 0.7 * cw * b0.on));
+            }
             for (var k = 0; k < 2; k++) {
                 let big = k == 1;
-                let b1 = ball_on(wp, select(7, 3, big), select(0x7b6u, 0x7bfu, big), rot, geo_n, look, px, select(0.07, 0.09, big), select(0.30, 0.27, big), select(0.10 + 0.50 * bed_s, 0.05 + 0.32 * bed_s, big), clamp(c3.x, -1.0, 1.0));
+                let b1 = ball_on(wp, select(7, 3, big), select(0x7b6u, 0x7bfu, big), rot, geo_n, look, px, select(0.07, 0.09, big), select(0.30, 0.27, big), select(0.14 + 0.50 * bed_s, 0.07 + 0.34 * bed_s, big), clamp(c3.x, -1.0, 1.0));
                 let w = near_e * select(fine, 1.0, big);
                 if (w * (b1.on + b1.shade) <= 0.0) { continue; }
                 m.albedo *= 1.0 - 0.40 * w * b1.shade;
