@@ -3971,7 +3971,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   like a stiff bag. Chinos and other soft trousers hang flat between crotch, knee and shoe, without soft dents down the leg.
 - The back of a suit jacket is one cloth over both legs: in a stride half of its hem hung three centimetres under the other
   half. Wide sleeves of robes and kimonos fall in few soft folds with an even inner edge, and nothing comes through a
-  kimono's collar on the shoulders any more.
+  kimono's collar on the shoulders any more, nor an arm through a loose
+  sleeve.
 
 ## 0.1.0
 

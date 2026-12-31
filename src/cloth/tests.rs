@@ -574,6 +574,20 @@ fn a_wide_sleeve_hangs_from_a_lifted_arm() {
     for f in 0..150 {
         sim::step(&m, &mut st, &pose((f as f32 / 45.0).min(1.0)), &Params::default(), 1.0 / 30.0);
     }
+    // the arm stays in its sleeve: whatever cloth is near keeps off the bones of the forearm
+    let pal = pose(1.0);
+    let mut off = vec![];
+    sim::offsets(&m, &st, 1.0, &mut off);
+    let arm = m.capsules.iter().find(|c| c.name == "lowerarm_l").unwrap();
+    let (a, b) = (pal[arm.palette as usize].transform_point3(arm.a), pal[arm.palette as usize].transform_point3(arm.b));
+    let near = |i: usize| {
+        let p = st.target[i] + Vec3::new(off[i][0], off[i][1], off[i][2]);
+        let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+        (p - a - (b - a) * t).length()
+    };
+    let least = loose.iter().filter(|&&i| m.rest[i].x > 0.0 && m.pin[i] < 0.2).map(|&i| near(i)).fold(f32::MAX, f32::min);
+    println!("SLEEVE nearest {:.0} mm, the arm is {:.0} mm thick", least * 1000.0, arm.r * 1000.0);
+    assert!(least > arm.r * 0.95, "cloth lies {:.0} mm from the bone of an arm of {:.0} mm", least * 1000.0, arm.r * 1000.0);
     let left: Vec<usize> = loose.iter().copied().filter(|&i| m.rest[i].x > 0.0).collect();
     let mean = left.iter().map(|&i| st.x[i].y - st.target[i].y).sum::<f32>() / left.len() as f32;
     let torn = m.edges.iter().filter(|e| m.sleeve[e.0 as usize] && m.sleeve[e.1 as usize]).map(|&(a, b, l)| (st.x[a as usize] - st.x[b as usize]).length() / l.max(0.01)).fold(0.0, f32::max);
