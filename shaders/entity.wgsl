@@ -6746,12 +6746,13 @@ fn shade(i: VOut) -> vec4f {
         // (the uv of a car's sides holds the height over the road)
         if (mid == M_CAR && uv.y > 0.0 && uv.y < 1.3) { g_high = uv.y; }
     }
-    if (plain && (shade == SHADE_COAT || any(g_metal != vec3f(1.0)))) {
+    let near_by = 1.0 - smoothstep(25.0, 45.0, length(i.rel));
+    if (plain && near_by > 0.0 && (shade == SHADE_COAT || (s.rough < 0.36 && any(g_metal != vec3f(1.0))))) {
         // Polished things that are no cars mirror the ground they stand on too, with their own shadow on it, and the trees
-        // and houses round them. (A primitive is 1 m across about its middle: its foot is where it rests.)
+        // and houses round them: close by, for it costs as much as a car's paint. (A primitive is 1 m across about its middle: its foot is where it rests.)
         let mid_up = local_up(i.rel);
         let half_up = 0.5 * length(vec3f(dot(e.model[0].xyz, mid_up), dot(e.model[1].xyz, mid_up), dot(e.model[2].xyz, mid_up)));
-        g_street = max(G.world.w, 0.01);
+        g_street = max(G.world.w * near_by, 0.01);
         g_bend = curv;
         g_lane = 0.0;
         g_stature = clamp(2.0 * half_up, 0.05, 6.0);
