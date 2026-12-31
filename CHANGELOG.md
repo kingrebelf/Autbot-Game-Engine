@@ -4004,7 +4004,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   instead of navy, red rock is not blood red in the shade, and lips and cheeks are calmer. Dark red cars stay dark, office
   windows are less coloured, and oil on puddles shows.
 - Strongly coloured house and sign paint is deeper and duller, so red shop signs no longer glow, and red rock in evening
-  shade is calmer. The oil film on puddles in asphalt now really shows its colours.
+  shade is calmer. The oil film on puddles in asphalt is no longer cancelled by a leftover line; it is rare and faint.
 
 ## 0.1.0
 
