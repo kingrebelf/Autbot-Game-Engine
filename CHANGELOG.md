@@ -4033,6 +4033,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   turned-in hem of a swinging skirt no longer comes out through its front in splinters. Long hair falls behind a shoulder
   or before it and stays together, it lay spread to the arms like a cape. Tight curls stay under a headcloth, and grey hair
   is less blue.
+- Faces at rest no longer pout: the measured shapes left the corners of many women's mouths up to 4 mm low, and they are
+  level now. Long hair that lies over a hood or a collar stays on top of it.
 
 ## 0.1.0
 

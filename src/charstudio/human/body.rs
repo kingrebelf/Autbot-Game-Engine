@@ -110,6 +110,17 @@ fn girth(x: f32, sex: f32) -> [f32; 3] {
 
 /// Base vertices in the middle of the upper and lower lip, where they meet.
 const LIPS: [usize; 2] = [467, 468];
+/// And in the corners of the mouth, left and right.
+const CORNERS: [usize; 2] = [7129, 369];
+
+/// Below this `mouth_line` a resting mouth looks sulky.
+const LEVEL: f32 = -0.008;
+
+/// How far the corners of the mouth lie above its middle, as a share of its width (below it: under 0).
+fn mouth_line(v: &[Vec3]) -> f32 {
+    let [l, r] = CORNERS.map(|i| v[i]);
+    (l.y + r.y - v[LIPS[0]].y - v[LIPS[1]].y) * 0.5 / (l.x - r.x).max(1e-3)
+}
 
 const AGES: [&str; 4] = ["baby", "child", "young", "old"];
 const LEVELS: [&str; 3] = ["min", "average", "max"];
@@ -329,6 +340,19 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
     // the lips meet (as they come, a slit of teeth shows along the mouth's whole width)
     p.add("e/mouth-open", -0.06, &mut v);
     p.add("e/mouth-part-later", -0.08, &mut v);
+    // (a mouth at rest is level, give or take a millimetre. MakeHuman's women, full lips above all, had corners that hung three
+    // or four below the middle, and stood there with a pout)
+    let line = mouth_line(&v);
+    if line < LEVEL {
+        let up = (LEVEL - line) * 0.75 * (v[CORNERS[0]].x - v[CORNERS[1]].x);
+        for i in CORNERS {
+            let c = p.base[i];
+            for (q, b0) in v.iter_mut().zip(&p.base) {
+                let d = *b0 - c;
+                q.y += up * (-(d.x * d.x + d.z * d.z * 0.5) / (0.13 * 0.13) - d.y * d.y / (0.15 * 0.15)).exp();
+            }
+        }
+    }
     // the trace of a smile, in some
     let trace = 0.11 * rng.f();
     v.iter_mut().zip(super::face::smile()).for_each(|(q, s)| *q += *s * trace);
@@ -473,4 +497,23 @@ pub fn build(r: &Resolved) -> Body {
         .fold(mouth.y, f32::min);
     let head = HeadFrame { origin: (eyes[0] + eyes[1]) * 0.5, rot: Quat::IDENTITY, hh: crown_y - chin_y };
     Body { bones, marks: Landmarks { head, eyes, mouth, crown_y, chin_y, height: r.height }, v, unit, lids }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_pouts_at_rest() {
+        let mut lines = vec![];
+        for seed in 1u64..41 {
+            let r = super::super::profile::resolve(&serde_json::json!({"seed": seed, "sex": 0, "age": 20 + (seed * 7) % 40})).unwrap();
+            lines.push(mouth_line(&build(&r).v));
+        }
+        let least = lines.iter().copied().fold(f32::MAX, f32::min);
+        println!("MOUTHS from {least:.3} to {:.3}", lines.iter().copied().fold(f32::MIN, f32::max));
+        assert!(least > -0.035, "a mouth hangs at its corners: {least:.3} of its width");
+        // (and still no two alike)
+        assert!(lines.iter().filter(|l| **l > 0.0).count() > 3 && lines.iter().filter(|l| **l < -0.01).count() > 3, "{lines:.3?}");
+    }
 }

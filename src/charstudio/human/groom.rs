@@ -592,6 +592,8 @@ impl Rim {
 struct Nape {
     c: Vec3,
     at: [Option<(f32, f32)>; Rim::N],
+    /// A hood lies there.
+    hood: bool,
 }
 
 impl Nape {
@@ -612,7 +614,7 @@ impl Nape {
             let by: Vec<usize> = [(i + n - 1) % n, i, (i + 1) % n].into_iter().filter(|&j| top[j] > f32::MIN).collect();
             (!by.is_empty()).then(|| (by.iter().map(|&j| top[j]).sum::<f32>() / by.len() as f32, by.iter().map(|&j| out[j]).fold(0.0, f32::max)))
         });
-        Nape { c, at }
+        Nape { c, at, hood: worn.iter().any(|x| x.name.starts_with("hoodie")) }
     }
     /// How far out hair at `q` has to be to fall over that edge and not down behind it.
     fn least(&self, q: Vec3, k: f32) -> f32 {
@@ -784,6 +786,10 @@ impl Head<'_> {
             let want = if self.style == "long" && !self.me.in_fringe(r.q) {
                 let s = if p.x < 0.0 { -1.0 } else { 1.0 };
                 let far = sstep(0.050, 0.095, p.x.abs() / self.k) * sstep(0.0, 0.035, chin + 0.01 * self.k - p.y);
+                // (not where it comes over a collar, and not on a hood, which is wider than the neck all the way down: drawn in
+                // there, it went down inside)
+                let clear = Vec3::new(p.x - self.nape.c.x, 0.0, p.z - self.nape.c.z).length() - self.nape.least(p, self.k);
+                let far = if self.nape.hood { 0.0 } else { far * sstep(0.0, 0.025 * self.k, clear) };
                 let ahead = if p.z > self.nape.c.z + 0.030 * self.k { 0.55 } else { -0.55 };
                 (want + Vec3::new(-s * 0.95, 0.0, ahead) * far).normalize_or(want)
             } else {
@@ -817,7 +823,7 @@ impl Head<'_> {
             for _ in 0..2 {
                 if let Some(h) = self.around.at(x) {
                     let up = c.high * sstep(0.0, if long { 0.07 } else { 0.02_f32.min(c.len * 0.5) }, s + ds);
-                    let up = if x.y < chin { up.max(0.003) } else { up.max(0.001) };
+                    let up = if x.y < chin { up.max(0.007) } else { up.max(0.001) };
                     if h.d < up {
                         // (a little at a time: near an ear or a collar the surface is not one)
                         x += h.n * (up - h.d).min(1.2 * DS);
