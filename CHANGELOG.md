@@ -121,6 +121,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
 ### Stones in brooks
+- Snow fields show the wind's ripples and torn crust from one's feet to the far slope, and more grains in them glitter.
+- Pebbles in cold country are split by frost: flat, with broken faces, bedded deeper, and fewer in a handful.
+- Sand beside a brook has grain, soft hollows and single stones half sunk in it.
+- A brook's bank seen along its side shows clods instead of thin strokes that all ran one way.
 - High mountains: snow ends in a grainy edge instead of fading into the rock, bare ridges close by are rough, frost shattered stone, dark stains on rock walls gather under ledges and where water seeps, and no wood is painted on a cliff seen from afar.
 - Banks of brooks show grit, hair cracks and small stones from the photo scan of hard earth, laid from straight over the bank and moved with its relief, with clods of three sizes on top. Before, close banks were pitted like a sponge and those ten metres off were soft as felt. Single leaves lie on the bare earth beside the leaf cover of a forest floor.
 - Rock faces seen from 20 m to a kilometre part into beds and blocks, each of its own tone, with chipped edges and joints that open and close, instead of a smear of browns.
