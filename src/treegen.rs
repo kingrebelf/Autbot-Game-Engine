@@ -893,7 +893,11 @@ impl<'a> Gen<'a> {
     fn snag(&mut self) {
         let sp = self.sp;
         let h = sp.height;
-        let trunk = self.path(Vec3::new(0.0, -0.7, 0.0), Vec3::Y + self.rng.unit() * 0.05, h + 0.7, sp.trunk_radius, sp.trunk_radius * 0.5, 14, 0.03, 0.0, 0.0, 1.5);
+        let mut trunk = self.path(Vec3::new(0.0, -0.7, 0.0), Vec3::Y + self.rng.unit() * 0.05, h + 0.7, sp.trunk_radius, sp.trunk_radius * 0.5, 14, 0.05, 0.0, 0.0, 1.5);
+        // (no turned pole: it swells where limbs were and is worn thin between)
+        for q in trunk.iter_mut().skip(3) {
+            q.1 *= self.rng.range(0.86, 1.10);
+        }
         for k in 0..sp.limbs {
             let t = 0.35 + 0.6 * (k as f32 + self.rng.next()) / sp.limbs as f32;
             let (p, pr, _) = sample_path(&trunk, t);
@@ -2047,6 +2051,13 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
     for b in &sk.brs {
         let lvl = b.level.min(3);
         let mut sides = d.sides[lvl];
+        // From some way off a crown does without its twigs, except round its rim: there the sprays stand against the sky, and
+        // one that hangs on nothing is a speck in the air.
+        let tip = b.pts[b.pts.len() - 1].0 - center;
+        let outer = lvl == 3 && d.lod == 1 && !small && (single_leaf_of(sp.leaf).is_some()) && (tip.length() > 0.62 * crown_r);
+        if outer {
+            sides = 3;
+        }
         if sides < 3 {
             continue;
         }
@@ -2072,6 +2083,8 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         } else {
             b.pts.clone()
         };
+        // (a little stouter than they are: thinner than a pixel they would come and go)
+        let pts: Vec<(Vec3, f32)> = if outer { vec![(pts[0].0, pts[0].1 * 1.5), (pts[pts.len() - 1].0, 0.006)] } else { pts };
         // young wood is paler and smoother than the trunk
         let tint = if sp.leaf == LEAF_FERN { 0.5 } else if sp.bark == SURF_BAMBOO { 1.0 } else { [1.0, 1.0, 1.05, 1.2][lvl] };
         // (a bough seen through a gap in its crown stands in the leaves' shade, not bright against them)
@@ -2220,6 +2233,10 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
         let rim = smooth01(((mid - center).length() / crown_r - 0.60) / 0.30);
         let sculpt = broad && sp.form != Form::Sapling;
         let field = |p: Vec3| bough_field(p, sp.seed as f32, crown_r);
+        // (a willow's curtain has gaps from top to bottom where one looks through)
+        if sp.leaf == LEAF_WILLOW && bough_field(Vec3::new(c.base.x, 0.0, c.base.z) * 1.6, sp.seed as f32, crown_r) < -0.30 {
+            continue;
+        }
         let hollow = if sculpt { smooth01((field(c.base) + 0.42) / 0.62).max(0.30 * rim) } else { 1.0 };
         if hollow < 0.12 {
             continue;
@@ -2855,19 +2872,77 @@ fn emit_shoots(mesh: &mut Mesh, c: &LeafCard, layer: u32, st: &TubeStyle, lod: u
 
 /// What makes a standing dead tree: plates of bark that still cling, ragged at their edges, and
 /// the holes woodpeckers have cut into the bare wood.
-fn snag_details(mesh: &mut Mesh, trunk: &[(Vec3, f32)], sp: &Species) {
+fn snag_details(mesh: &mut Mesh, trunk: &[(Vec3, f32)], sp: &Species, lod: u32) {
     let tau = std::f32::consts::TAU;
     let hs = |k: f32| ((k * 12.9898 + sp.seed as f32 * 0.37).sin() * 43758.547).fract().abs();
     let y0 = trunk[0].0.y;
     let total = (trunk[trunk.len() - 1].0.y - y0).max(0.1);
     let at = |y: f32| sample_path(trunk, ((y - y0) / total).clamp(0.0, 1.0));
-    for k in 0..6 {
+    // The stem broke in a storm: what is left of its shell stands up in long splinters, tallest on one side.
+    let (top, tr, td) = sample_path(trunk, 1.0);
+    let (ta, tall) = (perp_to(td, 0.0), hs(41.0) * tau);
+    let tb = td.cross(ta);
+    let shards = if lod == 0 { 9 } else { 6 };
+    for k in 0..shards {
+        let kf = k as f32 + 50.0;
+        let mid = (k as f32 + 0.5 + 0.5 * (hs(kf) - 0.5)) / shards as f32 * tau;
+        let half = tau / shards as f32 * (0.50 + 0.25 * hs(kf + 0.1));
+        let h = tr * (0.8 + 7.5 * hs(kf + 0.2).powi(2) * (0.35 + 0.65 * (0.5 + 0.5 * (mid - tall).cos())) + 1.6 * hs(kf + 0.7));
+        let bow = (hs(kf + 0.3) - 0.35) * 0.35;
+        let rows: &[(f32, f32)] = if lod == 0 { &[(-0.08, 1.0), (0.35, 0.72), (0.70, 0.36), (1.0, 0.03)] } else { &[(-0.08, 1.0), (0.5, 0.6), (1.0, 0.03)] };
+        // (outside and inside: the shell is as thick as a finger, and one looks into it from below the tip)
+        for inside in [false, true] {
+            let base = mesh.vertices.len() as u32;
+            for &(v, w) in rows {
+                for c in 0..3 {
+                    let ang = mid + half * w * (c as f32 - 1.0) + 0.25 * v * (hs(kf + 0.5) - 0.5);
+                    let out = ta * ang.cos() + tb * ang.sin();
+                    let r = tr * (if inside { 0.90 } else { 1.0 } + bow * v * v);
+                    let shade = if inside { 0.45 + 0.35 * v } else { 0.75 + 0.30 * hs(kf + c as f32 * 3.0) };
+                    mesh.vert_ex(top + out * r + td * h * v, if inside { -out } else { out }, Vec3::new(shade * BARK_TINT, 0.05, 0.0), 0.0, [ang / tau * 2.0, (total + h * v) / 0.8], MAT_BARK, 0.85, lod, SURF_DEAD);
+                }
+            }
+            for r in 0..rows.len() as u32 - 1 {
+                for c in 0..2 {
+                    let i = base + r * 3 + c;
+                    if inside { mesh.quad(i + 3, i + 4, i + 1, i) } else { mesh.quad(i, i + 1, i + 4, i + 3) }
+                }
+            }
+        }
+    }
+    // Drying cracks: dark, a finger wide, metres long, winding a little round the stem with the grain.
+    for k in 0..if lod == 0 { 9 } else { 5 } {
+        let kf = k as f32 + 80.0;
+        let y0 = 0.4 + hs(kf) * sp.height * 0.75;
+        let len = 1.2 + 3.2 * hs(kf + 0.2);
+        let a0 = hs(kf + 0.4) * tau;
+        let wide = 0.010 + 0.016 * hs(kf + 0.6);
+        let steps = if lod == 0 { 6u32 } else { 3 };
+        let base = mesh.vertices.len() as u32;
+        for s in 0..=steps {
+            let t = s as f32 / steps as f32;
+            let (p, rad, d) = at((y0 + len * t).min(sp.height - 0.1));
+            let ang = a0 + 0.35 * t + if s % 2 == 1 { 0.05 } else { 0.0 };
+            let (a, w) = (perp_to(d, 0.0), wide * (4.0 * t * (1.0 - t)).sqrt() * if lod == 0 { 1.0 } else { 1.4 });
+            let b = d.cross(a);
+            for sgn in [-1.0f32, 1.0] {
+                let an = ang + sgn * w / rad;
+                let out = a * an.cos() + b * an.sin();
+                mesh.vert_ex(p + out * rad * 1.022, out, Vec3::new(0.14 * BARK_TINT, 0.0, 0.0), 0.0, [0.5, 0.5 + t], MAT_BARK, 0.25, lod, SURF_DEAD);
+            }
+        }
+        for s in 0..steps {
+            let i = base + s * 2;
+            mesh.quad(i, i + 1, i + 3, i + 2);
+        }
+    }
+    for k in 0..14 {
         let kf = k as f32;
-        let yb = 0.3 + hs(kf) * sp.height * 0.6;
-        let hgt = 0.5 + 1.1 * hs(kf + 0.2);
+        let yb = 0.2 + hs(kf) * hs(kf + 0.8).max(0.35) * sp.height * 0.95;
+        let hgt = 0.5 + 1.9 * hs(kf + 0.2);
         let a0 = hs(kf + 0.4) * tau;
         let span = 0.9 + 1.4 * hs(kf + 0.6);
-        let (cols, rows) = (6u32, 3u32);
+        let (cols, rows) = if lod == 0 { (6u32, 3u32) } else { (3, 2) };
         let base = mesh.vertices.len() as u32;
         for r in 0..=rows {
             for c in 0..=cols {
@@ -2882,7 +2957,7 @@ fn snag_details(mesh: &mut Mesh, trunk: &[(Vec3, f32)], sp: &Species) {
                 let out = a * ang.cos() + b * ang.sin();
                 // loose edges stand off the wood
                 let lift = if edge_r || edge_c { 1.07 } else { 1.035 };
-                mesh.vert_ex(p + out * rad * lift, out, Vec3::new(0.8 * BARK_TINT, 0.5, 0.0), 0.0, [ang / tau * 2.0, y / 0.75], MAT_BARK, 0.8, 0, SURF_OAK);
+                mesh.vert_ex(p + out * rad * lift, out, Vec3::new(0.8 * BARK_TINT, 0.5, 0.0), 0.0, [ang / tau * 2.0, y / 0.75], MAT_BARK, 0.8, lod, SURF_OAK);
             }
         }
         for r in 0..rows {
@@ -2891,6 +2966,9 @@ fn snag_details(mesh: &mut Mesh, trunk: &[(Vec3, f32)], sp: &Species) {
                 mesh.quad(i, i + 1, i + cols + 2, i + cols + 1);
             }
         }
+    }
+    if lod > 0 {
+        return;
     }
     for k in 0..4 {
         let kf = k as f32 + 20.0;
@@ -3260,11 +3338,14 @@ pub fn build_archetypes() -> Vec<Archetype> {
                     let mut l0 = mesh_skeleton(&sp, &g.sk, LOD0);
                     if sp.form == Form::Snag {
                         if let Some(tr) = g.sk.brs.iter().find(|b| b.level == 0) {
-                            snag_details(&mut l0, &tr.pts, &sp);
+                            snag_details(&mut l0, &tr.pts, &sp, 0);
                         }
                     }
                     // fuller crowns must not make the mid LOD heavier: keep fewer, larger cards
                     let mut l1 = mesh_skeleton(&sp, &g.sk, if sp.leaf == LEAF_SPRUCE || sp.leaf == LEAF_FIR || sp.leaf == LEAF_LARCH { Detail { card_keep: 4, card_scale: 1.5, ..LOD1 } } else if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else if sp.form == Form::Whorled { Detail { card_keep: 4, card_scale: 2.3, ..LOD1 } } /* (pine: one brush for each shoot) */ else { LOD1 });
+                    if let Some(tr) = g.sk.brs.iter().find(|b| sp.form == Form::Snag && b.level == 0) {
+                        snag_details(&mut l1, &tr.pts, &sp, 1);
+                    }
                     let (lo, hi) = l0.bounds();
                     let mut radius = 0.5f32;
                     let fol = g.sk.foliage();
