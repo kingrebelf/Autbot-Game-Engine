@@ -3247,7 +3247,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var soaked = 0.0;
     if (wet_world) {
         let sandy_shore = max(sand_w, bare_w * bs.b.w);
-        let wb = 1.0 - smoothstep(wl + 0.04, wl + mix(0.95, 0.30, brook), h + (1.0 - 0.6 * brook) * ((var2 - 0.5) * mix(0.30, 0.12, sandy_shore) + (patch_n - 0.5) * mix(0.16, 0.05, sandy_shore)));
+        // (damp climbs a brook's bank by fits and starts: at one height all along, it was a line drawn with a ruler)
+        var climb = 0.0;
+        if (brook > 0.0 && dist < 60.0 && h < wl + 0.8) {
+            climb = brook * smoothstep(0.02, 0.12, h - wl) * (0.17 * tnoise3(wp, 1, 0u, 0x7bau).x + 0.09 * tnoise3(wp, 4, 0u, 0x7bbu).x);
+        }
+        let wb = 1.0 - smoothstep(wl + 0.04, wl + mix(0.95, 0.30, brook), h + climb + (1.0 - 0.6 * brook) * ((var2 - 0.5) * mix(0.30, 0.12, sandy_shore) + (patch_n - 0.5) * mix(0.16, 0.05, sandy_shore)));
         wet_band = wb * sqrt(wb);
         // (turf and litter soak it up and show little of it; sand, shingle, soil and rock show it all)
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
@@ -3655,7 +3660,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // stones sit in it, and roots hang out of its upper part)
         let near_e = slip * (1.0 - smoothstep(18.0, 35.0, dist));
         if (near_e > 0.0) {
-            let ly = (h + 0.10 * c1.x + 0.035 * c3.x) * 9.0;
+            let ly = (h + 0.22 * c1.x + 0.05 * c3.x + 0.16 * tnoise3(wp, 1, 1u, 0x7bcu).x) * 9.0;
             let seam = fract(ly);
             let bed_i = floor(ly);
             let t0 = fract(sin(bed_i * 12.9898) * 43758.547);
@@ -3665,14 +3670,17 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let ledge = (smoothstep(0.70, 0.88, seam) - smoothstep(0.88, 1.0, seam)) * smoothstep(0.02, 0.10, slope);
             n = normalize(n + (up - geo_n * dot(up, geo_n)) * (0.55 * (t0 - t1) * ledge * near_e));
             m.ao *= 1.0 - 0.35 * ledge * near_e * max(t1 - t0, 0.0);
-            // (rounded stones of all sizes, each in a dark seat; half of the places are empty)
+            // (rounded stones of all sizes, sunk in the earth and of its colour, together in the seams a flood laid down: pale and
+            // evenly spread they looked like coins stuck to the bank)
             let st = strewn(at, 6, 0u, 0x7b6u);
             let sz = fract(st.w * 7.0);
-            let r = (0.07 + 0.27 * sz * sz) * step(0.5, fract(st.w * 13.0)) + 0.001;
-            let away = length(st.xyz) + 0.10 * r * c3.x;
-            let body = (1.0 - smoothstep(0.86, 1.0, away / r)) * near_e * fine;
+            let bed_s = smoothstep(0.45, 0.80, fract(t0 * 7.0) + 0.5 * c1.x);
+            let r = (0.07 + 0.27 * sz * sz) * step(1.0 - 0.72 * bed_s, fract(st.w * 13.0) + 0.04) + 0.001;
+            let away = length(st.xyz) + 0.45 * r * c3.x;
+            let body = (1.0 - smoothstep(0.70, 1.0, away / r + 0.5 * (g.a.a - 0.5))) * near_e * fine;
             m.ao *= 1.0 - 0.55 * near_e * fine * (1.0 - body) * (1.0 - smoothstep(1.0, 1.35, away / r)) * step(0.01, r);
-            m.albedo = mix(m.albedo, mix(vec3f(0.085, 0.075, 0.065), vec3f(0.20, 0.175, 0.145), fract(st.w * 37.0)) * (0.85 + 0.3 * c3.x), 0.9 * body);
+            let of_earth = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
+            m.albedo = mix(m.albedo, mix(m.albedo, vec3f(of_earth) * vec3f(1.10, 1.0, 0.86), 0.7) * mix(0.75, 1.45, fract(st.w * 37.0)), 0.85 * body);
             let sg = rot * st.xyz * (-1.0 / r);
             n = normalize(n + (sg - geo_n * dot(sg, geo_n)) * (0.9 * body));
             let rt = tnoise3(wpos_add(wp, c1.yzw * 0.02), 5, 0u, 0x7b7u).x;
