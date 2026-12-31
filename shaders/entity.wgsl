@@ -6602,7 +6602,8 @@ fn shade(i: VOut) -> vec4f {
             var tint = thin_film(max(-dot(n, normalize(i.rel)), 0.0), 250.0 + 260.0 * g_house.z);
             // (never violet: no architect orders that)
             tint.g = max(tint.g, min(tint.r, tint.b));
-            g_metal = mix(vec3f(1.0), tint, 0.08 * coated);
+            // (and it gives back less of the blue than of the rest, or a pane full of clear sky is a sheet of blue paint)
+            g_metal = mix(vec3f(1.0), tint, 0.08 * coated) * mix(vec3f(1.0), vec3f(1.12, 1.0, 0.80), coated);
             let Tl = level_along(i.rel, n, Tn);
             let at = from_foot(i.rel, i.ent);
             g_facing = facing_houses(n, s.n, Tl, at, i.rel, fwm);
