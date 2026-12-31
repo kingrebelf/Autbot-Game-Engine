@@ -436,7 +436,7 @@ pub fn build(e: &crate::engine::Engine) -> Decks {
         (ob, site.axes_at(ob))
     };
     let t_read = t0.elapsed();
-    let mut yards = vec![];
+    let (mut yards, mut roads) = (vec![], vec![]);
     for en in &all {
         let on_body = if en.body.is_empty() { home } else { en.body == bname };
         let Some(kit) = en.data.get("kit").filter(|k| ["r", "h", "y"].iter().any(|r| k.get(r).is_some())) else { continue };
@@ -447,24 +447,31 @@ pub fn build(e: &crate::engine::Engine) -> Decks {
             yards.push(en);
             continue;
         }
-        let (ob, (ex, eu, ez)) = axes(en);
-        let to_site = |v: DVec3| site.to_local(ob + ex * v.x + eu * v.y + ez * v.z);
         if let Some(h) = kit.get("h") {
+            let (ob, (ex, eu, ez)) = axes(en);
+            let to_site = |v: DVec3| site.to_local(ob + ex * v.x + eu * v.y + ez * v.z);
             if let Ok(r) = <crate::architect::highways::draw::Ribbon as serde::Deserialize>::deserialize(h) {
                 add_highway(&mut d, &r, &to_site);
             }
-        } else if let Some((rows, offsets, hw)) = kit_rows(&en.data, &to_site) {
-            let made = en.data["kit"]["r"].get("surface").and_then(|s| s.as_str()).unwrap_or("asphalt");
-            d.add_rows(&rows, &offsets, hw, Under::of_road(made));
+        } else {
+            roads.push(en);
         }
     }
-    let t_roads = t0.elapsed();
     // (a big city has tens of thousands of pieces: read on all cores)
+    use rayon::prelude::*;
+    let read = |en: &&crate::scene::Entity| {
+        let (ob, (ex, eu, ez)) = axes(en);
+        let (rows, offsets, hw) = kit_rows(&en.data, &|v| site.to_local(ob + ex * v.x + eu * v.y + ez * v.z))?;
+        let made = en.data["kit"]["r"].get("surface").and_then(|s| s.as_str()).unwrap_or("asphalt");
+        Some((rows, offsets, hw, Under::of_road(made)))
+    };
+    let streets: Vec<_> = crate::engine::frame_pool().install(|| roads.par_iter().filter_map(read).collect());
+    streets.iter().for_each(|(rows, offsets, hw, made)| d.add_rows(rows, offsets, *hw, *made));
+    let t_roads = t0.elapsed();
     let read = |en: &&crate::scene::Entity| {
         let (ob, (ex, eu, ez)) = axes(en);
         paving(&en.data["kit"]["y"], &|v| site.to_local(ob + ex * v.x + eu * v.y + ez * v.z))
     };
-    use rayon::prelude::*;
     let pieces: Vec<Paving> = crate::engine::frame_pool().install(|| yards.par_iter().flat_map_iter(read).collect());
     pieces.iter().for_each(|p| add_paving(&mut d, p));
     d.build_ms = t0.elapsed().as_secs_f64() * 1000.0;
