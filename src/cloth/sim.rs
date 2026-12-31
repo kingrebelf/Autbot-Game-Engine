@@ -353,6 +353,7 @@ pub fn build(src: &ModelSrc) -> ClothModel {
         by_bone.entry(b[k]).or_default().push(src.pos[v as usize]);
     }
     let cloth = m.parts.iter().any(|p| !p.hair);
+    let loose = (0..m.rest.len()).any(|i| m.sleeve[i] && m.pin[i] < 0.5 && !m.parts[m.part_of[i] as usize].hair);
     for bone in &src.bones {
         let name = bone.name.to_lowercase();
         let limb = !name.contains("twist") && ["thigh", "calf", "upleg", "shin"].iter().any(|k| name.contains(k));
@@ -361,6 +362,8 @@ pub fn build(src: &ModelSrc) -> ClothModel {
         // (the legs under a long gown are not in the model, yet the gown has to feel them: a leg as thick as its bone is long)
         let unseen = match bone.tail {
             Some(t) if limb && cloth => (t - bone.head).length() * if name.contains("thigh") || name.contains("upleg") { 0.15 } else { 0.11 },
+            // (nor is an arm in the model where a sleeve covers it)
+            Some(t) if loose && !name.contains("twist") && ["lowerarm", "forearm"].iter().any(|k| name.contains(k)) => (t - bone.head).length() * 0.13,
             // (a foot is in a shoe, which is no skin either: it lifts the hem)
             Some(t) if cloth && name.starts_with("foot") => (t - bone.head).length() * 0.33,
             _ => 0.0,
@@ -386,6 +389,9 @@ pub fn build(src: &ModelSrc) -> ClothModel {
         if r < 0.01 {
             continue;
         }
+        // (inside a loose sleeve the arm has to be as thick as its skin: with less a wrist lay outside of the cloth.
+        // Not the hand: spread fingers would make it a ball that holds the cuff of a raised arm open like a funnel)
+        let r = if loose && name.contains("arm") { r.max(unseen).max(d.get(d.len() * 9 / 10).copied().unwrap_or(0.0).min(0.06)) } else { r };
         // (the ends pulled in by the radius, so a capsule does not stick out past the joint into the next limb)
         let (a2, b2) = if a != b {
             let dir = (b - a).normalize();
@@ -576,7 +582,8 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
             // (a sleeve feels its own arm first, whatever else is near)
             let sleeve = m.sleeve.get(i).copied().unwrap_or(false);
             let order = caps.iter().enumerate().filter(|(c, _)| !sleeve || arm_cap[*c]).chain(caps.iter().enumerate().filter(|(c, _)| sleeve && !arm_cap[*c]));
-            for (ci, &(ca, cb, r)) in order {
+            // (what is still held to its arm goes with it: pushed off as well, it was thrown from side to side of a bent elbow)
+            for (ci, &(ca, cb, r)) in order.filter(|(c, _)| !(sleeve && m.pin[i] > 0.6 && arm_cap[*c])) {
                 if k < 6 && (seg_dist(st.x[i], ca, cb).0 < r + 0.15 || seg_dist(st.x[i], was[ci].0, was[ci].1).0 < r + 0.05) {
                     out[k] = ci as u16;
                     k += 1;
@@ -601,14 +608,16 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
         let toes = if stiff { ((p - ca).dot(cb - ca) / (cb - ca).length_squared().max(1e-9)).clamp(0.0, 1.0) } else { 1.0 };
         r - room(&m.capsules[k]) * toes
     };
-    // the threads that may lie across a leg: a knee fits between two particles, so their middles are held off it too
+    let (legs, arm_cap) = (&legs, &arm_cap);
+    // the threads that may lie across a leg (or an arm in its sleeve): a knee fits between two particles, so their middles are held off it too
     let across: Vec<(u32, u32, u16)> = m
         .edges
         .iter()
         .filter(|&&(i, j, _)| inv[i as usize] + inv[j as usize] > 0.0 && !m.parts[m.part_of[i as usize] as usize].hair)
         .flat_map(|&(i, j, _)| {
             let (a, b) = (&near[i as usize], &near[j as usize]);
-            let leg = |k: &u16| legs.get(*k as usize).is_some_and(|l| l.is_some()) || m.capsules.get(*k as usize).is_some_and(|c| c.name.starts_with("foot"));
+            let sleeve = m.sleeve.get(i as usize).copied().unwrap_or(false);
+            let leg = move |k: &u16| legs.get(*k as usize).is_some_and(|l| l.is_some()) || m.capsules.get(*k as usize).is_some_and(|c| c.name.starts_with("foot")) || sleeve && arm_cap.get(*k as usize) == Some(&true);
             a.iter().copied().filter(leg).chain(b.iter().copied().filter(move |k| leg(k) && !a.contains(k))).map(move |k| (i, j, k))
         })
         .collect();
@@ -773,7 +782,8 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
             t.iter().for_each(|&k| out_of[k as usize] += (b - a).cross(c - a));
         }
         out_of.iter_mut().for_each(|o| *o = o.normalize_or_zero());
-        let legs: Vec<(Vec3, Vec3, f32, f32)> = m.capsules.iter().zip(&st.ends).filter(|(c, _)| c.outline.is_some() || c.name.starts_with("foot")).map(|(c, e)| (e.0, e.1, c.r + Params::default().thickness, room(c))).collect();
+        let loose = m.sleeve.iter().zip(&m.pin).any(|(s, p)| *s && *p < 0.5);
+        let legs: Vec<(Vec3, Vec3, f32, f32)> = m.capsules.iter().zip(&st.ends).filter(|(c, _)| c.outline.is_some() || c.name.starts_with("foot") || loose && ["arm", "hand"].iter().any(|k| c.name.to_lowercase().contains(k))).map(|(c, e)| (e.0, e.1, c.r + Params::default().thickness, room(c))).collect();
         // (how far `p` is from the middle of a leg or a shoe, the place there, how far from it cloth is held)
         let from = |p: Vec3, &(a, b, r, room): &(Vec3, Vec3, f32, f32), stiff: bool| {
             let (d, c) = seg_dist(p, a, b);

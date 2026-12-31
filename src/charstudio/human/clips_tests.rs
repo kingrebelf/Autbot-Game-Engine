@@ -477,10 +477,11 @@ fn a_corner_at_the_top_of_the_trunk_is_in_the_last_slice() {
 }
 
 /// Cloth before the groin passes from the trunk to each leg by degrees: a kimono had a ragged V-shaped step below its sash.
+/// So does the back of a suit from one leg to the other: half of its hem hung under the other half.
 #[test]
 fn a_robe_has_no_step_below_the_belt() {
-    for (kind, region) in [("kimono", "east_asia"), ("robe", "middle_east")] {
-        let profile = json!({"seed": 18007, "sex": "male", "age": 52, "year": 1300, "region": region, "detail": "standard", "clothing": [{"garment": kind}, "shoes"]});
+    for (kind, region, year, side) in [("kimono", "east_asia", 1300, 1.0f32), ("robe", "middle_east", 1300, 1.0), ("suit", "europe", 2020, -1.0)] {
+        let profile = json!({"seed": 18007, "sex": "male", "age": 52, "year": year, "region": region, "detail": "standard", "clothing": [{"garment": kind}, "shoes"]});
         let c = super::super::generate(&super::super::profile::resolve(&profile).unwrap());
         let p = c.pieces.iter().find(|p| p.name == kind).unwrap();
         let (top, front) = (c.body.at("pelvis").y, c.body.at("pelvis").z);
@@ -492,12 +493,12 @@ fn a_robe_has_no_step_below_the_belt() {
         let mut worst = 0.0f32;
         for t in &p.tris {
             let t = t.map(|i| i as usize);
-            if t.iter().all(|&i| (top - 0.22..top).contains(&p.pos[i].y) && p.pos[i].x.abs() < 0.12 && p.pos[i].z > front) {
+            if t.iter().all(|&i| (top - 0.22..top).contains(&p.pos[i].y) && p.pos[i].x.abs() < 0.12 && (p.pos[i].z - front) * side > 0.0) {
                 worst = (0..3).map(|k| differ(t[k], t[(k + 1) % 3])).fold(worst, f32::max);
             }
         }
         println!("{kind}: {worst:.2}");
-        assert!(worst > 0.0 && worst < 0.30, "neighbours on the front of a {kind} share only {:.0} % of their bones", 100.0 * (1.0 - worst));
+        assert!(worst > 0.0 && worst < 0.30, "neighbours in the middle of a {kind} share only {:.0} % of their bones", 100.0 * (1.0 - worst));
     }
 }
 
