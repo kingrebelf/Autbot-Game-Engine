@@ -1042,8 +1042,9 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         // to the blue alone, goes by the mean, or it is left lilac)
         let both = smoothstep(0.0, 0.03, min(c.r, c.b) - c.g);
         // (and brick, with less blue than green, is not purple at all)
+        // (nor is what is blue itself: half in the sun, a navy jacket had patches of teal)
         let mag = 1.2 * max(0.5 * (c.r + c.b) - c.g, 0.0) * smoothstep(0.0, 0.03, c.b - c.g);
-        let unpurple = mix(vec3f(-0.5, 0.5, -0.9) * mag, vec3f(0.0, 0.0, -0.9 * max(c.b - c.g, 0.0)), both);
+        let unpurple = mix(vec3f(-0.5, 0.5, -0.9) * (mag * (1.0 - dyed)), vec3f(0.0, 0.0, -0.9 * max(c.b - c.g, 0.0)), both);
         c += unpurple * (day * (1.0 - smoothstep(0.30, 0.60, l0)) * (1.0 - smoothstep(0.30, 0.55, sat)));
         c = clamp(c + day * hi * vec3f(0.008, 0.003, -0.006), vec3f(0.0), vec3f(1.0));
         // AgX rolls the highlights off so early that a white car in the sun ended at 0.75, under a mean of 0.5: no white, no
