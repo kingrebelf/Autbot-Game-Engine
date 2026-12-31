@@ -366,6 +366,28 @@ fn skin_and_inner_layers_are_gone_under_cloth() {
     assert_eq!(back, 0, "the shirt's back is still there under the jacket");
 }
 
+/// Faces turned away from the camera are not drawn, so cloth that hangs open has a second face on its inside: a robe lifted
+/// by the wind showed the far side's hem alone, as a wire in the air.
+#[test]
+fn robes_and_skirts_have_an_inside() {
+    for (year, region, sex, kind) in [(1200, "middle_east", 1, "robe"), (1300, "europe", 0, "gown"), (1600, "east_asia", 0, "kimono"), (2020, "north_america", 0, "skirt"), (1300, "europe", 1, "tunic")] {
+        for detail in ["crowd", "standard"] {
+            let c = human::generate(&resolve(json!({"seed": 9, "sex": sex, "age": 30, "year": year, "region": region, "detail": detail, "clothing": [kind, "shoes"]})));
+            let p = c.pieces.iter().find(|p| p.name == kind && !p.pin.is_empty() && p.sim != "cloth:edging").unwrap();
+            let corners = |t: &[u32; 3]| { let mut k = t.map(|i| { let v = p.pos[i as usize]; [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()] }); k.sort_unstable(); k };
+            // (which way each faces, by its corners)
+            let faces: std::collections::HashMap<_, Vec<Vec3>> = p.tris.iter().fold(Default::default(), |mut m: std::collections::HashMap<_, Vec<Vec3>>, t| {
+                let q = t.map(|i| p.pos[i as usize]);
+                m.entry(corners(t)).or_default().push((q[1] - q[0]).cross(q[2] - q[0]).normalize_or_zero());
+                m
+            });
+            let free: Vec<_> = p.tris.iter().filter(|t| t.iter().all(|&i| p.pin[i as usize] < 0.5)).collect();
+            let both = free.iter().filter(|t| { let f = &faces[&corners(t)]; f.iter().any(|a| f.iter().any(|b| a.dot(*b) < -0.99)) }).count();
+            assert!(free.len() > 40 && both * 100 > free.len() * 97, "{kind}, {detail}: {both} of {} free faces are seen from inside", free.len());
+        }
+    }
+}
+
 /// Where a body must never be bare: the trunk from below the crotch to the chest.
 fn private(p: &pack::Pack, v: usize) -> bool {
     let names = p.rig_names();

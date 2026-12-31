@@ -1031,9 +1031,9 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         let hi = l0 * l0 * l0;
         // (the curve strengthens what little blue the shade holds, most of all in the darkest tones, where it read as navy)
         // (what is blue itself keeps it: grey things under the sky are a little blue, the darker the more, up to 0.47 at a
-        // brightness of 0.06, 0.29 at 0.15, 0.1 at 0.35; navy cloth is well over that everywhere. Made grey as well, a blue
+        // brightness of 0.06, 0.3 at 0.12 and still 0.25 at 0.3 for a wide road between towers; navy cloth has 0.5 at 0.16. Made grey as well, a blue
         // jacket was bright blue in the sun and black where its shade began)
-        let dyed = smoothstep(0.0, 0.14, sat - max(0.55 - 1.6 * l0, 0.14));
+        let dyed = smoothstep(0.0, 0.14, sat - max(0.55 - l0, 0.14));
         let navy = day * smoothstep(0.0, 0.10, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0)) * (1.0 - dyed);
         c = mix(c, l0 * vec3f(0.97, 1.0, 1.05), 0.80 * navy);
         // (brown earth under the blue of an evening sky turned purple: its red and blue come down towards the green)
