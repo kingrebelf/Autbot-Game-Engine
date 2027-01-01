@@ -1524,7 +1524,7 @@ fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32, sun: vec3f) -
         c *= 1.0 + (0.42 - 0.27 * kept) * u.x;
         g += u.yzw * (0.05 * w);
         // (and the crisp grain of single tufts: blots alone, seen at a slant, looked smeared)
-        let sw3 = kept * (1.0 - smoothstep(0.10, 0.34, px));
+        let sw3 = (0.55 + 0.45 * kept) * (1.0 - smoothstep(0.10, 0.34, px));
         if (sw3 > 0.0) {
             let v = tnoise3(wp, 3, 0u, 0x7c4u);
             c *= 1.0 + sw3 * (0.25 * smoothstep(-0.10, 0.25, v.x) - 0.23 * smoothstep(0.0, 0.32, -v.x) - 0.01);
@@ -3007,7 +3007,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // The floor of a bog is no earth but moss: hummocks a stride across, ochre and rusty red on their crowns, green on their
         // sides, pale straw where it dries out, and dark peat water standing between them. (It was one brown carpet.)
         let peaty = smoothstep(0.09, 0.24, bs.e.z) * smoothstep(1.06, 1.18, bs.a.r / max(bs.a.g, 0.05)) * (1.0 - smoothstep(0.2, 0.5, bs.e.w)) * (1.0 - bare_w) * (1.0 - smoothstep(45.0, 110.0, dist)) * (1.0 - tended.y);
-        if (peaty > 0.0) {
+        // (and where hardly a blade stands the turf is a worn mat: thatch, moss and short green in spots, dark between them)
+        let mat = (1.0 - smoothstep(0.35, 0.60, bs.a.w)) * (1.0 - smoothstep(0.2, 0.5, bs.e.w)) * (1.0 - bare_w) * (1.0 - smoothstep(0.1, 0.4, forest)) * (1.0 - smoothstep(45.0, 110.0, dist)) * (1.0 - tended.y) * (1.0 - peaty);
+        if (peaty + mat > 0.01) {
             let m1 = tnoise3(wp, 1, 2u, 0x841u);
             let m2 = tnoise3(wp, 1, 0u, 0x842u);
             let w3 = 1.0 - smoothstep(0.05, 0.20, fpm);
@@ -3019,13 +3021,18 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let high = 0.5 * m1.x + 0.75 * m2.x + 0.25 * m3.x;
             let kind = m1.y * 0.5 + 0.7 * m3.x + 0.35 * m2.w;
             var c = mix(vec3f(0.062, 0.070, 0.020), vec3f(0.132, 0.112, 0.036), smoothstep(-0.20, 0.30, high + 0.3 * kind));
-            c = mix(c, vec3f(0.098, 0.040, 0.022), 0.80 * smoothstep(0.05, 0.40, high + 0.55 * kind - 0.10));
+            c = mix(c, vec3f(0.092, 0.044, 0.024), 0.72 * smoothstep(0.05, 0.40, high + 0.55 * kind - 0.10));
             c = mix(c, vec3f(0.190, 0.168, 0.090), 0.70 * smoothstep(0.15, 0.50, 0.9 * m2.y + 0.5 * m3.x - 0.4 * kind));
             let low = smoothstep(0.10, 0.42, -high + 0.10 * m3.x);
             c = mix(c, vec3f(0.026, 0.020, 0.012), 0.85 * low);
             c *= (1.0 + 0.45 * m3.x + 0.95 * m4.x) * (0.75 + 0.5 * g.a.a);
             g.a = vec4f(mix(g.a.rgb, max(c, vec3f(0.006)), 0.90 * peaty), g.a.a);
-            crust_g += (m1.yzw * 0.10 + m2.yzw * 0.34 + m3.yzw * 0.30 + m4.yzw * 0.22) * (peaty * (1.0 - 0.8 * low));
+            if (mat > 0.0) {
+                let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
+                let t = mix(mix(k * vec3f(0.92, 1.12, 0.50), k * vec3f(1.75, 1.45, 0.86), smoothstep(-0.05, 0.40, 0.7 * m2.x + 0.6 * m3.x + 0.4 * m1.y)), k * vec3f(0.66, 0.62, 0.42), 0.8 * low);
+                g.a = vec4f(mix(g.a.rgb, t * max(1.0 + 0.55 * m3.x + 0.85 * m4.x, 0.25), mat), g.a.a);
+            }
+            crust_g += (m1.yzw * 0.12 + m2.yzw * 0.42 + m3.yzw * 0.42 + m4.yzw * 0.26) * ((peaty + 0.6 * mat) * (1.0 - 0.6 * low));
             crust_g -= (up * rot) * dot(crust_g, up * rot);
         }
         // Low woody cover between the grass: heather, sage, maquis, dwarf shrubs. Clumps a metre
@@ -4450,7 +4457,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // From the air: a mosaic of tall and short grass with clear edges, and tussocks, rushes and knee-high shrubs dotted
         // over it. A meadow with nothing between the tufts and the hummocks is green paint from 100 m up. (At most
         // three noise lookups and one of the texture.)
-        let aw = sward_far * smoothstep(mix(45.0, 18.0, tended.y), mix(140.0, 55.0, tended.y), dist);
+        let aw = sward_far * smoothstep(mix(32.0, 18.0, tended.y), mix(95.0, 55.0, tended.y), dist);
         if (aw > 0.01) {
             let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5, tended.y, G.sun_dir.xyz * rot);
             m.albedo *= mo.tint;
