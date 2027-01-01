@@ -1670,11 +1670,17 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     // Pebbles of cold country are split by frost, not worn round: flatter, and bedded deeper in the snow or gravel. (Their faces
     // are struck in veg_material.)
     var frost = 0.0;
+    var chip = 0.0;
     if (mat == MAT_TRIPLANAR && ai == 28u && !in_river) {
         let ax = tile_aux[id / TILE_CAP];
         if (ax.c.z > 0.0) { frost = 1.0 - smoothstep(0.30, 0.45, ax.c.x + ax.c.y * inst.pos.y); }
+        // (and in the dry they are chips of the rock they lie on, split by heat: no water has rolled them)
+        chip = smoothstep(0.30, 0.50, ax.a.x + ax.a.y * inst.pos.x + ax.a.z * inst.pos.z);
+        frost = max(frost, chip);
         vp = vec3f(vp.x * (1.0 + 0.25 * frost), vp.y * (1.0 - 0.35 * frost) - 0.007 * frost, vp.z);
     }
+    // (a moss cushion is a flat pad, not a bun)
+    if (mat == MAT_TRIPLANAR && ai == 29u) { vp.y *= 0.45 + 0.35 * rand_u(sid * 43u + 3u); }
     if (mat == MAT_LEAF && ((v.flags >> 20u) & 0xffu) == 8u) {
         // tufts of tall grass and bunch grass: no two alike. One stands narrow, the next has fallen open or is combed over to
         // one side, one is half as tall as its neighbour.
@@ -1938,7 +1944,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             if (q > 0.55) { hue = vec3f(1.55, 1.12, 0.94); }
             if (q > 0.70) { hue = vec3f(1.12, 0.94, 0.98); }
             if (q > 0.85) { hue = vec3f(0.80, 0.86, 0.85); }
-            o.basis = mix(mix(grey, o.basis, 0.45), clamp(grey, vec3f(0.75), vec3f(1.15)) * hue, select(0.30, 0.90, in_river));
+            o.basis = mix(mix(grey, o.basis, mix(0.45, 0.95, chip)), clamp(grey, vec3f(0.75), vec3f(1.15)) * hue, select(0.30 - 0.20 * chip, 0.90, in_river));
         }
         // (how far over the river's level this point is, in metres, plus ten: Instance::in_water)
         o.color.b = select(0.0, 10.0 + rp.y - (f32(bitcast<u32>(inst.pos.y) & 0xffu) * (1.8 / 255.0) - 0.6), in_river);
@@ -1959,11 +1965,13 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     }
     // (frost blocks lie where snow does: less than no moss tells veg_material to lay a cap of it on them)
     if (mat == MAT_TRIPLANAR && (inst.packed & 0x3fu) == 61u) { o.color.g = -1.0; }
+    // (a pebble is too low for the stained foot of a boulder: it was black all over)
+    if (mat == MAT_TRIPLANAR && ai == 28u && !in_river) { o.color.b = -max(frost, 0.01); }
+    if (mat == MAT_TRIPLANAR && ai == 29u) { o.color.r *= 0.50 + 0.30 * rand_u(sid * 47u + 1u); }
     if (frost > 0.0) {
-        o.color.b = -frost;
         // (half of a handful lies under the snow, another half each time: six dark beads in one pattern looked dropped there)
         if (rand_u(sid * 67u + u32(v.uv.x * 16.0 + 0.5) * 101u) < 0.5 * frost) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
-        o.basis = mix(o.basis, vec3f(dot(o.basis, vec3f(0.3, 0.6, 0.1))) * vec3f(1.55, 1.50, 1.42), 0.6 * frost);
+        o.basis = mix(o.basis, vec3f(dot(o.basis, vec3f(0.3, 0.6, 0.1))) * vec3f(1.55, 1.50, 1.42), 0.6 * max(frost - chip, 0.0));
     }
     // (layer 4 of the plain-colour material: the stones of the low-poly art style)
     if (mat == MAT_CAP && layer == 4u) { o.color *= max(vec3f(1.0) + AX.b.rgb * 1.3, vec3f(0.10)); }
@@ -2525,7 +2533,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             gx1 = f1.zy; gx2 = f2.zy; gy1 = f1.xz; gy2 = f2.xz; gz1 = f1.xy; gz2 = f2.xy;
         }
         // (a pebble split by frost: each part of the round mesh takes the direction of the nearest of its own fourteen faces)
-        if (layer == SURF_ROCK && i.color.b < 0.0) {
+        if (layer == SURF_ROCK && i.color.b < -0.05) {
             var face = m.normal;
             var near_f = -1.0;
             let own = i.seed * 61u + u32(i.uv.x * 16.0 + 0.5) * 7919u;
@@ -2589,7 +2597,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
                 m.albedo = mix(m.albedo, hue_s * mix(lum, 0.24, 0.4), 0.45 * small.x);
                 m.albedo = mix(m.albedo, hue_b * mix(lum, 0.27, 0.5) * (0.8 + 0.4 * a.a), 0.5 * big.x);
             }
-            let foot = (1.0 - smoothstep(0.04, 0.32, i.opos.y + 0.12 * drift)) * select(1.0, 0.0, i.color.b > 0.0);
+            let foot = (1.0 - smoothstep(0.04, 0.32, i.opos.y + 0.12 * drift)) * select(1.0, 0.0, i.color.b != 0.0);
             m.albedo *= mix(vec3f(1.0), vec3f(0.62, 0.55, 0.47), 0.7 * foot);
         }
         // (ground agent) bedrock carries the terrain rock's own tone (its mean weathering factor), nothing per object
@@ -2658,7 +2666,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             m.normal = normalize(mix(m.normal, perturb(geo, dp1, dp2, gy1 * 2.0, gy2 * 2.0, unpack_normal(mb, 1.0)), moss));
             m.roughness = mix(m.roughness, 0.95, moss);
         }
-        if (!bedrock && layer != SURF_LITTER) { m.albedo *= mix(0.6, 1.0, smoothstep(0.0, 0.3, i.opos.y)); } // (ground agent) outcrops are buried: no dark foot
+        if (!bedrock && layer != SURF_LITTER) { m.albedo *= mix(0.6, 1.0, smoothstep(0.0, select(0.3, 0.04, layer == SURF_ROCK && i.color.b < 0.0), i.opos.y)); } // (ground agent) outcrops are buried: no dark foot
         m.ao = i.ao * mix(b.w, 1.0, moss * 0.5) * (1.0 - 0.5 * pow(1.0 - rock_h, 1.5));
     } else {
         // MAT_CAP and anything else: plain vertex colour

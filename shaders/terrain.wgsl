@@ -1929,28 +1929,33 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
     let to_up = (1.0 - f) / rate;
     let to_edge = f / rate;
     let w = 0.045 + 0.6 * px;
-    let high = 0.4 + 0.6 * smoothstep(-0.25, 0.25, b2.x);
+    // (an edge stands for some strides, sinks away under dust and comes up again: an even line all round looked drawn)
+    let high = smoothstep(-0.20, 0.45, 0.8 * b2.x + 0.9 * c1.x * fine1);
     let step_w = high * (1.0 - smoothstep(0.5, 2.0, px));
     o.g = (gq / rate) * (0.75 * step_w * exp2(-to_edge / w));
     o.g += b2.yzw * 0.25 + c1.yzw * (0.16 * fine1) + c3.yzw * 0.05;
-    o.shut = 0.62 * step_w * exp2(-to_up / (1.6 * w));
+    o.shut = mix(0.62, 0.34, smoothstep(0.02, 0.10, px)) * step_w * exp2(-to_up / (1.6 * w));
     let wide = smoothstep(0.08, 0.5, px);
     o.tone = 1.0 + 0.24 * (id - 0.5) + 0.22 * b2.x * (1.0 - 0.6 * wide) + 0.20 * c1.x * fine1 + 0.16 * c3.x;
     // the joints
     let jw = 1.0 - smoothstep(0.10, 0.45, px);
     if (jw > 0.0) {
-        let bend = vec2f(b1.y, b1.w) * 7.0 + vec2f(b2.x + 0.25 * c1.y, 0.35 * c1.x + 0.8 * b2.y) + vec2f(c3.y, c3.w) * 0.04;
+        let bend = vec2f(b1.y, b1.w) * 2.0 + vec2f(0.35 * b2.x + 0.16 * c1.y, 0.16 * c1.x + 0.35 * b2.y) + vec2f(c3.y, c3.w) * 0.05;
         let p = (at + bend) * (1.0 / wrap);
         let j = vec2f(dot(p, vec2f(71.0, 23.0)), dot(p, vec2f(-29.0, 103.0)));
         let gap = vec2f(wrap / 74.6, wrap / 107.0);
-        let d = abs(fract(j) - 0.5) * gap;
+        // (they come at uneven distances, and no two are as wide: master joints, hairlines, and some that never opened)
+        let jn = floor(j);
+        let jr = fract(sin(jn * vec2f(12.9898, 78.233) + vec2f(1.3, 4.7)) * 43758.547);
+        let d = abs(fract(j) - 0.25 - 0.5 * fract(jr * 17.0)) * gap;
+        let size = max(jr * jr * 2.2 - 0.12, vec2f(0.0));
         // (a joint runs some metres, closes, and another opens beside it)
         let run = smoothstep(vec2f(0.05), vec2f(0.35), vec2f(tnoise3(wp, 1, 4u, 0x815u).x, tnoise3(wp, 1, 4u, 0x816u).x) + 0.35 * vec2f(c1.x, -c1.x));
-        let open = run * (0.006 + 0.05 * smoothstep(-0.1, 0.5, 0.7 * b2.x + 0.5 * c1.x + 0.5 * c3.x) + 0.012 * c3.x);
-        let cut = (1.0 - smoothstep(open * 0.4, open + 0.7 * px, d)) * step(vec2f(0.02), run);
+        let open = run * size * (0.005 + 0.06 * smoothstep(-0.1, 0.6, 0.5 * b2.x + 0.6 * c1.x + 0.6 * c3.x) + 0.012 * c3.x);
+        let cut = (1.0 - smoothstep(open * 0.4, open + 0.7 * px, d)) * step(vec2f(0.02), run) * min(size * 2.5, vec2f(1.0)) * min(vec2f(1.0), (open + 0.012) / (0.7 * px + 0.012));
         let c = max(cut.x, cut.y) * jw;
         // (most have filled with dust: only here and there one looks down into the dark)
-    o.shut = max(o.shut, c * (0.42 + 0.40 * smoothstep(0.0, 0.5, c1.x - 0.5 * b2.x)));
+        o.shut = max(o.shut, c * (0.42 + 0.40 * smoothstep(0.0, 0.5, c1.x - 0.5 * b2.x)));
         // (their lips are worn round and paler)
         o.tone += 0.10 * jw * max(run.x * exp2(-d.x * 9.0), run.y * exp2(-d.y * 9.0));
     }
@@ -1960,8 +1965,8 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
         let c4 = tnoise3(wp, 23, 0u, 0x817u);
         o.g += c4.yzw * (0.10 * w4);
         o.tone += 0.10 * c4.x * w4;
-        let pit = smoothstep(0.30, 0.55, c4.x + 0.5 * c3.x + 0.5 * b2.x - 0.25) * w4;
-        o.shut = max(o.shut, 0.45 * pit);
+        let pit = smoothstep(0.36, 0.60, c4.x + 0.18 * c3.x + 0.35 * b2.x - 0.12) * w4;
+        o.shut = max(o.shut, 0.24 * pit);
     }
     // what has blown and washed into the hollows, grain by grain at its rim
     var rag = 0.30 * c3.x;
@@ -2968,24 +2973,47 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let salt_w = salt * flat_w;
             var crust = vec3f(1.0);
             if (salt_w > 0.0) {
-                // The crust grows and pushes itself up into rims where the plates meet: a hand high and broken in places, flat in
-                // others. Dust settles in the plates, brine comes up in damp grey stretches; the rims stay white.
+                // The crust grows until its plates push against each other and break: along their seams stand thin shards a few
+                // centimetres high, tilted every way, here in a row, there fallen flat or gone. Dust and mud dirty the plates,
+                // brine comes up in damp grey stretches; only what broke lately is white.
                 let s1 = tnoise3(wp, 1, 5u, 0x834u);
                 let s2 = tnoise3(wp, 1, 2u, 0x835u);
-                let see = 1.0 - smoothstep(0.15, 0.60, fpm);
+                let see = 1.0 - smoothstep(0.08, 0.40, fpm);
                 let damp = smoothstep(0.05, 0.50, s1.x + 0.35 * s2.x);
-                crust = mix(mix(vec3f(0.97, 0.94, 0.88), vec3f(0.84, 0.77, 0.67), smoothstep(-0.25, 0.45, 0.8 * s2.x - 0.6 * s1.x)), vec3f(0.66, 0.62, 0.57), 0.8 * damp);
+                crust = mix(mix(vec3f(0.95, 0.91, 0.84), vec3f(0.76, 0.68, 0.57), smoothstep(-0.35, 0.40, 0.8 * s2.x - 0.6 * s1.x)), vec3f(0.60, 0.55, 0.49), 0.8 * damp);
                 if (see > 0.0) {
                     let s3 = tnoise3(wp, 5, 0u, 0x836u);
-                    let c = cells3n(wpos_add(wp, s2.yzw * 0.35 + s3.yzw * 0.03), 1, 1u, 0x837u);
+                    let close = 1.0 - smoothstep(0.010, 0.045, fpm);
+                    var s4 = vec4f(0.0);
+                    if (close > 0.0) { s4 = tnoise3(wp, 19, 0u, 0x838u) * close; }
+                    let c = cells3n(wpos_add(wp, s2.yzw * 0.22 + s3.yzw * 0.045 + s4.yzw * 0.012), 1, 1u, 0x837u);
                     let m_ = c.d * 2.0;
-                    let high = 0.25 + 0.75 * smoothstep(-0.25, 0.30, s2.x + 0.5 * s3.x + 0.4 * (c.id - 0.5));
-                    let wide = 0.045 + 0.03 * high + 0.5 * fpm;
-                    let rim = exp2(-pow(m_ / wide, 2.0)) * (0.55 + 0.45 * high);
-                    let foot = exp2(-pow((m_ - 1.9 * wide) / wide, 2.0)) * high;
-                    crust = mix(crust * (1.0 + 0.10 * (c.id - 0.5) + 0.08 * s3.x), vec3f(1.05, 1.04, 1.02), 0.75 * rim * see);
-                    crust *= 1.0 - see * (0.22 * foot + 0.25 * (1.0 - smoothstep(0.0, 0.012 + 0.3 * fpm, m_)) * high);
-                    crust_g = (c.dir * (0.75 * high * exp2(-pow((m_ - 0.8 * wide) / wide, 2.0))) + s3.yzw * 0.03) * (see * salt_w);
+                    // how near a seam, and how much of it stands
+                    let stands = smoothstep(-0.10, 0.25, 0.55 * s2.x + 0.75 * s3.x + 0.5 * (fract(c.id + c.id2) - 0.45));
+                    let belt = (0.05 + 0.13 * stands) * (1.0 + 0.9 * s3.x);
+                    var tip = 0.0;
+                    var g = s3.yzw * 0.10 + s4.yzw * 0.10;
+                    if (close > 0.0 && m_ < 2.0 * belt) {
+                        // the shards: pieces a hand wide, each with a lean of its own
+                        let h = cells3n(wpos_add(wp, s4.yzw * 0.02), 9, 0u, 0x839u);
+                        let in_belt = smoothstep(1.7 * belt, 0.5 * belt, m_ + 0.05 * (h.id - 0.5)) * stands * close;
+                        let lean = vec3f(h.id, fract(h.id * 7.3), fract(h.id * 13.7)) * 2.0 - 1.0;
+                        g += (c.dir * (0.5 * (h.id2 - 0.2)) + lean * 0.75) * in_belt;
+                        let gapd = (1.0 - smoothstep(0.02, 0.10 + 9.0 * fpm, h.d)) * in_belt;
+                        tip = in_belt * smoothstep(0.25, 0.8, fract(h.id * 5.1));
+                        crust *= 1.0 - 0.50 * gapd - 0.16 * in_belt * (1.0 - tip);
+                    }
+                    // the seam itself, a crack where nothing stands
+                    let wide = 0.010 + 0.012 * stands + 0.5 * fpm;
+                    let seam = exp2(-pow(m_ / wide, 2.0)) * see * min(1.0, 0.035 / wide);
+                    tip = max(tip, seam * stands);
+                    g += c.dir * (0.9 * stands * seam);
+                    crust *= 1.0 + 0.16 * (c.id - 0.5) + 0.12 * s3.x + 0.10 * s4.x;
+                    crust = mix(crust, vec3f(1.06, 1.05, 1.03), 0.70 * tip);
+                    crust *= 1.0 - 0.40 * seam * (1.0 - stands);
+                    // (salt blooms over the plate beside its seam)
+                    crust = mix(crust, vec3f(1.0, 0.98, 0.94), 0.35 * see * exp2(-m_ / 0.22) * (0.5 + 0.5 * stands));
+                    crust_g = g * (see * salt_w);
                     let ub = up * rot;
                     crust_g -= ub * dot(crust_g, ub);
                 }
