@@ -349,8 +349,8 @@ fn pebbles(sp: &Species, lod: u32) -> Mesh {
                 ao.push(0.45 + 0.55 * smoothstep(-0.5, 0.35, u.y));
             }
         }
-        // (uv: which stone of the handful it is, for each has its own colour, see veg.wgsl)
-        grid(&mut mesh, &pts, sides + 1, &|_| Vec3::new(tone, 0.35, 0.0), &|i| ao[i], &|_| 0.0, &|_| [k as f32 / 16.0, 0.0], MAT_TRIPLANAR, SURF_ROCK, 0, Vec3::Y);
+        // (uv: which stone of the handful it is, for each has its own colour, and its radius: veg.wgsl strikes faces off it)
+        grid(&mut mesh, &pts, sides + 1, &|_| Vec3::new(tone, 0.35, 0.0), &|i| ao[i], &|_| 0.0, &|_| [k as f32 / 16.0, r], MAT_TRIPLANAR, SURF_ROCK, 0, Vec3::Y);
         // (the egg's own normals: worked out from the triangles its crown had ribs like an umbrella)
         let v0 = mesh.vertices.len() - nrm.len();
         for (v, n) in mesh.vertices[v0..].iter_mut().zip(nrm) {
