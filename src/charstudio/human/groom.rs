@@ -598,6 +598,9 @@ struct Nape {
     at: [Option<(f32, f32)>; Rim::N],
     /// A hood lies there.
     hood: bool,
+    /// How much further out hair has to be for each step down towards the edge. (Less than it can move out in a step, or a hair that
+    /// is pulled back once on its way never gets over the edge, and hangs inside the hood)
+    slope: f32,
 }
 
 impl Nape {
@@ -618,13 +621,14 @@ impl Nape {
             let by: Vec<usize> = [(i + n - 1) % n, i, (i + 1) % n].into_iter().filter(|&j| top[j] > f32::MIN).collect();
             (!by.is_empty()).then(|| (by.iter().map(|&j| top[j]).sum::<f32>() / by.len() as f32, by.iter().map(|&j| out[j]).fold(0.0, f32::max)))
         });
-        Nape { c, at, hood: worn.iter().any(|x| x.name.starts_with("hoodie")) }
+        let hood = worn.iter().any(|x| x.name.starts_with("hoodie"));
+        Nape { c, at, hood, slope: if hood { 0.75 } else { 1.1 } }
     }
     /// How far out hair at `q` has to be to fall over that edge and not down behind it.
     fn least(&self, q: Vec3, k: f32) -> f32 {
         let Some((y, r)) = self.at[Rim::turn(self.c, q)] else { return 0.0 };
         let up = q.y - y;
-        if up < -0.03 * k { 0.0 } else { r + 0.004 * k - 1.1 * (up - 0.006 * k).max(0.0) }
+        if up < -0.03 * k { 0.0 } else { r + 0.004 * k - self.slope * (up - 0.006 * k).max(0.0) }
     }
 }
 

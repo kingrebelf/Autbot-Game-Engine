@@ -270,9 +270,29 @@ fn bed(src: &ModelSrc, m: &ClothModel) -> (Vec<Bed>, Vec<f32>) {
     out.sort_by_key(|x| x.0);
     // (only what the hair can reach when the head turns)
     let out: Vec<Bed> = out.into_iter().map(|x| x.1).filter(|b| free.iter().any(|&i| (m.rest[i] - b.p).length_squared() < 0.10 * 0.10)).collect();
-    for i in free {
-        let h = over_bed(m.rest[i], out.iter().map(|b| (b.p, b.n))).map_or(0.012, |x| x.0);
-        over[i] = h.clamp(0.007, 0.024);
+    let near: Vec<Vec<u32>> = {
+        let mut near = vec![vec![]; m.rest.len()];
+        for &i in &free {
+            near[i] = (0..out.len() as u32).filter(|&k| (out[k as usize].p - m.rest[i]).length_squared() < 0.10 * 0.10).collect();
+        }
+        near
+    };
+    let height = |p: Vec3, i: usize| over_bed(p, near[i].iter().map(|&k| (out[k as usize].p, out[k as usize].n))).map(|x| x.0);
+    let mut lies: Vec<Option<f32>> = vec![None; m.rest.len()];
+    for &i in &free {
+        lies[i] = height(m.rest[i], i);
+        over[i] = lies[i].unwrap_or(0.012).clamp(0.007, 0.024);
+    }
+    // (a hair that hangs deeper than the particles that carry it stayed in the hood by as much, for good: they lie higher by that)
+    for (v, map) in m.map.iter().enumerate().filter(|(v, map)| hair[*v] && map[0] != NONE) {
+        let ids = [map[0] & 0xffff, map[0] >> 16, map[1] & 0xffff].map(|i| i as usize);
+        let Some(&first) = ids.iter().find(|&&i| !near[i].is_empty()) else { continue };
+        let Some(h) = height(src.pos[v], first).filter(|h| *h < 0.004 && *h > -BED_DEEP) else { continue };
+        for i in ids {
+            if let Some(own) = lies[i] {
+                over[i] = over[i].max((own - h + 0.004).min(0.036));
+            }
+        }
     }
     (out, over)
 }
