@@ -418,13 +418,22 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                 let mut from = if st.lapel { a + 0.12 } else { a + 0.22 };
                 if k == "shirt" {
                     // (right up to the neckline, under the collar: a strip that ends below it is a torn tab)
-                    let on = |v: f32| [-w, 0.0, w].iter().all(|&u| flat.at(Vec2::from(cut::front(u, v))).is_some_and(|p| flat.at(Vec2::from(cut::front(u, v - 0.06))).is_some_and(|q| (p.p - q.p).length() > 0.003)));
+                    let on = |v: f32| [-0.04, 0.0, 0.04].iter().all(|&u| flat.at(Vec2::from(cut::front(u, v))).is_some_and(|p| flat.at(Vec2::from(cut::front(u, v - 0.06))).is_some_and(|q| (p.p - q.p).length() > 0.003)));
                     while from < a + 0.7 && on(from + 0.03) {
                         from += 0.03;
                     }
                 }
+                // (where the neckline narrows the front, the strip narrows with it)
+                let broad: Vec<f32> = (0..=40).map(|i| {
+                    let v = from + i as f32 * 0.02;
+                    (1..=6).rev().map(|k| w * k as f32 / 6.0).find(|&u| [-u, u].iter().all(|&u| flat.at(Vec2::from(cut::front(u, v))).is_some())).unwrap_or(w / 6.0)
+                }).collect();
+                let broad = |v: f32| {
+                    let x = ((v - from) / 0.02).clamp(0.0, 39.99);
+                    broad[x as usize] + (broad[x as usize + 1] - broad[x as usize]) * x.fract()
+                };
                 // the front edge that lies on top, and its strip
-                (if k == "shirt" { &mut matched } else { &mut own }).add(flat.patch(if plain { 4 } else { 3 }, nv * 2, |s, t| cut::front(if plain { (s - 0.5) * 2.0 * w } else { -0.10 + s * 0.35 }, from + (low - from) * t), |s, t| {
+                (if k == "shirt" { &mut matched } else { &mut own }).add(flat.patch(if plain { 4 } else { 3 }, nv * 2, |s, t| cut::front(if plain { (s - 0.5) * 2.0 * broad(from + (low - from) * t) } else { -0.10 + s * 0.35 }, from + (low - from) * t), |s, t| {
                     if plain {
                         return 0.0011;
                     }
