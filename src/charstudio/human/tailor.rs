@@ -1009,12 +1009,30 @@ fn calm(c: &Cloth) -> Vec<Vec3> {
         return n;
     }
     let near = c.near();
+    let long = c.v.iter().any(|v| v.hang > 2.5);
     for _ in 0..10 {
         let old = n.clone();
         for (i, n) in n.iter_mut().enumerate() {
             // (15 degrees apart they still count for a third)
             let sum = near[i].iter().map(|&j| old[j as usize]).fold(old[i], |s, q| s + q * (-(1.0 - q.dot(old[i])).max(0.0) / 0.034).exp());
             *n = sum.normalize_or(old[i]);
+        }
+    }
+    // Cloth that hangs is straight along its pull and bends across it: whatever makes it uneven runs down it as a fold.
+    // Humps as wide as they were high lay on a robe in a raking sun as smoky blots.
+    let hangs: Vec<f32> = c.v.iter().map(|v| if v.hang > 0.0 || v.b.y < 1.6 && cut::arm(v.b) < 0.0 && long { 1.0 } else if long && cut::arm(v.b) < -0.2 { 0.45 * sstep(5.0, 4.2, v.b.y) } else { 0.0 }).collect();
+    if long {
+        for _ in 0..36 {
+            let old = n.clone();
+            for (i, n) in n.iter_mut().enumerate().filter(|(i, _)| hangs[*i] > 0.0) {
+                let (sum, all) = near[i].iter().fold((Vec3::ZERO, 0.0f32), |(s, a), &j| {
+                    let w = (c.v[j as usize].p - c.v[i].p).normalize_or_zero().y.powi(6);
+                    (s + old[j as usize] * w, a + w)
+                });
+                if all > 0.05 {
+                    *n = old[i].lerp(sum / all, 0.6 * hangs[i]).normalize_or(old[i]);
+                }
+            }
         }
     }
     n

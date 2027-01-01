@@ -698,6 +698,10 @@ fn paint(kind: &str) -> Canvas {
         for (m, seed) in [(1.0f32, 131u32), (-1.0, 141)] {
             c.folds(t(1.15 * m, -3.6), 3, 0.72, 6.0, Q + 0.05 * m, k * 3.6, 2.6, seed);
             c.folds(t(3.7 * m, -4.0), 3, 0.80, 6.4, Q - 0.04 * m, k * 3.8, 2.8, seed + 1);
+            // (it is gathered by the belt, and a wide sleeve hangs in folds of its own from the elbow: without them it was a cone)
+            c.folds(t(1.35 * m, 3.0), 4, 0.46, 1.9, Q + 0.22 * m, k * 2.4, 1.6, seed + 2);
+            c.folds(t(3.9 * m, 3.0), 4, 0.50, 1.9, Q - 0.16 * m, k * 2.4, 1.6, seed + 3);
+            c.folds(a(1.25 * m, 3.45), 3, 0.62, 2.9, Q + 0.05 * m, k * 3.2, 2.1, seed + 4);
         }
     }
     // (suiting is dyed evenly: clouds of it looked like dust on a dark back)

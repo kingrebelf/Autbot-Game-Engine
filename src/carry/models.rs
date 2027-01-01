@@ -500,19 +500,45 @@ fn briefcase() -> Mesh {
     m
 }
 
+/// Woven of withies, each row in front of one stake and behind the next, with a few loaves in it.
 fn basket() -> Mesh {
+    const ROWS: usize = 12;
+    const TURN: usize = 24;
     let mut m = Mesh::default();
-    // (withies go round in turns, light and dark)
-    let l = |i: usize, p: Vec3| {
-        let k = ((p.z.atan2(p.x) * 7.0).floor() as i32 + i as i32).rem_euclid(2);
-        dyed([1.0, 0.62][k as usize], 0.85)
+    let top = -0.20f32;
+    let (low, wide) = (top - 0.17, |t: f32| Vec2::new(0.085 + 0.030 * t.sqrt(), 0.12 + 0.045 * t.sqrt()));
+    let round = |t: f32, k: usize, out: f32| {
+        let (s, c) = (k as f32 / TURN as f32 * TAU).sin_cos();
+        let w = wide(t) + Vec2::splat(out);
+        Vec3::new(w.x * c, low + 0.17 * t, w.y * s)
     };
-    let top = -0.20;
-    let rs: Vec<Ring> = (0..=9).map(|i| i as f32 / 9.0).map(|t| ring(top - 0.17 * (1.0 - t), 0.085 + 0.030 * t.sqrt() + if (t * 9.0) as i32 % 2 == 0 { 0.003 } else { 0.0 }, 0.12 + 0.045 * t.sqrt() + if (t * 9.0) as i32 % 2 == 0 { 0.003 } else { 0.0 }, 0.05)).collect();
-    loft(&mut m, &rs, 28, [true, false], &l);
-    // a cloth over what is in it
-    loft(&mut m, &[ring(top - 0.02, 0.112, 0.160, 0.05), ring(top + 0.012, 0.085, 0.12, 0.05), ring(top + 0.026, 0.03, 0.05, 0.0)], 14, [false, true], &|_, _| matt([1.0, 1.0, 1.0], 0.95));
-    bar(&mut m, &arch(0.0, top - 0.02, 0.163, 0.225, 12), 0.0075, 6, dyed(0.8, 0.8));
+    // (what is seen between the withies, and the bottom)
+    let inner: Vec<Ring> = [0.0f32, 0.3, 0.97].map(|t| ring(low + 0.17 * t, wide(t).x - 0.004, wide(t).y - 0.004, 0.0)).to_vec();
+    loft(&mut m, &inner, 14, [true, false], &|_, _| dyed(0.22, 0.9));
+    for j in 0..ROWS {
+        let t = (j as f32 + 0.5) / ROWS as f32;
+        // (no two withies dried to the same brown)
+        let tone = 0.62 + 0.36 * ((j * 7 + 3) % 11) as f32 / 10.0;
+        let path: Vec<Vec3> = (0..=TURN).map(|k| round(t, k, if (k + j) % 2 == 0 { 0.0045 } else { -0.0035 })).collect();
+        bar(&mut m, &path, 0.0078, 4, dyed(tone, 0.8));
+    }
+    bar(&mut m, &(0..=TURN).map(|k| round(1.0, k, 0.002)).collect::<Vec<_>>(), 0.0095, 5, dyed(0.85, 0.8));
+    // the loaves: round, flat underneath, browner on top
+    for (x, z, r, up) in [(0.018f32, -0.075f32, 0.068f32, 0.004f32), (-0.020, 0.010, 0.072, 0.018), (0.022, 0.085, 0.064, 0.006)] {
+        let y = top - 0.035 + up;
+        let rs: Vec<Ring> = (0..6)
+            .map(|i| {
+                let a = i as f32 / 5.0 * PI * 0.5;
+                Ring { off: Vec2::new(x, z), ..ring(y + 0.050 * a.sin(), r * a.cos().max(0.05), r * 0.92 * a.cos().max(0.05), 0.0) }
+            })
+            .collect();
+        loft(&mut m, &rs, 12, [false, true], &|i, p| {
+            let burnt = i as f32 / 5.0;
+            let dust = 0.10 * ((p.x * 90.0).sin() * (p.z * 110.0).sin()).abs();
+            matt([0.52 - 0.22 * burnt + dust, 0.30 - 0.16 * burnt + dust, 0.13 - 0.085 * burnt + dust * 0.7], 0.82)
+        });
+    }
+    bar(&mut m, &arch(0.0, top - 0.02, 0.163, 0.225, 12), 0.0085, 6, dyed(0.8, 0.8));
     m
 }
 
