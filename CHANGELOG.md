@@ -4175,6 +4175,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: shirts button right up to the collar, and a black beard is no longer one pitch black mass.
 - People: a tucked blouse goes into the trousers in one line instead of ending in teeth above the belt, its cuffs close round the wrist, fingers hold a coffee cup instead of passing through it, and young hands are no longer strung with cords.
 - People: the shoulder bag of an outfit is a bag with a body and a flap that hangs at the hip, its strap runs without kinks and no longer lets the shirt out through the jacket, a T-shirt worn over the trousers is not torn open at the belly any more, and short fair hair is no longer covered in pale blobs.
+- People: teeth are teeth (from a metre off a row of them was a black comb), and the tongue is darker.
+- People: knitted scarves and sweaters still show their yarn at two or three metres.
+- People: bare elbows are no longer pinched where somebody holds both hands together, keeps them in the pockets or holds a
+  phone to the ear.
 
 ## 0.1.0
 
