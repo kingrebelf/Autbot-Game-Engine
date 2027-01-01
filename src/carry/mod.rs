@@ -573,7 +573,7 @@ pub fn arms(rig: &Rig, h: &Held, pose: &mut [Trs]) {
                 let head = neck.mul(&Xf::of(&pose[rig.head]));
                 let hr = head.r;
                 let g = Goal {
-                    wrist: head.t + hr * (Vec3::new(arm.sg * 0.118, -0.085, 0.07) * rig.k),
+                    wrist: head.t + hr * (Vec3::new(arm.sg * 0.129, -0.085, 0.07) * rig.k),
                     dir: hr * Vec3::new(-arm.sg * 0.12, 0.93, -0.35),
                     palm: hr * Vec3::new(-arm.sg, 0.1, 0.0),
                     elbow: trunk.body * Vec3::new(arm.sg * 0.35, -1.2, 0.7),
