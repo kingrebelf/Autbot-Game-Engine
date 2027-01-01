@@ -1704,7 +1704,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     var o: VOut;
     o.imp = vec4f(0.0);
     o.imp_r = vec2f(abs(lp.x), -1.0);
-    if (mat == MAT_LEAF && arch.bound.z < 3.0) { o.imp.z = 1.0; }
+    if (mat == MAT_LEAF && arch.bound.z < 3.0) { o.imp.z = 1.0 + max(rp.y, 0.0); } // (and how high over its foot)
     o.basis = vec3f(cs, 0.0, sn);
     if (mat == MAT_IMPOSTOR) {
         // Billboard around the trunk axis, facing the camera (or the sun when casting shadows).
@@ -2734,11 +2734,20 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // (broad leaves hand the light on far more than needles do: at noon the shaded half of a maple is a full mid green)
         let broad = f32(((i.mat >> 8u) & 0xffu) < 4u && (i.mat & 0xffu) == MAT_LEAF);
         s.leak = mix(0.10, mix(0.34, 0.44, broad), blend) * (1.0 - m.canopy);
+        var among = 1.0; // (what the grass round a low plant lets through of a low sun)
         // (a crown catches the sun over the shade it stands in and hands it down; a tuft of grass in the shade of a hill does not:
         // it glowed gold in a meadow the sun had left)
         // (herbs, bushes and saplings neither, once the sun is low: imp.z marks them, see vs)
         if (i.basis.y > 2.5) { s.leak = 0.0; }
-        if ((i.mat & 0xffu) == MAT_LEAF && i.imp.z > 0.5) { s.leak *= smoothstep(0.15, 0.45, G.sun_dir.y); }
+        if ((i.mat & 0xffu) == MAT_LEAF && i.imp.z > 0.5) {
+            s.leak *= smoothstep(0.15, 0.45, G.sun_dir.y);
+            // (and in the open it stands among grass as high as itself: a low sun reaches its top, not its foot)
+            if (G.sun_dir.y < 0.6 && i.imp.z < 1.4) {
+                let open = smoothstep(0.5, 0.9, sky_visibility(i.rel, s.up, i.clip.xy, 1.0));
+                among = mix(1.0, sward_sun(0.5 * (1.4 - i.imp.z)), open);
+                s.sun_occ *= among;
+            }
+        }
         // (a turned leaf has lost its chlorophyll: the light that comes through it is warm, not green)
         // (light that has gone through a leaf has met its green twice as long as light thrown back: yellow-green and
         // strong, brighter than the lit side of the same leaf; hardly any comes through a needle)
@@ -2751,6 +2760,8 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         let thin = mix(mix(0.22, 0.42, broad), 1.0, smoothstep(0.45, 0.95, height01)) * mix(1.0, 0.33, unshaded);
         let even = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.12 + 0.88 * m.translucency) * 1.7 * thin;
         s.trans = mix(glow * m.translucency, even, blend) * (1.0 - m.canopy);
+        // (nor does the glow of the sky round that sun: it lit brown blades from behind like embers)
+        s.trans *= mix(0.25, 1.0, among);
         // (a tuft of cured grass is a bundle: the straws behind shade those before them, or it glows like a lamp in a dark meadow)
         if (i.basis.y > 2.5) { s.trans *= mix(1.0, 0.42, i.basis.x); }
         // leaves deep in the crown or near the ground see little open sky
@@ -2762,17 +2773,18 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // trunks stand under the canopy, in light that has come through leaves: not the blue of the open sky
         if ((i.mat & 0xffu) == MAT_BARK) { s.albedo *= mix(vec3f(1.06, 1.0, 0.90), vec3f(1.03, 1.0, 0.95), height01); }
         s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
-        // (a bough right before the eye: what light finds its way between the twigs still shows its bark, never a black pipe)
-        let at_hand = 1.0 - smoothstep(2.0, 6.0, length(i.rel));
-        if ((i.mat & 0xffu) == MAT_BARK && at_hand > 0.0) {
-            s.sky_vis = max(s.sky_vis, 0.50 * at_hand);
-            s.ao = max(s.ao, 0.62 * at_hand);
-        }
         // the crown over a trunk is not the only one: neighbours close the sky as well, which the map of the
         // canopy knows (lit() reads it for ground that faces up only; a trunk or a boulder stands on that ground)
         let mb = i.mat & 0xffu;
         if (mb == MAT_BARK || mb == MAT_TRIPLANAR) {
             s.sky_vis = min(s.sky_vis, mix(0.12, 1.0, sky_visibility(i.rel + m.normal * 0.8, s.up, i.clip.xy, s.sky_vis)));
+        }
+        // (a bough right before the eye: what light finds its way between the twigs still shows its bark, never a black pipe. After the
+        // canopy's own shade, which took it all away again)
+        let at_hand = 1.0 - smoothstep(2.0, 6.0, length(i.rel));
+        if ((i.mat & 0xffu) == MAT_BARK && at_hand > 0.0) {
+            s.sky_vis = max(s.sky_vis, 0.50 * at_hand);
+            s.ao = max(s.ao, 0.62 * at_hand);
         }
         // (ground agent) litter, cones and mushrooms lie on the floor under whatever stands above them
         // (not the solids of the low-poly art style, layers 2 and 3: those are whole trees and stones)
@@ -2791,6 +2803,12 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     // puts the sunward half of the crown in light and the far half in its own shade.
     g_place_snow = i.imp_r.y;
     var col = lit(s, i.rel + m.depth, i.clip.xy);
+    // (the underside of a bough at arm's length: the needles round it are full of light and hand it on from every side,
+    // which neither the sky over it nor the ground under it accounts for: it was a black pipe among lit shoots)
+    if ((i.mat & 0xffu) == MAT_BARK && length(i.rel) < 6.0) {
+        let near = 1.0 - smoothstep(2.0, 6.0, length(i.rel));
+        col += s.albedo * sky_ambient(vec3f(0.0, 1.0, 0.0)) * vec3f(0.96, 1.0, 0.80) * sky_day(s.up) * (near * 0.55 * s.sky_vis * s.ao * (0.6 - 0.4 * s.n.y));
+    }
     return apply_fog(col, i.rel);
 }
 
