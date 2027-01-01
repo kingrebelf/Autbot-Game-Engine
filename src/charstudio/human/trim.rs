@@ -307,6 +307,8 @@ impl<'a> Flat<'a> {
         let y = x.cross(at.n);
         // (a dished face with a raised rim)
         let rings = [(1.0, 0.0004), (1.0, 0.0022), (0.82, 0.0030), (0.62, 0.0021)];
+        // (round counts for more than the dish in it)
+        let rings = if n > 14 { &rings[..] } else { &rings[..3] };
         for (k, (s, h)) in rings.iter().enumerate() {
             for i in 0..n {
                 let a = i as f32 / n as f32 * std::f32::consts::TAU;
@@ -317,11 +319,11 @@ impl<'a> Flat<'a> {
         let m = n as u32;
         for i in 0..m {
             let j = (i + 1) % m;
-            for k in 0..3 {
+            for k in 0..rings.len() as u32 - 1 {
                 let (a, c) = (k * m, (k + 1) * m);
                 b.tris.extend([[a + i, c + j, a + j], [a + i, c + i, c + j]]);
             }
-            b.tris.push([3 * m + i, mid, 3 * m + j]);
+            b.tris.push([mid - m + i, mid, mid - m + j]);
         }
         // (x, y, n is left-handed: turned here)
         b.tris.iter_mut().for_each(|t| t.swap(1, 2));

@@ -93,7 +93,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     let mut all = roots(ward, (n as f32 * count) as usize, &mut g, reach, |q| grow(q).0 * if stubble || q.z < 1.0 { 1.0 } else { 1.0 - grow(q).1 });
     if !stubble {
         // (the lip is a hundredth of a beard's skin and gets its own share: spread over all of it, a moustache is a few hairs)
-        all.extend(roots(ward, (if style == "moustache" { 760.0 } else { 420.0 } * count) as usize, &mut g, reach, |q| grow(q).1));
+        all.extend(roots(ward, (if style == "moustache" { 620.0 } else { 420.0 } * count) as usize, &mut g, reach, |q| grow(q).1));
     }
     for (i, root) in all.into_iter().enumerate() {
         // (under the hairs one sees a beard is dense with short ones: without them it is tufts on bare skin)

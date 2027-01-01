@@ -451,7 +451,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                 }
                 let u = if pat.open.is_some() && !st.lapel { 0.22 } else if double { 0.55 } else { 0.0 };
                 // (a coat's are large enough to show their corners)
-                let sides = if fine.cols > 40 { 20 } else if matches!(k, "coat" | "frock_coat") { 16 } else if fine.small { 14 } else { 8 };
+                let sides = if fine.cols > 40 { 20 } else if matches!(k, "coat" | "frock_coat") { 14 } else if fine.small { 12 } else { 8 };
                 b.add(flat.button([u, v], size, sides));
                 if double {
                     b.add(flat.button([-u, v], size, sides));
