@@ -3252,6 +3252,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (soil_w > 0.0 && forest > 0.0 && dist < 200.0) {
         soil_w *= 1.0 - 0.90 * forest * (1.0 - cut_bank) * smoothstep(-0.30, 0.15, tnoise3(wp, 1, 1u, 0x7f1u).x + 0.6 * tnoise3(wp, 3, 0u, 0x7f2u).x);
     }
+    // (it comes through the sward crumb by crumb: cut out along the grain of the scan it lay there in black shards)
+    if (soil_w > 0.01 && soil_w < 0.99 && dist < 40.0) {
+        let c1 = tnoise3(wp, 9, 0u, 0x857u).x * (1.0 - smoothstep(0.03, 0.12, fpm));
+        let c2 = tnoise3(wp, 37, 0u, 0x858u).x * (1.0 - smoothstep(0.010, 0.040, fpm));
+        soil_w = mix(soil_w, clamp(soil_w + 0.34 * c1 + 0.40 * c2, 0.0, 1.0), (1.0 - forest) * (1.0 - smoothstep(25.0, 40.0, dist)) * smoothstep(0.01, 0.15, soil_w) * (1.0 - smoothstep(0.85, 0.99, soil_w)));
+    }
     if (soil_w > 0.0) { var so = ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT); so.a = vec4f(mix(mix(so.a.rgb, vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))), 0.35 * forest) * vec3f(0.74, 0.76, 0.80), mix(mix(vec3f(0.060, 0.070, 0.036) * (0.8 + 0.4 * var2), mix(g.a.rgb, canopy_c, 0.5) * 0.85, 0.5), vec3f(0.135, 0.115, 0.088) * (0.85 + 0.3 * var2), bare_far), smoothstep(35.0, 170.0, dist) * 0.88), so.a.a);
         // (under trees earth is mould: darker where it lies wet, a green film of moss and seedlings where it is trodden least)
         let film = vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))) * vec3f(0.86, 1.10, 0.50);
@@ -4603,8 +4609,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         m.albedo *= 1.0 + i.mesa.z * smoothstep(60.0, 400.0, dist) * (1.0 - snow_amt) * 0.36 * (bed_tone(h * (1.0 / 11.0) + 1.3 * sin(h * 0.037) + 1.5 * var1, 66u) - 0.5);
     }
     // open ground beyond the blades: sunlit tuft tops and the dark thatch between them
-    let sward_far = blade_w * (1.0 - forest) * (1.0 - rock_w) * (1.0 - snow_amt) * (1.0 - sand_w) * (1.0 - peb_w) * (1.0 - soil_w) * (1.0 - bare_w);
-    if (sward_far > 0.0) {
+    let sward_all = blade_w * (1.0 - forest) * (1.0 - rock_w) * (1.0 - snow_amt) * (1.0 - sand_w) * (1.0 - peb_w) * (1.0 - soil_w);
+    let sward_far = sward_all * (1.0 - bare_w);
+    if (sward_all > 0.0) {
         let dg = rot * sward_g;
         n = normalize(n - (dg - up * dot(dg, up)) * sward_far);
         let tv = clamp(sward * 0.75 + tuss * 0.6, -1.0, 1.0);
@@ -4616,7 +4623,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // From the air: a mosaic of tall and short grass with clear edges, and tussocks, rushes and knee-high shrubs dotted
         // over it. A meadow with nothing between the tufts and the hummocks is green paint from 100 m up. (At most
         // three noise lookups and one of the texture.)
-        let aw = sward_far * smoothstep(mix(24.0, 18.0, tended.y), mix(70.0, 55.0, tended.y), dist);
+        // (dry country has its bunches and low shrubs on the bare stretches too, thinner: without them those were soft blurs)
+        let aw = mix(sward_far, sward_all * (1.0 - 0.45 * bare_w), smoothstep(0.15, 0.45, bs.e.w) * (1.0 - smoothstep(0.4, 0.7, bs.b.w))) * smoothstep(mix(24.0, 18.0, tended.y), mix(70.0, 55.0, tended.y), dist);
         if (aw > 0.01) {
             let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5, tended.y, G.sun_dir.xyz * rot);
             m.albedo *= mo.tint;
