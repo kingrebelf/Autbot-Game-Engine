@@ -1915,8 +1915,8 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
     if (w3 > 0.0) { c3 = tnoise3(wp, 5, 0u, 0x814u) * w3; }
     var o: Pavement;
     // the sheets: lines of equal height of a slow noise, chipped along their edges
-    let q = 4.2 * b1.x + 1.3 * b2.x + 0.22 * c1.x * fine1 + 0.05 * c3.x;
-    let gq = b1.yzw * 4.2 + b2.yzw * 1.3 + c1.yzw * (0.22 * fine1);
+    let q = 7.0 * b1.x + 1.8 * b2.x + 0.22 * c1.x * fine1 + 0.05 * c3.x;
+    let gq = b1.yzw * 7.0 + b2.yzw * 1.8 + c1.yzw * (0.22 * fine1);
     let rate = max(length(gq), 0.06);
     let sheet = floor(q);
     let f = q - sheet;
@@ -1930,7 +1930,8 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
     o.g = (gq / rate) * (0.75 * step_w * exp2(-to_edge / w));
     o.g += b2.yzw * 0.25 + c1.yzw * (0.16 * fine1) + c3.yzw * 0.05;
     o.shut = 0.60 * step_w * exp2(-to_up / (1.4 * w));
-    o.tone = 1.0 + 0.24 * (id - 0.5) + 0.22 * b2.x + 0.20 * c1.x * fine1 + 0.16 * c3.x;
+    let wide = smoothstep(0.08, 0.5, px);
+    o.tone = 1.0 + 0.24 * (id - 0.5) + 0.22 * b2.x * (1.0 - 0.6 * wide) + 0.20 * c1.x * fine1 + 0.16 * c3.x;
     // the joints
     let jw = 1.0 - smoothstep(0.10, 0.45, px);
     if (jw > 0.0) {
@@ -1961,8 +1962,8 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
     var rag = 0.30 * c3.x;
     let w5 = 1.0 - smoothstep(0.02, 0.10, px);
     if (w5 > 0.0) { rag += 0.20 * tnoise3(wp, 17, 0u, 0x818u).x * w5; }
-    o.fill = smoothstep(0.10, 0.22 + 0.3 * smoothstep(0.1, 1.0, px), -0.75 * c1.x * fine1 - 0.55 * b2.x + 0.30 * b1.x + rag + 0.35 * step_w * exp2(-to_up / 0.5) - 0.16);
-    o.old = smoothstep(0.15, 0.60, id * 0.5 + 0.8 * b2.x + 0.45 * c1.x * fine1 + 0.35 * c3.x);
+    o.fill = smoothstep(0.10 - 0.25 * wide, 0.22 + 0.45 * wide, -0.75 * c1.x * fine1 - 0.55 * b2.x + 0.30 * b1.x + rag + 0.35 * step_w * exp2(-to_up / 0.5) - 0.16);
+    o.old = smoothstep(0.15, 0.75, id * 0.5 + 0.8 * b2.x + 0.45 * c1.x * fine1 + 0.35 * c3.x) * (1.0 - 0.55 * wide);
     return o;
 }
 
@@ -2984,8 +2985,23 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // the air it is a soft darker tone in the grass, not a blot cut out of it.
             let sfar = smoothstep(20.0, 140.0, dist);
             let sedge = 0.05 + 0.17 * sfar;
-            scrub_w = smoothstep(st - sedge, st + sedge, var1 * 0.55 + patch_n * 0.25 + (tuss * 0.5 + 0.5) * 0.2 + sward * 0.08);
-            let sc = bs.f.rgb * (0.72 + 0.56 * var2) * mix(1.0, 0.55 + 0.9 * g.a.a, near_w);
+            // (close by it is cushions a hand or two wide with black gaps between them, and sprigs in them: brown and dull green
+            // at the root, the colour only at the tips. In one colour with a smooth outline it was felt laid on the grass.)
+            var cushion = vec4f(0.0);
+            var sprig = 0.0;
+            let s_near = 1.0 - smoothstep(30.0, 70.0, dist);
+            if (s_near > 0.0) {
+                cushion = tnoise3(wp, 3, 0u, 0x821u) * s_near;
+                sprig = (0.6 * tnoise3(wp, 13, 0u, 0x822u).x + 0.6 * tnoise3(wp, 37, 0u, 0x823u).x * (1.0 - smoothstep(0.01, 0.04, fpm))) * (1.0 - smoothstep(0.04, 0.16, fpm)) * s_near;
+            }
+            scrub_w = smoothstep(st - sedge, st + sedge, var1 * 0.55 + patch_n * 0.25 + (tuss * 0.5 + 0.5) * 0.2 + sward * 0.08 + 0.26 * cushion.x + 0.22 * sprig - 0.03 * s_near);
+            var sc = bs.f.rgb * (0.72 + 0.56 * var2) * mix(1.0, 0.55 + 0.9 * g.a.a, near_w);
+            if (s_near > 0.0) {
+                let k = dot(bs.f.rgb, vec3f(0.3, 0.6, 0.1));
+                let tip = smoothstep(-0.10, 0.45, sprig + 0.5 * cushion.x);
+                let own = mix(mix(k * vec3f(0.95, 1.05, 0.62), k * vec3f(1.55, 1.12, 0.70), smoothstep(0.35, 0.65, var2 + 0.5 * cushion.x)), bs.f.rgb * 1.5, 0.65 * tip);
+                sc = mix(sc, own * (0.42 + 1.05 * smoothstep(-0.35, 0.40, cushion.x + 0.8 * sprig)), s_near);
+            }
             g.a = vec4f(mix(g.a.rgb, sc, scrub_w * mix(0.82, mix(0.50, bush, mid), sfar)), g.a.a);
             lump_g *= 1.0 + 1.4 * scrub_w;
         }
@@ -3263,8 +3279,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let k = vec3f(0.3, 0.6, 0.1);
             let grain = mix(1.0, clamp(dot(sc.a.rgb, k) / dot(ground_tone(G_DESERT), k), 0.5, 1.6), 0.75 * near_w);
             // (old faces carry a dark skin: varnish in the dry, grey lichen elsewhere)
-            let skin = mix(vec3f(0.80, 0.84, 0.80), vec3f(0.66, 0.58, 0.56), smoothstep(0.3, 0.8, bs.e.w));
-            let col = ground_tone(rk_l) * clamp(pv.tone, 0.4, 1.6) * mix(vec3f(1.0), skin, 0.75 * pv.old) * (grain * (1.0 - 0.85 * pv.shut));
+            let skin = mix(vec3f(0.80, 0.84, 0.80), vec3f(0.72, 0.62, 0.58), smoothstep(0.3, 0.8, bs.e.w));
+            let col = ground_tone(rk_l) * clamp(pv.tone, 0.4, 1.6) * mix(vec3f(1.0), skin, 0.70 * pv.old) * (grain * (1.0 - 0.85 * pv.shut));
             rk = GroundTex(mix(rk.a, vec4f(col, sc.a.a), pave), mix(rk.b, vec4f(sc.b.xyz, sc.b.w * (1.0 - 0.5 * pv.shut)), pave), mix(rk.w, sc.w * 0.6, pave));
             pave_fill = pave * pv.fill;
             pave_shut = pave * pv.shut * rock_w * (1.0 - pv.fill);
