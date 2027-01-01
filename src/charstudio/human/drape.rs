@@ -410,6 +410,8 @@ pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fin
     }
     // (what was not pressed has nothing to come back from)
     let mut room: Vec<f32> = neck.iter().map(|&n| if n { 0.0 } else { 1.0 }).collect();
+    // (a band sewn on goes in less deep than the cloth under it: as deep, it came and went in tatters along a sash)
+    let deep = if p.sim == "cloth:edging" { 0.0045 } else { 0.009 };
     // (never further than cloth lies off cloth)
     let near = |q: Vec3, i: usize| was[i] + (q - was[i]).clamp_length_max(0.018);
     for _ in 0..2 {
@@ -425,9 +427,9 @@ pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fin
                 let beside = (q - at - *n * d).length();
                 if beside < 0.022 && d < 0.03 {
                     // (pressed 9 mm under, it is still under after 6)
-                    room[i] = room[i].min(0.006 + beside * 0.35);
+                    room[i] = room[i].min(deep - 0.003 + beside * 0.35);
                 }
-                let want = if w.min_element() > 0.001 { -0.009 } else { -0.009 + beside * 0.35 };
+                let want = if w.min_element() > 0.001 { -deep } else { -deep + beside * 0.35 };
                 if beside < 0.022 && d > want && d < 0.03 {
                     q += out[i] * (want - d);
                 }
