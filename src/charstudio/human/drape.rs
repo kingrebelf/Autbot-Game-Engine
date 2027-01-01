@@ -792,37 +792,6 @@ pub fn hang(c: &mut Cloth, form: &Form, ws: &[W], hold: &[f32], size: impl Fn(&C
         (0..n).filter(|i| !fixed.contains(i) && !near[*i].is_empty()).for_each(|i| moved[i] = near[i].iter().map(|&j| y[j as usize]).sum::<Vec3>() / near[i].len() as f32);
     }
     (0..n).for_each(|i| x[i] = before[i] + moved[i]);
-    if h.wraps {
-        // (a cloak goes round the hands, which the form leaves out)
-        for side in [1.0f32, -1.0] {
-            let of: Vec<Vec3> = pack().base.iter().zip(&form.v).filter(|(b, _)| b.x * side > 0.0 && arm(**b) > 0.0 && super::cut::arm_at(**b).0 > super::cut::T_WRIST + 0.3).map(|x| *x.1).collect();
-            let mid = of.iter().sum::<Vec3>() / of.len().max(1) as f32;
-            let wide = of.iter().map(|p| (p.x - mid.x).hypot(p.z - mid.z)).fold(0.0, f32::max) + 0.02;
-            let tall = of.iter().map(|p| (p.y - mid.y).abs()).fold(0.0, f32::max) + 0.05;
-            let out = Vec3::new(mid.x, 0.0, mid.z).normalize_or(Vec3::X);
-            for _ in 0..12 {
-                let y = x.clone();
-                for i in (0..n).filter(|&i| !near[i].is_empty()) {
-                    let d = y[i] - mid;
-                    let k = (1.0 - (d.y / tall).powi(2)).max(0.0).sqrt();
-                    // (only the cloth on the outer side of the hand)
-                    let along = d.dot(out);
-                    let across = (d - out * along).with_y(0.0).length() / (wide + 0.03);
-                    if k <= 0.0 || across >= 1.0 || along < -wide - 0.05 {
-                        continue;
-                    }
-                    let want = (wide + 0.005) * k * (1.0 - across * across).sqrt();
-                    if along < want {
-                        x[i] += out * (want - along);
-                    }
-                }
-                let y = x.clone();
-                for i in (0..n).filter(|&i| !near[i].is_empty() && (y[i] - mid).length() < 0.35 && hold[i] < 0.1) {
-                    x[i] = y[i].lerp(near[i].iter().map(|&j| y[j as usize]).sum::<Vec3>() / near[i].len() as f32, 0.4);
-                }
-            }
-        }
-    }
     // (a hem in front of the lap bridges it from thigh to thigh)
     if split.iter().all(|s| *s == 0.0) || c.v.iter().any(|v| v.hang > 0.0) {
         let lap: Vec<(usize, f32)> = (0..n).filter(|&i| !near[i].is_empty()).map(|i| (i, sstep(0.5, 0.0, c.v[i].b.y) * sstep(0.1, 0.5, c.v[i].b.z) * sstep(1.9, 1.3, c.v[i].b.x.abs()) * (1.0 - hold[i]))).filter(|x| x.1 > 0.0 && arm(c.v[x.0].b) < 0.0).collect();

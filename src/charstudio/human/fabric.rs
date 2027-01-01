@@ -36,6 +36,9 @@ pub struct Stuff {
 /// one's picture (pack.rs `mean_color`), and both must take the same new dye.
 pub const BELOW: u32 = 4;
 
+/// What a garment is `worn_as` that keeps the colour it has, whoever wears it.
+pub const AS_IT_IS: u32 = 16;
+
 /// What a garment is worn as, for the dyes of people who share a body (entity.wgsl `redye`): 1 a jacket or coat over
 /// something else, 2 a part of a suit, jacket and trousers of one cloth, 8 what covers the whole person (a robe, a dress):
 /// its colour is the last four bits of their own number, so that who gives the numbers out can keep neighbours apart.
@@ -259,7 +262,9 @@ impl Canvas {
                 let k = if wide > 1.2 { (0.35 - (u * u * 2.2 + 0.1225).sqrt()).exp() } else { (-u * u).exp() } * e;
                 let valley = (-((across - w * 1.9) / (w * 1.1)).powi(2)).exp() * e;
                 *h += amp * 4.6 * (k - 0.55 * valley);
-                *g *= 1.0 + 0.03 * wide * k - 0.085 * wide * valley;
+                // (the broad folds of a robe run into each other: as dark as narrow ones, they were two stains on the thighs)
+                let deep = if wide > 2.4 { 0.025 } else { 0.085 };
+                *g *= 1.0 + 0.35 * deep * wide * k - deep * wide * valley;
             });
         }
     }
@@ -698,6 +703,10 @@ fn paint(kind: &str) -> Canvas {
         for (m, seed) in [(1.0f32, 131u32), (-1.0, 141)] {
             c.folds(t(1.15 * m, -3.6), 3, 0.72, 6.0, Q + 0.05 * m, k * 3.6, 2.6, seed);
             c.folds(t(3.7 * m, -4.0), 3, 0.80, 6.4, Q - 0.04 * m, k * 3.8, 2.8, seed + 1);
+            // (it is gathered by the belt, and a wide sleeve hangs in folds of its own from the elbow: without them it was a cone)
+            c.folds(t(1.35 * m, 3.0), 4, 0.46, 1.9, Q + 0.22 * m, k * 2.4, 1.6, seed + 2);
+            c.folds(t(3.9 * m, 3.0), 4, 0.50, 1.9, Q - 0.16 * m, k * 2.4, 1.6, seed + 3);
+            c.folds(a(1.25 * m, 3.45), 3, 0.62, 2.9, Q + 0.05 * m, k * 3.2, 2.1, seed + 4);
         }
     }
     // (suiting is dyed evenly: clouds of it looked like dust on a dark back)

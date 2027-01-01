@@ -4128,7 +4128,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   everyday kimonos are of cotton (silk is rare).
 - People: a kimono's fronts cross, left over right: the band of the collar runs on into the sash and the front's edge goes down
   to the hem. People far off have the band too, and the sash has no seam in front.
+- People: what is uneven in hanging cloth runs down it as folds (robes, gowns and kimonos had smoky blots in a raking sun), and the
+  wide sleeves of robes hang in folds. Baskets are woven of single withies and hold loaves of bread.
 - People: a shorn head shows light and single hairs again; since the change to tied-back hair it was a flat black cap.
+- People: a cloak or a shawl lies over the arms and goes with them (they came out through its sides); a cloak falls open behind
+  the hands.
+- People: the band of a kimono is of a dark or a pale cloth of its own, whatever the kimono is dyed, and men's fronts cross lower.
 
 ## 0.1.0
 
