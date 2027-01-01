@@ -1839,15 +1839,15 @@ fn lava_ground(wp: WPos, px: f32, rim: f32, ub: vec3f) -> LavaGround {
         // (stone breaks in a jagged line: bent by broad noise alone the cracks were drawn with a felt pen)
         let near_c = 1.0 - smoothstep(0.03, 0.12, px);
         var jag = vec3f(0.0);
-        if (near_c > 0.0) { jag = tnoise3(wp, 3, 0u, 0x852u).yzw * (0.16 * near_c) + tnoise3(wp, 13, 0u, 0x853u).yzw * (0.035 * near_c); }
+        if (near_c > 0.0) { jag = tnoise3(wp, 3, 0u, 0x852u).yzw * (0.085 * near_c) + tnoise3(wp, 13, 0u, 0x853u).yzw * (0.022 * near_c); }
         let c = cells3n(wpos_add(wp, (b2.yzw + 0.5 * c1.yzw) * 0.5 + jag), 1, 3u, 0x7ddu);
         // where a plate sagged or was pushed up it broke again, into slabs a step or two across that lie at a slant
         let crushed = plate_w * near_c * smoothstep(0.02, 0.22, 0.6 * b2.x + 0.5 * c1.x + 0.4 * (c.id - 0.5));
         if (crushed > 0.0) {
-            let e = cells3n(wpos_add(wp, c1.yzw * 0.25 + jag * 1.3), 1, 0u, 0x854u);
+            let e = cells3n(wpos_add(wp, c1.yzw * 0.25 + jag * 0.55), 1, 0u, 0x854u);
             let lean = vec3f(e.id, fract(e.id * 7.3), fract(e.id * 13.7)) * 2.0 - 1.0;
             g += lean * (0.34 * crushed);
-            shut = max(shut, 0.85 * crushed * (1.0 - smoothstep(0.01, 0.03 + 0.10 * e.id2 * e.id2 + px, e.d)));
+            shut = max(shut, 0.85 * crushed * (1.0 - smoothstep(0.004, 0.02 + 0.10 * fract(e.id2 * e.id * 9.1) * e.id2 + px, e.d)));
             tone += 0.30 * (e.id2 - 0.5) * crushed;
         }
         let open = 0.015 + 0.05 * smoothstep(-0.2, 0.6, b2.x);
@@ -1892,12 +1892,20 @@ fn lava_ground(wp: WPos, px: f32, rim: f32, ub: vec3f) -> LavaGround {
             // (broken pieces with faces and edges, a head and a fist across: noise alone was a stain on sand)
             let near_k = 1.0 - smoothstep(0.02, 0.08, px);
             if (near_k > 0.0) {
-                let q = cells3n(wpos_add(wp, c3.yzw * 0.04), 5, 1u, 0x855u);
-                let lean = vec3f(q.id, fract(q.id * 7.3), fract(q.id * 13.7)) * 2.0 - 1.0;
                 let here = clinker * near_k;
-                g += (lean * 0.85 + q.dir * (0.9 * exp2(-q.d * 7.0))) * here;
-                shut = max(shut, 0.92 * here * (1.0 - smoothstep(0.03, 0.22, q.d)));
-                tone += 0.5 * (q.id2 - 0.5) * here;
+                let c6 = tnoise3(wp, 19, 0u, 0x856u);
+                let q = cells3n(wpos_add(wp, c3.yzw * 0.07 + c6.yzw * 0.015), 5, 1u, 0x855u);
+                let p = cells3n(wpos_add(wp, c6.yzw * 0.022), 9, 0u, 0x857u);
+                let lean = vec3f(q.id, fract(q.id * 7.3), fract(q.id * 13.7)) * 2.0 - 1.0;
+                let lean2 = vec3f(p.id, fract(p.id * 7.3), fract(p.id * 13.7)) * 2.0 - 1.0;
+                // (some lie whole, between others that broke small; the rest is rubble with deep holes in it)
+                let small = smoothstep(0.35, 0.65, fract(q.id * 5.1) + 0.3 * c3.x);
+                g += (lean * (1.1 - 0.5 * small) + lean2 * (0.25 + 0.75 * small) + c6.yzw * 0.25) * here;
+                let hole = smoothstep(0.55, 0.80, fract(p.id * 11.3)) * small;
+                let gap_q = 1.0 - smoothstep(0.02, 0.05 + 0.30 * fract(q.id2 * 3.7) + 2.5 * px, q.d);
+                let gap_p = (1.0 - smoothstep(0.02, 0.10 + 0.30 * p.id2 + 9.0 * px, p.d)) * (0.15 + 0.85 * small);
+                shut = max(shut, here * max(max(0.85 * gap_q, 0.80 * gap_p), 0.85 * hole));
+                tone += (0.35 * (q.id2 - 0.5) + 0.35 * small * (p.id2 - 0.5) - 0.22) * here;
             }
         }
         shut = max(shut, 0.80 * clinker * smoothstep(0.05, 0.60, -lump));
