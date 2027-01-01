@@ -1099,6 +1099,21 @@ fn even_waists(out: &mut [Piece], fine: bool) {
             if p.pos.iter().filter(|q| (q.x - mid.x).hypot(q.z - mid.z) < girth).map(|q| q.y).fold(f32::MAX, f32::min) < mid.y - 0.075 {
                 continue;
             }
+            if fine {
+                // (below the edge it is well inside: a body that turns at the waist moved the two against each other, and the
+                // shirt came out through the trousers between their edge and the belt)
+                for q in p.pos.iter_mut() {
+                    let (t, r) = (turn(*q, *mid), (q.x - mid.x).hypot(q.z - mid.z));
+                    let deep = (along(high, t, 5.0) - q.y) / 0.010;
+                    if r < girth && (0.0..8.0).contains(&deep) {
+                        let most = along(wide, t, 1.2) - 0.004 - 0.008 * deep.min(1.0);
+                        if r > most {
+                            let k = most / r;
+                            (q.x, q.z) = (mid.x + (q.x - mid.x) * k, mid.z + (q.z - mid.z) * k);
+                        }
+                    }
+                }
+            }
             for _ in 0..12 {
                 let mut to = vec![0.0f32; p.pos.len()];
                 for t in &p.tris {
