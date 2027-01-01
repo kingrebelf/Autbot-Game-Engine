@@ -370,6 +370,7 @@ var<private> g_duy: vec2f;
 var<private> g_vt: vec3f;
 var<private> g_st: vec3f;
 var<private> g_age: f32;
+var<private> g_hid: f32 = 0.0; // how much of the skin at this place hair covers (pbr.wgsl strand_colour)
 var<private> g_dye: f32 = 0.0; // how blue a cloth is by itself: fs_final takes the blue of the sky out of what is grey (postfx.wgsl)
 // three numbers of the building, 0..1: from its size and the way it faces, so near and far and from every side the same
 var<private> g_house: vec3f;

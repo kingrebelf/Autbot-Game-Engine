@@ -51,9 +51,6 @@ fn strand_shade(uv: vec2f, m: PbrMat) -> bool {
     return f.y < 0.5 && floor(f.x * 16.0) == 8.0 && m.layer.x > 0.0;
 }
 
-/// How much of the skin at this place hair covers (0 bare).
-var<private> g_hid: f32 = 0.0;
-
 /// Single short hairs in columns (`lane`), as many as the cover `c` says, each beginning at a cover of its own.
 fn cap_hairs(lane: f32, c: f32, seed: f32) -> f32 {
     let id = floor(lane) + seed * 17.0;
