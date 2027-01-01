@@ -77,7 +77,8 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     sink.p.tex = "strands".into();
     sink.p.morph = true;
     let (ink, grey) = pigment(r.facial_hair_color, r.age);
-    sink.p.tint = ink;
+    // (a beard is never as black as a head of hair: it is short, and light comes through it)
+    sink.p.tint = [ink[0].max(0.026), ink[1].max(0.021), ink[2].max(0.018)];
     let reach = |q: Vec3| q.y > 5.85 && q.y < 7.45 && q.z > 0.0 && q.x.abs() < 0.86;
     // (the inside of the mouth has skin too)
     let grow = |q: Vec3| if q.z < 1.36 - 0.9 * q.x.abs() && q.x.abs() < 0.45 && q.y > my - 0.2 { (0.0, 0.0) } else { field(q, style, my) };
@@ -85,7 +86,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     if whole {
         // (under a moustache by itself only a breath of it, where it is thickest: on so narrow a strip its ragged edge was smeared
         // charcoal)
-        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| if style == "moustache" { 0.55 * grow(q).1.powf(1.6) } else { grow(q).0 });
+        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| if style == "moustache" { 0.55 * grow(q).1.powf(1.6) } else if style == "goatee" { 0.72 * grow(q).0 } else { grow(q).0 });
     } else if stubble && count > 0.5 {
         // (what one sees of stubble from a step away is an even shadow, with hairs in it: hairs alone were blots of dots on bare skin)
         shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| 0.30 * grow(q).0);

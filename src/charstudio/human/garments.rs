@@ -425,11 +425,11 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                 }
                 // (where the neckline narrows the front, the strip narrows with it)
                 let broad: Vec<f32> = (0..=40).map(|i| {
-                    let v = from + i as f32 * 0.02;
+                    let v = from - i as f32 * 0.02;
                     (1..=6).rev().map(|k| w * k as f32 / 6.0).find(|&u| [-u, u].iter().all(|&u| flat.at(Vec2::from(cut::front(u, v))).is_some())).unwrap_or(w / 6.0)
                 }).collect();
                 let broad = |v: f32| {
-                    let x = ((v - from) / 0.02).clamp(0.0, 39.99);
+                    let x = ((from - v) / 0.02).clamp(0.0, 39.99);
                     broad[x as usize] + (broad[x as usize + 1] - broad[x as usize]) * x.fract()
                 };
                 // the front edge that lies on top, and its strip
