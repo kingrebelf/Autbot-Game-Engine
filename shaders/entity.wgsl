@@ -7044,6 +7044,9 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
 
     // (and that shade in the photographs is there twice, for the light here casts its own: it was a brown ring round old eyes)
     a *= 1.0 + 0.45 * fold;
+    // (what lies between two lips or deep in a nostril is shut in, whatever the sun does: the lower lip's rim looks up at it, and
+    // beyond the lips' red it was a white line at each corner of the mouth, like a tooth in a slit)
+    a *= 1.0 - 0.72 * smoothstep(0.55, 0.20, (*s).ao) * (1.0 - y.z);
 
     // a nail: horn over a pink bed, paler than the skin
     let nail = relief.z * near;
