@@ -1803,6 +1803,97 @@ fn cells3n(p: WPos, k: i32, n: u32, s: u32) -> CellN {
     return CellN(f2 - f1, id, id2, dv / max(length(dv), 1e-4));
 }
 
+// A lava field. Flows lie over one another, each with a lobed front a metre or two high: the young ones are black, the old
+// ones brown-grey and spotted with lichen. Some froze as smooth plates, bulged and cracked, with the skin dragged into ropes;
+// others broke into clinker, heap on heap of sharp lumps. Cinder is rusty in places, and in the gaps, most along the field's
+// edge, grass has taken hold. `px`: metres under a pixel; `rim`: 1 at the edge of the field, 0 well inside it.
+struct LavaGround { alb: vec3f, g: vec3f, shut: f32, rough: f32 };
+fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
+    let b1 = tnoise3(wp, 1, 5u, 0x7d1u);
+    let b2 = tnoise3(wp, 1, 3u, 0x7d2u);
+    let c1 = tnoise3(wp, 1, 1u, 0x7d3u);
+    let fine1 = 1.0 - smoothstep(0.5, 1.6, px);
+    let fray = 0.34 * b1.x + 0.15 * b2.x + 0.07 * c1.x * fine1;
+    // the flows, the later over the earlier: tone, how far it is clinker, and the front of the one on top
+    var tone = 0.62;
+    var clinker = 0.0;
+    var g = vec3f(0.0);
+    var foot = 0.0;
+    for (var k = 0u; k < 3u; k++) {
+        let f = tnoise3(wp, 1, 7u - (k & 1u), 0x7d8u + k);
+        let at = f.x + fray - 0.10;
+        let w = 0.012 + 0.010 * px;
+        let on = smoothstep(-w, w, at);
+        let front = exp2(-abs(at) * 26.0);
+        // (its front stands up over what it ran across, and throws rubble and shade at its foot)
+        g = g * (1.0 - on) - (f.yzw * 0.5 + b1.yzw * 0.8 + b2.yzw * 1.2) * (0.55 * front * step(0.0, at));
+        foot = max(foot * (1.0 - on), front * (1.0 - on));
+        tone = mix(tone, array<f32, 3>(0.95, 0.38, 0.10)[k], on);
+        clinker = mix(clinker, array<f32, 3>(0.15, 1.0, 0.35)[k], on);
+    }
+    clinker = smoothstep(0.30, 0.70, clinker + 0.45 * b1.x);
+    var shut = 0.45 * foot;
+    // plates: cracked from edge to edge, bulged between the cracks
+    let plate_w = (1.0 - clinker) * (1.0 - smoothstep(0.7, 2.6, px));
+    if (plate_w > 0.0) {
+        let c = cells3n(wpos_add(wp, (b2.yzw + 0.5 * c1.yzw) * 0.5), 1, 3u, 0x7ddu);
+        let open = 0.012 + 0.05 * smoothstep(-0.2, 0.6, b2.x) + 0.10 * px;
+        let gap = (1.0 - smoothstep(open * 0.5, open, c.d)) * min(1.0, 0.05 / max(0.10 * px, 0.03) + 0.25);
+        shut = max(shut, 0.85 * gap * plate_w);
+        g -= c.dir * (0.50 * plate_w * (1.0 - smoothstep(0.0, 0.30, c.d)));
+        g += c1.yzw * (0.10 * plate_w * fine1);
+        tone += 0.16 * (c.id - 0.5) * plate_w;
+        // ropes: the skin of a flow dragged into folds a hand wide, curved like the tide's lines
+        let rope_w = plate_w * (1.0 - smoothstep(0.02, 0.07, px)) * smoothstep(0.0, 0.35, b2.x + 0.5 * b1.x);
+        if (rope_w > 0.0) {
+            let r = 34.0 * c1.x + 9.0 * b2.x;
+            g += (c1.yzw * 17.0 + b2.yzw * 1.1) * (0.040 * cos(r) * rope_w);
+            shut = max(shut, 0.40 * rope_w * smoothstep(0.2, 1.0, -sin(r)));
+        }
+    }
+    // clinker: lumps of every size, black between them
+    if (clinker > 0.0) {
+        var lump = 0.55 * c1.x * fine1;
+        g += c1.yzw * (0.30 * clinker * fine1);
+        let w2 = 1.0 - smoothstep(0.12, 0.45, px);
+        if (w2 > 0.0) {
+            let c2 = tnoise3(wp, 3, 1u, 0x7d4u);
+            lump += 0.55 * c2.x * w2;
+            g += c2.yzw * (0.42 * clinker * w2);
+        }
+        let w3 = 1.0 - smoothstep(0.04, 0.16, px);
+        if (w3 > 0.0) {
+            let c3 = tnoise3(wp, 5, 0u, 0x7d5u);
+            lump += 0.50 * c3.x * w3;
+            g += c3.yzw * (0.45 * clinker * w3);
+        }
+        shut = max(shut, 0.80 * clinker * smoothstep(0.05, 0.60, -lump));
+        tone += 0.28 * clinker * lump;
+    }
+    // (the grain of the stone itself: blisters and pits)
+    let w4 = 1.0 - smoothstep(0.010, 0.040, px);
+    if (w4 > 0.0) {
+        let c4 = tnoise3(wp, 23, 0u, 0x7d6u);
+        let c5 = tnoise3(wp, 61, 0u, 0x7d7u);
+        g += (c4.yzw * 0.22 + c5.yzw * 0.20) * w4;
+        tone += (0.16 * c4.x + 0.14 * c5.x) * w4;
+    }
+    tone = clamp(tone, 0.0, 1.2);
+    var o: LavaGround;
+    o.alb = mix(vec3f(0.020, 0.0195, 0.020), vec3f(0.098, 0.088, 0.077), tone);
+    // lichen on what has lain long, in spots that run together; rust where it was cinder
+    let lichen = smoothstep(0.30, 0.95, tone + 0.45 * b2.x + 0.35 * c1.x * fine1) * (1.0 - 0.8 * shut);
+    o.alb = mix(o.alb, vec3f(0.150, 0.152, 0.118), 0.55 * lichen);
+    o.alb = mix(o.alb, vec3f(0.135, 0.062, 0.036), 0.60 * smoothstep(0.25, 0.65, b1.x * 0.8 + 0.5 * b2.x));
+    // grass and low bushes in the gaps and at the foot of the fronts, where dust has blown together
+    let plants = smoothstep(0.48, 0.66, 0.75 * rim + 0.32 * b2.x - 0.22 * b1.x + 0.26 * c1.x * fine1 + 0.30 * foot + 0.25 * shut - 0.10 * (1.0 - tone));
+    o.alb = mix(o.alb, mix(vec3f(0.135, 0.120, 0.052), vec3f(0.052, 0.072, 0.026), smoothstep(-0.2, 0.3, b2.x + 0.6 * c1.x)) * (1.0 + 0.5 * c1.x * fine1), 0.92 * plants);
+    o.g = g * (1.0 - 0.6 * plants);
+    o.shut = shut * (1.0 - 0.7 * plants);
+    o.rough = mix(0.72, 0.93, max(clinker, plants));
+    return o;
+}
+
 // Single things strewn over the land, one to a cell of 2^n / per m: from here to the nearest one's middle, in cells, and its
 // id 0..1. They lie in space, so the ground cuts them at every height and no two show the same size.
 fn strewn(p: WPos, per: i32, n: u32, s: u32) -> vec4f {
@@ -4213,6 +4304,21 @@ fn terrain_material(i0: VOut) -> GroundMat {
         gw -= geo_n * dot(gw, geo_n);
         n = normalize(n + gw * (min(1.0, 0.9 / max(length(gw), 1e-4)) * 0.02));
     }
+    var lava_dip = 0.0;
+    var lava_w = 0.0;
+    if (bio && i.clim.z > 0.30) {
+        lava_w = smoothstep(0.30, 0.38, i.clim.z) * (1.0 - vsf.x) * (1.0 - snow_amt) * (1.0 - tended.x) * (1.0 - smoothstep(0.30, 0.60, slope)) * (1.0 - sand_w);
+        if (wet_world) { lava_w *= smoothstep(wl - 1.5, wl - 0.2, h); }
+        if (lava_w > 0.0) {
+            let lv = lava_ground(wp, fpm, 1.0 - smoothstep(0.34, 0.60, i.clim.z));
+            var lg = rot * lv.g;
+            lg -= up * dot(lg, up);
+            n = normalize(mix(n, normalize(geo_n - lg), lava_w));
+            m.albedo = mix(m.albedo, lv.alb * (1.0 - 0.35 * wet_all), lava_w);
+            m.roughness = mix(m.roughness, lv.rough, lava_w * (1.0 - wet_band));
+            lava_dip = lv.shut * lava_w;
+        }
+    }
     // a pool is level and smooth whatever lies under it
     if (pool_w > 0.0) { n = normalize(mix(n, up, pool_w)); }
     // (and while it rains, rings spread on them from the drops)
@@ -4246,8 +4352,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     m.sun = mix(1.0, relief_sun, (1.0 - snow_amt) * (1.0 - pool_w));
     m.sun = mix(m.sun, 1.0, ice_w);
     // (at noon the slopes of drifts are all lit alike: what shows them is that their hollows see less light)
-    m.sun *= 1.0 - snow_dip;
-    m.ao *= 1.0 - snow_dip;
+    m.sun = mix(m.sun, 1.0, lava_w);
+    m.sun *= 1.0 - max(snow_dip, lava_dip);
+    m.ao *= 1.0 - max(snow_dip, lava_dip);
     // Overhanging beds of a sandstone wall: the soft rock under a thick bed is eaten back, and the bed's lip throws a
     // shade on it as deep as the sun stands high.
     let lip_w = rock_w * rk_k.z * smoothstep(0.24, 0.42, max(slope, tri_slope)) * smoothstep(60.0, 180.0, dist) * (1.0 - snow_amt) * (1.0 - ice_w) * (1.0 - vsf.x);
