@@ -1901,6 +1901,71 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
     return o;
 }
 
+// Bedrock that lies bare on level ground: sheets of stone a hand thick, one weathered back from the next, parted by two ways of
+// joints that come and go, pitted, with sand or earth in the hollows and the cracks. (The scan of a cliff laid flat was a floor of
+// planks, and from the air a tiled roof.) `at`: metres east and south, in a square of `wrap` metres that repeats without a seam.
+struct Pavement { tone: f32, g: vec3f, shut: f32, fill: f32, old: f32 };
+fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
+    let b1 = tnoise3(wp, 1, 5u, 0x811u);
+    let b2 = tnoise3(wp, 1, 3u, 0x812u);
+    let c1 = tnoise3(wp, 1, 1u, 0x813u);
+    let fine1 = 1.0 - smoothstep(0.5, 1.6, px);
+    let w3 = 1.0 - smoothstep(0.05, 0.20, px);
+    var c3 = vec4f(0.0);
+    if (w3 > 0.0) { c3 = tnoise3(wp, 5, 0u, 0x814u) * w3; }
+    var o: Pavement;
+    // the sheets: lines of equal height of a slow noise, chipped along their edges
+    let q = 4.2 * b1.x + 1.3 * b2.x + 0.22 * c1.x * fine1 + 0.05 * c3.x;
+    let gq = b1.yzw * 4.2 + b2.yzw * 1.3 + c1.yzw * (0.22 * fine1);
+    let rate = max(length(gq), 0.06);
+    let sheet = floor(q);
+    let f = q - sheet;
+    let id = fract(sin(sheet * 12.9898) * 43758.547);
+    // metres to the edge this sheet lies under (ahead) and to the one it ends in itself
+    let to_up = (1.0 - f) / rate;
+    let to_edge = f / rate;
+    let w = 0.05 + 0.8 * px;
+    let high = 0.4 + 0.6 * smoothstep(-0.25, 0.25, b2.x);
+    let step_w = high * (1.0 - smoothstep(0.5, 2.0, px));
+    o.g = (gq / rate) * (0.75 * step_w * exp2(-to_edge / w));
+    o.g += b2.yzw * 0.25 + c1.yzw * (0.16 * fine1) + c3.yzw * 0.05;
+    o.shut = 0.60 * step_w * exp2(-to_up / (1.4 * w));
+    o.tone = 1.0 + 0.24 * (id - 0.5) + 0.22 * b2.x + 0.20 * c1.x * fine1 + 0.16 * c3.x;
+    // the joints
+    let jw = 1.0 - smoothstep(0.10, 0.45, px);
+    if (jw > 0.0) {
+        let bend = vec2f(b1.y, b1.w) * 7.0 + vec2f(b2.x, c1.x * 0.35);
+        let p = (at + bend) * (1.0 / wrap);
+        let j = vec2f(dot(p, vec2f(71.0, 23.0)), dot(p, vec2f(-29.0, 103.0)));
+        let gap = vec2f(wrap / 74.6, wrap / 107.0);
+        let d = abs(fract(j) - 0.5) * gap;
+        // (a joint runs some metres, closes, and another opens beside it)
+        let run = smoothstep(vec2f(-0.05), vec2f(0.30), vec2f(tnoise3(wp, 1, 4u, 0x815u).x, tnoise3(wp, 1, 4u, 0x816u).x) + 0.35 * vec2f(c1.x, -c1.x));
+        let open = run * (0.016 + 0.05 * smoothstep(0.0, 0.5, b2.x + c3.x * 0.5)) + 0.02 * c3.x * run;
+        let cut = (1.0 - smoothstep(open * 0.4, open + 0.7 * px, d)) * step(vec2f(0.02), run);
+        let c = max(cut.x, cut.y) * jw;
+        o.shut = max(o.shut, 0.80 * c);
+        // (their lips are worn round and paler)
+        o.tone += 0.10 * jw * max(run.x * exp2(-d.x * 9.0), run.y * exp2(-d.y * 9.0));
+    }
+    // the stone's own grain, and pits where it has weathered
+    let w4 = 1.0 - smoothstep(0.010, 0.040, px);
+    if (w4 > 0.0) {
+        let c4 = tnoise3(wp, 23, 0u, 0x817u);
+        o.g += c4.yzw * (0.10 * w4);
+        o.tone += 0.10 * c4.x * w4;
+        let pit = smoothstep(0.30, 0.55, c4.x + 0.5 * c3.x + 0.5 * b2.x - 0.25) * w4;
+        o.shut = max(o.shut, 0.45 * pit);
+    }
+    // what has blown and washed into the hollows, grain by grain at its rim
+    var rag = 0.30 * c3.x;
+    let w5 = 1.0 - smoothstep(0.02, 0.10, px);
+    if (w5 > 0.0) { rag += 0.20 * tnoise3(wp, 17, 0u, 0x818u).x * w5; }
+    o.fill = smoothstep(0.10, 0.22 + 0.3 * smoothstep(0.1, 1.0, px), -0.75 * c1.x * fine1 - 0.55 * b2.x + 0.30 * b1.x + rag + 0.35 * step_w * exp2(-to_up / 0.5) - 0.16);
+    o.old = smoothstep(0.15, 0.60, id * 0.5 + 0.8 * b2.x + 0.45 * c1.x * fine1 + 0.35 * c3.x);
+    return o;
+}
+
 // Single things strewn over the land, one to a cell of 2^n / per m: from here to the nearest one's middle, in cells, and its
 // id 0..1. They lie in space, so the ground cuts them at every height and no two show the same size.
 fn strewn(p: WPos, per: i32, n: u32, s: u32) -> vec4f {
@@ -3070,6 +3135,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var bed_y = h;
     // how strongly this rock is bedded
     let rk_bed = dot(rk_k, vec4f(0.10, 1.0, 0.75, 0.15));
+    // (where it lies level it is a pavement of its own: rock_pavement)
+    let pave = (1.0 - smoothstep(0.07, 0.16, lay_slope)) * (1.0 - smoothstep(0.10, 0.22, slope));
+    let p3_flat = p3;
+    var pave_shut = 0.0;
     if (rock_w > 0.0) {
         // always projected from the sides: beds stay level whichever way the face looks
         var rk0: GroundTex;
@@ -3152,7 +3221,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         var rk_h = 1.0;
         var rk_on = 0.0;
         {
-            let depth = ground_relief(rk_l) * relief_near * smoothstep(0.5, 0.85, rock_w);
+            let depth = ground_relief(rk_l) * relief_near * smoothstep(0.5, 0.85, rock_w) * (1.0 - pave);
             if (depth > 0.001) {
                 rk_on = clamp(depth / 0.002, 0.0, 1.0);
                 let wx = side_share(lay_n);
@@ -3184,8 +3253,24 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // on the flatter parts of a rock slab a side projection stretches into streaks:
         // there the rock is laid from above instead
         let rside = st_side;
-        if (rside < 1.0) { rk0 = ground_layer(rk_l, p3.xz + rk_ot, d3x.xz, d3y.xz, near_w, 1.0); }
-        var rk = ground_steep_o(rk_l, rk0, p3, d3x, d3y, lay_n, near_w, rside, 1.0, rk_ox, rk_oz);
+        if (rside < 1.0 && pave < 1.0) { rk0 = ground_layer(rk_l, p3.xz + rk_ot, d3x.xz, d3y.xz, near_w, 1.0); }
+        var rk = rk0;
+        if (pave < 1.0) { rk = ground_steep_o(rk_l, rk0, p3, d3x, d3y, lay_n, near_w, rside, 1.0, rk_ox, rk_oz); }
+        var pave_fill = 0.0;
+        if (pave > 0.0) {
+            let pv = rock_pavement(wp, p3_flat.xz * tile_far, wrap, fpm);
+            let sc = ground_layer(G_DESERT, uv_top, dxf, dyf, near_w, FAR_SOFT);
+            let k = vec3f(0.3, 0.6, 0.1);
+            let grain = mix(1.0, clamp(dot(sc.a.rgb, k) / dot(ground_tone(G_DESERT), k), 0.5, 1.6), 0.75 * near_w);
+            // (old faces carry a dark skin: varnish in the dry, grey lichen elsewhere)
+            let skin = mix(vec3f(0.80, 0.84, 0.80), vec3f(0.66, 0.58, 0.56), smoothstep(0.3, 0.8, bs.e.w));
+            let col = ground_tone(rk_l) * clamp(pv.tone, 0.4, 1.6) * mix(vec3f(1.0), skin, 0.75 * pv.old) * (grain * (1.0 - 0.85 * pv.shut));
+            rk = GroundTex(mix(rk.a, vec4f(col, sc.a.a), pave), mix(rk.b, vec4f(sc.b.xyz, sc.b.w * (1.0 - 0.5 * pv.shut)), pave), mix(rk.w, sc.w * 0.6, pave));
+            pave_fill = pave * pv.fill;
+            pave_shut = pave * pv.shut * rock_w * (1.0 - pv.fill);
+            let ub = up * rot;
+            joint_g -= (pv.g - ub * dot(pv.g, ub)) * (pave * rock_w * (1.0 - pv.fill));
+        }
         // the floor of a joint sees a slit of sky
         {
             let cav = 1.0 - 0.55 * rk_on * pow(1.0 - rk_h, 1.5);
@@ -3334,9 +3419,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (rock that breaks through level ground: from further off its ledges and the earth between them run into each other.
         // Chosen flake by flake, by the blurred scan, they painted open land like camouflage when seen from the air)
         let level_k = smoothstep(25.0, 80.0, dist) * (1.0 - smoothstep(0.08, 0.20, slope));
+        let rock_u = rock_w;
+        rock_w *= 1.0 - pave_fill;
         let hr = hblend(g, rk, rock_w);
         g = GroundTex(mix(hr.a, mix(g.a, rk.a, rock_w), level_k), mix(hr.b, mix(g.b, rk.b, rock_w), level_k), mix(hr.w, mix(g.w, rk.w, rock_w), level_k));
         // stones and moss cushions buried under the rock must not emboss it (bedrock looked scaly)
+        rock_w = rock_u;
         proud *= 1.0 - rock_w;
         if (rock_moss > 0.0) {
             // moss in irregular cushions (0.5 to 2 m), not block by block
@@ -4381,8 +4469,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     m.sun = mix(m.sun, 1.0, ice_w);
     // (at noon the slopes of drifts are all lit alike: what shows them is that their hollows see less light)
     m.sun = mix(m.sun, 1.0, lava_w);
-    m.sun *= 1.0 - max(snow_dip, lava_dip);
-    m.ao *= 1.0 - max(snow_dip, lava_dip);
+    let dips = max(max(snow_dip, lava_dip), pave_shut * (1.0 - snow_amt));
+    m.sun *= 1.0 - dips;
+    m.ao *= 1.0 - dips;
     // Overhanging beds of a sandstone wall: the soft rock under a thick bed is eaten back, and the bed's lip throws a
     // shade on it as deep as the sun stands high.
     let lip_w = rock_w * rk_k.z * smoothstep(0.24, 0.42, max(slope, tri_slope)) * smoothstep(60.0, 180.0, dist) * (1.0 - snow_amt) * (1.0 - ice_w) * (1.0 - vsf.x);
