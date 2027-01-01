@@ -449,7 +449,16 @@ pub fn face_parts(r: &Resolved, ward: &Wardrobe) -> Vec<Piece> {
     // the mouth is a cave: darker the further back
     let front = b.marks.mouth.z;
     for x in [&mut teeth, &mut tongue] {
-        x.occl = x.pos.iter().map(|q| 0.12 + 0.5 * sstep(0.05, 0.0, front - q.z)).collect();
+        x.occl = x.pos.iter().map(|q| 0.14 + 0.66 * sstep(0.045, 0.004, front - q.z)).collect();
+    }
+    // (light goes through teeth and from one to the next: lit by their own steep sides, every second one was black and the row
+    // looked like a comb. They are lit as the arch they stand in, and by half as themselves)
+    for (n, q) in teeth.nrm.iter_mut().zip(&teeth.pos) {
+        let arch = Vec3::new(q.x, 0.0, q.z - (front - 0.034 * b.unit / 0.1)).normalize_or(Vec3::Z);
+        // (not the sides that look back into the mouth)
+        if n.dot(arch) > -0.2 {
+            *n = (*n * 0.45 + arch * 0.55).normalize_or(*n);
+        }
     }
     out.push(teeth);
     out.push(tongue);
