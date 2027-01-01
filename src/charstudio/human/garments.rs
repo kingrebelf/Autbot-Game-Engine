@@ -214,7 +214,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
         "robe" | "kimono" => {
             let k = k == "kimono";
             Style {
-                pat: Pattern { neck: [0.84, 0.06, if k { WRAP } else { 0.5 }], sleeve: if k { 4.2 } else { 4.4 }, hem: -7.3, ease: 0.26, fall: 0.06, arm_r: if k { [1.1, 1.05, 1.15] } else { [1.0, 1.05, 1.15] }, bag: if k { 1.5 } else { 0.0 }, slack: [0.03, 0.0, 0.02], flare: if k { 0.15 } else { 1.3 }, swing: 0.85, hand: hand(0.35), ..top },
+                pat: Pattern { neck: [0.84, 0.06, if k { wide(WRAP[0], WRAP[1]) } else { 0.5 }], sleeve: if k { 4.2 } else { 4.4 }, hem: -7.3, ease: 0.26, fall: 0.06, arm_r: if k { [1.1, 1.05, 1.15] } else { [1.0, 1.05, 1.15] }, bag: if k { 1.5 } else { 0.0 }, slack: [0.03, 0.0, 0.02], flare: if k { 0.15 } else { 1.3 }, swing: 0.85, hand: hand(0.35), ..top },
                 cut: "tunic", stuff: if k { "cotton" } else { "wool" }, thick: 0.0026, share: 1.9, edging: if k { 0.55 } else { 0.24 }, ..Default::default()
             }
         }
@@ -227,8 +227,11 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
     }
 }
 
-/// How deep a kimono's two fronts cross below the throat (dm).
-const WRAP: f32 = 0.95;
+/// The cloth of the bands round the neck of kimonos.
+const BANDS: [[f32; 3]; 4] = [[0.016, 0.016, 0.018], [0.56, 0.52, 0.44], [0.018, 0.026, 0.055], [0.60, 0.57, 0.50]];
+
+/// How deep a kimono's two fronts cross below the throat (dm; men, women).
+const WRAP: [f32; 2] = [1.35, 1.10];
 
 /// What makes a kimono one: its left front lies over the right. The band of the neck's left edge runs on over the other to
 /// the side of the sash (first), and below that the front's own edge goes down to the hem (second). Without them it was a
@@ -331,6 +334,9 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
     // --- flat pieces are laid on before the edges are turned in
     let color = g.color;
     let trim_color = if st.edging > 0.0 && !matches!(k, "cardigan" | "jacket" | "dress" | "blouse" | "gown" | "vest" | "tech_jacket") { g.pattern_color } else { color };
+    // (a kimono's band is of another cloth, dark against wear or the pale one of what is under it: dyed like the rest, it did
+    // not show a few metres off, and the kimono was a jumper again)
+    let trim_color = if k == "kimono" && g.pattern_color == super::profile::pattern_color(&g.pattern, g.color, 0.0) { BANDS[(r.seed >> 5) as usize % BANDS.len()] } else { trim_color };
     let (mut own, mut matched) = (Bit::default(), Bit::default());
     let mut other: Vec<Piece> = vec![];
     let mut edging = false;
@@ -360,7 +366,8 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
             if trim_color == color {
                 own.add(edge);
             } else {
-                other.push(part(k, cloth(k), trim_color, Some(Stuff { pattern: 0, ..stuff }), edge));
+                let design = if k == "kimono" { fabric::AS_IT_IS } else { stuff.design };
+                other.push(part(k, cloth(k), trim_color, Some(Stuff { pattern: 0, design, ..stuff }), edge));
                 edging = true;
             }
         }

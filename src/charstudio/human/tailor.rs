@@ -1354,7 +1354,7 @@ pub fn cloak(ward: &Wardrobe, hem: f32, gap: [f32; 2], wide: f32, hand: &Hand, c
     let ground = b.at("foot_l").y;
     let (hip, top) = (b.at("thigh_l").y, neck.y - 0.02 * u);
     let end = if hem > 0.49 { hip + (hem - 0.49) / (5.7 - 0.49) * (top - hip) } else { ground + (hem + 7.45) / 7.94 * (hip - ground) };
-    let half = (b.at("upperarm_l").x + 0.95 * u) * 1.05;
+    let half = (b.at("upperarm_l").x + 0.80 * u) * 1.05;
     let len = (((top - end) * 3.0 * half * 2.0 + 0.3) / (0.866 * count as f32)).sqrt();
     let rows = ((top - end) / len + 3.0) as usize;
     let cols = ((half * 6.0) / len).clamp(18.0, 220.0) as usize;
@@ -1366,11 +1366,14 @@ pub fn cloak(ward: &Wardrobe, hem: f32, gap: [f32; 2], wide: f32, hand: &Hand, c
     let knee = b.at("calf_l").y;
     // how far out the cloth has to hang at a height to go round the arms that hang there, as far as the elbows: from there it
     // falls behind the hands (over them too, it stood as wide as a tent)
-    let arm = ["upperarm_l", "lowerarm_l"].map(|n| b.at(n));
+    let arm = ["upperarm_l", "lowerarm_l"].map(|n| {
+        let m = drape::blend(&W::one(b.bone(n)), &ward.form().bones);
+        m.m * b.at(n) + m.t
+    });
     let beside = |y: f32| {
         let t = ((arm[0].y - y) / (arm[0].y - arm[1].y)).clamp(0.0, 1.0);
         let past = sstep(0.0, 2.0 * u, arm[1].y - y);
-        arm[0].x + (arm[1].x - arm[0].x).max(0.0) * t * (1.0 - 0.5 * past) + (0.95 - 0.35 * past) * u
+        arm[0].x + (arm[1].x - arm[0].x).max(0.0) * t * (1.0 - 0.5 * past) + (0.85 - 0.25 * past) * u
     };
     for j in 0..=rows {
         let f = j as f32 / rows as f32;
@@ -1456,51 +1459,69 @@ pub fn cloak(ward: &Wardrobe, hem: f32, gap: [f32; 2], wide: f32, hand: &Hand, c
             (v.r, v.w) = (t.r.map(|x| x as u16), t.w);
         }
     }
-    go_with_the_arms(b, &c, &mut ws, cols + 1);
+    go_with_the_arms(ward, &mut c, &touch, &mut ws, cols + 1);
     Made { cloth: c, touch, ws, cover: vec![false; b.v.len()] }
 }
 
-/// What lies over an arm goes where the arm goes (bound to the back alone, a cloak stayed where it was while the arms
-/// came out through its sides). `row`: how many places there are round the cloth.
-fn go_with_the_arms(b: &super::body::Body, c: &Cloth, ws: &mut [W], row: usize) {
+/// What lies over an arm goes where the skin under it goes (bound to the back alone, a cloak stayed where it was while the
+/// arms came out through its sides). `row`: how many places there are round the cloth.
+fn go_with_the_arms(ward: &Wardrobe, c: &mut Cloth, touch: &[Option<Touch>], ws: &mut [W], row: usize) {
+    let (b, form) = (ward.body, ward.form());
     let u = b.unit;
-    let arms = ["l", "r"].map(|s| [format!("upperarm_{s}"), format!("lowerarm_{s}"), format!("hand_{s}")].map(|n| (b.bone(&n), b.at(&n))));
-    // (how much of each place goes with the upper and the lower arm of its side)
-    let mut with: Vec<[f32; 2]> = c
-        .v
+    // (the cloth was hung on somebody who stands at ease: this is done there too)
+    let eased = |w: &W, p: Vec3| {
+        let m = drape::blend(w, &form.bones);
+        m.m * p + m.t
+    };
+    let stood: Vec<Vec3> = c.v.iter().zip(ws.iter()).map(|(v, w)| eased(w, v.p)).collect();
+    let arms = ["l", "r"].map(|s| [format!("upperarm_{s}"), format!("lowerarm_{s}"), format!("hand_{s}")].map(|n| eased(&W::one(b.bone(&n)), b.at(&n))));
+    let mut with: Vec<(f32, W)> = stood
         .iter()
-        .map(|v| {
-            let a = &arms[(v.p.x < 0.0) as usize];
+        .zip(touch)
+        .map(|(&v, t)| {
+            let a = &arms[(v.x < 0.0) as usize];
             let to = |p: Vec3, q: Vec3| {
                 let d = q - p;
-                let t = ((v.p - p).dot(d) / d.length_squared()).clamp(0.0, 1.0);
-                (t, (v.p - p - d * t).length())
+                let t = ((v - p).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+                (t, (v - p - d * t).length())
             };
-            let (up, low) = (to(a[0].1, a[1].1), to(a[1].1, a[2].1));
-            let off = up.1.min(low.1);
-            let near = 1.0 - sstep(0.9 * u, 2.1 * u, off);
-            // (the shoulder's own turn is the collar bone's; round the elbow it is half and half)
-            let part = if up.1 < low.1 { 0.5 * sstep(0.75, 1.0, up.0) } else { 0.5 + 0.5 * sstep(0.0, 0.3, low.0) };
-            let held = near * if up.1 < low.1 { 0.35 + 0.57 * sstep(0.0, 0.3, up.0) } else { 0.9 - 0.25 * low.0 };
-            [held * (1.0 - part), held * part]
+            let (up, low) = (to(a[0], a[1]), to(a[1], a[2]));
+            let near = 1.0 - sstep(0.9 * u, 2.1 * u, up.1.min(low.1));
+            // (along the forearm the cloth slips more and more)
+            let held = near * if up.1 < low.1 { 1.0 } else { 1.0 - 0.35 * low.0 };
+            let mut w = W::default();
+            if held > 0.0 {
+                if let Some(t) = t {
+                    (0..3).for_each(|k| w.mix(&ward.w[t.r[k] as usize], t.w[k]));
+                } else if let Some(k) = (0..form.v.len()).filter(|&k| ward.w[k].n > 0).min_by(|&i, &j| (form.v[i] - v).length_squared().total_cmp(&(form.v[j] - v).length_squared())) {
+                    w = ward.w[k];
+                }
+            }
+            (held, w)
         })
         .collect();
     let n = with.len();
-    for _ in 0..6 {
+    for _ in 0..4 {
         let was = with.clone();
         for i in 0..n {
             let at = i % row;
-            let (l, r) = (if at > 0 { i - 1 } else { i }, if at + 1 < row { i + 1 } else { i });
-            let (o, d) = (if i >= row { i - row } else { i }, if i + row < n { i + row } else { i });
-            with[i] = [0, 1].map(|k| (was[i][k] * 2.0 + was[l][k] + was[r][k] + was[o][k] + was[d][k]) / 6.0);
+            let round = [(at > 0).then(|| i - 1), (at + 1 < row).then_some(i + 1), (i >= row).then(|| i - row), (i + row < n).then_some(i + row)];
+            let (mut k, mut all, mut w) = (was[i].0 * 2.0, 2.0, was[i].1.scaled(was[i].0 * 2.0));
+            for j in round.into_iter().flatten() {
+                k += was[j].0;
+                all += 1.0;
+                w.mix(&was[j].1, was[j].0);
+            }
+            with[i] = (k / all, if k > 1e-4 { w.scaled(1.0 / k) } else { W::default() });
         }
     }
-    for ((w, v), k) in ws.iter_mut().zip(&c.v).zip(&with) {
-        let a = &arms[(v.p.x < 0.0) as usize];
-        let mut to = W::default();
-        (0..w.n as usize).for_each(|i| to.add(w.b[i] as usize, w.w[i] * (1.0 - k[0] - k[1])));
-        to.add(a[0].0, k[0]);
-        to.add(a[1].0, k[1]);
+    for (w, (k, skin)) in ws.iter_mut().zip(&with).filter(|x| x.1.0 > 1e-3) {
+        let mut to = w.scaled(1.0 - k);
+        to.mix(skin, *k);
         *w = to.limited();
+    }
+    for ((v, w), p) in c.v.iter_mut().zip(ws.iter()).zip(&stood) {
+        let m = drape::blend(w, &form.bones);
+        v.p = m.m.inverse() * (*p - m.t);
     }
 }

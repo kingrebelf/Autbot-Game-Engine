@@ -4127,6 +4127,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: a shorn head shows light and single hairs again; since the change to tied-back hair it was a flat black cap.
 - People: a cloak or a shawl lies over the arms and goes with them (they came out through its sides); a cloak falls open behind
   the hands.
+- People: the band of a kimono is of a dark or a pale cloth of its own, whatever the kimono is dyed, and men's fronts cross lower.
 
 ## 0.1.0
 
