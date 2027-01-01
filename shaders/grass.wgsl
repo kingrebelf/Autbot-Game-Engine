@@ -36,7 +36,12 @@ struct VOut {
     @location(4) side: f32,
     @location(5) @interpolate(flat) card: u32,   // 0 = a tall blade, otherwise the card's seed
     @location(6) @interpolate(flat) form: f32,   // a card: how many blades are cut across it; -1 a seed head; 0 a blade
+    @location(7) deep: f32,                      // metres below the tops of the meadow (sward_sun in lighting.wgsl)
 };
+// How high a wild meadow stands at a tuft, most of its blades taken together.
+fn sward_top(amount: f32, patch_n: f32, tall: f32, lush: f32) -> f32 {
+    return 0.38 * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n) * tall * PL.bodies[0u].tint_a.w * (1.0 + 0.6 * lush) * smoothstep(0.1, 0.5, amount);
+}
 
 struct Tuft { a: vec4f, b: vec4f }; // a: x, h, z, amount (<0 = none); b: normal.x, the place's season (tuft_season), normal.z, its clump (clump_of)
 // The ground normal of a tuft (its y comes back from x and z: the ground near the camera faces up).
@@ -702,6 +707,7 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * (0.25 + lean * t) + vec3f(across.x, 0.0, across.y) * s * 0.55);
+    if (crop < 0 && !cb.mown && !cb.wood) { o.deep = sward_top(amount, patch_n, tb.tall * sea.w, lush) - rise; }
     // blades pressed over by a gust turn their paler, shinier face to the sky: the silver wave that crosses a meadow
     var c = grass_tinted(grass_albedo(p, bseed, t, sea, 1.0), tb.tint) * clump_tone(cb);
     // many a long blade is withering from its tip down, some have died where they stand
@@ -860,6 +866,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * 0.35);
+    if (crop < 0 && !cb.mown && !cb.wood) { o.deep = (sward_top(amount, patch_n, tb.tall * sea.w, lush) - ch * t) * fade; }
     // (the cards are the sward from a few metres out: the gust's sheen must carry over them as a broad wave, or it
     // stops where the blades end; terrain.wgsl gust_far carries it on beyond them)
     let gk = wind_gust(p, time) * min(G.fog.w, 1.5) * (0.12 * t + 0.30 * (0.4 + 0.6 * t) * smoothstep(8.0, 35.0, length(relc)));
@@ -1004,6 +1011,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // (by its paleness, not its hue: in dry country living grass is olive)
     let living = 1.0 - smoothstep(0.085, 0.150, dot(alb, vec3f(0.3, 0.6, 0.1)));
     let through = mix(0.52, mix(0.34, 1.25, living), low_sun);
+    s.sun_occ = sward_sun(i.deep);
     s.trans = alb * vec3f(1.0, 1.02, 0.50) * through * tt * select(1.0, 0.5, i.card != 0u && i.form > 0.0);
     // (fallen snow bends blades and slides off them: the tips stand out of it)
     g_snow_hold = 1.0 - 0.64 * smoothstep(0.0, 0.45, tt);

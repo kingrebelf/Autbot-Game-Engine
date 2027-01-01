@@ -1076,6 +1076,13 @@ var<private> g_outer: bool = false;
 // shop fronts and windows that stand back, and must not light them.
 var<private> g_shell: bool = false;
 
+/// How much sun gets down through a meadow to `deep` metres below the tops of its grass: a low sun comes a long way through
+/// the blades, and their feet stand in the shade whether or not the shadow map says so (it knows no blades). Nothing under a high sun.
+fn sward_sun(deep: f32) -> f32 {
+    let y = clamp(G.sun_dir.y, 0.03, 1.0);
+    return exp(-1.2 * max(deep, 0.0) * max(sqrt(1.0 - y * y) / y - 1.0, 0.0));
+}
+
 fn lit(s_in: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     var s = s_in;
     let dist = length(rel);

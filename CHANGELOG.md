@@ -3939,6 +3939,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Leaves keep their shape in the wind: in a gust the tip of a leaf was blown further than its stalk, which drew the leaves of near bushes and saplings out into flat streaks and off their twigs. Wood, twigs and leaves now sway as one, and each leaf flutters in its own time. Near spruces have twice the shoots, with shorter needles.
 - Spruce twigs up close: needles two centimetres long and a millimetre wide stand all round the twig, each its own green and paler from below; before, they were as long as a finger. Sapling leaves are a duller olive, and tufts of dry grass no longer glow like lamps against a low sun.
 - Low plants no longer glow gold in a meadow that lies in the shade of a hill at sunset. Tufts of tall and dry grass have blades of 2 to 4 mm and differ in height, width and lean. Living grass lets more of a low sun through. Willow leaves differ in length and angle, and boughs right before the eye show their bark.
+- Tall grass shades its own feet: against a low sun the tips of a meadow shine while the soil, the short blades and the low
+  plants under them lie in the dark (`sward_sun` in `shaders/lighting.wgsl`). The underside of a bough at arm's length takes
+  light from the needles round it and shows its bark.
 - A leaf too near the eye for its size goes as a whole; before, it filled a corner of the view as a brown plank or hung there
   half see-through. Leaves at arm's length show their finer veins and a pale cut edge.
 
