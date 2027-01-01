@@ -1837,17 +1837,20 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
     let plate_w = (1.0 - clinker) * (1.0 - smoothstep(0.7, 2.6, px));
     if (plate_w > 0.0) {
         let c = cells3n(wpos_add(wp, (b2.yzw + 0.5 * c1.yzw) * 0.5), 1, 3u, 0x7ddu);
-        let open = 0.012 + 0.05 * smoothstep(-0.2, 0.6, b2.x) + 0.10 * px;
-        let gap = (1.0 - smoothstep(open * 0.5, open, c.d)) * min(1.0, 0.05 / max(0.10 * px, 0.03) + 0.25);
+        let open = 0.015 + 0.05 * smoothstep(-0.2, 0.6, b2.x);
+        // (some joints gape, most are a hairline: all alike they were the cracks of dry mud)
+        let torn = smoothstep(0.40, 0.75, fract((c.id + c.id2) * 5.37) + 0.35 * b2.x);
+        let wide = mix(0.004, open, torn) * (1.0 + 0.8 * c1.x) + 0.05 * px;
+        let gap = (1.0 - smoothstep(wide * 0.45, wide, c.d)) * mix(0.55 * (1.0 - smoothstep(0.03, 0.15, px)), 1.0, torn);
         shut = max(shut, 0.85 * gap * plate_w);
-        g -= c.dir * (0.50 * plate_w * (1.0 - smoothstep(0.0, 0.30, c.d)));
+        g -= c.dir * (0.50 * plate_w * (1.0 - smoothstep(0.0, 0.30, c.d)) * (0.35 + 0.65 * torn));
         g += c1.yzw * (0.10 * plate_w * fine1);
         tone += 0.16 * (c.id - 0.5) * plate_w;
         // ropes: the skin of a flow dragged into folds a hand wide, curved like the tide's lines
-        let rope_w = plate_w * (1.0 - smoothstep(0.02, 0.07, px)) * smoothstep(0.0, 0.35, b2.x + 0.5 * b1.x);
+        let rope_w = plate_w * (1.0 - smoothstep(0.012, 0.04, px)) * smoothstep(0.10, 0.40, b2.x + 0.5 * b1.x + 0.3 * c1.x);
         if (rope_w > 0.0) {
-            let r = 34.0 * c1.x + 9.0 * b2.x;
-            g += (c1.yzw * 17.0 + b2.yzw * 1.1) * (0.040 * cos(r) * rope_w);
+            let r = 76.0 * c1.x + 23.0 * b2.x;
+            g += (c1.yzw * 38.0 + b2.yzw * 2.9) * (0.014 * cos(r) * rope_w);
             shut = max(shut, 0.40 * rope_w * smoothstep(0.2, 1.0, -sin(r)));
         }
     }
@@ -1880,18 +1883,18 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
     }
     tone = clamp(tone, 0.0, 1.2);
     var o: LavaGround;
-    o.alb = mix(vec3f(0.020, 0.0195, 0.020), vec3f(0.098, 0.088, 0.077), tone);
+    o.alb = mix(vec3f(0.020, 0.0195, 0.020), vec3f(0.070, 0.064, 0.058), tone);
     // lichen on what has lain long, in spots that run together; rust where it was cinder
     let lichen = smoothstep(0.30, 0.95, tone + 0.45 * b2.x + 0.35 * c1.x * fine1) * (1.0 - 0.8 * shut);
-    o.alb = mix(o.alb, vec3f(0.150, 0.152, 0.118), 0.55 * lichen);
+    o.alb = mix(o.alb, vec3f(0.108, 0.110, 0.090), 0.42 * lichen);
     o.alb = mix(o.alb, vec3f(0.092, 0.048, 0.034), 0.60 * smoothstep(0.30, 0.75, b1.x * 0.8 + 0.5 * b2.x));
     // (tuft by tuft: a smooth outline was spilt paint)
     let tuft_w = 1.0 - smoothstep(0.10, 0.50, px);
     var tuft = 0.0;
-    if (tuft_w > 0.0) { tuft = (0.40 * tnoise3(wp, 3, 0u, 0x7deu).x + 0.30 * tnoise3(wp, 9, 0u, 0x7dfu).x) * tuft_w; }
+    if (tuft_w > 0.0) { tuft = (0.40 * tnoise3(wp, 3, 0u, 0x7deu).x + 0.34 * tnoise3(wp, 11, 0u, 0x7dfu).x + 0.30 * tnoise3(wp, 37, 0u, 0x7e0u).x * (1.0 - smoothstep(0.01, 0.04, px))) * tuft_w; }
     // grass and low bushes in the gaps and at the foot of the fronts, where dust has blown together
     let plants = smoothstep(0.58, 0.70, 0.62 * rim + 0.36 * b2.x - 0.22 * b1.x + 0.30 * c1.x * fine1 + tuft + 0.34 * foot + 0.30 * shut - 0.10 * (1.0 - tone));
-    o.alb = mix(o.alb, mix(vec3f(0.135, 0.120, 0.052), vec3f(0.052, 0.072, 0.026), smoothstep(-0.2, 0.3, b2.x + 0.6 * c1.x)) * (1.0 + 0.5 * c1.x * fine1 + 1.3 * tuft), 0.90 * plants);
+    o.alb = mix(o.alb, mix(vec3f(0.112, 0.096, 0.048), vec3f(0.046, 0.056, 0.024), smoothstep(-0.2, 0.4, b2.x + 0.6 * c1.x)) * (1.0 + 0.5 * c1.x * fine1 + 1.3 * tuft), 0.90 * plants);
     o.g = g * (1.0 - 0.6 * plants);
     o.shut = shut * (1.0 - 0.7 * plants);
     o.rough = mix(0.72, 0.93, max(clinker, plants));
@@ -4316,9 +4319,17 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (lava_w > 0.0) {
             let lv = lava_ground(wp, fpm, 1.0 - smoothstep(0.345, 0.40, i.clim.z));
             var lg = rot * lv.g;
+            var grain = 1.0;
+            if (near_w > 0.0) {
+                // (close by its skin is that of the photographed stone: light and dark and relief, not its colour)
+                let sc = ground_layer(G_BASALT, uv_top, dxf, dyf, near_w, FAR_SOFT);
+                let k = vec3f(0.3, 0.6, 0.1);
+                grain = mix(1.0, clamp(pow(dot(sc.a.rgb, k) / dot(ground_tone(G_BASALT), k), 1.2), 0.4, 1.9), near_w);
+                lg -= sc.w * (0.8 * near_w);
+            }
             lg -= up * dot(lg, up);
             n = normalize(mix(n, normalize(geo_n - lg), lava_w));
-            m.albedo = mix(m.albedo, lv.alb * (1.0 - 0.35 * wet_all), lava_w);
+            m.albedo = mix(m.albedo, lv.alb * (grain * (1.0 - 0.35 * wet_all)), lava_w);
             m.roughness = mix(m.roughness, lv.rough, lava_w * (1.0 - wet_band));
             lava_dip = lv.shut * lava_w;
         }
