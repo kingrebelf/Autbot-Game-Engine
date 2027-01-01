@@ -608,8 +608,6 @@ fn blade_vertex(blade: u32, k: u32, entry: u32, nv: u32) -> VOut {
     // A meadow in good heart closes over its soil: no short blades among the long ones.
     let lush = select(smoothstep(0.35, 0.95, amount) * (1.0 - bunch), 0.0, cb.wood || cb.mown || crop >= 0);
     height *= 1.0 + lush * (1.05 - 0.60 * r2);
-    // (a short blade of a tussock is a thin one: as wide as the long ones it was a stump cut off square)
-    if (crop < 0 && !cb.mown) { width *= mix(1.0, mix(0.45, 1.0, smoothstep(0.10, 0.42, height)), bunch); }
     if (culm) { height = height * 1.25 + 0.16 * tb.tall * sea.w; lean *= 0.35; width *= 0.42; }
     // (however rich the meadow, its grasses flower at about a man's hip, not over his head)
     let most = 0.95 * tb.tall * PL.bodies[0u].tint_a.w * sea.w;

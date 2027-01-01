@@ -2640,7 +2640,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var tongues = 0.0;
     let open_dry = smoothstep(0.3, 0.6, max(bs.b.w, bs.e.w));
     if (bio && dist > 2.0 && dist < mix(160.0, 900.0, step(0.001, open_dry)) && forest < 0.5) {
-        tongues = (0.16 * tnoise3(wp, 1, 2u, 0x831u).x * (1.0 - smoothstep(0.8, 2.5, fpm)) + 0.13 * tnoise3(wp, 1, 0u, 0x832u).x * (1.0 - smoothstep(0.25, 0.8, fpm)) + 0.10 * tnoise3(wp, 5, 0u, 0x833u).x * (1.0 - smoothstep(0.05, 0.2, fpm))) * mix(0.6 * (1.0 - smoothstep(80.0, 160.0, dist)), 1.0, open_dry) * (1.0 - smoothstep(0.2, 0.5, forest));
+        tongues = (0.16 * tnoise3(wp, 1, 2u, 0x831u).x * (1.0 - smoothstep(0.8, 2.5, fpm)) + 0.13 * tnoise3(wp, 1, 0u, 0x832u).x * (1.0 - smoothstep(0.25, 0.8, fpm)) + 0.10 * tnoise3(wp, 5, 0u, 0x833u).x * (1.0 - smoothstep(0.05, 0.2, fpm))) * mix(0.6 * (1.0 - smoothstep(80.0, 160.0, dist)) * (1.0 - smoothstep(0.45, 0.75, bs.a.w)), 1.0, open_dry) * (1.0 - smoothstep(0.2, 0.5, forest));
     }
     let under_lava = bio && i.clim.z > 0.38 && slope < 0.30 && tended.x <= 0.0 && (!VOLC_CODE || g_volc.x >= 1.0) && (!wet_world || h > wl + 1.5);
     // (on level ground the turf ends over bare rock in tufts and crumbs: a smooth rim was modelled in clay)
