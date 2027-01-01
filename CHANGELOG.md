@@ -120,6 +120,25 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Salt, lava and desert rock seen close by
+- Salt pans: the crust breaks along its seams into thin shards, each with a lean of its own, here in a row, there fallen flat or
+  gone; the plates between are dirtied by dust and brine. They were smooth folds like a bedsheet.
+- Lava underfoot: cracks break in a jagged line, sagging plates lie in slabs, the skin is dragged into ropes that run across the
+  flow, and clinker is made of broken pieces of two sizes with holes between them.
+- Rock pavement: joints run straighter, in two directions, at uneven distances and of every width, and mostly filled with dust.
+- In dry country loose chips are pieces of the rock they lie on, where smooth black pebbles lay in little groups.
+- Moss cushions are flat pads in olive, straw and brown.
+
+### Bog floors and turf
+- The floor of a bog is moss in hummocks, rusty red, ochre and green, with straw where it dries out and dark peat between, instead of one brown carpet.
+- Turf where hardly a blade stands (coasts, worn ground) has straw, short green and dark gaps, and meadows seen from some 40 m keep their single tufts instead of looking smeared.
+
+### Rock pavement, salt pans, heath
+- Bedrock that lies bare on level ground (rocky deserts, heaths, rocky coasts) is drawn as rock pavement: sheets of stone weathered back from one another, joints that open and close, pits, and sand in the hollows. Before, the scan of a cliff was laid flat and looked like a floor of planks.
+- Salt pans have a crust of plates with raised white rims, dusty plates and damp grey stretches.
+- Heather close by is made of cushions and sprigs, not flat purple patches.
+- Sand, gravel and salt in the dry end in ragged tongues instead of smooth outlines.
+
 ### Stones in brooks
 - Lava fields look like lava: flows of different age with lobed fronts, plates with gaping joints and ropes, heaps of
   clinker, lichen, rust, and grass in the gaps. They had been one even purple-grey sheet.
@@ -1311,7 +1330,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Contact shade reads the lie of the ground right beside low edges: hardly a dark line is left along the foot of paths that lie on it.
 - Old towns: kitchen gardens are beds of dug earth with rows of cabbages, leeks, salad, seedlings and beans on poles
   (`src/architect/gardens.rs`), two or three kinds to a bed and trodden gaps between them; they were flat olive slabs. Hedges have
-  an uneven outline, and boughs and gaps that still show from the air.
+  an uneven outline, and boughs and gaps that still show from the air. From 95 m on both are drawn with a fraction of the triangles.
 - Old towns: footpaths between houses lie in the grass instead of on it: no step along them, earth as dull as the lawn's own, thin grass at their edges.
 - Old towns: ways to doors and yards of bare earth have no ruled edge any more, the grass closes over them, and they follow the land
   instead of standing out over a slope. An earth lane ends under the stones of the street it runs into. The bare strip along the foot of a house is left
@@ -3546,6 +3565,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
 
+### Guests in restaurants have a lit and a shaded side
+- The people at the tables behind a restaurant's window are shaded as round bodies under the lamp over their table: face, chest and
+  arm towards it are bright, the back is dark, and it gets dim below the table top. By day the shade is softer.
+
+### Open shops in bazaars have stock
+- The open shops of bazaars and Roman streets show jars, baskets, sacks, crates and folded cloth on their counters and shelves
+  (`kit_market::stock`), a potter's or a draper's for instance, in place of plain coloured boxes. Their awnings are cloth in muted
+  colours.
+
 ### Market halls with something to sell
 - The counters under a market hall are board tables on trestles, some under a cloth that hangs in folds with a band along its hem, with baskets, crates, sacks, jars or folded cloth on them and more waiting below. They were plain boxes in one colour. The stalls on market squares and inside the hall have the same goods, under a roof of sewn cloth.
 - Restaurants after dark: brighter lamps, more light on the tables, darker walls.
@@ -3911,6 +3939,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Leaves keep their shape in the wind: in a gust the tip of a leaf was blown further than its stalk, which drew the leaves of near bushes and saplings out into flat streaks and off their twigs. Wood, twigs and leaves now sway as one, and each leaf flutters in its own time. Near spruces have twice the shoots, with shorter needles.
 - Spruce twigs up close: needles two centimetres long and a millimetre wide stand all round the twig, each its own green and paler from below; before, they were as long as a finger. Sapling leaves are a duller olive, and tufts of dry grass no longer glow like lamps against a low sun.
 - Low plants no longer glow gold in a meadow that lies in the shade of a hill at sunset. Tufts of tall and dry grass have blades of 2 to 4 mm and differ in height, width and lean. Living grass lets more of a low sun through. Willow leaves differ in length and angle, and boughs right before the eye show their bark.
+- Tall grass shades its own feet: against a low sun the tips of a meadow shine while the soil, the short blades and the low
+  plants under them lie in the dark (`sward_sun` in `shaders/lighting.wgsl`). The underside of a bough at arm's length takes
+  light from the needles round it and shows its bark.
 - A leaf too near the eye for its size goes as a whole; before, it filled a corner of the view as a brown plank or hung there
   half see-through. Leaves at arm's length show their finer veins and a pale cut edge.
 

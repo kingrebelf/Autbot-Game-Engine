@@ -1524,7 +1524,7 @@ fn meadow_mosaic(wp: WPos, px: f32, w: f32, drift: f32, kept: f32, sun: vec3f) -
         c *= 1.0 + (0.42 - 0.27 * kept) * u.x;
         g += u.yzw * (0.05 * w);
         // (and the crisp grain of single tufts: blots alone, seen at a slant, looked smeared)
-        let sw3 = kept * (1.0 - smoothstep(0.10, 0.34, px));
+        let sw3 = (0.55 + 0.45 * kept) * (1.0 - smoothstep(0.10, 0.34, px));
         if (sw3 > 0.0) {
             let v = tnoise3(wp, 3, 0u, 0x7c4u);
             c *= 1.0 + sw3 * (0.25 * smoothstep(-0.10, 0.25, v.x) - 0.23 * smoothstep(0.0, 0.32, -v.x) - 0.01);
@@ -1807,8 +1807,8 @@ fn cells3n(p: WPos, k: i32, n: u32, s: u32) -> CellN {
 // ones brown-grey and spotted with lichen. Some froze as smooth plates, bulged and cracked, with the skin dragged into ropes;
 // others broke into clinker, heap on heap of sharp lumps. Cinder is rusty in places, and in the gaps, most along the field's
 // edge, grass has taken hold. `px`: metres under a pixel; `rim`: 1 at the edge of the field, 0 well inside it.
-struct LavaGround { alb: vec3f, g: vec3f, shut: f32, rough: f32 };
-fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
+struct LavaGround { alb: vec3f, g: vec3f, shut: f32, rough: f32, raw: f32 };
+fn lava_ground(wp: WPos, px: f32, rim: f32, ub: vec3f) -> LavaGround {
     let b1 = tnoise3(wp, 1, 5u, 0x7d1u);
     let b2 = tnoise3(wp, 1, 3u, 0x7d2u);
     let c1 = tnoise3(wp, 1, 1u, 0x7d3u);
@@ -1836,7 +1836,20 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
     // plates: cracked from edge to edge, bulged between the cracks
     let plate_w = (1.0 - clinker) * (1.0 - smoothstep(0.7, 2.6, px));
     if (plate_w > 0.0) {
-        let c = cells3n(wpos_add(wp, (b2.yzw + 0.5 * c1.yzw) * 0.5), 1, 3u, 0x7ddu);
+        // (stone breaks in a jagged line: bent by broad noise alone the cracks were drawn with a felt pen)
+        let near_c = 1.0 - smoothstep(0.03, 0.12, px);
+        var jag = vec3f(0.0);
+        if (near_c > 0.0) { jag = tnoise3(wp, 3, 0u, 0x852u).yzw * (0.085 * near_c) + tnoise3(wp, 13, 0u, 0x853u).yzw * (0.022 * near_c); }
+        let c = cells3n(wpos_add(wp, (b2.yzw + 0.5 * c1.yzw) * 0.5 + jag), 1, 3u, 0x7ddu);
+        // where a plate sagged or was pushed up it broke again, into slabs a step or two across that lie at a slant
+        let crushed = plate_w * near_c * smoothstep(0.02, 0.22, 0.6 * b2.x + 0.5 * c1.x + 0.4 * (c.id - 0.5));
+        if (crushed > 0.0) {
+            let e = cells3n(wpos_add(wp, c1.yzw * 0.25 + jag * 0.55), 1, 0u, 0x854u);
+            let lean = vec3f(e.id, fract(e.id * 7.3), fract(e.id * 13.7)) * 2.0 - 1.0;
+            g += lean * (0.34 * crushed);
+            shut = max(shut, 0.85 * crushed * (1.0 - smoothstep(0.004, 0.02 + 0.10 * fract(e.id2 * e.id * 9.1) * e.id2 + px, e.d)));
+            tone += 0.30 * (e.id2 - 0.5) * crushed;
+        }
         let open = 0.015 + 0.05 * smoothstep(-0.2, 0.6, b2.x);
         // (some joints gape, most are a hairline: all alike they were the cracks of dry mud)
         let torn = smoothstep(0.40, 0.75, fract((c.id + c.id2) * 5.37) + 0.35 * b2.x);
@@ -1849,9 +1862,16 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
         // ropes: the skin of a flow dragged into folds a hand wide, curved like the tide's lines
         let rope_w = plate_w * (1.0 - smoothstep(0.012, 0.04, px)) * smoothstep(0.10, 0.40, b2.x + 0.5 * b1.x + 0.3 * c1.x);
         if (rope_w > 0.0) {
-            let r = 30.0 * c1.x + 120.0 * b2.x;
-            g += (c1.yzw * 15.0 + b2.yzw * 15.0) * (0.016 * cos(r) * rope_w);
-            shut = max(shut, 0.40 * rope_w * smoothstep(0.2, 1.0, -sin(r)));
+            // (they run across the flow and bend with it. Lines of equal height of a noise alone closed into rings, a fingerprint)
+            let l = lattice(wp, 1, 2u, vec3i(0));
+            let ax = abs(ub);
+            var k = vec3f(23.0, 17.0, 0.0);
+            if (ax.y >= ax.x && ax.y >= ax.z) { k = vec3f(23.0, 0.0, 17.0); } else if (ax.x >= ax.z) { k = vec3f(0.0, 23.0, 17.0); }
+            k *= 6.2831853;
+            let r = dot(k, l.f) + 110.0 * b2.x + 24.0 * c1.x;
+            let run = k * 0.25 + b2.yzw * (110.0 / 8.0) + c1.yzw * 12.0;
+            g += run * (0.55 * cos(r) * rope_w / max(length(run), 20.0));
+            shut = max(shut, 0.40 * rope_w * smoothstep(0.3, 1.0, -sin(r)));
         }
     }
     // clinker: lumps of every size, black between them
@@ -1869,6 +1889,24 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
             let c3 = tnoise3(wp, 5, 0u, 0x7d5u);
             lump += 0.50 * c3.x * w3;
             g += c3.yzw * (0.45 * clinker * w3);
+            // (broken pieces with faces and edges, a head and a fist across: noise alone was a stain on sand)
+            let near_k = 1.0 - smoothstep(0.02, 0.08, px);
+            if (near_k > 0.0) {
+                let here = clinker * near_k;
+                let c6 = tnoise3(wp, 19, 0u, 0x856u);
+                let q = cells3n(wpos_add(wp, c3.yzw * 0.07 + c6.yzw * 0.015), 5, 1u, 0x855u);
+                let p = cells3n(wpos_add(wp, c6.yzw * 0.022), 9, 0u, 0x857u);
+                let lean = vec3f(q.id, fract(q.id * 7.3), fract(q.id * 13.7)) * 2.0 - 1.0;
+                let lean2 = vec3f(p.id, fract(p.id * 7.3), fract(p.id * 13.7)) * 2.0 - 1.0;
+                // (some lie whole, between others that broke small; the rest is rubble with deep holes in it)
+                let small = smoothstep(0.35, 0.65, fract(q.id * 5.1) + 0.3 * c3.x);
+                g += (lean * (1.1 - 0.5 * small) + lean2 * (0.25 + 0.75 * small) + c6.yzw * 0.25) * here;
+                let hole = smoothstep(0.55, 0.80, fract(p.id * 11.3)) * small;
+                let gap_q = 1.0 - smoothstep(0.02, 0.05 + 0.30 * fract(q.id2 * 3.7) + 2.5 * px, q.d);
+                let gap_p = (1.0 - smoothstep(0.02, 0.10 + 0.30 * p.id2 + 9.0 * px, p.d)) * (0.15 + 0.85 * small);
+                shut = max(shut, here * max(max(0.85 * gap_q, 0.80 * gap_p), 0.85 * hole));
+                tone += (0.35 * (q.id2 - 0.5) + 0.35 * small * (p.id2 - 0.5) - 0.22) * here;
+            }
         }
         shut = max(shut, 0.80 * clinker * smoothstep(0.05, 0.60, -lump));
         tone += 0.28 * clinker * lump;
@@ -1878,8 +1916,9 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
     if (w4 > 0.0) {
         let c4 = tnoise3(wp, 23, 0u, 0x7d6u);
         let c5 = tnoise3(wp, 61, 0u, 0x7d7u);
-        g += (c4.yzw * 0.22 + c5.yzw * 0.20) * w4;
-        tone += (0.16 * c4.x + 0.14 * c5.x) * w4;
+        let raw = mix(0.35, 1.0, clinker);
+        g += (c4.yzw * 0.22 + c5.yzw * 0.20) * (w4 * raw);
+        tone += (0.16 * c4.x + 0.14 * c5.x) * (w4 * raw);
     }
     tone = clamp(tone, 0.0, 1.2);
     var o: LavaGround;
@@ -1887,7 +1926,10 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
     // lichen on what has lain long, in spots that run together; rust where it was cinder
     let lichen = smoothstep(0.30, 0.95, tone + 0.45 * b2.x + 0.35 * c1.x * fine1) * (1.0 - 0.8 * shut);
     o.alb = mix(o.alb, vec3f(0.108, 0.110, 0.090), 0.42 * lichen);
-    o.alb = mix(o.alb, vec3f(0.092, 0.048, 0.034), 0.60 * smoothstep(0.30, 0.75, b1.x * 0.8 + 0.5 * b2.x));
+    // (gathered round a few old vents and along the fronts, one large and many small: evenly sprinkled spots were confetti)
+    let vent = tnoise3(wp, 1, 8u, 0x851u).x;
+    let rusty = 2.0 * vent - 1.02 + 0.50 * b1.x + 0.60 * b2.x + 0.22 * c1.x * fine1 + 0.40 * foot * smoothstep(-0.05, 0.25, vent);
+    o.alb = mix(o.alb, vec3f(0.080, 0.050, 0.038), 0.50 * smoothstep(0.0, 0.45, rusty));
     // (tuft by tuft: a smooth outline was spilt paint)
     let tuft_w = 1.0 - smoothstep(0.10, 0.50, px);
     var tuft = 0.0;
@@ -1897,7 +1939,81 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
     o.alb = mix(o.alb, mix(vec3f(0.112, 0.096, 0.048), vec3f(0.040, 0.046, 0.022), smoothstep(-0.2, 0.4, b2.x + 0.6 * c1.x)) * (1.0 + 0.5 * c1.x * fine1 + 1.3 * tuft), 0.90 * plants);
     o.g = g * (1.0 - 0.6 * plants);
     o.shut = shut * (1.0 - 0.7 * plants);
-    o.rough = mix(0.72, 0.93, max(clinker, plants));
+    o.raw = max(clinker, plants);
+    o.rough = mix(0.60, 0.93, o.raw);
+    return o;
+}
+
+// Bedrock that lies bare on level ground: sheets of stone a hand thick, one weathered back from the next, parted by two ways of
+// joints that come and go, pitted, with sand or earth in the hollows and the cracks. (The scan of a cliff laid flat was a floor of
+// planks, and from the air a tiled roof.) `at`: metres east and south, in a square of `wrap` metres that repeats without a seam.
+struct Pavement { tone: f32, g: vec3f, shut: f32, fill: f32, old: f32 };
+fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
+    let b1 = tnoise3(wp, 1, 5u, 0x811u);
+    let b2 = tnoise3(wp, 1, 3u, 0x812u);
+    let c1 = tnoise3(wp, 1, 1u, 0x813u);
+    let fine1 = 1.0 - smoothstep(0.5, 1.6, px);
+    let w3 = 1.0 - smoothstep(0.05, 0.20, px);
+    var c3 = vec4f(0.0);
+    if (w3 > 0.0) { c3 = tnoise3(wp, 5, 0u, 0x814u) * w3; }
+    var o: Pavement;
+    // the sheets: lines of equal height of a slow noise, chipped along their edges
+    let q = 5.2 * b1.x + 1.5 * b2.x + 0.22 * c1.x * fine1 + 0.05 * c3.x;
+    // (a noise gives its slope per cell: here per metre)
+    let gq = b1.yzw * (5.2 / 32.0) + b2.yzw * (1.5 / 8.0) + c1.yzw * (0.11 * fine1);
+    let rate = max(length(gq), 0.03);
+    let sheet = floor(q);
+    let f = q - sheet;
+    let id = fract(sin(sheet * 12.9898) * 43758.547);
+    // metres to the edge this sheet lies under (ahead) and to the one it ends in itself
+    let to_up = (1.0 - f) / rate;
+    let to_edge = f / rate;
+    let w = 0.045 + 0.6 * px;
+    // (an edge stands for some strides, sinks away under dust and comes up again: an even line all round looked drawn)
+    let high = smoothstep(-0.20, 0.45, 0.8 * b2.x + 0.9 * c1.x * fine1);
+    let step_w = high * (1.0 - smoothstep(0.5, 2.0, px));
+    o.g = (gq / rate) * (0.75 * step_w * exp2(-to_edge / w));
+    o.g += b2.yzw * 0.25 + c1.yzw * (0.16 * fine1) + c3.yzw * 0.05;
+    o.shut = mix(0.62, 0.34, smoothstep(0.02, 0.10, px)) * step_w * exp2(-to_up / (1.6 * w));
+    let wide = smoothstep(0.08, 0.5, px);
+    o.tone = 1.0 + (0.08 + 0.12 * wide) * (id - 0.5) + 0.22 * b2.x * (1.0 - 0.6 * wide) + 0.20 * c1.x * fine1 + 0.16 * c3.x;
+    // the joints
+    let jw = 1.0 - smoothstep(0.10, 0.45, px);
+    if (jw > 0.0) {
+        let bend = vec2f(b1.y, b1.w) * 2.0 + vec2f(0.35 * b2.x + 0.16 * c1.y, 0.16 * c1.x + 0.35 * b2.y) + vec2f(c3.y, c3.w) * 0.014;
+        let p = (at + bend) * (1.0 / wrap);
+        let j = vec2f(dot(p, vec2f(71.0, 23.0)), dot(p, vec2f(-29.0, 103.0)));
+        let gap = vec2f(wrap / 74.6, wrap / 107.0);
+        // (they come at uneven distances, and no two are as wide: master joints, hairlines, and some that never opened)
+        let jn = floor(j);
+        let jr = fract(sin(jn * vec2f(12.9898, 78.233) + vec2f(1.3, 4.7)) * 43758.547);
+        let d = abs(fract(j) - 0.25 - 0.5 * fract(jr * 17.0)) * gap;
+        let size = max(jr * jr * 2.2 - 0.12, vec2f(0.0));
+        // (a joint runs some metres, closes, and another opens beside it)
+        let run = smoothstep(vec2f(0.05), vec2f(0.35), vec2f(tnoise3(wp, 1, 4u, 0x815u).x, tnoise3(wp, 1, 4u, 0x816u).x) + 0.35 * vec2f(c1.x, -c1.x));
+        let open = run * min(size, vec2f(1.3)) * (0.006 + 0.032 * smoothstep(-0.2, 0.6, 0.5 * b2.x + 0.5 * c1.x + 0.25 * c3.x) + 0.006 * c3.x * (1.0 - smoothstep(0.02, 0.06, px)));
+        let cut = (1.0 - smoothstep(open * 0.4, open + 0.7 * px, d)) * step(vec2f(0.02), run) * min(size * 2.5, vec2f(1.0)) * min(vec2f(1.0), (open + 0.012) / (0.7 * px + 0.012));
+        let c = max(cut.x, cut.y) * jw;
+        // (most have filled with dust: only here and there one looks down into the dark)
+        o.shut = max(o.shut, c * (0.34 + 0.34 * smoothstep(0.0, 0.5, c1.x - 0.5 * b2.x)));
+        // (their lips are worn round and paler)
+        o.tone += 0.10 * jw * max(run.x * exp2(-d.x * 9.0), run.y * exp2(-d.y * 9.0));
+    }
+    // the stone's own grain, and pits where it has weathered
+    let w4 = 1.0 - smoothstep(0.010, 0.040, px);
+    if (w4 > 0.0) {
+        let c4 = tnoise3(wp, 23, 0u, 0x817u);
+        o.g += c4.yzw * (0.10 * w4);
+        o.tone += 0.10 * c4.x * w4;
+        let pit = smoothstep(0.36, 0.60, c4.x + 0.18 * c3.x + 0.35 * b2.x - 0.12) * w4;
+        o.shut = max(o.shut, 0.24 * pit);
+    }
+    // what has blown and washed into the hollows, grain by grain at its rim
+    var rag = 0.30 * c3.x;
+    let w5 = 1.0 - smoothstep(0.02, 0.10, px);
+    if (w5 > 0.0) { rag += 0.20 * tnoise3(wp, 17, 0u, 0x818u).x * w5; }
+    o.fill = smoothstep(0.10 - 0.25 * wide, 0.22 + 0.45 * wide, -0.75 * c1.x * fine1 - 0.55 * b2.x + 0.30 * b1.x + rag + 0.30 * step_w * exp2(-to_up / 0.35) - 0.16);
+    o.old = smoothstep(0.15, 0.75, id * 0.20 + 0.15 + 0.8 * b2.x + 0.45 * c1.x * fine1 + 0.35 * c3.x) * (1.0 - 0.55 * wide);
     return o;
 }
 
@@ -2491,6 +2607,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     rock_w = max(rock_w, smoothstep(0.30, 0.40, tri_slope + 0.06 * (var2 - 0.5)) * (1.0 - tended.y) * (1.0 - bs.b.w));
     rock_w = frayed(rock_w, fray_r - 0.4 * bed, max(mid, rill_w));
     // (a lava field has a look of its own, laid over everything further down: nothing of the rock and scree under it shows)
+    // (blown sand, gravel and crust end in tongues and thin sheets, with islands of one in the other: with a smooth outline they
+    // were spilt paint, seen from the air above all)
+    var tongues = 0.0;
+    if (bio && dist > 2.0 && dist < 900.0 && max(bs.b.w, bs.e.w) > 0.3) {
+        tongues = (0.16 * tnoise3(wp, 1, 2u, 0x831u).x * (1.0 - smoothstep(0.8, 2.5, fpm)) + 0.13 * tnoise3(wp, 1, 0u, 0x832u).x * (1.0 - smoothstep(0.25, 0.8, fpm)) + 0.10 * tnoise3(wp, 5, 0u, 0x833u).x * (1.0 - smoothstep(0.05, 0.2, fpm))) * smoothstep(0.3, 0.6, max(bs.b.w, bs.e.w));
+    }
     let under_lava = bio && i.clim.z > 0.38 && slope < 0.30 && tended.x <= 0.0 && (!VOLC_CODE || g_volc.x >= 1.0) && (!wet_world || h > wl + 1.5);
     if (under_lava) { rock_w = 0.0; }
     // A brook carries its own banks along: earth, gravel and stones over whatever rock lies below. Bare rock shows where the
@@ -2529,6 +2651,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (wet_world && dist < 160.0 && h > wl - 0.5 && h < wl + 5.0) {
         hs += max(0.25 + 1.5 * tnoise3(wp, 1, 1u, 0x531u).x + 0.9 * tnoise3(wp, 3, 0u, 0x532u).x * (1.0 - smoothstep(30.0, 70.0, dist)), -0.3) * rim * (1.0 - smoothstep(80.0, 160.0, dist));
     }
+    hs += 2.4 * tongues * rim;
     var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1 - 0.14 * bs.b.w) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 * (1.0 - tended.y) + select(0.0, (1.0 - smoothstep(wl + 0.8 * rim, wl + 2.6 * rim, hs + var2 * rim)) * strand, wet_world), 0.0, 1.0);
     // scree chutes in the gullies of high ground, and scree fields above the trees
     let scree_far = smoothstep(0.42, 0.80, gul_w * (-gv) * 0.30 + alp * 0.85 + slope * 1.4 + (var2 - 0.5) * 0.3) * max(gul_w, alp) * 0.9;
@@ -2545,7 +2668,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // widens and it covers less, where the biome has grass to show between them; nobody leaves stones in a lawn)
     if (bio) {
         let pf = smoothstep(25.0, 200.0, dist) * smoothstep(0.02, 0.35, bs.a.w);
-        peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10 - 0.14 * pf, 0.10 + 0.14 * pf, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * mix(0.9, 0.5, pf) * (1.0 - tended.y));
+        peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10 - 0.14 * pf, 0.10 + 0.14 * pf, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x) + 2.0 * tongues) * mix(0.9, 0.5, pf) * (1.0 - tended.y));
     }
     // (a coast of sand is sand down to the water, with shingle on a stretch here and there: a few stones laid over all of it
     // by their height came up in the troughs of the ripples, patches of black combs all over the beach)
@@ -2829,7 +2952,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     g.a = vec4f(mix(g.a.rgb * mix(0.82, 1.0, smoothstep(2.0, 14.0, dist)), canopy_c, max(blade_w, far_w * 0.9) * 0.80), g.a.a);
     var bare_w = 0.0;
     var scrub_w = 0.0;
-    var crack = 0.0;      // sun cracks in dry mud and the seams of a salt crust
+    var crust_g = vec3f(0.0);   // relief of a salt crust's rims and of a bog's hummocks (body space)
     if (bio) {
         g.a = vec4f(g.a.rgb * bs.a.rgb, g.a.a);
         if (verge > 0.0) { g.a = vec4f(mix(g.a.rgb, dot(g.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(0.95, 1.06, 0.46), 0.60 * verge), g.a.a); }
@@ -2864,7 +2987,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (the edge is ragged, grass thinning over a few metres rather than a cut line: var1 roughs it up)
         // (and wider still further off, where one pixel spans the whole fringe)
         let bfar = smoothstep(25.0, 200.0, dist);
-        bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10 + 0.22 * cured * hollow);
+        bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10 + 0.22 * cured * hollow + 2.2 * tongues);
         bare_w *= 1.0 - 0.85 * verge;
         if (bare_w > 0.0) {
             var br: GroundTex;
@@ -2885,16 +3008,58 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // a slip face is fresh, loose sand at the angle of repose: a shade deeper than the wind-packed flats
             tone *= 1.0 - 0.2 * sandy * smoothstep(0.07, 0.13, slope);
             // a salt crust is not blown sand: no ripples, but polygons a metre or two across with raised seams
-            let salt = sandy * smoothstep(0.55, 0.70, dot(bs.b.rgb, vec3f(0.3, 0.6, 0.1))) * smoothstep(0.5, 0.9, bs.e.w);
+            let salt = sandy * smoothstep(0.45, 0.62, dot(bs.b.rgb, vec3f(0.3, 0.6, 0.1))) * smoothstep(0.5, 0.9, bs.e.w);
             let flat_w = 1.0 - smoothstep(0.03, 0.09, slope);
-            let salt_w = salt * flat_w * (1.0 - smoothstep(0.02, 0.07, fpx));
+            let salt_w = salt * flat_w;
+            var crust = vec3f(1.0);
             if (salt_w > 0.0) {
-                let cs = cells3(wp, 1, 1u, 64u);
-                let seam = 1.0 - smoothstep(0.0, 0.07, cs.x);
-                tone *= 1.0 + salt_w * (0.10 * seam + 0.07 * (cs.y - 0.5));
-                crack = -0.5 * seam * salt_w;
+                // The crust grows until its plates push against each other and break: along their seams stand thin shards a few
+                // centimetres high, tilted every way, here in a row, there fallen flat or gone. Dust and mud dirty the plates,
+                // brine comes up in damp grey stretches; only what broke lately is white.
+                let s1 = tnoise3(wp, 1, 5u, 0x834u);
+                let s2 = tnoise3(wp, 1, 2u, 0x835u);
+                let see = 1.0 - smoothstep(0.08, 0.40, fpm);
+                let damp = smoothstep(0.05, 0.50, s1.x + 0.35 * s2.x);
+                crust = mix(mix(vec3f(0.95, 0.91, 0.84), vec3f(0.76, 0.68, 0.57), smoothstep(-0.35, 0.40, 0.8 * s2.x - 0.6 * s1.x)), vec3f(0.60, 0.55, 0.49), 0.8 * damp);
+                if (see > 0.0) {
+                    let s3 = tnoise3(wp, 5, 0u, 0x836u);
+                    let close = 1.0 - smoothstep(0.010, 0.045, fpm);
+                    var s4 = vec4f(0.0);
+                    if (close > 0.0) { s4 = tnoise3(wp, 19, 0u, 0x838u) * close; }
+                    let c = cells3n(wpos_add(wp, s2.yzw * 0.22 + s3.yzw * 0.045 + s4.yzw * 0.012), 1, 1u, 0x837u);
+                    let m_ = c.d * 2.0;
+                    // how near a seam, and how much of it stands
+                    let stands = smoothstep(-0.10, 0.25, 0.55 * s2.x + 0.75 * s3.x + 0.5 * (fract(c.id + c.id2) - 0.45));
+                    let belt = (0.05 + 0.13 * stands) * (1.0 + 0.9 * s3.x);
+                    var tip = 0.0;
+                    var g = s3.yzw * 0.10 + s4.yzw * 0.10;
+                    if (close > 0.0 && m_ < 2.0 * belt) {
+                        // the shards: pieces a hand wide, each with a lean of its own
+                        let h = cells3n(wpos_add(wp, s4.yzw * 0.022), 15, 0u, 0x839u);
+                        let in_belt = smoothstep(1.7 * belt, 0.5 * belt, m_ + 0.05 * (h.id - 0.5)) * stands * close;
+                        let lean = vec3f(h.id, fract(h.id * 7.3), fract(h.id * 13.7)) * 2.0 - 1.0;
+                        g += (c.dir * (0.55 * (h.id2 - 0.2)) + lean * 0.42 + s4.yzw * 0.30) * in_belt;
+                        let gapd = (1.0 - smoothstep(0.02, 0.16 + 15.0 * fpm, h.d)) * smoothstep(0.1, 0.7, h.id2) * in_belt;
+                        tip = in_belt * smoothstep(0.25, 0.8, fract(h.id * 5.1));
+                        crust *= 1.0 - 0.45 * gapd - 0.10 * in_belt * (1.0 - tip);
+                    }
+                    // the seam itself, a crack where nothing stands
+                    let wide = 0.014 + 0.014 * stands + 0.5 * fpm;
+                    let seam = exp2(-pow(m_ / wide, 2.0)) * see * min(1.0, 0.06 / wide);
+                    tip = max(tip, seam * stands);
+                    g += c.dir * (0.9 * stands * seam);
+                    crust *= 1.0 + 0.16 * (c.id - 0.5) + 0.12 * s3.x + 0.10 * s4.x;
+                    crust = mix(crust, vec3f(1.06, 1.05, 1.03), 0.70 * tip);
+                    crust *= 1.0 - 0.40 * seam * (1.0 - stands);
+                    // (salt blooms over the plate beside its seam)
+                    crust = mix(crust, vec3f(1.0, 0.98, 0.94), 0.35 * see * exp2(-m_ / 0.22) * (0.5 + 0.5 * stands));
+                    crust_g = g * (see * salt_w);
+                    let ub = up * rot;
+                    crust_g -= ub * dot(crust_g, ub);
+                }
             }
-            br.a = vec4f(bs.b.rgb * clamp(br.a.rgb, vec3f(0.25), vec3f(2.2)) * tone * mix(0.86 + 0.28 * var1, 0.93 + 0.14 * var1, sandy), br.a.a);
+            br.a = vec4f(bs.b.rgb * clamp(mix(br.a.rgb, crust * mix(vec3f(1.0), br.a.rgb, 0.12), salt_w), vec3f(0.25), vec3f(2.2)) * tone * mix(0.86 + 0.28 * var1, 0.93 + 0.14 * var1, sandy), br.a.a);
+            if (salt_w > 0.0) { br.w *= 1.0 - 0.92 * salt_w; }
             // Seen from further off a bare patch in grassland is not clean soil: tufts, moss and dead grass cover
             // part of it and the soil shows through in between, so its colour sits between the two and its edge is
             // soft. Up close the height blend keeps the soil and turf apart crisply; past about 30 m the patch fades
@@ -2910,6 +3075,37 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let lin_k = smoothstep(18.0, 60.0, dist);
             g = GroundTex(mix(hb.a, lin.a, lin_k), mix(hb.b, lin.b, lin_k), mix(hb.w, lin.w, lin_k));
         }
+        // The floor of a bog is no earth but moss: hummocks a stride across, ochre and rusty red on their crowns, green on their
+        // sides, pale straw where it dries out, and dark peat water standing between them. (It was one brown carpet.)
+        let peaty = smoothstep(0.09, 0.24, bs.e.z) * smoothstep(1.06, 1.18, bs.a.r / max(bs.a.g, 0.05)) * (1.0 - smoothstep(0.2, 0.5, bs.e.w)) * (1.0 - bare_w) * (1.0 - smoothstep(45.0, 110.0, dist)) * (1.0 - tended.y);
+        // (and where hardly a blade stands the turf is a worn mat: thatch, moss and short green in spots, dark between them)
+        let mat = (1.0 - 0.35 * smoothstep(0.35, 0.60, bs.a.w)) * (1.0 - smoothstep(0.2, 0.5, bs.e.w)) * (1.0 - bare_w) * (1.0 - smoothstep(0.1, 0.4, forest)) * (1.0 - smoothstep(45.0, 110.0, dist)) * (1.0 - tended.y) * (1.0 - peaty);
+        if (peaty + mat > 0.01) {
+            let m1 = tnoise3(wp, 1, 2u, 0x841u);
+            let m2 = tnoise3(wp, 1, 0u, 0x842u);
+            let w3 = 1.0 - smoothstep(0.05, 0.20, fpm);
+            let w4 = 1.0 - smoothstep(0.008, 0.035, fpm);
+            var m3 = vec4f(0.0);
+            var m4 = vec4f(0.0);
+            if (w3 > 0.0) { m3 = tnoise3(wp, 5, 0u, 0x843u) * w3; }
+            if (w4 > 0.0) { m4 = tnoise3(wp, 41, 0u, 0x844u) * w4; }
+            let high = 0.5 * m1.x + 0.75 * m2.x + 0.25 * m3.x;
+            let kind = m1.y * 0.5 + 0.7 * m3.x + 0.35 * m2.w;
+            var c = mix(vec3f(0.062, 0.070, 0.020), vec3f(0.132, 0.112, 0.036), smoothstep(-0.20, 0.30, high + 0.3 * kind));
+            c = mix(c, vec3f(0.092, 0.044, 0.024), 0.72 * smoothstep(0.05, 0.40, high + 0.55 * kind - 0.10));
+            c = mix(c, vec3f(0.190, 0.168, 0.090), 0.70 * smoothstep(0.15, 0.50, 0.9 * m2.y + 0.5 * m3.x - 0.4 * kind));
+            let low = smoothstep(0.10, 0.42, -high + 0.10 * m3.x);
+            c = mix(c, vec3f(0.026, 0.020, 0.012), 0.85 * low);
+            c *= (1.0 + 0.45 * m3.x + 0.95 * m4.x) * (0.75 + 0.5 * g.a.a);
+            g.a = vec4f(mix(g.a.rgb, max(c, vec3f(0.006)), 0.90 * peaty), g.a.a);
+            if (mat > 0.0) {
+                let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
+                let t = mix(mix(k * vec3f(0.92, 1.12, 0.50), k * vec3f(1.75, 1.45, 0.86), smoothstep(-0.05, 0.40, 0.7 * m2.x + 0.6 * m3.x + 0.4 * m1.y)), k * vec3f(0.66, 0.62, 0.42), 0.8 * low);
+                g.a = vec4f(mix(g.a.rgb, t * max(1.0 + 0.55 * m3.x + 0.85 * m4.x, 0.25), mat), g.a.a);
+            }
+            crust_g += (m1.yzw * 0.12 + m2.yzw * 0.42 + m3.yzw * 0.42 + m4.yzw * 0.26) * ((peaty + 0.6 * mat) * (1.0 - 0.6 * low));
+            crust_g -= (up * rot) * dot(crust_g, up * rot);
+        }
         // Low woody cover between the grass: heather, sage, maquis, dwarf shrubs. Clumps a metre
         // or two across (the lumps of the ground are the clumps), gathered in drifts of 10 to 50 m.
         if (bs.f.w > 0.0) {
@@ -2919,8 +3115,23 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // the air it is a soft darker tone in the grass, not a blot cut out of it.
             let sfar = smoothstep(20.0, 140.0, dist);
             let sedge = 0.05 + 0.17 * sfar;
-            scrub_w = smoothstep(st - sedge, st + sedge, var1 * 0.55 + patch_n * 0.25 + (tuss * 0.5 + 0.5) * 0.2 + sward * 0.08);
-            let sc = bs.f.rgb * (0.72 + 0.56 * var2) * mix(1.0, 0.55 + 0.9 * g.a.a, near_w);
+            // (close by it is cushions a hand or two wide with black gaps between them, and sprigs in them: brown and dull green
+            // at the root, the colour only at the tips. In one colour with a smooth outline it was felt laid on the grass.)
+            var cushion = vec4f(0.0);
+            var sprig = 0.0;
+            let s_near = 1.0 - smoothstep(30.0, 70.0, dist);
+            if (s_near > 0.0) {
+                cushion = tnoise3(wp, 3, 0u, 0x821u) * s_near;
+                sprig = (0.6 * tnoise3(wp, 13, 0u, 0x822u).x + 0.6 * tnoise3(wp, 37, 0u, 0x823u).x * (1.0 - smoothstep(0.01, 0.04, fpm))) * (1.0 - smoothstep(0.04, 0.16, fpm)) * s_near;
+            }
+            scrub_w = smoothstep(st - sedge, st + sedge, var1 * 0.55 + patch_n * 0.25 + (tuss * 0.5 + 0.5) * 0.2 + sward * 0.08 + 0.26 * cushion.x + 0.22 * sprig - 0.03 * s_near);
+            var sc = bs.f.rgb * (0.72 + 0.56 * var2) * mix(1.0, 0.55 + 0.9 * g.a.a, near_w);
+            if (s_near > 0.0) {
+                let k = dot(bs.f.rgb, vec3f(0.3, 0.6, 0.1));
+                let tip = smoothstep(0.05, 0.60, sprig + 0.5 * cushion.x);
+                let own = mix(mix(k * vec3f(0.95, 1.05, 0.62), k * vec3f(1.55, 1.12, 0.70), smoothstep(0.35, 0.65, var2 + 0.5 * cushion.x)), bs.f.rgb * 1.4, 0.55 * tip);
+                sc = mix(sc, own * (0.42 + 1.05 * smoothstep(-0.35, 0.40, cushion.x + 0.8 * sprig)), s_near);
+            }
             g.a = vec4f(mix(g.a.rgb, sc, scrub_w * mix(0.82, mix(0.50, bush, mid), sfar)), g.a.a);
             lump_g *= 1.0 + 1.4 * scrub_w;
         }
@@ -3062,7 +3273,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Bedrock where nothing loose can stay (from about 40 degrees).
     var strata_n = geo_n;
     var strata_w = 0.0;
-    var joint_g = vec3f(0.0);   // relief of opened rock joints (body space)
+    var joint_g = -crust_g;   // relief of opened rock joints and of a salt crust (body space)
     // height covered by a pixel: what the beds have to stay wider than. From the distance and the
     // angles, not from screen derivatives of the height (those are constant over each mesh triangle,
     // and everything faded by them showed the triangles as blocks).
@@ -3070,6 +3281,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var bed_y = h;
     // how strongly this rock is bedded
     let rk_bed = dot(rk_k, vec4f(0.10, 1.0, 0.75, 0.15));
+    // (where it lies level it is a pavement of its own: rock_pavement)
+    let pave = (1.0 - smoothstep(0.07, 0.16, lay_slope)) * (1.0 - smoothstep(0.10, 0.22, slope));
+    let p3_flat = p3;
+    var pave_shut = 0.0;
     if (rock_w > 0.0) {
         // always projected from the sides: beds stay level whichever way the face looks
         var rk0: GroundTex;
@@ -3098,8 +3313,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // following its contours)
             yb += i.slow.x * 110.0 * i.mesa.y;
             var broken = 0.0;
-            // ledges wander and break off along the face
-            {
+            // ledges wander and break off along the face (a level pavement has none)
+            if (pave < 1.0) {
                 let wob = vnoise3(wp, 3, 3u, 46u);
                 // (sandstone is laid flat: its beds wander a third as much, or they read as wind ripples)
                 yb += wob.x * 0.30 * (1.0 - 0.65 * rk_k.z);
@@ -3152,7 +3367,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         var rk_h = 1.0;
         var rk_on = 0.0;
         {
-            let depth = ground_relief(rk_l) * relief_near * smoothstep(0.5, 0.85, rock_w);
+            let depth = ground_relief(rk_l) * relief_near * smoothstep(0.5, 0.85, rock_w) * (1.0 - pave);
             if (depth > 0.001) {
                 rk_on = clamp(depth / 0.002, 0.0, 1.0);
                 let wx = side_share(lay_n);
@@ -3184,8 +3399,24 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // on the flatter parts of a rock slab a side projection stretches into streaks:
         // there the rock is laid from above instead
         let rside = st_side;
-        if (rside < 1.0) { rk0 = ground_layer(rk_l, p3.xz + rk_ot, d3x.xz, d3y.xz, near_w, 1.0); }
-        var rk = ground_steep_o(rk_l, rk0, p3, d3x, d3y, lay_n, near_w, rside, 1.0, rk_ox, rk_oz);
+        if (rside < 1.0 && pave < 1.0) { rk0 = ground_layer(rk_l, p3.xz + rk_ot, d3x.xz, d3y.xz, near_w, 1.0); }
+        var rk = rk0;
+        if (pave < 1.0) { rk = ground_steep_o(rk_l, rk0, p3, d3x, d3y, lay_n, near_w, rside, 1.0, rk_ox, rk_oz); }
+        var pave_fill = 0.0;
+        if (pave > 0.0) {
+            let pv = rock_pavement(wp, p3_flat.xz * tile_far, wrap, fpm);
+            let sc = ground_layer(G_DESERT, uv_top, dxf, dyf, near_w, FAR_SOFT);
+            let k = vec3f(0.3, 0.6, 0.1);
+            let grain = mix(1.0, clamp(dot(sc.a.rgb, k) / dot(ground_tone(G_DESERT), k), 0.5, 1.6), 0.75 * near_w);
+            // (old faces carry a dark skin: varnish in the dry, grey lichen elsewhere)
+            let skin = mix(vec3f(0.80, 0.84, 0.80), vec3f(0.72, 0.62, 0.58), smoothstep(0.3, 0.8, bs.e.w));
+            let col = ground_tone(rk_l) * clamp(pv.tone, 0.4, 1.6) * mix(vec3f(1.0), skin, 0.70 * pv.old) * (grain * (1.0 - 0.85 * pv.shut));
+            rk = GroundTex(mix(rk.a, vec4f(col, sc.a.a), pave), mix(rk.b, vec4f(sc.b.xyz, sc.b.w * (1.0 - 0.5 * pv.shut)), pave), mix(rk.w, sc.w * 0.6, pave));
+            pave_fill = pave * pv.fill;
+            pave_shut = pave * pv.shut * rock_w * (1.0 - pv.fill);
+            let ub = up * rot;
+            joint_g -= (pv.g - ub * dot(pv.g, ub)) * (pave * rock_w * (1.0 - pv.fill));
+        }
         // the floor of a joint sees a slit of sky
         {
             let cav = 1.0 - 0.55 * rk_on * pow(1.0 - rk_h, 1.5);
@@ -3233,7 +3464,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         }
         if (plain > 0.0) { rk.a = vec4f(mix(rk.a.rgb, ground_tone(rk_l) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), plain), rk.a.a); }
         // beyond the reach of the outcrop meshes their ledges and shadowed undersides are painted in
-        let blk_w = smoothstep(120.0, 260.0, dist) * (1.0 - smoothstep(2500.0, 5000.0, dist)) * (1.0 - 0.9 * massive);
+        let blk_w = (1.0 - pave) * smoothstep(120.0, 260.0, dist) * (1.0 - smoothstep(2500.0, 5000.0, dist)) * (1.0 - 0.9 * massive);
         if (blk_w > 0.0) {
             let blk = cellular3(wpos_add(wp, (up * rot) * (h * 2.0)), 1, 3u, 44u); // flattened cells: ledges, not cobbles
             // (each ledge a shade of its own with a thin dark undercut; the cells used to be dark all
@@ -3334,9 +3565,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (rock that breaks through level ground: from further off its ledges and the earth between them run into each other.
         // Chosen flake by flake, by the blurred scan, they painted open land like camouflage when seen from the air)
         let level_k = smoothstep(25.0, 80.0, dist) * (1.0 - smoothstep(0.08, 0.20, slope));
+        let rock_u = rock_w;
+        rock_w *= 1.0 - pave_fill;
         let hr = hblend(g, rk, rock_w);
         g = GroundTex(mix(hr.a, mix(g.a, rk.a, rock_w), level_k), mix(hr.b, mix(g.b, rk.b, rock_w), level_k), mix(hr.w, mix(g.w, rk.w, rock_w), level_k));
         // stones and moss cushions buried under the rock must not emboss it (bedrock looked scaly)
+        rock_w = rock_u;
         proud *= 1.0 - rock_w;
         if (rock_moss > 0.0) {
             // moss in irregular cushions (0.5 to 2 m), not block by block
@@ -4294,7 +4528,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // From the air: a mosaic of tall and short grass with clear edges, and tussocks, rushes and knee-high shrubs dotted
         // over it. A meadow with nothing between the tufts and the hummocks is green paint from 100 m up. (At most
         // three noise lookups and one of the texture.)
-        let aw = sward_far * smoothstep(mix(45.0, 18.0, tended.y), mix(140.0, 55.0, tended.y), dist);
+        let aw = sward_far * smoothstep(mix(24.0, 18.0, tended.y), mix(70.0, 55.0, tended.y), dist);
         if (aw > 0.01) {
             let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5, tended.y, G.sun_dir.xyz * rot);
             m.albedo *= mo.tint;
@@ -4316,29 +4550,21 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // damp hollows: darker, slightly glossier litter
     m.albedo *= 1.0 - 0.18 * hollow * (1.0 - snow_amt);
     m.roughness = mix(m.roughness, 0.6, hollow * 0.25);
-    // sun cracks: a dark gap with lit and shaded lips (seams of salt stand up instead)
-    if (crack != 0.0) {
-        let ax = dpdx(i.rel);
-        let ay = dpdy(i.rel);
-        var gw = ax * (dpdx(crack) / max(dot(ax, ax), 1e-9)) + ay * (dpdy(crack) / max(dot(ay, ay), 1e-9));
-        gw -= geo_n * dot(gw, geo_n);
-        n = normalize(n + gw * (min(1.0, 0.9 / max(length(gw), 1e-4)) * 0.02));
-    }
     var lava_dip = 0.0;
     var lava_w = 0.0;
     if (bio && i.clim.z > 0.30) {
         lava_w = smoothstep(0.30, 0.38, i.clim.z) * (1.0 - vsf.x) * (1.0 - snow_amt) * (1.0 - tended.x) * (1.0 - smoothstep(0.30, 0.60, slope)) * (1.0 - sand_w);
         if (wet_world) { lava_w *= smoothstep(wl - 1.5, wl - 0.2, h); }
         if (lava_w > 0.0) {
-            let lv = lava_ground(wp, fpm, 1.0 - smoothstep(0.345, 0.40, i.clim.z));
+            let lv = lava_ground(wp, fpm, 1.0 - smoothstep(0.345, 0.40, i.clim.z), up * rot);
             var lg = rot * lv.g;
             var grain = 1.0;
             if (near_w > 0.0) {
                 // (close by its skin is that of the photographed stone: light and dark and relief, not its colour)
                 let sc = ground_layer(G_DESERT, uv_top, dxf, dyf, near_w, FAR_SOFT);
                 let k = vec3f(0.3, 0.6, 0.1);
-                grain = mix(1.0, clamp(pow(dot(sc.a.rgb, k) / dot(ground_tone(G_DESERT), k), 1.1), 0.5, 1.6), near_w);
-                lg -= sc.w * (0.6 * near_w);
+                grain = mix(1.0, clamp(pow(dot(sc.a.rgb, k) / dot(ground_tone(G_DESERT), k), 1.1), 0.5, 1.6), near_w * mix(0.45, 1.0, lv.raw));
+                lg -= sc.w * (near_w * mix(0.25, 0.6, lv.raw));
             }
             lg -= up * dot(lg, up);
             n = normalize(mix(n, normalize(geo_n - lg), lava_w));
@@ -4381,8 +4607,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
     m.sun = mix(m.sun, 1.0, ice_w);
     // (at noon the slopes of drifts are all lit alike: what shows them is that their hollows see less light)
     m.sun = mix(m.sun, 1.0, lava_w);
-    m.sun *= 1.0 - max(snow_dip, lava_dip);
-    m.ao *= 1.0 - max(snow_dip, lava_dip);
+    let dips = max(max(snow_dip, lava_dip), pave_shut * (1.0 - snow_amt));
+    m.sun *= 1.0 - dips;
+    m.ao *= 1.0 - dips;
+    // A low sun does not reach the soil of a meadow: it shone gold between blades that stood in the shade themselves.
+    // (near by, where the blades are drawn; further off this ground stands for their tops)
+    if (dist < 60.0 && G.sun_dir.y < 0.6 && G.misc.y > 20.0) {
+        let stands = select(1.0, smoothstep(0.15, 0.6, bs.a.w) * bs.c.w, bio) * (1.0 - forest) * (1.0 - tended.y) * (1.0 - snow_amt) * (1.0 - pool_w) * (1.0 - smoothstep(0.13, 0.23, slope));
+        if (stands > 0.05) { m.sun *= mix(sward_sun(0.38 * stands * grass_mask(b, wp)), 1.0, smoothstep(25.0, 60.0, dist)); }
+    }
     // Overhanging beds of a sandstone wall: the soft rock under a thick bed is eaten back, and the bed's lip throws a
     // shade on it as deep as the sun stands high.
     let lip_w = rock_w * rk_k.z * smoothstep(0.24, 0.42, max(slope, tri_slope)) * smoothstep(60.0, 180.0, dist) * (1.0 - snow_amt) * (1.0 - ice_w) * (1.0 - vsf.x);

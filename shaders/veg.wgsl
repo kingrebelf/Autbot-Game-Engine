@@ -1670,11 +1670,17 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     // Pebbles of cold country are split by frost, not worn round: flatter, and bedded deeper in the snow or gravel. (Their faces
     // are struck in veg_material.)
     var frost = 0.0;
+    var chip = 0.0;
     if (mat == MAT_TRIPLANAR && ai == 28u && !in_river) {
         let ax = tile_aux[id / TILE_CAP];
         if (ax.c.z > 0.0) { frost = 1.0 - smoothstep(0.30, 0.45, ax.c.x + ax.c.y * inst.pos.y); }
+        // (and in the dry they are chips of the rock they lie on, split by heat: no water has rolled them)
+        chip = smoothstep(0.30, 0.50, ax.a.x + ax.a.y * inst.pos.x + ax.a.z * inst.pos.z);
+        frost = max(frost, chip);
         vp = vec3f(vp.x * (1.0 + 0.25 * frost), vp.y * (1.0 - 0.35 * frost) - 0.007 * frost, vp.z);
     }
+    // (a moss cushion is a flat pad, not a bun)
+    if (mat == MAT_TRIPLANAR && ai == 29u) { vp.y *= 0.28 + 0.27 * rand_u(sid * 43u + 3u); }
     if (mat == MAT_LEAF && ((v.flags >> 20u) & 0xffu) == 8u) {
         // tufts of tall grass and bunch grass: no two alike. One stands narrow, the next has fallen open or is combed over to
         // one side, one is half as tall as its neighbour.
@@ -1704,7 +1710,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     var o: VOut;
     o.imp = vec4f(0.0);
     o.imp_r = vec2f(abs(lp.x), -1.0);
-    if (mat == MAT_LEAF && arch.bound.z < 3.0) { o.imp.z = 1.0; }
+    if (mat == MAT_LEAF && arch.bound.z < 3.0) { o.imp.z = 1.0 + max(rp.y, 0.0); } // (and how high over its foot)
     o.basis = vec3f(cs, 0.0, sn);
     if (mat == MAT_IMPOSTOR) {
         // Billboard around the trunk axis, facing the camera (or the sun when casting shadows).
@@ -1938,7 +1944,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             if (q > 0.55) { hue = vec3f(1.55, 1.12, 0.94); }
             if (q > 0.70) { hue = vec3f(1.12, 0.94, 0.98); }
             if (q > 0.85) { hue = vec3f(0.80, 0.86, 0.85); }
-            o.basis = mix(mix(grey, o.basis, 0.45), clamp(grey, vec3f(0.75), vec3f(1.15)) * hue, select(0.30, 0.90, in_river));
+            o.basis = mix(mix(grey, o.basis, mix(0.45, 0.95, chip)), clamp(grey, vec3f(0.75), vec3f(1.15)) * hue, select(0.30 - 0.20 * chip, 0.90, in_river));
         }
         // (how far over the river's level this point is, in metres, plus ten: Instance::in_water)
         o.color.b = select(0.0, 10.0 + rp.y - (f32(bitcast<u32>(inst.pos.y) & 0xffu) * (1.8 / 255.0) - 0.6), in_river);
@@ -1959,11 +1965,17 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     }
     // (frost blocks lie where snow does: less than no moss tells veg_material to lay a cap of it on them)
     if (mat == MAT_TRIPLANAR && (inst.packed & 0x3fu) == 61u) { o.color.g = -1.0; }
+    // (a pebble is too low for the stained foot of a boulder: it was black all over)
+    if (mat == MAT_TRIPLANAR && ai == 28u && !in_river) { o.color.b = -max(frost, 0.01); }
+    if (mat == MAT_TRIPLANAR && ai == 29u) {
+        // (olive, straw or brown like the moss of the floor round it, not one bright green)
+        o.color.r *= 0.68 + 0.30 * rand_u(sid * 47u + 1u);
+        o.basis *= mix(vec3f(1.05, 0.98, 1.10), vec3f(1.42, 1.04, 1.25), rand_u(sid * 71u + 2u));
+    }
     if (frost > 0.0) {
-        o.color.b = -frost;
         // (half of a handful lies under the snow, another half each time: six dark beads in one pattern looked dropped there)
         if (rand_u(sid * 67u + u32(v.uv.x * 16.0 + 0.5) * 101u) < 0.5 * frost) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
-        o.basis = mix(o.basis, vec3f(dot(o.basis, vec3f(0.3, 0.6, 0.1))) * vec3f(1.55, 1.50, 1.42), 0.6 * frost);
+        o.basis = mix(o.basis, vec3f(dot(o.basis, vec3f(0.3, 0.6, 0.1))) * vec3f(1.55, 1.50, 1.42), 0.6 * max(frost - chip, 0.0));
     }
     // (layer 4 of the plain-colour material: the stones of the low-poly art style)
     if (mat == MAT_CAP && layer == 4u) { o.color *= max(vec3f(1.0) + AX.b.rgb * 1.3, vec3f(0.10)); }
@@ -2525,7 +2537,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             gx1 = f1.zy; gx2 = f2.zy; gy1 = f1.xz; gy2 = f2.xz; gz1 = f1.xy; gz2 = f2.xy;
         }
         // (a pebble split by frost: each part of the round mesh takes the direction of the nearest of its own fourteen faces)
-        if (layer == SURF_ROCK && i.color.b < 0.0) {
+        if (layer == SURF_ROCK && i.color.b < -0.05) {
             var face = m.normal;
             var near_f = -1.0;
             let own = i.seed * 61u + u32(i.uv.x * 16.0 + 0.5) * 7919u;
@@ -2589,7 +2601,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
                 m.albedo = mix(m.albedo, hue_s * mix(lum, 0.24, 0.4), 0.45 * small.x);
                 m.albedo = mix(m.albedo, hue_b * mix(lum, 0.27, 0.5) * (0.8 + 0.4 * a.a), 0.5 * big.x);
             }
-            let foot = (1.0 - smoothstep(0.04, 0.32, i.opos.y + 0.12 * drift)) * select(1.0, 0.0, i.color.b > 0.0);
+            let foot = (1.0 - smoothstep(0.04, 0.32, i.opos.y + 0.12 * drift)) * select(1.0, 0.0, i.color.b != 0.0);
             m.albedo *= mix(vec3f(1.0), vec3f(0.62, 0.55, 0.47), 0.7 * foot);
         }
         // (ground agent) bedrock carries the terrain rock's own tone (its mean weathering factor), nothing per object
@@ -2658,7 +2670,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             m.normal = normalize(mix(m.normal, perturb(geo, dp1, dp2, gy1 * 2.0, gy2 * 2.0, unpack_normal(mb, 1.0)), moss));
             m.roughness = mix(m.roughness, 0.95, moss);
         }
-        if (!bedrock && layer != SURF_LITTER) { m.albedo *= mix(0.6, 1.0, smoothstep(0.0, 0.3, i.opos.y)); } // (ground agent) outcrops are buried: no dark foot
+        if (!bedrock && layer != SURF_LITTER) { m.albedo *= mix(0.6, 1.0, smoothstep(0.0, select(0.3, 0.04, layer == SURF_ROCK && i.color.b < 0.0), i.opos.y)); } // (ground agent) outcrops are buried: no dark foot
         m.ao = i.ao * mix(b.w, 1.0, moss * 0.5) * (1.0 - 0.5 * pow(1.0 - rock_h, 1.5));
     } else {
         // MAT_CAP and anything else: plain vertex colour
@@ -2734,11 +2746,20 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // (broad leaves hand the light on far more than needles do: at noon the shaded half of a maple is a full mid green)
         let broad = f32(((i.mat >> 8u) & 0xffu) < 4u && (i.mat & 0xffu) == MAT_LEAF);
         s.leak = mix(0.10, mix(0.34, 0.44, broad), blend) * (1.0 - m.canopy);
+        var among = 1.0; // (what the grass round a low plant lets through of a low sun)
         // (a crown catches the sun over the shade it stands in and hands it down; a tuft of grass in the shade of a hill does not:
         // it glowed gold in a meadow the sun had left)
         // (herbs, bushes and saplings neither, once the sun is low: imp.z marks them, see vs)
         if (i.basis.y > 2.5) { s.leak = 0.0; }
-        if ((i.mat & 0xffu) == MAT_LEAF && i.imp.z > 0.5) { s.leak *= smoothstep(0.15, 0.45, G.sun_dir.y); }
+        if ((i.mat & 0xffu) == MAT_LEAF && i.imp.z > 0.5) {
+            s.leak *= smoothstep(0.15, 0.45, G.sun_dir.y);
+            // (and in the open it stands among grass as high as itself: a low sun reaches its top, not its foot)
+            if (G.sun_dir.y < 0.6 && i.imp.z < 1.4) {
+                let open = smoothstep(0.5, 0.9, sky_visibility(i.rel, s.up, i.clip.xy, 1.0));
+                among = mix(1.0, sward_sun(0.5 * (1.4 - i.imp.z)), open);
+                s.sun_occ *= among;
+            }
+        }
         // (a turned leaf has lost its chlorophyll: the light that comes through it is warm, not green)
         // (light that has gone through a leaf has met its green twice as long as light thrown back: yellow-green and
         // strong, brighter than the lit side of the same leaf; hardly any comes through a needle)
@@ -2751,6 +2772,8 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         let thin = mix(mix(0.22, 0.42, broad), 1.0, smoothstep(0.45, 0.95, height01)) * mix(1.0, 0.33, unshaded);
         let even = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.12 + 0.88 * m.translucency) * 1.7 * thin;
         s.trans = mix(glow * m.translucency, even, blend) * (1.0 - m.canopy);
+        // (nor does the glow of the sky round that sun: it lit brown blades from behind like embers)
+        s.trans *= mix(0.25, 1.0, among);
         // (a tuft of cured grass is a bundle: the straws behind shade those before them, or it glows like a lamp in a dark meadow)
         if (i.basis.y > 2.5) { s.trans *= mix(1.0, 0.42, i.basis.x); }
         // leaves deep in the crown or near the ground see little open sky
@@ -2762,17 +2785,18 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // trunks stand under the canopy, in light that has come through leaves: not the blue of the open sky
         if ((i.mat & 0xffu) == MAT_BARK) { s.albedo *= mix(vec3f(1.06, 1.0, 0.90), vec3f(1.03, 1.0, 0.95), height01); }
         s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
-        // (a bough right before the eye: what light finds its way between the twigs still shows its bark, never a black pipe)
-        let at_hand = 1.0 - smoothstep(2.0, 6.0, length(i.rel));
-        if ((i.mat & 0xffu) == MAT_BARK && at_hand > 0.0) {
-            s.sky_vis = max(s.sky_vis, 0.50 * at_hand);
-            s.ao = max(s.ao, 0.62 * at_hand);
-        }
         // the crown over a trunk is not the only one: neighbours close the sky as well, which the map of the
         // canopy knows (lit() reads it for ground that faces up only; a trunk or a boulder stands on that ground)
         let mb = i.mat & 0xffu;
         if (mb == MAT_BARK || mb == MAT_TRIPLANAR) {
             s.sky_vis = min(s.sky_vis, mix(0.12, 1.0, sky_visibility(i.rel + m.normal * 0.8, s.up, i.clip.xy, s.sky_vis)));
+        }
+        // (a bough right before the eye: what light finds its way between the twigs still shows its bark, never a black pipe. After the
+        // canopy's own shade, which took it all away again)
+        let at_hand = 1.0 - smoothstep(2.0, 6.0, length(i.rel));
+        if ((i.mat & 0xffu) == MAT_BARK && at_hand > 0.0) {
+            s.sky_vis = max(s.sky_vis, 0.50 * at_hand);
+            s.ao = max(s.ao, 0.62 * at_hand);
         }
         // (ground agent) litter, cones and mushrooms lie on the floor under whatever stands above them
         // (not the solids of the low-poly art style, layers 2 and 3: those are whole trees and stones)
@@ -2791,6 +2815,12 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     // puts the sunward half of the crown in light and the far half in its own shade.
     g_place_snow = i.imp_r.y;
     var col = lit(s, i.rel + m.depth, i.clip.xy);
+    // (the underside of a bough at arm's length: the needles round it are full of light and hand it on from every side,
+    // which neither the sky over it nor the ground under it accounts for: it was a black pipe among lit shoots)
+    if ((i.mat & 0xffu) == MAT_BARK && length(i.rel) < 6.0) {
+        let near = 1.0 - smoothstep(2.0, 6.0, length(i.rel));
+        col += s.albedo * sky_ambient(vec3f(0.0, 1.0, 0.0)) * vec3f(0.96, 1.0, 0.80) * sky_day(s.up) * (near * 0.55 * s.sky_vis * s.ao * (0.6 - 0.4 * s.n.y));
+    }
     return apply_fog(col, i.rel);
 }
 

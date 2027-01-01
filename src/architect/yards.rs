@@ -66,19 +66,25 @@ impl Strip {
     }
 }
 
-pub fn yard(s: &YardSpec) -> Mesh {
+/// What a yard's name begins with when it has a `far` version: gardens and hedges are most of its triangles.
+pub const GARDEN: &str = "arch:yg";
+/// How far away (m) the middle of such a patch of town is when it changes to it.
+pub const FAR_FROM: f32 = 95.0;
+
+/// The mesh of a patch. `far`: garden rows and hedges without their single plants and leaves.
+pub fn yard(s: &YardSpec, far: bool) -> Mesh {
     let mut k = Kb::default();
     for t in &s.strips {
-        strip_mesh(&mut k, t, &s.region);
+        strip_mesh(&mut k, t, &s.region, far);
     }
     let mut m = k.m;
     for f in &s.fences {
-        m.append(&kit::fence(f));
+        m.append(&kit::fence_at(f, far));
     }
     m
 }
 
-fn strip_mesh(k: &mut Kb, t: &Strip, region: &str) {
+fn strip_mesh(k: &mut Kb, t: &Strip, region: &str, far: bool) {
     let paint = matches!(t.s.as_str(), "paint" | "seam");
     let m = match t.s.as_str() {
         // (road paint: like the asphalt under it it is drawn nearer in depth, or the asphalt would hide it)
@@ -98,7 +104,7 @@ fn strip_mesh(k: &mut Kb, t: &Strip, region: &str) {
         return;
     }
     if let Some(crop) = t.s.strip_prefix("crop:") {
-        return super::gardens::bed(k, &t.rows, crop.parse().unwrap_or(2));
+        return super::gardens::bed(k, &t.rows, crop.parse().unwrap_or(2), far);
     }
     let p = |i: usize, j: usize| Vec3::from(t.rows[i][j]);
     if let Some([o, d]) = t.joints.map(|j| j.map(Vec3::from)) {
@@ -977,8 +983,8 @@ impl Yards<'_, '_> {
                 }
             };
             let recipe = serde_json::to_value(&spec).unwrap_or_default();
-            let name = format!("arch:y{:x}", super::draw::fxhash(&recipe.to_string()));
-            pt.put_kit("yard", name, move || yard(&spec), origin, [0.0; 3], Vec3::ONE, [1.0; 3], false, json!({"kind": "yards", "kit": {"y": recipe}}));
+            let name = format!("{}{:x}", if spec.strips.iter().any(|s| s.s.starts_with("crop:")) || spec.fences.iter().any(|f| f.kind.ends_with("hedge")) { GARDEN } else { "arch:y" }, super::draw::fxhash(&recipe.to_string()));
+            pt.put_kit("yard", name, move || yard(&spec, false), origin, [0.0; 3], Vec3::ONE, [1.0; 3], false, json!({"kind": "yards", "kit": {"y": recipe}}));
         }
         for Plant(p, kind, size) in plants.into_iter().filter(|_| only.is_none()) {
             let y = pt.e.ground(p.x, p.y);
