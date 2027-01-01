@@ -1946,9 +1946,9 @@ fn lava_ground(wp: WPos, px: f32, rim: f32, ub: vec3f) -> LavaGround {
 
 // Bedrock that lies bare on level ground: sheets of stone a hand thick, one weathered back from the next, parted by two ways of
 // joints that come and go, pitted, with sand or earth in the hollows and the cracks. (The scan of a cliff laid flat was a floor of
-// planks, and from the air a tiled roof.) `at`: metres east and south, in a square of `wrap` metres that repeats without a seam.
+// planks, and from the air a tiled roof.) `sun`: the way to it, in body space; `at`: metres east and south, in a square of `wrap` metres that repeats without a seam.
 struct Pavement { tone: f32, g: vec3f, shut: f32, fill: f32, old: f32 };
-fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
+fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32, sun: vec3f) -> Pavement {
     let b1 = tnoise3(wp, 1, 5u, 0x811u);
     let b2 = tnoise3(wp, 1, 3u, 0x812u);
     let c1 = tnoise3(wp, 1, 1u, 0x813u);
@@ -2028,8 +2028,10 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
                 let on = smoothstep(rim - soft, rim + soft, r.d) * here;
                 let lean = vec3f(r.id, fract(r.id * 7.3), fract(r.id * 13.7)) * 2.0 - 1.0;
                 o.fill *= 1.0 - on;
-                o.shut = mix(max(o.shut, 0.55 * here * smoothstep(rim - 0.16 - soft, rim - 0.02, r.d)), 0.0, on);
-                o.tone = mix(o.tone, 0.95 + 0.50 * (fract(r.id * 3.3) - 0.4), on);
+                // (each throws its shadow to one side only: a dark line all round it was a drawing of a stone)
+                let lee = smoothstep(0.05, 0.60, -dot(r.dir, sun));
+                o.shut = mix(max(o.shut, 0.60 * here * lee * smoothstep(rim - 0.14 - soft, rim - 0.02, r.d)), 0.0, on);
+                o.tone = mix(o.tone, 1.02 + 0.60 * (fract(r.id * 3.3) - 0.4), on);
                 o.g = mix(o.g, lean * 0.55 + r.dir * (0.9 * exp2(-(r.d - rim) / 0.05)), on);
             }
         }
@@ -3438,7 +3440,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (pave < 1.0) { rk = ground_steep_o(rk_l, rk0, p3, d3x, d3y, lay_n, near_w, rside, 1.0, rk_ox, rk_oz); }
         var pave_fill = 0.0;
         if (pave > 0.0) {
-            let pv = rock_pavement(wp, p3_flat.xz * tile_far, wrap, fpm);
+            let pv = rock_pavement(wp, p3_flat.xz * tile_far, wrap, fpm, G.sun_dir.xyz * rot);
             let sc = ground_layer(G_DESERT, uv_top, dxf, dyf, near_w, FAR_SOFT);
             let k = vec3f(0.3, 0.6, 0.1);
             let grain = mix(1.0, clamp(dot(sc.a.rgb, k) / dot(ground_tone(G_DESERT), k), 0.5, 1.6), 0.75 * near_w);

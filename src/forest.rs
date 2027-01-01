@@ -1510,8 +1510,9 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     // (biomes) dry shrubland and stony desert: sagebrush in loose drifts, bunch grass between; they do not
                     // need turf under them, so the grass cover of the place does not thin them
                     (ARCH_SAGEBRUSH, if dry_open { (1.0 - forest) * (0.012 + 0.07 * fern_patch) * cw("sagebrush").min(3.0) } else { 0.0 }, 0.02, 0.7, 1.4),
+                    // (on a bog they are the tussocks of sedge and cotton grass between its pools, in groups)
                     // (and in a dry wood the straw tussocks stand where the sun comes through)
-                    (ARCH_BUNCHGRASS, if dry_open { ((1.0 - forest) * (0.03 + 0.10 * grass_patch) + forest * 0.32 * clump(5, 5, 0xe6, 0.24, 0.52) + sun * (0.13 + 0.34 * clump(5, 5, 0xe6, 0.42, 0.62))) * cw("bunchgrass").min(3.0) } else { 0.0 }, 0.0, 0.7, 1.5),
+                    (ARCH_BUNCHGRASS, if dry_open { ((1.0 - forest) * (0.03 + 0.10 * grass_patch + 0.11 * procgen::smoothstep(0.08, 0.20, pools) * clump(4, 5, 0xe7, 0.30, 0.55)) + forest * 0.32 * clump(5, 5, 0xe6, 0.24, 0.52) + sun * (0.13 + 0.34 * clump(5, 5, 0xe6, 0.42, 0.62))) * cw("bunchgrass").min(3.0) } else { 0.0 }, 0.0, 0.7, 1.5),
                 ];
                 // a glade: open meadow in the middle, tall grass and flowers towards the edge, then bramble, bushes and
                 // young trees in front of the first trunks
