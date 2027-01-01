@@ -1936,7 +1936,7 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
     o.g += b2.yzw * 0.25 + c1.yzw * (0.16 * fine1) + c3.yzw * 0.05;
     o.shut = mix(0.62, 0.34, smoothstep(0.02, 0.10, px)) * step_w * exp2(-to_up / (1.6 * w));
     let wide = smoothstep(0.08, 0.5, px);
-    o.tone = 1.0 + 0.24 * (id - 0.5) + 0.22 * b2.x * (1.0 - 0.6 * wide) + 0.20 * c1.x * fine1 + 0.16 * c3.x;
+    o.tone = 1.0 + (0.08 + 0.12 * wide) * (id - 0.5) + 0.22 * b2.x * (1.0 - 0.6 * wide) + 0.20 * c1.x * fine1 + 0.16 * c3.x;
     // the joints
     let jw = 1.0 - smoothstep(0.10, 0.45, px);
     if (jw > 0.0) {
@@ -1951,11 +1951,11 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
         let size = max(jr * jr * 2.2 - 0.12, vec2f(0.0));
         // (a joint runs some metres, closes, and another opens beside it)
         let run = smoothstep(vec2f(0.05), vec2f(0.35), vec2f(tnoise3(wp, 1, 4u, 0x815u).x, tnoise3(wp, 1, 4u, 0x816u).x) + 0.35 * vec2f(c1.x, -c1.x));
-        let open = run * size * (0.005 + 0.06 * smoothstep(-0.1, 0.6, 0.5 * b2.x + 0.6 * c1.x + 0.6 * c3.x) + 0.012 * c3.x);
+        let open = run * min(size, vec2f(1.3)) * (0.006 + 0.032 * smoothstep(-0.2, 0.6, 0.5 * b2.x + 0.5 * c1.x + 0.25 * c3.x) + 0.006 * c3.x * (1.0 - smoothstep(0.02, 0.06, px)));
         let cut = (1.0 - smoothstep(open * 0.4, open + 0.7 * px, d)) * step(vec2f(0.02), run) * min(size * 2.5, vec2f(1.0)) * min(vec2f(1.0), (open + 0.012) / (0.7 * px + 0.012));
         let c = max(cut.x, cut.y) * jw;
         // (most have filled with dust: only here and there one looks down into the dark)
-        o.shut = max(o.shut, c * (0.42 + 0.40 * smoothstep(0.0, 0.5, c1.x - 0.5 * b2.x)));
+        o.shut = max(o.shut, c * (0.34 + 0.34 * smoothstep(0.0, 0.5, c1.x - 0.5 * b2.x)));
         // (their lips are worn round and paler)
         o.tone += 0.10 * jw * max(run.x * exp2(-d.x * 9.0), run.y * exp2(-d.y * 9.0));
     }
@@ -1973,7 +1973,7 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
     let w5 = 1.0 - smoothstep(0.02, 0.10, px);
     if (w5 > 0.0) { rag += 0.20 * tnoise3(wp, 17, 0u, 0x818u).x * w5; }
     o.fill = smoothstep(0.10 - 0.25 * wide, 0.22 + 0.45 * wide, -0.75 * c1.x * fine1 - 0.55 * b2.x + 0.30 * b1.x + rag + 0.30 * step_w * exp2(-to_up / 0.35) - 0.16);
-    o.old = smoothstep(0.15, 0.75, id * 0.5 + 0.8 * b2.x + 0.45 * c1.x * fine1 + 0.35 * c3.x) * (1.0 - 0.55 * wide);
+    o.old = smoothstep(0.15, 0.75, id * 0.20 + 0.15 + 0.8 * b2.x + 0.45 * c1.x * fine1 + 0.35 * c3.x) * (1.0 - 0.55 * wide);
     return o;
 }
 
@@ -2995,17 +2995,17 @@ fn terrain_material(i0: VOut) -> GroundMat {
                     var g = s3.yzw * 0.10 + s4.yzw * 0.10;
                     if (close > 0.0 && m_ < 2.0 * belt) {
                         // the shards: pieces a hand wide, each with a lean of its own
-                        let h = cells3n(wpos_add(wp, s4.yzw * 0.02), 9, 0u, 0x839u);
+                        let h = cells3n(wpos_add(wp, s4.yzw * 0.022), 15, 0u, 0x839u);
                         let in_belt = smoothstep(1.7 * belt, 0.5 * belt, m_ + 0.05 * (h.id - 0.5)) * stands * close;
                         let lean = vec3f(h.id, fract(h.id * 7.3), fract(h.id * 13.7)) * 2.0 - 1.0;
-                        g += (c.dir * (0.5 * (h.id2 - 0.2)) + lean * 0.75) * in_belt;
-                        let gapd = (1.0 - smoothstep(0.02, 0.10 + 9.0 * fpm, h.d)) * in_belt;
+                        g += (c.dir * (0.55 * (h.id2 - 0.2)) + lean * 0.42 + s4.yzw * 0.30) * in_belt;
+                        let gapd = (1.0 - smoothstep(0.02, 0.16 + 15.0 * fpm, h.d)) * smoothstep(0.1, 0.7, h.id2) * in_belt;
                         tip = in_belt * smoothstep(0.25, 0.8, fract(h.id * 5.1));
-                        crust *= 1.0 - 0.50 * gapd - 0.16 * in_belt * (1.0 - tip);
+                        crust *= 1.0 - 0.45 * gapd - 0.10 * in_belt * (1.0 - tip);
                     }
                     // the seam itself, a crack where nothing stands
-                    let wide = 0.010 + 0.012 * stands + 0.5 * fpm;
-                    let seam = exp2(-pow(m_ / wide, 2.0)) * see * min(1.0, 0.035 / wide);
+                    let wide = 0.014 + 0.014 * stands + 0.5 * fpm;
+                    let seam = exp2(-pow(m_ / wide, 2.0)) * see * min(1.0, 0.06 / wide);
                     tip = max(tip, seam * stands);
                     g += c.dir * (0.9 * stands * seam);
                     crust *= 1.0 + 0.16 * (c.id - 0.5) + 0.12 * s3.x + 0.10 * s4.x;
@@ -3018,8 +3018,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
                     crust_g -= ub * dot(crust_g, ub);
                 }
             }
-            br.a = vec4f(bs.b.rgb * clamp(mix(br.a.rgb, crust * mix(vec3f(1.0), br.a.rgb, 0.35), salt_w), vec3f(0.25), vec3f(2.2)) * tone * mix(0.86 + 0.28 * var1, 0.93 + 0.14 * var1, sandy), br.a.a);
-            if (salt_w > 0.0) { br.w *= 1.0 - 0.75 * salt_w; }
+            br.a = vec4f(bs.b.rgb * clamp(mix(br.a.rgb, crust * mix(vec3f(1.0), br.a.rgb, 0.12), salt_w), vec3f(0.25), vec3f(2.2)) * tone * mix(0.86 + 0.28 * var1, 0.93 + 0.14 * var1, sandy), br.a.a);
+            if (salt_w > 0.0) { br.w *= 1.0 - 0.92 * salt_w; }
             // Seen from further off a bare patch in grassland is not clean soil: tufts, moss and dead grass cover
             // part of it and the soil shows through in between, so its colour sits between the two and its edge is
             // soft. Up close the height blend keeps the soil and turf apart crisply; past about 30 m the patch fades

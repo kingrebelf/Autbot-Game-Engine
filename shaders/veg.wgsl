@@ -1680,7 +1680,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         vp = vec3f(vp.x * (1.0 + 0.25 * frost), vp.y * (1.0 - 0.35 * frost) - 0.007 * frost, vp.z);
     }
     // (a moss cushion is a flat pad, not a bun)
-    if (mat == MAT_TRIPLANAR && ai == 29u) { vp.y *= 0.45 + 0.35 * rand_u(sid * 43u + 3u); }
+    if (mat == MAT_TRIPLANAR && ai == 29u) { vp.y *= 0.28 + 0.27 * rand_u(sid * 43u + 3u); }
     if (mat == MAT_LEAF && ((v.flags >> 20u) & 0xffu) == 8u) {
         // tufts of tall grass and bunch grass: no two alike. One stands narrow, the next has fallen open or is combed over to
         // one side, one is half as tall as its neighbour.
@@ -1967,7 +1967,11 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     if (mat == MAT_TRIPLANAR && (inst.packed & 0x3fu) == 61u) { o.color.g = -1.0; }
     // (a pebble is too low for the stained foot of a boulder: it was black all over)
     if (mat == MAT_TRIPLANAR && ai == 28u && !in_river) { o.color.b = -max(frost, 0.01); }
-    if (mat == MAT_TRIPLANAR && ai == 29u) { o.color.r *= 0.50 + 0.30 * rand_u(sid * 47u + 1u); }
+    if (mat == MAT_TRIPLANAR && ai == 29u) {
+        // (olive, straw or brown like the moss of the floor round it, not one bright green)
+        o.color.r *= 0.68 + 0.30 * rand_u(sid * 47u + 1u);
+        o.basis *= mix(vec3f(1.10, 1.02, 1.0), vec3f(1.95, 1.18, 1.05), rand_u(sid * 71u + 2u));
+    }
     if (frost > 0.0) {
         // (half of a handful lies under the snow, another half each time: six dark beads in one pattern looked dropped there)
         if (rand_u(sid * 67u + u32(v.uv.x * 16.0 + 0.5) * 101u) < 0.5 * frost) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
