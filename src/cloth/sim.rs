@@ -1066,6 +1066,29 @@ pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
             nt[k] += ft;
         }
     }
+    // (what hangs is straight along its pull: whatever makes it uneven runs down it as a fold. The humps of single cells
+    // were smoky blots on a robe in a raking sun)
+    if even.iter().any(|e| e.is_some()) {
+        ns.iter_mut().chain(&mut nt).for_each(|v| *v = v.normalize_or_zero());
+        let down: Vec<(usize, usize, f32)> = m
+            .edges
+            .iter()
+            .map(|e| (e.0 as usize, e.1 as usize))
+            .filter(|&(i, j)| even[m.part_of[i] as usize].is_some() && !m.sleeve[i] && !m.sleeve[j])
+            .map(|(i, j)| (i, j, (m.rest[j] - m.rest[i]).normalize_or_zero().y.powi(6)))
+            .filter(|e| e.2 > 0.05)
+            .collect();
+        for v in [&mut ns, &mut nt] {
+            for _ in 0..4 {
+                let mut sum: Vec<(Vec3, f32)> = v.iter().map(|q| (*q * 0.8, 0.8)).collect();
+                for &(i, j, w) in &down {
+                    sum[i] = (sum[i].0 + v[j] * w, sum[i].1 + w);
+                    sum[j] = (sum[j].0 + v[i] * w, sum[j].1 + w);
+                }
+                v.iter_mut().zip(&sum).for_each(|(q, s)| *q = s.0 / s.1);
+            }
+        }
+    }
     for i in 0..n {
         let d = (x[i] - st.target[i]) * fade;
         // (hair is lit by the outline of the whole head of it: ribbons lying every way have no common normal to turn)
