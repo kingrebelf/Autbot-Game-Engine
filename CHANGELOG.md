@@ -3964,6 +3964,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   light from the needles round it and shows its bark.
 - The edge of a stand of tall grass takes the low sun from the side: every tuft looks how far the grass goes on towards
   the sun (`stand_edge` in `shaders/grass.wgsl`), so the strip beside a road glows instead of going dark.
+- That light costs less: where a stand ends towards the sun is worked out once for a tuft in view (`stand_edge` in the pass that
+  gathers them, `shaders/grass.wgsl`) instead of at every corner of every blade, near by and under a low sun alone.
 - A leaf too near the eye for its size goes as a whole; before, it filled a corner of the view as a brown plank or hung there
   half see-through. Leaves at arm's length show their finer veins and a pale cut edge.
 
