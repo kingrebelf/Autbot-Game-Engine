@@ -2659,7 +2659,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (rock_w > 0.005 && rock_w < 0.995 && fpm < 0.8 && slope < 0.25) {
         let e1 = tnoise3(wp, 3, 1u, 0x873u).x * (1.0 - smoothstep(0.25, 0.8, fpm));
         let e2 = tnoise3(wp, 5, 0u, 0x874u).x * (1.0 - smoothstep(0.08, 0.25, fpm));
-        let e3 = crumbs(wp, fpm).z;
+        var e3 = 0.0;
+        if (fpm < 0.035) { e3 = tnoise3(wp, 43, 0u, 0x853u).x * (1.0 - smoothstep(0.008, 0.035, fpm)); }
         rock_w = mix(rock_w, smoothstep(0.34, 0.66, rock_w + 0.34 * e1 + 0.30 * e2 + 0.34 * e3), (1.0 - smoothstep(0.15, 0.25, slope)) * (1.0 - smoothstep(0.3, 0.8, fpm)));
     }
     if (under_lava) { rock_w = 0.0; }
@@ -3048,7 +3049,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // its thatch was a brown stain with a clean rim.) The same at the rim of any bare patch: turf, moss and peat thin out over
         // it. Not along water, where the grass is green to the ground; and nothing where the earth covers it all anyway.
         let bunchy = smoothstep(0.15, 0.45, bs.e.w) * (1.0 - 0.9 * smoothstep(0.30, 0.70, bs.a.w));
-        let strewn = select(0.0, max(bunchy, 0.85 * smoothstep(0.03, 0.45, bare_w) * (1.0 - 0.5 * smoothstep(0.45, 0.80, bs.a.w)) * (1.0 - smoothstep(0.3, 0.6, bs.b.w))) * (1.0 - tended.y) * (1.0 - verge) * (1.0 - smoothstep(0.10, 0.30, fpm)), fpm < 0.30 && bare_w < 0.98);
+        let strewn = select(0.0, max(bunchy, 0.85 * smoothstep(0.03, 0.45, bare_w) * (1.0 - 0.5 * smoothstep(0.45, 0.80, bs.a.w)) * (1.0 - smoothstep(0.3, 0.6, bs.b.w))) * (1.0 - tended.y) * (1.0 - verge) * (1.0 - smoothstep(0.10, 0.30, fpm)) * (1.0 - smoothstep(0.65, 0.85, bare_w)), fpm < 0.30 && bare_w < 0.85);
         if (strewn > 0.02) {
             let cr = crumbs(wp, fpm);
             let foot = smoothstep(0.02, 0.45, 0.9 * cr.x + 0.45 * cr.y + 0.25 * cr.z);
