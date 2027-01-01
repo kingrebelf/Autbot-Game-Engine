@@ -3006,7 +3006,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         }
         // The floor of a bog is no earth but moss: hummocks a stride across, ochre and rusty red on their crowns, green on their
         // sides, pale straw where it dries out, and dark peat water standing between them. (It was one brown carpet.)
-        let peaty = smoothstep(0.35, 0.65, bs.e.z) * smoothstep(1.06, 1.18, bs.a.r / max(bs.a.g, 0.05)) * (1.0 - smoothstep(0.2, 0.5, bs.e.w)) * (1.0 - bare_w) * (1.0 - smoothstep(45.0, 110.0, dist)) * (1.0 - tended.y);
+        let peaty = smoothstep(0.09, 0.24, bs.e.z) * smoothstep(1.06, 1.18, bs.a.r / max(bs.a.g, 0.05)) * (1.0 - smoothstep(0.2, 0.5, bs.e.w)) * (1.0 - bare_w) * (1.0 - smoothstep(45.0, 110.0, dist)) * (1.0 - tended.y);
         if (peaty > 0.0) {
             let m1 = tnoise3(wp, 1, 2u, 0x841u);
             let m2 = tnoise3(wp, 1, 0u, 0x842u);
