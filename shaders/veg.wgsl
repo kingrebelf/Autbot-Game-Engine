@@ -1729,7 +1729,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     if (frost > 0.0) {
         // (its faces are struck off the round mesh: the same ones veg_material lights it by)
         let own = sid * 61u + u32(v.uv.x * 16.0 + 0.5) * 7919u;
-        let fc = split_face(own, normalize(n));
+        let fc = split_face(own, normalize(trot * n));
         rp -= n * (v.uv.y * scale * frost * clamp(1.0 - 1.0 / max(fc.w, 1.0), 0.0, 0.45));
     }
     var o: VOut;
