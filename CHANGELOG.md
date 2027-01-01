@@ -120,6 +120,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Still pools, coastal slabs, bog moss
+- No surf breaks in a pool at the end of an inlet any more: waves come in only where the sea lies open on three of eight sides
+  (drawing and physics alike).
+- Bare slabs in wet country are grey with weather, with dark mould and moss between them, not orange and pale like camouflage.
+- The floor of a bog has the structure and relief of real moss, and fewer loose cushions lie on it.
+
 ### Salt, lava and desert rock seen close by
 - Salt pans: the crust breaks along its seams into thin shards, each with a lean of its own, here in a row, there fallen flat or
   gone; the plates between are dirtied by dust and brine. They were smooth folds like a bedsheet.
@@ -4122,6 +4128,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   everyday kimonos are of cotton (silk is rare).
 - People: a kimono's fronts cross, left over right: the band of the collar runs on into the sash and the front's edge goes down
   to the hem. People far off have the band too, and the sash has no seam in front.
+- People: a shorn head shows light and single hairs again; since the change to tied-back hair it was a flat black cap.
 
 ## 0.1.0
 
