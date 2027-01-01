@@ -93,6 +93,8 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, dpx: ve
     // (the shade under the locks is all roots; brows, stubble and coils have neither end)
     var along = fract(fract(uv.y) * tiles);
     if (col == 8.0 && fract(uv.y) < 0.5) { along = 0.12; } else if (col == 8.0 || col > 12.5) { along = 0.46; }
+    // (cropped hair has no old ends: pale tips over dark roots were light blobs on a fair head)
+    if (m.ext.z < 0.5) { along = mix(0.46, along, smoothstep(0.18, 0.5, m.ext.z) * 0.5); }
     let bleach = warm * smoothstep(0.02, 0.10, mean);
     pig *= mix(vec3f(1.0), mix(vec3f(0.74, 0.72, 0.70), vec3f(1.24, 1.20, 1.12), smoothstep(0.0, 0.9, along)), bleach);
     o.albedo = mix(pig, m.sheen.rgb * (0.45 + 0.55 * min(own, 1.3)), grey);

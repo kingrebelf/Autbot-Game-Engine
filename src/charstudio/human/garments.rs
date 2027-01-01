@@ -1410,7 +1410,7 @@ fn bib(ward: &mut Wardrobe, top: Option<&Made>, g: &Garment, fine: Fine) -> Sewn
     b.add(f.patch(nu, nv, |s, t| [5.2 - (s - 0.5) * (1.4 + 3.2 * t * t), 2.9 - 1.3 * t], |_, _| 0.0045 + off));
     for s in [1.0f32, -1.0] {
         let line = move |q: Vec3| q.x * s - if q.z > 0.0 { 1.14 - 0.12 * (5.6 - q.y) } else { 1.14 - 0.20 * (5.6 - q.y) };
-        b.add(f.strap(line, |q| q.x * s > 0.0 && q.y > if q.z > 0.0 { 3.75 } else { 2.75 }, if fine.small { 26 } else { 9 }, 0.034, 0.0055 + off));
+        b.add(f.strap(line, |q| q.x * s > 0.0 && q.y > if q.z > 0.0 { 3.75 } else { 2.75 }, 3.6, if fine.small { 26 } else { 9 }, 0.034, 0.0055 + off));
     }
     let mut extra = vec![];
     if fine.small {
@@ -1499,8 +1499,77 @@ fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
     let mut b = Bit::default();
     // the strap: over one shoulder, across chest and back, to the bag on the other hip
     let n = if fine.small { 22 } else { 8 };
-    b.add(f.strap(|q| q.x * s - (0.95 - 0.66 * (5.6 - q.y)), |q| q.y > 1.15, n * 2, 0.032, 0.006));
-    b.add(f.patch(10, 10, |a, t| [-s * (1.75 + 1.9 * a), 1.35 - 1.7 * t], |a, t| 0.004 + 0.045 * ((a * 3.1416).sin() * (t * 3.1416).sin()).abs().powf(0.35)));
-    b.add(f.patch(10, 6, |a, t| [-s * (1.72 + 1.96 * a), 1.42 - 1.0 * t], |a, t| 0.008 + 0.046 * ((a * 3.1416).sin() * (0.15 + t * 0.55 * 3.1416).sin()).abs().powf(0.35)));
+    let strap = f.strap(|q| q.x * s - (0.95 - 0.54 * (5.6 - q.y)), |q| q.y > 0.55, 2.4, n * 2, 0.032, 0.0075);
+    // the bag is a thing of its own shape that hangs beside the hip, not a sheet on it: laid on the body it was warped like one
+    if let (Some(at), false) = (f.at(Vec2::new(-s * 2.5, 0.95)), strap.pos.is_empty()) {
+        let k = ward.body.unit / 0.1;
+        let out = at.n.with_y(0.0).normalize_or(Vec3::X * -s);
+        let along = Vec3::Y.cross(out);
+        // (as wide as the two ends of its strap are apart, which go down behind it)
+        let ends = [&strap.pos[..5], &strap.pos[strap.pos.len() - 5..]].map(|e| e.iter().sum::<Vec3>() / 5.0);
+        let (a, c) = (along.dot(ends[0]), along.dot(ends[1]));
+        let mid = (a + c) * 0.5;
+        let wide = ((a - c).abs() * 0.5 + 0.022 * k).clamp(0.115 * k, 0.165 * k);
+        let (top, high, deep) = (ends[0].y.max(ends[1].y) + 0.030 * k, 0.23 * k, 0.036 * k);
+        // (clear of the widest place behind it)
+        let back = (0..=8).flat_map(|i| (0..=8).map(move |j| [-s * (1.5 + 0.25 * i as f32), 0.9 - 0.15 * j as f32])).filter_map(|q| f.at(Vec2::from(q))).filter(|q| (along.dot(q.p) - mid).abs() < wide).map(|q| out.dot(q.p)).fold(out.dot(at.p), f32::max) + 0.004;
+        let round = if fine.small { 28 } else { 12 };
+        let bow = |x: f32| x.signum() * x.abs().powf(0.42);
+        // (how far down, how deep, how wide)
+        let keys = [(0.0f32, 0.0f32, 0.0f32), (0.0, 0.45, 0.90), (0.03, 0.62, 0.95), (0.25, 0.86, 0.98), (0.60, 1.0, 1.0), (0.92, 1.0, 1.0), (0.985, 0.86, 0.96), (1.0, 0.70, 0.90), (1.0, 0.0, 0.0)];
+        let place = |t: f32, a: f32, more: f32| {
+            let i = keys[1..8].windows(2).position(|k| t <= k[1].0).unwrap_or(5) + 1;
+            let (p, q) = (keys[i], keys[i + 1]);
+            let u = ((t - p.0) / (q.0 - p.0).max(1e-4)).clamp(0.0, 1.0);
+            let (d, w) = (deep * (p.1 + (q.1 - p.1) * u) + more, wide * (p.2 + (q.2 - p.2) * u) + more);
+            along * (mid + bow(a.cos()) * w) + out * (back + deep + bow(a.sin()) * d) + Vec3::Y * (top - t * high)
+        };
+        let mut case = Bit::default();
+        for (i, key) in keys.iter().enumerate() {
+            for j in 0..=round {
+                let a = j as f32 / round as f32 * std::f32::consts::TAU;
+                let p = if i == 0 || i == 8 { along * mid + out * (back + deep) + Vec3::Y * (top - key.0 * high) } else { place(key.0, a, 0.0) };
+                case.push(p, [a * wide * 6.0, key.0 * high * 10.0 + if i == 0 { -0.3 } else if i == 8 { 0.3 } else { 0.0 }], &at, if a.sin() < -0.3 { 0.55 } else { 1.0 });
+            }
+        }
+        let row = round as u32 + 1;
+        for i in 0..8 {
+            for j in 0..row - 1 {
+                let (a, c) = (i * row + j, (i + 1) * row + j);
+                case.tris.extend([[a, a + 1, c + 1], [a, c + 1, c]]);
+            }
+        }
+        // the flap: over the top and down the front, rounded at its corners
+        let (nu, nv) = if fine.small { (18u32, 9u32) } else { (8, 4) };
+        let mut flap = Bit::default();
+        for j in 0..=nv + 1 {
+            for i in 0..=nu {
+                let x = i as f32 / nu as f32;
+                let t = (j.min(nv) as f32 / nv as f32) * (0.60 - 0.10 * (2.0 * x - 1.0).abs().powi(6));
+                // (its edge is as thick as the leather)
+                let p = place(t.max(0.002), std::f32::consts::PI * (0.06 + 0.88 * x), if j > nv { 0.0002 } else { 0.0042 });
+                flap.push(p, [x * wide * 20.0, t * high * 10.0 + if j > nv { 0.04 } else { 0.0 }], &at, if j > nv { 0.6 } else { 1.0 });
+            }
+        }
+        for j in 0..=nv {
+            for i in 0..nu {
+                let (a, c) = (j * (nu + 1) + i, (j + 1) * (nu + 1) + i);
+                flap.tris.extend([[a, a + 1, c + 1], [a, c + 1, c]]);
+            }
+        }
+        // (whichever way round that came out: a face looks away from the middle of the bag)
+        let heart = along * mid + out * (back + deep) + Vec3::Y * (top - high * 0.5);
+        for part in [&mut case, &mut flap] {
+            for t in &mut part.tris {
+                let [a, b, c] = t.map(|i| part.pos[i as usize]);
+                if (b - a).cross(c - a).dot((a + b + c) / 3.0 - heart) < 0.0 {
+                    t.swap(1, 2);
+                }
+            }
+        }
+        b.add(case);
+        b.add(flap);
+    }
+    b.add(strap);
     Sewn { piece: plain_part("bag", g, "leather", b), extra: vec![], cover: vec![], hem: 0.0, made: None }
 }
