@@ -9373,28 +9373,31 @@ fn stall_shop(k: &mut Kb, c: &Cx, r: &mut R) {
     // inside: a dark back with shelves of goods, a counter with a gap at the door
     let g = f.shift(c.w * 0.5 - ow * 0.5, -0.9);
     panel(k, &g, [0.0, ow], [0.05, oh], 0.0, &Mat::new(M_WOOD, [0.16, 0.11, 0.08]));
+    let board = Mat::new(M_WOOD, [0.36, 0.27, 0.18]).layer(1);
+    let mut shelves = vec![];
     for i in 0..3 {
         let y = 0.95 + i as f32 * 0.45;
-        slab(k, &g, [0.05, ow - 0.05], [y, y + 0.04], [0.0, 0.28], &Mat::new(M_WOOD, [0.4, 0.29, 0.19]));
-        let n = (ow / 0.32) as usize;
-        for j in 0..n {
-            if r.chance(0.75) {
-                let u = 0.15 + j as f32 * 0.32;
-                let h = r.range(0.12, 0.3);
-                slab(k, &g, [u, u + 0.2], [y + 0.04, y + 0.04 + h], [0.04, 0.22], &Mat::new(M_PAINT, r.pick(&[[0.6, 0.3, 0.18], [0.75, 0.62, 0.35], [0.25, 0.35, 0.45], [0.5, 0.15, 0.15], [0.3, 0.42, 0.25]])));
-            }
+        if y + 0.34 > oh {
+            break;
         }
+        slab(k, &g, [0.05, ow - 0.05], [y, y + 0.04], [0.0, 0.28], &board);
+        shelves.push([g.at(0.10, y + 0.04, 0.145), g.at(ow - 0.10, y + 0.04, 0.145)]);
     }
+    let mut tops = vec![];
     for u in [[0.02, ow * 0.5 - 0.5], [ow * 0.5 + 0.5, ow - 0.02]] {
         slab(k, &g, u, [0.05, 0.85], [0.35, 0.88], &st.plinth);
-        slab(k, &g, [u[0] - 0.02, u[1] + 0.02], [0.85, 0.92], [0.3, 0.98], &Mat::new(M_WOOD, [0.45, 0.33, 0.22]));
+        slab(k, &g, [u[0] - 0.02, u[1] + 0.02], [0.85, 0.92], [0.3, 0.98], &board);
+        for d in [0.47, 0.80] {
+            tops.push([g.at(u[0], 0.92, d), g.at(u[1], 0.92, d)]);
+        }
     }
-    let c1 = Mat::new(M_PAINT, r.pick(&[[0.6, 0.2, 0.15], [0.2, 0.35, 0.45], [0.7, 0.55, 0.25]]));
+    kit_market::stock(k, r, &tops, &shelves);
+    let c1 = crate::architect::furniture::fabric(r.pick(&[[0.44, 0.20, 0.17], [0.24, 0.31, 0.40], [0.56, 0.47, 0.30]]));
     // the name is painted on the wall over the awning
     if c.body > oh + 0.62 {
         k.signs.push(crate::architect::signs::SignSpot::flat(f.at(c.w * 0.5, oh + 0.36, 0.0), f.n, ow, 0.4));
     }
-    awning(k, &f, [0.25, c.w - 0.25], oh + 0.1, 1.0, &c1, &Mat::new(M_PAINT, [0.86, 0.8, 0.66]));
+    awning(k, &f, [0.25, c.w - 0.25], oh + 0.1, 1.0, &c1, &crate::architect::furniture::fabric([0.70, 0.67, 0.60]));
     steps(k, &st, &f, c.w * 0.5, 1.0, 0.03, st.door_drop);
 }
 

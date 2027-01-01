@@ -3550,6 +3550,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The people at the tables behind a restaurant's window are shaded as round bodies under the lamp over their table: face, chest and
   arm towards it are bright, the back is dark, and it gets dim below the table top. By day the shade is softer.
 
+### Open shops in bazaars have stock
+- The open shops of bazaars and Roman streets show jars, baskets, sacks, crates and folded cloth on their counters and shelves
+  (`kit_market::stock`), a potter's or a draper's for instance, in place of plain coloured boxes. Their awnings are cloth in muted
+  colours.
+
 ### Market halls with something to sell
 - The counters under a market hall are board tables on trestles, some under a cloth that hangs in folds with a band along its hem, with baskets, crates, sacks, jars or folded cloth on them and more waiting below. They were plain boxes in one colour. The stalls on market squares and inside the hall have the same goods, under a roof of sewn cloth.
 - Restaurants after dark: brighter lamps, more light on the tables, darker walls.

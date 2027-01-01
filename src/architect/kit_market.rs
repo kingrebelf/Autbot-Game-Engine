@@ -127,6 +127,51 @@ fn spread(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, drop: f32) {
     }
 }
 
+/// One thing for sale on a counter: trade 0 = a greengrocer, 1 = a potter and grain seller, 2 = a draper, 3 = a bit of all.
+fn goods(k: &mut Kb, r: &mut R, p: Vec3, trade: usize) {
+    match (trade, (r.f() * 3.0) as usize) {
+        (0, 0) | (3, 0) => basket(k, r, p, 0.165, 0.13),
+        (0, 1) => crate_(k, r, p, 0.175, 0.17, 0.12),
+        (0, _) | (1, 0) | (3, 1) => sack(k, r, p, 0.150, 0.24),
+        (1, _) => { let h = r.range(0.20, 0.34); jar(k, r, p, 0.105, h) }
+        (2, _) => bolts(k, r, p, 0.175, 0.18),
+        _ => { let h = r.range(0.16, 0.26); jar(k, r, p, 0.09, h) }
+    }
+}
+
+/// The stock of an open shop: on its counters (`tops`) and on shelves (`shelves`, 0.28 m deep, 0.41 m clear) behind them.
+/// Each is a line from one end to the other, in the middle of the board.
+pub(in crate::architect) fn stock(k: &mut Kb, r: &mut R, tops: &[[Vec3; 2]], shelves: &[[Vec3; 2]]) {
+    let trade = (r.f() * 4.0) as usize;
+    let along = |l: &[Vec3; 2], step: f32| {
+        let (d, n) = (l[1] - l[0], ((l[1] - l[0]).length() / step).floor().max(1.0) as usize);
+        let from = l[0];
+        (0..n).map(move |i| from + d * ((i as f32 + 0.5) / n as f32))
+    };
+    for l in tops {
+        for p in along(l, 0.40) {
+            if r.chance(0.80) {
+                goods(k, r, p, trade);
+            }
+        }
+    }
+    for l in shelves {
+        // (a shelf holds one kind of thing, with gaps where some were sold)
+        let cloth = if trade == 2 { r.chance(0.85) } else { r.chance(0.15) };
+        for p in along(l, if cloth { 0.40 } else { 0.25 }) {
+            if r.chance(0.18) {
+                continue;
+            }
+            if cloth {
+                bolts(k, r, p, 0.17, 0.125);
+            } else {
+                let (a, h) = (r.range(0.075, 0.110), r.range(0.15, 0.32));
+                jar(k, r, p, a, h);
+            }
+        }
+    }
+}
+
 /// One counter with what is sold on it, the middle of its foot at `at`, `a` and `b` half its width and depth (metres).
 /// `beside`: there is room for a sack or a basket next to it.
 pub(in crate::architect) fn counter(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, beside: bool) {
@@ -167,14 +212,7 @@ pub(in crate::architect) fn counter(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: 
                 continue; // sold
             }
             let p = at + Vec3::new(-a + a * 2.0 * (i as f32 + 0.5) / slots as f32 + r.range(-0.015, 0.015), y, (row as f32 - 0.5) * b * 0.95 + r.range(-0.02, 0.02));
-            match (trade, (r.f() * 3.0) as usize) {
-                (0, 0) | (3, 0) => basket(k, r, p, 0.165, 0.13),
-                (0, 1) => crate_(k, r, p, 0.175, 0.17, 0.12),
-                (0, _) | (1, 0) | (3, 1) => sack(k, r, p, 0.150, 0.24),
-                (1, _) => { let h = r.range(0.20, 0.34); jar(k, r, p, 0.105, h) }
-                (2, _) => bolts(k, r, p, 0.175, 0.18),
-                _ => { let h = r.range(0.16, 0.26); jar(k, r, p, 0.09, h) }
-            }
+            goods(k, r, p, trade);
         }
     }
     // what waits under it and beside it
