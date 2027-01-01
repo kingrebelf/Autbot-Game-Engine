@@ -2856,13 +2856,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (dry country: stones on hard sand, and mud in the flats that has cracked in the sun; dunes and beaches:
     // ripples where the wind packs the sand, loose sand elsewhere)
     // (which of them lies here is known a stride apart at best: asked with a plain threshold, sand met clay along ruled lines)
-    var fray = 0.0;
+    var seam_n = 0.0;
     if (bio && dist < 300.0 && ((bs.b.w > 0.12 && bs.b.w < 0.88) || (bs.e.w > 0.3 && bs.e.w < 0.7))) {
-        fray = 0.30 * tnoise3(wp, 1, 1u, 0x854u).x * (1.0 - smoothstep(0.5, 1.5, fpm)) + 0.26 * tnoise3(wp, 3, 0u, 0x855u).x * (1.0 - smoothstep(0.08, 0.3, fpm)) + 0.30 * tnoise3(wp, 23, 0u, 0x856u).x * (1.0 - smoothstep(0.015, 0.05, fpm));
+        seam_n = 0.30 * tnoise3(wp, 1, 1u, 0x854u).x * (1.0 - smoothstep(0.5, 1.5, fpm)) + 0.26 * tnoise3(wp, 3, 0u, 0x855u).x * (1.0 - smoothstep(0.08, 0.3, fpm)) + 0.30 * tnoise3(wp, 23, 0u, 0x856u).x * (1.0 - smoothstep(0.015, 0.05, fpm));
     }
-    let arid = smoothstep(0.35, 0.65, bs.e.w + 0.5 * fray);
+    let arid = smoothstep(0.35, 0.65, bs.e.w + 0.5 * seam_n);
     let flat_g = 1.0 - smoothstep(0.03, 0.09, slope);
-    let sandy_g = select(0.0, 1.0, bs.b.w + fray > 0.5);
+    let sandy_g = select(0.0, 1.0, bs.b.w + seam_n > 0.5);
     // (a salt pan is hard crust: no ripples run over it)
     let salty = sandy_g > 0.5 && bs.e.w > 0.7 && dot(bs.b.rgb, vec3f(0.3, 0.6, 0.1)) > 0.53;
     let bare_l1 = select(select(G_SOIL, G_DESERT, arid > 0.5), select(G_SAND, G_DESERT, salty), sandy_g > 0.5);
