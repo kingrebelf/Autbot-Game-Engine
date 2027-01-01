@@ -5986,6 +5986,8 @@ fn redye(o: PbrOut, dye: u32) -> PbrOut {
     // (what was of one colour stays of one colour: a suit, a shirt and its collar)
     let pat = (bits >> 4u) & 63u;
     let worn_as = select(bits >> 10u, 0u, pat >= 11u && pat <= 16u);
+    // (fabric.rs `AS_IT_IS`)
+    if ((worn_as & 16u) != 0u) { return p; }
     // (the skirt of a dress, fabric.rs `BELOW`: dyed with its bodice, whose picture is this much darker than white)
     let below = select(1.0, 0.92, (worn_as & 4u) != 0u);
     let c = vec3i(round(p.tint / below * 1023.0));

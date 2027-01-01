@@ -71,7 +71,7 @@ pub const GARDEN: &str = "arch:yg";
 /// How far away (m) the middle of such a patch of town is when it changes to it.
 pub const FAR_FROM: f32 = 95.0;
 
-/// The mesh of a patch. `far`: garden rows and hedges without their single plants and leaves.
+/// The mesh of a patch. `far`: plants of a few triangles, hedges without single leaves.
 pub fn yard(s: &YardSpec, far: bool) -> Mesh {
     let mut k = Kb::default();
     for t in &s.strips {
