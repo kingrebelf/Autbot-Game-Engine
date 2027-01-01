@@ -228,10 +228,10 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
 }
 
 /// The cloth of the bands round the neck of kimonos.
-const BANDS: [[f32; 3]; 4] = [[0.016, 0.016, 0.018], [0.56, 0.52, 0.44], [0.018, 0.026, 0.055], [0.60, 0.57, 0.50]];
+const BANDS: [[f32; 3]; 4] = [[0.016, 0.016, 0.018], [0.56, 0.52, 0.44], [0.020, 0.025, 0.040], [0.60, 0.57, 0.50]];
 
 /// How deep a kimono's two fronts cross below the throat (dm; men, women).
-const WRAP: [f32; 2] = [1.35, 1.10];
+const WRAP: [f32; 2] = [1.35, 1.25];
 
 /// What makes a kimono one: its left front lies over the right. The band of the neck's left edge runs on over the other to
 /// the side of the sash (first), and below that the front's own edge goes down to the hem (second). Without them it was a
