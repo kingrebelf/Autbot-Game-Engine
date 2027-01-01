@@ -71,6 +71,21 @@ struct VIn {
     @location(4) flags: u32,
 };
 
+// A stone split by frost or heat: which of its fourteen faces a point of the round mesh with this normal falls on (xyz), and how
+// far the point stood out over that face (w: 1 and more where it is struck off). No two faces lie equally deep.
+fn split_face(own: u32, n: vec3f) -> vec4f {
+    var best = vec4f(n, 0.0);
+    for (var f = 0u; f < 14u; f++) {
+        let fy = 1.0 - (f32(f) + 0.9 * rand_u(own + 3u * f)) / 9.0;
+        let th = (f32(f) + 0.8 * rand_u(own + 5u * f + 1u)) * 2.3999632;
+        let fr = sqrt(max(1.0 - fy * fy, 0.0));
+        let nf = vec3f(cos(th) * fr, fy, sin(th) * fr);
+        let q = dot(n, nf) / (0.54 + 0.42 * rand_u(own + 7u * f + 2u));
+        if (q > best.w) { best = vec4f(nf, q); }
+    }
+    return best;
+}
+
 struct VOut {
     // invariant: the depth pre-pass and the depth-equal colour pass must get identical positions
     @invariant @builtin(position) clip: vec4f,
@@ -1677,6 +1692,10 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         // (and in the dry they are chips of the rock they lie on, split by heat: no water has rolled them)
         chip = smoothstep(0.30, 0.50, ax.a.x + ax.a.y * inst.pos.x + ax.a.z * inst.pos.z);
         frost = max(frost, chip);
+        // (a few are slabs as long as a forearm, most are crumbs; some lie flat as tiles)
+        let big = rand_u(sid * 89u + 13u);
+        vp *= 1.0 + 1.7 * chip * big * big * big * big;
+        vp.y *= 1.0 - 0.40 * chip * rand_u(sid * 97u + u32(v.uv.x * 16.0 + 0.5) * 131u);
         vp = vec3f(vp.x * (1.0 + 0.25 * frost), vp.y * (1.0 - 0.35 * frost) - 0.007 * frost, vp.z);
     }
     // (a moss cushion is a flat pad, not a bun)
@@ -1706,6 +1725,12 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             // so the root flare neither hangs in the air downhill nor is buried uphill.
             rp.y -= dot(tilt, rp.xz) * (1.0 - smoothstep(0.15, 1.8, lp.y));
         }
+    }
+    if (frost > 0.0) {
+        // (its faces are struck off the round mesh: the same ones veg_material lights it by)
+        let own = sid * 61u + u32(v.uv.x * 16.0 + 0.5) * 7919u;
+        let fc = split_face(own, normalize(trot * n));
+        rp -= n * (v.uv.y * scale * frost * clamp(1.0 - 1.0 / max(fc.w, 1.0), 0.0, 0.45));
     }
     var o: VOut;
     o.imp = vec4f(0.0);
@@ -2540,18 +2565,8 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         }
         // (a pebble split by frost: each part of the round mesh takes the direction of the nearest of its own fourteen faces)
         if (layer == SURF_ROCK && i.color.b < -0.05) {
-            var face = m.normal;
-            var near_f = -1.0;
-            let own = i.seed * 61u + u32(i.uv.x * 16.0 + 0.5) * 7919u;
-            for (var f = 0u; f < 14u; f++) {
-                let fy = 1.0 - (f32(f) + 0.9 * rand_u(own + 3u * f)) / 9.0;
-                let th = (f32(f) + 0.8 * rand_u(own + 5u * f + 1u)) * 2.3999632;
-                let fr = sqrt(max(1.0 - fy * fy, 0.0));
-                let nf = vec3f(cos(th) * fr, fy, sin(th) * fr);
-                let q = dot(m.normal, nf);
-                if (q > near_f) { near_f = q; face = nf; }
-            }
-            m.normal = normalize(mix(m.normal, face, -0.85 * i.color.b));
+            let face = split_face(i.seed * 61u + u32(i.uv.x * 16.0 + 0.5) * 7919u, m.normal).xyz;
+            m.normal = normalize(mix(m.normal, face, -0.90 * i.color.b));
         }
         // Relief, by the same rule as bark and the terrain's rock: the height map is traced on the
         // projection that faces the surface most squarely, and the point found under the surface is

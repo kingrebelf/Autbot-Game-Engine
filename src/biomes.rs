@@ -446,7 +446,7 @@ pub static BIOMES: &[BiomeDef] = &[
         sparse: Pole { pools: 0.35, grass_cover: -0.30, under: 0.5, open: -1.0, ..NP },
         other: Pole { grass_cover: -0.60, grass_height: -0.8, pools: 0.10, under: 0.2, open: -1.0, ..NP }, old: NP,
         ..b("marsh", &["wetland", "swamp", "fen"], "reeds and sedge standing in dark water and mud") },
-    BiomeDef { temp: (0.25, 0.15), moist: (0.75, 0.3), altitude: (0.0, 6.0), slope: (0.0, 3.0), coast: 6.0, grass_tint: [1.0, 0.80, 0.46], grass_cover: 0.9, grass_height: 0.4, bare: [0.05, 0.04, 0.035], wet: 0.8, pools: 0.3, scrub: 0.4, scrub_tint: [0.058, 0.040, 0.028], forest: 0.02, conifer: 0.9,
+    BiomeDef { temp: (0.25, 0.15), moist: (0.75, 0.3), altitude: (0.0, 6.0), slope: (0.0, 3.0), coast: 6.0, grass_tint: [1.0, 0.80, 0.46], grass_cover: 0.9, grass_height: 0.85, bare: [0.05, 0.04, 0.035], wet: 0.8, pools: 0.3, scrub: 0.4, scrub_tint: [0.058, 0.040, 0.028], forest: 0.02, conifer: 0.9,
         vegetation: &[("dwarf_birch", 0.3), ("scots_pine", 0.1), ("heather", 0.2), ("bunchgrass", 3.0), ("mosspad", 4.0)],
         stand: 0.3, open: 0.04, lush: Pole { scrub: 0.32, pools: -0.20, grass_height: 0.15, open: 0.10, under: 1.5, ..NP },
         sparse: Pole { pools: 0.32, scrub: -0.30, under: 0.5, open: -1.0, ..NP },
