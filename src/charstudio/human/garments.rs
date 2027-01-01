@@ -145,7 +145,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
             cut: "suit", stuff: "twill", thick: 0.0028, share: 0.8, buttons: Some((if year < 1830.0 { 4.6 } else { 3.3 }, 0.95, if year < 1830.0 { 9 } else { 5 })), edging: 0.0, pockets: vec![([1.35, 1.55], [0.85, 0.22], true)], ..Default::default()
         },
         "jacket" => Style {
-            pat: Pattern { neck: [0.76, 0.06, 0.0], sleeve: 4.62, hem: fabric::HEM_JACKET, ease: 0.17, fall: 0.18, arm_r: [0.0, 0.66, 0.57], tube: 0.95, slack: [0.05, 0.0, 0.05], open: Some([5.7, -9.0, 0.25, 0.75 + j(0.2)]), ..top },
+            pat: Pattern { neck: [0.76, 0.06, 0.0], sleeve: 4.62, hem: fabric::HEM_JACKET, ease: 0.17, fall: 0.18, arm_r: [0.0, 0.58, 0.55], tube: 0.80, slack: [0.05, 0.0, 0.05], open: Some([5.7, -9.0, 0.25, 0.75 + j(0.2)]), ..top },
             cut: "jacket", stuff: "twill", thick: 0.0032, share: 1.1, collar: Some(Collar { stand: [0.32, 0.14], fall: [0.52, 0.62], open: 0.14, spread: 0.22, thick: 0.0030, puff: 0.001, steep: 0.62, hood: false }), edging: 0.26,
             pockets: vec![([1.75, 3.9], [1.15, 0.42], true)], ..Default::default()
         },
@@ -240,20 +240,32 @@ fn crossed(flat: &Flat, neck: [f32; 3], wide: f32, hem: f32, fine: Fine) -> (Bit
     let tip = Vec2::new(0.0, 5.55 - neck[2]);
     let way = Vec2::new(-neck[0] * 0.92, -neck[2]).normalize();
     let side = Vec2::new(-way.y, way.x);
-    let (from, to) = (-0.5, (tip.y - 2.85) / -way.y);
-    let off = if fine.small { 0.0 } else { 0.0026 };
-    let (nu, nv) = if fine.small { (6, 24) } else { (2, 9) };
-    let band = flat.patch(
+    let (from, to) = (if fine.small { -0.5 } else { 0.12 - (neck[0] * 0.92).hypot(neck[2]) }, (tip.y - 2.85) / -way.y);
+    let off = if fine.small { 0.0 } else { 0.0085 };
+    let (nu, nv) = if fine.small { (6, 24) } else { (2, 12) };
+    let mut band = flat.patch(
         nu, nv,
         |s, t| {
             let along = from + (to - from) * t;
             // (it widens out from under the edge of the neck: cut off square there, its end was a step)
-            let q = tip + way * along + side * (wide * s * (0.12 + 0.88 * sstep(from, 0.1, along)));
+            let q = tip + way * along + side * if fine.small { wide * s * (0.12 + 0.88 * sstep(from, 0.1, along)) } else { 0.04 + (wide - 0.04) * s };
             cut::front(q.x, q.y)
         },
         // (out of the band round the neck, and in under the sash)
         |s, t| off + 0.0046 + 0.0022 * sstep(0.0, 0.14, t) * (1.0 - 0.35 * s),
     );
+    if !fine.small {
+        // (of few triangles the band sewn on along the neck's own edge had teeth in front: there both sides are laid on
+        // straight, the right one in under the left)
+        band.add(flat.patch(
+            2, 7,
+            |s, t| {
+                let q = tip + way * (from + (0.25 - from) * t) + side * (0.04 + (wide - 0.04) * s);
+                cut::front(-q.x, q.y)
+            },
+            |_, _| off + 0.0016,
+        ));
+    }
     let low = hem + 0.03;
     let edge = flat.patch(
         3, if fine.cols > 40 { 60 } else { 40 },

@@ -4136,6 +4136,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: a cloak or a shawl lies over the arms and goes with them (they came out through its sides); a cloak falls open behind
   the hands.
 - People: the band of a kimono is of a dark or a pale cloth of its own, whatever the kimono is dyed, and men's fronts cross lower.
+- People: jackets are narrower at the upper arm. Camouflage is of ragged, leaning patches in four colours with dark twigs
+  instead of large soft blobs.
+- People: the bands round the neck of a kimono are whole on people a few metres off (they had a torn edge).
 
 ## 0.1.0
 
