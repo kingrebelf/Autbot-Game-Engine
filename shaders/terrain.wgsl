@@ -1915,9 +1915,9 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
     if (w3 > 0.0) { c3 = tnoise3(wp, 5, 0u, 0x814u) * w3; }
     var o: Pavement;
     // the sheets: lines of equal height of a slow noise, chipped along their edges
-    let q = 7.0 * b1.x + 1.8 * b2.x + 0.22 * c1.x * fine1 + 0.05 * c3.x;
+    let q = 5.2 * b1.x + 1.5 * b2.x + 0.22 * c1.x * fine1 + 0.05 * c3.x;
     // (a noise gives its slope per cell: here per metre)
-    let gq = b1.yzw * (7.0 / 32.0) + b2.yzw * (1.8 / 8.0) + c1.yzw * (0.11 * fine1);
+    let gq = b1.yzw * (5.2 / 32.0) + b2.yzw * (1.5 / 8.0) + c1.yzw * (0.11 * fine1);
     let rate = max(length(gq), 0.03);
     let sheet = floor(q);
     let f = q - sheet;
@@ -2897,7 +2897,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     g.a = vec4f(mix(g.a.rgb * mix(0.82, 1.0, smoothstep(2.0, 14.0, dist)), canopy_c, max(blade_w, far_w * 0.9) * 0.80), g.a.a);
     var bare_w = 0.0;
     var scrub_w = 0.0;
-    var crack = 0.0;      // sun cracks in dry mud and the seams of a salt crust
+    var salt_g = vec3f(0.0);   // the raised rims of a salt crust (body space)
     if (bio) {
         g.a = vec4f(g.a.rgb * bs.a.rgb, g.a.a);
         if (verge > 0.0) { g.a = vec4f(mix(g.a.rgb, dot(g.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(0.95, 1.06, 0.46), 0.60 * verge), g.a.a); }
@@ -2932,7 +2932,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (the edge is ragged, grass thinning over a few metres rather than a cut line: var1 roughs it up)
         // (and wider still further off, where one pixel spans the whole fringe)
         let bfar = smoothstep(25.0, 200.0, dist);
-        bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10 + 0.22 * cured * hollow);
+        // (blown sand ends in tongues and thin sheets with islands of what it covers: one smooth outline was spilt paint)
+        var tongues = 0.0;
+        if (bs.b.w > 0.05 && bs.a.w > 0.0 && dist > 2.0 && dist < 900.0) {
+            tongues = (0.16 * tnoise3(wp, 1, 2u, 0x831u).x * (1.0 - smoothstep(0.8, 2.5, fpm)) + 0.13 * tnoise3(wp, 1, 0u, 0x832u).x * (1.0 - smoothstep(0.25, 0.8, fpm)) + 0.10 * tnoise3(wp, 5, 0u, 0x833u).x * (1.0 - smoothstep(0.05, 0.2, fpm))) * smoothstep(0.05, 0.35, bs.b.w);
+        }
+        bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10 + 0.22 * cured * hollow + 2.2 * tongues);
         bare_w *= 1.0 - 0.85 * verge;
         if (bare_w > 0.0) {
             var br: GroundTex;
@@ -2953,16 +2958,35 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // a slip face is fresh, loose sand at the angle of repose: a shade deeper than the wind-packed flats
             tone *= 1.0 - 0.2 * sandy * smoothstep(0.07, 0.13, slope);
             // a salt crust is not blown sand: no ripples, but polygons a metre or two across with raised seams
-            let salt = sandy * smoothstep(0.55, 0.70, dot(bs.b.rgb, vec3f(0.3, 0.6, 0.1))) * smoothstep(0.5, 0.9, bs.e.w);
+            let salt = sandy * smoothstep(0.45, 0.62, dot(bs.b.rgb, vec3f(0.3, 0.6, 0.1))) * smoothstep(0.5, 0.9, bs.e.w);
             let flat_w = 1.0 - smoothstep(0.03, 0.09, slope);
-            let salt_w = salt * flat_w * (1.0 - smoothstep(0.02, 0.07, fpx));
+            let salt_w = salt * flat_w;
+            var crust = vec3f(1.0);
             if (salt_w > 0.0) {
-                let cs = cells3(wp, 1, 1u, 64u);
-                let seam = 1.0 - smoothstep(0.0, 0.07, cs.x);
-                tone *= 1.0 + salt_w * (0.10 * seam + 0.07 * (cs.y - 0.5));
-                crack = -0.5 * seam * salt_w;
+                // The crust grows and pushes itself up into rims where the plates meet: a hand high and broken in places, flat in
+                // others. Dust settles in the plates, brine comes up in damp grey stretches; the rims stay white.
+                let s1 = tnoise3(wp, 1, 5u, 0x834u);
+                let s2 = tnoise3(wp, 1, 2u, 0x835u);
+                let see = 1.0 - smoothstep(0.15, 0.60, fpm);
+                let damp = smoothstep(0.05, 0.50, s1.x + 0.35 * s2.x);
+                crust = mix(mix(vec3f(0.97, 0.94, 0.88), vec3f(0.84, 0.77, 0.67), smoothstep(-0.25, 0.45, 0.8 * s2.x - 0.6 * s1.x)), vec3f(0.66, 0.62, 0.57), 0.8 * damp);
+                if (see > 0.0) {
+                    let s3 = tnoise3(wp, 5, 0u, 0x836u);
+                    let c = cells3n(wpos_add(wp, s2.yzw * 0.35 + s3.yzw * 0.03), 1, 1u, 0x837u);
+                    let m_ = c.d * 2.0;
+                    let high = 0.25 + 0.75 * smoothstep(-0.25, 0.30, s2.x + 0.5 * s3.x + 0.4 * (c.id - 0.5));
+                    let wide = 0.045 + 0.03 * high + 0.5 * fpm;
+                    let rim = exp2(-pow(m_ / wide, 2.0)) * (0.55 + 0.45 * high);
+                    let foot = exp2(-pow((m_ - 1.9 * wide) / wide, 2.0)) * high;
+                    crust = mix(crust * (1.0 + 0.10 * (c.id - 0.5) + 0.08 * s3.x), vec3f(1.05, 1.04, 1.02), 0.75 * rim * see);
+                    crust *= 1.0 - see * (0.22 * foot + 0.25 * (1.0 - smoothstep(0.0, 0.012 + 0.3 * fpm, m_)) * high);
+                    salt_g = (c.dir * (0.75 * high * exp2(-pow((m_ - 0.8 * wide) / wide, 2.0))) + s3.yzw * 0.03) * (see * salt_w);
+                    let ub = up * rot;
+                    salt_g -= ub * dot(salt_g, ub);
+                }
             }
-            br.a = vec4f(bs.b.rgb * clamp(br.a.rgb, vec3f(0.25), vec3f(2.2)) * tone * mix(0.86 + 0.28 * var1, 0.93 + 0.14 * var1, sandy), br.a.a);
+            br.a = vec4f(bs.b.rgb * clamp(mix(br.a.rgb, crust * mix(vec3f(1.0), br.a.rgb, 0.35), salt_w), vec3f(0.25), vec3f(2.2)) * tone * mix(0.86 + 0.28 * var1, 0.93 + 0.14 * var1, sandy), br.a.a);
+            if (salt_w > 0.0) { br.w *= 1.0 - 0.75 * salt_w; }
             // Seen from further off a bare patch in grassland is not clean soil: tufts, moss and dead grass cover
             // part of it and the soil shows through in between, so its colour sits between the two and its edge is
             // soft. Up close the height blend keeps the soil and turf apart crisply; past about 30 m the patch fades
@@ -3145,7 +3169,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Bedrock where nothing loose can stay (from about 40 degrees).
     var strata_n = geo_n;
     var strata_w = 0.0;
-    var joint_g = vec3f(0.0);   // relief of opened rock joints (body space)
+    var joint_g = -salt_g;   // relief of opened rock joints and of a salt crust (body space)
     // height covered by a pixel: what the beds have to stay wider than. From the distance and the
     // angles, not from screen derivatives of the height (those are constant over each mesh triangle,
     // and everything faded by them showed the triangles as blocks).
@@ -4422,14 +4446,6 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // damp hollows: darker, slightly glossier litter
     m.albedo *= 1.0 - 0.18 * hollow * (1.0 - snow_amt);
     m.roughness = mix(m.roughness, 0.6, hollow * 0.25);
-    // sun cracks: a dark gap with lit and shaded lips (seams of salt stand up instead)
-    if (crack != 0.0) {
-        let ax = dpdx(i.rel);
-        let ay = dpdy(i.rel);
-        var gw = ax * (dpdx(crack) / max(dot(ax, ax), 1e-9)) + ay * (dpdy(crack) / max(dot(ay, ay), 1e-9));
-        gw -= geo_n * dot(gw, geo_n);
-        n = normalize(n + gw * (min(1.0, 0.9 / max(length(gw), 1e-4)) * 0.02));
-    }
     var lava_dip = 0.0;
     var lava_w = 0.0;
     if (bio && i.clim.z > 0.30) {
