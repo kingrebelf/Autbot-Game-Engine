@@ -330,6 +330,15 @@ fn brook_verge(p: WPos, up_by: f32, slope: f32, arid: f32) -> f32 {
     return band * smoothstep(-0.25, 0.20, fbm3(p, 1, 2u, 2u, 0x7c1u) + 0.30 * close - 0.25 * smoothstep(0.4, 0.8, arid));
 }
 
+// Where the pools of a marsh or bog lie (x: water from 0.80 - 0.5 * BiomeSample::e.z on) and how far they are grown over with
+// sedge (y, 0 to 1). `patch_n`, `var2`: the ground's two slow noises, 0 to 1. Asked by the ground and by the grass.
+fn pool_field(wp: WPos, patch_n: f32, var2: f32) -> vec2f {
+    let low1 = vnoise3(wp, 1, 9u, 0x745u).x;
+    let low2 = vnoise3(wp, 1, 7u, 0x746u).x;
+    let vein = 1.0 - smoothstep(0.02, 0.16, abs(vnoise3(wp, 1, 8u, 0x747u).x + 0.22 * low2));
+    return vec2f(patch_n * 0.50 + var2 * 0.40 + 0.34 * low1 + 0.10 * low2 + 0.20 * vein - 0.13, smoothstep(-0.35, 0.35, low2 + 0.5 * low1));
+}
+
 // fbm3 with its gradient per metre: (value, d/dx, d/dy, d/dz). Twin of fbm3g in procgen.rs.
 fn fbm3g(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> vec4f {
     var a = vec4f(0.0);

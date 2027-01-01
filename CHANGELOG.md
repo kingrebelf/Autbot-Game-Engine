@@ -123,6 +123,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Sedge on the bog, hard salt crust, split stone below ledges
 
 - Bogs have tussocks of sedge and cotton grass standing in groups between their pools, and darker wet hollows in the moss.
+  Grass now stands beside a marsh's pools, not in them: ground and grass ask the same field where the water lies.
 - Salt pans are hard, matt crust: no wind ripples run over the plates, and the joints carry narrow, broken rims.
 - In rocky deserts sharp pieces of the rock lie at the foot of its ledges, dust gathers in the hollows, and the loose stones
   there are more in number and take the colour of their rock.

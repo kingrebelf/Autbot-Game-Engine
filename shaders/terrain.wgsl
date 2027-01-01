@@ -3804,11 +3804,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (bio && bs.e.z > 0.0) {
         // (they gather: chains of them in one hollow of the marsh, and hundreds of metres of firm ground beside it)
         // (and they string together along the lowest line of the land, which winds through it like a lost river's bed)
-        let low1 = tnoise3(wp, 1, 9u, 0x745u).x;
-        let low2 = tnoise3(wp, 1, 7u, 0x746u).x;
-        let vein = 1.0 - smoothstep(0.02, 0.16, abs(tnoise3(wp, 1, 8u, 0x747u).x + 0.22 * low2));
-        pool_kind = smoothstep(-0.35, 0.35, low2 + 0.5 * low1);
-        let pf = patch_n * 0.50 + var2 * 0.40 + 0.34 * low1 + 0.10 * low2 + 0.20 * vein - 0.13;
+        // (pool_field in planet.wgsl: the grass asks the same, so that it stands beside the water and not in it)
+        let pq = pool_field(wp, patch_n, var2);
+        pool_kind = pq.y;
+        let pf = pq.x;
         let pt = 0.80 - 0.5 * bs.e.z;
         // (far off the slope is a coarse triangle's: a flat one would be one pool from edge to edge, so there the
         // pools are read as small and scattered, a fraction of each pixel, whatever the slope)
