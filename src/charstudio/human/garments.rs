@@ -1389,7 +1389,7 @@ fn over(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
     ward.stand();
     let stuff = stuff_of(g, if shawl { "knit" } else { "wool" }, &tailor::LONG);
     let h = Hand { stiff: stuff.stiff() * 0.8, rounds: fine.rounds * 3 / 2, gap: 0.004, grip: 0.4, wraps: true, bare: false };
-    let (hem, gap, wide) = if shawl { (1.6, 0.35, 0.3) } else { (-5.6, 0.62, 1.3) };
+    let (hem, gap, wide) = if shawl { (1.6, [0.35, 1.05], 0.3) } else { (-5.6, [0.62, 1.7], 1.1) };
     let mut m = tailor::cloak(ward, hem, gap, wide, &h, (fine.count * if shawl { 0.7 } else { 1.05 }) as usize, r.seed);
     trim::hem(&mut m, 0.0040, 0.02, false);
     let mut piece = tailor::piece(&m, &g.kind, cloth(&g.kind), &Look { tint: g.color, ..Default::default() }, &tailor::LONG, false, |_, _| true, Some(24.0));

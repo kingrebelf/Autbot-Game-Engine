@@ -1346,8 +1346,8 @@ pub fn sew_matched(p: &mut Piece, mut b: super::trim::Bit, sheet: &Sheet) {
 }
 
 /// A cloak or a shawl: a round of cloth laid on the shoulders and let fall. `hem`: base height of its edge, `gap`: how
-/// far it stands open in front (radians either side), `wide`: how full it is.
-pub fn cloak(ward: &Wardrobe, hem: f32, gap: f32, wide: f32, hand: &Hand, count: usize, seed: u64) -> Made {
+/// far it stands open in front (radians either side, at the throat and from the elbows down), `wide`: how full it is.
+pub fn cloak(ward: &Wardrobe, hem: f32, gap: [f32; 2], wide: f32, hand: &Hand, count: usize, seed: u64) -> Made {
     let b = ward.body;
     let u = b.unit;
     let neck = b.at("neck_01");
@@ -1364,8 +1364,19 @@ pub fn cloak(ward: &Wardrobe, hem: f32, gap: f32, wide: f32, hand: &Hand, count:
     let clav = [b.bone("clavicle_l"), b.bone("clavicle_r")];
     let legs = [[b.bone("thigh_l"), b.bone("calf_l")], [b.bone("thigh_r"), b.bone("calf_r")]];
     let knee = b.at("calf_l").y;
+    // how far out the cloth has to hang at a height to go round the arms that hang there, as far as the elbows: from there it
+    // falls behind the hands (over them too, it stood as wide as a tent)
+    let arm = ["upperarm_l", "lowerarm_l"].map(|n| b.at(n));
+    let beside = |y: f32| {
+        let t = ((arm[0].y - y) / (arm[0].y - arm[1].y)).clamp(0.0, 1.0);
+        let past = sstep(0.0, 2.0 * u, arm[1].y - y);
+        arm[0].x + (arm[1].x - arm[0].x).max(0.0) * t * (1.0 - 0.5 * past) + (0.95 - 0.35 * past) * u
+    };
     for j in 0..=rows {
         let f = j as f32 / rows as f32;
+        // (closed at the throat, thrown back from the arms further down: closed all the way, a hand held out came through it)
+        let down = f * ((top - end) + half * 0.9);
+        let gap = gap[0] + (gap[1] - gap[0]) * sstep(half * 0.5, half * 0.9 + 1.5 * u, down);
         for i in 0..=cols {
             let a = gap + (std::f32::consts::TAU - 2.0 * gap) * i as f32 / cols as f32;
             // out over the shoulders, then down
@@ -1375,7 +1386,9 @@ pub fn cloak(ward: &Wardrobe, hem: f32, gap: f32, wide: f32, hand: &Hand, count:
             let r = 0.72 * u + (half - 0.72 * u) * out + wide * u * fall.min(1.0);
             let ripple = 1.0 + (0.05 * (a * 9.0 + (a * 2.0 + seed as f32).sin() * 1.5).cos() + 0.02 * (a * 17.0 + seed as f32).cos()) * wide * fall.min(1.0);
             let y = top - out * out * 0.9 * u * 0.55 - fall.min(1.0) * (top - end - 0.5 * u);
-            let p = Vec3::new(a.sin() * r * ripple, y, neck.z + 0.35 * u + a.cos() * r * 0.72 * ripple);
+            // (outside of the arms from the start: hung inside them it stayed there, and they came out through it)
+            let side = (r * ripple).max(beside(y) * out);
+            let p = Vec3::new(a.sin() * side, y, neck.z + 0.35 * u + a.cos() * r * 0.72 * ripple);
             let by = 5.75 + (hem - 5.75) * f;
             let v = Cv { r: [0; 3], w: [1.0, 0.0, 0.0], b: Vec3::new(a.sin() * 1.5, by, 0.35 + a.cos() * 1.5), p, hang: 0.05 + f * 8.0 };
             c.v.push(v);
@@ -1443,5 +1456,51 @@ pub fn cloak(ward: &Wardrobe, hem: f32, gap: f32, wide: f32, hand: &Hand, count:
             (v.r, v.w) = (t.r.map(|x| x as u16), t.w);
         }
     }
+    go_with_the_arms(b, &c, &mut ws, cols + 1);
     Made { cloth: c, touch, ws, cover: vec![false; b.v.len()] }
+}
+
+/// What lies over an arm goes where the arm goes (bound to the back alone, a cloak stayed where it was while the arms
+/// came out through its sides). `row`: how many places there are round the cloth.
+fn go_with_the_arms(b: &super::body::Body, c: &Cloth, ws: &mut [W], row: usize) {
+    let u = b.unit;
+    let arms = ["l", "r"].map(|s| [format!("upperarm_{s}"), format!("lowerarm_{s}"), format!("hand_{s}")].map(|n| (b.bone(&n), b.at(&n))));
+    // (how much of each place goes with the upper and the lower arm of its side)
+    let mut with: Vec<[f32; 2]> = c
+        .v
+        .iter()
+        .map(|v| {
+            let a = &arms[(v.p.x < 0.0) as usize];
+            let to = |p: Vec3, q: Vec3| {
+                let d = q - p;
+                let t = ((v.p - p).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+                (t, (v.p - p - d * t).length())
+            };
+            let (up, low) = (to(a[0].1, a[1].1), to(a[1].1, a[2].1));
+            let off = up.1.min(low.1);
+            let near = 1.0 - sstep(0.9 * u, 2.1 * u, off);
+            // (the shoulder's own turn is the collar bone's; round the elbow it is half and half)
+            let part = if up.1 < low.1 { 0.5 * sstep(0.75, 1.0, up.0) } else { 0.5 + 0.5 * sstep(0.0, 0.3, low.0) };
+            let held = near * if up.1 < low.1 { 0.35 + 0.57 * sstep(0.0, 0.3, up.0) } else { 0.9 - 0.25 * low.0 };
+            [held * (1.0 - part), held * part]
+        })
+        .collect();
+    let n = with.len();
+    for _ in 0..6 {
+        let was = with.clone();
+        for i in 0..n {
+            let at = i % row;
+            let (l, r) = (if at > 0 { i - 1 } else { i }, if at + 1 < row { i + 1 } else { i });
+            let (o, d) = (if i >= row { i - row } else { i }, if i + row < n { i + row } else { i });
+            with[i] = [0, 1].map(|k| (was[i][k] * 2.0 + was[l][k] + was[r][k] + was[o][k] + was[d][k]) / 6.0);
+        }
+    }
+    for ((w, v), k) in ws.iter_mut().zip(&c.v).zip(&with) {
+        let a = &arms[(v.p.x < 0.0) as usize];
+        let mut to = W::default();
+        (0..w.n as usize).for_each(|i| to.add(w.b[i] as usize, w.w[i] * (1.0 - k[0] - k[1])));
+        to.add(a[0].0, k[0]);
+        to.add(a[1].0, k[1]);
+        *w = to.limited();
+    }
 }
