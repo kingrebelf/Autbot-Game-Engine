@@ -2490,6 +2490,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var rock_w = max(smoothstep(0.23, 0.34, slope + far_rk + (var1 - 0.5) * 0.10 - 0.12 * bs.b.w - 0.20 * tended.y), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
     rock_w = max(rock_w, smoothstep(0.30, 0.40, tri_slope + 0.06 * (var2 - 0.5)) * (1.0 - tended.y) * (1.0 - bs.b.w));
     rock_w = frayed(rock_w, fray_r - 0.4 * bed, max(mid, rill_w));
+    // (a lava field has a look of its own, laid over everything further down: nothing of the rock and scree under it shows)
+    let under_lava = bio && i.clim.z > 0.38 && slope < 0.30 && tended.x <= 0.0 && (!VOLC_CODE || g_volc.x >= 1.0) && (!wet_world || h > wl + 1.5);
+    if (under_lava) { rock_w = 0.0; }
     // A brook carries its own banks along: earth, gravel and stones over whatever rock lies below. Bare rock shows where the
     // bank is a wall, and along a stretch here and there.
     var alluv = 0.0;
@@ -2551,6 +2554,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         peb_w *= 1.0 - coast * (1.0 - smoothstep(0.42, 0.54, tnoise3(wp, 1, 9u, 0x748u).x));
     }
     peb_w = frayed(peb_w, frayed_by, mid * (1.0 - 0.6 * smoothstep(0.3, 0.7, bs.b.w)));
+    if (under_lava) { peb_w = 0.0; soil_w = 1.0; }
     if (alluv > 0.0) {
         soil_w = max(soil_w, 0.95 * alluv);
         peb_w = max(peb_w, alluv * (0.25 + 0.6 * smoothstep(0.35, 0.60, patch_n + 0.4 * (var2 - 0.5))));
