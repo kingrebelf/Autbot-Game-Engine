@@ -3126,10 +3126,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
             }
             let high = 0.5 * m1.x + 0.75 * m2.x + 0.25 * m3.x;
             let kind = m1.y * 0.5 + 0.7 * m3.x + 0.35 * m2.w;
-            var c = mix(vec3f(0.062, 0.070, 0.020), vec3f(0.132, 0.112, 0.036), smoothstep(-0.20, 0.30, high + 0.3 * kind));
+            var c = mix(vec3f(0.062, 0.070, 0.020), vec3f(0.132, 0.112, 0.036), smoothstep(-0.10, 0.22, high + 0.3 * kind + 0.4 * m4.x));
             c = mix(c, vec3f(0.084, 0.050, 0.026), 0.50 * smoothstep(0.05, 0.40, high + 0.55 * kind - 0.10 + 0.5 * m4.x));
             c = mix(c, vec3f(0.160, 0.142, 0.074), 0.50 * smoothstep(0.15, 0.50, 0.9 * m2.y + 0.5 * m3.x - 0.4 * kind + 0.6 * m4.x));
-            let low = smoothstep(mix(0.10, 0.04, peaty), mix(0.42, 0.22, peaty), -high + 0.10 * m3.x);
+            let low = smoothstep(mix(0.10, 0.02, peaty), mix(0.42, 0.14, peaty), -high + 0.10 * m3.x + 0.10 * peaty * m4.x);
             c = mix(c, vec3f(0.026, 0.020, 0.012), 0.85 * low);
             c *= (1.0 + 0.45 * m3.x + 0.95 * m4.x) * (0.75 + 0.5 * g.a.a);
             c *= scan;
@@ -3139,7 +3139,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 let t = mix(mix(k * vec3f(0.92, 1.12, 0.50), k * vec3f(1.75, 1.45, 0.86), smoothstep(-0.05, 0.40, 0.7 * m2.x + 0.6 * m3.x + 0.4 * m1.y)), k * vec3f(0.66, 0.62, 0.42), 0.8 * low);
                 g.a = vec4f(mix(g.a.rgb, t * max(1.0 + 0.55 * m3.x + 0.85 * m4.x, 0.25), mat), g.a.a);
             }
-            crust_g += (m1.yzw * (0.12 + 0.20 * peaty) + m2.yzw * (0.42 + 0.35 * peaty) + m3.yzw * 0.42 + m4.yzw * 0.26) * ((peaty + 0.6 * mat) * (1.0 - 0.6 * low));
+            crust_g += (m1.yzw * (0.12 + 0.20 * peaty) + m2.yzw * (0.42 + 0.75 * peaty) + m3.yzw * (0.42 + 0.35 * peaty) + m4.yzw * 0.26) * ((peaty + 0.6 * mat) * (1.0 - 0.6 * low));
             crust_g -= (up * rot) * dot(crust_g, up * rot);
         }
         // Low woody cover between the grass: heather, sage, maquis, dwarf shrubs. Clumps a metre
