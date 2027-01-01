@@ -4110,6 +4110,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   everyday kimonos are of cotton (silk is rare).
 - People: a kimono's fronts cross, left over right: the band of the collar runs on into the sash and the front's edge goes down
   to the hem. People far off have the band too, and the sash has no seam in front.
+- People: a shorn head shows light and single hairs again; since the change to tied-back hair it was a flat black cap.
 
 ## 0.1.0
 

@@ -102,8 +102,9 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, dpx: ve
     // (where it is solid it is hair, and lit as hair is: lit as skin it was near black away from the sun, and showed between
     // the patches of short hair on the back of a head as the rims of scales)
     // (the solid end of this tile lies beside one of stubble, and in smaller copies of the picture the two run together: held to
-    // 0.97, a patch of a black crown was lit as skin, as grey as felt)
-    if (strand_shade(uv, m) && b.a < 0.88) {
+    // 0.97, a patch of a black crown was lit as skin, as grey as felt. Cropped hair is this shade and little else: lit as locks
+    // from there on, a shorn head wore a black rubber cap with a hard edge)
+    if (strand_shade(uv, m) && b.a < select(0.88, 0.97, m.ext.z < 0.5)) {
         // (at its edge it gives way to the skin itself, over a centimetre: one colour of skin beside the real one is a
         // line along the hairline)
         o.alpha = smoothstep(0.0, 0.32, b.a);
@@ -190,7 +191,8 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     if ((m.tex2.w & 15u) == SHADE_HAIR && m.layer.w > 0.5 && strand_shade(uv, m)) {
         let hid = clamp(1.0 - o.ext.x * 2.0, 0.0, 1.0);
         o.f0 *= 1.0 - 0.85 * hid;
-        g_hid = hid;
+        // (stubble stands on skin that still shines between it)
+        g_hid = hid * select(1.0, 0.25, m.ext.z < 0.5);
         o.ext.w *= 1.0 - 0.8 * hid;
     }
     o.albedo = o.albedo * (1.0 - 0.94 * metal);
