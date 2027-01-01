@@ -117,8 +117,8 @@ fn one(shoe: &Piece, side: f32, fine: bool, thick: f32, laces: bool, out: &mut B
                 }
             }
         }
-        // (heel and toe stay round)
-        if lo.0 < hi.0 && e.x > 0.12 * long && e.x < 0.88 * long {
+        // (heel and toe stay round; under a bare foot it is one flat piece)
+        if shoe.name != "foot" && lo.0 < hi.0 && e.x > 0.12 * long && e.x < 0.88 * long {
             *arch = if e.y - lo.0 < hi.0 - e.y { lo.1 } else { hi.1 } / long * sstep(0.12, 0.25, e.x / long) * sstep(0.75, 0.60, e.x / long);
             // (only where the outline came in: on the outer side the widest place is no arch)
             let y = e.y.clamp(lo.0, hi.0);

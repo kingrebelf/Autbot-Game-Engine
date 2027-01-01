@@ -4139,6 +4139,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: the bands round the neck of a kimono are whole on people a few metres off (they had a torn edge).
 - People: sleeves of suits, jackets and coats break into folds at the elbow and the shoulder and narrow to the cuff; a bent arm
   was a smooth balloon.
+- People: sandals (`sandals` in a profile's clothing): a flat sole under the bare foot and straps laced in three ways. Ancient
+  and desert towns and Japan wear them instead of lace-up shoes; in Japan they are of straw.
+- People: the band of a kimono is a narrow strip at the nape, and sashes are matt cotton instead of satin.
 
 ## 0.1.0
 

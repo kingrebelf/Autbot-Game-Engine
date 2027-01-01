@@ -21,7 +21,7 @@ pub const GARMENTS: &[&str] = &[
     // today's others
     "polo", "blouse", "sweater", "turtleneck", "hoodie", "cardigan", "waistcoat", "chinos", "joggers", "tie", "scarf", "belt", "bag", "beanie", "flat_cap", "tech_jacket",
     // of other times and places
-    "tunic", "hose", "robe", "kimono", "gown", "chemise", "breeches", "frock_coat", "cloak", "shawl", "apron", "coif", "headscarf", "bonnet", "straw_hat", "bowler", "top_hat",
+    "tunic", "hose", "robe", "kimono", "gown", "chemise", "breeches", "frock_coat", "cloak", "shawl", "apron", "coif", "headscarf", "bonnet", "straw_hat", "bowler", "top_hat", "sandals",
 ];
 /// Whose faces a person takes after (shares that sum to one).
 pub const ANCESTRY: &[&str] = &["caucasian", "african", "asian"];
@@ -275,7 +275,7 @@ pub fn slot(kind: &str) -> &'static str {
         "jacket" | "coat" | "suit" | "vest" | "frock_coat" | "tech_jacket" => "outer",
         "trousers" | "jeans" | "shorts" | "skirt" | "leggings" | "overalls" | "chinos" | "joggers" | "hose" | "breeches" => "legs",
         "dress" | "gown" | "tunic" | "robe" | "kimono" => "dress",
-        "shoes" | "boots" => "feet",
+        "shoes" | "boots" | "sandals" => "feet",
         "hat" | "cap" | "hardhat" | "police_cap" | "beanie" | "flat_cap" | "coif" | "headscarf" | "bonnet" | "straw_hat" | "bowler" | "top_hat" => "head",
         "tie" => "tie",
         "scarf" => "neck",
@@ -923,6 +923,7 @@ pub fn default_garment(kind: &str, year: f32, rng: &mut Rng) -> Garment {
         "hardhat" => plain(&["yellow", "white", "orange"], &[]),
         "police_cap" => plain(&["navy"], &[]),
         "shoes" => plain(&["black", "black", "white", "white", "brown", "dark_brown", "grey", "tan_leather"], &[]),
+        "sandals" => plain(&["brown", "tan_leather", "dark_brown"], &[]),
         "boots" => plain(&["black", "brown", "tan_leather", "dark_brown"], &[]),
         "hat" => plain(&["black", "navy", "khaki", "brown", "grey"], &[]),
         "coat" => plain(&["black", "black", "charcoal", "navy", "grey", "khaki", "oatmeal", "brown"], &[("herringbone", 0.2)]),

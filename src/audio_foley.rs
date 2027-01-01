@@ -91,7 +91,7 @@ impl Shoe {
             "heels" | "high_heel" | "stiletto" => "heel",
             "boots" => "boot",
             "sneakers" | "trainer" | "trainers" | "shoe" | "shoes" => "sneaker",
-            "none" | "bare" => "barefoot",
+            "none" | "bare" | "sandals" => "barefoot",
             o => o,
         }
         .to_string();

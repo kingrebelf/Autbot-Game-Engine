@@ -32,7 +32,9 @@ fn field(q: Vec3, style: &str, my: f32) -> (f32, f32) {
     // (it slopes from under the nose down to the mouth's corners: as high out there it is two patches on the cheeks)
     let nose = my + 0.175 - 0.115 * sstep(0.10, 0.33, x);
     let lip = sstep(0.0, 0.04, q.y - (my + 0.03)) * sstep(0.0, 0.05, nose - q.y) * sstep(0.0, 0.08, 0.33 - x) * off * front * (0.45 + 0.55 * sstep(0.0, 0.035, x));
-    let corner = sstep(0.0, 0.05, 0.075 - (x - 0.31).abs()) * sstep(-0.12, -0.03, q.y - my) * sstep(0.0, 0.06, my + 0.08 - q.y) * front * if style == "moustache" { 0.45 } else { 0.9 };
+    // (a moustache by itself ends at the corners of the mouth: a few hairs further down were black crumbs beside the lower lip)
+    let down = if style == "moustache" { [-0.05, 0.02] } else { [-0.12, -0.03] };
+    let corner = sstep(0.0, 0.05, 0.075 - (x - 0.31).abs()) * sstep(down[0], down[1], q.y - my) * sstep(0.0, 0.06, my + 0.08 - q.y) * front * if style == "moustache" { 0.45 } else { 0.9 };
     let mou = lip.max(corner);
     // (and it ends under the chin: further back it is a stripe down the throat as soon as the head is raised. Narrower downwards)
     let chin = sstep(0.0, 0.1, 0.27 - 0.10 * sstep(6.45, 6.15, q.y) - x) * sstep(0.0, 0.05, my - 0.075 - q.y) * sstep(6.06, 6.24, q.y) * off * front * sstep(1.20, 1.38, q.z);
@@ -81,7 +83,9 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     let grow = |q: Vec3| if q.z < 1.36 - 0.9 * q.x.abs() && q.x.abs() < 0.45 && q.y > my - 0.2 { (0.0, 0.0) } else { field(q, style, my) };
     let whole = !stubble && count > 0.5;
     if whole {
-        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| grow(q).0);
+        // (under a moustache by itself only a breath of it, where it is thickest: on so narrow a strip its ragged edge was smeared
+        // charcoal)
+        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| if style == "moustache" { 0.55 * grow(q).1.powf(1.6) } else { grow(q).0 });
     } else if stubble && count > 0.5 {
         // (what one sees of stubble from a step away is an even shadow, with hairs in it: hairs alone were blots of dots on bare skin)
         shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| 0.30 * grow(q).0);
@@ -89,14 +93,14 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     let mut all = roots(ward, (n as f32 * count) as usize, &mut g, reach, |q| grow(q).0 * if stubble || q.z < 1.0 { 1.0 } else { 1.0 - grow(q).1 });
     if !stubble {
         // (the lip is a hundredth of a beard's skin and gets its own share: spread over all of it, a moustache is a few hairs)
-        all.extend(roots(ward, (if style == "moustache" { 430.0 } else { 420.0 } * count) as usize, &mut g, reach, |q| grow(q).1));
+        all.extend(roots(ward, (if style == "moustache" { 760.0 } else { 420.0 } * count) as usize, &mut g, reach, |q| grow(q).1));
     }
     for (i, root) in all.into_iter().enumerate() {
         // (under the hairs one sees a beard is dense with short ones: without them it is tufts on bare skin)
         let q = root.q;
         let x = q.x.abs();
         let lip = q.y > my + 0.02 && x < 0.36 && q.z > 1.0;
-        let (stubble, long) = if whole && !lip && i % 5 > 2 { (true, 3.6) } else { (stubble, long) };
+        let (stubble, long) = if whole && !lip && style != "moustache" && i % 5 > 2 { (true, 3.6) } else { (stubble, long) };
         let u = [g.f(), g.f(), g.f(), g.f()];
         // down the cheeks and a little forward; out to both sides from under the nose; forward and down under the chin
         let under = sstep(-0.2, -0.75, root.n.y);
@@ -131,6 +135,8 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         let face = (root.n + bend * 0.8).normalize_or(root.n);
         let w = (if stubble && whole { 0.0105 } else if stubble { 0.0088 } else { 0.0078 + 0.0032 * u[2] }) * k * wide;
         // (up the cheek, where it thins out, a few hairs each: whole cards by themselves are combs lying on the skin)
+        // (single hairs: cards as wide as in a beard were blots)
+        let w = if style == "moustache" { w * 0.72 } else { w };
         let w = if whole && !lip { w * (0.35 + 0.65 * sstep(0.1, 0.7, root.grow)) } else { w };
         let pick = (u[3] * 40.0) as usize;
         let tile = if stubble && whole { strands::crop(pick % 2) } else if stubble { strands::stubble(pick) } else if pick % 3 != 0 { strands::crop(pick % 2) } else { strands::coarse() };
