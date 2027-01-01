@@ -1828,8 +1828,8 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
         // (its front stands up over what it ran across, and throws rubble and shade at its foot)
         g = g * (1.0 - on) - (f.yzw * 0.5 + b1.yzw * 0.8 + b2.yzw * 1.2) * (0.55 * front * step(0.0, at));
         foot = max(foot * (1.0 - on), front * (1.0 - on));
-        tone = mix(tone, array<f32, 3>(0.95, 0.38, 0.10)[k], on);
-        clinker = mix(clinker, array<f32, 3>(0.15, 1.0, 0.35)[k], on);
+        tone = mix(tone, select(select(0.10, 0.38, k == 1u), 0.95, k == 0u), on);
+        clinker = mix(clinker, select(select(0.35, 1.0, k == 1u), 0.15, k == 0u), on);
     }
     clinker = smoothstep(0.30, 0.70, clinker + 0.45 * b1.x);
     var shut = 0.45 * foot;
