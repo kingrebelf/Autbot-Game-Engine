@@ -1024,6 +1024,12 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     }
     heels_in(&mut out);
     even_waists(&mut out, fine.small);
+    if fine.small {
+        // (led in under the trousers, and never far into the skin for it: a round belly's edge is narrower than what is below)
+        for p in out.iter_mut().filter(|p| super::profile::slot(&p.name) == "top") {
+            bare.clear(p, &ward.covered, &[]);
+        }
+    }
     out
 }
 
