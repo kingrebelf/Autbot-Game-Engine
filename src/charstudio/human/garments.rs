@@ -112,7 +112,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
         "shirt" | "blouse" => {
             let blouse = k == "blouse";
             Style {
-                pat: Pattern { neck: [if blouse { 0.72 } else { 0.63 }, if blouse { 0.07 } else { 0.03 }, if blouse { 0.9 } else { 0.0 }], sleeve: 4.55, hem: 0.0, ease: if blouse { 0.13 } else { wide(0.13, 0.09) }, fall: wide(0.26, 0.38), hug: if blouse { 0.2 } else { wide(0.1, 0.25) }, arm_r: if blouse { [0.0, 0.70, 0.60] } else { [0.0, 0.55, 0.47] }, slack: [0.07, 0.0, 0.05], ..top },
+                pat: Pattern { neck: [if blouse { 0.72 } else { 0.63 }, if blouse { 0.07 } else { 0.03 }, if blouse { 0.9 } else { 0.0 }], sleeve: 4.55, hem: 0.0, ease: if blouse { 0.13 } else { wide(0.13, 0.09) }, fall: wide(0.26, 0.38), hug: if blouse { 0.2 } else { wide(0.1, 0.25) }, arm_r: if blouse { [0.0, 0.66, 0.54] } else { [0.0, 0.55, 0.47] }, slack: [0.07, 0.0, 0.05], ..top },
                 cut: "shirt", stuff: if blouse { "satin" } else { "cotton" }, thick: 0.0012, share: full, collar: (!blouse).then_some(shirt_collar), buttons: Some((if blouse { 4.4 } else { 5.15 }, 0.0, if blouse { 5 } else { 7 })), edging: if blouse { 0.22 } else { 0.0 },
                 pockets: if !blouse && j(1.0) > 0.0 { vec![([1.15, 3.95], [0.95, 1.05], false)] } else { vec![] }, ..Default::default()
             }
@@ -951,6 +951,18 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
             }
         }
     }
+    // (how high the trousers' edge is, all the way round: what bulges out over it is still seen, though the skin it is nearest
+    // to is well inside them. Cut off there, a tucked blouse ended above the belt in a row of teeth)
+    const SIDES: usize = 32;
+    let side = |q: Vec3| ((q.x.atan2(q.z - 0.35 * ward.body.unit) / std::f32::consts::TAU + 1.0) * SIDES as f32) as usize % SIDES;
+    let mut brim = [f32::MAX; SIDES];
+    if fine.small {
+        for (p, ..) in pieces.iter().filter(|(p, ..)| super::profile::slot(&p.name) == "legs") {
+            let mut top = [f32::MIN; SIDES];
+            p.pos.iter().for_each(|q| top[side(*q)] = top[side(*q)].max(q.y));
+            brim = std::array::from_fn(|i| brim[i].min(top[i]));
+        }
+    }
     let mut out: Vec<Piece> = vec![];
     let mut layers = vec![];
     for (mut p, near, layer) in pieces {
@@ -961,7 +973,8 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
                     let hid: Vec<bool> = p.bound.iter().map(|&v| near[v as usize].iter().any(|&s| any[layer][s as usize])).collect();
                     p.tris.retain(|t| !t.iter().any(|&i| hid[i as usize]));
                 }
-                ward.hide_under(&mut p, &near, if stiff { &tight[layer] } else { &over[layer] }, |_| true);
+                let low: Option<Vec<bool>> = (super::profile::slot(&p.name) == "top").then(|| p.pos.iter().map(|q| q.y < brim[side(*q)] - 0.022 || q.y > brim[side(*q)] + 0.10).collect());
+                ward.hide_under(&mut p, &near, if stiff { &tight[layer] } else { &over[layer] }, |i| low.as_ref().is_none_or(|l| l[i]));
             } else {
                 let high = std::mem::take(&mut p.high);
                 ward.hide_under(&mut p, &near, &over[layer], |i| high.get(i).is_none_or(|y| *y > low[layer] + 0.5));
@@ -1010,16 +1023,15 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         bare.clear(p, &ward.covered, room);
     }
     heels_in(&mut out);
-    if !fine.small {
-        even_waists(&mut out);
-    }
+    even_waists(&mut out, fine.small);
     out
 }
 
 /// The upper edge of trousers and skirts runs round the waist in one line. On a light body its few corners stood a centimetre
 /// above or below each other. And a shirt that is tucked in goes in over that edge: bulging out above it, it came back in through
 /// the large triangles of the trousers a hand below, along a row of notches.
-fn even_waists(out: &mut [Piece]) {
+/// `fine`: with its many corners the trousers' edge is even already, and only the shirt is led in.
+fn even_waists(out: &mut [Piece], fine: bool) {
     const ROUND: usize = 64;
     // (the smooth course of what was gathered in each of its directions, over so many of them)
     let along = |by: &[(f32, f32); ROUND], t: f32, wide: f32| {
@@ -1068,7 +1080,7 @@ fn even_waists(out: &mut [Piece]) {
             }
         }
         // (a sixth of the way round decides: the waist is lower over the hips and behind, but has no corner)
-        for i in 0..p.pos.len() {
+        for i in 0..if fine { 0 } else { p.pos.len() } {
             let q = p.pos[i];
             let want = along(&high, turn(q, mid), 5.0);
             if edge.contains(&id[i]) {
@@ -1082,7 +1094,9 @@ fn even_waists(out: &mut [Piece]) {
     for (mid, high, wide) in &edges {
         for p in out.iter_mut().filter(|p| super::profile::slot(&p.name) == "top") {
             // (what hangs over the trousers ends well below their edge)
-            if p.pos.iter().map(|q| q.y).fold(f32::MAX, f32::min) < mid.y - 0.075 {
+            // (the cuffs beside the hips are not its hem)
+            let girth = wide.iter().filter(|w| w.1 > 0.0).map(|w| w.0 / w.1).fold(0.0, f32::max) + 0.05;
+            if p.pos.iter().filter(|q| (q.x - mid.x).hypot(q.z - mid.z) < girth).map(|q| q.y).fold(f32::MAX, f32::min) < mid.y - 0.075 {
                 continue;
             }
             for _ in 0..12 {

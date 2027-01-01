@@ -435,7 +435,7 @@ impl Rig {
             }
             Thing::Handbag => Goal { wrist: v(s.x.abs() + 0.01 * k, s.y - 0.22 * k, self.front + 0.16 * k), dir: v(-0.25, 0.45, 0.85), palm: v(-0.95, 0.0, -0.25), elbow: v(0.30, -1.0, -0.25), curl: 1.2 },
             Thing::Parcel => Goal { wrist: v(0.155 * k, s.y - 0.36 * k, self.front + 0.13 * k), dir: v(-0.12, 0.05, 1.0), palm: v(-0.55, 0.85, 0.0), elbow: v(0.55, -1.0, -0.2), curl: 0.55 },
-            Thing::Cup => self.grip_at(v(0.13 * k, s.y - 0.20 * k, self.front + 0.20 * k), v(-0.62, 0.10, 0.78), v(-0.78, 0.0, -0.62), v(0.45, -1.0, -0.2), 1.15),
+            Thing::Cup => self.grip_at(v(0.13 * k, s.y - 0.20 * k, self.front + 0.20 * k), v(-0.62, 0.10, 0.78), v(-0.78, 0.0, -0.62), v(0.45, -1.0, -0.2), CUP_CURL),
             Thing::Phone => {
                 let g = v(0.055 * k, s.y - 0.11 * k, self.front + 0.24 * k);
                 let eyes = Vec3::new(0.0, self.top - 0.13 * k, 0.08 * k);
@@ -474,6 +474,9 @@ fn before_body(p: Vec3, shoulder: f32, front: f32) -> f32 {
     (1.0 - ease((p.x / shoulder - 0.45) / 0.40)) * ease((p.z - front) / 0.05 + 0.6)
 }
 
+/// How much further out of the palm the middle of a cup is than that of a handle, and how far the fingers come round it.
+const CUP: f32 = 0.020;
+const CUP_CURL: f32 = 1.48;
 /// From the wrist to the middle of a phone in the hand.
 const PHONE: [f32; 2] = [0.092, 0.024];
 const PHONE_CURL: f32 = 0.62;
@@ -657,7 +660,7 @@ pub fn places(rig: &Rig, h: &Held, pose: &[Trs]) -> Vec<(Thing, Mat4)> {
                 let mid = (first.1 + other.1) * 0.5 + trunk.body * Vec3::new(0.0, 0.03, 0.085) * k;
                 put(mid, trunk.body, Vec3::ONE)
             }
-            Thing::Cup => put(grip, trunk.body, Vec3::ONE),
+            Thing::Cup => put(grip + palm * CUP * k, trunk.body, Vec3::ONE),
             Thing::Phone => put(wrist + (dir * PHONE[0] + palm * PHONE[1]) * k, facing(trunk.body * Vec3::new(0.0, 0.6, 0.8), palm), Vec3::ONE),
             _ => put(wrist + (dir * 0.10 + palm * 0.026) * k, facing(dir * 0.9 - trunk.body * Vec3::Z * 0.45, palm), Vec3::ONE),
         }));
