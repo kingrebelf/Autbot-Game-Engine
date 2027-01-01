@@ -1807,8 +1807,8 @@ fn cells3n(p: WPos, k: i32, n: u32, s: u32) -> CellN {
 // ones brown-grey and spotted with lichen. Some froze as smooth plates, bulged and cracked, with the skin dragged into ropes;
 // others broke into clinker, heap on heap of sharp lumps. Cinder is rusty in places, and in the gaps, most along the field's
 // edge, grass has taken hold. `px`: metres under a pixel; `rim`: 1 at the edge of the field, 0 well inside it.
-struct LavaGround { alb: vec3f, g: vec3f, shut: f32, rough: f32 };
-fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
+struct LavaGround { alb: vec3f, g: vec3f, shut: f32, rough: f32, raw: f32 };
+fn lava_ground(wp: WPos, px: f32, rim: f32, ub: vec3f) -> LavaGround {
     let b1 = tnoise3(wp, 1, 5u, 0x7d1u);
     let b2 = tnoise3(wp, 1, 3u, 0x7d2u);
     let c1 = tnoise3(wp, 1, 1u, 0x7d3u);
@@ -1836,7 +1836,20 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
     // plates: cracked from edge to edge, bulged between the cracks
     let plate_w = (1.0 - clinker) * (1.0 - smoothstep(0.7, 2.6, px));
     if (plate_w > 0.0) {
-        let c = cells3n(wpos_add(wp, (b2.yzw + 0.5 * c1.yzw) * 0.5), 1, 3u, 0x7ddu);
+        // (stone breaks in a jagged line: bent by broad noise alone the cracks were drawn with a felt pen)
+        let near_c = 1.0 - smoothstep(0.03, 0.12, px);
+        var jag = vec3f(0.0);
+        if (near_c > 0.0) { jag = tnoise3(wp, 3, 0u, 0x852u).yzw * (0.16 * near_c) + tnoise3(wp, 13, 0u, 0x853u).yzw * (0.035 * near_c); }
+        let c = cells3n(wpos_add(wp, (b2.yzw + 0.5 * c1.yzw) * 0.5 + jag), 1, 3u, 0x7ddu);
+        // where a plate sagged or was pushed up it broke again, into slabs a step or two across that lie at a slant
+        let crushed = plate_w * near_c * smoothstep(0.02, 0.22, 0.6 * b2.x + 0.5 * c1.x + 0.4 * (c.id - 0.5));
+        if (crushed > 0.0) {
+            let e = cells3n(wpos_add(wp, c1.yzw * 0.25 + jag * 1.3), 1, 0u, 0x854u);
+            let lean = vec3f(e.id, fract(e.id * 7.3), fract(e.id * 13.7)) * 2.0 - 1.0;
+            g += lean * (0.34 * crushed);
+            shut = max(shut, 0.85 * crushed * (1.0 - smoothstep(0.01, 0.03 + 0.10 * e.id2 * e.id2 + px, e.d)));
+            tone += 0.30 * (e.id2 - 0.5) * crushed;
+        }
         let open = 0.015 + 0.05 * smoothstep(-0.2, 0.6, b2.x);
         // (some joints gape, most are a hairline: all alike they were the cracks of dry mud)
         let torn = smoothstep(0.40, 0.75, fract((c.id + c.id2) * 5.37) + 0.35 * b2.x);
@@ -1849,9 +1862,16 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
         // ropes: the skin of a flow dragged into folds a hand wide, curved like the tide's lines
         let rope_w = plate_w * (1.0 - smoothstep(0.012, 0.04, px)) * smoothstep(0.10, 0.40, b2.x + 0.5 * b1.x + 0.3 * c1.x);
         if (rope_w > 0.0) {
-            let r = 30.0 * c1.x + 120.0 * b2.x;
-            g += (c1.yzw * 15.0 + b2.yzw * 15.0) * (0.016 * cos(r) * rope_w);
-            shut = max(shut, 0.40 * rope_w * smoothstep(0.2, 1.0, -sin(r)));
+            // (they run across the flow and bend with it. Lines of equal height of a noise alone closed into rings, a fingerprint)
+            let l = lattice(wp, 1, 2u, vec3i(0));
+            let ax = abs(ub);
+            var k = vec3f(23.0, 17.0, 0.0);
+            if (ax.y >= ax.x && ax.y >= ax.z) { k = vec3f(23.0, 0.0, 17.0); } else if (ax.x >= ax.z) { k = vec3f(0.0, 23.0, 17.0); }
+            k *= 6.2831853;
+            let r = dot(k, l.f) + 110.0 * b2.x + 24.0 * c1.x;
+            let run = k * 0.25 + b2.yzw * (110.0 / 8.0) + c1.yzw * 12.0;
+            g += run * (0.55 * cos(r) * rope_w / max(length(run), 20.0));
+            shut = max(shut, 0.40 * rope_w * smoothstep(0.3, 1.0, -sin(r)));
         }
     }
     // clinker: lumps of every size, black between them
@@ -1869,6 +1889,16 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
             let c3 = tnoise3(wp, 5, 0u, 0x7d5u);
             lump += 0.50 * c3.x * w3;
             g += c3.yzw * (0.45 * clinker * w3);
+            // (broken pieces with faces and edges, a head and a fist across: noise alone was a stain on sand)
+            let near_k = 1.0 - smoothstep(0.02, 0.08, px);
+            if (near_k > 0.0) {
+                let q = cells3n(wpos_add(wp, c3.yzw * 0.04), 5, 1u, 0x855u);
+                let lean = vec3f(q.id, fract(q.id * 7.3), fract(q.id * 13.7)) * 2.0 - 1.0;
+                let here = clinker * near_k;
+                g += (lean * 0.85 + q.dir * (0.9 * exp2(-q.d * 7.0))) * here;
+                shut = max(shut, 0.92 * here * (1.0 - smoothstep(0.03, 0.22, q.d)));
+                tone += 0.5 * (q.id2 - 0.5) * here;
+            }
         }
         shut = max(shut, 0.80 * clinker * smoothstep(0.05, 0.60, -lump));
         tone += 0.28 * clinker * lump;
@@ -1878,8 +1908,9 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
     if (w4 > 0.0) {
         let c4 = tnoise3(wp, 23, 0u, 0x7d6u);
         let c5 = tnoise3(wp, 61, 0u, 0x7d7u);
-        g += (c4.yzw * 0.22 + c5.yzw * 0.20) * w4;
-        tone += (0.16 * c4.x + 0.14 * c5.x) * w4;
+        let raw = mix(0.35, 1.0, clinker);
+        g += (c4.yzw * 0.22 + c5.yzw * 0.20) * (w4 * raw);
+        tone += (0.16 * c4.x + 0.14 * c5.x) * (w4 * raw);
     }
     tone = clamp(tone, 0.0, 1.2);
     var o: LavaGround;
@@ -1900,7 +1931,8 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
     o.alb = mix(o.alb, mix(vec3f(0.112, 0.096, 0.048), vec3f(0.040, 0.046, 0.022), smoothstep(-0.2, 0.4, b2.x + 0.6 * c1.x)) * (1.0 + 0.5 * c1.x * fine1 + 1.3 * tuft), 0.90 * plants);
     o.g = g * (1.0 - 0.6 * plants);
     o.shut = shut * (1.0 - 0.7 * plants);
-    o.rough = mix(0.72, 0.93, max(clinker, plants));
+    o.raw = max(clinker, plants);
+    o.rough = mix(0.60, 0.93, o.raw);
     return o;
 }
 
@@ -4516,15 +4548,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
         lava_w = smoothstep(0.30, 0.38, i.clim.z) * (1.0 - vsf.x) * (1.0 - snow_amt) * (1.0 - tended.x) * (1.0 - smoothstep(0.30, 0.60, slope)) * (1.0 - sand_w);
         if (wet_world) { lava_w *= smoothstep(wl - 1.5, wl - 0.2, h); }
         if (lava_w > 0.0) {
-            let lv = lava_ground(wp, fpm, 1.0 - smoothstep(0.345, 0.40, i.clim.z));
+            let lv = lava_ground(wp, fpm, 1.0 - smoothstep(0.345, 0.40, i.clim.z), up * rot);
             var lg = rot * lv.g;
             var grain = 1.0;
             if (near_w > 0.0) {
                 // (close by its skin is that of the photographed stone: light and dark and relief, not its colour)
                 let sc = ground_layer(G_DESERT, uv_top, dxf, dyf, near_w, FAR_SOFT);
                 let k = vec3f(0.3, 0.6, 0.1);
-                grain = mix(1.0, clamp(pow(dot(sc.a.rgb, k) / dot(ground_tone(G_DESERT), k), 1.1), 0.5, 1.6), near_w);
-                lg -= sc.w * (0.6 * near_w);
+                grain = mix(1.0, clamp(pow(dot(sc.a.rgb, k) / dot(ground_tone(G_DESERT), k), 1.1), 0.5, 1.6), near_w * mix(0.45, 1.0, lv.raw));
+                lg -= sc.w * (near_w * mix(0.25, 0.6, lv.raw));
             }
             lg -= up * dot(lg, up);
             n = normalize(mix(n, normalize(geo_n - lg), lava_w));
