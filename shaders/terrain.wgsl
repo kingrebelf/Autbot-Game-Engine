@@ -2870,12 +2870,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // ripples where the wind packs the sand, loose sand elsewhere)
     // (which of them lies here is known a stride apart at best: asked with a plain threshold, sand met clay along ruled lines)
     var seam_n = 0.0;
-    if (bio && dist < 120.0 && (abs(bs.b.w - 0.5) < 0.38 || abs(bs.e.w - 0.5) < 0.12)) {
-        seam_n = (1.0 - smoothstep(60.0, 120.0, dist)) * dot(crumbs(wp, fpm), vec3f(0.42, 0.28, 0.30));
+    if (bio && dist < 60.0 && (abs(bs.b.w - 0.5) < 0.24 || abs(bs.e.w - 0.5) < 0.10)) {
+        seam_n = (1.0 - smoothstep(35.0, 60.0, dist)) * dot(crumbs(wp, fpm), vec3f(0.42, 0.28, 0.30));
     }
-    let arid = smoothstep(0.35, 0.65, bs.e.w + 0.5 * seam_n * (1.0 - smoothstep(0.04, 0.12, abs(bs.e.w - 0.5))));
+    let arid = smoothstep(0.35, 0.65, bs.e.w + 0.5 * seam_n * (1.0 - smoothstep(0.04, 0.10, abs(bs.e.w - 0.5))));
     let flat_g = 1.0 - smoothstep(0.03, 0.09, slope);
-    let sandy_g = select(0.0, 1.0, bs.b.w + seam_n > 0.5);
+    let sandy_g = select(0.0, 1.0, bs.b.w + seam_n * (1.0 - smoothstep(0.14, 0.24, abs(bs.b.w - 0.5))) > 0.5);
     // (a salt pan is hard crust: no ripples run over it)
     let salty = sandy_g > 0.5 && bs.e.w > 0.7 && dot(bs.b.rgb, vec3f(0.3, 0.6, 0.1)) > 0.53;
     let bare_l1 = select(select(G_SOIL, G_DESERT, arid > 0.5), select(G_SAND, G_DESERT, salty), sandy_g > 0.5);
@@ -3264,9 +3264,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         soil_w *= 1.0 - 0.90 * forest * (1.0 - cut_bank) * smoothstep(-0.30, 0.15, tnoise3(wp, 1, 1u, 0x7f1u).x + 0.6 * tnoise3(wp, 3, 0u, 0x7f2u).x);
     }
     // (it comes through the sward crumb by crumb: cut out along the grain of the scan it lay there in black shards)
-    if (soil_w > 0.01 && soil_w < 0.99 && dist < 40.0 && forest < 0.5) {
+    if (soil_w > 0.10 && soil_w < 0.95 && dist < 20.0 && forest < 0.2) {
         let cr = crumbs(wp, fpm);
-        soil_w = mix(soil_w, clamp(soil_w + 0.34 * cr.y + 0.40 * cr.z, 0.0, 1.0), (1.0 - 2.0 * forest) * (1.0 - smoothstep(25.0, 40.0, dist)) * smoothstep(0.01, 0.15, soil_w) * (1.0 - smoothstep(0.85, 0.99, soil_w)));
+        soil_w = mix(soil_w, clamp(soil_w + 0.34 * cr.y + 0.40 * cr.z, 0.0, 1.0), (1.0 - 5.0 * forest) * (1.0 - smoothstep(12.0, 20.0, dist)) * smoothstep(0.10, 0.25, soil_w) * (1.0 - smoothstep(0.80, 0.95, soil_w)));
     }
     if (soil_w > 0.0) { var so = ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT); so.a = vec4f(mix(mix(so.a.rgb, vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))), 0.35 * forest) * vec3f(0.74, 0.76, 0.80), mix(mix(vec3f(0.060, 0.070, 0.036) * (0.8 + 0.4 * var2), mix(g.a.rgb, canopy_c, 0.5) * 0.85, 0.5), vec3f(0.135, 0.115, 0.088) * (0.85 + 0.3 * var2), bare_far), smoothstep(35.0, 170.0, dist) * 0.88), so.a.a);
         // (under trees earth is mould: darker where it lies wet, a green film of moss and seedlings where it is trodden least)
