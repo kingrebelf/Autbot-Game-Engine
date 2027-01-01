@@ -3083,7 +3083,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                     crust_g -= ub * dot(crust_g, ub);
                 }
             }
-            br.a = vec4f(bs.b.rgb * clamp(mix(br.a.rgb, crust * mix(vec3f(1.0), vec3f(dot(br.a.rgb, vec3f(0.3, 0.6, 0.1))), 0.42), salt_w), vec3f(0.25), vec3f(2.2)) * tone * mix(0.86 + 0.28 * var1, 0.93 + 0.14 * var1, sandy), br.a.a);
+            br.a = vec4f(bs.b.rgb * clamp(mix(br.a.rgb, crust * mix(vec3f(1.0), vec3f(dot(br.a.rgb, vec3f(0.3, 0.6, 0.1))), 0.26) * 1.05, salt_w), vec3f(0.25), vec3f(2.2)) * tone * mix(0.86 + 0.28 * var1, 0.93 + 0.14 * var1, sandy), br.a.a);
             if (salt_w > 0.0) { br.w *= 1.0 - 0.45 * salt_w; }
             // Seen from further off a bare patch in grassland is not clean soil: tufts, moss and dead grass cover
             // part of it and the soil shows through in between, so its colour sits between the two and its edge is
