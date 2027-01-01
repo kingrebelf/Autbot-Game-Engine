@@ -4093,6 +4093,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   to the hem. People far off have the band too, and the sash has no seam in front.
 - People: what is uneven in hanging cloth runs down it as folds (robes, gowns and kimonos had smoky blots in a raking sun), and the
   wide sleeves of robes hang in folds. Baskets are woven of single withies and hold loaves of bread.
+- People: a shorn head shows light and single hairs again; since the change to tied-back hair it was a flat black cap.
 
 ## 0.1.0
 
