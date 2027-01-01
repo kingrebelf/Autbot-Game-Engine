@@ -80,7 +80,7 @@ fn split_face(own: u32, n: vec3f) -> vec4f {
         let th = (f32(f) + 0.8 * rand_u(own + 5u * f + 1u)) * 2.3999632;
         let fr = sqrt(max(1.0 - fy * fy, 0.0));
         let nf = vec3f(cos(th) * fr, fy, sin(th) * fr);
-        let q = dot(n, nf) / (0.66 + 0.30 * rand_u(own + 7u * f + 2u));
+        let q = dot(n, nf) / (0.54 + 0.42 * rand_u(own + 7u * f + 2u));
         if (q > best.w) { best = vec4f(nf, q); }
     }
     return best;

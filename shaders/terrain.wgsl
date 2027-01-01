@@ -1995,8 +1995,8 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32, sun: vec3f) -> Pavemen
         let d = abs(fract(j) - 0.25 - 0.5 * fract(jr * 17.0)) * gap;
         let size = max(jr * jr * 2.2 - 0.12, vec2f(0.0));
         // (a joint runs some metres, closes, and another opens beside it)
-        let run = smoothstep(vec2f(0.05), vec2f(0.35), vec2f(tnoise3(wp, 1, 4u, 0x815u).x, tnoise3(wp, 1, 4u, 0x816u).x) + 0.75 * vec2f(c1.x, -c1.x) + 0.30 * c3.x);
-        let open = run * min(size, vec2f(1.3)) * (0.006 + 0.036 * smoothstep(-0.2, 0.6, 0.3 * b2.x + 0.7 * c1.x + 0.45 * c3.x) + 0.006 * c3.x * (1.0 - smoothstep(0.02, 0.06, px)));
+        let run = smoothstep(vec2f(0.16), vec2f(0.50), vec2f(tnoise3(wp, 1, 4u, 0x815u).x, tnoise3(wp, 1, 4u, 0x816u).x) + 0.75 * vec2f(c1.x, -c1.x) + 0.30 * c3.x);
+        let open = run * min(size, vec2f(1.0)) * (0.005 + 0.024 * smoothstep(-0.2, 0.6, 0.3 * b2.x + 0.7 * c1.x + 0.45 * c3.x) + 0.006 * c3.x * (1.0 - smoothstep(0.02, 0.06, px)));
         let cut = (1.0 - smoothstep(open * 0.4, open + 0.7 * px, d)) * step(vec2f(0.02), run) * min(size * 2.5, vec2f(1.0)) * min(vec2f(1.0), (open + 0.012) / (0.7 * px + 0.012));
         let c = max(cut.x, cut.y) * jw;
         // (most have filled with dust: only here and there one looks down into the dark)
@@ -3068,7 +3068,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                     let m_ = c.b * 2.0;
                     // how near a seam, and how much of it stands
                     let stands = smoothstep(-0.10, 0.25, 0.55 * s2.x + 0.75 * s3.x + 0.5 * (fract(c.id + c.id2) - 0.45));
-                    let belt = (0.03 + 0.045 * stands) * (1.0 + 0.6 * s3.x);
+                    let belt = (0.03 + 0.030 * stands) * (1.0 + 0.6 * s3.x);
                     var tip = 0.0;
                     var g = s3.yzw * 0.10 + s4.yzw * 0.10;
                     if (close > 0.0 && m_ < 2.0 * belt) {
@@ -4601,14 +4601,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // Bare earth and level rock from some strides off: grit, crumbs and small stones, pale and dark, for as long as a pixel holds
     // them. (The scan has faded there, and what was left was smooth as clay.)
-    let gritty = max(rock_w * (1.0 - smoothstep(0.10, 0.22, slope)), max(bare_w, soil_w)) * (1.0 - sand_w) * (1.0 - snow_amt) * (1.0 - forest) * smoothstep(10.0, 28.0, dist) * (1.0 - smoothstep(0.12, 0.30, fpm)) * (1.0 - smoothstep(0.4, 0.7, bs.b.w));
+    let gritty = max(rock_w * (1.0 - smoothstep(0.06, 0.15, slope)), max(bare_w, soil_w)) * (1.0 - sand_w) * (1.0 - snow_amt) * (1.0 - forest) * smoothstep(10.0, 28.0, dist) * (1.0 - smoothstep(0.12, 0.30, fpm)) * (1.0 - smoothstep(0.4, 0.7, bs.b.w));
     if (gritty > 0.01) {
         let a = tnoise3(wp, 3, 0u, 0x871u);
         let b = tnoise3(wp, 9, 0u, 0x872u);
         let fine_g = 1.0 - smoothstep(0.07, 0.18, fpm);
         let stone = smoothstep(0.34, 0.46, b.x + 0.25 * a.x + 0.25 * (var2 - 0.5)) * fine_g;
-        m.albedo *= 1.0 + gritty * (0.24 * a.x + 0.30 * b.x * fine_g + 0.30 * stone - 0.24 * smoothstep(0.25, 0.50, -b.x - 0.3 * a.x) * fine_g);
-        let gg = rot * (a.yzw * 0.16 + b.yzw * (0.16 * fine_g));
+        m.albedo *= 1.0 + gritty * (0.20 * a.x + 0.20 * b.x * fine_g + 0.24 * stone - 0.14 * smoothstep(0.25, 0.50, -b.x - 0.3 * a.x) * fine_g);
+        let gg = rot * (a.yzw * 0.12 + b.yzw * (0.10 * fine_g));
         n = normalize(n - (gg - up * dot(gg, up)) * gritty);
     }
     // edges of moss cushions and stones: the step up from the floor catches light and shade
