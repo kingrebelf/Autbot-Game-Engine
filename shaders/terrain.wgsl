@@ -3089,6 +3089,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
             var m4 = vec4f(0.0);
             if (w3 > 0.0) { m3 = tnoise3(wp, 5, 0u, 0x843u) * w3; }
             if (w4 > 0.0) { m4 = tnoise3(wp, 41, 0u, 0x844u) * w4; }
+            // (close by it is the photographed moss: its light and dark and its relief, not its colour. Spots of noise, all of one
+            // size, were a printed cloth)
+            var scan = 1.0;
+            if (peaty * near_w > 0.01) {
+                let sc = ground_layer(G_MOSS, uvf, dxf, dyf, near_w, FAR_SOFT);
+                let k = vec3f(0.3, 0.6, 0.1);
+                scan = mix(1.0, clamp(pow(dot(sc.a.rgb, k) / dot(ground_tone(G_MOSS), k), 1.25), 0.30, 2.0), near_w);
+                crust_g += (sc.w * rot) * (0.9 * near_w * peaty);
+                m4 *= 1.0 - 0.65 * peaty;
+            }
             let high = 0.5 * m1.x + 0.75 * m2.x + 0.25 * m3.x;
             let kind = m1.y * 0.5 + 0.7 * m3.x + 0.35 * m2.w;
             var c = mix(vec3f(0.062, 0.070, 0.020), vec3f(0.132, 0.112, 0.036), smoothstep(-0.20, 0.30, high + 0.3 * kind));
@@ -3097,13 +3107,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let low = smoothstep(0.10, 0.42, -high + 0.10 * m3.x);
             c = mix(c, vec3f(0.026, 0.020, 0.012), 0.85 * low);
             c *= (1.0 + 0.45 * m3.x + 0.95 * m4.x) * (0.75 + 0.5 * g.a.a);
+            c *= scan;
             g.a = vec4f(mix(g.a.rgb, max(c, vec3f(0.006)), 0.90 * peaty), g.a.a);
             if (mat > 0.0) {
                 let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
                 let t = mix(mix(k * vec3f(0.92, 1.12, 0.50), k * vec3f(1.75, 1.45, 0.86), smoothstep(-0.05, 0.40, 0.7 * m2.x + 0.6 * m3.x + 0.4 * m1.y)), k * vec3f(0.66, 0.62, 0.42), 0.8 * low);
                 g.a = vec4f(mix(g.a.rgb, t * max(1.0 + 0.55 * m3.x + 0.85 * m4.x, 0.25), mat), g.a.a);
             }
-            crust_g += (m1.yzw * 0.12 + m2.yzw * 0.42 + m3.yzw * 0.42 + m4.yzw * 0.26) * ((peaty + 0.6 * mat) * (1.0 - 0.6 * low));
+            crust_g += (m1.yzw * (0.12 + 0.20 * peaty) + m2.yzw * (0.42 + 0.35 * peaty) + m3.yzw * 0.42 + m4.yzw * 0.26) * ((peaty + 0.6 * mat) * (1.0 - 0.6 * low));
             crust_g -= (up * rot) * dot(crust_g, up * rot);
         }
         // Low woody cover between the grass: heather, sage, maquis, dwarf shrubs. Clumps a metre

@@ -118,6 +118,9 @@ pub fn offset(p: DVec3, depth: f32, above_sea: f32, t: f64, wind: f32, reach: f3
 /// they come in full. Twin of `WBed::reach` in water.wgsl.
 const REACH_LOOK: f64 = 60.0;
 const REACH_DEPTH: [f32; 2] = [2.4, 3.6];
+/// In how many of the eight directions there must be water (half a metre of it) for any, and for all, of the surf: three lie
+/// over the sea from a straight beach, one or two from a pool at the end of an inlet.
+const REACH_OPEN: [f32; 2] = [1.4, 3.0];
 
 /// How much of the surf comes in at `dir` (0..1): the share its shore has by the deepest water 60 m off, in eight
 /// directions. Only the strip where the surf runs asks for it (`depth`: of the still water there, negative on land).
@@ -141,11 +144,12 @@ pub fn reach(data: &BodyData, stamps: &Stamps, dir: DVec3, depth: f32) -> f32 {
         *known.entry(key).or_insert_with(|| {
             let up = cell.normalize();
             let (a, b) = up.any_orthonormal_pair();
-            let low = (0..8).fold(f32::MAX, |low, i| {
+            let (low, open) = (0..8).fold((f32::MAX, 0.0), |(low, open), i| {
                 let (s, c) = (i as f64 * std::f64::consts::FRAC_PI_4).sin_cos();
-                low.min(data.height_dir((up * data.radius + (a * c + b * s) * REACH_LOOK).normalize(), stamps))
+                let h = data.height_dir((up * data.radius + (a * c + b * s) * REACH_LOOK).normalize(), stamps);
+                (low.min(h), open + if h <= data.sea_level - 0.5 { 1.0 } else { 0.0 })
             });
-            ss(REACH_DEPTH[0], REACH_DEPTH[1], data.sea_level - low)
+            ss(REACH_DEPTH[0], REACH_DEPTH[1], data.sea_level - low) * ss(REACH_OPEN[0], REACH_OPEN[1], open)
         })
     })
 }

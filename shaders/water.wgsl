@@ -190,6 +190,7 @@ fn water_bed(node: Node, vid: u32, with_bed: bool) -> WBed {
         if (shaped) { q = shape_q_node(b, node_slot(node), g, k); }
         var way = 0.0;
         var low = 0.0;
+        var open = 0.0;
         for (var j = 0; j < 33; j++) {
             var p = gp;
             if (j > 0) {
@@ -211,8 +212,10 @@ fn water_bed(node: Node, vid: u32, with_bed: bool) -> WBed {
                 low = h;
             } else if (j < 9) {
                 low = min(low, h);
+                open += step(h, sea - 0.5);
                 if (j < 8) { continue; }
-                w.reach = smoothstep(2.4, 3.6, sea - low);
+                // (and the sea lies open that way: from a pool at the end of an inlet, one or two of the eight ways lead over water)
+                w.reach = smoothstep(2.4, 3.6, sea - low) * smoothstep(1.4, 3.0, open);
                 if (w.bed < sea || node.cell > 3.0) { break; }
                 w.bar = 1e6;
             } else {
@@ -788,9 +791,9 @@ fn fs(i: VOut) -> @location(0) vec4f {
                 let lace = foam_lace(wp, vec3f(t * 0.12, 0.0, t * 0.08)) * 0.8 + 0.2 * smoothstep(-0.3, 0.4, fine);
                 // (the lip of the water that runs up the sand is white all along it, and behind it lies a net of foam that
                 // thins out: a beach shows that line on the calmest day. Not round a pond, which has no surf)
-                let surf = smoothstep(0.10, 0.35, G.swell2.y) * (1.0 - i.tarn) * mix(0.45, 1.0, i.reach);
+                let surf = smoothstep(0.10, 0.35, G.swell2.y) * (1.0 - i.tarn) * mix(0.10, 1.0, i.reach);
                 let lip = (1.0 - smoothstep(0.0, 0.014 + 0.03 * gap, film)) * mix(0.15 + 0.60 * gap, 0.95, surf);
-                let edge = max(lip * (0.35 + 0.65 * lace), (1.0 - smoothstep(0.0, 0.015 + 0.11 * gap * pulse, film)) * (0.15 + 0.60 * gap) * (0.35 + 0.65 * lace));
+                let edge = max(lip * (0.35 + 0.65 * lace), (1.0 - smoothstep(0.0, 0.015 + 0.11 * gap * pulse, film)) * (0.15 + 0.60 * gap) * (0.35 + 0.65 * lace)) * mix(0.20, 1.0, i.reach);
                 let net = foam_break((1.0 - smoothstep(0.02, 0.22, film)) * (0.35 + 0.40 * gap), lace, wp, vec3f(t * 0.12, 0.0, t * 0.08), dist);
                 let wash = max((1.0 - smoothstep(0.0, 0.22, film)) * 0.22 * lace * gap, 0.75 * net * surf);
                 // (a breaker falls as one white wall and leaves a sheet of foam shorewards, torn into a net as it ages: in
