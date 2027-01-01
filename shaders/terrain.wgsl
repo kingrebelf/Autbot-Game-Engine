@@ -2638,8 +2638,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (blown sand, gravel and crust end in tongues and thin sheets, with islands of one in the other: with a smooth outline they
     // were spilt paint, seen from the air above all)
     var tongues = 0.0;
-    if (bio && dist > 2.0 && dist < 900.0 && max(bs.b.w, bs.e.w) > 0.3) {
-        tongues = (0.16 * tnoise3(wp, 1, 2u, 0x831u).x * (1.0 - smoothstep(0.8, 2.5, fpm)) + 0.13 * tnoise3(wp, 1, 0u, 0x832u).x * (1.0 - smoothstep(0.25, 0.8, fpm)) + 0.10 * tnoise3(wp, 5, 0u, 0x833u).x * (1.0 - smoothstep(0.05, 0.2, fpm))) * smoothstep(0.3, 0.6, max(bs.b.w, bs.e.w));
+    let open_dry = smoothstep(0.3, 0.6, max(bs.b.w, bs.e.w));
+    if (bio && dist > 2.0 && dist < mix(160.0, 900.0, step(0.001, open_dry)) && forest < 0.5) {
+        tongues = (0.16 * tnoise3(wp, 1, 2u, 0x831u).x * (1.0 - smoothstep(0.8, 2.5, fpm)) + 0.13 * tnoise3(wp, 1, 0u, 0x832u).x * (1.0 - smoothstep(0.25, 0.8, fpm)) + 0.10 * tnoise3(wp, 5, 0u, 0x833u).x * (1.0 - smoothstep(0.05, 0.2, fpm))) * mix(0.6 * (1.0 - smoothstep(80.0, 160.0, dist)), 1.0, open_dry) * (1.0 - smoothstep(0.2, 0.5, forest));
     }
     let under_lava = bio && i.clim.z > 0.38 && slope < 0.30 && tended.x <= 0.0 && (!VOLC_CODE || g_volc.x >= 1.0) && (!wet_world || h > wl + 1.5);
     // (on level ground the turf ends over bare rock in tufts and crumbs: a smooth rim was modelled in clay)
@@ -3024,6 +3025,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (and wider still further off, where one pixel spans the whole fringe)
         let bfar = smoothstep(25.0, 200.0, dist);
         bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10 + 0.22 * cured * hollow + 2.2 * tongues);
+        // (the grass of dry country stands in bunches with bare earth between them, the more bare the nearer the edge: as an
+        // unbroken sheet it was a brown stain on the ground)
+        let bunchy = smoothstep(0.15, 0.45, bs.e.w) * (1.0 - tended.y) * (1.0 - smoothstep(0.10, 0.30, fpm)) * (1.0 - 0.6 * smoothstep(0.35, 0.7, bs.a.w));
+        if (bunchy > 0.01 && bare_w < 0.99) {
+            let b1 = tnoise3(wp, 3, 0u, 0x851u).x;
+            let b2 = tnoise3(wp, 11, 0u, 0x852u).x * (1.0 - smoothstep(0.03, 0.10, fpm));
+            let b3 = tnoise3(wp, 1, 1u, 0x853u).x;
+            let gaps = smoothstep(-0.10, 0.16, 0.8 * b1 + 0.6 * b2 + 0.5 * b3 + 0.5 * bare_w - 0.04);
+            bare_w = mix(bare_w, max(bare_w * (0.55 + 0.45 * gaps), 0.92 * gaps), bunchy);
+        }
         bare_w *= 1.0 - 0.85 * verge;
         if (bare_w > 0.0) {
             var br: GroundTex;
