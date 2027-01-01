@@ -4142,6 +4142,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: sandals (`sandals` in a profile's clothing): a flat sole under the bare foot and straps laced in three ways. Ancient
   and desert towns and Japan wear them instead of lace-up shoes; in Japan they are of straw.
 - People: the band of a kimono is a narrow strip at the nape, and sashes are matt cotton instead of satin.
+- People: a moustache is of single hairs that lie on the lip (they went in and out of it and left black crumbs), short black
+  hair shows some light, and buttons are round.
 
 ## 0.1.0
 
