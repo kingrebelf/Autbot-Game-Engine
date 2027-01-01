@@ -4137,6 +4137,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: jackets are narrower at the upper arm. Camouflage is of ragged, leaning patches in four colours with dark twigs
   instead of large soft blobs.
 - People: the bands round the neck of a kimono are whole on people a few metres off (they had a torn edge).
+- People: sleeves of suits, jackets and coats break into folds at the elbow and the shoulder and narrow to the cuff; a bent arm
+  was a smooth balloon.
 
 ## 0.1.0
 
