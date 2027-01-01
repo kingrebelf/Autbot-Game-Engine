@@ -1704,6 +1704,19 @@ fn rill(p: WPos, ax: u32, n: u32, dir: vec2f, wander: f32, seed: u32) -> vec2f {
 
 // A soft border `w` broken up by `f` (about -1..1) by `k`: only where both sides are present, so nothing appears in the
 // middle of either.
+// Crumbs, straws and blades at a rim: noise 33, 9 and 2.3 cm across. Several borders can ask for it in one pixel; it is read once.
+var<private> g_crumbs: vec3f;
+var<private> g_crumbs_read: bool = false;
+fn crumbs(p: WPos, fpm: f32) -> vec3f {
+    if (!g_crumbs_read) {
+        g_crumbs_read = true;
+        g_crumbs = vec3f(0.0);
+        if (fpm < 0.30) { g_crumbs.x = tnoise3(p, 3, 0u, 0x851u).x * (1.0 - smoothstep(0.10, 0.30, fpm)); }
+        if (fpm < 0.10) { g_crumbs.y = tnoise3(p, 11, 0u, 0x852u).x * (1.0 - smoothstep(0.03, 0.10, fpm)); }
+        if (fpm < 0.035) { g_crumbs.z = tnoise3(p, 43, 0u, 0x853u).x * (1.0 - smoothstep(0.008, 0.035, fpm)); }
+    }
+    return g_crumbs;
+}
 fn frayed(w: f32, f: f32, k: f32) -> f32 {
     return mix(w, smoothstep(0.28, 0.72, w + f * min(1.0, 5.0 * w * (1.0 - w))), k);
 }
@@ -2638,16 +2651,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (blown sand, gravel and crust end in tongues and thin sheets, with islands of one in the other: with a smooth outline they
     // were spilt paint, seen from the air above all)
     var tongues = 0.0;
-    let open_dry = smoothstep(0.3, 0.6, max(bs.b.w, bs.e.w));
-    if (bio && dist > 2.0 && dist < select(60.0, 900.0, open_dry > 0.0) && (open_dry > 0.0 || bs.a.w < 0.75) && forest < 0.5) {
-        tongues = (0.16 * tnoise3(wp, 1, 2u, 0x831u).x * (1.0 - smoothstep(0.8, 2.5, fpm)) + 0.13 * tnoise3(wp, 1, 0u, 0x832u).x * (1.0 - smoothstep(0.25, 0.8, fpm)) + 0.10 * tnoise3(wp, 5, 0u, 0x833u).x * (1.0 - smoothstep(0.05, 0.2, fpm))) * mix(0.6 * (1.0 - smoothstep(35.0, 60.0, dist)) * (1.0 - smoothstep(0.45, 0.75, bs.a.w)), 1.0, open_dry) * (1.0 - smoothstep(0.2, 0.5, forest));
+    if (bio && dist > 2.0 && dist < 900.0 && max(bs.b.w, bs.e.w) > 0.3) {
+        tongues = (0.16 * tnoise3(wp, 1, 2u, 0x831u).x * (1.0 - smoothstep(0.8, 2.5, fpm)) + 0.13 * tnoise3(wp, 1, 0u, 0x832u).x * (1.0 - smoothstep(0.25, 0.8, fpm)) + 0.10 * tnoise3(wp, 5, 0u, 0x833u).x * (1.0 - smoothstep(0.05, 0.2, fpm))) * smoothstep(0.3, 0.6, max(bs.b.w, bs.e.w));
     }
     let under_lava = bio && i.clim.z > 0.38 && slope < 0.30 && tended.x <= 0.0 && (!VOLC_CODE || g_volc.x >= 1.0) && (!wet_world || h > wl + 1.5);
     // (on level ground the turf ends over bare rock in tufts and crumbs: a smooth rim was modelled in clay)
     if (rock_w > 0.005 && rock_w < 0.995 && fpm < 0.8 && slope < 0.25) {
         let e1 = tnoise3(wp, 3, 1u, 0x873u).x * (1.0 - smoothstep(0.25, 0.8, fpm));
         let e2 = tnoise3(wp, 5, 0u, 0x874u).x * (1.0 - smoothstep(0.08, 0.25, fpm));
-        let e3 = tnoise3(wp, 29, 0u, 0x875u).x * (1.0 - smoothstep(0.012, 0.045, fpm));
+        let e3 = crumbs(wp, fpm).z;
         rock_w = mix(rock_w, smoothstep(0.34, 0.66, rock_w + 0.34 * e1 + 0.30 * e2 + 0.34 * e3), (1.0 - smoothstep(0.15, 0.25, slope)) * (1.0 - smoothstep(0.3, 0.8, fpm)));
     }
     if (under_lava) { rock_w = 0.0; }
@@ -2859,7 +2871,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (which of them lies here is known a stride apart at best: asked with a plain threshold, sand met clay along ruled lines)
     var seam_n = 0.0;
     if (bio && dist < 120.0 && (abs(bs.b.w - 0.5) < 0.38 || abs(bs.e.w - 0.5) < 0.12)) {
-        seam_n = (1.0 - smoothstep(60.0, 120.0, dist)) * (0.30 * tnoise3(wp, 1, 1u, 0x854u).x * (1.0 - smoothstep(0.5, 1.5, fpm)) + 0.26 * tnoise3(wp, 3, 0u, 0x855u).x * (1.0 - smoothstep(0.08, 0.3, fpm)) + 0.30 * tnoise3(wp, 23, 0u, 0x856u).x * (1.0 - smoothstep(0.015, 0.05, fpm)));
+        seam_n = (1.0 - smoothstep(60.0, 120.0, dist)) * dot(crumbs(wp, fpm), vec3f(0.42, 0.28, 0.30));
     }
     let arid = smoothstep(0.35, 0.65, bs.e.w + 0.5 * seam_n * (1.0 - smoothstep(0.04, 0.12, abs(bs.e.w - 0.5))));
     let flat_g = 1.0 - smoothstep(0.03, 0.09, slope);
@@ -3120,17 +3132,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // (the same at the rim of any bare patch: turf, moss and peat thin out over it, they don't end like a stain)
             let strewn = max(bunchy, 0.85 * smoothstep(0.03, 0.45, bare_w) * (1.0 - 0.5 * smoothstep(0.45, 0.80, bs.a.w)) * (1.0 - tended.y) * (1.0 - smoothstep(0.3, 0.6, bs.b.w)) * (1.0 - smoothstep(0.10, 0.30, fpm)));
             if (strewn > 0.01) {
-                let b1 = tnoise3(wp, 3, 0u, 0x851u).x * (1.0 - smoothstep(0.10, 0.30, fpm));
-                var b2 = 0.0;
-                if (fpm < 0.10) { b2 = tnoise3(wp, 11, 0u, 0x852u).x * (1.0 - smoothstep(0.03, 0.10, fpm)); }
-                var b3 = 0.0;
-                if (fpm < 0.035) { b3 = tnoise3(wp, 43, 0u, 0x853u).x * (1.0 - smoothstep(0.008, 0.035, fpm)); }
-                let foot = smoothstep(0.02, 0.45, 0.9 * b1 + 0.45 * b2 + 0.25 * b3);
-                let straw = smoothstep(0.0, 0.40, 0.8 * b3 + 0.5 * b2);
+                let cr = crumbs(wp, fpm);
+                let foot = smoothstep(0.02, 0.45, 0.9 * cr.x + 0.45 * cr.y + 0.25 * cr.z);
+                let straw = smoothstep(0.0, 0.40, 0.8 * cr.z + 0.5 * cr.y);
                 let k = dot(br.a.rgb, vec3f(0.3, 0.6, 0.1));
                 // (under a stand of green grass the earth lies in its shade)
                 var t = mix(br.a.rgb * mix(0.86, 0.50, smoothstep(0.22, 0.65, bs.a.w)), k * vec3f(1.22, 1.06, 0.66), 0.55 * straw);
-                t = mix(t, g.a.rgb * (1.0 + 0.7 * b3), 0.75 * foot);
+                t = mix(t, g.a.rgb * (1.0 + 0.7 * cr.z), 0.75 * foot);
                 g.a = vec4f(mix(g.a.rgb, t, 0.9 * strewn), g.a.a);
             }
             // (sand is poured over what lies under it: it fills every hollow, so its edge is a line on the ground. Let through
@@ -3257,9 +3265,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // (it comes through the sward crumb by crumb: cut out along the grain of the scan it lay there in black shards)
     if (soil_w > 0.01 && soil_w < 0.99 && dist < 40.0 && forest < 0.5) {
-        let c1 = tnoise3(wp, 9, 0u, 0x857u).x * (1.0 - smoothstep(0.03, 0.12, fpm));
-        let c2 = tnoise3(wp, 37, 0u, 0x858u).x * (1.0 - smoothstep(0.010, 0.040, fpm));
-        soil_w = mix(soil_w, clamp(soil_w + 0.34 * c1 + 0.40 * c2, 0.0, 1.0), (1.0 - 2.0 * forest) * (1.0 - smoothstep(25.0, 40.0, dist)) * smoothstep(0.01, 0.15, soil_w) * (1.0 - smoothstep(0.85, 0.99, soil_w)));
+        let cr = crumbs(wp, fpm);
+        soil_w = mix(soil_w, clamp(soil_w + 0.34 * cr.y + 0.40 * cr.z, 0.0, 1.0), (1.0 - 2.0 * forest) * (1.0 - smoothstep(25.0, 40.0, dist)) * smoothstep(0.01, 0.15, soil_w) * (1.0 - smoothstep(0.85, 0.99, soil_w)));
     }
     if (soil_w > 0.0) { var so = ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT); so.a = vec4f(mix(mix(so.a.rgb, vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))), 0.35 * forest) * vec3f(0.74, 0.76, 0.80), mix(mix(vec3f(0.060, 0.070, 0.036) * (0.8 + 0.4 * var2), mix(g.a.rgb, canopy_c, 0.5) * 0.85, 0.5), vec3f(0.135, 0.115, 0.088) * (0.85 + 0.3 * var2), bare_far), smoothstep(35.0, 170.0, dist) * 0.88), so.a.a);
         // (under trees earth is mould: darker where it lies wet, a green film of moss and seedlings where it is trodden least)
