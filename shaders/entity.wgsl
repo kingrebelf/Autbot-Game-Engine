@@ -6133,6 +6133,13 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
             // two or three metres; plain, both were rubber)
             let slubs = (1.0 - smoothstep(0.0010, 0.0032, fw)) * (vn(q * vec2f(42.0, 420.0), 959u) + 0.7 * vn(q * vec2f(380.0, 36.0), 960u));
             (*s).albedo *= 1.0 + mix(0.10, 0.06, smoothstep(0.2, 0.6, dot(tint, vec3f(0.2, 0.7, 0.1)))) * slubs;
+        } else if (kind == 5u) {
+            // (loops of thick yarn, each a little lighter or darker: they still show as a soft grain at two or three metres,
+            // where their relief is long gone. Without it a scarf was a rubber tube)
+            let seen = 1.0 - smoothstep(0.0016, 0.0046, fw);
+            let yarn = seen * (vn(q * vec2f(210.0, 60.0), 961u) + 0.8 * vn(q * vec2f(55.0, 190.0), 962u));
+            (*s).albedo *= 1.0 + mix(0.13, 0.07, smoothstep(0.2, 0.6, dot(tint, vec3f(0.2, 0.7, 0.1)))) * yarn;
+            (*s).ao *= 1.0 - 0.12 * clamp(-yarn, 0.0, 1.0);
         }
         if (jean) {
             // (indigo lies on the threads' outside: where it is rubbed off the cloth is not a lighter blue but greyer)

@@ -341,6 +341,9 @@ pub fn texture(name: &str) -> Option<image::RgbaImage> {
     if base == "strands" {
         return Some(super::strands::atlas());
     }
+    if base == "teeth" {
+        return teeth(p);
+    }
     if base == "eye" {
         return eye(p, args.first().and_then(|a| floats(a)));
     }
@@ -363,6 +366,37 @@ pub fn texture(name: &str) -> Option<image::RgbaImage> {
         }));
     }
     p.jpeg(base).map(|i| i.to_rgba8())
+}
+
+/// The teeth and gums: cut apart they lie as islands on black, and in the smaller copies of the picture, which are all one
+/// sees of a mouth, that black ran into them from every side (a row of teeth looked like a comb). It is filled with the
+/// colour of the nearest island.
+fn teeth(p: &Pack) -> Option<image::RgbaImage> {
+    let mut im = p.jpeg("teeth")?.to_rgba8();
+    let (w, h) = (im.width() as i32, im.height() as i32);
+    let at = |x: i32, y: i32| (y.rem_euclid(h) * w + x.rem_euclid(w)) as usize;
+    // (the islands' own rims are dark already, by the picture's compression: they count as black)
+    let lit: Vec<bool> = im.pixels().map(|c| *c.0[..3].iter().max().unwrap() > 48).collect();
+    let mut from: Vec<Option<usize>> = (0..w * h).map(|i| (-1..=1).all(|d| lit[at(i % w + d, i / w)] && lit[at(i % w, i / w + d)]).then_some(i as usize)).collect();
+    let mut edge: std::collections::VecDeque<i32> = (0..w * h).filter(|&i| from[i as usize].is_some()).collect();
+    while let Some(i) = edge.pop_front() {
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let j = at(i % w + dx, i / w + dy);
+            if from[j].is_none() {
+                from[j] = from[i as usize];
+                edge.push_back(j as i32);
+            }
+        }
+    }
+    let old: Vec<[u8; 4]> = im.pixels().map(|c| c.0).collect();
+    for (c, f) in im.pixels_mut().zip(from) {
+        let o = old[f?];
+        // (and the shade painted into the teeth, for a mouth lit from nowhere, is too deep: the engine has its own)
+        let grey = o[0].abs_diff(o[1]) < 26;
+        c.0 = if grey { o.map(|v| (v as f32 * 0.55 + 175.0 * 0.45) as u8) } else { o };
+        c.0[3] = 255;
+    }
+    Some(im)
 }
 
 /// A small mask read between its texels, for a picture `size` across.
@@ -667,6 +701,7 @@ fn patterned(p: &Pack, base: &str, pattern: &str, a: [f32; 3], b: [f32; 3]) -> O
 pub fn encoded(name: &str) -> Option<(Vec<u8>, &'static str)> {
     let p = pack();
     if let Some(i) = p.head.images.get(name)
+        && name != "teeth"
         && !p.head.images.contains_key(&format!("{name}_a"))
     {
         return Some((p.data[i.3..i.3 + i.4].to_vec(), "image/jpeg"));

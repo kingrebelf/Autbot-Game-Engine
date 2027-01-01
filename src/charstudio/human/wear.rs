@@ -445,11 +445,19 @@ pub fn face_parts(r: &Resolved, ward: &Wardrobe) -> Vec<Piece> {
     out.push(e);
     let old = sstep(30.0, 85.0, r.age);
     let mut teeth = make("teeth", "teeth", Mat::Teeth, Look { tex: "teeth".into(), nor: String::new(), tint: [0.74 - 0.10 * old, 0.69 - 0.15 * old, 0.60 - 0.21 * old] });
-    let mut tongue = make("tongue", "tongue", Mat::Tongue, Look { tex: "tongue".into(), nor: String::new(), tint: [0.85, 0.75, 0.75] });
+    let mut tongue = make("tongue", "tongue", Mat::Tongue, Look { tex: "tongue".into(), nor: String::new(), tint: [0.66, 0.50, 0.50] });
     // the mouth is a cave: darker the further back
     let front = b.marks.mouth.z;
-    for x in [&mut teeth, &mut tongue] {
-        x.occl = x.pos.iter().map(|q| 0.12 + 0.5 * sstep(0.05, 0.0, front - q.z)).collect();
+    for (x, lit) in [(&mut teeth, 0.86), (&mut tongue, 0.42)] {
+        x.occl = x.pos.iter().map(|q| 0.14 + lit * sstep(0.050, 0.010, front - q.z)).collect();
+    }
+    // (light goes through teeth and from one to the next: lit by their own steep sides, every second one was black and the row
+    // looked like a comb. They are lit mostly as one surface that looks ahead and a little up, where a mouth's light comes
+    // from; as the arch they stand in, the half of it away from the sun was one black gap)
+    for (n, q) in teeth.nrm.iter_mut().zip(&teeth.pos) {
+        let arch = Vec3::new(q.x, 0.0, q.z - (front - 0.034 * b.unit / 0.1)).normalize_or(Vec3::Z);
+        let ahead = (Vec3::new(0.0, 0.3, 0.75) + arch * 0.25).normalize();
+        *n = (*n * 0.35 + ahead * 0.65).normalize_or(*n);
     }
     out.push(teeth);
     out.push(tongue);

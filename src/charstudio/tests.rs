@@ -224,6 +224,13 @@ fn blend_shapes_are_named_for_lip_sync_and_expressions() {
 }
 
 #[test]
+fn no_black_runs_into_the_teeth() {
+    let im = super::human::pack::texture("teeth").unwrap();
+    let dark = im.pixels().filter(|c| c.0[..3].iter().all(|&v| v < 40)).count();
+    assert!(dark * 200 < im.pixels().len(), "{dark} black pixels");
+}
+
+#[test]
 fn a_blink_closes_the_eye_and_the_jaw_takes_the_teeth_along() {
     let c = human::generate(&resolve(json!({"preset": "lena"})));
     let of = |m: &str, p: &str| -> (Vec<Vec3>, Vec<Vec3>) {
