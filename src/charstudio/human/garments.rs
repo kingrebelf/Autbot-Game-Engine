@@ -145,7 +145,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
             cut: "suit", stuff: "twill", thick: 0.0028, share: 0.8, buttons: Some((if year < 1830.0 { 4.6 } else { 3.3 }, 0.95, if year < 1830.0 { 9 } else { 5 })), edging: 0.0, pockets: vec![([1.35, 1.55], [0.85, 0.22], true)], ..Default::default()
         },
         "jacket" => Style {
-            pat: Pattern { neck: [0.76, 0.06, 0.0], sleeve: 4.62, hem: fabric::HEM_JACKET, ease: 0.17, fall: 0.18, arm_r: [0.0, 0.66, 0.57], tube: 0.95, slack: [0.05, 0.0, 0.05], open: Some([5.7, -9.0, 0.25, 0.75 + j(0.2)]), ..top },
+            pat: Pattern { neck: [0.76, 0.06, 0.0], sleeve: 4.62, hem: fabric::HEM_JACKET, ease: 0.17, fall: 0.18, arm_r: [0.0, 0.58, 0.55], tube: 0.80, slack: [0.05, 0.0, 0.05], open: Some([5.7, -9.0, 0.25, 0.75 + j(0.2)]), ..top },
             cut: "jacket", stuff: "twill", thick: 0.0032, share: 1.1, collar: Some(Collar { stand: [0.32, 0.14], fall: [0.52, 0.62], open: 0.14, spread: 0.22, thick: 0.0030, puff: 0.001, steep: 0.62, hood: false }), edging: 0.26,
             pockets: vec![([1.75, 3.9], [1.15, 0.42], true)], ..Default::default()
         },

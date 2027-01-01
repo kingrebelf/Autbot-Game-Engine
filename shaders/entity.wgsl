@@ -5874,11 +5874,18 @@ fn cloth_pattern(kind: u32, q: vec2f, fw: f32) -> f32 {
             let far = smoothstep(0.35, 1.0, fw / 0.0022);
             return clamp(0.32 + (0.34 * vn(q * vec2f(260.0, 1300.0), 971u) * (1.0 - far) + 0.05 * vn(q * vec2f(110.0, 420.0), 972u) * (1.0 - smoothstep(0.35, 1.0, fw / 0.016))), 0.0, 1.0);
         }
-        case 18u: {                                                                   // blotches of a hand's breadth
-            let a = vn(q * vec2f(9.0, 13.0), 973u) + 0.45 * vn(q * 31.0, 974u);
-            let b = vn(q * vec2f(11.0, 15.0) + 7.7, 975u) + 0.45 * vn(q * 37.0, 976u);
-            let e = fw * 14.0 + 0.01;
-            return max(0.85 * smoothstep(-e, e, a - 0.18), 0.4 * smoothstep(-e, e, b - 0.10));
+        case 18u: {                                                                   // camouflage, as it is printed
+            // (four colours, each over the last: patches with ragged edges, leaning all one way, and dark twigs across them.
+            // Two large round blots of one green were a cow's coat)
+            let w = q + 0.013 * vec2f(vn(q * 47.0, 973u), vn(q * 47.0 + 9.1, 974u)) + 0.005 * vec2f(vn(q * 131.0, 975u), vn(q * 131.0 + 5.3, 976u));
+            let s = vec2f(w.x + 0.35 * w.y, w.y - 0.25 * w.x);
+            let e = fw * 20.0 + 0.012;
+            let a = vn(s * vec2f(12.0, 21.0), 973u) + 0.35 * vn(s * 39.0, 974u);
+            let b = vn(s * vec2f(14.0, 24.0) + 7.7, 975u) + 0.35 * vn(s * 43.0, 976u);
+            let t = abs(vn(s * vec2f(10.0, 19.0) + 3.1, 977u)) + 0.9 * max(0.0, -vn(s * vec2f(8.0, 11.0), 978u) + 0.05);
+            var m = 0.34 * smoothstep(-e, e, b - 0.08);
+            m = mix(m, 0.68, smoothstep(-e, e, a - 0.14));
+            return mix(m, 1.0, smoothstep(-e, e, 0.085 - t));
         }
         case 19u: { return 0.0; }                                                     // quilted: relief, no second colour (cloth_close)
         default: { return 0.0; }
