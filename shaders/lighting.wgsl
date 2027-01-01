@@ -1078,11 +1078,12 @@ var<private> g_shell: bool = false;
 
 /// How much sun gets down through a meadow to `deep` metres below the tops of its grass: a low sun comes a long way through
 /// the blades, and their feet stand in the shade whether or not the shadow map says so (it knows no blades). Nothing under a high sun.
-fn sward_sun(deep: f32) -> f32 { return sward_through(deep, 1e3); }
-/// The same where the stand of grass ends `edge` metres away towards the sun: beside a road the light comes in from the side.
-fn sward_through(deep: f32, edge: f32) -> f32 {
+fn sward_sun(deep: f32) -> f32 { return exp(-0.60 * sward_path(deep, 1e3)); }
+/// The metres of grass that sun comes through, where the stand ends `edge` metres away towards the sun: beside a road the light
+/// comes in from the side.
+fn sward_path(deep: f32, edge: f32) -> f32 {
     let y = clamp(G.sun_dir.y, 0.03, 1.0);
-    return exp(-0.60 * min(max(deep, 0.0) * max(sqrt(1.0 - y * y) / y - 1.0, 0.0), edge));
+    return min(max(deep, 0.0) * max(sqrt(1.0 - y * y) / y - 1.0, 0.0), edge);
 }
 
 fn lit(s_in: Surface, rel: vec3f, frag: vec2f) -> vec3f {
