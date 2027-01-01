@@ -738,6 +738,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
         even_seam(&mut c);
     }
     straighten(&mut c);
+    if pat.leg.is_none() && pat.gather == 0.0 && pat.hem < -4.0 && count > 1000 {
+        plumb(&mut c);
+    }
     if pat.leg.is_some_and(|l| l < -7.35) && pat.leg_r[2] > 0.0 {
         // (long trousers are cut lower behind: the hem breaks on the shoe in front and hangs over its heel)
         for v in c.v.iter_mut().filter(|v| v.b.y < -6.0) {
@@ -764,6 +767,38 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
         })
         .collect();
     Made { cloth: c, touch, ws, cover }
+}
+
+/// What hangs to the shins is drawn straight by its own weight: from the hip to where the hem swings out it bends round the
+/// body but hardly along its fall. It had ripples across, as of a curtain pushed together, and hollows under the thighs that
+/// lay in their own shade. Places go out to the line between what is over and under them, and hardly ever in (towards the
+/// legs).
+fn plumb(c: &mut Cloth) {
+    let near = c.near();
+    // (how far each hangs free: by degrees from the hip)
+    let free: Vec<(usize, f32)> = c.v.iter().enumerate().filter(|(i, v)| v.hang > 0.0 && !near[*i].is_empty()).map(|(i, v)| (i, sstep(0.0, 0.8, v.hang))).collect();
+    let at: Vec<Vec3> = c.v.iter().map(|v| v.p).collect();
+    let pull: Vec<Vec<(u32, f32, bool)>> = free
+        .iter()
+        .map(|&(i, _)| near[i].iter().map(|&j| (j, (at[j as usize] - at[i]).normalize_or_zero().y)).map(|(j, y)| (j, y.powi(6), y > 0.0)).filter(|x| x.1 > 0.05).collect())
+        .collect();
+    for _ in 0..40 {
+        let old: Vec<Vec3> = c.v.iter().map(|v| v.p).collect();
+        let out = c.normals();
+        for (&(i, k), pull) in free.iter().zip(&pull) {
+            let side = |over: bool| {
+                let (s, a) = pull.iter().filter(|x| x.2 == over).fold((Vec3::ZERO, 0.0f32), |(s, a), x| (s + old[x.0 as usize] * x.1, a + x.1));
+                (a > 0.0).then(|| s / a)
+            };
+            let (Some(a), Some(b)) = (side(true), side(false)) else { continue };
+            // (on the line between the two, at its own height)
+            let t = ((old[i].y - b.y) / (a.y - b.y).max(1e-4)).clamp(0.0, 1.0);
+            let d = b.lerp(a, t) - old[i];
+            let n = Vec3::new(out[i].x, 0.0, out[i].z).normalize_or_zero();
+            let d = n * d.dot(n);
+            c.v[i].p += d * (0.6 * k * if d.dot(n) > 0.0 { 1.0 } else { 0.3 });
+        }
+    }
 }
 
 /// The laps themselves (`at_one`) are spread out: a place whose cloth faces another way than all of the cloth within two
