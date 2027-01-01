@@ -6998,6 +6998,10 @@ const SKIN_FAR: f32 = 14.0;
 // Beyond this its relief is smaller than a pixel.
 const PORES_FAR: f32 = 5.0;
 
+// How high the skin stands on the back of a hand, of what is in the picture: knuckles all of it, tendons, the low part, only as
+// far as the hand is old or thin (all of it on everybody, a young hand was strung with cords).
+fn hand_bones(h: vec4f, old: f32) -> vec4f { return h * mix(vec4f(0.30 + 0.45 * old), vec4f(1.0), smoothstep(vec4f(0.36), vec4f(0.72), h)); }
+
 // Skin near the camera (generated people, charstudio): what a photograph on a mesh lacks. The colour follows what lies
 // under it (blood in the cheeks, nose, ears and knuckles, thin dark lids, a shaved beard's shadow, blotches and age
 // spots), oil and roughness follow the zones of the face, and pores, furrows and the lips' lines give it relief with a
@@ -7107,11 +7111,11 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         if (hand > 0.5) {
             // the glove of the mesh gets its bones: the slope of that height (3 mm at most), by the way u and v run
             let e = 1.5 / 1024.0;
-            let h = vec4f(pbr_extra(flags, 1u, uv + vec2f(e, 0.0), dux, duy).x, pbr_extra(flags, 1u, uv - vec2f(e, 0.0), dux, duy).x,
-                pbr_extra(flags, 1u, uv + vec2f(0.0, e), dux, duy).x, pbr_extra(flags, 1u, uv - vec2f(0.0, e), dux, duy).x);
+            let h = hand_bones(vec4f(pbr_extra(flags, 1u, uv + vec2f(e, 0.0), dux, duy).x, pbr_extra(flags, 1u, uv - vec2f(e, 0.0), dux, duy).x,
+                pbr_extra(flags, 1u, uv + vec2f(0.0, e), dux, duy).x, pbr_extra(flags, 1u, uv - vec2f(0.0, e), dux, duy).x), old);
             let up = (h.xz - h.yw) * (0.5 / e);
             // (the furrows between them lie in their shade, the bones stretch the skin pale)
-            let dip = dot(h, vec4f(0.25)) - relief.x;
+            let dip = dot(h, vec4f(0.25)) - hand_bones(relief.xxxx, old).x;
             a *= exp(-clamp(dip * 5.5, -0.18, 0.50) * fade * vec3f(0.75, 1.0, 1.05));
             let across = dot(dpx, r1);
             let slope = (T * up.x + B * up.y) / select(across, 1e-12, abs(across) < 1e-12) * 0.0030 * (0.8 + 0.5 * old);

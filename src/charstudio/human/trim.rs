@@ -387,7 +387,7 @@ pub fn cuffs(m: &mut Made, sleeve: f32) {
         let end = last[half].0;
         last.sort_by(|a, b| a.1.total_cmp(&b.1));
         // (buttoned: no wider than leaves a finger's room round the wrist, or one looks past the hand into the sleeve)
-        let wide = last[half].1.clamp(0.95, 1.2).min((0.33 * scale / r0).max(0.78));
+        let wide = last[half].1.clamp(0.95, 1.2).min((0.33 * scale / r0).max(0.55));
         for &(i, up, a) in own.iter().filter(|o| o.1 < UP) {
             let k = 1.0 - (up.max(0.0) / UP).powi(2);
             let a = s * a + off;

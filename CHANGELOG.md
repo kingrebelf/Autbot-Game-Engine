@@ -4172,6 +4172,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: the band of a kimono is a narrow strip at the nape, and sashes are matt cotton instead of satin.
 - People: a moustache is of single hairs that lie on the lip (they went in and out of it and left black crumbs), short black
   hair shows some light, and buttons are round.
+- People: shirts button right up to the collar, and a black beard is no longer one pitch black mass.
+- People: a tucked blouse goes into the trousers in one line instead of ending in teeth above the belt, its cuffs close round the wrist, fingers hold a coffee cup instead of passing through it, and young hands are no longer strung with cords.
 
 ## 0.1.0
 
