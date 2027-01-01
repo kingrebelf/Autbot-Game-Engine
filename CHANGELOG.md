@@ -120,6 +120,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Bog floors and turf
+- The floor of a bog is moss in hummocks, rusty red, ochre and green, with straw where it dries out and dark peat between, instead of one brown carpet.
+- Turf where hardly a blade stands (coasts, worn ground) has straw, short green and dark gaps, and meadows seen from some 40 m keep their single tufts instead of looking smeared.
+
 ### Rock pavement, salt pans, heath
 - Bedrock that lies bare on level ground (rocky deserts, heaths, rocky coasts) is drawn as rock pavement: sheets of stone weathered back from one another, joints that open and close, pits, and sand in the hollows. Before, the scan of a cliff was laid flat and looked like a floor of planks.
 - Salt pans have a crust of plates with raised white rims, dusty plates and damp grey stretches.
