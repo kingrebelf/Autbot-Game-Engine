@@ -240,20 +240,32 @@ fn crossed(flat: &Flat, neck: [f32; 3], wide: f32, hem: f32, fine: Fine) -> (Bit
     let tip = Vec2::new(0.0, 5.55 - neck[2]);
     let way = Vec2::new(-neck[0] * 0.92, -neck[2]).normalize();
     let side = Vec2::new(-way.y, way.x);
-    let (from, to) = (-0.5, (tip.y - 2.85) / -way.y);
-    let off = if fine.small { 0.0 } else { 0.0026 };
-    let (nu, nv) = if fine.small { (6, 24) } else { (2, 9) };
-    let band = flat.patch(
+    let (from, to) = (if fine.small { -0.5 } else { 0.12 - (neck[0] * 0.92).hypot(neck[2]) }, (tip.y - 2.85) / -way.y);
+    let off = if fine.small { 0.0 } else { 0.0085 };
+    let (nu, nv) = if fine.small { (6, 24) } else { (2, 12) };
+    let mut band = flat.patch(
         nu, nv,
         |s, t| {
             let along = from + (to - from) * t;
             // (it widens out from under the edge of the neck: cut off square there, its end was a step)
-            let q = tip + way * along + side * (wide * s * (0.12 + 0.88 * sstep(from, 0.1, along)));
+            let q = tip + way * along + side * if fine.small { wide * s * (0.12 + 0.88 * sstep(from, 0.1, along)) } else { 0.04 + (wide - 0.04) * s };
             cut::front(q.x, q.y)
         },
         // (out of the band round the neck, and in under the sash)
         |s, t| off + 0.0046 + 0.0022 * sstep(0.0, 0.14, t) * (1.0 - 0.35 * s),
     );
+    if !fine.small {
+        // (of few triangles the band sewn on along the neck's own edge had teeth in front: there both sides are laid on
+        // straight, the right one in under the left)
+        band.add(flat.patch(
+            2, 7,
+            |s, t| {
+                let q = tip + way * (from + (0.25 - from) * t) + side * (0.04 + (wide - 0.04) * s);
+                cut::front(-q.x, q.y)
+            },
+            |_, _| off + 0.0016,
+        ));
+    }
     let low = hem + 0.03;
     let edge = flat.patch(
         3, if fine.cols > 40 { 60 } else { 40 },
