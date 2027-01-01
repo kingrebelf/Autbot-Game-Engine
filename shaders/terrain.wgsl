@@ -3211,8 +3211,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // following its contours)
             yb += i.slow.x * 110.0 * i.mesa.y;
             var broken = 0.0;
-            // ledges wander and break off along the face
-            {
+            // ledges wander and break off along the face (a level pavement has none)
+            if (pave < 1.0) {
                 let wob = vnoise3(wp, 3, 3u, 46u);
                 // (sandstone is laid flat: its beds wander a third as much, or they read as wind ripples)
                 yb += wob.x * 0.30 * (1.0 - 0.65 * rk_k.z);
@@ -3362,7 +3362,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         }
         if (plain > 0.0) { rk.a = vec4f(mix(rk.a.rgb, ground_tone(rk_l) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), plain), rk.a.a); }
         // beyond the reach of the outcrop meshes their ledges and shadowed undersides are painted in
-        let blk_w = smoothstep(120.0, 260.0, dist) * (1.0 - smoothstep(2500.0, 5000.0, dist)) * (1.0 - 0.9 * massive);
+        let blk_w = (1.0 - pave) * smoothstep(120.0, 260.0, dist) * (1.0 - smoothstep(2500.0, 5000.0, dist)) * (1.0 - 0.9 * massive);
         if (blk_w > 0.0) {
             let blk = cellular3(wpos_add(wp, (up * rot) * (h * 2.0)), 1, 3u, 44u); // flattened cells: ledges, not cobbles
             // (each ledge a shade of its own with a thin dark undercut; the cells used to be dark all
