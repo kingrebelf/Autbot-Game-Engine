@@ -2672,7 +2672,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             m.normal = normalize(mix(m.normal, perturb(geo, dp1, dp2, gy1 * 2.0, gy2 * 2.0, unpack_normal(mb, 1.0)), moss));
             m.roughness = mix(m.roughness, 0.95, moss);
         }
-        if (!bedrock && layer != SURF_LITTER) { m.albedo *= mix(0.6, 1.0, smoothstep(0.0, select(0.3, 0.04, layer == SURF_ROCK && i.color.b < 0.0), i.opos.y)); } // (ground agent) outcrops are buried: no dark foot
+        if (!bedrock && layer != SURF_LITTER) { m.albedo *= mix(0.6, 1.0, smoothstep(0.0, select(0.3, select(0.04, 0.012, i.color.b < -0.05), layer == SURF_ROCK && i.color.b < 0.0), i.opos.y)); } // (ground agent) outcrops are buried: no dark foot
         m.ao = i.ao * mix(b.w, 1.0, moss * 0.5) * (1.0 - 0.5 * pow(1.0 - rock_h, 1.5));
     } else {
         // MAT_CAP and anything else: plain vertex colour

@@ -2013,6 +2013,27 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
     let w5 = 1.0 - smoothstep(0.02, 0.10, px);
     if (w5 > 0.0) { rag += 0.20 * tnoise3(wp, 17, 0u, 0x818u).x * w5; }
     o.fill = smoothstep(0.10 - 0.25 * wide, 0.22 + 0.45 * wide, -0.75 * c1.x * fine1 - 0.55 * b2.x + 0.30 * b1.x + rag + 0.42 * step_w * exp2(-to_up / 0.45) - 0.12);
+    // (what frost and heat have split from the edge above lies at its foot: sharp pieces a finger to a hand long, thickest
+    // against the step, a stray one further out)
+    let w6 = 1.0 - smoothstep(0.012, 0.045, px);
+    let lie = (step_w * (exp2(-to_up / 0.30) + 0.16 * exp2(-to_up / 1.6)) + 0.10 * o.fill) * w6;
+    if (lie > 0.02) {
+        for (var k = 0; k < 2; k++) {
+            let r = cells3n(wpos_add(wp, c3.yzw * 0.012), select(7, 15, k == 1), 0u, 0x861u + u32(k));
+            let sel = fract(r.id * 9.7);
+            let here = smoothstep(0.0, 0.04, lie * select(0.55, 0.9, k == 1) - sel);
+            if (here > 0.0) {
+                let rim = 0.10 + 0.22 * fract(r.id * 23.1);
+                let soft = 0.03 + select(7.0, 15.0, k == 1) * px;
+                let on = smoothstep(rim - soft, rim + soft, r.d) * here;
+                let lean = vec3f(r.id, fract(r.id * 7.3), fract(r.id * 13.7)) * 2.0 - 1.0;
+                o.fill *= 1.0 - on;
+                o.shut = mix(max(o.shut, 0.55 * here * smoothstep(rim - 0.16 - soft, rim - 0.02, r.d)), 0.0, on);
+                o.tone = mix(o.tone, 0.95 + 0.50 * (fract(r.id * 3.3) - 0.4), on);
+                o.g = mix(o.g, lean * 0.55 + r.dir * (0.9 * exp2(-(r.d - rim) / 0.05)), on);
+            }
+        }
+    }
     o.old = smoothstep(0.15, 0.75, id * 0.20 + 0.15 + 0.8 * b2.x + 0.45 * c1.x * fine1 + 0.35 * c3.x) * (1.0 - 0.55 * wide);
     return o;
 }
@@ -3104,8 +3125,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let high = 0.5 * m1.x + 0.75 * m2.x + 0.25 * m3.x;
             let kind = m1.y * 0.5 + 0.7 * m3.x + 0.35 * m2.w;
             var c = mix(vec3f(0.062, 0.070, 0.020), vec3f(0.132, 0.112, 0.036), smoothstep(-0.20, 0.30, high + 0.3 * kind));
-            c = mix(c, vec3f(0.092, 0.044, 0.024), 0.72 * smoothstep(0.05, 0.40, high + 0.55 * kind - 0.10));
-            c = mix(c, vec3f(0.190, 0.168, 0.090), 0.70 * smoothstep(0.15, 0.50, 0.9 * m2.y + 0.5 * m3.x - 0.4 * kind));
+            c = mix(c, vec3f(0.084, 0.050, 0.026), 0.50 * smoothstep(0.05, 0.40, high + 0.55 * kind - 0.10 + 0.5 * m4.x));
+            c = mix(c, vec3f(0.160, 0.142, 0.074), 0.50 * smoothstep(0.15, 0.50, 0.9 * m2.y + 0.5 * m3.x - 0.4 * kind + 0.6 * m4.x));
             let low = smoothstep(mix(0.10, 0.04, peaty), mix(0.42, 0.22, peaty), -high + 0.10 * m3.x);
             c = mix(c, vec3f(0.026, 0.020, 0.012), 0.85 * low);
             c *= (1.0 + 0.45 * m3.x + 0.95 * m4.x) * (0.75 + 0.5 * g.a.a);
