@@ -4089,6 +4089,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: the back of a head of short hair has no pale spots any more, a highlight on each ribbon of it, and the crown of tied-back
   black hair no grey patch that came and went. Men's brows narrow towards the temple, suit sleeves reach the wrist, and
   everyday kimonos are of cotton (silk is rare).
+- People: a kimono's fronts cross, left over right: the band of the collar runs on into the sash and the front's edge goes down
+  to the hem. People far off have the band too, and the sash has no seam in front.
 
 ## 0.1.0
 

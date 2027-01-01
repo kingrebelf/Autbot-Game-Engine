@@ -238,21 +238,25 @@ fn crossed(flat: &Flat, neck: [f32; 3], wide: f32, hem: f32, fine: Fine) -> (Bit
     let way = Vec2::new(-neck[0] * 0.92, -neck[2]).normalize();
     let side = Vec2::new(-way.y, way.x);
     let (from, to) = (-0.5, (tip.y - 2.85) / -way.y);
+    let off = if fine.small { 0.0 } else { 0.0026 };
+    let (nu, nv) = if fine.small { (6, 24) } else { (2, 9) };
     let band = flat.patch(
-        6, 22,
+        nu, nv,
         |s, t| {
-            let q = tip + way * (from + (to - from) * t) + side * (wide * s);
+            let along = from + (to - from) * t;
+            // (it widens out from under the edge of the neck: cut off square there, its end was a step)
+            let q = tip + way * along + side * (wide * s * (0.12 + 0.88 * sstep(from, 0.1, along)));
             cut::front(q.x, q.y)
         },
         // (out of the band round the neck, and in under the sash)
-        |s, t| 0.0046 + 0.0022 * sstep(0.0, 0.14, t) * sstep(0.0, 0.12, 1.0 - t) * (1.0 - 0.35 * s),
+        |s, t| off + 0.0046 + 0.0022 * sstep(0.0, 0.14, t) * (1.0 - 0.35 * s),
     );
     let low = hem + 0.03;
     let edge = flat.patch(
         3, if fine.cols > 40 { 60 } else { 40 },
-        |s, t| cut::front(-1.05 - 0.25 * t + 0.34 * s, 1.95 + (low - 1.95) * t),
+        |s, t| cut::front(-1.05 - 0.25 * t + 0.20 * s, 1.95 + (low - 1.95) * t),
         // (only the edge itself shows: the rest goes down into the front it belongs to)
-        |s, _| 0.0066 * (1.0 - s).powi(2) - 0.0026,
+        |s, _| 0.0080 * (1.0 - s).powi(2) - 0.0040,
     );
     (band, edge)
 }
@@ -330,10 +334,10 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
     let (mut own, mut matched) = (Bit::default(), Bit::default());
     let mut other: Vec<Piece> = vec![];
     let mut edging = false;
-    if fine.cols > 12 || matches!(k, "suit" | "coat" | "overalls" | "vest") {
+    if fine.cols > 12 || matches!(k, "suit" | "coat" | "overalls" | "vest" | "kimono") {
         let flat = Flat::new(&m, trunk);
         let nv = if fine.cols > 40 { 22usize } else if fine.small { 14 } else { 6 };
-        if st.edging > 0.0 && fine.small {
+        if st.edging > 0.0 && (fine.small || k == "kimono") {
             let front = pat.open;
             let mut edge = trim::facing(
                 &m,
@@ -344,12 +348,14 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                     (neck && st.collar.is_none()) || opening || hem
                 },
                 // (a wide band bends over the top of the shoulder: in few columns the cloth under it came through there)
-                |_| st.edging, (st.edging / if st.edging > 0.4 { 0.07 } else { 0.14 }).ceil() as usize, 0.0014 + st.thick * if st.edging > 0.4 { 1.3 } else { 0.55 },
+                |_| st.edging, if fine.small { (st.edging / if st.edging > 0.4 { 0.07 } else { 0.14 }).ceil() as usize } else { 3 }, 0.0014 + st.thick * if !fine.small { 2.0 } else if st.edging > 0.4 { 1.3 } else { 0.55 },
             );
             if k == "kimono" {
                 let (band, front) = crossed(&flat, pat.neck, st.edging, pat.hem, fine);
                 edge.add(band);
-                own.add(front);
+                if fine.small {
+                    own.add(front);
+                }
             }
             if trim_color == color {
                 own.add(edge);
