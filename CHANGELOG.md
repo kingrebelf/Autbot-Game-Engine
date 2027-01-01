@@ -120,6 +120,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Sedge on the bog, hard salt crust, split stone below ledges
+
+- Bogs have tussocks of sedge and cotton grass standing in groups between their pools, and darker wet hollows in the moss.
+  Grass now stands beside a marsh's pools, not in them: ground and grass ask the same field where the water lies.
+- Salt pans are hard, matt crust: no wind ripples run over the plates, and the joints carry narrow, broken rims.
+- In rocky deserts sharp pieces of the rock lie at the foot of its ledges, dust gathers in the hollows, and the loose stones
+  there are more in number and take the colour of their rock.
+- Level coastal slabs carry moss in their cracks only, not as even green patches; joints no longer show through a pool.
+
 ### Still pools, coastal slabs, bog moss
 - No surf breaks in a pool at the end of an inlet any more: waves come in only where the sea lies open on three of eight sides
   (drawing and physics alike).
@@ -3575,10 +3584,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The people at the tables behind a restaurant's window are shaded as round bodies under the lamp over their table: face, chest and
   arm towards it are bright, the back is dark, and it gets dim below the table top. By day the shade is softer.
 
+### Contact shade runs smoothly over round things
+- Jars, sacks, columns, trunks, sleeves: the shade between near things (`fs_gi` in `shaders/postfx.wgsl`) was worked out per flat face, so
+  each face of a round thing showed in a tone of its own. Across a gentle outward bend it now takes the slope from both sides (`bent`).
+
 ### Open shops in bazaars have stock
 - The open shops of bazaars and Roman streets show jars, baskets, sacks, crates and folded cloth on their counters and shelves
   (`kit_market::stock`), a potter's or a draper's for instance, in place of plain coloured boxes. Their awnings are cloth in muted
   colours.
+- Sacks sag, bulge between their folds and have a rolled rim; jars, baskets and fruit on a shop's counter are round up close.
 
 ### Market halls with something to sell
 - The counters under a market hall are board tables on trestles, some under a cloth that hangs in folds with a band along its hem, with baskets, crates, sacks, jars or folded cloth on them and more waiting below. They were plain boxes in one colour. The stalls on market squares and inside the hall have the same goods, under a roof of sewn cloth.
@@ -3948,6 +3962,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Tall grass shades its own feet: against a low sun the tips of a meadow shine while the soil, the short blades and the low
   plants under them lie in the dark (`sward_sun` in `shaders/lighting.wgsl`). The underside of a bough at arm's length takes
   light from the needles round it and shows its bark.
+- The edge of a stand of tall grass takes the low sun from the side: every tuft looks how far the grass goes on towards
+  the sun (`stand_edge` in `shaders/grass.wgsl`), so the strip beside a road glows instead of going dark.
 - A leaf too near the eye for its size goes as a whole; before, it filled a corner of the view as a brown plank or hung there
   half see-through. Leaves at arm's length show their finer veins and a pale cut edge.
 

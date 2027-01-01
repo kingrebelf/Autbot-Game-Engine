@@ -37,7 +37,37 @@ struct VOut {
     @location(5) @interpolate(flat) card: u32,   // 0 = a tall blade, otherwise the card's seed
     @location(6) @interpolate(flat) form: f32,   // a card: how many blades are cut across it; -1 a seed head; 0 a blade
     @location(7) deep: f32,                      // metres below the tops of the meadow (sward_sun in lighting.wgsl)
+    @location(8) @interpolate(flat) edge: f32,   // metres to where the stand ends towards the sun
 };
+// How far the stand of grass goes on from tuft `ii` towards the sun, in metres (1000: further than it matters). Read from the
+// tufts that lie that way.
+fn stand_edge(ii: u32) -> f32 {
+    if (G.sun_dir.y > 0.7) { return 1e3; }
+    let node = PL.grass;
+    // (a step of a metre towards the sun, in cells of the lattice on the cube face: see sphere_point)
+    let face = node.info & 7u;
+    let t0 = tan(node.uv0 * 0.78539816);
+    let c0 = face_n(face) + face_u(face) * t0.x + face_v(face) * t0.y;
+    let up = c0 / length(c0);
+    let sun = G.sun_dir.xyz * body_rot(0u);
+    let w = normalize(sun - up * dot(sun, up) + vec3f(1e-5));
+    let d = w - c0 * dot(w, face_n(face));
+    let per_m = length(c0) * vec2f(dot(d, face_u(face)), dot(d, face_v(face))) / (1.0 + t0 * t0) / SPACING;
+    let n = grass_side();
+    let low = grass_low(n);
+    let cell = slot_cell(ii, n, low);
+    var far = array<f32, 5>(0.5, 1.1, 1.9, 3.0, 4.5);
+    var gone = 0.0;
+    for (var k = 0; k < 5; k++) {
+        let c = cell + vec2i(round(per_m * far[k]));
+        if (any(c < low) || any(c >= low + n)) { break; }
+        let s = ((c % n) + n) % n;
+        let t = tufts[s.y * n + s.x];
+        if (t.a.w < 0.0 || (tuft_mown(t.b.w) && tuft_crop(t) < 0)) { return mix(gone, far[k], 0.5); }
+        gone = far[k];
+    }
+    return 1e3;
+}
 // How high a wild meadow stands at a tuft, most of its blades taken together.
 fn sward_top(amount: f32, patch_n: f32, tall: f32, lush: f32) -> f32 {
     return 0.38 * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n) * tall * PL.bodies[0u].tint_a.w * (1.0 + 0.6 * lush) * smoothstep(0.1, 0.5, amount);
@@ -341,10 +371,14 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         amount *= max(max(1.0 - smoothstep(tb - 0.2, tb + 0.2, pn), tussock), sod) * (1.0 - smoothstep(0.3, 0.7, bs.d.z)) * (1.0 - smoothstep(0.4, 0.8, bs.e.y));
         // open water of the pools carries no grass (reeds stand in the shallow rim), and where heather
         // or sage covers the ground the grass is thin (the same fields terrain.wgsl paints them with)
-        if (bs.e.z > 0.0) { amount *= 1.0 - smoothstep(0.83 - 0.5 * bs.e.z, 0.88 - 0.5 * bs.e.z, pn) * (1.0 - smoothstep(0.02, 0.07, slope)); }
+        if (bs.e.z > 0.0) {
+            let pq = pool_field(wp, fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5, fbm3(wp, 5, 5u, 2u, 22u) * 0.5 + 0.5);
+            amount *= 1.0 - (1.0 - 0.15 * pq.y) * smoothstep(0.80 - 0.5 * bs.e.z, 0.83 - 0.5 * bs.e.z, pq.x) * (1.0 - smoothstep(0.02, 0.07, slope));
+        }
         if (bs.f.w > 0.0) {
             let st = 0.5 + (0.5 - bs.f.w) * 0.6;
-            amount *= 1.0 - mix(0.75, 0.35, dry_turf) * smoothstep(st - 0.05, st + 0.05, (fbm3(wp, 5, 8u, 2u, 21u) * 0.5 + 0.5) * 0.55 + (fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5) * 0.25 + 0.1);
+            // (on a bog sedge comes up through the heather: without it the moss there lay as a bare carpet)
+            amount *= 1.0 - mix(0.75, 0.25, max(0.8 * dry_turf, smoothstep(0.04, 0.14, bs.e.z))) * smoothstep(st - 0.05, st + 0.05, (fbm3(wp, 5, 8u, 2u, 21u) * 0.5 + 0.5) * 0.55 + (fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5) * 0.25 + 0.1);
         }
     }
     amount = max(amount, verge * (0.80 + 0.40 * rand_u(h0 + 26u)));
@@ -707,7 +741,7 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * (0.25 + lean * t) + vec3f(across.x, 0.0, across.y) * s * 0.55);
-    if (crop < 0 && !cb.mown && !cb.wood) { o.deep = sward_top(amount, patch_n, tb.tall * sea.w, lush) - rise; }
+    if (crop < 0 && !cb.mown && !cb.wood) { o.deep = sward_top(amount, patch_n, tb.tall * sea.w, lush) - rise; o.edge = stand_edge(ii); }
     // blades pressed over by a gust turn their paler, shinier face to the sky: the silver wave that crosses a meadow
     var c = grass_tinted(grass_albedo(p, bseed, t, sea, 1.0), tb.tint) * clump_tone(cb);
     // many a long blade is withering from its tip down, some have died where they stand
@@ -866,7 +900,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * 0.35);
-    if (crop < 0 && !cb.mown && !cb.wood) { o.deep = (sward_top(amount, patch_n, tb.tall * sea.w, lush) - ch * t) * fade; }
+    if (crop < 0 && !cb.mown && !cb.wood) { o.deep = (sward_top(amount, patch_n, tb.tall * sea.w, lush) - ch * t) * fade; o.edge = stand_edge(ii); }
     // (the cards are the sward from a few metres out: the gust's sheen must carry over them as a broad wave, or it
     // stops where the blades end; terrain.wgsl gust_far carries it on beyond them)
     let gk = wind_gust(p, time) * min(G.fog.w, 1.5) * (0.12 * t + 0.30 * (0.4 + 0.6 * t) * smoothstep(8.0, 35.0, length(relc)));
@@ -1011,7 +1045,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // (by its paleness, not its hue: in dry country living grass is olive)
     let living = 1.0 - smoothstep(0.085, 0.150, dot(alb, vec3f(0.3, 0.6, 0.1)));
     let through = mix(0.52, mix(0.34, 1.25, living), low_sun);
-    s.sun_occ = sward_sun(i.deep);
+    if (G.sun_dir.y < 0.7) { s.sun_occ = sward_through(i.deep, i.edge); }
     s.trans = alb * vec3f(1.0, 1.02, 0.50) * through * tt * select(1.0, 0.5, i.card != 0u && i.form > 0.0);
     // (fallen snow bends blades and slides off them: the tips stand out of it)
     g_snow_hold = 1.0 - 0.64 * smoothstep(0.0, 0.45, tt);
