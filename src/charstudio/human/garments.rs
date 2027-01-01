@@ -242,6 +242,8 @@ fn crossed(flat: &Flat, neck: [f32; 3], wide: f32, hem: f32, fine: Fine) -> (Bit
     let side = Vec2::new(-way.y, way.x);
     let (from, to) = (if fine.small { -0.5 } else { 0.12 - (neck[0] * 0.92).hypot(neck[2]) }, (tip.y - 2.85) / -way.y);
     let off = if fine.small { 0.0 } else { 0.0085 };
+    // (side by side and laid flat the two filled the whole neck like a bib)
+    let wide = if fine.small { wide } else { wide * 0.74 };
     let (nu, nv) = if fine.small { (6, 24) } else { (2, 12) };
     let mut band = flat.patch(
         nu, nv,
