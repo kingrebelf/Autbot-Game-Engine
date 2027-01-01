@@ -259,7 +259,9 @@ impl Canvas {
                 let k = if wide > 1.2 { (0.35 - (u * u * 2.2 + 0.1225).sqrt()).exp() } else { (-u * u).exp() } * e;
                 let valley = (-((across - w * 1.9) / (w * 1.1)).powi(2)).exp() * e;
                 *h += amp * 4.6 * (k - 0.55 * valley);
-                *g *= 1.0 + 0.03 * wide * k - 0.085 * wide * valley;
+                // (the broad folds of a robe run into each other: as dark as narrow ones, they were two stains on the thighs)
+                let deep = if wide > 2.4 { 0.025 } else { 0.085 };
+                *g *= 1.0 + 0.35 * deep * wide * k - deep * wide * valley;
             });
         }
     }

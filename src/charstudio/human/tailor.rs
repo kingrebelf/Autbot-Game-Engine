@@ -740,6 +740,10 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     straighten(&mut c);
     if pat.leg.is_none() && pat.gather == 0.0 && pat.hem < -4.0 && count > 1000 {
         plumb(&mut c);
+        // (a lap of a few millimetres was left here and there: a dark speck on a pale robe)
+        let mut at: Vec<Vec3> = c.v.iter().map(|v| v.p).collect();
+        unfold(&c, &mut at);
+        c.v.iter_mut().zip(at).for_each(|(v, p)| v.p = p);
     }
     if pat.leg.is_some_and(|l| l < -7.35) && pat.leg_r[2] > 0.0 {
         // (long trousers are cut lower behind: the hem breaks on the shoe in front and hangs over its heel)
