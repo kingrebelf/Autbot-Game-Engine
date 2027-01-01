@@ -3948,6 +3948,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Tall grass shades its own feet: against a low sun the tips of a meadow shine while the soil, the short blades and the low
   plants under them lie in the dark (`sward_sun` in `shaders/lighting.wgsl`). The underside of a bough at arm's length takes
   light from the needles round it and shows its bark.
+- Butterflies have wings one can look at: round fore and hind wings with veins, dark tips, margins and spots by kind, a furry
+  body with feelers, and a true size of 8 cm. They were flat ten-cornered cut-outs in one colour, a white chip in the picture.
 - A leaf too near the eye for its size goes as a whole; before, it filled a corner of the view as a brown plank or hung there
   half see-through. Leaves at arm's length show their finer veins and a pale cut edge.
 

@@ -410,16 +410,37 @@ fn butterfly(m: &mut Mesh, lod: u32) {
         }
         return;
     }
+    // (drawn up at a span of 12 cm, built at 8)
+    const SIZE: f32 = 0.68;
+    let at = |x: f32, y: f32, z: f32| Vec3::new(x, y, z) * SIZE;
     let mut b = Build { m, lod, layer: code(BUTTERFLY, false, 0), uv: [0.0; 2] };
-    b.tube(&[(Vec3::new(0.0, 0.0, -0.018), 0.0015), (Vec3::new(0.0, 0.0, -0.006), 0.004), (Vec3::new(0.0, 0.0, 0.012), 0.0045), (Vec3::new(0.0, 0.0, 0.02), 0.002)], 4, Vec3::splat(0.05));
+    // abdomen, furry thorax and head in one, and the two feelers with their clubs
+    b.tube(&[(at(0.0, -0.002, -0.032), 0.0006), (at(0.0, -0.001, -0.022), 0.0019), (at(0.0, 0.0, -0.008), 0.0021), (at(0.0, 0.0, -0.003), 0.0017), (at(0.0, 0.0005, 0.005), 0.0030), (at(0.0, 0.0, 0.013), 0.0024), (at(0.0, 0.0, 0.0155), 0.0013), (at(0.0, 0.0, 0.019), 0.0019), (at(0.0, 0.0, 0.0225), 0.0008)], 6, Vec3::new(0.16, 0.14, 0.12));
+    for side in [-1.0f32, 1.0] {
+        b.tube(&[(at(0.001 * side, 0.001, 0.021), 0.00025), (at(0.011 * side, 0.006, 0.041), 0.00025), (at(0.0125 * side, 0.0065, 0.044), 0.0006)], 3, Vec3::splat(0.07));
+    }
+    // A wing is a round outline about its middle. The red of its vertices is how deep inside the wing they are (1 in the
+    // middle and at the root, 0 at the margin): veg.wgsl draws margin, veins and spots from that and the place at rest.
+    let fore = [(0.002, 0.008, 0.9), (0.020, 0.027, 0.25), (0.042, 0.038, 0.0), (0.056, 0.037, 0.0), (0.059, 0.028, 0.0), (0.054, 0.014, 0.0), (0.049, 0.003, 0.0), (0.034, -0.002, 0.35), (0.014, -0.003, 0.9)];
+    let hind = [(0.002, 0.003, 1.0), (0.022, 0.006, 0.9), (0.040, 0.003, 0.35), (0.048, -0.009, 0.0), (0.046, -0.024, 0.0), (0.037, -0.036, 0.0), (0.024, -0.040, 0.0), (0.010, -0.031, 0.25), (0.003, -0.014, 0.9)];
     for side in [-1.0f32, 1.0] {
         b.layer = code(BUTTERFLY, true, if side < 0.0 { 1 } else { 2 });
-        // fore and hind wing as one outline; the grey is a pattern the shader colours (dark margins and tips)
-        let o = [(0.020, 0.000, 1.0), (0.0, 0.016, 0.9), (0.030, 0.034, 0.55), (0.056, 0.030, 0.22), (0.058, 0.008, 0.30), (0.044, -0.008, 0.6), (0.046, -0.026, 0.35), (0.030, -0.040, 0.30), (0.010, -0.032, 0.7), (0.0, -0.014, 0.9)];
-        let pts: Vec<(Vec3, Vec3)> = o.iter().map(|(x, z, g)| (Vec3::new(x * side, 0.0, *z), Vec3::splat(*g))).collect();
-        let mut loop_ = pts.clone();
-        loop_.push(pts[1]);
-        b.fan(&loop_, Vec3::Y);
+        for (o, mid, y) in [(&fore, (0.030, 0.017), 0.0), (&hind, (0.026, -0.014), -0.0008)] {
+            let mut pts = vec![(at(mid.0 * side, y + 0.0015, mid.1), Vec3::ONE)];
+            let n = o.len();
+            for i in 0..n {
+                // (Catmull-Rom through the outline's points, in thirds)
+                let g = |k: usize| Vec3::from(o[(i + n + k - 1) % n]);
+                let (a, b0, c, d) = (g(0), g(1), g(2), g(3));
+                for k in 0..3 {
+                    let t = k as f32 / 3.0;
+                    let q = 0.5 * (2.0 * b0 + (c - a) * t + (2.0 * a - 5.0 * b0 + 4.0 * c - d) * t * t + (3.0 * b0 - a - 3.0 * c + d) * t * t * t);
+                    pts.push((at(q.x.max(0.0) * side, y, q.y), Vec3::splat(q.z.clamp(0.0, 1.0))));
+                }
+            }
+            pts.push(pts[1]);
+            b.fan(&pts, Vec3::Y);
+        }
     }
 }
 

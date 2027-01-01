@@ -531,13 +531,12 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         if (tinted) {
             // whites, yellows, orange with dark tips, small blues, browns
             let k = rand_u(sid * 79u + 11u);
-            var base = vec3f(0.82, 0.82, 0.74);
-            var edge = vec3f(0.30, 0.30, 0.28);
-            if (k > 0.30) { base = vec3f(0.80, 0.66, 0.10); edge = vec3f(0.22, 0.16, 0.04); }
-            if (k > 0.52) { base = vec3f(0.78, 0.33, 0.05); edge = vec3f(0.04, 0.03, 0.02); }
-            if (k > 0.72) { base = vec3f(0.22, 0.38, 0.78); edge = vec3f(0.05, 0.06, 0.12); }
-            if (k > 0.86) { base = vec3f(0.34, 0.21, 0.11); edge = vec3f(0.10, 0.06, 0.03); }
-            c = mix(edge, base, smoothstep(0.25, 0.60, col.r));
+            c = vec3f(0.82, 0.82, 0.74);
+            if (k > 0.30) { c = vec3f(0.80, 0.66, 0.10); }
+            if (k > 0.52) { c = vec3f(0.78, 0.33, 0.05); }
+            if (k > 0.72) { c = vec3f(0.22, 0.38, 0.78); }
+            if (k > 0.86) { c = vec3f(0.27, 0.17, 0.10); }
+            o.pat = vec3f(k, col.r, 30.0); // (the wing's markings: butterfly_wing)
         }
     } else if (sp == 1u) {
         // dragonfly: hangs in the air, darts a few metres, hangs again
@@ -781,6 +780,7 @@ fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
     o.imp.y = f.pat.x;
     o.imp.z = f.pat.y;
     o.imp.w = f.pat.z;
+    o.uv.x = f.pat.y; // (a butterfly's wing: how deep inside its outline; imp is flat over a triangle)
     // (an animal's coat patterns are drawn on its body at rest, so they move with it: the rig's own coordinates)
     o.opos = v.pos;
     if (is_shadow) { o.opos = trot * f.p; }
@@ -2811,6 +2811,7 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
             s.ao = s.ao * 1.45;
             // a falling leaf lets the sun through; a mote scatters it forward and is barely there in the shade
             if (i.imp.w > 45.0) { s.trans = alb * 5.0; s.ao = 0.15; } else if (i.imp.w > 35.0) { s.trans = alb * 0.7; }
+            else if (i.imp.w > 25.0 && (i.mat & 0xffu) == MAT_FAUNA) { s.albedo = butterfly_wing(i, alb); s.trans = s.albedo * 0.45; }
         }
     }
     // Impostors are lit where the crown surface really is, not on the flat card: the shadow lookup then
@@ -3039,6 +3040,52 @@ fn veg_alpha(i: VOut) -> f32 {
     if (noise < i.dither.x || noise >= i.dither.y) { return 0.0; }
     if (i.fade < 0.999 && i.fade <= ign(i.clip.xy)) { return 0.0; }
     return 1.0;
+}
+
+// The markings of a butterfly's wing, by the kind (imp.y: the same steps as the colours in fauna_pose), how deep inside the
+// wing the point is (uv.x, 0 at the margin) and its place on the wing at rest (metres; the root is at the origin).
+fn butterfly_wing(i: VOut, base: vec3f) -> vec3f {
+    let k = i.imp.y;
+    let q = vec2f(abs(i.opos.x), i.opos.z) / 0.68;
+    let fore = smoothstep(-0.001, 0.002, q.y - q.x * 0.06);
+    let ang = atan2(q.y - 0.002, q.x + 0.002);
+    let r = length(q);
+    let near = 1.0 - smoothstep(1.5, 6.0, length(i.rel));
+    let rag = 0.05 * sin(ang * 23.0) + 0.03 * sin(ang * 41.0 + 1.0);
+    let in_ = i.uv.x + rag * step(0.02, i.uv.x);
+    let tip = fore * smoothstep(0.046, 0.053, q.x + 0.35 * q.y - 0.004 + rag * 0.05);
+    let black = vec3f(0.016, 0.014, 0.013);
+    // a row of spots along the margin, one between each two veins
+    let cell = fract(ang * 3.8) - 0.5;
+    let dots = 1.0 - smoothstep(0.14, 0.26, length(vec2f(cell, (i.uv.x - 0.17) * 2.6)));
+    let eye = distance(q, vec2f(0.040, 0.018));
+    let eye2 = distance(q, vec2f(0.032, -0.022));
+    var c = base;
+    var vein = 0.25;
+    if (k < 0.30) {        // a white: dark tips, a spot in the middle of the fore wing
+        c = mix(c, black * 2.2, 0.88 * tip);
+        c = mix(c, black * 2.5, 0.85 * (1.0 - smoothstep(0.0030, 0.0042, distance(q, vec2f(0.035, 0.011)))));
+    } else if (k < 0.52) { // a yellow: a dark margin, an orange spot on the hind wing
+        c = mix(c, black * 2.0, 0.9 * (1.0 - smoothstep(0.16, 0.24, in_)));
+        c = mix(c, vec3f(0.60, 0.16, 0.01), 0.8 * (1.0 - smoothstep(0.0025, 0.0045, distance(q, vec2f(0.026, -0.014)))));
+    } else if (k < 0.72) { // an orange: black veins and margin with pale dots in it
+        c = mix(c, black, max(1.0 - smoothstep(0.28, 0.36, in_), tip));
+        c = mix(c, vec3f(0.62, 0.58, 0.48), 0.9 * dots);
+        vein = 0.85;
+    } else if (k < 0.86) { // a blue: a thin dark line inside a white fringe
+        c = mix(c, black * 2.0, 0.85 * (1.0 - smoothstep(0.14, 0.20, in_)));
+        c = mix(c, vec3f(0.62), 1.0 - smoothstep(0.04, 0.07, i.uv.x));
+    } else {               // a brown: a tawny band with an eye on each wing
+        c = mix(c, vec3f(0.27, 0.115, 0.03), 0.75 * smoothstep(0.18, 0.28, in_) * (1.0 - smoothstep(0.45, 0.60, in_)));
+        let e = min(eye, eye2);
+        c = mix(c, black, 1.0 - smoothstep(0.0038, 0.0046, e));
+        c = mix(c, vec3f(0.7), 1.0 - smoothstep(0.0010, 0.0016, e));
+    }
+    // veins run out from the root; the scales round it are dusky
+    let v = 1.0 - smoothstep(0.05, 0.11, abs(fract(ang * 3.8) - 0.0) * r * 30.0);
+    let v2 = 1.0 - smoothstep(0.05, 0.11, (1.0 - fract(ang * 3.8)) * r * 30.0);
+    c = mix(c, c * 0.25, vein * max(v, v2) * near * smoothstep(0.006, 0.014, r));
+    return c * mix(0.45, 1.0, smoothstep(0.004, 0.018, r));
 }
 
 // Screen derivatives of what a fragment's material is looked up by.
