@@ -1431,8 +1431,8 @@ impl Engine {
             let ctx = self.scripts.ctx.borrow();
             let mut seen = std::collections::HashSet::new();
             let used: Vec<&Entity> = ctx.entities.iter().filter(|e| !e.hidden && e.mesh.starts_with("arch:") && seen.insert(e.mesh.as_str())).collect();
-            // (a library prop has a second mesh, for afar)
-            let far = used.iter().filter(|e| e.mesh.starts_with(crate::architect::props::MESH)).map(|e| (format!("{}{}", e.mesh, crate::architect::props::FAR), crate::architect::props::far_recipe(&e.data)));
+            // (a library prop has a second mesh, for afar, and so has a patch of gardens)
+            let far = used.iter().filter(|e| e.mesh.starts_with(crate::architect::props::MESH) || e.mesh.starts_with(crate::architect::yards::GARDEN)).map(|e| (format!("{}{}", e.mesh, crate::architect::props::FAR), crate::architect::props::far_recipe(&e.data)));
             used.iter().map(|e| (e.mesh.clone(), e.data.clone())).chain(far).filter(|m| !self.renderer.ent_meshes.contains_key(&m.0)).collect()
         };
         if missing.is_empty() {
@@ -2130,11 +2130,12 @@ impl Engine {
                     }
                     return;
                 }
-                // Meshes of a town are made on other cores when first wanted. A library prop has a lighter one for afar;
+                // Meshes of a town are made on other cores when first wanted. A library prop and a garden have a lighter one for afar;
                 // until the right one is there the other stands in for it. (Without a stand-in the part is drawn some
                 // frames from now.)
-                let far = prop && rel.length() > crate::propmesh::far_from(e.scale);
-                if prop && (far || mesh.is_none()) {
+                let garden = e.mesh.starts_with(crate::architect::yards::GARDEN);
+                let far = prop && rel.length() > crate::propmesh::far_from(e.scale) || garden && rel.length() > crate::architect::yards::FAR_FROM;
+                if (prop || garden) && (far || mesh.is_none()) {
                     let name = format!("{}{}", e.mesh, crate::architect::props::FAR);
                     let light = meshes.get(&name).copied();
                     if if far { light.is_none() && town.wants(&name) } else { town.wants(&e.mesh) } {

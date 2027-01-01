@@ -1311,7 +1311,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Contact shade reads the lie of the ground right beside low edges: hardly a dark line is left along the foot of paths that lie on it.
 - Old towns: kitchen gardens are beds of dug earth with rows of cabbages, leeks, salad, seedlings and beans on poles
   (`src/architect/gardens.rs`), two or three kinds to a bed and trodden gaps between them; they were flat olive slabs. Hedges have
-  an uneven outline, and boughs and gaps that still show from the air.
+  an uneven outline, and boughs and gaps that still show from the air. From 95 m on both are drawn with a fraction of the triangles.
 - Old towns: footpaths between houses lie in the grass instead of on it: no step along them, earth as dull as the lawn's own, thin grass at their edges.
 - Old towns: ways to doors and yards of bare earth have no ruled edge any more, the grass closes over them, and they follow the land
   instead of standing out over a slope. An earth lane ends under the stones of the street it runs into. The bare strip along the foot of a house is left

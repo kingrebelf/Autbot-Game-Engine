@@ -22,8 +22,9 @@ enum Kind {
     Sown,
 }
 
-/// A bed on the sheet `rows` (points across it, row by row along it). `crop` is the kind of field it was planned as.
-pub fn bed(k: &mut Kb, rows: &[Vec<[f32; 3]>], crop: u32) {
+/// A bed on the sheet `rows` (points across it, row by row along it). `crop` is the kind of field it was planned as;
+/// `far`: its rows only, each in one piece, for where a cabbage is a few pixels wide.
+pub fn bed(k: &mut Kb, rows: &[Vec<[f32; 3]>], crop: u32, far: bool) {
     let (nr, nc) = (rows.len(), rows[0].len());
     let p = |i: usize, j: usize| Vec3::from(rows[i][j]);
     let (wide, long) = (p(0, 0).distance(p(0, nc - 1)), p(0, 0).distance(p(nr - 1, 0)));
@@ -55,8 +56,10 @@ pub fn bed(k: &mut Kb, rows: &[Vec<[f32; 3]>], crop: u32) {
             kind = pick(&mut r, crop);
         }
         before = Some(kind);
-        soil(k, &at, wide, [v0, end], r.range(0.0, 1.0));
-        plants(k, &at, wide, [v0, end], kind, apart, &mut r);
+        soil(k, &at, wide, [v0, end], r.range(0.0, 1.0), if far { 2.6 } else { 0.8 });
+        // (chance of its own, so that near and far have the same beds though they draw different amounts of it)
+        let mut own = R(r.0.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
+        plants(k, &at, wide, [v0, end], kind, apart, far, &mut own);
         v0 = v1;
     }
 }
@@ -72,19 +75,19 @@ fn pick(r: &mut R, crop: u32) -> Kind {
     odds[(r.range(0.0, odds.len() as f32) as usize).min(odds.len() - 1)]
 }
 
-/// Cuts from 0 to `l`: the edge, then steps of a metre or so.
-fn cuts(l: f32) -> Vec<f32> {
+/// Cuts from 0 to `l`: the edge, then steps of about `step`.
+fn cuts(l: f32, step: f32) -> Vec<f32> {
     let e = EDGE_M.min(l * 0.3);
-    let n = ((l - 2.0 * e) / 0.8).ceil().max(1.0) as usize;
+    let n = ((l - 2.0 * e) / step).ceil().max(1.0) as usize;
     let mut c = vec![0.0];
     c.extend((0..=n).map(|i| e + (l - 2.0 * e) * i as f32 / n as f32));
     c.push(l);
     c
 }
 
-fn soil(k: &mut Kb, at: &dyn Fn(f32, f32) -> Vec3, wide: f32, v: [f32; 2], seed: f32) {
+fn soil(k: &mut Kb, at: &dyn Fn(f32, f32) -> Vec3, wide: f32, v: [f32; 2], seed: f32, step: f32) {
     let m = Mat::new(M_CROP, [1.0; 3]).layer(DUG);
-    let (us, vs) = (cuts(wide), cuts(v[1] - v[0]));
+    let (us, vs) = (cuts(wide, step), cuts(v[1] - v[0], step));
     let (nu, nv) = (us.len(), vs.len());
     let rim = |i: usize, j: usize| i == 0 || j == 0 || i + 1 == nv || j + 1 == nu;
     let q = |i: usize, j: usize| {
@@ -104,14 +107,15 @@ fn soil(k: &mut Kb, at: &dyn Fn(f32, f32) -> Vec3, wide: f32, v: [f32; 2], seed:
     }
 }
 
-fn plants(k: &mut Kb, at: &dyn Fn(f32, f32) -> Vec3, wide: f32, v: [f32; 2], kind: Kind, apart: f32, r: &mut R) {
+#[allow(clippy::too_many_arguments)]
+fn plants(k: &mut Kb, at: &dyn Fn(f32, f32) -> Vec3, wide: f32, v: [f32; 2], kind: Kind, apart: f32, far: bool, r: &mut R) {
     // between rows, along a row, size, colour
     let (dv, du, col) = match kind {
         Kind::Cabbage => (0.58, 0.50, [0.24, 0.33, 0.22]),
         Kind::Red => (0.55, 0.48, [0.25, 0.20, 0.25]),
         Kind::Leek => (0.36, 0.18, [0.15, 0.24, 0.14]),
         Kind::Salad => (0.45, 0.32, [0.19, 0.275, 0.105]),
-        Kind::Beans => (0.85, 0.50, [0.20, 0.30, 0.12]),
+        Kind::Beans => (0.85, 0.50, [0.145, 0.215, 0.09]),
         Kind::Sown => (0.45, 0.36, [0.22, 0.31, 0.12]),
     };
     let (dv, du) = (dv * apart, du * apart);
@@ -122,10 +126,23 @@ fn plants(k: &mut Kb, at: &dyn Fn(f32, f32) -> Vec3, wide: f32, v: [f32; 2], kin
     let (v0, u0) = ((a + b - nv as f32 * dv) * 0.5, (wide - nu as f32 * du) * 0.5);
     for i in 0..=nv {
         let vv = v0 + i as f32 * dv;
+        if far {
+            // half the width and the height of a row, and how many of its plants go into one piece
+            let (w, h, n) = match kind {
+                Kind::Cabbage | Kind::Red => (0.22, 0.24, 1),
+                Kind::Leek => (0.06, 0.33, 3),
+                Kind::Beans => (0.13, 1.30, 1),
+                Kind::Salad => (0.15, 0.19, 2),
+                Kind::Sown => (0.05, 0.07, 3),
+            };
+            let line: Vec<(Vec3, f32)> = (0..=nu / n).map(|j| (at(u0 + (j * n) as f32 * du, vv), if r.range(0.0, 1.0) < 0.07 { 0.2 } else { r.range(0.7, 1.2) * age.min(1.05) })).collect();
+            ridge(k, &line, &[(-w, -0.03, 0.5), (0.0, h, 1.0), (w, -0.03, 0.5)], &shade(col, r, 0.10));
+            continue;
+        }
         if kind == Kind::Salad {
             // (carrots, turnips, herbs: the leaves of a row grow into each other)
             let line: Vec<(Vec3, f32)> = (0..=nu).map(|j| (at(u0 + j as f32 * du, vv + r.range(-0.04, 0.04)), r.range(0.6, 1.35) * age)).collect();
-            ridge(k, &line, &shade(col, r, 0.10));
+            ridge(k, &line, &[(-0.15, -0.03, 0.5), (-0.10, 0.17, 1.0), (0.08, 0.18, 1.0), (0.15, -0.03, 0.5)], &shade(col, r, 0.10));
             continue;
         }
         for j in 0..=nu {
@@ -247,25 +264,26 @@ fn blades(k: &mut Kb, c: Vec3, h: f32, m: &Mat, r: &mut R) {
     }
 }
 
-/// A row whose plants have grown into one another: the places along it and how big it is there.
-fn ridge(k: &mut Kb, line: &[(Vec3, f32)], m: &Mat) {
+/// A row whose plants have grown into one another: the places along it and how big it is there, and its cross-section from
+/// one foot to the other (across, up, light that gets there).
+fn ridge(k: &mut Kb, line: &[(Vec3, f32)], shape: &[(f32, f32, f32)], m: &Mat) {
     if line.len() < 2 {
         return;
     }
     let along = (line[line.len() - 1].0 - line[0].0).normalize_or(Vec3::X);
     let side = Vec3::Y.cross(along).normalize_or(Vec3::Z);
-    const SHAPE: [(f32, f32, f32); 4] = [(-0.15, -0.03, 0.5), (-0.10, 0.17, 1.0), (0.08, 0.18, 1.0), (0.15, -0.03, 0.5)];
-    let id: Vec<[u32; 4]> = line
+    let wide = shape[shape.len() - 1].0;
+    let id: Vec<Vec<u32>> = line
         .iter()
         .enumerate()
         .map(|(i, &(c, g))| {
             let g = if i == 0 || i + 1 == line.len() { g * 0.6 } else { g };
             let u = c.distance(line[0].0);
-            SHAPE.map(|(x, y, ao)| k.leaf_vert(c + side * x * g + Vec3::Y * if y > 0.0 { y * g } else { y }, (side * x * 6.0 + Vec3::Y * 0.8).normalize(), [u + line[0].0.x, (x + 0.15) * 1.6], m, ao))
+            shape.iter().map(|&(x, y, ao)| k.leaf_vert(c + side * x * g + Vec3::Y * if y > 0.0 { y * g } else { y }, (side * (x / wide * 0.9) + Vec3::Y * 0.8).normalize(), [u + line[0].0.x, (x + wide) * 1.6 + y.max(0.0)], m, ao)).collect()
         })
         .collect();
     for w in id.windows(2) {
-        for s in 0..3 {
+        for s in 0..shape.len() - 1 {
             k.m.quad(w[0][s], w[1][s], w[1][s + 1], w[0][s + 1]);
         }
     }
@@ -282,7 +300,11 @@ mod tests {
             for crop in 0..7 {
                 let rows: Vec<Vec<[f32; 3]>> = (0..=l).map(|i| (0..=w).map(|j| [j as f32, j as f32 * 0.1, i as f32]).collect()).collect();
                 let mut k = Kb::default();
-                bed(&mut k, &rows, crop);
+                bed(&mut k, &rows, crop, false);
+                let mut f = Kb::default();
+                bed(&mut f, &rows, crop, true);
+                println!("{w}x{l} crop {crop}: {} triangles near, {} far", k.m.triangles(), f.m.triangles());
+                assert!(f.m.triangles() * 3 < k.m.triangles() + 120 && f.m.vertices.iter().any(|v| v.pos[1] - v.pos[0] * 0.1 > 0.05), "{w}x{l} crop {crop}: {} far", f.m.triangles());
                 let m = &k.m;
                 let area = (w * l) as f32;
                 assert!((m.triangles() as f32) < 400.0 + 60.0 * area.min(90.0), "{w}x{l} crop {crop}: {} triangles", m.triangles());
@@ -314,7 +336,8 @@ mod tests {
         assert!((q[1] - q[0]).cross(q[2] - q[0]).y > 0.0, "a leaf is seen from above");
         k.m.indices.truncate(top);
         let first = k.m.indices.len();
-        ridge(&mut k, &line, &m);
+        ridge(&mut k, &line, &[(-0.15, -0.03, 0.5), (-0.10, 0.17, 1.0), (0.08, 0.18, 1.0), (0.15, -0.03, 0.5)], &m);
+        ridge(&mut k, &line, &[(-0.15, -0.03, 0.5), (0.0, 0.2, 1.0), (0.15, -0.03, 0.5)], &m);
         for (n, t) in k.m.indices.chunks(3).enumerate() {
             let p = [t[0], t[1], t[2]].map(|i| Vec3::from(k.m.vertices[i as usize].pos));
             let c = (p[0] + p[1] + p[2]) / 3.0;
