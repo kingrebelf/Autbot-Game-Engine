@@ -3032,7 +3032,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let bfar = smoothstep(25.0, 200.0, dist);
         bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10 + 0.22 * cured * hollow + 2.2 * tongues);
         // (the grass of dry country stands in bunches, with the bare earth between them under a litter of straw: see below)
-        let bunchy = smoothstep(0.15, 0.45, bs.e.w) * (1.0 - tended.y) * (1.0 - smoothstep(0.10, 0.30, fpm)) * (1.0 - 0.6 * smoothstep(0.35, 0.7, bs.a.w));
+        let bunchy = smoothstep(0.15, 0.45, bs.e.w) * (1.0 - tended.y) * (1.0 - smoothstep(0.10, 0.30, fpm)) * (1.0 - 0.85 * smoothstep(0.35, 0.75, bs.a.w));
         if (bunchy > 0.01) { bare_w = max(bare_w, 0.004); }
         bare_w *= 1.0 - 0.85 * verge;
         if (bare_w > 0.0) {
@@ -3118,7 +3118,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // (as an unbroken sheet the thatch of dry country was a brown stain with a clean rim: it is the same earth, strewn with
             // straw, darker at the foot of a bunch, and it thins out straw by straw)
             // (the same at the rim of any bare patch: turf, moss and peat thin out over it, they don't end like a stain)
-            let strewn = max(bunchy, 0.85 * smoothstep(0.03, 0.45, bare_w) * (1.0 - tended.y) * (1.0 - smoothstep(0.3, 0.6, bs.b.w)) * (1.0 - smoothstep(0.10, 0.30, fpm)));
+            let strewn = max(bunchy, 0.85 * smoothstep(0.03, 0.45, bare_w) * (1.0 - 0.5 * smoothstep(0.45, 0.80, bs.a.w)) * (1.0 - tended.y) * (1.0 - smoothstep(0.3, 0.6, bs.b.w)) * (1.0 - smoothstep(0.10, 0.30, fpm)));
             if (strewn > 0.01) {
                 let b1 = tnoise3(wp, 3, 0u, 0x851u).x * (1.0 - smoothstep(0.10, 0.30, fpm));
                 let b2 = tnoise3(wp, 11, 0u, 0x852u).x * (1.0 - smoothstep(0.03, 0.10, fpm));
@@ -3126,7 +3126,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 let foot = smoothstep(0.02, 0.45, 0.9 * b1 + 0.45 * b2 + 0.25 * b3);
                 let straw = smoothstep(0.0, 0.40, 0.8 * b3 + 0.5 * b2);
                 let k = dot(br.a.rgb, vec3f(0.3, 0.6, 0.1));
-                var t = mix(br.a.rgb * 0.86, k * vec3f(1.22, 1.06, 0.66), 0.55 * straw);
+                // (under a stand of green grass the earth lies in its shade)
+                var t = mix(br.a.rgb * mix(0.86, 0.50, smoothstep(0.45, 0.80, bs.a.w)), k * vec3f(1.22, 1.06, 0.66), 0.55 * straw);
                 t = mix(t, g.a.rgb * (1.0 + 0.7 * b3), 0.75 * foot);
                 g.a = vec4f(mix(g.a.rgb, t, 0.9 * strewn), g.a.a);
             }
