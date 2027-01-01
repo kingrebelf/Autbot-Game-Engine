@@ -601,11 +601,13 @@ pub struct State {
     /// parts switched off (they follow the skin)
     pub off: Vec<bool>,
     pub steps: u64,
+    /// how the entity moved since the last step, and the share of it the cloth stays behind by (`stay_behind`)
+    pub drift: Option<(Mat4, f32)>,
 }
 
 impl State {
     pub fn new(m: &ClothModel) -> State {
-        State { x: vec![], v: vec![], target: vec![], ends: vec![], bed: vec![], off: vec![false; m.parts.len()], steps: 0 }
+        State { x: vec![], v: vec![], target: vec![], ends: vec![], bed: vec![], off: vec![false; m.parts.len()], steps: 0, drift: None }
     }
     pub fn ready(&self) -> bool {
         !self.x.is_empty()
@@ -636,12 +638,21 @@ pub fn reset(m: &ClothModel, st: &mut State, pal: &[Mat4]) {
     st.x = st.target.clone();
     st.v = vec![Vec3::ZERO; st.x.len()];
     st.ends.clear();
+    st.drift = None;
     if st.off.len() != m.parts.len() {
         st.off = vec![false; m.parts.len()];
     }
 }
 
-/// Move every particle by `f` (the entity moved: keeps a share of their place in the world, inertia).
+/// The entity moved: the cloth keeps a share of its place in the world (inertia). `back` takes a place under the old
+/// transform to the same place under the new one. It happens along the next step, as the legs move: done at once, cloth
+/// jumped by a hand's breadth in a slow frame, past the shin and the heel, which then stood out through a robe.
+pub fn stay_behind(st: &mut State, back: Mat4, share: f32) {
+    st.drift = Some((back, share));
+}
+
+/// Move every particle by `f` at once.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn shift(st: &mut State, f: impl Fn(Vec3) -> Vec3) {
     for x in st.x.iter_mut() {
         *x = f(*x);
@@ -684,6 +695,11 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
     // (a step is at most 1/120 s in a slow frame: a shin swings 4 cm in it, about its own radius)
     let subs = prm.substeps.max(1).max((dt * 120.0).ceil().min(8.0) as usize);
     let h = (dt / subs as f32).max(1e-5);
+    let drift = st.drift.take().map(|(back, share)| {
+        let (scale, turn, way) = back.to_scale_rotation_translation();
+        let a = 1.0 / subs as f32;
+        (Mat4::from_scale_rotation_translation(Vec3::ONE.lerp(scale, a), glam::Quat::IDENTITY.slerp(turn, a), way * a), share)
+    });
     // per particle: inverse mass (0 pinned), tether radius, attachment compliance
     let off = |i: usize| st.off.get(m.part_of[i] as usize).copied().unwrap_or(false);
     let inv: Vec<f32> = (0..n).map(|i| if m.pin[i] >= 0.999 || off(i) { 0.0 } else { 1.0 }).collect();
@@ -795,6 +811,9 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
         }
         for i in 0..n {
             let tg = t0[i].lerp(t1[i], a);
+            if let Some((back, share)) = drift {
+                st.x[i] = st.x[i].lerp(back.transform_point3(st.x[i]), share);
+            }
             prev[i] = st.x[i];
             if inv[i] == 0.0 {
                 st.v[i] = (tg - st.x[i]) / h;

@@ -48,6 +48,8 @@ pub fn worn_as(g: &super::profile::Garment, all: &[super::profile::Garment]) -> 
     match slot(g) {
         "outer" | "legs" if suit.is_some_and(|s| s.color == g.color) => 2,
         "outer" => 1,
+        // (black or navy: in the pale dyes of chinos they were legs of plaster)
+        _ if g.kind == "leggings" => AS_IT_IS,
         "dress" => 8,
         _ => 0,
     }
