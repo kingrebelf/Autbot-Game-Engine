@@ -120,6 +120,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Salt, lava and desert rock seen close by
+- Salt pans: the crust breaks along its seams into thin shards, each with a lean of its own, here in a row, there fallen flat or
+  gone; the plates between are dirtied by dust and brine. They were smooth folds like a bedsheet.
+- Lava underfoot: cracks break in a jagged line, sagging plates lie in slabs, the skin is dragged into ropes that run across the
+  flow, and clinker is made of broken pieces of two sizes with holes between them.
+- Rock pavement: joints run straighter, in two directions, at uneven distances and of every width, and mostly filled with dust.
+- In dry country loose chips are pieces of the rock they lie on, where smooth black pebbles lay in little groups.
+- Moss cushions are flat pads in olive, straw and brown.
+
 ### Bog floors and turf
 - The floor of a bog is moss in hummocks, rusty red, ochre and green, with straw where it dries out and dark peat between, instead of one brown carpet.
 - Turf where hardly a blade stands (coasts, worn ground) has straw, short green and dark gaps, and meadows seen from some 40 m keep their single tufts instead of looking smeared.
