@@ -370,6 +370,7 @@ var<private> g_duy: vec2f;
 var<private> g_vt: vec3f;
 var<private> g_st: vec3f;
 var<private> g_age: f32;
+var<private> g_hid: f32 = 0.0; // how much of the skin at this place hair covers (pbr.wgsl strand_colour)
 var<private> g_dye: f32 = 0.0; // how blue a cloth is by itself: fs_final takes the blue of the sky out of what is grey (postfx.wgsl)
 // three numbers of the building, 0..1: from its size and the way it faces, so near and far and from every side the same
 var<private> g_house: vec3f;
@@ -3720,6 +3721,14 @@ fn pot_plant(p: vec2f, high: f32, k: vec2f) -> vec4f {
     return got;
 }
 
+// How much of the lamp over the table reaches a rounded part of a guest: `e` = -1 on the edge towards the table to 1 on the
+// edge away from it, `up` = how far that spot faces upwards. By day the windows fill in part of the shade.
+fn round_lit(e: f32, up: f32) -> f32 {
+    let x = clamp(e, -1.0, 1.0);
+    let sun = max(-0.66 * x + 0.34 * sqrt(1.0 - x * x) + 0.60 * up, 0.0);
+    return mix(0.58 + 0.62 * sun, 0.20 + 1.25 * sun, after_dark());
+}
+
 // Someone sitting at a table, from the side: `p.x` outwards from the middle of the table, `p.y` over the floor.
 // `thin` = how narrow their flat picture looks from here (they are drawn wider to make up for it), `turn` = 1 where they
 // face us, -1 where we see their backs. a = 1 where there is one.
@@ -3742,11 +3751,13 @@ fn guest(p: vec2f, k: vec2f, thin: f32, turn: f32) -> vec4f {
         let back_ = h.x + 0.42 * h.y > -0.006 + 0.085 * turn || h.y > 0.062 - 0.026 * max(turn, 0.0);
         let ear = length((h - vec2f(0.018, -0.012)) * vec2f(1.4, 1.0)) < 0.017;
         let eye = length((h - vec2f(-0.064, 0.012)) * vec2f(1.0, 1.7)) < 0.010 && turn > -0.4;
-        let face = skin * (0.80 - 1.6 * h.x + 1.2 * h.y) * select(1.0, 0.25, eye);
-        return vec4f(select(face, select(hair, skin * 0.75, ear), back_), 1.0);
+        let face = skin * select(1.0, 0.25, eye);
+        // (in the shade under the brow, the nose and the chin)
+        let under = 1.0 - 0.35 * smoothstep(0.016, 0.0, abs(h.y - 0.014)) - 0.45 * smoothstep(-0.045, -0.095, h.y);
+        return vec4f(select(face * under, select(hair, skin * 0.75, ear), back_) * round_lit(h.x / 0.098, h.y / 0.098), 1.0);
     }
-    if (h1(k, 396u) > 0.55 && h.x > 0.02 && h.x < 0.10 && h.y < 0.0 && h.y > -0.20) { return vec4f(vec3f(0.045, 0.030, 0.022), 1.0); }
-    if (abs(p.x - 0.60 + lean) * thin < 0.045 && p.y > 0.98 && p.y < 1.10 * tall) { return vec4f(skin * 0.6, 1.0); }
+    if (h1(k, 396u) > 0.55 && h.x > 0.02 && h.x < 0.10 && h.y < 0.0 && h.y > -0.20) { return vec4f(vec3f(0.045, 0.030, 0.022) * 0.6, 1.0); }
+    if (abs(p.x - 0.60 + lean) * thin < 0.045 && p.y > 0.98 && p.y < 1.10 * tall) { return vec4f(skin * 0.32, 1.0); }
     // the back, narrower to the waist
     let v = (p.y - 0.46) / (0.56 * tall);
     if (v > 0.0 && v < 1.0) {
@@ -3757,14 +3768,16 @@ fn guest(p: vec2f, k: vec2f, thin: f32, turn: f32) -> vec4f {
         let el = vec2f(0.535, 0.765);
         let up = clamp(dot(p - sh_, el - sh_) / dot(el - sh_, el - sh_), 0.0, 1.0);
         let fore = clamp((0.535 - p.x) / 0.20, 0.0, 1.0);
-        if (length(p - mix(sh_, el, up)) < 0.043) { return vec4f(coat * (1.18 - 4.0 * abs(p.x - mix(sh_, el, up).x)), 1.0); }
-        if (length(p - mix(el, vec2f(0.335, 0.80), fore)) < mix(0.036, 0.022, fore)) { return vec4f(select(coat * 1.1, skin, fore > 0.78), 1.0); }
+        if (length(p - mix(sh_, el, up)) < 0.043) { return vec4f(coat * 1.1 * round_lit((p.x - mix(sh_, el, up).x) / 0.043, 0.5 - 0.7 * up), 1.0); }
+        if (length(p - mix(el, vec2f(0.335, 0.80), fore)) < mix(0.036, 0.022, fore)) { return vec4f(select(coat * 1.1, skin, fore > 0.78) * round_lit(-0.2, (p.y - mix(0.765, 0.80, fore)) / 0.036), 1.0); }
         let across = (p.x - mid) * thin;
-        if (abs(across) < wide) { return vec4f(coat * (0.75 + 0.35 * v) * (1.0 - 2.0 * abs(across - 0.02)), 1.0); }
+        if (abs(across) < wide) { // (the shoulders catch the light, the arm leaves a shadow behind it, below the table it is dim)
+            let hid = 1.0 - 0.45 * smoothstep(0.085, 0.035, length(p - mix(sh_, el, up) - vec2f(0.022, -0.012)));
+            return vec4f(coat * round_lit(across / wide, smoothstep(0.66, 1.0, v)) * hid * mix(0.5, 1.0, smoothstep(0.10, 0.52, v)), 1.0); }
     }
     // thighs on the seat, shins down to the shoes
     let cloth = mix(vec3f(0.035, 0.042, 0.062), vec3f(0.10, 0.085, 0.07), h1(k, 397u));
-    if (p.x > 0.30 && p.x < 0.70 && abs(p.y - 0.525) < 0.068) { return vec4f(cloth * 1.1, 1.0); }
+    if (p.x > 0.30 && p.x < 0.70 && abs(p.y - 0.525) < 0.068) { return vec4f(cloth * (0.55 + 5.0 * (p.y - 0.525)), 1.0); }
     if (abs(p.x - 0.345 + 0.05 * (0.5 - p.y)) < 0.050 && p.y < 0.52) { return vec4f(select(cloth, vec3f(0.03, 0.025, 0.022), p.y < 0.08), 1.0); }
     return vec4f(0.0);
 }
@@ -6841,7 +6854,7 @@ fn shade(i: VOut) -> vec4f {
             eye_close(&s, i.flags, uv, dux, duy, dpx, dpy, normalize(i.normal), -i.rel / max(dist, 1e-4), dist);
         }
         if ((shade & 15u) == SHADE_SKIN) {
-            s.f0 = 0.028;
+            s.f0 = 0.028 * (1.0 - 0.85 * g_hid);
             if (mid == 63u && dist < SKIN_FAR) {
                 skin_close(&s, i.flags, uv, dux, duy, dpx, dpy, normalize(i.normal), sh_layer, sh_sheen, dist);
             }

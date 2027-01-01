@@ -79,7 +79,8 @@ fn everyday(w: &Who, rng: &mut Rng) -> Vec<Garment> {
         match w.region {
             "east_asia" => {
                 let c: &[&str] = if w.man { &["slate", "charcoal", "woad", "dark_brown", "navy"] } else { &["woad", "mauve", "dusty_pink", "sage", "madder", "navy"] };
-                let fabric = if d.chance(0.35) { "satin" } else { "cotton" };
+                // (cotton and hemp on the street: silk was for feast days and for the few)
+                let fabric = if d.chance(0.06) { "satin" } else { "cotton" };
                 let print = !w.man && d.chance(0.4);
                 let g = d.put("kimono", c);
                 g.fabric = fabric.into();

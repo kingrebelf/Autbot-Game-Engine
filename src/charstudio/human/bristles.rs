@@ -229,13 +229,15 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
     let (ink, grey) = brow_ink(r);
     sink.p.tint = ink;
     let crowd = r.detail == "crowd";
-    let (thick, arch, start) = (if man { 0.034 + 0.016 * g.f() } else { 0.025 + 0.013 * g.f() }, if man { 0.0 } else { 0.007 } + 0.012 * g.f(), 0.085 + 0.03 * g.f());
+    let (thick, arch, start) = (if man { 0.030 + 0.016 * g.f() } else { 0.025 + 0.013 * g.f() }, if man { 0.0 } else { 0.007 } + 0.012 * g.f(), 0.085 + 0.03 * g.f());
     let thick = thick * if r.age < 12.0 { 0.75 } else { 1.0 };
     let bushy = 0.8 + 0.3 * g.f() + 0.3 * sstep(50.0, 75.0, r.age) * man as u32 as f32;
     let n = if crowd { 26 } else if man { 165 } else { 190 };
     // the brow's middle line and half its height, along it
     let mid = |s: f32| 7.400 + (0.036 + arch) * sstep(-0.05, 0.66, s) - (0.036 + arch) * sstep(0.55, 1.15, s);
-    let half = |s: f32| thick * (0.34 + 0.66 * sstep(-0.04, 0.32, s)) * (1.0 - 0.50 * sstep(0.50, 1.05, s));
+    // (fullest a third of the way out, then ever narrower to the temple: as high all along, a man's were two bars)
+    let (wane, from) = if man { (0.72, 0.34) } else { (0.50, 0.50) };
+    let half = |s: f32| thick * (0.34 + 0.66 * sstep(-0.04, 0.32, s)) * (1.0 - wane * sstep(from, 1.05, s));
     for side in [1.0f32, -1.0] {
         if !crowd && man {
             // (an even shade under the hairs, as of a beard: between them one sees more of them, and without it they gather in blots.
@@ -285,6 +287,10 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
             let across = (u[1] + u[2]) - 1.0;
             // (it thins out towards the temple: as close there as over the eye, its end is a drawn line)
             if !crowd && u[3] * 0.8 < sstep(0.70, 1.08, s) {
+                continue;
+            }
+            // (nor do all end at one height: along the top they stand further apart)
+            if !crowd && man && across > 0.25 && u[2] * 0.9 < sstep(0.25, 1.0, across) {
                 continue;
             }
             let x = start + (0.525 - start) * s;

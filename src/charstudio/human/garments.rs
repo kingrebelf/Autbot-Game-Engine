@@ -150,7 +150,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
             pockets: vec![([1.75, 3.9], [1.15, 0.42], true)], ..Default::default()
         },
         "suit" => Style {
-            pat: Pattern { neck: [0.71, 0.02, 0.0], sleeve: 4.42, hem: -0.50, ease: 0.10, fall: wide(0.62, 0.72), hug: wide(0.40, 0.5), arm_r: [0.0, 0.62, 0.56], tube: 0.7, slack: [0.035, 0.0, 0.02], open: Some([5.7, 2.15, 0.78, 0.02]), away: Some([1.0, 0.72]), flare: 0.05, ..top },
+            pat: Pattern { neck: [0.71, 0.02, 0.0], sleeve: 4.48, hem: -0.50, ease: 0.10, fall: wide(0.62, 0.72), hug: wide(0.40, 0.5), arm_r: [0.0, 0.62, 0.56], tube: 0.7, slack: [0.035, 0.0, 0.02], open: Some([5.7, 2.15, 0.78, 0.02]), away: Some([1.0, 0.72]), flare: 0.05, ..top },
             cut: "suit", stuff: "twill", thick: 0.0034, share: 1.15, lapel: true, buttons: Some((2.0, 1.1, 2)), collar: Some(Collar { stand: [0.36, 0.22], fall: [0.50, 0.52], open: 0.80, spread: 0.0, thick: 0.0030, puff: 0.0005, steep: 0.55, hood: false }),
             pockets: vec![([1.75, 0.55], [1.45, 0.50], true), ([1.45, 4.0], [0.95, 0.22], true)], ..Default::default()
         },
@@ -214,7 +214,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
         "robe" | "kimono" => {
             let k = k == "kimono";
             Style {
-                pat: Pattern { neck: [0.84, 0.06, if k { 0.75 } else { 0.5 }], sleeve: if k { 4.2 } else { 4.4 }, hem: -7.3, ease: 0.26, fall: 0.06, arm_r: if k { [1.1, 1.05, 1.15] } else { [1.0, 1.05, 1.15] }, bag: if k { 1.5 } else { 0.0 }, slack: [0.03, 0.0, 0.02], flare: if k { 0.15 } else { 1.3 }, swing: 0.85, hand: hand(0.35), ..top },
+                pat: Pattern { neck: [0.84, 0.06, if k { WRAP } else { 0.5 }], sleeve: if k { 4.2 } else { 4.4 }, hem: -7.3, ease: 0.26, fall: 0.06, arm_r: if k { [1.1, 1.05, 1.15] } else { [1.0, 1.05, 1.15] }, bag: if k { 1.5 } else { 0.0 }, slack: [0.03, 0.0, 0.02], flare: if k { 0.15 } else { 1.3 }, swing: 0.85, hand: hand(0.35), ..top },
                 cut: "tunic", stuff: if k { "cotton" } else { "wool" }, thick: 0.0026, share: 1.9, edging: if k { 0.55 } else { 0.24 }, ..Default::default()
             }
         }
@@ -225,6 +225,40 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
         },
         _ => Style { pat: top, cut: "tee", stuff: "jersey", thick: 0.0016, share: 1.0, ..Default::default() },
     }
+}
+
+/// How deep a kimono's two fronts cross below the throat (dm).
+const WRAP: f32 = 0.95;
+
+/// What makes a kimono one: its left front lies over the right. The band of the neck's left edge runs on over the other to
+/// the side of the sash (first), and below that the front's own edge goes down to the hem (second). Without them it was a
+/// jumper with a bib.
+fn crossed(flat: &Flat, neck: [f32; 3], wide: f32, hem: f32, fine: Fine) -> (Bit, Bit) {
+    let tip = Vec2::new(0.0, 5.55 - neck[2]);
+    let way = Vec2::new(-neck[0] * 0.92, -neck[2]).normalize();
+    let side = Vec2::new(-way.y, way.x);
+    let (from, to) = (-0.5, (tip.y - 2.85) / -way.y);
+    let off = if fine.small { 0.0 } else { 0.0026 };
+    let (nu, nv) = if fine.small { (6, 24) } else { (2, 9) };
+    let band = flat.patch(
+        nu, nv,
+        |s, t| {
+            let along = from + (to - from) * t;
+            // (it widens out from under the edge of the neck: cut off square there, its end was a step)
+            let q = tip + way * along + side * (wide * s * (0.12 + 0.88 * sstep(from, 0.1, along)));
+            cut::front(q.x, q.y)
+        },
+        // (out of the band round the neck, and in under the sash)
+        |s, t| off + 0.0046 + 0.0022 * sstep(0.0, 0.14, t) * (1.0 - 0.35 * s),
+    );
+    let low = hem + 0.03;
+    let edge = flat.patch(
+        3, if fine.cols > 40 { 60 } else { 40 },
+        |s, t| cut::front(-1.05 - 0.25 * t + 0.20 * s, 1.95 + (low - 1.95) * t),
+        // (only the edge itself shows: the rest goes down into the front it belongs to)
+        |s, _| 0.0080 * (1.0 - s).powi(2) - 0.0040,
+    );
+    (band, edge)
 }
 
 /// Zones for the flat view of a garment's front, back and what hangs from them.
@@ -300,12 +334,12 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
     let (mut own, mut matched) = (Bit::default(), Bit::default());
     let mut other: Vec<Piece> = vec![];
     let mut edging = false;
-    if fine.cols > 12 || matches!(k, "suit" | "coat" | "overalls" | "vest") {
+    if fine.cols > 12 || matches!(k, "suit" | "coat" | "overalls" | "vest" | "kimono") {
         let flat = Flat::new(&m, trunk);
         let nv = if fine.cols > 40 { 22usize } else if fine.small { 14 } else { 6 };
-        if st.edging > 0.0 && fine.small {
+        if st.edging > 0.0 && (fine.small || k == "kimono") {
             let front = pat.open;
-            let edge = trim::facing(
+            let mut edge = trim::facing(
                 &m,
                 |v| {
                     let neck = tailor::neck_field(v.b, pat.neck).abs() < 0.03;
@@ -314,8 +348,15 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                     (neck && st.collar.is_none()) || opening || hem
                 },
                 // (a wide band bends over the top of the shoulder: in few columns the cloth under it came through there)
-                |_| st.edging, (st.edging / if st.edging > 0.4 { 0.07 } else { 0.14 }).ceil() as usize, 0.0014 + st.thick * if st.edging > 0.4 { 1.3 } else { 0.55 },
+                |_| st.edging, if fine.small { (st.edging / if st.edging > 0.4 { 0.07 } else { 0.14 }).ceil() as usize } else { 3 }, 0.0014 + st.thick * if !fine.small { 2.0 } else if st.edging > 0.4 { 1.3 } else { 0.55 },
             );
+            if k == "kimono" {
+                let (band, front) = crossed(&flat, pat.neck, st.edging, pat.hem, fine);
+                edge.add(band);
+                if fine.small {
+                    own.add(front);
+                }
+            }
             if trim_color == color {
                 own.add(edge);
             } else {
@@ -1163,9 +1204,13 @@ fn belt(m: &Made, g: &Garment, over_all: bool, waist: f32, r: &Resolved, fine: F
     let mut b = Bit::default();
     let n = if fine.small { 26 } else { 10 };
     // (it goes with the edge of the trousers, lower over the hips: tailor.rs `waist_at`)
-    let low = |a: f32| if sash || over_all { 0.0 } else { 0.10 * sstep(0.12, 0.42, a) * sstep(0.88, 0.58, a) };
-    for s in [1.0f32, -1.0] {
-        b.add(f.patch(n, if sash { 5 } else { 3 }, |a, t| [s * (a * 5.2), y - low(a) + h * (0.5 - t)], |_, t| if sash { 0.007 } else { 0.0045 } + if sash { 0.004 * (t * 3.1416).sin() } else { 0.0012 }));
+    let low = |a: f32| if over_all { 0.0 } else { 0.10 * sstep(0.12, 0.42, a) * sstep(0.88, 0.58, a) };
+    if sash {
+        // (one length of cloth, closed behind under its knot: in two halves it had a seam down the front)
+        b.add(f.patch(2 * n, 5, |a, t| [(a * 2.0 - 1.0) * 5.2, y + h * (0.5 - t)], |_, t| 0.007 + 0.004 * (t * 3.1416).sin()));
+    }
+    for s in if sash { &[][..] } else { &[1.0f32, -1.0][..] } {
+        b.add(f.patch(n, 3, |a, t| [s * (a * 5.2), y - low(a) + h * (0.5 - t)], |_, _| 0.0045 + 0.0012));
     }
     if !sash && !over_all {
         // (over the spine the cloth's own rows sag to a point: a strap runs evenly round there)

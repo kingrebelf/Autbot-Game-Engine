@@ -1336,7 +1336,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Contact shade reads the lie of the ground right beside low edges: hardly a dark line is left along the foot of paths that lie on it.
 - Old towns: kitchen gardens are beds of dug earth with rows of cabbages, leeks, salad, seedlings and beans on poles
   (`src/architect/gardens.rs`), two or three kinds to a bed and trodden gaps between them; they were flat olive slabs. Hedges have
-  an uneven outline, and boughs and gaps that still show from the air.
+  an uneven outline, and boughs and gaps that still show from the air. From 95 m on both are drawn with a fraction of the triangles.
 - Old towns: footpaths between houses lie in the grass instead of on it: no step along them, earth as dull as the lawn's own, thin grass at their edges.
 - Old towns: ways to doors and yards of bare earth have no ruled edge any more, the grass closes over them, and they follow the land
   instead of standing out over a slope. An earth lane ends under the stones of the street it runs into. The bare strip along the foot of a house is left
@@ -3571,6 +3571,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
 
+### Guests in restaurants have a lit and a shaded side
+- The people at the tables behind a restaurant's window are shaded as round bodies under the lamp over their table: face, chest and
+  arm towards it are bright, the back is dark, and it gets dim below the table top. By day the shade is softer.
+
+### Open shops in bazaars have stock
+- The open shops of bazaars and Roman streets show jars, baskets, sacks, crates and folded cloth on their counters and shelves
+  (`kit_market::stock`), a potter's or a draper's for instance, in place of plain coloured boxes. Their awnings are cloth in muted
+  colours.
+
 ### Market halls with something to sell
 - The counters under a market hall are board tables on trestles, some under a cloth that hangs in folds with a band along its hem, with baskets, crates, sacks, jars or folded cloth on them and more waiting below. They were plain boxes in one colour. The stalls on market squares and inside the hall have the same goods, under a roof of sewn cloth.
 - Restaurants after dark: brighter lamps, more light on the tables, darker walls.
@@ -4111,6 +4120,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   hood's edge, and the simulation lifts hair that hangs deeper than the points it follows (in a count of 64 people, half as many).
 - People: the white line at the corners of a closed mouth in the sun is gone (the lower lip's rim counted as open to the whole sky).
   A headcloth's front edge hangs whole beside the ear, without a jagged notch.
+- People: the back of a head of short hair has no pale spots any more, a highlight on each ribbon of it, and the crown of tied-back
+  black hair no grey patch that came and went. Men's brows narrow towards the temple, suit sleeves reach the wrist, and
+  everyday kimonos are of cotton (silk is rare).
+- People: a kimono's fronts cross, left over right: the band of the collar runs on into the sash and the front's edge goes down
+  to the hem. People far off have the band too, and the sash has no seam in front.
 
 ## 0.1.0
 
