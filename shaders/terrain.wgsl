@@ -1916,36 +1916,38 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
     var o: Pavement;
     // the sheets: lines of equal height of a slow noise, chipped along their edges
     let q = 7.0 * b1.x + 1.8 * b2.x + 0.22 * c1.x * fine1 + 0.05 * c3.x;
-    let gq = b1.yzw * 7.0 + b2.yzw * 1.8 + c1.yzw * (0.22 * fine1);
-    let rate = max(length(gq), 0.06);
+    // (a noise gives its slope per cell: here per metre)
+    let gq = b1.yzw * (7.0 / 32.0) + b2.yzw * (1.8 / 8.0) + c1.yzw * (0.11 * fine1);
+    let rate = max(length(gq), 0.03);
     let sheet = floor(q);
     let f = q - sheet;
     let id = fract(sin(sheet * 12.9898) * 43758.547);
     // metres to the edge this sheet lies under (ahead) and to the one it ends in itself
     let to_up = (1.0 - f) / rate;
     let to_edge = f / rate;
-    let w = 0.05 + 0.8 * px;
+    let w = 0.045 + 0.6 * px;
     let high = 0.4 + 0.6 * smoothstep(-0.25, 0.25, b2.x);
     let step_w = high * (1.0 - smoothstep(0.5, 2.0, px));
     o.g = (gq / rate) * (0.75 * step_w * exp2(-to_edge / w));
     o.g += b2.yzw * 0.25 + c1.yzw * (0.16 * fine1) + c3.yzw * 0.05;
-    o.shut = 0.60 * step_w * exp2(-to_up / (1.4 * w));
+    o.shut = 0.62 * step_w * exp2(-to_up / (1.6 * w));
     let wide = smoothstep(0.08, 0.5, px);
     o.tone = 1.0 + 0.24 * (id - 0.5) + 0.22 * b2.x * (1.0 - 0.6 * wide) + 0.20 * c1.x * fine1 + 0.16 * c3.x;
     // the joints
     let jw = 1.0 - smoothstep(0.10, 0.45, px);
     if (jw > 0.0) {
-        let bend = vec2f(b1.y, b1.w) * 7.0 + vec2f(b2.x, c1.x * 0.35);
+        let bend = vec2f(b1.y, b1.w) * 7.0 + vec2f(b2.x + 0.25 * c1.y, 0.35 * c1.x + 0.8 * b2.y) + vec2f(c3.y, c3.w) * 0.04;
         let p = (at + bend) * (1.0 / wrap);
         let j = vec2f(dot(p, vec2f(71.0, 23.0)), dot(p, vec2f(-29.0, 103.0)));
         let gap = vec2f(wrap / 74.6, wrap / 107.0);
         let d = abs(fract(j) - 0.5) * gap;
         // (a joint runs some metres, closes, and another opens beside it)
-        let run = smoothstep(vec2f(-0.05), vec2f(0.30), vec2f(tnoise3(wp, 1, 4u, 0x815u).x, tnoise3(wp, 1, 4u, 0x816u).x) + 0.35 * vec2f(c1.x, -c1.x));
-        let open = run * (0.016 + 0.05 * smoothstep(0.0, 0.5, b2.x + c3.x * 0.5)) + 0.02 * c3.x * run;
+        let run = smoothstep(vec2f(0.05), vec2f(0.35), vec2f(tnoise3(wp, 1, 4u, 0x815u).x, tnoise3(wp, 1, 4u, 0x816u).x) + 0.35 * vec2f(c1.x, -c1.x));
+        let open = run * (0.006 + 0.05 * smoothstep(-0.1, 0.5, 0.7 * b2.x + 0.5 * c1.x + 0.5 * c3.x) + 0.012 * c3.x);
         let cut = (1.0 - smoothstep(open * 0.4, open + 0.7 * px, d)) * step(vec2f(0.02), run);
         let c = max(cut.x, cut.y) * jw;
-        o.shut = max(o.shut, 0.80 * c);
+        // (most have filled with dust: only here and there one looks down into the dark)
+    o.shut = max(o.shut, c * (0.42 + 0.40 * smoothstep(0.0, 0.5, c1.x - 0.5 * b2.x)));
         // (their lips are worn round and paler)
         o.tone += 0.10 * jw * max(run.x * exp2(-d.x * 9.0), run.y * exp2(-d.y * 9.0));
     }
@@ -1962,7 +1964,7 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
     var rag = 0.30 * c3.x;
     let w5 = 1.0 - smoothstep(0.02, 0.10, px);
     if (w5 > 0.0) { rag += 0.20 * tnoise3(wp, 17, 0u, 0x818u).x * w5; }
-    o.fill = smoothstep(0.10 - 0.25 * wide, 0.22 + 0.45 * wide, -0.75 * c1.x * fine1 - 0.55 * b2.x + 0.30 * b1.x + rag + 0.35 * step_w * exp2(-to_up / 0.5) - 0.16);
+    o.fill = smoothstep(0.10 - 0.25 * wide, 0.22 + 0.45 * wide, -0.75 * c1.x * fine1 - 0.55 * b2.x + 0.30 * b1.x + rag + 0.30 * step_w * exp2(-to_up / 0.35) - 0.16);
     o.old = smoothstep(0.15, 0.75, id * 0.5 + 0.8 * b2.x + 0.45 * c1.x * fine1 + 0.35 * c3.x) * (1.0 - 0.55 * wide);
     return o;
 }
@@ -2998,8 +3000,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             var sc = bs.f.rgb * (0.72 + 0.56 * var2) * mix(1.0, 0.55 + 0.9 * g.a.a, near_w);
             if (s_near > 0.0) {
                 let k = dot(bs.f.rgb, vec3f(0.3, 0.6, 0.1));
-                let tip = smoothstep(-0.10, 0.45, sprig + 0.5 * cushion.x);
-                let own = mix(mix(k * vec3f(0.95, 1.05, 0.62), k * vec3f(1.55, 1.12, 0.70), smoothstep(0.35, 0.65, var2 + 0.5 * cushion.x)), bs.f.rgb * 1.5, 0.65 * tip);
+                let tip = smoothstep(0.05, 0.60, sprig + 0.5 * cushion.x);
+                let own = mix(mix(k * vec3f(0.95, 1.05, 0.62), k * vec3f(1.55, 1.12, 0.70), smoothstep(0.35, 0.65, var2 + 0.5 * cushion.x)), bs.f.rgb * 1.4, 0.55 * tip);
                 sc = mix(sc, own * (0.42 + 1.05 * smoothstep(-0.35, 0.40, cushion.x + 0.8 * sprig)), s_near);
             }
             g.a = vec4f(mix(g.a.rgb, sc, scrub_w * mix(0.82, mix(0.50, bush, mid), sfar)), g.a.a);
