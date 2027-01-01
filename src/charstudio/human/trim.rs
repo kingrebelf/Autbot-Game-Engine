@@ -158,8 +158,8 @@ impl<'a> Flat<'a> {
     }
 
     /// A strap pulled taut from the front over a shoulder to the back, where `line` (of the base shape) is 0, as far as
-    /// `keep` says: `n` rows, `wide` metres across, its face `high` metres off the cloth.
-    pub fn strap(&self, line: impl Fn(Vec3) -> f32, keep: impl Fn(Vec3) -> bool, n: usize, wide: f32, high: f32) -> Bit {
+    /// `keep` says: in order round the height `turn` of the base shape, `n` rows, `wide` metres across, its face `high` metres off the cloth.
+    pub fn strap(&self, line: impl Fn(Vec3) -> f32, keep: impl Fn(Vec3) -> bool, turn: f32, n: usize, wide: f32, high: f32) -> Bit {
         let mut b = Bit::default();
         let c = &self.m.cloth;
         // every edge of the cloth the line crosses, in order round the shoulder
@@ -176,7 +176,7 @@ impl<'a> Flat<'a> {
                 if keep(at) {
                     let mut w = Vec3::ZERO;
                     (w[i], w[j]) = (1.0 - k, k);
-                    on.push((-at.z.atan2(at.y - 3.6), spot(self.m, &self.nrm, *t, w)));
+                    on.push((-at.z.atan2(at.y - turn), spot(self.m, &self.nrm, *t, w)));
                 }
             }
         }
@@ -200,7 +200,8 @@ impl<'a> Flat<'a> {
             .collect();
         let mut p: Vec<Vec3> = rows.iter().map(|s| s.p).collect();
         let mut up: Vec<Vec3> = rows.iter().map(|s| s.n).collect();
-        for _ in 0..5 {
+        // (a long strap is drawn straighter: it follows its own pull, not the corners of the cloth, where it had kinks)
+        for _ in 0..if n > 30 { 16 } else { 5 } {
             let (q, u) = (p.clone(), up.clone());
             for j in 1..n {
                 // (it spans hollows and lies on what is higher)
