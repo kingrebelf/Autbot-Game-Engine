@@ -1887,7 +1887,10 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
     // lichen on what has lain long, in spots that run together; rust where it was cinder
     let lichen = smoothstep(0.30, 0.95, tone + 0.45 * b2.x + 0.35 * c1.x * fine1) * (1.0 - 0.8 * shut);
     o.alb = mix(o.alb, vec3f(0.108, 0.110, 0.090), 0.42 * lichen);
-    o.alb = mix(o.alb, vec3f(0.092, 0.048, 0.034), 0.60 * smoothstep(0.30, 0.75, b1.x * 0.8 + 0.5 * b2.x));
+    // (gathered round a few old vents and along the fronts, one large and many small: evenly sprinkled spots were confetti)
+    let vent = tnoise3(wp, 1, 8u, 0x851u).x;
+    let rusty = 2.0 * vent - 0.62 + 0.45 * b1.x + 0.40 * b2.x + 0.22 * c1.x * fine1 + 0.40 * foot * smoothstep(-0.05, 0.25, vent);
+    o.alb = mix(o.alb, vec3f(0.088, 0.050, 0.037), 0.55 * smoothstep(0.0, 0.55, rusty));
     // (tuft by tuft: a smooth outline was spilt paint)
     let tuft_w = 1.0 - smoothstep(0.10, 0.50, px);
     var tuft = 0.0;
