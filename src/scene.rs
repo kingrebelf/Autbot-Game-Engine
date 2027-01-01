@@ -557,9 +557,9 @@ pub fn gltf_shading(mat: &gltf::Material) -> Shading {
         // each strand is and a number of its own; `grey` is what a strand that has lost its colour looks like
         let extras = mat.extras().as_ref().and_then(|x| serde_json::from_str::<serde_json::Value>(x.get()).ok());
         if let Some(g) = extras.as_ref().and_then(|x| x.get("strands")) {
+            s.ext[2] = num(Some(g), "shine", 1.0).clamp(0.0, 1.0);
             let (g, skin) = (rgb(Some(g), "grey", [0.56, 0.55, 0.53]), rgb(Some(g), "skin", [0.0; 3]));
             s.layer = [skin[0], skin[1], skin[2], 1.0];
-            s.ext[2] = num(Some(g), "shine", 1.0).clamp(0.0, 1.0);
             // (w: too short to throw a shadow of its own, raytrace.rs)
             s.sheen = [g[0], g[1], g[2], if has(&["beard", "eyebrow", "lash"]) { 1.0 } else { 0.0 }];
         }
