@@ -3948,6 +3948,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Tall grass shades its own feet: against a low sun the tips of a meadow shine while the soil, the short blades and the low
   plants under them lie in the dark (`sward_sun` in `shaders/lighting.wgsl`). The underside of a bough at arm's length takes
   light from the needles round it and shows its bark.
+- The edge of a stand of tall grass takes the low sun from the side: every tuft looks how far the grass goes on towards
+  the sun (`stand_edge` in `shaders/grass.wgsl`), so the strip beside a road glows instead of going dark.
 - A leaf too near the eye for its size goes as a whole; before, it filled a corner of the view as a brown plank or hung there
   half see-through. Leaves at arm's length show their finer veins and a pale cut edge.
 
