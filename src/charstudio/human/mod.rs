@@ -24,6 +24,7 @@ pub mod profile;
 pub mod rig;
 /// Distance shapes: people no longer use them, the large animals (beasts.rs) are modelled from them.
 pub mod sdf;
+pub mod sandals;
 pub mod soles;
 pub mod strands;
 pub mod tailor;
@@ -241,7 +242,7 @@ pub(crate) fn fine_face(q: Vec3) -> bool {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-143";
+pub const GENERATOR_VERSION: &str = "charstudio-144";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {

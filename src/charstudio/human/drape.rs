@@ -828,6 +828,8 @@ pub fn hang(c: &mut Cloth, form: &Form, ws: &[W], hold: &[f32], size: impl Fn(&C
 fn wrinkle(c: &Cloth, x: &mut [Vec3], up: &[Vec3], hold: &[f32], h: &Hand, seed: u64) {
     use super::cut::{arm_at, leg_turn, T_ELBOW};
     let much = 0.0088 * (1.25 - h.stiff).clamp(0.3, 1.2);
+    // (a sleeve lives by its elbow: stiff cloth breaks there in fewer folds, not in none; without them a bent arm was a balloon)
+    let sleeve = (0.0088 * (1.25 - h.stiff).clamp(0.72, 1.2)) / much;
     // (soft trousers have hung into their folds by themselves: as many again on top, and they looked crumpled up and
     // pulled straight. Denim is too stiff for it)
     let leg = 0.45 + 0.55 * sstep(0.36, 0.52, h.stiff);
@@ -850,10 +852,10 @@ fn wrinkle(c: &Cloth, x: &mut [Vec3], up: &[Vec3], hold: &[f32], h: &Hand, seed:
             let crook = 0.45 + 0.55 * (a - 1.2).cos();
             let mut d = 0.0;
             if end > T_ELBOW + 0.6 {
-                d += 1.6 * bell(t - T_ELBOW, 0.85) * crook.max(0.12) * fold((t - T_ELBOW) / 0.52, a, side);
+                d += 1.6 * sleeve * bell(t - T_ELBOW, 0.85) * crook.max(0.12) * fold((t - T_ELBOW) / 0.52, a, side);
                 d += 1.15 * bell(end - 0.95 - t, 0.62) * fold(t / 0.46, a, side + 1.0);
             }
-            d += 0.7 * bell(t - 0.75, 0.6) * fold((t + 0.45 * a) / 0.6, a, side + 2.0);
+            d += 0.7 * sleeve * bell(t - 0.75, 0.6) * fold((t + 0.45 * a) / 0.6, a, side + 2.0);
             d * edge * sstep(0.15, 0.6, past)
         } else if b.y < -0.3 && low < -5.0 {
             let a = leg_turn(b);

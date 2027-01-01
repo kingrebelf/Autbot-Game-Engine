@@ -634,7 +634,7 @@ fn people_dress_for_their_time_and_place() {
                         // the drawn clothes are ones a profile may ask for: written out, they resolve to themselves
                         assert_eq!(resolve(r.to_json()).clothing.len(), r.clothing.len(), "{j}");
                         let has = |k: &[&str]| r.clothing.iter().any(|g| k.contains(&g.kind.as_str()));
-                        assert!(has(&["shoes", "boots"]), "{j}: barefoot");
+                        assert!(has(&["shoes", "boots", "sandals"]), "{j}: barefoot");
                         if *year < 1850.0 {
                             assert!(!has(&["tshirt", "jeans", "hoodie", "cap", "jacket"]), "{j}: {:?}", r.clothing);
                         }

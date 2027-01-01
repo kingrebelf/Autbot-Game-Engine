@@ -59,7 +59,25 @@ const SOBER: &[&str] = &["black", "charcoal", "dark_brown", "navy", "brown", "sl
 const LEATHER: &[&str] = &["dark_brown", "brown", "tan_leather"];
 
 pub fn dress(w: &Who, rng: &mut Rng) -> Vec<Garment> {
+    // (from a stream of its own: nobody's other clothes change with it)
+    let mut own = Rng(rng.0 ^ 0x5a4d_a15f_0071_e5e5);
     let mut out = everyday(w, rng);
+    // bare feet in sandals where it is warm, and wherever Rome's roads went; of straw in Japan
+    let often = match w.region {
+        _ if w.cold || !(-1500.0..1900.0).contains(&w.year) => 0.0,
+        "east_asia" => 0.85,
+        "middle_east" | "africa" => 0.75,
+        _ if w.year < 500.0 => 0.7,
+        _ => 0.0,
+    };
+    let hose = out.iter().any(|g| matches!(g.kind.as_str(), "hose" | "trousers"));
+    if let Some(g) = out.iter_mut().find(|g| g.kind == "shoes").filter(|_| !hose && own.f() < often) {
+        g.kind = "sandals".into();
+        if w.region == "east_asia" {
+            g.color = named("oatmeal").map(|x| x * 0.7);
+            g.fabric = "linen".into();
+        }
+    }
     if w.cold && !out.iter().any(|g| matches!(g.kind.as_str(), "coat" | "cloak" | "frock_coat")) {
         out.retain(|g| !matches!(g.kind.as_str(), "shawl" | "jacket" | "suit" | "cardigan" | "hoodie" | "tech_jacket" | "bag"));
         let kind = if w.year < 1830.0 { "cloak" } else { "coat" };

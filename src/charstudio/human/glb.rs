@@ -101,7 +101,12 @@ fn material(p: &Piece, r: &super::profile::Resolved, tex: &mut dyn FnMut(&str) -
     let scalp = super::scalp_colour(r);
     // (a band of light needs locks that lie alongside each other. Cropped hair ends everywhere and points every way: each of its
     // ribbons had a pale spot of its own, and the back of a head was a leopard's)
-    let shine = if matches!(r.hair_style.as_str(), "short" | "fade" | "buzz" | "afro") { 0.18 } else { 1.0 };
+    // (the longer locks on top of short hair show some of it: without any, black hair was a hole in the picture)
+    let shine = match r.hair_style.as_str() {
+        "short" => 0.42,
+        "fade" | "buzz" | "afro" => 0.18,
+        _ => 1.0,
+    };
     let grown = |n: &str, r: f32| json!({"name": n, "alphaMode": "BLEND", "doubleSided": true, "pbrMetallicRoughness": pbr(r), "extras": {"strands": {"grey": super::groom::GREY, "skin": scalp, "shine": if n == "hair_strands" { shine } else { 1.0 }}}});
     let mut v = match &p.mat {
         // (what the skin shader needs to know of the person beside the picture, scene.rs `gltf_shading`)
