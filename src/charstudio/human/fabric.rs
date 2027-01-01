@@ -71,10 +71,10 @@ impl Stuff {
     /// How rough it is, and how much light its fuzz catches at the rim (a share of its colour, and its roughness).
     pub fn surface(&self) -> (f32, f32, f32) {
         match self.name() {
-            "cotton" => (0.82, 0.22, 0.5),
+            "cotton" => (0.90, 0.14, 0.55),
             "twill" => (0.80, 0.28, 0.5),
             "denim" => (0.86, 0.22, 0.6),
-            "jersey" => (0.88, 0.35, 0.55),
+            "jersey" => (0.92, 0.25, 0.58),
             "knit" => (0.94, 0.75, 0.6),
             "wool" => (0.93, 0.65, 0.55),
             "leather" => (0.50, 0.0, 0.5),
