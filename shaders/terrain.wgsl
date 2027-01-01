@@ -2904,7 +2904,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     g.a = vec4f(mix(g.a.rgb * mix(0.82, 1.0, smoothstep(2.0, 14.0, dist)), canopy_c, max(blade_w, far_w * 0.9) * 0.80), g.a.a);
     var bare_w = 0.0;
     var scrub_w = 0.0;
-    var salt_g = vec3f(0.0);   // the raised rims of a salt crust (body space)
+    var crust_g = vec3f(0.0);   // relief of a salt crust's rims and of a bog's hummocks (body space)
     if (bio) {
         g.a = vec4f(g.a.rgb * bs.a.rgb, g.a.a);
         if (verge > 0.0) { g.a = vec4f(mix(g.a.rgb, dot(g.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(0.95, 1.06, 0.46), 0.60 * verge), g.a.a); }
@@ -2982,9 +2982,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
                     let foot = exp2(-pow((m_ - 1.9 * wide) / wide, 2.0)) * high;
                     crust = mix(crust * (1.0 + 0.10 * (c.id - 0.5) + 0.08 * s3.x), vec3f(1.05, 1.04, 1.02), 0.75 * rim * see);
                     crust *= 1.0 - see * (0.22 * foot + 0.25 * (1.0 - smoothstep(0.0, 0.012 + 0.3 * fpm, m_)) * high);
-                    salt_g = (c.dir * (0.75 * high * exp2(-pow((m_ - 0.8 * wide) / wide, 2.0))) + s3.yzw * 0.03) * (see * salt_w);
+                    crust_g = (c.dir * (0.75 * high * exp2(-pow((m_ - 0.8 * wide) / wide, 2.0))) + s3.yzw * 0.03) * (see * salt_w);
                     let ub = up * rot;
-                    salt_g -= ub * dot(salt_g, ub);
+                    crust_g -= ub * dot(crust_g, ub);
                 }
             }
             br.a = vec4f(bs.b.rgb * clamp(mix(br.a.rgb, crust * mix(vec3f(1.0), br.a.rgb, 0.35), salt_w), vec3f(0.25), vec3f(2.2)) * tone * mix(0.86 + 0.28 * var1, 0.93 + 0.14 * var1, sandy), br.a.a);
@@ -3003,6 +3003,30 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let lin = GroundTex(mix(g.a, br.a, soft_w), mix(g.b, br.b, soft_w), mix(g.w, br.w, soft_w));
             let lin_k = smoothstep(18.0, 60.0, dist);
             g = GroundTex(mix(hb.a, lin.a, lin_k), mix(hb.b, lin.b, lin_k), mix(hb.w, lin.w, lin_k));
+        }
+        // The floor of a bog is no earth but moss: hummocks a stride across, ochre and rusty red on their crowns, green on their
+        // sides, pale straw where it dries out, and dark peat water standing between them. (It was one brown carpet.)
+        let peaty = smoothstep(0.35, 0.65, bs.e.z) * smoothstep(1.06, 1.18, bs.a.r / max(bs.a.g, 0.05)) * (1.0 - smoothstep(0.2, 0.5, bs.e.w)) * (1.0 - bare_w) * (1.0 - smoothstep(45.0, 110.0, dist)) * (1.0 - tended.y);
+        if (peaty > 0.0) {
+            let m1 = tnoise3(wp, 1, 2u, 0x841u);
+            let m2 = tnoise3(wp, 1, 0u, 0x842u);
+            let w3 = 1.0 - smoothstep(0.05, 0.20, fpm);
+            let w4 = 1.0 - smoothstep(0.008, 0.035, fpm);
+            var m3 = vec4f(0.0);
+            var m4 = vec4f(0.0);
+            if (w3 > 0.0) { m3 = tnoise3(wp, 5, 0u, 0x843u) * w3; }
+            if (w4 > 0.0) { m4 = tnoise3(wp, 41, 0u, 0x844u) * w4; }
+            let high = 0.5 * m1.x + 0.75 * m2.x + 0.25 * m3.x;
+            let kind = m1.y * 0.5 + 0.7 * m3.x + 0.35 * m2.w;
+            var c = mix(vec3f(0.062, 0.070, 0.020), vec3f(0.132, 0.112, 0.036), smoothstep(-0.20, 0.30, high + 0.3 * kind));
+            c = mix(c, vec3f(0.098, 0.040, 0.022), 0.80 * smoothstep(0.05, 0.40, high + 0.55 * kind - 0.10));
+            c = mix(c, vec3f(0.190, 0.168, 0.090), 0.70 * smoothstep(0.15, 0.50, 0.9 * m2.y + 0.5 * m3.x - 0.4 * kind));
+            let low = smoothstep(0.10, 0.42, -high + 0.10 * m3.x);
+            c = mix(c, vec3f(0.026, 0.020, 0.012), 0.85 * low);
+            c *= (1.0 + 0.45 * m3.x + 0.95 * m4.x) * (0.75 + 0.5 * g.a.a);
+            g.a = vec4f(mix(g.a.rgb, max(c, vec3f(0.006)), 0.90 * peaty), g.a.a);
+            crust_g += (m1.yzw * 0.10 + m2.yzw * 0.34 + m3.yzw * 0.30 + m4.yzw * 0.22) * (peaty * (1.0 - 0.8 * low));
+            crust_g -= (up * rot) * dot(crust_g, up * rot);
         }
         // Low woody cover between the grass: heather, sage, maquis, dwarf shrubs. Clumps a metre
         // or two across (the lumps of the ground are the clumps), gathered in drifts of 10 to 50 m.
@@ -3171,7 +3195,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Bedrock where nothing loose can stay (from about 40 degrees).
     var strata_n = geo_n;
     var strata_w = 0.0;
-    var joint_g = -salt_g;   // relief of opened rock joints and of a salt crust (body space)
+    var joint_g = -crust_g;   // relief of opened rock joints and of a salt crust (body space)
     // height covered by a pixel: what the beds have to stay wider than. From the distance and the
     // angles, not from screen derivatives of the height (those are constant over each mesh triangle,
     // and everything faded by them showed the triangles as blocks).
