@@ -121,6 +121,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
 ### Stones in brooks
+- Lava fields look like lava: flows of different age with lobed fronts, plates with gaping joints and ropes, heaps of
+  clinker, lichen, rust, and grass in the gaps. They had been one even purple-grey sheet.
+- The pools of marshes, bogs and mangroves string together along the low ground, and some are grown over with weed.
 - Pasture seen from the air: a grazed green has a few large calm tones with fine grain in them instead of dark and light
   blots all of one size; bare earth in yards has a ragged edge with tufts of grass out in it; the lee of snow ridges seen
   low over a field no longer turns to grey smoke.
