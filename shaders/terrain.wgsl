@@ -1884,10 +1884,14 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
     // lichen on what has lain long, in spots that run together; rust where it was cinder
     let lichen = smoothstep(0.30, 0.95, tone + 0.45 * b2.x + 0.35 * c1.x * fine1) * (1.0 - 0.8 * shut);
     o.alb = mix(o.alb, vec3f(0.150, 0.152, 0.118), 0.55 * lichen);
-    o.alb = mix(o.alb, vec3f(0.135, 0.062, 0.036), 0.60 * smoothstep(0.25, 0.65, b1.x * 0.8 + 0.5 * b2.x));
+    o.alb = mix(o.alb, vec3f(0.092, 0.048, 0.034), 0.60 * smoothstep(0.30, 0.75, b1.x * 0.8 + 0.5 * b2.x));
+    // (tuft by tuft: a smooth outline was spilt paint)
+    let tuft_w = 1.0 - smoothstep(0.10, 0.50, px);
+    var tuft = 0.0;
+    if (tuft_w > 0.0) { tuft = (0.40 * tnoise3(wp, 3, 0u, 0x7deu).x + 0.30 * tnoise3(wp, 9, 0u, 0x7dfu).x) * tuft_w; }
     // grass and low bushes in the gaps and at the foot of the fronts, where dust has blown together
-    let plants = smoothstep(0.48, 0.66, 0.75 * rim + 0.32 * b2.x - 0.22 * b1.x + 0.26 * c1.x * fine1 + 0.30 * foot + 0.25 * shut - 0.10 * (1.0 - tone));
-    o.alb = mix(o.alb, mix(vec3f(0.135, 0.120, 0.052), vec3f(0.052, 0.072, 0.026), smoothstep(-0.2, 0.3, b2.x + 0.6 * c1.x)) * (1.0 + 0.5 * c1.x * fine1), 0.92 * plants);
+    let plants = smoothstep(0.58, 0.70, 0.62 * rim + 0.36 * b2.x - 0.22 * b1.x + 0.30 * c1.x * fine1 + tuft + 0.34 * foot + 0.30 * shut - 0.10 * (1.0 - tone));
+    o.alb = mix(o.alb, mix(vec3f(0.135, 0.120, 0.052), vec3f(0.052, 0.072, 0.026), smoothstep(-0.2, 0.3, b2.x + 0.6 * c1.x)) * (1.0 + 0.5 * c1.x * fine1 + 1.3 * tuft), 0.90 * plants);
     o.g = g * (1.0 - 0.6 * plants);
     o.shut = shut * (1.0 - 0.7 * plants);
     o.rough = mix(0.72, 0.93, max(clinker, plants));
@@ -4310,7 +4314,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         lava_w = smoothstep(0.30, 0.38, i.clim.z) * (1.0 - vsf.x) * (1.0 - snow_amt) * (1.0 - tended.x) * (1.0 - smoothstep(0.30, 0.60, slope)) * (1.0 - sand_w);
         if (wet_world) { lava_w *= smoothstep(wl - 1.5, wl - 0.2, h); }
         if (lava_w > 0.0) {
-            let lv = lava_ground(wp, fpm, 1.0 - smoothstep(0.34, 0.60, i.clim.z));
+            let lv = lava_ground(wp, fpm, 1.0 - smoothstep(0.345, 0.40, i.clim.z));
             var lg = rot * lv.g;
             lg -= up * dot(lg, up);
             n = normalize(mix(n, normalize(geo_n - lg), lava_w));
