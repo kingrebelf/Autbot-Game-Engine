@@ -580,3 +580,31 @@ fn heels_stay_under_a_robe() {
         }
     }
 }
+
+/// Bare arms: the forearm does not turn at the elbow, whose skin would be wrung, and no wrist is turned further than one can.
+#[test]
+fn no_elbow_is_wrung() {
+    let ix = &lib().ix;
+    let mut bad = vec![];
+    let many: Vec<String> = (0..24).map(|s| format!("s{s}")).collect();
+    let (mut all, mut some) = (people(), as_they_come(&many.join(",")));
+    all.append(&mut some);
+    for (who, m) in all {
+        let p = person(m);
+        for c in ["idle", "idle_talk", "idle_phone", "idle_shift", "idle_clasp", "idle_back", "idle_hip", "walk", "walk_carry"] {
+            let i = m.clip(c).unwrap();
+            for k in 0..8 {
+                let w = m.skeleton().world(&m.pose(Some(i), m.clips[i].duration * k as f32 / 8.0));
+                for s in 0..2 {
+                    let at = |b: usize| w[p.nodes[b]].r;
+                    let axis = (p.rest[ix.hand[s]] - p.rest[ix.lower[s]]).normalize();
+                    let (elbow, wrist) = (turn_about(at(ix.upper[s]).inverse() * at(ix.lower[s]), axis), turn_about(at(ix.lower[s]).inverse() * at(ix.hand[s]), axis));
+                    if elbow.abs() > ELBOW_TURN + 0.02 || wrist.abs() > 2.0 {
+                        bad.push(format!("{who} {c} {k}/8 side {s}: elbow {:.0}, wrist {:.0} degrees", elbow.to_degrees(), wrist.to_degrees()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} {:#?}", bad.len(), bad.iter().step_by(bad.len() / 60 + 1).collect::<Vec<_>>());
+}

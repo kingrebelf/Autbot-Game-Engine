@@ -1024,6 +1024,34 @@ fn lay(sg: f32, to: Vec3, palm: Vec3) -> Quat {
     Quat::from_mat3(&glam::Mat3::from_cols(x, y, x.cross(y))).normalize()
 }
 
+/// An upper arm that points `to`, its elbow bending `toward`. (In the library's T the inside of the elbow looks ahead, not
+/// down like the palm: laid like a hand, an upper arm was a quarter turn off, and the bare elbow below it wrung like a
+/// cloth.)
+fn lay_upper(sg: f32, to: Vec3, toward: Vec3) -> Quat {
+    lay(sg, to, (to * sg).cross(toward).normalize_or(toward))
+}
+
+/// How far the forearm turns at the elbow: an elbow is a hinge, the turn of a hand runs along the forearm.
+const ELBOW_TURN: f32 = 0.35;
+
+/// Takes what a forearm turns beyond that off it. The hand stays as it is, so the turn is the wrist's then, and the helper
+/// bone spreads it along the forearm.
+fn no_wrung_elbows(p: &Person, at: &mut [Quat]) {
+    let ix = &lib().ix;
+    for side in 0..2 {
+        let (u, l) = (ix.upper[side], ix.lower[side]);
+        let axis = (p.rest[ix.hand[side]] - p.rest[l]).normalize_or(Vec3::X);
+        let t = turn_about(at[u].inverse() * at[l], axis);
+        let over = t - t.clamp(-ELBOW_TURN, ELBOW_TURN);
+        at[l] = (at[l] * Quat::from_axis_angle(axis, -over)).normalize();
+    }
+}
+
+/// How far `q` turns about an axis, within half a turn.
+fn turn_about(q: Quat, axis: Vec3) -> f32 {
+    wrap(2.0 * Vec3::new(q.x, q.y, q.z).dot(axis).atan2(q.w))
+}
+
 /// An arm whose hand is kept somewhere (`Hold`), about right for anybody: it is put in its place on each body later.
 fn hold(at: &mut [Quat], ix: &Ix, side: usize, h: Hold, coat: bool, body: Quat) {
     let sg = if side == 0 { 1.0 } else { -1.0 };
@@ -1039,7 +1067,7 @@ fn hold(at: &mut [Quat], ix: &Ix, side: usize, h: Hold, coat: bool, body: Quat) 
     };
     let [upper, lower, hand, palm] = [upper, lower, hand, palm].map(|v| body * v.normalize());
     at[ix.clavicle[side]] = (body * Quat::from_rotation_z(-sg * 0.04)).normalize();
-    at[ix.upper[side]] = lay(sg, upper, (lower - upper * lower.dot(upper)).normalize_or(palm));
+    at[ix.upper[side]] = lay_upper(sg, upper, (lower - upper * lower.dot(upper)).normalize_or(palm));
     at[ix.lower[side]] = lay(sg, lower, palm);
     at[ix.hand[side]] = lay(sg, hand, palm);
     curl(at, ix, side, bent);
@@ -1190,7 +1218,7 @@ fn at_the_ear(at: &mut [Quat], ix: &Ix, side: usize, chest: Quat, lift: f32) {
     let (upper, lower) = (bend.normalize(), (along * d - bend).normalize());
     let cheek = Vec3::new(-sg, 0.1, 0.0);
     let hand = lay(sg, Vec3::new(-sg * 0.12, 0.93, -0.35).normalize(), cheek);
-    at[ix.upper[side]] = lay(sg, upper, (lower - upper * lower.dot(upper)).normalize_or(cheek));
+    at[ix.upper[side]] = lay_upper(sg, upper, (lower - upper * lower.dot(upper)).normalize_or(cheek));
     at[ix.lower[side]] = lay(sg, lower, cheek);
     at[ix.hand[side]] = hand;
     curl(at, ix, side, 1.3);
@@ -1987,6 +2015,7 @@ fn bake(p: &Person, s: &Spec) -> Frames {
             }
         }
     }
+    out.chunks_exact_mut(nb).for_each(|at| no_wrung_elbows(p, at));
     // a loop ends as it begins
     if (c.looping && s.trim.is_none()) || s.extra != Extra::None {
         let m = (n - 1) * nb;
