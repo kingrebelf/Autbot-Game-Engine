@@ -1969,6 +1969,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     if (mat == MAT_TRIPLANAR && ai == 28u && !in_river) { o.color.b = -max(frost, 0.01); }
     if (mat == MAT_TRIPLANAR && ai == 29u) {
         // (olive, straw or brown like the moss of the floor round it, not one bright green)
+        // (and every other one is left out: a few lie together, strewn evenly they were toys on a carpet)
+        if (rand_u(sid * 83u + 9u) < 0.55) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
         o.color.r *= 0.68 + 0.30 * rand_u(sid * 47u + 1u);
         o.basis *= mix(vec3f(1.05, 0.98, 1.10), vec3f(1.42, 1.04, 1.25), rand_u(sid * 71u + 2u));
     }
