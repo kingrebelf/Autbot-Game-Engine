@@ -1849,8 +1849,8 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
         // ropes: the skin of a flow dragged into folds a hand wide, curved like the tide's lines
         let rope_w = plate_w * (1.0 - smoothstep(0.012, 0.04, px)) * smoothstep(0.10, 0.40, b2.x + 0.5 * b1.x + 0.3 * c1.x);
         if (rope_w > 0.0) {
-            let r = 76.0 * c1.x + 23.0 * b2.x;
-            g += (c1.yzw * 38.0 + b2.yzw * 2.9) * (0.014 * cos(r) * rope_w);
+            let r = 30.0 * c1.x + 120.0 * b2.x;
+            g += (c1.yzw * 15.0 + b2.yzw * 15.0) * (0.016 * cos(r) * rope_w);
             shut = max(shut, 0.40 * rope_w * smoothstep(0.2, 1.0, -sin(r)));
         }
     }
@@ -3593,10 +3593,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let pfar = smoothstep(30.0, 200.0, dist);
         // (from kilometres up a marsh is dark green-brown with glints, not a blue-grey sheet of sky)
         let pkm = smoothstep(3000.0, 15000.0, dist);
-        let water = mix(mix(m.albedo * 0.45, vec3f(0.022, 0.027, 0.020), smoothstep(0.2, 1.0, pool_w)), mix(vec3f(0.15, 0.20, 0.26), vec3f(0.035, 0.050, 0.030), smoothstep(0.35, 0.75, bs.d.x)), min(0.04 + 0.55 * fres + mix(0.26, 0.07, pool_kind) * pfar * (1.0 - pkm), 1.0) * (1.0 - 0.65 * forest));
+        let water = mix(mix(m.albedo * 0.45, vec3f(0.022, 0.027, 0.020), smoothstep(0.2, 1.0, pool_w)), mix(vec3f(0.15, 0.20, 0.26), vec3f(0.035, 0.050, 0.030), smoothstep(0.35, 0.75, bs.d.x)), min(0.04 + 0.55 * fres + mix(0.30, 0.12, pool_kind) * pfar * (1.0 - pkm), 1.0) * (1.0 - 0.65 * forest));
         // (weed, sedge and lily pads stand in the shallow ones, thickest along the edge: every pool open and of one blue-grey was
         // a cut-out of the sky)
-        let weed = pfar * (1.0 - pkm) * smoothstep(0.35, 0.75, pool_kind * 0.9 + 0.55 * (1.0 - pool_w) + 0.5 * (var2 - 0.5));
+        let weed = pfar * (1.0 - pkm) * smoothstep(0.55, 0.95, pool_kind * 0.55 + 0.45 * (1.0 - pool_w) + 0.9 * (var2 - 0.5) + 0.7 * (patch_n - 0.5));
         m.albedo = mix(m.albedo, mix(water, vec3f(0.058, 0.070, 0.026) * (0.75 + 0.6 * patch_n), 0.72 * weed), pool_w);
         // (vegetation: and rougher from a few hundred metres off, where a pool is a few pixels: every pool lies level,
         // so a smooth one each caught the sun alike and a mud flat full of them glittered like broken glass)
