@@ -38,7 +38,22 @@ static SKIN_MAP_FILES: [&[u8]; 4] = [
 /// How open the skin is at each base vertex, 0 (deep in a nostril) to 1.
 pub fn skin_ao() -> &'static [f32] {
     static A: OnceLock<Vec<f32>> = OnceLock::new();
-    A.get_or_init(|| include_bytes!("../../../assets/human/skin_ao.bin").iter().map(|&x| x as f32 / 255.0).collect())
+    A.get_or_init(|| {
+        let open: Vec<f32> = include_bytes!("../../../assets/human/skin_ao.bin").iter().map(|&x| x as f32 / 255.0).collect();
+        // (the lips were measured a little apart: the rim of the lower one, which looks up, counted as open to the whole sky, and shone
+        // in the sun as a white line between closed lips. It is as shut in as what lies a few millimetres further in)
+        let p = pack();
+        let mouth = |q: glam::Vec3| q.x.abs() < 0.34 && (6.50..6.74).contains(&q.y) && q.z > 1.2;
+        let round: Vec<usize> = (0..open.len().min(p.base.len())).filter(|&i| !p.ring[i].is_empty() && mouth(p.base[i])).collect();
+        let mut out = open.clone();
+        for &i in &round {
+            for &j in round.iter().filter(|&&j| open[j] < 0.5) {
+                let far = p.base[i].distance(p.base[j]);
+                out[i] = out[i].min(open[j] + (1.0 - open[j]) * super::rig::sstep(0.012, 0.045, far));
+            }
+        }
+        out
+    })
 }
 
 #[derive(Deserialize, Clone, Debug)]
