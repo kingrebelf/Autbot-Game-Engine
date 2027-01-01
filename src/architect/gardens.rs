@@ -23,7 +23,7 @@ enum Kind {
 }
 
 /// A bed on the sheet `rows` (points across it, row by row along it). `crop` is the kind of field it was planned as;
-/// `far`: its rows only, each in one piece, for where a cabbage is a few pixels wide.
+/// `far`: the same plants in the same places, each of a few triangles, for where a cabbage is a few pixels wide.
 pub fn bed(k: &mut Kb, rows: &[Vec<[f32; 3]>], crop: u32, far: bool) {
     let (nr, nc) = (rows.len(), rows[0].len());
     let p = |i: usize, j: usize| Vec3::from(rows[i][j]);
@@ -126,23 +126,11 @@ fn plants(k: &mut Kb, at: &dyn Fn(f32, f32) -> Vec3, wide: f32, v: [f32; 2], kin
     let (v0, u0) = ((a + b - nv as f32 * dv) * 0.5, (wide - nu as f32 * du) * 0.5);
     for i in 0..=nv {
         let vv = v0 + i as f32 * dv;
-        if far {
-            // half the width and the height of a row, and how many of its plants go into one piece
-            let (w, h, n) = match kind {
-                Kind::Cabbage | Kind::Red => (0.22, 0.24, 1),
-                Kind::Leek => (0.06, 0.33, 3),
-                Kind::Beans => (0.13, 1.30, 1),
-                Kind::Salad => (0.15, 0.19, 2),
-                Kind::Sown => (0.05, 0.07, 3),
-            };
-            let line: Vec<(Vec3, f32)> = (0..=nu / n).map(|j| (at(u0 + (j * n) as f32 * du, vv), if r.range(0.0, 1.0) < 0.07 { 0.2 } else { r.range(0.7, 1.2) * age.min(1.05) })).collect();
-            ridge(k, &line, &[(-w, -0.03, 0.5), (0.0, h, 1.0), (w, -0.03, 0.5)], &shade(col, r, 0.10));
-            continue;
-        }
         if kind == Kind::Salad {
             // (carrots, turnips, herbs: the leaves of a row grow into each other)
             let line: Vec<(Vec3, f32)> = (0..=nu).map(|j| (at(u0 + j as f32 * du, vv + r.range(-0.04, 0.04)), r.range(0.6, 1.35) * age)).collect();
-            ridge(k, &line, &[(-0.15, -0.03, 0.5), (-0.10, 0.17, 1.0), (0.08, 0.18, 1.0), (0.15, -0.03, 0.5)], &shade(col, r, 0.10));
+            let line: Vec<(Vec3, f32)> = if far { line.into_iter().step_by(2).collect() } else { line };
+            ridge(k, &line, &shade(col, r, 0.10));
             continue;
         }
         for j in 0..=nu {
@@ -153,6 +141,18 @@ fn plants(k: &mut Kb, at: &dyn Fn(f32, f32) -> Vec3, wide: f32, v: [f32; 2], kin
             let c = at(u0 + j as f32 * du + r.range(-0.05, 0.05), vv + r.range(-0.05, 0.05));
             let m = shade(col, r, 0.16);
             let g = age * r.range(0.8, 1.2);
+            // (chance of its own again: the far version has the same plant in the same place)
+            let r = &mut R(r.0.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
+            if far {
+                match kind {
+                    Kind::Leek if j % 2 == 1 => {}
+                    Kind::Leek => blade(k, c, r.range(0.0, TAU), 0.40 * g, 0.032, &m, r),
+                    Kind::Beans => spike(k, c, 3, 0.17, r.range(1.1, 1.6) * g.min(1.05), &m, r),
+                    Kind::Sown => leaf(k, c - Vec3::Y * 0.01, r.range(0.0, TAU), 0.5, 0.24 * g, &m, r),
+                    _ => spike(k, c, 4, 0.28 * g, 0.22 * g, &m, r),
+                }
+                continue;
+            }
             match kind {
                 Kind::Leek => blades(k, c, 0.42 * g, &m, r),
                 Kind::Beans => {
@@ -249,41 +249,57 @@ fn pole(k: &mut Kb, a: Vec3, b: Vec3) {
 
 /// Three long leaves that lean apart.
 fn blades(k: &mut Kb, c: Vec3, h: f32, m: &Mat, r: &mut R) {
-    let one = Mat { layer: 1, ..*m };
     let turn = r.range(0.0, TAU);
     for s in 0..3 {
-        let a = turn + s as f32 * TAU / 3.0 + r.range(-0.4, 0.4);
-        let out = Vec3::new(a.cos(), 0.0, a.sin());
-        let side = Vec3::new(-a.sin(), 0.0, a.cos()) * 0.017;
-        let tip = c + out * h * r.range(0.35, 0.7) + Vec3::Y * h * r.range(0.75, 1.0);
-        let n = (Vec3::Y + out * 0.4).normalize();
-        let tone = r.range(0.0, 1.0);
-        let id = [(c - side - Vec3::Y * 0.03, 0.0), (c + side - Vec3::Y * 0.03, 0.0), (tip, 1.0)].map(|(p, v)| k.leaf_vert(p, n, [tone, v], &one, 0.6 + 0.4 * v));
-        k.m.tri(id[0], id[1], id[2]);
-        k.m.tri(id[0], id[2], id[1]);
+        blade(k, c, turn + s as f32 * TAU / 3.0 + r.range(-0.4, 0.4), h, 0.017, m, r);
     }
 }
 
-/// A row whose plants have grown into one another: the places along it and how big it is there, and its cross-section from
-/// one foot to the other (across, up, light that gets there).
-fn ridge(k: &mut Kb, line: &[(Vec3, f32)], shape: &[(f32, f32, f32)], m: &Mat) {
+/// One long leaf that leans towards `a`, `half` its width at the foot.
+fn blade(k: &mut Kb, c: Vec3, a: f32, h: f32, half: f32, m: &Mat, r: &mut R) {
+    let one = Mat { layer: 1, ..*m };
+    let out = Vec3::new(a.cos(), 0.0, a.sin());
+    let side = Vec3::new(-a.sin(), 0.0, a.cos()) * half;
+    let tip = c + out * h * r.range(0.35, 0.7) + Vec3::Y * h * r.range(0.75, 1.0);
+    let n = (Vec3::Y + out * 0.4).normalize();
+    let tone = r.range(0.0, 1.0);
+    let id = [(c - side - Vec3::Y * 0.03, 0.0), (c + side - Vec3::Y * 0.03, 0.0), (tip, 1.0)].map(|(p, v)| k.leaf_vert(p, n, [tone, v], &one, 0.6 + 0.4 * v));
+    k.m.tri(id[0], id[1], id[2]);
+    k.m.tri(id[0], id[2], id[1]);
+}
+
+/// A whole plant far off: a point `h` high over `sides` corners, in the colour of its leaves.
+fn spike(k: &mut Kb, c: Vec3, sides: usize, rad: f32, h: f32, m: &Mat, r: &mut R) {
+    let one = Mat { layer: 1, ..*m };
+    let (turn, tone) = (r.range(0.0, TAU), r.range(0.25, 0.75));
+    let out = |s: usize| { let a = turn + (s % sides) as f32 * TAU / sides as f32; Vec3::new(a.cos(), 0.0, a.sin()) };
+    let top = k.leaf_vert(c + Vec3::Y * h, Vec3::Y, [tone, 1.0], &one, 1.0);
+    let foot: Vec<u32> = (0..sides).map(|s| k.leaf_vert(c + out(s) * rad - Vec3::Y * 0.02, (out(s) + Vec3::Y * 0.7).normalize(), [tone, 0.3], &one, 0.7)).collect();
+    for s in 0..sides {
+        k.m.tri(top, foot[(s + 1) % sides], foot[s]);
+    }
+}
+
+/// A row whose plants have grown into one another: the places along it and how big it is there.
+fn ridge(k: &mut Kb, line: &[(Vec3, f32)], m: &Mat) {
     if line.len() < 2 {
         return;
     }
     let along = (line[line.len() - 1].0 - line[0].0).normalize_or(Vec3::X);
     let side = Vec3::Y.cross(along).normalize_or(Vec3::Z);
-    let wide = shape[shape.len() - 1].0;
-    let id: Vec<Vec<u32>> = line
+    // from one foot to the other: across, up, light that gets there
+    const SHAPE: [(f32, f32, f32); 4] = [(-0.15, -0.03, 0.5), (-0.10, 0.17, 1.0), (0.08, 0.18, 1.0), (0.15, -0.03, 0.5)];
+    let id: Vec<[u32; 4]> = line
         .iter()
         .enumerate()
         .map(|(i, &(c, g))| {
             let g = if i == 0 || i + 1 == line.len() { g * 0.6 } else { g };
             let u = c.distance(line[0].0);
-            shape.iter().map(|&(x, y, ao)| k.leaf_vert(c + side * x * g + Vec3::Y * if y > 0.0 { y * g } else { y }, (side * (x / wide * 0.9) + Vec3::Y * 0.8).normalize(), [u + line[0].0.x, (x + wide) * 1.6 + y.max(0.0)], m, ao)).collect()
+            SHAPE.map(|(x, y, ao)| k.leaf_vert(c + side * x * g + Vec3::Y * if y > 0.0 { y * g } else { y }, (side * (x * 6.0) + Vec3::Y * 0.8).normalize(), [u + line[0].0.x, (x + 0.15) * 1.6 + y.max(0.0)], m, ao))
         })
         .collect();
     for w in id.windows(2) {
-        for s in 0..shape.len() - 1 {
+        for s in 0..3 {
             k.m.quad(w[0][s], w[1][s], w[1][s + 1], w[0][s + 1]);
         }
     }
@@ -304,7 +320,7 @@ mod tests {
                 let mut f = Kb::default();
                 bed(&mut f, &rows, crop, true);
                 println!("{w}x{l} crop {crop}: {} triangles near, {} far", k.m.triangles(), f.m.triangles());
-                assert!(f.m.triangles() * 3 < k.m.triangles() + 120 && f.m.vertices.iter().any(|v| v.pos[1] - v.pos[0] * 0.1 > 0.05), "{w}x{l} crop {crop}: {} far", f.m.triangles());
+                assert!(f.m.triangles() * 2 < k.m.triangles() && f.m.triangles() < 80 + 11 * w * l && f.m.vertices.iter().any(|v| v.pos[1] - v.pos[0] * 0.1 > 0.05), "{w}x{l} crop {crop}: {} far", f.m.triangles());
                 let m = &k.m;
                 let area = (w * l) as f32;
                 assert!((m.triangles() as f32) < 400.0 + 60.0 * area.min(90.0), "{w}x{l} crop {crop}: {} triangles", m.triangles());
@@ -328,6 +344,7 @@ mod tests {
         let m = Mat::new(M_HEDGE, [0.2, 0.3, 0.1]);
         let mut r = R(7);
         mass(&mut k, Vec3::ZERO, &[(0.12, 0.0), (0.25, 0.13), (0.10, 0.27)], &m, &mut r);
+        spike(&mut k, Vec3::ZERO, 4, 0.28, 0.22, &m, &mut r);
         let middle = Vec3::Y * 0.12;
         let line: Vec<(Vec3, f32)> = (0..5).map(|i| (Vec3::new(i as f32 * 0.4, 0.0, 3.0), 1.0)).collect();
         let top = k.m.indices.len();
@@ -336,8 +353,7 @@ mod tests {
         assert!((q[1] - q[0]).cross(q[2] - q[0]).y > 0.0, "a leaf is seen from above");
         k.m.indices.truncate(top);
         let first = k.m.indices.len();
-        ridge(&mut k, &line, &[(-0.15, -0.03, 0.5), (-0.10, 0.17, 1.0), (0.08, 0.18, 1.0), (0.15, -0.03, 0.5)], &m);
-        ridge(&mut k, &line, &[(-0.15, -0.03, 0.5), (0.0, 0.2, 1.0), (0.15, -0.03, 0.5)], &m);
+        ridge(&mut k, &line, &m);
         for (n, t) in k.m.indices.chunks(3).enumerate() {
             let p = [t[0], t[1], t[2]].map(|i| Vec3::from(k.m.vertices[i as usize].pos));
             let c = (p[0] + p[1] + p[2]) / 3.0;
