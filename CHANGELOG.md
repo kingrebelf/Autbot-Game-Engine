@@ -4090,6 +4090,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   follow the muscles of the arm like paint. Hoodies and sweaters, smooth as rubber until now, fall in a few soft round folds.
 - People: fewer strands of long hair hang inside a hood: hair that was pulled back once on its way down now still gets over the
   hood's edge, and the simulation lifts hair that hangs deeper than the points it follows (in a count of 64 people, half as many).
+- People: the white line at the corners of a closed mouth in the sun is gone (the lower lip's rim counted as open to the whole sky).
+  A headcloth's front edge hangs whole beside the ear, without a jagged notch.
 
 ## 0.1.0
 
