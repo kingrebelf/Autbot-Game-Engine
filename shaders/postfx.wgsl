@@ -621,6 +621,22 @@ fn fs_motion(i: VOut) -> @location(0) vec4f {
 
 struct GiOut { @location(0) gi: vec4f, @location(1) dist: vec4f };
 
+fn v_eye(p: vec3f) -> vec3f { return -p / max(length(p), 1e-6); }
+
+// The way the surface runs at `p` along `o` pixels: from the points on both sides if the three lie on a gentle outward bend,
+// else `near` (an edge of a box, a corner of a room, the outline of a thing).
+fn bent(p: vec3f, v: vec3f, uv: vec2f, px: vec2i, o: vec2i, inv: vec2f, near: vec3f) -> vec3f {
+    let a = rel_at(uv - vec2f(o) * inv, max(depth_at(px - o), 1e-6));
+    let b = rel_at(uv + vec2f(o) * inv, max(depth_at(px + o), 1e-6));
+    let c = b - a;
+    let l2 = max(dot(c, c), 1e-12);
+    let off = p - a - c * (dot(p - a, c) / l2);
+    let far = length(off) * 2.0 / sqrt(l2);
+    let w = (1.0 - smoothstep(0.18, 0.40, far)) * step(0.0, dot(off, v));
+    let l = length(near);
+    return mix(near, c * (l / sqrt(l2)), w);
+}
+
 @fragment
 fn fs_gi(i: VOut) -> GiOut {
     var o: GiOut;
@@ -645,8 +661,12 @@ fn fs_gi(i: VOut) -> GiOut {
     let d1 = depth_at(px + vec2i(0, 1));
     let left = abs(2.0 * l1 - depth_at(px - vec2i(2, 0)) - d) < abs(2.0 * r1 - depth_at(px + vec2i(2, 0)) - d);
     let up = abs(2.0 * u1 - depth_at(px - vec2i(0, 2)) - d) < abs(2.0 * d1 - depth_at(px + vec2i(0, 2)) - d);
-    let dx = select(rel_at(i.uv + vec2f(inv.x, 0.0), r1) - p, p - rel_at(i.uv - vec2f(inv.x, 0.0), l1), left);
-    let dy = select(rel_at(i.uv + vec2f(0.0, inv.y), d1) - p, p - rel_at(i.uv - vec2f(0.0, inv.y), u1), up);
+    var dx = select(rel_at(i.uv + vec2f(inv.x, 0.0), r1) - p, p - rel_at(i.uv - vec2f(inv.x, 0.0), l1), left);
+    var dy = select(rel_at(i.uv + vec2f(0.0, inv.y), d1) - p, p - rel_at(i.uv - vec2f(0.0, inv.y), u1), up);
+    // (a jar, a column or a trunk is built of flat faces, and each had a shade of its own: what bends gently away from the eye
+    // takes its slope over a few pixels to both sides, across the edges between its faces)
+    dx = bent(p, v_eye(p), i.uv, px, vec2i(5, 0), inv, dx);
+    dy = bent(p, v_eye(p), i.uv, px, vec2i(0, 5), inv, dy);
     // (no area: facing the eye)
     var n = cross(dy, dx);
     n = select(-p / max(dist, 1e-6), n / max(length(n), 1e-20), dot(n, n) > 1e-20);
