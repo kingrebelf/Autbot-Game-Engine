@@ -99,7 +99,10 @@ fn material(p: &Piece, r: &super::profile::Resolved, tex: &mut dyn FnMut(&str) -
     // the grey in it (scene.rs `gltf_shading`, pbr.wgsl)
     // (and the skin it grows on, for the shade of the roots over the scalp)
     let scalp = super::scalp_colour(r);
-    let grown = |n: &str, r: f32| json!({"name": n, "alphaMode": "BLEND", "doubleSided": true, "pbrMetallicRoughness": pbr(r), "extras": {"strands": {"grey": super::groom::GREY, "skin": scalp}}});
+    // (a band of light needs locks that lie alongside each other. Cropped hair ends everywhere and points every way: each of its
+    // ribbons had a pale spot of its own, and the back of a head was a leopard's)
+    let shine = if matches!(r.hair_style.as_str(), "short" | "fade" | "buzz" | "afro") { 0.18 } else { 1.0 };
+    let grown = |n: &str, r: f32| json!({"name": n, "alphaMode": "BLEND", "doubleSided": true, "pbrMetallicRoughness": pbr(r), "extras": {"strands": {"grey": super::groom::GREY, "skin": scalp, "shine": if n == "hair_strands" { shine } else { 1.0 }}}});
     let mut v = match &p.mat {
         // (what the skin shader needs to know of the person beside the picture, scene.rs `gltf_shading`)
         Mat::Skin => json!({"name": "skin", "pbrMetallicRoughness": pbr(rough), "extensions": {"AUTBOT_skin": super::skin_traits(r)}}),

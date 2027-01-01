@@ -6841,7 +6841,7 @@ fn shade(i: VOut) -> vec4f {
             eye_close(&s, i.flags, uv, dux, duy, dpx, dpy, normalize(i.normal), -i.rel / max(dist, 1e-4), dist);
         }
         if ((shade & 15u) == SHADE_SKIN) {
-            s.f0 = 0.028;
+            s.f0 = 0.028 * (1.0 - 0.85 * g_hid);
             if (mid == 63u && dist < SKIN_FAR) {
                 skin_close(&s, i.flags, uv, dux, duy, dpx, dpy, normalize(i.normal), sh_layer, sh_sheen, dist);
             }

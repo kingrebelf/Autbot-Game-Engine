@@ -4086,6 +4086,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   hood's edge, and the simulation lifts hair that hangs deeper than the points it follows (in a count of 64 people, half as many).
 - People: the white line at the corners of a closed mouth in the sun is gone (the lower lip's rim counted as open to the whole sky).
   A headcloth's front edge hangs whole beside the ear, without a jagged notch.
+- People: the back of a head of short hair has no pale spots any more, a highlight on each ribbon of it, and the crown of tied-back
+  black hair no grey patch that came and went. Men's brows narrow towards the temple, suit sleeves reach the wrist, and
+  everyday kimonos are of cotton (silk is rare).
 
 ## 0.1.0
 
