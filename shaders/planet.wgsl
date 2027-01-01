@@ -330,6 +330,9 @@ fn brook_verge(p: WPos, up_by: f32, slope: f32, arid: f32) -> f32 {
     return band * smoothstep(-0.25, 0.20, fbm3(p, 1, 2u, 2u, 0x7c1u) + 0.30 * close - 0.25 * smoothstep(0.4, 0.8, arid));
 }
 
+// The hummocks of a bog, a stride across: value and slope. Asked by the ground and by the grass.
+fn hummocks(wp: WPos) -> vec4f { return vnoise3(wp, 1, 0u, 0x842u); }
+
 // Where the pools of a marsh or bog lie (x: water from 0.80 - 0.5 * BiomeSample::e.z on) and how far they are grown over with
 // sedge (y, 0 to 1). `patch_n`, `var2`: the ground's two slow noises, 0 to 1. Asked by the ground and by the grass.
 fn pool_field(wp: WPos, patch_n: f32, var2: f32) -> vec2f {

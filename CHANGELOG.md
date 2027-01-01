@@ -120,6 +120,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Ground with grit from the air, struck stones, tussocks on hummocks
+
+- Turf and bare ground stay crisp when seen from a hill or the air: single tufts, grit and crumbs for as long as a pixel holds
+  them, and turf that ends over bare rock in tufts instead of a smooth rim.
+- Loose stones of dry and cold country have struck faces and sharp outlines, in sizes from a crumb to a slab.
+- A bog's straw stands in tussocks on the crowns of its hummocks, with bare moss between.
+- The joints of desert rock open and close along their way, and the broken crust of a salt pan keeps to its seams.
+
 ### Sedge on the bog, hard salt crust, split stone below ledges
 
 - Bogs have tussocks of sedge and cotton grass standing in groups between their pools, and darker wet hollows in the moss.
