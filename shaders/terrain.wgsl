@@ -3573,6 +3573,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
             rk.b = vec4f(rk.b.xy, clamp(rk.b.z + dot(rk_k, vec4f(-0.03, 0.0, 0.05, 0.25)), 0.05, 1.0), rk.b.w);
         }
         rk.a = vec4f(rk.a.rgb * bs.c.rgb, rk.a.a);
+        // (bare slabs in a wet country are grey with weather and lichen; only in the dry do they keep the full colour of their stone)
+        let dulled = 0.50 * pave * (1.0 - smoothstep(0.25, 0.55, bs.e.w));
+        if (dulled > 0.0) { rk.a = vec4f(mix(rk.a.rgb, dot(rk.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(1.04, 1.0, 0.90), dulled), rk.a.a); }
         // (rock that breaks through level ground: from further off its ledges and the earth between them run into each other.
         // Chosen flake by flake, by the blurred scan, they painted open land like camouflage when seen from the air)
         let level_k = smoothstep(25.0, 80.0, dist) * (1.0 - smoothstep(0.08, 0.20, slope));
@@ -3583,7 +3586,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (mould > 0.0) {
             let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
             let green = smoothstep(-0.02, 0.38, tnoise3(wp, 1, 1u, 0x861u).x + 0.5 * tnoise3(wp, 7, 0u, 0x862u).x * (1.0 - smoothstep(0.03, 0.12, fpm)) - 0.15 * rock_w);
-            g.a = vec4f(mix(g.a.rgb, mix(k * vec3f(0.94, 0.83, 0.62), k * vec3f(0.66, 0.74, 0.33), 0.85 * green), mould), g.a.a);
+            g.a = vec4f(mix(g.a.rgb, mix(k * vec3f(0.60, 0.51, 0.36), k * vec3f(0.50, 0.58, 0.24), 0.85 * green), mould), g.a.a);
         }
         rock_w *= 1.0 - pave_fill;
         let hr = hblend(g, rk, rock_w);
