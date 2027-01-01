@@ -1183,7 +1183,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     (ARCH_CONES, fl * conif * 0.16 * cw("cones"), 0.8, 1.2, 0.0),
                     (ARCH_TWIGS, (fl * (0.05 + 0.05 * procgen::smoothstep(0.2, 0.4, arid)) + lit * 0.05) * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 } + 0.10 * tide, 0.3, 0.6, 0.1),
                     (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * (damp * 0.03 + conif * 0.02) + lit * 0.02 + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) * (1.0 - coast) }, 0.7, 1.6, 0.05),
-                    (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 * wrack + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks * under_snow * clean + 0.55 * tide * under_snow, 0.6, 1.8, 0.0),
+                    (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 * wrack + if bio_on { 0.03 * (1.0 + 1.5 * arid) * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks * under_snow * clean + 0.55 * tide * under_snow, 0.6, 1.8, 0.0),
                     (ARCH_MUSHROOM, fl * moist * 0.012 * cw("mushroom"), 0.7, 1.4, 0.15),
                     (ARCH_TURF, (fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + lit * lit_slope * (0.10 + 0.45 * grass_patch) + rim * 0.22) * green + verge * 0.34, 0.7, 1.4, 0.15),
                     (ARCH_HERB, (fo * 0.06 + fl * broad * 0.03 + lit * 0.07 + rim * 0.06) * green * cw("herb").min(2.0) * va.under + verge * 0.07, 0.7, 1.3, 0.15),
@@ -1510,8 +1510,9 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     // (biomes) dry shrubland and stony desert: sagebrush in loose drifts, bunch grass between; they do not
                     // need turf under them, so the grass cover of the place does not thin them
                     (ARCH_SAGEBRUSH, if dry_open { (1.0 - forest) * (0.012 + 0.07 * fern_patch) * cw("sagebrush").min(3.0) } else { 0.0 }, 0.02, 0.7, 1.4),
+                    // (on a bog they are the tussocks of sedge and cotton grass between its pools, in groups)
                     // (and in a dry wood the straw tussocks stand where the sun comes through)
-                    (ARCH_BUNCHGRASS, if dry_open { ((1.0 - forest) * (0.03 + 0.10 * grass_patch) + forest * 0.32 * clump(5, 5, 0xe6, 0.24, 0.52) + sun * (0.13 + 0.34 * clump(5, 5, 0xe6, 0.42, 0.62))) * cw("bunchgrass").min(3.0) } else { 0.0 }, 0.0, 0.7, 1.5),
+                    (ARCH_BUNCHGRASS, if dry_open { ((1.0 - forest) * (0.03 + 0.10 * grass_patch + 0.11 * procgen::smoothstep(0.08, 0.20, pools) * clump(4, 5, 0xe7, 0.30, 0.55)) + forest * 0.32 * clump(5, 5, 0xe6, 0.24, 0.52) + sun * (0.13 + 0.34 * clump(5, 5, 0xe6, 0.42, 0.62))) * cw("bunchgrass").min(3.0) } else { 0.0 }, 0.0, 0.7, 1.5),
                 ];
                 // a glade: open meadow in the middle, tall grass and flowers towards the edge, then bramble, bushes and
                 // young trees in front of the first trunks

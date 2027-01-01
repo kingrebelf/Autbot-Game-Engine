@@ -371,10 +371,14 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         amount *= max(max(1.0 - smoothstep(tb - 0.2, tb + 0.2, pn), tussock), sod) * (1.0 - smoothstep(0.3, 0.7, bs.d.z)) * (1.0 - smoothstep(0.4, 0.8, bs.e.y));
         // open water of the pools carries no grass (reeds stand in the shallow rim), and where heather
         // or sage covers the ground the grass is thin (the same fields terrain.wgsl paints them with)
-        if (bs.e.z > 0.0) { amount *= 1.0 - smoothstep(0.83 - 0.5 * bs.e.z, 0.88 - 0.5 * bs.e.z, pn) * (1.0 - smoothstep(0.02, 0.07, slope)); }
+        if (bs.e.z > 0.0) {
+            let pq = pool_field(wp, fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5, fbm3(wp, 5, 5u, 2u, 22u) * 0.5 + 0.5);
+            amount *= 1.0 - (1.0 - 0.15 * pq.y) * smoothstep(0.80 - 0.5 * bs.e.z, 0.83 - 0.5 * bs.e.z, pq.x) * (1.0 - smoothstep(0.02, 0.07, slope));
+        }
         if (bs.f.w > 0.0) {
             let st = 0.5 + (0.5 - bs.f.w) * 0.6;
-            amount *= 1.0 - mix(0.75, 0.35, dry_turf) * smoothstep(st - 0.05, st + 0.05, (fbm3(wp, 5, 8u, 2u, 21u) * 0.5 + 0.5) * 0.55 + (fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5) * 0.25 + 0.1);
+            // (on a bog sedge comes up through the heather: without it the moss there lay as a bare carpet)
+            amount *= 1.0 - mix(0.75, 0.25, max(0.8 * dry_turf, smoothstep(0.04, 0.14, bs.e.z))) * smoothstep(st - 0.05, st + 0.05, (fbm3(wp, 5, 8u, 2u, 21u) * 0.5 + 0.5) * 0.55 + (fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5) * 0.25 + 0.1);
         }
     }
     amount = max(amount, verge * (0.80 + 0.40 * rand_u(h0 + 26u)));

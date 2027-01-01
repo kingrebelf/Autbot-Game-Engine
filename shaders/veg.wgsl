@@ -1976,7 +1976,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     }
     if (frost > 0.0) {
         // (half of a handful lies under the snow, another half each time: six dark beads in one pattern looked dropped there)
-        if (rand_u(sid * 67u + u32(v.uv.x * 16.0 + 0.5) * 101u) < 0.5 * frost) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
+        if (rand_u(sid * 67u + u32(v.uv.x * 16.0 + 0.5) * 101u) < 0.5 * frost * (1.0 - 0.8 * chip)) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
         o.basis = mix(o.basis, vec3f(dot(o.basis, vec3f(0.3, 0.6, 0.1))) * vec3f(1.55, 1.50, 1.42), 0.6 * max(frost - chip, 0.0));
     }
     // (layer 4 of the plain-colour material: the stones of the low-poly art style)
@@ -2672,7 +2672,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             m.normal = normalize(mix(m.normal, perturb(geo, dp1, dp2, gy1 * 2.0, gy2 * 2.0, unpack_normal(mb, 1.0)), moss));
             m.roughness = mix(m.roughness, 0.95, moss);
         }
-        if (!bedrock && layer != SURF_LITTER) { m.albedo *= mix(0.6, 1.0, smoothstep(0.0, select(0.3, 0.04, layer == SURF_ROCK && i.color.b < 0.0), i.opos.y)); } // (ground agent) outcrops are buried: no dark foot
+        if (!bedrock && layer != SURF_LITTER) { m.albedo *= mix(0.6, 1.0, smoothstep(0.0, select(0.3, select(0.04, 0.012, i.color.b < -0.05), layer == SURF_ROCK && i.color.b < 0.0), i.opos.y)); } // (ground agent) outcrops are buried: no dark foot
         m.ao = i.ao * mix(b.w, 1.0, moss * 0.5) * (1.0 - 0.5 * pow(1.0 - rock_h, 1.5));
     } else {
         // MAT_CAP and anything else: plain vertex colour
