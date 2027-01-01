@@ -1970,7 +1970,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     if (mat == MAT_TRIPLANAR && ai == 29u) {
         // (olive, straw or brown like the moss of the floor round it, not one bright green)
         o.color.r *= 0.68 + 0.30 * rand_u(sid * 47u + 1u);
-        o.basis *= mix(vec3f(1.10, 1.02, 1.0), vec3f(1.95, 1.18, 1.05), rand_u(sid * 71u + 2u));
+        o.basis *= mix(vec3f(1.05, 0.98, 1.10), vec3f(1.42, 1.04, 1.25), rand_u(sid * 71u + 2u));
     }
     if (frost > 0.0) {
         // (half of a handful lies under the snow, another half each time: six dark beads in one pattern looked dropped there)
