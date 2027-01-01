@@ -2647,7 +2647,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (rock_w > 0.005 && rock_w < 0.995 && fpm < 0.8 && slope < 0.25) {
         let e1 = tnoise3(wp, 3, 1u, 0x873u).x * (1.0 - smoothstep(0.25, 0.8, fpm));
         let e2 = tnoise3(wp, 5, 0u, 0x874u).x * (1.0 - smoothstep(0.08, 0.25, fpm));
-        rock_w = mix(rock_w, smoothstep(0.34, 0.66, rock_w + 0.34 * e1 + 0.30 * e2), (1.0 - smoothstep(0.15, 0.25, slope)) * (1.0 - smoothstep(0.3, 0.8, fpm)));
+        let e3 = tnoise3(wp, 29, 0u, 0x875u).x * (1.0 - smoothstep(0.012, 0.045, fpm));
+        rock_w = mix(rock_w, smoothstep(0.34, 0.66, rock_w + 0.34 * e1 + 0.30 * e2 + 0.34 * e3), (1.0 - smoothstep(0.15, 0.25, slope)) * (1.0 - smoothstep(0.3, 0.8, fpm)));
     }
     if (under_lava) { rock_w = 0.0; }
     // A brook carries its own banks along: earth, gravel and stones over whatever rock lies below. Bare rock shows where the
@@ -3116,7 +3117,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
             br.a = vec4f(mix(br.a.rgb, mix(br.a.rgb, g.a.rgb, 0.6) * vec3f(0.93, 0.96, 1.0), veil), br.a.a);
             // (as an unbroken sheet the thatch of dry country was a brown stain with a clean rim: it is the same earth, strewn with
             // straw, darker at the foot of a bunch, and it thins out straw by straw)
-            if (bunchy > 0.01) {
+            // (the same at the rim of any bare patch: turf, moss and peat thin out over it, they don't end like a stain)
+            let strewn = max(bunchy, 0.85 * smoothstep(0.03, 0.45, bare_w) * (1.0 - tended.y) * (1.0 - smoothstep(0.3, 0.6, bs.b.w)) * (1.0 - smoothstep(0.10, 0.30, fpm)));
+            if (strewn > 0.01) {
                 let b1 = tnoise3(wp, 3, 0u, 0x851u).x * (1.0 - smoothstep(0.10, 0.30, fpm));
                 let b2 = tnoise3(wp, 11, 0u, 0x852u).x * (1.0 - smoothstep(0.03, 0.10, fpm));
                 let b3 = tnoise3(wp, 43, 0u, 0x853u).x * (1.0 - smoothstep(0.008, 0.035, fpm));
@@ -3125,7 +3128,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 let k = dot(br.a.rgb, vec3f(0.3, 0.6, 0.1));
                 var t = mix(br.a.rgb * 0.86, k * vec3f(1.22, 1.06, 0.66), 0.55 * straw);
                 t = mix(t, g.a.rgb * (1.0 + 0.7 * b3), 0.75 * foot);
-                g.a = vec4f(mix(g.a.rgb, t, 0.9 * bunchy), g.a.a);
+                g.a = vec4f(mix(g.a.rgb, t, 0.9 * strewn), g.a.a);
             }
             // (sand is poured over what lies under it: it fills every hollow, so its edge is a line on the ground. Let through
             // between the ripples, dark turf made rows of black specks far out into a dune)
