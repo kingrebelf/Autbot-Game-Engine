@@ -3008,7 +3008,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // sides, pale straw where it dries out, and dark peat water standing between them. (It was one brown carpet.)
         let peaty = smoothstep(0.09, 0.24, bs.e.z) * smoothstep(1.06, 1.18, bs.a.r / max(bs.a.g, 0.05)) * (1.0 - smoothstep(0.2, 0.5, bs.e.w)) * (1.0 - bare_w) * (1.0 - smoothstep(45.0, 110.0, dist)) * (1.0 - tended.y);
         // (and where hardly a blade stands the turf is a worn mat: thatch, moss and short green in spots, dark between them)
-        let mat = (1.0 - smoothstep(0.35, 0.60, bs.a.w)) * (1.0 - smoothstep(0.2, 0.5, bs.e.w)) * (1.0 - bare_w) * (1.0 - smoothstep(0.1, 0.4, forest)) * (1.0 - smoothstep(45.0, 110.0, dist)) * (1.0 - tended.y) * (1.0 - peaty);
+        let mat = (1.0 - 0.35 * smoothstep(0.35, 0.60, bs.a.w)) * (1.0 - smoothstep(0.2, 0.5, bs.e.w)) * (1.0 - bare_w) * (1.0 - smoothstep(0.1, 0.4, forest)) * (1.0 - smoothstep(45.0, 110.0, dist)) * (1.0 - tended.y) * (1.0 - peaty);
         if (peaty + mat > 0.01) {
             let m1 = tnoise3(wp, 1, 2u, 0x841u);
             let m2 = tnoise3(wp, 1, 0u, 0x842u);
@@ -4457,7 +4457,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // From the air: a mosaic of tall and short grass with clear edges, and tussocks, rushes and knee-high shrubs dotted
         // over it. A meadow with nothing between the tufts and the hummocks is green paint from 100 m up. (At most
         // three noise lookups and one of the texture.)
-        let aw = sward_far * smoothstep(mix(32.0, 18.0, tended.y), mix(95.0, 55.0, tended.y), dist);
+        let aw = sward_far * smoothstep(mix(24.0, 18.0, tended.y), mix(70.0, 55.0, tended.y), dist);
         if (aw > 0.01) {
             let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5, tended.y, G.sun_dir.xyz * rot);
             m.albedo *= mo.tint;
