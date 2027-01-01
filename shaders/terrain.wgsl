@@ -3079,7 +3079,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                         g += (c.dir * (0.95 * (h.id2 - 0.15)) + lean * 0.60 + s4.yzw * 0.30) * in_belt;
                         let gapd = (1.0 - smoothstep(0.02, 0.16 + 29.0 * fpm, h.d)) * smoothstep(0.1, 0.7, h.id2) * in_belt;
                         tip = in_belt * smoothstep(0.25, 0.8, fract(h.id * 5.1));
-                        crust *= 1.0 - 0.45 * gapd - 0.10 * in_belt * (1.0 - tip);
+                        crust *= 1.0 - 0.36 * gapd - 0.10 * in_belt * (1.0 - tip);
                     }
                     // the seam itself, a crack where nothing stands
                     let wide = 0.014 + 0.014 * stands + 0.5 * fpm;
@@ -3087,7 +3087,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                     tip = max(tip, seam * stands);
                     g += c.dir * (0.9 * stands * seam);
                     crust *= 1.0 + 0.16 * (c.id - 0.5) + 0.12 * s3.x + 0.10 * s4.x;
-                    crust = mix(crust, vec3f(1.06, 1.05, 1.03), 0.70 * tip);
+                    crust = mix(crust, vec3f(1.03, 1.02, 1.00), 0.42 * tip);
                     crust *= 1.0 - 0.40 * seam * (1.0 - stands);
                     // (salt blooms over the plate beside its seam)
                     crust = mix(crust, vec3f(1.0, 0.98, 0.94), 0.16 * see * exp2(-m_ / 0.10) * (0.5 + 0.5 * stands));
@@ -4601,7 +4601,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // Bare earth and level rock from some strides off: grit, crumbs and small stones, pale and dark, for as long as a pixel holds
     // them. (The scan has faded there, and what was left was smooth as clay.)
-    let gritty = max(rock_w * (1.0 - smoothstep(0.06, 0.15, slope)), max(bare_w, soil_w)) * (1.0 - sand_w) * (1.0 - snow_amt) * (1.0 - forest) * smoothstep(10.0, 28.0, dist) * (1.0 - smoothstep(0.12, 0.30, fpm)) * (1.0 - smoothstep(0.4, 0.7, bs.b.w));
+    // (not on the bed of standing water, which lies under silt: it speckled the whole pool)
+    let gritty = (1.0 - g_puddle) * select(1.0, smoothstep(wl - 0.02, wl + 0.16, h), wet_world) * max(rock_w * (1.0 - smoothstep(0.06, 0.15, slope)), max(bare_w, soil_w)) * (1.0 - sand_w) * (1.0 - snow_amt) * (1.0 - forest) * smoothstep(10.0, 28.0, dist) * (1.0 - smoothstep(0.12, 0.30, fpm)) * (1.0 - smoothstep(0.4, 0.7, bs.b.w));
     if (gritty > 0.01) {
         let a = tnoise3(wp, 3, 0u, 0x871u);
         let b = tnoise3(wp, 9, 0u, 0x872u);

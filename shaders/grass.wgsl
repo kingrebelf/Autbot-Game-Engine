@@ -345,7 +345,11 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
             // (a bog's grass stands in tussocks on the crowns of its hummocks, with bare moss between: terrain.wgsl, `peaty`. Thin
             // and even it was stubble)
             let boggy = smoothstep(0.09, 0.24, bs.e.z) * smoothstep(1.06, 1.18, bs.a.r / max(bs.a.g, 0.05));
-            if (boggy > 0.0) { amount *= mix(1.0, 0.04 + 1.30 * smoothstep(-0.02, 0.28, hummocks(wp).x + 0.10 * (rand_u(h0 + 41u) - 0.5)), boggy); }
+            if (boggy > 0.0) {
+                let crown = 1.34 * smoothstep(-0.02, 0.28, hummocks(wp).x + 0.10 * (rand_u(h0 + 41u) - 0.5));
+                // (none at all in the hollows: the few that stood there were stumps)
+                amount *= mix(1.0, select(0.0, crown, crown > 0.30), boggy);
+            }
             let pq = pool_field(wp, fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5, fbm3(wp, 5, 5u, 2u, 22u) * 0.5 + 0.5);
             amount *= 1.0 - (1.0 - 0.15 * pq.y) * smoothstep(0.80 - 0.5 * bs.e.z, 0.83 - 0.5 * bs.e.z, pq.x) * (1.0 - smoothstep(0.02, 0.07, slope));
         }
@@ -604,6 +608,8 @@ fn blade_vertex(blade: u32, k: u32, entry: u32, nv: u32) -> VOut {
     // A meadow in good heart closes over its soil: no short blades among the long ones.
     let lush = select(smoothstep(0.35, 0.95, amount) * (1.0 - bunch), 0.0, cb.wood || cb.mown || crop >= 0);
     height *= 1.0 + lush * (1.05 - 0.60 * r2);
+    // (a short blade of a tussock is a thin one: as wide as the long ones it was a stump cut off square)
+    if (crop < 0 && !cb.mown) { width *= mix(1.0, mix(0.45, 1.0, smoothstep(0.10, 0.42, height)), bunch); }
     if (culm) { height = height * 1.25 + 0.16 * tb.tall * sea.w; lean *= 0.35; width *= 0.42; }
     // (however rich the meadow, its grasses flower at about a man's hip, not over his head)
     let most = 0.95 * tb.tall * PL.bodies[0u].tint_a.w * sea.w;
