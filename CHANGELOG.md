@@ -1306,6 +1306,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   streets have damp and swept places and straw.
 - Downtown corners: a joint divides the paving of a block from the slabs of the pavement, which used to cut across each other.
 - Contact shade reads the lie of the ground right beside low edges: hardly a dark line is left along the foot of paths that lie on it.
+- Old towns: kitchen gardens are beds of dug earth with rows of cabbages, leeks, salad, seedlings and beans on poles
+  (`src/architect/gardens.rs`), two or three kinds to a bed and trodden gaps between them; they were flat olive slabs. Hedges have
+  an uneven outline, and boughs and gaps that still show from the air.
 - Old towns: footpaths between houses lie in the grass instead of on it: no step along them, earth as dull as the lawn's own, thin grass at their edges.
 - Old towns: ways to doors and yards of bare earth have no ruled edge any more, the grass closes over them, and they follow the land
   instead of standing out over a slope. An earth lane ends under the stones of the street it runs into. The bare strip along the foot of a house is left
@@ -3540,6 +3543,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
 
+### Market halls with something to sell
+- The counters under a market hall are board tables on trestles, some under a cloth that hangs in folds with a band along its hem, with baskets, crates, sacks, jars or folded cloth on them and more waiting below. They were plain boxes in one colour. The stalls on market squares and inside the hall have the same goods, under a roof of sewn cloth.
+- Restaurants after dark: brighter lamps, more light on the tables, darker walls.
+
 ### Guests and warm light in restaurants and cafes
 - People sit at some of the tables behind the windows, more of them in the evening, and each lamp throws a warm pool on its table and the floor. After dark these rooms are dimmer and warmer than shops.
 - After dark their walls and ceilings stand back to about half, so the lamps and the tables under them carry the picture. The guests have full bodies from every side of the street, clothes that stand out from the panelling, and we see faces on one side of a table and backs of heads on the other.
@@ -3900,6 +3907,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Dead trunks end in long splinters and have drying cracks and more bark left; sprays at a crown's rim hang on twigs further off too; willow curtains have gaps.
 - Leaves keep their shape in the wind: in a gust the tip of a leaf was blown further than its stalk, which drew the leaves of near bushes and saplings out into flat streaks and off their twigs. Wood, twigs and leaves now sway as one, and each leaf flutters in its own time. Near spruces have twice the shoots, with shorter needles.
 - Spruce twigs up close: needles two centimetres long and a millimetre wide stand all round the twig, each its own green and paler from below; before, they were as long as a finger. Sapling leaves are a duller olive, and tufts of dry grass no longer glow like lamps against a low sun.
+- Low plants no longer glow gold in a meadow that lies in the shade of a hill at sunset. Tufts of tall and dry grass have blades of 2 to 4 mm and differ in height, width and lean. Living grass lets more of a low sun through. Willow leaves differ in length and angle, and boughs right before the eye show their bark.
 - A leaf too near the eye for its size goes as a whole; before, it filled a corner of the view as a brown plank or hung there
   half see-through. Leaves at arm's length show their finer veins and a pale cut edge.
 

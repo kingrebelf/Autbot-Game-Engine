@@ -139,6 +139,11 @@ impl Kb {
         self.m.vert_ex(p, n, m.col, if m.tint { 1.0 } else { 0.0 }, uv, m.id, ao, m.layer >> 8, m.layer)
     }
 
+    /// One corner of something that grows (gardens.rs).
+    pub fn leaf_vert(&mut self, p: Vec3, n: Vec3, uv: [f32; 2], m: &Mat, ao: f32) -> u32 {
+        self.v(p, n, uv, m, ao)
+    }
+
     /// A quad with its own uvs; wound to face `n`.
     pub fn quad_uv(&mut self, p: [Vec3; 4], uv: [[f32; 2]; 4], n: Vec3, m: &Mat, ao: [f32; 4]) {
         let face = (p[1] - p[0]).cross(p[2] - p[0]) + (p[2] - p[0]).cross(p[3] - p[0]);
@@ -272,7 +277,7 @@ impl Kb {
             .map(|&(g, t, x, pull)| {
                 let side = Vec3::Y.cross(t);
                 // (nobody holds the shears quite level: the top rises and falls by a hand's breadth over some metres)
-                let h = h * (1.0 + 0.05 * (x * 0.55 + g.x * 0.3).sin() + 0.03 * (x * 1.7).sin());
+                let h = h * (1.0 + 0.05 * (x * 0.55 + g.x * 0.3).sin() + if h > 1.0 { 0.055 } else { 0.03 } * (x * 1.7 + 0.8 * (x * 0.9).sin()).sin());
                 std::array::from_fn(|k| {
                     let (u, v) = RING[k];
                     let p = g + side * (u * w * pull) + Vec3::Y * (v * h * if v > 0.5 { 1.0 - 0.6 * (1.0 - pull) * (1.0 - pull) } else { 1.0 });
@@ -506,7 +511,8 @@ impl KitSpec {
 #[path = "kit_building.rs"]
 mod kit_building;
 pub use kit_building::{Tread, approach, building, FAR_PUNCHED, FAR_RIBBON, far_tower, far_windows, garage_drive, garages, gate_head, sign_spots};
-use kit_building::{R, roof_plane};
+pub(in crate::architect) use kit_building::R;
+use kit_building::roof_plane;
 
 // ------------------------------------------------------------------ roads
 
@@ -1021,21 +1027,8 @@ pub fn prop_m(s: &PropSpec) -> (Mesh, Vec3, f32) {
                     k.aabb(Vec3::new(x - 0.05, 0.0, z - 0.05), Vec3::new(x + 0.05, if z < 0.0 { 2.2 } else { 2.0 }, z + 0.05), &wood);
                 }
             }
-            k.aabb(Vec3::new(-1.25, 0.85, -0.75), Vec3::new(1.25, 0.95, 0.1), &wood);
-            k.aabb(Vec3::new(-1.2, 0.0, -0.7), Vec3::new(1.2, 0.85, -0.65), &Mat::new(M_TIMBER, [0.4, 0.3, 0.2]));
-            let cloth = Mat::new(M_PAINT, r.pick(&[[0.75, 0.2, 0.15], [0.2, 0.35, 0.6], [0.8, 0.65, 0.3], [0.3, 0.5, 0.3]]));
-            let white = Mat::new(M_PAINT, [0.9, 0.88, 0.82]);
-            for i in 0..6 {
-                let x0 = -1.35 + i as f32 * 0.45;
-                let m = if i % 2 == 0 { cloth } else { white };
-                roof_plane(&mut k, Vec3::new(x0, 2.25, -1.1), Vec3::new(x0 + 0.45, 2.25, -1.1), Vec3::new(x0 + 0.45, 2.05, 0.8), Vec3::new(x0, 2.05, 0.8), 0.02, &m, &m, &m);
-            }
-            let goods = [[0.75, 0.3, 0.1], [0.55, 0.6, 0.2], [0.7, 0.55, 0.3], [0.6, 0.15, 0.15]];
-            for i in 0..5 {
-                let x = -1.0 + i as f32 * 0.5;
-                let c = r.pick(&goods);
-                k.aabb(Vec3::new(x - 0.2, 0.95, -0.6), Vec3::new(x + 0.2, 1.1 + r.range(0.0, 0.1), -0.2), &Mat::new(M_WOOD, c));
-            }
+            kit_building::kit_market::counter(&mut k, &mut r, Vec3::new(0.0, 0.0, -0.30), 1.14, 0.42, false);
+            kit_building::kit_market::canopy(&mut k, &mut r, [-1.38, 1.38], [-1.1, 0.8], [2.33, 2.11]);
             (k.m, Vec3::new(2.8, 2.3, 2.0), 1.15)
         }
         "bench" => {
@@ -1163,7 +1156,7 @@ pub fn fence(s: &FenceSpec) -> Mesh {
     let pts: Vec<Vec3> = s.posts.iter().map(|p| Vec3::from(*p)).collect();
     let mut r = R(s.seed | 1);
     if matches!(s.kind.as_str(), "hedge" | "low_hedge") {
-        let (h, w, rough, col) = if s.kind == "hedge" { (1.5 + r.range(-0.15, 0.2), 0.5 + r.range(0.0, 0.15), 0.11, [0.165, 0.24, 0.11]) } else { (0.6 + r.range(-0.08, 0.1), 0.30 + r.range(0.0, 0.08), 0.06, [0.165, 0.24, 0.115]) };
+        let (h, w, rough, col) = if s.kind == "hedge" { (1.5 + r.range(-0.15, 0.2), 0.5 + r.range(0.0, 0.12), 0.17, [0.165, 0.24, 0.11]) } else { (0.6 + r.range(-0.08, 0.1), 0.30 + r.range(0.0, 0.08), 0.06, [0.165, 0.24, 0.115]) };
         k.hedge(&pts, h, w, rough, 1.0, &Mat::new(M_HEDGE, col), &mut r);
         return k.m;
     }
@@ -1717,6 +1710,17 @@ mod tests {
         for kind in ["tree_pit", "tree_pit_staked", "mulch", "mulch_staked"] {
             let m = fence(&FenceSpec { kind: kind.into(), posts: vec![[0.0; 3], [0.75, 0.0, 0.0]], seed: 9 });
             assert!(!m.indices.is_empty() && m.vertices.iter().all(|v| Vec2::new(v.pos[0], v.pos[2]).length() < 1.2), "{kind}");
+        }
+    }
+
+    /// Halls hold up to forty stalls, squares a dozen.
+    #[test]
+    fn market_stalls_are_light() {
+        for seed in 0..4 {
+            let m = prop_m(&PropSpec { kind: "market_stall".into(), era: "medieval".into(), seed }).0;
+            let (lo, hi) = m.bounds();
+            println!("stall {seed}: {} triangles, {lo} {hi}", m.triangles());
+            assert!(m.triangles() < 2500 && lo.y > -0.01 && hi.y < 2.35 && lo.x > -1.45 && hi.x < 1.45);
         }
     }
 
