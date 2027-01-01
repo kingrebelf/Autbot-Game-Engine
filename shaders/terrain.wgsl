@@ -2861,7 +2861,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (bio && dist < 300.0 && ((bs.b.w > 0.12 && bs.b.w < 0.88) || (bs.e.w > 0.3 && bs.e.w < 0.7))) {
         seam_n = 0.30 * tnoise3(wp, 1, 1u, 0x854u).x * (1.0 - smoothstep(0.5, 1.5, fpm)) + 0.26 * tnoise3(wp, 3, 0u, 0x855u).x * (1.0 - smoothstep(0.08, 0.3, fpm)) + 0.30 * tnoise3(wp, 23, 0u, 0x856u).x * (1.0 - smoothstep(0.015, 0.05, fpm));
     }
-    let arid = smoothstep(0.35, 0.65, bs.e.w + 0.5 * seam_n);
+    let arid = smoothstep(0.35, 0.65, bs.e.w + 0.5 * seam_n * (1.0 - smoothstep(0.04, 0.12, abs(bs.e.w - 0.5))));
     let flat_g = 1.0 - smoothstep(0.03, 0.09, slope);
     let sandy_g = select(0.0, 1.0, bs.b.w + seam_n > 0.5);
     // (a salt pan is hard crust: no ripples run over it)
@@ -3032,7 +3032,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let bfar = smoothstep(25.0, 200.0, dist);
         bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10 + 0.22 * cured * hollow + 2.2 * tongues);
         // (the grass of dry country stands in bunches, with the bare earth between them under a litter of straw: see below)
-        let bunchy = smoothstep(0.15, 0.45, bs.e.w) * (1.0 - tended.y) * (1.0 - smoothstep(0.10, 0.30, fpm)) * (1.0 - 0.85 * smoothstep(0.35, 0.75, bs.a.w));
+        let bunchy = smoothstep(0.15, 0.45, bs.e.w) * (1.0 - tended.y) * (1.0 - smoothstep(0.10, 0.30, fpm)) * (1.0 - 0.9 * smoothstep(0.30, 0.70, bs.a.w));
         if (bunchy > 0.01) { bare_w = max(bare_w, 0.004); }
         bare_w *= 1.0 - 0.85 * verge;
         if (bare_w > 0.0) {
@@ -3127,7 +3127,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 let straw = smoothstep(0.0, 0.40, 0.8 * b3 + 0.5 * b2);
                 let k = dot(br.a.rgb, vec3f(0.3, 0.6, 0.1));
                 // (under a stand of green grass the earth lies in its shade)
-                var t = mix(br.a.rgb * mix(0.86, 0.50, smoothstep(0.45, 0.80, bs.a.w)), k * vec3f(1.22, 1.06, 0.66), 0.55 * straw);
+                var t = mix(br.a.rgb * mix(0.86, 0.50, smoothstep(0.22, 0.65, bs.a.w)), k * vec3f(1.22, 1.06, 0.66), 0.55 * straw);
                 t = mix(t, g.a.rgb * (1.0 + 0.7 * b3), 0.75 * foot);
                 g.a = vec4f(mix(g.a.rgb, t, 0.9 * strewn), g.a.a);
             }
