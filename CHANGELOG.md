@@ -4079,6 +4079,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   another instead of side by side like hatching.
 - People: the sleeves of jackets, coats, hoodies and sweaters hang from the shoulder to the cuff as cut tubes and no longer
   follow the muscles of the arm like paint. Hoodies and sweaters, smooth as rubber until now, fall in a few soft round folds.
+- People: fewer strands of long hair hang inside a hood: hair that was pulled back once on its way down now still gets over the
+  hood's edge, and the simulation lifts hair that hangs deeper than the points it follows (in a count of 64 people, half as many).
 
 ## 0.1.0
 
