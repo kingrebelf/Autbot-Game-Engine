@@ -2855,9 +2855,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let peb_l = select(G_PEBBLES, G_SHINGLE, wet_world && h < wl + 3.0 + var2);
     // (dry country: stones on hard sand, and mud in the flats that has cracked in the sun; dunes and beaches:
     // ripples where the wind packs the sand, loose sand elsewhere)
-    let arid = smoothstep(0.35, 0.65, bs.e.w);
+    // (which of them lies here is known a stride apart at best: asked with a plain threshold, sand met clay along ruled lines)
+    var fray = 0.0;
+    if (bio && dist < 300.0 && ((bs.b.w > 0.12 && bs.b.w < 0.88) || (bs.e.w > 0.3 && bs.e.w < 0.7))) {
+        fray = 0.30 * tnoise3(wp, 1, 1u, 0x854u).x * (1.0 - smoothstep(0.5, 1.5, fpm)) + 0.26 * tnoise3(wp, 3, 0u, 0x855u).x * (1.0 - smoothstep(0.08, 0.3, fpm)) + 0.30 * tnoise3(wp, 23, 0u, 0x856u).x * (1.0 - smoothstep(0.015, 0.05, fpm));
+    }
+    let arid = smoothstep(0.35, 0.65, bs.e.w + 0.5 * fray);
     let flat_g = 1.0 - smoothstep(0.03, 0.09, slope);
-    let sandy_g = select(0.0, 1.0, bs.b.w > 0.5);
+    let sandy_g = select(0.0, 1.0, bs.b.w + fray > 0.5);
     // (a salt pan is hard crust: no ripples run over it)
     let salty = sandy_g > 0.5 && bs.e.w > 0.7 && dot(bs.b.rgb, vec3f(0.3, 0.6, 0.1)) > 0.53;
     let bare_l1 = select(select(G_SOIL, G_DESERT, arid > 0.5), select(G_SAND, G_DESERT, salty), sandy_g > 0.5);
@@ -3025,16 +3030,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (and wider still further off, where one pixel spans the whole fringe)
         let bfar = smoothstep(25.0, 200.0, dist);
         bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10 + 0.22 * cured * hollow + 2.2 * tongues);
-        // (the grass of dry country stands in bunches with bare earth between them, the more bare the nearer the edge: as an
-        // unbroken sheet it was a brown stain on the ground)
+        // (the grass of dry country stands in bunches, with the bare earth between them under a litter of straw: see below)
         let bunchy = smoothstep(0.15, 0.45, bs.e.w) * (1.0 - tended.y) * (1.0 - smoothstep(0.10, 0.30, fpm)) * (1.0 - 0.6 * smoothstep(0.35, 0.7, bs.a.w));
-        if (bunchy > 0.01 && bare_w < 0.99) {
-            let b1 = tnoise3(wp, 3, 0u, 0x851u).x;
-            let b2 = tnoise3(wp, 11, 0u, 0x852u).x * (1.0 - smoothstep(0.03, 0.10, fpm));
-            let b3 = tnoise3(wp, 1, 1u, 0x853u).x;
-            let gaps = smoothstep(-0.10, 0.16, 0.8 * b1 + 0.6 * b2 + 0.5 * b3 + 0.5 * bare_w - 0.04);
-            bare_w = mix(bare_w, max(bare_w * (0.55 + 0.45 * gaps), 0.92 * gaps), bunchy);
-        }
+        if (bunchy > 0.01) { bare_w = max(bare_w, 0.004); }
         bare_w *= 1.0 - 0.85 * verge;
         if (bare_w > 0.0) {
             var br: GroundTex;
@@ -3116,6 +3114,19 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // patches in grassland fade like soil ones).
             let veil = smoothstep(25.0, 160.0, dist) * smoothstep(0.02, 0.35, bs.a.w);
             br.a = vec4f(mix(br.a.rgb, mix(br.a.rgb, g.a.rgb, 0.6) * vec3f(0.93, 0.96, 1.0), veil), br.a.a);
+            // (as an unbroken sheet the thatch of dry country was a brown stain with a clean rim: it is the same earth, strewn with
+            // straw, darker at the foot of a bunch, and it thins out straw by straw)
+            if (bunchy > 0.01) {
+                let b1 = tnoise3(wp, 3, 0u, 0x851u).x * (1.0 - smoothstep(0.10, 0.30, fpm));
+                let b2 = tnoise3(wp, 11, 0u, 0x852u).x * (1.0 - smoothstep(0.03, 0.10, fpm));
+                let b3 = tnoise3(wp, 43, 0u, 0x853u).x * (1.0 - smoothstep(0.008, 0.035, fpm));
+                let foot = smoothstep(0.02, 0.45, 0.9 * b1 + 0.45 * b2 + 0.25 * b3);
+                let straw = smoothstep(0.0, 0.40, 0.8 * b3 + 0.5 * b2);
+                let k = dot(br.a.rgb, vec3f(0.3, 0.6, 0.1));
+                var t = mix(br.a.rgb * 0.86, k * vec3f(1.22, 1.06, 0.66), 0.55 * straw);
+                t = mix(t, g.a.rgb * (1.0 + 0.7 * b3), 0.75 * foot);
+                g.a = vec4f(mix(g.a.rgb, t, 0.9 * bunchy), g.a.a);
+            }
             // (sand is poured over what lies under it: it fills every hollow, so its edge is a line on the ground. Let through
             // between the ripples, dark turf made rows of black specks far out into a dune)
             let hb = hblend(g, br, mix(bare_w, smoothstep(0.15, 0.65, bare_w), smoothstep(0.4, 0.6, bs.b.w)));
