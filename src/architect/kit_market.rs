@@ -69,7 +69,10 @@ fn sack(k: &mut Kb, r: &mut R, at: Vec3, a: f32, h: f32) {
 
 fn jar(k: &mut Kb, r: &mut R, at: Vec3, a: f32, h: f32) {
     let c = r.pick(&[[0.40, 0.27, 0.20], [0.30, 0.22, 0.17], [0.52, 0.50, 0.44], [0.30, 0.36, 0.33]]);
-    k.spun(at, &[(a * 0.62, 0.0), (a * 0.98, h * 0.45), (a * 0.80, h * 0.82), (a * 0.52, h * 0.92), (a * 0.62, h), (0.0, h * 0.94)], 10, [1.0; 2], &plain(shade(c, r.range(0.85, 1.1)), 0.45));
+// (foot, belly, shoulder, neck and lip, with enough sides to look thrown on a wheel)
+    let prof = [(0.58, 0.0), (0.90, 0.25), (1.0, 0.50), (0.88, 0.73), (0.52, 0.89), (0.63, 1.0), (0.42, 0.93)].map(|(x, y): (f32, f32)| (a * x, h * y));
+    k.spun(at, &prof, 12, [1.0; 2], &plain(shade(c, r.range(0.85, 1.1)), 0.45));
+    k.spun(at + Vec3::Y * h * 0.91, &[(a * 0.47, 0.0), (0.0, 0.001)], 5, [1.0; 2], &plain([0.05, 0.04, 0.03], 1.0));
 }
 
 /// Lengths of cloth, folded and laid on each other.
@@ -140,9 +143,16 @@ fn goods(k: &mut Kb, r: &mut R, p: Vec3, trade: usize) {
 }
 
 /// The stock of an open shop: on its counters (`tops`) and on shelves (`shelves`, 0.28 m deep, 0.41 m clear) behind them.
-/// Each is a line from one end to the other, in the middle of the board.
-pub(in crate::architect) fn stock(k: &mut Kb, r: &mut R, tops: &[[Vec3; 2]], shelves: &[[Vec3; 2]]) {
-    let trade = (r.f() * 4.0) as usize;
+/// Each is a line from one end to the other, in the middle of the board. `deals_in` is the trade on the sign, "" = any.
+pub(in crate::architect) fn stock(k: &mut Kb, r: &mut R, deals_in: &str, tops: &[[Vec3; 2]], shelves: &[[Vec3; 2]]) {
+    let any = (r.f() * 4.0) as usize;
+    let trade = match deals_in {
+        "greengrocer" | "grocer" | "bakery" | "butcher" | "fishmonger" | "cheesemonger" | "basket_maker" => 0,
+        "potter" | "apothecary" | "taberna_wine" | "wine_shop" | "thermopolium" | "cookshop" | "wine_bar" => 1,
+        "draper" | "clothier" | "tailor" | "weaver" | "fuller" => 2,
+        "" => any,
+        _ => 3,
+    };
     let along = |l: &[Vec3; 2], step: f32| {
         let (d, n) = (l[1] - l[0], ((l[1] - l[0]).length() / step).floor().max(1.0) as usize);
         let from = l[0];
@@ -157,13 +167,16 @@ pub(in crate::architect) fn stock(k: &mut Kb, r: &mut R, tops: &[[Vec3; 2]], she
     }
     for l in shelves {
         // (a shelf holds one kind of thing, with gaps where some were sold)
-        let cloth = if trade == 2 { r.chance(0.85) } else { r.chance(0.15) };
-        for p in along(l, if cloth { 0.40 } else { 0.25 }) {
+        let cloth = trade == 2 || (trade == 3 && r.chance(0.3));
+        let food = trade == 0 && r.chance(0.6);
+        for p in along(l, if cloth { 0.40 } else if food { 0.34 } else { 0.25 }) {
             if r.chance(0.18) {
                 continue;
             }
             if cloth {
                 bolts(k, r, p, 0.17, 0.125);
+            } else if food {
+                basket(k, r, p, 0.125, 0.11);
             } else {
                 let (a, h) = (r.range(0.075, 0.110), r.range(0.15, 0.32));
                 jar(k, r, p, a, h);

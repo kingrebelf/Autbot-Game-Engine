@@ -2825,9 +2825,11 @@ fn awning(k: &mut Kb, f: &Fr, u: [f32; 2], y: f32, deep: f32, a: &Mat, b: &Mat) 
         k.quad_uv(v, uv, f.n, m, [1.0; 4]);
         k.quad_uv(v.map(|v| v - f.n * 0.01), uv, -f.n, m, [0.6; 4]);
     }
-    let iron = Mat::new(M_METAL, [0.2, 0.2, 0.2]);
+    let old = a.id != M_PAINT;
+    let iron = if old { Mat::new(M_WOOD, [0.34, 0.25, 0.17]).layer(1) } else { Mat::new(M_METAL, [0.2, 0.2, 0.2]) };
+    let thick = if old { 0.05 } else { 0.03 };
     for e in u {
-        k.beam(f.at(e, y - drop - 0.02, deep - 0.03), f.at(e, y - drop - 0.25, 0.0), f.t, 0.03, 0.03, &iron);
+        k.beam(f.at(e, y - drop - 0.02, deep - 0.03), f.at(e, y - drop - 0.25, 0.0), f.t, thick, thick, &iron);
     }
 }
 
@@ -9055,10 +9057,11 @@ fn insula(k: &mut Kb, c: &Cx, r: &mut R) {
         for o in ops.iter().filter(|o| matches!(o.kind, K::Void(_))) {
             // each shop: a dark interior, a masonry counter, an awning on some
             let g = f.shift(0.0, -0.7);
-            panel(k, &g, [o.u0, o.u1], [o.y0, o.y1], 0.0, &Mat::new(M_WOOD, [0.15, 0.1, 0.07]));
+            panel(k, &g, [o.u0, o.u1], [o.y0, o.y1 + 0.2], 0.0, &Mat::new(M_WOOD, [0.20, 0.145, 0.10]).layer(1));
             slab(k, &g, [o.u0, o.c() + 0.2], [0.05, 0.95], [0.1, 0.65], &st.sill);
+            kit_market::stock(k, r, "", &[[g.at(o.u0 + 0.05, 0.95, 0.40), g.at(o.c() + 0.15, 0.95, 0.40)]], &[]);
             if r.chance(0.5) {
-                let a = Mat::new(M_PAINT, r.pick(&[[0.62, 0.25, 0.18], [0.72, 0.58, 0.32], [0.35, 0.42, 0.4]]));
+                let a = crate::architect::furniture::fabric(r.pick(&[[0.44, 0.20, 0.17], [0.56, 0.47, 0.30], [0.30, 0.36, 0.34]]));
                 awning(k, f, [o.u0 - 0.2, o.u1 + 0.2], fh - 0.45, 1.1, &a, &a);
             }
         }
@@ -9372,7 +9375,8 @@ fn stall_shop(k: &mut Kb, c: &Cx, r: &mut R) {
     wall(k, &st, &f, c.w, 0.0, c.body, &ops, &st.wall_mat);
     // inside: a dark back with shelves of goods, a counter with a gap at the door
     let g = f.shift(c.w * 0.5 - ow * 0.5, -0.9);
-    panel(k, &g, [0.0, ow], [0.05, oh], 0.0, &Mat::new(M_WOOD, [0.16, 0.11, 0.08]));
+    // (up to above the soffit of the opening: no strip of sky over it)
+    panel(k, &g, [-0.02, ow + 0.02], [0.0, oh + 0.25], 0.0, &Mat::new(M_WOOD, [0.20, 0.145, 0.10]).layer(1));
     let board = Mat::new(M_WOOD, [0.36, 0.27, 0.18]).layer(1);
     let mut shelves = vec![];
     for i in 0..3 {
@@ -9384,14 +9388,14 @@ fn stall_shop(k: &mut Kb, c: &Cx, r: &mut R) {
         shelves.push([g.at(0.10, y + 0.04, 0.145), g.at(ow - 0.10, y + 0.04, 0.145)]);
     }
     let mut tops = vec![];
-    for u in [[0.02, ow * 0.5 - 0.5], [ow * 0.5 + 0.5, ow - 0.02]] {
+    for u in [[0.0, ow * 0.5 - 0.5], [ow * 0.5 + 0.5, ow]] {
         slab(k, &g, u, [0.05, 0.85], [0.35, 0.88], &st.plinth);
-        slab(k, &g, [u[0] - 0.02, u[1] + 0.02], [0.85, 0.92], [0.3, 0.98], &board);
+        slab(k, &g, [u[0].max(0.02) - 0.02, (u[1] + 0.02).min(ow)], [0.85, 0.92], [0.3, 0.98], &board);
         for d in [0.47, 0.80] {
             tops.push([g.at(u[0], 0.92, d), g.at(u[1], 0.92, d)]);
         }
     }
-    kit_market::stock(k, r, &tops, &shelves);
+    kit_market::stock(k, r, &s.trade, &tops, &shelves);
     let c1 = crate::architect::furniture::fabric(r.pick(&[[0.44, 0.20, 0.17], [0.24, 0.31, 0.40], [0.56, 0.47, 0.30]]));
     // the name is painted on the wall over the awning
     if c.body > oh + 0.62 {
