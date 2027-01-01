@@ -956,7 +956,7 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     const SIDES: usize = 32;
     let side = |q: Vec3| ((q.x.atan2(q.z - 0.35 * ward.body.unit) / std::f32::consts::TAU + 1.0) * SIDES as f32) as usize % SIDES;
     let mut brim = [f32::MAX; SIDES];
-    if fine.small {
+    if fine.small && tuck {
         for (p, ..) in pieces.iter().filter(|(p, ..)| super::profile::slot(&p.name) == "legs") {
             let mut top = [f32::MIN; SIDES];
             p.pos.iter().for_each(|q| top[side(*q)] = top[side(*q)].max(q.y));
@@ -1003,7 +1003,8 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         let worn = |p: &Piece| !["shoes", "boots", "sandals", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat");
         for l in (0..n).rev() {
             // (a scarf lies loosely on what it is worn over: pressed in by it, a sweater went down through the shirt)
-            let above: Vec<[Vec3; 3]> = out.iter().zip(&layers).filter(|(p, k)| **k > l && worn(p) && p.name != "scarf").flat_map(|(p, _)| p.tris.iter().map(|t| t.map(|i| p.pos[i as usize]))).collect();
+            // (and so does the strap of a bag: a jacket pressed in under it let the shirt out beside the collar)
+            let above: Vec<[Vec3; 3]> = out.iter().zip(&layers).filter(|(p, k)| **k > l && worn(p) && !matches!(p.name.as_str(), "scarf" | "bag")).flat_map(|(p, _)| p.tris.iter().map(|t| t.map(|i| p.pos[i as usize]))).collect();
             for ((p, _), room) in out.iter_mut().zip(&layers).zip(&mut room).filter(|((p, k), _)| **k == l && worn(p)) {
                 if !fine.small {
                     super::drape::drop_under(p, &above, &ward.nrm);
@@ -1023,8 +1024,11 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         bare.clear(p, &ward.covered, room);
     }
     heels_in(&mut out);
-    even_waists(&mut out, fine.small);
-    if fine.small {
+    // (only what is tucked in is led in there: a T-shirt that hangs over the trousers was torn open across the belly)
+    if !fine.small || tuck {
+        even_waists(&mut out, fine.small);
+    }
+    if fine.small && tuck {
         // (led in under the trousers, and never far into the skin for it: a round belly's edge is narrower than what is below)
         for p in out.iter_mut().filter(|p| super::profile::slot(&p.name) == "top") {
             bare.clear(p, &ward.covered, &[]);
@@ -1499,7 +1503,7 @@ fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
     let mut b = Bit::default();
     // the strap: over one shoulder, across chest and back, to the bag on the other hip
     let n = if fine.small { 22 } else { 8 };
-    let strap = f.strap(|q| q.x * s - (0.95 - 0.54 * (5.6 - q.y)), |q| q.y > 0.55, 2.4, n * 2, 0.032, 0.0075);
+    let mut strap = f.strap(|q| q.x * s - (0.95 - 0.54 * (5.6 - q.y)), |q| q.y > 0.55, 2.4, n * 2, 0.032, 0.0075);
     // the bag is a thing of its own shape that hangs beside the hip, not a sheet on it: laid on the body it was warped like one
     if let (Some(at), false) = (f.at(Vec2::new(-s * 2.5, 0.95)), strap.pos.is_empty()) {
         let k = ward.body.unit / 0.1;
@@ -1513,6 +1517,18 @@ fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
         let (top, high, deep) = (ends[0].y.max(ends[1].y) + 0.030 * k, 0.23 * k, 0.036 * k);
         // (clear of the widest place behind it)
         let back = (0..=8).flat_map(|i| (0..=8).map(move |j| [-s * (1.5 + 0.25 * i as f32), 0.9 - 0.15 * j as f32])).filter_map(|q| f.at(Vec2::from(q))).filter(|q| (along.dot(q.p) - mid).abs() < wide).map(|q| out.dot(q.p)).fold(out.dot(at.p), f32::max) + 0.004;
+        // (the strap leaves the body for the bag over its last hand's breadth: it ended on the jacket, a gap away from it)
+        let rows = strap.pos.len() / 5;
+        let tail = rows / 6;
+        for (end, x) in [(0, a), (rows - 1, c)] {
+            let to = along * (mid + (x - mid).signum() * wide * 0.62) + out * (back + deep * 0.9) + Vec3::Y * (top - 0.012 * k);
+            let by = to - ends[(end > 0) as usize];
+            for i in 0..tail {
+                let row = if end == 0 { i } else { end - i };
+                let w = (1.0 - i as f32 / tail as f32).powi(2);
+                strap.pos[row * 5..row * 5 + 5].iter_mut().for_each(|q| *q += by * w);
+            }
+        }
         let round = if fine.small { 28 } else { 12 };
         let bow = |x: f32| x.signum() * x.abs().powf(0.42);
         // (how far down, how deep, how wide)
