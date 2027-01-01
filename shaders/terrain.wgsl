@@ -2559,6 +2559,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     rock_w = max(rock_w, smoothstep(0.30, 0.40, tri_slope + 0.06 * (var2 - 0.5)) * (1.0 - tended.y) * (1.0 - bs.b.w));
     rock_w = frayed(rock_w, fray_r - 0.4 * bed, max(mid, rill_w));
     // (a lava field has a look of its own, laid over everything further down: nothing of the rock and scree under it shows)
+    // (blown sand, gravel and crust end in tongues and thin sheets, with islands of one in the other: with a smooth outline they
+    // were spilt paint, seen from the air above all)
+    var tongues = 0.0;
+    if (bio && dist > 2.0 && dist < 900.0 && max(bs.b.w, bs.e.w) > 0.3) {
+        tongues = (0.16 * tnoise3(wp, 1, 2u, 0x831u).x * (1.0 - smoothstep(0.8, 2.5, fpm)) + 0.13 * tnoise3(wp, 1, 0u, 0x832u).x * (1.0 - smoothstep(0.25, 0.8, fpm)) + 0.10 * tnoise3(wp, 5, 0u, 0x833u).x * (1.0 - smoothstep(0.05, 0.2, fpm))) * smoothstep(0.3, 0.6, max(bs.b.w, bs.e.w));
+    }
     let under_lava = bio && i.clim.z > 0.38 && slope < 0.30 && tended.x <= 0.0 && (!VOLC_CODE || g_volc.x >= 1.0) && (!wet_world || h > wl + 1.5);
     if (under_lava) { rock_w = 0.0; }
     // A brook carries its own banks along: earth, gravel and stones over whatever rock lies below. Bare rock shows where the
@@ -2613,7 +2619,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // widens and it covers less, where the biome has grass to show between them; nobody leaves stones in a lawn)
     if (bio) {
         let pf = smoothstep(25.0, 200.0, dist) * smoothstep(0.02, 0.35, bs.a.w);
-        peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10 - 0.14 * pf, 0.10 + 0.14 * pf, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * mix(0.9, 0.5, pf) * (1.0 - tended.y));
+        peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10 - 0.14 * pf, 0.10 + 0.14 * pf, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x) + 2.0 * tongues) * mix(0.9, 0.5, pf) * (1.0 - tended.y));
     }
     // (a coast of sand is sand down to the water, with shingle on a stretch here and there: a few stones laid over all of it
     // by their height came up in the troughs of the ripples, patches of black combs all over the beach)
@@ -2932,11 +2938,6 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (the edge is ragged, grass thinning over a few metres rather than a cut line: var1 roughs it up)
         // (and wider still further off, where one pixel spans the whole fringe)
         let bfar = smoothstep(25.0, 200.0, dist);
-        // (blown sand ends in tongues and thin sheets with islands of what it covers: one smooth outline was spilt paint)
-        var tongues = 0.0;
-        if (bs.b.w > 0.05 && bs.a.w > 0.0 && dist > 2.0 && dist < 900.0) {
-            tongues = (0.16 * tnoise3(wp, 1, 2u, 0x831u).x * (1.0 - smoothstep(0.8, 2.5, fpm)) + 0.13 * tnoise3(wp, 1, 0u, 0x832u).x * (1.0 - smoothstep(0.25, 0.8, fpm)) + 0.10 * tnoise3(wp, 5, 0u, 0x833u).x * (1.0 - smoothstep(0.05, 0.2, fpm))) * smoothstep(0.05, 0.35, bs.b.w);
-        }
         bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10 + 0.22 * cured * hollow + 2.2 * tongues);
         bare_w *= 1.0 - 0.85 * verge;
         if (bare_w > 0.0) {
