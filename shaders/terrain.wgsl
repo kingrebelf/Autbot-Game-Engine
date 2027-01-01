@@ -1980,7 +1980,7 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32) -> Pavement {
     // the joints
     let jw = 1.0 - smoothstep(0.10, 0.45, px);
     if (jw > 0.0) {
-        let bend = vec2f(b1.y, b1.w) * 2.0 + vec2f(0.35 * b2.x + 0.16 * c1.y, 0.16 * c1.x + 0.35 * b2.y) + vec2f(c3.y, c3.w) * 0.05;
+        let bend = vec2f(b1.y, b1.w) * 2.0 + vec2f(0.35 * b2.x + 0.16 * c1.y, 0.16 * c1.x + 0.35 * b2.y) + vec2f(c3.y, c3.w) * 0.014;
         let p = (at + bend) * (1.0 / wrap);
         let j = vec2f(dot(p, vec2f(71.0, 23.0)), dot(p, vec2f(-29.0, 103.0)));
         let gap = vec2f(wrap / 74.6, wrap / 107.0);
