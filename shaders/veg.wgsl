@@ -1694,7 +1694,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         frost = max(frost, chip);
         // (a few are slabs as long as a forearm, most are crumbs; some lie flat as tiles)
         let big = rand_u(sid * 89u + 13u);
-        vp *= 1.0 + 1.7 * chip * big * big * big * big;
+        vp *= 1.0 + 1.3 * chip * big * big * big * big;
         vp.y *= 1.0 - 0.40 * chip * rand_u(sid * 97u + u32(v.uv.x * 16.0 + 0.5) * 131u);
         vp = vec3f(vp.x * (1.0 + 0.25 * frost), vp.y * (1.0 - 0.35 * frost) - 0.007 * frost, vp.z);
     }
@@ -2565,8 +2565,15 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         }
         // (a pebble split by frost: each part of the round mesh takes the direction of the nearest of its own fourteen faces)
         if (layer == SURF_ROCK && i.color.b < -0.05) {
-            let face = split_face(i.seed * 61u + u32(i.uv.x * 16.0 + 0.5) * 7919u, m.normal).xyz;
-            m.normal = normalize(mix(m.normal, face, -0.90 * i.color.b));
+            // (its edges have chipped and worn: with borders as straight as the faces a large one was a model of few triangles)
+            var nw = m.normal;
+            if (dist < 14.0) {
+                let e1 = vec3f(vnoise_d(i.opos.xz * 42.0, 91u).x, vnoise_d(i.opos.xy * 42.0, 92u).x, vnoise_d(i.opos.zy * 42.0, 93u).x);
+                let e2 = vec3f(vnoise_d(i.opos.xz * 130.0, 94u).x, vnoise_d(i.opos.xy * 130.0, 95u).x, vnoise_d(i.opos.zy * 130.0, 96u).x);
+                nw = normalize(nw + (0.30 * e1 + 0.20 * e2) * (1.0 - smoothstep(6.0, 14.0, dist)));
+            }
+            let face = split_face(i.seed * 61u + u32(i.uv.x * 16.0 + 0.5) * 7919u, nw).xyz;
+            m.normal = normalize(mix(nw, face, -0.74 * i.color.b));
         }
         // Relief, by the same rule as bark and the terrain's rock: the height map is traced on the
         // projection that faces the surface most squarely, and the point found under the surface is

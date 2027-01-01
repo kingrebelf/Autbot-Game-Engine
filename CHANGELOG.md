@@ -120,6 +120,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Straw over dry earth, turf that thins out
+
+- The thatch of savanna, steppe and dry shrubland is earth strewn with straw, darker at the foot of each bunch. It was a brown
+  sheet with a clean rim.
+- Turf, moss and dark soil thin out crumb by crumb where they end over bare ground, on coasts and heaths above all.
+- Sand no longer meets cracked clay along a ruled line.
+- No grit on the bed of standing water, worn edges on large desert stones, and no cut-off stumps of sedge in a bog's hollows.
+
 ### Ground with grit from the air, struck stones, tussocks on hummocks
 
 - Turf and bare ground stay crisp when seen from a hill or the air: single tufts, grit and crumbs for as long as a pixel holds
