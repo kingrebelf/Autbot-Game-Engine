@@ -1894,7 +1894,7 @@ fn lava_ground(wp: WPos, px: f32, rim: f32) -> LavaGround {
     if (tuft_w > 0.0) { tuft = (0.40 * tnoise3(wp, 3, 0u, 0x7deu).x + 0.34 * tnoise3(wp, 11, 0u, 0x7dfu).x + 0.30 * tnoise3(wp, 37, 0u, 0x7e0u).x * (1.0 - smoothstep(0.01, 0.04, px))) * tuft_w; }
     // grass and low bushes in the gaps and at the foot of the fronts, where dust has blown together
     let plants = smoothstep(0.58, 0.70, 0.62 * rim + 0.36 * b2.x - 0.22 * b1.x + 0.30 * c1.x * fine1 + tuft + 0.34 * foot + 0.30 * shut - 0.10 * (1.0 - tone));
-    o.alb = mix(o.alb, mix(vec3f(0.112, 0.096, 0.048), vec3f(0.046, 0.056, 0.024), smoothstep(-0.2, 0.4, b2.x + 0.6 * c1.x)) * (1.0 + 0.5 * c1.x * fine1 + 1.3 * tuft), 0.90 * plants);
+    o.alb = mix(o.alb, mix(vec3f(0.112, 0.096, 0.048), vec3f(0.040, 0.046, 0.022), smoothstep(-0.2, 0.4, b2.x + 0.6 * c1.x)) * (1.0 + 0.5 * c1.x * fine1 + 1.3 * tuft), 0.90 * plants);
     o.g = g * (1.0 - 0.6 * plants);
     o.shut = shut * (1.0 - 0.7 * plants);
     o.rough = mix(0.72, 0.93, max(clinker, plants));
@@ -3511,10 +3511,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Standing water (marsh, bog, tidal mud, thaw ponds): pools lie where the mud is barest, with a
     // rim of wet mud; the water is shallow and dark with peat and silt.
     var pool_w = 0.0;
+    var pool_kind = 0.5;   // 0 open water, 1 grown over with weed and sedge
     var mud_rim = 0.0;
     if (bio && bs.e.z > 0.0) {
         // (they gather: chains of them in one hollow of the marsh, and hundreds of metres of firm ground beside it)
-        let pf = patch_n * 0.55 + var2 * 0.45 + 0.30 * tnoise3(wp, 1, 9u, 0x745u).x + 0.12 * tnoise3(wp, 1, 7u, 0x746u).x - 0.13;
+        // (and they string together along the lowest line of the land, which winds through it like a lost river's bed)
+        let low1 = tnoise3(wp, 1, 9u, 0x745u).x;
+        let low2 = tnoise3(wp, 1, 7u, 0x746u).x;
+        let vein = 1.0 - smoothstep(0.02, 0.16, abs(tnoise3(wp, 1, 8u, 0x747u).x + 0.22 * low2));
+        pool_kind = smoothstep(-0.35, 0.35, low2 + 0.5 * low1);
+        let pf = patch_n * 0.50 + var2 * 0.40 + 0.34 * low1 + 0.10 * low2 + 0.20 * vein - 0.13;
         let pt = 0.80 - 0.5 * bs.e.z;
         // (far off the slope is a coarse triangle's: a flat one would be one pool from edge to edge, so there the
         // pools are read as small and scattered, a fraction of each pixel, whatever the slope)
@@ -3587,8 +3593,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let pfar = smoothstep(30.0, 200.0, dist);
         // (from kilometres up a marsh is dark green-brown with glints, not a blue-grey sheet of sky)
         let pkm = smoothstep(3000.0, 15000.0, dist);
-        let water = mix(mix(m.albedo * 0.45, vec3f(0.022, 0.027, 0.020), smoothstep(0.2, 1.0, pool_w)), mix(vec3f(0.15, 0.20, 0.26), vec3f(0.035, 0.050, 0.030), smoothstep(0.35, 0.75, bs.d.x)), min(0.04 + 0.55 * fres + 0.30 * pfar * (1.0 - pkm), 1.0));
-        m.albedo = mix(m.albedo, water, pool_w);
+        let water = mix(mix(m.albedo * 0.45, vec3f(0.022, 0.027, 0.020), smoothstep(0.2, 1.0, pool_w)), mix(vec3f(0.15, 0.20, 0.26), vec3f(0.035, 0.050, 0.030), smoothstep(0.35, 0.75, bs.d.x)), min(0.04 + 0.55 * fres + mix(0.26, 0.07, pool_kind) * pfar * (1.0 - pkm), 1.0) * (1.0 - 0.65 * forest));
+        // (weed, sedge and lily pads stand in the shallow ones, thickest along the edge: every pool open and of one blue-grey was
+        // a cut-out of the sky)
+        let weed = pfar * (1.0 - pkm) * smoothstep(0.35, 0.75, pool_kind * 0.9 + 0.55 * (1.0 - pool_w) + 0.5 * (var2 - 0.5));
+        m.albedo = mix(m.albedo, mix(water, vec3f(0.058, 0.070, 0.026) * (0.75 + 0.6 * patch_n), 0.72 * weed), pool_w);
         // (vegetation: and rougher from a few hundred metres off, where a pool is a few pixels: every pool lies level,
         // so a smooth one each caught the sun alike and a mud flat full of them glittered like broken glass)
         m.roughness = mix(m.roughness, mix(0.04, 0.30, max(pkm, smoothstep(40.0, 500.0, dist))), pool_w);
@@ -4322,10 +4331,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
             var grain = 1.0;
             if (near_w > 0.0) {
                 // (close by its skin is that of the photographed stone: light and dark and relief, not its colour)
-                let sc = ground_layer(G_BASALT, uv_top, dxf, dyf, near_w, FAR_SOFT);
+                let sc = ground_layer(G_DESERT, uv_top, dxf, dyf, near_w, FAR_SOFT);
                 let k = vec3f(0.3, 0.6, 0.1);
-                grain = mix(1.0, clamp(pow(dot(sc.a.rgb, k) / dot(ground_tone(G_BASALT), k), 1.2), 0.4, 1.9), near_w);
-                lg -= sc.w * (0.8 * near_w);
+                grain = mix(1.0, clamp(pow(dot(sc.a.rgb, k) / dot(ground_tone(G_DESERT), k), 1.1), 0.5, 1.6), near_w);
+                lg -= sc.w * (0.6 * near_w);
             }
             lg -= up * dot(lg, up);
             n = normalize(mix(n, normalize(geo_n - lg), lava_w));
