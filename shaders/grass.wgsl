@@ -36,38 +36,8 @@ struct VOut {
     @location(4) side: f32,
     @location(5) @interpolate(flat) card: u32,   // 0 = a tall blade, otherwise the card's seed
     @location(6) @interpolate(flat) form: f32,   // a card: how many blades are cut across it; -1 a seed head; 0 a blade
-    @location(7) deep: f32,                      // metres below the tops of the meadow (sward_sun in lighting.wgsl)
-    @location(8) @interpolate(flat) edge: f32,   // metres to where the stand ends towards the sun
+    @location(7) deep: f32,                      // metres of grass the sun comes through to here (sward_path in lighting.wgsl)
 };
-// How far the stand of grass goes on from tuft `ii` towards the sun, in metres (1000: further than it matters). Read from the
-// tufts that lie that way.
-fn stand_edge(ii: u32) -> f32 {
-    if (G.sun_dir.y > 0.7) { return 1e3; }
-    let node = PL.grass;
-    // (a step of a metre towards the sun, in cells of the lattice on the cube face: see sphere_point)
-    let face = node.info & 7u;
-    let t0 = tan(node.uv0 * 0.78539816);
-    let c0 = face_n(face) + face_u(face) * t0.x + face_v(face) * t0.y;
-    let up = c0 / length(c0);
-    let sun = G.sun_dir.xyz * body_rot(0u);
-    let w = normalize(sun - up * dot(sun, up) + vec3f(1e-5));
-    let d = w - c0 * dot(w, face_n(face));
-    let per_m = length(c0) * vec2f(dot(d, face_u(face)), dot(d, face_v(face))) / (1.0 + t0 * t0) / SPACING;
-    let n = grass_side();
-    let low = grass_low(n);
-    let cell = slot_cell(ii, n, low);
-    var far = array<f32, 5>(0.5, 1.1, 1.9, 3.0, 4.5);
-    var gone = 0.0;
-    for (var k = 0; k < 5; k++) {
-        let c = cell + vec2i(round(per_m * far[k]));
-        if (any(c < low) || any(c >= low + n)) { break; }
-        let s = ((c % n) + n) % n;
-        let t = tufts[s.y * n + s.x];
-        if (t.a.w < 0.0 || (tuft_mown(t.b.w) && tuft_crop(t) < 0)) { return mix(gone, far[k], 0.5); }
-        gone = far[k];
-    }
-    return 1e3;
-}
 // How high a wild meadow stands at a tuft, most of its blades taken together.
 fn sward_top(amount: f32, patch_n: f32, tall: f32, lush: f32) -> f32 {
     return 0.38 * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n) * tall * PL.bodies[0u].tint_a.w * (1.0 + 0.6 * lush) * smoothstep(0.1, 0.5, amount);
@@ -467,6 +437,7 @@ fn tuft_seed(cell: vec2i) -> u32 { return hash3(vec3i(cell, PL.grass_cell.w), 0x
 const LIST_CARDS: u32 = 8192u;
 const LIST_FAR: u32 = LIST_CARDS + 65536u;
 const LIST_MID: u32 = LIST_FAR + 65536u;
+const LIST_EDGE: u32 = 20u; // (the grid has 600 x 600 cells at most: a tuft's number fits in 19 bits)
 @group(3) @binding(0) var<storage, read> tufts_g: array<Tuft>;
 @group(3) @binding(1) var<storage, read> far_g: array<Tuft>;
 @group(3) @binding(2) var<storage, read_write> list_w: array<u32>;
@@ -478,6 +449,41 @@ fn in_view(rel: vec3f, r: f32) -> bool {
         if (dot(pl.xyz, rel) + pl.w < -r) { return false; }
     }
     return true;
+}
+
+// How far the stand of grass goes on from tuft `ii` towards the sun, by the step that leaves it (0: further than it
+// matters). Read from the tufts that lie that way, once for a tuft in view; it rides on the tuft's number in the list.
+fn stand_edge(ii: u32, dist: f32) -> u32 {
+    // (only a low sun shines in from the side; the edge is lost in the meadow some way off, tuft by tuft)
+    if (G.sun_dir.y > 0.7 || dist > 30.0 + 14.0 * f32((ii * 7919u) & 63u) / 63.0) { return 0u; }
+    let node = PL.grass;
+    // (a step of a metre towards the sun, in cells of the lattice on the cube face: see sphere_point)
+    let face = node.info & 7u;
+    let t0 = tan(node.uv0 * 0.78539816);
+    let c0 = face_n(face) + face_u(face) * t0.x + face_v(face) * t0.y;
+    let up = c0 / length(c0);
+    let sun = G.sun_dir.xyz * body_rot(0u);
+    let w = normalize(sun - up * dot(sun, up) + vec3f(1e-5));
+    let d = w - c0 * dot(w, face_n(face));
+    let per_m = length(c0) * vec2f(dot(d, face_u(face)), dot(d, face_v(face))) / (1.0 + t0 * t0) / SPACING;
+    let n = grass_side();
+    let low = grass_low(n);
+    let cell = slot_cell(ii, n, low);
+    var step_m = array<f32, 5>(0.5, 1.1, 1.9, 3.0, 4.5);
+    for (var k = 0; k < 5; k++) {
+        let c = cell + vec2i(round(per_m * step_m[k]));
+        if (any(c < low) || any(c >= low + n)) { return 0u; }
+        let s = ((c % n) + n) % n;
+        let t = tufts_g[s.y * n + s.x];
+        if (t.a.w < 0.0 || (tuft_mown(t.b.w) && tuft_crop(t) < 0)) { return u32(k + 1) << LIST_EDGE; }
+    }
+    return 0u;
+}
+// The number of a tuft in the list, and how far its stand goes on towards the sun (metres).
+fn list_tuft(e: u32) -> u32 { return e & ((1u << LIST_EDGE) - 1u); }
+fn list_edge(e: u32) -> f32 {
+    var m = array<f32, 6>(1e3, 0.25, 0.8, 1.5, 2.45, 3.75);
+    return m[min(e >> LIST_EDGE, 5u)];
 }
 
 @compute @workgroup_size(64)
@@ -493,11 +499,13 @@ fn gather(@builtin(global_invocation_id) gid: vec3u) {
     let d3 = length(rel);
     let mown = tuft_mown(tuft.b.w) && tuft_crop(tuft) < 0;
     if (mown && d3 > MOWN_FAR) { return; }
+    var edge = 0u;
+    if (!mown) { edge = stand_edge(ii, d3); }
     // (the cards stand under every tuft, kept or thinned)
-    if (d3 < G.misc.y * 0.38) { list_w[LIST_CARDS + min(atomicAdd(&args_w[5], 1u), 65535u)] = ii; }
+    if (d3 < G.misc.y * 0.38) { list_w[LIST_CARDS + min(atomicAdd(&args_w[5], 1u), 65535u)] = ii | edge; }
     if (!tuft_kept(tuft_cell(ii), tuft_keep(dist) + 0.15)) { return; }
     if (mown && d3 > NEAR_BLADES) { return; }
-    if (d3 < SMOOTH_BLADES) { list_w[min(atomicAdd(&args_w[1], 1u), LIST_CARDS - 1u)] = ii; } else { list_w[LIST_MID + atomicAdd(&args_w[13], 1u)] = ii; }
+    if (d3 < SMOOTH_BLADES) { list_w[min(atomicAdd(&args_w[1], 1u), LIST_CARDS - 1u)] = ii | edge; } else { list_w[LIST_MID + atomicAdd(&args_w[13], 1u)] = ii | edge; }
 }
 @compute @workgroup_size(64)
 fn gather_far(@builtin(global_invocation_id) gid: vec3u) {
@@ -518,7 +526,7 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> VOut
     if (vid < BLADES * 33u) { return blade_vertex(vid / 33u, vid % 33u, list[li], 33u); }
     let u = vid - BLADES * 33u;
     // (where each blade is seen by itself they are fewer and bend in four steps: in two they were bent wire)
-    let nv = select(15u, 21u, open_floor(tufts[list[li]]));
+    let nv = select(15u, 21u, open_floor(tufts[list_tuft(list[li])]));
     if (u >= (UNDER * 15u / nv) * nv) { var o: VOut; o.clip = vec4f(0.0, 0.0, -2.0, 1.0); return o; }
     return blade_vertex(BLADES + u / nv, u % nv, list[li], nv);
 }
@@ -532,7 +540,8 @@ fn open_floor(t: Tuft) -> bool {
 }
 
 // nv: vertices a blade has: quads of six and a tip of three
-fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
+fn blade_vertex(blade: u32, k: u32, entry: u32, nv: u32) -> VOut {
+    let ii = list_tuft(entry);
     var o: VOut;
     o.clip = vec4f(0.0, 0.0, -2.0, 1.0); // culled by default
     let tuft = tufts[ii];
@@ -741,7 +750,7 @@ fn blade_vertex(blade: u32, k: u32, ii: u32, nv: u32) -> VOut {
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * (0.25 + lean * t) + vec3f(across.x, 0.0, across.y) * s * 0.55);
-    if (crop < 0 && !cb.mown && !cb.wood) { o.deep = sward_top(amount, patch_n, tb.tall * sea.w, lush) - rise; o.edge = stand_edge(ii); }
+    if (G.sun_dir.y < 0.7 && crop < 0 && !cb.mown && !cb.wood) { o.deep = sward_path(sward_top(amount, patch_n, tb.tall * sea.w, lush) - rise, list_edge(entry)); }
     // blades pressed over by a gust turn their paler, shinier face to the sky: the silver wave that crosses a meadow
     var c = grass_tinted(grass_albedo(p, bseed, t, sea, 1.0), tb.tint) * clump_tone(cb);
     // many a long blade is withering from its tip down, some have died where they stand
@@ -835,7 +844,8 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     var o: VOut;
     o.clip = vec4f(0.0, 0.0, -2.0, 1.0); // culled by default
     o.card = 1u;
-    let ii = list[LIST_CARDS + li];
+    let entry = list[LIST_CARDS + li];
+    let ii = list_tuft(entry);
     let tuft = tufts[ii];
     var tb = tuft_unpack(tuft.a.w);
     let amount = tb.amount;
@@ -900,7 +910,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * 0.35);
-    if (crop < 0 && !cb.mown && !cb.wood) { o.deep = (sward_top(amount, patch_n, tb.tall * sea.w, lush) - ch * t) * fade; o.edge = stand_edge(ii); }
+    if (G.sun_dir.y < 0.7 && crop < 0 && !cb.mown && !cb.wood) { o.deep = sward_path((sward_top(amount, patch_n, tb.tall * sea.w, lush) - ch * t) * fade, list_edge(entry)); }
     // (the cards are the sward from a few metres out: the gust's sheen must carry over them as a broad wave, or it
     // stops where the blades end; terrain.wgsl gust_far carries it on beyond them)
     let gk = wind_gust(p, time) * min(G.fog.w, 1.5) * (0.12 * t + 0.30 * (0.4 + 0.6 * t) * smoothstep(8.0, 35.0, length(relc)));
@@ -1045,7 +1055,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // (by its paleness, not its hue: in dry country living grass is olive)
     let living = 1.0 - smoothstep(0.085, 0.150, dot(alb, vec3f(0.3, 0.6, 0.1)));
     let through = mix(0.52, mix(0.34, 1.25, living), low_sun);
-    if (G.sun_dir.y < 0.7) { s.sun_occ = sward_through(i.deep, i.edge); }
+    if (G.sun_dir.y < 0.7) { s.sun_occ = exp(-0.60 * i.deep); }
     s.trans = alb * vec3f(1.0, 1.02, 0.50) * through * tt * select(1.0, 0.5, i.card != 0u && i.form > 0.0);
     // (fallen snow bends blades and slides off them: the tips stand out of it)
     g_snow_hold = 1.0 - 0.64 * smoothstep(0.0, 0.45, tt);
