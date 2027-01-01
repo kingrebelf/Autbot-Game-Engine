@@ -120,6 +120,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Rock pavement, salt pans, heath
+- Bedrock that lies bare on level ground (rocky deserts, heaths, rocky coasts) is drawn as rock pavement: sheets of stone weathered back from one another, joints that open and close, pits, and sand in the hollows. Before, the scan of a cliff was laid flat and looked like a floor of planks.
+- Salt pans have a crust of plates with raised white rims, dusty plates and damp grey stretches.
+- Heather close by is made of cushions and sprigs, not flat purple patches.
+- Sand, gravel and salt in the dry end in ragged tongues instead of smooth outlines.
+
 ### Stones in brooks
 - Lava fields look like lava: flows of different age with lobed fronts, plates with gaping joints and ropes, heaps of
   clinker, lichen, rust, and grass in the gaps. They had been one even purple-grey sheet.
@@ -4080,6 +4086,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: eyebrows are single hairs with skin between them (from close by they were a soft dark smudge). Cropped hair thins
   out more gently at the corners of the forehead, and the short hairs there and at the temples lie a little across one
   another instead of side by side like hatching.
+- People: the sleeves of jackets, coats, hoodies and sweaters hang from the shoulder to the cuff as cut tubes and no longer
+  follow the muscles of the arm like paint. Hoodies and sweaters, smooth as rubber until now, fall in a few soft round folds.
+- People: fewer strands of long hair hang inside a hood: hair that was pulled back once on its way down now still gets over the
+  hood's edge, and the simulation lifts hair that hangs deeper than the points it follows (in a count of 64 people, half as many).
+- People: the white line at the corners of a closed mouth in the sun is gone (the lower lip's rim counted as open to the whole sky).
+  A headcloth's front edge hangs whole beside the ear, without a jagged notch.
 
 ## 0.1.0
 
