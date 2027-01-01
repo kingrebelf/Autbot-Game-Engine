@@ -4634,9 +4634,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     m.ao *= 1.0 - dips;
     // A low sun does not reach the soil of a meadow: it shone gold between blades that stood in the shade themselves.
     // (near by, where the blades are drawn; further off this ground stands for their tops)
-    if (dist < 60.0 && G.sun_dir.y < 0.6 && G.misc.y > 20.0) {
+    if (dist < 30.0 && G.sun_dir.y < 0.6 && G.misc.y > 20.0 && m.sun > 0.02 && dot(n, G.sun_dir.xyz) > 0.0) {
         let stands = select(1.0, smoothstep(0.15, 0.6, bs.a.w) * bs.c.w, bio) * (1.0 - forest) * (1.0 - tended.y) * (1.0 - snow_amt) * (1.0 - pool_w) * (1.0 - smoothstep(0.13, 0.23, slope));
-        if (stands > 0.05) { m.sun *= mix(sward_sun(0.38 * stands * grass_mask(b, wp)), 1.0, smoothstep(25.0, 60.0, dist)); }
+        if (stands > 0.05) { m.sun *= mix(sward_sun(0.38 * stands), 1.0, smoothstep(14.0, 30.0, dist)); }
     }
     // Overhanging beds of a sandstone wall: the soft rock under a thick bed is eaten back, and the bed's lip throws a
     // shade on it as deep as the sun stands high.
