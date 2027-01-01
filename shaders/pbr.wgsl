@@ -101,7 +101,9 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, dpx: ve
     // the two in one colour. Cut out by a dither like the strands, half a cover is a grid of dots in every picture
     // (where it is solid it is hair, and lit as hair is: lit as skin it was near black away from the sun, and showed between
     // the patches of short hair on the back of a head as the rims of scales)
-    if (strand_shade(uv, m) && b.a < 0.97) {
+    // (the solid end of this tile lies beside one of stubble, and in smaller copies of the picture the two run together: held to
+    // 0.97, a patch of a black crown was lit as skin, as grey as felt)
+    if (strand_shade(uv, m) && b.a < 0.88) {
         // (at its edge it gives way to the skin itself, over a centimetre: one colour of skin beside the real one is a
         // line along the hairline)
         o.alpha = smoothstep(0.0, 0.32, b.a);
@@ -188,6 +190,7 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     if ((m.tex2.w & 15u) == SHADE_HAIR && m.layer.w > 0.5 && strand_shade(uv, m)) {
         let hid = clamp(1.0 - o.ext.x * 2.0, 0.0, 1.0);
         o.f0 *= 1.0 - 0.85 * hid;
+        g_hid = hid;
         o.ext.w *= 1.0 - 0.8 * hid;
     }
     o.albedo = o.albedo * (1.0 - 0.94 * metal);

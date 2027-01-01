@@ -370,6 +370,7 @@ var<private> g_duy: vec2f;
 var<private> g_vt: vec3f;
 var<private> g_st: vec3f;
 var<private> g_age: f32;
+var<private> g_hid: f32 = 0.0; // how much of the skin at this place hair covers (pbr.wgsl strand_colour)
 var<private> g_dye: f32 = 0.0; // how blue a cloth is by itself: fs_final takes the blue of the sky out of what is grey (postfx.wgsl)
 // three numbers of the building, 0..1: from its size and the way it faces, so near and far and from every side the same
 var<private> g_house: vec3f;
@@ -6841,7 +6842,7 @@ fn shade(i: VOut) -> vec4f {
             eye_close(&s, i.flags, uv, dux, duy, dpx, dpy, normalize(i.normal), -i.rel / max(dist, 1e-4), dist);
         }
         if ((shade & 15u) == SHADE_SKIN) {
-            s.f0 = 0.028;
+            s.f0 = 0.028 * (1.0 - 0.85 * g_hid);
             if (mid == 63u && dist < SKIN_FAR) {
                 skin_close(&s, i.flags, uv, dux, duy, dpx, dpy, normalize(i.normal), sh_layer, sh_sheen, dist);
             }
