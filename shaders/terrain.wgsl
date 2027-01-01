@@ -3577,6 +3577,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // Chosen flake by flake, by the blurred scan, they painted open land like camouflage when seen from the air)
         let level_k = smoothstep(25.0, 80.0, dist) * (1.0 - smoothstep(0.08, 0.20, slope));
         let rock_u = rock_w;
+        // (what gathers on a slab under a rainy sky is dark mould, and where it lies deep moss and short turf hold it: bright bare
+        // earth beside pale rock was camouflage)
+        let mould = pave_fill * (1.0 - smoothstep(0.25, 0.55, bs.e.w));
+        if (mould > 0.0) {
+            let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
+            let green = smoothstep(-0.10, 0.25, tnoise3(wp, 1, 1u, 0x861u).x + 0.5 * tnoise3(wp, 7, 0u, 0x862u).x * (1.0 - smoothstep(0.03, 0.12, fpm)) + 0.25 * (pave_fill - 0.6));
+            g.a = vec4f(mix(g.a.rgb, mix(k * vec3f(0.84, 0.74, 0.55), k * vec3f(0.62, 0.74, 0.30), green), mould), g.a.a);
+        }
         rock_w *= 1.0 - pave_fill;
         let hr = hblend(g, rk, rock_w);
         g = GroundTex(mix(hr.a, mix(g.a, rk.a, rock_w), level_k), mix(hr.b, mix(g.b, rk.b, rock_w), level_k), mix(hr.w, mix(g.w, rk.w, rock_w), level_k));
