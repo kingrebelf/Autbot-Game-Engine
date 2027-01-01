@@ -15,7 +15,7 @@ const HEAPS: [([f32; 3], f32, f32); 7] = [
 ];
 
 /// A heap in a round or a square rim of half sizes (a, b), its highest things `up` over `at`.
-fn heap(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, up: f32, round: bool) {
+fn heap(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, up: f32, round: bool, sides: usize) {
     let (col, size, flat) = r.pick(&HEAPS);
     let n = ((a * b * 3.2 / (size * size)) as usize).clamp(4, 9);
     for i in 0..n {
@@ -29,20 +29,25 @@ fn heap(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, up: f32, round: bool) {
         }
         let s = size * r.range(0.85, 1.12);
         let p = at + Vec3::new(x * (a - s), up * (1.0 - q * q) - s * 0.35, z * (b - s));
-        k.spun(p, &[(s, -s * flat * 0.15), (s * 0.74, s * flat * 0.62), (0.0, s * flat)], 5, [1.0; 2], &plain(shade(col, r.range(0.82, 1.12)), 0.62));
+        let m = plain(shade(col, r.range(0.82, 1.12)), 0.62);
+        if sides > 14 {
+            k.spun(p, &[(s, -s * flat * 0.1), (s * 0.93, s * flat * 0.36), (s * 0.66, s * flat * 0.75), (s * 0.30, s * flat * 0.96), (0.0, s * flat * 0.94)], 9, [1.0; 2], &m);
+        } else {
+            k.spun(p, &[(s, -s * flat * 0.15), (s * 0.74, s * flat * 0.62), (0.0, s * flat)], 5, [1.0; 2], &m);
+        }
     }
 }
 
-fn basket(k: &mut Kb, r: &mut R, at: Vec3, a: f32, h: f32) {
+fn basket(k: &mut Kb, r: &mut R, at: Vec3, a: f32, h: f32, n: usize) {
     let m = plain(shade([0.45, 0.375, 0.27], r.range(0.8, 1.1)), 0.95);
-    k.spun(at, &[(a * 0.80, 0.0), (a * 0.91, h * 0.44), (a * 0.88, h * 0.48), (a * 1.03, h * 0.93), (a * 0.88, h * 0.86)], 9, [1.0; 2], &m);
+    k.spun(at, &[(a * 0.80, 0.0), (a * 0.91, h * 0.44), (a * 0.88, h * 0.48), (a * 1.03, h * 0.93), (a * 0.88, h * 0.86)], (n * 3 / 4).max(9), [1.0; 2], &m);
     // (what lies deeper, dark between the things on top)
-    k.spun(at + Vec3::Y * h * 0.78, &[(a * 0.90, 0.0), (0.0, 0.002)], 9, [1.0; 2], &plain([0.12, 0.09, 0.06], 1.0));
-    heap(k, r, at + Vec3::Y * h * 0.88, a * 0.90, a * 0.90, h * 0.35, true);
+    k.spun(at + Vec3::Y * h * 0.78, &[(a * 0.90, 0.0), (0.0, 0.002)], (n * 3 / 4).max(9), [1.0; 2], &plain([0.12, 0.09, 0.06], 1.0));
+    heap(k, r, at + Vec3::Y * h * 0.88, a * 0.90, a * 0.90, h * 0.35, true, n);
 }
 
 /// A crate of thin boards with gaps between them.
-fn crate_(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, h: f32) {
+fn crate_(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, h: f32, n: usize) {
     let m = Mat::new(M_WOOD, shade([0.44, 0.34, 0.23], r.range(0.8, 1.1))).layer(1);
     for i in 0..2 {
         let y = [at.y + 0.015 + h * 0.5 * i as f32, at.y + h * (0.44 + 0.5 * i as f32)];
@@ -55,23 +60,57 @@ fn crate_(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, h: f32) {
     let dark = plain([0.10, 0.08, 0.06], 1.0);
     let y = at.y + h * 0.55;
     k.quad_uv([Vec3::new(at.x - a, y, at.z - b), Vec3::new(at.x + a, y, at.z - b), Vec3::new(at.x + a, y, at.z + b), Vec3::new(at.x - a, y, at.z + b)], [[0.0; 2]; 4], Vec3::Y, &dark, [0.6; 4]);
-    heap(k, r, at + Vec3::Y * h * 0.86, a - 0.02, b - 0.02, h * 0.25, false);
+    heap(k, r, at + Vec3::Y * h * 0.86, a - 0.02, b - 0.02, h * 0.25, false, n);
 }
 
-/// An open sack, its rim rolled down, with grain or meal in it.
-fn sack(k: &mut Kb, r: &mut R, at: Vec3, a: f32, h: f32) {
+/// An open sack, its rim rolled down, with grain or meal in it: it sags to one side, bulges between the folds that run down
+/// from its neck and has two corners at its foot. `n` = sides.
+fn sack(k: &mut Kb, r: &mut R, at: Vec3, a: f32, h: f32, n: usize) {
+    use std::f32::consts::TAU;
     let m = fabric(shade([0.52, 0.46, 0.36], r.range(0.85, 1.08)));
-    let e = [1.0, r.range(0.86, 1.0)];
-    k.spun(at, &[(a * 0.86, 0.0), (a * 1.02, h * 0.16), (a * 0.98, h * 0.55), (a * 0.88, h * 0.84), (a * 1.0, h * 0.90), (a * 0.94, h)], 9, e, &m);
+    let (lean, turn, seam) = (r.range(0.03, 0.10) * a, r.range(0.0, TAU), r.range(0.0, TAU));
+    let folds = 4.0 + (r.f() * 3.0).floor();
+    // foot, belly, neck, and the roll of the rim: out, up and in again
+    const PROF: [(f32, f32); 8] = [(0.80, 0.0), (1.02, 0.12), (1.05, 0.38), (0.96, 0.68), (0.89, 0.83), (1.02, 0.89), (1.00, 0.97), (0.88, 0.98)];
+    let spot = |t: f32, j: usize| {
+        let (x, y) = PROF[j];
+        // (folds deepest at the neck, a belly that is no circle, the sewn corners at the foot)
+        let deep = [0.0, 0.01, 0.025, 0.045, 0.055, 0.030, 0.020, 0.015][j];
+        let fold = -deep * (1.0 - (t * folds + turn).sin().abs());
+        let belly = if (1..5).contains(&j) { 0.045 * (2.0 * t + seam).sin() + 0.03 * (3.0 * t + turn).sin() } else { 0.0 };
+        let corner = if j < 2 { 0.10 * (2.0 * (t - seam)).cos().max(0.0).powi(4) } else { 0.0 };
+        let q = a * (x + fold + belly + corner);
+        let dip = if j > 4 { 0.03 * h * (2.0 * t + turn).sin() } else { 0.0 };
+        at + Vec3::new(t.cos() * q + lean * y * turn.cos(), h * y + dip, t.sin() * q + lean * y * turn.sin())
+    };
+    let step = TAU / n as f32;
+    let rows: &[usize] = if n > 14 { &[0, 1, 2, 3, 4, 5, 6, 7] } else { &[0, 1, 3, 4, 5, 7] };
+    let nor = |t: f32, j: usize| {
+        let along = spot(t + 0.08, j) - spot(t - 0.08, j);
+        let up = spot(t, (j + 1).min(7)) - spot(t, j.max(1) - 1);
+        let v = up.cross(along).normalize_or(Vec3::Y);
+        let out = if j == 7 { Vec3::Y } else { Vec3::new(t.cos(), 0.0, t.sin()) };
+        if v.dot(out) < 0.0 { -v } else { v }
+    };
+    for i in 0..n {
+        let (t, u) = (i as f32 * step, (i + 1) as f32 * step);
+        for w in rows.windows(2) {
+            let c = [(u, w[0]), (t, w[0]), (t, w[1]), (u, w[1])];
+            k.quad_soft(c.map(|(t, j)| spot(t, j)), c.map(|(t, j)| [t * a, PROF[j].1 * h]), c.map(|(t, j)| nor(t, j)), &m);
+        }
+    }
     let c = r.pick(&[[0.72, 0.60, 0.38], [0.80, 0.76, 0.66], [0.42, 0.27, 0.17], [0.55, 0.45, 0.28]]);
-    k.spun(at + Vec3::Y * h, &[(a * 0.95, -h * 0.02), (a * 0.45, h * 0.04), (0.0, h * 0.07)], 9, e, &plain(c, 1.0));
+    let lid = at + Vec3::new(lean * turn.cos(), h * 0.95, lean * turn.sin());
+    k.spun(lid, &[(a * 1.0, 0.0), (a * 0.60, h * 0.07), (a * 0.25, h * 0.14), (0.0, h * 0.15)], n, [1.0; 2], &plain(c, 1.0));
 }
 
-fn jar(k: &mut Kb, r: &mut R, at: Vec3, a: f32, h: f32) {
+fn jar(k: &mut Kb, r: &mut R, at: Vec3, a: f32, h: f32, n: usize) {
     let c = r.pick(&[[0.40, 0.27, 0.20], [0.30, 0.22, 0.17], [0.52, 0.50, 0.44], [0.30, 0.36, 0.33]]);
 // (foot, belly, shoulder, neck and lip, with enough sides to look thrown on a wheel)
-    let prof = [(0.58, 0.0), (0.90, 0.25), (1.0, 0.50), (0.88, 0.73), (0.52, 0.89), (0.63, 1.0), (0.42, 0.93)].map(|(x, y): (f32, f32)| (a * x, h * y));
-    k.spun(at, &prof, 12, [1.0; 2], &plain(shade(c, r.range(0.85, 1.1)), 0.45));
+    let prof = [(0.58, 0.0), (0.76, 0.12), (0.90, 0.25), (0.98, 0.38), (1.0, 0.50), (0.97, 0.62), (0.88, 0.73), (0.70, 0.83), (0.52, 0.89), (0.55, 0.95), (0.63, 1.0), (0.42, 0.93)];
+    // (every other ring of the body will do further off)
+    let prof: Vec<(f32, f32)> = prof.iter().enumerate().filter(|(i, _)| n > 14 || i % 2 == 0 || *i == 11).map(|(_, (x, y))| (a * x, h * y)).collect();
+    k.spun(at, &prof, n, [1.0; 2], &plain(shade(c, r.range(0.85, 1.1)), 0.45));
     k.spun(at + Vec3::Y * h * 0.91, &[(a * 0.47, 0.0), (0.0, 0.001)], 5, [1.0; 2], &plain([0.05, 0.04, 0.03], 1.0));
 }
 
@@ -131,14 +170,15 @@ fn spread(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: f32, drop: f32) {
 }
 
 /// One thing for sale on a counter: trade 0 = a greengrocer, 1 = a potter and grain seller, 2 = a draper, 3 = a bit of all.
-fn goods(k: &mut Kb, r: &mut R, p: Vec3, trade: usize) {
+/// `n` = sides of its round things.
+fn goods(k: &mut Kb, r: &mut R, p: Vec3, trade: usize, n: usize) {
     match (trade, (r.f() * 3.0) as usize) {
-        (0, 0) | (3, 0) => basket(k, r, p, 0.165, 0.13),
-        (0, 1) => crate_(k, r, p, 0.175, 0.17, 0.12),
-        (0, _) | (1, 0) | (3, 1) => sack(k, r, p, 0.150, 0.24),
-        (1, _) => { let h = r.range(0.20, 0.34); jar(k, r, p, 0.105, h) }
+        (0, 0) | (3, 0) => basket(k, r, p, 0.165, 0.13, n),
+        (0, 1) => crate_(k, r, p, 0.175, 0.17, 0.12, n),
+        (0, _) | (1, 0) | (3, 1) => sack(k, r, p, 0.150, 0.24, n),
+        (1, _) => { let h = r.range(0.20, 0.34); jar(k, r, p, 0.105, h, n) }
         (2, _) => bolts(k, r, p, 0.175, 0.18),
-        _ => { let h = r.range(0.16, 0.26); jar(k, r, p, 0.09, h) }
+        _ => { let h = r.range(0.16, 0.26); jar(k, r, p, 0.09, h, n) }
     }
 }
 
@@ -161,7 +201,7 @@ pub(in crate::architect) fn stock(k: &mut Kb, r: &mut R, deals_in: &str, tops: &
     for l in tops {
         for p in along(l, 0.40) {
             if r.chance(0.80) {
-                goods(k, r, p, trade);
+                goods(k, r, p, trade, if shelves.is_empty() { 9 } else { 22 });
             }
         }
     }
@@ -176,10 +216,10 @@ pub(in crate::architect) fn stock(k: &mut Kb, r: &mut R, deals_in: &str, tops: &
             if cloth {
                 bolts(k, r, p, 0.17, 0.125);
             } else if food {
-                basket(k, r, p, 0.125, 0.11);
+                basket(k, r, p, 0.125, 0.11, 14);
             } else {
                 let (a, h) = (r.range(0.075, 0.110), r.range(0.15, 0.32));
-                jar(k, r, p, a, h);
+                jar(k, r, p, a, h, 14);
             }
         }
     }
@@ -225,12 +265,12 @@ pub(in crate::architect) fn counter(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: 
                 continue; // sold
             }
             let p = at + Vec3::new(-a + a * 2.0 * (i as f32 + 0.5) / slots as f32 + r.range(-0.015, 0.015), y, (row as f32 - 0.5) * b * 0.95 + r.range(-0.02, 0.02));
-            goods(k, r, p, trade);
+            goods(k, r, p, trade, 9);
         }
     }
     // what waits under it and beside it
     if !covered || r.chance(0.25) {
-        crate_(k, r, at + Vec3::new(-0.18, 0.0, 0.0), 0.24, 0.18, 0.22);
+        crate_(k, r, at + Vec3::new(-0.18, 0.0, 0.0), 0.24, 0.18, 0.22, 12);
     }
     if !beside {
         return;
@@ -238,9 +278,9 @@ pub(in crate::architect) fn counter(k: &mut Kb, r: &mut R, at: Vec3, a: f32, b: 
     let side = if r.chance(0.5) { -1.0 } else { 1.0 };
     let p = at + Vec3::new(side * (a + 0.30), 0.0, r.range(-0.2, 0.2));
     if r.chance(0.7) {
-        sack(k, r, p, 0.21, 0.48);
+        sack(k, r, p, 0.21, 0.48, 10);
     } else {
-        basket(k, r, p, 0.22, 0.30);
+        basket(k, r, p, 0.22, 0.30, 12);
     }
 }
 
