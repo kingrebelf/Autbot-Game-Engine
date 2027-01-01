@@ -4602,7 +4602,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Bare earth and level rock from some strides off: grit, crumbs and small stones, pale and dark, for as long as a pixel holds
     // them. (The scan has faded there, and what was left was smooth as clay.)
     // (not on the bed of standing water, which lies under silt: it speckled the whole pool)
-    let gritty = (1.0 - g_puddle) * select(1.0, smoothstep(wl - 0.02, wl + 0.16, h), wet_world) * max(rock_w * (1.0 - smoothstep(0.06, 0.15, slope)), max(bare_w, soil_w)) * (1.0 - sand_w) * (1.0 - snow_amt) * (1.0 - forest) * smoothstep(10.0, 28.0, dist) * (1.0 - smoothstep(0.12, 0.30, fpm)) * (1.0 - smoothstep(0.4, 0.7, bs.b.w));
+    let gritty = (1.0 - g_puddle) * select(1.0, smoothstep(wl - 0.02, wl + 0.16, h), wet_world) * max(rock_w * (1.0 - smoothstep(0.06, 0.15, slope)), max(max(bare_w, soil_w), 0.35 * sand_w)) * (1.0 - 0.65 * sand_w) * (1.0 - snow_amt) * (1.0 - forest) * smoothstep(10.0, 28.0, dist) * (1.0 - smoothstep(0.12, 0.30, fpm)) * (1.0 - smoothstep(0.4, 0.7, bs.b.w));
     if (gritty > 0.01) {
         let a = tnoise3(wp, 3, 0u, 0x871u);
         let b = tnoise3(wp, 9, 0u, 0x872u);
