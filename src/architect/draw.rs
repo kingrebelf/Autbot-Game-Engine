@@ -336,6 +336,7 @@ pub fn kit_spec(b: &super::settlement::Site) -> super::kit::KitSpec {
         stilts: b.stilts,
         seed: b.seed,
         params: b.form_params.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+        trade: if matches!(b.building.as_str(), "souk_shop" | "taberna") { b.trade.clone() } else { String::new() },
         door_drop: 0.0,
         ground: b.pad.filter(|_| b.category == "residential" && !b.party_wall && !b.stilts).map_or(0.0, |p| ((p - b.floor_y) * 20.0).round() / 20.0),
         sign: b.name.clone(),

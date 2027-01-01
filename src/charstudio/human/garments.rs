@@ -125,13 +125,13 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
         "sweater" | "turtleneck" => {
             let roll = k == "turtleneck";
             Style {
-                pat: Pattern { neck: [if roll { 0.64 } else { 0.72 }, 0.09, 0.0], sleeve: 4.68, hem: fabric::HEM_KNIT, ease: 0.15, fall: wide(0.24, 0.36), hug: wide(0.10, 0.2), arm_r: [0.0, 0.60, 0.42], slack: [0.045, 0.0, 0.045], tuck: true, band: [0.10, 0.6], ..top },
+                pat: Pattern { neck: [if roll { 0.64 } else { 0.72 }, 0.09, 0.0], sleeve: 4.68, hem: fabric::HEM_KNIT, ease: 0.15, fall: wide(0.24, 0.36), hug: wide(0.10, 0.2), arm_r: [0.0, 0.60, 0.42], tube: 0.45, slack: [0.045, 0.0, 0.045], tuck: true, band: [0.10, 0.6], ..top },
                 cut: "knitwear", stuff: "knit", thick: 0.0040, share: full,
                 collar: Some(if roll { Collar { stand: [0.85, 0.72], fall: [0.72, 0.62], open: 0.0, spread: 0.0, thick: 0.0035, puff: 0.0025, steep: 1.0, hood: false } } else { Collar { stand: [0.24, 0.24], fall: [0.0; 2], open: 0.0, spread: 0.0, thick: 0.0045, puff: -0.001, steep: 0.0, hood: false } }), ..Default::default()
             }
         }
         "hoodie" => Style {
-            pat: Pattern { neck: [0.76, 0.10, 0.0], sleeve: 4.7, hem: fabric::HEM_HOODIE, ease: 0.20, fall: 0.16, arm_r: [0.0, 0.68, 0.45], slack: [0.055, 0.0, 0.05], tuck: true, band: [0.10, 0.6], ..top },
+            pat: Pattern { neck: [0.76, 0.10, 0.0], sleeve: 4.7, hem: fabric::HEM_HOODIE, ease: 0.20, fall: 0.16, arm_r: [0.0, 0.68, 0.45], tube: 0.7, slack: [0.055, 0.0, 0.05], tuck: true, band: [0.10, 0.6], ..top },
             cut: "hoodie", stuff: "jersey", thick: 0.0036, share: full,
             collar: Some(Collar { stand: [0.52, 0.12], fall: [2.1, 0.16], open: 0.0, spread: 0.0, thick: 0.0045, puff: 0.014, steep: 0.92, hood: true }),
             pockets: vec![([0.0, 1.38], [2.9, 1.42], false)], ..Default::default()
@@ -145,19 +145,19 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
             cut: "suit", stuff: "twill", thick: 0.0028, share: 0.8, buttons: Some((if year < 1830.0 { 4.6 } else { 3.3 }, 0.95, if year < 1830.0 { 9 } else { 5 })), edging: 0.0, pockets: vec![([1.35, 1.55], [0.85, 0.22], true)], ..Default::default()
         },
         "jacket" => Style {
-            pat: Pattern { neck: [0.76, 0.06, 0.0], sleeve: 4.62, hem: fabric::HEM_JACKET, ease: 0.17, fall: 0.18, arm_r: [0.0, 0.66, 0.57], slack: [0.05, 0.0, 0.05], open: Some([5.7, -9.0, 0.25, 0.75 + j(0.2)]), ..top },
+            pat: Pattern { neck: [0.76, 0.06, 0.0], sleeve: 4.62, hem: fabric::HEM_JACKET, ease: 0.17, fall: 0.18, arm_r: [0.0, 0.66, 0.57], tube: 0.95, slack: [0.05, 0.0, 0.05], open: Some([5.7, -9.0, 0.25, 0.75 + j(0.2)]), ..top },
             cut: "jacket", stuff: "twill", thick: 0.0032, share: 1.1, collar: Some(Collar { stand: [0.32, 0.14], fall: [0.52, 0.62], open: 0.14, spread: 0.22, thick: 0.0030, puff: 0.001, steep: 0.62, hood: false }), edging: 0.26,
             pockets: vec![([1.75, 3.9], [1.15, 0.42], true)], ..Default::default()
         },
         "suit" => Style {
-            pat: Pattern { neck: [0.71, 0.02, 0.0], sleeve: 4.42, hem: -0.50, ease: 0.10, fall: wide(0.62, 0.72), hug: wide(0.40, 0.5), arm_r: [0.0, 0.62, 0.56], slack: [0.035, 0.0, 0.02], open: Some([5.7, 2.15, 0.78, 0.02]), away: Some([1.0, 0.72]), flare: 0.05, ..top },
+            pat: Pattern { neck: [0.71, 0.02, 0.0], sleeve: 4.48, hem: -0.50, ease: 0.10, fall: wide(0.62, 0.72), hug: wide(0.40, 0.5), arm_r: [0.0, 0.62, 0.56], tube: 0.7, slack: [0.035, 0.0, 0.02], open: Some([5.7, 2.15, 0.78, 0.02]), away: Some([1.0, 0.72]), flare: 0.05, ..top },
             cut: "suit", stuff: "twill", thick: 0.0034, share: 1.15, lapel: true, buttons: Some((2.0, 1.1, 2)), collar: Some(Collar { stand: [0.36, 0.22], fall: [0.50, 0.52], open: 0.80, spread: 0.0, thick: 0.0030, puff: 0.0005, steep: 0.55, hood: false }),
             pockets: vec![([1.75, 0.55], [1.45, 0.50], true), ([1.45, 4.0], [0.95, 0.22], true)], ..Default::default()
         },
         "coat" | "frock_coat" => {
             let frock = k == "frock_coat";
             Style {
-                pat: Pattern { neck: [0.74, 0.02, 0.0], sleeve: 4.58, hem: if frock { -3.3 } else { -3.0 + j(0.8) }, ease: if frock { 0.16 } else { 0.18 }, fall: if frock { 0.55 } else { 0.24 }, hug: if frock { 0.3 } else { 0.12 }, arm_r: [0.0, 0.76, 0.66], slack: [0.07, 0.0, 0.02], open: Some([5.7, if frock && year < 1800.0 { -9.0 } else { 1.9 }, 0.78, 0.03]), flare: if frock { 0.9 } else { 0.35 }, swing: 0.85, ..top },
+                pat: Pattern { neck: [0.74, 0.02, 0.0], sleeve: 4.58, hem: if frock { -3.3 } else { -3.0 + j(0.8) }, ease: if frock { 0.16 } else { 0.18 }, fall: if frock { 0.55 } else { 0.24 }, hug: if frock { 0.3 } else { 0.12 }, arm_r: [0.0, 0.76, 0.66], tube: 0.8, slack: [0.07, 0.0, 0.02], open: Some([5.7, if frock && year < 1800.0 { -9.0 } else { 1.9 }, 0.78, 0.03]), flare: if frock { 0.9 } else { 0.35 }, swing: 0.85, ..top },
                 cut: "coat", stuff: "wool", thick: 0.0042, share: 1.35, lapel: !(frock && year < 1800.0), buttons: Some(if frock && year < 1800.0 { (4.9, 0.8, 9) } else { (1.75, 0.0, 3) }), collar: Some(Collar { stand: [0.40, 0.24], fall: if frock && year < 1800.0 { [0.12, 0.12] } else { [0.62, 0.62] }, open: 0.92, spread: 0.0, thick: 0.0040, puff: 0.001, steep: 0.55, hood: false }),
                 pockets: vec![([1.85, 0.35], [1.5, 0.55], true)], ..Default::default()
             }

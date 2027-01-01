@@ -482,6 +482,9 @@ pub struct KitSpec {
     pub sign_rgb: [f32; 3],
     #[serde(skip_serializing_if = "is_unset")]
     pub year: i32,
+    /// What an open shop front shows on its counter (trades.json); left out for all other buildings.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub trade: String,
 }
 
 fn is_black(c: &[f32; 3]) -> bool {

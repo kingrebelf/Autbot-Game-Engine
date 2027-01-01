@@ -879,8 +879,8 @@ fn wrinkle(c: &Cloth, x: &mut [Vec3], up: &[Vec3], hold: &[f32], h: &Hand, seed:
             let crook = 0.45 + 0.55 * (a - 1.2).cos();
             let mut d = 0.0;
             if end > T_ELBOW + 0.6 {
-                d += 1.15 * bell(t - T_ELBOW, 0.75) * crook.max(0.12) * fold((t - T_ELBOW) / 0.52, a, side);
-                d += 0.85 * bell(end - 0.95 - t, 0.62) * fold(t / 0.46, a, side + 1.0);
+                d += 1.6 * bell(t - T_ELBOW, 0.85) * crook.max(0.12) * fold((t - T_ELBOW) / 0.52, a, side);
+                d += 1.15 * bell(end - 0.95 - t, 0.62) * fold(t / 0.46, a, side + 1.0);
             }
             d += 0.7 * bell(t - 0.75, 0.6) * fold((t + 0.45 * a) / 0.6, a, side + 2.0);
             d * edge * sstep(0.15, 0.6, past)
@@ -907,7 +907,7 @@ fn wrinkle(c: &Cloth, x: &mut [Vec3], up: &[Vec3], hold: &[f32], h: &Hand, seed:
         } else if past < -0.05 && b.y > 0.2 {
             // round the waist, and up towards the armpits
             let a = super::cut::turn(b);
-            0.6 * bell(b.y - 1.9, 0.8) * (0.35 + 0.65 * a.sin().abs()) * fold((b.y + 0.5 * a.abs()) / 0.62, a, side)
+            0.95 * bell(b.y - 1.9, 0.9) * (0.35 + 0.65 * a.sin().abs()) * fold((b.y + 0.5 * a.abs()) / 0.62, a, side)
         } else {
             0.0
         };

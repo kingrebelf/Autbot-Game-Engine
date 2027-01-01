@@ -120,6 +120,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - On a wet bank only the stones glint. Earth and sand shone like silver.
 - Snow lies over the bank of a brook as one soft quilt down to the water, and no longer ends in flaps like torn paper.
 
+### Bog floors and turf
+- The floor of a bog is moss in hummocks, rusty red, ochre and green, with straw where it dries out and dark peat between, instead of one brown carpet.
+- Turf where hardly a blade stands (coasts, worn ground) has straw, short green and dark gaps, and meadows seen from some 40 m keep their single tufts instead of looking smeared.
+
+### Rock pavement, salt pans, heath
+- Bedrock that lies bare on level ground (rocky deserts, heaths, rocky coasts) is drawn as rock pavement: sheets of stone weathered back from one another, joints that open and close, pits, and sand in the hollows. Before, the scan of a cliff was laid flat and looked like a floor of planks.
+- Salt pans have a crust of plates with raised white rims, dusty plates and damp grey stretches.
+- Heather close by is made of cushions and sprigs, not flat purple patches.
+- Sand, gravel and salt in the dry end in ragged tongues instead of smooth outlines.
+
 ### Stones in brooks
 - Lava fields look like lava: flows of different age with lobed fronts, plates with gaping joints and ropes, heaps of
   clinker, lichen, rust, and grass in the gaps. They had been one even purple-grey sheet.
@@ -3546,6 +3556,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Side walls of courtyard houses have air holes, beam ends and a spout instead of 12 m of nothing.
 - Bay windows are closed with fine upright boards; planed wood has long fine grain without knots as large as a hand.
 
+### Guests in restaurants have a lit and a shaded side
+- The people at the tables behind a restaurant's window are shaded as round bodies under the lamp over their table: face, chest and
+  arm towards it are bright, the back is dark, and it gets dim below the table top. By day the shade is softer.
+
+### Open shops in bazaars have stock
+- The open shops of bazaars and Roman streets show jars, baskets, sacks, crates and folded cloth on their counters and shelves
+  (`kit_market::stock`), a potter's or a draper's for instance, in place of plain coloured boxes. Their awnings are cloth in muted
+  colours.
+
 ### Market halls with something to sell
 - The counters under a market hall are board tables on trestles, some under a cloth that hangs in folds with a band along its hem, with baskets, crates, sacks, jars or folded cloth on them and more waiting below. They were plain boxes in one colour. The stalls on market squares and inside the hall have the same goods, under a roof of sewn cloth.
 - Restaurants after dark: brighter lamps, more light on the tables, darker walls.
@@ -4083,6 +4102,15 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: eyebrows are single hairs with skin between them (from close by they were a soft dark smudge). Cropped hair thins
   out more gently at the corners of the forehead, and the short hairs there and at the temples lie a little across one
   another instead of side by side like hatching.
+- People: the sleeves of jackets, coats, hoodies and sweaters hang from the shoulder to the cuff as cut tubes and no longer
+  follow the muscles of the arm like paint. Hoodies and sweaters, smooth as rubber until now, fall in a few soft round folds.
+- People: fewer strands of long hair hang inside a hood: hair that was pulled back once on its way down now still gets over the
+  hood's edge, and the simulation lifts hair that hangs deeper than the points it follows (in a count of 64 people, half as many).
+- People: the white line at the corners of a closed mouth in the sun is gone (the lower lip's rim counted as open to the whole sky).
+  A headcloth's front edge hangs whole beside the ear, without a jagged notch.
+- People: the back of a head of short hair has no pale spots any more, a highlight on each ribbon of it, and the crown of tied-back
+  black hair no grey patch that came and went. Men's brows narrow towards the temple, suit sleeves reach the wrist, and
+  everyday kimonos are of cotton (silk is rare).
 
 ## 0.1.0
 

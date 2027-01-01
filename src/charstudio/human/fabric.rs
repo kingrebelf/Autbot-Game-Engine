@@ -658,9 +658,9 @@ fn paint(kind: &str) -> Canvas {
             c.folds(t(1.7 * m, 1.5), 3, 0.60, 2.4, 0.30 * m, k * 2.0, 1.9, seed + 1);
             c.folds(t(3.9 * m, 2.6), 3, 0.70, 2.9, -0.35 * m, k * 2.0, 2.0, seed + 2);
         }
-        c.folds(a(0.7, 2.2), 4, 0.46, 2.4, 0.16, k * 2.6, 1.8, 71);
-        c.folds(a(-1.5, 2.6), 3, 0.50, 2.0, -0.30, k * 2.2, 1.8, 72);
-        c.folds(a(0.9, 0.9), 3, 0.52, 2.2, 0.55, k * 2.0, 1.8, 73);
+        c.folds(a(0.7, 2.2), 4, 0.46, 2.4, 0.16, k * 3.4, 1.8, 71);
+        c.folds(a(-1.5, 2.6), 3, 0.50, 2.0, -0.30, k * 2.9, 1.8, 72);
+        c.folds(a(0.9, 0.9), 3, 0.52, 2.2, 0.55, k * 2.6, 1.8, 73);
         if kind == "suit" {
             // the closed button at the waist draws the fronts together: narrow lines that run from it to both sides
             for (m, seed) in [(1.0f32, 111u32), (-1.0, 121)] {
@@ -679,6 +679,18 @@ fn paint(kind: &str) -> Canvas {
         }
         c.folds(a(0.7, 2.2), 4, 0.42, 2.2, 0.16, k * 2.5, 1.6, 101);
         c.folds(a(-1.5, 2.6), 3, 0.46, 1.8, -0.30, k * 2.2, 1.6, 102);
+    }
+    if matches!(kind, "hoodie" | "knitwear") {
+        // thick soft cloth: a few round folds from the armpit, where it slouches on its ribbed edge, and round the elbow
+        let k = if kind == "hoodie" { 1.35 } else { 1.0 };
+        for (m, seed) in [(1.0f32, 151u32), (-1.0, 161)] {
+            c.folds(t(1.75 * m, 3.3), 3, 0.62, 2.6, 0.95 * m, k, 2.0, seed);
+            c.folds(t(1.5 * m, 0.5), 3, 0.50, 2.8, 0.16 * m, k * 1.1, 2.1, seed + 1);
+            c.folds(t(3.5 * m, 1.0), 4, 0.60, 2.3, -0.14 * m, k * 1.1, 2.1, seed + 2);
+        }
+        c.folds(a(0.7, 2.25), 4, 0.46, 2.3, 0.16, k * 1.1, 1.9, 171);
+        c.folds(a(-1.5, 2.6), 3, 0.52, 2.0, -0.30, k, 1.9, 172);
+        c.folds(a(0.2, 3.6), 3, 0.36, 2.8, -0.08, k, 1.8, 173);
     }
     if kind == "tunic" {
         // what hangs from a belt falls in a few long soft folds, no two alike: without them a robe is a smooth tube. (Drawn, not

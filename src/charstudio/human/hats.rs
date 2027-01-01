@@ -364,7 +364,8 @@ fn fall(ward: &mut Wardrobe, g: &Garment, stuff: Stuff, small: bool, cap: &[Vec3
             // (the form has no head: beside the top of its neck it would push the cloth off that)
             if t > 0.4 {
             for _ in 0..3 {
-                if let Some(k) = form.touch(q, super::drape::TRUNK, 6) {
+                // (not by what faces the other way: under the jaw that drew one place of its front edge in behind the ear, a jagged notch)
+                if let Some(k) = form.touch(q, super::drape::TRUNK, 6).filter(|k| k.n.dot(dir) > 0.0) {
                     let need = (0..3).map(|m| ward.out[k.r[m] as usize] * k.w[m]).sum::<f32>() + 0.015 + 0.004 * fold;
                     lies = Some((k.r, k.w, k.d - need));
                     if k.d < need {
