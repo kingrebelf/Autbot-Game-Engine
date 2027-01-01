@@ -232,7 +232,7 @@ impl Kb {
     /// A clipped hedge along a line on the ground: `h` high, `w` to each side, swelling and sinking by `rough` metres
     /// as grown and trimmed things do, its shoulders rounded, with single leaves standing out of it so that it has no
     /// edges. (M_HEDGE layer 1 is one such leaf.) A field's long boundary is made more plainly than a garden's;
-    /// `fine` 1 is the garden's, less for one among many other things.
+    /// `fine` 1 is the garden's, less for one among many other things, 0 for one far off (no single leaves).
     #[allow(clippy::too_many_arguments)]
     pub fn hedge(&mut self, line: &[Vec3], h: f32, w: f32, rough: f32, fine: f32, m: &Mat, r: &mut R) {
         // the cross-section from one foot over the top to the other: (across, up), shares of w and h
@@ -243,7 +243,7 @@ impl Kb {
             return;
         }
         // points along it (where it stands, which way it runs, how far along); the two ends are drawn in to a rounded face
-        let step = 0.32 * (len / 40.0).max(1.0 / fine).clamp(1.0, 2.5);
+        let step = 0.32 * (len / 40.0).max(1.0 / fine).clamp(1.0, if fine > 0.0 { 2.5 } else { 4.5 });
         let mut at: Vec<(Vec3, Vec3, f32, f32)> = vec![];
         let mut x0 = 0.0;
         for (k, p) in line.windows(2).enumerate() {
@@ -1154,13 +1154,18 @@ fn t_dir(d: Vec3) -> Vec3 {
 }
 
 pub fn fence(s: &FenceSpec) -> Mesh {
+    fence_at(s, false)
+}
+
+/// `fence`; `far`: a hedge without its single leaves and with a coarser outline.
+pub fn fence_at(s: &FenceSpec, far: bool) -> Mesh {
     let mut k = Kb::default();
     let wood = Mat::new(M_WOOD, [0.4, 0.33, 0.25]);
     let pts: Vec<Vec3> = s.posts.iter().map(|p| Vec3::from(*p)).collect();
     let mut r = R(s.seed | 1);
     if matches!(s.kind.as_str(), "hedge" | "low_hedge") {
         let (h, w, rough, col) = if s.kind == "hedge" { (1.5 + r.range(-0.15, 0.2), 0.5 + r.range(0.0, 0.12), 0.17, [0.165, 0.24, 0.11]) } else { (0.6 + r.range(-0.08, 0.1), 0.30 + r.range(0.0, 0.08), 0.06, [0.165, 0.24, 0.115]) };
-        k.hedge(&pts, h, w, rough, 1.0, &Mat::new(M_HEDGE, col), &mut r);
+        k.hedge(&pts, h, w, rough, if far { 0.0 } else { 1.0 }, &Mat::new(M_HEDGE, col), &mut r);
         return k.m;
     }
     if matches!(s.kind.as_str(), "mud_wall" | "earth_wall") {
@@ -1627,7 +1632,7 @@ pub fn from_data(d: &serde_json::Value) -> Option<Mesh> {
         return serde_json::from_value::<FenceSpec>(f.clone()).ok().map(|s| fence(&s));
     }
     if let Some(y) = k.get("y") {
-        return serde_json::from_value::<super::yards::YardSpec>(y.clone()).ok().map(|s| super::yards::yard(&s));
+        return serde_json::from_value::<super::yards::YardSpec>(y.clone()).ok().map(|s| super::yards::yard(&s, k.get("far").is_some()));
     }
     if let Some(w) = k.get("w") {
         return serde_json::from_value::<WallSpec>(w.clone()).ok().map(|s| wall_piece(&s));
@@ -1708,6 +1713,9 @@ mod tests {
                 }
                 let tris = m.indices.len() as f32 / 3.0;
                 assert!(tris / len < if n > 100 { 160.0 } else { 700.0 }, "{kind} {len} m: {} triangles a metre", tris / len);
+                let far = fence_at(&FenceSpec { kind: kind.into(), posts: (0..n).map(|i| [i as f32 * 2.4, i as f32 * 0.1, 0.0]).collect(), seed: 5 }, true);
+                println!("{kind} {len} m: {tris} triangles near, {} far", far.triangles());
+                assert!(far.triangles() as f32 * 3.0 < tris, "{kind} {len} m: {} triangles far", far.triangles());
             }
         }
         for kind in ["tree_pit", "tree_pit_staked", "mulch", "mulch_staked"] {
