@@ -1029,7 +1029,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     // (light goes through white and fair hair many times over: what lies deep in it is hardly darker. Shaded like black hair,
     // the ends of short locks were pale tiles on a dark ground)
     if matches!(style, "short" | "buzz" | "fade") {
-        p.occl.iter_mut().for_each(|o| *o = 1.0 - (1.0 - *o) * (1.0 - 0.4 * fair));
+        p.occl.iter_mut().for_each(|o| *o = 1.0 - (1.0 - *o) * (1.0 - 0.65 * fair));
     }
     if let Some(rim) = &h.rim {
         let up = 0.004;
@@ -1145,9 +1145,10 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
     // (drawn back tight, the hairs themselves are its edge)
     let front: f32 = if tied { 3.0 } else if parted { 3.2 } else if h.style == "curly" { 2.0 } else { 1.8 };
     let grows = |i: usize| scalp(p.base[i], h.me.back, h.me.line);
+    // (and under fair locks as light as they are: on a duller ground each was a spot)
     // (one number for all of it: whole numbers that differ from corner to corner would run through the atlas)
     // (grey hair is as light at its roots as anywhere)
-    let tg = tag(if matches!(h.style, "long" | "bob" | "curly") { 0.36 + 0.16 * ink.grey } else { 0.5 }, ink.share(Vec3::new(0.0, 8.4, 0.0), 0.5), 0.5);
+    let tg = tag(if matches!(h.style, "long" | "bob" | "curly") { 0.36 + 0.16 * ink.grey } else if ink.even { 0.5 + 0.36 * ink.fair } else { 0.5 }, ink.share(Vec3::new(0.0, 8.4, 0.0), 0.5), 0.5);
     // how far a place is from the parting, which is no ruled line
     let off_parting = |q: Vec3| q.x - h.me.part - 0.010 * (q.z * 13.0 + h.me.line[2] * 9.0).sin() - 0.006 * (q.z * 31.0 + q.y * 17.0).sin();
     // a vertex of the cap, `u` across the tile
@@ -1334,7 +1335,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
             wide: [w, w, w * 0.9],
             tile: if sparse { strands::crop(if dense > 0.35 && u > 0.4 { 1 } else { 2 + (u2 * 2.0) as usize }) } else if (dense < 0.80 + 0.19 * u || !fade || seen) && d.n > 0.5 { strands::crop((u2 * 2.0) as usize) } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
             // (nor has it a colour of its own: neighbours that differ are scales)
-            tag: tag(0.47, ink.share(r.q, 0.5), 0.5),
+            tag: tag(0.47 + if seen { 0.25 * ink.fair } else { 0.0 }, ink.share(r.q, 0.5), 0.5),
             occl: if fade { [0.78; 2] } else { [0.88; 2] },
             round: 0.0,
         };
