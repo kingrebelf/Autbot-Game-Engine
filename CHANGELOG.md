@@ -134,6 +134,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Gravel in dry country thins out stone by stone. It ended within a hand's breadth. Earth fills the gaps between the stones, and the ground round them is stained by them.
 - Joints in level desert rock are silted up here and there: short cracks, no groove over ten metres of floor.
 - Grass along a brook is green down to the ground, also in dry country.
+- Sandstone that leans back is slickrock: long thin sheets that follow the slope, and broad dark stains across them. Its blocks
+  were drawn out into rows like roof tiles.
 - Between the blades of savanna, worn turf and bogs lie dead stalks, one over the other with their shadows. Close by the ground
   there was soft spots like a printed cloth.
 - No grit on the bed of standing water, worn edges on large desert stones, and no cut-off stumps of sedge in a bog's hollows.
