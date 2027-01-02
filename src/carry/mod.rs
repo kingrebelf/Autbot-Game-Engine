@@ -543,13 +543,14 @@ fn reach(arm: &Arm, chest: &Xf, pose: &mut [Trs], g: &Goal, w: f32) {
     }
 }
 
-/// A phone at the ear, wherever the head is.
+/// A phone at the ear, wherever the head is: its upper end over the ear, the lower one before the corner of the jaw, where the
+/// cheek is nearer. Upright beside the temple there was air between the two.
 fn to_the_ear(rig: &Rig, arm: &Arm, trunk: &Trunk, pose: &mut [Trs], w: f32) {
     let head = trunk.chest.mul(&Xf::of(&pose[rig.neck])).mul(&Xf::of(&pose[rig.head]));
     let hr = head.r;
     let g = Goal {
-        wrist: head.t + hr * (Vec3::new(arm.sg * 0.129, -0.085, 0.07) * rig.k),
-        dir: hr * Vec3::new(-arm.sg * 0.12, 0.93, -0.35),
+        wrist: head.t + hr * (Vec3::new(arm.sg * 0.101, -0.093, 0.086) * rig.k),
+        dir: hr * Vec3::new(arm.sg * 0.10, 0.82, -0.55),
         palm: hr * Vec3::new(-arm.sg, 0.1, 0.0),
         elbow: trunk.body * Vec3::new(arm.sg * 0.35, -1.2, 0.7),
         curl: CALL_CURL,
