@@ -201,7 +201,7 @@ impl<'a> Flat<'a> {
         let mut p: Vec<Vec3> = rows.iter().map(|s| s.p).collect();
         let mut up: Vec<Vec3> = rows.iter().map(|s| s.n).collect();
         // (a long strap is drawn straighter: it follows its own pull, not the corners of the cloth, where it had kinks)
-        for _ in 0..if n > 30 { 16 } else { 5 } {
+        for _ in 0..if n > 30 { 34 } else { 5 } {
             let (q, u) = (p.clone(), up.clone());
             for j in 1..n {
                 // (it spans hollows and lies on what is higher)
@@ -216,13 +216,21 @@ impl<'a> Flat<'a> {
             let side = along.cross(up[j]).normalize_or(Vec3::X);
             let nrm = side.cross(along);
             let q = |x: f32| [x * wide * 10.0, all * 10.0 * j as f32 / n as f32];
-            for (x, h, o) in [(-0.5f32, -0.0015f32, 0.55), (-0.5, high, 1.0), (0.0, high + 0.0008, 1.0), (0.5, high, 1.0), (0.5, -0.0015, 0.55)] {
+            // (close by, a row of stitches in a groove along either edge: without them it was a band of plain colour)
+            const PLAIN: [(f32, f32, f32); 5] = [(-0.5, -1.0, 0.55), (-0.5, 0.0, 1.0), (0.0, 0.0008, 1.0), (0.5, 0.0, 1.0), (0.5, -1.0, 0.55)];
+            const SEWN: [(f32, f32, f32); 13] = [
+                (-0.5, -1.0, 0.45), (-0.5, -0.0008, 0.80), (-0.46, 0.0002, 1.0), (-0.41, 0.0002, 0.90), (-0.375, -0.0007, 0.28), (-0.34, 0.0003, 0.90), (0.0, 0.0010, 1.0),
+                (0.34, 0.0003, 0.90), (0.375, -0.0007, 0.28), (0.41, 0.0002, 0.90), (0.46, 0.0002, 1.0), (0.5, -0.0008, 0.80), (0.5, -1.0, 0.45),
+            ];
+            for &(x, h, o) in if n > 30 { &SEWN[..] } else { &PLAIN[..] } {
+                let h = if h < -0.5 { -0.0015 } else { high + h };
                 b.push(p[j] + side * (x * wide) + nrm * h, q(x), &rows[j], o);
             }
         }
         for j in 0..n as u32 {
-            for k in 0..4 {
-                let (a, c) = (j * 5 + k, j * 5 + k + 5);
+            let row = if n > 30 { 13 } else { 5 };
+            for k in 0..row - 1 {
+                let (a, c) = (j * row + k, (j + 1) * row + k);
                 b.tris.extend([[a, a + 1, c + 1], [a, c + 1, c]]);
             }
         }

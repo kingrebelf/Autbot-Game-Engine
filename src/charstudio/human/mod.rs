@@ -242,7 +242,7 @@ pub(crate) fn fine_face(q: Vec3) -> bool {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-167";
+pub const GENERATOR_VERSION: &str = "charstudio-174";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -295,6 +295,9 @@ pub fn skin_look(r: &profile::Resolved) -> (String, String, [f32; 3]) {
     let tint = [0, 1, 2].map(|i| (want[i] / mean[i]).clamp(0.0, 1.0));
     // (without the hair MakeHuman's skins have painted on the scalp: it is another person's colour and hairline)
     tex += "|bald";
+    if r.hair_style == "bald" && r.sex >= 0.5 {
+        tex += "|shorn";
+    }
     if r.freckles > 0.05 {
         tex += &format!("|f{:.1}", r.freckles);
     }
@@ -486,7 +489,8 @@ fn generate_here(r: &profile::Resolved) -> Character {
                 .map(|(i, &v)| {
                     let (q, uv) = (p.base[v as usize], skin.uv[i]);
                     // (not the inside of the mouth and the sockets: islands of their own in the picture)
-                    fine_face(q) && uv[0] > 0.6 && uv[1] < 0.86
+                    // (and all of a bare skull: its outline had corners)
+                    fine_face(q) && uv[0] > 0.6 && uv[1] < 0.86 || r.hair_style == "bald" && q.y > 6.6 && uv[0] > 0.57 && uv[1] < 0.91
                 })
                 .collect();
             skin.refine(|t| t.iter().all(|&i| face[i as usize]));
