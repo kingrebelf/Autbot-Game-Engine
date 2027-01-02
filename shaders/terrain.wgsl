@@ -3602,7 +3602,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let w1 = tnoise3(wp, 1, 3u, 0x7f1u);
             let sets = bed_y * (1.0 / 1.9) + 0.35 * w1.y;
             let own = hashf(i32(floor(sets)), 7, 0x7f2u);
-            let yl = bed_y + (2.0 * own - 1.0) * 2.6 * w1.x + 0.05 * cr.x;
+            let yl = bed_y + (2.0 * own - 1.0) * 2.6 * w1.x + 0.04 * cr.x + 0.012 * cr.y;
             let f1 = 1.0 - smoothstep(0.03, 0.10, bed_px);
             let f2 = 1.0 - smoothstep(0.12, 0.40, bed_px);
             let l1 = bed_tone(yl * 11.0, 0x7f3u);
@@ -3613,7 +3613,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
             var run = 0.0;
             for (var k = 0; k < 4; k++) { run += tnoise3(wpos_add(wp, down * (f32(k) * 1.1 - 1.65)), 3, 1u, 0x7f5u).x; }
             run = 0.45 * run + 0.5 * w1.x;
-            dome_tone *= 1.0 - 0.42 * smoothstep(0.10, 0.50, run) + 0.14 * smoothstep(0.10, 0.45, -run);
+            dome_tone *= 1.0 - 0.52 * smoothstep(0.06, 0.42, run + 0.12 * cr.x) + 0.14 * smoothstep(0.10, 0.45, -run);
+            // (close by it is sand again, grain by grain, with pits: the scan of dry earth, laid from above)
+            if (near_w > 0.0) {
+                let sc = ground_layer(G_DESERT, uv_top, dxf, dyf, near_w, FAR_SOFT);
+                let k = vec3f(0.3, 0.6, 0.1);
+                dome_tone *= mix(1.0, clamp(dot(sc.a.rgb, k) / dot(ground_tone(G_DESERT), k), 0.45, 1.6), 0.60 * near_w);
+                rk.w = mix(rk.w, sc.w, 0.7 * dome * near_w);
+            }
             dome_tone = mix(1.0, dome_tone, dome);
             // (the sheets weather back by a finger's breadth each: a low sun finds their edges)
             joint_g += (up * rot) * ((bed_tone(yl * 11.0 + 0.2, 0x7f3u) - l1) * 1.1 * f1 * dome * rock_w);
