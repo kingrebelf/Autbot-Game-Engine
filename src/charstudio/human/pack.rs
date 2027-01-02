@@ -52,6 +52,13 @@ pub fn skin_ao() -> &'static [f32] {
                 out[i] = out[i].min(open[j] + (1.0 - open[j]) * super::rig::sstep(0.012, 0.045, far));
             }
         }
+        // (in the corners of the mouth the skin that faces ahead is seen, and as shut in as the gap beside it it was a black hole
+        // at either end of every smile)
+        let nrm = super::mesh_normals(&p.base, &p.skin_tri);
+        for &i in &round {
+            let corner = super::rig::sstep(0.17, 0.23, p.base[i].x.abs());
+            out[i] = out[i].max(0.62 * corner * super::rig::sstep(0.45, 0.85, nrm[i].z));
+        }
         out
     })
 }
