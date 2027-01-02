@@ -387,6 +387,9 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                 edging = true;
             }
         }
+        if matches!(k, "suit" | "coat" | "jacket") && fine.cols > 12 {
+            own.add(trim::armholes(&m));
+        }
         if st.lapel {
             let open = pat.open.unwrap_or([5.7, 2.1, 0.78, 0.0]);
             let low = open[1].max(1.0) + 0.04;
@@ -405,7 +408,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                     if v.b.y > 5.05 { 0.40 } else { 0.80 * (1.0 - t.powf(1.8)) + 0.03 }
                 },
                 if fine.cols > 12 { 5 } else { 2 },
-                0.0062,
+                0.0056,
             ));
         }
         if let Some((a, z, n)) = st.buttons
