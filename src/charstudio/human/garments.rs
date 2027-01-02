@@ -974,6 +974,16 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     let mut out: Vec<Piece> = vec![];
     let mut layers = vec![];
     for (mut p, near, layer) in pieces {
+        if !fine.small && closed_mid && super::profile::slot(&p.name) == "top" && p.refs.len() == p.pos.len() {
+            // (of a light body's shirt under a sweater only the neck and the cuffs: the rest came through a skirt's waist in white slivers)
+            let seen: Vec<bool> = (0..p.pos.len())
+                .map(|i| {
+                    let b = (0..3).map(|k| pack().base[p.refs[i][k] as usize] * p.ref_w[i][k]).sum::<Vec3>();
+                    if cut::arm(b) > 0.0 { cut::arm_at(b).0 > cut::T_WRIST - 0.8 } else { b.y > 4.3 }
+                })
+                .collect();
+            p.tris.retain(|t| t.iter().any(|&i| seen[i as usize]));
+        }
         if !near.is_empty() {
             if p.high.is_empty() {
                 let stiff = matches!(p.name.as_str(), "belt" | "buckle");
