@@ -39,7 +39,7 @@ struct Sewn {
 }
 
 pub fn stuff_of(g: &Garment, usual: &str, sheet: &Sheet) -> Stuff {
-    let kind = if !g.fabric.is_empty() { g.fabric.as_str() } else { match g.pattern.as_str() { "denim" => "denim", "knit" => "knit", _ => usual } };
+    let kind = if !g.fabric.is_empty() { g.fabric.as_str() } else { match g.pattern.as_str() { "denim" => "denim", "knit" if g.kind != "shirt" => "knit", _ => usual } };
     Stuff::new(kind, &g.pattern, g.pattern_color, [sheet.w * 0.1, sheet.h * 0.1])
 }
 
@@ -127,7 +127,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
             Style {
                 pat: Pattern { neck: [if roll { 0.64 } else { 0.72 }, 0.09, 0.0], sleeve: 4.68, hem: fabric::HEM_KNIT, ease: 0.15, fall: wide(0.24, 0.36), hug: wide(0.10, 0.2), arm_r: [0.0, 0.60, 0.42], tube: 0.45, slack: [0.045, 0.0, 0.045], tuck: true, band: [0.10, 0.6], ..top },
                 cut: "knitwear", stuff: "knit", thick: 0.0040, share: full,
-                collar: Some(if roll { Collar { stand: [0.85, 0.72], fall: [0.72, 0.62], open: 0.0, spread: 0.0, thick: 0.0035, puff: 0.0025, steep: 1.0, hood: false } } else { Collar { stand: [0.24, 0.24], fall: [0.0; 2], open: 0.0, spread: 0.0, thick: 0.0045, puff: -0.001, steep: 0.0, hood: false } }), ..Default::default()
+                collar: Some(if roll { Collar { stand: [0.85, 0.72], fall: [0.72, 0.62], open: 0.0, spread: 0.0, thick: 0.0035, puff: 0.0025, steep: 1.0, hood: false } } else { Collar { stand: [0.29, 0.24], fall: [0.0; 2], open: 0.0, spread: 0.0, thick: 0.0045, puff: -0.001, steep: 0.0, hood: false } }), ..Default::default()
             }
         }
         "hoodie" => Style {
@@ -387,6 +387,9 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                 edging = true;
             }
         }
+        if matches!(k, "suit" | "coat" | "jacket") && fine.cols > 12 {
+            own.add(trim::armholes(&m));
+        }
         if st.lapel {
             let open = pat.open.unwrap_or([5.7, 2.1, 0.78, 0.0]);
             let low = open[1].max(1.0) + 0.04;
@@ -405,7 +408,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                     if v.b.y > 5.05 { 0.40 } else { 0.80 * (1.0 - t.powf(1.8)) + 0.03 }
                 },
                 if fine.cols > 12 { 5 } else { 2 },
-                0.0062,
+                0.0056,
             ));
         }
         if let Some((a, z, n)) = st.buttons
@@ -825,7 +828,8 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
                 (c.fall, c.spread) = ([c.fall[0] * 0.85, c.fall[1] * 0.95], c.spread * 0.9);
                 if mid.is_some_and(|m| matches!(m.kind.as_str(), "sweater" | "turtleneck")) {
                     // (all but its upper edge is inside a round neck: long points came through the knit)
-                    (c.fall, c.spread, c.steep) = ([c.fall[0], 0.40], 0.10, 0.62);
+                    // (and a finger's breadth of it behind: a hand's breadth of shirt stood in the scoop of the knit there)
+                    (c.stand[0], c.fall, c.spread, c.steep) = (0.30, [0.26, 0.40], 0.10, 0.62);
                 }
             }
         }
@@ -906,7 +910,7 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     if let Some(g) = slot("carry")
         && fine.small
     {
-        let s = bag(ward, g, r, fine);
+        let s = bag(ward, g, r, fine, &pieces);
         add(&mut pieces, &mut covers, s);
     }
     // --- hats
@@ -1561,21 +1565,102 @@ fn over(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
     Sewn { piece, extra, cover: vec![], hem: 0.0, made: None }
 }
 
-fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
+/// A piece as it is kept while a person is dressed: with the skin it covers and its layer.
+type Worn = (Piece, Vec<[u16; 3]>, usize);
+
+/// Lifts a strap (rows of `per` places across) out of the clothes it lies on, each side of it by what stands out there: it is laid on
+/// a smoothed outline of them, and a jacket's collar tore its edge.
+fn over_the_clothes(strap: &mut Bit, per: usize, pieces: &[Worn]) {
+    let rows = strap.pos.len() / per;
+    let (lo, hi) = strap.pos.iter().fold((Vec3::MAX, Vec3::MIN), |b, p| (b.0.min(*p), b.1.max(*p)));
+    let by: Vec<(Vec3, &W)> = pieces.iter().flat_map(|p| p.0.pos.iter().zip(&p.0.weights)).filter(|(q, _)| q.cmpge(lo - 0.04).all() && q.cmple(hi + 0.04).all()).map(|(q, w)| (*q, w)).collect();
+    // (and it goes with the cloth on either side of it: bound to the skin below the middle, a jacket's shoulder came through it
+    // whenever the arms went forward)
+    for c in 0..rows {
+        let ends = [1, per - 2].map(|j| {
+            let p = strap.pos[c * per + j];
+            let mut w = W::default();
+            for (q, o) in &by {
+                let d = p.distance_squared(*q);
+                if d < 0.0012 {
+                    w.mix(o, (-d / 0.0002).exp());
+                }
+            }
+            w.limited()
+        });
+        if ends.iter().any(|w| w.n == 0) {
+            continue;
+        }
+        for j in 0..per {
+            let t = j as f32 / (per - 1) as f32;
+            let mut w = W::default();
+            w.mix(&ends[0], 1.0 - t);
+            w.mix(&ends[1], t);
+            strap.ws[c * per + j] = w.limited();
+        }
+    }
+    let near: Vec<Vec3> = by.iter().map(|b| b.0).collect();
+    let mid = |c: usize| strap.pos[c * per + per / 2];
+    let mut lift: Vec<[f32; 2]> = (0..rows)
+        .map(|c| {
+            let row = &strap.pos[c * per..(c + 1) * per];
+            let p = mid(c);
+            let across = row[per - 2] - row[1];
+            let half = across.length() * 0.5;
+            let side = across.normalize_or(Vec3::X);
+            let along = (mid((c + 1).min(rows - 1)) - mid(c.max(1) - 1)).normalize_or(Vec3::Y);
+            let up = (row[per / 2] - (row[0] + row[per - 1]) * 0.5).reject_from_normalized(side).normalize_or(Vec3::Z);
+            let mut need = [0.0f32; 2];
+            for d in near.iter().map(|q| *q - p).filter(|d| d.length_squared() < 0.0012) {
+                let (x, h) = (d.dot(side), d.dot(up) + 0.0038);
+                if x.abs() < half + 0.005 && d.dot(along).abs() < 0.018 && h < 0.022 {
+                    // (a place in the middle lifts both sides)
+                    (0..2).filter(|k| x * (*k as f32 * 2.0 - 1.0) > -half * 0.35).for_each(|k| need[k] = need[k].max(h));
+                }
+            }
+            need
+        })
+        .collect();
+    for _ in 0..5 {
+        let o = lift.clone();
+        for c in 0..rows {
+            for k in 0..2 {
+                let even = (o[c.max(1) - 1][k] + o[(c + 1).min(rows - 1)][k]) * 0.5;
+                lift[c][k] = if even > o[c][k] { even } else { o[c][k] * 0.85 + even * 0.15 };
+            }
+        }
+    }
+    for c in 0..rows {
+        let row = &mut strap.pos[c * per..(c + 1) * per];
+        let side = (row[per - 2] - row[1]).normalize_or(Vec3::X);
+        let up = (row[per / 2] - (row[0] + row[per - 1]) * 0.5).reject_from_normalized(side).normalize_or(Vec3::Z);
+        for (j, p) in row.iter_mut().enumerate() {
+            let t = j as f32 / (per - 1) as f32;
+            *p += up * (lift[c][0] * (1.0 - t) + lift[c][1] * t);
+        }
+    }
+}
+
+fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine, pieces: &[Worn]) -> Sewn {
     let m = worn_flat(ward, -0.3);
     let f = Flat::new(&m, trunk);
     let s = if r.seed % 2 == 0 { 1.0f32 } else { -1.0 };
     let mut b = Bit::default();
     // the strap: over one shoulder, across chest and back, to the bag on the other hip
-    let n = if fine.small { 22 } else { 8 };
+    let n = if fine.small { 30 } else { 8 };
     let mut strap = f.strap(|q| q.x * s - (0.95 - 0.54 * (5.6 - q.y)), |q| q.y > 0.55, 2.4, n * 2, 0.032, 0.0075);
+    if fine.small && !strap.pos.is_empty() {
+        let per = strap.pos.len() / (n * 2 + 1);
+        over_the_clothes(&mut strap, per, pieces);
+    }
     // the bag is a thing of its own shape that hangs beside the hip, not a sheet on it: laid on the body it was warped like one
     if let (Some(at), false) = (f.at(Vec2::new(-s * 2.5, 0.95)), strap.pos.is_empty()) {
         let k = ward.body.unit / 0.1;
         let out = at.n.with_y(0.0).normalize_or(Vec3::X * -s);
         let along = Vec3::Y.cross(out);
         // (as wide as the two ends of its strap are apart, which go down behind it)
-        let ends = [&strap.pos[..5], &strap.pos[strap.pos.len() - 5..]].map(|e| e.iter().sum::<Vec3>() / 5.0);
+        let per = strap.pos.len() / (n * 2 + 1);
+        let ends = [&strap.pos[..per], &strap.pos[strap.pos.len() - per..]].map(|e| e.iter().sum::<Vec3>() / per as f32);
         let (a, c) = (along.dot(ends[0]), along.dot(ends[1]));
         let mid = (a + c) * 0.5;
         let wide = ((a - c).abs() * 0.5 + 0.022 * k).clamp(0.115 * k, 0.165 * k);
@@ -1583,7 +1668,7 @@ fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
         // (clear of the widest place behind it)
         let back = (0..=8).flat_map(|i| (0..=8).map(move |j| [-s * (1.5 + 0.25 * i as f32), 0.9 - 0.15 * j as f32])).filter_map(|q| f.at(Vec2::from(q))).filter(|q| (along.dot(q.p) - mid).abs() < wide).map(|q| out.dot(q.p)).fold(out.dot(at.p), f32::max) + 0.004;
         // (the strap leaves the body for the bag over its last hand's breadth: it ended on the jacket, a gap away from it)
-        let rows = strap.pos.len() / 5;
+        let rows = strap.pos.len() / per;
         let tail = rows / 6;
         for (end, x) in [(0, a), (rows - 1, c)] {
             let to = along * (mid + (x - mid).signum() * wide * 0.62) + out * (back + deep * 0.9) + Vec3::Y * (top - 0.012 * k);
@@ -1591,7 +1676,7 @@ fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
             for i in 0..tail {
                 let row = if end == 0 { i } else { end - i };
                 let w = (1.0 - i as f32 / tail as f32).powi(2);
-                strap.pos[row * 5..row * 5 + 5].iter_mut().for_each(|q| *q += by * w);
+                strap.pos[row * per..(row + 1) * per].iter_mut().for_each(|q| *q += by * w);
             }
         }
         let round = if fine.small { 28 } else { 12 };

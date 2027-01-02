@@ -332,7 +332,9 @@ impl Look {
         if (self.band == 0) != (o.band == 0) || self.female != o.female || (self.era, self.region) != (o.era, o.region) {
             return None;
         }
-        Some(self.band.abs_diff(o.band) as u32 * 4 + self.tone.abs_diff(o.tone) as u32 * 3 + if self.outfit != o.outfit { 8 + if !own_clothes(o.outfit) { UNIFORM } else if o.outfit != 0 && o.outfit != 10 { 6 } else { 0 } } else { 0 } + (self.wrapped != o.wrapped) as u32 * 6 + (self.variant != o.variant) as u32)
+        // (a neighbouring age passes, the old do not stand in for the young: a manager of 24 had the face of 67)
+        let age = [0, 4, 24, 40][self.band.abs_diff(o.band).min(3) as usize];
+        Some(age + self.tone.abs_diff(o.tone) as u32 * 3 + if self.outfit != o.outfit { 8 + if !own_clothes(o.outfit) { UNIFORM } else if o.outfit != 0 && o.outfit != 10 { 6 } else { 0 } } else { 0 } + (self.wrapped != o.wrapped) as u32 * 6 + (self.variant != o.variant) as u32)
     }
 
     /// 0 thin, 0.5 average, 1 obese: next to nobody who shares a street with them is built the same.
@@ -385,6 +387,12 @@ impl Look {
                     let by = if suit && *g == "trousers" { "suit" } else { g };
                     let (c, pat) = if own { own_colour(by, n).unwrap_or((*c, *pat)) } else { (*c, *pat) };
                     let g = if self.female && self.variant == 1 && (self.tone + self.band) % 2 == 0 && *g == "trousers" && own { "skirt" } else { g };
+                    // (knitting is a sweater's: a shirt of it had buttons and a collar in stitches, under a suit too)
+                    let (g, pat) = match (g, pat) {
+                        ("shirt", "knit") if clothes.iter().any(|x| x.0 == "suit") => ("shirt", "plain"),
+                        ("shirt", "knit") => ("sweater", "plain"),
+                        x => x,
+                    };
                     json!({"garment": g, "color": c, "pattern": pat})
                 })
                 .collect::<Vec<_>>());

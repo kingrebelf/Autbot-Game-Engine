@@ -1624,7 +1624,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 };
                 let calm = if long || curly || up { 1.0 } else { 0.5 };
                 let tone = 0.5 + ((g.tone - 0.5) * 0.22 + (j.u[0] - 0.5) * 0.12) * calm * if long || up { 0.45 } else { 1.0 } + 0.06 * (j.layer - 0.5);
-                (Ribbon { line, face, lit, shard: if long || curly { 0.08 } else { 0.25 }, wide: [w * if up { 1.0 } else if long { 0.55 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.42 } else if ragged { 0.36 } else { 0.62 } * (1.0 - 0.75 * fair)], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
+                (Ribbon { line, face, lit, shard: if long || curly { 0.08 } else { 0.25 }, wide: [w * if up { 1.0 } else if long { 0.55 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.30 } else if ragged { 0.36 } else { 0.62 } * (1.0 - 0.75 * fair)], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
             })
             .collect()
     };

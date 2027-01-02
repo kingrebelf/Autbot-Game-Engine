@@ -4215,6 +4215,14 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   knit from near to far, moustaches end over the corners of the mouth, a waistband lies against the shirt tucked into it,
   and a phone lies along the cheek during a call.
 
+- People: cloth no longer shines like satin in the sun, jackets and coats have the seams their sleeves are set in along and
+  lapels with one clean edge, a shirt's collar closes in front and hardly shows over a sweater's behind, knitted shirts
+  are sweaters now, and phones have their cameras on the back.
+- People: bald heads are round and have blood and pores in their skin, goatees and their moustaches are made of single
+  hairs, long hair runs out in points, the strap of a shoulder bag is stitched and lies over the jacket, and a young
+  resident no longer borrows an old one's body while their own is being made.
+- People: folds in sleeves are few and round (the outline of a bent arm was a saw), and a bag's strap follows the shoulder.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.

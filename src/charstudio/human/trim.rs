@@ -201,7 +201,7 @@ impl<'a> Flat<'a> {
         let mut p: Vec<Vec3> = rows.iter().map(|s| s.p).collect();
         let mut up: Vec<Vec3> = rows.iter().map(|s| s.n).collect();
         // (a long strap is drawn straighter: it follows its own pull, not the corners of the cloth, where it had kinks)
-        for _ in 0..if n > 30 { 16 } else { 5 } {
+        for _ in 0..if n > 30 { 34 } else { 5 } {
             let (q, u) = (p.clone(), up.clone());
             for j in 1..n {
                 // (it spans hollows and lies on what is higher)
@@ -216,13 +216,21 @@ impl<'a> Flat<'a> {
             let side = along.cross(up[j]).normalize_or(Vec3::X);
             let nrm = side.cross(along);
             let q = |x: f32| [x * wide * 10.0, all * 10.0 * j as f32 / n as f32];
-            for (x, h, o) in [(-0.5f32, -0.0015f32, 0.55), (-0.5, high, 1.0), (0.0, high + 0.0008, 1.0), (0.5, high, 1.0), (0.5, -0.0015, 0.55)] {
+            // (close by, a row of stitches in a groove along either edge: without them it was a band of plain colour)
+            const PLAIN: [(f32, f32, f32); 5] = [(-0.5, -1.0, 0.55), (-0.5, 0.0, 1.0), (0.0, 0.0008, 1.0), (0.5, 0.0, 1.0), (0.5, -1.0, 0.55)];
+            const SEWN: [(f32, f32, f32); 13] = [
+                (-0.5, -1.0, 0.45), (-0.5, -0.0008, 0.80), (-0.46, 0.0002, 1.0), (-0.41, 0.0002, 0.90), (-0.375, -0.0007, 0.28), (-0.34, 0.0003, 0.90), (0.0, 0.0010, 1.0),
+                (0.34, 0.0003, 0.90), (0.375, -0.0007, 0.28), (0.41, 0.0002, 0.90), (0.46, 0.0002, 1.0), (0.5, -0.0008, 0.80), (0.5, -1.0, 0.45),
+            ];
+            for &(x, h, o) in if n > 30 { &SEWN[..] } else { &PLAIN[..] } {
+                let h = if h < -0.5 { -0.0015 } else { high + h };
                 b.push(p[j] + side * (x * wide) + nrm * h, q(x), &rows[j], o);
             }
         }
         for j in 0..n as u32 {
-            for k in 0..4 {
-                let (a, c) = (j * 5 + k, j * 5 + k + 5);
+            let row = if n > 30 { 13 } else { 5 };
+            for k in 0..row - 1 {
+                let (a, c) = (j * row + k, (j + 1) * row + k);
                 b.tris.extend([[a, a + 1, c + 1], [a, c + 1, c]]);
             }
         }
@@ -737,6 +745,32 @@ pub fn collar(ward: &Wardrobe, m: &Made, neck: [f32; 3], k: &Collar, cols: usize
             let (a, d, a2, d2) = (ids[0][o + j], ids[0][o + j + 1], ids[1][o + j], ids[1][o + j + 1]);
             out.tris.extend([[a, d, a2], [a2, d, d2]]);
         }
+        if k.open < 0.05 && rf > 0 && cols > 24 {
+            // (a shirt buttoned to the top: the stand laps over itself. Without it a strip of throat showed in the slit)
+            // (it follows the stand one column to either side and lies inside it: a narrow strip was a tab hanging in the slit)
+            let cols: Vec<[u32; 2]> = [(1usize, 0.0012f32), (0, 0.0006), (n - 1, 0.0006), (n - 2, 0.0012)]
+                .map(|(c, deep)| {
+                    let s = ring[c].1;
+                    let r = (s.p - mid).reject_from_normalized(up).normalize_or(Vec3::Z);
+                    [grid[c][rs] - up * 0.002, s.p - up * 0.005].map(|p| {
+                        // (never in the skin: what lies in it is put out again over everything)
+                        let mut p = p - r * (k.thick * 0.5 + deep);
+                        if let Some(t) = form.touch(p, 1, 2).filter(|t| t.d < 0.0022) {
+                            p += t.n * (0.0022 - t.d);
+                        }
+                        out.push(p, [p.x / u, p.y / u], &s, 0.9)
+                    })
+                })
+                .to_vec();
+            let front = {
+                let [a, b, c] = [cols[0][0], cols[0][1], cols[3][0]].map(|i| out.pos[i as usize]);
+                (b - a).cross(c - a).z > 0.0
+            };
+            for w in cols.windows(2) {
+                let ([a, b], [c, d]) = (w[0], w[1]);
+                out.tris.extend(if front { [[a, b, c], [c, b, d]] } else { [[a, c, b], [c, d, b]] });
+            }
+        }
     }
     out
 }
@@ -943,6 +977,56 @@ fn nearest(p: Vec3, t: [Vec3; 3]) -> Vec3 {
     best.1
 }
 
+/// The seams sleeves are set in along: a narrow welt with the dark of the stitching in it. Without them a coat's shoulder
+/// was one smooth ball with its sleeve.
+pub fn armholes(m: &Made) -> Bit {
+    let c = &m.cloth;
+    let nrm = c.normals();
+    let find = Near::new(m);
+    let mut out = Bit::default();
+    for side in [1.0f32, -1.0] {
+        let mut ring: Vec<(f32, Vec3)> = c.v.iter().filter(|v| v.b.x * side > 0.0 && super::cut::arm(v.b).abs() < 2e-3).map(|v| (super::cut::arm_at(v.b).1, v.b)).collect();
+        ring.sort_by(|a, b| a.0.total_cmp(&b.0));
+        ring.dedup_by(|a, b| (a.1 - b.1).length_squared() < 0.06 * 0.06);
+        let mut last: Option<([u32; 3], Vec3)> = None;
+        let mut run = 0.0;
+        for &(turn, b) in &ring {
+            // (not in the pit of the arm, where nobody looks and the cloth folds over itself)
+            if turn.abs() > 2.5 {
+                last = None;
+                continue;
+            }
+            let into = Vec3::new(side, if b.y < 4.2 { 0.55 } else { 0.0 }, 0.0).normalize();
+            let spots: Vec<Spot> = [-0.035f32, 0.0, 0.035].iter().filter_map(|d| find.at(m, &nrm, b + into * *d)).collect();
+            if spots.len() < 3 {
+                last = None;
+                continue;
+            }
+            let was = last.map_or(b, |l| l.1);
+            // (a step this long is the next part of the line, not its neighbour)
+            if (was - b).length() > 0.9 {
+                last = None;
+            }
+            run += (was - b).length();
+            let ids: [u32; 3] = std::array::from_fn(|k| {
+                let s = &spots[k];
+                // (the sleeve's side stands up a little: its edge is pressed towards the arm)
+                out.push(s.p + s.n * [0.0002, 0.0007, 0.0012][k], [run, k as f32 * 0.035], s, [1.0, 0.30, 1.0][k])
+            });
+            if let Some((p, _)) = last {
+                for k in 0..2 {
+                    let (a, b1, c1, d) = (p[k], ids[k], p[k + 1], ids[k + 1]);
+                    let at = |i: u32| out.pos[i as usize];
+                    let same = (at(b1) - at(a)).cross(at(c1) - at(a)).dot(spots[1].n) > 0.0;
+                    out.tris.extend(if same { [[a, b1, c1], [b1, d, c1]] } else { [[a, c1, b1], [b1, c1, d]] });
+                }
+            }
+            last = Some((ids, b));
+        }
+    }
+    out
+}
+
 /// A band laid along an open edge (an edging, the neckband of a wrap): `on` picks the edge, `wide` in dm, `high` metres.
 pub fn facing(m: &Made, on: impl Fn(&Cv) -> bool, wide: impl Fn(&Cv) -> f32, steps: usize, high: f32) -> Bit {
     let c = &m.cloth;
@@ -976,11 +1060,11 @@ pub fn facing(m: &Made, on: impl Fn(&Cv) -> bool, wide: impl Fn(&Cv) -> f32, ste
         // (in under the edge, up over it, across, and down onto the cloth)
         let mut rows = vec![(-0.03f32, -0.001f32, 0.6f32), (-0.03, 1.0, 1.0)];
         rows.extend((1..=steps).map(|j| (j as f32 / steps as f32, 1.0 + 0.12 * ((j as f32 / steps as f32) * 3.1416).sin(), 1.0)));
-        // (a lapel close up: a row of stitches draws it in along its edge, the edge is crisp, and it shades the front it
-        // lies on. Without them it was one moulded shape with the coat)
+        // (a lapel close up: its edge is crisp, and it shades the front it lies on. Without them it was one moulded shape with the
+        // coat. A groove where the stitches draw it in was as deep as the edge itself: two lapels, one on the other)
         if high > 0.005 && steps > 4 {
             rows.pop();
-            rows.extend([(0.875, 1.02, 0.95), (0.90, 0.80, 0.62), (0.925, 1.02, 0.95), (0.985, 0.96, 1.0), (1.0, 0.70, 0.85), (1.005, 0.06, 0.42), (1.10, 0.03, 0.62)]);
+            rows.extend([(0.90, 1.0, 0.93), (0.985, 0.96, 1.0), (1.0, 0.70, 0.85), (1.005, 0.06, 0.42), (1.10, 0.03, 0.62)]);
         }
         rows.push((if high > 0.005 && steps > 4 { 1.16 } else { 1.02 }, -0.001, 0.6));
         let count = rows.len();

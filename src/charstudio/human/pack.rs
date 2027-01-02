@@ -5,7 +5,7 @@
 //! Pictures are shared: a generated file names them (`human:<name>`) instead of holding them, and the engine's
 //! texture library loads each once however many people wear it (`texture`). A name can carry a recipe:
 //!
-//! - `skin_<age>_<ancestry>_<sex>[|bald][|f<freckles>]`
+//! - `skin_<age>_<ancestry>_<sex>[|bald][|shorn][|f<freckles>]`
 //! - `eye|r,g,b` (iris colour)
 //! - `<garment>|<pattern>|r,g,b|r,g,b` (cloth colour, pattern colour)
 //! - `<lash>|soft` (finer lashes)
@@ -558,6 +558,27 @@ pub fn calm(base: &str) -> f32 {
     }
 }
 
+/// What a bare scalp has over one even colour, by channel: clouds of blood a thumb and a fingertip wide, pores, and on the old
+/// brown spots. Painted in one colour it was a cap of plastic that began at the forehead. Places are in 2,048ths.
+fn scalp_tone(x: f32, y: f32, grain: f32, old: bool) -> [f32; 3] {
+    let n = |d: f32, q: u32| smooth_noise(x / d, y / d, 0, q) * 2.0 - 1.0;
+    // (redder than the forehead it goes on from: the shader takes what has no blood marked in it for bone, and paints it yellow)
+    let blood = 0.22 + 0.15 * n(74.0, 41) + 0.13 * n(27.0, 42) + 0.07 * n(9.0, 43);
+    let fine = 1.0 + 0.030 * n(3.2, 44) + 0.025 * grain + 0.035 * n(120.0, 45);
+    let spot = if old { super::rig::sstep(0.56, 0.78, n(15.0, 46)) * super::rig::sstep(-0.2, 0.4, n(90.0, 47)) * 0.26 } else { 0.0 };
+    [[0.08, 0.35], [0.66, 0.75], [0.52, 1.0]].map(|[b, s]| 0.985 * fine * (-blood * b - spot * s).exp())
+}
+
+/// Where hair still grows on a bald head, 0..1: from above the ears round the back, down to the nape.
+fn shorn(x: f32, y: f32) -> f32 {
+    let step = super::rig::sstep;
+    let out = (y - HEAD_MID).abs();
+    let wave = 14.0 * (smooth_noise(x / 40.0, y / 40.0, 0, 51) - 0.5);
+    let top = 1625.0 - 0.27 * (out - 289.0) + wave;
+    let low = 1690.0 + 105.0 * step(300.0, 400.0, out) + wave;
+    step(top, top + 60.0, x) * step(low + 30.0, low, x) * step(205.0, 265.0, out + wave) * step(790.0, 740.0, out)
+}
+
 /// A skin with its painted scalp taken off (bald) and freckles put on.
 fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
     let mut im = p.jpeg(base)?.to_rgba8();
@@ -606,15 +627,28 @@ fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
                     let k = at(&m, x, y);
                     if k > 0.004 {
                         let c = im.get_pixel_mut(x, y);
-                        let n = noise(x, y, 5) * 0.03 + noise(x / 9, y / 9, 6) * 0.03 + noise(x / 40, y / 40, 7) * 0.05;
+                        let tone = scalp_tone(x as f32 * 2048.0 / size as f32, y as f32 * 2048.0 / size as f32, noise(x, y, 5), base.starts_with("skin_old"));
                         for i in 0..3 {
-                            let s = fore[i] * (1.0 + n);
+                            let s = fore[i] * tone[i];
                             c.0[i] = enc(dec(c.0[i]) * (1.0 - k) + s * k);
                         }
                     }
                 }
             }
             clear_stray_hair(&mut im, fore);
+        } else if *a == "shorn" {
+            // what still grows on a bald head, shaved: a horseshoe of grey shade round its sides and back, of single dots
+            for (x, y, c) in im.enumerate_pixels_mut() {
+                let k = shorn(x as f32 * 2048.0 / size as f32, y as f32 * 2048.0 / size as f32);
+                if k > 0.01 {
+                    let dot = if rnd(x / 2, y / 2, 31) > 0.62 { 1.0 } else { 0.45 };
+                    let v = [0, 1, 2].map(|i| dec(c.0[i]));
+                    let l = light(v);
+                    for (i, tone) in [0.66, 0.68, 0.73].iter().enumerate() {
+                        c.0[i] = enc(v[i] + (l * tone - v[i]) * (0.46 * k * dot));
+                    }
+                }
+            }
         } else if let Some(f) = a.strip_prefix('f').and_then(|x| x.parse::<f32>().ok()) {
             let m = p.jpeg("freckle")?.to_luma8();
             // spots of a millimetre or so, thrown over a grid
