@@ -336,7 +336,7 @@ fn open_umbrella(m: &mut Mesh, kind: usize, fine: bool, cloth: Vec3) {
 /// A phone lying in the hand: +z its screen, +y its top. `lit`: it shows something (at the ear the glass is dark).
 fn phone(kind: usize, lit: bool) -> Mesh {
     let mut m = Mesh::default();
-    let case = [[0.018, 0.018, 0.02], [0.018, 0.018, 0.02], [0.55, 0.55, 0.56], [0.30, 0.10, 0.12]][kind % 4];
+    let case = [[0.018, 0.018, 0.02], [0.018, 0.018, 0.02], [0.55, 0.55, 0.56], [0.17, 0.05, 0.065]][kind % 4];
     let l = matt(case, 0.4);
     let (w, h, t) = (0.0375, 0.0775, 0.0042);
     // (a flat slab with round corners: its outline is a ring in x and y)
@@ -363,6 +363,32 @@ fn phone(kind: usize, lit: bool) -> Mesh {
     };
     face(-t, false, l, &o);
     face(t, true, matt([0.012, 0.012, 0.014], 0.08), &o);
+    // the cameras behind: a raised plate in the corner with two or three lenses and the lamp (a bare slab of one
+    // colour was a bar of soap)
+    let plate = matt(case.map(|c: f32| c * 0.55 + 0.01), 0.18);
+    let (cx, cy, half) = (-(w - 0.0165), h - 0.0165, 0.0125);
+    let round = |x: f32, y: f32, r: f32, n: usize| -> Vec<Vec2> { (0..n).map(|i| Vec2::new(x, y) + Vec2::from_angle((i as f32 + 0.5) * 2.0 * PI / n as f32) * r).collect() };
+    let mut raised = |o: &[Vec2], from: f32, to: f32, l: Look, top: Look| {
+        for k in 0..o.len() {
+            let (a, b) = (o[k], o[(k + 1) % o.len()]);
+            quad(&mut m, [a.extend(-to), b.extend(-to), b.extend(-from), a.extend(-from)], l, 1.0);
+        }
+        let f: Vec<u32> = o.iter().map(|p| vert(&mut m, p.extend(-to), -Vec3::Z, top, 1.0)).collect();
+        for k in 1..f.len() - 1 {
+            m.indices.extend([f[0], f[k + 1], f[k]]);
+        }
+    };
+    let square: Vec<Vec2> = (0..4).flat_map(|q| {
+        let c = Vec2::new(cx + [1.0, -1.0, -1.0, 1.0][q] * (half - 0.004), cy + [1.0, 1.0, -1.0, -1.0][q] * (half - 0.004));
+        [0.0, 0.5, 1.0].map(|i| c + Vec2::from_angle((q as f32 + i) * PI * 0.5) * 0.004)
+    }).collect();
+    raised(&square, t, t + 0.0012, plate, plate);
+    let (rim, glass) = (metal([0.45, 0.45, 0.46], 0.3), matt([0.006, 0.007, 0.012], 0.05));
+    for (x, y) in [(-0.0055, 0.0055), (-0.0055, -0.0055), (0.0055, 0.0)].into_iter().take(2 + kind % 2) {
+        raised(&round(cx + x, cy + y, 0.0046, 10), t + 0.0012, t + 0.0022, rim, rim);
+        raised(&round(cx + x, cy + y, 0.0037, 10), t + 0.0022, t + 0.0023, glass, glass);
+    }
+    raised(&round(cx + 0.0055, cy + 0.0085, 0.0015, 6), t + 0.0012, t + 0.0013, rim, matt([0.85, 0.82, 0.70], 0.3));
     if !lit {
         return m;
     }

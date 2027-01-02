@@ -385,6 +385,12 @@ impl Look {
                     let by = if suit && *g == "trousers" { "suit" } else { g };
                     let (c, pat) = if own { own_colour(by, n).unwrap_or((*c, *pat)) } else { (*c, *pat) };
                     let g = if self.female && self.variant == 1 && (self.tone + self.band) % 2 == 0 && *g == "trousers" && own { "skirt" } else { g };
+                    // (knitting is a sweater's: a shirt of it had buttons and a collar in stitches, under a suit too)
+                    let (g, pat) = match (g, pat) {
+                        ("shirt", "knit") if clothes.iter().any(|x| x.0 == "suit") => ("shirt", "plain"),
+                        ("shirt", "knit") => ("sweater", "plain"),
+                        x => x,
+                    };
                     json!({"garment": g, "color": c, "pattern": pat})
                 })
                 .collect::<Vec<_>>());

@@ -6052,6 +6052,11 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
     let gx = vec2f(dux.x * ext.y, -dux.y * ext.z);
     let gy = vec2f(duy.x * ext.y, -duy.y * ext.z);
     let fw = max(max(length(gx), length(gy)), 1e-6);
+    if (kind != STUFF_LEATHER && kind != STUFF_SATIN) {
+        // (spun threads throw hardly any light off together: fibres at every angle, each in the next one's shade. With a smooth
+        // wall's share the sun's gloss on a dark suit was as strong as its dye, and its sleeves had clouds of silver)
+        (*s).f0 = min((*s).f0, 0.014);
+    }
     var quilt = 0.0;
     if (pat == PAT_QUILTED) {
         // sewn through in rows a hand's breadth apart, full in between: dark in the furrows, puckered along the thread
