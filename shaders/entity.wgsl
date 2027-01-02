@@ -6149,7 +6149,9 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
             // back of a cardigan was a grid with dark blots in it)
             let ribs = (1.0 - smoothstep(0.0040, 0.0085, fw)) * smoothstep(0.0012, 0.0026, fw) * vn(q * vec2f(88.0, 9.0), 963u);
             // (the furrows between the ribs hold shade)
-            let furrow = (1.0 - smoothstep(0.0028, 0.0052, fw)) * smoothstep(0.0008, 0.0018, fw) * (0.5 - 0.5 * sin(q.x * 480.0 + 1.5 * vn(q * 14.0, 967u)));
+            // (three stitches to a rib, and seen from close by too: coming in only where the stitches go out, they stood beside
+            // them along a line, as if sewn from two knits)
+            let furrow = (1.0 - smoothstep(0.0028, 0.0052, fw)) * mix(0.55, 1.0, smoothstep(0.0008, 0.0020, fw)) * (0.5 - 0.5 * cos(q.x / 0.0138 * 6.2831853));
             (*s).albedo *= (1.0 + mix(0.13, 0.07, smoothstep(0.2, 0.6, dot(tint, vec3f(0.2, 0.7, 0.1)))) * (yarn + 1.3 * ribs)) * (1.0 - 0.16 * furrow);
             (*s).ao *= 1.0 - 0.12 * clamp(-yarn - ribs, 0.0, 1.0) - 0.15 * furrow;
         }
@@ -6210,7 +6212,8 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         case 11u: { pitch = 0.0016; deep = 0.12; }
         default: {}
     }
-    let near = 1.0 - smoothstep(0.2, 0.52, fw / pitch);
+    // (big stitches go out by degrees: on a chest that turns away they ended in a line)
+    let near = 1.0 - smoothstep(0.2, select(0.52, 0.80, kind == 5u), fw / pitch);
     if (near > 0.0) {
         let e = pitch * 0.12;
         // (one loop, not three calls: the compiler lays every call out in full, and all entities pay for a bigger program)
@@ -7252,7 +7255,8 @@ fn eye_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: 
     // (sss carries the eye's age this far; lit() reads nothing of it)
     (*s).rough = mix(0.045, 0.13, rim);
     // (the lids' and the lashes' shade: a soft dark band under the upper lid, and towards the corners)
-    (*s).albedo *= mix(vec3f(0.42, 0.36, 0.34), vec3f(1.0), smoothstep(0.10, 0.82, (*s).ao));
+    // (only a tint: the shade itself is in ao, and lit() lays it on)
+    (*s).albedo *= mix(vec3f(0.72, 0.64, 0.61), vec3f(1.0), smoothstep(0.10, 0.75, (*s).ao));
 }
 
 // Anchor the marks in the skin atlas so they follow both skinning and facial expressions.

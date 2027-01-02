@@ -971,7 +971,14 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
             if p.high.is_empty() {
                 let stiff = matches!(p.name.as_str(), "belt" | "buckle");
                 if p.name.starts_with("button") {
-                    let hid: Vec<bool> = p.bound.iter().map(|&v| near[v as usize].iter().any(|&s| any[layer][s as usize])).collect();
+                    let mut hid: Vec<bool> = p.bound.iter().map(|&v| near[v as usize].iter().any(|&s| any[layer][s as usize])).collect();
+                    // (all of it or nothing: no half buttons at a jacket's edge)
+                    for _ in 0..8 {
+                        for t in &p.tris {
+                            let any = t.iter().any(|&i| hid[i as usize]);
+                            t.iter().for_each(|&i| hid[i as usize] |= any);
+                        }
+                    }
                     p.tris.retain(|t| !t.iter().any(|&i| hid[i as usize]));
                 }
                 let low: Option<Vec<bool>> = (super::profile::slot(&p.name) == "top").then(|| p.pos.iter().map(|q| q.y < brim[side(*q)] - 0.022 || q.y > brim[side(*q)] + 0.10).collect());
@@ -1102,14 +1109,19 @@ fn even_waists(out: &mut [Piece], fine: bool) {
         }
         edges.push((mid, high, wide));
     }
-    for (mid, high, wide) in &edges {
-        for p in out.iter_mut().filter(|p| super::profile::slot(&p.name) == "top") {
+    for (mid, high, wide) in &mut edges {
+        for at in (0..out.len()).filter(|&i| super::profile::slot(&out[i].name) == "top").collect::<Vec<_>>() {
             // (what hangs over the trousers ends well below their edge)
             // (the cuffs beside the hips are not its hem)
             let girth = wide.iter().filter(|w| w.1 > 0.0).map(|w| w.0 / w.1).fold(0.0, f32::max) + 0.05;
-            if p.pos.iter().filter(|q| (q.x - mid.x).hypot(q.z - mid.z) < girth).map(|q| q.y).fold(f32::MAX, f32::min) < mid.y - 0.075 {
+            if out[at].pos.iter().filter(|q| (q.x - mid.x).hypot(q.z - mid.z) < girth).map(|q| q.y).fold(f32::MAX, f32::min) < mid.y - 0.075 {
                 continue;
             }
+            // (overalls end on the chest)
+            if out.iter().all(|p| p.name != "overalls") {
+                draw_in(out, at, *mid, &|t| along(high, t, 5.0), wide, &turn, &|by, t| along(by, t, 1.2));
+            }
+            let p = &mut out[at];
             if fine {
                 // (below the edge it is well inside: a body that turns at the waist moved the two against each other, and the
                 // shirt came out through the trousers between their edge and the belt)
@@ -1159,6 +1171,58 @@ fn even_waists(out: &mut [Piece], fine: bool) {
                 }
             }
         }
+    }
+}
+
+/// The waistband lies against the shirt that goes in under it. At the sides it stood off by two centimetres, and the street
+/// showed between the two. `at`: the shirt; `high`: the height of the trousers' edge in a direction; `wide`: how far out that
+/// edge is (sums and weights), put right here.
+fn draw_in(out: &mut [Piece], at: usize, mid: Vec3, high: &dyn Fn(f32) -> f32, wide: &mut [(f32, f32); 64], turn: &dyn Fn(Vec3, Vec3) -> f32, along: &dyn Fn(&[(f32, f32); 64], f32) -> f32) {
+    let girth = wide.iter().filter(|w| w.1 > 0.0).map(|w| w.0 / w.1).fold(0.0, f32::max) + 0.03;
+    // how far out the shirt is where it goes in
+    let mut shirt = [0.0f32; 64];
+    for t in &out[at].tris {
+        for k in 0..3 {
+            let (a, b) = (out[at].pos[t[k] as usize], out[at].pos[t[(k + 1) % 3] as usize]);
+            let (u, v) = (a.y - high(turn(a, mid)), b.y - high(turn(b, mid)));
+            if u * v <= 0.0 && (u - v).abs() > 1e-6 {
+                let q = a.lerp(b, u / (u - v));
+                let r = (q.x - mid.x).hypot(q.z - mid.z);
+                let i = turn(q, mid).round() as usize % 64;
+                if r < girth {
+                    shirt[i] = shirt[i].max(r);
+                }
+            }
+        }
+    }
+    let gap: [(f32, f32); 64] = std::array::from_fn(|i| {
+        let w = if shirt[i] > 0.0 && wide[i].1 > 0.0 { 1.0 } else { 0.0 };
+        ((wide[i].0 / wide[i].1.max(1e-9) - shirt[i] - 0.005).clamp(0.0, 0.03) * w, w)
+    });
+    if gap.iter().filter(|g| g.1 > 0.0).count() < 16 {
+        return;
+    }
+    // (and it goes where that goes: with the hips alone, it stood off again at each step)
+    let goes: Vec<(Vec3, W)> = out[at].pos.iter().zip(&out[at].weights).filter(|(q, _)| (q.x - mid.x).hypot(q.z - mid.z) < girth && (q.y - high(turn(**q, mid))).abs() < 0.03).map(|(q, w)| (*q, *w)).collect();
+    for p in out.iter_mut().filter(|p| super::profile::slot(&p.name) == "legs" || p.name == "belt" || p.name == "buckle") {
+        for (q, w) in p.pos.iter_mut().zip(&mut p.weights) {
+            let (t, r) = (turn(*q, mid), (q.x - mid.x).hypot(q.z - mid.z));
+            let k = sstep(-0.10, -0.03, q.y - high(t));
+            if k > 0.0 && r < girth + 0.03 {
+                let level = Vec3::new(q.x, high(t), q.z);
+                if let Some(near) = goes.iter().min_by(|a, b| a.0.distance_squared(level).total_cmp(&b.0.distance_squared(level))) {
+                    let mut with = w.scaled(1.0 - 0.8 * k);
+                    with.mix(&near.1, 0.8 * k);
+                    *w = with.limited();
+                }
+                let to = (r - along(&gap, t) * k) / r.max(1e-4);
+                (q.x, q.z) = (mid.x + (q.x - mid.x) * to, mid.z + (q.z - mid.z) * to);
+            }
+        }
+    }
+    let was = *wide;
+    for (i, w) in wide.iter_mut().enumerate() {
+        w.0 -= along(&gap, i as f32) * was[i].1;
     }
 }
 

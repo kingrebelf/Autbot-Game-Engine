@@ -1333,11 +1333,15 @@ fn lit(s_in: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         let a = pow(clamp(ss.a, 0.0, 1.0), 0.6);
         shut = clamp(max(a, ((a * (2.0404 * k - 0.3324) - 4.7951 * k + 0.6417) * a + 2.7552 * k + 0.6903) * a), 0.0, 1.0);
     }
-    let seen = mix(1.0, shut, select(select(1.0, 0.35, skin), 0.55, hair));
+    // (nor does it know an eye from a hole between two lids: what those leave of the sky the eye carries itself)
+    let seen = mix(1.0, shut, select(select(select(1.0, 0.35, skin), 0.55, hair), 0.15, eye));
     var occ = s_ao * mix(mix(seen, sqrt(seen), s.foliage), 0.3 + 0.7 * sqrt(seen), in_room);
     // (what looks down on a face, under the brow, the nose and the chin, does not see the open ground but the cheeks, the
     // chest and the ground in the body's own shadow: lit like the rest, a face at noon was flat)
     if (skin) { occ *= 1.0 - 0.42 * smoothstep(0.05, 0.85, -nu.y); }
+    // (the white of an eye is wet, pale and lets light through: what comes in beside the iris and off the lids goes round in it.
+    // Under lids drawn together against the sun both eyes were black slots)
+    if (eye) { occ = mix(occ, sqrt(occ), 0.5); }
     // sky light that reaches a shaded surface has been filtered by leaves on the way
     let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
     // A surface that does not face straight up sees ground instead of sky over part of

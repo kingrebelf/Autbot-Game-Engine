@@ -4207,6 +4207,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   phone at the ear goes with the head, its screen dark.
 - People: shorts, shirts and jackets have an inside at their hems, trousers stay under a long coat when a knee comes forward,
   knitted backs show clean ribs at two metres instead of a grid, and dark jeans have no brush strokes.
+- People: eyes keep their white and iris when the face is in the shade or the lids are drawn together, knitwear is one
+  knit from near to far, moustaches end over the corners of the mouth, a waistband lies against the shirt tucked into it,
+  and a phone lies along the cheek during a call.
 
 ## 0.1.0
 
