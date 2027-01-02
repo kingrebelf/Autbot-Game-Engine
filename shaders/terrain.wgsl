@@ -1471,11 +1471,11 @@ fn ground_read(layer: i32, uv: vec2f, dx: vec2f, dy: vec2f) -> GroundRead {
     return r;
 }
 
-// Dead stalks lying crosswise between the living: the needle carpet, half as large again, is a mat of things a finger to a hand
+// Dead stalks lying crosswise between the living: the needle carpet, a quarter larger, is a mat of things a finger to a hand
 // long and a few millimetres wide. How light it is against its mean (about 0.3 on the dark between them to 2 on the topmost), and
 // its relief. From some 15 m on a stalk is less than a pixel wide and the mat has one tone.
 fn dead_stalks(uvf: vec2f, dxf: vec2f, dyf: vec2f) -> vec4f {
-    let n = ground_tiles(G_NEEDLES) * 0.66;
+    let n = ground_tiles(G_NEEDLES) * 0.78;
     let r = ground_read(G_NEEDLES, uvf * n, dxf * n, dyf * n);
     let k = vec3f(0.3, 0.6, 0.1);
     let q = r.b.xy * 2.0 - 1.0;
@@ -3073,7 +3073,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (close by it is stalks that lie there, one over the other, with their shadows: spots of noise were a printed cloth)
         let lies = near_w * (1.0 - near_step(14.0, 40.0, dist)) * (1.0 - tended.y) * (1.0 - verge) * (1.0 - smoothstep(0.1, 0.4, forest));
         var stalks = vec4f(0.0, 0.0, 0.0, 1.0);
-        if (NEAR_CODE && lies > 0.01 && bare_w < 0.95) { stalks = mix(stalks, dead_stalks(uvf, dxf, dyf), lies); }
+        if (NEAR_CODE && lies > 0.01 && bare_w < 0.95) {
+            // (thick in one place, hardly any in the next, where the earth shows)
+            stalks = mix(stalks, dead_stalks(uvf, dxf, dyf), lies * mix(0.30, 1.0, smoothstep(-0.35, 0.20, cr.x + 1.2 * (var2 - 0.5) + 0.3 * cr.y)));
+        }
         if (strewn > 0.02) {
             let foot = smoothstep(0.02, 0.45, 0.9 * cr.x + 0.45 * cr.y + 0.25 * cr.z);
             let straw = smoothstep(0.0, 0.40, 0.8 * cr.z * (1.0 - lies) + 0.5 * cr.y + 0.55 * (stalks.w - 1.0));
