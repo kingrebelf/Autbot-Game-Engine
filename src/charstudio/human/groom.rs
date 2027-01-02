@@ -1024,6 +1024,12 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
         loose(&h, &mut sink, &mut Rng::new(r.seed ^ 0x100_5e5), &d, &ink);
     }
     let mut p = sink.p;
+    // (light goes through white and fair hair many times over: what lies deep in it is hardly darker. Shaded like black hair,
+    // the ends of short locks were pale tiles on a dark ground)
+    let fair = grey.max(sstep(0.10, 0.45, pigment.iter().sum::<f32>() / 3.0));
+    if matches!(style, "short" | "buzz" | "fade") {
+        p.occl.iter_mut().for_each(|o| *o = 1.0 - (1.0 - *o) * (1.0 - 0.7 * fair));
+    }
     if let Some(rim) = &h.rim {
         let up = 0.004;
         let inside = |i: u32, up: f32| rim.above(p.pos[i as usize] - Vec3::Y * up) && h.around.at(p.pos[i as usize]).is_none_or(|x| x.hat > 0.0);
