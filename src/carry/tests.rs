@@ -136,7 +136,7 @@ fn a_phone_is_looked_at_and_a_call_is_at_the_ear() {
                 let head = trunk.chest.mul(&Xf::of(&p[rig.neck])).mul(&Xf::of(&p[rig.head]));
                 let way = head.r.inverse() * at.z_axis.truncate().normalize();
                 let off = (at.w_axis.truncate() - head.t).length();
-                assert!(off < 0.20 * rig.k && way.x.abs() > 0.75, "{seed}, head turned {turn}: {off} m from it, the glass looks along {way}");
+                assert!(off < 0.20 * rig.k && way.x.abs() > 0.95, "{seed}, head turned {turn}: {off} m from it, the glass looks along {way}");
             }
         }
     }

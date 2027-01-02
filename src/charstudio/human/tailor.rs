@@ -1560,11 +1560,11 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Stitches keep their shape: hardly any of a knitted garment has its picture drawn out to half as much again one way as
-    /// the other. (On the shoulders of a cardigan they ran in swirls.)
+    /// Stitches keep their shape: what share of a knitted garment has its picture drawn out to nearly twice as much one way
+    /// as the other. (On the shoulders of a cardigan they ran in swirls: 0.30, 0.37, 0.35 and 0.29 then.)
     #[test]
     fn stitches_keep_their_shape() {
-        for (seed, sex, kind) in [(72, 0, "cardigan"), (5, 1, "sweater"), (9, 0, "sweater"), (12, 1, "cardigan")] {
+        for (seed, sex, kind, most) in [(72, 0, "cardigan", 0.26), (5, 1, "sweater", 0.355), (9, 0, "sweater", 0.33), (12, 1, "cardigan", 0.24)] {
             let r = super::super::profile::resolve(&json!({"seed": seed, "sex": sex, "age": 50, "detail": "standard", "clothing": [{"garment": kind, "color": "oatmeal"}, {"garment": "chinos"}]})).unwrap();
             let c = super::super::generate(&r);
             let p = c.pieces.iter().find(|p| p.name.contains(kind)).unwrap();
@@ -1591,7 +1591,7 @@ mod tests {
             }
             let share = bad / all;
             eprintln!("{kind} {seed}: {share:.3}");
-            assert!(share < 0.5, "{kind} of seed {seed}: {share} of its stitches are pulled out of shape");
+            assert!(share < most, "{kind} of seed {seed}: {share} of its stitches are pulled out of shape");
         }
     }
 
