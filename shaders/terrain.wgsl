@@ -1471,6 +1471,17 @@ fn ground_read(layer: i32, uv: vec2f, dx: vec2f, dy: vec2f) -> GroundRead {
     return r;
 }
 
+// Dead stalks lying crosswise between the living: the needle carpet, half as large again, is a mat of things a finger to a hand
+// long and a few millimetres wide. How light it is against its mean (about 0.3 on the dark between them to 2 on the topmost), and
+// its relief. From some 15 m on a stalk is less than a pixel wide and the mat has one tone.
+fn dead_stalks(uvf: vec2f, dxf: vec2f, dyf: vec2f) -> vec4f {
+    let n = ground_tiles(G_NEEDLES) * 0.66;
+    let r = ground_read(G_NEEDLES, uvf * n, dxf * n, dyf * n);
+    let k = vec3f(0.3, 0.6, 0.1);
+    let q = r.b.xy * 2.0 - 1.0;
+    return vec4f(g_lu * q.x + g_lv * q.y, clamp(dot(r.a.rgb, k) / dot(ground_tone(G_NEEDLES), k), 0.25, 2.6));
+}
+
 // Open turf from the air, weight `w`. `drift` is the broad unevenness known already (hummocks, moisture), about -1 to 1: tall
 // grass stands where it is low. `px` is the pixel's mean footprint in metres (its long axis alone, at a flat view, would wipe
 // out all that the short one still shows). Patches 11 m across go when a pixel covers 6 m, shrubs 5 m apart at 3 m, tussocks
@@ -3059,13 +3070,19 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // it. Not along water, where the grass is green to the ground; and nothing where the earth covers it all anyway.
         let bunchy = smoothstep(0.15, 0.45, bs.e.w) * (1.0 - 0.9 * smoothstep(0.30, 0.70, bs.a.w));
         let strewn = select(0.0, max(bunchy, 0.85 * smoothstep(0.03, 0.45, bare_w) * (1.0 - 0.5 * smoothstep(0.45, 0.80, bs.a.w)) * (1.0 - smoothstep(0.3, 0.6, bs.b.w))) * (1.0 - tended.y) * (1.0 - verge) * (1.0 - smoothstep(0.10, 0.30, fpm)) * (1.0 - smoothstep(0.65, 0.85, bare_w)), fpm < 0.30 && bare_w < 0.85);
+        // (close by it is stalks that lie there, one over the other, with their shadows: spots of noise were a printed cloth)
+        let lies = near_w * (1.0 - near_step(14.0, 40.0, dist)) * (1.0 - tended.y) * (1.0 - verge) * (1.0 - smoothstep(0.1, 0.4, forest));
+        var stalks = vec4f(0.0, 0.0, 0.0, 1.0);
+        if (NEAR_CODE && lies > 0.01 && bare_w < 0.95) { stalks = mix(stalks, dead_stalks(uvf, dxf, dyf), lies); }
         if (strewn > 0.02) {
             let foot = smoothstep(0.02, 0.45, 0.9 * cr.x + 0.45 * cr.y + 0.25 * cr.z);
-            let straw = smoothstep(0.0, 0.40, 0.8 * cr.z + 0.5 * cr.y);
+            let straw = smoothstep(0.0, 0.40, 0.8 * cr.z * (1.0 - lies) + 0.5 * cr.y + 0.55 * (stalks.w - 1.0));
             // (under a stand of green grass the earth lies in its shade)
-            let earth = bs.b.rgb * ((0.62 + 0.55 * g.a.a) * (0.86 + 0.28 * var1) * (1.0 + 0.5 * cr.z));
+            let earth = bs.b.rgb * ((0.62 + 0.55 * g.a.a) * (0.86 + 0.28 * var1) * (1.0 + 0.5 * cr.z * (1.0 - 0.7 * lies)));
             var t = mix(earth * mix(0.90, 0.52, smoothstep(0.22, 0.65, bs.a.w)), dot(earth, vec3f(0.3, 0.6, 0.1)) * vec3f(1.22, 1.06, 0.66), 0.55 * straw);
-            t = mix(t, g.a.rgb * (1.0 + 0.7 * cr.z), 0.75 * foot);
+            t = mix(t, g.a.rgb * (1.0 + 0.7 * cr.z * (1.0 - 0.7 * lies)), 0.75 * foot);
+            t *= mix(1.0, 0.45 + 0.60 * stalks.w, lies);
+            crust_g += (stalks.xyz * rot) * (0.8 * strewn);
             g.a = vec4f(mix(g.a.rgb, t, 0.9 * strewn), g.a.a);
         }
         if (bare_w > 0.0) {
@@ -3190,13 +3207,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
             c = mix(c, vec3f(0.026, 0.020, 0.012), 0.85 * low);
             c *= (1.0 + 0.45 * m3.x + 0.95 * m4.x) * (0.75 + 0.5 * g.a.a);
             c *= scan;
+            // (the year's dead sedge lies over the moss, thick here and gone there)
+            if (lies > 0.0) { c = mix(c, vec3f(0.150, 0.122, 0.062) * (0.25 + 0.75 * stalks.w), lies * (1.0 - low) * 0.75 * smoothstep(0.9, 1.5, stalks.w + 0.9 * m3.x + 0.7 * m2.y)); }
             g.a = vec4f(mix(g.a.rgb, max(c, vec3f(0.006)), 0.90 * peaty), g.a.a);
             if (mat > 0.0) {
                 let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
                 let t = mix(mix(k * vec3f(0.92, 1.12, 0.50), k * vec3f(1.75, 1.45, 0.86), smoothstep(-0.05, 0.40, 0.7 * m2.x + 0.6 * m3.x + 0.4 * m1.y)), k * vec3f(0.66, 0.62, 0.42), 0.8 * low);
-                g.a = vec4f(mix(g.a.rgb, t * max(1.0 + 0.55 * m3.x + 0.85 * m4.x, 0.25), mat), g.a.a);
+                g.a = vec4f(mix(g.a.rgb, t * max(1.0 + 0.55 * m3.x + 0.85 * m4.x * (1.0 - 0.7 * lies), 0.25) * mix(1.0, 0.45 + 0.60 * stalks.w, lies), mat), g.a.a);
             }
-            crust_g += (m1.yzw * (0.12 + 0.20 * peaty) + m2.yzw * (0.42 + 0.75 * peaty) + m3.yzw * (0.42 + 0.35 * peaty) + m4.yzw * 0.26) * ((peaty + 0.6 * mat) * (1.0 - 0.6 * low));
+            crust_g += (m1.yzw * (0.12 + 0.20 * peaty) + m2.yzw * (0.42 + 0.75 * peaty) + m3.yzw * (0.42 + 0.35 * peaty) + m4.yzw * (0.26 * (1.0 - 0.7 * lies)) + (stalks.xyz * rot) * 0.8) * ((peaty + 0.6 * mat) * (1.0 - 0.6 * low));
             crust_g -= (up * rot) * dot(crust_g, up * rot);
         }
         // Low woody cover between the grass: heather, sage, maquis, dwarf shrubs. Clumps a metre
