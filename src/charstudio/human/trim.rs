@@ -737,6 +737,18 @@ pub fn collar(ward: &Wardrobe, m: &Made, neck: [f32; 3], k: &Collar, cols: usize
             let (a, d, a2, d2) = (ids[0][o + j], ids[0][o + j + 1], ids[1][o + j], ids[1][o + j + 1]);
             out.tris.extend([[a, d, a2], [a2, d, d2]]);
         }
+        if k.open < 0.05 && rf > 0 && cols > 24 {
+            // (a shirt buttoned to the top: the stand laps over itself. Without it a strip of throat showed in the slit)
+            let side = |c: usize, x: f32| {
+                let s = ring[c].1;
+                let back = -s.n * (k.thick * 0.5 + 0.0006);
+                [grid[c][rs] - up * 0.0015, s.p - up * 0.024].map(|p| (p + back + Vec3::X * x, s))
+            };
+            let (l, r) = (side(0, 0.004), side(n - 1, -0.004));
+            let c: Vec<u32> = [l[0], l[1], r[0], r[1]].iter().map(|(p, s)| out.push(*p, [0.0, (p.y - l[1].0.y) / u], s, 0.6)).collect();
+            let front = (l[1].0 - l[0].0).cross(r[0].0 - l[0].0).z > 0.0;
+            out.tris.extend(if front { [[c[0], c[1], c[2]], [c[2], c[1], c[3]]] } else { [[c[0], c[2], c[1]], [c[2], c[3], c[1]]] });
+        }
     }
     out
 }

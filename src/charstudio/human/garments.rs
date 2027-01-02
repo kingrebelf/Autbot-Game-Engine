@@ -39,7 +39,7 @@ struct Sewn {
 }
 
 pub fn stuff_of(g: &Garment, usual: &str, sheet: &Sheet) -> Stuff {
-    let kind = if !g.fabric.is_empty() { g.fabric.as_str() } else { match g.pattern.as_str() { "denim" => "denim", "knit" => "knit", _ => usual } };
+    let kind = if !g.fabric.is_empty() { g.fabric.as_str() } else { match g.pattern.as_str() { "denim" => "denim", "knit" if g.kind != "shirt" => "knit", _ => usual } };
     Stuff::new(kind, &g.pattern, g.pattern_color, [sheet.w * 0.1, sheet.h * 0.1])
 }
 
@@ -127,7 +127,7 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
             Style {
                 pat: Pattern { neck: [if roll { 0.64 } else { 0.72 }, 0.09, 0.0], sleeve: 4.68, hem: fabric::HEM_KNIT, ease: 0.15, fall: wide(0.24, 0.36), hug: wide(0.10, 0.2), arm_r: [0.0, 0.60, 0.42], tube: 0.45, slack: [0.045, 0.0, 0.045], tuck: true, band: [0.10, 0.6], ..top },
                 cut: "knitwear", stuff: "knit", thick: 0.0040, share: full,
-                collar: Some(if roll { Collar { stand: [0.85, 0.72], fall: [0.72, 0.62], open: 0.0, spread: 0.0, thick: 0.0035, puff: 0.0025, steep: 1.0, hood: false } } else { Collar { stand: [0.24, 0.24], fall: [0.0; 2], open: 0.0, spread: 0.0, thick: 0.0045, puff: -0.001, steep: 0.0, hood: false } }), ..Default::default()
+                collar: Some(if roll { Collar { stand: [0.85, 0.72], fall: [0.72, 0.62], open: 0.0, spread: 0.0, thick: 0.0035, puff: 0.0025, steep: 1.0, hood: false } } else { Collar { stand: [0.29, 0.24], fall: [0.0; 2], open: 0.0, spread: 0.0, thick: 0.0045, puff: -0.001, steep: 0.0, hood: false } }), ..Default::default()
             }
         }
         "hoodie" => Style {
@@ -825,7 +825,8 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
                 (c.fall, c.spread) = ([c.fall[0] * 0.85, c.fall[1] * 0.95], c.spread * 0.9);
                 if mid.is_some_and(|m| matches!(m.kind.as_str(), "sweater" | "turtleneck")) {
                     // (all but its upper edge is inside a round neck: long points came through the knit)
-                    (c.fall, c.spread, c.steep) = ([c.fall[0], 0.40], 0.10, 0.62);
+                    // (and a finger's breadth of it behind: a hand's breadth of shirt stood in the scoop of the knit there)
+                    (c.stand[0], c.fall, c.spread, c.steep) = (0.30, [0.26, 0.40], 0.10, 0.62);
                 }
             }
         }
