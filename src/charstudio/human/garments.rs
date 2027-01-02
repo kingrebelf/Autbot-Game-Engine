@@ -1612,7 +1612,7 @@ fn over_the_clothes(strap: &mut Bit, per: usize, pieces: &[Worn]) {
             let up = (row[per / 2] - (row[0] + row[per - 1]) * 0.5).reject_from_normalized(side).normalize_or(Vec3::Z);
             let mut need = [0.0f32; 2];
             for d in near.iter().map(|q| *q - p).filter(|d| d.length_squared() < 0.0012) {
-                let (x, h) = (d.dot(side), d.dot(up) + 0.0030);
+                let (x, h) = (d.dot(side), d.dot(up) + 0.0038);
                 if x.abs() < half + 0.005 && d.dot(along).abs() < 0.018 && h < 0.022 {
                     // (a place in the middle lifts both sides)
                     (0..2).filter(|k| x * (*k as f32 * 2.0 - 1.0) > -half * 0.35).for_each(|k| need[k] = need[k].max(h));
@@ -1647,7 +1647,7 @@ fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine, pieces: &[Wor
     let s = if r.seed % 2 == 0 { 1.0f32 } else { -1.0 };
     let mut b = Bit::default();
     // the strap: over one shoulder, across chest and back, to the bag on the other hip
-    let n = if fine.small { 22 } else { 8 };
+    let n = if fine.small { 30 } else { 8 };
     let mut strap = f.strap(|q| q.x * s - (0.95 - 0.54 * (5.6 - q.y)), |q| q.y > 0.55, 2.4, n * 2, 0.032, 0.0075);
     if fine.small && !strap.pos.is_empty() {
         let per = strap.pos.len() / (n * 2 + 1);
