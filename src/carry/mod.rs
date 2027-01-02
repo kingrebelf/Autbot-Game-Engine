@@ -543,6 +543,30 @@ fn reach(arm: &Arm, chest: &Xf, pose: &mut [Trs], g: &Goal, w: f32) {
     }
 }
 
+/// A phone at the ear, wherever the head is.
+fn to_the_ear(rig: &Rig, arm: &Arm, trunk: &Trunk, pose: &mut [Trs], w: f32) {
+    let head = trunk.chest.mul(&Xf::of(&pose[rig.neck])).mul(&Xf::of(&pose[rig.head]));
+    let hr = head.r;
+    let g = Goal {
+        wrist: head.t + hr * (Vec3::new(arm.sg * 0.129, -0.085, 0.07) * rig.k),
+        dir: hr * Vec3::new(-arm.sg * 0.12, 0.93, -0.35),
+        palm: hr * Vec3::new(-arm.sg, 0.1, 0.0),
+        elbow: trunk.body * Vec3::new(arm.sg * 0.35, -1.2, 0.7),
+        curl: CALL_CURL,
+    };
+    reach(arm, &trunk.chest, pose, &g, w);
+}
+
+/// The head has turned to look at something since `arms`: a phone at the ear goes with it. (Left where it was, it stood
+/// beside the face with its glass to whoever was looked at.)
+pub fn with_the_head(rig: &Rig, h: &Held, pose: &mut [Trs]) {
+    let w = h.w(Thing::Call);
+    if w > 0.0 {
+        let trunk = Trunk::of(rig, pose);
+        to_the_ear(rig, &rig.arms[h.hand[Thing::Call as usize] as usize], &trunk, pose, w);
+    }
+}
+
 /// Put the arms of a sampled pose where the things are held, and bend the head over a phone.
 pub fn arms(rig: &Rig, h: &Held, pose: &mut [Trs]) {
     let trunk = Trunk::of(rig, pose);
@@ -569,17 +593,7 @@ pub fn arms(rig: &Rig, h: &Held, pose: &mut [Trs]) {
             }
             busy[side] = t != Thing::ShoulderBag;
             if t == Thing::Call {
-                let neck = trunk.chest.mul(&Xf::of(&pose[rig.neck]));
-                let head = neck.mul(&Xf::of(&pose[rig.head]));
-                let hr = head.r;
-                let g = Goal {
-                    wrist: head.t + hr * (Vec3::new(arm.sg * 0.129, -0.085, 0.07) * rig.k),
-                    dir: hr * Vec3::new(-arm.sg * 0.12, 0.93, -0.35),
-                    palm: hr * Vec3::new(-arm.sg, 0.1, 0.0),
-                    elbow: trunk.body * Vec3::new(arm.sg * 0.35, -1.2, 0.7),
-                    curl: CALL_CURL,
-                };
-                reach(arm, &trunk.chest, pose, &g, w);
+                to_the_ear(rig, arm, &trunk, pose, w);
                 continue;
             }
             let swing = {
@@ -779,6 +793,13 @@ impl World {
     pub fn arms(&self, id: u32, mesh: &str, pose: &mut [Trs]) {
         if let Some((rig, h)) = self.of(id, mesh) {
             arms(rig, h, pose);
+        }
+    }
+
+    /// After a look has turned the head.
+    pub fn with_the_head(&self, id: u32, mesh: &str, pose: &mut [Trs]) {
+        if let Some((rig, h)) = self.of(id, mesh) {
+            with_the_head(rig, h, pose);
         }
     }
 

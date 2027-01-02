@@ -515,10 +515,16 @@ fn neckline(m: &Made, neck: [f32; 3], open: f32, n: usize) -> Vec<(f32, Spot)> {
     ring.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-4);
     let nrm = c.normals();
     let closed = open <= 0.0;
+    // (a collar ends where the fronts it is sewn to end: further on, its stand hung in the gap between them as a dark block)
+    let ends = if closed {
+        [0.0; 2]
+    } else {
+        [ring.iter().map(|x| x.0).find(|a| *a > 0.0), ring.iter().rev().map(|x| -x.0).find(|a| *a > 0.0)].map(|a| a.filter(|a| *a < 0.8).map_or(open, |a| open.max(a + 0.004)))
+    };
     (0..=n)
         .map(|k| {
             // (from the left of the front, round the back, to its right)
-            let a = open + (std::f32::consts::TAU - 2.0 * open) * k as f32 / n as f32;
+            let a = ends[0] + (std::f32::consts::TAU - ends[0] - ends[1]) * k as f32 / n as f32;
             let a = if closed && k == n { 0.0 } else { a };
             let a = if a > std::f32::consts::PI { a - std::f32::consts::TAU } else { a };
             let j = ring.partition_point(|x| x.0 < a);

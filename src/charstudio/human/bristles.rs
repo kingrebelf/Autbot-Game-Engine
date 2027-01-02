@@ -86,7 +86,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     if whole {
         // (under a moustache by itself only a breath of it, where it is thickest: on so narrow a strip its ragged edge was smeared
         // charcoal)
-        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| if style == "moustache" { 0.55 * grow(q).1.powf(1.6) } else if style == "goatee" { 0.72 * grow(q).0 } else { grow(q).0 });
+        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| if style == "moustache" { 0.66 * grow(q).1.powf(1.4) } else if style == "goatee" { 0.72 * grow(q).0 } else { grow(q).0 });
     } else if stubble && count > 0.5 {
         // (what one sees of stubble from a step away is an even shadow, with hairs in it: hairs alone were blots of dots on bare skin)
         shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| 0.30 * grow(q).0);
@@ -94,7 +94,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     let mut all = roots(ward, (n as f32 * count) as usize, &mut g, reach, |q| grow(q).0 * if stubble || q.z < 1.0 { 1.0 } else { 1.0 - grow(q).1 });
     if !stubble {
         // (the lip is a hundredth of a beard's skin and gets its own share: spread over all of it, a moustache is a few hairs)
-        all.extend(roots(ward, (if style == "moustache" { 620.0 } else { 420.0 } * count) as usize, &mut g, reach, |q| grow(q).1));
+        all.extend(roots(ward, (if style == "moustache" { 820.0 } else { 420.0 } * count) as usize, &mut g, reach, |q| grow(q).1));
     }
     for (i, root) in all.into_iter().enumerate() {
         // (under the hairs one sees a beard is dense with short ones: without them it is tufts on bare skin)
@@ -106,7 +106,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         // down the cheeks and a little forward; out to both sides from under the nose; forward and down under the chin
         let under = sstep(-0.2, -0.75, root.n.y);
         let flow = if lip { Vec3::new(q.x.signum() * (0.35 + x * 2.6), -0.75, 0.1) } else { Vec3::new(-q.x * 0.35, -1.0, 0.25 + 1.1 * under) };
-        let bend = Vec3::new(g.normal(0.13), g.normal(0.09), g.normal(0.12)) * if lip { 1.4 } else { 1.0 };
+        let bend = Vec3::new(g.normal(0.13), g.normal(0.09), g.normal(0.12)) * if lip && style == "moustache" { 0.8 } else if lip { 1.4 } else { 1.0 };
         let along = flow.normalize() + bend;
         let along = (along - root.n * along.dot(root.n)).normalize_or(Vec3::NEG_Y);
         // short on the cheeks, longest at the chin
@@ -122,16 +122,16 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         let len = mm * 0.001 * k * (if stubble { 1.0 } else { 0.75 + 0.25 * root.grow }) + 0.002 * k;
         let len = if stubble { mm * 0.001 * k / 0.17 } else { len };
         // (the lip bulges under the hairs that lie on it: as flat as a beard's they went in and out of it and left crumbs)
-        let lift = if stubble { 0.10 } else if lip { 0.34 + 0.16 * u[1] } else { 0.20 + 0.16 * u[1] };
+        let lift = if stubble { 0.10 } else if lip { 0.26 + 0.14 * u[1] } else { 0.20 + 0.16 * u[1] };
         let rows = if stubble { 2 } else { ((mm / 6.0) as usize).clamp(2, 5) + (count > 0.5) as usize };
         let mut line = Vec::with_capacity(rows);
         for i in 0..rows {
             let t = i as f32 / (rows - 1) as f32;
             let s = t * len;
             // it stands off at first and falls under its own weight
-            let out = root.n * (lift * s * (1.0 - 0.45 * t) + if lip && !stubble { 0.0007 } else { 0.00025 } * k);
+            let out = root.n * (lift * s * (1.0 - 0.45 * t) + if lip && !stubble { 0.0011 } else { 0.00025 } * k);
             let fall = Vec3::NEG_Y * (s * t * if lip || stubble { 0.05 } else { 0.40 });
-            let sway = root.n.cross(along) * ((t * 5.0 + u[3] * 6.28).sin() * 0.0016 * curl * t * k * if stubble { 0.0 } else { 1.0 });
+            let sway = root.n.cross(along) * ((t * 5.0 + u[3] * 6.28).sin() * 0.0016 * curl * t * k * if stubble { 0.0 } else if lip { 0.3 } else { 1.0 });
             line.push(root.p + along * (s * (1.0 - 0.25 * t)) + out + fall + sway);
         }
         let face = (root.n + bend * 0.8).normalize_or(root.n);

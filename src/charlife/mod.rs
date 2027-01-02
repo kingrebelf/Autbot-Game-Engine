@@ -137,7 +137,7 @@ pub fn frame<'a>(e: &mut Engine, list: impl Iterator<Item = (u32, &'a str, &'a s
             made
         });
         let calls = e.carry.calls(id);
-        let (Some(rig), Some((talks, free))) = (rig, if calls { Some((true, 0.8)) } else { clip_kind(clip) }) else { continue };
+        let (Some(rig), Some((talks, free))) = (rig, if calls { Some((true, 0.5)) } else { clip_kind(clip) }) else { continue };
         if e.anims.ragdolls.active(id) {
             continue;
         }

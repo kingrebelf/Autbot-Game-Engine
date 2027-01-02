@@ -1174,9 +1174,10 @@ fn run_true(p: &mut Piece, size: [f32; 2], sewn: &[Vec<usize>]) {
         .collect();
     let mut area = vec![0.0f32; n];
     tris.iter().for_each(|x| x.t.iter().for_each(|&i| area[i] += x.area / 3.0));
-    for c in 0..2 {
-        let old: Vec<f32> = p.uv.iter().map(|q| q[c] * size[c]).collect();
-        // which way the picture runs across each triangle, and how fast
+    // which way the picture runs across each triangle, and how fast
+    let olds = [0, 1].map(|c| p.uv.iter().map(|q| q[c] * size[c]).collect::<Vec<f32>>());
+    let [mut across, mut up] = [0, 1].map(|c| {
+        let old = &olds[c];
         let mut g: Vec<Vec3> = tris.iter().map(|x| (0..3).map(|k| x.n.cross(pos[x.t[(k + 2) % 3]] - pos[x.t[(k + 1) % 3]]) * old[x.t[k]]).sum::<Vec3>() / (2.0 * x.area)).collect();
         for _ in 0..14 {
             let (mut at, mut much) = (vec![Vec3::ZERO; n], vec![0.0f32; n]);
@@ -1191,24 +1192,40 @@ fn run_true(p: &mut Piece, size: [f32; 2], sewn: &[Vec<usize>]) {
                 *g = s.normalize_or_zero() * (x.t.iter().map(|&i| much[i]).sum::<f32>() / 3.0);
             }
         }
-        // (on top of a shoulder the pattern's height hardly changes, and a row of stitches there was drawn out over
-        // centimetres. Cloth is not stretched so: nowhere does the picture run at less than three quarters of its usual
-        // pace, and where it had to be quickened it keeps less to its old place)
-        let usual = {
-            let mut l: Vec<f32> = g.iter().map(|g| g.length()).collect();
-            l.sort_unstable_by(f32::total_cmp);
-            l.get(l.len() / 2).copied().unwrap_or(0.0)
-        };
-        let mut loose = vec![0.0f32; n];
-        if c == 1 {
-            for (x, g) in tris.iter().zip(&mut g) {
-                let l = g.length();
-                if l > 0.02 * usual && l < 0.75 * usual {
-                    x.t.iter().for_each(|&i| loose[i] += (1.0 - l / (0.75 * usual)) * (x.area / 3.0 / area[i]));
-                    *g *= 0.75 * usual / l;
-                }
-            }
+        g
+    });
+    // (on top of a shoulder the pattern's height hardly changes, and a row of stitches there was drawn out over
+    // centimetres, aslant to its columns. Cloth is not stretched so: nowhere does the picture run at less than three quarters
+    // of its usual pace or much faster, its rows cross its columns squarely, and where it had to be changed for that it keeps
+    // less to its old place)
+    let usual = [&across, &up].map(|g| {
+        let mut l: Vec<f32> = g.iter().map(|g| g.length()).collect();
+        l.sort_unstable_by(f32::total_cmp);
+        l.get(l.len() / 2).copied().unwrap_or(0.0)
+    });
+    let mut looses = [vec![0.0f32; n], vec![0.0f32; n]];
+    for (x, (a, b)) in tris.iter().zip(across.iter_mut().zip(&mut up)) {
+        let old = [*a, *b];
+        let l = [a.length(), b.length()];
+        if l[0] < 0.02 * usual[0] && l[1] < 0.02 * usual[1] {
+            continue;
         }
+        let hand = if x.n.dot(a.cross(*b)) < 0.0 { -1.0 } else { 1.0 };
+        // (the rows lead: a stripe that is not level shows sooner than a column that leans)
+        let w = [0.35 * (l[0] / usual[0].max(1e-6)).min(1.0), (l[1] / usual[1].max(1e-6)).min(1.0).powi(2)];
+        let row = (b.normalize_or_zero() * w[1] + x.n.cross(a.normalize_or_zero()) * (hand * w[0])).normalize_or_zero();
+        if row == Vec3::ZERO {
+            continue;
+        }
+        *b = row * l[1].clamp(0.75 * usual[1], 1.35 * usual[1]);
+        *a = row.cross(x.n) * (hand * l[0].clamp(0.75 * usual[0], 1.35 * usual[0]));
+        for (c, new) in [*a, *b].into_iter().enumerate() {
+            let off = ((new - old[c]).length() / usual[c].max(1e-6) * 1.3 - 0.12).clamp(0.0, 1.0);
+            x.t.iter().for_each(|&i| looses[c][i] += off * (x.area / 3.0 / area[i]));
+        }
+    }
+    for (c, g) in [across, up].into_iter().enumerate() {
+        let (old, loose) = (&olds[c], &looses[c]);
         // laid along them, near where it was
         let mut near: Vec<Vec<(usize, f32, f32)>> = vec![vec![]; n];
         for (x, g) in tris.iter().zip(&g) {
@@ -1542,6 +1559,41 @@ fn go_with_the_arms(ward: &Wardrobe, c: &mut Cloth, touch: &[Option<Touch>], ws:
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Stitches keep their shape: hardly any of a knitted garment has its picture drawn out to half as much again one way as
+    /// the other. (On the shoulders of a cardigan they ran in swirls.)
+    #[test]
+    fn stitches_keep_their_shape() {
+        for (seed, sex, kind) in [(72, 0, "cardigan"), (5, 1, "sweater"), (9, 0, "sweater"), (12, 1, "cardigan")] {
+            let r = super::super::profile::resolve(&json!({"seed": seed, "sex": sex, "age": 50, "detail": "standard", "clothing": [{"garment": kind, "color": "oatmeal"}, {"garment": "chinos"}]})).unwrap();
+            let c = super::super::generate(&r);
+            let p = c.pieces.iter().find(|p| p.name.contains(kind)).unwrap();
+            let sheet = p.stuff.as_ref().unwrap().span;
+            let (mut all, mut bad) = (0.0, 0.0);
+            for t in &p.tris {
+                let [a, b, c] = t.map(|i| p.pos[i as usize]);
+                let (e, f) = (b - a, c - a);
+                let area = e.cross(f).length();
+                if area < 1e-9 {
+                    continue;
+                }
+                let x = e.normalize();
+                let y = e.cross(f).normalize().cross(x);
+                let q = t.map(|i| p.uv[i as usize]);
+                let d = |k: usize, c: usize| (q[k][c] - q[0][c]) * sheet[c];
+                let (e1, f1, f2) = (e.length(), f.dot(x), f.dot(y));
+                let g = [0, 1].map(|c| { let u = d(1, c) / e1; [u, (d(2, c) - u * f1) / f2] });
+                let (s, m) = (g.iter().flatten().map(|v| v * v).sum::<f32>(), (g[0][0] * g[1][1] - g[0][1] * g[1][0]).abs());
+                let root = (s * s - 4.0 * m * m).max(0.0).sqrt();
+                let stretch = ((s + root) / (s - root).max(1e-9)).sqrt();
+                all += area;
+                bad += if stretch > 1.8 { area } else { 0.0 };
+            }
+            let share = bad / all;
+            eprintln!("{kind} {seed}: {share:.3}");
+            assert!(share < 0.5, "{kind} of seed {seed}: {share} of its stitches are pulled out of shape");
+        }
+    }
 
     /// A sleeve of another colour ends in one line: every place the sleeve and the front share lies on the armhole.
     #[test]
