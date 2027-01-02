@@ -807,6 +807,14 @@ pub fn hang(c: &mut Cloth, form: &Form, ws: &[W], hold: &[f32], size: impl Fn(&C
         elbow.iter().for_each(|&(i, k)| x[i] = y[i].lerp(near[i].iter().map(|&j| y[j as usize]).sum::<Vec3>() / near[i].len() as f32, 0.6 * k));
     }
     if n > 1800 {
+        // (what the hanging left of small crumples in a sleeve goes, its broad folds are drawn after)
+        let sleeve: Vec<(usize, f32)> = (0..n).filter(|&i| c.v[i].hang == 0.0 && !near[i].is_empty()).map(|i| (i, 0.55 * sstep(0.3, 0.9, arm(c.v[i].b)) * (1.0 - hold[i]))).filter(|x| x.1 > 0.0).collect();
+        for r in 0..2 * (14.0 * (n as f32 / 4000.0).clamp(0.5, 2.5)) as usize {
+            let y = x.clone();
+            // (out again by nearly as much each time: smoothed one way only a sleeve shrinks onto the arm)
+            let way = if r % 2 == 0 { 1.0 } else { -0.95 };
+            sleeve.iter().for_each(|&(i, k)| x[i] += up[i] * ((near[i].iter().map(|&j| y[j as usize]).sum::<Vec3>() / near[i].len() as f32 - y[i]).dot(up[i]) * k * way));
+        }
         wrinkle(c, &mut x, &up, hold, h, seed);
     }
     touch.par_iter_mut().enumerate().with_min_len(1024).for_each(|(i, t)| *t = form.touch(x[i], parts[i], 2));
@@ -839,6 +847,13 @@ fn wrinkle(c: &Cloth, x: &mut [Vec3], up: &[Vec3], hold: &[f32], h: &Hand, seed:
         let t = along + 0.34 * (a + s + k).sin() + 0.17 * (2.0 * a + s * 1.7 + along * 0.8).sin();
         (t * std::f32::consts::PI).sin().abs().sqrt() * (0.65 + 0.35 * (a + t.floor() * 2.4 + s).sin()) - 0.45
     };
+    // (a sleeve's: few and round. As close and sharp as a trouser's they were narrower than the cloth has corners for, and the
+    // outline of an arm was a saw)
+    let soft = |along: f32, a: f32, k: f32| {
+        let t = along + 0.30 * (a + s + k).sin() + 0.13 * (2.0 * a + s * 1.7 + along * 0.8).sin();
+        let w = (t * std::f32::consts::PI).sin();
+        ((w * w + 0.12).sqrt() - 0.35) * 1.4 * (0.70 + 0.30 * (a + s + 2.4 * along).sin()) - 0.40
+    };
     let bell = |d: f32, w: f32| (-(d / w).powi(2)).exp();
     let end = c.v.iter().filter(|v| arm(v.b) > 0.3).map(|v| arm_at(v.b).0).fold(0.0, f32::max);
     let low = c.v.iter().filter(|v| v.hang == 0.0).map(|v| v.b.y).fold(9.0, f32::min);
@@ -852,10 +867,10 @@ fn wrinkle(c: &Cloth, x: &mut [Vec3], up: &[Vec3], hold: &[f32], h: &Hand, seed:
             let crook = 0.45 + 0.55 * (a - 1.2).cos();
             let mut d = 0.0;
             if end > T_ELBOW + 0.6 {
-                d += 1.6 * sleeve * bell(t - T_ELBOW, 0.85) * crook.max(0.12) * fold((t - T_ELBOW) / 0.52, a, side);
-                d += 1.15 * bell(end - 0.95 - t, 0.62) * fold(t / 0.46, a, side + 1.0);
+                d += 1.5 * sleeve * bell(t - T_ELBOW, 0.95) * crook.max(0.12) * soft((t - T_ELBOW) / 0.78, a, side);
+                d += 0.9 * bell(end - 0.95 - t, 0.66) * soft(t / 0.66, a, side + 1.0);
             }
-            d += 0.7 * sleeve * bell(t - 0.75, 0.6) * fold((t + 0.45 * a) / 0.6, a, side + 2.0);
+            d += 0.7 * sleeve * bell(t - 0.75, 0.7) * soft((t + 0.45 * a) / 0.85, a, side + 2.0);
             d * edge * sstep(0.15, 0.6, past)
         } else if b.y < -0.3 && low < -5.0 {
             let a = leg_turn(b);

@@ -4219,6 +4219,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: bald heads are round and have blood and pores in their skin, goatees and their moustaches are made of single
   hairs, long hair runs out in points, the strap of a shoulder bag is stitched and lies over the jacket, and a young
   resident no longer borrows an old one's body while their own is being made.
+- People: folds in sleeves are few and round (the outline of a bent arm was a saw), and a bag's strap follows the shoulder.
 
 ## 0.1.0
 
