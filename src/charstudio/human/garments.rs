@@ -1573,7 +1573,33 @@ type Worn = (Piece, Vec<[u16; 3]>, usize);
 fn over_the_clothes(strap: &mut Bit, per: usize, pieces: &[Worn]) {
     let rows = strap.pos.len() / per;
     let (lo, hi) = strap.pos.iter().fold((Vec3::MAX, Vec3::MIN), |b, p| (b.0.min(*p), b.1.max(*p)));
-    let near: Vec<Vec3> = pieces.iter().flat_map(|p| &p.0.pos).filter(|q| q.cmpge(lo - 0.03).all() && q.cmple(hi + 0.03).all()).copied().collect();
+    let by: Vec<(Vec3, &W)> = pieces.iter().flat_map(|p| p.0.pos.iter().zip(&p.0.weights)).filter(|(q, _)| q.cmpge(lo - 0.04).all() && q.cmple(hi + 0.04).all()).map(|(q, w)| (*q, w)).collect();
+    // (and it goes with the cloth on either side of it: bound to the skin below the middle, a jacket's shoulder came through it
+    // whenever the arms went forward)
+    for c in 0..rows {
+        let ends = [1, per - 2].map(|j| {
+            let p = strap.pos[c * per + j];
+            let mut w = W::default();
+            for (q, o) in &by {
+                let d = p.distance_squared(*q);
+                if d < 0.0012 {
+                    w.mix(o, (-d / 0.0002).exp());
+                }
+            }
+            w.limited()
+        });
+        if ends.iter().any(|w| w.n == 0) {
+            continue;
+        }
+        for j in 0..per {
+            let t = j as f32 / (per - 1) as f32;
+            let mut w = W::default();
+            w.mix(&ends[0], 1.0 - t);
+            w.mix(&ends[1], t);
+            strap.ws[c * per + j] = w.limited();
+        }
+    }
+    let near: Vec<Vec3> = by.iter().map(|b| b.0).collect();
     let mid = |c: usize| strap.pos[c * per + per / 2];
     let mut lift: Vec<[f32; 2]> = (0..rows)
         .map(|c| {
@@ -1586,7 +1612,7 @@ fn over_the_clothes(strap: &mut Bit, per: usize, pieces: &[Worn]) {
             let up = (row[per / 2] - (row[0] + row[per - 1]) * 0.5).reject_from_normalized(side).normalize_or(Vec3::Z);
             let mut need = [0.0f32; 2];
             for d in near.iter().map(|q| *q - p).filter(|d| d.length_squared() < 0.0012) {
-                let (x, h) = (d.dot(side), d.dot(up) + 0.0022);
+                let (x, h) = (d.dot(side), d.dot(up) + 0.0030);
                 if x.abs() < half + 0.005 && d.dot(along).abs() < 0.018 && h < 0.022 {
                     // (a place in the middle lifts both sides)
                     (0..2).filter(|k| x * (*k as f32 * 2.0 - 1.0) > -half * 0.35).for_each(|k| need[k] = need[k].max(h));

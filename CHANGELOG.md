@@ -4214,6 +4214,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: cloth no longer shines like satin in the sun, jackets and coats have the seams their sleeves are set in along and
   lapels with one clean edge, a shirt's collar closes in front and hardly shows over a sweater's behind, knitted shirts
   are sweaters now, and phones have their cameras on the back.
+- People: bald heads are round and have blood and pores in their skin, goatees and their moustaches are made of single
+  hairs, long hair runs out in points, the strap of a shoulder bag is stitched and lies over the jacket, and a young
+  resident no longer borrows an old one's body while their own is being made.
 
 ## 0.1.0
 

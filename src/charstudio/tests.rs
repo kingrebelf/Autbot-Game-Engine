@@ -831,6 +831,10 @@ fn residents_dress_for_who_they_are_and_what_they_do() {
     // nobody off duty is put into a uniform while there is anything else to wear, however many wear it already
     let suit = resident_look(false, 70.0, 0.9, 5, "manager", "elite", true, false);
     assert!(off.distance(&on).unwrap() > 1000 && off.distance(&suit).unwrap() < 100);
+    // the young have a face of about their age, if in other clothes, rather than an old one's
+    let young = |occupation: &str| resident_look(true, 24.0, 0.7, 5, occupation, "middle", true, false);
+    let old = super::Look { band: 3, ..young("manager") };
+    assert!(young("manager").distance(&old) > young("manager").distance(&young("unemployed")));
     // a person's dyes fit an f32, and tell the clothes that may change from a uniform
     let dyes: std::collections::HashSet<u32> = (0..100).map(|id| super::dye(id, true, false)).collect();
     assert!(dyes.len() > 95 && dyes.iter().all(|d| *d < 1 << 20 && d & 3 == 2));
