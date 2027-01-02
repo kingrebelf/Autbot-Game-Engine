@@ -3341,7 +3341,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let co = tnoise3(wp, 1, 1u, 0x7d1u).x + 0.5 * tnoise3(wp, 3, 0u, 0x7d2u).x;
         // (in dry country the earth round them is stained by what has crumbled off them: paler with every stride)
         let stain_w = firm * smoothstep(0.2, 0.5, bs.e.w) * smoothstep(0.0, 0.55, peb_w + 0.10 * co);
-        g.a = vec4f(g.a.rgb * mix(vec3f(1.0), rk_tint / max(dot(rk_tint, vec3f(0.3, 0.6, 0.1)), 0.05), 0.42 * stain_w), g.a.a);
+        g.a = vec4f(g.a.rgb * mix(vec3f(1.0), rk_tint / max(dot(rk_tint, vec3f(0.3, 0.6, 0.1)), 0.05), 0.30 * stain_w), g.a.a);
         // (and in the open the last of them lie singly, well out on the bare earth)
         peb_w = mix(peb_w, smoothstep(0.06, 0.84, peb_w + 0.35 * co), firm);
     }
