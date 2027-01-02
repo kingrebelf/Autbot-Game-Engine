@@ -562,10 +562,11 @@ pub fn calm(base: &str) -> f32 {
 /// brown spots. Painted in one colour it was a cap of plastic that began at the forehead. Places are in 2,048ths.
 fn scalp_tone(x: f32, y: f32, grain: f32, old: bool) -> [f32; 3] {
     let n = |d: f32, q: u32| smooth_noise(x / d, y / d, 0, q) * 2.0 - 1.0;
-    let blood = 0.07 + 0.11 * n(74.0, 41) + 0.10 * n(27.0, 42) + 0.06 * n(9.0, 43);
+    // (redder than the forehead it goes on from: the shader takes what has no blood marked in it for bone, and paints it yellow)
+    let blood = 0.22 + 0.15 * n(74.0, 41) + 0.13 * n(27.0, 42) + 0.07 * n(9.0, 43);
     let fine = 1.0 + 0.030 * n(3.2, 44) + 0.025 * grain + 0.035 * n(120.0, 45);
     let spot = if old { super::rig::sstep(0.56, 0.78, n(15.0, 46)) * super::rig::sstep(-0.2, 0.4, n(90.0, 47)) * 0.26 } else { 0.0 };
-    [[0.08, 0.35], [0.66, 0.75], [0.52, 1.0]].map(|[b, s]| 0.975 * fine * (-blood * b - spot * s).exp())
+    [[0.08, 0.35], [0.66, 0.75], [0.52, 1.0]].map(|[b, s]| 0.985 * fine * (-blood * b - spot * s).exp())
 }
 
 /// Where hair still grows on a bald head, 0..1: from above the ears round the back, down to the nape.
