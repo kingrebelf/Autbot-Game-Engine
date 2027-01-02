@@ -183,6 +183,111 @@ fn over_the_navel(c: &mut Cloth, pat: &Pattern, edge: &[bool], min: &[(Vec3, Vec
     }
 }
 
+/// Behind, a hem hangs from the seat as one cloth. Hung in few steps it was drawn in between the legs as a deep pleat, a dark
+/// slot in the back of a cardigan: it is brought out to the line that spans the two halves, height by height, and what lay
+/// folded in there is spread out.
+fn span_the_seat(c: &mut Cloth, unit: f32) {
+    const W: usize = 56;
+    const H: usize = 40;
+    let wide = 1.5 * unit;
+    let on: Vec<usize> = (0..c.v.len()).filter(|&i| { let v = &c.v[i]; v.b.z < 0.1 && v.b.y < 1.3 && cut::arm(v.b) < 0.0 && v.p.x.abs() < wide }).collect();
+    let (lo, hi) = on.iter().map(|&i| c.v[i].p.y).fold((f32::MAX, f32::MIN), |m, y| (m.0.min(y), m.1.max(y)));
+    if on.len() < 100 || hi - lo < 1e-3 {
+        return;
+    }
+    let near = c.near();
+    let mut edge = vec![false; c.v.len()];
+    c.loops().iter().flatten().for_each(|&i| edge[i as usize] = true);
+    let mut free = vec![false; c.v.len()];
+    on.iter().for_each(|&i| free[i] = true);
+    let at = |q: Vec3| (((q.x / wide * 0.5 + 0.5) * (W - 1) as f32).clamp(0.0, W as f32 - 1.001), ((q.y - lo) / (hi - lo) * (H - 1) as f32).clamp(0.0, H as f32 - 1.001));
+    let mut moved = vec![false; c.v.len()];
+    for _ in 0..3 {
+        // how far back the cloth stands, row by row, and the line that spans it
+        let mut out = vec![[f32::MIN; W]; H];
+        for t in c.tris.iter().filter(|t| t.iter().all(|&i| free[i as usize])) {
+            let q = t.map(|i| c.v[i as usize].p);
+            for (a, b) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (0.5, 0.0), (0.0, 0.5), (0.5, 0.5), (0.33, 0.33)] {
+                let q = q[0] + (q[1] - q[0]) * a + (q[2] - q[0]) * b;
+                let (x, y) = at(q);
+                let z = &mut out[y.round() as usize][x.round() as usize];
+                *z = z.max(-q.z);
+            }
+        }
+        // (and how wide each row is)
+        let mut half = [0.0f32; H];
+        for (h, row) in half.iter_mut().zip(&out) {
+            let on = |x: &usize| row[*x] > f32::MIN;
+            let (a, b) = ((0..W).find(on).unwrap_or(W / 2), (0..W).rev().find(on).unwrap_or(W / 2));
+            *h = (b - a) as f32 / (W - 1) as f32 * wide;
+        }
+        let mut line: Vec<Option<[f32; W]>> = out
+            .iter()
+            .map(|row| {
+                let mut hull: Vec<(f32, f32)> = vec![];
+                for (x, z) in row.iter().enumerate().filter(|x| *x.1 > f32::MIN).map(|(x, z)| (x as f32, *z)) {
+                    while hull.len() > 1 {
+                        let ((x0, z0), (x1, z1)) = (hull[hull.len() - 2], hull[hull.len() - 1]);
+                        if (z1 - z0) * (x - x0) > (z - z0) * (x1 - x0) {
+                            break;
+                        }
+                        hull.pop();
+                    }
+                    hull.push((x, z));
+                }
+                (hull.len() > 1 && hull[hull.len() - 1].0 - hull[0].0 > W as f32 * 0.6).then(|| {
+                    std::array::from_fn(|x| {
+                        let x = (x as f32).clamp(hull[0].0, hull[hull.len() - 1].0);
+                        let j = hull.iter().position(|h| h.0 >= x).unwrap_or(hull.len() - 1).max(1);
+                        let ((x0, z0), (x1, z1)) = (hull[j - 1], hull[j]);
+                        z0 + (z1 - z0) * (x - x0) / (x1 - x0)
+                    })
+                })
+            })
+            .collect();
+        // (even from one row to the next)
+        for _ in 0..6 {
+            let (old, was) = (line.clone(), half);
+            for y in 1..H - 1 {
+                if let (Some(a), Some(b), Some(d)) = (&old[y - 1], &old[y], &old[y + 1]) {
+                    line[y] = Some(std::array::from_fn(|x| (a[x] + 2.0 * b[x] + d[x]) * 0.25));
+                    half[y] = (was[y - 1] + 2.0 * was[y] + was[y + 1]) * 0.25;
+                }
+            }
+        }
+        for &i in &on {
+            let v = &mut c.v[i];
+            let (x, y) = at(v.p);
+            let (x0, y0) = (x as usize, y as usize);
+            let (Some(a), Some(b)) = (&line[y0], &line[y0 + 1]) else { continue };
+            let row = |l: &[f32; W]| l[x0] + (l[x0 + 1] - l[x0]) * (x - x0 as f32);
+            let want = row(a) + (row(b) - row(a)) * (y - y0 as f32);
+            // (from the seat down; the sides, where the cloth turns to the front, stay)
+            let k = sstep(1.3, 0.6, v.b.y) * sstep(0.75, 0.4, v.p.x.abs() / (half[y0] + (half[y0 + 1] - half[y0]) * (y - y0 as f32)).max(1e-3));
+            let deep = (want + v.p.z) * k;
+            if deep > 0.0 {
+                moved[i] |= deep > 0.004;
+                v.p.z -= deep;
+            }
+        }
+        for _ in 0..3 {
+            let was = moved.clone();
+            on.iter().for_each(|&i| moved[i] |= near[i].iter().any(|&j| was[j as usize]));
+        }
+        for _ in 0..24 {
+            let old: Vec<Vec3> = c.v.iter().map(|v| v.p).collect();
+            for &i in on.iter().filter(|&&i| moved[i]) {
+                // (the hem is evened along itself)
+                let of = near[i].iter().map(|&j| j as usize).filter(|&j| !edge[i] || edge[j]);
+                let (sum, n) = of.fold((Vec3::ZERO, 0.0), |a, j| (a.0 + old[j], a.1 + 1.0));
+                if n > 1.0 {
+                    c.v[i].p = old[i].lerp(sum / n, 0.6);
+                }
+            }
+        }
+    }
+}
+
 /// Cloth hangs from the fullest part of the chest down to the waist, across the hollow under it. Hung in few steps it lay in
 /// that hollow like a skin and was tucked in under the breast: dents that faced away from the sun, dark spots on every
 /// shirt. The front is brought out towards the line that spans it (`k`: how far, the soft stuffs less).
@@ -715,6 +820,9 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     // (not what stands open in front: it hangs from the chest by itself, and its edges would bend)
     if trunk && count > 1500 && pat.open.is_none() {
         span_the_chest(&mut c, u, if pat.hand.stiff < 0.24 { 0.65 } else { 0.8 });
+    }
+    if heavy > 0.0 && !pat.tuck {
+        span_the_seat(&mut c, u);
     }
     // (hanging it slid it over the body: at the hips, where a step folds everything, each layer moves as the body does
     // right where it came to lie, so that one does not fold through the other)
