@@ -4194,6 +4194,7 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: sleeves of another colour end in a clean line and a coloured chest has no step at the side, cotton shirts are
   matt, coats show their weave from close by instead of brush strokes, scarves keep their ribs at a few metres, and no
   loose hairs lie before the hairline. The photographed people's own hair is gone from napes and temples.
+- People: short grey, white and blond hair shows its locks all over the head instead of pale tiles on a smooth cap.
 
 ## 0.1.0
 
