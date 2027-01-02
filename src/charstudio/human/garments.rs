@@ -1013,6 +1013,8 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
             (p.name.clone(), p.pos.len(), (0..p.pos.len()).filter(on).map(|i| (i, p.pos[i])).collect())
         })
         .collect();
+    // (a light body's pieces lose what is hidden below, and their numbers with it; they are pressed in hardly at all)
+    let sewn = if fine.small { seams(&out) } else { vec![] };
     let mut room: Vec<Vec<f32>> = vec![vec![]; out.len()];
     {
         let worn = |p: &Piece| !["shoes", "boots", "sandals", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat");
@@ -1038,6 +1040,7 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     for (p, room) in out.iter_mut().zip(&room).filter(|(p, _)| !["shoes", "boots", "sandals", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat")) {
         bare.clear(p, &ward.covered, room);
     }
+    sew_up(&mut out, &sewn);
     heels_in(&mut out);
     // (only what is tucked in is led in there: a T-shirt that hangs over the trousers was torn open across the belly)
     if !fine.small || tuck {
@@ -1050,6 +1053,39 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         }
     }
     out
+}
+
+/// Where a skirt's two pieces meet, what lies on the hips and what hangs from it: the corners they share, as their numbers in
+/// the first and in the second.
+fn seams(out: &[Piece]) -> Vec<(u32, u32)> {
+    let Some(hangs) = out.iter().find(|p| p.sim == "cloth:skirt") else { return vec![] };
+    let Some(band) = out.iter().find(|p| p.name == hangs.name && p.sim.is_empty()) else { return vec![] };
+    let at: std::collections::HashMap<[u32; 3], u32> = band.pos.iter().enumerate().map(|(i, q)| (q.to_array().map(f32::to_bits), i as u32)).collect();
+    hangs.pos.iter().enumerate().filter_map(|(i, q)| Some((*at.get(&q.to_array().map(f32::to_bits))?, i as u32))).collect()
+}
+
+/// The two pieces of a skirt are one cloth again. What is worn over the upper one pressed it in by itself: it stood a step
+/// inside the lower one, with slits between them. The lower one goes along, less and less down to a hand below the seam.
+fn sew_up(out: &mut [Piece], seams: &[(u32, u32)]) {
+    const FADES: f32 = 0.08;
+    let Some(h) = out.iter().position(|p| p.sim == "cloth:skirt") else { return };
+    let Some(b) = out.iter().position(|p| p.name == out[h].name && p.sim.is_empty()) else { return };
+    let to: Vec<(Vec3, Vec3)> = seams.iter().map(|&(i, j)| (out[h].pos[j as usize], out[b].pos[i as usize] - out[h].pos[j as usize])).collect();
+    if to.is_empty() {
+        return;
+    }
+    for q in &mut out[h].pos {
+        let near = to.iter().map(|(p, _)| p.distance(*q)).fold(f32::MAX, f32::min);
+        if near < FADES {
+            // (on the seam itself it is that corner's own way; further down the smooth course of those above)
+            let (mut go, mut all) = (Vec3::ZERO, 0.0);
+            for (p, d) in &to {
+                let g = (-((p.distance(*q) - near) / (0.0001 + 0.5 * near)).powi(2)).exp();
+                (go, all) = (go + *d * g, all + g);
+            }
+            *q += go / all * (1.0 - sstep(0.0, FADES, near));
+        }
+    }
 }
 
 /// The upper edge of trousers and skirts runs round the waist in one line. On a light body its few corners stood a centimetre
