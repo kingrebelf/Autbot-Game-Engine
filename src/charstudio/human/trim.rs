@@ -739,12 +739,19 @@ pub fn collar(ward: &Wardrobe, m: &Made, neck: [f32; 3], k: &Collar, cols: usize
         }
         if k.open < 0.05 && rf > 0 && cols > 24 {
             // (a shirt buttoned to the top: the stand laps over itself. Without it a strip of throat showed in the slit)
-            // (it follows the stand two columns to either side and lies inside it: a narrow strip was a tab hanging in the slit)
-            let cols: Vec<[u32; 2]> = [(2usize, 0.003f32), (0, 0.0014), (n - 1, 0.0014), (n - 3, 0.003)]
+            // (it follows the stand one column to either side and lies inside it: a narrow strip was a tab hanging in the slit)
+            let cols: Vec<[u32; 2]> = [(1usize, 0.0012f32), (0, 0.0006), (n - 1, 0.0006), (n - 2, 0.0012)]
                 .map(|(c, deep)| {
                     let s = ring[c].1;
-                    let back = -s.n * (k.thick * 0.5 + deep);
-                    [grid[c][rs] - up * 0.002, s.p - up * 0.024].map(|p| out.push(p + back, [p.x / u, p.y / u], &s, 0.9))
+                    let r = (s.p - mid).reject_from_normalized(up).normalize_or(Vec3::Z);
+                    [grid[c][rs] - up * 0.002, s.p - up * 0.005].map(|p| {
+                        // (never in the skin: what lies in it is put out again over everything)
+                        let mut p = p - r * (k.thick * 0.5 + deep);
+                        if let Some(t) = form.touch(p, 1, 2).filter(|t| t.d < 0.0022) {
+                            p += t.n * (0.0022 - t.d);
+                        }
+                        out.push(p, [p.x / u, p.y / u], &s, 0.9)
+                    })
                 })
                 .to_vec();
             let front = {
