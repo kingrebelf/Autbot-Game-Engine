@@ -3611,8 +3611,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             dome_tone = (1.0 + 0.30 * (l1 - 0.5) * f1 + 0.34 * (l2 - 0.5) * f2) * (1.0 - 0.22 * cut);
             let down = normalize(geo_n * dot(up, geo_n) - up) * rot;
             var run = 0.0;
-            for (var k = 0; k < 4; k++) { run += tnoise3(wpos_add(wp, down * (f32(k) * 1.1 - 1.65)), 3, 1u, 0x7f5u).x; }
-            run = 0.45 * run + 0.5 * w1.x;
+            for (var k = 0; k < 4; k++) { run += tnoise3(wpos_add(wp, down * (f32(k) * 0.9 - 1.35)), 5, 1u, 0x7f5u).x; }
+            run = 0.62 * run + 0.22 * w1.x;
             dome_tone *= 1.0 - 0.52 * smoothstep(0.06, 0.42, run + 0.12 * cr.x) + 0.14 * smoothstep(0.10, 0.45, -run);
             // (close by it is sand again, grain by grain, with pits: the scan of dry earth, laid from above)
             if (near_w > 0.0) {
