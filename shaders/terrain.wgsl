@@ -3339,6 +3339,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let firm = near_w * (1.0 - forest) * (1.0 - near_step(12.0, 30.0, dist));
     if (firm > 0.0 && peb_w > 0.02 && peb_w < 0.98) {
         let co = tnoise3(wp, 1, 1u, 0x7d1u).x + 0.5 * tnoise3(wp, 3, 0u, 0x7d2u).x;
+        // (in dry country the earth round them is stained by what has crumbled off them: paler with every stride)
+        let stain_w = firm * smoothstep(0.2, 0.5, bs.e.w) * smoothstep(0.0, 0.55, peb_w + 0.10 * co);
+        g.a = vec4f(g.a.rgb * mix(vec3f(1.0), rk_tint / max(dot(rk_tint, vec3f(0.3, 0.6, 0.1)), 0.05), 0.42 * stain_w), g.a.a);
         // (and in the open the last of them lie singly, well out on the bare earth)
         peb_w = mix(peb_w, smoothstep(0.06, 0.84, peb_w + 0.35 * co), firm);
     }
@@ -3352,12 +3355,16 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let mixed = select(0.8, 0.8 - 0.45 * smoothstep(0.8, 1.6, rk_tint.r / max(rk_tint.g, 0.05)), peb_l == G_SHINGLE);
         pb.a = vec4f(pb.a.rgb * mix(vec3f(1.0), rk_tint, mixed), pb.a.a);
         pb.b = vec4f(pb.b.xyz, pb.b.w * mix(1.0, gap, 0.7)); var hm = hmask(g, pb, peb_w, 3.0);
+        // (in dry country wind and wash fill the gaps with the earth they lie on, most of all towards the rim: the colour
+        // changes stone by stone, not along a line)
+        let filled = firm * smoothstep(0.2, 0.5, bs.e.w) * mix(1.0, 0.45, smoothstep(0.45, 1.0, peb_w)) * (1.0 - smoothstep(0.36, 0.60, pb.a.a));
+        pb.a = vec4f(mix(pb.a.rgb, g.a.rgb * 0.86, filled), pb.a.a);
         // (from further off than single stones can be told apart gravel and earth run into each other. Stone by stone, by the
         // blurred scan, they made hard-edged flakes a stride across: open land from the air was painted like camouflage)
         hm.x = mix(hm.x, peb_w, near_step(25.0, 80.0, dist));
         // (close by a stone lies on the earth or in it: half through it showed as a stone under a skin of mud)
         // (and its outline is its own: against the earth's grain it came out ragged)
-        let own_h = (peb_w * 2.0 - 1.0) * 1.0 + (pb.a.a - 0.42) * 3.0 + 0.5 - 1.5 * (1.0 - smoothstep(0.0, 0.12, peb_w));
+        let own_h = (peb_w * 2.0 - 1.0) * (1.0 + 0.8 * smoothstep(0.2, 0.5, bs.e.w)) + (pb.a.a - 0.42) * 3.0 + 0.5 - 1.5 * (1.0 - smoothstep(0.0, 0.12, peb_w));
         if (peb_w < 1.0) {
             hm = mix(hm, vec2f(smoothstep(0.30, 0.70, own_h), own_h), firm);
             // (its foot is stained by the earth it sits in)
