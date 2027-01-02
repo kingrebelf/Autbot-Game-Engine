@@ -325,6 +325,7 @@ mod tests {
         let (terrain, water) = (include_str!("../shaders/terrain.wgsl"), include_str!("../shaders/water.wgsl"));
         let no: &[(&str, f64)] = &[];
         let tl = crate::renderer::TERRAIN_LEAN;
+        let tr = crate::renderer::TERRAIN_REACH;
         let wl = crate::renderer::WATER_LEAN;
         let mut checked = 0;
         for pl in [planet, shaped.as_str()] {
@@ -333,7 +334,7 @@ mod tests {
             let nv = dl.replace(crate::renderer::DELTA_ON, crate::renderer::DELTA_OFF);
             assert!(pl.contains(crate::renderer::KARST_OFF), "planet.wgsl lost its KARST_CODE switch");
             let ka = pl.replace(crate::renderer::KARST_OFF, crate::renderer::KARST_ON);
-            for (name, src, plv, variants) in [("terrain", terrain, pl, [no].to_vec()), ("terrain", terrain, ka.as_str(), [no].to_vec()), ("terrain", terrain, nv.as_str(), [tl[0], tl[1], tl[2]].to_vec()), ("terrain", terrain, dl.as_str(), [tl[0], tl[1], tl[2]].to_vec()), ("water", water, pl, [no, wl].to_vec())] {
+            for (name, src, plv, variants) in [("terrain", terrain, pl, [no].to_vec()), ("terrain", terrain, ka.as_str(), [no].to_vec()), ("terrain", terrain, nv.as_str(), [tl[0], tl[1], tl[2], tr[0], tr[1], tr[2], tr[3]].to_vec()), ("terrain", terrain, dl.as_str(), [tl[0], tl[1], tl[2]].to_vec()), ("water", water, pl, [no, wl].to_vec())] {
                 // (vegetation: their modules take no gullies inline, see renderer::planet_for)
                 let plv = plv.replace(crate::renderer::GULLY_INLINE_ON, crate::renderer::GULLY_INLINE_OFF);
                 let full = format!("{}
@@ -357,7 +358,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(checked, 20);
+        assert_eq!(checked, 28);
     }
 
     /// The shader keeps its own copy of the layers' numbers.

@@ -578,6 +578,23 @@ impl Terrain {
         v
     }
 
+    /// Where all of a node lies: 0 within 400 m, 2 beyond 160 m, 1 neither is sure. The ground has a leaner program for 0
+    /// and 2 (NEAR_CODE and FAR_CODE in terrain.wgsl). It follows from the level: `visit` takes a node only when it lies
+    /// beyond the range of the level below, and splits what lies within its own.
+    /// `tree_max`: where the woods turn into painted canopy, which the near program leaves out.
+    pub fn reach(n: &Node, tree_max: f32) -> u32 {
+        let arc = n.cell * GRID as f32;
+        let level = (n.info >> 8) & 31;
+        let range = arc * RANGE_MULT as f32;
+        if level >= 1 && range * 0.5 > 165.0 {
+            2
+        } else if range + 2.0 * std::f32::consts::SQRT_2 * arc < 300.0 && tree_max * 0.8 > 400.0 {
+            0
+        } else {
+            1
+        }
+    }
+
     /// The nodes of each terrain pipeline together, each group nearest first as they came: (the nodes,
     /// [(variant, first, count)] for the groups that have any). One draw per group: drawing runs of the
     /// nearest-first order, switching pipelines between them, cost more than the lean pipelines saved.
@@ -823,6 +840,42 @@ mod tests {
         with.clear_cache();
         with.look_ahead(0, data, &stamps, up * (data.radius + 400.0));
         assert_eq!(count(&with), 0);
+    }
+
+    /// The near program of the ground draws nothing beyond 400 m and the far one nothing within 160 m (`Terrain::reach`),
+    /// and between them they draw nearly all of it.
+    #[test]
+    fn near_and_far_nodes_lie_where_they_are_said_to() {
+        let cosmos = crate::universe::Cosmos::build(crate::universe::Universe::default_system(42, 320_000.0), 42, 40.0).unwrap();
+        let data = &cosmos.bodies[cosmos.home].data;
+        let stamps = Stamps::default();
+        let mut count = [0usize; 3];
+        for (i, up) in [DVec3::new(0.2, 0.9, 0.3), DVec3::new(-0.6, 0.3, 0.7), DVec3::new(0.5, -0.4, -0.8), DVec3::new(0.9, 0.1, 0.35)].into_iter().enumerate() {
+            let up = up.normalize();
+            for agl in [2.0, 60.0, 900.0] {
+                let cam = up * (data.radius + data.height_dir(up, &stamps) as f64 + agl);
+                let view = BodyView { index: 0, id: 0, data, stamps: &stamps, cam, center_rel: -cam, b2r: DMat3::IDENTITY, planes: None, max_dist: 30_000.0 };
+                let mut nodes = vec![];
+                Terrain::new().select(&view, &mut nodes, 8192);
+                for n in &nodes {
+                    let reach = Terrain::reach(n, 2000.0);
+                    count[reach as usize] += 1;
+                    if reach == 1 || reach == 2 && glam::Vec3::from(n.center_rel).length() > 2000.0 {
+                        continue;
+                    }
+                    let (k, h) = (8, n.half as f64);
+                    for y in 0..=k {
+                        for x in 0..=k {
+                            let at = |j: i32| -h + 2.0 * h * j as f64 / k as f64;
+                            let dir = patch_points((n.info & 7) as usize, n.uv0[0] as f64 + at(x), n.uv0[1] as f64 + at(y), h)[0];
+                            let d = (dir * (data.radius + data.height_dir(dir, &stamps) as f64)).distance(cam);
+                            assert!(if reach == 0 { d < 400.0 } else { d > 160.0 }, "place {i}, {agl} m up: a node of reach {reach} has ground {d:.0} m away");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(count[0] > 50 && count[2] > 50 && count[1] * 10 < count[0] + count[2], "{count:?}");
     }
 
     /// After an edit of the ground `edited` leaves no node with height bounds from before it, and keeps most nodes.

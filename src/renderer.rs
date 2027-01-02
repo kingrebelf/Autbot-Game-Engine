@@ -1054,6 +1054,14 @@ impl<P: Send + Sync + 'static> Lazy<P> {
 /// trace hold them (`bgl_globals`); every other pass binds `bgl_globals_lite`, which leaves them out.
 pub const GLOBALS_TLAS_BINDINGS: [u32; 2] = [14, 20];
 
+/// (ground agent) The plain ground (kind 2) and the one without the volcanoes only (kind 3), each for nodes that lie wholly
+/// near and wholly far (`Terrain::reach`): kinds 8 to 11 of `p_terrain_vc`. They draw the same picture as their kind.
+pub const TERRAIN_REACH: [&[(&str, f64)]; 4] = [
+    &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0), ("FAR_CODE", 0.0)],
+    &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0), ("NEAR_CODE", 0.0)],
+    &[("FAR_CODE", 0.0)],
+    &[("NEAR_CODE", 0.0)],
+];
 pub const TERRAIN_LEAN: [&[(&str, f64)]; 3] = [&[("TRIB_CODE", 0.0)], &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0)], &[]];
 /// (ground agent) The terrain modules without the volcano code: VOLC_CODE made a constant. It also holds the ergs'
 /// dunes (shape_extra). Nodes no volcano and no erg reaches draw with them (see Terrain::variant), above 15 m too, where all nodes take one pipeline: without the volcano code
@@ -2142,6 +2150,8 @@ impl Renderer {
                 ms.map(|m| lazy_compute(&l_vbake, m, "vc_bake", &cb))
             })
             .collect();
+        // (and after the kinds of node the near and the far ones, which take their vertices from the same bakes)
+        vc_kinds.extend(TERRAIN_REACH.iter().enumerate().map(|(i, c)| (8 + i, [&m_terrain_nv[0], &m_terrain_nv[1]], c.to_vec())));
         let p_terrain_vc: Vec<_> = vc_kinds.iter().map(|(_, ms, c)| ms.map(|m| lazy("terrain cached", &l_terrain_vc, m, "vs_cached", Some("fs"), &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), c))).collect();
         let (p_gi, bg_gi) = match rt.as_ref() {
             Some(rt) => {
@@ -3376,6 +3386,8 @@ impl Renderer {
                 if draw >> k & 1 != 0 { &mut now } else { &mut later }.push(self.p_terrain_vc[k][sh].maker());
                 if bake >> k & 1 != 0 { &mut now } else { &mut later }.push(self.p_vbake[k][sh].maker());
             }
+            // (the near and far ones always in the background: their own kind draws the same until they are there)
+            later.extend(self.p_terrain_vc[self.p_vbake.len()..].iter().map(|l| l[sh].maker()));
         } else {
             now.push(self.p_terrain[sh | (self.lowpoly as usize) << 1].maker());
             now.push(self.p_terrain_karst[sh].maker());
@@ -3695,6 +3707,25 @@ impl Renderer {
             }
             (sorted, out)
         };
+        // (ground agent: within a run of the two common kinds the nodes that lie wholly near first, those wholly far last)
+        let (mut terrain_sorted, mut whole_runs) = (terrain_sorted, std::mem::take(&mut terrain_runs));
+        for (v, first, count) in whole_runs.drain(..) {
+            if self.lowpoly || !(2..=3).contains(&v) {
+                terrain_runs.push((v, first, count));
+                continue;
+            }
+            let run = &mut terrain_sorted[first as usize..(first + count) as usize];
+            let of = |n: &Node| crate::terrain::Terrain::reach(n, f.globals.lod[3]);
+            run.sort_by_key(|n| of(n));
+            let mut at = first;
+            for (k, kind) in [(0, 8 + (v - 2) * 2), (1, v), (2, 9 + (v - 2) * 2)] {
+                let c = run.iter().filter(|n| of(n) == k).count() as u32;
+                if c > 0 {
+                    terrain_runs.push((kind, at, c));
+                    at += c;
+                }
+            }
+        }
         // (and the same in each shadow cascade: its nodes that need the full pipeline first, `shadow_full` of them, those
         // karst can reach first among them, `shadow_karst` of them)
         let mut shadow_full = [0usize; 4];
@@ -3934,7 +3965,15 @@ impl Renderer {
         }
         if vc_on {
             for r in &mut terrain_runs {
+                // (a near or far one that is not made yet is drawn by its own kind)
+                if r.0 >= 8 && !self.p_terrain_vc[r.0][f.shaped as usize].ready() {
+                    r.0 = 2 + (r.0 - 8) / 2;
+                }
                 r.0 = self.ground_kind(&self.p_terrain_vc, r.0, f.shaped);
+            }
+        } else {
+            for r in terrain_runs.iter_mut().filter(|r| r.0 >= 8) {
+                r.0 = 2 + (r.0 - 8) / 2;
             }
         }
         self.warm_pipelines(f.shaped, vc_on, terrain_runs.iter().fold(0, |m, r| m | 1 << r.0), vc_kinds, wc_want, wc_kinds);
