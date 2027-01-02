@@ -974,16 +974,6 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     let mut out: Vec<Piece> = vec![];
     let mut layers = vec![];
     for (mut p, near, layer) in pieces {
-        if !fine.small && closed_mid && super::profile::slot(&p.name) == "top" && p.refs.len() == p.pos.len() {
-            // (of a light body's shirt under a sweater only the neck and the cuffs: the rest came through a skirt's waist in white slivers)
-            let seen: Vec<bool> = (0..p.pos.len())
-                .map(|i| {
-                    let b = (0..3).map(|k| pack().base[p.refs[i][k] as usize] * p.ref_w[i][k]).sum::<Vec3>();
-                    if cut::arm(b) > 0.0 { cut::arm_at(b).0 > cut::T_WRIST - 0.8 } else { b.y > 4.3 }
-                })
-                .collect();
-            p.tris.retain(|t| t.iter().any(|&i| seen[i as usize]));
-        }
         if !near.is_empty() {
             if p.high.is_empty() {
                 let stiff = matches!(p.name.as_str(), "belt" | "buckle");
@@ -1081,7 +1071,19 @@ fn even_waists(out: &mut [Piece], fine: bool) {
     };
     let turn = |q: Vec3, mid: Vec3| (q.x - mid.x).atan2(q.z - mid.z) / std::f32::consts::TAU * ROUND as f32 + ROUND as f32;
     let mut edges = vec![];
-    for p in out.iter_mut().filter(|p| super::profile::slot(&p.name) == "legs") {
+    // (a skirt is two pieces, what lies on the hips and what hangs from it. Evened as a waist each by itself, the seam between
+    // them opened, and the street showed through in white slivers)
+    let bits = |q: &Vec3| q.to_array().map(f32::to_bits);
+    let mut seam: std::collections::HashMap<[u32; 3], usize> = Default::default();
+    for (i, p) in out.iter().enumerate().filter(|(_, p)| super::profile::slot(&p.name) == "legs") {
+        for q in &p.pos {
+            let e = seam.entry(bits(q)).or_insert(i);
+            *e = if *e == i { i } else { usize::MAX };
+        }
+    }
+    seam.retain(|_, e| *e == usize::MAX);
+    let hangs = |p: &Piece| p.sim == "cloth:skirt" && p.pos.iter().any(|q| seam.contains_key(&bits(q)));
+    for p in out.iter_mut().filter(|p| super::profile::slot(&p.name) == "legs" && !hangs(p)) {
         // (where the pattern's pieces meet there are two corners in one place)
         let mut same: std::collections::HashMap<[u32; 3], u32> = Default::default();
         let id: Vec<u32> = p.pos.iter().enumerate().map(|(i, q)| *same.entry(q.to_array().map(f32::to_bits)).or_insert(i as u32)).collect();
@@ -1093,7 +1095,7 @@ fn even_waists(out: &mut [Piece], fine: bool) {
             }
         }
         let top = p.pos.iter().map(|q| q.y).fold(f32::MIN, f32::max);
-        let inner: std::collections::BTreeSet<u32> = uses.iter().filter(|(e, n)| **n == 1 && p.pos[e.0 as usize].y.min(p.pos[e.1 as usize].y) > top - 0.07).flat_map(|(e, _)| [e.0, e.1]).collect();
+        let inner: std::collections::BTreeSet<u32> = uses.iter().filter(|(e, n)| **n == 1 && ![e.0, e.1].iter().any(|&i| seam.contains_key(&bits(&p.pos[i as usize]))) && p.pos[e.0 as usize].y.min(p.pos[e.1 as usize].y) > top - 0.07).flat_map(|(e, _)| [e.0, e.1]).collect();
         // (the cloth is turned in there: what one sees is the fold, a step up from where the cloth ends)
         let fold: std::collections::BTreeSet<u32> = uses.keys().flat_map(|e| [(e.0, e.1), (e.1, e.0)]).filter(|(a, b)| inner.contains(a) && !inner.contains(b) && p.pos[*b as usize].y > p.pos[*a as usize].y - 0.002).map(|x| x.1).collect();
         let edge = if fold.len() < 8 { &inner } else { &fold };
@@ -1117,6 +1119,9 @@ fn even_waists(out: &mut [Piece], fine: bool) {
         // (a sixth of the way round decides: the waist is lower over the hips and behind, but has no corner)
         for i in 0..if fine { 0 } else { p.pos.len() } {
             let q = p.pos[i];
+            if seam.contains_key(&bits(&q)) {
+                continue;
+            }
             let want = along(&high, turn(q, mid), 5.0);
             if edge.contains(&id[i]) {
                 p.pos[i].y += (want - q.y).clamp(-0.03, 0.03);
