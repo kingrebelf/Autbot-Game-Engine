@@ -131,6 +131,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   sheet with a clean rim.
 - Turf, moss and dark soil thin out crumb by crumb where they end over bare ground, on coasts and heaths above all.
 - Sand no longer meets cracked clay along a ruled line.
+- Gravel in dry country thins out stone by stone. It ended within a hand's breadth.
+- Joints in level desert rock are silted up here and there: short cracks, no groove over ten metres of floor.
 - Grass along a brook is green down to the ground, also in dry country.
 - No grit on the bed of standing water, worn edges on large desert stones, and no cut-off stumps of sedge in a bog's hollows.
 
