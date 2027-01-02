@@ -6134,7 +6134,7 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
             (*s).albedo *= 1.0 + mix(0.09, 0.05, smoothstep(0.2, 0.6, dot(tint, vec3f(0.2, 0.7, 0.1)))) * grain;
         } else if (kind == 1u) {
             // (a shirt's cotton: as smooth as paper without, it shone like satin)
-            (*s).albedo *= 1.0 + 0.035 * (1.0 - smoothstep(0.0012, 0.0034, fw)) * (vn(q * vec2f(620.0, 90.0), 965u) + vn(q * vec2f(90.0, 620.0), 966u));
+            (*s).albedo *= 1.0 + 0.022 * (1.0 - smoothstep(0.0012, 0.0034, fw)) * (vn(q * vec2f(620.0, 90.0), 965u) + vn(q * vec2f(90.0, 620.0), 966u));
         } else if (kind == STUFF_LINEN) {
             // (spun by hand, thick and thin: long slubs across and fewer down the cloth. What a robe or a headcloth shows at
             // two or three metres; plain, both were rubber)
