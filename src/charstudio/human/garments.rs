@@ -910,7 +910,7 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     if let Some(g) = slot("carry")
         && fine.small
     {
-        let s = bag(ward, g, r, fine);
+        let s = bag(ward, g, r, fine, &pieces);
         add(&mut pieces, &mut covers, s);
     }
     // --- hats
@@ -1565,7 +1565,57 @@ fn over(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
     Sewn { piece, extra, cover: vec![], hem: 0.0, made: None }
 }
 
-fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
+/// A piece as it is kept while a person is dressed: with the skin it covers and its layer.
+type Worn = (Piece, Vec<[u16; 3]>, usize);
+
+/// Lifts a strap (rows of `per` places across) out of the clothes it lies on, each side of it by what stands out there: it is laid on
+/// a smoothed outline of them, and a jacket's collar tore its edge.
+fn over_the_clothes(strap: &mut Bit, per: usize, pieces: &[Worn]) {
+    let rows = strap.pos.len() / per;
+    let (lo, hi) = strap.pos.iter().fold((Vec3::MAX, Vec3::MIN), |b, p| (b.0.min(*p), b.1.max(*p)));
+    let near: Vec<Vec3> = pieces.iter().flat_map(|p| &p.0.pos).filter(|q| q.cmpge(lo - 0.03).all() && q.cmple(hi + 0.03).all()).copied().collect();
+    let mid = |c: usize| strap.pos[c * per + per / 2];
+    let mut lift: Vec<[f32; 2]> = (0..rows)
+        .map(|c| {
+            let row = &strap.pos[c * per..(c + 1) * per];
+            let p = mid(c);
+            let across = row[per - 2] - row[1];
+            let half = across.length() * 0.5;
+            let side = across.normalize_or(Vec3::X);
+            let along = (mid((c + 1).min(rows - 1)) - mid(c.max(1) - 1)).normalize_or(Vec3::Y);
+            let up = (row[per / 2] - (row[0] + row[per - 1]) * 0.5).reject_from_normalized(side).normalize_or(Vec3::Z);
+            let mut need = [0.0f32; 2];
+            for d in near.iter().map(|q| *q - p).filter(|d| d.length_squared() < 0.0012) {
+                let (x, h) = (d.dot(side), d.dot(up) + 0.0022);
+                if x.abs() < half + 0.005 && d.dot(along).abs() < 0.018 && h < 0.022 {
+                    // (a place in the middle lifts both sides)
+                    (0..2).filter(|k| x * (*k as f32 * 2.0 - 1.0) > -half * 0.35).for_each(|k| need[k] = need[k].max(h));
+                }
+            }
+            need
+        })
+        .collect();
+    for _ in 0..5 {
+        let o = lift.clone();
+        for c in 0..rows {
+            for k in 0..2 {
+                let even = (o[c.max(1) - 1][k] + o[(c + 1).min(rows - 1)][k]) * 0.5;
+                lift[c][k] = if even > o[c][k] { even } else { o[c][k] * 0.85 + even * 0.15 };
+            }
+        }
+    }
+    for c in 0..rows {
+        let row = &mut strap.pos[c * per..(c + 1) * per];
+        let side = (row[per - 2] - row[1]).normalize_or(Vec3::X);
+        let up = (row[per / 2] - (row[0] + row[per - 1]) * 0.5).reject_from_normalized(side).normalize_or(Vec3::Z);
+        for (j, p) in row.iter_mut().enumerate() {
+            let t = j as f32 / (per - 1) as f32;
+            *p += up * (lift[c][0] * (1.0 - t) + lift[c][1] * t);
+        }
+    }
+}
+
+fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine, pieces: &[Worn]) -> Sewn {
     let m = worn_flat(ward, -0.3);
     let f = Flat::new(&m, trunk);
     let s = if r.seed % 2 == 0 { 1.0f32 } else { -1.0 };
@@ -1573,6 +1623,10 @@ fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
     // the strap: over one shoulder, across chest and back, to the bag on the other hip
     let n = if fine.small { 22 } else { 8 };
     let mut strap = f.strap(|q| q.x * s - (0.95 - 0.54 * (5.6 - q.y)), |q| q.y > 0.55, 2.4, n * 2, 0.032, 0.0075);
+    if fine.small && !strap.pos.is_empty() {
+        let per = strap.pos.len() / (n * 2 + 1);
+        over_the_clothes(&mut strap, per, pieces);
+    }
     // the bag is a thing of its own shape that hangs beside the hip, not a sheet on it: laid on the body it was warped like one
     if let (Some(at), false) = (f.at(Vec2::new(-s * 2.5, 0.95)), strap.pos.is_empty()) {
         let k = ward.body.unit / 0.1;
