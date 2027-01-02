@@ -990,7 +990,9 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     sink.p.tex = "strands".into();
     let (pigment, grey) = pigment(r.hair_color, r.age);
     sink.p.tint = pigment;
-    let ink = Ink { grey, age: r.age };
+    // (how fair it is, grey or blond: on the dark one sees no single lock, on the fair every one)
+    let fair = grey.max(sstep(0.10, 0.45, pigment.iter().sum::<f32>() / 3.0));
+    let ink = Ink { grey, age: r.age, fair, even: matches!(style, "short" | "buzz" | "fade") };
     cap(&h, &mut sink, &ink, &r.detail);
     match style {
         "buzz" => cropped(&h, &mut sink, &mut rng, &d, &ink, 1480),
@@ -1026,9 +1028,8 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     let mut p = sink.p;
     // (light goes through white and fair hair many times over: what lies deep in it is hardly darker. Shaded like black hair,
     // the ends of short locks were pale tiles on a dark ground)
-    let fair = grey.max(sstep(0.10, 0.45, pigment.iter().sum::<f32>() / 3.0));
     if matches!(style, "short" | "buzz" | "fade") {
-        p.occl.iter_mut().for_each(|o| *o = 1.0 - (1.0 - *o) * (1.0 - 0.7 * fair));
+        p.occl.iter_mut().for_each(|o| *o = 1.0 - (1.0 - *o) * (1.0 - 0.4 * fair));
     }
     if let Some(rim) = &h.rim {
         let up = 0.004;
@@ -1091,6 +1092,9 @@ pub fn pigment(c: [f32; 3], age: f32) -> ([f32; 3], f32) {
 pub(super) struct Ink {
     pub(super) grey: f32,
     pub(super) age: f32,
+    pub(super) fair: f32,
+    /// Cropped: neighbouring locks are about as grey as one another (they were pale tiles on a darker ground).
+    pub(super) even: bool,
 }
 
 impl Ink {
@@ -1101,7 +1105,7 @@ impl Ink {
         }
         let temple = sstep(0.4, 0.75, q.x.abs()) * sstep(0.2, 0.7, q.z);
         let front = sstep(0.9, 1.3, q.z);
-        (self.grey + (0.22 * temple + 0.10 * front - 0.08 + (u - 0.5) * 0.25) * (1.0 - (2.0 * self.grey - 1.0).powi(2))).clamp(0.0, 1.0)
+        (self.grey + (0.22 * temple + 0.10 * front - 0.08 + (u - 0.5) * if self.even { 0.08 } else { 0.25 }) * (1.0 - (2.0 * self.grey - 1.0).powi(2))).clamp(0.0, 1.0)
     }
 }
 
@@ -1594,6 +1598,9 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let w = x.wide * 0.001 * h.k * d.wide * (0.75 + 0.5 * j.u[3]) * (0.55 + 0.45 * j.r.grow) * if h.man && !up { 0.92 } else { 1.0 };
                 // (a fringe is many narrow locks: broad ones are strips of felt)
                 let w = w * if long && m.in_fringe(j.r.q) { 0.66 } else { 1.0 };
+                // (the ends of fair locks show, each by itself: narrow ones that run out in a point, or they are petals)
+                let fair = if matches!(h.style, "short" | "fade") { ink.fair } else { 0.0 };
+                let w = w * (1.0 - 0.28 * fair);
                 let k = (j.u[1] * 97.0) as usize;
                 let wavy = (long && m.wave > 0.55) || curly;
                 let tile = match x.kind {
@@ -1612,7 +1619,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 };
                 let calm = if long || curly || up { 1.0 } else { 0.5 };
                 let tone = 0.5 + ((g.tone - 0.5) * 0.22 + (j.u[0] - 0.5) * 0.12) * calm * if long || up { 0.45 } else { 1.0 } + 0.06 * (j.layer - 0.5);
-                (Ribbon { line, face, lit, shard: if long || curly { 0.08 } else { 0.25 }, wide: [w * if up { 1.0 } else if long { 0.55 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.42 } else if ragged { 0.36 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
+                (Ribbon { line, face, lit, shard: if long || curly { 0.08 } else { 0.25 }, wide: [w * if up { 1.0 } else if long { 0.55 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.42 } else if ragged { 0.36 } else { 0.62 } * (1.0 - 0.75 * fair)], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
             })
             .collect()
     };
