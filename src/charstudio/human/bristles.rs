@@ -36,7 +36,7 @@ fn field(q: Vec3, style: &str, my: f32) -> (f32, f32) {
     let down = if style == "moustache" { [-0.05, 0.02] } else { [-0.12, -0.03] };
     // (and close beside them, thinning out by degrees: single strokes on the cheek were a scribble)
     let alone = style == "moustache";
-    let corner = if alone { sstep(0.0, 0.06, 0.055 - (x - 0.30)) * sstep(0.22, 0.28, x) } else { sstep(0.0, 0.05, 0.075 - (x - 0.31).abs()) } * sstep(down[0], down[1], q.y - my) * sstep(0.0, 0.06, my + 0.08 - q.y) * front * if alone { 0.7 } else { 0.9 };
+    let corner = if alone { sstep(0.0, 0.07, 0.32 - x) * sstep(0.20, 0.26, x) } else { sstep(0.0, 0.05, 0.075 - (x - 0.31).abs()) } * sstep(down[0], down[1], q.y - my) * sstep(0.0, 0.06, my + 0.08 - q.y) * front * if alone { 0.5 } else { 0.9 };
     let mou = lip.max(corner);
     // (and it ends under the chin: further back it is a stripe down the throat as soon as the head is raised. Narrower downwards)
     let chin = sstep(-0.02, 0.15, 0.27 - 0.10 * sstep(6.45, 6.15, q.y) - x + 0.02 * (q.y * 41.0).sin()) * sstep(0.0, 0.05, my - 0.075 - q.y) * sstep(6.06, 6.24, q.y) * off * front * sstep(1.20, 1.38, q.z);
@@ -107,7 +107,9 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         let u = [g.f(), g.f(), g.f(), g.f()];
         // down the cheeks and a little forward; out to both sides from under the nose; forward and down under the chin
         let under = sstep(-0.2, -0.75, root.n.y);
-        let flow = if lip { Vec3::new(q.x.signum() * (0.35 + x * 2.6), -0.75, 0.1) } else { Vec3::new(-q.x * 0.35, -1.0, 0.25 + 1.1 * under) };
+        // (a moustache by itself falls over the corners: combed out as wide as a beard's, its ends curled up on the cheeks)
+        let out = if style == "moustache" { 0.30 + x * 1.1 } else { 0.35 + x * 2.6 };
+        let flow = if lip { Vec3::new(q.x.signum() * out, -0.75, 0.1) } else { Vec3::new(-q.x * 0.35, -1.0, 0.25 + 1.1 * under) };
         let bend = Vec3::new(g.normal(0.13), g.normal(0.09), g.normal(0.12)) * if lip && style == "moustache" { 0.8 } else if lip { 1.4 } else { 1.0 };
         let along = flow.normalize() + bend;
         let along = (along - root.n * along.dot(root.n)).normalize_or(Vec3::NEG_Y);

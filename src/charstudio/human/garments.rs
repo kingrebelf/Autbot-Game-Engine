@@ -1110,7 +1110,10 @@ fn even_waists(out: &mut [Piece], fine: bool) {
             if out[at].pos.iter().filter(|q| (q.x - mid.x).hypot(q.z - mid.z) < girth).map(|q| q.y).fold(f32::MAX, f32::min) < mid.y - 0.075 {
                 continue;
             }
-            draw_in(out, at, *mid, &|t| along(high, t, 5.0), wide, &turn, &|by, t| along(by, t, 1.2));
+            // (overalls end on the chest)
+            if out.iter().all(|p| p.name != "overalls") {
+                draw_in(out, at, *mid, &|t| along(high, t, 5.0), wide, &turn, &|by, t| along(by, t, 1.2));
+            }
             let p = &mut out[at];
             if fine {
                 // (below the edge it is well inside: a body that turns at the waist moved the two against each other, and the
