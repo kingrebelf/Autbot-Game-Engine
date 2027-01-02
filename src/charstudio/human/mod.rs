@@ -242,7 +242,7 @@ pub(crate) fn fine_face(q: Vec3) -> bool {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-157";
+pub const GENERATOR_VERSION: &str = "charstudio-158";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -367,7 +367,24 @@ fn near_its_edges(x: &Piece) -> Vec<[u32; 3]> {
             break;
         }
     }
-    x.tris.iter().filter(|t| t.iter().all(|&i| far[id[i as usize] as usize] < FAR) && t.iter().any(|&i| far[id[i as usize] as usize] > TURNED)).map(|t| [t[0], t[2], t[1]]).collect()
+    // which way the cloth faces round about: where it has folded over on itself its inside looks out, and drawn there it was
+    // a dark rag on the back of a cardigan
+    let own: Vec<[usize; 3]> = x.tris.iter().filter(|t| t.iter().any(|&i| far[id[i as usize] as usize] > TURNED)).map(|t| t.map(|i| i as usize)).collect();
+    let face = |t: &[usize; 3]| (x.pos[t[1]] - x.pos[t[0]]).cross(x.pos[t[2]] - x.pos[t[0]]);
+    let mut out = vec![Vec3::ZERO; place.len()];
+    own.iter().for_each(|t| t.iter().for_each(|&i| out[id[i] as usize] += face(t)));
+    for _ in 0..8 {
+        let was = out.clone();
+        own.iter().for_each(|t| {
+            let sum: Vec3 = t.iter().map(|&i| was[id[i] as usize]).sum();
+            t.iter().for_each(|&i| out[id[i] as usize] += sum * 0.15);
+        });
+    }
+    own.iter()
+        .filter(|t| t.iter().all(|&i| far[id[i] as usize] < FAR))
+        .filter(|t| face(t).normalize_or_zero().dot(t.iter().map(|&i| out[id[i] as usize].normalize_or_zero()).sum::<Vec3>()) > 0.6)
+        .map(|t| [t[0] as u32, t[2] as u32, t[1] as u32])
+        .collect()
 }
 
 /// Make a character from a resolved profile (on the generator's pool).
