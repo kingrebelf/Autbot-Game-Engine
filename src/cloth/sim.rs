@@ -750,6 +750,7 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
             out
         })
         .collect();
+    let thigh: Vec<bool> = m.capsules.iter().map(|c| c.name.to_lowercase()).map(|n| n.contains("thigh") || n.contains("upleg")).collect();
     // how far from the bone of capsule `k` cloth at `p` is held: its radius, and the leg's own outline where it has one
     let reach = |cap: (Vec3, Vec3, f32), k: usize, p: Vec3, dist: f32, c: Vec3, stiff: bool| -> f32 {
         let (ca, cb, r) = cap;
@@ -761,8 +762,8 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
             // (at the knee the two outlines meet: the round capsules, which end there and lie well inside the trousers, let a
             // bent knee out through the front of a coat)
             let past = if t > 1.0 { t - 1.0 } else { -t } * ab.length();
-            let knee = if m.capsules[k].name.to_lowercase().contains("thigh") || m.capsules[k].name.to_lowercase().contains("upleg") { t > 1.0 } else { t < 0.0 };
-            if knee && past < r * 0.5 && std::env::var("KNEE").is_err() {
+            let knee = if thigh[k] { t > 1.0 } else { t < 0.0 };
+            if knee && past < r * 0.5 {
                 let off = (p - ca - ab * t).length();
                 if off > dist * 0.5 {
                     let want = o.at(t.clamp(0.0, 1.0), d.dot(y).atan2(d.dot(x))) - SKIN_IN + prm.thickness;
