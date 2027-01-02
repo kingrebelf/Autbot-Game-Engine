@@ -833,6 +833,9 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
                 }
             }
         }
+        if matches!(g.kind.as_str(), "sweater" | "turtleneck") && legs.is_some_and(|l| l.kind == "skirt") {
+            (st.cut, st.pat.hem) = ("knitwear_short", fabric::HEM_SHORT);
+        }
         if g.kind == "leggings" && year < 1960.0 {
             st.stuff = "wool";
         }
@@ -1010,6 +1013,8 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
             (p.name.clone(), p.pos.len(), (0..p.pos.len()).filter(on).map(|i| (i, p.pos[i])).collect())
         })
         .collect();
+    // (a light body's pieces lose what is hidden below, and their numbers with it; they are pressed in hardly at all)
+    let sewn = if fine.small { seams(&out) } else { vec![] };
     let mut room: Vec<Vec<f32>> = vec![vec![]; out.len()];
     {
         let worn = |p: &Piece| !["shoes", "boots", "sandals", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat");
@@ -1035,6 +1040,7 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     for (p, room) in out.iter_mut().zip(&room).filter(|(p, _)| !["shoes", "boots", "sandals", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat")) {
         bare.clear(p, &ward.covered, room);
     }
+    sew_up(&mut out, &sewn);
     heels_in(&mut out);
     // (only what is tucked in is led in there: a T-shirt that hangs over the trousers was torn open across the belly)
     if !fine.small || tuck {
@@ -1047,6 +1053,39 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         }
     }
     out
+}
+
+/// Where a skirt's two pieces meet, what lies on the hips and what hangs from it: the corners they share, as their numbers in
+/// the first and in the second.
+fn seams(out: &[Piece]) -> Vec<(u32, u32)> {
+    let Some(hangs) = out.iter().find(|p| p.sim == "cloth:skirt") else { return vec![] };
+    let Some(band) = out.iter().find(|p| p.name == hangs.name && p.sim.is_empty()) else { return vec![] };
+    let at: std::collections::HashMap<[u32; 3], u32> = band.pos.iter().enumerate().map(|(i, q)| (q.to_array().map(f32::to_bits), i as u32)).collect();
+    hangs.pos.iter().enumerate().filter_map(|(i, q)| Some((*at.get(&q.to_array().map(f32::to_bits))?, i as u32))).collect()
+}
+
+/// The two pieces of a skirt are one cloth again. What is worn over the upper one pressed it in by itself: it stood a step
+/// inside the lower one, with slits between them. The lower one goes along, less and less down to a hand below the seam.
+fn sew_up(out: &mut [Piece], seams: &[(u32, u32)]) {
+    const FADES: f32 = 0.08;
+    let Some(h) = out.iter().position(|p| p.sim == "cloth:skirt") else { return };
+    let Some(b) = out.iter().position(|p| p.name == out[h].name && p.sim.is_empty()) else { return };
+    let to: Vec<(Vec3, Vec3)> = seams.iter().map(|&(i, j)| (out[h].pos[j as usize], out[b].pos[i as usize] - out[h].pos[j as usize])).collect();
+    if to.is_empty() {
+        return;
+    }
+    for q in &mut out[h].pos {
+        let near = to.iter().map(|(p, _)| p.distance(*q)).fold(f32::MAX, f32::min);
+        if near < FADES {
+            // (on the seam itself it is that corner's own way; further down the smooth course of those above)
+            let (mut go, mut all) = (Vec3::ZERO, 0.0);
+            for (p, d) in &to {
+                let g = (-((p.distance(*q) - near) / (0.0001 + 0.5 * near)).powi(2)).exp();
+                (go, all) = (go + *d * g, all + g);
+            }
+            *q += go / all * (1.0 - sstep(0.0, FADES, near));
+        }
+    }
 }
 
 /// The upper edge of trousers and skirts runs round the waist in one line. On a light body its few corners stood a centimetre
@@ -1068,7 +1107,19 @@ fn even_waists(out: &mut [Piece], fine: bool) {
     };
     let turn = |q: Vec3, mid: Vec3| (q.x - mid.x).atan2(q.z - mid.z) / std::f32::consts::TAU * ROUND as f32 + ROUND as f32;
     let mut edges = vec![];
-    for p in out.iter_mut().filter(|p| super::profile::slot(&p.name) == "legs") {
+    // (a skirt is two pieces, what lies on the hips and what hangs from it. Evened as a waist each by itself, the seam between
+    // them opened, and the street showed through in white slivers)
+    let bits = |q: &Vec3| q.to_array().map(f32::to_bits);
+    let mut seam: std::collections::HashMap<[u32; 3], usize> = Default::default();
+    for (i, p) in out.iter().enumerate().filter(|(_, p)| super::profile::slot(&p.name) == "legs") {
+        for q in &p.pos {
+            let e = seam.entry(bits(q)).or_insert(i);
+            *e = if *e == i { i } else { usize::MAX };
+        }
+    }
+    seam.retain(|_, e| *e == usize::MAX);
+    let hangs = |p: &Piece| p.sim == "cloth:skirt" && p.pos.iter().any(|q| seam.contains_key(&bits(q)));
+    for p in out.iter_mut().filter(|p| super::profile::slot(&p.name) == "legs" && !hangs(p)) {
         // (where the pattern's pieces meet there are two corners in one place)
         let mut same: std::collections::HashMap<[u32; 3], u32> = Default::default();
         let id: Vec<u32> = p.pos.iter().enumerate().map(|(i, q)| *same.entry(q.to_array().map(f32::to_bits)).or_insert(i as u32)).collect();
@@ -1080,7 +1131,7 @@ fn even_waists(out: &mut [Piece], fine: bool) {
             }
         }
         let top = p.pos.iter().map(|q| q.y).fold(f32::MIN, f32::max);
-        let inner: std::collections::BTreeSet<u32> = uses.iter().filter(|(e, n)| **n == 1 && p.pos[e.0 as usize].y.min(p.pos[e.1 as usize].y) > top - 0.07).flat_map(|(e, _)| [e.0, e.1]).collect();
+        let inner: std::collections::BTreeSet<u32> = uses.iter().filter(|(e, n)| **n == 1 && ![e.0, e.1].iter().any(|&i| seam.contains_key(&bits(&p.pos[i as usize]))) && p.pos[e.0 as usize].y.min(p.pos[e.1 as usize].y) > top - 0.07).flat_map(|(e, _)| [e.0, e.1]).collect();
         // (the cloth is turned in there: what one sees is the fold, a step up from where the cloth ends)
         let fold: std::collections::BTreeSet<u32> = uses.keys().flat_map(|e| [(e.0, e.1), (e.1, e.0)]).filter(|(a, b)| inner.contains(a) && !inner.contains(b) && p.pos[*b as usize].y > p.pos[*a as usize].y - 0.002).map(|x| x.1).collect();
         let edge = if fold.len() < 8 { &inner } else { &fold };
@@ -1104,6 +1155,9 @@ fn even_waists(out: &mut [Piece], fine: bool) {
         // (a sixth of the way round decides: the waist is lower over the hips and behind, but has no corner)
         for i in 0..if fine { 0 } else { p.pos.len() } {
             let q = p.pos[i];
+            if seam.contains_key(&bits(&q)) {
+                continue;
+            }
             let want = along(&high, turn(q, mid), 5.0);
             if edge.contains(&id[i]) {
                 p.pos[i].y += (want - q.y).clamp(-0.03, 0.03);

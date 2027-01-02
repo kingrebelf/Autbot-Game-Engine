@@ -4220,6 +4220,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   hairs, long hair runs out in points, the strap of a shoulder bag is stitched and lies over the jacket, and a young
   resident no longer borrows an old one's body while their own is being made.
 - People: folds in sleeves are few and round (the outline of a bent arm was a saw), and a bag's strap follows the shoulder.
+- People: walkers straighten the leg they land on (slow and old people walked half sitting), a sweater over a skirt ends at
+  the hip, and a skirt's two halves no longer come apart at the seam below the waist (the street showed through).
 
 ## 0.1.0
 

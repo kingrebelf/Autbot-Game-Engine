@@ -1794,6 +1794,23 @@ fn bake(p: &Person, s: &Spec) -> Frames {
             let up = (0..n).map(|f| room(&place, 0, f, 0.991).min(room(&place, 1, f, 0.991))).fold(f32::MAX, f32::min).clamp(0.0, 0.1 * p.k) * (1.0 - 0.35 * st.elder);
             place.iter_mut().for_each(|q| q.y += up);
         }
+        if gait && s.src.starts_with("walk") {
+            // shorter steps (slow, old, heavy, in a robe) leave the leg that stands straighter, not the seat as low as for long
+            // ones: with bare legs they walked half sitting. Each frame as far as its standing leg allows, evened out
+            let m = n - 1;
+            // (and the body a little further back over them: the leg behind was straight when the one ahead still had its knee bent)
+            if s.dir == 0.0 && !s.reverse {
+                place.iter_mut().for_each(|q| q.z -= 0.065 * p.k);
+            }
+            let spare: Vec<f32> = (0..m).map(|f| (0..2).filter(|&side| on_ground(side, f)).map(|side| room(&place, side, f, 0.989)).fold(f32::MAX, f32::min)).map(|x| if x < f32::MAX { x.clamp(0.0, 0.08 * p.k) } else { 0.08 * p.k }).collect();
+            let least = spare.iter().fold(f32::MAX, |a, b| a.min(*b));
+            let mut up: Vec<f32> = spare.iter().map(|x| least + (x - least).min(0.045 * p.k)).collect();
+            for _ in 0..m / 6 {
+                let o = up.clone();
+                (0..m).for_each(|f| up[f] = o[f].min((o[(f + m - 1) % m] + o[f] * 2.0 + o[(f + 1) % m]) * 0.25));
+            }
+            (0..n).for_each(|f| place[f].y += up[f % m] * (1.0 - 0.15 * st.elder));
+        }
         if gait && s.src == "run" {
             // the recording's runner goes low for its long strides: with shorter ones the knees need not bend so far
             let planted = |side: usize, f: usize| on_ground(side, f).then(|| room(&place, side, f, 0.955));

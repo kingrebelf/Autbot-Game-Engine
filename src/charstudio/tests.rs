@@ -1094,3 +1094,32 @@ fn a_crowd_is_not_all_slim_and_bare_legged() {
     assert!((15..=45).contains(&(women[1] * 100 / women[0])), "women in skirts, dresses and shorts: {women:?}");
     assert!(low < 0.42 && high > 0.68, "{low} to {high}");
 }
+
+/// A skirt is made in two pieces, what lies on the hips and what hangs from it. Their seam opened by up to six centimetres, and
+/// the street showed through between them.
+#[test]
+fn a_skirt_hangs_on_its_waistband() {
+    for (seed, detail) in [(12, "crowd"), (5, "crowd"), (12, "standard")] {
+        let c = human::generate(&resolve(json!({"seed": seed, "sex": "female", "age": 60, "detail": detail, "clothing": ["tshirt", "sweater", "skirt", "shoes"]})));
+        let of = |hangs: bool| c.pieces.iter().find(|p| p.name == "skirt" && p.sim.is_empty() != hangs).expect("a skirt in two pieces");
+        let (band, hang) = (of(false), of(true));
+        // the edges that only one triangle has: the hem, and the seam
+        let id = |p: Vec3| p.to_array().map(|x| (x * 2e4).round() as i32);
+        let mut uses: std::collections::HashMap<_, u32> = Default::default();
+        for t in band.tris.iter() {
+            for k in 0..3 {
+                let (a, b) = (id(band.pos[t[k] as usize]), id(band.pos[t[(k + 1) % 3] as usize]));
+                *uses.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        let low = band.pos.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        let seam: Vec<usize> = (0..band.pos.len()).filter(|&i| uses.iter().any(|(e, n)| *n == 1 && (e.0 == id(band.pos[i]) || e.1 == id(band.pos[i]))) && band.pos[i].y < low + 0.03).collect();
+        assert!(seam.len() > 8, "seed {seed} {detail}: {} corners", seam.len());
+        for &i in &seam {
+            let (q, j) = hang.pos.iter().enumerate().map(|(j, q)| (q.distance(band.pos[i]), j)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+            assert!(q < 0.0005, "seed {seed} {detail}: the seam is open by {q} m at {}", band.pos[i]);
+            let (a, b) = (band.weights[i].top4(), hang.weights[j].top4());
+            assert!((0..4).all(|k| (a.1[k] - b.1[k]).abs() < 0.02), "seed {seed} {detail}: the two sides move apart: {a:?} {b:?}");
+        }
+    }
+}
