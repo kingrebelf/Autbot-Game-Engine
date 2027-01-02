@@ -1579,7 +1579,8 @@ fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
         let out = at.n.with_y(0.0).normalize_or(Vec3::X * -s);
         let along = Vec3::Y.cross(out);
         // (as wide as the two ends of its strap are apart, which go down behind it)
-        let ends = [&strap.pos[..5], &strap.pos[strap.pos.len() - 5..]].map(|e| e.iter().sum::<Vec3>() / 5.0);
+        let per = strap.pos.len() / (n * 2 + 1);
+        let ends = [&strap.pos[..per], &strap.pos[strap.pos.len() - per..]].map(|e| e.iter().sum::<Vec3>() / per as f32);
         let (a, c) = (along.dot(ends[0]), along.dot(ends[1]));
         let mid = (a + c) * 0.5;
         let wide = ((a - c).abs() * 0.5 + 0.022 * k).clamp(0.115 * k, 0.165 * k);
@@ -1587,7 +1588,7 @@ fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
         // (clear of the widest place behind it)
         let back = (0..=8).flat_map(|i| (0..=8).map(move |j| [-s * (1.5 + 0.25 * i as f32), 0.9 - 0.15 * j as f32])).filter_map(|q| f.at(Vec2::from(q))).filter(|q| (along.dot(q.p) - mid).abs() < wide).map(|q| out.dot(q.p)).fold(out.dot(at.p), f32::max) + 0.004;
         // (the strap leaves the body for the bag over its last hand's breadth: it ended on the jacket, a gap away from it)
-        let rows = strap.pos.len() / 5;
+        let rows = strap.pos.len() / per;
         let tail = rows / 6;
         for (end, x) in [(0, a), (rows - 1, c)] {
             let to = along * (mid + (x - mid).signum() * wide * 0.62) + out * (back + deep * 0.9) + Vec3::Y * (top - 0.012 * k);
@@ -1595,7 +1596,7 @@ fn bag(ward: &mut Wardrobe, g: &Garment, r: &Resolved, fine: Fine) -> Sewn {
             for i in 0..tail {
                 let row = if end == 0 { i } else { end - i };
                 let w = (1.0 - i as f32 / tail as f32).powi(2);
-                strap.pos[row * 5..row * 5 + 5].iter_mut().for_each(|q| *q += by * w);
+                strap.pos[row * per..(row + 1) * per].iter_mut().for_each(|q| *q += by * w);
             }
         }
         let round = if fine.small { 28 } else { 12 };
