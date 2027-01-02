@@ -4211,6 +4211,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   knit from near to far, moustaches end over the corners of the mouth, a waistband lies against the shirt tucked into it,
   and a phone lies along the cheek during a call.
 
+- People: cloth no longer shines like satin in the sun, jackets and coats have the seams their sleeves are set in along and
+  lapels with one clean edge, a shirt's collar closes in front and hardly shows over a sweater's behind, knitted shirts
+  are sweaters now, and phones have their cameras on the back.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
