@@ -306,6 +306,13 @@ impl<'a> Flat<'a> {
         let Some(at) = self.at(Vec2::from(q)) else { return b };
         let x = at.n.cross(Vec3::Y).normalize_or(Vec3::X);
         let y = x.cross(at.n);
+        // (it lies on the cloth all round: where a fold rose beside it, half of it was sunk in)
+        let round = (0..8).filter_map(|i| {
+            let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            self.at(Vec2::from(q) + Vec2::new(c, s) * r * 10.0).map(|p| (p.p - at.p).dot(at.n))
+        });
+        let up = round.fold(0.0, f32::max).min(0.004);
+        let at = Spot { p: at.p + at.n * up, ..at };
         // (a dished face with a raised rim)
         let rings = [(1.0, 0.0004), (1.0, 0.0022), (0.82, 0.0030), (0.62, 0.0021)];
         // (round counts for more than the dish in it)

@@ -1341,7 +1341,7 @@ fn lit(s_in: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     if (skin) { occ *= 1.0 - 0.42 * smoothstep(0.05, 0.85, -nu.y); }
     // (the white of an eye is wet, pale and lets light through: what comes in beside the iris and off the lids goes round in it.
     // Under lids drawn together against the sun both eyes were black slots)
-    if (eye) { occ = mix(occ, sqrt(occ), 0.8); }
+    if (eye) { occ = mix(occ, sqrt(occ), 0.5); }
     // sky light that reaches a shaded surface has been filtered by leaves on the way
     let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
     // A surface that does not face straight up sees ground instead of sky over part of

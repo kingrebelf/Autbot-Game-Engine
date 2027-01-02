@@ -971,7 +971,14 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
             if p.high.is_empty() {
                 let stiff = matches!(p.name.as_str(), "belt" | "buckle");
                 if p.name.starts_with("button") {
-                    let hid: Vec<bool> = p.bound.iter().map(|&v| near[v as usize].iter().any(|&s| any[layer][s as usize])).collect();
+                    let mut hid: Vec<bool> = p.bound.iter().map(|&v| near[v as usize].iter().any(|&s| any[layer][s as usize])).collect();
+                    // (all of it or nothing: no half buttons at a jacket's edge)
+                    for _ in 0..8 {
+                        for t in &p.tris {
+                            let any = t.iter().any(|&i| hid[i as usize]);
+                            t.iter().for_each(|&i| hid[i as usize] |= any);
+                        }
+                    }
                     p.tris.retain(|t| !t.iter().any(|&i| hid[i as usize]));
                 }
                 let low: Option<Vec<bool>> = (super::profile::slot(&p.name) == "top").then(|| p.pos.iter().map(|q| q.y < brim[side(*q)] - 0.022 || q.y > brim[side(*q)] + 0.10).collect());
