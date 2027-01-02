@@ -3592,8 +3592,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
             rk.a = vec4f(rk.a.rgb * mix(1.0, clamp(0.94 / max(lum, 0.05), 1.0, 2.6), 0.80 * stain * (1.0 - seep)) * (1.0 - 0.22 * stain * seep), rk.a.a);
         }
         // Slickrock: where a sandstone face leans back it is one smooth skin, no blocks (the scan, laid from the side, drew them out
-        // into rows of roof tiles). What is seen on it are the sheets the dune was built of, a hand or two thick, lying at another
-        // tilt in every set and cut off by the next, and across them, straight down, what the rain has carried over it.
+        // into rows of roof tiles). Seen on it are the sheets the dune was built of, a hand or two thick, lying at another
+        // tilt in every set and cut off by the next, and broad dark stains across them.
         var dome_tone = 1.0;
         let dome = rk_k.z * (1.0 - pave) * smoothstep(0.05, 0.12, slope) * (1.0 - smoothstep(0.34, 0.48, slope)) * (1.0 - near_step(90.0, 160.0, dist));
         if (NEAR_CODE && dome > 0.01) {
@@ -3609,21 +3609,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let l2 = bed_tone(yl * 2.9, 0x7f4u);
             let cut = (1.0 - smoothstep(0.0, 0.03 + 0.8 * bed_px, fract(sets))) * f2;
             dome_tone = (1.0 + 0.30 * (l1 - 0.5) * f1 + 0.34 * (l2 - 0.5) * f2) * (1.0 - 0.22 * cut);
-            let down = normalize(geo_n * dot(up, geo_n) - up) * rot;
-            var run = 0.0;
-            for (var k = 0; k < 4; k++) { run += tnoise3(wpos_add(wp, down * (f32(k) * 0.9 - 1.35)), 5, 1u, 0x7f5u).x; }
-            run = 0.62 * run + 0.22 * w1.x;
-            dome_tone *= 1.0 - 0.52 * smoothstep(0.06, 0.42, run + 0.12 * cr.x) + 0.14 * smoothstep(0.10, 0.45, -run);
-            // (close by it is sand again, grain by grain, with pits: the scan of dry earth, laid from above)
-            if (near_w > 0.0) {
-                let sc = ground_layer(G_DESERT, uv_top, dxf, dyf, near_w, FAR_SOFT);
-                let k = vec3f(0.3, 0.6, 0.1);
-                dome_tone *= mix(1.0, clamp(dot(sc.a.rgb, k) / dot(ground_tone(G_DESERT), k), 0.45, 1.6), 0.60 * near_w);
-                rk.w = mix(rk.w, sc.w, 0.7 * dome * near_w);
-            }
+            dome_tone *= 1.0 - 0.34 * smoothstep(0.05, 0.55, w1.x + 0.35 * cr.x);
+            // (close by it is sand again, grain by grain, with pits: the earth that lies round it, already at hand)
+            dome_tone *= mix(1.0, 0.62 + 0.76 * g.a.a, 0.8 * near_w);
+            rk.w = mix(rk.w, g.w, 0.7 * dome * near_w);
             dome_tone = mix(1.0, dome_tone, dome);
-            // (the sheets weather back by a finger's breadth each: a low sun finds their edges)
-            joint_g += (up * rot) * ((bed_tone(yl * 11.0 + 0.2, 0x7f3u) - l1) * 1.1 * f1 * dome * rock_w);
+            // (the thicker sheets stand out by a finger's breadth: a low sun finds their edges)
+            joint_g += (up * rot) * ((l1 - 0.5) * 0.35 * f1 * dome * rock_w);
         }
         if (plain > 0.0) { rk.a = vec4f(mix(rk.a.rgb, ground_tone(rk_l) * mix(0.76, 1.05, smoothstep(0.25, 0.75, wth)) * (0.85 + 0.3 * var2), plain), rk.a.a); }
         // beyond the reach of the outcrop meshes their ledges and shadowed undersides are painted in
