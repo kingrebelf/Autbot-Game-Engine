@@ -1341,7 +1341,7 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32
         // (nor any before drawn-back hair by themselves: those looked like scratches on the forehead)
         // (and hairs a few millimetres long before a cropped head are specks of dirt)
         // (beside the brow ends none at all)
-        if parted && q.x.abs() > 0.44 && q.y < 7.72 || g > 0.75 || g < if parted { 0.16 + 0.34 * sstep(0.36, 0.50, q.x.abs()) } else if drawn { 0.12 } else if matches!(h.style, "buzz" | "fade") { 0.42 } else { 0.24 } { 0.0 } else { h.near(g) }
+        if parted && q.x.abs() > 0.44 && q.y < 7.72 || g > 0.75 || g < if parted { 0.16 + 0.34 * sstep(0.36, 0.50, q.x.abs()) } else if drawn { 0.12 } else if matches!(h.style, "buzz" | "fade") { 0.42 } else { 0.40 } { 0.0 } else { h.near(g) }
     };
     for r in roots(h.ward, (n * d.n) as usize, rng, |q| q.y > 6.5, edge) {
         let u = [rng.f(), rng.f(), rng.f()];
