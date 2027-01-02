@@ -414,11 +414,14 @@ impl Canvas {
 /// there (garments.rs). Were one moved without the other, the cloth would end in a bare cut.
 pub const HEM_TEE: f32 = 0.16;
 pub const HEM_KNIT: f32 = 0.18;
+/// A sweater over a skirt ends at the hip bone: down to the seat it left so little of the skirt to be seen that the legs looked
+/// short and the walk half sitting.
+pub const HEM_SHORT: f32 = 0.98;
 pub const HEM_HOODIE: f32 = 0.15;
 pub const HEM_JACKET: f32 = 0.40;
 
 /// The kinds of garment with a picture of their own.
-pub const CUTS: &[&str] = &["tee", "shirt", "knitwear", "hoodie", "jacket", "suit", "coat", "tunic", "gown", "jeans", "trousers", "chinos", "joggers", "breeches"];
+pub const CUTS: &[&str] = &["tee", "shirt", "knitwear", "knitwear_short", "hoodie", "jacket", "suit", "coat", "tunic", "gown", "jeans", "trousers", "chinos", "joggers", "breeches"];
 
 pub fn sheet(kind: &str) -> Sheet {
     match kind {
@@ -440,6 +443,7 @@ pub fn picture(name: &str) -> Option<image::RgbaImage> {
 }
 
 fn paint(kind: &str) -> Canvas {
+    let (kind, hem_knit) = if kind == "knitwear_short" { ("knitwear", HEM_SHORT) } else { (kind, HEM_KNIT) };
     let s = sheet(kind);
     let px = 128.0;
     let mut c = Canvas::new(s, (s.w * px) as usize & !3, (s.h * px) as usize & !3);
@@ -604,7 +608,7 @@ fn paint(kind: &str) -> Canvas {
         }
         "knitwear" => {
             c.ribs(a(-2.5, 4.0), a(2.5, 4.7), 0.045);
-            c.ribs(t(-5.2, HEM_KNIT + 0.52), t(5.2, -0.42), 0.05);
+            c.ribs(t(-5.2, hem_knit + 0.52), t(5.2, hem_knit - 0.60), 0.05);
         }
         "hoodie" => {
             c.ribs(a(-2.5, 4.0), a(2.5, 4.7), 0.05);

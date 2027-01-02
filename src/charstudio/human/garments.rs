@@ -833,6 +833,9 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
                 }
             }
         }
+        if matches!(g.kind.as_str(), "sweater" | "turtleneck") && legs.is_some_and(|l| l.kind == "skirt") {
+            (st.cut, st.pat.hem) = ("knitwear_short", fabric::HEM_SHORT);
+        }
         if g.kind == "leggings" && year < 1960.0 {
             st.stuff = "wool";
         }
