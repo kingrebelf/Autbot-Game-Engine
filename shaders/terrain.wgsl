@@ -1996,11 +1996,14 @@ fn rock_pavement(wp: WPos, at: vec2f, wrap: f32, px: f32, sun: vec3f) -> Pavemen
         let size = max(jr * jr * 2.2 - 0.12, vec2f(0.0));
         // (a joint runs some metres, closes, and another opens beside it)
         let run = smoothstep(vec2f(0.16), vec2f(0.50), vec2f(tnoise3(wp, 1, 4u, 0x815u).x, tnoise3(wp, 1, 4u, 0x816u).x) + 0.75 * vec2f(c1.x, -c1.x) + 0.30 * c3.x);
-        let open = run * min(size, vec2f(1.0)) * (0.005 + 0.024 * smoothstep(-0.2, 0.6, 0.3 * b2.x + 0.7 * c1.x + 0.45 * c3.x) + 0.006 * c3.x * (1.0 - smoothstep(0.02, 0.06, px)));
+        // (nor does any stay open all its way: dust and grit have shut it here and there, and what is left is a row of short cracks.
+        // One dark line over ten metres of floor was a groove cut with a saw)
+        let silted = smoothstep(-0.12, 0.30, 0.55 * c1.y + 0.45 * b2.z + 0.55 * c3.x + 0.10);
+        let open = run * (0.10 + 0.90 * silted) * min(size, vec2f(1.0)) * (0.005 + 0.024 * smoothstep(-0.2, 0.6, 0.3 * b2.x + 0.7 * c1.x + 0.45 * c3.x) + 0.006 * c3.x * (1.0 - smoothstep(0.02, 0.06, px)));
         let cut = (1.0 - smoothstep(open * 0.4, open + 0.7 * px, d)) * step(vec2f(0.02), run) * min(size * 2.5, vec2f(1.0)) * min(vec2f(1.0), (open + 0.012) / (0.7 * px + 0.012));
-        let c = max(cut.x, cut.y) * jw;
+        let c = max(cut.x, cut.y) * jw * (0.15 + 0.85 * silted);
         // (most have filled with dust: only here and there one looks down into the dark)
-        o.shut = max(o.shut, c * (0.34 + 0.34 * smoothstep(0.0, 0.5, c1.x - 0.5 * b2.x)));
+        o.shut = max(o.shut, c * (0.26 + 0.36 * smoothstep(0.0, 0.5, c1.x - 0.5 * b2.x)));
         // (their lips are worn round and paler)
         o.tone += 0.10 * jw * max(run.x * exp2(-d.x * 9.0), run.y * exp2(-d.y * 9.0));
     }
