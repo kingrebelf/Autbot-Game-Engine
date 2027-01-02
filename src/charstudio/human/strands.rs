@@ -174,7 +174,8 @@ fn lock(s: &mut Sheet, x0: usize, wide: usize, y0: usize, tall: usize, seed: u64
         // temple shows a cut end with two hard corners. Cropped hair has a root for every hair already)
         let point = if l.late < 0.5 { (0.032f32).max(l.late * 0.6) * (2.0 * (u - 0.5).abs()).min(1.0).powf(1.5) } else { 0.0 };
         let from = (l.late * r.f().powf(1.5) + point) * h;
-        let to = h * (1.0 - l.short * r.f().powf(1.6) - 0.25 * (1.0 - edge) * r.f()).max(0.2);
+        // (a lock runs out in a point: cut off square, the ends of long hair on a shoulder were strips of felt)
+        let to = h * (1.0 - l.short * r.f().powf(1.6) - 0.25 * (1.0 - edge) * r.f() - 0.14 * (2.0 * (u - 0.5).abs()).min(1.0) * r.f().sqrt()).max(0.2);
         let tone = 0.5 * (0.62 + 0.42 * depth + r.normal(0.13) + (near.3 - 0.5) * l.streak);
         s.strand(
             x0,
