@@ -508,7 +508,7 @@ fn borders_and_aprons_go_with_the_cloth_they_lie_on() {
 
 /// Heels seen from behind through a robe: `hold` frames between steps, `reduced` steps as at a distance.
 #[allow(clippy::type_complexity)]
-fn heels(detail: &str, seed: u32, swing: f32, fps: f32, hold: usize, prm: Params) -> (usize, usize, f32) {
+fn heels(detail: &str, seed: u32, swing: f32, fps: f32, hold: usize, prm: Params, go: [f32; 2]) -> (usize, usize, f32) {
     let c = human::generate(&resolve(json!({"seed": seed, "sex": 0, "age": 34, "year": 1200, "region": "middle_east", "detail": detail, "clothing": ["robe", "shoes"]})));
     let (pos, tris, inf, parts, body) = as_model(&c);
     let dress = parts.iter().find(|p| p.kind.starts_with("cloth:")).unwrap().clone();
@@ -534,7 +534,11 @@ fn heels(detail: &str, seed: u32, swing: f32, fps: f32, hold: usize, prm: Params
     for k in 0..(4.0 * fps) as usize {
         let pal = pose(k as f32 / fps);
         if k % hold == 0 {
-            sim::step(&m, &mut st, &pal, &prm, hold as f32 / fps);
+            // (as in a game: the cloth stays behind by three quarters of the way walked and turned since the last step)
+            let dt = hold as f32 / fps;
+            let back = Mat4::from_rotation_y(-go[1] * dt) * Mat4::from_translation(Vec3::new(0.0, 0.0, -go[0] * dt));
+            sim::stay_behind(&mut st, back, 0.75);
+            sim::step(&m, &mut st, &pal, &prm, dt.min(1.0 / 15.0));
             sim::offsets(&m, &st, 1.0, &mut off);
         }
         if (k as f32) < fps { continue; }
@@ -574,11 +578,21 @@ fn a_heel_stays_behind_the_back_of_a_robe_at_ten_metres() {
     let mut t = (0, 0);
     for fps in [20.0f32, 30.0, 60.0] {
         for seed in [3u32, 9] {
-            let r = heels("crowd", seed, 0.4, fps, 1, prm);
+            let r = heels("crowd", seed, 0.4, fps, 1, prm, [0.0; 2]);
             t = (t.0 + r.0, t.1 + r.1);
         }
     }
     assert!(t.0 * 20 < t.1, "a heel stands out in {} of {} frames", t.0, t.1);
+}
+
+/// In a slow frame somebody walks ten centimetres: the cloth that stays behind must not jump past the heel.
+#[test]
+fn a_heel_stays_inside_a_robe_in_slow_frames() {
+    let prm = Params { substeps: 2, iterations: 1, ..Params::default() };
+    for (seed, turn) in [(3u32, 0.0), (9, 1.5)] {
+        let (out, frames, far) = heels("crowd", seed, 0.4, 12.0, 1, prm, [1.2, turn]);
+        assert!(out * 12 < frames && far < 0.03, "seed {seed}: a heel stands out in {out} of {frames} frames, by up to {far} m");
+    }
 }
 
 /// The loose half of a wide sleeve falls down from an arm that is lifted sideways, and stays one cloth.

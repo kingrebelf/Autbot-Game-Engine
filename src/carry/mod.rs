@@ -480,6 +480,8 @@ const CUP_CURL: f32 = 1.48;
 /// From the wrist to the middle of a phone in the hand.
 const PHONE: [f32; 2] = [0.092, 0.024];
 const PHONE_CURL: f32 = 0.62;
+/// (at the ear the fingers lie along its back: bent further they came round its edge into the cheek)
+const CALL_CURL: f32 = 0.27;
 /// How far out on the shoulder a strap lies.
 pub const STRAP_X: f32 = 0.70;
 
@@ -524,7 +526,7 @@ fn reach(arm: &Arm, chest: &Xf, pose: &mut [Trs], g: &Goal, w: f32) {
         let thumb = if finger == 0 && g.curl > 1.9 {
             let side = (r.inverse() * arm.thumb).z.signum();
             crate::ik::arc(arm.thumb, (r * Vec3::new(0.72, 0.62, 0.30 * side)).normalize())
-        } else if finger == 0 && g.curl == PHONE_CURL {
+        } else if finger == 0 && (g.curl == PHONE_CURL || g.curl == CALL_CURL) {
             // (up along the edge of the phone, its tip over the glass)
             let side = (r.inverse() * arm.thumb).z.signum();
             crate::ik::arc(arm.thumb, (r * Vec3::new(0.80, 0.52, 0.28 * side)).normalize())
@@ -571,11 +573,11 @@ pub fn arms(rig: &Rig, h: &Held, pose: &mut [Trs]) {
                 let head = neck.mul(&Xf::of(&pose[rig.head]));
                 let hr = head.r;
                 let g = Goal {
-                    wrist: head.t + hr * (Vec3::new(arm.sg * 0.118, -0.085, 0.07) * rig.k),
+                    wrist: head.t + hr * (Vec3::new(arm.sg * 0.129, -0.085, 0.07) * rig.k),
                     dir: hr * Vec3::new(-arm.sg * 0.12, 0.93, -0.35),
                     palm: hr * Vec3::new(-arm.sg, 0.1, 0.0),
                     elbow: trunk.body * Vec3::new(arm.sg * 0.35, -1.2, 0.7),
-                    curl: 1.0,
+                    curl: CALL_CURL,
                 };
                 reach(arm, &trunk.chest, pose, &g, w);
                 continue;

@@ -447,7 +447,7 @@ pub fn run(e: &mut Engine, dt: f32) {
                     sim::reset(&w.m, &mut w.state, &w.pal);
                 } else {
                     if let Some((mx, k)) = w.shift {
-                        sim::shift(&mut w.state, |x| x.lerp(mx.transform_point3(x), k));
+                        sim::stay_behind(&mut w.state, mx, k);
                     }
                     sim::step(&w.m, &mut w.state, &w.pal, &w.prm, w.dt.clamp(1e-4, 1.0 / 15.0));
                 }

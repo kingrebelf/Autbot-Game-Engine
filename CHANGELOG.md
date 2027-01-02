@@ -4187,6 +4187,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: knitted scarves and sweaters still show their yarn at two or three metres.
 - People: bare elbows are no longer pinched where somebody holds both hands together, keeps them in the pockets or holds a
   phone to the ear.
+- People: the heel of somebody who walks in a long robe no longer comes out through its back when frames are slow.
+- People: a polo shirt with a coloured chest no longer looks torn at its buttons, hairlines go back less far, curls have no holes at the sides, fingers stay
+  behind a phone at the ear, and leggings stay dark and end above the shoe.
 
 ## 0.1.0
 

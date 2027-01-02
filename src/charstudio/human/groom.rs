@@ -218,7 +218,7 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it. It
     // recedes from the front, and thins out before it goes, over centimetres: a receding hairline is no line. Half of
     // that lies before where it would have ended. The sides stay)
-    let soft = 0.28 + 0.72 * b * (1.0 - 0.55 * sstep(0.50, 0.70, x));
+    let soft = 0.28 + 0.50 * b * (1.0 - 0.55 * sstep(0.50, 0.70, x));
     let past = q.y - front - back * (0.10 + bay(x)) + 0.30 * b;
     // (measured backwards on the crown, where up is no longer away from the hairline. Its corners go back further than
     // the middle, but not so far that the middle is left as a tuft by itself)
@@ -489,7 +489,8 @@ fn own(r: &Resolved) -> Own {
     let old = sstep(28.0, 72.0, r.age);
     let back = if r.age < 15.0 || !man { 0.10 * old - 0.14 - 0.14 * g.f() } else { (old * (0.12 + 1.05 * g.f().powf(1.7)) + sstep(24.0, 42.0, r.age) * 0.28 * g.f().powi(3)).clamp(0.0, 1.0) };
     // (further back than this nobody keeps hair in front: they are bald, which is a style of its own)
-    let back = back - 0.6 * (back - 0.5).max(0.0);
+    // (and short of that half a hand's breadth of bare forehead and a tuft above it looked like a fault, not like age)
+    let back = back - 0.80 * (back - 0.30).max(0.0);
     Own {
         side,
         // (short hair falls apart at the side; in the middle it takes some length)
@@ -710,7 +711,9 @@ impl Head<'_> {
             }
             "curly" => {
                 let l = if self.man { 60.0 } else { 105.0 + 45.0 * m.long };
-                Comb { len: l * (0.75 + 0.5 * u) * m.long * mm, lift: 0.55 + 0.2 * layer, high: (4.0 + 20.0 * layer * m.full) * mm, hold: 0.03, stiff: 0.62, hug: 0.12, curl: (2.7 + 2.2 * u) * mm, pitch: (50.0 + 18.0 * u) * mm, clump: 0.62, ..base }
+                // (a man's are cut shorter down the sides, or they hang there clear of the head as strings with daylight between)
+                let trim = if self.man { 0.55 + 0.45 * sstep(7.1, 7.9, q.y) } else { 1.0 };
+                Comb { len: l * trim * (0.75 + 0.5 * u) * m.long * mm, lift: 0.55 + 0.2 * layer, high: (4.0 + 20.0 * layer * m.full) * trim * mm, hold: 0.03, stiff: 0.62, hug: 0.12, curl: (2.7 + 2.2 * u) * mm, pitch: (50.0 + 18.0 * u) * mm, clump: 0.62, ..base }
             }
             "bob" => {
                 // cut to a line between the mouth and the chin, a little longer in front
@@ -1861,7 +1864,8 @@ fn afro(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, short: 
         let edge = l == 3;
         let l = if edge { 1 } else { l };
         let grow: &dyn Fn(Vec3) -> f32 = if edge { &rim } else { &full };
-        sink.both = l == 2; // (the frizz at the outline is seen from every side)
+        sink.both = l > 0; // (the frizz at the outline is seen from every side, and so is what stands behind it: seen through from
+        // inside, there were holes with the sky in them)
         for r in roots(h.ward, (n as f32 * d.n.max(0.22)) as usize, rng, |q| q.y > 6.5, grow) {
             let u = [rng.f(), rng.f(), rng.f(), rng.f(), rng.f()];
             // hair stands off the skull, and fans out from its middle
@@ -1872,7 +1876,7 @@ fn afro(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, short: 
             }
             p = h.around.off_ears(p, 0.002);
             let lean = Vec3::new(rng.normal(0.35), rng.normal(0.35), rng.normal(0.35));
-            let face = (away + lean * [0.5, 1.0, 1.6][l]).normalize_or(away);
+            let face = (away + lean * [0.9, 1.2, 1.6][l]).normalize_or(away);
             let a = face.any_orthonormal_vector();
             let along = glam::Quat::from_axis_angle(face, u[1] * 6.283) * a;
             let s = (if short { 0.012 } else { 0.019 } + 0.008 * u[2]) * k * d.wide.powf(0.8) * if edge { 0.42 } else { 0.55 + 0.45 * r.grow };

@@ -173,7 +173,8 @@ fn style(k: &str, man: bool, year: f32, rng: &mut Rng) -> Style {
                 "overalls" => ("jeans", "denim", [1.12, 0.92, 0.84], 0.05, 0.12, -7.4, 0.0026),
                 "chinos" => ("chinos", "twill", if man { [0.97, 0.70, 0.60] } else { [0.93, 0.64, 0.53] }, 0.04, 0.07, -7.4, 0.0022),
                 "joggers" => ("joggers", "jersey", [1.02, 0.86, 0.62], 0.10, 0.12, -7.3, 0.0030),
-                "leggings" => ("", "jersey", [0.0; 3], 0.0, 0.012, -7.25, 0.0012),
+                // (they end above the shoe: further down they lay over it, and the shoe came through)
+                "leggings" => ("", "jersey", [0.0; 3], 0.0, 0.012, if year < 1960.0 { -7.25 } else { -6.85 }, 0.0012),
                 "hose" => ("", "wool", [0.0; 3], 0.012, 0.03, -7.5, 0.0016),
                 "breeches" => ("breeches", "twill", [1.12, 0.80, 0.62], 0.06, 0.14, -4.3, 0.0026),
                 "shorts" => ("chinos", "twill", if man { [1.06, 0.93, 0.93] } else { [0.99, 0.83, 0.83] }, 0.05, 0.07, -2.9 + j(0.5), 0.0022),
@@ -433,7 +434,7 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
                     broad[x as usize] + (broad[x as usize + 1] - broad[x as usize]) * x.fract()
                 };
                 // the front edge that lies on top, and its strip
-                (if k == "shirt" { &mut matched } else { &mut own }).add(flat.patch(if plain { 4 } else { 3 }, nv * 2, |s, t| cut::front(if plain { (s - 0.5) * 2.0 * broad(from + (low - from) * t) } else { -0.10 + s * 0.35 }, from + (low - from) * t), |s, t| {
+                (if matches!(k, "shirt" | "polo") { &mut matched } else { &mut own }).add(flat.patch(if plain { 4 } else { 3 }, nv * 2, |s, t| cut::front(if plain { (s - 0.5) * 2.0 * broad(from + (low - from) * t) } else { -0.10 + s * 0.35 }, from + (low - from) * t), |s, t| {
                     if plain {
                         return 0.0011;
                     }
