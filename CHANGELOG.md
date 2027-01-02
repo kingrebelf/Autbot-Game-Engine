@@ -4203,6 +4203,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: stitches and tweed keep their shape on the shoulders of cardigans, sweaters and jackets, jacket collars end at
   the front edge, moustaches are close and soft instead of a few wires, smiles have no black holes at their corners, and a
   phone at the ear goes with the head, its screen dark.
+- People: shorts, shirts and jackets have an inside at their hems, trousers stay under a long coat when a knee comes forward,
+  knitted backs show clean ribs at two metres instead of a grid, and dark jeans have no brush strokes.
 
 ## 0.1.0
 

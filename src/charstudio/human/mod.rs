@@ -242,7 +242,7 @@ pub(crate) fn fine_face(q: Vec3) -> bool {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-156";
+pub const GENERATOR_VERSION: &str = "charstudio-161";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -331,6 +331,60 @@ pub fn skin_traits(r: &profile::Resolved) -> serde_json::Value {
     let oil = (0.35 + 0.4 * rng.f() + 0.2 * rig::sstep(11.0, 16.0, r.age) * (1.0 - rig::sstep(20.0, 30.0, r.age)) - 0.25 * old) * (0.5 + 0.5 * rig::sstep(8.0, 15.0, r.age));
     let v = |x: f32| (x.clamp(0.0, 1.0) * 1000.0).round() / 1000.0;
     serde_json::json!({"melanin": v(r.melanin), "age": v(old), "weathering": v(r.weathering), "redness": v(blood(r)), "beard": v(beard), "oil": v(oil), "own": v(rng.f())})
+}
+
+/// The cloth up to a hand's breadth from a garment's edges, facing in. What is turned in at the hem faces in already.
+fn near_its_edges(x: &Piece) -> Vec<[u32; 3]> {
+    use std::collections::HashMap;
+    const FAR: f32 = 0.15;
+    const TURNED: f32 = 0.026;
+    // (seams are two vertices in one place)
+    let mut place: HashMap<[u32; 3], u32> = HashMap::new();
+    let id: Vec<u32> = x.pos.iter().map(|q| { let n = place.len() as u32; *place.entry(q.to_array().map(f32::to_bits)).or_insert(n) }).collect();
+    let mut uses: HashMap<(u32, u32), (u32, f32)> = HashMap::new();
+    for t in &x.tris {
+        for k in 0..3 {
+            let (i, j) = (t[k] as usize, t[(k + 1) % 3] as usize);
+            let (a, b) = (id[i].min(id[j]), id[i].max(id[j]));
+            if a != b {
+                uses.entry((a, b)).or_insert((0, (x.pos[i] - x.pos[j]).length())).0 += 1;
+            }
+        }
+    }
+    let mut edges: Vec<(u32, u32, f32, bool)> = uses.into_iter().map(|((a, b), (n, l))| (a, b, l, n == 1)).collect();
+    edges.sort_unstable_by_key(|e| (e.0, e.1));
+    let mut far = vec![f32::MAX; place.len()];
+    edges.iter().filter(|e| e.3).for_each(|e| (far[e.0 as usize], far[e.1 as usize]) = (0.0, 0.0));
+    for _ in 0..40 {
+        let mut any = false;
+        for &(a, b, l, _) in &edges {
+            let (a, b) = (a as usize, b as usize);
+            let (p, q) = (far[a].min(far[b] + l), far[b].min(far[a] + l));
+            any |= p < far[a] || q < far[b];
+            (far[a], far[b]) = (p, q);
+        }
+        if !any {
+            break;
+        }
+    }
+    // which way the cloth faces round about: where it has folded over on itself its inside looks out, and drawn there it was
+    // a dark rag on the back of a cardigan
+    let own: Vec<[usize; 3]> = x.tris.iter().filter(|t| t.iter().any(|&i| far[id[i as usize] as usize] > TURNED)).map(|t| t.map(|i| i as usize)).collect();
+    let face = |t: &[usize; 3]| (x.pos[t[1]] - x.pos[t[0]]).cross(x.pos[t[2]] - x.pos[t[0]]);
+    let mut out = vec![Vec3::ZERO; place.len()];
+    own.iter().for_each(|t| t.iter().for_each(|&i| out[id[i] as usize] += face(t)));
+    for _ in 0..8 {
+        let was = out.clone();
+        own.iter().for_each(|t| {
+            let sum: Vec3 = t.iter().map(|&i| was[id[i] as usize]).sum();
+            t.iter().for_each(|&i| out[id[i] as usize] += sum * 0.15);
+        });
+    }
+    own.iter()
+        .filter(|t| t.iter().all(|&i| far[id[i] as usize] < FAR))
+        .filter(|t| face(t).normalize_or_zero().dot(t.iter().map(|&i| out[id[i] as usize].normalize_or_zero()).sum::<Vec3>()) > 0.6)
+        .map(|t| [t[0] as u32, t[2] as u32, t[1] as u32])
+        .collect()
 }
 
 /// Make a character from a resolved profile (on the generator's pool).
@@ -458,6 +512,14 @@ fn generate_here(r: &profile::Resolved) -> Character {
     for x in pieces.iter_mut().filter(|x| matches!(x.sim.as_str(), "cloth:coat" | "cloth:dress" | "cloth:skirt")) {
         let inside: Vec<[u32; 3]> = x.tris.iter().filter(|t| t.iter().all(|&i| x.pin[i as usize] < 0.8)).map(|t| [t[0], t[2], t[1]]).collect();
         x.tris.extend(inside);
+    }
+    // (and of every hem that stands off: behind the lifted thigh of somebody in shorts, and under the hem of a shirt, the
+    // turned-in strip hung in the air by itself)
+    if r.detail != "crowd" {
+        for x in pieces.iter_mut().filter(|x| x.sim.is_empty() && matches!(profile::slot(&x.name), "top" | "mid" | "outer" | "legs") && matches!(x.mat, Mat::Cloth(_))) {
+            let inside = near_its_edges(x);
+            x.tris.extend(inside);
+        }
     }
     // --- blend shapes
     // (the tongue lies on the floor of the mouth: it goes where the lower front teeth go, its root less)
