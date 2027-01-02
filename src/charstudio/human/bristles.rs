@@ -89,7 +89,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     if whole {
         // (under a moustache by itself only a breath of it, where it is thickest: on so narrow a strip its ragged edge was smeared
         // charcoal)
-        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| if style == "moustache" { 0.95 * grow(q).0 } else if style == "goatee" { if q.y > my - 0.06 { 0.95 } else { 0.72 } * grow(q).0 } else { grow(q).0 });
+        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| if style == "moustache" { 0.95 * grow(q).0 } else if style == "goatee" { grow(q).0 * if q.y > my - 0.06 { 0.95 } else { 0.72 } } else { grow(q).0 });
     } else if stubble && count > 0.5 {
         // (what one sees of stubble from a step away is an even shadow, with hairs in it: hairs alone were blots of dots on bare skin)
         shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| 0.30 * grow(q).0);
