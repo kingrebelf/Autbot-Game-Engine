@@ -2727,7 +2727,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // widens and it covers less, where the biome has grass to show between them; nobody leaves stones in a lawn)
     if (bio) {
         let pf = smoothstep(25.0, 200.0, dist) * smoothstep(0.02, 0.35, bs.a.w);
-        peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10 - 0.14 * pf, 0.10 + 0.14 * pf, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x) + 2.0 * tongues) * mix(0.9, 0.5, pf) * (1.0 - tended.y));
+        // (in dry country it thins out over some strides, stone by stone: nothing grows there that would hold its edge)
+        let peb_rim = 0.10 + 0.14 * pf + 0.20 * bs.e.w * (1.0 - pf);
+        peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-peb_rim, peb_rim, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x) + 2.0 * tongues) * mix(0.9, 0.5, pf) * (1.0 - tended.y));
     }
     // (a coast of sand is sand down to the water, with shingle on a stretch here and there: a few stones laid over all of it
     // by their height came up in the troughs of the ripples, patches of black combs all over the beach)
