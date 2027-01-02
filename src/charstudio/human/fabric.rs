@@ -365,10 +365,11 @@ impl Canvas {
                 let (fx, fy) = (x as f32 * k, y as f32 * k);
                 let up = ((self.high[i] - mean[i]) * 0.9).clamp(-0.8, 0.8);
                 // (warp threads thick and thin, a hand long)
-                let warp = noise(fx * 46.0, fy * 1.6, 97) * 0.6 + noise(fx * 21.0, fy * 0.8, 98) * 0.4;
+                // (finer than a few millimetres: broader and stronger, dark jeans looked painted with a dry brush)
+                let warp = noise(fx * 62.0, fy * 2.6, 97) * 0.7 + noise(fx * 31.0, fy * 1.4, 98) * 0.3;
                 let w = wear[i];
                 // (a rubbed place is no cloud: it is made of threads, and between them the blue stays)
-                let bare = (0.8 + 1.1 * warp).clamp(0.0, 1.5);
+                let bare = (0.85 + 0.6 * warp).clamp(0.0, 1.5);
                 self.grey[i] += w * 0.17 * bare + 0.07 * up + 0.028 * warp;
             }
         }

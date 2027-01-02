@@ -758,6 +758,17 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
         {
             let (d, ab) = (p - c, cb - ca);
             let t = (p - ca).dot(ab) / ab.length_squared().max(1e-9);
+            // (at the knee the two outlines meet: the round capsules, which end there and lie well inside the trousers, let a
+            // bent knee out through the front of a coat)
+            let past = if t > 1.0 { t - 1.0 } else { -t } * ab.length();
+            let knee = if m.capsules[k].name.to_lowercase().contains("thigh") || m.capsules[k].name.to_lowercase().contains("upleg") { t > 1.0 } else { t < 0.0 };
+            if knee && past < r * 0.5 && std::env::var("KNEE").is_err() {
+                let off = (p - ca - ab * t).length();
+                if off > dist * 0.5 {
+                    let want = o.at(t.clamp(0.0, 1.0), d.dot(y).atan2(d.dot(x))) - SKIN_IN + prm.thickness;
+                    return r.max(want * dist / off);
+                }
+            }
             // (beyond its ends the round capsule holds)
             if (0.0..=1.0).contains(&t) {
                 return r.max(o.at(t, d.dot(y).atan2(d.dot(x))) - SKIN_IN + prm.thickness);

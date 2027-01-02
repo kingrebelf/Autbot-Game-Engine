@@ -726,6 +726,75 @@ fn long_hair_lies_on_a_hood_and_not_in_it() {
     }
 }
 
+/// How often the trousers of somebody who walks stand through the front or the back of the coat over them: places seen
+/// outside, places looked at, and how far out.
+fn legs_out(seed: u32, clip: &str, fps: f32) -> (usize, usize, f32) {
+    use crate::charstudio::human::clips::tests::model_of;
+    let profile = json!({"seed": seed, "sex": (seed % 2) as f32, "age": 34, "detail": "standard", "clothing": ["shirt", "trousers", "coat", "shoes"]});
+    let c = human::generate(&resolve(profile.clone()));
+    let model = model_of(profile);
+    let (pos, tris, inf, parts, body) = as_model(&c);
+    let coat = parts.iter().find(|p| p.kind == "cloth:coat").unwrap().clone();
+    let infl = |v: usize| inf[v];
+    let m = sim::build(&ModelSrc { pos: &pos, tris: &tris, inf: &infl, parts, bones: bones(&c), body: body.clone(), cell_cloth: 0.05, cell_hair: 0.032 });
+    let i = model.clip(clip).unwrap();
+    let list: Vec<Option<usize>> = c.body.bones.iter().map(|b| model.bone_nodes().iter().position(|n| model.names[n.0] == b.name)).collect();
+    let own = coat.start..coat.start + coat.count;
+    let low = own.clone().map(|v| pos[v as usize].y).fold(f32::MAX, f32::min);
+    let legs: Vec<u32> = body.iter().copied().filter(|&v| pos[v as usize].x.abs() < 0.3 && pos[v as usize].y > low - 0.12 && pos[v as usize].y < low + 0.45).step_by(7).collect();
+    let sheets: Vec<([u32; 3], f32)> = tris.iter().filter(|t| t.iter().all(|i| own.contains(i) && pos[*i as usize].y < low + 0.6)).filter_map(|t| {
+        let z = t.map(|i| pos[i as usize].z);
+        if z.iter().all(|z| *z > 0.04) { Some((*t, 1.0)) } else if z.iter().all(|z| *z < -0.04) { Some((*t, -1.0)) } else { None }
+    }).collect();
+    let mut st = State::new(&m);
+    let (mut off, mut of) = (vec![], vec![]);
+    let (mut out, mut all, mut far) = (0, 0, 0.0f32);
+    for k in 0..(4.0 * fps) as usize {
+        of.clear();
+        model.palette(&model.pose(Some(i), (k as f32 / fps) % model.clips[i].duration), &mut of);
+        let pal: Vec<Mat4> = list.iter().map(|k| k.map_or(Mat4::IDENTITY, |k| of[k])).collect();
+        sim::stay_behind(&mut st, Mat4::from_translation(Vec3::new(0.0, 0.0, -1.3 / fps)), 0.75);
+        sim::step(&m, &mut st, &pal, &Params::default(), 1.0 / fps);
+        if (k as f32) < fps || k % 2 == 1 { continue; }
+        sim::offsets(&m, &st, 1.0, &mut off);
+        let at = |v: u32| -> Vec3 {
+            let (b, w) = inf[v as usize];
+            (0..4).filter(|k| w[*k] > 0.0).map(|k| pal[b[k] as usize].transform_point3(pos[v as usize]) * w[k]).sum::<Vec3>() + sim::vertex_offset(m.map[v as usize], &off).map_or(Vec3::ZERO, |x| x.0)
+        };
+        let cloth: Vec<([Vec3; 3], f32)> = sheets.iter().map(|(t, s)| (t.map(at), *s)).collect();
+        for &v in &legs {
+            let p = at(v);
+            let mut gap = [(f32::MAX, false); 2];
+            for (q, s) in &cloth {
+                let side = |a: Vec3, b: Vec3| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+                let w = [side(q[1], q[2]), side(q[2], q[0]), side(q[0], q[1])];
+                let sum = w[0] + w[1] + w[2];
+                if sum.abs() > 1e-9 && w.iter().all(|x| x * sum >= 0.0) {
+                    // (how far the leg is outside of this sheet)
+                    let d = (p.z - (q[0].z * w[0] + q[1].z * w[1] + q[2].z * w[2]) / sum) * s;
+                    let g = &mut gap[(*s < 0.0) as usize];
+                    *g = (g.0.min(d), true);
+                }
+            }
+            for g in gap.iter().filter(|g| g.1) {
+                all += 1;
+                if g.0 > 0.0 { out += 1; far = far.max(g.0); }
+            }
+        }
+    }
+    (out, all, far)
+}
+
+/// A knee that comes forward pushes the coat ahead of it and does not come through.
+#[test]
+fn trousers_stay_under_a_coat() {
+    for (seed, clip, fps) in [(4u32, "walk", 30.0f32), (7, "walk", 30.0), (4, "walk_fast", 15.0)] {
+        let (out, all, far) = legs_out(seed, clip, fps);
+        println!("COAT {seed} {clip} {fps}: {out} of {all}, {:.0} mm", far * 1000.0);
+        assert!(out * 400 < all && far < 0.02, "seed {seed}, {clip}: {out} of {all} places of the trousers outside the coat, by up to {far} m");
+    }
+}
+
 /// People with their cloth simulated, for looking at: `PROFILE='{"seed":5,...}' CLIPS=idle,idle_fold_arms VIEWS=0,90,180
 /// SIZE=500 SHEET=/tmp/cloth.png cargo test cloth_sheet -- --ignored`. A row for each clip.
 #[test]
