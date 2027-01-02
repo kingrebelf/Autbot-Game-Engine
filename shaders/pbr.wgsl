@@ -58,9 +58,10 @@ fn cap_hairs(lane: f32, c: f32, seed: f32) -> f32 {
     let part = c * (2.2 + 1.6 * own) + own * 5.0;
     let here = fract(sin(id * 78.233 + floor(part) * 37.719) * 24634.635);
     let at = fract(part);
+    // (none at all in the thinnest of the cover: one by itself on a forehead is a dash of ink)
     // (one side of the lane or the other: evenly apart they are a comb)
     let side = abs(fract(lane) - 0.32 - 0.36 * fract(own * 7.3));
-    return smoothstep(0.34, 0.08, side) * smoothstep(0.0, 0.2, at) * smoothstep(1.0, 0.6, at) * smoothstep(here - 0.1, here + 0.1, c * 1.15);
+    return smoothstep(0.34, 0.08, side) * smoothstep(0.0, 0.2, at) * smoothstep(1.0, 0.6, at) * smoothstep(here - 0.1, here + 0.1, c * 1.72 - 0.64);
 }
 // Hair ribbons (charstudio/human/groom.rs): what the strand atlas says of a strand, and the whole numbers in the uv of
 // its ribbon (u: how light, 0..15, and which of four; v: how much has gone grey, 0..15), made into a colour. A lighter

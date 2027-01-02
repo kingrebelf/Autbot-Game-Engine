@@ -6126,8 +6126,15 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         if ((kind == STUFF_TWILL || kind == STUFF_WOOL) && pat != PAT_QUILTED) {
             // (suiting is spun of lighter and darker hairs: a fine grain along the threads that still shows at two or three
             // metres, where the weave itself is long too small. Without it a grey jacket was felt)
-            let grain = vn(q * vec2f(330.0, 70.0), 957u) * (1.0 - smoothstep(0.0012, 0.0034, fw)) + vn(q * vec2f(80.0, 290.0), 958u) * (1.0 - smoothstep(0.0012, 0.0034, fw));
+            // (and finer from close by: there the same grain was the strokes of a dry brush)
+            let close = 1.0 - smoothstep(0.0009, 0.0018, fw);
+            let seen = 1.0 - smoothstep(0.0012, 0.0034, fw);
+            let f = mix(1.0, 2.6, step(0.5, close));
+            let grain = (vn(q * vec2f(330.0, 70.0) * f, 957u) + vn(q * vec2f(80.0, 290.0) * f, 958u)) * seen * mix(1.0, 0.7, step(0.5, close)) * abs(2.0 * close - 1.0);
             (*s).albedo *= 1.0 + mix(0.09, 0.05, smoothstep(0.2, 0.6, dot(tint, vec3f(0.2, 0.7, 0.1)))) * grain;
+        } else if (kind == 1u) {
+            // (a shirt's cotton: as smooth as paper without, it shone like satin)
+            (*s).albedo *= 1.0 + 0.022 * (1.0 - smoothstep(0.0012, 0.0034, fw)) * (vn(q * vec2f(620.0, 90.0), 965u) + vn(q * vec2f(90.0, 620.0), 966u));
         } else if (kind == STUFF_LINEN) {
             // (spun by hand, thick and thin: long slubs across and fewer down the cloth. What a robe or a headcloth shows at
             // two or three metres; plain, both were rubber)
@@ -6138,8 +6145,12 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
             // where their relief is long gone. Without it a scarf was a rubber tube)
             let seen = 1.0 - smoothstep(0.0016, 0.0046, fw);
             let yarn = seen * (vn(q * vec2f(210.0, 60.0), 961u) + 0.8 * vn(q * vec2f(55.0, 190.0), 962u));
-            (*s).albedo *= 1.0 + mix(0.13, 0.07, smoothstep(0.2, 0.6, dot(tint, vec3f(0.2, 0.7, 0.1)))) * yarn;
-            (*s).ao *= 1.0 - 0.12 * clamp(-yarn, 0.0, 1.0);
+            // (and its ribs, thicker and thinner, as far as five or six)
+            let ribs = (1.0 - smoothstep(0.0040, 0.0085, fw)) * smoothstep(0.0012, 0.0026, fw) * (vn(q * vec2f(88.0, 9.0), 963u) + 0.6 * vn(q * vec2f(34.0, 70.0), 964u));
+            // (the furrows between the ribs hold shade)
+            let furrow = (1.0 - smoothstep(0.0028, 0.0052, fw)) * smoothstep(0.0008, 0.0018, fw) * (0.5 - 0.5 * sin(q.x * 480.0 + 1.5 * vn(q * 14.0, 967u)));
+            (*s).albedo *= (1.0 + mix(0.13, 0.07, smoothstep(0.2, 0.6, dot(tint, vec3f(0.2, 0.7, 0.1)))) * (yarn + 1.3 * ribs)) * (1.0 - 0.16 * furrow);
+            (*s).ao *= 1.0 - 0.12 * clamp(-yarn - ribs, 0.0, 1.0) - 0.15 * furrow;
         }
         if (jean) {
             // (indigo lies on the threads' outside: where it is rubbed off the cloth is not a lighter blue but greyer)

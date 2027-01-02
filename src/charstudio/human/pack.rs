@@ -469,12 +469,75 @@ fn skin_relief(p: &Pack, base: &str) -> Option<image::RgbaImage> {
     let m = p.jpeg("scalp")?.to_luma8();
     let size = im.width();
     for (x, y, c) in im.enumerate_pixels_mut() {
-        let k = 0.5 * (1.0 - 0.94 * mask_at(&m, size, x, y)) * (1.0 - super::rig::sstep(0.05, 0.3, mask_at(lid_map(), size, x, y)));
+        let stray = stray_hair(size, x, y);
+        let k = 0.5 * (1.0 - 0.94 * mask_at(&m, size, x, y)) * (1.0 - 0.9 * stray[0].max(stray[1])) * (1.0 - super::rig::sstep(0.05, 0.3, mask_at(lid_map(), size, x, y)));
         for i in 0..2 {
             c.0[i] = (127.5 + (c.0[i] as f32 - 127.5) * k).round() as u8;
         }
     }
     Some(im)
+}
+
+/// Where the photographed people's own hair shows outside the scalp's mask: across the nape below the hairline, and before
+/// the ear. Everybody had that stubble in spots on the neck and a dark smudge at the temple, whatever hair was their own.
+fn stray_hair(size: u32, x: u32, y: u32) -> [f32; 2] {
+    let step = super::rig::sstep;
+    let k = 2048.0 / size as f32;
+    let (x, y) = ((x as f32 + 0.5) * k, (y as f32 + 0.5) * k);
+    let (left, y) = (y > HEAD_MID, if y > HEAD_MID { 2.0 * HEAD_MID - y } else { y });
+    // (the mouth's island begins right beside the one half)
+    let from = if left { 366.0 } else { 300.0 };
+    let nape = step(1500.0, 1540.0, x) * step(1925.0, 1885.0, x) * step(from, from + 12.0, y) * step(740.0, 690.0, y);
+    let r = (((x - TEMPLE[0]) / 62.0).powi(2) + ((y - TEMPLE[1]) / 46.0).powi(2)).sqrt();
+    [nape, 0.9 * step(1.0, 0.55, r)]
+}
+/// The line in the skins' pictures (2,048 across) about which the head's two halves mirror, and the middle of a temple.
+const HEAD_MID: f32 = 1057.0;
+const TEMPLE: [f32; 2] = [1697.0, 846.0];
+
+/// Paints over that hair with the skin around it. `fore` is what the scalp was painted with.
+fn clear_stray_hair(im: &mut image::RgbaImage, fore: [f32; 3]) {
+    let size = im.width();
+    let k = size as f32 / 2048.0;
+    let old = im.clone();
+    // the mean colour about a place of the picture
+    let mean = |x: f32, y: f32, rx: i32, ry: i32| {
+        let mut s = [0.0; 3];
+        for j in -4..=4 {
+            for i in -4..=4 {
+                let at = |v: f32, r: i32, n: i32| (((v + (r * n) as f32 / 4.0) * k) as i32).clamp(0, size as i32 - 1) as u32;
+                let c = old.get_pixel(at(x, rx, i), at(y, ry, j)).0;
+                (0..3).for_each(|a| s[a] += dec(c[a]) / 81.0);
+            }
+        }
+        s
+    };
+    let neck: Vec<[f32; 3]> = (0..size).map(|y| mean(1942.0, (y as f32 + 0.5) / k, 16, 20)).collect();
+    let around = [false, true].map(|left| {
+        (0..20).map(|i| i as f32 / 20.0 * std::f32::consts::TAU).map(|a| [TEMPLE[0] + 74.0 * a.cos(), TEMPLE[1] + 55.0 * a.sin()]).map(|[x, y]| [x, if left { 2.0 * HEAD_MID - y } else { y }]).map(|[x, y]| ([x, y], mean(x, y, 6, 6))).collect::<Vec<_>>()
+    });
+    for (x, y, c) in im.enumerate_pixels_mut() {
+        if (x as f32) < 1490.0 * k {
+            continue;
+        }
+        let (px, py) = ((x as f32 + 0.5) / k, (y as f32 + 0.5) / k);
+        let [nape, temple] = stray_hair(size, x, y);
+        if nape > 0.0 {
+            let t = super::rig::sstep(1740.0, 1900.0, px);
+            let n = 1.0 + noise(x, y, 5) * 0.03 + noise(x / 9, y / 9, 6) * 0.03;
+            (0..3).for_each(|i| c.0[i] = enc(dec(c.0[i]) * (1.0 - nape) + (fore[i] + (neck[y as usize][i] - fore[i]) * t) * n * nape));
+        }
+        if temple > 0.0 {
+            let (mut s, mut all) = ([0.0; 3], 0.0);
+            for (q, v) in &around[(py > HEAD_MID) as usize] {
+                let w = 1.0 / ((q[0] - px).powi(2) + (q[1] - py).powi(2)).max(1.0);
+                all += w;
+                (0..3).for_each(|i| s[i] += v[i] * w);
+            }
+            let n = 1.0 + noise(x, y, 5) * 0.03;
+            (0..3).for_each(|i| c.0[i] = enc(dec(c.0[i]) * (1.0 - temple) + s[i] / all * n * temple));
+        }
+    }
 }
 
 /// How far a skin's flush is drawn towards its own forehead's colour (`skin`).
@@ -544,6 +607,7 @@ fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
                     }
                 }
             }
+            clear_stray_hair(&mut im, fore);
         } else if let Some(f) = a.strip_prefix('f').and_then(|x| x.parse::<f32>().ok()) {
             let m = p.jpeg("freckle")?.to_luma8();
             // spots of a millimetre or so, thrown over a grid

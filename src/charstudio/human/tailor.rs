@@ -428,15 +428,18 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     // --- seams and edges
     c.score(|v| v.b.x);
     if trunk && pat.sleeve > 0.0 {
-        c.score(|v| cut::arm(v.b));
-        c.score(|v| if cut::arm(v.b) > 0.01 { let (_, a) = cut::arm_at(v.b); if a.abs() > 1.6 { a.sin() } else { 1.0 } } else { 1.0 });
+        c.score(|v| if cut::arm(v.b) > -0.01 { let (_, a) = cut::arm_at(v.b); if a.abs() > 1.6 { a.sin() } else { f32::NAN } } else { f32::NAN });
     }
     if trunk && count > 1500 {
         // over the shoulders, where front and back meet
-        c.score(|v| if v.b.y > 4.7 && cut::arm(v.b) < 0.05 { cut::girth(v.b).abs() - 0.25 } else { 1.0 });
+        c.score(|v| if v.b.y > 4.7 && cut::arm(v.b) < 0.05 { cut::girth(v.b).abs() - 0.25 } else { f32::NAN });
+    }
+    if trunk && pat.sleeve > 0.0 {
+        // (the armhole last: a line laid after it drew its places aside, and a sleeve of another colour had a notch there)
+        c.score(|v| cut::arm(v.b));
     }
     if pat.leg.is_some() {
-        c.score(|v| if v.b.y < -0.1 { let a = cut::leg_turn(v.b); if a.abs() > 1.6 { a.sin() } else { 1.0 } } else { 1.0 });
+        c.score(|v| if v.b.y < -0.1 { let a = cut::leg_turn(v.b); if a.abs() > 1.6 { a.sin() } else { f32::NAN } } else { f32::NAN });
     }
     if trunk {
         c.trim(|v| neck_field(v.b, pat.neck));
@@ -1121,7 +1124,12 @@ pub fn piece(m: &Made, label: &str, mat: Mat, look: &Look, sheet: &Sheet, legs: 
     }
     let size = if skirt.is_some() { [1.0, 1.0] } else { [sheet.w, sheet.h] };
     p.drawn = p.uv.clone();
-    run_true(&mut p, size);
+    // (where front and back are sewn together both pictures stay at one height: a line round the chest had a step there)
+    let mut sewn: std::collections::BTreeMap<u32, Vec<usize>> = Default::default();
+    new.iter().filter(|(k, _)| k.1 == Zone::Torso).for_each(|(k, &n)| sewn.entry(k.0).or_default().push(n as usize));
+    let mut sewn: Vec<Vec<usize>> = sewn.into_values().filter(|g| g.len() > 1).collect();
+    sewn.iter_mut().for_each(|g| g.sort_unstable());
+    run_true(&mut p, size, &sewn);
     p
 }
 
@@ -1129,7 +1137,7 @@ pub fn piece(m: &Made, label: &str, mat: Mat, look: &Look, sheet: &Sheet, legs: 
 /// a place on the base body, whose net bends every line a little; the directions the picture runs in are evened out
 /// over the cloth, and the picture is laid along them again. Hems and seams keep theirs. `size`: decimetres of the
 /// whole picture.
-fn run_true(p: &mut Piece, size: [f32; 2]) {
+fn run_true(p: &mut Piece, size: [f32; 2], sewn: &[Vec<usize>]) {
     let n = p.pos.len();
     let pos = &p.pos;
     let mut uses: HashMap<(u32, u32), u32> = HashMap::new();
@@ -1223,6 +1231,10 @@ fn run_true(p: &mut Piece, size: [f32; 2]) {
                 if all > 0.0 {
                     f[i] = sum / all;
                 }
+            }
+            for g in sewn.iter().filter(|_| c == 1) {
+                let m = g.iter().map(|&i| f[i]).sum::<f32>() / g.len() as f32;
+                g.iter().for_each(|&i| f[i] = m);
             }
         }
         p.uv.iter_mut().zip(&f).for_each(|(q, f)| q[c] = f / size[c]);
@@ -1523,5 +1535,32 @@ fn go_with_the_arms(ward: &Wardrobe, c: &mut Cloth, touch: &[Option<Touch>], ws:
     for ((v, w), p) in c.v.iter_mut().zip(ws.iter()).zip(&stood) {
         let m = drape::blend(w, &form.bones);
         v.p = m.m.inverse() * (*p - m.t);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A sleeve of another colour ends in one line: every place the sleeve and the front share lies on the armhole.
+    #[test]
+    fn sleeves_are_set_in_along_one_line() {
+        for (seed, sex) in [(3, 1), (4, 0), (8, 1), (11, 0)] {
+            let r = super::super::profile::resolve(&json!({"seed": seed, "sex": sex, "age": 35})).unwrap();
+            let body = super::super::body::build(&r);
+            let w = super::super::rig::base_weights(&body, &body.v);
+            let mut ward = Wardrobe::new(&body, &w);
+            ward.stand();
+            for count in [900, 6000] {
+                let m = make(&ward, &Pattern { sleeve: 1.5, hem: -0.6, ..Default::default() }, count, 7);
+                let c = &m.cloth;
+                let mut on = vec![[false; 2]; c.v.len()];
+                c.tris.iter().for_each(|t| t.iter().for_each(|&i| on[i as usize][(c.zone(t) == Zone::Torso) as usize] = true));
+                let off: Vec<f32> = on.iter().zip(&c.v).filter(|(o, _)| o[0] && o[1]).map(|(_, v)| cut::arm(v.b).abs()).collect();
+                let most = off.iter().copied().fold(0.0, f32::max);
+                assert!(off.len() > 20 && most < 0.06, "{seed}, {count}: {} places, one {most} dm off the armhole", off.len());
+            }
+        }
     }
 }

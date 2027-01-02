@@ -4191,6 +4191,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People: the heel of somebody who walks in a long robe no longer comes out through its back when frames are slow.
 - People: a polo shirt with a coloured chest no longer looks torn at its buttons, hairlines go back less far, curls have no holes at the sides, fingers stay
   behind a phone at the ear, and leggings stay dark and end above the shoe.
+- People: sleeves of another colour end in a clean line and a coloured chest has no step at the side, cotton shirts are
+  matt, coats show their weave from close by instead of brush strokes, scarves keep their ribs at a few metres, and no
+  loose hairs lie before the hairline. The photographed people's own hair is gone from napes and temples.
 
 ## 0.1.0
 
