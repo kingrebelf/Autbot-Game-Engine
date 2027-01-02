@@ -2255,7 +2255,7 @@ fn clim_warp(b: u32, wp: WPos, dist: f32) -> vec4f {
 
 // Two lean programs for the ground that lies wholly within some 400 m (FAR_CODE off) or wholly beyond 160 m (NEAR_CODE off,
 // see Terrain::reach): every test of `dist` they settle beforehand is a constant there, and what hangs on it is left out. The
-// picture is the same to the last bit; the program is smaller, and its size alone cost one to two milliseconds a frame.
+// picture is the same; the program is smaller, and its size alone cost up to two milliseconds a frame.
 // In terrain_material a fade that ends by 160 m is a near_step, one that begins at 400 m or later a far_step.
 override NEAR_CODE: bool = true;
 override FAR_CODE: bool = true;
