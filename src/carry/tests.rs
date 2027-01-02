@@ -126,6 +126,18 @@ fn a_phone_is_looked_at_and_a_call_is_at_the_ear() {
             arms(&rig, &h, &mut p);
             let at = places(&rig, &h, &p)[0].1.w_axis.truncate();
             assert!((at - head).length() < 0.19 * rig.k, "{seed}: {} m from the head", (at - head).length());
+            // (and it stays there, its glass to the cheek, when the head turns to look at somebody)
+            for turn in [-0.5f32, 0.5] {
+                let mut p = p.clone();
+                p[rig.head].r = (p[rig.head].r * Quat::from_rotation_y(turn)).normalize();
+                with_the_head(&rig, &h, &mut p);
+                let at = places(&rig, &h, &p)[0].1;
+                let trunk = Trunk::of(&rig, &p);
+                let head = trunk.chest.mul(&Xf::of(&p[rig.neck])).mul(&Xf::of(&p[rig.head]));
+                let way = head.r.inverse() * at.z_axis.truncate().normalize();
+                let off = (at.w_axis.truncate() - head.t).length();
+                assert!(off < 0.20 * rig.k && way.x.abs() > 0.95, "{seed}, head turned {turn}: {off} m from it, the glass looks along {way}");
+            }
         }
     }
 }

@@ -1287,6 +1287,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         crate::character::body::apply(e, id, &model, &mut pose);
         // breath, looks and the face of people near the camera (charlife/)
         let face = crate::charlife::apply(e, id, &mut pose);
+        e.carry.with_the_head(id, &mesh, &mut pose);
         // contextual interactions (interact/): sitting, carrying, stepping over... before IK, reaches after it
         crate::interact::pose_pre(e, id, &model, &mut pose);
         crate::ik::apply(e, id, &model, &mut pose, ik_dt);

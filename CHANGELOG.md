@@ -4195,6 +4195,9 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   matt, coats show their weave from close by instead of brush strokes, scarves keep their ribs at a few metres, and no
   loose hairs lie before the hairline. The photographed people's own hair is gone from napes and temples.
 - People: short grey, white and blond hair shows its locks all over the head instead of pale tiles on a smooth cap.
+- People: stitches and tweed keep their shape on the shoulders of cardigans, sweaters and jackets, jacket collars end at
+  the front edge, moustaches are close and soft instead of a few wires, smiles have no black holes at their corners, and a
+  phone at the ear goes with the head, its screen dark.
 
 ## 0.1.0
 

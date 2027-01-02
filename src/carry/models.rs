@@ -223,7 +223,7 @@ pub fn make(t: Thing, kind: usize, rig: Option<&Rig>) -> Mesh {
         Thing::Handbag => handbag(),
         Thing::Parcel => parcel(),
         Thing::Cup => cup(kind),
-        Thing::Phone | Thing::Call => phone(kind),
+        Thing::Phone | Thing::Call => phone(kind, t == Thing::Phone),
         Thing::ShoulderBag => rig.map_or_else(Mesh::default, shoulder_bag),
         Thing::Backpack => rig.map_or_else(Mesh::default, backpack),
     }
@@ -333,8 +333,8 @@ fn open_umbrella(m: &mut Mesh, kind: usize, fine: bool, cloth: Vec3) {
     }
 }
 
-/// A phone lying in the hand: +z its screen, +y its top.
-fn phone(kind: usize) -> Mesh {
+/// A phone lying in the hand: +z its screen, +y its top. `lit`: it shows something (at the ear the glass is dark).
+fn phone(kind: usize, lit: bool) -> Mesh {
     let mut m = Mesh::default();
     let case = [[0.018, 0.018, 0.02], [0.018, 0.018, 0.02], [0.55, 0.55, 0.56], [0.30, 0.10, 0.12]][kind % 4];
     let l = matt(case, 0.4);
@@ -363,6 +363,9 @@ fn phone(kind: usize) -> Mesh {
     };
     face(-t, false, l, &o);
     face(t, true, matt([0.012, 0.012, 0.014], 0.08), &o);
+    if !lit {
+        return m;
+    }
     // what is on: a page with a heading, a picture and lines, or messages
     let lit = |c: [f32; 3]| Look(Vec3::from(c), M_GLOW, 3, 0.0);
     let (x, y, z) = (w - 0.003, h - 0.004, t + 0.0004);

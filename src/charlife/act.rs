@@ -196,8 +196,9 @@ pub fn mood(seed: u64, s: &Style, t: f64, out: &mut Face) {
     // (inner brows alone, raised over a level mouth, are a sad face: hardly any of it at rest)
     out[BROW_INNER] += 0.03 + 0.14 * q(23) * q(24);
     out[WIDE] += 0.13 + 0.09 * q(25);
-    // (some keep their lips a little apart)
-    out[FIRST_VOWEL] += 0.11 * (q(26) - 0.55).max(0.0) / 0.45;
+    // (some keep their lips a little apart: no more than that, and no old lips, which are thin. A jaw that hangs opens the
+    // mouth as far as its corners, a black line across the face)
+    out[FIRST_VOWEL] += 0.045 * (1.0 - s.elder) * (q(26) - 0.55).max(0.0) / 0.45;
     out[SMILE_LEFT] += 0.04 * q(11) * q(12);
     out[FROWN] += 0.22 * (-cheer).max(0.0);
     out[BROW_DOWN] += 0.22 * (-cheer).max(0.0) * q(13);
