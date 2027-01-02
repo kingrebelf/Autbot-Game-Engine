@@ -1291,6 +1291,9 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
 fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: usize) {
     let fade = h.style != "buzz";
     let all = roots(h.ward, (n as f32 * if d.n < 0.5 { 0.15 } else { d.n.max(1.9) * (1.0 + 0.3 * h.me.back.clamp(0.0, 1.0)) }) as usize, rng, |q| q.y > 6.5, |q| h.near(scalp(q, h.me.back, h.me.line)));
+    // (under the locks of a fair head they lie low and are hairs, not nap: smooth as felt, they had swallowed most of the locks,
+    // and the ends that came through were spots)
+    let seen = h.style == "short" && ink.fair > 0.3;
     for (i, r) in all.iter().enumerate() {
         let (u, u2) = (rng.f(), rng.f());
         let c = h.comb(r.q, u2, u);
@@ -1303,7 +1306,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         // (nor do they all begin at one height: the edge is a scatter)
         // (by where a patch ends, not where it is rooted: combed forward, dense ones were a dark block with an edge of its own
         // before the even shade had come to anything)
-        let lies = Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.18, high: c.high * 0.6, ..c };
+        let lies = Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.18, high: c.high * if seen { 0.2 } else { 0.6 }, ..c };
         let tip = h.grow(r, &lies, bend * 0.6).last().and_then(|p| h.around.at(*p)).map_or(r.grow, |x| scalp(x.q, h.me.back, h.me.line));
         // (none that reaches past the even shade: it lay on the forehead by itself)
         if !fade && r.grow.min(tip) < 0.06 + 0.30 * u2 * u {
@@ -1329,7 +1332,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
             lit,
             shard: 0.08,
             wide: [w, w, w * 0.9],
-            tile: if sparse { strands::crop(if dense > 0.35 && u > 0.4 { 1 } else { 2 + (u2 * 2.0) as usize }) } else if (dense < 0.80 + 0.19 * u || !fade) && d.n > 0.5 { strands::crop((u2 * 2.0) as usize) } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
+            tile: if sparse { strands::crop(if dense > 0.35 && u > 0.4 { 1 } else { 2 + (u2 * 2.0) as usize }) } else if (dense < 0.80 + 0.19 * u || !fade || seen) && d.n > 0.5 { strands::crop((u2 * 2.0) as usize) } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
             // (nor has it a colour of its own: neighbours that differ are scales)
             tag: tag(0.47, ink.share(r.q, 0.5), 0.5),
             occl: if fade { [0.78; 2] } else { [0.88; 2] },
@@ -1505,12 +1508,13 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let sag = 0.0010 * h.k + chord * chord / (8.0 * 0.085 * h.k);
                 let roll = (j.u[2] - 0.5) * 2.0 * x.roll * if long && m.in_fringe(j.r.q) { 0.3 } else { 1.0 };
                 let free = line.clone();
+                let clear = if h.man && h.style == "short" { 0.0009 * h.k * ink.fair } else { 0.0 };
                 for (i, p) in line.iter_mut().enumerate() {
                     if i > 0 {
                         if let Some(hit) = h.around.at(*p) {
                             // (each layer of long hair keeps its own distance over the shoulders: all at one they cut through
                             // one another there, and every ribbon comes and goes in patches)
-                            let gap = if p.y < sink_chin(h) { 0.003 + if long { 0.014 } else { 0.004 } * j.layer } else if long { sag + (0.0006 + 0.0052 * j.layer) * h.k } else { sag + 0.5 * c.high.min(0.004) };
+                            let gap = if p.y < sink_chin(h) { 0.003 + if long { 0.014 } else { 0.004 } * j.layer } else if long { sag + (0.0006 + 0.0052 * j.layer) * h.k } else { sag + 0.5 * c.high.min(0.004) + clear * (0.6 + 1.2 * j.layer) };
                             if hit.d < gap {
                                 *p += hit.n * (gap - hit.d).min(if long { 0.020 } else { 0.012 });
                             }
